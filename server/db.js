@@ -13690,17 +13690,18 @@ async function ensureApproachBans() {
 const BAN_JUNK_CO = new Set(["不明", "なし", "無し", "個人", "test", "テスト", "-", "ー", "未設定", "担当者"]);
 // 名簿と架電先で書き方がずれても一致させるための、ゆるい会社名（法人格・記号・「様」・空白をすべて外す）
 //   例：「（株）ABC・ホールディングス 様」と「ABCホールディングス株式会社」を同じにする（2026-11-20 取りこぼしゼロのため）
+//   ゆるい一致は MOCHICA（MOCHICALL：server/mccall.js が mcApproachBanHit* で使う）だけ。kincall（DOC）の判定には入れない（2026-11-25 福井さん）
 function banLooseCo(company) {
   return String(company || "").normalize("NFKC").toLowerCase()
     .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|公益社団法人|公益財団法人|社会福祉法人|医療法人(社団|財団)?|学校法人|特定非営利活動法人|npo法人|\(株\)|\(有\)|\(同\)|\(社\)|\(医\)|㈱|㈲/g, "")
     .replace(/[\s・,.、。'"「」『』()（）［］\[\]\-ー‐－―~〜&＆]/g, "")
     .replace(/様$/u, "");
 }
-function banKeys(leadId, phone, company) {
+function banKeys(leadId, phone, company, loose = false) {
   const co = String(company || "").normalize("NFKC");
   const keys = callDedupeKeys(leadId, phone, co);
-  const loose = banLooseCo(co);
-  if (loose) keys.push("cl:" + loose);
+  const lc = loose ? banLooseCo(co) : "";
+  if (lc) keys.push("cl:" + lc);
   return keys.filter((k) => {
     if (!k.startsWith("co:") && !k.startsWith("cl:")) return true;
     const v = k.slice(3);
@@ -13717,28 +13718,33 @@ export async function loadApproachBans(force = false) {
   const map = new Map();
   for (const r of rows) {
     const hit = { id: r.id, company: r.company || "", reason: r.reason || "", source: r.source };
-    for (const k of banKeys(r.lead_id, r.phone, r.company)) if (!map.has(k)) map.set(k, hit);
+    // 名簿の側はゆるい鍵（cl:）も持つ。kincall は cl: を引かないので、MOCHICA の判定だけに効く
+    for (const k of banKeys(r.lead_id, r.phone, r.company, true)) if (!map.has(k)) map.set(k, hit);
   }
   _banCache = { at: Date.now(), map, count: rows.length };
   return _banCache;
 }
 // 手元の名簿で判定する。呼ぶ前に必ず loadApproachBans を待つこと（approachBanHit / dropApproachBanned は自分で待つ）
-export function approachBanHitSync(x = {}) {
-  for (const k of banKeys(x.leadId || x.lead_id, x.phone, x.company)) {
+export function approachBanHitSync(x = {}, { loose = false } = {}) {
+  for (const k of banKeys(x.leadId || x.lead_id, x.phone, x.company, loose)) {
     const h = _banCache.map.get(k);
     if (h) return { ...h, by: k.split(":")[0] };
   }
   return null;
 }
 export async function approachBanHit(x = {}) { await loadApproachBans(); return approachBanHitSync(x); }
+// MOCHICA（MOCHICALL）専用：会社名のゆるい一致（cl:）でも止める。kincall は上の approachBanHit* を使う（2026-11-25）
+export function mcApproachBanHitSync(x = {}) { return approachBanHitSync(x, { loose: true }); }
+export async function mcApproachBanHit(x = {}) { await loadApproachBans(); return mcApproachBanHitSync(x); }
 // 1つのリードが持つ電話番号すべて（代表・追加の番号・担当者の番号）で確かめる。
 //   代表番号だけ見ると、禁止の会社の別の番号から入ったリードを取りこぼすため（2026-11-20）
+//   使うのは MOCHICALL（server/mccall.js）だけなので、ゆるい一致（mcApproachBanHitSync）で見る
 export function approachBanHitLeadSync(lead = {}, extraPhones = []) {
   const I = (lead && lead.info) || {};
   const phones = [lead.phone, ...(I.phones || []).map((p) => p && p.number), ...(I.contacts || []).map((p) => p && p.phone), ...extraPhones].filter(Boolean);
   const leadId = lead.sf_lead_id || lead.leadId || lead.lead_id;
   for (const ph of phones.length ? phones : [""]) {
-    const h = approachBanHitSync({ company: lead.company, phone: ph, leadId });
+    const h = mcApproachBanHitSync({ company: lead.company, phone: ph, leadId });
     if (h) return h;
   }
   return null;
