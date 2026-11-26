@@ -1,7 +1,7 @@
 // IS と FS のチーム（server/mcteam.js）の確かめ。使い方：node dev/mcteam_check.mjs
 //   取り違えると、同じチームの FS に渡るはずのアポが他チームへ行くので、「自分のチーム → 他チーム → 予定が重なっても自分のチーム」の順を見る
 import assert from "node:assert/strict";
-import { teamKey, teamLabel, teamOf, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom } from "../server/mcteam.js";
+import { teamKey, teamLabel, teamOf, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "../server/mcteam.js";
 
 let n = 0; const t = (name, fn) => { fn(); n++; console.log(`ok  ${name}`); };
 
@@ -25,6 +25,17 @@ t("メンバー管理のチームがあれば、名簿より優先する（管�
   assert.equal(teamOf({ email: "z@example.com", name: "" }, [{ email: "z@example.com", name: "趙彩娟", team: "" }]), "餌取");
 });
 const E = { email: "etori@example.com", name: "餌取", team: "餌取" }, S = { email: "saito@example.com", name: "齊藤", team: "斎藤" }, H = { email: "hon@example.com", name: "本炭", team: "" };
+t("資料送付は所属チームの有効なMOCHICAクローザー全員をCCにする", () => {
+  const sender = { name: "森 康晴", email: "intern@example.com" };
+  const fs = { ...E, businesses: ["MOCHICA", "DOC"], roles: ["closer"] };
+  const members = [fs, { ...fs, email: "SECOND@example.com" }, { ...fs, email: sender.email },
+    { ...fs, team: "斎藤", email: "other@example.com" }, { ...fs, active: false, email: "inactive@example.com" },
+    { ...fs, email: "doc@example.com", biz_roles: { MOCHICA: ["inside"], DOC: ["closer"] } }];
+  assert.deepEqual(docTeamCc(sender, members), [E.email, "second@example.com"]);
+  assert.throws(() => docTeamCc(sender, []), { status: 409 });
+  assert.throws(() => docTeamCc({ ...sender, name: "未登録" }, members.filter(m => m.email !== sender.email)), { status: 409 });
+  assert.throws(() => docTeamCc(sender, [fs, { ...fs, email: "" }]), { status: 409 });
+});
 t("日程の候補：自分のチームの FS が空いていれば、それだけを出す", () => {
   const s = splitFree([S, E, H], "餌取");
   assert.deepEqual(s.mine.map((x) => x.name), ["餌取"]); assert.equal(s.useOther, false);

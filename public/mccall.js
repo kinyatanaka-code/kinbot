@@ -54,6 +54,7 @@
       <div class="mcc-bar">
         <div class="mcc-tabs" role="tablist" id="mccTabs"></div>
         <select class="mcc-sel" id="mccList" aria-label="かけるリスト"></select>
+        <button class="mcc-btn" id="mccMailSequence">メールシーケンス</button>
         <div class="mcc-find" id="mccFind"><input type="search" class="mcc-sel" id="mccFindQ" autocomplete="off" aria-label="会社を探してかける" placeholder="会社名・電話・担当者で探してかける" /><div class="mcc-find-list" id="mccFindList" role="listbox" hidden></div></div>
         <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
@@ -79,6 +80,7 @@
     //   「キー操作」のボタンは消した（2026-11-30 福井さん。12人に出て4日で一度も押されなかった）。一覧は ? キーと「使い方・機能」から開ける
     { const hd = document.getElementById("mcHeadCall"); if (hd) { const st = $("mccStats"); if (st) hd.appendChild(st); } }
     window.mccKeyHelp = help;   // 使い方のメニュー（mctour.js）の「キー操作の一覧」から開くため
+    $("mccMailSequence").addEventListener("click", sequenceDialog);
     // 接続前から書いたメモを引き継げるよう、同じ入力欄を中央と右で使う。
     memoEl = document.createElement("div"); memoEl.id = "mccMemoBox";
     const toolTabs = $("mccToolTabs");
@@ -1041,7 +1043,7 @@
         ${!canPick ? `<p class="mcc-note">まず発信してください（<b>C</b>）。かけない会社は「飛ばす」（<b>S</b>）。</p>` : ""}
         ${f.outcome === "apo" && f.apoWho ? `<p id="mccApoWho" class="mcc-note${f.apoOther ? " mcc-warn-tx" : ""}">担当になる FS：${esc(String(f.apoWho).split("・")[0])}${f.apoOther ? "（他チーム）" : ""}。記録すると、予定を入れて知らせます</p>` : ""}
         ${f.outcome === "apo" ? `<div id="mccApoNeed">${apoNeedHtml()}</div>` : ""}
-        ${f.outcome === "doc_send" ? `<div class="mcc-next">資料はまだ送っていません。<button class="mcc-chip" id="mccDocNow">資料を送る</button></div>` : ""}
+        ${f.outcome === "doc_send" ? `<div class="mcc-next"><button class="mcc-chip" id="mccDocNow">DocRoomの資料とメールを確認</button></div>` : ""}
         ${f.outcome === "ban" || f.outcome === "single" ? `<div class="mcc-next">${f.banSent ? `${f.outcome === "single" ? "窓口一本化" : "アプローチ禁止"}の申請を<b>送りました</b>。` : `全社のアプローチ禁止の登録フォーム（${f.outcome === "single" ? "窓口一本化" : "全社アプローチ禁止"}）には、まだ送っていません。`}<button class="mcc-chip" id="mccBanNow" style="color:#b42318" title="先方に「もう連絡しないで」と言われたとき：全社のアプローチ禁止の登録フォームに、この会社の情報を入れて送る">${ICO.ban}${f.banSent ? "もう一度開く" : "禁止申請"}</button></div>` : ""}
         ${f.outcome === "inquiry" ? `<div class="mcc-next">${f.formSent ? `問い合わせフォームから<b>${esc(f.formSent)}</b>。` : "問い合わせフォームからは、まだ送っていません。"}<button class="mcc-chip" id="mccFormNow">${f.formSent ? "もう一度開く" : "フォームから送る"}</button></div>` : ""}
         ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && !f.noRetry ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>自動の掛け直しをやめる</button>` : ""}</div>
@@ -1728,6 +1730,131 @@
   }
 
   // ---- 資料送付（2026-11-17）：確かめてから、本人の Gmail で送る ----
+  const sequenceApi = "/api/mccall/mail-sequences";
+  function sequenceHistory() {
+    const w = dialog("メールの配信状況", "自分が予約したシーケンスの宛先ごとの進捗です。", "閉じる", () => {}, '<div data-history></div>');
+    let page = 0;
+    const box = w.querySelector("[data-history]");
+    const states = {queued:"予約中",checking:"対象を確認中",sending:"送信中",done:"完了",stopped:"停止",unknown:"送信結果を要確認"};
+    async function refresh() {
+      const r = await api(sequenceApi + "?page=" + page);
+      box.innerHTML = r.items.map(j => `<p><b>${esc(j.company)}</b> ${esc(j.recipient)}<br>
+        ${esc(states[j.status])}（${j.step}/${j.total}通完了）
+        ${j.status==="queued" ? esc(new Date(j.due_at).toLocaleString("ja-JP")) : ""} ${esc(j.note)}
+        ${["queued","checking","unknown"].includes(j.status)?`<button class="mcc-chip" data-stop="${j.id}">停止</button>`:""}</p>`).join("") || "配信履歴はありません";
+      box.insertAdjacentHTML("beforeend",`<div><button data-prev ${page?"":"disabled"}>前へ</button><button data-next ${r.more?"":"disabled"}>次へ</button><button data-refresh>更新</button></div>`);
+    }
+    box.onclick = async e => {
+      if (!e.target.matches("button")) return;
+      e.target.disabled = true;
+      try {
+        if (e.target.dataset.stop) await post(sequenceApi+"/jobs/"+e.target.dataset.stop+"/stop",{});
+        if (e.target.hasAttribute("data-prev")) page--;
+        if (e.target.hasAttribute("data-next")) page++;
+        await refresh();
+      } catch(err) { toast(err.message); e.target.disabled=false; }
+    };
+    refresh().catch(e=>toast(e.message));
+  }
+
+  async function sequenceDialog() {
+    let preview, page=0;
+    const selected = new Set();
+    const lists = S.lists.filter(l=>!isCm(l));
+    const w = dialog("メールシーケンス", "宛先を選び、各メールの件名・本文と送信間隔を設定してください。", "送信内容を確認", async () => {
+      if (preview) {
+        await post(sequenceApi+"/"+preview.batch+"/start",{});
+        toast(`${preview.items.length}件の配信を予約しました`); return;
+      }
+      const r = await post(sequenceApi+"/preview",{ids:[...selected],steps:readSteps(),docId:w.querySelector("[data-doc]").value});
+      if (!document.body.contains(w)) return;
+      const result=w.querySelector("[data-result]");
+      result.innerHTML = `<p>配信対象 ${r.items.length}件 ／ 除外 ${r.excluded.length}件<br>チーム社員CC　${esc(r.cc.join(", "))}</p>`+
+        r.excluded.map(x=>`<p>リード #${x.id}　${esc(x.reason)}</p>`).join("")+
+        r.items.map(x=>`<details><summary>${esc(x.company)}　${esc(x.to)}</summary>${x.steps.map((s,i)=>`<p>${i+1}通目・${i?"前回送信":"予約"}から${s.days}日後<br><b>${esc(s.subject)}</b></p><pre style="white-space:pre-wrap">${esc(s.body)}</pre>`).join("")}</details>`).join("");
+      if (r.items.length) {
+        preview=r; w.querySelector("[data-edit]").hidden=true;
+        w.querySelector("[data-back]").hidden=false;
+        ok.textContent = r.deliveryEnabled ? "本人のGmailから配信を予約" : "予約停止中";
+      }
+      ok.disabled = Boolean(preview && !r.deliveryEnabled); return false;
+    },`<button class="mcc-chip" data-history>配信状況・停止</button>
+      <div data-edit><label class="mcc-field">対象リスト<select data-list><option value="">MOCHICAの担当リストすべて</option>${lists.map(l=>`<option value="${l.id}" ${l.id===S.listId?"selected":""}>${esc(l.name)}</option>`).join("")}</select></label>
+      <label><input type="checkbox" data-all>このページを全選択</label> <span data-count></span>
+      <div data-rows style="max-height:180px;overflow:auto"></div><button data-prev>前へ</button><button data-next>次へ</button>
+      <label class="mcc-field">自分のテンプレート<select data-template disabled><option value="">テンプレートを選ぶ</option></select></label>
+      <label class="mcc-field">DocRoom資料<select data-doc><option value="">資料なし</option></select></label><small data-doc-note></small>
+      <p>差し込み　{会社名} {担当者} {名乗り} {署名}。資料を送るステップには本文に {URL} を入れてください。</p>
+      <div data-steps></div><button class="mcc-chip" data-add>次のメールを追加</button>
+      <button class="mcc-chip" data-remove>最後のメールを外す</button>
+      <label class="mcc-field">テンプレート名<input data-name maxlength="100"></label><button class="mcc-chip" data-save>この名前で保存・更新</button></div>
+      <button class="mcc-chip" data-back hidden>編集に戻る</button><div data-result></div>`);
+    const find = s=>w.querySelector(s), ok=find("[data-ok]");
+    const readSteps = () => [...w.querySelectorAll("[data-step]")].map(el => ({
+      days: Number(el.querySelector("[data-days]").value),
+      subject: el.querySelector("[data-sub]").value,
+      body: el.querySelector("textarea").value
+    }));
+    let templates = [];
+    async function loadTemplates() {
+      const r = await api(sequenceApi + "/templates");
+      templates = r.items;
+      find("[data-template]").innerHTML = '<option value="">テンプレートを選ぶ</option>' +
+        templates.map((t,i) => `<option value="${i}">${esc(t.name)}</option>`).join("");
+    }
+    find("[data-template]").onchange = e => {
+      if (!e.target.value) return;
+      const template = templates[Number(e.target.value)];
+      find("[data-name]").value = template.name;
+      find("[data-doc]").value = template.doc_id;
+      find("[data-steps]").replaceChildren();
+      template.steps.forEach(s => add(s.subject, s.body, s.days));
+      if (template.doc_id && !find("[data-doc]").value) toast("保存した資料が見つかりません。資料を選び直してください");
+    };
+    find("[data-save]").onclick = async e => {
+      const button = e.target; button.disabled = true;
+      try {
+        await post(sequenceApi + "/templates",{name:find("[data-name]").value,steps:readSteps(),docId:find("[data-doc]").value});
+        await loadTemplates();
+        toast("テンプレートを保存しました");
+      } catch (err) { toast(err.message); } finally { button.disabled = false; }
+    };
+    find("[data-remove]").onclick = () => {
+      const box = find("[data-steps]");
+      if (box.children.length > 1) box.lastElementChild.remove();
+    };
+    const count=()=>{find("[data-count]").textContent=`選択中 ${selected.size}件`;};
+    const add=(subject,body,days)=>{
+      const box=find("[data-steps]"); const n=box.children.length;
+      if(n>=10) return toast("10通まで設定できます");
+      box.insertAdjacentHTML("beforeend",`<fieldset data-step><legend>${n+1}通目</legend><label>${n?"前回送信":"予約"}から <input data-days type="number" min="${n?1:0}" max="365" value="${days}" style="width:5em"> 日後</label>
+        <label class="mcc-field">件名<input data-sub value="${esc(subject)}"></label><label class="mcc-field">本文<textarea>${esc(body)}</textarea></label></fieldset>`);
+    };
+    add("MOCHICAのご案内","{担当者}様\n\nお世話になっております。{名乗り}です。\n採用活動のご状況についてお聞かせいただけますでしょうか。",0);
+    find("[data-add]").onclick=()=>add("先日のご案内について","{担当者}様\n\n{名乗り}です。先日のご案内について、ご不明点はございますか。",3);
+    find("[data-history]").onclick=sequenceHistory;
+    find("[data-back]").onclick=()=>{preview=null;find("[data-result]").innerHTML="";find("[data-back]").hidden=true;find("[data-edit]").hidden=false;ok.textContent="送信内容を確認";ok.disabled=false;};
+    let loadId=0;
+    async function load() {
+      const id=++loadId;
+      const r=await api("/api/mccall/browse?prod=mochica&list="+find("[data-list]").value+"&page="+page);
+      if(id!==loadId)return;
+      find("[data-rows]").innerHTML=r.items.map(x=>`<div><label><input type="checkbox" data-id="${x.id}" ${selected.has(x.id)?"checked":""}> ${esc(x.company)}　${esc(x.person)}</label></div>`).join("") || "対象がありません";
+      find("[data-all]").checked=r.items.length>0 && r.items.every(x=>selected.has(x.id));
+      find("[data-prev]").disabled=!page; find("[data-next]").disabled=(page+1)*100>=r.total; count();
+    }
+    find("[data-list]").onchange=()=>{page=0;selected.clear();load().catch(e=>toast(e.message));};
+    find("[data-prev]").onclick=()=>{page--;load().catch(e=>toast(e.message));};
+    find("[data-next]").onclick=()=>{page++;load().catch(e=>toast(e.message));};
+    find("[data-rows]").onchange=e=>{const id=Number(e.target.dataset.id);if(e.target.checked)selected.add(id);else selected.delete(id);find("[data-all]").checked=[...w.querySelectorAll("[data-id]")].every(x=>x.checked);count();};
+    find("[data-all]").onchange=e=>{for(const x of w.querySelectorAll("[data-id]")){x.checked=e.target.checked;if(x.checked)selected.add(+x.dataset.id);else selected.delete(+x.dataset.id);}count();};
+    await Promise.all([load(),loadTemplates(),api("/api/mccall/doc-settings").then(r=>{
+      find("[data-doc]").insertAdjacentHTML("beforeend",r.docs.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join(""));
+      find("[data-doc-note]").textContent=r.docErr || "";
+    })]).catch(e=>toast(e.message));
+    find("[data-template]").disabled = false;
+  }
+
   async function sendDoc() {
     if (!S.d) return; const L = S.d.lead;
     let pv;
@@ -1741,7 +1868,9 @@
         <label class="mcc-field">資料<select class="mcc-sel" id="mccDDoc" style="max-width:none">${pv.docs.map((d) => `<option value="${esc(d.id)}"${d.id === pv.docId ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></label>
         ${pv.warn ? `<p class="mcc-note" style="color:var(--c-warn)">${esc(pv.warn)}</p>` : ""}
         <label class="mcc-field">宛先<input id="mccDTo" type="email" value="${esc(pv.to)}" autocomplete="off" /></label>
-        <label class="mcc-field">CC（なくてよい）<input id="mccDCc" value="${esc(pv.cc)}" autocomplete="off" /></label>
+        <div class="mcc-field">所属チームの社員（必須CC）<span>${esc(pv.teamCc.join(", "))}</span></div>
+        <label class="mcc-field">追加CC（任意）<input id="mccDCc" value="${esc(pv.cc)}" autocomplete="off" /></label>
+        ${pv.google ? "" : '<a href="/auth/google" target="_blank" rel="noopener">自分のGoogleアカウントを連携する</a><p class="mcc-note">連携後、この画面を開き直してください。</p>'}
         <label class="mcc-field">件名<input id="mccDSub" value="${esc(pv.subject)}" /></label>
         <label class="mcc-field">本文<textarea id="mccDBody" style="min-height:200px">${esc(pv.body)}</textarea></label>
         <div><button class="mcc-btn" id="mccDSig" type="button">自分の署名・名乗り</button></div>
@@ -1754,9 +1883,14 @@
     }));
     // 資料を変えたら、件名・本文を作り直す（宛先と CC は書いたまま残す）
     w.querySelector("#mccDDoc").addEventListener("change", async (e) => {
-      try { const n = await post(`/api/mccall/leads/${L.id}/doc/preview`, { docId: e.target.value }); pv = n;
+      const select = e.target;
+      const ok = w.querySelector("[data-ok]");
+      select.disabled = true;
+      ok.disabled = true;
+      try { const n = await post(`/api/mccall/leads/${L.id}/doc/preview`, { docId: select.value }); pv = n;
         w.querySelector("#mccDSub").value = n.subject; w.querySelector("#mccDBody").value = n.body;
-      } catch (err) { toast(`資料を切り替えられませんでした：${err.message}`); }
+      } catch (err) { select.value = pv.docId; toast(`資料を切り替えられませんでした：${err.message}`); }
+      finally { select.disabled = false; ok.disabled = !pv.google; }
     });
   }
 
@@ -2568,7 +2702,7 @@
     }, `<div style="display:grid;gap:8px;margin-top:12px">
       ${c.docErr ? `<p class="mcc-note" style="color:var(--c-warn)">doc-room の資料一覧を読めませんでした：${esc(c.docErr)}</p>` : ""}
       <label class="mcc-field">いつも使う資料（doc-room に登録した資料）<select class="mcc-sel" id="mccTDoc" style="max-width:none"><option value="">（いちばん上の資料）</option>${c.docs.map((d) => `<option value="${esc(d.id)}"${String(d.id) === String(c.defaultDocId) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></label>
-      <label class="mcc-field">いつも入れる CC（空のままなら入れない）<input id="mccTCc" value="${esc(c.cc)}" autocomplete="off" /></label>
+      <label class="mcc-field">チーム社員以外の既定CC（任意）<input id="mccTCc" value="${esc(c.cc)}" autocomplete="off" /></label>
       <label class="mcc-field">件名<input id="mccTSub" value="${esc(c.subject)}" /></label>
       <label class="mcc-field">本文<textarea id="mccTBody" style="min-height:200px">${esc(c.body)}</textarea></label></div>`);
   }

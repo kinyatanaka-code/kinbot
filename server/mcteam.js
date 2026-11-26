@@ -12,6 +12,7 @@
 // DB も外の通信も使わない純粋な関数だけにしてある（dev/mcteam_check.mjs で確かめられるように）。
 
 import { MCDASH_ROSTER } from "./mcdash.js";
+import { memberHasRole } from "./db.js";
 
 const nz = (v) => String(v || "").normalize("NFKC").replace(/[\s　]/g, "");
 // 名前を比べるときは、よくある異体字もそろえる（kinbot の登録名が「頼」、SF が「賴」のような違いで外れないように）
@@ -49,6 +50,17 @@ export function teamOf(person, members = [], roster = MCDASH_ROSTER) {
   const rt = rosterTeams(roster);
   for (const n of names) if (rt.has(n)) return rt.get(n);
   return "";
+}
+
+export function docTeamCc(sender, members) {
+  const team = teamOf(sender, members);
+  const employees = members.filter((m) => team && m.active !== false &&
+    m.businesses.includes("MOCHICA") && memberHasRole(m, "closer", "MOCHICA") &&
+    (teamKey(m.team) || teamOf(m, members)) === team && String(m.email || "").toLowerCase() !== sender.email.toLowerCase());
+  if (!employees.length || employees.some((m) => !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(m.email || ""))) {
+    throw Object.assign(new Error("チーム社員のCCを確認できません。メンバー管理で送信者のチームと、同じチームの有効なMOCHICAクローザーのメールアドレスを確認してください。"), { status: 409 });
+  }
+  return [...new Set(employees.map((m) => m.email.toLowerCase()))];
 }
 
 // その時間に空いている FS を「自分のチーム → 他チーム」の順に分ける

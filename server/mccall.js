@@ -17,7 +17,9 @@ import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLe
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
-import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
+import { ensureSequences, registerSequences } from "./mcmailsequence.js";
+import { mcSequenceOptedOut } from "./db.js";
+import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
@@ -119,6 +121,7 @@ async function ensure() {
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_call_leads_q ON mc_call_leads(list_id, done, next_at)`);
     // BALES の行から MOCHICALL のリードを引く（リスト管理の追いかけリスト・2026-11-27）。行ごとに引くので src_key だけの索引を置く
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_call_leads_srckey ON mc_call_leads(src_key)`);
+    await ensureSequences(q);
     await q(`CREATE TABLE IF NOT EXISTS mc_call_logs (
       id SERIAL PRIMARY KEY, lead_id INT, list_id INT, biz TEXT NOT NULL DEFAULT 'MOCHICA', caller TEXT,
       phone TEXT, reach TEXT, outcome TEXT, reason TEXT, gate JSONB, memo TEXT, next_at TIMESTAMPTZ, apo_at TIMESTAMPTZ,
@@ -4071,11 +4074,11 @@ export function registerMcCall(app, deps) {
   }));
   // ===== 資料送付（2026-11-17 福井さん）=====
   //   DOC の kincall と同じく「確かめてから送る」の2段。資料は資料トラッキングの URL（だれがいつ開いたか分かる）。
-  //   本人の Gmail で送り、SF のリードに活動（メール）を残す（正本は SF）。CC は既定で入れない（福井さんの決定）。
+  //   本人の Gmail でチーム社員を CC に入れて送り、SF のリードに活動（メール）を残す。
   //   ひな形・既定の資料は MOCHICA 専用の設定（mcDocSend…）にして、DOC の資料送付の設定は変えない。
   const MC_DOC_SUBJECT = "資料のご送付（{資料名}）";
   const MC_DOC_BODY = "{担当者}様\n\nお世話になっております。{名乗り}です。\n先ほどお電話にてご案内した資料をお送りいたします。\n下記の URL よりご確認ください。\n\n{URL}\n\nご不明な点がございましたら、お気軽にご連絡ください。\n何卒よろしくお願いいたします。";
-  const isMail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || "").trim());
+  const isMail = (v) => /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(v || "").trim());
   // 宛先は画面と同じ探し方（mcmail.js の leadMails）の先頭。前はここだけ別の探し方で、SF のリードの今の Email を見ていなかった
   async function leadFor(req, id, { withMails = false } = {}) {
     const lead = (await P().query(`SELECT * FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
@@ -4094,6 +4097,12 @@ export function registerMcCall(app, deps) {
     // CSV の中身は data に入れない（重複の鍵の作り直しなど、ほかの使い道の動きを変えないため）。メールを探すときだけ見る
     const sm = await sfMailOf(req, lead, sf);
     return { lead, data, sf, mails: leadMails({ lead, data: lead.src === "csv" ? lead.data || {} : data, sf, sfEmail: sm.email }), mailErr: sm.err };
+  }
+  async function requiredDocCc(req) {
+    const email = me(req);
+    const [members, users] = await Promise.all([listMembers(), listUsers()]);
+    const sender = users.find((u) => String(u.email).toLowerCase() === email);
+    return docTeamCc({ email, name: sender?.name }, members);
   }
   async function docSettings() {
     const st = await getSettings().catch(() => ({}));
@@ -4195,6 +4204,55 @@ export function registerMcCall(app, deps) {
     roomDocsCache = { at: Date.now(), docs };
     return docs;
   }
+  async function makeDocRoom(lead, sender, doc) {
+    const room = await docRoom("POST", "/admin/rooms", {
+      company_name: String(lead.company || "").trim(), contact_name: lead.gate?.name || lead.person || null,
+      owner: sender, message: null, cta_url: null, expires_days: 30, sf_opportunity_id: null, sf_account_id: null,
+      items: [{ document_id: doc.id, downloadable: doc.kind === "summary" }]
+    });
+    const url = URL.canParse(room?.url) && new URL(room.url);
+    if (!url || !["https:", "http:"].includes(url.protocol)) throw new Error("DocRoomから有効なURLを取得できませんでした");
+    return url.href;
+  }
+
+  registerSequences(app, {
+    P, ensure, guard, me, publicUrl: (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/$/, ""),
+    async recipientFor(req, id) {
+      const {lead, mails} = await leadFor(req, id, {withMails:true});
+      if (lead.done || lead.dup_of || (lead.assigned_to && lead.assigned_to.toLowerCase() !== me(req)))
+        throw new Error("対象外または他の担当者のリードです");
+      req.sequenceOwners ??= (async () => {
+        const bm = await balesMain();
+        if (!bm) return {};
+        const [name, index] = await Promise.all([todayOwnerOf(me(req), bm), mcBalesOwnerIndex(bm.listKey, bm.col)]);
+        return {name, index};
+      })();
+      const owners = await req.sequenceOwners;
+      if (mcOwnedByOther(owners.index, owners.name, lead)) throw new Error("BALESでは他の担当者のリードです");
+      if (await approachBanHitLead(lead)) throw new Error("アプローチ禁止です");
+      const to = String(mails[0]?.addr || "").trim().toLowerCase();
+      if (!isMail(to)) throw new Error("有効な宛先がありません");
+      if (await mcSequenceOptedOut(to)) throw new Error("配信停止済みの宛先です");
+      return {lead,to};
+    },
+    async identity(req) {
+      if (req.impersonatorFrom || !await googleConnected(me(req))) throw new Error("本人としてログインし、Googleを連携してください");
+      const [sender, sig, cc] = await Promise.all([senderOf(req),mailSig(req),requiredDocCc(req)]);
+      return {...sender,sig,cc};
+    },
+    async documentFor(id) {
+      const doc = (await roomDocs()).find(d => d.id === id);
+      if (!doc) throw new Error("選択したDocRoom資料が見つかりません");
+      return doc;
+    },
+    createRoom: (lead,who,doc) => makeDocRoom(lead,who.name || who.u,doc),
+    render(step,lead,who,doc) {
+      const values = {担当者:lead.gate?.name || lead.person || "ご担当者",会社名:lead.company || "",名乗り:who.nanori,
+        名字:who.sei, 差出人の会社名:who.company, 差出人:who.name, 資料名:doc?.name || ""};
+      const fill = t => nanoriFix(t).replace(/\{(担当者|会社名|名乗り|名字|差出人の会社名|差出人|資料名)\}/g,(_,key)=>values[key]);
+      return {...step,subject:fill(step.subject),body:withSig(fill(step.body),{company:lead.company,sig:who.sig})};
+    }
+  });
   app.get("/api/mccall/doc-settings", guard(async (req, res) => {
     let docs = [], docErr = "";
     try { docs = await roomDocs(); } catch (e) { docErr = e.message; }
@@ -4218,14 +4276,15 @@ export function registerMcCall(app, deps) {
       if (!docs.length) return res.status(400).json({ error: "送れる資料がまだ doc-room に登録されていません。doc-room の管理画面（/console/）で資料を登録してください" });
       const conf = await docSettings();
       const want = String((req.body && req.body.docId) || conf.defaultDocId || "");
-      const doc = docs.find((d) => d.id === want) || docs[0];
+      const doc = docs.find((d) => d.id === want) || (!req.body?.docId && docs[0]);
+      if (!doc) return res.status(400).json({ error: "選択した資料が見つかりません。資料一覧を開き直してください。" });
       const company = String(lead.company || "").trim(); const person = String((lead.gate && lead.gate.name) || lead.person || "").trim();
       // ヒアリングで聞いたメール → MOCHICALL で直したメール → SF → 元のデータ、の順（mcmail.js）
       const to = mails.length ? mails[0].addr : "";
       const s = await senderOf(req); const sender = s.name;
       const fill = (t) => nanoriFix(t).replace(/\{担当者\}/g, person || "ご担当者").replace(/\{会社名\}/g, company).replace(/\{名乗り\}/g, s.nanori).replace(/\{名字\}/g, s.sei)
         .replace(/\{差出人の会社名\}/g, s.company).replace(/\{差出人\}/g, sender).replace(/\{資料名\}/g, doc.name || "ご案内資料");
-      res.json({ ok: true, to, cc: conf.cc, company, person, nanori: s.nanori, subject: fill(conf.subject), body: withSig(fill(conf.body), { company, sig: await mailSig(req) }), docId: doc.id, docName: doc.name,
+      res.json({ ok: true, to, teamCc: await requiredDocCc(req), cc: conf.cc, company, person, nanori: s.nanori, subject: fill(conf.subject), body: withSig(fill(conf.body), { company, sig: await mailSig(req) }), docId: doc.id, docName: doc.name,
         docs: docs.map((d) => ({ id: d.id, name: d.name })), google: await googleConnected(me(req)).catch(() => false),
         warn: to ? "" : `この会社のメールアドレスが見つかりませんでした。宛先を入れてください${mailErr ? `（${mailErr}）` : ""}` });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -4239,26 +4298,24 @@ export function registerMcCall(app, deps) {
       if (!isMail(to)) return res.status(400).json({ error: "宛先のメールアドレスを正しく入れてください" });
       if (!subject || !body) return res.status(400).json({ error: "件名と本文を入れてください" });
       if (!(await googleConnected(u).catch(() => false))) return res.status(400).json({ error: "あなたの Google 連携がまだです。設定 → 外部連携 → Google でつないでから、もう一度送ってください" });
-      const cc = [...new Set(String(b.cc || "").split(/[,\s、]+/).filter(isMail).map((x) => x.toLowerCase()))].filter((x) => x !== to.toLowerCase() && x !== u).join(", ");
+      const teamCc = await requiredDocCc(req);
+      if (teamCc.includes(to.toLowerCase())) return res.status(400).json({ error: "宛先がチーム社員のCCと重複しています。送付先を確認してください。" });
+      const extra = String(b.cc || "").toLowerCase().split(/[,\s、]+/).filter(Boolean);
+      if (extra.some((email) => !isMail(email))) return res.status(400).json({ error: "追加CCのメールアドレスを確認してください。" });
+      const cc = [...new Set([...teamCc, ...extra])].filter((email) => email !== to.toLowerCase() && email !== u).join(", ");
       // doc-room にこの会社のルームを作る。作れなければメールは送らない（URL の無いメールを出さない）
       const doc = (await roomDocs()).find((d) => d.id === String(b.docId || ""));
       if (!doc) return res.status(400).json({ error: "選んだ資料が doc-room に見つかりません。画面を開き直して、資料を選び直してください" });
       const sender = (await nameMap()).get(u) || u;
-      let room;
-      try {
-        room = await docRoom("POST", "/admin/rooms", { company_name: String(lead.company || "").trim(), contact_name: String((lead.gate && lead.gate.name) || lead.person || "").trim() || null,
-          owner: sender, message: null, cta_url: null, expires_days: 30, sf_opportunity_id: null, sf_account_id: null,
-          items: [{ document_id: doc.id, downloadable: doc.kind === "summary" }] });
-      } catch (e) { return res.status(e.status || 502).json({ error: `資料のルームを作れなかったので、メールは送っていません（${e.message}）` }); }
-      const url = String(room && room.url || "");
-      if (!url) return res.status(502).json({ error: "doc-room からルームの URL が返ってこなかったので、メールは送っていません" });
+      const url = await makeDocRoom(lead, sender, doc);
       const docName = doc.name;
       // {URL} を消してしまっていても、URL の無いメールにならないよう末尾に足す
       body = /\{URL\}/.test(body) ? body.replace(/\{URL\}/g, url) : `${body}\n\n${url}`;
       try { await gmailSend(u, { to, subject, bodyText: body, cc }); }
       catch (e) { return res.status(500).json({ error: e.needScope ? "Gmail で送る許可がありません。設定 → 外部連携 → Google を一度外して、もう一度つなぎ、Gmail の項目を許可してください" : `送れませんでした：${String(e.message).slice(0, 120)}` }); }
       const row = (await P().query(`INSERT INTO mc_doc_sends (lead_id, sender, to_addr, cc, subject, url, doc_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200)])).rows[0];
+        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200)]).catch(() => ({ rows: [] }))).rows[0];
+      if (!row) return res.json({ ok: true, to, sf: "送信は完了しました。送付履歴とSFへの記録に失敗したため、再送せず管理者に連絡してください" });
       // SF のリードに「資料送付」の活動を残す。書けなかったら sf_err に残し、画面にも返す（黙って失敗しない＝ルール5）
       let sfNote = "";
       if (lead.sf_lead_id && /^00Q[0-9A-Za-z]{12,15}$/.test(lead.sf_lead_id)) {

@@ -11472,6 +11472,10 @@ export async function mailmagaSendByToken(token) {
   if (!pool || !token) return null;
   try {
     await ensureMailmaga();
+    if (/^seq-[a-f0-9-]{36}$/i.test(token)) {
+      const { rows } = await pool.query("SELECT recipient AS email, true AS mc_sequence FROM mc_mail_sequence WHERE optout_token=$1 AND status<>'draft'", [token.slice(4)]);
+      return rows[0] || null;
+    }
     const { rows } = await pool.query(`SELECT * FROM mailmaga_sends WHERE token=$1`, [token]);
     return rows[0] || null;
   } catch { return null; }
@@ -14472,6 +14476,12 @@ export async function mcBalesWriteTodo(listKey, limit = 40, only = "") {
   const c = (await pool.query(`SELECT count(*) FILTER (WHERE w_at IS NULL)::int AS left, count(*)::int AS all FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 AND sf IS NOT NULL AND sf ? 'lead'`, [listKey, l.run_at])).rows[0];
   return { items, left: c.left, all: c.all };
 }
+export async function mcSequenceOptedOut(email) {
+  await ensureMailmaga();
+  const { rowCount } = await pool.query("SELECT 1 FROM mail_optout WHERE email=lower(trim($1))", [email]);
+  return rowCount > 0;
+}
+
 export async function mcBalesWritten(listKey, items) {
   if (!pool || !items.length) return 0; await ensureMcBales();
   // 拡張機能はリード番号（callTargetId）で返してくるので、行の印でもリード番号でも当てる

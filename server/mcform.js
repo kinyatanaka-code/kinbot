@@ -30,6 +30,16 @@ const CONTACT_HREF = /contact|inquiry|enquiry|toiawase|otoiawase|form/i;
 const NOT_CONTACT = /recruit|saiyo|entry|career|job|採用|求人|エントリー|応募|mailto:|tel:|privacy|プライバシー/i;
 const DONE_TX = /ありがとうございま|送信(が|を)?完了|送信いたしました|送信しました|送信されました|受け?付け?(い?たし)?ました|受付(が|を)?完了|お問い?合わ?せを受け|thank\s*you|thanks/i;
 const ERR_TX = /入力してください|選択してください|必須項目です|正しく入力|入力に誤り|入力されていません|エラーがあります|is required|invalid/i;
+// ASUMO のフォーム下調べと同じく、窓口に明記された営業拒否を入力・送信の前に読む。
+const SALES_REFUSAL = /(?:営業(?:目的|活動)?|セールス|勧誘|売り込み|サービスのご提案)[^。！？\n]{0,22}(?:お断[りわ]|ご遠慮|禁止|受け付けて(?:おり|い)ません)|\bno unsolicited (?:sales|marketing)\b/i;
+async function checkSalesNotice(page) {
+  for (const frame of page.frames()) {
+    if (frame.isDetached()) continue;
+    const text = await frame.evaluate(() => document.body?.innerText || "");
+    const notice = text.match(SALES_REFUSAL);
+    if (notice) throw Object.assign(new Error(`営業連絡を受け付けていない窓口です（${notice[0]}）`), { salesRefusal: true });
+  }
+}
 
 // 欄の見出し・name などから、何を入れる欄かを決める（上から順に当てる）
 function roleOf(f) {
@@ -140,6 +150,7 @@ async function scanFrames(page) {
 async function findContact(page, web, say) {
   await page.goto(web, { waitUntil: "domcontentloaded", timeout: 25000 });
   await page.waitForTimeout(1500);
+  await checkSalesNotice(page);
   let scan = await scanFrames(page);
   if (scan) return { url: page.url(), scan };
   const links = await within(page.evaluate(() => [...document.querySelectorAll("a[href]")].map((a) => ({ href: a.href, t: (a.innerText || a.getAttribute("title") || (a.querySelector("img") || {}).alt || "").replace(/\s+/g, " ").trim().slice(0, 40) }))), 10000, []);
@@ -151,6 +162,7 @@ async function findContact(page, web, say) {
   for (const c of cands) {
     say(`問い合わせページらしいところを開きます：${c.t || c.href}`);
     try { await page.goto(c.href, { waitUntil: "domcontentloaded", timeout: 20000 }); await page.waitForTimeout(1500); } catch { continue; }
+    await checkSalesNotice(page);
     scan = await scanFrames(page);
     if (scan) return { url: page.url(), scan };
   }
@@ -260,6 +272,7 @@ async function submit(page, frame, say, st = {}) {
   // 相手のページが分析のタグなどで通信し続けると networkidle にならないので、待つのは8秒まで
   const settle = async () => { await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {}); await page.waitForTimeout(1500); };
   const SEND = /送信|確認|次へ|進む|submit|send|confirm|入力内容|問い?合わ?せる/i;
+  await checkSalesNotice(page);
   const first = await clickSend(frame, SEND, "form:has([data-kbf])");
   if (!first) return { status: "failed", note: "送信のボタンが見つかりませんでした" };
   say(`「${first}」を押しました`);
@@ -268,6 +281,7 @@ async function submit(page, frame, say, st = {}) {
   if (DONE_TX.test(tx)) return { status: "sent", note: snippet(tx, DONE_TX) };
   // 確認画面：「送信」「この内容で送る」を押す（入力欄が残っていてエラーが出ているなら止める）
   if (ERR_TX.test(tx) && (await scanFrames(page))) return { status: "failed", note: `入力のエラーが出ました：${snippet(tx, ERR_TX)}` };
+  await checkSalesNotice(page);
   for (const fr of page.frames()) {
     if (fr.isDetached()) continue;
     const t2 = await clickSend(fr, /送信|この内容で|送る|submit|send/i, "form");
@@ -341,6 +355,7 @@ async function formWork({ web, url, mode, P }, st, say, log) {
       const why = String(e.message || e).split("\n")[0].slice(0, 160);
       // 送信を押したあとの失敗は、届いているかもしれないので「分からない」にする
       if (st.pressed) return { ok: true, status: "unsure", note: `送信を押したあと、相手のページで問題が起きました（${why}）。届いたかは相手のページで確かめてください`, log };
+      if (e.salesRefusal) return { ok: false, status: "failed", error: why, log };
       return { ok: false, error: `フォームを開けませんでした：${why}`, log };
     }
 }
