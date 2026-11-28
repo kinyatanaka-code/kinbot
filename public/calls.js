@@ -8395,7 +8395,7 @@ function nmRenderCards() {
     // ステージ別（すべてのリストから）（2026-11-26 田中さん「ステージ別のリストを作りたい。かける（ステージが空白・-・NEW・担当者未接触・コネクト情報獲得・ジャッジ）、リサイクル、アーカイブ。すべてのリストから」）
     //   押すと、そのステージのリードを1つの表で開く（リストそのものは動かさない）
     { const sa = _nmStage.all || {};
-      html += `<div class="nm-sec"><div class="nm-sec-h">ステージ別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">すべてのリスト（非表示も含む）から</span></div><div class="nm-grid">`
+      html += `<div class="nm-sec"><div class="nm-sec-h">内訳<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">すべてのリスト（非表示も含む）をステージで分けたもの</span></div><div class="nm-grid">`
         + nmSpecialCard("kakeru", "かける", sa.kakeru, "ステージが空白・-・NEW・新規・担当者未接触・コネクト情報獲得・ジャッジ・コールド・潜在顧客（従業員数100〜500）")
         + nmStageGrpCard("recycle", "リサイクル", sa.recycle, "ステージ＝リサイクル（従業員数100〜500）。押すと新規／過去失注")
         + nmSpecialCard("archive", "アーカイブ", sa.archive, "ステージ＝アーカイブ・使われていない番号")
@@ -8419,7 +8419,17 @@ function nmRenderCards() {
             + nmSpecialCard("unassignednew", "未割り当て・新規", sa.unassignedNew, "従業員数100〜500・かけるステージ・クロスの失注0回")
             + nmSpecialCard("unassignedpast", "未割り当て・過去失注", sa.unassignedPast, "従業員数100〜500・かけるステージ・クロスの失注1〜3回") + `</div>`
           : "")
-        + `</div>`; }
+        + `</div>`;
+      //   リスト別（2026-11-28 田中さん）：リストの名前で種類に分ける。押すとその種類のリストが並ぶ。どれにも当てはまらないものは「未分類リスト」
+      { const ev2 = [..._nmLists, ..._nmHiddenLists]; const evIds2 = new Set(ev2.map((x) => String(x.id)));
+        const extraN2 = Object.entries(sa.byList || {}).filter(([k]) => !evIds2.has(k)).reduce((s0, [, v]) => s0 + Number(v || 0), 0);
+        const agg = new Map(NM_LIST_KINDS.map((k) => [k[0], { n: 0, lists: 0 }]));
+        for (const x of ev2) { const k = nmListKind(x.name); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; }
+        agg.get("未分類リスト").n += extraN2;
+        html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの</span></div><div class="nm-grid">`
+          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-owner="__kind__:${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div><div class="nm-card-sub">${a.lists} リスト</div></button>`; }).join("")
+          + `</div></div>`; }
+    }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
   }
   //   ステージ別より下（チームごとのメンバー・その他・ナーチャリングなど）は、いったん出さない（2026-11-28 田中さん「ここ以外は一回非表示で」）。NM_ONLY_STAGE を false で戻る
@@ -8500,7 +8510,7 @@ function nmRenderCards() {
     if (c.dataset.folder) { _nmSel = { type: "folder", key: c.dataset.folder, name: c.dataset.folder }; nmRenderDetail(); return; }   // リストの種類（フォルダ）
     if (c.dataset.group) { _nmSel = { type: "group", key: c.dataset.group, name: c.dataset.gname }; nmRenderDetail(); return; }       // リストの種類（グループ）
     if (c.dataset.special) _nmSel = { type: "special", key: c.dataset.special, member: c.dataset.member || "", name: c.dataset.mname || "" };
-    else _nmSel = { type: "owner", key: c.dataset.owner, name: c.dataset.owner === "__all__" ? "全リスト" : c.dataset.owner === "__every__" ? "すべてのリスト（非表示も含む）" : nmMemberName(c.dataset.owner) };
+    else _nmSel = { type: "owner", key: c.dataset.owner, name: c.dataset.owner === "__all__" ? "全リスト" : c.dataset.owner === "__every__" ? "すべてのリスト（非表示も含む）" : String(c.dataset.owner).startsWith("__kind__:") ? String(c.dataset.owner).slice(9) : nmMemberName(c.dataset.owner) };
     nmRenderDetail();
   }));
 }
@@ -8684,6 +8694,21 @@ let _nmStageGrp = "";
 function nmStageGrpCard(key, name, n, sub) { const on = _nmStageGrp === key; return `<button type="button" class="nm-card" data-stagegrp="${key}"${on ? ' style="border-color:#1d9e75;box-shadow:0 0 0 2px #5DCAA5 inset"' : ""}><div class="nm-card-name">${esc(name)}<svg viewBox="0 0 24 24" width="12" height="12" style="margin-left:4px;vertical-align:-1px;transform:rotate(${on ? 180 : 0}deg)" fill="none" stroke="#1d9e75" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${Number(n || 0).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`; }
 const NM_SHOW_PAST_SECTIONS = false;   // ナーチャリング・過去リスト・過去の失注の段（2026-11-28 いったん非表示）
 var _nmCutAt = -1;
+// リスト別の種類（2026-11-28 田中さん）。上から順に、リストの名前で決める（MO失注は過去失注より先・過去失注はクロスより先）
+const NM_LIST_KINDS = [
+  ["新卒リスト", /新卒/], ["フロッグリスト", /フロッグ/], ["LINEリスト", /LINE/i], ["クロスリスト", null], ["メルマガリスト", /メルマガ/],
+  ["検証リスト", /検証/], ["MO失注リスト", /MO.{0,3}失注|MO過去失注/], ["MOユーザーリスト", /MOユーザー/], ["MO解約リスト", /MO解約/],
+  ["過去失注リスト", /過去失注|過去の失注|過去リスト|失注/], ["未分類リスト", null],
+];
+function nmListKind(name) {
+  const n = String(name || "");
+  //   MO の3種類と過去失注は、ほかより先に見る（「クロス失注」は過去失注、「MO失注」は MO失注）
+  for (const k of ["MO失注リスト", "MOユーザーリスト", "MO解約リスト"]) { const r = NM_LIST_KINDS.find((x) => x[0] === k)[1]; if (r.test(n)) return k; }
+  if (/過去失注|過去の失注|過去リスト|失注/.test(n)) return "過去失注リスト";
+  for (const [k, r] of NM_LIST_KINDS) { if (r && r.test(n)) return k; }
+  if (/クロス/.test(n)) return "クロスリスト";
+  return "未分類リスト";
+}
 const NM_ONLY_STAGE = true;   // リスト管理は「全体（すべてのリスト）」と「ステージ別」だけ出す（2026-11-28 いったん）
 var _nmStageCutAt = -1;
 function nmSpecialCard(key, name, n, sub) { return `<button type="button" class="nm-card" data-special="${key}"><div class="nm-card-name">${esc(name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${Number(n || 0).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`; }
@@ -8770,6 +8795,7 @@ function nmRenderDetail() {
     if (_nmSel.type === "owner") {
       if (_nmSel.key === "__other__") return arr.filter((x) => !String(x.owner || "").trim() && !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
       if (_nmSel.key === "__every__") return arr;   // すべてのリスト：表示・非表示・アーカイブ・リサイクルを全部
+      if (String(_nmSel.key).startsWith("__kind__:")) { const k = String(_nmSel.key).slice(9); return arr.filter((x) => nmListKind(x.name) === k); }   // リスト別
       if (_nmSel.key === "__all__") return arr.filter((x) => !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()) && (!_nmSel.sub || _nmSel.sub === "__flat__" || nmNameKey(x.name) === _nmSel.sub));
       return arr.filter((x) => String(x.owner || "").toLowerCase() === String(_nmSel.key).toLowerCase());
     }
@@ -8788,7 +8814,7 @@ function nmRenderDetail() {
   // 【ナーチャリング】〇〇 のような入れ物のリストは、このまとめのカードに含めて、個別のカードには出さない。
   const isNurList = (x) => /【\s*ナーチャリング\s*】/.test(String(x.name || "")) || /ナーチャリング/.test(String(x.group_name || ""));
   let nurCard = "", todayCard = "";
-  if (_nmSel.type === "owner" && _nmSel.key !== "__other__" && _nmSel.key !== "__all__" && _nmSel.key !== "__every__") {
+  if (_nmSel.type === "owner" && _nmSel.key !== "__other__" && _nmSel.key !== "__all__" && _nmSel.key !== "__every__" && !String(_nmSel.key).startsWith("__kind__:")) {
     const parts = [];
     let nurTotal = 0;
     for (const x of ls) {
@@ -13356,7 +13382,7 @@ async function nmEnsureSlots() {
 function nmSlotCards() {
   nmEnsureSlots();
   return "";   // 枠は本物のリストとして作るので、空の枠のカードは出さない（2026-11-09）
-  if (!_nmSel || _nmSel.type !== "owner" || ["__other__", "__all__", "__every__"].includes(_nmSel.key)) return "";
+  if (!_nmSel || _nmSel.type !== "owner" || ["__other__", "__all__", "__every__"].includes(_nmSel.key) || String(_nmSel.key).startsWith("__kind__:")) return "";
   if (!_nmTree) { nmLoadTree().then(() => { if (_nmSel && _nmSel.type === "owner") nmRenderDetail(); }); return ""; }
   const me = String(_nmSel.key || "").toLowerCase();
   const mine = _nmLists.filter((x) => String(x.owner || "").toLowerCase() === me);
