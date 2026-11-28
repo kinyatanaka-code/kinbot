@@ -8494,7 +8494,7 @@ function nmRenderCards() {
           const tot = ls.reduce((s0, x) => s0 + Number(x.全部 || 0), 0);
           const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
-          return `<button type="button" class="nm-card" data-owner="${esc(ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
+          return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
         const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
         html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝全件。アポ率は直近3か月</span></div>`
           + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
@@ -8572,6 +8572,7 @@ function nmRenderCards() {
   nmFetchClSummary();   // カードの件数（今月かける・月別）を後追いで更新
   body.querySelectorAll(".nm-card").forEach((c) => c.addEventListener("click", () => {
     _nmChosen = new Set();
+    if (c.dataset.mowners) { _nmSel = { type: "mkind", owners: c.dataset.mowners.split(","), name: c.dataset.mname || "" }; nmRenderDetail(); return; }   // メンバー別：その人のリスト別のページ
     if (c.dataset.kindopen) { _nmSel = { type: "kind", key: c.dataset.kindopen, name: c.dataset.kindopen }; nmRenderDetail(); return; }   // リスト別：その種類のページを開く（内訳が並ぶ）
     if (c.dataset.bk) { nmGoEditVirtual(`bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || "リスト別", ""); return; }   // リスト別の内訳の箱を開く
     if (c.dataset.stagegrp) { _nmStageGrp = _nmStageGrp === c.dataset.stagegrp ? "" : c.dataset.stagegrp; nmRenderCards(); return; }   // まとめカード：内訳を開く／閉じる
@@ -8836,17 +8837,37 @@ function nmRenderKind(body) {
   const ids = mine.map((x) => String(x.id));
   if (k === "未分類リスト") for (const id of Object.keys(sa.byList || {})) if (!evIds.has(id)) ids.push(id);   // 共有リスト（アーカイブ・リサイクル）
   const bl = sa.byListB || {};
-  const bk = (sa.byKind || {})[k];
+  //   メンバー別から来たときは、その人のリストだけで数える
+  const ows = _nmSel.owners || null;
+  const sumOwn = () => { const o = { total: 0, kakeru: 0, recycle: 0, archive: 0, qualified: 0, taishogai: 0 }; for (const w of ows) { const x = ((sa.byOwnerKind || {})[String(w).toLowerCase()] || {})[k]; if (x) for (const f in o) o[f] += Number(x[f] || 0); } return o; };
+  const bk = ows ? sumOwn() : (sa.byKind || {})[k];
   const sm = (b) => bk ? Number(bk[b] || 0) : ids.reduce((s0, id) => s0 + Number((bl[id] || {})[b] || 0), 0);
   const total = bk ? Number(bk.total || 0) : ids.reduce((s0, id) => s0 + Number((sa.byList || {})[id] || 0), 0);
   const B = [["kakeru", "かける", "ステージが空白・NEW・担当者未接触など（従業員数100〜500）"], ["recycle", "リサイクル", "ステージ＝リサイクル（従業員数100〜500）"], ["archive", "アーカイブ", "ステージ＝アーカイブ・使われていない番号"], ["qualified", "Qualified", "ステージ＝Qualified・コンバート"], ["taishogai", "対象外", "アプローチ禁止・従業員数が対象外など"]];
   const lids = ids.join(",");
-  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件・${ids.length} リスト${k === "過去失注リスト" && bk && bk.moved ? `（未分類・MO失注・MO解約・MOユーザーのリストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${["未分類リスト", "MO失注リスト", "MO解約リスト", "MOユーザーリスト"].includes(k) ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${ows ? esc(_nmSel.mname || "") + "・" : ""}${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件${ows ? "" : `・${ids.length} リスト`}${k === "過去失注リスト" && bk && bk.moved ? `（未分類・MO失注・MO解約・MOユーザーのリストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${["未分類リスト", "MO失注リスト", "MO解約リスト", "MOユーザーリスト"].includes(k) ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
     <div class="nm-sec"><div class="nm-sec-h">内訳<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(k)}をステージで分けたもの</span></div><div class="nm-grid">`
     + B.map(([b, l, sub]) => `<button type="button" class="nm-card" data-bk="${b}" data-lids="${esc(lids)}" data-bktitle="${esc(k)}・${esc(l)}"><div class="nm-card-name">${esc(l)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${sm(b).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`).join("")
     + `</div></div>`;
-  $("kdBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
-  body.querySelectorAll("[data-bk]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(bk ? `bkk:${c.dataset.bk}:${k}` : `bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || k, "")));
+  $("kdBack").addEventListener("click", () => { if (ows) { _nmSel = { type: "mkind", owners: ows, name: _nmSel.mname || "" }; nmRenderDetail(); } else { _nmSel = null; nmRenderCards(); } });
+  body.querySelectorAll("[data-bk]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(ows ? `bko:${c.dataset.bk}:${k}:${ows.join(",")}` : bk ? `bkk:${c.dataset.bk}:${k}` : `bk:${c.dataset.bk}:${c.dataset.lids}`, (ows ? (_nmSel.mname || "") + "・" : "") + (c.dataset.bktitle || k), "")));
+}
+// メンバー別のページ（2026-11-29 田中さん「メンバー別のリストの中は、このページの新規リスト・過去失注リストが出てくるように」）
+//   その人のリストだけで、リスト別（新規リスト・過去失注リスト）のカードを並べる。カードを押すと、その人のその種類の内訳
+function nmRenderMemberKinds(body) {
+  const sa = (_nmStage && _nmStage.all) || {}; const ows = (_nmSel.owners || []).map((x) => String(x).toLowerCase()); const nm = _nmSel.name || "";
+  const ev = [..._nmLists, ..._nmHiddenLists].filter((x) => ows.includes(String(x.owner || "").toLowerCase()));
+  const sumK = (k) => { const o = { total: 0, kakeru: 0 }; for (const w of ows) { const x = ((sa.byOwnerKind || {})[w] || {})[k]; if (x) { o.total += Number(x.total || 0); o.kakeru += Number(x.kakeru || 0); } } return o; };
+  const rate = (k) => { let c0 = 0, ap = 0; for (const x of ev) { if (nmKindOf(x) !== k) continue; const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } } return { c0, ap }; };
+  const card = (k) => { const a = sumK(k); const r = rate(k);
+    return `<button type="button" class="nm-card" data-mkind="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${a.kakeru.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${a.total.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${r.c0.toLocaleString()}・アポ ${r.ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${r.c0 ? (r.ap / r.c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
+  const PAST = ["過去失注リスト"]; const NEW = NM_LIST_KINDS.map((x) => x[0]).filter((k) => !PAST.includes(k));
+  const sub = (t, ks) => { const tot = ks.reduce((s0, k) => s0 + sumK(k).total, 0), rem = ks.reduce((s0, k) => s0 + sumK(k).kakeru, 0);
+    return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}<span style="font-weight:500;color:#6b857b;margin-left:8px">残 ${rem.toLocaleString()} / ${tot.toLocaleString()}件</span></div><div class="nm-grid">${ks.map(card).join("")}</div>`; };
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}<span class="nm-detail-n">${ev.length} リスト</span></div></div>
+    <div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(nm)}さんが持っているリスト。残＝かける、分母＝全件。アポ率は直近3か月</span></div>${sub("新規リスト", NEW)}${sub("過去失注リスト", PAST)}</div>`;
+  $("mkBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
+  body.querySelectorAll("[data-mkind]").forEach((c) => c.addEventListener("click", () => { _nmSel = { type: "kind", key: c.dataset.mkind, name: c.dataset.mkind, owners: ows, mname: nm }; nmRenderDetail(); }));
 }
 function nmRenderSpecial(body) {
   const info = {
@@ -8890,6 +8911,7 @@ function nmRenderDetail() {
   const body = $("nmBody"); if (!body || !_nmSel) return;
   if (_nmSel.type === "special") return nmRenderSpecial(body);
   if (_nmSel.type === "kind") return nmRenderKind(body);
+  if (_nmSel.type === "mkind") return nmRenderMemberKinds(body);
   if (_nmSel.type === "owner" && _nmSel.key === "__all__" && !_nmSel.sub) return nmRenderAllGroups(body);
   if (_nmSel.type === "folder") return nmRenderFolder(body);
   if (_nmSel.type === "group" && _nmSel.key !== "__none__" && !_nmSel.flat) return nmRenderGroupDist(body);

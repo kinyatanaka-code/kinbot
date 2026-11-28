@@ -4567,7 +4567,7 @@ export const UNASSIGNED_LIST_SQL = `(COALESCE(btrim(cl.owner),'') = '' AND NOT C
 export async function stageLeadsLight() {
   if (!pool) return [];
   await pool.query(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS list_kind TEXT, ADD COLUMN IF NOT EXISTS list_cat TEXT`).catch(() => {});
-  const { rows } = await pool.query(`SELECT t.id, t.lead_id, t.phone, t.company, t.stage, t.status, t.employees, t.list_id, cl.name AS list_name, cl.list_kind, (t.list_id IS NOT NULL AND ${UNASSIGNED_LIST_SQL}) AS unassigned, CASE WHEN COALESCE(t.stage,'') ILIKE '%リサイクル%' THEN (SELECT cl.memo FROM call_logs cl WHERE cl.target_id = t.id AND coalesce(btrim(cl.memo),'') <> '' ORDER BY cl.at DESC LIMIT 1) END AS last_memo FROM call_targets t LEFT JOIN call_lists cl ON cl.id = t.list_id WHERE ${KC_INLIST_SQL}`);   // すべてのリストと同じ母数（閉じていないリストのもの）（2026-11-28）
+  const { rows } = await pool.query(`SELECT t.id, t.lead_id, t.phone, t.company, t.stage, t.status, t.employees, t.list_id, cl.name AS list_name, cl.list_kind, cl.owner AS list_owner, (t.list_id IS NOT NULL AND ${UNASSIGNED_LIST_SQL}) AS unassigned, CASE WHEN COALESCE(t.stage,'') ILIKE '%リサイクル%' THEN (SELECT cl.memo FROM call_logs cl WHERE cl.target_id = t.id AND coalesce(btrim(cl.memo),'') <> '' ORDER BY cl.at DESC LIMIT 1) END AS last_memo FROM call_targets t LEFT JOIN call_lists cl ON cl.id = t.list_id WHERE ${KC_INLIST_SQL}`);   // すべてのリストと同じ母数（閉じていないリストのもの）（2026-11-28）
   return rows;
 }
 export async function stageSummaryCounts() {
