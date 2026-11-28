@@ -8470,8 +8470,10 @@ function nmRenderCards() {
         for (const x of ev2) { const k = nmKindOf(x); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; a.ids.push(String(x.id)); }
         agg.get("未分類リスト").n += extraN2;
         for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
-        html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの</span></div><div class="nm-grid">`
-          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div><div class="nm-card-sub">${a.lists} リスト</div></button>`; }).join("")
+        html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの。コール数・アポ率は直近3か月にそのリストの中でかけた分</span></div><div class="nm-grid">`
+          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div>${(() => { // コール数とアポ率（直近3か月・そのリストの中でかけた分）（2026-11-29 田中さん「リスト数ではなく、このリストの中でのコール数とアポ率」）
+              let c0 = 0, ap = 0; for (const id of a.ids) { const r = _nmRates && _nmRates.byList && _nmRates.byList[id]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
+              return `<div class="nm-card-sub">コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}・<b style="color:#0d5b47">アポ率 ${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}</button>`; }).join("")
           + `</div>`
           + `</div>`; }
     }
