@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" />
-    <link rel="stylesheet" href="style.css?v=20261128m" />
+    <link rel="stylesheet" href="style.css?v=20261128n" />
   </head>
   <body class="kc-body">
     <div class="app">
@@ -532,7 +532,7 @@
               <p class="note">メンバー別／グループ別にリストを見て、その場で<b>非表示</b>にしたり<b>別の人へ割り振り</b>できます。<br>
               <b>もとになるSalesforceのレポートは変わりません。</b>非表示にしても、Salesforce側のリードはそのまま残ります。</p>
               <div class="nm-head">
-                <span class="ed3-seg" id="nmModeSeg"><button type="button" data-nmmode="owner" class="active">メンバー別</button><button type="button" data-nmmode="group">グループ別</button></span>
+                <!-- メンバー別／グループ別の切り替えは使わない（2026-11-28 田中さん「いらない」） --><span class="ed3-seg" id="nmModeSeg" hidden style="display:none"><button type="button" data-nmmode="owner" class="active">メンバー別</button><button type="button" data-nmmode="group">グループ別</button></span>
                 <button type="button" class="btn ghost" id="nmReload">更新</button>
                 <button type="button" class="btn" id="nmMakeBtn">＋ 新しいリストを作る</button>
                 <button type="button" class="btn ghost" id="nmRevertNurture" title="今ナーチャリングリストに入っているリードを、全員ぶん元のリストへ戻します（最初に一度だけ実行）">ナーチャリングを元に戻す</button>
@@ -661,10 +661,10 @@
         </main>
       </div>
     </div>
-    <script src="sf-data.js?v=20261128m"></script>
-    <script src="caseshare.js?v=20261128m"></script>
-    <script src="calls.js?v=20261128m"></script>
-    <script src="nav.js?v=20261128m"></script>
+    <script src="sf-data.js?v=20261128n"></script>
+    <script src="caseshare.js?v=20261128n"></script>
+    <script src="calls.js?v=20261128n"></script>
+    <script src="nav.js?v=20261128n"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
