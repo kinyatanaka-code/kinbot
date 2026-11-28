@@ -8403,7 +8403,7 @@ function nmRenderCards() {
         + nmSpecialCard("taishogai", "対象外", sa.taishogai, "アプローチ禁止の会社、従業員数が空白・-・99以下・501以上、協同組合・病院・市役所、未割り当ての失注4回以上")
         // 未割り当てのリストの、かけるステージ・従業員数100〜500を、失注の回数で分けたもの（2026-11-27 田中さん「さっきの未割当をステージ別に移動させて」）
         //   リサイクル・未割り当ては1枚にまとめ、押すと「新規」「過去失注」の2枚が下に出る（2026-11-27 田中さん）
-        + nmStageGrpCard("unassigned", "未割り当て", Number(sa.unassignedNew || 0) + Number(sa.unassignedPast || 0), "かけるの内数（従業員数100〜500）。押すと新規／過去失注")
+        //   未割り当てはステージではないので、箱は出さない。未割り当てのリードは、それぞれのステージの箱（かける・リサイクル・対象外など）に入っている（2026-11-28 田中さん）
 
         + `</div>`
         + (_nmStageGrp === "recycle" ? `<div class="nm-sec-h" style="margin-top:10px;font-size:12px">リサイクルの内訳</div><div class="nm-grid">`
