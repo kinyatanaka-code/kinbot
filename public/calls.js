@@ -8472,11 +8472,15 @@ function nmRenderCards() {
         //   件数はリードごとに決めた種類で（未分類のうちクロス失注が1回でもあるものは過去失注へ）（2026-11-29）
         if (sa.byKind) for (const [k0, a0] of agg) if (sa.byKind[k0]) a0.n = Number(sa.byKind[k0].total || 0);
         for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
-        html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの。残＝かける、分母＝そのリストの全件。アポ率は直近3か月にそのリストの中でかけた分</span></div><div class="nm-grid">`
-          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${Number(((sa.byKind || {})[k] || {}).kakeru || 0).toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${a.n.toLocaleString()}件</span></div>${(() => { // アポ率（直近3か月・そのリストの中でかけた分）。アポ率だけを少し大きく、コール・アポの数はマウスを乗せると出る（2026-11-29 田中さん）
+        html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの。残＝かける、分母＝そのリストの全件。アポ率は直近3か月にそのリストの中でかけた分</span></div>`
+          //   新規リストと過去失注リストの2つに分ける（2026-11-29 田中さん）。過去失注＝過去失注リスト・MO失注リスト、ほかは新規
+          + (() => { const card = (k) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${Number(((sa.byKind || {})[k] || {}).kakeru || 0).toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${a.n.toLocaleString()}件</span></div>${(() => { // アポ率（直近3か月・そのリストの中でかけた分）。アポ率だけを少し大きく、コール・アポの数はマウスを乗せると出る（2026-11-29 田中さん）
               let c0 = 0, ap = 0; for (const id of a.ids) { const r = _nmRates && _nmRates.byList && _nmRates.byList[id]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
-              return `<div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}</button>`; }).join("")
-          + `</div>`
+              return `<div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}</button>`; };
+              const PAST = ["過去失注リスト", "MO失注リスト"];
+              const sub = (t, ks) => { const tot = ks.reduce((s0, k) => s0 + Number(agg.get(k).n || 0), 0); const rem = ks.reduce((s0, k) => s0 + Number(((sa.byKind || {})[k] || {}).kakeru || 0), 0);
+                return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}<span style="font-weight:500;color:#6b857b;margin-left:8px">残 ${rem.toLocaleString()} / ${tot.toLocaleString()}件</span></div><div class="nm-grid">${ks.map(card).join("")}</div>`; };
+              return sub("新規リスト", NM_LIST_KINDS.map((x) => x[0]).filter((k) => !PAST.includes(k))) + sub("過去失注リスト", PAST); })()
           + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
