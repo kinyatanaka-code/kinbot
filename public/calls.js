@@ -8477,7 +8477,7 @@ function nmRenderCards() {
           + (() => { const card = (k) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${Number(((sa.byKind || {})[k] || {}).kakeru || 0).toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${a.n.toLocaleString()}件</span></div>${(() => { // アポ率（直近3か月・そのリストの中でかけた分）。アポ率だけを少し大きく、コール・アポの数はマウスを乗せると出る（2026-11-29 田中さん）
               let c0 = 0, ap = 0; for (const id of a.ids) { const r = _nmRates && _nmRates.byList && _nmRates.byList[id]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
               return `<div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}</button>`; };
-              const PAST = ["過去失注リスト", "MO失注リスト"];
+              const PAST = ["過去失注リスト"];   // MO失注リストは新規リスト扱い（クロスの失注があるものは過去失注へ移している）（2026-11-29 田中さん）
               const sub = (t, ks) => { const tot = ks.reduce((s0, k) => s0 + Number(agg.get(k).n || 0), 0); const rem = ks.reduce((s0, k) => s0 + Number(((sa.byKind || {})[k] || {}).kakeru || 0), 0);
                 return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}<span style="font-weight:500;color:#6b857b;margin-left:8px">残 ${rem.toLocaleString()} / ${tot.toLocaleString()}件</span></div><div class="nm-grid">${ks.map(card).join("")}</div>`; };
               return sub("新規リスト", NM_LIST_KINDS.map((x) => x[0]).filter((k) => !PAST.includes(k))) + sub("過去失注リスト", PAST); })()
@@ -8758,7 +8758,7 @@ const NM_LIST_KINDS = [
 // リストの種類：リスト登録で手で決めたもの（list_kind）があればそれ、無ければ名前から（2026-11-28）
 function nmKindOf(x) { return (x && x.list_kind) || nmListKind(x && x.name); }
 //   新規リストか過去失注リストか：手で決めたもの（list_cat）があればそれ、無ければ種類から（過去失注・MO失注は過去失注）
-function nmCatOf(x) { if (x && x.list_cat) return x.list_cat; const k = nmKindOf(x); return k === "過去失注リスト" || k === "MO失注リスト" ? "past" : "new"; }
+function nmCatOf(x) { if (x && x.list_cat) return x.list_cat; const k = nmKindOf(x); return k === "過去失注リスト" ? "past" : "new"; }   // MO失注リストは新規扱い（2026-11-29）
 function nmListKind(name) {
   const n = String(name || "").normalize("NFKC");   // 半角カナ・全角英字でも同じに見る
   //   MO の3種類と過去失注は、ほかより先に見る（「クロス失注」は過去失注、「MO失注」は MO失注）
@@ -8821,7 +8821,7 @@ function nmRenderKind(body) {
   const total = bk ? Number(bk.total || 0) : ids.reduce((s0, id) => s0 + Number((sa.byList || {})[id] || 0), 0);
   const B = [["kakeru", "かける", "ステージが空白・NEW・担当者未接触など（従業員数100〜500）"], ["recycle", "リサイクル", "ステージ＝リサイクル（従業員数100〜500）"], ["archive", "アーカイブ", "ステージ＝アーカイブ・使われていない番号"], ["qualified", "Qualified", "ステージ＝Qualified・コンバート"], ["taishogai", "対象外", "アプローチ禁止・従業員数が対象外など"]];
   const lids = ids.join(",");
-  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件・${ids.length} リスト${k === "過去失注リスト" && bk && bk.moved ? `（未分類リストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${k === "未分類リスト" ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件・${ids.length} リスト${k === "過去失注リスト" && bk && bk.moved ? `（未分類・MO失注・MO解約・MOユーザーのリストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${["未分類リスト", "MO失注リスト", "MO解約リスト", "MOユーザーリスト"].includes(k) ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
     <div class="nm-sec"><div class="nm-sec-h">内訳<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(k)}をステージで分けたもの</span></div><div class="nm-grid">`
     + B.map(([b, l, sub]) => `<button type="button" class="nm-card" data-bk="${b}" data-lids="${esc(lids)}" data-bktitle="${esc(k)}・${esc(l)}"><div class="nm-card-name">${esc(l)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${sm(b).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`).join("")
     + `</div></div>`;
