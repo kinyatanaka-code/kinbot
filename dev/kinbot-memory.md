@@ -3201,3 +3201,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-11-29a 田中さん「SHOBO は SHOBO で MCP を作ってほしい、MOCHICALL も分析できるように。外部連携のクロードのところに SHOBO の MCP リンクを」：server/mcshobomcp.js（/shobo/mcp・読み取りだけ・AIなし）。道具＝mochica_list_meetings／get_meeting／bales_leads／sf_form（kinbot の callTool を使う）、mochicall_report（mccall.js の runReport を globalThis.__mcRunReport で共有・画面と同じ数え方）、mochicall_call_logs、mochicall_lists。設定の『Claude.ai から使う』に SHOBO の URL。kinbot（/mcp）の mochica_ 道具はそのまま残す。
 - 2026-11-29b 田中さん「kinbot でも SHOBO は分析できるようにはしたい」：mcp.js に addKinbotTools を足し、/mcp にも mochicall_report・mochicall_call_logs・mochicall_lists を出す（中身は mcshobomcp.js と同じ）。
 - 2026-11-29c 田中さん「リスト数ではなくアポ率。このリストの中でのコール数-アポ率」：リスト別のカードの下を『コール N・アポ N・アポ率 N%』に（_nmRates.byList＝apo-rates の直近3か月をその種類のリストで足す）。
+- 2026-11-29d 田中さん「アポ率だけの表示でいいや、少し大きめで」：リスト別のカードの下はアポ率だけ（16px）。コール・アポの数はマウスを乗せると出る。
