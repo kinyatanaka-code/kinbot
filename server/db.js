@@ -4549,7 +4549,7 @@ export async function addCallTargets(listId, items = [], { dedupe = false, takeO
 // アーカイブ／リサイクルの実データ件数（どのリストにあっても、ステージ/ステータスで横断集計）。
 // かける画面の「アーカイブ／リサイクル（まとめ）」と同じ考え方。
 // 「かける」ステージ（2026-11-26 田中さん「ステージ別のリスト。かける＝ステージが空白・-・NEW・担当者未接触・コネクト情報獲得・ジャッジ」）
-export const KAKERU_STAGE_SQL = `(btrim(COALESCE(t.stage,'')) IN ('', '-', '－', 'ー', '―') OR COALESCE(t.stage,'') ILIKE '%NEW%' OR COALESCE(t.stage,'') ~ '担当者未接触|コネクト情報獲得|ジャッジ')`;
+export const KAKERU_STAGE_SQL = `(btrim(COALESCE(t.stage,'')) IN ('', '-', '－', 'ー', '―') OR COALESCE(t.stage,'') ILIKE '%NEW%' OR COALESCE(t.stage,'') ~ '新規|担当者未接触|コネクト情報獲得|ジャッジ|コールド|潜在顧客')`;   // 新規・コールド・潜在顧客も、かける（2026-11-28）
 // ステージ別の件数を数えるための、軽い一覧（id・リード・電話・会社・ステージ・ステータスだけ）（2026-11-26）
 //   開いたときの一覧（listStageTargets）と同じく、リストに関係なく全部の架電先から
 // 従業員数が対象外（空白・-・99以下・501以上）か（2026-11-26 田中さん「かける・リサイクルの中で、従業員数が空白・-・99以下・501以上のものは対象外に」）
