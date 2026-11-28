@@ -45,7 +45,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261128o" />
+    <link rel="stylesheet" href="style.css?v=20261129a" />
   </head>
   <body>
     <div class="app">
@@ -627,13 +627,13 @@
               <div class="cc-admin-box">
                 <div class="cc-admin-head">
                   <span class="cc-admin-badge">全員用・管理者権限</span>
-                  <span class="cc-admin-title">kinbot・kincall・kinXs の3つのコネクタ。使いたいものを、それぞれ追加してください</span>
+                  <span class="cc-admin-title">kinbot・kincall・kinXs・SHOBO の4つのコネクタ。使いたいものを、それぞれ追加してください</span>
                 </div>
                 <div class="apidoc-h">登録手順</div>
                 <ol class="cc-steps">
                   <li>下のURLを「コピー」する</li>
                   <li>Claude.aiの設定 →「コネクタ」→「カスタムコネクタを追加」を開く</li>
-                  <li>コピーしたURLをそのまま貼り付けて接続する（ログイン画面は出ません）。3つとも使うときは、3回追加します</li>
+                  <li>コピーしたURLをそのまま貼り付けて接続する（ログイン画面は出ません）。4つとも使うときは、4回追加します</li>
                   <li>接続後、チャットで「kinbotの今月の実績を教えて」「kincallの今週のコール数は？」「kinXsで更新月が近い会社は？」のように話しかける</li>
                 </ol>
                 <div class="cc-conn"><div class="cc-conn-h"><b>kinbot</b><span>商談・案件・議事録・Salesforce</span></div>
@@ -645,6 +645,10 @@
                 <div class="cc-conn"><div class="cc-conn-h"><b>kinXs</b><span>ユーザー（導入企業）・更新管理・ホームのやること・ステータスの書きかえ</span></div>
                 <pre class="apidoc-code"><code id="mcpUrlKinxs" data-share-path="/kinxs/mcp">読み込み中…</code></pre>
                 <button class="btn" data-mcp-copy="mcpUrlKinxs" type="button">URLをコピー</button></div>
+                <!-- SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん） -->
+                <div class="cc-conn"><div class="cc-conn-h"><b>SHOBO</b><span>MOCHICA の商談（MiiTel）・Bales のリスト・MOCHICALL の架電レポートと記録（読み取り）</span></div>
+                <pre class="apidoc-code"><code id="mcpUrlShobo" data-share-path="/shobo/mcp">読み込み中…</code></pre>
+                <button class="btn" data-mcp-copy="mcpUrlShobo" type="button">URLをコピー</button></div>
                 <p class="note cc-warn">⚠️ このURLには全社員分のデータを読める管理者トークンが含まれています。社内の関係者以外には共有しないでください。人数が増える・退職者が出るなどのタイミングで、Railwayの <code>API_TOKENS</code> からこのトークンを見直してください。</p>
               </div>
             </div>
@@ -1082,8 +1086,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261128o"></script>
-      <script src="nav.js?v=20261128o"></script>
+    <script src="settings.js?v=20261129a"></script>
+      <script src="nav.js?v=20261129a"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>

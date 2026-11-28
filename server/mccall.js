@@ -1287,6 +1287,7 @@ export function registerMcCall(app, deps) {
     const r = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { if (this.statusCode >= 400) reject(new Error((b && b.error) || `HTTP ${this.statusCode}`)); else resolve(b); return this; } };
     reportHandler({ user, mcCallAdmin: true, query, path: "/api/mccall/report" }, r).catch(reject);
   });
+  globalThis.__mcRunReport = runReport;   // SHOBO のコネクタ（/shobo/mcp）から同じ数え方でレポートを読むため（2026-11-29 田中さん）
   // ---- 見張り（2026-11-27 福井さん「止まる前に知らせる」）。中身は server/mcwatch.js ----
   startMcWatch({ P, nameMap, SF_FAIL, gapSql, runReport, isMcIntern, sfActor });
   // ---- アポ確率（2026-11-27 オーナー）。毎晩3時台に学び直す。SF は見張りの送り先（管理者）の SF で集計だけ読む。中身は server/mcapojob.js ----
