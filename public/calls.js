@@ -8469,6 +8469,8 @@ function nmRenderCards() {
         const agg = new Map(NM_LIST_KINDS.map((k) => [k[0], { n: 0, lists: 0, ids: [] }]));
         for (const x of ev2) { const k = nmKindOf(x); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; a.ids.push(String(x.id)); }
         agg.get("未分類リスト").n += extraN2;
+        //   件数はリードごとに決めた種類で（未分類のうちクロス失注が1回でもあるものは過去失注へ）（2026-11-29）
+        if (sa.byKind) for (const [k0, a0] of agg) if (sa.byKind[k0]) a0.n = Number(sa.byKind[k0].total || 0);
         for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
         html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの。アポ率は直近3か月にそのリストの中でかけた分</span></div><div class="nm-grid">`
           + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div>${(() => { // アポ率（直近3か月・そのリストの中でかけた分）。アポ率だけを少し大きく、コール・アポの数はマウスを乗せると出る（2026-11-29 田中さん）
@@ -8810,16 +8812,17 @@ function nmRenderKind(body) {
   const ids = mine.map((x) => String(x.id));
   if (k === "未分類リスト") for (const id of Object.keys(sa.byList || {})) if (!evIds.has(id)) ids.push(id);   // 共有リスト（アーカイブ・リサイクル）
   const bl = sa.byListB || {};
-  const sm = (b) => ids.reduce((s0, id) => s0 + Number((bl[id] || {})[b] || 0), 0);
-  const total = ids.reduce((s0, id) => s0 + Number((sa.byList || {})[id] || 0), 0);
+  const bk = (sa.byKind || {})[k];
+  const sm = (b) => bk ? Number(bk[b] || 0) : ids.reduce((s0, id) => s0 + Number((bl[id] || {})[b] || 0), 0);
+  const total = bk ? Number(bk.total || 0) : ids.reduce((s0, id) => s0 + Number((sa.byList || {})[id] || 0), 0);
   const B = [["kakeru", "かける", "ステージが空白・NEW・担当者未接触など（従業員数100〜500）"], ["recycle", "リサイクル", "ステージ＝リサイクル（従業員数100〜500）"], ["archive", "アーカイブ", "ステージ＝アーカイブ・使われていない番号"], ["qualified", "Qualified", "ステージ＝Qualified・コンバート"], ["taishogai", "対象外", "アプローチ禁止・従業員数が対象外など"]];
   const lids = ids.join(",");
-  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件・${ids.length} リスト</span></div></div>
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件・${ids.length} リスト${k === "過去失注リスト" && bk && bk.moved ? `（未分類リストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${k === "未分類リスト" ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
     <div class="nm-sec"><div class="nm-sec-h">内訳<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(k)}をステージで分けたもの</span></div><div class="nm-grid">`
     + B.map(([b, l, sub]) => `<button type="button" class="nm-card" data-bk="${b}" data-lids="${esc(lids)}" data-bktitle="${esc(k)}・${esc(l)}"><div class="nm-card-name">${esc(l)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${sm(b).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`).join("")
     + `</div></div>`;
   $("kdBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
-  body.querySelectorAll("[data-bk]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(`bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || k, "")));
+  body.querySelectorAll("[data-bk]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(bk ? `bkk:${c.dataset.bk}:${k}` : `bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || k, "")));
 }
 function nmRenderSpecial(body) {
   const info = {
