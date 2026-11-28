@@ -8471,9 +8471,9 @@ function nmRenderCards() {
         agg.get("未分類リスト").n += extraN2;
         for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
         html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの。アポ率は直近3か月にそのリストの中でかけた分</span></div><div class="nm-grid">`
-          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div>${(() => { // コール数とアポ率（直近3か月・そのリストの中でかけた分）（2026-11-29 田中さん「リスト数ではなく、このリストの中でのコール数とアポ率」）
+          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div>${(() => { // アポ率（直近3か月・そのリストの中でかけた分）。アポ率だけを少し大きく、コール・アポの数はマウスを乗せると出る（2026-11-29 田中さん）
               let c0 = 0, ap = 0; for (const id of a.ids) { const r = _nmRates && _nmRates.byList && _nmRates.byList[id]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
-              return `<div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}   /* アポ率だけ、少し大きめ（2026-11-29 田中さん）。コール・アポの数はマウスを乗せると出る */</button>`; }).join("")
+              return `<div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>`; })()}</button>`; }).join("")
           + `</div>`
           + `</div>`; }
     }
