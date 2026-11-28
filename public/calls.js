@@ -8482,6 +8482,20 @@ function nmRenderCards() {
                 return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}<span style="font-weight:500;color:#6b857b;margin-left:8px">残 ${rem.toLocaleString()} / ${tot.toLocaleString()}件</span></div><div class="nm-grid">${ks.map(card).join("")}</div>`; };
               return sub("新規リスト", NM_LIST_KINDS.map((x) => x[0]).filter((k) => !PAST.includes(k))) + sub("過去失注リスト", PAST); })()
           + `</div>`; }
+      //   メンバー別（2026-11-29 田中さん）：セールスとインサイドに分けて、その人が持っているリストの「残（かける）/ 全件」とアポ率。押すとその人のリストが並ぶ
+      //   森田さん・迫間さん・加藤さん・蘒原さんは出さない
+      { const ev3 = [..._nmLists, ..._nmHiddenLists]; const blB = sa.byListB || {};
+        const owners = [...new Set(ev3.map((x) => String(x.owner || "")).filter(Boolean))];
+        const findOwner = (nm) => owners.find((o) => String(nmMemberName(o) || "").startsWith(nm));
+        const card = (nm) => { const ow = findOwner(nm); if (!ow) return "";
+          const ls = ev3.filter((x) => String(x.owner || "") === ow);
+          const tot = ls.reduce((s0, x) => s0 + Number(x.全部 || 0), 0);
+          const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
+          let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
+          return `<button type="button" class="nm-card" data-owner="${esc(ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
+        const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
+        html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝全件。アポ率は直近3か月</span></div>`
+          + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
   }
@@ -8770,6 +8784,9 @@ function nmListKind(name) {
   return "未分類リスト";
 }
 const NM_ONLY_STAGE = true;
+// メンバー別に出す人（名字で探す）。森田・迫間・加藤・蘒原は出さない（2026-11-29 田中さん）
+const NM_SALES = ["中澤", "植野", "江田", "田中"];
+const NM_INSIDE = ["飯島", "中村", "栗林", "高橋", "菅原", "松本", "阿部"];
 let _nmKindOpen = "";   // リスト別で、内訳を開いている種類   // リスト管理は「全体（すべてのリスト）」と「ステージ別」だけ出す（2026-11-28 いったん）
 var _nmStageCutAt = -1;
 function nmSpecialCard(key, name, n, sub) { return `<button type="button" class="nm-card" data-special="${key}"><div class="nm-card-name">${esc(name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${Number(n || 0).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`; }
