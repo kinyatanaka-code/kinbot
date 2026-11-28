@@ -8701,7 +8701,7 @@ const NM_LIST_KINDS = [
   ["過去失注リスト", /過去失注|過去の失注|過去リスト|失注/], ["未分類リスト", null],
 ];
 function nmListKind(name) {
-  const n = String(name || "");
+  const n = String(name || "").normalize("NFKC");   // 半角カナ・全角英字でも同じに見る
   //   MO の3種類と過去失注は、ほかより先に見る（「クロス失注」は過去失注、「MO失注」は MO失注）
   for (const k of ["MO失注リスト", "MOユーザーリスト", "MO解約リスト"]) { const r = NM_LIST_KINDS.find((x) => x[0] === k)[1]; if (r.test(n)) return k; }
   if (/過去失注|過去の失注|過去リスト|失注/.test(n)) return "過去失注リスト";
