@@ -8486,9 +8486,11 @@ function nmRenderCards() {
       //   森田さん・迫間さん・加藤さん・蘒原さんは出さない
       { const ev3 = [..._nmLists, ..._nmHiddenLists]; const blB = sa.byListB || {};
         const owners = [...new Set(ev3.map((x) => String(x.owner || "")).filter(Boolean))];
-        const findOwner = (nm) => owners.find((o) => String(nmMemberName(o) || "").startsWith(nm));
-        const card = (nm) => { const ow = findOwner(nm); if (!ow) return "";
-          const ls = ev3.filter((x) => String(x.owner || "") === ow);
+        //   同じ人がメールと名前の両方で持ち主になっていることがあるので、名字が合う持ち主を全部まとめる
+        const findOwners = (nm) => owners.filter((o) => String(nmMemberName(o) || "").startsWith(nm));
+        const card = (nm) => { const ows = findOwners(nm); if (!ows.length) return "";
+          const ls = ev3.filter((x) => ows.includes(String(x.owner || "")));
+          const ow = ows.slice().sort((a, b) => ev3.filter((x) => x.owner === b).length - ev3.filter((x) => x.owner === a).length)[0];
           const tot = ls.reduce((s0, x) => s0 + Number(x.全部 || 0), 0);
           const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
