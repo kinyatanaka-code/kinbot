@@ -4614,9 +4614,14 @@ let _viewOrderReady = false;
 export async function listAllCallLists() {
   if (!pool) return [];
   try {
-    if (!_viewOrderReady) { await pool.query(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS view_order INT`).catch(() => {}); _viewOrderReady = true; }   // リスト管理での並び順（2026-11-08）
+    if (!_viewOrderReady) {
+      await pool.query(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS view_order INT`).catch(() => {});
+      //   リスト登録（2026-11-28 田中さん）：種類（新卒リストなど）と、新規リストか過去失注リストかを手で決められるように
+      await pool.query(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS list_kind TEXT, ADD COLUMN IF NOT EXISTS list_cat TEXT`).catch(() => {});
+      _viewOrderReady = true;
+    }   // リスト管理での並び順（2026-11-08）
     const { rows } = await pool.query(
-      `SELECT l.id, l.name, l.owner, l.group_id, COALESCE(l.hidden, false) AS hidden, l.view_order,
+      `SELECT l.id, l.name, l.owner, l.group_id, COALESCE(l.hidden, false) AS hidden, l.view_order, l.list_kind, l.list_cat, l.created_at,
               (SELECT g.name FROM call_list_groups g WHERE g.id = l.group_id) AS group_name,
               (SELECT count(*) FROM call_targets t WHERE t.list_id = l.id) AS 全部,
               (SELECT count(*) FROM call_targets t WHERE t.list_id = l.id AND t.done) AS 済み,

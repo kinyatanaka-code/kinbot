@@ -7818,6 +7818,49 @@ function hubShow(tab) {
   else if (tab === "src") hubRenderSources();
   else if (tab === "sh") hubRenderSheet();
   else if (tab === "bx") hubRenderBox();
+  else if (tab === "reg") hubRenderRegister();
+}
+// ===== リスト登録（2026-11-28 田中さん）：リストを作る・リストを種類に分ける・新規リストか過去失注リストかを分ける場所 =====
+let _regKind = "", _regQ = "";
+async function hubRenderRegister() {
+  const pane = $("hubPane"); if (!pane || _hubTab !== "reg") return;
+  if (!_nmLists.length && typeof nmLoad === "function") { await nmLoad(); if (_hubTab !== "reg") return; }
+  const ev = [..._nmLists, ..._nmHiddenLists];
+  const kinds = NM_LIST_KINDS.map((k) => k[0]);
+  const q = _regQ.trim().toLowerCase();
+  const rows = ev.filter((x) => (!_regKind || nmKindOf(x) === _regKind) && (!q || String(x.name || "").toLowerCase().includes(q) || nmMemberName(x.owner || "").toLowerCase().includes(q)))
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(a.name).localeCompare(String(b.name), "ja"));
+  const cnt = (f) => ev.filter(f).reduce((s0, x) => s0 + Number(x.全部 || 0), 0);
+  const nNew = cnt((x) => nmCatOf(x) === "new"), nPast = cnt((x) => nmCatOf(x) === "past");
+  const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
+  pane.innerHTML = `<div class="reg-wrap">
+    <div class="nm-head" style="margin-bottom:10px"><button type="button" class="btn" id="regMake">＋ 新しいリストを作る</button>
+      <span class="reg-sum">新規リスト <b>${nNew.toLocaleString()}</b>件 ／ 過去失注リスト <b>${nPast.toLocaleString()}</b>件</span><span class="rev-status" id="regSt"></span></div>
+    <div class="reg-filter"><select id="regKind"><option value="">すべての種類</option>${kinds.map((k) => opt(k, `${k}（${ev.filter((x) => nmKindOf(x) === k).length}）`, _regKind)).join("")}</select>
+      <input type="search" id="regQ" placeholder="リスト名・持ち主で探す" value="${esc(_regQ)}"><span class="reg-n">${rows.length} リスト</span></div>
+    <div class="reg-tbl-wrap"><table class="reg-tbl"><thead><tr><th>リスト名</th><th>持ち主</th><th style="text-align:right">件数</th><th>種類</th><th>新規／過去失注</th><th></th></tr></thead><tbody>
+    ${rows.map((x) => { const auto = !x.list_kind; const autoC = !x.list_cat; return `<tr${x.hidden ? ' class="reg-hid"' : ""}>
+      <td>${esc(x.name || "")}${x.hidden ? '<span class="reg-tag">非表示</span>' : ""}</td><td>${esc(nmMemberName(x.owner || "") || "（なし）")}</td><td style="text-align:right">${Number(x.全部 || 0).toLocaleString()}</td>
+      <td><select data-regkind="${x.id}">${opt("", `自動（${nmListKind(x.name)}）`, auto ? "" : "x")}${kinds.map((k) => opt(k, k, auto ? "" : x.list_kind)).join("")}</select></td>
+      <td><select data-regcat="${x.id}">${opt("", `自動（${nmCatOf({ ...x, list_cat: null }) === "past" ? "過去失注" : "新規"}）`, autoC ? "" : "x")}${opt("new", "新規リスト", autoC ? "" : x.list_cat)}${opt("past", "過去失注リスト", autoC ? "" : x.list_cat)}</select></td>
+      <td><button type="button" class="reg-open" data-regopen="${x.id}" data-name="${esc(x.name || "")}" data-owner="${esc(x.owner || "")}">中身を見る</button></td></tr>`; }).join("")}
+    </tbody></table></div></div>`;
+  if (!document.querySelector('[data-ls-pane="make"]') && !$("mkShared")) $("regMake").hidden = true;   // 作れない人には出さない
+  $("regMake").addEventListener("click", () => { pane.hidden = true; nmGoMake(); });
+  $("regKind").addEventListener("change", (e) => { _regKind = e.target.value; hubRenderRegister(); });
+  $("regQ").addEventListener("change", (e) => { _regQ = e.target.value; hubRenderRegister(); });
+  const save = async (id, body) => {
+    const st = $("regSt"); if (st) st.textContent = "保存しています…";
+    const r = await fetch(`/api/calls/lists/${id}/kind`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { if (st) st.textContent = d.error || "保存できませんでした"; return; }
+    const x = ev.find((y) => String(y.id) === String(id)); if (x) Object.assign(x, "kind" in body ? { list_kind: body.kind || null } : {}, "cat" in body ? { list_cat: body.cat || null } : {});
+    if (st) st.textContent = "保存しました";
+    hubRenderRegister();
+  };
+  pane.querySelectorAll("[data-regkind]").forEach((sel) => sel.addEventListener("change", () => save(sel.dataset.regkind, { kind: sel.value })));
+  pane.querySelectorAll("[data-regcat]").forEach((sel) => sel.addEventListener("change", () => save(sel.dataset.regcat, { cat: sel.value })));
+  pane.querySelectorAll("[data-regopen]").forEach((b) => b.addEventListener("click", () => openListFromSource(b.dataset.regopen, b.dataset.name, b.dataset.owner)));
 }
 
 // ソースタブのリストのカードから、そのリストの中身（編集表）を開く。戻るとソースタブに戻る
@@ -8424,7 +8467,7 @@ function nmRenderCards() {
       { const ev2 = [..._nmLists, ..._nmHiddenLists]; const evIds2 = new Set(ev2.map((x) => String(x.id)));
         const extraN2 = Object.entries(sa.byList || {}).filter(([k]) => !evIds2.has(k)).reduce((s0, [, v]) => s0 + Number(v || 0), 0);
         const agg = new Map(NM_LIST_KINDS.map((k) => [k[0], { n: 0, lists: 0, ids: [] }]));
-        for (const x of ev2) { const k = nmListKind(x.name); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; a.ids.push(String(x.id)); }
+        for (const x of ev2) { const k = nmKindOf(x); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; a.ids.push(String(x.id)); }
         agg.get("未分類リスト").n += extraN2;
         for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
         html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの</span></div><div class="nm-grid">`
@@ -8704,6 +8747,10 @@ const NM_LIST_KINDS = [
   ["検証リスト", /検証/], ["MO失注リスト", /MO.{0,3}失注|MO過去失注/], ["MOユーザーリスト", /MOユーザー/], ["MO解約リスト", /MO解約/],
   ["過去失注リスト", /過去失注|過去の失注|過去リスト|失注/], ["未分類リスト", null],
 ];
+// リストの種類：リスト登録で手で決めたもの（list_kind）があればそれ、無ければ名前から（2026-11-28）
+function nmKindOf(x) { return (x && x.list_kind) || nmListKind(x && x.name); }
+//   新規リストか過去失注リストか：手で決めたもの（list_cat）があればそれ、無ければ種類から（過去失注・MO失注は過去失注）
+function nmCatOf(x) { if (x && x.list_cat) return x.list_cat; const k = nmKindOf(x); return k === "過去失注リスト" || k === "MO失注リスト" ? "past" : "new"; }
 function nmListKind(name) {
   const n = String(name || "").normalize("NFKC");   // 半角カナ・全角英字でも同じに見る
   //   MO の3種類と過去失注は、ほかより先に見る（「クロス失注」は過去失注、「MO失注」は MO失注）
@@ -8757,7 +8804,7 @@ function nmStageCards() {
 function nmRenderKind(body) {
   const k = _nmSel.key; const sa = (_nmStage && _nmStage.all) || {};
   const ev = [..._nmLists, ..._nmHiddenLists]; const evIds = new Set(ev.map((x) => String(x.id)));
-  const mine = ev.filter((x) => nmListKind(x.name) === k);
+  const mine = ev.filter((x) => nmKindOf(x) === k);
   const ids = mine.map((x) => String(x.id));
   if (k === "未分類リスト") for (const id of Object.keys(sa.byList || {})) if (!evIds.has(id)) ids.push(id);   // 共有リスト（アーカイブ・リサイクル）
   const bl = sa.byListB || {};
@@ -8821,7 +8868,7 @@ function nmRenderDetail() {
     if (_nmSel.type === "owner") {
       if (_nmSel.key === "__other__") return arr.filter((x) => !String(x.owner || "").trim() && !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
       if (_nmSel.key === "__every__") return arr;   // すべてのリスト：表示・非表示・アーカイブ・リサイクルを全部
-      if (String(_nmSel.key).startsWith("__kind__:")) { const k = String(_nmSel.key).slice(9); return arr.filter((x) => nmListKind(x.name) === k); }   // リスト別
+      if (String(_nmSel.key).startsWith("__kind__:")) { const k = String(_nmSel.key).slice(9); return arr.filter((x) => nmKindOf(x) === k); }   // リスト別
       if (_nmSel.key === "__all__") return arr.filter((x) => !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()) && (!_nmSel.sub || _nmSel.sub === "__flat__" || nmNameKey(x.name) === _nmSel.sub));
       return arr.filter((x) => String(x.owner || "").toLowerCase() === String(_nmSel.key).toLowerCase());
     }

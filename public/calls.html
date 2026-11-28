@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" />
-    <link rel="stylesheet" href="style.css?v=20261128n" />
+    <link rel="stylesheet" href="style.css?v=20261128o" />
   </head>
   <body class="kc-body">
     <div class="app">
@@ -311,6 +311,16 @@
 .nm-kind-st span{display:flex;justify-content:space-between;gap:4px}
 .nm-kind-st i{font-style:normal;color:#6b857b}
 .nm-kind-st b{color:#0d5b47;font-weight:700}
+
+/* リスト登録（2026-11-28） */
+.reg-sum{font-size:12px;color:#3d544b;margin-left:6px}.reg-sum b{color:#0d5b47}
+.reg-filter{display:flex;gap:8px;align-items:center;margin:4px 0 10px}.reg-filter select,.reg-filter input{border:1px solid #cfe3da;border-radius:8px;padding:6px 8px;font-size:12.5px;background:#fff}
+.reg-n{font-size:12px;color:#6b857b}
+.reg-tbl-wrap{background:#fff;border:1px solid #e1eee8;border-radius:12px;overflow:auto;max-height:70vh}
+.reg-tbl{width:100%;border-collapse:collapse;font-size:12.5px}.reg-tbl th{position:sticky;top:0;background:#f4faf7;text-align:left;font-weight:700;color:#173a30;padding:8px 10px;border-bottom:1px solid #e1eee8;font-size:11.5px}
+.reg-tbl td{padding:6px 10px;border-bottom:1px solid #f0f5f2;vertical-align:middle}.reg-tbl select{border:1px solid #cfe3da;border-radius:7px;padding:3px 6px;font-size:12px;background:#fff}
+.reg-hid td{color:#8aa39a}.reg-tag{margin-left:6px;font-size:10px;background:#eef3f0;color:#6b857b;border-radius:6px;padding:1px 6px}
+.reg-open{border:1px solid #1d9e75;color:#0d5b47;background:#fff;border-radius:999px;padding:3px 10px;font-size:11.5px;cursor:pointer}
 </style>
 
             <div id="clTable"><div class="empty-state">リストを選んでください。</div></div>
@@ -518,7 +528,9 @@
             <div class="ls-block" data-ls-pane="newmanage">
               <div class="hub-tabs" id="hubTabs">
                 <button type="button" class="hub-tab" data-hub="ov" hidden style="display:none"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4v8H3zm7-5h4v13h-4zm7-5h4v18h-4z"/></svg>状況</button>
-                <button type="button" class="hub-tab on" data-hub="ls"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2.6H4zm0 5.7h16v2.6H4zm0 5.7h10v2.6H4z"/></svg>リスト</button>
+                <button type="button" class="hub-tab on" data-hub="ls"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2.6H4zm0 5.7h16v2.6H4zm0 5.7h10v2.6H4z"/></svg>リスト管理</button>
+                <!-- リスト登録（2026-11-28 田中さん）：リストを作る・種類に分ける・新規か過去失注かを分ける -->
+                <button type="button" class="hub-tab" data-hub="reg"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>リスト登録</button>
                 <!-- リサイクル・ナーチャリング・ソース・過去リストの切り替えは、いったん出さない（2026-11-28 田中さん「この辺も一旦非表示で」） -->
                 <button type="button" class="hub-tab" data-hub="rc" hidden style="display:none"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 0 1 7.3 4.8H22l-3.6 4.4-3.6-4.4h2.3A6 6 0 0 0 6.4 10L4.6 9.1A8 8 0 0 1 12 4zM5.6 10.8l3.6 4.4H6.9a6 6 0 0 0 10.7 1.2l1.8.9A8 8 0 0 1 4.7 15.2H2z"/></svg>リサイクル <span class="hub-b" id="hubBRc"></span></button>
                 <button type="button" class="hub-tab" data-hub="nu" hidden style="display:none"><svg class="hub-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4C12.5 4 7 7.8 7 14.2c0 1.3.3 2.5.8 3.5L5 20.5 6.4 22l2.8-2.8c1 .5 2.1.8 3.3.8C18.6 20 20 13 20 4zm-8.3 13.9c-.5 0-1.1-.1-1.6-.3 2-3 4.5-5.6 7.4-7.6-2.9 1.2-5.6 3.6-7.8 6.4-.3-.7-.4-1.4-.4-2.2 0-4.8 3.6-7.6 8.6-8.1-.3 7-2.4 11.8-6.2 11.8z"/></svg>ナーチャリング <span class="hub-b warn" id="hubBNu"></span></button>
@@ -534,7 +546,7 @@
               <div class="nm-head">
                 <!-- メンバー別／グループ別の切り替えは使わない（2026-11-28 田中さん「いらない」） --><span class="ed3-seg" id="nmModeSeg" hidden style="display:none"><button type="button" data-nmmode="owner" class="active">メンバー別</button><button type="button" data-nmmode="group">グループ別</button></span>
                 <button type="button" class="btn ghost" id="nmReload">更新</button>
-                <button type="button" class="btn" id="nmMakeBtn">＋ 新しいリストを作る</button>
+                <button type="button" class="btn" id="nmMakeBtn" hidden style="display:none">＋ 新しいリストを作る</button>
                 <button type="button" class="btn ghost" id="nmRevertNurture" title="今ナーチャリングリストに入っているリードを、全員ぶん元のリストへ戻します（最初に一度だけ実行）">ナーチャリングを元に戻す</button>
                 <span class="rev-status" id="nmSt"></span>
               </div>
@@ -661,10 +673,10 @@
         </main>
       </div>
     </div>
-    <script src="sf-data.js?v=20261128n"></script>
-    <script src="caseshare.js?v=20261128n"></script>
-    <script src="calls.js?v=20261128n"></script>
-    <script src="nav.js?v=20261128n"></script>
+    <script src="sf-data.js?v=20261128o"></script>
+    <script src="caseshare.js?v=20261128o"></script>
+    <script src="calls.js?v=20261128o"></script>
+    <script src="nav.js?v=20261128o"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
