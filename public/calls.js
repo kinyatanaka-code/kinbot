@@ -8494,7 +8494,9 @@ function nmRenderCards() {
           const ow = ows.slice().sort((a, b) => ev3.filter((x) => x.owner === b).length - ev3.filter((x) => x.owner === a).length)[0];
           const tot = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0) + Number((blB[String(x.id)] || {}).recycle || 0), 0);   // 分母＝かける＋リサイクル
           const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
-          let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
+          //   アポ率は、その人がかけた実績（直近3か月・どのリストでかけたかは問わない）（2026-11-29 田中さん「アポ率は実績から」）
+          let c0 = 0, ap = 0; const bc = (_nmRates && _nmRates.byCaller) || {};
+          for (const [e, r] of Object.entries(bc)) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); }
           return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
         const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
         //   未割り当て（持ち主のいないリスト。共有のアーカイブ・リサイクルは除く）（2026-11-29 田中さん）
@@ -8503,7 +8505,7 @@ function nmRenderCards() {
           const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
           return `<button type="button" class="nm-card" data-mowners="__none__" data-mname="未割り当て"><div class="nm-card-name">未割り当て</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; })();
-        html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率は直近3か月</span></div>`
+        html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率はその人がかけた実績（直近3か月）</span></div>`
           + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て</div><div class="nm-grid">${unCard}</div>`
           + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
     }
