@@ -8423,12 +8423,21 @@ function nmRenderCards() {
       //   リスト別（2026-11-28 田中さん）：リストの名前で種類に分ける。押すとその種類のリストが並ぶ。どれにも当てはまらないものは「未分類リスト」
       { const ev2 = [..._nmLists, ..._nmHiddenLists]; const evIds2 = new Set(ev2.map((x) => String(x.id)));
         const extraN2 = Object.entries(sa.byList || {}).filter(([k]) => !evIds2.has(k)).reduce((s0, [, v]) => s0 + Number(v || 0), 0);
-        const agg = new Map(NM_LIST_KINDS.map((k) => [k[0], { n: 0, lists: 0 }]));
-        for (const x of ev2) { const k = nmListKind(x.name); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; }
+        const agg = new Map(NM_LIST_KINDS.map((k) => [k[0], { n: 0, lists: 0, ids: [] }]));
+        for (const x of ev2) { const k = nmListKind(x.name); const a = agg.get(k); a.n += Number(x.全部 || 0); a.lists++; a.ids.push(String(x.id)); }
         agg.get("未分類リスト").n += extraN2;
+        for (const [k] of Object.entries(sa.byList || {}).filter(([k0]) => !evIds2.has(k0))) agg.get("未分類リスト").ids.push(String(k));   // 共有リスト（アーカイブ・リサイクル）も未分類に
         html += `<div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">リストの名前で分けたもの</span></div><div class="nm-grid">`
-          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); return `<button type="button" class="nm-card" data-owner="__kind__:${esc(k)}"><div class="nm-card-name">${esc(k)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div><div class="nm-card-sub">${a.lists} リスト</div></button>`; }).join("")
-          + `</div></div>`; }
+          + NM_LIST_KINDS.map(([k]) => { const a = agg.get(k); const on = _nmKindOpen === k; return `<button type="button" class="nm-card" data-kindopen="${esc(k)}"${on ? ' style="border-color:#1d9e75;box-shadow:0 0 0 2px #5DCAA5 inset"' : ""}><div class="nm-card-name">${esc(k)}<svg viewBox="0 0 24 24" width="12" height="12" style="margin-left:4px;vertical-align:-1px;transform:rotate(${on ? 180 : 0}deg)" fill="none" stroke="#1d9e75" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${a.n.toLocaleString()}</span></div><div class="nm-card-sub">${a.lists} リスト</div></button>`; }).join("")
+          + `</div>`
+          //   押した種類のリストの中を、ステージで分けて見せる（2026-11-28 田中さん「メンバー別ではなく、そのリストのステージ別件数」）
+          + (() => { if (!_nmKindOpen || !agg.get(_nmKindOpen)) return ""; const a = agg.get(_nmKindOpen); const bl = sa.byListB || {};
+              const sum = (b) => a.ids.reduce((s0, id) => s0 + Number((bl[id] || {})[b] || 0), 0); const lids = a.ids.join(",");
+              const B = [["kakeru", "かける"], ["recycle", "リサイクル"], ["archive", "アーカイブ"], ["qualified", "Qualified"], ["taishogai", "対象外"]];
+              return `<div class="nm-sec-h" style="margin-top:10px;font-size:12px">${esc(_nmKindOpen)}の内訳<span style="font-weight:500;color:#6b857b;margin-left:8px">${a.lists} リスト・${a.n.toLocaleString()}件</span></div><div class="nm-grid">`
+                + B.map(([b, l]) => `<button type="button" class="nm-card" data-bk="${b}" data-lids="${esc(lids)}" data-bktitle="${esc(_nmKindOpen)}・${esc(l)}"><div class="nm-card-name">${esc(l)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${sum(b).toLocaleString()}</span></div></button>`).join("")
+                + `</div>`; })()
+          + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
   }
@@ -8503,6 +8512,8 @@ function nmRenderCards() {
   nmFetchClSummary();   // カードの件数（今月かける・月別）を後追いで更新
   body.querySelectorAll(".nm-card").forEach((c) => c.addEventListener("click", () => {
     _nmChosen = new Set();
+    if (c.dataset.kindopen) { _nmKindOpen = _nmKindOpen === c.dataset.kindopen ? "" : c.dataset.kindopen; nmRenderCards(); return; }   // リスト別：内訳を開く／閉じる
+    if (c.dataset.bk) { nmGoEditVirtual(`bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || "リスト別", ""); return; }   // リスト別の内訳の箱を開く
     if (c.dataset.stagegrp) { _nmStageGrp = _nmStageGrp === c.dataset.stagegrp ? "" : c.dataset.stagegrp; nmRenderCards(); return; }   // まとめカード：内訳を開く／閉じる
     if (c.dataset.cl) { nmOpenCrosslost(c.dataset.cl); return; }   // 過去リストカード（今月かける／失注リスト／月別）
     if (c.dataset.clold) { nmOpenCrosslost(c.dataset.clold, "pastlost-old"); return; }   // 〜2026/2 の失注
@@ -8709,7 +8720,8 @@ function nmListKind(name) {
   if (/クロス/.test(n)) return "クロスリスト";
   return "未分類リスト";
 }
-const NM_ONLY_STAGE = true;   // リスト管理は「全体（すべてのリスト）」と「ステージ別」だけ出す（2026-11-28 いったん）
+const NM_ONLY_STAGE = true;
+let _nmKindOpen = "";   // リスト別で、内訳を開いている種類   // リスト管理は「全体（すべてのリスト）」と「ステージ別」だけ出す（2026-11-28 いったん）
 var _nmStageCutAt = -1;
 function nmSpecialCard(key, name, n, sub) { return `<button type="button" class="nm-card" data-special="${key}"><div class="nm-card-name">${esc(name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${Number(n || 0).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`; }
 function nmTypeCardHtml(f) {
