@@ -10939,6 +10939,8 @@ export async function ensureNurtureList({ owner, createdBy, name }) {
     const { rows } = await pool.query(
       `SELECT * FROM call_lists WHERE kind='nurture' AND lower(owner)=lower($1) LIMIT 1`, [owner]);
     if (rows[0]) return rows[0];
+    //   【ナーチャリング】のリストは、もう新しく作らない（2026-11-28 田中さん「自動で作るのも止めて」）。今あるものだけ使う
+    if (process.env.NURTURE_CREATE !== "1") return null;
     let nm = String(name || "").trim();
     if (!nm) {
       let who = owner;
