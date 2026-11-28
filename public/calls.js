@@ -8497,7 +8497,14 @@ function nmRenderCards() {
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
           return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; };
         const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
+        //   未割り当て（持ち主のいないリスト。共有のアーカイブ・リサイクルは除く）（2026-11-29 田中さん）
+        const unCard = (() => { const ls = ev3.filter((x) => !String(x.owner || "").trim() && !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
+          const tot = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0) + Number((blB[String(x.id)] || {}).recycle || 0), 0);
+          const rem = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0), 0);
+          let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
+          return `<button type="button" class="nm-card" data-mowners="__none__" data-mname="未割り当て"><div class="nm-card-name">未割り当て</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; })();
         html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率は直近3か月</span></div>`
+          + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て</div><div class="nm-grid">${unCard}</div>`
           + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
@@ -8857,7 +8864,7 @@ function nmRenderKind(body) {
 //   その人のリストだけで、リスト別（新規リスト・過去失注リスト）のカードを並べる。カードを押すと、その人のその種類の内訳
 function nmRenderMemberKinds(body) {
   const sa = (_nmStage && _nmStage.all) || {}; const ows = (_nmSel.owners || []).map((x) => String(x).toLowerCase()); const nm = _nmSel.name || "";
-  const ev = [..._nmLists, ..._nmHiddenLists].filter((x) => ows.includes(String(x.owner || "").toLowerCase()));
+  const ev = [..._nmLists, ..._nmHiddenLists].filter((x) => ows.includes(String(x.owner || "").trim().toLowerCase() || "__none__") && !(ows.includes("__none__") && ["アーカイブ", "リサイクル"].includes(String(x.name || "").trim())));
   const sumK = (k) => { const o = { total: 0, kakeru: 0 }; for (const w of ows) { const x = ((sa.byOwnerKind || {})[w] || {})[k]; if (x) { o.total += Number(x.kakeru || 0) + Number(x.recycle || 0); o.kakeru += Number(x.kakeru || 0); } } return o; };   // 分母＝かける＋リサイクル
   const rate = (k) => { let c0 = 0, ap = 0; for (const x of ev) { if (nmKindOf(x) !== k) continue; const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } } return { c0, ap }; };
   const card = (k) => { const a = sumK(k); const r = rate(k);
