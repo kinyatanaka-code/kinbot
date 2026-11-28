@@ -353,7 +353,13 @@ const _NEW_SRC = ["インターン最新版", "フロッグ", "6月直販コー�
 const _PAST_SRC = ["DOC過去失注", "MO過去失注", "過去失注（〜2026/2）", "クロス失注（2026/3〜）"];
 function frameOfSourceMcp(src) { return _NEW_SRC.includes(src) ? "新規リスト" : _PAST_SRC.includes(src) ? "過去リスト" : (src ? "その他" : ""); }
 
+// ほかのファイルの道具を kinbot のコネクタ（/mcp）にも足す（2026-11-29 田中さん「kinbot でも SHOBO（MOCHICALL）を分析できるように」）
+const _extraCalls = new Map();
+export function addKinbotTools(tools, call) {
+  for (const t of tools || []) { if (TOOLS.some((x) => x.name === t.name)) continue; TOOLS.push(t); _extraCalls.set(t.name, call); }
+}
 export async function callTool(name, args, req) {
+  if (_extraCalls.has(name)) return _extraCalls.get(name)(name, args, req);
   const isAdmin = !!req.isAdmin;
   const owner = isAdmin ? (args && args.owner) || null : req.user;
   switch (name) {
