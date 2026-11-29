@@ -95,17 +95,33 @@ await t("A5 危ない先（localhost・IP の直書き・変なポート・社�
   for (const u of ["http://localhost/", "http://127.0.0.1/", "http://10.0.0.5/", "http://foo.railway.internal/", "https://www.test.co.jp:8080/", "file:///etc/passwd", "https://user:pw@test.co.jp/"]) assert.equal(W.safeUrl(u), "", u);
   assert.equal(W.safeUrl("https://www.test.co.jp/a"), "https://www.test.co.jp/a");
 });
+await t("A5b 末尾のドット・社内の IP を指す名前・社内への飛び先は読まない", async () => {
+  for (const u of ["http://localhost./", "http://LOCALHOST../x", "https://10.0.0.1.nip.io/", "http://0x7f000001/"]) assert.equal(W.safeUrl(u), "", u);
+  for (const ip of ["10.1.2.3", "127.0.0.1", "169.254.169.254", "172.20.0.1", "192.168.1.1", "100.64.0.1", "::1", "::ffff:127.0.0.1", "fd00::1"]) assert.equal(W.privateIp(ip), true, ip);
+  assert.equal(W.privateIp("203.0.113.7"), false);
+  let hits = 0; const ok = async () => { hits++; return new Response("<p>x</p>", { status: 200, headers: { "content-type": "text/html" } }); };
+  const r1 = await W.fetchHtml("https://evil.example.com/", { lookup: async () => ["10.0.0.5"], fetchFn: ok });
+  assert.equal(r1.err, "社内向けの IP を指している"); assert.equal(hits, 0);
+  const r2 = await W.fetchHtml("https://www.go.example.com/", { lookup: async () => ["203.0.113.7"], fetchFn: async () => new Response("", { status: 302, headers: { location: "http://localhost./admin" } }) });
+  assert.equal(r2.err, "読まない先に飛ばされた");
+  const r3 = await W.fetchHtml("https://www.go.example.com/", { lookup: async () => ["203.0.113.7"], allow: async () => false, fetchFn: async () => new Response("", { status: 301, headers: { location: "https://other.example.org/" } }) });
+  assert.equal(r3.err, "飛び先の robots.txt で断られた");
+});
 await t("A6 robots.txt（すべてのロボット向けの Disallow を守る・Allow が長ければ読める）", () => {
   const txt = "User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /private/\nAllow: /private/ok/";
   assert.equal(W.robotsAllows(txt, "/company/"), true);
   assert.equal(W.robotsAllows(txt, "/private/x"), false);
   assert.equal(W.robotsAllows(txt, "/private/ok/y"), true);
   assert.equal(W.robotsAllows("", "/x"), true);
+  //   続けて書いた User-agent は1つの組／* と $ のパターン
+  assert.equal(W.robotsAllows("User-agent: a\nUser-agent: *\nDisallow: /x/", "/x/1"), false);
+  assert.equal(W.robotsAllows("User-agent: *\nDisallow: /*.pdf$", "/company/"), true);
+  assert.equal(W.robotsAllows("User-agent: *\nDisallow: /*.pdf$", "/a/b.pdf"), false);
 });
 await t("A7 Shift_JIS のサイトも文字化けせずに読む", async () => {
   const sj = Buffer.from("967b8ed08f8a8ddd926e8146938c8b9e93738d608be6", "hex");
   const html = Buffer.concat([Buffer.from('<html><head><meta charset="Shift_JIS"></head><body><p>'), sj, Buffer.from("</p></body></html>")]);
-  const r = await W.fetchHtml("https://www.sjis.co.jp/", { fetchFn: async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } }) });
+  const r = await W.fetchHtml("https://www.sjis.co.jp/", { lookup: async () => ["203.0.113.7"], fetchFn: async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } }) });
   assert.equal(W.addressOf(W.textLines(r.html)).pref, "東京都");
 });
 
@@ -122,7 +138,7 @@ const seen = [];
 const fakeFetch = async (u) => { seen.push(u); const b = PAGES[u]; if (b == null) return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
   return new Response(b, { status: 200, headers: { "content-type": u.endsWith("robots.txt") ? "text/plain" : "text/html; charset=utf-8" } }); };
 let searches = 0, enq = [];
-const deps = { fetchFn: fakeFetch, gap: 0, gbizOn: false, now: new Date("2026-11-30T03:00:00Z"), enqueueMynavi: (c) => { enq.push(c); return 1; },
+const deps = { fetchFn: fakeFetch, lookup: async () => ["203.0.113.7"], gap: 0, gbizOn: false, now: new Date("2026-11-30T03:00:00Z"), enqueueMynavi: (c) => { enq.push(c); return 1; },
   search: async (q) => { searches++; return [{ url: `${SITE}/`, title: "株式会社テスト製作所｜会社概要", desc: "株式会社テスト製作所 〒600-8000 京都府京都市下京区" }, { url: "https://job.mynavi.jp/28/pc/search/corp1/outline.html", title: "株式会社テスト製作所 マイナビ", desc: "" }]; } };
 const ALL = { pref: true, gyoshu: true, recruit: true, ats: true, line: true, mynavi: true };
 let B1;
@@ -269,6 +285,13 @@ await t("C5b 「始める」で自動の調べが動き、止めたら新しい�
   assert.equal((await call(A, "GET", "/api/mccall/cutweb")).running, 0);
   const rows = (await q(`SELECT company FROM mc_cut_web ORDER BY company`)).rows.map((r) => r.company);
   assert.ok(rows.includes("株式会社保管だけ"), JSON.stringify(rows));
+});
+await t("C5c 状態の API は管理者だけ・MCCALL_CUTWEB=0 のときは1社だけ試すも読まない", async () => {
+  const ng = await call(U, "GET", "/api/mccall/cutweb", null, { ok: false });
+  assert.ok(ng.status === 403 || ng.status === 401, `status ${ng.status}`);
+  process.env.MCCALL_CUTWEB = "0";
+  try { assert.equal((await call(A, "POST", "/api/mccall/cutweb/try", { company: "株式会社保管だけ" }, { ok: false })).status, 400); }
+  finally { delete process.env.MCCALL_CUTWEB; }
 });
 await t("C6 1社だけ試す：範囲に無い会社は断る・外につながらなくても落ちずに段ごとの結果を返す", async () => {
   const nf = await call(A, "POST", "/api/mccall/cutweb/try", { company: "株式会社閉じた" }, { ok: false });

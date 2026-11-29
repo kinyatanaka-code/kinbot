@@ -23,6 +23,7 @@
 //   ・競合 ATS は「公式サイトから ATS へのリンクがある」までしか言えない（中途用の ATS のこともある）ので「要確認」と分けて出す
 //   ・自動で回すのは、管理者が画面で「始める」を押したときだけ（デプロイしただけでは動かない）。環境変数 MCCALL_CUTWEB=0 で止められる
 //   ・1日の上限は DB の「今日調べた数」から数える（再起動で 0 に戻って上限を超えた 11/19〜20 の失敗をくり返さない）
+import { promises as dnsP } from "node:dns";
 import { dbPool } from "./db.js";
 import { freeWebSearch, gbizFor, pickOfficial, corpKey, recruitFacts } from "./mcresearch.js";
 import { gbizConfigured } from "./gbizinfo.js";
@@ -155,11 +156,25 @@ export function pickPages(links, site) {
 export function safeUrl(u) {
   let x; try { x = new URL(String(u || "").trim()); } catch { return ""; }
   if (!/^https?:$/.test(x.protocol) || x.username || x.password) return "";
-  const h = x.hostname.toLowerCase();
-  if (!h.includes(".") || /^[\d.]+$/.test(h) || h.includes(":") || /(^|\.)(localhost|local|internal|lan|home|corp|railway\.internal)$/.test(h)) return "";
+  //   末尾のドット（「localhost.」）も同じ名前として見る。公開の名前のまま IP を指す名前（nip.io など）も読まない
+  const h = x.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!h.includes(".") || /^[\d.]+$/.test(h) || h.includes(":") || /^0x/.test(h)
+    || /(^|\.)(localhost|localdomain|local|internal|lan|home|corp|nip\.io|sslip\.io|xip\.io)$/.test(h)) return "";
   if (x.port && !["80", "443"].includes(x.port)) return "";
   return x.href;
 }
+// 社内・自分自身の IP か（名前を引いた先がここなら読まない）
+export function privateIp(ip) {
+  const s = String(ip || "").toLowerCase();
+  if (s.includes(":")) {
+    const m4 = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/); if (m4) return privateIp(m4[1]);
+    return s === "::1" || s === "::" || /^(fc|fd|fe[89ab])/.test(s);
+  }
+  const p = s.split(".").map(Number); if (p.length !== 4 || p.some((x) => !(x >= 0 && x <= 255))) return true;
+  const [a, b] = p;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+const realLookup = async (h) => (await dnsP.lookup(h, { all: true })).map((x) => x.address);
 // 文字コード：日本の会社のサイトは Shift_JIS・EUC-JP がまだ多い（UTF-8 として読むと文字化けして何も抜き出せない）
 function decode(buf, ctype) {
   const head = Buffer.from(buf.slice(0, 4000)).toString("latin1");
@@ -167,14 +182,25 @@ function decode(buf, ctype) {
   const name = /shift.?jis|sjis|x-sjis|windows-31j|cp932/i.test(cs) ? "shift_jis" : /euc-?jp/i.test(cs) ? "euc-jp" : "utf-8";
   try { return new TextDecoder(name).decode(buf); } catch { return new TextDecoder("utf-8").decode(buf); }
 }
-export async function fetchHtml(url, { fetchFn = globalThis.fetch, ms = PAGE_MS } = {}) {
+//   lookup：名前を IP に引く（試験では偽物）。allow：別のサイトへ飛ばされたとき、そこを読んでよいか（robots.txt）。signal：1社の打ち切り
+export async function fetchHtml(url, { fetchFn = globalThis.fetch, ms = PAGE_MS, lookup = realLookup, allow = null, signal = null } = {}) {
   let u = safeUrl(url); if (!u) return { status: 0, html: "", finalUrl: url, err: "読まない先（内向き・IP の直書き）" };
   const c = new AbortController(); const tm = setTimeout(() => c.abort(), ms); if (tm.unref) tm.unref();
+  const onAbort = () => c.abort();
+  if (signal) { if (signal.aborted) c.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
   try {
     // 飛び先も毎回確かめる（公式サイトから社内向けの先へ飛ばされても読まない）
     for (let hop = 0; hop < 4; hop++) {
+      if (c.signal.aborted) return { status: 0, html: "", finalUrl: u, err: "時間切れ" };
+      const ips = await lookup(new URL(u).hostname.replace(/\.+$/, "")).catch(() => []);
+      if (!ips.length) return { status: 0, html: "", finalUrl: u, err: "名前を引けない" };
+      if (ips.some(privateIp)) return { status: 0, html: "", finalUrl: u, err: "社内向けの IP を指している" };
       const r = await fetchFn(u, { headers: { "user-agent": UA, "accept-language": "ja", accept: "text/html,application/xhtml+xml" }, redirect: "manual", signal: c.signal });
-      if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { const nx = safeUrl(new URL(r.headers.get("location"), u).href); if (!nx) return { status: 0, html: "", finalUrl: u, err: "読まない先に飛ばされた" }; u = nx; continue; }
+      if (r.status >= 300 && r.status < 400 && r.headers.get("location")) {
+        const nx = safeUrl(new URL(r.headers.get("location"), u).href); if (!nx) return { status: 0, html: "", finalUrl: u, err: "読まない先に飛ばされた" };
+        if (allow && new URL(nx).origin !== new URL(u).origin && !(await allow(nx))) return { status: 0, html: "", finalUrl: nx, err: "飛び先の robots.txt で断られた" };
+        u = nx; continue;
+      }
       const ct = r.headers.get("content-type") || "";
       if (!r.ok || (ct && !/html|xml|text\/plain/i.test(ct))) return { status: r.status, html: "", finalUrl: u };
       const buf = new Uint8Array(await r.arrayBuffer()).slice(0, 900000);
@@ -182,25 +208,30 @@ export async function fetchHtml(url, { fetchFn = globalThis.fetch, ms = PAGE_MS 
     }
     return { status: 0, html: "", finalUrl: u, err: "飛び先が多すぎる" };
   } catch (e) { return { status: 0, html: "", finalUrl: u, err: c.signal.aborted ? "時間切れ" : String(e.message || e).slice(0, 80) }; }
-  finally { clearTimeout(tm); }
+  finally { clearTimeout(tm); if (signal) signal.removeEventListener("abort", onAbort); }
 }
-// robots.txt：すべてのロボット向け（User-agent: *）の Disallow を守る。読めなければ読んでよいとする（多くの会社のサイトには無い）
+// robots.txt：すべてのロボット向け（User-agent: *）の Disallow を守る。読めなければ読んでよいとする（多くの会社のサイトには無い）。
+//   続けて書いた User-agent 行は1つの組（「User-agent: a」「User-agent: *」の次の規則は * にも効く）。* と行末の $ も読む
 const _robots = new Map();
 export function robotsAllows(txt, path) {
-  let on = false, dis = [], allow = [];
+  let on = false, prevUA = false; const dis = [], allow = [];
   for (const raw of String(txt || "").split(/\r?\n/)) {
     const l = raw.replace(/#.*$/, "").trim(); const m = l.match(/^([\w-]+)\s*:\s*(.*)$/); if (!m) continue;
     const k = m[1].toLowerCase(), v = m[2].trim();
-    if (k === "user-agent") on = v === "*"; else if (on && k === "disallow" && v) dis.push(v); else if (on && k === "allow" && v) allow.push(v);
+    if (k === "user-agent") { if (!prevUA) on = false; on = on || v === "*"; prevUA = true; continue; }
+    prevUA = false;
+    if (on && k === "disallow" && v) dis.push(v); else if (on && k === "allow" && v) allow.push(v);
   }
-  const hit = (arr) => Math.max(-1, ...arr.filter((p) => path.startsWith(p.replace(/\*.*$/, ""))).map((p) => p.length));
+  const re = (pt) => { const end = pt.endsWith("$"); const body = end ? pt.slice(0, -1) : pt;
+    return new RegExp(`^${body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, ".*")}${end ? "$" : ""}`); };
+  const hit = (arr) => Math.max(-1, ...arr.filter((pt) => re(pt).test(path)).map((pt) => pt.length));
   return hit(allow) >= hit(dis);
 }
-async function robotsOk(url, fetchFn) {
+async function robotsOk(url, fetchFn, lookup = realLookup) {
   let x; try { x = new URL(url); } catch { return false; }
   const key = x.origin; let r = _robots.get(key);
   if (!r || Date.now() - r.at > 6 * 3600e3) {
-    const g = await fetchHtml(`${x.origin}/robots.txt`, { fetchFn, ms: 5000 }).catch(() => ({ status: 0, html: "" }));
+    const g = await fetchHtml(`${x.origin}/robots.txt`, { fetchFn, lookup, ms: 5000 }).catch(() => ({ status: 0, html: "" }));
     r = { txt: g.status === 200 ? g.html.slice(0, 50000) : "", at: Date.now() }; _robots.set(key, r);
     if (_robots.size > 3000) _robots.delete(_robots.keys().next().value);
   }
@@ -212,8 +243,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 //   t：{ company, need: {pref, gyoshu, recruit, ats, line, mynavi}, web, research }（pickCompanies が作る）
 //   返す：{ data（保存する値）, steps（段ごとの結果）}
 export async function runCompany(t, deps = {}) {
-  const { fetchFn = globalThis.fetch, search = freeWebSearch, gbiz = gbizFor, gbizOn = gbizConfigured(), canSearch = () => true, now = new Date(), gap = PAGE_GAP_MS, enqueueMynavi = (c) => mynaviEnqueue([c]) } = deps;
-  const name = nk(t.company); const steps = []; const data = { v: WEB_V, sources: [] };
+  const { fetchFn = globalThis.fetch, lookup = realLookup, signal = null, search = freeWebSearch, gbiz = gbizFor, gbizOn = gbizConfigured(), canSearch = () => true, now = new Date(), gap = PAGE_GAP_MS, enqueueMynavi = (c) => mynaviEnqueue([c]) } = deps;
+  //   searched・pages は毎回入れる（前回の値が保存のときに残って、今日の数に入らないように）
+  const name = nk(t.company); const steps = []; const data = { v: WEB_V, sources: [], searched: false, pages: 0 };
   const step = (k, st, why, extra = {}) => steps.push({ k, st, why: String(why || "").slice(0, 140), ...extra });
   const need = { ...(t.need || {}) };
   const left = () => Object.keys(need).filter((k) => need[k]);
@@ -270,10 +302,10 @@ export async function runCompany(t, deps = {}) {
   if (site && needSite) {
     const pages = []; let blocked = 0;
     const read = async (u, role) => {
-      if (!u || pages.length >= 3 || pages.some((p) => p.url === u)) return null;
-      if (!(await robotsOk(u, fetchFn))) { blocked++; return null; }
+      if (!u || pages.length >= 3 || pages.some((p) => p.url === u) || (signal && signal.aborted)) return null;
+      if (!(await robotsOk(u, fetchFn, lookup))) { blocked++; return null; }
       if (pages.length) await sleep(gap);
-      const g = await fetchHtml(u, { fetchFn }); const pg = { url: u, role, ok: g.status === 200 && !!g.html, html: g.html || "", finalUrl: g.finalUrl || u, err: g.err || (g.status !== 200 ? `HTTP ${g.status}` : "") };
+      const g = await fetchHtml(u, { fetchFn, lookup, signal, allow: (x) => robotsOk(x, fetchFn, lookup) }); const pg = { url: u, role, ok: g.status === 200 && !!g.html, html: g.html || "", finalUrl: g.finalUrl || u, err: g.err || (g.status !== 200 ? `HTTP ${g.status}` : "") };
       pages.push(pg); return pg;
     };
     const top = await read(site, "top");
@@ -418,18 +450,31 @@ async function isOn() {
 let _running = 0, _busy = new Set(), _queue = [], _last = null, _searchedToday = 0, _day = "";
 const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 async function one(t, deps = {}) {
-  let tm; const cap = new Promise((_, no) => { tm = setTimeout(() => no(new Error(`${MAX_MS / 1000}秒を超えたので打ち切りました`)), MAX_MS); });
+  const ac = new AbortController();
+  const run = runCompany(t, { canSearch: () => _searchedToday < SEARCH_DAILY, signal: ac.signal, ...deps });
+  let tm; const cap = new Promise((_, no) => { tm = setTimeout(() => { ac.abort(); no(new Error(`${MAX_MS / 1000}秒を超えたので打ち切りました`)); }, MAX_MS); });
   let out;
-  try { out = await Promise.race([runCompany(t, { canSearch: () => _searchedToday < SEARCH_DAILY, ...deps }), cap]); }
-  catch (e) { out = { data: { v: WEB_V, need: [], filled: [], left: [], sources: [] }, steps: [{ k: "read", st: "fail", why: String(e.message || e).slice(0, 140) }] }; }
-  finally { clearTimeout(tm); }
+  try { out = await Promise.race([run, cap]); }
+  catch (e) {
+    // 打ち切ったら読み取りも止め（signal）、止まるまで待ってから次へ（走り続ける読み取りと次の調べが重ならないように）。
+    //   足りない項目は残したまま「失敗」として保存し、3日後に調べ直す
+    const late = await run.catch(() => null);
+    const need = Object.keys(t.need || {}).filter((k) => t.need[k]);
+    out = { data: { v: WEB_V, need, filled: [], left: need, sources: [], searched: !!(late && late.data && late.data.searched), pages: (late && late.data && late.data.pages) || 0 },
+      steps: [{ k: "read", st: "fail", why: String(e.message || e).slice(0, 140) }] };
+  } finally { clearTimeout(tm); }
   if (out.data.searched) _searchedToday++;
   await saveCompany(t, out);
   _last = { company: t.company, at: new Date().toISOString() };
   return out;
 }
+let _pumping = false, _pauseUntil = 0;
 export async function cutWebPump(deps = {}) {
-  if (!P() || !(await isOn())) return;
+  if (_pumping || Date.now() < _pauseUntil || !P() || !(await isOn())) return;
+  _pumping = true;   // 終わった調べから続けて呼ばれても、同時に CONC 社を超えないように1本ずつ
+  try { await pumpOnce(deps); } finally { _pumping = false; }
+}
+async function pumpOnce(deps) {
   if (_day !== jstDay()) { _day = jstDay(); const c = await todayCounts().catch(() => null); if (!c) return; _searchedToday = c.searched; }
   const c = await todayCounts().catch(() => null); if (!c || c.n >= DAILY) return;
   let room = Math.min(CONC - _running, DAILY - c.n);
@@ -438,7 +483,8 @@ export async function cutWebPump(deps = {}) {
     const t = _queue.shift(); if (!t) return;
     if (_busy.has(t.ckey)) continue;
     _busy.add(t.ckey); _running++;
-    one(t, deps).catch((e) => console.error("[mccutweb] 1社の調べ", t.company, e.message))
+    //   保存に失敗した（DB の不調など）ときは10分休む（次に調べ直す時刻が入らず、同じ会社をすぐ読み直し続けないように）
+    one(t, deps).catch((e) => { _pauseUntil = Date.now() + 10 * 60e3; console.error("[mccutweb] 1社の調べを保存できなかったので10分休みます", t.company, e.message); })
       .finally(() => { _busy.delete(t.ckey); _running--; setTimeout(() => cutWebPump(deps).catch(() => {}), 500); });
   }
 }
@@ -459,7 +505,7 @@ async function coverage(fresh = false) {
       count(*) FILTER (WHERE COALESCE(c.seg->>'gyoshu','') <> '')::int AS gyoshu_src, count(*) FILTER (WHERE COALESCE(c.seg->>'gyoshu','') = '' AND (${W("gyoshu")} IS NOT NULL OR ${W("gyokai")} IS NOT NULL))::int AS gyoshu_web,
       count(*) FILTER (WHERE COALESCE(${RXH},'') <> '' OR COALESCE(c.hearing->>'target','') <> '')::int AS recruit_src,
       count(*) FILTER (WHERE COALESCE(${RXH},'') = '' AND COALESCE(c.hearing->>'target','') = '' AND (${W("hiring")} IS NOT NULL OR ${W("headcount")} IS NOT NULL) AND (w.data->>'recruitAt')::timestamptz > now() - interval '${STALE_DAYS} days')::int AS recruit_web,
-      count(*) FILTER (WHERE COALESCE(c.seg->>'ats','') <> '')::int AS ats_src, count(*) FILTER (WHERE COALESCE(c.seg->>'ats','') = '' AND w.data ? 'ats')::int AS ats_web,
+      count(*) FILTER (WHERE COALESCE(c.seg->>'ats','') <> '')::int AS ats_src, count(*) FILTER (WHERE COALESCE(c.seg->>'ats','') = '' AND COALESCE(w.data->>'atsOther','') <> '')::int AS ats_web,
       count(*) FILTER (WHERE COALESCE(c.xd->>'line','') <> '' OR COALESCE(c.hearing->>'line','') <> '' OR COALESCE(c.hearing->>'atsLine','') <> '')::int AS line_src,
       count(*) FILTER (WHERE COALESCE(c.xd->>'line','') = '' AND COALESCE(c.hearing->>'line','') = '' AND COALESCE(c.hearing->>'atsLine','') = '' AND ${W("line")} IS NOT NULL)::int AS line_web,
       count(*) FILTER (WHERE m.data->>'status' IN ('listed','none','notfound'))::int AS mynavi_src,
@@ -475,9 +521,9 @@ async function coverage(fresh = false) {
   _covMemo = { at: Date.now(), v }; return v;
 }
 
-export function registerMcCutWeb(app, { adminOnly, guard }) {
+export function registerMcCutWeb(app, { adminOnly }) {
   // 状態：自動で回っているか・今日の数・項目ごとの埋まり具合・段ごとの結果・最近調べた会社
-  app.get("/api/mccall/cutweb", guard(async (req, res) => {
+  app.get("/api/mccall/cutweb", adminOnly(async (req, res) => {
     await ensureCutWeb();
     const [cov, today, recent, ctl] = await Promise.all([coverage(req.query.fresh === "1"), todayCounts(),
       P().query(`SELECT company, data, steps, at FROM mc_cut_web ORDER BY at DESC LIMIT 15`).then((x) => x.rows),
@@ -502,12 +548,14 @@ export function registerMcCutWeb(app, { adminOnly, guard }) {
     await ensureCutWeb();
     const name = nk((req.body || {}).company).slice(0, 80); const k = ckeyOf(name);
     if (k.length < 2) return res.status(400).json({ error: "会社名を入れてください" });
+    if (killed()) return res.status(400).json({ error: "環境変数 MCCALL_CUTWEB=0 で止められています。Railway の環境変数を外してから押してください" });
     const c = await todayCounts(); if (c.n >= DAILY) return res.status(429).json({ error: `今日はもう ${DAILY}社調べました（1日の上限）。明日もう一度押してください` });
     if (_busy.has(k)) return res.status(409).json({ error: "その会社はいま調べています。少し待ってから画面を読み直してください" });
-    const [t] = await pickCompanies(1, { ckey: k });
-    if (!t) return res.status(404).json({ error: "切り口の範囲（閉じていない MOCHICA のリスト）に、その会社名のリードがありません。会社名を確かめてください" });
-    _busy.add(k);
-    try { const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out }); }
-    finally { _busy.delete(k); }
+    _busy.add(k);   // 選んでいるあいだに自動の調べが同じ会社を取らないよう、先に「調べ中」にする
+    try {
+      const [t] = await pickCompanies(1, { ckey: k });
+      if (!t) return res.status(404).json({ error: "切り口の範囲（閉じていない MOCHICA のリスト）に、その会社名のリードがありません。会社名を確かめてください" });
+      const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out });
+    } finally { _busy.delete(k); }
   }));
 }
