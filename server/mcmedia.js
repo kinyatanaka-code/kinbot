@@ -1,0 +1,263 @@
+// 新卒媒体の掲載状況（2026-11-30 福井さん「全110新卒媒体の掲載状態を調べる仕組みを作って、リード全件の新卒採用状況有無を埋める」）
+//
+// しくみ：
+//   1. 媒体ごとの読み取り（server/mcmediaads.js の ADAPTERS["<id>"]）が、その媒体に「いま載っている会社」の一覧を読む。
+//      1社ずつ検索するのではなく、媒体の一覧をまとめて読む（リード16万件を1件ずつ調べると媒体に迷惑がかかり、時間も終わらない）。
+//      robots.txt を守り、同じサイトには間をあけて1本ずつ（server/mcmediafetch.js）。AI・有料の検索は使わない。
+//   2. 読んだ会社は mc_media_corpus に「最後に見た日」と一緒に置く。直近 WINDOW_DAYS 日に見た会社を「いま掲載中」とみなす
+//      （途中でサーバーが入れ替わって1周読み切れなくても、読めた分はそのまま生きる）。
+//   3. 全リードの社名（＋電話・Web・都道府県）と突き合わせ、mc_call_leads.newgrad に結果を書く。
+//      見つからないリードは「無」にしない（福井さん決定：読める媒体に限りがあるので、見つからない＝採用していない、とは言えない）。
+//   媒体の読み直しは1つずつ順番に、媒体ごとの間隔（既定7日）で。MC_MEDIA_OFF=1 で止められる。
+import { dbPool } from "./db.js";
+import { companyKey, phoneKey, webKey } from "./mccall.js";
+import { MEDIA } from "./mcmediacatalog.js";
+import { collect } from "./mcmediacollect.js";
+import { ADAPTERS } from "./mcmediaads.js";
+
+const P = () => dbPool();
+const WINDOW_DAYS = 21;     // 3週（読み直しは7日おき。2回失敗しても掲載中のまま扱える長さ）
+const PRUNE_DAYS = 120;     // これより前に見たきりの会社は消す（表を大きくしない）
+const RETRY_H = 24;         // 失敗した媒体は1日あけてやり直す
+const LOCK = 7300114;       // 同時に2台で読まないための鍵（pg_advisory_lock）
+
+let _ready = null;
+async function ensure() {
+  if (_ready) return _ready;
+  _ready = (async () => {
+    const q = (s) => P().query(s);
+    await q(`CREATE TABLE IF NOT EXISTS mc_media_corpus (media TEXT NOT NULL, item TEXT NOT NULL, mkey TEXT NOT NULL, company TEXT, pref TEXT, phone TEXT, web TEXT,
+      url TEXT, grad TEXT, first_at TIMESTAMPTZ DEFAULT now(), seen_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (media, item))`);
+    await q(`CREATE INDEX IF NOT EXISTS ix_mc_media_corpus_mkey ON mc_media_corpus(mkey)`);
+    await q(`CREATE TABLE IF NOT EXISTS mc_media_runs (id SERIAL PRIMARY KEY, media TEXT NOT NULL, started_at TIMESTAMPTZ DEFAULT now(), finished_at TIMESTAMPTZ,
+      status TEXT NOT NULL DEFAULT 'running', n INT NOT NULL DEFAULT 0, pages INT NOT NULL DEFAULT 0, error TEXT, by TEXT, resume TEXT)`);
+    await q(`CREATE INDEX IF NOT EXISTS ix_mc_media_runs_media ON mc_media_runs(media, started_at DESC)`);
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS newgrad JSONB`);
+  })().catch((e) => { _ready = null; throw e; });
+  return _ready;
+}
+
+// ---- 社名の突き合わせ ----
+// 媒体は「【28卒】」「＜ブランド名＞」「（旧◯◯）」のような飾りを付けるので、かっこの中を外してから会社名の形（companyKey）にそろえる。
+//   かっこを外すと何も残らない名前（「（株）」だけ等）は、外さない形を使う
+export function mediaKey(name) {
+  const s = String(name || "").normalize("NFKC").replace(/\((株|有|同|合|資|名|社|医|学|財|特非|一社|公社|福)\)/g, " ");
+  const bare = s.replace(/【[^】]*】|<[^>]*>|〈[^〉]*〉|《[^》]*》|\[[^\]]*\]|\([^)]*\)|「[^」]*」/g, " ");
+  const k = companyKey(bare); return k.length >= 2 ? k : companyKey(s);
+}
+const NAME_MIN = 3;   // 2文字以下の社名（「ABC」より短い）は同名の別会社が多すぎるので突き合わせない
+
+// 1件のリードの判定。hits＝同じ社名の形で、いま掲載中の会社（媒体ごとの行）
+//   電話かWebが一致 → 確か。都道府県が分かっていて一致 → 有。都道府県が違う会社しか無い → 別の会社とみなして空欄。
+//   都道府県が分からない・媒体側も分からない → 社名だけで有（根拠にそう書く）。同名で都道府県の違う会社が複数あるときは決められないので空欄
+export function judgeLead(lead, hits, names = {}) {
+  if (!hits || !hits.length) return null;
+  // 長期インターン（学生のアルバイト型）の募集は新卒採用の根拠にしない。それしか無ければ空欄のまま、載っていることだけ添える
+  const main = hits.filter((h) => !String(h.grad || "").split("・").filter(Boolean).every((g) => g.trim() === "長期インターン") || !String(h.grad || "").trim());
+  if (!main.length) return { st: null, note: "長期インターンの募集だけ載っている（新卒採用をしているとは限らない）" };
+  hits = main;
+  const tel = new Set(lead.phones || []); const web = new Set(lead.webs || []);
+  const strong = hits.filter((h) => (h.phone && tel.has(phoneKey(h.phone))) || (h.web && web.has(webKey(h.web))));
+  const prefs = new Set(hits.map((h) => h.pref).filter(Boolean));
+  let use = null, basis = "", note = "";
+  if (strong.length) { use = hits.filter((h) => strong.includes(h) || !h.pref || h.pref === (strong[0].pref || h.pref)); basis = "社名と電話・Web が一致"; }
+  else if (lead.pref && prefs.size) {
+    const same = hits.filter((h) => h.pref === lead.pref);
+    if (same.length) { use = [...same, ...hits.filter((h) => !h.pref)]; basis = "社名と都道府県が一致"; }
+    else note = `同じ名前の会社が載っているが所在地が違う（${[...prefs].slice(0, 3).join("・")}）`;
+  } else if (prefs.size <= 1) { use = hits; basis = "社名が一致"; }
+  else note = `同じ名前の会社が複数の都道府県で載っている（${[...prefs].slice(0, 3).join("・")}）`;
+  if (!use) return { st: null, note };
+  const by = new Map();
+  for (const h of use) { const m = by.get(h.media) || { id: h.media, name: names[h.media] || h.media, grad: new Set(), url: h.url || "" }; for (const g of String(h.grad || "").split(/[・,、\s]+/)) if (g) m.grad.add(g); by.set(h.media, m); }
+  const media = [...by.values()].map((m) => ({ id: m.id, name: m.name, grad: [...m.grad].join("・"), url: m.url }));
+  return { st: "有", basis, media };
+}
+
+// リードの比べる材料（電話・Web・都道府県）。電話と Web は重複の鍵と同じ形にする
+function leadFacts(r) {
+  const I = r.info || {}; const D = r.data || {};
+  const phones = new Set([r.phone, ...(I.phones || []).map((x) => x.number), ...(I.contacts || []).map((x) => x.phone)].map(phoneKey).filter(Boolean));
+  const webs = new Set([I.web, ...Object.entries(D).filter(([k, v]) => typeof v === "string" && /url|web|hp$|homepage|site|ホームページ|サイト/i.test(k) && !/owner|user|担当|所有|作成|更新/i.test(k)).map(([, v]) => v)].map(webKey).filter(Boolean));
+  return { phones: [...phones], webs: [...webs], pref: r.pref || "" };
+}
+
+const nameMap = () => Object.fromEntries(MEDIA.map((m) => [m.id, m.name]));
+async function currentHits(mkeys) {
+  if (!mkeys.length) return new Map();
+  const rows = (await P().query(`SELECT media, mkey, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE mkey = ANY($1::text[]) AND seen_at > now() - make_interval(days => $2)`, [mkeys, WINDOW_DAYS])).rows;
+  const m = new Map(); for (const r of rows) { if (!m.has(r.mkey)) m.set(r.mkey, []); m.get(r.mkey).push(r); }
+  return m;
+}
+
+// 1件のリードを今の掲載で判定する（リードを開いたときに使う。表の値が古くても最新を見せる）
+export async function newgradOf(lead) {
+  await ensure();
+  const k = mediaKey(lead.company); if (k.length < NAME_MIN) return null;
+  const hits = (await currentHits([k])).get(k) || [];
+  const v = judgeLead(leadFacts(lead), hits, nameMap());
+  return v ? { ...v, at: new Date().toISOString() } : { st: null, at: new Date().toISOString() };
+}
+
+// 全リードの newgrad を書き直す（媒体を1つ読み終えるたび）。変わったものだけ書く
+let _refreshing = null;
+export function refreshLeads() {
+  if (_refreshing) return _refreshing;
+  _refreshing = (async () => {
+    await ensure();
+    const names = nameMap(); const t0 = Date.now(); let lastId = 0, seen = 0, changed = 0, yes = 0;
+    for (;;) {
+      const rows = (await P().query(`SELECT id, company, phone, info, data, seg->>'pref' AS pref, newgrad FROM mc_call_leads WHERE id > $1 ORDER BY id LIMIT 5000`, [lastId])).rows;
+      if (!rows.length) break; lastId = rows[rows.length - 1].id; seen += rows.length;
+      const keyOf = new Map(rows.map((r) => [r.id, mediaKey(r.company)]));
+      const hitMap = await currentHits([...new Set([...keyOf.values()].filter((k) => k.length >= NAME_MIN))]);
+      const ids = [], vals = [];
+      for (const r of rows) {
+        const k = keyOf.get(r.id); const v = k.length >= NAME_MIN ? judgeLead(leadFacts(r), hitMap.get(k), names) : null;
+        const next = v && v.st ? v : (v && v.note ? { st: null, note: v.note } : { st: null });
+        if (next.st) yes++;
+        // JSONB はキーの順を並べ替えて返すので、比べるときは決まった形の文字にしてから比べる
+        const sig = (m) => (m || []).map((x) => `${x.id}|${x.name}|${x.grad}|${x.url}`).join("\n");
+        const prev = r.newgrad; const same = !!prev && (prev.st || null) === next.st && (prev.note || "") === (next.note || "") && sig(prev.media) === sig(next.media) && (prev.basis || "") === (next.basis || "");
+        if (same) continue;
+        ids.push(r.id); vals.push(JSON.stringify({ ...next, at: new Date().toISOString() }));
+      }
+      if (ids.length) { await P().query(`UPDATE mc_call_leads c SET newgrad = u.v::jsonb FROM unnest($1::int[], $2::text[]) AS u(id, v) WHERE c.id = u.id`, [ids, vals]); changed += ids.length; }
+    }
+    console.log(`[mcmedia] 全リードの新卒媒体の掲載を書き直しました（${seen}件・掲載あり ${yes}件・変わった ${changed}件・${Math.round((Date.now() - t0) / 1000)}秒）`);
+    return { seen, yes, changed };
+  })().finally(() => { _refreshing = null; });
+  return _refreshing;
+}
+
+// ---- 媒体の読み直し ----
+const _adapters = new Map();   // 試験で差し替えた媒体
+async function adapterOf(id) { return _adapters.has(id) ? _adapters.get(id) : (ADAPTERS[id] || null); }
+
+export function _setAdapterForTest(id, a) { _adapters.set(id, a); }   // 試験（dev/mcmedia_check.mjs）で偽の媒体を差し込む
+let _running = null;   // いま読んでいる媒体 { id, runId, n, startedAt }
+export function mediaRunning() { return _running ? { ..._running } : null; }
+
+export async function runMedia(id, { by = "auto" } = {}) {
+  await ensure();
+  if (_running) throw new Error(`いま「${(MEDIA.find((m) => m.id === _running.id) || {}).name || _running.id}」を読んでいます。終わってからにしてください`);
+  const ad = await adapterOf(id); if (!ad || ad.kind !== "list") throw new Error("この媒体は一覧を読めません");
+  const c = await P().connect(); let locked = false;
+  try {
+    locked = (await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK])).rows[0].ok;
+    if (!locked) throw new Error("ほかのサーバーが媒体を読んでいます");
+    // 前回が途中で止まっていれば、続きの印を引き継ぐ
+    const prev = (await P().query(`SELECT id, resume FROM mc_media_runs WHERE media=$1 AND status IN ('running','aborted') AND COALESCE(resume,'') <> '' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+    const run = (await P().query(`INSERT INTO mc_media_runs (media, by, resume) VALUES ($1,$2,$3) RETURNING id, started_at`, [id, by, prev ? prev.resume : null])).rows[0];
+    _running = { id, runId: run.id, n: 0, startedAt: run.started_at };
+    let buf = [];
+    const flush = async () => {
+      if (!buf.length) return; const b = buf; buf = [];
+      await P().query(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone, web, url, grad)
+        SELECT $1, u.item, u.mkey, u.company, u.pref, u.phone, u.web, u.url, u.grad FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS u(item, mkey, company, pref, phone, web, url, grad)
+        ON CONFLICT (media, item) DO UPDATE SET mkey=EXCLUDED.mkey, company=EXCLUDED.company, pref=COALESCE(NULLIF(EXCLUDED.pref,''), mc_media_corpus.pref), phone=COALESCE(NULLIF(EXCLUDED.phone,''), mc_media_corpus.phone),
+          web=COALESCE(NULLIF(EXCLUDED.web,''), mc_media_corpus.web), url=EXCLUDED.url, grad=EXCLUDED.grad, seen_at=now()`,
+        [id, ...["key", "mkey", "name", "pref", "phone", "web", "url", "grad"].map((k) => b.map((x) => x[k] || ""))]);
+      await P().query(`UPDATE mc_media_runs SET n=$2 WHERE id=$1`, [run.id, _running.n]);
+    };
+    // 前に読んだ会社（1社ずつ開かないと社名が分からない媒体が、開かずに済ませるため）
+    const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
+    const r = await collect(ad, { resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
+      onItem: async (it) => { buf.push({ ...it, mkey: mediaKey(it.name) }); _running.n++; if (buf.length >= 500) await flush(); },
+      onCheckpoint: async (mark) => { await flush(); await P().query(`UPDATE mc_media_runs SET resume=$2 WHERE id=$1`, [run.id, mark]); } });
+    await flush();
+    // 一回り読めたのに見込みの3割にも届かないときは、媒体の作りが変わった疑いがあるので失敗として残す（黙って「少ない」を正にしない）
+    // 新しい会社を次の回に回した（pending）ときは、少ないのは決まりどおりなので判定しない
+    const short = r.ok && ad.expect && r.n < ad.expect * 0.3 && !(prev && prev.resume) && !r.pending;
+    const status = !r.ok ? "error" : short ? "short" : "ok";
+    const pendNote = r.ok && r.pending ? `新しい会社 ${r.pending}社は次の回に開きます` : null;
+    const error = !r.ok ? r.error : short ? `読めた社数（${r.n}社）が見込み（${ad.expect}社）よりずっと少ない。媒体の作りが変わったかもしれません` : null;
+    await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote]);
+    if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
+    console.log(`[mcmedia] ${id} を読みました：${status}・${r.n}社・${r.pages}ページ${error ? `（${error}）` : ""}`);
+    return { status, n: r.n, pages: r.pages, error };
+  } finally {
+    _running = null;
+    if (locked) await c.query(`SELECT pg_advisory_unlock($1)`, [LOCK]).catch(() => {});
+    c.release();
+  }
+}
+
+// 次に読む媒体：一度も読んでいない → 前回から間隔（everyDays）が過ぎた順。失敗は1日あけて。途中で止まったものは続きから
+async function nextDue() {
+  const last = new Map((await P().query(`SELECT DISTINCT ON (media) media, status, started_at, finished_at, resume FROM mc_media_runs ORDER BY media, id DESC`)).rows.map((r) => [r.media, r]));
+  let best = null;
+  for (const m of MEDIA) {
+    const ad = await adapterOf(m.id); if (!ad || ad.kind !== "list") continue;
+    const L = last.get(m.id); let dueAt;
+    if (!L) dueAt = 0;
+    else if (L.status === "aborted" || (L.status === "error" && L.resume)) dueAt = new Date(L.started_at).getTime() + 3600e3;
+    else if (L.status === "error" || L.status === "short") dueAt = new Date(L.finished_at || L.started_at).getTime() + RETRY_H * 3600e3;
+    else dueAt = new Date(L.started_at).getTime() + (ad.everyDays || 7) * 86400e3;
+    if (dueAt <= Date.now() && (!best || dueAt < best.dueAt)) best = { id: m.id, dueAt };
+  }
+  return best ? best.id : null;
+}
+
+let _timer = null;
+export function startMediaJob() {
+  if (process.env.MC_MEDIA_OFF === "1" || _timer) return;
+  const tick = async () => {
+    if (_running || !process.env.DATABASE_URL) return;
+    try {
+      await ensure();
+      // サーバーが入れ替わって途中で止まった読み取りは「中断」にする（続きの印は残す）
+      // ほかのサーバーが読んでいる最中（鍵を持っている）なら、その行は動いているので触らない
+      const c = await P().connect();
+      try {
+        if ((await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK])).rows[0].ok) {
+          await c.query(`UPDATE mc_media_runs SET status='aborted', finished_at=now() WHERE status='running'`);
+          await c.query(`SELECT pg_advisory_unlock($1)`, [LOCK]);
+        }
+      } finally { c.release(); }
+      await P().query(`DELETE FROM mc_media_corpus WHERE seen_at < now() - make_interval(days => $1)`, [PRUNE_DAYS]);
+      const id = await nextDue(); if (!id) return;
+      const r = await runMedia(id);
+      if (r.n) await refreshLeads();
+    } catch (e) { console.warn("[mcmedia] 媒体の読み直しでつまずきました:", e.message); }
+  };
+  // 起動直後は他の準備と重ねない。そのあと30分ごとに「次に読む媒体」を1つずつ読む（1つ読み終えるまで次は始めない）
+  _timer = setTimeout(() => { tick(); _timer = setInterval(tick, 30 * 60e3); }, 3 * 60e3);   // 待つあいだも印を立てて、二重に始めない
+}
+
+// ---- 画面（管理者）：媒体ごとの読み取りの様子 ----
+export async function mediaStatus() {
+  await ensure();
+  const last = new Map((await P().query(`SELECT DISTINCT ON (media) media, status, started_at, finished_at, n, pages, error, by FROM mc_media_runs ORDER BY media, id DESC`)).rows.map((r) => [r.media, r]));
+  const okLast = new Map((await P().query(`SELECT DISTINCT ON (media) media, finished_at, n FROM mc_media_runs WHERE status='ok' ORDER BY media, id DESC`)).rows.map((r) => [r.media, r]));
+  const cur = new Map((await P().query(`SELECT media, COUNT(*)::int AS n FROM mc_media_corpus WHERE seen_at > now() - make_interval(days => $1) GROUP BY media`, [WINDOW_DAYS])).rows.map((r) => [r.media, r.n]));
+  const media = [];
+  for (const m of MEDIA) {
+    const ad = await adapterOf(m.id);
+    media.push({ ...m, kind: ad ? ad.kind : "missing", how: ad ? (ad.kind === "list" ? ad.how : ad.reason) : "読み取りがまだありません", expect: ad && ad.expect || null,
+      everyDays: ad && ad.everyDays || 7, last: last.get(m.id) || null, lastOk: okLast.get(m.id) || null, current: cur.get(m.id) || 0 });
+  }
+  const leads = (await P().query(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE newgrad->>'st' = '有')::int AS yes, COUNT(*) FILTER (WHERE newgrad IS NULL)::int AS unchecked,
+    COUNT(*) FILTER (WHERE newgrad->>'note' IS NOT NULL AND newgrad->>'note' NOT LIKE '長期インターン%')::int AS unsure FROM mc_call_leads`)).rows[0];
+  const companies = (await P().query(`SELECT COUNT(DISTINCT mkey)::int AS n FROM mc_media_corpus WHERE seen_at > now() - make_interval(days => $1)`, [WINDOW_DAYS])).rows[0].n;
+  return { media, leads, companies, running: mediaRunning(), windowDays: WINDOW_DAYS, off: process.env.MC_MEDIA_OFF === "1" };
+}
+
+export function registerMcMedia(app, { adminOnly, guard }) {
+  app.get("/api/mccall/media", adminOnly(async (req, res) => { res.json({ ok: true, ...(await mediaStatus()) }); }));
+  // 今すぐ1つ読む（終わるまで待たずに返す。様子は上の一覧で見る）
+  app.post("/api/mccall/media/run", adminOnly(async (req, res) => {
+    const id = String((req.body && req.body.id) || "");
+    if (!MEDIA.find((m) => m.id === id)) return res.status(400).json({ error: "媒体が見つかりません" });
+    if (_running) return res.status(409).json({ error: "いまほかの媒体を読んでいます。終わってからにしてください" });
+    const ad = await adapterOf(id); if (!ad || ad.kind !== "list") return res.status(400).json({ error: "この媒体は一覧を読めません" });
+    runMedia(id, { by: String(req.user || "") }).then((r) => (r.n ? refreshLeads() : null)).catch((e) => console.warn("[mcmedia]", id, e.message));
+    res.json({ ok: true });
+  }));
+  app.post("/api/mccall/media/refresh", adminOnly(async (req, res) => { res.json({ ok: true, ...(await refreshLeads()) }); }));
+  // 1社の掲載（リードを開いたときなど）
+  app.get("/api/mccall/media/company", guard(async (req, res) => {
+    const lead = { company: String(req.query.company || "").slice(0, 120), phone: String(req.query.phone || ""), seg: null, pref: String(req.query.pref || "") };
+    res.json({ ok: true, newgrad: await newgradOf(lead) });
+  }));
+}

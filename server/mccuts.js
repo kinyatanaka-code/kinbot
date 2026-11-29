@@ -146,6 +146,11 @@ function cuts() {
       sql: withFill("gyokai", SEG_DIMS.gyokai.sql, ["不明"]), ap: `(c.research_at IS NULL OR ${MN} IS NULL OR ${WEBYET})`, top: 12 },
     { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO の業種）→ マイナビの業種 → 企業調査の事業内容 → 埋める作業で人が入れた値", ...d("gyoshu"),
       sql: withFill("gyoshu", SEG_DIMS.gyoshu.sql, ["不明"]), ap: `(c.research_at IS NULL OR ${MN} IS NULL OR ${WEBYET})`, top: 12 },
+    // 新卒媒体の掲載（2026-11-30 福井さん「全新卒媒体の掲載状態でリード全件の新卒採用の有無を埋める」）。式は「条件で割り振る」と同じ（mccall.js SEG_DIMS.newgrad）。
+    //   まだ突き合わせていない会社は、媒体の定期の読み直し（server/mcmedia.js）が埋めるので「自動で調べ中」
+    { k: "newgrad", no: 23, label: "新卒媒体の掲載", st: "auto", unk: ["未確認", "掲載の確認なし"], src: "新卒媒体の掲載企業の一覧（robots を守って読める63媒体を定期的に読み直す）と社名＋電話・Web・都道府県で突き合わせ。見つからない会社は「無」にせず「掲載の確認なし」",
+      ...d("newgrad"), ap: `(c.newgrad IS NULL)` },
+    { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: `(c.newgrad IS NULL)`, top: 15 },
   ];
   for (const c of _cuts) c.fs = c.fs || fsOf(c);
   return _cuts;

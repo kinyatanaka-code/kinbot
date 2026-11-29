@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新卒媒体の掲載</title>
+<!-- 新卒媒体（106媒体）ごとに、掲載企業の一覧を読めているかを見る管理者の画面（2026-11-30 福井さん）。
+     読み直しは週1回ずつ自動で回る。ここでは様子を見るのと、1つを今すぐ読み直す・全リードの突き合わせをやり直すだけ -->
+<style>
+  body { margin: 0; background: #f6f8f7; color: #1f2a27; font: 14px/1.6 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; color: #0d5b47; margin: 4px 0 12px; } h2 { font-size: 15px; color: #0d5b47; margin: 0 0 6px; }
+  .card { background: #fff; border: 1px solid #dfe8e4; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; overflow-x: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .kpi { background: #eef7f3; border-radius: 10px; padding: 6px 12px; } .kpi b { font-size: 18px; color: #0d5b47; }
+  button { background: #1d9e75; color: #fff; border: 0; border-radius: 10px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  button.sub { background: #fff; color: #0d5b47; border: 1px solid #5DCAA5; padding: 3px 10px; font-size: 12px; }
+  button:disabled { background: #9bb8ad; color: #fff; border-color: transparent; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; } th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef2f0; vertical-align: top; }
+  th { color: #5b6b66; font-weight: 600; } td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .note { color: #5b6b66; font-size: 12px; } .err { color: #b42318; } .ok { color: #0d5b47; font-weight: 600; } .warn { color: #b54708; }
+  .tag { display: inline-block; border-radius: 8px; padding: 0 8px; font-size: 11.5px; background: #eef2f0; color: #5b6b66; }
+  .tag.list { background: #e3f5ee; color: #0d5b47; } .tag.none { background: #f3f4f6; color: #6b7280; } .tag.missing { background: #fef3f2; color: #b42318; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; } .chips button { background: #fff; color: #0d5b47; border: 1px solid #dfe8e4; }
+  .chips button[aria-pressed="true"] { background: #1d9e75; color: #fff; border-color: #1d9e75; }
+</style>
+</head>
+<body>
+<main>
+  <h1>新卒媒体の掲載（全リードの新卒採用の有無）</h1>
+  <div class="card">
+    <div class="row" id="kpi"><span class="note">読み込み中…</span></div>
+    <p class="note" style="margin:8px 0 0">媒体ごとに掲載企業の一覧を読み（robots.txt を守り、同じサイトには間をあけて1本ずつ）、全リードと社名で突き合わせます。電話・Web・都道府県が分かれば同じ名前の別会社と見分けます。
+      掲載が見つからないリードは「無」にしません（一覧を外から読めない媒体があり、媒体を使わずに採用している会社もあるため）。</p>
+    <p class="row" style="margin:8px 0 0"><button id="refresh">全リードの突き合わせを今やり直す</button><span id="msg" class="note" role="status"></span></p>
+  </div>
+  <div class="card">
+    <div class="chips" id="chips"></div>
+    <table><thead><tr><th>媒体</th><th>種類</th><th>読めるか・読み方</th><th class="n">いま掲載中</th><th class="n">見込み</th><th>最後に読んだ</th><th></th></tr></thead><tbody id="tb"></tbody></table>
+  </div>
+</main>
+<script>
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const $ = (id) => document.getElementById(id);
+const jst = (iso) => iso ? new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+const ST = { running: "読んでいる", ok: "読めた", error: "失敗", short: "少なすぎる", aborted: "途中で止まった（続きから読む）" };
+const KIND = { list: ["list", "読める"], none: ["none", "読めない"], missing: ["missing", "未作成"] };
+let data = null, filter = "all";
+async function api(path, opt) {
+  const r = await fetch(path, opt); const j = await r.json().catch(() => ({ error: `読めませんでした（${r.status}）` }));
+  if (!r.ok || j.error) throw new Error(j.error || `失敗しました（${r.status}）`); return j;
+}
+function draw() {
+  const j = data; const L = j.leads || {};
+  const nList = j.media.filter((m) => m.kind === "list").length;
+  $("kpi").innerHTML = `<div class="kpi">一覧を読める媒体 <b>${nList}</b> / ${j.media.length}</div><div class="kpi">いま掲載中の会社 <b>${(j.companies || 0).toLocaleString()}</b></div>
+    <div class="kpi">新卒媒体に掲載ありのリード <b>${(L.yes || 0).toLocaleString()}</b> / ${(L.total || 0).toLocaleString()}</div>
+    <div class="kpi">同名の別会社かもしれない <b>${(L.unsure || 0).toLocaleString()}</b></div><div class="kpi">まだ突き合わせていない <b>${(L.unchecked || 0).toLocaleString()}</b></div>
+    ${j.running ? `<div class="kpi">いま読んでいる：<b>${esc((j.media.find((m) => m.id === j.running.id) || {}).name || j.running.id)}</b>（${j.running.n.toLocaleString()}社）</div>` : ""}
+    ${j.off ? '<div class="kpi err">自動の読み直しは止めています（MC_MEDIA_OFF）</div>' : ""}`;
+  const cats = ["all", ...new Set(j.media.map((m) => m.cat))];
+  $("chips").innerHTML = cats.map((c) => `<button data-c="${esc(c)}" aria-pressed="${filter === c}">${c === "all" ? "すべて" : esc(c.replace(/^\d-/, ""))}</button>`).join("");
+  document.querySelectorAll("[data-c]").forEach((b) => b.onclick = () => { filter = b.dataset.c; draw(); });
+  $("tb").innerHTML = j.media.filter((m) => filter === "all" || m.cat === filter).map((m) => {
+    const k = KIND[m.kind] || KIND.missing; const r = m.last;
+    const st = r ? `<span class="${r.status === "ok" ? "ok" : r.status === "running" ? "" : r.status === "aborted" ? "warn" : "err"}">${esc(ST[r.status] || r.status)}</span> ${esc(jst(r.finished_at || r.started_at))}（${(r.n || 0).toLocaleString()}社・${(r.pages || 0).toLocaleString()}ページ）${r.error ? `<div class="${r.status === "ok" ? "note" : "err"}">${esc(r.error)}</div>` : ""}` : '<span class="note">まだ</span>';
+    return `<tr><td><b>${esc(m.name)}</b>${m.url ? `<br><a class="note" href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</a>` : ""}</td>
+      <td><span class="tag ${k[0]}">${k[1]}</span><br><span class="note">${esc(m.cat.replace(/^\d-/, ""))}・${m.role === "competitor" ? "競合" : m.role === "sales" ? "営業先" : "要確認"}</span></td>
+      <td class="note">${esc(m.how || "")}${m.kind === "list" ? `<br>${m.everyDays}日おきに読み直す` : ""}</td>
+      <td class="n">${m.current ? m.current.toLocaleString() : "-"}</td><td class="n">${m.expect ? m.expect.toLocaleString() : "-"}</td><td>${st}</td>
+      <td>${m.kind === "list" ? `<button class="sub" data-run="${esc(m.id)}" ${j.running ? "disabled" : ""}>今すぐ読む</button>` : ""}</td></tr>`;
+  }).join("");
+  document.querySelectorAll("[data-run]").forEach((b) => b.onclick = async () => {
+    try { await api("/api/mccall/media/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.run }) }); $("msg").textContent = "読み始めました。終わると全リードの突き合わせも自動でやり直します"; load(); }
+    catch (e) { $("msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  });
+}
+async function load() {
+  try { data = await api("/api/mccall/media"); draw(); }
+  catch (e) { $("kpi").innerHTML = `<span class="err">${esc(e.message)}（管理者でログインしているか確かめてください）</span>`; }
+}
+$("refresh").onclick = async () => {
+  $("refresh").disabled = true; $("msg").textContent = "全リードを突き合わせています（数十秒かかります）…";
+  try { const r = await api("/api/mccall/media/refresh", { method: "POST" }); $("msg").textContent = `終わりました：${r.seen.toLocaleString()}件を見て、掲載あり ${r.yes.toLocaleString()}件（変わった ${r.changed.toLocaleString()}件）`; load(); }
+  catch (e) { $("msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  $("refresh").disabled = false;
+};
+load(); setInterval(() => { if (data && data.running) load(); }, 15000);
+</script>
+</body>
+</html>

@@ -578,7 +578,7 @@
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
     return `<div class="mcc-glance"><h3>ひと目で</h3>
       ${row("採用ニーズ", g.need, "採用で困っていること・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
-      ${mynaviHtml(d.mynavi)}${atsHtml(d.ats)}</div>`;
+      ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats)}</div>`;
   }
   // 利用ATS（2026-11-30 福井さん）：SF の利用中ATS があればそれ、無ければ公式サイトからの推定（server/mcats.js）。
   //   推定は「ATS の画面に新卒の証拠があった」「応募の受け方から ATS が無いと言い切れた」ときだけ値が出る。分からない会社は行ごと出さない
@@ -594,6 +594,15 @@
     // 過去の履歴を伏せるリストは、ほかの人の記録が無いのではなく伏せていると分かるように出す
     const bl = d.blind ? '<p class="mcc-note">このリストは過去の架電履歴を伏せています。出ているのはあなたの記録だけです。</p>' : "";
     return bl + (ng.length ? `<div class="mcc-gl-warn">${ng.map(esc).join("<br>")}</div>` : "");
+  }
+  // 新卒媒体の掲載（2026-11-30 福井さん）。読める新卒媒体の掲載企業の一覧（週1回読み直し）と社名で突き合わせた結果。
+  //   見つからないときは「新卒採用をしていない」とは言わない（読めない媒体や、媒体を使わずに採用している会社があるため）
+  function newgradHtml(g) {
+    if (!g) return "";
+    const head = (cls, t) => `<div class="mcc-gl-row ${cls}"><b>新卒採用</b><div>${t}</div></div>`;
+    if (g.st !== "有") return head("yet", `<span class="mcc-gl-yet">${g.note ? `${esc(g.note)}。` : "読める新卒媒体には掲載が見つかりませんでした。"}新卒採用をしていないとは限らないので、話せたら聞いてください</span>`);
+    const list = (g.media || []).map((m) => `<span class="mcc-mn"><em>${esc(m.name)}</em>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.grad || "掲載あり")}</a>` : esc(m.grad || "掲載あり")}</span>`).join("");
+    return head("ok", `<div><small>新卒媒体に掲載あり（${(g.media || []).length}媒体・${esc(g.basis || "")}）</small>${list}</div>`);
   }
   // マイナビ（新卒）の掲載（2026-11-18 福井さん）。取込時に Web 検索で調べた結果。
   //   「見つからない」は掲載なしと言い切らない（検索で漏れることがある）。調べられなかったときは理由を出す（黙らない）

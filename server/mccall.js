@@ -53,6 +53,7 @@ import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に
 import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO の利用ATS推定を全リードで回す（2026-11-30 福井さん）
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
+import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
 import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName } from "./mcsffill.js";
@@ -768,7 +769,7 @@ export const SEG_DIMS = {
   last: { label: "最終架電", sql: `CASE WHEN ${LAST_TS} IS NULL THEN '未架電' WHEN ${LAST_TS} > now() - interval '7 days' THEN '7日以内'
     WHEN ${LAST_TS} > now() - interval '30 days' THEN '8〜30日前' WHEN ${LAST_TS} > now() - interval '90 days' THEN '31〜90日前' ELSE '91日以上前' END`, order: ["未架電", "91日以上前", "31〜90日前", "8〜30日前", "7日以内"] },
   hot: { label: "ホット度", sql: `CASE WHEN COALESCE(c.hot,0) >= 3 THEN 'ホット' WHEN COALESCE(c.hot,0) = 2 THEN 'ウォーム' ELSE 'コールド' END`, order: ["ホット", "ウォーム", "コールド"] },
-  segments: { label: "採用区分", multi: true, none: "不明", sql: arrOf([["新卒", `(${HIRING_TXT} ~ '新卒|大卒|大学|卒業予定|[0-9]{2}卒' OR ${MN}->>'status' = 'listed')`],
+  segments: { label: "採用区分", multi: true, none: "不明", sql: arrOf([["新卒", `(${HIRING_TXT} ~ '新卒|大卒|大学|卒業予定|[0-9]{2}卒' OR ${MN}->>'status' = 'listed' OR c.newgrad->>'st' = '有')`],
     ["高卒", `${HIRING_TXT} ~ '高卒|高校'`], ["中途", `${HIRING_TXT} ~ '中途|経験者|キャリア|転職'`], ["パート・アルバイト", `${HIRING_TXT} ~ 'パート|アルバイト'`]]), order: ["新卒", "高卒", "中途", "パート・アルバイト", "不明"] },
   pains: { label: "採用課題", multi: true, none: "分からない", sql: arrOf(PAINS.map(([v, re]) => [v, `${PAIN_TXT} ~ ${sqlLit(re)}`])), order: [...PAINS.map((x) => x[0]), "分からない"] },
   budget: { label: "検討時期", sql: `CASE WHEN ${WHEN_M} < 0 THEN '時期が過ぎた' WHEN ${WHEN_M} = 0 THEN '今月' WHEN ${WHEN_M} <= 3 THEN '3か月以内' WHEN ${WHEN_M} IS NOT NULL THEN '4か月以上先'
@@ -779,6 +780,10 @@ export const SEG_DIMS = {
   renewal: { label: "更新時期", sql: `CASE WHEN ${RENEW_M} < 0 THEN '更新月が過ぎた' WHEN ${RENEW_M} = 0 THEN '今月更新' WHEN ${RENEW_M} = 1 THEN '来月更新' WHEN ${RENEW_M} <= 3 THEN '3か月以内'
       WHEN ${RENEW_M} <= 6 THEN '6か月以内' WHEN ${RENEW_M} IS NOT NULL THEN '7か月以上先' WHEN COALESCE(c.seg->>'ats','') <> '' THEN '競合利用中で更新月が未確認' ELSE '分からない' END`,
     order: ["今月更新", "来月更新", "3か月以内", "6か月以内", "7か月以上先", "更新月が過ぎた", "競合利用中で更新月が未確認", "分からない"] },
+  // 新卒媒体の掲載（2026-11-30 福井さん）。見つからないリードは「無」にしない（読める媒体に限りがあるため）ので「掲載の確認なし」と出す
+  newgrad: { label: "新卒媒体の掲載", sql: `CASE WHEN c.newgrad->>'st' = '有' THEN '掲載あり' WHEN c.newgrad->>'note' LIKE '長期インターン%' THEN '長期インターンだけ掲載' WHEN c.newgrad->>'note' IS NOT NULL THEN '同名の別会社かもしれない' WHEN c.newgrad IS NULL THEN '未確認' ELSE '掲載の確認なし' END`,
+    order: ["掲載あり", "同名の別会社かもしれない", "長期インターンだけ掲載", "掲載の確認なし", "未確認"] },
+  newgradMedia: { label: "掲載している新卒媒体", multi: true, none: "掲載の確認なし", sql: `ARRAY(SELECT x->>'name' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' THEN c.newgrad->'media' ELSE '[]'::jsonb END) AS x)` },
   lost: { label: "過去失注（SF の失注理由）", sql: `CASE WHEN jsonb_typeof(c.seg->'lost') = 'object' THEN COALESCE(NULLIF(c.seg->'lost'->>'reason',''),'理由なし') ELSE '失注なし' END` },
 };
 // ホットの条件（そろっているものだけに絞る）。SHOBO で聞いたこと（hearing）はその場で見る
@@ -1515,6 +1520,7 @@ export function registerMcCall(app, deps) {
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
+  registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
   registerMcRec(app, { guard, isAdmin, me });   // 過去の架電の録音と文字起こし（2026-11-29 福井さん）。中身は server/mcrec.js   // リードの流れ7段・段4〜6の設定・割り振り（2026-11-29 福井さん）
 
   // ---- 1日のタイムライン（2026-11-26 福井さん「PC時間分析レポートの1日のタイムラインみたいな表示をレポートに」） ----
@@ -1607,13 +1613,13 @@ export function registerMcCall(app, deps) {
     // CSV（2026-11-20）：いまの条件と並び順のまま、合うリードを全部（2万件まで）返す。画面で CSV にする
     if (b.csv) {
       const p = [scope]; const w = [...base, ...segWhere(filters, p)];
-      const cols = ["origin", "list", "source", "stage", "gyokai", "gyoshu", "pref", "city", "owner", "research", "phone", "competitor", "due", "followup", "lastResult", "decline", "last", "hot", "budget", "renewal", "lost"];
+      const cols = ["origin", "list", "source", "stage", "gyokai", "gyoshu", "pref", "city", "owner", "research", "phone", "competitor", "due", "followup", "lastResult", "decline", "last", "hot", "budget", "renewal", "lost", "newgrad"];
       const rows = (await P().query(`SELECT c.id, c.company, c.person, c.phone, c.attempts, c.next_at, ${LAST_TS} AS last_ts, ${cols.map((k) => `${SEG_DIMS[k].sql} AS "${k}"`).join(", ")},
-          array_to_string(${SEG_DIMS.roles.sql}, '・') AS roles, array_to_string(${SEG_DIMS.pains.sql}, '・') AS pains, array_to_string(${SEG_DIMS.segments.sql}, '・') AS segments
+          array_to_string(${SEG_DIMS.roles.sql}, '・') AS roles, array_to_string(${SEG_DIMS.pains.sql}, '・') AS pains, array_to_string(${SEG_DIMS.segments.sql}, '・') AS segments, array_to_string(${SEG_DIMS.newgradMedia.sql}, '・') AS "newgradMedia"
         FROM mc_call_leads c WHERE ${w.join(" AND ")} ORDER BY ${segOrder(filters)} LIMIT 20000`, p)).rows;
       const names = await nameMap();
       for (const r of rows) if (r.owner && names.has(r.owner)) r.owner = names.get(r.owner);
-      return res.json({ ok: true, rows, labels: Object.fromEntries([...cols, "roles", "pains", "segments"].map((k) => [k, SEG_DIMS[k].label])) });
+      return res.json({ ok: true, rows, labels: Object.fromEntries([...cols, "roles", "pains", "segments", "newgradMedia"].map((k) => [k, SEG_DIMS[k].label])) });
     }
     // 軸ごとに「その軸以外の条件」で数える（同じ軸の中で選び足せるように。EC サイトの絞り込みと同じ考え方）。
     //   「どれか」（mode=any）のときは、ほかの軸を足すほど増える向きなので、キーワードと「隠す」だけをかけて数える
@@ -3465,6 +3471,7 @@ export function registerMcCall(app, deps) {
     // 利用ATS：SF の利用中ATS が無い会社だけ、公式サイトからの推定（mcats.js）を「ひと目で」に出す
     const sfAts = String(((sf && sf.lead) || {})["利用中ATS"] || (lead.seg || {}).ats || "").trim();
     const ats = sfAts ? { value: sfAts, sf: true } : await atsOfCompany(lead.company).catch(() => null);
+    const newgrad = await newgradOf({ ...lead, pref: (lead.seg || {}).pref || "" }).catch(() => null);   // 新卒媒体の掲載（表の値より新しい掲載で見る）
     // トーク（リストごと・A/B は会社ごとに決まった1本）。記録にどの版で話したかを残す（2026-11-20 福井さん）
     const talk = await talkForLead(lead).catch(() => null);
     const script = talk ? talk.body : "";
@@ -3475,7 +3482,7 @@ export function registerMcCall(app, deps) {
     const sm = await sfMailP;
     // 熱さ（激アツ・アツい）。手元の値を足すだけなので、AI もお金も使わない（mcheat.js）
     let heat = null; try { heat = heatOf({ lead, glance, logs, books: bmails, ban }); } catch (e) { console.error("[mcheat]", e.message); }
-    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, ats, cadence, timeline: tl.slice(0, 120), hist: past.status, blind, summary: oneLine(logs[0], lead.gate, names),
+    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, newgrad, ats, cadence, timeline: tl.slice(0, 120), hist: past.status, blind, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
