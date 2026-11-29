@@ -10,6 +10,7 @@ import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
+import { MQL_OK_SQL } from "./mcsfsync.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
 
 const P = () => dbPool();
@@ -31,6 +32,19 @@ const apoRate = () => ({ apo: `((${SEG_DIMS.lastResult.sql}) ~ 'アポ獲得')`,
 
 // 切り口の並び。st：ok＝本番で数えられる／part＝一部だけ（データが少ない・推定まじり）／none＝まだ無い（件数を出さない）
 //   mccall.js と読み込みが輪になっているので、SEG_DIMS を使う式は呼ばれたときに作る
+// 充足率（2026-11-30 福井さん「すべての切り口で、かけるリストが情報のある状態に」Item 15）：
+//   1社×1切り口を k＝値が分かっている／n＝確かめた結果「無い」と分かっている／u＝未確認 の3つに分ける（fs。数えるのは server/mcfill.js）。
+//   unk＝未確認の値・nv＝確認済みで無しの値。値だけで決まらない切り口（失注・トリガー）は fs の式を自分で持つ。
+//   unk も nv も無い切り口（ホット度・前回の結果など）は、決まりでいつも値が決まるので k。
+//   人や自動の調べで足した値は mc_call_leads.fill に { 切り口: { v, by, … } } で持つ（mcfill.js が書く）。
+//   人が入れた値はいつも先に使い、自動で足した値は元の値が分からないときだけ使う（人の値を自動の値で上書きしない）
+const FV = (k) => `NULLIF(c.fill->'${k}'->>'v','')`;
+const withFill = (k, orig, unk) => `(CASE WHEN c.fill->'${k}'->>'by' = 'human' AND ${FV(k)} IS NOT NULL THEN ${FV(k)}
+    WHEN (${orig}) = ANY(${arr(unk)}) AND ${FV(k)} IS NOT NULL THEN ${FV(k)} ELSE (${orig}) END)`;
+const arr = (xs) => `ARRAY[${xs.map(lit).join(",")}]::text[]`;
+//   SF に読めるリードが無い会社（SF のリードと結びついていない・SF で消された）。SF のリードの項目からしか分からない切り口は、
+//   SF に無いこと自体を「確かめた結果」とみなす（Item 6：SF に立ち上げるまでは MOCHICALL 側の値で埋める）
+export const NOSF = `(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q' OR COALESCE(c.sfx ? '_missing', false))`;
 let _cuts = null;
 function cuts() {
   if (_cuts) return _cuts;
@@ -47,50 +61,101 @@ function cuts() {
   const WB = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey')`;
   const bucket = (n) => `(CASE WHEN ${n} <= 2 THEN '1〜2名' WHEN ${n} <= 5 THEN '3〜5名' WHEN ${n} <= 10 THEN '6〜10名' WHEN ${n} <= 20 THEN '11〜20名' ELSE '21名以上' END)`;
   const d = (k) => ({ sql: SEG_DIMS[k].sql, multi: !!SEG_DIMS[k].multi, none: SEG_DIMS[k].none, order: SEG_DIMS[k].order });
+  //   採用区分：架電で聞いた ⑥採用対象（「ほしい人：〜」）も足す。人が「採用していない」と答えた・選んだ値は、それを使う
+  const WHO_RE = [["新卒", "新卒"], ["高卒", "高卒"], ["中途", "中途"], ["パート・アルバイト", "パート|アルバイト"]];
+  const hearWho = `array_remove(ARRAY[${WHO_RE.map(([v, re]) => `CASE WHEN COALESCE(c.hearing->>'need','') ~ ${lit(`ほしい人：[^／]*(${re})`)} THEN ${lit(v)} END`).join(", ")}]::text[], NULL)`;
+  const segFill = `(jsonb_typeof(c.fill->'segments'->'v') = 'array' AND jsonb_array_length(c.fill->'segments'->'v') > 0)`;
+  const segSql = `(CASE WHEN ${segFill} AND (c.fill->'segments'->>'by' = 'human' OR cardinality(${SEG_DIMS.segments.sql} || ${hearWho}) = 0)
+      THEN ARRAY(SELECT jsonb_array_elements_text(c.fill->'segments'->'v')) ELSE ARRAY(SELECT DISTINCT x FROM unnest(${SEG_DIMS.segments.sql} || ${hearWho}) AS x) END)`;
+  //   決まりで必ず値が決まる切り口（空を作らない）：リードソースは取り込んだリストのリード元 → 取り込み元、ステージは MOCHICALL の架電の状態
+  const srcSql = `COALESCE(NULLIF(c.seg->>'source',''), (SELECT NULLIF(x.lead_source,'') FROM mc_call_lists x WHERE x.id = c.list_id), '取り込み元：' || (${SEG_DIMS.origin.sql}))`;
+  const stageSql = `COALESCE(NULLIF(c.seg->>'stage',''), CASE WHEN (${SEG_DIMS.lastResult.sql}) ~ 'アポ獲得' THEN 'MOCHICALL：アポ獲得' WHEN (${SEG_DIMS.lastResult.sql}) = '未架電' THEN 'MOCHICALL：未架電' ELSE 'MOCHICALL：架電中' END)`;
+  const LOST_NONE = "失注なし", LOST_MC = "MOCHICALL で断り（SF に失注なし）";
+  const lostSql = `CASE WHEN jsonb_typeof(c.seg->'lost') = 'object' THEN COALESCE(NULLIF(c.seg->'lost'->>'reason',''),'理由なし') WHEN COALESCE(c.sfx->>'Lostopp_reason1__c','') <> '' THEN left(c.sfx->>'Lostopp_reason1__c', 60)
+      WHEN ${NOSF} AND c.last_outcome = 'reject' THEN ${lit(LOST_MC)} ELSE ${lit(LOST_NONE)} END`;
+  const COMP_YES = "ATS を使っている（聞いた）", COMP_NO = "ATS を使っていない（聞いた）";
+  const compSql = `(CASE WHEN (${SEG_DIMS.competitor.sql}) <> '競合の印なし' THEN (${SEG_DIMS.competitor.sql}) WHEN c.hearing->>'ats' = '利用している' THEN ${lit(COMP_YES)}
+      WHEN c.hearing->>'ats' = '利用していない' THEN ${lit(COMP_NO)} ELSE '競合の印なし' END)`;
+  //   SF にリードが無い会社は、SF の項目でしか分からない失注の次回日・採用イベントを「無し」とする（SF に無い＝失注も参加の記録も無い）
+  const xdNoSf = (k, none) => `(CASE WHEN ${NOSF} AND COALESCE(c.xd->>'${k}','') IN ('', ${lit(XV.unknownSf)}) THEN ${lit(none)} ELSE ${XD(k)} END)`;
+  //   足りない情報の Web 調べ（mccutweb.js）がまだの会社。調べ終われば値か「見つからない」が決まるので、それまでは「自動で調べ中」。
+  //   Web 調べを止めている（画面で止めた・MCCALL_CUTWEB=0）ときは待っても埋まらないので、人が確かめる側（未確認）に出す
+  const WEBYET = process.env.MCCALL_CUTWEB === "0" ? "false" : `(EXISTS (SELECT 1 FROM mc_cut_web_ctl x WHERE x.id = 1 AND x.on_) AND NOT EXISTS (SELECT 1 FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey'))`;
+  const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし' ELSE '未確認' END`;
   _cuts = [
-    { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列", ...d("source"), top: 12 },
+    { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列 → 無ければ取り込んだリストのリード元 → 取り込み元（決まりで必ず埋まる）", ...d("source"), sql: srcSql, top: 12 },
     { k: "hot", no: 2, label: "ホット／ウォーム／コールド", st: "ok", src: "担当者名・ニーズ・検討時期のそろった数（3＝ホット・2＝ウォーム・1以下＝コールド）", ...d("hot") },
-    { k: "stage", no: 3, label: "リードステージ", st: "ok", src: "BALES・SF・DOC のステージ（取り込んだときの値）", ...d("stage"), top: 12 },
+    { k: "stage", no: 3, label: "リードステージ", st: "ok", src: "BALES・SF・DOC のステージ（取り込んだときの値）→ 無ければ MOCHICALL の架電の状態（未架電・架電中・アポ獲得。決まりで必ず埋まる）", ...d("stage"), sql: stageSql, top: 12 },
     { k: "lastResult", no: 4, label: "最終架電の結果", st: "ok", src: "MOCHICALL の前回の結果と BALES の架電結果の新しい方。どちらにも無ければ SF の前回の結果（last_action_status__c・夜の読み直し）",
       sql: `CASE WHEN (${SEG_DIMS.lastResult.sql}) = '未架電' AND COALESCE(c.sfx->>'last_action_status__c','') <> '' THEN 'SF：' || left(c.sfx->>'last_action_status__c', 30) ELSE (${SEG_DIMS.lastResult.sql}) END`, top: 12 },
-    { k: "lost", no: 5, label: "失注理由", st: "part", src: "SF の失注理由（大）。SF から足したリードと、SF のリードに結びついたリード（夜の読み直し）。BALES・CSV だけのリードには失注の情報が無い",
-      sql: `CASE WHEN jsonb_typeof(c.seg->'lost') = 'object' THEN COALESCE(NULLIF(c.seg->'lost'->>'reason',''),'理由なし') WHEN COALESCE(c.sfx->>'Lostopp_reason1__c','') <> '' THEN left(c.sfx->>'Lostopp_reason1__c', 60) ELSE '失注なし' END`, top: 12 },
-    { k: "when", no: 6, label: "予算検討時期", st: "auto", unk: ["分からない"], src: "架電で聞いた ④選考開始時期・㉖予算検討時期（先に来るほう）→ SF の検討開始時期", sql: when,
+    { k: "lost", no: 5, label: "失注理由", st: "part", src: "SF の失注理由（大）。SF のリードを夜に読み直して確かめる。SF にリードが無い会社は MOCHICALL の断りで見る（断りが無ければ失注なし）",
+      sql: lostSql, top: 12,
+      fs: `CASE WHEN (${lostSql}) NOT IN (${lit(LOST_NONE)}) THEN 'k' WHEN c.sfx IS NOT NULL OR ${NOSF} THEN 'n' ELSE 'u' END`,
+      ap: `c.sfx IS NULL` },
+    { k: "when", no: 6, label: "予算検討時期", st: "auto", unk: ["分からない"], nv: ["未定と言われた"], src: "架電で聞いた ④選考開始時期・㉖予算検討時期（先に来るほう）→ SF の検討開始時期", sql: when,
       order: ["今月", "来月", "2〜3か月後", "4か月以上先", "時期が過ぎた", "未定と言われた", "分からない"] },
     { k: "followup", no: 7, label: "設定済みの次回アクション", st: "ok", src: "MOCHICALL の掛け直し（約束・自動）", ...d("followup") },
-    { k: "segments", no: 8, label: "採用ニーズ（採用区分）", st: "part", src: "企業調査・マイナビ・架電で聞いたこと・足りない情報の Web 調べ（公式サイトの今の募集）からの推定まじり", ...d("segments") },
-    { k: "person", no: 9, label: "採用担当者名", st: "ok", src: "BALES の判定・SF の氏名・架電で聞けた名前", sql: `CASE WHEN ${SEG_CONDS.name.sql} THEN '判明している' ELSE '分からない' END`, order: ["判明している", "分からない"] },
-    { k: "lostNext", no: 10, label: "失注の次回アクション日", st: "auto", unk: [XV.unknownSf, YET], sql: XD("lostNext"), order: [...LOST_NEXT_ORDER, YET],
-      src: "SF の失注の次回アクション日（Lostopp_nextaction__c・夜の読み直し）。3年より先・2000年より前は入力ミスの疑い" },
-    { k: "resch", no: 11, label: "リスケ企業", st: "auto", unk: [YET], sql: XD("resch"), order: [...RESCH_ORDER, YET],
+    { k: "segments", no: 8, label: "採用ニーズ（採用区分）", st: "part", src: "企業調査・マイナビ・架電で聞いた ⑥採用対象・足りない情報の Web 調べ（公式サイトの今の募集）・埋める作業で人が選んだ値（推定まじり）", ...d("segments"),
+      sql: segSql, unk: ["不明"], nv: ["採用していない"], order: [...SEG_DIMS.segments.order.filter((x) => x !== "不明"), "採用していない", "不明"], ap: `(c.research_at IS NULL OR ${WEBYET})` },
+    { k: "person", no: 9, label: "採用担当者名", st: "ok", src: "BALES の判定・SF の氏名・架電で聞けた名前（ヒアリングの担当者氏名）",
+      sql: `CASE WHEN ${SEG_CONDS.name.sql} OR COALESCE(c.hearing->>'name','') <> '' THEN '判明している' ELSE '分からない' END`, order: ["判明している", "分からない"], unk: ["分からない"] },
+    { k: "lostNext", no: 10, label: "失注の次回アクション日", st: "auto", unk: [XV.unknownSf, YET], nv: [XV.none], sql: xdNoSf("lostNext", XV.none), order: [...LOST_NEXT_ORDER, YET],
+      src: "SF の失注の次回アクション日（Lostopp_nextaction__c・夜の読み直し）。3年より先・2000年より前は入力ミスの疑い。SF にリードが無い会社は「なし」",
+      ap: `(c.xd IS NULL OR (NOT ${NOSF} AND c.sfx IS NULL))` },
+    { k: "resch", no: 11, label: "リスケ企業", st: "auto", unk: [YET], nv: ["リスケなし"], sql: XD("resch"), order: [...RESCH_ORDER, YET], ap: `c.xd IS NULL`,
       src: "MOCHICALL のアポの日程変更・アポのあとの「リスケ」の記録／kinbot のアポ（MOCHICA）のリスケ／SF の失注理由「リスケのため未商談」（夜に作り直す）" },
     { k: "last", no: 12, label: "最終架電からの空き日数", st: "ok", src: "MOCHICALL と BALES の最後にかけた日時", ...d("last") },
-    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由 → 足りない情報の Web 調べ（公式サイトから ATS へのリンク。中途用のこともあるので要確認）", ...d("competitor") },
-    { k: "line", no: 14, label: "公式 LINE の利用", st: "auto", unk: ["分からない"], order: LINE_ORDER,
+    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由／架電で聞いた ⑩採用管理ツール → 足りない情報の Web 調べ（公式サイトから ATS へのリンク。中途用のこともあるので要確認）", ...d("competitor"),
+      sql: compSql, unk: ["競合の印なし"], nv: [COMP_NO], order: ["競合に負けた（SF の失注）", "競合を利用中", COMP_YES, COMP_NO, "競合の印なし"] },
+    { k: "line", no: 14, label: "公式 LINE の利用", st: "auto", unk: ["分からない"], nv: [LINE_ORDER[2], LINE_ORDER[3]], order: LINE_ORDER, ap: `(c.research_at IS NULL OR ${WEBYET})`,
       sql: `CASE WHEN ${H("line")} = '利用している' OR ${H("atsLine")} = '連携している' THEN ${lit(LINE_ORDER[0])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[1])} THEN ${lit(LINE_ORDER[1])}
         WHEN ${H("line")} = '利用していない' OR ${H("atsLine")} = '連携していない' THEN ${lit(LINE_ORDER[2])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[3])} THEN ${lit(LINE_ORDER[3])}
         WHEN ${WB("line")} = 'あり' THEN ${lit(LINE_ORDER[1])} WHEN ${WB("line")} = 'なし' THEN ${lit(LINE_ORDER[3])} ELSE '分からない' END`,
       src: "架電で聞いた ⑪LINE 連携・⑫採用での LINE 利用 → 企業調査 → 足りない情報の Web 調べ（どちらも公式サイトの LINE 公式アカウントのリンク・友だち追加の案内）" },
-    { k: "mynavi", no: 15, label: "マイナビ掲載", st: "ok", src: "MOCHICALL のマイナビの調べ（調べた会社だけ）",
-      sql: `CASE WHEN ${MN}->>'status' = 'listed' THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし' ELSE '未確認' END`, order: ["掲載あり", "掲載なし", "未確認"] },
-    { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 足りない情報の Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 無ければ市外局番から推定", ...d("pref"), top: 12 },
-    { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], sql: XD("event"), order: [...EVENT_ORDER, YET],
-      src: "SF のキャンペーンメンバー（キャンペーン名・参加状況・日付。夜の読み直しで一緒に読む）。参加状況の言葉で参加／申込のみに分ける" },
+    { k: "mynavi", no: 15, label: "マイナビ掲載", st: "ok", src: "MOCHICALL のマイナビの調べ（調べた会社だけ）→ 架電・埋める作業で人が確かめた値",
+      sql: withFill("mynavi", MYNAVI, ["未確認"]), order: ["掲載あり", "掲載なし", "未確認"], unk: ["未確認"], nv: ["掲載なし"],
+      ap: `(${MN} IS NULL OR ${MN}->>'status' = 'error')` },
+    { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 足りない情報の Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 無ければ市外局番から推定 → 企業調査の所在地 → 埋める作業で人が選んだ値", ...d("pref"),
+      sql: withFill("pref", SEG_DIMS.pref.sql, ["（未登録）"]), unk: ["（未登録）"], ap: `(c.research_at IS NULL OR ${WEBYET})`, top: 12 },
+    { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], nv: ["参加の記録なし"], sql: xdNoSf("event", "参加の記録なし"), order: [...EVENT_ORDER, YET],
+      src: "SF のキャンペーンメンバー（キャンペーン名・参加状況・日付。夜の読み直しで一緒に読む）。参加状況の言葉で参加／申込のみに分ける。SF にリードが無い会社は参加の記録なし",
+      ap: `(c.xd IS NULL OR (NOT ${NOSF} AND c.sfx IS NULL))` },
     // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：SHOBO が採用ページを月1回読んで作る（mcintent.js）
+    //   公式サイトが分かっている会社は月1回の巡回を待てば埋まる（自動で調べ中）。サイトが分からない会社は人が確かめる側に出す
     { k: "intent", no: 18, label: "インテント", st: "auto", unk: [INTENT_UNREAD, YET], sql: XD("intent"), order: [...INTENT_ORDER, YET],
+      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '')`,
       src: "会社の採用ページを月1回読み、前回との差（秋採用・募集人数の増加・新しい卒年の開始など）と ATS の更改期から ASUMO と同じ式で点を付ける（70点以上＝窓が開いている・40点以上＝予兆あり）" },
-    { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], order: HIRES_ORDER,
+    { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], nv: ["採用予定なし"], order: [...HIRES_ORDER.filter((x) => x !== "分からない"), "採用予定なし", "分からない"],
       sql: `CASE WHEN ${TG} IS NOT NULL AND ${TG}::int > 0 THEN (CASE WHEN ${TG}::int <= 2 THEN '1〜2名' WHEN ${TG}::int <= 5 THEN '3〜5名' WHEN ${TG}::int <= 10 THEN '6〜10名' WHEN ${TG}::int <= 20 THEN '11〜20名' ELSE '21名以上' END)
-        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), CASE WHEN ${HIRE_EST} > 0 THEN ${bucket(HIRE_EST)} END, '分からない') END`,
-      src: "架電で聞いた採用目標人数 → SF の採用人数（Number_of_hires__c・夜の読み直し）→ 推定（企業調査・マイナビの採用予定人数・足りない情報の Web 調べ）" },
+        WHEN ${FV("hires")} = '採用予定なし' THEN '採用予定なし'
+        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), CASE WHEN ${HIRE_EST} > 0 THEN ${bucket(HIRE_EST)} END, '分からない') END`, ap: `(c.research_at IS NULL OR ${WEBYET})`,
+      src: "架電で聞いた採用目標人数（「採用予定なし」も）→ SF の採用人数（Number_of_hires__c・夜の読み直し）→ 推定（企業調査・マイナビの採用予定人数・足りない情報の Web 調べ）" },
     { k: "trigger", no: 20, label: "インテントのトリガー", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
-      sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12 },
-    // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）
-    { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てる（当たらなければ不明）", ...d("gyokai"), top: 12 },
-    { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種（取り込んだときの値）→ 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO の業種）", ...d("gyoshu"), top: 12 },
+      sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12,
+      //   採用ページを読めた会社でトリガーが無いのは「確かめた結果、無い」。読めていない会社は未確認（インテントと同じく巡回待ち／人が確かめる）
+      fs: `CASE WHEN COALESCE(c.xd->>'intent','') IN ('', ${lit(INTENT_UNREAD)}) THEN 'u' WHEN jsonb_typeof(c.xd->'intentTr') = 'array' AND jsonb_array_length(c.xd->'intentTr') > 0 THEN 'k' ELSE 'n' END`,
+      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '')` },
+    // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）。
+    //   分からない会社は、マイナビの業種・企業調査の事業内容から夜に足す（mcfill.js）・埋める作業で人が選ぶ
+    { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てる → 企業調査の事業内容 → 埋める作業で人が選んだ値", ...d("gyokai"),
+      sql: withFill("gyokai", SEG_DIMS.gyokai.sql, ["不明"]), ap: `(c.research_at IS NULL OR ${MN} IS NULL OR ${WEBYET})`, top: 12 },
+    { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO の業種）→ マイナビの業種 → 企業調査の事業内容 → 埋める作業で人が入れた値", ...d("gyoshu"),
+      sql: withFill("gyoshu", SEG_DIMS.gyoshu.sql, ["不明"]), ap: `(c.research_at IS NULL OR ${MN} IS NULL OR ${WEBYET})`, top: 12 },
   ];
+  for (const c of _cuts) c.fs = c.fs || fsOf(c);
   return _cuts;
 }
+// 1社×1切り口の充足の印（k・n・u）。unk・nv が無い切り口は、決まりで必ず値が決まるので k
+function fsOf(c) {
+  const U = arr(c.unk || []), N = arr(c.nv || []);
+  if (!(c.unk || []).length && !(c.nv || []).length) return `'k'`;
+  if (c.multi) { const v = `COALESCE(${c.sql}, '{}'::text[])`; return `CASE WHEN cardinality(${v}) = 0 OR ${v} <@ ${U} THEN 'u' WHEN ${v} <@ ${N} THEN 'n' ELSE 'k' END`; }
+  return `CASE WHEN (${c.sql}) = ANY(${U}) THEN 'u' WHEN (${c.sql}) = ANY(${N}) THEN 'n' ELSE 'k' END`;
+}
+// 未確認を「自動で調べ中（a）」と「自動では分からない（u）＝架電で聞く・埋める作業へ」に分けた印。ap の無い切り口は、人に聞くしかないので u のまま
+export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} THEN 'a' ELSE (${c.fs}) END)` : `(${c.fs})`);
+// 充足率を数える切り口（数えられる式があるもの全部）。server/mcfill.js が使う
+export const fillCuts = () => live().map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
 const live = () => cuts().filter((c) => c.st !== "none" && c.sql);
 
 // 値が当たるかの式（1社に値が複数ある軸は「どれか」が当たれば）
@@ -102,12 +167,12 @@ const vals = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).slice
 // 条件 f = { inc: {軸: [値]}, exc: {軸: [値]}, mode: "all"|"any", q }。skip の軸は外して数える（その軸の中で選び足せるように）。
 //   含む：同じ軸の中は「どれか」、軸どうしは mode。除く：mode によらず、いつも外す
 // MOCHICALL のリード（src_key＝「リストの鍵|行の鍵」）を、リスト管理の行に結びつける式
-const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+export const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
 //   リスト管理の行に担当がいるか（kinbot で割り振った担当・インサイドへの引き継ぎ）。段7と、グループの「担当あり／なし」で同じ式を使う
 const ASG = `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
       OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`;
 //   だれの持ちか（担当の名前 → 無ければ引き継ぎ先）。グループのカードに「だれに何件」を出すため
-const WHO = `COALESCE((SELECT NULLIF(NULLIF(br.assign_name, ''), '__none__') FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL LIMIT 1),
+export const WHO = `COALESCE((SELECT NULLIF(NULLIF(br.assign_name, ''), '__none__') FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL LIMIT 1),
       (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = ${RL} AND h.row_key = ${RK} LIMIT 1))`;
 function where(f, p, skip = "") {
   const inc = [], exc = [];
@@ -133,6 +198,9 @@ function where(f, p, skip = "") {
       if (st === 7) w.push(ASG);
     }
   }
+  //   充足率（2026-11-30 Item 15）：fillU＝その切り口が未確認（自動で調べ中も含む）の会社だけ。fillCall＝かけるリストの会社だけ（充足率の帯と同じ範囲）
+  if (f.fillU) { const c = live().find((x) => x.k === f.fillU); if (c) w.push(`${fillStSql(c)} IN ('u','a')`); }
+  if (f.fillCall) w.push(callableSql());
   const q = String(f.q || "").trim().slice(0, 60).replace(/[\\%_]/g, (m) => `\\${m}`);
   if (q) { p.push(`%${q}%`); w.push(`concat_ws(' ', c.company, c.person, c.phone) ILIKE $${p.length}`); }
   return w;
@@ -141,7 +209,12 @@ function where(f, p, skip = "") {
 async function scope() {
   return (await P().query(`SELECT id FROM mc_call_lists WHERE biz=$1 AND NOT closed AND COALESCE(product,'mochica') <> 'careermixer'`, [BIZ])).rows.map((r) => r.id);
 }
-const BASE = ["c.list_id = ANY($1::int[])", "NOT c.done", "c.dup_of IS NULL"];
+export const BASE = ["c.list_id = ANY($1::int[])", "NOT c.done", "c.dup_of IS NULL"];
+// かけるリスト（2026-11-30 Item 15）：保管でないリストの、「かける」に出す条件（MQL）を満たし、流れの段3（かけられる）まで来た会社。
+//   流れの印がまだ無い会社（DOC・CSV など、リスト管理の行が無いもの）は MQL だけで見る
+export const callableSql = () => `(${MQL_OK_SQL.replace(/\bmql\b/g, "c.mql")} AND NOT EXISTS (SELECT 1 FROM mc_call_lists sl WHERE sl.id = c.list_id AND sl.stock)
+  AND NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st < 3)))`;
+export { scope as cutsScope, where as cutsWhere, cleanFilters as cutsFilters, ensureFlowTable as cutsEnsureFlow };
 
 // DOC の生リード：MOCHICALL のリストごとの件数と、統合リードと同じ会社の数（統合リードの作り直しごとに1回だけ数える）
 let _docMemo = { key: "", v: null };
@@ -172,7 +245,8 @@ const cleanFilters = (f) => {
   const pick = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k]) => keys.has(k)).map(([k, v]) => [k, vals(v)]).filter(([, v]) => v.length));
   const st = parseInt(x.flow, 10);
   const flow = st >= 1 && st <= 7 ? st : 0, flowDrop = !!(x.flowDrop && flow >= 2);
-  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow, flowDrop,
+  const fillU = live().some((c) => c.k === x.fillU) ? String(x.fillU) : "";
+  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow, flowDrop, fillU, fillCall: !!x.fillCall,
     flowWhy: flowDrop && flow <= 6 ? String(x.flowWhy || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80) : "" };
 };
 //   段で絞る式が読む表（まだ流れを一度も数えていなくても、切り口の画面が壊れないように）
@@ -228,7 +302,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   app.post("/api/mccall/cuts", guard(async (req, res) => {
     const f = cleanFilters((req.body || {}).filters);
     await ensureXd().catch(() => {});
-    const ids = await scope(); if (f.flow) await ensureFlowTable();
+    const ids = await scope(); if (f.flow || f.fillCall) await ensureFlowTable();
     // 属性（seg）をまだ計算していないリードがあれば、4秒までで埋める（残りは次に開いたとき）
     const filled = await refreshSeg(ids, { budgetMs: 4000 }).catch(() => 0);
     const A = apoRate();

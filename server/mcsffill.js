@@ -199,6 +199,15 @@ export function readInputs({ hearing = null, gate = null, reason = "", outcome =
   { const b = hiresBucket(h.target); if (b) add("Number_of_hires__c", b, "hearing", `ヒアリング：採用目標 ${h.target}名`); }
   if (h.need) add("Client_Issue__c", String(h.need).trim(), "hearing", "ヒアリング：採用ニーズ");
   if (h.contact != null && h.contact !== "") add("IS_hearing__c", `説明会・面接の参加人数：${h.contact}名`, "hearing", "ヒアリング：参加人数");
+  // 充足率（2026-11-30 Item 15）：架電画面・埋める作業で聞いた ⑩採用管理ツール・⑫LINE・⑥採用対象も SF に書き戻す（値はメモの読み取りと同じ選択肢）。
+  //   「使っている」だけでは ATS の名前が分からないので書かない
+  if (h.ats === "利用していない") add("ATS__c", "無し", "hearing", "ヒアリング：採用管理ツールは使っていない");
+  if (h.line === "利用している") add("Line_Implementation__c", "あり", "hearing", "ヒアリング：採用で LINE を使っている");
+  else if (h.line === "利用していない") add("Line_Implementation__c", "なし", "hearing", "ヒアリング：採用で LINE を使っていない");
+  { const m = /ほしい人：([^／]*)/.exec(String(h.need || "")); const w = m ? m[1] : "";
+    const v = [/新卒/.test(w) && "新卒", /中途/.test(w) && "中途", /パート|アルバイト/.test(w) && "アルバイト"].filter(Boolean);
+    if (v.includes("新卒") && v.includes("中途")) add("recruting_type__c", ["新卒＋中途", ...v.filter((x) => x === "アルバイト")], "hearing", "ヒアリング：採用対象");
+    else if (v.length) add("recruting_type__c", v, "hearing", "ヒアリング：採用対象"); }
   const g = gate || {};
   if (g.name) { const sp = splitName(g.name); if (sp) { add("LastName", sp.last, "gate", "受付：担当者の名前"); if (sp.first) add("FirstName", sp.first, "gate", "受付：担当者の名前"); } }
   if (g.direct) { const c = phoneCand(g.direct, "gate", "受付：直通"); if (c) add(c.api, c.value, c.src, c.why); }

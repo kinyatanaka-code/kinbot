@@ -769,3 +769,10 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-rc-hr{display:inline-block;margin:0 10px 2px 0;}
 @media (max-width:640px){.mcc-rc-l{grid-template-columns:1fr;gap:0;}}
 .mcc-rc-h .mcc-sp{flex:1;}
+/* 架電画面で足りない情報を聞く（2026-11-30 充足率 Item 15）：担当者につながったら中央に最大2問 */
+.mcc-ask{display:flex;flex-direction:column;gap:8px;border:1px dashed var(--c-line);border-radius:12px;padding:8px 12px;margin:8px 0;background:var(--c-bg);}
+.mcc-ask small{font-size:11.5px;font-weight:800;color:var(--c-muted);}
+.mcc-ask-q{display:flex;flex-direction:column;gap:4px;} .mcc-ask-q>span{font-size:12.5px;font-weight:800;color:var(--c-ink);}
+.mcc-ask-sel{height:32px;width:auto;} .mcc-ask-num{height:32px;width:88px;}
+.mcc-ask-ai{border-style:dashed;color:var(--c-deep);}
+.mcc-ask-ok{margin:4px 0;}

@@ -305,7 +305,8 @@ await t("切り口：失注の次回アクション日・リスケ・公式 LINE
   assert.equal(vals("hires")["3〜5名"], 1); assert.equal(vals("hires")["11〜20名"], 1);
   assert.equal(vals("lastResult")["SF：担当者接触：営業フォロー"], 1);
   assert.equal(vals("when")["来月"], 1, JSON.stringify(by.when.items));
-  assert.ok(by.lostNext.cov && by.lostNext.cov.known === 6, JSON.stringify(by.lostNext.cov));
+  //   SF にリードが無い2件は「失注の次回日なし」（確かめた結果、無い。2026-11-30 充足率 Item 15）も値が分かる側に数える
+  assert.ok(by.lostNext.cov && by.lostNext.cov.known === 8, JSON.stringify(by.lostNext.cov));
   out.push(`    （切り口の状態：${["lostNext", "resch", "line", "event", "intent", "hires", "when"].map((k) => `${k}=${by[k].st}`).join("・")}）`);
 });
 await t("切り口の条件で絞れる（インテント＝窓が開いている → 1件・リスケ＝日程未確定を除く）", async () => {

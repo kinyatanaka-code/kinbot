@@ -406,6 +406,10 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
   const stale = (await P().query(`SELECT DISTINCT c.list_id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
     WHERE ${SCOPE} AND (c.seg IS NULL OR COALESCE((c.seg->>'v')::int,0) < $1) LIMIT 200`, [SEG_V]).catch(() => ({ rows: [] }))).rows.map((x) => x.list_id);
   if (stale.length) await refreshSeg(stale, { budgetMs: 8000 }).catch((e) => console.error("[mccutweb] 会社名の鍵を計算できませんでした", e.message));
+  //   手持ち300件（リスト管理で配った会社）にある会社を、今日かけるリストの次に先に調べる（充足率 Item 15：かけに出る前に足りない情報を埋める）。
+  //   表が無い環境（リスト管理をまだ使っていない）では、この並びを使わない
+  const hasHold = !!(await P().query(`SELECT to_regclass('mochica_bales_hold') AS t`).catch(() => ({ rows: [{}] }))).rows[0].t;
+  const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND h.row_key = regexp_replace(c.src_key, '^.*[|]', '')))` : "false";
   const p = []; let only = "";
   if (ckey) { p.push(ckey); only = `AND c.seg->>'ckey' = $${p.length}`; }
   const rows = (await qs(`WITH g AS (
@@ -413,14 +417,14 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
         ${Object.entries(NEED_SQL).map(([k, s]) => `${s} AS n_${k}`).join(", ")},
         max(NULLIF(c.info->>'web','')) AS web,
         (array_agg(c.research ORDER BY c.research_at DESC NULLS LAST) FILTER (WHERE c.research IS NOT NULL))[1] AS research,
-        bool_or(NOT l.closed AND NOT c.done) AS open, bool_or(l.today_src AND NOT c.done) AS today, bool_or(c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') AS soon, max(COALESCE(c.hot,0)) AS hot, min(c.id) AS first_id
+        bool_or(NOT l.closed AND NOT c.done) AS open, bool_or(l.today_src AND NOT c.done) AS today, bool_or(c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') AS soon, max(COALESCE(c.hot,0)) AS hot, min(c.id) AS first_id, ${held} AS held
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
       WHERE ${SCOPE} AND COALESCE(c.company,'') <> '' AND length(COALESCE(c.seg->>'ckey','')) >= 2 ${only}
       GROUP BY 1)
     SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn
     FROM g LEFT JOIN mc_cut_web w ON w.ckey = g.k
     WHERE ${ckey ? "true" : "(w.ckey IS NULL OR w.next_at IS NULL OR w.next_at <= now() OR COALESCE((w.data->>'v')::int,0) < " + WEB_V + ")"}
-    ORDER BY g.open DESC, g.today DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
+    ORDER BY g.open DESC, g.today DESC, g.held DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
   return rows.map((r) => {
     const R = r.research || {};
     const site = (Array.isArray(R.sources) ? R.sources : []).find((u) => /^https?:/.test(u) && !/gbiz\.go\.jp|mynavi|rikunabi|doda|indeed|en-gage|wantedly|airwork|arwrk|hellowork|townwork|baitoru|kyujinbox|offerbox|onecareer|bizreach|green-japan|type\.jp|en-japan/.test(u)) || "";

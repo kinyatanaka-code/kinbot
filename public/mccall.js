@@ -286,6 +286,7 @@
       if (S.d && S.d.lead.id === id && cached) { S.d = d; drawLeft(); drawRight(); drawNotices(); } else { S.d = d; drawAll(); }
       S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || "";
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
+      loadAsk(id);
     } catch (e) { setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
@@ -918,6 +919,7 @@
           ${f.outcome !== "callback_req" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
           ${f.outcome !== "apo" ? whenManualHtml(f) : ""}` : ""}
         ${P === "person" ? "" : '<div id="mccMemoSlot"></div>'}
+        ${P === "person" ? '<div id="mccAsk"></div>' : ""}
         <div id="mccFill"></div>
         <div class="mcc-foot"><button class="mcc-btn primary big" id="mccRec" ${ready() ? "" : "disabled"} aria-keyshortcuts="Enter">記録して次へ<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">Enter</span></button>
           <span class="hint" id="mccHint">${footHint()}</span></div>
@@ -971,7 +973,44 @@
     const na = $("mccNextAt"); if (na) { na.addEventListener("click", () => { try { na.showPicker && na.showPicker(); } catch { /* 開けないときは手入力のまま */ } }); na.addEventListener("input", () => pickManual(na.value)); na.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.f.nextAt && ready()) { e.preventDefault(); record(); } }); }
     const nr = $("mccNoRetry"); if (nr) nr.addEventListener("click", () => { S.f.noRetry = true; drawCenter(); });
     c.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => { S.f.nextAt = b.dataset.later; S.f.nextLabel = b.dataset.ll || ""; S.f.noRetry = !b.dataset.later ? S.f.noRetry : false; drawCenter(); }));
-    drawFill(); queueFill();
+    drawFill(); queueFill(); drawAsk();
+  }
+  // ---- 足りない情報を聞く（2026-11-30 福井さん Item 15「架電画面で足りないものを聞く」）----
+  //   開いた会社の未確認の項目のうち、アポに効く順に最大2問だけを、担当者につながったら中央に出す（入力を増やしすぎない「引き算」）。
+  //   押すとその場で保存し、ヒアリングにも入る（SF には記録のときに今までの流れで書く）。聞けなければ何もしなくてよい。
+  //   数字キーは架電結果に使っているので、ここはワンタッチのボタンだけにする
+  async function loadAsk(id) {
+    S.ask = { id, items: [], done: {}, multi: {} };
+    try { const j = await api(`/api/mccall/leads/${id}/fill-ask`); if (S.ask && S.ask.id === id) { S.ask.items = j.items || []; drawAsk(); } } catch { /* 聞けなくても架電は続けられる */ }
+  }
+  function drawAsk() {
+    const box = $("mccAsk"); if (!box) return;
+    const a = S.ask; const items = a && S.d && a.id === S.d.lead.id ? a.items.filter((it) => !a.done[it.k]) : [];
+    if (!items.length) { box.innerHTML = a && Object.keys(a.done).length ? '<p class="mcc-note mcc-ask-ok">聞けたことを入れました（記録のときに SF にも書きます）</p>' : ""; return; }
+    const chip = (k, v, l = v, pressed = false) => `<button type="button" class="mcc-chip" data-ask="${esc(k)}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${pressed}">${esc(l)}</button>`;
+    const ctl = (it) => {
+      const ai = it.ai != null ? `<button type="button" class="mcc-chip mcc-ask-ai" data-ask="${esc(it.k)}" data-v="${esc(JSON.stringify(it.ai))}" title="前の通話の文字起こしから拾った候補です。確かめてから押してください">候補：${esc(Array.isArray(it.ai) ? it.ai.join("・") : it.ai)}</button>` : "";
+      if (it.type === "choice") return ai + it.opts.map((v) => chip(it.k, v)).join("");
+      if (it.type === "month") return ai + `<select class="mcc-sel mcc-ask-sel" data-asksel="${esc(it.k)}" aria-label="${esc(it.label)}"><option value="">月を選ぶ</option>${it.opts.map((v) => `<option>${esc(v)}</option>`).join("")}</select>`;
+      if (it.type === "num") return ai + `<input class="mcc-sel mcc-ask-num" type="number" min="1" max="99999" data-asknum="${esc(it.k)}" placeholder="人数" aria-label="${esc(it.label)}"><button type="button" class="mcc-chip" data-askput="${esc(it.k)}">入れる</button>${chip(it.k, it.none)}`;
+      if (it.type === "multi") { const sel = a.multi[it.k] || [];
+        return ai + it.opts.map((v) => `<button type="button" class="mcc-chip" data-askm="${esc(it.k)}" data-v="${esc(v)}" aria-pressed="${sel.includes(v)}">${esc(v)}</button>`).join("")
+          + `<button type="button" class="mcc-chip" data-askmput="${esc(it.k)}" ${sel.length ? "" : "disabled"}>入れる</button>${chip(it.k, [it.none], it.none)}`; }
+      return "";
+    };
+    box.innerHTML = `<div class="mcc-ask" aria-label="足りない情報"><small>聞けたら押す（足りない情報・聞けなければ飛ばしてよい）</small>
+      ${items.map((it) => `<div class="mcc-ask-q"><span>${esc(it.q || it.label)}</span><div class="mcc-chips">${ctl(it)}</div></div>`).join("")}</div>`;
+    const id = a.id;
+    const send = async (k, v) => {
+      try { const j = await post(`/api/mccall/leads/${id}/fill`, { k, v, via: "call" }); if (S.d && S.d.lead.id === id && j.hearing) { S.d.lead.hearing = j.hearing; S.cache.delete(id); } a.done[k] = true; drawAsk(); }
+      catch (e) { toast(`入れられませんでした：${e.message}`); }
+    };
+    box.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => send(b.dataset.ask, JSON.parse(b.dataset.v))));
+    box.querySelectorAll("[data-asksel]").forEach((s) => s.addEventListener("change", () => { if (s.value) send(s.dataset.asksel, s.value); }));
+    box.querySelectorAll("[data-askput]").forEach((b) => b.addEventListener("click", () => { const i = box.querySelector(`[data-asknum="${CSS.escape(b.dataset.askput)}"]`); if (i && i.value) send(b.dataset.askput, i.value); else i && i.focus(); }));
+    box.querySelectorAll("[data-asknum]").forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (i.value) send(i.dataset.asknum, i.value); } }));
+    box.querySelectorAll("[data-askm]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.askm, x = a.multi[k] || []; a.multi[k] = x.includes(b.dataset.v) ? x.filter((y) => y !== b.dataset.v) : [...x, b.dataset.v]; drawAsk(); }));
+    box.querySelectorAll("[data-askmput]").forEach((b) => b.addEventListener("click", () => send(b.dataset.askmput, a.multi[b.dataset.askmput] || [])));
   }
   // タブや架電結果を変えても書いたメモが残るよう、会社が変わったときだけ作り直す。
   function drawMemo() {
@@ -2189,7 +2228,7 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Enter" && e.target.closest?.("#mccSlots button, #mccRight button, #mccRight summary, [data-hearing-jump]")) return;
+    if (e.key === "Enter" && e.target.closest?.("#mccSlots button, #mccRight button, #mccRight summary, #mccAsk button, [data-hearing-jump]")) return;
     // 数字キーはプルダウンの番号どおりに選ぶ（不在など押した瞬間に記録するものは、今までどおり記録して次へ）
     if (/^[0-9]$/.test(e.key)) { if (!(S.f.dialed || isInbound(S.d.lead.id))) return; const c = choicesFor()[e.key === "0" ? 9 : Number(e.key) - 1]; if (c) { e.preventDefault(); choose(c.k, c.label); } return; }
     if (e.key === "Enter") { e.preventDefault(); if (ready()) record(); return; }

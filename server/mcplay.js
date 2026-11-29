@@ -155,6 +155,8 @@ async function researchOne(id) {
     r = await Promise.race([researchMcLeadFree({ company: lead.company, website: url, hint: hintOf(lead) }), cap]).finally(() => clearTimeout(tm));
   } catch (e) { r = { status: "error", error: String(e.message || e).slice(0, 200) }; }
   await P().query(`UPDATE mc_call_leads SET research=$2, research_at=now() WHERE id=$1`, [id, { ...r, at: new Date().toISOString() }]);
+  //   調べた結果（所在地・事業内容）で、足りない都道府県・業種・業界をその場で埋める（充足率 Item 15。夜を待たない・DB だけ）
+  import("./mcfill.js").then((m) => m.autoFill({ leadIds: [id] })).catch(() => {});
 }
 async function researchPick(n) {
   const hot = [..._rHot].filter((x) => !_rBusy.has(x)).slice(0, n);

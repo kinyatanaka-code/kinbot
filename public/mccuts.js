@@ -13,7 +13,9 @@
   const SAVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></svg>';
   // 条件：inc（含む）・exc（除く）は {切り口: [値]}。このブラウザにだけ覚える（画面を開き直しても続きから）
   //   flowDrop・flowWhy（2026-11-30）：流れの段で「ここで落ちた」会社だけ・落ちた理由を1つに絞る
-  const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0, flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || "") });
+  const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0, flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || ""),
+    //   充足率（2026-11-30 Item 15）：fillU＝その切り口が未確認の会社だけ・fillCall＝かけるリストの会社だけ（切り口の札の「充足」から入る）
+    fillU: String(v.fillU || ""), fillCall: !!v.fillCall });
   let f = fOf({}), click = "inc", last = null, saved = [], admin = false, seq = 0;
   try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = fOf(v); } catch {}
   // リード一覧の列と件数（デモの「列を選ぶ」。このブラウザにだけ覚える）。cut:＝切り口の値、ほかは固定の列
@@ -27,7 +29,7 @@
   const toggle = (side, k, v) => { const other = side === "inc" ? "exc" : "inc";
     f[other][k] = (f[other][k] || []).filter((x) => x !== v); if (!f[other][k].length) delete f[other][k];
     const a = f[side][k] || []; f[side][k] = a.includes(v) ? a.filter((x) => x !== v) : [...a, v]; if (!f[side][k].length) delete f[side][k]; };
-  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0);
+  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0) + (f.fillU ? 1 : 0);
   // 流れの段の名前（流れの帯で押した段。チップに出す）
   const FLOW_NAME = ["", "全件統合", "MQL", "かけられる", "ICP 該当", "ICP スコア B 以上", "アポ獲得条件", "割り振り済み"];
 
@@ -43,7 +45,8 @@
     const lab = Object.fromEntries((d.cuts || []).map((c) => [c.k, c.label]));
     const one = (side) => Object.entries(f[side]).flatMap(([k, vs]) => vs.map((v) => `<span class="ct-chip ${side}">${side === "exc" ? "除く：" : ""}${esc(lab[k] || k)}＝${esc(v)}<button type="button" data-unchip="${side}" data-k="${esc(k)}" data-v="${esc(v)}" aria-label="この条件を外す">×</button></span>`));
     const fl = !f.flow ? "" : f.flowDrop ? `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」で落ちた会社${f.flowWhy ? `（${esc(f.flowWhy)}）` : ""}` : `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」まで来た会社`;
-    const xs = [...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
+    const fu = f.fillU ? [`<span class="ct-chip inc">未確認：${esc(lab[f.fillU] || f.fillU)}${f.fillCall ? "（かけるリスト）" : ""}<button type="button" data-unfill aria-label="この条件を外す">×</button></span>`] : [];
+    const xs = [...fu, ...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
     return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
   }
   // ---- リード一覧（列を選べる） ----
@@ -77,10 +80,11 @@
         : c.items.length ? c.items.map((x) => x.rest ? `<div class="ct-v rest" title="件数の多い順で上に出していないもの"><span>${esc(x.label)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small></div>`
           : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="アポ ${nf(x.apo)} ÷ 架電 ${nf(x.called)}"><span>${esc(x.v)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small><i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
         : '<div class="ct-empty">当てはまるリードがありません（ほかの条件で絞ったあと）</div>';
-      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
+      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${fill.badge(c.k) ? `<div class="fz-cl">${fill.badge(c.k)}</div>` : ""}${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
     };
     root.innerHTML = `
       <div data-flowbar></div>
+      <div class="ct-box fz-box" data-fillbar></div>
       <div class="ct-bar">
         <div class="ct-row"><span class="mc-note">いまの絞り込み</span><span class="ct-big">${nf(d.total)}<small>件</small></span><span class="mc-note">全 ${nf(d.all)}件のうち・アポ率 <b class="ct-apo">${rate(d.apo, d.called)}</b>（${nf(d.apo)}/${nf(d.called)}）</span>
           <span style="flex:1"></span>
@@ -115,6 +119,9 @@
       ${colOpen ? colPicker(d) : ""}
       ${d.rowsErr ? `<div class="mc-note">一覧を作れませんでした：${esc(d.rowsErr)}　件数と切り口はそのまま使えます。少し待ってから、もう一度タブを押してください。</div>` : listHtml(d)}
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
+    fill.draw(root.querySelector("[data-fillbar]"), { redraw: () => { if (root.isConnected) draw(root); } });
+    root.querySelectorAll("[data-fillu]").forEach((b) => b.addEventListener("click", () => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); }));
+    root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
     const again = () => { keep(); render(root); };
@@ -141,6 +148,112 @@
     root.querySelector("[data-svsave]")?.addEventListener("click", async (e) => { const nm = root.querySelector("[data-svname]").value.trim(); if (!nm) { alert("グループ名を入れてください。"); return; }
       const btn = e.currentTarget; btn.disabled = true; try { await post("/api/mccall/cuts/saved", { name: nm, filters: f }); render(root); } catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); } });
   }
+  // ---- データの充足率と「埋める作業」（2026-11-30 福井さん Item 15「すべての切り口で、かけるリストが情報のある状態に」）----
+  //   情報がある＝値が分かっている（分かる）か、確かめた結果「無い」と分かっている（確認済みで無し）。未確認を0にしていく。
+  //   未確認は「自動で調べ中」（企業調査・Web 調べ・夜の読み直しを待てば埋まる）と「自動では分からない」（人が確かめる）に分けて出す。
+  //   埋める作業：自動では分からない項目が残る会社を1件ずつ出し、会社のサイト・マイナビ・Google 検索を見ながらワンタッチで入れる（だれが何件入れたかを数える）
+  const fill = (() => {
+    let st = null, busy = false, err = "", view = "", el = null, cb = {}, loaded = false;
+    let tOpen = false, tasks = null, tBusy = false, tErr = "", who = [], done = {}, multi = {};
+    const pct = (x) => (x == null ? "-" : `${(x * 100).toFixed(1)}%`);
+    const KIND = [["k", "分かっている"], ["n", "確認済みで無し"], ["a", "自動で調べ中"], ["u", "自動では分からない"]];
+    const sumOf = (o) => { const t = [0, 0, 0, 0]; for (const c of (st && st.cuts) || []) { const b = (o.by || {})[c.k] || [0, 0, 0, 0]; for (let i = 0; i < 4; i++) t[i] += b[i]; } return t; };
+    const rateOf = (b) => { const all = b[0] + b[1] + b[2] + b[3]; return all ? (b[0] + b[1]) / all : null; };
+    const stack = (b) => { const all = Math.max(1, b[0] + b[1] + b[2] + b[3]); return `<div class="fz-bar" role="img" aria-label="${KIND.map(([, l], i) => `${l} ${nf(b[i])}`).join("・")}">${KIND.map(([k], i) => `<i class="${k}" style="width:${b[i] / all * 100}%"></i>`).join("")}</div>`; };
+    async function load(fresh) {
+      busy = true; err = ""; paint();
+      try { st = await api(`/api/mccall/fill/stats${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = false; loaded = true; if (cb.redraw) cb.redraw(); else paint();
+    }
+    // 切り口の札に出す「充足 xx%・未確認 N件」（押すと、その切り口が未確認のかけるリストの会社を下の一覧に出す）
+    function badge(k) {
+      if (!st || !st.total) return "";
+      const b = (st.total.by || {})[k]; if (!b) return "";
+      const un = b[2] + b[3], r = rateOf(b);
+      return `<button type="button" class="fz-badge ${un ? "" : "full"}" data-fillu="${esc(k)}" title="かけるリストのうち、分かっている ${nf(b[0])}・確認済みで無し ${nf(b[1])}・自動で調べ中 ${nf(b[2])}・自動では分からない ${nf(b[3])}。押すと未確認の会社を下の一覧に出します" ${un ? "" : "disabled"}>充足 ${pct(r)}${un ? `<small>未確認 ${nf(un)}</small>` : ""}</button>`;
+    }
+    function tableHtml(rows, nameOf) {
+      return `<div class="ct-tbl"><table><thead><tr><th>${view === "lists" ? "リスト" : "メンバー"}</th><th>会社</th><th>充足率</th><th>自動で調べ中</th><th>自動では分からない</th><th></th></tr></thead><tbody>
+        ${rows.map((x) => { const b = sumOf(x); return `<tr><td title="${esc(nameOf(x))}">${esc(nameOf(x))}</td><td>${nf(x.n)}</td><td><b>${pct(x.rate)}</b></td><td>${nf(b[2])}</td><td>${nf(b[3])}</td><td style="min-width:110px">${stack(b)}</td></tr>`; }).join("") || '<tr><td colspan="6" class="mc-note">まだありません。</td></tr>'}</tbody></table></div>`;
+    }
+    function paint() {
+      if (!el || !el.isConnected) return;
+      if (!st) { el.innerHTML = `<div class="fz-h"><b>データの充足率</b>${err ? `<span class="ct-lerr">数えられませんでした：${esc(err)}</span><button type="button" class="mt-btn ghost" data-flre>もう一度</button>` : '<span class="mc-note">数えています…</span>'}</div>`;
+        el.querySelector("[data-flre]")?.addEventListener("click", () => load(false)); return; }
+      const T = sumOf(st.total), D = st.today && st.today.n ? sumOf(st.today) : null;
+      const prev = (st.hist || []).find((h) => h.day !== (st.hist[0] || {}).day && h.rate != null);
+      el.innerHTML = `<div class="fz-h"><b>データの充足率</b><span class="mc-note">かけるリスト（MQL を通ってかけられる会社）${nf(st.total.n)}件 × 切り口 ${nf((st.cuts || []).length)}</span>
+          <span class="fz-big">${pct(st.rate)}</span>${D ? `<span class="mc-note">今日の100件 <b class="fz-mid">${pct(st.todayRate)}</b>（${nf(st.today.n)}件）</span>` : ""}
+          ${prev ? `<span class="mc-note">${esc(prev.day.slice(5).replace("-", "/"))}は ${pct(prev.rate)}</span>` : ""}<span style="flex:1"></span>
+          <div class="ct-seg"><button type="button" data-flv="lists" class="${view === "lists" ? "on" : ""}">リストごと</button><button type="button" data-flv="members" class="${view === "members" ? "on" : ""}">メンバーごと</button></div>
+          ${st.admin ? `<button type="button" class="mt-btn ghost" data-flre ${busy ? "disabled" : ""}>${busy ? "数えています…" : "数え直す"}</button>` : ""}
+          <button type="button" class="mt-btn" data-fltask aria-expanded="${tOpen}">${tOpen ? "埋める作業を閉じる" : "埋める作業を始める"}</button></div>
+        ${stack(T)}
+        <div class="fz-leg">${KIND.map(([k, l], i) => `<span><i class="${k}"></i>${l} ${nf(T[i])}</span>`).join("")}<span class="mc-note">（会社×切り口の数。${esc(st.at ? new Date(st.at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "")} に数えた値・10分ごとに数え直します。切り口の札の「充足」を押すと、その切り口が未確認の会社を下に出します）</span></div>
+        ${st.partial ? `<div class="mc-note">リスト管理の表が読めなかったので、今日の100件とメンバーごとは数えていません。</div>` : ""}
+        ${view === "lists" ? tableHtml(st.lists || [], (x) => x.name) : view === "members" ? tableHtml(st.members || [], (x) => String(x.who || "").split("@")[0]) : ""}
+        ${tOpen ? '<div class="fz-task" data-fltaskbox></div>' : ""}`;
+      el.querySelectorAll("[data-flv]").forEach((b) => b.addEventListener("click", () => { view = view === b.dataset.flv ? "" : b.dataset.flv; paint(); }));
+      el.querySelector("[data-flre]")?.addEventListener("click", () => load(true));
+      el.querySelector("[data-fltask]")?.addEventListener("click", () => { tOpen = !tOpen; paint(); if (tOpen && !tasks) loadTasks(); });
+      if (tOpen) paintTask();
+    }
+    // ---- 埋める作業 ----
+    async function loadTasks() {
+      tBusy = true; tErr = ""; done = {}; multi = {}; paintTask();
+      try { const j = await api("/api/mccall/fill/tasks?limit=20"); tasks = j.items || []; who = j.who || []; } catch (e) { tErr = e.message; tasks = tasks || []; }
+      tBusy = false; paintTask();
+    }
+    const cur = () => (tasks || []).find((t) => t.missing.some((m) => !done[`${t.id}:${m.k}`])) || null;
+    function ctl(t, m) {
+      const id = `${t.id}:${m.k}`, ai = t.ai && t.ai[m.k] != null ? t.ai[m.k] : null;
+      const aiBtn = ai != null ? `<button type="button" class="fz-chip fz-ai" data-fa="${esc(m.k)}" data-v="${esc(JSON.stringify(ai))}" title="通話の文字起こしから AI が拾った候補です。確かめてから押してください">候補：${esc(Array.isArray(ai) ? ai.join("・") : ai)}</button>` : "";
+      const btn = (v, l = v) => `<button type="button" class="fz-chip" data-fa="${esc(m.k)}" data-v="${esc(JSON.stringify(v))}">${esc(l)}</button>`;
+      let body = "";
+      if (m.type === "choice") body = m.opts.map((v) => btn(v)).join("");
+      else if (m.type === "month" || m.type === "select") body = `<select class="ct-inp" data-fsel="${esc(m.k)}" aria-label="${esc(m.label)}"><option value="">選ぶ</option>${m.opts.map((v) => `<option>${esc(v)}</option>`).join("")}</select>`;
+      else if (m.type === "num") body = `<input class="ct-inp" type="number" min="1" max="99999" data-ftxt="${esc(m.k)}" placeholder="人数" style="width:80px" aria-label="${esc(m.label)}"><button type="button" class="mt-btn ghost" data-fput="${esc(m.k)}">入れる</button>${btn(m.none)}`;
+      else if (m.type === "multi") { const sel = multi[id] || []; body = m.opts.map((v) => `<button type="button" class="fz-chip" data-fm="${esc(m.k)}" data-v="${esc(v)}" aria-pressed="${sel.includes(v)}">${esc(v)}</button>`).join("")
+        + `<button type="button" class="mt-btn ghost" data-fmput="${esc(m.k)}" ${sel.length ? "" : "disabled"}>入れる</button>${btn([m.none], m.none)}`; }
+      else body = `<input class="ct-inp" data-ftxt="${esc(m.k)}" maxlength="40" placeholder="${esc(m.label)}" style="width:160px" aria-label="${esc(m.label)}"><button type="button" class="mt-btn ghost" data-fput="${esc(m.k)}">入れる</button>`;
+      return `<div class="fz-q"><b>${esc(m.label)}</b><div class="fz-chips">${aiBtn}${body}<button type="button" class="mt-btn ghost fz-skip" data-fskip="${esc(m.k)}" title="確かめたが分からなかった（14日は一覧に出しません）">分からなかった</button></div></div>`;
+    }
+    function paintTask() {
+      const box = el && el.querySelector("[data-fltaskbox]"); if (!box) return;
+      const whoHtml = who.length ? `<div class="fz-who"><span class="mc-note">埋めた件数（7日）</span>${who.slice(0, 12).map((w) => `<span>${esc(String(w.who || "").split("@")[0] || "（不明）")} <b>${nf(w.today)}</b><small>今日／${nf(w.week)}</small></span>`).join("")}</div>` : "";
+      if (tBusy && !tasks) { box.innerHTML = '<div class="mc-note">未確認が残る会社を探しています…</div>'; return; }
+      const t = cur();
+      if (!t) { box.innerHTML = `${tErr ? `<div class="ct-lerr">読めませんでした：${esc(tErr)}</div>` : `<div class="mc-note">${tasks && tasks.length ? "この20件は終わりました。" : "自動では分からない項目が残る会社はありません（かけるリストのうち、あなたが入れるリスト）。"}</div>`}
+        <div class="ct-row"><button type="button" class="mt-btn" data-fnext ${tBusy ? "disabled" : ""}>次の20件を出す</button></div>${whoHtml}`;
+        box.querySelector("[data-fnext]")?.addEventListener("click", () => { tasks = null; loadTasks(); if (cb.redraw) load(true); }); return; }
+      const left = (tasks || []).filter((x) => x.missing.some((m) => !done[`${x.id}:${m.k}`])).length;
+      const q = encodeURIComponent(t.company);
+      const links = [t.site && `<a href="${esc(t.site)}" target="_blank" rel="noopener">会社のサイト</a>`,
+        `<a href="${esc(t.mynaviUrl || `https://www.google.com/search?q=${q}+site%3Ajob.mynavi.jp`)}" target="_blank" rel="noopener">マイナビ</a>`,
+        `<a href="https://www.google.com/search?q=${q}" target="_blank" rel="noopener">Google 検索</a>`].filter(Boolean).join("");
+      box.innerHTML = `<div class="fz-co"><div class="ct-row"><b class="fz-name">${esc(t.company)}</b>${t.today ? '<span class="ct-st ok">今日の100件</span>' : ""}<span class="mc-note">${esc(t.list || "")}${t.phone ? `・${esc(t.phone)}` : ""}</span>
+          <span style="flex:1"></span><span class="mc-note">残り ${nf(left)}社</span><button type="button" class="mt-btn ghost" data-fco>この会社は飛ばす</button></div>
+        <div class="fz-links">${links}</div>
+        ${t.missing.filter((m) => !done[`${t.id}:${m.k}`]).map((m) => ctl(t, m)).join("")}
+        ${tErr ? `<div class="ct-lerr">${esc(tErr)}</div>` : ""}</div>${whoHtml}`;
+      const send = async (k, body) => {
+        tErr = "";
+        try { await post(`/api/mccall/leads/${t.id}/fill`, { k, ...body, via: "task" }); done[`${t.id}:${k}`] = true; }
+        catch (e) { tErr = `入れられませんでした：${e.message}`; }
+        paintTask();
+      };
+      box.querySelectorAll("[data-fa]").forEach((b) => b.addEventListener("click", () => send(b.dataset.fa, { v: JSON.parse(b.dataset.v) })));
+      box.querySelectorAll("[data-fsel]").forEach((s) => s.addEventListener("change", () => { if (s.value) send(s.dataset.fsel, { v: s.value }); }));
+      box.querySelectorAll("[data-fput]").forEach((b) => b.addEventListener("click", () => { const i = box.querySelector(`[data-ftxt="${CSS.escape(b.dataset.fput)}"]`); const v = (i && i.value || "").trim(); if (v) send(b.dataset.fput, { v }); else i && i.focus(); }));
+      box.querySelectorAll("[data-ftxt]").forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter" && i.value.trim()) { e.preventDefault(); send(i.dataset.ftxt, { v: i.value.trim() }); } }));
+      box.querySelectorAll("[data-fm]").forEach((b) => b.addEventListener("click", () => { const id = `${t.id}:${b.dataset.fm}`, a = multi[id] || []; multi[id] = a.includes(b.dataset.v) ? a.filter((x) => x !== b.dataset.v) : [...a, b.dataset.v]; paintTask(); }));
+      box.querySelectorAll("[data-fmput]").forEach((b) => b.addEventListener("click", () => send(b.dataset.fmput, { v: multi[`${t.id}:${b.dataset.fmput}`] || [] })));
+      box.querySelectorAll("[data-fskip]").forEach((b) => b.addEventListener("click", () => send(b.dataset.fskip, { skip: true })));
+      box.querySelector("[data-fco]")?.addEventListener("click", () => { for (const m of t.missing) done[`${t.id}:${m.k}`] = true; paintTask(); });
+    }
+    function draw(box, o = {}) { el = box; cb = o; if (!el) return; if (!loaded && !busy) load(false); else paint(); }
+    return { draw, badge };
+  })();
   // ---- SF にリードを作る（2026-11-29 福井さん・Item 12）：試し → 中身を見て実行 → 進み具合と結果。実行は管理者が1回押すだけ・途中で止められる ----
   //   試し（SF には書かない）は数万件の SF の索引を読むので、押したときだけ作る（サーバーで10分持つ）
   const launch = (() => {

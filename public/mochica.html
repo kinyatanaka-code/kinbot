@@ -9,7 +9,7 @@
 <link rel="icon" href="/favicon-mochica-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon-mochica.png" />
 <link rel="stylesheet" href="/style.css?v=20261116d" />
-<link rel="stylesheet" href="/mccall.css?v=20261130rpt" />
+<link rel="stylesheet" href="/mccall.css?v=20261130fill" />
 <style>
   .side-brand .brand-mark{background-image:url("/shobo.svg") !important;filter:drop-shadow(0 2px 6px rgba(94,234,212,.4)) !important;}
   .side-brand > span:last-child{white-space:nowrap;}
@@ -293,6 +293,21 @@
   .ct-ln{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,220px);gap:8px;align-items:center;} .ct-ln small{display:block;font-size:11px;color:#6B7C80;}
   .ct-lrun{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid #EEF4F4;padding-top:8px;} .ct-lr{flex-basis:100%;font-size:12px;color:#3F5559;line-height:1.6;} .ct-lr details{margin-top:4px;}
   .ct-lerr{color:#C43D3D;font-size:12px;font-weight:700;}
+  /* データの充足率と埋める作業（public/mccuts.js の fill。2026-11-30 Item 15） */
+  .fz-box{margin-bottom:10px;} .fz-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px;} .fz-h b{font-size:14px;color:#0F3D44;}
+  .fz-big{font-size:22px;font-weight:800;color:#0d5b47;} .fz-mid{font-size:15px;color:#0d5b47;}
+  .fz-bar{display:flex;align-items:stretch;height:10px;background:#EEF4F4;border-radius:5px;overflow:hidden;} .fz-box .fz-bar i{display:block;flex:none;height:10px;min-height:10px;}
+  .fz-bar i.k,.fz-leg i.k{background:#1d9e75;} .fz-bar i.n,.fz-leg i.n{background:#5DCAA5;} .fz-bar i.a,.fz-leg i.a{background:#F3D27A;} .fz-bar i.u,.fz-leg i.u{background:#E8908A;}
+  .fz-leg{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin-top:6px;font-size:12px;color:#3F5559;} .fz-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px;}
+  .fz-cl{margin:2px 0 6px;} .fz-badge{display:inline-flex;align-items:center;gap:4px;border:1px solid #F3C9C5;background:#FFF5F4;color:#A33A33;border-radius:999px;padding:1px 8px;font:inherit;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap;}
+  .fz-badge small{font-size:10px;font-weight:700;} .fz-badge.full{border-color:#CDE9E0;background:#F1FAF6;color:#0d5b47;cursor:default;}
+  .fz-task{margin-top:10px;border-top:1px solid #EEF4F4;padding-top:10px;} .fz-co{border:1px solid #DDEFF2;border-radius:12px;padding:10px 12px;background:#F8FCFC;}
+  .fz-name{font-size:15px;color:#0F3D44;} .fz-links{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px;} .fz-links a{font-size:12px;font-weight:800;color:#0d5b47;border:1px solid #CDE9E0;border-radius:999px;padding:3px 10px;background:#fff;text-decoration:none;}
+  .fz-q{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px;align-items:center;padding:6px 0;border-top:1px dashed #E3EEEE;} .fz-q b{font-size:12.5px;color:#0F3D44;}
+  @media (max-width:640px){.fz-q{grid-template-columns:1fr;}}
+  .fz-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;} .fz-chip{height:30px;border:1px solid #CDE9E0;border-radius:999px;background:#fff;padding:0 12px;font:inherit;font-size:12.5px;font-weight:700;color:#12292C;cursor:pointer;}
+  .fz-chip:hover{border-color:#1d9e75;} .fz-chip[aria-pressed="true"]{background:#0d5b47;border-color:#0d5b47;color:#fff;} .fz-chip.fz-ai{border-style:dashed;color:#0d5b47;} .fz-skip{margin-left:auto;}
+  .fz-who{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:8px;font-size:12px;color:#3F5559;} .fz-who b{color:#0d5b47;} .fz-who small{color:#6B7C80;margin-left:2px;}
   /* 足りない情報の Web 調べ（public/mccuts.js の cutweb） */
   .cw-flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:4px;} .cw-step{display:flex;flex-direction:column;gap:3px;border:1px solid #DDEFF2;border-radius:10px;padding:6px 8px;background:#F8FCFC;min-width:118px;}
   .cw-step b{display:flex;align-items:center;gap:5px;font-size:12px;color:#0F3D44;} .cw-step small{display:flex;flex-wrap:wrap;gap:3px;} .cw-arrow{align-self:center;color:#5DCAA5;font-weight:800;font-size:16px;}
@@ -450,7 +465,7 @@
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
   <script src="/mcbales.js?v=20261130mq"></script>
   <script src="/mcflow.js?v=20261130mq"></script>
-  <script src="/mccuts.js?v=20261130cw"></script>
+  <script src="/mccuts.js?v=20261130fill"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>
@@ -458,7 +473,7 @@
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->
   <script src="/mcusage.js?v=20261127use"></script>
-  <script src="/mccall.js?v=20261130rpt"></script>
+  <script src="/mccall.js?v=20261130fill"></script>
   <!-- MOCHICALL の使い方・機能の案内（右上のボタンと、初めての人への自動の案内）。mccall.js が置いた部品を使うので、その後に読む（2026-11-23 福井さん） -->
   <script src="/mctour.js?v=20261130rpt"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->

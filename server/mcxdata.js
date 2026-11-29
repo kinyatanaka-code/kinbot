@@ -23,6 +23,11 @@ export function ensureXd() {
   if (_ready) return _ready;
   _ready = (async () => {
     await P().query(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS xd JSONB`);
+    //   人・自動の調べで足した切り口の値（2026-11-30 充足率 Item 15。書くのは mcfill.js）。切り口の式が読むので、ここで一緒に作る
+    await P().query(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS fill JSONB`);
+    //   切り口の充足の式が Web 調べの表を読むので、まだ作られていない環境でも読めるようにする（作りは mccutweb.js と同じ。中身は入れない）
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_cut_web (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, steps JSONB, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_cut_web_ctl (id INT PRIMARY KEY, on_ BOOLEAN NOT NULL DEFAULT false, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`);
     await ensureIntent();
   })().catch((e) => { _ready = null; throw e; });
   return _ready;

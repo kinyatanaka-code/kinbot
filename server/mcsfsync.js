@@ -197,6 +197,8 @@ export async function runNightly(getOwner, why = "夜の読み直し", { staleHo
     // 外から足した印（失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテント）。夜の処理を増やさないよう、この読み直しの続きで作る（2026-11-29）。
     //   インテントは SHOBO が採用ページを読んで作る（mcintent.js。2026-11-30 に ASUMO の URL から写すのをやめた）。失敗しても、ほかは止めない
     try { st.xd = await refreshXd(); } catch (e) { st.xdError = String(e.message).slice(0, 200); console.error("[mcmql] 外から足した印を作れませんでした", e.message); }
+    // 充足率（2026-11-30 Item 15）：足りない項目を無料の手元のデータで埋め、手持ちの会社の調べを先に回し、充足率を数えて控えに残す。新しい定時処理は作らず、この続きで回す
+    try { st.fill = await (await import("./mcfill.js")).fillNight(); } catch (e) { st.fillError = String(e.message).slice(0, 200); console.error("[mcmql] 充足率の夜の処理ができませんでした", e.message); }
     st.ms = Date.now() - t0; _night = { running: false, last: st };
     const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     await saveSettings({ mccallMqlNightly: { ...cur, last: st } }).catch(() => {});
@@ -230,6 +232,8 @@ export async function afterImport(owner, ids, why = "取り込み") {
   catch (e) { console.error(`[mcmql] ${why}のあと SF の項目を読めませんでした（夜に読み直します）`, e.message); }
   await computeMql({ leadIds: list }).catch((e) => console.error(`[mcmql] ${why}のあと印を付けられませんでした`, e.message));
   await refreshXd({ leadIds: list }).catch((e) => console.error(`[mcmql] ${why}のあと外から足した印を作れませんでした`, e.message));
+  //   足りない項目を手元のデータで埋める（充足率 Item 15。外には聞かない）
+  await import("./mcfill.js").then((m) => m.autoFill({ leadIds: list })).catch((e) => console.error(`[mcmql] ${why}のあと足りない項目を埋められませんでした`, e.message));
   if (owner && launchAutoOn()) await launchRun(owner, { leadIds: list, by: why }).catch((e) => console.error(`[mcmql] ${why}のあと SF に立ち上げられませんでした`, e.message));
 }
 

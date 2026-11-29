@@ -79,6 +79,8 @@ const GYOKAI = [
   ["農業，林業", /農園|農場|ファーム|林業|森林|牧場/],
   ["漁業", /漁業|水産|養殖/],
 ];
+// 業界の名前の並び（埋める作業で人が選ぶ選択肢。2026-11-30 充足率 Item 15）
+export const GYOKAI_NAMES = GYOKAI.map(([name]) => name);
 export function gyokaiOf(gyoshu, company) {
   for (const t of [nk(gyoshu), nk(company)]) { if (!t) continue; for (const [name, re] of GYOKAI) if (re.test(t)) return name; }
   return "";
