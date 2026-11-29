@@ -1,0 +1,333 @@
+// 足りないデータの取り込み（Item 14）と SF 一括立ち上げの管理画面（Item 12）を、本物のサーバーと手元のデータベース・偽の SF・偽の ASUMO で通す試験（2026-11-29 福井さん）
+//
+// 何を確かめるか：
+//   1. 夜の読み直しで、失注の次回アクション日・失注理由（中）・採用人数・前回の結果と、キャンペーンメンバー（子の問い合わせ）を一緒に読む（SF の回数は増えない）。
+//      キャンペーンが読めない組織では子の問い合わせだけ外して読み直す
+//   2. 外から足した印（xd）：失注の次回アクション日（入力ミスの疑い）・採用イベント（参加／申込のみ）・リスケ（新しい日程あり／日程未確定／リスケで未商談）・
+//      公式 LINE（企業調査・聞いた答え）・SF の採用人数・ASUMO のインテント（会社名の鍵で結ぶ・鍵を送る・続きを読む）
+//   3. 「切り口で見る」で上の切り口が数えられ（まだ無い → 本番で数えられる／一部だけ）、条件で絞れる。予算検討時期（㉖）が「来月」に出て、時期待ちにも効く
+//   4. アポ確率の材料（featuresOf）に新しい印が入る
+//   5. 生リードの段に DOC の取り込みが出る
+//   6. SF 立ち上げ：業種を決まりで寄せる・寄せられないものは要確認（言葉ごとに直せる）・実行は MCCALL_SF_LAUNCH=1 のときだけ・上限の件数で止まる・途中で止められる・
+//      レコードタイプは必ず「Mochica（リード）」
+//
+// 本番に何も届かないように：データベースは手元の PGlite（メモリの中だけ）。外への通信は Node の入口で全部断る（ASUMO も手元の偽物）。鍵の入った環境変数は消す。
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ（dev/demo など）> node dev/mcxdata_flow_test.mjs
+import net from "node:net";
+import os from "node:os";
+import { register, createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const PORT = 8393, PG_PORT = 18393, ASUMO_PORT = 18394;
+
+// ---------- 外への通信を断る ----------
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
+const origConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  let o = args[0]; if (Array.isArray(o)) o = o[0];
+  let host = "localhost", pipe = false;
+  if (o && typeof o === "object") { if (o.path) pipe = true; else host = String(o.host || "localhost"); }
+  else if (typeof o === "string" && !/^\d+$/.test(o)) pipe = true;
+  else if (typeof args[1] === "string") host = args[1];
+  if (pipe || LOCAL.test(host.replace(/^\[|\]$/g, ""))) return origConnect.apply(this, args);
+  process.nextTick(() => this.destroy(new Error(`試験のため外部（${host}）にはつなぎません`)));
+  return this;
+};
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (LOCAL.test(url.hostname)) return realFetch(input, init);
+  if (/(^|\.)(search\.yahoo\.co\.jp|duckduckgo\.com|bing\.com)$/.test(url.hostname)) return new Promise(() => {});
+  throw new TypeError(`試験のため外部（${url.hostname}）にはつなぎません`);
+};
+
+// ---------- 偽の SF（mcsfsync.js が読む salesforce.js だけ差し替える） ----------
+const FAKE = { calls: { lead: 0, leadIds: [], soql: [], recordType: 0, busy: 0, idxLead: 0, idxAcct: 0, describe: 0, create: 0 }, leads: new Map(), mochicaLeads: [], accts: [], busy: [], denyCm: false, created: [], createMs: 0 };
+globalThis.__mcFakeSf = {
+  async sfQuery(owner, soql) {
+    if (/FROM RecordType/.test(soql)) { FAKE.calls.recordType++; return { records: [{ Id: "012000000000MCX", Name: "Mochica旧（使わない）" }, { Id: "012000000000MOC", Name: "Mochica（リード）" }] }; }
+    const m = /FROM Lead WHERE Id IN \(([^)]*)\)/.exec(soql);
+    if (m) {
+      FAKE.calls.soql.push(soql);
+      if (FAKE.denyCm && /CampaignMembers/.test(soql)) throw new Error("INVALID_TYPE: Didn't understand relationship 'CampaignMembers' in FROM part of query call");
+      const ids = m[1].split(",").map((s) => s.replace(/'/g, "").trim());
+      FAKE.calls.lead++; FAKE.calls.leadIds.push(ids.length);
+      const cm = /CampaignMembers/.test(soql);
+      return { records: ids.map((id) => FAKE.leads.get(id)).filter(Boolean).map((r) => { const o = { ...r }; if (!cm) delete o.CampaignMembers; else if (!("CampaignMembers" in o)) o.CampaignMembers = null; return o; }) };
+    }
+    throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
+  },
+  async sfQueryAll(owner, soql) {
+    if (/acount_status__c IN/.test(soql)) { FAKE.calls.busy++; return FAKE.busy; }
+    if (/FROM Lead WHERE RecordType\.Name/.test(soql)) { FAKE.calls.idxLead++; return FAKE.mochicaLeads; }
+    if (/FROM Account/.test(soql)) { FAKE.calls.idxAcct++; return FAKE.accts; }
+    throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
+  },
+  async describeObject(owner, so) { FAKE.calls.describe++; return { fields: [{ name: "LeadSource", picklistValues: ["アウトバウンド", "失注リサイクル"].map((value) => ({ value, active: true })) },
+    { name: "Industry", picklistValues: ["製造", "IT・通信", "医療・福祉", "サービス", "その他"].map((value) => ({ value, active: true })) }] }; },
+  async sfCreateRecord(owner, so, fields) { FAKE.calls.create++; if (FAKE.createMs) await new Promise((r) => setTimeout(r, FAKE.createMs)); const id = `00Q7${String(FAKE.calls.create).padStart(11, "0")}`; FAKE.created.push({ id, fields }); return { id }; },
+};
+const realSf = pathToFileURL(path.join(ROOT, "server", "salesforce.js")).href;
+const fakeFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mcmql-fake-")), "salesforce-fake.mjs");
+fs.writeFileSync(fakeFile, `export * from ${JSON.stringify(realSf)};
+export const sfQuery = (...a) => globalThis.__mcFakeSf.sfQuery(...a);
+export const sfQueryAll = (...a) => globalThis.__mcFakeSf.sfQueryAll(...a);
+export const describeObject = (...a) => globalThis.__mcFakeSf.describeObject(...a);
+export const sfCreateRecord = (...a) => globalThis.__mcFakeSf.sfCreateRecord(...a);
+`);
+const stub = "export const chromium={launch:async()=>{throw new Error('試験ではブラウザを使いません')}};export default {chromium, executablePath: async()=>'', args: []};";
+register("data:text/javascript," + encodeURIComponent(`export async function resolve(s, c, n) {
+  if (s === "playwright-core" || s === "@sparticuz/chromium") return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(stub)}), shortCircuit: true };
+  if (s === "./salesforce.js" && c.parentURL && c.parentURL.endsWith("/server/mcsfsync.js")) return { url: ${JSON.stringify(pathToFileURL(fakeFile).href)}, shortCircuit: true };
+  return n(s, c); }`));
+
+// ---------- 環境変数 ----------
+const pgDir = process.env.MCCALL_TEST_PGLITE || path.join(HERE, "demo");   // 鍵を消す前に読む
+for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
+const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
+const INTERN = { email: "mori@test.local", name: "森 康晴" };
+const PASS = "test-pass-1";
+Object.assign(process.env, {
+  PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
+  SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_MQL_NIGHTLY: "0",
+});
+
+// ---------- 手元のデータベース ----------
+let PGlite, PGLiteSocketServer;
+try {
+  const req = createRequire(path.join(pgDir, "package.json"));
+  ({ PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href));
+  ({ PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href));
+} catch {
+  console.error(`PGlite が見つかりません（${pgDir}）。先に  cd dev/demo && npm install  を実行するか、MCCALL_TEST_PGLITE で場所を教えてください。`);
+  process.exit(2);
+}
+const db = await PGlite.create();
+const pgs = new PGLiteSocketServer({ db, port: PG_PORT, host: "127.0.0.1", maxConnections: 40 });
+await pgs.start();
+
+// ---------- 本物のサーバーを起動 ----------
+process.chdir(ROOT);
+process.env.DOTENV_CONFIG_PATH = path.join(HERE, ".env-試験では読まない");
+const quiet = console.log; console.log = () => {};
+await import(pathToFileURL(path.join(ROOT, "server", "index.js")).href);
+const base = `http://localhost:${PORT}`;
+for (let i = 0; i < 120; i++) { try { if ((await realFetch(`${base}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+await new Promise((r) => setTimeout(r, 3000));
+const mq = await import(pathToFileURL(path.join(ROOT, "server", "mcsfsync.js")).href);   // サーバーと同じもの（偽の SF につながっている）
+const pg = (await import("pg")).default;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const q = (s, p) => pool.query(s, p);
+
+const jar = {};
+async function call(who, method, url, body, raw = false) {
+  const r = await realFetch(base + url, { method, headers: { "content-type": "application/json", cookie: jar[who] || "" }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get("set-cookie"); if (sc) jar[who] = sc.split(";")[0];
+  const t = await r.text(); if (raw) return { status: r.status, text: t };
+  let j; try { j = JSON.parse(t); } catch { j = { raw: t.slice(0, 200) }; }
+  if (!r.ok) throw new Error(`${method} ${url} → ${r.status} ${t.slice(0, 300)}`);
+  return j;
+}
+let n = 0, failed = 0; const out = [];
+async function t(name, fn) {
+  try { await fn(); n++; out.push(`ok  ${name}`); }
+  catch (e) { failed++; out.push(`NG  ${name}\n    ${String(e.stack || e.message).split("\n").slice(0, 4).join("\n    ")}`); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pad = (i, w) => String(i).padStart(w, "0");
+const sfId = (i) => `00Q${pad(i, 12)}`;
+
+const ym = (m) => { const d = new Date(Date.now() + 9 * 3600e3); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + m); return d; };
+const dayIn = (m, day = 15) => { const d = ym(m); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1, 2)}-${pad(day, 2)}`; };
+const monthName = (m) => `${ym(m).getUTCMonth() + 1}月`;
+const NOW = Date.now(); const ago = (d) => new Date(NOW - d * 864e5).toISOString().slice(0, 10);
+
+// ---------- 偽の ASUMO（手元の http。鍵が送られてくるか・続きを読むかを見る） ----------
+const http = await import("node:http");
+const ASUMO = { hits: [], auth: [] };
+const asumoSrv = http.createServer((req, res) => {
+  const u = new URL(req.url, "http://x"); ASUMO.hits.push(u.search); ASUMO.auth.push(req.headers.authorization || "");
+  if (req.headers.authorization !== "Bearer asumo-test-key") { res.writeHead(401); return res.end("{}"); }
+  res.setHeader("content-type", "application/json");
+  if (u.searchParams.get("after") === "p2") return res.end(JSON.stringify({ items: [{ company: "夜読1", score: 45, kinds: [{ label: "既存ツールの更新期が近い" }] }, { score: 90 }] }));
+  res.end(JSON.stringify({ items: [{ name: "株式会社 夜読0", score: 82, triggers: ["採用担当者が新任", "採用計画が急拡大"], latestAt: new Date(NOW - 5 * 864e5).toISOString() }], next: "p2" }));
+});
+await new Promise((r) => asumoSrv.listen(ASUMO_PORT, "127.0.0.1", r));
+process.env.MCCALL_ASUMO_URL = `http://127.0.0.1:${ASUMO_PORT}/api/intent/export`;
+process.env.MCCALL_ASUMO_KEY = "asumo-test-key";
+
+// ---------- 準備 ----------
+await q(`CREATE TABLE IF NOT EXISTS mochica_bales_rows (seq BIGSERIAL, list_key TEXT, row_key TEXT, data JSONB, run_at TIMESTAMPTZ, raw JSONB, detail JSONB, detail_at TIMESTAMPTZ,
+  dup_of TEXT, dup_note TEXT, dup_n INT, hot SMALLINT, hot_at TIMESTAMPTZ, hot_d JSONB, hot_v SMALLINT, ng BOOLEAN, sf JSONB, sf_at TIMESTAMPTZ, w_at TIMESTAMPTZ, w_err TEXT,
+  assign_email TEXT, assign_name TEXT, PRIMARY KEY (list_key, row_key))`);
+for (const u of [ADMIN, INTERN]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
+const A = ADMIN.email, I = INTERN.email;
+const LA = (await call(A, "POST", "/api/mccall/lists", { name: "試験 SF のリード", members: [] })).id;
+await call(A, "POST", `/api/mccall/lists/${LA}/from-csv`, { rows: Array.from({ length: 8 }, (_, i) => ({ company: `株式会社 夜読${i}`, phone: `03-2${pad(i, 3)}-${pad(i + 1000, 4)}`, person: "担当" })) });
+await sleep(1500);
+const idsA = (await q(`SELECT id FROM mc_call_leads WHERE list_id=$1 ORDER BY id`, [LA])).rows.map((r) => r.id);
+// 0〜5 は SF に結びつける。6・7 は SF に無い（分からない）
+for (let i = 0; i < 6; i++) { await q(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1`, [idsA[i], sfId(i)]); FAKE.leads.set(sfId(i), { Id: sfId(i), IsConverted: false, Status: "未対応", LeadSource: "アウトバウンド", Phone: `03-2${pad(i, 3)}-${pad(i + 1000, 4)}` }); }
+Object.assign(FAKE.leads.get(sfId(0)), { Lostopp_nextaction__c: dayIn(1), Number_of_hires__c: 4, last_action_status__c: "担当者接触：営業フォロー",
+  CampaignMembers: { totalSize: 2, done: true, records: [{ Status: "申込", HasResponded: false, CreatedDate: `${ago(40)}T00:00:00.000+0000`, Campaign: { Name: "説明会 秋" } },
+    { Status: "参加", HasResponded: true, CreatedDate: `${ago(60)}T00:00:00.000+0000`, Campaign: { Name: "HR-EXPO 2026", StartDate: ago(30) } }] } });
+Object.assign(FAKE.leads.get(sfId(1)), { Lostopp_nextaction__c: "2124-03-01", Lostopp_reason1__c: "その他", Lostopp_reason2__c: "リスケのため未商談",
+  CampaignMembers: { totalSize: 1, done: true, records: [{ Status: "申込", HasResponded: false, CreatedDate: `${ago(10)}T00:00:00.000+0000`, Campaign: { Name: "オンライン説明会" } }] } });
+Object.assign(FAKE.leads.get(sfId(2)), { Lostopp_nextaction__c: ago(20) });
+// リスケ：#3 はアポの日程を直して先の日に・#4 はアポのあとに「リスケ」と記録
+await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, outcome, apo_at, created_at, apo_flow) VALUES ($1, $2, $3, 'apo', now() + interval '10 days', now() - interval '3 days', $4)`,
+  [idsA[3], LA, I, JSON.stringify({ moved: [{ from: new Date(NOW + 2 * 864e5).toISOString(), to: new Date(NOW + 10 * 864e5).toISOString() }] })]);
+await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, outcome, apo_at, created_at) VALUES ($1, $2, $3, 'apo', now() + interval '1 days', now() - interval '5 days')`, [idsA[4], LA, I]);
+await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, memo, created_at) VALUES ($1, $2, $3, 'person', 'callback_req', '先方都合でリスケ希望。日程は改めて', now() - interval '1 days')`, [idsA[4], LA, I]);
+// 公式 LINE：#0 は企業調査で見つかった・#5 は調べたが無い・#6 は架電で「利用していない」と聞いた
+await q(`UPDATE mc_call_leads SET research = jsonb_build_object('status','ok','line', jsonb_build_object('st','あり','url','https://lin.ee/abc')) WHERE id=$1`, [idsA[0]]);
+await q(`UPDATE mc_call_leads SET research = jsonb_build_object('status','ok','line', jsonb_build_object('st','なし')) WHERE id=$1`, [idsA[5]]);
+// 予算検討時期：#6 は来月（㉖）・#7 は5か月後（㉖）で ④ は無し → 時期待ち
+await q(`UPDATE mc_call_leads SET hearing = jsonb_build_object('budgetWhen', $2::text, 'line', '利用していない', 'target', '12', 'at', now()) WHERE id=$1`, [idsA[6], monthName(1)]);
+await q(`UPDATE mc_call_leads SET hearing = jsonb_build_object('budgetWhen', $2::text, 'at', now()) WHERE id=$1`, [idsA[7], monthName(5)]);
+const xdOf = async (i) => (await q(`SELECT xd FROM mc_call_leads WHERE id=$1`, [idsA[i]])).rows[0].xd || {};
+
+// ---------- 1. 夜の読み直し ----------
+let night;
+await t("夜の読み直し：SF の項目とキャンペーンメンバーを同じ SOQL で読む（6件で SF に1回）。ASUMO は鍵を送って続きまで読む", async () => {
+  FAKE.calls.soql = []; FAKE.calls.leadIds = [];
+  night = await mq.runNightly(async () => "fake-operator@test.local", "試験の夜の読み直し", { staleHours: 0 });
+  assert.ok(!night.error && !night.sfxError && !night.xdError && !night.asumoError, JSON.stringify(night));
+  assert.deepEqual(FAKE.calls.leadIds, [6]);
+  const s = FAKE.calls.soql[0]; assert.match(s, /Lostopp_nextaction__c/); assert.match(s, /Lostopp_reason2__c/); assert.match(s, /Number_of_hires__c/); assert.match(s, /last_action_status__c/); assert.match(s, /FROM CampaignMembers/);
+  assert.equal(night.asumo.pages, 2); assert.equal(night.asumo.got, 2); assert.equal(night.asumo.bad, 1, "名前の無い1件は捨てる");
+  assert.deepEqual(ASUMO.hits, ["", "?after=p2"]); assert.ok(ASUMO.auth.every((a) => a === "Bearer asumo-test-key"));
+  assert.ok(night.xd && night.xd.n >= 8, JSON.stringify(night.xd));
+  out.push(`    （夜の読み直し：SF ${FAKE.calls.leadIds.length}回・ASUMO ${night.asumo.pages}回・印 ${night.xd.n}件・${night.ms}ms）`);
+});
+await t("外から足した印：失注の次回アクション日・採用イベント・リスケ・公式 LINE・SF の採用人数・インテント", async () => {
+  const x = await Promise.all(idsA.map((_, i) => xdOf(i)));
+  assert.equal(x[0].lostNext, "1〜3か月後"); assert.equal(x[1].lostNext, "入力ミスの疑い"); assert.equal(x[2].lostNext, "過ぎた"); assert.equal(x[3].lostNext, "なし"); assert.equal(x[6].lostNext, "分からない（SF 未連携）");
+  assert.equal(x[0].event, "参加（半年以内）"); assert.equal(x[0].eventN, "HR-EXPO 2026"); assert.equal(x[1].event, "申込のみ"); assert.equal(x[2].event, "参加の記録なし"); assert.equal(x[7].event, "分からない（SF 未連携）");
+  assert.equal(x[3].resch, "新しい日程あり"); assert.equal(x[4].resch, "日程未確定"); assert.equal(x[1].resch, "リスケで未商談"); assert.equal(x[0].resch, "リスケなし");
+  assert.equal(x[0].line, "公式 LINE あり（企業調査）"); assert.equal(x[5].line, "見つからない（企業調査）"); assert.equal(x[2].line, undefined);
+  assert.equal(x[0].hiresSf, "3〜5名");
+  assert.equal(x[0].intent, "窓が開いている"); assert.deepEqual(x[0].intentTr, ["採用担当者が新任", "採用計画が急拡大"]); assert.equal(x[1].intent, "予兆あり"); assert.equal(x[2].intent, "ASUMO に無い会社");
+});
+await t("キャンペーンが読めない組織では、子の問い合わせだけ外して読み直す（ほかの項目は読める）", async () => {
+  FAKE.denyCm = true; FAKE.calls.soql = [];
+  const r = await mq.refreshSfx("fake-operator@test.local", { leadIds: [idsA[0]] });
+  assert.equal(r.read, 1); assert.ok(r.dropped.includes("CampaignMembers"), JSON.stringify(r));
+  assert.equal(FAKE.calls.soql.length, 2); assert.doesNotMatch(FAKE.calls.soql[1], /CampaignMembers/);
+  const sfx = (await q(`SELECT sfx FROM mc_call_leads WHERE id=$1`, [idsA[0]])).rows[0].sfx; assert.equal(sfx.Lostopp_nextaction__c, dayIn(1)); assert.equal(sfx._cm, undefined);
+  FAKE.denyCm = false;
+});
+
+// ---------- 3. 切り口 ----------
+let cuts;
+await t("切り口：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテント・採用人数が数えられる（まだ無い ではなくなる）", async () => {
+  cuts = await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  const by = Object.fromEntries(cuts.cuts.map((c) => [c.k, c]));
+  const vals = (k) => Object.fromEntries(by[k].items.map((x) => [x.v, x.n]));
+  for (const k of ["lostNext", "resch", "line", "event", "intent", "hires", "trigger"]) assert.ok(by[k] && by[k].st !== "none", `${k}：${JSON.stringify(by[k])}`);
+  assert.equal(vals("lostNext")["入力ミスの疑い"], 1); assert.equal(vals("lostNext")["1〜3か月後"], 1);
+  assert.equal(vals("event")["参加（半年以内）"], 1); assert.equal(vals("event")["申込のみ"], 1);
+  assert.equal(vals("resch")["新しい日程あり"], 1); assert.equal(vals("resch")["日程未確定"], 1); assert.equal(vals("resch")["リスケで未商談"], 1);
+  assert.equal(vals("line")["公式 LINE あり（企業調査）"], 1); assert.equal(vals("line")["使っていない（聞いた）"], 1); assert.equal(vals("line")["見つからない（企業調査）"], 1);
+  assert.equal(vals("intent")["窓が開いている"], 1); assert.equal(vals("intent")["予兆あり"], 1);
+  assert.equal(vals("hires")["3〜5名"], 1); assert.equal(vals("hires")["11〜20名"], 1);
+  assert.equal(vals("lastResult")["SF：担当者接触：営業フォロー"], 1);
+  assert.equal(vals("when")["来月"], 1, JSON.stringify(by.when.items));
+  assert.ok(by.lostNext.cov && by.lostNext.cov.known === 6, JSON.stringify(by.lostNext.cov));
+  out.push(`    （切り口の状態：${["lostNext", "resch", "line", "event", "intent", "hires", "when"].map((k) => `${k}=${by[k].st}`).join("・")}）`);
+});
+await t("切り口の条件で絞れる（インテント＝窓が開いている → 1件・リスケ＝日程未確定を除く）", async () => {
+  const a = await call(A, "POST", "/api/mccall/cuts", { filters: { inc: { intent: ["窓が開いている"] } } }); assert.equal(a.total, 1); assert.equal(a.rows[0].id, idsA[0]);
+  const b = await call(A, "POST", "/api/mccall/cuts", { filters: { exc: { resch: ["日程未確定"] } } }); assert.equal(b.total, cuts.total - 1);
+});
+await t("予算検討時期（㉖）が時期待ちにも効く：来月は「かける時期」、5か月後は「時期待ち」", async () => {
+  const mc = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
+  const r = (await q(`SELECT c.id, ${mc.whenStateSql("c")} AS st FROM mc_call_leads c WHERE c.id = ANY($1)`, [[idsA[6], idsA[7]]])).rows;
+  const st = Object.fromEntries(r.map((x) => [x.id, x.st])); assert.equal(st[idsA[6]], "ok"); assert.equal(st[idsA[7]], "hold");
+});
+
+// ---------- 4. アポ確率の材料 ----------
+await t("アポ確率の材料：SF の前回の結果・採用人数（SF）・失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテントが入る（過去の作り直しでは入れない）", async () => {
+  const ap = await import(pathToFileURL(path.join(ROOT, "server", "mcapo.js")).href);
+  const c = (await q(`SELECT seg, sfx, xd, hearing FROM mc_call_leads WHERE id=$1`, [idsA[0]])).rows[0];
+  const x = ap.featuresOf({ seg: c.seg, sfx: c.sfx, xd: c.xd, hearing: c.hearing || {} });
+  assert.equal(x.sfLast, "営業フォロー"); assert.equal(x.hiresSf, "3〜5名"); assert.equal(x.lostNext, "1〜3か月後"); assert.equal(x.event, "参加（半年以内）"); assert.equal(x.resch, "リスケなし");
+  assert.equal(x.line, "公式 LINE あり（企業調査）"); assert.equal(x.intent, "窓が開いている");
+  const y = ap.featuresOf({ seg: c.seg, sfx: c.sfx, xd: c.xd, hearing: {}, safe: true, at: NOW - 864e5 });
+  for (const k of ["sfLast", "hiresSf", "lostNext", "event", "resch", "line", "intent"]) assert.equal(y[k], undefined, k);
+  const h = ap.featuresOf({ seg: {}, hearing: { budgetWhen: monthName(1), when: monthName(6) } }); assert.equal(h.budget, "今月・来月");
+});
+
+// ---------- 5. 生リードの DOC ----------
+await t("生リードの段に DOC の取り込みが出る（統合リードの合計には足さない）", async () => {
+  const LD = (await call(A, "POST", "/api/mccall/lists", { name: "試験 DOC から", members: [] })).id;
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'doc','901','株式会社 DOC一号','03-9000-0001'), ($1,'doc','902','株式会社 DOC二号','03-9000-0002')`, [LD]);
+  const tr = await call(A, "GET", "/api/mochica/bales/tiers");
+  assert.ok(tr.doc, JSON.stringify(tr).slice(0, 300)); assert.equal(tr.doc.n, 2); assert.equal(tr.doc.lists[0].name, "試験 DOC から"); assert.equal(tr.doc.lists[0].n, 2);
+});
+
+// ---------- 6. SF 立ち上げ ----------
+const LB = (await call(A, "POST", "/api/mccall/lists", { name: "試験 立ち上げ", members: [] })).id;
+await call(A, "POST", `/api/mccall/lists/${LB}/from-csv`, { rows: [
+  { company: "株式会社 金属加工A", phone: "06-1000-0001", person: "田中", extra: { 業種: "金属加工" } },     // 決まり：製造業 → 製造
+  { company: "株式会社 ソフトB", phone: "06-1000-0002", person: "担当", extra: { 業種: "ソフトウェア開発" } },  // 決まり：情報通信業 → IT・通信
+  { company: "社会福祉法人 C会", phone: "06-1000-0003", person: "担当", extra: { 業種: "保育" } },          // 決まり：医療，福祉 → 医療・福祉
+  { company: "株式会社 なんでもD", phone: "06-1000-0004", person: "担当", extra: { 業種: "よろず屋" } },     // 決まらない → 要確認
+  { company: "株式会社 なんでもE", phone: "06-1000-0005", person: "担当", extra: { 業種: "よろず屋" } },     // 同じ言葉 → まとめて直る
+  { company: "株式会社 製造F", phone: "06-1000-0006", person: "担当", extra: { 業種: "製造" } },            // 同じ言葉
+] });
+await call(A, "PATCH", `/api/mccall/lists/${LB}`, { leadSource: "アウトバウンド" });
+await q(`UPDATE mc_call_leads SET done=true WHERE list_id=ANY($1)`, [[LA]]);
+await sleep(800);
+let plan;
+await t("試し：業種を決まりで寄せる（製造・IT・通信・医療・福祉）。寄せられない「よろず屋」は要確認に言葉ごとにまとまる。SF には書かない", async () => {
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1");
+  const ind = Object.fromEntries((plan.samples.create || []).map((r) => [r.company, r.fields.Industry]));
+  assert.equal(plan.count.create, 4, JSON.stringify(plan.count)); assert.equal(plan.count.need_industry, 2);
+  assert.equal(ind["株式会社 金属加工A"], "製造"); assert.equal(ind["株式会社 ソフトB"], "IT・通信"); assert.equal(ind["社会福祉法人 C会"], "医療・福祉"); assert.equal(ind["株式会社 製造F"], "製造");
+  assert.equal(plan.needIndustry.length, 1); assert.equal(plan.needIndustry[0].word, "よろず屋"); assert.equal(plan.needIndustry[0].n, 2);
+  assert.ok(plan.indBy["決まりで寄せた"] === 3 && plan.indBy["同じ言葉"] === 1, JSON.stringify(plan.indBy));
+  for (const r of plan.samples.create) assert.equal(r.fields.RecordTypeId, "012000000000MOC", "レコードタイプは必ず Mochica（リード）");
+  assert.equal(FAKE.calls.create, 0); assert.equal(plan.launch.on, false);
+});
+await t("要確認を言葉ごとに直すと、同じ言葉の2件がまとめて「作る」になる。選択肢に無い業種は断る", async () => {
+  await assert.rejects(call(A, "POST", "/api/mccall/sf-launch/fix", { items: [{ word: "よろず屋", industry: "宇宙" }] }), /選択肢に無い/);
+  await call(A, "POST", "/api/mccall/sf-launch/fix", { items: [{ word: "よろず屋", industry: "サービス" }] });
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan");
+  assert.equal(plan.count.create, 6, JSON.stringify(plan.count)); assert.ok(!plan.count.need_industry); assert.equal(plan.indBy["人が決めた"], 2);
+  await assert.rejects(call(I, "GET", "/api/mccall/sf-launch/plan"), /403/, "管理者だけ");
+});
+await t("実行：MCCALL_SF_LAUNCH=1 でなければ断る。有効にすると、上限の件数だけ1件ずつ作り、進み具合と結果が見える", async () => {
+  await assert.rejects(call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", max: 2 }), /403/);
+  process.env.MCCALL_SF_LAUNCH = "1";
+  await assert.rejects(call(A, "POST", "/api/mccall/sf-launch/run", { max: 2 }), /確認の言葉/);
+  const r = await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", max: 2 }); assert.equal(r.started, true);
+  let s; for (let i = 0; i < 60; i++) { s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (!s.running) break; await sleep(300); }
+  assert.equal(s.running, false); assert.equal(s.last.created, 2, JSON.stringify(s.last)); assert.equal(s.last.total, 2); assert.equal(s.last.left, 4); assert.equal(s.last.failed, 0);
+  assert.equal(FAKE.calls.create, 2); for (const c of FAKE.created) assert.equal(c.fields.RecordTypeId, "012000000000MOC");
+  const linked = +(await q(`SELECT count(*) FROM mc_call_leads WHERE list_id=$1 AND sf_lead_id LIKE '00Q7%'`, [LB])).rows[0].count; assert.equal(linked, 2);
+  out.push(`    （1回目：${JSON.stringify({ created: s.last.created, left: s.last.left, calls: s.last.calls, ms: s.last.ms })}）`);
+});
+await t("途中で止める：止めると、いま作っている1件で止まり、残りは作らない", async () => {
+  FAKE.createMs = 400;
+  await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", max: 4 });
+  for (let i = 0; i < 40; i++) { const s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (s.cur && s.cur.created >= 1) break; await sleep(100); }
+  const st = await call(A, "POST", "/api/mccall/sf-launch/stop", {}); assert.equal(st.stopping, true);
+  let s; for (let i = 0; i < 60; i++) { s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (!s.running) break; await sleep(200); }
+  assert.equal(s.last.stopped, true, JSON.stringify(s.last)); assert.ok(s.last.created >= 1 && s.last.created < 4, JSON.stringify(s.last));
+  out.push(`    （止めたとき：作った ${s.last.created}件・${s.last.phase}）`);
+  delete process.env.MCCALL_SF_LAUNCH; FAKE.createMs = 0;
+});
+
+console.log = quiet;
+console.log(out.join("\n"));
+console.log(`\nSF に聞いた回数：リードの項目 ${FAKE.calls.lead}回・索引（リード ${FAKE.calls.idxLead}・取引先 ${FAKE.calls.idxAcct}）・作る ${FAKE.calls.create}回／ASUMO ${ASUMO.hits.length}回`);
+console.log(failed ? `${failed} 件 失敗（通った ${n} 件）` : `すべて通りました（通った ${n} 件）`);
+await pool.end().catch(() => {}); asumoSrv.close();
+process.exit(failed ? 1 : 0);

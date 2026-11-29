@@ -18,7 +18,7 @@ import { APO_V, APO_FEATS, featuresOf, fitApo, scoreApo, backtestApo, binsOf, au
 
 let C = null;   // mccall.js から渡される道具（P・sfOwner）
 //   架電のあとで書き換わる値。前の晩の印（apo_x）にだけ入れて、学ぶときに「その架電の前の値」として使う
-const LEAKY = ["hot", "stage", "lost", "lostAge", "ats"];
+const LEAKY = ["hot", "stage", "lost", "lostAge", "ats", "sfLast", "hiresSf", "lostNext", "event", "resch", "line", "intent"];
 const BIZ = "MOCHICA";
 export const APO_MIN = { n: 200, pos: 5 };   // 確率を付け始める材料の量
 
@@ -31,6 +31,9 @@ export function ensureApo(P) {
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS apo_why JSONB`);
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS apo_x JSONB`);
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS apo_at TIMESTAMPTZ`);
+    //   外から足した印（mcxdata.js）。確率を付けるときに読むので、まだ無ければここでも足す（夜の読み直しより先に回ったときのため）
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS xd JSONB`);
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS sfx JSONB`);
     //   リスト管理の表（mochica_bales_rows）の apo_p・apo_why は、表を作る db.js の ensureMcBales で足す（表より先に足そうとして失敗しないように）
     //   学ぶ材料：架電1件＝1行。x＝その架電の前の特徴、y＝アポになったか、p＝そのとき画面に出していた確率（あとで当たり具合を確かめる）
     //   src：snap＝前の晩の印から作った／rebuild＝印が無く、書き換わる値を使わずに作り直した
@@ -90,14 +93,14 @@ async function scoreAll(P, model) {
   let leads = 0, rows = 0;
   //   リード：keyset で 2000件ずつ（一度に全部読むと、メモリと DB の負荷が大きいため）
   for (let after = 0, round = 0; round < 500; round++) {
-    const rs = (await P().query(`SELECT c.id, c.seg, c.person, c.hot, c.hearing, c.last_outcome, c.last_at, c.attempts, c.next_at, c.next_why,
+    const rs = (await P().query(`SELECT c.id, c.seg, c.person, c.hot, c.hearing, c.last_outcome, c.last_at, c.attempts, c.next_at, c.next_why, c.sfx, c.xd,
         (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey') AS mn
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id AND l.biz = $2 AND NOT l.closed
       WHERE c.id > $1 AND NOT c.done AND c.dup_of IS NULL ORDER BY c.id LIMIT 2000`, [after, BIZ])).rows;
     if (!rs.length) break;
     const items = rs.map((c) => {
       const x = featuresOf({ seg: c.seg || {}, hot: c.hot, person: c.person, hearing: c.hearing || {}, lastOutcome: c.last_outcome, lastAt: c.last_at, attempts: c.attempts,
-        nextAt: c.next_at, nextWhy: c.next_why, mynavi: c.mn }, WHY_HUMAN);
+        nextAt: c.next_at, nextWhy: c.next_why, mynavi: c.mn, sfx: c.sfx, xd: c.xd }, WHY_HUMAN);
       const s = scoreApo(model, x), snap = { v: APO_V };
       for (const k of LEAKY) if (x[k] != null) snap[k] = x[k];
       return { id: c.id, p: s.p, why: s.why, x: snap };

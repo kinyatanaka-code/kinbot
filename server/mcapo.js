@@ -13,12 +13,14 @@
 //
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 import { normCode } from "./mcstage.js";
+import { hiresOf, lineOf, XV } from "./mcxmark.js";
 
 export const APO_V = 1;   // 特徴の作り方を変えたら上げる（古い作り方の記録を学びに混ぜないため）
 
 // ---- 切り口（特徴）。label は画面の「何で上がった・下がったか」にそのまま出す ----
-//   デモの18の切り口のうち、本番にデータがあるもの＋架電回数・時間帯。公式 LINE・採用イベント・インテント・リスケの印は、
-//   本番にデータが無いので入れていない（入れても全部「不明」になり、学べないため）
+//   デモの18の切り口のうち、本番にデータがあるもの＋架電回数・時間帯。
+//   SF の前回の結果・SF の採用人数・失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテントは 2026-11-29 に足した（外から足した印 xd。mcxdata.js）。
+//   これらは架電のあとで書き換わるので、前の晩の印（apo_x）から学ぶ（mcapojob.js の LEAKY）。値の入っている架電が3%に届くまでは自動で使わない
 export const APO_FEATS = [
   { k: "source", label: "リード元" },
   { k: "hot", label: "ホット度" },
@@ -38,6 +40,13 @@ export const APO_FEATS = [
   { k: "gyokai", label: "業界" },
   { k: "tries", label: "これまでの架電回数" },
   { k: "band", label: "かける時間帯" },
+  { k: "sfLast", label: "SF の前回の結果" },
+  { k: "hiresSf", label: "採用人数（SF）" },
+  { k: "lostNext", label: "失注の次回アクション日" },
+  { k: "event", label: "採用イベント" },
+  { k: "resch", label: "リスケ" },
+  { k: "line", label: "公式 LINE" },
+  { k: "intent", label: "インテント（ASUMO）" },
 ];
 const LABEL = new Map(APO_FEATS.map((f) => [f.k, f.label]));
 
@@ -99,8 +108,10 @@ export function featuresOf(r = {}, whyHuman = "記録した人が決めた時刻
   } else { x.lost = "失注なし"; x.lostAge = null; }
   // 検討時期：架電で聞いた「④ 選考開始時期」「㉖ 予算検討時期」→ SF の検討開始時期。今月との差（か月）
   const nowM = jst(at).getUTCFullYear() * 12 + jst(at).getUTCMonth();
-  let wm = ymNum(h.budgetWhen) ?? ymNum(h.when) ?? ymNum(seg.whenYm);
-  if (wm == null) { const m = parseInt(String(h.when || "").replace(/[^0-9]/g, ""), 10); if (m >= 1 && m <= 12) wm = nowM + ((m - 1 - (nowM % 12) + 12) % 12); }
+  //   ④・㉖が「〇月」で両方あれば、先に来るほう（server/mccall.js の WHEN_SRC と同じ決まり）
+  const mOf = (v) => { const m = parseInt(String(v || "").replace(/[^0-9]/g, ""), 10); return /月$/.test(String(v || "")) && m >= 1 && m <= 12 ? nowM + ((m - 1 - (nowM % 12) + 12) % 12) : null; };
+  const heardM = [mOf(h.budgetWhen), mOf(h.when)].filter((v) => v != null);
+  let wm = ymNum(h.budgetWhen) ?? ymNum(h.when) ?? (heardM.length ? Math.min(...heardM) : null) ?? ymNum(seg.whenYm);
   x.budget = wm != null ? (wm - nowM < 0 ? "時期が過ぎた" : wm - nowM <= 1 ? "今月・来月" : wm - nowM <= 3 ? "2〜3か月後" : "4か月以上先") : (h.when === "未定" || h.budgetWhen === "未定" ? "未定" : null);
   // 次回アクション：人が約束した掛け直し／自動の掛け直し／なし（その架電の前に入っていた予定）
   x.next = r.nextWhy === whyHuman ? "約束の掛け直し" : r.nextAt ? "自動の掛け直し" : "なし";
@@ -117,6 +128,16 @@ export function featuresOf(r = {}, whyHuman = "記録した人が決めた時刻
   x.gyokai = txt(seg.gyokai) && seg.gyokai !== "不明" ? txt(seg.gyokai) : null;
   const n = Number(r.attempts); x.tries = bucket(Number.isFinite(n) && n > 0 ? n : 0, TRIES);
   x.band = r.band || null;
+  // 外から足した印（予測するときだけ。過去の記録から作り直すときは、その架電の時点の値が分からないので使わない）
+  if (!r.safe) {
+    const sfx = r.sfx && !r.sfx._missing ? r.sfx : null, xd = r.xd || {};
+    const known = (v) => (v && v !== XV.unknownSf && v !== "まだ計算していない" ? v : null);
+    x.sfLast = sfx && txt(sfx.last_action_status__c) ? prevBucket(sfx.last_action_status__c) : null;
+    const hs = hiresOf(null, sfx); x.hiresSf = hs ? hs.st : null;
+    x.lostNext = known(xd.lostNext); x.event = known(xd.event); x.resch = xd.resch || null;
+    x.line = lineOf(xd.line ? { line: { st: /あり/.test(xd.line) ? "あり" : "なし" } } : null, h);
+    x.intent = xd.intent || null;
+  }
   for (const k of Object.keys(x)) if (x[k] == null || x[k] === "") delete x[k];
   return x;
 }

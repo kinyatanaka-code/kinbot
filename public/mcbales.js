@@ -173,7 +173,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : `
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
       ${tierH(1, "生リード", "取り込み1回で1枚（取り込み元・日時・件数）")}
-      <div class="bl-lgrid">${lists.filter((l) => l.status !== "running").map(rawCard).join("") || '<div class="bl-empty">まだ取り込んだリストがありません。右上の「リスト追加」から、Bales のリストを取り込んでください。</div>'}</div>
+      <div class="bl-lgrid" data-rawg>${lists.filter((l) => l.status !== "running").map(rawCard).join("") || '<div class="bl-empty">まだ取り込んだリストがありません。右上の「リスト追加」から、Bales のリストを取り込んでください。</div>'}</div>
       ${tierH(2, "統合リード", "生リードを会社名・電話の末尾10けたで1件にまとめたもの")}
       <div class="bl-lgrid" data-unig>${m0 ? '<button type="button" class="bl-lc uni" data-uni><b>統合リード</b><span class="n" data-t="total">…<small>件</small></span><span data-ta="total"></span><small data-t-sub></small><small data-t-hid></small></button>' : ""}</div>
       <div data-srcs hidden></div>
@@ -254,6 +254,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       const put = (k) => { const en = root.querySelector(`[data-t="${k}"]`); if (en) en.innerHTML = `${Number(t[k] || 0).toLocaleString()}<small>件</small>`; const ea = root.querySelector(`[data-ta="${k}"]`); if (ea) ea.innerHTML = apoTxt(t[`${k === "total" ? "" : k + "_"}apo`], t[`${k === "total" ? "" : k + "_"}called`]); };
       ["total", ...HOTS.map(([k]) => `h_${k}`), ...TIER_STG.map(([k]) => `s_${k}`)].forEach(put);
       const sub = root.querySelector("[data-t-sub]"); if (sub) sub.textContent = `生リード 合計 ${Number(t.raw || 0).toLocaleString()}件から ${Number(t.merged || 0).toLocaleString()}件をまとめた`;
+      // DOC から MOCHICALL に入れたリード（2026-11-29 福井さん）：生リードに1リスト1枚。BALES の表を通らないので統合リードの合計には入れず、同じ会社の数を添える
+      const rg = root.querySelector("[data-rawg]"); const dc = t.doc;
+      if (rg && dc && dc.n) { rg.querySelector(".bl-empty")?.remove();
+        rg.insertAdjacentHTML("beforeend", (dc.lists || []).map((l) => `<div class="bl-lc main raw doc" title="DOC（kincall）から MOCHICALL のリスト「${esc(l.name)}」に入れたリード。統合リードの合計には入っていません"><span class="bl-src">DOC</span><b>${esc(l.name)}${l.closed ? "（閉じたリスト）" : ""}</b><span class="n">${Number(l.n || 0).toLocaleString()}<small>件</small></span>${l.at ? `<small>${esc(dt(l.at))} に最後に入れた</small>` : ""}</div>`).join("")
+          + `<div class="bl-lc raw doc"><span class="bl-src">DOC</span><b>DOC の合計</b><span class="n">${Number(dc.n).toLocaleString()}<small>件</small></span><small>うち統合リードと同じ会社 ${Number(dc.inUni || 0).toLocaleString()}件（会社名・電話の末尾10けた）</small></div>`); }
       const hid = root.querySelector("[data-t-hid]"); if (hid && t.hid) hid.textContent = `MOCHICAユーザー・アプローチ禁止・対象外 ${Number(t.hid).toLocaleString()}件を含む（ステージではアーカイブ）`;
       const yet = root.querySelector("[data-t-yet]"); if (yet && t.h_yet) yet.textContent = `うち、まだ判定していない ${Number(t.h_yet).toLocaleString()}件（今の決まりでコールドに入れる）`;
       for (const x of t.per || []) { const n = root.querySelector(`[data-raw-n="${CSS.escape(x.list_key)}"]`); if (n) n.innerHTML = `${x.raw.toLocaleString()}<small>件</small>`;

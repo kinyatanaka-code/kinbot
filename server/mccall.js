@@ -617,8 +617,14 @@ const HIRE = `COALESCE(${HIRE_HEARD}, ${HIRE_EST})`;
 // 年月（YYYY-MM）または月だけ（M）→ 今月から何か月先か（月だけのときは次に来るその月。過ぎたことにはしない）
 const monthsAhead = (x) => `(CASE WHEN ${x} ~ '^[0-9]{4}-[0-9]{2}$' THEN (substr(${x},1,4)::int*12 + substr(${x},6,2)::int) - (EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)
   WHEN ${x} ~ '^[0-9]{1,2}$' THEN ((${x}::int - EXTRACT(MONTH FROM ${JST})::int + 12) % 12) END)`;
-// 検討時期：架電で聞いた月（新しい）→ SF の検討開始時期
-const WHEN_SRC = `COALESCE(CASE WHEN COALESCE(c.hearing->>'when','') ~ '^[0-9]{1,2}月$' THEN regexp_replace(c.hearing->>'when','月$','') END, NULLIF(c.seg->>'whenYm',''))`;
+// 検討時期：架電で聞いた月（新しい）→ SF の検討開始時期。
+//   架電で聞く月は ④選考開始時期（when）と ㉖予算検討時期（budgetWhen）の2つ。両方あれば、今から見て先に来るほうを使う
+//   （2026-11-29 福井さん「予算検討時期を検討時期の軸に入れて、今月・来月・時期が過ぎたで当月アプローチできるように」）
+const HM = (k) => `(CASE WHEN COALESCE(c.hearing->>'${k}','') ~ '^[0-9]{1,2}月$' THEN regexp_replace(c.hearing->>'${k}','月$','') END)`;
+const HM_AHEAD = (k) => `((${HM(k)}::int - EXTRACT(MONTH FROM ${JST})::int + 12) % 12)`;
+const HEARD_M = `(CASE WHEN ${HM("budgetWhen")} IS NOT NULL AND ${HM("when")} IS NOT NULL THEN (CASE WHEN ${HM_AHEAD("budgetWhen")} <= ${HM_AHEAD("when")} THEN ${HM("budgetWhen")} ELSE ${HM("when")} END)
+  ELSE COALESCE(${HM("budgetWhen")}, ${HM("when")}) END)`;
+const WHEN_SRC = `COALESCE(${HEARD_M}, NULLIF(c.seg->>'whenYm',''))`;
 export const WHEN_M = monthsAhead(WHEN_SRC);   // 切り口（server/mccuts.js）でも同じ月の数え方を使う
 // ---- 検討時期待ち（2026-11-25 福井さん「SF の検討開始時期が3月など、時期が違いすぎる会社は適切な時期以外かけない。
 //   ただし情報源が1年以上前なら古い情報の可能性があるのでかけてよい」） ----
@@ -629,7 +635,7 @@ export const WHEN_M = monthsAhead(WHEN_SRC);   // 切り口（server/mccuts.js�
 export const WHEN_OPEN_M = 2, WHEN_STALE_DAYS = 365;
 function whenSql(t) {
   const src = WHEN_SRC.replace(/\bc\./g, `${t}.`);
-  const heard = `(COALESCE(${t}.hearing->>'when','') ~ '^[0-9]{1,2}月$')`, hAt = `${t}.hearing->>'at'`;
+  const heard = `(COALESCE(${t}.hearing->>'when','') ~ '^[0-9]{1,2}月$' OR COALESCE(${t}.hearing->>'budgetWhen','') ~ '^[0-9]{1,2}月$')`, hAt = `${t}.hearing->>'at'`;
   const at = `(CASE WHEN ${heard} THEN COALESCE(CASE WHEN ${hAt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (${hAt})::timestamptz END, ${t}.last_at)
     ELSE COALESCE(${t}.when_src_at, CASE WHEN COALESCE(${t}.seg->>'sfAct','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN (${t}.seg->>'sfAct')::timestamptz END) END)`;
   const atJ = `(${at} AT TIME ZONE 'Asia/Tokyo')`, nowYm = `(EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)`;
@@ -638,11 +644,16 @@ function whenSql(t) {
     WHEN ${src} ~ '^[0-9]{1,2}$' THEN ((${src}::int - EXTRACT(MONTH FROM ${JST})::int + 12) % 12) END)`;
   return { at, m };
 }
+// 検討時期まで何か月か（聞いた日から見た月で数える。過ぎていればマイナス）。切り口（mccuts.js）の「今月・来月・時期が過ぎた」に使う
+export const whenMonthsSql = (t = "c") => whenSql(t).m;
 // hold＝時期待ち（かけない）／stale＝時期は先だが情報が1年以上前（かける）／ok＝時期が近い・過ぎた・分からない。
 //   架電で「未定」と聞けたら、SF の古い月より新しいので待たせない
 export function whenStateSql(t = "c") {
   const { at, m } = whenSql(t);
-  return `(CASE WHEN COALESCE(${t}.hearing->>'when','') = '未定' OR ${m} IS NULL OR ${m} <= ${WHEN_OPEN_M} THEN 'ok'
+  //   ㉖予算検討時期の「未定」も、聞いた月が無ければ同じ扱い（SF の古い月で待たせない）
+  const undecided = `((COALESCE(${t}.hearing->>'when','') = '未定' AND COALESCE(${t}.hearing->>'budgetWhen','') !~ '^[0-9]{1,2}月$')
+    OR (COALESCE(${t}.hearing->>'budgetWhen','') = '未定' AND COALESCE(${t}.hearing->>'when','') !~ '^[0-9]{1,2}月$'))`;
+  return `(CASE WHEN ${undecided} OR ${m} IS NULL OR ${m} <= ${WHEN_OPEN_M} THEN 'ok'
     WHEN ${at} IS NOT NULL AND ${at} < now() - interval '${WHEN_STALE_DAYS} days' THEN 'stale' ELSE 'hold' END)`;
 }
 // 「かける」に出さないもの。人と約束した掛け直しの時刻は、時期待ちでも守る（本人と決めた時刻なので）
@@ -4591,7 +4602,10 @@ export function registerMcCall(app, deps) {
     if (!done.length) return res.status(502).json({ error: `予定を書き換えられませんでした：${fail.join("・")}。カレンダーで直接直してください` });
     const moved = !r.g.apo_at || new Date(r.g.apo_at).getTime() !== start.getTime();
     // 日時を変えたら記録の日時も合わせる（レポート・SF に出す「アポ：〇/〇」がずれないように）
-    if (moved) await P().query(`UPDATE mc_call_logs SET apo_at=$2 WHERE id=$1`, [r.g.id, start.toISOString()]).catch(() => {});
+    //   日時を変えたことも残す（2026-11-29 福井さん：リードの「リスケ（新しい日程あり）」の印に使う。apo_flow.moved に前と後の日時）
+    if (moved) await P().query(`UPDATE mc_call_logs SET apo_at=$2, apo_flow = jsonb_set(COALESCE(apo_flow,'{}'::jsonb), '{moved}',
+        COALESCE(CASE WHEN jsonb_typeof(apo_flow->'moved') = 'array' THEN apo_flow->'moved' END, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('from', $3::text, 'to', $2::text, 'at', now(), 'by', $4::text)))
+      WHERE id=$1`, [r.g.id, start.toISOString(), r.g.apo_at ? new Date(r.g.apo_at).toISOString() : null, me(req)]).catch(() => {});
     // 日時を変えたら担当の FS に知らせる（直したのが FS 本人なら送らない）
     let told = "";
     if (moved && r.f.fs && r.f.fs.email && r.f.fs.email !== me(req)) {

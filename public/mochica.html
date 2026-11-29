@@ -280,6 +280,15 @@
   .ct-empty{font-size:12px;color:#6B7C80;background:#F7F9F9;border:1px dashed #D5DEDF;border-radius:10px;padding:10px;line-height:1.6;}
   .ct-saved{display:flex;flex-direction:column;gap:4px;max-height:210px;overflow:auto;} .ct-sv{display:flex;align-items:center;gap:6px;} .ct-sv button.go{flex:1;min-width:0;text-align:left;border:1px solid #DDEFF2;background:#fff;border-radius:10px;padding:6px 10px;font:inherit;font-size:12.5px;font-weight:700;color:#0F3D44;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .ct-sv button.go:hover{border-color:#1d9e75;background:#F1FAF6;} .ct-sv small{color:#6B7C80;font-weight:600;margin-left:6px;}
   .ct-sv button.x{flex:none;border:0;background:transparent;color:#9AB0B3;font-size:16px;width:26px;height:26px;border-radius:50%;cursor:pointer;} .ct-sv button.x:hover{background:#FDECEC;color:#C43D3D;}
+  .ct-cov{display:block;font-weight:700;color:#0d5b47;margin-top:2px;}
+  .ct-launch{margin-bottom:12px;display:flex;flex-direction:column;gap:8px;} .ct-lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;}
+  .ct-lc{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #DDEFF2;border-radius:10px;padding:6px 10px;font-size:12px;color:#3F5559;} .ct-lc b{font-size:15px;color:#0F3D44;}
+  .ct-lc.ok{background:#F1FAF6;border-color:#CDE9E0;} .ct-lc.ok b{color:#0d5b47;} .ct-lc.part{background:#FFF9EC;border-color:#F3E2B8;} .ct-lc.part b{color:#8A5A00;}
+  .ct-ldet summary{cursor:pointer;font-size:12.5px;font-weight:800;color:#8A5A00;} .ct-lnl{display:flex;flex-direction:column;gap:6px;margin:8px 0;max-height:320px;overflow:auto;}
+  .ct-ln{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,220px);gap:8px;align-items:center;} .ct-ln small{display:block;font-size:11px;color:#6B7C80;}
+  .ct-lrun{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid #EEF4F4;padding-top:8px;} .ct-lr{flex-basis:100%;font-size:12px;color:#3F5559;line-height:1.6;} .ct-lr details{margin-top:4px;}
+  .ct-lerr{color:#C43D3D;font-size:12px;font-weight:700;}
+  @media(max-width:520px){.ct-ln{grid-template-columns:minmax(0,1fr);}}
   .ct-tbl{overflow:auto;background:#fff;border:1px solid #DDEFF2;border-radius:12px;} .ct-tbl table{width:100%;border-collapse:collapse;font-size:12px;} .ct-tbl th,.ct-tbl td{padding:6px 8px;border-bottom:1px solid #EEF4F4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;} .ct-tbl th{color:#5C7377;font-size:11px;background:#F7FBFA;}
 </style>
 </head>
@@ -362,8 +371,8 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-  <script src="/mcbales.js?v=20261127fu"></script>
-  <script src="/mccuts.js?v=20261127rel"></script>
+  <script src="/mcbales.js?v=20261129xd"></script>
+  <script src="/mccuts.js?v=20261129xd"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>

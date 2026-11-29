@@ -78,7 +78,9 @@ t("M7：失注理由が機能面・価格・親会社の意向・LINENG・運用
 });
 t("M8 は入れない：FS が追っている失注（次回アクション日が未来）でも出す（オーナー決定）", () => {
   assert.equal(ok({ sfx: SF({ Lostopp_nextaction__c: "2027-01-10" }) }).ok, true);
-  assert.equal(MQL_SF_FIELDS.includes("Lostopp_nextaction__c"), false);
+  //   2026-11-29 から「切り口で見る」の失注の次回アクション日のために読むが、MQL の判定には使わない（上の ok が true のまま・下の過去日でも同じ）
+  assert.equal(MQL_SF_FIELDS.includes("Lostopp_nextaction__c"), true);
+  assert.equal(ok({ sfx: SF({ Lostopp_nextaction__c: "2124-03-01" }) }).ok, true);
 });
 t("M9：ほかの人が14日以内に SF で接触したら、14日たつまで出さない（MOCHICALL で同じ日以降にかけていれば自分たちの分）", () => {
   const m = ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20" }) });

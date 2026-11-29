@@ -46,7 +46,7 @@
         : c.items.length ? c.items.map((x) => x.rest ? `<div class="ct-v rest" title="件数の多い順で上に出していないもの"><span>${esc(x.label)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small></div>`
           : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="アポ ${nf(x.apo)} ÷ 架電 ${nf(x.called)}"><span>${esc(x.v)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small><i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
         : '<div class="ct-empty">当てはまるリードがありません（ほかの条件で絞ったあと）</div>';
-      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}</div>` : ""}</div>`;
+      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
     };
     root.innerHTML = `
       <div class="ct-bar">
@@ -60,24 +60,27 @@
       </div>
       <div class="ct-sec">
         <div class="ct-box"><h4>今かける理由</h4>
-          <div class="ct-sub">インテント（ASUMO）<span class="ct-st none">まだ無い</span></div>
-          <div class="ct-empty">${esc((byK.intent || {}).src || "")}。取り込むには ASUMO を夜1回読む処理が要るので、田中さんの確認待ちです。</div>
-          <div class="ct-sub">検討時期の当月アプローチ<span class="ct-st part">一部だけ</span></div>
+          <div class="ct-sub">インテント（ASUMO）<span class="ct-st ${esc((byK.intent || {}).st || "none")}">${esc(ST[(byK.intent || {}).st] || ST.none)}</span></div>
+          ${(byK.intent || {}).st && byK.intent.st !== "none" ? `<div class="ct-pills">${pills("intent", ["窓が開いている", "予兆あり"])}</div><div class="ct-src">ASUMO で「今、窓が開いている」会社（押すとインテントの条件に足します）</div>`
+            : `<div class="ct-empty">${esc((byK.intent || {}).src || "")}。ASUMO の読み取り先が設定されると、夜の読み直しで写します。</div>`}
+          <div class="ct-sub">検討時期の当月アプローチ<span class="ct-st ${esc((byK.when || {}).st || "part")}">${esc(ST[(byK.when || {}).st] || ST.part)}</span></div>
           <div class="ct-pills">${pills("when", ["今月", "来月", "時期が過ぎた"])}</div>
-          <div class="ct-src">予算検討時期が今月・来月の会社を今月かける／過ぎた会社を拾い直す（押すと予算検討時期の条件に足します）</div>
+          <div class="ct-src">予算検討時期（㉖）・選考開始時期（④）が今月・来月の会社を今月かける／過ぎた会社を拾い直す（押すと予算検討時期の条件に足します）</div>
         </div>
         <div class="ct-box"><h4>保存した絞り込み<small class="mc-note" style="margin-left:6px">管理者どうしで共有</small></h4>
           <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="この条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="この絞り込みを消す（リードは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。条件を作って名前を付けると、ここに並びます。</div>'}</div>
           ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件に名前を付ける" aria-label="絞り込みの名前" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}保存</button></div>` : '<div class="mc-note" style="margin-top:6px">保存・削除は管理者だけができます。</div>'}
         </div>
       </div>
-      <div class="ct-gh"><h4>18の切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
+      ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
+      <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
       <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > 50 ? `ホットな順に先頭50件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span></div>
       <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>担当者</th><th>電話</th><th>リードソース</th><th>ホット度</th><th>前回の結果</th><th>リスト</th></tr></thead><tbody>
         ${(d.rows || []).map((r) => `<tr><td title="${esc(r.company)}">${esc(r.company)}</td><td>${esc(r.person)}</td><td>${esc(r.phone)}</td><td>${esc(r.source)}</td><td>${esc(r.hot)}</td><td>${esc(r.last_result)}</td><td>${esc(r.list)}</td></tr>`).join("") || '<tr><td colspan="7" class="mc-note">当てはまるリードがありません。</td></tr>'}
       </tbody></table></div>
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
+    const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const again = () => { keep(); render(root); };
     root.querySelectorAll("[data-k][data-v]:not([data-unchip])").forEach((b) => b.addEventListener("click", (e) => { toggle(e.shiftKey || e.altKey || click === "exc" ? "exc" : "inc", b.dataset.k, b.dataset.v); again(); }));
     root.querySelectorAll("[data-unchip]").forEach((b) => b.addEventListener("click", () => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); }));
@@ -92,5 +95,81 @@
     root.querySelector("[data-svsave]")?.addEventListener("click", async (e) => { const nm = root.querySelector("[data-svname]").value.trim(); if (!nm) { alert("絞り込みの名前を入れてください。"); return; }
       const btn = e.currentTarget; btn.disabled = true; try { await post("/api/mccall/cuts/saved", { name: nm, filters: f }); render(root); } catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); } });
   }
+  // ---- SF にリードを作る（2026-11-29 福井さん・Item 12）：試し → 中身を見て実行 → 進み具合と結果。実行は管理者が1回押すだけ・途中で止められる ----
+  //   試し（SF には書かない）は数万件の SF の索引を読むので、押したときだけ作る（サーバーで10分持つ）
+  const launch = (() => {
+    let plan = null, busy = false, err = "", st = null, timer = null, el = null, open = false;
+    const act = (k) => (plan && plan.labels && plan.labels[k]) || k;
+    const ORDER = ["create", "link", "need_industry", "review", "acct", "skip_conv", "skip_ban", "need_source", "bad_source", "skip_nocompany"];
+    const tone = { create: "ok", link: "ok", need_industry: "part", review: "part", acct: "part" };
+    async function load(fresh) {
+      busy = true; err = ""; draw(el);
+      try { plan = await api(`/api/mccall/sf-launch/plan${fresh ? "" : "?cached=1"}`); st = plan.launch || st; }
+      catch (e) { err = e.message; }
+      busy = false; draw(el); if (st && st.running) poll();
+    }
+    function poll() { clearTimeout(timer); timer = setTimeout(async () => {
+      try { st = await api("/api/mccall/sf-launch/status"); } catch {}
+      if (el && el.isConnected) { draw(el); if (st && st.running) poll(); else if (plan) load(true); } }, 3000); }
+    const curHtml = (c, title) => !c ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(c.phase || "")}
+      ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
+      ${c.total ? `<div class="bl-bar"><i style="width:${Math.min(100, Math.round((c.created + c.failed) / c.total * 100))}%"></i></div>` : ""}
+      ${(c.errors || []).length ? `<details><summary>作れなかった理由（${nf(c.errors.length)}件まで）</summary><ul>${c.errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}${c.error ? `<div class="ct-lerr">${esc(c.error)}</div>` : ""}</div>`;
+    function draw(box) {
+      if (!box) return; el = box;
+      const L = (plan && plan.launch) || {}; const s0 = st || L;
+      const head = `<h4>SF にリードを作る<small class="mc-note" style="margin-left:6px">管理者だけ・SF に無い MOCHICALL のリードを SF の「Mochica（リード）」に立ち上げる</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-lopen>試しを見る（SF には書きません）</button><span class="mc-note">作る件数・既存に結びつける件数・要確認を数えます（SF の索引を読むので1〜2分かかることがあります）</span></div>${s0.running ? curHtml(s0.cur, "実行中") : ""}`;
+        box.querySelector("[data-lopen]").addEventListener("click", () => { open = true; load(false); }); if (s0.running) poll(); return; }
+      if (busy && !plan) { box.innerHTML = `${head}<div class="mc-note">試しを作っています…（SF の Mochica リードと取引先を読んでいます）</div>`; return; }
+      if (err && !plan) { box.innerHTML = `${head}<div class="ct-lerr">試しを作れませんでした：${esc(err)}　SF の連携を確かめてから、もう一度押してください。</div><button type="button" class="mt-btn ghost" data-lre>もう一度</button>`;
+        box.querySelector("[data-lre]").addEventListener("click", () => load(true)); return; }
+      const c = plan.count || {}; const nCreate = c.create || 0;
+      const rows = ORDER.filter((k) => c[k]).map((k) => `<div class="ct-lc ${tone[k] || ""}"><span>${esc(act(k))}</span><b>${nf(c[k])}</b></div>`).join("");
+      const ex = (k) => ((plan.samples || {})[k] || []).map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.list)}</td><td>${esc(k === "create" ? [r.fields && r.fields.Industry, r.indBy].filter(Boolean).join("・") : r.hitCompany || "")}</td><td>${esc(k === "create" ? (r.fields && r.fields.LeadSource) || "" : r.why)}</td></tr>`).join("");
+      const sample = ["create", "link", "review"].filter((k) => ((plan.samples || {})[k] || []).length).map((k) => `<div class="ct-sub">${esc(act(k))}の見本</div>
+        <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>${k === "create" ? "業種（寄せ方）" : "SF の会社名"}</th><th>${k === "create" ? "リード元" : "理由"}</th></tr></thead><tbody>${ex(k)}</tbody></table></div>`).join("");
+      const inds = plan.industries || [];
+      const opt = (sel, cands) => `<option value="">選ぶ</option>${(cands || []).length ? `<optgroup label="候補">${cands.map((v) => `<option${v === sel ? " selected" : ""}>${esc(v)}</option>`).join("")}</optgroup>` : ""}<optgroup label="SF の業種">${inds.map((v) => `<option>${esc(v)}</option>`).join("")}</optgroup>`;
+      const need = (plan.needIndustry || []).map((g, i) => `<div class="ct-ln"><div><b>${esc(g.word || "（業種の言葉なし）")}</b><small>${nf(g.n)}件${g.gyokai ? `・業界の見立て ${esc(g.gyokai)}` : ""}・例：${esc((g.examples || []).join("、"))}</small></div>
+        <select class="ct-inp" data-nfix="${i}" aria-label="${esc(g.word || "業種の言葉なし")} の SF の業種">${opt("", g.cands)}</select></div>`).join("");
+      const by = plan.indBy || {};
+      const s1 = st || L;
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="mc-note">試し：${esc(String(plan.at || "").slice(0, 16).replace("T", " "))}・対象 ${nf(plan.targets)}件（SF に結びついていない MOCHICALL のリード）</span><span style="flex:1"></span>
+          <button type="button" class="mt-btn ghost" data-lre ${busy || s1.running ? "disabled" : ""}>${busy ? "作り直しています…" : "試しを作り直す"}</button><a class="mt-btn ghost" href="/api/mccall/sf-launch/plan?format=csv" download>全件の CSV</a></div>
+        <div class="ct-lgrid">${rows || '<div class="mc-note">SF に立ち上げるリードはありません。</div>'}</div>
+        ${nCreate ? `<div class="mc-note">作る ${nf(nCreate)}件の業種：${Object.entries(by).map(([k, v]) => `${esc(k)} ${nf(v)}件`).join("・")}。レコードタイプは必ず「Mochica（リード）」${plan.sf && plan.sf.recordType ? "" : '<b class="ct-lerr">（SF に見つからないので作れません）</b>'}。コンバート済み・アプローチ禁止の SF のリードには結びつけません。</div>` : ""}
+        ${need ? `<details class="ct-ldet" ${(plan.needIndustry || []).length <= 6 ? "open" : ""}><summary>要確認：業種が決まらない ${nf(c.need_industry || 0)}件（業種の言葉ごと）</summary>
+          <div class="mc-note">SF の業種は必須です。言葉ごとに選ぶと、同じ言葉のリードにまとめて効きます（これから入るリードにも）。AI は使いません。</div>
+          <div class="ct-lnl">${need}</div><div class="ct-row"><button type="button" class="mt-btn" data-nsave disabled>選んだ業種を保存して試しを作り直す</button></div></details>` : ""}
+        ${sample}
+        <div class="ct-lrun">
+          ${s1.running ? curHtml(s1.cur, "実行中") + '<button type="button" class="mt-btn ghost" data-lstop>途中で止める</button>'
+            : `${L.on ? `<label class="mc-note">1回で作る上限 <input class="ct-inp" type="number" data-lmax min="1" max="${L.max || 2000}" value="${Math.min(L.def || 300, nCreate || L.def || 300)}" style="width:80px"> 件（SF の API の回数を守るため、1件ずつ間をあけて作ります）</label>
+              <button type="button" class="mt-btn" data-lrun ${nCreate || c.link ? "" : "disabled"}>実行する（SF に作る・結びつける）</button>`
+              : '<div class="mc-note">実行はまだできません（オーナーの承認後に Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れると、ここに「実行する」が出ます）。試しと CSV はいつでも見られます。</div>'}
+             ${s1.last ? curHtml(s1.last, "前回の実行") : ""}`}
+        </div>`;
+      box.querySelector("[data-lre]")?.addEventListener("click", () => load(true));
+      const sv = box.querySelector("[data-nsave]");
+      box.querySelectorAll("[data-nfix]").forEach((x) => x.addEventListener("change", () => { if (sv) sv.disabled = ![...box.querySelectorAll("[data-nfix]")].some((y) => y.value); }));
+      sv?.addEventListener("click", async () => {
+        const items = []; box.querySelectorAll("[data-nfix]").forEach((x) => { const g = plan.needIndustry[+x.dataset.nfix]; if (!x.value || !g) return;
+          if (g.word) items.push({ word: g.word, industry: x.value }); else for (const id of g.ids || []) items.push({ id, industry: x.value }); });
+        if (!items.length) return; sv.disabled = true;
+        try { await post("/api/mccall/sf-launch/fix", { items }); load(true); } catch (e) { sv.disabled = false; alert("保存できませんでした：" + e.message); }
+      });
+      box.querySelector("[data-lrun]")?.addEventListener("click", async (e) => {
+        const max = parseInt((box.querySelector("[data-lmax]") || {}).value, 10) || 300;
+        if (!confirm(`SF に「Mochica（リード）」を最大 ${nf(Math.min(max, nCreate))}件作り、${nf(c.link || 0)}件を既存の SF のリードに結びつけます。\n\nSF のリードは取り消せません（作ったリードは SF で消すしかありません）。\n試しの中身（見本・CSV）を確かめましたか？　よければ OK を押してください。`)) return;
+        e.currentTarget.disabled = true;
+        try { await post("/api/mccall/sf-launch/run", { confirm: "SF に作る", max }); st = { running: true, cur: { phase: "始めています", created: 0, linked: 0, acct: 0, failed: 0 } }; draw(el); poll(); }
+        catch (er) { alert("実行できませんでした：" + er.message); draw(el); }
+      });
+      box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await post("/api/mccall/sf-launch/stop", {}); } catch {} poll(); });
+    }
+    return { draw };
+  })();
   window.mcCuts = { render };
 })();

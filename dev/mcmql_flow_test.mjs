@@ -53,7 +53,7 @@ globalThis.fetch = async (input, init) => {
 const FAKE = { calls: { lead: 0, leadIds: [], recordType: 0, busy: 0, idxLead: 0, idxAcct: 0, describe: 0, create: 0 }, leads: new Map(), mochicaLeads: [], accts: [], busy: [] };
 globalThis.__mcFakeSf = {
   async sfQuery(owner, soql) {
-    if (/FROM RecordType/.test(soql)) { FAKE.calls.recordType++; return { records: [{ Id: "012000000000MOC" }] }; }
+    if (/FROM RecordType/.test(soql)) { FAKE.calls.recordType++; return { records: [{ Id: "012000000000MOC", Name: "Mochica（リード）" }, { Id: "012000000000MCX", Name: "Mochica旧（使わない）" }] }; }
     const m = /FROM Lead WHERE Id IN \(([^)]*)\)/.exec(soql);
     if (m) {
       const ids = m[1].split(",").map((s) => s.replace(/'/g, "").trim());

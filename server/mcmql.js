@@ -25,11 +25,20 @@ const jstYmd = (t) => new Date(new Date(t).getTime() + JST).toISOString().slice(
 //   アプローチ禁止・コンバート・オプトアウト・退職・電話の除外・前回の結果・人の最終活動日・失注・MA・採用人数・取引先への結びつき
 export const MQL_SF_FIELDS = ["Id", "IsConverted", "Status", "LeadSource", "Phone", "MobilePhone", "Ban_Type__c",
   "Mochica_optout_check__c", "Retire_check__c", "ExclusionFlag_Phone__c", "last_action_status__c", "Last_ActiveDate__c",
-  "Lostopp_reason1__c", "LostOpp_lostdate__c", "Number_of_hires__c", "Pardot_score_contact__c", "pi__last_activity__c", "relationacctID__c"];
-// SF のリード1件 → 手元に持つ形（値のある項目だけ。読んだ日時も付ける）
+  "Lostopp_reason1__c", "LostOpp_lostdate__c", "Number_of_hires__c", "Pardot_score_contact__c", "pi__last_activity__c", "relationacctID__c",
+  // 2026-11-29 福井さん（切り口とアポ確率の材料）：失注の次回アクション日・失注理由（中）。「リスケのため未商談」は大・中のどちらかに入る
+  "Lostopp_reason2__c", "Lostopp_nextaction__c"];
+// SF のリード1件 → 手元に持つ形（値のある項目だけ。読んだ日時も付ける）。
+//   採用イベントの参加（キャンペーンメンバー）は、同じ SOQL の中の子の問い合わせ（CampaignMembers）で一緒に読んだものを _cm に新しい順で5件まで持つ
+//   （別に問い合わせると SF の API の回数が倍になるため）。n＝キャンペーン名・st＝参加状況・r＝応答済み・d＝日付（キャンペーンの開始日→応答日→登録日）
 export function sfxOf(rec, at = new Date()) {
   const o = { _at: new Date(at).toISOString() };
   for (const k of MQL_SF_FIELDS) { const v = rec && rec[k]; if (v != null && v !== "") o[k] = typeof v === "string" ? v.slice(0, 200) : v; }
+  const cms = rec && rec.CampaignMembers && Array.isArray(rec.CampaignMembers.records) ? rec.CampaignMembers.records : null;
+  //   子の問い合わせで読んだのに参加が無いリードは SF では null が返る。読んでいない（古い sfx）と分けるため、空の配列にする
+  if (!cms && rec && Object.prototype.hasOwnProperty.call(rec, "CampaignMembers")) o._cm = [];
+  if (cms) o._cm = cms.slice(0, 5).map((m) => ({ n: nk((m.Campaign && m.Campaign.Name) || "").slice(0, 80), st: nk(m.Status).slice(0, 40), r: !!m.HasResponded,
+    d: String((m.Campaign && m.Campaign.StartDate) || m.FirstRespondedDate || m.CreatedDate || "").slice(0, 10) }));
   return o;
 }
 

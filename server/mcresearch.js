@@ -11,6 +11,7 @@
 import { searchCompanies, getCompanyDetail, gbizConfigured } from "./gbizinfo.js";
 import { fetchPageText, extractEmployeesRegex, employeesFromSite } from "./companyenrich.js";
 import { CHECK_V, recruitClock, freshness, valueFreshness, gradYears, isClosed } from "./mcfresh.js";
+import { lineInHtml } from "./mcxmark.js";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 function withTimeout(url, opts = {}, ms = 12000) {
@@ -140,13 +141,14 @@ function grab(text, labelRe, max = 60) {
 async function readSite(url) {
   try {
     const r = await withTimeout(url, { headers: { "user-agent": UA, "accept-language": "ja" } }, SITE_MS);
-    if (!r.ok) return { text: "", desc: "" };
+    if (!r.ok) return { text: "", desc: "", line: "", read: false };
     const html = (await r.text()).slice(0, 600000);
     const d = html.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]*content=["']([^"']{10,300})["']/i)
       || html.match(/<meta[^>]+content=["']([^"']{10,300})["'][^>]*(?:name|property)=["'](?:description|og:description)["']/i);
     const text = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 8000);
-    return { text, desc: d ? unHtml(d[1]) : "" };
-  } catch { return { text: "", desc: "" }; }
+    //   公式 LINE（2026-11-29 福井さん）：読んだトップページの HTML の中のリンク・案内の言葉だけで見る（読む回数は増やさない・AI なし）
+    return { text, desc: d ? unHtml(d[1]) : "", line: lineInHtml(html), read: true };
+  } catch { return { text: "", desc: "", line: "", read: false }; }
 }
 const SITE_MS = 6000;   // 会社のサイトを1ページ読むのを待つ時間
 const HEADCOUNT_RE = /(?:採用予定人数|採用予定数|募集人数|採用人数)\s*[:：]?\s*([0-9０-９]{1,4}\s*(?:[～〜~\-－]\s*[0-9０-９]{1,4})?\s*名(?:程度|以上)?)/;
@@ -308,8 +310,8 @@ export async function researchMcLeadFree({ company = "", website = "", siteText 
   let site = String(website || "") || (g && g.company_url) || "";
   if (!site) { const off = pickOfficial(rCorp, name); if (off) site = off.url.replace(/^(https?:\/\/[^/]+).*$/, "$1"); }
   if (site && !/^https?:\/\//.test(site)) site = `https://${site}`;
-  let text = String(siteText || ""), siteDesc = "";
-  if (site) { const r = await readSite(site); if (!text) text = r.text; siteDesc = r.desc; }
+  let text = String(siteText || ""), siteDesc = "", lineUrl = "", siteRead = false;
+  if (site) { const r = await readSite(site); if (!text) text = r.text; siteDesc = r.desc; lineUrl = r.line || ""; siteRead = !!r.read; }
   if (site) sources.push(site);
 
   // 従業員数：gBizINFO → トップ本文 → 検索の説明文（その会社の名前が出ている結果だけ） → 会社概要らしいページを読む（いちばん重いので最後。どれも AI なし）
@@ -325,6 +327,11 @@ export async function researchMcLeadFree({ company = "", website = "", siteText 
   const out = { biz, employees, location: (g && g.location) || "", founded: (g && g.founded) || "", hiring: R.hiring, roles: R.roles, headcount: R.headcount,
     media: R.media, issue: R.issue, hook: R.hook, confirm, sources: [...new Set(sources)].slice(0, 5), how: "free",
     check: { v: CHECK_V, at: at.toISOString(), gradMin: clock.gradMin, media: R.mediaCheck.slice(0, 8), dropped: R.dropped } };
+  // 公式 LINE：公式サイトの中 → 検索結果（会社名が出ている LINE の公式ページ）。サイトを読めて、どちらにも無ければ「なし」、読めなければ分からない（入れない）
+  if (!lineUrl) { const ck2 = corpKey(name); const hit = [...rCorp, ...rHire].find((r) => /^https?:\/\/(lin\.ee|page\.line\.me|line\.me\/R\/ti\/p)\//i.test(r.url) && ck2 && corpKey(`${r.title} ${r.desc}`).includes(ck2));
+    if (hit) lineUrl = hit.url.slice(0, 200); }
+  if (lineUrl) out.line = { st: "あり", url: /^https?:/.test(lineUrl) ? lineUrl : "", by: /^https?:/.test(lineUrl) ? "公式サイト・検索" : lineUrl, at: at.toISOString() };
+  else if (siteRead) out.line = { st: "なし", at: at.toISOString() };
   const filled = ["biz", "employees", "hiring", "roles", "headcount", "media"].filter((k) => out[k]).length;
   return { status: filled ? "ok" : "thin", web: rCorp.length + rHire.length > 0, gbiz: !!g, ...out };
 }

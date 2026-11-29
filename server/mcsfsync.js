@@ -16,7 +16,9 @@
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, matchLead, leadFields, planCsv, effectiveSource, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
-import { segOf, SEG_V, prefFromAddress } from "./mcseg.js";
+import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
+import { refreshXd, asumoSync } from "./mcxdata.js";
+import { pickIndustry, industryWordKey } from "./mcindustry.js";
 
 const P = () => dbPool();
 const SF_ID = /^00Q[0-9A-Za-z]{12,15}$/;
@@ -90,10 +92,15 @@ async function busyFresh(owner) {
 //   leadIds を渡せばそのリードだけ（取り込んだ直後）。渡さなければ、終わっていない・閉じていないリストのリードのうち、20時間以上読んでいないもの。
 //   かけるリスト（保管ではない）のリードから先に読む。SF で見つからない（消された・統合された）リードは { _missing: true } と残す
 let _fields = [...MQL_SF_FIELDS]; const _dropped = new Set();
+// 採用イベントの参加（2026-11-29 福井さん）：キャンペーンメンバーを同じ SOQL の子の問い合わせで読む（SF の API の回数は増えない）。
+//   キャンペーンを見る権限が無いなどで断られたら、子の問い合わせだけ外して読み直す（ほかの項目の読み直しは止めない）
+let _cmOn = true;
+const CM_SUB = "(SELECT Status, HasResponded, FirstRespondedDate, CreatedDate, Campaign.Name, Campaign.StartDate FROM CampaignMembers ORDER BY CreatedDate DESC LIMIT 5)";
 async function readLeads(owner, ids) {
   for (let attempt = 0; attempt < 8; attempt++) {
-    try { return (await sfQuery(owner, `SELECT ${_fields.join(", ")} FROM Lead WHERE Id IN (${ids.map(soqlId).join(",")})`)).records || []; }
+    try { return (await sfQuery(owner, `SELECT ${_fields.join(", ")}${_cmOn ? `, ${CM_SUB}` : ""} FROM Lead WHERE Id IN (${ids.map(soqlId).join(",")})`)).records || []; }
     catch (e) {
+      if (_cmOn && /Campaign/i.test(String(e.message))) { _cmOn = false; _dropped.add("CampaignMembers"); console.error("[mcmql] SF のキャンペーンメンバーが読めないので外して読み直します", String(e.message).slice(0, 160)); continue; }
       // 見る権限の無い項目・無い項目があると SOQL ごと断られるので、その項目だけ外して読み直す（外した項目は状態に出す）
       const m = /No such column '?([A-Za-z0-9_]+)'?/.exec(String(e.message));
       if (m && m[1] !== "Id" && _fields.includes(m[1])) { _fields = _fields.filter((f) => f !== m[1]); _dropped.add(m[1]); console.error(`[mcmql] SF の項目 ${m[1]} が読めないので外して読み直します`); continue; }
@@ -187,10 +194,14 @@ export async function runNightly(getOwner, why = "夜の読み直し", { staleHo
     st.mql = (await computeMql({ force: true })).n;
   } catch (e) { st.mqlError = String(e.message).slice(0, 200); console.error("[mcmql] 印を付け直せませんでした", e.message); }
   finally {
+    // 外から足した印（失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテント）。夜の処理を増やさないよう、この読み直しの続きで作る（2026-11-29）。
+    //   ASUMO は読み取り先が設定されているときだけ読む。どちらかで失敗しても、ほかは止めない
+    try { st.asumo = await asumoSync(); } catch (e) { st.asumoError = String(e.message).slice(0, 200); console.error("[mcmql] ASUMO のインテントを読めませんでした（前のまま）", e.message); }
+    try { st.xd = await refreshXd(); } catch (e) { st.xdError = String(e.message).slice(0, 200); console.error("[mcmql] 外から足した印を作れませんでした", e.message); }
     st.ms = Date.now() - t0; _night = { running: false, last: st };
     const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     await saveSettings({ mccallMqlNightly: { ...cur, last: st } }).catch(() => {});
-    console.log(`[mcmql] ${why}：SF のリード ${st.sfx ? `${st.sfx.read}件（見つからない ${st.sfx.missing}・${st.sfx.batches}回）` : "読まず"}・取引先 ${st.accts ? st.accts.n : "-"}件・印 ${st.mql ?? "-"}件・${Math.round(st.ms / 1000)}秒${st.error || st.sfxError ? `（${st.error || st.sfxError}）` : ""}`);
+    console.log(`[mcmql] ${why}：SF のリード ${st.sfx ? `${st.sfx.read}件（見つからない ${st.sfx.missing}・${st.sfx.batches}回）` : "読まず"}・取引先 ${st.accts ? st.accts.n : "-"}件・印 ${st.mql ?? "-"}件・外の印 ${st.xd ? st.xd.n : "-"}件・ASUMO ${st.asumo ? (st.asumo.skipped ? "読まず" : `${st.asumo.got}社`) : "-"}・${Math.round(st.ms / 1000)}秒${st.error || st.sfxError ? `（${st.error || st.sfxError}）` : ""}`);
   }
   return st;
 }
@@ -219,6 +230,7 @@ export async function afterImport(owner, ids, why = "取り込み") {
   try { if (owner) { await busyFresh(owner); await refreshSfx(owner, { leadIds: list }); } }
   catch (e) { console.error(`[mcmql] ${why}のあと SF の項目を読めませんでした（夜に読み直します）`, e.message); }
   await computeMql({ leadIds: list }).catch((e) => console.error(`[mcmql] ${why}のあと印を付けられませんでした`, e.message));
+  await refreshXd({ leadIds: list }).catch((e) => console.error(`[mcmql] ${why}のあと外から足した印を作れませんでした`, e.message));
   if (owner && launchAutoOn()) await launchRun(owner, { leadIds: list, by: why }).catch((e) => console.error(`[mcmql] ${why}のあと SF に立ち上げられませんでした`, e.message));
 }
 
@@ -256,7 +268,9 @@ export async function sfIndex(owner, { fresh = false } = {}) {
 export const MC_RT = "Mochica（リード）";
 export async function mochicaRtId(owner) {
   const d = await sfQuery(owner, `SELECT Id, Name FROM RecordType WHERE SobjectType = 'Lead' AND IsActive = true AND Name LIKE '%Mochica%'`);
-  const rs = d.records || []; const r = rs.find((x) => x.Name === MC_RT) || rs[0];
+  //   必ず「Mochica（リード）」だけ（2026-11-29 福井さん）。全角・半角のかっこの違いだけは同じとみなす。ほかの Mochica を含む名前には作らない
+  const nrt = (v) => String(v || "").normalize("NFKC").replace(/\s+/g, "");
+  const rs = d.records || []; const r = rs.find((x) => x.Name === MC_RT) || rs.find((x) => nrt(x.Name) === nrt(MC_RT));
   return r ? r.Id : "";
 }
 // SF のリードの選択肢（リード元・業種）。読めなければ null（リード元は確かめずに進む・業種は決められないので作らない）
@@ -268,13 +282,35 @@ async function leadPicklists(owner) {
     return { sources: src ? new Set(src.map((v) => v.value)) : null, industries: ind ? ind.map((v) => ({ value: v.value, label: v.label || v.value })) : null };
   } catch (e) { console.error("[mcmql] リードの選択肢を読めませんでした", e.message); return { sources: null, industries: null }; }
 }
-// 業種：リードに書いてある業種（BALES の業種・CSV の「業種」列など）が SF の選択肢と同じときだけ使う。
-//   架電画面のように AI で見立てると1社ごとにお金がかかるので、まとめての立ち上げではしない（決まらないものは作らずに残す）
-const nkey = (v) => String(v ?? "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-function industryOf(opts, ...cands) {
-  if (!opts || !opts.length) return "";
-  for (const c of cands) { const k = nkey(c); if (!k) continue; const o = opts.find((x) => nkey(x.value) === k || nkey(x.label) === k); if (o) return o.value; }
-  return "";
+// 業種：リードに書いてある業種の言葉を、決まり（mcindustry.js の対応表）で SF の選択肢に寄せる（2026-11-29 福井さん）。
+//   架電画面のように AI で見立てると1社ごとにお金がかかるので、まとめての立ち上げではしない。寄せられないものは「要確認」に残し、
+//   管理者が画面で選ぶ（言葉ごと＝同じ言葉のリードにまとめて効く／リードごと）。選んだものは mc_sf_launch_fix に残す
+let _fixReady = null;
+function ensureFix() {
+  if (!_fixReady) _fixReady = P().query(`CREATE TABLE IF NOT EXISTS mc_sf_launch_fix (k TEXT PRIMARY KEY, industry TEXT NOT NULL, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`).catch((e) => { _fixReady = null; throw e; });
+  return _fixReady;
+}
+async function loadFixes() {
+  await ensureFix();
+  const words = new Map(), leads = new Map();
+  for (const r of (await P().query(`SELECT k, industry FROM mc_sf_launch_fix`)).rows) {
+    if (r.k.startsWith("w:")) words.set(r.k.slice(2), r.industry); else if (r.k.startsWith("l:")) leads.set(Number(r.k.slice(2)), r.industry);
+  }
+  return { words, leads };
+}
+export async function saveFixes(items = [], by = "") {
+  await ensureFix();
+  const rows = (Array.isArray(items) ? items : []).slice(0, 2000).map((x) => {
+    const k = x && x.word != null && String(x.word).trim() ? `w:${industryWordKey(x.word)}` : x && parseInt(x.id, 10) > 0 ? `l:${parseInt(x.id, 10)}` : "";
+    return { k: k.slice(0, 200), v: String((x && x.industry) || "").slice(0, 80) };
+  }).filter((x) => x.k);
+  if (!rows.length) return 0;
+  //   空の業種は「決めたのをやめる」（消すのは決めた業種の控えだけ。リードには何もしない）
+  const del = rows.filter((x) => !x.v).map((x) => x.k), up = rows.filter((x) => x.v);
+  if (del.length) await P().query(`DELETE FROM mc_sf_launch_fix WHERE k = ANY($1::text[])`, [del]);
+  if (up.length) await P().query(`INSERT INTO mc_sf_launch_fix (k, industry, by_user, at) SELECT x.k, x.v, $2, now() FROM jsonb_to_recordset($1::jsonb) AS x(k text, v text)
+    ON CONFLICT (k) DO UPDATE SET industry = EXCLUDED.industry, by_user = EXCLUDED.by_user, at = now()`, [JSON.stringify(up), String(by || "").toLowerCase()]);
+  return rows.length;
 }
 const MAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const OWN = /(^|[@.])(neo-career|c-career|neocareer)\./i;
@@ -283,14 +319,14 @@ function pickData(d, re, ok = () => true) { for (const [k, v] of Object.entries(
 async function launchTargets(leadIds) {
   const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed", "(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q')", "c.sf_acct_id IS NULL"];
   if (leadIds) { p.push(leadIds); w.push(`c.id = ANY($${p.length}::int[])`); }
-  const sel = `SELECT c.id, c.src, c.company, c.phone, c.person, c.info, c.gate, c.data, c.seg, c.done, l.name AS list, l.lead_source`;
+  const sel = `SELECT c.id, c.src, c.company, c.phone, c.person, c.info, c.gate, c.data, c.seg, c.done, c.research->>'biz' AS biz, l.name AS list, l.lead_source`;
   try { return (await P().query(`${sel}, b.data AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id ${BALES_JOIN} WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }
   catch (e) { if (!/mochica_bales_rows/.test(String(e.message))) throw e; return (await P().query(`${sel}, NULL::jsonb AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }
 }
 // 試し：SF には書かない。件数・判定ごとの見本・全件の行（CSV 用）を返す
 export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) {
   const t0 = Date.now();
-  const [rt, pick, idx] = [await mochicaRtId(owner), await leadPicklists(owner), await sfIndex(owner, { fresh })];
+  const [rt, pick, idx, fixes] = [await mochicaRtId(owner), await leadPicklists(owner), await sfIndex(owner, { fresh }), await loadFixes()];
   const sources = pick.sources;
   await loadApproachBans();
   const targets = await launchTargets(leadIds);
@@ -312,8 +348,10 @@ export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) 
       else if (sources && !sources.has(es.v)) { row.action = "bad_source"; row.why = `「${es.v}」は SF のリード元の選択肢に無い`; }
       else if (!rt) { row.action = "bad_source"; row.why = "SF に「Mochica（リード）」のレコードタイプが見つからない（作らない）"; }
       const I = t.info || {}; const seg = sg || {};
-      const industry = industryOf(pick.industries, seg.gyoshu, pickData(data, /^(業種|業種名|industry|businessCategory)$/i), I.industry);
-      if (row.action === "create" && !industry) { row.action = "need_industry"; row.why = pick.industries ? `業種「${seg.gyoshu || "（空）"}」が SF の業種の選択肢に無い（架電画面の「SF にリードを作る」で選んで作る）` : "SF の業種の選択肢を読めない"; }
+      const word = seg.gyoshu || pickData(data, /^(業種|業種名|industry|businessCategory)$/i) || I.industry || "";
+      const ind = pickIndustry(pick.industries, { id: t.id, words: [seg.gyoshu, pickData(data, /^(業種|業種名|industry|businessCategory)$/i), I.industry], company: t.company, biz: t.biz }, fixes);
+      const industry = ind.value; row.word = String(word).slice(0, 60); row.indBy = ind.by || ""; row.gyokai = ind.gyokai || seg.gyokai || gyokaiOf(word, t.company) || "";
+      if (row.action === "create" && !industry) { row.action = "need_industry"; row.why = `${ind.why || "業種が決まらない"}（下の「要確認」で選ぶと作れるようになります）`; row.cands = ind.cands || []; }
       row.fields = leadFields({
         company: t.company, phone: t.phone || phones[0] || "", person: t.person || ((I.contacts || [])[0] || {}).name || "",
         title: pickData(data, /^(役職|title|position|部署)$/i),
@@ -328,20 +366,35 @@ export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) 
   const count = {}; for (const r of rows) count[r.action] = (count[r.action] || 0) + 1;
   const bySrc = {}; for (const r of rows) { const o = bySrc[r.src] || (bySrc[r.src] = {}); o[r.action] = (o[r.action] || 0) + 1; }
   const samples = {}; for (const r of rows) { const a = samples[r.action] || (samples[r.action] = []); if (a.length < 5) a.push(r); }
+  // 要確認（業種が決まらない）は、業種の言葉ごとにまとめる（同じ言葉をまとめて1回で直せるように）
+  const need = new Map();
+  for (const r of rows.filter((x) => x.action === "need_industry")) { const k = r.word || ""; const g = need.get(k) || { word: k, n: 0, gyokai: r.gyokai, cands: r.cands || [], ids: [], examples: [] }; g.n++; if (g.ids.length < 500) g.ids.push(r.id); if (g.examples.length < 3) g.examples.push(r.company); need.set(k, g); }
+  const indBy = {}; for (const r of rows.filter((x) => x.action === "create")) { const k = /^決まり/.test(r.indBy) ? "決まりで寄せた" : /^人が/.test(r.indBy) ? "人が決めた" : "同じ言葉"; indBy[k] = (indBy[k] || 0) + 1; }
   return { at: new Date().toISOString(), ms: Date.now() - t0, targets: rows.length, count, bySrc, samples, rows, labels: LAUNCH_ACTION,
+    needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, industries: (pick.industries || []).map((o) => o.value),
     sf: { leads: idx.leads, accts: idx.accts, indexAt: new Date(idx.at).toISOString(), recordType: !!rt, sources: sources ? sources.size : null, industries: pick.industries ? pick.industries.length : null }, dropped: [..._dropped] };
 }
-// 本番の立ち上げ（MCCALL_SF_LAUNCH=1 のときだけ）。試しと同じ判定で、結びつける・取引先を残す・1件ずつ作る。
-//   始める前に索引を作り直す（途中で止まってやり直しても、前に作ったリードを「結びつける」に回して二重に作らないため）
-let _launch = { running: false, last: null };
-export async function launchRun(owner, { leadIds = null, by = "" } = {}) {
+// 本番の立ち上げ（MCCALL_SF_LAUNCH=1 のときだけ・管理者が画面で押したときだけ）。試しと同じ判定で、結びつける・取引先を残す・1件ずつ作る。
+//   始める前に索引を作り直す（途中で止まってやり直しても、前に作ったリードを「結びつける」に回して二重に作らないため）。
+//   SF の API の回数を守るため、作るのは1件ずつ間をあけて（PACE_MS）・1回の実行で max 件まで。止める（stop）を押すと、いま作っている1件で止まる
+export const LAUNCH_PACE_MS = 600, LAUNCH_MAX = 2000, LAUNCH_DEFAULT = 300;
+let _launch = { running: false, stop: false, last: null, cur: null };
+export const launchState = () => ({ running: _launch.running, stopping: _launch.running && _launch.stop, cur: _launch.cur, last: _launch.last });
+export function launchStop() { if (!_launch.running) return false; _launch.stop = true; return true; }
+export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_DEFAULT, paceMs = LAUNCH_PACE_MS } = {}) {
   if (!launchOn()) throw new Error("SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）");
   if (_launch.running) throw new Error("いま SF への立ち上げを実行中です。終わってからやり直してください");
-  _launch.running = true; const t0 = Date.now(); const st = { by, at: new Date().toISOString(), linked: 0, acct: 0, created: 0, failed: 0, errors: [] };
+  const lim = Math.max(1, Math.min(LAUNCH_MAX, parseInt(max, 10) || LAUNCH_DEFAULT));
+  _launch = { running: true, stop: false, last: _launch.last, cur: null };
+  const t0 = Date.now(); const st = { by, at: new Date().toISOString(), phase: "試しと同じ判定を作り直しています", max: lim, total: 0, linked: 0, acct: 0, created: 0, failed: 0, errors: [], stopped: false, calls: 0 };
+  _launch.cur = st;
   try {
     const plan = await launchPlan(owner, { leadIds, fresh: !leadIds });
+    const creates = plan.rows.filter((x) => x.action === "create");
+    st.total = Math.min(creates.length, lim); st.left = Math.max(0, creates.length - lim); st.phase = "結びつけています";
     const changed = [];
     for (const r of plan.rows) {
+      if (_launch.stop) break;
       if (r.action === "link" && SF_ID.test(r.hitId)) {
         const x = await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, r.hitId]);
         if (x.rowCount) { st.linked++; changed.push(r.id); }
@@ -352,25 +405,41 @@ export async function launchRun(owner, { leadIds = null, by = "" } = {}) {
     }
     //   作るのは架電画面の「SF にリードを作る」と同じ sfCreateRecord で1件ずつ（2026-11-27）。
     //   salesforce.js はみんなで使う作りで MOCHICA の側では足せないため、まとめて作る API は使わない（SF の呼び出しは件数ぶんになる）
-    for (const r of plan.rows.filter((x) => x.action === "create")) {
-      let id = "";
+    st.phase = "SF にリードを作っています";
+    for (const r of creates.slice(0, lim)) {
+      if (_launch.stop) { st.stopped = true; break; }
+      //   レコードタイプは必ず「Mochica（リード）」（試しで見つからなければ create にならないが、念のため作る直前にも確かめる）
+      if (!r.fields || !r.fields.RecordTypeId) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：レコードタイプ「${MC_RT}」が無いので作りませんでした`); continue; }
+      let id = ""; st.calls++;
       try { id = String(((await sfCreateRecord(owner, "Lead", r.fields)) || {}).id || ""); }
-      catch (e) { st.failed++; if (st.errors.length < 20) st.errors.push(`${r.company}：${String(e.message).slice(0, 200)}`); continue; }
-      if (!SF_ID.test(id)) { st.failed++; if (st.errors.length < 20) st.errors.push(`${r.company}：作れませんでした`); continue; }
+      catch (e) {
+        st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：${String(e.message).slice(0, 200)}`);
+        //   SF の API の回数の上限・権限切れ・つなぎ切れは、続けても全部失敗するので止める
+        if (/REQUEST_LIMIT_EXCEEDED|TotalRequests|INVALID_SESSION_ID|401|つなが|連携/i.test(String(e.message))) { st.stopped = true; st.stopWhy = "SF の API の上限か、つなぎが切れたので止めました"; break; }
+        await new Promise((res) => setTimeout(res, paceMs)); continue;
+      }
+      if (!SF_ID.test(id)) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：作れませんでした`); continue; }
       await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, id]);
       st.created++; changed.push(r.id);
+      if (paceMs > 0) await new Promise((res) => setTimeout(res, paceMs));
     }
+    if (_launch.stop) st.stopped = true;
     _idx = null;   // 作ったリードを次の判定で必ず見るように
-    if (changed.length) { await refreshSfx(owner, { leadIds: changed }).catch(() => {}); await computeMql({ leadIds: changed }).catch(() => {}); }
+    st.phase = "作ったリードの SF の項目を読み直しています";
+    if (changed.length) { await refreshSfx(owner, { leadIds: changed }).catch(() => {}); await computeMql({ leadIds: changed }).catch(() => {}); await refreshXd({ leadIds: changed }).catch(() => {}); }
     st.skipped = Object.fromEntries(Object.entries(plan.count).filter(([k]) => !["link", "create"].includes(k)));
-  } finally {
-    st.ms = Date.now() - t0; _launch = { running: false, last: st };
-    console.log(`[mcmql] SF 立ち上げ（${by}）：結びつけた ${st.linked}・作った ${st.created}・取引先だけ ${st.acct}・作れなかった ${st.failed}`);
+    st.phase = st.stopped ? "止めました" : "終わりました";
+  } catch (e) { st.error = String(e.message).slice(0, 300); st.phase = "止まりました（エラー）"; throw e; }
+  finally {
+    st.ms = Date.now() - t0; _launch = { running: false, stop: false, last: st, cur: null };
+    await saveSettings({ mccallSfLaunchLast: st }).catch(() => {});
+    console.log(`[mcmql] SF 立ち上げ（${by}）：結びつけた ${st.linked}・作った ${st.created}・取引先だけ ${st.acct}・作れなかった ${st.failed}${st.stopped ? "・途中で止めた" : ""}`);
   }
   return st;
 }
 
 // ---- 画面（API）。画面は増やさない：管理者が状態を見る・今すぐ読み直す・試しの CSV を落とす・承認後に実行する ----
+let _plan = null;   // 画面の試し（10分持つ）
 export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/mql/status", adminOnly(async (req, res) => {
     const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE c.mql IS NULL) AS unjudged,
@@ -382,7 +451,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     const st = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     res.json({ ok: true, gate: mqlGateOn(), nightly: process.env.MCCALL_MQL_NIGHTLY !== "0", running: _night.running, last: _night.last || st.last || null,
       total: +t.n, unjudged: +t.unjudged, out: +t.out, sf: { linked: +t.linked, read: +t.read, missing: +t.missing, dropped: [..._dropped] },
-      why: why.map((r) => ({ k: r.w, label: MQL_WHY[r.w] || r.w, n: +r.n })), launch: { on: launchOn(), auto: launchAutoOn(), running: _launch.running, last: _launch.last } });
+      why: why.map((r) => ({ k: r.w, label: MQL_WHY[r.w] || r.w, n: +r.n })), launch: { on: launchOn(), auto: launchAutoOn(), ...launchState(), last: _launch.last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null } });
   }));
   // MQL 外の理由（2026-11-27）：リスト管理の分け口タブから使う（画面はこちらでは作らない）。外れたリードは消していないので、ここで理由ごと・1件ずつ見られる。
   //   ?list=MOCHICALL のリストの id ／ ?member=担当のメール … MOCHICALL に入っているリード（印 mc_call_leads.mql）
@@ -418,24 +487,48 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     runNightly(async () => owner || (await getOwner()), `手で読み直し（${me(req)}）`, { staleHours: 0 }).catch(() => {});
     res.json({ ok: true, started: true });
   }));
-  // 試し（SF には書かない）。format=csv で全件の CSV、それ以外は件数と見本
+  // 試し（SF には書かない）。format=csv で全件の CSV、それ以外は件数と見本・要確認（業種の言葉ごと）
+  //   試しは数万件の SF の索引を読むので重い。画面を開き直しただけ（cached=1）のときは、10分以内に作った試しを使う。
+  //   fresh=1 は SF の索引ごと作り直す（ふだんは前に作った索引に、そのあと直されたものだけ読み足す）
   app.get("/api/mccall/sf-launch/plan", adminOnly(async (req, res) => {
     const owner = await sfActor(req);
-    const plan = await launchPlan(owner, { fresh: req.query.fresh === "1" });
+    const fresh = req.query.fresh === "1";
+    let plan = req.query.cached === "1" && _plan && Date.now() - _plan.t < 10 * 60e3 ? _plan.plan : null;
+    if (!plan) { plan = await launchPlan(owner, { fresh }); _plan = { t: Date.now(), plan }; }
     if (req.query.format === "csv") {
       res.setHeader("content-type", "text/csv; charset=utf-8");
       res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`MOCHICALL_SF立ち上げの試し_${plan.at.slice(0, 10)}.csv`)}`);
       return res.end(planCsv(plan.rows));
     }
     const { rows, ...rest } = plan;
-    res.json({ ok: true, dryRun: true, ...rest });
+    res.json({ ok: true, dryRun: true, ...rest, launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
+  }));
+  // 要確認の業種を決める（言葉ごと＝同じ言葉のリードにまとめて効く／リードごと）。SF には書かない。業種が SF の選択肢に無いものは断る
+  app.post("/api/mccall/sf-launch/fix", adminOnly(async (req, res) => {
+    const items = Array.isArray((req.body || {}).items) ? req.body.items : [];
+    const okSet = _plan && _plan.plan && _plan.plan.industries && _plan.plan.industries.length ? new Set(_plan.plan.industries) : null;
+    const bad = items.filter((x) => x && x.industry && okSet && !okSet.has(String(x.industry)));
+    if (bad.length) return res.status(400).json({ error: `SF の業種の選択肢に無い値があります：${bad.slice(0, 3).map((x) => x.industry).join("・")}。選び直してください` });
+    const n = await saveFixes(items, me(req));
+    _plan = null;   // 決めた業種で試しを作り直す
+    console.log(`[mcmql] SF 立ち上げの業種を決めました ${n}件 by ${me(req)}`);
+    res.json({ ok: true, saved: n });
+  }));
+  app.get("/api/mccall/sf-launch/status", adminOnly(async (req, res) => {
+    res.json({ ok: true, on: launchOn(), ...launchState(), last: launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null });
   }));
   app.post("/api/mccall/sf-launch/run", adminOnly(async (req, res) => {
-    if (!launchOn()) return res.status(403).json({ error: "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。試しは /api/mccall/sf-launch/plan で見られます" });
+    if (!launchOn()) return res.status(403).json({ error: "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れてから、もう一度押してください" });
     if (String((req.body || {}).confirm || "") !== "SF に作る") return res.status(400).json({ error: "確認の言葉（SF に作る）が入っていません" });
     if (_launch.running) return res.json({ ok: true, running: true });
     const owner = await sfActor(req);
-    launchRun(owner, { by: `手で実行（${me(req)}）` }).catch((e) => console.error("[mcmql] SF 立ち上げが止まりました", e.message));
+    _plan = null;
+    launchRun(owner, { by: `手で実行（${me(req)}）`, max: (req.body || {}).max }).catch((e) => console.error("[mcmql] SF 立ち上げが止まりました", e.message));
     res.json({ ok: true, started: true });
+  }));
+  // 途中で止める（いま作っている1件が終わったところで止まる。作ったリードはそのまま）
+  app.post("/api/mccall/sf-launch/stop", adminOnly(async (req, res) => {
+    const ok = launchStop(); if (ok) console.log(`[mcmql] SF 立ち上げを止めます by ${me(req)}`);
+    res.json({ ok: true, stopping: ok });
   }));
 }
