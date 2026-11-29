@@ -2232,7 +2232,11 @@ export function registerMcCall(app, deps) {
   //   入れ先は、トークを写した「BALES 引き継ぎ（ナーチャリング）」のリスト（今日かけるリストにあるものは、そのまま置く）。
   //   2026-11-30 福井さん「BALES のナーチャリングは全件 SHOBO のリストに移行。300件を超えても所有者のまま」：
   //   MOCHICALL をまだ使っていない MOCHICA の人にも所有者の担当で引き継ぐ。当たる人がいない所有者・未割り振りの分も、
-  //   担当は変えずにトークのあるリストへ移す（引き継ぎに手持ち300件の上限は効かせない。上限は補充・手での追加に効く）
+  //   担当は変えずにトークのあるリストへ移す
+  //   2026-11-30 福井さん「個人の保有リストは300までに抑える」：1人の手持ち（MOCHICALL で担当していて終わっていないリード。
+  //   閉じたリスト・キャリミキは数えない）は HOLD_N 件まで。いっぱいの人の分は担当を付けずに引き継ぎのリストで待たせ、
+  //   空きができた回に優先の高い順（コネクト→ジャッジ→営業フォロー・資料送付→次回アクションだけ）で本人へ渡す。
+  //   すでに超えている人は、引き継ぎで渡した分から優先の低い順に担当を外す（今日の分・本人が決めた掛け直し・14日以内に本人がかけた・開いているものは外さない）
   //   新しい定期処理は足さず、BALES の見張り・取り込みが届いたとき（applyBalesCalls の続き）と、起動のあと1回だけ動く。AI・有料 API は使わない
   const HANDOVER_LIST_NAME = "BALES 引き継ぎ（ナーチャリング）";
   const HANDOVER_STALE_DAYS = 90;
@@ -2273,6 +2277,13 @@ export function registerMcCall(app, deps) {
     const one = (es) => { if (es.length === 1) return es[0]; const a = es.filter((e) => active.has(e)); return a.length === 1 ? a[0] : null; };
     return new Map([...claim].map(([o, es]) => [o, one(es)]).filter(([, e]) => e));
   }
+  // 1人の手持ち（メール → 件数）。図の「手持ち」と引き継ぎの上限で同じ数え方にする
+  async function mcHoldCounts() {
+    return new Map((await P().query(`SELECT lower(c.assigned_to) AS e, count(*)::int AS n FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+      WHERE c.biz = $1 AND c.assigned_to IS NOT NULL AND NOT c.done AND NOT l.closed AND l.product IS DISTINCT FROM 'careermixer' GROUP BY 1`, [BIZ])).rows.map((r) => [r.e, r.n]));
+  }
+  // 引き継ぐ順（いっぱいの人に、先に渡す・最後まで残すもの）：ステージ → BALES の予定が近い → ホット
+  const nurtureRank = (r) => (/コネクト情報/.test(r.stage || "") ? 0 : /ジャッジ/.test(r.stage || "") ? 1 : /(営業フォロー|資料送付)/.test(r.cres || "") ? 2 : 3);
   // dry＝数えるだけ（管理者の下見）。戻り値は所有者ごとの件数と、どう扱ったかの内訳
   let _handoverAt = 0, _handoverRun = null;
   async function nurtureHandover({ dry = false, force = false } = {}) {
@@ -2289,6 +2300,11 @@ export function registerMcCall(app, deps) {
       const rows = await mcNurtureTargets(bm.listKey, bm.col);
       await banListOrStop();
       const now = Date.now(), staleMs = HANDOVER_STALE_DAYS * 86400e3, day = todayDay();
+      //   優先の高い順に並べる（手持ちがいっぱいに近い人には、この順で渡す）
+      const nearOf = (r) => { const t = r.next_at ? new Date(r.next_at).getTime() : NaN; return Number.isFinite(t) && now - t <= staleMs ? Math.abs(t - now) : Infinity; };
+      rows.sort((a, b) => nurtureRank(a) - nurtureRank(b) || nearOf(a) - nearOf(b) || (b.hot || 0) - (a.hot || 0));
+      const hold = await mcHoldCounts(), rankOf = new Map();
+      const holdAdd = (e, d) => { if (!e) return; const k = String(e).toLowerCase(); hold.set(k, Math.max(0, (hold.get(k) || 0) + d)); };
       // いま MOCHICALL にあるリード（重複でまとめたものは、まとめ先）
       const sks = rows.map((r) => `${bm.listKey}|${r.row_key}`);
       const map = new Map((await P().query(`SELECT src_key, COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key = ANY($1) ORDER BY (dup_of IS NULL) DESC, id`, [sks])).rows.reverse().map((r) => [r.src_key, r.id]));
@@ -2321,19 +2337,37 @@ export function registerMcCall(app, deps) {
         const busyOther = (c.busy && String(c.locked_by || "").toLowerCase() !== u) || (c.assigned_to && c.assigned_to !== u && c.today_day === day);
         if (!takeOver && !needMove) return tally(o, c.assigned_to === u ? "kept" : "keptOther");
         if (busyOther) return tally(o, "busy");   // ほかの人が開いている・今日の分でかけている：次の回にする
+        if (takeOver && String(c.assigned_to || "").toLowerCase() !== u) {
+          //   手持ちがいっぱい（HOLD_N 件）：担当は付けず（ほかの人の担当はそのまま）、トークのあるリストで待たせる。空きができた回に渡す
+          if ((hold.get(u) || 0) >= HOLD_N) {
+            if (needMove || !c.handover_at || c.handover_owner !== o) up.push({ id: c.id, a: c.assigned_to || null, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
+            return tally(o, "full");
+          }
+          holdAdd(u, 1); holdAdd(c.assigned_to, -1);
+        }
         up.push({ id: c.id, a: takeOver ? u : c.assigned_to, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
         tally(o, takeOver ? (c.assigned_to && c.assigned_to !== u ? "reassigned" : "assigned") : "moved");
       };
-      for (const r of rows) {
+      rows.forEach((r, i) => {
         const o = String(r.owner || "").trim() || "（未割り振り）", u = owners.get(o);
-        if (approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.lid })) { tally(o, "banned"); continue; }
+        if (approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.lid })) return tally(o, "banned");
         const id = map.get(`${bm.listKey}|${r.row_key}`), c = id ? cur.get(id) : null;
         const [nAt, nWhy] = nextOf(r);
-        if (!c) { add.push({ r, o, u, nAt, nWhy }); tally(o, "add"); continue; }
+        if (!c) {
+          //   新しく入れる分も、手持ちがいっぱいなら担当なしで入れて待たせる
+          const full = u && (hold.get(u) || 0) >= HOLD_N; if (u && !full) holdAdd(u, 1);
+          add.push({ r, o, u: full ? null : u, nAt, nWhy, i }); return tally(o, full ? "addFull" : "add");
+        }
+        rankOf.set(c.id, i);
         decide(c, o, u, nAt, nWhy, callable);
+      });
+      const out = { dry, list: hid, targets: rows.length, owners: [...per.values()].sort((a, b) => b.n - a.n), updated: 0, added: 0, dupTaken: 0, cap: HOLD_N };
+      if (dry) {
+        out.plan = { update: up.length, add: add.length };
+        //   下見：引き継いだあとも上限を超える人（このあと優先の低い順に担当を外す）
+        const nm = await nameMap(); out.over = [...hold].filter(([, n]) => n > HOLD_N).map(([e, n]) => ({ name: nm.get(e) || e, hold: n, trim: n - HOLD_N }));
+        return out;
       }
-      const out = { dry, list: hid, targets: rows.length, owners: [...per.values()].sort((a, b) => b.n - a.n), updated: 0, added: 0, dupTaken: 0 };
-      if (dry) { out.plan = { update: up.length, add: add.length }; return out; }
       // 新しく入れる。同じ会社が別の形ですでに MOCHICALL にあって入れられないときは、そのリードを引き継ぐ（2026-11-25：1回目で40件中34件がこれだった）
       const dupOf = [];
       for (const a of add) {
@@ -2351,7 +2385,7 @@ export function registerMcCall(app, deps) {
           FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.id = ANY($1)`, [[...new Set(canon.values())]])).rows.map((r) => [r.id, r]));
         const clD = await listsWithTalk([...new Set([...rowsD.values()].map((c) => c.list_id))]);
         const n0 = up.length;
-        for (const a of dupOf) { const c = rowsD.get(canon.get(a.lead)); if (c) decide(c, a.o, a.u, a.nAt, a.nWhy, clD); }
+        for (const a of dupOf) { const c = rowsD.get(canon.get(a.lead)); if (c) { if (!rankOf.has(c.id)) rankOf.set(c.id, a.i); decide(c, a.o, a.u, a.nAt, a.nWhy, clD); } }
         out.dupTaken = up.length - n0;
       }
       // まとめて書く。終わったリード・ほかの人が開いたばかりのリード・キャリミキのリストのリードは、書く直前にもう一度確かめて動かさない
@@ -2369,8 +2403,27 @@ export function registerMcCall(app, deps) {
           [s.map((x) => x.id), s.map((x) => x.a), s.map((x) => x.l), s.map((x) => x.n), s.map((x) => x.w), s.map((x) => x.o)]);
         out.updated += x.rowCount;
       }
+      // 手持ちが上限を超えている人：引き継ぎで渡した分から、優先の低い順（BALES でナーチャリングでなくなったもの → 次回アクションだけ → … ）に担当を外す。
+      //   今日の分・今日かけるリスト・本人が決めた掛け直し（先の予定）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
+      out.trimmed = [];
+      const nm = await nameMap();
+      for (const [e, n] of await mcHoldCounts()) {
+        if (n <= HOLD_N) continue;
+        const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+            WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
+              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_at > now() AND c.next_why = $4)
+              AND NOT (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes')
+              AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND lower(g.caller) = $2 AND g.created_at >= now() - interval '14 days')`,
+          [BIZ, e, day, WHY_HUMAN])).rows.map((r) => r.id);
+        const lo = (id) => (rankOf.has(id) ? rankOf.get(id) : 1e9);
+        cand.sort((a, b) => lo(b) - lo(a));
+        const drop = cand.slice(0, n - HOLD_N); if (!drop.length) { out.trimmed.push({ name: nm.get(e) || e, hold: n, trimmed: 0, left: n }); continue; }
+        const x = await P().query(`UPDATE mc_call_leads SET assigned_to = NULL WHERE id = ANY($1) AND lower(assigned_to) = $2 AND NOT done`, [drop, e]);
+        out.trimmed.push({ name: nm.get(e) || e, hold: n, trimmed: x.rowCount, left: n - x.rowCount });
+        console.log(`[mccall] 手持ちの上限 ${HOLD_N}件：${e} の ${n}件から、引き継いだ ${x.rowCount}件の担当を外しました`);
+      }
       // 引き継いだ人を入れ先のリストのメンバーにする（その人の「かける」にリストが出るように）。ほかの人には出さない
-      const mem = (await P().query(`SELECT DISTINCT assigned_to AS e FROM mc_call_leads WHERE list_id=$1 AND assigned_to IS NOT NULL`, [hid])).rows.map((r) => r.e);
+      const mem =(await P().query(`SELECT DISTINCT assigned_to AS e FROM mc_call_leads WHERE list_id=$1 AND assigned_to IS NOT NULL`, [hid])).rows.map((r) => r.e);
       await P().query(`UPDATE mc_call_lists SET members=$2 WHERE id=$1`, [hid, mem.length ? mem : ["-"]]);
       _handoverAt = Date.now();
       console.log(`[mccall] BALES のナーチャリングを引き継ぎました：対象 ${rows.length}件・書き換え ${out.updated}件（うち重複で別の形にあったもの ${out.dupTaken}件）・新しく入れた ${out.added}件 ${JSON.stringify(out.owners.map((x) => `${x.owner}:${x.n}`))}`);
@@ -2419,8 +2472,7 @@ export function registerMcCall(app, deps) {
       x[6 + stg]++; agg.set(k, x);
       const e = eg.get(k) || []; if (e.length < 5 && r.company) { e.push(r.company); eg.set(k, e); }
     }
-    const hold = (await P().query(`SELECT lower(assigned_to) AS e, count(*) FILTER (WHERE NOT done) AS n FROM mc_call_leads WHERE biz=$1 AND assigned_to IS NOT NULL GROUP BY 1`, [BIZ])).rows
-      .map((r) => `${names.get(r.e) || "kinbot外の人"}|${Number(r.n)}`);
+    const hold = [...(await mcHoldCounts())].map(([e, n]) => `${names.get(e) || "kinbot外の人"}|${n}`);
     return { at: new Date().toISOString(), list: bm.listKey, targets: rows.length, on: !!(await getSettings().catch(() => ({}))).mcHandoverOn,
       rows: [...agg].sort((a, b) => b[1][0] - a[1][0]).map(([k, x]) => `${k}|${x.join("|")}`), eg: Object.fromEntries(eg), mcHold: hold };
   }

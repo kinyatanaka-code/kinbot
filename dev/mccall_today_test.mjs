@@ -470,6 +470,39 @@ await t("全件移行：MOCHICALL を使っていない所有者（重永さん�
   await assert.rejects(() => call(MORI, "GET", "/api/mccall/nurture-map"), /403/);
 });
 
+// ---------- 個人の保有リストは300件まで（2026-11-30 福井さん「個人の保有リスト300までに抑える」） ----------
+await t("保有300件：いっぱいの人には優先の高い順に空きの分だけ渡し、残りは担当なしで待たせる。超えた人は引き継いだ分から優先の低い順に外す（本人の約束は外さない）", async () => {
+  const YM = OUTSIDER.email, HOLD = async () => +(await q(`SELECT count(*) FROM mc_call_leads c JOIN mc_call_lists l ON l.id=c.list_id WHERE lower(c.assigned_to)=$1 AND NOT c.done AND NOT l.closed`, [YM])).rows[0].count;
+  await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome) VALUES (NULL,$1,$2,'none','no_answer')`, [L1, YM]);   // MOCHICALL を使っている人にする
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to) SELECT $1, 'csv', '上限' || i, '株式会社 保有' || i, '06-6666-' || lpad(i::text, 4, '0'), $2 FROM generate_series(1, 299) i`, [L1, YM]);
+  const FUT2 = new Date(Date.now() + 4 * 86400e3).toISOString();
+  const CP = [["cp1", { lastLeadStageName: "03：コネクト情報獲得" }], ["cp2", { lastLeadStageName: "04：ジャッジ" }], ["cp3", { lastLeadStageName: "01：新規", callResult: "担当者接触：営業フォロー" }],
+    ["cp4", { lastLeadStageName: "04：ジャッジ", "nextActions.0.id": "7", "nextActions.0.isDone": "false", "nextActions.0.reservedAt": FUT2 }]];
+  for (const [k, extra] of CP) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,$2,$3,$4,2)`,
+    [LK, k, JSON.stringify({ companyName: `株式会社 上限${k}`, companyTel1: `03-8888-00${k.slice(2)}`, operatorName: "山本 次郎", ...extra }), run]);
+  assert.equal(await HOLD(), 299);
+  const j = await call(A, "POST", "/api/mccall/nurture-handover");
+  assert.ok(!j.error, JSON.stringify(j).slice(0, 300));
+  const own = async (k) => ((await hk(k))[0] || {}).assigned_to || null;
+  assert.equal(await HOLD(), 300, "上限を超えて渡した／空きを使っていない");
+  assert.equal(await own("cp1"), YM, "優先の高いコネクトが渡っていない");
+  for (const k of ["cp2", "cp3", "cp4"]) { const [x] = await hk(k); assert.ok(x, `${k} が入っていない`); assert.equal(x.assigned_to, null, `${k} に担当が付いた`); }
+  // 超えた状態を作る（管理者が手で渡した など）→ 次の回で、引き継いだ分から優先の低い順に外す。本人の約束（先の予定）の cp4 は外さない
+  await q(`UPDATE mc_call_leads SET assigned_to=$1 WHERE src_key = ANY($2)`, [YM, ["cp2", "cp3", "cp4"].map((k) => `${LK}|${k}`)]);
+  assert.equal(await HOLD(), 303);
+  const j2 = await call(A, "POST", "/api/mccall/nurture-handover");
+  const tr = (j2.trimmed || []).find((x) => x.hold === 303);
+  assert.ok(tr && tr.trimmed === 3 && tr.left === 300, JSON.stringify(j2.trimmed));
+  assert.equal(await HOLD(), 300);
+  assert.equal(await own("cp4"), YM, "本人の約束が外れた");
+  for (const k of ["cp1", "cp2", "cp3"]) assert.equal(await own(k), null, `${k} が外れていない`);
+  // もう一度動かしても、いっぱいなので渡さない（行ったり来たりしない）
+  await call(A, "POST", "/api/mccall/nurture-handover");
+  assert.equal(await HOLD(), 300);
+  const dry = await call(A, "GET", "/api/mccall/nurture-handover");
+  assert.ok(Array.isArray(dry.over) && !dry.over.some((x) => x.hold > 300 && x.name === OUTSIDER.name), JSON.stringify(dry.over));
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

@@ -23,9 +23,10 @@
 <main>
   <h1>BALES のナーチャリングを全件 SHOBO のリストへ</h1>
   <div class="card note">対象：BALES の主のリストで、リサイクル・アーカイブ以外の、ステージがジャッジかコネクト情報獲得・最終架電結果が営業フォローか資料送付・終わっていない次回アクションがあるリード。
-    担当は BALES の所有者（MOCHICALL をまだ使っていない人も）。所有者が kinbot に居ない・未割り振りの分は、担当を変えずにトークのあるリストへ移します。300件を超えても所有者のままです。</div>
+    担当は BALES の所有者（MOCHICALL をまだ使っていない人も）。所有者が kinbot に居ない・未割り振りの分は、担当を変えずにトークのあるリストへ移します。
+    1人の手持ちは300件まで。いっぱいの人の分は担当なしで待たせ、空きができたら優先の高い順に本人へ渡します。超えている人は、引き継いだ分から優先の低い順に担当を外します（今日の分・本人が決めた掛け直し・14日以内に本人がかけたものは外しません）。</div>
   <div class="card"><div class="row" id="kpi">読み込み中…</div>
-    <p><button id="go" disabled>全件移す</button> <span id="msg" class="note" role="status"></span></p></div>
+    <p><button id="go" disabled>全件移す（300件まで）</button> <span id="msg" class="note" role="status"></span></p></div>
   <div class="card"><div class="note">いまどこにあるか（BALES の所有者|行き先|件数|今かけられる|掛け直し待ち|終わった|引き継ぎのリスト|今日かけるリスト|コネクト|ジャッジ|営業フォロー・資料送付|次回アクションだけ）</div><pre id="map">読み込み中…</pre></div>
 </main>
 <script>
@@ -40,6 +41,8 @@ function drawPlan(j, done) {
   const sum = {}; for (const o of j.owners || []) for (const [k, v] of Object.entries(o)) if (k !== "owner" && k !== "n") sum[k] = (sum[k] || 0) + v;
   document.getElementById("kpi").innerHTML = [["対象", j.targets], ...(done ? [["書き換えた", j.updated], ["新しく入れた", j.added]] : [["書き換える", (j.plan || {}).update], ["新しく入れる", (j.plan || {}).add]]), ...Object.entries(sum)]
     .map(([k, v]) => `<div class="kpi">${esc(k)} <b>${esc(v)}</b></div>`).join("")
+    + (done ? `<div class="note" style="width:100%">上限で担当を外した：${(j.trimmed || []).map((x) => `${esc(x.name)} ${x.hold}→${x.left}件（外した ${x.trimmed}件）`).join("、") || "なし"}</div>`
+      : `<div class="note" style="width:100%">移したあとも${esc(j.cap)}件を超える人（優先の低い順に担当を外す）：${(j.over || []).map((x) => `${esc(x.name)} ${x.hold}件（${x.trim}件外す）`).join("、") || "なし"}</div>`)
     + `<div class="note" style="width:100%">${(j.owners || []).map((o) => `${esc(o.owner)} ${o.n}件（${Object.entries(o).filter(([k]) => k !== "owner" && k !== "n").map(([k, v]) => `${k} ${v}`).join("・")}）`).join(" ／ ")}</div>`;
 }
 async function drawMap() {
