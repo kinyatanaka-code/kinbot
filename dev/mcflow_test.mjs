@@ -155,6 +155,19 @@ await t("流れ：7段の件数・落ちた件数・理由の上位（段7＝段
   assert.equal(F.steps[6].top[0].why, "まだ配っていない");
   assert.ok(F.cfg && F.cfg.cond && F.fields && F.fields.icp_score, "管理者に設定が返らない");
 });
+await t("段で見る：かけられるリスト（段3まで）の件数と、それを分けた温度・ステージ。表も同じ会社だけ", async () => {
+  const j = await call(A, "GET", "/api/mochica/bales/tiers");
+  assert.equal(j.total, 13); assert.ok(j.call, "かけられるリストが返らない");
+  assert.equal(j.call.total, F.steps[2].n, "流れの段3と数が合わない");
+  assert.equal(j.call.h_hot, 2); assert.equal(j.call.h_warm, 1); assert.equal(j.call.h_hot + j.call.h_warm + j.call.h_cold, j.call.total);
+  assert.equal(["nurture", "recycle", "archive", "other"].reduce((a, k) => a + j.call[`s_${k}`], 0), j.call.total);
+  const r = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&limit=100`);
+  assert.equal(r.total, j.call.total);
+  const keys = new Set(r.rows.map((x) => x.__key || x.row_key || x.key).filter(Boolean));
+  if (keys.size) for (const k of ["a5", "a6", "a11"]) assert.ok(!keys.has(k), `${k}（段3より前で落ちた）が表に出ている`);
+  const h = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&hot=hot&limit=100`);
+  assert.equal(h.total, 2);
+});
 
 // ---------- 2. 条件の書き直し ----------
 await t("条件：読めない条件は 400 で理由を返す（保存しない）", async () => {

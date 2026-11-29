@@ -13378,9 +13378,11 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   const w = [`list_key=$1`, `run_at=$2`, stg === "mcuser" ? `dup_of IS NULL AND ${BALES_MCU}` : stg === "ng" ? `dup_of IS NULL AND ng IS TRUE AND NOT ${BALES_MCU}` : stg === "out" ? `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND ${BALES_OUT}` : stg === "archive" ? `dup_of IS NULL AND (${BALES_HID} OR ${BALES_STG.archive})` : `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`]; const p = [listKey, l.run_at];
   // 統合リード（2026-11-27 福井さん）：全部の取り込みを1件にまとめたときに残す行だけ（どのリストの行でも）。
   //   温度・ステージの段の数と合うように、MOCHICAユーザー・アプローチ禁止・対象外も含める（ステージではアーカイブ）。$1・$2 は形だけ使う
-  if (uni === "1") { await mcBalesUniEnsure();
+  //   uni=call は、そのうちかけられるリスト（流れの段3まで進んだ＝MQL を満たし、アプローチの条件にも当てはまる）の行だけ（2026-11-30 福井さん）
+  if (uni === "1" || uni === "call") { await mcBalesUniEnsure();
     w[0] = `$1::text IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_uni u WHERE u.list_key = mochica_bales_rows.list_key AND u.row_key = mochica_bales_rows.row_key)`;
     w[1] = `($2::timestamptz IS NULL OR TRUE)`; w[2] = "TRUE";
+    if (uni === "call") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = mochica_bales_rows.list_key AND fr.row_key = mochica_bales_rows.row_key AND fr.st >= ${FLOW_CALLABLE})`); }
     if (Object.hasOwn(BALES_TIER, tier)) w.push(BALES_TIER[tier]); }
   if (q) { p.push(`%${String(q).slice(0, 80)}%`); w.push(`EXISTS (SELECT 1 FROM jsonb_each_text(data) e WHERE e.value ILIKE $${p.length})`); }   // 項目の名前ではなく中身だけで探す
   //   今日かけるリストは下で今日の分の行だけにする（未割り振りから入れた過去失注もあるので、所有者では絞らない）
@@ -13596,13 +13598,25 @@ export async function mcBalesTiers() {
   const t = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
     FROM mochica_bales_uni u JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
   const o = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Number(v || 0)]));
+  // かけられるリスト（2026-11-30 福井さん「温度・ステージは、MQL を満たしアプローチの条件にも当てはまる5万件で見せて」）：
+  //   統合リードのうち、流れ（server/mcflow.js）で段3「かけられる」まで進んだ行。温度・ステージも同じ行の集まりで数え、c_ を付けて返す。
+  //   流れの印（mc_flow_rows）は流れの画面・今日の100件で数え直している。6時間より古ければ数え直しを頼む（待たずに今の印で数える）
+  let call = null;
+  try {
+    await ensureMcFlowRows(); await mcFlowFresh();
+    const fm = (await pool.query(`SELECT made_at FROM mc_flow_meta WHERE id=1`)).rows[0];
+    const ct = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
+      FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_CALLABLE}
+      JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
+    call = { ...Object.fromEntries(Object.entries(ct).map(([k, v]) => [k, Number(v || 0)])), made_at: fm ? fm.made_at : null };
+  } catch (e) { console.warn("[mcBales] かけられるリストを数えられませんでした（統合リードだけ出します）", e.message); }
   // 取り込みごと：生の件数・統合リードに残った件数・自分のリードソースが無い件数（取り込みのリードソース名を使う行）
   const per = (await pool.query(`SELECT l.list_key, count(*) AS raw, count(u.row_key) AS kept, count(*) FILTER (WHERE ${SRC_BLANK("r.")}) AS src_blank
     FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
     LEFT JOIN mochica_bales_uni u ON u.list_key = r.list_key AND u.row_key = r.row_key
     WHERE l.status IS DISTINCT FROM 'running' GROUP BY l.list_key`)).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank) }));
   const raw = per.reduce((a, x) => a + x.raw, 0);
-  return { ...o, raw, merged: Math.max(0, raw - o.total), per, made_at: meta && meta.made_at };
+  return { ...o, raw, merged: Math.max(0, raw - o.total), per, made_at: meta && meta.made_at, call };
 }
 // 取り込みのリードソース名を変える（空にすると、付けていない状態に戻す）
 export async function mcBalesSetLeadSource(listKey, name) {
@@ -13815,6 +13829,8 @@ export async function mcBalesMqlRows(listKey, { name = "" } = {}) {
 //   行ごとの段は server/mcflow.js が数えて mc_flow_rows に入れる（ここは表と、今日の100件から読むところだけ）。
 //   st＝通った最後の段（1 全件統合・2 MQL・3 かけられる・4 ICP 該当・5 ICP B 以上・6 アポ獲得条件）
 let _flowInit = null;
+// 流れの段3「かけられる」（MQL を満たし、アプローチの条件にも当てはまる）。mc_flow_rows.st がこの数以上なら、かけるリストに使える
+export const FLOW_CALLABLE = 3;
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
