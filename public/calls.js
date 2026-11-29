@@ -7667,7 +7667,19 @@ let _nmChosen = new Set();          // 編集のために選んだリスト id
 let _nmStage = { archive: 0, recycle: 0, crosslost: 0 };   // アーカイブ／リサイクル／クロス失注の実データ件数（横断集計）
 let _nmCrosslost = {};   // クロス失注のメンバー別件数（email -> 件数）
 let _nmClSummary = { total: 0, nowCount: 0, byMonth: {} };   // 過去リストの集計
-let _nmNur = { total: 0, week: 0, byMember: {} };   // ナーチャリングの集計（担当メンバー別）
+let _nmNur = { total: 0, week: 0, byMember: {} };
+let _nmAtt = [];   // 当日の勤怠（出勤管理の予定＋今日の架電）
+//   メンバーの今日の勤怠：メールか名前で探す
+function nmAttOf(emails, name) {
+  const nz = (x) => String(x || "").normalize("NFKC").replace(/[\s　]/g, "");
+  return _nmAtt.find((p) => (p.email && emails.some((e) => String(e).toLowerCase() === p.email))) || _nmAtt.find((p) => p.name && name && nz(p.name) === nz(name)) || null;
+}
+function nmAttBadge(a) {
+  if (!a) return `<span class="nm-att nm-att-off">予定なし</span>`;
+  const cls = /稼働中|出勤/.test(a.status) && !/予定/.test(a.status) ? "nm-att-on" : a.status === "休み" ? "nm-att-rest" : "nm-att-off";
+  const t = [a.plan ? `予定 ${a.plan}` : "", a.first ? `架電 ${a.first}〜${a.last}（${a.calls}件）` : ""].filter(Boolean).join("・");
+  return `<span class="nm-att ${cls}" title="${esc(t)}">${esc(a.status)}${a.plan && !a.calls && a.status !== "休み" ? ` ${esc(a.plan)}` : ""}</span>`;
+}   // ナーチャリングの集計（担当メンバー別）
 let _edNurture = "";   // 編集テーブルがナーチャリング（"all"/"week"）のとき
 let _edVirtMember = "";  // 仮想リスト（クロス失注など）をメンバーで絞るとき
 let _edClMode = "";      // "" / "now"（今月かける）/ 月(YYYY-MM) … クロス失注の絞り込みモード
@@ -7703,6 +7715,7 @@ async function nmFetch() {
     fetch("/api/calls/stage-summary?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     fetch("/api/calls/crosslost-members?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     fetch("/api/calls/nurture-summary?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && d.ok) _nmNur = { total: d.total || 0, week: d.week || 0, byMember: d.byMember || {} }; }).catch(() => null),
+    fetch("/api/calls/today-attendance?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && d.ok) _nmAtt = d.people || []; }).catch(() => null),   // 当日の勤怠（2026-11-29）
   ]);
   if (sg && !sg.error) _nmStage = { archive: Number(sg.archive || 0), recycle: Number(sg.recycle || 0), crosslost: Number(sg.crosslost || 0), all: sg.all || {} };
   if (clm && clm.byMember) _nmCrosslost = clm.byMember || {};
@@ -8497,7 +8510,7 @@ function nmRenderCards() {
           //   アポ率は、その人がかけた実績（直近3か月・どのリストでかけたかは問わない）（2026-11-29 田中さん「アポ率は実績から」）
           let c0 = 0, ap = 0; const bc = (_nmRates && _nmRates.byCaller) || {};
           for (const [e, r] of Object.entries(bc)) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); }
-          return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>${(() => { // ナーチャリングの数（その人が担当のもの・今週かける予定）（2026-11-29 田中さん）
+          return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}${nmAttBadge(nmAttOf(ows, nmMemberName(ow) || ""))}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>${(() => { // ナーチャリングの数（その人が担当のもの・今週かける予定）（2026-11-29 田中さん）
             let na = 0, nw = 0; for (const [e, v] of Object.entries((_nmNur && _nmNur.byMember) || {})) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { na += Number(v.all || 0); nw += Number(v.week || 0); }
             return `<div class="nm-card-sub" style="margin-top:2px;font-size:12px;color:#3d544b">ナーチャリング <b style="color:#0d5b47;font-size:14px">${na.toLocaleString()}</b>${nw ? `<span style="color:#b4441f;margin-left:4px">今週 ${nw.toLocaleString()}</span>` : ""}</div>`; })()}</button>`; };
         const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
@@ -8508,7 +8521,7 @@ function nmRenderCards() {
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
           return `<button type="button" class="nm-card" data-mowners="__none__" data-mname="未割り当て"><div class="nm-card-name">未割り当て</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; })();
         html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率はその人がかけた実績（直近3か月）</span></div>`
-          + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て</div><div class="nm-grid">${unCard}</div>`
+          + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て<button type="button" class="btn nm-dist-btn" id="nmDistBtn">出勤しているメンバーに均等に分ける</button><span class="rev-status" id="nmDistSt" style="margin-left:8px"></span></div><div class="nm-grid">${unCard}</div>`
           + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
@@ -8577,6 +8590,7 @@ function nmRenderCards() {
   _nmStageCutAt = -1;
   _nmCutAt = -1;
   body.innerHTML = html;
+  if ($("nmDistBtn")) $("nmDistBtn").addEventListener("click", nmDistribute);   // 未割り当てを、出勤しているメンバーに均等に分ける（2026-11-29）
   if ($("nmClConsolidate")) $("nmClConsolidate").addEventListener("click", nmClConsolidate);
   if ($("nmClImport")) $("nmClImport").addEventListener("click", nmClImportMissing);
   if ($("nmOldCsv")) $("nmOldCsv").addEventListener("change", nmOldImport);
@@ -8866,6 +8880,28 @@ function nmRenderKind(body) {
 }
 // メンバー別のページ（2026-11-29 田中さん「メンバー別のリストの中は、このページの新規リスト・過去失注リストが出てくるように」）
 //   その人のリストだけで、リスト別（新規リスト・過去失注リスト）のカードを並べる。カードを押すと、その人のその種類の内訳
+// 未割り当てのかけるリード（ジャッジを含む）を、今日出勤しているメンバー（セールス・インサイド）に均等に分ける（2026-11-29 田中さん）
+async function nmDistribute() {
+  const st = $("nmDistSt"); const btn = $("nmDistBtn");
+  const mems = [];
+  for (const nm of [...NM_SALES, ...NM_INSIDE]) {
+    const m = [..._nmMemByEmail.values()].find((x) => String(x.name || "").startsWith(nm) && String(x.email || "").includes("@"));
+    if (!m) continue;
+    const a = nmAttOf([m.email], m.name);
+    if (a && a.working) mems.push({ email: String(m.email).toLowerCase(), name: m.name, a });
+  }
+  if (!mems.length) { if (st) st.textContent = "今日出勤しているメンバーが見つかりません（出勤管理の予定か、今日の架電が必要です）"; return; }
+  if (!confirm(`未割り当てのリストの「かける」リード（ジャッジを含む）を、次の ${mems.length}人に均等に分けます。\n\n${mems.map((m) => `・${m.name}（${m.a.status}${m.a.plan ? " " + m.a.plan : ""}）`).join("\n")}\n\n元のリストごとに「元の名前 - メンバー名」のリストを作って入れます。よろしいですか？`)) return;
+  btn.disabled = true; if (st) st.textContent = "分けています…";
+  try {
+    const r = await fetch("/api/calls/distribute-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ members: mems.map((m) => ({ email: m.email, name: m.name })) }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || "分けられませんでした");
+    if (st) st.textContent = d.note || `${Number(d.moved || 0).toLocaleString()}件を分けました（${mems.map((m) => `${m.name} ${Number((d.per || {})[m.email] || 0)}`).join("・")}）`;
+    await nmLoad();
+  } catch (e) { if (st) st.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
 function nmRenderMemberKinds(body) {
   const sa = (_nmStage && _nmStage.all) || {}; const ows = (_nmSel.owners || []).map((x) => String(x).toLowerCase()); const nm = _nmSel.name || "";
   const ev = [..._nmLists, ..._nmHiddenLists].filter((x) => ows.includes(String(x.owner || "").trim().toLowerCase() || "__none__") && !(ows.includes("__none__") && ["アーカイブ", "リサイクル"].includes(String(x.name || "").trim())));
@@ -8886,10 +8922,23 @@ function nmRenderMemberKinds(body) {
     + (email ? tcard("nurture", "ナーチャリング", nurA.toLocaleString(), "担当のジャッジ・営業フォロー", nurW ? `<span class="nm-zan-lb" style="margin-left:4px;color:#b4441f">今週 ${nurW.toLocaleString()}</span>` : "") : "")
     + tcard("recycle", "リサイクル", rcy.toLocaleString(), "持っているリストのリサイクル（従業員数100〜500）")
     + `</div></div>`;
-  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}<span class="nm-detail-n">${ev.length} リスト</span></div></div>
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}${email ? nmAttBadge(nmAttOf(ows, nm)) : ""}<span class="nm-detail-n">${ev.length} リスト</span></div>${email ? '<button type="button" class="btn" id="mkReturn" style="margin-left:auto">未割り当てに戻す（ジャッジは残す）</button><span class="rev-status" id="mkReturnSt" style="margin-left:8px"></span>' : ""}</div>
     ${todayRow}
     <div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(nm)}さんが持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率は直近3か月</span></div>${sub("新規リスト", NEW)}${sub("過去失注リスト", PAST)}</div>`;
   $("mkBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
+  //   未割り当てから分けたリスト（「元の名前 - この人の名前」）のかけるリードを、元の未割り当てのリストへ戻す。ジャッジはこの人に残す
+  if ($("mkReturn")) $("mkReturn").addEventListener("click", async () => {
+    if (!confirm(`${nm}さんのリストのうち、未割り当てから分けたもの（「元の名前 - ${nm}」）の「かける」リードを、元の未割り当てのリストへ戻します。\nジャッジのリードは ${nm}さんに残します。よろしいですか？`)) return;
+    const b = $("mkReturn"), st = $("mkReturnSt"); b.disabled = true; if (st) st.textContent = "戻しています…";
+    try {
+      const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, name: nm }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || "戻せませんでした");
+      if (st) st.textContent = `${Number(d.moved || 0).toLocaleString()}件を戻しました（ジャッジ ${Number(d.keptJudge || 0).toLocaleString()}件は残しました）`;
+      await nmLoad();
+    } catch (e) { if (st) st.textContent = e.message; }
+    finally { b.disabled = false; }
+  });
   if (email) fetch(`/api/calls/targets?list=today&member=${encodeURIComponent(email)}&limit=5000`).then((r) => r.json()).then((d) => { const x = Array.isArray(d) ? d : (d.rows || d.targets || d.items || []); const el = $("mkTodayN"); if (el) el.textContent = x.length.toLocaleString(); }).catch(() => { const el = $("mkTodayN"); if (el) el.textContent = "—"; });
   body.querySelectorAll("[data-mtoday]").forEach((c) => c.addEventListener("click", () => {
     const k = c.dataset.mtoday;
