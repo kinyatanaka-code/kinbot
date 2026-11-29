@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N } from "./db.js";
+import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_CALLABLE } from "./db.js";
 import { freeBusy, gmailSend, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { notifyPerson } from "./chat.js";
 import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
@@ -2036,6 +2036,87 @@ export function registerMcCall(app, deps) {
         .finally(() => { migrating = null; });
     } catch (e) { console.error("[mccall] BALES の移行を始められませんでした", e.message); }
   }, 120e3).unref?.();
+
+  // ---- かけられるリストを MOCHICALL に入れる（2026-11-30 福井さん「かけられるリスト 51,837件のうち MOCHICALL に無い約3万件を入れて」） ----
+  //   上の BALES の移行は初回に1回だけ動いたので、あとから取り込んだ CSV（全リード統合）・SF のリストの行は MOCHICALL に入っていなかった。
+  //   全部（30万行）ではなく、段で見るの「かけられるリスト」（統合リードのうち流れの段3まで進んだ行）だけを入れる。
+  //   入れ先は元のリストごとの「保管」のリスト（移行と同じ bales_key のリストを使い回す）。保管はだれの「かける」にも出ないので、
+  //   いきなり数万件が順番に入ることはない（割り振り・今日の100件・「SHOBO から足す」で今のリストへ持ってくる）。
+  //   重複の決まり・アプローチ禁止は addLeadUnique に任せる（同じ会社がもう MOCHICALL にあれば入れず「すでにある」と数える）。何度押しても増えない
+  const imp = { running: false, cur: null, stop: false };
+  async function callableMissing({ countOnly = false, after = null, limit = 500 } = {}) {
+    await mcBalesUniEnsure(); await ensureMcFlowRows();
+    //   同じ会社がもう MOCHICALL にある・アプローチ禁止で入れなかった行はここに覚えておき、「入っていない」の数から外す（何度押しても同じ行を数え直さない）
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_callable_skip (list_key TEXT, row_key TEXT, why TEXT, lead_id INT, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`);
+    const base = `FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_CALLABLE}
+      JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key
+      JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+      WHERE NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key)
+        AND NOT EXISTS (SELECT 1 FROM mc_callable_skip s WHERE s.list_key = r.list_key AND s.row_key = r.row_key)`;
+    if (countOnly) return (await P().query(`SELECT l.list_key, l.name, count(*) AS n ${base} GROUP BY 1, 2 ORDER BY 3 DESC`)).rows.map((x) => ({ list_key: x.list_key, name: x.name, n: +x.n }));
+    // 続きは (list_key, seq) の順で読む（入れられなかった行が残っても、同じ行を何度も読まないように）
+    const p = [limit]; let w = "";
+    if (after) { p.push(after.l, after.s); w = ` AND (r.list_key, r.seq) > ($2, $3)`; }
+    return (await P().query(`SELECT r.list_key, r.row_key, r.seq, r.data, r.hot, l.name,
+        COALESCE(NULLIF(r.sf->'lead'->>'id', ''), NULLIF(r.data->>'sfLeadId', ''), NULLIF(r.data->>'システム管理情報：Salesforce：リードID', '')) AS lid
+      ${base}${w} ORDER BY r.list_key, r.seq LIMIT $1`, p)).rows;
+  }
+  async function importCallable(by, owner) {
+    const st = { by, at: new Date().toISOString(), phase: "数えています", total: 0, done: 0, added: 0, dup: 0, banned: 0, bad: 0, nokey: 0, lists: {}, stopped: false };
+    imp.cur = st;
+    st.total = (await callableMissing({ countOnly: true })).reduce((a, x) => a + x.n, 0);
+    await banListOrStop();
+    st.phase = "入れています";
+    const dst = new Map(); const newIds = [];
+    let after = null;
+    for (;;) {
+      if (imp.stop) { st.stopped = true; break; }
+      const rows = await callableMissing({ after }); if (!rows.length) break;
+      for (const r of rows) {
+        after = { l: r.list_key, s: r.seq }; st.done++;
+        if (!dst.has(r.list_key)) {
+          let d = (await P().query(`SELECT id FROM mc_call_lists WHERE bales_key=$1 AND NOT closed ORDER BY id LIMIT 1`, [r.list_key])).rows[0];
+          if (!d) d = (await P().query(`INSERT INTO mc_call_lists (name, note, members, created_by, stock, bales_key) VALUES ($1,$2,'{}',$3,true,$4) RETURNING id`,
+            [`保管：${String(r.name || r.list_key).replace(/^bales:/, "")}`.slice(0, 80), "かけられるリストから入れたリード（保管）。割り振り・「SHOBO から足す」で今のリストへ持ってくる", by, r.list_key])).rows[0];
+          dst.set(r.list_key, d.id);
+        }
+        const d = r.data || {}; const f = fromBales(d);
+        const ls = st.lists[r.name || r.list_key] || (st.lists[r.name || r.list_key] = { added: 0, dup: 0, banned: 0 });
+        const skip = (why, id = null) => P().query(`INSERT INTO mc_callable_skip (list_key, row_key, why, lead_id) VALUES ($1,$2,$3,$4) ON CONFLICT (list_key, row_key) DO UPDATE SET why=$3, lead_id=$4, at=now()`, [r.list_key, r.row_key, why, id]);
+        if (approachBanHitSync({ company: f.company, phone: f.phone, leadId: r.lid })) { st.banned++; ls.banned++; await skip("ban"); continue; }
+        const c = balesCarry(d);
+        const x = await addLeadUnique({ list_id: dst.get(r.list_key), src: "bales", src_key: `${r.list_key}|${r.row_key}`, company: f.company, phone: f.phone, person: f.person,
+          sf_lead_id: /^00Q[0-9A-Za-z]{12,15}$/.test(String(r.lid || "")) ? r.lid : null, hot: r.hot, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, { data: d });
+        if (x.added) { st.added++; ls.added++; newIds.push(x.id); if (x.nokey) st.nokey++; } else if (x.banned) { st.banned++; ls.banned++; await skip(x.junk ? "junk" : "ban"); }
+        else if (x.bad) st.bad++; else { st.dup++; ls.dup++; await skip("dup", x.dup && x.dup.lead_id ? x.dup.lead_id : null); }
+      }
+    }
+    // MQL の印・SF の項目・外から足した印を、入れた分だけ付ける（2,000件ずつ。読めなかった分は夜の読み直しで拾う）
+    st.phase = "MQL の印と SF の項目を付けています";
+    for (let i = 0; i < newIds.length; i += 2000) await afterImport(owner, newIds.slice(i, i + 2000), "かけられるリストの取り込み").catch(() => {});
+    st.phase = st.stopped ? "途中で止めました" : "終わりました"; st.end = new Date().toISOString();
+    console.log(`[mccall] かけられるリストを MOCHICALL へ：入れた ${st.added}・すでにある ${st.dup}・禁止 ${st.banned}・読めない ${st.bad}（対象 ${st.total}${st.stopped ? "・途中で止めた" : ""}）by ${by}`);
+    return st;
+  }
+  app.get("/api/mccall/callable-import", adminOnly(async (req, res) => {
+    const st = await getSettings().catch(() => ({}));
+    //   段で見るを開くたびに数えると重いので、1分だけためておく（入れ終わったら捨てる）
+    if (!imp.running && (!imp.memo || Date.now() - imp.memo.at > 60e3)) imp.memo = { at: Date.now(), v: await callableMissing({ countOnly: true }) };
+    const missing = imp.running ? null : imp.memo.v;
+    const skipped = Object.fromEntries((await P().query(`SELECT why, count(*) AS n FROM mc_callable_skip GROUP BY 1`).catch(() => ({ rows: [] }))).rows.map((x) => [x.why, +x.n]));
+    res.json({ ok: true, running: imp.running, cur: imp.cur, last: st.mcCallableImport || null, missing, skipped, n: missing ? missing.reduce((a, x) => a + x.n, 0) : null });
+  }));
+  app.post("/api/mccall/callable-import", adminOnly(async (req, res) => {
+    if ((req.body || {}).stop) { if (imp.running) imp.stop = true; return res.json({ ok: true, stopping: imp.running }); }
+    if (imp.running || migrating) return res.status(409).json({ error: "いま MOCHICALL へ入れています。終わるまで待ってください" });
+    const by = me(req); const owner = await sfActor(req).catch(() => null);
+    imp.running = true; imp.stop = false;
+    importCallable(by, owner)
+      .then((r) => saveSettings({ mcCallableImport: r }))
+      .catch((e) => { console.error("[mccall] かけられるリストを入れられませんでした", e.message); if (imp.cur) imp.cur.error = e.message; return saveSettings({ mcCallableImport: { ...(imp.cur || {}), at: new Date().toISOString(), by, error: e.message } }); })
+      .finally(() => { imp.running = false; imp.memo = null; });
+    res.json({ ok: true, started: true });
+  }));
 
   // DOC の kincall のリスト一覧（読むだけ）。管理者がリードを持ってくるときに選ぶ
   app.get("/api/mccall/doc/lists", adminOnly(async (req, res) => {

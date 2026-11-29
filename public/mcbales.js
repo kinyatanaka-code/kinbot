@@ -203,6 +203,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <div class="bl-lgrid" data-rawg>${lists.filter((l) => l.status !== "running").map(rawCard).join("") || '<div class="bl-empty">まだ取り込んだリストがありません。右上の「リスト追加」から、Bales のリストを取り込んでください。</div>'}</div>
       ${tierH(2, "統合リード", "生リードを会社名・電話の末尾10けたで1件にまとめたもの")}
       <div class="bl-lgrid" data-unig>${m0 ? '<button type="button" class="bl-lc uni" data-uni><b>統合リード</b><span class="n" data-t="total">…<small>件</small></span><span data-ta="total"></span><small data-t-sub></small><small data-t-hid></small></button><button type="button" class="bl-lc uni call" data-ucall title="統合リードのうち、MQL を満たし、アプローチの条件（アポ済み・お断り・アーカイブ・リサイクル・99人以下・検討時期待ちでない）にも当てはまる会社。流れの段3「かけられる」と同じ数"><b>かけられるリスト</b><span class="n" data-c="total">…<small>件</small></span><span data-ca="total"></span><small>MQL を満たし、アプローチの条件にも当てはまる統合リード</small><small data-c-at></small></button>' : ""}</div>
+      <div data-cimp hidden></div>
       <div data-srcs hidden></div>
       ${tierH(3, "リード温度", "かけられるリストを分けたもの（合計はかけられるリストと同じ件数）")}
       <div class="bl-lgrid">${m0 ? HOTS.map(([k, l, d]) => `<button type="button" class="bl-lc hotc ${k}" data-thot="${k}"><b><i class="bl-hdot ${k}"></i>${l}</b><span class="n" data-t="h_${k}">…<small>件</small></span><span data-ta="h_${k}"></span><small>${d}</small><small data-tu="h_${k}"></small>${k === "cold" ? "<small data-t-yet></small>" : ""}</button>`).join("") : ""}</div>
@@ -276,8 +277,30 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (homeTab === "cuts") { const el = root.querySelector("[data-cuts]"); if (window.mcCuts && el) window.mcCuts.render(el); else if (el) el.innerHTML = '<div class="mc-note">切り口の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     // 統合リード・温度・ステージの件数（5段）。押すと、その条件の統合リードの表
     const openUni = (o) => { if (!m0) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = o.uni || "1"; tierF = o.tier || ""; hotF = o.hot || ""; page = 0; openList(); };
+    // かけられるリストのうち MOCHICALL に無い行を入れる（2026-11-30 福井さん「約3万件を MOCHICALL に入れて」）。管理者だけに出す（ほかの人は 403 で出さない）
+    async function cimpDraw(box) {
+      if (!box || !box.isConnected) return;
+      let d; try { d = await api("/api/mccall/callable-import"); } catch { box.hidden = true; return; }
+      const nf = (v) => Number(v || 0).toLocaleString();
+      const res = (x, t) => !x ? "" : `<small>${esc(t)}：${esc(x.phase || "")}・入れた ${nf(x.added)}件・すでに MOCHICALL にある（同じ会社）${nf(x.dup)}件・アプローチ禁止 ${nf(x.banned)}件${x.total ? `（対象 ${nf(x.total)}件）` : ""}${x.error ? `・${esc(x.error)}` : ""}</small>`;
+      const c = d.cur, sk = d.skipped || {};
+      box.hidden = false;
+      box.innerHTML = d.running
+        ? `<div class="bl-run"><b>かけられるリストを MOCHICALL に入れています</b>${res(c, "いま")}<div class="bl-bar"><i style="width:${c && c.total ? Math.min(100, Math.round(c.done / c.total * 100)) : 10}%"></i></div><span><button type="button" class="bl-duplk" data-cimpstop>途中で止める</button></span></div>`
+        : `<div class="bl-run"><b>かけられるリストのうち MOCHICALL に入っていない ${nf(d.n)}件</b><small>${(d.missing || []).map((x) => `${esc(x.name || x.list_key)} ${nf(x.n)}件`).join("・") || "すべて入っています"}</small><small>入れ先は元のリストごとの保管のリスト（だれの「かける」にも出ません）。同じ会社がもう MOCHICALL にあるもの・アプローチ禁止は入れません${sk.dup || sk.ban ? `（これまでに外した分：同じ会社が入っている ${nf(sk.dup)}件・アプローチ禁止 ${nf((sk.ban || 0) + (sk.junk || 0))}件）` : ""}。</small>${res(d.last, "前回")}${d.n ? '<span><button type="button" class="bl-duplk" data-cimpgo>MOCHICALL に入れる</button></span>' : ""}</div>`;
+      box.querySelector("[data-cimpgo]")?.addEventListener("click", async (e) => {
+        if (!confirm(`かけられるリストのうち MOCHICALL に無い ${nf(d.n)}件を、MOCHICALL の保管のリストに入れます。
+（SF には書きません。数万件だと数十分かかります）`)) return;
+        e.currentTarget.disabled = true;
+        try { await api("/api/mccall/callable-import", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); } catch (er) { alert("始められませんでした：" + er.message); }
+        cimpDraw(box);
+      });
+      box.querySelector("[data-cimpstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await api("/api/mccall/callable-import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stop: true }) }); } catch {} });
+      if (d.running) setTimeout(() => cimpDraw(box), 4000);
+    }
     let callOk = false;   // かけられるリストを数えられたか（数えられないときは、温度・ステージを統合リードで出して、押した表も統合リードにする）
     root.querySelector("[data-ucall]")?.addEventListener("click", () => openUni({ uni: "call" }));
+    if (m0) cimpDraw(root.querySelector("[data-cimp]"));
     root.querySelector("[data-uni]")?.addEventListener("click", () => openUni({}));
     root.querySelectorAll("[data-thot]").forEach((b) => b.addEventListener("click", () => openUni({ hot: b.dataset.thot, uni: callOk ? "call" : "1" })));
     root.querySelectorAll("[data-tstg]").forEach((b) => { b.addEventListener("click", (e) => { if (e.target.closest("[data-stg]")) return; openUni({ tier: b.dataset.tstg, uni: callOk ? "call" : "1" }); }); b.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === b) openUni({ tier: b.dataset.tstg, uni: callOk ? "call" : "1" }); }); });
