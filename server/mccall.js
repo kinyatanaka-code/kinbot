@@ -1308,15 +1308,19 @@ export function registerMcCall(app, deps) {
     const p = [from, to, who]; let w = "NOT g.undone AND g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3";
     const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); w += ` AND g.list_id=$${p.length}`; }
     const LIMIT = 1000;
-    const rows = (await P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from,
+    // 4つの読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
+    const [rows, skippedRows, names, peopleRows] = await Promise.all([
+      P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
-      WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p)).rows;
-    const skipped = +(await P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}`, p)).rows[0].n;
-    const names = await nameMap();
-    // 管理者が選ぶ人：この期間か直近60日にかけた人（レポートと同じ）
-    const people = isAdmin(req) ? (await P().query(`SELECT DISTINCT lower(caller) AS k FROM mc_call_logs WHERE NOT undone AND caller IS NOT NULL AND caller <> ''
-      AND created_at >= LEAST($1::timestamptz, now() - interval '60 days') AND created_at < GREATEST($2::timestamptz, now())`, [from, to])).rows
-      .map((r) => ({ key: r.k, name: names.get(r.k) || r.k })).sort((a, b) => a.name.localeCompare(b.name, "ja")) : [];
+      WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
+      P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}`, p).then((r) => r.rows),
+      nameMap(),
+      // 管理者が選ぶ人：この期間か直近60日にかけた人（レポートと同じ）
+      isAdmin(req) ? P().query(`SELECT DISTINCT lower(caller) AS k FROM mc_call_logs WHERE NOT undone AND caller IS NOT NULL AND caller <> ''
+      AND created_at >= LEAST($1::timestamptz, now() - interval '60 days') AND created_at < GREATEST($2::timestamptz, now())`, [from, to]).then((r) => r.rows) : [],
+    ]);
+    const skipped = +skippedRows[0].n;
+    const people = peopleRows.map((r) => ({ key: r.k, name: names.get(r.k) || r.k })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
     const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
     res.json({ ok: true, from, to, who, whoName: names.get(who) || who, people, skipped, more: rows.length >= LIMIT,
       items: rows.map((g) => ({ id: g.id, at: g.created_at, company: g.company || "", person: g.person || "", list: g.list || "",

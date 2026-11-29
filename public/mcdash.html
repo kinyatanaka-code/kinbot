@@ -861,6 +861,10 @@ async function loadCall(refresh){
     const r=await fetch('/api/mcdash/callana?'+q,{credentials:'include'});const j=await r.json().catch(()=>({}));
     if(!r.ok||j.error)throw new Error(j.error||('読み込みに失敗しました（'+r.status+'）'));
     CA.data=j;
+    // 古い控えを先に出したとき（裏で作り直し中）は、終わりしだい同じ期間なら差し替える（2026-11-30）
+    if(r.headers.get('x-cache-stale')==='1'){const k=q.get('from')+'|'+q.get('to');q.delete('refresh');q.set('wait','1');
+      fetch('/api/mcdash/callana?'+q,{credentials:'include'}).then(x=>x.ok?x.json():null).then(f=>{
+        if(f&&!f.error&&($('caFrom').value||M_START)+'|'+($('caTo').value||AS_OF)===k&&!CA.loading){CA.data=f;renderIs();}}).catch(()=>{});}
   }catch(e){CA.err=e.message;CA.data=null;}
   CA.loading=false;if(CA.again){CA.again=false;return loadCall();}renderIs();
 }
@@ -959,7 +963,25 @@ async function fetchDashboard(path) {
   const r = await fetch(path, { credentials: 'include' });
   const data = await r.json().catch(() => ({}));
   if (!r.ok || data.error) throw new Error(data.error || ('読み込みに失敗しました（' + r.status + '）'));
+  // サーバーが古い控えを先に返したとき（裏で作り直し中）は印を付ける（2026-11-30 表示を1秒以内に）
+  Object.defineProperty(data, '__stale', { value: r.headers.get('x-cache-stale') === '1' });
   return data;
+}
+// 古い控えで先に出したあと、作り直しが終わるのを待って新しい数字に差し替える。
+// 画面を触っていなければ自動で入れかえ、触っていたら押して入れかえるボタンにする（見ている途中で画面が変わらないように）
+function swapWhenFresh(path) {
+  let touched = false;
+  ['pointerdown', 'keydown', 'wheel'].forEach(ev => addEventListener(ev, () => { touched = true; }, { once: true, passive: true }));
+  const bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:50;background:#fff;border:1px solid #cfe3dc;border-left:4px solid #1d9e75;border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08)';
+  bar.textContent = '前回の集計を表示中。最新の数字を読み込んでいます…';
+  document.body.appendChild(bar);
+  fetchDashboard(path + (path.includes('?') ? '&' : '?') + 'wait=1').then(() => {
+    if (!touched) return location.reload();   // サーバーの控えは新しくなったので、読み直しはすぐ終わる
+    bar.textContent = '';
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = '最新の数字に入れかえる'; b.onclick = () => location.reload();
+    bar.append('最新の数字ができました ', b);
+  }).catch(e => { bar.textContent = '最新の数字を読めませんでした（前回の集計のまま）：' + e.message; });
 }
 (async () => {
   const loading = document.getElementById('mcLoading');
@@ -980,6 +1002,7 @@ async function fetchDashboard(path) {
         url.searchParams.delete('refresh');
         history.replaceState(null, '', url);
       }
+      if (DATA.__stale) swapWhenFresh('/api/mcdash/data');
     } catch (e) {
       loading.style.borderLeft = '4px solid var(--bad)';
       loading.innerHTML = '<b>ダッシュボードのデータを読めませんでした</b><br>' + String(e.message).replace(/[<>&]/g, '') +

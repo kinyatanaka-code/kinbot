@@ -20,6 +20,7 @@ import { aggregateLogs, whoOf } from "./mcdashlog.js";
 import { loadPeople } from "./mcpeople.js";
 import { paceRows, BREAK_MIN, RE_PRESS_SEC } from "./mcdashpace.js";
 import { loadCallAna } from "./mccallana.js";
+import { swrCache, sendCached } from "./mcswr.js";
 
 // 対象メンバー（2026-11-16 福井さん指定）。key/sf は SF の氏名（空白なし）、zoom は Zoom の表示名（空白なし）
 // team は IS と FS の組の既定（2026-11-23 福井さん：餌取チーム＝森・趙・重永・内藤／斎藤チーム＝小賀坂・大沢・岩浪・足立）。
@@ -354,23 +355,30 @@ function cachedData(cache, asOf, refresh, build) {
 
 export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, readSheet, mochicaSet, isAdmin }) {
   const deps = { sfQueryAll, readSheet, sfInfo, roster: MCDASH_ROSTER };
-  const summaryCache = {}, zoomCache = {};
+  const zoomCache = {};
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
+  // 概要と Zoom を1つの控えにまとめる（2026-11-30）。期限切れでも古い控えをすぐ返し、裏で作り直す（server/mcswr.js）。
+  //   作り直しで使う SF の読み手は、作り直しのきっかけになった人（今までと同じ）。
+  let lastReq = null, lastRefresh = false;
+  const full = swrCache({ key: "mcdash:data", label: "ダッシュボード", ttlMs: 5 * 60000,
+    metaOf: (d) => ({ asOf: d.asOf }), isCurrent: (m) => m.asOf === todayJst(),
+    build: async () => {
+      const asOf = todayJst(), req = lastReq;
+      const sfOwner = async () => (await sfOperator().catch(() => "")) || (await sfActor(req));
+      const [data, zoomData] = await Promise.all([buildSummary(asOf, deps, sfOwner), cachedData(zoomCache, asOf, lastRefresh, () => buildZoom(asOf, deps.roster))]);
+      const { calls, callsPrev, pace, sources: zoomSources } = zoomData;
+      return { ...data, calls, callsPrev, pace, sources: { ...data.sources, ...zoomSources } };
+    } });
   async function serveData(req, res, zoomOnly = false) {
     try {
       if (!req.user) return res.status(401).json({ error: "ログインしてください" });
       if (!(await allowed(req))) return res.status(403).json({ error: "MOCHICA のメンバーだけが見られます" });
       const asOf = todayJst(), refresh = req.query.refresh === "1";
-      const zoom = () => cachedData(zoomCache, asOf, refresh, () => buildZoom(asOf, deps.roster));
       res.set("cache-control", "no-store");
-      if (zoomOnly) return res.json(await zoom());
-      const sfOwner = async () => (await sfOperator().catch(() => "")) || (await sfActor(req));
-      const summary = cachedData(summaryCache, asOf, refresh, () => buildSummary(asOf, deps, sfOwner));
-      // 既存の画面・呼び出し元が使う全項目付きの応答も返せるようにする。
-      if (req.query.includeZoom === "0") return res.json(await summary);
-      const [data, zoomData] = await Promise.all([summary, zoom()]);
-      const { calls, callsPrev, pace, sources: zoomSources } = zoomData;
-      return res.json({ ...data, calls, callsPrev, pace, sources: { ...data.sources, ...zoomSources } });
+      if (zoomOnly) return res.json(await cachedData(zoomCache, asOf, refresh, () => buildZoom(asOf, deps.roster)));
+      lastReq = req; lastRefresh = refresh;
+      // includeZoom=0 の呼び出し元にも同じ中身（Zoom の項目つき）を返す。余分な項目は使われないだけ。
+      return await sendCached(req, res, await full.get({ refresh, wait: req.query.wait === "1" }));
     } catch (e) {
       console.error("[mcdash]", e);
       res.status(502).json({ error: e.message || "ダッシュボードのデータを作れませんでした", sources: e.sources || null });
@@ -388,16 +396,21 @@ export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, r
       const from = day(req.query.from, "2026-09-01"), to = day(req.query.to, todayJst());
       if (from > to) return res.status(400).json({ error: "期間の始まりが終わりより後になっています" });
       const key = from + "|" + to;
-      if (!anaCache.has(key) && anaCache.size >= 20) anaCache.delete(anaCache.keys().next().value);   // 期間を変えるたびに増え続けないように
-      const c = anaCache.get(key) || {}; anaCache.set(key, c);
-      const fresh = req.query.refresh === "1" && Date.now() - (c.at || 0) > 30000;
-      if (!c.data || fresh || Date.now() - c.at > 10 * 60000) {
-        if (!c.building) c.building = loadCallAna({ db: dbPool(), sfQueryAll, roster: [...MCDASH_ROSTER.is, ...MCDASH_ROSTER.sales.map((p) => ({ name: p.name, zoom: p.key }))],
-          members: await mochicaSet().catch(() => new Set()), sfOwner: async () => (await sfOperator().catch(() => "")) || (await sfActor(req)) }, { from, to })
-          .then((d) => { c.data = d; c.at = Date.now(); return d; }).finally(() => { c.building = null; });
-        await c.building;
+      // 期間を変えるたびに増え続けないように。作り直し中のものは消さない（同じ期間を二重に作り直さないため）
+      if (!anaCache.has(key) && anaCache.size >= 20) { const old = [...anaCache].find(([, v]) => !v.cache.busy()); if (old) anaCache.delete(old[0]); }
+      // 期限切れでも古い控えをすぐ返し、裏で作り直す（2026-11-30。server/mcswr.js）。今日を含まない期間は中身が変わりにくいので6時間持つ。
+      //   ただし、その期間の最後の日のうちに作った控えは、その日の夜の分が欠けているので古い扱いにする
+      let c = anaCache.get(key);
+      if (!c) {
+        c = { req: null };
+        c.cache = swrCache({ key: "mcdash:callana:" + key, label: "インサイドの数 " + key, ttlMs: to >= todayJst() ? 10 * 60000 : 6 * 3600000,
+          metaOf: (_, t0) => ({ builtDay: new Date(t0 + 9 * 3600000).toISOString().slice(0, 10) }), isCurrent: (m) => to >= todayJst() || (m.builtDay || "") > to,
+          build: async () => loadCallAna({ db: dbPool(), sfQueryAll, roster: [...MCDASH_ROSTER.is, ...MCDASH_ROSTER.sales.map((p) => ({ name: p.name, zoom: p.key }))],
+            members: await mochicaSet().catch(() => new Set()), sfOwner: async () => (await sfOperator().catch(() => "")) || (await sfActor(c.req)) }, { from, to }) });
+        anaCache.set(key, c);
       }
-      res.set("cache-control", "no-store").json({ ...c.data, cachedAt: new Date(c.at).toISOString() });
+      c.req = req;
+      await sendCached(req, res, await c.cache.get({ refresh: req.query.refresh === "1", wait: req.query.wait === "1" }));
     } catch (e) {
       console.error("[mcdash] 架電分析", e);
       res.status(502).json({ error: "架電分析を作れませんでした：" + (e.message || e) });
