@@ -5286,7 +5286,7 @@ function renderStGraph() {
   const grpRow = (t) => `<tr class="sg-tg"><td colspan="7">${t}</td></tr>`;
   box.innerHTML = `<div class="sg-head"><span class="sg-title">${lb}の架電状況</span><span class="note" style="margin:0">${esc(colName)}</span><span class="sg-dates"><input type="date" id="sgFrom" value="${_sgFrom}"> 〜 <input type="date" id="sgTo" value="${_sgTo}"></span><span class="sg-seg">${[["today", "今日"], ["week", "今週"], ["month", "今月"]].map(([k, t]) => `<button type="button" data-sg="${k}" class="${(k === "today" && isToday) || k === _sgSpan ? "on" : ""}">${t}</button>`).join("")}</span></div>`
     + `<div class="sg-kpi">${kpi}</div>`
-    + `<div class="sg-tw"><table class="sg-t"><thead><tr><th></th><th>コール</th><th>接触</th><th>アポ</th><th>コール→接触率</th><th>接触→アポ率</th><th>コール→アポ率</th></tr></thead><tbody>`
+    + `<div class="sg-tw"><table class="sg-t"><thead><tr><th></th><th>コール</th><th>接触</th><th>アポ</th><th class="sg-tr">コール→接触率</th><th class="sg-tr">接触→アポ率</th><th class="sg-tr">コール→アポ率</th></tr></thead><tbody>`
     + (S.length ? grpRow("セールス") + S.map((r) => row(r, false)).join("") : "")
     + (I.length ? grpRow("インサイド") + (isToday ? ord : I).map((r) => row(r, true)).join("") : "")
     + `</tbody></table></div>`;
