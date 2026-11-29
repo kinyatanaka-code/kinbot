@@ -74,7 +74,7 @@ await ok("社名の形：飾り・法人格・全角半角をならす", () => {
   assert.equal(mediaKey("（株）"), mediaKey("(株)"));
   assert.notEqual(mediaKey("社会福祉法人平成会"), mediaKey("医療法人社団平成会"));
 });
-const H = (o) => ({ media: "m1", mkey: "k", company: "A", pref: "", phone: "", web: "", url: "", grad: "28卒", ...o });
+const H = (o) => ({ media: "m1", mkey: "しけんようのながいしゃめい", company: "A", pref: "", phone: "", web: "", url: "", grad: "28卒", ...o });
 await ok("判定：電話が一致すれば有（根拠は電話・Web）", () => {
   const v = judgeLead({ phones: ["0312345678"], webs: [], pref: "" }, [H({ phone: "03-1234-5678", pref: "東京都" }), H({ media: "m2", pref: "大阪府" })], { m1: "媒体1" });
   assert.equal(v.st, "有"); assert.equal(v.basis, "社名と電話・Web が一致"); assert.deepEqual(v.media.map((m) => m.id), ["m1"]);
@@ -94,6 +94,11 @@ await ok("判定：同名が複数の都道府県にあり、リードの都道�
 await ok("判定：何も分からなければ社名だけで有（根拠に書く）・卒年はまとめる", () => {
   const v = judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "28卒" }), H({ grad: "27卒" })]);
   assert.equal(v.st, "有"); assert.equal(v.basis, "社名が一致"); assert.equal(v.media[0].grad, "28卒・27卒");
+});
+await ok("判定：社名だけで比べるとき、短い社名は空欄（同名の別会社かもしれない）", () => {
+  const v = judgeLead({ phones: [], webs: [], pref: "" }, [H({ mkey: "ソルト" })]); assert.equal(v.st, null); assert.match(v.note, /社名が短く/);
+  assert.equal(judgeLead({ phones: ["0312345678"], webs: [], pref: "" }, [H({ mkey: "ソルト", phone: "0312345678" })]).st, "有");   // 電話が合えば短くても有
+  assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ mkey: "ナイカイ塩業" })]).st, "有");
 });
 await ok("判定：長期インターンだけなら空欄（新卒採用の根拠にしない）", () => {
   const v = judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "長期インターン" })]); assert.equal(v.st, null); assert.match(v.note, /長期インターン/);

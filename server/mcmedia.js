@@ -45,6 +45,8 @@ export function mediaKey(name) {
   const bare = s.replace(/【[^】]*】|<[^>]*>|〈[^〉]*〉|《[^》]*》|\[[^\]]*\]|\([^)]*\)|「[^」]*」/g, " ");
   const k = companyKey(bare); return k.length >= 2 ? k : companyKey(s);
 }
+// 社名だけでしか比べられないとき、法人格を外して4文字以下の社名（「ソルト」「リブレ」など）は同名の別会社が多いので「有」にしない（2026-11-30 全リード統合の見本で確かめた）
+const SHORT_NAME = 4;
 const NAME_MIN = 3;   // 2文字以下の社名（「ABC」より短い）は同名の別会社が多すぎるので突き合わせない
 
 // 1件のリードの判定。hits＝同じ社名の形で、いま掲載中の会社（媒体ごとの行）
@@ -65,7 +67,8 @@ export function judgeLead(lead, hits, names = {}) {
     const same = hits.filter((h) => h.pref === lead.pref);
     if (same.length) { use = [...same, ...hits.filter((h) => !h.pref)]; basis = "社名と都道府県が一致"; }
     else note = `同じ名前の会社が載っているが所在地が違う（${[...prefs].slice(0, 3).join("・")}）`;
-  } else if (prefs.size <= 1) { use = hits; basis = "社名が一致"; }
+  } else if (prefs.size <= 1 && String(hits[0].mkey || "").length <= SHORT_NAME) note = "社名が短く、同じ名前の別の会社かもしれない（電話・Web・都道府県で確かめられない）";
+  else if (prefs.size <= 1) { use = hits; basis = "社名が一致"; }
   else note = `同じ名前の会社が複数の都道府県で載っている（${[...prefs].slice(0, 3).join("・")}）`;
   if (!use) return { st: null, note };
   const by = new Map();
