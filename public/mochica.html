@@ -257,6 +257,11 @@
   .bl-lc.stg.other .n{color:#5C7377;} .bl-lc.stg.nurture .n{color:#1d9e75;}
   /* 追いかけリスト（2026-11-27 福井さん）：予定のある会社なので、今日かけるリストと同じ緑の濃い色で目立たせる */
   .bl-lc.stg.followup{border-color:#5DCAA5;} .bl-lc.stg.followup .n{color:#0d5b47;}
+  /* グループの段（段で見る・2026-11-30 福井さん）：切り口で作ったリードのまとまり。押すと切り口で開き、割り振るで配る窓 */
+  .bl-lc.grp{border-color:#9FD9DF;} .bl-lc.grp .n{color:#0d5b47;} .bl-lc.grp.make{border-style:dashed;background:#FAFDFD;justify-content:center;} .bl-lc.grp.make b{display:flex;align-items:center;gap:6px;color:#1d9e75;}
+  .bl-grp-free{color:#1d9e75;} .bl-grp-err{color:#C43D3D;}
+  .bl-grp-who{display:flex;flex-wrap:wrap;gap:4px;} .bl-grp-who span{font-size:11px;background:#F2FAFB;border-radius:999px;padding:1px 8px;color:#0F3D44;} .bl-grp-who em{font-style:normal;font-weight:800;color:#0d5b47;}
+  .bl-grp-acts{display:flex;gap:6px;flex-wrap:wrap;} .bl-lc-sub.give{display:inline-flex;align-items:center;gap:4px;background:#1d9e75;border-color:#1d9e75;color:#fff;} .bl-lc-sub.give:hover{background:#0d5b47;} .bl-lc-sub:disabled{opacity:.45;cursor:not-allowed;}
   .bl-lc-sub{margin-top:4px;border:1px solid #9FD9DF;background:#fff;color:#0B6E78;font:inherit;font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;} .bl-lc-sub:hover{background:#F2FAFB;}
   .bl-tsum{margin:6px 2px 0;font-size:11.5px;font-weight:700;color:#5C7377;} .bl-tsum.ok{color:#1d9e75;} .bl-tsum.ng{color:#C2410C;}
   /* 切り口で見る（public/mccuts.js） */
@@ -409,9 +414,9 @@
   </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-  <script src="/mcbales.js?v=20261129rel"></script>
+  <script src="/mcbales.js?v=20261130gr"></script>
   <script src="/mcflow.js?v=20261130fz"></script>
-  <script src="/mccuts.js?v=20261130fy"></script>
+  <script src="/mccuts.js?v=20261130gr"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>

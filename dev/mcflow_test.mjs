@@ -276,6 +276,43 @@ await t("切り口：段で「ここで落ちた」会社だけ・落ちた理�
   assert.equal((await call(A, "POST", "/api/mccall/cuts", { filters: {}, limit: 9999 })).limit, 50, "件数の上限を守らない");
 });
 
+// ---------- 6. グループ（2026-11-30 福井さん：切り口で作ったまとまりを段で見るに出し、グループごとに配る） ----------
+let GID;
+await t("グループ：作るのは管理者だけ。段で見るの件数（全件・配れる会社・担当なし・だれに何件）はだれでも読める", async () => {
+  await assert.rejects(call(MORI, "POST", "/api/mccall/cuts/saved", { name: "x", filters: { flow: 4 } }), /403/);
+  GID = (await call(A, "POST", "/api/mccall/cuts/saved", { name: "段4の会社", filters: { flow: 4 } })).item.id;
+  const g = (await call(MORI, "GET", "/api/mccall/cuts/groups")).items.find((x) => x.id === GID);
+  assert.ok(g, "作ったグループが出ない"); assert.equal(g.n, 2, JSON.stringify(g)); assert.equal(g.bales, 2);
+  assert.equal(g.free + g.owners.reduce((a, x) => a + x.n, 0), g.bales, "担当あり＋なしが配れる会社と合わない");
+  assert.equal(g.last, null); assert.deepEqual(g.filters.flow, 4);
+  assert.equal((await call(MORI, "GET", "/api/mccall/cuts/groups")).admin, false);
+});
+await t("グループ：グループの番号で下見・確定でき、配ったあとはカードに前回の割り振りと担当が出る。無いグループは 404", async () => {
+  await assert.rejects(call(MORI, "POST", "/api/mccall/flow/assign/preview", { src: { group: GID }, people: [MORI] }), /403/);
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/preview", { src: { group: 999999 }, people: [MORI] }), /404/);
+  //   a1・a4 は前の試験（今日の100件の補充）で森さんの持ちになっているので、だれに何件に出ることを見てから担当を外す
+  const held = (await call(A, "GET", "/api/mccall/cuts/groups?fresh=1")).items.find((x) => x.id === GID);
+  assert.ok(held.owners.some((o) => o.who === "森 康晴"), JSON.stringify(held.owners));
+  await q(`UPDATE mochica_bales_rows SET assign_name = NULL, assign_email = NULL WHERE list_key=$1 AND row_key IN ('a1','a4')`, [LK]);
+  await q(`DELETE FROM mochica_bales_handoff WHERE list_key=$1 AND row_key IN ('a1','a4')`, [LK]);
+  const before = (await call(A, "GET", "/api/mccall/cuts/groups?fresh=1")).items.find((x) => x.id === GID);
+  assert.equal(before.free, 2, JSON.stringify(before));
+  const pv = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { group: GID, cuts: {} }, people: [MORI, NAITO] });
+  assert.match(pv.label, /グループ「段4の会社」/); assert.equal(pv.cand, 2, "画面から来た cuts ではなくグループの条件で選ぶ");
+  assert.ok(pv.placed >= 1 && pv.placed <= before.free, JSON.stringify(pv).slice(0, 300));
+  const r = await call(A, "POST", "/api/mccall/flow/assign/run", { token: pv.token }); assert.equal(r.n, pv.placed);
+  const g = (await call(A, "GET", "/api/mccall/cuts/groups")).items.find((x) => x.id === GID);
+  assert.ok(g.last && g.last.n === pv.placed && !g.last.undone_at, JSON.stringify(g.last));
+  assert.equal(g.free, before.free - pv.placed, "配ったのに担当なしが減らない（数のため置きが古い）");
+  const b = (await q(`SELECT src FROM mc_flow_batches ORDER BY id DESC LIMIT 1`)).rows[0].src; assert.equal(b.group, String(GID));
+});
+await t("グループ：消すとカードから消える（リードと担当は変わらない）", async () => {
+  const asg = (await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name IS NOT NULL`, [LK])).rows[0].count;
+  await call(A, "DELETE", `/api/mccall/cuts/saved/${GID}`);
+  assert.ok(!(await call(A, "GET", "/api/mccall/cuts/groups")).items.some((x) => x.id === GID));
+  assert.equal((await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name IS NOT NULL`, [LK])).rows[0].count, asg);
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

@@ -158,6 +158,33 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (mode === "member" && memHome) return memberView(root);
     home(root);
   }
+  // ---- グループの段（2026-11-30 福井さん「切り口で作ったリストを保存して段のタブに出す。そのまとまりをグループとし、グループごとに割り振る」） ----
+  //   グループ＝切り口タブで名前を付けて保存した条件（mc_cut_saved）。会社を写して持たず、開くたびに条件で数え直す（server/mccuts.js groupStats）。
+  //   カードを押すと切り口タブでその条件を開き、「割り振る」はインサイドに配る窓（public/mcflow.js）をグループの条件で開く（管理者だけ）
+  let grpFresh = false;
+  const GIVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 9.5h5M18.5 7v5"/></svg>';
+  async function grpDraw(root) {
+    const box = root.querySelector("[data-grps]"); if (!box) return;
+    let d; try { d = await api(`/api/mccall/cuts/groups${grpFresh ? "?fresh=1" : ""}`); grpFresh = false; }
+    catch (e) { if (box.isConnected) box.innerHTML = `<div class="mc-note">グループを数えられませんでした：${esc(e.message)}　少し待ってから、ページを読み直してください。</div>`; return; }
+    if (!box.isConnected) return;
+    const toCuts = (filters) => { if (window.mcCuts && window.mcCuts.use) window.mcCuts.use(filters); homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); };
+    const lastTxt = (x) => !x ? "" : `<small>前回の割り振り：${esc(dt(x.at))}・${Number(x.n || 0).toLocaleString()}件${x.by_user ? `（${esc(String(x.by_user).split("@")[0])}）` : ""}${x.undone_at ? "・取り消した" : ""}</small>`;
+    const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「切り口で見る」を開きます"><b>${esc(g.name)}</b>
+      ${g.err ? `<small class="bl-grp-err">${esc(g.err)}</small>` : `<span class="n">${Number(g.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(g.apo, g.called)}
+      <small>配れる会社（リスト管理の行あり）${Number(g.bales || 0).toLocaleString()}件：担当なし <b class="bl-grp-free">${Number(g.free || 0).toLocaleString()}</b>件・担当あり ${Number((g.bales || 0) - (g.free || 0)).toLocaleString()}件</small>
+      ${(g.owners || []).length ? `<span class="bl-grp-who">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
+      ${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
+      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}</span></div>`;
+    const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
+    box.innerHTML = (d.items || []).map(card).join("") + make;
+    const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));
+    box.querySelectorAll("[data-grp]").forEach((el) => { const go = () => { const g = byId(el.dataset.grp); if (g) toCuts(g.filters); };
+      el.addEventListener("click", (e) => { if (e.target.closest("[data-grpgive]")) return; go(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) go(); }); });
+    box.querySelectorAll("[data-grpgive]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
+      window.mcFlow.assign({ group: Number(b.dataset.grpgive) }, () => { grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }); }));
+    box.querySelector("[data-grpmake]")?.addEventListener("click", () => { homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); });
+  }
   async function home(root) {
     headActs(null);
     const run = lists.filter((l) => l.status === "running");
@@ -183,6 +210,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${tierH(4, "リードステージ", "合計は統合リードと同じ件数")}
       <div class="bl-lgrid" data-stgs>${m0 ? TIER_STG.map(([k, l, d]) => `<div class="bl-lc stg ${k}" role="button" tabindex="0" data-tstg="${k}"><b>${l}</b><span class="n" data-t="s_${k}">…<small>件</small></span><span data-ta="s_${k}"></span><small>${d}</small>${k !== "other" ? `<button type="button" class="bl-lc-sub" data-stg="${k}" title="主のリスト（${esc(m0.name || "")}）の${l}を、メンバーごとに分けて見ます">メンバーごとに見る</button>` : ""}</div>`).join("") : ""}</div>
       <p class="bl-tsum" data-tsum="s"></p>
+      ${tierH(5, "グループ", "切り口で作って名前を付けたリードのまとまり。開くたびに条件で数え直す・グループごとにインサイドへ配れる")}
+      <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
       <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add" data-addmem ${oc ? "" : "disabled"}>${PLUS}メンバー追加</button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       ${SHOW_FEEDS && feeds.length ? `<div class="bl-home-h sub"><h3>見張り（架電の記録）</h3></div><div class="bl-lgrid">${feeds.map((f) => `<button type="button" class="bl-lc" data-l="${esc(f.feed)}"><b>${esc(f.name || f.feed)}</b><span class="n">${Number(f.total || 0).toLocaleString()}<small>件</small></span><small>${f.last_sync ? `${esc(dt(f.last_sync))} に読んだ（新しい ${f.last_new || 0}件）` : "まだ読んでいません"}</small></button>`).join("")}</div>` : ""}
@@ -269,6 +298,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       sumLine(root.querySelector('[data-tsum="h"]'), HOTS.reduce((a, [k]) => a + Number(t[`h_${k}`] || 0), 0), "温度");
       sumLine(root.querySelector('[data-tsum="s"]'), TIER_STG.reduce((a, [k]) => a + Number(t[`s_${k}`] || 0), 0), "ステージ");
     }).catch((e) => { const el = root.querySelector("[data-t-sub]"); if (el) el.textContent = "件数を数えられませんでした：" + e.message; });
+    grpDraw(root);
     // ステージ別の件数と、押したときの表（2026-11-23 田中さん「ナーチャリング、リサイクル、アーカイブの箱を」）
     // 押すと、そのステージをメンバーごとに分けた画面（2026-11-23 田中さん「カードを押すと各メンバーカードが出て、そのステージの件数」）
     root.querySelectorAll("[data-stg]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!m0) return; mode = "stage"; stgHome = b.dataset.stg; openList(); }));

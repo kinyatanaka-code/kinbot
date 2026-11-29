@@ -222,12 +222,21 @@ async function candidatesOf(src, deps) {
     pairs = src.items.slice(0, 5000).map((x) => [String((x && x.l) || ""), String((x && x.k) || "")]).filter(([l, k]) => l && k);
     label = `選んだ会社 ${pairs.length}件`;
   }
-  if (src && src.cuts && typeof src.cuts === "object") {
+  //   グループ（2026-11-30 福井さん）：条件は画面から受け取らず、保存したグループの条件を DB から読む（配る中身とグループの中身を必ずそろえる）
+  let grp = null;
+  if (src && src.group != null && src.group !== "") {
+    const { cutGroupOf } = await import("./mccuts.js");
+    grp = await cutGroupOf(src.group);
+    if (!grp) throw Object.assign(new Error("グループが見つかりません（消されたかもしれません）。画面を読み直してください"), { code: 404 });
+  }
+  const cutsF = grp ? grp.filters : src && src.cuts && typeof src.cuts === "object" ? src.cuts : null;
+  if (cutsF) {
     const { cutsBalesKeys } = await import("./mccuts.js");
-    const ck = await cutsBalesKeys(src.cuts);
+    const ck = await cutsBalesKeys(cutsF);
     const set = new Set(ck.map(([l, k]) => `${l}\t${k}`));
     pairs = pairs ? pairs.filter(([l, k]) => set.has(`${l}\t${k}`)) : ck;
-    label = label ? `${label}・切り口の絞り込み` : `切り口の絞り込み（MOCHICALL に入っている会社 ${ck.length}件）`;
+    const what = grp ? `グループ「${grp.name}」` : "切り口の絞り込み";
+    label = label ? `${label}・${what}` : `${what}（MOCHICALL に入っている会社 ${ck.length}件）`;
   }
   if (st >= 1 && st <= 7) {
     const ok = new Set(S.items.filter((x) => (st === 7 ? x.st >= 6 && x.asg : x.st >= st)).map((x) => `${x.l}\t${x.k}`));
@@ -353,7 +362,9 @@ export function registerMcFlow(app, deps) {
     for (const p of people) for (const x of got.get(p.owner) || []) plan.push({ l: x.l, k: x.k, to: p.owner, email: p.email, pn: x.prevName || null, pe: x.prevEmail || null });
     const token = crypto.randomBytes(12).toString("hex");
     for (const [t, v] of _plans) if (Date.now() - v.at > 15 * 60e3) _plans.delete(t);
-    _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), label }, how });
+    //   記録に残す src：グループのときはグループの番号（グループのカードに「前回の割り振り」を出すため）
+    const g = b.src && b.src.group != null && b.src.group !== "" ? parseInt(b.src.group, 10) : null;
+    _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label }, how });
     return { ok: true, token, label, how, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
@@ -374,7 +385,7 @@ export function registerMcFlow(app, deps) {
       const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req) });
       per.push({ to, email: a.email, n: r.n, today: r.today });
     }
-    mcOwnerIndexReset();
+    mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     const id = (await P().query(`INSERT INTO mc_flow_batches (by_user, src, items, per) VALUES ($1, $2, $3, $4) RETURNING id`, [me(req), JSON.stringify(pl.src), JSON.stringify(items), JSON.stringify(per)])).rows[0].id;
     // 配った人に知らせる（Chat）。届かなくても配ったことは取り消さない
     for (const x of per) {
@@ -418,7 +429,7 @@ export function registerMcFlow(app, deps) {
       await c.query(`UPDATE mc_flow_batches SET undone_at = now(), undone_by = $2, undo = $3 WHERE id = $1`, [id, me(req), JSON.stringify({ back })]);
       await c.query("COMMIT");
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
-    mcOwnerIndexReset();
+    mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     for (const p of Array.isArray(last.per) ? last.per : []) if (p.email) notifyPerson(p.email, `↩️ *さきほどのリードの割り振りを取り消しました（MOCHICALL）*\n足した ${p.n}件は、あなたの持ちから外れます。`).catch(() => {});
     console.log(`[mc-flow] 割り振り #${id} を取り消しました：${back}件を前の担当に戻した by ${me(req)}`);
     res.json({ ok: true, id, back, n: items.length });

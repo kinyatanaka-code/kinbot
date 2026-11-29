@@ -100,9 +100,9 @@
           <div class="ct-pills">${pills("when", ["今月", "来月", "時期が過ぎた"])}</div>
           <div class="ct-src">予算検討時期（㉖）・選考開始時期（④）が今月・来月の会社を今月かける／過ぎた会社を拾い直す（押すと予算検討時期の条件に足します）</div>
         </div>
-        <div class="ct-box"><h4>保存した絞り込み<small class="mc-note" style="margin-left:6px">管理者どうしで共有</small></h4>
-          <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="この条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="この絞り込みを消す（リードは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。条件を作って名前を付けると、ここに並びます。</div>'}</div>
-          ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件に名前を付ける" aria-label="絞り込みの名前" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}保存</button></div>` : '<div class="mc-note" style="margin-top:6px">保存・削除は管理者だけができます。</div>'}
+        <div class="ct-box"><h4>グループ<small class="mc-note" style="margin-left:6px">切り口の条件に名前を付けたリードのまとまり・リスト管理の「段で見る」に出て、グループごとに配れます</small></h4>
+          <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="このグループの条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="このグループを消す（リードと割り振りは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。切り口で条件を作って名前を付けると、グループとしてここと「段で見る」に並びます。</div>'}</div>
+          ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
         </div>
       </div>
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
@@ -124,7 +124,8 @@
     root.querySelectorAll("[data-col]").forEach((b) => b.addEventListener("change", () => { const k = b.dataset.col; cols = b.checked ? [...cols.filter((x) => x !== k), k] : cols.filter((x) => x !== k); keepCols(); draw(root); }));
     root.querySelector("[data-colreset]")?.addEventListener("click", () => { cols = COL_DEF; keepCols(); draw(root); });
     root.querySelector("[data-unflow]")?.addEventListener("click", () => { f.flow = 0; f.flowDrop = false; f.flowWhy = ""; again(); });
-    root.querySelector("[data-cutgive]")?.addEventListener("click", () => { if (window.mcFlow) window.mcFlow.assign({ cuts: f }, () => render(root)); });
+    root.querySelector("[data-cutgive]")?.addEventListener("click", () => { if (!window.mcFlow) return;
+      const g = saved.find((x) => JSON.stringify(fOf(x.filters || {})) === JSON.stringify(f)); window.mcFlow.assign(g ? { group: g.id } : { cuts: f }, () => render(root)); });
     root.querySelectorAll("[data-k][data-v]:not([data-unchip])").forEach((b) => b.addEventListener("click", (e) => { toggle(e.shiftKey || e.altKey || click === "exc" ? "exc" : "inc", b.dataset.k, b.dataset.v); again(); }));
     root.querySelectorAll("[data-unchip]").forEach((b) => b.addEventListener("click", () => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); }));
     root.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { if (f.mode === b.dataset.mode) return; f.mode = b.dataset.mode; again(); }));
@@ -133,9 +134,9 @@
     let tm = null; const qi = root.querySelector("[data-q]"); qi?.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { f.q = qi.value.trim(); again(); }, 500); });
     root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; f = fOf(x.filters || {}); again(); }));
     root.querySelectorAll("[data-svx]").forEach((b) => b.addEventListener("click", async () => { const x = saved.find((y) => String(y.id) === b.dataset.svx); if (!x) return;
-      if (!confirm(`保存した絞り込み「${x.name}」を消しますか？（ほかの管理者の画面からも消えます。リードは変わりません）`)) return;
+      if (!confirm(`グループ「${x.name}」を消しますか？（ほかの人の画面からも消えます。リードと、もう配った担当は変わりません）`)) return;
       try { await api(`/api/mccall/cuts/saved/${encodeURIComponent(x.id)}`, { method: "DELETE" }); render(root); } catch (e) { alert("消せませんでした：" + e.message); } }));
-    root.querySelector("[data-svsave]")?.addEventListener("click", async (e) => { const nm = root.querySelector("[data-svname]").value.trim(); if (!nm) { alert("絞り込みの名前を入れてください。"); return; }
+    root.querySelector("[data-svsave]")?.addEventListener("click", async (e) => { const nm = root.querySelector("[data-svname]").value.trim(); if (!nm) { alert("グループ名を入れてください。"); return; }
       const btn = e.currentTarget; btn.disabled = true; try { await post("/api/mccall/cuts/saved", { name: nm, filters: f }); render(root); } catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); } });
   }
   // ---- SF にリードを作る（2026-11-29 福井さん・Item 12）：試し → 中身を見て実行 → 進み具合と結果。実行は管理者が1回押すだけ・途中で止められる ----
@@ -214,5 +215,7 @@
     }
     return { draw };
   })();
-  window.mcCuts = { render };
+  // 段で見るタブのグループのカードから、そのグループの条件で切り口を開く（2026-11-30 福井さん）
+  const use = (filters) => { f = fOf(filters || {}); keep(); };
+  window.mcCuts = { render, use };
 })();

@@ -99,6 +99,12 @@ const vals = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).slice
 //   含む：同じ軸の中は「どれか」、軸どうしは mode。除く：mode によらず、いつも外す
 // MOCHICALL のリード（src_key＝「リストの鍵|行の鍵」）を、リスト管理の行に結びつける式
 const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+//   リスト管理の行に担当がいるか（kinbot で割り振った担当・インサイドへの引き継ぎ）。段7と、グループの「担当あり／なし」で同じ式を使う
+const ASG = `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
+      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`;
+//   だれの持ちか（担当の名前 → 無ければ引き継ぎ先）。グループのカードに「だれに何件」を出すため
+const WHO = `COALESCE((SELECT NULLIF(NULLIF(br.assign_name, ''), '__none__') FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL LIMIT 1),
+      (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = ${RL} AND h.row_key = ${RK} LIMIT 1))`;
 function where(f, p, skip = "") {
   const inc = [], exc = [];
   for (const c of live()) {
@@ -113,8 +119,6 @@ function where(f, p, skip = "") {
   //   2026-11-30 福井さん「デモの流れを切り口に」：flowDrop＝その段で落ちた会社だけ（段n で落ちた＝段n-1 で止まった）。flowWhy＝落ちた理由を1つに絞る
   const st = parseInt(f.flow, 10);
   if (st >= 1 && st <= 7) {
-    const ASG = `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
-      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`;
     if (f.flowDrop && st >= 2) {
       let fw = st === 7 ? "fr.st >= 6" : `fr.st = ${st - 1}`;
       if (f.flowWhy && st <= 6) { p.push(f.flowWhy); fw += ` AND fr.drop = $${p.length}`; }
@@ -175,6 +179,44 @@ export async function cutsBalesKeys(filters) {
   const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable();
   const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
   return (await P().query(`SELECT DISTINCT regexp_replace(c.src_key, '[|][^|]*$', '') AS l, regexp_replace(c.src_key, '^.*[|]', '') AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
+}
+// グループ（2026-11-30 福井さん「切り口で作ったリードのまとまりをグループとし、段のタブに出して、グループごとに割り振る」）。
+//   中身は保存した絞り込み（mc_cut_saved）の条件そのもの。会社の一覧を写して持つのではなく、開くたび・配るたびに条件で数え直す
+//   （取り込みや架電で中身が変わっても、グループが古いままにならないように。配るときは server/mcflow.js がここで条件を読む）
+export async function cutGroupOf(id) {
+  await ensureSaved();
+  const n = parseInt(id, 10); if (!(n > 0)) return null;
+  const r = (await P().query(`SELECT id, name, filters FROM mc_cut_saved WHERE id=$1`, [n])).rows[0];
+  return r ? { id: r.id, name: r.name, filters: cleanFilters(r.filters) } : null;
+}
+//   段で見るタブを開くたびに数えるので、30秒ためる（グループを作る・消す・配ると捨てる）
+let _grpMemo = null;
+export const cutGroupsReset = () => { _grpMemo = null; };
+async function groupStats() {
+  if (_grpMemo && Date.now() - _grpMemo.at < 30e3) return _grpMemo.v;
+  await ensureSaved(); await ensureXd().catch(() => {});
+  const gs = (await P().query(`SELECT id, name, filters, by_user, created_at FROM mc_cut_saved ORDER BY created_at DESC LIMIT 200`)).rows;
+  const ids = await scope(); const A = apoRate();
+  if (gs.some((g) => g.filters && g.filters.flow)) await ensureFlowTable();
+  //   グループごとの前回の割り振り（取り消したものは「取り消した」と出す）
+  const last = new Map((await P().query(`SELECT DISTINCT ON (src->>'group') src->>'group' AS g, id, at, by_user, undone_at, jsonb_array_length(COALESCE(items, '[]'::jsonb)) AS n
+    FROM mc_flow_batches WHERE COALESCE(src->>'group', '') <> '' ORDER BY src->>'group', id DESC`).catch(() => ({ rows: [] }))).rows.map((r) => [String(r.g), r]));
+  const out = [];
+  //   本番の DB の共有メモリが小さいので、グループは1つずつ順に数える（同時に流さない）
+  for (const g of gs) {
+    const f = cleanFilters(g.filters);
+    const base = { id: g.id, name: g.name, filters: f, by_user: g.by_user, created_at: g.created_at, last: last.get(String(g.id)) || null };
+    try {
+      const p = [ids]; const w = [...BASE, ...where(f, p)];
+      const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+      //   配れるのはリスト管理の行がある会社（BALES・SF・CSV から入ったもの）だけ。その中の担当あり／なしと、だれに何件
+      const who = (await qs(`SELECT ${WHO} AS who, count(*) AS n FROM mc_call_leads c WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC`, p)).rows;
+      const free = +((who.find((x) => x.who == null) || {}).n || 0), bales = who.reduce((a, x) => a + +x.n, 0);
+      out.push({ ...base, n: +t.n, apo: +t.apo, called: +t.called, bales, free, owners: who.filter((x) => x.who != null).slice(0, 12).map((x) => ({ who: x.who, n: +x.n })) });
+    } catch (e) { console.error(`[mccuts] グループ ${g.id} を数えられませんでした`, e.message); out.push({ ...base, err: "数えられませんでした" }); }
+  }
+  _grpMemo = { at: Date.now(), v: out };
+  return out;
 }
 
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
@@ -255,6 +297,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const f = cleanFilters((req.body || {}).filters);
     if (!Object.keys(f.inc).length && !Object.keys(f.exc).length && !f.q && !f.flow) return res.status(400).json({ error: "条件がありません。切り口の項目を押して条件を足してから保存してください" });
     const r = (await P().query(`INSERT INTO mc_cut_saved (name, filters, by_user) VALUES ($1, $2, $3) RETURNING id, name, filters, by_user, created_at`, [name, JSON.stringify(f), String(req.user || "").toLowerCase()])).rows[0];
+    cutGroupsReset();
     res.json({ ok: true, item: r });
   }));
   // 消すのは保存した絞り込み1つだけ（リードには何もしない）。画面で確かめてから呼ぶ
@@ -262,7 +305,13 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     await ensureSaved();
     const id = parseInt(req.params.id, 10); if (!(id > 0)) return res.status(400).json({ error: "消す絞り込みが分かりません" });
     const r = await P().query(`DELETE FROM mc_cut_saved WHERE id=$1`, [id]);
-    console.log(`[mccuts] 保存した絞り込み ${id} を消しました by ${req.user}`);
+    cutGroupsReset();
+    console.log(`[mccuts] グループ（保存した絞り込み） ${id} を消しました by ${req.user}`);
     res.json({ ok: true, deleted: r.rowCount });
+  }));
+  // グループの件数（段で見るタブの「グループ」の段）。件数・アポ率・担当あり／なし・だれに何件・前回の割り振り。読むのは DB だけ
+  app.get("/api/mccall/cuts/groups", guard(async (req, res) => {
+    if (req.query.fresh === "1") cutGroupsReset();
+    res.json({ ok: true, items: await groupStats(), admin: !!isAdmin(req) });
   }));
 }
