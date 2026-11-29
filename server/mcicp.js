@@ -67,6 +67,16 @@ export const OUT_RULES = [
   { k: "emp30", label: "従業員30人未満" },
   { k: "noNewgrad", label: "新卒・高卒の採用が無い（中途・パートだけ）" },
 ];
+// 段3「かけられる」で外す条件（2026-11-30 福井さん「かけるリストの定義を切り口タブで直せるように」）。上から順に見て、オンの条件で最初に当たったものを落ちた理由にする。
+//   どれを外すかは管理者が選ぶ（既定は今までどおり全部オン）。当たるかどうかの印は流れを数えるときに DB から作る（server/mcflow.js preOf）
+export const CALL_RULES = [
+  { k: "apo", label: "アポ獲得済み" },
+  { k: "done", label: "MOCHICALL で終わった（お断り・アポなど）" },
+  { k: "rej", label: "お断り" },
+  { k: "arch", label: "アーカイブ・リサイクル" },
+  { k: "eout", label: "従業員99人以下（リスト管理の対象外）" },
+  { k: "whold", label: "検討時期待ち（2か月より先）" },
+];
 export const ATTR_LABEL = { hires: "採用人数", needs: "採用区分", emp: "従業員数", industry: "業界", source: "リード元", mynavi: "マイナビ掲載", ma: "MA スコア" };
 //   値の候補（画面の選ぶ欄）。source・industry は自由に書ける（含む）
 export const ATTR_VALUES = { hires: HIRE_BANDS, needs: ["新卒", "高卒"], emp: EMP_BANDS, mynavi: ["掲載あり"], ma: ["50以上", "1〜49"] };
@@ -82,6 +92,7 @@ AND (
   OR ma_score >= 50
 )`;
 export const ICP_DEFAULT = Object.freeze({
+  call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true },
   base: 25,
   band: { A: 70, B: 50, C: 30 },
@@ -104,12 +115,14 @@ const clampInt = (v, a, b, d) => { const n = Math.round(Number(v)); return Numbe
 export function cleanCfg(x = {}) {
   const d = ICP_DEFAULT, o = x && typeof x === "object" ? x : {};
   const out = {}; for (const r of OUT_RULES) out[r.k] = o.out && typeof o.out === "object" && r.k in o.out ? !!o.out[r.k] : d.out[r.k];
+  //   段3の外す条件。前の設定（call が無い）は今までどおり全部オン
+  const call = {}; for (const r of CALL_RULES) call[r.k] = o.call && typeof o.call === "object" && r.k in o.call ? !!o.call[r.k] : d.call[r.k];
   const band = { A: clampInt(o.band && o.band.A, 1, 100, d.band.A), B: clampInt(o.band && o.band.B, 1, 100, d.band.B), C: clampInt(o.band && o.band.C, 0, 100, d.band.C) };
   if (!(band.A > band.B && band.B > band.C)) Object.assign(band, d.band);
   const w = (Array.isArray(o.w) ? o.w : d.w).slice(0, 80).map((r) => ({ k: String((r && r.k) || ""), v: txt(r && r.v).slice(0, 40), pts: clampInt(r && r.pts, -50, 50, 0) }))
     .filter((r) => ATTR_LABEL[r.k] && r.v);
   const cond = String(o.cond == null ? d.cond : o.cond).replace(/\r/g, "").slice(0, 4000);
-  return { out, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
+  return { call, out, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
 }
 
 // ---- 段4：外す理由（当たらなければ ""） ----
@@ -251,7 +264,16 @@ export function condVars(base = {}, a = {}, sc = { s: null, band: null }) {
   return { ...base, icp_score: sc.s, icp_band: sc.band, recruit_needs: a.needs || [], hires: a.hires, employees: a.emp, industry: a.industry, mynavi: a.mynavi, ma_score: a.ma };
 }
 
-// ---- 1件の段（1〜6）と落ちた理由。pre：段2・段3で落ちた理由（DB の印から mcflow.js が決める。{ st: 1|2, drop } か null） ----
+// ---- 段2・段3の当たり（mcflow.js preOf の形）に、いまの設定の段3の条件を当てる ----
+//   pre：{ st: 1, drop }（MQL で落ちた）／{ st: 2, flags: [当たった段3の条件の k] }／null。戻り値は stageOf に渡す形（{ st, drop } か null）
+export function preApply(pre, cfg = ICP_DEFAULT) {
+  if (!pre) return null;
+  if (pre.st === 1 || !Array.isArray(pre.flags)) return pre.st === 1 || pre.drop ? pre : null;
+  const on = cfg.call || ICP_DEFAULT.call;
+  const r = CALL_RULES.find((x) => on[x.k] && pre.flags.includes(x.k));
+  return r ? { st: 2, drop: r.label } : null;
+}
+// ---- 1件の段（1〜6）と落ちた理由。pre：段2・段3で落ちた理由（preApply のあと。{ st: 1|2, drop } か null） ----
 //   st は「通った最後の段」。段7（割り振り済み）は、段6まで来たもののうち担当があるもの（数えるときに見る）
 export function stageOf(pre, a, cfg, condFn, base) {
   if (pre) return { st: pre.st, drop: pre.drop, icp: null };
@@ -266,7 +288,7 @@ export function stageOf(pre, a, cfg, condFn, base) {
 export const STEPS = [
   { no: 1, name: "全件統合（生データ）", desc: "取り込んだリードを会社名と電話の末尾10けたで1件にまとめたもの" },
   { no: 2, name: "MQL", desc: "かけてはいけない・かけても無駄なものを外す" },
-  { no: 3, name: "かけられる", desc: "アーカイブ・リサイクル・アポ獲得済み・お断り・検討時期待ち・従業員99人以下を外す" },
+  { no: 3, name: "かけられる", desc: "管理者が選んだ条件（アポ獲得済み・お断り・アーカイブ・リサイクル・従業員99人以下・検討時期待ちなど）に当たるものを外す" },
   { no: 4, name: "ICP 該当", desc: "売れる相手の形に入っているか（外す条件だけ。不明は外さない）" },
   { no: 5, name: "ICP スコア B 以上", desc: "静的な属性の点。A＝70点〜・B＝50〜69点（時期とインテントは混ぜない）" },
   { no: 6, name: "アポ獲得条件", desc: "管理者が書いた条件に当てはまる＝今かける理由がある" },

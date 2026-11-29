@@ -11,10 +11,14 @@
 //   ・SF の状態が「アーカイブ」でも、アプローチ禁止に当たらなければ出す（アーカイブを理由に外さない）。
 //   ・外れたリードは消さない。印（mql）を持たせて「かける」に出さないだけ。管理者の絞り込みで理由が分かる。
 //
+// 2026-11-30 福井さん「MQL 定義を8つに」：アプローチ禁止（kinbot の名簿・SF）・MOCHICA ユーザー・使えない番号（SF の印・フリーダイヤルだけ・番号なし）・
+//   商談中・利用中の会社・実績ゼロ帯のリード元だけにした。コンバート済み・オプトアウト・退職・失注理由・14日以内の接触では外さない
+//   （かけてよいかどうかを広く取り、細かい外し方は流れの段3「かけられる」で管理者が選ぶ）。名簿と MOCHICA ユーザーは呼ぶ側（名簿・BALES の印）で見る。
+//
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 
-// 計算のしかたを変えたら上げる（上がると、次に読んだときに全部やり直す）
-export const MQL_V = 1;
+// 計算のしかたを変えたら上げる（上がると、次に読んだときに全部やり直す）。2＝8つの定義（2026-11-30）
+export const MQL_V = 2;
 
 const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
 const DAY = 86400e3;
@@ -59,17 +63,14 @@ const has = (S, v) => S.has(nk(v).toLowerCase());
 // 外れた理由（管理者の絞り込み「MQL 外の理由」に出す名前）。上から重い順
 export const MQL_WHY = {
   ban: "アプローチ禁止（SF）",
-  converted: "SF でコンバート済み",
-  optout: "オプトアウト",
-  retire: "担当者が退職",
   phone_sf: "SF で使えない番号の印（電話の除外・現アナ）",
   phone_free: "フリーダイヤル（0120・0800）しか無い",
   phone_none: "発信できる番号が無い",
   account: "商談中・利用中の会社（SF の取引先）",
   source: "実績ゼロ帯のリード元（展示会など）",
-  lost: "失注理由が機能面・価格など",
-  touched: "ほかの人が14日以内に SF で接触",
 };
+// 前の版（MQL_V 1）で付けた印のうち、今の定義に残っている理由だけを見る（夜に付け直すまでの間、古い理由で外さないため）
+export function mqlWhyNow(why) { return (Array.isArray(why) ? why : []).filter((w) => Object.prototype.hasOwnProperty.call(MQL_WHY, w)); }
 export const MQL_OK_LABEL = "MQL（かけるに出る）";
 export const MQL_NONE_LABEL = "まだ判定していない";
 
@@ -147,11 +148,6 @@ export function mqlOf(x = {}, now = new Date()) {
   const why = [];
   // M1：アプローチ禁止（名簿でも毎回はじいているが、理由が分かるように印にも残す）
   if (S && nk(S.Ban_Type__c) && !NOT_BAN.test(nk(S.Ban_Type__c))) why.push("ban");
-  // M2：コンバート済み（重複で止めたものは呼ぶ側の dup_of で外れている）
-  if (S && S.IsConverted === true) why.push("converted");
-  // M3：オプトアウト・担当者の退職（SF に無いリードは「印なし」と同じ）
-  if (S && S.Mochica_optout_check__c === true) why.push("optout");
-  if (S && S.Retire_check__c === true) why.push("retire");
   // M4：発信できる番号がある（ほかの番号が生きていれば、その番号で出す）
   const ph = phoneJudge(phoneCands(x), S, x.lastOutcome);
   if (!ph.ok) why.push(ph.why);
@@ -160,19 +156,11 @@ export function mqlOf(x = {}, now = new Date()) {
   // M6：実績ゼロ帯のリード元ではない（分からないものは外さない）
   const es = effectiveSource(x);
   if (es.known && has(ZERO, es.v)) why.push("source");
-  // M7：かけても戻らない失注理由ではない（理由が空は出す）
+  // 失注理由（M7）は外す条件から外した（2026-11-30）。並びの点には使う
   const lostReason = nk((S && S.Lostopp_reason1__c) || (x.seg && x.seg.lost && x.seg.lost.reason !== "理由なし" ? x.seg.lost.reason : ""));
-  if (lostReason && has(DEAD, lostReason)) why.push("lost");
-  // M9：ほかの人が14日以内に人の手で触っていない（MA を含まない最終活動日。MOCHICALL で同じ日以降にかけていれば自分たちの分）
-  let until = null;
-  const act = /^\d{4}-\d{2}-\d{2}/.test(String((S && S.Last_ActiveDate__c) || "")) ? String(S.Last_ActiveDate__c).slice(0, 10) : "";
-  if (act) {
-    const end = Date.parse(`${act}T00:00:00+09:00`) + 14 * DAY;
-    const mine = x.lastAt ? jstYmd(x.lastAt) : "";
-    if (end > now.getTime() && (!mine || mine < act)) { why.push("touched"); until = new Date(end).toISOString(); }
-  }
+  // M9（14日以内の接触）も外す条件から外した（2026-11-30）。until は前の版との形をそろえるため残す（いつも null）
+  const until = null;
   const ok = why.length === 0;
-  if (ok || why.some((w) => w !== "touched")) until = null;
   // 並びの点の材料（時間で変わる点は rank のときに now で計算する）
   const lostDate = nk((S && S.LostOpp_lostdate__c) || (x.seg && x.seg.lost && x.seg.lost.date) || "").slice(0, 10);
   const p = {};
@@ -188,7 +176,7 @@ export function mqlOf(x = {}, now = new Date()) {
 
 // ---- まだ MOCHICALL に入っていない BALES の行の判定（手持ち300件・今日の100件を選ぶとき）（2026-11-27） ----
 //   MOCHICALL に入った会社は夜に SF の項目（オプトアウト・退職など）まで読んで印を付けるが、入る前の行にはそれが無い。
-//   そこで BALES の行に付いている SF の値（アプローチ禁止の種類・コンバート・失注理由）と、電話・リード元・商談中の会社だけで見る。
+//   そこで BALES の行に付いている SF の値（アプローチ禁止の種類）と、電話・リード元・商談中の会社だけで見る。
 //   分からないもの（SF の項目が無い）は外さない＝あとで MOCHICALL に入ってから、いつもの判定で外れる。
 //   d：BALES の行の data（電話・リード元・会社名の列だけでよい）。lead：行の sf.lead（日本語の見出しで持っている）
 export function mqlOfBales({ d, lead, busyAcct } = {}, now = new Date()) {
@@ -197,7 +185,6 @@ export function mqlOfBales({ d, lead, busyAcct } = {}, now = new Date()) {
   const m = mqlOf({ src: "bales", seg: { source: nk(D["leadSources.0.name"]) || "Bales（ソースなし）", lost: reason ? { reason } : null }, data: D, busyAcct }, now);
   const pre = [];
   const ban = nk(L["アプローチ禁止の種類"]); if (ban && !NOT_BAN.test(ban)) pre.push("ban");
-  if (L.converted === true) pre.push("converted");
   return pre.length ? { ...m, ok: false, why: [...pre, ...m.why], until: null } : m;
 }
 

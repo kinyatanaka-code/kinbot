@@ -1,7 +1,7 @@
 // 流れの段4〜6（server/mcicp.js）の判定の試験（2026-11-29 福井さん）。DB も通信も使わない。
 //   node dev/mcicp_check.mjs
 import assert from "node:assert/strict";
-import { icpAttrs, icpOut, icpScore, compileCond, condVars, stageOf, funnelOf, cleanCfg, ICP_DEFAULT, COND_DEFAULT, empBand, hireBand, needsOf } from "../server/mcicp.js";
+import { icpAttrs, icpOut, icpScore, compileCond, condVars, stageOf, preApply, CALL_RULES, funnelOf, cleanCfg, ICP_DEFAULT, COND_DEFAULT, empBand, hireBand, needsOf } from "../server/mcicp.js";
 
 let n = 0, failed = 0;
 const t = (name, fn) => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").join("\n    ")}`); } };
@@ -85,6 +85,22 @@ t("流れの数え上げ：段ごとの件数・落ちた件数・理由の上�
   assert.deepEqual(f.map((x) => x.n), [6, 5, 4, 4, 3, 2, 1]);
   assert.deepEqual(f.map((x) => x.drop), [0, 1, 1, 0, 1, 1, 1]);
   assert.equal(f[1].top[0].why, "MQL 外"); assert.equal(f[6].top[0].why, "まだ配っていない"); assert.equal(f[0].no, 1);
+});
+
+t("段3の外す条件（2026-11-30）：既定は全部オン・前の設定（call が無い）も全部オン・オフにした条件では外さない", () => {
+  assert.deepEqual(Object.values(cfg.call), CALL_RULES.map(() => true));
+  const old = cleanCfg({ out: { kobu: false } }); assert.deepEqual(Object.values(old.call), CALL_RULES.map(() => true));
+  const pre = { st: 2, flags: ["rej", "arch"] };
+  assert.deepEqual(preApply(pre, cfg), { st: 2, drop: "お断り" });
+  assert.deepEqual(preApply(pre, cleanCfg({ call: { rej: false } })), { st: 2, drop: "アーカイブ・リサイクル" });
+  assert.equal(preApply(pre, cleanCfg({ call: { rej: false, arch: false } })), null);
+  // MQL で落ちたもの（段1止まり）は段3の設定に関係なくそのまま
+  assert.deepEqual(preApply({ st: 1, drop: "アプローチ禁止（SF）" }, cleanCfg({ call: {} })), { st: 1, drop: "アプローチ禁止（SF）" });
+  assert.equal(preApply(null, cfg), null);
+  // 段3を通れば段4以降の判定に進む
+  const a = icpAttrs({ hires: 15, empText: "120名" });
+  assert.equal(stageOf(preApply(pre, cleanCfg({ call: { rej: false, arch: false } })), a, cfg, () => true, {}).st >= 3, true);
+  assert.equal(stageOf(preApply(pre, cfg), a, cfg, () => true, {}).st, 2);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

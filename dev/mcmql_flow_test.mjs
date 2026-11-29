@@ -173,11 +173,11 @@ for (let i = 0; i < idsA.length; i++) await q(`UPDATE mc_call_leads SET sf_lead_
 const NOW = Date.now(); const ago = (d) => new Date(NOW - d * 864e5).toISOString().slice(0, 10);
 for (let i = 0; i < idsA.length - 1; i++) FAKE.leads.set(sfId(i), { Id: sfId(i), IsConverted: false, Status: "未対応", LeadSource: "アウトバウンド", Phone: `03-2${pad(i, 3)}-${pad(i + 1000, 4)}` });
 const special = {
-  1: { Mochica_optout_check__c: true },                 // M3 オプトアウト
-  2: { Retire_check__c: true },                         // M3 退職
+  1: { Mochica_optout_check__c: true },                 // オプトアウト：2026-11-30 の8つの定義では外さない
+  2: { Retire_check__c: true },                         // 退職：同じく外さない
   3: { Status: "アーカイブ" },                           // 出す（オーナー決定）
   4: { LeadSource: "HR-EXPO" },                         // M6 実績ゼロ帯
-  5: { Lostopp_reason1__c: "価格", LostOpp_lostdate__c: ago(200) },   // M7
+  5: { Lostopp_reason1__c: "価格", LostOpp_lostdate__c: ago(200) },   // 失注理由：同じく外さない
   6: { relationacctID__c: "001000000000BSY" },          // M5 商談中の取引先
   7: { Lostopp_reason1__c: "タイミング・検討時期", LostOpp_lostdate__c: ago(40) },   // 出す・並びの点が上がる
 };
@@ -204,8 +204,8 @@ await t("夜の読み直し：SF に結びついた203件を200件ずつ（SF �
   assert.equal(+r.read, 203); assert.equal(+r.judged, 203);
 });
 const mqlOfId = async (id) => (await q(`SELECT mql FROM mc_call_leads WHERE id=$1`, [id])).rows[0].mql;
-await t("印：オプトアウト・退職・実績ゼロ帯のリード元・戻らない失注理由・商談中の会社は外れる。アーカイブ・時期の失注・SF で見つからないものは出す", async () => {
-  const want = { 0: [], 1: ["optout"], 2: ["retire"], 3: [], 4: ["source"], 5: ["lost"], 6: ["account"], 7: [], 202: [] };
+await t("印：実績ゼロ帯のリード元・商談中の会社は外れる。オプトアウト・退職・失注理由・アーカイブ・時期の失注・SF で見つからないものは出す（2026-11-30 の8つの定義）", async () => {
+  const want = { 0: [], 1: [], 2: [], 3: [], 4: ["source"], 5: [], 6: ["account"], 7: [], 202: [] };
   for (const [i, why] of Object.entries(want)) { const m = await mqlOfId(idsA[+i]); assert.deepEqual(m.why, why, `#${i}：${JSON.stringify(m)}`); assert.equal(m.ok, !why.length, `#${i}`); }
 });
 await t("「かける」：外れたリードは出ない・消えない。並びは時期の失注（点が高い）が先", async () => {
@@ -214,15 +214,15 @@ await t("「かける」：外れたリードは出ない・消えない。並�
   await q(`UPDATE mc_call_leads SET done=true WHERE list_id=$1`, [LB]);
   const j = await call(I, "GET", "/api/mccall/queue");
   const got = new Set(j.items.map((x) => x.id));
-  for (const i of [0, 3, 7, 202]) assert.ok(got.has(idsA[i]), `#${i} が「かける」に出ない`);
-  for (const i of [1, 2, 4, 5, 6]) assert.ok(!got.has(idsA[i]), `#${i} が「かける」に出ている`);
+  for (const i of [0, 1, 2, 3, 5, 7, 202]) assert.ok(got.has(idsA[i]), `#${i} が「かける」に出ない`);
+  for (const i of [4, 6]) assert.ok(!got.has(idsA[i]), `#${i} が「かける」に出ている`);
   assert.equal(j.items[0].id, idsA[7], `先頭は時期の失注（#7）のはず：${j.items.map((x) => x.id)}`);
   assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE list_id=$1`, [LA])).rows[0].count, 203, "行は消えていない");
 });
 await t("管理者：状態に外れた数と理由、「MQL 外の理由」の軸に理由ごとの数", async () => {
   const s = await call(A, "GET", "/api/mccall/mql/status");
-  assert.equal(s.out, 5, JSON.stringify(s)); assert.equal(s.gate, true);
-  assert.deepEqual(s.why.map((x) => x.k).sort(), ["account", "lost", "optout", "retire", "source"]);
+  assert.equal(s.out, 2, JSON.stringify(s)); assert.equal(s.gate, true);
+  assert.deepEqual(s.why.map((x) => x.k).sort(), ["account", "source"]);
   const g = await call(A, "POST", `/api/mccall/lists/${LA}/segments`, { filters: {} });
   const dim = g.dims && g.dims.mql; assert.ok(dim, `mql の軸が無い：${Object.keys(g.dims || {})}`);
   out.push(`    （「MQL 外の理由」の軸：${JSON.stringify(dim).slice(0, 300)}）`);
@@ -282,18 +282,18 @@ await brow("r1", { companyTel1: "03-1000-0001", "leadSources.0.name": "アウト
 await brow("r2", { companyTel1: "0120-111-222" });                                          // フリーダイヤルしか無い
 await brow("r3", { companyTel1: "03-1000-0003", "leadSources.0.name": "HR-EXPO" });          // 実績ゼロ帯のリード元
 await brow("r4", { companyTel1: "03-1000-0004" }, { sf: { lead: { "アプローチ禁止の種類": "電話NG" } } });   // 行に付いた SF の値でアプローチ禁止
-await brow("r5", { companyTel1: "03-1000-0005" });   // MOCHICALL の印（オプトアウト）で外れる
+await brow("r5", { companyTel1: "03-1000-0005" });   // MOCHICALL の印（商談中の会社）で外れる
 await brow("r6", { companyTel1: "0120-111-666" });   // その場の判定なら外れるが、MOCHICALL の印（受付で直通を聞いた）は出す → 印を先に使う
 await brow("u1", { companyTel1: "03-1000-0011" }, { mine: false });   // 未割り振り：補充で配られる
 await brow("u2", {}, { mine: false });                                // 未割り振り：番号が無いので配らない
 await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, mql) VALUES ($1,'bales',$2,'株式会社 r5','03-1000-0005',$3), ($1,'bales',$4,'株式会社 r6','0120-111-666',$5)`,
-  [LA, `${TL}|r5`, JSON.stringify({ v: 1, ok: false, why: ["optout"], until: null }), `${TL}|r6`, JSON.stringify({ v: 1, ok: true, why: [], until: null })]);
+  [LA, `${TL}|r5`, JSON.stringify({ v: 2, ok: false, why: ["account"], until: null }), `${TL}|r6`, JSON.stringify({ v: 1, ok: true, why: [], until: null })]);
 await t("今日の100件：MQL で外れる行は手持ちにも今日の分にも入らず、補充の候補からも外す。外した行は消さず担当もそのまま。理由ごとの数を残す", async () => {
   const td = await dbm.mcBalesToday(TL, { col: "operatorName", val: ME, rebuild: true });
   const keys = new Set(td.keys);
   for (const k of ["r1", "r6", "u1"]) assert.ok(keys.has(k), `${k} が今日の分に無い：${[...keys]}`);
   for (const k of ["r2", "r3", "r4", "r5", "u2"]) assert.ok(!keys.has(k), `${k} が今日の分に入っている`);
-  assert.deepEqual(td.mql, { hold_out: 4, why: { phone_free: 1, source: 1, ban: 1, optout: 1 }, refill_out: 1 }, JSON.stringify(td.mql));
+  assert.deepEqual(td.mql, { hold_out: 4, why: { phone_free: 1, source: 1, ban: 1, account: 1 }, refill_out: 1 }, JSON.stringify(td.mql));
   assert.equal(td.hold, 3, `手持ち：${td.hold}`);
   const r = (await q(`SELECT row_key, assign_name FROM mochica_bales_rows WHERE list_key=$1 ORDER BY row_key`, [TL])).rows;
   assert.equal(r.length, 8, "行は消えていない");
@@ -305,15 +305,15 @@ await t("MQL 外の理由の API：BALES のリスト（行ごとの理由）と
   const b = await call(A, "GET", `/api/mccall/mql/out?bales=${TL}`);
   assert.equal(b.scope, "bales"); assert.equal(b.total, 8); assert.equal(b.out, 5, JSON.stringify(b));
   assert.deepEqual(b.rows.map((x) => x.row_key).sort(), ["r2", "r3", "r4", "r5", "u2"]);
-  const r5 = b.rows.find((x) => x.row_key === "r5"); assert.equal(r5.by, "MOCHICALL"); assert.deepEqual(r5.labels, ["オプトアウト"]);
+  const r5 = b.rows.find((x) => x.row_key === "r5"); assert.equal(r5.by, "MOCHICALL"); assert.deepEqual(r5.labels, ["商談中・利用中の会社（SF の取引先）"]);
   assert.equal(b.rows.find((x) => x.row_key === "r4").by, "BALES");
   // 担当で絞る：u2 は配っていないので、本人の分は r2〜r5 の4件
   const me = await call(A, "GET", `/api/mccall/mql/out?bales=${TL}&name=${encodeURIComponent(ME)}`);
   assert.equal(me.out, 4, JSON.stringify(me.rows));
   const m = await call(A, "GET", `/api/mccall/mql/out?list=${LA}&limit=3`);
-  assert.equal(m.scope, "mochicall"); assert.equal(m.out, 6, JSON.stringify(m)); assert.equal(m.rows.length, 3);
-  assert.deepEqual(m.why.map((x) => x.k).sort(), ["account", "lost", "optout", "retire", "source"]);
-  assert.equal(m.why.find((x) => x.k === "optout").n, 2);
+  assert.equal(m.scope, "mochicall"); assert.equal(m.out, 3, JSON.stringify(m)); assert.equal(m.rows.length, 3);
+  assert.deepEqual(m.why.map((x) => x.k).sort(), ["account", "source"]);
+  assert.equal(m.why.find((x) => x.k === "account").n, 2);
   const rj = await call(I, "GET", `/api/mccall/mql/out?list=${LA}`, null, true); assert.equal(rj.status, 403, "管理者だけ");
   out.push(`    （BALES のリストの理由：${JSON.stringify(b.why)}）`);
 });

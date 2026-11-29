@@ -155,18 +155,30 @@ await t("流れ：7段の件数・落ちた件数・理由の上位（段7＝段
   assert.equal(F.steps[6].top[0].why, "まだ配っていない");
   assert.ok(F.cfg && F.cfg.cond && F.fields && F.fields.icp_score, "管理者に設定が返らない");
 });
-await t("段で見る：かけられるリスト（段3まで）の件数と、それを分けた温度・ステージ。表も同じ会社だけ", async () => {
+await t("段で見る：MQL 適合リスト（段2まで）の件数と、それを分けた温度・ステージ。表も同じ会社だけ（2026-11-30 総数を MQL 適合に）", async () => {
   const j = await call(A, "GET", "/api/mochica/bales/tiers");
-  assert.equal(j.total, 13); assert.ok(j.call, "かけられるリストが返らない");
-  assert.equal(j.call.total, F.steps[2].n, "流れの段3と数が合わない");
-  assert.equal(j.call.h_hot, 2); assert.equal(j.call.h_warm, 1); assert.equal(j.call.h_hot + j.call.h_warm + j.call.h_cold, j.call.total);
-  assert.equal(["nurture", "recycle", "archive", "other"].reduce((a, k) => a + j.call[`s_${k}`], 0), j.call.total);
-  const r = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&limit=100`);
-  assert.equal(r.total, j.call.total);
-  const keys = new Set(r.rows.map((x) => x.__key || x.row_key || x.key).filter(Boolean));
-  if (keys.size) for (const k of ["a5", "a6", "a11"]) assert.ok(!keys.has(k), `${k}（段3より前で落ちた）が表に出ている`);
-  const h = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&hot=hot&limit=100`);
+  assert.equal(j.total, 13); assert.ok(j.mql, "MQL 適合リストが返らない");
+  assert.equal(j.mql.total, F.steps[1].n, "流れの段2と数が合わない"); assert.equal(j.mql.total, 12);
+  assert.equal(j.mql.h_hot, 2); assert.equal(j.mql.h_warm, 1); assert.equal(j.mql.h_hot + j.mql.h_warm + j.mql.h_cold, j.mql.total);
+  assert.equal(["nurture", "recycle", "archive", "other"].reduce((a, k) => a + j.mql[`s_${k}`], 0), j.mql.total);
+  const r = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=mql&limit=100`);
+  assert.equal(r.total, j.mql.total);
+  const keys = new Set(r.rows.map((x) => x.__k).filter(Boolean));
+  assert.ok(!keys.has("a6"), "a6（MQL で落ちた）が表に出ている");
+  for (const k of ["a5", "a11"]) assert.ok(keys.has(k), `${k}（段3で落ちたが MQL は満たす）が表に無い`);
+  const h = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=mql&hot=hot&limit=100`);
   assert.equal(h.total, 2);
+  // かけられるリスト（段3まで）の表も前のまま使える
+  const c = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&limit=100`);
+  assert.equal(c.total, F.steps[2].n);
+});
+await t("段3の外す条件：お断りを外さない設定にすると、その場の件数で段3が1件増える。段の定義の表にも出る", async () => {
+  assert.deepEqual(F.callRules.map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold"]);
+  assert.equal(F.cfg.call.rej, true);
+  const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, call: { ...F.cfg.call, rej: false } } });
+  assert.equal(k.steps[2].n, F.steps[2].n + 1);
+  const d3 = F.defs.find((x) => x.no === 3); assert.ok(d3.rules.includes("お断り"));
+  assert.equal(F.defs.find((x) => x.no === 2).rules.length, 8, "MQL は8つ");
 });
 
 // ---------- 2. 条件の書き直し ----------

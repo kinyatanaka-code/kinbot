@@ -2,7 +2,7 @@
 //   外しすぎると「かける」が空になり、外し忘れるとかけてはいけない会社にかかるので、両方を見る。
 //   SF 立ち上げの判定（重複の見つけ方・作る中身）も、禁止名簿と同じ鍵（server/db.js）で確かめる
 import assert from "node:assert/strict";
-import { mqlOf, mqlOfBales, mqlPoints, phoneJudge, phoneCands, effectiveSource, hiresLow, sfxOf, buildIndex, matchLead, leadFields, personName, planCsv, MQL_SF_FIELDS, ZERO_SOURCES } from "../server/mcmql.js";
+import { mqlOf, mqlOfBales, mqlPoints, phoneJudge, phoneCands, effectiveSource, hiresLow, sfxOf, buildIndex, matchLead, leadFields, personName, planCsv, MQL_SF_FIELDS, ZERO_SOURCES, MQL_WHY, MQL_V, mqlWhyNow } from "../server/mcmql.js";
 import { rankQueue } from "../server/mccadence.js";
 import { approachKeys } from "../server/db.js";
 
@@ -15,12 +15,13 @@ t("SF の印が何も無く、番号があれば出す（いまの量を割ら�
   const m = ok({ src: "sf", sfx: SF() });
   assert.equal(m.ok, true); assert.deepEqual(m.why, []); assert.equal(m.until, null);
 });
-t("M1〜M3：アプローチ禁止・コンバート済み・オプトアウト・退職は出さない。「解除」は禁止ではない", () => {
+t("M1：アプローチ禁止は出さない。「解除」は禁止ではない。コンバート済み・オプトアウト・退職では外さない（2026-11-30 の8つの定義）", () => {
   assert.deepEqual(ok({ sfx: SF({ Ban_Type__c: "競合" }) }).why, ["ban"]);
   assert.equal(ok({ sfx: SF({ Ban_Type__c: "解除" }) }).ok, true);
-  assert.deepEqual(ok({ sfx: SF({ IsConverted: true }) }).why, ["converted"]);
-  assert.deepEqual(ok({ sfx: SF({ Mochica_optout_check__c: true }) }).why, ["optout"]);
-  assert.deepEqual(ok({ sfx: SF({ Retire_check__c: true }) }).why, ["retire"]);
+  assert.equal(ok({ sfx: SF({ IsConverted: true }) }).ok, true);
+  assert.equal(ok({ sfx: SF({ Mochica_optout_check__c: true }) }).ok, true);
+  assert.equal(ok({ sfx: SF({ Retire_check__c: true }) }).ok, true);
+  assert.deepEqual(Object.keys(MQL_WHY), ["ban", "phone_sf", "phone_free", "phone_none", "account", "source"]);
   // SF に無いリード（CSV・DOC）は「印なし」と同じ
   assert.equal(ok({ src: "csv", seg: { source: "展示会リスト" } }).ok, true);
 });
@@ -70,10 +71,10 @@ t("M6：実績ゼロ帯の16のリード元・SF でリード元が空は出さ�
   // SF に結びついていても、SF で見つからなかったリードは SF に無いのと同じ
   assert.equal(effectiveSource({ sfx: { _missing: true }, seg: { source: "Sitoke" }, src: "bales" }).v, "Sitoke");
 });
-t("M7：失注理由が機能面・価格・親会社の意向・LINENG・運用イメージなら出さない。理由が空は出す", () => {
-  for (const r of ["機能面", "価格", "親会社の意向", "LINENG", "運用イメージ"]) assert.deepEqual(ok({ sfx: SF({ Lostopp_reason1__c: r }) }).why, ["lost"], r);
+t("失注理由（前の M7）では外さない（2026-11-30 の8つの定義）", () => {
+  for (const r of ["機能面", "価格", "親会社の意向", "LINENG", "運用イメージ"]) assert.equal(ok({ sfx: SF({ Lostopp_reason1__c: r }) }).ok, true, r);
   assert.equal(ok({ sfx: SF({ Lostopp_reason1__c: "検討時期相違" }) }).ok, true);
-  assert.deepEqual(ok({ src: "sf", seg: { source: "失注リサイクル", lost: { reason: "価格", date: "2024-01-01" } } }).why, ["lost"]);
+  assert.equal(ok({ src: "sf", seg: { source: "失注リサイクル", lost: { reason: "価格", date: "2024-01-01" } } }).ok, true);
   assert.equal(ok({ src: "sf", seg: { source: "失注リサイクル", lost: { reason: "理由なし" } } }).ok, true);
 });
 t("M8 は入れない：FS が追っている失注（次回アクション日が未来）でも出す（オーナー決定）", () => {
@@ -82,15 +83,15 @@ t("M8 は入れない：FS が追っている失注（次回アクション日�
   assert.equal(MQL_SF_FIELDS.includes("Lostopp_nextaction__c"), true);
   assert.equal(ok({ sfx: SF({ Lostopp_nextaction__c: "2124-03-01" }) }).ok, true);
 });
-t("M9：ほかの人が14日以内に SF で接触したら、14日たつまで出さない（MOCHICALL で同じ日以降にかけていれば自分たちの分）", () => {
+t("14日以内の接触（前の M9）では外さない。until はいつも null（2026-11-30 の8つの定義）", () => {
   const m = ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20" }) });
-  assert.deepEqual(m.why, ["touched"]); assert.equal(m.until, new Date("2026-12-04T00:00:00+09:00").toISOString());
-  assert.equal(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-09" }) }).ok, true);   // 15日前
-  assert.deepEqual(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-11" }) }).why, ["touched"]);   // 13日前
-  assert.equal(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20" }), lastAt: "2026-11-20T06:00:00Z" }).ok, true);
-  assert.deepEqual(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20" }), lastAt: "2026-11-19T06:00:00Z" }).why, ["touched"]);
-  // ほかにも理由があれば until は付けない（時間がたっても出さない）
-  assert.equal(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20", Retire_check__c: true }) }).until, null);
+  assert.equal(m.ok, true); assert.equal(m.until, null);
+  assert.equal(ok({ sfx: SF({ Last_ActiveDate__c: "2026-11-20" }), lastAt: "2026-11-19T06:00:00Z" }).ok, true);
+});
+t("前の版の印は、今の定義に残る理由だけで見る（mqlWhyNow）", () => {
+  assert.deepEqual(mqlWhyNow(["touched", "optout", "source", "lost", "ban"]), ["source", "ban"]);
+  assert.deepEqual(mqlWhyNow(null), []);
+  assert.equal(MQL_V >= 2, true);
 });
 t("並びの点：失注の新しさ・失注理由・前回の結果・MA・採用人数・リード元・受付ブロック", () => {
   const p = (sfx, l = {}) => mqlPoints(ok({ sfx: SF(sfx) }), l, NOW);
@@ -182,8 +183,8 @@ t("BALES の行（MOCHICALL に入る前）：電話・リード元・行に付�
   assert.equal(mqlOfBales({ d: { companyTel1: "03-1234-5678" } }).ok, true);
   assert.deepEqual(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { "アプローチ禁止の種類": "電話NG" } }).why, ["ban"]);
   assert.equal(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { "アプローチ禁止の種類": "なし" } }).ok, true);
-  assert.deepEqual(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { converted: true } }).why, ["converted"]);
-  assert.deepEqual(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { "失注商談失注理由大": "価格" } }).why, ["lost"]);
+  assert.equal(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { converted: true } }).ok, true);
+  assert.equal(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, lead: { "失注商談失注理由大": "価格" } }).ok, true);
   assert.deepEqual(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, busyAcct: true }).why, ["account"]);
   // 個人の携帯（personalTel）が生きていれば出す
   assert.equal(mqlOfBales({ d: { companyTel1: "0120-111-222", personalTel: "090-1234-5678" } }).ok, true);

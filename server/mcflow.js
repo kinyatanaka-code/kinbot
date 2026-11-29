@@ -3,7 +3,7 @@
 // 流れ：全件統合 → MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
 //   数える単位はリスト管理の行（mochica_bales_rows）。件数は統合リード（会社名・電話の末尾10けたで1件にまとめた代表の行）で出す。
 //   今日の100件・手持ち300件・「かける」に入る行と同じ単位にしないと、流れの件数と配れる件数が合わないため。
-//   段2・段3は今の決まり（MQL・かけられる）をそのまま使い、段4〜6は server/mcicp.js で判定する。
+//   段2（MQL）は決まった8つの条件、段3（かけられる）は管理者が選んだ外す条件（cfg.call）、段4〜6は server/mcicp.js で判定する。
 //   行ごとの段は mc_flow_rows に入れる（今日の100件の枠を決める db.js mcTodayHold と、切り口タブの「段で絞る」が読む）。
 // 数え直すとき：流れの画面を開いたとき（10分ためる）・条件を保存したとき・今日の100件を作るときに6時間より古いとき。
 //   新しい定期処理は足していない（費用のルール）。AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
@@ -13,13 +13,13 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { dbPool, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff,
+import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, BALES_NONE } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
-import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, compileCond, funnelOf, FIELDS, OUT_RULES, ATTR_LABEL, ATTR_VALUES, STEPS } from "./mcicp.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, OUT_RULES, CALL_RULES, ATTR_LABEL, ATTR_VALUES, STEPS } from "./mcicp.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
@@ -59,23 +59,23 @@ export async function loadCfg(force = false) {
 const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }; } catch (e) { return { fn: () => false, err: e.message }; } };
 
 // ---- 1行ぶんの値をそろえる（段2・段3の理由、ICP の属性、条件の値） ----
-// 段2・3で落ちる理由（判定の順）。段の定義の表（画面）にも同じ文を出すので、ここで1か所にまとめる
-const PRE_WHY = {
-  ng: "アプローチ禁止（kinbot の名簿）", mcu: "MOCHICA ユーザー（受注済み）",
-  apo: "アポ獲得済み", done: "MOCHICALL で終わった（お断り・アポなど）", rej: "お断り", arch: "アーカイブ・リサイクル",
-  eout: "従業員99人以下（リスト管理の対象外）", whold: "検討時期待ち（2か月より先）",
-};
+// 段2で落ちる理由（判定の順）。段の定義の表（画面）にも同じ文を出すので、ここで1か所にまとめる。
+//   MQL は8つ（2026-11-30 福井さん）：kinbot の名簿のアプローチ禁止・MOCHICA ユーザー＋ mcmql.js の6つ（SF のアプローチ禁止・番号3つ・商談中の会社・ゼロ帯のリード元）
+const PRE_WHY = { ng: "アプローチ禁止（kinbot の名簿）", mcu: "MOCHICA ユーザー（受注済み）" };
+// 段3の条件に当たるかの印は全部付けておき、どれで外すかは設定（cfg.call）で決める（mcicp.js preApply）。
+//   こうすると、管理者が段3の条件を変えたときも DB を読み直さずにその場で数え直せる
 function preOf(r, mq, mc) {
   if (r.ng) return { st: 1, drop: PRE_WHY.ng };
   if (r.mcu) return { st: 1, drop: PRE_WHY.mcu };
-  if (mq) { const w = (mq.why || [])[0]; return { st: 1, drop: MQL_WHY[w] || w || "MQL 外" }; }
-  if (r.apo) return { st: 2, drop: PRE_WHY.apo };
-  if (mc && mc.done) return { st: 2, drop: PRE_WHY.done };
-  if (r.rej) return { st: 2, drop: PRE_WHY.rej };
-  if (r.arch || r.sfarch) return { st: 2, drop: PRE_WHY.arch };
-  if (r.eout) return { st: 2, drop: PRE_WHY.eout };
-  if (mc && mc.whold) return { st: 2, drop: PRE_WHY.whold };
-  return null;
+  if (mq && mq.why && mq.why.length) { const w = mq.why[0]; return { st: 1, drop: MQL_WHY[w] || w || "MQL 外" }; }
+  const flags = [];
+  if (r.apo) flags.push("apo");
+  if (mc && mc.done) flags.push("done");
+  if (r.rej) flags.push("rej");
+  if (r.arch || r.sfarch) flags.push("arch");
+  if (r.eout) flags.push("eout");
+  if (mc && mc.whold) flags.push("whold");
+  return flags.length ? { st: 2, flags } : null;
 }
 // 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段4〜6はいまの設定から作る（管理者が直すと変わる）
 function defsOf(cfg) {
@@ -83,8 +83,8 @@ function defsOf(cfg) {
   return [
     { no: 1, rules: [], data: "リスト管理の全取り込み（SF・BALES・CSV）。会社名の正規化と電話の末尾10けたで1社1件にまとめる" },
     { no: 2, rules: [PRE_WHY.ng, PRE_WHY.mcu, ...Object.values(MQL_WHY)],
-      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・コンバート・オプトアウト・退職・電話の除外・取引先の状況・リード元・失注理由・最終活動日" },
-    { no: 3, rules: [PRE_WHY.apo, PRE_WHY.done, PRE_WHY.rej, PRE_WHY.arch, PRE_WHY.eout, PRE_WHY.whold],
+      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元" },
+    { no: 3, rules: CALL_RULES.filter((r) => (cfg.call || {})[r.k]).map((r) => r.label), note: CALL_RULES.some((r) => !(cfg.call || {})[r.k]) ? `外していない条件：${CALL_RULES.filter((r) => !(cfg.call || {})[r.k]).map((r) => r.label).join("・")}` : "",
       data: "リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・SF のステータス・MOCHICALL の終わった印・ヒアリングの検討時期" },
     { no: 4, rules: OUT_RULES.filter((r) => on[r.k]).map((r) => r.label), note: "分からない（不明）の会社はまだ外さない",
       data: "業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
@@ -160,7 +160,7 @@ export function flowRun(why = "", deps = {}) {
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: tg > 0 ? tg : firstNum(m && m.rhc) || firstNum(y && y.ph) || firstNum(d["採用人数"]),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
         const base = baseOf(r, seg, m, now);
-        const s = stageOf(pre, a, cfg, cond.fn, base);
+        const s = stageOf(preApply(pre, cfg), a, cfg, cond.fn, base);
         outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni);
         if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
           cn: d.companyName || d["会社名"] || "", lid: r.sl && r.sl.id ? String(r.sl.id) : "", ap: base.apo_rate });
@@ -178,7 +178,7 @@ export function flowRun(why = "", deps = {}) {
         await c.query(`INSERT INTO mc_flow_rows (list_key, row_key, st, icp, band, drop, uni) SELECT * FROM unnest($1::text[], $2::text[], $3::smallint[], $4::smallint[], $5::text[], $6::text[], $7::boolean[])
           ON CONFLICT (list_key, row_key) DO NOTHING`, [sl(outL), sl(outK), sl(outS), sl(outI), sl(outB), sl(outD), sl(outU)]);
       }
-      await c.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms) VALUES (1, now(), $1, $2) ON CONFLICT (id) DO UPDATE SET made_at = EXCLUDED.made_at, n = EXCLUDED.n, ms = EXCLUDED.ms`, [total, Date.now() - t0]);
+      await c.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms, v) VALUES (1, now(), $1, $2, $3) ON CONFLICT (id) DO UPDATE SET made_at = EXCLUDED.made_at, n = EXCLUDED.n, ms = EXCLUDED.ms, v = EXCLUDED.v`, [total, Date.now() - t0, FLOW_V]);
       await c.query("COMMIT");
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
     _snap = { at: Date.now(), items: keep, total, cfgErr: cond.err };
@@ -194,7 +194,7 @@ async function snap(deps, fresh = false) {
 }
 // 段4〜6だけを、覚えている行で数え直す（条件を書き直している途中の「その場の件数」）
 function restage(items, cfg, fn) {
-  return items.map((x) => { const s = stageOf(x.pre, x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
+  return items.map((x) => { const s = stageOf(preApply(x.pre, cfg), x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
 }
 const stepsOf = (items) => funnelOf(items.map((x) => ({ st: x.st, drop: x.drop, asg: !!x.asg })));
 
@@ -303,7 +303,7 @@ export function registerMcFlow(app, deps) {
     const { cfg, by, at } = await loadCfg();
     const admin = !!isAdmin(req);
     res.json({ ok: true, at: S.at, total: S.total, uni: S.items.length, steps: stepsOf(S.items), defs: defsOf(cfg), admin, cfgErr: S.cfgErr || "",
-      ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, outRules: OUT_RULES, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
+      ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, outRules: OUT_RULES, callRules: CALL_RULES, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
   }));
   // 条件を書き直している途中の件数（保存しない）。条件が読めなければ 400 でどこが悪いかを返す
   app.post("/api/mccall/flow/test", adminOnly(async (req, res) => {

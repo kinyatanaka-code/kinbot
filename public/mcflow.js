@@ -1,6 +1,6 @@
 // リードの流れ7段（切り口タブの上）・流れの条件を直す窓・インサイドに配る窓（2026-11-29 福井さん）
-//   流れ：全件統合 → MQL → かけられる（画面では「総合リード → かけられるリスト」の1つの箱）→ ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み（server/mcflow.js・server/mcicp.js）
-//   段を押すと、下の切り口をその段まで来た会社で絞る。管理者は「条件を直す」で段4〜6を書き直し、「この段を配る」でインサイドに配れる。
+//   流れ：全件統合 → MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み（server/mcflow.js・server/mcicp.js）
+//   段を押すと、下の切り口をその段まで来た会社で絞る。管理者は「条件を直す」で段3〜6を書き直し、「この段を配る」でインサイドに配れる。
 //   配る前に各人の持ち・今日の100件の内訳・見込みアポを見せ、確定は1回。直前の1回だけ取り消せる
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -47,46 +47,40 @@
     const sel = Number(o.stage) || 0, s = d.steps || [], cur = s.find((x) => x.no === sel);
     const drop = !!(o.drop && cur && cur.no > 1), why = drop ? String(o.why || "") : "";
     const whyN = why && cur ? (cur.top.find((w) => w.why === why) || {}).n : null;
-    // 2026-11-30 福井さん「総合リードの段で総合リード→かけられるリストを出し、以下はかけられるリストを総数にした件数に」：
-    //   段1〜3（全件統合・MQL・かけられる）は1つの箱にまとめ、段4〜7には「かけられるの何%」を添える。
-    //   段の番号と絞り込み（stage 1〜7）は切り口・配る窓と同じまま使うので、ここでは見せ方だけ変える
-    const all = s[0] || { n: 0 }, mql = s[1] || { n: 0, drop: 0, top: [] }, call = s[2] || { n: 0, drop: 0, top: [] }, base = call.n;
-    const head = sel >= 1 && sel <= 3;
+    // 2026-11-30 福井さん「1〜3をひとまとまりにしないで」「総数は MQL 適合リストに」：段1〜7を1枚ずつ並べ、
+    //   段3〜7には「MQL 適合リストの何%」を添える（段3「かけられる」の外す条件は管理者が選ぶので、母数にはしない）
+    const all = s[0] || { n: 0 }, mql = s[1] || { n: 0, drop: 0, top: [] }, base = mql.n;
     const pct = (n) => (base ? `${Math.round((n / base) * 1000) / 10}%` : "-");
-    const cardA = `<button type="button" role="listitem" class="fl-st fl-st-a ${head ? (drop ? "on dropped" : "on") : ""}" data-fl-st="3" title="総合リード（${esc(all.desc || "")}）から、MQL で ${nf(mql.drop)}件・かけられないで ${nf(call.drop)}件を外したものが、かけられるリストです。押すと、かけられるリストで下の切り口を絞ります">
-          <span class="no wide">1–3</span><b>総合リード → かけられるリスト</b><span class="n">${nf(all.n)}<small>件</small><small class="ar">→</small>${nf(base)}<small>件</small></span><small class="dr">−${nf(all.n - base)}<span class="sub">（MQL 外 ${nf(mql.drop)}・かけられない ${nf(call.drop)}）</span></small></button>`;
-    const cardOf = (x) => `<button type="button" role="listitem" class="fl-st ${x.no === sel ? (drop ? "on dropped" : "on") : ""}" data-fl-st="${x.no}" title="${esc(x.desc)}\nかけられるリスト ${nf(base)}件のうち ${nf(x.n)}件（${pct(x.n)}）\n前の段から ${nf(x.drop)}件が落ちました">
-          <span class="no">${x.no}</span><b>${esc(x.name)}</b><span class="n">${nf(x.n)}<small>件</small></span><small class="sh">かけられるの ${pct(x.n)}</small><small class="dr">−${nf(x.drop)}</small></button>`;
-    // 段1〜3の箱を開いたときの切り替え：総合リード全件／かけられる／MQL で外れた／かけられないで外れた
-    const headSeg = () => {
-      const b = (k, on, label) => `<button type="button" data-fl-head="${k}" class="${on ? "on" : ""}">${label}</button>`;
-      return `<div class="ct-seg">${b("1", sel === 1 && !drop, `総合リード ${nf(all.n)}件`)}${b("3", sel === 3 && !drop, `かけられる ${nf(base)}件`)}${b("2d", sel === 2 && drop, `MQL で外れた ${nf(mql.drop)}件`)}${b("3d", sel === 3 && drop, `かけられないで外れた ${nf(call.drop)}件`)}</div>`;
-    };
+    const pctAll = (n) => (all.n ? `${Math.round((n / all.n) * 1000) / 10}%` : "-");
+    const share = (x) => (x.no === 1 ? "" : x.no === 2 ? `総合リードの ${pctAll(x.n)}` : `MQL 適合の ${pct(x.n)}`);
+    const nameOf = (x) => (x.no === 1 ? "総合リード" : x.no === 2 ? "MQL 適合リスト" : x.name);
+    const cardOf = (x) => `<button type="button" role="listitem" class="fl-st ${x.no === sel ? (drop ? "on dropped" : "on") : ""}" data-fl-st="${x.no}" title="${esc(x.desc)}${x.no >= 3 ? `
+MQL 適合リスト ${nf(base)}件のうち ${nf(x.n)}件（${pct(x.n)}）` : ""}${x.no > 1 ? `
+前の段から ${nf(x.drop)}件が落ちました` : ""}">
+          <span class="no">${x.no}</span><b>${esc(nameOf(x))}</b><span class="n">${nf(x.n)}<small>件</small></span>${x.no > 1 ? `<small class="sh">${share(x)}</small><small class="dr">−${nf(x.drop)}</small>` : ""}</button>`;
     const whyChips = (st, click) => st.top.length ? st.top.map((w) => click
       ? `<button type="button" class="fl-w ${w.why === why ? "on" : ""}" data-fl-why="${esc(w.why)}" title="${w.why === why ? "理由で絞るのをやめる" : "この理由で落ちた会社だけ"}">${esc(w.why)}<em>${nf(w.n)}</em></button>`
       : `<span class="fl-w">${esc(w.why)}<em>${nf(w.n)}</em></span>`).join("") : '<span class="mc-note">落ちた会社はありません</span>';
-    const curName = cur ? (cur.no === 1 ? "総合リード" : cur.no === 3 && !drop ? "かけられるリスト" : cur.name) : "";
+    const curName = cur ? nameOf(cur) : "";
     el.innerHTML = `<div class="fl-bar">
       <div class="fl-head"><h4>リードの流れ</h4><span class="mc-note">統合リード（リスト管理の全取り込みを1社1件に）で数えています・${esc(tm(d.at))}時点</span><span style="flex:1"></span>
         <button type="button" class="fl-ib ${defsOpen ? "on" : ""}" data-fl-defs title="各段に入る条件と使うデータの表を開く・閉じる" aria-expanded="${defsOpen}">${I.list}<span>段の定義</span></button>
         <button type="button" class="fl-ib" data-fl-redo title="いまの中身で数え直す">${I.redo}<span>数え直す</span></button>
-        ${d.admin ? `<button type="button" class="fl-ib" data-fl-cfg title="段4〜6（ICP 該当・ICP スコア・アポ獲得条件）を直す">${I.gear}<span>条件を直す</span></button>` : ""}</div>
+        ${d.admin ? `<button type="button" class="fl-ib" data-fl-cfg title="段3〜6（かけられる・ICP 該当・ICP スコア・アポ獲得条件）を直す">${I.gear}<span>条件を直す</span></button>` : ""}</div>
       ${d.cfgErr ? `<div class="fl-err">アポ獲得条件が読めないため、段6は0件になっています：${esc(d.cfgErr)}（「条件を直す」で直してください）</div>` : ""}
-      <div class="fl-steps" role="list">${cardA}${s.filter((x) => x.no >= 4).map(cardOf).join("")}</div>
+      <div class="fl-steps" role="list">${s.map(cardOf).join("")}</div>
       ${defsOpen ? defsHtml(d) : ""}
       ${cur ? `<div class="fl-det"><div class="fl-det-h">
-          ${head ? headSeg() : `<div class="ct-seg"><button type="button" data-fl-mode="reach" class="${drop ? "" : "on"}">ここまで来た ${nf(cur.n)}件</button><button type="button" data-fl-mode="drop" class="${drop ? "on" : ""}">ここで落ちた ${nf(cur.drop)}件</button></div>`}
-          <b>${drop ? `段${cur.no}「${esc(cur.name)}」で落ちた ${nf(why ? whyN : cur.drop)}件${why ? `（${esc(why)}）` : ""}で、下の切り口を絞っています`
-            : cur.no <= 3 ? `${esc(curName)} ${nf(cur.n)}件で、下の切り口を絞っています`
-            : `段${cur.no}「${esc(cur.name)}」まで来た ${nf(cur.n)}件（かけられるリスト ${nf(base)}件の ${pct(cur.n)}）で、下の切り口を絞っています`}</b><span class="mc-note">${esc(cur.no <= 3 && !drop ? (cur.no === 1 ? all.desc : call.desc) : cur.desc)}</span></div>
-        ${head && !drop ? `<div class="fl-why"><span class="mc-note">MQL で外れた理由</span>${whyChips(mql, false)}</div><div class="fl-why"><span class="mc-note">かけられないで外れた理由</span>${whyChips(call, false)}</div>`
-          : cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由${drop && cur.no <= 6 ? "（押すとその理由だけ）" : ""}</span>${whyChips(cur, drop && cur.no <= 6)}</div>` : ""}
+          ${cur.no > 1 ? `<div class="ct-seg"><button type="button" data-fl-mode="reach" class="${drop ? "" : "on"}">ここまで来た ${nf(cur.n)}件</button><button type="button" data-fl-mode="drop" class="${drop ? "on" : ""}">ここで落ちた ${nf(cur.drop)}件</button></div>` : ""}
+          <b>${drop ? `段${cur.no}「${esc(curName)}」で落ちた ${nf(why ? whyN : cur.drop)}件${why ? `（${esc(why)}）` : ""}で、下の切り口を絞っています`
+            : cur.no <= 2 ? `${esc(curName)} ${nf(cur.n)}件で、下の切り口を絞っています`
+            : `段${cur.no}「${esc(cur.name)}」まで来た ${nf(cur.n)}件（MQL 適合リスト ${nf(base)}件の ${pct(cur.n)}）で、下の切り口を絞っています`}</b><span class="mc-note">${esc(cur.desc)}</span></div>
+        ${cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由${drop && cur.no <= 6 ? "（押すとその理由だけ）" : ""}</span>${whyChips(cur, drop && cur.no <= 6)}</div>` : ""}
         <div class="fl-acts"><button type="button" class="mt-btn ghost" data-fl-off>絞るのをやめる</button>${d.admin && !drop ? `<button type="button" class="mt-btn" data-fl-give>${I.give}<span style="margin-left:4px">この段の未割り振りをインサイドに配る</span></button>` : ""}</div></div>`
         : '<div class="mc-note fl-hint">段を押すと、下の切り口をその段まで来た会社で絞ります。段を押したあと「ここで落ちた」に切り替えると、その段で落ちた会社だけを見られます。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
     </div>`;
     const go = (n, x = {}) => o.onStage && o.onStage(n, x);
-    el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt), on = n === 3 ? head : n === sel; go(on ? 0 : n, on ? {} : { drop }); }));
-    el.querySelectorAll("[data-fl-head]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.flHead; go(parseInt(k, 10), { drop: k.endsWith("d") }); }));
+    el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt), on = n === sel; go(on ? 0 : n, on ? {} : { drop: drop && n > 1 }); }));
     el.querySelectorAll("[data-fl-mode]").forEach((b) => b.addEventListener("click", () => { const dr = b.dataset.flMode === "drop"; if (dr !== drop) go(sel, { drop: dr }); }));
     el.querySelectorAll("[data-fl-why]").forEach((b) => b.addEventListener("click", () => go(sel, { drop: true, why: b.dataset.flWhy === why ? "" : b.dataset.flWhy })));
     el.querySelector("[data-fl-defs]")?.addEventListener("click", () => { defsOpen = !defsOpen; try { localStorage.setItem("kb_flow_defs", defsOpen ? "1" : "0"); } catch {} bar(el, o); });
@@ -112,8 +106,10 @@
     if (!d.admin || !d.cfg) { alert("流れの条件は管理者だけが直せます。"); return; }
     let cfg = JSON.parse(JSON.stringify(d.cfg));
     const AL = d.attrLabel || {}, AV = d.attrValues || {};
-    const sh = sheet(`<h3 class="bl-sh-t">流れの条件を直す<small>段4〜6</small></h3>
+    if (!cfg.call) cfg.call = {};
+    const sh = sheet(`<h3 class="bl-sh-t">流れの条件を直す<small>段3〜6</small></h3>
       <p class="mc-note">保存すると、全員の流れの件数と、次に作る今日の100件の枠（アポ獲得条件に当てはまる会社はウォームの枠・ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭）に効きます。並び順はアポ確率のままです。${d.cfgBy ? `<br>最後に直した人：${esc(String(d.cfgBy).split("@")[0])}（${esc(tm(d.cfgAt))}）` : ""}</p>
+      <div class="fl-sec"><h4><span class="no">3</span>かけられる（MQL 適合リストから外す条件）</h4><div data-call></div><p class="mc-note">チェックを外した条件では外しません（その会社は段4以降に進みます）。段2の MQL（アプローチ禁止・MOCHICA ユーザー・使えない番号・商談中の会社・実績ゼロ帯のリード元）は決まった条件で、ここでは変えられません。</p></div>
       <div class="fl-sec"><h4><span class="no">4</span>ICP 該当（外す条件）</h4><div data-out></div><p class="mc-note">分からない（不明）の会社はまだ外しません。</p></div>
       <div class="fl-sec"><h4><span class="no">5</span>ICP スコア（静的な属性の点。時期とインテントは混ぜない）</h4>
         <div class="fl-row">土台 <input class="ct-inp fl-num" type="number" data-base> 点　A <input class="ct-inp fl-num" type="number" data-ba> 点〜　B <input class="ct-inp fl-num" type="number" data-bb> 点〜　C <input class="ct-inp fl-num" type="number" data-bc> 点〜</div>
@@ -127,6 +123,7 @@
           <p class="mc-note" style="margin-top:6px">書けるもの：= != &lt;&gt; &gt;= &lt;= &gt; &lt;・AND・OR・NOT・( )・IN (…)・BETWEEN … AND …・IS NULL・IS NOT NULL・LIKE '%…%'・TRUE／FALSE・-- のあとはメモ。データベースには流さず、kinbot の中で1社ずつ判定します。</p></details></div>
       <div class="fl-foot"><button type="button" class="mt-btn ghost" data-def>はじめの設定に戻す</button><span style="flex:1"></span><button type="button" class="mt-btn" data-save>${I.ok}<span style="margin-left:4px">保存する</span></button></div>`);
     const draw = () => {
+      sh.querySelector("[data-call]").innerHTML = (d.callRules || []).map((r) => `<label class="fl-chk"><input type="checkbox" data-c="${esc(r.k)}" ${cfg.call[r.k] ? "checked" : ""}>${esc(r.label)}</label>`).join("");
       sh.querySelector("[data-out]").innerHTML = (d.outRules || []).map((r) => `<label class="fl-chk"><input type="checkbox" data-o="${esc(r.k)}" ${cfg.out[r.k] ? "checked" : ""}>${esc(r.label)}</label>`).join("");
       sh.querySelector("[data-base]").value = cfg.base; sh.querySelector("[data-ba]").value = cfg.band.A; sh.querySelector("[data-bb]").value = cfg.band.B; sh.querySelector("[data-bc]").value = cfg.band.C;
       sh.querySelector("[data-w]").innerHTML = cfg.w.map((r, i) => { const free = r.k === "source" || r.k === "industry";
@@ -136,6 +133,7 @@
       bind();
     };
     const collect = () => {
+      sh.querySelectorAll("[data-c]").forEach((x) => { cfg.call[x.dataset.c] = x.checked; });
       sh.querySelectorAll("[data-o]").forEach((x) => { cfg.out[x.dataset.o] = x.checked; });
       cfg.base = Number(sh.querySelector("[data-base]").value); cfg.band = { A: Number(sh.querySelector("[data-ba]").value), B: Number(sh.querySelector("[data-bb]").value), C: Number(sh.querySelector("[data-bc]").value) };
       sh.querySelectorAll("[data-wp]").forEach((x) => { cfg.w[Number(x.dataset.wp)].pts = Number(x.value); });
@@ -149,7 +147,7 @@
         const st = j.steps || [];
         box.className = "fl-live";
         box.innerHTML = `<div><span class="mc-note">当てはまる件数</span> <b class="fl-big">${nf(j.n)}</b><span class="mc-note">件（段5まで来た ${nf(j.of)}件のうち）</span></div>
-          <div class="mc-note">この設定だと：段4 ICP 該当 ${nf((st[3] || {}).n)}件 → 段5 B 以上 ${nf((st[4] || {}).n)}件 → 段6 ${nf((st[5] || {}).n)}件</div>
+          <div class="mc-note">この設定だと：段3 かけられる ${nf((st[2] || {}).n)}件 → 段4 ICP 該当 ${nf((st[3] || {}).n)}件 → 段5 B 以上 ${nf((st[4] || {}).n)}件 → 段6 ${nf((st[5] || {}).n)}件</div>
           ${j.sample && j.sample.length ? `<div class="fl-smp">${j.sample.map((x) => `<span>${esc(x.company || "（社名なし）")}<em>${x.band ? `ICP ${esc(x.band)}・${x.icp}点` : ""}${x.apo != null ? `・アポ確率 ${x.apo}%` : ""}</em></span>`).join("")}</div>` : ""}`; }
       catch (e) { if (my !== seq) return; box.className = "fl-live ng"; box.innerHTML = `<b>条件が読めません</b><div>${esc(e.message)}</div>`; } }, 450); };
     function bind() {
