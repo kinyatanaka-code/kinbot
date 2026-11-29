@@ -134,8 +134,9 @@ function clCatOf(v) {
   if (v === "today") return "today";
   if (["box", "nurture"].includes(v)) return "hide";
   if (["crosslost-now", "archive", "recycle"].includes(v)) return "past";
-  if (!/^\d+$/.test(String(v))) return "hide";
-  return _clKinds[String(v)] === "過去失注リスト" ? "past" : "new";
+  //   新規・過去失注のタブの中は、リスト管理のリスト別と同じ種類（mk:種類）でまとめて出す。ひとつひとつのリストはタブに出さない（2026-11-29 田中さん）
+  if (/^mk:/.test(String(v))) return String(v).slice(3) === "過去失注リスト" ? "past" : "new";
+  return "hide";
 }
 function clCatLast(cat, v) {
   try {
@@ -217,13 +218,18 @@ async function loadLists() {
     const tanaka = await kcIsTanaka();
     const nurOpt = `<option value="nurture">ナーチャリング（まとめ）</option>`;   // 全てのリードの隣
     const specialOpt = tanaka ? `<option value="crosslost-now">過去リスト（今月かける）</option><option value="archive">アーカイブ（まとめ）</option><option value="recycle">リサイクル（まとめ）</option>` : "";
+    let myKinds = {}; try { myKinds = ((await (await fetch("/api/calls/my-kinds")).json()) || {}).kinds || {}; } catch {}
+    const kindOrder = NM_LIST_KINDS.map((x) => x[0]);
+    const kindKeys = Object.keys(myKinds).sort((a, b) => (kindOrder.indexOf(a) + 1 || 99) - (kindOrder.indexOf(b) + 1 || 99));
+    const kindOpt = kindKeys.map((k) => `<option value="mk:${esc(k)}">${esc(k)}</option>`).join("");
     let boxN = 0; try { boxN = ((await (await fetch("/api/calls/box/mine")).json()) || {}).n || 0; } catch {}
     const boxOpt = boxN ? `<option value="box">今日の箱（リーダーが配った今日のリスト）</option>` : "";
-    sel.innerHTML = boxOpt + allOpt + nurOpt + (items.length
+    sel.innerHTML = boxOpt + allOpt + nurOpt + kindOpt + (items.length
       ? items.filter((x) => { const n = String(x.name || "").trim(); return n !== "アーカイブ" && n !== "リサイクル" && !n.startsWith("【ナーチャリング】") && !x.hidden; })
           .map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")
       : "") + specialOpt;
     if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
+    if (/^\d+$/.test(String(sel.value || "")) && [...sel.options].some((o) => o.value === "today")) sel.value = "today";   // ひとつひとつのリストはタブに出さないので、前に開いていたら「今日かける」へ
     _clCounts = { all: items.reduce((s, x) => s + Number(x.残り || 0), 0) };
     _clCounts.box = boxN;
     //   今日の箱はタブに出さないので、最初に開くのもやめた（2026-11-29）
@@ -241,11 +247,12 @@ async function loadLists() {
         if (d1 && Array.isArray(d1.items)) { _clCounts.nurture = d1.items.filter((x) => !isDone(x)).length; renderClPills(); }
       } catch {}
     })();
+    for (const k of kindKeys) _clCounts["mk:" + k] = myKinds[k];
     for (const x of items) { _clCounts[String(x.id)] = Number(x.残り || 0); _clFrames[String(x.id)] = x.frame || "other"; _clKinds[String(x.id)] = x.list_kind || nmListKind(x.name); }
     renderClPills();
     {
       const v = sel.value;
-      listId = ["all", "today", "archive", "recycle", "nurture", "crosslost-now"].includes(v) ? v : (Number(v) || 0);
+      listId = ["all", "today", "archive", "recycle", "nurture", "crosslost-now"].includes(v) || /^mk:/.test(v) ? v : (Number(v) || 0);
       rememberListId(v);
       showProgress(items.find((x) => x.id === listId));
       loadTable();
@@ -272,7 +279,7 @@ async function loadTable() {
   const box = $("clTable");
   // ドロップダウンの現在値を優先（「全てのリード」= all を確実に扱う）
   const selV = ($("clList") && $("clList").value) || "";
-  if (selV) listId = ["all", "today", "archive", "recycle", "nurture", "crosslost-now"].includes(selV) ? selV : (Number(selV) || 0);
+  if (selV) listId = ["all", "today", "archive", "recycle", "nurture", "crosslost-now"].includes(selV) || /^mk:/.test(selV) ? selV : (Number(selV) || 0);
   if (typeof renderClPills === "function") renderClPills();
   if (!listId) {
     // リストを選んでいなくても、管理者は探す欄から全メンバーのリストを横断して探せる
