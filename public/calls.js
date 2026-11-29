@@ -5244,9 +5244,50 @@ async function fetchStats(force) {
   return d;
 }
 
+// ───────── 実績の上のグラフ（2026-11-29 田中さん「タブを切り替えなくても、グラフで今の架電状況・実績が見えるように」）─────────
+//   各メンバーは コール・接触・アポ の棒3本と、その隣に コール→接触率・接触→アポ率・コール→アポ率。今日／今週／今月を切り替えられる
+//   数字は下の実績の表と同じ集計（stats-grid）から出すので、表とグラフは合う
+let _sgSpan = "day", _sgCache = {};
+async function loadStGraph(force) {
+  const box = $("stGraph"); if (!box) return;
+  if (!box.innerHTML) box.innerHTML = `<div class="note">グラフを読み込んでいます…</div>`;
+  try {
+    if (force || !_sgCache[_sgSpan]) { const d = await (await fetch(`/api/calls/stats-grid?period=${_sgSpan}`)).json(); if (d.error) throw new Error(d.error); _sgCache[_sgSpan] = d; }
+    if (!_nmShift || _nmShiftDay !== nmTodayStr()) nmLoadShift().then(() => renderStGraph()).catch(() => {});
+    renderStGraph();
+  } catch (e) { box.innerHTML = `<div class="note">グラフを読み込めませんでした：${esc(e.message)}。「読み込み直す」を押してください。</div>`; }
+}
+function renderStGraph() {
+  const box = $("stGraph"); const d = _sgCache[_sgSpan]; if (!box || !d) return;
+  const cols = d["区切り"] || []; const now = d["今"] || ""; let ix = cols.findIndex((c) => c.key === now); if (ix < 0) ix = cols.length - 1;
+  const V = (v) => { const x = (v || [])[ix] || {}; return { c: Number(x.コール || 0), t: Number(x.接触 || 0), a: Number(x.アポ内 || 0) + Number(x.アポ外 || 0) }; };
+  const pct = (a, b) => (b ? (a / b * 100).toFixed(1) + "%" : "—");
+  const tot = V(((d.totals || {}).group) || []);
+  const lb = { day: "今日", week: "今週", month: "今月" }[_sgSpan];
+  const kpi = [["コール", tot.c], ["接触", tot.t], ["アポ", tot.a], ["コール→接触率", pct(tot.t, tot.c)], ["接触→アポ率", pct(tot.a, tot.t)], ["コール→アポ率", pct(tot.a, tot.c)]]
+    .map(([l, v]) => `<div class="sg-k"><div class="l">${l}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : v}</div></div>`).join("");
+  const mems = (d.members || []);
+  const find = (sn) => mems.find((m) => String(m.誰 || "").replace(/[\s　]/g, "").startsWith(sn));
+  const rows = (names) => names.map((sn) => { const m = find(sn); return m ? { sn, m, v: V(m.値) } : null; }).filter(Boolean);
+  const S = rows(NM_SALES), I = rows(NM_INSIDE);
+  const all = [...S, ...I]; const mx = { c: Math.max(1, ...all.map((r) => r.v.c)), t: Math.max(1, ...all.map((r) => r.v.t)), a: Math.max(1, ...all.map((r) => r.v.a)) };
+  const bar = (n, max, col, l) => `<div class="sg-b"><span>${n}</span><i style="height:${Math.round(n / max * 52)}px;background:${col}"></i><em>${l}</em></div>`;
+  const card = (r, isIn) => { const v = r.v; const em = String(r.m.email || "").toLowerCase();
+    const sh = isIn && em ? nmShiftOf(em) : undefined; const off = isIn && _sgSpan === "day" && sh === null;
+    return `<div class="sg-m${off ? " off" : ""}"><div><div class="sg-nm">${esc(r.m.誰 || r.sn)}${isIn && em ? nmShiftBadge(em) : ""}</div><div class="sg-bars">${bar(v.c, mx.c, "#5DCAA5", "コール")}${bar(v.t, mx.t, "#1d9e75", "接触")}${bar(v.a, mx.a, "#0d5b47", "アポ")}</div></div>`
+      + `<div class="sg-r"><div>コール→接触<b>${pct(v.t, v.c)}</b></div><div>接触→アポ<b>${pct(v.a, v.t)}</b></div><div>コール→アポ<b>${pct(v.a, v.c)}</b></div></div></div>`; };
+  const ord = I.slice().sort((a, b) => { const rk = (r) => { const sh = nmShiftOf(String(r.m.email || "").toLowerCase()); if (!sh) return 9; const n = new Date(Date.now() + 9 * 3600000); const m0 = n.getUTCHours() * 60 + n.getUTCMinutes(); return sh.start == null ? 1 : m0 < sh.start ? 1 : m0 <= sh.end ? 0 : 2; }; return rk(a) - rk(b) || b.v.c - a.v.c; });
+  const colName = (cols[ix] || {})["名前"] || "";
+  box.innerHTML = `<div class="sg-head"><span class="sg-title">${lb}の架電状況</span><span class="note" style="margin:0">${esc(colName)}</span><span class="sg-seg">${[["day", "今日"], ["week", "今週"], ["month", "今月"]].map(([k, t]) => `<button type="button" data-sg="${k}" class="${k === _sgSpan ? "on" : ""}">${t}</button>`).join("")}</span></div>`
+    + `<div class="sg-kpi">${kpi}</div>`
+    + (S.length ? `<div class="sg-grp">セールス</div><div class="sg-grid">${S.map((r) => card(r, false)).join("")}</div>` : "")
+    + (I.length ? `<div class="sg-grp">インサイド</div><div class="sg-grid">${(_sgSpan === "day" ? ord : I).map((r) => card(r, true)).join("")}</div>` : "");
+  box.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", () => { _sgSpan = b.dataset.sg; loadStGraph(); }));
+}
 async function loadStats(force) {
   const box = $("clStats");
   if (!box) return;
+  if (statsTop === "jisseki") loadStGraph(force);
   if (statsPeriod === "analysis") return loadAnalysis();
   if (statsPeriod === "list") return loadListStats();
   if (statsPeriod === "source") return loadSourceStats();
@@ -6501,6 +6542,7 @@ if ($("stTop")) {
       const sw = $("stScopeWrap"), sp = $("stPeriod"), jw = $("clJissekiWrap"), dw = $("clDashWrap");
       if (sw) sw.style.display = showJisseki ? "" : "none";
       if (sp) sp.style.display = showJisseki ? "" : "none";
+      if ($("stGraph")) $("stGraph").style.display = showJisseki ? "" : "none";   // グラフは実績のときだけ
       const acts = document.querySelector("#clJissekiWrap .ap-cfg-actions");
       if (acts) acts.style.display = showJisseki ? "" : "none";   // 読み込み直す・CSVは実績のときだけ
       // 実績・設定・管理・プロセスは、どれも #clStats に描くので枠は出しておく

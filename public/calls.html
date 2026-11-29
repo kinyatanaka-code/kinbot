@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" />
-    <link rel="stylesheet" href="style.css?v=20261129ze" />
+    <link rel="stylesheet" href="style.css?v=20261129zf" />
   </head>
   <body class="kc-body">
     <div class="app">
@@ -323,6 +323,11 @@
 .reg-open{border:1px solid #1d9e75;color:#0d5b47;background:#fff;border-radius:999px;padding:3px 10px;font-size:11.5px;cursor:pointer}
 
 /* 当日の勤怠の札・未割り当ての分配（2026-11-29） */
+.sg-wrap{margin:0 0 14px}.sg-head{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}.sg-title{font-weight:700;color:#0d5b47;font-size:14px}.sg-seg{display:inline-flex;background:#eef5f1;border-radius:999px;padding:2px}.sg-seg button{border:0;background:transparent;padding:4px 12px;border-radius:999px;font-size:12px;color:#3d544b;cursor:pointer}.sg-seg button.on{background:#0d5b47;color:#fff}
+.sg-kpi{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:10px}.sg-k{background:#fff;border:1px solid #e3ece7;border-radius:12px;padding:8px 10px}.sg-k .l{font-size:11px;color:#6b857b}.sg-k .v{font-size:20px;font-weight:700;color:#0d5b47}
+.sg-grp{font-size:12px;font-weight:700;color:#3d544b;margin:8px 0 4px}.sg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}.sg-m{background:#fff;border:1px solid #e3ece7;border-radius:12px;padding:8px 10px;display:flex;gap:10px;align-items:flex-end}.sg-m.off{opacity:.6}
+.sg-nm{font-size:12px;font-weight:700;color:#173a30;margin-bottom:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sg-bars{display:flex;gap:6px;align-items:flex-end;height:74px}.sg-b{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:30px;height:100%}.sg-b i{display:block;width:20px;border-radius:4px 4px 0 0;min-height:2px}.sg-b span{font-size:11px;font-weight:700;color:#173a30}.sg-b em{font-style:normal;font-size:10px;color:#6b857b}
+.sg-r{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#3d544b;margin-left:auto;min-width:96px}.sg-r b{color:#0d5b47;font-size:13px;margin-left:4px}.sg-r div{display:flex;justify-content:space-between}
 .nm-att{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;border-radius:999px;padding:1px 7px;vertical-align:1px}
 .nm-att-on{background:#e3f5ee;color:#0d5b47}.nm-att-rest{background:#fde8e8;color:#a12a2a}.nm-att-off{background:#eef3f0;color:#6b857b}
 .nm-dist-btn{margin-left:10px;font-size:11.5px;padding:4px 12px}
@@ -358,6 +363,7 @@
               <div id="clDash"></div>
             </div>
             <div id="clJissekiWrap" hidden>
+            <div id="stGraph" class="sg-wrap"></div>
             <div class="kc-st-row" id="stScopeWrap">
               <div class="kc-period-tabs" id="stScope">
                 <button type="button" class="kc-ptab active" data-scope="all">全体</button>
@@ -677,10 +683,10 @@
         </main>
       </div>
     </div>
-    <script src="sf-data.js?v=20261129ze"></script>
-    <script src="caseshare.js?v=20261129ze"></script>
-    <script src="calls.js?v=20261129ze"></script>
-    <script src="nav.js?v=20261129ze"></script>
+    <script src="sf-data.js?v=20261129zf"></script>
+    <script src="caseshare.js?v=20261129zf"></script>
+    <script src="calls.js?v=20261129zf"></script>
+    <script src="nav.js?v=20261129zf"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
