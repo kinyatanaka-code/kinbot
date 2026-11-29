@@ -81,6 +81,9 @@ function cuts() {
         ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), '分からない') END`, src: "架電で聞いた採用目標人数 → SF の採用人数（Number_of_hires__c・夜の読み直し）" },
     ...(asumo ? [{ k: "trigger", no: 20, label: "インテントのトリガー（ASUMO）", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
       sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "ASUMO のトリガー（前年の採用が失敗・採用担当者が新任 など）", top: 12 }] : []),
+    // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）
+    { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 無ければ会社名から当てる（当たらなければ不明）", ...d("gyokai"), top: 12 },
+    { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種（取り込んだときの値）", ...d("gyoshu"), top: 12 },
   ];
   return _cuts;
 }

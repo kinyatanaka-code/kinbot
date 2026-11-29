@@ -246,6 +246,20 @@ await t("切り口の条件で絞れる（インテント＝窓が開いてい�
   const a = await call(A, "POST", "/api/mccall/cuts", { filters: { inc: { intent: ["窓が開いている"] } } }); assert.equal(a.total, 1); assert.equal(a.rows[0].id, idsA[0]);
   const b = await call(A, "POST", "/api/mccall/cuts", { filters: { exc: { resch: ["日程未確定"] } } }); assert.equal(b.total, cuts.total - 1);
 });
+await t("切り口に業界・業種があり、その値で絞ると件数どおりに残る（含む・除く）", async () => {
+  // 試験のリードは業種が空なので、1件だけ業界・業種を入れてから数える（不明だけでなく値のある項目でも絞れるか）
+  await q(`UPDATE mc_call_leads SET seg = COALESCE(seg,'{}'::jsonb) || '{"gyokai":"製造業","gyoshu":"金属加工"}'::jsonb WHERE id = $1`, [idsA[0]]);
+  const all = await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  for (const k of ["gyokai", "gyoshu"]) {
+    const c = all.cuts.find((x) => x.k === k);
+    assert.equal((c.items.find((x) => x.v === (k === "gyokai" ? "製造業" : "金属加工")) || {}).n, 1, JSON.stringify(c.items));
+    assert.equal(c.st, "part"); assert.ok(c && c.items && c.items.length, `${k}：${JSON.stringify(c)}`);
+    const top = c.items[0];
+    const a = await call(A, "POST", "/api/mccall/cuts", { filters: { inc: { [k]: [top.v] } } }); assert.equal(a.total, top.n, `${k} 含む ${top.v}`);
+    const b = await call(A, "POST", "/api/mccall/cuts", { filters: { exc: { [k]: [top.v] } } }); assert.equal(b.total, all.total - top.n, `${k} 除く ${top.v}`);
+    out.push(`    （${k}：${c.st}・${c.items.map((x) => `${x.v} ${x.n}`).join("・")}）`);
+  }
+});
 await t("予算検討時期（㉖）が時期待ちにも効く：来月は「かける時期」、5か月後は「時期待ち」", async () => {
   const mc = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
   const r = (await q(`SELECT c.id, ${mc.whenStateSql("c")} AS st FROM mc_call_leads c WHERE c.id = ANY($1)`, [[idsA[6], idsA[7]]])).rows;
