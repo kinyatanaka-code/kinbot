@@ -1958,6 +1958,7 @@
     $("mccTalkPrev").disabled = page === 0;
     $("mccTalkNext").disabled = page === pages - 1;
   }
+  const REC_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>';
   function drawTl(box = $("mccTl"), closeHistory) {
     const d = S.d; if (!d || !box) return;
     // 「メモのあるものだけ」で、メモの無い記録（応答なしなど）をたためる（選んだ状態は覚えておく）
@@ -1971,7 +1972,7 @@
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
       return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b><span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
-        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
+        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
     box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${d.timeline.length}件）</h3>${d.timeline.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
@@ -1983,6 +1984,42 @@
       dialog("この記録を取り消しますか", "SF に書いた活動も消します。取り消すと、この会社は記録する前の状態に戻ります。", "取り消す", () => undo(b.dataset.undo));
     }));
     box.querySelectorAll("[data-apoev]").forEach((b) => b.addEventListener("click", () => { closeHistory?.(); editApoEvent(b.dataset.apoev); }));
+    box.querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => recDialog(b.dataset.rec)));
+  }
+  // 過去の架電の録音と文字起こし（2026-11-29 福井さん「過去架電の録音と文字起こしを見れるように」）
+  //   録音は Zoom Phone のもの、文字起こしも Zoom が作ったものをそのまま出す（AI は呼ばない）。文字起こしの行を押すと、その場所から再生する
+  const mss = (sec) => { const n = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`; };
+  function recDialog(logId) {
+    const t = S.d && S.d.timeline.find((x) => String(x.logId) === String(logId));
+    const title = t ? `${dayHead(t.at)} ${hhmm(t.at)}　${t.who || ""}　${t.title || ""}` : "";
+    const name = `${(S.d && S.d.lead && S.d.lead.company) || "通話"}_${t ? `${dayHead(t.at)}${hhmm(t.at)}`.replace(/[（）:/]/g, "") : logId}`;
+    const w = dialog("通話の録音と文字起こし", title, "閉じる", () => {}, `<div class="mcc-recv">
+      <audio controls preload="metadata" src="/api/mccall/logs/${encodeURIComponent(logId)}/audio"></audio>
+      <p class="mcc-note"><a href="/api/mccall/logs/${encodeURIComponent(logId)}/audio?download=1&name=${encodeURIComponent(name)}">録音をダウンロード</a><span data-aerr></span></p>
+      <div class="mcc-rec-tr" data-tr><p class="mcc-note">文字起こしを読み込んでいます…</p></div></div>`);
+    w.firstElementChild.classList.add("wide");
+    w.querySelector("[data-x]").remove();
+    const au = w.querySelector("audio"), tr = w.querySelector("[data-tr]");
+    // 窓を閉じたら再生も止める（窓を消しても音だけ鳴り続けないように）
+    new MutationObserver((_, o) => { if (!document.body.contains(w)) { au.pause(); au.removeAttribute("src"); au.load(); o.disconnect(); } }).observe(document.body, { childList: true });
+    au.addEventListener("error", () => { w.querySelector("[data-aerr]").textContent = "　録音を読めませんでした（Zoom から消えたか、連携が切れています）"; });
+    api(`/api/mccall/logs/${encodeURIComponent(logId)}/transcript`).then((j) => {
+      if (!j.ok) { tr.innerHTML = `<p class="mcc-note">${esc(j.error || "読めませんでした")}</p>`; return; }
+      if (!j.lines.length) { tr.innerHTML = `<p class="mcc-note">${esc(j.note || "文字起こしはありません")}</p>`; return; }
+      tr.innerHTML = j.lines.map((x, i) => `<div class="ln" data-i="${i}">${x.t != null ? `<button data-t="${x.t}" title="ここから再生">${mss(x.t)}</button>` : "<span></span>"}<div><b>${esc(/^\+?[\d\s()-]{7,}$/.test(x.who || "") ? `相手（${x.who}）` : x.who || "")}</b>${esc(x.text)}</div></div>`).join("");
+      tr.querySelectorAll("[data-t]").forEach((b) => b.addEventListener("click", () => { au.currentTime = Number(b.dataset.t); au.play().catch(() => {}); }));
+      // 再生している場所の行に色を付ける（どこを話しているかを追えるように）
+      const ts = j.lines.map((x) => x.t);
+      let cur = -1;
+      au.addEventListener("timeupdate", () => {
+        let k = -1; for (let i = 0; i < ts.length; i++) if (ts[i] != null && ts[i] <= au.currentTime + 0.3) k = i;
+        if (k === cur) return;
+        tr.querySelector(".ln.on")?.classList.remove("on");
+        const el = k >= 0 && tr.querySelector(`.ln[data-i="${k}"]`);
+        if (el) { el.classList.add("on"); if (!au.paused) el.scrollIntoView({ block: "nearest" }); }
+        cur = k;
+      });
+    }).catch((e) => { tr.innerHTML = `<p class="mcc-note">文字起こしを読めませんでした：${esc(e.message)}（録音は上で聞けます）</p>`; });
   }
   // アポの予定をあとから直す（2026-11-26 福井さん）。カレンダーの今の中身を読んで窓に出し、保存するとアポ獲得者と FS の両方の予定を同じ中身に書き換える
   async function editApoEvent(logId, onDone) {

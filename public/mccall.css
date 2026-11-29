@@ -741,3 +741,12 @@
 .mcc-ready .mcc-tbl td:first-child small{display:block;}
 /* SHOWIN の横から出る画面（z-index 900）の上でも「登録しました」が見えるように */
 body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
+/* 過去の架電の録音と文字起こし（2026-11-29） */
+.mcc-ti button.mcc-recb{color:#0d5b47;}
+.mcc-recv audio{width:100%;margin:4px 0 2px;}
+.mcc-rec-tr{border:1px solid var(--c-line);border-radius:12px;padding:8px 10px;max-height:52vh;overflow:auto;margin-top:6px;}
+.mcc-rec-tr .ln{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:5px 4px;border-radius:8px;font-size:13.5px;line-height:1.7;}
+.mcc-rec-tr .ln.on{background:#e6f4ee;}
+.mcc-rec-tr .ln b{display:block;font-size:11.5px;color:var(--c-muted);}
+.mcc-rec-tr .ln button{border:0;background:none;font:inherit;font-size:12px;font-weight:800;color:#1d9e75;cursor:pointer;padding:0;align-self:start;margin-top:18px;text-align:left;}
+.mcc-rec-tr .ln button:hover{text-decoration:underline;}
