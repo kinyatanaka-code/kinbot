@@ -8876,9 +8876,27 @@ function nmRenderMemberKinds(body) {
   const PAST = ["過去失注リスト"]; const NEW = NM_LIST_KINDS.map((x) => x[0]).filter((k) => !PAST.includes(k));
   const sub = (t, ks) => { const tot = ks.reduce((s0, k) => s0 + sumK(k).total, 0), rem = ks.reduce((s0, k) => s0 + sumK(k).kakeru, 0);
     return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}<span style="font-weight:500;color:#6b857b;margin-left:8px">残 ${rem.toLocaleString()} / ${tot.toLocaleString()}件</span></div><div class="nm-grid">${ks.map(card).join("")}</div>`; };
+  //   今日かける・ナーチャリング・リサイクルのカード（2026-11-29 田中さん「各メンバー 今日かける、ナーチャリング、リサイクルのカードを作って」）
+  const email = ows.find((w) => w.includes("@")) || "";
+  let nurA = 0, nurW = 0; for (const [e, v] of Object.entries((_nmNur && _nmNur.byMember) || {})) if (ows.includes(String(e).toLowerCase())) { nurA += Number(v.all || 0); nurW += Number(v.week || 0); }
+  let rcy = 0; for (const w of ows) for (const x of Object.values((sa.byOwnerKind || {})[w] || {})) rcy += Number(x.recycle || 0);
+  const tcard = (key, name, n, sub, extra) => `<button type="button" class="nm-card" data-mtoday="${key}"><div class="nm-card-name">${esc(name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n" ${key === "today" ? 'id="mkTodayN"' : ""}>${n}</span>${extra || ""}</div><div class="nm-card-sub">${esc(sub)}</div></button>`;
+  const todayRow = `<div class="nm-sec"><div class="nm-sec-h">今日の状況</div><div class="nm-grid">`
+    + (email ? tcard("today", "今日かける", "…", "kincall の「今日かける」に出ているリード") : "")
+    + (email ? tcard("nurture", "ナーチャリング", nurA.toLocaleString(), "担当のジャッジ・営業フォロー", nurW ? `<span class="nm-zan-lb" style="margin-left:4px;color:#b4441f">今週 ${nurW.toLocaleString()}</span>` : "") : "")
+    + tcard("recycle", "リサイクル", rcy.toLocaleString(), "持っているリストのリサイクル（従業員数100〜500）")
+    + `</div></div>`;
   body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}<span class="nm-detail-n">${ev.length} リスト</span></div></div>
+    ${todayRow}
     <div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(nm)}さんが持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率は直近3か月</span></div>${sub("新規リスト", NEW)}${sub("過去失注リスト", PAST)}</div>`;
   $("mkBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
+  if (email) fetch(`/api/calls/targets?list=today&member=${encodeURIComponent(email)}&limit=5000`).then((r) => r.json()).then((d) => { const x = Array.isArray(d) ? d : (d.rows || d.targets || d.items || []); const el = $("mkTodayN"); if (el) el.textContent = x.length.toLocaleString(); }).catch(() => { const el = $("mkTodayN"); if (el) el.textContent = "—"; });
+  body.querySelectorAll("[data-mtoday]").forEach((c) => c.addEventListener("click", () => {
+    const k = c.dataset.mtoday;
+    if (k === "today") nmGoEditVirtual("today", `${nm}・今日かける`, email);
+    else if (k === "nurture") nmGoEditVirtual("nurture", `${nm}・ナーチャリング`, email);
+    else nmGoEditVirtual(`bko:recycle:__all__:${ows.join(",")}`, `${nm}・リサイクル`, "");
+  }));
   body.querySelectorAll("[data-mkind]").forEach((c) => c.addEventListener("click", () => { _nmSel = { type: "kind", key: c.dataset.mkind, name: c.dataset.mkind, owners: ows, mname: nm }; nmRenderDetail(); }));
 }
 function nmRenderSpecial(body) {
