@@ -343,7 +343,7 @@
   /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
   .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
   .mcu-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;}
-  .mcu-card{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 4px;text-align:left;background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;font:inherit;color:var(--c-ink);cursor:pointer;}
+  .mcu-card{display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;gap:2px 4px;text-align:left;background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;font:inherit;color:var(--c-ink);cursor:pointer;}
   .mcu-card small{flex:0 0 100%;font-size:12px;font-weight:700;color:var(--c-muted);}
   .mcu-card b{font-size:22px;font-weight:800;color:var(--c-deep);} .mcu-card span.sub{margin-left:10px;} .mcu-card span{font-size:12px;color:var(--c-muted);}
   .mcu-card[aria-pressed="true"]{border-color:#1d9e75;box-shadow:0 0 0 2px rgba(29,158,117,.18);background:#F1FAF6;}
@@ -360,7 +360,8 @@
   .mcu-co a.mcu-web{display:block;font-weight:400;font-size:11.5px;color:var(--c-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;}
   .mcu-renew,.mcu-won{white-space:nowrap;} .mcu-won small{display:block;font-size:11.5px;}
   .mcu-tag{display:inline-block;margin-left:6px;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;background:var(--c-soft);color:var(--c-deep);}
-  .mcu-tag.over{background:#FDEBDD;color:#B4540A;} .mcu-tag.this{background:#E1F5EC;color:#0d5b47;}
+  .mcu-tag.over{background:#FDEBDD;color:#B4540A;} .mcu-tag.ok{background:#E1F5EC;color:#0d5b47;margin-left:0;} .mcu-st .mcu-tag{margin-left:0;} .mcu-tag.dim{background:#EEF2F3;color:var(--c-muted);}
+  .mcu-card em{flex:0 0 100%;font-style:normal;font-size:11.5px;color:var(--c-muted);line-height:1.5;} .mcu-card.key b{color:#0d5b47;} .mcu-tag.this{background:#E1F5EC;color:#0d5b47;}
   .mcu-dim{color:var(--c-muted);} .mcu-note{font-size:12px;color:var(--c-muted);margin:10px 2px 0;line-height:1.6;}
 </style>
 </head>
@@ -462,7 +463,7 @@
   <script src="/mctour.js?v=20261130rpt"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261130rpt"></script>
-  <script src="/mccust.js?v=20261130cu"></script>
+  <script src="/mccust.js?v=20261130cv"></script>
   <script src="/mochica.js?v=20261130cu"></script>
 </body>
 </html>
