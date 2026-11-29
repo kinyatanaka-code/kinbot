@@ -5271,17 +5271,20 @@ function renderStGraph() {
   const rows = (names) => names.map((sn) => { const m = find(sn); return m ? { sn, m, v: V(m.値) } : null; }).filter(Boolean);
   const S = rows(NM_SALES), I = rows(NM_INSIDE);
   const all = [...S, ...I]; const mx = { c: Math.max(1, ...all.map((r) => r.v.c)), t: Math.max(1, ...all.map((r) => r.v.t)), a: Math.max(1, ...all.map((r) => r.v.a)) };
-  const bar = (n, max, col, l) => `<div class="sg-b"><span>${n}</span><i style="height:${Math.round(n / max * 52)}px;background:${col}"></i><em>${l}</em></div>`;
-  const card = (r, isIn) => { const v = r.v; const em = String(r.m.email || "").toLowerCase();
+  //   メンバーは1つの表に並べ、コール・接触・アポは横の棒で出す（2026-11-29 田中さん「縦ではなく横で、同じ表の中のグラフで」）
+  const hb = (n, max, col) => `<div class="sg-hb"><i style="width:${Math.max(n ? 2 : 0, Math.round(n / max * 100))}%;background:${col}"></i><span>${n.toLocaleString()}</span></div>`;
+  const row = (r, isIn) => { const v = r.v; const em = String(r.m.email || "").toLowerCase();
     const sh = isIn && em ? nmShiftOf(em) : undefined; const off = isIn && _sgSpan === "day" && sh === null;
-    return `<div class="sg-m${off ? " off" : ""}"><div><div class="sg-nm">${esc(r.m.誰 || r.sn)}${isIn && em ? nmShiftBadge(em) : ""}</div><div class="sg-bars">${bar(v.c, mx.c, "#5DCAA5", "コール")}${bar(v.t, mx.t, "#1d9e75", "接触")}${bar(v.a, mx.a, "#0d5b47", "アポ")}</div></div>`
-      + `<div class="sg-r"><div>コール→接触<b>${pct(v.t, v.c)}</b></div><div>接触→アポ<b>${pct(v.a, v.t)}</b></div><div>コール→アポ<b>${pct(v.a, v.c)}</b></div></div></div>`; };
+    return `<tr class="${off ? "off" : ""}"><td class="sg-tn">${esc(r.m.誰 || r.sn)}${isIn && em ? nmShiftBadge(em) : ""}</td><td>${hb(v.c, mx.c, "#5DCAA5")}</td><td>${hb(v.t, mx.t, "#1d9e75")}</td><td>${hb(v.a, mx.a, "#0d5b47")}</td><td class="sg-tr">${pct(v.t, v.c)}</td><td class="sg-tr">${pct(v.a, v.t)}</td><td class="sg-tr">${pct(v.a, v.c)}</td></tr>`; };
   const ord = I.slice().sort((a, b) => { const rk = (r) => { const sh = nmShiftOf(String(r.m.email || "").toLowerCase()); if (!sh) return 9; const n = new Date(Date.now() + 9 * 3600000); const m0 = n.getUTCHours() * 60 + n.getUTCMinutes(); return sh.start == null ? 1 : m0 < sh.start ? 1 : m0 <= sh.end ? 0 : 2; }; return rk(a) - rk(b) || b.v.c - a.v.c; });
   const colName = (cols[ix] || {})["名前"] || "";
+  const grpRow = (t) => `<tr class="sg-tg"><td colspan="7">${t}</td></tr>`;
   box.innerHTML = `<div class="sg-head"><span class="sg-title">${lb}の架電状況</span><span class="note" style="margin:0">${esc(colName)}</span><span class="sg-seg">${[["day", "今日"], ["week", "今週"], ["month", "今月"]].map(([k, t]) => `<button type="button" data-sg="${k}" class="${k === _sgSpan ? "on" : ""}">${t}</button>`).join("")}</span></div>`
     + `<div class="sg-kpi">${kpi}</div>`
-    + (S.length ? `<div class="sg-grp">セールス</div><div class="sg-grid">${S.map((r) => card(r, false)).join("")}</div>` : "")
-    + (I.length ? `<div class="sg-grp">インサイド</div><div class="sg-grid">${(_sgSpan === "day" ? ord : I).map((r) => card(r, true)).join("")}</div>` : "");
+    + `<div class="sg-tw"><table class="sg-t"><thead><tr><th></th><th>コール</th><th>接触</th><th>アポ</th><th>コール→接触率</th><th>接触→アポ率</th><th>コール→アポ率</th></tr></thead><tbody>`
+    + (S.length ? grpRow("セールス") + S.map((r) => row(r, false)).join("") : "")
+    + (I.length ? grpRow("インサイド") + (_sgSpan === "day" ? ord : I).map((r) => row(r, true)).join("") : "")
+    + `</tbody></table></div>`;
   box.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", () => { _sgSpan = b.dataset.sg; loadStGraph(); }));
 }
 async function loadStats(force) {
