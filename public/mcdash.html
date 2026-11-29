@@ -105,6 +105,32 @@ tr.bn td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 .h0{background:var(--bad-soft);color:var(--bad)}.h1{background:var(--warn-soft);color:#946a00}.h2{background:#c9eedb;color:#0e7a4e}.h3{background:var(--good);color:#fff}
 .hf{background:repeating-linear-gradient(45deg,var(--soft),var(--soft) 4px,#fff 4px,#fff 8px);color:var(--ink3);font-weight:400!important}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+/* THE MODEL（2026-11-30） */
+.tm-lanes{display:grid;grid-template-columns:repeat(4,1fr);gap:22px;position:relative}
+.tm-lane{background:var(--soft);border-radius:12px;padding:12px;position:relative;display:flex;flex-direction:column}
+.tm-lane+.tm-lane::before{content:"▶";position:absolute;left:-18px;top:50%;transform:translateY(-50%);color:var(--ink3);font-size:13px}
+.tm-lane h3{margin:0;font-size:14px}.tm-lane .role{font-size:11px;color:var(--ink3);margin:2px 0 10px}
+.tm-lane.mk h3{color:#0891b2}.tm-lane.is h3{color:var(--new)}.tm-lane.fs h3{color:#a8650a}.tm-lane.cs h3{color:var(--good)}
+.tm-box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.tm-box .l{font-size:12px;color:var(--ink2);display:flex;justify-content:space-between;gap:6px;align-items:center}
+.tm-box .v{font-family:Inter,"Noto Sans JP";font-size:20px;font-weight:700;line-height:1.25}
+.tm-box .v small{font-size:11px;font-weight:400;color:var(--ink3)}
+.tm-box.m0{border-left:4px solid var(--bad)}.tm-box.m1{border-left:4px solid var(--warn)}.tm-box.m2{border-left:4px solid var(--good)}
+.tm-rate{font-size:11px;color:var(--ink2);text-align:center;padding:3px 0}
+.tm-rate b{font-family:Inter}.tm-rate.lo b{color:var(--bad)}
+.tm-hand{margin-top:auto;padding-top:8px;font-size:11px;color:var(--ink3);text-align:right}
+.tm-rev{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin-top:18px}
+.tm-rev .op{display:grid;place-items:center;font-size:20px;font-weight:700;color:var(--ink3);min-width:16px}
+.tm-term{flex:1;min-width:150px;border-radius:10px;padding:10px 12px;border:1px solid var(--line);background:var(--panel)}
+.tm-term .l{font-size:12px;font-weight:700}.tm-term .v{font-family:Inter,"Noto Sans JP";font-size:20px;font-weight:700}
+.tm-term .f{font-size:11px;color:var(--ink2)}
+.tm-term.new{border-top:4px solid var(--new)}.tm-term.renew{border-top:4px solid var(--good)}.tm-term.up{border-top:4px solid #7c3aed}.tm-term.cancel{border-top:4px solid var(--bad)}
+.tm-term.tot{background:#1b2430;color:#fff;border-color:#1b2430}.tm-term.tot .f{color:#cbd5e1}
+.tm-share{display:flex;height:12px;border-radius:999px;overflow:hidden;margin-top:12px}
+.tm-share i{display:block;height:100%}
+tr.tmg td{background:var(--soft);font-weight:700;font-size:12px}
+@media (max-width:900px){.tm-lanes{grid-template-columns:1fr 1fr}.tm-lane+.tm-lane::before{display:none}}
+@media (max-width:560px){.tm-lanes{grid-template-columns:1fr}}
 .stall.hi{color:var(--bad);font-weight:600}.stall.mid{color:#a8650a;font-weight:600}
 .pbar{display:inline-block;width:60px;height:6px;background:var(--soft);border-radius:3px;vertical-align:middle;margin-right:6px;overflow:hidden}
 .pbar i{display:block;height:100%;background:var(--good)}
@@ -182,7 +208,7 @@ tr.grp td{background:#1b2430;color:#fff;font-weight:700;font-size:12px;padding:5
 <div class="panel pad" id="sourceWarning" style="border-left:4px solid var(--bad);margin-bottom:16px;font-size:13px" hidden></div>
 <!-- ============ 事業 ============ -->
 <div class="view" id="v-biz">
-  <div class="subtabs" id="bizTabs"><a href="#biz" data-t="sum">サマリー</a><a href="#biz-total" data-t="total">全体の数字</a><a href="#biz-contrib" data-t="contrib">個人の貢献</a><a href="#biz-quality" data-t="quality">データの抜け</a></div>
+  <div class="subtabs" id="bizTabs"><a href="#biz" data-t="sum">サマリー</a><a href="#biz-total" data-t="total">全体の数字</a><a href="#biz-contrib" data-t="contrib">個人の貢献</a><a href="#biz-quality" data-t="quality">データの抜け</a><a href="#biz-model" data-t="model">THE MODEL</a></div>
 
   <!-- 全体の数字 -->
   <div class="bizpane" id="biz-total">
@@ -220,6 +246,19 @@ tr.grp td{background:#1b2430;color:#fff;font-weight:700;font-size:12px;padding:5
     <section><div class="sec-h"><h2>抜けのある案件</h2><span class="sub" id="qCount"></span>
       <div class="right"><select id="qField"></select></div></div>
       <div class="panel scroll" style="max-height:620px"><table id="qDeals"></table></div></section>
+  </div>
+
+  <!-- THE MODEL：部門ごとの KPI 実績と、売上がどう積み上がるか（レベニューモデル）を1枚で（2026-11-30） -->
+  <div class="bizpane" id="biz-model">
+    <section><div class="sec-h"><h2>レベニューモデル（THE MODEL）</h2><span class="sub" id="tmSub"></span>
+      <div class="right legend"><span><i class="dot" style="background:var(--good)"></i>計画比 100%以上</span><span><i class="dot" style="background:var(--warn)"></i>80〜99%</span><span><i class="dot" style="background:var(--bad)"></i>80%未満</span></div></div>
+      <div class="panel pad"><div class="tm-lanes" id="tmLanes"></div><div class="tm-rev" id="tmRev"></div><div id="tmShare"></div></div>
+    </section>
+    <section><div class="sec-h"><h2>部門別の KPI 実績</h2><span class="sub">当月・本日時点。工程の計画は受注目標から逆算した必要量（「全体の数字」と同じ）。CS と売上は SF 全体の受注日ベースで、前月・直近12か月平均と比べています</span></div>
+      <div class="panel scroll"><table id="tmKpi"></table></div></section>
+    <section><div class="sec-h"><h2>売上の内訳の推移</h2><span class="sub">受注日（CloseDate）の月。SF 全体</span></div>
+      <div class="panel pad"><div id="tmChart"></div></div>
+      <div class="panel scroll" style="margin-top:12px"><table id="tmTrend"></table></div></section>
   </div>
 
   <!-- サマリー -->
@@ -603,7 +642,7 @@ function bwMatrix(el,people,metrics){
 function renderBiz(){
   document.querySelectorAll('.bizpane').forEach(p=>p.classList.toggle('on',p.id==='biz-'+state.bizTab));
   document.querySelectorAll('#bizTabs a').forEach(a=>a.classList.toggle('on',a.dataset.t===state.bizTab));
-  if(state.bizTab==='total')renderBizTotal();else if(state.bizTab==='contrib')renderBizContrib();else if(state.bizTab==='quality')renderBizQuality();else renderBizSum();
+  if(state.bizTab==='total')renderBizTotal();else if(state.bizTab==='contrib')renderBizContrib();else if(state.bizTab==='quality')renderBizQuality();else if(state.bizTab==='model')renderBizModel();else renderBizSum();
 }
 
 /* ---- 全体の数字（工程 × 週／日）---- */
@@ -700,6 +739,108 @@ function renderBizQuality(){
   $('qCount').textContent=`${list.length}件`;
   $('qDeals').innerHTML=`<thead><tr><th>企業名（SF）</th><th>担当</th><th>区分</th><th>作成日</th><th>現ステージ</th><th>未入力の項目</th></tr></thead><tbody>`+
     list.map(x=>`<tr><td>${sfLink(x.d)}</td><td>${esc(salesName(x.d.owner))}</td><td>${pill(x.d.origin,x.d.origin==='new'?'当月':'繰越')}</td><td class="num">${x.d.created}</td><td>${x.d.cur} ${SF_NAME[x.d.cur]}</td><td>${x.miss.map(q=>pill('bad',q.l)).join(' ')}</td></tr>`).join('')+'</tbody>';
+}
+
+/* ---- THE MODEL（2026-11-30）----
+   マーケ→インサイド→フィールド→CS の4部門に今月の工程の実績を並べ、売上＝新規＋更新＋アップセル−キャンセル の式で積み上げを見せる。
+   工程（ICP〜受注）は「全体の数字」と同じ数え方・計画（analyze(TEAM)）。売上と CS は SF 全体の月別集計（サーバーの loadModel）。 */
+const TM_LANES=[
+ {c:'mk',h:'マーケティング',role:'見込み客を見つけ、育てる',ks:['icp','mql'],hand:'MQL をインサイドへ'},
+ {c:'is',h:'インサイドセールス',role:'電話で関係をつくり、アポにする',ks:['call','conn','hot','appo'],extra:'sql',hand:'アポ（SQL）をフィールドへ'},
+ {c:'fs',h:'フィールドセールス',role:'商談で受注をとる',ks:['set','s01','s02','won'],hand:'受注をカスタマーサクセスへ'},
+ {c:'cs',h:'カスタマーサクセス',role:'活用を支え、更新・追加につなげる'},
+];
+const TM_KIND={new:{l:'新規',col:'var(--new)',hex:'#2f6fed'},renew:{l:'更新',col:'var(--good)',hex:'#16a36a'},up:{l:'アップセル',col:'#7c3aed',hex:'#7c3aed'},cancel:{l:'キャンセル',col:'var(--bad)',hex:'#d64545'}};
+const yen=v=>{if(v==null||!isFinite(v))return '—';const a=Math.abs(v);const s=a>=1e6?Math.round(a/1e4).toLocaleString():a?(Math.round(a/1e3)/10).toLocaleString():'0';return (v<0?'−':'')+s+'万円';};
+const pc=v=>v==null||!isFinite(v)?'—':pctS(v);
+const tmJudge=r=>r==null||!isFinite(r)?'':r>=1?'m2':r>=0.8?'m1':'m0';
+const tmRev=o=>o?o.new.amt+o.renew.amt+o.up.amt+o.cancel.amt:null;
+// 更新率＝更新 ÷（更新＋解約＋期限を過ぎて未確認）。今月は期限がまだ来ていない分を除く
+function tmRenewRate(o,isCur){if(!o)return null;const pend=isCur?(DATA.model?.renewOpen?.overdue||0):o.pending.n;const d=o.renew.n+o.churn.n+pend;return d?o.renew.n/d:null;}
+function renderBizModel(){
+  const A=analyze(TEAM),R=planRates();
+  const M=DATA.model?.months||{},keys=Object.keys(M).sort(),cur=M[MONTH],prev=M[keys[keys.indexOf(MONTH)-1]],past=keys.filter(k=>k<MONTH).map(k=>M[k]);
+  const ro=DATA.model?.renewOpen||{},err=!!DATA.model?.error||!cur;
+  const pa=f=>past.length?past.reduce((a,o)=>a+f(o),0)/past.length:null;
+  const prr=past.map(o=>tmRenewRate(o)).filter(x=>x!=null),rrAvg=prr.length?prr.reduce((a,b)=>a+b,0)/prr.length:null;
+  $('tmSub').textContent=`${AY}年${AM}月 ${ELAPSED}/${WD}営業日経過。工程はインサイド${IS.length}名・セールス${SALES.length}名、売上と CS は SF 全体`;
+
+  /* 1. 4部門の図 */
+  const box=k=>{const st=STEPS[SI[k]],r=rowOf(A,k),nm=`${st.name}${st.demo?' '+pill('warn','デモ'):''}`;
+    if(!r||r.tot==null)return `<div class="tm-box"><div class="l"><span>${nm}</span></div><div class="v muted">—</div></div>`;
+    return `<div class="tm-box ${tmJudge(r.ratio)}" title="${esc(st.src)}"><div class="l"><span>${nm}</span><span class="num">${pc(r.ratio)}</span></div><div class="v">${r.tot.toLocaleString()}<small> / 計画 ${fmtN(r.ptd)}（月 ${fmtN(r.mp)}）</small></div></div>`;};
+  const arrow=(a,b)=>{const ra=rowOf(A,a),rb=rowOf(A,b);if(!ra||!rb||ra.tot==null||rb.tot==null)return '<div class="tm-rate">↓</div>';
+    const pr=rateFrom(a,b,R),v=ra.tot?rb.tot/ra.tot:null,f=x=>b==='call'?fmt1(x)+'回/社':pctS(x);
+    return `<div class="tm-rate ${v!=null&&pr&&v<pr*0.8?'lo':''}">↓ <b>${v==null?'—':f(v)}</b>（計画 ${f(pr)}）</div>`;};
+  const csBox=(l,v,f)=>`<div class="tm-box"><div class="l"><span>${l}</span></div><div class="v">${v}</div><div class="src">${f}</div></div>`;
+  const csHtml=err?`<div class="tm-box"><div class="l">更新・アップセル・キャンセル</div><div class="v muted" style="font-size:13px">${DATA.model?.error?'SF から読めませんでした：'+esc(DATA.model.error):'前回の控えにはまだありません。最新の集計（右上の「更新」）で出ます'}</div></div>`:
+    csBox('更新',`${cur.renew.n}<small> 件・${yen(cur.renew.amt)}</small>`,`更新率 ${pc(tmRenewRate(cur,true))}（12か月平均 ${pc(rrAvg)}）<br>期限切れ未確認 ${ro.overdue||0}件・今月これから ${ro.ahead||0}件・来月 ${ro.next||0}件`)+'<div class="tm-rate">＋</div>'+
+    csBox('アップセル（追加商談）',`${cur.up.n}<small> 件・${yen(cur.up.amt)}</small>`,`12か月平均 ${fmt1(pa(o=>o.up.n))}件/月`)+'<div class="tm-rate">−</div>'+
+    csBox('キャンセル',`${cur.cancel.n}<small> 件・${yen(cur.cancel.amt)}</small>`,`12か月平均 ${fmt1(pa(o=>o.cancel.n))}件/月`);
+  const s01=rowOf(A,'s01'),won=rowOf(A,'won');
+  $('tmLanes').innerHTML=TM_LANES.map(L=>`<div class="tm-lane ${L.c}"><h3>${L.h}</h3><div class="role">${L.role}</div>`+
+    (L.ks?L.ks.map((k,i)=>(i?arrow(L.ks[i-1],k):'')+box(k)).join(''):csHtml)+
+    (L.extra?`<div class="tm-rate">うち ICP に合うアポ（質）</div>`+box(L.extra):'')+
+    (L.c==='fs'?`<div class="tm-rate">受注率（受注÷商談実施）<b>${s01&&s01.tot?pctS(won.tot/s01.tot):'—'}</b>（直近6か月 ${pctS(histRate('01','08'))}）</div>`:'')+
+    `<div class="tm-hand">${L.hand?L.hand+' ▶':'↻ 継続で売上が積み上がる'}</div></div>`).join('');
+
+  /* 2. 売上の式 */
+  if(err){$('tmRev').innerHTML='';$('tmShare').innerHTML='';}
+  else{
+    const av=o=>o.n?yen(o.amt/o.n):'—';
+    const term=(k,amt,f)=>`<div class="tm-term ${k}"><div class="l">${TM_KIND[k].l}</div><div class="v">${yen(amt)}</div><div class="f">${f}</div></div>`;
+    $('tmRev').innerHTML=term('new',cur.new.amt,`受注 ${cur.new.n}件 × 平均単価 ${av(cur.new)}`)+'<div class="op">＋</div>'+
+      term('renew',cur.renew.amt,`更新 ${cur.renew.n}件 × 平均単価 ${av(cur.renew)}`)+'<div class="op">＋</div>'+
+      term('up',cur.up.amt,`追加 ${cur.up.n}件 × 平均 ${av(cur.up)}`)+'<div class="op">−</div>'+
+      term('cancel',-cur.cancel.amt,`${cur.cancel.n}件（SF ではマイナス計上）`)+'<div class="op">＝</div>'+
+      `<div class="tm-term tot"><div class="l">今月の売上（受注ベース）</div><div class="v">${yen(tmRev(cur))}</div><div class="f">前月 ${yen(tmRev(prev))}／12か月平均 ${yen(pa(tmRev))}</div></div>`;
+    const sum={};['new','renew','up'].forEach(k=>sum[k]=past.reduce((a,o)=>a+o[k].amt,0));const tot=sum.new+sum.renew+sum.up||1;
+    $('tmShare').innerHTML=`<div class="tm-share">${['new','renew','up'].map(k=>`<i style="width:${sum[k]/tot*100}%;background:${TM_KIND[k].col}" title="${TM_KIND[k].l} ${yen(sum[k])}"></i>`).join('')}</div>
+      <div class="legend" style="margin-top:6px">直近12か月の売上の構成：${['new','renew','up'].map(k=>`<span><i class="dot" style="background:${TM_KIND[k].col}"></i>${TM_KIND[k].l} ${pctS(sum[k]/tot)}（${yen(sum[k])}）</span>`).join('')}<span>キャンセル ${yen(past.reduce((a,o)=>a+o.cancel.amt,0))}</span></div>`;
+  }
+
+  /* 3. 部門別の KPI */
+  const src=t=>`<td class="src" style="white-space:normal;min-width:240px">${t}</td>`;
+  const plan=k=>{const st=STEPS[SI[k]],r=rowOf(A,k);if(!r||r.tot==null)return '';
+    return `<tr><td>${stepHtml(st)}${st.demo?' '+pill('warn','デモ'):''}</td><td class="r num">${r.tot.toLocaleString()}</td><td class="r num">${fmtN(r.ptd)}</td><td class="c ${tmJudge(r.ratio)}">${pc(r.ratio)}</td><td class="r num">${fmtN(r.mp)}</td><td class="r muted">—</td><td class="r muted">—</td>${src(esc(st.src))}</tr>`;};
+  const mrow=(l,c,p,a,t,f)=>`<tr><td>${l}</td><td class="r num">${f(c)}</td><td class="r muted">—</td><td class="c muted">—</td><td class="r muted">—</td><td class="r num">${f(p)}</td><td class="r num">${f(a)}</td>${src(t)}</tr>`;
+  const grp=l=>`<tr class="tmg"><td colspan="8">${l}</td></tr>`;
+  const n=v=>v==null?'—':(Math.round(v*10)/10).toLocaleString();
+  let h=`<thead><tr><th>指標</th><th class="r">当月実績</th><th class="r">本日までの計画</th><th class="c">計画比</th><th class="r">月の計画</th><th class="r">前月</th><th class="r">12か月平均</th><th>定義</th></tr></thead><tbody>`;
+  h+=grp('マーケティング')+['icp','mql'].map(plan).join('');
+  h+=grp('インサイドセールス')+['call','conn','hot','appo','sql'].map(plan).join('');
+  h+=grp('フィールドセールス')+['set','s01','s02','s03','s04','s05','won'].map(plan).join('');
+  if(!err){
+    const avgNew=(()=>{const a=past.reduce((s,o)=>s+o.new.amt,0),c=past.reduce((s,o)=>s+o.new.n,0);return c?a/c:null;})();
+    h+=mrow('新規 受注件数（SF 全体）',cur.new.n,prev?.new.n,pa(o=>o.new.n),'RecordType「新規」の受注（GP &gt; 0）。上の「受注」はセールス3名だけ',n)+
+      mrow('新規 平均単価',cur.new.n?cur.new.amt/cur.new.n:null,prev?.new.n?prev.new.amt/prev.new.n:null,avgNew,'新規受注の金額（Amount）÷ 件数',yen);
+    h+=grp('カスタマーサクセス')+
+      mrow('更新件数',cur.renew.n,prev?.renew.n,pa(o=>o.renew.n),'「リピート用」が 07：更新',n)+
+      mrow('更新率',tmRenewRate(cur,true),tmRenewRate(prev),rrAvg,'更新 ÷（更新＋解約＋期限を過ぎて未確認）。今月は期限がまだ来ていない分を除く',pc)+
+      mrow('期限切れで未確認の更新',ro.overdue??null,prev?.pending.n,pa(o=>o.pending.n),'「リピート用」の更新期限（CloseDate）を過ぎても閉じていない件数。対応もれの候補',n)+
+      mrow('アップセル件数',cur.up.n,prev?.up.n,pa(o=>o.up.n),'「追加商談_MOCHICA」の受注',n)+
+      mrow('キャンセル件数',cur.cancel.n,prev?.cancel.n,pa(o=>o.cancel.n),'「MOCHICA（キャンセル）」の確定',n);
+    h+=grp('売上（受注ベース）')+['new','renew','up','cancel'].map(k=>mrow(TM_KIND[k].l+' 金額',cur[k].amt,prev?.[k].amt,pa(o=>o[k].amt),'受注日の月の金額（Amount）合計',yen)).join('')+
+      mrow('<b>売上 合計</b>',tmRev(cur),tmRev(prev),pa(tmRev),'新規＋更新＋アップセル−キャンセル',yen);
+  }
+  $('tmKpi').innerHTML=h+'</tbody>';
+
+  /* 4. 推移（積み上げ棒：上に新規・更新・アップセル、下にキャンセル） */
+  if(err){$('tmChart').innerHTML=`<p class="muted">${DATA.model?.error?'SF の月別集計を読めませんでした。':'前回の控えにはまだありません。最新の集計で出ます。'}</p>`;$('tmTrend').innerHTML='';return;}
+  const W=Math.max(640,keys.length*64),H=250,top=18,base=190;
+  const maxP=Math.max(1,...keys.map(k=>M[k].new.amt+M[k].renew.amt+M[k].up.amt)),sc=(base-top)/maxP,bw=Math.min(36,W/keys.length*0.6);
+  let svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:560px;font-family:Inter,'Noto Sans JP',sans-serif;font-size:11px" role="img" aria-label="売上の内訳の推移"><line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="#cbd5e1"/>`;
+  keys.forEach((k,i)=>{const o=M[k],x=(i+.5)*W/keys.length-bw/2;let y=base;
+    ['new','renew','up'].forEach(t=>{const hh=Math.max(0,o[t].amt*sc);if(hh>0){y-=hh;svg+=`<rect x="${x}" y="${y}" width="${bw}" height="${hh}" fill="${TM_KIND[t].hex}"><title>${k} ${TM_KIND[t].l} ${o[t].n}件・${yen(o[t].amt)}</title></rect>`;}});
+    const ch=Math.min(32,Math.max(0,-o.cancel.amt*sc));if(ch>0)svg+=`<rect x="${x}" y="${base}" width="${bw}" height="${ch}" fill="${TM_KIND.cancel.hex}"><title>${k} キャンセル ${o.cancel.n}件・${yen(o.cancel.amt)}</title></rect>`;
+    svg+=`<text x="${x+bw/2}" y="${y-5}" text-anchor="middle" fill="#1b2430" font-weight="600">${Math.round(tmRev(o)/1e4).toLocaleString()}</text>`;
+    svg+=`<text x="${x+bw/2}" y="${H-6}" text-anchor="middle" fill="${k===MONTH?'#1b2430':'#8a94a3'}" font-weight="${k===MONTH?700:400}">${k.slice(2,4)}/${+k.slice(5)}${k===MONTH?' 途中':''}</text>`;});
+  $('tmChart').innerHTML=`<div class="legend" style="margin-bottom:6px">${Object.keys(TM_KIND).map(k=>`<span><i class="dot" style="background:${TM_KIND[k].col}"></i>${TM_KIND[k].l}</span>`).join('')}<span class="muted">棒の上の数字＝売上合計（万円・キャンセル差し引き後）。キャンセルは下向き</span></div><div class="scroll">${svg}</svg></div>`;
+  const tr=(l,f,b)=>`<tr${b?' class="total"':''}><td>${b?'<b>'+l+'</b>':l}</td>${keys.map(k=>`<td class="r num">${b?'<b>':''}${f(M[k],k)}${b?'</b>':''}</td>`).join('')}</tr>`;
+  $('tmTrend').innerHTML=`<thead><tr><th></th>${keys.map(k=>`<th class="r">${k.slice(2,4)}/${+k.slice(5)}${k===MONTH?'（途中）':''}</th>`).join('')}</tr></thead><tbody>`+
+    tr('新規 件数',o=>o.new.n)+tr('新規 金額',o=>yen(o.new.amt))+tr('更新 件数',o=>o.renew.n)+tr('更新率',(o,k)=>pc(tmRenewRate(o,k===MONTH)))+tr('更新 金額',o=>yen(o.renew.amt))+
+    tr('アップセル 件数',o=>o.up.n)+tr('アップセル 金額',o=>yen(o.up.amt))+tr('キャンセル 件数',o=>o.cancel.n)+tr('キャンセル 金額',o=>yen(o.cancel.amt))+
+    tr('売上 合計',o=>yen(tmRev(o)),1)+'</tbody>';
 }
 
 function renderBizSum(){
@@ -914,7 +1055,7 @@ function render(){
   renderPersonSel();
   if(state.view==='biz')renderBiz();else if(state.view==='sales')renderSales();else renderIs();
 }
-function fromHash(){const h=location.hash.slice(1);let m=h.match(/^biz-(total|contrib|quality)$/);if(m){state.view='biz';state.bizTab=m[1];return;}m=h.match(/^sales-(total|contrib|ana)$/);if(m){state.view='sales';state.salesTab=m[1];return;}state.view=h==='call'?'is':['biz','sales','is'].includes(h)?h:'biz';if(state.view==='biz')state.bizTab='sum';if(state.view==='sales')state.salesTab='sum';}
+function fromHash(){const h=location.hash.slice(1);let m=h.match(/^biz-(total|contrib|quality|model)$/);if(m){state.view='biz';state.bizTab=m[1];return;}m=h.match(/^sales-(total|contrib|ana)$/);if(m){state.view='sales';state.salesTab=m[1];return;}state.view=h==='call'?'is':['biz','sales','is'].includes(h)?h:'biz';if(state.view==='biz')state.bizTab='sum';if(state.view==='sales')state.salesTab='sum';}
 
 $('brandSub').textContent=`${AY}年${AM}月／データ基準日 ${md(AS_OF)}（${dow(AS_OF)}）`;
 {const t=DATA.fetchedAt?new Date(DATA.fetchedAt):null;$('fetchedAt').textContent=t?`取得 ${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}`:'';}

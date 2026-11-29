@@ -56,6 +56,34 @@ const stageCode = (s) => { const m = String(s || "").match(/^(\d\d)/); return m 
 const num = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? null : Number(v));
 const memoClean = (s) => String(s || "").replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "［メール］").replace(/0\d{1,4}-?\d{1,4}-?\d{3,4}/g, "［電話］").slice(0, 200);
 
+// ───────────── THE MODEL（売上の内訳：新規・更新・アップセル・キャンセル）2026-11-30 ─────────────
+// 事業の「THE MODEL」タブで、レベニューモデルの図と CS の実績を出すための月別集計（SF 全体・受注日＝CloseDate の月）。
+//   新規＝RecordType「新規」の受注（GP__c > 0：受注修正と社内代理店のマイナス計上を除く。キックオフ資料と同じ定義）
+//   更新＝「リピート用」の 07：更新／解約＝同 99：解約／未確認＝同 02 などで閉じていないもの
+//   アップセル＝「追加商談_MOCHICA」の受注、キャンセル＝「MOCHICA（キャンセル）」の確定（金額はマイナス）
+const MODEL_RT = { "新規": "new", "リピート用": "renew", "追加商談_MOCHICA": "up", "MOCHICA（キャンセル）": "cancel" };
+async function loadModel(sfQueryAll, owner, asOf) {
+  const mStart = monthStart(asOf), from = addMonths(mStart, -12), mEnd = addMonths(mStart, 1);
+  const rows = await sfQueryAll(owner,
+    `SELECT RecordType.Name rt, CALENDAR_YEAR(CloseDate) y, CALENDAR_MONTH(CloseDate) m, StageName st, IsClosed c, COUNT(Id) n, SUM(Amount) amt FROM Opportunity ` +
+    `WHERE CloseDate >= ${from} AND CloseDate < ${mEnd} AND RecordType.Name IN ('新規','リピート用','追加商談_MOCHICA','MOCHICA（キャンセル）') ` +
+    `AND (RecordType.Name = 'リピート用' OR (IsWon = true AND (RecordType.Name != '新規' OR GP__c > 0))) ` +
+    `GROUP BY RecordType.Name, CALENDAR_YEAR(CloseDate), CALENDAR_MONTH(CloseDate), StageName, IsClosed`, 2000);
+  const months = {}; const blank = () => ({ n: 0, amt: 0 });
+  for (let d = from; d < mEnd; d = addMonths(d, 1)) months[d.slice(0, 7)] = { new: blank(), renew: blank(), churn: blank(), pending: blank(), up: blank(), cancel: blank() };
+  for (const r of rows) {
+    const k = MODEL_RT[r.rt]; const ym = `${r.y}-${String(r.m).padStart(2, "0")}`; const o = months[ym]; if (!k || !o) continue;
+    const kind = k !== "renew" ? k : /^07/.test(r.st || "") ? "renew" : /^99/.test(r.st || "") ? "churn" : r.c ? null : "pending";
+    if (!kind) continue;
+    o[kind].n += Number(r.n) || 0; o[kind].amt += Number(r.amt) || 0;
+  }
+  // 今月〜来月の更新期限のうち、まだ閉じていないもの（期限を過ぎた＝対応もれ／今月これから／来月）
+  const open = await sfQueryAll(owner, `SELECT CloseDate d, COUNT(Id) n FROM Opportunity WHERE RecordType.Name = 'リピート用' AND IsClosed = false AND CloseDate >= ${mStart} AND CloseDate < ${addMonths(mStart, 2)} GROUP BY CloseDate`, 100);
+  const renewOpen = { overdue: 0, ahead: 0, next: 0 };
+  for (const r of open) { const d = String(r.d), n = Number(r.n) || 0; if (d <= asOf) renewOpen.overdue += n; else if (d < mEnd) renewOpen.ahead += n; else renewOpen.next += n; }
+  return { months, renewOpen };
+}
+
 // ───────────── Salesforce ─────────────
 const OPP_FIELDS = "Id, Name, Account.Name, Owner.Name, StageName, CreatedDate, CloseDate, IsClosed, IsWon, Amount, LastModifiedDate, LeadSource, " +
   "Loss_Reason__c, Loss_Reason1__c, Lost_before_stage__c, employee__c, employee2__c, contact2__c, purpose_of_use__c, ATS__c, Conflict__c, " +
@@ -327,13 +355,16 @@ async function buildSummary(asOf, deps, sfOwner) {
     buildShifts(deps.readSheet, asOf, sources),
   ]);
   const { owner, part: sfPart } = sfResult;
+  // THE MODEL の月別集計は読めなくてもダッシュボード全体は止めない（タブに「読めませんでした」と出す）
+  const modelP = loadModel(deps.sfQueryAll, owner, asOf).catch((e) => { console.warn("[mcdash] THE MODEL の集計を読めませんでした:", e.message); return { error: e.message }; });
   let sfBase = ""; try { sfBase = String((await deps.sfInfo(owner))?.instanceUrl || "").replace(/\/+$/, ""); } catch {}
+  const model = await modelP;
   notes.push("※ インサイドのコール・接続・担当者到達・アポ（記録）・ホットは、架電画面に記録した結果を数えています（元に戻した記録は除く）。記録の無い人・日だけ、Zoom Phone の通話からの推定（つながった＝10秒以上、担当者＝30秒以上、アポ＝SF のアポ獲得者）で埋め、インサイドの画面に「推定」と出します。");
   notes.push("※ ICP・MQL・ホットリスト・SQL は【デモ定義】。SFで定義が確定したら差し替える。商談設定・商談実施は SF の商談日（appointment__c）で判定。");
   notes.push("※ インサイドの計画はシフト表の勤務時間 × 1時間あたりの目標。アポは設定シートの「アポ目標時間」。");
   notes.push("※ インサイドのアポ数は SF の「アポ獲得者」（Internship_apo__c）が入力された案件のみ。入力率が低いと実態より少なく出ます。");
   return { asOf, fetchedAt: new Date().toISOString(), buildMs: Date.now() - t0, holidays: HOLIDAYS, staleBefore: addMonths(mStart, -3), roster: deps.roster,
-    sf: sfPart.sf, detail: sfPart.detail, log, shifts, sources, notes, sfBase };
+    sf: sfPart.sf, detail: sfPart.detail, log, shifts, sources, notes, sfBase, model };
 }
 
 function cachedData(cache, asOf, refresh, build) {
@@ -417,4 +448,4 @@ export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, r
     }
   });
 }
-export { loadSf as _loadSf, aggregateCalls as _aggregateCalls, loadShifts as _loadShifts };   // 確かめ（dev）用
+export { loadModel as _loadModel, loadSf as _loadSf, aggregateCalls as _aggregateCalls, loadShifts as _loadShifts };   // 確かめ（dev）用
