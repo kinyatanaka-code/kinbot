@@ -85,6 +85,8 @@ function hitSql(c, p, vals) {
 const vals = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).slice(0, 80)).filter(Boolean))].slice(0, 100) : []);
 // 条件 f = { inc: {軸: [値]}, exc: {軸: [値]}, mode: "all"|"any", q }。skip の軸は外して数える（その軸の中で選び足せるように）。
 //   含む：同じ軸の中は「どれか」、軸どうしは mode。除く：mode によらず、いつも外す
+// MOCHICALL のリード（src_key＝「リストの鍵|行の鍵」）を、リスト管理の行に結びつける式
+const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
 function where(f, p, skip = "") {
   const inc = [], exc = [];
   for (const c of live()) {
@@ -96,12 +98,20 @@ function where(f, p, skip = "") {
   if (inc.length) w.push(f.mode === "any" ? `(${inc.join(" OR ")})` : inc.join(" AND "));
   w.push(...exc);
   //   流れの段（2026-11-29）：流れの帯で押した段まで来た会社だけ（リスト管理の行に結びつく MOCHICALL のリード）。段7＝段6まで来て担当がある
+  //   2026-11-30 福井さん「デモの流れを切り口に」：flowDrop＝その段で落ちた会社だけ（段n で落ちた＝段n-1 で止まった）。flowWhy＝落ちた理由を1つに絞る
   const st = parseInt(f.flow, 10);
   if (st >= 1 && st <= 7) {
-    const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
-    w.push(`c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st >= ${Math.min(st, 6)})`);
-    if (st === 7) w.push(`EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
-      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`);
+    const ASG = `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
+      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`;
+    if (f.flowDrop && st >= 2) {
+      let fw = st === 7 ? "fr.st >= 6" : `fr.st = ${st - 1}`;
+      if (f.flowWhy && st <= 6) { p.push(f.flowWhy); fw += ` AND fr.drop = $${p.length}`; }
+      w.push(`c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND ${fw})`);
+      if (st === 7) w.push(`NOT ${ASG}`);
+    } else {
+      w.push(`c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st >= ${Math.min(st, 6)})`);
+      if (st === 7) w.push(ASG);
+    }
   }
   const q = String(f.q || "").trim().slice(0, 60).replace(/[\\%_]/g, (m) => `\\${m}`);
   if (q) { p.push(`%${q}%`); w.push(`concat_ws(' ', c.company, c.person, c.phone) ILIKE $${p.length}`); }
@@ -141,7 +151,9 @@ const cleanFilters = (f) => {
   const x = f && typeof f === "object" ? f : {}; const keys = new Set(live().map((c) => c.k));
   const pick = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k]) => keys.has(k)).map(([k, v]) => [k, vals(v)]).filter(([, v]) => v.length));
   const st = parseInt(x.flow, 10);
-  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow: st >= 1 && st <= 7 ? st : 0 };
+  const flow = st >= 1 && st <= 7 ? st : 0, flowDrop = !!(x.flowDrop && flow >= 2);
+  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow, flowDrop,
+    flowWhy: flowDrop && flow <= 6 ? String(x.flowWhy || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80) : "" };
 };
 //   段で絞る式が読む表（まだ流れを一度も数えていなくても、切り口の画面が壊れないように）
 const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
@@ -184,10 +196,17 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const p = [ids]; const w = [...BASE, ...where(f, p)];
     const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
     const all = (await P().query(`SELECT count(*) AS n FROM mc_call_leads c WHERE ${BASE.join(" AND ")}`, [ids])).rows[0];
-    const rows = (await P().query(`SELECT c.id, c.company, c.person, c.phone, c.assigned_to, (${SEG_DIMS.source.sql}) AS source, (${SEG_DIMS.hot.sql}) AS hot, (${SEG_DIMS.lastResult.sql}) AS last_result,
-        (SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id) AS list
-      FROM mc_call_leads c WHERE ${w.join(" AND ")} ORDER BY COALESCE(c.hot,0) DESC, c.id LIMIT 50`, p)).rows;
-    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, all: +all.n, cuts: out, rows, filters: f, admin: !!isAdmin(req) });
+    // 当てはまるリードの一覧（2026-11-30 福井さん：デモのリード一覧のように列を選べる形）。切り口の値はすべての切り口ぶんを返し、画面で出す列を選ぶ。
+    //   流れの段・ICP スコア・落ちた理由はリスト管理の行に結びつくリードだけ（mc_flow_rows）。件数は 50／200／500 から選ぶ
+    const lim = [50, 200, 500].includes(Number((req.body || {}).limit)) ? Number(req.body.limit) : 50;
+    if (!f.flow) await ensureFlowTable();
+    const xs = live().map((c) => `(${c.sql}) AS "x_${c.k}"`).join(", ");
+    const rows = (await P().query(`SELECT c.id, c.company, c.person, c.phone, c.assigned_to, (SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id) AS list,
+        fr.st AS flow_st, fr.icp AS flow_icp, fr.band AS flow_band, fr.drop AS flow_drop, ${xs}
+      FROM mc_call_leads c LEFT JOIN mc_flow_rows fr ON c.src = 'bales' AND fr.list_key = ${RL} AND fr.row_key = ${RK}
+      WHERE ${w.join(" AND ")} ORDER BY COALESCE(c.hot,0) DESC, c.id LIMIT ${lim}`, p)).rows
+      .map((r) => { const x = {}; for (const k of Object.keys(r)) if (k.startsWith("x_")) { const v = r[k]; x[k.slice(2)] = Array.isArray(v) ? v.join("・") : v; delete r[k]; } return { ...r, x }; });
+    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, all: +all.n, cuts: out, rows, limit: lim, filters: f, admin: !!isAdmin(req) });
   }));
   // リスト管理の5段（生リード・統合リード・温度・ステージ）の件数（2026-11-27 福井さん）。リスト管理のほかの読み取りと同じく、ログインしていれば読める
   //   DOC から MOCHICALL に入れたリード（2026-11-29 福井さん「DOC の取り込みを生リードの段に」）も、生リードの段に1リスト1枚で出す。

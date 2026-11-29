@@ -246,6 +246,36 @@ await t("今日の100件：流れを使わないとき（古い）と使うと�
   assert.equal(a.v, 13);
 });
 
+// ---------- 5. ここで落ちた・段の定義・リード一覧の列（2026-11-30 福井さん：デモ「リード全体マップ」の残り） ----------
+await t("段の定義：7段ぶん。段2・3は判定と同じ落ちる理由、段4〜6はいまの設定から", async () => {
+  const j = await call(MORI, "GET", "/api/mccall/flow");
+  assert.equal(j.defs.length, 7);
+  assert.ok(j.defs[1].rules.includes("アプローチ禁止（kinbot の名簿）") && j.defs[1].rules.includes("アプローチ禁止（SF）"), JSON.stringify(j.defs[1]));
+  assert.ok(j.defs[2].rules.includes("お断り") && j.defs[2].rules.includes("従業員99人以下（リスト管理の対象外）"));
+  assert.ok(j.defs[3].rules.includes("公務（官公庁）")); assert.deepEqual(j.defs[4].rules, ["ICP スコア50点未満"]);
+  assert.match(j.defs[5].cond, /icp_score/); assert.ok(j.defs.every((x) => x.data), "使うデータが空の段がある");
+});
+await t("切り口：段で「ここで落ちた」会社だけ・落ちた理由1つで絞れる。一覧に切り口の値と流れの段が出る", async () => {
+  const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('流れの試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
+  for (const k of ["a1", "a3", "a4", "a5"]) await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,$3,$4)`, [L, `${LK}|${k}`, `会社${k}`, `03-7700-90${k.slice(1).padStart(2, "0")}`]);
+  const cos = async (filters, extra = {}) => { const j = await call(A, "POST", "/api/mccall/cuts", { filters, ...extra }); return { j, cs: j.rows.map((r) => r.company).sort() }; };
+  assert.deepEqual((await cos({ flow: 4 })).cs, ["会社a1", "会社a4"], "段4まで来た");
+  const d4 = await cos({ flow: 4, flowDrop: true });
+  assert.deepEqual(d4.cs, ["会社a3"], "段4で落ちた＝公務"); assert.equal(d4.j.filters.flowDrop, true);
+  assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "ICP スコア50点未満" })).cs, ["会社a4"]);
+  assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "お断り" })).cs, [], "理由で絞れていない");
+  assert.deepEqual((await cos({ flow: 3, flowDrop: true })).cs, ["会社a5"], "段3で落ちた＝お断り");
+  const un = (await q(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND row_key='a1' AND assign_name IS NULL`, [LK])).rows.length;
+  assert.deepEqual((await cos({ flow: 7, flowDrop: true })).cs, un ? ["会社a1"] : [], "段7で落ちた＝段6まで来て未割り振り");
+  const one = await cos({ flow: 1, flowDrop: true, flowWhy: "x" }); assert.equal(one.j.filters.flowDrop, false, "段1に落ちた会社は無い"); assert.equal(one.cs.length, 4);
+  const { j } = await cos({ flow: 4 }, { limit: 200 });
+  assert.equal(j.limit, 200);
+  const a1 = j.rows.find((r) => r.company === "会社a1"); assert.equal(a1.flow_st, 6); assert.ok(a1.flow_icp >= 50, JSON.stringify(a1));
+  assert.ok(a1.x && "source" in a1.x && "hot" in a1.x && "lastResult" in a1.x, JSON.stringify(a1.x));
+  assert.equal(j.rows.find((r) => r.company === "会社a4").flow_drop, "ICP スコア50点未満");
+  assert.equal((await call(A, "POST", "/api/mccall/cuts", { filters: {}, limit: 9999 })).limit, 50, "件数の上限を守らない");
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

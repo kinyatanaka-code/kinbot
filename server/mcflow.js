@@ -58,17 +58,41 @@ export async function loadCfg(force = false) {
 const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }; } catch (e) { return { fn: () => false, err: e.message }; } };
 
 // ---- 1行ぶんの値をそろえる（段2・段3の理由、ICP の属性、条件の値） ----
+// 段2・3で落ちる理由（判定の順）。段の定義の表（画面）にも同じ文を出すので、ここで1か所にまとめる
+const PRE_WHY = {
+  ng: "アプローチ禁止（kinbot の名簿）", mcu: "MOCHICA ユーザー（受注済み）",
+  apo: "アポ獲得済み", done: "MOCHICALL で終わった（お断り・アポなど）", rej: "お断り", arch: "アーカイブ・リサイクル",
+  eout: "従業員99人以下（リスト管理の対象外）", whold: "検討時期待ち（2か月より先）",
+};
 function preOf(r, mq, mc) {
-  if (r.ng) return { st: 1, drop: "アプローチ禁止（kinbot の名簿）" };
-  if (r.mcu) return { st: 1, drop: "MOCHICA ユーザー（受注済み）" };
+  if (r.ng) return { st: 1, drop: PRE_WHY.ng };
+  if (r.mcu) return { st: 1, drop: PRE_WHY.mcu };
   if (mq) { const w = (mq.why || [])[0]; return { st: 1, drop: MQL_WHY[w] || w || "MQL 外" }; }
-  if (r.apo) return { st: 2, drop: "アポ獲得済み" };
-  if (mc && mc.done) return { st: 2, drop: "MOCHICALL で終わった（お断り・アポなど）" };
-  if (r.rej) return { st: 2, drop: "お断り" };
-  if (r.arch || r.sfarch) return { st: 2, drop: "アーカイブ・リサイクル" };
-  if (r.eout) return { st: 2, drop: "従業員99人以下（リスト管理の対象外）" };
-  if (mc && mc.whold) return { st: 2, drop: "検討時期待ち（2か月より先）" };
+  if (r.apo) return { st: 2, drop: PRE_WHY.apo };
+  if (mc && mc.done) return { st: 2, drop: PRE_WHY.done };
+  if (r.rej) return { st: 2, drop: PRE_WHY.rej };
+  if (r.arch || r.sfarch) return { st: 2, drop: PRE_WHY.arch };
+  if (r.eout) return { st: 2, drop: PRE_WHY.eout };
+  if (mc && mc.whold) return { st: 2, drop: PRE_WHY.whold };
   return null;
+}
+// 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段4〜6はいまの設定から作る（管理者が直すと変わる）
+function defsOf(cfg) {
+  const on = cfg.out || {};
+  return [
+    { no: 1, rules: [], data: "リスト管理の全取り込み（SF・BALES・CSV）。会社名の正規化と電話の末尾10けたで1社1件にまとめる" },
+    { no: 2, rules: [PRE_WHY.ng, PRE_WHY.mcu, ...Object.values(MQL_WHY)],
+      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・コンバート・オプトアウト・退職・電話の除外・取引先の状況・リード元・失注理由・最終活動日" },
+    { no: 3, rules: [PRE_WHY.apo, PRE_WHY.done, PRE_WHY.rej, PRE_WHY.arch, PRE_WHY.eout, PRE_WHY.whold],
+      data: "リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・SF のステータス・MOCHICALL の終わった印・ヒアリングの検討時期" },
+    { no: 4, rules: OUT_RULES.filter((r) => on[r.k]).map((r) => r.label), note: "分からない（不明）の会社はまだ外さない",
+      data: "業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
+    { no: 5, rules: [`ICP スコア${cfg.band.B}点未満`], note: `土台 ${cfg.base}点＋項目ごとの点（${cfg.w.length}行）。A＝${cfg.band.A}点〜・B＝${cfg.band.B}点〜・C＝${cfg.band.C}点〜`,
+      data: Object.values(ATTR_LABEL).join("・") + "（静的な属性だけ。時期とインテントは混ぜない）" },
+    { no: 6, rules: ["アポ獲得条件に当てはまらない"], cond: cfg.cond,
+      data: "ホット度・最終架電の結果と日数・予算検討時期・次回アクション・リード元・失注の理由と時期・インテント・ICP スコア" },
+    { no: 7, rules: ["まだ配っていない"], data: "リスト管理の割り振り（担当）・インサイドへの引き継ぎ。持ちは1人300件まで" },
+  ];
 }
 function baseOf(r, seg, mc, now) {
   const lm = mc && mc.last_at ? new Date(mc.last_at).getTime() : NaN, le = seg.extLast ? new Date(seg.extLast).getTime() : NaN;
@@ -265,7 +289,7 @@ export function registerMcFlow(app, deps) {
     const S = await snap(deps, req.query.fresh === "1");
     const { cfg, by, at } = await loadCfg();
     const admin = !!isAdmin(req);
-    res.json({ ok: true, at: S.at, total: S.total, uni: S.items.length, steps: stepsOf(S.items), admin, cfgErr: S.cfgErr || "",
+    res.json({ ok: true, at: S.at, total: S.total, uni: S.items.length, steps: stepsOf(S.items), defs: defsOf(cfg), admin, cfgErr: S.cfgErr || "",
       ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, outRules: OUT_RULES, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
   }));
   // 条件を書き直している途中の件数（保存しない）。条件が読めなければ 400 でどこが悪いかを返す

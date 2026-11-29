@@ -15,6 +15,7 @@
     give: SVG('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 9.5h5M18.5 7v5"/>'),
     back: SVG('<path d="M9 7.5 4.5 12 9 16.5"/><path d="M5 12h9.5a5 5 0 0 1 0 10H12"/>'),
     ok: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+    list: SVG('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/>'),
   };
   // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
   let F = null, fAt = 0, loading = null;
@@ -27,26 +28,49 @@
 
   // ===== 流れの帯 =====
   //   o.stage：いま下を絞っている段（0＝絞っていない）／o.onStage(n)：段を押したとき（同じ段をもう一度押すと 0）／o.cuts：いまの切り口の条件（配るとき使う）
+  //   2026-11-30 福井さん（デモの「ここで落ちた」「段の定義」を本番に）：o.drop＝その段で落ちた会社で絞る／o.why＝落ちた理由を1つに絞る。
+  //   o.onStage(n, { drop, why }) で切り口に伝える。段の定義の表は開いたかどうかをこのブラウザに覚える
+  let defsOpen = false; try { defsOpen = localStorage.getItem("kb_flow_defs") === "1"; } catch {}
+  function defsHtml(d) {
+    const s = d.steps || [], defs = d.defs || [];
+    if (!defs.length) return "";
+    return `<div class="ct-tbl fl-defs"><table><thead><tr><th>段</th><th>入る条件（落ちる理由を上から順に見る）</th><th>使うデータ</th></tr></thead><tbody>
+      ${defs.map((x) => { const st = s.find((y) => y.no === x.no) || {}; return `<tr><td><span class="fl-dno">${x.no}</span><b>${esc(st.name || "")}</b><div class="mc-note">${esc(st.desc || "")}</div></td>
+        <td>${x.rules.length ? `<ol>${x.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>` : '<span class="mc-note">（外す条件なし）</span>'}${x.note ? `<div class="mc-note">${esc(x.note)}</div>` : ""}${x.cond ? `<pre class="fl-cond">${esc(x.cond)}</pre>` : ""}</td>
+        <td class="mc-note">${esc(x.data)}</td></tr>`; }).join("")}</tbody></table></div>`;
+  }
   async function bar(el, o = {}) {
     if (!el) return;
     if (!F) el.innerHTML = '<div class="fl-bar"><div class="mc-note">リードの流れを数えています…（初めてのときは少しかかります）</div></div>';
     let d; try { d = await load(o.fresh); } catch (e) { if (el.isConnected) el.innerHTML = `<div class="fl-bar"><div class="mc-note">リードの流れを数えられませんでした：${esc(e.message)}　少し待ってから、もう一度タブを押してください。</div></div>`; return; }
     if (!el.isConnected) return;
     const sel = Number(o.stage) || 0, s = d.steps || [], cur = s.find((x) => x.no === sel);
+    const drop = !!(o.drop && cur && cur.no > 1), why = drop ? String(o.why || "") : "";
+    const whyN = why && cur ? (cur.top.find((w) => w.why === why) || {}).n : null;
     el.innerHTML = `<div class="fl-bar">
       <div class="fl-head"><h4>リードの流れ</h4><span class="mc-note">統合リード（リスト管理の全取り込みを1社1件に）で数えています・${esc(tm(d.at))}時点</span><span style="flex:1"></span>
+        <button type="button" class="fl-ib ${defsOpen ? "on" : ""}" data-fl-defs title="各段に入る条件と使うデータの表を開く・閉じる" aria-expanded="${defsOpen}">${I.list}<span>段の定義</span></button>
         <button type="button" class="fl-ib" data-fl-redo title="いまの中身で数え直す">${I.redo}<span>数え直す</span></button>
         ${d.admin ? `<button type="button" class="fl-ib" data-fl-cfg title="段4〜6（ICP 該当・ICP スコア・アポ獲得条件）を直す">${I.gear}<span>条件を直す</span></button>` : ""}</div>
       ${d.cfgErr ? `<div class="fl-err">アポ獲得条件が読めないため、段6は0件になっています：${esc(d.cfgErr)}（「条件を直す」で直してください）</div>` : ""}
-      <div class="fl-steps" role="list">${s.map((x) => `<button type="button" role="listitem" class="fl-st ${x.no === sel ? "on" : ""}" data-fl-st="${x.no}" title="${esc(x.desc)}${x.no > 1 ? `\n前の段から ${nf(x.drop)}件が落ちました` : ""}">
+      <div class="fl-steps" role="list">${s.map((x) => `<button type="button" role="listitem" class="fl-st ${x.no === sel ? (drop ? "on dropped" : "on") : ""}" data-fl-st="${x.no}" title="${esc(x.desc)}${x.no > 1 ? `\n前の段から ${nf(x.drop)}件が落ちました` : ""}">
           <span class="no">${x.no}</span><b>${esc(x.name)}</b><span class="n">${nf(x.n)}<small>件</small></span>${x.no > 1 ? `<small class="dr">−${nf(x.drop)}</small>` : '<small class="dr z">&nbsp;</small>'}</button>`).join("")}</div>
-      ${cur ? `<div class="fl-det"><div class="fl-det-h"><b>段${cur.no}「${esc(cur.name)}」まで来た ${nf(cur.n)}件で、下の切り口を絞っています</b><span class="mc-note">${esc(cur.desc)}</span></div>
-        ${cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由</span>${cur.top.length ? cur.top.map((w) => `<span class="fl-w">${esc(w.why)}<em>${nf(w.n)}</em></span>`).join("") : '<span class="mc-note">落ちた会社はありません</span>'}</div>` : ""}
-        <div class="fl-acts"><button type="button" class="mt-btn ghost" data-fl-off>絞るのをやめる</button>${d.admin ? `<button type="button" class="mt-btn" data-fl-give>${I.give}<span style="margin-left:4px">この段の未割り振りをインサイドに配る</span></button>` : ""}</div></div>`
-        : '<div class="mc-note fl-hint">段を押すと、下の切り口をその段まで来た会社で絞ります。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
+      ${defsOpen ? defsHtml(d) : ""}
+      ${cur ? `<div class="fl-det"><div class="fl-det-h">
+          ${cur.no > 1 ? `<div class="ct-seg"><button type="button" data-fl-mode="reach" class="${drop ? "" : "on"}">ここまで来た ${nf(cur.n)}件</button><button type="button" data-fl-mode="drop" class="${drop ? "on" : ""}">ここで落ちた ${nf(cur.drop)}件</button></div>` : ""}
+          <b>${drop ? `段${cur.no}「${esc(cur.name)}」で落ちた ${nf(why ? whyN : cur.drop)}件${why ? `（${esc(why)}）` : ""}で、下の切り口を絞っています` : `段${cur.no}「${esc(cur.name)}」まで来た ${nf(cur.n)}件で、下の切り口を絞っています`}</b><span class="mc-note">${esc(cur.desc)}</span></div>
+        ${cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由${drop && cur.no <= 6 ? "（押すとその理由だけ）" : ""}</span>${cur.top.length ? cur.top.map((w) => drop && cur.no <= 6
+            ? `<button type="button" class="fl-w ${w.why === why ? "on" : ""}" data-fl-why="${esc(w.why)}" title="${w.why === why ? "理由で絞るのをやめる" : "この理由で落ちた会社だけ"}">${esc(w.why)}<em>${nf(w.n)}</em></button>`
+            : `<span class="fl-w">${esc(w.why)}<em>${nf(w.n)}</em></span>`).join("") : '<span class="mc-note">落ちた会社はありません</span>'}</div>` : ""}
+        <div class="fl-acts"><button type="button" class="mt-btn ghost" data-fl-off>絞るのをやめる</button>${d.admin && !drop ? `<button type="button" class="mt-btn" data-fl-give>${I.give}<span style="margin-left:4px">この段の未割り振りをインサイドに配る</span></button>` : ""}</div></div>`
+        : '<div class="mc-note fl-hint">段を押すと、下の切り口をその段まで来た会社で絞ります。段を押したあと「ここで落ちた」に切り替えると、その段で落ちた会社だけを見られます。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
     </div>`;
-    el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt); if (o.onStage) o.onStage(n === sel ? 0 : n); }));
-    el.querySelector("[data-fl-off]")?.addEventListener("click", () => o.onStage && o.onStage(0));
+    const go = (n, x = {}) => o.onStage && o.onStage(n, x);
+    el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt); go(n === sel ? 0 : n, n === sel ? {} : { drop }); }));
+    el.querySelectorAll("[data-fl-mode]").forEach((b) => b.addEventListener("click", () => { const dr = b.dataset.flMode === "drop"; if (dr !== drop) go(sel, { drop: dr }); }));
+    el.querySelectorAll("[data-fl-why]").forEach((b) => b.addEventListener("click", () => go(sel, { drop: true, why: b.dataset.flWhy === why ? "" : b.dataset.flWhy })));
+    el.querySelector("[data-fl-defs]")?.addEventListener("click", () => { defsOpen = !defsOpen; try { localStorage.setItem("kb_flow_defs", defsOpen ? "1" : "0"); } catch {} bar(el, o); });
+    el.querySelector("[data-fl-off]")?.addEventListener("click", () => go(0));
     el.querySelector("[data-fl-redo]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; await bar(el, { ...o, fresh: true }); });
     el.querySelector("[data-fl-cfg]")?.addEventListener("click", () => openCfg(() => bar(el, { ...o, fresh: false })));
     el.querySelector("[data-fl-give]")?.addEventListener("click", () => assign({ stage: sel }, () => { F = null; bar(el, o); }));

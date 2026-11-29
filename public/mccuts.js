@@ -12,8 +12,16 @@
   const ST = { ok: "本番で数えられる", part: "一部だけ", none: "まだ無い" };
   const SAVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></svg>';
   // 条件：inc（含む）・exc（除く）は {切り口: [値]}。このブラウザにだけ覚える（画面を開き直しても続きから）
-  let f = { inc: {}, exc: {}, mode: "all", q: "", flow: 0 }, click = "inc", last = null, saved = [], admin = false, seq = 0;
-  try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = { inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0 }; } catch {}
+  //   flowDrop・flowWhy（2026-11-30）：流れの段で「ここで落ちた」会社だけ・落ちた理由を1つに絞る
+  const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0, flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || "") });
+  let f = fOf({}), click = "inc", last = null, saved = [], admin = false, seq = 0;
+  try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = fOf(v); } catch {}
+  // リード一覧の列と件数（デモの「列を選ぶ」。このブラウザにだけ覚える）。cut:＝切り口の値、ほかは固定の列
+  const COL_FIX = { company: "会社名", person: "担当者", phone: "電話", list: "リスト", flow: "流れの段", icp: "ICP スコア", drop: "落ちた理由" };
+  const COL_DEF = ["company", "person", "phone", "cut:source", "cut:hot", "cut:lastResult", "flow", "list"];
+  let cols = COL_DEF, lim = 50, colOpen = false;
+  try { const v = JSON.parse(localStorage.getItem("kb_cuts_cols") || "null"); if (v && Array.isArray(v.cols) && v.cols.length) cols = v.cols.map(String).slice(0, 40); if ([50, 200, 500].includes(v && v.lim)) lim = v.lim; } catch {}
+  const keepCols = () => { try { localStorage.setItem("kb_cuts_cols", JSON.stringify({ cols, lim })); } catch {} };
   const keep = () => { try { localStorage.setItem("kb_cuts_f", JSON.stringify(f)); } catch {} };
   const has = (side, k, v) => ((f[side] || {})[k] || []).includes(v);
   const toggle = (side, k, v) => { const other = side === "inc" ? "exc" : "inc";
@@ -26,7 +34,7 @@
   async function render(root) {
     root.innerHTML = '<div class="mc-note">数えています…（MOCHICALL のリード全件）</div>';
     const my = ++seq;
-    let d; try { [d] = await Promise.all([post("/api/mccall/cuts", { filters: f }), api("/api/mccall/cuts/saved").then((x) => { saved = x.items || []; admin = !!x.admin; }).catch(() => { saved = []; })]); }
+    let d; try { [d] = await Promise.all([post("/api/mccall/cuts", { filters: f, limit: lim }), api("/api/mccall/cuts/saved").then((x) => { saved = x.items || []; admin = !!x.admin; }).catch(() => { saved = []; })]); }
     catch (e) { if (my === seq) root.innerHTML = `<div class="mc-note">数えられませんでした：${esc(e.message)}　少し待ってから、もう一度タブを押してください。</div>`; return; }
     if (my !== seq || !root.isConnected) return;
     last = d; admin = admin || !!d.admin; draw(root);
@@ -34,8 +42,29 @@
   function chipsHtml(d) {
     const lab = Object.fromEntries((d.cuts || []).map((c) => [c.k, c.label]));
     const one = (side) => Object.entries(f[side]).flatMap(([k, vs]) => vs.map((v) => `<span class="ct-chip ${side}">${side === "exc" ? "除く：" : ""}${esc(lab[k] || k)}＝${esc(v)}<button type="button" data-unchip="${side}" data-k="${esc(k)}" data-v="${esc(v)}" aria-label="この条件を外す">×</button></span>`));
-    const xs = [...(f.flow ? [`<span class="ct-chip inc">流れ：段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」まで来た会社<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
+    const fl = !f.flow ? "" : f.flowDrop ? `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」で落ちた会社${f.flowWhy ? `（${esc(f.flowWhy)}）` : ""}` : `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」まで来た会社`;
+    const xs = [...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
     return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
+  }
+  // ---- リード一覧（列を選べる） ----
+  const colName = (d, k) => (k.startsWith("cut:") ? ((d.cuts || []).find((c) => c.k === k.slice(4)) || {}).label || "" : COL_FIX[k] || "");
+  //   いまの列（データがまだ無い切り口・消えた切り口の列は出さない）
+  const colsNow = (d) => cols.filter((k) => (k.startsWith("cut:") ? (d.cuts || []).some((c) => c.k === k.slice(4) && c.st !== "none") : COL_FIX[k]));
+  const flowCell = (r) => { if (r.flow_st == null) return '<span class="mc-note">流れの外</span>';
+    const n = Number(r.flow_st); return `<span class="ct-fst">${n}</span>${esc(FLOW_NAME[n] || "")}${n >= 6 ? "まで" : "で止まり"}`; };
+  const cell = (r, k) => k === "company" ? `<td title="${esc(r.company)}">${esc(r.company)}</td>` : k === "person" ? `<td>${esc(r.person)}</td>` : k === "phone" ? `<td>${esc(r.phone)}</td>`
+    : k === "list" ? `<td title="${esc(r.list)}">${esc(r.list)}</td>` : k === "flow" ? `<td>${flowCell(r)}</td>` : k === "icp" ? `<td>${r.flow_icp == null ? "" : `${esc(r.flow_icp)}点${r.flow_band ? `（${esc(r.flow_band)}）` : ""}`}</td>`
+    : k === "drop" ? `<td title="${esc(r.flow_drop)}">${esc(r.flow_drop)}</td>` : `<td title="${esc((r.x || {})[k.slice(4)])}">${esc((r.x || {})[k.slice(4)])}</td>`;
+  function listHtml(d) {
+    const cs = colsNow(d);
+    return `<div class="ct-tbl"><table><thead><tr>${cs.map((k) => `<th>${esc(colName(d, k))}</th>`).join("")}</tr></thead><tbody>
+      ${(d.rows || []).map((r) => `<tr>${cs.map((k) => cell(r, k)).join("")}</tr>`).join("") || `<tr><td colspan="${cs.length || 1}" class="mc-note">当てはまるリードがありません。</td></tr>`}</tbody></table></div>`;
+  }
+  function colPicker(d) {
+    const box = (k) => `<label class="ct-colc"><input type="checkbox" data-col="${esc(k)}" ${cols.includes(k) ? "checked" : ""}>${esc(colName(d, k))}</label>`;
+    return `<div class="ct-box ct-cols"><div class="ct-sub">基本</div><div class="ct-colw">${Object.keys(COL_FIX).map(box).join("")}</div>
+      <div class="ct-sub">切り口の値</div><div class="ct-colw">${(d.cuts || []).filter((c) => c.st !== "none").map((c) => box(`cut:${c.k}`)).join("")}</div>
+      <div class="ct-row" style="margin-top:6px"><button type="button" class="mt-btn ghost" data-colreset>はじめの列に戻す</button><span class="mc-note">流れの段・ICP スコア・落ちた理由は、リスト管理から入った会社だけに出ます</span></div></div>`;
   }
   function draw(root) {
     const d = last; if (!d) return;
@@ -79,24 +108,30 @@
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
-      <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > 50 ? `ホットな順に先頭50件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span></div>
-      <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>担当者</th><th>電話</th><th>リードソース</th><th>ホット度</th><th>前回の結果</th><th>リスト</th></tr></thead><tbody>
-        ${(d.rows || []).map((r) => `<tr><td title="${esc(r.company)}">${esc(r.company)}</td><td>${esc(r.person)}</td><td>${esc(r.phone)}</td><td>${esc(r.source)}</td><td>${esc(r.hot)}</td><td>${esc(r.last_result)}</td><td>${esc(r.list)}</td></tr>`).join("") || '<tr><td colspan="7" class="mc-note">当てはまるリードがありません。</td></tr>'}
-      </tbody></table></div>
+      <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に先頭${nf(d.limit || 50)}件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span><span style="flex:1"></span>
+        <span class="mc-note">出す件数</span><div class="ct-seg">${[50, 200, 500].map((n) => `<button type="button" data-lim="${n}" class="${lim === n ? "on" : ""}">${n}件</button>`).join("")}</div>
+        <button type="button" class="mt-btn ghost" data-colopen aria-expanded="${colOpen}">列を選ぶ（${nf(colsNow(d).length)}）</button></div>
+      ${colOpen ? colPicker(d) : ""}
+      ${listHtml(d)}
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
-    if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, onStage: (n) => { f.flow = n; again(); } });
-    root.querySelector("[data-unflow]")?.addEventListener("click", () => { f.flow = 0; again(); });
+    if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
+      onStage: (n, x = {}) => { f.flow = n; f.flowDrop = !!(n && x.drop); f.flowWhy = f.flowDrop ? String(x.why || "") : ""; again(); } });
+    root.querySelectorAll("[data-lim]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.lim); if (n === lim) return; lim = n; keepCols(); render(root); }));
+    root.querySelector("[data-colopen]")?.addEventListener("click", () => { colOpen = !colOpen; draw(root); });
+    root.querySelectorAll("[data-col]").forEach((b) => b.addEventListener("change", () => { const k = b.dataset.col; cols = b.checked ? [...cols.filter((x) => x !== k), k] : cols.filter((x) => x !== k); keepCols(); draw(root); }));
+    root.querySelector("[data-colreset]")?.addEventListener("click", () => { cols = COL_DEF; keepCols(); draw(root); });
+    root.querySelector("[data-unflow]")?.addEventListener("click", () => { f.flow = 0; f.flowDrop = false; f.flowWhy = ""; again(); });
     root.querySelector("[data-cutgive]")?.addEventListener("click", () => { if (window.mcFlow) window.mcFlow.assign({ cuts: f }, () => render(root)); });
     root.querySelectorAll("[data-k][data-v]:not([data-unchip])").forEach((b) => b.addEventListener("click", (e) => { toggle(e.shiftKey || e.altKey || click === "exc" ? "exc" : "inc", b.dataset.k, b.dataset.v); again(); }));
     root.querySelectorAll("[data-unchip]").forEach((b) => b.addEventListener("click", () => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); }));
     root.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { if (f.mode === b.dataset.mode) return; f.mode = b.dataset.mode; again(); }));
     root.querySelectorAll("[data-click]").forEach((b) => b.addEventListener("click", () => { click = b.dataset.click; draw(root); }));
-    root.querySelector("[data-clear]")?.addEventListener("click", () => { f = { inc: {}, exc: {}, mode: f.mode, q: "", flow: 0 }; again(); });
+    root.querySelector("[data-clear]")?.addEventListener("click", () => { f = fOf({ mode: f.mode }); again(); });
     let tm = null; const qi = root.querySelector("[data-q]"); qi?.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { f.q = qi.value.trim(); again(); }, 500); });
-    root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; const g = x.filters || {}; f = { inc: g.inc || {}, exc: g.exc || {}, mode: g.mode === "any" ? "any" : "all", q: String(g.q || ""), flow: Number(g.flow) || 0 }; again(); }));
+    root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; f = fOf(x.filters || {}); again(); }));
     root.querySelectorAll("[data-svx]").forEach((b) => b.addEventListener("click", async () => { const x = saved.find((y) => String(y.id) === b.dataset.svx); if (!x) return;
       if (!confirm(`保存した絞り込み「${x.name}」を消しますか？（ほかの管理者の画面からも消えます。リードは変わりません）`)) return;
       try { await api(`/api/mccall/cuts/saved/${encodeURIComponent(x.id)}`, { method: "DELETE" }); render(root); } catch (e) { alert("消せませんでした：" + e.message); } }));

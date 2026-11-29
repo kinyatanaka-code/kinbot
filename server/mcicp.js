@@ -283,5 +283,5 @@ export function funnelOf(items) {
     if (d) { const m = why[Math.min(6, x.st)]; m.set(d, (m.get(d) || 0) + 1); }
   }
   return STEPS.map((s, i) => ({ ...s, n: reach[i], drop: i ? reach[i - 1] - reach[i] : 0,
-    top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w, n]) => ({ why: w, n })) }));
+    top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([w, n]) => ({ why: w, n })) }));
 }
