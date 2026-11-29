@@ -1296,6 +1296,34 @@ export function registerMcCall(app, deps) {
       rows: rows.map((r) => ({ key: r.k, label: label(r.k), ...num(r), ...fx(r.k) })).sort((a, b) => by === "day" ? 0 : b.calls - a.calls) });
   });
   app.get("/api/mccall/report", reportHandler);
+  // レポートの架電の一覧（2026-11-30 福井さん「インターン生が個人の架電を振り返るためのレポート。個人の架電内容の事実表示」）
+  //   1本ずつ「いつ・どこに・どうなったか・何を聞けたか・メモ・録音」をそのまま並べる（目安との比較や評価は付けない）。
+  //   かける人は自分の分だけ。管理者は人を選んで見る（選ばなければ自分）。取り消した記録は出さない
+  app.get("/api/mccall/report/calls", guard(async (req, res) => {
+    const dayOf = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 9 * 3600e3) : def; };
+    const from = dayOf(req.query.from, jstDayStart());
+    const to = new Date(dayOf(req.query.to, jstDayStart()).getTime() + 86400e3);
+    if (to - from > 62 * 86400e3 || to <= from) return res.status(400).json({ error: "期間は1日から2か月までで選んでください（1本ずつ並べるため）" });
+    const who = (isAdmin(req) && String(req.query.user || "").toLowerCase().trim().slice(0, 200)) || me(req);
+    const p = [from, to, who]; let w = "NOT g.undone AND g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3";
+    const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); w += ` AND g.list_id=$${p.length}`; }
+    const LIMIT = 1000;
+    const rows = (await P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from,
+        c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
+      WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p)).rows;
+    const skipped = +(await P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}`, p)).rows[0].n;
+    const names = await nameMap();
+    // 管理者が選ぶ人：この期間か直近60日にかけた人（レポートと同じ）
+    const people = isAdmin(req) ? (await P().query(`SELECT DISTINCT lower(caller) AS k FROM mc_call_logs WHERE NOT undone AND caller IS NOT NULL AND caller <> ''
+      AND created_at >= LEAST($1::timestamptz, now() - interval '60 days') AND created_at < GREATEST($2::timestamptz, now())`, [from, to])).rows
+      .map((r) => ({ key: r.k, name: names.get(r.k) || r.k })).sort((a, b) => a.name.localeCompare(b.name, "ja")) : [];
+    const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
+    res.json({ ok: true, from, to, who, whoName: names.get(who) || who, people, skipped, more: rows.length >= LIMIT,
+      items: rows.map((g) => ({ id: g.id, at: g.created_at, company: g.company || "", person: g.person || "", list: g.list || "",
+        reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
+        memo: g.memo || "", gate: gateText(g.gate), hearing: hearingLines(g.hearing), next: g.next_at ? jstText(g.next_at) : "", apo: g.apo_at ? jstText(g.apo_at) : "",
+        cross: !!g.cross_from, rec: !!(g.rec && g.rec.recId), dur: g.rec && Number(g.rec.duration) > 0 ? Number(g.rec.duration) : null })) });
+  }));
   // 週次のまとめは、このレポートの処理をそのまま呼ぶ（数え方を画面とずらさないため。管理者として全員分を読む）
   const runReport = (query, user) => new Promise((resolve, reject) => {
     const r = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { if (this.statusCode >= 400) reject(new Error((b && b.error) || `HTTP ${this.statusCode}`)); else resolve(b); return this; } };

@@ -75,11 +75,15 @@ const SCHEDULE = rx("打診", "日程(を)?(調整|提案|候補|伺|確認|出�
   "アポ(?!取れず|とれず|は取れず|は無理|NG|ng|断|も?取れなかった|にならず|ならず|獲得できず)(獲得|取得|確定|OK|ok|決定|設定|取れ|とれ|ゲット|!)", "商談(設定|確定|決定)",
   "\\d{1,2}/\\d{1,2}\\S{0,8}(アポ|商談|打ち合わせ|打合せ|MTG|面談)", "(アポ|商談|面談|打ち合わせ)\\S{0,4}(提案|お願い|もらえ|取れ|とれ|入れ)(?!ず|なか|ませ)");
 
-// メモ1件 → { status, reached, dims, reasons, schedule }
+// ホットリスト化＝担当者と話せて、検討時期と採用ニーズ（対象・人数・課題のどれか）を聞けた（2026-11-30 福井さん「インサイドにホットリスト化数を」）。
+//   ダッシュボードの「ホットリスト」（mcdashlog.js：担当者と話せた＋検討時期＋採用ニーズ）と同じ考え方を、メモの言葉にあてはめる
+const NEED_DIMS = ["課題", "採用人数・実績", "採用対象・卒年"];
+const isHotDims = (dims) => dims.includes("時期・スケジュール") && dims.some((d) => NEED_DIMS.includes(d));
+// メモ1件 → { status, reached, dims, reasons, schedule, hot }
 //   reached＝担当者と話せた：前向き・断り、または（その他・担当者情報のみ で）採用の中身が書いてある
 export function classifyMemo(text) {
   const raw = String(text || "").trim();
-  if (!raw) return { status: "空欄", reached: false, dims: [], reasons: [], schedule: false };
+  if (!raw) return { status: "空欄", reached: false, dims: [], reasons: [], schedule: false, hot: false };
   const b = memoBody(raw);
   let status = "その他";
   if (!b) status = "未接続";
@@ -88,7 +92,7 @@ export function classifyMemo(text) {
   const reached = status === "前向き" || status === "断り" || ((status === "その他" || status === "担当者情報のみ") && dims.length > 0);
   const reasons = status === "断り" ? REASONS.filter(([, r]) => r.test(b)).map(([k]) => k) : [];
   if (status === "断り" && !reasons.length) reasons.push("理由の記載なし");
-  return { status, reached, dims, reasons, schedule: !!b && SCHEDULE.test(b) };
+  return { status, reached, dims, reasons, schedule: !!b && SCHEDULE.test(b), hot: reached && isHotDims(dims) };
 }
 
 // MOCHICALL の記録 → 同じ形。担当者と話せたかは記録の reach が正（メモの言葉より確か）。聞いたこと（hearing）も項目に足す
@@ -113,7 +117,10 @@ export function classifyLog(log) {
     const lr = LOG_REASON[String(log.reason || "")]; if (lr && !reasons.includes(lr)) reasons.push(lr);
     if (!reasons.length) reasons.push("理由の記載なし");
   }
-  return { status, reached, dims: [...dims], reasons, schedule: c.schedule || log.outcome === "apo" || !!log.apo_at };
+  const when = String(h.when || "").trim(), need = String(h.need || "").trim();
+  // 聞いたこと（hearing）から足した項目は「未定」でも時期に数えてしまうので、ホットは hearing の値そのものとメモの言葉だけで見る
+  const hot = reached && ((!!when && when !== "未定" && !!need) || isHotDims(c.dims));
+  return { status, reached, dims: [...dims], reasons, schedule: c.schedule || log.outcome === "apo" || !!log.apo_at, hot };
 }
 
 // ───────── Zoom の発信とメモの突き合わせ ─────────
@@ -146,7 +153,7 @@ export function matchCalls(calls, memos) {
 // ───────── 集計 ─────────
 const MIN2 = 120;
 function blank() {
-  return { calls: 0, ok: 0, min2All: 0, matched: 0, reached: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0,
+  return { calls: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0,
     talkSec: 0, status: {}, dims: {}, reasons: {}, refusals: 0, durBins: [0, 0, 0, 0, 0], src: { bales: 0, mochicall: 0 } };
 }
 const DUR_BINS = [60, 120, 180, 300];   // 〜1分・1〜2分・2〜3分・3〜5分・5分〜
@@ -160,7 +167,7 @@ function add(a, r) {
   const long = (r.dur || 0) >= MIN2, hear = c.dims.length > 0;
   a.durBins[DUR_BINS.filter((x) => (r.dur || 0) >= x).length]++;
   if (long) a.r2min++; else a.rU2++;
-  if (hear) a.rHear++; if (c.dims.length >= 3) a.rDeep++; if (c.schedule) a.rSched++;
+  if (hear) a.rHear++; if (c.dims.length >= 3) a.rDeep++; if (c.schedule) a.rSched++; if (c.hot) a.rHot++;
   if (long && hear) a.r2Hear++; if (long && c.schedule) a.r2Sched++;
   if (!long && hear) a.rU2Hear++; if (!long && c.schedule) a.rU2Sched++;
   if (hear && c.schedule) a.rHearSched++;
@@ -251,6 +258,7 @@ export async function loadCallAna(deps, { from, to }) {
   return { from, to, builtAt: new Date().toISOString(), buildMs: Date.now() - t0, sources, memoCount: memos.length, ...sum,
     notes: [
       "担当者接続＝結び付いたメモで担当者と話せたと分かった通話（MOCHICALL は「担当者と話せた」、Bales は断り・前向き・採用の中身が書かれたメモ）。",
+      "ホットリスト化＝担当者と話せて、検討時期と採用ニーズ（採用の対象・人数・課題のどれか）を聞けた（MOCHICALL は聞いたことの「検討時期」「採用ニーズ」も見る）。",
       "ヒアリング＝採用の中身（卒年・人数・時期・課題・媒体・ATS・予算・決裁・競合・採用状況）を1つでも書けた。深い＝3つ以上。日程打診＝打診・候補日・ご都合・アポ獲得などの言葉、または MOCHICALL のアポ獲得。",
       "メモと Zoom は同じ番号への「発信の2分前〜通話終了の30分後」の記録を結び付けています。メモの無い発信は担当者接続に数えません（メモ一致率が低い人は少なく出ます）。",
       "判定は言葉の一覧によるもので、人の確認はしていません。",

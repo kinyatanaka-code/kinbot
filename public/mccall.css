@@ -750,3 +750,22 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-rec-tr .ln b{display:block;font-size:11.5px;color:var(--c-muted);}
 .mcc-rec-tr .ln button{border:0;background:none;font:inherit;font-size:12px;font-weight:800;color:#1d9e75;cursor:pointer;padding:0;align-self:start;margin-top:18px;text-align:left;}
 .mcc-rec-tr .ln button:hover{text-decoration:underline;}
+
+/* レポート：架電の一覧（2026-11-30 福井さん「個人の架電内容の事実表示」）。1本＝1枚のカードを日ごとに並べる */
+.mcc-rc-day{display:flex;align-items:baseline;gap:8px;margin:14px 0 6px;font-size:13px;}
+.mcc-rc-day small{font-weight:600;color:var(--c-muted);}
+.mcc-rc{border:1px solid var(--c-line);border-radius:12px;padding:8px 12px;margin-bottom:6px;}
+.mcc-rc.apo{border-color:#5DCAA5;background:#f3fbf8;}
+.mcc-rc-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.mcc-rc-h small{color:var(--c-muted);}
+.mcc-rc-t{font-variant-numeric:tabular-nums;font-weight:700;color:var(--c-muted);}
+.mcc-rc-list{border:1px solid var(--c-line);border-radius:999px;padding:0 8px;}
+.mcc-rc-h .mcc-recb{height:26px;color:#0d5b47;}
+.mcc-rc-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:13px;}
+.mcc-rc-r small{color:var(--c-muted);}
+.mcc-tag.gate{background:#fff4e0;color:#8a5a00;} .mcc-tag.none{background:#f1f1f1;color:#666;}
+.mcc-rc-l{display:grid;grid-template-columns:110px 1fr;gap:8px;margin-top:4px;font-size:12.5px;line-height:1.6;}
+.mcc-rc-l > span{color:var(--c-muted);font-weight:700;}
+.mcc-rc-hr{display:inline-block;margin:0 10px 2px 0;}
+@media (max-width:640px){.mcc-rc-l{grid-template-columns:1fr;gap:0;}}
+.mcc-rc-h .mcc-sp{flex:1;}
