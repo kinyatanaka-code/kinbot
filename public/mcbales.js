@@ -514,8 +514,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       btn.disabled = true; btn.textContent = "追加しています…";
       try { const email = await repEmail(nm);
         const r = await api("/api/mochica/bales/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member: nm, email, items }) });
+        // 1人の手持ちは300件まで（2026-11-30 福井さん）。空きを超えた分はサーバーで足さずに件数だけ返る
+        const ov = Number(r.over || 0), cap = Number(r.cap || 300), miss = n - Number(r.n || 0) - ov;
+        if (ov && !Number(r.n || 0)) { alert(`${nm} の手持ちは ${Number(r.hold || 0).toLocaleString()}件で、上限 ${cap}件に届いているため追加できませんでした。\n先に手持ちを減らすか、ほかの人に追加してください。`); btn.disabled = false; btn.textContent = "追加する"; return; }
         closeSheet(); selRows.clear();
-        alert(`${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\n今日かけるリストにも ${r.today}件を足しました。` : "\n今日かけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${r.n < n ? `\n${(n - r.n).toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
+        alert(`${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\n今日かけるリストにも ${r.today}件を足しました。` : "\n今日かけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${ov ? `\n手持ちの上限 ${cap}件に届くため、${ov.toLocaleString()}社は追加しませんでした（見込みアポの高い順に、空きの分だけ足しています）。` : ""}${miss > 0 ? `\n${miss.toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
         detail(); }
       catch (er) { alert("追加できませんでした：" + er.message); btn.disabled = false; btn.textContent = "追加する"; }
     });

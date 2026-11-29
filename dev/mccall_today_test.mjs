@@ -408,6 +408,32 @@ await t("かけるリストから外す：選んだ会社だけ外せる・残�
   });
 }
 
+// ---------- 個人のリスト（手持ち）の上限 300件（2026-11-30 福井さん「個人のリストの上限を300」） ----------
+await t("手持ちの上限：手で追加しても300件を超える分は足さない（見込みアポの高い順に空きの分だけ）。いっぱいなら1件も足さない。すでに本人の担当の会社は空きを使わない", async () => {
+  const HK = "csv:上限試験";
+  await q(`INSERT INTO mochica_bales_lists (list_key, name, src, status, cols, run_at) VALUES ($1,'上限試験','csv','done',$2,now())`, [HK, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }])]);
+  const hrun = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [HK])).rows[0].run_at;
+  const ks = Array.from({ length: 330 }, (_, i) => `h${i}`);
+  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, apo_p) SELECT $1, k, jsonb_build_object('companyName', '株式会社 上限' || k, 'companyTel1', '06-5555-' || lpad(i::text, 4, '0')), $2, (1000 - i) / 10000.0
+    FROM unnest($3::text[]) WITH ORDINALITY AS u(k, i)`, [HK, hrun, ks]);
+  const NM = "内藤 賴郁亜";
+  const j = await call(A, "POST", "/api/mochica/bales/handoff", { member: NM, email: NAITO, items: ks.slice(0, 320).map((k) => ({ l: HK, k })) });
+  assert.equal(j.cap, 300); assert.ok(j.hold != null && j.hold < 300, JSON.stringify(j));
+  assert.equal(j.n, 300 - j.hold, JSON.stringify(j)); assert.equal(j.over, 320 - j.n, JSON.stringify(j));
+  // 足したのは見込みアポの高い（番号の小さい）ほうから
+  const got = (await q(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND assign_name=$2`, [HK, NM])).rows.map((r) => Number(r.row_key.slice(1))).sort((a, b) => a - b);
+  assert.equal(got.length, j.n); assert.equal(got[got.length - 1], j.n - 1, "見込みアポの高い順になっていない");
+  const pk = await (await import(pathToFileURL(path.join(ROOT, "server/db.js")).href)).mcHoldPeek(LK, "operatorName", NM);
+  assert.equal(Number(pk.hold), 300, JSON.stringify(pk).slice(0, 200));
+  // いっぱい：新しい会社は1件も足さない
+  const j2 = await call(A, "POST", "/api/mochica/bales/handoff", { member: NM, email: NAITO, items: ks.slice(320).map((k) => ({ l: HK, k })) });
+  assert.equal(j2.n, 0); assert.equal(j2.over, 10, JSON.stringify(j2));
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE list_key=$1 AND row_key = ANY($2) AND assign_name IS NOT NULL`, [HK, ks.slice(320)])).rows[0].n, 0, "上限を超えて担当が付いた");
+  // すでに本人の担当の会社は数に入らないので、いっぱいでも追加できる（はじかない）
+  const j3 = await call(A, "POST", "/api/mochica/bales/handoff", { member: NM, email: NAITO, items: [{ l: HK, k: "h0" }] });
+  assert.equal(j3.n, 1); assert.equal(j3.over, 0, JSON.stringify(j3));
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

@@ -14157,6 +14157,14 @@ export async function mcBalesAssignSet(listKey, items = []) {
   const r = await pool.query(`UPDATE mochica_bales_rows r SET assign_email=x.e, assign_name=x.n FROM jsonb_to_recordset($2::jsonb) AS x(k text, e text, n text) WHERE r.list_key=$1 AND r.row_key=x.k`, [listKey, JSON.stringify(items.map((x) => ({ k: x.k, e: x.email, n: x.name })))]);
   return r.rowCount;
 }
+// 主のリストの所有者の列（mccall.js の balesMain と同じ決め方）
+async function mcBalesMainCol(listKey) {
+  const l = (await pool.query(`SELECT list_key, cols, view FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return "";
+  const keys = new Set((Array.isArray(l.cols) ? l.cols : []).map((c) => c && c.key));
+  if (keys.has("companyName") || keys.has("company_name") || String(l.list_key).startsWith("bales:")) return !keys.has("operatorName") && keys.has("operator_name") ? "operator_name" : "operatorName";
+  const v = (Array.isArray(l.view) ? l.view : []).find((x) => /所有者|オーナー/.test(String((x && x.label) || "")));
+  return (v ? v.key : ((Array.isArray(l.cols) ? l.cols : []).find((x) => /(^|\.)owner(\.name|Name|\.fullName)?$/i.test(String((x && x.key) || ""))) || {}).key) || "";
+}
 // リスト管理の主のリスト（画面の mainList と同じ：CSV・SF から足したものでない、取り込み中でない、いちばん新しいもの）
 export async function mcBalesMainKey() {
   if (!pool) return ""; await ensureMcBales();
@@ -14179,12 +14187,34 @@ export async function mcBalesHandoffList(member = "") {
 }
 //   items＝[{ l: list_key, k: row_key }]。
 //   今日かけるリストがもう作ってあれば、その日の分にも足す（追加した会社を今日かけられるように。1日 BALES_TODAY_EXT 件まで）
-export async function mcBalesHandoff(items = [], member, { email = "", by = "" } = {}) {
+//   cap：1人の手持ち（個人のリスト）は HOLD_N 件まで（2026-11-30 福井さん「個人のリストの上限を300」）。
+//     空きを超える分は追加しない（見込みアポの高い順に空きの分だけ）。数に入らない会社（すでにその人の担当・いまはかけない会社）は空きを使わない。
+//     手持ちを数えられなかったときは止めずに追加する。リード配り（mcflow）は配る前に300件で割っているので cap:false で呼ぶ
+export async function mcBalesHandoff(items = [], member, { email = "", by = "", cap = true } = {}) {
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday();
-  member = String(member || "").trim(); if (!member || !items.length) return { n: 0, today: 0 };
-  const ls = items.map((x) => String(x.l)), ks = items.map((x) => String(x.k));
+  member = String(member || "").trim(); if (!member || !items.length) return { n: 0, today: 0, over: 0 };
+  let ls = items.map((x) => String(x.l)), ks = items.map((x) => String(x.k));
   const run = (await pool.query(`SELECT list_key FROM mochica_bales_lists WHERE list_key = ANY($1::text[]) AND status = 'running'`, [[...new Set(ls)]])).rows;
   if (run.length) throw new Error("取り込み中のリストの会社は追加できません。取り込みが終わってから追加してください");
+  let over = 0, hold = null;
+  if (cap) {
+    const m0 = await mcBalesMainKey(), col0 = m0 ? await mcBalesMainCol(m0) : "";
+    const i0 = col0 ? await mcHoldPeek(m0, col0, member).catch((e) => { console.warn("[mcBales] 手持ちを数えられませんでした（上限を見ずに追加します）", e.message); return null; }) : null;
+    if (i0) {
+      hold = Number(i0.hold || 0);
+      const room = Math.max(0, HOLD_N - hold);
+      const cnt = (await pool.query(`SELECT r.list_key AS l, r.row_key AS k FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+        WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND ${VIS} AND ${bCanCall()} AND COALESCE(r.assign_name, '') <> $3
+        ORDER BY r.apo_p DESC NULLS LAST, COALESCE(r.hot,0) DESC, r.seq`, [ls, ks, member])).rows;
+      const drop = new Set(cnt.slice(room).map((x) => `${x.l}\t${x.k}`));
+      if (drop.size) {
+        items = items.filter((x) => !drop.has(`${x.l}\t${x.k}`)); over = drop.size;
+        console.warn(`[mcBales] ${member} の手持ちが上限 ${HOLD_N}件に届くため、${over}件は追加しませんでした（手持ち ${hold}件・空き ${room}件）`);
+        if (!items.length) return { n: 0, today: 0, over, hold, cap: HOLD_N };
+        ls = items.map((x) => String(x.l)); ks = items.map((x) => String(x.k));
+      }
+    }
+  }
   // 1件の追加先は1人：前にほかの人へ追加していたら付け替える
   await pool.query(`INSERT INTO mochica_bales_handoff (list_key, row_key, member, email, added_by) SELECT u.a, u.b, $3, $4, $5 FROM unnest($1::text[], $2::text[]) AS u(a, b)
     ON CONFLICT (list_key, row_key) DO UPDATE SET member=EXCLUDED.member, email=EXCLUDED.email, added_by=EXCLUDED.added_by, added_at=now()`, [ls, ks, member, email || null, by || null]);
@@ -14209,7 +14239,7 @@ export async function mcBalesHandoff(items = [], member, { email = "", by = "" }
     await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [t.list_key, t.owner_key, day, JSON.stringify([...keys, ...addK]), JSON.stringify([...ext, ...addE])]);
     today = Math.max(today, addK.length + addE.length);
   }
-  return { n: r.rowCount, today };
+  return { n: r.rowCount, today, over, hold, cap: HOLD_N };
 }
 // かけるリストから外す：追加した印を消し、その人の担当にしていた行の担当を外す（Bales の所有者に戻る）。
 //   items なら選んだ会社（member が空ならだれに追加したものでも）、listKey ならそのリストからその人に追加した分を全部

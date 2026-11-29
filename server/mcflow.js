@@ -386,7 +386,7 @@ export function registerMcFlow(app, deps) {
     const byTo = new Map(); for (const x of items) { const a = byTo.get(x.to) || { email: x.email, items: [] }; a.items.push(x); byTo.set(x.to, a); }
     const per = [], notified = {};
     for (const [to, a] of byTo) {
-      const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req) });
+      const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req), cap: false });   // 配る前に1人300件で割っているので、ここでは数え直さない
       per.push({ to, email: a.email, n: r.n, today: r.today });
     }
     mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});

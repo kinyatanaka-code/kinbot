@@ -30785,7 +30785,8 @@ app.post("/api/mochica/bales/handoff", async (req, res) => {
     if (!member || !items.length) return res.status(400).json({ error: "追加する会社と人を選んでください" });
     const r = await (await import("./db.js")).mcBalesHandoff(items, member, { email: String(b.email || "").toLowerCase().slice(0, 200), by: String(req.user.email || "").toLowerCase() });
     console.log(`[mcBales] ${items.length}件を ${member} のかけるリストに追加しました（担当にした ${r.n}件・今日の分に足した ${r.today}件・${req.user.email}）`);
-    if (r.n < items.length) console.warn(`[mcBales] かけるリストに追加：${items.length}件のうち ${r.n}件だけ担当にできました（いまの取り込みに無い行）`);
+    if (r.over) console.warn(`[mcBales] かけるリストに追加：${member} の手持ちが上限 ${r.cap}件のため ${r.over}件は追加しませんでした`);
+    if (r.n + (r.over || 0) < items.length) console.warn(`[mcBales] かけるリストに追加：${items.length}件のうち ${r.n}件だけ担当にできました（いまの取り込みに無い行）`);
     res.json({ ok: true, ...r }); }
   catch (e) { res.status(/取り込み中/.test(e.message) ? 400 : 500).json({ error: e.message }); }
 });
