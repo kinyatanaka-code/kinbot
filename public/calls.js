@@ -120,22 +120,22 @@ function clSortOptions(opts) {
 // かける画面のリストの選び方：上に大きな分け方（今日かける・ナーチャリング・新規リスト・過去リスト・その他）、
 // 新規・過去・その他を選んだときだけ、その下に小さなタブでリストを並べる（上を広く使わないよう、1行ずつにぎゅっと）
 let _clFrames = {};   // リストID → new / past / other
+let _clKinds = {};    // リストID → リストの種類（新卒リスト・過去失注リストなど。管理画面のリスト別と同じ分け方）
+//   タブは「全てのリード・今日かける・新規リスト・過去失注リスト」の4つ（2026-11-29 田中さん「これで表示させて欲しい」）
+//   新規リスト／過去失注リストは、管理画面のリスト別と同じ種類で分ける（過去失注リスト＝過去失注、それ以外＝新規）
 const CL_CATS = [
-  { key: "box", label: "今日の箱" },   // リーダーが配った、今日だけのリスト（2026-11-05）
+  { key: "all", label: "全てのリード" },
   { key: "today", label: "今日かける" },
-  { key: "nurture", label: "ナーチャリング" },
   { key: "new", label: "新規リスト" },
-  { key: "past", label: "過去リスト" },
-  { key: "other", label: "その他" },
+  { key: "past", label: "過去失注リスト" },
 ];
 function clCatOf(v) {
-  if (v === "box") return "box";
+  if (v === "all") return "all";
   if (v === "today") return "today";
-  if (v === "nurture") return "nurture";
+  if (["box", "nurture"].includes(v)) return "hide";
   if (["crosslost-now", "archive", "recycle"].includes(v)) return "past";
-  if (v === "all") return "other";
-  const f = _clFrames[String(v)];
-  return f === "new" ? "new" : f === "past" ? "past" : "other";
+  if (!/^\d+$/.test(String(v))) return "hide";
+  return _clKinds[String(v)] === "過去失注リスト" ? "past" : "new";
 }
 function clCatLast(cat, v) {
   try {
@@ -157,15 +157,15 @@ function renderClPills() {
   const inCat = (cat) => opts.filter((o) => clCatOf(o.value) === cat);
   const short = (v, t) => v === "all" ? "全てのリード" : String(t);
   const cnt = (v) => { const n = _clCounts[v]; return n != null ? `<span class="cl-ccnt">${Number(n).toLocaleString()}</span>` : ""; };
-  const cats = CL_CATS.filter((c) => c.key === "today" || inCat(c.key).length);
+  const cats = CL_CATS.filter((c) => c.key === "today" || c.key === "all" || inCat(c.key).length);
   const catHtml = cats.map((c) => {
     const lists = inCat(c.key);
-    const single = c.key === "today" || c.key === "nurture" || c.key === "box";
+    const single = c.key === "today" || c.key === "all";
     const badge = single ? cnt(c.key) : `<span class="cl-ccnt">${lists.length}</span>`;
     if (kcGateLocked(c.key)) return `<button type="button" class="cl-cat locked" data-cat-locked="${c.key}" title="今日 ${_kcGate.need}コールかけると開きます">🔒 ${esc(c.label)}<span class="cl-ccnt">あと${_kcGate.need - _kcGate.calls}</span></button>`;
     return `<button type="button" class="cl-cat${c.key === curCat ? " active" : ""}" data-cat="${c.key}">${esc(c.label)}${badge}</button>`;
   }).join("");
-  const showSubs = !["today", "nurture", "box"].includes(curCat);
+  const showSubs = !["today", "all", "hide"].includes(curCat);
   const all = showSubs ? inCat(curCat) : [];
   // ★を付けたリストを先頭に。残りが0件のリスト（かけ終わったリスト）は「終わったリスト」にしまう（開いているリストは出したまま）
   const pins = clPins();
@@ -226,7 +226,7 @@ async function loadLists() {
     if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
     _clCounts = { all: items.reduce((s, x) => s + Number(x.残り || 0), 0) };
     _clCounts.box = boxN;
-    if (boxN && !keep) sel.value = "box";   // 箱があれば、最初は箱を開く
+    //   今日の箱はタブに出さないので、最初に開くのもやめた（2026-11-29）
     _clCounts.today = items.filter((x) => !x.hidden).reduce((s, x) => s + Number(x.残り || 0), 0);
     // 今日かけるリードの数字は「かける先」の数にしたいので、裏で取って数え直す
     (async () => {
@@ -241,7 +241,7 @@ async function loadLists() {
         if (d1 && Array.isArray(d1.items)) { _clCounts.nurture = d1.items.filter((x) => !isDone(x)).length; renderClPills(); }
       } catch {}
     })();
-    for (const x of items) { _clCounts[String(x.id)] = Number(x.残り || 0); _clFrames[String(x.id)] = x.frame || "other"; }
+    for (const x of items) { _clCounts[String(x.id)] = Number(x.残り || 0); _clFrames[String(x.id)] = x.frame || "other"; _clKinds[String(x.id)] = x.list_kind || nmListKind(x.name); }
     renderClPills();
     {
       const v = sel.value;
@@ -6461,7 +6461,7 @@ if ($("clPills")) $("clPills").addEventListener("click", (e) => {
   const c = e.target.closest(".cl-cat");
   if (c) {
     const cat = c.dataset.cat;
-    if (cat === "today" || cat === "nurture" || cat === "box") return pick(cat);
+    if (cat === "today" || cat === "all") return pick(cat);
     // その分け方で前に選んだリスト → 無ければいちばん上のリスト
     const lists = clSortOptions([...sel.options]).filter((o) => clCatOf(o.value) === cat);
     const last = clCatLast(cat);
