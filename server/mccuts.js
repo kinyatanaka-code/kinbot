@@ -13,6 +13,15 @@ import { ckeyOf } from "./mcseg.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER } from "./mcxmark.js";
 
 const P = () => dbPool();
+// 切り口タブの集計は並列のワーカーを使わずに流す（2026-11-30 本番で「could not resize shared memory segment … No space left on device」）。
+//   Railway の Postgres は共有メモリ（/dev/shm）が小さく、20本ほどの集計を同時に流すと、並列のハッシュ結合が共有メモリを使い切って落ちるため
+async function qs(sql, params) {
+  const c = await P().connect();
+  try {
+    await c.query("BEGIN"); await c.query("SET LOCAL max_parallel_workers_per_gather = 0");
+    const r = await c.query(sql, params); await c.query("COMMIT"); return r;
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+}
 const BIZ = "MOCHICA";
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
@@ -181,7 +190,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       const p = [ids]; const w = [...BASE, ...where(f.mode === "any" ? { exc: f.exc, q: f.q } : f, p, c.k)];
       const vx = c.multi ? "v" : c.sql;
       const from = c.multi ? `mc_call_leads c, LATERAL unnest(COALESCE(NULLIF(${c.sql}, '{}'), ARRAY[${lit(c.none || "不明")}])) AS v` : "mc_call_leads c";
-      let items = (await P().query(`SELECT ${vx} AS v, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called
+      let items = (await qs(`SELECT ${vx} AS v, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called
         FROM ${from} WHERE ${w.join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 120`, p)).rows.map((r) => ({ v: r.v, n: +r.n, apo: +r.apo, called: +r.called }));
       if (c.order) items.sort((a, b) => (c.order.indexOf(a.v) + 1 || 99) - (c.order.indexOf(b.v) + 1 || 99));
       //   値が分かる件数の割合で、本番で数えられる（半分以上）／一部だけ／まだ無い を決める（取り込みが進むと表示が変わる）
@@ -194,19 +203,25 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       return { ...head, multi: c.multi, items };
     }));
     const p = [ids]; const w = [...BASE, ...where(f, p)];
-    const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
-    const all = (await P().query(`SELECT count(*) AS n FROM mc_call_leads c WHERE ${BASE.join(" AND ")}`, [ids])).rows[0];
+    const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+    const all = (await qs(`SELECT count(*) AS n FROM mc_call_leads c WHERE ${BASE.join(" AND ")}`, [ids])).rows[0];
     // 当てはまるリードの一覧（2026-11-30 福井さん：デモのリード一覧のように列を選べる形）。切り口の値はすべての切り口ぶんを返し、画面で出す列を選ぶ。
     //   流れの段・ICP スコア・落ちた理由はリスト管理の行に結びつくリードだけ（mc_flow_rows）。件数は 50／200／500 から選ぶ
     const lim = [50, 200, 500].includes(Number((req.body || {}).limit)) ? Number(req.body.limit) : 50;
     if (!f.flow) await ensureFlowTable();
     const xs = live().map((c) => `(${c.sql}) AS "x_${c.k}"`).join(", ");
-    const rows = (await P().query(`SELECT c.id, c.company, c.person, c.phone, c.assigned_to, (SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id) AS list,
-        fr.st AS flow_st, fr.icp AS flow_icp, fr.band AS flow_band, fr.drop AS flow_drop, ${xs}
-      FROM mc_call_leads c LEFT JOIN mc_flow_rows fr ON c.src = 'bales' AND fr.list_key = ${RL} AND fr.row_key = ${RK}
-      WHERE ${w.join(" AND ")} ORDER BY COALESCE(c.hot,0) DESC, c.id LIMIT ${lim}`, p)).rows
-      .map((r) => { const x = {}; for (const k of Object.keys(r)) if (k.startsWith("x_")) { const v = r[k]; x[k.slice(2)] = Array.isArray(v) ? v.join("・") : v; delete r[k]; } return { ...r, x }; });
-    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, all: +all.n, cuts: out, rows, limit: lim, filters: f, admin: !!isAdmin(req) });
+    //   先に並びの上から lim 件だけ選び、切り口の値と流れの段はその分だけ計算する（全件に計算してから切ると重く、本番の DB の共有メモリを使い切ったため）。
+    //   一覧が作れなくても件数と切り口は出す（rowsErr を画面に出す）
+    let rows = [], rowsErr = "";
+    try {
+      rows = (await qs(`WITH pick AS (SELECT c.id FROM mc_call_leads c WHERE ${w.join(" AND ")} ORDER BY COALESCE(c.hot,0) DESC, c.id LIMIT ${lim})
+        SELECT c.id, c.company, c.person, c.phone, c.assigned_to, (SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id) AS list,
+          fr.st AS flow_st, fr.icp AS flow_icp, fr.band AS flow_band, fr.drop AS flow_drop, ${xs}
+        FROM pick JOIN mc_call_leads c ON c.id = pick.id LEFT JOIN mc_flow_rows fr ON c.src = 'bales' AND fr.list_key = ${RL} AND fr.row_key = ${RK}
+        ORDER BY COALESCE(c.hot,0) DESC, c.id`, p)).rows
+        .map((r) => { const x = {}; for (const k of Object.keys(r)) if (k.startsWith("x_")) { const v = r[k]; x[k.slice(2)] = Array.isArray(v) ? v.join("・") : v; delete r[k]; } return { ...r, x }; });
+    } catch (e) { rowsErr = e.message; console.error("[mccuts] 当てはまるリードの一覧を作れませんでした", e.message); }
+    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, all: +all.n, cuts: out, rows, rowsErr, limit: lim, filters: f, admin: !!isAdmin(req) });
   }));
   // リスト管理の5段（生リード・統合リード・温度・ステージ）の件数（2026-11-27 福井さん）。リスト管理のほかの読み取りと同じく、ログインしていれば読める
   //   DOC から MOCHICALL に入れたリード（2026-11-29 福井さん「DOC の取り込みを生リードの段に」）も、生リードの段に1リスト1枚で出す。

@@ -112,7 +112,7 @@
         <span class="mc-note">出す件数</span><div class="ct-seg">${[50, 200, 500].map((n) => `<button type="button" data-lim="${n}" class="${lim === n ? "on" : ""}">${n}件</button>`).join("")}</div>
         <button type="button" class="mt-btn ghost" data-colopen aria-expanded="${colOpen}">列を選ぶ（${nf(colsNow(d).length)}）</button></div>
       ${colOpen ? colPicker(d) : ""}
-      ${listHtml(d)}
+      ${d.rowsErr ? `<div class="mc-note">一覧を作れませんでした：${esc(d.rowsErr)}　件数と切り口はそのまま使えます。少し待ってから、もう一度タブを押してください。</div>` : listHtml(d)}
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const again = () => { keep(); render(root); };
