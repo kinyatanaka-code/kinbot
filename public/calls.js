@@ -5247,23 +5247,28 @@ async function fetchStats(force) {
 // ───────── 実績の上のグラフ（2026-11-29 田中さん「タブを切り替えなくても、グラフで今の架電状況・実績が見えるように」）─────────
 //   各メンバーは コール・接触・アポ の棒3本と、その隣に コール→接触率・接触→アポ率・コール→アポ率。今日／今週／今月を切り替えられる
 //   数字は下の実績の表と同じ集計（stats-grid）から出すので、表とグラフは合う
-let _sgSpan = "day", _sgCache = {};
+let _sgSpan = "range", _sgCache = {};
+let _sgFrom = "", _sgTo = "";   // 日付で選ぶ期間。何も選んでいなければ今日〜今日
+const _sgToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 async function loadStGraph(force) {
   const box = $("stGraph"); if (!box) return;
   if (!box.innerHTML) box.innerHTML = `<div class="note">グラフを読み込んでいます…</div>`;
   try {
-    if (force || !_sgCache[_sgSpan]) { const d = await (await fetch(`/api/calls/stats-grid?period=${_sgSpan}`)).json(); if (d.error) throw new Error(d.error); _sgCache[_sgSpan] = d; }
+    if (!_sgFrom) _sgFrom = _sgToday(); if (!_sgTo) _sgTo = _sgFrom;
+    const ck = _sgSpan === "range" ? `r:${_sgFrom}:${_sgTo}` : _sgSpan;
+    if (force || !_sgCache[ck]) { const d = await (await fetch(_sgSpan === "range" ? `/api/calls/stats-grid?from=${_sgFrom}&to=${_sgTo}` : `/api/calls/stats-grid?period=${_sgSpan}`)).json(); if (d.error) throw new Error(d.error); _sgCache[ck] = d; }
     if (!_nmShift || _nmShiftDay !== nmTodayStr()) nmLoadShift().then(() => renderStGraph()).catch(() => {});
     renderStGraph();
   } catch (e) { box.innerHTML = `<div class="note">グラフを読み込めませんでした：${esc(e.message)}。「読み込み直す」を押してください。</div>`; }
 }
 function renderStGraph() {
-  const box = $("stGraph"); const d = _sgCache[_sgSpan]; if (!box || !d) return;
+  const box = $("stGraph"); const d = _sgCache[_sgSpan === "range" ? `r:${_sgFrom}:${_sgTo}` : _sgSpan]; if (!box || !d) return;
   const cols = d["区切り"] || []; const now = d["今"] || ""; let ix = cols.findIndex((c) => c.key === now); if (ix < 0) ix = cols.length - 1;
   const V = (v) => { const x = (v || [])[ix] || {}; return { c: Number(x.コール || 0), t: Number(x.接触 || 0), a: Number(x.アポ内 || 0) + Number(x.アポ外 || 0) }; };
   const pct = (a, b) => (b ? (a / b * 100).toFixed(1) + "%" : "—");
   const tot = V(((d.totals || {}).group) || []);
-  const lb = { day: "今日", week: "今週", month: "今月" }[_sgSpan];
+  const isToday = _sgSpan === "range" && _sgFrom === _sgToday() && _sgTo === _sgFrom;
+  const lb = _sgSpan === "range" ? (isToday ? "今日" : "期間") : { day: "今日", week: "今週", month: "今月" }[_sgSpan];
   const kpi = [["コール", tot.c], ["接触", tot.t], ["アポ", tot.a], ["コール→接触率", pct(tot.t, tot.c)], ["接触→アポ率", pct(tot.a, tot.t)], ["コール→アポ率", pct(tot.a, tot.c)]]
     .map(([l, v]) => `<div class="sg-k"><div class="l">${l}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : v}</div></div>`).join("");
   const mems = (d.members || []);
@@ -5274,18 +5279,28 @@ function renderStGraph() {
   //   メンバーは1つの表に並べ、コール・接触・アポは横の棒で出す（2026-11-29 田中さん「縦ではなく横で、同じ表の中のグラフで」）
   const hb = (n, max, col) => `<div class="sg-hb"><i style="width:${Math.max(n ? 2 : 0, Math.round(n / max * 100))}%;background:${col}"></i><span>${n.toLocaleString()}</span></div>`;
   const row = (r, isIn) => { const v = r.v; const em = String(r.m.email || "").toLowerCase();
-    const sh = isIn && em ? nmShiftOf(em) : undefined; const off = isIn && _sgSpan === "day" && sh === null;
+    const sh = isIn && em ? nmShiftOf(em) : undefined; const off = isIn && isToday && sh === null;
     return `<tr class="${off ? "off" : ""}"><td class="sg-tn">${esc(r.m.誰 || r.sn)}${isIn && em ? nmShiftBadge(em) : ""}</td><td>${hb(v.c, mx.c, "#5DCAA5")}</td><td>${hb(v.t, mx.t, "#1d9e75")}</td><td>${hb(v.a, mx.a, "#0d5b47")}</td><td class="sg-tr">${pct(v.t, v.c)}</td><td class="sg-tr">${pct(v.a, v.t)}</td><td class="sg-tr">${pct(v.a, v.c)}</td></tr>`; };
   const ord = I.slice().sort((a, b) => { const rk = (r) => { const sh = nmShiftOf(String(r.m.email || "").toLowerCase()); if (!sh) return 9; const n = new Date(Date.now() + 9 * 3600000); const m0 = n.getUTCHours() * 60 + n.getUTCMinutes(); return sh.start == null ? 1 : m0 < sh.start ? 1 : m0 <= sh.end ? 0 : 2; }; return rk(a) - rk(b) || b.v.c - a.v.c; });
   const colName = (cols[ix] || {})["名前"] || "";
   const grpRow = (t) => `<tr class="sg-tg"><td colspan="7">${t}</td></tr>`;
-  box.innerHTML = `<div class="sg-head"><span class="sg-title">${lb}の架電状況</span><span class="note" style="margin:0">${esc(colName)}</span><span class="sg-seg">${[["day", "今日"], ["week", "今週"], ["month", "今月"]].map(([k, t]) => `<button type="button" data-sg="${k}" class="${k === _sgSpan ? "on" : ""}">${t}</button>`).join("")}</span></div>`
+  box.innerHTML = `<div class="sg-head"><span class="sg-title">${lb}の架電状況</span><span class="note" style="margin:0">${esc(colName)}</span><span class="sg-dates"><input type="date" id="sgFrom" value="${_sgFrom}"> 〜 <input type="date" id="sgTo" value="${_sgTo}"></span><span class="sg-seg">${[["today", "今日"], ["week", "今週"], ["month", "今月"]].map(([k, t]) => `<button type="button" data-sg="${k}" class="${(k === "today" && isToday) || k === _sgSpan ? "on" : ""}">${t}</button>`).join("")}</span></div>`
     + `<div class="sg-kpi">${kpi}</div>`
     + `<div class="sg-tw"><table class="sg-t"><thead><tr><th></th><th>コール</th><th>接触</th><th>アポ</th><th>コール→接触率</th><th>接触→アポ率</th><th>コール→アポ率</th></tr></thead><tbody>`
     + (S.length ? grpRow("セールス") + S.map((r) => row(r, false)).join("") : "")
-    + (I.length ? grpRow("インサイド") + (_sgSpan === "day" ? ord : I).map((r) => row(r, true)).join("") : "")
+    + (I.length ? grpRow("インサイド") + (isToday ? ord : I).map((r) => row(r, true)).join("") : "")
     + `</tbody></table></div>`;
-  box.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", () => { _sgSpan = b.dataset.sg; loadStGraph(); }));
+  //   日付を選ぶとその期間（その日〜その日が基本）。今日・今週・今月は日付を入れ直すための近道
+  box.querySelectorAll("[data-sg]").forEach((b) => b.addEventListener("click", () => {
+    const t = _sgToday(), k = b.dataset.sg; _sgSpan = "range";
+    if (k === "today") { _sgFrom = _sgTo = t; }
+    else if (k === "week") { const d = new Date(t + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); _sgFrom = d.toISOString().slice(0, 10); _sgTo = t; }
+    else { _sgFrom = t.slice(0, 8) + "01"; _sgTo = t; }
+    loadStGraph();
+  }));
+  const fi = $("sgFrom"), ti = $("sgTo");
+  if (fi) fi.addEventListener("change", () => { if (!fi.value) return; _sgSpan = "range"; _sgFrom = fi.value; if (!_sgTo || _sgTo < _sgFrom || ti.value === "") _sgTo = _sgFrom; loadStGraph(); });
+  if (ti) ti.addEventListener("change", () => { if (!ti.value) return; _sgSpan = "range"; _sgTo = ti.value; if (_sgTo < _sgFrom) _sgFrom = _sgTo; loadStGraph(); });
 }
 async function loadStats(force) {
   const box = $("clStats");
