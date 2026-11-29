@@ -8521,7 +8521,7 @@ function nmRenderCards() {
           let c0 = 0, ap = 0; for (const x of ls) { const r = _nmRates && _nmRates.byList && _nmRates.byList[String(x.id)]; if (r) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); } }
           return `<button type="button" class="nm-card" data-mowners="__none__" data-mname="未割り当て"><div class="nm-card-name">未割り当て</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div></button>`; })();
         html += `<div class="nm-sec"><div class="nm-sec-h">メンバー別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">その人が持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率はその人がかけた実績（直近3か月）</span></div>`
-          + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て<button type="button" class="btn nm-dist-btn" id="nmDistBtn">出勤しているメンバーに均等に分ける</button><button type="button" class="btn nm-dist-btn" id="nmRetAllBtn" style="margin-left:6px">未割り当てに戻す</button><span class="rev-status" id="nmDistSt" style="margin-left:8px"></span></div><div class="nm-grid">${unCard}</div>`
+          + `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">未割り当て<button type="button" class="btn nm-dist-btn" id="nmDistBtn">出勤しているメンバーに均等に分ける</button><button type="button" class="btn nm-dist-btn" id="nmRetAllBtn" style="margin-left:6px">未割り当てに戻す…</button><span class="rev-status" id="nmDistSt" style="margin-left:8px"></span></div><div class="nm-grid">${unCard}</div>`
           + grp("セールス", NM_SALES) + grp("インサイド", NM_INSIDE) + `</div>`; }
     }
     if (!_nmTree) nmLoadTree().then(() => { if (!_nmSel && _nmMode !== "group") nmRenderCards(); });   // 全リストの隣のリストの種類（2026-11-08）
@@ -8884,27 +8884,50 @@ function nmRenderKind(body) {
 // 未割り当てのかけるリード（ジャッジを含む）を、今日出勤しているメンバー（セールス・インサイド）に均等に分ける（2026-11-29 田中さん）
 // 「出勤しているメンバーに均等に分ける」で分けたリスト（「元の名前 - メンバー名」）の「かける」リードを、全員分まとめて元の未割り当てのリストへ戻す。ジャッジは各メンバーに残す（2026-11-29 田中さん）
 async function nmReturnAll() {
-  const st = $("nmDistSt"); const btn = $("nmRetAllBtn");
-  const mems = [];
+  const st = $("nmDistSt");
+  const sa = (_nmStage && _nmStage.all) || {}; const blB = sa.byListB || {};
+  const kak = (id) => Number((blB[String(id)] || {}).kakeru || 0);
+  //   メンバーごとに、持っているリスト（「かける」が1件以上）を並べる。均等に分けたもの（「元の名前 - 名前」）を上に
+  const groups = [];
   for (const nm of [...NM_SALES, ...NM_INSIDE]) {
     const m = [..._nmMemByEmail.values()].find((x) => String(x.name || "").startsWith(nm) && String(x.email || "").includes("@"));
-    if (m) mems.push({ email: String(m.email).toLowerCase(), name: m.name });
+    if (!m) continue;
+    const em = String(m.email).toLowerCase(), suf = ` - ${m.name}`;
+    const ls = [..._nmLists, ..._nmHiddenLists].filter((x) => String(x.owner || "").trim().toLowerCase() === em && kak(x.id) > 0)
+      .map((x) => ({ id: x.id, name: String(x.name || ""), n: kak(x.id), split: String(x.name || "").endsWith(suf) }))
+      .sort((a, b) => (b.split - a.split) || (b.n - a.n));
+    if (ls.length) groups.push({ email: em, name: m.name, ls });
   }
-  if (!mems.length) { if (st) st.textContent = "メンバーが見つかりません"; return; }
-  if (!confirm(`均等に分けたリスト（「元の名前 - メンバー名」）の「かける」リードを、全員分まとめて元の未割り当てのリストへ戻します。\nジャッジのリードは、それぞれのメンバーに残します。\nもともとメンバーが持っていたリストは動かしません。よろしいですか？`)) return;
-  btn.disabled = true; let moved = 0, kept = 0; const per = [];
-  try {
-    for (const m of mems) {
-      if (st) st.textContent = `戻しています…（${m.name}）`;
-      const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: m.email, name: m.name }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) throw new Error(`${m.name}さんの分で止まりました：${d.error || "戻せませんでした"}。もう一度押すと続きから戻せます`);
-      moved += Number(d.moved || 0); kept += Number(d.keptJudge || 0); if (d.moved) per.push(`${m.name} ${d.moved}`);
-    }
-    if (st) st.textContent = `${moved.toLocaleString()}件を未割り当てに戻しました${per.length ? `（${per.join("・")}）` : ""}。ジャッジ ${kept.toLocaleString()}件は残しました`;
-    await nmLoad();
-  } catch (e) { if (st) st.textContent = e.message; }
-  finally { btn.disabled = false; }
+  if (!groups.length) { if (st) st.textContent = "戻せるリストがありません"; return; }
+  const md = openModal("未割り当てに戻すリストを選ぶ", `
+    <div class="note" style="margin-bottom:6px">選んだリストの「かける」リードを、同じ名前の未割り当てのリストへ戻します（「元の名前 - 名前」のリストは元の名前へ）。ジャッジのリードは、そのメンバーに残します。</div>
+    <div class="kc-flt-list" style="max-height:55vh;overflow:auto">${groups.map((g) => `<div style="margin:8px 0 2px;font-weight:700;color:#0d5b47;display:flex;align-items:center;gap:8px">${esc(g.name)}<label style="font-weight:500;font-size:11px;color:#6b857b"><input type="checkbox" data-gall="${esc(g.email)}" /> この人の全部</label></div>`
+      + g.ls.map((l) => `<label class="kc-flt-row"><input type="checkbox" data-em="${esc(g.email)}" value="${l.id}" /><span>${esc(l.name)}${l.split ? ' <span style="color:#1d9e75;font-size:11px">（分けたリスト）</span>' : ""}</span><span style="margin-left:auto;color:#3d544b">${l.n.toLocaleString()}件</span></label>`).join("")).join("")}</div>
+    <div class="kc-modal-foot"><span id="rtSum" style="margin-right:auto;color:#3d544b;font-size:12px">0リスト・0件</span><button type="button" class="btn" id="rtOk" disabled>選んだリストを未割り当てに戻す</button></div>`);
+  const el = md.el, boxes = () => [...el.querySelectorAll("input[data-em]")];
+  const nOf = (id) => kak(id);
+  const upd = () => { const ch = boxes().filter((b) => b.checked); el.querySelector("#rtSum").textContent = `${ch.length}リスト・${ch.reduce((a, b) => a + nOf(b.value), 0).toLocaleString()}件`; el.querySelector("#rtOk").disabled = !ch.length; };
+  el.querySelectorAll("input[data-gall]").forEach((g) => g.addEventListener("change", () => { boxes().filter((b) => b.dataset.em === g.dataset.gall).forEach((b) => { b.checked = g.checked; }); upd(); }));
+  boxes().forEach((b) => b.addEventListener("change", upd));
+  el.querySelector("#rtOk").addEventListener("click", async () => {
+    const ch = boxes().filter((b) => b.checked); if (!ch.length) return;
+    const by = {}; for (const b of ch) (by[b.dataset.em] = by[b.dataset.em] || []).push(b.value);
+    const ok = el.querySelector("#rtOk"); ok.disabled = true;
+    let moved = 0, kept = 0; const per = [];
+    try {
+      for (const g of groups) {
+        if (!by[g.email]) continue;
+        ok.textContent = `戻しています…（${g.name}）`;
+        const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: g.email, name: g.name, listIds: by[g.email] }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(`${g.name}さんの分で止まりました：${d.error || "戻せませんでした"}。もう一度選んで押してください`);
+        moved += Number(d.moved || 0); kept += Number(d.keptJudge || 0); if (d.moved) per.push(`${g.name} ${d.moved}`);
+      }
+      md.close();
+      if (st) st.textContent = `${moved.toLocaleString()}件を未割り当てに戻しました${per.length ? `（${per.join("・")}）` : ""}。ジャッジ ${kept.toLocaleString()}件は残しました`;
+      await nmLoad();
+    } catch (e) { alert(e.message); ok.disabled = false; ok.textContent = "選んだリストを未割り当てに戻す"; }
+  });
 }
 async function nmDistribute() {
   const st = $("nmDistSt"); const btn = $("nmDistBtn");
