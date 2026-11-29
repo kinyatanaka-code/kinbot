@@ -43,6 +43,7 @@ import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
 import { startIntentSweep, intentState, observeCompany, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
+import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
@@ -179,6 +180,8 @@ async function ensure() {
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS sf_launch JSONB`);
     // マイナビ（新卒）の掲載の有無と中身。会社ごとに1回だけ調べて持っておく（同じ会社を何度も検索しないため）
     await q(`CREATE TABLE IF NOT EXISTS mc_mynavi (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, at TIMESTAMPTZ DEFAULT now())`);
+    // 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。切り口の式が読むので、調べを始める前から表だけは作っておく
+    await q(`CREATE TABLE IF NOT EXISTS mc_cut_web (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, steps JSONB, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
     // 資料送付の記録。架電の記録（mc_call_logs）に入れるとコール数に数えてしまうので別にする（2026-11-17）
     await q(`CREATE TABLE IF NOT EXISTS mc_doc_sends (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, url TEXT, doc_name TEXT,
@@ -609,6 +612,10 @@ const JST = `(now() AT TIME ZONE 'Asia/Tokyo')`;
 const JST_TODAY = `(date_trunc('day', ${JST}) AT TIME ZONE 'Asia/Tokyo')`;
 // マイナビの調べ（会社ごと。リードの seg.ckey で結ぶ）
 const MN = `(SELECT m.data FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey')`;
+// 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。元のデータ・架電で分からないときだけ使う（2026-11-30 福井さん）
+const WB = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey')`;
+//   採用の情報は、Web で今の募集と確かめた日から STALE_DAYS 以内だけ（企業調査の RX と同じ決まり）
+const WBR = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey' AND (w.data->>'recruitAt')::timestamptz > now() - interval '${STALE_DAYS} days')`;
 // 全角の数字もそろえて、文の中の最初の数を取る（「6~10名」は 6＝下限で見る）
 // 企業調査の採用の項目は、今の募集と確かめたもの（mcfresh.js の CHECK_V で確かめ、STALE_DAYS 以内）だけを使う（2026-11-23 福井さん）。
 //   画面の showableResearch と同じ決まり。確かめる前の古い結果は、調べ直すまで「未取得」と同じに扱う
@@ -616,7 +623,7 @@ const RX = (k) => `(CASE WHEN c.research->'check'->>'v' = '${CHECK_V}' AND (c.re
 const firstNum = (x) => `NULLIF(substring(translate(COALESCE(${x},''), '０１２３４５６７８９', '0123456789') from '([0-9]+)'), '')::int`;
 // 採用人数：架電で聞いた採用目標人数 → 企業調査の採用人数 → マイナビの採用予定人数
 const HIRE_HEARD = `CASE WHEN COALESCE(c.hearing->>'target','') ~ '^[0-9]+$' THEN (c.hearing->>'target')::int END`;
-const HIRE_EST = `COALESCE(${firstNum(RX("headcount"))}, ${firstNum(`${MN}->>'plannedHires'`)})`;
+export const HIRE_EST = `COALESCE(${firstNum(RX("headcount"))}, ${firstNum(`${MN}->>'plannedHires'`)}, ${firstNum(WBR("headcount"))})`;
 const HIRE = `COALESCE(${HIRE_HEARD}, ${HIRE_EST})`;
 // 年月（YYYY-MM）または月だけ（M）→ 今月から何か月先か（月だけのときは次に来るその月。過ぎたことにはしない）
 const monthsAhead = (x) => `(CASE WHEN ${x} ~ '^[0-9]{4}-[0-9]{2}$' THEN (substr(${x},1,4)::int*12 + substr(${x},6,2)::int) - (EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)
@@ -667,7 +674,7 @@ const RENEW_M = monthsAhead(`NULLIF(c.seg->>'renewYm','')`);
 const LAST_REJECT = `(SELECT l.reason FROM mc_call_logs l WHERE l.lead_id = c.id AND l.outcome = 'reject' AND NOT l.undone ORDER BY l.created_at DESC LIMIT 1)`;
 const DIGITS = `regexp_replace(translate(COALESCE(c.phone,''), '０１２３４５６７８９', '0123456789'), '[^0-9]', '', 'g')`;
 // 採用区分・採用課題を読む文（企業調査・SF の課題感・架電で聞いたニーズ）
-const HIRING_TXT = `concat_ws(' ', ${RX("hiring")}, ${RX("roles")}, ${RX("media")})`;
+const HIRING_TXT = `concat_ws(' ', ${RX("hiring")}, ${RX("roles")}, ${RX("media")}, ${WBR("hiring")}, ${WBR("roles")})`;
 const PAIN_TXT = `concat_ws(' ', ${RX("issue")}, c.seg->>'issue', c.hearing->>'need')`;
 const arrOf = (cases) => `array_remove(ARRAY[${cases.map(([v, cond]) => `CASE WHEN ${cond} THEN ${sqlLit(v)} END`).join(", ")}]::text[], NULL)`;
 export const PAINS = [
@@ -690,13 +697,15 @@ export const SEG_DIMS = {
   list: { label: "リスト", sql: `COALESCE((SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id), '（不明）')`, poolOnly: true },
   source: { label: "リード元", sql: `COALESCE(NULLIF(c.seg->>'source',''),'（未記録）')` },
   stage: { label: "ステージ（BALES・SF・DOC）", sql: `COALESCE(NULLIF(c.seg->>'stage',''),'なし')` },
-  gyokai: { label: "業界（大分類）", sql: `COALESCE(NULLIF(c.seg->>'gyokai',''),'不明')` },
+  //   業界：元のデータの業種から当てたもの → Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てたもの
+  gyokai: { label: "業界（大分類）", sql: `COALESCE(CASE WHEN COALESCE(c.seg->>'gyoshu','') <> '' THEN NULLIF(c.seg->>'gyokai','') END, ${WB("gyokai")}, NULLIF(c.seg->>'gyokai',''),'不明')` },
   category: { label: "カテゴリ（マイナビの業種）", sql: `COALESCE(NULLIF(${MN}->>'industry',''), CASE WHEN ${MN}->>'status' = 'listed' THEN '業種の記載なし' ELSE 'マイナビ掲載なし・未確認' END)` },
-  gyoshu: { label: "業種", sql: `COALESCE(NULLIF(c.seg->>'gyoshu',''),'不明')` },
+  gyoshu: { label: "業種", sql: `COALESCE(NULLIF(c.seg->>'gyoshu',''), ${WB("gyoshu")}, '不明')` },
   roles: { label: "募集職種", multi: true, none: "（未取得）", sql: `ARRAY(SELECT DISTINCT left(btrim(x), 30) FROM unnest(regexp_split_to_array(COALESCE(${RX("roles")},''), '[、,，・/／]+')
       || ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(${MN}->'jobs') = 'array' THEN ${MN}->'jobs' ELSE '[]'::jsonb END))) AS x WHERE btrim(x) <> '')` },
-  pref: { label: "所在地（都道府県）", sql: `COALESCE(NULLIF(c.seg->>'pref',''),'（未登録）')` },
-  city: { label: "市区町村", sql: `COALESCE(NULLIF(c.seg->>'city',''),'（未登録）')`, needs: "pref" },
+  //   都道府県：元のデータの住所 → Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 電話の市外局番から推定
+  pref: { label: "所在地（都道府県）", sql: `COALESCE(CASE WHEN c.seg->>'prefBy' = '住所' THEN NULLIF(c.seg->>'pref','') END, ${WB("pref")}, NULLIF(c.seg->>'pref',''),'（未登録）')` },
+  city: { label: "市区町村", sql: `COALESCE(NULLIF(c.seg->>'city',''), CASE WHEN COALESCE(c.seg->>'prefBy','') <> '住所' THEN ${WB("city")} END,'（未登録）')`, needs: "pref" },
   owner: { label: "自社担当", sql: `COALESCE(c.assigned_to,'（担当なし）')`, names: true },
   research: { label: "事前調査", sql: `CASE WHEN c.research_at IS NULL THEN '未調査' WHEN c.research->>'status' = 'error' THEN '調べられなかった' ELSE '調査済み' END`, order: ["調査済み", "調べられなかった", "未調査"] },
   // MQL 外の理由（2026-11-23）：「かける」に出ないリードが、なぜ出ないか。外れたリードは消さずに残すので、ここで理由ごとに見られる
@@ -706,7 +715,8 @@ export const SEG_DIMS = {
     order: [MQL_OK_LABEL, ...Object.values(MQL_WHY), MQL_NONE_LABEL] },
   phone: { label: "電話番号", sql: `CASE WHEN ${DIGITS} ~ '^0[0-9]{9,10}$' THEN '発信できる' WHEN ${DIGITS} = '' THEN '未登録' ELSE '番号の形が正しくない' END`, order: ["発信できる", "番号の形が正しくない", "未登録"] },
   competitor: { label: "競合バッティング", sql: `CASE WHEN COALESCE(c.seg->'lost'->>'rival','') <> '' THEN '競合に負けた（SF の失注）'
-      WHEN COALESCE(c.seg->>'ats','') <> '' OR (c.last_outcome = 'reject' AND ${LAST_REJECT} = '他社を使っている') THEN '競合を利用中' ELSE '競合の印なし' END`, order: ["競合に負けた（SF の失注）", "競合を利用中", "競合の印なし"] },
+      WHEN COALESCE(c.seg->>'ats','') <> '' OR (c.last_outcome = 'reject' AND ${LAST_REJECT} = '他社を使っている') THEN '競合を利用中'
+      WHEN ${WB("atsOther")} IS NOT NULL THEN '競合 ATS のリンクあり（Web・要確認）' ELSE '競合の印なし' END`, order: ["競合に負けた（SF の失注）", "競合を利用中", "競合 ATS のリンクあり（Web・要確認）", "競合の印なし"] },
   due: { label: "次アクション期限", sql: `CASE WHEN c.next_at IS NULL THEN '期限なし' WHEN c.next_at < ${JST_TODAY} THEN '期限切れ' WHEN c.next_at < ${JST_TODAY} + interval '1 day' THEN '本日' ELSE '明日以降' END`,
     order: ["期限切れ", "本日", "明日以降", "期限なし"] },
   followup: { label: "追いかけ", sql: `CASE WHEN c.next_why = ${sqlLit(WHY_HUMAN)} AND c.next_at <= now() THEN '予約の時刻が来た' WHEN c.next_why = ${sqlLit(WHY_HUMAN)} THEN '予約あり（まだ）'
@@ -1372,6 +1382,8 @@ export function registerMcCall(app, deps) {
     const xd = (await P().query(`SELECT xd FROM mc_call_leads WHERE id=$1`, [id])).rows[0]?.xd || {};
     res.json({ ok: true, site, read: r, intent: { band: xd.intent || null, score: xd.intentScore ?? null, triggers: xd.intentTr || [], why: xd.intentWhy || "", talk: xd.intentTalk || "" } });
   }));
+  registerMcCutWeb(app, { adminOnly, guard });   // 自動で回すのは管理者が画面で「始める」を押したときだけ
+  startCutWeb();
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });

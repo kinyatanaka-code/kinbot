@@ -105,6 +105,7 @@
           ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
         </div>
       </div>
+      ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
@@ -115,6 +116,7 @@
       ${d.rowsErr ? `<div class="mc-note">一覧を作れませんでした：${esc(d.rowsErr)}　件数と切り口はそのまま使えます。少し待ってから、もう一度タブを押してください。</div>` : listHtml(d)}
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
+    const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
     if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
@@ -212,6 +214,65 @@
         catch (er) { alert("実行できませんでした：" + er.message); draw(el); }
       });
       box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await post("/api/mccall/sf-launch/stop", {}); } catch {} poll(); });
+    }
+    return { draw };
+  })();
+  // ---- 足りない情報の Web 調べ（2026-11-30 福井さん「Claude や Gemini に頼らず、ワークフロー的な Web 検索とスクレイピングで切り口の不足情報を」） ----
+  //   流れ7段の結果・項目ごとの埋まり具合・今日の数を見せ、管理者が「始める／止める」と「1社だけ試す」を押す。中身は server/mccutweb.js
+  const cutweb = (() => {
+    let d = null, err = "", busy = false, el = null, tried = null, tryErr = "", open = false;
+    try { open = localStorage.getItem("kb_cutweb_open") === "1"; } catch {}
+    const FILLED = { pref: "都道府県", gyoshu: "業種", gyokai: "業界", ats: "ATS", line: "LINE", hiring: "採用", headcount: "採用人数", employees: "従業員数" };
+    const ST_L = { ok: "できた", none: "分からない", fail: "失敗", skip: "不要" };
+    async function load(fresh) { busy = true; err = ""; if (el) draw(el);
+      try { d = await api(`/api/mccall/cutweb${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = false; if (el && el.isConnected) draw(el); }
+    const stepName = (k) => (((d && d.steps) || []).find((x) => x.k === k) || {}).label || k;
+    const roleName = (r) => (r === "top" ? "トップ" : r === "about" ? "会社概要" : "採用");
+    const stepsHtml = (steps) => `<ol class="cw-log">${(steps || []).map((s) => `<li class="${esc(s.st)}"><b>${esc(stepName(s.k))}</b><span class="cw-tag ${esc(s.st)}">${esc(ST_L[s.st] || s.st)}</span>${esc(s.why || "")}
+      ${(s.pages || []).length ? `<div class="cw-pg">${s.pages.map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(roleName(p.role))}</a>${p.ok ? "" : `（${esc(p.err || "読めない")}）`}`).join("・")}</div>` : ""}</li>`).join("")}</ol>`;
+    const valHtml = (x) => [x.pref && `${x.pref}${x.city ? `（${x.city.replace(x.pref, "")}）` : ""}`, x.gyoshu || (x.gyokai && `業界：${x.gyokai}`), x.employees && `従業員 ${x.employees}`,
+      (x.ats || []).length && `ATS：${x.ats.join("・")}`, x.line && `LINE ${x.line}`, x.hiring, x.headcount && `採用 ${x.headcount}`].filter(Boolean).map(esc).join("／");
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>足りない情報の Web 調べ<small class="mc-note" style="margin-left:6px">管理者だけ・AI なし。Web 検索と公式サイトの読み取りで、切り口で「分からない」会社の値を埋める</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-cwopen>開く（埋まり具合と流れを見る）</button><span class="mc-note">対象はすべてのかけるリスト（閉じていない MOCHICA のリスト）の会社です</span></div>`;
+        box.querySelector("[data-cwopen]").addEventListener("click", () => { open = true; try { localStorage.setItem("kb_cutweb_open", "1"); } catch {} load(false); }); return; }
+      if (!d) { box.innerHTML = `${head}${err ? `<div class="ct-lerr">読めませんでした：${esc(err)}</div><button type="button" class="mt-btn ghost" data-cwre>もう一度</button>` : '<div class="mc-note">数えています…</div>'}`;
+        box.querySelector("[data-cwre]")?.addEventListener("click", () => load(true)); if (!err && !busy) load(false); return; }
+      const T = d.today || {}, C = d.caps || {};
+      const flow = (d.steps || []).map((s, i) => `${i ? '<span class="cw-arrow" aria-hidden="true">›</span>' : ""}<div class="cw-step"><b><span class="ct-no">${i + 1}</span>${esc(s.label)}</b>
+        <small>${["ok", "none", "fail", "skip"].filter((k) => s[k]).map((k) => `<span class="cw-tag ${k}">${ST_L[k]} ${nf(s[k])}</span>`).join("") || '<span class="mc-note">まだ</span>'}</small></div>`).join("");
+      const rows = (d.fields || []).map((f) => { const all = Math.max(1, f.src + f.web + f.unknown);
+        return `<tr><td><b>${esc(f.label)}</b><small class="mc-note" style="display:block">切り口：${esc(f.cuts)}</small></td><td>${nf(f.src)}</td><td class="cw-web">${f.web ? `+${nf(f.web)}` : "0"}</td><td>${nf(f.unknown)}</td>
+          <td style="min-width:120px"><div class="cw-bar"><i class="s" style="width:${f.src / all * 100}%"></i><i class="w" style="width:${f.web / all * 100}%"></i></div></td></tr>`; }).join("");
+      const srcs = (r) => (((r.data || {}).sources) || []);
+      const recent = (d.recent || []).map((r) => `<details class="cw-rc"><summary><b>${esc(r.company)}</b><span class="mc-note">${esc(String(r.at || "").slice(5, 16).replace("T", " "))}</span>
+        ${(r.filled || []).length ? (r.filled || []).map((k) => `<span class="cw-tag ok">${esc(FILLED[k] || k)}</span>`).join("") : '<span class="cw-tag none">埋まった値なし</span>'}</summary>
+        ${valHtml(r.data || {}) ? `<div class="ct-lr">${valHtml(r.data || {})}</div>` : ""}${stepsHtml(r.steps)}${srcs(r).length ? `<div class="cw-pg">根拠：${srcs(r).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace(/^https?:\/\//, "").slice(0, 40))}</a>`).join("・")}</div>` : ""}</details>`).join("");
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="ct-st ${d.on ? "ok" : "none"}">${d.on ? "自動で調べている" : "止めている"}</span>
+          <span class="mc-note">今日 ${nf(T.n)} / ${nf(C.daily)}社・Web 検索 ${nf(T.searched)} / ${nf(C.search)}社・読んだページ ${nf(T.pages)}・調べ済みの会社 ${nf(d.doneCompanies)} / ${nf(d.companies)}社${d.gbiz ? "" : "・gBizINFO の鍵が未設定（住所・業種は公式サイトと検索から）"}</span>
+          <span style="flex:1"></span>
+          ${d.killed ? '<span class="mc-note">環境変数 MCCALL_CUTWEB=0 で止められています</span>' : `<button type="button" class="mt-btn${d.on ? " ghost" : ""}" data-cwsw="${d.on ? 0 : 1}">${d.on ? "止める" : "自動で調べ始める"}</button>`}
+          <button type="button" class="mt-btn ghost" data-cwre ${busy ? "disabled" : ""}>${busy ? "読み直しています…" : "読み直す"}</button></div>
+        <div class="cw-flow">${flow}</div>
+        <div class="ct-tbl"><table><thead><tr><th>項目</th><th>元のデータ・架電・企業調査で分かる</th><th>Web で埋めた</th><th>まだ分からない</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="mc-note">件数はリード（すべてのかけるリストの、終わっていない・重複でないもの）。同じ会社は1回だけ調べ、元のデータや架電で分かっている値は上書きしません。採用の情報は今の募集と確かめたものだけ・競合 ATS は公式サイトからのリンクなので「要確認」です。</div>
+        <div class="ct-row"><input class="ct-inp" data-cwname maxlength="80" placeholder="会社名を入れて1社だけ試す" aria-label="試す会社名" style="flex:1;min-width:160px"><button type="button" class="mt-btn ghost" data-cwtry>1社だけ試す</button></div>
+        ${tryErr ? `<div class="ct-lerr">${esc(tryErr)}</div>` : ""}
+        ${tried ? `<div class="cw-rc open"><b>${esc(tried.company)}</b>　${valHtml(tried.data || {}) || '<span class="mc-note">埋まった値なし</span>'}${stepsHtml(tried.steps)}</div>` : ""}
+        ${recent ? `<div class="ct-sub">最近調べた会社</div><div class="cw-recent">${recent}</div>` : ""}
+        <div class="ct-row"><button type="button" class="mt-btn ghost" data-cwclose>閉じる</button></div>`;
+      box.querySelector("[data-cwre]")?.addEventListener("click", () => load(true));
+      box.querySelector("[data-cwclose]")?.addEventListener("click", () => { open = false; try { localStorage.setItem("kb_cutweb_open", "0"); } catch {} draw(el); });
+      box.querySelector("[data-cwsw]")?.addEventListener("click", async (e) => { const on = e.currentTarget.dataset.cwsw === "1";
+        if (on && !confirm(`すべてのかけるリストの会社を、1日 ${nf(C.daily)}社まで自動で調べ始めます（Web 検索は1日 ${nf(C.search)}社まで・AI は使いません）。\n公式サイトを1社3ページまで読みます。よろしいですか？`)) return;
+        e.currentTarget.disabled = true; try { await post("/api/mccall/cutweb/switch", { on }); } catch (er) { alert("切り替えられませんでした：" + er.message); } load(true); });
+      box.querySelector("[data-cwtry]")?.addEventListener("click", async (e) => { const nm = box.querySelector("[data-cwname]").value.trim(); if (!nm) { alert("会社名を入れてください。"); return; }
+        const b = e.currentTarget; b.disabled = true; b.textContent = "調べています…（最大1分）"; tryErr = "";
+        try { tried = await post("/api/mccall/cutweb/try", { company: nm }); } catch (er) { tried = null; tryErr = "試せませんでした：" + er.message; }
+        load(true); });
     }
     return { draw };
   })();

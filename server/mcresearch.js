@@ -95,8 +95,8 @@ const qName = (s) => String(s || "").normalize("NFKC").trim();
 export function freeSearchStats() { return { failed: _searchFail, used: { ..._used }, resting: Object.keys(_restUntil).filter((k) => Date.now() < _restUntil[k]) }; }
 
 // ───── 会社名のそろえ方（gBizINFO の候補から同じ会社を選ぶため） ─────
-const corpKey = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|社会福祉法人|医療法人(社団|財団)?|学校法人|\(株\)|\(有\)|㈱|㈲|[\s・.,、。]/g, "").toLowerCase();
-async function gbizFor(name) {
+export const corpKey = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|社会福祉法人|医療法人(社団|財団)?|学校法人|\(株\)|\(有\)|㈱|㈲|[\s・.,、。]/g, "").toLowerCase();
+export async function gbizFor(name) {
   if (!gbizConfigured()) return null;
   const list = await searchCompanies(name, 10).catch(() => []);
   const k = corpKey(name);
@@ -108,7 +108,7 @@ async function gbizFor(name) {
 
 // 公式サイトらしい検索結果を選ぶ（求人サイト・まとめサイトは外す）
 const NOT_OFFICIAL = /(wikipedia|facebook|twitter|x\.com|instagram|linkedin|youtube|tiktok|note\.com|prtimes|indeed|en-gage|en-japan|mynavi|rikunabi|doda|baseconnect|houjin|alarmbox|salesnow|musubu|ycard|nikkei|itmedia|google\.|amazon\.|rakuten\.|wantedly|openwork|vorkers|jobtalk|kaisha-hyouban|en-hyouban|careerconnection|onecareer|unistyle|offerbox|airwork|engage|bizreach|green-japan|type\.jp|hellowork|stanby|kyujinbox|baitoru|townwork|mapion|navitime|itp\.ne\.jp|ekiten|jpnumber|tdb\.co\.jp|tsr-net|minkabu|kabutan|yahoo|goo\.ne|bing\.com|duckduckgo)/i;
-function pickOfficial(results, name) {
+export function pickOfficial(results, name) {
   const k = corpKey(name);
   const cand = results.filter((r) => !NOT_OFFICIAL.test(r.url));
   return (cand.find((r) => k && corpKey(r.title).includes(k)) || null);

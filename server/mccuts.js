@@ -7,7 +7,7 @@
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
 import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./db.js";
-import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql } from "./mccall.js";
+import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
@@ -43,6 +43,9 @@ function cuts() {
   const XD = (k) => `COALESCE(NULLIF(c.xd->>'${k}',''), ${lit(YET)})`;
   const H = (k) => `COALESCE(c.hearing->>'${k}','')`;
   const TG = `NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')`;
+  //   足りない情報の Web 調べ（mccutweb.js・会社ごと）の値。元のデータ・架電・企業調査で分からないときだけ使う（2026-11-30 福井さん）
+  const WB = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey')`;
+  const bucket = (n) => `(CASE WHEN ${n} <= 2 THEN '1〜2名' WHEN ${n} <= 5 THEN '3〜5名' WHEN ${n} <= 10 THEN '6〜10名' WHEN ${n} <= 20 THEN '11〜20名' ELSE '21名以上' END)`;
   const d = (k) => ({ sql: SEG_DIMS[k].sql, multi: !!SEG_DIMS[k].multi, none: SEG_DIMS[k].none, order: SEG_DIMS[k].order });
   _cuts = [
     { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列", ...d("source"), top: 12 },
@@ -55,21 +58,22 @@ function cuts() {
     { k: "when", no: 6, label: "予算検討時期", st: "auto", unk: ["分からない"], src: "架電で聞いた ④選考開始時期・㉖予算検討時期（先に来るほう）→ SF の検討開始時期", sql: when,
       order: ["今月", "来月", "2〜3か月後", "4か月以上先", "時期が過ぎた", "未定と言われた", "分からない"] },
     { k: "followup", no: 7, label: "設定済みの次回アクション", st: "ok", src: "MOCHICALL の掛け直し（約束・自動）", ...d("followup") },
-    { k: "segments", no: 8, label: "採用ニーズ（採用区分）", st: "part", src: "企業調査・マイナビ・架電で聞いたことからの推定まじり", ...d("segments") },
+    { k: "segments", no: 8, label: "採用ニーズ（採用区分）", st: "part", src: "企業調査・マイナビ・架電で聞いたこと・足りない情報の Web 調べ（公式サイトの今の募集）からの推定まじり", ...d("segments") },
     { k: "person", no: 9, label: "採用担当者名", st: "ok", src: "BALES の判定・SF の氏名・架電で聞けた名前", sql: `CASE WHEN ${SEG_CONDS.name.sql} THEN '判明している' ELSE '分からない' END`, order: ["判明している", "分からない"] },
     { k: "lostNext", no: 10, label: "失注の次回アクション日", st: "auto", unk: [XV.unknownSf, YET], sql: XD("lostNext"), order: [...LOST_NEXT_ORDER, YET],
       src: "SF の失注の次回アクション日（Lostopp_nextaction__c・夜の読み直し）。3年より先・2000年より前は入力ミスの疑い" },
     { k: "resch", no: 11, label: "リスケ企業", st: "auto", unk: [YET], sql: XD("resch"), order: [...RESCH_ORDER, YET],
       src: "MOCHICALL のアポの日程変更・アポのあとの「リスケ」の記録／kinbot のアポ（MOCHICA）のリスケ／SF の失注理由「リスケのため未商談」（夜に作り直す）" },
     { k: "last", no: 12, label: "最終架電からの空き日数", st: "ok", src: "MOCHICALL と BALES の最後にかけた日時", ...d("last") },
-    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由。多くは空", ...d("competitor") },
+    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由 → 足りない情報の Web 調べ（公式サイトから ATS へのリンク。中途用のこともあるので要確認）", ...d("competitor") },
     { k: "line", no: 14, label: "公式 LINE の利用", st: "auto", unk: ["分からない"], order: LINE_ORDER,
       sql: `CASE WHEN ${H("line")} = '利用している' OR ${H("atsLine")} = '連携している' THEN ${lit(LINE_ORDER[0])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[1])} THEN ${lit(LINE_ORDER[1])}
-        WHEN ${H("line")} = '利用していない' OR ${H("atsLine")} = '連携していない' THEN ${lit(LINE_ORDER[2])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[3])} THEN ${lit(LINE_ORDER[3])} ELSE '分からない' END`,
-      src: "架電で聞いた ⑪LINE 連携・⑫採用での LINE 利用 → 企業調査（公式サイトの LINE 公式アカウントのリンク・友だち追加の案内。調べ直した会社から順に入る）" },
+        WHEN ${H("line")} = '利用していない' OR ${H("atsLine")} = '連携していない' THEN ${lit(LINE_ORDER[2])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[3])} THEN ${lit(LINE_ORDER[3])}
+        WHEN ${WB("line")} = 'あり' THEN ${lit(LINE_ORDER[1])} WHEN ${WB("line")} = 'なし' THEN ${lit(LINE_ORDER[3])} ELSE '分からない' END`,
+      src: "架電で聞いた ⑪LINE 連携・⑫採用での LINE 利用 → 企業調査 → 足りない情報の Web 調べ（どちらも公式サイトの LINE 公式アカウントのリンク・友だち追加の案内）" },
     { k: "mynavi", no: 15, label: "マイナビ掲載", st: "ok", src: "MOCHICALL のマイナビの調べ（調べた会社だけ）",
       sql: `CASE WHEN ${MN}->>'status' = 'listed' THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし' ELSE '未確認' END`, order: ["掲載あり", "掲載なし", "未確認"] },
-    { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 無ければ市外局番から推定", ...d("pref"), top: 12 },
+    { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 足りない情報の Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 無ければ市外局番から推定", ...d("pref"), top: 12 },
     { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], sql: XD("event"), order: [...EVENT_ORDER, YET],
       src: "SF のキャンペーンメンバー（キャンペーン名・参加状況・日付。夜の読み直しで一緒に読む）。参加状況の言葉で参加／申込のみに分ける" },
     // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：SHOBO が採用ページを月1回読んで作る（mcintent.js）
@@ -77,12 +81,13 @@ function cuts() {
       src: "会社の採用ページを月1回読み、前回との差（秋採用・募集人数の増加・新しい卒年の開始など）と ATS の更改期から ASUMO と同じ式で点を付ける（70点以上＝窓が開いている・40点以上＝予兆あり）" },
     { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], order: HIRES_ORDER,
       sql: `CASE WHEN ${TG} IS NOT NULL AND ${TG}::int > 0 THEN (CASE WHEN ${TG}::int <= 2 THEN '1〜2名' WHEN ${TG}::int <= 5 THEN '3〜5名' WHEN ${TG}::int <= 10 THEN '6〜10名' WHEN ${TG}::int <= 20 THEN '11〜20名' ELSE '21名以上' END)
-        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), '分からない') END`, src: "架電で聞いた採用目標人数 → SF の採用人数（Number_of_hires__c・夜の読み直し）" },
+        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), CASE WHEN ${HIRE_EST} > 0 THEN ${bucket(HIRE_EST)} END, '分からない') END`,
+      src: "架電で聞いた採用目標人数 → SF の採用人数（Number_of_hires__c・夜の読み直し）→ 推定（企業調査・マイナビの採用予定人数・足りない情報の Web 調べ）" },
     { k: "trigger", no: 20, label: "インテントのトリガー", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
       sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12 },
     // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）
-    { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 無ければ会社名から当てる（当たらなければ不明）", ...d("gyokai"), top: 12 },
-    { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種（取り込んだときの値）", ...d("gyoshu"), top: 12 },
+    { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てる（当たらなければ不明）", ...d("gyokai"), top: 12 },
+    { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種（取り込んだときの値）→ 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO の業種）", ...d("gyoshu"), top: 12 },
   ];
   return _cuts;
 }
