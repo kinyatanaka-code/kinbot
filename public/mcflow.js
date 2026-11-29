@@ -1,0 +1,190 @@
+// リードの流れ7段（切り口タブの上）・流れの条件を直す窓・インサイドに配る窓（2026-11-29 福井さん）
+//   流れ：全件統合 → MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み（server/mcflow.js・server/mcicp.js）
+//   段を押すと、下の切り口をその段まで来た会社で絞る。管理者は「条件を直す」で段4〜6を書き直し、「この段を配る」でインサイドに配れる。
+//   配る前に各人の持ち・今日の100件の内訳・見込みアポを見せ、確定は1回。直前の1回だけ取り消せる
+(function () {
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  const send = (m, u, b) => api(u, { method: m, headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+  const nf = (n) => Number(n || 0).toLocaleString();
+  const tm = (t) => { const d = new Date(t); return Number.isFinite(d.getTime()) ? d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };
+  const SVG = (p, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  const I = {
+    redo: SVG('<path d="M20 11.5a8 8 0 1 1-2.6-5.9"/><path d="M20 4.5v4.5h-4.5"/>'),
+    gear: SVG('<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/>'),
+    give: SVG('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 9.5h5M18.5 7v5"/>'),
+    back: SVG('<path d="M9 7.5 4.5 12 9 16.5"/><path d="M5 12h9.5a5 5 0 0 1 0 10H12"/>'),
+    ok: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  };
+  // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
+  let F = null, fAt = 0, loading = null;
+  async function load(fresh) {
+    if (!fresh && F && Date.now() - fAt < 60e3) return F;
+    if (!fresh && loading) return loading;
+    loading = api(`/api/mccall/flow${fresh ? "?fresh=1" : ""}`).then((j) => { F = j; fAt = Date.now(); return j; }).finally(() => { loading = null; });
+    return loading;
+  }
+
+  // ===== 流れの帯 =====
+  //   o.stage：いま下を絞っている段（0＝絞っていない）／o.onStage(n)：段を押したとき（同じ段をもう一度押すと 0）／o.cuts：いまの切り口の条件（配るとき使う）
+  async function bar(el, o = {}) {
+    if (!el) return;
+    if (!F) el.innerHTML = '<div class="fl-bar"><div class="mc-note">リードの流れを数えています…（初めてのときは少しかかります）</div></div>';
+    let d; try { d = await load(o.fresh); } catch (e) { if (el.isConnected) el.innerHTML = `<div class="fl-bar"><div class="mc-note">リードの流れを数えられませんでした：${esc(e.message)}　少し待ってから、もう一度タブを押してください。</div></div>`; return; }
+    if (!el.isConnected) return;
+    const sel = Number(o.stage) || 0, s = d.steps || [], cur = s.find((x) => x.no === sel);
+    el.innerHTML = `<div class="fl-bar">
+      <div class="fl-head"><h4>リードの流れ</h4><span class="mc-note">統合リード（リスト管理の全取り込みを1社1件に）で数えています・${esc(tm(d.at))}時点</span><span style="flex:1"></span>
+        <button type="button" class="fl-ib" data-fl-redo title="いまの中身で数え直す">${I.redo}<span>数え直す</span></button>
+        ${d.admin ? `<button type="button" class="fl-ib" data-fl-cfg title="段4〜6（ICP 該当・ICP スコア・アポ獲得条件）を直す">${I.gear}<span>条件を直す</span></button>` : ""}</div>
+      ${d.cfgErr ? `<div class="fl-err">アポ獲得条件が読めないため、段6は0件になっています：${esc(d.cfgErr)}（「条件を直す」で直してください）</div>` : ""}
+      <div class="fl-steps" role="list">${s.map((x) => `<button type="button" role="listitem" class="fl-st ${x.no === sel ? "on" : ""}" data-fl-st="${x.no}" title="${esc(x.desc)}${x.no > 1 ? `\n前の段から ${nf(x.drop)}件が落ちました` : ""}">
+          <span class="no">${x.no}</span><b>${esc(x.name)}</b><span class="n">${nf(x.n)}<small>件</small></span>${x.no > 1 ? `<small class="dr">−${nf(x.drop)}</small>` : '<small class="dr z">&nbsp;</small>'}</button>`).join("")}</div>
+      ${cur ? `<div class="fl-det"><div class="fl-det-h"><b>段${cur.no}「${esc(cur.name)}」まで来た ${nf(cur.n)}件で、下の切り口を絞っています</b><span class="mc-note">${esc(cur.desc)}</span></div>
+        ${cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由</span>${cur.top.length ? cur.top.map((w) => `<span class="fl-w">${esc(w.why)}<em>${nf(w.n)}</em></span>`).join("") : '<span class="mc-note">落ちた会社はありません</span>'}</div>` : ""}
+        <div class="fl-acts"><button type="button" class="mt-btn ghost" data-fl-off>絞るのをやめる</button>${d.admin ? `<button type="button" class="mt-btn" data-fl-give>${I.give}<span style="margin-left:4px">この段の未割り振りをインサイドに配る</span></button>` : ""}</div></div>`
+        : '<div class="mc-note fl-hint">段を押すと、下の切り口をその段まで来た会社で絞ります。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
+    </div>`;
+    el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt); if (o.onStage) o.onStage(n === sel ? 0 : n); }));
+    el.querySelector("[data-fl-off]")?.addEventListener("click", () => o.onStage && o.onStage(0));
+    el.querySelector("[data-fl-redo]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; await bar(el, { ...o, fresh: true }); });
+    el.querySelector("[data-fl-cfg]")?.addEventListener("click", () => openCfg(() => bar(el, { ...o, fresh: false })));
+    el.querySelector("[data-fl-give]")?.addEventListener("click", () => assign({ stage: sel }, () => { F = null; bar(el, o); }));
+  }
+
+  // ===== 横から出る窓（リスト管理の bl-sheet と同じ見た目） =====
+  let sheetEl = null;
+  function sheet(html) {
+    close(); sheetEl = document.createElement("div"); sheetEl.className = "bl-sheet-bg";
+    sheetEl.innerHTML = `<div class="bl-sheet"><button type="button" class="bl-x" aria-label="閉じる">×</button><div class="bl-sheet-in">${html}</div></div>`;
+    sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl) close(); }); sheetEl.querySelector(".bl-x").addEventListener("click", close);
+    document.body.appendChild(sheetEl); return sheetEl.querySelector(".bl-sheet-in");
+  }
+  function close() { if (sheetEl) { sheetEl.remove(); sheetEl = null; } }
+
+  // ===== 流れの条件を直す（管理者） =====
+  async function openCfg(done) {
+    let d; try { d = await load(true); } catch (e) { alert("設定を読めませんでした：" + e.message); return; }
+    if (!d.admin || !d.cfg) { alert("流れの条件は管理者だけが直せます。"); return; }
+    let cfg = JSON.parse(JSON.stringify(d.cfg));
+    const AL = d.attrLabel || {}, AV = d.attrValues || {};
+    const sh = sheet(`<h3 class="bl-sh-t">流れの条件を直す<small>段4〜6</small></h3>
+      <p class="mc-note">保存すると、全員の流れの件数と、次に作る今日の100件の枠（アポ獲得条件に当てはまる会社はウォームの枠・ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭）に効きます。並び順はアポ確率のままです。${d.cfgBy ? `<br>最後に直した人：${esc(String(d.cfgBy).split("@")[0])}（${esc(tm(d.cfgAt))}）` : ""}</p>
+      <div class="fl-sec"><h4><span class="no">4</span>ICP 該当（外す条件）</h4><div data-out></div><p class="mc-note">分からない（不明）の会社はまだ外しません。</p></div>
+      <div class="fl-sec"><h4><span class="no">5</span>ICP スコア（静的な属性の点。時期とインテントは混ぜない）</h4>
+        <div class="fl-row">土台 <input class="ct-inp fl-num" type="number" data-base> 点　A <input class="ct-inp fl-num" type="number" data-ba> 点〜　B <input class="ct-inp fl-num" type="number" data-bb> 点〜　C <input class="ct-inp fl-num" type="number" data-bc> 点〜</div>
+        <div class="ct-tbl" style="margin-top:8px;max-height:300px"><table><thead><tr><th>項目</th><th>値</th><th>点</th><th></th></tr></thead><tbody data-w></tbody></table></div>
+        <div class="fl-row" style="margin-top:6px"><button type="button" class="mt-btn ghost" data-addw="source">リード元の行を足す</button><button type="button" class="mt-btn ghost" data-addw="industry">業界の行を足す</button><span class="mc-note">リード元・業界は「値を含む」で当てます。同じ項目は上の行から1つだけ当てます。</span></div></div>
+      <div class="fl-sec"><h4><span class="no">6</span>アポ獲得条件（今かける理由）</h4>
+        <div class="fl-code">… WHERE</div><textarea class="fl-sql" data-cond spellcheck="false" aria-label="アポ獲得条件"></textarea>
+        <div class="fl-live" data-live><span class="mc-note">数えています…</span></div>
+        <details class="fl-fields"><summary>使える項目（項目名・意味・値の例）</summary><div class="ct-tbl" style="margin-top:6px;max-height:320px"><table><thead><tr><th>項目</th><th>意味</th><th>例</th></tr></thead><tbody>
+          ${Object.entries(d.fields || {}).map(([k, f]) => `<tr><td><code>${esc(k)}</code></td><td style="white-space:normal">${esc(f.d)}${f.none ? ' <span class="ct-st none">まだ無い（いつも NULL）</span>' : ""}</td><td><code>${esc(f.ex)}</code></td></tr>`).join("")}</tbody></table></div>
+          <p class="mc-note" style="margin-top:6px">書けるもの：= != &lt;&gt; &gt;= &lt;= &gt; &lt;・AND・OR・NOT・( )・IN (…)・BETWEEN … AND …・IS NULL・IS NOT NULL・LIKE '%…%'・TRUE／FALSE・-- のあとはメモ。データベースには流さず、kinbot の中で1社ずつ判定します。</p></details></div>
+      <div class="fl-foot"><button type="button" class="mt-btn ghost" data-def>はじめの設定に戻す</button><span style="flex:1"></span><button type="button" class="mt-btn" data-save>${I.ok}<span style="margin-left:4px">保存する</span></button></div>`);
+    const draw = () => {
+      sh.querySelector("[data-out]").innerHTML = (d.outRules || []).map((r) => `<label class="fl-chk"><input type="checkbox" data-o="${esc(r.k)}" ${cfg.out[r.k] ? "checked" : ""}>${esc(r.label)}</label>`).join("");
+      sh.querySelector("[data-base]").value = cfg.base; sh.querySelector("[data-ba]").value = cfg.band.A; sh.querySelector("[data-bb]").value = cfg.band.B; sh.querySelector("[data-bc]").value = cfg.band.C;
+      sh.querySelector("[data-w]").innerHTML = cfg.w.map((r, i) => { const free = r.k === "source" || r.k === "industry";
+        return `<tr><td>${esc(AL[r.k] || r.k)}</td><td>${free ? `<input class="ct-inp" data-wv="${i}" value="${esc(r.v)}" maxlength="40" style="width:160px">` : esc(r.v)}</td>
+          <td><input class="ct-inp fl-num" type="number" data-wp="${i}" value="${esc(r.pts)}" min="-50" max="50"></td><td>${free ? `<button type="button" class="fl-x" data-wx="${i}" aria-label="この行を消す" title="この行を消す">×</button>` : ""}</td></tr>`; }).join("");
+      sh.querySelector("[data-cond]").value = cfg.cond;
+      bind();
+    };
+    const collect = () => {
+      sh.querySelectorAll("[data-o]").forEach((x) => { cfg.out[x.dataset.o] = x.checked; });
+      cfg.base = Number(sh.querySelector("[data-base]").value); cfg.band = { A: Number(sh.querySelector("[data-ba]").value), B: Number(sh.querySelector("[data-bb]").value), C: Number(sh.querySelector("[data-bc]").value) };
+      sh.querySelectorAll("[data-wp]").forEach((x) => { cfg.w[Number(x.dataset.wp)].pts = Number(x.value); });
+      sh.querySelectorAll("[data-wv]").forEach((x) => { cfg.w[Number(x.dataset.wv)].v = x.value.trim(); });
+      cfg.cond = sh.querySelector("[data-cond]").value;
+      return cfg;
+    };
+    let tmr = null, seq = 0;
+    const live = () => { clearTimeout(tmr); tmr = setTimeout(async () => { const my = ++seq; const box = sh.querySelector("[data-live]"); if (!box) return;
+      try { const j = await send("POST", "/api/mccall/flow/test", { cfg: collect() }); if (my !== seq) return;
+        const st = j.steps || [];
+        box.className = "fl-live";
+        box.innerHTML = `<div><span class="mc-note">当てはまる件数</span> <b class="fl-big">${nf(j.n)}</b><span class="mc-note">件（段5まで来た ${nf(j.of)}件のうち）</span></div>
+          <div class="mc-note">この設定だと：段4 ICP 該当 ${nf((st[3] || {}).n)}件 → 段5 B 以上 ${nf((st[4] || {}).n)}件 → 段6 ${nf((st[5] || {}).n)}件</div>
+          ${j.sample && j.sample.length ? `<div class="fl-smp">${j.sample.map((x) => `<span>${esc(x.company || "（社名なし）")}<em>${x.band ? `ICP ${esc(x.band)}・${x.icp}点` : ""}${x.apo != null ? `・アポ確率 ${x.apo}%` : ""}</em></span>`).join("")}</div>` : ""}`; }
+      catch (e) { if (my !== seq) return; box.className = "fl-live ng"; box.innerHTML = `<b>条件が読めません</b><div>${esc(e.message)}</div>`; } }, 450); };
+    function bind() {
+      sh.querySelectorAll("input,textarea").forEach((x) => x.addEventListener("input", live));
+      sh.querySelectorAll("[data-wx]").forEach((b) => b.addEventListener("click", () => { collect(); cfg.w.splice(Number(b.dataset.wx), 1); draw(); live(); }));
+    }
+    sh.querySelectorAll("[data-addw]").forEach((b) => b.addEventListener("click", () => { collect(); cfg.w.push({ k: b.dataset.addw, v: "", pts: 0 }); draw(); const v = sh.querySelectorAll("[data-wv]"); if (v.length) v[v.length - 1].focus(); }));
+    sh.querySelector("[data-def]").addEventListener("click", () => { if (!confirm("はじめの設定（デモの報告の重みと条件）に戻しますか？（保存するまでは変わりません）")) return; cfg = JSON.parse(JSON.stringify(d.def)); draw(); live(); });
+    sh.querySelector("[data-save]").addEventListener("click", async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try { await send("PUT", "/api/mccall/flow/cfg", { cfg: collect() }); F = null; close(); if (done) done(); }
+      catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); }
+    });
+    draw(); live();
+  }
+
+  // ===== インサイドに配る（管理者） =====
+  //   src：{ stage } か { cuts } か { items: [{ l, k }] }。done：配った・取り消したあとに呼ぶ
+  async function assign(src, done) {
+    const sh = sheet(`<h3 class="bl-sh-t">インサイドに配る</h3><div data-last></div><div data-body><div class="mc-note">下見しています…（各人の持ちと今日の100件を数えています）</div></div>`);
+    let how = "fill", pick = null, pv = null, tmr = null, busy = false;
+    const lastBox = sh.querySelector("[data-last]");
+    const showLast = async () => {
+      try { const { last } = await api("/api/mccall/flow/assign/last");
+        if (!last || last.undone_at || !sheetEl) { lastBox.innerHTML = ""; return; }
+        lastBox.innerHTML = `<div class="fl-last"><span>前回の割り振り（${esc(tm(last.at))}・${nf(last.n)}件・${esc(String(last.by_user || "").split("@")[0])}）は取り消せます</span><button type="button" class="mt-btn ghost" data-undo="${last.id}">${I.back}<span style="margin-left:4px">前回の割り振りを取り消す</span></button></div>`;
+        lastBox.querySelector("[data-undo]").addEventListener("click", (e) => undo(Number(e.currentTarget.dataset.undo), e.currentTarget));
+      } catch { lastBox.innerHTML = ""; }
+    };
+    const undo = async (id, btn) => {
+      if (!confirm("前回の割り振りを取り消しますか？\n配った会社は前の担当（だれの持ちでもない状態）に戻り、今日の100件からも外れます（もうかけた会社の記録は残ります）。取り消しは1回だけです。")) return;
+      btn.disabled = true;
+      try { const r = await send("POST", "/api/mccall/flow/assign/undo", { id }); alert(`取り消しました（${nf(r.back)}件を前の担当に戻しました）。`); F = null; await showLast(); if (done) done(); preview(); }
+      catch (e) { btn.disabled = false; alert("取り消せませんでした：" + e.message); }
+    };
+    const body = sh.querySelector("[data-body]");
+    const view = (x) => (x ? `${nf(x.cats[0])}／${nf(x.cats[1])}／${nf(x.cats[2])}` : "-");
+    const apoTxt = (x) => (!x ? "-" : x.ap_n ? `${x.ap_sum.toFixed(1)}件<small>（確率のある ${nf(x.ap_n)}件）</small>` : `${nf(x.n)}件<small>（確率はまだ）</small>`);
+    async function preview() {
+      if (busy) return; busy = true;
+      try { pv = await send("POST", "/api/mccall/flow/assign/preview", { src, how, people: pick }); }
+      catch (e) { busy = false; body.innerHTML = `<div class="fl-err">下見できませんでした：${esc(e.message)}</div>`; return; }
+      busy = false; if (!sheetEl) return;
+      if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
+      const sk = pv.skip || {};
+      const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `かけられない（段3より前で落ちた） ${nf(sk.notCallable)}件`,
+        sk.full && `持ちが${300}件でいっぱい ${nf(sk.full)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
+      body.innerHTML = `<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
+        <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">空きに合わせる（1人300件まで）</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
+          <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）</span></div>
+        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち<br><small>今 → 配った後（300件まで）</small></th>
+          <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
+          ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に配る"></td>
+              <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}・${esc((p.after || p.before || {}).mode || "バランス")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
+              <td class="r">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
+              <td>${view(p.before)}${p.add ? ` → <b>${view(p.after)}</b>` : ""}</td><td class="r">${apoTxt(p.add ? p.after : p.before)}</td></tr>`
+            : `<tr class="off"><td><input type="checkbox" disabled aria-label="配れません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="4" class="mc-note" style="white-space:normal">配れません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
+        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}
+        <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
+          <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.ok}<span style="margin-left:4px">確定する（${nf(pv.placed)}件を配る）</span></button></div>
+        <p class="mc-note">確定すると、配った人の持ち（kinbot の中の担当）に入り、今日かけるリストにも空きの分を足します。配った人には Google Chat で知らせます。BALES の所有者は変えません。直前の1回だけ取り消せます。</p>`;
+      body.querySelectorAll("[data-how]").forEach((b) => b.addEventListener("click", () => { if (how === b.dataset.how) return; how = b.dataset.how; preview(); }));
+      body.querySelectorAll("[data-pp]").forEach((x) => x.addEventListener("change", () => { const s = new Set(pick); if (x.checked) s.add(x.dataset.pp); else s.delete(x.dataset.pp); pick = [...s];
+        clearTimeout(tmr); tmr = setTimeout(() => { if (!pick.length) { body.querySelector("[data-go]").disabled = true; return; } preview(); }, 400); }));
+      body.querySelector("[data-re]").addEventListener("click", () => preview());
+      body.querySelector("[data-go]").addEventListener("click", async (e) => {
+        const btn = e.currentTarget; if (!pv || !pv.placed) return;
+        if (!confirm(`${nf(pv.placed)}件を配りますか？（直前の1回だけ取り消せます）`)) return;
+        btn.disabled = true; btn.lastElementChild.textContent = "配っています…";
+        try { const r = await send("POST", "/api/mccall/flow/assign/run", { token: pv.token });
+          const sent = Object.values(r.notified || {}).filter((v) => v === "ok").length;
+          body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件を配りました</b>${r.gone ? `<div class="mc-note">下見のあとにほかで割り振られた ${nf(r.gone)}件は配っていません。</div>` : ""}
+            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.to)} ${nf(x.n)}件${x.today ? `（今日の分に ${nf(x.today)}件）` : ""}`).join("・")}</div>
+            <div class="mc-note">Google Chat で知らせた人：${nf(sent)}人${sent < (r.per || []).length ? "（届かなかった人には口頭で伝えてください）" : ""}</div></div>`;
+          F = null; await showLast(); if (done) done(); }
+        catch (er) { btn.disabled = false; btn.lastElementChild.textContent = `確定する（${nf(pv.placed)}件を配る）`; alert("配れませんでした：" + er.message); }
+      });
+    }
+    showLast(); preview();
+  }
+  window.mcFlow = { bar, assign, openCfg };
+})();

@@ -13663,7 +13663,7 @@ export const BALES_TODAY_N = 150, BALES_TODAY_MIN = 100;   // 多くて150件・
 export const BALES_TODAY_PL = 50;
 //   人に足したリストから1日に入れる件数（2026-11-25 福井さん）。足したリストだけで今日の分が埋まらないよう、過去失注の枠と同じ50件にする
 export const BALES_TODAY_EXT = 50;
-const BALES_TODAY_V = 12;   // 12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
+const BALES_TODAY_V = 13;   // 13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
 //   9＝手持ち300件から選び方で100件（2026-11-26）。上げ忘れて、朝に前の作り方（過去失注50件の枠＋アポ率の高い順）で作った分が
 //   その日ずっと使われ、コールド育成にしても過去失注の多いアポ率の高いリストのままだった（2026-11-26 福井さん）
 const jstDay = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -13809,14 +13809,66 @@ export async function mcBalesMqlRows(listKey, { name = "" } = {}) {
   return { total: rows.length, out: out.size,
     rows: rows.filter((r) => out.has(`${r.list_key}|${r.row_key}`)).map((r) => ({ row_key: r.row_key, company: r.company || "", assign_name: r.assign_name || "", ...out.get(`${r.list_key}|${r.row_key}`) })) };
 }
-async function mcTodayHold(listKey, run_at, col, val, day, rate) {
+//   dry＝読むだけ（割り振りの事前表示：mcHoldPeek）。戻す・補充で配るなど、表を書き換えることは何もしない。
+//   extra＝配る前に「この会社を足したら」を見るための会社（[{ l, k }]。手持ちに足して今日の100件の内訳を作り直す）
+// ===== リードの流れ（2026-11-29 福井さん「段4〜6（ICP 該当・ICP スコア・アポ獲得条件）と割り振り」） =====
+//   行ごとの段は server/mcflow.js が数えて mc_flow_rows に入れる（ここは表と、今日の100件から読むところだけ）。
+//   st＝通った最後の段（1 全件統合・2 MQL・3 かけられる・4 ICP 該当・5 ICP B 以上・6 アポ獲得条件）
+let _flowInit = null;
+export function ensureMcFlowRows() {
+  if (!pool) return Promise.resolve();
+  if (!_flowInit) _flowInit = (async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, icp SMALLINT, band TEXT, drop TEXT, uni BOOLEAN, PRIMARY KEY (list_key, row_key))`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_meta (id INT PRIMARY KEY, made_at TIMESTAMPTZ, n INT, ms INT, cfg_at TIMESTAMPTZ)`);
+  })().catch((e) => { _flowInit = null; throw e; });
+  return _flowInit;
+}
+//   今日の100件が流れの段を使ってよいか（36時間より前に数えたものは使わない）。6時間より前なら、数え直しを頼む（待たない）
+let _flowRefresh = null;
+export function setFlowRefresher(fn) { _flowRefresh = fn; }
+async function mcFlowFresh(dry = false) {
+  try {
+    await ensureMcFlowRows();
+    const m = (await pool.query(`SELECT made_at FROM mc_flow_meta WHERE id=1`)).rows[0];
+    const age = m && m.made_at ? Date.now() - new Date(m.made_at).getTime() : Infinity;
+    if (!dry && age > 6 * 3600e3 && _flowRefresh) Promise.resolve().then(() => _flowRefresh("今日の100件を作るとき")).catch(() => {});
+    return age < 36 * 3600e3;
+  } catch { return false; }
+}
+//   流れを数えるための行（いま見えている取り込みの全部の行。重複でまとめて隠した行は除く）。keyset で limit 件ずつ。
+//   段2・段3で落ちる理由を、今日の100件・「かける」と同じ式（VIS・bCanCall の部品）で別々に返す
+const FLOW_KEYS = ["companyName", "companyTel1", "targetName", "companyAddress", "businessCategory", "numberOfEmployees", "leadSources.0.name", "lastLeadStageName", "callResult", "lastCalledAt",
+  "会社名", "電話", "担当者", "住所", "業種", "従業員数", "採用人数", "リードソース", "ステータス", "最終活動日", "検討開始時期", "現利用サービス更新予定月", "利用中ATS", "顧客の課題感"];
+export async function mcFlowBaseRows(after = ["", ""], limit = 2000, { mainKey = "", col = "" } = {}) {
+  if (!pool) return []; await ensureMcBales(); await ensureMcHold();
+  const sel = `jsonb_build_object(${FLOW_KEYS.map((k) => `'${k}', r.data->>'${k}'`).join(", ")}, '_sf', r.data->'_sf', '_hot', r.data->'_hot')`;
+  const A = (x) => x.replace(/(?<![.\w])data->>/g, "r.data->>").replace(/(?<![.\w])sf->/g, "r.sf->");
+  return (await pool.query(`SELECT r.list_key, r.row_key, l.src AS lsrc, (u.row_key IS NOT NULL) AS uni, r.hot, r.hot_d, r.apo_p,
+      NULLIF(NULLIF(r.assign_name, ''), '${BALES_NONE}') AS asg, CASE WHEN r.list_key = $4 AND $5 <> '' THEN NULLIF(btrim(r.data->>$5), '') END AS bo,
+      CASE WHEN l.src = 'csv' THEN r.data ELSE ${sel} END AS d, r.sf->'lead' AS sl, ${MQ_COLS},
+      (r.ng IS TRUE) AS ng, ${A(BALES_MCU)} AS mcu, ${A(BALES_OUT)} AS eout, NOT (${A(BALES_STG.call)}) AS arch,
+      (COALESCE(r.sf->'sum'->>'status','') ~ '(アーカイブ|リサイクル)') AS sfarch, ${BAPO} AS apo, (COALESCE(r.data->>'callResult','') ~ 'お断り') AS rej,
+      (${balesNextAt("r.")} IS NOT NULL) AS bna,
+      (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof
+    FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+    LEFT JOIN mochica_bales_uni u ON u.list_key = r.list_key AND u.row_key = r.row_key
+    WHERE r.dup_of IS NULL AND (r.list_key, r.row_key) > ($1, $2) ORDER BY r.list_key, r.row_key LIMIT $3`, [String(after[0] || ""), String(after[1] || ""), Math.min(5000, Math.max(1, limit)), mainKey, col])).rows;
+}
+//   その人の手持ちと今日の100件を、作らずに見る（割り振りの事前表示）。extra を足したらどうなるかも見られる
+export async function mcHoldPeek(listKey, col, val, extra = []) {
+  if (!pool || !listKey || !col || !val) return null; await ensureMcBales(); await ensureMcToday();
+  const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
+  const rate = await mcRateFn(listKey, l.run_at);
+  return (await mcTodayHold(listKey, l.run_at, col, String(val), jstDay(), rate, { dry: true, extra })).info;
+}
+async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [] } = {}) {
   await ensureMcHold();
   // BALES の所有者がほかの人の会社は、本人の手持ちにも補充にも入れない（2026-11-26 福井さん）
   const others = await mcOwnedByOthers(listKey, run_at, col, val).catch((e) => { console.warn("[mcToday] BALES の所有者を読めませんでした", e.message); return null; });
   //   読めなければ補充はしない（ほかの人の会社を配るよりは、手持ちが300件に足りないほうがよい）
   // すでに補充で配ってしまった、ほかの人の会社は戻す（自動で配ったものだけ。管理者が割り振り・追加したものは触らない）。
   //   戻し先：未割り振りにしていたもの（assign_prev あり）は未割り振りへ、そうでないものは担当を空に（＝BALES の所有者のもの）
-  if (others) {
+  if (others && !dry) {
     const hd = (await pool.query(`SELECT DISTINCT h.list_key, h.row_key, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid
         FROM mochica_bales_hold h JOIN mochica_bales_rows r ON r.list_key = h.list_key AND r.row_key = h.row_key
         WHERE h.member = $1 AND h.src LIKE 'auto:%' AND r.assign_name = $1 AND (r.list_key <> $2 OR r.run_at = $4)`, [val, listKey, col, run_at])
@@ -13839,7 +13891,11 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc,
-      (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS}`;
+      (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS},
+      (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst`;
+  //   流れの段（2026-11-29 福井さん）：段6（アポ獲得条件）に当てはまる会社はウォームの枠へ、ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭へ。
+  //   流れをまだ数えていない・古い（36時間より前）ときは使わない（今までの枠の決め方のまま）
+  const flowOn = await mcFlowFresh(dry);
   const canCall = bCanCall(), own = `COALESCE(${colX(col, "$3", "r.")},'')`;
   // 手持ち（主のリスト）：kinbot で割り振った会社＋本人のコネクト情報獲得・ジャッジ＋本人の追いかけ（BALES の次回アクション）
   //   追いかけ（2026-11-27 福井さん）：BALES の所有者のままの会社でも、次回アクションが残っているものは手持ちに入れる（今週の精査の対象から外す）。
@@ -13853,9 +13909,11 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
   const nextDay = (na) => { let t = null; for (let i = 0; i < 50; i++) { if (!na || na[`nextActions.${i}.id`] == null && na[`nextActions.${i}.reservedAt`] == null) break;
     if (String(na[`nextActions.${i}.isDone`]) === "true") continue; const x = Date.parse(na[`nextActions.${i}.reservedAt`]); if (Number.isFinite(x) && (t == null || x < t)) t = x; } return t == null ? "" : jstDay(t); };
   //   p＝アポ確率（夜に学んだもの。まだ無い行は、今までのかたまりごとのアポ率）。pv は前の優先度の名残で、全部同じ値（並びに効かない）（2026-11-27）
+  //   fc＝アポ獲得条件（段6）に当てはまる、fb＝ICP スコア B 以上（段5まで来た）。当てはまるコールドはウォームの枠に入れる（2026-11-29 福井さん）
   const toL = (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
-    return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), pl: c.pl, nd, due: !!nd && nd <= day,
-      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 ? 1 : 2, pin: false }; };
+    const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
+    return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
+      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false }; };
   //   本人の手持ちのコネクト情報獲得は、ナーチャリングとして毎日の選び直しで入れ替えない（pin）（2026-11-26 福井さん）。
   //   補充で配る候補（未割り振り・SF リード）はまだ本人のものと決まっていないので pin にしない
   //   MQL で外れる会社は手持ちに数えない＝今日の100件にも入らず、300件の残りは補充で埋まる（2026-11-27）。担当は付けたまま・消さない。
@@ -13868,10 +13926,19 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
   const H = new Map(); for (const c of [...mine, ...other]) { if (mqOut.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c);
     const fd = c.fu && c.fu_at ? jstDay(new Date(c.fu_at).getTime()) : ""; x.fu = !!fd && fd <= day; if (x.fu) { x.fa = new Date(c.fu_at).toISOString(); x.cat = 0; }
     x.pin = !!c.cx || x.fu; if (!H.has(x.id)) H.set(x.id, x); }
+  const hold0 = H.size;
+  //   配る前の下見：足す会社も、手持ちと同じ決まり（かけられる・MQL）で数える
+  let extraN = 0;
+  if (dry && extra.length) {
+    const xr = (await pool.query(`SELECT ${pick0} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+        WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND ${VIS} AND ${canCall}`, [extra.map((x) => String(x.l)), extra.map((x) => String(x.k))])).rows;
+    const xo = gate && xr.length ? await mcBalesMqlOut(xr).catch(() => new Map()) : new Map();
+    for (const c of xr) { if (xo.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c); if (!H.has(x.id)) { H.set(x.id, x); extraN++; } }
+  }
   // 補充：300件に足りない分を、未割り振り・SF リードから選び方の割合に合わせて配る
   let refilled = 0;
   const need = HOLD_N - H.size;
-  if (need > 0 && others) {
+  if (need > 0 && others && !dry) {
     //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
     const raw0 = (await pool.query(`SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
@@ -13882,7 +13949,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
     const out0 = gate && raw0.length ? await mcBalesMqlOut(raw0).catch((e) => { console.warn("[mcToday] 補充の候補の MQL を判定できませんでした（外さずに配ります）", e.message); return new Map(); }) : new Map();
     mqRefill = out0.size;
     const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`)).map(toL).filter((x) => !H.has(x.id));
-    const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
+    const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
     const have = [0, 0, 0]; for (const x of H.values()) have[x.cat]++;
     const got = [], used = new Set();
     for (let c = 0; c < 3; c++) {
@@ -13905,7 +13972,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
   }
   // 今日の100件：選び方の割合で種類ごとに取る（種類の中は 予定日が今日以前 → アポ確率 → 最後にかけたのが古い順）。足りない種類の分はほかの種類で埋める
   //   2026-11-27 オーナー：優先度とホット度を並びから外し、アポ確率で決める（ホット度は確率の中に入っている。種類の分け方・割合は今までどおり）
-  const ord = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
+  //   コールド育成の枠の中は、ICP B 以上（今かける理由は無いが、良い客の形）を先に（2026-11-29 福井さん。ほかの枠の並びはアポ確率のまま）
+  const ord = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
   const all = [...H.values()], taken = new Set(), out = [];
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
@@ -13924,12 +13992,17 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate) {
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）
     fu_n: out.filter((x) => x.fu).length, fu_at: Object.fromEntries(out.filter((x) => x.fu && !x.ext).map((x) => [x.k, x.fa])),
     //   MQL で外した数（hold_out＝本人の手持ちから・refill_out＝補充の候補から）と理由ごとの数（2026-11-27）
-    mql: gate ? { hold_out: mqHold.n, why: mqHold.why, refill_out: mqRefill } : null };
+    mql: gate ? { hold_out: mqHold.n, why: mqHold.why, refill_out: mqRefill } : null,
+    //   流れ（2026-11-29）：今日の分のうちアポ獲得条件に当てはまる数・コールド育成の枠に入れた ICP B 以上の数。flow が null なら流れを使っていない
+    flow: flowOn ? { cond: out.filter((x) => x.fc).length, icpb: out.filter((x) => x.cat === 2 && x.fb).length } : null,
+    //   見込みアポ：夜に学んだアポ確率がある会社だけの合計（ap_n＝その件数。確率がまだ無い会社は数に入れない）
+    ap_n: out.filter((x) => x.ap).length, ap_sum: out.filter((x) => x.ap).reduce((t, x) => t + x.p, 0) };
+  if (dry) Object.assign(info, { hold0, extra_n: extraN });
   return { keys: out.filter((x) => !x.ext).map((x) => x.k), ext: out.filter((x) => x.ext).map((x) => [x.l, x.k]), info };
 }
-async function mcTodayBuild(listKey, run_at, col, val, day, ok = "") {
-  // これまでのアポ率をかたまりごとに（リスト全体・見えているリード全部で数える。1人分だと件数が少なくぶれるため）
-  //   メンバー別のカードで全員分を続けて作るので、15分は覚えておく（毎回リスト全体を数え直さないため）
+// これまでのアポ率をかたまりごとに（リスト全体・見えているリード全部で数える。1人分だと件数が少なくぶれるため）
+//   メンバー別のカードで全員分を続けて作るので、15分は覚えておく（毎回リスト全体を数え直さないため）
+async function mcRateFn(listKey, run_at) {
   const ck = `${listKey}|${new Date(run_at).getTime()}`, cc = _mcSegCache.get(ck);
   const seg = cc && Date.now() - cc.at < 15 * 60 * 1000 ? cc.seg : (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, ${BAPO_SEL}
     FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${VIS} GROUP BY 1,2,3`, [listKey, run_at])).rows;
@@ -13940,7 +14013,10 @@ async function mcTodayBuild(listKey, run_at, col, val, day, ok = "") {
   // 件数の少ないかたまりは、ひとつ上のまとまりの率に寄せる（数件の架電で 0% や 50% と決めつけないため）
   const K = 30, base = all[1] ? all[0] / all[1] : 0.03;
   const sm = (x, prior) => (x ? (x[0] + K * prior) / (x[1] + K) : prior);
-  const rate = (s, pl, h) => { const pm = sm(mid.get(`${pl}|${h}`), base); return sm(fine.get(`${s}|${pl}|${h}`), pm); };
+  return (s, pl, h) => { const pm = sm(mid.get(`${pl}|${h}`), base); return sm(fine.get(`${s}|${pl}|${h}`), pm); };
+}
+async function mcTodayBuild(listKey, run_at, col, val, day, ok = "") {
+  const rate = await mcRateFn(listKey, run_at);
   // 人の今日の分は「手持ち300件から選び方で100件」で作る（2026-11-26 福井さん）。未割り振りの表（名前が空）などは今までの作り方のまま
   if (col && isOwnCol(col) && String(val) !== "") return mcTodayHold(listKey, run_at, col, String(val), day, rate);
   // その人のかけるリスト（アポ獲得済みは外す）

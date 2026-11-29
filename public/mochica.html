@@ -290,6 +290,34 @@
   .ct-lerr{color:#C43D3D;font-size:12px;font-weight:700;}
   @media(max-width:520px){.ct-ln{grid-template-columns:minmax(0,1fr);}}
   .ct-tbl{overflow:auto;background:#fff;border:1px solid #DDEFF2;border-radius:12px;} .ct-tbl table{width:100%;border-collapse:collapse;font-size:12px;} .ct-tbl th,.ct-tbl td{padding:6px 8px;border-bottom:1px solid #EEF4F4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;} .ct-tbl th{color:#5C7377;font-size:11px;background:#F7FBFA;}
+  /* リードの流れ7段（public/mcflow.js・2026-11-29 福井さん）：切り口タブの上の帯・条件を直す窓・配る窓 */
+  .fl-bar{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;margin:10px 0;display:flex;flex-direction:column;gap:8px;min-width:0;}
+  .fl-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;} .fl-head h4{margin:0;font-size:14px;color:#0F3D44;}
+  .fl-ib{display:inline-flex;align-items:center;gap:4px;border:1px solid #CDE9E0;background:#fff;color:#1d9e75;border-radius:999px;font:inherit;font-size:12px;font-weight:800;padding:4px 10px;cursor:pointer;} .fl-ib:hover{background:#E3F4EE;} .fl-ib:disabled{opacity:.5;cursor:wait;}
+  .fl-steps{display:grid;grid-template-columns:repeat(7,minmax(104px,1fr));gap:6px;overflow-x:auto;padding-bottom:2px;}
+  .fl-st{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:1px;border:1px solid #DDEFF2;background:linear-gradient(160deg,#F7FCFA,#fff);border-radius:12px;padding:7px 9px;font:inherit;text-align:left;cursor:pointer;min-width:0;color:#0F3D44;}
+  .fl-st:hover{border-color:#5DCAA5;} .fl-st.on{border-color:#1d9e75;background:#E3F4EE;box-shadow:0 0 0 2px rgba(29,158,117,.15);}
+  .fl-st .no{width:18px;height:18px;border-radius:50%;background:#1d9e75;color:#fff;font-size:10px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;}
+  .fl-st b{font-size:11.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;} .fl-st .n{font-size:18px;font-weight:800;color:#0d5b47;} .fl-st .n small{font-size:10.5px;margin-left:1px;color:#5C7377;}
+  .fl-st .dr{font-size:11px;font-weight:800;color:#C2410C;} .fl-st .dr.z{color:transparent;}
+  .fl-det{border-top:1px dashed #DDEFF2;padding-top:8px;display:flex;flex-direction:column;gap:6px;} .fl-det-h{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;} .fl-det-h b{font-size:13px;color:#0F3D44;}
+  .fl-why{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;} .fl-w{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:700;background:#FFF4EC;color:#9A3412;border-radius:999px;padding:2px 10px;} .fl-w em{font-style:normal;}
+  .fl-acts{display:flex;flex-wrap:wrap;gap:6px;} .fl-hint{font-size:12px;}
+  .fl-err{font-size:12px;font-weight:700;color:#9A3412;background:#FFF4EC;border:1px solid #F8D7BF;border-radius:10px;padding:8px 10px;line-height:1.6;}
+  .fl-sec{border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;margin:12px 0;} .fl-sec h4{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:14px;color:#0F3D44;}
+  .fl-sec h4 .no{width:20px;height:20px;border-radius:50%;background:#1d9e75;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;}
+  .fl-chk{display:flex;align-items:center;gap:6px;font-size:13px;color:#0F3D44;margin:3px 0;} .fl-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:#0F3D44;}
+  .fl-num{width:64px;} .fl-x{border:0;background:transparent;color:#9AB0B3;font-size:16px;width:26px;height:26px;border-radius:50%;cursor:pointer;} .fl-x:hover{background:#FDECEC;color:#C43D3D;}
+  .fl-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#5C7377;margin-bottom:2px;}
+  .fl-sql{width:100%;min-height:200px;box-sizing:border-box;border:1px solid #CDE9E0;border-radius:10px;padding:8px 10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.6;color:#0F3D44;resize:vertical;}
+  .fl-live{margin-top:8px;border-radius:10px;background:#F1FAF6;border:1px solid #CDE9E0;padding:8px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:4px;} .fl-live.ng{background:#FFF4EC;border-color:#F8D7BF;color:#9A3412;}
+  .fl-big{font-size:20px;color:#0d5b47;margin:0 2px;} .fl-smp{display:flex;flex-wrap:wrap;gap:4px;} .fl-smp span{font-size:11.5px;background:#fff;border:1px solid #DDEFF2;border-radius:999px;padding:2px 8px;} .fl-smp em{font-style:normal;color:#5C7377;margin-left:4px;}
+  .fl-fields summary{cursor:pointer;font-size:12.5px;font-weight:800;color:#0B6E78;margin-top:8px;} .fl-fields code,.fl-sec code{font-size:11.5px;}
+  .fl-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;}
+  .fl-at td.r,.fl-at th.r{text-align:right;} .fl-at small{color:#6B7C80;font-weight:500;} .fl-at tr.off td{color:#8AA0A3;} .fl-add{color:#1d9e75;}
+  .fl-last{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;background:#FFF9EC;border:1px solid #F3E2B8;border-radius:12px;padding:8px 10px;margin:0 0 10px;font-size:12.5px;color:#6B4E00;}
+  .fl-done{background:#F1FAF6;border:1px solid #CDE9E0;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;} .fl-done b{font-size:15px;color:#0d5b47;}
+  @media(max-width:760px){.fl-steps{grid-template-columns:repeat(7,minmax(96px,1fr));}}
 </style>
 </head>
 <body>
@@ -372,6 +400,7 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
   <script src="/mcbales.js?v=20261129xd"></script>
+  <script src="/mcflow.js?v=20261129flow2"></script>
   <script src="/mccuts.js?v=20261129xd"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->

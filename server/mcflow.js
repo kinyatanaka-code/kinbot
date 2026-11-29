@@ -1,0 +1,407 @@
+// リードの流れ7段と、絞った集合の割り振り（2026-11-29 福井さん「流れの段4〜6と割り振りを本番に作り込む」）
+//
+// 流れ：全件統合 → MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
+//   数える単位はリスト管理の行（mochica_bales_rows）。件数は統合リード（会社名・電話の末尾10けたで1件にまとめた代表の行）で出す。
+//   今日の100件・手持ち300件・「かける」に入る行と同じ単位にしないと、流れの件数と配れる件数が合わないため。
+//   段2・段3は今の決まり（MQL・かけられる）をそのまま使い、段4〜6は server/mcicp.js で判定する。
+//   行ごとの段は mc_flow_rows に入れる（今日の100件の枠を決める db.js mcTodayHold と、切り口タブの「段で絞る」が読む）。
+// 数え直すとき：流れの画面を開いたとき（10分ためる）・条件を保存したとき・今日の100件を作るときに6時間より古いとき。
+//   新しい定期処理は足していない（費用のルール）。AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
+//
+// 割り振り：選んだ集合を、インサイド（ダッシュボードの名簿の8名）に配る。
+//   配る前に、各人の今の持ち（300件まで）・足す件数・今日の100件の内訳・見込みアポ（アポ確率の合計）を見せ、確定は1回。
+//   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
+//   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
+import crypto from "node:crypto";
+import { dbPool, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff,
+  mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, BALES_NONE } from "./db.js";
+import { segOf } from "./mcseg.js";
+import { prevBucket } from "./mcapo.js";
+import { MQL_WHY } from "./mcmql.js";
+import { WHY_HUMAN } from "./mccadence.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, compileCond, funnelOf, FIELDS, OUT_RULES, ATTR_LABEL, ATTR_VALUES, STEPS } from "./mcicp.js";
+import { teamOf, teamLabel } from "./mcteam.js";
+import { MCDASH_ROSTER } from "./mcdash.js";
+import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
+import { notifyPerson } from "./chat.js";
+
+const P = () => dbPool();
+const DAY = 86400e3;
+const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
+const fold = (s) => String(s || "").replace(/[\s　]+/g, "");
+const jst = (t) => new Date(t + 9 * 3600e3);
+const ymNum = (s) => { const m = String(s || "").match(/(\d{4})[-/年](\d{1,2})/); return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null; };
+
+let _init = null;
+function ensure() {
+  if (!_init) _init = (async () => {
+    await ensureMcFlowRows();
+    // 管理者が直した設定（段4の外す条件・段5の重み・段6の条件）。1行だけ持ち、前の設定は prev に1つ残す（間違えたときに戻せるように）
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_flow_cfg (id INT PRIMARY KEY, cfg JSONB NOT NULL, prev JSONB, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`);
+    // 割り振りの記録（取り消しに使う）。items＝[{ l, k, to: BALES での名前, email, pn: 前の担当, pe: 前の担当のメール }]
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_flow_batches (id SERIAL PRIMARY KEY, by_user TEXT, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, per JSONB,
+      notified JSONB, undone_at TIMESTAMPTZ, undone_by TEXT, undo JSONB)`);
+  })().catch((e) => { _init = null; throw e; });
+  return _init;
+}
+
+// ---- 設定 ----
+let _cfg = null;
+export async function loadCfg(force = false) {
+  if (_cfg && !force) return _cfg;
+  await ensure();
+  const r = (await P().query(`SELECT cfg, by_user, at FROM mc_flow_cfg WHERE id=1`)).rows[0];
+  _cfg = { cfg: cleanCfg(r ? r.cfg : ICP_DEFAULT), by: r ? r.by_user : "", at: r ? r.at : null };
+  return _cfg;
+}
+const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }; } catch (e) { return { fn: () => false, err: e.message }; } };
+
+// ---- 1行ぶんの値をそろえる（段2・段3の理由、ICP の属性、条件の値） ----
+function preOf(r, mq, mc) {
+  if (r.ng) return { st: 1, drop: "アプローチ禁止（kinbot の名簿）" };
+  if (r.mcu) return { st: 1, drop: "MOCHICA ユーザー（受注済み）" };
+  if (mq) { const w = (mq.why || [])[0]; return { st: 1, drop: MQL_WHY[w] || w || "MQL 外" }; }
+  if (r.apo) return { st: 2, drop: "アポ獲得済み" };
+  if (mc && mc.done) return { st: 2, drop: "MOCHICALL で終わった（お断り・アポなど）" };
+  if (r.rej) return { st: 2, drop: "お断り" };
+  if (r.arch || r.sfarch) return { st: 2, drop: "アーカイブ・リサイクル" };
+  if (r.eout) return { st: 2, drop: "従業員99人以下（リスト管理の対象外）" };
+  if (mc && mc.whold) return { st: 2, drop: "検討時期待ち（2か月より先）" };
+  return null;
+}
+function baseOf(r, seg, mc, now) {
+  const lm = mc && mc.last_at ? new Date(mc.last_at).getTime() : NaN, le = seg.extLast ? new Date(seg.extLast).getTime() : NaN;
+  let lr = null, lt = NaN;
+  if (Number.isFinite(lm) && (!Number.isFinite(le) || lm >= le)) { lr = prevBucket(mc.last_outcome); lt = lm; }
+  else if (Number.isFinite(le)) { lr = prevBucket(seg.extResult); lt = le; }
+  const h = (mc && mc.hearing) || {};
+  const nowM = jst(now).getUTCFullYear() * 12 + jst(now).getUTCMonth();
+  let wm = ymNum(h.budgetWhen) ?? ymNum(h.when) ?? ymNum(seg.whenYm);
+  if (wm == null) { const m = parseInt(String(h.when || "").replace(/[^0-9]/g, ""), 10); if (m >= 1 && m <= 12) wm = nowM + ((m - 1 - (nowM % 12) + 12) % 12); }
+  const lost = seg.lost && typeof seg.lost === "object" ? seg.lost : null, ld = lost && lost.date ? new Date(lost.date).getTime() : NaN;
+  const ap = mc && mc.apo_p != null ? Number(mc.apo_p) : r.apo_p != null ? Number(r.apo_p) : null;
+  const hot = Number(r.hot) || 0;
+  return {
+    hot: hot >= 3 ? "ホット" : hot === 2 ? "ウォーム" : "コールド", hot_conditions: hot,
+    last_result: Number.isFinite(lt) ? (lr || "そのほか") : "未架電", days_since_call: Number.isFinite(lt) ? Math.max(0, Math.floor((now - lt) / DAY)) : null,
+    budget_month_offset: wm != null ? wm - nowM : null,
+    next_action: mc && mc.next_why === WHY_HUMAN ? "約束の掛け直し" : mc && mc.next_at ? "自動の掛け直し" : r.bna ? "BALES の次回アクション" : "なし",
+    lead_source: seg.source || null, lead_stage: seg.stage || null, has_person_name: Array.isArray(seg.conds) && seg.conds.includes("name"),
+    lost_reason: lost ? lost.reason || null : null, lost_months: Number.isFinite(ld) ? Math.max(0, Math.floor((now - ld) / (30.4 * DAY))) : null,
+    ats: seg.ats ? "使っている" : null, prefecture: seg.pref || null,
+    apo_rate: ap != null && Number.isFinite(ap) ? Math.round(ap * 1000) / 10 : null,
+    owner: r.asg || r.hof || r.bo || "未割り振り",
+    intent_band: null, intent_score: null, line_status: null, event: null, reschedule: null, lost_next_days: null,
+  };
+}
+
+// ---- 数える（全部の行を読む。同時に頼まれても1回だけ） ----
+//   _snap：統合リードの代表の行だけを覚えておく（条件を書き直したときに、DB を読み直さずにその場で数え直すため）
+let _snap = null, _running = null;
+export function flowRun(why = "", deps = {}) {
+  if (_running) return _running;
+  _running = (async () => {
+    const t0 = Date.now(); await ensure();
+    const { cfg } = await loadCfg();
+    const cond = condOf(cfg);
+    const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
+    await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
+    const { whenHoldSql } = await import("./mccall.js");
+    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [];
+    let after = ["", ""], total = 0;
+    for (let round = 0; round < 400; round++) {
+      const rows = await mcFlowBaseRows(after, 2000, { mainKey: bm ? bm.listKey : "", col: bm ? bm.col : "" });
+      if (!rows.length) break;
+      after = [rows[rows.length - 1].list_key, rows[rows.length - 1].row_key];
+      const keys = rows.map((r) => `${r.list_key}|${r.row_key}`);
+      const mc = new Map((await P().query(`SELECT c.src_key, k.done, k.hearing, k.last_at, k.last_outcome, k.next_at, k.next_why, k.apo_p,
+          k.research->>'employees' AS remp, k.research->>'headcount' AS rhc, concat_ws(' ', k.research->>'hiring', k.research->>'roles', k.research->>'media') AS rtxt,
+          (${whenHoldSql("k")}) AS whold
+        FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.src = 'bales' AND c.src_key = ANY($1::text[])`, [keys])
+        .catch((e) => { console.warn("[mc-flow] MOCHICALL のリードを読めませんでした（BALES の値だけで数えます）", e.message); return { rows: [] }; })).rows.map((x) => [x.src_key, x]));
+      const mq = await mcBalesMqlOut(rows).catch((e) => { console.warn("[mc-flow] MQL を判定できませんでした（外さずに数えます）", e.message); return new Map(); });
+      const segs = rows.map((r) => { const d = r.d || {}, src = r.lsrc === "sf" ? "sf" : r.lsrc === "csv" ? "csv" : "bales";
+        return segOf({ src, data: d, company: d.companyName || d["会社名"], phone: d.companyTel1 || d["電話"], person: d.targetName || d["担当者"], sfLead: r.sl, hotD: r.hot_d }); });
+      const ck = [...new Set(segs.map((s) => s.ckey).filter(Boolean))];
+      const mn = new Map(ck.length ? (await P().query(`SELECT ckey, data->>'status' AS st, data->>'plannedHires' AS ph FROM mc_mynavi WHERE ckey = ANY($1::text[])`, [ck]).catch(() => ({ rows: [] }))).rows.map((x) => [x.ckey, x]) : []);
+      rows.forEach((r, i) => {
+        const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {};
+        const pre = preOf(r, mq.get(k), m);
+        const tg = parseInt(String(h.target || "").replace(/[^0-9]/g, ""), 10);
+        const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: tg > 0 ? tg : firstNum(m && m.rhc) || firstNum(y && y.ph) || firstNum(d["採用人数"]),
+          empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
+        const base = baseOf(r, seg, m, now);
+        const s = stageOf(pre, a, cfg, cond.fn, base);
+        outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni);
+        if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
+          cn: d.companyName || d["会社名"] || "", lid: r.sl && r.sl.id ? String(r.sl.id) : "", ap: base.apo_rate });
+      });
+      total += rows.length;
+      if (rows.length < 2000) break;
+    }
+    // 表は丸ごと入れ替える（数え直すたびに作る印で、手入力ではない）
+    const c = await P().connect();
+    try {
+      await c.query("BEGIN");
+      await c.query(`DELETE FROM mc_flow_rows`);
+      for (let i = 0; i < outL.length; i += 5000) {
+        const sl = (a) => a.slice(i, i + 5000);
+        await c.query(`INSERT INTO mc_flow_rows (list_key, row_key, st, icp, band, drop, uni) SELECT * FROM unnest($1::text[], $2::text[], $3::smallint[], $4::smallint[], $5::text[], $6::text[], $7::boolean[])
+          ON CONFLICT (list_key, row_key) DO NOTHING`, [sl(outL), sl(outK), sl(outS), sl(outI), sl(outB), sl(outD), sl(outU)]);
+      }
+      await c.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms) VALUES (1, now(), $1, $2) ON CONFLICT (id) DO UPDATE SET made_at = EXCLUDED.made_at, n = EXCLUDED.n, ms = EXCLUDED.ms`, [total, Date.now() - t0]);
+      await c.query("COMMIT");
+    } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+    _snap = { at: Date.now(), items: keep, total, cfgErr: cond.err };
+    console.log(`[mc-flow] 流れを数えました：${total}件（統合リード ${keep.length}件・${Date.now() - t0}ms・${why || "画面から"}）`);
+    return _snap;
+  })().finally(() => { _running = null; });
+  return _running;
+}
+async function snap(deps, fresh = false) {
+  if (!fresh && _snap && Date.now() - _snap.at < 10 * 60e3) return _snap;
+  if (!fresh && _snap && _running) return _snap;   // 数え直している間は前の数を見せる
+  return flowRun(fresh ? "数え直しのボタン" : "画面を開いたとき", deps);
+}
+// 段4〜6だけを、覚えている行で数え直す（条件を書き直している途中の「その場の件数」）
+function restage(items, cfg, fn) {
+  return items.map((x) => { const s = stageOf(x.pre, x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
+}
+const stepsOf = (items) => funnelOf(items.map((x) => ({ st: x.st, drop: x.drop, asg: !!x.asg })));
+
+// ---- 割り振りの相手：ダッシュボードの名簿のインサイド（8名） ----
+async function insidePeople(deps) {
+  const reg = await loadPeople().catch(() => new Map());
+  const users = await listUsers().catch(() => []);
+  const uName = new Map(users.filter((x) => x && x.email).map((x) => [String(x.email).toLowerCase(), x.name]));
+  const members = await listMembers().catch(() => []);
+  const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
+  const out = [];
+  for (const p of MCDASH_ROSTER.is) {
+    const email = String(rosterEmailOf(reg, "is", p.sf) || "").toLowerCase();
+    const name = (email && uName.get(email)) || p.sf || p.name;
+    const owner = email && bm && deps.todayOwnerOf ? await deps.todayOwnerOf(email, bm).catch(() => "") : "";
+    const team = teamLabel(teamOf({ email, name }, members)) || "";
+    out.push({ email, name, team, owner, ok: !!(email && owner),
+      why: !email ? "メールが名簿に登録されていません（かけるの状態 → 名簿とメール）" : !owner ? "リスト管理の所有者の名前と結びつきません" : "" });
+  }
+  return { people: out, bm };
+}
+
+// 配る集合を作る：src＝{ stage: 1〜7 } か { items: [{ l, k }] } か { cuts: 切り口の条件 }（stage と一緒に使える）
+async function candidatesOf(src, deps) {
+  const S = await snap(deps);
+  let pairs = null, label = "";
+  const st = parseInt(src && src.stage, 10);
+  if (Array.isArray(src && src.items) && src.items.length) {
+    pairs = src.items.slice(0, 5000).map((x) => [String((x && x.l) || ""), String((x && x.k) || "")]).filter(([l, k]) => l && k);
+    label = `選んだ会社 ${pairs.length}件`;
+  }
+  if (src && src.cuts && typeof src.cuts === "object") {
+    const { cutsBalesKeys } = await import("./mccuts.js");
+    const ck = await cutsBalesKeys(src.cuts);
+    const set = new Set(ck.map(([l, k]) => `${l}\t${k}`));
+    pairs = pairs ? pairs.filter(([l, k]) => set.has(`${l}\t${k}`)) : ck;
+    label = label ? `${label}・切り口の絞り込み` : `切り口の絞り込み（MOCHICALL に入っている会社 ${ck.length}件）`;
+  }
+  if (st >= 1 && st <= 7) {
+    const ok = new Set(S.items.filter((x) => (st === 7 ? x.st >= 6 && x.asg : x.st >= st)).map((x) => `${x.l}\t${x.k}`));
+    pairs = pairs ? pairs.filter(([l, k]) => ok.has(`${l}\t${k}`)) : [...ok].map((s) => s.split("\t"));
+    label = `${label ? `${label}・` : ""}流れの段${st}「${STEPS[st - 1].name}」まで来た統合リード`;
+  }
+  if (!pairs) pairs = [];
+  pairs = pairs.slice(0, 20000);
+  return { pairs, label };
+}
+// 配る直前の行の様子（DB から読み直す：数えたあとに割り振りが変わっているかもしれないため）
+async function rowsNow(pairs) {
+  if (!pairs.length) return [];
+  const out = [];
+  for (let i = 0; i < pairs.length; i += 5000) {
+    const ch = pairs.slice(i, i + 5000);
+    out.push(...(await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name, r.assign_email, r.apo_p, r.data->>'companyName' AS cn, r.data->>'会社名' AS cn2, r.sf->'lead'->>'id' AS lid,
+        (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band
+      FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+      LEFT JOIN mc_flow_rows f ON f.list_key = r.list_key AND f.row_key = r.row_key
+      WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND r.dup_of IS NULL`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows);
+  }
+  return out;
+}
+// 割り振りの案：見込みアポの高い順に、人の順番を折り返しながら1件ずつ配る（よいリードが1人に偏らない）。
+//   how＝fill：1人300件までの空きに合わせる／even：同じ件数ずつ（300件を超えない分）
+export function planOf(rows, people, { how = "fill", ownerOk = () => true } = {}) {
+  const cap = new Map(people.map((p) => [p.owner, Math.max(0, HOLD_N - (p.hold0 || 0))]));
+  if (how === "even" && people.length) {
+    const each = Math.ceil(rows.length / people.length);
+    for (const p of people) cap.set(p.owner, Math.min(cap.get(p.owner), each));
+  }
+  const sorted = [...rows].sort((a, b) => (b.p ?? -1) - (a.p ?? -1) || (b.icp ?? -1) - (a.icp ?? -1));
+  const got = new Map(people.map((p) => [p.owner, []])), skip = { full: 0, owned: 0 };
+  let i = 0, dir = 1;
+  for (const r of sorted) {
+    const cand = people.filter((p) => ownerOk(r, p));
+    if (!cand.length) { skip.owned++; continue; }
+    // 折り返しの順で、空きのある最初の人
+    let put = null;
+    for (let t = 0; t < people.length; t++) {
+      const p = people[i]; i += dir; if (i >= people.length) { i = people.length - 1; dir = -1; } else if (i < 0) { i = 0; dir = 1; }
+      if (cand.includes(p) && cap.get(p.owner) > 0) { put = p; break; }
+    }
+    if (!put) { const p = cand.find((x) => cap.get(x.owner) > 0); if (p) put = p; }
+    if (!put) { skip.full++; continue; }
+    got.get(put.owner).push(r); cap.set(put.owner, cap.get(put.owner) - 1);
+  }
+  return { got, skip };
+}
+
+const _plans = new Map();   // 下見の印 → 案（15分。確定は下見を見た案だけ＝見ていない中身を配らない）
+export function registerMcFlow(app, deps) {
+  const { adminOnly, guard, isAdmin, me } = deps;
+  setFlowRefresher((why) => flowRun(why, deps));
+
+  // 流れ7段の件数（段ごとの件数・落ちた件数・理由の上位）
+  app.get("/api/mccall/flow", guard(async (req, res) => {
+    const S = await snap(deps, req.query.fresh === "1");
+    const { cfg, by, at } = await loadCfg();
+    const admin = !!isAdmin(req);
+    res.json({ ok: true, at: S.at, total: S.total, uni: S.items.length, steps: stepsOf(S.items), admin, cfgErr: S.cfgErr || "",
+      ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, outRules: OUT_RULES, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
+  }));
+  // 条件を書き直している途中の件数（保存しない）。条件が読めなければ 400 でどこが悪いかを返す
+  app.post("/api/mccall/flow/test", adminOnly(async (req, res) => {
+    const cfg = cleanCfg((req.body || {}).cfg || {});
+    let fn; try { fn = compileCond(cfg.cond).fn; } catch (e) { return res.status(400).json({ error: e.message }); }
+    const S = await snap(deps);
+    const items = restage(S.items, cfg, fn);
+    const hit = items.filter((x) => x.st >= 6).sort((a, b) => (b.ap ?? -1) - (a.ap ?? -1));
+    res.json({ ok: true, n: hit.length, of: items.filter((x) => x.st >= 5).length, steps: stepsOf(items), sample: hit.slice(0, 8).map((x) => ({ company: x.cn, icp: x.icp ? x.icp.s : null, band: x.icp ? x.icp.band : "", apo: x.ap })) });
+  }));
+  // 設定を保存して数え直す（その場で覚えている行の段を直し、表は裏で入れ替える）
+  app.put("/api/mccall/flow/cfg", adminOnly(async (req, res) => {
+    await ensure();
+    const cfg = cleanCfg((req.body || {}).cfg || {});
+    try { compileCond(cfg.cond); } catch (e) { return res.status(400).json({ error: `アポ獲得条件が読めません：${e.message}` }); }
+    const cur = await loadCfg(true);
+    await P().query(`INSERT INTO mc_flow_cfg (id, cfg, prev, by_user, at) VALUES (1, $1, $2, $3, now()) ON CONFLICT (id) DO UPDATE SET prev = mc_flow_cfg.cfg, cfg = EXCLUDED.cfg, by_user = EXCLUDED.by_user, at = now()`,
+      [JSON.stringify(cfg), JSON.stringify(cur.cfg), me(req)]);
+    await loadCfg(true);
+    console.log(`[mc-flow] 流れの設定を保存しました by ${me(req)}`);
+    if (_snap) _snap = { ..._snap, items: restage(_snap.items, cfg, compileCond(cfg.cond).fn), cfgErr: "" };
+    flowRun("設定を保存したとき", deps).catch((e) => console.warn("[mc-flow] 保存のあとの数え直しに失敗しました", e.message));
+    res.json({ ok: true, cfg, steps: _snap ? stepsOf(_snap.items) : [] });
+  }));
+
+  // ---- 割り振り ----
+  async function preview(req) {
+    const b = req.body || {};
+    const how = b.how === "even" ? "even" : "fill";
+    const { people: all, bm } = await insidePeople(deps);
+    if (!bm) throw Object.assign(new Error("リスト管理の主のリストがありません。BALES から取り込んでから配ってください"), { code: 400 });
+    const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : null;
+    const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
+    const { pairs, label } = await candidatesOf(b.src || {}, deps);
+    const rows = await rowsNow(pairs);
+    const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null);
+    if (!idx) throw Object.assign(new Error("BALES の所有者を読めませんでした。ほかの人の会社を配らないよう、いまは配れません。少し待ってからもう一度下見してください"), { code: 503 });
+    const skip = { assigned: 0, notCallable: 0, missing: Math.max(0, pairs.length - rows.length) };
+    const free = [];
+    for (const r of rows) {
+      const asg = r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "";
+      if (asg || r.hof) { skip.assigned++; continue; }
+      if (!(Number(r.st) >= 3)) { skip.notCallable++; continue; }
+      free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
+    }
+    //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る
+    const ownerOk = (r, p) => !mcOwnedByOther(idx, p.owner, { src: "bales", src_key: `${r.l}|${r.k}`, company: r.cn, sf_lead_id: r.lid });
+    for (const p of people) { const i0 = await mcHoldPeek(bm.listKey, bm.col, p.owner).catch(() => null); p.hold0 = i0 ? Number(i0.hold || 0) : 0; p.i0 = i0; }
+    const { got, skip: sk } = planOf(free, people, { how, ownerOk });
+    Object.assign(skip, sk);
+    const per = [];
+    for (const p of all) {
+      const add = p.ok && got.has(p.owner) ? got.get(p.owner) : [];
+      const sel = people.includes(p);
+      const i1 = sel && add.length ? await mcHoldPeek(bm.listKey, bm.col, p.owner, add.map((x) => ({ l: x.l, k: x.k }))).catch(() => null) : p.i0 || null;
+      const view = (i) => (i ? { hold: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], mode: i.mode_label || "", ratio: i.ratio || [], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
+      per.push({ email: p.email, name: p.name, team: p.team, owner: p.owner, ok: p.ok, why: p.why, sel, add: add.length, before: view(p.i0), after: view(i1), addAp: add.reduce((t, x) => t + (x.p || 0), 0), addApN: add.filter((x) => x.p != null).length });
+    }
+    const plan = [];
+    for (const p of people) for (const x of got.get(p.owner) || []) plan.push({ l: x.l, k: x.k, to: p.owner, email: p.email, pn: x.prevName || null, pe: x.prevEmail || null });
+    const token = crypto.randomBytes(12).toString("hex");
+    for (const [t, v] of _plans) if (Date.now() - v.at > 15 * 60e3) _plans.delete(t);
+    _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), label }, how });
+    return { ok: true, token, label, how, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
+  }
+  app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
+    try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
+  }));
+  // 確定（1回だけ）：下見を見た案だけを配る。配る直前に、ほかで割り振られていないかをもう一度見る
+  app.post("/api/mccall/flow/assign/run", adminOnly(async (req, res) => {
+    await ensure();
+    const token = String((req.body || {}).token || ""), pl = _plans.get(token);
+    if (!pl) return res.status(409).json({ error: "下見が古くなったか、もう確定しています。もう一度「下見」してから確定してください" });
+    _plans.delete(token);
+    const now = await rowsNow(pl.plan.map((x) => [x.l, x.k]));
+    const freeNow = new Set(now.filter((r) => !(r.assign_name && r.assign_name !== BALES_NONE) && !r.hof).map((r) => `${r.l}\t${r.k}`));
+    const items = pl.plan.filter((x) => freeNow.has(`${x.l}\t${x.k}`));
+    const byTo = new Map(); for (const x of items) { const a = byTo.get(x.to) || { email: x.email, items: [] }; a.items.push(x); byTo.set(x.to, a); }
+    const per = [], notified = {};
+    for (const [to, a] of byTo) {
+      const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req) });
+      per.push({ to, email: a.email, n: r.n, today: r.today });
+    }
+    mcOwnerIndexReset();
+    const id = (await P().query(`INSERT INTO mc_flow_batches (by_user, src, items, per) VALUES ($1, $2, $3, $4) RETURNING id`, [me(req), JSON.stringify(pl.src), JSON.stringify(items), JSON.stringify(per)])).rows[0].id;
+    // 配った人に知らせる（Chat）。届かなくても配ったことは取り消さない
+    for (const x of per) {
+      const pv = pl.per.find((p) => p.owner === x.to), after = pv && pv.after ? pv.after.hold : null;
+      const text = [`📋 *リードを配りました（MOCHICALL）*`, `あなたの持ちに ${x.n}件を足しました${after != null ? `（持ち ${after}件／${HOLD_N}件）` : ""}。`,
+        x.today ? `今日かけるリストにも ${x.today}件を足しています。` : "明日の朝から、毎日の100件に入ります。", `配った人：${me(req)}`].join("\n");
+      const r = await notifyPerson(x.email, text).catch((e) => ({ ok: false, reason: e.message }));
+      notified[x.email] = r && r.ok ? "ok" : (r && (r.reason || (r.skipped && "送らない設定"))) || "送れませんでした";
+    }
+    await P().query(`UPDATE mc_flow_batches SET notified = $2 WHERE id = $1`, [id, JSON.stringify(notified)]);
+    console.log(`[mc-flow] 割り振りを確定しました #${id}：${items.length}件（${per.map((x) => `${x.to} ${x.n}`).join("・")}）by ${me(req)}`);
+    res.json({ ok: true, id, n: items.length, gone: pl.plan.length - items.length, per, notified });
+  }));
+  // 直前の割り振りを取り消す（1回だけ・いちばん新しい割り振りだけ）。配った会社の担当を前に戻し、今日の分からも外す（まだかけていない会社だけ）
+  app.post("/api/mccall/flow/assign/undo", adminOnly(async (req, res) => {
+    await ensure();
+    const id = parseInt((req.body || {}).id, 10);
+    const last = (await P().query(`SELECT id, items, per, undone_at, at FROM mc_flow_batches ORDER BY id DESC LIMIT 1`)).rows[0];
+    if (!last || last.id !== id) return res.status(409).json({ error: "取り消せるのは、いちばん新しい割り振りだけです。画面を読み直してください" });
+    if (last.undone_at) return res.status(409).json({ error: "この割り振りはもう取り消しています" });
+    const items = Array.isArray(last.items) ? last.items : [];
+    const L = items.map((x) => x.l), K = items.map((x) => x.k), T = items.map((x) => x.to), PN = items.map((x) => x.pn), PE = items.map((x) => x.pe);
+    const c = await P().connect(); let back = 0;
+    try {
+      await c.query("BEGIN");
+      // 担当が配ったときのまま（その人）のものだけ戻す。そのあと手で付け替えたものは触らない
+      back = (await c.query(`UPDATE mochica_bales_rows r SET assign_name = u.pn, assign_email = u.pe FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS u(l, k, t, pn, pe)
+        WHERE r.list_key = u.l AND r.row_key = u.k AND r.assign_name = u.t`, [L, K, T, PN, PE])).rowCount;
+      //   配った会社は配る直前に「だれの持ちでもない」を確かめているので、その人あての追加の印はこの割り振りで付けたもの
+      await c.query(`DELETE FROM mochica_bales_handoff h USING unnest($1::text[], $2::text[], $3::text[]) AS u(l, k, t) WHERE h.list_key = u.l AND h.row_key = u.k AND h.member = u.t`, [L, K, T]);
+      // 今日の分（保存してある今日の100件）から外す
+      const day = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+      const drop = new Set(items.map((x) => `${x.l}\t${x.k}`));
+      for (const t of (await c.query(`SELECT list_key, owner_key, keys, ext FROM mochica_bales_today WHERE day = $1`, [day]).catch(() => ({ rows: [] }))).rows) {
+        const keys = Array.isArray(t.keys) ? t.keys : [], ext = Array.isArray(t.ext) ? t.ext : [];
+        const k2 = keys.filter((k) => !drop.has(`${t.list_key}\t${k}`)), e2 = ext.filter((x) => !drop.has(`${x[0]}\t${x[1]}`));
+        if (k2.length !== keys.length || e2.length !== ext.length) await c.query(`UPDATE mochica_bales_today SET keys = $4, ext = $5 WHERE list_key = $1 AND owner_key = $2 AND day = $3`, [t.list_key, t.owner_key, day, JSON.stringify(k2), JSON.stringify(e2)]);
+      }
+      // MOCHICALL の「かける」に今日の分として入っていたら外す（もうかけた会社・掛け直しの予定は触らない）
+      await c.query(`UPDATE mc_call_leads SET today_day = NULL WHERE src = 'bales' AND src_key = ANY($1::text[]) AND today_day IS NOT NULL AND last_at IS NULL AND next_at IS NULL`, [items.map((x) => `${x.l}|${x.k}`)]);
+      await c.query(`UPDATE mc_flow_batches SET undone_at = now(), undone_by = $2, undo = $3 WHERE id = $1`, [id, me(req), JSON.stringify({ back })]);
+      await c.query("COMMIT");
+    } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+    mcOwnerIndexReset();
+    for (const p of Array.isArray(last.per) ? last.per : []) if (p.email) notifyPerson(p.email, `↩️ *さきほどのリードの割り振りを取り消しました（MOCHICALL）*\n足した ${p.n}件は、あなたの持ちから外れます。`).catch(() => {});
+    console.log(`[mc-flow] 割り振り #${id} を取り消しました：${back}件を前の担当に戻した by ${me(req)}`);
+    res.json({ ok: true, id, back, n: items.length });
+  }));
+  app.get("/api/mccall/flow/assign/last", adminOnly(async (req, res) => {
+    await ensure();
+    const r = (await P().query(`SELECT id, by_user, at, src, per, notified, undone_at, undone_by, jsonb_array_length(COALESCE(items, '[]'::jsonb)) AS n FROM mc_flow_batches ORDER BY id DESC LIMIT 1`)).rows[0];
+    res.json({ ok: true, last: r || null });
+  }));
+}

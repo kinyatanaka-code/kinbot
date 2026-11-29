@@ -132,8 +132,10 @@ const ROWS = [
   ["f1", "福井 聖", {}],
 ];
 // ホット度はウォーム（2）にする（コールドは今日かけるリストに入らない：2026-11-23 田中さん）
-for (const [k, owner, extra] of ROWS) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,$2,$3,$4,2)`,
-  [LK, k, JSON.stringify({ companyName: `株式会社 バレス${k}`, companyTel1: `03-1111-0${k.charCodeAt(0)}${k.slice(1)}`, operatorName: owner, ...extra }), run]);
+//   手持ち300件（2026-11-26）は kinbot で割り振った会社（assign_name）から作る。BALES の所有者のままの会社は手持ちに入れない（精査中）ので、
+//   ここでは管理者が所有者どおりに割り振ったものとして assign_name も同じ名前にしておく
+for (const [k, owner, extra] of ROWS) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name) VALUES ($1,$2,$3,$4,2,$5)`,
+  [LK, k, JSON.stringify({ companyName: `株式会社 バレス${k}`, companyTel1: `03-1111-0${k.charCodeAt(0)}${k.slice(1)}`, operatorName: owner, ...extra }), run, owner]);
 // m1 は BALES の移行で保管のリストにもう入っている
 const STOCK = (await q(`INSERT INTO mc_call_lists (name, members, stock, bales_key) VALUES ('BALES：試験','{}',true,$1) RETURNING id`, [LK])).rows[0].id;
 const M1 = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, research, research_at) VALUES ($1,'bales',$2,'株式会社 バレスm1','03-1111-0109','{"status":"ok"}',now()) RETURNING id`, [STOCK, `${LK}|m1`])).rows[0].id;
@@ -213,22 +215,28 @@ for (const [k, owner, assign] of [["p1", "福井 聖", "__none__"], ["p2", "福�
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name, sf) VALUES ($1,$2,$3,$4,1,$5,$6)`,
     [LK, k, JSON.stringify({ companyName: `株式会社 バレス${k}`, companyTel1: `03-2222-0${k.charCodeAt(0)}${k.slice(1)}`, operatorName: owner }), run, assign, k === "u1" ? null : PL]);
 const todayOf = (name, rb) => call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/today?col=operatorName&val=${encodeURIComponent(name)}${rb ? "&rebuild=1" : ""}`);
+const todayKeys = async (name) => (await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?col=operatorName&val=${encodeURIComponent(name)}&stg=today&limit=50`)).rows.map((d) => d.__k || d.row_key).sort();
 const rowsOf = async (name) => (await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?col=operatorName&val=${encodeURIComponent(name)}&stg=today&limit=50`)).total;
-await t("過去失注：森さんの今日かけるリストに未割り振りの過去失注（p1〜p3・コールドでも）が入る。過去失注でない未割り振り（u1）は入らない", async () => {
+//   手持ち300件の補充（2026-11-26）：未割り振り（所有者が空）の会社は過去失注でもそうでなくても、300件に足りない分を配る。
+//   BALES の所有者がほかの人（福井さん）の会社は、kinbot で未割り振りにしていても配らない（2026-11-26 福井さん）
+await t("過去失注：森さんの手持ちの補充で、所有者が空の会社（p3・u1）が入る。所有者がほかの人の未割り振り（p1・p2）は入らない", async () => {
   const j = await todayOf("森 康晴", true);
-  assert.equal(j.pastlost, 3, JSON.stringify(j)); assert.equal(j.pl_free, 3); assert.equal(j.n, 5);
-  assert.equal(await rowsOf("森 康晴"), 5, "リスト管理の今日かけるリストの表に、未割り振りから入れた過去失注が出ない");
+  const ks = await todayKeys("森 康晴");
+  assert.deepEqual(ks, ["m1", "m2", "p3", "u1"], JSON.stringify(j)); assert.equal(j.refilled, 2); assert.equal(j.pastlost, 1);
+  assert.equal(await rowsOf("森 康晴"), 4, "リスト管理の今日かけるリストの表に、補充で入れた会社が出ない");
+  const a = (await q(`SELECT row_key, assign_name FROM mochica_bales_rows WHERE list_key=$1 AND row_key = ANY($2) ORDER BY row_key`, [LK, ["p1", "p2", "p3", "u1"]])).rows;
+  assert.deepEqual(a.map((r) => r.assign_name), ["__none__", "__none__", "森 康晴", "森 康晴"], "補充で配った担当が付いていない／ほかの人の会社に付いた");
 });
-await t("過去失注：あとで作った内藤さんには、森さんが今日持っている過去失注は入らない（重ならない）", async () => {
+await t("過去失注：あとで作った内藤さんには、森さんに配った会社は入らない（重ならない）", async () => {
   const j = await todayOf("内藤 賴郁亜", true);
-  assert.equal(j.pl_free, 0, JSON.stringify(j)); assert.equal(j.n, 2);
+  assert.equal(j.refilled, 0, JSON.stringify(j)); assert.equal(j.n, 2); assert.deepEqual(await todayKeys("内藤 賴郁亜"), ["n1", "n2"]);
 });
 await t("過去失注：入れ先のリストを開け直すと、森さんの「かける」に過去失注の会社が出る", async () => {
   await call(A, "PATCH", `/api/mccall/lists/${TID}`, { closed: false });
   const j = await call(MORI, "GET", "/api/mccall/queue");
   const all = await keysOf(j.items.map((x) => x.id));
-  for (const k of ["p1", "p2", "p3"]) assert.ok(all.includes(k), `${k} が出ない：${JSON.stringify(all)}`);
-  assert.ok(!all.includes("u1"), "過去失注でない未割り振りが出ている");
+  for (const k of ["p3", "u1"]) assert.ok(all.includes(k), `${k} が出ない：${JSON.stringify(all)}`);
+  assert.ok(!all.includes("p1") && !all.includes("p2"), "所有者がほかの人の会社が出ている");
 });
 
 // ---------- Bales の営業フォローを所有者のまま引き継ぐ（2026-11-24 福井さん） ----------

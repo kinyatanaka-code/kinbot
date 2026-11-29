@@ -12,14 +12,16 @@
   const ST = { ok: "本番で数えられる", part: "一部だけ", none: "まだ無い" };
   const SAVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></svg>';
   // 条件：inc（含む）・exc（除く）は {切り口: [値]}。このブラウザにだけ覚える（画面を開き直しても続きから）
-  let f = { inc: {}, exc: {}, mode: "all", q: "" }, click = "inc", last = null, saved = [], admin = false, seq = 0;
-  try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = { inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || "") }; } catch {}
+  let f = { inc: {}, exc: {}, mode: "all", q: "", flow: 0 }, click = "inc", last = null, saved = [], admin = false, seq = 0;
+  try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = { inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0 }; } catch {}
   const keep = () => { try { localStorage.setItem("kb_cuts_f", JSON.stringify(f)); } catch {} };
   const has = (side, k, v) => ((f[side] || {})[k] || []).includes(v);
   const toggle = (side, k, v) => { const other = side === "inc" ? "exc" : "inc";
     f[other][k] = (f[other][k] || []).filter((x) => x !== v); if (!f[other][k].length) delete f[other][k];
     const a = f[side][k] || []; f[side][k] = a.includes(v) ? a.filter((x) => x !== v) : [...a, v]; if (!f[side][k].length) delete f[side][k]; };
-  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0);
+  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0);
+  // 流れの段の名前（流れの帯で押した段。チップに出す）
+  const FLOW_NAME = ["", "全件統合", "MQL", "かけられる", "ICP 該当", "ICP スコア B 以上", "アポ獲得条件", "割り振り済み"];
 
   async function render(root) {
     root.innerHTML = '<div class="mc-note">数えています…（MOCHICALL のリード全件）</div>';
@@ -32,7 +34,7 @@
   function chipsHtml(d) {
     const lab = Object.fromEntries((d.cuts || []).map((c) => [c.k, c.label]));
     const one = (side) => Object.entries(f[side]).flatMap(([k, vs]) => vs.map((v) => `<span class="ct-chip ${side}">${side === "exc" ? "除く：" : ""}${esc(lab[k] || k)}＝${esc(v)}<button type="button" data-unchip="${side}" data-k="${esc(k)}" data-v="${esc(v)}" aria-label="この条件を外す">×</button></span>`));
-    const xs = [...one("inc"), ...one("exc")];
+    const xs = [...(f.flow ? [`<span class="ct-chip inc">流れ：段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」まで来た会社<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
     return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
   }
   function draw(root) {
@@ -49,6 +51,7 @@
       return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
     };
     root.innerHTML = `
+      <div data-flowbar></div>
       <div class="ct-bar">
         <div class="ct-row"><span class="mc-note">いまの絞り込み</span><span class="ct-big">${nf(d.total)}<small>件</small></span><span class="mc-note">全 ${nf(d.all)}件のうち・アポ率 <b class="ct-apo">${rate(d.apo, d.called)}</b>（${nf(d.apo)}/${nf(d.called)}）</span>
           <span style="flex:1"></span>
@@ -56,7 +59,8 @@
           <span class="mc-note">押したとき</span><div class="ct-seg"><button type="button" data-click="inc" class="${click === "inc" ? "on" : ""}">含む</button><button type="button" data-click="exc" class="${click === "exc" ? "on" : ""}">除く</button></div></div>
         <div class="ct-row"><div class="ct-chips">${chipsHtml(d)}</div><span style="flex:1"></span>
           <input class="ct-inp" type="search" data-q placeholder="会社名・担当者・電話で探す" value="${esc(f.q)}" aria-label="会社名・担当者・電話で探す" style="width:180px">
-          <button type="button" class="mt-btn ghost" data-clear ${nConds() || f.q ? "" : "disabled"}>条件をすべて外す</button></div>
+          <button type="button" class="mt-btn ghost" data-clear ${nConds() || f.q ? "" : "disabled"}>条件をすべて外す</button>
+          ${admin ? `<button type="button" class="mt-btn" data-cutgive ${nConds() || f.q ? "" : "disabled"} title="いまの絞り込みに当てはまる会社（リスト管理の行があるもの）を、インサイドに配ります。配る前に下見を出します">インサイドに配る</button>` : ""}</div>
       </div>
       <div class="ct-sec">
         <div class="ct-box"><h4>今かける理由</h4>
@@ -82,13 +86,17 @@
       ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const again = () => { keep(); render(root); };
+    //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
+    if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, onStage: (n) => { f.flow = n; again(); } });
+    root.querySelector("[data-unflow]")?.addEventListener("click", () => { f.flow = 0; again(); });
+    root.querySelector("[data-cutgive]")?.addEventListener("click", () => { if (window.mcFlow) window.mcFlow.assign({ cuts: f }, () => render(root)); });
     root.querySelectorAll("[data-k][data-v]:not([data-unchip])").forEach((b) => b.addEventListener("click", (e) => { toggle(e.shiftKey || e.altKey || click === "exc" ? "exc" : "inc", b.dataset.k, b.dataset.v); again(); }));
     root.querySelectorAll("[data-unchip]").forEach((b) => b.addEventListener("click", () => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); }));
     root.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { if (f.mode === b.dataset.mode) return; f.mode = b.dataset.mode; again(); }));
     root.querySelectorAll("[data-click]").forEach((b) => b.addEventListener("click", () => { click = b.dataset.click; draw(root); }));
-    root.querySelector("[data-clear]")?.addEventListener("click", () => { f = { inc: {}, exc: {}, mode: f.mode, q: "" }; again(); });
+    root.querySelector("[data-clear]")?.addEventListener("click", () => { f = { inc: {}, exc: {}, mode: f.mode, q: "", flow: 0 }; again(); });
     let tm = null; const qi = root.querySelector("[data-q]"); qi?.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { f.q = qi.value.trim(); again(); }, 500); });
-    root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; const g = x.filters || {}; f = { inc: g.inc || {}, exc: g.exc || {}, mode: g.mode === "any" ? "any" : "all", q: String(g.q || "") }; again(); }));
+    root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; const g = x.filters || {}; f = { inc: g.inc || {}, exc: g.exc || {}, mode: g.mode === "any" ? "any" : "all", q: String(g.q || ""), flow: Number(g.flow) || 0 }; again(); }));
     root.querySelectorAll("[data-svx]").forEach((b) => b.addEventListener("click", async () => { const x = saved.find((y) => String(y.id) === b.dataset.svx); if (!x) return;
       if (!confirm(`保存した絞り込み「${x.name}」を消しますか？（ほかの管理者の画面からも消えます。リードは変わりません）`)) return;
       try { await api(`/api/mccall/cuts/saved/${encodeURIComponent(x.id)}`, { method: "DELETE" }); render(root); } catch (e) { alert("消せませんでした：" + e.message); } }));

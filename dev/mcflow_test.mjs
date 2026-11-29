@@ -1,0 +1,251 @@
+// リードの流れ（段4〜6）・今日の100件への組み込み・割り振り（事前表示・確定・取り消し）の試験（2026-11-29 福井さん）
+//
+// 何を確かめるか：
+//   1. 流れ7段の件数（段2 MQL・段3 かけられる・段4 ICP 該当・段5 ICP B 以上・段6 アポ獲得条件・段7 割り振り済み）と落ちた理由
+//   2. 管理者が条件を書き直すと、その場の件数が変わる／読めない条件ははじく／保存すると流れが変わる
+//   3. 今日の100件：アポ獲得条件に当てはまるコールドはウォームの枠へ、ICP B 以上で理由の無いものはコールド育成の枠
+//   4. 割り振り：事前表示（各人の持ち・足す件数・今日の100件の内訳）→ 確定は1回 → 取り消しは1回。ほかの人の会社・持ちは配らない
+//
+// 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
+//   node dev/mcflow_test.mjs
+import net from "node:net";
+import { register, createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const PORT = 8393, PG_PORT = 18393;
+
+// ---------- 外への通信を断る ----------
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
+const origConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  let o = args[0]; if (Array.isArray(o)) o = o[0];
+  let host = "localhost", pipe = false;
+  if (o && typeof o === "object") { if (o.path) pipe = true; else host = String(o.host || "localhost"); }
+  else if (typeof o === "string" && !/^\d+$/.test(o)) pipe = true;
+  else if (typeof args[1] === "string") host = args[1];
+  if (pipe || LOCAL.test(host.replace(/^\[|\]$/g, ""))) return origConnect.apply(this, args);
+  process.nextTick(() => this.destroy(new Error(`試験のため外部（${host}）にはつなぎません`)));
+  return this;
+};
+const realFetch = globalThis.fetch;
+const SEARCH = /(^|\.)(search\.yahoo\.co\.jp|duckduckgo\.com|bing\.com)$/;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (LOCAL.test(url.hostname)) return realFetch(input, init);
+  // 企業調査の Web 検索は返事をしない（調べ終わらない会社を作り、「調査中でも出る」ことを確かめる）
+  if (SEARCH.test(url.hostname)) return new Promise(() => {});
+  throw new TypeError(`試験のため外部（${url.hostname}）にはつなぎません`);
+};
+const stub = "export const chromium={launch:async()=>{throw new Error('試験ではブラウザを使いません')}};export default {chromium, executablePath: async()=>'', args: []};";
+register("data:text/javascript," + encodeURIComponent(`export async function resolve(s, c, n) {
+  if (s === "playwright-core" || s === "@sparticuz/chromium") return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(stub)}), shortCircuit: true };
+  return n(s, c); }`));
+
+// ---------- 環境変数 ----------
+const PGLITE_DIR = process.env.MCCALL_TEST_PGLITE || "";
+for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
+const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
+const MORI_U = { email: "mori@test.local", name: "森 康晴" }, NAITO_U = { email: "naito@test.local", name: "内藤 頼郁亜" };
+const PASS = "test-pass-1";
+Object.assign(process.env, {
+  PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
+  SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`,
+  MCCALL_RESEARCH_DAILY: "1200", MCCALL_RESEARCH_CONC: "1",
+});
+
+// ---------- 手元のデータベース（PGlite・メモリの中だけ） ----------
+const pgDir = PGLITE_DIR || path.join(HERE, "demo");
+let PGlite, PGLiteSocketServer;
+try {
+  const req = createRequire(path.join(pgDir, "package.json"));
+  ({ PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href));
+  ({ PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href));
+} catch {
+  console.error(`PGlite が見つかりません（${pgDir}）。先に  cd dev/demo && npm install  を実行するか、MCCALL_TEST_PGLITE で場所を教えてください。`);
+  process.exit(2);
+}
+const db = await PGlite.create();
+const pgs = new PGLiteSocketServer({ db, port: PG_PORT, host: "127.0.0.1", maxConnections: 40 });
+await pgs.start();
+
+// ---------- 本物のサーバーを起動 ----------
+process.chdir(ROOT);
+process.env.DOTENV_CONFIG_PATH = path.join(HERE, ".env-試験では読まない");
+const quiet = console.log; console.log = () => {};   // サーバーの起動ログは試験の結果を読みにくくするので止める
+await import(pathToFileURL(path.join(ROOT, "server", "index.js")).href);
+const base = `http://localhost:${PORT}`;
+for (let i = 0; i < 120; i++) { try { if ((await realFetch(`${base}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+await new Promise((r) => setTimeout(r, 3000));
+console.log = quiet;
+const pg = (await import("pg")).default;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const q = (s, p) => pool.query(s, p);
+
+// ---------- 呼び出しの道具 ----------
+const jar = {};
+async function call(who, method, url, body) {
+  const r = await realFetch(base + url, { method, headers: { "content-type": "application/json", cookie: jar[who] || "" }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get("set-cookie"); if (sc) jar[who] = sc.split(";")[0];
+  const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = { raw: t.slice(0, 200) }; }
+  if (!r.ok) throw new Error(`${method} ${url} → ${r.status} ${t.slice(0, 300)}`);
+  return j;
+}
+let n = 0, failed = 0;
+async function t(name, fn) {
+  try { await fn(); n++; console.log(`ok  ${name}`); }
+  catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").join("\n    ")}`); }
+}
+
+// ---------- 準備：人・リスト管理（Bales）の取り込み ----------
+for (const u of [ADMIN, MORI_U, NAITO_U]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
+const A = ADMIN.email, MORI = MORI_U.email, NAITO = NAITO_U.email;
+// 名簿（ダッシュボードのインサイド）にメールを結ぶ：割り振りの相手は名簿の人だけ
+await call(A, "PUT", "/api/mccall/people", { kind: "is", key: "森康晴", email: MORI });
+await call(A, "PUT", "/api/mccall/people", { kind: "is", key: "内藤賴郁亜", email: NAITO });
+await call(A, "GET", "/api/mochica/bales/lists");   // 表を作らせる
+const LK = "bales:流れ";
+await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'流れ',$2,$3,now())`, [LK, "done", JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
+const run = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [LK])).rows[0].run_at;
+const thisMonth = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 7);
+const GOOD = { businessCategory: "金属製造", numberOfEmployees: "150", "leadSources.0.name": "失注リサイクル" };   // 25＋14＋8＋14＝61点（B）
+//   [行, 会社名, 中身, ホット度, kinbot の担当, 期待する段, 落ちる理由]
+const ROWS = [
+  ["a1", "株式会社 流れ製作所A1", GOOD, 3, null, 6],                                         // B・ホット → アポ獲得条件
+  ["a2", "株式会社 流れ製作所A2", GOOD, 1, null, 5],                                         // B・理由なし
+  ["a3", "流れ市役所", { numberOfEmployees: "150" }, 3, null, 3, "公務（官公庁）"],
+  ["a4", "株式会社 流れA4", {}, 1, null, 4, "ICP スコア50点未満"],                           // 25点
+  ["a5", "株式会社 流れA5", { ...GOOD, callResult: "担当者接触：お断り" }, 1, null, 2, "お断り"],
+  ["a6", "株式会社 流れA6", GOOD, 1, null, 1, "アプローチ禁止（kinbot の名簿）"],
+  ["a7", "株式会社 流れ製作所A7", { ...GOOD, operatorName: "内藤 賴郁亜" }, 1, null, 5],     // BALES の所有者が内藤さん
+  ["a9", "株式会社 流れ製作所A9", { ...GOOD, numberOfEmployees: "300" }, 2, null, 6],        // 25＋12＋8＋14＝59（B）・ウォーム
+  ["a10", "株式会社 流れ製作所A10", GOOD, 1, null, 5],
+  ["a11", "株式会社 流れA11", { ...GOOD, numberOfEmployees: "40" }, 1, null, 2, "従業員99人以下（リスト管理の対象外）"],
+  ["m1", "株式会社 流れ製作所M1", { ...GOOD, operatorName: "森 康晴" }, 1, "森 康晴", 5],
+  ["m2", "株式会社 流れM2", { operatorName: "森 康晴" }, 1, "森 康晴", 4],
+  ["m3", "株式会社 流れ製作所M3", { ...GOOD, operatorName: "森 康晴", 検討開始時期: thisMonth }, 1, "森 康晴", 6],   // B・コールドだが検討時期が今月
+];
+let seq = 0;
+for (const [k, cn, extra, hot, asg] of ROWS) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name, ng, seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+  [LK, k, JSON.stringify({ companyName: cn, companyTel1: `03-7700-${String(1000 + seq).slice(-4)}`, ...extra }), run, hot, asg, k === "a6" ? true : null, seq++]);
+const stOf = async () => Object.fromEntries((await q(`SELECT row_key, st, drop FROM mc_flow_rows WHERE list_key=$1`, [LK])).rows.map((r) => [r.row_key, r]));
+
+// ---------- 1. 流れ7段 ----------
+let F;
+await t("流れ：インサイドは条件を直せない・割り振りできない（管理者だけ）", async () => {
+  const j = await call(MORI, "GET", "/api/mccall/flow");
+  assert.ok(!j.cfg, "インサイドに設定が見えている");
+  await assert.rejects(call(MORI, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 } }), /403/);
+  await assert.rejects(call(MORI, "PUT", "/api/mccall/flow/cfg", { cfg: {} }), /403/);
+});
+await t("流れ：行ごとの段と落ちた理由（MQL・かけられる・公務・ICP の点・アポ獲得条件）", async () => {
+  F = await call(A, "GET", "/api/mccall/flow?fresh=1");
+  const s = await stOf();
+  for (const [k, , , , , st, why] of ROWS) { assert.equal(s[k] && s[k].st, st, `${k} の段が ${s[k] && s[k].st}（${s[k] && s[k].drop}）`); if (why) assert.equal(s[k].drop, why, k); }
+});
+await t("流れ：7段の件数・落ちた件数・理由の上位（段7＝段6で担当あり）", async () => {
+  assert.deepEqual(F.steps.map((x) => x.n), [13, 12, 10, 9, 7, 3, 1], JSON.stringify(F.steps.map((x) => [x.no, x.n])));
+  assert.deepEqual(F.steps.map((x) => x.drop), [0, 1, 2, 1, 2, 4, 2]);
+  assert.ok(F.steps[2].top.some((x) => x.why === "お断り"));
+  assert.equal(F.steps[6].top[0].why, "まだ配っていない");
+  assert.ok(F.cfg && F.cfg.cond && F.fields && F.fields.icp_score, "管理者に設定が返らない");
+});
+
+// ---------- 2. 条件の書き直し ----------
+await t("条件：読めない条件は 400 で理由を返す（保存しない）", async () => {
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, cond: "icp_score >=" } }), /途中で終わって/);
+  await assert.rejects(call(A, "PUT", "/api/mccall/flow/cfg", { cfg: { ...F.cfg, cond: "x = 1; DELETE FROM mc_call_leads" } }), /400/);
+  assert.equal(+(await q(`SELECT count(*) FROM mc_flow_cfg`)).rows[0].count, 0, "読めない条件が保存された");
+});
+await t("条件：書き直すとその場の件数が変わる（保存しないと流れは変わらない）", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, cond: "icp_score >= 50" } });
+  assert.equal(j.n, 7); assert.equal(j.of, 7); assert.equal(j.steps[5].n, 7);
+  const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, out: { ...F.cfg.out, kobu: false } } });
+  assert.equal(k.steps[3].n, 10, "公務を外す条件を切っても段4が増えない");
+  assert.equal((await call(A, "GET", "/api/mccall/flow")).steps[5].n, 3);
+});
+await t("条件：保存すると流れと行の段が変わる。前の設定は prev に残る", async () => {
+  const j = await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: { ...F.cfg, cond: "icp_score >= 50 AND hot <> 'ホット'" } });
+  assert.equal(j.steps[5].n, 6);
+  await call(A, "GET", "/api/mccall/flow?fresh=1");
+  assert.equal((await stOf()).a1.st, 5, "保存した条件で数え直していない");
+  const r = (await q(`SELECT cfg, prev FROM mc_flow_cfg WHERE id=1`)).rows[0];
+  assert.match(r.cfg.cond, /hot <> 'ホット'/); assert.ok(r.prev && r.prev.cond.includes("budget_month_offset"));
+  await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: F.def });   // はじめの設定に戻す
+  await call(A, "GET", "/api/mccall/flow?fresh=1");
+  assert.equal((await stOf()).a1.st, 6);
+});
+
+// ---------- 3. 割り振り ----------
+let PV;
+await t("割り振りの下見：段5まで来た未割り振り（a1・a2・a7・a9・a10）を配る。森さんの持ちの m1・m3 は配らない。a7（BALES の所有者が内藤さん）は内藤さんだけ", async () => {
+  PV = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, people: [MORI, NAITO] });
+  assert.equal(PV.cand, 7, JSON.stringify(PV).slice(0, 300)); assert.equal(PV.free, 5); assert.equal(PV.placed, 5); assert.equal(PV.skip.assigned, 2);
+  const mo = PV.per.find((p) => p.email === MORI), na = PV.per.find((p) => p.email === NAITO);
+  assert.equal(mo.add + na.add, 5); assert.ok(na.add >= 1);
+  assert.equal(mo.before.hold, 3, "森さんの今の持ち（m1・m2・m3）"); assert.equal(mo.after.hold, 3 + mo.add);
+  assert.equal(mo.team, "餌取チーム"); assert.ok(Array.isArray(mo.after.cats) && mo.after.cats.length === 3);
+  assert.equal((await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name IS NOT NULL`, [LK])).rows[0].count, "3", "下見なのに配った");
+  assert.ok(PV.per.length >= 8, "名簿の8名が出ない");
+  assert.ok(PV.per.filter((p) => !p.ok).every((p) => p.why), "配れない人の理由が無い");
+});
+await t("割り振りの下見：森さんだけに配るなら a7（内藤さんの会社）は配らない", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, people: [MORI] });
+  assert.equal(j.placed, 4); assert.equal(j.skip.owned, 1);
+});
+await t("割り振りの確定：下見のとおりに配る（1回だけ）。同じ下見でもう一度は 409", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/run", { token: PV.token });
+  assert.equal(j.n, 5);
+  const a = Object.fromEntries((await q(`SELECT row_key, assign_name FROM mochica_bales_rows WHERE list_key=$1`, [LK])).rows.map((r) => [r.row_key, r.assign_name]));
+  assert.equal(a.a7, "内藤 賴郁亜"); for (const k of ["a1", "a2", "a9", "a10"]) assert.ok(["森 康晴", "内藤 賴郁亜"].includes(a[k]), `${k}：${a[k]}`);
+  assert.equal(a.a3, null, "段5まで来ていない会社まで配った");
+  assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_handoff WHERE list_key=$1`, [LK])).rows[0].count, 5);
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/run", { token: PV.token }), /409/);
+  const f = await call(A, "GET", "/api/mccall/flow?fresh=1"); assert.equal(f.steps[6].n, 3, "段7（割り振り済み）が増えない");
+});
+let LAST;
+await t("割り振り：もう一度下見すると、配った会社はほかの人の持ちとして配らない", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, people: [MORI, NAITO] });
+  assert.equal(j.placed, 0); assert.equal(j.skip.assigned, 7);
+  LAST = (await call(A, "GET", "/api/mccall/flow/assign/last")).last; assert.ok(LAST && !LAST.undone_at && LAST.n === 5);
+});
+await t("割り振りの取り消し：前の担当に戻し、追加の印も消す。2回目は 409", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/undo", { id: LAST.id });
+  assert.equal(j.back, 5);
+  assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name IS NOT NULL`, [LK])).rows[0].count, 3);
+  assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_handoff WHERE list_key=$1`, [LK])).rows[0].count, 0);
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/undo", { id: LAST.id }), /409/);
+});
+await t("割り振り：切り口の絞り込みからも下見できる（MOCHICALL に入っていない会社は数えない）", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { cuts: { flow: 5 } }, people: [MORI] });
+  assert.equal(j.cand, 0); assert.match(j.label, /切り口/);
+  const c = await call(A, "POST", "/api/mccall/cuts", { filters: { flow: 6 } }); assert.equal(c.filters.flow, 6);
+});
+await t("割り振り：選んだ会社（統合リードの表）だけを下見できる", async () => {
+  const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { items: [{ l: LK, k: "a2" }, { l: LK, k: "a4" }, { l: LK, k: "a5" }] }, people: [MORI] });
+  assert.equal(j.cand, 3); assert.equal(j.placed, 2, "かけられない a5 を配った／a4 を配れない"); assert.equal(j.skip.notCallable, 1);
+});
+
+// ---------- 4. 今日の100件への組み込み ----------
+const todayOf = (name) => call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/today?col=operatorName&val=${encodeURIComponent(name)}&rebuild=1`);
+await t("今日の100件：流れを使わないとき（古い）と使うときで、アポ獲得条件に当てはまるコールド（m3）だけがウォームの枠へ動く", async () => {
+  await q(`UPDATE mc_flow_meta SET made_at = now() - interval '40 hours' WHERE id=1`);
+  const b = await todayOf("森 康晴");
+  assert.equal(b.flow, null, JSON.stringify(b).slice(0, 300));
+  await call(A, "GET", "/api/mccall/flow?fresh=1");   // 裏で頼まれた数え直しを待ってから、新しい流れにする
+  await q(`UPDATE mc_flow_meta SET made_at = now() WHERE id=1`);
+  const a = await todayOf("森 康晴");
+  assert.equal(a.hold, b.hold, "手持ちが変わった"); assert.ok(a.flow, JSON.stringify(a).slice(0, 300));
+  assert.equal(a.cats[1], b.cats[1] + 1, `ウォームの枠：${b.cats} → ${a.cats}`); assert.equal(a.cats[2], b.cats[2] - 1);
+  assert.equal(a.flow.cond, 3, JSON.stringify(a.flow)); assert.equal(a.flow.icpb, 3, "コールド育成の枠の ICP B 以上（m1・a2・a10）");
+  assert.equal(a.v, 13);
+});
+
+console.log(`\n${n} ok / ${failed} NG`);
+await pool.end().catch(() => {});
+process.exit(failed ? 1 : 0);

@@ -6,7 +6,7 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesSetLeadSource } from "./db.js";
+import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./db.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql } from "./mccall.js";
 import { ensureXd, asumoConfigured } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
@@ -95,6 +95,14 @@ function where(f, p, skip = "") {
   const w = [];
   if (inc.length) w.push(f.mode === "any" ? `(${inc.join(" OR ")})` : inc.join(" AND "));
   w.push(...exc);
+  //   流れの段（2026-11-29）：流れの帯で押した段まで来た会社だけ（リスト管理の行に結びつく MOCHICALL のリード）。段7＝段6まで来て担当がある
+  const st = parseInt(f.flow, 10);
+  if (st >= 1 && st <= 7) {
+    const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+    w.push(`c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st >= ${Math.min(st, 6)})`);
+    if (st === 7) w.push(`EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
+      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`);
+  }
   const q = String(f.q || "").trim().slice(0, 60).replace(/[\\%_]/g, (m) => `\\${m}`);
   if (q) { p.push(`%${q}%`); w.push(`concat_ws(' ', c.company, c.person, c.phone) ILIKE $${p.length}`); }
   return w;
@@ -132,15 +140,25 @@ async function ensureSaved() {
 const cleanFilters = (f) => {
   const x = f && typeof f === "object" ? f : {}; const keys = new Set(live().map((c) => c.k));
   const pick = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k]) => keys.has(k)).map(([k, v]) => [k, vals(v)]).filter(([, v]) => v.length));
-  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60) };
+  const st = parseInt(x.flow, 10);
+  return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow: st >= 1 && st <= 7 ? st : 0 };
 };
+//   段で絞る式が読む表（まだ流れを一度も数えていなくても、切り口の画面が壊れないように）
+const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
+// 切り口の条件に合う会社を、リスト管理の行（[list_key, row_key]）で返す（割り振りの「いまの絞り込みを配る」で使う：server/mcflow.js）。
+//   MOCHICALL に CSV で直接入れたリードなど、リスト管理の行が無いものは配れないので含めない
+export async function cutsBalesKeys(filters) {
+  const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable();
+  const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
+  return (await P().query(`SELECT DISTINCT regexp_replace(c.src_key, '[|][^|]*$', '') AS l, regexp_replace(c.src_key, '^.*[|]', '') AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
+}
 
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   // 18の切り口の件数・アポ率と、条件に合うリードの先頭50件
   app.post("/api/mccall/cuts", guard(async (req, res) => {
     const f = cleanFilters((req.body || {}).filters);
     await ensureXd().catch(() => {});
-    const ids = await scope();
+    const ids = await scope(); if (f.flow) await ensureFlowTable();
     // 属性（seg）をまだ計算していないリードがあれば、4秒までで埋める（残りは次に開いたとき）
     const filled = await refreshSeg(ids, { budgetMs: 4000 }).catch(() => 0);
     const A = apoRate();
@@ -198,7 +216,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const name = String((req.body || {}).name || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 60);
     if (!name) return res.status(400).json({ error: "絞り込みの名前を入れてください" });
     const f = cleanFilters((req.body || {}).filters);
-    if (!Object.keys(f.inc).length && !Object.keys(f.exc).length && !f.q) return res.status(400).json({ error: "条件がありません。切り口の項目を押して条件を足してから保存してください" });
+    if (!Object.keys(f.inc).length && !Object.keys(f.exc).length && !f.q && !f.flow) return res.status(400).json({ error: "条件がありません。切り口の項目を押して条件を足してから保存してください" });
     const r = (await P().query(`INSERT INTO mc_cut_saved (name, filters, by_user) VALUES ($1, $2, $3) RETURNING id, name, filters, by_user, created_at`, [name, JSON.stringify(f), String(req.user || "").toLowerCase()])).rows[0];
     res.json({ ok: true, item: r });
   }));

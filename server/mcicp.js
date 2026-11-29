@@ -1,0 +1,287 @@
+// リードの流れの段4〜6（ICP 該当・ICP スコア・アポ獲得条件）の判定（2026-11-29 福井さん「流れの段4〜6と、絞った集合の割り振りを本番に」）
+//
+// 流れ：全件統合（生データ）→ MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
+//   段4 ICP 該当   … 売れる相手の形に入っているか。外す条件だけ（公務／採用1〜2名／従業員30人未満／新卒・高卒の採用が無い）。
+//                    分からない（不明）はまだ外さない（データが足りないだけの会社を落とさないため）
+//   段5 ICP スコア … 「誰が良い客か」を静的な属性だけで点にする（時期とインテントは混ぜない＝ASUMO と同じ考え方。
+//                    「今かけるべきか」はアポ獲得条件とアポ確率の役目）。A＝70点〜・B＝50〜69点・C＝30〜49点・D＝〜29点
+//   段6 アポ獲得条件 … 管理者が SQL の形で書く「今かける理由」。DB には流さず、ここで1件ずつ判定する（安全な読み取り器）
+// アポ確率（mcapo.js）とは別の軸。並び順はアポ確率のまま（ICP は「入れる枠」を決めるだけ）。
+// 重みは SF のコンバート率の差から置いた仮の値（デモの報告 4章）。管理者が画面で直せる（mc_flow_cfg に保存）。
+// DB も通信も使わない関数だけにして、node で直接試せるようにしている（dev/mcicp_check.mjs）。
+
+const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
+
+// ---- 属性の帯 ----
+export const HIRE_BANDS = ["1〜2名", "3〜5名", "6〜10名", "11〜20名", "21〜50名", "51名以上"];
+export const EMP_BANDS = ["1〜29人", "30〜99人", "100〜299人", "300〜999人", "1000人以上"];
+export function hireBand(n) {
+  if (!(n > 0)) return null;
+  return n <= 2 ? "1〜2名" : n <= 5 ? "3〜5名" : n <= 10 ? "6〜10名" : n <= 20 ? "11〜20名" : n <= 50 ? "21〜50名" : "51名以上";
+}
+// 従業員数の書き方はいろいろ（「120名」「50～100人未満」「～50人未満」「1,200」）。下の数で帯を決める。
+//   「～50人未満」のように下の数が無いときは、上の数が30以下なら「1〜29人」、それ以外は分からない（30人未満かどうか決められないため）
+export function empBand(v) {
+  const s = txt(v).replace(/[〜~]/g, "～").replace(/[,，]/g, "");
+  if (!s || /不明|^-+$/.test(s)) return null;
+  let lo = null;
+  const m = s.match(/^(\d+)/);
+  if (m) lo = Number(m[1]);
+  else { const u = s.match(/～\s*(\d+)\s*人?未満/); if (u && Number(u[1]) <= 30) lo = 1; }
+  if (!(lo > 0) || lo > 10000000) return null;
+  return lo < 30 ? "1〜29人" : lo < 100 ? "30〜99人" : lo < 300 ? "100〜299人" : lo < 1000 ? "300〜999人" : "1000人以上";
+}
+// 採用区分（「条件で割り振る」の採用区分 SEG_DIMS.segments と同じ言葉で見る）。何も分からなければ null（＝不明）
+export function needsOf(text, mynaviListed) {
+  const t = txt(text), out = [];
+  if (/新卒|大卒|大学|卒業予定|[0-9]{2}卒/.test(t) || mynaviListed) out.push("新卒");
+  if (/高卒|高校/.test(t)) out.push("高卒");
+  if (/中途|経験者|キャリア|転職/.test(t)) out.push("中途");
+  if (/パート|アルバイト/.test(t)) out.push("パート・アルバイト");
+  return out.length ? out : null;
+}
+
+// ICP に使う属性を1つの形にそろえる。r：
+//   { gyokai, source, hires(数), empText, needText, mynavi("listed"|"none"|…), ma(数) }
+export function icpAttrs(r = {}) {
+  const mn = r.mynavi === "listed" ? "掲載あり" : r.mynavi === "none" || r.mynavi === "notfound" ? "掲載なし" : null;
+  const ma = Number(r.ma);
+  return {
+    industry: txt(r.gyokai) && r.gyokai !== "不明" ? txt(r.gyokai) : null,
+    source: txt(r.source) || null,
+    hires: hireBand(Number(r.hires)),
+    emp: empBand(r.empText),
+    needs: needsOf(r.needText, mn === "掲載あり"),
+    mynavi: mn,
+    ma: Number.isFinite(ma) && r.ma != null && r.ma !== "" ? ma : null,
+  };
+}
+
+// ---- 管理者が直せる設定（既定値） ----
+//   out：段4で外す条件のオン・オフ。w：段5の点（k＝属性、v＝値、pts＝点。source・industry は「値を含む」、ほかは同じ値）。
+//   base：土台の点。band：A・B・C の下限。cond：段6のアポ獲得条件（SQL の形）
+export const OUT_RULES = [
+  { k: "kobu", label: "公務（官公庁）" },
+  { k: "hires12", label: "採用1〜2名" },
+  { k: "emp30", label: "従業員30人未満" },
+  { k: "noNewgrad", label: "新卒・高卒の採用が無い（中途・パートだけ）" },
+];
+export const ATTR_LABEL = { hires: "採用人数", needs: "採用区分", emp: "従業員数", industry: "業界", source: "リード元", mynavi: "マイナビ掲載", ma: "MA スコア" };
+//   値の候補（画面の選ぶ欄）。source・industry は自由に書ける（含む）
+export const ATTR_VALUES = { hires: HIRE_BANDS, needs: ["新卒", "高卒"], emp: EMP_BANDS, mynavi: ["掲載あり"], ma: ["50以上", "1〜49"] };
+export const COND_DEFAULT = `icp_score >= 50
+AND (days_since_call IS NULL OR days_since_call >= 7)
+AND (
+     hot IN ('ホット', 'ウォーム')
+  OR budget_month_offset BETWEEN 0 AND 2
+  OR intent_band = '窓が開いている'
+  OR (lost_months <= 12
+      AND lost_reason IN ('タイミング・検討時期', '予算・リソース制約', '情報収集・温度感低'))
+  OR last_result IN ('営業フォロー', '掛け直しを指定された')
+  OR ma_score >= 50
+)`;
+export const ICP_DEFAULT = Object.freeze({
+  out: { kobu: true, hires12: true, emp30: true, noNewgrad: true },
+  base: 25,
+  band: { A: 70, B: 50, C: 30 },
+  w: [
+    { k: "hires", v: "1〜2名", pts: -10 }, { k: "hires", v: "3〜5名", pts: 8 }, { k: "hires", v: "6〜10名", pts: 18 }, { k: "hires", v: "11〜20名", pts: 24 },
+    { k: "hires", v: "21〜50名", pts: 22 }, { k: "hires", v: "51名以上", pts: 18 },
+    { k: "needs", v: "新卒", pts: 12 }, { k: "needs", v: "高卒", pts: 6 },
+    { k: "emp", v: "1〜29人", pts: -10 }, { k: "emp", v: "30〜99人", pts: 6 }, { k: "emp", v: "100〜299人", pts: 14 }, { k: "emp", v: "300〜999人", pts: 12 }, { k: "emp", v: "1000人以上", pts: 4 },
+    { k: "industry", v: "製造業", pts: 8 }, { k: "industry", v: "建設業", pts: 8 }, { k: "industry", v: "医療，福祉", pts: 8 }, { k: "industry", v: "運輸業", pts: 8 }, { k: "industry", v: "卸売業，小売業", pts: 8 },
+    { k: "source", v: "失注リサイクル", pts: 14 }, { k: "source", v: "自然検索", pts: 14 }, { k: "source", v: "過去ユーザー", pts: 14 },
+    { k: "source", v: "アウトバウンド", pts: 6 }, { k: "source", v: "Mochicaサイト", pts: 6 },
+    { k: "mynavi", v: "掲載あり", pts: 8 },
+    { k: "ma", v: "50以上", pts: 10 }, { k: "ma", v: "1〜49", pts: 3 },
+  ],
+  cond: COND_DEFAULT,
+});
+
+// 画面から来た設定を、決まった形と範囲にそろえる（おかしな値で全件の判定が壊れないように）。条件の文は読めるかどうかを別に確かめる
+const clampInt = (v, a, b, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : d; };
+export function cleanCfg(x = {}) {
+  const d = ICP_DEFAULT, o = x && typeof x === "object" ? x : {};
+  const out = {}; for (const r of OUT_RULES) out[r.k] = o.out && typeof o.out === "object" && r.k in o.out ? !!o.out[r.k] : d.out[r.k];
+  const band = { A: clampInt(o.band && o.band.A, 1, 100, d.band.A), B: clampInt(o.band && o.band.B, 1, 100, d.band.B), C: clampInt(o.band && o.band.C, 0, 100, d.band.C) };
+  if (!(band.A > band.B && band.B > band.C)) Object.assign(band, d.band);
+  const w = (Array.isArray(o.w) ? o.w : d.w).slice(0, 80).map((r) => ({ k: String((r && r.k) || ""), v: txt(r && r.v).slice(0, 40), pts: clampInt(r && r.pts, -50, 50, 0) }))
+    .filter((r) => ATTR_LABEL[r.k] && r.v);
+  const cond = String(o.cond == null ? d.cond : o.cond).replace(/\r/g, "").slice(0, 4000);
+  return { out, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
+}
+
+// ---- 段4：外す理由（当たらなければ ""） ----
+export function icpOut(a, cfg = ICP_DEFAULT) {
+  const on = cfg.out || {};
+  if (on.kobu && a.industry === "公務") return "公務（官公庁）";
+  if (on.hires12 && a.hires === "1〜2名") return "採用1〜2名";
+  if (on.emp30 && a.emp === "1〜29人") return "従業員30人未満";
+  if (on.noNewgrad && Array.isArray(a.needs) && a.needs.length && !a.needs.some((x) => x === "新卒" || x === "高卒")) return "新卒・高卒の採用が無い（中途・パートだけ）";
+  return "";
+}
+// ---- 段5：点と帯 ----
+const hitW = (a, r) => {
+  const v = a[r.k];
+  if (v == null) return false;
+  if (r.k === "ma") return r.v === "50以上" ? v >= 50 : r.v === "1〜49" ? v >= 1 && v < 50 : false;
+  if (r.k === "source" || r.k === "industry") return String(v).includes(r.v);
+  if (Array.isArray(v)) return v.includes(r.v);
+  return v === r.v;
+};
+export const bandOf = (s, cfg = ICP_DEFAULT) => (s >= cfg.band.A ? "A" : s >= cfg.band.B ? "B" : s >= cfg.band.C ? "C" : "D");
+export function icpScore(a, cfg = ICP_DEFAULT) {
+  let s = cfg.base; const why = [];
+  //   採用区分は「新卒」に当たれば「高卒」の点は足さない（デモと同じ：新卒あり +12、高卒だけ +6）。同じ項目で当たるのは1つだけ（source・industry も最初に当たったもの）
+  const done = new Set();
+  for (const r of cfg.w) {
+    if (done.has(r.k) || !hitW(a, r)) continue;
+    done.add(r.k); s += r.pts; why.push({ t: `${ATTR_LABEL[r.k]}：${r.v}`, v: r.pts });
+  }
+  s = Math.max(0, Math.min(100, s));
+  why.sort((x, y) => Math.abs(y.v) - Math.abs(x.v));
+  return { s, band: bandOf(s, cfg), why: why.slice(0, 4) };
+}
+
+// ---- 段6：アポ獲得条件（SQL の形）を読み、1件ずつ判定する関数にする ----
+//   書けるもの：= != <> >= <= > <・AND・OR・NOT・( )・IN (…)・BETWEEN … AND …・IS NULL・IS NOT NULL・LIKE '%…%'・TRUE／FALSE。
+//   項目は下の FIELDS だけ（知らない名前はエラー）。値は文字（'…'）か数字だけ。関数・副問い合わせ・; は書けない＝DB に流す SQL ではない。
+//   データがまだ無い項目（インテント・MA スコアなど）はいつも NULL（比べると当たらない）
+export const FIELDS = {
+  icp_score: { d: "ICP スコア（0〜100）", ex: "50" },
+  icp_band: { d: "ICP の帯（A・B・C・D）", ex: "'A'" },
+  hot: { d: "ホット度", ex: "'ホット'・'ウォーム'・'コールド'" },
+  hot_conditions: { d: "ホットの条件がいくつそろうか（担当者名・ニーズ・検討時期）", ex: "2" },
+  last_result: { d: "前回の結果（未架電・つながらない・受付：担当者不在・受付ブロック・お断り・営業フォロー・資料送付・掛け直しを指定された・アポ獲得・そのほか）", ex: "'営業フォロー'" },
+  days_since_call: { d: "最後にかけてからの日数（未架電は NULL）", ex: "14" },
+  budget_month_offset: { d: "検討時期まで何か月（今月=0・過ぎた=マイナス・不明は NULL）", ex: "0" },
+  next_action: { d: "次回アクション（約束の掛け直し・自動の掛け直し・BALES の次回アクション・なし）", ex: "'約束の掛け直し'" },
+  recruit_needs: { d: "採用区分（配列。= で「含む」）", ex: "'新卒'" },
+  hires: { d: "採用人数の帯", ex: "'6〜10名'" },
+  employees: { d: "従業員数の帯", ex: "'100〜299人'" },
+  industry: { d: "業界（大分類）", ex: "'製造業'" },
+  lead_source: { d: "リード元", ex: "'アウトバウンド'" },
+  lead_stage: { d: "リードステージ（取り込んだときの値）", ex: "'03：コネクト情報獲得'" },
+  has_person_name: { d: "採用担当者名が分かる", ex: "TRUE" },
+  lost_reason: { d: "失注理由（失注していなければ NULL）", ex: "'タイミング・検討時期'" },
+  lost_months: { d: "失注から何か月（失注していなければ NULL）", ex: "12" },
+  ats: { d: "競合 ATS（分かっていれば）", ex: "'使っている'" },
+  mynavi: { d: "マイナビ掲載（掲載あり・掲載なし・分からなければ NULL）", ex: "'掲載あり'" },
+  prefecture: { d: "都道府県", ex: "'愛知県'" },
+  apo_rate: { d: "アポ確率（%。まだ学んでいなければ NULL）", ex: "2.5" },
+  owner: { d: "割り振り先（未割り振りは '未割り振り'）", ex: "'未割り振り'" },
+  intent_band: { d: "インテント（ASUMO）", ex: "'窓が開いている'", none: true },
+  intent_score: { d: "インテントの点（ASUMO）", ex: "70", none: true },
+  ma_score: { d: "MA スコア（Pardot）", ex: "50", none: true },
+  line_status: { d: "公式 LINE の利用", ex: "'使っている'", none: true },
+  event: { d: "採用イベントの参加", ex: "'参加'", none: true },
+  reschedule: { d: "リスケの状態", ex: "'リスケ'", none: true },
+  lost_next_days: { d: "失注の次回アクション日まで何日", ex: "30", none: true },
+};
+const KW = new Set(["AND", "OR", "NOT", "IN", "BETWEEN", "IS", "NULL", "LIKE", "TRUE", "FALSE"]);
+export function compileCond(src) {
+  src = String(src || "").slice(0, 4000);
+  const toks = []; const re = /\s*(?:(--[^\n]*)|('(?:[^']|'')*')|(\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(<>|!=|>=|<=|=|<|>|\(|\)|,|-))/y;
+  let i = 0;
+  while (i < src.length) {
+    re.lastIndex = i; const m = re.exec(src);
+    if (!m) { if (/^\s*$/.test(src.slice(i))) break; throw new Error(`読めない文字があります：「${src.slice(i, i + 12).trim()}」。文字の値は半角の ' で囲んでください。`); }
+    i = re.lastIndex;
+    if (m[1]) continue;
+    if (m[2]) toks.push({ t: "s", v: m[2].slice(1, -1).replace(/''/g, "'") });
+    else if (m[3]) toks.push({ t: "n", v: +m[3] });
+    else if (m[4]) { const u = m[4].toUpperCase(); toks.push(KW.has(u) ? { t: "k", v: u } : { t: "id", v: m[4].toLowerCase() }); }
+    else toks.push({ t: "p", v: m[5] });
+    if (toks.length > 600) throw new Error("条件が長すぎます。600語までにしてください。");
+  }
+  if (!toks.length) return { fn: () => true, used: [] };
+  let p = 0, depth = 0; const used = new Set();
+  const peek = () => toks[p], next = () => toks[p++];
+  const isK = (v) => peek() && peek().t === "k" && peek().v === v;
+  const isP = (v) => peek() && peek().t === "p" && peek().v === v;
+  const E = (m) => new Error(m);
+  function operand() {
+    const t = next(); if (!t) throw E("式が途中で終わっています。最後の比べる値が抜けていないか見てください。");
+    if (t.t === "id") { if (!FIELDS[t.v]) throw E(`「${t.v}」という項目はありません。「使える項目」の名前を使ってください。`); used.add(t.v); const k = t.v; return { f: true, g: (l) => l[k] }; }
+    if (t.t === "s" || t.t === "n") return { g: () => t.v };
+    if (t.t === "p" && t.v === "-" && peek() && peek().t === "n") { const n = -next().v; return { g: () => n }; }
+    if (t.t === "k" && (t.v === "TRUE" || t.v === "FALSE")) { const b = t.v === "TRUE"; return { g: () => b }; }
+    if (t.t === "k" && t.v === "NULL") return { g: () => null };
+    throw E(`「${t.v}」のところに、項目の名前か値が必要です。`);
+  }
+  const cmp = (a, op, b) => {
+    if (a == null || b == null) return false;
+    if (Array.isArray(a)) { const has = a.includes(b); return op === "=" ? has : op === "!=" || op === "<>" ? !has : false; }
+    switch (op) { case "=": return a === b; case "!=": case "<>": return a !== b; case ">=": return a >= b; case "<=": return a <= b; case ">": return a > b; case "<": return a < b; }
+    return false;
+  };
+  function pCmp() {
+    if (isP("(")) { next(); if (++depth > 30) throw E("( ) の入れ子が深すぎます。"); const e = pOr(); if (!isP(")")) throw E("「(」に対応する「)」がありません。"); next(); depth--; return e; }
+    const a = operand(); let neg = false;
+    if (isK("IS")) { next(); if (isK("NOT")) { next(); neg = true; } if (!isK("NULL")) throw E("IS のあとは NULL か NOT NULL です。"); next();
+      return (l) => { const v = a.g(l); const n = v == null || (Array.isArray(v) && !v.length); return neg ? !n : n; }; }
+    if (isK("NOT")) { next(); neg = true; }
+    if (isK("IN")) { next(); if (!isP("(")) throw E("IN のあとは ( 値, 値 ) の形です。"); next(); const vals = [];
+      for (;;) { const o = operand(); if (o.f) throw E("IN の ( ) の中には値を書いてください（項目の名前は書けません）。"); vals.push(o.g(null)); if (isP(",")) { next(); continue; } if (isP(")")) { next(); break; } throw E("IN の ( ) の中は「,」で区切ってください。"); }
+      return (l) => { const v = a.g(l); if (v == null) return false; const r = Array.isArray(v) ? v.some((x) => vals.includes(x)) : vals.includes(v); return neg ? !r : r; }; }
+    if (isK("BETWEEN")) { next(); const lo = operand(); if (!isK("AND")) throw E("BETWEEN は「BETWEEN 下 AND 上」の形です。"); next(); const hi = operand();
+      return (l) => { const v = a.g(l); if (v == null) return false; const r = v >= lo.g(l) && v <= hi.g(l); return neg ? !r : r; }; }
+    if (isK("LIKE")) { next(); const o = operand(); if (o.f) throw E("LIKE のあとは '…' の文字にしてください。");
+      //   % が続くと判定がとても遅くなる書き方があるので、続く % は1つにまとめ、長さも100文字までにする
+      const pat = String(o.g(null)).replace(/%+/g, "%"); if (pat.length > 100 || (pat.match(/%/g) || []).length > 6) throw E("LIKE の文字は100文字・% は6つまでにしてください。");
+      const rx = new RegExp("^" + pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".") + "$");
+      return (l) => { const v = a.g(l); if (v == null) return false; const r = Array.isArray(v) ? v.some((x) => rx.test(x)) : rx.test(String(v)); return neg ? !r : r; }; }
+    if (neg) throw E("NOT のあとは IN・BETWEEN・LIKE のどれかです。");
+    const t = peek();
+    if (t && t.t === "p" && ["=", "!=", "<>", ">=", "<=", "<", ">"].includes(t.v)) { next(); const b = operand(); return (l) => cmp(a.g(l), t.v, b.g(l)); }
+    if (!a.f) throw E(`「${t ? t.v : "最後"}」のところに、比べる記号（= や >= など）が必要です。`);
+    return (l) => a.g(l) === true;
+  }
+  function pNot() { if (isK("NOT")) { next(); const a = pNot(); return (l) => !a(l); } return pCmp(); }
+  function pAnd() { let a = pNot(); while (isK("AND")) { next(); const b = pNot(); const x = a; a = (l) => x(l) && b(l); } return a; }
+  function pOr() { let a = pAnd(); while (isK("OR")) { next(); const b = pAnd(); const x = a; a = (l) => x(l) || b(l); } return a; }
+  const fn = pOr();
+  if (p < toks.length) throw E(`「${toks[p].v}」から後ろが読めません。AND・OR が抜けていないか、( ) の数が合っているか見てください。`);
+  return { fn, used: [...used] };
+}
+
+// 条件で使う値（1件ぶん）。base：DB から集めた値（mcflow.js が作る）、a：ICP の属性、sc：ICP の点
+export function condVars(base = {}, a = {}, sc = { s: null, band: null }) {
+  return { ...base, icp_score: sc.s, icp_band: sc.band, recruit_needs: a.needs || [], hires: a.hires, employees: a.emp, industry: a.industry, mynavi: a.mynavi, ma_score: a.ma };
+}
+
+// ---- 1件の段（1〜6）と落ちた理由。pre：段2・段3で落ちた理由（DB の印から mcflow.js が決める。{ st: 1|2, drop } か null） ----
+//   st は「通った最後の段」。段7（割り振り済み）は、段6まで来たもののうち担当があるもの（数えるときに見る）
+export function stageOf(pre, a, cfg, condFn, base) {
+  if (pre) return { st: pre.st, drop: pre.drop, icp: null };
+  const o = icpOut(a, cfg);
+  const sc = icpScore(a, cfg);
+  if (o) return { st: 3, drop: o, icp: sc };
+  if (sc.s < cfg.band.B) return { st: 4, drop: `ICP スコア${cfg.band.B}点未満`, icp: sc };
+  let ok = false; try { ok = !!condFn(condVars(base, a, sc)); } catch { ok = false; }
+  if (!ok) return { st: 5, drop: "アポ獲得条件に当てはまらない", icp: sc };
+  return { st: 6, drop: "", icp: sc };
+}
+export const STEPS = [
+  { no: 1, name: "全件統合（生データ）", desc: "取り込んだリードを会社名と電話の末尾10けたで1件にまとめたもの" },
+  { no: 2, name: "MQL", desc: "かけてはいけない・かけても無駄なものを外す" },
+  { no: 3, name: "かけられる", desc: "アーカイブ・リサイクル・アポ獲得済み・お断り・検討時期待ち・従業員99人以下を外す" },
+  { no: 4, name: "ICP 該当", desc: "売れる相手の形に入っているか（外す条件だけ。不明は外さない）" },
+  { no: 5, name: "ICP スコア B 以上", desc: "静的な属性の点。A＝70点〜・B＝50〜69点（時期とインテントは混ぜない）" },
+  { no: 6, name: "アポ獲得条件", desc: "管理者が書いた条件に当てはまる＝今かける理由がある" },
+  { no: 7, name: "割り振り済み", desc: "インサイドの持ち（1人300件まで）に入っている" },
+];
+// 数え上げ：items＝[{ st, drop, asg }]（統合リードの代表の行だけ）→ 段ごとの件数・落ちた件数・理由の上位
+export function funnelOf(items) {
+  const reach = [0, 0, 0, 0, 0, 0, 0], why = STEPS.map(() => new Map());
+  for (const x of items) {
+    for (let s = 1; s <= Math.min(6, x.st); s++) reach[s - 1]++;
+    if (x.st >= 6 && x.asg) reach[6]++;
+    // 落ちた理由は「次の段」に数える（段2で落ちた＝MQL で落ちた）
+    const d = x.st >= 6 ? (x.asg ? "" : "まだ配っていない") : x.drop;
+    if (d) { const m = why[Math.min(6, x.st)]; m.set(d, (m.get(d) || 0) + 1); }
+  }
+  return STEPS.map((s, i) => ({ ...s, n: reach[i], drop: i ? reach[i - 1] - reach[i] : 0,
+    top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w, n]) => ({ why: w, n })) }));
+}
