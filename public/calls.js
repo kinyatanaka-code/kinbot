@@ -8512,7 +8512,7 @@ function nmRenderCards() {
           for (const [e, r] of Object.entries(bc)) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); }
           return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}${nmAttBadge(nmAttOf(ows, nmMemberName(ow) || ""))}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>${(() => { // ナーチャリングの数（その人が担当のもの・今週かける予定）（2026-11-29 田中さん）
             let na = 0, nw = 0; for (const [e, v] of Object.entries((_nmNur && _nmNur.byMember) || {})) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { na += Number(v.all || 0); nw += Number(v.week || 0); }
-            return `<div class="nm-card-sub" style="margin-top:2px;font-size:12px;color:#3d544b">ナーチャリング <b style="color:#0d5b47;font-size:14px">${na.toLocaleString()}</b>${nw ? `<span style="color:#b4441f;margin-left:4px">今週 ${nw.toLocaleString()}</span>` : ""}</div>`; })()}</button>`; };
+            return `<div class="nm-card-sub" style="margin-top:2px;font-size:12px;color:#3d544b">ナーチャリング <b style="color:#0d5b47;font-size:14px">${na.toLocaleString()}</b>${nw ? `<span style="color:#b4441f;margin-left:4px">今週 ${nw.toLocaleString()}</span>` : ""}</div>`; })()}${(() => { const em = ows.find((w) => String(w).includes("@")); return em && tot ? `<span role="button" tabindex="0" class="nm-unassign" data-unem="${esc(em)}" data-unnm="${esc(nmMemberName(ow) || ow)}" title="この人の「かける」リードを未割り当てに戻す（ジャッジは残す）"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L3 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 010 7H8"/></svg>未割り当てにする</span>` : ""; })()}</button>`; };
         const grp = (t, names) => `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}</div><div class="nm-grid">${names.map(card).join("")}</div>`;
         //   未割り当て（持ち主のいないリスト。共有のアーカイブ・リサイクルは除く）（2026-11-29 田中さん）
         const unCard = (() => { const ls = ev3.filter((x) => !String(x.owner || "").trim() && !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
@@ -8596,6 +8596,8 @@ function nmRenderCards() {
   if ($("nmOldCsv")) $("nmOldCsv").addEventListener("change", nmOldImport);
   nmFetchOldSummary();
   nmFetchClSummary();   // カードの件数（今月かける・月別）を後追いで更新
+  //   メンバー別カードの「未割り当てにする」（2026-11-29 田中さん）。カードを開かずに、その人の「かける」リードを未割り当てへ戻す
+  body.querySelectorAll(".nm-unassign").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); nmReturnUnassigned(b.dataset.unem, b.dataset.unnm, true, b); }));
   body.querySelectorAll(".nm-card").forEach((c) => c.addEventListener("click", () => {
     _nmChosen = new Set();
     if (c.dataset.mowners) { _nmSel = { type: "mkind", owners: c.dataset.mowners.split(","), name: c.dataset.mname || "" }; nmRenderDetail(); return; }   // メンバー別：その人のリスト別のページ
@@ -8947,6 +8949,22 @@ function nmRenderMemberKinds(body) {
     else nmGoEditVirtual(`bko:recycle:__all__:${ows.join(",")}`, `${nm}・リサイクル`, "");
   }));
   body.querySelectorAll("[data-mkind]").forEach((c) => c.addEventListener("click", () => { _nmSel = { type: "kind", key: c.dataset.mkind, name: c.dataset.mkind, owners: ows, mname: nm }; nmRenderDetail(); }));
+}
+// その人のリストの「かける」リードを未割り当てへ戻す。all=true なら、分けたリスト以外（もともと持っているリスト）も同じ名前の未割り当てのリストへ戻す。ジャッジは残す（2026-11-29 田中さん）
+async function nmReturnUnassigned(email, nm, all, el) {
+  const msg = all
+    ? `${nm}さんが持っているリストの「かける」リードを、すべて未割り当てに戻します（同じ名前の未割り当てのリストへ移します）。\nジャッジのリードは ${nm}さんに残します。よろしいですか？`
+    : `${nm}さんのリストのうち、未割り当てから分けたもの（「元の名前 - ${nm}」）の「かける」リードを、元の未割り当てのリストへ戻します。\nジャッジのリードは ${nm}さんに残します。よろしいですか？`;
+  if (!confirm(msg)) return null;
+  const old = el ? el.innerHTML : ""; if (el) { el.style.pointerEvents = "none"; el.textContent = "戻しています…"; }
+  try {
+    const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, name: nm, all: !!all }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || "戻せませんでした");
+    alert(`${nm}さん：${Number(d.moved || 0).toLocaleString()}件を未割り当てに戻しました（ジャッジ ${Number(d.keptJudge || 0).toLocaleString()}件は残しました）`);
+    await nmLoad();
+    return d;
+  } catch (e) { alert(`戻せませんでした：${e.message}\n時間をおいてもう一度押してください。`); if (el) { el.innerHTML = old; el.style.pointerEvents = ""; } return null; }
 }
 function nmRenderSpecial(body) {
   const info = {
