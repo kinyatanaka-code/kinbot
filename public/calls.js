@@ -8886,37 +8886,37 @@ function nmRenderKind(body) {
 // 「出勤しているメンバーに均等に分ける」で分けたリスト（「元の名前 - メンバー名」）の「かける」リードを、全員分まとめて元の未割り当てのリストへ戻す。ジャッジは各メンバーに残す（2026-11-29 田中さん）
 //   未割り当てに戻す（2026-11-29 田中さん「毎回選ぶのは面倒。戻すリストを固定する設定がほしい」）
 //   戻すリストは「元の名前」で設定しておく（全員共通）。ボタンを押すと、全員の持っているリストのうち、元の名前が設定にあるものの「かける」リードを戻す。ジャッジは残す
+//   戻すのは「種類」（各メンバーのページのリスト別に並ぶ新卒リスト・未分類リストなど）で選ぶ（2026-11-29 田中さん）
 function nmReturnCands() {
-  const sa = (_nmStage && _nmStage.all) || {}; const blB = sa.byListB || {};
-  const kak = (id) => Number((blB[String(id)] || {}).kakeru || 0);
-  const mems = []; const byBase = new Map();
+  const sa = (_nmStage && _nmStage.all) || {};
+  const mems = []; const byKind = new Map(NM_LIST_KINDS.map((x) => [x[0], { kind: x[0], n: 0, who: {} }]));
   for (const nm of [...NM_SALES, ...NM_INSIDE]) {
     const m = [..._nmMemByEmail.values()].find((x) => String(x.name || "").startsWith(nm) && String(x.email || "").includes("@"));
     if (!m) continue;
-    const em = String(m.email).toLowerCase(), suf = ` - ${m.name}`; mems.push({ email: em, name: m.name });
-    for (const x of [..._nmLists, ..._nmHiddenLists]) {
-      if (String(x.owner || "").trim().toLowerCase() !== em) continue;
-      const n0 = String(x.name || ""); const base = n0.endsWith(suf) ? n0.slice(0, -suf.length) : n0;
-      const o = byBase.get(base) || { base, n: 0, who: {} }; o.n += kak(x.id); o.who[m.name] = (o.who[m.name] || 0) + kak(x.id); byBase.set(base, o);
+    const em = String(m.email).toLowerCase(); mems.push({ email: em, name: m.name });
+    for (const [k, v] of Object.entries((sa.byOwnerKind || {})[em] || {})) {
+      const o = byKind.get(k) || { kind: k, n: 0, who: {} }; const n = Number(v.kakeru || 0);
+      o.n += n; if (n) o.who[m.name] = (o.who[m.name] || 0) + n; byKind.set(k, o);
     }
   }
-  return { mems, cands: [...byBase.values()] };
+  return { mems, cands: [...byKind.values()] };
 }
 async function nmReturnSettings() {
   const { cands } = nmReturnCands();
   let cur = []; try { cur = ((await fetch("/api/calls/return-lists").then((r) => r.json())) || {}).names || []; } catch {}
-  const all = [...cands]; for (const c of cur) if (!all.some((x) => x.base === c)) all.push({ base: c, n: 0, who: {} });
-  all.sort((a, b) => (cur.includes(b.base) - cur.includes(a.base)) || (b.n - a.n) || a.base.localeCompare(b.base, "ja"));
+  const PAST = ["過去失注リスト"];
+  const row = (c) => `<label class="kc-flt-row"><input type="checkbox" value="${esc(c.kind)}"${cur.includes(c.kind) ? " checked" : ""} /><span title="${esc(Object.entries(c.who).map(([k, v]) => `${k} ${v}`).join("・"))}">${esc(c.kind)}</span><span style="margin-left:auto;color:#3d544b">${c.n.toLocaleString()}件</span></label>`;
+  const sec = (t, ls) => ls.length ? `<div style="margin:8px 0 2px;font-weight:700;color:#0d5b47">${t}</div>${ls.map(row).join("")}` : "";
   const md = openModal("未割り当てに戻すリストの設定", `
-    <div class="note" style="margin-bottom:6px">「未割り当てに戻す」を押したときに戻すリストを選んでおきます（全員共通）。「元の名前 - メンバー名」のリストは、元の名前で選びます。件数はいまメンバーが持っている「かける」の数です。</div>
-    <div class="kc-flt-list" style="max-height:55vh;overflow:auto">${all.map((c) => `<label class="kc-flt-row"><input type="checkbox" value="${esc(c.base)}"${cur.includes(c.base) ? " checked" : ""} /><span title="${esc(Object.entries(c.who).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join("・"))}">${esc(c.base)}</span><span style="margin-left:auto;color:#3d544b">${c.n.toLocaleString()}件</span></label>`).join("") || '<div class="note">メンバーが持っているリストがありません</div>'}</div>
+    <div class="note" style="margin-bottom:6px">「未割り当てに戻す」を押したときに戻すリストの種類を選んでおきます（全員共通）。各メンバーのページの「リスト別」に並ぶ種類と同じです。件数は、いまメンバー全員が持っている「かける」の合計です。</div>
+    <div class="kc-flt-list" style="max-height:55vh;overflow:auto">${sec("新規リスト", cands.filter((c) => !PAST.includes(c.kind)))}${sec("過去失注リスト", cands.filter((c) => PAST.includes(c.kind)))}</div>
     <div class="kc-modal-foot"><button type="button" class="btn" id="rsOk">保存する</button></div>`);
   md.el.querySelector("#rsOk").addEventListener("click", async () => {
     const names = [...md.el.querySelectorAll("input[type=checkbox]")].filter((b) => b.checked).map((b) => b.value);
     try {
       const r = await fetch("/api/calls/return-lists", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ names }) });
       const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "保存できませんでした");
-      md.close(); const st = $("nmDistSt"); if (st) st.textContent = `戻すリストを ${names.length}個に設定しました`;
+      md.close(); const st = $("nmDistSt"); if (st) st.textContent = `戻すリストを「${names.join("・") || "なし"}」に設定しました`;
     } catch (e) { alert(`${e.message}\n時間をおいてもう一度押してください。`); }
   });
 }
@@ -8925,16 +8925,16 @@ async function nmReturnAll() {
   let names = []; try { names = ((await fetch("/api/calls/return-lists").then((r) => r.json())) || {}).names || []; } catch {}
   if (!names.length) { alert("戻すリストがまだ決まっていません。隣の「戻すリストの設定」で選んでください。"); return nmReturnSettings(); }
   const { mems, cands } = nmReturnCands();
-  const hit = cands.filter((c) => names.includes(c.base) && c.n > 0);
+  const hit = cands.filter((c) => names.includes(c.kind) && c.n > 0);
   const total = hit.reduce((a, c) => a + c.n, 0);
   if (!total) { if (st) st.textContent = "設定したリストに、戻す「かける」リードがありません"; return; }
-  if (!confirm(`設定したリストの「かける」リード（約${total.toLocaleString()}件）を、全員分まとめて未割り当てに戻します。ジャッジは各メンバーに残します。\n\n${hit.map((c) => `・${c.base}　${c.n.toLocaleString()}件`).join("\n")}\n\nよろしいですか？`)) return;
+  if (!confirm(`各メンバーの次のリストの「かける」リード（約${total.toLocaleString()}件・ジャッジ含む数）を、未割り当てに戻します。ジャッジは各メンバーに残します。\n\n${hit.map((c) => `・${c.kind}　${c.n.toLocaleString()}件`).join("\n")}\n\nよろしいですか？`)) return;
   btn.disabled = true; let moved = 0, kept = 0; const per = [];
   try {
     for (const m of mems) {
       if (!hit.some((c) => c.who[m.name])) continue;
       if (st) st.textContent = `戻しています…（${m.name}）`;
-      const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: m.email, name: m.name, bases: names }) });
+      const r = await fetch("/api/calls/return-unassigned", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: m.email, name: m.name, kinds: names }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(`${m.name}さんの分で止まりました：${d.error || "戻せませんでした"}。もう一度押すと続きから戻せます`);
       moved += Number(d.moved || 0); kept += Number(d.keptJudge || 0); if (d.moved) per.push(`${m.name} ${d.moved}`);
