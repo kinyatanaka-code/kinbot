@@ -340,6 +340,28 @@
   .fl-last{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;background:#FFF9EC;border:1px solid #F3E2B8;border-radius:12px;padding:8px 10px;margin:0 0 10px;font-size:12.5px;color:#6B4E00;}
   .fl-done{background:#F1FAF6;border:1px solid #CDE9E0;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;} .fl-done b{font-size:15px;color:#0d5b47;}
   @media(max-width:760px){.fl-steps{grid-template-columns:repeat(7,minmax(96px,1fr));}}
+  /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
+  .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
+  .mcu-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;}
+  .mcu-card{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 4px;text-align:left;background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;font:inherit;color:var(--c-ink);cursor:pointer;}
+  .mcu-card small{flex:0 0 100%;font-size:12px;font-weight:700;color:var(--c-muted);}
+  .mcu-card b{font-size:22px;font-weight:800;color:var(--c-deep);} .mcu-card span.sub{margin-left:10px;} .mcu-card span{font-size:12px;color:var(--c-muted);}
+  .mcu-card[aria-pressed="true"]{border-color:#1d9e75;box-shadow:0 0 0 2px rgba(29,158,117,.18);background:#F1FAF6;}
+  .mcu-card.static{cursor:default;} .mcu-card.warn b{color:#B4540A;}
+  .mcu-wrap{overflow-x:auto;background:#fff;border:1px solid var(--c-line);border-radius:14px;}
+  .mcu-tbl{width:100%;border-collapse:collapse;font-size:13px;min-width:860px;}
+  .mcu-tbl th{position:sticky;top:0;background:var(--c-bg);text-align:left;border-bottom:1px solid var(--c-line);padding:0;white-space:nowrap;}
+  .mcu-tbl th button{all:unset;cursor:pointer;display:block;padding:8px 10px;font-size:12px;font-weight:800;color:var(--c-deep);}
+  .mcu-tbl th.num button{text-align:right;}
+  .mcu-tbl td{padding:7px 10px;border-bottom:1px solid var(--c-line);vertical-align:top;} .mcu-tbl tr:last-child td{border-bottom:0;}
+  .mcu-tbl td.num{text-align:right;white-space:nowrap;} .mcu-tbl tbody tr:hover{background:var(--c-bg);}
+  .mcu-co{font-weight:800;max-width:300px;} .mcu-co a{color:var(--c-ink);text-decoration:none;display:inline-flex;align-items:center;gap:4px;} .mcu-co a:hover{color:#0d5b47;text-decoration:underline;}
+  .mcu-co a svg{color:#1d9e75;flex:0 0 auto;}
+  .mcu-co a.mcu-web{display:block;font-weight:400;font-size:11.5px;color:var(--c-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;}
+  .mcu-renew,.mcu-won{white-space:nowrap;} .mcu-won small{display:block;font-size:11.5px;}
+  .mcu-tag{display:inline-block;margin-left:6px;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;background:var(--c-soft);color:var(--c-deep);}
+  .mcu-tag.over{background:#FDEBDD;color:#B4540A;} .mcu-tag.this{background:#E1F5EC;color:#0d5b47;}
+  .mcu-dim{color:var(--c-muted);} .mcu-note{font-size:12px;color:var(--c-muted);margin:10px 2px 0;line-height:1.6;}
 </style>
 </head>
 <body>
@@ -352,6 +374,8 @@
     <a class="side-item" data-go="call"><span class="side-ico ico-phone"></span><span class="side-label">MOCHICALL</span></a>
     <a class="side-item" data-go="list"><span class="side-ico ico-assign"></span><span class="side-label">リスト管理</span></a>
     <a class="side-item" data-go="apo"><span class="side-ico ico-apo"></span><span class="side-label">アポイント</span></a>
+    <!-- 顧客リスト：MOCHICA を使っている会社（SF の取引先が「ユーザー」）の一覧（2026-11-30 福井さん） -->
+    <a class="side-item" data-go="cust"><span class="side-ico ico-cust"></span><span class="side-label">顧客リスト</span></a>
     <!-- ダッシュボード：商談プロセスの計画と実績のずれ。開くたびに SF・Zoom Phone・シフト表を読む（2026-11-17 福井） -->
     <a class="side-item" data-go="dash"><span class="side-ico ico-ana"></span><span class="side-label">ダッシュボード</span></a>
     <div class="side-sep"></div>
@@ -408,6 +432,8 @@
     <section data-pane="dash" hidden><iframe id="mcDashFrame" title="ダッシュボード" data-src="/mcdash.html?v=20261123est" style="width:100%;height:calc(100vh - 96px);min-height:600px;border:0;background:transparent;display:block"></iframe></section>
     <!-- MOCHICALL で取ったアポの一覧（2026-11-26 福井さん）。中身は mccall.js の mcApoView が入れる -->
     <section data-pane="apo" hidden><div id="mcApoBox" class="mca"></div></section>
+    <!-- 顧客リスト（2026-11-30 福井さん）。中身は mccust.js の mcCustView が入れる -->
+    <section data-pane="cust" hidden><div id="mcCustBox" class="mca"></div></section>
     <section data-pane="doc" hidden><div class="mc-box"><h2>DOC の議事録（見るだけ）</h2>
       <p class="mc-note">DOC の商談の議事録は、商談履歴で見られます（直したり、DOC の Salesforce に書いたりはしません）。</p>
       <p style="margin-top:12px"><a class="mc-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/history.html" target="_blank" rel="noopener">DOC の商談履歴を開く ↗</a></p></div></section>
@@ -436,6 +462,7 @@
   <script src="/mctour.js?v=20261130rpt"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261130rpt"></script>
-  <script src="/mochica.js?v=20261126tl"></script>
+  <script src="/mccust.js?v=20261130cu"></script>
+  <script src="/mochica.js?v=20261130cu"></script>
 </body>
 </html>

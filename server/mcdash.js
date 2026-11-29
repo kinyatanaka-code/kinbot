@@ -21,6 +21,7 @@ import { loadPeople } from "./mcpeople.js";
 import { paceRows, BREAK_MIN, RE_PRESS_SEC } from "./mcdashpace.js";
 import { loadCallAna } from "./mccallana.js";
 import { swrCache, sendCached } from "./mcswr.js";
+import { registerMcCust } from "./mccust.js";
 
 // 対象メンバー（2026-11-16 福井さん指定）。key/sf は SF の氏名（空白なし）、zoom は Zoom の表示名（空白なし）
 // team は IS と FS の組の既定（2026-11-23 福井さん：餌取チーム＝森・趙・重永・内藤／斎藤チーム＝小賀坂・大沢・岩浪・足立）。
@@ -385,6 +386,8 @@ function cachedData(cache, asOf, refresh, build) {
 }
 
 export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, readSheet, mochicaSet, isAdmin }) {
+  // 顧客リスト（MOCHICA を使っている会社）も同じ見られる人・同じ SF の読み手なので、ここで一緒に登録する（2026-11-30 福井さん）
+  registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin });
   const deps = { sfQueryAll, readSheet, sfInfo, roster: MCDASH_ROSTER };
   const zoomCache = {};
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));

@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", headers: { "content-type": "application/json" }, ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
-  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", dash: "ダッシュボード", doc: "DOC の議事録", settings: "設定" };
+  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", doc: "DOC の議事録", settings: "設定" };
   const go = (k) => {
     if (!TITLES[k] || k === "home") k = "mtg";   // ホームは一旦しまっている（2026-11-15）
     if (window.__mcCallOnly && k !== "settings") k = "call";   // インターンは架電（と自分の設定）だけ（2026-11-16・11-18）
@@ -20,6 +20,7 @@
     if (k === "mtg") loadMeetings();
     if (k === "list" && window.mcBalesView) window.mcBalesView();   // Bales のリスト（2026-11-15）
     if (k === "call" && window.mcCallView) window.mcCallView();
+    if (k === "cust" && window.mcCustView) window.mcCustView();   // 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）
     if (k === "apo" && window.mcApoView) window.mcApoView();   // MOCHICALL で取ったアポの一覧（2026-11-26 福井さん）   // 架電（2026-11-16 新しく作成）
     { const hr = $("mcHeadR"); if (hr) hr.hidden = k !== "mtg"; }
   };

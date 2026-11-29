@@ -1,0 +1,83 @@
+// SHOBO の顧客リスト：MOCHICA を使っている会社（SF の取引先の状態が「ユーザー」）の一覧（2026-11-30 福井さん）
+//   SF の取引先は事業ごと（Mochica・DOC・BPO など）に分かれているので、レコードタイプ「Mochica」のものだけを出す。
+//   ほかの事業で「ユーザー」の取引先は、数だけ返す（Mochica が0社のとき、絞り方がずれていないか確かめられるように）。
+//   次の更新日は「リピート用」の閉じていない商談の完了予定日、直近の受注は 新規・リピート用（07：更新）・追加商談_MOCHICA から取る。
+//   読むのは開いたとき（10分は控えを返す）。SF の呼び出しは1回あたり3本だけで、自動では回さない。
+
+const TTL = 10 * 60e3;
+const ACCT_SOQL = "SELECT Id, Name, RecordType.Name, Owner.Name, Industry, NumberOfEmployees, BillingState, BillingCity, Website, Phone, account_date__c " +
+  "FROM Account WHERE acount_status__c = 'ユーザー'";
+const USER_ACCT = "AccountId IN (SELECT Id FROM Account WHERE acount_status__c = 'ユーザー')";
+const RENEW_SOQL = `SELECT AccountId, CloseDate, StageName, Amount FROM Opportunity WHERE RecordType.Name = 'リピート用' AND IsClosed = false AND ${USER_ACCT}`;
+const WON_SOQL = "SELECT AccountId, CloseDate, StageName, IsWon, Amount, RecordType.Name FROM Opportunity " +
+  `WHERE RecordType.Name IN ('新規','リピート用','追加商談_MOCHICA') AND (IsWon = true OR RecordType.Name = 'リピート用') AND CloseDate = LAST_N_DAYS:1095 AND ${USER_ACCT}`;
+
+const d10 = (v) => (v ? String(v).slice(0, 10) : "");
+const id15 = (v) => String(v || "").slice(0, 15);
+const num = (v) => (v == null || v === "" || !Number.isFinite(+v) ? null : +v);
+
+async function build(sfQueryAll, sfInfo, owner) {
+  const [accts, renews, wons] = await Promise.all([
+    sfQueryAll(owner, ACCT_SOQL, 50000),
+    // 更新・受注は読めなくても一覧は出す（その列だけ空にして、画面に断りを出す）
+    sfQueryAll(owner, RENEW_SOQL, 50000).catch((e) => { console.warn("[mccust] 更新の商談を読めませんでした:", e.message); return null; }),
+    sfQueryAll(owner, WON_SOQL, 100000).catch((e) => { console.warn("[mccust] 受注の商談を読めませんでした:", e.message); return null; }),
+  ]);
+  const other = {};
+  const rows = [];
+  for (const a of accts) {
+    const rt = (a.RecordType && a.RecordType.Name) || "（レコードタイプなし）";
+    if (rt !== "Mochica") { other[rt] = (other[rt] || 0) + 1; continue; }
+    rows.push({ id: a.Id, name: a.Name || "", owner: (a.Owner && a.Owner.Name) || "", industry: a.Industry || "", emp: num(a.NumberOfEmployees),
+      pref: a.BillingState || "", city: a.BillingCity || "", web: a.Website || "", phone: a.Phone || "", since: d10(a.account_date__c),
+      renew: "", renewStage: "", won: "", wonAmt: null, wonType: "" });
+  }
+  const by = new Map(rows.map((r) => [id15(r.id), r]));
+  // 次の更新日：閉じていない更新の商談のうち、いちばん近い完了予定日（期限を過ぎて閉じていないものも、そのまま出す＝対応もれに気づけるように）
+  for (const o of renews || []) {
+    const r = by.get(id15(o.AccountId)); const d = d10(o.CloseDate); if (!r || !d) continue;
+    if (!r.renew || d < r.renew) { r.renew = d; r.renewStage = o.StageName || ""; }
+  }
+  // 直近の受注：リピート用は 07：更新 だけを受注として数える（THE MODEL の数え方と同じ）
+  for (const o of wons || []) {
+    const r = by.get(id15(o.AccountId)); const d = d10(o.CloseDate); if (!r || !d) continue;
+    const type = (o.RecordType && o.RecordType.Name) || "";
+    if (type === "リピート用" ? !/^07/.test(o.StageName || "") : !o.IsWon) continue;
+    if (!r.won || d > r.won) { r.won = d; r.wonAmt = num(o.Amount); r.wonType = type === "リピート用" ? "更新" : type === "新規" ? "新規" : "追加"; }
+  }
+  rows.sort((x, y) => x.name.localeCompare(y.name, "ja"));
+  let sfBase = ""; try { sfBase = String((await sfInfo(owner))?.instanceUrl || "").replace(/\/+$/, ""); } catch {}
+  const notes = [];
+  if (!renews) notes.push("更新の商談を SF から読めなかったので、次の更新日は空です。");
+  if (!wons) notes.push("受注の商談を SF から読めなかったので、直近の受注は空です。");
+  return { rows, other, sfBase, notes, at: new Date().toISOString() };
+}
+
+export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin }) {
+  // 見られるのはダッシュボードと同じ人（MOCHICA のメンバーと管理者）。インターンはサーバーの入口で止まる
+  const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
+  const cache = { at: 0, data: null, building: null };
+  app.get("/api/mochica/customers", async (req, res) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+      if (!(await allowed(req))) return res.status(403).json({ error: "顧客リストは MOCHICA のメンバーだけが見られます" });
+      // 「読み直す」でも30秒以内は同じ結果を返す（何度も押して SF を叩きすぎないように）
+      const age = Date.now() - cache.at;
+      const fresh = cache.data && age < (req.query.refresh === "1" ? 30e3 : TTL);
+      if (!fresh) {
+        if (!cache.building) {
+          cache.building = (async () => {
+            const owner = (await sfOperator().catch(() => "")) || (await sfActor(req));
+            const d = await build(sfQueryAll, sfInfo, owner);
+            Object.assign(cache, { at: Date.now(), data: d });
+            return d;
+          })().finally(() => { cache.building = null; });
+        }
+        await cache.building;
+      }
+      res.json(cache.data);
+    } catch (e) { res.status(500).json({ error: "SF から顧客を読めませんでした：" + String(e.message || e).slice(0, 200) }); }
+  });
+}
+
+export { build as _build };   // 確かめ（dev）用
