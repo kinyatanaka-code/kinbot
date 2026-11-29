@@ -434,6 +434,42 @@ await t("手持ちの上限：手で追加しても300件を超える分は足�
   assert.equal(j3.n, 1); assert.equal(j3.over, 0, JSON.stringify(j3));
 });
 
+// ---------- BALES のナーチャリングを全件 SHOBO のリストへ（2026-11-30 福井さん「全件移行。300件を超えても所有者のまま」） ----------
+await t("全件移行：MOCHICALL を使っていない所有者（重永さん）にも担当で渡し、所有者が kinbot に居ない・未割り振りの分も担当を変えずにトークのあるリストへ移す。対象外は入れない", async () => {
+  const NV = [
+    ["nv1", "森 康晴", { lastLeadStageName: "03：コネクト情報獲得" }],                                 // 使っている人 → 本人の担当
+    ["nv2", "重永 浩汰", { lastLeadStageName: "04：ジャッジ" }],                                       // まだ使っていない人 → 本人の担当
+    ["nv3", "", { lastLeadStageName: "01：新規", callResult: "担当者接触：営業フォロー" }],             // 未割り振り・営業フォローだけ → 担当なしで引き継ぎのリストへ
+    ["nv4", "福井 聖", { lastLeadStageName: "01：新規", "nextActions.0.id": "9", "nextActions.0.isDone": "false", "nextActions.0.reservedAt": new Date(Date.now() + 3 * 86400e3).toISOString() }],   // kinbot に居ない所有者・次回アクションだけ（保管のリストにある）
+    ["nv5", "森 康晴", { lastLeadStageName: "01：新規", callResult: "担当者接触：お断り" }],           // ナーチャリングでない → 入れない
+  ];
+  for (const [k, owner, extra] of NV) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,$2,$3,$4,2)`,
+    [LK, k, JSON.stringify({ companyName: `株式会社 全件${k}`, companyTel1: `03-7777-00${k.slice(2)}`, operatorName: owner, ...extra }), run]);
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,'株式会社 全件nv4','03-7777-004')`, [STOCK, `${LK}|nv4`]);
+  const dry = await call(A, "GET", "/api/mccall/nurture-handover");
+  assert.ok(dry.plan && dry.plan.add >= 3, JSON.stringify(dry).slice(0, 500));
+  assert.equal((await hk("nv1")).length, 0, "下見なのに入っている");
+  const j = await call(A, "POST", "/api/mccall/nurture-handover");
+  assert.ok(!j.error && j.list, JSON.stringify(j).slice(0, 500));
+  const HID = j.list, SHIGE = INTERNS[2].email;
+  const [a1] = await hk("nv1"), [a2] = await hk("nv2"), [a3] = await hk("nv3"), [a4] = await hk("nv4");
+  assert.equal(a1.assigned_to, MORI); assert.equal(a1.list_id, HID);
+  assert.equal(a2 && a2.assigned_to, SHIGE, "まだ使っていない所有者に渡っていない");
+  assert.ok(a3, "未割り振りの分が入っていない"); assert.equal(a3.assigned_to, null); assert.equal(a3.list_id, HID);
+  assert.equal(a4.list_id, HID, "保管のリストから移っていない"); assert.equal(a4.assigned_to, null, "kinbot に居ない所有者の分に担当が付いた");
+  assert.ok(new Date(a4.next_at).getTime() > Date.now(), "BALES の次回アクションが写っていない");
+  assert.equal((await hk("nv5")).length, 0, "ナーチャリングでない会社が入っている");
+  const j2 = await call(A, "POST", "/api/mccall/nurture-handover");
+  assert.equal(j2.added, 0, "2回目で増えた"); assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE src_key LIKE $1`, [`${LK}|nv%`])).rows[0].count, 4);
+  const m = await call(A, "GET", "/api/mccall/nurture-map");
+  const row = (o, d) => m.rows.find((r) => r.startsWith(`${o}|${d}|`));
+  assert.ok(row("森 康晴", "森 康晴"), JSON.stringify(m.rows));
+  assert.ok(row("重永 浩汰", "重永　浩汰"), JSON.stringify(m.rows));
+  assert.ok(row("未割り振り", "担当なし（SHOBO のリスト）"), JSON.stringify(m.rows));
+  assert.ok(row("福井 聖", "担当なし（SHOBO のリスト）"), JSON.stringify(m.rows));
+  await assert.rejects(() => call(MORI, "GET", "/api/mccall/nurture-map"), /403/);
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

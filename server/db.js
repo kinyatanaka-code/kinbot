@@ -13479,17 +13479,22 @@ export async function mcBalesSources(listKey, { col = "", val = null } = {}) {
 //   next_at＝終わっていない次回アクションのいちばん早い日時（無ければ null）
 //   2026-11-26 福井さん「今週は移行期間。週末に BALES のコネクト情報獲得とジャッジを丸ごと MOCHICALL へ（所有者の担当のまま）」：
 //   引き継ぐのはステージがジャッジかコネクト情報（獲得）のものだけにした（営業フォロー・次回アクションだけのものは、手持ち300件の補充で配る）
+//   2026-11-30 福井さん「BALES のナーチャリングは全件 SHOBO のリストに移行」：移行期間が終わったので、11/25 と同じ範囲
+//   （ジャッジ・コネクト情報・営業フォロー・資料送付・終わっていない次回アクション）に戻した
 export async function mcNurtureTargets(listKey, col) {
   if (!pool) return []; await ensureMcBales();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l || !l.run_at) return [];
   const na = (i) => `r.data->>('nextActions.' || ${i} || '.reservedAt')`;
   return (await pool.query(`SELECT r.row_key, ${colX(col, "$3", "r.")} AS owner, r.hot, r.sf->'lead'->>'id' AS lid,
       r.data->>'companyName' AS company, COALESCE(NULLIF(r.data->>'companyTel1',''), r.data->>'personalTel') AS phone, r.data->>'targetName' AS person,
+      r.data->>'lastLeadStageName' AS stage, r.data->>'callResult' AS cres,
       (SELECT min(CASE WHEN ${na("i")} ~ '^\\d{4}-\\d{2}-\\d{2}T' THEN (${na("i")})::timestamptz END) FROM generate_series(0, 29) i
         WHERE COALESCE(r.data->>('nextActions.' || i || '.isDone'), 'false') <> 'true') AS next_at
     FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND r.dup_of IS NULL AND NOT ${BALES_MCU}
       AND ${BST.replace(/data/g, "r.data")} !~ '(アーカイブ|リサイクル)'
-      AND ${BST.replace(/data/g, "r.data")} ~ '(ジャッジ|コネクト情報)'`, [listKey, l.run_at, col])).rows;
+      AND (${BST.replace(/data/g, "r.data")} ~ '(ジャッジ|コネクト情報)' OR ${BCR.replace(/data/g, "r.data")} ~ '(営業フォロー|資料送付)'
+        OR EXISTS (SELECT 1 FROM generate_series(0, 29) i WHERE ${na("i")} ~ '^\\d{4}-\\d{2}-\\d{2}T'
+          AND COALESCE(r.data->>('nextActions.' || i || '.isDone'), 'false') <> 'true'))`, [listKey, l.run_at, col])).rows;
 }
 export async function mcBalesValues(listKey, col, { stg = "", blank = false } = {}) {
   if (!pool) return []; await ensureMcBales();

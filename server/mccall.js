@@ -2230,6 +2230,9 @@ export function registerMcCall(app, deps) {
   //     90日より前に過ぎた予定は「予定なし」と同じ扱いにする（何年も前の予定が毎日先頭に来ないように）
   //   ・お断り・アポ獲得も含める。MOCHICALL で終わったリード・キャリミキのリストのリード・アプローチ禁止は動かさない
   //   入れ先は、トークを写した「BALES 引き継ぎ（ナーチャリング）」のリスト（今日かけるリストにあるものは、そのまま置く）。
+  //   2026-11-30 福井さん「BALES のナーチャリングは全件 SHOBO のリストに移行。300件を超えても所有者のまま」：
+  //   MOCHICALL をまだ使っていない MOCHICA の人にも所有者の担当で引き継ぐ。当たる人がいない所有者・未割り振りの分も、
+  //   担当は変えずにトークのあるリストへ移す（引き継ぎに手持ち300件の上限は効かせない。上限は補充・手での追加に効く）
   //   新しい定期処理は足さず、BALES の見張り・取り込みが届いたとき（applyBalesCalls の続き）と、起動のあと1回だけ動く。AI・有料 API は使わない
   const HANDOVER_LIST_NAME = "BALES 引き継ぎ（ナーチャリング）";
   const HANDOVER_STALE_DAYS = 90;
@@ -2247,7 +2250,9 @@ export function registerMcCall(app, deps) {
     return _handoverListP;
   }
   // BALES の所有者 → 引き継ぐ人（メール）。MOCHICALL を使っている人だけ。同じ所有者に2人当たるときは引き継がない
-  async function handoverOwners(bm) {
+  //   all（2026-11-30 福井さん「BALES のナーチャリングは全件 SHOBO のリストに。300件を超えても所有者のまま」）：
+  //   MOCHICALL をまだ使っていない MOCHICA の人（名簿・インターン）にも当てる。同じ所有者に2人当たるときは、使っている人が1人ならその人
+  async function handoverOwners(bm, { all = false } = {}) {
     const vals = await mcBalesValues(bm.listKey, bm.col).catch(() => []);
     const every = await everyoneNames();
     const reg = await loadPeople().catch(() => new Map());
@@ -2256,14 +2261,17 @@ export function registerMcCall(app, deps) {
     const since = new Date(Date.now() + 9 * 3600e3 - 14 * 86400e3).toISOString().slice(0, 10);
     const active = new Set((await P().query(`SELECT DISTINCT lower(caller) AS e FROM mc_call_logs WHERE caller IS NOT NULL AND created_at >= now() - interval '60 days'
       UNION SELECT DISTINCT lower(assigned_to) FROM mc_call_leads WHERE assigned_to IS NOT NULL AND today_day >= $1`, [since])).rows.map((r) => r.e));
+    const mc = all ? await mochicaSet().catch(() => new Set()) : new Set();
     const claim = new Map();
     for (const x of await listUsers().catch(() => [])) {
-      const e = String((x && x.email) || "").toLowerCase(); if (!e || !active.has(e)) continue;
+      const e = String((x && x.email) || "").toLowerCase(); if (!e) continue;
+      if (!active.has(e) && !(all && (mc.has(e) || (await isMcIntern(e).catch(() => false))))) continue;
       const forms = new Set([foldPersonName(x.name)].filter(Boolean));
       for (const p of MCDASH_ROSTER.is) if (rosterEmailOf(reg, "is", p.sf) === e || rosterHit(x.name, [p])) for (const f of rosterForms(p)) forms.add(f);
       const o = pickBalesOwner(forms, vals, every); if (o) claim.set(o, [...(claim.get(o) || []), e]);
     }
-    return new Map([...claim].filter(([, es]) => es.length === 1).map(([o, es]) => [o, es[0]]));
+    const one = (es) => { if (es.length === 1) return es[0]; const a = es.filter((e) => active.has(e)); return a.length === 1 ? a[0] : null; };
+    return new Map([...claim].map(([o, es]) => [o, one(es)]).filter(([, e]) => e));
   }
   // dry＝数えるだけ（管理者の下見）。戻り値は所有者ごとの件数と、どう扱ったかの内訳
   let _handoverAt = 0, _handoverRun = null;
@@ -2277,7 +2285,7 @@ export function registerMcCall(app, deps) {
       const hid = dry ? ((await P().query(`SELECT id FROM mc_call_lists WHERE handover_src AND NOT closed AND biz=$1 LIMIT 1`, [BIZ])).rows[0] || {}).id || 0 : await handoverList();
       if (hid == null) return { error: `「${HANDOVER_LIST_NAME}」が閉じているので引き継いでいません` };
       const tid = await todayList().catch(() => null);
-      const owners = await handoverOwners(bm);
+      const owners = await handoverOwners(bm, { all: true });
       const rows = await mcNurtureTargets(bm.listKey, bm.col);
       await banListOrStop();
       const now = Date.now(), staleMs = HANDOVER_STALE_DAYS * 86400e3, day = todayDay();
@@ -2299,10 +2307,18 @@ export function registerMcCall(app, deps) {
         if (c.done) return tally(o, "done");
         if (c.product === "careermixer") return tally(o, "careermixer");
         const k = `${c.src}\u0000${c.src_key}`; if (seenKey.has(k)) return tally(o, "same"); seenKey.add(k);
+        const needMove = c.list_id !== tid && (c.stock || c.closed || !cl.has(c.list_id));
+        //   当たる人がいない所有者（kinbot に居ない人・未割り振り）の分（2026-11-30 全件移行）：担当は今のまま、
+        //   トークの無いリスト（BALES：すべてのリード）・閉じたリストにあるものだけ引き継ぎのリストへ移す（＝SHOBO のリストからかけられる・配れる）
+        if (!u) {
+          if (!needMove && c.handover_at && c.handover_owner === o) return tally(o, "kept");
+          if (c.busy) return tally(o, "busy");
+          up.push({ id: c.id, a: c.assigned_to || null, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
+          return tally(o, needMove ? "movedNoOwner" : "markedNoOwner");
+        }
         const ownerChanged = c.handover_at && c.handover_owner !== o;
         const takeOver = !c.handover_at || ownerChanged || !c.assigned_to;
         const busyOther = (c.busy && String(c.locked_by || "").toLowerCase() !== u) || (c.assigned_to && c.assigned_to !== u && c.today_day === day);
-        const needMove = c.list_id !== tid && (c.stock || c.closed || !cl.has(c.list_id));
         if (!takeOver && !needMove) return tally(o, c.assigned_to === u ? "kept" : "keptOther");
         if (busyOther) return tally(o, "busy");   // ほかの人が開いている・今日の分でかけている：次の回にする
         up.push({ id: c.id, a: takeOver ? u : c.assigned_to, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
@@ -2310,7 +2326,6 @@ export function registerMcCall(app, deps) {
       };
       for (const r of rows) {
         const o = String(r.owner || "").trim() || "（未割り振り）", u = owners.get(o);
-        if (!u) { tally(o, o === "（未割り振り）" ? "noOwner" : "notUsing"); continue; }
         if (approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.lid })) { tally(o, "banned"); continue; }
         const id = map.get(`${bm.listKey}|${r.row_key}`), c = id ? cur.get(id) : null;
         const [nAt, nWhy] = nextOf(r);
@@ -2375,6 +2390,41 @@ export function registerMcCall(app, deps) {
     console.log(`[mccall] ナーチャリングの引き継ぎを動かしました by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));
+  // 移行の把握図（2026-11-30 福井さん「BALES からの移行把握図解を今回も」）：BALES のナーチャリング1件ずつが MOCHICALL でどこにあるかを数える（読むだけ）。
+  //   行＝「BALES の所有者|行き先|件数|今かけられる|掛け直し待ち|終わった|引き継ぎのリスト|今日かけるリスト|コネクト|ジャッジ|営業フォロー・資料送付|次回アクションだけ」
+  //   行き先＝担当者の名前／担当なし（SHOBO のリスト）／担当なし・トークなし（止まっている）／キャリミキ／アプローチ禁止／MOCHICALL に無い
+  async function nurtureMap() {
+    const bm = await balesMain(); if (!bm) return { error: "BALES の主のリストがありません" };
+    const rows = await mcNurtureTargets(bm.listKey, bm.col);
+    await banListOrStop();
+    const sks = rows.map((r) => `${bm.listKey}|${r.row_key}`);
+    const leads = new Map((sks.length ? (await P().query(`SELECT c.src_key, d.done, d.assigned_to, d.next_at, d.list_id, l.product, l.stock, l.closed, l.handover_src, l.today_src
+        FROM mc_call_leads c JOIN mc_call_leads d ON d.id = COALESCE(c.dup_of, c.id) JOIN mc_call_lists l ON l.id = d.list_id
+        WHERE c.src = 'bales' AND c.src_key = ANY($1) ORDER BY (c.dup_of IS NULL)`, [sks])).rows : []).map((r) => [r.src_key, r]));
+    const callable = await listsWithTalk([...new Set([...leads.values()].map((c) => c.list_id))]);
+    const names = await nameMap(), now = Date.now();
+    const agg = new Map(), eg = new Map();
+    for (const r of rows) {
+      const o = String(r.owner || "").trim() || "未割り振り", c = leads.get(`${bm.listKey}|${r.row_key}`);
+      const stg = /コネクト情報/.test(r.stage || "") ? 0 : /ジャッジ/.test(r.stage || "") ? 1 : /(営業フォロー|資料送付)/.test(r.cres || "") ? 2 : 3;
+      let d;
+      if (approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.lid })) d = "アプローチ禁止";
+      else if (!c) d = "MOCHICALL に無い";
+      else if (c.product === "careermixer") d = "キャリミキ";
+      else if (c.assigned_to) d = names.get(String(c.assigned_to).toLowerCase()) || "kinbot外の人";
+      else d = !c.closed && !c.stock && callable.has(c.list_id) ? "担当なし（SHOBO のリスト）" : "担当なし・トークなし（止まっている）";
+      const k = `${o}|${d}`, x = agg.get(k) || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      x[0]++;
+      if (c) { if (c.done) x[3]++; else if (c.next_at && new Date(c.next_at).getTime() > now) x[2]++; else x[1]++; if (c.handover_src) x[4]++; if (c.today_src) x[5]++; }
+      x[6 + stg]++; agg.set(k, x);
+      const e = eg.get(k) || []; if (e.length < 5 && r.company) { e.push(r.company); eg.set(k, e); }
+    }
+    const hold = (await P().query(`SELECT lower(assigned_to) AS e, count(*) FILTER (WHERE NOT done) AS n FROM mc_call_leads WHERE biz=$1 AND assigned_to IS NOT NULL GROUP BY 1`, [BIZ])).rows
+      .map((r) => `${names.get(r.e) || "kinbot外の人"}|${Number(r.n)}`);
+    return { at: new Date().toISOString(), list: bm.listKey, targets: rows.length, on: !!(await getSettings().catch(() => ({}))).mcHandoverOn,
+      rows: [...agg].sort((a, b) => b[1][0] - a[1][0]).map(([k, x]) => `${k}|${x.join("|")}`), eg: Object.fromEntries(eg), mcHold: hold };
+  }
+  app.get("/api/mccall/nurture-map", adminOnly(async (req, res) => { res.json({ ok: true, ...(await nurtureMap()) }); }));
   // ---- 今日かける100件の選び方（2026-11-26 福井さん「全力でアポ・バランス・コールド育成の3つ。選び方は管理者だけが決める」） ----
   //   人（リスト管理の所有者の名前）ごとに settings.mcTodayMode に残す。決めていない人はバランス。
   //   変えたら次に今日の分を作るとき（翌朝）から効く。rebuild を付けると、その人の今日の分を今すぐ作り直す
