@@ -8503,7 +8503,7 @@ function nmRenderCards() {
         const owners = [...new Set(ev3.map((x) => String(x.owner || "")).filter(Boolean))];
         //   同じ人がメールと名前の両方で持ち主になっていることがあるので、名字が合う持ち主を全部まとめる
         const findOwners = (nm) => owners.filter((o) => String(nmMemberName(o) || "").startsWith(nm));
-        const card = (nm) => { const ows = findOwners(nm); if (!ows.length) return "";
+        const card = (nm, isIn) => { const ows = findOwners(nm); if (!ows.length) return "";
           const ls = ev3.filter((x) => ows.includes(String(x.owner || "")));
           const ow = ows.slice().sort((a, b) => ev3.filter((x) => x.owner === b).length - ev3.filter((x) => x.owner === a).length)[0];
           const tot = ls.reduce((s0, x) => s0 + Number((blB[String(x.id)] || {}).kakeru || 0) + Number((blB[String(x.id)] || {}).recycle || 0), 0);   // 分母＝かける＋リサイクル
@@ -8511,14 +8511,14 @@ function nmRenderCards() {
           //   アポ率は、その人がかけた実績（直近3か月・どのリストでかけたかは問わない）（2026-11-29 田中さん「アポ率は実績から」）
           let c0 = 0, ap = 0; const bc = (_nmRates && _nmRates.byCaller) || {};
           for (const [e, r] of Object.entries(bc)) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { c0 += Number(r.calls || 0); ap += Number(r.apos || 0); }
-          return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div>${nmShiftBadge(ows.find((w) => String(w).includes("@")) || ow)}<div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>${(() => { // ナーチャリングの数（その人が担当のもの・今週かける予定）（2026-11-29 田中さん）
+          return `<button type="button" class="nm-card" data-mowners="${esc(ows.join(","))}" data-mname="${esc(nmMemberName(ow) || ow)}"><div class="nm-card-name">${esc(nmMemberName(ow) || ow)}</div>${isIn ? nmShiftBadge(ows.find((w) => String(w).includes("@")) || ow) : ""}<div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${rem.toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${tot.toLocaleString()}件</span></div><div class="nm-card-sub" style="margin-top:4px;font-size:13px;color:#3d544b" title="直近3か月：コール ${c0.toLocaleString()}・アポ ${ap.toLocaleString()}">アポ率 <b style="color:#0d5b47;font-size:16px">${c0 ? (ap / c0 * 100).toFixed(1) : "0.0"}%</b></div>${(() => { // ナーチャリングの数（その人が担当のもの・今週かける予定）（2026-11-29 田中さん）
             let na = 0, nw = 0; for (const [e, v] of Object.entries((_nmNur && _nmNur.byMember) || {})) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { na += Number(v.all || 0); nw += Number(v.week || 0); }
             return `<div class="nm-card-sub" style="margin-top:2px;font-size:12px;color:#3d544b">ナーチャリング <b style="color:#0d5b47;font-size:14px">${na.toLocaleString()}</b>${nw ? `<span style="color:#b4441f;margin-left:4px">今週 ${nw.toLocaleString()}</span>` : ""}</div>`; })()}</button>`; };
         //   出勤の表示は、前と同じ（出勤管理のシフトから：出勤中・これから・終わり・今日はお休み）。インサイドは出勤する人を前に並べ、今日の出勤の人数を出す（2026-11-29 田中さん「前に表示させてたみたいに」）
         const emOf = (nm) => (findOwners(nm).find((w) => String(w).includes("@")) || "");
         const shRank = (nm) => { const sh = nmShiftOf(emOf(nm)); if (!sh) return 9; const nowJ = new Date(Date.now() + 9 * 3600000), n = nowJ.getUTCHours() * 60 + nowJ.getUTCMinutes(); return sh.start == null ? 1 : n < sh.start ? 1 : n <= sh.end ? 0 : 2; };
         const grp = (t, names, isIn) => { const ns = isIn ? names.slice().sort((a, b) => shRank(a) - shRank(b)) : names; const workN = isIn && _nmShift ? names.filter((n) => nmShiftOf(emOf(n))).length : null;
-          return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}${workN != null ? `<span class="nm-sec-shift">今日の出勤 <b>${workN}</b>人${_nmShift.holiday ? `（${esc(_nmShift.holiday)}）` : ""}</span>` : ""}</div><div class="nm-grid">${ns.map(card).join("")}</div>`; };
+          return `<div class="nm-sec-h" style="margin-top:6px;font-size:12px">${t}${workN != null ? `<span class="nm-sec-shift">今日の出勤 <b>${workN}</b>人${_nmShift.holiday ? `（${esc(_nmShift.holiday)}）` : ""}</span>` : ""}</div><div class="nm-grid">${ns.map((n) => card(n, isIn)).join("")}</div>`; };
         if (!_nmShift || _nmShiftDay !== nmTodayStr()) nmLoadShift();
         //   未割り当て（持ち主のいないリスト。共有のアーカイブ・リサイクルは除く）（2026-11-29 田中さん）
         const unCard = (() => { const ls = ev3.filter((x) => !String(x.owner || "").trim() && !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
@@ -8991,7 +8991,7 @@ function nmRenderMemberKinds(body) {
     + (email ? tcard("nurture", "ナーチャリング", nurA.toLocaleString(), "担当のジャッジ・営業フォロー", nurW ? `<span class="nm-zan-lb" style="margin-left:4px;color:#b4441f">今週 ${nurW.toLocaleString()}</span>` : "") : "")
     + tcard("recycle", "リサイクル", rcy.toLocaleString(), "持っているリストのリサイクル（従業員数100〜500）")
     + `</div></div>`;
-  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}${email ? nmShiftBadge(email) : ""}<span class="nm-detail-n">${ev.length} リスト</span></div>${email ? '<button type="button" class="btn" id="mkReturn" style="margin-left:auto">未割り当てに戻す（ジャッジは残す）</button><span class="rev-status" id="mkReturnSt" style="margin-left:8px"></span>' : ""}</div>
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="mkBack">← 戻る</button><div class="nm-detail-title">${esc(nm)}${email && NM_INSIDE.some((n) => String(nm).startsWith(n)) ? nmShiftBadge(email) : ""}<span class="nm-detail-n">${ev.length} リスト</span></div>${email ? '<button type="button" class="btn" id="mkReturn" style="margin-left:auto">未割り当てに戻す（ジャッジは残す）</button><span class="rev-status" id="mkReturnSt" style="margin-left:8px"></span>' : ""}</div>
     ${todayRow}
     <div class="nm-sec"><div class="nm-sec-h">リスト別<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(nm)}さんが持っているリスト。残＝かける、分母＝かける＋リサイクル。アポ率は直近3か月</span></div>${sub("新規リスト", NEW)}${sub("過去失注リスト", PAST)}</div>`;
   $("mkBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
