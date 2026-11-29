@@ -57,7 +57,7 @@ const PASS = "test-pass-1";
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
-  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_SEARCH_GAP_MS: "300",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_SEARCH_GAP_MS: "300",
 });
 
 let n = 0, failed = 0;
@@ -232,10 +232,11 @@ await call(A, "POST", "/api/mccall/cuts", { filters: {} });   // 属性（seg）
 const cutVals = async (k) => { const d = await call(A, "POST", "/api/mccall/cuts", { filters: {} }); return Object.fromEntries(((d.cuts.find((c) => c.k === k) || {}).items || []).map((x) => [x.v, x.n])); };
 
 let picked;
-await t("C1 調べる会社は切り口と同じ範囲（保管のリストは入る・閉じたリストは外す）・同じ会社は1回", async () => {
+await t("C1 調べる会社は全件のリード（保管・閉じたリストも入る）・かけるリストの会社が先・同じ会社は1回", async () => {
   picked = await W.pickCompanies(20);
-  const names = picked.map((x) => x.company).sort();
-  assert.deepEqual(names, ["株式会社テスト製作所", "株式会社住所あり", "株式会社保管だけ"].sort());
+  const names = picked.map((x) => x.company);
+  assert.deepEqual([...names].sort(), ["株式会社テスト製作所", "株式会社住所あり", "株式会社保管だけ", "株式会社閉じた"].sort());
+  assert.equal(names[names.length - 1], "株式会社閉じた", "閉じたリストだけの会社は最後");
   const ts = picked.find((x) => x.company === "株式会社テスト製作所");
   assert.equal(ts.need.pref, true, "電話からの推定だけなので住所が足りない"); assert.equal(ts.need.gyoshu, true);
   const ad = picked.find((x) => x.company === "株式会社住所あり");
@@ -266,12 +267,12 @@ await t("C4 状態の API：項目ごとの埋まり具合と段ごとの結果"
   const d = await call(A, "GET", "/api/mccall/cutweb?fresh=1");
   assert.equal(d.on, false, "デプロイしただけでは動かない");
   const f = Object.fromEntries(d.fields.map((x) => [x.k, x]));
-  assert.equal(f.pref.web, 2); assert.equal(f.pref.src, 1); assert.equal(f.pref.unknown, 1);
+  assert.equal(f.pref.web, 2); assert.equal(f.pref.src, 1); assert.equal(f.pref.unknown, 2);   // 保管だけ・閉じた
   assert.equal(f.gyoshu.web, 2);
   assert.equal(d.today.n, 1); assert.equal(d.today.searched, 1);
   assert.equal(d.steps.find((s) => s.k === "read").ok, 1);
   assert.equal(d.recent[0].company, "株式会社テスト製作所");
-  assert.equal(d.companies, 3);   // 範囲の会社（閉じたリストは除く。2つのリストにあるテスト製作所は1社）
+  assert.equal(d.companies, 4);   // 全件の会社（閉じたリストも入る。2つのリストにあるテスト製作所は1社）
 });
 await t("C5 始める／止めるは管理者だけ", async () => {
   const ng = await call(U, "POST", "/api/mccall/cutweb/switch", { on: true }, { ok: false });
@@ -294,7 +295,7 @@ await t("C5c 状態の API は管理者だけ・MCCALL_CUTWEB=0 のときは1社
   finally { delete process.env.MCCALL_CUTWEB; }
 });
 await t("C6 1社だけ試す：範囲に無い会社は断る・外につながらなくても落ちずに段ごとの結果を返す", async () => {
-  const nf = await call(A, "POST", "/api/mccall/cutweb/try", { company: "株式会社閉じた" }, { ok: false });
+  const nf = await call(A, "POST", "/api/mccall/cutweb/try", { company: "株式会社どこにもない" }, { ok: false });
   assert.equal(nf.status, 404);
   const r = await call(A, "POST", "/api/mccall/cutweb/try", { company: "株式会社保管だけ" });
   assert.equal(r.company, "株式会社保管だけ");

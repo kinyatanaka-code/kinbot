@@ -32,7 +32,8 @@ import { extractEmployeesRegex } from "./companyenrich.js";
 import { lineInHtml } from "./mcxmark.js";
 import { recruitClock, CHECK_V, STALE_DAYS } from "./mcfresh.js";
 import { ensureXd } from "./mcxdata.js";
-import { mynaviEnqueue } from "./mccall.js";
+import { mynaviEnqueue, refreshSeg } from "./mccall.js";
+import { SEG_V } from "./mcseg.js";
 
 const P = () => dbPool();
 const BIZ = "MOCHICA";
@@ -371,14 +372,18 @@ export function ensureCutWeb() {
     await P().query(`CREATE INDEX IF NOT EXISTS ix_mc_cut_web_at ON mc_cut_web(at)`);
     // 自動で回すかどうか（管理者が画面で決める。1行だけ）
     await P().query(`CREATE TABLE IF NOT EXISTS mc_cut_web_ctl (id INT PRIMARY KEY, on_ BOOLEAN NOT NULL DEFAULT false, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`);
+    // 初めて表を作ったときは「調べる」にしておく（2026-11-30 福井さん「デプロイして、全件のリードで実施して」）。
+    //   一度でも管理者が止めた・始めたら、その選び方を守る（ON CONFLICT で上書きしない）。MCCALL_CUTWEB_AUTOSTART=0 なら最初は止めておく
+    if (process.env.MCCALL_CUTWEB_AUTOSTART !== "0") await P().query(`INSERT INTO mc_cut_web_ctl (id, on_, by_user) VALUES (1, true, '初回の起動（福井さん：全件のリードで実施）') ON CONFLICT (id) DO NOTHING`);
     await ensureXd().catch(() => {});
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
 // 企業調査の採用の項目を使ってよいか（mccall.js の RX と同じ決まり：今の募集と確かめた・日が経っていない）
 const RXH = `(CASE WHEN c.research->'check'->>'v' = '${CHECK_V}' AND (c.research->'check'->>'at')::timestamptz > now() - interval '${STALE_DAYS} days' THEN c.research->>'hiring' END)`;
-// 数える・調べる範囲：切り口と同じ（MOCHICA の閉じていないリスト。キャリミキは除く）の、終わっていない・重複でないリード
-const SCOPE = `l.biz = '${BIZ}' AND NOT l.closed AND COALESCE(l.product,'mochica') <> 'careermixer' AND NOT c.done AND c.dup_of IS NULL`;
+// 数える・調べる範囲：MOCHICA の全件のリード（2026-11-30 福井さん「全件のリードで実施して」）。閉じたリスト・かけ終わったリードも入れる（キャリミキと重複は除く）。
+//   調べる順番は、かけるリスト（閉じていないリストの、終わっていないリード）の会社が先（pickCompanies の ORDER BY）
+const SCOPE = `l.biz = '${BIZ}' AND COALESCE(l.product,'mochica') <> 'careermixer' AND c.dup_of IS NULL`;
 // 会社ごとの「足りない」の印（同じ会社のリードのどれか1つでも分かっていれば、分かっているとする）
 const NEED_SQL = {
   pref: `bool_and(COALESCE(c.seg->>'prefBy','') <> '住所')`,
@@ -397,6 +402,10 @@ async function qs(sql, params) {
 //   今日かけるリスト → 1日以内に掛け直す → ホット → 古いリード の順。足りない項目が1つも無い会社は選ばない
 export async function pickCompanies(n, { ckey = "" } = {}) {
   await ensureCutWeb();
+  //   会社名の鍵（seg.ckey）は、リストを開いたときにしか計算されない。閉じたリストなどで計算していないリードがあれば、先に8秒まで埋める（残りは次の回）
+  const stale = (await P().query(`SELECT DISTINCT c.list_id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE ${SCOPE} AND (c.seg IS NULL OR COALESCE((c.seg->>'v')::int,0) < $1) LIMIT 200`, [SEG_V]).catch(() => ({ rows: [] }))).rows.map((x) => x.list_id);
+  if (stale.length) await refreshSeg(stale, { budgetMs: 8000 }).catch((e) => console.error("[mccutweb] 会社名の鍵を計算できませんでした", e.message));
   const p = []; let only = "";
   if (ckey) { p.push(ckey); only = `AND c.seg->>'ckey' = $${p.length}`; }
   const rows = (await qs(`WITH g AS (
@@ -404,14 +413,14 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
         ${Object.entries(NEED_SQL).map(([k, s]) => `${s} AS n_${k}`).join(", ")},
         max(NULLIF(c.info->>'web','')) AS web,
         (array_agg(c.research ORDER BY c.research_at DESC NULLS LAST) FILTER (WHERE c.research IS NOT NULL))[1] AS research,
-        bool_or(l.today_src) AS today, bool_or(c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') AS soon, max(COALESCE(c.hot,0)) AS hot, min(c.id) AS first_id
+        bool_or(NOT l.closed AND NOT c.done) AS open, bool_or(l.today_src AND NOT c.done) AS today, bool_or(c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') AS soon, max(COALESCE(c.hot,0)) AS hot, min(c.id) AS first_id
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
       WHERE ${SCOPE} AND COALESCE(c.company,'') <> '' AND length(COALESCE(c.seg->>'ckey','')) >= 2 ${only}
       GROUP BY 1)
     SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn
     FROM g LEFT JOIN mc_cut_web w ON w.ckey = g.k
     WHERE ${ckey ? "true" : "(w.ckey IS NULL OR w.next_at IS NULL OR w.next_at <= now() OR COALESCE((w.data->>'v')::int,0) < " + WEB_V + ")"}
-    ORDER BY g.today DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
+    ORDER BY g.open DESC, g.today DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
   return rows.map((r) => {
     const R = r.research || {};
     const site = (Array.isArray(R.sources) ? R.sources : []).find((u) => /^https?:/.test(u) && !/gbiz\.go\.jp|mynavi|rikunabi|doda|indeed|en-gage|wantedly|airwork|arwrk|hellowork|townwork|baitoru|kyujinbox|offerbox|onecareer|bizreach|green-japan|type\.jp|en-japan/.test(u)) || "";
@@ -554,7 +563,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     _busy.add(k);   // 選んでいるあいだに自動の調べが同じ会社を取らないよう、先に「調べ中」にする
     try {
       const [t] = await pickCompanies(1, { ckey: k });
-      if (!t) return res.status(404).json({ error: "切り口の範囲（閉じていない MOCHICA のリスト）に、その会社名のリードがありません。会社名を確かめてください" });
+      if (!t) return res.status(404).json({ error: "MOCHICA のリードに、その会社名のリードがありません。会社名を確かめてください" });
       const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out });
     } finally { _busy.delete(k); }
   }));

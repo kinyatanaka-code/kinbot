@@ -236,7 +236,7 @@
     function draw(box) {
       if (!box) return; el = box;
       const head = `<h4>足りない情報の Web 調べ<small class="mc-note" style="margin-left:6px">管理者だけ・AI なし。Web 検索と公式サイトの読み取りで、切り口で「分からない」会社の値を埋める</small></h4>`;
-      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-cwopen>開く（埋まり具合と流れを見る）</button><span class="mc-note">対象はすべてのかけるリスト（閉じていない MOCHICA のリスト）の会社です</span></div>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-cwopen>開く（埋まり具合と流れを見る）</button><span class="mc-note">対象は MOCHICA の全件のリード（閉じたリスト・かけ終わったリードも）の会社です。かけるリストの会社から先に調べます</span></div>`;
         box.querySelector("[data-cwopen]").addEventListener("click", () => { open = true; try { localStorage.setItem("kb_cutweb_open", "1"); } catch {} load(false); }); return; }
       if (!d) { box.innerHTML = `${head}${err ? `<div class="ct-lerr">読めませんでした：${esc(err)}</div><button type="button" class="mt-btn ghost" data-cwre>もう一度</button>` : '<div class="mc-note">数えています…</div>'}`;
         box.querySelector("[data-cwre]")?.addEventListener("click", () => load(true)); if (!err && !busy) load(false); return; }
@@ -258,7 +258,7 @@
           <button type="button" class="mt-btn ghost" data-cwre ${busy ? "disabled" : ""}>${busy ? "読み直しています…" : "読み直す"}</button></div>
         <div class="cw-flow">${flow}</div>
         <div class="ct-tbl"><table><thead><tr><th>項目</th><th>元のデータ・架電・企業調査で分かる</th><th>Web で埋めた</th><th>まだ分からない</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-        <div class="mc-note">件数はリード（すべてのかけるリストの、終わっていない・重複でないもの）。同じ会社は1回だけ調べ、元のデータや架電で分かっている値は上書きしません。採用の情報は今の募集と確かめたものだけ・競合 ATS は公式サイトからのリンクなので「要確認」です。</div>
+        <div class="mc-note">件数は MOCHICA の全件のリード（閉じたリスト・かけ終わったリードも入れ、重複は除く）。同じ会社は1回だけ調べ、元のデータや架電で分かっている値は上書きしません。採用の情報は今の募集と確かめたものだけ・競合 ATS は公式サイトからのリンクなので「要確認」です。</div>
         <div class="ct-row"><input class="ct-inp" data-cwname maxlength="80" placeholder="会社名を入れて1社だけ試す" aria-label="試す会社名" style="flex:1;min-width:160px"><button type="button" class="mt-btn ghost" data-cwtry>1社だけ試す</button></div>
         ${tryErr ? `<div class="ct-lerr">${esc(tryErr)}</div>` : ""}
         ${tried ? `<div class="cw-rc open"><b>${esc(tried.company)}</b>　${valHtml(tried.data || {}) || '<span class="mc-note">埋まった値なし</span>'}${stepsHtml(tried.steps)}</div>` : ""}
@@ -267,7 +267,7 @@
       box.querySelector("[data-cwre]")?.addEventListener("click", () => load(true));
       box.querySelector("[data-cwclose]")?.addEventListener("click", () => { open = false; try { localStorage.setItem("kb_cutweb_open", "0"); } catch {} draw(el); });
       box.querySelector("[data-cwsw]")?.addEventListener("click", async (e) => { const on = e.currentTarget.dataset.cwsw === "1";
-        if (on && !confirm(`すべてのかけるリストの会社を、1日 ${nf(C.daily)}社まで自動で調べ始めます（Web 検索は1日 ${nf(C.search)}社まで・AI は使いません）。\n公式サイトを1社3ページまで読みます。よろしいですか？`)) return;
+        if (on && !confirm(`MOCHICA の全件のリードの会社を、1日 ${nf(C.daily)}社まで自動で調べ始めます（Web 検索は1日 ${nf(C.search)}社まで・AI は使いません）。\n公式サイトを1社3ページまで読みます。よろしいですか？`)) return;
         e.currentTarget.disabled = true; try { await post("/api/mccall/cutweb/switch", { on }); } catch (er) { alert("切り替えられませんでした：" + er.message); } load(true); });
       box.querySelector("[data-cwtry]")?.addEventListener("click", async (e) => { const nm = box.querySelector("[data-cwname]").value.trim(); if (!nm) { alert("会社名を入れてください。"); return; }
         const b = e.currentTarget; b.disabled = true; b.textContent = "調べています…（最大1分）"; tryErr = "";
