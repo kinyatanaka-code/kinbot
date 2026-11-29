@@ -324,7 +324,8 @@ export async function researchMcLeadFree({ company = "", website = "", siteText 
   for (const u of R.mediaUrls) if (sources.length < 5 && !sources.includes(u)) sources.push(u);
   const confirm = [!R.hiring && "採用の予定（新卒・中途）", !R.headcount && "採用人数", !R.media && "使っている求人媒体", "採用のご担当者"].filter(Boolean).join("・");
 
-  const out = { biz, employees, location: (g && g.location) || "", founded: (g && g.founded) || "", hiring: R.hiring, roles: R.roles, headcount: R.headcount,
+  //   site：見つけた公式サイト（インテントの巡回 mcintent.js が読む先。sources だけだと求人媒体の URL と見分けにくいため。2026-11-30）
+  const out = { site: site || "", biz, employees, location: (g && g.location) || "", founded: (g && g.founded) || "", hiring: R.hiring, roles: R.roles, headcount: R.headcount,
     media: R.media, issue: R.issue, hook: R.hook, confirm, sources: [...new Set(sources)].slice(0, 5), how: "free",
     check: { v: CHECK_V, at: at.toISOString(), gradMin: clock.gradMin, media: R.mediaCheck.slice(0, 8), dropped: R.dropped } };
   // 公式 LINE：公式サイトの中 → 検索結果（会社名が出ている LINE の公式ページ）。サイトを読めて、どちらにも無ければ「なし」、読めなければ分からない（入れない）

@@ -24,6 +24,7 @@ import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
 import { notifyPerson } from "./chat.js";
+import { INTENT_ORDER } from "./mcxmark.js";   // インテントの帯（2026-11-30）
 
 const P = () => dbPool();
 const DAY = 86400e3;
@@ -116,7 +117,10 @@ function baseOf(r, seg, mc, now) {
     ats: seg.ats ? "使っている" : null, prefecture: seg.pref || null,
     apo_rate: ap != null && Number.isFinite(ap) ? Math.round(ap * 1000) / 10 : null,
     owner: r.asg || r.hof || r.bo || "未割り振り",
-    intent_band: null, intent_score: null, line_status: null, event: null, reschedule: null, lost_next_days: null,
+    // インテント（2026-11-30。mcintent.js が作り、夜に xd に入る）。採用ページを読めていない会社は NULL（「静か」と混ぜない）
+    intent_band: mc && INTENT_ORDER.slice(0, 3).includes(mc.xint) ? mc.xint : null,
+    intent_score: mc && INTENT_ORDER.slice(0, 3).includes(mc.xint) && mc.xints != null && Number.isFinite(Number(mc.xints)) ? Number(mc.xints) : null,
+    line_status: null, event: null, reschedule: null, lost_next_days: null,
   };
 }
 
@@ -140,7 +144,7 @@ export function flowRun(why = "", deps = {}) {
       after = [rows[rows.length - 1].list_key, rows[rows.length - 1].row_key];
       const keys = rows.map((r) => `${r.list_key}|${r.row_key}`);
       const mc = new Map((await P().query(`SELECT c.src_key, k.done, k.hearing, k.last_at, k.last_outcome, k.next_at, k.next_why, k.apo_p,
-          k.research->>'employees' AS remp, k.research->>'headcount' AS rhc, concat_ws(' ', k.research->>'hiring', k.research->>'roles', k.research->>'media') AS rtxt,
+          k.research->>'employees' AS remp, k.xd->>'intent' AS xint, k.xd->>'intentScore' AS xints, k.research->>'headcount' AS rhc, concat_ws(' ', k.research->>'hiring', k.research->>'roles', k.research->>'media') AS rtxt,
           (${whenHoldSql("k")}) AS whold
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.src = 'bales' AND c.src_key = ANY($1::text[])`, [keys])
         .catch((e) => { console.warn("[mc-flow] MOCHICALL のリードを読めませんでした（BALES の値だけで数えます）", e.message); return { rows: [] }; })).rows.map((x) => [x.src_key, x]));

@@ -46,7 +46,7 @@ export const APO_FEATS = [
   { k: "event", label: "採用イベント" },
   { k: "resch", label: "リスケ" },
   { k: "line", label: "公式 LINE" },
-  { k: "intent", label: "インテント（ASUMO）" },
+  { k: "intent", label: "インテント" },
 ];
 const LABEL = new Map(APO_FEATS.map((f) => [f.k, f.label]));
 

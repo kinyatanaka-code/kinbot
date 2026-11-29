@@ -33,7 +33,7 @@ import { showableResearch, CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企�
 const balesNextWhy = (c, fb = "BALES で入れていた次のコールの予定") => (c?.next_comment ? `BALES 次回アクション：${c.next_comment}`.slice(0, 300) : c?.next_at ? fb : null);
 import { fetchPageText } from "./companyenrich.js";
 import { pickLeadStages, stageOf, stageCode, normCode, autoStage, LEAD_STAGES } from "./mcstage.js";   // リードの状況は基本の7つだけ出す（2026-11-24）
-import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere } from "./mcseg.js";
+import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyOf } from "./mcseg.js";
 import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
@@ -42,6 +42,7 @@ import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, c
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
+import { startIntentSweep, intentState, observeCompany, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
@@ -1353,6 +1354,24 @@ export function registerMcCall(app, deps) {
   }));
   registerMcUsage(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
+  // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：採用ページを1社月1回読む巡回と、管理者が様子を見る口
+  startIntentSweep();
+  app.get("/api/mccall/intent/state", adminOnly(async (req, res) => res.json({ ok: true, ...(await intentState()) })));
+  //   1社だけ今すぐ読む（巡回を待たずに確かめたいとき。管理者だけ）。読んだらその会社のリードの印を作り直す
+  app.post("/api/mccall/intent/check", adminOnly(async (req, res) => {
+    const id = parseInt((req.body || {}).leadId, 10);
+    const lead = id > 0 ? (await P().query(`SELECT id, company, seg, info, data, research->'sources' AS sources, research->>'site' AS rsite FROM mc_call_leads WHERE id=$1`, [id])).rows[0] : null;
+    if (!lead) return res.status(404).json({ error: "そのリードが見つかりません" });
+    const site = siteOfLead(lead), ckey = (lead.seg && lead.seg.ckey) || ckeyOf(lead.company || "");
+    if (!ckey || ckey.length < 2) return res.status(400).json({ error: "会社名が短すぎて、ほかのリストの同じ会社と結べません" });
+    if (!site) return res.status(400).json({ error: "公式サイトが分かりません（企業調査で見つかると読めます）" });
+    await ensureIntent();
+    const r = await observeCompany({ ckey, name: lead.company, site });
+    const ids = [...new Set([id, ...(await P().query(`SELECT id FROM mc_call_leads WHERE seg->>'ckey' = $1 AND dup_of IS NULL`, [ckey])).rows.map((x) => x.id)])];
+    const { refreshXd } = await import("./mcxdata.js"); await refreshXd({ leadIds: ids });
+    const xd = (await P().query(`SELECT xd FROM mc_call_leads WHERE id=$1`, [id])).rows[0]?.xd || {};
+    res.json({ ok: true, site, read: r, intent: { band: xd.intent || null, score: xd.intentScore ?? null, triggers: xd.intentTr || [], why: xd.intentWhy || "", talk: xd.intentTalk || "" } });
+  }));
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });

@@ -17,7 +17,7 @@ import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApp
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, matchLead, leadFields, planCsv, effectiveSource, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
 import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
-import { refreshXd, asumoSync } from "./mcxdata.js";
+import { refreshXd } from "./mcxdata.js";
 import { pickIndustry, industryWordKey } from "./mcindustry.js";
 
 const P = () => dbPool();
@@ -195,13 +195,12 @@ export async function runNightly(getOwner, why = "夜の読み直し", { staleHo
   } catch (e) { st.mqlError = String(e.message).slice(0, 200); console.error("[mcmql] 印を付け直せませんでした", e.message); }
   finally {
     // 外から足した印（失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテント）。夜の処理を増やさないよう、この読み直しの続きで作る（2026-11-29）。
-    //   ASUMO は読み取り先が設定されているときだけ読む。どちらかで失敗しても、ほかは止めない
-    try { st.asumo = await asumoSync(); } catch (e) { st.asumoError = String(e.message).slice(0, 200); console.error("[mcmql] ASUMO のインテントを読めませんでした（前のまま）", e.message); }
+    //   インテントは SHOBO が採用ページを読んで作る（mcintent.js。2026-11-30 に ASUMO の URL から写すのをやめた）。失敗しても、ほかは止めない
     try { st.xd = await refreshXd(); } catch (e) { st.xdError = String(e.message).slice(0, 200); console.error("[mcmql] 外から足した印を作れませんでした", e.message); }
     st.ms = Date.now() - t0; _night = { running: false, last: st };
     const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     await saveSettings({ mccallMqlNightly: { ...cur, last: st } }).catch(() => {});
-    console.log(`[mcmql] ${why}：SF のリード ${st.sfx ? `${st.sfx.read}件（見つからない ${st.sfx.missing}・${st.sfx.batches}回）` : "読まず"}・取引先 ${st.accts ? st.accts.n : "-"}件・印 ${st.mql ?? "-"}件・外の印 ${st.xd ? st.xd.n : "-"}件・ASUMO ${st.asumo ? (st.asumo.skipped ? "読まず" : `${st.asumo.got}社`) : "-"}・${Math.round(st.ms / 1000)}秒${st.error || st.sfxError ? `（${st.error || st.sfxError}）` : ""}`);
+    console.log(`[mcmql] ${why}：SF のリード ${st.sfx ? `${st.sfx.read}件（見つからない ${st.sfx.missing}・${st.sfx.batches}回）` : "読まず"}・取引先 ${st.accts ? st.accts.n : "-"}件・印 ${st.mql ?? "-"}件・外の印 ${st.xd ? st.xd.n : "-"}件・インテント ${st.xd && st.xd.intents != null ? `${st.xd.intents}社` : "-"}・${Math.round(st.ms / 1000)}秒${st.error || st.sfxError ? `（${st.error || st.sfxError}）` : ""}`);
   }
   return st;
 }

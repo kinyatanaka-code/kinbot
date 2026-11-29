@@ -1,17 +1,17 @@
-// 足りないデータの取り込み（Item 14）と SF 一括立ち上げの管理画面（Item 12）を、本物のサーバーと手元のデータベース・偽の SF・偽の ASUMO で通す試験（2026-11-29 福井さん）
+// 足りないデータの取り込み（Item 14）と SF 一括立ち上げの管理画面（Item 12）を、本物のサーバーと手元のデータベース・偽の SF・偽の会社のサイトで通す試験（2026-11-29 福井さん）
 //
 // 何を確かめるか：
 //   1. 夜の読み直しで、失注の次回アクション日・失注理由（中）・採用人数・前回の結果と、キャンペーンメンバー（子の問い合わせ）を一緒に読む（SF の回数は増えない）。
 //      キャンペーンが読めない組織では子の問い合わせだけ外して読み直す
 //   2. 外から足した印（xd）：失注の次回アクション日（入力ミスの疑い）・採用イベント（参加／申込のみ）・リスケ（新しい日程あり／日程未確定／リスケで未商談）・
-//      公式 LINE（企業調査・聞いた答え）・SF の採用人数・ASUMO のインテント（会社名の鍵で結ぶ・鍵を送る・続きを読む）
+//      公式 LINE（企業調査・聞いた答え）・SF の採用人数・インテント（2026-11-30 から ASUMO の URL ではなく SHOBO が採用ページを読む：前回比でシグナル・robots.txt を守る・会社名の鍵で結ぶ・管理者が1社だけ今すぐ読む）
 //   3. 「切り口で見る」で上の切り口が数えられ（まだ無い → 本番で数えられる／一部だけ）、条件で絞れる。予算検討時期（㉖）が「来月」に出て、時期待ちにも効く
 //   4. アポ確率の材料（featuresOf）に新しい印が入る
 //   5. 生リードの段に DOC の取り込みが出る
 //   6. SF 立ち上げ：業種を決まりで寄せる・寄せられないものは要確認（言葉ごとに直せる）・実行は MCCALL_SF_LAUNCH=1 のときだけ・上限の件数で止まる・途中で止められる・
 //      レコードタイプは必ず「Mochica（リード）」
 //
-// 本番に何も届かないように：データベースは手元の PGlite（メモリの中だけ）。外への通信は Node の入口で全部断る（ASUMO も手元の偽物）。鍵の入った環境変数は消す。
+// 本番に何も届かないように：データベースは手元の PGlite（メモリの中だけ）。外への通信は Node の入口で全部断る（会社のサイトも手元の偽物）。鍵の入った環境変数は消す。
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ（dev/demo など）> node dev/mcxdata_flow_test.mjs
 import net from "node:net";
 import os from "node:os";
@@ -23,7 +23,7 @@ import assert from "node:assert/strict";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
-const PORT = 8393, PG_PORT = 18393, ASUMO_PORT = 18394;
+const PORT = 8393, PG_PORT = 18393, SITE_PORT = 18394;
 
 // ---------- 外への通信を断る ----------
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
@@ -96,6 +96,8 @@ Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
   MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_MQL_NIGHTLY: "0",
+  // インテント：裏の巡回は止めて、試験の中で1社ずつ読む。手元の偽のサイト（127.0.0.1）を読めるようにし、同じサイトの間あけは短く
+  MCCALL_INTENT_SWEEP: "0", MCCALL_INTENT_ALLOW_PRIVATE: "1", MCCALL_INTENT_HOST_GAP_MS: "1000",
 });
 
 // ---------- 手元のデータベース ----------
@@ -148,19 +150,34 @@ const dayIn = (m, day = 15) => { const d = ym(m); return `${d.getUTCFullYear()}-
 const monthName = (m) => `${ym(m).getUTCMonth() + 1}月`;
 const NOW = Date.now(); const ago = (d) => new Date(NOW - d * 864e5).toISOString().slice(0, 10);
 
-// ---------- 偽の ASUMO（手元の http。鍵が送られてくるか・続きを読むかを見る） ----------
+// ---------- 偽の会社のサイト（手元の http。会社ごとにポートを分ける＝公式サイトはトップから読むため） ----------
+//   a は2回目に秋採用と募集人数の増加・b は通年採用・c は動きなし・ng は robots.txt で全部断る・sj は Shift_JIS のサイト
 const http = await import("node:http");
-const ASUMO = { hits: [], auth: [] };
-const asumoSrv = http.createServer((req, res) => {
-  const u = new URL(req.url, "http://x"); ASUMO.hits.push(u.search); ASUMO.auth.push(req.headers.authorization || "");
-  if (req.headers.authorization !== "Bearer asumo-test-key") { res.writeHead(401); return res.end("{}"); }
-  res.setHeader("content-type", "application/json");
-  if (u.searchParams.get("after") === "p2") return res.end(JSON.stringify({ items: [{ company: "夜読1", score: 45, kinds: [{ label: "既存ツールの更新期が近い" }] }, { score: 90 }] }));
-  res.end(JSON.stringify({ items: [{ name: "株式会社 夜読0", score: 82, triggers: ["採用担当者が新任", "採用計画が急拡大"], latestAt: new Date(NOW - 5 * 864e5).toISOString() }], next: "p2" }));
+// Shift_JIS に直す（Node には書き出しの道具が無いので、試験に使う字だけの表を TextDecoder で作る）
+const SJ = new Map(); { const dec = new TextDecoder("shift_jis"); for (let a = 0x81; a <= 0xef; a++) for (let b = 0x40; b <= 0xfc; b++) { const ch = dec.decode(new Uint8Array([a, b])); if (ch.length === 1 && !SJ.has(ch)) SJ.set(ch, [a, b]); } }
+function TextEncoderSJ(str) { const out = []; for (const ch of str) { if (ch.charCodeAt(0) < 0x80) out.push(ch.charCodeAt(0)); else { const b = SJ.get(ch); if (!b) throw new Error(`Shift_JIS にない字：${ch}`); out.push(...b); } } return Buffer.from(out); }
+const SITE = { v: 1, hits: [], ua: new Set() };
+const SITE_KEYS = ["a", "b", "c", "ng", "sj"];
+const page = (title, body, links = "") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1>${links}<p>${body}</p></body></html>`;
+const siteSrv = http.createServer((req, res) => {
+  const k = SITE_KEYS[req.socket.localPort - SITE_PORT];
+  SITE.hits.push(`${k}${req.url}`); SITE.ua.add(req.headers["user-agent"] || "");
+  if (req.url === "/robots.txt") { res.setHeader("content-type", "text/plain"); return res.end(["User-agent: *", k === "ng" ? "Disallow: /" : "Disallow: /private/", ""].join(String.fromCharCode(10))); }
+  if (req.url !== "/" && req.url !== "/recruit/") { res.writeHead(404); return res.end("not found"); }
+  if (k === "sj") {   // Shift_JIS のサイト（日本の古い会社のサイトに多い）。文字化けせずに読めるか
+    res.setHeader("content-type", "text/html");
+    const html = req.url === "/" ? '<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"></head><body><a href="/recruit/">採用情報</a></body></html>'
+      : '<html><head><meta charset="shift_jis"></head><body><p>新卒採用 27卒 秋採用を実施しています。</p></body></html>';
+    return res.end(new TextEncoderSJ(html));
+  }
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  if (req.url === "/") return res.end(page("会社のトップ", "私たちは製造業の会社です。", `<a href="/recruit/">採用情報</a>`));
+  const body = k === "a" ? (SITE.v === 1 ? "新卒採用 27卒 募集人数 5名 総合職を募集しています。" : "新卒採用 27卒 秋採用を実施しています。追加募集の受付中です。募集人数 12名 総合職を募集しています。")
+    : k === "b" ? "新卒採用 27卒 通年採用で随時受け付けています。" : "新卒採用 27卒 総合職。";
+  res.end(page("採用情報", body));
 });
-await new Promise((r) => asumoSrv.listen(ASUMO_PORT, "127.0.0.1", r));
-process.env.MCCALL_ASUMO_URL = `http://127.0.0.1:${ASUMO_PORT}/api/intent/export`;
-process.env.MCCALL_ASUMO_KEY = "asumo-test-key";
+for (let i = 0; i < SITE_KEYS.length; i++) await new Promise((r) => { const sv = http.createServer(siteSrv.listeners("request")[0]); sv.listen(SITE_PORT + i, "127.0.0.1", r); SITE[`srv${i}`] = sv; });
+const siteUrl = (k) => `http://127.0.0.1:${SITE_PORT + SITE_KEYS.indexOf(k)}/`;
 
 // ---------- 準備 ----------
 await q(`CREATE TABLE IF NOT EXISTS mochica_bales_rows (seq BIGSERIAL, list_key TEXT, row_key TEXT, data JSONB, run_at TIMESTAMPTZ, raw JSONB, detail JSONB, detail_at TIMESTAMPTZ,
@@ -193,18 +210,65 @@ await q(`UPDATE mc_call_leads SET hearing = jsonb_build_object('budgetWhen', $2:
 await q(`UPDATE mc_call_leads SET hearing = jsonb_build_object('budgetWhen', $2::text, 'at', now()) WHERE id=$1`, [idsA[7], monthName(5)]);
 const xdOf = async (i) => (await q(`SELECT xd FROM mc_call_leads WHERE id=$1`, [idsA[i]])).rows[0].xd || {};
 
+// ---------- 0. インテント：会社の採用ページを読む（夜の読み直しで印になる） ----------
+const IT = await import(pathToFileURL(path.join(ROOT, "server", "mcintent.js")).href);   // サーバーと同じもの
+const { ckeyOf } = await import(pathToFileURL(path.join(ROOT, "server", "mcseg.js")).href);
+const ckOf = async (i) => { const r = (await q(`SELECT company, seg->>'ckey' AS k FROM mc_call_leads WHERE id=$1`, [idsA[i]])).rows[0]; return r.k || ckeyOf(r.company); };
+await t("インテント：採用ページを前回と比べてシグナルを起こす（初回は差を起こさない・robots.txt で断られたページは読まない）", async () => {
+  // #0〜#2 は企業調査で公式サイトが見つかった形、#3 はリストの元データの URL（robots.txt で断られる）
+  //   #0 は前の企業調査（site が無く sources だけ）、#1 は今の企業調査（site あり）、#2 はリストの元データの「ホームページ」列
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research,'{}'::jsonb) || jsonb_build_object('sources', jsonb_build_array('https://info.gbiz.go.jp/hojin/ichiran?hojinBango=1', 'https://job.mynavi.jp/27/pc/search/corp1/outline.html', $2::text)) WHERE id=$1`, [idsA[0], siteUrl("a") + "company/"]);
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research,'{}'::jsonb) || jsonb_build_object('site', $2::text, 'sources', jsonb_build_array('https://job.mynavi.jp/27/pc/x')) WHERE id=$1`, [idsA[1], siteUrl("b")]);
+  await q(`UPDATE mc_call_leads SET data = COALESCE(data,'{}'::jsonb) || jsonb_build_object('ホームページ', $2::text, '求人URL', 'https://job.mynavi.jp/28/pc/y') WHERE id=$1`, [idsA[2], siteUrl("c")]);
+  await q(`UPDATE mc_call_leads SET data = COALESCE(data,'{}'::jsonb) || jsonb_build_object('url', $2::text) WHERE id=$1`, [idsA[3], siteUrl("ng")]);
+  const queue = await IT.buildQueue();
+  const ck = await Promise.all([0, 1, 2, 3].map(ckOf));
+  assert.deepEqual(queue.map((x) => x.ckey).sort(), [...ck].sort(), "公式サイトが分かる4社だけを読む（gBizINFO の URL は公式サイトにしない）");
+  assert.equal(queue.find((x) => x.ckey === ck[0]).site, siteUrl("a"), "gBizINFO・マイナビの URL は公式サイトにしない。公式サイトはトップから読む");
+  // 公式サイトでないもの（gBizINFO・求人媒体・BALES・SNS）は、どこに入っていても公式サイトにしない
+  for (const u of ["https://info.gbiz.go.jp/hojin/x", "https://job.mynavi.jp/28/pc/x", "https://bales.example.jp/lead/1", "https://www.facebook.com/x", "https://jp.indeed.com/x"]) {
+    assert.equal(IT.siteOfLead({ info: { web: u } }), "", u); assert.equal(IT.siteOfLead({ data: { url: u } }), "", u); assert.equal(IT.siteOfLead({ sources: [u] }), "", u);
+  }
+  assert.equal(IT.siteOfLead({ data: { "求人URL": "https://www.example-corp.co.jp/recruit/" } }), "", "公式サイトの列でないところは見ない");
+  assert.equal(IT.siteOfLead({ data: { "HP": "www.example-corp.co.jp/recruit/indeed-ad" } }), "https://www.example-corp.co.jp/", "公式サイトは、パスに媒体の名前があっても落とさない");
+  const first = await IT.observeCompany(queue.find((x) => x.ckey === ck[0]));
+  assert.ok(first.ok && first.first, JSON.stringify(first)); assert.equal(first.signals, 0, "初回は差を起こさない（初回に全社がホットにならないように）");
+  SITE.v = 2;
+  const again = await IT.observeCompany(queue.find((x) => x.ckey === ck[0]), { at: new Date(Date.now() + 1000).toISOString() });
+  assert.ok(again.ok && again.changed, JSON.stringify(again)); assert.deepEqual(again.kinds.sort(), ["autumnHiring", "headcountUp"]);
+  for (const i of [1, 2]) { const r = await IT.observeCompany(queue.find((x) => x.ckey === ck[i])); assert.ok(r.ok, JSON.stringify(r)); }
+  const ng = await IT.observeCompany(queue.find((x) => x.ckey === ck[3]));
+  assert.equal(ng.ok, false);
+  assert.deepEqual(SITE.hits.filter((u) => u.startsWith("ng")), ["ng/robots.txt"], "robots.txt で断られたサイトは robots.txt のほかは読まない：" + SITE.hits.join(","));
+  const snap = (await q(`SELECT fail_count FROM mc_intent_snap WHERE ckey=$1`, [ck[3]])).rows[0]; assert.equal(snap.fail_count, 1);
+  assert.ok([...SITE.ua].every((u) => /MochicallIntentBot/.test(u) && !/asumo/i.test(u)), [...SITE.ua].join(" | "));
+  assert.equal((await IT.buildQueue()).length, 0, "読んだ会社は30日読まない・読めなかった会社も間をあける");
+  out.push(`    （インテント：サイトに ${SITE.hits.length}回・会社 ${queue.length}社）`);
+});
+
+await t("インテント：Shift_JIS の採用ページも文字化けせずに読む・管理者は1社だけ今すぐ読める（インターンは使えない）", async () => {
+  await q(`UPDATE mc_call_leads SET data = COALESCE(data,'{}'::jsonb) || jsonb_build_object('url', $2::text) WHERE id=$1`, [idsA[4], siteUrl("sj")]);
+  const r = await call(A, "POST", "/api/mccall/intent/check", { leadId: idsA[4] });
+  assert.equal(r.site, siteUrl("sj")); assert.ok(r.read.ok, JSON.stringify(r)); assert.equal(r.read.first, true);
+  assert.equal(r.intent.band, "窓が開いている", JSON.stringify(r.intent)); assert.deepEqual(r.intent.triggers, ["前年の採用が失敗した"]); assert.match(r.intent.why, /秋採用/);
+  const no = await call(I, "POST", "/api/mccall/intent/check", { leadId: idsA[4] }, true); assert.equal(no.status, 403);
+  const st = await call(A, "GET", "/api/mccall/intent/state");
+  assert.equal(st.on, false, "試験では裏の巡回を止めている"); assert.equal(st.companies, 5); assert.equal(st.read, 4); assert.ok(st.hits >= 3, JSON.stringify(st));
+  await q(`UPDATE mc_call_leads SET data = data - 'url' WHERE id=$1`, [idsA[4]]);
+  await q(`DELETE FROM mc_intent_hits WHERE ckey=$1`, [await ckOf(4)]); await q(`DELETE FROM mc_intent_snap WHERE ckey=$1`, [await ckOf(4)]);   // 下の数え方を変えないように戻す
+});
+
 // ---------- 1. 夜の読み直し ----------
 let night;
-await t("夜の読み直し：SF の項目とキャンペーンメンバーを同じ SOQL で読む（6件で SF に1回）。ASUMO は鍵を送って続きまで読む", async () => {
+await t("夜の読み直し：SF の項目とキャンペーンメンバーを同じ SOQL で読む（6件で SF に1回）。インテントは外に聞かずに印にする", async () => {
   FAKE.calls.soql = []; FAKE.calls.leadIds = [];
   night = await mq.runNightly(async () => "fake-operator@test.local", "試験の夜の読み直し", { staleHours: 0 });
-  assert.ok(!night.error && !night.sfxError && !night.xdError && !night.asumoError, JSON.stringify(night));
+  assert.ok(!night.error && !night.sfxError && !night.xdError, JSON.stringify(night));
   assert.deepEqual(FAKE.calls.leadIds, [6]);
   const s = FAKE.calls.soql[0]; assert.match(s, /Lostopp_nextaction__c/); assert.match(s, /Lostopp_reason2__c/); assert.match(s, /Number_of_hires__c/); assert.match(s, /last_action_status__c/); assert.match(s, /FROM CampaignMembers/);
-  assert.equal(night.asumo.pages, 2); assert.equal(night.asumo.got, 2); assert.equal(night.asumo.bad, 1, "名前の無い1件は捨てる");
-  assert.deepEqual(ASUMO.hits, ["", "?after=p2"]); assert.ok(ASUMO.auth.every((a) => a === "Bearer asumo-test-key"));
+  assert.equal(night.asumo, undefined, "ASUMO には聞かない");
   assert.ok(night.xd && night.xd.n >= 8, JSON.stringify(night.xd));
-  out.push(`    （夜の読み直し：SF ${FAKE.calls.leadIds.length}回・ASUMO ${night.asumo.pages}回・印 ${night.xd.n}件・${night.ms}ms）`);
+  out.push(`    （夜の読み直し：SF ${FAKE.calls.leadIds.length}回・印 ${night.xd.n}件・${night.ms}ms）`);
 });
 await t("外から足した印：失注の次回アクション日・採用イベント・リスケ・公式 LINE・SF の採用人数・インテント", async () => {
   const x = await Promise.all(idsA.map((_, i) => xdOf(i)));
@@ -213,7 +277,9 @@ await t("外から足した印：失注の次回アクション日・採用イ�
   assert.equal(x[3].resch, "新しい日程あり"); assert.equal(x[4].resch, "日程未確定"); assert.equal(x[1].resch, "リスケで未商談"); assert.equal(x[0].resch, "リスケなし");
   assert.equal(x[0].line, "公式 LINE あり（企業調査）"); assert.equal(x[5].line, "見つからない（企業調査）"); assert.equal(x[2].line, undefined);
   assert.equal(x[0].hiresSf, "3〜5名");
-  assert.equal(x[0].intent, "窓が開いている"); assert.deepEqual(x[0].intentTr, ["採用担当者が新任", "採用計画が急拡大"]); assert.equal(x[1].intent, "予兆あり"); assert.equal(x[2].intent, "ASUMO に無い会社");
+  assert.equal(x[0].intent, "窓が開いている"); assert.deepEqual(x[0].intentTr, ["前年の採用が失敗した", "採用計画が急拡大した"]); assert.ok(x[0].intentScore >= 70, String(x[0].intentScore));
+  assert.match(x[0].intentWhy, /秋採用/); assert.match(x[0].intentTalk, /御社/);
+  assert.equal(x[1].intent, "予兆あり"); assert.equal(x[1].intentScore, 45); assert.equal(x[2].intent, "静か"); assert.equal(x[3].intent, "採用ページを読めていない"); assert.equal(x[7].intent, "採用ページを読めていない");
 });
 await t("キャンペーンが読めない組織では、子の問い合わせだけ外して読み直す（ほかの項目は読める）", async () => {
   FAKE.denyCm = true; FAKE.calls.soql = [];
@@ -341,7 +407,7 @@ await t("途中で止める：止めると、いま作っている1件で止ま�
 
 console.log = quiet;
 console.log(out.join("\n"));
-console.log(`\nSF に聞いた回数：リードの項目 ${FAKE.calls.lead}回・索引（リード ${FAKE.calls.idxLead}・取引先 ${FAKE.calls.idxAcct}）・作る ${FAKE.calls.create}回／ASUMO ${ASUMO.hits.length}回`);
+console.log(`\nSF に聞いた回数：リードの項目 ${FAKE.calls.lead}回・索引（リード ${FAKE.calls.idxLead}・取引先 ${FAKE.calls.idxAcct}）・作る ${FAKE.calls.create}回／会社のサイト ${SITE.hits.length}回`);
 console.log(failed ? `${failed} 件 失敗（通った ${n} 件）` : `すべて通りました（通った ${n} 件）`);
-await pool.end().catch(() => {}); asumoSrv.close();
+await pool.end().catch(() => {}); for (let i = 0; i < SITE_KEYS.length; i++) SITE[`srv${i}`].close();
 process.exit(failed ? 1 : 0);

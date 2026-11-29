@@ -8,9 +8,9 @@
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
 import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./db.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql } from "./mccall.js";
-import { ensureXd, asumoConfigured } from "./mcxdata.js";
+import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
-import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER } from "./mcxmark.js";
+import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
 
 const P = () => dbPool();
 // 切り口タブの集計は並列のワーカーを使わずに流す（2026-11-30 本番で「could not resize shared memory segment … No space left on device」）。
@@ -43,7 +43,6 @@ function cuts() {
   const XD = (k) => `COALESCE(NULLIF(c.xd->>'${k}',''), ${lit(YET)})`;
   const H = (k) => `COALESCE(c.hearing->>'${k}','')`;
   const TG = `NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')`;
-  const asumo = asumoConfigured();
   const d = (k) => ({ sql: SEG_DIMS[k].sql, multi: !!SEG_DIMS[k].multi, none: SEG_DIMS[k].none, order: SEG_DIMS[k].order });
   _cuts = [
     { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列", ...d("source"), top: 12 },
@@ -73,14 +72,14 @@ function cuts() {
     { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 無ければ市外局番から推定", ...d("pref"), top: 12 },
     { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], sql: XD("event"), order: [...EVENT_ORDER, YET],
       src: "SF のキャンペーンメンバー（キャンペーン名・参加状況・日付。夜の読み直しで一緒に読む）。参加状況の言葉で参加／申込のみに分ける" },
-    asumo ? { k: "intent", no: 18, label: "インテント（ASUMO）", st: "auto", unk: ["ASUMO に無い会社", YET], sql: XD("intent"), order: [...INTENT_ORDER, YET],
-      src: "ASUMO のインテントを会社名で結んで夜1回写したもの（70点以上＝窓が開いている・40点以上＝予兆あり）" }
-      : { k: "intent", no: 18, label: "インテント（ASUMO）", st: "none", src: "ASUMO の読み取り先（環境変数 MCCALL_ASUMO_URL・MCCALL_ASUMO_KEY）が未設定のため、まだ取り込んでいない" },
+    // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：SHOBO が採用ページを月1回読んで作る（mcintent.js）
+    { k: "intent", no: 18, label: "インテント", st: "auto", unk: [INTENT_UNREAD, YET], sql: XD("intent"), order: [...INTENT_ORDER, YET],
+      src: "会社の採用ページを月1回読み、前回との差（秋採用・募集人数の増加・新しい卒年の開始など）と ATS の更改期から ASUMO と同じ式で点を付ける（70点以上＝窓が開いている・40点以上＝予兆あり）" },
     { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], order: HIRES_ORDER,
       sql: `CASE WHEN ${TG} IS NOT NULL AND ${TG}::int > 0 THEN (CASE WHEN ${TG}::int <= 2 THEN '1〜2名' WHEN ${TG}::int <= 5 THEN '3〜5名' WHEN ${TG}::int <= 10 THEN '6〜10名' WHEN ${TG}::int <= 20 THEN '11〜20名' ELSE '21名以上' END)
         ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), '分からない') END`, src: "架電で聞いた採用目標人数 → SF の採用人数（Number_of_hires__c・夜の読み直し）" },
-    ...(asumo ? [{ k: "trigger", no: 20, label: "インテントのトリガー（ASUMO）", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
-      sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "ASUMO のトリガー（前年の採用が失敗・採用担当者が新任 など）", top: 12 }] : []),
+    { k: "trigger", no: 20, label: "インテントのトリガー", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
+      sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12 },
     // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）
     { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 無ければ会社名から当てる（当たらなければ不明）", ...d("gyokai"), top: 12 },
     { k: "gyoshu", no: 22, label: "業種", st: "auto", unk: ["不明"], src: "BALES の業種（businessCategory）／SF の業種（Industry）／CSV の「業種」列／DOC の業種（取り込んだときの値）", ...d("gyoshu"), top: 12 },

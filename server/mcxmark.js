@@ -108,18 +108,8 @@ export function hiresOf(hearing, sfx) {
   return null;
 }
 
-// ---- ASUMO のインテント（1社ぶん）----
-//   ASUMO（lib/signals/triggers.ts）と同じ帯：70点以上「窓が開いている」・40点以上「予兆あり」・それ未満「静か」
-export const INTENT_ORDER = ["窓が開いている", "予兆あり", "静か", "ASUMO に無い会社"];
-export const intentBand = (score) => (score >= 70 ? "窓が開いている" : score >= 40 ? "予兆あり" : "静か");
-// ASUMO から来た1件 → { name, score, band, triggers:[名前], at }。名前の無いものは null
-export function intentNorm(it) {
-  if (!it || typeof it !== "object") return null;
-  const name = nk(it.name || it.company || it.companyName || it.company_name || "").slice(0, 200); if (!name) return null;
-  const score = Math.max(0, Math.min(100, Number(it.score ?? it.intentScore ?? 0) || 0));
-  const bands = ["窓が開いている", "予兆あり", "静か"]; const b = nk(it.band || it.intentBand || "");
-  const tr = (Array.isArray(it.triggers) ? it.triggers : Array.isArray(it.kinds) ? it.kinds : Array.isArray(it.hits) ? it.hits : [])
-    .map((x) => nk(typeof x === "string" ? x : x && (x.label || x.name || x.kind)).slice(0, 40)).filter(Boolean);
-  const at = String(it.at || it.latestAt || it.observedAt || "").slice(0, 30);
-  return { name, score, band: bands.includes(b) ? b : intentBand(score), triggers: [...new Set(tr)].slice(0, 9), at: Date.parse(at) ? new Date(Date.parse(at)).toISOString() : null };
-}
+// ---- インテント（1社ぶん）の言葉 ----
+//   帯は ASUMO（lib/signals/triggers.ts）と同じ：70点以上「窓が開いている」・40点以上「予兆あり」・それ未満「静か」。
+//   採用ページをまだ一度も読めていない会社は「静か」と混ぜない（2026-11-30。作り方は mcintent.js）
+export const INTENT_UNREAD = "採用ページを読めていない";
+export const INTENT_ORDER = ["窓が開いている", "予兆あり", "静か", INTENT_UNREAD];
