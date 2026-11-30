@@ -276,7 +276,7 @@
     }
     function poll() { clearTimeout(timer); timer = setTimeout(async () => {
       try { st = await api("/api/mccall/sf-launch/status"); } catch {}
-      if (el && el.isConnected) { draw(el); if (st && st.running) poll(); else if (plan) load(true); } }, 3000); }
+      if (el && el.isConnected) { draw(el); if (st && (st.running || (st.link && st.link.running))) poll(); else if (plan) load(true); } }, 3000); }
     const curHtml = (c, title) => !c ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(c.phase || "")}
       ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
       ${c.total ? `<div class="bl-bar"><i style="width:${Math.min(100, Math.round((c.created + c.failed) / c.total * 100))}%"></i></div>` : ""}
@@ -300,7 +300,7 @@
       const need = (plan.needIndustry || []).map((g, i) => `<div class="ct-ln"><div><b>${esc(g.word || "（業種の言葉なし）")}</b><small>${nf(g.n)}件${g.gyokai ? `・業界の見立て ${esc(g.gyokai)}` : ""}・例：${esc((g.examples || []).join("、"))}</small></div>
         <select class="ct-inp" data-nfix="${i}" aria-label="${esc(g.word || "業種の言葉なし")} の SF の業種">${opt("", g.cands)}</select></div>`).join("");
       const by = plan.indBy || {};
-      const s1 = st || L;
+      const s1 = st || L; const lk = (st && st.link) || {};
       box.innerHTML = `${head}
         <div class="ct-row"><span class="mc-note">試し：${esc(String(plan.at || "").slice(0, 16).replace("T", " "))}・対象 ${nf(plan.targets)}件（SF に結びついていない MOCHICALL のリード）</span><span style="flex:1"></span>
           <button type="button" class="mt-btn ghost" data-lre ${busy || s1.running ? "disabled" : ""}>${busy ? "作り直しています…" : "試しを作り直す"}</button><a class="mt-btn ghost" href="/api/mccall/sf-launch/plan?format=csv" download>全件の CSV</a></div>
@@ -311,6 +311,8 @@
           <div class="ct-lnl">${need}</div><div class="ct-row"><button type="button" class="mt-btn" data-nsave disabled>選んだ業種を保存して試しを作り直す</button></div></details>` : ""}
         ${sample}
         <div class="ct-lrun">
+          <div class="ct-row"><button type="button" class="mt-btn ghost" data-llink ${lk.running || s1.running ? "disabled" : ""}>${lk.running ? "結びつけています…" : "SF とつなぐだけ（SF には書きません）"}</button>
+            <span class="mc-note">既存の SF のリード・同じ会社の取引先・コンバート先の取引先に結びつけます（新しくは作りません）${lk.last ? `。前回：リード ${nf(lk.last.lead)}・取引先 ${nf(lk.last.acct)}・コンバート先 ${nf(lk.last.conv)}・要確認 ${nf(lk.last.review)}件をつないだ${lk.last.error ? `（${esc(lk.last.error)}）` : ""}` : ""}</span></div>
           ${s1.running ? curHtml(s1.cur, "実行中") + '<button type="button" class="mt-btn ghost" data-lstop>途中で止める</button>'
             : `${L.on ? `<label class="mc-note">1回で作る上限 <input class="ct-inp" type="number" data-lmax min="1" max="${L.max || 2000}" value="${Math.min(L.def || 300, nCreate || L.def || 300)}" style="width:80px"> 件（SF の API の回数を守るため、1件ずつ間をあけて作ります）</label>
               <button type="button" class="mt-btn" data-lrun ${nCreate || c.link ? "" : "disabled"}>実行する（SF に作る・結びつける）</button>`
@@ -332,6 +334,11 @@
         e.currentTarget.disabled = true;
         try { await post("/api/mccall/sf-launch/run", { confirm: "SF に作る", max }); st = { running: true, cur: { phase: "始めています", created: 0, linked: 0, acct: 0, failed: 0 } }; draw(el); poll(); }
         catch (er) { alert("実行できませんでした：" + er.message); draw(el); }
+      });
+      box.querySelector("[data-llink]")?.addEventListener("click", async (e) => {
+        if (!confirm("SF に無い MOCHICALL のリードを、既存の SF のリード・取引先に結びつけます（SF には書きません）。よければ OK を押してください。")) return;
+        e.currentTarget.disabled = true;
+        try { await post("/api/mccall/sf-launch/link", {}); st = { ...(st || {}), link: { running: true, last: lk.last } }; draw(el); poll(); } catch (er) { alert("始められませんでした：" + er.message); draw(el); }
       });
       box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await post("/api/mccall/sf-launch/stop", {}); } catch {} poll(); });
     }

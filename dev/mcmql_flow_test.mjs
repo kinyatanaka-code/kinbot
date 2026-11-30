@@ -261,6 +261,20 @@ await t("本番の実行は MCCALL_SF_LAUNCH=1 でなければ断る（SF に書
   const r = await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る" }, true);
   assert.equal(r.status, 403); assert.equal(FAKE.calls.create, 0);
 });
+await t("SF とつなぐだけ（2026-12-01）：MCCALL_SF_LAUNCH が無くても動き、リード・取引先・コンバート先の取引先につなぐ。名前の違う要確認はつながない。SF には書かない", async () => {
+  await call(A, "POST", "/api/mccall/sf-launch/link", {});
+  let s; for (let i = 0; i < 60; i++) { s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (s.link && !s.link.running && s.link.last) break; await sleep(300); }
+  const L = s.link.last; assert.ok(!L.error, L.error);
+  const row = async (co) => (await q(`SELECT sf_lead_id, sf_acct_id FROM mc_call_leads WHERE company=$1 AND list_id=$2`, [co, LB])).rows[0];
+  assert.equal((await row("株式会社 結び先")).sf_lead_id, "00Q900000000001");
+  assert.equal((await row("有限会社 取引先だけ")).sf_acct_id, "001900000000001");
+  assert.equal((await row("株式会社 コンバート先")).sf_acct_id, "001900000000009");
+  const rv = await row("株式会社 電話だけ同じ"); assert.ok(!rv.sf_lead_id && !rv.sf_acct_id, JSON.stringify(rv));
+  assert.equal(L.lead, 1); assert.equal(L.acct, 1); assert.equal(L.conv, 1); assert.equal(L.reviewSkip, 1);
+  assert.equal(FAKE.calls.create, 0, "つなぐだけなのに作る API が呼ばれた");
+  const again = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1");
+  assert.ok(!again.count.link && !again.count.acct && !again.count.skip_conv, JSON.stringify(again.count));
+});
 await t("MQL を止める（MCCALL_MQL_GATE=0）と、外れたリードも「かける」に出る", async () => {
   process.env.MCCALL_MQL_GATE = "0";
   try {

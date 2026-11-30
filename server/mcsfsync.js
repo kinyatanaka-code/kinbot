@@ -343,10 +343,12 @@ export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) 
     if (m.action === "link" && m.hit && m.hit.conv) { m.action = "skip_conv"; m.why = `${m.why}（SF ではコンバート済み）`; }
     else if (m.action === "link" && m.hit && m.hit.ban && !/^(なし|無し|解除)$/.test(String(m.hit.ban).trim())) { m.action = "skip_ban"; m.why = `当たった SF のリードがアプローチ禁止（${m.hit.ban}）`; }
     const row = { id: t.id, list: t.list, src: t.src, done: t.done, company: t.company || "", phone: t.phone || "", action: m.action, why: m.why,
-      hitId: m.hit ? m.hit.id : "", hitType: m.hit ? (m.hit.type === "lead" ? (m.hit.conv ? "リード（コンバート済み）" : "リード") : "取引先") : "", hitCompany: m.hit ? m.hit.company : "" };
+      hitId: m.hit ? m.hit.id : "", hitType: m.hit ? (m.hit.type === "lead" ? (m.hit.conv ? "リード（コンバート済み）" : "リード") : "取引先") : "", hitCompany: m.hit ? m.hit.company : "", hitConvAcct: m.hit && m.hit.conv && m.hit.convAcct ? String(m.hit.convAcct) : "" };
     if (m.action === "create") {
       const sg = t.seg && (t.seg.v || 0) >= SEG_V ? t.seg : segOf({ src: t.src, data, company: t.company, phone: t.phone, person: t.person });
       const es = effectiveSource({ seg: sg, src: t.src, listSource: t.lead_source });
+      //   リード元は大文字・小文字の違いだけなら SF の選択肢の書き方にそろえる（BALES の「HRog」と SF の「Hrog」で作れなかった：2026-12-01）
+      if (es.known && sources && !sources.has(es.v)) { const same = [...sources].find((v) => String(v).toLowerCase() === String(es.v).toLowerCase()); if (same) es.v = same; }
       if (!es.known) { row.action = "need_source"; row.why = "リストに SF のリード元が付いていない（リストに lead_source を付けるまで作らない）"; }
       else if (sources && !sources.has(es.v)) { row.action = "bad_source"; row.why = `「${es.v}」は SF のリード元の選択肢に無い`; }
       else if (!rt) { row.action = "bad_source"; row.why = "SF に「Mochica（リード）」のレコードタイプが見つからない（作らない）"; }
@@ -383,6 +385,44 @@ export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) 
 export const LAUNCH_PACE_MS = 600, LAUNCH_MAX = 2000, LAUNCH_DEFAULT = 300;
 let _launch = { running: false, stop: false, last: null, cur: null };
 export const launchState = () => ({ running: _launch.running, stopping: _launch.running && _launch.stop, cur: _launch.cur, last: _launch.last });
+// ---- 結びつけるだけ（2026-12-01 福井さん「全件 SF とつながっている状態を作って」）----
+//   SF には書かず、MOCHICALL のリードに SF のリード・取引先の Id を入れるだけ（MCCALL_SF_LAUNCH が無くても動く。手元の DB だけで、あとで外せる）。
+//   ・link：電話と会社名が同じ SF のリード → sf_lead_id
+//   ・acct：同じ会社名の取引先（リードは無い）→ sf_acct_id（取引先がある会社にリードを作ると SF で二重になるため、作らずに取引先とつなぐ）
+//   ・skip_conv：同じ会社の SF のリードがコンバート済み → コンバート先の取引先 → sf_acct_id（コンバート済みのリードには書けないため）
+//   ・review（電話だけ同じ）：【…】や（…）・株式会社などを外した会社名が同じときだけ当たった先へ（名前が違う会社はつながない）
+const coreName = (s) => String(s ?? "").normalize("NFKC").replace(/【[^】]*】|\([^)]*\)|（[^）]*）|\[[^\]]*\]/g, "").replace(/株式会社|有限会社|合同会社|\(株\)|\(有\)|㈱|㈲|[\s・.,、。'"\-ー‐]/g, "").toLowerCase();
+let _linkRun = { running: false, last: null };
+export const linkState = () => ({ ..._linkRun });
+export async function linkOnlyRun(owner, { by = "" } = {}) {
+  if (_linkRun.running || _launch.running) throw new Error("いま SF との結びつけ・立ち上げを実行中です。終わってからやり直してください");
+  _linkRun = { running: true, last: _linkRun.last };
+  const t0 = Date.now(); const st = { by, at: new Date().toISOString(), lead: 0, acct: 0, conv: 0, review: 0, reviewSkip: 0, ban: 0, left: {} };
+  try {
+    const plan = await launchPlan(owner, { fresh: true });
+    const changed = [];
+    const setLead = async (r, id) => { const x = await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, id]); if (x.rowCount) changed.push(r.id); return x.rowCount; };
+    const setAcct = async (r, id) => (await P().query(`UPDATE mc_call_leads SET sf_acct_id=$2 WHERE id=$1 AND sf_acct_id IS NULL`, [r.id, id])).rowCount;
+    for (const r of plan.rows) {
+      const isLead = SF_ID.test(r.hitId), isAcct = /^001[0-9A-Za-z]{12,15}$/.test(r.hitId);
+      if (r.action === "link" && isLead) st.lead += await setLead(r, r.hitId);
+      else if (r.action === "acct" && isAcct) st.acct += await setAcct(r, r.hitId);
+      else if (r.action === "skip_conv" && /^001/.test(r.hitConvAcct)) st.conv += await setAcct(r, r.hitConvAcct);
+      //   アプローチ禁止の SF のリードに当たったもの：かけないが、どの SF のリードか分かるようにつなぐ（MQL で外れるので「かける」には出ない）
+      else if (r.action === "skip_ban" && isLead) st.ban += await setLead(r, r.hitId);
+      else if (r.action === "review" && (isLead || isAcct)) {
+        if (coreName(r.company) && coreName(r.company) === coreName(r.hitCompany)) st.review += isLead ? await setLead(r, r.hitId) : await setAcct(r, r.hitId);
+        else st.reviewSkip++;
+      } else st.left[r.action] = (st.left[r.action] || 0) + 1;
+    }
+    if (changed.length) { await refreshSfx(owner, { leadIds: changed }).catch(() => {}); await computeMql({ leadIds: changed }).catch(() => {}); }
+    _plan_reset();
+    st.ms = Date.now() - t0; st.phase = "終わりました";
+    console.log(`[mcmql] SF と結びつけるだけ（${by}）：リード ${st.lead}・取引先 ${st.acct}・コンバート先 ${st.conv}・要確認 ${st.review}（名前違いで外した ${st.reviewSkip}）・禁止 ${st.ban}`);
+    return st;
+  } catch (e) { st.error = String(e.message).slice(0, 300); st.phase = "止まりました（エラー）"; throw e; }
+  finally { _linkRun = { running: false, last: st }; }
+}
 export function launchStop() { if (!_launch.running) return false; _launch.stop = true; return true; }
 export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_DEFAULT, paceMs = LAUNCH_PACE_MS } = {}) {
   if (!launchOn()) throw new Error("SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）");
@@ -443,6 +483,7 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
 
 // ---- 画面（API）。画面は増やさない：管理者が状態を見る・今すぐ読み直す・試しの CSV を落とす・承認後に実行する ----
 let _plan = null;   // 画面の試し（10分持つ）
+function _plan_reset() { _plan = null; }
 export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/mql/status", adminOnly(async (req, res) => {
     const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE c.mql IS NULL) AS unjudged,
@@ -517,8 +558,15 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     console.log(`[mcmql] SF 立ち上げの業種を決めました ${n}件 by ${me(req)}`);
     res.json({ ok: true, saved: n });
   }));
+  // 結びつけるだけ（SF には書かない。MCCALL_SF_LAUNCH が無くても使える）。終わるまで待たずに返し、/api/mccall/sf-launch/status の link で様子を見る
+  app.post("/api/mccall/sf-launch/link", adminOnly(async (req, res) => {
+    if (linkState().running) return res.json({ ok: true, running: true });
+    const owner = await sfActor(req);
+    linkOnlyRun(owner, { by: `手で実行（${me(req)}）` }).catch((e) => console.error("[mcmql] SF との結びつけが止まりました", e.message));
+    res.json({ ok: true, started: true });
+  }));
   app.get("/api/mccall/sf-launch/status", adminOnly(async (req, res) => {
-    res.json({ ok: true, on: launchOn(), ...launchState(), last: launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null });
+    res.json({ ok: true, on: launchOn(), ...launchState(), link: linkState(), last: launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null });
   }));
   app.post("/api/mccall/sf-launch/run", adminOnly(async (req, res) => {
     if (!launchOn()) return res.status(403).json({ error: "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れてから、もう一度押してください" });
