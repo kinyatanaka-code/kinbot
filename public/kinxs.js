@@ -259,7 +259,7 @@ $("kxSync").addEventListener("click", async () => {
 // テスト用の会社を出すか（このブラウザだけ。DOC自動更新の上の「🧪 テスト」で切りかえ）（2026-11-10）
 const KX_TEST = (() => { try { return localStorage.getItem("kxTest") === "1"; } catch { return false; } })();
 const kxUsersUrl = () => `/api/kinxs/users${KX_TEST ? "?test=1" : ""}`;
-const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai" })[new URLSearchParams(location.search).get("p")] || "home";
+const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps" })[new URLSearchParams(location.search).get("p")] || "home";
 document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
 // メニューの親子（2026-11-23 田中さん「kinbot みたいにサブメニューはカーソルを合わせたら横に出てくる感じに」）：
 //   パソコンでは、親にカーソルを合わせると子が右に出る（左メニューは巻き取れるので、出す場所は親の高さに合わせてここで決める）。
@@ -286,7 +286,7 @@ document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach
   // 左メニューを巻き取ったら、出ている子は閉じる（置いた場所がずれるため）
   if (side) side.addEventListener("scroll", () => document.querySelectorAll(".kx-grp.fly").forEach((o) => o.classList.remove("fly")), { passive: true });
 })();
-if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice";
+if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice"; if ($("vPs")) $("vPs").hidden = VIEW !== "ps";
 // ブラウザのタブは、どの画面でも「kinXs」だけ
 document.title = window.KX_COPY ? "kincs" : "kinXs";   // コピー（kincs）ではタブの題名も kincs（2026-11-07）
 // ヘッダー：今の画面の名前、画面に合わせたボタン、ログインしている人
@@ -2513,6 +2513,52 @@ function kpWireTargets(box, me) {
   const dw = box.querySelector("[data-dl-wait]"); if (dw) dw.addEventListener("click", () => bulk("送付待ち"));
   const ot = box.querySelector("[data-dl-out]"); if (ot) ot.addEventListener("click", () => bulk("対象外"));
 }
+// ───────── PS 管理（2026-11-30 田中さん「kinXs に PS 管理のタブを作ってほしい」）─────────
+//   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
+let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "";
+async function renderPs(force) {
+  const box = $("vPsBody"); if (!box) return;
+  if (!_psItems || force) {
+    box.innerHTML = '<div class="kx-empty">Salesforce から読み込んでいます…</div>';
+    try { const d = await (await fetch("/api/kinxs/ps" + (force ? "?force=1" : ""))).json(); if (!d.ok) throw new Error(d.error || "読み込めませんでした"); _psItems = d.items || []; }
+    catch (e) { box.innerHTML = `<div class="kx-empty">読み込めませんでした：${esc(e.message)}。時間をおいて開き直してください。</div>`; return; }
+    if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
+  }
+  const yen = (n) => (n ? "¥" + Math.round(n).toLocaleString() : "-");
+  const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 + "%" : "—");
+  const inRange = _psItems.filter((x) => (!_psFrom || x.created >= _psFrom) && (!_psTo || x.created <= _psTo));
+  const q = _psQ.trim();
+  const rows = inRange.filter((x) => (!_psState || x.state === _psState) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name}`.includes(q)));
+  const cnt = (arr, st) => arr.filter((x) => x.state === st).length;
+  const won = cnt(inRange, "won"), lost = cnt(inRange, "lost"), open = cnt(inRange, "open");
+  const wonAmt = inRange.filter((x) => x.state === "won").reduce((a, x) => a + x.amount, 0);
+  const kpi = [["", "商談数", inRange.length], ["open", "進行中", open], ["won", "受注", won], ["lost", "失注", lost], ["rate", "受注率", pct(won, won + lost)], ["amt", "受注金額", yen(wonAmt)]]
+    .map(([k, l, v]) => `<div class="ps-k${(k === _psState) && (k !== "rate" && k !== "amt") ? " on" : ""}" ${["", "open", "won", "lost"].includes(k) ? `data-pst="${k}"` : ""}><div class="l">${l}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : v}</div></div>`).join("");
+  //   まとめ表：キーごとに 件数・受注・失注・受注率・受注金額
+  const group = (keyOf, label) => {
+    const m = new Map();
+    for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, w: 0, l: 0, a: 0 }; o.n++; if (x.state === "won") { o.w++; o.a += x.amount; } if (x.state === "lost") o.l++; m.set(k, o); }
+    const arr = [...m.values()].sort((a, b) => b.n - a.n); const mx = Math.max(1, ...arr.map((o) => o.n));
+    return `<div class="ps-card"><h3>${label}</h3><table class="ps-t"><thead><tr><th></th><th>商談</th><th class="n">受注</th><th class="n">失注</th><th class="n">受注率</th><th class="n">受注金額</th></tr></thead><tbody>${arr.map((o) => `<tr><td>${esc(o.k)}</td><td><div class="ps-hb"><i style="width:${Math.max(2, Math.round(o.n / mx * 70))}px"></i>${o.n}</div></td><td class="n">${o.w}</td><td class="n">${o.l}</td><td class="n">${pct(o.w, o.w + o.l)}</td><td class="n">${yen(o.a)}</td></tr>`).join("") || '<tr><td colspan="6" class="kx-empty">ありません</td></tr>'}</tbody></table></div>`;
+  };
+  const stageCard = (() => {
+    const m = new Map(); for (const x of inRange) m.set(x.stage || "（なし）", (m.get(x.stage || "（なし）") || 0) + 1);
+    const arr = [...m.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), "ja")); const mx = Math.max(1, ...arr.map((a) => a[1]));
+    return `<div class="ps-card"><h3>段（ステージ）ごと</h3><table class="ps-t"><tbody>${arr.map(([k, n]) => `<tr><td>${esc(k)}</td><td><div class="ps-hb"><i style="width:${Math.round(n / mx * 120)}px"></i>${n}</div></td></tr>`).join("")}</tbody></table></div>`;
+  })();
+  const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>作成日</th><th>会社</th><th>種類</th><th>段</th><th>DOC の担当</th><th>PS の担当</th><th class="n">金額</th><th>完了予定日</th><th></th></tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.created)}</td><td>${esc(x.account)}</td><td>${esc(x.kind)}</td><td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td><td>${esc(x.owner)}</td><td>${esc(x.ps || "-")}</td><td class="n">${yen(x.amount)}</td><td>${esc(x.close)}</td><td><a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く">SF</a></td></tr>`).join("") || '<tr><td colspan="9" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
+  box.innerHTML = `<div class="ps-bar"><span class="kx-sub" style="margin:0">作成日</span><input type="date" id="psFrom" value="${esc(_psFrom)}"> 〜 <input type="date" id="psTo" value="${esc(_psTo)}"><input type="search" id="psQ" placeholder="会社名・担当で探す" value="${esc(_psQ)}" style="min-width:200px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
+    + `<div class="ps-kpi">${kpi}</div>`
+    + `<div class="ps-grid">${stageCard}${group((x) => x.owner, "DOC の担当ごと")}${group((x) => x.ps, "PS の担当（社内代理店営業担当）ごと")}${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`
+    + `<div class="kx-sub" style="margin:4px 0 6px">${_psState ? { open: "進行中", won: "受注", lost: "失注" }[_psState] + "の" : ""}商談 ${rows.length}件${_psState ? "（もう一度押すと全部に戻ります）" : ""}</div>` + list;
+  box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { _psState = _psState === b.dataset.pst ? "" : b.dataset.pst; renderPs(); }));
+  const f = $("psFrom"), t = $("psTo"), qq = $("psQ");
+  if (f) f.addEventListener("change", () => { _psFrom = f.value; renderPs(); });
+  if (t) t.addEventListener("change", () => { _psTo = t.value; renderPs(); });
+  if (qq) qq.addEventListener("change", () => { _psQ = qq.value; renderPs(); });
+  if ($("psReload")) $("psReload").addEventListener("click", () => renderPs(true));
+}
+if (VIEW === "ps") { if ($("kxPageName")) $("kxPageName").textContent = "PS管理"; renderPs(); }
 if (VIEW === "trend") { if ($("kxPageName")) $("kxPageName").textContent = "傾向分析"; renderTrendV2(); }
 // ===== 掲載先（2026-11-17 久野さん「どこに掲載しているかを記載する枠と、直販が見やすい場所にそれを一覧に」）=====
 const KX_PLACES = ["自社の採用サイト", "コーポレートサイト", "マイナビ", "リクナビ", "キャリタス", "ワンキャリア", "Indeed", "求人ボックス", "ハローワーク", "Instagram", "X（旧Twitter）", "TikTok", "YouTube", "LINE", "会社説明会の資料", "メール・スカウト", "その他"];
