@@ -41,9 +41,10 @@
     s.push({ tab: "call", sel: ["#mccStats"],
       title: "今日の数字", short: "今日のコール・話せた数・アポ",
       body: "今日の自分のコール数、担当者と話せた数、アポの数です。記録するたびに増えます。" });
-    s.push({ tab: "call", sel: ["#mccHelpBtn"],
+    // 「キー操作」のボタンは 2026-11-30 に消したので、場所は指さずに ? キーを案内する
+    s.push({ tab: "call", sel: null,
       title: "キー操作", short: "キーボードだけで1件を終えられる",
-      body: "MOCHICALL はキーボードだけで1件を終えられます。使えるキーの一覧はここ（? キーでも開きます）。もちろん、クリックだけでも全部できます。" });
+      body: "MOCHICALL はキーボードだけで1件を終えられます。使えるキーの一覧は ? キーで開きます。もちろん、クリックだけでも全部できます。" });
     if (hasTab("report")) s.push({ tab: "report", sel: ["#mccAdmin"],
       title: "レポート", short: "自分の架電を1本ずつふり返る",
       body: "自分がかけた電話を1本ずつふり返るところです。会社・結果・聞けたこと・メモ・録音を、そのまま並べています。" });
@@ -324,7 +325,7 @@
   });
   menuCard.querySelector(".mct-mclose").addEventListener("click", finish);
   // キー操作の一覧は、もとからある「キー操作」の窓をそのまま開く（同じ説明を2か所に持たないため）
-  menuCard.querySelector(".mct-mkeys").addEventListener("click", () => { finish(); switchTab("call"); const k = $("mccHelpBtn"); if (k) k.click(); });
+  menuCard.querySelector(".mct-mkeys").addEventListener("click", () => { finish(); switchTab("call"); if (window.mccKeyHelp) window.mccKeyHelp(); });
 
   // 画面の大きさが変わったら、位置を測り直す
   let rz;

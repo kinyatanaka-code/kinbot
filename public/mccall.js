@@ -59,7 +59,6 @@
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
         <div class="mcc-stats" id="mccStats" aria-label="今日の自分の数字"></div>
         <span class="mcc-sp"></span>
-        <button class="mcc-btn" id="mccHelpBtn" aria-keyshortcuts="?">${ICO.help}キー操作</button>
       </div>
       <div class="mcc-notice" id="mccNotice" role="status" aria-live="polite"></div>
       <div class="mcc-grid" id="mccCall">
@@ -77,8 +76,9 @@
       <div class="mcc-admin" id="mccAdmin" hidden></div>
     </div>`;
     // 今日の自分の数字（コール・担当者と話せた・アポ・SF 項目・いまの時間帯）とキー操作は、上のヘッダーに移す（2026-11-23 田中さん「ヘッダーに」）
-    { const hd = document.getElementById("mcHeadCall"); if (hd) { const st = $("mccStats"), hb = $("mccHelpBtn"); if (st) hd.appendChild(st); if (hb) hd.appendChild(hb); } }
-    $("mccHelpBtn").addEventListener("click", help);
+    //   「キー操作」のボタンは消した（2026-11-30 福井さん。12人に出て4日で一度も押されなかった）。一覧は ? キーと「使い方・機能」から開ける
+    { const hd = document.getElementById("mcHeadCall"); if (hd) { const st = $("mccStats"); if (st) hd.appendChild(st); } }
+    window.mccKeyHelp = help;   // 使い方のメニュー（mctour.js）の「キー操作の一覧」から開くため
     // 接続前から書いたメモを引き継げるよう、同じ入力欄を中央と右で使う。
     memoEl = document.createElement("div"); memoEl.id = "mccMemoBox";
     const toolTabs = $("mccToolTabs");
@@ -110,7 +110,8 @@
   function drawTabs() {
     // 「リード管理」「リストの管理」のタブは一旦しまう（2026-11-23 田中さん「ここ消して」。割り振りは SHOWIN のリスト管理から）。
     //   中身（drawHub・drawLists）は消していないので、hideTab から外せばすぐ戻せる
-    const hideTab = new Set(["leads", "lists"]);
+    //   「部署をまたいだ記録」も外した（2026-11-30 福井さん。使っていたのは1人だけ）。drawCross は残してある
+    const hideTab = new Set(["leads", "lists", "cross"]);
     const tabs = [["call", "かける"], ["callbacks", "指定再架電"], ["report", "レポート"]].concat(S.admin ? [["measures", "施策"], ["leads", "リード管理"], ["lists", "リストの管理"], ["cross", "部署をまたいだ記録"]].filter(([k]) => !hideTab.has(k)) : []);
     $("mccTabs").innerHTML = tabs.map(([k, l]) => `<button role="tab" aria-selected="${S.tab === k}" data-t="${k}">${l}</button>`).join("");
     $("mccTabs").querySelectorAll("[data-t]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.t)));
@@ -119,7 +120,7 @@
   function setTab(t) {
     S.tab = t; S.ldBack = null; drawTabs();
     // キー操作の説明は、かける画面のキーだけなので、かける画面にだけ出す（ほかのタブで1段使っていた。2026-11-23 福井さん）
-    $("mccCall").hidden = t !== "call"; $("mccAdmin").hidden = t === "call"; $("mccList").hidden = t !== "call"; $("mccFind").hidden = t !== "call"; $("mccMovesWrap").hidden = t !== "call"; $("mccHelpBtn").hidden = t !== "call"; showNotice();
+    $("mccCall").hidden = t !== "call"; $("mccAdmin").hidden = t === "call"; $("mccList").hidden = t !== "call"; $("mccFind").hidden = t !== "call"; $("mccMovesWrap").hidden = t !== "call"; showNotice();
     syncSide();
     if (t === "callbacks") refreshCallbacks();
     if (t === "leads") drawHub(); if (t === "lists") drawLists(); if (t === "cross") drawCross(); if (t === "measures") drawMeasures(); if (t === "report") drawReport();
@@ -1130,9 +1131,9 @@
     box.innerHTML = P === "person" ? hearingHtml()
       : `<h3>受付で聞けたこと<small>欄を離れると保存</small></h3><div class="mcc-gateform" aria-label="受付で聞けたこと">
         <label class="mcc-field">担当者の名前<input id="mccGName" value="${esc(f.gate.name || (L.gate && L.gate.name) || "")}" autocomplete="off" /></label>
-        <label class="mcc-field">直通・内線<input id="mccGDirect" value="${esc(f.gate.direct || (L.gate && L.gate.direct) || "")}" autocomplete="off" inputmode="tel" /></label>
-        <div class="mcc-field full">いる時間<div class="mcc-chips">${["午前", "昼", "午後", "夕方"].map((h) => `<button class="mcc-chip" data-hr="${h}" aria-pressed="${(f.gate.hours || (L.gate && L.gate.hours)) === h}">${h}</button>`).join("")}</div></div></div>`;
-    box.querySelectorAll("[data-hr]").forEach((b) => b.addEventListener("click", () => { S.f.gate.hours = S.f.gate.hours === b.dataset.hr ? "" : b.dataset.hr; saveGate(); drawWork(); }));
+        <label class="mcc-field">直通・内線<input id="mccGDirect" value="${esc(f.gate.direct || (L.gate && L.gate.direct) || "")}" autocomplete="off" inputmode="tel" /></label></div>`;
+    // 「いる時間」の午前・昼・午後・夕方ボタンは消した（2026-11-30 福井さん。7人に出て4日で一度も押されなかった）。
+    //   前に入れた「いる時間」は消さず、左の担当者の下にそのまま出る
     // ヒアリング：選ぶ項目は押すだけ。書く項目は欄を離れたら保存（記録を押す前に別の会社へ移っても消えないように）
     box.querySelectorAll("[data-hn]").forEach((b, i) => b.addEventListener("click", () => {
       toggleNeed(b.dataset.hn, b.dataset.v); saveHearing(); queueFill(); drawWork(); hRefresh();
