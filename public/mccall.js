@@ -952,7 +952,10 @@
     if (AUTO.has(f.outcome) && !f.noRetry) {
       const c = S.d.cadence;
       if (c && c.next && c.next.parked) return `これで${c.streak + 1}回続けて届きません。<b>いったん休ませて ${esc(day(c.next.at))} ごろに再開</b>します`;
-      if (f.gate.hours || (S.d.lead.gate && S.d.lead.gate.hours) || !c || !c.next) return `次は <b>自動で掛け直し</b>（受付で聞いたいる時間に）`;
+      //   今回聞いた「いる時間」は、まだサーバーの見立てに入っていないので、その時間に掛け直すとだけ出す
+      if (f.gate.hours || !c || !c.next) return `次は <b>自動で掛け直し</b>（受付で聞いたいる時間に）`;
+      //   前に聞いた「いる時間」があるときは、サーバーの見立て（2回不在なら時間帯を変える。2026-12-01 第2段）をそのまま出す
+      if (S.d.lead.gate && S.d.lead.gate.hours) return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し<small>（${esc(c.next.why || "")}）</small>`;
       return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し（${c.streak + 1}/${c.max}回目。前回と違う時間帯・1〜2日あけます）`;
     }
     const dn = defaultNextText(f); if (dn) return dn;
@@ -1002,6 +1005,9 @@
     if (goals.length) lines.push(`<b>この1本で確定させること</b>：${goals.slice(0, 3).map(esc).join("・")}<small>（つながらなくても、受付で聞けたら前進です）</small>`);
     if (c.streak) lines.push(`担当者に届いていない回数：<b>${c.streak}回続き</b>（上限${c.max}回）${c.streak >= 3 ? "。電話だけでなく、資料送付（メール）で先に接点を作ると、つながりやすくなります" : ""}`);
     if (c.parked) lines.push("一度休ませてから再開した会社です。前回までと時期が変わっている可能性があります");
+    // リサイクル（89）の2週間ルール（2026-12-01 第2段）：復活した会社は、前回から時期・状況が変わっている前提で話す
+    if (c.recycle && c.recycle.revived) lines.push(`<b>${esc(c.recycle.text)}</b>。前回から採用の時期・状況が変わっている前提で、今の状況から聞き直してください`);
+    if (c.recycle && c.recycle.holding) lines.push(`リサイクル（89）で寝かせている会社です（${esc(day(c.recycle.since))}から2週間は「かける」に出しません${c.recycle.why ? `・${esc(c.recycle.why)}` : ""}）`);
     return lines.length ? `<div class="mcc-plan">${lines.map((x) => `<div>${x}</div>`).join("")}</div>` : "";
   }
   // いまの通話の段階（2026-11-23 福井さん「アポ獲得を押してからでは日程が遅い。担当者に繋がった時点で」「トークの表示タイミングを最適化」）
