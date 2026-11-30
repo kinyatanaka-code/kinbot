@@ -67,6 +67,29 @@ t("SF の担当者が別の人なら、人の項目は空欄でも最初はチ�
   const plan = planFills(cands, lead, { day: "2026-11-30" });
   assert.equal(defaultOn(plan.find((p) => p.api === "Email"), false), false); assert.equal(defaultOn(plan.find((p) => p.api === "Email"), true), true);
 });
+t("（12/01 本番の下見）姓 名様は2語で読む・2人以上は読まない", () => {
+  assert.equal(personFromTitle("【初回/フロッグ】医療法人尚仁会/橋本 貴文様"), "橋本 貴文");
+  assert.equal(personFromTitle("トーステ株式会社：大嶺 忠哉様"), "大嶺 忠哉");
+  assert.equal(personFromTitle("【初回】新英金属株式会社 福原様"), "福原");
+  assert.equal(personFromTitle("ABC工業 人事部 山田様"), "山田");
+  assert.equal(personFromTitle("【再提案】一般財団法人日本予防医学協会 奥田様 篠原様 三野様"), "");
+  assert.equal(cleanPerson("伊藤様・堀内"), ""); assert.equal(cleanPerson("伊藤・堀内"), "");
+});
+t("（12/01 本番の下見）自社・面接・フリーメールは使わない", () => {
+  assert.equal(extractEvent({ ...ev1, title: "株式会社ネオキャリア: 餌取鴻志様" }, deps), null);
+  assert.equal(extractEvent({ title: "【面接】ゼロワン：大野沙織様", start: "2026-09-15T00:00:00Z", attendees: [{ email: "x.y@gmail.com" }] }, deps), null);
+  const x = extractEvent({ title: "株式会社DEF：佐藤様", start: "2026-09-15T00:00:00Z", attendees: [{ email: "someone@gmail.com" }] }, deps);
+  assert.ok(x); assert.equal(x.email, "");
+  const idx = buildIndex([{ Id: "00QN", Company: "株式会社ネオキャリア", LastName: "担当者" }, { Id: "00QM", Company: "株式会社MOCHICA" }], deps);
+  assert.equal(matchLeads({ company: "株式会社ネオキャリア", domains: [] }, idx, deps).leads.length, 0);
+});
+t("（12/01 本番の下見）別の人の予定のメール・電話は混ぜない", () => {
+  const a = { ...extractEvent(ev1, deps), email: "", phone: null, start: "2026-11-20T00:00:00Z" };   // 山田さん（メールなし）
+  const b = { ...extractEvent(ev1, deps), person: "佐藤", email: "sato@abc-kogyo.co.jp", start: "2026-10-01T00:00:00Z" };   // 別の人
+  const c = { ...extractEvent(ev1, deps), person: "", email: "saiyo@abc-kogyo.co.jp", phone: null, start: "2026-09-01T00:00:00Z" };   // 名前なしの予定
+  const out = candsFor([a, b, c]);
+  assert.equal(out.find((x) => x.api === "LastName").value, "山田"); assert.equal(out.find((x) => x.api === "Email").value, "saiyo@abc-kogyo.co.jp");
+});
 t("新しい予定を先に使う", () => {
   const old = { ...extractEvent(ev1, deps), person: "古田 一郎", start: "2026-05-01T00:00:00Z" };
   const nw = { ...extractEvent(ev1, deps), start: "2026-11-20T00:00:00Z" };

@@ -71,6 +71,8 @@ export function readLabeled(text) {
 const CORP_WORD = /(株式会社|有限会社|合同会社|法人|組合|協会|\(株\)|\(有\)|会社|病院|学園|大学|事務所|センター|グループ|ホールディングス)/;
 export function cleanPerson(v) {
   let s = nfkc(v).replace(/[（(][^)）]{0,20}[)）]/g, " ").replace(/(様|さま|さん|殿)\s*$/u, "").replace(/\s+/g, " ").trim();
+  // 「伊藤様・堀内」「奥田様 篠原様」のように2人以上が並んでいたら、どの人か決められないので使わない（2026-12-01 本番の下見で見つけた）
+  if (/(様|さま|さん)/.test(s) || /[、,，&＆]/.test(s) || (/・/.test(s) && /[一-龥]/.test(s))) return "";
   // 「人事部 山田太郎」「採用担当 山田」のように前に部署・役職が付いていたら外す
   s = s.replace(/^(\S*(部|課|室|グループ|チーム|担当|部長|課長|主任|係長|マネージャー|リーダー|代表取締役|代表|取締役|社長))\s+/u, "").trim();
   if (!s || s.length > 20 || /[@\d<>:：/／|｜_＿]/.test(s) || CORP_WORD.test(s) || isPlaceholderName(s)) return "";
@@ -85,17 +87,32 @@ function deptOf(s) {
   if (/代表|社長|専務|常務|取締役|役員/.test(x)) return "経営者・役員";
   return "";
 }
-// 題名の「…：山田様」「…_山田様」からお客様の名前（index.js のアポ照合と同じ読み方）
+// 題名の「…：山田様」「…/山田様」「… 橋本 貴文様」からお客様の名前。
+//   「姓 名様」は2語まとめて読む（前は「橋本 貴文様」の姓を「貴文」と読んでいた。2026-12-01 本番の下見）。
+//   「様」が2つ以上ある題名（奥田様 篠原様）は、どの人か決められないので読まない
+const NOT_NAME_WORD = /^(人事|採用|総務|労務|担当|ご担当|部長|課長|係長|主任|社長|代表|専務|常務|取締役|室長|男性|女性|初回|再提案|新規|商談|デモ|web|zoom|meet|オンライン|来社|訪問|御中)$/i;
 export function personFromTitle(t) {
-  const m = nfkc(t).replace(/[_＿]+/g, " ").trim().match(/[\s:：]([^\s:：]{1,8}?)\s*(様|さま)\s*$/);
-  return m ? cleanPerson(m[1]) : "";
+  const x = nfkc(t).replace(/【[^】]*】/g, " ").replace(/[_＿/／|｜]+/g, " ").replace(/\s+/g, " ").trim();
+  if ((x.match(/様|さま/g) || []).length !== 1 || !/(様|さま)\s*$/.test(x)) return "";
+  const w = x.replace(/(様|さま)\s*$/, "").split(/[\s:：]+/).filter(Boolean);
+  if (w.length < 2) return "";   // 会社名が無い題名（「山田様」だけ）は、どの会社の人か分からない
+  const last = w[w.length - 1], prev = w[w.length - 2];
+  // 前の語が会社名でなく短い名前（漢字・かな 1〜4字）で、さらに前に会社名があるなら「姓 名」
+  if (w.length >= 3 && last.length <= 4 && /^[一-龥々〆ヶぁ-んァ-ヶー]{1,4}$/u.test(prev) && !CORP_WORD.test(prev) && !NOT_NAME_WORD.test(prev)) {
+    const both = cleanPerson(`${prev} ${last}`); if (both) return both;
+  }
+  return NOT_NAME_WORD.test(last) ? "" : cleanPerson(last);
 }
+// 商談でない予定（採用面接・学校との三者面談・説明会など。応募者の連絡先をリードに入れないため）
+const NOT_DEAL = /面接|三者面談|選考|内定|説明会|インターン|入社式|内定式|研修|勉強会|セミナー|ウェビナー|webinar/i;
+// 自社（ネオキャリア・MOCHICA）。自社の名前のリードには結びつけない（社内の予定がまとまって当たっていた）
+export const OWN_CO = /ネオキャリア|シーキャリア|mochica|neo-?career|c-?career/i;
 
 // ── 予定1件から、お客様の会社・担当者・連絡先を読む ──
 //   deps：index.js の見分け方をそのまま使う（domOf＝会社のドメイン・coFromTitle＝題名の会社名・dealLevel＝商談らしさ）
 export function extractEvent(ev, deps) {
   const title = String(ev.title || "");
-  if (!title || ev.allDay || /議事録投入/.test(title)) return null;   // 【議事録投入】は複数社の写し
+  if (!title || ev.allDay || /議事録投入/.test(title) || NOT_DEAL.test(nfkc(title))) return null;   // 【議事録投入】は複数社の写し
   const atts = (ev.attendees || []).filter((a) => a && a.email);
   if (atts.length > 12) return null;   // 説明会・セミナーなど、お客様1社の商談ではない
   const lab = readLabeled(htmlText(ev.description));
@@ -107,10 +124,11 @@ export function extractEvent(ev, deps) {
   const descMails = (htmlText(ev.description).match(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{2,120}\.[A-Za-z]{2,10}/g) || []).filter((e) => !OWN_MAIL.test(e));
   const domains = [...new Set([...extDoms, ...descMails.map((e) => deps.domOf(e)).filter(Boolean)])];
   const company = cleanVal(lab.company) || deps.coFromTitle(title) || "";
-  // メール：見出しつきの値 → 社外の参加者が1人ならその人
+  if (OWN_CO.test(nfkc(company))) return null;   // 題名の会社が自社なら、お客様がどこか分からない
+  // メール：見出しつきの値 → 社外の参加者が1人ならその人（招待客のフリーメールは応募者・個人のことが多いので使わない）
   let email = "";
   { const m = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{2,120}\.[A-Za-z]{2,10}/.exec(lab.email || ""); if (m && !OWN_MAIL.test(m[0])) email = m[0].toLowerCase(); }
-  if (!email && ext.length === 1) email = String(ext[0].email).toLowerCase();
+  if (!email && ext.length === 1 && deps.domOf(ext[0].email)) email = String(ext[0].email).toLowerCase();
   // 担当者名：見出しつきの値 → 題名の「〇〇様」→ 社外の参加者が1人ならその表示名
   let person = cleanPerson(lab.name) || personFromTitle(title);
   if (!person && ext.length === 1 && ext[0].name) person = cleanPerson(ext[0].name);
@@ -128,6 +146,7 @@ export function buildIndex(leads, deps) {
   const byCore = new Map(), byDom = new Map();
   const push = (m, k, l) => { if (!k) return; const a = m.get(k) || []; if (a.length < 50) a.push(l); m.set(k, a); };
   for (const l of leads) {
+    if (OWN_CO.test(nfkc(l.Company))) continue;   // 自社の名前のリード（社内のテスト・まちがって作られたもの）には当てない
     const core = deps.coCore(l.Company); l.__core = core; l.__doms = [];
     if (core.length >= 2) push(byCore, core, l);
     const d1 = l.Email ? deps.domOf(l.Email) : "";
@@ -162,9 +181,12 @@ export function candsFor(infos) {
   const p = sorted.find((x) => x.person);
   if (p) { const sp = splitName(p.person); if (sp) { add("LastName", sp.last, why(p)); if (sp.first) add("FirstName", sp.first, why(p)); }
     if (p.title) add("Title", p.title, why(p)); }
-  const e = sorted.find((x) => x.email); if (e) add("Email", e.email, why(e));
-  for (const x of sorted) if (x.phone && !out.some((c) => c.api === x.phone.api)) add(x.phone.api, x.phone.value, why(x));
-  const d = sorted.find((x) => x.dept); if (d) add("Department_Category__c", d.dept, why(d));
+  // メール・電話・部門は、名前を取った予定から取る。ほかの予定から足すのは、その予定に別の人の名前が無いときだけ
+  //   （別の人の予定のメールを、この人のものとして入れないため。2026-12-01 本番の下見で、名前とメールが別々の予定から来ていた）
+  const from = p ? [p, ...sorted.filter((x) => x !== p && (!x.person || x.person === p.person))] : sorted;
+  const e = from.find((x) => x.email); if (e) add("Email", e.email, why(e));
+  for (const x of from) if (x.phone && !out.some((c) => c.api === x.phone.api)) add(x.phone.api, x.phone.value, why(x));
+  const d = from.find((x) => x.dept); if (d) add("Department_Category__c", d.dept, why(d));
   return out;
 }
 
