@@ -15,6 +15,8 @@
 // 重みは SF のコンバート率の差から置いた仮の値（デモの報告 4章）。管理者が画面で直せる（mc_flow_cfg に保存）。
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（dev/mcicp_check.mjs）。
 
+import { normCode } from "./mcstage.js";   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
+
 const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
 
@@ -36,6 +38,43 @@ export function empBand(v) {
   else { const u = s.match(/～\s*(\d+)\s*人?未満/); if (u && Number(u[1]) <= 30) lo = 1; }
   if (!(lo > 0) || lo > 10000000) return null;
   return lo < 30 ? "1〜29人" : lo < 100 ? "30〜99人" : lo < 300 ? "100〜299人" : lo < 1000 ? "300〜999人" : "1000人以上";
+}
+// 従業員数が99名以下か（リスト管理の「対象外」＝db.js の BALES_OUT と同じ線。2026-11-23 田中さん「一旦、従業員数99名以下」）。
+//   true＝99名以下・false＝100名以上・null＝分からない（分からない会社は外さない）。
+//   「50～100人未満」「～50人未満」は上の数が100以下なら99名以下。「50名以上」「50名超」は上が分からないので null
+//   2026-11-30 困ったボタン（MOCHICALL の「かける」で「従業員が少ない企業が入っている」）：BALES に従業員数が無い会社は、企業調査（gBiz・公式サイト）の人数でも見るために作った
+export function empSmall99(v) {
+  const s = txt(v).replace(/[〜~]/g, "~").replace(/[,，\s]/g, "");
+  if (!s || /不明|^-+$/.test(s)) return null;
+  const u = s.match(/^(\d*)~(\d+)[人名]?未満$/);
+  if (u) return Number(u[2]) <= 100;
+  //   「10～50人」のように上も下も書いてあるときは、上が99以下なら99名以下（前は「～」があると分からない扱いで残っていた。2026-12-02）
+  const r = s.match(/^(\d+)~(\d+)[人名]?$/);
+  if (r && Number(r[2]) <= 99) return true;
+  const m = s.match(/\d+/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  if (!(n > 0)) return null;
+  if (n <= 99 && /以上|超|~/.test(s)) return null;
+  return n <= 99;
+}
+// SF のリードの状況が「99：アーカイブ」（今後かけない）か。「アーカイブ」「99：アーカイブ」「LS:99」「99_trashlead」のどれでも true
+export const sfArchived = (v) => normCode(v) === "99";
+// 「かける」に出さない理由（出すときは ""）。DB を使わずに試せるよう、ここに置く（dev/mcqueue_gate_test.mjs）。
+//   r＝「かける」の候補の1行（emp_t＝元の行の従業員数・emp_r＝企業調査の従業員数・st_sf＝SF のリードの状況・st_b＝BALES の行に控えた SF のリードの状況）
+//   ・キャリミキ（別の商材）のリストと、顧客リスト（CS がかける今のお客さま）は外さない
+//   ・"arch"（2026-12-02 困ったボタン「リード状況アーカイブが出てくる」）：今日かけるリストの人だけ、SF のリードの状況がアーカイブの会社を出さない。
+//     今日かけるリストは作るときにアーカイブを外している（db.js bCanCall・2026-11-23 田中さん）が、BALES からの引き継ぎ・掛け直し・
+//     作ったあとでアーカイブになった会社はそこを通らずに出ていた。SF の状況は夜に読み直した値（st_sf）を先に見て、無ければ BALES の行の値（st_b）。
+//     今日かけるリストを使っていない人の「かける」は今までどおり（オーナー決定 11/23「アーカイブを理由に MQL で外さない」）
+//   ・"emp"（2026-11-30）：従業員数99名以下。元の行の人数を先に見て、無ければ企業調査の人数。どちらも分からない会社は出す。
+//     本人が時刻を決めた掛け直し（相手と約束したもの＝next_why が human）は外さない
+export function queueOut(r, { careermixer = false, today = false, human = "" } = {}) {
+  if (careermixer || r.src === "cust") return "";
+  if (today && sfArchived(r.st_sf || r.st_b)) return "arch";
+  if (r.next_at && human && r.next_why === human) return "";
+  const b = empSmall99(r.emp_t);
+  return (b != null ? b : empSmall99(r.emp_r) === true) ? "emp" : "";
 }
 // 採用区分（「条件で割り振る」の採用区分 SEG_DIMS.segments と同じ言葉で見る）。何も分からなければ null（＝不明）
 export function needsOf(text, mynaviListed) {

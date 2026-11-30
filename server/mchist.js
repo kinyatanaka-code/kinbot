@@ -146,7 +146,8 @@ export function balesItems(detail, data = {}, sf = null) {
     }
   }
   const actAt = data && (data.lastActivityAt || data.last_activity_at || data.lastCalledAt);
-  if (!out.length && actAt) out.push({ at: actAt, src: "Bales", who: clip(data.operatorName || "", 40), title: clip(data.lastActivityTypeText || "最終活動", 60), text: clip(data.lastActivityComment || data.lastCalledComment || "", 600) });
+  //   最終架電結果（担当者接触：お断り など）も見出しに付ける。前は「電話」としか出ず、BALES で断られたのか分からなかった（2026-11-30 困ったボタン）
+  if (!out.length && actAt) out.push({ at: actAt, src: "Bales", who: clip(data.operatorName || "", 40), title: clip([data.lastActivityTypeText || "最終活動", data.callResult].filter(Boolean).join("・"), 60), text: clip(data.lastActivityComment || data.lastCalledComment || "", 600) });
   // detail に次回アクションが含まれない一覧行でも、次回アクションの日時とコメントを時系列に残す
   const seen = new Set(out.map((x) => `${String(x.at).slice(0, 16)}|${String(x.text || "").slice(0, 40)}`));
   for (const nx of nextActionsOf(data || {})) {
@@ -164,7 +165,8 @@ export function balesItems(detail, data = {}, sf = null) {
       text: clip(nx.comment || "", 600)
     });
   }
-  if (sf && Array.isArray(sf.opps)) for (const o of sf.opps.slice(0, 10)) if (o.date) out.push({ at: o.date, src: "SF", who: o.owner || "", title: `商談：${o.stage || ""}`, text: clip(o.name, 200) });
+  //   商談は失注理由も本文に入れる（過去失注の会社で「なぜ失注したか」を時系列でも読めるように。2026-11-30）
+  if (sf && Array.isArray(sf.opps)) for (const o of sf.opps.slice(0, 10)) if (o.date) out.push({ at: o.date, src: "SF", who: o.owner || "", title: `商談：${o.stage || ""}`, text: clip([o.name, o.lost ? `失注理由：${o.lost}` : ""].filter(Boolean).join("\n"), 300) });
   return out;
 }
 

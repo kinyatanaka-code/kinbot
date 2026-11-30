@@ -725,7 +725,10 @@
     const lastCmt = !d.blind ? (data.lastActivityComment || data.lastCalledComment || "") : "";
     // 営業時間：架電で聞いた値が先。無ければ Google・公式サイトで分かった値（サーバーが1つにまとめる。server/mchours.js）
     const hr = d.hours || {}; const bizTx = g.biz || hr.text || "";
-    const bales = [["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
+    // BALES の最終架電結果（担当者接触：お断り など）と、その日時を先頭に出す（2026-11-30 困ったボタン「ベイルズで断られたのかどうかがわかりづらい」。
+    //   前は活動の種類「電話」しか出ていなかった）。履歴を伏せるリストでは出さない
+    const bales = [["最終架電結果", !d.blind ? data.callResult : ""], ["最終架電", !d.blind && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
+      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
@@ -733,8 +736,9 @@
       <div class="mcc-person">${esc(g.name || L.person || "担当者名はまだ分かりません")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
-      <div class="mcc-badges">${apoBadge(L)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}</span>` : ""}</div>
+      <div class="mcc-badges">${apoBadge(L)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}      <div class="mcc-badges">${apoBadge(L)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
       ${L.apo_p != null && apoWhy(L) ? `<div class="mcc-apowhy">${apoWhy(L)}</div>` : ""}
+      ${pastOppsHtml(d)}
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
@@ -751,6 +755,34 @@
     $("mccEdit").addEventListener("click", editDialog);
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
+  }
+  // BALES の最終架電結果の札（2026-11-30 困ったボタン「ベイルズで断られたのかどうかがわかりづらい」）。
+  //   断り・受付ブロック・使われていない番号は赤、アポ獲得は緑、そのほか（不在など）は灰色。履歴を伏せるリストでは出さない
+  function balesBadge(d, data) {
+    const r = String((data && data.callResult) || "").trim();
+    if (!r || d.blind || d.lead.src !== "bales") return "";
+    const cls = /お断り|ニーズなし|受付ブロック|現在使われていない/.test(r) ? "danger" : /アポ獲得/.test(r) ? "apo" : "";
+    const at = data.lastCalledAt ? `（${day(data.lastCalledAt)}）` : "";
+    return `<span class="mcc-badge ${cls}" title="BALES の最終架電結果">BALES：${esc(r.replace(/^担当者接触[:：]\s*/, ""))}${esc(at)}</span>`;
+  }
+  // 過去の商談（2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）。
+  //   過去失注の会社は、失注から半年以内ほど前に並ぶ（アポ確率が高い）ので、かける人が「アポ済みなのになぜ？」と迷わないよう、
+  //   いつアポを取り・いつ・なぜ失注したかを左の上にまとめて出す。新しい商談から3件まで
+  function pastOppsHtml(d) {
+    const os = (d.sf && Array.isArray(d.sf.opps) ? d.sf.opps : []).filter((o) => o.date || o.stage).slice(0, 3);
+    if (!os.length) return "";
+    const isId = (v) => /^[0-9a-zA-Z]{15}([0-9a-zA-Z]{3})?$/.test(String(v).trim()) && /\d/.test(v) && /[a-zA-Z]/.test(v);
+    const rows = os.map((o) => {
+      const lost = /失注/.test(o.stage), won = /受注/.test(o.stage) || /^0[6-8]/.test(o.stage);
+      const st = o.stage.replace(/^\d+[:：]\s*/, "");
+      const end = lost ? `失注${o.close ? ` ${esc(day(o.close))}` : ""}` : won ? `受注${o.close ? ` ${esc(day(o.close))}` : ""}` : esc(st || "進行中");
+      return `<div class="mcc-opp ${lost ? "lost" : won ? "won" : ""}">
+        <div class="mcc-opp-h"><span>商談 ${o.date ? esc(day(o.date)) : "日付不明"}</span><b>→ ${end}</b>${o.owner && !isId(o.owner) ? `<small>${esc(o.owner)}</small>` : ""}</div>
+        ${o.lost ? `<div class="mcc-gl-lost"><small>失注理由</small>${esc(o.lost)}</div>` : lost ? '<div class="mcc-gl-lost"><small>失注理由</small>SF に書かれていません</div>' : ""}
+        ${o.detail ? `<p class="mcc-opp-d">${esc(o.detail)}</p>` : ""}</div>`;
+    }).join("");
+    const lostN = os.filter((o) => /失注/.test(o.stage)).length;
+    return `<div class="mcc-opps"><h3>過去の商談${lostN ? `<small>過去失注：前の失注理由をふまえて話す</small>` : ""}</h3>${rows}</div>`;
   }
   // 架電回数と架電頻度（2026-11-26 福井さん「架電時に架電回数と架電頻度が一目でわかるように」）。
   //   かけすぎ（同じ日に何度も）・空きすぎ（久しぶり）を、発信する前に気づけるようにする。

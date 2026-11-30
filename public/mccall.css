@@ -955,3 +955,13 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-sg.big .mcc-sg-cell small{max-width:100%;font-size:10.5px;font-weight:700;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .mcc-sg.big .wk{margin-left:10px;}
 @media (max-width:760px){.mcc-sg.big .mcc-sg-cell small{display:none;}}
+/* 過去の商談（2026-11-30 困ったボタン：過去失注の会社で、いつ商談・いつ・なぜ失注したかをひと目で） */
+.mcc-opps{margin:8px 0;padding:8px 10px;border:1px solid var(--c-line);border-radius:12px;background:#fff;}
+.mcc-opps h3{margin:0 0 6px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
+.mcc-opps h3 small{font-size:11px;font-weight:700;color:#a15c00;}
+.mcc-opp+.mcc-opp{margin-top:6px;padding-top:6px;border-top:1px dashed var(--c-line);}
+.mcc-opp-h{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:12.5px;margin-bottom:3px;}
+.mcc-opp-h span{color:var(--c-muted);font-weight:700;}
+.mcc-opp-h small{margin-left:auto;font-size:11px;color:var(--c-muted);}
+.mcc-opp.lost .mcc-opp-h b{color:#B4441F;} .mcc-opp.won .mcc-opp-h b{color:#0d5b47;}
+.mcc-opp-d{margin:3px 0 0;font-size:12px;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
