@@ -2827,6 +2827,8 @@ export function registerMcCall(app, deps) {
   //   かけると次回の予定が書き換わるか消えるので、next_at が過ぎたまま残っている＝まだ追いかけていない、とみなす。
   //   「かける」の並びは時刻が来るまで出さない（今までどおり）。ここは早めに状況を確かめたい人が、先に開けるようにするための一覧
   //   読むのは DB だけ（SF・AI・有料の API は呼ばない）。画面は再架電の見張りと同じ60秒ごとに読む
+  //   キャリミキ（別の商材）の追いかけは出さない（2026-11-30 福井さん「キャリミキの架電の追いかけが追いかけ未実施に入ってしまう。すべて消したい」）。
+  //   キャリミキのリストにある会社と、最後にキャリミキとしてかけた会社を外す。次回の予定そのものは消さない（キャリミキのリストでかけるときの掛け直しには残す）
   app.get("/api/mccall/followups", guard(async (req, res) => {
     const u = me(req);
     const rows = (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.next_at, c.last_at, c.last_outcome, l.name AS list_name,
@@ -2834,6 +2836,8 @@ export function registerMcCall(app, deps) {
       FROM mc_call_leads c LEFT JOIN mc_call_lists l ON l.id = c.list_id
       WHERE NOT c.done AND c.dup_of IS NULL AND c.next_why = $2 AND c.next_at IS NOT NULL
         AND c.next_at <= now() + interval '7 days' AND c.next_at >= now() - ($3 || ' days')::interval
+        AND COALESCE(l.product, 'mochica') <> 'careermixer'
+        AND COALESCE((SELECT g.product FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1), '') <> 'careermixer'
         AND (c.assigned_to = $1 OR (c.assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $1))
       ORDER BY c.next_at LIMIT 200`, [u, WHY_HUMAN, String(STALE_NEXT_DAYS)])).rows;
     const now = Date.now();
