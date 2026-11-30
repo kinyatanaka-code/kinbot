@@ -862,7 +862,7 @@ async function openDetail(id, reuse) {
       ${x.manual ? `<button type="button" class="kx-btn" data-del-user style="color:#8C1F1F;border-color:#F0C2BE">このユーザーを消す（手で追加したもの）</button>` : `<a class="kx-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="https://neo-media.my.salesforce.com/lightning/r/Account/${encodeURIComponent(x.id)}/view" target="_blank" rel="noopener">SFの取引先を開く ↗</a>`}
     </div>
     <div data-pane="tl" hidden style="display:flex;flex-direction:column;gap:12px">
-      <section class="kx-sec" data-voice-box="${esc(x.id)}"><div class="lb">要望・問い合わせ</div><div class="kx-note">読み込み中…</div></section>
+      <section class="kx-sec" data-voice-box="${esc(x.id)}" hidden style="display:none"><div class="lb">要望・問い合わせ</div><div class="kx-note">読み込み中…</div></section>   <!-- 会社の詳しい画面の要望・問い合わせは一旦隠す（2026-11-30 田中さん）。左メニューの「要望・問い合わせ」はそのまま -->
       ${""/* これまでのサマリ（全体のスケジュール）は出さない（2026-11-26 田中さん「消していいよ」。道のりと重なるため） */}
       <div class="kx-sec"><div class="lb">電話・メールなど（議事録のない接触）を記録する</div>
         <div style="display:flex;gap:8px"><select class="kx-in" data-ctype style="max-width:110px"><option>電話</option><option>メール</option><option>Chat</option><option>商談</option><option>その他</option></select><input class="kx-in" data-ctext placeholder="話した内容を短く" /><button type="button" class="kx-btn" data-add-contact style="white-space:nowrap">記録する</button></div></div>
