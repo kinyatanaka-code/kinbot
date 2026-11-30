@@ -16,7 +16,7 @@
     if ($("mcHeadList") && k !== "list") $("mcHeadList").hidden = true;
     if ($("mcHeadCall")) $("mcHeadCall").hidden = k !== "call";   // MOCHICALL の数字とキー操作はヘッダーに（2026-11-23 田中さん）   // リスト管理の帯（探す・ボタン）はリスト管理のときだけ   // 商談・架電は使える状態なので「準備中」を出さない（商談 2026-11-16・架電 2026-11-17）
     // 設定は kinbot と同じ画面を中に開く（開いたときに初めて読む）（2026-11-14）
-    if (k === "settings") { const f = $("mcSetFrame"); if (f && !f.getAttribute("src")) f.setAttribute("src", f.dataset.src); }
+    if (k === "settings") { const f = $("mcSetFrame"); if (f && !f.getAttribute("src")) { mcGoogleLinkOut(f); f.setAttribute("src", f.dataset.src); } }
     // ダッシュボードも開いたときに初めて読む（SF などを読むので、使わない人に待ち時間をかけない）（2026-11-17）
     if (k === "dash") { const f = $("mcDashFrame"); if (f && !f.getAttribute("src")) f.setAttribute("src", f.dataset.src); }
     if (k === "mtg") loadMeetings();
@@ -27,6 +27,29 @@
     { const hr = $("mcHeadR"); if (hr) hr.hidden = k !== "mtg"; }
   };
   document.querySelectorAll("[data-go]").forEach((a) => a.addEventListener("click", () => go(a.dataset.go)));
+  // 設定の中の「Google連携」は別のタブで開く（2026-11-30 福井さん）。
+  // Google のログイン画面は、ほかのページの枠の中では開けない決まりなので、枠の中で押すと
+  // 「接続が拒否されました」のエラー画面になっていた（設定を MOCHICA の中でしか開けないインターン生がつなげなかった）。
+  // つないで戻ってきたら、設定の枠を読み直して「連携済み」を出す。
+  function mcGoogleLinkOut(f) {
+    let opened = false;
+    f.addEventListener("load", () => {
+      try {
+        f.contentDocument.addEventListener("click", (e) => {
+          const a = e.target.closest && e.target.closest('a[href^="/auth/google"]');
+          if (!a) return;
+          e.preventDefault();
+          opened = true;
+          window.open(a.getAttribute("href"), "_blank", "noopener");
+        }, true);
+      } catch {}
+    });
+    window.addEventListener("focus", () => {
+      if (!opened) return;
+      opened = false;
+      try { f.contentWindow.location.reload(); } catch {}
+    });
+  }
   // サイドバーを開く・閉じる（2026-11-23 福井さん）。閉じるとアイコンだけの細い帯になる。
   //   一度押したら、その選び方を覚えておく（どの画面でも同じ）。まだ押していない人は、今までどおりテレアポ中だけ自動でたたむ
   {
