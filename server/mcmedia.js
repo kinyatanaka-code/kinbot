@@ -138,6 +138,7 @@ const _adapters = new Map();   // 試験で差し替えた媒体
 async function adapterOf(id) { return _adapters.has(id) ? _adapters.get(id) : (ADAPTERS[id] || null); }
 
 export function _setAdapterForTest(id, a) { _adapters.set(id, a); }   // 試験（dev/mcmedia_check.mjs）で偽の媒体を差し込む
+let _lastRefresh = 0;   // 読み取りの途中で全リードへ書いた時刻
 let _running = null;   // いま読んでいる媒体 { id, runId, n, startedAt }
 export function mediaRunning() { return _running ? { ..._running } : null; }
 
@@ -168,7 +169,14 @@ export async function runMedia(id, { by = "auto" } = {}) {
     // 前に読んだ会社（1社ずつ開かないと社名が分からない媒体が、開かずに済ませるため）
     const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
     const r = await collect(ad, { resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
-      onItem: async (it) => { buf.push({ ...it, mkey: mediaKey(it.name) }); _running.n++; if (buf.length >= 500) await flush(); },
+      onItem: async (it) => {
+        buf.push({ ...it, mkey: mediaKey(it.name) }); _running.n++;
+        if (buf.length >= 500) {
+          await flush();
+          // 長くかかる読み取り（マイナビは新しい会社を開く分で12時間）でも、読めた会社は30分ごとに全リードへ書く（読み終わりを待たせない）
+          if (Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }
+        }
+      },
       onCheckpoint: async (mark) => { await flush(); await P().query(`UPDATE mc_media_runs SET resume=$2 WHERE id=$1`, [run.id, mark]); } });
     await flush();
     // 一回り読めたのに見込みの3割にも届かないときは、媒体の作りが変わった疑いがあるので失敗として残す（黙って「少ない」を正にしない）
