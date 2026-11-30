@@ -115,6 +115,7 @@
         </div>
       </div>
       ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
+      ${admin ? '<div class="ct-box ct-launch" data-atsest></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
@@ -129,6 +130,7 @@
     root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
+    const ab = root.querySelector("[data-atsest]"); if (ab) atsest.draw(ab);
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
     if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
@@ -390,6 +392,52 @@
       box.querySelector("[data-cwtry]")?.addEventListener("click", async (e) => { const nm = box.querySelector("[data-cwname]").value.trim(); if (!nm) { alert("会社名を入れてください。"); return; }
         const b = e.currentTarget; b.disabled = true; b.textContent = "調べています…（最大1分）"; tryErr = "";
         try { tried = await post("/api/mccall/cutweb/try", { company: nm }); } catch (er) { tried = null; tryErr = "試せませんでした：" + er.message; }
+        load(true); });
+    }
+    return { draw };
+  })();
+  // 利用ATSの推定（2026-11-30 福井さん「ASUMO の利用ATS推定を MOCHICALL に移植」）：管理者だけ。中身は server/mcats.js。
+  //   推定の値の内訳・今日の数・最近の会社と根拠を見せ、「始める／止める」と「1社だけ試す」を押す
+  const atsest = (() => {
+    let d = null, err = "", busy = false, el = null, tried = null, tryErr = "", open = false;
+    try { open = localStorage.getItem("kb_atsest_open") === "1"; } catch {}
+    async function load(fresh) { busy = true; err = ""; if (el) draw(el);
+      try { d = await api(`/api/mccall/ats${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = false; if (el && el.isConnected) draw(el); }
+    const tag = (v) => v ? `<span class="cw-tag ok">${esc(v)}</span>` : '<span class="cw-tag none">分からない</span>';
+    const link = (u, t) => u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t || u.replace(/^https?:\/\//, "").slice(0, 40))}</a>` : "";
+    const detail = (r) => `<div class="ct-lr">${esc(r.reason || "")}</div><div class="cw-pg">読んだページ ${esc(r.pages ?? 0)}・サイト${link(r.site)}${r.evidence ? `・根拠${link(r.evidence)}` : ""}</div>`;
+    const rowHtml = (r) => `<details class="cw-rc"><summary><b>${esc(r.company)}</b><span class="mc-note">${esc(String(r.at || "").slice(5, 16).replace("T", " "))}</span>${tag(r.value)}${r.vendor && r.vendor !== r.value ? `<span class="mc-note">${esc(r.vendor)}</span>` : ""}</summary>${detail(r)}</details>`;
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>利用ATSの推定<small class="mc-note" style="margin-left:6px">管理者だけ・AI なし。ASUMO の判定を移したもの。ATS の画面に新卒の証拠がある会社だけ ATS 名を出し、分からない会社は空のままにします</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-aeopen>開く（推定の内訳を見る）</button><span class="mc-note">対象は SF の利用中ATS が空の会社のうち、公式サイトが分かる会社です</span></div>`;
+        box.querySelector("[data-aeopen]").addEventListener("click", () => { open = true; try { localStorage.setItem("kb_atsest_open", "1"); } catch {} load(false); }); return; }
+      if (!d) { box.innerHTML = `${head}${err ? `<div class="ct-lerr">読めませんでした：${esc(err)}</div><button type="button" class="mt-btn ghost" data-aere>もう一度</button>` : '<div class="mc-note">数えています…</div>'}`;
+        box.querySelector("[data-aere]")?.addEventListener("click", () => load(true)); if (!err && !busy) load(false); return; }
+      const C = d.caps || {};
+      const byv = (d.byValue || []).map((x) => `<span class="cw-tag ${x.value === "（分からない）" ? "none" : "ok"}">${esc(x.value)} ${nf(x.n)}</span>`).join("");
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="ct-st ${d.on ? "ok" : "none"}">${d.on ? "自動で推定している" : "止めている"}</span>
+          <span class="mc-note">今日 ${nf(d.today)} / ${nf(C.daily)}社・読んだ会社 ${nf(d.read)}社（値が出た ${nf(d.valued)}社）・公式サイトが分からない ${nf(d.noSite)}社・全 ${nf(d.companies)}社のうち SF に値あり ${nf(d.sfKnown)}社</span>
+          <span style="flex:1"></span>
+          ${d.killed ? '<span class="mc-note">環境変数 MCCALL_ATS=0 で止められています</span>' : `<button type="button" class="mt-btn${d.on ? " ghost" : ""}" data-aesw="${d.on ? 0 : 1}">${d.on ? "止める" : "自動で推定し始める"}</button>`}
+          <button type="button" class="mt-btn ghost" data-aere ${busy ? "disabled" : ""}>${busy ? "読み直しています…" : "読み直す"}</button></div>
+        <div class="ct-row" style="flex-wrap:wrap;gap:4px">${byv || '<span class="mc-note">まだ推定した会社はありません</span>'}</div>
+        <div class="mc-note">切り口「競合 ATS の利用」では、ATS 名が出た会社を「競合 ATS を利用中（サイトで推定）」、無し・媒体で管理を「新卒の ATS なし（サイトで推定）」に数えます（SF の値・架電で聞いた値があればそちらが先）。SF には書きません。</div>
+        <div class="ct-row"><input class="ct-inp" data-aename maxlength="80" placeholder="会社名を入れて1社だけ試す" aria-label="試す会社名" style="flex:1;min-width:160px"><button type="button" class="mt-btn ghost" data-aetry>1社だけ試す</button></div>
+        ${tryErr ? `<div class="ct-lerr">${esc(tryErr)}</div>` : ""}
+        ${tried ? `<div class="cw-rc open"><b>${esc(tried.company)}</b>　${tag(tried.value)}${detail(tried)}</div>` : ""}
+        ${(d.recent || []).length ? `<div class="ct-sub">最近推定した会社</div><div class="cw-recent">${d.recent.map(rowHtml).join("")}</div>` : ""}
+        <div class="ct-row"><button type="button" class="mt-btn ghost" data-aeclose>閉じる</button></div>`;
+      box.querySelector("[data-aere]")?.addEventListener("click", () => load(true));
+      box.querySelector("[data-aeclose]")?.addEventListener("click", () => { open = false; try { localStorage.setItem("kb_atsest_open", "0"); } catch {} draw(el); });
+      box.querySelector("[data-aesw]")?.addEventListener("click", async (e) => { const on = e.currentTarget.dataset.aesw === "1";
+        if (on && !confirm(`SF の利用中ATS が空の会社の公式サイトを、1日 ${nf(C.daily)}社まで自動で読み、利用ATSを推定し始めます（1社4ページまで・AI は使いません）。よろしいですか？`)) return;
+        e.currentTarget.disabled = true; try { await post("/api/mccall/ats/switch", { on }); } catch (er) { alert("切り替えられませんでした：" + er.message); } load(true); });
+      box.querySelector("[data-aetry]")?.addEventListener("click", async (e) => { const nm = box.querySelector("[data-aename]").value.trim(); if (!nm) { alert("会社名を入れてください。"); return; }
+        const b = e.currentTarget; b.disabled = true; b.textContent = "読んでいます…（最大2分）"; tryErr = "";
+        try { tried = await post("/api/mccall/ats/try", { company: nm }); } catch (er) { tried = null; tryErr = "試せませんでした：" + er.message; }
         load(true); });
     }
     return { draw };

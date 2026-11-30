@@ -9,6 +9,7 @@
 import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
+import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
 import { balesMemo } from "./mcbalescache.js";
@@ -75,9 +76,11 @@ function cuts() {
   const LOST_NONE = "失注なし", LOST_MC = "MOCHICALL で断り（SF に失注なし）";
   const lostSql = `CASE WHEN jsonb_typeof(c.seg->'lost') = 'object' THEN COALESCE(NULLIF(c.seg->'lost'->>'reason',''),'理由なし') WHEN COALESCE(c.sfx->>'Lostopp_reason1__c','') <> '' THEN left(c.sfx->>'Lostopp_reason1__c', 60)
       WHEN ${NOSF} AND c.last_outcome = 'reject' THEN ${lit(LOST_MC)} ELSE ${lit(LOST_NONE)} END`;
-  const COMP_YES = "ATS を使っている（聞いた）", COMP_NO = "ATS を使っていない（聞いた）";
+  const COMP_YES = "ATS を使っている（聞いた）", COMP_NO = "ATS を使っていない（聞いた）", COMP_SITE = "競合 ATS を利用中（サイトで推定）", COMP_SITE_NO = "新卒の ATS なし（サイトで推定）";
+  //   利用ATSの推定（mcats.js）で「無し」「母集団形成の媒体で管理」と言い切れた会社は、聞けていなければ「ATS なし」側に出す（推定の ATS 名は SEG_DIMS が出す）
+  const ATS_SITE_NO = `(SELECT a.value FROM mc_ats a WHERE a.ckey = c.seg->>'ckey') IN (${[SF_ATS_NONE, SF_ATS_MEDIA].map(lit).join(",")})`;
   const compSql = `(CASE WHEN (${SEG_DIMS.competitor.sql}) <> '競合の印なし' THEN (${SEG_DIMS.competitor.sql}) WHEN c.hearing->>'ats' = '利用している' THEN ${lit(COMP_YES)}
-      WHEN c.hearing->>'ats' = '利用していない' THEN ${lit(COMP_NO)} ELSE '競合の印なし' END)`;
+      WHEN c.hearing->>'ats' = '利用していない' THEN ${lit(COMP_NO)} WHEN ${ATS_SITE_NO} THEN ${lit(COMP_SITE_NO)} ELSE '競合の印なし' END)`;
   //   SF にリードが無い会社は、SF の項目でしか分からない失注の次回日・採用イベントを「無し」とする（SF に無い＝失注も参加の記録も無い）
   const xdNoSf = (k, none) => `(CASE WHEN ${NOSF} AND COALESCE(c.xd->>'${k}','') IN ('', ${lit(XV.unknownSf)}) THEN ${lit(none)} ELSE ${XD(k)} END)`;
   //   足りない情報の Web 調べ（mccutweb.js）がまだの会社。調べ終われば値か「見つからない」が決まるので、それまでは「自動で調べ中」。
@@ -107,8 +110,8 @@ function cuts() {
     { k: "resch", no: 11, label: "リスケ企業", st: "auto", unk: [YET], nv: ["リスケなし"], sql: XD("resch"), order: [...RESCH_ORDER, YET], ap: `c.xd IS NULL`,
       src: "MOCHICALL のアポの日程変更・アポのあとの「リスケ」の記録／kinbot のアポ（MOCHICA）のリスケ／SF の失注理由「リスケのため未商談」（夜に作り直す）" },
     { k: "last", no: 12, label: "最終架電からの空き日数", st: "ok", src: "MOCHICALL と BALES の最後にかけた日時", ...d("last") },
-    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由／架電で聞いた ⑩採用管理ツール → 足りない情報の Web 調べ（公式サイトから ATS へのリンク。中途用のこともあるので要確認）", ...d("competitor"),
-      sql: compSql, unk: ["競合の印なし"], nv: [COMP_NO], order: ["競合に負けた（SF の失注）", "競合を利用中", COMP_YES, COMP_NO, "競合の印なし"] },
+    { k: "competitor", no: 13, label: "競合 ATS の利用", st: "part", src: "SF の ATS・バッティング負け／架電の断り理由／架電で聞いた ⑩採用管理ツール → 利用ATSの推定（ASUMO の判定を移植。ATS の画面に新卒の証拠がある会社だけ ATS 名、応募の受け方から ATS なし）→ 足りない情報の Web 調べ（公式サイトから ATS へのリンク。中途用のこともあるので要確認）", ...d("competitor"),
+      sql: compSql, unk: ["競合の印なし"], nv: [COMP_NO, COMP_SITE_NO], order: ["競合に負けた（SF の失注）", "競合を利用中", COMP_YES, COMP_SITE, "競合 ATS のリンクあり（Web・要確認）", COMP_NO, COMP_SITE_NO, "競合の印なし"] },
     { k: "line", no: 14, label: "公式 LINE の利用", st: "auto", unk: ["分からない"], nv: [LINE_ORDER[2], LINE_ORDER[3]], order: LINE_ORDER, ap: `(c.research_at IS NULL OR ${WEBYET})`,
       sql: `CASE WHEN ${H("line")} = '利用している' OR ${H("atsLine")} = '連携している' THEN ${lit(LINE_ORDER[0])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[1])} THEN ${lit(LINE_ORDER[1])}
         WHEN ${H("line")} = '利用していない' OR ${H("atsLine")} = '連携していない' THEN ${lit(LINE_ORDER[2])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[3])} THEN ${lit(LINE_ORDER[3])}

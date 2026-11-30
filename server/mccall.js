@@ -49,6 +49,8 @@ import { registerMcFill } from "./mcfill.js";   // リードのデータ充足�
 import { startIntentSweep, intentState, observeCompany, observeMedia, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
 import { parseMediaUrl } from "./mcintent_media.js";
 import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
+import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO の利用ATS推定を全リードで回す（2026-11-30 福井さん）
+import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
@@ -193,6 +195,9 @@ async function ensure() {
     await q(`CREATE TABLE IF NOT EXISTS mc_mynavi (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, at TIMESTAMPTZ DEFAULT now())`);
     // 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。切り口の式が読むので、調べを始める前から表だけは作っておく
     await q(`CREATE TABLE IF NOT EXISTS mc_cut_web (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, steps JSONB, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
+    // 利用ATSの推定（会社ごと。mcats.js）。切り口の式が読むので、推定を始める前から表だけは作っておく（列は mcats.js の ensureAts と同じ）
+    await q(`CREATE TABLE IF NOT EXISTS mc_ats (ckey TEXT PRIMARY KEY, company TEXT, site TEXT, value TEXT, vendor TEXT, reason TEXT, evidence TEXT,
+      grade TEXT, entry TEXT, pages INT, v INT, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
     // 資料送付の記録。架電の記録（mc_call_logs）に入れるとコール数に数えてしまうので別にする（2026-11-17）
     await q(`CREATE TABLE IF NOT EXISTS mc_doc_sends (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, url TEXT, doc_name TEXT,
@@ -641,6 +646,9 @@ const JST_TODAY = `(date_trunc('day', ${JST}) AT TIME ZONE 'Asia/Tokyo')`;
 const MN = `(SELECT m.data FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey')`;
 // 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。元のデータ・架電で分からないときだけ使う（2026-11-30 福井さん）
 const WB = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey')`;
+// 利用ATSの推定（会社ごと。mcats.js）。SF の利用中ATS が無いときだけ使う。値は SF の選択肢（HRMOS・i-web…／無し／母集団形成の媒体で管理）
+const ATSW = `(SELECT NULLIF(a.value,'') FROM mc_ats a WHERE a.ckey = c.seg->>'ckey')`;
+const ATS_NO_SQL = [SF_ATS_NONE, SF_ATS_MEDIA].map((v) => `'${v.replace(/'/g, "''")}'`).join(",");
 //   採用の情報は、Web で今の募集と確かめた日から STALE_DAYS 以内だけ（企業調査の RX と同じ決まり）
 const WBR = (k) => `(SELECT NULLIF(w.data->>'${k}','') FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey' AND (w.data->>'recruitAt')::timestamptz > now() - interval '${STALE_DAYS} days')`;
 // 全角の数字もそろえて、文の中の最初の数を取る（「6~10名」は 6＝下限で見る）
@@ -743,7 +751,9 @@ export const SEG_DIMS = {
   phone: { label: "電話番号", sql: `CASE WHEN ${DIGITS} ~ '^0[0-9]{9,10}$' THEN '発信できる' WHEN ${DIGITS} = '' THEN '未登録' ELSE '番号の形が正しくない' END`, order: ["発信できる", "番号の形が正しくない", "未登録"] },
   competitor: { label: "競合バッティング", sql: `CASE WHEN COALESCE(c.seg->'lost'->>'rival','') <> '' THEN '競合に負けた（SF の失注）'
       WHEN COALESCE(c.seg->>'ats','') <> '' OR (c.last_outcome = 'reject' AND ${LAST_REJECT} = '他社を使っている') THEN '競合を利用中'
-      WHEN ${WB("atsOther")} IS NOT NULL THEN '競合 ATS のリンクあり（Web・要確認）' ELSE '競合の印なし' END`, order: ["競合に負けた（SF の失注）", "競合を利用中", "競合 ATS のリンクあり（Web・要確認）", "競合の印なし"] },
+      WHEN ${ATSW} IS NOT NULL AND ${ATSW} NOT IN (${ATS_NO_SQL}, 'MOCHICA') THEN '競合 ATS を利用中（サイトで推定）'
+      WHEN ${WB("atsOther")} IS NOT NULL AND COALESCE(${ATSW}, '') NOT IN (${ATS_NO_SQL}, 'MOCHICA') THEN '競合 ATS のリンクあり（Web・要確認）' ELSE '競合の印なし' END`,
+    order: ["競合に負けた（SF の失注）", "競合を利用中", "競合 ATS を利用中（サイトで推定）", "競合 ATS のリンクあり（Web・要確認）", "競合の印なし"] },
   due: { label: "次アクション期限", sql: `CASE WHEN c.next_at IS NULL THEN '期限なし' WHEN c.next_at < ${JST_TODAY} THEN '期限切れ' WHEN c.next_at < ${JST_TODAY} + interval '1 day' THEN '本日' ELSE '明日以降' END`,
     order: ["期限切れ", "本日", "明日以降", "期限なし"] },
   followup: { label: "追いかけ", sql: `CASE WHEN c.next_why = ${sqlLit(WHY_HUMAN)} AND c.next_at <= now() THEN '予約の時刻が来た' WHEN c.next_why = ${sqlLit(WHY_HUMAN)} THEN '予約あり（まだ）'
@@ -1499,6 +1509,8 @@ export function registerMcCall(app, deps) {
   }));
   registerMcCutWeb(app, { adminOnly, guard });   // 自動で回すのは管理者が画面で「始める」を押したときだけ
   startCutWeb();
+  registerMcAts(app, { adminOnly });   // 利用ATSの推定（切り口タブの管理者パネルで止める・始める）
+  startAts();
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
@@ -3438,6 +3450,9 @@ export function registerMcCall(app, deps) {
     for (const t of tl) delete t.memo;
     await tagBiz(tl).catch(() => {});
     const mynavi = await mynaviOf(lead.company).catch(() => null);
+    // 利用ATS：SF の利用中ATS が無い会社だけ、公式サイトからの推定（mcats.js）を「ひと目で」に出す
+    const sfAts = String(((sf && sf.lead) || {})["利用中ATS"] || (lead.seg || {}).ats || "").trim();
+    const ats = sfAts ? { value: sfAts, sf: true } : await atsOfCompany(lead.company).catch(() => null);
     // トーク（リストごと・A/B は会社ごとに決まった1本）。記録にどの版で話したかを残す（2026-11-20 福井さん）
     const talk = await talkForLead(lead).catch(() => null);
     const script = talk ? talk.body : "";
@@ -3446,7 +3461,7 @@ export function registerMcCall(app, deps) {
     const cadence = { streak, max: CADENCE.maxMiss, parked: !!lead.parked_at, next: nextMissAt({ streak: streak + 1, gateHours: (lead.gate || {}).hours, rates: await ratesNow() }) };
     // メールは左の欄・ヒアリング欄・資料送付で同じものを使う（mcmail.js）
     const sm = await sfMailP;
-    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, mynavi, cadence, timeline: tl.slice(0, 120), hist: past.status, blind, summary: oneLine(logs[0], lead.gate, names),
+    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, mynavi, ats, cadence, timeline: tl.slice(0, 120), hist: past.status, blind, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));

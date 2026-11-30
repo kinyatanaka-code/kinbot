@@ -576,7 +576,14 @@
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
     return `<div class="mcc-glance"><h3>ひと目で</h3>
       ${row("採用ニーズ", g.need, "採用で困っていること・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
-      ${mynaviHtml(d.mynavi)}</div>`;
+      ${mynaviHtml(d.mynavi)}${atsHtml(d.ats)}</div>`;
+  }
+  // 利用ATS（2026-11-30 福井さん）：SF の利用中ATS があればそれ、無ければ公式サイトからの推定（server/mcats.js）。
+  //   推定は「ATS の画面に新卒の証拠があった」「応募の受け方から ATS が無いと言い切れた」ときだけ値が出る。分からない会社は行ごと出さない
+  function atsHtml(a) {
+    if (!a || !a.value) return "";
+    if (a.sf) return `<div class="mcc-gl-row ok"><b>利用ATS</b><div><small>SF の利用中ATS</small>${esc(a.value)}</div></div>`;
+    return `<div class="mcc-gl-row ${a.none ? "no" : "ok"}"><b>利用ATS</b><div><small>公式サイトから推定${a.at ? `（${esc(day(a.at))}）` : ""}${a.evidence ? ` <a href="${esc(a.evidence)}" target="_blank" rel="noopener">根拠を開く</a>` : ""}</small>${esc(a.value)}${a.vendor && a.vendor !== a.value ? `（${esc(a.vendor)}）` : ""}<span class="mcc-gl-yet">　推定です。話せたら確かめてください</span></div></div>`;
   }
   // どの元データが読めなかったか（読めなかったのに「記録なし」に見せないため）
   function histNote(d) {
