@@ -2714,7 +2714,7 @@
   //   2026-11-30 福井さん「インターン生が個人の架電を振り返るためのレポート。個人の架電内容の事実表示。数字（タブ）は削除」
   //   → レポートは「1人ぶんの架電を1本ずつ、そのまま並べる」画面にした。目安との比較・順位・前の期間との差は出さない（事実だけ）。
   //     上に件数の合計、その下に1日のタイムライン、いちばん下に架電の一覧（会社・結果・聞けたこと・メモ・録音）。
-  //     チーム全体の数字は SHOWIN のダッシュボードの「インサイド」で見る（同じ中身を2か所に出さない）
+  //     名簿全員のコール数と追いかけ約束完遂率は、期間・リストに合わせて集計する。
   //   user＝管理者が見る人のメール（空なら自分）。people＝選ぶ欄に出す人（前に読んだ答えから取っておく）
   const RP = { from: "", to: "", list: "", user: "", people: [], filter: "all", j: null };
   const repWhoOpts = () => `<option value="">人：自分</option>${(RP.user && !RP.people.some((m) => m.key === RP.user) ? [{ key: RP.user, name: RP.user }] : []).concat(RP.people)
@@ -2765,6 +2765,7 @@
         ${S.admin ? `<select class="mcc-sel" id="mccRu" aria-label="人">${repWhoOpts()}</select>` : ""}
         <select class="mcc-sel" id="mccRl" aria-label="リスト"><option value="">リスト：すべて</option>${S.lists.map((l) => `<option value="${l.id}" ${String(RP.list) === String(l.id) ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
       </div><div id="mccRfn"><p class="mcc-note">読み込んでいます…</p></div></div>
+      <section class="mcc-card" id="mccRteam" hidden></section>
       <div class="mcc-card" id="mccRtl"></div>
       <div class="mcc-card" id="mccRcalls" hidden></div>`;
     const go = () => { RP.from = $("mccRf").value; RP.to = $("mccRt").value; RP.list = $("mccRl").value; if ($("mccRu")) RP.user = $("mccRu").value; drawReport(); };
@@ -2785,7 +2786,24 @@
       if ($("mccRu")) $("mccRu").innerHTML = repWhoOpts();
       if (RP.user && j.whoName) { const h = box.querySelector(".mcc-card h2"); if (h) h.textContent = `レポート（${j.whoName}）`; }
     }
+    if (S.tab === "report" && $("mccRteam")) renderInternReport(j.interns || []);
     renderReport();
+  }
+  function renderInternReport(rows) {
+    const card = $("mccRteam");
+    const total = { name: "全員合計", calls: 0, due: 0, completed: 0 };
+    for (const row of rows) {
+      total.calls += row.calls;
+      total.due += row.due;
+      total.completed += row.completed;
+    }
+    const line = (r) => `<tr><th scope="row">${esc(r.name)}</th><td>${r.calls}本</td>
+      <td>${r.due ? (100 * r.completed / r.due).toFixed(1) + "%" : "対象なし"}</td><td>${r.completed} / ${r.due}件</td></tr>`;
+    card.innerHTML = `<h2>インターン全員の架電実績</h2>
+      <table class="mcc-apot"><thead><tr><th>名前</th><th>コール数</th><th>追いかけ約束完遂率</th><th>完遂 / 対象</th></tr></thead>
+      <tbody>${rows.map(line).join("")}</tbody><tfoot>${line(total)}</tfoot></table>
+      <p class="mcc-note">約束は、相手が指定した日が集計期間に入るものを、約束を受けた人ごとに数えます。指定時刻から15分経過した約束のうち、指定時刻から15分未満にZoomで発信を確認できた割合です。別の担当者が引き継いだ発信や、相手が不在だった発信も完遂に含みます。</p>`;
+    card.hidden = false;
   }
   // 一覧の絞り込み（結果の種類）。上の件数の合計と同じ切り分け
   //   「飛ばした」は架電ではない（電話をかけていない）ので、件数の合計や率には入れず、一覧にだけ並べる（2026-11-30 福井さん）

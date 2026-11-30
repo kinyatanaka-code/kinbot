@@ -21,7 +21,7 @@ import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFs
 import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
-import { callbackBoard } from "./mccallback.js";
+import { callbackBoard, callbackTiming } from "./mccallback.js";
 import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, mergeZoomDup, startZoomSync, spokenText, spokenData } from "./mchist.js";   // リードの過去アプローチを BALES・SF・Zoom Phone・DOC から集める（2026-11-20）
 import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMany, connectionInfo as sfConnInfo, describeObject, sfCreateRecord, sfUserIdByEmail,
   convertLead, convertedLeadStatuses, findLeadField, createAccount, createContact, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
@@ -1347,6 +1347,41 @@ export function registerMcCall(app, deps) {
       rows: rows.map((r) => ({ key: r.k, label: label(r.k), ...num(r), ...fx(r.k) })).sort((a, b) => by === "day" ? 0 : b.calls - a.calls) });
   });
   app.get("/api/mccall/report", reportHandler);
+  async function internReport(from, to, listId) {
+    const [users, reg] = await Promise.all([listUsers(), loadPeople()]);
+    const roster = await internRoster(users.filter(u => u && u.email), reg);
+    const emails = roster.map(p => p.email).filter(Boolean);
+    const params = [from, to, emails];
+    const listFilter = listId ? " AND g.list_id=$4" : "";
+    if (listId) params.push(listId);
+    const [counts, promises] = await Promise.all([
+      P().query(`SELECT lower(g.caller) AS email, count(*)::int AS calls FROM mc_call_logs g
+        WHERE NOT g.undone AND g.created_at >= $1 AND g.created_at < $2
+        AND lower(g.caller)=ANY($3::text[])${listFilter} GROUP BY lower(g.caller)`, params),
+      P().query(`SELECT lower(g.caller) AS email,g.id,g.next_at,a.caller AS actual_caller,a.dialed_at,a.phone AS attempt_phone
+        FROM mc_call_logs g LEFT JOIN mc_call_logs a ON a.callback_for=g.id AND NOT a.undone
+        WHERE NOT g.undone AND g.customer_quote IS NOT NULL AND g.next_at >= $1 AND g.next_at < $2
+        AND lower(g.caller)=ANY($3::text[])${listFilter}`, params),
+    ]);
+    const members = users.filter(u => u && u.email).map(u => {
+      const email = String(u.email).toLowerCase();
+      const p = MCDASH_ROSTER.is.find(r => rosterEmailOf(reg,"is",r.sf) === email) || rosterHit(u.name, MCDASH_ROSTER.is);
+      return { email, p };
+    });
+    await matchCallbackCalls(promises.rows, members);
+    const calls = new Map(counts.rows.map(r => [r.email, r.calls]));
+    const rows = roster.map(p => ({ name: p.name, calls: calls.get(p.email) || 0, due: 0, completed: 0 }));
+    const byEmail = new Map(roster.map((p, i) => [p.email, rows[i]]));
+    const now = Date.now();
+    for (const promise of promises.rows) {
+      const { eligible, onTime } = callbackTiming(promise, now);
+      if (!eligible) continue;
+      const row = byEmail.get(promise.email);
+      row.due++;
+      if (onTime) row.completed++;
+    }
+    return rows;
+  }
   // レポートの架電の一覧（2026-11-30 福井さん「インターン生が個人の架電を振り返るためのレポート。個人の架電内容の事実表示」）
   //   1本ずつ「いつ・どこに・どうなったか・何を聞けたか・メモ・録音」をそのまま並べる（目安との比較や評価は付けない）。
   //   かける人は自分の分だけ。管理者は人を選んで見る（選ばなければ自分）。取り消した記録は出さない
@@ -1360,7 +1395,7 @@ export function registerMcCall(app, deps) {
     const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); w += ` AND g.list_id=$${p.length}`; }
     const LIMIT = 1000;
     // 4つの読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
-    const [rows, skippedRows, skipRows, names, peopleRows] = await Promise.all([
+    const [rows, skippedRows, skipRows, names, peopleRows, interns] = await Promise.all([
       P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
       WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
@@ -1375,11 +1410,12 @@ export function registerMcCall(app, deps) {
       // 管理者が選ぶ人：この期間か直近60日にかけた人（レポートと同じ）
       isAdmin(req) ? P().query(`SELECT DISTINCT lower(caller) AS k FROM mc_call_logs WHERE NOT undone AND caller IS NOT NULL AND caller <> ''
       AND created_at >= LEAST($1::timestamptz, now() - interval '60 days') AND created_at < GREATEST($2::timestamptz, now())`, [from, to]).then((r) => r.rows) : [],
+      internReport(from, to, listId),
     ]);
     const skipped = +skippedRows[0].n;
     const people = peopleRows.map((r) => ({ key: r.k, name: names.get(r.k) || r.k })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
     const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
-    res.json({ ok: true, from, to, who, whoName: names.get(who) || who, people, skipped, more: rows.length >= LIMIT,
+    res.json({ ok: true, from, to, who, whoName: names.get(who) || who, people, interns, skipped, more: rows.length >= LIMIT,
       skips: skipRows.map((s) => ({ id: s.lead_id, at: s.created_at, company: s.company || "", person: s.person || "", list: s.list || "" })),
       items: rows.map((g) => ({ id: g.id, at: g.created_at, company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
@@ -2890,6 +2926,26 @@ export function registerMcCall(app, deps) {
     }
     return shiftCache.data;
   }
+  async function matchCallbackCalls(promises, members) {
+    const attempts = promises.filter(p => p.dialed_at && phoneKey(p.attempt_phone));
+    if (attempts.length) {
+      await ensureZoomHistory();
+      const calls = (await P().query(`SELECT t.id AS promise,z.id,z.at,z.owner_email,z.owner_name FROM
+        unnest($1::int[],$2::text[],$3::timestamptz[]) t(id,phone,dial)
+        JOIN mc_zoom_calls z ON z.peer=t.phone AND lower(z.direction) IN ('outbound','outgoing')
+        AND z.at BETWEEN t.dial - interval '1 minute' AND t.dial + interval '2 minutes'
+        ORDER BY abs(extract(epoch FROM z.at-t.dial)),t.id,z.id`,
+        [attempts.map(p=>p.id),attempts.map(p=>phoneKey(p.attempt_phone)),attempts.map(p=>p.dialed_at)])).rows;
+      const byId = new Map(attempts.map(p=>[p.id,p])), used = new Set();
+      for (const z of calls) {
+        const p = byId.get(z.promise), m = members.find(x=>x.email === p.actual_caller);
+        if (p.actual_at || used.has(z.id)) continue;
+        if (z.owner_email ? z.owner_email.toLowerCase() !== p.actual_caller :
+          !(m?.p && rosterHit(z.owner_name,[m.p]))) continue;
+        p.actual_at = z.at; used.add(z.id);
+      }
+    }
+  }
   async function callbacks(at = Date.now()) {
     const promises = (await P().query(`SELECT g.id,g.lead_id,l.company,g.caller,g.next_at,g.customer_quote,g.callback_owner,
         a.id AS attempt,a.caller AS actual_caller,a.dialed_at,a.phone AS attempt_phone
@@ -2914,24 +2970,7 @@ export function registerMcCall(app, deps) {
       return [];
     });
     const shifts = [...windows, ...absences];
-    const attempts = promises.filter(p => p.dialed_at && phoneKey(p.attempt_phone));
-    if (attempts.length) {
-      await ensureZoomHistory();
-      const calls = (await P().query(`SELECT t.id AS promise,z.id,z.at,z.owner_email,z.owner_name FROM
-        unnest($1::int[],$2::text[],$3::timestamptz[]) t(id,phone,dial)
-        JOIN mc_zoom_calls z ON z.peer=t.phone AND lower(z.direction) IN ('outbound','outgoing')
-        AND z.at BETWEEN t.dial - interval '1 minute' AND t.dial + interval '2 minutes'
-        ORDER BY abs(extract(epoch FROM z.at-t.dial)),t.id,z.id`,
-        [attempts.map(p=>p.id),attempts.map(p=>phoneKey(p.attempt_phone)),attempts.map(p=>p.dialed_at)])).rows;
-      const byId = new Map(attempts.map(p=>[p.id,p])), used = new Set();
-      for (const z of calls) {
-        const p = byId.get(z.promise), m = members.find(x=>x.email === p.actual_caller);
-        if (p.actual_at || used.has(z.id)) continue;
-        if (z.owner_email ? z.owner_email.toLowerCase() !== p.actual_caller :
-          !(m?.p && rosterHit(z.owner_name,[m.p]))) continue;
-        p.actual_at = z.at; used.add(z.id);
-      }
-    }
+    await matchCallbackCalls(promises, members);
     const board = callbackBoard(promises,shifts,members,at);
     // Persist the working list, retaining eligible owners on refresh. A historical validation
     // at the dial time may authorize a log but must never overwrite today's assignments.
@@ -3114,15 +3153,9 @@ export function registerMcCall(app, deps) {
     if (!_whenBg && Date.now() - _whenBgAt > 60e3) _whenBgAt = Date.now(), _whenBg = (async () => { await refreshSeg(use, { budgetMs: 5000 }); await fillWhenSrc(await sfActor(req), use); })()
       .catch((e) => console.error("[mccall] 検討時期待ちの下準備ができませんでした（次に「かける」を開いたときにやり直します）", e.message)).finally(() => { _whenBg = null; });
   }));
-  // ---- 管理者：インサイドの「かける」の状態（2026-11-23 福井さん「初週を止めずに回す」）----
-  //   ダッシュボードの名簿のインサイド8名と、MOCHICA のインターンと判定された人について、
-  //   「かける」に会社が出るか・出ないなら何が足りないか（アカウント・インターン判定・リスト・トーク・担当・企業調査）を1行ずつ返す。
-  //   朝いちばんに管理者がこれを見れば、8人に1人ずつログインしてもらわなくても詰まりが分かる
-  app.get("/api/mccall/readiness", adminOnly(async (req, res) => {
-    const users = (await listUsers().catch(() => [])).filter((x) => x && x.email);
+  async function internRoster(users, reg) {
     const uName = new Map(users.map((x) => [String(x.email).toLowerCase(), x.name]));
     // 名簿の人は、メールで登録されていればその人。未登録なら名前で補う（その場合は「メール未登録」と出す）
-    const reg = await loadPeople(true);
     const people = [];
     const seen = new Set();
     for (const p of MCDASH_ROSTER.is) {
@@ -3136,6 +3169,16 @@ export function registerMcCall(app, deps) {
       const e = String(x.email).toLowerCase(); if (seen.has(e)) continue;
       if (await isMcIntern(e).catch(() => false)) { seen.add(e); people.push({ name: x.name || e, email: e, roster: false }); }
     }
+    return people;
+  }
+
+  // ---- 管理者：インサイドの「かける」の状態（2026-11-23 福井さん「初週を止めずに回す」）----
+  //   ダッシュボードの名簿のインサイド8名と、MOCHICA のインターンと判定された人について、
+  //   「かける」に会社が出るか・出ないなら何が足りないか（アカウント・インターン判定・リスト・トーク・担当・企業調査）を1行ずつ返す。
+  //   朝いちばんに管理者がこれを見れば、8人に1人ずつログインしてもらわなくても詰まりが分かる
+  app.get("/api/mccall/readiness", adminOnly(async (req, res) => {
+    const users = (await listUsers().catch(() => [])).filter((x) => x && x.email);
+    const people = await internRoster(users, await loadPeople(true));
     let banOk = true; try { await banListOrStop(); } catch { banOk = false; }
     const gate = researchGate();
     const items = [];

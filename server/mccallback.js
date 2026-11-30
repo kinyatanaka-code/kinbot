@@ -7,11 +7,17 @@ function localSlot(t) {
   return { day: japan.toISOString().slice(0, 10), minute: japan.getUTCHours() * 60 + japan.getUTCMinutes() };
 }
 
+export function callbackTiming(promise, now) {
+  const due = +new Date(promise.next_at);
+  const actual = promise.actual_at && +new Date(promise.actual_at);
+  return { eligible: now >= due + WINDOW, onTime: !!actual && actual >= due && actual < due + WINDOW };
+}
+
 export function callbackBoard(promises, shifts, members, now = Date.now()) {
   const loads = new Map();
   return promises.map(p => {
     const due = +new Date(p.next_at);
-    const late = now >= due + WINDOW;
+    const { eligible: late, onTime } = callbackTiming(p, now);
     const when = localSlot(!p.attempt ? Math.max(due,now) : due);
     const identifies = (s,m) => s.email === m.email || (s.email.startsWith("shift:") &&
       (foldPersonName(s.name) === foldPersonName(m.name) || (m.p && (rosterHit(s.name,[m.p]) ||
@@ -29,7 +35,6 @@ export function callbackBoard(promises, shifts, members, now = Date.now()) {
     if (member) loads.set(loadKey(member), (loads.get(loadKey(member)) || 0) + 1);
     const owner = p.actual_caller || member?.email || "";
     const actual = p.actual_at && +new Date(p.actual_at);
-    const onTime = !!actual && actual >= due && actual < due + WINDOW;
     return { ...p, owner, ownerName: members.find(m => m.email === owner)?.name || owner,
       eligible: late, onTime, status: actual ? (onTime ? "期限内発信" : actual < due ? "指定前発信" : "遅延発信") :
         p.attempt ? "発信照合待ち" : !owner ? "未割当" : late ? "期限超過" : now >= due ? "今かける" : "予定" };
