@@ -1340,11 +1340,17 @@ export function registerMcCall(app, deps) {
     const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); w += ` AND g.list_id=$${p.length}`; }
     const LIMIT = 1000;
     // 4つの読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
-    const [rows, skippedRows, names, peopleRows] = await Promise.all([
+    const [rows, skippedRows, skipRows, names, peopleRows] = await Promise.all([
       P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
       WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
       P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}`, p).then((r) => r.rows),
+      // 飛ばした会社の一覧（2026-11-30 福井さん「架電履歴一覧で飛ばした企業も見られるように」）。
+      //   上の「飛ばした N社」と数をそろえるため、同じ会社を何度飛ばしても1社＝いちばん最後に飛ばした時刻で1行にする
+      P().query(`SELECT * FROM (SELECT DISTINCT ON (g.lead_id) g.lead_id, g.created_at, c.company, c.person, l.name AS list
+        FROM mc_call_skips g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
+        WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}
+        ORDER BY g.lead_id, g.created_at DESC) s ORDER BY created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
       nameMap(),
       // 管理者が選ぶ人：この期間か直近60日にかけた人（レポートと同じ）
       isAdmin(req) ? P().query(`SELECT DISTINCT lower(caller) AS k FROM mc_call_logs WHERE NOT undone AND caller IS NOT NULL AND caller <> ''
@@ -1354,6 +1360,7 @@ export function registerMcCall(app, deps) {
     const people = peopleRows.map((r) => ({ key: r.k, name: names.get(r.k) || r.k })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
     const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
     res.json({ ok: true, from, to, who, whoName: names.get(who) || who, people, skipped, more: rows.length >= LIMIT,
+      skips: skipRows.map((s) => ({ id: s.lead_id, at: s.created_at, company: s.company || "", person: s.person || "", list: s.list || "" })),
       items: rows.map((g) => ({ id: g.id, at: g.created_at, company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
         memo: g.memo || "", gate: gateText(g.gate), hearing: hearingLines(g.hearing), next: g.next_at ? jstText(g.next_at) : "", apo: g.apo_at ? jstText(g.apo_at) : "",

@@ -767,6 +767,8 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-rc-day small{font-weight:600;color:var(--c-muted);}
 .mcc-rc{border:1px solid var(--c-line);border-radius:12px;padding:8px 12px;margin-bottom:6px;}
 .mcc-rc.apo{border-color:#5DCAA5;background:#f3fbf8;}
+.mcc-rc.skip{border-style:dashed;background:#fafafa;}
+.mcc-kpis .rate b{color:#1d9e75;}
 .mcc-rc-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .mcc-rc-h small{color:var(--c-muted);}
 .mcc-rc-t{font-variant-numeric:tabular-nums;font-weight:700;color:var(--c-muted);}
