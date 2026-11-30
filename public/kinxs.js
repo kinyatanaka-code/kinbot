@@ -259,6 +259,9 @@ $("kxSync").addEventListener("click", async () => {
 // テスト用の会社を出すか（このブラウザだけ。DOC自動更新の上の「🧪 テスト」で切りかえ）（2026-11-10）
 const KX_TEST = (() => { try { return localStorage.getItem("kxTest") === "1"; } catch { return false; } })();
 const kxUsersUrl = () => `/api/kinxs/users${KX_TEST ? "?test=1" : ""}`;
+//   会社の一覧（700KB ほどある）を、開いたときに2回読んでいたので、30秒以内は同じ読み込みを使い回す（2026-11-30 重い対策）
+let _kxUsersP = null, _kxUsersAt = 0;
+function kxUsersOnce() { if (!_kxUsersP || Date.now() - _kxUsersAt > 30000) { _kxUsersAt = Date.now(); _kxUsersP = api(kxUsersUrl()).catch((e) => { _kxUsersP = null; throw e; }); } return _kxUsersP; }
 const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps" })[new URLSearchParams(location.search).get("p")] || "home";
 document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
 // メニューの親子（2026-11-23 田中さん「kinbot みたいにサブメニューはカーソルを合わせたら横に出てくる感じに」）：
@@ -300,7 +303,7 @@ api("/api/me").then((me) => {
   if ($("kxSideName")) { $("kxSideName").textContent = n; $("kxSideAv").textContent = n ? n.slice(0, 1) : "・"; }
 }).catch(() => {});
 // 要注意の社数をヘッダーに（押すと、ユーザー一覧の要注意企業へ）
-api(kxUsersUrl()).then((u) => {
+kxUsersOnce().then((u) => {
   // 今月の受注・先月の受注（SS06昇格日）・今月の納品予定。押すと、ユーザー一覧でその会社だけ
   const items0 = ((u && u.items) || []).filter((x) => !x.archived);
   const nowJ = new Date(Date.now() + 9 * 3600000); const ym = nowJ.toISOString().slice(0, 7);
@@ -1458,11 +1461,16 @@ function renderHome() {
     + (_khBusy ? '<div class="kh-loading"><span class="sp"></span>メールとチャットを読んでいます…（kinXsのやることは先に出しています）</div>' : "");
   const findT = (el) => all.find((t) => t.key === el.closest("[data-kh-key]").dataset.khKey);
   const setState = async (t, patch) => {
+    //   先に画面を変えてから送る（返事を待たない）。うまくいかなければ読み直して戻す（2026-11-30 田中さん「ぬるぬる動くように」）
+    const keep = { status: t.status, due: t.due };
+    if (patch.status) t.status = patch.status; if (patch.due !== undefined) t.due = patch.due;
+    if (patch.deleted) { const o0 = _khOwn.find((y) => y.key === t.key || (t.id && y.id === t.id)); if (o0) o0.deleted = true; }
+    try { renderHome(); } catch {}
     try {
       if (t.id && !String(t.key).startsWith("auto:")) await api(`/api/kinxs/tasks/${t.id}`, { method: "PUT", body: JSON.stringify({ ...patch, dups: t.dups }) });
       else await api("/api/kinxs/tasks/state", { method: "POST", body: JSON.stringify({ dups: t.dups, key: t.key, title: t.title, accountId: t.accountId, account: t.account, src: t.src, status: patch.status || t.status, ...(patch.due !== undefined ? { due: patch.due } : {}), ...(patch.deleted ? { deleted: true } : {}) }) });
-      _khOwn = await api("/api/kinxs/tasks").then((r) => r.items || []).catch(() => _khOwn); renderHome();
-    } catch (e) { alert(e.message); }
+      api("/api/kinxs/tasks").then((r) => { _khOwn = r.items || _khOwn; renderHome(); }).catch(() => {});   // 正しい一覧は後ろで読み直す
+    } catch (e) { t.status = keep.status; t.due = keep.due; try { renderHome(); } catch {} alert(e.message); }
   };
   const toast = (m) => { let el = document.querySelector(".kh-toast"); if (!el) { el = document.createElement("div"); el.className = "kh-toast"; document.body.appendChild(el); } el.textContent = m; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), 1800); };
   box.querySelectorAll("[data-kh-done]").forEach((cb) => cb.addEventListener("change", async () => { const t = findT(cb); if (!t) return; await setState(t, { status: cb.checked ? "完了" : "未着手" }); if (cb.checked) toast("完了にしました（「完了」のタブに移しました）"); }));
@@ -1657,7 +1665,7 @@ let kh2 = { ym: kxNowYm(), open: {}, period: null, miss: null };
 async function loadHomeV2() {
   const box = $("kh2"); if (!box) return;
   if (!lsData) box.innerHTML = kxSkel("home");
-  try { if (!lsData) lsData = await api(kxUsersUrl()); kxSur = kxSurnameMap((lsData.items || []).map((x) => x.cs).filter(Boolean)); } catch (e) { box.innerHTML = `<div class="kx-empty">読み込めませんでした：${esc(e.message)}</div>`; return; }
+  try { if (!lsData) lsData = await kxUsersOnce(); kxSur = kxSurnameMap((lsData.items || []).map((x) => x.cs).filter(Boolean)); } catch (e) { box.innerHTML = `<div class="kx-empty">読み込めませんでした：${esc(e.message)}</div>`; return; }
   renderHomeV2();
   api("/api/kinxs/missing").then((d) => { kh2.miss = d; renderHomeV2(); }).catch(() => {});
 }
@@ -1710,7 +1718,7 @@ async function kxHomeAct(el) {
     if (!isDate) { const row = el.closest(".h2-li"); if (row) { row.style.transition = "opacity .25s, height .25s"; row.style.opacity = "0"; setTimeout(() => row.remove(), 260); } }
     // 数字（何社・何件）は、読み直して合わせる。そのあいだ、消した行が戻ってこないように覚えておく
     if (!isDate) { const hd = (window.__kxHomeDone = window.__kxHomeDone || {}); (hd[id] = hd[id] || new Set()).add(`${k}|${el.dataset.mkey || ""}`); }
-    api(kxUsersUrl()).then((d) => { lsData = d; renderHomeV2(); }).catch(() => {});
+    kxUsersOnce().then((d) => { lsData = d; renderHomeV2(); }).catch(() => {});
   } catch (e) { alert(e.message); }
 }
 // ホームの並びを作りかえる（2026-11-25 田中さん「2枚目（案C）でホームを作りかえて。タスクは『タスク』という表記、一覧で出して」）。
@@ -1738,11 +1746,23 @@ function kh3PaintTiles() {
 // 託した次回アクションの担当の名前に使う（ホーム）
 if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then((d) => { window.__kxPeople = d.items || []; if (VIEW === "home" && typeof lsData !== "undefined" && lsData) try { renderHomeV2(); } catch {} }).catch(() => {}); }
 // ホームの要アクションの「タスク」（2026-11-12）：カードの数を入れ、タスクのカードを選んだら、会社の詳細のタスクと同じまとまりで出す
+// タスクを読む。前に読んだ一覧をこのパソコンに控えておき、まずそれをすぐ出してから、新しい一覧に差し替える（2026-11-30 田中さん「タスクの動作が重たい。ぬるぬる動くように」）
+//   一覧を作るのにサーバーで2〜3秒かかることがあるので、待たずに出す
+const kh2CacheKey = (who) => `kh2tasks:${who || ""}`;
+function kh2CacheDrop(key0) { try { for (const k of Object.keys(localStorage)) { if (!k.startsWith("kh2tasks:")) continue; const c = JSON.parse(localStorage.getItem(k) || "null"); if (c && Array.isArray(c.items)) { c.items = c.items.filter((t) => t.key !== key0); if (c.total) c.total = Math.max(0, c.total - 1); localStorage.setItem(k, JSON.stringify(c)); } } } catch {} }
 async function kh2LoadTasks(who0) {
   const my = ++kh2LoadTasks.seq; const who = who0 || "";
+  let cached = null; try { cached = JSON.parse(localStorage.getItem(kh2CacheKey(who)) || "null"); } catch {}
+  if (cached && Array.isArray(cached.items)) kh2RenderTasks(cached, who);
   let d; try { d = await api(`/api/kinxs/home/tasks${who ? `?who=${encodeURIComponent(who)}` : ""}`); }
-  catch (e) { const b0 = $("kh2Tasks"); if (b0) b0.innerHTML = `<div class="kx-note" style="padding:10px 4px">読めませんでした：${esc(e.message)}</div>`; return; }
+  catch (e) { if (cached) return; const b0 = $("kh2Tasks"); if (b0) b0.innerHTML = `<div class="kx-note" style="padding:10px 4px">読めませんでした：${esc(e.message)}</div>`; return; }
   if (my !== kh2LoadTasks.seq) return;
+  try { localStorage.setItem(kh2CacheKey(who), JSON.stringify(d)); } catch {}
+  //   いま期日を変えている途中（カレンダーを開いている）なら、出し直さない（開いたものが閉じてしまうため）
+  if (document.activeElement && document.activeElement.matches && document.activeElement.matches("#kh2Tasks input")) return;
+  kh2RenderTasks(d, who);
+}
+function kh2RenderTasks(d, who) {
   // kinXs のお知らせ（期日が過ぎています・接触途絶など）は要アクション・会社のカードと重なるので、タスクには出さない（次回アクションそのものは出す）
   const items = (d.items || []).filter((t0) => t0.kind === "次回アクション" || !/^kinXs$/.test(String(t0.src || "")));
   // 数は本当の数（全員のときは 200 件までしか並べないので、並べた数だと毎日 200 のままに見えていた・2026-11-19）
@@ -1799,6 +1819,7 @@ async function kh2LoadTasks(who0) {
       else if (t0.id && !String(t0.key).startsWith("auto:")) await api(`/api/kinxs/tasks/${t0.id}`, { method: "PUT", body: JSON.stringify({ status: "完了", dups: t0.dups }) });
       else await api("/api/kinxs/tasks/state", { method: "POST", body: JSON.stringify({ dups: t0.dups, key: t0.key, title: t0.title, accountId: t0.accountId, account: t0.account, src: t0.src, status: "完了" }) });
       if (typeof kxDoneToast === "function") kxDoneToast("済みにしました");
+      kh2CacheDrop(t0.key);
     } catch (err) { li.classList.remove("gone"); li.style.display = ""; b.classList.remove("on"); kh2.tkN += 1; if (nb) nb.textContent = kh2.tkN; alert(err.message); }
   }));
   // 期日を変える（2026-11-25 田中さん「ここで日付ずらせるように」）：期日の札を押すとカレンダーが開き、選んだ日に変えて読み直す。
@@ -1807,6 +1828,10 @@ async function kh2LoadTasks(who0) {
     inp.addEventListener("click", (e) => { e.stopPropagation(); try { inp.showPicker(); } catch {} });
     inp.addEventListener("change", async () => {
       const t0 = items[Number(inp.dataset.tkDue)]; const dv = inp.value; if (!t0 || !dv) return;
+      //   押したらすぐ札の日付を変える（返事を待たない）。うまくいかなければ戻す
+      const lab = inp.closest("label"); const prevDue = t0.due; const prevHtml = lab ? lab.innerHTML : "";
+      if (lab && lab.firstChild && lab.firstChild.nodeType === 3) { lab.firstChild.nodeValue = `${Number(dv.slice(5, 7))}/${Number(dv.slice(8, 10))}`; const em0 = lab.querySelector("em"); if (em0) em0.remove(); }
+      t0.due = dv;
       try {
         if (t0.kind === "次回アクション" && t0.accountId) {
           const x0 = ((typeof lsData !== "undefined" && lsData && lsData.items) || []).find((y) => y.id === t0.accountId) || {};
@@ -1815,8 +1840,8 @@ async function kh2LoadTasks(who0) {
         } else if (t0.id && !String(t0.key || "").startsWith("auto:")) await api(t0.accountId ? `/api/kinxs/accounts/${encodeURIComponent(t0.accountId)}/tasks/${t0.id}` : `/api/kinxs/tasks/${t0.id}`, { method: "PUT", body: JSON.stringify({ due: dv, dups: t0.dups }) });
         else await api("/api/kinxs/tasks/state", { method: "POST", body: JSON.stringify({ dups: t0.dups, key: t0.key, title: t0.title, accountId: t0.accountId, account: t0.account, src: t0.src, status: t0.status || "未着手", due: dv }) });
         if (typeof kxDoneToast === "function") kxDoneToast(`期日を ${Number(dv.slice(5, 7))}/${Number(dv.slice(8, 10))} にしました`);
-        kh2LoadTasks(who).catch(() => {});
-      } catch (err) { alert("期日を変えられませんでした：" + err.message); }
+        setTimeout(() => kh2LoadTasks(who).catch(() => {}), 400);   // 並び順を直すのは後ろで
+      } catch (err) { t0.due = prevDue; if (lab) lab.innerHTML = prevHtml; alert("期日を変えられませんでした：" + err.message); }
     });
   });
   kh2WireDel(box, items);
@@ -1836,6 +1861,7 @@ function kh2WireDel(box, items) {
       else if (t0.id && !String(t0.key || "").startsWith("auto:")) await api(t0.accountId ? `/api/kinxs/accounts/${encodeURIComponent(t0.accountId)}/tasks/${t0.id}` : `/api/kinxs/tasks/${t0.id}`, { method: "PUT", body: JSON.stringify({ deleted: true, dups: t0.dups }) });
       else await api("/api/kinxs/tasks/state", { method: "POST", body: JSON.stringify({ dups: t0.dups, key: t0.key, title: t0.title, accountId: t0.accountId, account: t0.account, src: t0.src, status: t0.status || "未着手", deleted: true }) });
       if (typeof kxDoneToast === "function") kxDoneToast("消しました");
+      kh2CacheDrop(t0.key);
     } catch (err) { li.classList.remove("gone"); li.style.display = ""; kh2.tkN += 1; if (nb) nb.textContent = kh2.tkN; alert("消せませんでした：" + err.message); }
   }));
 }
