@@ -4,9 +4,11 @@
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", headers: { "content-type": "application/json" }, ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
   const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", doc: "DOC の議事録", settings: "設定" };
+  // MOCHICALL だけの人（インターン）が開ける画面。アポイントは、自分が取ったアポだけがサーバから返るので開けてよい（2026-11-30 福井さん）
+  const MC_CALL_ONLY_OK = ["call", "apo", "settings"];
   const go = (k) => {
     if (!TITLES[k] || k === "home") k = "mtg";   // ホームは一旦しまっている（2026-11-15）
-    if (window.__mcCallOnly && k !== "settings") k = "call";   // インターンは架電（と自分の設定）だけ（2026-11-16・11-18）
+    if (window.__mcCallOnly && !MC_CALL_ONLY_OK.includes(k)) k = "call";   // インターンは架電・自分のアポ（と自分の設定）だけ（2026-11-16・11-18・11-30）
     document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== k; });
     document.querySelectorAll(".side-item[data-go]").forEach((a) => a.classList.toggle("active", a.dataset.go === k));
     $("mcTitle").textContent = TITLES[k]; if (location.hash !== "#" + k) history.replaceState(null, "", "#" + k);
@@ -662,8 +664,8 @@
   // 下の段：頭文字の丸アイコン・名前・設定（歯車）・ログアウト（kinbot と同じ作り）
   fetch("/api/me", { credentials: "include" }).then((r) => r.json()).then((me) => {
     // kincall だけのアカウント（インターン）は、ほかの MOCHICA の画面を開けないので架電だけを出す（2026-11-16）
-    // インターン生（kincall だけ・MOCHICA のインサイド8名）は架電と設定だけを出す（2026-11-16・11-18）。設定は Google・Zoom の連携に使う
-    if (me && (me.kincallOnly || me.mcIntern)) { window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (a.dataset.go !== "call") a.hidden = true; }); go("call"); }
+    // インターン生（kincall だけ・MOCHICA のインサイド8名）は架電・アポイントと設定だけを出す（2026-11-16・11-18・11-30）。設定は Google・Zoom の連携に使う
+    if (me && (me.kincallOnly || me.mcIntern)) { window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(location.hash.slice(1) === "apo" ? "apo" : "call"); }
     if (me && me.admin && $("mcAuditLink")) $("mcAuditLink").hidden = false;   // 監査ログは管理者だけ（2026-11-19）
     const who = $("who"); if (!who || !me) return; const name = me.name || me.username || "";
     who.textContent = name ? name + (me.admin ? "（管理者）" : "") : ""; who.title = me.username || "";
