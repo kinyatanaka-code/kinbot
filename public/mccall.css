@@ -813,3 +813,15 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-bands .mcc-choice{justify-content:center;text-align:center;flex-direction:column;gap:0;min-height:44px;border-color:var(--c-accent);}
 .mcc-bands .mcc-choice[aria-pressed="true"]{background:var(--c-soft);}
 @media (max-width:760px){.mcc-bands .row{grid-template-columns:1fr 1fr;}}
+/* SF に書けていない記録を直す画面（知らせの文を押すと開く） */
+.mcc-notice .tx.go{cursor:pointer;text-decoration:underline;text-underline-offset:3px;}
+.mcc-notice .tx.go:hover,.mcc-notice .tx.go:focus-visible{opacity:.8;outline:none;}
+.mcc-sffix{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:8px 0;}
+.mcc-sffix .it{border:1px solid var(--c-line);border-radius:10px;padding:10px 12px;background:#fff;font-size:13px;}
+.mcc-sffix .hd{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;}
+.mcc-sffix .hd span{color:var(--c-muted);font-size:12px;}
+.mcc-sffix .er{margin-top:4px;color:var(--c-danger);font-size:12px;word-break:break-all;}
+.mcc-sffix .hi{margin-top:4px;color:#0d5b47;font-size:12px;font-weight:700;}
+.mcc-sffix .ac{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;}
+.mcc-sffix .ac .mcc-btn{text-decoration:none;}
+.mcc-sffix-copy{margin-bottom:8px;}

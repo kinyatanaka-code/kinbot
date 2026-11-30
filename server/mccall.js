@@ -3983,6 +3983,21 @@ export function registerMcCall(app, deps) {
       FROM mc_call_logs g WHERE g.id = ANY($1) AND (${SF_FAIL} OR (NOT g.undone AND g.sf_lead_err IS NOT NULL AND NOT g.sf_fill_done))`, [ids])).rows[0] : { n: 0 };
     res.json({ ok: true, tried: ids.length, left: +lr.n, err: String(lr.e || "").slice(0, 200) });
   }));
+  // SF に書けていない今日の自分の記録を1件ずつ出す（知らせの文を押したときの画面）。
+  //   2026-11-30 福井さん「アラートを押すと、この問題を解決できる画面に移るように」：件数と最後の理由だけでは、
+  //   どの会社のどの項目かが分からず直せなかった。会社・時刻・何が書けなかったか・理由・SF のリードの URL を返す
+  app.get("/api/mccall/sf-fails", guard(async (req, res) => {
+    const rows = (await P().query(`SELECT g.id, g.lead_id, g.created_at, g.outcome, g.sf_err, g.sf_lead_err, g.sf_task_id, c.company, c.sf_lead_id,
+        (${SF_FAIL}) AS act_fail
+      FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id
+      WHERE g.caller=$1 AND g.created_at >= $2 AND NOT g.undone AND ((${SF_FAIL}) OR g.sf_lead_err IS NOT NULL)
+      ORDER BY g.created_at DESC LIMIT 50`, [me(req), jstDayStart()])).rows;
+    let base = "";
+    if (rows.some((r) => r.sf_lead_id)) try { const info = await sfConnInfo(await sfActor(req)); if (info && info.instanceUrl) base = String(info.instanceUrl).replace(/\/+$/, ""); } catch {}
+    res.json({ ok: true, items: rows.map((r) => ({ id: r.id, leadId: r.lead_id, at: r.created_at, outcome: r.outcome, company: r.company || "会社名なし",
+      kind: r.act_fail ? "activity" : "lead", err: String((r.act_fail ? r.sf_err : r.sf_lead_err) || "").slice(0, 300),
+      sfUrl: base && r.sf_lead_id ? `${base}/lightning/r/Lead/${r.sf_lead_id}/view` : "" })) });
+  }));
   // ===== 資料送付（2026-11-17 福井さん）=====
   //   DOC の kincall と同じく「確かめてから送る」の2段。資料は資料トラッキングの URL（だれがいつ開いたか分かる）。
   //   本人の Gmail で送り、SF のリードに活動（メール）を残す（正本は SF）。CC は既定で入れない（福井さんの決定）。

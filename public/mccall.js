@@ -2343,6 +2343,8 @@
     //   今は担当者・メール・ATS なども書くので、項目名は並べず「リードの項目」とだけ書く
     if (sf && sf.leadErr) ns.unshift({ kind: "danger", text: `今日の記録 ${sf.leadErr}件が SF のリードの項目に書けていません${sf.lastLeadErr ? `（${sf.lastLeadErr}）` : ""}。活動の本文と kinbot には残っています。書き直しても続くときは、この文のまま管理者に知らせてください`,
       act: { label: "SF に書き直す", fn: async () => { const r = await post("/api/mccall/sf-retry"); toast(r.left ? `${r.tried - r.left}件書けました。${r.left}件はまだ書けません${r.err ? `（${r.err}）` : ""}` : `${r.tried}件を SF に書きました`); await loadStats(); } } });
+    // SF に書けていない知らせは、文を押すと1件ずつの直す画面を開く（2026-11-30 福井さん）
+    for (const n of ns) if (/SF (?:のリードの項目)?に書けていません/.test(n.text)) n.go = sfFixView;
     // 追いかけ日を過ぎて、まだかけていないもの（2026-11-30 福井さん「緊急でアラート」）。時刻が来ただけのものは今までどおり出さない
     const fo = ((S.fu && S.fu.items) || []).filter((x) => x.overdue && !(d && d.lead && d.lead.id === x.leadId));
     if (fo.length) ns.push({ kind: "danger", text: `【緊急】追いかけ日を過ぎて、まだかけていないリードが ${fo.length}件あります（いちばん古いもの：${fo[0].company}・${fuWhen(fo[0].nextAt)}）`,
@@ -2360,9 +2362,49 @@
     el.hidden = !n || S.tab !== "call";
     if (!n) { el.className = "mcc-notice"; el.innerHTML = ""; return; }
     el.className = `mcc-notice ${n.kind}`;
-    el.innerHTML = `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
+    el.innerHTML = `${n.go ? `<span class="tx go" role="button" tabindex="0" title="押すと直す画面を開きます：${esc(n.text)}">${esc(n.text)}</span>` : `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>`}${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
     const a = el.querySelector("[data-na]"); if (a) a.addEventListener("click", () => n.act.fn().catch((e) => toast(e.message)));
     const nn = el.querySelector("[data-nn]"); if (nn) nn.addEventListener("click", () => { S.ni = (S.ni + 1) % S.notices.length; showNotice(); });
+    const g = el.querySelector(".tx.go"); if (g) { const run = () => Promise.resolve(n.go()).catch((e) => toast(e.message)); g.addEventListener("click", run); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } }); }
+  }
+  // ---- SF に書けていない記録を直す画面（知らせの文を押すと開く） ----
+  //   件数と最後の理由だけでは、どの会社のどの項目かが分からず、だれも直せなかった（2026-11-30 福井さん）。
+  //   1件ずつ「会社・時刻・何が書けなかったか・理由・どうすればいいか」を出し、SF で開く・書き直す・管理者に知らせる文を写す、をここでできるようにする
+  function sfHint(kind, err) {
+    const e = String(err || "");
+    if (!e) return kind === "activity" ? "まだ SF に送っている途中かもしれません。少し待ってから「まとめて書き直す」を押してください" : "「まとめて書き直す」を押してください";
+    if (/INSUFFICIENT_ACCESS|INVALID_SESSION|unauthorized|権限|つなが|連携|ログイン/i.test(e)) return "SF とのつながり（ログイン・権限）で止まっています。設定で SF につなぎ直してから書き直してください。続くときは管理者に知らせてください";
+    if (/ENTITY_IS_DELETED|NOT_FOUND|ENTITY_IS_LOCKED|削除/i.test(e)) return "SF のリードが消されたか、承認などでロックされています。書き直しでは直らないので、管理者に知らせてください";
+    if (/RESTRICTED_PICKLIST|bad value for restricted picklist|選択リスト/i.test(e)) return "SF の選択肢に無い値を入れようとしました。SF で開いて、その項目を選択肢から選んでください";
+    if (/STRING_TOO_LONG|too long|長すぎ/i.test(e)) return "SF の項目に入る長さを超えています。SF で開いて、その項目に短く書いてください";
+    if (/FIELD_CUSTOM_VALIDATION_EXCEPTION|入力規則/i.test(e)) return "SF の入力ルールで止められました。SF で開いて、理由に出ている項目を直してから書き直してください";
+    if (/DUPLICATE/i.test(e)) return "SF の重複ルールで止められました。SF で同じ会社のリードを確かめ、管理者に知らせてください";
+    if (/INVALID_EMAIL|email/i.test(e)) return "メールアドレスの形が正しくありません。SF で開いて、正しいメールに直してください";
+    return "「まとめて書き直す」を押してください。それでも残るときは「管理者に知らせる文を写す」で写して、管理者に送ってください";
+  }
+  async function sfFixView() {
+    let items = [];
+    const hm = (t) => new Date(t).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
+    const what = (k) => (k === "activity" ? "活動（架電の記録）" : "リードの項目");
+    const report = () => [`MOCHICALL：今日の記録 ${items.length}件が SF に書けていません`, ...items.map((x) => `・${hm(x.at)} ${x.company}／${what(x.kind)}／${x.err || "理由の記録なし"}${x.sfUrl ? `／${x.sfUrl}` : ""}`)].join("\n");
+    const w = dialog("SF に書けていない記録を直す", "今日あなたが記録したもののうち、SF に書けていないものです。中身は kinbot に残っています。理由ごとの直し方に沿って直し、最後に「まとめて書き直す」を押してください。", "まとめて書き直す", async () => {
+      const r = await post("/api/mccall/sf-retry");
+      toast(r.left ? `${r.tried - r.left}件書けました。${r.left}件はまだ書けません` : `${r.tried}件を SF に書きました`);
+      await loadStats(); await draw(); w.querySelector("[data-ok]").disabled = false; return items.length ? false : undefined;
+    }, `<div class="mcc-sffix" data-list><p class="mcc-note">読み込んでいます…</p></div><div class="mcc-sffix-copy"><button class="mcc-btn" data-copy>管理者に知らせる文を写す</button></div>`);
+    const box = w.querySelector("[data-list]");
+    w.querySelector("[data-copy]").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(report()); toast("写しました。管理者に貼り付けて送ってください"); } catch { toast("写せませんでした。画面の文をそのまま管理者に送ってください"); }
+    });
+    async function draw() {
+      items = (await api("/api/mccall/sf-fails")).items || [];
+      if (!items.length) { box.innerHTML = `<p class="mcc-note">SF に書けていない記録はありません。</p>`; return; }
+      box.innerHTML = items.map((x, i) => `<div class="it"><div class="hd"><b>${esc(x.company)}</b><span>${esc(hm(x.at))}・${esc(what(x.kind))}が書けていません</span></div>
+        ${x.err ? `<div class="er">理由：${esc(x.err)}</div>` : ""}<div class="hi">${esc(sfHint(x.kind, x.err))}</div>
+        <div class="ac">${x.sfUrl ? `<a class="mcc-btn" href="${esc(x.sfUrl)}" target="_blank" rel="noopener">SF で開く</a>` : ""}<button class="mcc-btn" data-open="${i}">この会社を開く</button></div></div>`).join("");
+      box.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", async () => { const x = items[+b.dataset.open]; if (S.f && S.f.dialed) { toast("いまの通話を記録してから開いてください"); return; } w.querySelector("[data-x]").click(); await open(x.leadId); }));
+    }
+    try { await draw(); } catch (e) { box.innerHTML = `<p class="mcc-note" style="color:#B4441F">一覧を読めませんでした（${esc(e.message)}）。少し待ってから開き直してください</p>`; }
   }
 
   // ---- 画面の下の短い知らせ（元に戻す付き）。画面を押し下げない ----
