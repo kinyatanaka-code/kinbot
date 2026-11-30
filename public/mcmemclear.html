@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>担当を全部外す</title>
+<!-- その人の担当を全部未割り振りへ戻し、リスト管理のメンバー別からも外す管理者の画面（2026-12-01 福井さん「山田のリストをすべて空にしてメンバーリスト削除して」）。
+     ?name=<メンバー別の名前> で開く。開くと下見だけを読み、「全部外す」を押したときだけ外す。「戻す」で外した担当を元に戻せる -->
+<style>
+  body { margin: 0; background: #f6f8f7; color: #1f2a27; font: 14px/1.6 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; color: #0d5b47; margin: 4px 0 12px; }
+  .card { background: #fff; border: 1px solid #dfe8e4; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .kpi { background: #eef7f3; border-radius: 10px; padding: 6px 12px; } .kpi b { font-size: 18px; color: #0d5b47; }
+  input { border: 1px solid #cfdcd6; border-radius: 10px; padding: 7px 10px; font-size: 14px; min-width: 200px; }
+  button { background: #1d9e75; color: #fff; border: 0; border-radius: 10px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  button.ghost { background: #fff; color: #0d5b47; border: 1px solid #5DCAA5; }
+  button:disabled { background: #9bb8ad; color: #fff; border-color: transparent; cursor: default; }
+  .note { color: #5b6b66; font-size: 12px; } .err { color: #b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>メンバーの担当を全部外す</h1>
+  <div class="card note">メンバー別の「残りの架け先」に数えている会社（BALES の所有者のままの会社・割り振った会社・ほかのリストの担当）の担当を全部外して未割り振りへ戻し、メンバー別からも外します。
+    外した人には、今日の分の補充とナーチャリングの引き継ぎで会社を配りません。リードと架電の記録は消えません。「戻す」で元の担当に戻せます（メンバー別には「メンバー追加」で戻します）。</div>
+  <div class="card"><div class="row"><input id="nm" aria-label="メンバー別の名前" placeholder="メンバー別の名前"><button class="ghost" id="see">数える</button></div></div>
+  <div class="card"><div class="row" id="kpi">名前を入れて「数える」を押してください</div>
+    <p class="row"><button id="go" disabled>全部外す</button><button class="ghost" id="undo" disabled>外した担当を戻す</button><span id="msg" class="note" role="status"></span></p></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const api = async (url, opt) => { const r = await fetch(url, { credentials: "same-origin", ...opt }); const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || `読み込めませんでした（${r.status}）`); return j; };
+  const post = (body) => api("/api/mccall/member-clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const name = () => $("nm").value.trim();
+  async function see() {
+    const n = name(); if (!n) { $("msg").textContent = "名前を入れてください"; return; }
+    $("kpi").textContent = "数えています…"; $("msg").textContent = ""; $("go").disabled = $("undo").disabled = true;
+    try { const d = await api(`/api/mccall/member-clear?name=${encodeURIComponent(n)}`);
+      $("kpi").innerHTML = `<span class="kpi">担当の会社 <b>${Number(d.total).toLocaleString()}</b>件</span><span class="kpi">うちアポを取った会社 <b>${Number(d.apo)}</b>件</span>`
+        + `<span class="kpi">メンバー別に <b>${d.inMembers ? "いる" : "いない"}</b></span>`;
+      $("go").disabled = !(d.total > 0 || d.inMembers); $("undo").disabled = false; }
+    catch (e) { $("kpi").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  }
+  $("see").addEventListener("click", see);
+  $("go").addEventListener("click", async () => {
+    const n = name(); if (!confirm(`${n} さんの担当を全部外して未割り振りに戻し、メンバー別からも外しますか？\n（あとで「外した担当を戻す」で戻せます）`)) return;
+    $("go").disabled = true; $("msg").textContent = "外しています…";
+    try { const r = await post({ name: n }); $("msg").textContent = `外しました：${Number(r.released).toLocaleString()}件（残り ${Number(r.left)}件）・メンバー別から外しました`; await see(); $("go").disabled = true; }
+    catch (e) { $("msg").innerHTML = `<span class="err">外せませんでした：${esc(e.message)}</span>`; $("go").disabled = false; }
+  });
+  $("undo").addEventListener("click", async () => {
+    const n = name(); if (!confirm(`${n} さんから外した担当を元に戻しますか？`)) return;
+    $("undo").disabled = true; $("msg").textContent = "戻しています…";
+    try { const r = await post({ name: n, undo: true }); $("msg").textContent = `戻しました：${Number(r.n).toLocaleString()}件`; await see(); }
+    catch (e) { $("msg").innerHTML = `<span class="err">戻せませんでした：${esc(e.message)}</span>`; $("undo").disabled = false; }
+  });
+  const q = new URLSearchParams(location.search).get("name"); if (q) { $("nm").value = q; see(); }
+})();
+</script>
+</body>
+</html>
