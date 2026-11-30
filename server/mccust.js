@@ -5,6 +5,9 @@
 //   今の有効ユーザー＝上のうち、契約が続いている会社（解約・更新を過ぎた会社を引く）。決め方は build の中
 //   読むのは開いたとき（10分は控えを返す）。SF の呼び出しは1回あたり3本だけで、自動では回さない。
 
+import { dbPool, normCompanyKey } from "./db.js";
+import { prefFromAddress } from "./mcseg.js";
+
 const TTL = 10 * 60e3;
 const ACCT_SOQL = "SELECT Id, Name, RecordType.Name, Owner.Name, Industry, NumberOfEmployees, BillingState, BillingCity, Website, Phone, account_date__c " +
   "FROM Account WHERE acount_status__c = 'ユーザー'";
@@ -73,6 +76,102 @@ async function build(sfQueryAll, sfInfo, owner) {
   return { rows, other, sfBase, notes, at: new Date().toISOString() };
 }
 
+// ── CSV の顧客リスト（2026-11-30 福井さん「顧客リストを CSV で読み取れるように」）
+//   手元の顧客の一覧（契約の一覧など）を取り込み、SF の一覧と会社ごとに突き合わせる。
+//   取り込むたびに1行足して、いちばん新しいものを使う（前の取り込みは消さない＝間違えて上げても戻せるように）。
+//   見出しの名前で列を当てる。会社名の列が見つからない CSV は受け取らない。
+const CSV_MAX = 20000;
+const CSV_COLS = [
+  ["sfid", /取引先\s*id|アカウント\s*id|account\s*id|sf\s*id|salesforce\s*id/i],
+  ["name", /会社名|企業名|取引先名|顧客名|法人名|社名|^会社$|^企業$|^取引先$|company|account\s*name/i],
+  // 「担当者名」は先方の担当者のことが多いので当てない（自社の担当とはっきり分かる名前だけ）
+  ["owner", /営業担当|担当営業|自社担当|社内担当|^担当$|所有者|^owner$/i],
+  ["industry", /業種|業界|industry/i],
+  ["pref", /都道府県|所在地|住所|address/i],
+  ["since", /取引開始|契約開始|利用開始|導入日|開始日|^start/i],
+  // 「最終更新日時」「更新者」は SF などの書き出しに付く記録の列なので、次の更新日にしない
+  ["renew", /^(?!.*(最終更新|更新者|更新日時)).*(更新|契約終了|終了日|満了)|^end/i],
+  ["status", /状態|ステータス|契約状況|status/i],
+];
+const cell = (v, n = 200) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+// 日付は 2026/1/5・2026-01-05・2026年1月5日・Excel の通し番号（45000 など）を読む。読めなければ空にする
+function csvDate(v) {
+  const s = cell(v, 40).normalize("NFKC"); if (!s) return "";
+  let m = s.match(/^(\d{4})[\/\-.年](\d{1,2})(?:[\/\-.月](\d{1,2}))?/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${(m[3] || "1").padStart(2, "0")}`;
+  if (/^\d{5}(\.\d+)?$/.test(s)) { const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5); return d.toISOString().slice(0, 10); }
+  return "";
+}
+const sfKey = (v) => { const s = cell(v, 18); return /^001[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/.test(s) ? s.slice(0, 15) : ""; };
+
+// 見出しから、どの列がどの項目かを決める（同じ項目に当たる列が2つあれば左を使う）
+export function csvMap(head) {
+  const map = {};
+  head.forEach((h, i) => {
+    const t = cell(h, 60).normalize("NFKC");
+    if (!t) return;
+    // 「取引先ID」が会社名に当たらないよう、ID の列を先に見る
+    for (const [k, re] of CSV_COLS) { if (re.test(t)) { if (map[k] == null) map[k] = i; break; } }
+  });
+  return map;
+}
+
+// CSV の行を顧客の形にする。会社名もSFのIDも無い行は数えない
+export function csvRows(head, rows) {
+  const map = csvMap(head);
+  if (map.name == null && map.sfid == null) return { map, rows: [], error: "会社名の列が見つかりません。1行目（見出し）に「会社名」「企業名」「取引先名」のどれかを入れてください。" };
+  const out = [];
+  for (const r of rows) {
+    if (!Array.isArray(r)) continue;
+    const g = (k, n) => (map[k] == null ? "" : cell(r[map[k]], n));
+    const name = g("name"), sfid = sfKey(g("sfid", 18));
+    if (!name && !sfid) continue;
+    const addr = g("pref");
+    out.push({ name, sfid, owner: g("owner", 60), industry: g("industry", 80), pref: prefFromAddress(addr) || addr.slice(0, 30),
+      since: csvDate(g("since", 40)), renew: csvDate(g("renew", 40)), status: g("status", 40) });
+    if (out.length >= CSV_MAX) break;
+  }
+  return { map, rows: out };
+}
+
+let _csvTable = null;
+const csvTable = () => {
+  const pool = dbPool(); if (!pool) return null;
+  if (!_csvTable) _csvTable = pool.query(`CREATE TABLE IF NOT EXISTS mc_cust_csv (id serial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), by_user text, file text, cols jsonb, rows jsonb NOT NULL)`)
+    .then(() => pool).catch((e) => { _csvTable = null; throw e; });
+  return _csvTable;
+};
+const csvMem = { loaded: false, data: null };
+async function csvLatest() {
+  if (csvMem.loaded) return csvMem.data;
+  const t = csvTable(); if (!t) return null;
+  const pool = await t;
+  const r = (await pool.query(`SELECT id, at, by_user, file, cols, rows FROM mc_cust_csv ORDER BY id DESC LIMIT 1`)).rows[0];
+  // rows が空の行は「CSV を使うのをやめた」印
+  csvMem.data = r && Array.isArray(r.rows) && r.rows.length ? { id: r.id, at: r.at, by: r.by_user || "", file: r.file || "", cols: r.cols || {}, rows: r.rows } : null;
+  csvMem.loaded = true;
+  return csvMem.data;
+}
+
+// SF の一覧に CSV を重ねる。SF の取引先 ID → 会社名の順で当てる。SF に無い会社は src:"csv" の行で足す
+export function mergeCsv(data, csv) {
+  if (!csv) return { ...data, csv: null };
+  const rows = data.rows.map((r) => ({ ...r, inCsv: false, csvRow: null }));
+  const byId = new Map(rows.map((r) => [id15(r.id), r]));
+  const byName = new Map(); for (const r of rows) { const k = normCompanyKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
+  let matched = 0; const only = []; const seen = new Set();
+  for (const c of csv.rows) {
+    const k = normCompanyKey(c.name);
+    const hit = (c.sfid && byId.get(c.sfid)) || (k && byName.get(k)) || null;
+    if (hit) { if (!hit.inCsv) { hit.inCsv = true; hit.csvRow = c; matched++; } continue; }
+    const dk = c.sfid || k; if (seen.has(dk)) continue; seen.add(dk);   // 同じ会社が CSV に2行あっても1社にする
+    only.push({ id: "", name: c.name, owner: c.owner, industry: c.industry, emp: null, pref: c.pref, city: "", web: "", phone: "", since: c.since,
+      renew: c.renew, renewStage: "", won: "", wonAmt: null, wonType: "", state: "csv", active: false, src: "csv", inCsv: true, csvRow: c });
+  }
+  only.sort((x, y) => x.name.localeCompare(y.name, "ja"));
+  return { ...data, rows: rows.concat(only), csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length } };
+}
+
 export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin }) {
   // 見られるのはダッシュボードと同じ人（MOCHICA のメンバーと管理者）。インターンはサーバーの入口で止まる
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
@@ -95,8 +194,39 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
         }
         await cache.building;
       }
-      res.json(cache.data);
+      // CSV は SF の控えとは別に持ち、返すときに重ねる（CSV を取り込み直しても SF を読み直さなくてよいように）
+      let csv = null, csvErr = "";
+      try { csv = await csvLatest(); } catch (e) { csvErr = "取り込んだ CSV を読めませんでした（" + String(e.message || e).slice(0, 120) + "）。"; }
+      const out = mergeCsv(cache.data, csv);
+      if (csvErr) out.notes = [...(out.notes || []), csvErr];
+      res.json(out);
     } catch (e) { res.status(500).json({ error: "SF から顧客を読めませんでした：" + String(e.message || e).slice(0, 200) }); }
+  });
+
+  // CSV の取り込み。画面で読んだ表（見出し＋行）を受け取り、列を当てて残す。off:true は「CSV を使うのをやめる」
+  //   消さずに空の取り込みを1行足すだけなので、前の CSV は DB に残る
+  app.post("/api/mochica/customers/csv", async (req, res) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+      if (!(await allowed(req))) return res.status(403).json({ error: "顧客リストは MOCHICA のメンバーだけが取り込めます" });
+      const t = csvTable(); if (!t) return res.status(503).json({ error: "データベースにつながっていないので取り込めません。少し待ってからもう一度試してください。" });
+      const b = req.body || {};
+      const file = cell(b.file, 120);
+      let parsed = { map: {}, rows: [] };
+      if (!b.off) {
+        if (!Array.isArray(b.head) || !Array.isArray(b.rows)) return res.status(400).json({ error: "CSV の中身が届きませんでした。ファイルを選び直してください。" });
+        if (b.rows.length > CSV_MAX) return res.status(400).json({ error: `行が多すぎます（${b.rows.length}行）。${CSV_MAX}行までに分けてください。` });
+        parsed = csvRows(b.head, b.rows);
+        if (parsed.error) return res.status(400).json({ error: parsed.error });
+        if (!parsed.rows.length) return res.status(400).json({ error: "会社名の入った行がありませんでした。2行目から下に会社を1社1行で入れてください。" });
+      }
+      const pool = await t;
+      await pool.query(`INSERT INTO mc_cust_csv (by_user, file, cols, rows) VALUES ($1, $2, $3, $4)`,
+        [String(req.user).toLowerCase(), b.off ? "（CSV を使うのをやめた）" : file, JSON.stringify(parsed.map), JSON.stringify(parsed.rows)]);
+      csvMem.loaded = false;
+      const cols = Object.fromEntries(Object.entries(parsed.map).map(([k, i]) => [k, cell(b.head[i], 60)]));
+      res.json({ ok: true, n: parsed.rows.length, cols });
+    } catch (e) { res.status(500).json({ error: "CSV を残せませんでした：" + String(e.message || e).slice(0, 200) }); }
   });
 }
 

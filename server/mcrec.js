@@ -9,6 +9,9 @@ import { dbPool } from "./db.js";
 import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload } from "./zoomphone.js";
 
 const P = () => dbPool();
+const TR_V = 2;   // 文字起こしの控えの版。読み方を変えたら上げる（古い控えは Zoom から読み直す）
+// 録音一覧に文字起こしの URL が無い通話も、Zoom Phone の文字起こしの API で読める（スキル zoom-phone-call-history と同じ）
+const trApi = (recId) => `https://api.zoom.us/v2/phone/recording_transcript/download/${encodeURIComponent(recId)}`;
 const day = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);   // 日本時間の日付
 
 export async function ensureMcRec(q) {
@@ -21,15 +24,29 @@ const secOf = (v) => {
   const m = String(v || "").trim().match(/^(?:(\d+):)?(\d+):(\d+(?:[.,]\d+)?)$/);
   return m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + parseFloat(m[3].replace(",", ".")) : null;
 };
+// 同じ人が続けて話した区切りを1行にまとめる（Zoom は数秒ごとに区切るので、1つの話が何行にも分かれて読みにくかった）。
+//   頭出しは最初の区切りの時刻。長くなりすぎないよう400字で次の行へ
+function joinSpeaker(lines) {
+  const out = [];
+  for (const x of lines) {
+    const p = out[out.length - 1];
+    if (p && p.who === x.who && p.text.length + x.text.length <= 400) p.text += (/[A-Za-z0-9]$/.test(p.text) && /^[A-Za-z0-9]/.test(x.text) ? " " : "") + x.text;   // 日本語はすき間なしでつなぐ
+    else out.push({ ...x });
+  }
+  return out;
+}
 // Zoom の文字起こし（JSON の timeline、または WebVTT）を [{ who, text, t }] に
 export function parseTranscript(buf) {
   const raw = Buffer.isBuffer(buf) ? buf.toString("utf8") : String(buf || "");
   try {
     const j = JSON.parse(raw);
     const tl = j.timeline || j.recording_transcript || [];
-    if (Array.isArray(tl) && tl.length) {
-      return tl.map((x) => ({ who: String((x.users && x.users[0] && x.users[0].username) || x.speaker || x.username || ""), text: String(x.text || x.raw_text || "").trim(), t: secOf(x.ts ?? x.start_time ?? x.start) }))
-        .filter((x) => x.text);
+    // JSON として読めたのに timeline が無い・空（中身の無い文字起こし・エラーの返事）のときは、JSON の文字をそのまま出さずに空にする
+    //   （前は下の「1行ずつ」に落ちて、{"type":… のような文字が文字起こしとして出ていた）
+    if (j && typeof j === "object") {
+      if (!Array.isArray(tl)) return [];
+      return joinSpeaker(tl.map((x) => ({ who: String((x.users && x.users[0] && x.users[0].username) || x.speaker || x.username || ""), text: String(x.text || x.raw_text || "").trim(), t: secOf(x.ts ?? x.start_time ?? x.start) }))
+        .filter((x) => x.text));
     }
   } catch {}
   if (/^﻿?WEBVTT/.test(raw)) {
@@ -42,7 +59,7 @@ export function parseTranscript(buf) {
       const m = body.match(/^([^:：]{1,40})[:：]\s*(.+)$/);
       out.push(m ? { who: m[1].trim(), text: m[2].trim(), t } : { who: "", text: body, t });
     }
-    return out;
+    return joinSpeaker(out);
   }
   return raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^([^:：]{1,40})[:：]\s*(.+)$/); return m ? { who: m[1], text: m[2], t: null } : { who: "", text: l, t: null }; });
 }
@@ -113,14 +130,20 @@ export function registerMcRec(app, { guard, isAdmin, me }) {
     const { g, why } = await load(req);
     if (why) return res.json({ ok: false, error: why });
     const duration = g.rec.duration || null;
-    if (g.transcript && Array.isArray(g.transcript.lines)) return res.json({ ok: true, lines: g.transcript.lines, duration });
-    const f = await files(g);
+    if (g.transcript && g.transcript.v === TR_V && Array.isArray(g.transcript.lines)) return res.json({ ok: true, lines: g.transcript.lines, duration });
+    if (!zoomPhoneConfigured()) return res.json({ ok: true, lines: [], duration, note: "Zoom Phone の連携が設定されていないので、文字起こしを読めません（録音も聞けません）" });
     const fresh = Date.now() - new Date(g.created_at).getTime() < 86400e3;
-    if (!f) return res.json({ ok: true, lines: [], duration, note: "Zoom に録音が見つかりませんでした" });
-    if (!f.transcriptUrl) return res.json({ ok: true, lines: [], duration, note: fresh ? "Zoom の文字起こしがまだできていません。少し時間をおいて開き直してください" : "この通話には Zoom の文字起こしがありません（録音だけ聞けます）" });
-    const tr = await zoomDownload(f.transcriptUrl);
+    const notYet = fresh ? "Zoom の文字起こしがまだできていません。少し時間をおいて開き直してください" : "この通話には Zoom の文字起こしがありません（録音だけ聞けます）";
+    // 録音一覧の URL → 文字起こしの API の順に読む。一覧に URL が無くても API では読めることが多い（前はここで「ありません」と出ていた）
+    const f = await files(g).catch(() => null);
+    let tr = null;
+    for (const url of [f && f.transcriptUrl, trApi(g.rec.recId)].filter(Boolean)) {
+      try { tr = await zoomDownload(url); if (tr.buf && tr.buf.length) break; tr = null; }
+      catch (e) { if (!/ 404/.test(e.message)) console.error("[mcrec] 文字起こし", g.id, e.message); tr = null; }
+    }
+    if (!tr) return res.json({ ok: true, lines: [], duration, note: notYet });
     const lines = parseTranscript(tr.buf).slice(0, 2000).map((x) => ({ who: x.who.slice(0, 60), text: x.text.slice(0, 2000), t: x.t == null ? null : Math.round(x.t * 10) / 10 }));
-    if (lines.length) await P().query(`UPDATE mc_call_logs SET transcript=$2 WHERE id=$1`, [g.id, JSON.stringify({ lines, at: new Date().toISOString() })]).catch(() => {});
+    if (lines.length) await P().query(`UPDATE mc_call_logs SET transcript=$2 WHERE id=$1`, [g.id, JSON.stringify({ v: TR_V, lines, at: new Date().toISOString() })]).catch(() => {});
     res.json({ ok: true, lines, duration, note: lines.length ? "" : "文字起こしの中身が空でした（ほとんど話していない通話です）" });
   }));
 }

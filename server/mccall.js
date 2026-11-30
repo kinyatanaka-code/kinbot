@@ -22,7 +22,7 @@ import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
 import { callbackBoard } from "./mccallback.js";
-import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, startZoomSync, spokenText, spokenData } from "./mchist.js";   // リードの過去アプローチを BALES・SF・Zoom Phone・DOC から集める（2026-11-20）
+import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, mergeZoomDup, startZoomSync, spokenText, spokenData } from "./mchist.js";   // リードの過去アプローチを BALES・SF・Zoom Phone・DOC から集める（2026-11-20）
 import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMany, connectionInfo as sfConnInfo, describeObject, sfCreateRecord, sfUserIdByEmail,
   convertLead, convertedLeadStatuses, findLeadField, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
 import { judgeHot } from "./mchot.js";
@@ -3175,6 +3175,7 @@ export function registerMcCall(app, deps) {
       memo: g.memo || "", reach: g.reach, cross: !!g.cross_from, logId: g.id, mine: String(g.caller || "").toLowerCase() === u && Date.now() - new Date(g.created_at).getTime() < 15 * 60e3,
       // kinbot が作ったアポの予定があり、直せる人（取った本人・担当 FS・管理者）にだけ「予定を直す」を出す（/api/mccall/logs/:id/apo-event）
       rec: !!(g.rec && g.rec.recId),   // 録音が結びついていれば「録音・文字起こし」を出す（/api/mccall/logs/:id/audio・transcript）
+      _ph: String(g.phone || "").normalize("NFKC").replace(/[^0-9]/g, "").replace(/^81(\d{9,10})$/, "0$1"), _by: String(g.caller || "").toLowerCase(),   // Zoom の同じ通話を1行にまとめる印（mergeZoomDup）
       apoEv: g.outcome === "apo" && !!g.apo_flow && !!((g.apo_flow.isEv && g.apo_flow.isEv.ok) || (g.apo_flow.fsEv && g.apo_flow.fsEv.ok))
         && (String(g.caller || "").toLowerCase() === u || (g.apo_flow.fs && g.apo_flow.fs.email === u) || isAdmin(req)) }));
     // このリード自身の BALES の行（BALES から入れたリードだけ）
@@ -3205,7 +3206,7 @@ export function registerMcCall(app, deps) {
       skipTaskIds: [...logs.map((g) => g.sf_task_id), ...sends.map((s) => s.sf_task_id), ...hmails.map((s) => s.sf_task_id), ...forms.map((s) => s.sf_task_id)].filter(Boolean) });
     tl.push(...past.items);
     tl.sort((a, b) => new Date(b.at) - new Date(a.at));
-    const tlAll = dedupeTimeline(tl); tl.length = 0; tl.push(...tlAll);
+    const tlAll = dedupeTimeline(mergeZoomDup(tl)); tl.length = 0; tl.push(...tlAll);
     // ひと目で（2026-11-18 福井さん「検討時期・採用ニーズ・過去架電内容が架電時に調べなくても一目でわかるように」）
     //   SF の決まった項目はそのまま出し、言葉は新しい記録から順に読んで最初に当たった1文を出す（いちばん新しい状況を見せるため）。
     //   kinbot の記録は自動で足した「次回 〇/〇」などで時期と取り違えないよう、メモだけを読む。

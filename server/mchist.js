@@ -194,7 +194,8 @@ export async function pastApproach(ctx) {
       if (g.sf_task_id) skip.add(g.sf_task_id);
       if (SFID.test(String(g.lead_sf || ""))) sfLeads.add(g.lead_sf);
       items.push({ at: g.created_at, src: "kinbot", who: nm(g.caller), title: ctx.outcomeLabel(g.outcome) + (g.reason ? `（${g.reason}）` : ""),
-        text: [`別のリスト「${g.list_name || ""}」での記録`, g.memo, g.next_at ? "次回の予定あり" : ""].filter(Boolean).join("\n"), memo: g.memo || "", reach: g.reach });
+        text: [`別のリスト「${g.list_name || ""}」での記録`, g.memo, g.next_at ? "次回の予定あり" : ""].filter(Boolean).join("\n"), memo: g.memo || "", reach: g.reach,
+        logId: g.id, rec: !!(g.rec && g.rec.recId), _ph: telKey(g.phone), _by: String(g.caller || "").toLowerCase() });
     }
     status.kinbot = { ok: true, n: rs.length };
   } catch (e) { status.kinbot = { ok: false, err: clip(e.message, 120) }; }
@@ -234,7 +235,8 @@ export async function pastApproach(ctx) {
     const rs = phones.length ? (await P().query(`SELECT * FROM mc_zoom_calls WHERE peer = ANY($1) ORDER BY at DESC LIMIT 60`, [phones])).rows : [];
     for (const c of rs.slice(0, 30)) {
       const inb = /^in/.test(c.direction || ""); const dur = +c.duration || 0;
-      items.push({ at: c.at, src: "Zoom", who: c.owner_name || nm(c.owner_email), title: `${inb ? "着信" : "発信"}：${zLabel(c.result, dur)}${dur ? `（${durText(dur)}）` : ""}`, text: "" });
+      items.push({ at: c.at, src: "Zoom", who: c.owner_name || nm(c.owner_email), title: `${inb ? "着信" : "発信"}：${zLabel(c.result, dur)}${dur ? `（${durText(dur)}）` : ""}`, text: "",
+        _ph: c.peer, _by: String(c.owner_email || "").toLowerCase(), _dur: dur });
     }
     const talked = rs.filter((c) => (+c.duration || 0) >= 30);
     status.zoom = { ok: !ZS.err, n: rs.length, err: ZS.err ? `通話の読み込みに失敗しています（${ZS.err}）` : "", since: ZS.oldest, syncedAt: ZS.at,
@@ -305,6 +307,31 @@ export async function pastApproach(ctx) {
 }
 
 // 同じ出来事が2つの元（BALES の別リストの行どうし、BALES の商談と SF の商談など）から来たときに1つにする
+// MOCHICALL からかけた架電は、kinbot の記録と Zoom Phone の通話の両方に入るので、同じ架電が2行ずつ出ていた（2026-11-30 福井さん「過去架電履歴が正しく表示されるように」）。
+//   番号が同じ・かけた人が同じ（Zoom 側で分からないときは問わない）・Zoom の通話の始まりが記録の (通話の長さ＋15分) 前から5分後までのものを同じ架電とみなし、
+//   Zoom の行は出さずに、通話の長さだけ kinbot の行に添える。1つの記録には Zoom の通話を1本だけ結びつける（続けてかけ直した通話を消さないように）
+export function mergeZoomDup(tl) {
+  const kin = tl.filter((t) => t.src === "kinbot" && t.logId && t._ph).map((t) => ({ t, ms: new Date(t.at).getTime(), used: false }));
+  const drop = new Set();
+  for (const z of tl) {
+    if (z.src !== "Zoom" || !z._ph) continue;
+    const zm = new Date(z.at).getTime(); if (!Number.isFinite(zm)) continue;
+    let best = null;
+    for (const k of kin) {
+      if (k.used || k.t._ph !== z._ph || (z._by && k.t._by && z._by !== k.t._by)) continue;
+      const d = k.ms - zm;   // 記録は通話が終わってから付けるので、ふつうは Zoom の始まりより後
+      if (d < -5 * 60e3 || d > ((z._dur || 0) * 1000) + 15 * 60e3) continue;
+      if (!best || Math.abs(d) < Math.abs(best.d)) best = { k, d };
+    }
+    if (!best) continue;
+    best.k.used = true; drop.add(z);
+    if (z._dur > 0) best.k.t.title += `（通話 ${durText(z._dur)}）`;
+  }
+  const out = tl.filter((t) => !drop.has(t));
+  for (const t of out) { delete t._ph; delete t._by; delete t._dur; }   // 見分けるための印は画面に送らない（メールを出さない）
+  return out;
+}
+
 export function dedupeTimeline(tl) {
   const seen = new Set();
   return tl.filter((t) => {
