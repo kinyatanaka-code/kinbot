@@ -27,14 +27,14 @@ import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMa
   convertLead, convertedLeadStatuses, findLeadField, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
 import { judgeHot } from "./mchot.js";
 import { needDigest, looksTemplate } from "./mcneed.js";   // ひと目での採用ニーズを、失注理由と採用の数字だけにする（2026-11-26 福井さん）
-import { lookupMynaviFree } from "./mcresearch.js";   // マイナビの調べも AI・有料の検索を使わない（2026-11-20 福井さん）
+import { lookupMynaviFree, gbizFor } from "./mcresearch.js";   // マイナビの調べも AI・有料の検索を使わない（2026-11-20 福井さん）
 import { showableResearch, CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企業調査は今の募集と確かめた採用情報だけを画面に出す（2026-11-23）   // マイナビの調べも AI・有料の検索を使わない（2026-11-20 福井さん）
 
 // BALES の次回アクション（予約とコメント）を mc_call_leads.next_why 用の短い理由文にまとめる
 const balesNextWhy = (c, fb = "BALES で入れていた次のコールの予定") => (c?.next_comment ? `BALES 次回アクション：${c.next_comment}`.slice(0, 300) : c?.next_at ? fb : null);
 import { fetchPageText } from "./companyenrich.js";
 import { pickLeadStages, stageOf, stageCode, normCode, autoStage, LEAD_STAGES } from "./mcstage.js";   // リードの状況は基本の7つだけ出す（2026-11-24）
-import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyOf } from "./mcseg.js";
+import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyOf, prefFromAddress, prefFromPhone } from "./mcseg.js";
 import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
@@ -4771,6 +4771,58 @@ export function registerMcCall(app, deps) {
     await sfUpdateRecord(owner, "Opportunity", oppId, { [f.name]: put });
     return { ok: true, filled: true };
   }
+  // 商談化の入力規則「会社名・電話・Webサイト・住所の都道府県・初回訪問予定日が要る」で断られないよう、
+  //   SF のリードの空欄を MOCHICALL にある値で埋める（2026-11-30 福井さん「自動で埋めるように」）。入っている値は書き換えない。
+  //   お金のかかる AI の調べは使わない：取り込んだ元の行・企業調査の結果・gBizINFO（国の無料の API）・メールのドメイン・電話の市外局番だけ。
+  //   初回訪問予定日は、この後の ensureLeadVisitDate / ensureLeadMeetingDate がアポの日で埋める
+  const FREE_MAIL = /^(gmail\.com|googlemail\.com|yahoo\.co\.jp|ymail\.ne\.jp|icloud\.com|me\.com|mac\.com|hotmail\.(com|co\.jp)|outlook\.(com|jp)|live\.(com|jp)|msn\.com|aol\.com|nifty\.com|biglobe\.ne\.jp|ocn\.ne\.jp|so-net\.ne\.jp|docomo\.ne\.jp|ezweb\.ne\.jp|au\.com|softbank\.ne\.jp|i\.softbank\.jp|ybb\.ne\.jp|excite\.co\.jp|zoho\.com|proton\.me|protonmail\.com)$/i;
+  async function fillLeadBasics(owner, lead, g) {
+    const id = idOnly(lead.Id);
+    const cur = ((await sfQuery(owner, `SELECT Company, Phone, Website, State, City, Street, Email FROM Lead WHERE Id='${id}'`)).records || [])[0] || {};
+    const empty = (v) => v == null || String(v).trim() === "";
+    const d = g.data || {}, I = g.info || {}, seg = g.seg || {};
+    const col = (re, ok = () => true) => { for (const [k, v] of Object.entries(d)) if (v != null && typeof v !== "object" && re.test(k) && String(v).trim() && ok(String(v).trim())) return String(v).trim(); return ""; };
+    // gBizINFO は、サイトか都道府県が手元に無いときだけ1回引く（同じ名前の会社が1つに決まらなければ使わない）
+    let gb; const gbiz = async () => (gb !== undefined ? gb : (gb = await gbizFor(g.company || lead.Company || "").catch(() => null) || null));
+    const upd = {}, by = {};
+    if (empty(cur.Company)) { const v = clip(g.company || "", 255); if (v) { upd.Company = v; by.Company = "MOCHICALL の会社名"; } }
+    if (empty(cur.Phone)) {
+      const v = [g.phone, I.phone, col(/電話|tel|phone/i, (x) => /\d{2,}.*\d{2,}/.test(x) && !/@/.test(x))].map((x) => clip(String(x || "").normalize("NFKC"), 40)).find((x) => x.replace(/\D/g, "").length >= 10);
+      if (v) { upd.Phone = v; by.Phone = "MOCHICALL の電話番号"; }
+    }
+    if (empty(cur.Website)) {
+      // 公式サイト：企業調査・元の行（siteOfLead）→ gBizINFO → 会社のメールのドメイン（フリーメール・うちのドメインは使わない）
+      let v = siteOfLead(g), why = v ? "元の行・企業調査" : "";
+      if (!v) { const u = String(((await gbiz()) || {}).company_url || "").trim(); if (webKey(u)) { v = /^https?:\/\//i.test(u) ? u : `https://${u}`; why = "gBizINFO"; } }
+      if (!v) {
+        const mails = [apoContact(g).email, cur.Email, I.email, col(/mail|メール/i, (x) => MAIL_RE.test(x))].map((x) => String(x || "").trim().toLowerCase()).filter((x) => MAIL_RE.test(x));
+        const dom = mails.map((m) => m.split("@")[1]).find((h) => h && !FREE_MAIL.test(h) && webKey(h));
+        if (dom) { v = `https://${dom}`; why = "メールのドメイン"; }
+      }
+      if (v) { upd.Website = clip(v, 255); by.Website = why; }
+    }
+    if (empty(cur.State)) {
+      // 都道府県：住所（元の行・企業調査・SF の住所）→ gBizINFO の所在地 → 固定電話の市外局番
+      const addr = col(/^(companyAddress|address|住所|所在地|本社所在地|会社住所|prefecture|都道府県)$/i);
+      let v = prefFromAddress(addr) || prefFromAddress(g.rloc) || prefFromAddress(`${cur.Street || ""}${cur.City || ""}`) || (seg.prefBy === "住所" ? seg.pref || "" : ""), why = v ? "住所" : "";
+      if (!v) { v = prefFromAddress(((await gbiz()) || {}).location || ""); why = v ? "gBizINFO の所在地" : ""; }
+      if (!v) { v = prefFromPhone(upd.Phone || cur.Phone || g.phone) || seg.pref || ""; why = v ? "電話の市外局番" : ""; }
+      if (v) { upd.State = v; by.State = why; }
+    }
+    const LABEL = { Company: "会社名", Phone: "電話", Website: "Webサイト", State: "都道府県" };
+    if (Object.keys(upd).length) {
+      try { await sfUpdateRecord(owner, "Lead", id, upd); }
+      catch (e) {
+        // 都道府県が選択リストで断られたときは、ほかの項目だけ入れ直す（全部を入れそこねないように）
+        if (!upd.State) throw e;
+        delete upd.State; delete by.State;
+        if (Object.keys(upd).length) await sfUpdateRecord(owner, "Lead", id, upd);
+      }
+      console.log(`[mccall] SF のリード ${id} の空欄を埋めた：${Object.keys(upd).map((k) => `${LABEL[k]}=${upd[k]}（${by[k]}）`).join("・")}`);
+    }
+    const missing = Object.keys(LABEL).filter((k) => empty(cur[k]) && !upd[k]).map((k) => LABEL[k]);
+    return missing.length ? { ok: false, reason: `${missing.join("・")}が MOCHICALL にも無く、入れられませんでした。SF のリードに入れてから「立ち上げる」を押してください` } : { ok: true, filled: Object.keys(upd) };
+  }
   // SF のエラーの文を短く（「FIELD_CUSTOM_VALIDATION_EXCEPTION: 〜」の〜の部分が、SF の入力規則で決めた日本語の理由）
   const sfWhy = (e) => { const m = String((e && e.message) || e || ""); const j = m.match(/(?:FIELD_CUSTOM_VALIDATION_EXCEPTION|REQUIRED_FIELD_MISSING|INVALID_[A-Z_]+)[:：]\s*([^\/\]"]+)/); return (j ? j[1] : m.replace(/^SF lead convert:\s*/, "")).trim().slice(0, 200); };
   async function sfLaunch(logId, opt = {}) {
@@ -4780,7 +4832,8 @@ export function registerMcCall(app, deps) {
   }
   async function sfLaunchRun(logId, { dryRun = false, by = "" } = {}) {
     const g = (await P().query(`SELECT g.id, g.caller, g.outcome, g.undone, g.apo_at, g.apo_flow, g.sf_launch, g.hearing, g.gate, g.memo, g.created_at,
-        c.company, c.person, c.sf_lead_id, c.hearing AS lead_hearing, c.gate AS lead_gate
+        c.company, c.person, c.sf_lead_id, c.hearing AS lead_hearing, c.gate AS lead_gate,
+        c.phone, c.data, c.info, c.seg, c.research->'sources' AS sources, c.research->>'site' AS rsite, c.research->>'location' AS rloc
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || g.undone || g.outcome !== "apo") return { ok: false, skip: true, reason: "このアポの記録は見つからないか、取り消されています" };
     if (g.sf_launch && g.sf_launch.ok) return { ...g.sf_launch, done: true };
@@ -4799,6 +4852,7 @@ export function registerMcCall(app, deps) {
     };
     if (!g.sf_lead_id) return ng("SF のリードと結びついていません。リードの画面で SF のリードを結びつけてから「立ち上げる」を押してください");
     if (!f.fs || !f.fs.email) return ng("担当の FS が決まっていません。FS が決まってから「立ち上げる」を押してください");
+    const warn = [];   // try の外に置く：SF に断られたとき、自動で埋められなかった項目も理由に添えるため
     try {
       const setter = String(g.caller || "").toLowerCase();
       const owner = await sfActor({ user: setter });   // アポを取った人が SF を連携していれば本人、無ければ代理のアカウント（インターン生は SF が無い）
@@ -4814,7 +4868,6 @@ export function registerMcCall(app, deps) {
       // 商談名の担当者も、アポのヒアリングで確かめた名前を先に使う（apoContact。リードの古い担当者名で商談ができていた）
       const person = apoContact(g).person || clip(lead.LastName || "", 40).replace(/\s*様$/, "");
       const oppName = `${g.company || lead.Company || "会社名なし"}_${person || "ご担当者"}`.slice(0, 120);
-      const warn = [];
       const c1 = await setCampaign(owner, lead.Id, src, dryRun);
       if (!c1.ok) return ng(c1.reason, { src });
       if (intern) { const c2 = await setIntern(owner, lead.Id, intern, dryRun); if (!c2.ok) warn.push(c2.reason); }
@@ -4822,6 +4875,7 @@ export function registerMcCall(app, deps) {
       if (dryRun) return { ok: true, dryRun: true, ...plan, warn };
       // コンバートで必須になっている項目を、空なら入れる（kincall の tryAutoLaunch と同じ）。入れられなくても、コンバートは試す（SF が理由を返す）
       const fill = async (label, fn) => { try { const r = await fn(); if (r && r.ok === false && r.reason && !r.skipped) warn.push(`${label}：${r.reason}`); } catch (e) { warn.push(`${label}：${sfWhy(e)}`); } };
+      await fill("リードの基本の項目", () => fillLeadBasics(owner, lead, g));
       await fill("アポ獲得日", () => ensureLeadApoDate(owner, lead.Id, jstDate(g.created_at)));
       if (g.apo_at) { await fill("初回訪問予定日", () => ensureLeadVisitDate(owner, lead.Id, jstDate(g.apo_at))); await fill("商談日", () => ensureLeadMeetingDate(owner, lead.Id, jstDate(g.apo_at))); }
       const hear = hearingLines(g.hearing || g.lead_hearing);
@@ -4851,7 +4905,7 @@ export function registerMcCall(app, deps) {
       notifyPerson(f.fs.email, [`🚀 *SF の商談を立ち上げました（MOCHICALL）*`, `　${opp.Name || oppName}`, `　${opp.StageName || ""}・所有者 ${f.fs.name}`,
         `🙋 アポ獲得：${setterName}（主キャンペーンソース：${src}）`, warn.length ? `⚠️ SF で確かめてください：${warn.join("／")}` : "", url].filter(Boolean).join("\n")).catch(() => {});
       return r;
-    } catch (e) { return ng(sfWhy(e) || "SF の立ち上げの途中で止まりました"); }
+    } catch (e) { return ng((sfWhy(e) || "SF の立ち上げの途中で止まりました") + (warn.length ? `（自動で埋められなかったもの：${warn.join("／")}）` : "")); }
   }
   // 記録から30分後に1回だけ立ち上げる（その時に取り消されていれば sfLaunchRun が止める）
   function launchLater(logId, ms = LAUNCH_WAIT) {
