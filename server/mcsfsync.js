@@ -15,7 +15,8 @@
 //   MCCALL_MQL_NIGHTLY=0  … 夜の読み直しを止める。MCCALL_MQL_HOUR で時刻（日本時間・既定 2 時）
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
-import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, matchLead, leadFields, planCsv, effectiveSource, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
+import { makePlanJob, readByIdPages } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）
+import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, effectiveSource, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
 import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
 import { refreshXd } from "./mcxdata.js";
 import { pickIndustry, industryWordKey } from "./mcindustry.js";
@@ -246,7 +247,9 @@ const ACCT_SOQL = `SELECT Id, Name, Phone, LastModifiedDate FROM Account`;
 const toRec = (type) => (r) => (type === "lead"
   ? { type, id: String(r.Id), company: r.Company || "", phones: [r.Phone, r.MobilePhone].filter(Boolean), conv: !!r.IsConverted, convAcct: r.ConvertedAccountId || "", ban: r.Ban_Type__c || "", mod: r.LastModifiedDate || "" }
   : { type, id: String(r.Id), company: r.Name || "", phones: [r.Phone].filter(Boolean), mod: r.LastModifiedDate || "" });
-export async function sfIndex(owner, { fresh = false } = {}) {
+let _idxBuilding = null;   // いま作っている索引（同時に2つ作らない：重く、メモリを2倍使うため）
+export async function sfIndex(owner, { fresh = false, ctl = null } = {}) {
+  if (_idxBuilding) { if (ctl) ctl.phase("ほかで作っている SF の索引を待っています"); await _idxBuilding.catch(() => {}); fresh = false; }
   const now = new Date();
   if (!fresh && _idx && Date.now() - _idx.at < 6 * 3600e3) {
     const since = new Date(_idx.since - 5 * 60e3).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -260,11 +263,21 @@ export async function sfIndex(owner, { fresh = false } = {}) {
     _idx.since = now.getTime();
     return _idx;
   }
-  const leads = (await sfQueryAll(owner, LEAD_SOQL, 500000)).map(toRec("lead"));
-  const accts = (await sfQueryAll(owner, ACCT_SOQL, 800000)).map(toRec("acct"));
-  const recs = leads.concat(accts);
-  _idx = { at: Date.now(), since: now.getTime(), recs, leads: leads.length, accts: accts.length, index: buildIndex(recs, approachKeys) };
-  return _idx;
+  //   作り直し：Id の順に 2000 件ずつ読み、読んだらすぐ小さな形にする（SF の生の返事をまとめて持たない）。
+  //   途中で「止める」・メモリ・時間の上限を見る（ctl）。読む件数の上限は前と同じ（リード 50万・取引先 80万）
+  _idxBuilding = (async () => {
+    const q = (soql) => sfQuery(owner, soql);
+    if (ctl) ctl.phase("SF の Mochica リードを読んでいます");
+    const leads = await readByIdPages(q, LEAD_SOQL, { hasWhere: true, map: toRec("lead"), max: 500000, ctl, onPage: (n) => ctl && ctl.progress(n) });
+    if (ctl) ctl.phase(`SF の取引先を読んでいます（リード ${leads.length}件 読み終わり）`);
+    const accts = await readByIdPages(q, ACCT_SOQL, { hasWhere: false, map: toRec("acct"), max: 800000, ctl, onPage: (n) => ctl && ctl.progress(leads.length + n) });
+    if (ctl) { await ctl.pause(); ctl.phase(`SF の索引を作っています（リード ${leads.length}件・取引先 ${accts.length}件）`); }
+    const recs = leads.concat(accts);
+    const index = await buildIndexAsync(recs, approachKeys, ctl ? () => ctl.pause() : () => new Promise((r) => setImmediate(r)));
+    _idx = { at: Date.now(), since: now.getTime(), recs, leads: leads.length, accts: accts.length, index };
+    return _idx;
+  })();
+  try { return await _idxBuilding; } finally { _idxBuilding = null; }
 }
 // SF に作るリードのレコードタイプ。架電画面の「SF にリードを作る」（server/mccall.js）もこれを使う（作り方を2通りにしない・2026-11-27）。
 //   必ず「Mochica（リード）」（DOC のリードと混ざらないように）。名前が少し違うときは Mochica を含むものを使う
@@ -327,14 +340,19 @@ async function launchTargets(leadIds) {
   catch (e) { if (!/mochica_bales_rows/.test(String(e.message))) throw e; return (await P().query(`${sel}, NULL::jsonb AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }
 }
 // 試し：SF には書かない。件数・判定ごとの見本・全件の行（CSV 用）を返す
-export async function launchPlan(owner, { leadIds = null, fresh = false } = {}) {
+export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = null } = {}) {
   const t0 = Date.now();
-  const [rt, pick, idx, fixes] = [await mochicaRtId(owner), await leadPicklists(owner), await sfIndex(owner, { fresh }), await loadFixes()];
+  if (ctl) ctl.phase("SF のレコードタイプと選択肢を読んでいます");
+  const [rt, pick, idx, fixes] = [await mochicaRtId(owner), await leadPicklists(owner), await sfIndex(owner, { fresh, ctl }), await loadFixes()];
   const sources = pick.sources;
   await loadApproachBans();
+  if (ctl) { await ctl.pause(); ctl.phase("MOCHICALL のリードを読んでいます"); }
   const targets = await launchTargets(leadIds);
   const rows = [];
+  if (ctl) { ctl.phase("1件ずつ判定しています"); ctl.progress(0, targets.length); }
   for (const t of targets) {
+    //   何百件ごとに手を離す（判定は手元の計算だけで長く続くので、ほかの人の画面・架電の返事を止めないように）
+    if (ctl) { await ctl.tick(rows.length); ctl.progress(rows.length); }
     const data = t.src === "bales" ? (t.b_data || t.data || {}) : (t.data || {});
     const phones = phoneCands({ phone: t.phone, data, gate: t.gate, info: t.info });
     const banned = !!approachBanHitLeadSync({ company: t.company, phone: t.phone, info: t.info }, phones);
@@ -482,8 +500,10 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
 }
 
 // ---- 画面（API）。画面は増やさない：管理者が状態を見る・今すぐ読み直す・試しの CSV を落とす・承認後に実行する ----
-let _plan = null;   // 画面の試し（10分持つ）
-function _plan_reset() { _plan = null; }
+// 画面・コネクタの試し。裏で1つだけ作り、できたものを持つ（画面の cached=1 は10分以内のものを使う）
+const _planJob = makePlanJob(({ owner, fresh, ctl }) => launchPlan(owner, { fresh, ctl }));
+function _plan_reset() { _planJob.clear(); }
+const PLAN_FRESH_MS = 10 * 60e3;
 export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/mql/status", adminOnly(async (req, res) => {
     const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE c.mql IS NULL) AS unjudged,
@@ -537,8 +557,27 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/sf-launch/plan", adminOnly(async (req, res) => {
     const owner = await sfActor(req);
     const fresh = req.query.fresh === "1";
-    let plan = req.query.cached === "1" && _plan && Date.now() - _plan.t < 10 * 60e3 ? _plan.plan : null;
-    if (!plan) { plan = await launchPlan(owner, { fresh }); _plan = { t: Date.now(), plan }; }
+    const last = _planJob.last();
+    //   bg=1（コネクタの道具）：待たずに返す。作っていなければ裏で始め、前回の結果があればそれと進み具合を返す（もう一度呼ぶと新しい結果）
+    if (req.query.bg === "1") {
+      let started = false, startError = "";
+      if (!_planJob.running() && (fresh || !last || Date.now() - last.t >= PLAN_FRESH_MS)) {
+        try {
+          _planJob.start({ owner, fresh }, me(req)).catch((e) => console.error("[mcmql] SF 立ち上げの試しが止まりました", e.message));
+          started = true;
+          console.log(`[mcmql] SF 立ち上げの試しを裏で始めました（${fresh ? "索引から作り直し" : "ふだん"}）by ${me(req)}`);
+        } catch (e) { startError = String(e.message).slice(0, 300); }   // メモリに余裕がないときは始めない（前回の結果だけ返す）
+      }
+      const job = _planJob.state();
+      const base = { ok: true, dryRun: true, bg: true, started, startError, job, launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT },
+        server: { uptimeMin: Math.round(process.uptime() / 60), heapMB: Math.round(process.memoryUsage().heapUsed / 1048576), rssMB: Math.round(process.memoryUsage().rss / 1048576) } };
+      if (!last) return res.json({ ...base, ready: false });
+      const { rows, ...rest } = last.plan;
+      return res.json({ ...base, ready: true, stale: job.running || Date.now() - last.t >= PLAN_FRESH_MS, ...rest });
+    }
+    //   画面：前と同じく出来上がりを待つ。ただし作っている途中なら、それを待つ（2つ目は作らない）
+    let plan = req.query.cached === "1" && last && Date.now() - last.t < PLAN_FRESH_MS ? last.plan : null;
+    if (!plan) plan = await _planJob.start({ owner, fresh }, me(req));
     if (req.query.format === "csv") {
       res.setHeader("content-type", "text/csv; charset=utf-8");
       res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`MOCHICALL_SF立ち上げの試し_${plan.at.slice(0, 10)}.csv`)}`);
@@ -547,14 +586,20 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     const { rows, ...rest } = plan;
     res.json({ ok: true, dryRun: true, ...rest, launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
   }));
+  // 試しを途中で止める（作りかけは捨てる。前にできた試しはそのまま）
+  app.post("/api/mccall/sf-launch/plan/stop", adminOnly(async (req, res) => {
+    const ok = _planJob.stop(); if (ok) console.log(`[mcmql] SF 立ち上げの試しを止めます by ${me(req)}`);
+    res.json({ ok: true, stopping: ok, job: _planJob.state() });
+  }));
   // 要確認の業種を決める（言葉ごと＝同じ言葉のリードにまとめて効く／リードごと）。SF には書かない。業種が SF の選択肢に無いものは断る
   app.post("/api/mccall/sf-launch/fix", adminOnly(async (req, res) => {
     const items = Array.isArray((req.body || {}).items) ? req.body.items : [];
-    const okSet = _plan && _plan.plan && _plan.plan.industries && _plan.plan.industries.length ? new Set(_plan.plan.industries) : null;
+    const lp = (_planJob.last() || {}).plan;
+    const okSet = lp && lp.industries && lp.industries.length ? new Set(lp.industries) : null;
     const bad = items.filter((x) => x && x.industry && okSet && !okSet.has(String(x.industry)));
     if (bad.length) return res.status(400).json({ error: `SF の業種の選択肢に無い値があります：${bad.slice(0, 3).map((x) => x.industry).join("・")}。選び直してください` });
     const n = await saveFixes(items, me(req));
-    _plan = null;   // 決めた業種で試しを作り直す
+    _plan_reset();   // 決めた業種で試しを作り直す
     console.log(`[mcmql] SF 立ち上げの業種を決めました ${n}件 by ${me(req)}`);
     res.json({ ok: true, saved: n });
   }));
@@ -573,7 +618,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     if (String((req.body || {}).confirm || "") !== "SF に作る") return res.status(400).json({ error: "確認の言葉（SF に作る）が入っていません" });
     if (_launch.running) return res.json({ ok: true, running: true });
     const owner = await sfActor(req);
-    _plan = null;
+    _plan_reset();
     launchRun(owner, { by: `手で実行（${me(req)}）`, max: (req.body || {}).max }).catch((e) => console.error("[mcmql] SF 立ち上げが止まりました", e.message));
     res.json({ ok: true, started: true });
   }));

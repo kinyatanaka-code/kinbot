@@ -39,8 +39,8 @@ export const SHOBO_TOOLS = [
     inputSchema: { type: "object", properties: { scope: { type: "string", enum: ["call", "all"], description: "call＝かけられるリードだけ（既定）／all＝全部" }, fresh: { type: "boolean", description: "覚えている数（10分）を使わずに数え直す" } } } },
   { name: "mochicall_mql", description: "【管理者だけ】MOCHICALL の MQL（かけてよいリード）の判定。action=status：判定の様子（全体・未判定・外れた件数・理由ごと・SF の読み込み・前回の読み直し）／action=out：外れた件数を理由ごと（list・member で絞れる。会社名の見本つき）／action=refresh：SF の項目の読み直しと判定をいま始める（夜の読み直しと同じ。終わったら status の last に出る）。",
     inputSchema: { type: "object", properties: { action: { type: "string", enum: ["status", "out", "refresh"], description: "既定 status" }, list: { type: "number", description: "out：MOCHICALL のリスト id" }, member: { type: "string", description: "out：担当のメール" }, limit: { type: "number", description: "out：返す会社の数（既定50・最大500。件数と理由はいつも全件）" } } } },
-  { name: "mochicall_sf_launch_trial", description: "【管理者だけ】「SF にリードを作る」の試し（読み取り。SF には書かない）。作る／既存に結びつける／要確認などの件数・リストの種類ごとの件数・要確認の業種の言葉ごとの件数・見本10件。実行はこの道具ではできません（MCCALL_SF_LAUNCH=1 を入れて、オーナーが画面で押す）。",
-    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "SF の索引から作り直す（重い。既定は10分以内の試しを使い、無ければ作る）" } } } },
+  { name: "mochicall_sf_launch_trial", description: "【管理者だけ】「SF にリードを作る」の試し（読み取り。SF には書かない）。作る／既存に結びつける／要確認などの件数・リストの種類ごとの件数・要確認の業種の言葉ごとの件数・見本10件。試しは重いので裏で作る：呼ぶとすぐ返り、まだ無ければ「作成中（進み具合）」、前回の結果があればそれと進み具合を返す。数分おいてもう一度呼ぶと新しい結果。stop=true で作りかけを止める。実行はこの道具ではできません（MCCALL_SF_LAUNCH=1 を入れて、オーナーが画面で押す）。",
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "SF の索引から作り直す（重い。既定は10分以内の試しがあればそれを返し、古ければ裏で作り直す）" }, stop: { type: "boolean", description: "裏で作っている試しを止める" } } } },
   { name: "mochicall_usage", description: "【管理者だけ】MOCHICALL の使われ方の数え（読み取り）。画面の「使われ方」と同じ。機能（API）・ボタンごとの回数・使った人数、ほとんど使われていないもの。",
     inputSchema: { type: "object", properties: { from: { type: "string", description: "開始日 YYYY-MM-DD（既定は7日前）" }, to: { type: "string", description: "終了日 YYYY-MM-DD（既定は今日）" }, max: { type: "number", description: "これ以下の回数を「ほとんど使われていない」とする（既定3）" }, scope: { type: "string", enum: ["mccall", "all"], description: "mccall＝MOCHICALL だけ（既定）／all＝MOCHICA も" } } } },
   { name: "mochicall_people", description: "【管理者だけ】MOCHICALL の名簿（インサイド8名・FS・管理者）と kinbot のアカウントの結びつき。action=list：行ごとに登録済み／未登録・名前で当たった候補（人数）／action=register：rows で指定した行のうち、名前で1人だけに当たった行だけ、その人を登録する（候補が複数・無し・登録済みの行は登録しない）。",
@@ -127,14 +127,22 @@ export async function shoboMcpCall(name, args, req) {
     return safe(await mcApi("GET", "/api/mccall/mql/status", req, {}));
   }
   if (name === "mochicall_sf_launch_trial") {
-    const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: a.fresh ? { fresh: "1" } : { cached: "1" } });
+    //   重い試しは裏で作る（待つと時間切れ・502 になった 2026-12-01）。この道具はすぐ返す
+    if (a.stop) return safe(await mcApi("POST", "/api/mccall/sf-launch/plan/stop", req, {}));
+    const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: { bg: "1", ...(a.fresh ? { fresh: "1" } : {}) } });
+    const j = r.job || {};
+    const progress = { running: !!j.running, phase: j.phase || "", done: j.done || 0, total: j.total || 0, elapsedSec: j.elapsedSec, startedAt: j.startedAt, by: j.by, error: r.startError || j.error || "", stopped: !!j.stopped, resultAt: j.resultAt, resultAgeMin: j.resultAgeMin };
+    if (!r.ready) {
+      return safe({ dryRun: true, state: j.running ? "作成中" : j.error ? "止まりました" : "まだありません", progress, server: r.server,
+        note: j.running ? "試しを裏で作っています。数分おいて、もう一度この道具を呼ぶと結果が出ます" : r.startError ? r.startError : j.error ? `前回は止まりました：${j.error}。もう一度呼ぶと作り直します` : "もう一度呼ぶと作り始めます" });
+    }
     const L = r.labels || {}; const lab = (k) => (L[k] && (L[k].label || L[k])) || k;
     const samples = [];
     for (const [k, arr] of Object.entries(r.samples || {})) for (const x of arr || []) samples.push({ action: k, actionLabel: lab(k), company: x.company, why: x.why, list: x.list, src: x.src, word: x.word, gyokai: x.gyokai, hitType: x.hitType, hitCompany: x.hitCompany });
     //   見本は「作る」「結びつける」を先に、合わせて10件
     const order = (k) => (k === "create" ? 0 : k === "link" ? 1 : 2);
     samples.sort((x, y) => order(x.action) - order(y.action));
-    return safe({ dryRun: true, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
+    return safe({ dryRun: true, state: j.running ? "前回の結果（新しい試しを作成中）" : r.stale ? "前回の結果（10分より古い）" : "最新", progress, server: r.server, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
       bySrc: r.bySrc, indBy: r.indBy, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
       samples: samples.slice(0, 10), sf: r.sf, dropped: r.dropped, launch: r.launch, note: "これは試しです。SF には何も書いていません。実行は MCCALL_SF_LAUNCH=1 を入れてから、オーナーが画面で押します" });
   }

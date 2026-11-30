@@ -74,9 +74,19 @@ await t("MQL：status・out が画面の API と同じ数。refresh は始まる
   const txt = JSON.stringify(mo); assert.ok(!MAIL.test(txt) && !PHONE.test(txt), "電話かメールが出ています");
   const rf = (await tool(admin, "mochicall_mql", { action: "refresh" })).data; assert.ok(rf.ok && (rf.started || rf.running));
 });
+await t("SF 立ち上げの試し：待たずに返る（作成中→もう一度呼ぶと結果）・止められる", async () => {
+  const t0 = Date.now();
+  const first = (await tool(admin, "mochicall_sf_launch_trial", { fresh: true })).data;
+  assert.ok(Date.now() - t0 < 5000, `返事に ${Date.now() - t0}ms かかりました`);
+  assert.ok(["作成中", "前回の結果（新しい試しを作成中）", "最新"].includes(first.state), first.state); assert.ok(first.progress && first.server);
+  let m = first; for (let i = 0; i < 60 && m.state !== "最新"; i++) { await new Promise((r) => setTimeout(r, 500)); m = (await tool(admin, "mochicall_sf_launch_trial", {})).data; }
+  assert.equal(m.state, "最新"); assert.equal(m.progress.running, false);
+  const s = (await tool(admin, "mochicall_sf_launch_trial", { stop: true })).data; assert.equal(s.stopping, false);   // 作っていないときは止めるものがない
+});
 await t("SF 立ち上げの試し：画面の API と同じ件数。見本は10件まで・電話とメールなし", async () => {
   const p = (await api(admin, "GET", "/api/mccall/sf-launch/plan?cached=1")).body;
   const m = (await tool(admin, "mochicall_sf_launch_trial", {})).data;
+  assert.equal(m.state, "最新");
   assert.equal(m.dryRun, true); assert.equal(m.targets, p.targets);
   assert.deepEqual(Object.fromEntries(m.count.map((x) => [x.k, x.n])), p.count);
   assert.deepEqual(m.needIndustry.map((x) => [x.word, x.n]), p.needIndustry.map((x) => [x.word, x.n]));

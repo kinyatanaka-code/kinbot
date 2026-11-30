@@ -233,17 +233,24 @@ export const LAUNCH_ACTION = {
 };
 // SF の側の索引：鍵（禁止名簿と同じ「tel:末尾10けた」「co:／cl:会社名」）→ その鍵を持つ SF のレコード
 //   recs：[{ type:"lead"|"acct", id, company, phones:[], conv, convAcct, mod }]。keyFn(phone, company) は禁止名簿の鍵を返す関数
+function indexAdd(by, convByAcct, r, keyFn) {
+  const ks = new Set();
+  for (const ph of r.phones && r.phones.length ? r.phones : [""]) for (const k of keyFn(ph, r.company)) ks.add(k);
+  for (const k of ks) { if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  if (r.type === "lead" && r.conv && r.convAcct) {
+    const a = String(r.convAcct).slice(0, 15); const o = convByAcct.get(a);
+    if (!o || String(r.mod || "") > String(o.mod || "")) convByAcct.set(a, r);
+  }
+}
 export function buildIndex(recs, keyFn) {
   const by = new Map(); const convByAcct = new Map();
-  for (const r of recs) {
-    const ks = new Set();
-    for (const ph of r.phones && r.phones.length ? r.phones : [""]) for (const k of keyFn(ph, r.company)) ks.add(k);
-    for (const k of ks) { if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
-    if (r.type === "lead" && r.conv && r.convAcct) {
-      const a = String(r.convAcct).slice(0, 15); const o = convByAcct.get(a);
-      if (!o || String(r.mod || "") > String(o.mod || "")) convByAcct.set(a, r);
-    }
-  }
+  for (const r of recs) indexAdd(by, convByAcct, r, keyFn);
+  return { by, convByAcct, n: recs.length };
+}
+//   同じ中身を、何千件ごとに手を離しながら作る（数十万件だとサーバーが数秒止まり、ほかの人の画面が待たされるため・2026-12-01）
+export async function buildIndexAsync(recs, keyFn, pause = null, every = 5000) {
+  const by = new Map(); const convByAcct = new Map();
+  for (let i = 0; i < recs.length; i++) { if (pause && i % every === 0) await pause(); indexAdd(by, convByAcct, recs[i], keyFn); }
   return { by, convByAcct, n: recs.length };
 }
 // 同じ会社のリードが SF にいくつかあるときに、どれに結びつけるか：コンバートしていない → 新しく直されたもの
