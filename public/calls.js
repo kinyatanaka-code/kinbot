@@ -6865,9 +6865,29 @@ function openBulkShift() {
     if (s == null || e == null || e <= s) { alert("時間を正しく入れてください"); return; }
     const shifts = [];
     for (const m of members) for (const day of days) shifts.push({ email: m.email, name: m.name, day, start_min: s, end_min: e });
-    try { await fetch("/api/inside-shifts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ shifts }) }); } catch {}
+    if (!(await scPostShifts(shifts))) return;
     close(); loadShiftCal();
   });
+}
+// 出勤（予定）を保存する。失敗しても黙って閉じていたので「入れたのに登録されていない」になっていた（2026-11-30 田中さん）。
+//   断られた・通らなかったときは理由を出して、画面は閉じない。保存のあとは読み直して、入れた分が本当に入ったかも確かめる
+async function scPostShifts(shifts) {
+  let r, d = {};
+  try { r = await fetch("/api/inside-shifts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ shifts }) }); d = await r.json().catch(() => ({})); }
+  catch (e) { alert(`保存できませんでした（つながりませんでした）。\n時間をおいてもう一度「保存」を押してください。`); return false; }
+  if (!r.ok || !d.ok) { alert(`保存できませんでした：${d.error || `エラー ${r.status}`}\n入れた内容はそのままなので、もう一度「保存」を押してください。`); return false; }
+  //   入れた分が入ったか、読み直して確かめる
+  try {
+    const want = shifts.filter((x) => x.start_min != null && x.end_min != null);
+    if (want.length) {
+      const days = want.map((x) => x.day).sort();
+      const g = await (await fetch(`/api/inside-shifts?from=${days[0]}&to=${days[days.length - 1]}&_=${Date.now()}`, { cache: "no-store" })).json();
+      const have = new Set((g.shifts || []).filter((x) => x.start_min != null).map((x) => `${String(x.email).toLowerCase()}|${x.day}|${x.start_min}|${x.end_min}`));
+      const miss = want.filter((x) => !have.has(`${String(x.email).toLowerCase()}|${x.day}|${x.start_min}|${x.end_min}`));
+      if (miss.length) { alert(`${miss.length}件が登録されていませんでした（${miss.slice(0, 5).map((x) => `${x.name || x.email} ${x.day}`).join("、")}${miss.length > 5 ? " ほか" : ""}）。\nもう一度「保存」を押してください。続くときは田中に知らせてください。`); return false; }
+    }
+  } catch {}
+  return true;
 }
 function openShiftDay(ds) {
   if (document.querySelector(".sc-back")) return;
@@ -6887,13 +6907,15 @@ function openShiftDay(ds) {
   back.addEventListener("click", (e) => { if (e.target === back) close(); });
   back.querySelector(".sc-x").addEventListener("click", close);
   back.querySelector(".sc-cancel").addEventListener("click", close);
+  //   時間を入れたのに出勤のチェックを付け忘れると、保存で消えていた。時間を変えたら、その人のチェックを自動で付ける（2026-11-30）
+  back.querySelectorAll(".sc-mrow").forEach((r) => r.querySelectorAll(".sc-s,.sc-e").forEach((t) => t.addEventListener("change", () => { const c = r.querySelector(".sc-on"); if (c && !c.checked) c.checked = true; })));
   back.querySelector(".sc-save").addEventListener("click", async () => {
     const shifts = [...back.querySelectorAll(".sc-mrow")].map((r) => {
       const on = r.querySelector(".sc-on").checked; const em = r.querySelector(".sc-on").dataset.em; const nm = r.querySelector(".sc-on").dataset.name;
       const s = scHm2m(r.querySelector(".sc-s").value), e = scHm2m(r.querySelector(".sc-e").value);
       return { email: em, name: nm, day: ds, start_min: on ? s : null, end_min: on ? e : null, absent: r.querySelector(".sc-abs").checked };
     });
-    try { await fetch("/api/inside-shifts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ shifts }) }); } catch {}
+    if (!(await scPostShifts(shifts))) return;
     close(); loadShiftCal();
   });
 }
