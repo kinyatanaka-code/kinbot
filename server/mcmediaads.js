@@ -269,7 +269,8 @@ ADAPTERS["wantedly"] = (() => {
   return {
     id: "wantedly", kind: "list",
     how: "「新卒の募集」一覧を地域×職種に分けて読む（1つの一覧は1,000件まで）。募集を出した会社の名前と Wantedly の会社ページ",
-    expect: 7000, delayMs: 2000, everyDays: 7,
+    expect: 800,   // 2026-11-30 の通し試験で実測 822社（7000 は見積もり違い）
+    delayMs: 2000, everyDays: 7,
     async *list(ctx) {
       // 読む一覧を作る：地域だけ → 職種の大分類 → 小分類の順に、1,000件以下になるまで分ける。続きの印は「一覧の道:読み終えた面」
       const [rPath, rPage] = (ctx.resume || "").split("|");
@@ -1007,7 +1008,8 @@ ADAPTERS["291jobs-shinsotsu"] = (() => {
         if (!blocks.length) break;
         for (const b of blocks) {
           const h = b.match(/moveDetail\((\d+)\)[\s\S]*?<span>([^<]*)<\/span>\s*<span>\(([^)]*)\)<\/span>/); if (!h) continue;
-          const name = stripTags(h[2]).replace(/(株式会社|有限会社|合同会社)\s+/, "$1").replace(/\s+(株式会社|有限会社|合同会社)$/, "$1");   // 「株式会社 ミツヤ」の空白をつめる const city = h[3].trim();
+          const name = stripTags(h[2]).replace(/(株式会社|有限会社|合同会社)\s+/, "$1").replace(/\s+(株式会社|有限会社|合同会社)$/, "$1");   // 「株式会社 ミツヤ」の空白をつめる
+          const city = h[3].trim();
           const y = (b.match(/(\d{4})年\d+月卒業予定者対象/) || [])[1];
           // 求人ID ではなく社名で見分ける（同じ会社の別の求人を1社にまとめる）
           yield { name, url: `${URL_.replace("recruit.php", "recruit_detail.php")}?ID=${h[1]}`, key: name, pref: prefOf(city) || (FUKUI.test(city) ? "福井県" : ""), grad: y ? y.slice(2) + "卒" : "" };
@@ -1284,7 +1286,8 @@ ADAPTERS["kenjin"] = (() => {
   const unesc = (s) => String(s || "").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).trim();
 
   return {
-    id: "kenjin", kind: "list", how: "学生向け企業検索（POST）を業種すべてで全ページ読み、新卒採用が「募集中」「終了」の会社だけ返す", expect: 270, delayMs: 2000, everyDays: 7,
+    id: "kenjin", kind: "list", how: "学生向け企業検索（POST）を業種すべてで全ページ読み、新卒採用が「募集中」「終了」の会社だけ返す", expect: 70,   // 2026-11-30 の通し試験で実測 73社（検索結果が2ページ目の途中で終わる。270 は見積もり違い）
+    delayMs: 2000, everyDays: 7,
     async *list(ctx) {
       let cookie = "";
       const keep = (r) => { const sc = r.headers?.getSetCookie?.() || []; for (const c of sc) { const kv = c.split(";")[0]; const k = kv.split("=")[0]; cookie = cookie.split("; ").filter((x) => x && !x.startsWith(k + "=")).concat(kv).join("; "); } };

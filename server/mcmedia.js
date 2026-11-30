@@ -155,7 +155,9 @@ export async function runMedia(id, { by = "auto" } = {}) {
     _running = { id, runId: run.id, n: 0, startedAt: run.started_at };
     let buf = [];
     const flush = async () => {
-      if (!buf.length) return; const b = buf; buf = [];
+      if (!buf.length) return;
+      // 同じ会社が別の卒年で出し直されると1回のまとめ書きに同じ key が2度入り、DB に断られる（ON CONFLICT は1行に1回だけ）。後のほう（卒年をまとめたほう）を残す
+      const b = [...new Map(buf.map((x) => [x.key, x])).values()]; buf = [];
       await P().query(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone, web, url, grad)
         SELECT $1, u.item, u.mkey, u.company, u.pref, u.phone, u.web, u.url, u.grad FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS u(item, mkey, company, pref, phone, web, url, grad)
         ON CONFLICT (media, item) DO UPDATE SET mkey=EXCLUDED.mkey, company=EXCLUDED.company, pref=COALESCE(NULLIF(EXCLUDED.pref,''), mc_media_corpus.pref), phone=COALESCE(NULLIF(EXCLUDED.phone,''), mc_media_corpus.phone),

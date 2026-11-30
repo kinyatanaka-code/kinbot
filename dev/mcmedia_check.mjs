@@ -158,6 +158,11 @@ if (process.env.DATABASE_URL) {
     const r3 = await M.runMedia(id); assert.equal(r3.n, 3); assert.deepEqual(opened, ["k1", "k2", "k3"]);
     const r4 = await M.runMedia(id); assert.equal(r4.n, 3); assert.equal(opened.length, 3);   // 全部わかれば1ページも開かない
   });
+  await ok("DB：同じ会社が別の卒年で出し直されても書ける（まとめ書きに同じ key が2度入らない）", async () => {
+    M._setAdapterForTest(id, { kind: "list", expect: 1, async *list() { yield { name: "試験ラムダ株式会社", key: "L", grad: "28卒" }; yield { name: "試験ラムダ株式会社", key: "L", grad: "27卒" }; } });
+    const r = await M.runMedia(id); assert.equal(r.status, "ok"); assert.equal(r.n, 1);
+    assert.equal((await P.query(`SELECT grad FROM mc_media_corpus WHERE media=$1 AND item='L'`, [id])).rows[0].grad, "28卒・27卒");
+  });
   await ok("DB：管理画面の一覧が出せる", async () => { const s = await M.mediaStatus(); assert.equal(s.media.length, 106); assert.ok(s.leads.total >= 4); });
   await P.end();
 }
