@@ -2552,32 +2552,44 @@ async function renderPs(force) {
   }
   const yen = (n) => (n ? "¥" + Math.round(n).toLocaleString() : "-");
   const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 + "%" : "—");
+  const md = (d0) => (d0 ? `${Number(d0.slice(5, 7))}/${Number(d0.slice(8, 10))}` : "");
   const inRange = _psItems.filter((x) => (!_psFrom || x.created >= _psFrom) && (!_psTo || x.created <= _psTo));
   const q = _psQ.trim();
-  const rows = inRange.filter((x) => (!_psState || x.state === _psState) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name}`.includes(q)));
-  const cnt = (arr, st) => arr.filter((x) => x.state === st).length;
-  const won = cnt(inRange, "won"), lost = cnt(inRange, "lost"), open = cnt(inRange, "open");
-  const wonAmt = inRange.filter((x) => x.state === "won").reduce((a, x) => a + x.amount, 0);
-  const kpi = [["", "商談数", inRange.length], ["open", "進行中", open], ["won", "受注", won], ["lost", "失注", lost], ["rate", "受注率", pct(won, won + lost)], ["amt", "受注金額", yen(wonAmt)]]
-    .map(([k, l, v]) => `<div class="ps-k${(k === _psState) && (k !== "rate" && k !== "amt") ? " on" : ""}" ${["", "open", "won", "lost"].includes(k) ? `data-pst="${k}"` : ""}><div class="l">${l}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : v}</div></div>`).join("");
-  //   まとめ表：キーごとに 件数・受注・失注・受注率・受注金額
+  const pick = { quote: (x) => !!x.quote, won: (x) => x.state === "won", lost: (x) => x.state === "lost", open: (x) => x.state === "open" };
+  const rows = inRange.filter((x) => (!_psState || (pick[_psState] || (() => true))(x)) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)));
+  //   見積送付 → 受注（2026-11-30 田中さん）：見積を送った商談のうち、受注になった数と率
+  const quoted = inRange.filter((x) => x.quote);
+  const qWon = quoted.filter((x) => x.state === "won").length;
+  const won = inRange.filter((x) => x.state === "won");
+  const wonAmt = won.reduce((a, x) => a + x.amount, 0);
+  const kpi = `<div class="ps-k${_psState === "" ? " on" : ""}" data-pst=""><div class="l">商談数</div><div class="v">${inRange.length}</div></div>`
+    + `<div class="ps-k ps-flow${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付 → 受注</div><div class="v">${quoted.length}<span class="ps-arr">→</span>${qWon}</div></div>`
+    + `<div class="ps-k"><div class="l">受注率（見積送付から）</div><div class="v">${pct(qWon, quoted.length)}</div></div>`
+    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額（受注 ${won.length}件）</div><div class="v">${yen(wonAmt)}</div></div>`
+    + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${inRange.filter((x) => x.state === "open").length}</div></div>`
+    + `<div class="ps-k${_psState === "lost" ? " on" : ""}" data-pst="lost"><div class="l">失注</div><div class="v">${inRange.filter((x) => x.state === "lost").length}</div></div>`;
   const group = (keyOf, label) => {
     const m = new Map();
-    for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, w: 0, l: 0, a: 0 }; o.n++; if (x.state === "won") { o.w++; o.a += x.amount; } if (x.state === "lost") o.l++; m.set(k, o); }
+    for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, qn: 0, w: 0, a: 0 }; o.n++; if (x.quote) o.qn++; if (x.state === "won") { o.w++; o.a += x.amount; } m.set(k, o); }
     const arr = [...m.values()].sort((a, b) => b.n - a.n); const mx = Math.max(1, ...arr.map((o) => o.n));
-    return `<div class="ps-card"><h3>${label}</h3><table class="ps-t"><thead><tr><th></th><th>商談</th><th class="n">受注</th><th class="n">失注</th><th class="n">受注率</th><th class="n">受注金額</th></tr></thead><tbody>${arr.map((o) => `<tr><td>${esc(o.k)}</td><td><div class="ps-hb"><i style="width:${Math.max(2, Math.round(o.n / mx * 70))}px"></i>${o.n}</div></td><td class="n">${o.w}</td><td class="n">${o.l}</td><td class="n">${pct(o.w, o.w + o.l)}</td><td class="n">${yen(o.a)}</td></tr>`).join("") || '<tr><td colspan="6" class="kx-empty">ありません</td></tr>'}</tbody></table></div>`;
+    return `<div class="ps-card"><h3>${label}</h3><table class="ps-t"><thead><tr><th></th><th>商談</th><th class="n">見積送付</th><th class="n">受注</th><th class="n">受注率</th><th class="n">受注金額</th></tr></thead><tbody>${arr.map((o) => `<tr><td>${esc(o.k)}</td><td><div class="ps-hb"><i style="width:${Math.max(2, Math.round(o.n / mx * 70))}px"></i>${o.n}</div></td><td class="n">${o.qn}</td><td class="n">${o.w}</td><td class="n">${pct(o.w, o.qn)}</td><td class="n">${yen(o.a)}</td></tr>`).join("") || '<tr><td colspan="6" class="kx-empty">ありません</td></tr>'}</tbody></table></div>`;
   };
-  const stageCard = (() => {
-    const m = new Map(); for (const x of inRange) m.set(x.stage || "（なし）", (m.get(x.stage || "（なし）") || 0) + 1);
-    const arr = [...m.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), "ja")); const mx = Math.max(1, ...arr.map((a) => a[1]));
-    return `<div class="ps-card"><h3>段（ステージ）ごと</h3><table class="ps-t"><tbody>${arr.map(([k, n]) => `<tr><td>${esc(k)}</td><td><div class="ps-hb"><i style="width:${Math.round(n / mx * 120)}px"></i>${n}</div></td></tr>`).join("")}</tbody></table></div>`;
-  })();
-  const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>作成日</th><th>会社</th><th>種類</th><th>段</th><th>DOC の担当</th><th>PS の担当</th><th class="n">金額</th><th>完了予定日</th><th></th></tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.created)}</td><td>${esc(x.account)}</td><td>${esc(x.kind)}</td><td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td><td>${esc(x.owner)}</td><td>${esc(x.ps || "-")}</td><td class="n">${yen(x.amount)}</td><td>${esc(x.close)}</td><td><a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く">SF</a></td></tr>`).join("") || '<tr><td colspan="9" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
-  box.innerHTML = `<div class="ps-bar"><span class="kx-sub" style="margin:0">作成日</span><input type="date" id="psFrom" value="${esc(_psFrom)}"> 〜 <input type="date" id="psTo" value="${esc(_psTo)}"><input type="search" id="psQ" placeholder="会社名・担当で探す" value="${esc(_psQ)}" style="min-width:200px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
+  const neoUrl = (x) => `https://neo-crm.net/corp_search#kbsf=${encodeURIComponent(x.accountId || "")}&kbq=${encodeURIComponent(x.account || "")}&kbname=${encodeURIComponent(x.account || "")}`;
+  //   案件一覧：企業名・提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション（2026-11-30 田中さん）
+  const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
+      + `<td><a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.account || x.name)}</a><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
+      + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
+      + `<td>${x.quote ? `<span class="ps-st won">送付 ${md(x.quote)}</span>` : '<span class="ps-sub">まだ</span>'}</td>`
+      + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
+      + `<td>${x.circus ? esc(x.circus) : '<span class="ps-sub">-</span>'}</td>`
+      + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
+      + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
+      + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
+  box.innerHTML = `<div class="ps-bar"><span class="kx-sub" style="margin:0">作成日</span><input type="date" id="psFrom" value="${esc(_psFrom)}"> 〜 <input type="date" id="psTo" value="${esc(_psTo)}"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     + `<div class="ps-kpi">${kpi}</div>`
-    + `<div class="ps-grid">${stageCard}${group((x) => x.owner, "DOC の担当ごと")}${group((x) => x.ps, "PS の担当（社内代理店営業担当）ごと")}${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`
-    + `<div class="kx-sub" style="margin:4px 0 6px">${_psState ? { open: "進行中", won: "受注", lost: "失注" }[_psState] + "の" : ""}商談 ${rows.length}件${_psState ? "（もう一度押すと全部に戻ります）" : ""}</div>` + list;
-  box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { _psState = _psState === b.dataset.pst ? "" : b.dataset.pst; renderPs(); }));
+    + `<div class="ps-grid">${group((x) => x.owner, "DOC の担当ごと")}${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`
+    + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
+  box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));
   const f = $("psFrom"), t = $("psTo"), qq = $("psQ");
   if (f) f.addEventListener("change", () => { _psFrom = f.value; renderPs(); });
   if (t) t.addEventListener("change", () => { _psTo = t.value; renderPs(); });
