@@ -13120,6 +13120,9 @@ async function ensureMcBales() {
   //   追加するとその人の担当にし、その人のかけるリスト（件数・表）と今日かけるリストの候補に入れる（どのリストの会社でも）
   await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_handoff (list_key TEXT, row_key TEXT, member TEXT, email TEXT, added_by TEXT, added_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`).catch(() => {});
   await pool.query(`CREATE INDEX IF NOT EXISTS mochica_bales_handoff_m ON mochica_bales_handoff (member)`).catch(() => {});
+  // 担当の総数（1人300件まで）を数えるとき、ほかのリスト（全リード統合の17万行など）を担当の名前で引くための索引（2026-12-01）。
+  //   無いと1人数えるたびに全部の行を読み、本番で1人あたり数十秒かかった。作る間も書き込みを止めないよう CONCURRENTLY で、待たずに後ろで作る
+  pool.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS mochica_bales_rows_asg ON mochica_bales_rows (assign_name) WHERE assign_name IS NOT NULL`).catch((e) => console.warn("[mcBales] 担当の索引を作れませんでした", e.message));
   // Bales の一覧の見出しと、データの項目の結びつき（[{label, key}]。拡張機能が画面の表から見つける）
   await pool.query(`ALTER TABLE mochica_bales_lists ADD COLUMN IF NOT EXISTS view JSONB`).catch(() => {});
   // SF との結びつき（リード・取引先・過去の商談）（2026-11-15 田中さん「2万件のリードを SF と紐付けて過去商談履歴を見たい」）
@@ -13904,8 +13907,13 @@ async function mcOwnedAll(listKey, run_at, col, val) {
   const own = `COALESCE(${colX(col, "$3", "r.")},'')`;
   const m = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bCanCall()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} AND ${own} = $4`,
     [listKey, run_at, String(col).slice(0, 80), val])).rows;
-  const o = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bCanCall()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'
-      WHERE ${A} AND (r.assign_name = $2 OR (COALESCE(r.assign_name,'') = '' AND EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = $2)))`,
+  //   ほかのリスト：担当の名前（索引）で引く分と、渡した印（handoff の索引）から引く分を別々に読む（OR でまとめると全部の行を読むため）
+  const sel = `SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bCanCall()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h`;
+  const lj = `JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'`;
+  const o = (await pool.query(`${sel} FROM mochica_bales_rows r ${lj} WHERE r.assign_name = $2 AND ${A}
+    UNION ALL
+    ${sel} FROM mochica_bales_handoff hh JOIN mochica_bales_rows r ON r.list_key = hh.list_key AND r.row_key = hh.row_key ${lj}
+      WHERE hh.member = $2 AND COALESCE(r.assign_name,'') = '' AND ${A}`,
     [listKey, val])).rows;
   const one = (r, id) => ({ l: r.list_key, k: r.row_key, id, apo: !!r.apo, cc: !!r.cc, p: r.ap != null ? Number(r.ap) : 0, h: Number(r.h) || 0 });
   const rows = [...m.map((r) => one(r, r.row_key)), ...o.map((r) => one(r, `${r.list_key}\t${r.row_key}`))];
@@ -13948,9 +13956,9 @@ export async function mcHoldCapAll({ dry = false, resume = false } = {}) {
   const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : ""; if (!listKey || !col) return { error: "BALES の主のリストがありません" };
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { error: "BALES の主のリストがありません" };
   const vals = new Set((await mcBalesValues(listKey, col, { stg: "active" })).map((v) => v.v).filter(Boolean));
-  for (const r of (await pool.query(`SELECT DISTINCT COALESCE(NULLIF(r.assign_name,''), h.member) AS v FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1
-      LEFT JOIN mochica_bales_handoff h ON h.list_key = r.list_key AND h.row_key = r.row_key
-      WHERE r.dup_of IS NULL AND COALESCE(NULLIF(r.assign_name,''), h.member) IS NOT NULL AND r.assign_name IS DISTINCT FROM '${BALES_NONE}'`, [listKey])).rows) vals.add(r.v);
+  //   ほかのリストで担当になっている人・渡した印のある人（候補を集めるだけ。数えるのは mcOwnedAll）
+  for (const r of (await pool.query(`SELECT DISTINCT assign_name AS v FROM mochica_bales_rows WHERE assign_name IS NOT NULL AND list_key <> $1 AND assign_name NOT IN ('', '${BALES_NONE}')
+      UNION SELECT DISTINCT member FROM mochica_bales_handoff WHERE COALESCE(member,'') <> ''`, [listKey])).rows) vals.add(r.v);
   const rate = dry ? null : await mcRateFn(listKey, l.run_at);
   const out = [];
   for (const v of vals) {
