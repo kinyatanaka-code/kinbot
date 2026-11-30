@@ -4584,7 +4584,7 @@ export function registerMcCall(app, deps) {
     //   この目印のある予定を「kinbot が作った予定」として拾わない。FS や運用者が DOC のクローザーにも入っているとき、
     //   この予定が DOC のアポとして取り込まれ、DOC の割り振り・SF の立ち上げが走るのを防ぐ
     const desc = [
-      "kinbotが自動作成した商談予定です（SHOWIN の MOCHICALL のアポ獲得から）", "",
+      "kinbotが自動作成した商談予定です（MOCHICALL のアポ獲得から）", "",
       g.list_name ? `【リスト】${g.list_name}` : "",
       "【先方】", `会社：${g.company || "（なし）"}`, person ? `担当：${person}様` : "", `電話：${clip(g.phone || g.lead_phone, 40) || "（未登録）"}`, email ? `メール：${email}` : "", web ? `Web：${web}` : "",
       "", `【アポ獲得】${setterName}${flow.team ? `（${flow.team}）` : ""}`,
@@ -5309,7 +5309,7 @@ export function registerMcCall(app, deps) {
     if (!summary) return res.status(400).json({ error: "予定名を入れてください" });
     if (isNaN(start)) return res.status(400).json({ error: "日時が正しくありません。選び直してください" });
     // 先頭の目印は消さない（消えると DOC のアポの自動スキャンが、この予定を新しいアポとして拾ってしまう。afterApo のコメント参照）
-    if (!description.includes(APO_MARK)) description = `${APO_MARK}（SHOWIN の MOCHICALL のアポ獲得から）\n\n${description}`;
+    if (!description.includes(APO_MARK)) description = `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n${description}`;
     const end = new Date(start.getTime() + mins * 60e3);
     const patch = { summary, description, start: { dateTime: start.toISOString(), timeZone: "Asia/Tokyo" }, end: { dateTime: end.toISOString(), timeZone: "Asia/Tokyo" } };
     const done = [], fail = [];
@@ -5359,9 +5359,9 @@ export function registerMcCall(app, deps) {
     for (const k of ["isEv", "fsEv"]) { const e = f[k]; if (!e || !e.ok || !e.id) continue; try { const s = await getCalendarEventState(e.owner, e.id, e.cal); if (s && s.status !== "cancelled") { cur = s; break; } } catch {} }
     const start = new Date((cur && cur.start) || g.apo_at); const end = cur && cur.end ? new Date(cur.end) : new Date(start.getTime() + fsApoMin(c) * 60e3);   // 予定が読めないときは新しい FS の長さ
     const { person } = apoContact(g);
-    let desc = cur ? calText(cur.description) : `${APO_MARK}（SHOWIN の MOCHICALL のアポ獲得から）\n\n会社：${g.company || "（なし）"}${person ? `\n担当：${person}様` : ""}`;
+    let desc = cur ? calText(cur.description) : `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n会社：${g.company || "（なし）"}${person ? `\n担当：${person}様` : ""}`;
     desc = /【担当 FS】[^\n]*/.test(desc) ? desc.replace(/【担当 FS】[^\n]*/, fsLine(fs)) : `${desc}\n${fsLine(fs)}`;
-    if (!desc.includes(APO_MARK)) desc = `${APO_MARK}（SHOWIN の MOCHICALL のアポ獲得から）\n\n${desc}`;   // 目印は消さない（apo-event と同じ理由）
+    if (!desc.includes(APO_MARK)) desc = `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n${desc}`;   // 目印は消さない（apo-event と同じ理由）
     const ev = { summary: (cur && cur.title) || `【初回】${g.company || "会社名なし"}${person ? `/${person}様` : ""}`, description: desc.slice(0, 7000), start: start.toISOString(), end: end.toISOString() };
     const flow = { ...f, fs, fsHist: [...(Array.isArray(f.fsHist) ? f.fsHist : []), { from: old ? old.email : "", fromName: old ? old.name : "", to: fs.email, at: new Date().toISOString(), by: u }] };
     //   新しい FS の予定を先に作る（作れなかったときに、前の予定まで消えて誰の予定にも無い、を防ぐ）。FS がアポを取った本人なら、本人の予定（isEv）があるので作らない
