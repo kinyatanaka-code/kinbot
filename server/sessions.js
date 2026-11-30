@@ -358,7 +358,7 @@ class Session {
       minute: "2-digit",
     });
     try {
-      const rev = await analyzeMeeting({ transcript, repName: this.repName, dateStr, speakers });
+      const rev = await analyzeMeeting({ transcript, repName: this.repName, dateStr, speakers, title: this.title });
       await saveAnalysis(this.botId, rev);
       this.broadcast({ type: "analysis", ...rev, ts: Date.now() });
     } catch (e) {

@@ -183,7 +183,23 @@ export async function analyze({ transcript, prevSummary, repName, extraItems }) 
 }
 
 // 商談後：要約＋営業フィードバック（履歴画面から）
-export async function analyzeMeeting({ transcript, repName, dateStr, speakers }) {
+// ユーザーフォロー（CS）の打ち合わせかどうか：題名で見分ける（商談履歴の「ユーザーフォロー」と同じ見分け方）
+export function isFollowMeetingTitle(t) { return /【ユ[/／]フォ】|ユーザーフォロー|キックオフ|フォローMTG|定例/.test(String(t || "")); }
+//   CS 用の要約の型（2026-11-30 皆葉さん「CS用プロンプトを追加してほしい」）。設定の summaryPromptCs があればそちらを使う
+export const CS_SUMMARY_PROMPT_DEFAULT = `この打ち合わせは、受注後のユーザーフォロー（CS）です。要約は、次の見出しの順に、それぞれ箇条書きでまとめてください（話に出なかった見出しは「なし」）。
+1. 要件整理（今日話した内容）
+2. 依頼事項の進捗確認
+3. 先方からの質問事項
+4. 弊社側からの回答
+5. 今後のスケジュール
+6. ご依頼事項（先方にお願いしたこと）
+7. 弊社対応事項（弊社がやること）
+8. NA（ネクストアクション：だれが・いつまでに・何を）`;
+export async function getSummaryPromptCs() {
+  try { const s = await getSettings(); const v = s && typeof s.summaryPromptCs === "string" ? s.summaryPromptCs.trim() : ""; return v || CS_SUMMARY_PROMPT_DEFAULT; } catch { return CS_SUMMARY_PROMPT_DEFAULT; }
+}
+export async function analyzeMeeting({ transcript, repName, dateStr, speakers, title }) {
+  const isCs = isFollowMeetingTitle(title);
   const ctx = [];
   if (dateStr) ctx.push(`日時: ${dateStr}`);
   if (speakers && speakers.length) ctx.push(`参加者（話者名）: ${speakers.join("、")}`);
@@ -211,13 +227,19 @@ export async function analyzeMeeting({ transcript, repName, dateStr, speakers })
   const user =
     ctx.join("\n") +
     know +
-    summaryInstructionBlock(await getSummaryPrompt()) +
+    summaryInstructionBlock(isCs ? await getSummaryPromptCs() : await getSummaryPrompt()) +
     `\n\n商談の文字起こし:\n"""\n${素材}\n"""\n\n` +
     `この商談を、指定テンプレートの要約と営業フィードバックとして JSON で返してください。話された情報だけを使ってください。改善提案は自社ナレッジを踏まえて。`;
   // 要約＋フィードバックのJSONは項目が多く、テンプレ次第で4000では途中切れ(MAX_TOKENS)する。
   // Geminiで完了させて控え(Groq=小さいTPM)に落とさないよう、出力枠を広めに取る。
   const text = await callLLM(REVIEW_PROMPT, user, 8000);
-  const o = parseJson(text);
+  let o = parseJson(text);
+  //   要約が途中で切れて JSON が読めなかったときは、出力枠を広げて1回だけやり直す（2026-11-30 皆葉さん「各商談の要約が途中で止まる」）
+  if (!o.summary || !Object.keys(o.summary).length) {
+    console.warn(`[要約] 読み取れなかったので、出力枠を広げてやり直します（${String(text || "").length}字で止まっていた）`);
+    const t2 = await callLLM(REVIEW_PROMPT, user + "\n\n※前回は途中で切れました。各項目は短めの箇条書きにして、必ず最後まで JSON を閉じてください。", 16000).catch(() => "");
+    const o2 = parseJson(t2); if (o2.summary && Object.keys(o2.summary).length) o = o2;
+  }
   return { summary: o.summary || {}, feedback: o.feedback || {} };
 }
 
