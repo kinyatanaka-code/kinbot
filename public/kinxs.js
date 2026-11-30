@@ -4014,8 +4014,10 @@ function kxNowCard(d) {
         const skip = !s0.ok && i < cur && i < 6;   // 先の段は済んでいるのに、記録がない段
         const cls2 = skip ? `${cls} skip` : cls; const inner2 = skip ? `<i></i><b>${esc(s0.k)}</b><small>未記録</small>` : inner;
         // どの段も押すと、下に直す欄が開く（日付・済み／戻す）。受注は SF から入るので直さない（2026-11-20 田中さん「手で直しにくい」）
-        if (s0.k === "受注") return `<div class="${cls2}" title="受注日は SF から入ります">${inner2}</div>`;
-        return `<button type="button" class="${cls2}${i === 6 && si.i === 7 ? " warn" : ""} kx-a-stb" data-step-ed="${esc(s0.ed || s0.k)}" aria-expanded="false" title="押すと、${esc(s0.ed || s0.k)}を直す欄が開きます">${inner2}</button>`; }).join("")}</div>
+        //   段の色は、ホームの「担当企業」の箱と同じ色にそろえる（2026-11-30 田中さん「トンマナを1枚目に合わせて」）
+        const sc = ["#0d5b47", "#E0A100", "#D9730D", "#C43D3D", "#2F6FD6", "#6B4FB8", "#B4441F", "#1E7A8C", "#1d9e75"][i] || "#1d9e75";
+        if (s0.k === "受注") return `<div class="${cls2}" style="--sc:${sc}" title="受注日は SF から入ります">${inner2}</div>`;
+        return `<button type="button" class="${cls2}${i === 6 && si.i === 7 ? " warn" : ""} kx-a-stb" style="--sc:${sc}" data-step-ed="${esc(s0.ed || s0.k)}" aria-expanded="false" title="押すと、${esc(s0.ed || s0.k)}を直す欄が開きます">${inner2}</button>`; }).join("")}</div>
       <div class="kx-a-ed" data-step-box hidden></div>
       <div class="kx-note" style="margin-top:-6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">道のりの段を押すと、日付や済み／戻すを直せます
         <label style="margin-left:auto;display:inline-flex;align-items:center;gap:6px">段階を手で決める<select class="kx-in" data-stage-man style="width:auto;padding:3px 8px;font-size:12px"><option value="">自動${si.manual ? `（${esc(KX_STAGES[si.auto] ? kxDoneLb(KX_STAGES[si.auto]) : "")}）` : ""}</option>${KX_STAGES_SHOW.slice(1).map((g) => `<option value="${g.k}" ${x.stageManual === g.k ? "selected" : ""}>${esc(kxDoneLb(g))}</option>`).join("")}</select></label>${si.manual ? '<span class="kx-src" title="自動の判定ではなく、手で決めた段階です。「自動」に戻すと自動の判定に戻ります">手で決めた</span>' : ""}</div>

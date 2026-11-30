@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261130g" />
+    <link rel="stylesheet" href="style.css?v=20261130h" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -980,6 +980,13 @@
   .kx-a-edr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;} .kx-a-edr label{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:#33463D;} .kx-a-edr .kx-in{width:auto;} .kx-a-edr small{flex-basis:100%;color:#6B7D75;}
   .kx-a-ed .kx-a-pri,.kx-a-ed .kx-a-sec{height:32px;padding:0 12px;border-radius:9px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;} .kx-a-ed .kx-a-pri{border:0;background:#0d5b47;color:#fff;} .kx-a-ed .kx-a-sec{border:1px solid #DCE7E1;background:#fff;color:#33463D;}
   .kx-a-ib .kx-a-ok{color:#0d5b47;border-color:#9FD9C2;} .kx-a-ib .kx-a-del,.kx-a-ed .kx-a-del{color:#B4441F;border-color:#F0C9C4;}
+  /* 道のりの段を、ホームの担当企業の箱と同じ色に（2026-11-30）：済み＝その段の色、いまここ＝その段の色で太く、まだ＝その段の色を薄く */
+  .kx-a-st[style*="--sc"] i{background:color-mix(in srgb,var(--sc) 16%,#fff);}
+  .kx-a-st.ok[style*="--sc"] i{background:var(--sc);} .kx-a-st.ok[style*="--sc"] b{color:#14231D;}
+  .kx-a-st.now[style*="--sc"] i{background:var(--sc);height:10px;margin-top:-1px;box-shadow:0 0 0 3px color-mix(in srgb,var(--sc) 22%,#fff);}
+  .kx-a-st.now[style*="--sc"] b,.kx-a-st.now[style*="--sc"] small{color:var(--sc);}
+  .kx-a-st[style*="--sc"] b{border-left:3px solid var(--sc);padding-left:5px;}
+  .kx-a-st.warn[style*="--sc"] i{background:#B4441F !important;}
   .kx-a-st.skip i{background:repeating-linear-gradient(90deg,#E7C8B5 0 6px,#F6E6DB 6px 12px);} .kx-a-st.skip b,.kx-a-st.skip small{color:#A2480C;}
   .h2-list .h2-li{grid-template-columns:148px minmax(0,1.3fr) minmax(0,1.4fr) 56px auto;}
   .h2-due{position:relative;display:inline-flex;align-items:center;gap:5px;justify-self:start;font-size:12px;font-weight:700;color:#33463D;border:1px solid #E1E9E5;border-radius:9px;padding:4px 9px;background:#fff;white-space:nowrap;}
@@ -1713,8 +1720,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261130g" defer></script>
-    <script src="kinxs.js?v=20261130g"></script>
+    <script src="kbchat.js?v=20261130h" defer></script>
+    <script src="kinxs.js?v=20261130h"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
