@@ -42,7 +42,7 @@
     d: null, cache: new Map(), f: null, notices: [], ni: 0, toast: null, busy: false, mounted: false, src: null, reps: null, ldBack: null };
   let memoEl = null;
   const CALL_TOOLS = [["mccTalk", "スクリプトを見る"], ["mccWork", "ヒアリングを入力"], ["mccMemoPanel", "架電メモを書く"]];
-  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccTalk", hearingPage: 0 });
+  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", hoursAsk: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccTalk", hearingPage: 0 });
 
   // MOCHICA は Zoom Phone で架電する決まりなので、いつも Zoom アプリで発信する
   // （kinbot の Zoom 連携の状態を読む API は、インターンのアカウントでは開けないため見ない）
@@ -866,8 +866,12 @@
     if (f.step === "reason") return S.meta.rejectReasons.map((r) => ({ k: r, label: r }));
     // 受付の断り文句：押すと記録して次へ（メモは押す前に書いておけば一緒に残る）。その他はメモに書いてから記録
     if (f.step === "greason") return (S.meta.gateReasons || []).map((r) => ({ k: r, label: r, sub: r === "その他" ? "メモに書いて記録" : "押すと記録して次へ", cls: r === "その他" ? "" : "bad" }));
-    // 不在のときは、いちばん上に「自動で掛け直し」を置く（これまでどおり1を押すだけで記録して次へ進めるように）
-    if (f.step === "when") return [...(f.outcome === "absent" ? [{ k: "auto", label: "自動で掛け直し", sub: "押すと記録して次へ" }] : []), ...whenChoices()];
+    // 不在のときは、いちばん上に「聞けず（自動で掛け直し）」を置く（これまでどおり1を押すだけで記録して次へ進めるように）。
+    //   いる時間を聞けたときは、上の「午前・昼・午後・夕方」のボタンを押す（アポ施策①。数字キーは今のままにして、押し間違えを増やさない）
+    if (f.step === "when") {
+      const prevH = (S.d.lead.gate && S.d.lead.gate.hours) || "";
+      return [...(f.outcome === "absent" ? [{ k: "auto", label: "聞けず（自動で掛け直し）", sub: prevH ? `前回聞いた「${prevH}」に掛け直し・押すと記録して次へ` : "押すと記録して次へ" }] : []), ...whenChoices()];
+    }
     return [];
   }
   // 1段目の結果の一覧（プルダウンと数字キーで同じ並び）
@@ -892,7 +896,7 @@
   //   受付ブロックは断り文句を選ぶ段へ（押すと記録して次へ）。営業時間外は営業時間を残せるよう Enter で記録する
   const INSTANT = new Set(["no_answer", "busy", "voicemail", "invalid"]);
   // 1段目の10個（並びは福井さんの挙げた順）。記録の値（到達:結果）は今までのものを使う。問い合わせは受付で言われることが多いので受付まで、資料送付は担当者と話せたに数える
-  const REACH_KEYS = [["gate:blocked", "断り文句を選ぶ", "bad"], ["gate:absent", "掛け直す時間を選ぶ（自動も可）"], ["person:reject", "理由を選ぶ", "bad"], ["person:apo", "日時を選ぶ", "good"],
+  const REACH_KEYS = [["gate:blocked", "断り文句を選ぶ", "bad"], ["gate:absent", "いる時間を押すと記録して次へ"], ["person:reject", "理由を選ぶ", "bad"], ["person:apo", "日時を選ぶ", "good"],
     ["person:follow", ""], ["none:invalid", "押すと記録して次へ", "bad"], ["none:no_answer", "押すと記録して次へ（自動で掛け直し）"], ["gate:inquiry", "HP のフォームから送る"],
     ["person:doc_send", "メールで資料を送る"], ["none:closed", "営業時間を残して記録（ほかの時間に掛け直し）"],
     // 2026-11-27 福井さん：アプローチ禁止・窓口一本化。選ぶと禁止申請のボタンが出る（フォームの「禁止の種類」を合わせて開く）。どちらもお断りと同じく終わり
@@ -927,8 +931,38 @@
       if (f.gate.hours || (S.d.lead.gate && S.d.lead.gate.hours) || !c || !c.next) return `次は <b>自動で掛け直し</b>（受付で聞いたいる時間に）`;
       return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し（${c.streak + 1}/${c.max}回目。前回と違う時間帯・1〜2日あけます）`;
     }
+    const dn = defaultNextText(f); if (dn) return dn;
     if (["invalid", "apo", "reject", "blocked", "ban", "single"].includes(f.outcome)) return "この会社は、このリストではこれで終わりです";
     return "次の掛け直しはありません";
+  }
+  // 担当者と話せたのに時刻を選ばなかったとき、サーバーが入れる既定の日時（server/mccadence.js の nextAfterTalk と同じ決まり）を記録の前に見せる（アポ施策③）
+  //   正確な時刻はサーバーが決めるので、ここでは日付と考え方だけを出す。手で選んだ時刻・相手が指定した日時があれば、そちらが優先
+  function bizDaysLater(n) { const x = new Date(); for (let i = 0; i < n; i++) { x.setDate(x.getDate() + 1); while ([0, 6].includes(x.getDay())) x.setDate(x.getDate() + 1); } return x; }
+  function defaultNextText(f) {
+    if (f.reach !== "person" || f.nextAt) return "";
+    const A = S.meta.after || { followDays: 2, docDays: 2, laterDays: 90 }; const h = Math.min(17, Math.max(9, new Date().getHours()));
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`;
+    const chip = "<small>（既定。下の候補やカレンダーで変えられます）</small>";
+    if (f.outcome === "follow") return `次は <b>${md(bizDaysLater(A.followDays))} ${h}時台</b> に掛け直し（${A.followDays}営業日後・いま話せた時間帯）${chip}`;
+    if (f.outcome === "doc_send") return `次は <b>${md(bizDaysLater(A.docDays))} ${h}時台</b> に掛け直し（資料を送って${A.docDays}営業日後）${chip}`;
+    if (f.outcome === "reject" && (S.meta.pauseReasons || []).includes(f.reason)) {
+      // 検討時期は ④選考開始時期と㉖予算検討時期の、今から見て先に来るほう（サーバーと同じ）
+      const cur = new Date().getMonth() + 1; const mo = (x) => { const m = parseInt(String(x || "").replace(/[^0-9]/g, ""), 10); return /月$/.test(String(x || "").trim()) && m >= 1 && m <= 12 ? m : 0; };
+      const ms = [mo(hv("when")), mo(hv("budgetWhen"))].filter(Boolean).sort((a, b) => (a - cur + 12) % 12 - (b - cur + 12) % 12); const m = ms[0] || 0;
+      return m && m !== cur ? `終わりにせず、<b>検討時期（${m}月）の前に再開</b>します（それまで休ませます）` : `終わりにせず、<b>${A.laterDays}日後に再開</b>します（それまで休ませます）`;
+    }
+    return "";
+  }
+  // 不在のときの「いる時間」のボタン（アポ施策①）。押すと受付で聞けたいる時間として残し、その時間に掛け直す形で記録して次へ
+  const BANDS = ["午前", "昼", "午後", "夕方"];
+  function bandsHtml() {
+    const prevH = (S.d.lead.gate && S.d.lead.gate.hours) || "";
+    return `<div class="mcc-bands" aria-label="受付で聞けたいる時間"><small>担当者のいる時間を聞けたら押す（押すと記録して次へ）</small>
+      <div class="row">${BANDS.map((h) => `<button class="mcc-choice" data-band="${h}" aria-pressed="${h === prevH}">${h}${h === prevH ? "<small>前回も</small>" : ""}</button>`).join("")}</div></div>`;
+  }
+  function pickBand(h) {
+    const f = S.f; if (!BANDS.includes(h) || f.outcome !== "absent") return;
+    f.hoursAsk = h; f.gate.hours = h; f.nextAt = ""; f.nextLabel = ""; drawCenter(); record();
   }
   // この1本で確定させること（MOCHICA 科学化：1本の勝ち負けは「アポが取れたか」ではなく「何を確定できたか」で見る。不在でも担当者名・いる時間が取れれば前進）
   //   ひと目での空欄から作る。聞くことを増やしすぎないよう3つまで。届いていない回数が増えたら、電話以外の接点（資料送付）も勧める
@@ -997,6 +1031,7 @@
           ${f.outcome === "apo" ? `<label class="mcc-field mcc-apo-in">アポの日時<input type="datetime-local" id="mccApo" value="${esc(f.apoAt)}" /></label>` : ""}
         </div>
         ${f.outcome === "closed" ? bizHtml() : ""}
+        ${f.step === "when" && f.outcome === "absent" ? bandsHtml() : ""}
         ${(f.step === "greason" || f.step === "when") && cs.length ? `<div class="mcc-choices ${cs.length > 4 ? "two" : ""}">${cs.map((c, i) => `<button class="mcc-choice ${c.cls || ""}" data-c="${esc(c.k)}" data-l="${esc(c.label)}" aria-keyshortcuts="${i + 1}"><span class="mcc-key">${i + 1}</span><span>${esc(c.label)}${c.sub ? `<small>${esc(c.sub)}</small>` : ""}</span></button>`).join("")}</div>` : ""}
         ${f.step === "when" ? whenManualHtml(f) : ""}
         ${!canPick ? `<p class="mcc-note">まず発信してください（<b>C</b>）。かけない会社は「飛ばす」（<b>S</b>）。</p>` : ""}
@@ -1024,6 +1059,7 @@
     const rsn = $("mccReason"); if (rsn) rsn.addEventListener("change", () => { S.f.reason = rsn.value; S.f.step = rsn.value ? "ready" : "reason"; drawCenter(); queueFill(); });
     const c = $("mccCenter");
     c.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => choose(b.dataset.c, b.dataset.l)));
+    c.querySelectorAll("[data-band]").forEach((b) => b.addEventListener("click", () => pickBand(b.dataset.band)));
     const bk = $("mccBack"); if (bk) bk.addEventListener("click", back);
     const sk = $("mccSkip"); if (sk) sk.addEventListener("click", skip);
     $("mccDoc").addEventListener("click", sendDoc);
@@ -1456,7 +1492,7 @@
   function refreshFoot() { const b = $("mccRec"); if (b) b.disabled = !ready(); const h = $("mccHint"); if (h) h.textContent = footHint(); }
   function footHint() {
     const f = S.f; if (!f || !S.d) return ""; const canPick = f.dialed || isInbound(S.d.lead.id);
-    if (f.step === "when" && f.outcome === "absent" && !f.nextAt) return "Enter で自動の掛け直しにして記録（時間を選んでもよい）";
+    if (f.step === "when" && f.outcome === "absent" && !f.nextAt) return "いる時間を押すと記録して次へ（聞けなければ 1 か Enter）";
     if (ready()) return "Enter で記録（押してもよい）";
     if (!canPick) return "発信すると記録できます";
     if (f.outcome === "apo" && !f.apoAt) return "日時を入れてください";
@@ -1510,7 +1546,7 @@
     else if (f.step === "reason") { f.reason = k; f.step = "ready"; }
     else if (f.step === "greason") { f.reason = k; if (k !== "その他") { drawCenter(); record(); return; } f.step = "ready"; drawCenter(); drawTalk(); drawWork(); const m = $("mccMemo"); if (m) m.focus(); return; }
     else if (f.step === "when") {
-      if (k === "auto") { f.nextAt = ""; f.nextLabel = ""; drawCenter(); record(); return; }
+      if (k === "auto") { f.nextAt = ""; f.nextLabel = ""; f.hoursAsk = "聞けず"; drawCenter(); record(); return; }
       f.nextAt = k; f.nextLabel = label; f.step = "ready";
     }
     drawCenter(); drawTalk(); drawWork();
@@ -1988,6 +2024,8 @@
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
     const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null,
       callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
+      // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
+      hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "" : "聞けず") : "",
       talkId: S.d.talk ? S.d.talk.id : null, dialAt: f.dialAt || null, inbound: isInbound(L.id) ? S.inbound.id : null, sfPick: f.picks };
     try {
       const j = await post(`/api/mccall/leads/${L.id}/log`, body);
@@ -2722,7 +2760,9 @@
     //   担当者接続率＝担当者と話せた÷コール、接続からのアポ率＝アポ÷担当者と話せた。0で割るときは「—」
     const nPerson = cnt("person"), nApo = cnt("apo");
     const rate = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}%` : "—");
-    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${it.length}${j.more ? "+" : ""}`, `${firms}社`)}${box("つながった", it.filter((x) => x.reach && x.reach !== "none").length)}${box("担当者と話せた", nPerson)}${box("担当者接続率", rate(nPerson, it.length), `${nPerson} / ${it.length}コール`, "rate")}${box("アポ", nApo, "", "apo")}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo")}${box("資料送付", oc("doc_send"))}${box("フォロー", oc("follow"))}${box("お断り", cnt("reject"))}${box("飛ばした", j.skipped || 0, "社")}</div>
+    // 不在の記録のうち、その1本で受付から「いる時間」を聞けた割合（アポ施策①。午前・昼・午後・夕方を押した記録）
+    const nAbs = oc("absent"), nHrs = it.filter((x) => x.outcome === "absent" && ["午前", "昼", "午後", "夕方"].includes(x.hoursAsk)).length;
+    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${it.length}${j.more ? "+" : ""}`, `${firms}社`)}${box("つながった", it.filter((x) => x.reach && x.reach !== "none").length)}${box("担当者と話せた", nPerson)}${box("担当者接続率", rate(nPerson, it.length), `${nPerson} / ${it.length}コール`, "rate")}${box("アポ", nApo, "", "apo")}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo")}${box("資料送付", oc("doc_send"))}${box("フォロー", oc("follow"))}${box("お断り", cnt("reject"))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>
       ${j.more ? '<p class="mcc-note">1,000本を超えたので、新しいほうから1,000本だけ並べています。期間を短くしてください。</p>' : ""}`;
     const card = $("mccRcalls"); card.hidden = false;
     const sk = (j.skips || []).map((x) => ({ ...x, _skip: true }));

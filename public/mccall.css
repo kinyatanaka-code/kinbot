@@ -806,3 +806,10 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-biz{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px;white-space:nowrap;}
 .mcc-biz.mo{background:#E1F5EE;color:#0d5b47;border:1px solid #5DCAA5;}
 .mcc-biz.doc{background:#E6F0FA;color:#245C93;border:1px solid #8DB3DC;}
+/* 不在の「いる時間」（2026-11-23 アポ施策①・11/30 入れ直し）：聞けたら1回押すだけで記録して次へ。数字キーは下の候補のままなので、ボタンだけで押す */
+.mcc-bands{margin:0 0 8px;}
+.mcc-bands>small{display:block;font-size:12px;font-weight:700;color:var(--c-muted);margin-bottom:4px;}
+.mcc-bands .row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}
+.mcc-bands .mcc-choice{justify-content:center;text-align:center;flex-direction:column;gap:0;min-height:44px;border-color:var(--c-accent);}
+.mcc-bands .mcc-choice[aria-pressed="true"]{background:var(--c-soft);}
+@media (max-width:760px){.mcc-bands .row{grid-template-columns:1fr 1fr;}}

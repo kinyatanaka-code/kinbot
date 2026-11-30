@@ -309,6 +309,99 @@ await t("リストとトークの対応：ほかのリストのトークを写�
     assert.deepEqual(left.map((r) => `${r.label}${r.ver}${r.active ? "+" : "-"}`), ["B1-", "A1+"], "外した欄は前の版として残る");
   } finally { await call(A, "PATCH", `/api/mccall/lists/${L2}`, { closed: true }); }
 });
+// ---------- アポ施策①③（2026-11-23・11/30 今の作りに入れ直し）：不在の「いる時間」と、担当者と話せた会社の次の日時 ----------
+//   今の作りを優先：受付ブロックは終わりのまま（11/26）。人が選んだ時刻・相手指定の再架電・検討時期待ちとぶつからないこと
+const { nextAfterTalk, nearerWhen, AFTER } = await import(pathToFileURL(path.join(ROOT, "server", "mccadence.js")).href);
+const jst = (d) => { const x = new Date(new Date(d).getTime() + 9 * 3600e3); return { y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate(), h: x.getUTCHours(), wd: x.getUTCDay() }; };
+const at = (s) => new Date(`${s}+09:00`);   // 日本時間で書いた日時
+await t("③の決まり（日時を決める関数）：また話す・資料＝2営業日後の同じ時間帯／時期の断り＝検討時期の前月・無ければ90日後／受付ブロック・ほかの断りは既定なし", async () => {
+  const fri = at("2026-11-27T15:10:00");   // 金曜 15時台
+  const f = nextAfterTalk({ now: fri, outcome: "follow" });
+  assert.deepEqual([jst(f.at).m, jst(f.at).d, jst(f.at).h], [12, 1, 15], "金曜のまた話す → 火曜の15時"); assert.equal(f.parked, false);
+  const d = nextAfterTalk({ now: at("2026-11-23T19:30:00"), outcome: "doc_send" });
+  assert.deepEqual([jst(d.at).d, jst(d.at).h], [25, 17], "夜に記録しても掛ける時間帯（17時まで）に収める");
+  const r = nextAfterTalk({ now: fri, outcome: "reject", reason: "時期が合わない", when: "4月" });
+  assert.deepEqual([jst(r.at).y, jst(r.at).m, jst(r.at).d, jst(r.at).h], [2027, 3, 1, 10], "検討時期4月 → 3月の頭"); assert.equal(r.parked, true);
+  const r1 = nextAfterTalk({ now: fri, outcome: "reject", reason: "時期が合わない", when: "12月" });
+  assert.ok(jst(r1.at).m === 12 && (r1.at - fri) / 86400e3 > 10, "前月が今月なら10営業日あける");
+  const r2 = nextAfterTalk({ now: fri, outcome: "reject", reason: "今は必要ない" });
+  assert.ok(Math.abs((r2.at - fri) / 86400e3 - AFTER.laterDays) < 4, "検討時期が無ければ90日後");
+  assert.equal(nextAfterTalk({ now: fri, outcome: "reject", reason: "他社を使っている" }), null, "ほかの断り理由は今までどおり終わり");
+  assert.equal(nextAfterTalk({ now: fri, outcome: "blocked", reason: "営業電話はお断り" }), null, "受付ブロックは終わりのまま（11/26）");
+  assert.equal(nearerWhen("6月", "2月", fri), "2月", "④と㉖のうち先に来るほう"); assert.equal(nearerWhen("", "3月", fri), "3月"); assert.equal(nearerWhen("未定", "", fri), "");
+});
+await call(A, "POST", `/api/mccall/lists/${L1}/from-csv`, { rows: Array.from({ length: 9 }, (_, i) => ({ company: `株式会社 施策${i + 1}`, phone: `06-1111-20${String(i).padStart(2, "0")}`, person: "" })) });
+const P3 = (await q(`SELECT id FROM mc_call_leads WHERE list_id=$1 AND company LIKE '%施策%' ORDER BY id`, [L1])).rows.map((r) => r.id);
+await q(`UPDATE mc_call_leads SET assigned_to=NULL, locked_by=NULL, done=false WHERE id = ANY($1::int[])`, [P3]);
+const logAs = async (id, body) => { await call(I1, "GET", `/api/mccall/leads/${id}?lock=1`); return call(I1, "POST", `/api/mccall/leads/${id}/log`, { talkId: TALK, sfPick: {}, ...body }); };
+const leadRow = async (id) => (await q(`SELECT next_at, next_why, done, gate, parked_at, last_outcome FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+const absBefore = +(await q(`SELECT count(*) AS n FROM mc_call_logs WHERE NOT undone AND outcome='absent'`)).rows[0].n;
+await t("①不在で「夕方」を押す → 受付で聞けたこと（gate.hours）に入り、掛け直しが夕方（17時）に寄る。記録に hours_ask が残る", async () => {
+  const r = await logAs(P3[0], { reach: "gate", outcome: "absent", hoursAsk: "夕方", gate: { name: "", hours: "", direct: "" } });
+  const L = await leadRow(P3[0]);
+  assert.equal(L.gate && L.gate.hours, "夕方"); assert.equal(jst(L.next_at).h, 17, `掛け直しの時：${jst(L.next_at).h}`); assert.match(L.next_why, /夕方/);
+  assert.equal((await q(`SELECT hours_ask FROM mc_call_logs WHERE id=$1`, [r.logId])).rows[0].hours_ask, "夕方");
+});
+await t("①不在で「聞けず」→ 今までどおり自動の掛け直し。前回聞いた時間があればそれを使う。時刻を手で選べばそちらが優先", async () => {
+  const r = await logAs(P3[1], { reach: "gate", outcome: "absent", hoursAsk: "聞けず", gate: {} });
+  const L = await leadRow(P3[1]);
+  assert.ok(!(L.gate && L.gate.hours)); assert.ok(L.next_at && new Date(L.next_at) > new Date()); assert.doesNotMatch(L.next_why, /受付で聞いた/);
+  assert.equal((await q(`SELECT hours_ask FROM mc_call_logs WHERE id=$1`, [r.logId])).rows[0].hours_ask, "聞けず");
+  await logAs(P3[0], { reach: "gate", outcome: "absent", hoursAsk: "聞けず", gate: { hours: "夕方" } });   // 画面は前回の「夕方」を送る
+  assert.match((await leadRow(P3[0])).next_why, /夕方/, "前回聞いた夕方に掛け直す");
+  const pick = new Date(Date.now() + 2 * 3600e3).toISOString();
+  await logAs(P3[8], { reach: "gate", outcome: "absent", hoursAsk: "", nextAt: pick, callbackSource: "self", gate: {} });
+  assert.equal(new Date((await leadRow(P3[8])).next_at).toISOString(), pick, "手で選んだ時刻（11-23u・カレンダー）が優先");
+});
+await t("①レポート：不在の記録のうち「いる時間」を聞けた数が出る（個人の一覧・週次のまとめ・insight）", async () => {
+  const rc = await call(I1, "GET", "/api/mccall/report/calls");
+  const abs = rc.items.filter((x) => x.outcome === "absent");
+  assert.equal(abs.filter((x) => ["午前", "昼", "午後", "夕方"].includes(x.hoursAsk)).length, 1, "聞けた1件"); assert.equal(abs.length, absBefore + 4);
+  const rep = await call(A, "GET", "/api/mccall/report?by=user");
+  assert.equal(rep.total.absent, absBefore + 4); assert.equal(rep.total.absentHrs, 1);
+  const ins = await call(A, "GET", "/api/mccall/insight");
+  assert.deepEqual(ins.absentHours, { absent: absBefore + 4, hrs: 1 });
+});
+await t("③また話す（時刻なし）→ 2営業日後の、話せた時間帯。同じ日に「かける」に戻らない", async () => {
+  const r = await logAs(P3[2], { reach: "person", outcome: "follow", hearing: {} });
+  const L = await leadRow(P3[2]); const now = new Date();
+  assert.equal(L.done, false); assert.ok(r.nextAt, "次の日時が返る（画面の知らせに出る）"); assert.notEqual(L.next_why, "記録した人が決めた時刻", "人が決めた約束とは分ける（追いかけの一覧・時期待ちの例外に入れない）");
+  const h = Math.min(17, Math.max(9, jst(now).h)); assert.equal(jst(L.next_at).h, h, "話せた時間帯");
+  const days = (new Date(L.next_at) - now) / 86400e3; assert.ok(days > 1 && days < 5, `2営業日後：${days.toFixed(1)}日`);
+});
+await t("③時刻を選ばない「資料を送る」→ 2営業日後（終わり扱いにしない）。時刻を選べば・相手が日時を指定すればそちらが優先", async () => {
+  await logAs(P3[3], { reach: "person", outcome: "doc_send", hearing: {} });
+  const L = await leadRow(P3[3]); assert.equal(L.done, false); assert.ok(L.next_at && (new Date(L.next_at) - Date.now()) / 86400e3 > 1);
+  const pick = new Date(Date.now() + 7 * 86400e3).toISOString();
+  await logAs(P3[3], { reach: "person", outcome: "doc_send", hearing: {}, nextAt: pick, callbackSource: "self" });
+  assert.equal(new Date((await leadRow(P3[3])).next_at).toISOString(), pick);
+  const cust = new Date(Date.now() + 3 * 86400e3).toISOString();
+  const r = await logAs(P3[4], { reach: "person", outcome: "follow", hearing: {}, nextAt: cust, callbackSource: "customer", customerQuote: "木曜の15時にお電話ください" });
+  const L4 = await leadRow(P3[4]); assert.equal(new Date(L4.next_at).toISOString(), cust, "相手指定の再架電の日時"); assert.equal(L4.next_why, "記録した人が決めた時刻");
+  await call(I1, "POST", `/api/mccall/logs/${r.logId}/undo`);
+});
+await t("③「時期が合わない」→ 検討時期（④と㉖の先に来るほう）の前月に再開／「今は必要ない」（時期なし）→ 90日後。終わりにせず休ませる。ほかの断りは終わり", async () => {
+  const cur = jst(new Date()).m; const mon = (k) => ((cur + k - 1) % 12) + 1;
+  await logAs(P3[5], { reach: "person", outcome: "reject", reason: "時期が合わない", hearing: { when: `${mon(5)}月`, budgetWhen: `${mon(3)}月` } });
+  let L = await leadRow(P3[5]); assert.equal(L.done, false); assert.ok(L.parked_at); assert.equal(jst(L.next_at).m, mon(2), `検討時期${mon(3)}月（予算）の前月`); assert.ok(jst(L.next_at).d <= 3);
+  await logAs(P3[6], { reach: "person", outcome: "reject", reason: "今は必要ない", hearing: {} });
+  L = await leadRow(P3[6]); assert.equal(L.done, false); assert.ok(Math.abs((new Date(L.next_at) - Date.now()) / 86400e3 - 90) < 4);
+  await logAs(P3[7], { reach: "person", outcome: "reject", reason: "他社を使っている", hearing: {} });
+  assert.equal((await leadRow(P3[7])).done, true, "ほかの断り理由は今までどおり終わり");
+});
+await t("③記録した会社は、その日のうちに「かける」に戻ってこない。取り消せば元に戻る", async () => {
+  const j = await call(I1, "GET", "/api/mccall/queue");
+  for (const id of P3.slice(0, 8).filter((x) => x !== P3[4])) assert.ok(   // P3[4] は上で取り消したので戻ってよい
+    !j.items.some((x) => x.id === id), `会社 ${id} が戻ってきている`);
+  const last = (await q(`SELECT id FROM mc_call_logs WHERE lead_id=$1 AND NOT undone ORDER BY id DESC LIMIT 1`, [P3[5]])).rows[0].id;
+  await call(I1, "POST", `/api/mccall/logs/${last}/undo`);
+  const L = await leadRow(P3[5]); assert.equal(L.next_at, null); assert.equal(L.parked_at, null); assert.equal(L.done, false);
+  const meta = await call(I1, "GET", "/api/mccall/meta");
+  assert.deepEqual(meta.pauseReasons, ["時期が合わない", "今は必要ない"]); assert.equal(meta.after.followDays, 2);
+});
+// 次の試験（相手指定の再架電）が使う会社と混ざらないよう、ここで使った会社は終わりにしておく
+await q(`UPDATE mc_call_leads SET done=true, locked_by=NULL WHERE id = ANY($1::int[])`, [P3]);
+
 await t("相手指定だけを勤務者へ渡し、Zoom発信と合った時だけ達成になる", async () => {
   const I2 = INTERNS[7].email;
   const id = ids[0], url = `/api/mccall/leads/${id}/log`;

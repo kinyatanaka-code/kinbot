@@ -100,6 +100,49 @@ export function nextMissAt({ now = new Date(), streak = 1, gateHours = "", rates
     why: `${k}回続けてつながらなかったので、${gap === 1 ? "翌営業日" : `${gap}営業日後`}の${pick.hour}時台（前回と違う時間帯で、つながりやすさ ${Math.round(pick.rate * 100)}%）に掛け直し（${k}/${max}回・${left}）` };
 }
 
+// ---- 担当者と話せたあとの、次の日時（2026-11-23 福井さん「アポ施策③ 担当者と話せた会社に必ず次の日時」。11/30 今の作りに入れ直し）----
+// なぜ：時刻を選ばないと「また話す」はすぐ「かける」に戻り（同じ日に二重で架ける）、時刻の無い資料送付は終わり扱い、
+//   「時期が合わない」「今は必要ない」の断りは二度と出なかった。担当者と話せたのに、次の約束が宙に浮いていた。
+//   入力は増やさず、既定の日時を自動で入れる（人が時刻を選んだとき・相手が日時を指定したときは、そちらが優先）。
+//   受付で断られた（受付ブロック）は、2026-11-26 の決まりどおり終わりのまま（ここでは扱わない）。
+export const AFTER = { followDays: 2, docDays: 2, laterDays: 90 };
+// 終わりにせず、時期を変えて再開する断り理由（REJECT_REASONS と同じ書き方）
+export const PAUSE_REASONS = ["時期が合わない", "今は必要ない"];
+const clampHour = (h) => Math.min(CADENCE.lastHour, Math.max(CADENCE.firstHour, h));
+// JST の y年 m月1日 10時。土日なら次の平日
+function monthStart(y, m) {
+  let x = new Date(Date.UTC(y, m - 1, 1, 10) - JST);
+  while ([0, 6].includes(new Date(x.getTime() + JST).getUTCDay())) x = new Date(x.getTime() + 86400e3);
+  return x;
+}
+// outcome：今回の結果／reason：断り理由／when：ヒアリングの検討時期（「4月」など。④選考開始時期と㉖予算検討時期の先に来るほう）
+// 戻り値：{ at, why, parked } か null（既定を入れない結果）
+export function nextAfterTalk({ now = new Date(), outcome = "", reason = "", when = "" } = {}) {
+  const h = clampHour(jstHour(now));
+  if (outcome === "follow") return { at: jstAt(addBizDays(now, AFTER.followDays), h, 0), parked: false, why: `また話す：担当者と話せた時間（${h}時台）に合わせて、${AFTER.followDays}営業日後に掛け直し` };
+  if (outcome === "doc_send") return { at: jstAt(addBizDays(now, AFTER.docDays), h, 0), parked: false, why: `資料を送ったので、${AFTER.docDays}営業日後の${h}時台（担当者と話せた時間）に掛け直し` };
+  if (outcome === "reject" && PAUSE_REASONS.includes(reason)) {
+    // 検討時期（月）が分かれば、その前月の頭に再開（決める前に話せるように）。分からない・今月なら90日後
+    const m = parseInt(String(when || "").normalize("NFKC").replace(/[^0-9]/g, ""), 10);
+    const cur = jstMonth(now); const y = new Date(now.getTime() + JST).getUTCFullYear();
+    if (m >= 1 && m <= 12 && m !== cur) {
+      const pm = m === 1 ? 12 : m - 1; const ahead = (pm - cur + 12) % 12;
+      // 前月がもう今月なら（来月が検討時期）、すぐ架け直すと早すぎるので10営業日あける
+      const at = ahead === 0 ? jstAt(addBizDays(now, 10), 10, 0) : monthStart(pm < cur ? y + 1 : y, pm);
+      return { at, parked: true, why: `「${reason}」と断られたので、検討時期（${m}月）の${ahead === 0 ? "前に" : "前月に"}再開（それまで休ませます）` };
+    }
+    const at = jstAt(nextWeekday(new Date(now.getTime() + (AFTER.laterDays - 1) * 86400e3)), 10, 0);
+    return { at, parked: true, why: `「${reason}」と断られたので、${AFTER.laterDays}日後に再開（それまで休ませます）` };
+  }
+  return null;
+}
+// 2つの検討時期（「4月」など）のうち、今から見て先に来るほう（mccall.js の HEARD_M と同じ考え方）
+export function nearerWhen(a, b, now = new Date()) {
+  const n = (x) => { const m = parseInt(String(x || "").normalize("NFKC").replace(/[^0-9]/g, ""), 10); return m >= 1 && m <= 12 && /月$/.test(String(x).trim()) ? m : 0; };
+  const ma = n(a), mb = n(b); if (!ma || !mb) return ma ? a : mb ? b : "";
+  const cur = jstMonth(now); return (ma - cur + 12) % 12 <= (mb - cur + 12) % 12 ? a : b;
+}
+
 // ---- ③ かける順番 ----
 import { whyText as apoWhyText } from "./mcapo.js";   // アポ確率の「何で上がった・下がったか」（2026-11-27）
 // l：{ next_at, next_why, hot, attempts, miss_streak, hearing, gate }
