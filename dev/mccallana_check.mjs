@@ -1,5 +1,5 @@
 // 架電分析（server/mccallana.js）の純関数の確かめ。node dev/mccallana_check.mjs
-import { classifyMemo, classifyLog, matchCalls, summarize, telKey, memoBody } from "../server/mccallana.js";
+import { classifyMemo, classifyLog, matchCalls, recordRows, summarize, telKey, memoBody } from "../server/mccallana.js";
 
 let ng = 0, ok = 0;
 const eq = (name, got, want) => {
@@ -60,19 +60,25 @@ const m = matchCalls(calls, memos);
 eq("押し直しより通話成立に結ぶ", m.map((c) => c.memo && c.memo.id), [null, "b1", null, "m1"]);
 
 // ── 集計
-const rows = m.map((c) => ({ ...c, day: "2026-10-01", person: "福井" }));
+// 記録を土台に：b2（窓の外）は記録として数え、b3（m1 と同じ電話の Bales）は二重なので外す
+const rr = recordRows(m, memos);
+eq("記録だけの行", rr.filter((r) => r.noCall).map((r) => r.memo.id), ["b2"]);
+const rows = rr.map((c) => ({ ...c, day: "2026-10-01", person: "福井" }));
 const s = summarize(rows).total;
-eq("発信", s.calls, 4);
-eq("メモ一致", s.matched, 2);
-eq("担当者接続", s.reached, 2);
+eq("Zoom の発信", s.zoom, 4);
+eq("コール＝記録", s.calls, 3);
+eq("記録と Zoom の一致", s.matched, 2);
+eq("担当者接続（記録だけの b2 も入る）", s.reached, 3);
+eq("断りの件数", s.refusals, 2);
+eq("長さの分からない記録は2分未満に入れない", s.rU2, 1);
 eq("接続のうち2分以上", s.r2min, 1);
 eq("接続のうちヒアリング", s.rHear, 1);
 eq("接続のうち打診", s.rSched, 1);
 eq("2分以上のうちヒアリング", s.r2Hear, 1);
 eq("2分未満のうち打診", s.rU2Sched, 0);
-eq("断り理由", s.reasons, { "時期が合わない": 1 });
+eq("断り理由", s.reasons, { "時期が合わない": 1, "理由の記載なし": 1 });
 eq("通話の長さの段", s.durBins, [0, 1, 0, 1, 0]);
-eq("人別も同じ", summarize(rows).byPerson["福井"].reached, 2);
+eq("人別も同じ", summarize(rows).byPerson["福井"].reached, 3);
 
 console.log(ng ? `NG ${ng}件 / OK ${ok}件` : `OK ${ok}件`);
 process.exit(ng ? 1 : 0);

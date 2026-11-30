@@ -1009,7 +1009,7 @@ async function loadCall(refresh){
   }catch(e){CA.err=e.message;CA.data=null;}
   CA.loading=false;if(CA.again){CA.again=false;return loadCall();}renderIs();
 }
-const CA_KEYS=['calls','ok','matched','reached','rHear','r2min','rHot','rSched','refusals'];
+const CA_KEYS=['calls','zoom','ok','matched','reached','rHear','r2min','rHot','rSched','refusals'];
 function caSum(list){const o={dims:{},reasons:{}};CA_KEYS.forEach(k=>o[k]=0);
   list.forEach(a=>{CA_KEYS.forEach(k=>o[k]+=a[k]||0);['dims','reasons'].forEach(g=>Object.entries(a[g]||{}).forEach(([k,n])=>o[g][k]=(o[g][k]||0)+n));});return o;}
 function renderIs(){
@@ -1024,16 +1024,16 @@ function renderIs(){
   const others=Object.entries(byP).filter(([k,a])=>!isNames.has(k)&&a.calls).sort((x,y)=>y[1].calls-x[1].calls).map(([k,a])=>({key:k,name:k,a,apo:null,other:1}));
   if(CA.person!=='all'&&!byP[CA.person]&&!isNames.has(CA.person))CA.person='all';
   const ng=Object.entries(D.sources||{}).filter(([,v])=>v.status!=='ok');
-  const low=rows.filter(r=>r.a.calls>=20&&r.a.matched/r.a.calls<0.5);
+  const low=rows.filter(r=>r.a.zoom>=20&&r.a.calls/r.a.zoom<0.5);
   $('caSub').textContent=`${md(D.from)}〜${md(D.to)}`;
   $('caNote').innerHTML=(ng.length?`<b style="color:var(--bad)">読めていないデータがあります</b>：${ng.map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('／')}<br>`:'')+
-    `<b>数え方</b>：コール数＝Zoom Phone の発信。接続数＝担当者と話せた電話（MOCHICALL の「担当者と話せた」、Bales のメモなら断り・前向き・採用の中身が書かれたもの）。ヒアリング＝採用の中身を1つ以上聞けた。2分以上トーク＝担当者と話せた電話のうち通話が2分以上。ホットリスト化＝担当者と話せて、検討時期と採用ニーズを聞けた。日程打診＝アポの日程を投げかけた（取れたかは問わない）。アポ数＝SF の「アポ獲得者」つきの新規商談。`+
-    (low.length?`<br><b>メモと結び付いた発信が半分に届かない人</b>：${low.map(r=>`${esc(r.name)}（${caPct(r.a.matched,r.a.calls)}）`).join('、')}。架電の記録が無い発信は接続に数えないので、接続から下が実際より少なく出ています。`:'')+
+    `<b>数え方</b>：コール数＝MOCHICALL・Bales に記録したコール（割合はすべてこの数で割る。下の小さな数字は Zoom Phone の発信数と記録率＝記録÷発信）。接続数＝担当者と話せた電話（MOCHICALL の「担当者と話せた」、Bales のメモなら断り・前向き・採用の中身が書かれたもの）。ヒアリング＝採用の中身を1つ以上聞けた。2分以上トーク＝担当者と話せた電話のうち Zoom の通話が2分以上（Zoom と結び付かない記録は長さが分からず数えない）。ホットリスト化＝担当者と話せて、検討時期と採用ニーズを聞けた。日程打診＝アポの日程を投げかけた（取れたかは問わない）。アポ数＝SF の「アポ獲得者」つきの新規商談。`+
+    (low.length?`<br><b>記録率が半分に届かない人</b>：${low.map(r=>`${esc(r.name)}（${caPct(r.a.calls,r.a.zoom)}）`).join('、')}。記録の無い発信は数えていないので、コール数・接続数などは実際にかけた数より少なく出ています（割合は記録した分どうしで出しています）。`:'')+
     `<details style="margin-top:4px"><summary class="muted">データの出どころ</summary>${Object.entries(D.sources||{}).filter(([,v])=>v.status==='ok').map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('<br>')}<br>${(D.notes||[]).map(esc).join('<br>')}<br><span class="muted">集計 ${esc(String(D.cachedAt||D.builtAt).slice(0,16).replace('T',' '))}（10分ためています）</span></details>`;
   const cell=(n,b)=>`<td class="r num"><b>${(n||0).toLocaleString()}</b>${b!=null?`<small class="muted"> ${caPct(n,b)}</small>`:''}</td>`;
   const tr=r=>{const a=r.a,R=a.reached;
     return `<tr class="${r.total?'total':''}" data-ca="${esc(r.key)}" style="cursor:pointer${CA.person===r.key&&!r.total?';background:#f2f6ff':''}${r.other?';color:var(--ink3)':''}"><td>${esc(r.name)}${r.other?' <small class="muted">（インサイド以外）</small>':''}</td>
-      ${cell(a.calls)}${cell(R,a.calls)}${cell(a.rHear,R)}${cell(a.r2min,R)}${cell(a.rHot,R)}${cell(a.rSched,R)}<td class="r num"><b>${r.apo==null?'—':r.apo}</b></td></tr>`;};
+      <td class="r num"><b>${(a.calls||0).toLocaleString()}</b>${a.zoom?`<br><small class="muted">Zoom ${a.zoom.toLocaleString()}・記録率 ${caPct(a.calls,a.zoom)}</small>`:''}</td>${cell(R,a.calls)}${cell(a.rHear,R)}${cell(a.r2min,R)}${cell(a.rHot,R)}${cell(a.rSched,R)}<td class="r num"><b>${r.apo==null?'—':r.apo}</b></td></tr>`;};
   $('caPeople').innerHTML=`<thead><tr><th>担当</th><th class="r">コール数</th><th class="r">接続数</th><th class="r">ヒアリング</th><th class="r">2分以上トーク</th><th class="r">ホットリスト化</th><th class="r">日程打診</th><th class="r">アポ数</th></tr></thead><tbody>`+
     [team,...rows,...others].map(tr).join('')+'</tbody>';
   // 内訳（ヒアリングできた項目・断り理由）：行を押した人。合計の行ならインサイドの名簿の人の合計

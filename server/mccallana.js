@@ -150,31 +150,48 @@ export function matchCalls(calls, memos) {
   return calls.map((c) => ({ ...c, memo: taken.get(c.id) || null }));
 }
 
+// 記録（メモ）を土台にした行にする（2026-11-30 福井さん「インサイドの数字が正しいと思えない」）。
+//   前は Zoom の発信を全部「コール」に数え、接続から右は記録と結び付いた発信だけを数えていた。インターンは 11/24 まで記録が無く、
+//   発信 1,330 に接続 8（1%）のように分母と分子が別物になっていた。Zoom の「通話成立」は呼び出し音も秒数に入るので推定にも使えない。
+//   → コール＝記録した1件。Zoom と結び付かなかった記録も落とさず数え（通話の長さだけ分からない）、Zoom の発信は記録率を出すためだけに数える。
+//   同じ電話を MOCHICALL と Bales の両方に書いた記録（同じ番号・30分以内）は MOCHICALL の1件にする
+export function recordRows(matched, memos) {
+  const used = new Set(matched.filter((c) => c.memo).map((c) => c.memo.id));
+  const mcAt = new Map();   // 番号 -> MOCHICALL の記録の時刻
+  for (const m of memos) if (m.src === "mochicall") for (const p of m.phones) { const a = mcAt.get(p) || []; a.push(m.t); mcAt.set(p, a); }
+  const dup = (m) => m.src !== "mochicall" && m.phones.some((p) => (mcAt.get(p) || []).some((t) => Math.abs(t - m.t) <= WIN_AFTER));
+  const rest = memos.filter((m) => !used.has(m.id) && !dup(m)).map((m) => ({ id: m.id, t: m.t, dur: 0, noCall: true, memo: m }));
+  return [...matched, ...rest];
+}
+
 // ───────── 集計 ─────────
 const MIN2 = 120;
 function blank() {
-  return { calls: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0,
+  // calls＝記録したコール（画面の「コール数」）・zoom＝Zoom の発信（記録率の分母）・matched＝記録と Zoom が結び付いた数
+  return { calls: 0, zoom: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0,
     talkSec: 0, status: {}, dims: {}, reasons: {}, refusals: 0, durBins: [0, 0, 0, 0, 0], src: { bales: 0, mochicall: 0 } };
 }
 const DUR_BINS = [60, 120, 180, 300];   // 〜1分・1〜2分・2〜3分・3〜5分・5分〜
 function add(a, r) {
-  a.calls++; if (r.ok) a.ok++; if (r.dur >= MIN2) a.min2All++;
+  if (!r.noCall) { a.zoom++; if (r.ok) a.ok++; if (r.dur >= MIN2) a.min2All++; }
   const m = r.memo; if (!m) return;
-  a.matched++; a.src[m.src] = (a.src[m.src] || 0) + 1;
+  a.calls++; if (!r.noCall) a.matched++; a.src[m.src] = (a.src[m.src] || 0) + 1;
   const c = m.c; a.status[c.status] = (a.status[c.status] || 0) + 1;
   if (!c.reached) return;
   a.reached++; a.talkSec += r.dur || 0;
   const long = (r.dur || 0) >= MIN2, hear = c.dims.length > 0;
-  a.durBins[DUR_BINS.filter((x) => (r.dur || 0) >= x).length]++;
-  if (long) a.r2min++; else a.rU2++;
+  // 通話の長さは Zoom と結び付いた記録でしか分からない。結び付かない記録を「1分未満」に入れない
+  if (!r.noCall) { a.reachedZoom = (a.reachedZoom || 0) + 1; a.durBins[DUR_BINS.filter((x) => (r.dur || 0) >= x).length]++; }
+  const short = !long && !r.noCall;   // 2分未満と言えるのは長さが分かる通話だけ
+  if (long) a.r2min++; else if (short) a.rU2++;
   if (hear) a.rHear++; if (c.dims.length >= 3) a.rDeep++; if (c.schedule) a.rSched++; if (c.hot) a.rHot++;
   if (long && hear) a.r2Hear++; if (long && c.schedule) a.r2Sched++;
-  if (!long && hear) a.rU2Hear++; if (!long && c.schedule) a.rU2Sched++;
+  if (short && hear) a.rU2Hear++; if (short && c.schedule) a.rU2Sched++;
   if (hear && c.schedule) a.rHearSched++;
   for (const d of c.dims) a.dims[d] = (a.dims[d] || 0) + 1;
   if (c.status === "断り") { a.refusals++; for (const k of c.reasons) a.reasons[k] = (a.reasons[k] || 0) + 1; }
 }
-// rows：matchCalls の結果に { day:"YYYY-MM-DD", person } を付けたもの
+// rows：recordRows（matchCalls の結果＋結び付かなかった記録）に { day:"YYYY-MM-DD", person } を付けたもの
 export function summarize(rows) {
   const total = blank(), byPerson = {}, byMonth = {}, byPersonMonth = {};
   for (const r of rows) {
@@ -240,7 +257,10 @@ export async function loadCallAna(deps, { from, to }) {
     const rs = (await P.query(`SELECT id, caller, phone, reach, outcome, reason, memo, hearing, apo_at, created_at FROM mc_call_logs
       WHERE created_at >= $1 AND created_at < $2 AND NOT undone AND biz = 'MOCHICA'`, [new Date(fromMs), new Date(toMs)])).rows;
     let n = 0;
-    for (const r of rs) { const k = telKey(r.phone); if (!k) continue; n++; memos.push({ id: "m" + r.id, t: new Date(r.created_at).getTime(), phones: [k], who: "", src: "mochicall", c: classifyLog(r) }); }
+    const personOf = deps.callerPerson || (async () => "");
+    const who = new Map();
+    for (const e of new Set(rs.map((r) => String(r.caller || "").toLowerCase()))) who.set(e, await personOf(e).catch(() => ""));
+    for (const r of rs) { const k = telKey(r.phone); if (k) n++; memos.push({ id: "m" + r.id, t: new Date(r.created_at).getTime(), phones: k ? [k] : [], who: "", person: who.get(String(r.caller || "").toLowerCase()) || "", src: "mochicall", c: classifyLog(r) }); }
     sources["MOCHICALL の記録"] = { status: "ok", note: `記録 ${rs.length}件（番号あり ${n}件）` };
   } catch (e) { sources["MOCHICALL の記録"] = { status: "ng", note: "MOCHICALL の記録を読めませんでした：" + e.message }; }
 
@@ -250,17 +270,23 @@ export async function loadCallAna(deps, { from, to }) {
   if (zerr) sources["Zoom Phone"] = { status: "ng", note: "Zoom Phone の通話の写し（mc_zoom_calls）を読めませんでした：" + zerr };
   else {
     const late = sync.oldest && sync.oldest > from;
-    sources["Zoom Phone"] = { status: calls.length && !late ? "ok" : "ng", note: `MOCHICA の発信 ${calls.length}件（写し：${sync.oldest || "なし"}〜、最終 ${sync.at || "-"}）` +
+    sources["Zoom Phone"] = { status: calls.length && !late ? "ok" : "ng", note: `MOCHICA の発信 ${calls.length}件（記録率を出すためだけに使う）（写し：${sync.oldest || "なし"}〜、最終 ${sync.at || "-"}）` +
       (late ? `。${from} からの分がまだ写し終わっていません（10分ごとに過去へさかのぼって写しています）` : "") };
   }
-  const matched = matchCalls(calls, memos).map((c) => ({ ...c, day: jstDay(c.t), person: zoomName.get(nz(c.ownerName)) || nz(c.ownerName) || c.owner }));
-  const sum = summarize(matched);
+  // 記録だけの行（Zoom と結び付かなかった記録）の人：MOCHICALL はかけた人のメール、Bales は件名の名前から名簿の人にする
+  const rosterOf = new Map();
+  for (const p of deps.roster || []) for (const k of [p.zoom, p.sf, p.name]) if (k && !rosterOf.has(nz(k))) rosterOf.set(nz(k), p.name);
+  const personOfMemo = (m) => m.src === "mochicall" ? (m.person || "") : (rosterOf.get(nz(m.who)) || nz(m.who));
+  const rows = recordRows(matchCalls(calls, memos), memos).map((c) => ({ ...c, day: jstDay(c.t),
+    person: c.noCall ? personOfMemo(c.memo) || "（だれか分からない記録）" : zoomName.get(nz(c.ownerName)) || nz(c.ownerName) || c.owner }));
+  const sum = summarize(rows);
   return { from, to, builtAt: new Date().toISOString(), buildMs: Date.now() - t0, sources, memoCount: memos.length, ...sum,
     notes: [
-      "担当者接続＝結び付いたメモで担当者と話せたと分かった通話（MOCHICALL は「担当者と話せた」、Bales は断り・前向き・採用の中身が書かれたメモ）。",
+      "コール数＝MOCHICALL・Bales に記録したコール（1記録＝1コール）。Zoom Phone の発信は記録率（記録÷発信）を出すためだけに使い、記録の無い発信は数えません。",
+      "担当者接続＝記録で担当者と話せたと分かったコール（MOCHICALL は「担当者と話せた」、Bales は断り・前向き・採用の中身が書かれたメモ）。",
       "ホットリスト化＝担当者と話せて、検討時期と採用ニーズ（採用の対象・人数・課題のどれか）を聞けた（MOCHICALL は聞いたことの「検討時期」「採用ニーズ」も見る）。",
       "ヒアリング＝採用の中身（卒年・人数・時期・課題・媒体・ATS・予算・決裁・競合・採用状況）を1つでも書けた。深い＝3つ以上。日程打診＝打診・候補日・ご都合・アポ獲得などの言葉、または MOCHICALL のアポ獲得。",
-      "メモと Zoom は同じ番号への「発信の2分前〜通話終了の30分後」の記録を結び付けています。メモの無い発信は担当者接続に数えません（メモ一致率が低い人は少なく出ます）。",
+      "2分以上トーク＝担当者と話せたコールのうち、Zoom の通話が2分以上。記録と Zoom は同じ番号への「発信の2分前〜通話終了の30分後」で結び付けます（結び付かない記録は長さが分からないので数えません）。",
       "判定は言葉の一覧によるもので、人の確認はしていません。",
     ] };
 }

@@ -421,6 +421,16 @@ export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, r
   app.get("/api/mcdash/data", (req, res) => serveData(req, res));
   app.get("/api/mcdash/zoom", (req, res) => serveData(req, res, true));
   // 架電分析（2026-11-23 福井さん）：Zoom Phone の発信×架電メモ。SF の Task を数千件読むので、同じ期間は10分ためる
+  // MOCHICALL の記録のかけた人（メール）→ 表の人の名前（2026-11-30）。Zoom と結び付かなかった記録も、その人の行に数えるため。
+  //   名簿のインサイドは名簿の名前（Zoom の発信の行と同じ）、それ以外は kinbot の名前（空白なし）にそろえる
+  async function callerPersonFn() {
+    const [names, people] = await Promise.all([emailNames(), loadPeople().catch(() => new Map())]);
+    return async (email) => {
+      const z = whoOf(email, MCDASH_ROSTER.is, names, people);
+      const p = z && MCDASH_ROSTER.is.find((x) => x.zoom === z);
+      return p ? p.name : nz((names.get(String(email || "").toLowerCase()) || [])[0] || email);
+    };
+  }
   const anaCache = new Map();   // "from|to" -> { at, data, building }
   app.get("/api/mcdash/callana", async (req, res) => {
     try {
@@ -437,10 +447,10 @@ export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, r
       let c = anaCache.get(key);
       if (!c) {
         c = { req: null };
-        c.cache = swrCache({ key: "mcdash:callana:" + key, label: "インサイドの数 " + key, ttlMs: to >= todayJst() ? 10 * 60000 : 6 * 3600000,
+        c.cache = swrCache({ key: "mcdash:callana2:" + key, label: "インサイドの数 " + key, ttlMs: to >= todayJst() ? 10 * 60000 : 6 * 3600000,
           metaOf: (_, t0) => ({ builtDay: new Date(t0 + 9 * 3600000).toISOString().slice(0, 10) }), isCurrent: (m) => to >= todayJst() || (m.builtDay || "") > to,
           build: async () => loadCallAna({ db: dbPool(), sfQueryAll, roster: [...MCDASH_ROSTER.is, ...MCDASH_ROSTER.sales.map((p) => ({ name: p.name, zoom: p.key }))],
-            members: await mochicaSet().catch(() => new Set()), sfOwner: async () => (await sfOperator().catch(() => "")) || (await sfActor(c.req)) }, { from, to }) });
+            members: await mochicaSet().catch(() => new Set()), callerPerson: await callerPersonFn(), sfOwner: async () => (await sfOperator().catch(() => "")) || (await sfActor(c.req)) }, { from, to }) });
         anaCache.set(key, c);
       }
       c.req = req;
