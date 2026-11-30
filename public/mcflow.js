@@ -6,7 +6,8 @@
 //   配る前に各人の持ち・今日の100件の内訳・見込みアポを見せ、確定は1回。直前の1回だけ取り消せる
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  // 中身を変える操作をしたら、リスト管理の読み取りの控え（public/mcsnap.js）を捨てる・読み直させる（2026-12-01 福井さん「表示を0.5秒以内に」）
+  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (o.method && window.mcSnap) window.mcSnap.wrote(u, o.method); if (!r.ok) throw new Error(j.error || r.status); return j; };
   const send = (m, u, b) => api(u, { method: m, headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
   const nf = (n) => Number(n || 0).toLocaleString();
   const tm = (t) => { const d = new Date(t); return Number.isFinite(d.getTime()) ? d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""; };

@@ -4,7 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>商談プロセスダッシュボード</title>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Inter:wght@500;600;700&display=swap" rel="stylesheet">
+<!-- 文字の形（Web フォント）の読み込みで画面を待たせない：先につなぎ始め、届いてから当てる（2026-12-01 福井さん「表示を0.5秒以内に」） -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Inter:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
   --bg:#f4f6f9;--panel:#fff;--ink:#1b2430;--ink2:#5b6675;--ink3:#8a94a3;--line:#e3e7ee;--soft:#f0f3f7;
@@ -1103,26 +1106,49 @@ drawer.addEventListener('click',e=>{if(e.target.id==='resetS'){try{localStorage.
 async function fetchDashboard(path) {
   const r = await fetch(path, { credentials: 'include' });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok || data.error) throw new Error(data.error || ('読み込みに失敗しました（' + r.status + '）'));
+  if (!r.ok || data.error) throw Object.assign(new Error(data.error || ('読み込みに失敗しました（' + r.status + '）')), { status: r.status });
   // サーバーが古い控えを先に返したとき（裏で作り直し中）は印を付ける（2026-11-30 表示を1秒以内に）
   Object.defineProperty(data, '__stale', { value: r.headers.get('x-cache-stale') === '1' });
   return data;
 }
-// 古い控えで先に出したあと、作り直しが終わるのを待って新しい数字に差し替える。
-// 画面を触っていなければ自動で入れかえ、触っていたら押して入れかえるボタンにする（見ている途中で画面が変わらないように）
-function swapWhenFresh(path) {
+// このブラウザに前回の集計を控えておき、次に開いたときはまずそれを出す（2026-12-01 福井さん「表示をいつも0.5秒以内に」）。
+//   集計は大きいので、ブラウザの中のデータベース（IndexedDB）に置く。控えはログインした人のものだけ使い（人の印は SHOBO の画面が mcsnap.js で付ける）、
+//   3日より古いものは出さない。サーバーが読む回数は増えない（今までも開くたびに読んでいた）。
+const SNAP_WHO = (() => { try { return localStorage.getItem('mcsnap1:who') || ''; } catch (_) { return ''; } })();
+const snapDb = (mode, fn) => new Promise((res) => { try {
+  const o = indexedDB.open('mcdash-snap', 1);
+  o.onupgradeneeded = () => o.result.createObjectStore('s'); o.onerror = () => res(null);
+  o.onsuccess = () => { try { const tx = o.result.transaction('s', mode), rq = fn(tx.objectStore('s'));
+    tx.oncomplete = () => { res(rq ? rq.result : null); o.result.close(); }; tx.onerror = tx.onabort = () => res(null); } catch (_) { res(null); } };
+} catch (_) { res(null); } });
+const snapGet = async () => { const x = SNAP_WHO ? await snapDb('readonly', (st) => st.get('data')) : null; return x && x.who === SNAP_WHO && x.data && Date.now() - x.at < 3 * 86400000 ? x.data : null; };
+const snapPut = (data) => (SNAP_WHO ? snapDb('readwrite', (st) => st.put({ who: SNAP_WHO, at: Date.now(), data }, 'data')) : Promise.resolve(null));
+const snapDel = () => snapDb('readwrite', (st) => st.delete('data'));
+// 前回の集計（このブラウザの控え、またはサーバーの古い控え）で先に出したあと、新しい数字を読んで差し替える。
+// 画面を触っていなければ自動で入れかえ、触っていたら押して入れかえるボタンにする（見ている途中で画面が変わらないように）。
+//   getFresh()：新しい集計を返す。前と同じなら null（何もしない）
+function swapWhenFresh(getFresh) {
   let touched = false;
   ['pointerdown', 'keydown', 'wheel'].forEach(ev => addEventListener(ev, () => { touched = true; }, { once: true, passive: true }));
   const bar = document.createElement('div');
   bar.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:50;background:#fff;border:1px solid #cfe3dc;border-left:4px solid #1d9e75;border-radius:10px;padding:8px 12px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.08)';
   bar.textContent = '前回の集計を表示中。最新の数字を読み込んでいます…';
-  document.body.appendChild(bar);
-  fetchDashboard(path + (path.includes('?') ? '&' : '?') + 'wait=1').then(() => {
-    if (!touched) return location.reload();   // サーバーの控えは新しくなったので、読み直しはすぐ終わる
-    bar.textContent = '';
+  // すぐ「前と同じ」と分かるときは、帯をちらつかせない
+  const show = setTimeout(() => document.body.appendChild(bar), 600);
+  getFresh().then(async (fresh) => {
+    clearTimeout(show);
+    if (!fresh) { bar.remove(); return; }
+    await snapPut(fresh);   // 読み直したときに、この新しい集計がすぐ出るように
+    if (!touched) return location.reload();
+    document.body.appendChild(bar); bar.textContent = '';
     const b = document.createElement('button'); b.className = 'btn'; b.textContent = '最新の数字に入れかえる'; b.onclick = () => location.reload();
     bar.append('最新の数字ができました ', b);
-  }).catch(e => { bar.textContent = '最新の数字を読めませんでした（前回の集計のまま）：' + e.message; });
+  }).catch(async (e) => {
+    clearTimeout(show);
+    // 見られない人（ログアウトした・メンバーでなくなった）に、前の控えを出し続けない
+    if (e && (e.status === 401 || e.status === 403)) { await snapDel(); return location.reload(); }
+    document.body.appendChild(bar); bar.textContent = '最新の数字を読めませんでした（前回の集計のまま）：' + e.message;
+  });
 }
 (async () => {
   const loading = document.getElementById('mcLoading');
@@ -1138,12 +1164,20 @@ function swapWhenFresh(path) {
       const url = new URL(location.href);
       const refresh = url.searchParams.has('refresh');
       // Zoom Phone の通話も最初に一緒に読む。記録の無い人・日の数字を Zoom から出すので、あとから読むとインサイドが 0 のまま出てしまう（2026-11-23）
-      DATA = await fetchDashboard('/api/mcdash/data' + (refresh ? '?refresh=1' : ''));
-      if (refresh) {
-        url.searchParams.delete('refresh');
-        history.replaceState(null, '', url);
+      const snap = refresh ? null : await snapGet();
+      if (snap) {
+        // 前回の集計をすぐ出し、裏で新しい集計を読む。サーバーの控えも古ければ、作り直しが終わるのを待つ
+        DATA = snap;
+        swapWhenFresh(async () => { let d = await fetchDashboard('/api/mcdash/data'); if (d.__stale) d = await fetchDashboard('/api/mcdash/data?wait=1'); return d.cachedAt && d.cachedAt === snap.cachedAt ? null : d; });
+      } else {
+        DATA = await fetchDashboard('/api/mcdash/data' + (refresh ? '?refresh=1' : ''));
+        if (refresh) {
+          url.searchParams.delete('refresh');
+          history.replaceState(null, '', url);
+        }
+        snapPut(DATA);
+        if (DATA.__stale) swapWhenFresh(() => fetchDashboard('/api/mcdash/data?wait=1'));
       }
-      if (DATA.__stale) swapWhenFresh('/api/mcdash/data');
     } catch (e) {
       loading.style.borderLeft = '4px solid var(--bad)';
       loading.innerHTML = '<b>ダッシュボードのデータを読めませんでした</b><br>' + String(e.message).replace(/[<>&]/g, '') +

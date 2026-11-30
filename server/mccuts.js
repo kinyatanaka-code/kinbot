@@ -6,7 +6,7 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU, mcBalesFactsState, mcBalesFactsRebuild } from "./db.js";
 import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fromBales } from "./mccall.js";
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
@@ -521,6 +521,14 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const out = await balesMemo(`grpmem|${id}`, () => groupMembers(id));
     if (!out) return res.status(404).json({ error: "グループが見つかりません（消された可能性があります）。リスト管理に戻って読み直してください" });
     res.json({ ok: true, ...out });
+  }));
+  // 集計用の細い写し（mochica_bales_facts）の様子を見る・作り直す（管理者だけ）（2026-12-01 福井さん「リスト管理の表示を根本から軽く」）。
+  //   GET：使っているか（on）・行の数・作った時刻・信用できない印（bad）。POST：元の表から作り直す（作り直す間は元の表で数えるので、数は変わらず遅くなるだけ）
+  app.get("/api/mochica/bales/facts", adminOnly(async (req, res) => { res.json({ ok: true, ...(await mcBalesFactsState()) }); }));
+  app.post("/api/mochica/bales/facts", adminOnly(async (req, res) => {
+    console.log(`[mcBales] 集計用の写しの作り直しを頼まれました by ${req.user}`);
+    const ok = await mcBalesFactsRebuild("管理者が作り直し");
+    res.json({ ok: true, rebuilt: ok, ...(await mcBalesFactsState()) });
   }));
   // 取り込み（生リード）のリードソース名を変える（2026-11-27 福井さん「リードソース名を画面で編集できるように」）
   app.put("/api/mochica/bales/lists/:key/lead-source", guard(async (req, res) => {

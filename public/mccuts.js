@@ -4,7 +4,8 @@
 //   保存した絞り込みは管理者どうしで共有する（DB に保存）。データがまだ無い切り口は「まだ無い／一部だけ」と出すだけ
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  // 中身を変える操作をしたら、リスト管理の読み取りの控え（public/mcsnap.js）を捨てる・読み直させる（2026-12-01 福井さん「表示を0.5秒以内に」）
+  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (o.method && window.mcSnap) window.mcSnap.wrote(u, o.method); if (!r.ok) throw new Error(j.error || r.status); return j; };
   const post = (u, b) => api(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
   const nf = (n) => Number(n || 0).toLocaleString();
   // 率（分子 ÷ 分母）。分母が0のものは「-」。アポ率＝アポ÷架電、接続率＝担当接続÷架電、接続→アポ＝アポ÷担当接続

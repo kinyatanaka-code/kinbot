@@ -13219,6 +13219,218 @@ async function ensureMcBales() {
   //   ここから作り直せる写しなので、作り直すときは中身を入れ替える（元のリードの行は変えない）
   await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_uni (list_key TEXT, row_key TEXT, grp_n INT, PRIMARY KEY (list_key, row_key))`).catch(() => {});
   await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_uni_sig (id INT PRIMARY KEY, sig TEXT, made_at TIMESTAMPTZ, raw INT, uni INT)`).catch(() => {});
+  // 件数を数えるための細い写し（mochica_bales_facts）は、待たずに裏で用意する（用意できるまでは今までどおり元の表で数える）
+  mcBalesFactsInit().catch((e) => console.warn("[mcBales] 集計用の写しを用意できませんでした（元の表で数えます）:", e.message));
+}
+// ===== 集計用の細い写し mochica_bales_facts（2026-12-01 福井さん「リスト管理の表示を根本から軽く。0.5秒以内に」）=====
+//   なぜ：リスト管理の件数（リスト・5段・ステージ・メンバー別・出どころ・SF の絞り込み）と表の絞り込みは、どれも mochica_bales_rows を
+//   端から端まで読んで数えていた。この表は1行に Bales の全部の項目（data・raw・詳しい中身で数 KB）を持つので、1回数えるたびに
+//   何百 MB も読むことになり、1本で何秒もかかっていた（控えが切れる・捨てられるたびに、開いた人がそれを待っていた）。
+//   そこで、数えるのに使う項目だけを写した細い表を持ち、件数と表の絞り込み・並べ替えはそちらで行う（表に出す中身だけ元の表から読む）。
+//   ・写しは DB の決まり（トリガー）が、行が入る・変わる・消えるたびに同じ取引の中で直す。書き込む側のコードは変えていないので、書きもらしが起きない
+//   ・列の名前と項目の名前は元の表と同じにしてあるので、数え方の式（BALES_MCU・BALES_STG・BALES_OUT など）は1文字も変えずにそのまま使える
+//   ・写しがまだ無い・作り直し中・信用できない（トリガーが1度でも失敗した）ときは、今までどおり元の表で数える（遅いが正しい）
+//   ・Railway の変数 MC_BALES_FACTS=0 で、写しを使わない前の動きに戻せる
+//   ・重い判定（MOCHICA ユーザー・過去失注・対象外・ステージの分け・アポ獲得・架電済み）は、行が変わったときに1回だけ計算して写しに持つ（f_ で始まる列）。
+//     数えるときは、式の文字をその列の名前に置きかえる（mcFactsFz）。置きかえそこねた式は元のまま動くので、遅くなるだけで答えは変わらない
+//   ・写す項目や判定の式を変えると、式の文字から作る印（factsSig）が変わり、次に立ち上がったときに写しを作り直す（上げ忘れで古い判定が残らない）
+// 写しに残す Bales の項目。これ以外に、所有者・担当の列（名前に operator・owner・所有・担当 が入る項目。次回アクションの中のものは除く）も残す
+const FACT_KEYS = ["callResult", "lastLeadStageName", "numberOfEmployees", "lastCalledAt", "companyName", "company_name", "companyTel1", "company_tel1", "personalTel", "targetName",
+  ...[0, 1, 2, 3, 4].flatMap((i) => [`freeTags.${i}.text`, `leadSources.${i}.name`])];
+const FACT_OWN_RE = /operator|owner|所有|担当/i;
+// その項目で絞る・数えるときに、写しで足りるか（足りなければ元の表で数える）
+const balesFactHas = (k) => { const s = String(k || ""); return FACT_KEYS.includes(s) || (FACT_OWN_RE.test(s) && !/^nextActions\./.test(s)); };
+// 終わっていない次回アクションの日時（balesNextAt と同じ決まりで拾い、早い順に並べて持つ。「90日より前は数えない」は読むときに当てる）
+const factsNxa = (a) => `(SELECT array_agg(z.t ORDER BY z.t) FROM (SELECT CASE WHEN ${a}data->>('nextActions.' || i || '.reservedAt') ~ '^\\d{4}-\\d{2}-\\d{2}T'
+    THEN (${a}data->>('nextActions.' || i || '.reservedAt'))::timestamptz END AS t FROM generate_series(0, 29) i
+    WHERE COALESCE(${a}data->>('nextActions.' || i || '.isDone'), 'false') <> 'true') z WHERE z.t IS NOT NULL)`;
+const factsHotD = (a) => `CASE WHEN jsonb_typeof(${a}hot_d) = 'object' THEN jsonb_build_object('name', jsonb_build_object('st', ${a}hot_d->'name'->>'st'),
+    'need', jsonb_build_object('st', ${a}hot_d->'need'->>'st'), 'when', jsonb_build_object('st', ${a}hot_d->'when'->>'st')) END`;
+// data・sf が変わらない書きかえ（担当を付ける・ホット度を付け直す・重複をまとめる など。数が多い）のとき：大きな data を読み直さず、
+//   写しに持っている細い data・sf のまま、ほかの列だけ写して判定を計算し直す（1行あたりの上乗せを小さくするため）
+const FACT_PLAIN = ["seq", "run_at", "ng", "dup_of", "assign_name", "hot", "apo_p", "detail_at", "w_at"];
+const factsTouch = () => `UPDATE mochica_bales_facts f SET (${FACT_PLAIN.join(", ")}, w_err, hot_d, ${factFlags().map(([n]) => n).join(", ")}) =
+    (SELECT ${FACT_PLAIN.map((c) => `p.${c}`).join(", ")}, p.w_err, p.hot_d, ${factFlags().map(([, ex]) => `(${ex})`).join(", ")}
+     FROM (SELECT ${FACT_PLAIN.map((c) => `NEW.${c} AS ${c}`).join(", ")}, CASE WHEN NEW.w_err IS NOT NULL THEN '1' END AS w_err, ${factsHotD("NEW.")} AS hot_d,
+       f.data AS data, f.sf AS sf, f.nxa AS nxa, f.list_key AS list_key, f.row_key AS row_key OFFSET 0) p)
+    WHERE f.list_key = NEW.list_key AND f.row_key = NEW.row_key`;
+const FACT_BASE = "list_key, row_key, seq, run_at, data, sf, ng, dup_of, assign_name, hot, hot_d, apo_p, detail_at, w_at, w_err, nxa";
+// 先に計算して持つ判定（列の名前と、その式）。式は下で決めている BALES_ の定数そのもの（写しの data・sf に当てて計算する）
+const factFlags = () => [["f_mcu", BALES_MCU], ["f_pl", BALES_PL], ["f_out", BALES_OUT], ["f_arch", BALES_STG.archive], ["f_recy", BALES_STG.recycle], ["f_nur", BALES_STG.nurture],
+  ["f_act", BALES_STG.active], ["f_tnur", T_NUR], ["f_srcb", SRC_BLANK()], ["f_apo", BAPO.replace(/r\.data/g, "data")], ["f_called", BCALLED.replace(/r\.data/g, "data")]];
+const factCols = () => `${FACT_BASE}, ${factFlags().map(([n]) => n).join(", ")}`;
+// 写しで数えるとき：SQL の中の判定の式を、先に計算してある列の名前に置きかえる（長い式から。「r.」付きの形も）
+let _fzReps = null;
+function mcFactsFz(sql) {
+  if (!_fzReps) { _fzReps = [];
+    for (const [name, ex] of factFlags()) { _fzReps.push([ex, name]); const q = ex.replace(/data->>/g, "r.data->>"); if (q !== ex) _fzReps.push([q, "r." + name]); }
+    _fzReps.sort((a, b) => b[0].length - a[0].length); }
+  for (const [from, to] of _fzReps) sql = sql.split(from).join(to);
+  return sql;
+}
+// 写しを使うときだけ式を置きかえて問い合わせる
+const factsQ = (fx, sql, args) => pool.query(fx ? mcFactsFz(sql) : sql, args);
+// 元の行（a＝"NEW." や "r."）から写しの1行（判定の列つき）を作る SELECT。判定は、細くした data・sf（p）に当てて計算する
+//   元の行の data・sf は大きく、DB の中で圧縮してしまってある。式の中で名前を書くたびに広げ直すと1行に何十回も広げることになるので、
+//   先に1回だけ広げた形（jsonb_path_query_first(…, '$') は中身をそのまま返す）にしてから項目を拾う（OFFSET 0 は、それをばらして元の書き方に戻させないため）
+const FACT_SRC = ["list_key", "row_key", "seq", "run_at", "ng", "dup_of", "assign_name", "hot", "hot_d", "apo_p", "detail_at", "w_at", "w_err"];
+const factsRow = (a, src = "") => `SELECT p.*, ${factFlags().map(([, ex]) => `(${ex})`).join(", ")} FROM (SELECT ${factsProj("x.")}
+  FROM (SELECT ${FACT_SRC.map((c) => `${a}${c} AS ${c}`).join(", ")}, jsonb_path_query_first(${a}data, '$') AS data, jsonb_path_query_first(${a}sf, '$') AS sf ${src} OFFSET 0) x OFFSET 0) AS p(${FACT_BASE})`;
+const factsSig = () => crypto.createHash("sha1").update(factsRow("r.") + factsTouch()).digest("hex").slice(0, 16);
+// 元の行（a＝"NEW." や "r."）から写しの1行を作る式。sf は「リードと結びついたか・まとめ（sum）・商談名に新規が付く商談の名前とフェーズ」だけ、
+//   ホット度の根拠は「聞けたか（st）」だけ、書き込みの失敗は「あったかどうか」だけを残す（どれも数えるのに使うのはそこだけ）
+const factsProj = (a) => `${a}list_key, ${a}row_key, ${a}seq, ${a}run_at,
+  CASE WHEN jsonb_typeof(${a}data) = 'object' THEN (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(${a}data) e
+    WHERE e.key = ANY(ARRAY[${FACT_KEYS.map((k) => `'${k}'`).join(",")}]::text[]) OR (e.key ~* '(operator|owner|所有|担当)' AND e.key !~ '^nextActions[.]')) END,
+  CASE WHEN ${a}sf IS NULL OR jsonb_typeof(${a}sf) <> 'object' THEN ${a}sf ELSE
+    (CASE WHEN ${a}sf ? 'lead' THEN '{"lead":true}'::jsonb ELSE '{}'::jsonb END)
+    || (CASE WHEN ${a}sf ? 'sum' THEN jsonb_build_object('sum', ${a}sf->'sum') ELSE '{}'::jsonb END)
+    || jsonb_build_object('opps', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', mo->>'name', 'stage', mo->>'stage'))
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${a}sf->'opps') = 'array' THEN ${a}sf->'opps' ELSE '[]'::jsonb END) mo WHERE mo->>'name' LIKE '%新規%'), '[]'::jsonb)) END,
+  ${a}ng, ${a}dup_of, ${a}assign_name, ${a}hot,
+  ${factsHotD(a)},
+  ${a}apo_p, ${a}detail_at, ${a}w_at, CASE WHEN ${a}w_err IS NOT NULL THEN '1' END, ${factsNxa(a)}`;
+let _factsOn = false, _factsInit = null, _factsPollAt = 0, _factsForce = null;
+const factsWanted = () => process.env.MC_BALES_FACTS !== "0";
+// 件数を数える表の名前（写しが使えるときは写し、そうでなければ元の表）
+const balesT = () => (_factsOn ? "mochica_bales_facts" : "mochica_bales_rows");
+// 確かめ（dev/mcfacts_test.mjs）用：写しを使う・使わないを切りかえて、同じ答えになるかを比べる
+//   null を渡すと切りかえをやめ、DB の印どおりに戻す（_mcBalesFactsCheckNow で印を読み直す）
+export function mcBalesFactsUse(on) { _factsForce = on == null ? null : !!on; if (on != null) _factsOn = !!on; }
+export async function mcBalesFactsReady() { await ensureMcBales(); await (_factsInit || Promise.resolve()).catch(() => {}); return _factsOn; }
+// 写しの様子（管理者が確かめる用）：使っているか・件数・作った時刻
+export async function mcBalesFactsState() {
+  if (!pool) return { on: false }; await ensureMcBales(); await (_factsInit || Promise.resolve()).catch(() => {});
+  const m = (await pool.query(`SELECT v, ready, bad, built_at, n, ms, note FROM mochica_bales_facts_meta WHERE id=1`).catch(() => ({ rows: [] }))).rows[0] || null;
+  return { on: _factsOn, wanted: factsWanted(), v: factsSig(), meta: m };
+}
+// 写しが信用できるかを、ときどき（3秒に1回まで。小さな表を1行読むだけ）DB の印で確かめる。トリガーが失敗して bad が付いていたら、元の表に戻して作り直しを頼む
+//   デプロイで新旧のサーバーが重なる間は、写す項目・判定の式（印 factsSig）が違うサーバーが同時に動く。取り合って作り直しを繰り返さないよう、
+//   立ち上がってから見つけた「別の版の印」では作り直さず、元の表で数えるだけにする（新しいサーバーが立ち上がるときに作り直す）。
+//   10分たっても別の版の印のままなら（古いサーバーが後から立ち上がり直したなど）、1回だけ自分の版で作り直す
+let _factsMisAt = 0, _factsMisRetried = false;
+async function mcBalesFactsCheck() {
+  if (!pool || _factsForce != null || !factsWanted() || Date.now() - _factsPollAt < 3000) return;
+  _factsPollAt = Date.now();
+  try {
+    const m = (await pool.query(`SELECT v, ready, bad FROM mochica_bales_facts_meta WHERE id=1`)).rows[0];
+    const sigOk = !!m && m.v === factsSig(), ok = sigOk && m.ready === true && m.bad !== true;
+    if (sigOk) _factsMisAt = 0;
+    if (_factsOn && !ok) {
+      _factsOn = false;
+      if (sigOk && m.bad === true) { console.warn("[mcBales] 集計用の写しが信用できない印になっています。元の表で数え、作り直します"); mcBalesFactsRebuild("信用できない印").catch(() => {}); }
+      else console.warn("[mcBales] 集計用の写しを、ほかのサーバーが作り直しています（または別の版の印です）。その間は元の表で数えます");
+    } else if (!_factsOn && ok && _factsInit) { await _factsInit.catch(() => {}); if (!_factsBuilding) _factsOn = true; }
+    if (!_factsOn && m && !sigOk && !_factsBuilding) {
+      if (!_factsMisAt) _factsMisAt = Date.now();
+      else if (Date.now() - _factsMisAt > 10 * 60000 && !_factsMisRetried && _factsInit) { _factsMisRetried = true; mcBalesFactsRebuild("別の版の印が10分残っていた").catch(() => {}); }
+    }
+  } catch { /* 印が読めないときは今のまま */ }
+}
+export async function _mcBalesFactsCheckNow() { _factsPollAt = 0; await mcBalesFactsCheck(); }   // 確かめ（dev/mcfacts_test.mjs）用：3秒を待たずに印を見る
+// 写しを直す決まり（トリガーが呼ぶ関数）を、このサーバーの版の式で入れ直す。立ち上がるとき・作り直すときに呼ぶ（中身と印 factsSig をそろえるため）
+async function mcFactsInstallFns() {
+  // 行が入る・変わる・消えるたびに写しを直す決まり。写しが作れなくても元の書き込みは止めない（印 bad を付けて、元の表で数える動きに戻す）
+  await pool.query(`CREATE OR REPLACE FUNCTION mochica_bales_facts_sync() RETURNS trigger LANGUAGE plpgsql AS $facts$
+    BEGIN
+      BEGIN
+        IF TG_OP = 'DELETE' THEN
+          DELETE FROM mochica_bales_facts WHERE list_key = OLD.list_key AND row_key = OLD.row_key;
+        ELSE
+          IF TG_OP = 'UPDATE' AND (OLD.list_key IS DISTINCT FROM NEW.list_key OR OLD.row_key IS DISTINCT FROM NEW.row_key) THEN
+            DELETE FROM mochica_bales_facts WHERE list_key = OLD.list_key AND row_key = OLD.row_key;
+          ELSIF TG_OP = 'UPDATE' AND NEW.data IS NOT DISTINCT FROM OLD.data AND NEW.sf IS NOT DISTINCT FROM OLD.sf THEN
+            ${factsTouch()};
+            IF FOUND THEN RETURN NULL; END IF;
+          END IF;
+          INSERT INTO mochica_bales_facts (${factCols()}) ${factsRow("NEW.")}
+          ON CONFLICT (list_key, row_key) DO UPDATE SET ${factCols().split(", ").slice(2).map((c) => `${c} = EXCLUDED.${c}`).join(", ")};
+        END IF;
+      EXCEPTION WHEN OTHERS THEN
+        UPDATE mochica_bales_facts_meta SET bad = true, note = left(SQLERRM, 300) WHERE id = 1 AND bad IS NOT TRUE;
+      END;
+      RETURN NULL;
+    END $facts$`);
+  // 表を丸ごと空にしたとき（TRUNCATE）は行ごとの決まりが動かないので、写しも空にする決まりを別に付ける
+  await pool.query(`CREATE OR REPLACE FUNCTION mochica_bales_facts_trunc() RETURNS trigger LANGUAGE plpgsql AS $facts$
+    BEGIN
+      BEGIN TRUNCATE mochica_bales_facts;
+      EXCEPTION WHEN OTHERS THEN UPDATE mochica_bales_facts_meta SET bad = true, note = left(SQLERRM, 300) WHERE id = 1 AND bad IS NOT TRUE;
+      END;
+      RETURN NULL;
+    END $facts$`);
+}
+function mcBalesFactsInit() {
+  if (!pool || !factsWanted()) return Promise.resolve(false);
+  if (!_factsInit) _factsInit = (async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_facts (list_key TEXT, row_key TEXT, seq BIGINT, run_at TIMESTAMPTZ, data JSONB, sf JSONB, ng BOOLEAN, dup_of TEXT,
+      assign_name TEXT, hot SMALLINT, hot_d JSONB, apo_p REAL, detail_at TIMESTAMPTZ, w_at TIMESTAMPTZ, w_err TEXT, nxa TIMESTAMPTZ[], ${factFlags().map(([n]) => `${n} BOOLEAN`).join(", ")}, PRIMARY KEY (list_key, row_key)) WITH (fillfactor = 85)`);   // 少し空きを残し、行の書きかえで表がふくらみにくくする
+    for (const [n] of factFlags()) await pool.query(`ALTER TABLE mochica_bales_facts ADD COLUMN IF NOT EXISTS ${n} BOOLEAN`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS mochica_bales_facts_seq ON mochica_bales_facts (list_key, seq)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_facts_meta (id INT PRIMARY KEY, v TEXT, ready BOOLEAN, bad BOOLEAN, built_at TIMESTAMPTZ, n INT, ms INT, note TEXT)`);
+    await pool.query(`INSERT INTO mochica_bales_facts_meta (id, v, ready, bad) VALUES (1, '', false, false) ON CONFLICT (id) DO NOTHING`);
+    await mcFactsInstallFns();
+    const has = (await pool.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'mochica_bales_facts_trg' AND tgrelid = 'mochica_bales_rows'::regclass AND NOT tgisinternal`)).rowCount;
+    if (!has) {
+      // 決まりを付ける一瞬だけ、この表への書き込みを待たせる。長い取り込みの最中は5秒であきらめ、次に立ち上がったときにやり直す（それまでは元の表で数える）
+      const c = await pool.connect();
+      try { await c.query("BEGIN"); await c.query("SET LOCAL lock_timeout = '5s'");
+        await c.query(`CREATE TRIGGER mochica_bales_facts_trg AFTER INSERT OR UPDATE OR DELETE ON mochica_bales_rows FOR EACH ROW EXECUTE FUNCTION mochica_bales_facts_sync()`);
+        await c.query(`DROP TRIGGER IF EXISTS mochica_bales_facts_trunc_trg ON mochica_bales_rows`);
+        await c.query(`CREATE TRIGGER mochica_bales_facts_trunc_trg AFTER TRUNCATE ON mochica_bales_rows FOR EACH STATEMENT EXECUTE FUNCTION mochica_bales_facts_trunc()`);
+        await c.query("COMMIT"); }
+      catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+    }
+    const m = (await pool.query(`SELECT v, ready, bad FROM mochica_bales_facts_meta WHERE id=1`)).rows[0] || {};
+    let ok = has && m.v === factsSig() && m.ready === true && m.bad !== true;
+    // 件数が元の表と合っているかも確かめる（合わなければ作り直す）
+    if (ok) { const c = (await pool.query(`SELECT (SELECT count(*) FROM mochica_bales_rows) AS a, (SELECT count(*) FROM mochica_bales_facts) AS b`)).rows[0]; ok = String(c.a) === String(c.b); }
+    if (ok) { if (_factsForce == null) _factsOn = true; return true; }
+    return mcBalesFactsRebuild(has ? "版・件数が合わない" : "初めて作る");
+  })().catch((e) => { _factsInit = null; throw e; });
+  return _factsInit;
+}
+// 写しを元の表から作り直す（リストごと）。作り直している間は元の表で数える。2つ同時には作らない（ほかのサーバーが作っていれば任せる）
+let _factsBuilding = null, _factsRetryT = null;
+export function mcBalesFactsRebuild(why = "") {
+  if (!pool) return Promise.resolve(false);
+  if (_factsBuilding) return _factsBuilding;
+  _factsBuilding = (async () => {
+    const c = await pool.connect(); const t0 = Date.now();
+    try {
+      const got = (await c.query(`SELECT pg_try_advisory_lock(hashtext('mochica-bales-facts')) AS ok`)).rows[0].ok;
+      if (!got) { console.log("[mcBales] 集計用の写しは、ほかで作り直しているので任せます"); return false; }
+      try {
+        if (_factsForce == null) _factsOn = false;
+        await mcFactsInstallFns();
+        const was = (await c.query(`UPDATE mochica_bales_facts_meta m SET ready = false, bad = false, note = $1 FROM (SELECT ready FROM mochica_bales_facts_meta WHERE id = 1) o WHERE m.id = 1 RETURNING o.ready AS was`, [String(why).slice(0, 200)])).rows[0];
+        //   ほかのサーバーがこの写しで数えている最中かもしれない。「作り直し中」の印に気づいて元の表へ切りかえる（3秒に1回見ている）のを待ってから空にする
+        if (was && was.was === true) await new Promise((r) => setTimeout(r, 4500));
+        const keys = (await c.query(`SELECT list_key FROM mochica_bales_rows GROUP BY list_key`)).rows.map((r) => r.list_key);
+        // 元の表に無いリストの写しは消す。あるリストは、消してから入れ直す（入れている間に変わった行は、決まり（トリガー）が入れた新しいほうを残す）
+        //   まず丸ごと空にする（消した跡が表に残って、読むたびに遅くなるのを防ぐ）。長い取り込みの最中で空にできないときは、リストごとに消して入れ直す
+        let emptied = false;
+        try { await c.query("BEGIN"); await c.query("SET LOCAL lock_timeout = '3s'"); await c.query(`TRUNCATE mochica_bales_facts`); await c.query("COMMIT"); emptied = true; }
+        catch { await c.query("ROLLBACK").catch(() => {}); }
+        if (!emptied) await c.query(`DELETE FROM mochica_bales_facts WHERE NOT (list_key = ANY($1::text[]))`, [keys]);
+        for (const k of keys) {
+          if (!emptied) await c.query(`DELETE FROM mochica_bales_facts WHERE list_key = $1`, [k]);
+          await c.query(`INSERT INTO mochica_bales_facts (${factCols()}) ${factsRow("r.", "FROM mochica_bales_rows r WHERE r.list_key = $1")} ON CONFLICT (list_key, row_key) DO NOTHING`, [k]);
+        }
+        await c.query(emptied ? `ANALYZE mochica_bales_facts` : `VACUUM (ANALYZE) mochica_bales_facts`).catch(() => {});
+        const n = (await c.query(`SELECT (SELECT count(*) FROM mochica_bales_rows) AS a, (SELECT count(*) FROM mochica_bales_facts) AS b`)).rows[0];
+        const bad = (await c.query(`SELECT bad FROM mochica_bales_facts_meta WHERE id = 1`)).rows[0];
+        const ok = String(n.a) === String(n.b) && !(bad && bad.bad);
+        await c.query(`UPDATE mochica_bales_facts_meta SET v = $1, ready = $2, built_at = now(), n = $3, ms = $4 WHERE id = 1`, [factsSig(), ok, Number(n.b), Date.now() - t0]);
+        console.log(`[mcBales] 集計用の写しを作り直しました（${why}）：${n.b}行・${Date.now() - t0}ms${ok ? "" : "（元の表と件数が合わないので、まだ使いません）"}`);
+        if (ok && _factsForce == null) _factsOn = true;
+        //   作っている最中の取り込みなどで件数が合わなかったときは、30秒後に1回だけやり直す（合わないままだと、次に立ち上がるまで元の表で数え続けて遅い）
+        if (!ok && !_factsRetryT) { _factsRetryT = setTimeout(() => mcBalesFactsRebuild("件数が合わなかったのでやり直し").catch(() => {}), 30000); if (_factsRetryT.unref) _factsRetryT.unref(); }
+        return ok;
+      } finally { await c.query(`SELECT pg_advisory_unlock(hashtext('mochica-bales-facts'))`).catch(() => {}); }
+    } finally { c.release(); }
+  })().finally(() => { _factsBuilding = null; });
+  return _factsBuilding;
 }
 // ホット度をまだ付けていない（または古い）行に付ける。今の取り込みの行だけ。2000件ずつ
 export async function mcBalesHotFill(listKey) {
@@ -13355,19 +13567,26 @@ export async function mcBalesFinish(listKey, error = "") {
   return n;
 }
 export async function mcBalesLists() {
-  if (!pool) return []; await ensureMcBales();
-  return (await pool.query(`SELECT l.list_key, l.name, l.src, l.status, l.total, l.got, l.count, l.prev_count, l.cols, l.view, l.run_at, l.done_at, l.error, l.lead_source,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.detail_at IS NOT NULL) AS detail_n,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.sf IS NOT NULL AND r.sf ? 'lead') AS sf_n, l.sf_info,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.w_at IS NOT NULL AND r.w_err IS NULL) AS w_n,
-    (SELECT json_build_object('hot', count(*) FILTER (WHERE hot >= 3), 'warm', count(*) FILTER (WHERE hot = 2), 'cold', count(*) FILTER (WHERE hot <= 1), 'yet', count(*) FILTER (WHERE hot IS NULL),
-       'name', count(*) FILTER (WHERE hot_d->'name'->>'st' = 'あり'), 'need', count(*) FILTER (WHERE hot_d->'need'->>'st' = 'あり'), 'when', count(*) FILTER (WHERE hot_d->'when'->>'st' = 'あり'))
-       FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}) AS hot_n,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.dup_of IS NULL AND ${BALES_MCU}) AS user_hidden,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.dup_of IS NULL AND r.ng IS TRUE AND NOT ${BALES_MCU}) AS ng_hidden,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND r.ng IS NOT TRUE AND ${BALES_OUT}) AS out_hidden,
-    (SELECT count(*)::int FROM mochica_bales_rows r WHERE r.list_key=l.list_key AND r.run_at=l.run_at AND r.dup_of IS NOT NULL) AS dup_hidden
-    FROM mochica_bales_lists l ORDER BY l.run_at DESC NULLS LAST`)).rows;
+  if (!pool) return []; await ensureMcBales(); await mcBalesFactsCheck();
+  // 前は件数ごとに別の問い合わせ（1リストにつき9回、行を端から端まで読む）だった。1回読むだけで9つとも数える（2026-12-01 福井さん「根本から軽く」）。
+  //   MOCHICA ユーザー（mcu）・対象外（outx）の判定は重いので、1行につき1回だけ計算して使い回す（OFFSET 0 は、その計算をばらして何度もやり直させないため）
+  const V = `r.dup_of IS NULL AND NOT r.mcu AND r.ng IS NOT TRUE AND NOT r.outx`;
+  const T = balesT();
+  return (await factsQ(T === "mochica_bales_facts", `SELECT l.list_key, l.name, l.src, l.status, l.total, l.got, l.count, l.prev_count, l.cols, l.view, l.run_at, l.done_at, l.error, l.lead_source,
+    a.detail_n, a.sf_n, l.sf_info, a.w_n, a.hot_n, a.user_hidden, a.ng_hidden, a.out_hidden, a.dup_hidden
+    FROM mochica_bales_lists l LEFT JOIN LATERAL (SELECT
+      count(*) FILTER (WHERE r.detail_at IS NOT NULL)::int AS detail_n,
+      count(*) FILTER (WHERE r.sfl)::int AS sf_n,
+      count(*) FILTER (WHERE r.w_at IS NOT NULL AND r.w_err IS NULL)::int AS w_n,
+      json_build_object('hot', count(*) FILTER (WHERE ${V} AND r.hot >= 3), 'warm', count(*) FILTER (WHERE ${V} AND r.hot = 2), 'cold', count(*) FILTER (WHERE ${V} AND r.hot <= 1), 'yet', count(*) FILTER (WHERE ${V} AND r.hot IS NULL),
+        'name', count(*) FILTER (WHERE ${V} AND r.hot_d->'name'->>'st' = 'あり'), 'need', count(*) FILTER (WHERE ${V} AND r.hot_d->'need'->>'st' = 'あり'), 'when', count(*) FILTER (WHERE ${V} AND r.hot_d->'when'->>'st' = 'あり')) AS hot_n,
+      count(*) FILTER (WHERE r.dup_of IS NULL AND r.mcu)::int AS user_hidden,
+      count(*) FILTER (WHERE r.dup_of IS NULL AND r.ng IS TRUE AND NOT r.mcu)::int AS ng_hidden,
+      count(*) FILTER (WHERE r.dup_of IS NULL AND NOT r.mcu AND r.ng IS NOT TRUE AND r.outx)::int AS out_hidden,
+      count(*) FILTER (WHERE r.dup_of IS NOT NULL)::int AS dup_hidden
+      FROM (SELECT detail_at, (sf IS NOT NULL AND sf ? 'lead') AS sfl, w_at, w_err, dup_of, ng, hot, hot_d, ${BALES_MCU} AS mcu, ${BALES_OUT} AS outx
+        FROM ${T} WHERE list_key = l.list_key AND run_at = l.run_at OFFSET 0) r) a ON true
+    ORDER BY l.run_at DESC NULLS LAST`)).rows;
 }
 // Bales の架電結果（callResult）を、kincall と同じ6つの結果に読みかえる（2026-11-22 田中さん「kincall と同じ架電結果の選択肢に」）。
 //   上から順に当てはめる（「担当者不在」を「不在」より先に・「お断り」を「再コール」より先に）。どれにも当たらなければ「その他」
@@ -13405,12 +13624,14 @@ const balesNextAt = (p) => `(SELECT min(z.t) FROM (SELECT CASE WHEN ${p}data->>(
 //   その行の MOCHICALL のリード（重複でまとめたものは、まとめ先）。src_key の索引は mccall.js で作る
 const mcLeadOfRow = (p) => `FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key`;
 //   BALES 側の追いかけ：次回アクションがあり、MOCHICALL でまだ終わっていない・予定日のあとにかけていない（かけたら MOCHICALL の掛け直しに任せる）
-const balesFollowSql = (p) => `(${balesNextAt(p)} IS NOT NULL AND NOT EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND (k.done OR k.last_at >= ${balesNextAt(p)})))`;
+//   集計用の写し（mochica_bales_facts）で数えるときは、写しに持っている日時の並び（nxa）から同じ答えを出す（nx に balesNextAtF を渡す）
+const balesNextAtF = (p) => `(SELECT min(t) FROM unnest(${p}nxa) t WHERE t > now() - interval '90 days')`;
+const balesFollowSql = (p, nx = balesNextAt) => `(${nx(p)} IS NOT NULL AND NOT EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND (k.done OR k.last_at >= ${nx(p)})))`;
 //   MOCHICALL 側の追いかけ：かけた人が時刻を決めた掛け直し（mccadence.js の WHY_HUMAN と同じ文字）が終わらずに残っている
 const MC_WHY_HUMAN = "記録した人が決めた時刻";
 const mcFollowSql = (p) => `EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND NOT k.done AND k.next_at IS NOT NULL AND k.next_why = '${MC_WHY_HUMAN}')`;
 //   追いかけリスト＝BALES 側（今日かけるリストに入れてよい行だけ）か MOCHICALL 側のどちらか
-const followListSql = (p) => `((${balesFollowSql(p)} AND ${bCanCall().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
+const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bCanCall().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
 // アポ率（2026-11-23 田中さん「それぞれのリストのアポ率も」）：アポ＝最終架電結果がアポ獲得のリードだけ（立ち上げ済み＝コンバートは数えない：2026-11-23 田中さん）。
 //   分母＝架電したリード（最終架電結果があるもの）。未架電は入れない
 const BAPO = `(COALESCE(r.data->>'callResult','') ~ 'アポ獲得')`;
@@ -13451,7 +13672,12 @@ const stgVis = (stg) => (stg === "archive" ? `(${BALES_HID} OR ${BALES_STG.archi
 export const BALES_SRC_COLS = [0, 1, 2, 3, 4].map((i) => `data->>'leadSources.${i}.name'`).join(",");
 export function balesCr(v) { const t = String(v || ""); for (const [k, re] of BALES_CR) if (new RegExp(re).test(t)) return k; return "-"; }
 export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "" } = {}) {
-  if (!pool) return { total: 0, rows: [] }; await ensureMcBales();
+  if (!pool) return { total: 0, rows: [] }; await ensureMcBales(); await mcBalesFactsCheck();
+  // 絞り込み・件数・並べ替えは集計用の細い写しで行い、表に出す中身（1ページ分）だけ元の表から読む（2026-12-01 福井さん「根本から軽く」）。
+  //   全部の項目の中身から探す検索（q）と、写しに無い項目での絞り込みは、今までどおり元の表で行う。
+  //   グループの行（grp：2026-12-01 メンバーごとに見る）は、元の表の名前を書いた式と引き継ぎ先で担当を見るので、元の表で行う（写しの式に直していない）
+  const fx = _factsOn && !q && !String(grp || "").trim() && (!col || balesFactHas(col)) && (!col2 || balesFactHas(col2));
+  const T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { total: 0, rows: [] };
   // まとめた重複は出さない。MOCHICA ユーザーもふだんは出さず、stg=mcuser のときだけ MOCHICA ユーザーを出す（アーカイブの中のカード：2026-11-23 田中さん）
   const w = [`list_key=$1`, `run_at=$2`, stg === "mcuser" ? `dup_of IS NULL AND ${BALES_MCU}` : stg === "ng" ? `dup_of IS NULL AND ng IS TRUE AND NOT ${BALES_MCU}` : stg === "out" ? `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND ${BALES_OUT}` : stg === "archive" ? `dup_of IS NULL AND (${BALES_HID} OR ${BALES_STG.archive})` : `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`]; const p = [listKey, l.run_at];
@@ -13460,9 +13686,9 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   //   uni=call・uni=mql は、そのうち架けるリスト（流れで架けるリストまで進んだ）の行だけ。段で見るの温度・ステージはこちらで数える
   //   （2026-11-30 福井さん「MQL・かけられる・ICP 適合をまとめて架けるリストに。段で見るの総合リードも架けるリストに」。mql・call は前の画面のリンクのために残す）
   if (uni === "1" || uni === "call" || uni === "mql") { await mcBalesUniEnsure();
-    w[0] = `$1::text IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_uni u WHERE u.list_key = mochica_bales_rows.list_key AND u.row_key = mochica_bales_rows.row_key)`;
+    w[0] = `$1::text IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_uni u WHERE u.list_key = ${T}.list_key AND u.row_key = ${T}.row_key)`;
     w[1] = `($2::timestamptz IS NULL OR TRUE)`; w[2] = "TRUE";
-    if (uni === "call" || uni === "mql") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = mochica_bales_rows.list_key AND fr.row_key = mochica_bales_rows.row_key AND fr.st >= ${FLOW_KAKERU})`); }
+    if (uni === "call" || uni === "mql") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${T}.list_key AND fr.row_key = ${T}.row_key AND fr.st >= ${FLOW_KAKERU})`); }
     if (Object.hasOwn(BALES_TIER, tier)) w.push(BALES_TIER[tier]); }
   // グループの行（2026-12-01 福井さん「グループもメンバーごとに見る」）：グループの条件に当たる MOCHICALL のリードと結びつくリスト管理の行（どのリストの行でも）。
   //   グループのカードの「配れる会社」と同じ集まり（server/mccuts.js cutsBalesKeys）。gw＝その人の担当の分（グループのカードと同じく、kinbot の割り振り → 無ければ引き継ぎ先で見る）。
@@ -13486,7 +13712,7 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     if (isOwnCol(col) && String(val) !== "" && !uniMode && listKey === await mcBalesMainKey()) {
       const vi = p.length, own = w.pop();
       w[0] = `((list_key=$1 AND run_at=$2 AND ${own}) OR (list_key <> $1 AND EXISTS (SELECT 1 FROM mochica_bales_handoff h JOIN mochica_bales_lists l2 ON l2.list_key = h.list_key
-        WHERE h.list_key = mochica_bales_rows.list_key AND h.row_key = mochica_bales_rows.row_key AND h.member = $${vi} AND l2.run_at = mochica_bales_rows.run_at AND l2.status IS DISTINCT FROM 'running')
+        WHERE h.list_key = ${T}.list_key AND h.row_key = ${T}.row_key AND h.member = $${vi} AND l2.run_at = ${T}.run_at AND l2.status IS DISTINCT FROM 'running')
         AND COALESCE(assign_name, $${vi}) = $${vi}))`; w[1] = "TRUE"; } }
   // 2つめの項目で絞る（所有者など）（2026-11-22 田中さん「所有者で絞り込みたい」）
   //   架電結果・所有者・SF は「|」でつないで複数選べる（どれかに当たれば出す）（2026-11-22 田中さん「複数選択できるように」）
@@ -13506,15 +13732,15 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   //   リードの出どころ（Bales の leadSources。1件に複数あり、平らにして leadSources.0.name〜4.name に入っている）（2026-11-23 田中さん「リードのでどころでリスト作って」）
   if (Object.hasOwn(BALES_STG, stg) && stg !== "archive") w.push(BALES_STG[stg]);   // アーカイブは上で（カードの分も含めて）
   // 追いかけリスト（2026-11-27 福井さん）：BALES の次回アクションか MOCHICALL の掛け直しの約束が残っている行
-  if (stg === "followup") w.push(followListSql("mochica_bales_rows."));
+  if (stg === "followup") w.push(followListSql(`${T}.`, fx));
   // 今日かけるリスト：その人（col/val）の今日の分の行だけ
   //   人に足したリストから入れた分（ほかのリストの行・ext）も同じ表に出す（2026-11-25）。その行は取り込みの日時をそのリストのもので見る
   if (stg === "today") { const t = await mcBalesToday(listKey, { col, val }); const ext = t && Array.isArray(t.ext) ? t.ext : [];
     p.push(t ? t.keys : []); const a = p.length; p.push(ext.map((x) => String(x[0]))); p.push(ext.map((x) => String(x[1])));
     w[0] = `((list_key=$1 AND run_at=$2 AND row_key = ANY($${a}::text[])) OR ((list_key, row_key) IN (SELECT u.a, u.b FROM unnest($${a + 1}::text[], $${a + 2}::text[]) AS u(a, b))
-      AND run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = mochica_bales_rows.list_key)))`; w[1] = "TRUE"; }
+      AND run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = ${T}.list_key)))`; w[1] = "TRUE"; }
   //   自分のリードソースが無い行は、取り込みに付けたリードソース名（mochica_bales_lists.lead_source）をリード元として見る（2026-11-27）
-  const LSRC = `NULLIF((SELECT l3.lead_source FROM mochica_bales_lists l3 WHERE l3.list_key = mochica_bales_rows.list_key), '')`;
+  const LSRC = `NULLIF((SELECT l3.lead_source FROM mochica_bales_lists l3 WHERE l3.list_key = ${T}.list_key), '')`;
   const srcs = many(src); if (srcs.length) { const sw = []; const names = srcs.filter((x) => x !== "-");
     if (names.length) { p.push(names); sw.push(`(ARRAY[${BALES_SRC_COLS}] && $${p.length}::text[] OR (${SRC_BLANK()} AND ${LSRC} = ANY($${p.length}::text[])))`); }
     if (srcs.includes("-")) sw.push(`(${SRC_BLANK()} AND ${LSRC} IS NULL)`);
@@ -13530,39 +13756,52 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     return "";
   };
   const crW = many(cr).map(crCond).filter(Boolean); if (crW.length) w.push(`(${crW.join(" OR ")})`);
-  const total = Number((await pool.query(`SELECT count(*) FROM mochica_bales_rows WHERE ${w.join(" AND ")}`, p)).rows[0].count);
+  //   件数と、そのページの行は別々に読めるので、同時に流す（2026-12-01）
+  const totalP = factsQ(fx, `SELECT count(*) FROM ${T} WHERE ${w.join(" AND ")}`, [...p]); totalP.catch(() => {});
   p.push(Math.min(Math.max(Number(limit) || 100, 1), 5000)); p.push(Math.max(Number(offset) || 0, 0));
   //   アポ確率の高い順（2026-11-27。前の「優先度順」の代わり。確率がまだ無い行は後ろ）
   const ord = sort === "hot" ? "COALESCE(hot,0) DESC, seq" : sort === "apo" ? "apo_p DESC NULLS LAST, seq" : "seq";
-  const rows = (await pool.query(`SELECT list_key, row_key, data, detail_at IS NOT NULL AS hd, sf->'sum' AS sfs, hot, hot_d, dup_note, dup_n, assign_name, apo_p, apo_why, (${BALES_HID}) AS hid FROM mochica_bales_rows WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p)).rows.map((r) => ({ ...r.data, ...(r.hid ? { lastLeadStageName: "アーカイブ", __balesStage: r.data?.lastLeadStageName || "" } : {}), __k: r.row_key, __l: r.list_key, __apo: r.apo_p == null ? null : Number(r.apo_p), __apoWhy: Array.isArray(r.apo_why) ? r.apo_why : null, __d: r.hd, __dupNote: r.dup_note || "", __dupN: r.dup_n || 0, __as: r.assign_name === BALES_NONE ? "（未割り振り）" : r.assign_name || "", __sf: r.sfs || null, __hot: r.hot == null ? null : { n: r.hot, ...(r.hot_d || {}) } }));
+  //   写しで数えたときは、そのページの行の印だけを写しで選び、中身は元の表から印で引く（並びは選んだ順のまま）
+  const SEL = `SELECT list_key, row_key, data, detail_at IS NOT NULL AS hd, sf->'sum' AS sfs, hot, hot_d, dup_note, dup_n, assign_name, apo_p, apo_why, (${BALES_HID}) AS hid FROM mochica_bales_rows`;
+  let got;
+  if (fx) { const ks = (await factsQ(true, `SELECT list_key, row_key FROM ${T} WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p)).rows;
+    got = ks.length ? await pool.query(`${SEL} JOIN unnest($1::text[], $2::text[]) WITH ORDINALITY AS pk(pl, pr, pi) ON list_key = pk.pl AND row_key = pk.pr ORDER BY pk.pi`, [ks.map((x) => x.list_key), ks.map((x) => x.row_key)]) : { rows: [] }; }
+  else got = await pool.query(`${SEL} WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
+  const rows = got.rows.map((r) => ({ ...r.data, ...(r.hid ? { lastLeadStageName: "アーカイブ", __balesStage: r.data?.lastLeadStageName || "" } : {}), __k: r.row_key, __l: r.list_key, __apo: r.apo_p == null ? null : Number(r.apo_p), __apoWhy: Array.isArray(r.apo_why) ? r.apo_why : null, __d: r.hd, __dupNote: r.dup_note || "", __dupN: r.dup_n || 0, __as: r.assign_name === BALES_NONE ? "（未割り振り）" : r.assign_name || "", __sf: r.sfs || null, __hot: r.hot == null ? null : { n: r.hot, ...(r.hot_d || {}) } }));
+  const total = Number((await totalP).rows[0].count);
   return { total, rows };
 }
 // SF の絞り込みの選択肢：商談の無いリードの状況ごとの件数と、商談あり（受注・失注・進行中）・SF に無いの件数（2026-11-22）
 export async function mcBalesSfValues(listKey) {
-  if (!pool) return { leads: [], won: 0, lost: 0, open: 0, none: 0 }; await ensureMcBales();
+  if (!pool) return { leads: [], won: 0, lost: 0, open: 0, none: 0 }; await ensureMcBales(); await mcBalesFactsCheck(); const T = balesT();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { leads: [], won: 0, lost: 0, open: 0, none: 0 };
   const sn = `COALESCE((sf->'sum'->>'n')::int,0)`;
-  const leads = (await pool.query(`SELECT sf->'sum'->>'status' AS v, count(*) AS n FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 AND dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT} AND ${sn} = 0 AND COALESCE(sf->'sum'->>'status','') <> '' GROUP BY 1 ORDER BY 2 DESC LIMIT 40`, [listKey, l.run_at])).rows.map((r) => ({ v: r.v, n: Number(r.n) }));
-  const c = (await pool.query(`SELECT
+  const lP = factsQ(T === "mochica_bales_facts", `SELECT sf->'sum'->>'status' AS v, count(*) AS n FROM ${T} WHERE list_key=$1 AND run_at=$2 AND dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT} AND ${sn} = 0 AND COALESCE(sf->'sum'->>'status','') <> '' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 40`, [listKey, l.run_at]);
+  const cP = factsQ(T === "mochica_bales_facts", `SELECT
       count(*) FILTER (WHERE ${sn} > 0 AND COALESCE(sf->'sum'->>'won','') = 'true') AS won,
       count(*) FILTER (WHERE ${sn} > 0 AND COALESCE(sf->'sum'->>'won','') <> 'true' AND COALESCE(sf->'sum'->>'lost','') = 'true') AS lost,
       count(*) FILTER (WHERE ${sn} > 0 AND COALESCE(sf->'sum'->>'won','') <> 'true' AND COALESCE(sf->'sum'->>'lost','') <> 'true') AS open,
       count(*) FILTER (WHERE ${sn} = 0 AND COALESCE(sf->'sum'->>'status','') = '') AS none
-    FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 AND dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`, [listKey, l.run_at])).rows[0] || {};
+    FROM ${T} WHERE list_key=$1 AND run_at=$2 AND dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`, [listKey, l.run_at]);
+  const [lq, cq] = await Promise.all([lP, cP]);   // 2つの集計を同時に流す（2026-12-01）
+  const leads = lq.rows.map((r) => ({ v: r.v, n: Number(r.n) })); const c = cq.rows[0] || {};
   return { leads, won: Number(c.won || 0), lost: Number(c.lost || 0), open: Number(c.open || 0), none: Number(c.none || 0) };
 }
 // リードの出どころごとの件数（リスト管理の「出どころ」のカード）。出どころの無いリードは「-」
 export async function mcBalesSources(listKey, { col = "", val = null } = {}) {
-  if (!pool) return []; await ensureMcBales();
+  if (!pool) return []; await ensureMcBales(); await mcBalesFactsCheck(); const T = balesT();
   // col・val を付けると、その人（所有者）のリードだけで数える。val が空文字なら未割り振り（2026-11-23 田中さん「メンバーを選んだらリードソース別のカード」）
   const args = [listKey]; let who = "";
   if (col && val != null) { args.push(String(col).slice(0, 80), String(val)); who = ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3`; }
   const stgSel = `, count(*) FILTER (WHERE ${BALES_STG.active.replace(/data->>/g, "r.data->>")}) AS active, count(*) FILTER (WHERE ${BALES_STG.nurture.replace(/data->>/g, "r.data->>")}) AS nurture`;
-  const base = `FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${who}`;
+  const base = `FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${who}`;
   const more = (x) => ({ ...apoOf(x), active: Number(x.active || 0), nurture: Number(x.nurture || 0) });
   //   自分のリードソースが無い行は、取り込みに付けたリードソース名で数える（2026-11-27。付けていなければ今までどおり「-」）
-  const named = (await pool.query(`SELECT v, count(*) AS n, ${BAPO_SEL}${stgSel} ${base.replace("WHERE", ", LATERAL (SELECT DISTINCT x AS v FROM unnest(ARRAY[" + BALES_SRC_COLS.replace(/data->>/g, "r.data->>") + ", CASE WHEN " + SRC_BLANK("r.") + " THEN NULLIF(l.lead_source,'') END]) x WHERE COALESCE(x,'') <> '') s WHERE")} GROUP BY v ORDER BY 2 DESC LIMIT 200`, args)).rows.map((x) => ({ v: x.v, n: Number(x.n), ...more(x) }));
-  const nr = (await pool.query(`SELECT count(*) AS n, ${BAPO_SEL}${stgSel} ${base} AND ${SRC_BLANK("r.")} AND COALESCE(l.lead_source,'') = ''`, args)).rows[0]; const none = Number(nr.n);
+  //   名前のある出どころと、出どころの無い件数は別の集計なので、同時に流す（2026-12-01）
+  const [nq, nrq] = await Promise.all([factsQ(T === "mochica_bales_facts", `SELECT v, count(*) AS n, ${BAPO_SEL}${stgSel} ${base.replace("WHERE", ", LATERAL (SELECT DISTINCT x AS v FROM unnest(ARRAY[" + BALES_SRC_COLS.replace(/data->>/g, "r.data->>") + ", CASE WHEN " + SRC_BLANK("r.") + " THEN NULLIF(l.lead_source,'') END]) x WHERE COALESCE(x,'') <> '') s WHERE")} GROUP BY v ORDER BY 2 DESC, 1 LIMIT 200`, args),
+    factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}${stgSel} ${base} AND ${SRC_BLANK("r.")} AND COALESCE(l.lead_source,'') = ''`, args)]);
+  const named = nq.rows.map((x) => ({ v: x.v, n: Number(x.n), ...more(x) }));
+  const nr = nrq.rows[0]; const none = Number(nr.n);
   return none ? [...named, { v: "-", n: none, ...more(nr) }] : named;
 }
 // MOCHICALL へ引き継ぐナーチャリング（2026-11-25 福井さん「ジャッジ・コネクト情報・営業フォロー・次回アクション設定のリードは
@@ -13591,40 +13830,43 @@ export async function mcNurtureTargets(listKey, col) {
           AND COALESCE(r.data->>('nextActions.' || i || '.isDone'), 'false') <> 'true'))`, [listKey, l.run_at, col])).rows;
 }
 export async function mcBalesValues(listKey, col, { stg = "", blank = false } = {}) {
-  if (!pool) return []; await ensureMcBales();
+  if (!pool) return []; await ensureMcBales(); await mcBalesFactsCheck(); const T = _factsOn && balesFactHas(col) ? "mochica_bales_facts" : "mochica_bales_rows";
   // stg（ステージ別）を付けると、その分だけ数える（メンバー別の「残りの架け先」＝active）
-  return (await pool.query(`SELECT ${colX(col, "$2", "r.")} AS v, count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
-    WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') <> '' GROUP BY 1 ORDER BY 2 DESC LIMIT 60`, [listKey, String(col).slice(0, 80)])).rows.map((r) => ({ v: r.v, n: Number(r.n), ...apoOf(r), ...hotOf(r) }));
+  return (await factsQ(T === "mochica_bales_facts", `SELECT ${colX(col, "$2", "r.")} AS v, count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+    WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') <> '' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 60`, [listKey, String(col).slice(0, 80)])).rows.map((r) => ({ v: r.v, n: Number(r.n), ...apoOf(r), ...hotOf(r) }));
 }
 // その項目が空のもの（所有者がいない＝未割り振り）の件数（2026-11-23 田中さん「未割り振りのカードを」）
 export async function mcBalesBlankCount(listKey, col, { stg = "", full = false } = {}) {
-  if (!pool) return 0; await ensureMcBales();
-  const x = (await pool.query(`SELECT count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+  if (!pool) return 0; await ensureMcBales(); await mcBalesFactsCheck(); const T = _factsOn && balesFactHas(col) ? "mochica_bales_facts" : "mochica_bales_rows";
+  const x = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
     WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') = ''`, [listKey, String(col).slice(0, 80)])).rows[0];
   return full ? { n: Number(x.n), ...apoOf(x), ...hotOf(x) } : Number(x.n);
 }
 // ステージ別の件数（ナーチャリング・リサイクル・アーカイブ・残りの架け先）
 export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
-  if (!pool) return {}; await ensureMcBales();
+  if (!pool) return {}; await ensureMcBales(); await mcBalesFactsCheck();
+  const fx = _factsOn && (!col || balesFactHas(col)); const T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
   const sel = Object.entries(BALES_STG).map(([k, c]) => { const cc = c.replace(/data->>/g, "r.data->>"); return `count(*) FILTER (WHERE ${cc}) AS ${k}, count(*) FILTER (WHERE ${cc} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${cc} AND ${BCALLED}) AS ${k}_called`; }).join(", ") + `, count(*) FILTER (WHERE ${BAPO}) AS total_apo, count(*) FILTER (WHERE ${BCALLED}) AS total_called`
     // ホット度ごと（すべてのリードの隣のカード）（2026-11-23 田中さん）。コールドは判定前も含む（表の「コールドだけ」と同じ）
     + Object.entries({ hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" }).map(([k, c]) => `, count(*) FILTER (WHERE ${c}) AS h_${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS h_${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS h_${k}_called`).join("")
     // 追いかけリスト（2026-11-27 福井さん）：メンバーの画面のカード。1人分を見るときだけ数える（全員分だと重いため）
     //   件数だけ（アポ率は出さない。同じ式を何度も数えると重くなるため）
-    + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.")}) AS followup` : "");
-  const r = (await pool.query(`SELECT ${sel}, count(*) AS total FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey])).rows[0] || {};
+    + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.", fx)}) AS followup` : "");
+  //   アーカイブの中のカードの分は別の集計なので、先に流し始めておく（順に流すと2本分待たせる）（2026-12-01）
+  const hP = factsQ(fx, `SELECT count(*) AS n, ${BAPO_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${BALES_HID}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey]).catch(() => ({ rows: [{}] }));
+  const r = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey])).rows[0] || {};
   const o = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v)]));
   // その人のかけるリストに追加した会社（ほかのリストの会社）も、その人の件数に足す（2026-11-25 福井さん）。表（mcBalesRows）と同じ数え方。added＝その件数
   if (col && isOwnCol(col) && val != null && String(val) !== "" && listKey === await mcBalesMainKey()) {
-    const a = (await pool.query(`SELECT ${sel}, count(*) AS total FROM mochica_bales_handoff h JOIN mochica_bales_lists l ON l.list_key = h.list_key AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'
-      JOIN mochica_bales_rows r ON r.list_key = l.list_key AND r.run_at = l.run_at AND r.row_key = h.row_key
+    const a = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM mochica_bales_handoff h JOIN mochica_bales_lists l ON l.list_key = h.list_key AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'
+      JOIN ${T} r ON r.list_key = l.list_key AND r.run_at = l.run_at AND r.row_key = h.row_key
       WHERE h.member = $2 AND COALESCE(r.assign_name, h.member) = $2 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND r.ng IS NOT TRUE AND NOT ${BALES_OUT}`, [listKey, String(val)])
       .catch((e) => { console.warn("[mcBales] かけるリストに追加した会社を数えられませんでした", e.message); return { rows: [{}] }; })).rows[0] || {};
     for (const [k, v] of Object.entries(a)) o[k] = (o[k] || 0) + Number(v || 0);
     o.added = Number(a.total || 0);
   }
   // アーカイブの中のカードの分も、アーカイブの件数に足す（kinbot の中ではアーカイブ扱い）
-  const h = (await pool.query(`SELECT count(*) AS n, ${BAPO_SEL} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${BALES_HID}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey]).catch(() => ({ rows: [{}] }))).rows[0] || {};
+  const h = (await hP).rows[0] || {};
   o.archive = (o.archive || 0) + Number(h.n || 0); o.archive_apo = (o.archive_apo || 0) + Number(h.apo || 0); o.archive_called = (o.archive_called || 0) + Number(h.called || 0);
   return o;
 }
@@ -13654,17 +13896,19 @@ const SRC_BLANK = (a = "") => `COALESCE(array_to_string(ARRAY[${BALES_SRC_COLS.r
 const UNI_MAX_AGE = 30 * 60 * 1000;   // 重複のまとめ・取り込み直しのほかに、30分たったら念のため作り直す
 let _uniBusy = null;
 export async function mcBalesUniEnsure() {
-  if (!pool) return null; await ensureMcBales();
+  if (!pool) return null; await ensureMcBales(); await mcBalesFactsCheck();
   const sig = (await pool.query(`SELECT COALESCE(string_agg(list_key || '@' || COALESCE(run_at::text,'') || '#' || COALESCE(count,0), '|' ORDER BY list_key), '') AS s FROM mochica_bales_lists WHERE status IS DISTINCT FROM 'running'`)).rows[0].s;
   const cur = (await pool.query(`SELECT sig, made_at, raw, uni FROM mochica_bales_uni_sig WHERE id=1`)).rows[0];
   if (cur && cur.sig === sig && Date.now() - new Date(cur.made_at).getTime() < UNI_MAX_AGE) return cur;
-  if (_uniBusy) return _uniBusy;
+  //   取り込みが変わっていない（印が同じ）のに30分たっただけのときは、前の控えのまま返して待たせず、裏で作り直す（2026-12-01 福井さん「表示を0.5秒以内に」）
+  const soft = !!cur && cur.sig === sig;
+  if (_uniBusy) return soft ? cur : _uniBusy;
   _uniBusy = (async () => {
-    const main = await mcBalesMainKey();
+    const main = await mcBalesMainKey(); const T = balesT();   // 会社名と電話だけ読めばよいので、細い写しがあればそちらで読む
     // 残す行の順：主のリスト（Bales の全部）→ ほかの Bales → CSV・SF。同じ種類の中は新しい取り込みを先に
     const rows = (await pool.query(`SELECT r.list_key, r.row_key, COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co,
         COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel
-      FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+      FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
       WHERE l.status IS DISTINCT FROM 'running'
       ORDER BY (l.list_key = $1) DESC, (COALESCE(l.src,'') NOT IN ('csv','sf')) DESC, l.run_at DESC NULLS LAST, (r.dup_of IS NULL) DESC, r.seq`, [main])).rows;
     // 会社名の鍵か電話のどちらかが同じなら同じ会社（つながったものは全部1つに）。先に出た行が残る
@@ -13685,18 +13929,24 @@ export async function mcBalesUniEnsure() {
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
     return { sig, made_at: new Date(), raw: rows.length, uni: reps.length };
   })().finally(() => { _uniBusy = null; });
+  if (soft) { _uniBusy.catch((e) => console.warn("[mcBales] 統合リードの控えを作り直せませんでした（前の控えを使い続けます）:", e.message)); return cur; }
   return _uniBusy;
 }
 // 5段の件数。温度・ステージは統合リードと同じ行の集まりで数える
 export async function mcBalesTiers() {
   if (!pool) return null; await ensureMcBales();
-  const meta = await mcBalesUniEnsure();
+  const meta = await mcBalesUniEnsure(); const T = balesT();
   const apoSel = (k, c) => `count(*) FILTER (WHERE ${c}) AS ${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS ${k}_called`;
   const parts = [["h_hot", "r.hot >= 3"], ["h_warm", "r.hot = 2"], ["h_cold", "COALESCE(r.hot,0) <= 1"], ...Object.entries(BALES_TIER).map(([k, c]) => [`s_${k}`, c.replace(/data->>/g, "r.data->>")])]
     .map(([k, c]) => apoSel(k, c)).join(", ");
-  const t = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
-    FROM mochica_bales_uni u JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
-  const o = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Number(v || 0)]));
+  //   統合リード・架けるリスト・取り込みごとの3つは別々の集計なので、同時に流す（順に流すと3本分待たせる）（2026-12-01 福井さん「表示を0.5秒以内に」）
+  const tP = factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
+    FROM mochica_bales_uni u JOIN ${T} r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`);
+  const perP = factsQ(T === "mochica_bales_facts", `SELECT l.list_key, count(*) AS raw, count(u.row_key) AS kept, count(*) FILTER (WHERE ${SRC_BLANK("r.")}) AS src_blank
+    FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+    LEFT JOIN mochica_bales_uni u ON u.list_key = r.list_key AND u.row_key = r.row_key
+    WHERE l.status IS DISTINCT FROM 'running' GROUP BY l.list_key`);
+  tP.catch(() => {}); perP.catch(() => {});   // 先に片方が失敗しても、もう片方の失敗が「受け取り手なし」にならないように（失敗は下の await で投げる）
   // 架けるリスト（2026-11-30 福井さん「MQL・かけられる・ICP 適合をまとめて架けるリストに。段で見るの総合リードも架けるリストに」）：
   //   統合リードのうち、流れ（server/mcflow.js）で架けるリストまで進んだ行。温度・ステージも同じ行の集まりで数え、mql に入れて返す（名前は前の画面に合わせて残す）。
   //   外す条件は切り口タブの「条件を直す」で管理者が選ぶ。アーカイブ・リサイクル・お断りなどを外すと、ナーチャリング・リサイクル・アーカイブの数は小さくなる（前に段3で数えたときと同じ）。
@@ -13705,16 +13955,15 @@ export async function mcBalesTiers() {
   try {
     await ensureMcFlowRows(); await mcFlowFresh();
     const fm = (await pool.query(`SELECT made_at FROM mc_flow_meta WHERE id=1`)).rows[0];
-    const ct = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
+    const ct = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
       FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}
-      JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
+      JOIN ${T} r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
     mql = { ...Object.fromEntries(Object.entries(ct).map(([k, v]) => [k, Number(v || 0)])), made_at: fm ? fm.made_at : null };
   } catch (e) { console.warn("[mcBales] MQL 適合リストを数えられませんでした（統合リードだけ出します）", e.message); }
+  const t = (await tP).rows[0] || {};
+  const o = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Number(v || 0)]));
   // 取り込みごと：生の件数・統合リードに残った件数・自分のリードソースが無い件数（取り込みのリードソース名を使う行）
-  const per = (await pool.query(`SELECT l.list_key, count(*) AS raw, count(u.row_key) AS kept, count(*) FILTER (WHERE ${SRC_BLANK("r.")}) AS src_blank
-    FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
-    LEFT JOIN mochica_bales_uni u ON u.list_key = r.list_key AND u.row_key = r.row_key
-    WHERE l.status IS DISTINCT FROM 'running' GROUP BY l.list_key`)).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank) }));
+  const per = (await perP).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank) }));
   const raw = per.reduce((a, x) => a + x.raw, 0);
   return { ...o, raw, merged: Math.max(0, raw - o.total), per, made_at: meta && meta.made_at, mql };
 }

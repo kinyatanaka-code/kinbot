@@ -686,6 +686,8 @@
   go(location.hash.slice(1) || "mtg");
   // 下の段：頭文字の丸アイコン・名前・設定（歯車）・ログアウト（kinbot と同じ作り）
   fetch("/api/me", { credentials: "include" }).then((r) => r.json()).then((me) => {
+    // 読み取りの控え（public/mcsnap.js）はログインした人ごと。前にこのブラウザを使った人と違えば、前の人の控えを消して、出ている画面を読み直す（2026-12-01）
+    if (window.mcSnap && me && me.username && window.mcSnap.setUser(me.username) && location.hash === "#list" && window.mcBalesView) window.mcBalesView();
     // kincall だけのアカウント（インターン）は、ほかの MOCHICA の画面を開けないので架電だけを出す（2026-11-16）
     // インターン生（kincall だけ・MOCHICA のインサイド8名）は架電・アポイントと設定だけを出す（2026-11-16・11-18・11-30）。設定は Google・Zoom の連携に使う
     if (me && (me.kincallOnly || me.mcIntern)) { window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(location.hash.slice(1) === "apo" ? "apo" : "call"); }
@@ -710,5 +712,5 @@
       document.getElementById("mcImpBack").addEventListener("click", async () => { try { const r = await fetch("/api/impersonate/stop", { method: "POST" }); if (!r.ok) throw new Error("元のアカウントに戻れませんでした。いったんログアウトして入り直してください"); location.reload(); } catch (e) { alert(e.message); } });
     }
   }
-  const lo = $("logout"); if (lo) lo.addEventListener("click", async (e) => { e.preventDefault(); await fetch("/api/logout", { method: "POST" }); location.href = "/login.html"; });
+  const lo = $("logout"); if (lo) lo.addEventListener("click", async (e) => { e.preventDefault(); if (window.mcSnap) window.mcSnap.signOut(); await fetch("/api/logout", { method: "POST" }); location.href = "/login.html"; });
 })();

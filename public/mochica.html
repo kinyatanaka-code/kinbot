@@ -503,7 +503,7 @@
     <!-- 架電（テレアポ）：DOC の kincall とは別に新しく作った画面（2026-11-16）。中身は mccall.js -->
     <section data-pane="call" hidden><div id="mcCallView"><div class="mc-note">読み込んでいます…</div></div></section>
     <!-- ダッシュボードは別ページ（mcdash.html）を中に開く。画面の部品の名前がぶつからないようにするため（2026-11-17） -->
-    <section data-pane="dash" hidden><iframe id="mcDashFrame" title="ダッシュボード" data-src="/mcdash.html?v=20261130ins" style="width:100%;height:calc(100vh - 96px);min-height:600px;border:0;background:transparent;display:block"></iframe></section>
+    <section data-pane="dash" hidden><iframe id="mcDashFrame" title="ダッシュボード" data-src="/mcdash.html?v=20261201fct" style="width:100%;height:calc(100vh - 96px);min-height:600px;border:0;background:transparent;display:block"></iframe></section>
     <!-- MOCHICALL で取ったアポの一覧（2026-11-26 福井さん）。中身は mccall.js の mcApoView が入れる -->
     <section data-pane="apo" hidden><div id="mcApoBox" class="mca"></div></section>
     <!-- 顧客リスト（2026-11-30 福井さん）。中身は mccust.js の mcCustView が入れる -->
@@ -523,10 +523,12 @@
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
   <!-- 記録を後から直す・CSV でまとめて直す・リストの整理（2026-12-01 第4段）。ほかの画面が呼ぶので先に読む -->
   <script src="/mcfix.js?v=20261201fix"></script>
+  <!-- 読み取りの控え（前回の答えをすぐ出す）。リスト管理より先に読む（2026-12-01 福井さん「表示を0.5秒以内に」） -->
+  <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
-  <script src="/mcbales.js?v=20261201mv"></script>
-  <script src="/mcflow.js?v=20261201gp"></script>
-  <script src="/mccuts.js?v=20261201cr"></script>
+  <script src="/mcbales.js?v=20261202fct"></script>
+  <script src="/mcflow.js?v=20261202fct"></script>
+  <script src="/mccuts.js?v=20261202fct"></script>
   <script src="/mctodayana.js?v=20261201tf"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
@@ -535,12 +537,12 @@
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->
   <script src="/mcusage.js?v=20261127use"></script>
-  <script src="/mccall.js?v=20261201aml"></script>
+  <script src="/mccall.js?v=20261202fct"></script>
   <!-- MOCHICALL の使い方・機能の案内（右上のボタンと、初めての人への自動の案内）。mccall.js が置いた部品を使うので、その後に読む（2026-11-23 福井さん） -->
   <script src="/mctour.js?v=20261130cut3"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261130sffx"></script>
   <script src="/mccust.js?v=20261201cs"></script>
-  <script src="/mochica.js?v=20261130gl"></script>
+  <script src="/mochica.js?v=20261202fct"></script>
 </body>
 </html>

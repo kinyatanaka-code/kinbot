@@ -22,7 +22,22 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  const rawApi = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  // 読み取りは、このブラウザの控え（public/mcsnap.js）をまず返す（2026-12-01 福井さん「表示をいつも0.5秒以内に」）。
+  //   控えが少し古ければ裏で読み直し、答えが変わっていたら、いま出している画面を出し直す（下の softRedraw）。
+  //   控えるのは件数と表の1ページだけ。取り込みの進み具合・まとめ読み（5000件）・作り直し（rebuild）は、いつも新しく読む。
+  //   割り振り・取り込みなど中身を変える操作（GET 以外）をしたら、控えを全部捨てる（古い数を出さないため）
+  const SNAP_RE = /^\/api\/(mochica\/bales\/(lists(\/[^/?]+\/(stages|sources|values|sf-values|today|rows))?|feeds|tiers|members)|mccall\/(readiness|cuts\/groups|today-mode))(\?|$)/;
+  const used = new Set();   // いま出している画面が読んだもの（これが変わったときだけ出し直す）
+  const api = async (u, o = {}) => {
+    const S = window.mcSnap; if (!S) return rawApi(u, o);
+    if (o.method && String(o.method).toUpperCase() !== "GET") { S.clear(); try { return await rawApi(u, o); } finally { S.clear(); } }
+    if (/[?&]rebuild=1/.test(u)) { try { return await rawApi(u, o); } finally { S.clear(); } }   // 今日かけるリストの作り直しは、読み取りの形でも中身が変わる
+    const lim = /[?&]limit=(\d+)/.exec(u);
+    if (!SNAP_RE.test(u) || /[?&]fresh=1/.test(u) || (lim && Number(lim[1]) > 200)) return rawApi(u, o);
+    used.add(u);
+    return S.get(u, { skip: u === "/api/mochica/bales/lists" ? (j) => (j.items || []).some((l) => l.status === "running") : null });
+  };
   const dt = (s) => { if (!s) return ""; const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   const balesNext = (d = {}) => { const m = new Map(); for (const [k, v] of Object.entries(d || {})) { const r = /^nextActions\.(\d+)\.(.+)$/.exec(k); if (!r) continue; const i = Number(r[1]); if (!m.has(i)) m.set(i, { i }); m.get(i)[r[2]] = v; } const s = (v) => (v == null ? "" : String(v).trim()); const xs = [...m.values()].filter((x) => String(x.isDone) !== "true").sort((a, b) => a.i - b.i).map((x) => { const reservedAt = s(x.reservedAt), p = reservedAt ? Date.parse(reservedAt) : NaN; return { reservedAt, t: Number.isFinite(p) ? p : null, name: s(x.name) || s(x["actionType.name"]) || s(x.actionTypeName), comment: s(x.content) || s(x.comment) || s(x.memo) || s(x.note) || s(x.body) || s(x.text), owner: s(x["owner.name"]) || s(x.ownerName) }; }); const timed = xs.filter((x) => x.t != null).sort((a, b) => a.t - b.t); return timed[0] || xs.find((x) => x.comment || x.name) || null; };
   const nxTextOf = (d) => { const nx = balesNext(d); return nx ? [nx.reservedAt ? fmt(nx.reservedAt) : "", nx.name, nx.comment].filter(Boolean).join(" ") : ""; };
@@ -160,6 +175,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   window.addEventListener("popstate", () => { if (mode === "list" || mode === "stage" || mode === "member" || mode === "mview") goHome(true); });
   function draw() {
     const root = $("mcBalesView"); if (!root) return;
+    used.clear(); used.add("/api/mochica/bales/lists"); used.add("/api/mochica/bales/feeds");
     if (mode === "list" && cur && (lists.some((l) => l.list_key === cur) || feeds.some((f) => f.feed === cur))) {
       root.innerHTML = `<div class="bl-one"><div class="bl-main" id="blMain"><button type="button" class="bl-back" data-home>‹ リスト管理に戻る</button><div class="mc-note">読み込んでいます…</div></div></div>`;
       root.querySelector("[data-home]").addEventListener("click", () => goHome());
@@ -1067,5 +1083,24 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${diag.cands.length ? `<div class="bl-dl">${diag.cands.map((c) => `<div>${esc(c.ep)} … ${c.n}件${c.total != null ? `／全${c.total}` : ""}${c.pager ? `（めくり：${esc(c.pager)}）` : "（めくり方不明）"}<small>${esc(c.keys.join(", "))}</small></div>`).join("")}</div>` : ""}
       ${diag.seen.length ? `<details><summary>見えた通り道（${diag.seen.length}）</summary><div class="bl-dl">${diag.seen.map((x) => `<div>${esc(x.ep)} <small>${x.status || ""} ${esc(x.ct)} ${x.len >= 0 ? x.len + "文字" : ""} ${x.arr >= 0 ? "並び" + x.arr : ""}</small></div>`).join("")}</div></details>` : ""}</div>`;
   }
+  // 控えを出したあとで、裏で読み直した答えが前とちがっていたら、いまの画面を出し直す（2026-12-01）。
+  //   見ている途中でじゃましないよう、窓（リードの中身・割り振りなど）を開いている間・入力している間・切り口タブを使っている間は待つ。
+  //   出し直しても、スクロールの位置（ページと表の中）は元のままにする
+  let redrawT = 0;
+  function softRedraw() {
+    clearTimeout(redrawT);
+    const root = $("mcBalesView"); if (!root || root.closest("[hidden]")) return;   // 見えていないときは、次に開いたときに新しい控えで出る
+    const ae = document.activeElement;
+    const busy = document.querySelector(".bl-sheet-bg, .bl-thpop") || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && (root.contains(ae) || ($("mcHeadList") && $("mcHeadList").contains(ae))));
+    if (busy) { redrawT = setTimeout(softRedraw, 1500); return; }
+    if (mode === "home" && homeTab === "cuts") return;   // 切り口タブは自分で読み直す（条件を作っている途中の画面を消さない）
+    const y = window.scrollY, inner = [...root.querySelectorAll("*")].filter((el) => el.scrollTop || el.scrollLeft).map((el) => [el.className, el.scrollTop, el.scrollLeft]);
+    root.style.minHeight = root.offsetHeight + "px";   // 出し直す一瞬にページが縮んで、スクロールが跳ねないように
+    const back = () => requestAnimationFrame(() => { root.style.minHeight = "";
+      for (const [cls, top, left] of inner) { const el = cls && [...root.querySelectorAll("*")].find((x) => x.className === cls); if (el) { el.scrollTop = top; el.scrollLeft = left; } }
+      if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); });
+    load().then(back, back);
+  }
+  if (window.mcSnap) window.mcSnap.on((urls) => { for (const u of urls) if (used.has(u)) { softRedraw(); return; } });
   window.mcBalesView = load;
 })();
