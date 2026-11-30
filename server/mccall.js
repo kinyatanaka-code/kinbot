@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { callbackBoard } from "./mccallback.js";
 import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, mergeZoomDup, startZoomSync, spokenText, spokenData } from "./mchist.js";   // リードの過去アプローチを BALES・SF・Zoom Phone・DOC から集める（2026-11-20）
 import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMany, connectionInfo as sfConnInfo, describeObject, sfCreateRecord, sfUserIdByEmail,
-  convertLead, convertedLeadStatuses, findLeadField, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
+  convertLead, convertedLeadStatuses, findLeadField, createAccount, createContact, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
 import { judgeHot } from "./mchot.js";
 import { needDigest, looksTemplate } from "./mcneed.js";   // ひと目での採用ニーズを、失注理由と採用の数字だけにする（2026-11-26 福井さん）
 import { lookupMynaviFree, gbizFor } from "./mcresearch.js";   // マイナビの調べも AI・有料の検索を使わない（2026-11-20 福井さん）
@@ -4924,7 +4924,55 @@ export function registerMcCall(app, deps) {
     return { ok: true };
   }
   // SF のエラーの文を短く（「FIELD_CUSTOM_VALIDATION_EXCEPTION: 〜」の〜の部分が、SF の入力規則で決めた日本語の理由）
-  const sfWhy = (e) => { const m = String((e && e.message) || e || ""); const j = m.match(/(?:FIELD_CUSTOM_VALIDATION_EXCEPTION|REQUIRED_FIELD_MISSING|INVALID_[A-Z_]+)[:：]\s*([^\/\]"]+)/); return (j ? j[1] : m.replace(/^SF lead convert:\s*/, "")).trim().slice(0, 200); };
+  //   SOAP（XML）の応答は「'」が「&apos;」のまま来るので、記号に戻してから出す（「You&apos;re creating〜」と出ていた。2026-11-30）
+  //   重複で止めたときの理由（dupStop）は、どうすればいいかまで書いてあるので切らない
+  const unXml = (s) => String(s || "").replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const sfWhy = (e) => { const m = unXml((e && e.message) || e || ""); if (e && e.dupStop) return m.slice(0, 500); const j = m.match(/(?:FIELD_CUSTOM_VALIDATION_EXCEPTION|REQUIRED_FIELD_MISSING|INVALID_[A-Z_]+)[:：]\s*([^\/\]"]+)/); return (j ? j[1] : m.replace(/^SF lead convert:\s*/, "")).trim().slice(0, 200); };
+  // 重複ルールで止められたときのコンバート（2026-11-30 福井さん「一光電機の立ち上げが重複で止まった」）。
+  //   SF の重複ルールが「ブロック」だと、重複を許す指定（allowSave）を付けても通らない。
+  //   コンバートが新しい取引先・取引先責任者を作ろうとして止められるので、先に入れ先（MOCHICA の取引先と責任者）を決めてから、そこへコンバートする。
+  //   ① 同じ名前の MOCHICA の取引先があれば、そこへ。責任者もメール（メールが無ければ姓）で同じ人がいれば、その人へ付ける
+  //   ② 無ければ、MOCHICA の取引先と責任者をこちらで作ってから、そこへ付ける（途中で止まっても、やり直したときに ① で使い回すので増えていかない）
+  //   ③ それでもだめなら、これまでどおり重複を許して作る
+  //   DOC の取引先には付けない（MOCHICA の商談が DOC の取引先にぶら下がらないように。これまでと同じ）
+  async function convertDup(owner, args, leadId) {
+    const ld = ((await sfQuery(owner, `SELECT Company, LastName, FirstName, Email, Phone, Title, Website, Street, City, State, PostalCode FROM Lead WHERE Id='${idOnly(leadId)}'`)).records || [])[0] || {};
+    const steps = [];   // どこで止められたか（全部だめだったとき、理由に添える）
+    const tryConv = async (label, a) => { try { return await convertLead(owner, a); } catch (e) { if (!e.duplicate) throw e; steps.push(label); return null; } };
+    const made = {};
+    let accId = ((((await sfQuery(owner, `SELECT Id FROM Account WHERE Name='${soqlStr(ld.Company)}' AND RecordType.Name='Mochica' ORDER BY LastModifiedDate DESC LIMIT 1`).catch(() => ({}))).records || [])[0]) || {}).Id || "";
+    if (!accId && ld.Company) {
+      try {
+        const rt = ((((await sfQuery(owner, `SELECT Id FROM RecordType WHERE SobjectType='Account' AND Name='Mochica' AND IsActive=true LIMIT 1`)).records || [])[0]) || {}).Id;
+        if (!rt) throw new Error("MOCHICA の取引先の種類（レコードタイプ）が見つかりません");
+        const r = await createAccount(owner, { Name: ld.Company, RecordTypeId: rt, Phone: ld.Phone, Website: ld.Website,
+          BillingStreet: ld.Street, BillingCity: ld.City, BillingState: ld.State, BillingPostalCode: ld.PostalCode }, { allowDuplicate: true });
+        accId = (r && (r.id || r.Id)) || "";
+        if (accId) { made.accountId = accId; console.log(`[mccall] 重複のため、MOCHICA の取引先を先に作った：${ld.Company} ${accId}`); }
+      } catch (e) { steps.push(`MOCHICA の取引先を作れない（${sfWhy(e).slice(0, 120)}）`); }
+    }
+    if (accId) {
+      const mail = String(ld.Email || "").trim().toLowerCase();
+      const cs = (await sfQuery(owner, `SELECT Id, Email, LastName FROM Contact WHERE AccountId='${idOnly(accId)}' ORDER BY LastModifiedDate DESC LIMIT 200`).catch(() => ({}))).records || [];
+      // メールがあるときはメールだけで同じ人と決める（姓だけだと、同じ姓の別の人に付けてしまうため）
+      const hit = mail ? cs.find((c) => String(c.Email || "").trim().toLowerCase() === mail) : (ld.LastName ? cs.find((c) => String(c.LastName || "").trim() === String(ld.LastName).trim()) : null);
+      let conId = (hit && hit.Id) || "";
+      if (!conId && ld.LastName) {
+        try {
+          const r = await createContact(owner, { accountId: accId, lastName: ld.LastName, firstName: ld.FirstName, title: ld.Title, email: ld.Email, phone: ld.Phone, allowDuplicate: true });
+          conId = (r && (r.id || r.Id)) || "";
+          if (conId) made.contactId = conId;
+        } catch (e) { steps.push(`取引先責任者を作れない（${sfWhy(e).slice(0, 120)}）`); }
+      }
+      const r = await tryConv("MOCHICA の取引先へ付けても重複", { ...args, accountId: accId, ...(conId ? { contactId: conId } : {}) });
+      if (r) return { ...r, made };
+    }
+    const r = await tryConv("重複を許しても重複（SF の重複ルールが「ブロック」）", { ...args, allowDuplicate: true });
+    if (r) return { ...r, made };
+    const err = new Error(`SF に同じ会社か担当者（${[ld.Company, ld.Email].filter(Boolean).join("・")}）がすでにあり、SF の重複ルールで止められました。DOC の取引先・取引先責任者かもしれません。SF でリードを開いて「コンバート」から既存の取引先・取引先責任者を選んで立ち上げるか、SF の管理者に重複ルールを確かめてもらってください（${steps.join("／")}）`);
+    err.dupStop = true;
+    throw err;
+  }
   async function sfLaunch(logId, opt = {}) {
     if (launching.has(logId)) return { ok: false, reason: "いま立ち上げているところです。少し待ってから開き直してください" };
     launching.add(logId);
@@ -4989,15 +5037,18 @@ export function registerMcCall(app, deps) {
       try { conv = await convertLead(owner, args); }
       catch (e) {
         if (!e.duplicate) throw e;
-        // 重複ルールで止められたら、同じ名前の MOCHICA の取引先があればそこへ付ける。無ければ重複を許して作る（DOC の取引先には付けない）
-        const acc = ((await sfQuery(owner, `SELECT Id FROM Account WHERE Name='${soqlStr(lead.Company)}' AND RecordType.Name='Mochica' ORDER BY LastModifiedDate DESC LIMIT 1`).catch(() => ({}))).records || [])[0];
-        conv = await convertLead(owner, acc ? { ...args, accountId: acc.Id } : { ...args, allowDuplicate: true });
+        conv = await convertDup(owner, args, lead.Id);   // 重複ルールで止められたら、MOCHICA の取引先・責任者を決めてからそこへ付ける
       }
       // 「立ち上げた」と言う前に、SF に商談ができたかをリードから確かめる（商談の番号が返らないことがあるため）
       const after = ((await sfQuery(owner, `SELECT ConvertedOpportunityId, ConvertedAccountId FROM Lead WHERE Id='${idOnly(lead.Id)}'`)).records || [])[0] || {};
       const oppId = after.ConvertedOpportunityId || (conv && conv.opportunityId) || "";
       const opp = oppId ? ((await sfQuery(owner, `SELECT Id, Name, StageName, Owner.Name FROM Opportunity WHERE Id='${idOnly(oppId)}'`)).records || [])[0] : null;
       if (!opp) return ng("リードはコンバートされましたが、商談が見つかりません。SF で取引先を確かめてください", { converted: true, accountId: after.ConvertedAccountId || "" });
+      // 重複のためにこちらで先に作った取引先・責任者は、作った人（代理のアカウントのこともある）が持ち主になっている。
+      //   ふつうのコンバートと同じく担当 FS を持ち主にする（作るときに FS にすると、作った人が触れなくなりコンバートできないことがあるため、あとで変える）
+      const made = (conv && conv.made) || {};
+      if (made.accountId) await fill("取引先の所有者", () => sfUpdateRecord(owner, "Account", made.accountId, { OwnerId: fsUserId }));
+      if (made.contactId) await fill("取引先責任者の所有者", () => sfUpdateRecord(owner, "Contact", made.contactId, { OwnerId: fsUserId }));
       await fill("初回商談対応者", () => setFirstFs(owner, opp.Id, f.fs.name, fsUserId));
       await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoAppText(g, setterName, f.team)));
       const inst = String((conv && conv.instanceUrl) || "").replace(/\/+$/, "");
