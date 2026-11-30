@@ -60,7 +60,10 @@ const 操作名 = [
   [/^POST \/api\/teleapo\/diagnose$/, "テレアポ診断を実行"],
   [/^POST \/api\/teleapo\/aggregate$/, "テレアポ診断を集計"],
 ];
-const MCP操作名 = { mochica_miitel_import: "MCPでMiiTelの会議を取り込み", sf_update: "MCPでSFを更新", sf_create: "MCPでSFに作成" };
+const MCP操作名 = { mochica_miitel_import: "MCPでMiiTelの会議を取り込み", sf_update: "MCPでSFを更新", sf_create: "MCPでSFに作成",
+  // MOCHICALL の管理の道具（2026-11-30 福井さん Item 17）：管理者だけの道具なので、読むだけのものも「だれがいつ呼んだか」を残す
+  mochicall_fill_stats: "MCPで充足率を確認", mochicall_mql: "MCPでMQLを確認・読み直し", mochicall_sf_launch_trial: "MCPでSF立ち上げの試しを確認",
+  mochicall_usage: "MCPで使われ方を確認", mochicall_people: "MCPで名簿を確認・登録", mochicall_flow: "MCPで流れ7段を確認" };
 export const MCP監査対象 = new Set(Object.keys(MCP操作名));
 
 function 名前を付ける(method, path) {

@@ -33,7 +33,46 @@ export const SHOBO_TOOLS = [
     inputSchema: { type: "object", properties: { from: { type: "string", description: "開始日 YYYY-MM-DD（省略で今月1日）" }, to: { type: "string", description: "終了日 YYYY-MM-DD（省略で今日）" }, caller: { type: "string", description: "かけた人のメール" }, outcome: { type: "string", description: "結果でしぼる（apo・reject など）" }, list: { type: "number", description: "リスト id" }, q: { type: "string", description: "会社名・メモの一部" }, limit: { type: "number", description: "最大件数（既定300・最大2000）" } } } },
   { name: "mochicall_lists", description: "MOCHICALL のリストの現状（読み取り）。リストごとに、リード数・済み・まだ・今日かける予定・アポ数・最後にかけた日・メンバー。",
     inputSchema: { type: "object", properties: { closed: { type: "boolean", description: "閉じたリストも含める" } } } },
+  // ---- MOCHICALL の管理（2026-11-30 福井さん Item 17）：管理者だけ。画面の API と同じ処理を、呼んだ人の権限で呼ぶ。
+  //   個人の電話・メールは返さない（会社名・件数・理由まで。社員のメールは名前に置き換える）
+  { name: "mochicall_fill_stats", description: "【管理者だけ】MOCHICALL のリードのデータ充足率（読み取り）。画面の充足率と同じ数え方。全体・今日の100件・リストごと・メンバーごと・切り口（項目）ごとに、分かっている／確認済みで無し／自動で調べ中／自動では分からない の件数と率、直近14日の率の動き。",
+    inputSchema: { type: "object", properties: { scope: { type: "string", enum: ["call", "all"], description: "call＝かけられるリードだけ（既定）／all＝全部" }, fresh: { type: "boolean", description: "覚えている数（10分）を使わずに数え直す" } } } },
+  { name: "mochicall_mql", description: "【管理者だけ】MOCHICALL の MQL（かけてよいリード）の判定。action=status：判定の様子（全体・未判定・外れた件数・理由ごと・SF の読み込み・前回の読み直し）／action=out：外れた件数を理由ごと（list・member で絞れる。会社名の見本つき）／action=refresh：SF の項目の読み直しと判定をいま始める（夜の読み直しと同じ。終わったら status の last に出る）。",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["status", "out", "refresh"], description: "既定 status" }, list: { type: "number", description: "out：MOCHICALL のリスト id" }, member: { type: "string", description: "out：担当のメール" }, limit: { type: "number", description: "out：返す会社の数（既定50・最大500。件数と理由はいつも全件）" } } } },
+  { name: "mochicall_sf_launch_trial", description: "【管理者だけ】「SF にリードを作る」の試し（読み取り。SF には書かない）。作る／既存に結びつける／要確認などの件数・リストの種類ごとの件数・要確認の業種の言葉ごとの件数・見本10件。実行はこの道具ではできません（MCCALL_SF_LAUNCH=1 を入れて、オーナーが画面で押す）。",
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "SF の索引から作り直す（重い。既定は10分以内の試しを使い、無ければ作る）" } } } },
+  { name: "mochicall_usage", description: "【管理者だけ】MOCHICALL の使われ方の数え（読み取り）。画面の「使われ方」と同じ。機能（API）・ボタンごとの回数・使った人数、ほとんど使われていないもの。",
+    inputSchema: { type: "object", properties: { from: { type: "string", description: "開始日 YYYY-MM-DD（既定は7日前）" }, to: { type: "string", description: "終了日 YYYY-MM-DD（既定は今日）" }, max: { type: "number", description: "これ以下の回数を「ほとんど使われていない」とする（既定3）" }, scope: { type: "string", enum: ["mccall", "all"], description: "mccall＝MOCHICALL だけ（既定）／all＝MOCHICA も" } } } },
+  { name: "mochicall_people", description: "【管理者だけ】MOCHICALL の名簿（インサイド8名・FS・管理者）と kinbot のアカウントの結びつき。action=list：行ごとに登録済み／未登録・名前で当たった候補（人数）／action=register：rows で指定した行のうち、名前で1人だけに当たった行だけ、その人を登録する（候補が複数・無し・登録済みの行は登録しない）。",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "register"], description: "既定 list" },
+      rows: { type: "array", description: "register：登録する行（list で出る kind と key）", items: { type: "object", properties: { kind: { type: "string" }, key: { type: "string" } }, required: ["kind", "key"] } } } } },
+  { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
+
+// ---- MOCHICALL の管理の道具で使う ----
+//   画面の API の処理をそのまま呼ぶ（mccall.js の __mcCallApi。管理者かどうかもそこで呼んだ人の権限で見る）
+async function mcApi(method, path, req, opt) {
+  const f = globalThis.__mcCallApi;
+  if (typeof f !== "function") throw new Error("MOCHICALL がまだ準備できていません。少し待ってからもう一度お試しください");
+  return f(method, path, req, opt);
+}
+//   個人の電話・メールを返さない。社員のメール（kinbot のアカウント）は名前に、それ以外のメールと電話番号は伏せる
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const PHONE_RE = /(?<![\w.:-])(?:\+81[-\s]?|0)\d{1,4}[-\s(]?\d{1,4}[-\s)]?\d{3,4}(?![\w.:-])/g;
+//   電話・メール・担当者名の項目は、中身が文字のときだけ落とす（充足率の切り口「person」のように数を持つ項目は残す）
+const PRIVATE_KEY = /^(phone|phones|tel|fax|mobile|email|emails|mail|mails|person|contact)$/i;
+const isText = (x) => typeof x === "string" || (Array.isArray(x) && x.length > 0 && x.every((y) => typeof y === "string"));
+export function hideAll(v, nm, depth = 0) {
+  if (v == null || depth > 12) return v;
+  if (typeof v === "string") return v.replace(EMAIL_RE, (e) => nm.get(e.toLowerCase()) || "（メールは伏せています）").replace(PHONE_RE, "（電話は伏せています）");
+  if (typeof v !== "object" || v instanceof Date) return v;
+  if (Array.isArray(v)) return v.map((x) => hideAll(x, nm, depth + 1));
+  const o = {};
+  for (const [k, x] of Object.entries(v)) { if (PRIVATE_KEY.test(k) && isText(x)) continue; o[hideAll(k, nm, depth + 1)] = hideAll(x, nm, depth + 1); }
+  return o;
+}
+async function safe(v) { return hideAll(v, await nameMap()); }
 
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};
@@ -69,6 +108,76 @@ export async function shoboMcpCall(name, args, req) {
       FROM mc_call_lists c LEFT JOIN mc_call_leads l ON l.list_id = c.id
       ${a.closed ? "" : "WHERE NOT c.closed"} GROUP BY c.id ORDER BY c.id`);
     return { count: rows.length, items: rows };
+  }
+  if (name === "mochicall_fill_stats") {
+    return safe(await mcApi("GET", "/api/mccall/fill/stats", req, { query: { scope: a.scope === "all" ? "all" : "call", ...(a.fresh ? { fresh: "1" } : {}) } }));
+  }
+  if (name === "mochicall_mql") {
+    const act = String(a.action || "status");
+    if (act === "refresh") return mcApi("POST", "/api/mccall/mql/refresh", req, {});
+    if (act === "out") {
+      const q = { limit: String(Math.min(500, Math.max(0, parseInt(a.limit, 10) || 50))) };
+      if (a.list) q.list = String(parseInt(a.list, 10) || 0);
+      if (a.member) q.member = String(a.member);
+      const r = await mcApi("GET", "/api/mccall/mql/out", req, { query: q });
+      return safe({ gate: r.gate, total: r.total, unjudged: r.unjudged, out: r.out, why: r.why, shown: (r.rows || []).length,
+        rows: (r.rows || []).map((x) => ({ id: x.id, company: x.company, member: x.assigned_to, list_id: x.list_id, list: x.list, why: x.labels, until: x.until, at: x.at })) });
+    }
+    if (act !== "status") throw new Error("action は status・out・refresh のどれかにしてください");
+    return safe(await mcApi("GET", "/api/mccall/mql/status", req, {}));
+  }
+  if (name === "mochicall_sf_launch_trial") {
+    const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: a.fresh ? { fresh: "1" } : { cached: "1" } });
+    const L = r.labels || {}; const lab = (k) => (L[k] && (L[k].label || L[k])) || k;
+    const samples = [];
+    for (const [k, arr] of Object.entries(r.samples || {})) for (const x of arr || []) samples.push({ action: k, actionLabel: lab(k), company: x.company, why: x.why, list: x.list, src: x.src, word: x.word, gyokai: x.gyokai, hitType: x.hitType, hitCompany: x.hitCompany });
+    //   見本は「作る」「結びつける」を先に、合わせて10件
+    const order = (k) => (k === "create" ? 0 : k === "link" ? 1 : 2);
+    samples.sort((x, y) => order(x.action) - order(y.action));
+    return safe({ dryRun: true, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
+      bySrc: r.bySrc, indBy: r.indBy, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
+      samples: samples.slice(0, 10), sf: r.sf, dropped: r.dropped, launch: r.launch, note: "これは試しです。SF には何も書いていません。実行は MCCALL_SF_LAUNCH=1 を入れてから、オーナーが画面で押します" });
+  }
+  if (name === "mochicall_usage") {
+    const q = {};
+    if (a.from) q.from = jstDay(a.from, ""); if (a.to) q.to = jstDay(a.to, "");
+    if (a.max != null) q.max = String(a.max); if (a.scope === "all") q.scope = "all";
+    return safe(await mcApi("GET", "/api/mccall/usage", req, { query: q }));
+  }
+  if (name === "mochicall_people") {
+    const r = await mcApi("GET", "/api/mccall/people", req, {});
+    const nm = await nameMap();
+    const nameOf = (e) => nm.get(String(e || "").toLowerCase()) || "（kinbot に名前の無いアカウント）";
+    const view = (x) => ({ kind: x.kind, kindLabel: x.kindLabel, key: x.key, label: x.label, registered: !!x.email, user: x.email ? nameOf(x.email) : "",
+      candidates: x.email ? 0 : Number(x.guessN) || 0, candidate: !x.email && x.guessN === 1 && x.guess ? nameOf(x.guess) : "" });
+    const act = String(a.action || "list");
+    if (act === "list") {
+      const rows = (r.rows || []).map(view);
+      return { count: rows.length, registered: rows.filter((x) => x.registered).length, oneCandidate: rows.filter((x) => !x.registered && x.candidates === 1).length, rows };
+    }
+    if (act !== "register") throw new Error("action は list・register のどちらかにしてください");
+    const want = Array.isArray(a.rows) ? a.rows.slice(0, 50) : [];
+    if (!want.length) throw new Error("登録する行（rows：kind と key）を指定してください。先に action=list で確かめてください");
+    const out = [];
+    for (const w of want) {
+      const x = (r.rows || []).find((y) => y.kind === String((w && w.kind) || "") && y.key === String((w && w.key) || ""));
+      if (!x) { out.push({ kind: w && w.kind, key: w && w.key, done: false, why: "名簿にその行がありません" }); continue; }
+      if (x.email) { out.push({ ...view(x), done: false, why: "もう登録されています" }); continue; }
+      //   名前で1人だけに当たったときだけ登録する（複数・無しは人が画面で選ぶ）
+      if (x.guessN !== 1 || !x.guess) { out.push({ ...view(x), done: false, why: x.guessN > 1 ? `名前で ${x.guessN} 人に当たるので登録しません（画面で選んでください）` : "名前で当たる人がいないので登録しません" }); continue; }
+      await mcApi("PUT", "/api/mccall/people", req, { body: { kind: x.kind, key: x.key, email: x.guess } });
+      out.push({ ...view(x), registered: true, user: nameOf(x.guess), candidates: 0, candidate: "", done: true });
+    }
+    return { done: out.filter((x) => x.done).length, skipped: out.filter((x) => !x.done).length, rows: out };
+  }
+  if (name === "mochicall_flow") {
+    const [f, m] = await Promise.all([
+      mcApi("GET", "/api/mccall/flow", req, { query: a.fresh ? { fresh: "1" } : {} }),
+      mcApi("GET", "/api/mccall/apo/model", req, {}).catch((e) => ({ error: e.message })),
+    ]);
+    const apo = m.error ? { error: m.error } : m.model === null ? { note: m.note } : { made_at: m.made_at, n: m.n, pos: m.pos, base: m.base, check: m.check,
+      feats: (m.feats || []).map((x) => ({ k: x.k, label: x.label, w: x.w })), history: (m.history || []).slice(0, 10) };
+    return safe({ at: f.at, total: f.total, uni: f.uni, steps: f.steps, defs: f.defs, cfgErr: f.cfgErr, cfg: f.cfg, cfgBy: f.cfgBy, cfgAt: f.cfgAt, apo });
   }
   throw new Error(`道具が見つかりません: ${name}`);
 }

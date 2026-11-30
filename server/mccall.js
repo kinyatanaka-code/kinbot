@@ -1392,6 +1392,29 @@ export function registerMcCall(app, deps) {
     reportHandler({ user, mcCallAdmin: true, query, path: "/api/mccall/report" }, r).catch(reject);
   });
   globalThis.__mcRunReport = runReport;   // SHOBO のコネクタ（/shobo/mcp）から同じ数え方でレポートを読むため（2026-11-29 田中さん）
+  // kinbot のコネクタ（MCP）の管理用の道具から、画面の API の処理をそのまま呼ぶ（2026-11-30 福井さん Item 17）。
+  //   道具ごとに数え方を作り直すと画面とずれるので、登録済みの API（ルート）の処理に、呼んだ人のままの要求を渡す。
+  //   管理者かどうかは画面と同じ決まり（isAdmin＝kinbot の管理者・オーナー・架電の管理者）で、呼んだ人の権限で見る
+  globalThis.__mcCallApi = async (method, path, from, { query = {}, body = {} } = {}) => {
+    const user = String((from && from.user) || "").trim().toLowerCase();
+    if (!user) throw new Error("ログインしてから使ってください");
+    const admins = (deps.adminEmails ? await deps.adminEmails().catch(() => []) : []).map((x) => String(x).toLowerCase());
+    const m = String(method).toLowerCase();
+    const rq = { user, isAdmin: !!(from && from.isAdmin), mcCallAdmin: admins.includes(user), viaMcp: true, method: m.toUpperCase(), path, url: path, originalUrl: path,
+      query, body, params: {}, headers: {}, ip: String((from && from.ip) || ""), get: () => "" };
+    if (!isAdmin(rq)) throw new Error("この道具は MOCHICALL の管理者だけが使えます。管理者の方のアカウントでつないでください");
+    const layer = (((app._router || app.router) || {}).stack || []).find((l) => l.route && l.route.path === path && l.route.methods[m]);
+    if (!layer) throw new Error(`API が見つかりません：${method} ${path}`);
+    const hs = layer.route.stack.filter((x) => !x.method || x.method === m);
+    return await new Promise((resolve, reject) => {
+      const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, setHeader() {}, set() { return this; },
+        json(b) { if (this.statusCode >= 400) reject(new Error((b && b.error) || `うまくいきませんでした（${this.statusCode}）`)); else resolve(b); return this; },
+        send(b) { return this.json(b); }, end(b) { resolve(b); return this; } };
+      let i = 0;
+      const next = (e) => { if (e) return reject(e); const h = hs[i++]; if (!h) return reject(new Error("API から返事がありません")); Promise.resolve().then(() => h.handle(rq, res, next)).catch(reject); };
+      next();
+    });
+  };
   // ---- 見張り（2026-11-27 福井さん「止まる前に知らせる」）。中身は server/mcwatch.js ----
   startMcWatch({ P, nameMap, SF_FAIL, gapSql, runReport, isMcIntern, sfActor });
   // ---- アポ確率（2026-11-27 オーナー）。毎晩3時台に学び直す。SF は見張りの送り先（管理者）の SF で集計だけ読む。中身は server/mcapojob.js ----
@@ -3213,8 +3236,10 @@ export function registerMcCall(app, deps) {
     const reg = await loadPeople(true);
     const rows = rosterRows().map((r) => {
       const email = rosterEmailOf(reg, r.kind, r.key);
-      const guess = email ? "" : (users.find((u) => !(reg.get(u.email) || {})[r.kind] && (r.kind === "admin" ? startsWithSurname(u.name, r.key) : rosterHit(u.name, [r.p]))) || {}).email || "";
-      return { kind: r.kind, kindLabel: PEOPLE_KINDS[r.kind], key: r.key, label: r.label, email, guess };
+      //   guessN＝名前で当たった人の数（コネクタの道具は1人だけ当たった行しか登録しない。画面はこれまでどおり最初の1人を候補に出す）
+      const hits = email ? [] : users.filter((u) => !(reg.get(u.email) || {})[r.kind] && (r.kind === "admin" ? startsWithSurname(u.name, r.key) : rosterHit(u.name, [r.p])));
+      const guess = (hits[0] || {}).email || "";
+      return { kind: r.kind, kindLabel: PEOPLE_KINDS[r.kind], key: r.key, label: r.label, email, guess, guessN: hits.length };
     });
     res.json({ ok: true, rows, users: users.sort((a, b) => a.name.localeCompare(b.name, "ja")) });
   }));
