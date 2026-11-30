@@ -6917,6 +6917,9 @@ function openShiftDay(ds) {
       const s = scHm2m(r.querySelector(".sc-s").value), e = scHm2m(r.querySelector(".sc-e").value);
       return { email: em, name: nm, day: ds, start_min: on ? s : null, end_min: on ? e : null, absent: r.querySelector(".sc-abs").checked };
     });
+    //   出勤にしたのに時間が入っていない人がいたら、保存しない（2026-11-30 田中さん「時間が入力されていなかったら保存できないように」）
+    const noTime = [...back.querySelectorAll(".sc-mrow")].filter((r) => r.querySelector(".sc-on").checked && (() => { const a = scHm2m(r.querySelector(".sc-s").value), b = scHm2m(r.querySelector(".sc-e").value); return a == null || b == null || b <= a; })());
+    if (noTime.length) { alert(`時間が入っていない人がいます：${noTime.map((r) => r.querySelector(".sc-on").dataset.name).join("・")}\n始まりと終わりの時間を入れてから保存してください。`); return; }
     if (!(await scPostShifts(shifts))) return;
     close(); loadShiftCal();
   });
