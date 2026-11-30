@@ -545,8 +545,12 @@
     const kvs = (o) => `<dl class="mcc-kv">${o.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`;
     const rows = [["採用の実態", r.hiring], ["募集職種", r.roles], ["推定採用課題", r.issue]].filter(([, v]) => v);
     const more = [["事業", r.biz], ["求人媒体", r.media], ["従業員", r.employees], ["所在地", r.location], ["設立", r.founded]].filter(([, v]) => v);
+    const labels = { formerName: "旧社名", merger: "企業統合", bankruptcy: "倒産" };
+    const alerts = (r.corporateSignals || []).filter(s => Object.hasOwn(labels, s.kind) && /^https?:\/\//i.test(s.url)).map(s =>
+      `<p><b>${labels[s.kind]}の可能性</b>　${esc(s.evidence)} <a href="${esc(s.url)}" target="_blank" rel="noopener">出典を確認</a></p>`).join("");
     const src = (r.sources || []).slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">出典${i + 1}</a>`).join(" ");
     return `<div class="mcc-research"><h3>企業調査<small>Web から調べた参考情報（${esc(day(r.at))}）。採用の情報は今の募集と確かめられたものだけ</small></h3>
+      ${alerts ? `<div class="mcc-hook"><small>架電前に確認</small>${alerts}</div>` : ""}
       ${r.hook ? `<div class="mcc-hook"><small>話の切り口</small>${esc(r.hook)}</div>` : ""}
       ${r.recruitHidden ? `<p class="mcc-note">採用の情報（媒体・職種・人数）は、${r.recruitHidden === "stale" ? "調べてから日が経ったので" : "今の募集か確かめる前の調べなので"}出していません。調べ直しが済むと出ます。</p>` : ""}
       ${rows.length ? kvs(rows) : r.hook || more.length ? "" : '<p class="mcc-note">Web で分かることはほとんどありませんでした。</p>'}

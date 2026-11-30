@@ -9,6 +9,7 @@
 // 大事にしていること：見つからないものは空にする（それらしい作り話で架電者を間違わせない）。
 //   「推定採用課題」「話の切り口」は、見つかった事実から決まった形で組み立てる（AI の文章ではないので、根拠が無ければ空）
 import { searchCompanies, getCompanyDetail, gbizConfigured } from "./gbizinfo.js";
+import { corporateSignals, corporateDetailByNumber } from "./mccorporate.js";
 import { fetchPageText, extractEmployeesRegex, employeesFromSite } from "./companyenrich.js";
 import { CHECK_V, recruitClock, freshness, valueFreshness, gradYears, isClosed } from "./mcfresh.js";
 import { lineInHtml } from "./mcxmark.js";
@@ -296,14 +297,19 @@ export async function recruitFacts({ name, results = [], siteText = "", site = "
 // ───── 本体：researchMcLead と同じ形で返す ─────
 //   採用の項目（hiring・roles・headcount・media と、そこから組み立てる issue・hook）は、今の募集と確かめた根拠があるものだけを入れる。
 //   出さなかった候補とその理由は check.dropped に残す（精度の調べ直しと、「なぜ出ないか」の説明に使う）
-export async function researchMcLeadFree({ company = "", website = "", siteText = "", hint = "", now = null } = {}) {
+export async function researchMcLeadFree({ company = "", corporateNumber = "", website = "", siteText = "", hint = "", now = null } = {}) {
   const name = String(company || "").trim();
   if (!name) return { status: "error", error: "会社名がありません" };
   const at = now ? new Date(now) : new Date();
   const clock = recruitClock(at);
   const sources = [];
   // gBizINFO と Web 検索は同時に始める（順番に待つと1社あたり数秒のむだ）
-  const [g, rCorp, rHire] = await Promise.all([gbizFor(name).catch(() => null), freeWebSearch(`${qName(name)} 会社概要`, 8), freeWebSearch(`${qName(name)} 採用 募集`, 10)]);
+  const byNumber = /^\d{13}$/.test(corporateNumber) && gbizConfigured();
+  const [g, rCorp, rHire, rEvents] = await Promise.all([
+    (byNumber ? corporateDetailByNumber(corporateNumber) : gbizFor(name)).catch(() => null),
+    freeWebSearch(`${qName(name)} 会社概要`, 8), freeWebSearch(`${qName(name)} 採用 募集`, 10),
+    freeWebSearch(`${qName(name)} (社名変更 OR 合併 OR 経営統合 OR 破産 OR 倒産)`, 8),
+  ]);
   if (g && g.corporate_number) sources.push(`https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}`);
 
   // 公式サイト：元データ → gBizINFO → 検索
@@ -325,7 +331,8 @@ export async function researchMcLeadFree({ company = "", website = "", siteText 
   const confirm = [!R.hiring && "採用の予定（新卒・中途）", !R.headcount && "採用人数", !R.media && "使っている求人媒体", "採用のご担当者"].filter(Boolean).join("・");
 
   //   site：見つけた公式サイト（インテントの巡回 mcintent.js が読む先。sources だけだと求人媒体の URL と見分けにくいため。2026-11-30）
-  const out = { site: site || "", biz, employees, location: (g && g.location) || "", founded: (g && g.founded) || "", hiring: R.hiring, roles: R.roles, headcount: R.headcount,
+  const signals = corporateSignals(name, [{ url: site, desc: text }, ...rEvents, ...rCorp], byNumber && g?.corporate_number === corporateNumber ? g : null);
+  const out = { corporateSignals: signals, site: site || "", biz, employees, location: (g && g.location) || "", founded: (g && g.founded) || "", hiring: R.hiring, roles: R.roles, headcount: R.headcount,
     media: R.media, issue: R.issue, hook: R.hook, confirm, sources: [...new Set(sources)].slice(0, 5), how: "free",
     check: { v: CHECK_V, at: at.toISOString(), gradMin: clock.gradMin, media: R.mediaCheck.slice(0, 8), dropped: R.dropped } };
   // 公式 LINE：公式サイトの中 → 検索結果（会社名が出ている LINE の公式ページ）。サイトを読めて、どちらにも無ければ「なし」、読めなければ分からない（入れない）

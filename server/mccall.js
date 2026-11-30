@@ -3792,7 +3792,10 @@ export function registerMcCall(app, deps) {
         await c.query(`DELETE FROM mc_lead_keys WHERE lead_id=$1 AND kind NOT LIKE 'ign:%' AND kind <> '_v'`, [id]);
         if (neu.length) await c.query(`INSERT INTO mc_lead_keys (kind, k, lead_id) SELECT a, b, $3 FROM unnest($1::text[], $2::text[]) AS u(a, b) ON CONFLICT DO NOTHING`, [neu.map((x) => x.kind), neu.map((x) => x.k), id]);
       }
-      await c.query(`UPDATE mc_call_leads SET company=$2, person=$3, phone=$4, info=$5 WHERE id=$1`, [id, company, b.person != null ? clip(b.person, 100) : lead.person, phone, info]);
+      await c.query(`UPDATE mc_call_leads SET company=$2, person=$3, phone=$4, info=$5,
+        research=CASE WHEN company IS DISTINCT FROM $2 OR COALESCE(info->>'corp','') <> $6 OR COALESCE(info->>'web','') <> $7 THEN NULL ELSE research END,
+        research_at=CASE WHEN company IS DISTINCT FROM $2 OR COALESCE(info->>'corp','') <> $6 OR COALESCE(info->>'web','') <> $7 THEN NULL ELSE research_at END
+        WHERE id=$1`, [id, company, b.person != null ? clip(b.person, 100) : lead.person, phone, info, corp, web]);
       await c.query("COMMIT");
     } catch (e) {
       await c.query("ROLLBACK").catch(() => {});

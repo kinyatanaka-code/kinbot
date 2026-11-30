@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { recruitClock, gradYears, freshness, valueFreshness, showableResearch, isClosed, CHECK_V, RECRUIT_KEYS, STALE_DAYS } from "../server/mcfresh.js";
 import { urlGradYear, judgeResult, jobPageVerdict, recruitFacts } from "../server/mcresearch.js";
+import { corporateSignals, leadCorporateNumber } from "../server/mccorporate.js";
 
 let n = 0; const t = async (name, fn) => { await fn(); n++; console.log(`ok  ${name}`); };
 const NOW = new Date("2026-11-23T03:00:00Z");
@@ -165,6 +166,34 @@ const a = src.indexOf("  function researchHtml(L) {"); const b = src.indexOf("\n
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = (s) => String(s || "").slice(0, 10);
 const researchHtml = new Function("esc", "day", `${src.slice(a, b + 4)}; return researchHtml;`)(esc, day);
+await t("企業の変化：当事者・変更方向を照合し、重複する根拠をまとめて画面に出す", () => {
+  const url = "https://example.jp/news";
+  const result = (title) => ({ title, url });
+  const matches = corporateSignals("株式会社あおば", [
+    result("株式会社わかば（旧社名：株式会社あおば）"),
+    result("（株）あおばは、11月1日付で株式会社さくらと経営統合しました。"),
+    result("株式会社あおばが東京地裁から破産手続開始決定を受けた。"),
+    result("株式会社あおばが倒産した。"),
+  ]);
+  assert.deepEqual(matches.map(s => s.kind), ["formerName", "merger", "bankruptcy"]);
+  const h = researchHtml({ research: { corporateSignals: matches } });
+  for (const label of ["旧社名", "企業統合", "倒産"]) assert.ok(h.includes(label + "の可能性"));
+  assert.ok(h.includes("株式会社わかば")); assert.ok(h.includes(url));
+  for (const text of ["株式会社あおば（旧社名：別会社）", "株式会社あおば商事が倒産した。", "株式会社あおばの取引先が倒産した。",
+    "株式会社あおばが経営統合する予定", "株式会社あおばが破産手続開始決定を受けたという噂", "株式会社あおばが倒産した？"]) {
+    assert.deepEqual(corporateSignals("株式会社あおば", [result(text)]), [], text);
+  }
+});
+await t("法人番号で商号差と合併を照合し、通常の閉鎖・略記は検知しない", () => {
+  const number = leadCorporateNumber({ data: { 法人番号: "１２３４５６７８９０１２３" } });
+  assert.equal(number, "1234567890123");
+  assert.equal(leadCorporateNumber({ data: { 法人番号: number, corporateNumber: "2234567890123" } }), "");
+  const registry = { corporate_number: number, official_name: "株式会社わかば", close_cause: "清算の結了等" };
+  assert.deepEqual(corporateSignals("わかば", [], registry), []);
+  const result = corporateSignals("株式会社あおば", [], { ...registry, close_cause: "合併による解散等" });
+  assert.deepEqual(result.map(s => s.kind), ["formerName", "merger"]);
+  assert.ok(result.every(s => s.url.endsWith(number)));
+});
 await t("画面：確かめる前の古い調べは、媒体・切り口・人数・課題を描かず、理由を出す", () => {
   const h = researchHtml({ research: showableResearch(legacy, NOW) });
   for (const w of ["リクナビ", "ジョブメドレー", "ハローワーク", "15名", "支援員", "話の切り口", "中途採用の情報あり"]) assert.ok(!h.includes(w), w);

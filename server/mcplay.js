@@ -15,6 +15,7 @@
 import { dbPool } from "./db.js";
 import { analyzeMcCallRecording } from "./analyzer.js";
 import { researchMcLeadFree } from "./mcresearch.js";
+import { leadCorporateNumber } from "./mccorporate.js";
 import { CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企業調査は AI を使わず Web 検索・gBizINFO で（2026-11-20 福井さん）
 import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload, zoomPhoneUsers } from "./zoomphone.js";
 
@@ -152,9 +153,10 @@ async function researchOne(id) {
     // トップページは researchMcLeadFree の中で1回だけ読む（ここでも読んでいて2回になっていた）。
     //   1社にかける時間に上限をつける（R_MAX_MS）。超えたら「調べられなかった」として「かける」に出す
     let tm; const cap = new Promise((_, no) => { tm = setTimeout(() => no(new Error(`調べるのに${Math.round(R_MAX_MS / 1000)}秒を超えたので打ち切りました`)), R_MAX_MS); });
-    r = await Promise.race([researchMcLeadFree({ company: lead.company, website: url, hint: hintOf(lead) }), cap]).finally(() => clearTimeout(tm));
+    r = await Promise.race([researchMcLeadFree({ company: lead.company, corporateNumber: leadCorporateNumber(lead), website: url, hint: hintOf(lead) }), cap]).finally(() => clearTimeout(tm));
   } catch (e) { r = { status: "error", error: String(e.message || e).slice(0, 200) }; }
-  await P().query(`UPDATE mc_call_leads SET research=$2, research_at=now() WHERE id=$1`, [id, { ...r, at: new Date().toISOString() }]);
+  await P().query(`UPDATE mc_call_leads SET research=$2, research_at=now() WHERE id=$1 AND company IS NOT DISTINCT FROM $3
+    AND info IS NOT DISTINCT FROM $4::jsonb AND data IS NOT DISTINCT FROM $5::jsonb`, [id, { ...r, at: new Date().toISOString() }, lead.company, lead.info, lead.data]);
   //   調べた結果（所在地・事業内容）で、足りない都道府県・業種・業界をその場で埋める（充足率 Item 15。夜を待たない・DB だけ）
   import("./mcfill.js").then((m) => m.autoFill({ leadIds: [id] })).catch(() => {});
 }
@@ -174,7 +176,7 @@ async function researchPick(n) {
       WHERE NOT l.closed AND NOT l.stock AND NOT c.done AND c.dup_of IS NULL AND c.research_at IS NOT NULL AND COALESCE(c.company,'') <> ''
         -- 調べられなかった会社も、1日たったら調べ直す（2026-11-26 困ったボタン：11/20 より前の Gemini の残高切れ 402 のまま、ずっと「調べられませんでした」と出ていた）
         AND (COALESCE(c.research->>'status','') <> 'error' OR c.research_at < now() - interval '1 day')
-        AND (COALESCE(c.research->'check'->>'v','') <> '${CHECK_V}' OR (c.research->'check'->>'at')::timestamptz < now() - interval '${STALE_DAYS} days'
+        AND (c.research->'corporateSignals' IS NULL OR COALESCE(c.research->'check'->>'v','') <> '${CHECK_V}' OR (c.research->'check'->>'at')::timestamptz < now() - interval '${STALE_DAYS} days'
           OR (c.research->>'web' = 'false' AND c.research_at < now() - interval '1 day'))   -- 検索先に止められて何も調べられなかった会社も、日を改めて調べ直す
       ORDER BY (c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') DESC, COALESCE(c.hot,0) DESC, c.attempts, c.id LIMIT ${n + _rBusy.size}`)).rows.map((r) => r.id);
     const add = more.filter((x) => !_rBusy.has(x) && !out.includes(x)).slice(0, n - out.length);
