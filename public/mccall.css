@@ -787,3 +787,20 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-ask-sel{height:32px;width:auto;} .mcc-ask-num{height:32px;width:88px;}
 .mcc-ask-ai{border-style:dashed;color:var(--c-deep);}
 .mcc-ask-ok{margin:4px 0;}
+/* 追いかけ（2026-11-30 福井さん「1週間前にアラート・赤字で目立たせる・過ぎたものは緊急」）。ここだけは見落とさないよう赤にする */
+.mcc-fu .mcc-btn svg{width:14px;height:14px;}
+.mcc-fu .mcc-btn b{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;background:#c62828;color:#fff;font-size:11px;}
+.mcc-fu .mcc-btn em{font-style:normal;font-size:11px;font-weight:700;color:#c62828;}
+.mcc-fu .mcc-btn.warn{border-color:#e57373;color:#c62828;}
+.mcc-fu .mcc-btn.urgent{border-color:#c62828;color:#c62828;background:#fdecea;animation:mccFuPulse 1.6s ease-in-out infinite;}
+@keyframes mccFuPulse{0%,100%{box-shadow:0 0 0 0 rgba(198,40,40,.45);}50%{box-shadow:0 0 0 6px rgba(198,40,40,0);}}
+@media (prefers-reduced-motion:reduce){.mcc-fu .mcc-btn.urgent{animation:none;}}
+#mccFuBox h4.over{color:#c62828;}
+.mcc-fu-row .mcc-fu-when{display:block;margin:2px 0;color:#c62828;font-weight:700;font-size:12px;}
+.mcc-fu-row.over{background:#fdecea;border-radius:8px;padding-left:6px;}
+.mcc-sum-nx.soon,.mcc-sum-nx.over{color:#c62828;font-weight:700;}
+.mcc-sum-nx.over{background:#fdecea;border-radius:6px;padding:2px 6px;}
+/* 履歴の事業部の札（2026-11-30 福井さん「MO 事業部か DOC 事業部か判別できるように」）。MO は kinbot の緑、DOC は青で分ける */
+.mcc-biz{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:700;margin-left:6px;white-space:nowrap;}
+.mcc-biz.mo{background:#E1F5EE;color:#0d5b47;border:1px solid #5DCAA5;}
+.mcc-biz.doc{background:#E6F0FA;color:#245C93;border:1px solid #8DB3DC;}

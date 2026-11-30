@@ -33,6 +33,7 @@
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
     move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13"/><path d="M14 4.5L17.5 8 14 11.5"/><path d="M20 16H7"/><path d="M10 12.5L6.5 16 10 19.5"/></svg>',
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
   };
@@ -54,6 +55,7 @@
         <div class="mcc-tabs" role="tablist" id="mccTabs"></div>
         <select class="mcc-sel" id="mccList" aria-label="かけるリスト"></select>
         <div class="mcc-find" id="mccFind"><input type="search" class="mcc-sel" id="mccFindQ" autocomplete="off" aria-label="会社を探してかける" placeholder="会社名・電話・担当者で探してかける" /><div class="mcc-find-list" id="mccFindList" role="listbox" hidden></div></div>
+        <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
         <div class="mcc-stats" id="mccStats" aria-label="今日の自分の数字"></div>
         <span class="mcc-sp"></span>
@@ -101,7 +103,7 @@
     const pane = document.querySelector('[data-pane="call"]');
     if (pane && window.MutationObserver) new MutationObserver(syncSide).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
     document.addEventListener("keydown", onKey);
-    findBox(); movesBox();
+    findBox(); movesBox(); fuBox();
     $("mccList").addEventListener("change", () => { S.listId = parseInt($("mccList").value, 10) || 0; ls.set("mcc_list", String(S.listId)); release(); S.d = null; loadQueue(true); });
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
   }
@@ -130,7 +132,7 @@
       drawTabs(); setTab(S.tab);
       await loadLists(); loadStats();
       if (!S.d) await loadQueue(true);
-      if (!S.callbackTimer) { refreshCallbacks(); S.callbackTimer = setInterval(refreshCallbacks, 60000); }
+      if (!S.callbackTimer) { refreshCallbacks(); loadFollowups(); S.callbackTimer = setInterval(() => { refreshCallbacks(); if (!document.hidden) loadFollowups(); }, 60000); }
       if (!S.inTimer) S.inTimer = setInterval(pollInbound, 4000);
       if (!S.movesTimer) { loadMoves(); S.movesTimer = setInterval(() => { if (!document.hidden) loadMoves(); }, 60000); }
     } catch (e) { $("mccCenter").innerHTML = `<div class="mcc-empty">架電の画面を開けませんでした：${esc(e.message)}<br>少し待ってから、ページを読み込み直してください。</div>`; }
@@ -434,6 +436,81 @@
     box.querySelectorAll("[data-mvno]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; act(`/api/mccall/moves/${b.dataset.mvno}/decide`, { ok: false }, "見送りました"); }));
     box.querySelectorAll("[data-mvcancel]").forEach((b) => b.addEventListener("click", () => { b.disabled = true; act(`/api/mccall/moves/${b.dataset.mvcancel}/cancel`, {}, "取り消しました"); }));
   }
+  // ---- 追いかけ（2026-11-30 福井さん「追いかけを早めにかけられるように・1週間前にアラート・赤字で目立たせる・
+  //   追いかけ日が過ぎているのに追いかけられていないものは緊急でアラート」） ----
+  //   自分が決めた次回の予定のうち、期限を過ぎたもの（緊急）と1週間以内のものを上のボタンに数で出し、押すと一覧から開ける。
+  //   「かける」の並びは時刻が来るまで出さないので、早めに状況を確かめたいときはここから先に開く
+  const fuWhen = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()}（${WD[x.getDay()]}）${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`; };
+  // 期限の言い方：過ぎた日数・今日・あと何日（時刻ちょうどまでの日数でなく、日付で数える。「明日」が「あと1日」になるように）
+  function fuLeft(t) {
+    const x = new Date(t), d0 = new Date(); d0.setHours(0, 0, 0, 0); const x0 = new Date(x); x0.setHours(0, 0, 0, 0);
+    const dd = Math.round((x0 - d0) / 86400e3);
+    if (x.getTime() <= Date.now()) return dd < 0 ? `${-dd}日過ぎています` : "今日・時刻を過ぎています";
+    return dd === 0 ? "今日" : dd === 1 ? "明日" : `あと${dd}日`;
+  }
+  // 音：ブラウザの中で鳴らす（ファイルもライブラリも使わない）。緊急は高い音を3回、1週間前の知らせは低い音を1回
+  function fuBeep(urgent) {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+      const ctx = S.fuAudio || (S.fuAudio = new A()); if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const n = urgent ? 3 : 1;
+      for (let i = 0; i < n; i++) {
+        const o = ctx.createOscillator(), g = ctx.createGain(), t0 = ctx.currentTime + i * 0.28;
+        o.type = "sine"; o.frequency.value = urgent ? 1040 : 660; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+        o.start(t0); o.stop(t0 + 0.24);
+      }
+    } catch {}
+  }
+  async function loadFollowups() {
+    const btn = $("mccFu"); if (!btn) return;
+    let j; try { j = await api("/api/mccall/followups"); } catch { return; }
+    S.fu = j; const items = j.items || [];
+    btn.hidden = !items.length;
+    btn.classList.toggle("urgent", j.overdue > 0); btn.classList.toggle("warn", !j.overdue && j.week > 0);
+    btn.innerHTML = `${ICO.bell}追いかけ${j.overdue ? `<b>期限切れ ${j.overdue}</b>` : ""}${j.week ? `<em>1週間以内 ${j.week}</em>` : ""}`;
+    if (!$("mccFuBox").hidden) drawFollowups();
+    fuAlert(items);
+    drawNotices();
+  }
+  // 鳴らすのは、新しく期限を過ぎたもの・新しく1週間以内に入ったものが出たときだけ（同じものでは鳴らし直さない。
+  //   毎分鳴ると架電の邪魔になるため）。期限切れが残っているあいだは30分ごとに1回だけ鳴らし直す
+  function fuAlert(items) {
+    let seen = {}; try { seen = JSON.parse(ls.get("mcc_fu_seen") || "{}") || {}; } catch {}
+    const key = (x) => `${x.leadId}@${x.nextAt}`;
+    const newOver = items.filter((x) => x.overdue && seen[key(x)] !== "over");
+    const newWeek = items.filter((x) => !x.overdue && !seen[key(x)]);
+    const next = {}; for (const x of items) next[key(x)] = x.overdue ? "over" : "week";
+    ls.set("mcc_fu_seen", JSON.stringify(next));
+    const overN = items.filter((x) => x.overdue).length;
+    const remind = overN && Date.now() - (S.fuRang || 0) > 30 * 60e3;
+    if (newOver.length || (remind && S.fuRang)) {
+      fuBeep(true); S.fuRang = Date.now();
+      toast(`【緊急】追いかけ日を過ぎて、まだかけていないリードが ${overN}件あります（${newOver[0] ? newOver[0].company : items.find((x) => x.overdue).company}など）。上の「追いかけ」から開いてかけてください`);
+    } else if (newWeek.length) {
+      fuBeep(false);
+      toast(`1週間以内に追いかけるリードが入りました：${newWeek.slice(0, 3).map((x) => `${x.company}（${fuWhen(x.nextAt)}）`).join("・")}${newWeek.length > 3 ? ` ほか${newWeek.length - 3}件` : ""}。早めに状況を確かめるなら、上の「追いかけ」から開けます`);
+    }
+    if (!S.fuRang && overN) S.fuRang = Date.now();
+  }
+  function drawFollowups() {
+    const box = $("mccFuBox"), items = (S.fu && S.fu.items) || [];
+    const row = (x) => `<div class="mcc-mv-row mcc-fu-row${x.overdue ? " over" : ""}">
+        <div><b>${esc(x.company || "会社名なし")}</b>${x.person ? `<small>${esc(x.person)}様</small>` : ""}
+          <span class="mcc-fu-when">次回 ${esc(fuWhen(x.nextAt))}・${esc(fuLeft(x.nextAt))}</span>
+          ${x.memo ? `<small>前回のメモ：${esc(x.memo)}</small>` : ""}<small>${esc(x.list)}</small></div>
+        <div class="mcc-move-btns"><button type="button" class="mcc-btn primary" data-fuopen="${x.leadId}">${x.overdue ? "いまかける" : "先に開く"}</button></div></div>`;
+    const over = items.filter((x) => x.overdue), week = items.filter((x) => !x.overdue);
+    box.innerHTML = `<h4 class="over">期限切れ・まだ追いかけていない（${over.length}件）</h4>${over.map(row).join("") || '<p class="mcc-note">ありません。</p>'}
+      <h4>1週間以内の追いかけ（${week.length}件）</h4>${week.map(row).join("") || '<p class="mcc-note">ありません。</p>'}
+      <p class="mcc-note">自分が決めた次回の予定だけを出しています。かけて記録すると、ここから消えます。</p>`;
+    box.querySelectorAll("[data-fuopen]").forEach((b) => b.addEventListener("click", async () => { box.hidden = true; setTab("call"); await open(Number(b.dataset.fuopen)); }));
+  }
+  function fuBox() {
+    const btn = $("mccFu"), box = $("mccFuBox");
+    btn.addEventListener("click", (e) => { e.stopPropagation(); box.hidden = !box.hidden; if (!box.hidden) drawFollowups(); });
+    document.addEventListener("click", (e) => { if (!e.target.closest("#mccFuWrap")) box.hidden = true; });
+  }
   function movesBox() {
     const btn = $("mccMoves"), box = $("mccMovesBox");
     btn.addEventListener("click", (e) => { e.stopPropagation(); box.hidden = !box.hidden; if (!box.hidden) drawMoves(); });
@@ -550,6 +627,11 @@
     const text = nx && (nx.reservedAt || nx.comment)
       ? [nx.reservedAt ? tm(nx.reservedAt) : "", nx.name, nx.comment].filter(Boolean).join("　")
       : (L.next_why && L.next_why !== "記録した人が決めた時刻" && L.next_why !== "BALES で入れていた次のコールの予定" ? L.next_why : "");
+    // 自分で決めた次回の追いかけ（2026-11-30 福井さん「次回アクションがわかりやすく」）。1週間以内と過ぎたものは赤字
+    if (!text && L.next_why === "記録した人が決めた時刻" && L.next_at) {
+      const late = Date.parse(L.next_at) <= Date.now(), soon = Date.parse(L.next_at) - Date.now() <= 7 * 86400e3;
+      return `<div class="mcc-sum-nx${late ? " over" : soon ? " soon" : ""}"><small>次回の追いかけ</small>${esc(fuWhen(L.next_at))}・${esc(fuLeft(L.next_at))}</div>`;
+    }
     return text ? `<div class="mcc-sum-nx"><small>次回</small>${esc(text)}</div>` : "";
   }
   function drawLeft() {
@@ -2023,7 +2105,7 @@
     let lastDay = "";
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
-      return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b><span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
+      return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b>${t.biz ? `<span class="mcc-biz ${t.biz === "DOC" ? "doc" : "mo"}" title="${t.biz === "DOC" ? "DOC 事業部（kincall）の架電・活動" : "MO 事業部（MOCHICA）の架電・活動"}">${t.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}<span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
         ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
@@ -2180,6 +2262,10 @@
     if (sf && sf.fail) ns.unshift({ kind: "danger", text: `今日の記録 ${sf.fail}件が SF に書けていません${sf.lastErr ? `（${sf.lastErr}）` : ""}。kinbot には残っています`,
       act: { label: "SF に書き直す", fn: async () => { const r = await post("/api/mccall/sf-retry"); toast(r.left ? `${r.tried - r.left}件書けました。${r.left}件はまだ書けません。続くときは管理者に知らせてください` : `${r.tried}件を SF に書きました`); await loadStats(); } } });
     if (sf && sf.leadErr) ns.unshift({ kind: "danger", text: `今日のヒアリング ${sf.leadErr}件が SF のリードの項目（検討開始時期・採用人数・顧客の課題感）に書けていません。活動の本文と kinbot には残っています。続くときは管理者に知らせてください` });
+    // 追いかけ日を過ぎて、まだかけていないもの（2026-11-30 福井さん「緊急でアラート」）。時刻が来ただけのものは今までどおり出さない
+    const fo = ((S.fu && S.fu.items) || []).filter((x) => x.overdue && !(d && d.lead && d.lead.id === x.leadId));
+    if (fo.length) ns.push({ kind: "danger", text: `【緊急】追いかけ日を過ぎて、まだかけていないリードが ${fo.length}件あります（いちばん古いもの：${fo[0].company}・${fuWhen(fo[0].nextAt)}）`,
+      act: { label: "いちばん古いものを開く", fn: async () => { await open(fo[0].leadId); } } });
     // アポのあとの警告は30分、または「確認した」を押すまで、いちばん上に出す
     if (S.apoWarn && Date.now() - S.apoWarn.at < 30 * 60e3) ns.unshift(...S.apoWarn.items.map((text) => ({ kind: "warn", text, act: { label: "確認した", fn: async () => { S.apoWarn = null; drawNotices(); } } })));
     setNotice(ns);

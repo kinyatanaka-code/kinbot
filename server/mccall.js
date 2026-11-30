@@ -49,7 +49,7 @@ import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
-import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName } from "./mcsffill.js";
+import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName } from "./mcsffill.js";
 import { isJunkCompany } from "./mcjunk.js";   // 「テスト山田」「ロープレ練習」など会社名ではないリードを見分ける（2026-11-26 福井さん）
 import { formRun } from "./mcform.js";   // 問い合わせフォームの自動送信（2026-11-20）
 import { callbackShiftWindows, MCDASH_ROSTER } from "./mcdash.js";   // インサイド8名の名簿（「かける」の状態を管理者に見せるため）
@@ -298,6 +298,22 @@ function phonesOf(lead, data = {}) {
 async function nameMap() {
   const us = await listUsers().catch(() => []);
   return new Map(us.filter((u) => u && u.email).map((u) => [String(u.email).toLowerCase(), String(u.name || u.email)]));
+}
+// 履歴の行が、どの事業部の架電・活動か（2026-11-30 福井さん「過去架電履歴で MO 事業部なのか DOC 事業部なのか判別できる UI に」）。
+//   MOCHICALL の記録と BALES は MO、kincall の記録は DOC。SF と Zoom の行は、した人のメンバー管理の事業で決める
+//   （MOCHICA だけなら MO・DOC だけなら DOC。両方・どちらも無い・名簿に無い人は決めつけず空にする）
+async function tagBiz(items) {
+  for (const t of items) { if (t.src === "kinbot" || t.src === "Bales") t.biz = "MO"; else if (t.src === "DOC") t.biz = "DOC"; }
+  const rest = items.filter((t) => !t.biz && t.who);
+  if (!rest.length) return;
+  const norm = (v) => String(v || "").normalize("NFKC").replace(/[\s　]+/g, "").toLowerCase();
+  const by = new Map();
+  for (const m of await listMembers().catch(() => [])) {
+    const b = Array.isArray(m.businesses) ? m.businesses : [], mo = b.includes("MOCHICA"), doc = b.includes("DOC");
+    const v = mo && !doc ? "MO" : doc && !mo ? "DOC" : "";
+    if (v) for (const k of [norm(m.name), norm(m.email)]) if (k) by.set(k, v);
+  }
+  for (const t of rest) t.biz = by.get(norm(t.who)) || "";
 }
 function jstText(d) { if (!d) return ""; const j = new Date(new Date(d).getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}/${j.getUTCDate()} ${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`; }
 function outcomeLabel(o) { for (const r of Object.values(REACH)) if (r.outcomes[o]) return r.outcomes[o]; return o || ""; }
@@ -2799,6 +2815,29 @@ export function registerMcCall(app, deps) {
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
         AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}`;   // MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
   }
+  // 自分の追いかけ（人が決めた次回の予定）のうち、期限を過ぎたものと1週間以内のもの（2026-11-30 福井さん
+  //   「追いかけを早めにかけられるように・1週間前にアラート・赤字で目立たせる・追いかけ日が過ぎているのに追いかけられていないものは緊急でアラート」）。
+  //   かけると次回の予定が書き換わるか消えるので、next_at が過ぎたまま残っている＝まだ追いかけていない、とみなす。
+  //   「かける」の並びは時刻が来るまで出さない（今までどおり）。ここは早めに状況を確かめたい人が、先に開けるようにするための一覧
+  //   読むのは DB だけ（SF・AI・有料の API は呼ばない）。画面は再架電の見張りと同じ60秒ごとに読む
+  app.get("/api/mccall/followups", guard(async (req, res) => {
+    const u = me(req);
+    const rows = (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.next_at, c.last_at, c.last_outcome, l.name AS list_name,
+        (SELECT g.memo FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) AS memo
+      FROM mc_call_leads c LEFT JOIN mc_call_lists l ON l.id = c.list_id
+      WHERE NOT c.done AND c.dup_of IS NULL AND c.next_why = $2 AND c.next_at IS NOT NULL
+        AND c.next_at <= now() + interval '7 days' AND c.next_at >= now() - ($3 || ' days')::interval
+        AND (c.assigned_to = $1 OR (c.assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $1))
+      ORDER BY c.next_at LIMIT 200`, [u, WHY_HUMAN, String(STALE_NEXT_DAYS)])).rows;
+    const now = Date.now();
+    const items = rows.map((r) => {
+      const at = new Date(r.next_at).getTime();
+      return { leadId: r.id, listId: r.list_id, list: r.list_name || "", company: r.company || "", person: r.person || "", phone: r.phone || "",
+        nextAt: r.next_at, lastAt: r.last_at, lastOutcome: r.last_outcome || "", memo: clip(String(r.memo || "").replace(/\s+/g, " "), 80),
+        overdue: at <= now, days: Math.ceil((at - now) / 86400e3) };
+    });
+    res.json({ items, overdue: items.filter((x) => x.overdue).length, week: items.filter((x) => !x.overdue).length });
+  }));
   app.get("/api/mccall/queue", guard(async (req, res) => {
     let ids = await myListIds(req); const listId = parseInt(req.query.list, 10);
     const u = me(req);
@@ -3191,6 +3230,7 @@ export function registerMcCall(app, deps) {
         when: { kb: kv([["次卒の選考開始", H.when]]), by, sf: sfv(["検討開始時期", "現利用サービス更新予定月"]), hit: hit("when") } };
     })();
     for (const t of tl) delete t.memo;
+    await tagBiz(tl).catch(() => {});
     const mynavi = await mynaviOf(lead.company).catch(() => null);
     // トーク（リストごと・A/B は会社ごとに決まった1本）。記録にどの版で話したかを残す（2026-11-20 福井さん）
     const talk = await talkForLead(lead).catch(() => null);
@@ -4823,6 +4863,51 @@ export function registerMcCall(app, deps) {
     const missing = Object.keys(LABEL).filter((k) => empty(cur[k]) && !upd[k]).map((k) => LABEL[k]);
     return missing.length ? { ok: false, reason: `${missing.join("・")}が MOCHICALL にも無く、入れられませんでした。SF のリードに入れてから「立ち上げる」を押してください` } : { ok: true, filled: Object.keys(upd) };
   }
+  // 立ち上げの前に、リードの姓名をアポで確かめた採用担当者に直す（2026-11-30 福井さん「アポとった人が取引先責任者に入ってほしい。リードの名前を修正して、SF 立ち上げる」）。
+  //   コンバートでは、リードの姓名・メールがそのまま取引先責任者になる。リードの名前が受付の人や元のデータの古い担当者のままだと、
+  //   取引先責任者もその人になってしまうため。メールはヒアリングで本人に聞いた値があるときだけ直す（元のデータのメールは確かでないため）
+  async function fixLeadName(owner, lead, g) {
+    const id = idOnly(lead.Id);
+    const { person } = apoContact(g);
+    const nm = person && !isPlaceholderName(person, g.company) ? splitName(person) : null;
+    const h = { ...((g && g.lead_hearing) || {}), ...((g && g.hearing) || {}) };
+    const mail = String(h.mail || "").normalize("NFKC").trim();
+    if (!nm && !MAIL_RE.test(mail)) return { ok: true, skipped: true };
+    const cur = ((await sfQuery(owner, `SELECT LastName, FirstName, Email FROM Lead WHERE Id='${id}'`)).records || [])[0] || {};
+    const upd = {};
+    if (nm && (String(cur.LastName || "").trim() !== nm.last || String(cur.FirstName || "").trim() !== nm.first)) { upd.LastName = clip(nm.last, 80); upd.FirstName = clip(nm.first, 40); }
+    if (MAIL_RE.test(mail) && String(cur.Email || "").trim().toLowerCase() !== mail.toLowerCase()) upd.Email = clip(mail, 80);
+    if (!Object.keys(upd).length) return { ok: true, skipped: true };
+    await sfUpdateRecord(owner, "Lead", id, upd);
+    console.log(`[mccall] 立ち上げの前にリード ${id} の担当者を直した：${upd.LastName != null ? `${cur.LastName || ""} ${cur.FirstName || ""} → ${upd.LastName} ${upd.FirstName}` : ""}${upd.Email ? ` メール → ${upd.Email}` : ""}`);
+    return { ok: true, fixed: Object.keys(upd) };
+  }
+  // 商談の「顧客の現状」に入れるアポの申請文（2026-11-30 福井さん。DOC で使っている申請の書式に合わせ、FS が商談を開いて最初に読めるように）。
+  //   聞けていない項目は「不明」にする（空欄だと、聞いたのか聞いていないのか分からないため）
+  function apoAppText(g, setterName, team) {
+    const h = { ...((g && g.lead_hearing) || {}), ...((g && g.hearing) || {}) };
+    const it = (k) => HEAR_ITEMS.find((x) => x.k === k);
+    const v = (k) => { const x = it(k); return (x && valueText(x, h, NEED_CHOICES)) || ""; };
+    const t = (d, sec) => { if (!d) return ""; const p = Object.fromEntries(new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(d)).map((x) => [x.type, x.value])); return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}${sec ? `:${p.second}` : ""}`; };
+    const { person, email } = apoContact(g);
+    const ats = v("ats"), budget = [v("budget3m"), v("budgetYear") && `年間 ${v("budgetYear")}`].filter(Boolean).join("・");
+    const tm = /^ランダム/.test(team || "") ? "" : String(team || "").trim();   // 「ランダム→」は FS のチームなので申請者には付けない
+    const line = "ーーーーーーーーーーーーーーーーーーーーーーー";
+    return [line,
+      `申請日：${t(g.created_at, true)}`, `申請者：${[tm, setterName].filter(Boolean).join(" ")}`, `企業名：${g.company || "不明"}`,
+      `採用担当者：${person || "不明"}`, `電話番号：${clip(h.tel || g.phone || "", 40) || "不明"}`, `メールアドレス：${email || "不明"}`,
+      `日程：${t(g.apo_at, false) || "不明"}`, `採用人数：${v("target") || "不明"}`, `母集団形成：${v("source") || "不明"}`,
+      `管理方法：${ats ? `採用管理ツールを${ats}` : "不明"}`, `課題：${v("need_pains") || "不明"}`, `予算感：${budget || "不明"}`,
+      line].join("\n");
+  }
+  // 「顧客の現状」の前に申請文を足す（2026-11-30 福井さん「前に足す」。入っている内容は消さない。同じ申請文が先頭にあれば足さない）
+  async function prependOppStatus(owner, oppId, text) {
+    const id = idOnly(oppId);
+    const cur = String((((await sfQuery(owner, `SELECT Client_Current_Status__c FROM Opportunity WHERE Id='${id}'`)).records || [])[0] || {}).Client_Current_Status__c || "");
+    if (cur.startsWith(text)) return { ok: true, skipped: true };
+    await sfUpdateRecord(owner, "Opportunity", id, { Client_Current_Status__c: cur.trim() ? `${text}\n\n${cur}` : text });
+    return { ok: true };
+  }
   // SF のエラーの文を短く（「FIELD_CUSTOM_VALIDATION_EXCEPTION: 〜」の〜の部分が、SF の入力規則で決めた日本語の理由）
   const sfWhy = (e) => { const m = String((e && e.message) || e || ""); const j = m.match(/(?:FIELD_CUSTOM_VALIDATION_EXCEPTION|REQUIRED_FIELD_MISSING|INVALID_[A-Z_]+)[:：]\s*([^\/\]"]+)/); return (j ? j[1] : m.replace(/^SF lead convert:\s*/, "")).trim().slice(0, 200); };
   async function sfLaunch(logId, opt = {}) {
@@ -4876,6 +4961,7 @@ export function registerMcCall(app, deps) {
       // コンバートで必須になっている項目を、空なら入れる（kincall の tryAutoLaunch と同じ）。入れられなくても、コンバートは試す（SF が理由を返す）
       const fill = async (label, fn) => { try { const r = await fn(); if (r && r.ok === false && r.reason && !r.skipped) warn.push(`${label}：${r.reason}`); } catch (e) { warn.push(`${label}：${sfWhy(e)}`); } };
       await fill("リードの基本の項目", () => fillLeadBasics(owner, lead, g));
+      await fill("リードの担当者名", () => fixLeadName(owner, lead, g));   // コンバートで、この姓名・メールが取引先責任者になる
       await fill("アポ獲得日", () => ensureLeadApoDate(owner, lead.Id, jstDate(g.created_at)));
       if (g.apo_at) { await fill("初回訪問予定日", () => ensureLeadVisitDate(owner, lead.Id, jstDate(g.apo_at))); await fill("商談日", () => ensureLeadMeetingDate(owner, lead.Id, jstDate(g.apo_at))); }
       const hear = hearingLines(g.hearing || g.lead_hearing);
@@ -4898,6 +4984,7 @@ export function registerMcCall(app, deps) {
       const opp = oppId ? ((await sfQuery(owner, `SELECT Id, Name, StageName, Owner.Name FROM Opportunity WHERE Id='${idOnly(oppId)}'`)).records || [])[0] : null;
       if (!opp) return ng("リードはコンバートされましたが、商談が見つかりません。SF で取引先を確かめてください", { converted: true, accountId: after.ConvertedAccountId || "" });
       await fill("初回商談対応者", () => setFirstFs(owner, opp.Id, f.fs.name, fsUserId));
+      await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoAppText(g, setterName, f.team)));
       const inst = String((conv && conv.instanceUrl) || "").replace(/\/+$/, "");
       const url = inst ? `${inst}/lightning/r/Opportunity/${opp.Id}/view` : "";
       const r = await save({ ok: true, oppId: opp.Id, oppName: opp.Name || oppName, stage: opp.StageName || "", accountId: after.ConvertedAccountId || "", url, ...plan, warn });
