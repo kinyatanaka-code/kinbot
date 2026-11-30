@@ -2979,17 +2979,44 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10);
       const since = Date.parse(today+"T00:00:00+09:00")-(callbackDays-1)*86400000;
       const due = items.filter(p=>p.eligible && (!callbackDays || Date.parse(p.next_at)>=since)), met = due.filter(p=>p.onTime).length;
-      box.innerHTML = `<div class="mcc-card"><h2>相手指定の再架電</h2>
-        <p>期限内発信率（${callbackDays ? "直近"+callbackDays+"日" : "導入後累計"}・${S.admin?"チーム":"自分"}） <b>${due.length?(100*met/due.length).toFixed(1)+"%":"対象なし"}</b>　${met} / ${due.length}件　目標100%</p>
-        <p>相手が日時を指定した案件を、指定から15分以内に発信します。期限を過ぎた案件で集計し、Zoom発信履歴と照合します。不在でも発信は達成です。</p>
-        <p>実発信済み ${due.filter(p=>p.actual_at).length} / ${due.length}件（遅延を含む）　未割当 ${items.filter(p=>p.status==="未割当").length}件　照合待ち ${items.filter(p=>p.status==="発信照合待ち").length}件</p>
-        ${items.some(p=>p.sheetError) ? "<p role='alert'>シフトを取得できません。管理者が連携を確認してください。</p>" : ""}
-        <p>始業時・休憩後に確認してください。未割当は管理者がシフト・名簿を確認し、期限超過は勤務中の担当者が至急対応します。</p>
-        <label>KPIの期間 <select id="mccCbDays">${[[1,"今日"],[7,"7日"],[30,"30日"],[0,"累計"]].map(([n,l])=>`<option value="${n}" ${callbackDays===n?"selected":""}>${l}</option>`).join("")}</select></label>
-        <button class="mcc-chip" id="mccCbRefresh">更新</button>
-        <table><thead><tr><th>指定日時</th><th>会社・相手の発言</th><th>担当</th><th>状態</th></tr></thead><tbody>
-        ${items.map(p=>`<tr><td>${esc(tm(p.next_at))}</td><td>${esc(p.company || "登録解除済み")}<br>${esc(p.customer_quote)}</td>
-        <td>${esc(p.ownerName || "管理者対応")}</td><td>${esc(p.status)} ${p.mine && !p.attempt && p.company && Date.parse(p.next_at)<=Date.now() ? `<button class="mcc-chip" data-cb="${p.id}" data-lead="${p.lead_id}">架電画面へ</button>`:""}</td></tr>`).join("")}</tbody></table></div>`;
+      const groups = [
+        ["未割当", "担当者を決める", "管理者がシフトと名簿を確認し、勤務できる人を確保してください。", "warm"],
+        ["期限超過", "すぐにかけ直す", "指定時刻から15分を過ぎています。勤務中の担当者が発信してください。", "danger"],
+        ["今かける", "今かける", "担当者は架電画面から発信し、結果を記録してください。", "ok"],
+        ["予定", "これからの予定", "担当者は相手の指定時刻に発信してください。", "ok"],
+        ["発信照合待ち", "発信履歴を確認する", "管理者がZoomの発信者・番号・時刻を確認してください。", "sf"],
+        ["完了", "発信済み", "", "doc"],
+      ];
+      const sections = groups.map(([status, title, hint, tone]) => {
+        const entries = items.filter(p => status === "完了" ? p.actual_at : p.status === status);
+        if (!entries.length) return "";
+        return `<section class="mcc-card">
+          <div class="mcc-chead"><h2>${title}（${entries.length}件）</h2>
+            ${status !== title && status !== "完了" ? `<span class="mcc-badge ${tone}">${status}</span>` : ""}</div>
+          ${hint ? `<p class="mcc-note">${hint}</p>` : ""}
+          <ul class="mcc-cb-list">${entries.map(p => {
+            const canCall = p.mine && !p.attempt && p.company && Date.parse(p.next_at) <= Date.now();
+            return `<li><time>${esc(tm(p.next_at))}</time>
+              <div><b>${esc(p.company || "登録解除済み")}</b>${p.customer_quote ? `<small>「${esc(p.customer_quote)}」</small>` : ""}</div>
+              <div class="mcc-cb-owner">${p.ownerName ? `担当 · ${esc(p.ownerName)}` : ""}
+                ${status === "完了" ? `<small>${esc(p.status)}</small>` : ""}
+                ${canCall ? `<button class="mcc-btn primary" data-cb="${p.id}" data-lead="${p.lead_id}">架電画面へ</button>` : ""}</div></li>`;
+          }).join("")}</ul></section>`;
+      }).join("");
+      box.innerHTML = `<section class="mcc-card">
+        <div class="mcc-chead"><h2>相手指定の再架電</h2><span class="mcc-sp"></span><button class="mcc-chip" id="mccCbRefresh">更新</button></div>
+        <p class="mcc-purpose"><span class="mcc-tag ok">${S.admin ? "管理者" : "かける人"}</span>${S.admin ?
+          "始業時・休憩後に、担当が決まっていない約束と、発信が遅れている案件を確認します。" :
+          "始業時・休憩後に自分の予定を確認し、相手が指定した時刻にかけ直します。"}</p>
+        ${items.some(p=>p.sheetError) ? '<p class="mcc-note" role="alert">シフトを取得できません。管理者がシフト連携を確認してください。</p>' : ""}
+        </section>
+        <div class="mcc-cb-layout"><div class="mcc-stack">${sections || '<section class="mcc-card"><h2>再架電の予定</h2><p class="mcc-note">相手から日時を指定された案件はありません。</p></section>'}</div>
+        <aside class="mcc-card"><h2>${S.admin ? "チーム" : "自分"}の期限内発信率</h2>
+          <label class="mcc-filters">集計期間 <select class="mcc-sel" id="mccCbDays">${[[1,"今日"],[7,"直近7日"],[30,"直近30日"],[0,"導入後累計"]].map(([n,l])=>`<option value="${n}" ${callbackDays===n?"selected":""}>${l}</option>`).join("")}</select></label>
+          <div class="mcc-cb-rate"><strong>${due.length ? (100 * met / due.length).toFixed(1) + "%" : "対象なし"}</strong><span>目標 100%</span></div>
+          <p class="mcc-note">期限内発信　${met} / ${due.length}件<br>実発信済み　${due.filter(p=>p.actual_at).length} / ${due.length}件（遅延を含む）</p>
+          <details><summary>集計のしかた</summary><p class="mcc-note">指定時刻から15分が経過した案件が対象です。指定時刻から15分が経つまでに発信し、Zoom発信履歴と照合できれば、不在でも達成です。</p></details>
+        </aside></div>`;
       $("mccCbDays").onchange = e=>{callbackDays = Number(e.target.value);refreshCallbacks();};
       $("mccCbRefresh").onclick = refreshCallbacks;
       box.querySelectorAll("[data-cb]").forEach(b=>b.onclick=async()=>{setTab("call"); await open(Number(b.dataset.lead),Number(b.dataset.cb));});
