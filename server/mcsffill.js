@@ -113,7 +113,7 @@ export function splitName(v) {
 }
 
 // 1つの電話番号を携帯か直通に振り分ける（10桁未満は内線などとみなして使わない）
-function phoneCand(raw, src, why) {
+export function phoneCand(raw, src, why) {
   let d = digits(raw); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2);
   if (!/^0\d{9,10}$/.test(d)) return null;
   return { api: /^0[789]0\d{8}$/.test(d) ? "MobilePhone" : "phone2__c", value: nfkc(raw).trim(), src, why };

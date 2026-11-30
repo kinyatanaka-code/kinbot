@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>カレンダーからリードを埋める</title>
+<!-- 全社員の Google カレンダーの商談の予定から、MOCHICA の SF リードの空欄（担当者名・メール・電話・役職・部門）を埋める管理者の画面（2026-11-30 福井さん）。
+     「カレンダーを読む」は下見だけで SF は変えない。「チェックした項目を SF に書く」を押したときだけ書く。最初にチェックが入るのは空欄だけ -->
+<style>
+  body { margin: 0; background: #f6f8f7; color: #1f2a27; font: 14px/1.6 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; color: #0d5b47; margin: 4px 0 12px; }
+  .card { background: #fff; border: 1px solid #dfe8e4; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; overflow-x: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .kpi { background: #eef7f3; border-radius: 10px; padding: 6px 12px; } .kpi b { font-size: 18px; color: #0d5b47; }
+  button { background: #1d9e75; color: #fff; border: 0; border-radius: 10px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  button.sub { background: #fff; color: #0d5b47; border: 1px solid #5DCAA5; }
+  button:disabled { background: #9bb8ad; color: #fff; border-color: #9bb8ad; cursor: default; }
+  select, input[type=number], input[type=search] { border: 1px solid #cfdcd6; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; } th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef2f0; vertical-align: top; }
+  th { color: #5b6b66; font-weight: 600; } .note { color: #5b6b66; font-size: 12px; } .err { color: #b42318; } .ok { color: #0d5b47; }
+  .f { display: flex; gap: 6px; align-items: baseline; margin: 2px 0; } .f label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
+  .tag { font-size: 11px; border-radius: 6px; padding: 0 6px; background: #eef7f3; color: #0d5b47; white-space: nowrap; } .tag.up { background: #fff4e5; color: #8a5300; }
+  .cur { color: #8a9a95; text-decoration: line-through; } .why { color: #8a9a95; font-size: 11px; }
+  .f label { flex-wrap: wrap; }
+  /* スマホでは表をやめて1社ずつ縦に並べる（列が細くなって1文字ずつ折り返していたため） */
+  @media (max-width: 640px) { thead { display: none; } table, tbody, tr, td { display: block; width: auto !important; } tr { border-bottom: 1px solid #dfe8e4; padding: 6px 0; } td { border: 0; padding: 2px 0; } }
+  .bar { height: 6px; background: #eef2f0; border-radius: 4px; overflow: hidden; margin-top: 6px; } .bar i { display: block; height: 100%; background: #1d9e75; width: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>全社員のカレンダーから MOCHICA のリードを埋める</h1>
+  <div class="card note">商談の予定（ヒアリングシート・日程調整の自動登録・「会社：〇〇様」の題名・招待したお客様のメール）から、担当者名・メール・電話・役職・部門を読み、
+    MOCHICA の SF リード（コンバート前・アプローチ禁止を除く）に会社のドメインか会社名で結びつけます。AI は使いません。
+    本人が Google 連携していれば本人の権限で、まだの人はカレンダー照合の代表者の権限で読みます（予定の詳細を共有していない人は読めません）。
+    <b>最初にチェックが入るのは SF で空の項目だけ</b>です。値が入っている項目を書き換えるときは、1つずつチェックしてください。</div>
+  <div class="card">
+    <div class="row">
+      <label>読む人 <select id="scope"><option value="kinbot">kinbot に登録した全員</option><option value="all">会社の全員（Google の社内名簿）</option></select></label>
+      <label>過去 <input id="days" type="number" min="7" max="365" value="180" style="width:70px"> 日</label>
+      <label>先 <input id="ahead" type="number" min="0" max="90" value="30" style="width:60px"> 日</label>
+      <button id="scan">カレンダーを読む（下見）</button>
+      <span id="jobmsg" class="note" role="status"></span>
+    </div>
+    <div class="bar" id="bar" hidden><i></i></div>
+  </div>
+  <div class="card"><div class="row" id="kpi">読み込み中…</div><div id="unread" class="note"></div></div>
+  <div class="card">
+    <div class="row">
+      <input id="q" type="search" placeholder="会社名で絞る" style="width:220px">
+      <button id="write" disabled>チェックした項目を SF に書く</button>
+      <button id="none" class="sub" disabled>チェックをすべて外す</button>
+      <span id="msg" class="note" role="status"></span>
+    </div>
+  </div>
+  <div class="card"><table><thead><tr><th style="width:22%">会社</th><th>埋める項目（今の値 → 予定から読んだ値）</th><th style="width:14%">SF に書いた結果</th></tr></thead><tbody id="tb"></tbody></table>
+    <p id="more" class="note"></p></div>
+</main>
+<script>
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const $ = (id) => document.getElementById(id);
+let RUN = null, JOB = null, timer = null;
+const picks = {};   // { リードの Id: { 項目: true/false } }。画面で触った項目だけ持つ（触っていない項目はサーバーの既定＝空欄だけ）
+const PHASE_DONE = { scan: "カレンダーを読み終えました（まだ SF は変えていません）", write: "SF に書き終えました" };
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({ error: `読めませんでした（${r.status}）` }));
+  if (!r.ok || j.error) throw new Error(j.error || `失敗しました（${r.status}）`);
+  return j;
+}
+function drawJob(j) {
+  JOB = j; const busy = !!(j && j.running);
+  $("scan").disabled = busy; $("write").disabled = busy || !RUN || !RUN.total; $("none").disabled = busy || !RUN || !RUN.total;
+  $("bar").hidden = !busy; $("bar").firstElementChild.style.width = j && j.total ? `${Math.round((j.done / j.total) * 100)}%` : "8%";
+  if (!j) { $("jobmsg").textContent = ""; return; }
+  if (busy) $("jobmsg").textContent = `${j.phase}… ${j.total ? `${j.done} / ${j.total}` : ""}`;
+  else if (j.err) $("jobmsg").innerHTML = `<span class="err">止まりました：${esc(j.err)}</span>`;
+  else if (j.kind === "write" && j.result) $("jobmsg").innerHTML = `<span class="ok">SF に書きました：リード ${j.result.ok}件・${j.result.fields}項目${j.result.ng ? `（書けなかった ${j.result.ng}件）` : ""}</span>`;
+  else $("jobmsg").textContent = PHASE_DONE[j.kind] || "";
+}
+function drawRun(r) {
+  RUN = r;
+  if (!r) { $("kpi").innerHTML = '<span class="note">まだ読んでいません。「カレンダーを読む」を押してください</span>'; $("tb").innerHTML = ""; return; }
+  const s = r.stat || {}; const at = new Date(r.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
+  $("kpi").innerHTML = [["下見", `${esc(at)}（${s.scope === "all" ? "会社の全員" : "kinbot の全員"}・過去${s.days}日〜先${s.ahead}日）`], ["読む人", s.people], ["読めた", `${s.read}（本人 ${s.readOwn}・代表者 ${s.readRep}）`],
+    ["読めなかった", s.unread], ["商談の予定", s.deals], ["リードに結びついた予定", s.matched], ["埋められるリード", s.leads], ["空欄を埋める項目", s.fields]]
+    .map(([k, v]) => `<div class="kpi">${k} <b>${v}</b></div>`).join("");
+  const why = Object.entries(s.unreadWhy || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k)} ${v}人`).join("・");
+  $("unread").innerHTML = [why ? `読めなかった理由：${why}` : "", s.dirErr ? `<span class="err">Google の社内名簿を読めませんでした（kinbot の全員だけ読みました）：${esc(s.dirErr)}。代表者の Google 連携をつなぎ直すと読めることがあります</span>` : ""].filter(Boolean).join("<br>");
+  const W = r.written || {};
+  $("tb").innerHTML = (r.items || []).map((it) => {
+    const w = W[it.id]; const pk = picks[it.id] || {};
+    const fs = it.plan.map((p) => { const on = Object.prototype.hasOwnProperty.call(pk, p.api) ? pk[p.api] : p.on;
+      return `<div class="f"><label><input type="checkbox" data-id="${esc(it.id)}" data-api="${esc(p.api)}" ${on ? "checked" : ""}>
+        <span class="tag ${p.kind === "new" ? "" : "up"}">${p.kind === "new" ? "空欄" : "書き換え"}</span><b>${esc(p.label)}</b>
+        ${p.cur ? `<span class="cur">${esc(p.cur)}</span> →` : ""} <span>${esc(p.value)}</span></label> <span class="why">${esc(p.why)}</span></div>`; }).join("");
+    const res = !w ? "" : w.ok ? `<span class="ok">書きました</span>${(w.fields || []).length ? `<div class="note">${esc(w.fields.map((f) => f.label).join("・"))}</div>` : w.note ? `<div class="note">${esc(w.note)}</div>` : ""}` : `<span class="err">書けませんでした</span><div class="note">${esc(w.err || "")}</div>`;
+    return `<tr><td><b>${esc(it.company)}</b><div class="note">${esc(it.how)}で結びつけ・予定 ${it.n}件</div>${it.other ? `<div class="note err">SF の担当者（${esc(it.other)}）と予定の人が違うため、人の項目はチェックしていません</div>` : ""}</td><td>${fs}</td><td>${res}</td></tr>`;
+  }).join("");
+  $("more").textContent = r.total > (r.items || []).length ? `${r.total}社のうち ${(r.items || []).length}社を出しています（会社名で絞ると探せます）。「SF に書く」は出していない会社も含めて、チェックの既定（空欄だけ）で書きます` : "";
+}
+async function load() {
+  const j = await api(`/api/mccall/cal-fill?limit=500&q=${encodeURIComponent($("q").value || "")}`);
+  drawRun(j.run); drawJob(j.job);
+  clearTimeout(timer); if (j.job && j.job.running) timer = setTimeout(() => load().catch(fail), 2500);
+}
+function fail(e) { $("kpi").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+
+$("tb").addEventListener("change", (e) => { const c = e.target; if (!c.dataset || !c.dataset.id) return; (picks[c.dataset.id] = picks[c.dataset.id] || {})[c.dataset.api] = c.checked; });
+$("scan").onclick = async () => {
+  if ($("scope").value === "all" && !confirm("会社の全員のカレンダーを読みます。人数が多いと数分かかります。始めますか？")) return;
+  try { await api("/api/mccall/cal-fill/scan", { scope: $("scope").value, days: $("days").value, ahead: $("ahead").value }); for (const k in picks) delete picks[k]; await load(); } catch (e) { $("jobmsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$("write").onclick = async () => {
+  if (!RUN) return;
+  const n = RUN.stat && RUN.stat.fields;
+  if (!confirm(`SF の MOCHICA のリードに書きます（空欄の既定 ${n}項目＋画面でチェックを付け外しした項目）。書く直前に SF の今の値と比べ直します。よろしいですか？`)) return;
+  try { await api("/api/mccall/cal-fill/write", { run: RUN.id, picks }); await load(); } catch (e) { $("msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$("none").onclick = () => { for (const it of (RUN && RUN.items) || []) { picks[it.id] = {}; for (const p of it.plan) picks[it.id][p.api] = false; } drawRun(RUN); $("msg").textContent = "出している会社のチェックを外しました（出していない会社は空欄の既定のままです）"; };
+let qt = null; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => load().catch(fail), 300); });
+load().catch(fail);
+</script>
+</body>
+</html>
