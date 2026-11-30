@@ -2544,11 +2544,13 @@ function kpWireTargets(box, me) {
 let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "";
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
+  if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
   if (!_psItems || force) {
+    //   前に読んだ一覧をこのパソコンに控えておき、まずそれを出す。新しい一覧が来たら差し替える（2026-11-30「時間かかりすぎ」）
+    if (!_psItems && !force) { try { const c = JSON.parse(localStorage.getItem("kxPs") || "null"); if (c && Array.isArray(c.items)) { _psItems = c.items; setTimeout(() => renderPs(), 0); fetch("/api/kinxs/ps").then((r) => r.json()).then((d) => { if (d.ok) { _psItems = d.items || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} renderPs(); } }).catch(() => {}); return; } } catch {} }
     box.innerHTML = '<div class="kx-empty">Salesforce から読み込んでいます…</div>';
-    try { const d = await (await fetch("/api/kinxs/ps" + (force ? "?force=1" : ""))).json(); if (!d.ok) throw new Error(d.error || "読み込めませんでした"); _psItems = d.items || []; }
+    try { const d = await (await fetch("/api/kinxs/ps" + (force ? "?force=1" : ""))).json(); if (!d.ok) throw new Error(d.error || "読み込めませんでした"); _psItems = d.items || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
     catch (e) { box.innerHTML = `<div class="kx-empty">読み込めませんでした：${esc(e.message)}。時間をおいて開き直してください。</div>`; return; }
-    if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
   }
   const yen = (n) => (n ? "¥" + Math.round(n).toLocaleString() : "-");
   const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 + "%" : "—");
