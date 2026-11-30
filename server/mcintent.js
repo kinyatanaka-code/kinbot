@@ -17,9 +17,19 @@
 //   MCCALL_INTENT_SWEEP=0 … 採用ページを読みに行くのを止める（点の計算は残る）
 //   MCCALL_INTENT_DAILY   … 1日に読む会社の数の上限（既定 300 社。1社最大4枚なので 1日1,200枚まで）
 //   MCCALL_INTENT_CONC    … 同時に読む会社の数（既定 2）
+//   MCCALL_INTENT_MEDIA=0 … 求人媒体（マイナビ）の企業ページを読むのを止める（mcintent_media.js）
+//   MCCALL_INTENT_MEDIA_DAILY … 1日に媒体を読む会社の数の上限（既定 150 社。1社2枚・Crawl-delay 120秒で約10時間ぶん）
+//   MCCALL_INTENT_FIND=1  … お金のかかる「材料探し」を動かす（既定で止めている。下の findMaterials。田中さんの許可が要る）
+//   MCCALL_INTENT_FIND_DAILY … その1日の上限（既定 100 社）
+//
+// 読む順（2026-11-30 Item 14「手持ち300件・今日の100件の会社を先に」）：今日の100件 → 手持ち → ほかの会社。
+//   架電の前に点が入っていないと、インテントを作った意味が電話口で消えるため
+//
+// 表（追加）：mc_intent_media … 1社1行。最後に読めた媒体の控え（卒年面の履歴・今回の事実。本文は持たない）
 import { dbPool } from "./db.js";
 import { ckeyOf } from "./mcseg.js";
 import { fetchRecruitSnapshot, politeStats } from "./mcintent_fetch.js";
+import { fetchMediaSnapshot, evidenceFromMedia, outlineFactsOf, mediaIntent, parseMediaState, mediaFingerprint, parseMediaUrl } from "./mcintent_media.js";
 import { diffRecruit, extractFingerprint, hasV2Fields, SIGNAL_DEFS, atsRenewalSignal, hrThinSignal, applyPreemptive } from "./mcintent_detect.js";
 import { summarizeIntent, TRIGGERS } from "./mcintent_triggers.js";
 
@@ -43,6 +53,8 @@ export function ensureIntent() {
     await P().query(`CREATE TABLE IF NOT EXISTS mc_intent_hits (ckey TEXT NOT NULL, signal TEXT NOT NULL, ym TEXT NOT NULL, observed_at TIMESTAMPTZ NOT NULL, hit JSONB,
       created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (ckey, signal, ym))`);
     await P().query(`CREATE INDEX IF NOT EXISTS ix_mc_intent_hits_at ON mc_intent_hits(ckey, observed_at DESC)`);
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_intent_media (ckey TEXT PRIMARY KEY, name TEXT, url TEXT, fp TEXT, state JSONB,
+      first_seen TIMESTAMPTZ, changed_at TIMESTAMPTZ, checked_at TIMESTAMPTZ, fail_count INT NOT NULL DEFAULT 0, last_error TEXT)`);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
@@ -113,15 +125,41 @@ export async function observeCompany({ ckey, name = "", site }, { signal, at = n
       first_seen=CASE WHEN COALESCE(mc_intent_snap.fp,'') = '' THEN $7 ELSE mc_intent_snap.first_seen END,
       changed_at=CASE WHEN mc_intent_snap.fp IS DISTINCT FROM $5 THEN $7 ELSE mc_intent_snap.changed_at END`,
     [ckey, name, site, snap.url, fp, JSON.stringify(snap.extract), at]);
-  let n = 0;
-  if (hits.length) {
-    const rows = hits.map((h) => ({ s: h.signal, ym: String(h.observedAt).slice(0, 7), at: h.observedAt, hit: hitRow(h) }));
-    const r = await P().query(`INSERT INTO mc_intent_hits (ckey, signal, ym, observed_at, hit)
-      SELECT $1, x.s, x.ym, x.at, x.hit FROM jsonb_to_recordset($2::jsonb) AS x(s text, ym text, at timestamptz, hit jsonb)
-      ON CONFLICT (ckey, signal, ym) DO NOTHING`, [ckey, JSON.stringify(rows)]);
-    n = r.rowCount || 0;
-  }
+  const n = await saveHits(ckey, hits);
   return { ok: true, url: snap.url, changed, first: !prev, signals: n, kinds: [...new Set(hits.map((h) => h.signal))] };
+}
+
+/* ============================ 求人媒体を1社読む（ASUMO observeMediaIntent） ============================ */
+// 媒体から起きたシグナルも、採用ページと同じ表（mc_intent_hits）・同じ読み出しを通す（点を2本にしない。ASUMO と同じ）
+async function saveHits(ckey, hits) {
+  if (!hits.length) return 0;
+  const rows = hits.map((h) => ({ s: h.signal, ym: String(h.observedAt).slice(0, 7), at: h.observedAt, hit: hitRow(h) }));
+  const r = await P().query(`INSERT INTO mc_intent_hits (ckey, signal, ym, observed_at, hit)
+    SELECT $1, x.s, x.ym, x.at, x.hit FROM jsonb_to_recordset($2::jsonb) AS x(s text, ym text, at timestamptz, hit jsonb)
+    ON CONFLICT (ckey, signal, ym) DO NOTHING`, [ckey, JSON.stringify(rows)]);
+  return r.rowCount || 0;
+}
+export async function observeMedia({ ckey, name = "", mediaUrl, industry = "" }, { signal, at = new Date().toISOString(), fetchMedia = fetchMediaSnapshot } = {}) {
+  await ensureIntent();
+  const cur = (await P().query(`SELECT fp, state FROM mc_intent_media WHERE ckey=$1`, [ckey])).rows[0] || null;
+  let got = null;
+  try { got = await fetchMedia(mediaUrl, signal || new AbortController().signal); } catch (e) { got = { error: String(e && e.message || e).slice(0, 120) }; }
+  if (!got || !got.media) {
+    const err = (got && got.error) || "媒体の企業ページを読めませんでした";
+    await P().query(`INSERT INTO mc_intent_media (ckey, name, url, fp, state, checked_at, fail_count, last_error) VALUES ($1,$2,$3,'','{}'::jsonb,$4,1,$5)
+      ON CONFLICT (ckey) DO UPDATE SET checked_at=$4, fail_count=mc_intent_media.fail_count+1, last_error=$5, url=$3, name=COALESCE(NULLIF($2,''), mc_intent_media.name)`,
+      [ckey, name, mediaUrl, at, String(err).slice(0, 200)]);
+    return { ok: false, signals: 0, reason: err };
+  }
+  const evidence = evidenceFromMedia(got.media, { url: got.url, industry: industry || null, outline: outlineFactsOf(got.outline) });
+  const r = mediaIntent({ evidence, prev: parseMediaState(cur && cur.state), now: new Date(at), observedAt: at, url: got.url });
+  const fp = mediaFingerprint(r.state);
+  await P().query(`INSERT INTO mc_intent_media (ckey, name, url, fp, state, first_seen, changed_at, checked_at, fail_count, last_error) VALUES ($1,$2,$3,$4,$5,$6,$6,$6,0,NULL)
+    ON CONFLICT (ckey) DO UPDATE SET name=COALESCE(NULLIF($2,''), mc_intent_media.name), url=$3, fp=$4, state=$5, checked_at=$6, fail_count=0, last_error=NULL,
+      first_seen=COALESCE(mc_intent_media.first_seen, $6), changed_at=CASE WHEN mc_intent_media.fp IS DISTINCT FROM $4 THEN $6 ELSE mc_intent_media.changed_at END`,
+    [ckey, name, got.url, fp, JSON.stringify(r.state), at]);
+  const n = await saveHits(ckey, r.hits);
+  return { ok: true, url: got.url, changed: !cur || cur.fp !== fp, first: !(cur && cur.fp), signals: n, kinds: [...new Set(r.hits.map((h) => h.signal))] };
 }
 
 /* ============================ 保存したシグナルを読む（ASUMO hitFromEvent・loadSignalHits） ============================ */
@@ -147,7 +185,9 @@ export async function loadHits(ckeys = null) {
 // 読めたことがあるか（＝「静か」と言ってよいか）。読めていない会社は「静か」ではなく「読めていない」にする
 export async function loadSeen(ckeys = null) {
   await ensureIntent();
-  const rs = (await P().query(`SELECT ckey FROM mc_intent_snap WHERE COALESCE(fp,'') <> '' ${ckeys ? "AND ckey = ANY($1::text[])" : ""}`, ckeys ? [ckeys] : [])).rows;
+  //   採用ページか求人媒体のどちらかを読めていれば「読めた」（媒体だけ読めた会社も、何も起きていなければ「静か」と言ってよい）
+  const rs = (await P().query(`SELECT ckey FROM mc_intent_snap WHERE COALESCE(fp,'') <> '' ${ckeys ? "AND ckey = ANY($1::text[])" : ""}
+    UNION SELECT ckey FROM mc_intent_media WHERE COALESCE(fp,'') <> '' ${ckeys ? "AND ckey = ANY($1::text[])" : ""}`, ckeys ? [ckeys] : [])).rows;
   return new Set(rs.map((r) => r.ckey));
 }
 
@@ -191,13 +231,36 @@ const CONC = Math.max(1, Math.min(4, parseInt(process.env.MCCALL_INTENT_CONC || 
 export const sweepOn = () => process.env.MCCALL_INTENT_SWEEP !== "0" && DAILY > 0;
 const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const JST_TODAY = `((now() AT TIME ZONE 'Asia/Tokyo')::date::timestamp AT TIME ZONE 'Asia/Tokyo')`;
-let _q = [], _qDay = "", _day = "", _count = 0, _running = 0, _last = null;
+let _q = [], _qAt = 0, _day = "", _count = 0, _running = 0, _last = null;
 const _busy = new Set(), _touched = new Set();
+// 列は3時間ごとに作り直す（朝に今日の100件ができたり、昼に配り直したりしたら、その会社を先に読むため。読んだ会社は列に戻らない）
+const QUEUE_TTL_MS = 3 * 3600e3;
 
-// 今日読む会社の列（1日1回だけ作る）。調べる先は MOCHICALL の閉じていないリストの、終わっていない・重複でないリード。
-//   並びは ASUMO と同じく「まだ一度も読んでいない会社」が先、次に最後に見た日が古い順。同じ順ならホットな会社を先に
-export async function buildQueue(now = new Date()) {
+// 先に読む会社：今日の100件（2）→ 手持ち（1）。リスト管理の表（mccuts.js の RL・RK と同じ式で結ぶ）が無い環境では空
+const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+export async function priorityCkeys(day = jstDay()) {
+  try {
+    //   表が無いときは問い合わせ自体をしない（失敗する問い合わせを毎回投げない）
+    const ex = (await P().query(`SELECT to_regclass('mochica_bales_hold') IS NOT NULL AND to_regclass('mochica_bales_today') IS NOT NULL AS ok`)).rows[0];
+    if (!ex || !ex.ok) return new Map();
+    const rs = (await P().query(`WITH td AS (SELECT t.list_key AS l, k.v AS k FROM mochica_bales_today t, jsonb_array_elements_text(CASE WHEN jsonb_typeof(t.keys) = 'array' THEN t.keys ELSE '[]'::jsonb END) AS k(v)
+          WHERE t.day = $1 AND right(t.owner_key, 1) <> '|'
+        UNION SELECT e->>0, e->>1 FROM mochica_bales_today t, jsonb_array_elements(CASE WHEN jsonb_typeof(t.ext) = 'array' THEN t.ext ELSE '[]'::jsonb END) AS e WHERE t.day = $1 AND right(t.owner_key, 1) <> '|')
+      SELECT c.seg->>'ckey' AS ck, bool_or(EXISTS (SELECT 1 FROM td WHERE td.l = ${RL} AND td.k = ${RK})) AS today
+      FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+      WHERE NOT c.done AND c.dup_of IS NULL AND NOT l.closed AND c.src = 'bales' AND COALESCE(c.seg->>'ckey','') <> ''
+        AND (EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = ${RL} AND h.row_key = ${RK}) OR EXISTS (SELECT 1 FROM td WHERE td.l = ${RL} AND td.k = ${RK}))
+      GROUP BY 1`, [day])).rows;
+    return new Map(rs.map((r) => [r.ck, r.today ? 2 : 1]));
+  } catch { return new Map(); }
+}
+const byPrio = (a, b) => b.prio - a.prio || a.order.localeCompare(b.order) || b.hot - a.hot;
+
+// 今日読む会社の列。調べる先は MOCHICALL の閉じていないリストの、終わっていない・重複でないリード。
+//   並びは今日の100件・手持ちが先。その中は ASUMO と同じく「まだ一度も読んでいない会社」が先、次に最後に見た日が古い順、同じならホットな会社を先に
+export async function buildQueue(now = new Date(), prio = null) {
   await ensureIntent();
+  if (!prio) prio = await priorityCkeys();
   // 中身（extract）は読まない（会社が増えるとメモリを食うので、要る「v2 の項目があるか」だけを DB で見る）
   const snaps = new Map((await P().query(`SELECT ckey, fp, checked_at, fail_count, (extract ? 'mediaGradYear' AND jsonb_typeof(extract->'seminarDates') = 'array') AS v2 FROM mc_intent_snap`)).rows
     .map((r) => [r.ckey, { ...r, extract: r.v2 ? { mediaGradYear: 0, seminarDates: [] } : null }]));
@@ -224,10 +287,55 @@ export async function buildQueue(now = new Date()) {
     if (!t.site) continue;   // 見に行く先が無い（公式サイトは企業調査が見つける。ここで推測しない）
     const s = snaps.get(t.ckey) || null;
     if (!isDue(s, now)) continue;
-    out.push({ ...t, order: s && s.checked_at ? new Date(s.checked_at).toISOString() : "" });
+    out.push({ ...t, prio: prio.get(t.ckey) || 0, order: s && s.checked_at ? new Date(s.checked_at).toISOString() : "" });
   }
-  out.sort((a, b) => a.order.localeCompare(b.order) || b.hot - a.hot);
+  out.sort(byPrio);
   return out;
+}
+
+/* ---- 求人媒体（マイナビ）の列：マイナビの調べ（mc_mynavi）で企業ページが分かっている会社だけ ---- */
+const MEDIA_DAILY = Math.max(0, parseInt(process.env.MCCALL_INTENT_MEDIA_DAILY || "150", 10) || 0);
+export const mediaOn = () => sweepOn() && process.env.MCCALL_INTENT_MEDIA !== "0" && MEDIA_DAILY > 0;
+let _mq = [], _mDay = "", _mCount = 0, _mRunning = false, _mLast = null;
+export async function buildMediaQueue(now = new Date(), prio = null) {
+  await ensureIntent();
+  if (!prio) prio = await priorityCkeys();
+  const done = new Map((await P().query(`SELECT ckey, checked_at, fail_count FROM mc_intent_media`)).rows.map((r) => [r.ckey, r]));
+  const rs = (await P().query(`SELECT m.ckey, max(m.company) AS name, max(m.data->>'url') AS url, max(m.data->>'industry') AS industry, max(COALESCE(c.hot,0)) AS hot
+    FROM mc_mynavi m JOIN mc_call_leads c ON c.seg->>'ckey' = m.ckey JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE m.data->>'status' = 'listed' AND m.data->>'url' ~ '^https?://job\.mynavi\.jp/' AND NOT l.closed AND NOT COALESCE(l.stock,false) AND NOT c.done AND c.dup_of IS NULL
+    GROUP BY m.ckey`)).rows;
+  const out = [];
+  for (const r of rs) {
+    if (!parseMediaUrl(r.url)) continue;   // 企業ページの形でない URL（検索結果・特集など）は読まない
+    const s = done.get(r.ckey) || null;
+    if (s && !isDue({ checked_at: s.checked_at, fail_count: s.fail_count }, now)) continue;   // 月1回・続けて読めなければ間をのばす（採用ページと同じ決まり）
+    out.push({ ckey: r.ckey, name: r.name || "", mediaUrl: r.url, industry: r.industry || "", hot: Number(r.hot) || 0, prio: prio.get(r.ckey) || 0, order: s && s.checked_at ? new Date(s.checked_at).toISOString() : "" });
+  }
+  out.sort(byPrio);
+  return out;
+}
+
+/* ---- お金のかかる材料探し（既定で止める。MCCALL_INTENT_FIND=1 で動く。田中さんの許可が要る） ----
+//   インテントの材料のうち「どこを読めばよいか」（公式サイト・マイナビの企業ページ）が分からない会社に、既にある調べを回す。
+//   手持ちの会社は充足率の夜の処理（mcfill.js prefetch）が既に回しているので、ここはそれ以外の会社を、ホットな順に1日 N 社まで。
+//   ・マイナビの調べ（mccall.js mynaviEnqueue → analyzer.lookupMynavi）：Brave の検索2回＋Gemini 2.5 Flash-Lite 1回
+//   ・企業調査（mcplay.js researchSoon）：Gemini の検索つき（企業調査の1日の上限の内側で回る） */
+const FIND_DAILY = Math.max(0, Math.min(1000, parseInt(process.env.MCCALL_INTENT_FIND_DAILY || "100", 10) || 0));
+export const findOn = () => process.env.MCCALL_INTENT_FIND === "1" && FIND_DAILY > 0;
+let _fDay = "", _fLast = null;
+export async function findMaterials() {
+  if (!findOn()) return { on: false };
+  const rs = (await P().query(`SELECT DISTINCT ON (c.seg->>'ckey') c.id, c.company, c.research_at IS NULL AS nr,
+      NOT EXISTS (SELECT 1 FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey') AS nm, COALESCE(c.hot,0) AS hot
+    FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE NOT c.done AND c.dup_of IS NULL AND NOT l.closed AND NOT COALESCE(l.stock,false) AND COALESCE(c.seg->>'ckey','') <> ''
+      AND (c.research_at IS NULL OR NOT EXISTS (SELECT 1 FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey'))
+    ORDER BY c.seg->>'ckey', COALESCE(c.hot,0) DESC, c.id`)).rows.sort((a, b) => b.hot - a.hot);
+  const r = rs.filter((x) => x.nr).slice(0, FIND_DAILY).map((x) => x.id), m = rs.filter((x) => x.nm).slice(0, FIND_DAILY).map((x) => x.company);
+  if (r.length) { const { researchSoon } = await import("./mcplay.js"); researchSoon(r); }
+  let mq = 0; if (m.length) { const { mynaviEnqueue } = await import("./mccall.js"); mq = await mynaviEnqueue(m); }
+  return { on: true, research: r.length, mynavi: mq };
 }
 
 async function afterBatch() {
@@ -247,7 +355,13 @@ export async function intentPump() {
     try { await ensureIntent(); _count = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_snap WHERE checked_at >= ${JST_TODAY}`)).rows[0].n) || 0; }
     catch (e) { _day = ""; console.error("[mcintent] 今日読んだ数を数えられませんでした（あとで数え直します）", e.message); return; }
   }
-  if (_qDay !== jstDay()) { _qDay = jstDay(); try { _q = await buildQueue(); } catch (e) { _qDay = ""; console.error("[mcintent] 読む会社の列を作れませんでした", e.message); return; } }
+  if (Date.now() - _qAt > QUEUE_TTL_MS) {
+    _qAt = Date.now();
+    try { const prio = await priorityCkeys(); _q = await buildQueue(new Date(), prio); if (mediaOn()) _mq = await buildMediaQueue(new Date(), prio); }
+    catch (e) { _qAt = 0; console.error("[mcintent] 読む会社の列を作れませんでした", e.message); return; }
+  }
+  if (_fDay !== jstDay() && findOn()) { _fDay = jstDay(); findMaterials().then((r) => { _fLast = { at: new Date().toISOString(), ...r }; }).catch((e) => console.error("[mcintent] 材料探し", e.message)); }
+  mediaStep().catch(() => {});
   while (_running < CONC && _count < DAILY && _q.length) {
     const t = _q.shift(); if (_busy.has(t.ckey)) continue;
     _busy.add(t.ckey); _running++; _count++;
@@ -261,12 +375,35 @@ export async function intentPump() {
   }
 }
 
+// 媒体は1社ずつ順に読む（マイナビは Crawl-delay 120秒。並べても速くならず、待ちの列が伸びるだけ）
+async function mediaStep() {
+  if (_mRunning || !mediaOn()) return;
+  if (_mDay !== jstDay()) {
+    _mDay = jstDay(); _mCount = MEDIA_DAILY;
+    try { _mCount = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_media WHERE checked_at >= ${JST_TODAY}`)).rows[0].n) || 0; }
+    catch { _mDay = ""; return; }
+  }
+  if (_mRunning || _mCount >= MEDIA_DAILY || !_mq.length) return;
+  const t = _mq.shift();
+  _mRunning = true; _mCount++;
+  observeMedia(t).then((r) => { _mLast = { at: new Date().toISOString(), ckey: t.ckey, ok: r.ok, signals: r.signals || 0, reason: r.reason || "" }; if (r.ok) _touched.add(t.ckey); })
+    .catch((e) => console.error("[mcintent] 求人媒体", t.ckey, e.message))
+    .finally(() => {
+      _mRunning = false;
+      if (_running === 0 && (_touched.size >= 50 || !_mq.length)) afterBatch().catch(() => {});
+      setTimeout(() => intentPump().catch(() => {}), 500);
+    });
+}
+
 export async function intentState() {
   await ensureIntent();
   const r = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE COALESCE(fp,'') <> '')::int AS read,
       count(*) FILTER (WHERE fail_count >= ${SWEEP_MAX_FAILS})::int AS gaveup, count(*) FILTER (WHERE checked_at >= ${JST_TODAY})::int AS today,
       (SELECT count(*)::int FROM mc_intent_hits) AS hits FROM mc_intent_snap`)).rows[0];
-  return { on: sweepOn(), daily: DAILY, conc: CONC, queue: _q.length, running: _running, companies: r.n, read: r.read, gaveUp: r.gaveup, today: r.today, hits: r.hits, last: _last, fetch: { ...politeStats } };
+  const m = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE COALESCE(fp,'') <> '')::int AS read, count(*) FILTER (WHERE checked_at >= ${JST_TODAY})::int AS today FROM mc_intent_media`)).rows[0];
+  return { on: sweepOn(), daily: DAILY, conc: CONC, queue: _q.length, queuePriority: _q.filter((t) => t.prio > 0).length, running: _running, companies: r.n, read: r.read, gaveUp: r.gaveup, today: r.today, hits: r.hits, last: _last,
+    media: { on: mediaOn(), daily: MEDIA_DAILY, queue: _mq.length, queuePriority: _mq.filter((t) => t.prio > 0).length, running: _mRunning, companies: m.n, read: m.read, today: m.today, last: _mLast },
+    find: { on: findOn(), daily: FIND_DAILY, last: _fLast }, fetch: { ...politeStats } };
 }
 
 let _started = false;

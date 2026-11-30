@@ -44,7 +44,8 @@ import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
-import { startIntentSweep, intentState, observeCompany, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
+import { startIntentSweep, intentState, observeCompany, observeMedia, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
+import { parseMediaUrl } from "./mcintent_media.js";
 import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
@@ -1421,13 +1422,18 @@ export function registerMcCall(app, deps) {
     if (!lead) return res.status(404).json({ error: "そのリードが見つかりません" });
     const site = siteOfLead(lead), ckey = (lead.seg && lead.seg.ckey) || ckeyOf(lead.company || "");
     if (!ckey || ckey.length < 2) return res.status(400).json({ error: "会社名が短すぎて、ほかのリストの同じ会社と結べません" });
-    if (!site) return res.status(400).json({ error: "公式サイトが分かりません（企業調査で見つかると読めます）" });
+    //   求人媒体（マイナビ）の企業ページは、マイナビの調べ（mc_mynavi）で分かっているときだけ読む
+    const mn = (await P().query(`SELECT data->>'url' AS url, data->>'industry' AS industry FROM mc_mynavi WHERE ckey=$1 AND data->>'status' = 'listed'`, [ckey]).catch(() => ({ rows: [] }))).rows[0];
+    const mediaUrl = mn && parseMediaUrl(mn.url)?.kind === "マイナビ" ? mn.url : "";
+    if (!site && !mediaUrl) return res.status(400).json({ error: "公式サイトもマイナビの企業ページも分かりません（企業調査・マイナビの調べで見つかると読めます）" });
     await ensureIntent();
-    const r = await observeCompany({ ckey, name: lead.company, site });
+    const r = site ? await observeCompany({ ckey, name: lead.company, site }) : { ok: false, reason: "公式サイトが分かりません" };
     const ids = [...new Set([id, ...(await P().query(`SELECT id FROM mc_call_leads WHERE seg->>'ckey' = $1 AND dup_of IS NULL`, [ckey])).rows.map((x) => x.id)])];
     const { refreshXd } = await import("./mcxdata.js"); await refreshXd({ leadIds: ids });
+    //   マイナビは Crawl-delay 120秒（1社2枚で数分）なので、待たずに裏で読み、読めたらもう一度印を作り直す
+    if (mediaUrl) observeMedia({ ckey, name: lead.company, mediaUrl, industry: mn.industry || "" }).then(() => refreshXd({ leadIds: ids })).catch((e) => console.error("[mcintent] 求人媒体（今すぐ読む）", e.message));
     const xd = (await P().query(`SELECT xd FROM mc_call_leads WHERE id=$1`, [id])).rows[0]?.xd || {};
-    res.json({ ok: true, site, read: r, intent: { band: xd.intent || null, score: xd.intentScore ?? null, triggers: xd.intentTr || [], why: xd.intentWhy || "", talk: xd.intentTalk || "" } });
+    res.json({ ok: true, site, mediaUrl, media: mediaUrl ? "裏で読み始めました（マイナビは2分あけて読むので、数分で切り口に出ます）" : "", read: r, intent: { band: xd.intent || null, score: xd.intentScore ?? null, triggers: xd.intentTr || [], why: xd.intentWhy || "", talk: xd.intentTalk || "" } });
   }));
   registerMcCutWeb(app, { adminOnly, guard });   // 自動で回すのは管理者が画面で「始める」を押したときだけ
   startCutWeb();

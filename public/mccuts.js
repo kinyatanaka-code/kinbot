@@ -98,7 +98,7 @@
       <div class="ct-sec">
         <div class="ct-box"><h4>今かける理由</h4>
           <div class="ct-sub">インテント<span class="ct-st ${esc((byK.intent || {}).st || "none")}">${esc(ST[(byK.intent || {}).st] || ST.none)}</span></div>
-          ${(byK.intent || {}).st && byK.intent.st !== "none" ? `<div class="ct-pills">${pills("intent", ["窓が開いている", "予兆あり"])}</div><div class="ct-src">採用ページの動き（秋採用・募集人数の増加・新しい卒年の開始など）から「今、窓が開いている」会社（押すとインテントの条件に足します）。採用ページは SHOBO が1社月1回読みます</div>`
+          ${(byK.intent || {}).st && byK.intent.st !== "none" ? `<div class="ct-pills">${pills("intent", ["窓が開いている", "予兆あり"])}</div><div class="ct-src">採用ページとマイナビの動き（秋採用・募集人数の増加・新しい卒年の開始・前年の計画未達など）から「今、窓が開いている」会社（押すとインテントの条件に足します）。SHOBO が1社月1回読みます</div>`
             : `<div class="ct-empty">${esc((byK.intent || {}).src || "")}</div>`}
           <div class="ct-sub">検討時期の当月アプローチ<span class="ct-st ${esc((byK.when || {}).st || "part")}">${esc(ST[(byK.when || {}).st] || ST.part)}</span></div>
           <div class="ct-pills">${pills("when", ["今月", "来月", "時期が過ぎた"])}</div>

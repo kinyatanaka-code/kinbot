@@ -138,6 +138,7 @@ async function call(who, method, url, body, raw = false) {
 }
 let n = 0, failed = 0; const out = [];
 async function t(name, fn) {
+  if (process.env.TEST_TRACE) process.stderr.write(`… ${name.slice(0, 60)}\n`);   // 止まったときにどこで止まったか分かるように
   try { await fn(); n++; out.push(`ok  ${name}`); }
   catch (e) { failed++; out.push(`NG  ${name}\n    ${String(e.stack || e.message).split("\n").slice(0, 4).join("\n    ")}`); }
 }
@@ -404,6 +405,83 @@ await t("途中で止める：止めると、いま作っている1件で止ま�
   assert.equal(s.last.stopped, true, JSON.stringify(s.last)); assert.ok(s.last.created >= 1 && s.last.created < 4, JSON.stringify(s.last));
   out.push(`    （止めたとき：作った ${s.last.created}件・${s.last.phase}）`);
   delete process.env.MCCALL_SF_LAUNCH; FAKE.createMs = 0;
+});
+
+// ---------- 7. インテント：求人媒体（マイナビ）の企業ページ（2026-11-30 Item 14）。外にはつながない（読み取りは偽物を渡す） ----------
+//   ほかの試験の数え方を変えないよう、いちばん最後に、別のリストで行う
+const MED = await import(pathToFileURL(path.join(ROOT, "server", "mcintent_media.js")).href);
+const fakeMedia = (gy, planned, pay) => ({ kind: "マイナビ", sourceGradYear: gy, isPreviousCycle: false,
+  hiring: [{ year: 2025, hired: 4, left: 2, retention: 50 }, { year: 2024, hired: 6, left: 2, retention: 66.7 }, { year: 2023, hired: 9, left: 1, retention: 88.9 }],
+  planned: { value: planned, text: `${planned}名` }, plannedBreakdown: "", target: "", selection: "", documents: "", contactChannels: [], briefing: "", entryRoute: { opsScore: 0 },
+  quotes: [{ label: "初任給", value: `大卒 月給${pay}円` }] });
+await t("インテント（マイナビ）：採用データがクエリ付きに転送されたら、パス形式の同じ面を読む。終了ページに着いたら読めなかった扱い。Crawl-delay は120秒まで待つ", async () => {
+  const seen = [];
+  const get = async (u, o) => {
+    seen.push([u, o.maxCrawlDelayMs]);
+    if (/outline\.html$/.test(u)) return { html: "<table><tr><th>募集人数</th><td>12名</td></tr><tr><th>従業員数</th><td>250名</td></tr></table>", finalUrl: u };
+    if (/employment\.html$/.test(u)) return { finalUrl: "https://job.mynavi.jp/27/pc/corpinfo/displayEmployment/index?corpId=555&recruitingCourseId=27001", blocked: true, error: "robots-disallow" };
+    return { html: "<table><tr><th>初任給</th><td>大卒 月給250,000円</td></tr></table>", finalUrl: u };
+  };
+  const r = await MED.fetchMediaSnapshot("https://job.mynavi.jp/27/pc/search/corp555/outline.html", undefined, { get });
+  assert.deepEqual(seen.map((x) => x[0]), ["https://job.mynavi.jp/27/pc/search/corp555/outline.html", "https://job.mynavi.jp/27/pc/search/corp555/employment.html",
+    "https://job.mynavi.jp/27/pc/search/corp555/recruiting_course27001/recruiting_course.html"]);
+  assert.ok(seen.every((x) => x[1] >= 120e3), "マイナビの Crawl-delay（120秒）を待って読む");
+  assert.equal(r.media.planned.value, 12); assert.ok(r.media.quotes.some((x) => x.label === "初任給")); assert.equal(r.outline.employees.value, 250);
+  const fin = await MED.fetchMediaSnapshot("https://job.mynavi.jp/26/pc/search/corp9/outline.html", undefined, { get: async () => ({ html: "<p>終了</p>", finalUrl: "https://job.mynavi.jp/finish/2026/finish26.html" }) });
+  assert.ok(fin.error && !fin.media, JSON.stringify(fin));
+  assert.ok((await MED.fetchMediaSnapshot("https://www.example.co.jp/", undefined, { get })).error, "媒体の企業ページでない URL は読まない");
+});
+await t("インテント（マイナビ）：今日の100件→手持ちの順に読み、前年の計画未達などを起こす。2回目は前回の控えと比べる。切り口・充足率に出る", async () => {
+  const LM = (await call(A, "POST", "/api/mccall/lists", { name: "試験 マイナビ", members: [] })).id;
+  await call(A, "POST", `/api/mccall/lists/${LM}/from-csv`, { rows: ["株式会社 媒体甲", "株式会社 媒体乙", "株式会社 媒体丙"].map((company, i) => ({ company, phone: `03-3${pad(i, 3)}-${pad(i + 2000, 4)}`, person: "担当" })) });
+  await sleep(1500);
+  // 会社名の鍵（seg.ckey）は取り込みのあとの seg の作り直しで入る（本番は取り込み・夜の処理で入る）
+  await (await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href)).refreshSeg(LM);
+  const L = (await q(`SELECT id, company, seg->>'ckey' AS ck FROM mc_call_leads WHERE list_id=$1 ORDER BY id`, [LM])).rows;
+  assert.equal(L.length, 3); assert.ok(L.every((r) => r.ck), JSON.stringify(L));
+  // マイナビの調べ：甲・乙は企業ページが分かっている。丙は企業ページの形でない URL（読まない）
+  for (const [i, url] of [[0, "https://job.mynavi.jp/27/pc/search/corp501/outline.html"], [1, "https://job.mynavi.jp/27/pc/search/corp502/outline.html"], [2, "https://job.mynavi.jp/27/pc/search/query.html"]])
+    await q(`INSERT INTO mc_mynavi (ckey, company, data) VALUES ($1,$2,$3) ON CONFLICT (ckey) DO UPDATE SET data=$3`, [L[i].ck, L[i].company, JSON.stringify({ status: "listed", url, industry: "製造業" })]);
+  // 甲は手持ち、乙は今日の100件（BALES の行）
+  await q(`CREATE TABLE IF NOT EXISTS mochica_bales_hold (list_key TEXT, row_key TEXT, member TEXT, src TEXT, added_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`);
+  await q(`CREATE TABLE IF NOT EXISTS mochica_bales_today (list_key TEXT, owner_key TEXT, day TEXT, keys JSONB, info JSONB, made_at TIMESTAMPTZ DEFAULT now(), ext JSONB, PRIMARY KEY (list_key, owner_key, day))`);
+  await q(`UPDATE mc_call_leads SET src='bales', src_key=$2 WHERE id=$1`, [L[0].id, "試験表|r0"]); await q(`UPDATE mc_call_leads SET src='bales', src_key=$2 WHERE id=$1`, [L[1].id, "試験表|r1"]);
+  await q(`INSERT INTO mochica_bales_hold (list_key, row_key) VALUES ('試験表','r0') ON CONFLICT DO NOTHING`);
+  await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys) VALUES ('試験表','mori',$1,'["r1"]') ON CONFLICT DO NOTHING`, [new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)]);
+  const prio = await IT.priorityCkeys();
+  assert.equal(prio.get(L[1].ck), 2, "今日の100件"); assert.equal(prio.get(L[0].ck), 1, "手持ち"); assert.equal(prio.get(L[2].ck), undefined);
+  const mq = await IT.buildMediaQueue();
+  assert.deepEqual(mq.filter((x) => L.some((l) => l.ck === x.ckey)).map((x) => x.ckey), [L[1].ck, L[0].ck], "今日の100件 → 手持ちの順。企業ページの形でない URL は読まない");
+  // 1回目：27卒の面（前年の採用の失敗が3つ立つ）。乙は読めなかった
+  const t0 = new Date(Date.now() - 40 * 864e5).toISOString();
+  const r1 = await IT.observeMedia(mq.find((x) => x.ckey === L[0].ck), { at: t0, fetchMedia: async () => ({ media: fakeMedia(2027, 10, 230000), url: "https://job.mynavi.jp/27/pc/search/corp501/outline.html", outline: null }) });
+  assert.ok(r1.ok && r1.first, JSON.stringify(r1)); assert.deepEqual(r1.kinds.sort(), ["earlyTurnover", "hireDowntrend", "planOverActual"]);
+  const r0 = await IT.observeMedia(mq.find((x) => x.ckey === L[1].ck), { fetchMedia: async () => ({ error: "http-503" }) });
+  assert.equal(r0.ok, false); assert.equal((await q(`SELECT fail_count FROM mc_intent_media WHERE ckey=$1`, [L[1].ck])).rows[0].fail_count, 1);
+  // 2回目：28卒の面で募集人数が倍（前回の控えの 27卒と比べて「卒年面の募集人数が増えた」）
+  const r2 = await IT.observeMedia(mq.find((x) => x.ckey === L[0].ck), { fetchMedia: async () => ({ media: fakeMedia(2028, 20, 250000), url: "https://job.mynavi.jp/28/pc/search/corp501/outline.html", outline: null }) });
+  assert.ok(r2.ok && r2.changed && !r2.first, JSON.stringify(r2)); assert.ok(r2.kinds.includes("faceHeadcountUp"), JSON.stringify(r2.kinds));
+  const st = (await q(`SELECT state FROM mc_intent_media WHERE ckey=$1`, [L[0].ck])).rows[0].state;
+  assert.deepEqual(Object.keys(st.faces).sort(), ["27", "28"], "卒年面の履歴を持ち越す"); assert.ok(!JSON.stringify(st).includes("<"), "ページの本文（HTML）は持たない");
+  assert.ok(!(await IT.buildMediaQueue()).some((x) => x.ckey === L[0].ck), "読めた会社は30日読まない");
+  // 夜の作り直し（refreshXd）で印になる
+  const { refreshXd } = await import(pathToFileURL(path.join(ROOT, "server", "mcxdata.js")).href);
+  await refreshXd({ leadIds: L.map((l) => l.id) });
+  const xs = (await q(`SELECT xd FROM mc_call_leads WHERE id = ANY($1::int[]) ORDER BY id`, [L.map((l) => l.id)])).rows.map((r) => r.xd || {});
+  assert.equal(xs[0].intent, "窓が開いている", JSON.stringify(xs[0])); assert.ok(xs[0].intentScore >= 70);
+  assert.deepEqual(xs[0].intentTr, ["前年の採用が失敗した", "採用計画が急拡大した"]); assert.ok(xs[0].intentWhy && xs[0].intentTalk, JSON.stringify(xs[0]));
+  assert.equal(xs[1].intent, IT.INTENT_UNREAD); assert.equal(xs[2].intent, IT.INTENT_UNREAD);
+  // 切り口：インテント＝窓が開いている・トリガー＝前年の採用が失敗した で絞れる
+  const a = await call(A, "POST", "/api/mccall/cuts", { filters: { inc: { intent: ["窓が開いている"], trigger: ["前年の採用が失敗した"] } } });
+  assert.ok(a.rows.some((r) => r.id === L[0].id), JSON.stringify(a).slice(0, 300));
+  // 充足率：甲のインテント・トリガーは「分かっている」。乙・丙は未確認（乙はマイナビが分かっているので「自動で調べ中」）
+  const fs1 = await call(A, "GET", "/api/mccall/fill/stats?scope=all&fresh=1");
+  const lr = fs1.lists.find((x) => x.id === LM); assert.ok(lr, JSON.stringify(fs1.lists.map((x) => x.id)));
+  assert.equal(lr.by.intent[0], 1, JSON.stringify(lr.by.intent)); assert.equal(lr.by.trigger[0], 1, JSON.stringify(lr.by.trigger));
+  assert.equal(lr.by.intent[2] + lr.by.intent[3], 2, JSON.stringify(lr.by.intent));
+  const s = await call(A, "GET", "/api/mccall/intent/state");
+  assert.equal(s.media.companies, 2); assert.equal(s.media.read, 1); assert.equal(s.media.on, false, "試験では裏の巡回を止めている"); assert.equal(s.find.on, false, "お金のかかる材料探しは既定で止めている");
+  out.push(`    （マイナビ：甲 ${xs[0].intentScore}点・${xs[0].intentTr.join("／")}・充足率のインテント ${JSON.stringify(lr.by.intent)}）`);
 });
 
 console.log = quiet;

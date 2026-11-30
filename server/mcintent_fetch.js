@@ -403,7 +403,8 @@ async function readCapped(res) {
  * 1ページ読む。返すのは { html, finalUrl } か { error }（例外は投げない）。
  * リダイレクトは自分でたどり、行き先ごとに社内の住所・robots.txt を確かめ直す。
  */
-export async function politeGet(url, { signal, fetchFn = globalThis.fetch } = {}) {
+// maxCrawlDelayMs：求人媒体の巡回（mcintent_media.js）だけ、マイナビの Crawl-delay 120秒を待って読むために広げる（1社ずつ順に読むので、ほかの会社は止めない）
+export async function politeGet(url, { signal, fetchFn = globalThis.fetch, maxCrawlDelayMs = MAX_CRAWL_DELAY_MS } = {}) {
     let u;
     try { u = new URL(url); } catch { return { finalUrl: url, error: "invalid-url" }; }
     for (let hop = 0; hop <= 5; hop++) {
@@ -414,7 +415,7 @@ export async function politeGet(url, { signal, fetchFn = globalThis.fetch } = {}
         const ua = userAgent();
         if (!isAllowed(groups, ua, u.pathname + u.search)) { politeStats.blocked++; return { finalUrl: u.href, blocked: true, error: "robots-disallow" }; }
         const cd = crawlDelayMs(groups, ua);
-        if (cd != null && cd > MAX_CRAWL_DELAY_MS) { politeStats.blocked++; return { finalUrl: u.href, blocked: true, error: "crawl-delay-too-long" }; }
+        if (cd != null && cd > maxCrawlDelayMs) { politeStats.blocked++; return { finalUrl: u.href, blocked: true, error: "crawl-delay-too-long" }; }
         const gap = Math.max(HOST_GAP_MS, cd || 0);
         // 当てる時刻を先に予約してから待つ（同じサイトに2社ぶんが同時に来ても、間をあけて順に当てる）
         if (_lastHit.size > 5000) _lastHit.clear();

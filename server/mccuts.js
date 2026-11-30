@@ -124,8 +124,8 @@ function cuts() {
     // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：SHOBO が採用ページを月1回読んで作る（mcintent.js）
     //   公式サイトが分かっている会社は月1回の巡回を待てば埋まる（自動で調べ中）。サイトが分からない会社は人が確かめる側に出す
     { k: "intent", no: 18, label: "インテント", st: "auto", unk: [INTENT_UNREAD, YET], sql: XD("intent"), order: [...INTENT_ORDER, YET],
-      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '')`,
-      src: "会社の採用ページを月1回読み、前回との差（秋採用・募集人数の増加・新しい卒年の開始など）と ATS の更改期から ASUMO と同じ式で点を付ける（70点以上＝窓が開いている・40点以上＝予兆あり）" },
+      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '' OR EXISTS (SELECT 1 FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed'))`,
+      src: "会社の採用ページとマイナビの企業ページを月1回読み、前回との差（秋採用・募集人数の増加・新しい卒年の開始・前年の計画未達・初任給の引き上げなど）と ATS の更改期から ASUMO と同じ式で点を付ける（70点以上＝窓が開いている・40点以上＝予兆あり）" },
     { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], nv: ["採用予定なし"], order: [...HIRES_ORDER.filter((x) => x !== "分からない"), "採用予定なし", "分からない"],
       sql: `CASE WHEN ${TG} IS NOT NULL AND ${TG}::int > 0 THEN (CASE WHEN ${TG}::int <= 2 THEN '1〜2名' WHEN ${TG}::int <= 5 THEN '3〜5名' WHEN ${TG}::int <= 10 THEN '6〜10名' WHEN ${TG}::int <= 20 THEN '11〜20名' ELSE '21名以上' END)
         WHEN ${FV("hires")} = '採用予定なし' THEN '採用予定なし'
@@ -135,7 +135,7 @@ function cuts() {
       sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12,
       //   採用ページを読めた会社でトリガーが無いのは「確かめた結果、無い」。読めていない会社は未確認（インテントと同じく巡回待ち／人が確かめる）
       fs: `CASE WHEN COALESCE(c.xd->>'intent','') IN ('', ${lit(INTENT_UNREAD)}) THEN 'u' WHEN jsonb_typeof(c.xd->'intentTr') = 'array' AND jsonb_array_length(c.xd->'intentTr') > 0 THEN 'k' ELSE 'n' END`,
-      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '')` },
+      ap: `(c.xd IS NULL OR c.research_at IS NULL OR COALESCE(c.research->>'site','') <> '' OR EXISTS (SELECT 1 FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed'))` },
     // 業界・業種（2026-11-30 福井さん「リスト管理の切り口に業界と業種を追加」）。式は「条件で割り振る」の業界・業種と同じ（mcseg.js）。
     //   分からない会社は、マイナビの業種・企業調査の事業内容から夜に足す（mcfill.js）・埋める作業で人が選ぶ
     { k: "gyokai", no: 21, label: "業界", st: "auto", unk: ["不明"], src: "日本標準産業分類の大分類。業種の言葉 → 足りない情報の Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てる → 企業調査の事業内容 → 埋める作業で人が選んだ値", ...d("gyokai"),
