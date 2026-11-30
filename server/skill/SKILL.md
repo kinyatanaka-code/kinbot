@@ -37,6 +37,9 @@ description: ネオキャリアの営業支援 kinbot・kincall・kinXs と Sale
 | 取ったアポ | `kincall list_apo_appointments` |
 | 導入企業（kinXs）の全項目 | `kinxs export_users`（項目の意味は `kinxs list_fields`） |
 | 候補者が DOC の AI に聞いた質問 | `kinxs ai_question_summary`・`kinxs list_ai_questions` |
+| 自分の kinXs のタスク（やること）を見る | `kinxs get_home_tasks`（全員分は `kinxs list_tasks`） |
+| kinXs のタスクを「完了」にする・期日を変える・消す | 先に `kinxs get_home_tasks` で探して `key`（または `id`）を確かめ、中身を見せて「はい」をもらってから `kinxs update_task`（`status` は 未着手・進行中・完了、`due` は YYYY-MM-DD、`delete` で消す） |
+| 会社ごとの要約・議事録（ユーザーフォロー） | `kinxs get_user_detail`・`kinbot list_meetings` |
 
 例：`python3 scripts/kinbot.py call kincall list_work_hours '{"from": "2026-11-01", "to": "2026-11-30"}'`
 
