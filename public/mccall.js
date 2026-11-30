@@ -25,6 +25,7 @@
   const tm = (d) => { if (!d) return ""; const x = new Date(d); if (isNaN(x)) return String(d).slice(0, 10); return `${x.getMonth() + 1}/${x.getDate()} ${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`; };
   const day = (d) => { const x = new Date(d); return isNaN(x) ? String(d).slice(0, 10) : `${x.getFullYear()}/${x.getMonth() + 1}/${x.getDate()}`; };
   const ICO = {
+    flame: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 3 3 4.6 4.5 6.8A6.5 6.5 0 1 1 5.6 14c0-2.4 1.2-4.1 2.7-5.3.1 1.6.8 2.8 2 3.4C10 9 10.8 5.6 12 3z"/><path d="M12 20a2.6 2.6 0 0 1-2.6-2.6c0-1.5 1.2-2.3 2.1-3.4.3 1 .9 1.5 1.6 1.8a2.6 2.6 0 0 1-1.1 4.2z"/></svg>',
     phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
     skip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg>',
     help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>',
@@ -62,6 +63,7 @@
         <span class="mcc-sp"></span>
       </div>
       <div class="mcc-notice" id="mccNotice" role="status" aria-live="polite"></div>
+      <div class="mcc-heat" id="mccHeat" role="status" aria-live="polite" hidden></div>
       <div class="mcc-grid" id="mccCall">
         <section class="mcc-col" id="mccLeft" aria-label="会社の情報"></section>
         <section class="mcc-col" id="mccCenter" aria-label="架電と結果の記録"></section>
@@ -260,7 +262,7 @@
   }
   function empty() {
     S.d = null; S.f = null;
-    syncCallTools();
+    syncCallTools(); drawHeat();
     $("mccLeft").innerHTML = ""; ["mccTalk", "mccWork", "mccTl"].forEach((id) => { $(id).innerHTML = ""; }); if (memoEl) { memoEl.innerHTML = ""; memoEl._f = null; }
     $("mccCenter").classList.remove("mcc-scheduling");
     const t = emptyText();
@@ -2471,7 +2473,29 @@
   }
   function setTalkStage(i) { if (!S.f || !S.d) return; S.f.talkManual = Math.max(0, Math.min(2, i)); drawTalk(); }
   // ---- 知らせ：大事な順に1件だけ。ほかは「ほか N件」で順に見る ----
+  // 熱いリードの帯（2026-12-01 福井さん「めちゃくちゃ熱いリードが来た時に熱いリードだってわかるような架電画面にして」）。
+  //   点はサーバー（server/mcheat.js）で決める。5点以上＝激アツ、3点以上＝アツい。普段のリードには何も出さない（熱いリードを埋もれさせないため）。
+  //   相手からの折り返しの着信は画面でしか分からないので、ここで3点足す
+  function drawHeat() {
+    const el = $("mccHeat"), grid = $("mccCall"); if (!el) return;
+    const d = S.d; const h0 = d && d.heat;
+    const why = h0 ? h0.why.slice() : []; let pts = h0 ? h0.pts : 0;
+    const ok = d && !d.ban && !d.lead.dup_of;   // かけてはいけないリードには出さない
+    if (ok && isInbound(d.lead.id)) { why.unshift({ k: "inbound-call", label: "相手から折り返しの電話", pt: 3 }); pts += 3; }
+    const lv = ok ? (pts >= 5 ? "max" : pts >= 3 ? "hot" : null) : null;
+    if (grid) { grid.classList.toggle("heat-max", lv === "max"); grid.classList.toggle("heat-hot", lv === "hot"); }
+    if (!lv) { el.hidden = true; el.className = "mcc-heat"; el.innerHTML = ""; S.heatId = null; return; }
+    const tip = (h0 && h0.tip) || (why[0] && why[0].k === "inbound-call" ? "相手から折り返してきています。かけてくれたお礼から入る" : "");
+    // 同じリードで描き直すたびに光らせない（開いたときに1回だけ。読み直しで途中で止めないよう、同じリードなら印を残す）
+    const pop = S.heatId !== d.lead.id || el.classList.contains("pop"); S.heatId = d.lead.id;
+    el.className = `mcc-heat ${lv}${pop ? " pop" : ""}`; el.hidden = false;
+    el.innerHTML = `<span class="mcc-heat-ico" aria-hidden="true">${ICO.flame}</span>
+      <div class="mcc-heat-main"><b class="mcc-heat-lv">${lv === "max" ? "激アツ" : "アツい"}</b><span class="mcc-heat-sub">${lv === "max" ? "いちばん熱いリードです。先に準備してからかける" : "熱いリードです"}</span></div>
+      <div class="mcc-heat-why">${why.slice(0, 4).map((w) => `<span class="${w.pt >= 3 ? "big" : ""}">${esc(w.label)}</span>`).join("")}</div>
+      ${tip ? `<div class="mcc-heat-tip"><small>話し方</small>${esc(tip)}</div>` : ""}`;
+  }
   function drawNotices() {
+    drawHeat();
     const d = S.d; const ns = [];
     if (d) {
       if (isInbound(d.lead.id)) ns.push({ kind: "doc", text: `折り返しの着信です（${S.inbound.number}）。発信しなくても、そのまま結果を記録できます` });
