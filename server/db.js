@@ -13696,6 +13696,15 @@ async function ensureMcToday() {
   await pool.query(`ALTER TABLE mochica_bales_today ADD COLUMN IF NOT EXISTS ext JSONB`).catch(() => {});
 }
 const VIS = `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`;
+// 従業員数99名以下を今日の分・手持ち・補充に入れない（2026-11-30 困ったボタン「MOCHICALL のかけるに従業員が少ない企業が入っている」→ 福井さん「99名以下を外す」）。
+//   VIS（BALES_OUT）は BALES の従業員数とタグだけを見るので、BALES に人数が無い会社は企業調査（gBiz・公式サイト）で10名と分かっていても残っていた。
+//   bemp＝行に書いてある人数（BALES の numberOfEmployees、CSV・SF のリストは「従業員数」）。数字が無いときだけ remp＝MOCHICALL の企業調査の人数を読む。
+//   どちらも分からない会社は今までどおり入れる（わからないものは残す）。リスト管理の「対象外」の数え方（BALES_OUT）は変えていない
+const EMP_COLS = `COALESCE(NULLIF(r.data->>'numberOfEmployees',''), r.data->>'従業員数') AS bemp,
+      CASE WHEN COALESCE(NULLIF(r.data->>'numberOfEmployees',''), r.data->>'従業員数', '') ~ '[0-9]' THEN NULL
+        ELSE (SELECT k.research->>'employees' FROM mc_call_leads k WHERE k.src = 'bales' AND k.src_key = r.list_key || '|' || r.row_key AND COALESCE(k.research->>'employees', '') <> ''
+          ORDER BY (k.dup_of IS NULL) DESC, k.id DESC LIMIT 1) END AS remp`;
+const empOut = (c) => { const b = empSmall99(c.bemp); return b != null ? b : empSmall99(c.remp) === true; };
 const _mcSegCache = new Map();
 // ===== 手持ち300件と、今日かける100件の選び方（2026-11-26 福井さん） =====
 //   「BALES から MOCHICALL への移行期間。MOCHICALL で配るナーチャリング・ホットは未割り振り・SF リード・過去失注から。
@@ -13783,6 +13792,7 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
+import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
 export function approachKeys(phone, company) { return banKeys("", phone, company); }
@@ -13924,7 +13934,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc,
       (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS},
-      (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst`;
+      (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst, ${EMP_COLS}`;
   //   流れの段（2026-11-29 福井さん）：段6（アポ獲得条件）に当てはまる会社はウォームの枠へ、ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭へ。
   //   流れをまだ数えていない・古い（36時間より前）ときは使わない（今までの枠の決め方のまま）
   const flowOn = await mcFlowFresh(dry);
@@ -13955,7 +13965,9 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const mqHold = mqlCount(new Set([...mine, ...other].map((c) => `${c.list_key}|${c.row_key}`)), mqOut);
   let mqRefill = 0;
   //   追いかけ（fu）で予定日が今日以前のものも pin にする（予定の日に必ず今日の100件に入れる。2026-11-27 福井さん）。fa＝その予定日時（MOCHICALL の掛け直しの時刻にする）
-  const H = new Map(); for (const c of [...mine, ...other]) { if (mqOut.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c);
+  //   従業員数99名以下（BALES に人数が無く企業調査で分かったもの）も手持ちに数えない（2026-11-30。担当は付けたまま）
+  let empHold = 0;
+  const H = new Map(); for (const c of [...mine, ...other]) { if (mqOut.has(`${c.list_key}|${c.row_key}`)) continue; if (empOut(c)) { empHold++; continue; } const x = toL(c);
     const fd = c.fu && c.fu_at ? jstDay(new Date(c.fu_at).getTime()) : ""; x.fu = !!fd && fd <= day; if (x.fu) { x.fa = new Date(c.fu_at).toISOString(); x.cat = 0; }
     x.pin = !!c.cx || x.fu; if (!H.has(x.id)) H.set(x.id, x); }
   const hold0 = H.size;
@@ -13965,7 +13977,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const xr = (await pool.query(`SELECT ${pick0} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND ${VIS} AND ${canCall}`, [extra.map((x) => String(x.l)), extra.map((x) => String(x.k))])).rows;
     const xo = gate && xr.length ? await mcBalesMqlOut(xr).catch(() => new Map()) : new Map();
-    for (const c of xr) { if (xo.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c); if (!H.has(x.id)) { H.set(x.id, x); extraN++; } }
+    for (const c of xr) { if (xo.has(`${c.list_key}|${c.row_key}`) || empOut(c)) continue; const x = toL(c); if (!H.has(x.id)) { H.set(x.id, x); extraN++; } }
   }
   // 手持ちは300件まで（2026-11-30 福井さん「各個人のリストが300以上ある。300上限にして」）。
   //   補充は300件までしか配らないが、管理者の割り振り・本人のジャッジ／コネクト情報・追いかけ・ほかのリストの担当は件数を見ずに全部入れていたため、
@@ -13998,7 +14010,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     //   補充の候補からも MQL で外れる会社を外す（配らない＝担当も付けない）（2026-11-27）
     const out0 = gate && raw0.length ? await mcBalesMqlOut(raw0).catch((e) => { console.warn("[mcToday] 補充の候補の MQL を判定できませんでした（外さずに配ります）", e.message); return new Map(); }) : new Map();
     mqRefill = out0.size;
-    const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`)).map(toL).filter((x) => !H.has(x.id));
+    const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`) && !empOut(x)).map(toL).filter((x) => !H.has(x.id));
     const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
     const have = [0, 0, 0]; for (const x of H.values()) have[x.cat]++;
     const got = [], used = new Set();
@@ -14043,6 +14055,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     fu_n: out.filter((x) => x.fu).length, fu_at: Object.fromEntries(out.filter((x) => x.fu && !x.ext).map((x) => [x.k, x.fa])),
     //   MQL で外した数（hold_out＝本人の手持ちから・refill_out＝補充の候補から）と理由ごとの数（2026-11-27）
     mql: gate ? { hold_out: mqHold.n, why: mqHold.why, refill_out: mqRefill } : null,
+    //   従業員数99名以下で手持ちから外した数（BALES に人数が無く、企業調査で分かったもの。2026-11-30）
+    emp_out: empHold,
     //   流れ（2026-11-29）：今日の分のうちアポ獲得条件に当てはまる数・コールド育成の枠に入れた ICP B 以上の数。flow が null なら流れを使っていない
     flow: flowOn ? { cond: out.filter((x) => x.fc).length, icpb: out.filter((x) => x.cat === 2 && x.fb).length } : null,
     //   見込みアポ：夜に学んだアポ確率がある会社だけの合計（ap_n＝その件数。確率がまだ無い会社は数に入れない）
@@ -14084,9 +14098,9 @@ async function mcTodayBuild(listKey, run_at, col, val, day, ok = "") {
   }
   const pick0 = `COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${BALES_STG.nurture.replace(/data->>/g, "r.data->>")}) AS nur, r.data->>'lastCalledAt' AS lc,
-      (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS}`;
+      (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS}, ${EMP_COLS}`;
   const canCall = bCanCall();
-  const cand = (await pool.query(`SELECT r.row_key, ${pick0}, ${freeSel} AS free
+  const cand =(await pool.query(`SELECT r.row_key, ${pick0}, ${freeSel} AS free
     FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${VIS} AND ${canCall}${ow}`, p)).rows;
   // かけるリストに追加した会社（2026-11-25 福井さん）：ほかのリストの会社でも、その人に追加したものは候補に入れる（かけてよいものの決まりは同じ）。
   //   すべてのリード（このリスト）の会社は担当を付け替えるだけで上の cand に入るので、ここでは外す。
@@ -14102,7 +14116,7 @@ async function mcTodayBuild(listKey, run_at, col, val, day, ok = "") {
   //   MQL で外れる会社は入れない（2026-11-27。手持ち300件の作り方と同じ。判定できなければ外さない）
   const gate = mcMqlGateOn(), mqRows = [...cand.map((c) => ({ ...c, list_key: listKey })), ...ext];
   const mqOut = gate ? await mcBalesMqlOut(mqRows).catch((e) => { console.warn("[mcToday] MQL の判定ができませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
-  const mqIn = (c, l) => !mqOut.has(`${l}|${c.row_key}`);
+  const mqIn = (c, l) => !mqOut.has(`${l}|${c.row_key}`) && !empOut(c);   // 従業員数99名以下も入れない（2026-11-30。手持ち300件の作り方と同じ）
   const L = [...cand.filter((c) => !(c.free && taken0.has(c.row_key)) && mqIn(c, listKey)).map((c) => toL(c, "")), ...ext.filter((c) => mqIn(c, c.list_key)).map((c) => toL(c, c.list_key))];
   const N = BALES_TODAY_N, PLQ = BALES_TODAY_PL, EXQ = BALES_TODAY_EXT;
   //   並べた順に n 件まで取る。未割り振りの過去失注は1人 PLQ 件まで（全部の段を通して）

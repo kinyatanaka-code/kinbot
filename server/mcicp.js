@@ -32,6 +32,22 @@ export function empBand(v) {
   if (!(lo > 0) || lo > 10000000) return null;
   return lo < 30 ? "1〜29人" : lo < 100 ? "30〜99人" : lo < 300 ? "100〜299人" : lo < 1000 ? "300〜999人" : "1000人以上";
 }
+// 従業員数が99名以下か（リスト管理の「対象外」＝db.js の BALES_OUT と同じ線。2026-11-23 田中さん「一旦、従業員数99名以下」）。
+//   true＝99名以下・false＝100名以上・null＝分からない（分からない会社は外さない）。
+//   「50～100人未満」「～50人未満」は上の数が100以下なら99名以下。「50名以上」「50名超」は上が分からないので null
+//   2026-11-30 困ったボタン（MOCHICALL の「かける」で「従業員が少ない企業が入っている」）：BALES に従業員数が無い会社は、企業調査（gBiz・公式サイト）の人数でも見るために作った
+export function empSmall99(v) {
+  const s = txt(v).replace(/[〜~]/g, "~").replace(/[,，\s]/g, "");
+  if (!s || /不明|^-+$/.test(s)) return null;
+  const u = s.match(/^(\d*)~(\d+)[人名]?未満$/);
+  if (u) return Number(u[2]) <= 100;
+  const m = s.match(/\d+/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  if (!(n > 0)) return null;
+  if (n <= 99 && /以上|超|~/.test(s)) return null;
+  return n <= 99;
+}
 // 採用区分（「条件で割り振る」の採用区分 SEG_DIMS.segments と同じ言葉で見る）。何も分からなければ null（＝不明）
 export function needsOf(text, mynaviListed) {
   const t = txt(text), out = [];
