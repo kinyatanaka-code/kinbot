@@ -82,9 +82,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
 
   async function load() {
     const root = $("mcBalesView"); if (!root) return;
-    try { const d0 = await api("/api/mochica/bales/lists"); lists = d0.items || []; diag = d0.diag || null; try { feeds = (await api("/api/mochica/bales/feeds")).items || []; } catch { feeds = []; } wdiag = d0.wdiag || null; } catch (e) { root.innerHTML = `<div class="mc-box"><p class="mc-note">読めませんでした：${esc(e.message)}</p></div>`; return; }
+    // リストと見張りは同時に読む（順に読むと、その分だけ画面が出るのが遅れる）（2026-11-30 福井さん「表示を1秒未満に」）
+    try { const [d0, fd] = await Promise.all([api("/api/mochica/bales/lists"), api("/api/mochica/bales/feeds").catch(() => ({ items: [] }))]); lists = d0.items || []; diag = d0.diag || null; feeds = fd.items || []; wdiag = d0.wdiag || null; } catch (e) { root.innerHTML = `<div class="mc-box"><p class="mc-note">読めませんでした：${esc(e.message)}</p></div>`; return; }
     if (!cur || (!lists.some((l) => l.list_key === cur) && !feeds.some((f) => f.feed === cur))) cur = (feeds[0] || {}).feed || (lists.find((l) => l.status !== "running") || lists[0] || {}).list_key || null;
-    if (!mtCos && window.mcMeetingCompanies) { try { mtCos = new Map((await window.mcMeetingCompanies()).map((c) => [coNorm(c), c])); } catch { mtCos = new Map(); } }
+    // MOCHICA の商談がある会社（表の緑の印に使うだけ）は、待たずに先に画面を出す。読めたら、表を開いていれば印を付け直す
+    if (!mtCos && window.mcMeetingCompanies) { mtCos = new Map(); window.mcMeetingCompanies().then((cs) => { mtCos = new Map(cs.map((c) => [coNorm(c), c])); if (mtCos.size && mode === "list" && $("blMain") && !feeds.some((f) => f.feed === cur)) detail(); }).catch(() => {}); }
     draw();
     clearTimeout(poll); if (lists.some((l) => l.status === "running") && !$("mcBalesView").closest("[hidden]")) poll = setTimeout(load, 3000);
   }
@@ -358,7 +360,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const bl = { all: 0, active: 0, nurture: 0 };
     // 3つ（全部・残りの架け先・ナーチャリング）は同時に読む（順に読むと10秒ほど待たせていた）
     const vq = (st) => api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/values?col=${encodeURIComponent(oc)}${st ? `&stg=${st}` : ""}&blank=1`).catch(() => ({ items: [], blank: 0 }));
-    const [d0, d1, d2] = await Promise.all([vq(""), vq("active"), vq("nurture")]);
+    //   メンバーの名簿も同時に読む（3つを読み終わってから読むと、その分だけ待たせていた）
+    const memP = members == null ? api("/api/mochica/bales/members").then((x) => x.members).catch(() => null) : Promise.resolve(members);
+    const [d0, d1, d2] = await Promise.all([vq(""), vq("active"), vq("nurture")]); members = await memP;
     const vals = d0.items || []; bl.all = d0.blank || 0; const apoM = new Map(vals.map((v) => [v.v, [v.apo, v.called]])); apoM.set("", [d0.blankApo, d0.blankCalled]);
     const hotM = new Map(vals.map((v) => [v.v, { hot: v.hot, warm: v.warm, cold: v.cold }])); hotM.set("", d0.blankHot || null);
     // 残りの架け先：リサイクル・アーカイブにしていない件数／ナーチャリングの件数（2026-11-23 田中さん）
@@ -613,9 +617,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const ownOpts = !memberF && oc ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(oc)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
     const sfOpts = api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/sf-values`).catch(() => null);
     const cols = pickCols(l.cols, cur, l.view); const coCol = cols.find((c) => c.label === "会社名"); const stCol = memberF ? null : cols.find((c) => /ステータス|ステージ/.test(c.label) && !c.key.includes("[]"));   // メンバーで絞っているときは、所有者の絞り込みと重ならないよう出さない
+    // ステータスの選択肢は、表と同時に読む（表を読み終わってから読むと、その分だけ待たせていた）
+    const stOpts = stCol ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(stCol.key)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
     let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}`); } catch (e) { box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>`; return; }
     if ($("blMain") !== box) return;
-    let vals = []; if (stCol) { try { vals = (await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(stCol.key)}`)).items || []; } catch {} }
+    const vals = await stOpts;
     const diff = l.prev_count != null && l.status !== "running" ? l.count - l.prev_count : null;
     const hasMt = (d) => coCol && mtCos && mtCos.get(coNorm(valOf(d, coCol.key)));
     const csvQ = `q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}`;

@@ -10,6 +10,7 @@ import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
+import { balesMemo } from "./mcbalescache.js";
 import { MQL_OK_SQL } from "./mcsfsync.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
 
@@ -350,10 +351,13 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   //   DOC から MOCHICALL に入れたリード（2026-11-29 福井さん「DOC の取り込みを生リードの段に」）も、生リードの段に1リスト1枚で出す。
   //   DOC は BALES の表（mochica_bales_rows）を通らず MOCHICALL のリードに直接入るので、統合リードの合計（温度・ステージとそろえる数）には足さず、
   //   統合リードの会社（会社名の鍵・電話の末尾10けた）と同じものの数を添える
+  //   全部の取り込みを数え直すので重い（統合リードの作り直し・MQL の数え直し）。答えは控えから返す（server/mcbalescache.js：2026-11-30 福井さん）
   app.get("/api/mochica/bales/tiers", guard(async (req, res) => {
-    const t = await mcBalesTiers();
-    let doc = null; try { doc = await docTier(t && t.made_at); } catch (e) { console.error("[mccuts] DOC の生リードを数えられませんでした", e.message); }
-    res.json({ ok: true, ...t, doc });
+    res.json(await balesMemo("tiers", async () => {
+      const t = await mcBalesTiers();
+      let doc = null; try { doc = await docTier(t && t.made_at); } catch (e) { console.error("[mccuts] DOC の生リードを数えられませんでした", e.message); }
+      return { ok: true, ...t, doc };
+    }));
   }));
   // 取り込み（生リード）のリードソース名を変える（2026-11-27 福井さん「リードソース名を画面で編集できるように」）
   app.put("/api/mochica/bales/lists/:key/lead-source", guard(async (req, res) => {
