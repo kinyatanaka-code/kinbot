@@ -51,6 +51,9 @@ import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ�
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
+import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
+import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
+import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
 import { startIntentSweep, intentState, observeCompany, observeMedia, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
 import { parseMediaUrl } from "./mcintent_media.js";
 import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
@@ -156,6 +159,8 @@ async function ensure() {
     // 担当者と話せたときに聞いたこと（検討時期・採用ニーズ・説明会/面接の参加人数・採用目標人数）（2026-11-18 福井さん）
     //   リードには最新の値、記録にはそのとき聞いた値を残す（元に戻すで前の値へ戻せるように）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS hearing JSONB`);
+    // 人や自動の調べで足した値（server/mcfill.js が書く。列は mcxdata.js も作る）。属性の計算（refreshSeg）が人の直したリードソースを読むので、ここでも必ず作る（2026-12-01 第4段）
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS fill JSONB`);
     // 新卒媒体の掲載（server/mcmedia.js が書く）。切り口・条件で割り振るが先に読むことがあるので、リード表の準備のときに列を作っておく（2026-12-01）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS newgrad JSONB`);
     // SF の検討開始時期が書かれた日（when_src_at）・何で決めたか（when_src_by：history＝項目履歴／activity＝最終活動日／created＝作成日）・調べた日（when_chk_at）。
@@ -215,6 +220,11 @@ async function ensure() {
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS hours_ask TEXT`);
     // アポのあとの SF の商談の立ち上げ（コンバート）の結果（2026-11-26）。立ち上げ済みかどうか・できなかった理由を画面に出すため
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS sf_launch JSONB`);
+    // 記録を後から直した印（2026-12-01 第4段。server/mcedit.js）。直した回数・最後に直した日時と人・SF の活動に書けなかった理由。
+    //   だれがいつ何を直したかは mc_log_edits に1回ずつ残す。レポートの一覧が読むので、列はここで必ず作る
+    await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS edit_n INT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS edited_by TEXT, ADD COLUMN IF NOT EXISTS sf_edit_err TEXT`);
+    await q(`CREATE TABLE IF NOT EXISTS mc_log_edits (id SERIAL PRIMARY KEY, log_id INT NOT NULL, lead_id INT, by_user TEXT, changes JSONB, before JSONB, note TEXT, at TIMESTAMPTZ DEFAULT now())`);
+    await q(`CREATE INDEX IF NOT EXISTS ix_mc_log_edits_log ON mc_log_edits(log_id)`);
     // マイナビ（新卒）の掲載の有無と中身。会社ごとに1回だけ調べて持っておく（同じ会社を何度も検索しないため）
     await q(`CREATE TABLE IF NOT EXISTS mc_mynavi (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, at TIMESTAMPTZ DEFAULT now())`);
     // 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。切り口の式が読むので、調べを始める前から表だけは作っておく
@@ -601,7 +611,7 @@ export async function refreshSeg(listId, { budgetMs = 0 } = {}) {
     if (budgetMs && round > 0 && Date.now() - t0 > budgetMs) break;
     // DOC の行との結びつけは CASE の中で数字にする。AND で並べるだけだと、Postgres が先に「k1|r1」のような BALES の鍵まで
     // 数字にしようとして全体が失敗することがある（実行計画しだい。2026-11-20 全リストを数えるリード管理で見つけた）
-    const rows = (await P().query(`SELECT c.id, c.src, c.company, c.phone, c.person, c.data, c.hearing,
+    const rows = (await P().query(`SELECT c.id, c.src, c.company, c.phone, c.person, c.data, c.hearing, c.fill->'source' AS fsrc,
         b.hot_d, b.sf->'lead' AS sf_lead, b.data AS b_data,
         t.source AS t_source, t.industry AS t_industry, t.status AS t_status, t.extra AS t_extra,
         (SELECT max(l.at) FROM call_logs l WHERE c.src='doc' AND l.target_id = t.id) AS t_last
@@ -614,6 +624,8 @@ export async function refreshSeg(listId, { budgetMs = 0 } = {}) {
     // Bales のリードは中身を mc_call_leads に持たず、取り込んだ行（mochica_bales_rows）を読む（架電画面と同じ）
     const items = rows.map((r) => ({ id: r.id, seg: segOf({ src: r.src, data: r.src === "bales" ? r.b_data : r.data, company: r.company, phone: r.phone, person: r.person, hearing: r.hearing, hotD: r.hot_d, sfLead: r.sf_lead,
       doc: r.src === "doc" ? { source: r.t_source, industry: r.t_industry, status: r.t_status, extra: r.t_extra, last_at: r.t_last } : null }) }));
+    // 人が直したリードソース（CSV でまとめて直した値。server/mcbulkfix.js）は、属性を計算し直しても元のデータの値に戻さない（2026-12-01 第4段）
+    for (let i = 0; i < rows.length; i++) { const f = rows[i].fsrc; if (f && f.by === "human" && f.v) items[i].seg.source = String(f.v).slice(0, 60); }
     await P().query(`UPDATE mc_call_leads c SET seg = x.seg FROM jsonb_to_recordset($1::jsonb) AS x(id int, seg jsonb) WHERE c.id = x.id`, [JSON.stringify(items)]);
     n += rows.length;
     if (rows.length < 1000) break;
@@ -928,6 +940,17 @@ export function registerMcCall(app, deps) {
       }
     }
   }
+  // SF の活動の件名と本文。記録したとき（sfWrite）と、記録を後から直したとき（server/mcedit.js）で同じ形にする（2026-12-01 第4段）
+  function taskFields(g, names, extra = "") {
+    const gt = g.gate || {}; const who = String(g.caller || "").toLowerCase();
+    return { Subject: `[MOCHICA 架電] ${outcomeLabel(g.outcome)}`,
+      Description: [`記録した人：${names.get(who) || who}（SHOBO）`, `到達：${(REACH[g.reach] || {}).label || g.reach}`, `結果：${outcomeLabel(g.outcome)}${g.reason ? `（${g.reason}）` : ""}`,
+        gt.name || gt.hours || gt.direct ? `受付で聞けたこと：${[gt.name && `担当 ${gt.name}`, gt.hours && `在席 ${gt.hours}`, gt.direct && `直通 ${gt.direct}`].filter(Boolean).join("・")}` : "",
+        ...hearingLines(g.hearing),
+        g.apo_at ? `アポ：${jstText(g.apo_at)}${g.apo_flow ? `（担当 FS：${g.apo_who || "未定"}）` : g.apo_who ? `（その時間に空いていたクローザー：${g.apo_who}）` : ""}` : "", g.next_at ? `次回：${jstText(g.next_at)}` : "", g.memo ? `メモ：${g.memo}` : "",
+        g.apo_at && recLink(g.id) ? `通話の録音：${recLink(g.id)}` : "",
+        g.cross_from ? `部署をまたいだ架電（${g.cross_from} のリード）` : "", extra].filter(Boolean).join("\n") };
+  }
   async function sfWrite(req, logId) {
     const g = (await P().query(`SELECT g.*, c.sf_lead_id FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || g.undone || (g.sf_task_id && g.sf_fill_done)) return;
@@ -940,17 +963,7 @@ export function registerMcCall(app, deps) {
     const d = new Date(new Date(g.created_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
     // 活動（Task）を先に書く。書き終えていれば（リードの項目だけ書き直すとき）飛ばす
     if (!g.sf_task_id) try {
-      const names = await nameMap();
-      const gt = g.gate || {}; const who = String(g.caller || "").toLowerCase();
-      const t = await leadTask(owner, {
-        WhoId: g.sf_lead_id, Subject: `[MOCHICA 架電] ${outcomeLabel(g.outcome)}`, Type: "Call", Status: "完了", ActivityDate: d,
-        Description: [`記録した人：${names.get(who) || who}（SHOBO）`, `到達：${(REACH[g.reach] || {}).label || g.reach}`, `結果：${outcomeLabel(g.outcome)}${g.reason ? `（${g.reason}）` : ""}`,
-          gt.name || gt.hours || gt.direct ? `受付で聞けたこと：${[gt.name && `担当 ${gt.name}`, gt.hours && `在席 ${gt.hours}`, gt.direct && `直通 ${gt.direct}`].filter(Boolean).join("・")}` : "",
-          ...hearingLines(g.hearing),
-          g.apo_at ? `アポ：${jstText(g.apo_at)}${g.apo_flow ? `（担当 FS：${g.apo_who || "未定"}）` : g.apo_who ? `（その時間に空いていたクローザー：${g.apo_who}）` : ""}` : "", g.next_at ? `次回：${jstText(g.next_at)}` : "", g.memo ? `メモ：${g.memo}` : "",
-          g.apo_at && recLink(g.id) ? `通話の録音：${recLink(g.id)}` : "",
-          g.cross_from ? `部署をまたいだ架電（${g.cross_from} のリード）` : ""].filter(Boolean).join("\n"),
-      });
+      const t = await leadTask(owner, { WhoId: g.sf_lead_id, Type: "Call", Status: "完了", ActivityDate: d, ...taskFields(g, await nameMap()) });
       if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
       await P().query(`UPDATE mc_call_logs SET sf_task_id=$2, sf_err=NULL WHERE id=$1`, [logId, t.id]);
     } catch (e) {
@@ -1442,7 +1455,7 @@ export function registerMcCall(app, deps) {
     const LIMIT = 1000;
     // 4つの読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
     const [rows, skippedRows, skipRows, names, peopleRows, interns] = await Promise.all([
-      P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask,
+      P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask, g.edit_n, g.edited_at,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
       WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
       P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller)=$3${listId ? " AND g.list_id=$4" : ""}`, p).then((r) => r.rows),
@@ -1466,7 +1479,9 @@ export function registerMcCall(app, deps) {
       items: rows.map((g) => ({ id: g.id, at: g.created_at, company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
         memo: g.memo || "", gate: gateText(g.gate), hearing: hearingLines(g.hearing), next: g.next_at ? jstText(g.next_at) : "", apo: g.apo_at ? jstText(g.apo_at) : "",
-        cross: !!g.cross_from, hoursAsk: g.hours_ask || "", rec: !!(g.rec && g.rec.recId), dur: g.rec && Number(g.rec.duration) > 0 ? Number(g.rec.duration) : null })) });
+        cross: !!g.cross_from, hoursAsk: g.hours_ask || "", rec: !!(g.rec && g.rec.recId), dur: g.rec && Number(g.rec.duration) > 0 ? Number(g.rec.duration) : null,
+        // 後から直した記録の印（2026-12-01 第4段）。この一覧は本人の分か、管理者が選んだ人の分なので、出ている記録はどれも直せる
+        edited: +g.edit_n || 0, editedAt: g.edited_at || null })) });
   }));
   // 週次のまとめは、このレポートの処理をそのまま呼ぶ（数え方を画面とずらさないため。管理者として全員分を読む）
   const runReport = (query, user) => new Promise((resolve, reject) => {
@@ -3531,7 +3546,9 @@ export function registerMcCall(app, deps) {
       rec: !!(g.rec && g.rec.recId),   // 録音が結びついていれば「録音・文字起こし」を出す（/api/mccall/logs/:id/audio・transcript）
       _ph: String(g.phone || "").normalize("NFKC").replace(/[^0-9]/g, "").replace(/^81(\d{9,10})$/, "0$1"), _by: String(g.caller || "").toLowerCase(),   // Zoom の同じ通話を1行にまとめる印（mergeZoomDup）
       apoEv: g.outcome === "apo" && !!g.apo_flow && !!((g.apo_flow.isEv && g.apo_flow.isEv.ok) || (g.apo_flow.fsEv && g.apo_flow.fsEv.ok))
-        && (String(g.caller || "").toLowerCase() === u || (g.apo_flow.fs && g.apo_flow.fs.email === u) || isAdmin(req)) }));
+        && (String(g.caller || "").toLowerCase() === u || (g.apo_flow.fs && g.apo_flow.fs.email === u) || isAdmin(req)),
+      // 記録を後から直せる人（本人は自分の記録、管理者は全員分。15分を過ぎても直せる。2026-12-01 第4段・server/mcedit.js と同じ決まり）
+      canEdit: String(g.caller || "").toLowerCase() === u || isAdmin(req), edited: +g.edit_n || 0 }));
     // このリード自身の BALES の行（BALES から入れたリードだけ）
     if (!blind) tl.push(...balesItems(detail, data, sf));
     // 資料送付も同じ時系列に出す（SF に書いた活動は下の SF の読み込みで二重にならないよう外す）
@@ -4120,6 +4137,29 @@ export function registerMcCall(app, deps) {
     paceAlert(u).catch((e) => console.error("[mccall] 間隔の知らせ", e.message));
   }));
 
+  // 取り消し・記録の直し（server/mcedit.js）で同じ戻し方を使うため、2つに分けて置く（2026-12-01 第4段。中身は前のまま）
+  // この記録で埋めた SF のリードの項目：評価から外し、SF の値がこちらの書いたままなら前の値へ戻す（ほかの人が直したあとなら触らない）
+  async function undoFills(req, g) {
+    const fills = (await P().query(`UPDATE mc_sf_fills SET undone=true WHERE log_id=$1 AND NOT undone RETURNING *`, [g.id])).rows;
+    if (!fills.length) return "";
+    try {
+      const owner = await sfActor(req); const cur = await sfCurrent(owner, fills[0].sf_lead_id, true); const back = {};
+      for (const f of fills) if (cur[f.field] != null && String(cur[f.field]) === f.new_val) back[f.field] = f.field === "Retire_check__c" ? f.old_val === "true" : f.old_val == null || f.old_val === "" ? null : f.old_val;
+      if (Object.keys(back).length) { await sfUpdateRecord(owner, "Lead", fills[0].sf_lead_id, back); _sfCur.delete(fills[0].sf_lead_id); }
+      return `SF のリードの項目 ${Object.keys(back).length} 件を前の値に戻しました`;
+    } catch (e) { return `SF のリードの項目は戻せませんでした（${String(e.message).slice(0, 80)}）`; }
+  }
+  // この記録で自動で進めたリードの状況：SF の値が進めたままなら前の値へ戻す（ほかの人が変えたあとなら触らない）
+  async function undoStage(req, g) {
+    if (g.sf_stage && g.sf_stage.new && !g.sf_stage.old) return `リードの状況は前が空だったので戻していません（いまは「${g.sf_stage.new}」。必要なら選び直してください）`;
+    if (!(g.sf_stage && g.sf_stage.new && g.sf_stage.old)) return "";
+    try {
+      const sid = ((await P().query(`SELECT sf_lead_id FROM mc_call_leads WHERE id=$1`, [g.lead_id])).rows[0] || {}).sf_lead_id;
+      const owner = await sfActor(req); const cur = sid ? await sfCurrent(owner, sid, true) : null;
+      if (cur && !cur.IsConverted && cur.Status === g.sf_stage.new) { await sfUpdateRecord(owner, "Lead", sid, { Status: g.sf_stage.old }); _sfCur.delete(sid); return `リードの状況を「${g.sf_stage.old}」に戻しました`; }
+      return "";
+    } catch (e) { return `リードの状況は戻せませんでした（${String(e.message).slice(0, 80)}）`; }
+  }
   // 元に戻す（記録した本人が15分以内。管理者はいつでも）
   app.post("/api/mccall/logs/:id/undo", guard(async (req, res) => {
     const g = (await P().query(`SELECT * FROM mc_call_logs WHERE id=$1`, [parseInt(req.params.id, 10)])).rows[0];
@@ -4132,25 +4172,7 @@ export function registerMcCall(app, deps) {
       [g.lead_id, p.next_at || null, p.next_why || null, p.last_at || null, p.last_outcome || null, p.attempts, p.done, p.gate || null, p.miss_streak, p.parked_at || null, ...(g.hearing ? [p.hearing || null] : [])]);
     let sf = "";
     if (g.sf_task_id) { try { await deleteTask(await sfActor(req), g.sf_task_id); sf = "SF の活動も消しました"; } catch (e) { sf = `SF の活動は消せませんでした（${String(e.message).slice(0, 80)}）`; } }
-    // この記録で埋めた SF のリードの項目：評価から外し、SF の値がこちらの書いたままなら前の値へ戻す（ほかの人が直したあとなら触らない）
-    const fills = (await P().query(`UPDATE mc_sf_fills SET undone=true WHERE log_id=$1 AND NOT undone RETURNING *`, [g.id])).rows;
-    if (fills.length) {
-      try {
-        const owner = await sfActor(req); const cur = await sfCurrent(owner, fills[0].sf_lead_id, true); const back = {};
-        for (const f of fills) if (cur[f.field] != null && String(cur[f.field]) === f.new_val) back[f.field] = f.field === "Retire_check__c" ? f.old_val === "true" : f.old_val == null || f.old_val === "" ? null : f.old_val;
-        if (Object.keys(back).length) { await sfUpdateRecord(owner, "Lead", fills[0].sf_lead_id, back); _sfCur.delete(fills[0].sf_lead_id); }
-        sf += `${sf ? "。" : ""}SF のリードの項目 ${Object.keys(back).length} 件を前の値に戻しました`;
-      } catch (e) { sf += `${sf ? "。" : ""}SF のリードの項目は戻せませんでした（${String(e.message).slice(0, 80)}）`; }
-    }
-    // この記録で自動で進めたリードの状況：SF の値が進めたままなら前の値へ戻す（ほかの人が変えたあとなら触らない）
-    if (g.sf_stage && g.sf_stage.new && !g.sf_stage.old) sf += `${sf ? "。" : ""}リードの状況は前が空だったので戻していません（いまは「${g.sf_stage.new}」。必要なら選び直してください）`;
-    if (g.sf_stage && g.sf_stage.new && g.sf_stage.old) {
-      try {
-        const sid = ((await P().query(`SELECT sf_lead_id FROM mc_call_leads WHERE id=$1`, [g.lead_id])).rows[0] || {}).sf_lead_id;
-        const owner = await sfActor(req); const cur = sid ? await sfCurrent(owner, sid, true) : null;
-        if (cur && !cur.IsConverted && cur.Status === g.sf_stage.new) { await sfUpdateRecord(owner, "Lead", sid, { Status: g.sf_stage.old }); _sfCur.delete(sid); sf += `${sf ? "。" : ""}リードの状況を「${g.sf_stage.old}」に戻しました`; }
-      } catch (e) { sf += `${sf ? "。" : ""}リードの状況は戻せませんでした（${String(e.message).slice(0, 80)}）`; }
-    }
+    for (const t of [await undoFills(req, g), await undoStage(req, g)]) if (t) sf += `${sf ? "。" : ""}${t}`;
     // アポの取り消し：ここで作った予定を消し、FS に知らせる
     if (g.outcome === "apo" && g.apo_flow) { const u2 = await undoApo(g).catch((e) => `予定の片付けが途中で止まりました（${String(e.message).slice(0, 80)}）`); if (u2) sf += `${sf ? "。" : ""}${u2}`; }
     // SF はコンバートを取り消せない。立ち上げ済みなら、SF で片付けてもらうよう伝える（立ち上げ前なら、30分後の立ち上げは取り消しを見て止まる）
@@ -5739,4 +5761,21 @@ export function registerMcCall(app, deps) {
     const admins = (deps.adminNames ? await deps.adminNames().catch(() => []) : []).filter((x) => isAdmin(req) || !String(x).includes("@"));
     res.json({ ok: true, reach: REACH, rejectReasons: REJECT_REASONS, gateReasons: GATE_REASONS, pauseReasons: PAUSE_REASONS, after: AFTER, needChoices: NEED_CHOICES, hearItems: HEAR_ITEMS, admin: isAdmin(req), admins, me: me(req) });
   }));
+
+  // ===== 第4段（2026-12-01 福井さん Item 22）：記録を後から直す・CSV で項目をまとめて直す・リストの整理 =====
+  //   中身は server/mcedit.js・mcbulkfix.js・mctidy.js。ここでは、この中の決まり（次の日時の選び方・SF への書き方・アポの流れ）を渡すだけ。
+  //   上で作った値（dayText など）を使うので、いちばん最後に登録する
+  // 結果を直したときの「次にかける日時」の既定。記録のとき（/log）と同じ決まりで選ぶ（この記録より前の記録だけを見る）
+  async function nextDefault({ lead, logId, reach, outcome, reason, hearing, streak, now = new Date() }) {
+    if (AUTO_RETRY.has(outcome)) {
+      const lg = (await P().query(`SELECT outcome, reach, gate, undone FROM mc_call_logs WHERE lead_id=$1 AND id <> $2 ORDER BY created_at DESC LIMIT 30`, [lead.id, logId])).rows;
+      return absentNext({ lead, logs: lg, heardHours: "", streak, now, rates: await ratesNow() });
+    }
+    if (reach === "person") { const hh = hearing || lead.hearing || {}; return nextAfterTalk({ now, outcome, reason, when: nearerWhen(hh.when, hh.budgetWhen, now) }) || null; }
+    return null;
+  }
+  registerMcEdit(app, { P, guard, isAdmin, me, sfActor, nameMap, REACH, outcomeLabel, AUTO_RETRY, FINAL, NEED_CHOICES, REJECT_REASONS, GATE_REASONS,
+    afterApo, undoApo, launchLater, sfWrite, sfLeadFill, taskFields, undoFills, undoStage, nextDefault, dayText, hhmm });
+  registerMcBulkFix(app, { adminOnly, me, sfActor, nameMap, balesMain, todayOwnerOf, mochicaSet, isMcIntern, statusPicklist, stageValues, recycle, sfForget: (id) => _sfCur.delete(id) });
+  registerMcTidy(app, { adminOnly, me, nameMap });
 }

@@ -2319,7 +2319,7 @@
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
       return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b>${t.biz ? `<span class="mcc-biz ${t.biz === "DOC" ? "doc" : "mo"}" title="${t.biz === "DOC" ? "DOC 事業部（kincall）の架電・活動" : "MO 事業部（MOCHICA）の架電・活動"}">${t.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}<span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
-        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
+        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
     box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
@@ -2331,6 +2331,9 @@
       dialog("この記録を取り消しますか", "SF に書いた活動も消します。取り消すと、この会社は記録する前の状態に戻ります。", "取り消す", () => undo(b.dataset.undo));
     }));
     box.querySelectorAll("[data-apoev]").forEach((b) => b.addEventListener("click", () => { closeHistory?.(); editApoEvent(b.dataset.apoev); }));
+    // 記録を後から直す（2026-12-01 第4段）。いま書いている途中の入力を消さないよう、画面は開き直さずに知らせだけ出す
+    box.querySelectorAll("[data-logedit]").forEach((b) => b.addEventListener("click", () => { closeHistory?.();
+      window.mcFix.editLog(b.dataset.logedit, { onDone: (r) => { loadStats(); if (r && r.leadId) S.cache.delete(r.leadId); toast("記録を直しました（「これまで」は、この会社を開き直すと新しくなります）"); } }); }));
     box.querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => recDialog(b.dataset.rec)));
   }
   // 過去の架電の録音と文字起こし（2026-11-29 福井さん「過去架電の録音と文字起こしを見れるように」）
@@ -3080,7 +3083,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       <div class="mcc-rc-r"><span class="mcc-tag none">飛ばした</span><span>電話をかけずに次の会社へ進みました</span></div></div>`;
     const row = (x) => x._skip ? skipRow(x) : `<div class="mcc-rc ${x.outcome === "apo" ? "apo" : ""}">
       <div class="mcc-rc-h"><span class="mcc-rc-t">${hhmm(x.at)}</span><b>${esc(x.company || "（会社名なし）")}</b>${x.person ? `<small>${esc(x.person)}</small>` : ""}${x.list ? `<small class="mcc-rc-list">${esc(x.list)}</small>` : ""}
-        <span class="mcc-sp"></span>${x.dur ? `<small>通話 ${mss(x.dur)}</small>` : ""}${x.rec ? `<button class="mcc-chip mcc-recb" data-rrec="${x.id}">${REC_ICON}録音・文字起こし</button>` : ""}</div>
+        <span class="mcc-sp"></span>${x.edited && window.mcFix ? window.mcFix.editedTag(x.edited) : ""}${x.dur ? `<small>通話 ${mss(x.dur)}</small>` : ""}${x.rec ? `<button class="mcc-chip mcc-recb" data-rrec="${x.id}">${REC_ICON}録音・文字起こし</button>` : ""}${window.mcFix ? window.mcFix.editBtn(x.id) : ""}</div>
       <div class="mcc-rc-r"><span class="mcc-tag ${tagOf(x)}">${esc(x.reachLabel || "—")}</span><span>${esc(x.outcomeLabel)}${x.reason ? `（${esc(x.reason)}）` : ""}</span>${x.cross ? "<small>部署をまたいだ架電</small>" : ""}</div>
       ${line("受付で聞けたこと", esc(x.gate))}${line("聞けたこと", (x.hearing || []).map((h) => `<span class="mcc-rc-hr">${esc(h)}</span>`).join(""))}${line("メモ", x.memo ? esc(x.memo).replace(/\n/g, "<br>") : "")}${line("次回", esc(x.next))}${line("アポ", esc(x.apo))}</div>`;
     card.innerHTML = `<div class="mcc-chead"><h2>架電の一覧</h2>
@@ -3089,6 +3092,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         return `<h3 class="mcc-rc-day">${esc(g.d)}<small>${nc ? `${nc}本` : ""}${nc && ns ? "・" : ""}${ns ? `飛ばした ${ns}社` : ""}</small></h3>${g.xs.map(row).join("")}`; }).join("") : '<p class="mcc-note">この絞り込みに当てはまる架電はありません。</p>'}
       <p class="mcc-note" style="margin-top:8px">MOCHICALL で記録した架電だけです（Bales で記録した過去の架電・取り消した記録は入りません）。「飛ばした」は架電中に「飛ばす」を押した会社で、同じ会社を何度飛ばしても1社として、最後に飛ばした時刻に出します。録音は Zoom Phone のもので、記録してから5分ほどで結びつきます。</p>`;
     card.querySelectorAll("[data-rf]").forEach((b) => b.addEventListener("click", () => { RP.filter = b.dataset.rf; renderReport(); }));
+    // 記録を後から直す（2026-12-01 第4段）。直したら読み直して、数字と一覧に出す
+    card.querySelectorAll("[data-mfx-edit]").forEach((b) => b.addEventListener("click", () => window.mcFix.editLog(b.dataset.mfxEdit, { onDone: () => { loadStats(); drawReport(); } })));
     card.querySelectorAll("[data-rrec]").forEach((b) => b.addEventListener("click", () => {
       const x = it.find((y) => String(y.id) === b.dataset.rrec) || {};
       recDialog(b.dataset.rrec, { title: `${dayHead(x.at)} ${hhmm(x.at)}　${x.company || ""}　${x.outcomeLabel || ""}`, name: `${x.company || "通話"}_${`${dayHead(x.at)}${hhmm(x.at)}`.replace(/[（）:/]/g, "")}` });
