@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
-const PORT = 8394, PG_PORT = 18394;
+const PORT = 8494, PG_PORT = 18494;   // ほかの試験（mcxdata_flow_test は 18394 も使う）と同時に回してもぶつからない番号にする
 
 // ---------- 外への通信を断る ----------
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
