@@ -313,6 +313,14 @@
   .cw-step b{display:flex;align-items:center;gap:5px;font-size:12px;color:#0F3D44;} .cw-step small{display:flex;flex-wrap:wrap;gap:3px;} .cw-arrow{align-self:center;color:#5DCAA5;font-weight:800;font-size:16px;}
   .cw-tag{display:inline-block;font-size:10px;font-weight:800;border-radius:999px;padding:1px 7px;margin:0 4px 0 0;white-space:nowrap;background:#F1F4F4;color:#6B7C80;} .cw-tag.ok{background:#E3F4EE;color:#0d5b47;} .cw-tag.none{background:#FFF4DB;color:#8A5A00;} .cw-tag.fail{background:#FDECEC;color:#C43D3D;}
   .cw-bar{display:flex;height:8px;background:#EEF4F4;border-radius:4px;overflow:hidden;} .cw-bar i{display:block;height:8px;} .cw-bar i.s{background:#1d9e75;} .cw-bar i.w{background:#5DCAA5;} td.cw-web{color:#0d5b47;font-weight:800;}
+  /* リードの精度と鮮度（public/mccuts.js の quality・2026-12-01） */
+  .qa-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin:8px 0;} .qa-kpi{border:1px solid #DDEFF2;border-radius:12px;padding:8px 10px;background:#F8FCFC;display:flex;flex-direction:column;gap:2px;}
+  .qa-kpi small{font-size:11px;color:#5C7378;font-weight:700;} .qa-kpi b{font-size:18px;color:#0d5b47;} .qa-kpi span{font-size:11px;color:#6B7C80;}
+  .qa-bar{display:flex;height:8px;background:#EEF4F4;border-radius:4px;overflow:hidden;} .qa-bar i{display:block;height:8px;} .qa-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px;}
+  .qa-bar i.fresh,.qa-leg i.fresh{background:#1d9e75;} .qa-bar i.aging,.qa-leg i.aging{background:#5DCAA5;} .qa-bar i.stale,.qa-leg i.stale{background:#F3D27A;} .qa-bar i.expired,.qa-leg i.expired{background:#E8908A;} .qa-bar i.unknown,.qa-leg i.unknown{background:#D5DEE0;}
+  .qa-leg{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0;font-size:12px;color:#3F5559;}
+  .qa-flags,.qa-days{display:flex;flex-wrap:wrap;gap:6px;} .qa-flag,.qa-day{border:1px solid #DDEFF2;border-radius:999px;padding:2px 10px;font-size:12px;color:#3F5559;background:#fff;} .qa-flag b,.qa-day b{color:#0d5b47;margin-right:5px;}
+  tr.qa-ok td{color:#6B7C80;}
   .cw-log{margin:6px 0 0;padding-left:18px;font-size:12px;color:#3F5559;line-height:1.6;} .cw-log li.fail{color:#C43D3D;} .cw-log b{margin-right:6px;color:#0F3D44;} .cw-pg{font-size:11.5px;color:#5C7378;word-break:break-all;} .cw-pg a{color:#0B6E78;}
   .cw-recent{display:flex;flex-direction:column;gap:4px;} .cw-rc{border:1px solid #EEF4F4;border-radius:10px;padding:6px 10px;font-size:12px;} .cw-rc summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px;} .cw-rc.open{background:#F8FCFC;}
   @media(max-width:520px){.ct-ln{grid-template-columns:minmax(0,1fr);}}
@@ -468,7 +476,7 @@
   <script src="/mcfix.js?v=20261201fix"></script>
   <script src="/mcbales.js?v=20261201fix"></script>
   <script src="/mcflow.js?v=20261130kk"></script>
-  <script src="/mccuts.js?v=20261201st3"></script>
+  <script src="/mccuts.js?v=20261201qa2"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>

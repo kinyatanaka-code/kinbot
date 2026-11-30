@@ -59,6 +59,7 @@ import { parseMediaUrl } from "./mcintent_media.js";
 import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
 import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO の利用ATS推定を全リードで回す（2026-11-30 福井さん）
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
+import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
@@ -1565,6 +1566,8 @@ export function registerMcCall(app, deps) {
   startCutWeb();
   registerMcAts(app, { adminOnly });   // 利用ATSの推定（切り口タブの管理者パネルで止める・始める）
   startAts();
+  registerMcQuality(app, { adminOnly });   // 要確認のリードを「かける」から外すのは、管理者パネルでオンのときだけ
+  startQuality();
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
@@ -3170,7 +3173,7 @@ export function registerMcCall(app, deps) {
         OR (next_at IS NOT NULL AND (assigned_to = $2 OR (assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = mc_call_leads.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $2))))` : "";
     return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
-        AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${recycle.holdWhere("mc_call_leads")}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}`;   // MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
+        AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${recycle.holdWhere("mc_call_leads")}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql("mc_call_leads")}`;   // 精査で要確認になったリード（かけられる番号が無い・会社名が無い）も出さない（2026-12-01）。MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
   }
   // 自分の追いかけ（人が決めた次回の予定）のうち、期限を過ぎたものと1週間以内のもの（2026-11-30 福井さん
   //   「追いかけを早めにかけられるように・1週間前にアラート・赤字で目立たせる・追いかけ日が過ぎているのに追いかけられていないものは緊急でアラート」）。

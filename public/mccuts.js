@@ -116,6 +116,7 @@
       </div>
       ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-atsest></div>' : ""}
+      ${admin ? '<div class="ct-box ct-launch" data-quality></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
@@ -135,6 +136,7 @@
     const rb = root.querySelector("[data-sfrep]"); if (rb) sfrep.draw(rb);
     const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
     const ab = root.querySelector("[data-atsest]"); if (ab) atsest.draw(ab);
+    const qb = root.querySelector("[data-quality]"); if (qb) quality.draw(qb);
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
     if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
@@ -566,6 +568,65 @@
         const b = e.currentTarget; b.disabled = true; b.textContent = "読んでいます…（最大2分）"; tryErr = "";
         try { tried = await post("/api/mccall/ats/try", { company: nm }); } catch (er) { tried = null; tryErr = "試せませんでした：" + er.message; }
         load(true); });
+    }
+    return { draw };
+  })();
+  // ---- リードの精度と鮮度（2026-12-01 福井さん「ASUMO の自動精査・精度担保・項目別の鮮度を MOCHICALL へ」） ----
+  //   全リードを古い順に見直した結果（欠けている項目・おかしな電話番号・項目ごとの鮮度）と、かける順から外している「要確認」のリード。中身は server/mcquality.js
+  const quality = (() => {
+    let d = null, err = "", busy = false, el = null, open = false;
+    try { open = localStorage.getItem("kb_quality_open") === "1"; } catch {}
+    const ST = ["fresh", "aging", "stale", "expired", "unknown"];
+    async function load(fresh) { busy = true; err = ""; if (el) draw(el);
+      try { d = await api(`/api/mccall/quality${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = false; if (el && el.isConnected) draw(el); }
+    const when = (v) => (v ? new Date(v).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "まだ");
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>リードの精度と鮮度<small class="mc-note" style="margin-left:6px">管理者だけ・AI なし・外にはつながらない。全リードを古い順に見直し、欠けている項目と「いつ確かめた情報か」を採点する</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-qaopen>開く（健全さと要確認のリードを見る）</button><span class="mc-note">かけられる番号が無い・会社名が無いリードは「要確認」として、かける順から外します（消しません。直れば自動で戻ります）</span></div>`;
+        box.querySelector("[data-qaopen]").addEventListener("click", () => { open = true; try { localStorage.setItem("kb_quality_open", "1"); } catch {} load(false); }); return; }
+      if (!d) { box.innerHTML = `${head}${err ? `<div class="ct-lerr">読めませんでした：${esc(err)}</div><button type="button" class="mt-btn ghost" data-qare>もう一度</button>` : '<div class="mc-note">数えています…</div>'}`;
+        box.querySelector("[data-qare]")?.addEventListener("click", () => load(true)); if (!err && !busy) load(false); return; }
+      const H = d.health || {}, Lb = d.labels || {}, FL = Lb.flags || {}, FR = Lb.fresh || {}, SL = Lb.states || {}, last = d.last || {};
+      const tile = (k, v, sub) => `<div class="qa-kpi"><small>${esc(k)}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+      const frows = Object.keys(FR).map((k) => { const c = (H.fresh || {})[k] || {}; const all = Math.max(1, ST.reduce((a, s) => a + (c[s] || 0), 0));
+        return `<tr><td><b>${esc(FR[k].label)}</b><small class="mc-note" style="display:block">${FR[k].halfLifeDays}日で半分${FR[k].expireDays ? `・${FR[k].expireDays}日で切れる` : ""}</small></td>
+          ${ST.map((s) => `<td>${nf(c[s])}</td>`).join("")}
+          <td style="min-width:140px"><div class="qa-bar" title="${esc(FR[k].verifiedBy)}">${ST.map((s) => `<i class="${s}" style="width:${(c[s] || 0) / all * 100}%"></i>`).join("")}</div></td></tr>`; }).join("");
+      const flags = Object.entries(H.flags || {}).filter(([k]) => FL[k]).sort((a, b) => b[1] - a[1]);
+      const days = (d.days || []).map((x) => `<span class="qa-day"><b>${esc(String(x.day).slice(5).replace("-", "/"))}</b>要確認 ${esc(x.heldPct ?? "-")}%・完全さ ${esc(x.avgScore ?? "-")}・鮮度 ${esc(x.avgFresh ?? "-")}</span>`).join("");
+      const held = (d.held || []).map((r) => `<tr class="${r.ok_ ? "qa-ok" : ""}"><td><b>${esc(r.company || "（会社名なし）")}</b></td><td>${esc(r.list || "")}</td><td>${esc(r.phone || "")}</td>
+        <td>${esc(r.ok_ ? "このままかける（人の判断）" : r.hold_why || "")}</td><td>${esc(when(r.hold_at))}</td>
+        <td><button type="button" class="mt-btn ghost" data-qarel="${Number(r.id)}" data-ok="${r.ok_ ? 0 : 1}">${r.ok_ ? "要確認に戻す" : "このままかける"}</button></td></tr>`).join("");
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="ct-st ${d.on ? "ok" : "none"}">${d.on ? "自動で見直している" : "止めている"}</span>
+          <span class="mc-note">${nf(d.everyMin)}分ごとに ${nf(d.batch)}件ずつ・最後に見直した ${esc(when(last.at))}${last.audited != null ? `（${nf(last.audited)}件・うち要確認 ${nf(last.held)}件・戻した ${nf(last.revived)}件）` : ""}${last.error ? `・前回は失敗：${esc(last.error)}` : ""}</span>
+          <span style="flex:1"></span>
+          ${d.killed ? '<span class="mc-note">環境変数 MCCALL_QUALITY=0 で止められています</span>' : `<button type="button" class="mt-btn${d.on ? " ghost" : ""}" data-qasw="${d.on ? 0 : 1}">${d.on ? "止める" : "自動で見直し始める"}</button>
+          <button type="button" class="mt-btn ghost" data-qarun ${busy || d.running ? "disabled" : ""}>今すぐ1回</button>`}
+          <button type="button" class="mt-btn ghost" data-qare ${busy ? "disabled" : ""}>${busy ? "読み直しています…" : "読み直す"}</button></div>
+        <div class="qa-kpis">${tile("見直したリード", `${nf(H.audited)} / ${nf(H.total)}`, `${H.auditedPct ?? 0}%`)}
+          ${tile("要確認（かける順から外している）", nf(H.heldOpen), `全体 ${nf(H.held)}件・${H.heldPct ?? 0}%${H.released ? `・このままかける ${nf(H.released)}件` : ""}`)}
+          ${tile("完全さの平均点", H.avgScore ?? "-", "100点から欠けた項目を引く")}${tile("鮮度の平均点", H.avgFresh ?? "-", "確かめた日が分かる項目だけ")}</div>
+        <div class="ct-sub">項目ごとの鮮度<small class="mc-note" style="margin-left:6px">「未確認」＝いつ確かめたか記録が無い（古いのとは別）。半減期は ASUMO の実測をもとにした仮置き</small></div>
+        <div class="ct-tbl"><table><thead><tr><th>項目</th>${ST.map((s) => `<th>${esc(SL[s] || s)}</th>`).join("")}<th></th></tr></thead><tbody>${frows}</tbody></table></div>
+        <div class="qa-leg">${ST.map((s) => `<span><i class="${s}"></i>${esc(SL[s] || s)}</span>`).join("")}</div>
+        ${flags.length ? `<div class="ct-sub">付いている印</div><div class="qa-flags">${flags.map(([k, n]) => `<span class="qa-flag"><b>${nf(n)}</b>${esc(FL[k])}</span>`).join("")}</div>` : ""}
+        ${days ? `<div class="ct-sub">日ごとの移り変わり</div><div class="qa-days">${days}</div>` : ""}
+        <div class="ct-sub">要確認のリード<small class="mc-note" style="margin-left:6px">開いているリストの終わっていないリード（新しく要確認になった順に60件まで）。番号を足す・会社名を直すと、30分以内に自動で戻ります</small></div>
+        ${held ? `<div class="ct-tbl"><table><thead><tr><th>会社</th><th>リスト</th><th>電話</th><th>理由</th><th>要確認になった日時</th><th></th></tr></thead><tbody>${held}</tbody></table></div>` : '<div class="mc-note">いまは要確認のリードはありません。</div>'}
+        <div class="mc-note">見直すのは MOCHICA の全件のリード（閉じたリスト・かけ終わったリードも入れ、重複とキャリミキは除く）。リードの会社名・電話・担当者には書き込みません。重複は入れるときの判定、アプローチ禁止はかける直前の判定のままです。</div>
+        <div class="ct-row"><button type="button" class="mt-btn ghost" data-qaclose>閉じる</button></div>`;
+      box.querySelector("[data-qare]")?.addEventListener("click", () => load(true));
+      box.querySelector("[data-qaclose]")?.addEventListener("click", () => { open = false; try { localStorage.setItem("kb_quality_open", "0"); } catch {} draw(el); });
+      box.querySelector("[data-qasw]")?.addEventListener("click", async (e) => { const on = e.currentTarget.dataset.qasw === "1";
+        if (!on && !confirm("自動の見直しを止めます。要確認のリードも「かける」に戻ります（印と点数は残ります）。よろしいですか？")) return;
+        e.currentTarget.disabled = true; try { await post("/api/mccall/quality/switch", { on }); } catch (er) { alert("切り替えられませんでした：" + er.message); } load(true); });
+      box.querySelector("[data-qarun]")?.addEventListener("click", async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = "見直しています…";
+        try { await post("/api/mccall/quality/run", {}); } catch (er) { alert("見直せませんでした：" + er.message); } load(true); });
+      box.querySelectorAll("[data-qarel]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true;
+        try { await post("/api/mccall/quality/release", { leadId: Number(b.dataset.qarel), ok: b.dataset.ok === "1" }); } catch (er) { alert("変えられませんでした：" + er.message); } load(false); }));
     }
     return { draw };
   })();
