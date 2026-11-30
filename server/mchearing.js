@@ -19,7 +19,7 @@ export const HEAR_ITEMS = [
   { k: "name", group: "basic", label: "担当者氏名", type: "text", hint: "名字だけでも可（漢字で）", mail: false },
   { k: "mail", group: "basic", label: "担当者メール", type: "mail", hint: "案内の送り先", mail: false },
   { k: "tel", group: "basic", label: "担当者電話", type: "tel", hint: "担当者への連絡先", ask: "ご担当者様に直接つながるお電話番号（直通・携帯など）" },
-  { k: "contact", no: "①", group: "req", label: "接触人数", type: "num", unit: "名", hint: "母集団のうち実際に接触できている人数（30人以上が目安・100人が理想）", ask: "現在の母集団のうち、実際に接触できている学生様のおおよその人数" },
+  { k: "contact", no: "①", group: "req", label: "接触人数", type: "num", unit: "名", hint: "母集団のうち実際に接触できている人数（少なくても、そのままの人数を入れる。0人も可）", ask: "現在の母集団のうち、実際に接触できている学生様のおおよその人数" },
   { k: "target", no: "②", group: "req", label: "現卒の採用目標人数", type: "num", unit: "名", hint: "いま採用を進めている卒年の目標", ask: "現在採用活動を進めている卒年の採用目標人数" },
   { k: "priority", no: "③", group: "req", label: "提案の優先課題", type: "choice", opts: ["エントリー後の移行率を上げたい", "どちらも取り組みたい", PRIORITY_ENTRY], show: { k: "target", lt: 4 }, hint: "目標が4名未満のときだけ聞く", ask: "優先して取り組みたい課題（エントリー後の移行率を上げたい／どちらも取り組みたい／そもそものエントリー数を増やしたい）" },
   { k: "when", no: "④", group: "req", label: "次卒の選考開始予定時期", type: "month", hint: "未定でも「未定」を選ぶ", ask: "次の卒年の選考開始のご予定時期（未定でも構いません）" },
@@ -117,7 +117,8 @@ export function apoCheck(h0, contact = {}, choices) {
     if (!valueText(it, h, choices)) block.push(`${it.no} ${it.label}`);
   }
   if (h.budget3m === BUDGET_NONE) block.unshift("3カ月以内に検討できる予算が無いときはアポにしません。「担当者接触：営業フォロー」で記録して、時期を改めて追ってください");
-  if (h.contact != null && h.contact !== "" && Number(h.contact) < 30) warn.push(`接触人数が ${h.contact}名で、目安の30人に届いていません`);
+  // 接触人数は30人未満でも知らせない（2026-11-30 福井さん「接触人数が30人以下でも埋められるように」）。
+  //   「目安に届いていません」の赤い字が、入れてはいけない値に見えて、少ない人数を書かずに止まっていたため
   if (shown(BY_K.get("priority"), h) && h.priority === PRIORITY_ENTRY) warn.push("エントリー数を増やしたい場合は、今回のサービスでは解決が難しいことを伝え、別の部署を案内してください");
   return { block, warn, name, mail, tel };
 }

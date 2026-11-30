@@ -1221,7 +1221,7 @@
     for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: `${it.no} ${it.label}` });
     const budgetBlocked = BUD && hv("budget3m") === BUD.opts[1]
       ? "3カ月以内に検討できる予算が無いときはアポにしません。「担当者接触：営業フォロー」で記録して、時期を改めて追ってください" : "";
-    const c = hv("contact"); if (c !== "" && Number(c) < 30) warn.push(`接触人数が ${c}名で、目安の30人に届いていません`);
+    // 接触人数が30人未満でも知らせない（サーバーの apoCheck と同じ。2026-11-30 福井さん「30人以下でも埋められるように」）
     if (PRI && hShown(PRI) && hv("priority") === PRI.opts[2]) warn.push("エントリー数を増やしたい場合は、今回のサービスでは解決が難しいことを伝え、別の部署を案内してください");
     return { block, warn, budgetBlocked };
   }
