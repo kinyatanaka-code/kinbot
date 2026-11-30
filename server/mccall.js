@@ -940,6 +940,18 @@ export function registerMcCall(app, deps) {
   // 架電の内容を SF のリードの項目に入れる（正本は SF。ルール3）。埋めた項目は1つずつ mc_sf_fills に残し、評価（レポート）に使う。
   //   書く値は記録のときに SF の今の値と比べ直して決める（下書きを出してから記録するまでに、ほかの人が直していることがあるため）。
   //   まとめて書けなければ1項目ずつ書き直し、書けなかった項目だけ sf_lead_err に残して画面に出す（黙って失敗しない＝ルール5）
+  // SF の断りの文を、人が読める短い文にする（2026-11-30 茂永さんの困ったボタン：「書けていません」だけで理由が見えず、だれも直せなかった）。
+  //   SF は「SF update 400: [{"message":"…","errorCode":"…","fields":[…]}]」の形で返す。前は頭の削り方を間違えていて（d+）、
+  //   JSON のかっこから80文字で切れていたため、肝心の message まで届かなかった
+  function sfErrText(e) {
+    const raw = String((e && e.message) || e || "").replace(/^SF update \d+: /, "");
+    try {
+      const j = JSON.parse(raw);
+      const msg = (Array.isArray(j) ? j : [j]).map((x) => [x.message, x.fields && x.fields.length ? `項目：${x.fields.join("・")}` : "", x.errorCode].filter(Boolean).join(" ")).filter(Boolean).join(" / ");
+      if (msg) return msg.slice(0, 160);
+    } catch { /* JSON でなければそのまま */ }
+    return raw.slice(0, 160);
+  }
   async function sfLeadFill(owner, g, day) {
     if (g.sf_fill_done) return;
     const done = (err) => P().query(`UPDATE mc_call_logs SET sf_fill_done=$2, sf_lead_err=$3 WHERE id=$1`, [g.id, !err, err ? String(err).slice(0, 300) : null]).catch(() => {});
@@ -955,7 +967,7 @@ export function registerMcCall(app, deps) {
       catch (e) {
         ok = []; for (const u of used) {
           try { await sfUpdateRecord(owner, "Lead", g.sf_lead_id, { [u.api]: u.send }); ok.push(u); }
-          catch (e2) { bad.push(`${u.label}（${String(e2.message).replace(/^SF update d+: /, "").slice(0, 80)}）`); }
+          catch (e2) { bad.push(`${u.label}（${sfErrText(e2)}）`); }
         }
       }
       _sfCur.delete(g.sf_lead_id);
@@ -964,7 +976,7 @@ export function registerMcCall(app, deps) {
       return done(bad.length ? `SF のリードの項目を書けませんでした：${bad.join("、")}` : null);
     } catch (e) {
       console.error("[mccall] SF のリードの項目を書けませんでした", g.id, e.message);
-      return done(e.message);
+      return done(sfErrText(e));
     }
   }
   // 架電の結果からリードの状況を自動で進める（2026-11-24 福井さん「架電後に自動でセールスステージも変更」）。
@@ -3795,14 +3807,15 @@ export function registerMcCall(app, deps) {
     const mine = rows.find((r) => String(r.email || "").toLowerCase() === me(req)) || { calls: 0, person: 0, apo: 0, cross: 0, fills: fl.get(me(req)) || 0 };
     // 今日の自分の記録のうち SF に書けていない数（画面の上の知らせに出す）
     const sf = (await P().query(`SELECT count(*) FILTER (WHERE ${SF_FAIL}) AS fail, count(*) FILTER (WHERE NOT g.undone AND g.sf_err='nolead') AS nolead, count(*) FILTER (WHERE NOT g.undone AND g.sf_lead_err IS NOT NULL) AS leaderr,
-        (array_agg(g.sf_err ORDER BY g.created_at DESC) FILTER (WHERE ${SF_FAIL} AND g.sf_err IS NOT NULL))[1] AS last_err
+        (array_agg(g.sf_err ORDER BY g.created_at DESC) FILTER (WHERE ${SF_FAIL} AND g.sf_err IS NOT NULL))[1] AS last_err,
+        (array_agg(g.sf_lead_err ORDER BY g.created_at DESC) FILTER (WHERE NOT g.undone AND g.sf_lead_err IS NOT NULL))[1] AS last_lead_err
       FROM mc_call_logs g WHERE g.caller=$1 AND g.created_at >= $2`, [me(req), jstDayStart()])).rows[0];
     // 1時間17コール・間隔2分以内（2026-11-26 福井さん）：この時（14時台など）の自分のコール数と、最後に記録した時刻・今日の間隔。
     //   画面はここから「前の記録から何分たったか」を数え続ける。date_trunc('hour') は日本時間とずれが無い（時差が1時間単位のため）
     const pz = (await P().query(`SELECT count(*) FILTER (WHERE created_at >= date_trunc('hour', now())) AS hour_calls, max(created_at) AS last_at FROM mc_call_logs WHERE NOT undone AND caller=$1 AND created_at >= $2`, [me(req), jstDayStart()])).rows[0];
     const tg = gapStats((await P().query(`SELECT gap FROM (${gapSql("NOT g.undone AND g.caller=$1 AND g.created_at >= $2")}) x`, [me(req), jstDayStart()])).rows.map((r) => (r.gap == null ? null : +r.gap)));
     const pace = { target: PACE.perHour, gapSec: PACE.gapSec, breakSec: PACE.breakSec, hourCalls: +pz.hour_calls, lastAt: pz.last_at, today: tg };
-    res.json({ ok: true, me: mine, pace, all: isAdmin(req) ? rows.sort((a, b) => b.calls - a.calls) : null, sf: { fail: +sf.fail, nolead: +sf.nolead, leadErr: +sf.leaderr, lastErr: sf.last_err || "" }, slot: slotNow(await ratesNow()) });
+    res.json({ ok: true, me: mine, pace, all: isAdmin(req) ? rows.sort((a, b) => b.calls - a.calls) : null, sf: { fail: +sf.fail, nolead: +sf.nolead, leadErr: +sf.leaderr, lastErr: sf.last_err || "", lastLeadErr: String(sf.last_lead_err || "").slice(0, 200) }, slot: slotNow(await ratesNow()) });
   }));
 
   // ---- 数字の見方（科学的に確かめる道具）：時間帯ごとのつながりやすさ・直近14日と目安・何回目の架電でアポが取れたか ----
@@ -3838,8 +3851,10 @@ export function registerMcCall(app, deps) {
   app.post("/api/mccall/sf-retry", guard(async (req, res) => {
     const ids = (await P().query(`SELECT g.id FROM mc_call_logs g WHERE g.caller=$1 AND g.created_at >= $2 AND (${SF_FAIL} OR (NOT g.undone AND g.sf_task_id IS NOT NULL AND g.sf_lead_err IS NOT NULL AND NOT g.sf_fill_done)) ORDER BY g.id LIMIT 30`, [me(req), jstDayStart()])).rows.map((r) => r.id);
     for (const id of ids) await sfWrite(req, id);
-    const left = ids.length ? +(await P().query(`SELECT count(*) FROM mc_call_logs g WHERE g.id = ANY($1) AND ${SF_FAIL}`, [ids])).rows[0].count : 0;
-    res.json({ ok: true, tried: ids.length, left });
+    // 残りは「活動を書けていない」と「リードの項目を書けていない」の両方で数える（前は活動だけで、項目が書けないままでも「書きました」と出ていた）
+    const lr = ids.length ? (await P().query(`SELECT count(*) AS n, (array_agg(g.sf_lead_err ORDER BY g.id DESC) FILTER (WHERE g.sf_lead_err IS NOT NULL))[1] AS e
+      FROM mc_call_logs g WHERE g.id = ANY($1) AND (${SF_FAIL} OR (NOT g.undone AND g.sf_lead_err IS NOT NULL AND NOT g.sf_fill_done))`, [ids])).rows[0] : { n: 0 };
+    res.json({ ok: true, tried: ids.length, left: +lr.n, err: String(lr.e || "").slice(0, 200) });
   }));
   // ===== 資料送付（2026-11-17 福井さん）=====
   //   DOC の kincall と同じく「確かめてから送る」の2段。資料は資料トラッキングの URL（だれがいつ開いたか分かる）。

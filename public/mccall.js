@@ -2301,7 +2301,10 @@
     const sf = S.sf;
     if (sf && sf.fail) ns.unshift({ kind: "danger", text: `今日の記録 ${sf.fail}件が SF に書けていません${sf.lastErr ? `（${sf.lastErr}）` : ""}。kinbot には残っています`,
       act: { label: "SF に書き直す", fn: async () => { const r = await post("/api/mccall/sf-retry"); toast(r.left ? `${r.tried - r.left}件書けました。${r.left}件はまだ書けません。続くときは管理者に知らせてください` : `${r.tried}件を SF に書きました`); await loadStats(); } } });
-    if (sf && sf.leadErr) ns.unshift({ kind: "danger", text: `今日のヒアリング ${sf.leadErr}件が SF のリードの項目（検討開始時期・採用人数・顧客の課題感）に書けていません。活動の本文と kinbot には残っています。続くときは管理者に知らせてください` });
+    // 理由も出し、その場で書き直せるようにする（2026-11-30 茂永さんの困ったボタン：理由が見えず、書き直すボタンも無かった）。
+    //   今は担当者・メール・ATS なども書くので、項目名は並べず「リードの項目」とだけ書く
+    if (sf && sf.leadErr) ns.unshift({ kind: "danger", text: `今日の記録 ${sf.leadErr}件が SF のリードの項目に書けていません${sf.lastLeadErr ? `（${sf.lastLeadErr}）` : ""}。活動の本文と kinbot には残っています。書き直しても続くときは、この文のまま管理者に知らせてください`,
+      act: { label: "SF に書き直す", fn: async () => { const r = await post("/api/mccall/sf-retry"); toast(r.left ? `${r.tried - r.left}件書けました。${r.left}件はまだ書けません${r.err ? `（${r.err}）` : ""}` : `${r.tried}件を SF に書きました`); await loadStats(); } } });
     // 追いかけ日を過ぎて、まだかけていないもの（2026-11-30 福井さん「緊急でアラート」）。時刻が来ただけのものは今までどおり出さない
     const fo = ((S.fu && S.fu.items) || []).filter((x) => x.overdue && !(d && d.lead && d.lead.id === x.leadId));
     if (fo.length) ns.push({ kind: "danger", text: `【緊急】追いかけ日を過ぎて、まだかけていないリードが ${fo.length}件あります（いちばん古いもの：${fo[0].company}・${fuWhen(fo[0].nextAt)}）`,
