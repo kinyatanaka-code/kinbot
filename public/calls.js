@@ -6908,7 +6908,9 @@ function openShiftDay(ds) {
   back.querySelector(".sc-x").addEventListener("click", close);
   back.querySelector(".sc-cancel").addEventListener("click", close);
   //   時間を入れたのに出勤のチェックを付け忘れると、保存で消えていた。時間を変えたら、その人のチェックを自動で付ける（2026-11-30）
-  back.querySelectorAll(".sc-mrow").forEach((r) => r.querySelectorAll(".sc-s,.sc-e").forEach((t) => t.addEventListener("change", () => { const c = r.querySelector(".sc-on"); if (c && !c.checked) c.checked = true; })));
+  back.querySelectorAll(".sc-mrow").forEach((r) => r.querySelectorAll(".sc-s,.sc-e").forEach((t) => t.addEventListener("change", () => { const c = r.querySelector(".sc-on"); if (c && !c.checked) c.checked = true; const a = r.querySelector(".sc-abs"); if (a && a.checked) a.checked = false; })));
+  //   前に「欠席」にした日に時間を入れ直しても、欠席のチェックが残って「お休み」のままだった（2026-11-30 田中さん「菅原だけが反映されていない」）。出勤のチェックを付けたら欠席は外す
+  back.querySelectorAll(".sc-mrow .sc-on").forEach((c) => c.addEventListener("change", () => { if (!c.checked) return; const a = c.closest(".sc-mrow").querySelector(".sc-abs"); if (a && a.checked) a.checked = false; }));
   back.querySelector(".sc-save").addEventListener("click", async () => {
     const shifts = [...back.querySelectorAll(".sc-mrow")].map((r) => {
       const on = r.querySelector(".sc-on").checked; const em = r.querySelector(".sc-on").dataset.em; const nm = r.querySelector(".sc-on").dataset.name;
