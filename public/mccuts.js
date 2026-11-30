@@ -117,6 +117,7 @@
       ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-atsest></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-quality></div>' : ""}
+      ${admin ? '<div class="ct-box ct-launch" data-factsp></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
@@ -137,6 +138,7 @@
     const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
     const ab = root.querySelector("[data-atsest]"); if (ab) atsest.draw(ab);
     const qb = root.querySelector("[data-quality]"); if (qb) quality.draw(qb);
+    const fb = root.querySelector("[data-factsp]"); if (fb) factsp.draw(fb);
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
     if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
@@ -627,6 +629,60 @@
         try { await post("/api/mccall/quality/run", {}); } catch (er) { alert("見直せませんでした：" + er.message); } load(true); });
       box.querySelectorAll("[data-qarel]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true;
         try { await post("/api/mccall/quality/release", { leadId: Number(b.dataset.qarel), ok: b.dataset.ok === "1" }); } catch (er) { alert("変えられませんでした：" + er.message); } load(false); }));
+    }
+    return { draw };
+  })();
+  // 会社の項目と営業時間（2026-12-01 福井さん・第5段）：管理者だけ。中身は server/mcfacts.js・server/mchours.js。
+  //   会社の項目＝従業員数・業種・所在地・採用人数・採用区分・電話の種類などが、どこで分かったか（元のデータ・架電・マイナビ・Web 調べ…）を項目ごとに数える。
+  //   営業時間＝聞いた値・Google・公式サイトのどれで分かっているかと、まとめて取る（Google。お金がかかるので既定で止めてある）の見込みの値段
+  const factsp = (() => {
+    let d = null, h = null, err = "", busy = false, el = null, open = false, msg = "";
+    try { open = localStorage.getItem("kb_factsp_open") === "1"; } catch {}
+    const BY = [["human", "人が入れた"], ["src", "元のデータ"], ["call", "架電で聞いた"], ["media", "マイナビ"], ["web", "Web 調べ"], ["research", "企業調査"], ["guess", "推定"], ["calc", "番号から"]];
+    async function load(fresh) { busy = true; err = ""; if (el) draw(el);
+      try { [d, h] = await Promise.all([api(`/api/mccall/facts/stats${fresh ? "?fresh=1" : ""}`), api("/api/mccall/hours")]); } catch (e) { err = e.message; }
+      busy = false; if (el && el.isConnected) draw(el); }
+    const yen = (n) => `${nf(n)}円`;
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>会社の項目と営業時間<small class="mc-note" style="margin-left:6px">管理者だけ・AI なし。いまある値（元のデータ・架電・マイナビの企業ページ・Web 調べ・企業調査）を1つにまとめて、どこで分かったかを数えます</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-fpopen>開く（埋まり具合を見る）</button><span class="mc-note">対象はかけるリストの会社です。営業時間をまとめて取る（Google）は、お金がかかるので止めてあります</span></div>`;
+        box.querySelector("[data-fpopen]").addEventListener("click", () => { open = true; try { localStorage.setItem("kb_factsp_open", "1"); } catch {} load(false); }); return; }
+      if (!d || !h) { box.innerHTML = `${head}${err ? `<div class="ct-lerr">読めませんでした：${esc(err)}</div><button type="button" class="mt-btn ghost" data-fpre>もう一度</button>` : '<div class="mc-note">数えています…</div>'}`;
+        box.querySelector("[data-fpre]")?.addEventListener("click", () => load(true)); if (!err && !busy) load(false); return; }
+      const all = Math.max(1, d.all);
+      const rows = (d.items || []).map((it) => `<tr><td><b>${esc(it.label)}</b></td><td>${it.rate == null ? "—" : `${(it.rate * 100).toFixed(1)}%`}</td>
+        <td>${BY.filter(([k]) => it.by[k]).map(([k, t]) => `<span class="cw-tag ok">${esc(t)} ${nf(it.by[k])}</span>`).join("") || '<span class="mc-note">まだ</span>'}</td><td>${nf(it.none)}</td>
+        <td style="min-width:120px"><div class="cw-bar"><i class="s" style="width:${it.have / all * 100}%"></i></div></td></tr>`).join("");
+      const C = h.counts || {}, K = h.cost || {}, R = h.run || {}, T = h.today || {}, P = h.caps || {};
+      const paid = h.enabled;
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="mc-note">かけるリストの会社のリード ${nf(d.all)}件${d.partial ? "（BALES の元データは読めなかったので、従業員数は少なめに出ています）" : ""}</span><span style="flex:1"></span>
+          <button type="button" class="mt-btn ghost" data-fpre ${busy ? "disabled" : ""}>${busy ? "数え直しています…" : "数え直す"}</button></div>
+        <div class="ct-tbl"><table><thead><tr><th>項目</th><th>分かっている</th><th>どこで分かったか</th><th>未取得</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="mc-note">従業員数・設立・資本金は、マイナビの企業ページと公式サイトの会社概要から自動で読みます（上の「足りない情報の Web 調べ」が回っていれば増えていきます）。人が入れた値・元のデータ・架電で聞いた値は、自動の値で上書きしません。</div>
+        <div class="ct-sub">営業時間（つながる時間）</div>
+        <div class="ct-row" style="flex-wrap:wrap;gap:4px"><span class="cw-tag ok">架電で聞いた ${nf(C.call)}</span><span class="cw-tag ok">Google ${nf(C.places)}</span><span class="cw-tag ok">公式サイト ${nf(C.web)}</span><span class="cw-tag none">まだ分からない ${nf(C.unknown)}</span>
+          <span class="mc-note">全 ${nf(C.all)}社${C.closedTodo ? `・うち結果が「営業時間外」で分かっていない ${nf(C.closedTodo)}社` : ""}</span></div>
+        <div class="mc-note">分かった営業時間は、架電画面の左に出し、自動の掛け直しの時刻を営業時間の中に寄せるのに使います（人が選んだ時刻・相手が指定した時刻は動かしません）。公式サイトの分は Web 調べがついでに読みます（0 円）。</div>
+        <div class="ct-row"><span class="ct-st ${paid ? "ok" : "none"}">${paid ? "Google から取れる状態" : "Google からの取得は止めている"}</span>
+          <span class="mc-note">見込み：1社 約 ${K.perCompany ? `${K.perCompany[0]}〜${K.perCompany[1]}` : "—"}円（Google を1〜${nf(P.maxQ)}回）・1日の上限 ${nf(P.daily)}社＝最大 約 ${yen(K.perDayMax)}・まだ分からない ${nf(C.todo)}社を全部で 約 ${K.allTodo ? `${yen(K.allTodo[0])}〜${yen(K.allTodo[1])}` : "—"}。今日 ${nf(T.companies)}社・${nf(T.queries)}回（約 ${yen(T.yen)}）</span></div>
+        <div class="ct-row"><input class="ct-inp" data-fpn type="number" min="1" max="500" value="50" aria-label="何社調べるか" style="width:90px"><button type="button" class="mt-btn ghost" data-fprun ${R.running ? "disabled" : ""}>${R.running ? `取っています… ${nf(R.done)}/${nf(R.total)}社` : paid ? "営業時間をまとめて取る" : "kincall の控えから写す（0 円）"}</button>
+          <span class="mc-note">${paid ? "結果が「営業時間外」だった会社から先に調べます" : `お金のかかる取得は、田中さんの許可のあと Railway に MCCALL_HOURS=1 ${h.keyOn ? "" : "と GOOGLE_PLACES_API_KEY "}を入れると動きます。いまは kincall が前に取った営業時間がある会社だけ写します`}</span></div>
+        ${msg ? `<div class="mc-note">${esc(msg)}</div>` : ""}${R.note ? `<div class="ct-lerr">${esc(R.note)}</div>` : ""}
+        ${!R.running && R.at ? `<div class="mc-note">前回：${nf(R.done)}/${nf(R.total)}社を見て ${nf(R.found)}社で分かりました（うち kincall の控え ${nf(R.free)}社・Google ${nf(R.queries)}回）</div>` : ""}
+        <div class="ct-row"><button type="button" class="mt-btn ghost" data-fpclose>閉じる</button></div>`;
+      box.querySelector("[data-fpre]")?.addEventListener("click", () => load(true));
+      box.querySelector("[data-fpclose]")?.addEventListener("click", () => { open = false; try { localStorage.setItem("kb_factsp_open", "0"); } catch {} draw(el); });
+      box.querySelector("[data-fprun]")?.addEventListener("click", async (e) => {
+        const n = Math.max(1, Math.min(500, parseInt(box.querySelector("[data-fpn]").value, 10) || 50));
+        const mx = K.perCompany ? Math.round(n * K.perCompany[1]) : 0;
+        if (paid && !confirm(`営業時間が分からない会社を ${n}社、Google の地図の情報で調べます。\nお金がかかります：最大で 約 ${nf(mx)}円（1社 約 ${K.perCompany[0]}〜${K.perCompany[1]}円）。今日はあと ${nf(Math.max(0, P.daily - T.companies))}社まで。\nよろしいですか？`)) return;
+        e.currentTarget.disabled = true; msg = "";
+        try { const r = await post("/api/mccall/hours/run", { limit: n }); msg = r.note || ""; } catch (er) { msg = "始められませんでした：" + er.message; }
+        setTimeout(() => load(true), 2500);
+      });
+      if (R.running) setTimeout(() => { if (el && el.isConnected && open) load(false); }, 5000);
     }
     return { draw };
   })();

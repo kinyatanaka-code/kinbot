@@ -869,3 +869,45 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-cb-layout summary{cursor:pointer;}
 @media(max-width:800px){.mcc-cb-layout{grid-template-columns:minmax(0,1fr);}}
 @media(max-width:560px){.mcc-cb-list li{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;}.mcc-cb-list time{grid-column:1/-1;}.mcc-cb-owner{max-width:120px;}}
+
+/* ---- 会社の項目（2026-12-01 第5段）：左の列の「ひと目で」の下。値の右に出どころを小さく出す ---- */
+.mcc-facts{border:1.5px solid var(--c-line);border-radius:12px;padding:8px 12px;margin:8px 0 4px;background:#fff;}
+.mcc-facts h3{margin:0 0 6px !important;display:flex;align-items:baseline;gap:8px;}
+.mcc-facts h3 small{font-size:11px;font-weight:700;color:var(--c-muted);}
+.mcc-fc{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px 10px;}
+.mcc-fc span{font-size:12.5px;font-weight:700;color:var(--c-ink);word-break:break-all;line-height:1.45;}
+.mcc-fc span small{display:block;font-size:10.5px;font-weight:800;color:var(--c-muted);}
+.mcc-fc span a{color:#0d5b47;text-decoration:underline;text-underline-offset:2px;}
+.mcc-fc span em{font-style:normal;font-size:10px;font-weight:800;border-radius:99px;padding:0 6px;margin-left:4px;background:#E6F6F0;color:#0d5b47;white-space:nowrap;}
+.mcc-fc span.by-guess em,.mcc-fc span.by-research em{background:#FFF4E0;color:#8a5a00;}
+.mcc-fc span.by-call em,.mcc-fc span.by-human em{background:#0d5b47;color:#fff;}
+.mcc-fc-none{margin:6px 0 0;font-size:11.5px;color:var(--c-muted);}
+/* ---- 担当者の印象（2026-12-01 第6段）---- */
+.mcc-impline{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin-top:2px;font-size:12.5px;color:var(--c-ink);}
+.mcc-impline b{border-radius:99px;padding:1px 10px;background:var(--c-soft);color:var(--c-deep);font-weight:800;}
+.mcc-impline.good b{background:#E6F6F0;color:#0d5b47;}
+.mcc-impline.bad b{background:#FDECEA;color:#b42318;}
+.mcc-impline small{color:var(--c-muted);font-weight:700;}
+.mcc-impin{margin:10px 0 4px;display:grid;gap:6px;}
+.mcc-impin .row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+.mcc-impin .lbl{font-size:12.5px;font-weight:800;color:var(--c-ink);min-width:96px;}
+.mcc-impin .lbl small{display:block;font-size:10.5px;font-weight:700;color:var(--c-muted);}
+.mcc-impin .mcc-chip{height:28px;padding:0 11px;font-size:12px;}
+.mcc-impin .mcc-chip.ghost{border-style:dashed;color:var(--c-muted);}
+/* ---- アポイント：予定と録音の一覧の切り替え・録音の一覧（2026-12-01 第6段）---- */
+.mca-modes{display:inline-flex;gap:2px;padding:3px;border-radius:99px;background:var(--c-soft);margin-bottom:10px;}
+.mca-modes button{font:inherit;font-size:12.5px;font-weight:800;border:0;border-radius:99px;padding:6px 14px;background:transparent;color:var(--c-deep);cursor:pointer;}
+.mca-modes button[aria-selected="true"]{background:#0d5b47;color:#fff;}
+.mca-recb{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font:inherit;font-size:11.5px;font-weight:800;border-radius:99px;border:1px solid #5DCAA5;background:#fff;color:#1d9e75;padding:3px 10px;cursor:pointer;}
+.mca-recb:hover{background:#E6F6F0;}
+.mca-recb.big{flex:0 0 auto;margin-top:0;font-size:12px;padding:6px 12px;background:#0d5b47;border-color:#0d5b47;color:#fff;}
+.mca-recb.big:hover{background:#1d9e75;border-color:#1d9e75;}
+.mca-recb small{font-weight:700;opacity:.85;}
+.mca-recn{flex:0 0 132px;font-size:11px;color:var(--c-muted);line-height:1.4;}
+.mca-imp{margin-top:6px;font-size:12px;font-weight:700;color:#0d5b47;}
+.mca-grid.rec{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));}
+.mca-recd{margin-top:6px;font-size:12px;}
+.mca-recd summary{cursor:pointer;color:#0d5b47;font-weight:800;}
+.mca-recd div{margin-top:4px;padding:6px 10px;border-radius:10px;background:var(--c-bg);max-height:220px;overflow:auto;}
+.mca-recd p{margin:0 0 3px;white-space:pre-wrap;word-break:break-all;color:var(--c-ink);}
+@media (max-width:700px){.mca-grid.rec{grid-template-columns:1fr;}.mca-recn{flex-basis:96px;}}

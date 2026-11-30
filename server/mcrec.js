@@ -7,6 +7,7 @@
 //   見られる人：管理者・かけた本人・「過去の履歴を見せない」にしていないリストの会社をかける人（これまでの表示と同じ）。
 import { dbPool } from "./db.js";
 import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload } from "./zoomphone.js";
+import { blindOn, recAllowed } from "./mcblind.js";
 
 const P = () => dbPool();
 const TR_V = 2;   // 文字起こしの控えの版。読み方を変えたら上げる（古い控えは Zoom から読み直す）
@@ -64,13 +65,15 @@ export function parseTranscript(buf) {
   return raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^([^:：]{1,40})[:：]\s*(.+)$/); return m ? { who: m[1], text: m[2], t: null } : { who: "", text: l, t: null }; });
 }
 
-export function registerMcRec(app, { guard, isAdmin, me }) {
+export function registerMcRec(app, { guard, isAdmin, me, viewerOf = null }) {
   // その記録を見てよいか。見られないときは理由の文を返す
+  //   過去の履歴を伏せるリストでは、伏せる相手にはかけた本人の分と、そのアポの担当 FS の分だけ（決まりは mcblind.js）
   async function load(req) {
-    const g = (await P().query(`SELECT g.id, g.caller, g.created_at, g.rec, g.transcript, l.hide_history FROM mc_call_logs g
+    const g = (await P().query(`SELECT g.id, g.caller, g.created_at, g.rec, g.transcript, g.apo_flow->'fs'->>'email' AS fs_email, l.hide_history, l.hide_scope FROM mc_call_logs g
       JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=c.list_id WHERE g.id=$1 AND NOT g.undone`, [parseInt(req.params.id, 10) || 0])).rows[0];
     if (!g) return { why: "この記録は見つからないか、取り消されています" };
-    if (g.hide_history && !isAdmin(req) && String(g.caller || "").toLowerCase() !== me(req)) return { why: "このリストは過去の履歴を見せない設定なので、ほかの人の録音は開けません" };
+    const viewer = viewerOf ? await viewerOf(req) : { admin: isAdmin(req), intern: true };
+    if (!recAllowed({ blind: blindOn(g, viewer), caller: g.caller, fsEmail: g.fs_email, u: me(req) })) return { why: "このリストは過去の履歴を見せない設定なので、ほかの人の録音は開けません" };
     if (!(g.rec && g.rec.recId)) return { g, why: g.rec && g.rec.status === "none" ? "この通話の録音は見つかりませんでした（Zoom Phone の録音が無い通話です）" : "録音はまだ結びついていません。記録してから5分ほどで聞けるようになります" };
     return { g };
   }

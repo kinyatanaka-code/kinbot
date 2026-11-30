@@ -565,6 +565,46 @@
       ${more.length || src ? `<details class="mcc-more"><summary>事業・従業員・所在地・設立${src ? "・出典" : ""}</summary>${more.length ? kvs(more) : ""}${src ? `<p class="mcc-note">${src}</p>` : ""}</details>` : ""}</div>`;
   }
 
+  // 会社の項目（2026-12-01 福井さん・第5段「会社の項目の自動取得」）：従業員数・業種・所在地・採用人数・採用区分・電話の種類など。
+  //   元のデータ・架電・マイナビの企業ページ・Web 調べ・企業調査の値を、サーバーが決まった順に重ねたもの（server/mcfacts.js）。
+  //   値の右に出どころを小さく出し、マウスを乗せるとくわしい出どころと日付が出る。どこにも無い項目は「未取得」とまとめる（それらしい値で埋めない）
+  const FACT_BY = { human: "人", src: "元データ", call: "架電", media: "マイナビ", web: "Web", research: "企業調査", guess: "推定", calc: "" };
+  function factsHtml(f) {
+    if (!f || !Array.isArray(f.items)) return "";
+    const have = f.items.filter((x) => x.v), none = f.items.filter((x) => !x.v);
+    const tip = (x) => `${x.src || ""}${x.at ? `（${day(x.at)}）` : ""}${x.note ? `／${x.note}` : ""}`;
+    return `<div class="mcc-facts"><h3>会社の項目<small>${have.length}/${f.items.length} 項目</small></h3>
+      ${have.length ? `<div class="mcc-fc">${have.map((x) => `<span class="by-${esc(x.by)}" title="${esc(tip(x))}"><small>${esc(x.label)}</small>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.v)}</a>` : esc(x.v)}${FACT_BY[x.by] ? `<em>${esc(FACT_BY[x.by])}</em>` : ""}</span>`).join("")}</div>` : ""}
+      ${none.length ? `<p class="mcc-fc-none" title="${esc(none.map((x) => `${x.label}：${x.how || ""}`).join("\n"))}">未取得：${none.map((x) => esc(x.label)).join("・")}</p>` : ""}</div>`;
+  }
+  // 担当者の印象（2026-12-01 福井さん・第6段）：前に話した人が残した印象を、担当者名のすぐ下に出す（次にかける人が話し方を選べるように）
+  function impLineHtml(d) {
+    const m = d.imp; if (!m || !m.text) return "";
+    return `<div class="mcc-impline ${m.mood === "好意的" ? "good" : m.mood === "否定的" ? "bad" : ""}" title="担当者と話した人が残した印象です"><b>${esc(m.text)}</b><small>${esc(day(m.at))} ${esc(m.who || "")}${m.person ? `（${esc(m.person)}様）` : ""}</small></div>`;
+  }
+  const IMP = [["mood", "担当者の印象", ["好意的", "普通", "否定的"]], ["ease", "話しやすさ", ["話しやすい", "普通", "話しにくい"]], ["power", "決裁への近さ", ["決裁者", "決裁に近い", "担当者", "分からない"]]];
+  // 記録の欄に出す印象のボタン。印象だけを先に出し、話しやすさ・決裁への近さは「くわしく」で開く（入力を増やしすぎない。押さなくても記録できる）
+  function impInHtml() {
+    const f = S.f; const v = f.imp || {}; const rows = f.impOpen ? IMP : IMP.slice(0, 1);
+    return `<div class="mcc-impin" id="mccImp">${rows.map(([k, label, opts], i) => `<div class="row"><span class="lbl">${esc(label)}${i === 0 ? "<small>任意・押すだけ</small>" : ""}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}${i === 0 && !f.impOpen ? '<button type="button" class="mcc-chip ghost" id="mccImpMore">くわしく</button>' : ""}</div>`).join("")}</div>`;
+  }
+  function bindImp() {
+    const box = $("mccImp"); if (!box) return;
+    const redraw = () => { box.outerHTML = impInHtml(); bindImp(); };
+    box.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => { const f = S.f; f.imp = f.imp || {}; if (f.imp[b.dataset.imp] === b.dataset.v) delete f.imp[b.dataset.imp]; else f.imp[b.dataset.imp] = b.dataset.v; redraw(); }));
+    const m = $("mccImpMore"); if (m) m.addEventListener("click", () => { S.f.impOpen = true; redraw(); });
+  }
+  // 記録のあとから印象を付ける・直す（「これまで」の自分の記録から）
+  function impDialog(logId, cur) {
+    const v = { ...(cur || {}) };
+    const html = () => IMP.map(([k, label, opts]) => `<div class="mcc-impin"><div class="row"><span class="lbl">${esc(label)}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}</div></div>`).join("");
+    const w = dialog("担当者の印象", "次にかける人と FS に見えます。押したものだけ残ります（もう一度押すと外れます）。", "残す", async () => {
+      await post(`/api/mccall/logs/${logId}/imp`, { imp: v }); toast("担当者の印象を残しました");
+      if (S.d) { S.cache.delete(S.d.lead.id); const id = S.d.lead.id; try { const j = await api(`/api/mccall/leads/${id}`); if (S.d && S.d.lead.id === id) { S.d.imp = j.imp; S.d.timeline = j.timeline; drawLeft(); drawTl(); } } catch { /* 次に開いたときに出る */ } }
+    }, `<div data-impd>${html()}</div>`);
+    const bind = () => w.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => { if (v[b.dataset.imp] === b.dataset.v) delete v[b.dataset.imp]; else v[b.dataset.imp] = b.dataset.v; w.querySelector("[data-impd]").innerHTML = html(); bind(); }));
+    bind();
+  }
   // ひと目で：採用ニーズ・検討時期・前回までの架電（2026-11-18 福井さん「架電時に調べなくても一目でわかるように」）
   //   ニーズと時期は SF の項目＋過去の記録の文から見つけた1文（出どころと日付つき）。無ければ「まだ聞けていない」と聞くことを促す
   // 採用ニーズの抜き出し（server/mcneed.js）：失注理由は1行で目立たせ、採用の数字は「見出し 値」を詰めて並べる（2026-11-26 福井さん「超見にくい」）
@@ -596,7 +636,8 @@
     const h = d.hist || {}; const NAME = { sf: "SF", zoom: "Zoom Phone", bales: "BALES", doc: "DOC", kinbot: "MOCHICA の別リスト" };
     const ng = Object.entries(h).filter(([, v]) => v && (!v.ok || v.err)).map(([k, v]) => `${NAME[k] || k}：${v.err || "読めませんでした"}`);
     // 過去の履歴を伏せるリストは、ほかの人の記録が無いのではなく伏せていると分かるように出す
-    const bl = d.blind ? '<p class="mcc-note">このリストは過去の架電履歴を伏せています。出ているのはあなたの記録だけです。</p>' : "";
+    const bl = d.blind ? '<p class="mcc-note">このリストは過去の架電履歴を伏せています。出ているのはあなたの記録だけです。</p>'
+      : d.blindSeen ? '<p class="mcc-note">このリストは過去の架電履歴を伏せる設定です（伏せる相手ではないので、あなたには全部見えています）。</p>' : "";
     return bl + (ng.length ? `<div class="mcc-gl-warn">${ng.map(esc).join("<br>")}</div>` : "");
   }
   // 新卒媒体の掲載（2026-11-30 福井さん）。読める新卒媒体の掲載企業の一覧（週1回読み直し）と社名で突き合わせた結果。
@@ -679,13 +720,16 @@
     // 次回アクションは中央の「次回」だけに出す（左にも出すと、古い予定と新しい予定が並んで迷う）
     const data = L.data || {};
     const lastCmt = !d.blind ? (data.lastActivityComment || data.lastCalledComment || "") : "";
+    // 営業時間：架電で聞いた値が先。無ければ Google・公式サイトで分かった値（サーバーが1つにまとめる。server/mchours.js）
+    const hr = d.hours || {}; const bizTx = g.biz || hr.text || "";
     const bales = [["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
       <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
       <div class="mcc-person">${esc(g.name || L.person || "担当者名はまだ分かりません")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
-      ${g.hours || g.direct || g.biz ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${g.biz ? `<span>営業時間 <b>${esc(g.biz)}</b></span>` : ""}</div>` : ""}
+      ${impLineHtml(d)}
+      ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
       <div class="mcc-badges">${apoBadge(L)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}</span>` : ""}</div>
       ${L.apo_p != null && apoWhy(L) ? `<div class="mcc-apowhy">${apoWhy(L)}</div>` : ""}
       ${freqHtml(d)}
@@ -693,6 +737,7 @@
       ${researchHtml(L)}
       ${contactsHtml(L.info, d)}
       ${glanceHtml(d)}
+      ${factsHtml(d.facts)}
       ${d.phones.length > 1 || (d.phones[0] && d.phones[0].invalid) ? `<h3>電話番号（押すと発信）</h3>
       ${d.phones.map((p, i) => `<a class="mcc-phone ${p.invalid ? "bad" : ""} ${digits(p.number) === digits(S.f && S.f.phone) ? "cur" : ""}" href="${callHref(p.number)}" data-ph="${esc(p.number)}">
         ${i === 0 ? '<span class="mcc-key" aria-hidden="true">C</span>' : ""}<span class="n"><b>${esc(p.number)}</b><small>${esc(p.label)}${p.lastAt ? `・前回 ${esc(p.last)} ${esc(p.lastAt)}` : ""}</small></span>
@@ -1079,6 +1124,7 @@
           ${f.outcome !== "apo" ? whenManualHtml(f) : ""}` : ""}
         ${P === "person" ? "" : '<div id="mccMemoSlot"></div>'}
         ${P === "person" ? '<div id="mccAsk"></div>' : ""}
+        ${f.reach === "person" && f.outcome ? impInHtml() : ""}
         <div id="mccFill"></div>
         <div class="mcc-foot"><button class="mcc-btn primary big" id="mccRec" ${ready() ? "" : "disabled"} aria-keyshortcuts="Enter">記録して次へ<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">Enter</span></button>
           <span class="hint" id="mccHint">${footHint()}</span></div>
@@ -1133,7 +1179,7 @@
     const na = $("mccNextAt"); if (na) { na.addEventListener("click", () => { try { na.showPicker && na.showPicker(); } catch { /* 開けないときは手入力のまま */ } }); na.addEventListener("input", () => pickManual(na.value)); na.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.f.nextAt && ready()) { e.preventDefault(); record(); } }); }
     const nr = $("mccNoRetry"); if (nr) nr.addEventListener("click", () => { S.f.noRetry = true; drawCenter(); });
     c.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => { S.f.nextAt = b.dataset.later; S.f.nextLabel = b.dataset.ll || ""; S.f.noRetry = !b.dataset.later ? S.f.noRetry : false; drawCenter(); }));
-    drawFill(); queueFill(); drawAsk();
+    drawFill(); queueFill(); drawAsk(); bindImp();
   }
   // ---- 足りない情報を聞く（2026-11-30 福井さん Item 15「架電画面で足りないものを聞く」）----
   //   開いた会社の未確認の項目のうち、アポに効く順に最大2問だけを、担当者につながったら中央に出す（入力を増やしすぎない「引き算」）。
@@ -2192,6 +2238,8 @@
       callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "" : "聞けず") : "",
+      // 担当者の印象（担当者と話せたときだけ・任意。押していなければ送らない）
+      imp: f.reach === "person" && f.imp && Object.keys(f.imp).length ? f.imp : null,
       talkId: S.d.talk ? S.d.talk.id : null, dialAt: f.dialAt || null, inbound: isInbound(L.id) ? S.inbound.id : null, sfPick: f.picks };
     try {
       const j = await post(`/api/mccall/leads/${L.id}/log`, body);
@@ -2319,7 +2367,7 @@
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
       return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b>${t.biz ? `<span class="mcc-biz ${t.biz === "DOC" ? "doc" : "mo"}" title="${t.biz === "DOC" ? "DOC 事業部（kincall）の架電・活動" : "MO 事業部（MOCHICA）の架電・活動"}">${t.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}<span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
-        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
+        ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
     box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
@@ -2335,6 +2383,7 @@
     box.querySelectorAll("[data-logedit]").forEach((b) => b.addEventListener("click", () => { closeHistory?.();
       window.mcFix.editLog(b.dataset.logedit, { onDone: (r) => { loadStats(); if (r && r.leadId) S.cache.delete(r.leadId); toast("記録を直しました（「これまで」は、この会社を開き直すと新しくなります）"); } }); }));
     box.querySelectorAll("[data-rec]").forEach((b) => b.addEventListener("click", () => recDialog(b.dataset.rec)));
+    box.querySelectorAll("[data-impb]").forEach((b) => b.addEventListener("click", () => { closeHistory?.(); const t = (S.d.timeline || []).find((x) => String(x.logId) === b.dataset.impb); impDialog(b.dataset.impb, t && t.imp); }));
   }
   // 過去の架電の録音と文字起こし（2026-11-29 福井さん「過去架電の録音と文字起こしを見れるように」）
   //   録音は Zoom Phone のもの、文字起こしも Zoom が作ったものをそのまま出す（AI は呼ばない）。文字起こしの行を押すと、その場所から再生する
@@ -2768,7 +2817,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
           <p class="mcc-note">リストを管理できる人：${esc(((S.meta && S.meta.admins) || []).join("・") || "（田中さん・kinbot の管理者だけ）")}</p>
           <div style="margin:12px 0"><button class="mcc-btn primary" id="mccNew">新しいリストを作る</button> <button class="mcc-btn" id="mccTpl">資料送付のひな形</button> <button class="mcc-btn" id="mccFTpl">問い合わせフォームのひな形</button></div>
           ${S.lists.length ? `<table class="mcc-tbl"><thead><tr><th>リスト</th><th>メンバー</th><th class="num">残り</th><th class="num">今かける</th><th class="num">DOC から</th><th></th></tr></thead><tbody>
-            ${S.lists.map((l) => `<tr><td><b>${esc(l.name)}</b><br><button class="mcc-btn" data-prod="${l.id}" title="押すと商材を切り替えます">商材：${isCm(l) ? "キャリミキ" : "MOCHICA"}</button> <button class="mcc-btn" data-blind="${l.id}" aria-pressed="${!!l.hide_history}" title="押すと切り替えます。伏せると、架電画面の「これまで」にはかける本人の記録だけが出ます（前回の結果・日時はそのまま）">過去の履歴：${l.hide_history ? "伏せる" : "見せる"}</button></td><td>${l.members && l.members.length ? `${l.members.length}人` : "MOCHICA 全員"}</td><td class="num">${l.open} / ${l.total}</td><td class="num">${l.now}</td><td class="num">${l.cross || ""}</td>
+            ${S.lists.map((l) => `<tr><td><b>${esc(l.name)}</b><br><button class="mcc-btn" data-prod="${l.id}" title="押すと商材を切り替えます">商材：${isCm(l) ? "キャリミキ" : "MOCHICA"}</button> <button class="mcc-btn" data-blind="${l.id}" aria-pressed="${!!l.hide_history}" title="押すと切り替えます。伏せると、架電画面の「これまで」にはかける本人の記録だけが出ます（前回の結果・日時はそのまま）">過去の履歴：${blindText(l)}</button></td><td>${l.members && l.members.length ? `${l.members.length}人` : "MOCHICA 全員"}</td><td class="num">${l.open} / ${l.total}</td><td class="num">${l.now}</td><td class="num">${l.cross || ""}</td>
               <td style="white-space:nowrap"><button class="mcc-btn primary" data-add="${l.id}">リードを足す</button> <button class="mcc-btn" data-mem="${l.id}">メンバー</button> <button class="mcc-btn ${l.talks ? "" : "danger"}" data-scr="${l.id}" title="${l.talks ? `トーク ${l.talks}本` : "トークが無いのでかけられません"}">${l.talks ? `トーク（${l.talks}本）` : "トークを書く"}</button> <button class="mcc-btn primary" data-leads="${l.id}">割り振る・移す</button> <button class="mcc-btn danger" data-close="${l.id}">閉じる</button></td></tr>`).join("")}</tbody></table>` : '<p class="mcc-note">まだリストがありません。</p>'}
         </div>
         <div class="mcc-card" id="mccTalkMap"></div>
@@ -2930,8 +2979,9 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       <div style="margin:8px 0"><button class="mcc-btn" id="mccMTpl">資料送付のひな形・いつも使う資料</button> <button class="mcc-btn" id="mccMFTpl">問い合わせフォームのひな形</button></div>
       <div class="mcc-filters"><input type="date" class="mcc-sel" id="mccMf" value="${MS.from}" /><span>〜</span><input type="date" class="mcc-sel" id="mccMt" value="${MS.to}" /></div>
       <div id="mccMres"><p class="mcc-note">読み込んでいます…</p></div></div>
-      <div class="mcc-card" id="mccApoChk"></div>`;
-    drawApoCheck();   // 2026-11-30 レポートから移した（レポートは個人のふり返りだけにしたため）
+      <div class="mcc-card" id="mccApoChk"></div>
+      <div class="mcc-card" id="mccBlind"></div>`;
+    drawApoCheck(); drawBlind();   // 2026-11-30 レポートから移した（レポートは個人のふり返りだけにしたため）
     // 「リストの管理」タブをしまってから、ひな形を開く場所が無くなっていた（2026-11-23 福井さん「いつも使う資料を MOCHICA参考資料にして」）。
     //   売り方（施策）の画面から開けるようにする
     $("mccMTpl").addEventListener("click", tplDialog); $("mccMFTpl").addEventListener("click", formTplDialog);
@@ -2952,6 +3002,28 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       : '<p class="mcc-note">この期間の架電はありません。</p>') +
       `<p class="mcc-note" style="margin-top:12px">トーク実施率は、Zoom Phone の録音がある通話のうち担当者と話せたものから AI が読んでいます（録音が無い通話は数えません）。比べるときは、どちらのトークも30コール以上になってから見てください。</p>
        <p class="mcc-note">企業調査：今日 ${R.today || 0}件 / 1日の上限 ${R.daily || 0}件${R.gate === false ? "（いまは調べ終わる前の会社も出しています）" : ""}</p>`;
+  }
+
+  // ---- 過去の履歴を見せないリスト（2026-12-01 福井さん・第6段）----
+  //   切り替えは「リストの管理」タブにあったが、そのタブをしまってから（11/23）押す場所が無かったので、施策の画面に置く。
+  //   見せる／全員に伏せる／インターンだけに伏せる（新人向け。社員・FS には見える）。管理者にはいつも見える。決まりは server/mcblind.js
+  const blindText = (l) => (!l.hide_history ? "見せる" : l.hide_scope === "intern" ? "インターンだけに伏せる" : "全員に伏せる");
+  async function drawBlind() {
+    const box = $("mccBlind"); if (!box) return;
+    try { await loadLists(); } catch (e) { box.innerHTML = `<h2>過去の履歴を見せないリスト</h2><p class="mcc-note">リストを読めませんでした：${esc(e.message)}</p>`; return; }
+    const ls2 = (S.lists || []).filter((l) => !l.stock);
+    const val = (l) => (!l.hide_history ? "show" : l.hide_scope === "intern" ? "intern" : "all");
+    box.innerHTML = `<h2>過去の履歴を見せないリスト</h2>
+      <p class="mcc-note">伏せたリストでは、架電画面の「これまで」・録音・担当者の印象が、かける本人の分だけになります（前の人の記録に引っぱられずにかけるため）。前回の結果と日時・受付で聞けた担当者名・ヒアリングの値はそのまま出ます。管理者にはいつも全部見えます。アポの担当 FS は、伏せたリストでもそのアポの録音を聞けます。記録は消えません。</p>
+      ${ls2.length ? `<table class="mcc-tbl"><thead><tr><th>リスト</th><th>過去の履歴</th></tr></thead><tbody>${ls2.map((l) => `<tr><td><b>${esc(l.name)}</b></td>
+        <td><select class="mcc-sel" data-blindsel="${l.id}" aria-label="${esc(l.name)} の過去の履歴">${[["show", "見せる"], ["all", "全員に伏せる"], ["intern", "インターンだけに伏せる（社員・FS には見せる）"]].map(([k, t]) => `<option value="${k}" ${val(l) === k ? "selected" : ""}>${t}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table>` : '<p class="mcc-note">かけるリストがまだありません。</p>'}`;
+    box.querySelectorAll("[data-blindsel]").forEach((sel) => sel.addEventListener("change", async () => {
+      const v = sel.value; sel.disabled = true;
+      try { await api(`/api/mccall/lists/${sel.dataset.blindsel}`, { method: "PATCH", body: JSON.stringify({ hide_history: v !== "show", hide_scope: v === "intern" ? "intern" : "all" }) });
+        S.cache.clear(); toast(v === "show" ? "過去の履歴を見せるようにしました" : v === "intern" ? "インターンだけに伏せるようにしました" : "全員に伏せるようにしました（管理者には見えます）"); }
+      catch (e) { toast(`切り替えられませんでした：${e.message}`); }
+      drawBlind();
+    }));
   }
 
   // ---- レポート（2026-11-18 福井さん。期間・人・リスト・日ごと）----
@@ -4072,8 +4144,13 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
 
   // ---- アポイント（サイドバー）：MOCHICALL で取ったアポの一覧（2026-11-26 福井さん「MOCHICALL でアポとった企業をアポイントに表示」）----
   //   これからのアポは日の近い順、終わったアポは新しい順。見える範囲はサーバーが決める（管理者は全員分、ほかは自分が取った・自分が FS のもの）
-  const APO = { days: [30, 90, 365].includes(+ls.get("mca_days")) ? +ls.get("mca_days") : 30, mine: ls.get("mca_mine") === "1", q: "", items: [] };
+  const APO = { days: [30, 90, 365].includes(+ls.get("mca_days")) ? +ls.get("mca_days") : 30, mine: ls.get("mca_mine") === "1", q: "", items: [], mode: ls.get("mca_mode") === "rec" ? "rec" : "plan" };
+  // 予定の一覧と録音の一覧の切り替え（2026-12-01 第6段）
+  const apoModes = () => `<div class="mca-modes" role="tablist">${[["plan", "アポの予定"], ["rec", "録音の一覧"]].map(([k, t]) => `<button type="button" role="tab" data-amode="${k}" aria-selected="${APO.mode === k}">${t}</button>`).join("")}</div>`;
+  const bindApoModes = (box) => box.querySelectorAll("[data-amode]").forEach((b) => b.addEventListener("click", () => { APO.mode = b.dataset.amode; ls.set("mca_mode", APO.mode); apoView(); }));
+  const recIco = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>';
   async function apoView() {
+    if (APO.mode === "rec") return apoRecView();
     const box = $("mcApoBox"); if (!box) return;
     if (!APO.items.length) box.innerHTML = `<p class="mca-empty">読み込んでいます…</p>`;
     try { const j = await api(`/api/mccall/apos?days=${APO.days}`); APO.items = j.items || []; APO.fsList = j.fsList || []; }
@@ -4094,12 +4171,14 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
           <div class="mca-sub">${[a.person && `${a.person} 様`, a.email, a.phone].filter(Boolean).map(esc).join("　") || "担当者名なし"}</div>
           <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
-          ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}</div>
+          ${a.imp ? `<div class="mca-imp">担当者の印象：${esc(a.imp)}</div>` : ""}
+          ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}
+          ${a.rec ? `<button type="button" class="mca-recb" data-arec="${a.id}" title="アポになった通話の録音と文字起こしを開く">${recIco}通話の録音を聞く</button>` : ""}</div>
         ${a.canEdit ? `<button type="button" class="mca-ed" data-apoed="${a.id}" title="カレンダーの予定を直す" aria-label="カレンダーの予定を直す">${ico}</button>` : ""}</div>`;
     // これからのアポは日ごとに見出しを付ける（今日・明日に何件あるかがひと目で分かるように）
     let lastDay = "";
     const upHtml = up.map((a) => { const h = dayHead(a.at); const dh = h !== lastDay ? `${lastDay ? "</div>" : ""}<div class="mca-day">${esc(h)}</div><div class="mca-grid">` : ""; lastDay = h; return dh + card(a, false); }).join("") + (up.length ? "</div>" : "");
-    box.innerHTML = `<div class="mca-bar">
+    box.innerHTML = `${apoModes()}<div class="mca-bar">
         <input class="mca-q" id="mcaQ" type="search" placeholder="会社・担当・獲得者・FS・リストで探す" value="${esc(APO.q)}" autocomplete="off" />
         ${others ? `<button type="button" class="mcc-chip" id="mcaMine" aria-pressed="${APO.mine}">自分のアポだけ</button>` : ""}
         <span class="mca-empty" style="padding:0">終わったアポ：</span>${[30, 90, 365].map((d) => `<button type="button" class="mcc-chip" data-days="${d}" aria-pressed="${APO.days === d}">${d === 365 ? "1年" : `${d}日`}</button>`).join("")}
@@ -4116,6 +4195,57 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.querySelectorAll("[data-apoed]").forEach((b) => b.addEventListener("click", () => editApoEvent(b.dataset.apoed, apoView)));
     box.querySelectorAll("[data-sfl]").forEach((b) => b.addEventListener("click", () => launchApo(b.dataset.sfl)));
     box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
+    box.querySelectorAll("[data-arec]").forEach((b) => b.addEventListener("click", () => { const a = APO.items.find((x) => String(x.id) === b.dataset.arec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
+    bindApoModes(box);
+  }
+  // ---- アポの録音の一覧（2026-12-01 福井さん・第6段 Item 23）----
+  //   アポになった通話だけを新しい順に並べ、人（アポ獲得者）・チーム・日付・リストで絞る。録音と文字起こしはその場で開き、記録の中身（印象・ヒアリング・メモ）も見られる。
+  //   FS が商談の前に聞く・インターンが手本を聞くための画面。見える範囲はサーバーが決める（server/mcaporec.js）
+  const AR = { from: "", to: "", user: "", team: "", list: "", q: "", rec: ls.get("mca_reconly") === "1", j: null };
+  async function apoRecView() {
+    const box = $("mcApoBox"); if (!box) return;
+    if (!AR.from) { const n = new Date(); AR.to = ymd(n); AR.from = ymd(new Date(n.getTime() - 29 * 86400e3)); }
+    if (!AR.j) box.innerHTML = `${apoModes()}<p class="mca-empty">読み込んでいます…</p>`;
+    try { AR.j = await api(`/api/mccall/apo-recs?${new URLSearchParams({ from: AR.from, to: AR.to })}`); }
+    catch (e) { box.innerHTML = `${apoModes()}<p class="mca-empty">録音の一覧を読めませんでした（${esc(e.message)}）。期間を短くして、もう一度開いてください。</p>`; bindApoModes(box); return; }
+    drawApoRecs();
+  }
+  function drawApoRecs() {
+    const box = $("mcApoBox"); const j = AR.j; if (!box || !j) return;
+    const q = AR.q.trim().toLowerCase();
+    const list = (j.items || []).filter((a) => (!AR.user || a.setterKey === AR.user) && (!AR.team || a.team === AR.team) && (!AR.list || String(a.listId) === AR.list) && (!AR.rec || a.rec === "ok")
+      && (!q || `${a.company} ${a.person} ${a.setter} ${a.fs} ${a.list}`.toLowerCase().includes(q)));
+    const opt = (v, t, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(t)}</option>`;
+    const REC_NOTE = { wait: "録音はまだ結びついていません（記録から5分ほど）", none: "Zoom に録音が無い通話です", mail: "メールからの予約（通話なし）" };
+    const row = (a) => {
+      const body = [a.imp && `担当者の印象：${a.imp}`, a.gate && `受付で聞けたこと：${a.gate}`, ...(a.hearing || []), a.memo && `メモ：${a.memo}`].filter(Boolean);
+      return `<div class="mca-card mca-rec"><div class="mca-at"><b>${esc(dayHead(a.gotAt))}</b><span>${esc(hhmm(a.gotAt))}</span></div>
+        <div class="mca-body"><div class="mca-co" title="${esc(a.company)}">${esc(a.company || "会社名なし")}</div>
+          <div class="mca-sub">${[a.person && `${a.person} 様`, a.apoAt && `商談 ${dayHead(a.apoAt)} ${hhmm(a.apoAt)}`].filter(Boolean).map(esc).join("　")}</div>
+          <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}</span><span class="${a.fsMine ? "me" : ""}">${a.fs ? `FS ${esc(a.fs)}` : "FS 未定"}</span>${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
+          ${body.length ? `<details class="mca-recd"><summary>記録の中身（${body.length}）</summary><div>${body.map((t) => `<p>${esc(t)}</p>`).join("")}</div></details>` : ""}</div>
+        ${a.canHear ? `<button type="button" class="mca-recb big" data-rrec="${a.id}">${recIco}録音・文字起こし${a.sec ? `<small>${mss(a.sec)}</small>` : ""}</button>`
+          : `<span class="mca-recn">${esc(a.rec === "ok" ? "このリストは履歴を伏せているので聞けません" : REC_NOTE[a.rec] || "")}</span>`}</div>`;
+    };
+    box.innerHTML = `${apoModes()}<div class="mca-bar">
+        <input type="date" class="mcc-sel" id="marF" value="${esc(AR.from)}" aria-label="いつから" /><span>〜</span><input type="date" class="mcc-sel" id="marT" value="${esc(AR.to)}" aria-label="いつまで" />
+        <select class="mcc-sel" id="marU" aria-label="人">${opt("", "人：すべて", AR.user)}${(j.people || []).map((p) => opt(p.key, p.name, AR.user)).join("")}</select>
+        <select class="mcc-sel" id="marTm" aria-label="チーム">${opt("", "チーム：すべて", AR.team)}${(j.teams || []).map((t) => opt(t, t, AR.team)).join("")}</select>
+        <select class="mcc-sel" id="marL" aria-label="リスト">${opt("", "リスト：すべて", AR.list)}${(j.lists || []).map((l) => opt(l.id, l.name, AR.list)).join("")}</select>
+        <button type="button" class="mcc-chip" id="marRec" aria-pressed="${AR.rec}">録音のあるものだけ</button>
+        <input class="mca-q" id="marQ" type="search" placeholder="会社・担当・獲得者・FS で探す" value="${esc(AR.q)}" autocomplete="off" />
+      </div>
+      <div class="mca-h">アポになった通話<small>${list.length}件（録音あり ${list.filter((a) => a.rec === "ok").length}件）${j.all ? "" : "・自分が取ったアポと、自分が担当 FS のアポ"}${j.more ? "・多いので新しい500件まで" : ""}</small></div>
+      ${list.length ? `<div class="mca-grid rec">${list.map(row).join("")}</div>` : `<p class="mca-empty">この条件のアポはありません。期間を広げるか、絞り込みを外してください。</p>`}`;
+    bindApoModes(box);
+    const go = () => { AR.from = $("marF").value; AR.to = $("marT").value; AR.j = null; apoRecView(); };
+    $("marF").addEventListener("change", go); $("marT").addEventListener("change", go);
+    $("marU").addEventListener("change", (e) => { AR.user = e.target.value; drawApoRecs(); });
+    $("marTm").addEventListener("change", (e) => { AR.team = e.target.value; drawApoRecs(); });
+    $("marL").addEventListener("change", (e) => { AR.list = e.target.value; drawApoRecs(); });
+    $("marRec").addEventListener("click", () => { AR.rec = !AR.rec; ls.set("mca_reconly", AR.rec ? "1" : "0"); drawApoRecs(); });
+    const qi = $("marQ"); qi.addEventListener("input", () => { AR.q = qi.value; const pos = qi.selectionStart; drawApoRecs(); const n = $("marQ"); n.focus(); try { n.setSelectionRange(pos, pos); } catch {} });
+    box.querySelectorAll("[data-rrec]").forEach((b) => b.addEventListener("click", () => { const a = (j.items || []).find((x) => String(x.id) === b.dataset.rrec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
   }
   // 担当 FS の札（2026-11-30 福井さん「アポイント画面で担当 FS を編集できるようにして」）。変えられる人には押せる札にする
   const penIco = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19h3.5L18 9.5a2.5 2.5 0 0 0-3.5-3.5L5 15.5z"/></svg>';

@@ -34,6 +34,8 @@ import { recruitClock, CHECK_V, STALE_DAYS } from "./mcfresh.js";
 import { ensureXd } from "./mcxdata.js";
 import { mynaviEnqueue, refreshSeg } from "./mccall.js";
 import { SEG_V } from "./mcseg.js";
+import { extractCompanyOutline } from "./mcintent_media.js";   // ASUMO の会社概要の読み取り（設立・資本金・従業員数。表と定義リストを形のまま読む）
+import { siteHours } from "./mchours.js";                     // 公式サイトに書いてある営業時間（読んだページのついでに拾う。お金はかからない）
 
 const P = () => dbPool();
 const BIZ = "MOCHICA";
@@ -55,6 +57,8 @@ export const FIELDS = [
   { k: "ats", label: "競合 ATS", cuts: "競合 ATS の利用" },
   { k: "line", label: "公式 LINE", cuts: "公式 LINE の利用" },
   { k: "mynavi", label: "マイナビ掲載", cuts: "マイナビ掲載" },
+  // 従業員数は切り口には無いが、会社の項目（mcfacts.js）・対象外の判定・トークの規模感に使う（2026-12-01 第5段）
+  { k: "emp", label: "従業員数", cuts: "（切り口なし）会社の項目" },
 ];
 export const STEPS = [
   { k: "need", label: "足りない項目を見る" },
@@ -263,7 +267,7 @@ export async function runCompany(t, deps = {}) {
   const R = t.research || {}; const had = [];
   if (need.pref && R.location) { const a = addressOf([String(R.location)]) || (prefFromAddress(R.location) ? { pref: prefFromAddress(R.location), city: cityFromAddress(R.location, prefFromAddress(R.location)), addr: String(R.location).slice(0, 60) } : null); if (a) { setPref(a, "企業調査（gBizINFO の住所）"); had.push("都道府県"); } }
   if (need.gyoshu && R.biz && gyokaiOf(R.biz, "")) { setInd(R.biz, "企業調査（事業内容）"); had.push("業種"); }
-  if (R.employees) data.employees = String(R.employees).slice(0, 20);
+  if (R.employees) { data.employees = String(R.employees).slice(0, 20); need.emp = false; }
   step("have", had.length ? "ok" : "none", had.length ? `${had.join("・")}を埋めた` : "使える値なし");
 
   // ③ gBizINFO（都道府県か業種が足りないときだけ）
@@ -274,6 +278,7 @@ export async function runCompany(t, deps = {}) {
       if (g.location) setPref(addressOf([String(g.location)]) || { pref: prefFromAddress(g.location), city: cityFromAddress(g.location, prefFromAddress(g.location)), addr: String(g.location).slice(0, 60) }, "gBizINFO（登記の住所）");
       if (g.industry && gyokaiOf(g.industry, "")) setInd(g.industry, "gBizINFO（業種）");
       if (!data.employees && g.employees) data.employees = String(g.employees).slice(0, 20);
+      if (data.employees) need.emp = false;
       if (!site && g.company_url) site = safeUrl(/^https?:/.test(g.company_url) ? g.company_url : `https://${g.company_url}`);
       if (g.corporate_number) src(`https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}`);
       step("gbiz", "ok", [g.location && "住所", g.industry && "業種", g.company_url && "公式サイト"].filter(Boolean).join("・") || "同じ名前の法人は見つかったが使える値なし");
@@ -281,7 +286,7 @@ export async function runCompany(t, deps = {}) {
   } else step("gbiz", "skip", gbizOn ? "都道府県・業種は分かっている" : "gBizINFO の鍵（GBIZINFO_TOKEN）が未設定");
 
   // ④ 公式サイト：読む必要が残っているときだけ。検索は1社1回まで・上限の内側だけ
-  const needSite = need.pref || need.gyoshu || need.recruit || need.ats || need.line;
+  const needSite = need.pref || need.gyoshu || need.recruit || need.ats || need.line || need.emp;
   if (!needSite) step("site", "skip", "サイトを読まなくても埋まった");
   else if (site) step("site", "ok", `元のデータ・企業調査・gBizINFO のサイト：${hostOf(site)}`);
   else if (!canSearch()) step("site", "none", "今日の Web 検索の上限に達したので明日に回す");
@@ -314,7 +319,7 @@ export async function runCompany(t, deps = {}) {
       src(site);
       const links = linksOf(top.html, top.finalUrl);
       const pk = pickPages(links, top.finalUrl);
-      if (need.pref || need.gyoshu) await read(pk.about, "about");
+      if (need.pref || need.gyoshu || need.emp) await read(pk.about, "about");
       if (need.recruit || need.ats) await read(pk.recruit, "recruit");
       const okPages = pages.filter((p) => p.ok);
       const allLinks = okPages.flatMap((p) => linksOf(p.html, p.finalUrl));
@@ -329,7 +334,19 @@ export async function runCompany(t, deps = {}) {
           //   事業内容の見出しが無いサイトは、会社が自分で書いた説明文から業界だけを当てる（業種の言葉は空のまま）
           const gk = gyokaiOf(unEnt(desc || ""), ""); if (gk) { data.gyokai = gk; data.gyoshuBy = "公式サイト（説明文から業界だけ）"; need.gyoshu = false; got.push("業界"); } }
       }
+      // 会社概要の表（ASUMO の読み取り＝extractCompanyOutline）：従業員数・設立・資本金。見出しの隣の値だけを読むので、本文の数字と取り違えない。
+      //   表で読めなかった従業員数だけ、今までの言い回しの読み取り（extractEmployeesRegex）で補う
+      const outlines = [...okPages.filter((p) => p.role === "about"), ...okPages.filter((p) => p.role === "top")].map((p) => extractCompanyOutline(p.html, p.finalUrl, now));
+      const ol = (k) => { const o = outlines.find((x) => x[k]); return o ? o[k].value : null; };
+      if (!data.employees && ol("employees")) data.employees = `${ol("employees")}名`;
       if (!data.employees) { const e = extractEmployeesRegex(linesAll.join("\n")); if (e) data.employees = e; }
+      if (ol("founded")) data.founded = ol("founded");
+      if (ol("capitalManYen")) data.capitalManYen = ol("capitalManYen");
+      if (need.emp && data.employees) got.push("従業員数");
+      need.emp = false;   // 読めたサイトに無い＝「見つからない」も分かったことにする（次の調べ直しまで読まない）
+      // 営業時間（見出しのあるものだけ）。掛け直しの時間帯に使う（mchours.js）
+      const bh = siteHours(linesAll);
+      if (bh) { data.bizHours = bh.text; data.bizHoursLabel = bh.label; }
       if (need.ats) {
         const a = atsOfUrls(allLinks.map((l) => l.url));
         data.ats = a.map((x) => x.name); data.atsOther = a.filter((x) => x.name !== "MOCHICA").map((x) => x.name).join("・"); data.mochica = a.some((x) => x.name === "MOCHICA");
@@ -357,7 +374,7 @@ export async function runCompany(t, deps = {}) {
   if (need.mynavi) { const n = await Promise.resolve(enqueueMynavi(name)).catch(() => 0); step("mynavi", "ok", n ? "マイナビの調べの順番に入れた（結果はマイナビの調べに入る）" : "マイナビの調べで調べ中か、最近調べた"); need.mynavi = false; }
   else step("mynavi", "skip", "マイナビは確認済み");
 
-  data.filled = ["pref", "gyoshu", "gyokai", "ats", "line", "hiring", "headcount", "employees"].filter((k) => (Array.isArray(data[k]) ? data[k].length : data[k]));
+  data.filled = ["pref", "gyoshu", "gyokai", "ats", "line", "hiring", "headcount", "employees", "founded", "capitalManYen", "bizHours"].filter((k) => (Array.isArray(data[k]) ? data[k].length : data[k]));
   data.left = left();
   return { data, steps };
 }
@@ -391,6 +408,8 @@ const NEED_SQL = {
   recruit: `bool_and(COALESCE(${RXH},'') = '' AND COALESCE(c.hearing->>'target','') = '')`,
   ats: `bool_and(COALESCE(c.seg->>'ats','') = '')`,
   line: `bool_and(COALESCE(c.xd->>'line','') = '' AND COALESCE(c.hearing->>'line','') = '' AND COALESCE(c.hearing->>'atsLine','') = '')`,
+  // 従業員数：元のデータ（CSV・SF の見出し／BALES は pickCompanies で BALES の行を見る）と企業調査のどれにも無い
+  emp: `bool_and(COALESCE(c.data->>'従業員数', c.data->>'numberOfEmployees', c.research->>'employees', '') = '' AND __BALES_EMP__)`,
 };
 async function qs(sql, params) {
   // 本番の Postgres は共有メモリが小さく、並列の集計で落ちたことがある（mccuts.js と同じ）。並列のワーカーを使わずに流す
@@ -408,20 +427,25 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
   if (stale.length) await refreshSeg(stale, { budgetMs: 8000 }).catch((e) => console.error("[mccutweb] 会社名の鍵を計算できませんでした", e.message));
   //   手持ち300件（リスト管理で配った会社）にある会社を、今日かけるリストの次に先に調べる（充足率 Item 15：かけに出る前に足りない情報を埋める）。
   //   表が無い環境（リスト管理をまだ使っていない）では、この並びを使わない
-  const hasHold = !!(await P().query(`SELECT to_regclass('mochica_bales_hold') AS t`).catch(() => ({ rows: [{}] }))).rows[0].t;
+  //   BALES のリードの従業員数は BALES の行（mochica_bales_rows）にあるので、その表があるかも同じ1回で見る（問い合わせを増やさない）
+  const reg = (await P().query(`SELECT to_regclass('mochica_bales_hold') AS t, to_regclass('mochica_bales_rows') AS r`).catch(() => ({ rows: [{}] }))).rows[0];
+  const hasHold = !!reg.t, hasRows = !!reg.r;
   const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND h.row_key = regexp_replace(c.src_key, '^.*[|]', '')))` : "false";
+  const balesEmp = hasRows ? `NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND br.row_key = regexp_replace(c.src_key, '^.*[|]', '') AND COALESCE(br.data->>'numberOfEmployees','') <> ''))` : "true";
   const p = []; let only = "";
   if (ckey) { p.push(ckey); only = `AND c.seg->>'ckey' = $${p.length}`; }
   const rows = (await qs(`WITH g AS (
       SELECT c.seg->>'ckey' AS k, min(c.company) AS company,
-        ${Object.entries(NEED_SQL).map(([k, s]) => `${s} AS n_${k}`).join(", ")},
+        ${Object.entries(NEED_SQL).map(([k, s]) => `${s.replace("__BALES_EMP__", () => balesEmp)} AS n_${k}`).join(", ")},
         max(NULLIF(c.info->>'web','')) AS web,
         (array_agg(c.research ORDER BY c.research_at DESC NULLS LAST) FILTER (WHERE c.research IS NOT NULL))[1] AS research,
         bool_or(NOT l.closed AND NOT c.done) AS open, bool_or(l.today_src AND NOT c.done) AS today, bool_or(c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 day') AS soon, max(COALESCE(c.hot,0)) AS hot, min(c.id) AS first_id, ${held} AS held
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
       WHERE ${SCOPE} AND COALESCE(c.company,'') <> '' AND length(COALESCE(c.seg->>'ckey','')) >= 2 ${only}
       GROUP BY 1)
-    SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn
+    SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn,
+      -- 従業員数は、前の Web 調べ・マイナビの企業ページ（ASUMO の移植＝mc_intent_media）で分かっていれば、もう調べない
+      (COALESCE(w.data->>'employees','') <> '' OR EXISTS (SELECT 1 FROM mc_intent_media im WHERE im.ckey = g.k AND (im.state->'evidence'->'会社データ'->>'従業員数') IS NOT NULL)) AS emp_known
     FROM g LEFT JOIN mc_cut_web w ON w.ckey = g.k
     WHERE ${ckey ? "true" : "(w.ckey IS NULL OR w.next_at IS NULL OR w.next_at <= now() OR COALESCE((w.data->>'v')::int,0) < " + WEB_V + ")"}
     ORDER BY g.open DESC, g.today DESC, g.held DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
@@ -430,7 +454,7 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
     const site = (Array.isArray(R.sources) ? R.sources : []).find((u) => /^https?:/.test(u) && !/gbiz\.go\.jp|mynavi|rikunabi|doda|indeed|en-gage|wantedly|airwork|arwrk|hellowork|townwork|baitoru|kyujinbox|offerbox|onecareer|bizreach|green-japan|type\.jp|en-japan/.test(u)) || "";
     // 保存した「今日の Web の値」がある会社でも、項目ごとに調べ直す（調べ直す時刻が来た会社）
     return { ckey: r.k, company: r.company, web: r.web || "", researchSite: site, research: { location: R.location || "", biz: R.biz || "", employees: R.employees || "" },
-      need: { pref: !!r.n_pref, gyoshu: !!r.n_gyoshu, recruit: !!r.n_recruit, ats: !!r.n_ats, line: !!r.n_line, mynavi: !r.mn || r.mn === "error" } };
+      need: { pref: !!r.n_pref, gyoshu: !!r.n_gyoshu, recruit: !!r.n_recruit, ats: !!r.n_ats, line: !!r.n_line, mynavi: !r.mn || r.mn === "error", emp: !!r.n_emp && !r.emp_known } };
   });
 }
 // 次に調べ直す時刻：埋まった・足りないものが無い → 30日／何も分からなかった → 14日／検索に止められた・サイトを読めなかった → 3日
@@ -522,6 +546,8 @@ async function coverage(fresh = false) {
       count(*) FILTER (WHERE COALESCE(c.xd->>'line','') <> '' OR COALESCE(c.hearing->>'line','') <> '' OR COALESCE(c.hearing->>'atsLine','') <> '')::int AS line_src,
       count(*) FILTER (WHERE COALESCE(c.xd->>'line','') = '' AND COALESCE(c.hearing->>'line','') = '' AND COALESCE(c.hearing->>'atsLine','') = '' AND ${W("line")} IS NOT NULL)::int AS line_web,
       count(*) FILTER (WHERE m.data->>'status' IN ('listed','none','notfound'))::int AS mynavi_src,
+      count(*) FILTER (WHERE COALESCE(c.data->>'従業員数', c.data->>'numberOfEmployees', c.research->>'employees', '') <> '')::int AS emp_src,
+      count(*) FILTER (WHERE COALESCE(c.data->>'従業員数', c.data->>'numberOfEmployees', c.research->>'employees', '') = '' AND ${W("employees")} IS NOT NULL)::int AS emp_web,
       count(DISTINCT c.seg->>'ckey')::int AS companies, count(DISTINCT w.ckey)::int AS done_companies
     FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
       LEFT JOIN mc_cut_web w ON w.ckey = c.seg->>'ckey' LEFT JOIN mc_mynavi m ON m.ckey = c.seg->>'ckey'

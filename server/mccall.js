@@ -54,6 +54,11 @@ import { registerMcFill } from "./mcfill.js";   // リードのデータ充足�
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
+import { registerMcFacts, factsForLead } from "./mcfacts.js";   // 会社の項目を1か所にまとめる（2026-12-01 第5段。ASUMO の移植とまとめる）
+import { registerMcHours, hoursForLead, fitToHours, ensureHours } from "./mchours.js";   // 営業時間を1つにまとめ、掛け直しの時間帯に使う（2026-12-01 第5段。まとめて取るのは既定で止めている）
+import { registerMcImp, ensureImp, cleanImp, impText, latestImp } from "./mcimp.js";   // 担当者の印象をワンタップで残す（2026-12-01 第6段）
+import { ensureBlind, blindOn, blindScope, recAllowed } from "./mcblind.js";   // 過去の履歴を見せないリストの決まり（2026-12-01 第6段）
+import { registerMcApoRec } from "./mcaporec.js";   // アポの録音の一覧（2026-12-01 第6段 Item 23）
 import { startIntentSweep, intentState, observeCompany, observeMedia, siteOfLead, ensureIntent } from "./mcintent.js";   // インテントを SHOBO の中で作る（ASUMO の移植。2026-11-30 福井さん）
 import { parseMediaUrl } from "./mcintent_media.js";
 import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に足りない情報を AI なしの Web 調べで埋める（2026-11-30 福井さん）
@@ -117,9 +122,16 @@ function absentNext({ lead, logs = [], heardHours = "", streak = 1, now = new Da
   const drop = !!hrs && miss >= ABSENT.slotMissMax;
   const r = nextMissAt({ now, streak, gateHours: drop ? "" : hrs, rates });
   if (r.parked) return r;
-  if (pinAt) { const p = pinnedRetryAt(pinAt, now); if (p) return { ...r, at: p.at, hour: p.hour, why: `${p.why}（${streak}/${CADENCE.maxMiss}回）` }; }
+  if (pinAt) { const p = pinnedRetryAt(pinAt, now); if (p) return { ...r, at: p.at, hour: p.hour, pinned: true, why: `${p.why}（${streak}/${CADENCE.maxMiss}回）` }; }
   if (drop) return { ...r, slotDropped: hrs, why: `受付で聞いた「${hrs}」に${miss}回かけても不在だったので、時間帯を変えます。${r.why}` };
   return r;
+}
+// 自動の掛け直しの時刻を、分かっている営業時間の中へ寄せる（2026-12-01 第5段・mchours.js fitToHours）。
+//   休ませるとき・相手が指定した時刻（pinned）は動かさない。営業時間が分からない会社は今までどおり
+function fitNext(r, hours, now = new Date()) {
+  if (!r || r.parked || r.pinned || !r.at || !hours || !hours.win) return r;
+  const f = fitToHours(r.at, hours.win, { now });
+  return f.moved ? { ...r, at: f.at, hour: Math.floor((((f.at.getTime() + 9 * 3600e3) % 86400e3) + 86400e3) % 86400e3 / 3600e3), why: `${r.why}。${f.why}` } : r;
 }
 
 const P = () => dbPool();
@@ -288,6 +300,9 @@ async function ensure() {
     // 過去の架電履歴を伏せるリスト（リスト管理で切り替え。kincall の「履歴を見せないリスト」と同じ考え方）（2026-11-25 福井さん）。
     //   前の人の記録に引っぱられずにかけるため、架電画面の「これまで」は自分の記録だけにする。kincall の設定とは別に持つ
     await q(`ALTER TABLE mc_call_lists ADD COLUMN IF NOT EXISTS hide_history BOOLEAN NOT NULL DEFAULT false`);
+    await ensureBlind(q);   // 伏せる相手（全員／インターンだけ）。決まりは mcblind.js（2026-12-01 第6段）
+    await ensureImp(q);     // 担当者の印象（mc_call_logs.imp。2026-12-01 第6段）
+    await ensureHours().catch((e) => console.warn("[mchours] 営業時間の表を作れませんでした（あとで作り直します）", e.message));   // 営業時間の控え（mc_biz_hours。架電画面が読む）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS today_day TEXT`);
     // 企業の優先度（リスト管理で付けたもの。3＝高・2＝中・1＝低・空＝未設定）（2026-11-25 福井さん）。
     //   2026-11-27 から読まない（並びはアポ確率で決める。オーナー「優先度という概念を削除」）。付けた値は消さずに残す
@@ -1119,10 +1134,12 @@ export function registerMcCall(app, deps) {
   }
 
   // 過去の履歴を伏せるリストのリードは、かけた回数を自分がかけた回数にする（kincall の「履歴を見せないリスト」と同じ。前回の結果・日時はそのまま）
-  async function blindAttempts(rows, u) {
+  //   伏せる相手かどうかは mcblind.js の決まり（管理者には見える・「インターンだけに伏せる」リストは社員には見える）
+  async function blindAttempts(rows, u, req = null) {
     const lids = [...new Set(rows.map((r) => r.list_id).filter(Boolean))];
     if (!lids.length) return;
-    const hid = new Set((await P().query(`SELECT id FROM mc_call_lists WHERE id = ANY($1) AND hide_history`, [lids])).rows.map((r) => r.id));
+    const viewer = req ? await viewerOf(req) : { admin: false, intern: true };
+    const hid = new Set((await P().query(`SELECT id, hide_history, hide_scope FROM mc_call_lists WHERE id = ANY($1) AND hide_history`, [lids])).rows.filter((r) => blindOn(r, viewer)).map((r) => r.id));
     const hit = rows.filter((r) => hid.has(r.list_id));
     if (!hit.length) return;
     const n = new Map((await P().query(`SELECT lead_id, count(*) AS n FROM mc_call_logs WHERE lead_id = ANY($1) AND caller=$2 AND NOT undone GROUP BY lead_id`, [hit.map((r) => r.id), u])).rows.map((r) => [r.lead_id, +r.n]));
@@ -1132,7 +1149,7 @@ export function registerMcCall(app, deps) {
   // ---- リスト ----
   app.get("/api/mccall/lists", guard(async (req, res) => {
     const ids = await myListIds(req, req.query.stock === "1");
-    const rows = ids.length ? (await P().query(`SELECT l.id, l.name, l.note, l.members, l.created_at, l.stock, l.bales_key, l.product, COALESCE(l.today_src, false) AS today_src, l.hide_history, l.lead_source,
+    const rows = ids.length ? (await P().query(`SELECT l.id, l.name, l.note, l.members, l.created_at, l.stock, l.bales_key, l.product, COALESCE(l.today_src, false) AS today_src, l.hide_history, l.hide_scope, l.lead_source,
         count(c.id) AS total, count(c.id) FILTER (WHERE NOT c.done) AS open,
         count(c.id) FILTER (WHERE NOT c.done AND (c.next_at IS NULL OR c.next_at <= now())) AS now,
         count(c.id) FILTER (WHERE c.cross_from IS NOT NULL) AS cross,
@@ -1154,6 +1171,8 @@ export function registerMcCall(app, deps) {
     if (b.stock != null) await P().query(`UPDATE mc_call_lists SET stock=$2 WHERE id=$1`, [id, !!b.stock]);
     if (b.product != null) await P().query(`UPDATE mc_call_lists SET product=$2 WHERE id=$1`, [id, productOf(b.product)]);
     if (b.hide_history != null) { await P().query(`UPDATE mc_call_lists SET hide_history=$2 WHERE id=$1`, [id, !!b.hide_history]); console.log(`[mccall] リスト${id}の過去の履歴を${b.hide_history ? "伏せる" : "見せる"}ようにしました by ${me(req)}`); }
+    //   伏せる相手（all＝全員・intern＝インターンだけ）。決まりは mcblind.js（2026-12-01 第6段）
+    if (b.hide_scope != null) { await P().query(`UPDATE mc_call_lists SET hide_scope=$2 WHERE id=$1`, [id, blindScope(b.hide_scope)]); console.log(`[mccall] リスト${id}の履歴を伏せる相手を ${blindScope(b.hide_scope)} にしました by ${me(req)}`); }
     if (b.script != null) await P().query(`UPDATE mc_call_lists SET script=$2 WHERE id=$1`, [id, String(b.script).slice(0, 20000) || null]);
     // 保管から「かける」へ出したリストにトークが無ければ、いま使っているトークを写す（2026-11-25 福井さん「困った」：
     //   BALES から移したリストを出したら「トークが決まっていないリストはかけられません」で止まった。今日かけるリストを作るときと同じ考え方）
@@ -1283,7 +1302,7 @@ export function registerMcCall(app, deps) {
         c.gate->>'name' AS gate_name, (c.locked_by IS NOT NULL AND c.locked_by <> $${p.length + 1} AND c.locked_at > now() - interval '10 minutes') AS busy
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id=c.list_id WHERE ${where} ORDER BY ${BROWSE_SORT[req.query.sort] || BROWSE_SORT.hot} LIMIT 100 OFFSET ${page * 100}`, [...p, me(req)])).rows;
     const names = await nameMap();
-    await blindAttempts(rows, me(req));
+    await blindAttempts(rows, me(req), req);
     res.json({ ok: true, total, page, items: rows.map((r) => ({ ...r, outcome: outcomeLabel(r.last_outcome), assigned: r.assigned_to ? names.get(r.assigned_to) || r.assigned_to : "" })) });
   }));
 
@@ -1572,7 +1591,14 @@ export function registerMcCall(app, deps) {
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
   registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
-  registerMcRec(app, { guard, isAdmin, me });   // 過去の架電の録音と文字起こし（2026-11-29 福井さん）。中身は server/mcrec.js   // リードの流れ7段・段4〜6の設定・割り振り（2026-11-29 福井さん）
+  // 見ている人（管理者か・インターンか）。過去の履歴を伏せるリストの決まり（mcblind.js）が読む
+  const viewerOf = async (req) => ({ admin: isAdmin(req), intern: isAdmin(req) ? false : await isMcIntern(me(req)).catch(() => true) });
+  registerMcRec(app, { guard, isAdmin, me, viewerOf });   // 過去の架電の録音と文字起こし（2026-11-29 福井さん）。中身は server/mcrec.js   // リードの流れ7段・段4〜6の設定・割り振り（2026-11-29 福井さん）
+  // 第5段・第6段（2026-12-01 福井さん）：会社の項目のまとめ・営業時間・担当者の印象・アポの録音の一覧。どれも AI・有料の API を既定では呼ばない
+  registerMcFacts(app, { adminOnly });
+  registerMcHours(app, { adminOnly, me });
+  registerMcImp(app, { guard, isAdmin, me });
+  registerMcApoRec(app, { guard, isAdmin, me, nameMap, closers: () => mcClosers(), viewerOf, hearingLines, apoContact: (g) => apoContact(g) });
 
   // ---- 1日のタイムライン（2026-11-26 福井さん「PC時間分析レポートの1日のタイムラインみたいな表示をレポートに」） ----
   //   その日の記録を時刻のまま返し、画面で「かける→記録」「記録→次のかける（間隔）」を横に並べて描く。
@@ -3316,7 +3342,7 @@ export function registerMcCall(app, deps) {
           count(*) FILTER (WHERE NOT ${HOLD_Q} AND last_at >= $4) AS wait, count(*) FILTER (WHERE ${HOLD_Q}) AS held FROM mc_call_leads
         WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND NOT done AND dup_of IS NULL`, [tm.tid, u, tm.day, jstDayStart(new Date())])).rows[0];
       today.left = +r.left; today.wait = +r.wait; today.held = +r.held; }
-    await blindAttempts(items, u);
+    await blindAttempts(items, u, req);
     res.json({ ok: true, items: items.map((x) => ({ ...x, outcome: outcomeLabel(x.last_outcome), streak: x.miss_streak || 0, why: x.reasons })), later: +later, noTalk, researching, why, today });
     // 裏で：検討時期を読むための属性（seg）を計算し、SF の検討開始時期が書かれた日を埋める（次に開いたときの判定に効く。かける人を待たせない）
     //   画面は数十秒ごとに読み直すので、1分に1回まで
@@ -3522,7 +3548,10 @@ export function registerMcCall(app, deps) {
     const sfMailP = sfMailOf(req, lead, sf);   // ほかを読むあいだに SF のメールを読んでおく
     const ban = await approachBanHitLead(lead).catch(() => ({ reason: "アプローチ禁止の名簿を確認できなかったため、念のため止めています" }));
     // 過去の履歴を伏せるリスト：自分の記録だけを出し、ほかの人・ほかの元データの記録は読まない（前の記録に引っぱられずにかけるため）
-    const blind = !!((await P().query(`SELECT hide_history FROM mc_call_lists WHERE id=$1`, [lead.list_id])).rows[0] || {}).hide_history;
+    //   伏せる相手の決まりは mcblind.js（管理者には見える・「インターンだけに伏せる」も選べる。2026-12-01 第6段）
+    const blindList = (await P().query(`SELECT hide_history, hide_scope FROM mc_call_lists WHERE id=$1`, [lead.list_id])).rows[0] || {};
+    const blind = blindOn(blindList, await viewerOf(req));
+    const blindSeen = !blind && !!blindList.hide_history;   // 伏せたリストだが、この人（管理者・社員）には見えている
     const logs = (await P().query(`SELECT * FROM mc_call_logs WHERE lead_id=$1 AND NOT undone${blind ? " AND caller=$2" : ""} ORDER BY created_at DESC LIMIT 50`, blind ? [id, u] : [id])).rows;
     // 番号ごとの「つながった実績」（MOCHICA の記録すべてから。リードが変わっても番号で数える）
     const phones = phonesOf(lead, data);
@@ -3543,10 +3572,13 @@ export function registerMcCall(app, deps) {
     }
     // これまで：MOCHICA の架電・Bales の活動・SF の商談を1本の時系列に
     const tl = logs.map((g) => ({ at: g.created_at, src: "kinbot", who: names.get(String(g.caller || "").toLowerCase()) || g.caller, title: outcomeLabel(g.outcome) + (g.reason ? `（${g.reason}）` : ""),
-      text: [g.memo, g.gate && (g.gate.name || g.gate.hours || g.gate.direct) ? `受付で聞けたこと：${[g.gate.name && `担当 ${g.gate.name}`, g.gate.hours && `在席 ${g.gate.hours}`, g.gate.direct && `直通 ${g.gate.direct}`].filter(Boolean).join("・")}` : "", g.next_at ? `次回 ${jstText(g.next_at)}` : "", g.apo_at ? `アポ ${jstText(g.apo_at)}${g.apo_who ? `（空いていたクローザー：${g.apo_who}）` : ""}` : ""].filter(Boolean).join("\n"),
+      text: [g.memo, g.gate && (g.gate.name || g.gate.hours || g.gate.direct || g.gate.biz) ? `受付で聞けたこと：${[g.gate.name && `担当 ${g.gate.name}`, g.gate.hours && `在席 ${g.gate.hours}`, g.gate.direct && `直通 ${g.gate.direct}`, g.gate.biz && `営業時間 ${g.gate.biz}`].filter(Boolean).join("・")}` : "",
+        g.imp ? `担当者の印象：${impText(g.imp)}` : "", g.next_at ? `次回 ${jstText(g.next_at)}` : "", g.apo_at ? `アポ ${jstText(g.apo_at)}${g.apo_who ? `（空いていたクローザー：${g.apo_who}）` : ""}` : ""].filter(Boolean).join("\n"),
       memo: g.memo || "", reach: g.reach, cross: !!g.cross_from, logId: g.id, mine: String(g.caller || "").toLowerCase() === u && Date.now() - new Date(g.created_at).getTime() < 15 * 60e3,
       // kinbot が作ったアポの予定があり、直せる人（取った本人・担当 FS・管理者）にだけ「予定を直す」を出す（/api/mccall/logs/:id/apo-event）
       rec: !!(g.rec && g.rec.recId),   // 録音が結びついていれば「録音・文字起こし」を出す（/api/mccall/logs/:id/audio・transcript）
+      // 担当者と話せた自分の記録には、あとからでも印象を付けられる（/api/mccall/logs/:id/imp）
+      impOk: g.reach === "person" && (String(g.caller || "").toLowerCase() === u || isAdmin(req)), imp: g.imp || null,
       _ph: String(g.phone || "").normalize("NFKC").replace(/[^0-9]/g, "").replace(/^81(\d{9,10})$/, "0$1"), _by: String(g.caller || "").toLowerCase(),   // Zoom の同じ通話を1行にまとめる印（mergeZoomDup）
       apoEv: g.outcome === "apo" && !!g.apo_flow && !!((g.apo_flow.isEv && g.apo_flow.isEv.ok) || (g.apo_flow.fsEv && g.apo_flow.fsEv.ok))
         && (String(g.caller || "").toLowerCase() === u || (g.apo_flow.fs && g.apo_flow.fs.email === u) || isAdmin(req)),
@@ -3617,7 +3649,9 @@ export function registerMcCall(app, deps) {
     // 掛け直しの型：何回続けて届かなかったか／次に不在だった場合にいつ掛け直しになるか（記録の前に画面で見せる）
     const streak = lead.miss_streak || 0;
     //   受付で聞いた「いる時間」に2回かけても不在なら、その時間は外して見せる（記録のときの absentNext と同じ決まり。2026-12-01 第2段）
-    const cadence = { streak, max: CADENCE.maxMiss, parked: !!lead.parked_at, next: absentNext({ lead, logs, streak: streak + 1, now: new Date(), rates: await ratesNow() }) };
+    //   営業時間（聞いた値・Google・公式サイトを1つにまとめたもの。mchours.js）が分かっていれば、自動の掛け直しをその中へ寄せる（記録のときと同じ決まり）
+    const hours = await hoursForLead(lead).catch(() => null);
+    const cadence = { streak, max: CADENCE.maxMiss, parked: !!lead.parked_at, next: fitNext(absentNext({ lead, logs, streak: streak + 1, now: new Date(), rates: await ratesNow() }), hours) };
     // リサイクル（寝かせ中・復活した）の印。架電画面の「この1本で確定させること」の欄に出す（2026-12-01 第2段）
     cadence.recycle = lead.recycle_at && new Date(lead.recycle_at).getTime() > Date.now() - RECYCLE.holdDays * 864e5 ? { holding: true, since: lead.recycle_at, why: lead.recycle_why || "" }
       : revivedRecently(lead.revived_at) ? { revived: true, text: reviveText(lead.revive_why, lead.revived_at) } : null;
@@ -3625,7 +3659,12 @@ export function registerMcCall(app, deps) {
     const sm = await sfMailP;
     // 熱さ（激アツ・アツい）。手元の値を足すだけなので、AI もお金も使わない（mcheat.js）
     let heat = null; try { heat = heatOf({ lead, glance, logs, books: bmails, ban }); } catch (e) { console.error("[mcheat]", e.message); }
-    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, newgrad, ats, cadence, timeline: tl.slice(0, 120), hist: past.status, blind, summary: oneLine(logs[0], lead.gate, names),
+    // 会社の項目（従業員数・業種・所在地・採用人数・採用区分・電話の種類。どこで分かった値かも付ける。mcfacts.js）と、担当者の印象（mcimp.js）
+    const facts = await factsForLead(lead, { data, sfLead: sf && sf.lead, research: showableResearch(lead.research) }).catch((e) => { console.error("[mcfacts]", e.message); return null; });
+    const imp = await latestImp(id, { onlyBy: blind ? u : "" }).catch(() => null);
+    if (imp) imp.who = names.get(imp.by) || imp.by;
+    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp,
+      timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
@@ -3641,7 +3680,8 @@ export function registerMcCall(app, deps) {
   }));
   // 受付で聞けたことだけを残す（入力欄を離れたら自動で保存）
   app.post("/api/mccall/leads/:id/gate", guard(async (req, res) => {
-    const g = req.body || {}; const gate = { name: clip(g.name, 40), hours: clip(g.hours, 30), direct: clip(g.direct, 30), at: new Date().toISOString(), by: me(req) };
+    //   営業時間（biz）も残す。前はここで落としていて、欄に入れても保存されていなかった（2026-12-01 第5段で直した）
+    const g = req.body || {}; const gate = { name: clip(g.name, 40), hours: clip(g.hours, 30), direct: clip(g.direct, 30), ...(clip(g.biz, 60) ? { biz: clip(g.biz, 60) } : {}), at: new Date().toISOString(), by: me(req) };
     await P().query(`UPDATE mc_call_leads SET gate=$2 WHERE id=$1`, [parseInt(req.params.id, 10), gate]); res.json({ ok: true, gate });
   }));
   // ヒアリングで聞けたことだけを残す（欄を離れたら自動で保存。SF へは「記録して次へ」のときに書く）
@@ -4065,7 +4105,8 @@ export function registerMcCall(app, deps) {
     // 不在のときに押した「いる時間」。聞けた時間は受付で聞けたことと同じ所（gate.hours）に入れ、掛け直しをその時間に寄せる（アポ施策①）
     const hoursAsk = outcome === "absent" && HOURS_ASK.includes(String(b.hoursAsk || "")) ? String(b.hoursAsk) : null;
     const g0 = { ...(b.gate && typeof b.gate === "object" ? b.gate : {}) }; if (hoursAsk && hoursAsk !== "聞けず") g0.hours = hoursAsk;
-    const gate = g0.name || g0.hours || g0.direct ? { name: clip(g0.name, 40), hours: clip(g0.hours, 30), direct: clip(g0.direct, 30), at: new Date().toISOString(), by: u } : null;
+    //   営業時間（結果「営業時間外」のときに入れる欄）も同じ所に残す。前は画面から送っていたのにここで落としていて、保存されていなかった（2026-12-01 第5段で直した）
+    const gate = g0.name || g0.hours || g0.direct || g0.biz ? { name: clip(g0.name, 40), hours: clip(g0.hours, 30), direct: clip(g0.direct, 30), ...(clip(g0.biz, 60) ? { biz: clip(g0.biz, 60) } : {}), at: new Date().toISOString(), by: u } : null;
     const now = new Date();
     // 次にかける時刻：人が選んだもの（相手が指定した日時も） → 自動の掛け直し → 担当者と話せたあとの既定（アポ施策③） → なし
     let nextAt = b.nextAt ? new Date(b.nextAt) : null, why = nextAt ? WHY_HUMAN : null;
@@ -4078,7 +4119,9 @@ export function registerMcCall(app, deps) {
       const lg = (await P().query(`SELECT outcome, reach, gate, undone FROM mc_call_logs WHERE lead_id=$1 ORDER BY created_at DESC LIMIT 30`, [id])).rows;
       const cbId = Number(b.callbackId) || 0;
       const pinAt = cbId && ["absent", "no_answer"].includes(outcome) ? ((await P().query(`SELECT next_at FROM mc_call_logs WHERE id=$1 AND lead_id=$2 AND customer_quote IS NOT NULL`, [cbId, id])).rows[0] || {}).next_at : null;
-      const r = absentNext({ lead, logs: lg, heardHours: (gate && gate.hours) || "", streak, now, rates: await ratesNow(), pinAt });
+      //   営業時間が分かっていれば（今回聞いた値も含む）、その中へ寄せる（2026-12-01 第5段）
+      const hrs = await hoursForLead({ ...lead, gate: gate || lead.gate }).catch(() => null);
+      const r = fitNext(absentNext({ lead, logs: lg, heardHours: (gate && gate.hours) || "", streak, now, rates: await ratesNow(), pinAt }), hrs, now);
       nextAt = r.at; why = r.why;
       if (r.parked) { streak = 0; parkedAt = now; }   // 上限まで届かなかった会社は一度休ませ、次の周回を0から数える
     }
@@ -4121,6 +4164,9 @@ export function registerMcCall(app, deps) {
     // 「かける」を押した時刻（間隔を測るため）。パソコンの時計のずれや古い画面の値で変な間隔にならないよう、直近2時間の中だけ受け取る
     { const t = Number(b.dialAt); if (Number.isFinite(t) && t <= Date.now() + 60e3 && t >= Date.now() - 2 * 3600e3) await P().query(`UPDATE mc_call_logs SET dialed_at=$2 WHERE id=$1`, [log.id, new Date(Math.min(t, Date.now()))]); }
     if (hearing) await P().query(`UPDATE mc_call_logs SET hearing=$2 WHERE id=$1`, [log.id, hearing]);
+    // 担当者の印象（担当者と話せたときだけ・任意。押していなければ何も付けない）。アポのあとの流れ（予定の説明・FS への知らせ）が読むので、その前に付ける
+    const imp = reach === "person" ? cleanImp(b.imp, { person: (hearing && hearing.name) || (gate && gate.name) || (lead.gate && lead.gate.name) || lead.person || "" }) : null;
+    if (imp) await P().query(`UPDATE mc_call_logs SET imp=$2 WHERE id=$1`, [log.id, imp]);
     // どのトーク（版）で話したか。そのリストのトークのときだけ残す（別のリストのトークと取り違えないため）
     const talkId = parseInt(b.talkId, 10);
     if (talkId) await P().query(`UPDATE mc_call_logs g SET talk_id=t.id FROM mc_call_talks t WHERE g.id=$1 AND t.id=$2 AND t.list_id=$3`, [log.id, talkId, lead.list_id]);
@@ -4926,8 +4972,9 @@ export function registerMcCall(app, deps) {
       flow.fs ? `【担当 FS】${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "　※ 他チーム（アポ獲得者のチームの FS が空いていなかったため）" : ""}` : "【担当 FS】未定",
       hearing.length ? `\n【ヒアリング】\n${hearing.join("\n")}` : "",
       gt.name || gt.hours || gt.direct ? `\n【受付で聞けたこと】${[gt.name && `担当 ${gt.name}`, gt.hours && `在席 ${gt.hours}`, gt.direct && `直通 ${gt.direct}`].filter(Boolean).join("・")}` : "",
+      g.imp ? `\n【担当者の印象】${impText(g.imp)}` : "",
       g.memo ? `\n【メモ】\n${g.memo}` : "",
-      rec ? `\n【通話の録音】${rec}\n（記録してから5分ほどで聞けるようになります。kinbot にログインして開きます）` : "",
+      rec ? `\n【通話の録音】${rec}\n（記録してから5分ほどで聞けるようになります。kinbot にログインして開きます。アポイントの「録音の一覧」からも聞けます）` : "",
       sfUrl ? `【SF のリード】${sfUrl}` : "",
     ].filter(Boolean).join("\n");
     const ev = { summary: label, description: desc.slice(0, 7000), start: start.toISOString(), end: end.toISOString() };
@@ -4953,8 +5000,9 @@ export function registerMcCall(app, deps) {
         fs.other ? `※ ${flow.team || "アポ獲得者のチーム"}の FS がこの時間に空いていなかったため、他チームのアポとしてお願いします` : "",
         fs.conflict ? "⚠️ この時間はあなたのカレンダーに予定があります（または読めませんでした）。日程の調整をお願いします" : "",
         person ? `担当：${person}様　電話：${clip(g.phone || g.lead_phone, 40) || "（未登録）"}` : "",
+        g.imp ? `担当者の印象：${impText(g.imp)}` : "",
         hearing.length ? `ヒアリング：${hearing.join("／")}` : "", g.memo ? `メモ：${clip(g.memo, 300)}` : "",
-        rec ? `🎧 通話の録音：${rec}` : "", sfUrl ? `SF：${sfUrl}` : "",
+        rec ? `🎧 通話の録音：${rec}（アポイントの「録音の一覧」からも聞けます）` : "", sfUrl ? `SF：${sfUrl}` : "",
         flow.fsEv.ok ? "カレンダーに商談予定を入れました。" : "カレンダーには入れられませんでした。予定を手で入れてください。",
         flow.mail && flow.mail.ok ? `✉️ あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書きを作りました。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
           : "✉️ 先方への案内メールは作れませんでした。手で案内を送ってください。",
@@ -5592,9 +5640,10 @@ export function registerMcCall(app, deps) {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
     const p = [jstDayStart(new Date(Date.now() - days * 86400e3))]; let w = "NOT g.undone AND g.outcome='apo' AND g.apo_at >= $1";
     if (!isAdmin(req)) { p.push(me(req)); w += ` AND (lower(g.caller)=$${p.length} OR g.apo_flow->'fs'->>'email'=$${p.length})`; }
+    const viewer = await viewerOf(req);
     const [rows, names] = await Promise.all([
-      P().query(`SELECT g.id, g.lead_id, g.caller, g.apo_at, g.apo_who, g.apo_flow, g.sf_launch, g.memo, g.created_at, g.hearing, g.gate, c.company, c.person, c.phone, c.sf_lead_id,
-          c.hearing AS lead_hearing, c.gate AS lead_gate, l.name AS list_name
+      P().query(`SELECT g.id, g.lead_id, g.caller, g.apo_at, g.apo_who, g.apo_flow, g.sf_launch, g.memo, g.created_at, g.hearing, g.gate, g.rec, g.imp, c.company, c.person, c.phone, c.sf_lead_id,
+          c.hearing AS lead_hearing, c.gate AS lead_gate, l.name AS list_name, l.hide_history, l.hide_scope
         FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
         WHERE ${w} ORDER BY g.apo_at LIMIT 500`, p).then((r) => r.rows),
       nameMap().catch(() => new Map())]);
@@ -5620,6 +5669,8 @@ export function registerMcCall(app, deps) {
         list: g.list_name || "", at: g.apo_at, gotAt: g.created_at, setter: names.get(caller) || caller, mine: caller === u,
         fs: (f.fs && f.fs.name) || g.apo_who || "", fsEmail: (f.fs && f.fs.email) || "", fsMine: !!(f.fs && f.fs.email === u), team: f.team || "", canFs: canFs(g),
         memo: String(g.memo || "").slice(0, 400),
+        // 通話の録音（FS が商談の前に聞けるように、札から開く）と担当者の印象（2026-12-01 第6段）。伏せたリストでも、取った本人と担当 FS は聞ける（mcblind.js）
+        rec: !!(g.rec && g.rec.recId) && recAllowed({ blind: blindOn(g, viewer), caller, fsEmail: (f.fs && f.fs.email) || "", u }), imp: impText(g.imp),
         // 予定を直せるのは、kinbot が予定を作れたアポで、アポを取った本人・担当の FS・管理者だけ（apoEvLoad と同じ決まり）
         canEdit: !!((f.isEv && f.isEv.ok) || (f.fsEv && f.fsEv.ok)) && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
         // 「立ち上げる」を押せるのは、アポを取った本人・担当の FS・管理者だけ（/api/mccall/logs/:id/sf-launch と同じ決まり）
@@ -5751,10 +5802,13 @@ export function registerMcCall(app, deps) {
   }));
   // 通話の録音（予定・SF・知らせに載せるリンク）。録音は記録の数分後に結びつくので、リンクは記録の番号で作っておき、開いたときに探す
   app.get("/api/mccall/logs/:id/rec", guard(async (req, res) => {
-    const g = (await P().query(`SELECT rec FROM mc_call_logs WHERE id=$1 AND NOT undone`, [parseInt(req.params.id, 10)])).rows[0];
+    const g = (await P().query(`SELECT g.rec, g.caller, g.apo_flow->'fs'->>'email' AS fs_email, l.hide_history, l.hide_scope FROM mc_call_logs g
+      LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=COALESCE(c.list_id, g.list_id) WHERE g.id=$1 AND NOT g.undone`, [parseInt(req.params.id, 10) || 0])).rows[0];
     const recId = g && g.rec && g.rec.recId;
-    if (recId) return res.redirect(`/api/calls/zoom-rec/${encodeURIComponent(recId)}/audio`);
-    const why = !g ? "この記録は見つからないか、取り消されています" : g.rec && g.rec.status === "none" ? "この通話の録音は見つかりませんでした（Zoom Phone の録音が無い通話です）" : "録音はまだ結びついていません。記録してから5分ほどで聞けるようになります。少し待ってから開き直してください";
+    //   過去の履歴を伏せるリストは、ここからも同じ決まりで（かけた本人・担当 FS・伏せる相手でない人だけ。mcblind.js）
+    const shut = !!g && !recAllowed({ blind: blindOn(g, await viewerOf(req)), caller: g.caller, fsEmail: g.fs_email, u: me(req) });
+    if (recId && !shut) return res.redirect(`/api/calls/zoom-rec/${encodeURIComponent(recId)}/audio`);
+    const why = shut ? "このリストは過去の履歴を見せない設定なので、ほかの人の録音は開けません（かけた本人と担当の FS は開けます）" : !g ? "この記録は見つからないか、取り消されています" : g.rec && g.rec.status === "none" ? "この通話の録音は見つかりませんでした（Zoom Phone の録音が無い通話です）" : "録音はまだ結びついていません。記録してから5分ほどで聞けるようになります。少し待ってから開き直してください";
     res.status(404).type("html").send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>通話の録音</title><body style="font:15px/1.7 system-ui,sans-serif;margin:24px;color:#1f2d28"><h1 style="font-size:18px;color:#0d5b47">通話の録音</h1><p>${why}</p></body>`);
   }));
   app.get("/api/mccall/meta", guard(async (req, res) => {
