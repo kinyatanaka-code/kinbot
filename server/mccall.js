@@ -15,7 +15,7 @@
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
-import { getUserSettings, mcHoldCapAll, mcHoldCapUndo } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
+import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut } from "./db.js";
@@ -2403,7 +2403,9 @@ export function registerMcCall(app, deps) {
       const o = pickBalesOwner(forms, vals, every); if (o) claim.set(o, [...(claim.get(o) || []), e]);
     }
     const one = (es) => { if (es.length === 1) return es[0]; const a = es.filter((e) => active.has(e)); return a.length === 1 ? a[0] : null; };
-    return new Map([...claim].map(([o, es]) => [o, one(es)]).filter(([, e]) => e));
+    //   管理者が担当を全部外した人（mcHoldStop）には引き継がない（2026-12-01）
+    const stop = new Set((await getSettings().catch(() => ({}))).mcHoldStop || []);
+    return new Map([...claim].filter(([o]) => !stop.has(o)).map(([o, es]) => [o, one(es)]).filter(([, e]) => e));
   }
   // 1人の手持ち（メール → 件数）。図の「手持ち」と引き継ぎの上限で同じ数え方にする
   async function mcHoldCounts() {
@@ -2576,6 +2578,15 @@ export function registerMcCall(app, deps) {
     const b = req.body || {};
     const r = b.undo ? await mcHoldCapUndo() : await mcHoldCapAll({ resume: !!b.resume });
     console.log(`[mccall] 担当の300件の${b.undo ? "戻し" : "そろえ"}を動かしました by ${me(req)}`);
+    res.json({ ok: true, ...r });
+  }));
+  // 管理者：その人の担当を全部外して未割り振りへ戻し、メンバー別からも外す（2026-12-01 福井さん）。
+  //   GET ?name=＝数えるだけ、POST {name}＝外す、POST {name, undo:true}＝この処理で外した担当を戻す
+  app.get("/api/mccall/member-clear", adminOnly(async (req, res) => { res.json({ ok: true, ...(await mcBalesClearMember(String(req.query.name || ""), { dry: true })) }); }));
+  app.post("/api/mccall/member-clear", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const r = await mcBalesClearMember(String(b.name || ""), { undo: !!b.undo });
+    console.log(`[mccall] ${r.name} の担当を全部${b.undo ? "戻しました" : "外しました"}（${r.undo ? r.n : r.released}件）by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));
   // 管理者の下見と、すぐ動かす（GET＝数えるだけ、POST＝引き継ぐ。POST したあとは自動でも動く）

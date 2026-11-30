@@ -13914,14 +13914,16 @@ async function mcOwnedAll(listKey, run_at, col, val) {
 // 300件を超えた分の担当を外して未割り振りへ戻す。元の担当を assign_prev に控える（why=cap。ほかのリストの会社は渡した人の名前を控える）。
 //   外した会社が MOCHICALL の「かける」に今日の分として出ていたら外す（掛け直しの予定・架電の記録は消さない）。
 //   保存してある今日の分に外した会社が入っていたら、その人の今日の分を作り直す（外した会社をかけないように）
-async function mcHoldRelease(listKey, col, val, rows) {
+//   why＝控えに残す理由（cap＝300件の上限、clear＝管理者がその人の担当を全部外した）。m＝外した人（clear を戻すときに使う）
+async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
   if (!rows.length) return 0;
   const L = rows.map((x) => x.l), K = rows.map((x) => x.k);
-  const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = COALESCE(r.assign_prev, jsonb_build_object('e', COALESCE(r.assign_email,''),
-        'n', CASE WHEN r.list_key <> $4 THEN $3 ELSE COALESCE(r.assign_name,'') END, 'at', now(), 'why', 'cap')),
+  //   clear は控えを上書きする（前に cap で外して戻った会社でも、この人の分として戻せるように）
+  const prev = `jsonb_build_object('e', COALESCE(r.assign_email,''), 'n', CASE WHEN r.list_key <> $4 THEN $3 ELSE COALESCE(r.assign_name,'') END, 'at', now(), 'why', $5::text, 'm', $3::text)`;
+  const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = ${why === "clear" ? prev : `COALESCE(r.assign_prev, ${prev})`},
       assign_email = NULL, assign_name = '${BALES_NONE}'
     FROM unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE r.list_key = x.lk AND r.row_key = x.rk AND (r.assign_name = $3 OR COALESCE(r.assign_name,'') = '')
-    RETURNING r.list_key, r.row_key`, [L, K, val, listKey])).rows;
+    RETURNING r.list_key, r.row_key`, [L, K, val, listKey, why])).rows;
   if (!u.length) return 0;
   const UL = u.map((x) => x.list_key), UK = u.map((x) => x.row_key);
   await pool.query(`DELETE FROM mochica_bales_handoff h USING unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE h.list_key = x.lk AND h.row_key = x.rk AND h.member = $3`, [UL, UK, val])
@@ -13961,6 +13963,39 @@ export async function mcHoldCapAll({ dry = false, resume = false } = {}) {
   if (!dry) console.log(`[mcToday] 担当を総数${HOLD_N}件までにそろえました：${out.filter((x) => x.released).map((x) => `${x.name} ${x.released}件`).join("・") || "外したものなし"}`);
   return { dry, cap: HOLD_N, people: out, released: out.reduce((t, x) => t + (x.released || 0), 0) };
 }
+// その人の担当を全部外して未割り振りへ戻し、メンバー別からも外す（2026-12-01 福井さん「山田のリストをすべて空にしてメンバーリスト削除して」）。
+//   外すのは SHOWIN のメンバー別「残りの架け先」と同じ数え方の会社（主のリストの所有者＋ほかのリストの担当）。アポを取った会社も外す。
+//   外した人は設定 mcHoldStop に入れ、今日の分を作るときの補充（未割り振り・SF リードから配る）とナーチャリングの引き継ぎの渡し先から外す。
+//   dry＝数えるだけ。undo＝この処理で外した会社を元の担当に戻し、補充の止めを解く（メンバー別には戻さない。画面の「メンバー追加」で戻す）
+export async function mcBalesClearMember(name, { dry = false, undo = false } = {}) {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday();
+  const val = String(name || "").trim(); if (!val) throw new Error("名前を指定してください");
+  const st = await getSettings().catch(() => ({}));
+  const stop = Array.isArray(st.mcHoldStop) ? st.mcHoldStop : [], mem = Array.isArray(st.mcBalesMembers) ? st.mcBalesMembers : null;
+  const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : "";
+  if (undo) {
+    const r = await pool.query(`UPDATE mochica_bales_rows SET assign_email = NULLIF(assign_prev->>'e',''), assign_name = NULLIF(assign_prev->>'n',''), assign_prev = NULL
+      WHERE assign_name = '${BALES_NONE}' AND assign_prev->>'why' = 'clear' AND assign_prev->>'m' = $1`, [val]);
+    await saveSettings({ mcHoldStop: stop.filter((x) => x !== val) });
+    if (listKey) await mcTodayReset(listKey);
+    return { name: val, undo: true, n: r.rowCount };
+  }
+  if (!listKey || !col) throw new Error("BALES の主のリストがありません");
+  const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) throw new Error("BALES の主のリストがありません");
+  const o = await mcOwnedAll(listKey, l.run_at, col, val);
+  const base = { name: val, total: o.rows.length, apo: o.apo, inMembers: !!(mem && mem.includes(val)), members: mem };
+  if (dry) return { dry: true, ...base };
+  const released = await mcTodayLocked(() => mcHoldRelease(listKey, col, val, o.rows, "clear"));
+  const left = (await mcOwnedAll(listKey, l.run_at, col, val)).rows.length;
+  const s2 = { mcHoldStop: [...new Set([...stop, val])] };
+  if (mem) s2.mcBalesMembers = mem.filter((x) => x !== val);
+  await saveSettings(s2);
+  await pool.query(`DELETE FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2`, [listKey, `${String(col).slice(0, 80)}|${val.slice(0, 200)}`]).catch(() => {});
+  console.log(`[mcBales] ${val} の担当を全部外して未割り振りに戻しました：${released}件（残り ${left}件）・メンバー別から外しました`);
+  return { ...base, released, left, members: s2.mcBalesMembers || mem };
+}
+// 担当を全部外した人か（補充・引き継ぎの渡し先にしない）
+export async function mcHoldStopped(name) { const st = await getSettings().catch(() => ({})); return Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(String(name || "")); }
 // 300件を超えた分として外した担当を元に戻す（管理者だけ。外したあとほかの人に配られたものは戻さない）
 export async function mcHoldCapUndo() {
   if (!pool) return { n: 0 }; await ensureMcBales();
@@ -14091,7 +14126,9 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   let refilled = 0;
   //   補充しても総数が300件を超えないようにする（手持ちに入らない担当の会社も枠を使う）
   const need = owned && !capOff ? Math.min(capN - H.size, HOLD_N - (owned.rows.length - released)) : HOLD_N - H.size;
-  if (need > 0 && others && !dry) {
+  //   管理者が担当を全部外した人（mcHoldStop）には補充しない（2026-12-01）
+  const stopped = Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val);
+  if (need > 0 && others && !dry && !stopped) {
     //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
     const raw0 = (await pool.query(`SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
