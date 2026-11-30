@@ -163,6 +163,22 @@ if (process.env.DATABASE_URL) {
     const r = await M.runMedia(id); assert.equal(r.status, "ok"); assert.equal(r.n, 1);
     assert.equal((await P.query(`SELECT grad FROM mc_media_corpus WHERE media=$1 AND item='L'`, [id])).rows[0].grad, "28卒・27卒");
   });
+  await ok("DB：ゆっくりの列の媒体を読んでいる間も、ふつうの列の媒体は読める（同じ列は1つずつ）", async () => {
+    const id2 = MEDIA[1].id; let release; const gate = new Promise((r) => { release = r; });
+    M._setAdapterForTest(id, { kind: "list", lane: "slow", expect: 1, async *list() { await gate; yield { name: "試験ゆっくり株式会社", key: "S1" }; } });
+    M._setAdapterForTest(id2, { kind: "list", expect: 1, async *list() { yield { name: "試験ふつう株式会社", key: "F1" }; } });
+    const slow = M.runMedia(id);
+    await new Promise((r) => setTimeout(r, 300));
+    await assert.rejects(() => M.runMedia(id), /読んでいます/);   // 同じ列はふさがっている
+    const r2 = await M.runMedia(id2); assert.equal(r2.status, "ok"); assert.equal(r2.n, 1);
+    release(); const r1 = await slow; assert.equal(r1.status, "ok"); assert.equal(r1.n, 1);
+  });
+  await ok("DB：1社も読めず 403 などが返ってきたら「断られている」と残す（少なすぎるではなく）", async () => {
+    const id2 = MEDIA[1].id;
+    M._setAdapterForTest(id2, { kind: "list", expect: 100, async *list(ctx) { const t = await ctx.getText("https://deny.example/list"); if (t) yield { name: "来ないはず株式会社" }; } });
+    const fake = async (url) => ({ status: /robots/.test(url) ? 404 : 403, url, headers: new Map(), body: null, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" });
+    const r = await M.runMedia(id2, { fetchImpl: fake }); assert.equal(r.status, "error"); assert.match(r.error, /断っています（HTTP 403 を 1回）/);
+  });
   await ok("DB：管理画面の一覧が出せる", async () => { const s = await M.mediaStatus(); assert.equal(s.media.length, 106); assert.ok(s.leads.total >= 4); });
   await P.end();
 }

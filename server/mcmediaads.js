@@ -38,7 +38,7 @@ ADAPTERS["job-mynavi"] = (() => {
   }
 
   return {
-    id: "job-mynavi", kind: "list",
+    lane: "slow", id: "job-mynavi", kind: "list",
     how: "28卒・27卒のサイトマップ（企業番号）に載っている会社を掲載中とみなす。社名は前に読んだもの・過去に集めた約3万社の一覧から引き、新しい会社だけ会社概要を開く（robots の2分に1回を守り、1回360社まで）",
     expect: 30000, delayMs: 2000, everyDays: 1,
     async *list(ctx) {
@@ -2222,7 +2222,7 @@ ADAPTERS["nurse-mynavi"] = (() => {
     return m ? stripTags(m[1]) : "";
   }
   return {
-    id: "nurse-mynavi", kind: "list", how: "サイトマップの病院ページ（/student/hospitals/outline/{id}）に載っている病院を掲載中とみなす。新しい病院だけ開いて名前を読む（Crawl-delay 120 秒・1回120件まで）", expect: 1950, delayMs: 120000, everyDays: 1,
+    lane: "slow", id: "nurse-mynavi", kind: "list", how: "サイトマップの病院ページ（/student/hospitals/outline/{id}）に載っている病院を掲載中とみなす。新しい病院だけ開いて名前を読む（Crawl-delay 120 秒・1回120件まで）", expect: 1950, delayMs: 120000, everyDays: 1,
     async *list(ctx) {
       const ids = new Set();
       for await (const loc of ctx.sitemap(B + "/sitemap.xml", { childFilter: (u) => /sitemap_02\.xml/.test(u) })) {
@@ -2286,7 +2286,7 @@ ADAPTERS["nursesenka"] = (() => {
     return m ? stripTags(m[1]) : "";
   }
   return {
-    id: "nursesenka", kind: "list", how: "サイトマップの病院ページ（/establishment/{コード}）を1件ずつ読む（Crawl-Delay 5秒）", expect: 1150, delayMs: 5000, everyDays: 7,
+    lane: "slow", id: "nursesenka", kind: "list", how: "サイトマップの病院ページ（/establishment/{コード}）を1件ずつ読む（Crawl-Delay 5秒）", expect: 1150, delayMs: 5000, everyDays: 7,
     async *list(ctx) {
       const codes = new Set();
       for await (const loc of ctx.sitemap(B + "/sitemap/sitemap_hospitals.xml")) { const m = loc.match(/\/establishment\/([A-Za-z0-9=]+)$/); if (m) codes.add(m[1]); }

@@ -39,9 +39,9 @@ export async function collect(adapter, { maxPages = Infinity, maxItems = Infinit
     }
   } catch (e) {
     if (e instanceof RobotsDenied) denied++;
-    return { ok: false, n, pages: f.pages, denied, skipped, error: String(e.message || e).slice(0, 300) };
+    return { ok: false, n, pages: f.pages, denied, skipped, statuses: f.statuses, error: String(e.message || e).slice(0, 300) };
   }
-  return { ok: true, n, pages: f.pages, denied, skipped, stopped, pending: ctx.pending || 0 };
+  return { ok: true, n, pages: f.pages, denied, skipped, stopped, pending: ctx.pending || 0, statuses: f.statuses };
 }
 
 // 会社名らしくないもの（空・長すぎ・URL・記号だけ）は入れない

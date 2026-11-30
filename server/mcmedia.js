@@ -139,21 +139,27 @@ async function adapterOf(id) { return _adapters.has(id) ? _adapters.get(id) : (A
 
 export function _setAdapterForTest(id, a) { _adapters.set(id, a); }   // 試験（dev/mcmedia_check.mjs）で偽の媒体を差し込む
 let _lastRefresh = 0;   // 読み取りの途中で全リードへ書いた時刻
-let _running = null;   // いま読んでいる媒体 { id, runId, n, startedAt }
-export function mediaRunning() { return _running ? { ..._running } : null; }
+// 読む列は2つ（2026-12-01）：ふつうの列と、ゆっくりの列（lane: "slow"。robots の間隔が長く1回に何時間もかかるマイナビなど）。
+//   ゆっくりの媒体が12時間読んでいる間も、ほかの媒体を待たせないため。同じ列の中は1つずつ。列ごとに別の鍵で、2台で同じ列を読まない
+const _runningBy = new Map();   // 列 → いま読んでいる媒体 { id, runId, n, startedAt, lane }
+const laneOf = (ad) => (ad && ad.lane === "slow" ? "slow" : "main");
+const LANES = ["main", "slow"];
+const lockOf = (lane) => LOCK + LANES.indexOf(lane);
+export function mediaRunning() { const v = [..._runningBy.values()].map((x) => ({ ...x })); return v.length ? { ...v[0], all: v } : null; }
 
-export async function runMedia(id, { by = "auto" } = {}) {
+export async function runMedia(id, { by = "auto", fetchImpl } = {}) {   // fetchImpl は試験で外につながずに取得を差し替えるため
   await ensure();
-  if (_running) throw new Error(`いま「${(MEDIA.find((m) => m.id === _running.id) || {}).name || _running.id}」を読んでいます。終わってからにしてください`);
   const ad = await adapterOf(id); if (!ad || ad.kind !== "list") throw new Error("この媒体は一覧を読めません");
+  const lane = laneOf(ad); const busy = _runningBy.get(lane);
+  if (busy) throw new Error(`いま「${(MEDIA.find((m) => m.id === busy.id) || {}).name || busy.id}」を読んでいます。終わってからにしてください`);
   const c = await P().connect(); let locked = false;
   try {
-    locked = (await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK])).rows[0].ok;
+    locked = (await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [lockOf(lane)])).rows[0].ok;
     if (!locked) throw new Error("ほかのサーバーが媒体を読んでいます");
     // 前回が途中で止まっていれば、続きの印を引き継ぐ
     const prev = (await P().query(`SELECT id, resume FROM mc_media_runs WHERE media=$1 AND status IN ('running','aborted') AND COALESCE(resume,'') <> '' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
     const run = (await P().query(`INSERT INTO mc_media_runs (media, by, resume) VALUES ($1,$2,$3) RETURNING id, started_at`, [id, by, prev ? prev.resume : null])).rows[0];
-    _running = { id, runId: run.id, n: 0, startedAt: run.started_at };
+    const R = { id, runId: run.id, n: 0, startedAt: run.started_at, lane }; _runningBy.set(lane, R);
     let buf = [];
     const flush = async () => {
       if (!buf.length) return;
@@ -164,13 +170,13 @@ export async function runMedia(id, { by = "auto" } = {}) {
         ON CONFLICT (media, item) DO UPDATE SET mkey=EXCLUDED.mkey, company=EXCLUDED.company, pref=COALESCE(NULLIF(EXCLUDED.pref,''), mc_media_corpus.pref), phone=COALESCE(NULLIF(EXCLUDED.phone,''), mc_media_corpus.phone),
           web=COALESCE(NULLIF(EXCLUDED.web,''), mc_media_corpus.web), url=EXCLUDED.url, grad=EXCLUDED.grad, seen_at=now()`,
         [id, ...["key", "mkey", "name", "pref", "phone", "web", "url", "grad"].map((k) => b.map((x) => x[k] || ""))]);
-      await P().query(`UPDATE mc_media_runs SET n=$2 WHERE id=$1`, [run.id, _running.n]);
+      await P().query(`UPDATE mc_media_runs SET n=$2 WHERE id=$1`, [run.id, R.n]);
     };
     // 前に読んだ会社（1社ずつ開かないと社名が分からない媒体が、開かずに済ませるため）
     const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
-    const r = await collect(ad, { resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
+    const r = await collect(ad, { fetchImpl, resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
       onItem: async (it) => {
-        buf.push({ ...it, mkey: mediaKey(it.name) }); _running.n++;
+        buf.push({ ...it, mkey: mediaKey(it.name) }); R.n++;
         if (buf.length >= 500) {
           await flush();
           // 長くかかる読み取り（マイナビは新しい会社を開く分で12時間）でも、読めた会社は30分ごとに全リードへ書く（読み終わりを待たせない）
@@ -182,32 +188,37 @@ export async function runMedia(id, { by = "auto" } = {}) {
     // 一回り読めたのに見込みの3割にも届かないときは、媒体の作りが変わった疑いがあるので失敗として残す（黙って「少ない」を正にしない）
     // 新しい会社を次の回に回した（pending）ときは、少ないのは決まりどおりなので判定しない
     const short = r.ok && ad.expect && r.n < ad.expect * 0.3 && !(prev && prev.resume) && !r.pending;
-    const status = !r.ok ? "error" : short ? "short" : "ok";
+    // 1社も読めず、200 以外（403 など）が返ってきていたら、媒体がこのサーバーからの取得を断っている。無理に読まず、その旨を残す
+    const bad = Object.entries(r.statuses || {}).filter(([k]) => !/^2/.test(k)).sort((a, b) => b[1] - a[1]);
+    const refused = r.ok && r.n === 0 && bad.length ? `媒体がこのサーバーからの取得を断っています（HTTP ${bad.map(([k, v]) => `${k} を ${v}回`).join("・")}）。robots を守ったうえで断られているので、無理に読みません` : null;
+    const status = !r.ok || refused ? "error" : short ? "short" : "ok";
     const pendNote = r.ok && r.pending ? `新しい会社 ${r.pending}社は次の回に開きます` : null;
-    const error = !r.ok ? r.error : short ? `読めた社数（${r.n}社）が見込み（${ad.expect}社）よりずっと少ない。媒体の作りが変わったかもしれません` : null;
+    const error = refused || (!r.ok ? r.error : short ? `読めた社数（${r.n}社）が見込み（${ad.expect}社）よりずっと少ない。媒体の作りが変わったかもしれません` : null);
     await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote]);
     if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
     console.log(`[mcmedia] ${id} を読みました：${status}・${r.n}社・${r.pages}ページ${error ? `（${error}）` : ""}`);
     return { status, n: r.n, pages: r.pages, error };
   } finally {
-    _running = null;
-    if (locked) await c.query(`SELECT pg_advisory_unlock($1)`, [LOCK]).catch(() => {});
+    if (_runningBy.get(lane) && _runningBy.get(lane).id === id) _runningBy.delete(lane);
+    if (locked) await c.query(`SELECT pg_advisory_unlock($1)`, [lockOf(lane)]).catch(() => {});
     c.release();
   }
 }
 
-// 次に読む媒体：一度も読んでいない → 前回から間隔（everyDays）が過ぎた順。失敗は1日あけて。途中で止まったものは続きから
-async function nextDue() {
+// 次に読む媒体（列ごと）：途中で止まったもの（再起動で切れた）をすぐ → 一度も読んでいないものを見込み社数の多い順（早く多くのリードが埋まる）
+//   → 前回から間隔（everyDays）が過ぎた順。失敗・少なすぎるは1日あけて
+async function nextDue(lane) {
   const last = new Map((await P().query(`SELECT DISTINCT ON (media) media, status, started_at, finished_at, resume FROM mc_media_runs ORDER BY media, id DESC`)).rows.map((r) => [r.media, r]));
-  let best = null;
+  let best = null; const now = Date.now();
   for (const m of MEDIA) {
-    const ad = await adapterOf(m.id); if (!ad || ad.kind !== "list") continue;
-    const L = last.get(m.id); let dueAt;
-    if (!L) dueAt = 0;
-    else if (L.status === "aborted" || (L.status === "error" && L.resume)) dueAt = new Date(L.started_at).getTime() + 3600e3;
-    else if (L.status === "error" || L.status === "short") dueAt = new Date(L.finished_at || L.started_at).getTime() + RETRY_H * 3600e3;
-    else dueAt = new Date(L.started_at).getTime() + (ad.everyDays || 7) * 86400e3;
-    if (dueAt <= Date.now() && (!best || dueAt < best.dueAt)) best = { id: m.id, dueAt };
+    const ad = await adapterOf(m.id); if (!ad || ad.kind !== "list" || laneOf(ad) !== lane) continue;
+    const L = last.get(m.id); let dueAt, rank;
+    if (L && (L.status === "aborted" || (L.status === "error" && L.resume))) { dueAt = 0; rank = [0, new Date(L.started_at).getTime()]; }
+    else if (!L) { dueAt = 0; rank = [1, -(ad.expect || 0)]; }
+    else if (L.status === "error" || L.status === "short") { dueAt = new Date(L.finished_at || L.started_at).getTime() + RETRY_H * 3600e3; rank = [2, dueAt]; }
+    else { dueAt = new Date(L.started_at).getTime() + (ad.everyDays || 7) * 86400e3; rank = [2, dueAt]; }
+    if (dueAt > now) continue;
+    if (!best || rank[0] < best.rank[0] || (rank[0] === best.rank[0] && rank[1] < best.rank[1])) best = { id: m.id, rank };
   }
   return best ? best.id : null;
 }
@@ -217,31 +228,30 @@ export function startMediaJob() {
   if (process.env.MC_MEDIA_OFF === "1" || _timer) return;
   const tick = async () => {
     if (!process.env.DATABASE_URL) return;
-    // 長い読み取りの最中（マイナビが新しい会社を2分に1社ずつ開いている間は、まとめ書きが何時間も起きない）でも、
-    //   すでに置いた会社で30分ごとに全リードを書き直す（読み終わりを待たせない）
-    if (_running) {
-      if (Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); await refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }
-      return;
-    }
     try {
       await ensure();
-      // サーバーが入れ替わって途中で止まった読み取りは「中断」にする（続きの印は残す）
-      // ほかのサーバーが読んでいる最中（鍵を持っている）なら、その行は動いているので触らない
-      const c = await P().connect();
-      try {
-        if ((await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK])).rows[0].ok) {
-          await c.query(`UPDATE mc_media_runs SET status='aborted', finished_at=now() WHERE status='running'`);
-          await c.query(`SELECT pg_advisory_unlock($1)`, [LOCK]);
-        }
-      } finally { c.release(); }
+      // 長い読み取りの最中（マイナビが新しい会社を2分に1社ずつ開いている間は、まとめ書きが何時間も起きない）でも、
+      //   すでに置いた会社で30分ごとに全リードを書き直す（読み終わりを待たせない）
+      if (_runningBy.size && Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); await refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }
       await P().query(`DELETE FROM mc_media_corpus WHERE seen_at < now() - make_interval(days => $1)`, [PRUNE_DAYS]);
-      const id = await nextDue(); if (!id) return;
-      const r = await runMedia(id);
-      if (r.n) await refreshLeads();
+      for (const lane of LANES) {
+        if (_runningBy.has(lane)) continue;
+        const ids = []; for (const m of MEDIA) { const ad = await adapterOf(m.id); if (ad && ad.kind === "list" && laneOf(ad) === lane) ids.push(m.id); }
+        // サーバーが入れ替わって途中で止まった読み取りは「中断」にする（続きの印は残す）。ほかのサーバーがこの列を読んでいる（鍵を持っている）なら触らない
+        const c = await P().connect(); let free = false;
+        try {
+          free = (await c.query(`SELECT pg_try_advisory_lock($1) AS ok`, [lockOf(lane)])).rows[0].ok;
+          if (free) { await c.query(`UPDATE mc_media_runs SET status='aborted', finished_at=now() WHERE status='running' AND media = ANY($1::text[])`, [ids]); await c.query(`SELECT pg_advisory_unlock($1)`, [lockOf(lane)]); }
+        } finally { c.release(); }
+        if (!free) continue;
+        const id = await nextDue(lane); if (!id) continue;
+        // 列どうしは並べて読む（待たない）。読み終えたら全リードを書き直す
+        runMedia(id).then((r) => (r.n ? refreshLeads() : null)).catch((e) => console.warn("[mcmedia]", id, "の読み直しでつまずきました:", e.message));
+      }
     } catch (e) { console.warn("[mcmedia] 媒体の読み直しでつまずきました:", e.message); }
   };
-  // 起動直後は他の準備と重ねない。そのあと30分ごとに「次に読む媒体」を1つずつ読む（1つ読み終えるまで次は始めない）
-  _timer = setTimeout(() => { tick(); _timer = setInterval(tick, 30 * 60e3); }, 3 * 60e3);   // 待つあいだも印を立てて、二重に始めない
+  // 起動直後は他の準備と重ねない。そのあと10分ごとに、空いている列で「次に読む媒体」を1つ始める（同じ列は1つ読み終えるまで次を始めない）
+  _timer = setTimeout(() => { tick(); _timer = setInterval(tick, 10 * 60e3); }, 3 * 60e3);   // 待つあいだも印を立てて、二重に始めない
 }
 
 // ---- 画面（管理者）：媒体ごとの読み取りの様子 ----
@@ -268,8 +278,8 @@ export function registerMcMedia(app, { adminOnly, guard }) {
   app.post("/api/mccall/media/run", adminOnly(async (req, res) => {
     const id = String((req.body && req.body.id) || "");
     if (!MEDIA.find((m) => m.id === id)) return res.status(400).json({ error: "媒体が見つかりません" });
-    if (_running) return res.status(409).json({ error: "いまほかの媒体を読んでいます。終わってからにしてください" });
     const ad = await adapterOf(id); if (!ad || ad.kind !== "list") return res.status(400).json({ error: "この媒体は一覧を読めません" });
+    if (_runningBy.has(laneOf(ad))) return res.status(409).json({ error: "いまほかの媒体を読んでいます。終わってからにしてください" });
     runMedia(id, { by: String(req.user || "") }).then((r) => (r.n ? refreshLeads() : null)).catch((e) => console.warn("[mcmedia]", id, e.message));
     res.json({ ok: true });
   }));

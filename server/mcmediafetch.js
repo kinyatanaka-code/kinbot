@@ -65,7 +65,7 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
     for (const c of list) { const kv = String(c).split(";")[0]; const i = kv.indexOf("="); if (i > 0) m.set(kv.slice(0, i).trim(), kv.slice(i + 1).trim()); }
     jar.set(origin, m);
   };
-  let pages = 0;
+  let pages = 0; const statuses = {};   // 返ってきた HTTP の番号ごとの回数（断られているのか、作りが変わったのかを見分けるため）
   async function robotsFor(origin) {
     if (robotsCache.has(origin)) return robotsCache.get(origin);
     let r;
@@ -109,6 +109,7 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
         throw new Error(`${url} につながりませんでした：${e.message}`);
       }
       // たどり着いた先が別のサイトなら、そこの robots も確かめる（読んでしまう前に）
+      statuses[res.status] = (statuses[res.status] || 0) + 1;
       if (res.url && new URL(res.url).origin !== u.origin) {
         const ru = new URL(res.url); const rr = await robotsFor(ru.origin);
         if (!robotsAllows(rr, ru.pathname + ru.search)) { try { await res.body?.cancel(); } catch {} throw new RobotsDenied(res.url); }
@@ -130,7 +131,7 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
     if (/<sitemapindex/i.test(xml) && depth < 3) { for (const l of locs) if (childFilter(l)) yield* sitemap(l, { childFilter, depth: depth + 1 }); return; }
     for (const l of locs) yield l;
   }
-  return { get, getText, getJson, sitemap, log, get pages() { return pages; } };
+  return { get, getText, getJson, sitemap, log, get pages() { return pages; }, get statuses() { return { ...statuses }; } };
 }
 
 // 文字コード：Content-Type か <meta charset> に Shift_JIS・EUC-JP とあれば読み替える（古い地方媒体に多い）。無ければ UTF-8
