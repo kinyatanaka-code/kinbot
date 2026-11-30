@@ -87,6 +87,8 @@ function cuts() {
   //   Web 調べを止めている（画面で止めた・MCCALL_CUTWEB=0）ときは待っても埋まらないので、人が確かめる側（未確認）に出す
   const WEBYET = process.env.MCCALL_CUTWEB === "0" ? "false" : `(EXISTS (SELECT 1 FROM mc_cut_web_ctl x WHERE x.id = 1 AND x.on_) AND NOT EXISTS (SELECT 1 FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey'))`;
   const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし' ELSE '未確認' END`;
+  // 新卒媒体の掲載：定期の読み取りを止めている（MC_MEDIA_OFF=1）ときは、待っても埋まらないので「自動で調べ中」にしない
+  const MEDIA_AP = process.env.MC_MEDIA_OFF === "1" ? undefined : `(c.newgrad IS NULL)`;
   _cuts = [
     { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列 → 無ければ取り込んだリストのリード元 → 取り込み元（決まりで必ず埋まる）", ...d("source"), sql: srcSql, top: 12 },
     { k: "hot", no: 2, label: "ホット／ウォーム／コールド", st: "ok", src: "担当者名・ニーズ・検討時期のそろった数（3＝ホット・2＝ウォーム・1以下＝コールド）", ...d("hot") },
@@ -149,8 +151,8 @@ function cuts() {
     // 新卒媒体の掲載（2026-11-30 福井さん「全新卒媒体の掲載状態でリード全件の新卒採用の有無を埋める」）。式は「条件で割り振る」と同じ（mccall.js SEG_DIMS.newgrad）。
     //   まだ突き合わせていない会社は、媒体の定期の読み直し（server/mcmedia.js）が埋めるので「自動で調べ中」
     { k: "newgrad", no: 23, label: "新卒媒体の掲載", st: "auto", unk: ["未確認", "掲載の確認なし"], src: "新卒媒体の掲載企業の一覧（robots を守って読める63媒体を定期的に読み直す）と社名＋電話・Web・都道府県で突き合わせ。見つからない会社は「無」にせず「掲載の確認なし」",
-      ...d("newgrad"), ap: `(c.newgrad IS NULL)` },
-    { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: `(c.newgrad IS NULL)`, top: 15 },
+      ...d("newgrad"), ap: MEDIA_AP },
+    { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: MEDIA_AP, top: 15 },
   ];
   for (const c of _cuts) c.fs = c.fs || fsOf(c);
   return _cuts;

@@ -138,6 +138,8 @@ async function ensure() {
     // 担当者と話せたときに聞いたこと（検討時期・採用ニーズ・説明会/面接の参加人数・採用目標人数）（2026-11-18 福井さん）
     //   リードには最新の値、記録にはそのとき聞いた値を残す（元に戻すで前の値へ戻せるように）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS hearing JSONB`);
+    // 新卒媒体の掲載（server/mcmedia.js が書く）。切り口・条件で割り振るが先に読むことがあるので、リード表の準備のときに列を作っておく（2026-12-01）
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS newgrad JSONB`);
     // SF の検討開始時期が書かれた日（when_src_at）・何で決めたか（when_src_by：history＝項目履歴／activity＝最終活動日／created＝作成日）・調べた日（when_chk_at）。
     //   検討時期が先の会社を「かける」に出さない判定で、情報が1年以上前かどうかを見るため（2026-11-25 福井さん）
     for (const s of [`ADD COLUMN IF NOT EXISTS when_src_at TIMESTAMPTZ`, `ADD COLUMN IF NOT EXISTS when_src_by TEXT`, `ADD COLUMN IF NOT EXISTS when_chk_at TIMESTAMPTZ`]) await q(`ALTER TABLE mc_call_leads ${s}`);
