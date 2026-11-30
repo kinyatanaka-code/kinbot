@@ -216,7 +216,13 @@ let _timer = null;
 export function startMediaJob() {
   if (process.env.MC_MEDIA_OFF === "1" || _timer) return;
   const tick = async () => {
-    if (_running || !process.env.DATABASE_URL) return;
+    if (!process.env.DATABASE_URL) return;
+    // 長い読み取りの最中（マイナビが新しい会社を2分に1社ずつ開いている間は、まとめ書きが何時間も起きない）でも、
+    //   すでに置いた会社で30分ごとに全リードを書き直す（読み終わりを待たせない）
+    if (_running) {
+      if (Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); await refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }
+      return;
+    }
     try {
       await ensure();
       // サーバーが入れ替わって途中で止まった読み取りは「中断」にする（続きの印は残す）
