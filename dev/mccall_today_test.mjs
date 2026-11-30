@@ -542,22 +542,26 @@ await t("総数300件：BALES の所有者のままの会社も数え、超え�
 // ---------- その人の担当を全部外してメンバー別からも外す（2026-12-01 福井さん「山田のリストをすべて空にしてメンバーリスト削除して」） ----------
 await t("担当を全部外す：下見は変えず、実行でアポも含めて未割り振りへ・メンバー別から外れ、今日の分を作っても補充しない。戻せる", async () => {
   const NM = "空 四郎", KEEP = "残 五郎";
-  const rows = Array.from({ length: 20 }, (_, i) => [`cl${i}`, i < 2 ? { callResult: "アポ獲得" } : {}]);
+  //   18件は残りの架け先、cl18 はリサイクル・cl19 はアーカイブ（カードは全部のステージで出すので、これも外さないとカードが残る）
+  const rows = Array.from({ length: 20 }, (_, i) => [`cl${i}`, { ...(i < 2 ? { callResult: "アポ獲得" } : {}), lastLeadStageName: i === 18 ? "リサイクル" : i === 19 ? "アーカイブ" : "01：新規" }]);
   for (const [k, extra] of rows) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,$2,$3,$4,1)`,
-    [LK, k, JSON.stringify({ companyName: `株式会社 空${k}`, companyTel1: `03-6666-${k.slice(2).padStart(4, "0")}`, operatorName: NM, lastLeadStageName: "01：新規", ...extra }), run]);
+    [LK, k, JSON.stringify({ companyName: `株式会社 空${k}`, companyTel1: `03-6666-${k.slice(2).padStart(4, "0")}`, operatorName: NM, ...extra }), run]);
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,'clk',$2,$3,1)`,
     [LK, JSON.stringify({ companyName: "株式会社 残", companyTel1: "03-6666-9999", operatorName: KEEP, lastLeadStageName: "01：新規" }), run]);
   await call(A, "PUT", "/api/mochica/bales/members", { members: [KEEP, NM] });
   const db = await import(pathToFileURL(path.join(ROOT, "server/db.js")).href);
   const card = async (nm) => ((await db.mcBalesValues(LK, "operatorName", { stg: "active" })).find((v) => v.v === nm) || { n: 0 }).n;
-  const base = await card(NM); assert.ok(base >= 18, `前の件数 ${base}`);
+  const all = async (nm) => ((await db.mcBalesValues(LK, "operatorName")).find((v) => v.v === nm) || { n: 0 }).n;
+  const base = await card(NM); assert.ok(base >= 17, `前の件数 ${base}`);
+  const base0 = await all(NM); assert.ok(base0 >= base + 2, `全部の件数 ${base0}`);
   await assert.rejects(() => call(MORI, "GET", `/api/mccall/member-clear?name=${encodeURIComponent(NM)}`), /403/);
   const dry = await call(A, "GET", `/api/mccall/member-clear?name=${encodeURIComponent(NM)}`);
-  assert.equal(dry.total, base, JSON.stringify(dry)); assert.ok(dry.inMembers);
+  assert.equal(dry.total, base0, JSON.stringify(dry)); assert.equal(dry.active, base); assert.ok(dry.inMembers);
   assert.equal(await card(NM), base, "下見で変わった");
   const r = await call(A, "POST", "/api/mccall/member-clear", { name: NM });
-  assert.equal(r.released, base, JSON.stringify(r)); assert.equal(r.left, 0);
+  assert.equal(r.released, base0, JSON.stringify(r)); assert.equal(r.left, 0);
   assert.equal(await card(NM), 0, "空になっていない");
+  assert.equal(await all(NM), 0, "リサイクル・アーカイブの分が残ってカードが消えない");
   assert.equal(await card(KEEP), 1, "ほかの人の担当が変わった");
   assert.deepEqual((await call(A, "GET", "/api/mochica/bales/members")).members, [KEEP]);
   // 今日の分を作っても補充されない
@@ -565,8 +569,8 @@ await t("担当を全部外す：下見は変えず、実行でアポも含め�
   assert.equal(await card(NM), 0, "今日の分を作ったら補充された");
   // 戻す：元の担当に戻り、補充の止めが解ける
   const u = await call(A, "POST", "/api/mccall/member-clear", { name: NM, undo: true });
-  assert.equal(u.n, base, JSON.stringify(u));
-  assert.equal(await card(NM), base, "戻っていない");
+  assert.equal(u.n, base0, JSON.stringify(u));
+  assert.equal(await card(NM), base, "戻っていない"); assert.equal(await all(NM), base0);
 });
 
 // ---------- CSV の次回アクションを追いかけへ（2026-11-30 福井さん「趙さんの BALES の次回アクションリストを趙の追いかけリストにすべて追加」） ----------

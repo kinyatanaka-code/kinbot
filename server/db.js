@@ -13982,11 +13982,21 @@ export async function mcBalesClearMember(name, { dry = false, undo = false } = {
   }
   if (!listKey || !col) throw new Error("BALES の主のリストがありません");
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) throw new Error("BALES の主のリストがありません");
-  const o = await mcOwnedAll(listKey, l.run_at, col, val);
-  const base = { name: val, total: o.rows.length, apo: o.apo, inMembers: !!(mem && mem.includes(val)), members: mem };
+  //   メンバー別のカードは全部のステージ（リサイクル・アーカイブ・隠した会社も）の所有者で出すので、残りの架け先だけ外すとカードが残る。
+  //   ここでは全部のステージの担当を外す（カードの数え方＝主のリストのいまの取り込み・重複を除く、に合わせる）
+  const own = `COALESCE(${colX(col, "$3", "r.")},'')`;
+  const m = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND r.dup_of IS NULL AND ${own} = $4`,
+    [listKey, l.run_at, String(col).slice(0, 80), val])).rows;
+  const x = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1
+      WHERE r.dup_of IS NULL AND (r.assign_name = $2 OR (COALESCE(r.assign_name,'') = '' AND EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = $2)))`,
+    [listKey, val])).rows;
+  const rows = [...m, ...x].map((r) => ({ l: r.list_key, k: r.row_key, apo: !!r.apo }));
+  const o = { rows, apo: rows.filter((r) => r.apo).length, active: (await mcOwnedAll(listKey, l.run_at, col, val)).rows.length };
+  const base = { name: val, total: o.rows.length, active: o.active, apo: o.apo, inMembers: !!(mem && mem.includes(val)), members: mem };
   if (dry) return { dry: true, ...base };
   const released = await mcTodayLocked(() => mcHoldRelease(listKey, col, val, o.rows, "clear"));
-  const left = (await mcOwnedAll(listKey, l.run_at, col, val)).rows.length;
+  const left = Number((await pool.query(`SELECT count(*) AS n FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND r.dup_of IS NULL AND ${own} = $4`,
+    [listKey, l.run_at, String(col).slice(0, 80), val])).rows[0].n);
   const s2 = { mcHoldStop: [...new Set([...stop, val])] };
   if (mem) s2.mcBalesMembers = mem.filter((x) => x !== val);
   await saveSettings(s2);

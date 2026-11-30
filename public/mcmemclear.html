@@ -23,7 +23,7 @@
 <body>
 <main>
   <h1>メンバーの担当を全部外す</h1>
-  <div class="card note">メンバー別の「残りの架け先」に数えている会社（BALES の所有者のままの会社・割り振った会社・ほかのリストの担当）の担当を全部外して未割り振りへ戻し、メンバー別からも外します。
+  <div class="card note">その人が担当している会社（BALES の所有者のままの会社・割り振った会社・ほかのリストの担当。リサイクル・アーカイブも含む）の担当を全部外して未割り振りへ戻し、メンバー別からも外します。
     外した人には、今日の分の補充とナーチャリングの引き継ぎで会社を配りません。リードと架電の記録は消えません。「戻す」で元の担当に戻せます（メンバー別には「メンバー追加」で戻します）。</div>
   <div class="card"><div class="row"><input id="nm" aria-label="メンバー別の名前" placeholder="メンバー別の名前"><button class="ghost" id="see">数える</button></div></div>
   <div class="card"><div class="row" id="kpi">名前を入れて「数える」を押してください</div>
@@ -41,7 +41,7 @@
     const n = name(); if (!n) { $("msg").textContent = "名前を入れてください"; return; }
     $("kpi").textContent = "数えています…"; $("msg").textContent = ""; $("go").disabled = $("undo").disabled = true;
     try { const d = await api(`/api/mccall/member-clear?name=${encodeURIComponent(n)}`);
-      $("kpi").innerHTML = `<span class="kpi">担当の会社 <b>${Number(d.total).toLocaleString()}</b>件</span><span class="kpi">うちアポを取った会社 <b>${Number(d.apo)}</b>件</span>`
+      $("kpi").innerHTML = `<span class="kpi">担当の会社 <b>${Number(d.total).toLocaleString()}</b>件</span><span class="kpi">うち残りの架け先 <b>${Number(d.active || 0).toLocaleString()}</b>件</span><span class="kpi">うちアポを取った会社 <b>${Number(d.apo)}</b>件</span>`
         + `<span class="kpi">メンバー別に <b>${d.inMembers ? "いる" : "いない"}</b></span>`;
       $("go").disabled = !(d.total > 0 || d.inMembers); $("undo").disabled = false; }
     catch (e) { $("kpi").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
