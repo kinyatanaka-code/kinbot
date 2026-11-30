@@ -15,7 +15,7 @@
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_CALLABLE } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
-import { getUserSettings } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
+import { getUserSettings, mcHoldCapAll, mcHoldCapUndo } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { fixMojibake } from "./docs.js";
@@ -2480,8 +2480,22 @@ export function registerMcCall(app, deps) {
     _handoverRun = run.finally(() => { _handoverRun = null; });
     return _handoverRun;
   }
-  _handoverFn = () => nurtureHandover();
-  setTimeout(() => { nurtureHandover().catch((e) => console.warn("[mccall] ナーチャリングを引き継げませんでした:", e.message)); }, 90e3).unref?.();
+  // 1人の担当は総数で300件まで（2026-11-30 福井さん「移行データの制限ではなく、総数で300」）。
+  //   今日の分を作るときにも外すが、MOCHICALL を開かない人（アカウントの無い BALES の所有者など）の分も揃えるため、
+  //   引き継ぎのあと（起動のあとと BALES の取り込みのあと）に続けて動かす。新しい定期処理は足さず、間は1時間空ける。AI・有料 API は使わない
+  let _capAt = 0;
+  const holdCapAuto = () => { if (Date.now() - _capAt < 60 * 60e3) return; _capAt = Date.now();
+    return mcHoldCapAll().catch((e) => console.warn("[mccall] 担当を300件までにそろえられませんでした:", e.message)); };
+  _handoverFn = () => nurtureHandover().finally(holdCapAuto);
+  setTimeout(() => { nurtureHandover().catch((e) => console.warn("[mccall] ナーチャリングを引き継げませんでした:", e.message)).finally(holdCapAuto); }, 90e3).unref?.();
+  // 管理者：人ごとの担当の総数（GET）・すぐそろえる（POST。{resume:true} で止めていたのを再開）・外した担当を戻して止める（POST {undo:true}）
+  app.get("/api/mccall/hold-cap", adminOnly(async (req, res) => { res.json({ ok: true, ...(await mcHoldCapAll({ dry: true })) }); }));
+  app.post("/api/mccall/hold-cap", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const r = b.undo ? await mcHoldCapUndo() : await mcHoldCapAll({ resume: !!b.resume });
+    console.log(`[mccall] 担当の300件の${b.undo ? "戻し" : "そろえ"}を動かしました by ${me(req)}`);
+    res.json({ ok: true, ...r });
+  }));
   // 管理者の下見と、すぐ動かす（GET＝数えるだけ、POST＝引き継ぐ。POST したあとは自動でも動く）
   app.get("/api/mccall/nurture-handover", adminOnly(async (req, res) => { res.json({ ok: true, on: !!(await getSettings().catch(() => ({}))).mcHandoverOn, ...(await nurtureHandover({ dry: true })) }); }));
   app.post("/api/mccall/nurture-handover", adminOnly(async (req, res) => {

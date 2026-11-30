@@ -503,6 +503,42 @@ await t("保有300件：いっぱいの人には優先の高い順に空きの�
   assert.ok(Array.isArray(dry.over) && !dry.over.some((x) => x.hold > 300 && x.name === OUTSIDER.name), JSON.stringify(dry.over));
 });
 
+// ---------- 担当は総数で300件まで（2026-11-30 福井さん「移行データの制限ではなく、総数で300」） ----------
+await t("総数300件：BALES の所有者のままの会社も数え、超えた分だけ担当を外して未割り振りへ（お断りなどかけられない会社から先に・アポを取った会社は外さない）。戻せる・止められる", async () => {
+  const NM = "総数 三郎";
+  const rows = Array.from({ length: 340 }, (_, i) => [`tt${i}`, i < 5 ? { callResult: "アポ獲得" } : i < 15 ? { callResult: "受付ブロック：お断り" } : {}]);
+  for (const [k, extra] of rows) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,$2,$3,$4,1)`,
+    [LK, k, JSON.stringify({ companyName: `株式会社 総数${k}`, companyTel1: `03-7777-${k.slice(2).padStart(4, "0")}`, operatorName: NM, lastLeadStageName: "01：新規", ...extra }), run]);
+  const db = await import(pathToFileURL(path.join(ROOT, "server/db.js")).href);
+  const card = async () => ((await db.mcBalesValues(LK, "operatorName", { stg: "active" })).find((v) => v.v === NM) || { n: 0 }).n;
+  assert.equal(await card(), 340);
+  const dry = await call(A, "GET", "/api/mccall/hold-cap");
+  assert.equal((dry.people.find((x) => x.name === NM) || {}).total, 340, JSON.stringify(dry).slice(0, 300));
+  assert.equal(await card(), 340, "下見で担当が変わった");
+  const r = await call(A, "POST", "/api/mccall/hold-cap");
+  assert.equal((r.people.find((x) => x.name === NM) || {}).released, 40, JSON.stringify(r).slice(0, 400));
+  assert.equal(await card(), 300, "メンバー別のカードが300件になっていない");
+  const st = async (ks) => (await q(`SELECT row_key, assign_name, assign_prev->>'why' AS why FROM mochica_bales_rows WHERE list_key=$1 AND row_key = ANY($2)`, [LK, ks])).rows;
+  for (const x of await st(rows.slice(5, 15).map((y) => y[0]))) assert.ok(x.assign_name === "__none__" && x.why === "cap", `お断りの ${x.row_key} が先に外れていない`);
+  for (const x of await st(rows.slice(0, 5).map((y) => y[0]))) assert.equal(x.assign_name, null, `アポの ${x.row_key} が外れた`);
+  // 全員が300件以下になっている
+  const after = await call(A, "GET", "/api/mccall/hold-cap");
+  assert.ok(after.people.every((x) => x.total <= 300), JSON.stringify(after.people));
+  // 今日の分を作っても300件を超えない（補充で足さない）
+  await db.mcBalesToday(LK, { col: "operatorName", val: NM, rebuild: true });
+  assert.equal(await card(), 300, "今日の分を作ったら300件を超えた");
+  // 戻す：元の担当（BALES の所有者）に戻り、止まる（次にそろえても外さない）
+  const u = await call(A, "POST", "/api/mccall/hold-cap", { undo: true });
+  assert.ok(u.n >= 40, JSON.stringify(u)); assert.equal(await card(), 340);
+  const s2 = await call(A, "POST", "/api/mccall/hold-cap");
+  assert.ok(s2.skipped, JSON.stringify(s2).slice(0, 200)); assert.equal(await card(), 340);
+  await db.mcBalesToday(LK, { col: "operatorName", val: NM, rebuild: true });
+  assert.equal(await card(), 340, "止めているのに今日の分を作ったら外れた");
+  // 再開すると、またそろう
+  await call(A, "POST", "/api/mccall/hold-cap", { resume: true });
+  assert.equal(await card(), 300);
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);
