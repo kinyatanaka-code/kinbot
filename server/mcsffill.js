@@ -193,8 +193,23 @@ export function readMemo(memo, { outcome = "" } = {}) {
 
 // ── 欄で人が入れたもの（ヒアリング・受付・断り理由）から候補を作る。メモより先に見る（人が選んだ値なので） ──
 export function readInputs({ hearing = null, gate = null, reason = "", outcome = "" } = {}) {
-  const out = []; const add = (api, value, src, why) => { if (value != null && value !== "" && !out.some((c) => c.api === api)) out.push({ api, value, src, why }); };
+  const out = []; const add = (api, value, src, why, sure = false) => { if (value != null && value !== "" && !out.some((c) => c.api === api)) out.push({ api, value, src, why, ...(sure ? { sure: true } : {}) }); };
   const h = hearing || {};
+  // 担当者の氏名・メール（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合があるので修正して」）：
+  //   ヒアリング欄の「担当者氏名」「担当者メール」は、アポのために本人に確かめた値なのに、これまで SF に入れていなかった。
+  //   受付で聞いた名前より先に置く（本人から聞いた方が確か）。アポのときは、SF の値の書き換えも最初からチェックを入れる（sure）。
+  //   アポ以外は、これまでどおり人がチェックしたときだけ書き換える（別の人の名前・メールの可能性があるため）
+  const sure = outcome === "apo";
+  if (h.name && !isPlaceholderName(h.name)) {
+    const sp = splitName(h.name);
+    if (sp) {
+      add("LastName", sp.last, "hearing", "ヒアリング：担当者氏名", sure);
+      if (sp.first) add("FirstName", sp.first, "hearing", "ヒアリング：担当者氏名", sure);
+      // 姓だけ聞けたアポで SF の姓を書き換えるときは、前の人の名を消す（「佐藤」に別人の名が残らないように。使うかは planFills が決める）
+      else if (sure) out.push({ api: "FirstName", value: "", src: "hearing", why: "ヒアリング：担当者氏名（姓だけ）", sure: true, clear: true });
+    }
+  }
+  { const m = nfkc(h.mail).trim(); if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m) && !OWN_MAIL.test(m)) add("Email", m.toLowerCase(), "hearing", "ヒアリング：担当者メール", sure); }
   if (MONTHS.includes(h.when)) add("Start_Considering_Date__c", h.when, "hearing", "ヒアリング：検討時期");
   { const b = hiresBucket(h.target); if (b) add("Number_of_hires__c", b, "hearing", `ヒアリング：採用目標 ${h.target}名`); }
   if (h.need) add("Client_Issue__c", String(h.need).trim(), "hearing", "ヒアリング：採用ニーズ");
@@ -245,6 +260,10 @@ export function planFills(cands, cur = {}, { day = "" } = {}) {
       const want = Array.isArray(c.value) ? c.value : [c.value]; const have = splitMulti(cv);
       const plus = want.filter((v) => !have.includes(v)); value = want.join("・");
       if (!plus.length) { kind = "same"; send = null; } else { kind = have.length ? "update" : "new"; send = [...have, ...plus].join(";"); }
+    } else if (c.clear) {
+      // 名を消す行：SF に名が無ければ何もしない（使うかは下で姓の行を見て決める）
+      if (isEmpty("text", cv)) continue;
+      value = "（空にする）"; send = ""; kind = "update";
     } else {
       value = F.type === "bool" ? "あり" : String(c.value); send = c.value;
       if (c.api === "LastName" ? isPlaceholderName(cv, cur.Company) : isEmpty(F.type, cv)) kind = "new";
@@ -254,13 +273,16 @@ export function planFills(cands, cur = {}, { day = "" } = {}) {
       if (c.api === "phone2__c" && cur.Phone && same("phone", cur.Phone, c.value)) kind = "same";
     }
     // 最初からチェックを入れるか：空を埋める・追記は入れる。書き換えは「人が欄で選んだ値」かつ「人の項目でない」ときだけ。退職の印はいつも人が選ぶ
-    const on = kind === "same" ? false : c.api === "Retire_check__c" ? false : kind === "update" ? c.src !== "memo" && !F.who : !(c.src === "memo" && MEMO_ASK.has(c.api));
-    out.push({ api: c.api, label: F.label, value, cur: cv == null ? "" : F.type === "append" ? String(cv).slice(0, 80) : String(cv), send, kind, src: c.src, why: c.why || "", on });
+    // アポのヒアリングで本人に確かめた氏名・メール（sure）は、書き換えでも最初からチェックを入れる（画面には SF の今の値と並べて出す）
+    const on = kind === "same" ? false : c.api === "Retire_check__c" ? false : c.sure ? true : kind === "update" ? c.src !== "memo" && !F.who : !(c.src === "memo" && MEMO_ASK.has(c.api));
+    out.push({ api: c.api, label: F.label, value, cur: cv == null ? "" : F.type === "append" ? String(cv).slice(0, 80) : String(cv), send, kind, src: c.src, why: c.why || "", on, ...(c.sure ? { sure: true } : {}) });
   }
-  // 名は姓と同じ人のときだけ最初から入れる（SF の姓「山田」に、受付で聞いた「佐藤 太郎」の名だけ入って「山田 太郎」にならないように）
+  // 名は姓と同じ人のときだけ最初から入れる（SF の姓「山田」に、受付で聞いた「佐藤 太郎」の名だけ入って「山田 太郎」にならないように）。
+  //   アポのヒアリングで姓と名を一緒に聞けたとき（両方 sure）は、同じ人の名なのでそのまま入れる
   const ln = out.find((p) => p.api === "LastName"), fn = out.find((p) => p.api === "FirstName");
-  if (fn && ln && ln.kind === "update") fn.on = false;
-  if (fn && !ln && !isPlaceholderName(cur.LastName, cur.Company)) fn.on = false;
+  if (fn && fn.send === "" && !(ln && ln.kind === "update")) out.splice(out.indexOf(fn), 1);   // 名を消すのは、姓を書き換えるときだけ
+  else if (fn && ln && ln.kind === "update" && !(fn.sure && ln.sure)) fn.on = false;
+  else if (fn && !ln && !isPlaceholderName(cur.LastName, cur.Company)) fn.on = false;
   return out;
 }
 
@@ -272,6 +294,8 @@ export function pickedFields(plan, picks = {}) {
     const on = Object.prototype.hasOwnProperty.call(picks || {}, p.api) ? !!picks[p.api] : p.on;
     if (!on) continue; fields[p.api] = p.send; used.push(p);
   }
+  // 名を消すのは、姓も書き換えるときだけ（姓のチェックを外したのに、名だけ消えないように）
+  if (fields.FirstName === "" && !("LastName" in fields)) { delete fields.FirstName; used.splice(used.findIndex((p) => p.api === "FirstName"), 1); }
   return { fields, used };
 }
 

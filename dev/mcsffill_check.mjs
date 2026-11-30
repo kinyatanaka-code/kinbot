@@ -106,5 +106,15 @@ t("メモから読んだ電話・人数・採用種別は、空の項目でも�
   const by = Object.fromEntries(planFills(readMemo("別の番号 06-1234-5678 の山田さんへ。従業員は約300名。新卒採用"), {}).map((x) => [x.api, x]));
   for (const k of ["phone2__c", "NumberOfEmployees", "recruting_type__c"]) { assert.equal(by[k].kind, "new"); assert.equal(by[k].on, false, k); }
 });
+t("アポのヒアリングの担当者氏名・メールは、SF と違えば最初から書き換える（アポ以外は人がチェックしたときだけ）", () => {
+  const cur = { Company: "A社", LastName: "佐藤", FirstName: "太郎", Email: "old@a.jp" };
+  const apo = pickedFields(planFills(readInputs({ hearing: { name: "山田", mail: "New@a.jp" }, outcome: "apo" }), cur)).fields;
+  assert.deepEqual(apo, { LastName: "山田", FirstName: "", Email: "new@a.jp" });   // 姓だけ聞けたら前の人の名は消す
+  assert.deepEqual(pickedFields(planFills(readInputs({ hearing: { name: "山田 花子" }, outcome: "apo" }), cur)).fields, { LastName: "山田", FirstName: "花子" });
+  assert.deepEqual(pickedFields(planFills(readInputs({ hearing: { name: "佐藤", mail: "OLD@a.jp" }, outcome: "apo" }), cur)).fields, {});   // 同じなら書かない
+  assert.deepEqual(pickedFields(planFills(readInputs({ hearing: { name: "山田", mail: "new@a.jp" }, outcome: "follow" }), cur)).fields, {});
+  assert.deepEqual(pickedFields(planFills(readInputs({ hearing: { name: "山田" }, outcome: "apo" }), cur), { LastName: false }).fields, {});   // 姓を外したら名も消さない
+  assert.deepEqual(pickedFields(planFills(readInputs({ hearing: { name: "ご担当者", mail: "x@neo-career.co.jp" }, outcome: "apo" }), cur)).fields, {});
+});
 t("採用人数の区分", () => { assert.equal(hiresBucket(0), null); assert.equal(hiresBucket(2), "1～2名"); assert.equal(hiresBucket(500), "301名～"); });
 console.log(`\nすべて通りました（${n} 件）`);

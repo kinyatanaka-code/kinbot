@@ -1086,9 +1086,10 @@
     const F = S.fill && S.d && S.fill.leadId === S.d.lead.id ? S.fill : null;
     // 人の判断が要る行（最初はチェックが外れている＝メモから読んだ書き換え・担当者やメールの書き換え）があるときだけ出す。
     //   ほかの行は、いま押したばかりの値をもう一度見せているだけで、記録を下へ押し下げていた（2026-11-23 福井さん）。出さなくても記録すると入る
-    const ask = F ? F.plan.filter((p) => p.kind !== "same" && !p.on) : [];
+    //   アポのヒアリングで SF と違う担当者・メールを書き換える行（sure）は、最初からチェックが入るが、SF の今の値と並べて見せる（外すこともできる。2026-11-30）
+    const ask = F ? F.plan.filter((p) => p.kind !== "same" && (!p.on || (p.sure && p.kind === "update"))) : [];
     if (!F || (!ask.length && !/できませんでした/.test(F.note || ""))) { box.innerHTML = ""; return; }
-    const auto = F.plan.filter((p) => p.kind !== "same" && p.on && fillOn(p)).length;
+    const auto = F.plan.filter((p) => p.kind !== "same" && p.on && fillOn(p) && !ask.includes(p)).length;
     box.innerHTML = `<div class="mcc-fill" aria-label="SF に入れるか選ぶ項目">
       <div class="mcc-fill-h"><b>SF に入れるか選んでください</b><small>チェックした項目だけ SF のリードに入ります${auto ? `（ほかの ${auto}項目は自動で入ります）` : ""}</small></div>
       ${F.note ? `<p class="mcc-note">${esc(F.note)}</p>` : ""}
@@ -1191,7 +1192,8 @@
   }
   function hDefault(k) {
     const L = S.d && S.d.lead; if (!L || !S.f) return ""; const I = L.info || {};
-    if (k === "name") return realNm(S.f.gate.name || (L.gate && L.gate.name)) || realNm(L.person);
+    // 名前は、今日受付で聞いた名前 → SF のリードの今の担当者 → 元のデータの担当者の順（元のデータは古いことが多く、SF と違う名前が入っていた。2026-11-30）
+    if (k === "name") return realNm(S.f.gate.name || (L.gate && L.gate.name)) || realNm(S.d.sfNow && S.d.sfNow.person) || realNm(L.person);
     // ヒアリング欄が空なら、左の欄と同じ順のメール（MOCHICALL で直した値 → SF → 元のデータ）の先頭を入れておく
     if (k === "mail") return (((S.d && S.d.mails) || []).find((m) => m.src !== "hear") || {}).addr || I.email || ((I.contacts || []).find((c) => c.email) || {}).email || "";
     if (k === "tel") return S.f.phone || L.phone || "";
@@ -1223,12 +1225,22 @@
     if (PRI && hShown(PRI) && hv("priority") === PRI.opts[2]) warn.push("エントリー数を増やしたい場合は、今回のサービスでは解決が難しいことを伝え、別の部署を案内してください");
     return { block, warn, budgetBlocked };
   }
+  // ヒアリング欄の担当者氏名・メールが SF のリードと違うときの一言（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合がある」）。
+  //   違うまま気づかずにアポにしないよう、SF の今の値を並べて出す。アポにすると SF の方を書き換える（SF に入るか選ぶ欄でチェックを外せる）
+  const sq = (v) => String(v || "").normalize("NFKC").replace(/[\s様]/g, "").toLowerCase();
+  function sfDiff(k) {
+    const n = S.d && S.d.sfNow; if (!n || (k !== "name" && k !== "mail")) return "";
+    const sv = k === "name" ? n.person : n.email, v = k === "name" ? realNm(hv("name")) : hv("mail").trim();
+    if (!sv || !v) return "";
+    const same = k === "name" ? sq(sv).startsWith(sq(v)) || sq(v).startsWith(sq(sv)) : sq(sv) === sq(v);
+    return same ? "" : `SF と違います（SF：${sv}）`;
+  }
   function hFieldHtml(it) {
     const req = it.group !== "more"; const lab = `${it.no ? `<span class="no">${esc(it.no)}</span>` : ""}${esc(it.label)}${req ? '<span class="mch-req">必須</span>' : ""}`;
     const tip = it.hint ? ` title="${esc(it.hint)}"` : "";
     const labelId = `mccHLabel-${esc(it.k)}`;
     const fromMemo = it.type === "need" ? memoNeed(it.part) : memoValue(it.k);
-    const row = (inner, cls = "") => `<div class="mch-row ${cls}" data-hrow="${esc(it.k)}"${hShown(it) ? "" : " hidden"}${tip}><div><div class="mch-l" id="${labelId}">${lab}</div><small class="mch-from-memo"${fromMemo ? "" : " hidden"}>メモから入力</small></div><div class="mch-v">${inner}</div></div>`;
+    const row = (inner, cls = "") => `<div class="mch-row ${cls}" data-hrow="${esc(it.k)}"${hShown(it) ? "" : " hidden"}${tip}><div><div class="mch-l" id="${labelId}">${lab}</div><small class="mch-from-memo"${fromMemo ? "" : " hidden"}>メモから入力</small>${it.k === "name" || it.k === "mail" ? `<small class="mch-sfdiff" data-sfdiff="${esc(it.k)}"${sfDiff(it.k) ? "" : " hidden"}>${esc(sfDiff(it.k))}</small>` : ""}</div><div class="mch-v">${inner}</div></div>`;
     const labelled = `aria-labelledby="${labelId}"`;
     if (it.type === "need") return row(`<div role="group" ${labelled}>${needChips(it.part)}</div>`);
     if (it.type === "choice" || it.type === "month") {
@@ -1286,6 +1298,7 @@
       const it = HIk(r.dataset.hrow); if (!it) return;
       r.hidden = !hShown(it);
       r.querySelector(".mch-from-memo").hidden = !(it.type === "need" ? memoNeed(it.part) : memoValue(it.k));
+      const sd = r.querySelector("[data-sfdiff]"); if (sd) { const t = sfDiff(it.k); sd.textContent = t; sd.hidden = !t; }
     });
     const st = $("mccHStat"); if (st) st.innerHTML = hStatHtml();
     const an = $("mccApoNeed"); if (an) an.innerHTML = apoNeedHtml();
@@ -2863,7 +2876,19 @@
       csvRemember(table, st);
       importDone(`${r.added}件 足しました${r.banned ? `・アプローチ禁止 ${r.banned}件は外しました` : ""}${r.bad ? `・会社名も電話番号も無い ${r.bad}件は読めませんでした` : ""}${r.nolead ? `。うち ${r.nolead}件は SF のリードIDが無いため、架電結果は SF に書かれません` : ""}${r.sfPhone ? `。電話番号の無い行のうち ${r.sfPhone}件は SF から番号を補いました` : ""}${r.nophone ? `。${r.nophone}件は電話番号が見つからないまま入れました（架電画面の「直す」で入れてください）` : ""}${r.sfError ? `。SF に届かず電話番号を補えませんでした（${r.sfError}）` : ""}`, r);
       drawLists();
-    }, `<label class="mcc-field" style="margin-top:12px">CSV ファイル<input type="file" id="mccCsvF" accept=".csv,.tsv,.txt,text/csv" /></label><div id="mccCsvM"></div><p class="mcc-note" id="mccCsvP" style="margin-top:6px"></p>`);
+    }, `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px"><button type="button" class="mcc-btn" id="mccCsvTpl"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>テンプレート（CSV）をダウンロード</button>
+        <span class="mcc-note" style="margin:0">「会社名」か「電話番号」のどちらかは必須。ほかの列は空でかまいません</span></div>
+      <label class="mcc-field" style="margin-top:12px">CSV ファイル<input type="file" id="mccCsvF" accept=".csv,.tsv,.txt,text/csv" /></label><div id="mccCsvM"></div><p class="mcc-note" id="mccCsvP" style="margin-top:6px"></p>`);
+    // テンプレート：見出しだけの CSV（2026-11-30 福井さん「取り込み CSV のテンプレートを作って」）
+    //   見本の行を入れると、消し忘れたまま架空の会社が取り込まれるので、見出しだけにする。
+    //   見出しは、取り込みでそのまま当たる名前（CSV_FIELDS の re）と、割り振りの条件で読む名前（server/mcseg.js の segOf）にそろえる。
+    //   Excel で開いても文字化けしないよう、先頭に BOM を付けた UTF-8 にする（読むときは BOM を外している）
+    w.querySelector("#mccCsvTpl").addEventListener("click", () => {
+      const head = ["会社名", "電話番号", "担当者名", "リードID", "リードソース", "業種", "住所", "ステージ", "検討開始時期", "更新月", "利用中ATS", "課題感", "従業員数", "役職", "メールアドレス", "Webサイト"];
+      const url = URL.createObjectURL(new Blob(["﻿" + head.join(",") + "\r\n"], { type: "text/csv;charset=utf-8" }));
+      const a = document.createElement("a"); a.href = url; a.download = "MOCHICALL取り込みテンプレート.csv";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
     const box = w.querySelector("#mccCsvM"), p = w.querySelector("#mccCsvP");
     const colName = (i) => st.hasHead ? (table[0][i] || `${i + 1}列目`) : `${i + 1}列目`;
     const firstVal = (i) => { const r = (st.hasHead ? table[1] : table[0]) || []; return r[i] || ""; };
@@ -3537,7 +3562,7 @@
   async function apoView() {
     const box = $("mcApoBox"); if (!box) return;
     if (!APO.items.length) box.innerHTML = `<p class="mca-empty">読み込んでいます…</p>`;
-    try { APO.items = (await api(`/api/mccall/apos?days=${APO.days}`)).items || []; }
+    try { const j = await api(`/api/mccall/apos?days=${APO.days}`); APO.items = j.items || []; APO.fsList = j.fsList || []; }
     catch (e) { box.innerHTML = `<p class="mca-empty">アポを読めませんでした（${esc(e.message)}）。少し待ってから、もう一度アポイントを開いてください。</p>`; return; }
     drawApos();
   }
@@ -3545,15 +3570,15 @@
     const box = $("mcApoBox"); if (!box) return;
     const others = APO.items.some((a) => !a.mine && !a.fsMine);
     const q = APO.q.trim().toLowerCase();
-    const list = APO.items.filter((a) => (!APO.mine || a.mine || a.fsMine) && (!q || `${a.company} ${a.person} ${a.setter} ${a.fs} ${a.list}`.toLowerCase().includes(q)));
+    const list = APO.items.filter((a) => (!APO.mine || a.mine || a.fsMine) && (!q || `${a.company} ${a.person} ${a.email} ${a.setter} ${a.fs} ${a.list}`.toLowerCase().includes(q)));
     const t0 = new Date(); t0.setHours(0, 0, 0, 0);
     const up = list.filter((a) => new Date(a.at) >= t0), past = list.filter((a) => new Date(a.at) < t0).reverse();
     const ico = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17M10 15.5l4.5-4.5 1.5 1.5-4.5 4.5H10z"/></svg>';
     const card = (a, past) => `<div class="mca-card${past ? " past" : ""}">
         <div class="mca-at"><b>${esc(dayHead(a.at))}</b><span>${esc(hhmm(a.at))}</span></div>
         <div class="mca-body"><div class="mca-co" title="${esc(a.company)}">${esc(a.company || "会社名なし")}</div>
-          <div class="mca-sub">${[a.person && `${a.person} 様`, a.phone].filter(Boolean).map(esc).join("　") || "担当者名なし"}</div>
-          <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${a.fs ? `<span class="${a.fsMine ? "me" : ""}">FS ${esc(a.fs)}</span>` : `<span>FS 未定</span>`}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
+          <div class="mca-sub">${[a.person && `${a.person} 様`, a.email, a.phone].filter(Boolean).map(esc).join("　") || "担当者名なし"}</div>
+          <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
           ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}</div>
         ${a.canEdit ? `<button type="button" class="mca-ed" data-apoed="${a.id}" title="カレンダーの予定を直す" aria-label="カレンダーの予定を直す">${ico}</button>` : ""}</div>`;
@@ -3576,6 +3601,30 @@
     box.querySelectorAll(".mca-memo").forEach((m) => m.addEventListener("click", () => m.classList.toggle("open")));
     box.querySelectorAll("[data-apoed]").forEach((b) => b.addEventListener("click", () => editApoEvent(b.dataset.apoed, apoView)));
     box.querySelectorAll("[data-sfl]").forEach((b) => b.addEventListener("click", () => launchApo(b.dataset.sfl)));
+    box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
+  }
+  // 担当 FS の札（2026-11-30 福井さん「アポイント画面で担当 FS を編集できるようにして」）。変えられる人には押せる札にする
+  const penIco = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19h3.5L18 9.5a2.5 2.5 0 0 0-3.5-3.5L5 15.5z"/></svg>';
+  function fsTag(a) {
+    const t = a.fs ? `FS ${a.fs}` : "FS 未定";
+    if (!a.canFs || !(APO.fsList || []).length) return `<span class="${a.fsMine ? "me" : ""}">${esc(t)}</span>`;
+    return `<button type="button" class="mca-fs${a.fsMine ? " me" : ""}" data-apofs="${a.id}" title="担当 FS を変える">${esc(t)}${penIco}</button>`;
+  }
+  // 担当 FS を選び直す。変えると、カレンダーの予定（前の FS の予定を消して新しい FS に作る）・知らせ・SF の商談の所有者（立ち上げ済みなら）もそろえる
+  function changeFs(id) {
+    const a = APO.items.find((x) => String(x.id) === String(id)); if (!a) return;
+    const list = APO.fsList || [];
+    const html = `<p class="mcc-note">${esc(a.company || "")}　${esc(dayHead(a.at))} ${esc(hhmm(a.at))}</p>
+      <div class="mca-fsl" role="radiogroup" aria-label="担当 FS">${list.map((c) => `<label><input type="radio" name="mcaFs" value="${esc(c.email)}" ${c.email === a.fsEmail ? "checked" : ""} /><span>${esc(c.name)}${c.email === a.fsEmail ? "（いまの担当）" : ""}</span>${c.team ? `<small>${esc(c.team)}</small>` : ""}</label>`).join("")}</div>
+      ${a.sf && a.sf.state === "ok" ? '<p class="mcc-note">SF の商談は立ち上げ済みなので、商談の所有者も新しい FS に変えます。</p>' : ""}`;
+    dialog("担当 FS を変える", "前の FS のカレンダーの予定は消し、新しい FS に同じ予定を作って Chat で知らせます。お客様には何も送りません。", "変える", async (w) => {
+      const pick = w.querySelector("input[name=mcaFs]:checked");
+      if (!pick) throw new Error("新しい担当 FS を選んでください");
+      if (pick.value === a.fsEmail) throw new Error("いまの担当と同じです。別の人を選んでください");
+      const r = await post(`/api/mccall/logs/${id}/apo-fs`, { email: pick.value });
+      toast([r.note, ...(r.warn || [])].filter(Boolean).join("／"));
+      apoView();
+    }, html);
   }
   // SF の商談の立ち上げの様子（2026-11-26 福井さん「アポとったら自動で商談立ち上げる」）。
   //   済み＝商談へのリンク／待ち＝自動で立ち上げる時刻／できなかった・昔のアポ＝理由と「立ち上げる」ボタン
