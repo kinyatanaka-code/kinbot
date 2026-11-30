@@ -621,29 +621,36 @@
     const timed = items.filter((x) => x.t != null).sort((a, b) => a.t - b.t);
     return timed[0] || items.find((x) => x.comment || x.name) || null;
   }
+  // 次回は中央のこの1か所だけに出す（2026-11-30 福井さん「次回が3か所に出て、日付も食い違う」）。
+  //   自分たちが記録で決めた次回をいちばんに出す。BALES の次回アクションは、そのあとに誰かがもうかけている（＝済んだ・古い）ものは出さない
+  //   （BALES 側で「済み」にしないまま残った 10/15 の予定が、11/26 の再架電より先に出ていた）
   function nxSummaryHtml(d) {
     if (!d || d.blind) return "";
-    const L = d.lead || {}, nx = balesNext(L.data || {});
-    const text = nx && (nx.reservedAt || nx.comment)
-      ? [nx.reservedAt ? tm(nx.reservedAt) : "", nx.name, nx.comment].filter(Boolean).join("　")
-      : (L.next_why && L.next_why !== "記録した人が決めた時刻" && L.next_why !== "BALES で入れていた次のコールの予定" ? L.next_why : "");
-    // 自分で決めた次回の追いかけ（2026-11-30 福井さん「次回アクションがわかりやすく」）。1週間以内と過ぎたものは赤字
-    if (!text && L.next_why === "記録した人が決めた時刻" && L.next_at) {
+    const L = d.lead || {};
+    if (L.next_why === "記録した人が決めた時刻" && L.next_at) {
       const late = Date.parse(L.next_at) <= Date.now(), soon = Date.parse(L.next_at) - Date.now() <= 7 * 86400e3;
       return `<div class="mcc-sum-nx${late ? " over" : soon ? " soon" : ""}"><small>次回の追いかけ</small>${esc(fuWhen(L.next_at))}・${esc(fuLeft(L.next_at))}</div>`;
     }
+    const lastCall = Math.max(0, ...(d.timeline || []).filter(isCallTl).map((t) => new Date(t.at).getTime()));
+    let nx = balesNext(L.data || {});
+    if (nx && nx.t != null && nx.t <= lastCall) nx = null;
+    const text = nx && (nx.reservedAt || nx.comment)
+      ? [nx.reservedAt ? tm(nx.reservedAt) : "", nx.name, nx.comment].filter(Boolean).join("　")
+      : (L.next_why && L.next_why !== "記録した人が決めた時刻" && L.next_why !== "BALES で入れていた次のコールの予定" ? L.next_why : "");
     return text ? `<div class="mcc-sum-nx"><small>次回</small>${esc(text)}</div>` : "";
   }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
     const sf = d.sf && d.sf.lead ? d.sf.lead : null; const sum = d.sf && d.sf.sum;
-    const sfRows = sf ? Object.entries(sf).filter(([k, v]) => v && !["id", "name", "company", "created", "converted"].includes(k) && /status|owner|失注|課題|検討|更新|利用|現状/i.test(k)).slice(0, 8) : [];
+    // SF の ID（006…・005… の英数字の並び）は人が読めないので出さない（2026-11-30 福井さん「失注商談の所有者が 0052r… と出る」）
+    const isSfId = (v) => /^[0-9a-zA-Z]{15}([0-9a-zA-Z]{3})?$/.test(String(v).trim()) && /\d/.test(v) && /[a-zA-Z]/.test(v);
+    const sfRows = sf ? Object.entries(sf).filter(([k, v]) => v && !isSfId(v) && !["id", "name", "company", "created", "converted"].includes(k) && /status|owner|失注|課題|検討|更新|利用|現状/i.test(k)).slice(0, 8) : [];
     const kv = (o) => o.length ? `<dl class="mcc-kv">${o.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
     const nk = { status: "リードの状態", owner: "SF の所有者" };
-    const data = L.data || {}, nx = !d.blind ? balesNext(data) : null;
-    const nxLabel = nx ? [nx.reservedAt ? tm(nx.reservedAt) : "", nx.name, nx.owner ? `(${nx.owner})` : ""].filter(Boolean).join(" ") : "";
+    // 次回アクションは中央の「次回」だけに出す（左にも出すと、古い予定と新しい予定が並んで迷う）
+    const data = L.data || {};
     const lastCmt = !d.blind ? (data.lastActivityComment || data.lastCalledComment || "") : "";
-    const bales = [["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["次回アクション", nxLabel], ["次回アクションコメント", nx ? nx.comment : ""], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
+    const bales = [["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
@@ -969,7 +976,7 @@
     const act = document.activeElement; const memoFocus = memoEl && act && memoEl.contains(act) ? act : null;
     const caret = memoFocus && memoFocus.selectionStart != null ? [memoFocus.selectionStart, memoFocus.selectionEnd] : null;
     $("mccCenter").innerHTML = `
-      ${P === "person" ? "" : `<div class="mcc-sum"><small>前回</small>${d.summary ? esc(d.summary) : d.blind ? "このリストは過去の履歴を伏せています（あなたの記録はまだありません）" : "この会社に kinbot から架電した記録はまだありません"}${nxSummaryHtml(d)}</div>`}
+      ${P === "person" ? "" : `<div class="mcc-sum"><small>前回</small>${d.summary ? esc(d.lead && d.lead.next_why === "記録した人が決めた時刻" && d.lead.next_at ? String(d.summary).replace(/ → [^→]*に再架電$/, "") : d.summary) : d.blind ? "このリストは過去の履歴を伏せています（あなたの記録はまだありません）" : "この会社に kinbot から架電した記録はまだありません"}${nxSummaryHtml(d)}</div>`}
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
         ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" aria-keyshortcuts="C">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
@@ -2100,8 +2107,9 @@
     //   （2026-11-25 福井さん「メモのあるものだけにしたときにメール配信は除く」。見分け方はサーバーの mchist.js の spokenText と同じ）
     const memoOnly = ls.get("mcc_tl_memo") === "1";
     const isMail = (t) => (t.src !== "kinbot" && /メール|mail|配信|B2BMA|Integration/i.test(`${t.title || ""} ${t.who || ""}`)) || /配信停止|%%unsubscribe%%|^\s*(件名|本文|TO|FROM)\s*[:：]/mi.test(t.text || "");
-    const gs = tlGroups(memoOnly ? d.timeline.filter((t) => t.text && !isMail(t)) : d.timeline);
-    const when = (t) => (t.src === "SF" ? "" : hhmm(t.at));
+    const tl = slimTl(d.timeline);
+    const gs = tlGroups(memoOnly ? tl.filter((t) => t.text && !isMail(t)) : tl);
+    const when = (t) => (t.src === "SF" && !t.timed ? "" : hhmm(t.at));
     let lastDay = "";
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
@@ -2109,7 +2117,7 @@
         ${t.text && n === 1 ? `<div class="t" data-ti="${i}">${esc(t.text)}</div>${t.text.length > 160 || t.text.split("\n").length > 6 ? `<button data-more="${i}">全部見る</button>` : ""}` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
-    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${d.timeline.length}件）</h3>${d.timeline.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
+    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
       ${rows ? `<div class="mcc-tl">${rows}</div>` : `<p class="mcc-note">${d.timeline.length ? "メモのある記録はまだありません。" : "まだやりとりの記録はありません。"}</p>`}`;
     const mo = box.querySelector("#mccTlMemo"); if (mo) mo.addEventListener("click", () => { ls.set("mcc_tl_memo", memoOnly ? "0" : "1"); drawTl(box, closeHistory); });
     box.querySelectorAll("[data-more]").forEach((b) => b.addEventListener("click", () => { const t = box.querySelector(`[data-ti="${b.dataset.more}"]`); t.classList.toggle("open"); b.textContent = t.classList.contains("open") ? "たたむ" : "全部見る"; }));
@@ -2174,6 +2182,37 @@
         <label class="mcc-field">長さ<select class="mcc-sel" id="mccAeMin">${[30, 45, 60, 90, 120].concat([30, 45, 60, 90, 120].includes(mins) ? [] : [mins]).map((m) => `<option value="${m}"${m === mins ? " selected" : ""}>${m}分</option>`).join("")}</select></label></div>
         <label class="mcc-field">本文<textarea id="mccAeBody" style="min-height:320px">${esc(ev.description)}</textarea></label></div>`);
     w.firstElementChild.classList.add("wide");
+  }
+  // 履歴を短くする（2026-11-30 福井さん「MOCHICALL がごちゃごちゃして見にくい」）。表示だけを変え、S.d.timeline（回数の数え方）はそのまま。
+  //   1) SF の「活動：日付__名前」は、開始・終了の時刻・接続状況・BALES の URL まで本文に入っていて1件が10行近くあった。
+  //      題名を「コール結果」、本文を「コールメモ」だけにし、時刻は開始時刻を出す
+  //   2) 同じ架電が BALES（や kinbot）と SF の両方から届いて2件並んでいた。前後2分以内に SF 以外の架電があれば SF のほうを消し、
+  //      残すほうの題名が「コール」だけなら SF のコール結果を借りる（何が起きたかが分かるように）
+  const SF_CALL_FIELD = (txt, label) => { const m = new RegExp(`^${label}\\s*[:：]\\s*(.*)$`, "m").exec(txt); return m ? m[1].trim() : ""; };
+  function slimSfTl(t) {
+    if (t.src !== "SF") return t;
+    const txt = String(t.text || "");
+    if (/^架電：\d{4}-\d{2}-\d{2}_([^_]+)_/.test(t.title || "")) return { ...t, title: `架電：${/^架電：\d{4}-\d{2}-\d{2}_([^_]+)_/.exec(t.title)[1]}` };
+    if (!/コール開始日時\s*[:：]/.test(txt)) return t;
+    const start = SF_CALL_FIELD(txt, "コール開始日時"), res = SF_CALL_FIELD(txt, "コール結果") || SF_CALL_FIELD(txt, "接続状況") || "コール";
+    const lines = txt.split(/\r?\n/), i = lines.findIndex((x) => /^コールメモ\s*[:：]/.test(x.trim()));
+    const memo = i < 0 ? "" : lines.slice(i + 1).filter((x) => !/BALES CLOUD|^https?:\/\//i.test(x.trim())).join("\n").trim();
+    const at = /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}/.test(start) ? new Date(`${start.replace(" ", "T").replace(/T(\d):/, "T0$1:")}:00+09:00`) : null;
+    return { ...t, title: res, text: memo, ...(at && !isNaN(at) ? { at: at.toISOString(), timed: true } : {}), sfCall: true };
+  }
+  function slimTl(tl) {
+    const xs = (tl || []).map((t) => (t.src === "SF" ? slimSfTl(t) : { ...t }));   // 写しを作る（題名を借りても元の記録は変えない）
+    const other = xs.filter((t) => t.src !== "SF" && isCallTl(t));
+    const out = [];
+    for (const t of xs) {
+      if (t.sfCall && t.timed) {
+        const ms = new Date(t.at).getTime();
+        const twin = other.find((o) => Math.abs(new Date(o.at).getTime() - ms) <= 2 * 60e3);
+        if (twin) { if (/^コール$/.test(twin.title || "") && t.title !== "コール") twin.title = t.title; if (!twin.text && t.text) twin.text = t.text; continue; }
+      }
+      out.push(t);
+    }
+    return out;
   }
   // 続いた「応答なし」などは「応答なし×4」の1行にまとめる（同じ行が並んで、中身のある記録が下に隠れていた。2026-11-23 福井さん）。
   //   まとめるのは、届かなかった結果で、本文が自動で足した「次回 〇/〇」だけのもの。並びは新しい順なので、t が最新・last が最古
