@@ -4226,7 +4226,12 @@ export function registerMcCall(app, deps) {
     for (const m of rest) busy.set(m.email, null);
     return members.some((m) => Array.isArray(busy.get(m.email))) ? busy : null;
   }
-  const freeAt = (busy, members, t, mins) => members.filter((m) => { const b = busy.get(m.email); return Array.isArray(b) && !b.some(([bs, be]) => bs < t + mins * 60e3 && be > t); });
+  // FS ごとのアポの長さ（分）。ここに無い人は、今までどおり呼び出し側の長さ（1時間）
+  //   齊藤玲耶さんは45分（2026-11-30 福井さん）。名前の空白・齊/斎/齋の違いで外れないよう、下の名前で見る
+  const FS_APO_MIN = [{ re: /玲耶/, min: 45 }];
+  const fsApoMin = (m, def = 60) => { const n = String((m && m.name) || "").replace(/\s/g, ""); const r = FS_APO_MIN.find((x) => x.re.test(n)); return r ? r.min : def; };
+  // 空き判定も、その FS の長さで見る（45分の人は、後ろ15分に別の予定があっても空きに数える）
+  const freeAt = (busy, members, t, mins) => members.filter((m) => { const b = busy.get(m.email); const mm = fsApoMin(m, mins); return Array.isArray(b) && !b.some(([bs, be]) => bs < t + mm * 60e3 && be > t); });
   // 枠に出す「空いている FS」：自分のチームの FS を出し、自分のチームがだれも空いていないときだけ他チームを otherTeam の印つきで出す
   const slotOut = (t, free0, total, team) => { const j = new Date(t + 9 * 3600e3); const sp = splitFree(free0, team); const free = (sp.useOther ? sp.other : sp.mine).map((m) => m.name);
     return { at: new Date(t).toISOString(), md: `${j.getUTCMonth() + 1}/${j.getUTCDate()}`, dow: "日月火水木金土"[j.getUTCDay()], time: `${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`, band: j.getUTCHours() < 12 ? "午前" : "午後", free, freeN: free.length, total, otherTeam: sp.useOther }; };
@@ -4395,15 +4400,17 @@ export function registerMcCall(app, deps) {
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || !g.apo_at || g.outcome !== "apo") return null;
     const setter = String(g.caller || "").toLowerCase();
-    const start = new Date(g.apo_at), end = new Date(start.getTime() + 60 * 60e3);   // MOCHICALL の候補は1時間枠（/api/mccall/slots と同じ）
+    // MOCHICALL の候補は1時間枠（/api/mccall/slots と同じ）。担当 FS が決まったら、その人の長さ（fsApoMin）に直す
+    const start = new Date(g.apo_at), end60 = new Date(start.getTime() + 60 * 60e3);
     const [names, closers, mySetter, st] = await Promise.all([nameMap(), mcClosers(), mySetterOf(req), getSettings().catch(() => ({}))]);
     const myTeam = mySetter.team;
     const setterName = names.get(setter) || setter;
     const flow = { at: new Date().toISOString(), team: teamLabel(myTeam), warn: [] };
     // 1) 担当の FS
-    let busy = null; try { busy = closers.length ? await busyOf(req, closers, start.toISOString(), end.toISOString()) : null; } catch {}
-    const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < end.getTime() && be > start.getTime()) : null]; }));
+    let busy = null; try { busy = closers.length ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
+    const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
     const fs = mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam);
+    const end = new Date(start.getTime() + (fs ? fsApoMin(fs) : 60) * 60e3);   // 予定・知らせ・案内メールは担当 FS の長さで
     if (fs) flow.fs = { email: fs.email, name: fs.name, team: teamLabel(fs.team), other: !!fs.other, conflict: !!fs.conflict, random: !!fs.random };
     if (fs && fs.random) flow.team = `ランダム→${teamLabel(fs.team) || "チームなし"}`;   // 予定の【アポ獲得】に、くじで決めたチームを出す
     else flow.warn.push(closers.length ? "担当の FS を決められませんでした（あなたのチームが決まっておらず、この時間に空いている FS もいません）。管理者に伝えてください"
@@ -5146,7 +5153,7 @@ export function registerMcCall(app, deps) {
     // 1) カレンダー：今の中身（だれかがカレンダーで直していればその中身）を読み、【担当 FS】の行だけ書き換える
     let cur = null;
     for (const k of ["isEv", "fsEv"]) { const e = f[k]; if (!e || !e.ok || !e.id) continue; try { const s = await getCalendarEventState(e.owner, e.id, e.cal); if (s && s.status !== "cancelled") { cur = s; break; } } catch {} }
-    const start = new Date((cur && cur.start) || g.apo_at); const end = cur && cur.end ? new Date(cur.end) : new Date(start.getTime() + 60 * 60e3);
+    const start = new Date((cur && cur.start) || g.apo_at); const end = cur && cur.end ? new Date(cur.end) : new Date(start.getTime() + fsApoMin(c) * 60e3);   // 予定が読めないときは新しい FS の長さ
     const { person } = apoContact(g);
     let desc = cur ? calText(cur.description) : `${APO_MARK}（SHOWIN の MOCHICALL のアポ獲得から）\n\n会社：${g.company || "（なし）"}${person ? `\n担当：${person}様` : ""}`;
     desc = /【担当 FS】[^\n]*/.test(desc) ? desc.replace(/【担当 FS】[^\n]*/, fsLine(fs)) : `${desc}\n${fsLine(fs)}`;
