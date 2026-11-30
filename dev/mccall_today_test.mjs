@@ -539,6 +539,48 @@ await t("総数300件：BALES の所有者のままの会社も数え、超え�
   assert.equal(await card(), 300);
 });
 
+// ---------- CSV の次回アクションを追いかけへ（2026-11-30 福井さん「趙さんの BALES の次回アクションリストを趙の追いかけリストにすべて追加」） ----------
+await t("CSV の次回アクション：未完了のいちばん早い日時／全部完了なら最後の予定／90日より前は今。下見は変えず、実行で追いかけになり、2回目も増えない", async () => {
+  const CHO = INTERNS[1].email, CF = "csv:追いかけ試験";
+  const jstStr = (ms) => { const d = new Date(ms + 9 * 3600e3); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  const day = 86400e3, base0 = Math.floor(Date.now() / 60000) * 60000, FUT = base0 + 3 * day, PAST = base0 - 10 * day, OLD = base0 - 200 * day;
+  await q(`INSERT INTO mochica_bales_lists (list_key, name, src, status, cols, run_at) VALUES ($1,'次回アクションCSV','csv','done',$2,now() - interval '1 day')`, [CF, JSON.stringify([{ key: "companyName" }])]);
+  // 主のリストに同じ会社（BALES の ID で照らす）があり、MOCHICALL では保管のリストにいる
+  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot) VALUES ($1,'cf1',$2,$3,2)`, [LK, JSON.stringify({ companyName: "株式会社 CSV追い1", companyTel1: "03-7777-0001", operatorName: "趙", callTargetId: "B1" }), run]);
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,'株式会社 CSV追い1','03-7777-0001')`, [STOCK, `${LK}|cf1`]);
+  const RW = [
+    ["r1", { "システム管理情報：ID": "B1", companyName: "株式会社 CSV追い1", companyTel1: "03-7777-0001", "次のアクション1：予定日時": jstStr(FUT), "次のアクション1：アクション名": "コール", "次のアクション2：予定日時": jstStr(PAST), "次のアクション2：完了日時": jstStr(PAST) }],
+    ["r2", { "システム管理情報：ID": "B2", companyName: "株式会社 CSV追い2", companyTel1: "03-7777-0002", "次のアクション1：予定日時": jstStr(PAST), "次のアクション1：完了日時": jstStr(PAST), "次のアクション2：予定日時": jstStr(PAST - day), "次のアクション2：完了日時": jstStr(PAST - day) }],
+    ["r3", { "システム管理情報：ID": "B3", companyName: "株式会社 CSV追い3", companyTel1: "03-7777-0003" }],
+    ["r4", { "システム管理情報：ID": "B4", companyName: "株式会社 CSV追い4", companyTel1: "03-7777-0004", "次のアクション1：予定日時": jstStr(OLD) }],
+  ];
+  const crun = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [CF])).rows[0].run_at;
+  for (const [k, d] of RW) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,$2,$3,$4)`, [CF, k, JSON.stringify({ "リード関連情報：リード所有者": "趙", ...d }), crun]);
+  const url = `/api/mccall/csv-followup?list=${encodeURIComponent(CF)}&to=${encodeURIComponent(CHO)}`;
+  await assert.rejects(() => call(MORI, "GET", url), /403/);
+  const lead = async (co) => (await q(`SELECT c.assigned_to, c.next_at, c.next_why, l.stock FROM mc_call_leads c JOIN mc_call_lists l ON l.id=c.list_id WHERE c.company=$1 AND c.dup_of IS NULL`, [co])).rows;
+  const dry = await call(A, "GET", url);
+  assert.equal(dry.rows, 4); assert.equal(dry.tally.noDate, 1, JSON.stringify(dry.tally)); assert.equal(dry.tally.clamped, 1, JSON.stringify(dry.tally));
+  assert.equal((await lead("株式会社 CSV追い1"))[0].assigned_to, null, "下見で変わった");
+  assert.equal((await lead("株式会社 CSV追い2")).length, 0, "下見で入った");
+  const j = await call(A, "POST", url);
+  assert.equal(j.tally.added, 2, JSON.stringify(j.tally));
+  const [a1] = await lead("株式会社 CSV追い1");
+  assert.equal(a1.assigned_to, CHO); assert.equal(a1.next_why, "記録した人が決めた時刻"); assert.equal(new Date(a1.next_at).getTime(), FUT); assert.equal(a1.stock, false, "保管のリストから移していない");
+  const [a2] = await lead("株式会社 CSV追い2");
+  assert.equal(new Date(a2.next_at).getTime(), PAST, "全部完了のときは最後の予定"); assert.equal(a2.assigned_to, CHO);
+  const [a4] = await lead("株式会社 CSV追い4");
+  assert.ok(Math.abs(new Date(a4.next_at).getTime() - Date.now()) < 5 * 60e3, "90日より前が今になっていない");
+  assert.equal((await lead("株式会社 CSV追い3")).length, 0, "日時の無い行が入った");
+  // 趙さんの追いかけ（MOCHICALL の追いかけの一覧）に出る：期限切れ2件（r2・r4）と1週間以内1件（r1）
+  const fu = await call(CHO, "GET", "/api/mccall/followups");
+  const cos = fu.items.map((x) => x.company).sort();
+  assert.deepEqual(cos.filter((c) => c.startsWith("株式会社 CSV追い")), ["株式会社 CSV追い1", "株式会社 CSV追い2", "株式会社 CSV追い4"], JSON.stringify(cos));
+  const j2 = await call(A, "POST", url);
+  assert.ok(!j2.tally.added, JSON.stringify(j2.tally));
+  assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE company LIKE '株式会社 CSV追い%'`)).rows[0].count, 3);
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

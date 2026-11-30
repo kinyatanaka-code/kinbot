@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSV の次回アクションを追いかけへ</title>
+<!-- BALES から書き出した次回アクションの CSV を、1人の MOCHICALL の「追いかけ」に入れる管理者の画面（2026-11-30 福井さん）。
+     ?list=<CSV のリストの印>&to=<入れる人のメール> で開く。開くと下見だけを読み、「追いかけに入れる」を押したときだけ入れる。何度押しても増えない -->
+<style>
+  body { margin: 0; background: #f6f8f7; color: #1f2a27; font: 14px/1.6 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; color: #0d5b47; margin: 4px 0 12px; }
+  .card { background: #fff; border: 1px solid #dfe8e4; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; overflow-x: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .kpi { background: #eef7f3; border-radius: 10px; padding: 6px 12px; } .kpi b { font-size: 18px; color: #0d5b47; }
+  button { background: #1d9e75; color: #fff; border: 0; border-radius: 10px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  button:disabled { background: #9bb8ad; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; } th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eef2f0; vertical-align: top; }
+  th { color: #5b6b66; font-weight: 600; } .note { color: #5b6b66; font-size: 12px; } .err { color: #b42318; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CSV の次回アクションを MOCHICALL の追いかけへ</h1>
+  <div class="card note">CSV の「次のアクションN：予定日時」のうち、終わっていない予定のいちばん早い日時（全部終わっていれば最後の予定）を、入れる人の追いかけ（本人が決めた掛け直し）にします。
+    90日より前の日時は今にします。CSV より後に MOCHICALL で本人が決めた追いかけはそのまま残します。</div>
+  <div class="card"><div class="row" id="kpi">読み込み中…</div>
+    <p><button id="go" disabled>追いかけに入れる</button> <span id="msg" class="note" role="status"></span></p></div>
+  <div class="card"><table><thead><tr><th>会社</th><th>BALES の ID</th><th>所有者</th><th>BALES の日時</th><th>アクション</th><th>追いかけの日時</th><th>前の担当</th><th>どうするか</th></tr></thead><tbody id="tb"></tbody></table></div>
+</main>
+<script>
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const jst = (iso) => { if (!iso) return ""; const d = new Date(new Date(iso).getTime() + 9 * 3600e3); return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+const qs = new URLSearchParams(location.search), list = qs.get("list") || "", to = qs.get("to") || "";
+const LABEL = { set: "追いかけにする", reassigned: "担当を付け替えて追いかけに", added: "新しく入れる", keptNewer: "MOCHICALL の新しい追いかけを残す", clamped: "90日より前→今に",
+  done: "MOCHICALL で終わっている", banned: "アプローチ禁止", noDate: "日時が無い", same: "同じ会社", careermixer: "キャリミキ", fail: "入れられない" };
+function draw(j) {
+  document.title = j.run ? "追いかけに入れた" : "追いかけの下見";
+  const at = j.list && j.list.at ? new Date(j.list.at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "";
+  document.getElementById("kpi").innerHTML = [["CSV", `${esc(j.list && j.list.name)}（${esc(at)}）`], ["入れる人", esc(j.to)], ["行", j.rows]]
+    .concat(Object.entries(j.tally || {}).map(([k, v]) => [LABEL[k] || k, v])).map(([k, v]) => `<div class="kpi">${k} <b>${v}</b></div>`).join("");
+  document.getElementById("tb").innerHTML = (j.items || []).map((x) => `<tr><td>${esc(x.company)}</td><td>${esc(x.bid)}</td><td>${esc(x.owner)}</td><td>${esc(jst(x.balesAt))}</td>
+    <td>${esc(x.action || "")}${x.from ? `<div class="note">${esc(x.from)}</div>` : ""}</td><td>${esc(jst(x.next))}${x.clamped ? '<div class="note">90日より前のため今に</div>' : ""}</td>
+    <td>${esc(x.prevTo || "")}</td><td>${esc(x.how)}</td></tr>`).join("");
+}
+async function call(run) {
+  const r = await fetch(`/api/mccall/csv-followup?list=${encodeURIComponent(list)}&to=${encodeURIComponent(to)}`, { method: run ? "POST" : "GET" });
+  const j = await r.json().catch(() => ({ error: `読めませんでした（${r.status}）` }));
+  if (!r.ok || j.error) throw new Error(j.error || `失敗しました（${r.status}）`);
+  return j;
+}
+const go = document.getElementById("go"), msg = document.getElementById("msg");
+call(false).then((j) => { draw(j); go.disabled = false; msg.textContent = "下見です。まだ何も変えていません"; })
+  .catch((e) => { document.title = "追いかけの下見：失敗"; document.getElementById("kpi").innerHTML = `<span class="err">${esc(e.message)}</span>`; });
+go.onclick = async () => {
+  go.disabled = true; msg.textContent = "入れています…";
+  try { const j = await call(true); draw(j); msg.textContent = "追いかけに入れました"; }
+  catch (e) { document.title = "追いかけ：失敗"; msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; go.disabled = false; }
+};
+</script>
+</body>
+</html>

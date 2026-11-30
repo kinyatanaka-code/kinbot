@@ -2451,14 +2451,15 @@ export function registerMcCall(app, deps) {
         out.updated += x.rowCount;
       }
       // 手持ちが上限を超えている人：引き継ぎで渡した分から、優先の低い順（BALES でナーチャリングでなくなったもの → 次回アクションだけ → … ）に担当を外す。
-      //   今日の分・今日かけるリスト・本人が決めた掛け直し（先の予定）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
+      //   今日の分・今日かけるリスト・本人が決めた掛け直し（追いかけ）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
+      //   追いかけは期限を過ぎたものも外さない（2026-11-30：期限切れの追いかけこそ「緊急」で本人に出すもので、担当を外すと一覧から消えてしまうため）
       out.trimmed = [];
       const nm = await nameMap();
       for (const [e, n] of await mcHoldCounts()) {
         if (n <= HOLD_N) continue;
         const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
             WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
-              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_at > now() AND c.next_why = $4)
+              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4)
               AND NOT (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes')
               AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND lower(g.caller) = $2 AND g.created_at >= now() - interval '14 days')`,
           [BIZ, e, day, WHY_HUMAN])).rows.map((r) => r.id);
@@ -2769,6 +2770,89 @@ export function registerMcCall(app, deps) {
     if (run) console.log(`[mccall] Bales の営業フォローを引き継いだ：${added + moved}件（新しく ${added}・移した ${moved}）by ${me(req)}`);
     res.json(out);
   }));
+
+  // BALES から書き出した CSV（次回アクションのリスト）を、1人の MOCHICALL の「追いかけ」に入れる（2026-11-30 福井さん
+  //   「202611251327_leadList_utf-8_full は全件趙さんの BALES での次回アクションリスト。BALES の次回アクション日時を読み取って趙の追いかけリストにすべて追加」）。
+  //   追いかけ＝本人が担当で、人が決めた掛け直し（WHY_HUMAN）の時刻が付いているリード（/api/mccall/followups・SHOBO の追いかけリストと同じ決まり）。
+  //   CSV の列は「次のアクションN：予定日時／完了日時」（BALES の画面の書き出し）で、主のリストの nextActions.N とは名前が違うため、ここで読む。
+  //   日時：終わっていない予定のいちばん早いもの。全部終わっていれば、いちばん新しい予定（＝最後に決めた次回）。
+  //   90日より前の日時は追いかけの一覧に出ないので、今にする（すぐ「期限切れ」として目に入るように）。
+  //   MOCHICALL のリードは、主のリストの同じ会社（BALES の ID で照らす）→ CSV の行 → 新しく入れる、の順で探す。
+  //   CSV より後に MOCHICALL で本人が決めた追いかけがあれば、そちらが新しいので上書きしない。
+  //   GET＝下見（何も変えない）、POST＝入れる。何度押しても同じリードは増えない
+  async function csvFollowup(req, run) {
+    const listKey = String(req.query.list || ""), to = String(req.query.to || "").trim().toLowerCase();
+    if (!listKey || !/@/.test(to)) return { status: 400, body: { error: "list（CSV のリストの印）と to（入れる人のメール）を付けてください" } };
+    const lst = (await P().query(`SELECT list_key, name, run_at, src FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0];
+    if (!lst) return { status: 404, body: { error: "そのリストがありません" } };
+    const bm = await balesMain();
+    const mainAt = bm ? ((await P().query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [bm.listKey])).rows[0] || {}).run_at : null;
+    const rows = (await P().query(`SELECT row_key, data, hot, sf->'lead'->>'id' AS lid FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 ORDER BY row_key`, [listKey, lst.run_at])).rows;
+    const hid = run ? await handoverList() : (((await P().query(`SELECT id FROM mc_call_lists WHERE handover_src AND NOT closed AND biz=$1 LIMIT 1`, [BIZ])).rows[0] || {}).id || 0);
+    if (hid == null) return { status: 409, body: { error: `「${HANDOVER_LIST_NAME}」が閉じています` } };
+    await banListOrStop();   // 下見でもアプローチ禁止を数えられるように読む
+    const csvAt = lst.run_at ? new Date(lst.run_at).getTime() : Date.now();
+    const now = Date.now(), staleMs = STALE_NEXT_DAYS * 86400e3;
+    const jst = (s) => { const m = String(s || "").match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})/); if (!m) return NaN;
+      return Date.parse(`${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}T${m[4].padStart(2, "0")}:${m[5]}:00+09:00`); };
+    const pickNext = (d) => {
+      const acts = [];
+      for (let i = 1; i <= 30; i++) { const t = jst(d[`次のアクション${i}：予定日時`]); if (!Number.isFinite(t)) continue;
+        acts.push({ t, done: String(d[`次のアクション${i}：完了日時`] || "").trim() !== "", name: String(d[`次のアクション${i}：アクション名`] || "") }); }
+      const open = acts.filter((a) => !a.done).sort((a, b) => a.t - b.t);
+      if (open.length) return { ...open[0], how: "未完了の予定" };
+      const last = acts.sort((a, b) => b.t - a.t)[0];
+      return last ? { ...last, how: "全部完了（最後の予定）" } : null;
+    };
+    const tally = {}, items = []; const tick = (k) => { tally[k] = (tally[k] || 0) + 1; };
+    const lids = new Set();
+    for (const r of rows) {
+      const d = r.data || {}, f = fromBales(d), bid = String(d["システム管理情報：ID"] || d.callTargetId || "").trim();
+      const it = { company: f.company, bid, owner: String(d["リード関連情報：リード所有者"] || d.operatorName || "") };
+      const nx = pickNext(d);
+      if (!nx) { it.how = "次のアクションの日時が無い"; tick("noDate"); items.push(it); continue; }
+      let at = nx.t; it.balesAt = new Date(nx.t).toISOString(); it.action = nx.name; it.from = nx.how;
+      if (now - at > staleMs) { at = now; it.clamped = true; tick("clamped"); }
+      if (approachBanHitSync({ company: f.company, phone: f.phone, leadId: r.lid })) { it.how = "アプローチ禁止のため入れない"; tick("banned"); items.push(it); continue; }
+      // MOCHICALL のリードを探す：主のリストの同じ BALES の ID の行 → CSV の行
+      const sks = [];
+      if (bm && mainAt && bid) for (const m of (await P().query(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 AND data->>'callTargetId'=$3`, [bm.listKey, mainAt, bid])).rows) sks.push(`${bm.listKey}|${m.row_key}`);
+      sks.push(`${listKey}|${r.row_key}`);
+      let id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key = ANY($1) ORDER BY (dup_of IS NULL) DESC, id LIMIT 1`, [sks])).rows[0] || {}).id || null;
+      if (!id && run) {
+        const x = await addLeadUnique({ list_id: hid, src: "bales", src_key: sks[sks.length - 1], company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot,
+          assigned_to: to, next_at: new Date(at), next_why: WHY_HUMAN }, { data: d });
+        if (x.added) { lids.add(x.id); it.how = "新しく入れた"; tick("added"); it.next = new Date(at).toISOString(); items.push(it); continue; }
+        if (x.banned) { it.how = "アプローチ禁止のため入れない"; tick("banned"); items.push(it); continue; }
+        if (x.dup && x.dup.lead_id) id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE id=$1`, [x.dup.lead_id])).rows[0] || {}).id || null;
+        if (!id) { it.how = `入れられない（${(x.dup && x.dup.kind) || "形"}）`; tick("fail"); items.push(it); continue; }
+      }
+      if (!id) { it.how = "新しく入れる"; tick("added"); it.next = new Date(at).toISOString(); items.push(it); continue; }   // 下見
+      if (lids.has(id)) { it.how = "同じ会社がほかの行で入った"; tick("same"); items.push(it); continue; }
+      lids.add(id);
+      const c = (await P().query(`SELECT c.done, c.assigned_to, c.next_at, c.next_why, c.last_at, c.list_id, l.stock, l.closed, l.product
+        FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.id=$1`, [id])).rows[0];
+      it.leadId = id; it.prevTo = c ? c.assigned_to || "" : ""; it.prevNext = c && c.next_at ? new Date(c.next_at).toISOString() : "";
+      if (!c) { it.how = "リードが見つからない"; tick("fail"); items.push(it); continue; }
+      if (c.done) { it.how = "MOCHICALL で終わっている（アポ・お断りなど）"; tick("done"); items.push(it); continue; }
+      if (c.product === "careermixer") { it.how = "キャリミキのリスト"; tick("careermixer"); items.push(it); continue; }
+      const mine = String(c.assigned_to || "").toLowerCase() === to;
+      if (mine && c.next_why === WHY_HUMAN && c.next_at && c.last_at && new Date(c.last_at).getTime() > csvAt) {
+        it.how = "CSV より後に MOCHICALL で決めた追いかけを残す"; it.next = it.prevNext; tick("keptNewer"); items.push(it); continue; }
+      //   トークの無いリスト（保管・BALES：すべてのリード）・閉じたリストにあると「かける」から出せないので、引き継ぎのリストへ移す
+      const cl = await listsWithTalk([c.list_id]);
+      const move = !!(c.stock || c.closed || !cl.has(c.list_id));
+      if (run) await P().query(`UPDATE mc_call_leads SET assigned_to=$2, next_at=$3, next_why=$4,
+          talk_label = CASE WHEN $5::int IS NULL THEN talk_label ELSE NULL END, list_id = COALESCE($5::int, list_id)
+        WHERE id=$1 AND NOT done AND ${NOT_IN_CM()}`, [id, to, new Date(at), WHY_HUMAN, move && hid ? hid : null]);
+      it.next = new Date(at).toISOString(); it.how = `${run ? "追いかけにした" : "追いかけにする"}${mine ? "" : "（担当を付け替え）"}${move ? "・引き継ぎのリストへ移す" : ""}`;
+      tick(mine ? "set" : "reassigned"); items.push(it);
+    }
+    if (run) console.log(`[mccall] CSV の次回アクションを追いかけに入れた：${lst.name} → ${to}（${JSON.stringify(tally)}）by ${me(req)}`);
+    return { status: 200, body: { ok: true, run, list: { key: listKey, name: lst.name, at: lst.run_at }, to, rows: rows.length, tally, items } };
+  }
+  app.get("/api/mccall/csv-followup", adminOnly(async (req, res) => { const x = await csvFollowup(req, false); res.status(x.status).json(x.body); }));
+  app.post("/api/mccall/csv-followup", adminOnly(async (req, res) => { const x = await csvFollowup(req, true); res.status(x.status).json(x.body); }));
 
   let shiftCache;
   function shiftWindows() {
