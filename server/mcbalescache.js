@@ -48,7 +48,7 @@ export async function balesMemo(key, fn) {
 // リスト管理の中身が変わったとき：控えを全部捨てる
 export function balesMemoClear() { gen++; memo.clear(); }
 // 中身を変える書き込みか（GET 以外）。見張り（feeds）・下見（preview）・テストは件数を変えないので外す
-const WRITE_RE = /^\/api\/(mochica\/bales\/(?!feeds)|mccall\/(bales|from-bales|flow\/assign\/(run|undo)|today-mode|callable-import|nurture-handover|sources\/distribute|lists\/[^/]+\/(assign|from-bales|move)|mql\/refresh|cuts\/saved|junk-leads|stage-norm|apo\/run))/;
+const WRITE_RE = /^\/api\/(mochica\/bales\/(?!feeds)|mccall\/(bales|from-bales|flow\/assign\/(run|undo)|today-mode|callable-import|nurture-handover|sources\/distribute|lists\/[^/]+\/(assign|from-bales|move)|mql\/refresh|cuts\/saved|junk-leads|stage-norm|apo\/run|sf-link\/(fix|undo)|sf-report\/import))/;
 export function balesMemoMiddleware(req, res, next) {
   if (req.method !== "GET" && WRITE_RE.test(req.path)) {
     // 書く前と、書き終わったあとの両方で捨てる（書いている途中に数え直した古い答えを残さないため）

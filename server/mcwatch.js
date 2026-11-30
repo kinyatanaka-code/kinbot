@@ -377,8 +377,12 @@ export async function tick() {
       await run("コールのペース", () => checkPace());
     }
     await run("週次のまとめ", () => checkWeekly());
+    for (const j of _jobs) await run(j.name, j.fn);
   } finally { _running = false; }
 }
+// ほかの決まった時刻の知らせ（朝の目標：mcgoal.js など）を、この10分ごとの見回りに乗せる（自動で回る処理を増やさないため）
+const _jobs = [];
+export function addWatchJob(name, fn) { if (!_jobs.some((j) => j.name === name)) _jobs.push({ name, fn }); }
 
 // mccall.js の registerMcCall から呼ぶ（道具を受け取り、10分ごとの見張りを始める）
 export function startMcWatch(ctx, { timer = true } = {}) {

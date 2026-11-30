@@ -117,6 +117,8 @@
       ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-atsest></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
+      ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
+      ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
       <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
       <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に先頭${nf(d.limit || 50)}件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span><span style="flex:1"></span>
@@ -129,6 +131,8 @@
     root.querySelectorAll("[data-fillu]").forEach((b) => b.addEventListener("click", () => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); }));
     root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
+    const kb = root.querySelector("[data-linkfix]"); if (kb) linkfix.draw(kb);
+    const rb = root.querySelector("[data-sfrep]"); if (rb) sfrep.draw(rb);
     const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
     const ab = root.querySelector("[data-atsest]"); if (ab) atsest.draw(ab);
     const again = () => { keep(); render(root); };
@@ -341,6 +345,122 @@
         try { await post("/api/mccall/sf-launch/link", {}); st = { ...(st || {}), link: { running: true, last: lk.last } }; draw(el); poll(); } catch (er) { alert("始められませんでした：" + er.message); draw(el); }
       });
       box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await post("/api/mccall/sf-launch/stop", {}); } catch {} poll(); });
+    }
+    return { draw };
+  })();
+  // ---- SF の紐づけを直す（2026-12-01 福井さん・第3段）：切れている・ずれている・重複している結びつきを見つけて直す。中身は server/mclinkfix.js ----
+  //   調べる（SF は読むだけ）→ 自動で直せるもの（電話と会社名が同じ SF のリードが1つに決まる・ID の形がおかしい）は1回押すだけ →
+  //   迷うものは1件ずつ「付け替える／外す／このままでよい／重複として止める」を選ぶ。直した回ごとに元に戻せる
+  const linkfix = (() => {
+    let d = null, busy = false, err = "", el = null, open = false, msg = "";
+    const pick = {};   // リードの id → 選んだ動き
+    const ACT = { relink: "候補に付け替える", link: "候補に結びつける", unlink: "外す（立ち上げの対象に戻す）", ok: "このままでよい", dup: "重複として止める（あとから入った方）", fixid: "ID を直す" };
+    async function load(fresh) {
+      busy = true; err = ""; draw(el);
+      try { d = await api(`/api/mccall/sf-link${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = false; draw(el);
+    }
+    //   時刻はサーバーが世界標準時（ISO）で返すので、日本時間に直して出す
+    const jst = (v) => { const t = Date.parse(v || ""); return Number.isFinite(t) ? new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : ""; };
+    const sfId = (id) => (id ? `<code title="SF の ID">${esc(String(id).slice(0, 15))}</code>` : "");
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>SF の紐づけを直す<small class="mc-note" style="margin-left:6px">管理者だけ・MOCHICALL のリードと SF のリードの結びつきが切れている・ずれている・重複しているものを直す</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-kopen>調べる（SF には書きません）</button><span class="mc-note">SF に無いリード・会社が合わないリード・Mochica 以外のリード・2社で同じリード・結びついていないのに SF にあるリードを数えます（SF の索引を読むので1〜2分かかることがあります）</span></div>`;
+        box.querySelector("[data-kopen]").addEventListener("click", () => { open = true; load(false); }); return; }
+      if (busy && !d) { box.innerHTML = `${head}<div class="mc-note">調べています…（SF の Mochica リードと取引先を読んでいます）</div>`; return; }
+      if (err && !d) { box.innerHTML = `${head}<div class="ct-lerr">調べられませんでした：${esc(err)}　SF の連携を確かめてから、もう一度押してください。</div><button type="button" class="mt-btn ghost" data-kre>もう一度</button>`;
+        box.querySelector("[data-kre]").addEventListener("click", () => load(true)); return; }
+      const L = d.labels || {}; const c = d.count || {};
+      const kinds = Object.keys(L).map((k) => ({ k, a: c[`${k}:auto`] || 0, r: c[`${k}:review`] || 0 })).filter((x) => x.a || x.r);
+      const review = (d.items || []).filter((x) => !x.auto); const auto = (d.items || []).filter((x) => x.auto);
+      const opts = (x) => { const a = []; if (x.to) a.push(x.kind === "unlinked" ? "link" : "relink"); if (x.cur && x.kind !== "dup") a.push("unlink"); if (x.kind === "dup") a.push("dup"); a.push("ok");
+        return `<select class="ct-inp" data-kpick="${x.id}" aria-label="${esc(x.company)} の直し方"><option value="">選ぶ</option>${a.map((v) => `<option value="${v}"${pick[x.id] === v ? " selected" : ""}>${esc(ACT[v])}</option>`).join("")}</select>`; };
+      const runs = (d.runs || []).filter((r) => r.n);
+      box.innerHTML = `${head}
+        <div class="ct-row"><span class="mc-note">調べた時刻 ${esc(jst(d.at))}・MOCHICALL のリード ${nf(d.leads)}件・SF の Mochica リード ${nf(d.sf && d.sf.leads)}件と取引先 ${nf(d.sf && d.sf.accts)}件で照合</span><span style="flex:1"></span>
+          <button type="button" class="mt-btn ghost" data-kre ${busy ? "disabled" : ""}>${busy ? "調べ直しています…" : "調べ直す"}</button></div>
+        <div class="ct-lgrid">${kinds.map((x) => `<div class="ct-lc ${x.r ? "part" : "ok"}"><span>${esc(L[x.k])}</span><b>${nf(x.a + x.r)}</b><small style="white-space:nowrap">${x.a ? `自動 ${nf(x.a)}` : ""}${x.a && x.r ? "・" : ""}${x.r ? `要確認 ${nf(x.r)}` : ""}</small></div>`).join("") || '<div class="mc-note">直すものはありません。</div>'}</div>
+        ${auto.length ? `<div class="ct-row"><button type="button" class="mt-btn" data-kauto>自動で直せるもの ${nf(auto.length)}件を直す</button><span class="mc-note">電話と会社名が同じ SF の Mochica リードが1つに決まるもの・ID の形がおかしいものだけ。コンバート済み・アプローチ禁止のリードには結びつけません。あとから元に戻せます</span></div>
+          <details class="ct-ldet"><summary>自動で直す中身（先頭 50件）</summary><div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>いま</th><th>直し方</th></tr></thead><tbody>${auto.slice(0, 50).map((x) => `<tr><td>${esc(x.company)}</td><td>${esc(x.list)}</td><td>${sfId(x.cur) || "なし"}</td><td>${esc(x.why)}${x.to ? `（${sfId(x.to)}）` : ""}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+        ${review.length ? `<div class="ct-sub">要確認 ${nf(review.length)}件（1件ずつ選んで「選んだものを直す」）${d.more ? `・ほか ${nf(d.more)}件は直したあとに出ます` : ""}</div>
+          <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>いまの SF</th><th>わけ・候補</th><th>直し方</th></tr></thead><tbody>${review.slice(0, 300).map((x) => `<tr><td>${esc(x.company)}<br><small>${esc(x.phone)}</small></td><td>${esc(x.list)}</td><td>${sfId(x.cur) || "なし"}${x.now ? `<br><small>${esc(x.now.company)}</small>` : ""}</td>
+            <td>${esc(x.why)}${x.hit ? `<br><small>候補：${sfId(x.hit.id)} ${esc(x.hit.company)}</small>` : ""}</td><td>${opts(x)}</td></tr>`).join("")}</tbody></table></div>
+          <div class="ct-row"><button type="button" class="mt-btn" data-kmanual disabled>選んだものを直す</button><span class="mc-note">付け替える先は、直す前に SF で確かめます（コンバート済み・禁止・Mochica 以外なら直しません）。「外す」と SF にリードを作る区画の対象に戻ります</span></div>` : ""}
+        ${msg ? `<div class="mc-note">${esc(msg)}</div>` : ""}
+        ${runs.length ? `<details class="ct-ldet"><summary>直した回（元に戻せます）</summary>${runs.map((r) => `<div class="ct-row"><span class="mc-note">${esc(jst(r.at))}・${r.how === "auto" ? "自動" : "選んで"}・${nf(r.n)}件・${esc(String(r.by_user || "").split("@")[0])}${r.undone_at ? "・元に戻した" : ""}</span>${!r.undone_at && r.live ? `<button type="button" class="mt-btn ghost" data-kundo="${r.id}">この回を元に戻す</button>` : ""}</div>`).join("")}</details>` : ""}`;
+      box.querySelector("[data-kre]")?.addEventListener("click", () => load(true));
+      const mb = box.querySelector("[data-kmanual]");
+      const sync = () => { if (mb) mb.disabled = !Object.values(pick).some(Boolean); };
+      box.querySelectorAll("[data-kpick]").forEach((s) => s.addEventListener("change", () => { pick[s.dataset.kpick] = s.value; sync(); })); sync();
+      box.querySelector("[data-kauto]")?.addEventListener("click", async (e) => {
+        if (!confirm(`${auto.length}件の結びつきを自動で直します（MOCHICALL の中だけ。SF には書きません）。あとから「この回を元に戻す」で戻せます。よろしいですか？`)) return;
+        e.currentTarget.disabled = true;
+        try { const r = await post("/api/mccall/sf-link/fix", { auto: true }); msg = `直しました：${r.done}件${r.skipped ? `（調べたあとに変わっていた ${r.skipped}件は触りませんでした）` : ""}`; await load(false); }
+        catch (er) { alert("直せませんでした：" + er.message); draw(el); }
+      });
+      mb?.addEventListener("click", async () => {
+        const items = Object.entries(pick).filter(([, v]) => v).map(([id, action]) => { const x = review.find((y) => String(y.id) === String(id)) || {}; return { id: +id, action, to: x.to }; });
+        if (!items.length) return; mb.disabled = true;
+        try { const r = await post("/api/mccall/sf-link/fix", { items }); for (const k of Object.keys(pick)) delete pick[k]; msg = `直しました：${r.done}件${r.skipped ? `・直さなかった ${r.skipped}件（${(r.errors || []).slice(0, 3).join("／")}）` : ""}`; await load(false); }
+        catch (er) { alert("直せませんでした：" + er.message); mb.disabled = false; }
+      });
+      box.querySelectorAll("[data-kundo]").forEach((b) => b.addEventListener("click", async () => {
+        if (!confirm("この回で直した結びつきを、前の値に戻します（そのあと人が変えたものは戻しません）。よろしいですか？")) return; b.disabled = true;
+        try { const r = await post("/api/mccall/sf-link/undo", { run: +b.dataset.kundo }); msg = `元に戻しました：${r.ok}件${r.skip ? `（そのあと変わっていた ${r.skip}件はそのまま）` : ""}`; await load(false); } catch (er) { alert("戻せませんでした：" + er.message); b.disabled = false; }
+      }));
+    }
+    return { draw };
+  })();
+  // ---- SF のレポートからリストを作る（2026-12-01 福井さん・第3段 Item 21）。中身は server/mcsfreport.js ----
+  //   レポートの ID か URL を入れて「下見」→ 列の当て方・入る件数・もうある・禁止を見てから「入れる」。
+  //   生リード（リスト管理の取り込み1回）と、MOCHICALL の保管のリストができる。リード元の名前を付けると生リードの段に出る
+  const sfrep = (() => {
+    let el = null, pre = null, err = "", busy = false, st = null, timer = null, open = false, sources = null, input = "", nm = "", src = "";
+    const COL = { company: "会社名", phone: "電話", mobile: "携帯", person: "担当者", email: "メール", title: "役職", status: "リード状況", source: "リードソース", owner: "所有者", leadId: "リード ID", acctId: "取引先 ID" };
+    async function status() { try { st = await api("/api/mccall/sf-report/status"); } catch {} }
+    function poll() { clearTimeout(timer); timer = setTimeout(async () => { await status(); if (el && el.isConnected) { draw(el); if (st && st.running) poll(); } }, 3000); }
+    async function preview(fresh) {
+      busy = true; err = ""; draw(el);
+      try { pre = await post("/api/mccall/sf-report/preview", { report: input, fresh }); if (!nm) nm = pre.name ? `SFレポート：${pre.name}` : ""; } catch (e) { err = e.message; pre = null; }
+      busy = false; draw(el);
+    }
+    const res = (r, title) => !r ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(r.phase || "")}${r.name ? `・「${esc(r.name)}」` : ""}
+      ・生リード ${nf(r.raw)}行・MOCHICALL に入れた ${nf(r.added)}件・同じ会社がもうある ${nf(r.dup)}件・SF のリードがもうある ${nf((r.linked || 0) + (r.known || 0))}件・禁止 ${nf(r.banned)}件${r.autoLinked ? `・SF のリードに結びつけた ${nf(r.autoLinked)}件` : ""}${r.error ? `<div class="ct-lerr">${esc(r.error)}</div>` : ""}${r.linkErr ? `<div class="mc-note">${esc(r.linkErr)}</div>` : ""}</div>`;
+    function draw(box) {
+      if (!box) return; el = box;
+      const head = `<h4>SF のレポートからリストを作る<small class="mc-note" style="margin-left:6px">管理者だけ・レポートの行のリード／取引先を、生リードの取り込みと MOCHICALL の保管のリストに入れる</small></h4>`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-ropen>レポートを選ぶ</button><span class="mc-note">SF は読むだけです。重複（電話・会社名・メールなど）とアプローチ禁止は入れません</span></div>${st && st.running ? res(st.cur, "入れている途中") : ""}`;
+        box.querySelector("[data-ropen]").addEventListener("click", async () => { open = true; await status(); draw(el); if (st && st.running) poll();
+          if (!sources) api("/api/mccall/sf/options").then((j) => { sources = (j.source || []).map((x) => x.v).filter((v) => v && v !== "（なし）"); if (el && el.isConnected) draw(el); }).catch(() => { sources = []; }); }); return; }
+      const c = pre && pre.count;
+      box.innerHTML = `${head}
+        <div class="ct-row"><input class="ct-inp" data-rin style="flex:1;min-width:220px" placeholder="レポートの ID（00O…）か URL" aria-label="SF のレポートの ID か URL" value="${esc(input)}">
+          <button type="button" class="mt-btn ghost" data-rpre ${busy ? "disabled" : ""}>${busy ? "読んでいます…" : "下見（SF には書きません）"}</button></div>
+        ${err ? `<div class="ct-lerr">${esc(err)}</div>` : ""}
+        ${pre ? `<div class="mc-note">レポート「${esc(pre.name)}」（${esc(pre.format)}）${nf(c.rows)}行${pre.sfTotal != null ? `（SF の合計 ${nf(pre.sfTotal)}）` : ""}${pre.truncated ? '<b class="ct-lerr">（全部は読めませんでした。レポートの条件で行を減らしてください）</b>' : ""}</div>
+          <div class="ct-lgrid"><div class="ct-lc ok"><span>入る見込み</span><b>${nf(c.add)}</b></div><div class="ct-lc part"><span>同じ会社がもう MOCHICALL にある</span><b>${nf(c.dup)}</b></div><div class="ct-lc part"><span>SF のリードがもう MOCHICALL にある</span><b>${nf(c.linked)}</b></div><div class="ct-lc"><span>アプローチ禁止</span><b>${nf(c.banned)}</b></div><div class="ct-lc"><span>レポートの中で同じ行</span><b>${nf(c.sameInReport)}</b></div><div class="ct-lc"><span>会社名・電話が無い</span><b>${nf(c.bad)}</b></div></div>
+          <div class="mc-note">列の当て方：${Object.entries(pre.columns || {}).filter(([, v]) => v).map(([k, v]) => `${esc(COL[k] || k)}＝「${esc(v)}」`).join("・") || "なし"}。リード ID あり ${nf(c.lead)}行・取引先 ID だけ ${nf(c.acct)}行・ID なし ${nf(c.noId)}行（ID なしは、入れたあとに電話と会社名が同じ SF のリードがあれば結びつけます）</div>
+          ${(pre.prior || []).length ? `<div class="mc-note" style="color:#B4441F">このレポートは前にも入れています：${pre.prior.map((p) => `「${esc(p.name)}」${nf(p.count)}行`).join("・")}。もう一度入れても、MOCHICALL に同じ会社は増えません（生リードの取り込みは1回分増えます）</div>` : ""}
+          <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>電話</th><th>担当者</th><th>SF の ID</th><th>どうなるか</th></tr></thead><tbody>${(pre.samples || []).map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.phone)}</td><td>${esc(r.person)}</td><td>${esc(String(r.id || "").slice(0, 15))}</td><td>${esc(r.mark)}</td></tr>`).join("")}</tbody></table></div>
+          <div class="ct-row"><label class="mc-note">名前 <input class="ct-inp" data-rname maxlength="100" style="width:260px" value="${esc(nm)}"></label>
+            <label class="mc-note">リード元 <input class="ct-inp" data-rsrc maxlength="80" list="ctSfSrc" style="width:180px" placeholder="例：失注リサイクル" value="${esc(src)}"></label>
+            <datalist id="ctSfSrc">${(sources || []).map((v) => `<option value="${esc(v)}">`).join("")}</datalist>
+            <button type="button" class="mt-btn" data-rgo ${c.add > 0 && !(st && st.running) ? "" : "disabled"}>入れる（${nf(c.add)}件の見込み）</button></div>
+          <div class="mc-note">リード元は、生リードの段に出る名前で、行に自分のリードソースが無いリードのリード元になります（SF にリードを作るときにも使うので、SF のリードソースの選択肢から選んでください）。入れ先の MOCHICALL のリストは「保管」で、だれの「かける」にも出ません。</div>` : ""}
+        ${st && st.running ? res(st.cur, "入れている途中") : st && st.last ? res(st.last, "前回") : ""}`;
+      const inp = box.querySelector("[data-rin]");
+      inp.addEventListener("input", () => { input = inp.value; });
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && inp.value.trim()) { e.preventDefault(); input = inp.value.trim(); nm = ""; preview(false); } });
+      box.querySelector("[data-rpre]").addEventListener("click", () => { input = inp.value.trim(); if (!input) return; nm = ""; preview(true); });
+      box.querySelector("[data-rname]")?.addEventListener("input", (e) => { nm = e.target.value; });
+      box.querySelector("[data-rsrc]")?.addEventListener("input", (e) => { src = e.target.value; });
+      box.querySelector("[data-rgo]")?.addEventListener("click", async (e) => {
+        if (!confirm(`SF のレポート「${pre.name}」の行を、生リード「${nm || pre.name}」と MOCHICALL の保管のリストに入れます（入る見込み ${c.add}件）。SF には書きません。よろしいですか？`)) return;
+        e.currentTarget.disabled = true;
+        try { await post("/api/mccall/sf-report/import", { report: input, name: nm, leadSource: src }); st = { running: true, cur: { phase: "始めています" } }; pre = null; draw(el); poll(); }
+        catch (er) { alert("入れられませんでした：" + er.message); draw(el); }
+      });
     }
     return { draw };
   })();

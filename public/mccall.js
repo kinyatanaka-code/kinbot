@@ -170,7 +170,11 @@
   async function loadStats() {
     try { const j = await api("/api/mccall/stats"); const m = j.me;
       // 今日の数字は3つだけ（項目が多くて「コ/ール」と縦に崩れていた。SF 項目はレポート、時間帯は数字タブで見る。2026-11-23 福井さん）
-      $("mccStats").innerHTML = `<span><b>${m.calls}</b>コール</span><span title="担当者と話せた"><b>${m.person}</b>話せた</span><span class="apo"><b>${m.apo}</b>アポ</span><span class="mcc-pace" id="mccPace"></span>`; S.allStats = j.all;
+      // 今日の目標（2026-12-01 第3段）：シフトの時間から決めた目標を「実績/目標」で並べる。シフトが無い日は今までどおり実績だけ
+      const g = j.goal; const of = (n) => (g ? `<small>/${esc(n)}</small>` : "");
+      const gt = g ? ` title="${esc(`今日の目標（シフト ${g.hours}時間・${g.shift}）
+コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・今日の分 ${g.today}件`)}"` : "";
+      $("mccStats").innerHTML = `<span${gt}><b>${m.calls}</b>${of(g && g.calls)}コール</span><span title="担当者と話せた"><b>${m.person}</b>${of(g && g.person)}話せた</span><span class="apo"><b>${m.apo}</b>${of(g && g.apo)}アポ</span><span class="mcc-pace" id="mccPace"></span>`; S.allStats = j.all;
       S.pace = j.pace ? { ...j.pace, hour: jstHour() } : null; paceTick();
       S.sf = j.sf || null; drawNotices();
     } catch { $("mccStats").innerHTML = `<span>今日の数字を読めませんでした</span>`; }
@@ -2653,6 +2657,58 @@
   //   止まっている人（赤）・もうすぐ無くなる人（橙）を上に並べ、朝いちばんに見れば詰まりが分かるようにする
   //   2026-11-27 福井さん（オーナー決定）：「リストの管理」タブをしまったので、SHOWIN のリスト管理（メンバー別の右上）から開く。
   //   描くのはここだけ（SHOWIN 側は入れ物を渡すだけ）にして、同じ表を2か所で作り分けないようにする
+  // ---- 管理者：今日の目標と朝の通知（2026-12-01 福井さん・第3段）。中身は server/mcgoal.js ----
+  //   シフト表の今日の時間から1人ずつの目標（コール・担当者・アポ・今日の分）を出し、いまの実績と並べる。
+  //   決め方（1時間のコール数・接続率・アポ1件あたりの時間）と、朝の Chat の送り先・時刻をここで変えられる。下見と「自分に試しで送る」も
+  async function drawGoal(el) {
+    if (!el) return;
+    let j; try { j = await api("/api/mccall/goal"); } catch (e) { el.innerHTML = `<h2>今日の目標</h2><p class="mcc-note">読めませんでした：${esc(e.message)}</p>`; return; }
+    const R = j.rule || {}, c = j.cfg || {}; const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+    const cell = (a, g) => (g == null ? `${Number(a || 0)}` : `<b>${Number(a || 0)}</b><small>/${esc(g)}</small>`);
+    const rows = (j.rows || []).slice().sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || String(a.teamLabel).localeCompare(String(b.teamLabel), "ja"));
+    el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・今日の分 ${esc(R.todayN)}件</small></h2>
+      ${j.shErr ? `<p class="mcc-note" style="color:#B4441F">${esc(j.shErr)}</p>` : ""}
+      <table class="mcc-tbl"><thead><tr><th>名前</th><th>チーム</th><th class="num">シフト</th><th class="num">コール</th><th class="num">担当者</th><th class="num">アポ</th><th class="num" title="記録の間隔が2分以内だった割合">2分以内</th></tr></thead><tbody>
+      ${rows.map((r) => { const g = r.goal, a = r.actual || {}; return `<tr><td>${esc(r.name)}</td><td>${esc(r.teamLabel)}</td><td class="num">${g ? `${esc(g.hours)}h<br><small>${esc(r.shift.type)}</small>` : `<small>${r.shift && r.shift.type === "off" ? "休み" : "シフトなし"}</small>`}</td>
+        <td class="num">${cell(a.calls, g && g.calls)}</td><td class="num">${cell(a.person, g && g.person)}</td><td class="num">${cell(a.apo, g && g.apo)}</td><td class="num">${a.gap && a.gap.n ? `${Math.round(a.gap.ok / a.gap.n * 100)}%` : "-"}</td></tr>`; }).join("")}</tbody></table>
+      <details class="mcc-more"><summary>目標の決め方と朝の通知（${c.on ? `平日 ${hm(c.at)} に送る${j.sent ? `・最後に送った日 ${esc(j.sent)}` : ""}` : "送らない"}）</summary>
+        <div class="mcc-note">空にすると既定に戻ります（1時間のコール数＝17・接続率＝直近30日の実績・アポ1件あたり＝シフト表の「アポ目標時間」）。</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0">
+          <label class="mcc-note">1時間のコール数 <input data-g="perHour" type="number" min="1" max="60" style="width:60px" value="${c.perHour ?? ""}" placeholder="17"></label>
+          <label class="mcc-note">接続率(%) <input data-g="connRate" type="number" min="0.1" max="90" step="0.1" style="width:70px" value="${c.connRate != null ? (c.connRate * 100).toFixed(1) : ""}" placeholder="実績"></label>
+          <label class="mcc-note">アポ1件あたり(時間) <input data-g="apoHours" type="number" min="0.5" max="40" step="0.5" style="width:60px" value="${c.apoHours ?? ""}" placeholder="表"></label>
+          <label class="mcc-note">送る時刻 <input data-g="at" type="time" style="width:90px" value="${hm(c.at || 570).padStart(5, "0")}"></label>
+          <label class="mcc-note"><input data-g="on" type="checkbox" ${c.on ? "checked" : ""}> 朝の通知を送る</label>
+          <label class="mcc-note"><input data-g="personal" type="checkbox" ${c.personal ? "checked" : ""}> 本人にも1対1で送る</label>
+        </div>
+        <div class="mcc-note">チームの知らせの送り先（選ばなければ見張りの送り先＝管理者に1対1）：${(j.targets || []).map((t) => `<label style="margin-right:8px"><input type="checkbox" data-gto="${esc(t.id)}" ${(c.to || []).includes(t.id) ? "checked" : ""}> ${esc(t.name)}</label>`).join("") || "Chat の通知先がありません"}</div>
+        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="mcc-btn primary" data-gsave>保存する</button><button type="button" class="mcc-btn" data-gpre>朝の通知を下見</button><button type="button" class="mcc-btn" data-gme>自分に試しで送る</button></div>
+        <pre data-gout class="mcc-note" style="white-space:pre-wrap;max-height:320px;overflow:auto"></pre>
+        ${(j.log || []).length ? `<div class="mcc-note">送った記録：${j.log.map((x) => `${esc(x.day)} 本人 ${x.sent}人${x.failed.length ? `（送れなかった ${x.failed.length}人）` : ""}`).join("・")}</div>` : ""}
+      </details>`;
+    const out = el.querySelector("[data-gout]");
+    el.querySelector("[data-gsave]").addEventListener("click", async (e) => {
+      const v = (k) => el.querySelector(`[data-g="${k}"]`); e.currentTarget.disabled = true;
+      try { await post("/api/mccall/goal/config", { perHour: v("perHour").value, connRate: v("connRate").value, apoHours: v("apoHours").value, at: v("at").value, on: v("on").checked, personal: v("personal").checked,
+          to: [...el.querySelectorAll("[data-gto]")].filter((x) => x.checked).map((x) => x.dataset.gto) }); toast("保存しました"); drawGoal(el); }
+      catch (er) { out.textContent = "保存できませんでした：" + er.message; e.currentTarget.disabled = false; }
+    });
+    el.querySelector("[data-gpre]").addEventListener("click", async () => {
+      out.textContent = "作っています…";
+      try { const r = await post("/api/mccall/goal/send", {}); out.textContent = `【チームあて】
+${r.team}
+
+${(r.people || []).filter((p) => p.send).map((p) => `【${p.name}さんあて】
+${p.text}`).join(String.fromCharCode(10, 10))}`; }
+      catch (er) { out.textContent = "下見を作れませんでした：" + er.message; }
+    });
+    el.querySelector("[data-gme]").addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try { const r = await post("/api/mccall/goal/send", { send: "me" }); toast(r.ok ? "自分の Chat に送りました" : `送れませんでした：${r.reason || "kinbot の Chat アプリに話しかけてから、もう一度押してください"}`); }
+      catch (er) { toast("送れませんでした：" + er.message); }
+      e.currentTarget.disabled = false;
+    });
+  }
   let readyBox = null;
   async function drawReady(el, pre) {
     const box = el || (readyBox && readyBox.isConnected ? readyBox : $("mccReady")); if (!box || !box.isConnected) return null; readyBox = box;
@@ -2670,7 +2726,8 @@
       ${items.map((x) => `<tr><td>${esc(x.name)}${x.email ? "" : '<small style="color:var(--c-muted)">（アカウントなし）</small>'}</td><td class="num">${todayCell(x)}</td><td class="num">${x.email ? `${Number(x.now)}${x.nowMore ? "+" : ""}` : "-"}</td>
         <td><span class="mcc-badge ${x.level === "stop" ? "danger" : x.level === "warn" ? "warm" : "doc"}">${x.level === "stop" ? "止まっている" : x.noEmail ? "メール未登録" : x.level === "warn" ? "要確認" : "かけられる"}</span> ${esc(x.msg)}</td></tr>`).join("")}</tbody></table>
       <p class="mcc-note">今かけられる＝いま本人が「かける」を開いたときに出る会社の数（掛け直しの時刻が来ていない・検討時期待ち・ほかの人の担当・BALES の所有者がほかの人の会社は数えません）。企業調査：今日 ${R.today || 0}件（上限 ${R.daily || 0}件）${R.gate ? "。調べ終わった会社を先に出し、足りないときは調査中の会社も出します" : "。いまは調べ終わるのを待たずに出しています"}。</p>
-      <div data-people></div>`;
+      <div data-goal></div><div data-people></div>`;
+    drawGoal(box.querySelector("[data-goal]"));
     drawPeople(box.querySelector("[data-people]"));
     return j;
   }

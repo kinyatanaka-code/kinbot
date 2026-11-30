@@ -42,6 +42,9 @@ import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measure
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
 import { PACE, gapStats, hourStats, overStreak, mmss } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
+import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
+import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
+import { registerMcGoal, goalOf } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
@@ -1059,6 +1062,11 @@ export function registerMcCall(app, deps) {
   const adminOnly = (fn) => guard(async (req, res) => { if (!isAdmin(req)) return res.status(403).json({ error: "リストの管理は管理者だけができます" }); await fn(req, res); });
   // MQL の状態・今すぐ読み直す・SF 立ち上げの試し（と承認後の実行）（2026-11-23）
   registerMcMql(app, { adminOnly, sfActor, getOwner: sfOwner, me });
+  // SF の紐づけの修復（2026-12-01 福井さん・第3段）：切れている・ずれている・重複している結びつきを見つけて直す。中身は server/mclinkfix.js
+  registerMcLinkFix(app, { adminOnly, sfActor, me });
+  // SF のレポートからリストを作る（2026-12-01 第3段 Item 21）。重複は今の鍵（addLeadUnique）で防ぐ。中身は server/mcsfreport.js
+  registerMcSfReport(app, { P, adminOnly, sfActor, me, addLeadUnique,
+    dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
 
   // 時間帯ごとのつながりやすさ（MOCHICA の直近90日の記録から。掛け直しの時刻の選び方と、画面の「いま」に使う）。
   //   記録のたびに数え直すと重いので10分だけ覚えておく。数えられなかったときは資料の目安だけで進める（架電は止めない）
@@ -1511,6 +1519,10 @@ export function registerMcCall(app, deps) {
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
   // リサイクルの2週間ルールと復活（2026-12-01 第2段。server/mcrecycle.js）
   const recycle = registerMcRecycle({ app, P, adminOnly, getSettings, saveSettings, whenMonthsSql, me });
+  // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）：シフト表の今日の時間から1人ずつの目標を出し、朝9:30に本人とチームへ Chat。中身は server/mcgoal.js
+  registerMcGoal(app, { P, gapSql, readSheet: deps.readSheet, jpHolidays: deps.jpHolidays || {}, adminOnly, guard, isAdmin, me,
+    people: async () => (await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)))
+      .map((p) => ({ ...p, row: MCDASH_ROSTER.is.find((r) => r.sf === p.key) || rosterHit(p.name, MCDASH_ROSTER.is) || null })) });
   // インテント（2026-11-30 福井さん「ASUMO の URL を使わず、ASUMO の実装を SHOBO に移して」）：採用ページを1社月1回読む巡回と、管理者が様子を見る口
   startIntentSweep();
   app.get("/api/mccall/intent/state", adminOnly(async (req, res) => res.json({ ok: true, ...(await intentState()) })));
@@ -4166,7 +4178,9 @@ export function registerMcCall(app, deps) {
     const pz = (await P().query(`SELECT count(*) FILTER (WHERE created_at >= date_trunc('hour', now())) AS hour_calls, max(created_at) AS last_at FROM mc_call_logs WHERE NOT undone AND caller=$1 AND created_at >= $2`, [me(req), jstDayStart()])).rows[0];
     const tg = gapStats((await P().query(`SELECT gap FROM (${gapSql("NOT g.undone AND g.caller=$1 AND g.created_at >= $2")}) x`, [me(req), jstDayStart()])).rows.map((r) => (r.gap == null ? null : +r.gap)));
     const pace = { target: PACE.perHour, gapSec: PACE.gapSec, breakSec: PACE.breakSec, hourCalls: +pz.hour_calls, lastAt: pz.last_at, today: tg };
-    res.json({ ok: true, me: mine, pace, all: isAdmin(req) ? rows.sort((a, b) => b.calls - a.calls) : null, sf: { fail: +sf.fail, nolead: +sf.nolead, leadErr: +sf.leaderr, lastErr: sf.last_err || "", lastLeadErr: String(sf.last_lead_err || "").slice(0, 200) }, slot: slotNow(await ratesNow()) });
+    //   今日の目標（2026-12-01 第3段）：シフトの時間 × 1時間17本など。シフトが無い・読めない人は null（画面は今までどおり数字だけ）
+    const goal = await goalOf(me(req)).catch(() => null);
+    res.json({ ok: true, me: mine, pace, goal, all: isAdmin(req) ? rows.sort((a, b) => b.calls - a.calls) : null, sf: { fail: +sf.fail, nolead: +sf.nolead, leadErr: +sf.leaderr, lastErr: sf.last_err || "", lastLeadErr: String(sf.last_lead_err || "").slice(0, 200) }, slot: slotNow(await ratesNow()) });
   }));
 
   // ---- 数字の見方（科学的に確かめる道具）：時間帯ごとのつながりやすさ・直近14日と目安・何回目の架電でアポが取れたか ----
