@@ -90,6 +90,15 @@ t("（12/01 本番の下見）別の人の予定のメール・電話は混ぜ�
   const out = candsFor([a, b, c]);
   assert.equal(out.find((x) => x.api === "LastName").value, "山田"); assert.equal(out.find((x) => x.api === "Email").value, "saiyo@abc-kogyo.co.jp");
 });
+t("（12/01 2回目の下見）会社名を姓と読まない・「/」で並んだ複数人を読まない・英字だけの短い会社名で当てない", () => {
+  const mk = (title) => extractEvent({ title, start: "2026-10-01T00:00:00Z", attendees: [{ email: "tsuchiya@access-net.co.jp" }] }, deps);
+  assert.equal(mk("【初回】アクセス株式会社 アクセス 土屋様").person, "土屋");
+  assert.equal(personFromTitle("株式会社システムソフト：榎本弥生/鳴海恵梨/東真菜様"), "");
+  assert.equal(extractEvent({ title: "佐藤工業株式会社：佐藤 太郎様", start: "2026-10-01T00:00:00Z", attendees: [{ email: "t@sato-kogyo.co.jp" }] }, deps).person, "佐藤 太郎");
+  assert.equal(personFromTitle("【初回】株式会社ｋｕｂｅｌｌパートナー/町田彩織様"), "町田彩織");
+  const idx = buildIndex([{ Id: "00QJ", Company: "JAPAN", LastName: "担当者" }], deps);
+  assert.equal(matchLeads({ company: "JAPAN株式会社", domains: [] }, idx, deps).leads.length, 0);
+});
 t("新しい予定を先に使う", () => {
   const old = { ...extractEvent(ev1, deps), person: "古田 一郎", start: "2026-05-01T00:00:00Z" };
   const nw = { ...extractEvent(ev1, deps), start: "2026-11-20T00:00:00Z" };

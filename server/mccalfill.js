@@ -92,7 +92,10 @@ function deptOf(s) {
 //   「様」が2つ以上ある題名（奥田様 篠原様）は、どの人か決められないので読まない
 const NOT_NAME_WORD = /^(人事|採用|総務|労務|担当|ご担当|部長|課長|係長|主任|社長|代表|専務|常務|取締役|室長|男性|女性|初回|再提案|新規|商談|デモ|web|zoom|meet|オンライン|来社|訪問|御中)$/i;
 export function personFromTitle(t) {
-  const x = nfkc(t).replace(/【[^】]*】/g, " ").replace(/[_＿/／|｜]+/g, " ").replace(/\s+/g, " ").trim();
+  const x0 = nfkc(t).replace(/【[^】]*】/g, " ");
+  // 「株式会社システムソフト：榎本弥生/鳴海恵梨/東真菜様」のように「/」が2つ以上なら、複数の人が並んでいる（2回目の下見で見つけた）
+  if ((x0.match(/[/／]/g) || []).length >= 2) return "";
+  const x = x0.replace(/[_＿/／|｜]+/g, " ").replace(/\s+/g, " ").trim();
   if ((x.match(/様|さま/g) || []).length !== 1 || !/(様|さま)\s*$/.test(x)) return "";
   const w = x.replace(/(様|さま)\s*$/, "").split(/[\s:：]+/).filter(Boolean);
   if (w.length < 2) return "";   // 会社名が無い題名（「山田様」だけ）は、どの会社の人か分からない
@@ -132,6 +135,10 @@ export function extractEvent(ev, deps) {
   // 担当者名：見出しつきの値 → 題名の「〇〇様」→ 社外の参加者が1人ならその表示名
   let person = cleanPerson(lab.name) || personFromTitle(title);
   if (!person && ext.length === 1 && ext[0].name) person = cleanPerson(ext[0].name);
+  // 題名で会社名を「株式会社」なしで書くと（「アクセス 土屋様」「湖池屋 小原様」）、会社名を姓と読んでしまう。
+  //   会社名と同じ語は人の名前から外す（2回目の下見で見つけた）
+  { const cc = deps.coCore(company); const isCo = (w) => { const k = deps.coCore(w); return k.length >= 2 && cc.length >= 2 && k.includes(cc); };   // 「佐藤工業の佐藤様」の姓は消さないよう、会社名を丸ごと含む語だけ外す
+    const ws = person.split(" ").filter((w) => !isCo(w)); person = ws.length ? cleanPerson(ws.join(" ")) : ""; }
   const phone = lab.phone ? phoneCand(lab.phone, "calendar", lab.phone) : null;
   const role = (lab.title && (ROLE.exec(lab.title) || [])[0]) || (lab.name && (ROLE.exec(lab.name) || [])[0]) || "";
   const dept = deptOf(lab.dept || "") || deptOf(role);
@@ -167,7 +174,8 @@ export function matchLeads(info, idx, deps) {
     const hit = want && cores.includes(want) ? ls.filter((l) => l.__core === want) : cores.length === 1 && !(want && (idx.byCore.get(want) || []).length) ? ls : [];
     if (hit.length) return { how: "メールのドメイン", leads: hit.slice(0, 5) };
   }
-  if (want.length >= 3) {
+  // 英字だけの短い名前（「JAPAN」）は、ほかの会社名（BYD JAPAN）の一部でも同じ芯になるので、会社名だけでは当てない
+  if (want.length >= 3 && !(/^[a-z0-9&.\-]+$/.test(want) && want.length < 6)) {
     const ls = (idx.byCore.get(want) || []).filter((l) => !info.domains.length || !l.__doms.length || l.__doms.some((d) => info.domains.includes(d)));
     if (ls.length) return { how: "会社名", leads: ls.slice(0, 5) };
   }
