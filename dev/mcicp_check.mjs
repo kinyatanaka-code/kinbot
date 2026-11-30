@@ -1,7 +1,7 @@
 // 流れの段4〜6（server/mcicp.js）の判定の試験（2026-11-29 福井さん）。DB も通信も使わない。
 //   node dev/mcicp_check.mjs
 import assert from "node:assert/strict";
-import { icpAttrs, icpOut, icpScore, compileCond, condVars, stageOf, preApply, CALL_RULES, funnelOf, cleanCfg, ICP_DEFAULT, COND_DEFAULT, empBand, hireBand, needsOf } from "../server/mcicp.js";
+import { icpAttrs, icpOut, icpScore, compileCond, condVars, stageOf, preApply, CALL_RULES, MQL_RULES, KAKE_RULES, FLOW_KAKERU, stepNo, funnelOf, cleanCfg, ICP_DEFAULT, COND_DEFAULT, empBand, hireBand, needsOf } from "../server/mcicp.js";
 
 let n = 0, failed = 0;
 const t = (name, fn) => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").join("\n    ")}`); } };
@@ -71,36 +71,52 @@ t("段6：危ない書き方・間違いはエラー（DB に流さない）", (
 t("段6：データがまだ無い項目（インテント・MA）は NULL＝当たらない", () => {
   assert.equal(compileCond("intent_band = '窓が開いている' OR ma_score >= 50").fn(condVars({ intent_band: null }, { ma: null })), false);
 });
-t("1件の段：段2・段3の理由はそのまま、段4〜6は判定", () => {
+t("1件の段（2026-11-30 架けるリスト）：前の MQL・かけられる・ICP 該当のどれで落ちても段1止まり、通れば段4〜6を判定", () => {
   const fn = compileCond(COND_DEFAULT).fn;
   assert.deepEqual(stageOf({ st: 1, drop: "MQL 外" }, {}, cfg, fn, {}).st, 1);
-  assert.equal(stageOf(null, icpAttrs({ gyokai: "公務" }), cfg, fn, {}).st, 3);
-  assert.equal(stageOf(null, icpAttrs({}), cfg, fn, {}).st, 4, "ICP 25点は段4どまり");
+  const kobu = stageOf(null, icpAttrs({ gyokai: "公務" }), cfg, fn, {});
+  assert.equal(kobu.st, 1); assert.equal(kobu.drop, "公務（官公庁）");
+  assert.equal(stageOf(null, icpAttrs({}), cfg, fn, {}).st, FLOW_KAKERU, "ICP 25点は架けるリストどまり");
   const a = icpAttrs({ gyokai: "製造業", hires: 8, empText: "150名" });
   assert.equal(stageOf(null, a, cfg, fn, { hot: "コールド", last_result: "未架電" }).st, 5);
   assert.equal(stageOf(null, a, cfg, fn, { hot: "ホット", last_result: "未架電" }).st, 6);
+  // 売れる形の条件を切れば外さない
+  assert.equal(stageOf(null, icpAttrs({ gyokai: "公務" }), cleanCfg({ out: { kobu: false } }), fn, {}).st >= FLOW_KAKERU, true);
 });
-t("流れの数え上げ：段ごとの件数・落ちた件数・理由の上位・段7＝段6で担当あり", () => {
-  const f = funnelOf([{ st: 1, drop: "MQL 外" }, { st: 2, drop: "お断り" }, { st: 4, drop: "ICP スコア50点未満" }, { st: 6, drop: "", asg: true }, { st: 6, drop: "", asg: false }, { st: 5, drop: "アポ獲得条件に当てはまらない" }]);
-  assert.deepEqual(f.map((x) => x.n), [6, 5, 4, 4, 3, 2, 1]);
-  assert.deepEqual(f.map((x) => x.drop), [0, 1, 1, 0, 1, 1, 1]);
-  assert.equal(f[1].top[0].why, "MQL 外"); assert.equal(f[6].top[0].why, "まだ配っていない"); assert.equal(f[0].no, 1);
+t("流れの数え上げ：5段（全件統合・架けるリスト・ICP B 以上・アポ獲得条件・割り振り済み）・落ちた件数・理由の上位", () => {
+  const f = funnelOf([{ st: 1, drop: "MQL 外" }, { st: 1, drop: "お断り" }, { st: 4, drop: "ICP スコア50点未満" }, { st: 6, drop: "", asg: true }, { st: 6, drop: "", asg: false }, { st: 5, drop: "アポ獲得条件に当てはまらない" }]);
+  assert.deepEqual(f.map((x) => x.no), [1, 4, 5, 6, 7]);
+  assert.deepEqual(f.map((x) => x.idx), [1, 2, 3, 4, 5]);
+  assert.deepEqual(f.map((x) => x.n), [6, 4, 3, 2, 1]);
+  assert.deepEqual(f.map((x) => x.drop), [0, 2, 1, 1, 1]);
+  assert.deepEqual(f[1].top.map((x) => x.why).sort(), ["MQL 外", "お断り"]);
+  assert.equal(f[2].top[0].why, "ICP スコア50点未満"); assert.equal(f[4].top[0].why, "まだ配っていない");
+  // 前の印（st 2・3）が残っていても架けるリストの外として数える
+  assert.deepEqual(funnelOf([{ st: 2, drop: "お断り" }, { st: 3, drop: "公務（官公庁）" }]).map((x) => x.n), [2, 0, 0, 0, 0]);
+  assert.equal(stepNo(2), FLOW_KAKERU); assert.equal(stepNo(3), FLOW_KAKERU); assert.equal(stepNo(5), 5); assert.equal(stepNo(9), 0);
 });
 
-t("段3の外す条件（2026-11-30）：既定は全部オン・前の設定（call が無い）も全部オン・オフにした条件では外さない", () => {
+t("架けるリストの条件（2026-11-30）：既定は全部オン・前の設定も全部オン・3つを混ぜて選べる・アプローチ禁止は外せない", () => {
   assert.deepEqual(Object.values(cfg.call), CALL_RULES.map(() => true));
-  const old = cleanCfg({ out: { kobu: false } }); assert.deepEqual(Object.values(old.call), CALL_RULES.map(() => true));
-  const pre = { st: 2, flags: ["rej", "arch"] };
-  assert.deepEqual(preApply(pre, cfg), { st: 2, drop: "お断り" });
-  assert.deepEqual(preApply(pre, cleanCfg({ call: { rej: false } })), { st: 2, drop: "アーカイブ・リサイクル" });
-  assert.equal(preApply(pre, cleanCfg({ call: { rej: false, arch: false } })), null);
-  // MQL で落ちたもの（段1止まり）は段3の設定に関係なくそのまま
-  assert.deepEqual(preApply({ st: 1, drop: "アプローチ禁止（SF）" }, cleanCfg({ call: {} })), { st: 1, drop: "アプローチ禁止（SF）" });
+  assert.deepEqual(Object.values(cfg.mql), MQL_RULES.map(() => true));
+  assert.equal(KAKE_RULES.length, MQL_RULES.length + CALL_RULES.length + 4);
+  const old = cleanCfg({ out: { kobu: false } }); assert.deepEqual(Object.values(old.call), CALL_RULES.map(() => true)); assert.deepEqual(Object.values(old.mql), MQL_RULES.map(() => true));
+  const pre = { flags: ["mcu", "rej", "arch"] };
+  assert.deepEqual(preApply(pre, cfg), { st: 1, drop: "MOCHICA ユーザー（受注済み）" });
+  assert.deepEqual(preApply(pre, cleanCfg({ mql: { mcu: false } })), { st: 1, drop: "お断り" });
+  assert.deepEqual(preApply(pre, cleanCfg({ mql: { mcu: false }, call: { rej: false } })), { st: 1, drop: "アーカイブ・リサイクル" });
+  assert.equal(preApply(pre, cleanCfg({ mql: { mcu: false }, call: { rej: false, arch: false } })), null);
+  // アプローチ禁止はオフにしても外す
+  const ban = cleanCfg({ mql: { ng: false, ban: false } }); assert.equal(ban.mql.ng, true); assert.equal(ban.mql.ban, true);
+  assert.deepEqual(preApply({ flags: ["ban"] }, ban), { st: 1, drop: "アプローチ禁止（SF）" });
+  assert.deepEqual(preApply({ flags: ["ng"] }, ban), { st: 1, drop: "アプローチ禁止（kinbot の名簿）" });
+  // 今の定義に無い MQL の理由（other）はいつも外す
+  assert.deepEqual(preApply({ flags: [], other: "古い理由" }, cleanCfg({ mql: { mcu: false } })), { st: 1, drop: "古い理由" });
   assert.equal(preApply(null, cfg), null);
-  // 段3を通れば段4以降の判定に進む
+  // 当たる条件を全部切れば架けるリスト以降の判定に進む
   const a = icpAttrs({ hires: 15, empText: "120名" });
-  assert.equal(stageOf(preApply(pre, cleanCfg({ call: { rej: false, arch: false } })), a, cfg, () => true, {}).st >= 3, true);
-  assert.equal(stageOf(preApply(pre, cfg), a, cfg, () => true, {}).st, 2);
+  assert.equal(stageOf(preApply(pre, cleanCfg({ mql: { mcu: false }, call: { rej: false, arch: false } })), a, cfg, () => true, {}).st >= FLOW_KAKERU, true);
+  assert.equal(stageOf(preApply(pre, cfg), a, cfg, () => true, {}).st, 1);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

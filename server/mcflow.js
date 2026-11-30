@@ -1,9 +1,9 @@
 // リードの流れ7段と、絞った集合の割り振り（2026-11-29 福井さん「流れの段4〜6と割り振りを本番に作り込む」）
 //
-// 流れ：全件統合 → MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
+// 流れ：全件統合 → 架けるリスト → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み（2026-11-30 福井さん：MQL・かけられる・ICP 該当を架けるリストにまとめた）
 //   数える単位はリスト管理の行（mochica_bales_rows）。件数は統合リード（会社名・電話の末尾10けたで1件にまとめた代表の行）で出す。
 //   今日の100件・手持ち300件・「かける」に入る行と同じ単位にしないと、流れの件数と配れる件数が合わないため。
-//   段2（MQL）は決まった8つの条件、段3（かけられる）は管理者が選んだ外す条件（cfg.call）、段4〜6は server/mcicp.js で判定する。
+//   架けるリストは、前の MQL 8つ・かけられる6つ・ICP 該当4つの外す条件から管理者が選んだもの（cfg.mql・cfg.call・cfg.out。アプローチ禁止は外せない）。判定は server/mcicp.js。
 //   行ごとの段は mc_flow_rows に入れる（今日の100件の枠を決める db.js mcTodayHold と、切り口タブの「段で絞る」が読む）。
 // 数え直すとき：流れの画面を開いたとき（10分ためる）・条件を保存したとき・今日の100件を作るときに6時間より古いとき。
 //   新しい定期処理は足していない（費用のルール）。AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
@@ -19,7 +19,7 @@ import { segOf } from "./mcseg.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
-import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, OUT_RULES, CALL_RULES, ATTR_LABEL, ATTR_VALUES, STEPS } from "./mcicp.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
@@ -58,36 +58,35 @@ export async function loadCfg(force = false) {
 }
 const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }; } catch (e) { return { fn: () => false, err: e.message }; } };
 
-// ---- 1行ぶんの値をそろえる（段2・段3の理由、ICP の属性、条件の値） ----
-// 段2で落ちる理由（判定の順）。段の定義の表（画面）にも同じ文を出すので、ここで1か所にまとめる。
-//   MQL は8つ（2026-11-30 福井さん）：kinbot の名簿のアプローチ禁止・MOCHICA ユーザー＋ mcmql.js の6つ（SF のアプローチ禁止・番号3つ・商談中の会社・ゼロ帯のリード元）
-const PRE_WHY = { ng: "アプローチ禁止（kinbot の名簿）", mcu: "MOCHICA ユーザー（受注済み）" };
-// 段3の条件に当たるかの印は全部付けておき、どれで外すかは設定（cfg.call）で決める（mcicp.js preApply）。
-//   こうすると、管理者が段3の条件を変えたときも DB を読み直さずにその場で数え直せる
+// ---- 1行ぶんの値をそろえる（架けるリストの条件の印、ICP の属性、条件の値） ----
+// 架けるリストの条件（前の MQL 8つ・かけられる6つ）に当たるかの印は全部付けておき、どれで外すかは設定（cfg.mql・cfg.call）で決める
+//   （mcicp.js preApply）。こうすると、管理者が条件を変えたときも DB を読み直さずにその場で数え直せる。
+//   MQL の8つ（2026-11-30 福井さん）：kinbot の名簿のアプローチ禁止・MOCHICA ユーザー＋ mcmql.js の6つ（SF のアプローチ禁止・番号3つ・商談中の会社・ゼロ帯のリード元）
 function preOf(r, mq, mc) {
-  if (r.ng) return { st: 1, drop: PRE_WHY.ng };
-  if (r.mcu) return { st: 1, drop: PRE_WHY.mcu };
-  if (mq && mq.why && mq.why.length) { const w = mq.why[0]; return { st: 1, drop: MQL_WHY[w] || w || "MQL 外" }; }
   const flags = [];
+  let other = "";
+  if (r.ng) flags.push("ng");
+  if (r.mcu) flags.push("mcu");
+  //   今の定義に無い MQL の理由（夜に付け直す前の古い印など）は、前と同じくいつも外す（選べる条件に無いので、黙って通さない）
+  if (mq && Array.isArray(mq.why)) for (const w of mq.why) { if (Object.hasOwn(MQL_WHY, w)) flags.push(w); else if (!other) other = String(w || "MQL 外"); }
   if (r.apo) flags.push("apo");
   if (mc && mc.done) flags.push("done");
   if (r.rej) flags.push("rej");
   if (r.arch || r.sfarch) flags.push("arch");
   if (r.eout) flags.push("eout");
   if (mc && mc.whold) flags.push("whold");
-  return flags.length ? { st: 2, flags } : null;
+  return flags.length || other ? { flags, other } : null;
 }
-// 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段4〜6はいまの設定から作る（管理者が直すと変わる）
+// 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段の中身はいまの設定から作る（管理者が直すと変わる）
+//   no は mc_flow_rows.st の番号（画面では STEPS の idx を見せる）
 function defsOf(cfg) {
-  const on = cfg.out || {};
+  const on = (r) => r.lock || !!((cfg[r.g] || {})[r.k]);
+  const off = KAKE_RULES.filter((r) => !on(r));
   return [
     { no: 1, rules: [], data: "リスト管理の全取り込み（SF・BALES・CSV）。会社名の正規化と電話の末尾10けたで1社1件にまとめる" },
-    { no: 2, rules: [PRE_WHY.ng, PRE_WHY.mcu, ...Object.values(MQL_WHY)],
-      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元" },
-    { no: 3, rules: CALL_RULES.filter((r) => (cfg.call || {})[r.k]).map((r) => r.label), note: CALL_RULES.some((r) => !(cfg.call || {})[r.k]) ? `外していない条件：${CALL_RULES.filter((r) => !(cfg.call || {})[r.k]).map((r) => r.label).join("・")}` : "",
-      data: "リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・SF のステータス・MOCHICALL の終わった印・ヒアリングの検討時期" },
-    { no: 4, rules: OUT_RULES.filter((r) => on[r.k]).map((r) => r.label), note: "分からない（不明）の会社はまだ外さない",
-      data: "業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
+    { no: FLOW_KAKERU, rules: KAKE_RULES.filter(on).map((r) => r.label),
+      note: `${off.length ? `外していない条件：${off.map((r) => r.label).join("・")}。` : ""}売れる形かどうか（従業員・採用人数・採用区分・業界）が分からない会社はまだ外さない`,
+      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元／リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・MOCHICALL の終わった印・ヒアリングの検討時期／業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
     { no: 5, rules: [`ICP スコア${cfg.band.B}点未満`], note: `土台 ${cfg.base}点＋項目ごとの点（${cfg.w.length}行）。A＝${cfg.band.A}点〜・B＝${cfg.band.B}点〜・C＝${cfg.band.C}点〜`,
       data: Object.values(ATTR_LABEL).join("・") + "（静的な属性だけ。時期とインテントは混ぜない）" },
     { no: 6, rules: ["アポ獲得条件に当てはまらない"], cond: cfg.cond,
@@ -221,7 +220,7 @@ async function insidePeople(deps) {
 async function candidatesOf(src, deps) {
   const S = await snap(deps);
   let pairs = null, label = "";
-  const st = parseInt(src && src.stage, 10);
+  const st = stepNo(src && src.stage);   // 前の段2・3（MQL・かけられる）は架けるリストとして読む
   if (Array.isArray(src && src.items) && src.items.length) {
     pairs = src.items.slice(0, 5000).map((x) => [String((x && x.l) || ""), String((x && x.k) || "")]).filter(([l, k]) => l && k);
     label = `選んだ会社 ${pairs.length}件`;
@@ -245,7 +244,8 @@ async function candidatesOf(src, deps) {
   if (st >= 1 && st <= 7) {
     const ok = new Set(S.items.filter((x) => (st === 7 ? x.st >= 6 && x.asg : x.st >= st)).map((x) => `${x.l}\t${x.k}`));
     pairs = pairs ? pairs.filter(([l, k]) => ok.has(`${l}\t${k}`)) : [...ok].map((s) => s.split("\t"));
-    label = `${label ? `${label}・` : ""}流れの段${st}「${STEPS[st - 1].name}」まで来た統合リード`;
+    const sp = stepOf(st);
+    label = `${label ? `${label}・` : ""}${sp.no === FLOW_KAKERU ? "架けるリストの統合リード" : `流れの段${sp.idx}「${sp.name}」まで来た統合リード`}`;
   }
   if (!pairs) pairs = [];
   pairs = pairs.slice(0, 20000);
@@ -303,7 +303,7 @@ export function registerMcFlow(app, deps) {
     const { cfg, by, at } = await loadCfg();
     const admin = !!isAdmin(req);
     res.json({ ok: true, at: S.at, total: S.total, uni: S.items.length, steps: stepsOf(S.items), defs: defsOf(cfg), admin, cfgErr: S.cfgErr || "",
-      ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, outRules: OUT_RULES, callRules: CALL_RULES, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
+      ...(admin ? { cfg, cfgBy: by, cfgAt: at, def: cleanCfg(ICP_DEFAULT), fields: FIELDS, kakeRules: KAKE_RULES, kakeGroups: KAKE_GROUPS, attrLabel: ATTR_LABEL, attrValues: ATTR_VALUES } : {}) });
   }));
   // 条件を書き直している途中の件数（保存しない）。条件が読めなければ 400 でどこが悪いかを返す
   app.post("/api/mccall/flow/test", adminOnly(async (req, res) => {
@@ -346,7 +346,7 @@ export function registerMcFlow(app, deps) {
     for (const r of rows) {
       const asg = r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "";
       if (asg || r.hof) { skip.assigned++; continue; }
-      if (!(Number(r.st) >= 3)) { skip.notCallable++; continue; }
+      if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
     }
     //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る

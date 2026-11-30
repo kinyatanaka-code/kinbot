@@ -6,7 +6,8 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows } from "./db.js";
+import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
@@ -187,10 +188,12 @@ function where(f, p, skip = "") {
   w.push(...exc);
   //   流れの段（2026-11-29）：流れの帯で押した段まで来た会社だけ（リスト管理の行に結びつく MOCHICALL のリード）。段7＝段6まで来て担当がある
   //   2026-11-30 福井さん「デモの流れを切り口に」：flowDrop＝その段で落ちた会社だけ（段n で落ちた＝段n-1 で止まった）。flowWhy＝落ちた理由を1つに絞る
-  const st = parseInt(f.flow, 10);
+  //   2026-11-30 福井さん：MQL・かけられる・ICP 該当を架けるリスト（st 4）にまとめた。前の段2・3で頼まれたら架けるリストとして読む（stepNo）。
+  //   架けるリストで落ちた＝st が 4 より小さい。ICP B 以上（5）で落ちた＝st 4、アポ獲得条件（6）で落ちた＝st 5
+  const st = stepNo(f.flow);
   if (st >= 1 && st <= 7) {
     if (f.flowDrop && st >= 2) {
-      let fw = st === 7 ? "fr.st >= 6" : `fr.st = ${st - 1}`;
+      let fw = st === 7 ? "fr.st >= 6" : st === FLOW_KAKERU ? `fr.st < ${FLOW_KAKERU}` : `fr.st = ${st - 1}`;
       if (f.flowWhy && st <= 6) { p.push(f.flowWhy); fw += ` AND fr.drop = $${p.length}`; }
       w.push(`c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND ${fw})`);
       if (st === 7) w.push(`NOT ${ASG}`);
@@ -211,10 +214,10 @@ async function scope() {
   return (await P().query(`SELECT id FROM mc_call_lists WHERE biz=$1 AND NOT closed AND COALESCE(product,'mochica') <> 'careermixer'`, [BIZ])).rows.map((r) => r.id);
 }
 export const BASE = ["c.list_id = ANY($1::int[])", "NOT c.done", "c.dup_of IS NULL"];
-// かけるリスト（2026-11-30 Item 15）：保管でないリストの、「かける」に出す条件（MQL）を満たし、流れの段3（かけられる）まで来た会社。
+// かけるリスト（2026-11-30 Item 15）：保管でないリストの、「かける」に出す条件（MQL）を満たし、流れで架けるリスト（MQL・かけられる・ICP 該当をまとめたもの）まで来た会社。
 //   流れの印がまだ無い会社（DOC・CSV など、リスト管理の行が無いもの）は MQL だけで見る
 export const callableSql = () => `(${MQL_OK_SQL.replace(/\bmql\b/g, "c.mql")} AND NOT EXISTS (SELECT 1 FROM mc_call_lists sl WHERE sl.id = c.list_id AND sl.stock)
-  AND NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st < 3)))`;
+  AND NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st < ${FLOW_KAKERU})))`;
 export { scope as cutsScope, where as cutsWhere, cleanFilters as cutsFilters, ensureFlowTable as cutsEnsureFlow };
 
 // DOC の生リード：MOCHICALL のリストごとの件数と、統合リードと同じ会社の数（統合リードの作り直しごとに1回だけ数える）
@@ -244,8 +247,7 @@ async function ensureSaved() {
 const cleanFilters = (f) => {
   const x = f && typeof f === "object" ? f : {}; const keys = new Set(live().map((c) => c.k));
   const pick = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).filter(([k]) => keys.has(k)).map(([k, v]) => [k, vals(v)]).filter(([, v]) => v.length));
-  const st = parseInt(x.flow, 10);
-  const flow = st >= 1 && st <= 7 ? st : 0, flowDrop = !!(x.flowDrop && flow >= 2);
+  const flow = stepNo(x.flow), flowDrop = !!(x.flowDrop && flow >= 2);
   const fillU = live().some((c) => c.k === x.fillU) ? String(x.fillU) : "";
   return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow, flowDrop, fillU, fillCall: !!x.fillCall,
     flowWhy: flowDrop && flow <= 6 ? String(x.flowWhy || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80) : "" };

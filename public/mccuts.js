@@ -13,7 +13,9 @@
   const SAVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></svg>';
   // 条件：inc（含む）・exc（除く）は {切り口: [値]}。このブラウザにだけ覚える（画面を開き直しても続きから）
   //   flowDrop・flowWhy（2026-11-30）：流れの段で「ここで落ちた」会社だけ・落ちた理由を1つに絞る
-  const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: Number(v.flow) || 0, flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || ""),
+  //   前の段2・3（MQL・かけられる）は架けるリスト（4）として読む（2026-11-30 にまとめたため。このブラウザに覚えた条件・保存したグループ）
+  const flowNo = (v) => { const n = Number(v) || 0; return n === 2 || n === 3 ? 4 : n; };
+  const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: flowNo(v.flow), flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || ""),
     //   充足率（2026-11-30 Item 15）：fillU＝その切り口が未確認の会社だけ・fillCall＝かけるリストの会社だけ（切り口の札の「充足」から入る）
     fillU: String(v.fillU || ""), fillCall: !!v.fillCall });
   let f = fOf({}), click = "inc", last = null, saved = [], admin = false, seq = 0;
@@ -30,8 +32,10 @@
     f[other][k] = (f[other][k] || []).filter((x) => x !== v); if (!f[other][k].length) delete f[other][k];
     const a = f[side][k] || []; f[side][k] = a.includes(v) ? a.filter((x) => x !== v) : [...a, v]; if (!f[side][k].length) delete f[side][k]; };
   const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0) + (f.fillU ? 1 : 0);
-  // 流れの段の名前（流れの帯で押した段。チップに出す）
-  const FLOW_NAME = ["", "全件統合", "MQL", "かけられる", "ICP 該当", "ICP スコア B 以上", "アポ獲得条件", "割り振り済み"];
+  // 流れの段（流れの帯で押した段。チップと一覧に出す）。キーはサーバーの段の番号（mc_flow_rows.st と同じ）、[画面の番号, 名前]
+  //   2026-11-30 福井さん：MQL・かけられる・ICP 該当を「架けるリスト」（4）にまとめた。前の段2・3で保存したグループは架けるリストとして読む（flowNo）
+  const FLOW = { 1: [1, "全件統合"], 4: [2, "架けるリスト"], 5: [3, "ICP スコア B 以上"], 6: [4, "アポ獲得条件"], 7: [5, "割り振り済み"] };
+  const flowLab = (n) => (FLOW[n] ? `段${FLOW[n][0]}「${FLOW[n][1]}」` : "");
 
   async function render(root) {
     root.innerHTML = '<div class="mc-note">数えています…（MOCHICALL のリード全件）</div>';
@@ -44,7 +48,7 @@
   function chipsHtml(d) {
     const lab = Object.fromEntries((d.cuts || []).map((c) => [c.k, c.label]));
     const one = (side) => Object.entries(f[side]).flatMap(([k, vs]) => vs.map((v) => `<span class="ct-chip ${side}">${side === "exc" ? "除く：" : ""}${esc(lab[k] || k)}＝${esc(v)}<button type="button" data-unchip="${side}" data-k="${esc(k)}" data-v="${esc(v)}" aria-label="この条件を外す">×</button></span>`));
-    const fl = !f.flow ? "" : f.flowDrop ? `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」で落ちた会社${f.flowWhy ? `（${esc(f.flowWhy)}）` : ""}` : `段${f.flow}「${esc(FLOW_NAME[f.flow] || "")}」まで来た会社`;
+    const fl = !f.flow ? "" : f.flowDrop ? `${esc(flowLab(f.flow))}で落ちた会社${f.flowWhy ? `（${esc(f.flowWhy)}）` : ""}` : f.flow === 4 ? "架けるリストの会社" : `${esc(flowLab(f.flow))}まで来た会社`;
     const fu = f.fillU ? [`<span class="ct-chip inc">未確認：${esc(lab[f.fillU] || f.fillU)}${f.fillCall ? "（かけるリスト）" : ""}<button type="button" data-unfill aria-label="この条件を外す">×</button></span>`] : [];
     const xs = [...fu, ...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
     return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
@@ -54,7 +58,8 @@
   //   いまの列（データがまだ無い切り口・消えた切り口の列は出さない）
   const colsNow = (d) => cols.filter((k) => (k.startsWith("cut:") ? (d.cuts || []).some((c) => c.k === k.slice(4) && c.st !== "none") : COL_FIX[k]));
   const flowCell = (r) => { if (r.flow_st == null) return '<span class="mc-note">流れの外</span>';
-    const n = Number(r.flow_st); return `<span class="ct-fst">${n}</span>${esc(FLOW_NAME[n] || "")}${n >= 6 ? "まで" : "で止まり"}`; };
+    const n = Number(r.flow_st); if (n < 4) return '<span class="ct-fst">1</span>架けるリストの外';
+    return `<span class="ct-fst">${FLOW[Math.min(6, n)][0]}</span>${esc(FLOW[Math.min(6, n)][1])}${n >= 6 ? "まで" : "で止まり"}`; };
   const cell = (r, k) => k === "company" ? `<td title="${esc(r.company)}">${esc(r.company)}</td>` : k === "person" ? `<td>${esc(r.person)}</td>` : k === "phone" ? `<td>${esc(r.phone)}</td>`
     : k === "list" ? `<td title="${esc(r.list)}">${esc(r.list)}</td>` : k === "flow" ? `<td>${flowCell(r)}</td>` : k === "icp" ? `<td>${r.flow_icp == null ? "" : `${esc(r.flow_icp)}点${r.flow_band ? `（${esc(r.flow_band)}）` : ""}`}</td>`
     : k === "drop" ? `<td title="${esc(r.flow_drop)}">${esc(r.flow_drop)}</td>` : `<td title="${esc((r.x || {})[k.slice(4)])}">${esc((r.x || {})[k.slice(4)])}</td>`;
@@ -182,7 +187,7 @@
         el.querySelector("[data-flre]")?.addEventListener("click", () => load(false)); return; }
       const T = sumOf(st.total), D = st.today && st.today.n ? sumOf(st.today) : null;
       const prev = (st.hist || []).find((h) => h.day !== (st.hist[0] || {}).day && h.rate != null);
-      el.innerHTML = `<div class="fz-h"><b>データの充足率</b><span class="mc-note">かけるリスト（MQL を通ってかけられる会社）${nf(st.total.n)}件 × 切り口 ${nf((st.cuts || []).length)}</span>
+      el.innerHTML = `<div class="fz-h"><b>データの充足率</b><span class="mc-note">架けるリストの会社${nf(st.total.n)}件 × 切り口 ${nf((st.cuts || []).length)}</span>
           <span class="fz-big">${pct(st.rate)}</span>${D ? `<span class="mc-note">今日の100件 <b class="fz-mid">${pct(st.todayRate)}</b>（${nf(st.today.n)}件）</span>` : ""}
           ${prev ? `<span class="mc-note">${esc(prev.day.slice(5).replace("-", "/"))}は ${pct(prev.rate)}</span>` : ""}<span style="flex:1"></span>
           <div class="ct-seg"><button type="button" data-flv="lists" class="${view === "lists" ? "on" : ""}">リストごと</button><button type="button" data-flv="members" class="${view === "members" ? "on" : ""}">メンバーごと</button></div>

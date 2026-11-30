@@ -1,6 +1,11 @@
-// リードの流れの段4〜6（ICP 該当・ICP スコア・アポ獲得条件）の判定（2026-11-29 福井さん「流れの段4〜6と、絞った集合の割り振りを本番に」）
+// リードの流れの判定（2026-11-29 福井さん「流れの段4〜6と、絞った集合の割り振りを本番に」）
 //
-// 流れ：全件統合（生データ）→ MQL → かけられる → ICP 該当 → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
+// 流れ：全件統合（生データ）→ 架けるリスト → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み
+//   2026-11-30 福井さん「MQL・かけられる・ICP 適合を分ける意味を感じない。まとめて架けるリストに。条件は切り口で直せて、3つのミックス」：
+//   前の段2（MQL）・段3（かけられる）・段4（ICP 該当）の外す条件を、1つの「架けるリスト」の条件にまとめた（KAKE_RULES）。
+//   どれで落ちても st＝1（架けるリストの外）にする。通った会社は今までどおり st＝4 以上なので、段の番号を読むほかの場所
+//   （今日の100件・割り振り・保存したグループ）は番号を変えずにそのまま動く
+//   以下の「段4」「段5」「段6」は mc_flow_rows.st の番号（画面では 段2〜4 と見せる）
 //   段4 ICP 該当   … 売れる相手の形に入っているか。外す条件だけ（公務／採用1〜2名／従業員30人未満／新卒・高卒の採用が無い）。
 //                    分からない（不明）はまだ外さない（データが足りないだけの会社を落とさないため）
 //   段5 ICP スコア … 「誰が良い客か」を静的な属性だけで点にする（時期とインテントは混ぜない＝ASUMO と同じ考え方。
@@ -58,6 +63,8 @@ export function icpAttrs(r = {}) {
   };
 }
 
+import { MQL_WHY } from "./mcmql.js";
+
 // ---- 管理者が直せる設定（既定値） ----
 //   out：段4で外す条件のオン・オフ。w：段5の点（k＝属性、v＝値、pts＝点。source・industry は「値を含む」、ほかは同じ値）。
 //   base：土台の点。band：A・B・C の下限。cond：段6のアポ獲得条件（SQL の形）
@@ -77,6 +84,20 @@ export const CALL_RULES = [
   { k: "eout", label: "従業員99人以下（リスト管理の対象外）" },
   { k: "whold", label: "検討時期待ち（2か月より先）" },
 ];
+// 前の段2「MQL」の条件（2026-11-30 から架けるリストの条件の一部。管理者が選べる）。
+//   アプローチ禁止の2つだけは外せない（lock）：かけてはいけない相手にかけると、会社としての約束を破るため
+export const MQL_RULES = [
+  { k: "ng", label: "アプローチ禁止（kinbot の名簿）", lock: true },
+  { k: "mcu", label: "MOCHICA ユーザー（受注済み）" },
+  ...Object.entries(MQL_WHY).map(([k, label]) => ({ k, label, ...(k === "ban" ? { lock: true } : {}) })),
+];
+// 架けるリストの条件の全部（上から順に見て、オンの条件で最初に当たったものを落ちた理由にする）。g＝設定の入れ物・画面で並べるまとまり
+export const KAKE_RULES = [
+  ...MQL_RULES.map((r) => ({ ...r, g: "mql" })),
+  ...CALL_RULES.map((r) => ({ ...r, g: "call" })),
+  ...OUT_RULES.map((r) => ({ ...r, g: "out" })),
+];
+export const KAKE_GROUPS = { mql: "かけてはいけない・かけても無駄（前の MQL）", call: "今は外す（前のかけられる）", out: "売れる形でない（前の ICP 該当。分からない会社は外さない）" };
 export const ATTR_LABEL = { hires: "採用人数", needs: "採用区分", emp: "従業員数", industry: "業界", source: "リード元", mynavi: "マイナビ掲載", ma: "MA スコア" };
 //   値の候補（画面の選ぶ欄）。source・industry は自由に書ける（含む）
 export const ATTR_VALUES = { hires: HIRE_BANDS, needs: ["新卒", "高卒"], emp: EMP_BANDS, mynavi: ["掲載あり"], ma: ["50以上", "1〜49"] };
@@ -92,6 +113,7 @@ AND (
   OR ma_score >= 50
 )`;
 export const ICP_DEFAULT = Object.freeze({
+  mql: Object.fromEntries(MQL_RULES.map((r) => [r.k, true])),
   call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true },
   base: 25,
@@ -117,12 +139,14 @@ export function cleanCfg(x = {}) {
   const out = {}; for (const r of OUT_RULES) out[r.k] = o.out && typeof o.out === "object" && r.k in o.out ? !!o.out[r.k] : d.out[r.k];
   //   段3の外す条件。前の設定（call が無い）は今までどおり全部オン
   const call = {}; for (const r of CALL_RULES) call[r.k] = o.call && typeof o.call === "object" && r.k in o.call ? !!o.call[r.k] : d.call[r.k];
+  //   前の MQL の条件。前の設定（mql が無い）は今までどおり全部オン。アプローチ禁止（lock）はいつもオン
+  const mql = {}; for (const r of MQL_RULES) mql[r.k] = r.lock ? true : o.mql && typeof o.mql === "object" && r.k in o.mql ? !!o.mql[r.k] : d.mql[r.k];
   const band = { A: clampInt(o.band && o.band.A, 1, 100, d.band.A), B: clampInt(o.band && o.band.B, 1, 100, d.band.B), C: clampInt(o.band && o.band.C, 0, 100, d.band.C) };
   if (!(band.A > band.B && band.B > band.C)) Object.assign(band, d.band);
   const w = (Array.isArray(o.w) ? o.w : d.w).slice(0, 80).map((r) => ({ k: String((r && r.k) || ""), v: txt(r && r.v).slice(0, 40), pts: clampInt(r && r.pts, -50, 50, 0) }))
     .filter((r) => ATTR_LABEL[r.k] && r.v);
   const cond = String(o.cond == null ? d.cond : o.cond).replace(/\r/g, "").slice(0, 4000);
-  return { call, out, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
+  return { mql, call, out, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
 }
 
 // ---- 段4：外す理由（当たらなければ ""） ----
@@ -264,45 +288,57 @@ export function condVars(base = {}, a = {}, sc = { s: null, band: null }) {
   return { ...base, icp_score: sc.s, icp_band: sc.band, recruit_needs: a.needs || [], hires: a.hires, employees: a.emp, industry: a.industry, mynavi: a.mynavi, ma_score: a.ma };
 }
 
-// ---- 段2・段3の当たり（mcflow.js preOf の形）に、いまの設定の段3の条件を当てる ----
-//   pre：{ st: 1, drop }（MQL で落ちた）／{ st: 2, flags: [当たった段3の条件の k] }／null。戻り値は stageOf に渡す形（{ st, drop } か null）
+// ---- 前の MQL・かけられるの当たり（mcflow.js preOf の形）に、いまの設定を当てる ----
+//   pre：{ flags: [当たった条件の k], other }／null。other＝MQL の印はあるが今の定義に無い理由（いつも外す）。
+//   当たる印は全部付けておき、どれで外すかはここで決める（管理者が条件を変えても DB を読み直さずに数え直せる）。
+//   戻り値は stageOf に渡す形（{ st: 1, drop } か null）
+const isOn = (r, cfg) => r.lock || !!((cfg[r.g] || ICP_DEFAULT[r.g] || {})[r.k]);
 export function preApply(pre, cfg = ICP_DEFAULT) {
   if (!pre) return null;
-  if (pre.st === 1 || !Array.isArray(pre.flags)) return pre.st === 1 || pre.drop ? pre : null;
-  const on = cfg.call || ICP_DEFAULT.call;
-  const r = CALL_RULES.find((x) => on[x.k] && pre.flags.includes(x.k));
-  return r ? { st: 2, drop: r.label } : null;
+  const f = Array.isArray(pre.flags) ? pre.flags : [];
+  const r = KAKE_RULES.find((x) => x.g !== "out" && f.includes(x.k) && isOn(x, cfg));
+  if (r) return { st: 1, drop: r.label };
+  return pre.other ? { st: 1, drop: pre.other } : null;
 }
-// ---- 1件の段（1〜6）と落ちた理由。pre：段2・段3で落ちた理由（preApply のあと。{ st: 1|2, drop } か null） ----
-//   st は「通った最後の段」。段7（割り振り済み）は、段6まで来たもののうち担当があるもの（数えるときに見る）
+// ---- 1件の段と落ちた理由。pre：前の MQL・かけられるで落ちた理由（preApply のあと。{ st: 1, drop } か null） ----
+//   st は「通った最後の段」：1＝架けるリストの外・4＝架けるリスト・5＝ICP B 以上・6＝アポ獲得条件。
+//   2・3 は使わない（前の段の番号。番号を詰めないのは、今日の100件・割り振り・保存したグループが番号で読んでいるため）。
+//   段7（割り振り済み）は、段6まで来たもののうち担当があるもの（数えるときに見る）
 export function stageOf(pre, a, cfg, condFn, base) {
-  if (pre) return { st: pre.st, drop: pre.drop, icp: null };
+  if (pre) return { st: 1, drop: pre.drop, icp: null };
   const o = icpOut(a, cfg);
   const sc = icpScore(a, cfg);
-  if (o) return { st: 3, drop: o, icp: sc };
+  if (o) return { st: 1, drop: o, icp: sc };
   if (sc.s < cfg.band.B) return { st: 4, drop: `ICP スコア${cfg.band.B}点未満`, icp: sc };
   let ok = false; try { ok = !!condFn(condVars(base, a, sc)); } catch { ok = false; }
   if (!ok) return { st: 5, drop: "アポ獲得条件に当てはまらない", icp: sc };
   return { st: 6, drop: "", icp: sc };
 }
+// 段の no は mc_flow_rows.st と同じ数（no の段まで来た＝st が no 以上。no 7 は st 6 以上で担当がある）。idx は画面で見せる段の番号（1〜5）
+export const FLOW_KAKERU = 4;
 export const STEPS = [
-  { no: 1, name: "全件統合（生データ）", desc: "取り込んだリードを会社名と電話の末尾10けたで1件にまとめたもの" },
-  { no: 2, name: "MQL", desc: "かけてはいけない・かけても無駄なものを外す" },
-  { no: 3, name: "かけられる", desc: "管理者が選んだ条件（アポ獲得済み・お断り・アーカイブ・リサイクル・従業員99人以下・検討時期待ちなど）に当たるものを外す" },
-  { no: 4, name: "ICP 該当", desc: "売れる相手の形に入っているか（外す条件だけ。不明は外さない）" },
-  { no: 5, name: "ICP スコア B 以上", desc: "静的な属性の点。A＝70点〜・B＝50〜69点（時期とインテントは混ぜない）" },
-  { no: 6, name: "アポ獲得条件", desc: "管理者が書いた条件に当てはまる＝今かける理由がある" },
-  { no: 7, name: "割り振り済み", desc: "インサイドの持ち（1人300件まで）に入っている" },
+  { no: 1, idx: 1, name: "全件統合（生データ）", desc: "取り込んだリードを会社名と電話の末尾10けたで1件にまとめたもの" },
+  { no: FLOW_KAKERU, idx: 2, name: "架けるリスト", desc: "管理者が選んだ外す条件（かけてはいけない・今は外す・売れる形でない）に当たる会社を外したもの。条件は「条件を直す」で選ぶ" },
+  { no: 5, idx: 3, name: "ICP スコア B 以上", desc: "静的な属性の点。A＝70点〜・B＝50〜69点（時期とインテントは混ぜない）" },
+  { no: 6, idx: 4, name: "アポ獲得条件", desc: "管理者が書いた条件に当てはまる＝今かける理由がある" },
+  { no: 7, idx: 5, name: "割り振り済み", desc: "インサイドの持ち（1人300件まで）に入っている" },
 ];
+// 前の段の番号（2・3＝前の MQL・かけられる）で頼まれたときは架けるリストとして読む（保存したグループ・開いたままの前の画面のため）
+export const stepNo = (n) => { n = parseInt(n, 10); return n >= 2 && n < FLOW_KAKERU ? FLOW_KAKERU : n >= 1 && n <= 7 ? n : 0; };
+export const stepOf = (n) => STEPS.find((s) => s.no === stepNo(n)) || null;
+const reached = (s, st, asg) => (s.no === 7 ? st >= 6 && !!asg : st >= s.no);
 // 数え上げ：items＝[{ st, drop, asg }]（統合リードの代表の行だけ）→ 段ごとの件数・落ちた件数・理由の上位
+//   落ちた理由は、届かなかった最初の段に数える（架けるリストで落ちた＝st が 4 より小さい）
 export function funnelOf(items) {
-  const reach = [0, 0, 0, 0, 0, 0, 0], why = STEPS.map(() => new Map());
+  const reach = STEPS.map(() => 0), why = STEPS.map(() => new Map());
   for (const x of items) {
-    for (let s = 1; s <= Math.min(6, x.st); s++) reach[s - 1]++;
-    if (x.st >= 6 && x.asg) reach[6]++;
-    // 落ちた理由は「次の段」に数える（段2で落ちた＝MQL で落ちた）
-    const d = x.st >= 6 ? (x.asg ? "" : "まだ配っていない") : x.drop;
-    if (d) { const m = why[Math.min(6, x.st)]; m.set(d, (m.get(d) || 0) + 1); }
+    const st = Number(x.st) || 0;
+    let last = -1;
+    STEPS.forEach((s, i) => { if (reached(s, st, x.asg)) { reach[i]++; last = i; } });
+    const i = last + 1;
+    if (i <= 0 || i >= STEPS.length) continue;
+    const d = STEPS[i].no === 7 ? "まだ配っていない" : x.drop;
+    if (d) why[i].set(d, (why[i].get(d) || 0) + 1);
   }
   return STEPS.map((s, i) => ({ ...s, n: reach[i], drop: i ? reach[i - 1] - reach[i] : 0,
     top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([w, n]) => ({ why: w, n })) }));

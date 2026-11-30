@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_CALLABLE } from "./db.js";
+import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
@@ -2092,7 +2092,7 @@ export function registerMcCall(app, deps) {
 
   // ---- かけられるリストを MOCHICALL に入れる（2026-11-30 福井さん「かけられるリスト 51,837件のうち MOCHICALL に無い約3万件を入れて」） ----
   //   上の BALES の移行は初回に1回だけ動いたので、あとから取り込んだ CSV（全リード統合）・SF のリストの行は MOCHICALL に入っていなかった。
-  //   全部（30万行）ではなく、段で見るの「かけられるリスト」（統合リードのうち流れの段3まで進んだ行）だけを入れる。
+  //   全部（30万行）ではなく、段で見るの「架けるリスト」（統合リードのうち流れで架けるリストまで進んだ行。2026-11-30 に MQL・かけられる・ICP 該当をまとめた）だけを入れる。
   //   入れ先は元のリストごとの「保管」のリスト（移行と同じ bales_key のリストを使い回す）。保管はだれの「かける」にも出ないので、
   //   いきなり数万件が順番に入ることはない（割り振り・今日の100件・「SHOBO から足す」で今のリストへ持ってくる）。
   //   重複の決まり・アプローチ禁止は addLeadUnique に任せる（同じ会社がもう MOCHICALL にあれば入れず「すでにある」と数える）。何度押しても増えない
@@ -2101,7 +2101,7 @@ export function registerMcCall(app, deps) {
     await mcBalesUniEnsure(); await ensureMcFlowRows();
     //   同じ会社がもう MOCHICALL にある・アプローチ禁止で入れなかった行はここに覚えておき、「入っていない」の数から外す（何度押しても同じ行を数え直さない）
     await P().query(`CREATE TABLE IF NOT EXISTS mc_callable_skip (list_key TEXT, row_key TEXT, why TEXT, lead_id INT, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`);
-    const base = `FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_CALLABLE}
+    const base = `FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}
       JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key
       JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
       WHERE NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key)

@@ -13378,12 +13378,12 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   const w = [`list_key=$1`, `run_at=$2`, stg === "mcuser" ? `dup_of IS NULL AND ${BALES_MCU}` : stg === "ng" ? `dup_of IS NULL AND ng IS TRUE AND NOT ${BALES_MCU}` : stg === "out" ? `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND ${BALES_OUT}` : stg === "archive" ? `dup_of IS NULL AND (${BALES_HID} OR ${BALES_STG.archive})` : `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}`]; const p = [listKey, l.run_at];
   // 統合リード（2026-11-27 福井さん）：全部の取り込みを1件にまとめたときに残す行だけ（どのリストの行でも）。
   //   温度・ステージの段の数と合うように、MOCHICAユーザー・アプローチ禁止・対象外も含める（ステージではアーカイブ）。$1・$2 は形だけ使う
-  //   uni=call は、そのうちかけられるリスト（流れの段3まで進んだ＝MQL を満たし、アプローチの条件にも当てはまる）の行だけ（2026-11-30 福井さん）
-  //   uni=mql は、MQL 適合リスト（流れの段2まで進んだ）の行だけ。段で見るの温度・ステージはこちらで数える（2026-11-30 福井さん「総数は MQL 適合リストに」）
+  //   uni=call・uni=mql は、そのうち架けるリスト（流れで架けるリストまで進んだ）の行だけ。段で見るの温度・ステージはこちらで数える
+  //   （2026-11-30 福井さん「MQL・かけられる・ICP 適合をまとめて架けるリストに。段で見るの総合リードも架けるリストに」。mql・call は前の画面のリンクのために残す）
   if (uni === "1" || uni === "call" || uni === "mql") { await mcBalesUniEnsure();
     w[0] = `$1::text IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_uni u WHERE u.list_key = mochica_bales_rows.list_key AND u.row_key = mochica_bales_rows.row_key)`;
     w[1] = `($2::timestamptz IS NULL OR TRUE)`; w[2] = "TRUE";
-    if (uni === "call" || uni === "mql") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = mochica_bales_rows.list_key AND fr.row_key = mochica_bales_rows.row_key AND fr.st >= ${uni === "mql" ? FLOW_MQL : FLOW_CALLABLE})`); }
+    if (uni === "call" || uni === "mql") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = mochica_bales_rows.list_key AND fr.row_key = mochica_bales_rows.row_key AND fr.st >= ${FLOW_KAKERU})`); }
     if (Object.hasOwn(BALES_TIER, tier)) w.push(BALES_TIER[tier]); }
   if (q) { p.push(`%${String(q).slice(0, 80)}%`); w.push(`EXISTS (SELECT 1 FROM jsonb_each_text(data) e WHERE e.value ILIKE $${p.length})`); }   // 項目の名前ではなく中身だけで探す
   //   今日かけるリストは下で今日の分の行だけにする（未割り振りから入れた過去失注もあるので、所有者では絞らない）
@@ -13604,16 +13604,16 @@ export async function mcBalesTiers() {
   const t = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
     FROM mochica_bales_uni u JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
   const o = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Number(v || 0)]));
-  // MQL 適合リスト（2026-11-30 福井さん「かけられるリストじゃなくて MQL 適合リストを段の総数に」）：
-  //   統合リードのうち、流れ（server/mcflow.js）で段2「MQL」まで進んだ行。温度・ステージも同じ行の集まりで数え、mql に入れて返す。
-  //   はじめは段3「かけられる」で数えていたが、段3でアーカイブ・リサイクル・お断りなどを外すため、ナーチャリング・リサイクル・アーカイブ・ホットがほぼ0になっていた。
+  // 架けるリスト（2026-11-30 福井さん「MQL・かけられる・ICP 適合をまとめて架けるリストに。段で見るの総合リードも架けるリストに」）：
+  //   統合リードのうち、流れ（server/mcflow.js）で架けるリストまで進んだ行。温度・ステージも同じ行の集まりで数え、mql に入れて返す（名前は前の画面に合わせて残す）。
+  //   外す条件は切り口タブの「条件を直す」で管理者が選ぶ。アーカイブ・リサイクル・お断りなどを外すと、ナーチャリング・リサイクル・アーカイブの数は小さくなる（前に段3で数えたときと同じ）。
   //   流れの印（mc_flow_rows）は流れの画面・今日の100件で数え直している。6時間より古ければ数え直しを頼む（待たずに今の印で数える）
   let mql = null;
   try {
     await ensureMcFlowRows(); await mcFlowFresh();
     const fm = (await pool.query(`SELECT made_at FROM mc_flow_meta WHERE id=1`)).rows[0];
     const ct = (await pool.query(`SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
-      FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_MQL}
+      FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}
       JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
     mql = { ...Object.fromEntries(Object.entries(ct).map(([k, v]) => [k, Number(v || 0)])), made_at: fm ? fm.made_at : null };
   } catch (e) { console.warn("[mcBales] MQL 適合リストを数えられませんでした（統合リードだけ出します）", e.message); }
@@ -13836,15 +13836,15 @@ export async function mcBalesMqlRows(listKey, { name = "" } = {}) {
 //   extra＝配る前に「この会社を足したら」を見るための会社（[{ l, k }]。手持ちに足して今日の100件の内訳を作り直す）
 // ===== リードの流れ（2026-11-29 福井さん「段4〜6（ICP 該当・ICP スコア・アポ獲得条件）と割り振り」） =====
 //   行ごとの段は server/mcflow.js が数えて mc_flow_rows に入れる（ここは表と、今日の100件から読むところだけ）。
-//   st＝通った最後の段（1 全件統合・2 MQL・3 かけられる・4 ICP 該当・5 ICP B 以上・6 アポ獲得条件）
+//   st＝通った最後の段（1 架けるリストの外・4 架けるリスト・5 ICP B 以上・6 アポ獲得条件。2・3 は前の MQL・かけられるの番号で、今は使わない）
 let _flowInit = null;
-// 流れの段3「かけられる」（MQL を満たし、アプローチの条件にも当てはまる）。mc_flow_rows.st がこの数以上なら、かけるリストに使える
-export const FLOW_CALLABLE = 3;
-// 流れの段2「MQL」。mc_flow_rows.st がこの数以上なら MQL 適合リスト（段で見るの温度・ステージの総数）
-export const FLOW_MQL = 2;
-// 段の決まり（MQL の定義・段3の作り）を変えたら上げる。表の印がこの数より古ければ、次に読んだときに数え直しを頼む（6時間を待たない）
+// 架けるリスト（2026-11-30 福井さん：MQL・かけられる・ICP 該当をまとめた）。mc_flow_rows.st がこの数以上なら架けるリストの会社。
+//   段で見るの温度・ステージの総数・MOCHICALL に入れる対象・切り口の「かけるリスト」はみなこれで数える（server/mcicp.js の FLOW_KAKERU と同じ数）
+export const FLOW_KAKERU = 4;
+// 段の決まり（MQL の定義・段の作り）を変えたら上げる。表の印がこの数より古ければ、次に読んだときに数え直しを頼む（6時間を待たない）
 //   2＝MQL を8つの定義にし、段3の外す条件を管理者が選べるようにした（2026-11-30）
-export const FLOW_V = 2;
+//   3＝MQL・かけられる・ICP 該当を架けるリストにまとめた（2026-11-30）。前の mc_flow_rows の st 2・3 を残さないため
+export const FLOW_V = 3;
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {

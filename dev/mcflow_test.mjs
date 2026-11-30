@@ -118,14 +118,14 @@ const GOOD = { businessCategory: "金属製造", numberOfEmployees: "150", "lead
 const ROWS = [
   ["a1", "株式会社 流れ製作所A1", GOOD, 3, null, 6],                                         // B・ホット → アポ獲得条件
   ["a2", "株式会社 流れ製作所A2", GOOD, 1, null, 5],                                         // B・理由なし
-  ["a3", "流れ市役所", { numberOfEmployees: "150" }, 3, null, 3, "公務（官公庁）"],
+  ["a3", "流れ市役所", { numberOfEmployees: "150" }, 3, null, 1, "公務（官公庁）"],                // 2026-11-30 から架けるリストの外（段1止まり）
   ["a4", "株式会社 流れA4", {}, 1, null, 4, "ICP スコア50点未満"],                           // 25点
-  ["a5", "株式会社 流れA5", { ...GOOD, callResult: "担当者接触：お断り" }, 1, null, 2, "お断り"],
+  ["a5", "株式会社 流れA5", { ...GOOD, callResult: "担当者接触：お断り" }, 1, null, 1, "お断り"],
   ["a6", "株式会社 流れA6", GOOD, 1, null, 1, "アプローチ禁止（kinbot の名簿）"],
   ["a7", "株式会社 流れ製作所A7", { ...GOOD, operatorName: "内藤 賴郁亜" }, 1, null, 5],     // BALES の所有者が内藤さん
   ["a9", "株式会社 流れ製作所A9", { ...GOOD, numberOfEmployees: "300" }, 2, null, 6],        // 25＋12＋8＋14＝59（B）・ウォーム
   ["a10", "株式会社 流れ製作所A10", GOOD, 1, null, 5],
-  ["a11", "株式会社 流れA11", { ...GOOD, numberOfEmployees: "40" }, 1, null, 2, "従業員99人以下（リスト管理の対象外）"],
+  ["a11", "株式会社 流れA11", { ...GOOD, numberOfEmployees: "40" }, 1, null, 1, "従業員99人以下（リスト管理の対象外）"],
   ["m1", "株式会社 流れ製作所M1", { ...GOOD, operatorName: "森 康晴" }, 1, "森 康晴", 5],
   ["m2", "株式会社 流れM2", { operatorName: "森 康晴" }, 1, "森 康晴", 4],
   ["m3", "株式会社 流れ製作所M3", { ...GOOD, operatorName: "森 康晴", 検討開始時期: thisMonth }, 1, "森 康晴", 6],   // B・コールドだが検討時期が今月
@@ -148,37 +148,42 @@ await t("流れ：行ごとの段と落ちた理由（MQL・かけられる・�
   const s = await stOf();
   for (const [k, , , , , st, why] of ROWS) { assert.equal(s[k] && s[k].st, st, `${k} の段が ${s[k] && s[k].st}（${s[k] && s[k].drop}）`); if (why) assert.equal(s[k].drop, why, k); }
 });
-await t("流れ：7段の件数・落ちた件数・理由の上位（段7＝段6で担当あり）", async () => {
-  assert.deepEqual(F.steps.map((x) => x.n), [13, 12, 10, 9, 7, 3, 1], JSON.stringify(F.steps.map((x) => [x.no, x.n])));
-  assert.deepEqual(F.steps.map((x) => x.drop), [0, 1, 2, 1, 2, 4, 2]);
-  assert.ok(F.steps[2].top.some((x) => x.why === "お断り"));
-  assert.equal(F.steps[6].top[0].why, "まだ配っていない");
+await t("流れ：5段（全件統合・架けるリスト・ICP B 以上・アポ獲得条件・割り振り済み）の件数・落ちた件数・理由の上位（2026-11-30 MQL・かけられる・ICP 該当をまとめた）", async () => {
+  assert.deepEqual(F.steps.map((x) => x.no), [1, 4, 5, 6, 7]); assert.deepEqual(F.steps.map((x) => x.idx), [1, 2, 3, 4, 5]);
+  assert.deepEqual(F.steps.map((x) => x.n), [13, 9, 7, 3, 1], JSON.stringify(F.steps.map((x) => [x.no, x.n])));
+  assert.deepEqual(F.steps.map((x) => x.drop), [0, 4, 2, 4, 2]);
+  for (const w of ["お断り", "公務（官公庁）", "アプローチ禁止（kinbot の名簿）", "従業員99人以下（リスト管理の対象外）"]) assert.ok(F.steps[1].top.some((x) => x.why === w), w);
+  assert.equal(F.steps[4].top[0].why, "まだ配っていない");
   assert.ok(F.cfg && F.cfg.cond && F.fields && F.fields.icp_score, "管理者に設定が返らない");
 });
-await t("段で見る：MQL 適合リスト（段2まで）の件数と、それを分けた温度・ステージ。表も同じ会社だけ（2026-11-30 総数を MQL 適合に）", async () => {
+await t("段で見る：架けるリストの件数と、それを分けた温度・ステージ。表も同じ会社だけ（2026-11-30 総数を架けるリストに）", async () => {
   const j = await call(A, "GET", "/api/mochica/bales/tiers");
-  assert.equal(j.total, 13); assert.ok(j.mql, "MQL 適合リストが返らない");
-  assert.equal(j.mql.total, F.steps[1].n, "流れの段2と数が合わない"); assert.equal(j.mql.total, 12);
-  assert.equal(j.mql.h_hot, 2); assert.equal(j.mql.h_warm, 1); assert.equal(j.mql.h_hot + j.mql.h_warm + j.mql.h_cold, j.mql.total);
+  assert.equal(j.total, 13); assert.ok(j.mql, "架けるリストが返らない");
+  assert.equal(j.mql.total, F.steps[1].n, "流れの架けるリストと数が合わない"); assert.equal(j.mql.total, 9);
+  assert.equal(j.mql.h_hot, 1, "ホットは a1 だけ（a3 は公務で外れる）"); assert.equal(j.mql.h_warm, 1); assert.equal(j.mql.h_hot + j.mql.h_warm + j.mql.h_cold, j.mql.total);
   assert.equal(["nurture", "recycle", "archive", "other"].reduce((a, k) => a + j.mql[`s_${k}`], 0), j.mql.total);
   const r = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=mql&limit=100`);
   assert.equal(r.total, j.mql.total);
   const keys = new Set(r.rows.map((x) => x.__k).filter(Boolean));
-  assert.ok(!keys.has("a6"), "a6（MQL で落ちた）が表に出ている");
-  for (const k of ["a5", "a11"]) assert.ok(keys.has(k), `${k}（段3で落ちたが MQL は満たす）が表に無い`);
+  for (const k of ["a3", "a5", "a6", "a11"]) assert.ok(!keys.has(k), `${k}（架けるリストの外）が表に出ている`);
+  for (const k of ["a1", "a4", "m2"]) assert.ok(keys.has(k), `${k}（架けるリスト）が表に無い`);
   const h = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=mql&hot=hot&limit=100`);
-  assert.equal(h.total, 2);
-  // かけられるリスト（段3まで）の表も前のまま使える
+  assert.equal(h.total, 1);
+  // 前の画面のリンク（uni=call）も同じ架けるリスト
   const c = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&limit=100`);
-  assert.equal(c.total, F.steps[2].n);
+  assert.equal(c.total, F.steps[1].n);
 });
-await t("段3の外す条件：お断りを外さない設定にすると、その場の件数で段3が1件増える。段の定義の表にも出る", async () => {
-  assert.deepEqual(F.callRules.map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold"]);
-  assert.equal(F.cfg.call.rej, true);
+await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP 該当）を混ぜて選べる。お断りを外さないと1件増える・アプローチ禁止は切っても外す。段の定義の表にも出る", async () => {
+  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold"]);
+  assert.equal(F.kakeRules.filter((r) => r.g === "mql").length, 8, "MQL は8つ"); assert.equal(F.kakeRules.filter((r) => r.g === "out").length, 4);
+  assert.deepEqual(F.kakeRules.filter((r) => r.lock).map((r) => r.k), ["ng", "ban"]); assert.ok(F.kakeGroups && F.kakeGroups.mql);
+  assert.equal(F.cfg.call.rej, true); assert.equal(F.cfg.mql.mcu, true);
   const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, call: { ...F.cfg.call, rej: false } } });
-  assert.equal(k.steps[2].n, F.steps[2].n + 1);
-  const d3 = F.defs.find((x) => x.no === 3); assert.ok(d3.rules.includes("お断り"));
-  assert.equal(F.defs.find((x) => x.no === 2).rules.length, 8, "MQL は8つ");
+  assert.equal(k.steps[1].n, F.steps[1].n + 1);
+  const ng = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, mql: { ...F.cfg.mql, ng: false } } });
+  assert.equal(ng.steps[1].n, F.steps[1].n, "アプローチ禁止を切ったら通ってしまう");
+  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 18);
+  for (const w of ["お断り", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
 });
 
 // ---------- 2. 条件の書き直し ----------
@@ -189,14 +194,14 @@ await t("条件：読めない条件は 400 で理由を返す（保存しない
 });
 await t("条件：書き直すとその場の件数が変わる（保存しないと流れは変わらない）", async () => {
   const j = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, cond: "icp_score >= 50" } });
-  assert.equal(j.n, 7); assert.equal(j.of, 7); assert.equal(j.steps[5].n, 7);
+  assert.equal(j.n, 7); assert.equal(j.of, 7); assert.equal(j.steps[3].n, 7);
   const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, out: { ...F.cfg.out, kobu: false } } });
-  assert.equal(k.steps[3].n, 10, "公務を外す条件を切っても段4が増えない");
-  assert.equal((await call(A, "GET", "/api/mccall/flow")).steps[5].n, 3);
+  assert.equal(k.steps[1].n, 10, "公務を外す条件を切っても架けるリストが増えない");
+  assert.equal((await call(A, "GET", "/api/mccall/flow")).steps[3].n, 3);
 });
 await t("条件：保存すると流れと行の段が変わる。前の設定は prev に残る", async () => {
   const j = await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: { ...F.cfg, cond: "icp_score >= 50 AND hot <> 'ホット'" } });
-  assert.equal(j.steps[5].n, 6);
+  assert.equal(j.steps[3].n, 6);
   await call(A, "GET", "/api/mccall/flow?fresh=1");
   assert.equal((await stOf()).a1.st, 5, "保存した条件で数え直していない");
   const r = (await q(`SELECT cfg, prev FROM mc_flow_cfg WHERE id=1`)).rows[0];
@@ -231,7 +236,7 @@ await t("割り振りの確定：下見のとおりに配る（1回だけ）。�
   assert.equal(a.a3, null, "段5まで来ていない会社まで配った");
   assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_handoff WHERE list_key=$1`, [LK])).rows[0].count, 5);
   await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/run", { token: PV.token }), /409/);
-  const f = await call(A, "GET", "/api/mccall/flow?fresh=1"); assert.equal(f.steps[6].n, 3, "段7（割り振り済み）が増えない");
+  const f = await call(A, "GET", "/api/mccall/flow?fresh=1"); assert.equal(f.steps[4].n, 3, "割り振り済みが増えない");
 });
 let LAST;
 await t("割り振り：もう一度下見すると、配った会社はほかの人の持ちとして配らない", async () => {
@@ -268,28 +273,31 @@ await t("今日の100件：流れを使わないとき（古い）と使うと�
   assert.equal(a.hold, b.hold, "手持ちが変わった"); assert.ok(a.flow, JSON.stringify(a).slice(0, 300));
   assert.equal(a.cats[1], b.cats[1] + 1, `ウォームの枠：${b.cats} → ${a.cats}`); assert.equal(a.cats[2], b.cats[2] - 1);
   assert.equal(a.flow.cond, 3, JSON.stringify(a.flow)); assert.equal(a.flow.icpb, 3, "コールド育成の枠の ICP B 以上（m1・a2・a10）");
-  assert.equal(a.v, 13);
+  assert.equal(a.v, 14);   // 今日の100件の作り方の版（db.js BALES_TODAY_V）
 });
 
 // ---------- 5. ここで落ちた・段の定義・リード一覧の列（2026-11-30 福井さん：デモ「リード全体マップ」の残り） ----------
-await t("段の定義：7段ぶん。段2・3は判定と同じ落ちる理由、段4〜6はいまの設定から", async () => {
+await t("段の定義：5段ぶん。架けるリストは3つの外す条件を混ぜて判定の順に、先の段はいまの設定から", async () => {
   const j = await call(MORI, "GET", "/api/mccall/flow");
-  assert.equal(j.defs.length, 7);
-  assert.ok(j.defs[1].rules.includes("アプローチ禁止（kinbot の名簿）") && j.defs[1].rules.includes("アプローチ禁止（SF）"), JSON.stringify(j.defs[1]));
-  assert.ok(j.defs[2].rules.includes("お断り") && j.defs[2].rules.includes("従業員99人以下（リスト管理の対象外）"));
-  assert.ok(j.defs[3].rules.includes("公務（官公庁）")); assert.deepEqual(j.defs[4].rules, ["ICP スコア50点未満"]);
-  assert.match(j.defs[5].cond, /icp_score/); assert.ok(j.defs.every((x) => x.data), "使うデータが空の段がある");
+  assert.deepEqual(j.defs.map((x) => x.no), [1, 4, 5, 6, 7]);
+  const r = j.defs[1].rules;
+  assert.ok(r.includes("アプローチ禁止（kinbot の名簿）") && r.includes("アプローチ禁止（SF）"), JSON.stringify(j.defs[1]));
+  assert.ok(r.includes("お断り") && r.includes("従業員99人以下（リスト管理の対象外）") && r.includes("公務（官公庁）"));
+  assert.ok(r.indexOf("アプローチ禁止（SF）") < r.indexOf("お断り") && r.indexOf("お断り") < r.indexOf("公務（官公庁）"), "判定の順になっていない");
+  assert.deepEqual(j.defs[2].rules, ["ICP スコア50点未満"]);
+  assert.match(j.defs[3].cond, /icp_score/); assert.ok(j.defs.every((x) => x.data), "使うデータが空の段がある");
 });
 await t("切り口：段で「ここで落ちた」会社だけ・落ちた理由1つで絞れる。一覧に切り口の値と流れの段が出る", async () => {
   const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('流れの試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
   for (const k of ["a1", "a3", "a4", "a5"]) await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,$3,$4)`, [L, `${LK}|${k}`, `会社${k}`, `03-7700-90${k.slice(1).padStart(2, "0")}`]);
   const cos = async (filters, extra = {}) => { const j = await call(A, "POST", "/api/mccall/cuts", { filters, ...extra }); return { j, cs: j.rows.map((r) => r.company).sort() }; };
-  assert.deepEqual((await cos({ flow: 4 })).cs, ["会社a1", "会社a4"], "段4まで来た");
+  assert.deepEqual((await cos({ flow: 4 })).cs, ["会社a1", "会社a4"], "架けるリスト");
   const d4 = await cos({ flow: 4, flowDrop: true });
-  assert.deepEqual(d4.cs, ["会社a3"], "段4で落ちた＝公務"); assert.equal(d4.j.filters.flowDrop, true);
+  assert.deepEqual(d4.cs, ["会社a3", "会社a5"], "架けるリストで落ちた＝公務・お断り"); assert.equal(d4.j.filters.flowDrop, true);
+  assert.deepEqual((await cos({ flow: 4, flowDrop: true, flowWhy: "公務（官公庁）" })).cs, ["会社a3"]);
   assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "ICP スコア50点未満" })).cs, ["会社a4"]);
   assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "お断り" })).cs, [], "理由で絞れていない");
-  assert.deepEqual((await cos({ flow: 3, flowDrop: true })).cs, ["会社a5"], "段3で落ちた＝お断り");
+  const old3 = await cos({ flow: 3, flowDrop: true }); assert.deepEqual(old3.cs, ["会社a3", "会社a5"], "前の段3（保存したグループ）は架けるリストとして読む"); assert.equal(old3.j.filters.flow, 4);
   const un = (await q(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND row_key='a1' AND assign_name IS NULL`, [LK])).rows.length;
   assert.deepEqual((await cos({ flow: 7, flowDrop: true })).cs, un ? ["会社a1"] : [], "段7で落ちた＝段6まで来て未割り振り");
   const one = await cos({ flow: 1, flowDrop: true, flowWhy: "x" }); assert.equal(one.j.filters.flowDrop, false, "段1に落ちた会社は無い"); assert.equal(one.cs.length, 4);

@@ -1,5 +1,5 @@
 // かけられるリストを MOCHICALL に入れる（2026-11-30 福井さん）の試験
-//   1. 数える：段3以上で MOCHICALL に無い行だけ（段2以下・もう入っている行は数えない）
+//   1. 数える：架けるリスト（流れの st 4 以上）で MOCHICALL に無い行だけ（架けるリストの外・もう入っている行は数えない）
 //   2. 入れる：元のリストごとの保管のリストへ。同じ会社がもう MOCHICALL にあれば入れず、覚えて数から外す
 //   3. もう一度押しても増えない・インサイドは使えない
 // 使い方：MCCALL_TEST_PGLITE=C:/Users/shofu/kinbot-demo/dev/demo node dev/mccallable_import_test.mjs
@@ -112,12 +112,12 @@ for (const [lk, name, src] of [[LB, "すべてのリード", null], [LC, "全リ
   await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at, src) VALUES ($1,$2,'done','[]',now(),$3)`, [lk, name, src]);
 //   [リスト, 行, 会社名, 電話, 流れの段]
 const ROWS = [
-  [LB, "b1", "株式会社 試験アルファ", "03-5500-0001", 3],   // 入る
+  [LB, "b1", "株式会社 試験アルファ", "03-5500-0001", 4],   // 入る（架けるリスト＝st 4 以上）
   [LB, "b2", "株式会社 試験ベータ", "03-5500-0002", 5],     // 入る
-  [LB, "b3", "株式会社 試験ガンマ", "03-5500-0003", 2],     // MQL 外＝かけられない → 数えない
-  [LB, "b4", "株式会社 試験デルタ", "03-5500-0004", 3],     // もう MOCHICALL にある（同じ行）→ 数えない
+  [LB, "b3", "株式会社 試験ガンマ", "03-5500-0003", 1],     // 架けるリストの外 → 数えない
+  [LB, "b4", "株式会社 試験デルタ", "03-5500-0004", 4],     // もう MOCHICALL にある（同じ行）→ 数えない
   [LC, "c1", "株式会社 試験イプシロン", "03-5500-0005", 4], // CSV のリスト → 新しい保管のリストに入る
-  [LC, "c2", "株式会社 試験ゼータ", "03-5500-0006", 3],     // 同じ会社が別の取り込みで MOCHICALL にある → 入れず、覚える
+  [LC, "c2", "株式会社 試験ゼータ", "03-5500-0006", 4],     // 同じ会社が別の取り込みで MOCHICALL にある → 入れず、覚える
 ];
 let seq = 0;
 for (const [lk, k, cn, tel, st] of ROWS) {
@@ -135,7 +135,7 @@ await t("インサイドは数も見られない・押せない（管理者だ�
   await assert.rejects(call(MORI, "GET", "/api/mccall/callable-import"), /403/);
   await assert.rejects(call(MORI, "POST", "/api/mccall/callable-import", {}), /403/);
 });
-await t("数える：段3以上で MOCHICALL に無い行だけ（ゼータは押すまで分からないので数に入る）", async () => {
+await t("数える：架けるリスト（st 4 以上）で MOCHICALL に無い行だけ（ゼータは押すまで分からないので数に入る）", async () => {
   const s = await call(A, "GET", "/api/mccall/callable-import");
   assert.equal(s.n, 4, JSON.stringify(s.missing));
   const by = Object.fromEntries(s.missing.map((x) => [x.list_key, x.n]));
