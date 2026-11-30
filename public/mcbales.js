@@ -377,7 +377,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         el.innerHTML = `今日かける見込みアポ率<em>${(Number(t.exp || 0) * 100).toFixed(1)}%</em><small>${Number(t.n || 0).toLocaleString()}件</small>`;
         // 手持ち300件から選んでいるときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん）
         const c = Array.isArray(t.cats) ? t.cats : null;
-        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（${t.mode_label || ""}：ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}）`
+        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（${t.mode_label || ""}：ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}${t.hold_over ? `・300件を超えた ${Number(t.hold_over)}件は手持ちの外で待っています（担当はそのまま）` : ""}）`
           : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
         if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold || 0).toLocaleString()}／${Number(t.hold_target || 300)}件</small>`); }
       catch { el.innerHTML = "今日かける見込みアポ率<em>-</em>"; } } })();

@@ -13684,7 +13684,7 @@ export const BALES_TODAY_N = 150, BALES_TODAY_MIN = 100;   // 多くて150件・
 export const BALES_TODAY_PL = 50;
 //   人に足したリストから1日に入れる件数（2026-11-25 福井さん）。足したリストだけで今日の分が埋まらないよう、過去失注の枠と同じ50件にする
 export const BALES_TODAY_EXT = 50;
-const BALES_TODAY_V = 13;   // 13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
+const BALES_TODAY_V = 14;   // 14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
 //   9＝手持ち300件から選び方で100件（2026-11-26）。上げ忘れて、朝に前の作り方（過去失注50件の枠＋アポ率の高い順）で作った分が
 //   その日ずっと使われ、コールド育成にしても過去失注の多いアポ率の高いリストのままだった（2026-11-26 福井さん）
 const jstDay = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -13967,6 +13967,24 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const xo = gate && xr.length ? await mcBalesMqlOut(xr).catch(() => new Map()) : new Map();
     for (const c of xr) { if (xo.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c); if (!H.has(x.id)) { H.set(x.id, x); extraN++; } }
   }
+  // 手持ちは300件まで（2026-11-30 福井さん「各個人のリストが300以上ある。300上限にして」）。
+  //   補充は300件までしか配らないが、管理者の割り振り・本人のジャッジ／コネクト情報・追いかけ・ほかのリストの担当は件数を見ずに全部入れていたため、
+  //   人によって300件を超えていた。超えた分は、外さない印（pin）→ 選び方の割合で種類ごとに見込みアポ率の高い順 → 残りを同じ順で、の300件だけを手持ちにする。
+  //   はみ出した会社の担当は消さない（手で割り振った担当もあるため）。手持ちの会社がかかって減れば、次の日の作り直しで順に入ってくる。
+  //   下見（dry）では切らない（「かけるリストに追加」の空きを、本当の件数で数えるため）
+  let holdOver = 0;
+  if (!dry && H.size > HOLD_N) {
+    const ordH = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
+    const xs = [...H.values()], keep = new Set();
+    for (const x of xs.filter((y) => y.pin).sort(ordH)) { if (keep.size >= HOLD_N) break; keep.add(x.id); }
+    const have = [0, 0, 0]; for (const x of xs) if (keep.has(x.id)) have[x.cat]++;
+    for (let c = 0; c < 3; c++) { let want = Math.max(0, Math.round(HOLD_N * R[c] / 100) - have[c]);
+      for (const x of xs.filter((y) => y.cat === c && !keep.has(y.id)).sort(ordH)) { if (want <= 0 || keep.size >= HOLD_N) break; keep.add(x.id); want--; } }
+    for (const x of xs.sort(ordH)) { if (keep.size >= HOLD_N) break; keep.add(x.id); }
+    holdOver = H.size - keep.size;
+    for (const id of [...H.keys()]) if (!keep.has(id)) H.delete(id);
+    console.log(`[mcToday] ${val} の手持ちが300件を超えていたので、${holdOver}件を手持ちの外にしました（担当はそのまま）`);
+  }
   // 補充：300件に足りない分を、未割り振り・SF リードから選び方の割合に合わせて配る
   let refilled = 0;
   const need = HOLD_N - H.size;
@@ -14017,7 +14035,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   if (out.length < TODAY_N) for (const x of all.sort(ord)) { if (out.length >= TODAY_N) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
   const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: TODAY_MODES[mode].label, ratio: R,
-    hold: H.size, hold_target: HOLD_N, refilled, cats: byCat(out), hold_cats: byCat(all),
+    hold: H.size, hold_target: HOLD_N, hold_over: holdOver, refilled, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: P, v: BALES_TODAY_V,
