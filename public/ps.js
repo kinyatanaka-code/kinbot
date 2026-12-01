@@ -15,7 +15,7 @@ const ICON_SYNC = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 
 let view = new URLSearchParams(location.search).get("v") || "co";
 let coKey = new URLSearchParams(location.search).get("co") || "";
-let q = "", companies = null, grpF = "";   // grpF：会社の一覧を部署・チームでしぼる（"RM東" か "RM東/NEXT"）
+let q = "", companies = null, grpF = "", showAll = false;   // showAll：社外の人が参加していない会議（社内の会議・メモが開けないもの）も出す   // grpF：会社の一覧を部署・チームでしぼる（"RM東" か "RM東/NEXT"）
 
 function go(v, key = "") {
   view = v; coKey = key;
@@ -37,17 +37,18 @@ async function render() {
 
 async function renderCompanies(box) {
   if (!companies) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; const j = await api("/api/ps/companies"); companies = j; }
-  const j = companies, list = (j.items || []).filter((c) => (!q || `${c.name} ${(c.members || []).join(" ")}`.includes(q)) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))));
+  const j = companies, list = (j.items || []).filter((c) => (!q || `${c.name} ${(c.members || []).join(" ")}`.includes(q)) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))) && (showAll || c.nExt > 0));
   //   部署・チームのしぼりこみ（RM東 の中は NEXT・FRONTIER・GROWTH・CORE）
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   const chipHtml = `<div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === grpF ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-g="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const sc = j.scan;
   const scanTxt = j.busy ? "いまメモを読んでいます…" : sc ? `最後に読んだのは ${new Date(sc.at).toLocaleString("ja-JP")}（新しく ${sc.saved} 件）` : "";
-  box.innerHTML = chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
-    + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">メモ ${c.n}件</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div>${(c.groups || []).filter(Boolean).length ? `<div class="meta">${(c.groups || []).filter(Boolean).map((g) => `<span class="ps-dept">${esc(g.replace("/", " "))}</span>`).join("")}</div>` : ""}</div>`).join("")}</div>`
-      : `<div class="ps-empty">${(j.items || []).length ? "当てはまる会社がありません" : "まだメモがありません。メンバーを入れてから「いま読む」を押してください。"}</div>`);
+  box.innerHTML = chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="psAll"${showAll ? " checked" : ""}/>社内の会議・開けないメモも出す</label><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
+    + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">${showAll ? `会議 ${c.n}件` : `社外あり ${c.nExt}件`}</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div>${(c.groups || []).filter(Boolean).length ? `<div class="meta">${(c.groups || []).filter(Boolean).map((g) => `<span class="ps-dept">${esc(g.replace("/", " "))}</span>`).join("")}</div>` : ""}</div>`).join("")}</div>`
+      : `<div class="ps-empty">${(j.items || []).length ? "当てはまる会社がありません" : (j.items || []).length ? "当てはまる会社がありません" : "まだメモがありません。メンバーを入れてから「いま読む」を押してください。"}</div>`);
   $("psQ").addEventListener("input", (e) => { q = e.target.value.trim(); const pos = e.target.selectionStart; renderCompanies(box).then(() => { const i = $("psQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
   $("psScan").addEventListener("click", scanNow);
+  $("psAll").addEventListener("change", (e) => { showAll = e.target.checked; renderCompanies(box); });
   box.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => { grpF = b.dataset.g; renderCompanies(box); }));
   box.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("click", () => go("co", el.dataset.k)));
 }
@@ -66,8 +67,8 @@ async function renderCompany(box) {
   const j = await api(`/api/ps/companies/${encodeURIComponent(coKey)}`);
   const name = (j.items[0] && (companies?.items || []).find((c) => c.key === coKey)?.name) || (j.items[0] && j.items[0].title) || "";
   box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}会社の一覧へ</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>`
-    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}</div>`
-      + (m.err && !m.notes ? `<div class="ps-note">このメモは開けませんでした（${esc(m.err)}）。メモの共有の設定を確かめてください。</div>`
+    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.extJoined ? `<span class="ps-dept">社外：${esc(String(m.extNames || "").slice(0, 60))}</span>` : ""}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}</div>`
+      + (m.err && !m.notes && !m.transcript ? `<div class="ps-note">このメモは DOC サポートに共有されていないため開けませんでした。会議に DOC サポートを招待するか、メモの共有を「社内のだれでも見られる」にすると読めるようになります。</div>`
         : `<div class="ps-sw"><button class="${m.notes || !m.transcript ? "on" : ""}" data-i="${i}" data-t="notes"${m.notes ? "" : " disabled"}>議事録${m.notes ? "" : "（なし）"}</button><button class="${!m.notes && m.transcript ? "on" : ""}" data-i="${i}" data-t="tr"${m.transcript ? "" : " disabled"}>文字起こし${m.transcript ? "" : "（なし）"}</button></div><div class="ps-txt" id="psT${i}">${esc(m.notes || m.transcript || "（中身がありません）")}</div>`)
       + "</div>").join("");
   $("psBack").addEventListener("click", () => go("co"));
