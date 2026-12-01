@@ -54,7 +54,10 @@ async function renderCompanies(box) {
 
 async function scanNow(ev) {
   const b = ev.currentTarget; b.disabled = true; b.innerHTML = `${ICON_SYNC}読んでいます…（数分かかります）`;
-  try { const r = await api("/api/ps/scan", { method: "POST", body: JSON.stringify({ days: 30 }) }); if (r.err) alert(r.err); companies = null; render(); }
+  //   読み取りは裏で進むので、10秒ごとに終わったかを見る
+  try { await api("/api/ps/scan", { method: "POST", body: JSON.stringify({ days: 30 }) });
+    for (let i = 0; i < 90; i++) { await new Promise((r) => setTimeout(r, 10000)); const j = await api("/api/ps/companies"); if (!j.busy) { if (j.scan && j.scan.err) alert(j.scan.err); companies = j; break; } }
+    companies = null; render(); }
   catch (e) { alert(`読めませんでした：${e.message}`); b.disabled = false; }
 }
 
