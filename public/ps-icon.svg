@@ -3,28 +3,28 @@
     アイコン用のkinbot。
     小さく表示されるので、まばたきなどの動きは入れず、輪郭をはっきりさせています。
     背景は角丸の緑。
-    kinbot for PS 用：タブで kinbot と見分けられるよう、背景だけオレンジにしたもの（2026-12-02 田中さん「タブのアイコンがオリジナルと間違えそう」）。iPhoneのホーム画面でも、ブラウザのタブでも同じ見た目になります。
+    kinbot for PS 用：タブで kinbot と見分けられるよう、背景をピンク・ロボットを水色にしたもの（2026-12-02 田中さん「背景ピンクでrobo水色がいいかも」）（2026-12-02 田中さん「タブのアイコンがオリジナルと間違えそう」）。iPhoneのホーム画面でも、ブラウザのタブでも同じ見た目になります。
   -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#e08a2e"/>
-      <stop offset="1" stop-color="#b8621b"/>
+      <stop offset="0" stop-color="#ff8fb7"/>
+      <stop offset="1" stop-color="#e0558d"/>
     </linearGradient>
     <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#a9edd8"/>
-      <stop offset="1" stop-color="#5fc9a9"/>
+      <stop offset="0" stop-color="#b9e6ff"/>
+      <stop offset="1" stop-color="#62b8ec"/>
     </linearGradient>
     <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1b574f"/>
-      <stop offset="1" stop-color="#0e3c36"/>
+      <stop offset="0" stop-color="#1d4a6b"/>
+      <stop offset="1" stop-color="#0f2f47"/>
     </linearGradient>
     <radialGradient id="eye" cx="0.5" cy="0.4" r="0.7">
-      <stop offset="0" stop-color="#e6fff8"/>
-      <stop offset="1" stop-color="#7fecce"/>
+      <stop offset="0" stop-color="#effaff"/>
+      <stop offset="1" stop-color="#8fd3fb"/>
     </radialGradient>
     <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#74cdb5"/>
-      <stop offset="1" stop-color="#46ab94"/>
+      <stop offset="0" stop-color="#7cc6f0"/>
+      <stop offset="1" stop-color="#4a9fd6"/>
     </linearGradient>
   </defs>
 
@@ -32,11 +32,11 @@
   <rect x="0" y="0" width="240" height="240" rx="52" fill="url(#bg)"/>
 
   <!-- アンテナ -->
-  <line x1="120" y1="62" x2="120" y2="40" stroke="#8fe0c8" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="120" cy="35" r="10" fill="#b6ffe6"/>
+  <line x1="120" y1="62" x2="120" y2="40" stroke="#9fd6f7" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="120" cy="35" r="10" fill="#d4f0ff"/>
 
   <!-- ヘッドホンのバンド -->
-  <path d="M52 138 A70 70 0 0 1 188 138" fill="none" stroke="#8fe0c8" stroke-width="12" stroke-linecap="round"/>
+  <path d="M52 138 A70 70 0 0 1 188 138" fill="none" stroke="#9fd6f7" stroke-width="12" stroke-linecap="round"/>
 
   <!-- 天然パーマ -->
   <g fill="url(#hair)">
@@ -58,19 +58,19 @@
   <rect x="70" y="96" width="100" height="60" rx="28" fill="url(#visor)"/>
 
   <!-- 眉 -->
-  <path d="M86 108 Q101 100 116 107" fill="none" stroke="#bff8ea" stroke-width="9" stroke-linecap="round"/>
-  <path d="M124 107 Q139 100 154 108" fill="none" stroke="#bff8ea" stroke-width="9" stroke-linecap="round"/>
+  <path d="M86 108 Q101 100 116 107" fill="none" stroke="#d0eeff" stroke-width="9" stroke-linecap="round"/>
+  <path d="M124 107 Q139 100 154 108" fill="none" stroke="#d0eeff" stroke-width="9" stroke-linecap="round"/>
 
   <!-- 目 -->
   <circle cx="101" cy="128" r="16" fill="url(#eye)"/>
   <circle cx="139" cy="128" r="16" fill="url(#eye)"/>
 
   <!-- 口 -->
-  <path d="M105 148 Q120 160 135 148" fill="none" stroke="#7fecce" stroke-width="5" stroke-linecap="round"/>
+  <path d="M105 148 Q120 160 135 148" fill="none" stroke="#8fd3fb" stroke-width="5" stroke-linecap="round"/>
 
   <!-- 耳あて -->
-  <rect x="38" y="116" width="26" height="46" rx="12" fill="#5cbfa6"/>
-  <rect x="176" y="116" width="26" height="46" rx="12" fill="#5cbfa6"/>
-  <rect x="43" y="125" width="14" height="28" rx="7" fill="#a9edd8" opacity="0.9"/>
-  <rect x="181" y="125" width="14" height="28" rx="7" fill="#a9edd8" opacity="0.9"/>
+  <rect x="38" y="116" width="26" height="46" rx="12" fill="#5aaee3"/>
+  <rect x="176" y="116" width="26" height="46" rx="12" fill="#5aaee3"/>
+  <rect x="43" y="125" width="14" height="28" rx="7" fill="#b9e6ff" opacity="0.9"/>
+  <rect x="181" y="125" width="14" height="28" rx="7" fill="#b9e6ff" opacity="0.9"/>
 </svg>
