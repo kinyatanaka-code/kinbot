@@ -437,9 +437,9 @@ export async function groupMembers(id) {
   await linkImp(g.filters.imp);
   const ids = await scope(); const A = apoRate();
   const p = [ids]; const w = [...BASE, ...where(g.filters, p)];
-  const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+  const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
   const who = (await qs(`SELECT ${WHO} AS who, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called
-    FROM mc_call_leads c WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, p)).rows.map((x) => ({ v: x.who, n: +x.n, apo: +x.apo, called: +x.called }));
+    FROM mc_call_leads c ${A.join} WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, p)).rows.map((x) => ({ v: x.who, n: +x.n, apo: +x.apo, called: +x.called }));
   const blank = who.find((x) => x.v == null) || { n: 0, apo: 0, called: 0 };
   const sum = (k) => who.reduce((a, x) => a + x[k], 0);
   return { id: g.id, name: g.name, n: +t.n, apo: +t.apo, called: +t.called, bales: { n: sum("n"), apo: sum("apo"), called: sum("called") },
