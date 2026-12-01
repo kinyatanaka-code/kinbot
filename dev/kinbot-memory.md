@@ -3385,3 +3385,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-02 田中さん「メディアの部署全員のGeminiメモを読み取って、kinbotのように企業ごとのカードに議事録・文字起こし（kinbot for PS）」：まず DOC サポートでメンバーのカレンダーの予定に付いたGeminiメモを開けるかを確かめる GET /api/kinxs/gemini-probe を足した（AIなし・保存なし）。listCalendarEvents に attachments を足した
 - 2026-12-02 田中さん「kinbot for PS という別の枠。メディアのメンバーの名前とアドレスを一括で入れて。kinbot・kinXs・kincall には反映されないけど情報の連携はできる別のツール」：/ps（public/ps.html・ps.js）と ps_members・ps_notes を新設。DOCサポート（psQuoteCalOwner）でメンバーのカレンダーの予定に付いたGeminiメモを Docs API（タブごと）で読み、社外の人がいる予定だけを会社ごとのカードに。2時間ごと・AIなし。見られるのは kinbot にログインできる人（kincsだけの人は不可）
 - 2026-12-02 田中さん「ロゴはkinbotと一緒で」：/ps のロゴを kinbot.svg に
+- 2026-12-02 田中さん「タブのアイコンがオリジナルと間違えそうだから背景を変えて」：/ps のタブのアイコンを public/ps-icon.svg（kinbot の背景をオレンジ #e08a2e→#b8621b にしたもの）に
