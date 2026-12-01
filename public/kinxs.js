@@ -2541,7 +2541,7 @@ function kpWireTargets(box, me) {
 }
 // ───────── PS 管理（2026-11-30 田中さん「kinXs に PS 管理のタブを作ってほしい」）─────────
 //   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
-let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "";
+let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "", _psFy = 0;
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
   if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
@@ -2559,27 +2559,35 @@ async function renderPs(force) {
   const inRange = _psItems.slice();
   const q = _psQ.trim();
   const pick = { quote: (x) => !!x.quote, won: (x) => x.state === "won", lost: (x) => x.state === "lost", open: (x) => x.state === "open" };
-  const rows = inRange.filter((x) => (!_psState || (pick[_psState] || (() => true))(x)) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)));
-  //   上の数字は、月を選んで「大きく＝その月」「小さく＝今期の累計」（2026-12-01 田中さん「プルダウンで月を選べて、大きい数字は当月、小さく今期累計」）
-  //   どの日で数えるか：見積送付＝見積送付日・受注と受注金額＝受注日・受注率＝その月に見積を送った商談のうち受注した割合・進行中＝その月に作った商談で今も進行中のもの
-  //   今期＝3月〜翌2月（2026-12-01 田中さん「今期は3月〜2月」）
+  //   期（27期・28期…）を選び、3月〜翌2月の月のタブで見る（2026-12-01 田中さん「27期・28期のプルダウン。3月〜2月のタブに見積数・受注数。タブを押すと見積送付した企業の一覧」）
+  //   27期＝2026年3月〜2027年2月（期の数字＝始まりの年−1999）。大きい数字＝選んだ月、小さい数字＝その期の3月から選んだ月までの累計
+  //   数える日：見積送付＝見積送付日・受注と受注金額＝受注日・受注率＝その月に見積を送った会社のうち受注した割合・進行中＝その月に作った商談で今も進行中のもの
   const nowYm = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
-  if (!_psMonth) _psMonth = nowYm;
-  const fyStart = (ym) => { const [y, m] = ym.split("-").map(Number); return `${m >= 3 ? y : y - 1}-03`; };
-  const fy0 = fyStart(_psMonth);
-  const inM = (d0) => !!d0 && d0.slice(0, 7) === _psMonth, inFy = (d0) => !!d0 && d0.slice(0, 7) >= fy0 && d0.slice(0, 7) <= _psMonth;
+  const fyOf = (ym) => { const [y, m] = ym.split("-").map(Number); return (m >= 3 ? y : y - 1) - 1999; };
+  if (!_psFy) _psFy = fyOf(nowYm);
+  const y0 = 1999 + _psFy, fyMonths = Array.from({ length: 12 }, (_, k) => { const mm = 3 + k; return mm <= 12 ? `${y0}-${String(mm).padStart(2, "0")}` : `${y0 + 1}-${String(mm - 12).padStart(2, "0")}`; });
+  if (!_psMonth || !fyMonths.includes(_psMonth)) _psMonth = fyMonths.includes(nowYm) ? nowYm : fyMonths[0];
+  const fy0 = fyMonths[0];
+  const inYm = (ym) => (d0) => !!d0 && d0.slice(0, 7) === ym;
+  const inM = inYm(_psMonth), inFy = (d0) => !!d0 && d0.slice(0, 7) >= fy0 && d0.slice(0, 7) <= _psMonth;
   const calc = (inP) => { const quoted = inRange.filter((x) => inP(x.quote)); const won = inRange.filter((x) => x.state === "won" && inP(x.won));
     return { quoted: quoted.length, rate: pct(quoted.filter((x) => x.state === "won").length, quoted.length), won: won.length, amt: won.reduce((a, x) => a + x.amount, 0), open: inRange.filter((x) => x.state === "open" && inP(x.created)).length }; };
   const cm = calc(inM), cf = calc(inFy);
-  const months = []; { let ym = nowYm; const first = (inRange.map((x) => String(x.created || "").slice(0, 7)).filter(Boolean).sort()[0]) || nowYm; for (let k = 0; k < 36 && ym >= first; k++) { months.push(ym); const [y, m] = ym.split("-").map(Number); ym = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; } if (!months.includes(_psMonth)) months.unshift(_psMonth); }
+  //   一覧：選んだ月に見積を送った企業（受注・進行中の数字を押したときは、その月の受注・その月に作った進行中）
+  const base = _psState === "won" ? inRange.filter((x) => x.state === "won" && inM(x.won)) : _psState === "open" ? inRange.filter((x) => x.state === "open" && inM(x.created)) : inRange.filter((x) => inM(x.quote));
+  const rows = base.filter((x) => !q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
   const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
-  const sub = (v) => `<div class="ps-sub" style="margin-top:2px">今期累計 ${v}</div>`;
-  const kpi = `<div class="ps-k${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
+  const sub = (v) => `<div class="ps-sub" style="margin-top:2px">${_psFy}期累計 ${v}</div>`;
+  const kpi = `<div class="ps-k${!_psState ? " on" : ""}" data-pst=""><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
     + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注</div><div class="v">${cm.won}</div>${sub(cf.won)}</div>`
     + `<div class="ps-k"><div class="l">受注率（見積送付から）</div><div class="v">${cm.rate}</div>${sub(cf.rate)}</div>`
     + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額</div><div class="v">${yen(cm.amt)}</div>${sub(yen(cf.amt))}</div>`
     + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${cm.open}</div>${sub(cf.open)}</div>`;
-  const monthSel = `<div class="ps-bar" style="margin-bottom:6px"><select id="psMonth" class="kx-input" style="min-width:140px">${months.map((ym) => `<option value="${ym}"${ym === _psMonth ? " selected" : ""}>${ymLabel(ym)}</option>`).join("")}</select><span class="kx-sub" style="margin:0">今期＝${ymLabel(fy0)}〜${ymLabel(_psMonth)}</span></div>`;
+  const fys = [...new Set([fyOf(nowYm) - 1, fyOf(nowYm), fyOf(nowYm) + 1, _psFy])].filter((n) => n >= 27).sort((a, b) => a - b);
+  const tabs = fyMonths.map((ym) => { const c = calc(inYm(ym)); const fut = ym > nowYm;
+    return `<button type="button" class="ps-mt${ym === _psMonth ? " on" : ""}${fut ? " fut" : ""}" data-psm="${ym}"><b>${Number(ym.slice(5, 7))}月</b><span>見積 ${c.quoted}</span><span>受注 ${c.won}</span></button>`; }).join("");
+  const monthSel = `<div class="ps-bar" style="margin-bottom:6px"><select id="psFy" class="kx-input" style="min-width:110px">${fys.map((n) => `<option value="${n}"${n === _psFy ? " selected" : ""}>${n}期</option>`).join("")}</select><span class="kx-sub" style="margin:0">${_psFy}期＝${ymLabel(fy0)}〜${ymLabel(fyMonths[11])}</span></div>`
+    + `<div class="ps-mtabs">${tabs}</div>`;
   const group = (keyOf, label) => {
     const m = new Map();
     for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, qn: 0, w: 0, a: 0 }; o.n++; if (x.quote) o.qn++; if (x.state === "won") { o.w++; o.a += x.amount; } m.set(k, o); }
@@ -2601,9 +2609,10 @@ async function renderPs(force) {
   box.innerHTML = monthSel + `<div class="ps-kpi">${kpi}</div>`
     + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     // 「DOC の担当ごと」「作成した月ごと」の表は外す（2026-12-01 田中さん「DOCの担当ごともいらない」「作成した月毎のやつはいらない」）
-    + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
-  box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));
-  if ($("psMonth")) $("psMonth").addEventListener("change", () => { _psMonth = $("psMonth").value; renderPs(); });
+    + `<div class="kx-sub" style="margin:4px 0 6px">${ymLabel(_psMonth)}に${_psState === "won" ? "受注した" : _psState === "open" ? "作った進行中の" : "見積を送った"}企業 ${rows.length}件</div>` + list;
+  box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));   // 見積送付（既定）・受注・進行中で一覧を切りかえる
+  if ($("psFy")) $("psFy").addEventListener("change", () => { _psFy = Number($("psFy").value); _psMonth = ""; renderPs(); });
+  box.querySelectorAll("[data-psm]").forEach((b) => b.addEventListener("click", () => { _psMonth = b.dataset.psm; renderPs(); }));
   const f = $("psFrom"), t = $("psTo"), qq = $("psQ");
   if (f) f.addEventListener("change", () => { _psFrom = f.value; renderPs(); });
   if (t) t.addEventListener("change", () => { _psTo = t.value; renderPs(); });
