@@ -4467,7 +4467,7 @@ function dashCard(c, big) {
     ? `<div class="kc-inc${rankCls}">
          <div class="kc-inc-lb">獲得見込みインセンティブ${c.順位 ? `<span class="kc-inc-rank">${esc(順位表記)}</span>` : ""}</div>
          <div class="kc-inc-yen">${冠}<span class="kc-inc-num">¥${Number(c.インセンティブ || 0).toLocaleString()}</span>${冠右}</div>
-         <div class="kc-inc-sub">9月以降に実施 ${c.実施 || 0}件 × ¥1,000</div>
+         <div class="kc-inc-sub">${c.インセン開始 ? Number(String(c.インセン開始).slice(5, 7)) : 9}月以降に実施 ${c.実施 || 0}件 × ¥1,000</div>
          ${lateLine}
          <div class="kc-inc-more">押すと実施済みの商談を見る</div>
        </div>` : "";
@@ -5005,7 +5005,7 @@ function renderDash(d) {
       const actual = Number((card.querySelector(".kc-dcol:nth-child(2) .kc-d-act") || {}).textContent || 0);
       const de = card.querySelector(".kc-d-diff");
       if (de) { const df = actual - goal; de.textContent = df > 0 ? `+${df}` : `${df}`; de.className = "kc-d-diff " + (df > 0 ? "kc-d-plus" : df < 0 ? "kc-d-minus" : "kc-d-zero"); }
-      // 9月からの累計も、その場で足し直す
+      // クオーターの始まりからの累計も、その場で足し直す
       const cum = card.querySelector(".kc-cum");
       if (cum) {
         const cg = Number(cum.dataset.goalOther || 0) + goal, ca = Number(cum.dataset.act || 0), cd = ca - cg;
