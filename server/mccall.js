@@ -352,7 +352,7 @@ async function ensure() {
 }
 
 // Bales の行から、会社名・電話・担当者を取り出す（camelCase と snake_case の両方がある）
-function fromBales(d = {}) {
+export function fromBales(d = {}) {
   const g = (...ks) => { for (const k of ks) { const v = d[k]; if (v != null && String(v).trim()) return String(v).trim(); } return ""; };
   return { company: g("companyName", "company_name"), phone: g("companyTel1", "company_tel1", "personalTel", "personal_tel"), person: g("targetName", "target_name") };
 }

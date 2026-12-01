@@ -17,7 +17,9 @@
   const flowNo = (v) => { const n = Number(v) || 0; return n === 2 || n === 3 ? 4 : n; };
   const fOf = (v) => ({ inc: v.inc || {}, exc: v.exc || {}, mode: v.mode === "any" ? "any" : "all", q: String(v.q || ""), flow: flowNo(v.flow), flowDrop: !!v.flowDrop, flowWhy: String(v.flowWhy || ""),
     //   充足率（2026-11-30 Item 15）：fillU＝その切り口が未確認の会社だけ・fillCall＝かけるリストの会社だけ（切り口の札の「充足」から入る）
-    fillU: String(v.fillU || ""), fillCall: !!v.fillCall });
+    fillU: String(v.fillU || ""), fillCall: !!v.fillCall,
+    //   リスト管理の行（2026-12-01）：そのリストの、列が値に当たる行と同じ会社だけ（すでに MOCHICALL にあった会社も入る）。グループから開いたときに落とさない
+    imp: v.imp && v.imp.l ? { l: String(v.imp.l), name: String(v.imp.name || ""), w: Array.isArray(v.imp.w) ? v.imp.w : [] } : null });
   let f = fOf({}), click = "inc", last = null, saved = [], admin = false, seq = 0;
   try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = fOf(v); } catch {}
   // リード一覧の列と件数（デモの「列を選ぶ」。このブラウザにだけ覚える）。cut:＝切り口の値、ほかは固定の列
@@ -31,7 +33,9 @@
   const toggle = (side, k, v) => { const other = side === "inc" ? "exc" : "inc";
     f[other][k] = (f[other][k] || []).filter((x) => x !== v); if (!f[other][k].length) delete f[other][k];
     const a = f[side][k] || []; f[side][k] = a.includes(v) ? a.filter((x) => x !== v) : [...a, v]; if (!f[side][k].length) delete f[side][k]; };
-  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0) + (f.fillU ? 1 : 0);
+  const nConds = () => Object.values(f.inc).reduce((a, x) => a + x.length, 0) + Object.values(f.exc).reduce((a, x) => a + x.length, 0) + (f.flow ? 1 : 0) + (f.fillU ? 1 : 0) + (f.imp ? 1 : 0);
+  //   リスト管理の行の列の見出し（Bales・SF の取り込みの列名 → 画面の言葉）。知らない列は列名のまま
+  const IMP_COL = { operatorName: "所有者", leadSource: "リードソース", status: "リード状況", companyName: "会社名", targetName: "担当者名" };
   // 流れの段（流れの帯で押した段。チップと一覧に出す）。キーはサーバーの段の番号（mc_flow_rows.st と同じ）、[画面の番号, 名前]
   //   2026-11-30 福井さん：MQL・かけられる・ICP 該当を「架けるリスト」（4）にまとめた。前の段2・3で保存したグループは架けるリストとして読む（flowNo）
   const FLOW = { 1: [1, "全件統合"], 4: [2, "架けるリスト"], 5: [3, "ICP スコア B 以上"], 6: [4, "アポ獲得条件"], 7: [5, "割り振り済み"] };
@@ -50,7 +54,8 @@
     const one = (side) => Object.entries(f[side]).flatMap(([k, vs]) => vs.map((v) => `<span class="ct-chip ${side}">${side === "exc" ? "除く：" : ""}${esc(lab[k] || k)}＝${esc(v)}<button type="button" data-unchip="${side}" data-k="${esc(k)}" data-v="${esc(v)}" aria-label="この条件を外す">×</button></span>`));
     const fl = !f.flow ? "" : f.flowDrop ? `${esc(flowLab(f.flow))}で落ちた会社${f.flowWhy ? `（${esc(f.flowWhy)}）` : ""}` : f.flow === 4 ? "架けるリストの会社" : `${esc(flowLab(f.flow))}まで来た会社`;
     const fu = f.fillU ? [`<span class="ct-chip inc">未確認：${esc(lab[f.fillU] || f.fillU)}${f.fillCall ? "（かけるリスト）" : ""}<button type="button" data-unfill aria-label="この条件を外す">×</button></span>`] : [];
-    const xs = [...fu, ...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
+    const im = f.imp ? [`<span class="ct-chip inc" title="このリストの行と同じ会社（すでに MOCHICALL にあった会社も）">リスト管理：${esc(f.imp.name || f.imp.l)}${(f.imp.w || []).length ? `（${f.imp.w.map(([c, vs]) => `${esc(IMP_COL[c] || c)}＝${esc((vs || []).join("・"))}`).join("・")}）` : ""}<button type="button" data-unimp aria-label="この条件を外す">×</button></span>`] : [];
+    const xs = [...im, ...fu, ...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
     return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
   }
   // ---- リード一覧（列を選べる） ----
@@ -132,6 +137,7 @@
     fill.draw(root.querySelector("[data-fillbar]"), { redraw: () => { if (root.isConnected) draw(root); } });
     root.querySelectorAll("[data-fillu]").forEach((b) => b.addEventListener("click", () => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); }));
     root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
+    root.querySelector("[data-unimp]")?.addEventListener("click", () => { f.imp = null; again(); });
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const kb = root.querySelector("[data-linkfix]"); if (kb) linkfix.draw(kb);
     const rb = root.querySelector("[data-sfrep]"); if (rb) sfrep.draw(rb);

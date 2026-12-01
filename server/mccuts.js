@@ -8,7 +8,7 @@
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
 import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { stepNo } from "./mcicp.js";
-import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST } from "./mccall.js";
+import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fromBales } from "./mccall.js";
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
@@ -234,6 +234,8 @@ function where(f, p, skip = "") {
   //   充足率（2026-11-30 Item 15）：fillU＝その切り口が未確認（自動で調べ中も含む）の会社だけ。fillCall＝かけるリストの会社だけ（充足率の帯と同じ範囲）
   if (f.fillU) { const c = live().find((x) => x.k === f.fillU); if (c) w.push(`${fillStSql(c)} IN ('u','a')`); }
   if (f.fillCall) w.push(callableSql());
+  //   リスト管理の行（2026-12-01 福井さん）：そのリストの、列が値に当たる行と同じ会社の MOCHICALL のリードだけ（結びつけは linkImp が mc_import_link に作る）
+  if (f.imp && f.imp.l) w.push(impSql(f.imp, p));
   const q = String(f.q || "").trim().slice(0, 60).replace(/[\\%_]/g, (m) => `\\${m}`);
   if (q) { p.push(`%${q}%`); w.push(`concat_ws(' ', c.company, c.person, c.phone) ILIKE $${p.length}`); }
   return w;
@@ -279,14 +281,102 @@ const cleanFilters = (f) => {
   const flow = stepNo(x.flow), flowDrop = !!(x.flowDrop && flow >= 2);
   const fillU = live().some((c) => c.k === x.fillU) ? String(x.fillU) : "";
   return { inc: pick(x.inc), exc: pick(x.exc), mode: x.mode === "any" ? "any" : "all", q: String(x.q || "").slice(0, 60), flow, flowDrop, fillU, fillCall: !!x.fillCall,
-    flowWhy: flowDrop && flow <= 6 ? String(x.flowWhy || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80) : "" };
+    flowWhy: flowDrop && flow <= 6 ? String(x.flowWhy || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80) : "", imp: impOf(x.imp) };
 };
+// リスト管理の行の条件 imp = { l: リストの鍵, name: 見せる名前, w: [[列, [値]], …（3つまで）] }。列どうしは「どれも」、列の中の値は「どれか」
+const impOf = (v) => {
+  if (!v || typeof v !== "object") return null;
+  const l = String(v.l || "").slice(0, 200); if (!l) return null;
+  const w = (Array.isArray(v.w) ? v.w : []).slice(0, 3).map((x) => [String((Array.isArray(x) ? x[0] : "") || "").slice(0, 80), vals(Array.isArray(x) ? x[1] : [])]).filter(([c, a]) => c && a.length);
+  return { l, name: String(v.name || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 80), w };
+};
+// その行の条件（行の表 r に当てる）。今の取り込み（run_at）の行だけを見る
+const impRowSql = (im, p) => (im.w || []).map(([col, vs]) => { p.push(col); p.push(vs); return ` AND COALESCE(r.data->>$${p.length - 1}, '') = ANY($${p.length}::text[])`; }).join("");
+function impSql(im, p) {
+  p.push(im.l); const li = p.length;
+  return `c.id IN (SELECT k.lead_id FROM mc_import_link k JOIN mochica_bales_lists bl ON bl.list_key = k.list_key
+    JOIN mochica_bales_rows r ON r.list_key = k.list_key AND r.row_key = k.row_key AND r.run_at = bl.run_at WHERE k.list_key = $${li}${impRowSql(im, p)})`;
+}
+
+// ---- リスト管理の行を MOCHICALL のリードに結びつける（2026-12-01 福井さん「すでに MOCHICALL にある会社もこのグループに入れたい」） ----
+//   取り込みで「すでにある会社」として入らなかった行・統合リードで別のリストの行にまとめられた行も、同じ会社の MOCHICALL のリードとして数えるため。
+//   探す順（取り込みの重複の決まりと同じ考え）：その行から入ったリード → 取り込みで「すでにある」と判定したリード（mc_callable_skip）→
+//   SF のリード ID → 会社名＋電話・メール・Web・法人番号の鍵（mc_lead_keys。使わないと決めた鍵は使わない）。
+//   リードは重複の代表（dup_of の先）に結びつける（数える範囲が代表だけのため）。候補が複数なら、数える範囲の終わっていないリードを先に。
+//   アプローチ禁止に当たった行（ng）は結びつけない。結びつけるのは条件に当たる行だけ・30分ためる（あとから MOCHICALL に入った会社を拾い直すため）
+const IMP_MAX = 20000;
+let _impInit = false;
+async function ensureImp() {
+  if (_impInit) return; _impInit = true;
+  await P().query(`CREATE TABLE IF NOT EXISTS mc_import_link (list_key TEXT, row_key TEXT, lead_id INT, how TEXT, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`).catch(() => {});
+}
+const _impMemo = new Map();
+export const impMemoReset = () => _impMemo.clear();
+const SFID = /^00Q[0-9A-Za-z]{12,15}$/;
+export async function linkImp(im, { fresh = false } = {}) {
+  if (!im || !im.l) return null;
+  const mk = JSON.stringify([im.l, im.w || []]); const t = _impMemo.get(mk);
+  if (!fresh && t && Date.now() - t < 30 * 60e3) return null;
+  await ensureImp();
+  const p = [im.l];
+  const rows = (await P().query(`SELECT r.row_key, r.data, r.sf->'lead'->>'id' AS sid FROM mochica_bales_rows r JOIN mochica_bales_lists bl ON bl.list_key = r.list_key AND bl.run_at = r.run_at
+    WHERE r.list_key = $1 AND r.ng IS NOT TRUE${impRowSql(im, p)} LIMIT ${IMP_MAX + 1}`, p)).rows;
+  if (rows.length > IMP_MAX) throw Object.assign(new Error(`条件に当たる行が ${IMP_MAX.toLocaleString()}件を超えています。列の条件を足して絞ってください`), { code: 400 });
+  const ids = await scope(); const st = { rows: rows.length, own: 0, skip: 0, sf: 0, key: 0, none: 0 };
+  const got = new Map();   // row_key → [代表のリード, 見つけ方]
+  //   リードの id → 代表の id（候補が複数のときは、数える範囲の終わっていないものを先に）
+  const canon = async (cands) => {
+    const all = [...new Set(cands.map((x) => x[1]))]; if (!all.length) return new Map();
+    const m = new Map((await P().query(`SELECT c.id, k.id AS cid, (k.list_id = ANY($2::int[]) AND NOT k.done) AS live FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.id = ANY($1::int[])`,
+      [all, ids])).rows.map((r) => [r.id, r]));
+    const out = new Map();
+    for (const [rk, id] of cands) { const r = m.get(id); if (!r) continue; const o = out.get(rk); if (!o || (!o.live && r.live)) out.set(rk, r); }
+    return out;
+  };
+  const put = (m, how) => { for (const [rk, r] of m) if (!got.has(rk)) { got.set(rk, [r.cid, how]); st[how]++; } };
+  for (let i = 0; i < rows.length; i += 2000) {
+    const ch = rows.slice(i, i + 2000), rks = ch.map((r) => r.row_key);
+    const own = (await P().query(`SELECT regexp_replace(src_key, '^.*[|]', '') AS rk, id FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[])`, [rks.map((k) => `${im.l}|${k}`)])).rows;
+    put(await canon(own.map((r) => [r.rk, r.id])), "own");
+    const sk = (await P().query(`SELECT row_key, lead_id FROM mc_callable_skip WHERE list_key = $1 AND why = 'dup' AND lead_id IS NOT NULL AND row_key = ANY($2::text[])`, [im.l, rks]).catch(() => ({ rows: [] }))).rows;
+    put(await canon(sk.filter((r) => !got.has(r.row_key)).map((r) => [r.row_key, r.lead_id])), "skip");
+    const sid = new Map(); for (const r of ch) { if (got.has(r.row_key)) continue; const d = r.data || {}; const v = String(r.sid || d.sfLeadId || d["システム管理情報：Salesforce：リードID"] || "").trim(); if (SFID.test(v)) sid.set(r.row_key, v); }
+    if (sid.size) {
+      const by = new Map(); for (const x of (await P().query(`SELECT sf_lead_id, id FROM mc_call_leads WHERE sf_lead_id = ANY($1::text[])`, [[...new Set(sid.values())]])).rows) (by.get(x.sf_lead_id) || by.set(x.sf_lead_id, []).get(x.sf_lead_id)).push(x.id);
+      put(await canon([...sid].flatMap(([rk, v]) => (by.get(v) || []).map((id) => [rk, id]))), "sf");
+    }
+    //   会社名＋電話などの鍵（取り込みで重複を見つけるのと同じ鍵）
+    const kk = []; for (const r of ch) { if (got.has(r.row_key)) continue; const b = fromBales(r.data || {}); for (const x of leadKeys({ company: b.company, phone: b.phone, data: r.data || {} })) kk.push([r.row_key, x.kind, x.k]); }
+    if (kk.length) {
+      const hit = (await P().query(`SELECT x.kind, x.k, x.lead_id FROM mc_lead_keys x JOIN unnest($1::text[], $2::text[]) AS u(kind, k) ON u.kind = x.kind AND u.k = x.k`,
+        [[...kk.map((x) => x[1]), ...kk.map((x) => `ign:${x[1]}`)], [...kk.map((x) => x[2]), ...kk.map((x) => x[2])]])).rows;
+      const ign = new Set(hit.filter((h) => h.kind.startsWith("ign:")).map((h) => `${h.kind.slice(4)}\u0000${h.k}`));
+      const lid = new Map(); for (const h of hit) if (!h.kind.startsWith("ign:") && !ign.has(`${h.kind}\u0000${h.k}`)) lid.set(`${h.kind}\u0000${h.k}`, h.lead_id);
+      put(await canon(kk.map(([rk, kind, k]) => [rk, lid.get(`${kind}\u0000${k}`)]).filter((x) => x[1])), "key");
+    }
+    await new Promise((r) => setImmediate(r));   // 何千行でも、ほかの人の返事を止めない
+  }
+  st.none = rows.length - got.size;
+  //   結びつけの入れ替え（条件に当たる行の分だけ。ほかの行の結びつけは残す）。手入力ではなく、数え直すたびに作る印
+  const c = await P().connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(`DELETE FROM mc_import_link WHERE list_key = $1 AND row_key = ANY($2::text[])`, [im.l, rows.map((r) => r.row_key)]);
+    const g = [...got];
+    if (g.length) await c.query(`INSERT INTO mc_import_link (list_key, row_key, lead_id, how) SELECT $1, * FROM unnest($2::text[], $3::int[], $4::text[]) ON CONFLICT (list_key, row_key) DO UPDATE SET lead_id = EXCLUDED.lead_id, how = EXCLUDED.how, at = now()`,
+      [im.l, g.map((x) => x[0]), g.map((x) => x[1][0]), g.map((x) => x[1][1])]);
+    await c.query("COMMIT");
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+  _impMemo.set(mk, Date.now());
+  console.log(`[mccuts] リスト管理の行を MOCHICALL のリードに結びつけました：${im.l} ${st.rows}行（その行 ${st.own}・すでにある ${st.skip}・SF ${st.sf}・鍵 ${st.key}・見つからない ${st.none}）`);
+  return st;
+}
 //   段で絞る式が読む表（まだ流れを一度も数えていなくても、切り口の画面が壊れないように）
 const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
 // 切り口の条件に合う会社を、リスト管理の行（[list_key, row_key]）で返す（割り振りの「いまの絞り込みを配る」で使う：server/mcflow.js）。
 //   MOCHICALL に CSV で直接入れたリードなど、リスト管理の行が無いものは配れないので含めない
 export async function cutsBalesKeys(filters) {
-  const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable();
+  const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable(); await linkImp(f.imp);
   const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
   return (await P().query(`SELECT DISTINCT regexp_replace(c.src_key, '[|][^|]*$', '') AS l, regexp_replace(c.src_key, '^.*[|]', '') AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
 }
@@ -317,6 +407,7 @@ async function groupStats() {
     const f = cleanFilters(g.filters);
     const base = { id: g.id, name: g.name, filters: f, by_user: g.by_user, created_at: g.created_at, last: last.get(String(g.id)) || null };
     try {
+      await linkImp(f.imp);   // リスト管理の行のグループは、先に MOCHICALL のリードへ結びつける（30分ためる）
       const p = [ids]; const w = [...BASE, ...where(f, p)];
       const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
       //   配れるのはリスト管理の行がある会社（BALES・SF・CSV から入ったもの）だけ。その中の担当あり／なしと、だれに何件
@@ -335,6 +426,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const f = cleanFilters((req.body || {}).filters);
     await ensureXd().catch(() => {});
     const ids = await scope(); if (f.flow || f.fillCall) await ensureFlowTable();
+    await linkImp(f.imp);
     // 属性（seg）をまだ計算していないリードがあれば、4秒までで埋める（残りは次に開いたとき）
     const filled = await refreshSeg(ids, { budgetMs: 4000 }).catch(() => 0);
     const A = apoRate();
@@ -408,7 +500,14 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const name = String((req.body || {}).name || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 60);
     if (!name) return res.status(400).json({ error: "絞り込みの名前を入れてください" });
     const f = cleanFilters((req.body || {}).filters);
-    if (!Object.keys(f.inc).length && !Object.keys(f.exc).length && !f.q && !f.flow) return res.status(400).json({ error: "条件がありません。切り口の項目を押して条件を足してから保存してください" });
+    if (!Object.keys(f.inc).length && !Object.keys(f.exc).length && !f.q && !f.flow && !f.imp) return res.status(400).json({ error: "条件がありません。切り口の項目を押して条件を足してから保存してください" });
+    //   リスト管理の行の条件は、そのリストがあるか確かめ、保存する前に結びつけておく（グループの件数がすぐ出るように）
+    if (f.imp) {
+      const l = (await P().query(`SELECT name FROM mochica_bales_lists WHERE list_key = $1`, [f.imp.l])).rows[0];
+      if (!l) return res.status(400).json({ error: "リスト管理のリストが見つかりません。画面を読み直してください" });
+      if (!f.imp.name) f.imp.name = String(l.name || "").slice(0, 80);
+      await linkImp(f.imp, { fresh: true });
+    }
     const r = (await P().query(`INSERT INTO mc_cut_saved (name, filters, by_user) VALUES ($1, $2, $3) RETURNING id, name, filters, by_user, created_at`, [name, JSON.stringify(f), String(req.user || "").toLowerCase()])).rows[0];
     cutGroupsReset();
     res.json({ ok: true, item: r });
@@ -424,7 +523,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   }));
   // グループの件数（段で見るタブの「グループ」の段）。件数・アポ率・担当あり／なし・だれに何件・前回の割り振り。読むのは DB だけ
   app.get("/api/mccall/cuts/groups", guard(async (req, res) => {
-    if (req.query.fresh === "1") cutGroupsReset();
+    if (req.query.fresh === "1") { cutGroupsReset(); impMemoReset(); }   // 数え直しのときは、リスト管理の行の結びつけも作り直す
     res.json({ ok: true, items: await groupStats(), admin: !!isAdmin(req) });
   }));
   // 配った会社のうち「採用人数6人以上・従業員数100人以上」に当てはまらないものを、人ごとに数える（2026-12-01 福井さん
