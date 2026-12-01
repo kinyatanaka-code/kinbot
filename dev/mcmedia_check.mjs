@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { parseRobots, robotsAllows, makeFetcher, RobotsDenied, prefOf } from "../server/mcmediafetch.js";
 import { collect } from "../server/mcmediacollect.js";
 import { MEDIA } from "../server/mcmediacatalog.js";
+process.env.MCCALL_NIGHT_OFF = "1";   // この試験は時刻に関係なく回す（夜の窓だけ読む決まりは dev/mcnight_test.mjs で確かめる）
 
 let pass = 0; const ok = (name, fn) => Promise.resolve().then(fn).then(() => { pass++; console.log("  ok", name); }, (e) => { console.error("  NG", name, "\n", e); process.exitCode = 1; });
 

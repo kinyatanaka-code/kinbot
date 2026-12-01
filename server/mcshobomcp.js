@@ -35,12 +35,12 @@ export const SHOBO_TOOLS = [
     inputSchema: { type: "object", properties: { closed: { type: "boolean", description: "閉じたリストも含める" } } } },
   // ---- MOCHICALL の管理（2026-11-30 福井さん Item 17）：管理者だけ。画面の API と同じ処理を、呼んだ人の権限で呼ぶ。
   //   個人の電話・メールは返さない（会社名・件数・理由まで。社員のメールは名前に置き換える）
-  { name: "mochicall_fill_stats", description: "【管理者だけ】MOCHICALL のリードのデータ充足率（読み取り）。画面の充足率と同じ数え方。全体・今日の100件・リストごと・メンバーごと・切り口（項目）ごとに、分かっている／確認済みで無し／自動で調べ中／自動では分からない の件数と率、直近14日の率の動き。",
+  { name: "mochicall_fill_stats", description: "【管理者だけ】MOCHICALL のリードのデータ充足率（読み取り）。画面の充足率と同じ数え方。全体・今日の100件・リストごと・メンバーごと・切り口（項目）ごとに、分かっている／確認済みで無し／自動で調べ中／自動では分からない の件数と率、直近14日の率の動き。night に、自動で埋める重い処理（夜の窓 21:00〜翌7:00 だけ動く）がいま止まっているか・動いているか・次に動く時刻が入る。",
     inputSchema: { type: "object", properties: { scope: { type: "string", enum: ["call", "all"], description: "call＝かけられるリードだけ（既定）／all＝全部" }, fresh: { type: "boolean", description: "覚えている数（10分）を使わずに数え直す" } } } },
-  { name: "mochicall_mql", description: "【管理者だけ】MOCHICALL の MQL（かけてよいリード）の判定。action=status：判定の様子（全体・未判定・外れた件数・理由ごと・SF の読み込み・前回の読み直し）／action=out：外れた件数を理由ごと（list・member で絞れる。会社名の見本つき）／action=refresh：SF の項目の読み直しと判定をいま始める（夜の読み直しと同じ。終わったら status の last に出る）。",
-    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["status", "out", "refresh"], description: "既定 status" }, list: { type: "number", description: "out：MOCHICALL のリスト id" }, member: { type: "string", description: "out：担当のメール" }, limit: { type: "number", description: "out：返す会社の数（既定50・最大500。件数と理由はいつも全件）" } } } },
-  { name: "mochicall_sf_launch_trial", description: "【管理者だけ】「SF にリードを作る」の試し（読み取り。SF には書かない）。作る／既存に結びつける／要確認などの件数・リストの種類ごとの件数・要確認の業種の言葉ごとの件数・見本10件。試しは重いので裏で作る：呼ぶとすぐ返り、まだ無ければ「作成中（進み具合）」、前回の結果があればそれと進み具合を返す。数分おいてもう一度呼ぶと新しい結果。stop=true で作りかけを止める。実行はこの道具ではできません（MCCALL_SF_LAUNCH=1 を入れて、オーナーが画面で押す）。",
-    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "SF の索引から作り直す（重い。既定は10分以内の試しがあればそれを返し、古ければ裏で作り直す）" }, stop: { type: "boolean", description: "裏で作っている試しを止める" } } } },
+  { name: "mochicall_mql", description: "【管理者だけ】MOCHICALL の MQL（かけてよいリード）の判定。action=status：判定の様子（全体・未判定・外れた件数・理由ごと・SF の読み込み・前回の読み直し）／action=out：外れた件数を理由ごと（list・member で絞れる。会社名の見本つき）／action=refresh：SF の項目の読み直しと判定をいま始める（夜の読み直しと同じ。終わったら status の last に出る。重いので業務時間中は始めない。どうしても今すぐなら force=true）。status の night に、夜の窓（21:00〜翌7:00）の重い裏の処理がいま止まっているか・動いているか・次に動く時刻・処理ごとの様子が入る。",
+    inputSchema: { type: "object", properties: { action: { type: "string", enum: ["status", "out", "refresh"], description: "既定 status" }, list: { type: "number", description: "out：MOCHICALL のリスト id" }, member: { type: "string", description: "out：担当のメール" }, limit: { type: "number", description: "out：返す会社の数（既定50・最大500。件数と理由はいつも全件）" }, force: { type: "boolean", description: "refresh：夜の窓（21:00〜翌7:00）の外でも今すぐ始める（重いので、オーナーが確かめたときだけ）" } } } },
+  { name: "mochicall_sf_launch_trial", description: "【管理者だけ】「SF にリードを作る」の試し（読み取り。SF には書かない）。作る／既存に結びつける／要確認などの件数・リストの種類ごとの件数・要確認の業種の言葉ごとの件数・見本10件。試しは重いので裏で作る：呼ぶとすぐ返り、まだ無ければ「作成中（進み具合）」、前回の結果があればそれと進み具合を返す。数分おいてもう一度呼ぶと新しい結果。stop=true で作りかけを止める。SF を数十万件読むので、夜の窓（21:00〜翌7:00）の外では新しく作らず前回の結果だけ返す（今すぐ作るなら force=true）。実行はこの道具ではできません（MCCALL_SF_LAUNCH=1 を入れて、オーナーが画面で押す）。",
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "SF の索引から作り直す（重い。既定は10分以内の試しがあればそれを返し、古ければ裏で作り直す）" }, stop: { type: "boolean", description: "裏で作っている試しを止める" }, force: { type: "boolean", description: "夜の窓（21:00〜翌7:00）の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" } } } },
   { name: "mochicall_usage", description: "【管理者だけ】MOCHICALL の使われ方の数え（読み取り）。画面の「使われ方」と同じ。機能（API）・ボタンごとの回数・使った人数、ほとんど使われていないもの。",
     inputSchema: { type: "object", properties: { from: { type: "string", description: "開始日 YYYY-MM-DD（既定は7日前）" }, to: { type: "string", description: "終了日 YYYY-MM-DD（既定は今日）" }, max: { type: "number", description: "これ以下の回数を「ほとんど使われていない」とする（既定3）" }, scope: { type: "string", enum: ["mccall", "all"], description: "mccall＝MOCHICALL だけ（既定）／all＝MOCHICA も" } } } },
   { name: "mochicall_people", description: "【管理者だけ】MOCHICALL の名簿（インサイド8名・FS・管理者）と kinbot のアカウントの結びつき。action=list：行ごとに登録済み／未登録・名前で当たった候補（人数）／action=register：rows で指定した行のうち、名前で1人だけに当たった行だけ、その人を登録する（候補が複数・無し・登録済みの行は登録しない）。",
@@ -114,7 +114,7 @@ export async function shoboMcpCall(name, args, req) {
   }
   if (name === "mochicall_mql") {
     const act = String(a.action || "status");
-    if (act === "refresh") return mcApi("POST", "/api/mccall/mql/refresh", req, {});
+    if (act === "refresh") return mcApi("POST", "/api/mccall/mql/refresh", req, a.force ? { query: { force: "1" } } : {});
     if (act === "out") {
       const q = { limit: String(Math.min(500, Math.max(0, parseInt(a.limit, 10) || 50))) };
       if (a.list) q.list = String(parseInt(a.list, 10) || 0);
@@ -129,7 +129,7 @@ export async function shoboMcpCall(name, args, req) {
   if (name === "mochicall_sf_launch_trial") {
     //   重い試しは裏で作る（待つと時間切れ・502 になった 2026-12-01）。この道具はすぐ返す
     if (a.stop) return safe(await mcApi("POST", "/api/mccall/sf-launch/plan/stop", req, {}));
-    const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: { bg: "1", ...(a.fresh ? { fresh: "1" } : {}) } });
+    const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: { bg: "1", ...(a.fresh ? { fresh: "1" } : {}), ...(a.force ? { force: "1" } : {}) } });
     const j = r.job || {};
     const progress = { running: !!j.running, phase: j.phase || "", done: j.done || 0, total: j.total || 0, elapsedSec: j.elapsedSec, startedAt: j.startedAt, by: j.by, error: r.startError || j.error || "", stopped: !!j.stopped, resultAt: j.resultAt, resultAgeMin: j.resultAgeMin };
     if (!r.ready) {

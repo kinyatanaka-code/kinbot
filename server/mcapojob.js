@@ -10,6 +10,7 @@
 //   ③ 学ぶ・古い 8 割で学んで新しい 2 割を当てて確かめる（帯ごとの実際のアポ率）
 //   ④ 開いているリード全部と、リスト管理の表の行（BALES・SF・CSV）に確率と理由を付ける
 // 外の AI・有料のサービスは使わない。SF は集計の SOQL を4回だけ。
+import { inNight, regNightJob } from "./mcnight.js";
 import { getSettings, saveSettings } from "./db.js";
 import { sfQuery } from "./salesforce.js";
 import { segOf } from "./mcseg.js";
@@ -181,12 +182,15 @@ export function startApo(P, deps = {}) {
     try {
       const st = await getSettings().catch(() => ({}));
       const day = jstNow().toISOString().slice(0, 10);
+      // 全リードに確率を付け直すので、夜の窓（21:00〜翌7:00）の外では始めない（起動のあとの1回も同じ。2026-12-02 福井さん）
+      if (!inNight()) return;
       if (why === "night" && (jstNow().getUTCHours() !== 3 || st.mcApoRunDay === day)) return;
       if (why === "start") { await ensureApo(P); if ((await P().query(`SELECT 1 FROM mc_apo_models WHERE made_at > now() - interval '26 hours' LIMIT 1`)).rows.length) return; }
       await saveSettings({ mcApoRunDay: day }).catch(() => {});
       await runApo(P, why);
     } catch (e) { console.error("[mc-apo] アポ確率の学び直しができませんでした（次の晩にやり直します。今までの確率はそのまま使います）", e.message); }
   };
+  regNightJob("apo", "アポ確率の学び直し（毎晩3時台）", () => ({ running: !!_running, note: "学び終わるまで止めません（数分）。夜の窓の外では始めません" }));
   setTimeout(() => tick("start"), 3 * 60e3).unref?.();
   setInterval(() => tick("night"), 10 * 60e3).unref?.();
 }

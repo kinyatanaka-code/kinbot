@@ -22,6 +22,7 @@
 //
 // AI（通話の文字起こしからヒアリング項目の候補を拾う）は費用がかかるので、作ってあるが既定で止めている（MCCALL_FILL_AI=1 で動く）。
 //   拾った値は候補（fill._ai）として埋める作業に出すだけで、人が押すまで値にはしない。
+import { nightDeny, nightState } from "./mcnight.js";
 import { dbPool } from "./db.js";
 import { fillCuts, cutsScope, BASE, callableSql, RL, RK, WHO, cutsEnsureFlow } from "./mccuts.js";
 import { ensureXd } from "./mcxdata.js";
@@ -379,7 +380,8 @@ export function registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myL
   app.get("/api/mccall/fill/stats", guard(async (req, res) => {
     const v = await fillStats({ scope: String(req.query.scope || "call"), fresh: req.query.fresh === "1" && isAdmin(req) });
     const hist = (await P().query(`SELECT day, data->>'rate' AS rate, data->>'n' AS n FROM mc_fill_daily WHERE scope='call' ORDER BY day DESC LIMIT 14`).catch(() => ({ rows: [] }))).rows;
-    res.json({ ...v, hist: hist.map((h) => ({ day: h.day, rate: h.rate == null ? null : Number(h.rate), n: Number(h.n) || 0 })), ai: aiOn(), admin: !!isAdmin(req) });
+    //   自動で埋める処理（夜の窓だけ動く）がいま止まっているか・次にいつ動くかを1行で添える（処理ごとの様子は管理者だけ）
+    res.json({ ...v, hist: hist.map((h) => ({ day: h.day, rate: h.rate == null ? null : Number(h.rate), n: Number(h.n) || 0 })), ai: aiOn(), admin: !!isAdmin(req), night: nightState(null, { jobs: !!isAdmin(req) }) });
   }));
   // 架電画面の質問（開いた会社の未確認の項目を、アポに効く順に最大2つ）
   app.get("/api/mccall/leads/:id/fill-ask", guard(async (req, res) => {
@@ -415,5 +417,6 @@ export function registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myL
     res.json({ ok: true, items, who: await fillWho(), keys: TASK_KEYS.map((k) => ({ k, label: ASK[k].label })), ai: aiOn() });
   }));
   // 夜の処理を今すぐ回す（管理者だけ。外の有料サービスは呼ばない）
-  app.post("/api/mccall/fill/run", adminOnly(async (req, res) => { res.json({ ok: true, ...(await fillNight()) }); }));
+  //   全リードを読むので、業務時間中は始めない（force=1 で今すぐ。2026-12-02 福井さん「重い処理は夜の9時から朝の7時まで」）
+  app.post("/api/mccall/fill/run", adminOnly(async (req, res) => { if (nightDeny(req, res, "充足率の夜の処理")) return; res.json({ ok: true, ...(await fillNight()) }); }));
 }

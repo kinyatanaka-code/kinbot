@@ -16,6 +16,7 @@
 // 外にはつながらない（DB の中を数えるだけ）・AI も使わない。止めるのは管理者パネルか MCCALL_QUALITY=0。
 //   初回の起動で自動で始める（MCCALL_QUALITY_AUTOSTART=0 なら止めておく）。
 
+import { inNight, regNightJob } from "./mcnight.js";
 import { dbPool } from "./db.js";
 import { webKey } from "./mccall.js";
 import { realName } from "./mchearing.js";
@@ -187,6 +188,8 @@ export async function computeHealth() {
 let _busy = false, _lastHeld = 0, _lastHealth = 0, _last = null;
 export async function qualityPump({ force = false } = {}) {
   if (_busy) return null;
+  // 全リードを順に採点し直す処理なので、自動で回すのは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）。管理者が「今すぐ1回」を押したとき（force）は1回分だけ回す
+  if (!force && !inNight()) return null;
   if (!(await readOn()) && !force) return null;
   _busy = true;
   try {
@@ -200,6 +203,7 @@ export async function qualityPump({ force = false } = {}) {
   } catch (e) { console.error("[mcquality] リードの精査ができませんでした（次の回にやり直します）", e.message); _last = { at: new Date().toISOString(), error: e.message }; return _last; }
   finally { _busy = false; }
 }
+regNightJob("quality", "リードの精度・鮮度の精査", () => ({ running: _busy, note: _last ? `前回 ${_last.at}${_last.error ? `（失敗：${_last.error}）` : `・${_last.audited ?? 0}件を見た`}` : "まだ回っていません" }));
 let _started = false;
 export function startQuality() {
   if (_started) return; _started = true;

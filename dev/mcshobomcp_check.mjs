@@ -72,20 +72,20 @@ await t("MQL：status・out が画面の API と同じ数。refresh は始まる
   const list = (o.rows[0] || {}).list_id;
   if (list) { const ol = (await api(admin, "GET", `/api/mccall/mql/out?list=${list}`)).body; assert.equal((await tool(admin, "mochicall_mql", { action: "out", list })).data.out, ol.out); }
   const txt = JSON.stringify(mo); assert.ok(!MAIL.test(txt) && !PHONE.test(txt), "電話かメールが出ています");
-  const rf = (await tool(admin, "mochicall_mql", { action: "refresh" })).data; assert.ok(rf.ok && (rf.started || rf.running));
+  const rf = (await tool(admin, "mochicall_mql", { action: "refresh", force: true })).data; assert.ok(rf.ok && (rf.started || rf.running));
 });
 await t("SF 立ち上げの試し：待たずに返る（作成中→もう一度呼ぶと結果）・止められる", async () => {
   const t0 = Date.now();
-  const first = (await tool(admin, "mochicall_sf_launch_trial", { fresh: true })).data;
+  const first = (await tool(admin, "mochicall_sf_launch_trial", { fresh: true, force: true })).data;
   assert.ok(Date.now() - t0 < 5000, `返事に ${Date.now() - t0}ms かかりました`);
   assert.ok(["作成中", "前回の結果（新しい試しを作成中）", "最新"].includes(first.state), first.state); assert.ok(first.progress && first.server);
-  let m = first; for (let i = 0; i < 60 && m.state !== "最新"; i++) { await new Promise((r) => setTimeout(r, 500)); m = (await tool(admin, "mochicall_sf_launch_trial", {})).data; }
+  let m = first; for (let i = 0; i < 60 && m.state !== "最新"; i++) { await new Promise((r) => setTimeout(r, 500)); m = (await tool(admin, "mochicall_sf_launch_trial", { force: true })).data; }
   assert.equal(m.state, "最新"); assert.equal(m.progress.running, false);
   const s = (await tool(admin, "mochicall_sf_launch_trial", { stop: true })).data; assert.equal(s.stopping, false);   // 作っていないときは止めるものがない
 });
 await t("SF 立ち上げの試し：画面の API と同じ件数。見本は10件まで・電話とメールなし", async () => {
   const p = (await api(admin, "GET", "/api/mccall/sf-launch/plan?cached=1")).body;
-  const m = (await tool(admin, "mochicall_sf_launch_trial", {})).data;
+  const m = (await tool(admin, "mochicall_sf_launch_trial", { force: true })).data;
   assert.equal(m.state, "最新");
   assert.equal(m.dryRun, true); assert.equal(m.targets, p.targets);
   assert.deepEqual(Object.fromEntries(m.count.map((x) => [x.k, x.n])), p.count);

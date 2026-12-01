@@ -21,6 +21,7 @@ import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
 import { refreshXd } from "./mcxdata.js";
 import { pickIndustry, industryWordKey } from "./mcindustry.js";
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
+import { inNight, nightState, nightDeny, nightRefuse, nightForced, regNightJob } from "./mcnight.js";   // 重い読み直し・試し・立ち上げは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
 
 const P = () => dbPool();
 const SF_ID = /^00Q[0-9A-Za-z]{12,15}$/;
@@ -112,7 +113,7 @@ async function readLeads(owner, ids) {
   }
   throw new Error("SF のリードの項目を読めませんでした");
 }
-export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max = 300000 } = {}) {
+export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max = 300000, shouldStop = null } = {}) {
   const p = []; let w;
   if (leadIds) { p.push(leadIds.map((x) => parseInt(x, 10)).filter((x) => x > 0)); w = `c.id = ANY($1::int[])`; if (!p[0].length) return { leads: 0, batches: 0, missing: 0 }; }
   else { p.push(staleHours); w = `NOT c.done AND c.dup_of IS NULL AND NOT l.closed AND (c.sfx_at IS NULL OR c.sfx_at < now() - make_interval(hours => $1::int))`; }
@@ -122,8 +123,10 @@ export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max =
   // 同じ SF のリードに結びついた MOCHICALL のリードが複数あっても、SF には1回だけ聞く
   const by = new Map();
   for (const r of rows) { const k = String(r.sf_lead_id).slice(0, 15); if (!by.has(k)) by.set(k, []); by.get(k).push(r.id); }
-  let batches = 0, missing = 0, read = 0;
+  let batches = 0, missing = 0, read = 0, stopped = false;
   for (const ids of chunks([...by.keys()], BATCH)) {
+    // 夜の窓が閉じたら、200件のまとまりの切れ目で止まる。読んだ分は sfx_at に残り、次の夜は読んでいない（古い）リードから先に読む
+    if (shouldStop && shouldStop()) { stopped = true; break; }
     const recs = await readLeads(owner, ids); batches++;
     const got = new Map(recs.map((r) => [String(r.Id).slice(0, 15), r]));
     const at = new Date(); const items = [];
@@ -134,7 +137,7 @@ export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max =
     }
     await P().query(`UPDATE mc_call_leads c SET sfx = x.sfx, sfx_at = now() FROM jsonb_to_recordset($1::jsonb) AS x(id int, sfx jsonb) WHERE c.id = x.id`, [JSON.stringify(items)]);
   }
-  return { leads: rows.length, sfLeads: by.size, read, missing, batches, dropped: [..._dropped] };
+  return { leads: rows.length, sfLeads: by.size, read, missing, batches, dropped: [..._dropped], ...(stopped ? { stopped: true } : {}) };
 }
 
 // ---- MQL の印を付ける ----
@@ -179,28 +182,34 @@ export async function computeMql({ leadIds = null, listIds = null, force = false
 // ---- 夜の読み直し（取引先の状態 → リードの項目 → 印の付け直し） ----
 const _hooks = { refreshSeg: null, listIds: null, ensure: async () => {} };
 let _night = { running: false, last: null };
-export async function runNightly(getOwner, why = "夜の読み直し", { staleHours = 1 } = {}) {
+export async function runNightly(getOwner, why = "夜の読み直し", { staleHours = 1, untilMorning = false } = {}) {
   if (_night.running) return { running: true };
   _night.running = true; const t0 = Date.now(); const st = { why, at: new Date().toISOString() };
+  // 自動で回したとき（untilMorning）は、夜の窓が閉じたら段の切れ目で止まる。読んだ分・付けた印は残り、続きは次の夜に古いものから読む
+  const closed = () => untilMorning && !inNight();
+  const stopHere = (where) => { if (!closed()) return false; if (!st.stopped) st.stopped = `夜の窓が終わったので「${where}」の前で止めました（続きは次の夜）`; return true; };
   try {
     await _hooks.ensure();
     const owner = await getOwner();
     if (!owner) throw new Error("Salesforce につながっている運用者がいません（読み直しはせず、手元の値で印だけ付け直します）");
     try { st.accts = await refreshBusyAccts(owner); } catch (e) { st.acctError = String(e.message).slice(0, 200); console.error("[mcmql] 商談中の取引先を読めませんでした（前のまま）", e.message); }
     // 夜はまとめて全部読み直す（1時間以内に読んだものだけ飛ばす＝途中で止まってやり直したときに、読んだ分をもう一度読まないため）
-    try { st.sfx = await refreshSfx(owner, { staleHours }); } catch (e) { st.sfxError = String(e.message).slice(0, 200); console.error("[mcmql] SF のリードの項目を読み直せませんでした（読めた分だけ）", e.message); }
+    try { st.sfx = await refreshSfx(owner, { staleHours, shouldStop: closed }); } catch (e) { st.sfxError = String(e.message).slice(0, 200); console.error("[mcmql] SF のリードの項目を読み直せませんでした（読めた分だけ）", e.message); }
   } catch (e) { st.error = String(e.message).slice(0, 200); }
   try {
     // リード元・失注は seg から読むので、古い seg を先に直す（直せなくても印は付ける）
-    if (_hooks.refreshSeg && _hooks.listIds) await _hooks.refreshSeg(await _hooks.listIds()).catch((e) => console.error("[mcmql] seg を直せませんでした", e.message));
-    st.mql = (await computeMql({ force: true })).n;
+    if (!stopHere("印の付け直し")) {
+      if (_hooks.refreshSeg && _hooks.listIds) await _hooks.refreshSeg(await _hooks.listIds()).catch((e) => console.error("[mcmql] seg を直せませんでした", e.message));
+      st.mql = (await computeMql({ force: true })).n;
+    }
   } catch (e) { st.mqlError = String(e.message).slice(0, 200); console.error("[mcmql] 印を付け直せませんでした", e.message); }
   finally {
     // 外から足した印（失注の次回アクション日・採用イベント・リスケ・公式 LINE・インテント）。夜の処理を増やさないよう、この読み直しの続きで作る（2026-11-29）。
     //   インテントは SHOBO が採用ページを読んで作る（mcintent.js。2026-11-30 に ASUMO の URL から写すのをやめた）。失敗しても、ほかは止めない
-    try { st.xd = await refreshXd(); } catch (e) { st.xdError = String(e.message).slice(0, 200); console.error("[mcmql] 外から足した印を作れませんでした", e.message); }
+    if (!stopHere("外から足した印")) try { st.xd = await refreshXd(); } catch (e) { st.xdError = String(e.message).slice(0, 200); console.error("[mcmql] 外から足した印を作れませんでした", e.message); }
     // 充足率（2026-11-30 Item 15）：足りない項目を無料の手元のデータで埋め、手持ちの会社の調べを先に回し、充足率を数えて控えに残す。新しい定時処理は作らず、この続きで回す
-    try { st.fill = await (await import("./mcfill.js")).fillNight(); } catch (e) { st.fillError = String(e.message).slice(0, 200); console.error("[mcmql] 充足率の夜の処理ができませんでした", e.message); }
+    if (!stopHere("充足率の夜の処理")) try { st.fill = await (await import("./mcfill.js")).fillNight(); } catch (e) { st.fillError = String(e.message).slice(0, 200); console.error("[mcmql] 充足率の夜の処理ができませんでした", e.message); }
+    if (st.stopped) console.log(`[mcmql] ${st.stopped}`);
     st.ms = Date.now() - t0; _night = { running: false, last: st };
     const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     await saveSettings({ mccallMqlNightly: { ...cur, last: st } }).catch(() => {});
@@ -219,14 +228,19 @@ export function startMql({ getOwner, refreshSeg, listIds, ensure }) {
     await launchQueueTick(getOwner).catch((e) => console.error("[mcmql] 控えていた SF 立ち上げを始められませんでした", e.message));
     try {
       if (process.env.MCCALL_MQL_NIGHTLY === "0" || _night.running) return;
+      if (!inNight()) return;   // 夜の窓（21:00〜翌7:00）の外では始めない（MCCALL_MQL_HOUR を窓の外にしていると動かないので、状態に出す）
       const j = new Date(Date.now() + 9 * 3600e3); if (j.getUTCHours() !== hour) return;
       const day = j.toISOString().slice(0, 10);
       const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
       if (cur.day === day) return;
       await saveSettings({ mccallMqlNightly: { ...cur, day } });
-      runNightly(getOwner).catch(() => {});
+      runNightly(getOwner, "夜の読み直し", { untilMorning: true }).catch(() => {});
     } catch (e) { console.error("[mcmql] 夜の読み直しを始められませんでした", e.message); }
   }, 5 * 60e3);
+  regNightJob("mql", `MQL と SF の項目の読み直し・外の印・充足率の自動で埋める処理（毎晩 ${hour}時台）`, () => ({ running: _night.running,
+    note: `${process.env.MCCALL_MQL_NIGHTLY === "0" ? "環境変数 MCCALL_MQL_NIGHTLY=0 で止めています・" : ""}前回 ${(_night.last && _night.last.at) || "（起動してからまだ）"}${_night.last && _night.last.stopped ? `・${_night.last.stopped}` : ""}` }));
+  regNightJob("sflaunch", "SF にリードを作る（試し・結びつけ・実行）", () => ({ running: _planJob.running() || _launch.running || linkState().running,
+    note: "管理者が押したときだけ動きます。夜の窓の外では始めません（force=1 で今すぐ）" }));
 }
 
 // ---- 取り込んだあと（SF から足す・CSV・DOC）：SF のリードが分かっていれば項目を読み、印を付ける。立ち上げが有効なら SF に立ち上げる ----
@@ -589,6 +603,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
       WHERE NOT c.done AND c.dup_of IS NULL AND NOT l.closed AND NOT (COALESCE((c.mql->>'ok')::boolean,false) OR ${untilPassed("c.mql")}) GROUP BY 1 ORDER BY 2 DESC`)).rows;
     const st = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
     res.json({ ok: true, gate: mqlGateOn(), nightly: process.env.MCCALL_MQL_NIGHTLY !== "0", running: _night.running, last: _night.last || st.last || null,
+      night: nightState(),   // 夜の窓：いま止まっているか・動いているか・次に動く時刻・処理ごとの様子
       total: +t.n, unjudged: +t.unjudged, out: +t.out, sf: { linked: +t.linked, read: +t.read, missing: +t.missing, dropped: [..._dropped] },
       why: why.map((r) => ({ k: r.w, label: MQL_WHY[r.w] || r.w, n: +r.n })), launch: { on: launchOn(), auto: launchAutoOn(), ...launchState(), last: _launch.last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null } });
   }));
@@ -622,8 +637,10 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   // 今すぐ読み直す（夜の読み直しと同じ。裏で走らせて、終わったら status の last に出る）
   app.post("/api/mccall/mql/refresh", adminOnly(async (req, res) => {
     if (_night.running) return res.json({ ok: true, running: true });
+    if (nightDeny(req, res, "SF の項目の読み直し（MQL の付け直し）")) return;   // SF の全リードを読み直すので、業務時間中は始めない
     const owner = await sfActor(req).catch(() => "");
-    runNightly(async () => owner || (await getOwner()), `手で読み直し（${me(req)}）`, { staleHours: 0 }).catch(() => {});
+    //   force で昼に始めたものは最後まで回す。夜に押したものは、朝になったら段の切れ目で止まる
+    runNightly(async () => owner || (await getOwner()), `手で読み直し（${me(req)}）`, { staleHours: 0, untilMorning: !nightForced(req) }).catch(() => {});
     res.json({ ok: true, started: true });
   }));
   // 試し（SF には書かない）。format=csv で全件の CSV、それ以外は件数と見本・要確認（業種の言葉ごと）
@@ -636,7 +653,10 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     //   bg=1（コネクタの道具）：待たずに返す。作っていなければ裏で始め、前回の結果があればそれと進み具合を返す（もう一度呼ぶと新しい結果）
     if (req.query.bg === "1") {
       let started = false, startError = "";
-      if (!_planJob.running() && (fresh || !last || Date.now() - last.t >= PLAN_FRESH_MS)) {
+      //   SF の索引（リード・取引先 数十万件）を読むので、夜の窓の外では新しく作らず、前回の結果だけ返す（force=1 で今すぐ作る）
+      const deny = _planJob.running() ? "" : nightRefuse(req, "SF 立ち上げの試し");
+      if (deny) startError = deny;
+      else if (!_planJob.running() && (fresh || !last || Date.now() - last.t >= PLAN_FRESH_MS)) {
         try {
           _planJob.start({ owner, fresh }, me(req)).catch((e) => console.error("[mcmql] SF 立ち上げの試しが止まりました", e.message));
           started = true;
@@ -652,6 +672,12 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     }
     //   画面：前と同じく出来上がりを待つ。ただし作っている途中なら、それを待つ（2つ目は作らない）
     let plan = req.query.cached === "1" && last && Date.now() - last.t < PLAN_FRESH_MS ? last.plan : null;
+    //   夜の窓の外：開き直しただけ（cached=1）なら、古くても前の試しを見せる（開くたびに SF を数十万件読まない）。作り直しは断る（画面は確かめてから force=1 で押し直せる）
+    let nightNote = "";
+    if (!plan && !_planJob.running() && nightRefuse(req, "SF 立ち上げの試し")) {
+      if (req.query.cached === "1" && last) { plan = last.plan; nightNote = "業務時間中なので、前に作った試しを出しています（作り直すのは夜の窓の中か、「試しを作り直す」で確かめてから）"; }
+      else if (nightDeny(req, res, "SF 立ち上げの試し")) return;
+    }
     if (!plan) plan = await _planJob.start({ owner, fresh }, me(req));
     if (req.query.format === "csv") {
       res.setHeader("content-type", "text/csv; charset=utf-8");
@@ -659,7 +685,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
       return res.end(planCsv(plan.rows));
     }
     const { rows, ...rest } = plan;
-    res.json({ ok: true, dryRun: true, ...rest, launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
+    res.json({ ok: true, dryRun: true, ...rest, ...(nightNote ? { nightNote } : {}), launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
   }));
   // 試しを途中で止める（作りかけは捨てる。前にできた試しはそのまま）
   app.post("/api/mccall/sf-launch/plan/stop", adminOnly(async (req, res) => {
@@ -681,6 +707,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   // 結びつけるだけ（SF には書かない。MCCALL_SF_LAUNCH が無くても使える）。終わるまで待たずに返し、/api/mccall/sf-launch/status の link で様子を見る
   app.post("/api/mccall/sf-launch/link", adminOnly(async (req, res) => {
     if (linkState().running) return res.json({ ok: true, running: true });
+    if (nightDeny(req, res, "SF との結びつけ")) return;   // SF の索引（数十万件）を読むので、業務時間中は始めない
     const owner = await sfActor(req);
     linkOnlyRun(owner, { by: `手で実行（${me(req)}）` }).catch((e) => console.error("[mcmql] SF との結びつけが止まりました", e.message));
     res.json({ ok: true, started: true });
@@ -693,6 +720,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     if (!launchOn()) return res.status(403).json({ error: "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れてから、もう一度押してください" });
     if (String((req.body || {}).confirm || "") !== "SF に作る") return res.status(400).json({ error: "確認の言葉（SF に作る）が入っていません" });
     if (_launch.running) return res.json({ ok: true, running: true });
+    if (nightDeny(req, res, "SF にリードを作る（実行）")) return;   // 索引の作り直しと SF への書き込みが続くので、業務時間中は始めない
     const owner = await sfActor(req);
     _plan_reset();
     //   夜の窓（21時〜朝7時）の中ならすぐ始める。昼に押されたら控えて、夜に始める

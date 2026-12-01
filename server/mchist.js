@@ -4,6 +4,7 @@
 //   「かけたことがない」と思って同じ会社に同じ話をしてしまっていた。
 //   ここでは、リードの由来に関係なく、電話番号（すべての番号）と会社名で突き合わせて集める。
 //   どの元データが読めなかったかは status で返して画面に出す（読めなかったのに「記録なし」に見せない＝ルール5）。
+import { inNight } from "./mcnight.js";
 import { dbPool } from "./db.js";
 import { zoomPhoneConfigured, zoomGet, normZoomCall } from "./zoomphone.js";
 import { sfQuery, sfSearch } from "./salesforce.js";
@@ -89,6 +90,9 @@ export async function zoomSyncTick() {
     // 1日分が失敗しても残りの日は続ける（失敗した日は印を付けないので、次の見回りで読み直す）
     let k = 0; const ng = [];
     for (let i = 2; i <= BACKFILL_DAYS; i++) {
+      // さかのぼり（何十日分もまとめて読む）は夜の窓（21:00〜翌7:00）だけ。今日・昨日の分は上で読んでいるので、業務時間中の記録には困らない（2026-12-02 福井さん）。
+      //   読んだ日には印（mc_zoom_sync）が付くので、朝に止まっても続きは次の夜に残りの日から
+      if (!inNight()) break;
       const d = jstDay(Date.now() - i * 86400e3); if (done.has(d)) continue;
       try { await syncDay(d); k++; } catch (e) { ng.push(`${d}：${String(e.message || e).slice(0, 80)}`); }
       await new Promise((ok) => setTimeout(ok, 500));

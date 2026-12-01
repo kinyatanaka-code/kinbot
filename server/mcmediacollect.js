@@ -15,19 +15,23 @@
 //   pref（都道府県）、phone（電話）、web（会社の公式サイト）、grad（「28卒」など、掲載している卒年）。分からない項目は空でよい。
 //   ctx は mcmediafetch.js の makeFetcher の道具（get・getText・getJson・sitemap・pages）と log。
 //   robots.txt で禁止のページは ctx.get が RobotsDenied を投げる（握りつぶさず、そのページは飛ばす）
-import { makeFetcher, RobotsDenied } from "./mcmediafetch.js";
+import { makeFetcher, RobotsDenied, StopNow } from "./mcmediafetch.js";
 
 //   長くかかる媒体（数万社）は、途中でサーバーが入れ替わっても続きから読めるように、ctx.resume（前回の続きの印。初回は ""）を見て
 //   飛ばし、区切りのよいところで ctx.checkpoint("印") を呼ぶ（使わない媒体は最初から読み直すだけ）。
 //   ctx.known(key) は、この媒体で前に読んだその会社（{ name, pref, phone, web, url, grad }。無ければ null）。1社ずつ開かないと社名が
 //   分からない媒体は、一覧（サイトマップ）に載っている会社のうち前に読んだものは開かずに済ませられる
-export async function collect(adapter, { maxPages = Infinity, maxItems = Infinity, onItem = async () => {}, log = () => {}, fetchImpl, resume = "", onCheckpoint = async () => {}, known = async () => null } = {}) {
+//   shouldStop（夜の窓が閉じた、など）が true を返したら、ページ・会社の切れ目で止まる（stopped: "window"）。読めた会社はそのまま残し、
+//   止める合図のあとの「区切りの印」は残さない（読み飛ばしたページより先の印を残すと、次の夜にそこを読まずに進んでしまうため）
+export async function collect(adapter, { maxPages = Infinity, maxItems = Infinity, onItem = async () => {}, log = () => {}, fetchImpl, resume = "", onCheckpoint = async () => {}, known = async () => null, shouldStop = null } = {}) {
   if (!adapter || adapter.kind !== "list") return { ok: false, n: 0, pages: 0, error: adapter ? (adapter.reason || "この媒体は一覧を読めません") : "読み取りがありません" };
-  const f = makeFetcher({ delayMs: adapter.delayMs || 2000, log, fetchImpl, ua: adapter.ua || "" });   // ua：ブラウザを名乗ると断る媒体は "honest"
-  const ctx = { ...f, log, known, resume: String(resume || ""), checkpoint: async (mark) => { await onCheckpoint(String(mark || "")); }, get pages() { return f.pages; } };
+  let halt = false; const stopNow = () => { if (!halt && shouldStop && shouldStop()) halt = true; return halt; };
+  const f = makeFetcher({ delayMs: adapter.delayMs || 2000, log, fetchImpl, ua: adapter.ua || "", shouldStop: stopNow });   // ua：ブラウザを名乗ると断る媒体は "honest"
+  const ctx = { ...f, log, known, resume: String(resume || ""), checkpoint: async (mark) => { if (stopNow()) return; await onCheckpoint(String(mark || "")); }, get pages() { return f.pages; } };
   const seen = new Map(); let n = 0, denied = 0, skipped = 0, stopped = "";
   try {
     for await (const raw of adapter.list(ctx)) {
+      if (stopNow()) { stopped = "window"; break; }
       const it = clean(raw); if (!it) { skipped++; continue; }
       // 同じ会社が別の卒年でも載っているときは、卒年を足して出し直す（社数には数えない）
       const k = it.key; const had = seen.get(k);
@@ -38,9 +42,12 @@ export async function collect(adapter, { maxPages = Infinity, maxItems = Infinit
       if (f.pages >= maxPages) { stopped = "pages"; break; }
     }
   } catch (e) {
+    if (e instanceof StopNow || halt) return { ok: true, n, pages: f.pages, denied, skipped, stopped: "window", pending: ctx.pending || 0, statuses: f.statuses };
     if (e instanceof RobotsDenied) denied++;
     return { ok: false, n, pages: f.pages, denied, skipped, statuses: f.statuses, error: String(e.message || e).slice(0, 300) };
   }
+  //   媒体の読み取りが止める合図（StopNow）を握りつぶして終わったときも、「読み切った」とは扱わない
+  if (halt) stopped = "window";
   return { ok: true, n, pages: f.pages, denied, skipped, stopped, pending: ctx.pending || 0, statuses: f.statuses };
 }
 

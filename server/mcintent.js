@@ -27,6 +27,7 @@
 //
 // 表（追加）：mc_intent_media … 1社1行。最後に読めた媒体の控え（卒年面の履歴・今回の事実。本文は持たない）
 import { dbPool } from "./db.js";
+import { inNight, nightSince, nightKey, regNightJob } from "./mcnight.js";   // 見て回るのは夜の窓（21:00〜翌7:00）だけ。1日の上限も夜ごとに数える（2026-12-02 福井さん）
 import { ckeyOf } from "./mcseg.js";
 import { fetchRecruitSnapshot, politeStats } from "./mcintent_fetch.js";
 import { fetchMediaSnapshot, evidenceFromMedia, outlineFactsOf, mediaIntent, parseMediaState, mediaFingerprint, parseMediaUrl } from "./mcintent_media.js";
@@ -349,10 +350,17 @@ async function afterBatch() {
 
 export async function intentPump() {
   if (!P() || !sweepOn()) return;
-  if (_day !== jstDay()) {
-    // 1日の数は DB の「今日見た数」から数える（再起動で 0 に戻って上限を超えないように。mcplay.js の企業調査と同じ）
-    _day = jstDay(); _count = DAILY;
-    try { await ensureIntent(); _count = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_snap WHERE checked_at >= ${JST_TODAY}`)).rows[0].n) || 0; }
+  // 夜の窓の外では新しい会社を読み始めない（読みかけの1社は読み切る）。列は捨て、次の夜に作り直す（どこまで読んだかは DB の checked_at に残っている）
+  if (!inNight()) {
+    _q = []; _mq = []; _qAt = 0;
+    //   読みかけが終わったら、この夜に読めた会社の印（xd）だけ作り直して締める（読んだ会社のリードだけ・DB だけ。切り口に朝から出るように）
+    if (_touched.size && _running === 0 && !_mRunning) afterBatch().catch(() => {});
+    return;
+  }
+  if (_day !== nightKey()) {
+    // 1日の数は DB の「この夜に見た数」から数える（再起動で 0 に戻って上限を超えないように。日付ではなく夜ごと＝0時をまたいで2日分を読まない）
+    _day = nightKey(); _count = DAILY;
+    try { await ensureIntent(); _count = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_snap WHERE checked_at >= $1`, [nightSince()])).rows[0].n) || 0; }
     catch (e) { _day = ""; console.error("[mcintent] 今日読んだ数を数えられませんでした（あとで数え直します）", e.message); return; }
   }
   if (Date.now() - _qAt > QUEUE_TTL_MS) {
@@ -360,7 +368,7 @@ export async function intentPump() {
     try { const prio = await priorityCkeys(); _q = await buildQueue(new Date(), prio); if (mediaOn()) _mq = await buildMediaQueue(new Date(), prio); }
     catch (e) { _qAt = 0; console.error("[mcintent] 読む会社の列を作れませんでした", e.message); return; }
   }
-  if (_fDay !== jstDay() && findOn()) { _fDay = jstDay(); findMaterials().then((r) => { _fLast = { at: new Date().toISOString(), ...r }; }).catch((e) => console.error("[mcintent] 材料探し", e.message)); }
+  if (_fDay !== nightKey() && findOn()) { _fDay = nightKey(); findMaterials().then((r) => { _fLast = { at: new Date().toISOString(), ...r }; }).catch((e) => console.error("[mcintent] 材料探し", e.message)); }
   mediaStep().catch(() => {});
   while (_running < CONC && _count < DAILY && _q.length) {
     const t = _q.shift(); if (_busy.has(t.ckey)) continue;
@@ -377,10 +385,10 @@ export async function intentPump() {
 
 // 媒体は1社ずつ順に読む（マイナビは Crawl-delay 120秒。並べても速くならず、待ちの列が伸びるだけ）
 async function mediaStep() {
-  if (_mRunning || !mediaOn()) return;
-  if (_mDay !== jstDay()) {
-    _mDay = jstDay(); _mCount = MEDIA_DAILY;
-    try { _mCount = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_media WHERE checked_at >= ${JST_TODAY}`)).rows[0].n) || 0; }
+  if (_mRunning || !mediaOn() || !inNight()) return;
+  if (_mDay !== nightKey()) {
+    _mDay = nightKey(); _mCount = MEDIA_DAILY;
+    try { _mCount = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_media WHERE checked_at >= $1`, [nightSince()])).rows[0].n) || 0; }
     catch { _mDay = ""; return; }
   }
   if (_mRunning || _mCount >= MEDIA_DAILY || !_mq.length) return;
@@ -406,6 +414,8 @@ export async function intentState() {
     find: { on: findOn(), daily: FIND_DAILY, last: _fLast }, fetch: { ...politeStats } };
 }
 
+regNightJob("intent", "インテント（採用ページ・マイナビの企業ページを見て回る）", () => ({ running: _running > 0 || _mRunning,
+  note: `採用ページ：この夜 ${_count}/${DAILY}社・列 ${_q.length}社／マイナビ：この夜 ${_mCount}/${MEDIA_DAILY}社・列 ${_mq.length}社${sweepOn() ? "" : "・止めています"}` }));
 let _started = false;
 export function startIntentSweep() {
   if (_started) return; _started = true;

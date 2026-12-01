@@ -5,8 +5,14 @@
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   // 中身を変える操作をしたら、リスト管理の読み取りの控え（public/mcsnap.js）を捨てる・読み直させる（2026-12-01 福井さん「表示を0.5秒以内に」）
-  const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (o.method && window.mcSnap) window.mcSnap.wrote(u, o.method); if (!r.ok) throw new Error(j.error || r.status); return j; };
-  const post = (u, b) => api(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+  // 重い処理（SF 立ち上げの試し・実行など）は夜の窓（21:00〜翌7:00）だけ。業務時間中に人が押したとき（ask）は、理由を見せて「それでも今すぐ」を確かめてから force=1 で押し直す（2026-12-02 福井さん）
+  const api = async (u, o = {}) => {
+    const { ask, ...opt } = o;
+    const r = await fetch(u, { credentials: "include", ...opt }); const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.night && j.canForce && ask && !/[?&]force=1/.test(u) && confirm(`${j.error}\n\nそれでも今すぐ動かしますか？（架電中の人の画面が重くなることがあります）`)) return api(u + (u.includes("?") ? "&" : "?") + "force=1", opt);
+    if (opt.method && window.mcSnap) window.mcSnap.wrote(u, opt.method);
+    if (!r.ok) throw new Error(j.error || r.status); return j; };
+  const post = (u, b) => api(u, { method: "POST", ask: true, headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
   const nf = (n) => Number(n || 0).toLocaleString();
   // 率（分子 ÷ 分母）。分母が0のものは「-」。アポ率＝アポ÷架電、接続率＝担当接続÷架電、接続→アポ＝アポ÷担当接続
   //   （2026-12-01 福井さん「コールからの担当接続率と接続からのアポ率も数字を出して」）。古いサーバーで conn が無いときは「-」
@@ -285,9 +291,9 @@
     const act = (k) => (plan && plan.labels && plan.labels[k]) || k;
     const ORDER = ["create", "link", "need_industry", "review", "acct", "skip_conv", "skip_ban", "need_source", "bad_source", "skip_nocompany"];
     const tone = { create: "ok", link: "ok", need_industry: "part", review: "part", acct: "part" };
-    async function load(fresh) {
+    async function load(fresh, ask) {   // ask＝人が「試しを作り直す」を押したとき（開いただけ・終わったあとの読み直しでは聞かない）
       busy = true; err = ""; draw(el);
-      try { plan = await api(`/api/mccall/sf-launch/plan${fresh ? "" : "?cached=1"}`); st = plan.launch || st; }
+      try { plan = await api(`/api/mccall/sf-launch/plan${fresh ? "" : "?cached=1"}`, { ask: !!ask }); st = plan.launch || st; }
       catch (e) { err = e.message; }
       busy = false; draw(el); if (st && st.running) poll(); else if (st && st.queue) pollSlow();
     }
@@ -310,7 +316,7 @@
         box.querySelector("[data-lopen]").addEventListener("click", () => { open = true; load(false); }); if (s0.running) poll(); return; }
       if (busy && !plan) { box.innerHTML = `${head}<div class="mc-note">試しを作っています…（SF の Mochica リードと取引先を読んでいます）</div>`; return; }
       if (err && !plan) { box.innerHTML = `${head}<div class="ct-lerr">試しを作れませんでした：${esc(err)}　SF の連携を確かめてから、もう一度押してください。</div><button type="button" class="mt-btn ghost" data-lre>もう一度</button>`;
-        box.querySelector("[data-lre]").addEventListener("click", () => load(true)); return; }
+        box.querySelector("[data-lre]").addEventListener("click", () => load(true, true)); return; }
       const c = plan.count || {}; const nCreate = c.create || 0;
       const rows = ORDER.filter((k) => c[k]).map((k) => `<div class="ct-lc ${tone[k] || ""}"><span>${esc(act(k))}</span><b>${nf(c[k])}</b></div>`).join("");
       const ex = (k) => ((plan.samples || {})[k] || []).map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.list)}</td><td>${esc(k === "create" ? [r.fields && r.fields.Industry, r.indBy].filter(Boolean).join("・") : r.hitCompany || "")}</td><td>${esc(k === "create" ? (r.fields && r.fields.LeadSource) || "" : r.why)}</td></tr>`).join("");
@@ -352,7 +358,7 @@
               : '<div class="mc-note">実行はまだできません（オーナーの承認後に Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れると、ここに「実行する」が出ます）。試しと CSV はいつでも見られます。</div>'}
              ${s1.last ? curHtml(s1.last, "前回の実行") : ""}`}
         </div>`;
-      box.querySelector("[data-lre]")?.addEventListener("click", () => load(true));
+      box.querySelector("[data-lre]")?.addEventListener("click", () => load(true, true));
       const sv = box.querySelector("[data-nsave]");
       box.querySelectorAll("[data-nfix]").forEach((x) => x.addEventListener("change", () => { if (sv) sv.disabled = ![...box.querySelectorAll("[data-nfix]")].some((y) => y.value); }));
       sv?.addEventListener("click", async () => {
@@ -390,7 +396,7 @@
     const ACT = { relink: "候補に付け替える", link: "候補に結びつける", unlink: "外す（立ち上げの対象に戻す）", ok: "このままでよい", dup: "重複として止める（あとから入った方）", fixid: "ID を直す" };
     async function load(fresh) {
       busy = true; err = ""; draw(el);
-      try { d = await api(`/api/mccall/sf-link${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      try { d = await api(`/api/mccall/sf-link${fresh ? "?fresh=1" : ""}`, { ask: true }); } catch (e) { err = e.message; }   // SF を数十万件読むので、業務時間中は確かめてから
       busy = false; draw(el);
     }
     //   時刻はサーバーが世界標準時（ISO）で返すので、日本時間に直して出す

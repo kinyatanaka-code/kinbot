@@ -11,6 +11,8 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class RobotsDenied extends Error { constructor(url) { super(`robots.txt で禁止されている URL です：${url}`); this.code = "ROBOTS"; } }
+// 「ここで止める」の合図（夜の窓が閉じた。2026-12-02）。失敗ではないので、読み取りの側は「途中で止めた」として続きの印を残す
+export class StopNow extends Error { constructor() { super("止める合図が出たので、次のページは読みません"); this.code = "STOP"; } }
 
 // robots.txt を読んで「User-agent: *」のまとまりの決まりを返す（MOCHICA-media-check という名前のまとまりがあればそちらを使う）
 export function parseRobots(text) {
@@ -53,7 +55,7 @@ export function robotsAllows(robots, pathWithQuery) {
 // 媒体1つを読むあいだに使う取得の道具。媒体ごとに1つ作る（間隔と robots をその媒体の中で持つ）
 //   ua：ブラウザを名乗ると断るサイトがあるので、媒体ごとに名乗りを変えられる（"honest" で MOCHICA-media-check だけを名乗る）
 export const HONEST_UA = "Mozilla/5.0 (compatible; MOCHICA-media-check/1.0)";
-export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6, log = () => {}, fetchImpl = globalThis.fetch, ua = "" } = {}) {
+export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6, log = () => {}, fetchImpl = globalThis.fetch, ua = "", shouldStop = null } = {}) {
   const UA_ = ua === "honest" ? HONEST_UA : (ua || UA);
   const robotsCache = new Map(); const lastAt = new Map();
   // セッションの Cookie が無いと2ページ目以降を出さない媒体があるので、サイトごとに受け取った Cookie を持ち回る
@@ -95,6 +97,7 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
   }
   // 1ページ取る。返り値 { status, url（たどり着いた先）, text }。robots で禁止なら RobotsDenied を投げる
   async function get(url, { headers = {}, method = "GET", body, binary = false, accept } = {}) {
+    if (shouldStop && shouldStop()) throw new StopNow();   // ページの切れ目で止まる（読みかけのページは読み切っている）
     const u = new URL(url); const robots = await robotsFor(u.origin);
     if (!robotsAllows(robots, u.pathname + u.search)) throw new RobotsDenied(url);
     for (let attempt = 0; ; attempt++) {

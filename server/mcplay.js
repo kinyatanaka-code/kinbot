@@ -18,6 +18,7 @@ import { researchMcLeadFree } from "./mcresearch.js";
 import { leadCorporateNumber } from "./mccorporate.js";
 import { CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企業調査は AI を使わず Web 検索・gBizINFO で（2026-11-20 福井さん）
 import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload, zoomPhoneUsers } from "./zoomphone.js";
+import { inNight, jstHourNow, regNightJob } from "./mcnight.js";   // 先回りの企業調査は夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
 
 const P = () => dbPool();
 const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
@@ -128,6 +129,13 @@ const R_RECHECK = Math.max(0, parseInt(process.env.MCCALL_RECHECK_DAILY || "400"
 let _reDay = ""; let _reCount = 0;
 export const researchGate = () => process.env.MCCALL_RESEARCH_GATE !== "0" && !(_rDay === jstDay() && _rCount >= R_DAILY);
 const _rHot = new Set(); const _rBusy = new Set();
+// 先回りで頼まれた会社（充足率の夜の処理・インテントの材料探し）。人は待っていないので、夜の窓まで持っておく（2026-12-02）
+const _rAhead = new Set(); const R_AHEAD_MAX = 5000;
+// 夜の先回りが1日の上限を使い切ると、朝から架電者が開いた会社を調べられなくなる。日付が変わったあとの夜（0時〜）は、昼の分を残して止める
+const R_DAY_KEEP = Math.max(0, parseInt(process.env.MCCALL_RESEARCH_DAY_KEEP || "300", 10) || 0);
+const aheadCap = () => (jstHourNow() < 12 ? Math.max(0, R_DAILY - R_DAY_KEEP) : R_DAILY);
+// 先回り（人が待っていない調べ）をいま始めてよいか：夜の窓の中で、昼の分を残した上限の内側
+export const researchAheadOk = () => inNight() && _rCount < aheadCap();
 const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 function siteOf(lead) {
   const I = lead.info || {}; if (I.web) return String(I.web);
@@ -164,6 +172,12 @@ async function researchPick(n) {
   const hot = [..._rHot].filter((x) => !_rBusy.has(x)).slice(0, n);
   for (const x of hot) _rHot.delete(x);
   if (hot.length >= n) return hot;
+  // 業務時間中は、人が待っている会社（上の hot）だけ。先回りは DB も読まない（2026-12-02 福井さん「夜の9時から朝の7時までの間にのみ」）
+  if (!researchAheadOk()) return hot;
+  const ahead = [..._rAhead].filter((x) => !_rBusy.has(x) && !hot.includes(x)).slice(0, n - hot.length);
+  for (const x of ahead) _rAhead.delete(x);
+  if (hot.length + ahead.length >= n) return [...hot, ...ahead];
+  hot.push(...ahead);
   const rows = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id=c.list_id
     WHERE NOT l.closed AND NOT l.stock AND NOT c.done AND c.dup_of IS NULL AND c.research_at IS NULL AND COALESCE(c.company,'') <> ''
     ORDER BY (c.next_at IS NOT NULL AND c.next_at <= now() + interval '1 hour') DESC, COALESCE(c.hot,0) DESC, c.attempts, c.id LIMIT ${n + _rBusy.size}`)).rows.map((r) => r.id);
@@ -207,9 +221,22 @@ async function researchPump() {
     researchOne(id).catch((e) => console.error("[mcplay] 企業調査", id, e.message)).finally(() => { _rBusy.delete(id); _rRunning--; setTimeout(() => researchPump().catch(() => {}), 200); });
   }
 }
-// 架電者の「かける」の先頭にある、まだ調べていない会社を先に調べる
-export function researchSoon(ids) { for (const id of ids || []) if (id && !_rBusy.has(id)) _rHot.add(id); researchPump().catch(() => {}); }
-export function researchState() { return { running: _rRunning, today: _rCount, daily: R_DAILY, gate: researchGate() }; }
+// 先に調べるよう頼む。
+//   wait:true … 人が待っている会社（架電者が開いた会社・「かける」のすぐ次の数社）。業務時間中もすぐ調べる
+//   それ以外 … 先回り（充足率・インテントの材料探しがまとめて頼む分）。夜の窓まで持っておき、窓の中で順に調べる
+export function researchSoon(ids, { wait = false } = {}) {
+  for (const id of ids || []) {
+    if (!id || _rBusy.has(id)) continue;
+    if (wait) { _rAhead.delete(id); _rHot.add(id); }
+    else if (!_rHot.has(id) && _rAhead.size < R_AHEAD_MAX) _rAhead.add(id);
+  }
+  researchPump().catch(() => {});
+}
+// 「かける」の先頭の何社を先に頼むか：業務時間中はすぐ次にかける数社だけ（1時間17コール＝1社3〜4分。調べは1社45秒までなので、3社先で間に合う）
+export const researchHeadN = () => (inNight() ? 12 : Math.max(1, parseInt(process.env.MCCALL_RESEARCH_HEAD_DAY || "3", 10) || 3));
+export function researchState() { return { running: _rRunning, today: _rCount, daily: R_DAILY, gate: researchGate(), ahead: _rAhead.size, aheadOk: researchAheadOk(), dayKeep: R_DAY_KEEP }; }
+regNightJob("research", "企業調査の先回り（まだ調べていない会社・調べ直し）", () => ({ running: _rRunning > 0 && researchAheadOk(),
+  note: `今日 ${_rCount}/${R_DAILY}社（朝までは昼の分 ${R_DAY_KEEP}社を残す）・夜を待っている ${_rAhead.size}社。架電者が開いた会社はいつでもすぐ調べます` }));
 
 // ---- 録音の読み取り（裏で順番に）----
 //   記録してから2分たった架電を、Zoom Phone の録音と「番号・かけた人・時刻（前後15分）」で結びつける。

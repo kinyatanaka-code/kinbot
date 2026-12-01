@@ -46,7 +46,8 @@ import { fetchPageText } from "./companyenrich.js";
 import { pickLeadStages, stageOf, stageCode, normCode, autoStage, LEAD_STAGES } from "./mcstage.js";   // リードの状況は基本の7つだけ出す（2026-11-24）
 import { writeStatusWithFill } from "./mcstagefill.js";   // SF の入力規則で断られたら空の項目を埋めて状況を書き直す（2026-12-01 福井さん）
 import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyOf, prefFromAddress, prefFromPhone } from "./mcseg.js";
-import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
+import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchHeadN, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
+import { inNight, nightState, nightDeny, regNightJob, onNightTick } from "./mcnight.js";   // 重い裏の処理は夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん Item 26）
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
 import { PACE, gapStats, hourStats, overStreak, mmss } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
@@ -539,6 +540,9 @@ async function backfillLeadKeys() {
 //   検索の鍵が無い・失敗したときは「失敗」として残して画面に出す（「見つからない」と取り違えない＝ルール5）
 const MYNAVI_TTL = { listed: 30 * 86400e3, notfound: 14 * 86400e3, error: 3600e3 };
 const _mnQueue = new Map(); let _mnRunning = 0;
+// 人が開いて待っている会社（1社ずつ）は別の列にして、業務時間中もすぐ調べる。取り込み・夜の先回りでまとめて頼まれた分（_mnQueue）は
+//   夜の窓（21:00〜翌7:00）まで持っておく（2026-12-02 福井さん「業務時間中に動かすには重すぎた」）。持つのは MN_HOLD_MAX 社まで（超えた分は、開いたとき・次の夜の先回りで調べる）
+const _mnHot = new Map(); const MN_HOLD_MAX = 20000;
 async function mynaviCheck(ckey, company) {
   try {
     const d = await lookupMynaviFree(company);
@@ -551,18 +555,26 @@ async function mynaviCheck(ckey, company) {
   }
 }
 function mynaviPump() {
-  while (_mnRunning < 2 && _mnQueue.size) {
-    const [ckey, company] = _mnQueue.entries().next().value; _mnQueue.delete(ckey); _mnRunning++;
+  while (_mnRunning < 2) {
+    const from = _mnHot.size ? _mnHot : (inNight() && _mnQueue.size ? _mnQueue : null);
+    if (!from) return;
+    const [ckey, company] = from.entries().next().value; from.delete(ckey); _mnRunning++;
     mynaviCheck(ckey, company).finally(() => { _mnRunning--; mynaviPump(); });
   }
 }
-// まだ調べていない・古くなった会社だけ順番に入れる
-export async function mynaviEnqueue(companies) {
+export const mynaviQueueState = () => ({ running: _mnRunning, hot: _mnHot.size, held: _mnQueue.size });
+// まだ調べていない・古くなった会社だけ順番に入れる。wait:true＝人が開いて待っている会社（すぐ調べる）
+export async function mynaviEnqueue(companies, { wait = false } = {}) {
   const m = new Map(); for (const c of companies) { const k = companyKey(c); if (k && k.length >= 2 && !m.has(k)) m.set(k, String(c).trim()); }
   if (!m.size) return 0;
   const have = (await P().query(`SELECT ckey, data->>'status' AS st, at FROM mc_mynavi WHERE ckey = ANY($1)`, [[...m.keys()]])).rows;
   const fresh = new Set(have.filter((r) => Date.now() - new Date(r.at).getTime() < (MYNAVI_TTL[r.st] || 0)).map((r) => r.ckey));
-  let n = 0; for (const [k, c] of m) if (!fresh.has(k) && !_mnQueue.has(k)) { _mnQueue.set(k, c); n++; }
+  let n = 0;
+  for (const [k, c] of m) {
+    if (fresh.has(k)) continue;
+    if (wait) { if (!_mnHot.has(k)) { _mnQueue.delete(k); _mnHot.set(k, c); n++; } }
+    else if (!_mnHot.has(k) && !_mnQueue.has(k) && _mnQueue.size < MN_HOLD_MAX) { _mnQueue.set(k, c); n++; }
+  }
   mynaviPump(); return n;
 }
 // ---- BALES でかけた結果を「かける」の順番に入れる（2026-11-25 福井さん「BALES架電履歴の更新を追跡してリストの優先度に反映」） ----
@@ -613,9 +625,9 @@ let _handoverFn = null;   // 下の app の中で入れる（balesMain などを
 async function mynaviOf(company) {
   const k = companyKey(company); if (!k) return null;
   const r = (await P().query(`SELECT data, at FROM mc_mynavi WHERE ckey=$1`, [k]).catch(() => ({ rows: [] }))).rows[0];
-  if (!r || Date.now() - new Date(r.at).getTime() >= (MYNAVI_TTL[(r.data || {}).status] || 0)) { await mynaviEnqueue([company]).catch(() => {}); }
+  if (!r || Date.now() - new Date(r.at).getTime() >= (MYNAVI_TTL[(r.data || {}).status] || 0)) { await mynaviEnqueue([company], { wait: true }).catch(() => {}); }
   if (!r) return { status: "checking" };
-  return _mnQueue.has(k) && (r.data || {}).status === "error" ? { status: "checking" } : r.data;
+  return (_mnHot.has(k) || _mnQueue.has(k)) && (r.data || {}).status === "error" ? { status: "checking" } : r.data;
 }
 
 // ---- ヒアリング（2026-11-18 福井さん「検討時期・採用ニーズの明記／接触人数・採用目標人数のヒヤリング」） ----
@@ -1161,6 +1173,10 @@ export function registerMcCall(app, deps) {
   const adminOnly = (fn) => guard(async (req, res) => { if (!isAdmin(req)) return res.status(403).json({ error: "リストの管理は管理者だけができます" }); await fn(req, res); });
   // MQL の状態・今すぐ読み直す・SF 立ち上げの試し（と承認後の実行）（2026-11-23）
   registerMcMql(app, { adminOnly, sfActor, getOwner: sfOwner, me });
+  // 夜の窓（重い裏の処理は 21:00〜翌7:00 だけ）のいまの様子：止まっているか・動いているか・次に動く時刻・処理ごとの様子（管理者だけ。画面は増やさない）
+  app.get("/api/mccall/night", adminOnly(async (req, res) => { res.json({ ok: true, ...nightState() }); }));
+  regNightJob("mynavi", "マイナビの調べ（取り込み・先回りでまとめて頼まれた分）", () => { const q = mynaviQueueState(); return { running: q.running > 0 && inNight() && q.hot === 0, note: `夜を待っている ${q.held}社・いま ${q.running}社。架電者が開いた会社はいつでもすぐ調べます` }; });
+  onNightTick(() => mynaviPump());   // 夜まで持っておいた分を、窓が開いたら流し始める（DB は読まない）
   // SF の紐づけの修復（2026-12-01 福井さん・第3段）：切れている・ずれている・重複している結びつきを見つけて直す。中身は server/mclinkfix.js
   registerMcLinkFix(app, { adminOnly, sfActor, me });
   // SF のレポートからリストを作る（2026-12-01 第3段 Item 21）。重複は今の鍵（addLeadUnique）で防ぐ。中身は server/mcsfreport.js
@@ -2406,6 +2422,7 @@ export function registerMcCall(app, deps) {
   }));
   app.post("/api/mccall/pastlost-import", adminOnly(async (req, res) => {
     if (pl.running) return res.status(409).json({ error: "いま SF の過去失注を入れています。終わるまで待ってください" });
+    if (nightDeny(req, res, "SF の過去失注の取り込み")) return;   // SF を何万件も読むので、業務時間中は始めない（force=1 で今すぐ）
     const owner = await sfActor(req);
     runPastLost(me(req), owner);
     res.json({ ok: true, started: true });
@@ -2413,7 +2430,7 @@ export function registerMcCall(app, deps) {
   //   デプロイのあと1回だけ、だれも押さなくても入れる（福井さん「取り込んで」）。SF の代理アカウントがつながっていなければ、次の起動でやり直す
   setTimeout(async () => {
     try {
-      if (!P() || !salesforceConfigured()) return; await ensure();
+      if (!P() || !salesforceConfigured() || !inNight()) return; await ensure();   // SF を何万件も読むので、夜の窓の中で起動したときだけ（外なら次の夜の起動で）
       const st = await getSettings().catch(() => null); if (!st || st.mcPastLostImport || pl.running) return;
       const owner = String(st.sfProxyUser || "").trim().toLowerCase(); if (!owner || !(await sfIsConnected(owner).catch(() => false))) return;
       console.log(`[mccall] SF の過去失注（〜${PASTLOST_TO}）を MOCHICALL へ入れます（初回・自動）`);
@@ -3440,7 +3457,7 @@ export function registerMcCall(app, deps) {
     let researching = 0;
     if (gate) {
       const wait = (await P().query(`SELECT ${cols} FROM mc_call_leads WHERE ${base} AND research_at IS NULL ORDER BY ${rankOrder} LIMIT 60`, [use, u, WHY_HUMAN])).rows;
-      researchSoon(wait.slice(0, 12).map((r) => r.id));
+      researchSoon(wait.slice(0, researchHeadN()).map((r) => r.id), { wait: true });   // すぐ次にかける数社だけ（業務時間中は3社。先回りは夜）
       if (wait.length) {
         researching = +(await P().query(`SELECT count(*) FROM mc_call_leads WHERE ${base} AND research_at IS NULL`, [use, u])).rows[0].count;
         if (cand0.length < 60) cand0.push(...wait);
@@ -3684,7 +3701,7 @@ export function registerMcCall(app, deps) {
     // まだ企業調査が済んでいない会社を開いたら、先に調べるよう頼む（画面は「調査中」と出し、かけるのは止めない）
     // 前に調べられなかった会社（1日以上前）も、開いたときに先に調べ直す。いまの企業調査は AI を使わない無料の検索なので、お金は増えない
     const oldErr = lead.research && lead.research.status === "error" && lead.research_at && Date.now() - new Date(lead.research_at) > 86400e3;
-    if (!lead.research_at || oldErr) researchSoon([id]);
+    if (!lead.research_at || oldErr) researchSoon([id], { wait: true });   // 人が開いて待っている1社は、業務時間中もすぐ調べる
     const names = await nameMap();
     // 元のデータ（Bales は最新の取り込みを読む。DOC は call_targets を読むだけ）
     let data = {}, sf = null, detail = null;

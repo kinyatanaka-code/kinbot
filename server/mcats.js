@@ -31,6 +31,7 @@ import { isMediaHost } from "./mcats_detect.js";
 import { hostOfUrl } from "./mcats_vendor.js";
 import { ckeyOf, SEG_V } from "./mcseg.js";
 import { refreshSeg } from "./mccall.js";
+import { inNight, nightSince, regNightJob } from "./mcnight.js";   // 夜の窓（21:00〜翌7:00）だけ回す。1日の上限も夜ごとに数える（2026-12-02 福井さん）
 
 const P = () => dbPool();
 const BIZ = "MOCHICA";
@@ -161,10 +162,10 @@ export async function saveCompany(t, r) {
   [t.ckey, t.company, t.site || "", r.value, r.vendor || "", r.reason || "", r.evidence || "", r.grade || "", r.entry || "", r.pages | 0, ATS_V, nextAfter(r)]);
 }
 
-const JST_DAY0 = `((now() AT TIME ZONE 'Asia/Tokyo')::date::timestamp AT TIME ZONE 'Asia/Tokyo')`;
+// 1日の上限は「夜ごと」に数える（窓が始まった 21:00 から）。日付で数えると、0時をまたいだ1晩で2日分（1,600社）を読んでしまうため（2026-12-02）
 async function todayCount() {
   // サイトが分からず読まなかった会社は数えない（1日の上限は「読んだ会社」の数）
-  return (await P().query(`SELECT count(*)::int AS n FROM mc_ats WHERE at >= ${JST_DAY0} AND COALESCE(site,'') <> ''`)).rows[0].n;
+  return (await P().query(`SELECT count(*)::int AS n FROM mc_ats WHERE at >= $1 AND COALESCE(site,'') <> ''`, [nightSince()])).rows[0].n;
 }
 let _on = { v: false, at: 0 };
 async function isOn() {
@@ -191,6 +192,8 @@ async function one(t, deps = {}) {
 }
 let _pumping = false, _pauseUntil = 0;
 export async function atsPump(deps = {}) {
+  // 夜の窓の外では新しい会社を始めない（読みかけの1社は読み切る＝きりのよい所で止まる）。続きは DB の「次に調べ直す時刻」から、次の夜に選び直す
+  if (!inNight()) { _queue = []; return; }
   if (_pumping || Date.now() < _pauseUntil || !P() || !(await isOn())) return;
   _pumping = true;   // 終わった会社から続けて呼ばれても、同時に CONC 社を超えないように1本ずつ
   try {
@@ -207,6 +210,7 @@ export async function atsPump(deps = {}) {
     }
   } finally { _pumping = false; }
 }
+regNightJob("ats", "利用 ATS の推定", () => ({ running: _running > 0, note: `1晩の上限 ${DAILY}社・いま ${_running}社${_last ? `・最後に読んだ ${_last.company}` : ""}${killed() ? "・環境変数 MCCALL_ATS=0 で止めています" : ""}` }));
 let _started = false;
 export function startAts() {
   if (_started || killed()) return; _started = true;
@@ -263,7 +267,7 @@ export function registerMcAts(app, { adminOnly }) {
     if (killed()) return res.status(400).json({ error: "環境変数 MCCALL_ATS=0 で止められています。Railway の環境変数を外してから押してください" });
     const name = nk((req.body || {}).company).slice(0, 80); const k = ckeyOf(name);
     if (k.length < 2) return res.status(400).json({ error: "会社名を入れてください" });
-    if ((await todayCount()) >= DAILY) return res.status(429).json({ error: `今日はもう ${DAILY}社調べました（1日の上限）。明日もう一度押してください` });
+    if ((await todayCount()) >= DAILY) return res.status(429).json({ error: `この夜の分（21時から数えて ${DAILY}社＝1日の上限）をもう調べました。次の夜にもう一度押してください` });
     if (_busy.has(k)) return res.status(409).json({ error: "その会社はいま調べています。少し待ってから画面を読み直してください" });
     _busy.add(k);
     try {

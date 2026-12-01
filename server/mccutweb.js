@@ -23,6 +23,7 @@
 //   ・競合 ATS は「公式サイトから ATS へのリンクがある」までしか言えない（中途用の ATS のこともある）ので「要確認」と分けて出す
 //   ・自動で回すのは、管理者が画面で「始める」を押したときだけ（デプロイしただけでは動かない）。環境変数 MCCALL_CUTWEB=0 で止められる
 //   ・1日の上限は DB の「今日調べた数」から数える（再起動で 0 に戻って上限を超えた 11/19〜20 の失敗をくり返さない）
+import { inNight } from "./mcnight.js";
 import { promises as dnsP } from "node:dns";
 import { dbPool } from "./db.js";
 import { freeWebSearch, gbizFor, pickOfficial, corpKey, recruitFacts } from "./mcresearch.js";
@@ -511,6 +512,7 @@ async function one(t, deps = {}) {
 }
 let _pumping = false, _pauseUntil = 0;
 export async function cutWebPump(deps = {}) {
+  if (!inNight()) { _queue = []; return; }   // 回すのは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）。読みかけの1社は読み切る
   if (_pumping || Date.now() < _pauseUntil || !P() || !(await isOn())) return;
   _pumping = true;   // 終わった調べから続けて呼ばれても、同時に CONC 社を超えないように1本ずつ
   try { await pumpOnce(deps); } finally { _pumping = false; }

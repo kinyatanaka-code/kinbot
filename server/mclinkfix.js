@@ -23,6 +23,7 @@
 // 直したものは1件ずつ控え（mc_sf_link_fix）に前の値を残し、回ごとに元に戻せる（そのあと人が変えたものは戻さない）。
 // 既存のデータは消さない（mc_call_leads の結びつきの列を書き換えるだけ。架電の記録・SF の活動はそのまま）。
 // SF は読むだけ（索引は立ち上げの区画と共有して6時間持つ。押したときだけ作る）。自動で回る処理は足していない。AI は使わない。
+import { nightDeny } from "./mcnight.js";
 import { dbPool, approachKeys, loadApproachBans, approachBanHitLeadSync } from "./db.js";
 import { sfQuery } from "./salesforce.js";
 import { sfIndex, refreshSfx, computeMql } from "./mcsfsync.js";
@@ -219,6 +220,8 @@ export function registerMcLinkFix(app, { adminOnly, sfActor, me }) {
   // 調べる（SF は読むだけ）。?cached=1 なら10分以内の答えを返す
   app.get("/api/mccall/sf-link", adminOnly(async (req, res) => {
     if (req.query.cached && !memo) return res.json({ ok: true, none: true, runs: await linkRuns() });
+    //   調べ直しは SF の索引（数十万件）を読むので、業務時間中は始めない（10分以内の答えがあればそれを返す。force=1 で今すぐ）
+    if (!(memo && Date.now() - memo.t < 10 * 60e3 && req.query.fresh !== "1") && !busy && nightDeny(req, res, "SF の紐づけの調べ")) return;
     const v = await scan(req, !req.query.cached && req.query.fresh === "1");
     res.json({ ok: true, ...view(v), runs: await linkRuns() });
   }));
@@ -226,7 +229,7 @@ export function registerMcLinkFix(app, { adminOnly, sfActor, me }) {
   app.post("/api/mccall/sf-link/fix", adminOnly(async (req, res) => {
     const b = req.body || {}; const owner = await sfActor(req);
     let items;
-    if (b.auto) { const v = await scan(req, false); items = v.items.filter((x) => x.auto); }
+    if (b.auto) { if (!(memo && Date.now() - memo.t < 10 * 60e3) && !busy && nightDeny(req, res, "SF の紐づけの修復（自動で直せるものすべて）")) return; const v = await scan(req, false); items = v.items.filter((x) => x.auto); }
     else {
       const v = memo ? memo.v : null; if (!v) return res.status(400).json({ error: "先に「調べる」を押してください" });
       const pick = new Map((Array.isArray(b.items) ? b.items : []).slice(0, 500).map((x) => [parseInt(x.id, 10), x]));

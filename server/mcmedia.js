@@ -14,6 +14,7 @@ import { companyKey, phoneKey, webKey } from "./mccall.js";
 import { MEDIA } from "./mcmediacatalog.js";
 import { collect } from "./mcmediacollect.js";
 import { ADAPTERS } from "./mcmediaads.js";
+import { inNight, nightDeny, nightForced, regNightJob } from "./mcnight.js";   // 媒体を読むのは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
 
 const P = () => dbPool();
 const WINDOW_DAYS = 21;     // 3週（読み直しは7日おき。2回失敗しても掲載中のまま扱える長さ）
@@ -103,13 +104,16 @@ export async function newgradOf(lead) {
 }
 
 // 全リードの newgrad を書き直す（媒体を1つ読み終えるたび）。変わったものだけ書く
-let _refreshing = null;
-export function refreshLeads() {
+//   allDay でなければ、夜の窓が閉じたら 5000件の切れ目で止まり、どこまで書いたか（_refreshFrom）を覚えて次の夜に続きから書く（2026-12-02）
+let _refreshing = null, _refreshFrom = 0, _refreshOwed = false;
+export const refreshOwed = () => _refreshOwed;
+export function refreshLeads({ allDay = false } = {}) {
   if (_refreshing) return _refreshing;
   _refreshing = (async () => {
     await ensure();
-    const names = nameMap(); const t0 = Date.now(); let lastId = 0, seen = 0, changed = 0, yes = 0;
+    const names = nameMap(); const t0 = Date.now(); let lastId = _refreshFrom, seen = 0, changed = 0, yes = 0, stopped = false;
     for (;;) {
+      if (!allDay && !inNight()) { stopped = true; break; }
       const rows = (await P().query(`SELECT id, company, phone, info, data, seg->>'pref' AS pref, newgrad FROM mc_call_leads WHERE id > $1 ORDER BY id LIMIT 5000`, [lastId])).rows;
       if (!rows.length) break; lastId = rows[rows.length - 1].id; seen += rows.length;
       const keyOf = new Map(rows.map((r) => [r.id, mediaKey(r.company)]));
@@ -127,6 +131,8 @@ export function refreshLeads() {
       }
       if (ids.length) { await P().query(`UPDATE mc_call_leads c SET newgrad = u.v::jsonb FROM unnest($1::int[], $2::text[]) AS u(id, v) WHERE c.id = u.id`, [ids, vals]); changed += ids.length; }
     }
+    _refreshFrom = stopped ? lastId : 0; _refreshOwed = stopped;
+    if (stopped) { console.log(`[mcmedia] 夜の窓の外なので、全リードへの書き直しは次の夜に続きから行います（今回 ${seen}件まで）`); return { seen, yes, changed, stopped: true }; }
     console.log(`[mcmedia] 全リードの新卒媒体の掲載を書き直しました（${seen}件・掲載あり ${yes}件・変わった ${changed}件・${Math.round((Date.now() - t0) / 1000)}秒）`);
     return { seen, yes, changed };
   })().finally(() => { _refreshing = null; });
@@ -147,7 +153,8 @@ const LANES = ["main", "slow"];
 const lockOf = (lane) => LOCK + LANES.indexOf(lane);
 export function mediaRunning() { const v = [..._runningBy.values()].map((x) => ({ ...x })); return v.length ? { ...v[0], all: v } : null; }
 
-export async function runMedia(id, { by = "auto", fetchImpl } = {}) {   // fetchImpl は試験で外につながずに取得を差し替えるため
+//   allDay でなければ、夜の窓が閉じたらページの切れ目で止まる（中断＝aborted として続きの印を残し、次の夜にそこから読む）
+export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = {}) {   // fetchImpl は試験で外につながずに取得を差し替えるため
   await ensure();
   const ad = await adapterOf(id); if (!ad || ad.kind !== "list") throw new Error("この媒体は一覧を読めません");
   const lane = laneOf(ad); const busy = _runningBy.get(lane);
@@ -174,7 +181,7 @@ export async function runMedia(id, { by = "auto", fetchImpl } = {}) {   // fetch
     };
     // 前に読んだ会社（1社ずつ開かないと社名が分からない媒体が、開かずに済ませるため）
     const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
-    const r = await collect(ad, { fetchImpl, resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
+    const r = await collect(ad, { fetchImpl, shouldStop: allDay ? null : () => !inNight(), resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
       onItem: async (it) => {
         buf.push({ ...it, mkey: mediaKey(it.name) }); R.n++;
         if (buf.length >= 500) {
@@ -185,6 +192,13 @@ export async function runMedia(id, { by = "auto", fetchImpl } = {}) {   // fetch
       },
       onCheckpoint: async (mark) => { await flush(); await P().query(`UPDATE mc_media_runs SET resume=$2 WHERE id=$1`, [run.id, mark]); } });
     await flush();
+    // 夜の窓が閉じて止めた：失敗でも「少ない」でもない。中断（aborted）として続きの印（resume）を残す。nextDue は中断をいちばん先に選ぶので、次の夜はこの媒体の続きから始まる
+    if (r.stopped === "window") {
+      await P().query(`UPDATE mc_media_runs SET finished_at=now(), status='aborted', pages=$2, n=$3, error=$4 WHERE id=$1`, [run.id, r.pages, r.n, "夜の窓（21:00〜翌7:00）が終わったので止めました。続きは次の夜に読みます"]);
+      if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
+      console.log(`[mcmedia] ${id} は夜の窓が終わったので途中で止めました（${r.n}社・${r.pages}ページまで。続きは次の夜）`);
+      return { status: "aborted", n: r.n, pages: r.pages, error: null, stopped: "window" };
+    }
     // 一回り読めたのに見込みの3割にも届かないときは、媒体の作りが変わった疑いがあるので失敗として残す（黙って「少ない」を正にしない）
     // 新しい会社を次の回に回した（pending）ときは、少ないのは決まりどおりなので判定しない
     const short = r.ok && ad.expect && r.n < ad.expect * 0.3 && !(prev && prev.resume) && !r.pending;
@@ -223,13 +237,19 @@ async function nextDue(lane) {
   return best ? best.id : null;
 }
 
+regNightJob("media", "新卒媒体の掲載調べ（106媒体）と全リードへの書き込み", () => { const r = mediaRunning();
+  return { running: !!r || !!_refreshing, note: `${r ? `いま読んでいる：${r.all.map((x) => `${(MEDIA.find((m) => m.id === x.id) || {}).name || x.id}（${x.n}社）`).join("・")}` : "いま読んでいる媒体はありません"}${_refreshOwed ? "・全リードへの書き込みの続きが次の夜に残っています" : ""}${process.env.MC_MEDIA_OFF === "1" ? "・環境変数 MC_MEDIA_OFF=1 で止めています" : ""}` }; });
 let _timer = null;
 export function startMediaJob() {
   if (process.env.MC_MEDIA_OFF === "1" || _timer) return;
   const tick = async () => {
     if (!process.env.DATABASE_URL) return;
+    // 夜の窓の外では、媒体を読み始めず、全リードへの書き直しもしない（読みかけの媒体は runMedia がページの切れ目で止まる）
+    if (!inNight()) return;
     try {
       await ensure();
+      // 前の夜に書き切れなかった分（朝に止めた・止めた媒体で読めた会社）を、夜の最初に書く
+      if (_refreshOwed && !_runningBy.size) { _lastRefresh = Date.now(); await refreshLeads().catch((e) => console.warn("[mcmedia] 前の夜の続きの書き込みでつまずきました:", e.message)); }
       // 長い読み取りの最中（マイナビが新しい会社を2分に1社ずつ開いている間は、まとめ書きが何時間も起きない）でも、
       //   すでに置いた会社で30分ごとに全リードを書き直す（読み終わりを待たせない）
       if (_runningBy.size && Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); await refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }
@@ -246,7 +266,7 @@ export function startMediaJob() {
         if (!free) continue;
         const id = await nextDue(lane); if (!id) continue;
         // 列どうしは並べて読む（待たない）。読み終えたら全リードを書き直す
-        runMedia(id).then((r) => (r.n ? refreshLeads() : null)).catch((e) => console.warn("[mcmedia]", id, "の読み直しでつまずきました:", e.message));
+        runMedia(id).then((r) => { if (!r.n) return null; if (r.stopped) { _refreshOwed = true; return null; } return refreshLeads(); }).catch((e) => console.warn("[mcmedia]", id, "の読み直しでつまずきました:", e.message));
       }
     } catch (e) { console.warn("[mcmedia] 媒体の読み直しでつまずきました:", e.message); }
   };
@@ -280,10 +300,12 @@ export function registerMcMedia(app, { adminOnly, guard }) {
     if (!MEDIA.find((m) => m.id === id)) return res.status(400).json({ error: "媒体が見つかりません" });
     const ad = await adapterOf(id); if (!ad || ad.kind !== "list") return res.status(400).json({ error: "この媒体は一覧を読めません" });
     if (_runningBy.has(laneOf(ad))) return res.status(409).json({ error: "いまほかの媒体を読んでいます。終わってからにしてください" });
-    runMedia(id, { by: String(req.user || "") }).then((r) => (r.n ? refreshLeads() : null)).catch((e) => console.warn("[mcmedia]", id, e.message));
+    if (nightDeny(req, res, "新卒媒体の読み取り")) return;   // 何千ページも読むので、業務時間中は始めない（force=1 で今すぐ・最後まで）
+    const allDay = nightForced(req);
+    runMedia(id, { by: String(req.user || ""), allDay }).then((r) => { if (!r.n) return null; if (r.stopped) { _refreshOwed = true; return null; } return refreshLeads({ allDay }); }).catch((e) => console.warn("[mcmedia]", id, e.message));
     res.json({ ok: true });
   }));
-  app.post("/api/mccall/media/refresh", adminOnly(async (req, res) => { res.json({ ok: true, ...(await refreshLeads()) }); }));
+  app.post("/api/mccall/media/refresh", adminOnly(async (req, res) => { if (nightDeny(req, res, "全リードの新卒媒体の掲載の書き直し")) return; res.json({ ok: true, ...(await refreshLeads({ allDay: nightForced(req) })) }); }));
   // 1社の掲載（リードを開いたときなど）
   app.get("/api/mccall/media/company", guard(async (req, res) => {
     const lead = { company: String(req.query.company || "").slice(0, 120), phone: String(req.query.phone || ""), seg: null, pref: String(req.query.pref || "") };
