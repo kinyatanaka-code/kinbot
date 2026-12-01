@@ -1,0 +1,144 @@
+// アポ獲得後に先方へ送る「当日の案内」（Zoom の URL）のメールの文面と署名（2026-12-01 福井さん）。
+//   「アポ獲得者の Gmail から自動送信」「メール本文に MOCHICA の名前を入れない」「署名は MOCHICA 事業部の型で、
+//   名前・メール・電話を本人のものに」「担当 FS を CC に」と決まったもの。送る・下書きにするのは server/mccall.js の afterApo。
+//   ここは DB も Google も使わない文字づくりだけ（試験 dev/mcapomail_check.mjs で中身を確かめられるように）。
+
+export const APO_MAIL_SUBJECT = "【ご案内】お打ち合わせ日程について（{自社名}）";
+// 本文に「MOCHICA」は書かない（福井さんの決まり）。商品の説明は「弊社のサービス」と書く。
+//   書き出しは3通り：メールの日程調整から／電話で取った人が送る／FS が送る（ほかの人が取ったアポの下書き）
+export const APO_MAIL_BODY = `{会社名}
+{お客様名}様
+
+いつも大変お世話になっております。
+{名乗り}でございます。
+
+{お礼の書き出し}
+またお打ち合わせのお時間をいただき、
+誠にありがとうございました。
+
+{担当の紹介}
+
+それでは、お打ち合わせの日程につきまして、
+下記のとおりご案内いたします。
+
+【日時】{商談日時}
+【形式】Web会議（Zoom）
+{ZoomURL}
+
+当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、
+弊社のサービスがどのようにお役立ちできるか、
+具体的にご案内させていただければと存じます。
+
+{お客様名}様にとって少しでも有意義なお時間となるよう準備してまいります。
+ご不明点などございましたら、お気軽にご連絡ください。
+
+{お客様名}様とお話しできることを心より楽しみにしております。
+当日はどうぞよろしくお願いいたします。
+
+{署名}`;
+
+// 部署の電話（みんな共通）。2行目には本人の携帯を入れる（登録が無ければ2行目は出さない）
+export const MC_DEPT_TEL = "03-6756-0421";
+
+// {キー} を埋める。中身が空になった差し込みだけの行は消す（{担当の紹介} が無いときに空行が残らないように）
+export function fillApoMail(tpl, vars) {
+  const lines = String(tpl).split("\n").flatMap((line) => {
+    const keys = [...line.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).filter((k) => k in vars);
+    const t = line.replace(/\{([^{}]+)\}/g, (w, k) => (k in vars ? String(vars[k] ?? "") : w));
+    return keys.length && !t.trim() ? [] : [t];
+  });
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// ---- フリガナ → ローマ字（ヘボン式・パスポートの書き方。コウジ → Koji のように長い音は書かない）----
+//   署名の「山田　光治/Koji　Yamada」のローマ字を、フリガナから作る（本人が「自分の署名・名乗り」で直せる）
+const K1 = { ア: "a", イ: "i", ウ: "u", エ: "e", オ: "o", カ: "ka", キ: "ki", ク: "ku", ケ: "ke", コ: "ko", サ: "sa", シ: "shi", ス: "su", セ: "se", ソ: "so",
+  タ: "ta", チ: "chi", ツ: "tsu", テ: "te", ト: "to", ナ: "na", ニ: "ni", ヌ: "nu", ネ: "ne", ノ: "no", ハ: "ha", ヒ: "hi", フ: "fu", ヘ: "he", ホ: "ho",
+  マ: "ma", ミ: "mi", ム: "mu", メ: "me", モ: "mo", ヤ: "ya", ユ: "yu", ヨ: "yo", ラ: "ra", リ: "ri", ル: "ru", レ: "re", ロ: "ro", ワ: "wa", ヲ: "o", ン: "n",
+  ガ: "ga", ギ: "gi", グ: "gu", ゲ: "ge", ゴ: "go", ザ: "za", ジ: "ji", ズ: "zu", ゼ: "ze", ゾ: "zo", ダ: "da", ヂ: "ji", ヅ: "zu", デ: "de", ド: "do",
+  バ: "ba", ビ: "bi", ブ: "bu", ベ: "be", ボ: "bo", パ: "pa", ピ: "pi", プ: "pu", ペ: "pe", ポ: "po", ヴ: "vu",
+  ァ: "a", ィ: "i", ゥ: "u", ェ: "e", ォ: "o", ャ: "ya", ュ: "yu", ョ: "yo" };
+const K2 = { キャ: "kya", キュ: "kyu", キョ: "kyo", シャ: "sha", シュ: "shu", ショ: "sho", チャ: "cha", チュ: "chu", チョ: "cho", ニャ: "nya", ニュ: "nyu", ニョ: "nyo",
+  ヒャ: "hya", ヒュ: "hyu", ヒョ: "hyo", ミャ: "mya", ミュ: "myu", ミョ: "myo", リャ: "rya", リュ: "ryu", リョ: "ryo", ギャ: "gya", ギュ: "gyu", ギョ: "gyo",
+  ジャ: "ja", ジュ: "ju", ジョ: "jo", ヂャ: "ja", ヂュ: "ju", ヂョ: "jo", ビャ: "bya", ビュ: "byu", ビョ: "byo", ピャ: "pya", ピュ: "pyu", ピョ: "pyo",
+  ティ: "ti", ディ: "di", ファ: "fa", フィ: "fi", フェ: "fe", フォ: "fo", ウィ: "wi", ウェ: "we", ウォ: "wo", シェ: "she", ジェ: "je", チェ: "che" };
+export function kanaToRomaji(s) {
+  // ひらがなはカタカナにそろえてから読む
+  const k = String(s || "").normalize("NFKC").replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+  let out = "";
+  for (let i = 0; i < k.length; i++) {
+    const two = K2[k.slice(i, i + 2)], c = k[i];
+    if (c === "ッ") { const nx = K2[k.slice(i + 1, i + 3)] || K1[k[i + 1]] || ""; out += nx.startsWith("ch") ? "t" : nx[0] || ""; continue; }
+    if (c === "ー") continue;   // 長い音は書かない（パスポートの書き方）
+    if (two) { out += two; i++; continue; }
+    if (K1[c] !== undefined) { out += K1[c]; continue; }
+    if (/[A-Za-z]/.test(c)) { out += c.toLowerCase(); continue; }
+    return "";   // 読めない字（漢字など）が混ざっていたら作らない（間違ったローマ字を署名に出さないため）
+  }
+  // 長い音（ou・uu・oo）は1字に（コウジ → Koji、ユウキ → Yuki、オオタ → Ota）
+  out = out.replace(/ou/g, "o").replace(/uu/g, "u").replace(/oo/g, "o");
+  return out ? out[0].toUpperCase() + out.slice(1) : "";
+}
+// 「ヤマダ コウジ」→「Koji　Yamada」（名・姓の順。署名の見本と同じ全角の空白）。姓と名が分けられなければ作らない
+export function romajiName(kana) {
+  const p = String(kana || "").normalize("NFKC").trim().split(/\s+/).filter(Boolean);
+  if (p.length !== 2) return "";
+  const [sei, mei] = p.map(kanaToRomaji);
+  return sei && mei ? `${mei}　${sei}` : "";
+}
+// 「山田 光治」「山田光治」→「山田　光治」（名字が分かれば間に全角の空白）
+export function kanjiName(name, sei = "") {
+  const n = String(name || "").trim();
+  const p = n.split(/[\s　]+/).filter(Boolean);
+  if (p.length >= 2) return `${p[0]}　${p.slice(1).join("")}`;
+  if (sei && n.startsWith(sei) && n.length > sei.length) return `${sei}　${n.slice(sei.length)}`;
+  return n;
+}
+// 電話番号は数字とハイフンだけにする（署名に変な文字が入らないように）
+const telText = (t) => String(t || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
+
+// 署名（福井さんが渡した MOCHICA 事業部の型）。名前・ローマ字・メール・携帯を送る本人のものに置き換える
+export function apoMailSig({ name = "", sei = "", romaji = "", email = "", mobile = "" } = {}) {
+  const nm = kanjiName(name, sei), ro = String(romaji || "").trim(), mb = telText(mobile);
+  return [
+    "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
+    "□LINEでコミュニケーションがとれる新しい採用管理ツール",
+    "MOCHICA　https://official.mochica.jp/",
+    "",
+    "□最新の新卒採用情報を　新卒採用担当者のための総合情報サイト",
+    "新卒WATCH　https://shinsotsu-watch.com",
+    "",
+    "□私たちのサービス",
+    "サービスの詳細　https://www.neo-career.co.jp/service_category/newgrad/",
+    "",
+    "■Neo Career ━━━━━━━━━━━━━━━━━━━━━━━━━━■",
+    "株式会社ネオキャリア",
+    "事業開発本部　MOCHICA事業部",
+    ro ? `${nm}/${ro}` : nm,
+    "",
+    `E-mail：${email}`,
+    "URL：http://www.neo-career.co.jp",
+    `Phone：${MC_DEPT_TEL}`,
+    ...(mb && mb !== MC_DEPT_TEL ? [`               ${mb}`] : []),   // 携帯の登録が無い人は2行目を出さない
+    "■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■",
+  ].join("\n");
+}
+
+// 件名と本文を作る。
+//   sender：送る人（{ nanori, sei, company, name, romaji, email, mobile }）
+//   who：  "setter"＝アポを取った人が送る（自動送信）／"fs"＝担当 FS が送る（下書き）
+//   fsSei：担当 FS の名字（取った人が送るとき「当日は、弊社の○○が担当」）。setterSei：取った人の名字（FS が送るとき）
+export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "" }) {
+  const thanks = byMail ? "お忙しいところ弊社からのメールをご確認いただきありがとうございます。"
+    : who === "fs" && setterSei && !sameAsFs ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、";
+  const intro = sameAsFs ? "" : who === "setter" ? (fsSei ? `当日は、弊社の${fsSei}が担当させていただきます。` : "")
+    : setterSei ? `当日は、${setterSei}に代わりまして私が担当させていただきます。` : "";
+  const vars = {
+    "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.nanori || "株式会社ネオキャリア", "自社名": sender.company || "株式会社ネオキャリア",
+    "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room,
+    "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
+  };
+  return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoMail(APO_MAIL_BODY, vars) };
+}
+// 本文のうち署名より上（「MOCHICA を書かない」を確かめる範囲）
+export const bodyAboveSig = (t) => String(t || "").split("■ Information")[0];

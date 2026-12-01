@@ -89,6 +89,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
+import { apoMailText, romajiName, bodyAboveSig } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -4552,7 +4553,11 @@ export function registerMcCall(app, deps) {
     // 名字：本人が入れたもの → 名前の空白より前。空白の無い名前（「福井聖」など）は分けられないので、名前のまま（画面で直せる）
     const sei = String(own.sei || String(name).trim().split(/[\s　]+/)[0] || "").trim();
     const company = c.company || sp.company || "株式会社ネオキャリア";
-    return { u, name, sei, sig: String(own.sig || ""), kana: c.kana[u] || own.kana || "", company,
+    const kana = c.kana[u] || own.kana || "";
+    // アポの案内メールの署名に使うローマ字と携帯（2026-12-01 福井さん）。ローマ字は本人が入れたもの → フリガナから作る。
+    //   携帯は本人が入れたもの → 本人の署名の「携帯」の行
+    return { u, name, sei, sig: String(own.sig || ""), kana, company,
+      romaji: String(own.romaji || "").trim() || romajiName(kana), romajiOwn: !!String(own.romaji || "").trim(), mobile: String(own.mobile || "").trim() || sp.mobile || "",
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
       dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
       nanori: sei ? `${company}の${sei}` : company };
@@ -4562,6 +4567,7 @@ export function registerMcCall(app, deps) {
   app.get("/api/mccall/my-sender", guard(async (req, res) => {
     const s = await senderOf(req);
     res.json({ ok: true, name: s.name, sei: s.sei, kana: s.kana, sig: s.sig || (await mailSig(req)), own: !!s.sig, nanori: s.nanori, company: s.company, tel: s.tel,
+      romaji: s.romajiOwn ? s.romaji : "", romajiAuto: romajiName(s.kana), mobile: s.mobile,
       dept: s.dept || "" });   // アプローチ禁止の申請の「あなたの事業部」の初期値に使う（2026-11-26）
   }));
   app.put("/api/mccall/my-sender", guard(async (req, res) => {
@@ -4569,7 +4575,10 @@ export function registerMcCall(app, deps) {
     const all = { ...(st.mcSenders || {}) }; const cur = { ...seedOf((await nameMap()).get(u)), ...(all[u] || {}) };
     if (b.sei !== undefined) cur.sei = clip(b.sei, 20);
     if (b.sig !== undefined) cur.sig = String(b.sig || "").replace(/\r\n/g, "\n").slice(0, 2000);
-    all[u] = { sei: cur.sei || "", sig: cur.sig || "" };
+    // ローマ字（空ならフリガナから作る）と携帯は、アポの案内メールの署名に入る。署名に出るので、名前と番号に使う字だけ残す
+    if (b.romaji !== undefined) cur.romaji = String(b.romaji || "").normalize("NFKC").replace(/[^A-Za-z\s'-]/g, "").replace(/\s+/g, "　").trim().slice(0, 40);
+    if (b.mobile !== undefined) cur.mobile = String(b.mobile || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
+    all[u] = { sei: cur.sei || "", sig: cur.sig || "", ...(cur.romaji ? { romaji: cur.romaji } : {}), ...(cur.mobile ? { mobile: cur.mobile } : {}) };
     const patch = { mcSenders: all };
     // フリガナはフォームの画面で覚えているもの（mcFormKana）と同じ所に置く（2か所に分かれて食い違わないように）
     if (b.kana !== undefined) patch.mcFormKana = { ...(st.mcFormKana || {}), [u]: clip(b.kana, 60) };
@@ -4663,6 +4672,39 @@ export function registerMcCall(app, deps) {
     if (b.defaultDocId !== undefined) patch.mcDocDefaultId = String(b.defaultDocId || "");
     if (b.cc !== undefined) patch.mcDocSendCc = String(b.cc || "").split(/[,\s、]+/).filter(isMail).join(", ");
     await saveSettings(patch); res.json({ ok: true });
+  }));
+  // ===== アポの当日の案内メール（2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」）=====
+  //   送り方の切り替えは管理者だけ（「自動で送る」は、文面を確かめてから入れる決まり）。
+  //   見本と自分あてのテスト送信はだれでも使える（自分の名前・ローマ字・携帯が署名に正しく入るかを確かめられるように）。
+  //   見本は、架空の会社「テスト株式会社」に、自分が取ったアポとして作る。担当 FS は選んだ人（無ければ自分以外の MOCHICA の FS）
+  async function apoMailSample(req, fsEmail) {
+    const u = me(req);
+    const closers = await mcClosers().catch(() => []);
+    const fs = closers.find((c) => c.email === fsEmail) || closers.find((c) => c.email !== u) || { email: u, name: "（担当 FS）" };
+    const room = (await roomOf(fs.email)) || "（担当 FS の会議室 URL）";
+    const start = new Date(jstDayStart(new Date(Date.now() + 86400e3)).getTime() + 10 * 3600e3);   // 明日の10時
+    const t = await apoMailParts({ company: "テスト株式会社", via: "" }, fs, { person: "テスト", start, end: new Date(start.getTime() + fsApoMin(fs) * 60e3), setter: u, from: u, who: "setter", room });
+    return { ...t, fs: { name: fs.name, email: fs.email }, noMochica: !/MOCHICA/i.test(bodyAboveSig(t.bodyText)), fsList: closers.map((c) => ({ name: c.name, email: c.email })) };
+  }
+  app.get("/api/mccall/apo-mail-settings", guard(async (req, res) => {
+    const st = await getSettings().catch(() => ({}));
+    res.json({ ok: true, mode: st.mcApoMailMode === "send" ? "send" : "draft", admin: isAdmin(req),
+      google: await googleConnected(me(req)).catch(() => false), sample: await apoMailSample(req, String(req.query.fs || "")) });
+  }));
+  app.put("/api/mccall/apo-mail-settings", adminOnly(async (req, res) => {
+    const mode = req.body && req.body.mode === "send" ? "send" : "draft";
+    await saveSettings({ mcApoMailMode: mode });
+    console.log(`[mccall] アポの案内メールの送り方を「${mode === "send" ? "アポを取った人の Gmail から自動で送る" : "担当 FS の Gmail に下書き"}」に（${me(req)}）`);
+    res.json({ ok: true, mode });
+  }));
+  // 自分あてにだけ送る（先方には送らない）。件名の頭に【テスト】
+  app.post("/api/mccall/apo-mail-test", guard(async (req, res) => {
+    const u = me(req);
+    if (!(await googleConnected(u).catch(() => false))) return res.status(400).json({ error: "Google 連携がありません。設定 → 外部連携 → Google をつないでから試してください" });
+    const s = await apoMailSample(req, String((req.body || {}).fs || ""));
+    try { await gmailSend(u, { to: u, subject: `【テスト】${s.subject}`, bodyText: s.bodyText }); }
+    catch (e) { return res.status(502).json({ error: e.needScope ? "Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : `送れませんでした：${String(e.message || e).slice(0, 160)}` }); }
+    res.json({ ok: true, to: u });
   }));
   // 送る前の中身（宛先・件名・本文）。本文の {URL} は残しておき、「送る」で doc-room のルームを作ってから差し替える
   app.post("/api/mccall/leads/:id/doc/preview", guard(async (req, res) => {
@@ -5042,80 +5084,60 @@ export function registerMcCall(app, deps) {
   const hhmm = (d) => { const j = new Date(new Date(d).getTime() + 9 * 3600e3); return `${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`; };
   const dayText = (d) => { const j = new Date(new Date(d).getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}/${j.getUTCDate()}（${"日月火水木金土"[j.getUTCDay()]}）${hhmm(d)}`; };
   // ---- アポ後の先方への確定メール（2026-11-30 福井さん「DOC 準拠のアポ後のメールを作成して送るように」）----
-  //   文の流れは DOC の既定（server/apomail.js の DEFAULT_CONFIRM_BODY）と同じにし、商品の説明だけ MOCHICA にした。
-  //   書き出しも DOC と同じく3通り：メールの日程調整から → メールのお礼／FS が自分で取った → 「お電話にご対応いただき」／
-  //   ほかの人が取った → 「弊社○○からのお電話に」＋「○○に代わりまして私が担当」。
-  const APO_MAIL_SUBJECT = "【ご案内】お打ち合わせ日程について（{自社名}）";
-  const APO_MAIL_BODY = `{会社名}
-{お客様名}様
-
-いつも大変お世話になっております。
-{名乗り}でございます。
-
-{お礼の書き出し}
-またお打ち合わせのお時間をいただき、
-誠にありがとうございました。
-
-{担当の紹介}
-
-それでは、お打ち合わせの日程につきまして、
-下記のとおりご案内いたします。
-
-【日時】{商談日時}
-【形式】Web会議（Zoom）
-{ZoomURL}
-
-当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、
-新卒採用の母集団づくりや選考の歩留まりの改善にお役立ていただける「MOCHICA」が
-{お客様名}様にとってどのようにお役立ちできるか、具体的にご案内させていただければと存じます。
-
-{お客様名}様にとって少しでも有意義なお時間となるよう準備してまいります。
-ご不明点などございましたら、お気軽にご連絡ください。
-
-{お客様名}様とお話しできることを心より楽しみにしております。
-当日はどうぞよろしくお願いいたします。
-
-{署名}`;
+  //   文面・署名は server/mcapomail.js（2026-12-01 福井さん：本文に MOCHICA を書かない・署名は MOCHICA 事業部の型）。
+  //   送り方は設定 mcApoMailMode：
+  //     "send"  … アポを取った人の Gmail から自動で送る（担当 FS を CC）。2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」
+  //     それ以外 … 担当 FS の Gmail に下書き（11-30 からの動き。FS が中身を見て送る）
+  //   自動で送れないとき（取った人の Gmail がつながっていない・FS の会議室 URL が無い・宛先が無い）は送らずに、FS の下書きに回す
+  //   （URL の無いメールや、宛先の分からないメールを先方に出さないため）
+  const apoWhen = (start, end) => { const j = new Date(start.getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}月${j.getUTCDate()}日(${"日月火水木金土"[j.getUTCDay()]}) ${hhmm(start)}〜${end ? hhmm(end) : ""}`; };
   // 会議室 URL が無いときに本文へ入れる目印。下書きなので、FS が開いたときに一目で気づけるようにする
   const NO_ROOM = "【ここに Zoom の URL を入れてください（設定 → 登録リンク に会議室 URL が登録されていません）】";
-  // {キー} を埋める。中身が空になった差し込みだけの行は消す（{担当の紹介} が無いときに空行が残らないように）
-  function fillApoMail(tpl, vars) {
-    const lines = String(tpl).split("\n").flatMap((line) => {
-      const keys = [...line.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).filter((k) => k in vars);
-      const t = line.replace(/\{([^{}]+)\}/g, (w, k) => (k in vars ? String(vars[k] ?? "") : w));
-      return keys.length && !t.trim() ? [] : [t];
-    });
-    return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  }
-  async function apoGuideDraft(g, fs, { person, email, start, setter }) {
-    const fsReq = { user: fs.email, headers: {} };
-    if (!(await googleConnected(fs.email).catch(() => false))) return { ok: false, err: `${fs.name}さんの Google 連携がありません` };
-    // 宛先：アポのヒアリングで本人に確かめたメール（apoContact）を先に。無ければ資料送付・日程調整メールと同じ順
-    //   （ヒアリング欄のメール → MOCHICALL で直したもの → SF → 元のデータ）。日程調整メールからのアポはお客様が入れたアドレスがヒアリング欄に入っている
+  // 宛先：アポのヒアリングで本人に確かめたメール（apoContact）を先に。無ければ資料送付・日程調整メールと同じ順
+  //   （ヒアリング欄のメール → MOCHICALL で直したもの → SF → 元のデータ）。日程調整メールからのアポはお客様が入れたアドレスがヒアリング欄に入っている
+  async function apoMailTo(g, email, setter) {
     let to = String(email || "").trim(), why = "";
     if (!to) try { const r = await leadFor({ user: setter, headers: {} }, g.lead_id, { withMails: true }); to = (r.mails && r.mails[0] && r.mails[0].addr) || ""; why = r.mailErr || ""; }
     catch (e) { why = String(e.message || e).slice(0, 80); }
+    return { to, why };
+  }
+  const roomOf = async (email) => String(((await getUserSettings(email).catch(() => ({}))) || {}).myZoomLink || "").trim();
+  // 件名と本文。from＝送る人のメール、who＝"setter"（取った人が送る）／"fs"（FS が送る）
+  async function apoMailParts(g, fs, { person, start, end, setter, from, who, room }) {
+    const [s, other] = await Promise.all([senderOf({ user: from, headers: {} }),
+      who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null)]);
+    return apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
+      fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhen(start, end), room });
+  }
+  async function apoGuideDraft(g, fs, { person, email, start, end, setter }) {
+    if (!(await googleConnected(fs.email).catch(() => false))) return { ok: false, err: `${fs.name}さんの Google 連携がありません` };
+    const { to, why } = await apoMailTo(g, email, setter);
     if (!to) return { ok: false, err: `お客様のメールアドレスが見つかりません${why ? `（${why}）` : ""}` };
-    const [s, us, setterS] = await Promise.all([senderOf(fsReq), getUserSettings(fs.email).catch(() => ({})), setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)]);
-    const room = String((us && us.myZoomLink) || "").trim();
-    const j = new Date(start.getTime() + 9 * 3600e3);
-    const setterSei = setterS ? setterS.sei : "";
-    const byMail = g.via === "mail";
-    const vars = {
-      "会社名": g.company || "", "お客様名": person || "ご担当者", "名乗り": s.nanori, "自社名": s.company,
-      "お礼の書き出し": byMail ? "お忙しいところ弊社からのメールをご確認いただきありがとうございます。"
-        : setterSei ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、",
-      "担当の紹介": setterSei ? `当日は、${setterSei}に代わりまして私が担当させていただきます。` : "",
-      "商談日時": `${j.getUTCMonth() + 1}月${j.getUTCDate()}日(${"日月火水木金土"[j.getUTCDay()]}) ${hhmm(start)}〜`,
-      "ZoomURL": room || NO_ROOM, "署名": await mailSig(fsReq),
-    };
-    const subject = fillApoMail(APO_MAIL_SUBJECT, vars), bodyText = fillApoMail(APO_MAIL_BODY, vars);
+    const room = await roomOf(fs.email);
+    const { subject, bodyText } = await apoMailParts(g, fs, { person, start, end, setter, from: fs.email, who: "fs", room: room || NO_ROOM });
     try {
       const r = await gmailCreateDraft(fs.email, { to, subject, bodyText });
       console.log(`[mccall] アポの案内メールを下書き：${g.company || ""} → ${to}（${fs.email} の Gmail）${room ? "" : " ※会議室 URL なし"}`);
       return { ok: true, draft: true, to, subject, id: (r && r.id) || null, noRoom: !room, at: new Date().toISOString() };
     } catch (e) {
       return { ok: false, err: e.needScope ? `${fs.name}さんの Gmail に下書きを作る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）` : String(e.message || e).slice(0, 160) };
+    }
+  }
+  // アポを取った人の Gmail から先方へ送る（担当 FS を CC）。送れない理由があれば送らずに { ok:false, err } を返す（呼んだ側が FS の下書きに回す）
+  async function apoUrlSend(g, fs, { person, email, start, end, setter }) {
+    if (!(await googleConnected(setter).catch(() => false))) return { ok: false, err: "あなたの Google 連携がありません（設定 → 外部連携 → Google をつなぐ）" };
+    const room = await roomOf(fs.email);
+    if (!room) return { ok: false, err: `${fs.name}さんの会議室 URL（設定 → 登録リンク）が登録されていません` };
+    const { to, why } = await apoMailTo(g, email, setter);
+    if (!to) return { ok: false, err: `お客様のメールアドレスが見つかりません${why ? `（${why}）` : ""}` };
+    const { subject, bodyText } = await apoMailParts(g, fs, { person, start, end, setter, from: setter, who: "setter", room });
+    const cc = fs.email !== setter ? fs.email : "";
+    try {
+      await gmailSend(setter, { to, subject, bodyText, cc });
+      console.log(`[mccall] アポの案内メールを送信：${g.company || ""} → ${to}（${setter} の Gmail${cc ? `・CC ${cc}` : ""}）`);
+      return { ok: true, sent: true, from: setter, to, cc, subject, at: new Date().toISOString() };
+    } catch (e) {
+      return { ok: false, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : String(e.message || e).slice(0, 160) };
     }
   }
   // アポの先方の担当者とメール（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合があるので修正して」）。
@@ -5214,13 +5236,21 @@ export function registerMcCall(app, deps) {
     const isFound = fix ? (await findApoEv(setter, "primary", g, start)) || (ops && ops !== setter ? await findApoEv(ops, setter, g, start) : null) : null;
     flow.isEv = isFound ? await reuse(isFound) : await calPut([{ owner: setter, cal: "primary" }, ops && ops !== setter ? { owner: ops, cal: setter } : null], ev);
     if (!flow.isEv.ok) flow.warn.push(`あなたのカレンダーに予定を作れませんでした（${flow.isEv.err}）`);
-    // 5) 先方への確定メールを FS の Gmail に下書き（FS への知らせに「下書きがある」と書くので、知らせより先に作る）
+    // 5) 先方への当日の案内メール（FS への知らせに送った・下書きがあると書くので、知らせより先に）
+    //   設定が「自動で送る」なら取った人の Gmail から送る（FS を CC）。送れなければ、送らずに FS の Gmail に下書き。
     //   やり直しでは、もう送ってある・下書きがあるなら作らない（止まった回が下書きまで作っていることがあるため）
     if (fs) {
       const ms = fix ? await apoMailState(fs.email, email) : "";
-      flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, at: new Date().toISOString() }
-        : await apoGuideDraft(g, fs, { person, email, start, setter }).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) }));
-      if (!flow.mail.ok) flow.warn.push(`先方への案内メールの下書きを作れませんでした（${flow.mail.err}）。${fs.email === setter ? "" : `${fs.name}さんが`}手で案内を送ってください`);
+      const err = (e) => ({ ok: false, err: String(e.message || e).slice(0, 160) });
+      let sendErr = "";
+      if (!ms && !fix && st.mcApoMailMode === "send") {
+        const r = await apoUrlSend(g, fs, { person, email, start, end, setter }).catch(err);
+        if (r.ok) flow.mail = r; else sendErr = r.err;
+      }
+      if (!flow.mail) flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, at: new Date().toISOString() }
+        : await apoGuideDraft(g, fs, { person, email, start, end, setter }).catch(err);
+      if (sendErr) { flow.mail.sendErr = sendErr; flow.warn.push(`先方への案内メールを自動で送れませんでした（${sendErr}）。${flow.mail.ok ? `${fs.email === setter ? "あなた" : `${fs.name}さん`}の Gmail に下書きを作ったので、確かめて送ってください` : "手で案内を送ってください"}`); }
+      else if (!flow.mail.ok) flow.warn.push(`先方への案内メールの下書きを作れませんでした（${flow.mail.err}）。${fs.email === setter ? "" : `${fs.name}さんが`}手で案内を送ってください`);
       else if (flow.mail.noRoom) flow.warn.push(`${fs.name}さんの会議室 URL（設定 → 登録リンク）が無いので、案内メールの下書きの URL が空です。送る前に入れてください`);
     }
     // 3) FS のカレンダー（FS が自分で取ったアポは 2) が本人の予定なので作らない）
@@ -5241,8 +5271,9 @@ export function registerMcCall(app, deps) {
         rec ? `🎧 通話の録音：${rec}（アポイントの「録音の一覧」からも聞けます）` : "", sfUrl ? `SF：${sfUrl}` : "",
         !flow.fsEv.ok ? "カレンダーには入れられませんでした。予定を手で入れてください。"
           : flow.fsEv.found ? "カレンダーの商談予定に、ヒアリングの内容を入れ直しました。" : "カレンダーに商談予定を入れました。",
-        flow.mail && flow.mail.sent ? `✉️ 先方（${flow.mail.to}）への案内メールは、もう送られています。`
-          : flow.mail && flow.mail.ok ? `✉️ あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書き${flow.mail.found ? "があります（まだ送られていません）" : "を作りました"}。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
+        flow.mail && flow.mail.sent && flow.mail.from ? `✉️ ${setterName}さんの Gmail から、先方（${flow.mail.to}）へ当日の案内（あなたの Zoom の URL）を送りました。あなたも CC に入っています。`
+          : flow.mail && flow.mail.sent ? `✉️ 先方（${flow.mail.to}）への案内メールは、もう送られています。`
+          : flow.mail && flow.mail.ok ? `✉️ ${flow.mail.sendErr ? `自動で送れなかったため（${flow.mail.sendErr}）、` : ""}あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書き${flow.mail.found ? "があります（まだ送られていません）" : "を作りました"}。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
           : "✉️ 先方への案内メールは作れませんでした。手で案内を送ってください。",
       ].filter(Boolean).join("\n");
       const n = await notifyPerson(fs.email, text).catch((e) => ({ ok: false, reason: e.message }));
@@ -5252,10 +5283,10 @@ export function registerMcCall(app, deps) {
     await P().query(`UPDATE mc_call_logs SET apo_flow=$2, apo_who=COALESCE($3, apo_who) WHERE id=$1`, [logId, flow, flow.fs ? `${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "・他チーム" : ""}` : null]).catch(() => {});
     console.log(`[mccall] アポのあと${fix ? "（止まった分のやり直し）" : ""}：${label} ${dayText(start)} 獲得 ${setterName}${flow.team ? `（${flow.team}）` : ""} → FS ${flow.fs ? flow.fs.name : "未定"}${flow.fs && flow.fs.other ? "（他チーム）" : ""}` +
       ` 予定 IS:${flow.isEv.ok ? "○" : "×"} FS:${flow.fsEv ? (flow.fsEv.ok ? "○" : "×") : "-"} 知らせ:${flow.notify ? (flow.notify.ok ? "○" : "×") : "-"}` +
-      ` 案内メール:${!flow.mail ? "-" : flow.mail.sent ? "送信済み" : flow.mail.found ? "下書きあり" : flow.mail.ok ? "下書きを作成" : "×"}`);
+      ` 案内メール:${!flow.mail ? "-" : flow.mail.sent && flow.mail.from ? "自動で送信" : flow.mail.sent ? "送信済み" : flow.mail.found ? "下書きあり" : flow.mail.ok ? "下書きを作成" : "×"}${flow.mail && flow.mail.sendErr ? `（自動で送れず：${flow.mail.sendErr}）` : ""}`);
     return { fs: flow.fs ? { name: flow.fs.name, team: flow.fs.team, other: flow.fs.other, conflict: flow.fs.conflict } : null, team: flow.team,
       isCal: flow.isEv.ok, fsCal: flow.fsEv ? flow.fsEv.ok : null, notified: flow.notify ? flow.notify.ok : null,
-      mail: flow.mail ? { ok: !!flow.mail.ok, to: flow.mail.to || "", noRoom: !!flow.mail.noRoom } : null, warn: flow.warn };
+      mail: flow.mail ? { ok: !!flow.mail.ok, to: flow.mail.to || "", noRoom: !!flow.mail.noRoom, sent: !!(flow.mail.sent && flow.mail.from) } : null, warn: flow.warn };
   }
   // アポを取り消したら、作った予定を消して FS に知らせる（ここで作った予定だけ。ほかの予定には触らない）
   async function undoApo(g) {
@@ -5267,11 +5298,14 @@ export function registerMcCall(app, deps) {
       const ok = await deleteCalendarEvent(e.owner, e.id, e.cal).catch(() => false);
       out.push(ok ? `${who}の予定を消しました` : `${who}の予定は消せませんでした（カレンダーで消してください）`);
     }
+    // 自動で送った案内メールは取り消せないので、先方へのおわびの連絡を頼む（取り消した本人に返す文と、FS への知らせの両方に書く）
+    const sent = !!(f.mail && f.mail.sent);
     if (f.fs && f.fs.email && f.notify && f.notify.ok) {
       const lead = (await P().query(`SELECT company FROM mc_call_leads WHERE id=$1`, [g.lead_id])).rows[0] || {};
-      await notifyPerson(f.fs.email, `↩️ *アポが取り消されました（MOCHICALL）*\n　${lead.company || ""}　${g.apo_at ? dayText(g.apo_at) : ""}\n記録の間違いで取り消されました。カレンダーの予定も消しています。${f.mail && f.mail.ok ? "\n✉️ 先方への案内メールの下書きは、送らずに Gmail で消してください（送ってしまっていたら、取り消しのご連絡をお願いします）。" : ""}`).catch(() => {});
+      await notifyPerson(f.fs.email, `↩️ *アポが取り消されました（MOCHICALL）*\n　${lead.company || ""}　${g.apo_at ? dayText(g.apo_at) : ""}\n記録の間違いで取り消されました。カレンダーの予定も消しています。${sent ? "\n✉️ 先方への案内メールはもう送られています（あなたも CC）。先方への取り消しのご連絡を、アポを取った人と相談してお願いします。" : f.mail && f.mail.ok ? "\n✉️ 先方への案内メールの下書きは、送らずに Gmail で消してください（送ってしまっていたら、取り消しのご連絡をお願いします）。" : ""}`).catch(() => {});
       out.push(`${f.fs.name}さんに取り消しを知らせました`);
     }
+    if (sent) out.push(`先方（${f.mail.to}）への案内メールはもう送っています。先方に取り消しのご連絡をしてください`);
     return out.join("。");
   }
   // ===== 日程調整メール（2026-11-27 福井さん「メール経由で空き日程がわかる URL を作成して、メールアポとれるように」）=====
@@ -5997,9 +6031,11 @@ export function registerMcCall(app, deps) {
     // 日時を変えたら担当の FS に知らせる（直したのが FS 本人なら送らない）
     let told = "";
     if (moved && r.f.fs && r.f.fs.email && r.f.fs.email !== me(req)) {
-      const n = await notifyPerson(r.f.fs.email, `🔁 *アポの日時が変わりました（MOCHICALL）*\n　${summary}\n🕐 ${r.g.apo_at ? `${dayText(r.g.apo_at)} → ` : ""}${dayText(start)}〜${hhmm(end)}\nカレンダーの予定も書き換えています。${r.f.mail && r.f.mail.ok ? "\n✉️ 先方への案内メール（下書き）は前の日時のままです。送る前に日時を直してください（送ったあとなら、新しい日時をご連絡ください）。" : ""}`).catch(() => null);
+      const n = await notifyPerson(r.f.fs.email, `🔁 *アポの日時が変わりました（MOCHICALL）*\n　${summary}\n🕐 ${r.g.apo_at ? `${dayText(r.g.apo_at)} → ` : ""}${dayText(start)}〜${hhmm(end)}\nカレンダーの予定も書き換えています。${r.f.mail && r.f.mail.sent ? "\n✉️ 先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください。" : r.f.mail && r.f.mail.ok ? "\n✉️ 先方への案内メール（下書き）は前の日時のままです。送る前に日時を直してください（送ったあとなら、新しい日時をご連絡ください）。" : ""}`).catch(() => null);
       told = n && n.ok ? `${r.f.fs.name}さんに日時の変更を知らせました` : `${r.f.fs.name}さんに Chat で知らせられませんでした。直接伝えてください`;
     }
+    // 案内メールを送ったあとに日時を変えたら、直した本人にも先方への連絡を頼む（先方の手元のメールは前の日時のままなので）
+    if (moved && r.f.mail && r.f.mail.sent) told = [told, "先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください"].filter(Boolean).join("。");
     console.log(`[mccall] アポの予定を直した：記録 ${r.g.id} ${dayText(start)} by ${me(req)} 書けた ${done.join("・")}${fail.length ? ` 書けない ${fail.join("・")}` : ""}`);
     res.json({ ok: true, done, fail, moved, told });
   }));

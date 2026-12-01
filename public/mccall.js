@@ -2211,13 +2211,49 @@
   async function senderDialog(onSaved) {
     let s; try { s = await api("/api/mccall/my-sender"); } catch (e) { toast(e.message); return; }
     dialog("自分の署名・名乗り", "メール・問い合わせフォームの名乗り（「株式会社ネオキャリアの福井です」）と、メールの最後に付く署名です。あなただけの設定です。", "保存する", async (w) => {
-      const r = await api("/api/mccall/my-sender", { method: "PUT", body: JSON.stringify({ sei: w.querySelector("#mccSgSei").value.trim(), kana: w.querySelector("#mccSgKana").value.trim(), sig: w.querySelector("#mccSgSig").value }) });
+      const r = await api("/api/mccall/my-sender", { method: "PUT", body: JSON.stringify({ sei: w.querySelector("#mccSgSei").value.trim(), kana: w.querySelector("#mccSgKana").value.trim(), sig: w.querySelector("#mccSgSig").value,
+        romaji: w.querySelector("#mccSgRo").value.trim(), mobile: w.querySelector("#mccSgMb").value.trim() }) });
       toast(`保存しました（名乗り：${r.nanori}）`);
       if (onSaved) onSaved();
     }, `<div style="display:grid;gap:8px;margin-top:12px">
       <label class="mcc-field">名字（名乗りに使います。例：福井）<input id="mccSgSei" value="${esc(s.sei || "")}" autocomplete="off" /></label>
       <label class="mcc-field">名前のフリガナ（フォームで聞かれたときに入ります）<input id="mccSgKana" value="${esc(s.kana || "")}" placeholder="例：フクイ ショウ" autocomplete="off" /></label>
+      <label class="mcc-field">ローマ字の名前（アポの案内メールの署名に入ります。名・姓の順。空ならフリガナから作ります）<input id="mccSgRo" value="${esc(s.romaji || "")}" placeholder="${esc(s.romajiAuto ? `自動：${s.romajiAuto}` : "例：Sho Fukui")}" autocomplete="off" /></label>
+      <label class="mcc-field">携帯電話（アポの案内メールの署名に入ります。空なら部署の電話だけ）<input id="mccSgMb" value="${esc(s.mobile || "")}" placeholder="例：080-1234-5678" inputmode="tel" autocomplete="off" /></label>
       <label class="mcc-field">署名${s.own ? "" : '<small style="font-weight:400">いまは自動で作った署名です。直して保存すると、こちらが使われます</small>'}<textarea id="mccSgSig" style="min-height:240px;font-family:inherit">${esc(s.sig || "")}</textarea></label></div>`);
+  }
+  // ---- アポの当日の案内メール（2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」）----
+  //   見本（自分が取ったアポとして作る）を見て、自分あてにテスト送信できる。送り方の切り替えは管理者だけ
+  async function apoMailDialog(fsEmail = "") {
+    let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }
+    const sm = c.sample || {};
+    const w = dialog("アポの案内メール", "アポを記録した直後に、先方へ当日の案内（担当 FS の Zoom の URL）を送るメールです。「自動で送る」にすると、アポを取った人の Gmail から送り、担当 FS を CC に入れます。送れないとき（Google 連携が無い・FS の会議室 URL が無い・宛先が無い）は送らずに、担当 FS の Gmail に下書きを作ります。", c.admin ? "保存する" : "閉じる", async (w) => {
+      if (!c.admin) return;
+      const mode = w.querySelector("#mccAmMode").value;
+      // 先方へ自動で送られるようになるので、見本を確かめた印が無ければ切り替えない
+      if (mode === "send" && c.mode !== "send" && !w.querySelector("#mccAmOk").checked) throw new Error("「見本の文面を確かめた」にチェックを入れてから保存してください");
+      await api("/api/mccall/apo-mail-settings", { method: "PUT", body: JSON.stringify({ mode }) });
+      toast(mode === "send" ? "アポの案内メールを自動で送るようにしました" : "アポの案内メールを担当 FS の下書きにしました");
+    }, `<div style="display:grid;gap:8px;margin-top:12px">
+      <label class="mcc-field">送り方<select class="mcc-sel" id="mccAmMode" style="max-width:none"${c.admin ? "" : " disabled"}>
+        <option value="draft"${c.mode !== "send" ? " selected" : ""}>担当 FS の Gmail に下書き（FS が確かめて送る）</option>
+        <option value="send"${c.mode === "send" ? " selected" : ""}>アポを取った人の Gmail から自動で送る（担当 FS を CC）</option></select></label>
+      ${c.admin ? (c.mode === "send" ? "" : '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccAmOk" />見本の文面を確かめた（「自動で送る」に切り替えるときに必要です）</label>') : '<p class="mcc-note">送り方を変えられるのは管理者だけです。</p>'}
+      <label class="mcc-field">見本の担当 FS<select class="mcc-sel" id="mccAmFs" style="max-width:none">${(sm.fsList || []).map((f) => `<option value="${esc(f.email)}"${f.email === (sm.fs && sm.fs.email) ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
+      <p class="mcc-note">見本：あなたが「テスト株式会社 テスト様」のアポを取ったときに、あなたの Gmail から送られる中身です。署名の名前・ローマ字・携帯は「自分の署名・名乗り」で直せます。${sm.noMochica ? "" : '<b style="color:var(--c-warn)">本文に MOCHICA が入っています</b>'}</p>
+      <div class="mcc-field">件名<div style="border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px">${esc(sm.subject || "")}</div></div>
+      <div class="mcc-field">本文<pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:320px;overflow:auto;font-family:inherit;font-size:13px">${esc(sm.bodyText || "")}</pre></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="mcc-btn" id="mccAmSig">自分の署名・名乗り</button>
+        <button type="button" class="mcc-btn" id="mccAmTest"${c.google ? "" : " disabled"}>自分あてにテスト送信</button>${c.google ? "" : '<span class="mcc-note">Google 連携が無いので送れません</span>'}</div></div>`);
+    const reopen = () => { const fs = w.querySelector("#mccAmFs").value; w.querySelector("[data-x]").click(); apoMailDialog(fs); };
+    w.querySelector("#mccAmFs").addEventListener("change", reopen);
+    w.querySelector("#mccAmSig").addEventListener("click", () => senderDialog(reopen));
+    w.querySelector("#mccAmTest").addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try { const r = await post("/api/mccall/apo-mail-test", { fs: w.querySelector("#mccAmFs").value }); toast(`${r.to} にテスト送信しました（件名の頭に【テスト】）`); }
+      catch (err) { toast(`テスト送信できませんでした：${err.message}`); }
+      e.target.disabled = false;
+    });
   }
 
   // ---- アプローチ禁止の申請（2026-11-26 福井さん「kinbot の案件共有のように、禁止フォームを自動で入れて送信」）----
@@ -2333,7 +2369,7 @@
       ls.del(memoKey(L.id));   // 記録に入ったので書きかけは消す
       const what = crumb();
       S.queue = S.queue.filter((x) => x.id !== L.id); if (isInbound(L.id)) S.inbound = null;
-      const ap = j.apo, apoTx = ap && ap.fs ? ` → ${ap.fs.name}さん${ap.fs.other ? "（他チーム）" : ""}に渡しました${ap.fsCal && ap.notified ? "（予定・知らせ済み）" : ""}` : "";
+      const ap = j.apo, apoTx = ap && ap.fs ? ` → ${ap.fs.name}さん${ap.fs.other ? "（他チーム）" : ""}に渡しました${ap.fsCal && ap.notified ? "（予定・知らせ済み）" : ""}${ap.mail && ap.mail.sent ? "・先方に案内メールを送りました" : ""}` : "";
       toast(`記録しました：${company} ${what}${apoTx}${j.nextAt ? ` → ${tm(j.nextAt)} に掛け直し` : ""}`, { undo: j.logId });
       // アポの警告（FS に知らせが届かない など）は、次の会社を開いても消えないように持っておく（drawNotices で上に出す）
       if (ap && ap.warn && ap.warn.length) { S.apoWarn = { at: Date.now(), items: ap.warn.map((t) => `${company}のアポ：${t}`) }; drawNotices(); }
@@ -2902,7 +2938,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         <div class="mcc-card"><h2>架電リスト</h2>
           <p class="mcc-note">ここで作ったリストは MOCHICA だけのものです。DOC の kincall のリストとは混ざりません。メンバーを選ばないと、MOCHICA のメンバー全員がかけられます。</p>
           <p class="mcc-note">リストを管理できる人：${esc(((S.meta && S.meta.admins) || []).join("・") || "（田中さん・kinbot の管理者だけ）")}</p>
-          <div style="margin:12px 0"><button class="mcc-btn primary" id="mccNew">新しいリストを作る</button> <button class="mcc-btn" id="mccTpl">資料送付のひな形</button> <button class="mcc-btn" id="mccFTpl">問い合わせフォームのひな形</button></div>
+          <div style="margin:12px 0"><button class="mcc-btn primary" id="mccNew">新しいリストを作る</button> <button class="mcc-btn" id="mccTpl">資料送付のひな形</button> <button class="mcc-btn" id="mccFTpl">問い合わせフォームのひな形</button> <button class="mcc-btn" id="mccAmTpl">アポの案内メール</button></div>
           ${S.lists.length ? `<table class="mcc-tbl"><thead><tr><th>リスト</th><th>メンバー</th><th class="num">残り</th><th class="num">今かける</th><th class="num">DOC から</th><th></th></tr></thead><tbody>
             ${S.lists.map((l) => `<tr><td><b>${esc(l.name)}</b><br><button class="mcc-btn" data-prod="${l.id}" title="押すと商材を切り替えます">商材：${isCm(l) ? "キャリミキ" : "MOCHICA"}</button> <button class="mcc-btn" data-blind="${l.id}" aria-pressed="${!!l.hide_history}" title="押すと切り替えます。伏せると、架電画面の「これまで」にはかける本人の記録だけが出ます（前回の結果・日時はそのまま）">過去の履歴：${blindText(l)}</button></td><td>${l.members && l.members.length ? `${l.members.length}人` : "MOCHICA 全員"}</td><td class="num">${l.open} / ${l.total}</td><td class="num">${l.now}</td><td class="num">${l.cross || ""}</td>
               <td style="white-space:nowrap"><button class="mcc-btn primary" data-add="${l.id}">リードを足す</button> <button class="mcc-btn" data-mem="${l.id}">メンバー</button> <button class="mcc-btn ${l.talks ? "" : "danger"}" data-scr="${l.id}" title="${l.talks ? `トーク ${l.talks}本` : "トークが無いのでかけられません"}">${l.talks ? `トーク（${l.talks}本）` : "トークを書く"}</button> <button class="mcc-btn primary" data-leads="${l.id}">割り振る・移す</button> <button class="mcc-btn danger" data-close="${l.id}">閉じる</button></td></tr>`).join("")}</tbody></table>` : '<p class="mcc-note">まだリストがありません。</p>'}
@@ -2915,7 +2951,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       drawReady();
       $("mccNew").addEventListener("click", () => listDialog());
       drawDups(); drawJunk();
-      $("mccTpl").addEventListener("click", tplDialog); $("mccFTpl").addEventListener("click", formTplDialog);
+      $("mccTpl").addEventListener("click", tplDialog); $("mccFTpl").addEventListener("click", formTplDialog); $("mccAmTpl").addEventListener("click", () => apoMailDialog());
       box.querySelectorAll("[data-scr]").forEach((b) => b.addEventListener("click", () => talkDialog(S.lists.find((l) => l.id === +b.dataset.scr))));
       box.querySelectorAll("[data-prod]").forEach((b) => b.addEventListener("click", async () => {
         const l = S.lists.find((x) => x.id === +b.dataset.prod); if (!l) return;
@@ -3063,7 +3099,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     if (!MS.from) { const n = new Date(); MS.to = ymd(n); MS.from = ymd(new Date(n.getTime() - 29 * 86400e3)); }
     box.innerHTML = `<div class="mcc-card"><h2>施策（売り先×売り方）</h2>
       <p class="mcc-note">施策はリスト（売り先）とトーク（売り方）の組み合わせです。トークを直すと新しい版になり、版ごとに数字を分けて出します。</p>
-      <div style="margin:8px 0"><button class="mcc-btn" id="mccMTpl">資料送付のひな形・いつも使う資料</button> <button class="mcc-btn" id="mccMFTpl">問い合わせフォームのひな形</button></div>
+      <div style="margin:8px 0"><button class="mcc-btn" id="mccMTpl">資料送付のひな形・いつも使う資料</button> <button class="mcc-btn" id="mccMFTpl">問い合わせフォームのひな形</button> <button class="mcc-btn" id="mccMAmTpl">アポの案内メール</button></div>
       <div class="mcc-filters"><input type="date" class="mcc-sel" id="mccMf" value="${MS.from}" /><span>〜</span><input type="date" class="mcc-sel" id="mccMt" value="${MS.to}" /></div>
       <div id="mccMres"><p class="mcc-note">読み込んでいます…</p></div></div>
       <div class="mcc-card" id="mccApoChk"></div>
@@ -3071,7 +3107,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     drawApoCheck(); drawBlind();   // 2026-11-30 レポートから移した（レポートは個人のふり返りだけにしたため）
     // 「リストの管理」タブをしまってから、ひな形を開く場所が無くなっていた（2026-11-23 福井さん「いつも使う資料を MOCHICA参考資料にして」）。
     //   売り方（施策）の画面から開けるようにする
-    $("mccMTpl").addEventListener("click", tplDialog); $("mccMFTpl").addEventListener("click", formTplDialog);
+    $("mccMTpl").addEventListener("click", tplDialog); $("mccMFTpl").addEventListener("click", formTplDialog); $("mccMAmTpl").addEventListener("click", () => apoMailDialog());
     const go = () => { MS.from = $("mccMf").value; MS.to = $("mccMt").value; drawMeasures(); };
     ["mccMf", "mccMt"].forEach((id) => $(id).addEventListener("change", go));
     let j; try { j = await api(`/api/mccall/measures?${new URLSearchParams({ from: MS.from, to: MS.to })}`); }
