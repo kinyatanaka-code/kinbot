@@ -6936,6 +6936,7 @@ if ($("scBulk")) $("scBulk").addEventListener("click", openBulkShift);
 if ($("scPdf")) $("scPdf").addEventListener("click", () => { const f = $("scPdfFile"); if (f) { f.value = ""; f.click(); } });
 // 勤怠をPDFに書き出す：表示している月の、人ごとの勤怠表（日付・予定・実績（架電記録から推定）・実働時間・欠勤）と、全員のまとめ。
 // 印刷用の画面を開いて、そのまま「PDFに保存」できるようにする（日本語の字もそのまま出る）。
+//   1枚目＝出勤カレンダー、2枚目＝まとめ（人ごとの時間の合計）を、はじめから出す（2026-12-01 田中さん「時間の合計のやつも2枚目ででるように」）
 function scExportPdf() {
   const p = (n) => String(n).padStart(2, "0");
   const last = new Date(Date.UTC(_scY, _scM + 1, 0)).getUTCDate();
@@ -7030,10 +7031,10 @@ function scExportPdf() {
     .bar button{background:#1d9e75;color:#fff;border:0;border-radius:8px;padding:8px 16px;font-weight:700;font-size:14px;cursor:pointer}
     @media print{.bar{display:none}}</style></head><body>
     <div class="bar"><button onclick="print()">PDFに保存する</button>
-      <label style="font-size:13px"><input type="checkbox" onchange="document.querySelectorAll('.sumpg').forEach((e)=>e.classList.toggle('hide',!this.checked))"> まとめ</label>
+      <label style="font-size:13px"><input type="checkbox" checked onchange="document.querySelectorAll('.sumpg').forEach((e)=>e.classList.toggle('hide',!this.checked))"> まとめ</label>
       <label style="font-size:13px"><input type="checkbox" onchange="document.querySelectorAll('.perpg').forEach((e)=>e.classList.toggle('hide',!this.checked))"> 人ごとの勤怠表</label>
       <span style="font-size:12px;color:#5f6b64">印刷の画面で「送信先：PDFに保存」を選んでください</span></div>
-    ${calPage}${sum.replace('<section class="pg">', '<section class="pg sumpg hide">')}${pages.split('<section class="pg">').join('<section class="pg perpg hide">')}
+    ${calPage}${sum.replace('<section class="pg">', '<section class="pg sumpg">')}${pages.split('<section class="pg">').join('<section class="pg perpg hide">')}
     <script>
       // カレンダーをA4横の1ページ（高さ約190mm）に収まるよう縮める
       function fit() { const el = document.querySelector(".land"); if (!el) return; el.style.zoom = 1; const h = el.scrollHeight; el.style.zoom = Math.min(1.25, 700 / h); }
