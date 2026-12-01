@@ -18,6 +18,7 @@
     back: SVG('<path d="M9 7.5 4.5 12 9 16.5"/><path d="M5 12h9.5a5 5 0 0 1 0 10H12"/>'),
     ok: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
     list: SVG('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/>'),
+    today: SVG('<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M9 15.2h6M13 13l2.2 2.2L13 17.4"/>'),
   };
   // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
   let F = null, fAt = 0, loading = null;
@@ -230,5 +231,59 @@
     }
     showLast(); preview();
   }
-  window.mcFlow = { bar, assign, openCfg };
+
+  // ===== グループを今日かけるリストに入れる（管理者・2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」） =====
+  //   所有者がいる会社は所有者を変えずにその人へ（選んだ人の中にいれば）。所有者がいない会社は選んだ人に配る（SF の担当は見ない）。
+  //   今日の100件は、約束と超ホットを3割まで・残りをグループの会社で。かけ終わるまで毎朝つづく（server/mcflow.js・db.js mcTodayHold）
+  async function push(gid, done) {
+    const sh = sheet(`<h3 class="bl-sh-t">今日かけるリストに入れる</h3><div data-body><div class="mc-note">下見しています…（グループの会社の所有者と、各人の持ちを数えています）</div></div>`);
+    let how = "fill", pick = null, pv = null, tmr = null, busy = false;
+    const body = sh.querySelector("[data-body]");
+    async function preview() {
+      if (busy) return; busy = true;
+      try { pv = await send("POST", "/api/mccall/flow/push/preview", { group: gid, how, people: pick }); }
+      catch (e) { busy = false; body.innerHTML = `<div class="fl-err">下見できませんでした：${esc(e.message)}</div>`; return; }
+      busy = false; if (!sheetEl) return;
+      if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
+      const sk = pv.skip || {};
+      const skipTxt = [sk.ownerOut && `所有者が選んだ人の中にいない ${nf(sk.ownerOut)}件（所有者はそのまま）`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
+        sk.full && `持ちが300件でいっぱい ${nf(sk.full)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
+      const goTxt = `確定する（${nf(pv.placed)}件を入れる）`;
+      body.innerHTML = `<p class="mc-note">入れるもの：<b>${esc(pv.name || pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、所有者が選んだ人の会社 ${nf(pv.own)}件・所有者がいない会社 ${nf(pv.free)}件</p>
+        <div class="fl-rule">
+          <div><b>今日の100件</b><span>約束（相手が日付を言った掛け直し）・超ホット・コネクト情報獲得を ${nf(pv.capA)}件（3割）まで → 残りにグループの会社 → グループが尽きたら、いつもの選び方で100件まで</span></div>
+          <div><b>いつまで</b><span>グループの会社をかけ終わるまで毎朝つづきます（1回かけた会社は終わり）。グループのカードの「止める」でいつでも止められます</span></div>
+          <div><b>所有者</b><span>所有者がいる会社は所有者を変えず、その人の今日の分へ。所有者がいない会社は、下で選んだ人に配ります（SF の担当は見ません）</span></div></div>
+        <div class="fl-row"><span class="mc-note">所有者がいない会社の配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">空きに合わせる（1人300件まで）</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div></div>
+        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>入れる</th><th>名前<br><small>チーム・いまの持ち</small></th><th class="r">所有者の<br>会社</th><th class="r">新しく<br>配る</th><th class="r">合計</th>
+          <th class="r">今日の分に<br><small>少なくとも</small></th><th class="r">かけ終わり<br><small>およそ</small></th></tr></thead><tbody>
+          ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に入れる"></td>
+              <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}${p.hold != null ? `・持ち ${nf(p.hold)}件` : ""}</small></td>
+              <td class="r">${nf(p.own)}</td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td><td class="r"><b>${nf(p.total)}</b></td>
+              <td class="r">${p.total ? `${nf(p.today)}件` : "-"}</td><td class="r">${p.days ? `${nf(p.days)}日` : "-"}</td></tr>`
+            : `<tr class="off"><td><input type="checkbox" disabled aria-label="入れられません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="5" class="mc-note" style="white-space:normal">入れられません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
+        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">入れないもの：${esc(skipTxt.join("・"))}</p>` : ""}
+        <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
+          <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.today}<span style="margin-left:4px">${goTxt}</span></button></div>
+        <p class="mc-note">確定すると、今日の分をもう作ってある人はその場で作り直します（もうかけた会社は今日の分に残ります）。入れた人には Google Chat で知らせます。BALES の所有者は変えません。</p>`;
+      body.querySelectorAll("[data-how]").forEach((b) => b.addEventListener("click", () => { if (how === b.dataset.how) return; how = b.dataset.how; preview(); }));
+      body.querySelectorAll("[data-pp]").forEach((x) => x.addEventListener("change", () => { const s = new Set(pick); if (x.checked) s.add(x.dataset.pp); else s.delete(x.dataset.pp); pick = [...s];
+        clearTimeout(tmr); tmr = setTimeout(() => { if (!pick.length) { body.querySelector("[data-go]").disabled = true; return; } preview(); }, 400); }));
+      body.querySelector("[data-re]").addEventListener("click", () => preview());
+      body.querySelector("[data-go]").addEventListener("click", async (e) => {
+        const btn = e.currentTarget; if (!pv || !pv.placed) return;
+        if (!confirm(`グループ「${pv.name}」の ${nf(pv.placed)}件を、今日かけるリストに入れますか？\n約束と超ホットは3割まで、残りにグループの会社が入ります。かけ終わるまで毎朝つづきます（カードの「止める」で止められます）。`)) return;
+        btn.disabled = true; btn.lastElementChild.textContent = "入れています…";
+        try { const r = await send("POST", "/api/mccall/flow/push/run", { token: pv.token });
+          const sent = Object.values(r.notified || {}).filter((v) => v === "ok").length;
+          body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件を今日かけるリストに入れました</b>${r.gone ? `<div class="mc-note">下見のあとにほかで割り振られた ${nf(r.gone)}件は入れていません。</div>` : ""}
+            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.member)} ${nf(x.own + x.give)}件（新しく配った ${nf(x.give)}件${x.today != null ? `・今日の分に ${nf(x.today)}件` : "・「かける」を開くと今日の分に入ります"}）`).join("<br>")}</div>
+            <div class="mc-note">Google Chat で知らせた人：${nf(sent)}人${sent < (r.per || []).length ? "（届かなかった人には口頭で伝えてください）" : ""}</div></div>`;
+          F = null; if (done) done(); }
+        catch (er) { btn.disabled = false; btn.lastElementChild.textContent = goTxt; alert("入れられませんでした：" + er.message); }
+      });
+    }
+    preview();
+  }
+  window.mcFlow = { bar, assign, push, openCfg };
 })();

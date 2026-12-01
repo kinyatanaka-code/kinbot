@@ -14161,6 +14161,16 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const H = new Map(); for (const c of [...mine, ...other]) { if (mqOut.has(`${c.list_key}|${c.row_key}`)) continue; const x = toL(c);
     const fd = c.fu && c.fu_at ? jstDay(new Date(c.fu_at).getTime()) : ""; x.fu = !!fd && fd <= day; if (x.fu) { x.fa = new Date(c.fu_at).toISOString(); x.cat = 0; }
     x.pin = !!c.cx || x.fu; if (!H.has(x.id)) H.set(x.id, x); }
+  // グループの会社（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」）：止めていないグループで本人に入れた会社のうち、まだかけていないもの。
+  //   所有者が本人のまま（BALES の所有者が本人で kinbot の担当なし）の会社は上の手持ちに入っていないことがあるので、ここで足す。
+  //   読めなければ、いつもの作り方で作る（グループが入らないだけで、今日の分は止めない）
+  const grpRows = await mcGrpPushRowsOf(listKey, col, val, pick0, canCall).catch((e) => { console.warn("[mcToday] グループの会社を読めませんでした（いつもの作り方で作ります）", e.message); return []; });
+  const grpOut = gate && grpRows.length ? await mcBalesMqlOut(grpRows).catch(() => new Map()) : new Map();
+  //   まだ手持ちに無い会社を足すのは、アポ確率の高い順に1日 TODAY_N 件まで（大きなグループで手持ち300件のほかの会社を押し出さないように。残りは次の日から順に入る）
+  let grpAdd = 0, grpLeft = 0;
+  for (const x of grpRows.filter((c) => !grpOut.has(`${c.list_key}|${c.row_key}`)).map(toL).sort((a, b) => b.p - a.p)) {
+    grpLeft++; const h = H.get(x.id);
+    if (h) h.grp = true; else if (grpAdd < TODAY_N) { x.grp = true; H.set(x.id, x); grpAdd++; } }
   const hold0 = H.size;
   //   配る前の下見：足す会社も、手持ちと同じ決まり（かけられる・MQL）で数える
   let extraN = 0;
@@ -14189,6 +14199,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const ordH = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
     const xs = [...H.values()], keep = new Set();
     for (const x of xs.filter((y) => y.pin).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
+    //   グループの会社は外す印の次に残す（かけ終わるまで毎日入れるため、手持ちから落とさない）
+    for (const x of xs.filter((y) => y.grp && !keep.has(y.id)).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
     const have = [0, 0, 0]; for (const x of xs) if (keep.has(x.id)) have[x.cat]++;
     for (let c = 0; c < 3; c++) { let want = Math.max(0, Math.round(capN * R[c] / 100) - have[c]);
       for (const x of xs.filter((y) => y.cat === c && !keep.has(y.id)).sort(ordH)) { if (want <= 0 || keep.size >= capN) break; keep.add(x.id); want--; } }
@@ -14258,17 +14270,34 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
+  const G = all.filter((y) => y.grp); let grpA = 0;
+  if (G.length) {
+    // グループがあるとき（2026-12-01 福井さん「約束と超ホットが3割、残りをグループで」）：
+    //   ① 約束（相手が日付を言った掛け直し＝次回アクションの予定日が今日以前・追いかけ）と超ホット（ホット）・本人のコネクト情報獲得を、合わせて3割まで
+    //   ② 残りにグループの会社（アポ確率の高い順）③ グループが尽きたら、いつもの選び方の割合で100件まで
+    //   ①からあふれた約束・ホットは今日の分から外れるが、担当はそのまま（③で空きがあれば入る・次の日にまた選ばれる）
+    const capA = Math.round(TODAY_N * GRP_PUSH_A);
+    const ordA = (a, b) => (b.fu || b.due ? 1 : 0) - (a.fu || a.due ? 1 : 0) || (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.p - a.p || a.lc - b.lc;
+    for (const x of all.filter((y) => !y.grp && (y.pin || y.due || y.h >= 3)).sort(ordA)) { if (out.length >= capA) break; taken.add(x.id); out.push(x); }
+    grpA = out.length;
+    for (const x of G.sort(ord)) { if (out.length >= TODAY_N) break; taken.add(x.id); out.push(x); }
+    const n0 = TODAY_N - out.length, Q = R.map((r) => Math.round(n0 * r / 100));
+    for (let c = 0; c < 3; c++) { let k = 0; for (const x of all.filter((y) => y.cat === c && !taken.has(y.id)).sort(ord)) { if (k >= Q[c] || out.length >= TODAY_N) break; taken.add(x.id); out.push(x); k++; } }
+  } else {
   for (const x of all.filter((y) => y.pin).sort(ord)) { taken.add(x.id); out.push(x); }
   const P = out.length, q0 = Math.max(R[0], P), rest = Math.max(0, TODAY_N - q0), q1 = R[1] + R[2] ? Math.round(rest * R[1] / (R[1] + R[2])) : 0;
   const Q = [q0, q1, rest - q1];
   for (let c = 0; c < 3; c++) for (const x of all.filter((y) => y.cat === c).sort(ord)) { if (out.filter((o) => o.cat === c).length >= Q[c]) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
+  }
   if (out.length < TODAY_N) for (const x of all.sort(ord)) { if (out.length >= TODAY_N) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
   const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: TODAY_MODES[mode].label, ratio: R,
     hold: H.size, hold_target: HOLD_N, hold_over: holdOver, refilled, owned_n: owned ? owned.rows.length : null, released, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
-    ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: P, v: BALES_TODAY_V,
+    ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
+    //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・a＝約束と超ホットに使った枠。グループが無ければ null
+    grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, a: grpA, cap: Math.round(TODAY_N * GRP_PUSH_A) } : null,
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）
     fu_n: out.filter((x) => x.fu).length, fu_at: Object.fromEntries(out.filter((x) => x.fu && !x.ext).map((x) => [x.k, x.fa])),
     //   MQL で外した数（hold_out＝本人の手持ちから・refill_out＝補充の候補から）と理由ごとの数（2026-11-27）
@@ -14519,6 +14548,143 @@ export async function mcBalesHandoffRemove(member, { listKey = "", items = [] } 
   return (await pool.query(`UPDATE mochica_bales_rows r SET assign_email=NULL, assign_name=NULL FROM unnest($1::text[], $2::text[], $3::text[]) AS u(a, b, m)
     WHERE r.list_key = u.a AND r.row_key = u.b AND r.assign_name = u.m`, [del.map((x) => x.list_key), del.map((x) => x.row_key), del.map((x) => x.member)])).rowCount;
 }
+// ===== グループを今日かけるリストに入れる（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る仕組み」）=====
+//   決め（福井さん）：
+//   ① 所有者がいる会社は所有者を変えない。所有者が配る相手に入っていれば、その人の今日の分へ。所有者がいない会社は選んだ人に配る（server/mcflow.js）。
+//      所有者はリードの所有者（kinbot の割り振り・BALES の所有者）だけで決め、SF の担当は見ない
+//   ② 今日の100件は、約束（相手が日付を言った掛け直し）と超ホット（コネクト情報獲得を含む）を3割まで、残りをグループの会社で埋める（mcTodayHold）
+//   ③ かけ終わるまで毎日。グループを入れたあとに1回かけた会社は終わり（結果は問わない。掛け直しはいつもの決まりで入る）。止めたら次の作り直しから外れる
+//   どの会社をだれに入れたかは入れたときに写して持つ（グループの条件はあとで変わるので、毎日数え直すと入れた中身がずれるため）
+export const GRP_PUSH_A = 0.3;
+let _grpPushP = null;
+function ensureMcGrpPush() {
+  if (!pool) return Promise.resolve();
+  if (!_grpPushP) _grpPushP = (async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, name TEXT, by_user TEXT, at TIMESTAMPTZ DEFAULT now(),
+      stop_at TIMESTAMPTZ, stop_by TEXT, per JSONB, n INT DEFAULT 0)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_grp_push_rows (push_id INT, list_key TEXT, row_key TEXT, member TEXT, email TEXT, owned BOOLEAN DEFAULT false,
+      PRIMARY KEY (push_id, list_key, row_key))`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS ix_mc_grp_push_rows_member ON mc_grp_push_rows (member)`);
+  })().catch((e) => { _grpPushP = null; throw e; });
+  return _grpPushP;
+}
+//   今日の分を作るとき（mcTodayHold）に読む：止めていないグループで本人に入れた会社のうち、今日かけてよく、まだかけていないもの。
+//   かけた＝グループを入れたあとに MOCHICALL でかけた（まとめた先のリードでかけたものも）か、BALES の最後の架電日時が入れたあと。
+//   ほかの人のものになった会社（入れたあとで割り振りを変えた・BALES の所有者が変わった）は入れない
+async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
+  await ensureMcGrpPush();
+  //   配列を展開してつなぐ形（unnest の JOIN）は3000件で7秒かかったので、入れた記録の表から直接つなぐ（2026-12-01 試験で測った）
+  const rows = (await pool.query(`SELECT ${pick0}, g.at AS gat, r.assign_name AS an, r.data->>$2 AS bo,
+      (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof
+    FROM (SELECT pr.list_key AS gl, pr.row_key AS gk, min(p.at) AS at FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL
+        WHERE pr.member = $1 GROUP BY 1, 2) g
+      JOIN mochica_bales_rows r ON r.list_key = g.gl AND r.row_key = g.gk
+      JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+    WHERE ${VIS} AND ${canCall}`, [val, String(col).slice(0, 80)])).rows;
+  if (!rows.length) return [];
+  //   MOCHICALL でかけた日時（まとめた先のリードでかけたものも）は別に読む（行ごとに探すと遅いため、索引のある src_key でまとめて）
+  const la = new Map((await pool.query(`SELECT c.src_key, GREATEST(c.last_at, d.last_at) AS la FROM mc_call_leads c LEFT JOIN mc_call_leads d ON d.id = c.dup_of
+      WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) AND (c.last_at IS NOT NULL OR d.last_at IS NOT NULL)`, [rows.map((c) => `${c.list_key}|${c.row_key}`)])).rows
+    .map((x) => [x.src_key, new Date(x.la).getTime()]));
+  return rows.filter((c) => {
+    const at = new Date(c.gat).getTime(), mc = la.get(`${c.list_key}|${c.row_key}`);
+    if (mc != null && mc >= at) return false;
+    //   BALES の日時は形がそろわないことがあるので、SQL で日時に直さずここで読む（読めない値は「かけていない」とみなす）
+    const lc = c.lc ? Date.parse(c.lc) : NaN;
+    if (Number.isFinite(lc) && lc >= at) return false;
+    const an = c.an && c.an !== BALES_NONE ? c.an : "";
+    if (an) return ownSame(an, val);
+    if (c.hof) return ownSame(c.hof, val);
+    return c.list_key !== listKey || !String(c.bo || "").trim() || ownSame(c.bo, val);
+  });
+}
+//   入れたことを残す。rows＝[{ l, k, member, email, owned }]（owned＝もとから本人が所有者の会社）
+export async function mcGrpPushSave({ groupId = null, name = "", by = "", per = [], rows = [] } = {}) {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcGrpPush();
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const id = (await c.query(`INSERT INTO mc_grp_push (group_id, name, by_user, per, n) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [groupId, String(name).slice(0, 200), by || null, JSON.stringify(per), rows.length])).rows[0].id;
+    for (let i = 0; i < rows.length; i += 2000) {
+      const s = rows.slice(i, i + 2000);
+      await c.query(`INSERT INTO mc_grp_push_rows (push_id, list_key, row_key, member, email, owned) SELECT $1, u.l, u.k, u.m, u.e, u.o
+        FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::boolean[]) AS u(l, k, m, e, o) ON CONFLICT DO NOTHING`,
+        [id, s.map((x) => String(x.l)), s.map((x) => String(x.k)), s.map((x) => String(x.member)), s.map((x) => x.email || null), s.map((x) => !!x.owned)]);
+    }
+    await c.query("COMMIT");
+    _grpPushMemo = null;
+    return id;
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+}
+//   止める：次に今日の分を作るときからグループを先に入れない（配った会社の担当はそのまま）。止めた人たちの名前を返す（今日の分を作り直すため）
+export async function mcGrpPushStop(id, by = "") {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcGrpPush();
+  const r = await pool.query(`UPDATE mc_grp_push SET stop_at = now(), stop_by = $2 WHERE id = $1 AND stop_at IS NULL RETURNING id`, [parseInt(id, 10) || 0, by || null]);
+  if (!r.rowCount) return null;
+  _grpPushMemo = null;
+  return (await pool.query(`SELECT DISTINCT member FROM mc_grp_push_rows WHERE push_id = $1`, [r.rows[0].id])).rows.map((x) => x.member);
+}
+//   その人の今日の分を作り直す（グループを入れた・止めたとき）。まだ今日の分を作っていない人は作らない（開いたときに新しい作り方で作られる）。
+//   作り直す前の今日の分のうち、もうかけた会社は残す（リスト管理の「かけ先分析」の、割り振った会社の中でかけた数がずれないように）
+export async function mcGrpPushRebuild(listKey, col, member) {
+  if (!pool || !listKey || !col || !member) return null; await ensureMcToday();
+  const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(member).slice(0, 200)}`;
+  const old = (await pool.query(`SELECT keys, ext FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day])).rows[0];
+  if (!old) return null;
+  const t = await mcBalesToday(listKey, { col, val: member, rebuild: true });
+  if (!t) return null;
+  const prev = [...(Array.isArray(old.keys) ? old.keys : []).map((k) => [listKey, String(k)]), ...(Array.isArray(old.ext) ? old.ext : []).map((x) => [String(x[0]), String(x[1])])];
+  if (!prev.length) return { ...t, kept: 0 };
+  const called = (await pool.query(`SELECT r.list_key, r.row_key FROM unnest($1::text[], $2::text[]) AS u(a, b) JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b
+    WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3
+      OR EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key AND c.last_at >= (($3::date)::timestamp AT TIME ZONE 'Asia/Tokyo'))`,
+    [prev.map((x) => x[0]), prev.map((x) => x[1]), day])).rows;
+  const keys = [...t.keys], ext = [...t.ext], hk = new Set(keys), he = new Set(ext.map((x) => `${x[0]}\t${x[1]}`));
+  let kept = 0;
+  for (const r of called) {
+    if (r.list_key === listKey) { if (!hk.has(r.row_key)) { hk.add(r.row_key); keys.push(r.row_key); kept++; } }
+    else if (!he.has(`${r.list_key}\t${r.row_key}`)) { he.add(`${r.list_key}\t${r.row_key}`); ext.push([r.list_key, r.row_key]); kept++; }
+  }
+  if (kept) await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day, JSON.stringify(keys), JSON.stringify(ext)]);
+  return { ...t, keys, ext, kept };
+}
+//   グループのカードに出す様子：止めていないものと、ここ14日に止めた・かけ終わったもの。人ごとの件数と残り（まだかけていない・今日かけてよい会社）。
+//   段で見るタブを開くたびに読むので30秒ためる。止めていないもので残りが0になったものは「かけ終わり」として止める
+let _grpPushMemo = null;
+export async function mcGrpPushList() {
+  if (!pool) return []; await ensureMcGrpPush();
+  if (_grpPushMemo && Date.now() - _grpPushMemo.at < 30e3) return _grpPushMemo.v;
+  const ps = (await pool.query(`SELECT id, group_id, name, by_user, at, stop_at, stop_by, n FROM mc_grp_push
+    WHERE stop_at IS NULL OR stop_at > now() - interval '14 days' ORDER BY id DESC LIMIT 100`)).rows;
+  const live = ps.filter((p) => !p.stop_at), per = new Map();
+  if (live.length) {
+    const rs = (await pool.query(`SELECT pr.push_id, pr.member, pr.owned, p.at, r.data->>'lastCalledAt' AS lc,
+        COALESCE((r.row_key IS NOT NULL AND ${VIS} AND ${bCanCall()}), false) AS cc,
+        EXISTS (SELECT 1 FROM mc_call_leads c LEFT JOIN mc_call_leads d ON d.id = c.dup_of
+          WHERE c.src = 'bales' AND c.src_key = pr.list_key || '|' || pr.row_key AND GREATEST(c.last_at, d.last_at) >= p.at) AS mc
+      FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id
+        LEFT JOIN mochica_bales_lists l ON l.list_key = pr.list_key
+        LEFT JOIN mochica_bales_rows r ON r.list_key = pr.list_key AND r.row_key = pr.row_key AND r.run_at = l.run_at
+      WHERE pr.push_id = ANY($1::int[])`, [live.map((p) => p.id)])).rows;
+    for (const x of rs) {
+      const lc = x.lc ? Date.parse(x.lc) : NaN, called = x.mc || (Number.isFinite(lc) && lc >= new Date(x.at).getTime());
+      const m = per.get(x.push_id) || new Map(); per.set(x.push_id, m);
+      const o = m.get(x.member) || { member: x.member, n: 0, left: 0, called: 0, owned: 0 }; m.set(x.member, o);
+      o.n++; if (x.owned) o.owned++; if (called) o.called++; else if (x.cc) o.left++;
+    }
+    const done = live.filter((p) => ![...(per.get(p.id) || new Map()).values()].some((o) => o.left > 0)).map((p) => p.id);
+    if (done.length) {
+      await pool.query(`UPDATE mc_grp_push SET stop_at = now(), stop_by = 'かけ終わり' WHERE id = ANY($1::int[]) AND stop_at IS NULL`, [done]);
+      for (const p of live) if (done.includes(p.id)) { p.stop_at = new Date(); p.stop_by = "かけ終わり"; }
+    }
+  }
+  const v = ps.map((p) => { const m = [...(per.get(p.id) || new Map()).values()].sort((a, b) => b.n - a.n);
+    return { ...p, per: m, left: m.reduce((a, o) => a + o.left, 0), called: m.reduce((a, o) => a + o.called, 0) }; });
+  _grpPushMemo = { at: Date.now(), v };
+  return v;
+}
+export const mcGrpPushReset = () => { _grpPushMemo = null; };
 // 担当のいる過去失注リストを、kinbot の中で未割り振りに移す（2026-11-23 田中さん「各メンバーの過去失注リストは全部、未割り振りの過去失注リストに」）
 //   Bales の所有者は変えない。元の担当は assign_prev に控え、undo で戻せる。dry＝件数だけ（担当ごと）
 export async function mcBalesUnassignPastlost(listKey, col, { dry = false, undo = false } = {}) {

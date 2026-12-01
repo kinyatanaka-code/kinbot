@@ -170,26 +170,49 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   //   カードを押すと切り口タブでその条件を開き、「割り振る」はインサイドに配る窓（public/mcflow.js）をグループの条件で開く（管理者だけ）
   let grpFresh = false;
   const GIVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 9.5h5M18.5 7v5"/></svg>';
+  //   今日かけるリストに入れる（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」）：カレンダーに矢印の印
+  const TODAY_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M9 15.2h6M13 13l2.2 2.2L13 17.4"/></svg>';
   async function grpDraw(root) {
     const box = root.querySelector("[data-grps]"); if (!box) return;
+    //   グループを今日かけるリストに入れている様子は別に読む（読めなくてもグループのカードは出す）
+    const fresh = grpFresh;
+    const pushP = api(`/api/mccall/flow/push${fresh ? "?fresh=1" : ""}`).catch(() => ({ items: [] }));
     let d; try { d = await api(`/api/mccall/cuts/groups${grpFresh ? "?fresh=1" : ""}`); grpFresh = false; }
     catch (e) { if (box.isConnected) box.innerHTML = `<div class="mc-note">グループを数えられませんでした：${esc(e.message)}　少し待ってから、ページを読み直してください。</div>`; return; }
+    const pushes = (await pushP).items || [];
     if (!box.isConnected) return;
+    //   グループごとに、止めていないもの（無ければ、ここ14日に止めた・かけ終わったいちばん新しいもの）
+    const pushOf = (g) => pushes.find((p) => p.group_id === g.id && !p.stop_at) || pushes.find((p) => p.group_id === g.id) || null;
+    const pushTxt = (p) => !p ? "" : !p.stop_at
+      ? `<div class="bl-grp-push"><span>${TODAY_ICO}今日かけるリストで優先中（${esc(dt(p.at))} から）：残り <b>${Number(p.left || 0).toLocaleString()}</b>件／${Number(p.n || 0).toLocaleString()}件</span>
+          ${(p.per || []).length ? `<span class="bl-grp-who">${p.per.map((o) => `<span>${esc(o.member)} <em>${Number(o.left).toLocaleString()}</em></span>`).join("")}</span>` : ""}
+          ${d.admin ? `<button type="button" class="bl-lc-sub stop" data-pushstop="${p.id}" title="次の作り直しからグループを先に入れません。今日の分を作ってある人は、いつもの選び方で作り直します（配った会社の担当はそのまま）">止める</button>` : ""}</div>`
+      : `<small>今日かけるリストへの優先：${p.stop_by === "かけ終わり" ? "かけ終わりました" : "止めました"}（${esc(dt(p.stop_at))}）</small>`;
     const toCuts = (filters) => { if (window.mcCuts && window.mcCuts.use) window.mcCuts.use(filters); homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); };
     const lastTxt = (x) => !x ? "" : `<small>前回の割り振り：${esc(dt(x.at))}・${Number(x.n || 0).toLocaleString()}件${x.by_user ? `（${esc(String(x.by_user).split("@")[0])}）` : ""}${x.undone_at ? "・取り消した" : ""}</small>`;
     const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「切り口で見る」を開きます"><b>${esc(g.name)}</b>
       ${g.err ? `<small class="bl-grp-err">${esc(g.err)}</small>` : `<span class="n">${Number(g.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(g.apo, g.called)}
       <small>配れる会社（リスト管理の行あり）${Number(g.bales || 0).toLocaleString()}件：担当なし <b class="bl-grp-free">${Number(g.free || 0).toLocaleString()}</b>件・担当あり ${Number((g.bales || 0) - (g.free || 0)).toLocaleString()}件</small>
       ${(g.owners || []).length ? `<span class="bl-grp-who">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
-      ${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
-      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}</span></div>`;
+      ${pushTxt(pushOf(g))}${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
+      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
+        const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales && !live;
+        return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${live ? "このグループはいま今日かけるリストで優先中です。止めてから入れ直してください" : g.bales ? "このグループの会社を、選んだ人の今日かけるリストの先頭に入れます（約束・超ホットは3割まで。かけ終わるまで毎朝。入れる前に下見を出します）" : "リスト管理の行がある会社がありません"}">${TODAY_ICO}今日に入れる</button>`; })() : ""}</span></div>`;
     const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
     box.innerHTML = (d.items || []).map(card).join("") + make;
     const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));
     box.querySelectorAll("[data-grp]").forEach((el) => { const go = () => { const g = byId(el.dataset.grp); if (g) toCuts(g.filters); };
-      el.addEventListener("click", (e) => { if (e.target.closest("[data-grpgive]")) return; go(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) go(); }); });
+      el.addEventListener("click", (e) => { if (e.target.closest("[data-grpgive],[data-grppush],[data-pushstop]")) return; go(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) go(); }); });
     box.querySelectorAll("[data-grpgive]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
       window.mcFlow.assign({ group: Number(b.dataset.grpgive) }, () => { grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }); }));
+    box.querySelectorAll("[data-grppush]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!window.mcFlow || !window.mcFlow.push) { alert("入れる画面を読み込めませんでした。ページを読み直してください。"); return; }
+      window.mcFlow.push(Number(b.dataset.grppush), () => { grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }); }));
+    box.querySelectorAll("[data-pushstop]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation();
+      const p = pushes.find((x) => String(x.id) === b.dataset.pushstop);
+      if (!confirm(`グループ「${p ? p.name : ""}」を今日かけるリストの先頭に入れるのをやめますか？\n今日の分を作ってある人は、いつもの選び方で作り直します（もうかけた会社は残ります）。配った会社の担当はそのままです。`)) return;
+      b.disabled = true;
+      try { await api("/api/mccall/flow/push/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: Number(b.dataset.pushstop) }) }); grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }
+      catch (er) { b.disabled = false; alert("止められませんでした：" + er.message); } }));
     box.querySelector("[data-grpmake]")?.addEventListener("click", () => { homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); });
   }
   async function home(root) {
