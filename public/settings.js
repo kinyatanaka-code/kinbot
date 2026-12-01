@@ -3772,3 +3772,20 @@ async function gbLoad() {
   scan();
   new MutationObserver(() => scan()).observe(document.body, { childList: true, subtree: true });
 })();
+
+// ===== ユーザーフォローの要約の指示（チーム共有・2026-12-01） =====
+(function () {
+  const ta = document.getElementById("csPrompt");
+  const saveBtn = document.getElementById("saveCsPromptBtn");
+  const resetBtn = document.getElementById("resetCsPromptBtn");
+  const saved = document.getElementById("csPromptSaved");
+  if (!ta || !saveBtn) return;
+  async function load() { try { const d = await (await fetch("/api/summary-prompt-cs")).json(); ta.value = d.prompt || ""; } catch {} }
+  async function save(val) {
+    const r = await fetch("/api/summary-prompt-cs", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: val }) });
+    if (r.ok) { const d = await r.json().catch(() => ({})); if (d.prompt) ta.value = d.prompt; if (saved) { saved.hidden = false; setTimeout(() => (saved.hidden = true), 1500); } }
+  }
+  saveBtn.addEventListener("click", () => save(ta.value));
+  if (resetBtn) resetBtn.addEventListener("click", () => save(""));
+  load();
+})();

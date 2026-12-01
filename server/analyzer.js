@@ -53,8 +53,13 @@ export async function runCustomAnalysis(transcript, prompt) {
   let user;
   if (ph.test(p)) user = p.replace(ph, text);
   else user = `${p}\n\n# 対象の文字起こし\n"""\n${text}\n"""`;
-  const sys = "あなたは与えられた指示に厳密に従って商談を分析するアシスタントです。指示に書かれたフォーマット・ルールをそのまま守って出力してください。指示以外の前置きや後書きは加えないでください。";
-  return await callLLM(sys, user, 2500, { json: false });
+  const sys = "あなたは与えられた指示に厳密に従って商談を分析するアシスタントです。指示に書かれたフォーマット・ルールをそのまま守って出力してください。"
+    + "出力は、完成した本文だけにしてください。ルールの確認・点検・下書き・前置き・あとがきは書かないでください。";
+  //   出力枠を広げる（2026-12-01 皆葉さん「要約が途中で切れる」：2500 では長い議事録が途中で切れていた）
+  let out = String(await callLLM(sys, user, 8000, { json: false }) || "");
+  //   AI が最後に付ける「ルール点検：…」などの自己点検を切り落とす（同「プロンプトらしき文章が出る」）
+  out = out.replace(/\n+[ 　]*[#＃*【■]*[ 　]*(ルール点検|ルールの点検|ルール確認|ルールの確認|フォーマット確認|チェック結果|セルフチェック)[\s\S]*$/, "").trim();
+  return out;
 }
 function summaryInstructionBlock(instr) {
   if (!instr) return "";

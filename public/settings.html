@@ -45,7 +45,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261201m" />
+    <link rel="stylesheet" href="style.css?v=20261201n" />
   </head>
   <body>
     <div class="app">
@@ -923,6 +923,18 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
                   <span class="saved" id="customPromptSaved" hidden>保存しました</span>
                 </div>
               </div>
+              <!-- ユーザーフォロー用（2026-12-01 田中さん「ユーザーフォローのプロンプトはどこへ？」） -->
+              <div class="set-card">
+                <h3>ユーザーフォローの要約の指示（チーム共有）</h3>
+                <p class="note">題名に【ユ/フォ】・ユーザーフォロー・キックオフ・フォローMTG・定例が入っている打ち合わせは、上の指示ではなく<b>ここの指示</b>で要約を作ります。<br>
+                空にして保存すると、元の指示（話した内容・ご依頼事項・弊社対応事項・NA）に戻ります。</p>
+                <textarea id="csPrompt" class="prompt-xl" rows="16" spellcheck="false"></textarea>
+                <div class="modal-actions">
+                  <button class="btn" id="saveCsPromptBtn">保存</button>
+                  <button class="btn ghost" id="resetCsPromptBtn">元に戻す</button>
+                  <span class="saved" id="csPromptSaved" hidden>保存しました</span>
+                </div>
+              </div>
             </div>
 
             <div class="subpane" data-sub="thanks" hidden>
@@ -1086,8 +1098,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261201m"></script>
-      <script src="nav.js?v=20261201m"></script>
+    <script src="settings.js?v=20261201n"></script>
+      <script src="nav.js?v=20261201n"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
