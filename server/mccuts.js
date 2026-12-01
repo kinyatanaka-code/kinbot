@@ -164,6 +164,12 @@ function cuts() {
     { k: "newgrad", no: 23, label: "新卒媒体の掲載", st: "auto", unk: ["未確認", "掲載の確認なし"], src: "新卒媒体の掲載企業の一覧（robots を守って読める63媒体を定期的に読み直す）と社名＋電話・Web・都道府県で突き合わせ。見つからない会社は「無」にせず「掲載の確認なし」",
       ...d("newgrad"), ap: MEDIA_AP },
     { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: MEDIA_AP, top: 15 },
+    // 取り込んだリスト（2026-12-01 福井さん「12/1 に SF から取り込んだ姜さんの KIJI のリードでグループを作って」）。
+    //   リードソースだけでは前の取り込みの同じソースが混ざるので、「どの取り込みで入ったか」でもグループを作れるようにする。
+    //   リスト管理から入ったリードはリスト管理のリスト名、それ以外（CSV・DOC を MOCHICALL に直接）は MOCHICALL のリスト名。
+    //   決まりで必ず値が決まり、調べて埋めるものでもないので、充足率・かけ先分析には出さない（nofill）
+    { k: "list", no: 25, label: "取り込んだリスト", st: "ok", src: "リスト管理のリスト名（SF・CSV・BALES の取り込み）→ 無ければ MOCHICALL のリスト名", nofill: true, top: 12,
+      sql: `COALESCE(CASE WHEN c.src = 'bales' THEN (SELECT NULLIF(b.name, '') FROM mochica_bales_lists b WHERE b.list_key = ${RL}) END, (SELECT NULLIF(x.name, '') FROM mc_call_lists x WHERE x.id = c.list_id), '不明')` },
   ];
   for (const c of _cuts) c.fs = c.fs || fsOf(c);
   return _cuts;
@@ -178,10 +184,10 @@ function fsOf(c) {
 // 未確認を「自動で調べ中（a）」と「自動では分からない（u）＝架電で聞く・埋める作業へ」に分けた印。ap の無い切り口は、人に聞くしかないので u のまま
 export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} THEN 'a' ELSE (${c.fs}) END)` : `(${c.fs})`);
 // 充足率を数える切り口（数えられる式があるもの全部）。server/mcfill.js が使う
-export const fillCuts = () => live().map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
+export const fillCuts = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
 const live = () => cuts().filter((c) => c.st !== "none" && c.sql);
 // 切り口の式と並び（かけ先分析タブ：server/mctodayana.js が、今日かけるリストの会社を同じ式で分けるのに使う。画面ごとに値の言葉が食い違わないように）
-export const cutDefs = () => live().map((c) => ({ k: c.k, no: c.no, label: c.label, sql: c.sql, multi: !!c.multi, none: c.none, order: c.order, top: c.top }));
+export const cutDefs = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, sql: c.sql, multi: !!c.multi, none: c.none, order: c.order, top: c.top }));
 
 // 値が当たるかの式（1社に値が複数ある軸は「どれか」が当たれば）
 function hitSql(c, p, vals) {
