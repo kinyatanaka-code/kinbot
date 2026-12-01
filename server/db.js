@@ -74,7 +74,12 @@ export async function initDb() {
     /localhost|\.internal|sslmode=disable/.test(DATABASE_URL)
       ? false
       : { rejectUnauthorized: false };
-  pool = new pg.Pool({ connectionString: DATABASE_URL, ssl });
+  // つなぎの数は 20 まで（2026-12-01 田中さん「kinbot重たくなっている」）。
+  //   前は既定の 10 本で、新卒媒体の読み取りが鍵のために何時間も 2 本を持ち続けるなど、長く持つ処理が重なると
+  //   10 本がふさがり、ログインの確かめ（セッション）まで待たされて画面が開かなくなっていた
+  pool = new pg.Pool({ connectionString: DATABASE_URL, ssl, max: 20 });
+  // 待ちが出たらログに残す（ふさがったときに、何本使っていて何件待っているかを後から見られるように）
+  setInterval(() => { try { if (pool && pool.waitingCount > 0) console.warn(`[db] つなぎ待ち：使用 ${pool.totalCount - pool.idleCount}/${pool.totalCount}・待ち ${pool.waitingCount}`); } catch {} }, 30000).unref();
 
   await sq(`
     CREATE TABLE IF NOT EXISTS meetings (
