@@ -78,8 +78,33 @@ export async function initDb() {
   //   前は既定の 10 本で、新卒媒体の読み取りが鍵のために何時間も 2 本を持ち続けるなど、長く持つ処理が重なると
   //   10 本がふさがり、ログインの確かめ（セッション）まで待たされて画面が開かなくなっていた
   pool = new pg.Pool({ connectionString: DATABASE_URL, ssl, max: 20 });
-  // 待ちが出たらログに残す（ふさがったときに、何本使っていて何件待っているかを後から見られるように）
-  setInterval(() => { try { if (pool && pool.waitingCount > 0) console.warn(`[db] つなぎ待ち：使用 ${pool.totalCount - pool.idleCount}/${pool.totalCount}・待ち ${pool.waitingCount}`); } catch {} }, 30000).unref();
+  // 待ちが出たらログに残す（ふさがったときに、だれが何本を何秒持っているかを後から見られるように）
+  //   2026-12-01：20 本にしても数分でまたふさがったため、借りた場所（呼び出し元のファイルと行）と、DB 側で何を待っているかも出す
+  const _held = new Map(); let _heldSeq = 0;
+  const _connect = pool.connect.bind(pool);
+  pool.connect = function (cb) {
+    const site = String(new Error().stack || "").split("\n").slice(2).filter((l) => /server\//.test(l) && !/db\.js:\d+:\d+\)?$/.test(l) || /server\/db\.js/.test(l)).slice(0, 3).map((l) => l.trim().replace(/^at /, "").replace(/\(?file:\/\/[^)]*\/server\//, "").replace(/\)$/, "")).join(" < ");
+    const wrap = (c) => { const id = ++_heldSeq; _held.set(id, { site, at: Date.now() }); const rel = c.release.bind(c); let done = false; c.release = (e) => { if (!done) { done = true; _held.delete(id); } return rel(e); }; return c; };
+    if (typeof cb === "function") return _connect((err, c, done) => cb(err, c ? wrap(c) : c, done));
+    return _connect().then(wrap);
+  };
+  let _lastDump = 0;
+  setInterval(async () => {
+    try {
+      if (!pool || pool.waitingCount <= 0) return;
+      console.warn(`[db] つなぎ待ち：使用 ${pool.totalCount - pool.idleCount}/${pool.totalCount}・待ち ${pool.waitingCount}`);
+      if (Date.now() - _lastDump < 120000) return; _lastDump = Date.now();
+      const top = [..._held.values()].sort((a, b) => a.at - b.at).slice(0, 12);
+      for (const h of top) console.warn(`[db] 持っている ${Math.round((Date.now() - h.at) / 1000)}秒：${h.site}`);
+      // DB 側の様子（プールを使わず別につなぐ）。中身の値は出さず、SQL の頭と待っているものだけ
+      const cl = new pg.Client({ connectionString: DATABASE_URL, ssl }); await cl.connect();
+      try {
+        const r = await cl.query(`SELECT pid, state, wait_event_type, wait_event, EXTRACT(EPOCH FROM now()-COALESCE(xact_start, query_start))::int AS sec, left(regexp_replace(query, '\\s+', ' ', 'g'), 90) AS q, pg_blocking_pids(pid) AS by
+          FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() ORDER BY sec DESC NULLS LAST LIMIT 25`);
+        for (const x of r.rows) console.warn(`[db] DB ${x.pid} ${x.state} ${x.wait_event_type || ""}:${x.wait_event || ""} ${x.sec}秒 by[${(x.by || []).join(",")}] ${x.q}`);
+      } finally { await cl.end().catch(() => {}); }
+    } catch (e) { console.warn("[db] 様子を読めませんでした", e.message); }
+  }, 30000).unref();
 
   await sq(`
     CREATE TABLE IF NOT EXISTS meetings (
