@@ -22,7 +22,9 @@ const req = createRequire(path.join(pgDir, "package.json"));
 const { PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href);
 const { PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href);
 const pgl = await PGlite.create();
-const srv = new PGLiteSocketServer({ db: pgl, port: PG_PORT, host: "127.0.0.1" }); await srv.start();
+// 同時につなげる数を増やす（2026-12-02）：集計用の細い写し（mochica_bales_facts）の用意が裏で別の接続を使うようになり、
+//   既定の数のままだと試験の接続が切られて落ちたため（ほかの試験と同じ指定。本物の PostgreSQL では起きない）
+const srv = new PGLiteSocketServer({ db: pgl, port: PG_PORT, host: "127.0.0.1", maxConnections: 20 }); await srv.start();
 
 const db = await import("../server/db.js");
 await db.initDb();
