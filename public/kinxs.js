@@ -2541,7 +2541,7 @@ function kpWireTargets(box, me) {
 }
 // ───────── PS 管理（2026-11-30 田中さん「kinXs に PS 管理のタブを作ってほしい」）─────────
 //   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
-let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "";
+let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "";
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
   if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
@@ -2560,17 +2560,26 @@ async function renderPs(force) {
   const q = _psQ.trim();
   const pick = { quote: (x) => !!x.quote, won: (x) => x.state === "won", lost: (x) => x.state === "lost", open: (x) => x.state === "open" };
   const rows = inRange.filter((x) => (!_psState || (pick[_psState] || (() => true))(x)) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)));
-  //   見積送付 → 受注（2026-11-30 田中さん）：見積を送った商談のうち、受注になった数と率
-  const quoted = inRange.filter((x) => x.quote);
-  const qWon = quoted.filter((x) => x.state === "won").length;
-  const won = inRange.filter((x) => x.state === "won");
-  const wonAmt = won.reduce((a, x) => a + x.amount, 0);
-  //   上の数字は「見積送付・受注・受注率・受注金額・進行中」の5つ（2026-12-01 田中さん「商談数もいらない」）
-  const kpi = `<div class="ps-k${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付</div><div class="v">${quoted.length}</div></div>`
-    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注</div><div class="v">${won.length}</div></div>`
-    + `<div class="ps-k"><div class="l">受注率（見積送付から）</div><div class="v">${pct(qWon, quoted.length)}</div></div>`
-    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額</div><div class="v">${yen(wonAmt)}</div></div>`
-    + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${inRange.filter((x) => x.state === "open").length}</div></div>`;
+  //   上の数字は、月を選んで「大きく＝その月」「小さく＝今期の累計」（2026-12-01 田中さん「プルダウンで月を選べて、大きい数字は当月、小さく今期累計」）
+  //   どの日で数えるか：見積送付＝見積送付日・受注と受注金額＝受注日・受注率＝その月に見積を送った商談のうち受注した割合・進行中＝その月に作った商談で今も進行中のもの
+  //   今期＝9月始まりの1年（kincall のクオーターと同じ 9・12・3・6 月区切りの4つ分）
+  const nowYm = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
+  if (!_psMonth) _psMonth = nowYm;
+  const fyStart = (ym) => { const [y, m] = ym.split("-").map(Number); return `${m >= 9 ? y : y - 1}-09`; };
+  const fy0 = fyStart(_psMonth);
+  const inM = (d0) => !!d0 && d0.slice(0, 7) === _psMonth, inFy = (d0) => !!d0 && d0.slice(0, 7) >= fy0 && d0.slice(0, 7) <= _psMonth;
+  const calc = (inP) => { const quoted = inRange.filter((x) => inP(x.quote)); const won = inRange.filter((x) => x.state === "won" && inP(x.won));
+    return { quoted: quoted.length, rate: pct(quoted.filter((x) => x.state === "won").length, quoted.length), won: won.length, amt: won.reduce((a, x) => a + x.amount, 0), open: inRange.filter((x) => x.state === "open" && inP(x.created)).length }; };
+  const cm = calc(inM), cf = calc(inFy);
+  const months = []; { let ym = nowYm; const first = (inRange.map((x) => String(x.created || "").slice(0, 7)).filter(Boolean).sort()[0]) || nowYm; for (let k = 0; k < 36 && ym >= first; k++) { months.push(ym); const [y, m] = ym.split("-").map(Number); ym = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; } if (!months.includes(_psMonth)) months.unshift(_psMonth); }
+  const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
+  const sub = (v) => `<div class="ps-sub" style="margin-top:2px">今期累計 ${v}</div>`;
+  const kpi = `<div class="ps-k${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
+    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注</div><div class="v">${cm.won}</div>${sub(cf.won)}</div>`
+    + `<div class="ps-k"><div class="l">受注率（見積送付から）</div><div class="v">${cm.rate}</div>${sub(cf.rate)}</div>`
+    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額</div><div class="v">${yen(cm.amt)}</div>${sub(yen(cf.amt))}</div>`
+    + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${cm.open}</div>${sub(cf.open)}</div>`;
+  const monthSel = `<div class="ps-bar" style="margin-bottom:6px"><select id="psMonth" class="kx-input" style="min-width:140px">${months.map((ym) => `<option value="${ym}"${ym === _psMonth ? " selected" : ""}>${ymLabel(ym)}</option>`).join("")}</select><span class="kx-sub" style="margin:0">今期＝${ymLabel(fy0)}〜${ymLabel(_psMonth)}</span></div>`;
   const group = (keyOf, label) => {
     const m = new Map();
     for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, qn: 0, w: 0, a: 0 }; o.n++; if (x.quote) o.qn++; if (x.state === "won") { o.w++; o.a += x.amount; } m.set(k, o); }
@@ -2589,11 +2598,12 @@ async function renderPs(force) {
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
-  box.innerHTML = `<div class="ps-kpi">${kpi}</div>`
+  box.innerHTML = monthSel + `<div class="ps-kpi">${kpi}</div>`
     + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     // 「DOC の担当ごと」「作成した月ごと」の表は外す（2026-12-01 田中さん「DOCの担当ごともいらない」「作成した月毎のやつはいらない」）
     + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
   box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));
+  if ($("psMonth")) $("psMonth").addEventListener("change", () => { _psMonth = $("psMonth").value; renderPs(); });
   const f = $("psFrom"), t = $("psTo"), qq = $("psQ");
   if (f) f.addEventListener("change", () => { _psFrom = f.value; renderPs(); });
   if (t) t.addEventListener("change", () => { _psTo = t.value; renderPs(); });
