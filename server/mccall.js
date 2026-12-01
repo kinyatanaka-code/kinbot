@@ -4237,7 +4237,9 @@ export function registerMcCall(app, deps) {
       const ck = apoCheck(hearing || lead.hearing, apoContact(lead, gate, b.phone), NEED_CHOICES);
       if (ck.block.length) return res.status(400).json({ error: `アポにするには、ヒアリングの必須項目を埋めてください：${ck.block.join("、")}`, missing: ck.block });
     }
-    const quote = b.callbackSource === "customer" ? clip(b.customerQuote,400).trim() : "";
+    // 担当者不在のときは相手の言葉を入れない（2026-12-01 福井さん「不在の時の架電履歴の、日時を指定した相手の言葉の入力を削除」）。
+    //   「相手が日時を指定した約束」の印は customer_quote が空でないことなので、決まった文を入れて約束の一覧・達成の数え方はそのまま効かせる
+    const quote = b.callbackSource === "customer" ? (clip(b.customerQuote,400).trim() || (outcome === "absent" ? "（担当者不在・受付で聞いた日時）" : "")) : "";
     if (b.callbackSource === "customer" && (!quote || !b.nextAt || !nextAt || nextAt <= now || !["gate","person"].includes(reach) || done))
       return res.status(400).json({error:"相手が指定した未来の再架電日時と、その発言を記録してください"});
     const callbackId = Number(b.callbackId) || null;

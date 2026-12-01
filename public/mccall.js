@@ -987,7 +987,7 @@
     }
     if (f.callbackSource === "customer" && ["gate","person"].includes(f.reach) && f.outcome !== "apo" && !f.nextAt) return false;
     if (f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" &&
-      (!f.callbackSource || (f.callbackSource === "customer" && !f.customerQuote?.trim()))) return false;
+      (!f.callbackSource || (f.callbackSource === "customer" && f.outcome !== "absent" && !f.customerQuote?.trim()))) return false;
     if (f.outcome === "callback_req" && !f.nextAt) return false;
     return true;
   }
@@ -1176,8 +1176,10 @@
     //   Chrome は右端の小さな印を押さないと開かないため。開けないブラウザでは今までどおり手で打てる）
     const source = $("mccCallbackSource");
     if (source) {
-      source.onchange = () => { f.callbackSource = source.value; f.customerQuote = ""; $("mccCallbackQuote").value = ""; $("mccQuoteLabel").hidden = source.value !== "customer"; refreshFoot(); };
-      $("mccCallbackQuote").oninput = e => { f.customerQuote = e.target.value; refreshFoot(); };
+      // 不在のときは「相手の言葉」の欄を出さない（2026-12-01 福井さん）。欄が無くても動くようにしておく
+      const quote = $("mccCallbackQuote");
+      source.onchange = () => { f.callbackSource = source.value; f.customerQuote = ""; if (quote) { quote.value = ""; $("mccQuoteLabel").hidden = source.value !== "customer"; } refreshFoot(); };
+      if (quote) quote.oninput = e => { f.customerQuote = e.target.value; refreshFoot(); };
     }
     const na = $("mccNextAt"); if (na) { na.addEventListener("click", () => { try { na.showPicker && na.showPicker(); } catch { /* 開けないときは手入力のまま */ } }); na.addEventListener("input", () => pickManual(na.value)); na.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.f.nextAt && ready()) { e.preventDefault(); record(); } }); }
     const nr = $("mccNoRetry"); if (nr) nr.addEventListener("click", () => { S.f.noRetry = true; drawCenter(); });
@@ -1589,7 +1591,7 @@
   function whenManualHtml(f) {
     const v = f.nextAt && f.nextLabel === MANUAL ? toLocalInput(f.nextAt) : "";
     return `<div class="mcc-gateform" style="margin-top:12px"><label class="mcc-field full">日時を指定して掛け直す<input type="datetime-local" id="mccNextAt" min="${toLocalInput(new Date().toISOString())}" step="300" value="${esc(v)}" /></label>
-      ${["gate","person"].includes(f.reach) ? `<label class="mcc-field full">日時を指定した人<select id="mccCallbackSource"><option value="">選択してください</option><option value="self" ${f.callbackSource==="self"?"selected":""}>自分の提案・自分の判断</option><option value="customer" ${f.callbackSource==="customer"?"selected":""}>相手が日時を指定</option></select></label><label class="mcc-field full" id="mccQuoteLabel" ${f.callbackSource==="customer"?"":"hidden"}>日時を指定した相手の言葉<input id="mccCallbackQuote" maxlength="400" value="${esc(f.customerQuote || "")}" placeholder="例：木曜の15時にもう一度お電話ください"></label>` : ""}
+      ${["gate","person"].includes(f.reach) ? `<label class="mcc-field full">日時を指定した人<select id="mccCallbackSource"><option value="">選択してください</option><option value="self" ${f.callbackSource==="self"?"selected":""}>自分の提案・自分の判断</option><option value="customer" ${f.callbackSource==="customer"?"selected":""}>相手が日時を指定</option></select></label>${f.outcome === "absent" ? "" : `<label class="mcc-field full" id="mccQuoteLabel" ${f.callbackSource==="customer"?"":"hidden"}>日時を指定した相手の言葉<input id="mccCallbackQuote" maxlength="400" value="${esc(f.customerQuote || "")}" placeholder="例：木曜の15時にもう一度お電話ください"></label>`}` : ""}
       <p class="mcc-note full" id="mccNextNote">${manualNote(f)}</p></div>`;
   }
   const MANUAL = "指定した日時";
