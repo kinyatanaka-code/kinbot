@@ -426,6 +426,47 @@ await t("相手指定だけを勤務者へ渡し、Zoom発信と合った時だ�
   assert.equal((await board(A))[0].onTime,false);
   await call(I1,"POST",`/api/mccall/logs/${promise.logId}/undo`);
 });
+// ---------- アポの必須確認を、受付で聞いた名前・かけた番号で補う（2026-12-01 Item 24） ----------
+//   server/mccall.js に apoContact が2つあり、あとの版だけが効いて、補う値が空のまま必須確認にかかっていた。
+//   関数だけの試験（dev/mchearing_check.mjs）では「記録の入口がその関数を正しく呼んでいるか」までは分からないので、本物の入口で確かめる
+await call(A, "POST", `/api/mccall/lists/${L1}/from-csv`, { rows: [1, 2].map((i) => ({ company: `株式会社 連絡先${i}`, phone: `06-3333-400${i}`, person: "担当者" })) });
+const PC = (await q(`SELECT id FROM mc_call_leads WHERE list_id=$1 AND company LIKE '%連絡先%' ORDER BY id`, [L1])).rows.map((r) => r.id);
+await q(`UPDATE mc_call_leads SET assigned_to=NULL, locked_by=NULL, done=false, gate=NULL, info=NULL, hearing=NULL WHERE id = ANY($1::int[])`, [PC]);
+const META = await call(I1, "GET", "/api/mccall/meta");
+// 27卒採用状況（Must）の4つだけ聞けている（担当者の氏名・メール・電話は、ヒアリング欄に入れていない）
+const hearReq = { target: 5, hired: 2, contact: 120, need: `困りごと：${META.needChoices.pains[0]}` };
+const tryApo = async (id, body) => {
+  await call(I1, "GET", `/api/mccall/leads/${id}?lock=1`);
+  const r = await realFetch(`${base}/api/mccall/leads/${id}/log`, { method: "POST", headers: { "content-type": "application/json", cookie: jar[I1] || "" },
+    body: JSON.stringify({ talkId: TALK, sfPick: {}, reach: "person", outcome: "apo", apoAt: new Date(Date.now() + 3 * 86400e3).toISOString(), hearing: hearReq, ...body }) });
+  return { status: r.status, ...(await r.json().catch(() => ({}))) };
+};
+const apoLogs = async (id) => +(await q(`SELECT count(*) AS n FROM mc_call_logs WHERE lead_id=$1 AND outcome='apo' AND NOT undone`, [id])).rows[0].n;
+await t("アポの必須確認：受付で聞いた名前・かけた番号・会社のメールが無いときは、今どおり止めて聞く（担当者氏名・メール・電話）", async () => {
+  await q(`UPDATE mc_call_leads SET phone='' WHERE id=$1`, [PC[0]]);   // かけた番号も残っていない会社
+  const r = await tryApo(PC[0], {});
+  assert.equal(r.status, 400, JSON.stringify(r));
+  for (const x of ["担当者氏名", "担当者メール", "担当者電話"]) assert.ok((r.missing || []).includes(x), `${x} を聞いていない：${JSON.stringify(r.missing)}`);
+  assert.equal(await apoLogs(PC[0]), 0, "止めたのに記録が残っている");
+});
+await t("アポの必須確認：今回の記録で受付から聞いた名前・今回かけた番号・直した会社のメールで補われ、アポを記録できる", async () => {
+  await q(`UPDATE mc_call_leads SET info='{"email":"saiyo@example.co.jp"}' WHERE id=$1`, [PC[0]]);
+  // 名前だけ補えないとき（仮置きの「担当者」）は、名前だけ聞く
+  const ng = await tryApo(PC[0], { gate: { name: "担当者" }, phone: "06-3333-4001" });
+  assert.equal(ng.status, 400); assert.deepEqual(ng.missing, ["担当者氏名"]);
+  const r = await tryApo(PC[0], { gate: { name: "佐藤様" }, phone: "06-3333-4001" });
+  assert.equal(r.status, 200, `補われずに止まった：${JSON.stringify(r.missing || r)}`); assert.ok(r.logId);
+  assert.equal(await apoLogs(PC[0]), 1);
+  await call(I1, "POST", `/api/mccall/logs/${r.logId}/undo`);
+});
+await t("アポの必須確認：前の架電で受付から聞いてリードに残っている名前・リードの電話でも補われる", async () => {
+  await q(`UPDATE mc_call_leads SET gate='{"name":"高橋"}', info='{"contacts":[{"email":"jinji@example.co.jp"}]}' WHERE id=$1`, [PC[1]]);
+  const r = await tryApo(PC[1], {});
+  assert.equal(r.status, 200, `補われずに止まった：${JSON.stringify(r.missing || r)}`);
+  await call(I1, "POST", `/api/mccall/logs/${r.logId}/undo`);
+});
+await q(`UPDATE mc_call_leads SET done=true, locked_by=NULL WHERE id = ANY($1::int[])`, [PC]);
+
 await t("アプローチ禁止の名簿が読めない：エラーにせず、止めている理由（stop=ban）を返す", async () => {
   await q(`ALTER TABLE approach_bans RENAME TO approach_bans_test_off`);
   try {

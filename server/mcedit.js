@@ -20,7 +20,7 @@
 import { getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { notifyPerson } from "./chat.js";
 import { sfUpdateRecord } from "./salesforce.js";
-import { HEAR_KEYS, HEAR_ITEMS, cleanHearing, apoCheck, realName } from "./mchearing.js";
+import { HEAR_KEYS, HEAR_ITEMS, cleanHearing, apoCheck, apoContact } from "./mchearing.js";
 import { WHY_HUMAN, PAUSE_REASONS } from "./mccadence.js";
 
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
@@ -195,9 +195,8 @@ export function registerMcEdit(app, d) {
       if (moved && apoAt.getTime() < now.getTime() - 3600e3) return res.status(400).json({ error: "アポの日時は過去にはできません" });
       // アポに直すときも、記録のときと同じく必須のヒアリングがそろっていること（そろえずにアポにする抜け道にしない）
       if (g.outcome !== "apo") {
-        const inf = lead.info || {};
-        const ct = { name: realName(lead.gate && lead.gate.name) || realName(lead.person), mail: inf.email || ((inf.contacts || []).find((c) => c.email) || {}).email || "", tel: g.phone || lead.phone || "" };
-        const ck = apoCheck(hearing || lead.hearing, ct, NEED_CHOICES);
+        //   補う値（受付で聞いた名前・直した会社の情報・かけた番号）は、記録のときと同じ apoContact で決める
+        const ck = apoCheck(hearing || lead.hearing, apoContact(lead, null, g.phone), NEED_CHOICES);
         if (ck.block.length) return res.status(400).json({ error: `アポに直すには、ヒアリングの必須項目を埋めてください：${ck.block.join("、")}`, missing: ck.block });
       }
     }

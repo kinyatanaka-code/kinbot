@@ -86,7 +86,7 @@ import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KIN
 import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1か所で集める（SF・BALES・DOC のメールが画面に出なかったため。2026-11-24）
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
-import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
+import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -4221,11 +4221,8 @@ export function registerMcCall(app, deps) {
     res.json({ ok: true });
   }));
 
-  // ヒアリング欄の担当者の名前・メール・電話が空のときに使う値（受付で聞いた名前・直した会社の情報・かけた番号）。画面の hv と同じ順
-  function apoContact(lead, gate, phone) {
-    const inf = lead.info || {};
-    return { name: realName((gate && gate.name) || (lead.gate && lead.gate.name)) || realName(lead.person), mail: inf.email || ((inf.contacts || []).find((c) => c.email) || {}).email || "", tel: phone || lead.phone || "" };
-  }
+  // ヒアリング欄の担当者の名前・メール・電話が空のときに使う値（受付で聞いた名前・直した会社の情報・かけた番号）は
+  //   apoContact（server/mchearing.js）の name・mail・tel。前はここと下に同じ名前の関数が2つあり、下のほうだけが効いていた（2026-12-01 Item 24）
   // ---- 記録する ----
   app.post("/api/mccall/leads/:id/log", guard(async (req, res) => {
     const id = parseInt(req.params.id, 10); const b = req.body || {}; const u = me(req);
@@ -5103,15 +5100,8 @@ export function registerMcCall(app, deps) {
   // アポの先方の担当者とメール（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合があるので修正して」）。
   //   アポのヒアリングで本人に確かめた「担当者氏名」「担当者メール」を先に使う。前は受付で聞いた名前・元のデータ（BALES・CSV）の
   //   担当者とメールを使っていて、SF とも本人とも違う名前・メールが予定や FS への知らせ・商談名に出ていた。
-  //   g は mc_call_logs に mc_call_leads の person・data・gate（lead_gate）・hearing（lead_hearing）を足した行
-  function apoContact(g) {
-    const h = { ...((g && g.lead_hearing) || {}), ...((g && g.hearing) || {}) };
-    const nm = (v) => realName(String(v || "").replace(/\s*(様|さん|殿)$/, ""));
-    const person = clip(nm(h.name) || nm(g.gate && g.gate.name) || nm(g.lead_gate && g.lead_gate.name) || nm(g.person), 40);
-    const m = String(h.mail || "").normalize("NFKC").trim();
-    const email = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m) ? clip(m, 200) : pickCol(g.data, /メール|e-?mail/i);
-    return { person, email };
-  }
+  //   g は mc_call_logs に mc_call_leads の person・data・gate（lead_gate）・hearing（lead_hearing）を足した行。
+  //   中身は apoContact（server/mchearing.js）の person・email。必須確認で補う値（name・mail・tel）と同じ関数にまとめた（2026-12-01 Item 24）
   // 途中で止まったアポのやり直し（fix）で、止まった回が作った予定を探す（2026-12-01 福井さん「エーシーエ設計のカレンダーにヒアリングが入っていない」）。
   //   同じ時刻に始まり、kinbot の目印があり、題名に会社名がある予定。見つかれば作り直さず（予定が2つにならないように）本文だけ書き直す
   async function findApoEv(owner, cal, g, start) {

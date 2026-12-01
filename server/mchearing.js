@@ -139,6 +139,37 @@ export function apoCheck(h0, contact = {}, choices) {
   return { block, warn, name, mail, tel };
 }
 
+// アポの先方の担当者・メール・電話を決める、ただ1つの場所（2026-12-01 福井さん Item 24）。
+//   前は server/mccall.js に同じ名前の関数が2つあった（11/23「必須確認で補う値」と 11/30「予定・知らせに出す値」）。
+//   同じ名前だとあとに書いたほうだけが効くので、必須確認が受付で聞いた名前・かけた番号で補われなくなっていた。
+//   二度と片方が消えないよう、1つの関数が両方の値を返す形にして、ここ（試験できる所）に置く。
+//   row  ：mc_call_leads の行（person・gate・hearing・info・data・phone）か、
+//          mc_call_logs にリードの列を足した行（gate・hearing・phone は記録の値、lead_gate・lead_hearing・lead_phone はリードの値）
+//   gate ：今回の記録で受付から聞いたこと（まだ保存していない値）。無ければ省く
+//   phone：今回かけた番号。無ければ省く
+//   返す値
+//     person・email ＝ 予定・FS への知らせ・商談名・案内メールに出す値（ヒアリングで本人に確かめた値 → 受付で聞いた名前 → 元のデータ。11/30）
+//     name・mail・tel ＝ アポの必須確認（apoCheck）で、ヒアリング欄が空のときに補う値（受付で聞いた名前・直した会社の情報・かけた番号。11/23）
+export function apoContact(row, gate, phone) {
+  const r = row || {};
+  const noTag = (v, n) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
+  const nm = (v) => realName(String(v || "").replace(/\s*(様|さん|殿)$/, ""));
+  // 受付で聞いた名前：今回聞いた値 → 記録の値 → リードに残っている値。無ければ元のデータの担当者（「担当者」などの仮置きは数えない）
+  const name = nm(gate && gate.name) || nm(r.gate && r.gate.name) || nm(r.lead_gate && r.lead_gate.name) || nm(r.person);
+  const h = { ...(r.lead_hearing || {}), ...(r.hearing || {}) };
+  const person = noTag(nm(h.name) || name, 40);
+  const hm = String(h.mail || "").normalize("NFKC").trim();
+  let dataMail = "";
+  for (const [k, v] of Object.entries(r.data && typeof r.data === "object" ? r.data : {})) {
+    if (/メール|e-?mail/i.test(k) && v != null && typeof v !== "object" && String(v).trim()) { dataMail = noTag(v, 200); break; }
+  }
+  const email = isMail(hm) ? hm.slice(0, 200) : dataMail;
+  const inf = r.info || {};
+  const mail = inf.email || ((inf.contacts || []).find((c) => c && c.email) || {}).email || "";
+  const tel = phone || r.phone || r.lead_phone || "";
+  return { person, email, name, mail, tel };
+}
+
 // 記録の本文（SF の活動）に入れる行。いまの型で聞けた項目だけを並びの順に出す（前の型の項目は、その時の記録に書いてあるので繰り返さない）
 export function hearingLines(h, choices) {
   if (!h) return [];
