@@ -172,10 +172,26 @@ export function mergeCsv(data, csv) {
   return { ...data, rows: rows.concat(only), csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length } };
 }
 
+let custLoader = null;
+//   顧客リスト（SF＋CSV を重ねたもの）。顧客リストの画面がまだ用意されていない（registerMcCust の前）ときは null
+export async function custData(req) { return custLoader ? custLoader(req) : null; }
+export { id15 as custId15 };
+
 export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin }) {
   // 見られるのはダッシュボードと同じ人（MOCHICA のメンバーと管理者）。インターンはサーバーの入口で止まる
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
   const cache = { at: 0, data: null, building: null };
+  // CS のかけ先に入れるとき（server/mccall.js）も、画面と同じ一覧（SF の控え＋CSV）を使う（2026-12-01 福井さん）
+  custLoader = async (req) => {
+    if (!cache.data || Date.now() - cache.at >= TTL) {
+      if (!cache.building) cache.building = (async () => {
+        const owner = (await sfOperator().catch(() => "")) || (await sfActor(req));
+        const d = await build(sfQueryAll, sfInfo, owner); Object.assign(cache, { at: Date.now(), data: d }); return d;
+      })().finally(() => { cache.building = null; });
+      await cache.building;
+    }
+    return mergeCsv(cache.data, await csvLatest());
+  };
   app.get("/api/mochica/customers", async (req, res) => {
     try {
       if (!req.user) return res.status(401).json({ error: "ログインしてください" });

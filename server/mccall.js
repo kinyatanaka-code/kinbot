@@ -13,13 +13,14 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut } from "./db.js";
 import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
+import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
@@ -780,7 +781,7 @@ export const NEED_CHOICES = { pains: [...PAINS.map(([l]) => l), "特に困って
 // multi：1社に値が複数ある軸（text[] を返す）。「どれか」が一致すれば残す。needs：その軸を選んでいるときだけ画面に出す
 export const SEG_DIMS = {
   // どこから足したリードか（2026-11-19 福井さん「SF・BALES・SHOBO から」）。SHOBO＝CSV で SHOBO に直接入れたもの
-  origin: { label: "取り込み元", sql: `CASE c.src WHEN 'sf' THEN 'SF' WHEN 'bales' THEN 'BALES' WHEN 'csv' THEN 'SHOBO（CSV）' WHEN 'doc' THEN 'DOC' ELSE c.src END`, order: ["SF", "BALES", "SHOBO（CSV）", "DOC"] },
+  origin: { label: "取り込み元", sql: `CASE c.src WHEN 'sf' THEN 'SF' WHEN 'bales' THEN 'BALES' WHEN 'csv' THEN 'SHOBO（CSV）' WHEN 'doc' THEN 'DOC' WHEN 'cust' THEN '顧客リスト（CS）' ELSE c.src END`, order: ["SF", "BALES", "SHOBO（CSV）", "DOC", "顧客リスト（CS）"] },
   list: { label: "リスト", sql: `COALESCE((SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id), '（不明）')`, poolOnly: true },
   source: { label: "リード元", sql: `COALESCE(NULLIF(c.seg->>'source',''),'（未記録）')` },
   stage: { label: "ステージ（BALES・SF・DOC）", sql: `COALESCE(NULLIF(c.seg->>'stage',''),'なし')` },
@@ -968,8 +969,24 @@ export function registerMcCall(app, deps) {
         g.cross_from ? `部署をまたいだ架電（${g.cross_from} のリード）` : "", extra].filter(Boolean).join("\n") };
   }
   async function sfWrite(req, logId) {
-    const g = (await P().query(`SELECT g.*, c.sf_lead_id FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
+    const g = (await P().query(`SELECT g.*, c.sf_lead_id, c.src AS lead_src, c.sf_acct_id FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || g.undone || (g.sf_task_id && g.sf_fill_done)) return;
+    // 顧客リスト（CS）の会社は SF のリードを作らない・書かない。活動だけ取引先に残す（2026-12-01 福井さん「SF のリードは作らない」）
+    if (g.lead_src === "cust") {
+      if (g.sf_task_id) return;
+      if (!/^001[0-9A-Za-z]{12,15}$/.test(String(g.sf_acct_id || ""))) { await P().query(`UPDATE mc_call_logs SET sf_err='nolead' WHERE id=$1`, [logId]); return; }
+      try {
+        const owner = await sfActor(req);
+        const d = new Date(new Date(g.created_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+        const t = await createTask(owner, { WhatId: g.sf_acct_id, Type: "Call", Status: "完了", ActivityDate: d, ...taskFields(g, await nameMap(), "顧客リスト（CS）からの架電") });
+        if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
+        await P().query(`UPDATE mc_call_logs SET sf_task_id=$2, sf_err=NULL, sf_fill_done=true WHERE id=$1`, [logId, t.id]);
+      } catch (e) {
+        console.error("[mccall] 顧客リストの活動を SF の取引先に書けませんでした", logId, e.message);
+        await P().query(`UPDATE mc_call_logs SET sf_err=$2 WHERE id=$1`, [logId, String(e.message).slice(0, 300)]).catch(() => {});
+      }
+      return;
+    }
     if (!g.sf_lead_id || !/^00Q[0-9A-Za-z]{12,15}$/.test(g.sf_lead_id)) {
       await P().query(`UPDATE mc_call_logs SET sf_err='nolead' WHERE id=$1`, [logId]); return;
     }
@@ -2183,6 +2200,70 @@ export function registerMcCall(app, deps) {
     res.json({ ok: true, total, read: recs.length, added, banned, dup, bad, nokey, examples: ex.list });
   }));
 
+  // ---- 顧客リストを CS のかけ先に入れる（2026-12-01 福井さん「CS のかけ先に顧客リストを架けられるように」） ----
+  //   ・入れ先：リスト「CS：顧客リスト」（無ければ作る）。かける人＝メンバー管理で MOCHICA の役割が CS の人（前から入っている人は外さない）
+  //   ・選び方：顧客リストの画面で、SF と CSV の両方にある会社・SF だけの会社（今の有効ユーザー）・CSV だけの会社から、管理者が選ぶ
+  //     （顧客リストがまだ正確でないので、まとめて入れずに1社ずつ外せるように）
+  //   ・新規営業のリードとは別に持つ（src='cust'）。同じ会社が昔のリードとして MOCHICALL にいても入れる（重複の鍵には登録しない＝新規営業の取り込みを邪魔しない）
+  //   ・SF にはリードを作らない（立ち上げ・自動の結びつけの対象から外す）。活動は取引先に書く（sfWrite）。アポは山田・山下の空いているほうへ（afterApo）
+  //   ・アプローチ禁止の会社は入れない（「かける」でも毎回はじく）。電話は SF の取引先 → 無ければ MOCHICALL にいる同じ会社のリードの番号を使う
+  //   ・入れたリードの企業調査は、今までのリードと同じく「かける」に出たときに無料の検索でする（AI・有料の API は増やさない）
+  const CS_LIST = "CS：顧客リスト";
+  async function csMembers() {
+    const ms = await listMembers().catch(() => []);
+    return ms.filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA") && memberRolesFor(m, "MOCHICA").includes("cs"))
+      .map((m) => ({ email: String(m.email).toLowerCase(), name: m.name || m.email }));
+  }
+  async function csList() { return (await P().query(`SELECT id, name, members FROM mc_call_lists WHERE name=$1 AND NOT closed ORDER BY id LIMIT 1`, [CS_LIST])).rows[0] || null; }
+  app.get("/api/mccall/cs-cust", adminOnly(async (req, res) => {
+    const [l, cs, ap] = await Promise.all([csList(), csMembers(), csClosers()]);
+    const have = l ? (await P().query(`SELECT src_key, company FROM mc_call_leads WHERE list_id=$1 AND src='cust'`, [l.id])).rows : [];
+    res.json({ ok: true, list: l ? { id: l.id, name: l.name, n: have.length } : null, listName: CS_LIST, cs: cs.map((m) => m.name), apoTo: ap.map((m) => m.name),
+      haveIds: have.filter((r) => r.src_key.startsWith("sf:")).map((r) => r.src_key.slice(3)), haveNames: have.filter((r) => r.src_key.startsWith("csv:")).map((r) => r.company) });
+  }));
+  app.post("/api/mccall/cs-cust", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const ids = new Set((Array.isArray(b.ids) ? b.ids : []).map((x) => String(x || "").slice(0, 15)).filter((x) => /^001[0-9A-Za-z]{12}$/.test(x)));
+    const csvNames = new Set((Array.isArray(b.names) ? b.names : []).map((x) => normCompanyKey(String(x || ""))).filter(Boolean));
+    if (!ids.size && !csvNames.size) return res.status(400).json({ error: "入れる会社が選ばれていません。チェックを付けてからもう一度押してください" });
+    if (ids.size + csvNames.size > 20000) return res.status(400).json({ error: "一度に入れられるのは2万社までです" });
+    const data = await custData(req);
+    if (!data) return res.status(503).json({ error: "顧客リストを読めませんでした。顧客リストの画面を開いてから、もう一度押してください" });
+    // 選んだ会社を、サーバーの顧客リストで確かめてから入れる（画面から届いた名前・番号をそのまま使わない）
+    const pick = [];
+    for (const r of data.rows || []) {
+      if (r.src === "csv") { const k = normCompanyKey(r.name); if (k && csvNames.has(k)) { pick.push({ r, key: `csv:${(r.csvRow && r.csvRow.sfid) || k}` }); csvNames.delete(k); } }
+      else if (ids.has(custId15(r.id))) { pick.push({ r, key: `sf:${custId15(r.id)}` }); ids.delete(custId15(r.id)); }
+    }
+    if (!pick.length) return res.status(400).json({ error: "選んだ会社が顧客リストに見つかりませんでした。顧客リストを読み直してから選び直してください" });
+    await banListOrStop();
+    const cs = await csMembers();
+    let l = await csList();
+    if (!l) l = (await P().query(`INSERT INTO mc_call_lists (name, note, members, created_by) VALUES ($1,$2,$3,$4) RETURNING id, name, members`,
+      [CS_LIST, "顧客リスト（今の MOCHICA のお客様）から選んで入れた会社。CS の人がかける。アポは山田・山下の空いているほうへ。SF にはリードを作らず、取引先に活動を残す", cs.map((m) => m.email), me(req)])).rows[0];
+    else { const mem = [...new Set([...(l.members || []).map((x) => String(x).toLowerCase()), ...cs.map((m) => m.email)])]; await P().query(`UPDATE mc_call_lists SET members=$2 WHERE id=$1`, [l.id, mem.slice(0, 200)]); }
+    // 電話の無い会社は、MOCHICALL にいる同じ会社（会社名の鍵が同じ）のリードの番号を使う
+    const noTel = [...new Set(pick.filter((x) => !digits(x.r.phone)).map((x) => companyKey(x.r.name)).filter((k) => k.length >= 2))];
+    const telOf = new Map(noTel.length ? (await P().query(`SELECT DISTINCT ON (split_part(x.k, '|', 1)) split_part(x.k, '|', 1) AS co, c.phone FROM mc_lead_keys x JOIN mc_call_leads c ON c.id = x.lead_id
+      WHERE x.kind = 'tel' AND split_part(x.k, '|', 1) = ANY($1) AND COALESCE(c.phone, '') <> '' AND c.src <> 'cust' ORDER BY split_part(x.k, '|', 1), c.id DESC`, [noTel])).rows.map((x) => [x.co, x.phone]) : []);
+    const ST = { active: "有効", overdue: "更新日を過ぎた", cancel: "解約（キャンセル）", churn: "解約（99：解約）", none: "1年以上受注・更新なし", csv: "CSV だけ（SF に無い）" };
+    let added = 0, have = 0, banned = 0, notel = 0; const bannedEx = [];
+    for (const { r, key } of pick) {
+      const phone = clip(r.phone || telOf.get(companyKey(r.name)) || "", 40);
+      if (await approachBanHitLead({ company: r.name, phone })) { banned++; if (bannedEx.length < 5) bannedEx.push(r.name); continue; }
+      if (!digits(phone)) notel++;
+      const d = { "顧客の状態": ST[r.state] || "", "SF の担当": r.owner || "", "業種": r.industry || "", "従業員数": r.emp != null ? String(r.emp) : "", "所在地": [r.pref, r.city].filter(Boolean).join(" "),
+        "取引開始": r.since || "", "次の更新": r.renew || "", "直近の受注": r.won ? `${r.won}（${r.wonType || ""}）` : "", "Web": r.web || "", "CSV の状態": (r.csvRow && r.csvRow.status) || "" };
+      //   入れ済みの会社は、電話が空のときだけ番号を足す（SF の取引先に電話を入れてから選び直した分。ほかの値・架電の記録は触らない）
+      const x = await P().query(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, sf_acct_id, data) VALUES ($1,'cust',$2,$3,$4,$5,$6)
+        ON CONFLICT (list_id, src, src_key) DO UPDATE SET phone = COALESCE(NULLIF(mc_call_leads.phone, ''), EXCLUDED.phone) RETURNING (xmax = 0) AS fresh`,
+        [l.id, key, clip(r.name, 200), phone || null, r.id && /^001/.test(r.id) ? String(r.id).slice(0, 18) : null, Object.fromEntries(Object.entries(d).filter(([, v]) => v))]);
+      if (x.rows[0] && x.rows[0].fresh) added++; else have++;
+    }
+    console.log(`[mccall] 顧客リストを CS のかけ先（リスト${l.id}）へ：選んだ ${pick.length}・入れた ${added}・入れ済み ${have}・禁止 ${banned}・電話なし ${notel} by ${me(req)}`);
+    res.json({ ok: true, listId: l.id, listName: CS_LIST, picked: pick.length, added, have, banned, bannedEx, notel, cs: cs.map((m) => m.name) });
+  }));
+
   // ---- SF の過去失注（失注日が 2026年2月まで）を MOCHICALL に入れる（2026-12-01 福井さん 第2段 Item 20③） ----
   //   失注から9か月以上たった会社は、採用の時期が一巡して、また話を聞いてもらえる見込みがある（リード元「失注リサイクル」のアポ率 4.17% は平均の約4倍）。
   //   ・対象：SF の MOCHICA のリード（コンバート前・SF のアプローチ禁止なし。「SF から足す」と同じ sfLeadWhere）のうち、失注日（LostOpp_lostdate__c）が 2026-02-28 まで
@@ -3308,7 +3389,8 @@ export function registerMcCall(app, deps) {
       const bm = await balesMain();
       if (bm) { ownMe = await todayOwnerOf(u, bm); if (ownMe || !isAdmin(req)) ownIdx = await mcBalesOwnerIndex(bm.listKey, bm.col); }
     } catch (e) { console.warn("[mccall] BALES の所有者を読めませんでした（所有者で外さずに出します）", e.message); }
-    const cand = cand0.filter((r) => !approachBanHitLeadSync(r) && !mcOwnedByOther(ownIdx, ownMe, r));
+    //   顧客リスト（CS）の会社は、BALES の新規営業の持ち主ではなく CS がかけるので、持ち主では外さない（2026-12-01 福井さん）
+    const cand = cand0.filter((r) => !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r)));
     // 掛け直しの約束・時刻が来た掛け直し（tier 0・1）と調べ終わった会社を前に、まだ調べていない会社を後ろに
     //   掛け直し（tier 0・1）より後ろは、アポ確率の高い順（rankQueue の中で並べる。2026-11-27 オーナー「優先度を外し、並びはアポ確率で」）
     const ranked = rankQueue(cand);
@@ -3541,7 +3623,7 @@ export function registerMcCall(app, deps) {
       const t = (await P().query(`SELECT t.company, t.person, t.phone, t.email, t.industry, t.stage, t.status, t.memo, t.assigned_to, l.name AS list_name
         FROM call_targets t LEFT JOIN call_lists l ON l.id=t.list_id WHERE t.id=$1`, [parseInt(lead.src_key, 10)]).catch(() => ({ rows: [] }))).rows[0];
       if (t) data = { ...t, assigned_to: names.get(String(t.assigned_to || "").toLowerCase()) || t.assigned_to };
-    } else if (lead.src === "csv" || lead.src === "sf") {
+    } else if (lead.src === "csv" || lead.src === "sf" || lead.src === "cust") {
       // SF から足したリードは、足したときの SF の中身を data に持っている（_ で始まる中の項目は画面に出さない）
       data = Object.fromEntries(Object.entries(lead.data || {}).filter(([k]) => !k.startsWith("_")));
     }
@@ -4330,7 +4412,7 @@ export function registerMcCall(app, deps) {
     } else if (lead.src === "doc") {
       const t = (await P().query(`SELECT email FROM call_targets WHERE id=$1`, [parseInt(lead.src_key, 10)]).catch(() => ({ rows: [] }))).rows[0];
       if (t) data = t;
-    } else if (lead.src === "sf") data = lead.data || {};
+    } else if (lead.src === "sf" || lead.src === "cust") data = lead.data || {};
     if (!withMails) return { lead, data, sf };
     // CSV の中身は data に入れない（重複の鍵の作り直しなど、ほかの使い道の動きを変えないため）。メールを探すときだけ見る
     const sm = await sfMailOf(req, lead, sf);
@@ -4726,6 +4808,34 @@ export function registerMcCall(app, deps) {
     return ms.filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA") && (m.roles || []).includes("closer"))
       .map((m) => ({ email: String(m.email).toLowerCase(), name: m.name || m.email, team: teamOf(m, ms) }));
   }
+  // 顧客リスト（CS）でとったアポの担当（2026-12-01 福井さん「採ったアポは山田か山下のカレンダーの空きを参照」）。
+  //   FS（クローザー）ではなく、この2人の空きで日程を出し、空いているほうに入れる（両方空いていれば、くじでどちらか）。
+  //   名前は設定 mcCsApoNames で変えられる。メンバー管理の名前（空白を除く）がフルネームで合う人を先に、いなければ苗字で合う人を使う
+  const CS_APO_NAMES = ["山田光治", "山下彩"];
+  async function csClosers() {
+    const [ms, st] = await Promise.all([listMembers().catch(() => []), getSettings().catch(() => ({}))]);
+    const want = Array.isArray(st.mcCsApoNames) && st.mcCsApoNames.length ? st.mcCsApoNames : CS_APO_NAMES;
+    const live = ms.filter((m) => m.email && m.active !== false);
+    const nk = (v) => String(v || "").replace(/[\s　]+/g, "");
+    const out = [];
+    for (const w of want.map(nk).filter(Boolean)) {
+      const full = live.filter((m) => nk(m.name) === w);
+      const fam = full.length ? full : live.filter((m) => nk(m.name).startsWith(w.slice(0, 2)) && (m.businesses || []).includes("MOCHICA"));
+      for (const m of fam.slice(0, 1)) if (!out.some((x) => x.email === String(m.email).toLowerCase())) out.push({ email: String(m.email).toLowerCase(), name: m.name || m.email, team: "" });
+    }
+    return out;
+  }
+  //   リードが顧客リスト（CS）のものか。日程の候補・アポのあとの流れで、担当の候補を切り替えるのに使う
+  async function isCustLead(id) {
+    const n = parseInt(id, 10); if (!(n > 0)) return false;
+    return ((await P().query(`SELECT src FROM mc_call_leads WHERE id=$1`, [n])).rows[0] || {}).src === "cust";
+  }
+  //   空いている人から1人（空いている人がいなければ予定が重なる印を付けて先頭の人。アポを落とさない）
+  function pickCs(closers, okMap, rnd = Math.random) {
+    const free = closers.filter((c) => okMap.get(c.email) === true);
+    if (free.length) return { ...free[Math.min(free.length - 1, Math.floor(rnd() * free.length))] };
+    return closers.length ? { ...closers[0], conflict: true } : null;
+  }
   // 架電している人（IS）のチーム。分からない人は ""（今までどおり FS 全員から選ぶ）
   //   福井さんは餌取・斎藤のどちらかへランダムに振るので、日程の候補は両チームの FS を出す（チーム ""）（2026-11-27）
   async function mySetterOf(req) {
@@ -4772,9 +4882,17 @@ export function registerMcCall(app, deps) {
   // 画面の「対象」に出すもの：自分のチームと、そのチームの FS（チームが分からない人は FS 全員）
   const teamInfo = (members, team) => ({ team: teamLabel(team), members: (team && members.some((m) => m.team === team) ? members.filter((m) => m.team === team) : members).map((m) => m.name) });
   // おすすめ：翌営業日から2週間、平日 10〜18時の1時間枠。空いている人の多い日を週ごとに3日、その日の午前・午後で一番空いている枠を1つずつ
-  app.get("/api/mccall/slots", guard(async (req, res) => {
+  //   lead＝いま開いている会社。顧客リスト（CS）の会社なら、山田・山下の空きで出す（チーム分けはしない）
+  async function slotPeople(req) {
+    if (await isCustLead(req.query.lead).catch(() => false)) return { members: await csClosers(), team: "", cs: true };
     const [members, team] = await Promise.all([mcClosers(), myTeamOf(req)]);
-    if (!members.length) return res.json({ ok: true, slots: [], members: [], reason: "MOCHICA のクローザーが決まっていません。設定 → メンバー管理で、事業 MOCHICA・役割 クローザーを付けてください" });
+    return { members, team, cs: false };
+  }
+  const noPeople = (cs) => (cs ? "顧客リストのアポを入れる人（山田さん・山下さん）がメンバー管理に見つかりません。設定 → メンバー管理で名前とメールを確かめてください"
+    : "MOCHICA のクローザーが決まっていません。設定 → メンバー管理で、事業 MOCHICA・役割 クローザーを付けてください");
+  app.get("/api/mccall/slots", guard(async (req, res) => {
+    const { members, team, cs } = await slotPeople(req);
+    if (!members.length) return res.json({ ok: true, slots: [], members: [], cs, reason: noPeople(cs) });
     const now = Date.now(); const busy = await busyOf(req, members, new Date(now).toISOString(), new Date(now + 16 * 86400e3).toISOString());
     if (!busy) return res.json({ ok: true, slots: [], ...teamInfo(members, team), reason: "カレンダーの空きを読めませんでした。自分かクローザーの Google 連携を確かめてください" });
     const today = jstDayStart(new Date(now)).getTime(); const days = [];
@@ -4790,14 +4908,14 @@ export function registerMcCall(app, deps) {
       if (s) out.push({ ...slotOut(s.t, s.free, members.length, team), week: d.week });   // 画面で「1週目・2週目」に分けて出すため
     }
     out.sort((a, b) => new Date(a.at) - new Date(b.at));
-    res.json({ ok: true, slots: out.slice(0, 12), ...teamInfo(members, team), unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
+    res.json({ ok: true, slots: out.slice(0, 12), ...teamInfo(members, team), cs, unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
   }));
   // 選んだ1日の空き（30分きざみ・9〜19時・商談の長さ分まるごと空いている人）
   app.get("/api/mccall/slots/day", guard(async (req, res) => {
     const date = String(req.query.date || ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "日付が正しくありません" });
     const mins = Math.max(15, Math.min(240, parseInt(req.query.minutes, 10) || 60));
-    const [members, team] = await Promise.all([mcClosers(), myTeamOf(req)]);
-    if (!members.length) return res.json({ ok: true, slots: [], reason: "MOCHICA のクローザーが決まっていません" });
+    const { members, team, cs } = await slotPeople(req);
+    if (!members.length) return res.json({ ok: true, slots: [], cs, reason: noPeople(cs) });
     const day = Date.parse(`${date}T00:00:00+09:00`);
     const busy = await busyOf(req, members, new Date(day).toISOString(), new Date(day + 86400e3).toISOString());
     if (!busy) return res.json({ ok: true, slots: [], reason: "カレンダーの空きを読めませんでした" });
@@ -4805,7 +4923,7 @@ export function registerMcCall(app, deps) {
     for (let t = day + 9 * 3600e3; t + mins * 60e3 <= day + 19 * 3600e3; t += 30 * 60e3) {
       if (t < Date.now() + 30 * 60e3) continue; const free = freeAt(busy, members, t, mins); if (free.length) out.push(slotOut(t, free, members.length, team));
     }
-    res.json({ ok: true, slots: out, ...teamInfo(members, team), unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
+    res.json({ ok: true, slots: out, ...teamInfo(members, team), cs, unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
   }));
   // ===== アポ獲得のあとの流れ（2026-11-23 福井さん「kincall のアポ後の流れを MOCHICALL にも・チーム制で FS に渡す」）=====
   //   kincall（server/index.js の createApoFromKincall → autoAssignOne → createApoInvite）と同じ順で、MOCHICA の表と人だけで回す：
@@ -4930,24 +5048,27 @@ export function registerMcCall(app, deps) {
     return { person, email };
   }
   async function afterApo(req, logId) {
-    const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, l.name AS list_name
+    const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src, l.name AS list_name
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || !g.apo_at || g.outcome !== "apo") return null;
     const setter = String(g.caller || "").toLowerCase();
     // MOCHICALL の候補は1時間枠（/api/mccall/slots と同じ）。担当 FS が決まったら、その人の長さ（fsApoMin）に直す
     const start = new Date(g.apo_at), end60 = new Date(start.getTime() + 60 * 60e3);
-    const [names, closers, mySetter, st] = await Promise.all([nameMap(), mcClosers(), mySetterOf(req), getSettings().catch(() => ({}))]);
+    //   顧客リスト（CS）のアポは FS ではなく山田・山下のどちらか（空いているほう）へ（2026-12-01 福井さん）
+    const cs = g.lead_src === "cust";
+    const [names, closers, mySetter, st] = await Promise.all([nameMap(), cs ? csClosers() : mcClosers(), cs ? { team: "", random: false } : mySetterOf(req), getSettings().catch(() => ({}))]);
     const myTeam = mySetter.team;
     const setterName = names.get(setter) || setter;
-    const flow = { at: new Date().toISOString(), team: teamLabel(myTeam), warn: [] };
+    const flow = { at: new Date().toISOString(), team: cs ? "顧客リスト（CS）" : teamLabel(myTeam), warn: [], ...(cs ? { cs: true } : {}) };
     // 1) 担当の FS
     let busy = null; try { busy = closers.length ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
     const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
-    const fs = mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam);
+    const fs = cs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam);
     const end = new Date(start.getTime() + (fs ? fsApoMin(fs) : 60) * 60e3);   // 予定・知らせ・案内メールは担当 FS の長さで
     if (fs) flow.fs = { email: fs.email, name: fs.name, team: teamLabel(fs.team), other: !!fs.other, conflict: !!fs.conflict, random: !!fs.random };
     if (fs && fs.random) flow.team = `ランダム→${teamLabel(fs.team) || "チームなし"}`;   // 予定の【アポ獲得】に、くじで決めたチームを出す
-    else flow.warn.push(closers.length ? "担当の FS を決められませんでした（あなたのチームが決まっておらず、この時間に空いている FS もいません）。管理者に伝えてください"
+    //   担当が決まらなかったときだけ知らせる（前は担当が決まっても、くじでなければこの知らせが出ていた。2026-12-01 直す）
+    if (!fs) flow.warn.push(cs ? noPeople(true) : closers.length ? "担当の FS を決められませんでした（あなたのチームが決まっておらず、この時間に空いている FS もいません）。管理者に伝えてください"
       : "MOCHICA の FS（クローザー）が決まっていません。設定 → メンバー管理で、事業 MOCHICA・役割 クローザーを付けてください");
     if (fs && fs.other) flow.warn.push(`あなたのチームの FS がこの時間に空いていないため、他チームの ${fs.name}さんにお願いしました`);
     if (fs && fs.conflict) flow.warn.push(`${fs.name}さんはこの時間に予定があります（またはカレンダーを読めませんでした）。${fs.name}さんに日程の調整を頼んでください`);
@@ -5509,10 +5630,12 @@ export function registerMcCall(app, deps) {
   }
   async function sfLaunchRun(logId, { dryRun = false, by = "" } = {}) {
     const g = (await P().query(`SELECT g.id, g.caller, g.outcome, g.undone, g.apo_at, g.apo_flow, g.sf_launch, g.hearing, g.gate, g.memo, g.created_at,
-        c.company, c.person, c.sf_lead_id, c.hearing AS lead_hearing, c.gate AS lead_gate,
+        c.company, c.person, c.sf_lead_id, c.hearing AS lead_hearing, c.gate AS lead_gate, c.src AS lead_src,
         c.phone, c.data, c.info, c.seg, c.research->'sources' AS sources, c.research->>'site' AS rsite, c.research->>'location' AS rloc
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || g.undone || g.outcome !== "apo") return { ok: false, skip: true, reason: "このアポの記録は見つからないか、取り消されています" };
+    //   顧客リスト（CS）のアポは今のお客様との打ち合わせなので、新規の商談を立ち上げない（2026-12-01 福井さん）。知らせも送らない
+    if (g.lead_src === "cust") return { ok: false, skip: true, reason: "顧客リスト（CS）のアポは SF の商談を立ち上げません（取引先に活動だけ残します）" };
     if (g.sf_launch && g.sf_launch.ok) return { ...g.sf_launch, done: true };
     const f = g.apo_flow || {};
     const auto = !by;

@@ -97,7 +97,8 @@ export function judgeLink(t, idx, byId) {
 // ---- 調べる ----
 const BJOIN = `LEFT JOIN mochica_bales_rows b ON c.src='bales' AND b.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND b.row_key = regexp_replace(c.src_key, '^.*[|]', '')`;
 async function leadRows(leadIds) {
-  const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed"];
+  //   顧客リスト（CS）の会社は SF の取引先につないであるので、昔のリードに結びつけ直さない（結びつくと商談の立ち上げに回るため。2026-12-01）
+  const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed", "c.src <> 'cust'"];
   if (leadIds) { p.push(leadIds); w.push(`c.id = ANY($1::int[])`); }
   const sel = `SELECT c.id, c.company, c.phone, c.info, c.gate, c.data, c.src, c.done, c.sf_lead_id, c.sf_acct_id, (c.sfx ? '_missing') AS missing, (c.sfx IS NOT NULL AND NOT (c.sfx ? '_missing')) AS sfx_read, l.name AS list, ok.sig AS ok_sig`;
   const from = `FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id LEFT JOIN mc_sf_link_ok ok ON ok.lead_id = c.id`;

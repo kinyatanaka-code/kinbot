@@ -333,7 +333,8 @@ const OWN = /(^|[@.])(neo-career|c-career|neocareer)\./i;
 function pickData(d, re, ok = () => true) { for (const [k, v] of Object.entries(d || {})) if (v != null && typeof v !== "object" && re.test(k) && String(v).trim() && ok(String(v).trim())) return String(v).trim(); return ""; }
 // 立ち上げの対象：SF のリードと結びついていない（取引先にも結びつけていない）、重複で止めていない、閉じていないリストのリード
 async function launchTargets(leadIds) {
-  const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed", "(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q')", "c.sf_acct_id IS NULL"];
+  //   顧客リスト（CS）の会社は今のお客様なので、SF にリードを作らない（2026-12-01 福井さん）
+  const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed", "(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q')", "c.sf_acct_id IS NULL", "c.src <> 'cust'"];
   if (leadIds) { p.push(leadIds); w.push(`c.id = ANY($${p.length}::int[])`); }
   const sel = `SELECT c.id, c.src, c.company, c.phone, c.person, c.info, c.gate, c.data, c.seg, c.done, c.research->>'biz' AS biz, l.name AS list, l.lead_source`;
   try { return (await P().query(`${sel}, b.data AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id ${BALES_JOIN} WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }

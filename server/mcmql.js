@@ -144,6 +144,9 @@ export function hiresLow(v) {
 // 戻り値：{ v, ok, why:[理由], until, src, p:{並びの点の材料}, at }
 //   until：時間がたてば外れる理由（M9）だけのとき、その日時。その日時を過ぎれば「かける」に出る（夜の読み直しを待たない）
 export function mqlOf(x = {}, now = new Date()) {
+  // 顧客リスト（CS がかける今のお客様）は新規営業の MQL の決まりで外さない（2026-12-01 福井さん「CS のかけ先に顧客リストを」）。
+  //   お客様は SF で「商談中・取引先あり」などに当たって全部外れてしまうため。アプローチ禁止は「かける」の名簿で毎回はじく
+  if (x.src === "cust") return { v: MQL_V, ok: true, why: [], until: null, src: null, p: {}, at: now.toISOString() };
   const S = x.sfx && !x.sfx._missing ? x.sfx : null;
   const why = [];
   // M1：アプローチ禁止（名簿でも毎回はじいているが、理由が分かるように印にも残す）

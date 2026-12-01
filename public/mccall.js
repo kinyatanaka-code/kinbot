@@ -1149,7 +1149,7 @@
     const bn = $("mccBanNow"); if (bn) bn.addEventListener("click", banDialog);
     const cn = $("mccConnect"); if (cn) cn.addEventListener("click", () => connect(true));
     if (showSlots) bindSlots($("mccSlots"));
-    if (showSlots && !S.slots) loadSlots();
+    if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKind())) loadSlots();
     $("mccRec").addEventListener("click", record);
     // 発信したら受付の段階へ。日程の候補もこの時点で裏で読んでおく（担当者につながったらすぐ出せるように）
     const dial = $("mccDial"); if (dial) dial.addEventListener("click", () => { S.f.phone = ph; if (!S.f.dialed) { S.f.dialed = true; S.f.dialAt = Date.now(); paceTick(); S.f.talkManual = null; loadSlots(); setTimeout(() => { drawCenter(); drawTalk(); drawWork(); }, 0); } });
@@ -1665,10 +1665,13 @@
   // ---- アポのおすすめ日時（MOCHICA のクローザーの空きから）（2026-11-17）----
   //   一度読んだら5分は使い回す（会社ごとに読み直すとカレンダーを何度も読んで遅くなるため）
   const toLocalInput = (iso) => { const d = new Date(iso); const p2 = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+  //   顧客リスト（CS）の会社は、FS ではなく山田・山下の空きで出す（2026-12-01）。どちらの空きかで控えを分ける
+  const slotKind = () => (S.d && S.d.lead && S.d.lead.src === "cust" ? "cs" : "");
+  const slotQ = (sep) => (slotKind() ? `${sep}lead=${encodeURIComponent(S.d.lead.id)}` : "");
   async function loadSlots() {
-    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots) return;
-    S.slots = { loading: true }; drawSlotsBox();
-    try { const j = await api("/api/mccall/slots"); S.slots = j; S.slotsAt = Date.now(); }
+    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots && S.slotsKind === slotKind()) return;
+    S.slots = { loading: true }; S.slotsKind = slotKind(); drawSlotsBox();
+    try { const j = await api(`/api/mccall/slots${slotQ("?")}`); S.slots = j; S.slotsAt = Date.now(); }
     catch (e) { S.slots = { error: e.message }; }
     drawSlotsBox();
   }
@@ -1678,17 +1681,18 @@
     f.slotDay = date;
     f.dayOut = null;
     S.dayCache = S.dayCache || new Map();
-    const hit = date && S.dayCache.get(date);
+    const ck = `${slotKind()}|${date}`;
+    const hit = date && S.dayCache.get(ck);
     if (hit && Date.now() - hit.at < 5 * 60e3) f.dayOut = hit.d;
     drawSlotTimes();
     if (!date || f.dayOut) return;
     const pending = f.dayOut = { loading: true };
     let d;
     try {
-      d = await api(`/api/mccall/slots/day?date=${encodeURIComponent(date)}`);
+      d = await api(`/api/mccall/slots/day?date=${encodeURIComponent(date)}${slotQ("&")}`);
     } catch (e) { d = { error: e.message }; }
     if (f !== S.f || f.dayOut !== pending) return;
-    if (!d.error) S.dayCache.set(date, { at: Date.now(), d });
+    if (!d.error) S.dayCache.set(ck, { at: Date.now(), d });
     f.dayOut = d;
     drawSlotTimes();
   }

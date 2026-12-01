@@ -83,6 +83,89 @@
     try { await sendCsv({ off: true }); S.data = null; await view(false); } catch (e) { alert("やめられませんでした：" + e.message); }
   }
 
+  // ── CS のかけ先に入れる（2026-12-01 福井さん「CS のかけ先に顧客リストを架けられるように」）
+  //   顧客リストがまだ正確でないので、SF と CSV の両方にある会社・SF だけの会社・CSV だけの会社に分けて見せ、1社ずつ外せるようにする。
+  //   SF の会社は今の有効ユーザーだけを出す（解約・更新切れは CS がかける先にしない）。入れ先は MOCHICALL のリスト「CS：顧客リスト」
+  async function csApi(method, body) {
+    const r = await fetch("/api/mccall/cs-cust", { method, credentials: "include", headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 403) throw new Error("CS のかけ先に入れられるのは MOCHICALL の管理者だけです");
+    if (!r.ok) throw new Error(j.error || `通信に失敗しました（${r.status}）`);
+    return j;
+  }
+  async function csDialog() {
+    if (!S.data) return;
+    let info;
+    try { info = await csApi("GET"); } catch (e) { alert(e.message); return; }
+    const rows = S.data.rows || [], hasCsv = !!S.data.csv;
+    const haveId = new Set((info.haveIds || []).map((x) => String(x).slice(0, 15))), haveNm = new Set(info.haveNames || []);
+    const isIn = (r) => (r.src === "csv" ? haveNm.has(r.name) : haveId.has(String(r.id).slice(0, 15)));
+    const G = [
+      { k: "both", label: "SF と CSV の両方にある", sub: "今の有効ユーザー", rows: rows.filter((r) => r.src !== "csv" && r.inCsv && r.active) },
+      { k: "sf", label: hasCsv ? "SF だけにある（CSV に無い）" : "SF の会社", sub: "今の有効ユーザー", rows: rows.filter((r) => r.src !== "csv" && !r.inCsv && r.active) },
+      { k: "csv", label: "CSV だけにある（SF に無い）", sub: "SF に取引先が無いので、活動は SF に残りません", rows: rows.filter((r) => r.src === "csv") },
+    ].filter((g) => g.k === "sf" || hasCsv);
+    // 最初は、まだ入れていない会社に全部チェック。外したい会社だけ外す
+    const key = (r) => (r.src === "csv" ? "n:" + r.name : "i:" + r.id);
+    const on = new Set(); for (const g of G) for (const r of g.rows) if (!isIn(r)) on.add(key(r));
+    let q = "";
+    const bg = document.createElement("div"); bg.className = "bl-sheet-bg";
+    bg.innerHTML = `<div class="bl-sheet" role="dialog" aria-modal="true" aria-labelledby="mcuCsH"><button type="button" class="bl-x" aria-label="閉じる">×</button><div class="bl-sheet-in" id="mcuCsIn"></div></div>`;
+    const close = () => bg.remove();
+    bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
+    bg.querySelector(".bl-x").addEventListener("click", close);
+    document.body.appendChild(bg);
+    const inner = bg.querySelector("#mcuCsIn");
+    const tel = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
+    const paint = () => {
+      const qq = q.trim().toLowerCase();
+      const n = G.reduce((a, g) => a + g.rows.filter((r) => on.has(key(r))).length, 0);
+      const line = (r) => {
+        const done = isIn(r);
+        return `<label class="mcu-cs-row${done ? " done" : ""}"><input type="checkbox" data-k="${esc(key(r))}"${on.has(key(r)) ? " checked" : ""}${done ? ' title="入れ済み。選ぶと、電話が空のときだけ番号を足し直します"' : ""} />
+          <b>${esc(r.name || "会社名なし")}</b>${done ? '<span class="mcu-tag ok">入れ済み</span>' : ""}
+          <small>${esc([r.owner, r.industry, [r.pref, r.city].filter(Boolean).join(" ")].filter(Boolean).join("・"))}</small>
+          ${r.phone ? `<span class="mcu-cs-tel" title="SF の取引先の電話">${tel}</span>` : '<span class="mcu-tag dim" title="SF の取引先に電話が無い会社。MOCHICALL に同じ会社のリードがあれば、その番号を使います">電話は探す</span>'}</label>`;
+      };
+      inner.innerHTML = `<h3 id="mcuCsH">CS のかけ先に入れる<small>リスト「${esc(info.listName)}」${info.list ? `・いま ${info.list.n.toLocaleString("ja-JP")}社` : "（はじめて作ります）"}</small></h3>
+        <p class="mcu-note" style="margin:6px 0 10px">かける人：${info.cs && info.cs.length ? esc(info.cs.join("・")) : '<b style="color:#B4540A">MOCHICA の役割が CS の人がいません。設定 → メンバー管理で付けてから入れてください（入れたあとでリストのメンバーに足すこともできます）</b>'}<br>
+          アポの入れ先：${info.apoTo && info.apoTo.length ? `${esc(info.apoTo.join("・"))}（カレンダーの空いているほう）` : '<b style="color:#B4540A">山田さん・山下さんがメンバー管理に見つかりません</b>'}。SF にリードは作らず、架電の記録は SF の取引先に活動として残します。<br>
+          かけ始めるには、リスト管理でこのリストに CS 用のトークを入れてください（トークの無いリストは「かける」に出ません）。</p>
+        <input class="mca-q" id="mcuCsQ" type="search" placeholder="会社・担当・業種で探す" value="${esc(q)}" autocomplete="off" style="width:100%;margin-bottom:10px" />
+        ${G.map((g) => {
+          const vis = g.rows.filter((r) => !qq || `${r.name} ${r.owner} ${r.industry} ${r.pref}`.toLowerCase().includes(qq));
+          const sel = g.rows.filter((r) => on.has(key(r))).length;
+          return `<section class="mcu-cs-g"><div class="mcu-cs-gh"><b>${esc(g.label)}</b><small>${esc(g.sub)}・${g.rows.length.toLocaleString("ja-JP")}社のうち ${sel.toLocaleString("ja-JP")}社を選択</small>
+            <span><button type="button" class="mcu-link" data-all="${g.k}">すべて選ぶ</button>　<button type="button" class="mcu-link" data-none="${g.k}">すべて外す</button></span></div>
+            <div class="mcu-cs-l">${vis.length ? vis.slice(0, 600).map(line).join("") + (vis.length > 600 ? `<p class="mcu-note">ほか ${(vis.length - 600).toLocaleString("ja-JP")}社（探すで絞ると出ます。選んだ状態はそのまま入ります）</p>` : "") : '<p class="mcu-note">ありません</p>'}</div></section>`;
+        }).join("")}
+        <div class="mcu-cs-foot"><button type="button" class="mcc-btn primary" id="mcuCsGo"${n ? "" : " disabled"}>選んだ ${n.toLocaleString("ja-JP")}社を入れる</button><button type="button" class="mcc-btn" id="mcuCsNo">やめる</button></div>`;
+      const qi = inner.querySelector("#mcuCsQ");
+      qi.addEventListener("input", () => { q = qi.value; const p = qi.selectionStart; paint(); const x = inner.querySelector("#mcuCsQ"); x.focus(); try { x.setSelectionRange(p, p); } catch {} });
+      inner.querySelectorAll("input[data-k]").forEach((c) => c.addEventListener("change", () => { if (c.checked) on.add(c.dataset.k); else on.delete(c.dataset.k); paint(); }));
+      const grp = (k) => G.find((g) => g.k === k).rows.filter((r) => !isIn(r));
+      inner.querySelectorAll("[data-all]").forEach((b) => b.addEventListener("click", () => { grp(b.dataset.all).forEach((r) => on.add(key(r))); paint(); }));
+      inner.querySelectorAll("[data-none]").forEach((b) => b.addEventListener("click", () => { grp(b.dataset.none).forEach((r) => on.delete(key(r))); paint(); }));
+      inner.querySelector("#mcuCsNo").addEventListener("click", close);
+      inner.querySelector("#mcuCsGo").addEventListener("click", go);
+    };
+    async function go() {
+      const pick = G.flatMap((g) => g.rows).filter((r) => on.has(key(r)));
+      if (!pick.length) return;
+      if (!confirm(`${pick.length.toLocaleString("ja-JP")}社を、MOCHICALL のリスト「${info.listName}」に入れます。`)) return;
+      const b = inner.querySelector("#mcuCsGo"); b.disabled = true; b.textContent = "入れています…";
+      try {
+        const j = await csApi("POST", { ids: pick.filter((r) => r.src !== "csv").map((r) => r.id), names: pick.filter((r) => r.src === "csv").map((r) => r.name) });
+        close();
+        alert([`${j.added.toLocaleString("ja-JP")}社を「${j.listName}」に入れました。`, j.have ? `入れ済みだった会社：${j.have}社` : "",
+          j.banned ? `アプローチ禁止のため入れなかった会社：${j.banned}社（${(j.bannedEx || []).join("・")}${j.banned > (j.bannedEx || []).length ? " など" : ""}）` : "",
+          j.notel ? `電話番号が見つからなかった会社：${j.notel}社（「かける」には出ません。SF の取引先に電話を入れてから、もう一度選んで入れると番号だけ足します）` : "",
+          j.cs && j.cs.length ? `かける人：${j.cs.join("・")}` : "かける人がまだいません。リスト管理でメンバーを足してください。"].filter(Boolean).join("\n"));
+      } catch (e) { alert("入れられませんでした：" + e.message); b.disabled = false; b.textContent = `選んだ ${pick.length.toLocaleString("ja-JP")}社を入れる`; }
+    }
+    paint();
+  }
+
   // 次の更新日の状態：期限切れ（閉じていない）・今月・来月・それより先
   const renewState = (r, t) => (!r.renew ? "" : r.renew < t ? "over" : r.renew.slice(0, 7) === monthKey(0) ? "this" : r.renew.slice(0, 7) === monthKey(1) ? "next" : "later");
   // 今の有効ユーザーかどうか（サーバーが商談から決める）（2026-11-30 福井さん「過去利用ユーザー − 更新を過ぎた企業＝今のユーザー企業」）
@@ -157,7 +240,8 @@
         <input class="mca-q" id="mcuQ" type="search" placeholder="会社・担当・業種・所在地で探す" value="${esc(S.q)}" autocomplete="off" />
         <select class="mcc-sel" id="mcuOwner" aria-label="担当で絞る"><option value="">担当：全員</option>${owners.map((o) => `<option value="${esc(o)}"${o === S.owner ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>
         <span class="mca-empty" style="padding:0">${list.length.toLocaleString("ja-JP")}社を表示</span>
-        <button type="button" class="mcc-btn" id="mcuCsv" style="margin-left:auto;height:32px" title="手元の顧客の CSV（1行目が見出し・会社名の列が要ります）を取り込み、SF の一覧と突き合わせます">CSV を取り込む</button>
+        <button type="button" class="mcc-btn primary" id="mcuCs" style="margin-left:auto;height:32px" title="顧客リストから会社を選んで、CS がかける MOCHICALL のリストに入れます（管理者だけ）">CS のかけ先に入れる</button>
+        <button type="button" class="mcc-btn" id="mcuCsv" style="height:32px" title="手元の顧客の CSV（1行目が見出し・会社名の列が要ります）を取り込み、SF の一覧と突き合わせます">CSV を取り込む</button>
         <input type="file" id="mcuCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden />
         <button type="button" class="mcc-btn" id="mcuReload" style="height:32px">SF から読み直す</button>
       </div>
@@ -169,6 +253,7 @@
     qi.addEventListener("input", () => { S.q = qi.value; const pos = qi.selectionStart; draw(); const n = $("mcuQ"); n.focus(); try { n.setSelectionRange(pos, pos); } catch {} });
     $("mcuOwner").addEventListener("change", (e) => { S.owner = e.target.value; ls.set("mcu_owner", S.owner); draw(); });
     $("mcuReload").addEventListener("click", () => view(true));
+    $("mcuCs").addEventListener("click", csDialog);
     const fi = $("mcuCsvFile");
     $("mcuCsv").addEventListener("click", () => fi.click());
     fi.addEventListener("change", () => { const f = fi.files && fi.files[0]; fi.value = ""; if (f) importCsv(f); });
