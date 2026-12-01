@@ -42,7 +42,17 @@ const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 // アポ率（いまある数え方）：アポ＝前回の結果が「アポ獲得」のリード ÷ 架電したリード（前回の結果が未架電でないもの）。
 //   別の作業でアポの見込み（予測）ができたら、ここの2つの式を置き換えるだけで、画面のアポ率がそちらに変わる
-const apoRate = () => ({ apo: `((${SEG_DIMS.lastResult.sql}) ~ 'アポ獲得')`, called: `((${SEG_DIMS.lastResult.sql}) <> '未架電')` });
+//   担当接続（2026-12-01 福井さん「コールからの担当接続率と接続からのアポ率も」）：前回の結果が担当者と話せたもの。
+//   アポと同じく「前回の結果」で数える（数え方をそろえないと、接続からのアポ率が 100% を超えることがあるため）。
+//   担当者と話せた結果＝「担当者接触：〜」（Bales の「担当者接触ニーズなし」も）・お断り・営業フォロー・資料送付・アポ獲得。
+//   受付・不在・コールのみ・使われていない番号は話せていない。問い合わせ・アプローチ禁止・窓口一本化は受付でも言われ、
+//   前回の結果の名前だけでは分けられないので数えない（アポはいつも担当接続に入れる）
+//   前回の結果の式は重い（記録・Bales の日時を比べる）ので、join（FROM の mc_call_leads c のうしろに付ける）で1行に1回だけ計算し、
+//   apo・called・conn はその値（ar.lr）を読む。式を3か所に書くと、3万件 × 18の切り口で2倍近く遅くなったため（dev/mccuts_rates_test.mjs）
+const CONN_YES = "(接触|断り|フォロー|資料送付|ニーズなし|見送り)", CONN_NO = "(受付|不在|コールのみ|使われて)";
+export const apoRate = () => ({ join: `CROSS JOIN LATERAL (SELECT (${SEG_DIMS.lastResult.sql}) AS lr OFFSET 0) ar`,
+  apo: `(ar.lr ~ 'アポ獲得')`, called: `(ar.lr <> '未架電')`,
+  conn: `(CASE WHEN ar.lr ~ 'アポ獲得' THEN true WHEN ar.lr ~ '${CONN_NO}' THEN false ELSE ar.lr ~ '${CONN_YES}' END)` });
 
 // 切り口の並び。st：ok＝本番で数えられる／part＝一部だけ（データが少ない・推定まじり）／none＝まだ無い（件数を出さない）
 //   mccall.js と読み込みが輪になっているので、SEG_DIMS を使う式は呼ばれたときに作る
@@ -409,7 +419,7 @@ async function groupStats() {
     try {
       await linkImp(f.imp);   // リスト管理の行のグループは、先に MOCHICALL のリードへ結びつける（30分ためる）
       const p = [ids]; const w = [...BASE, ...where(f, p)];
-      const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+      const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
       //   配れるのはリスト管理の行がある会社（BALES・SF・CSV から入ったもの）だけ。その中の担当あり／なしと、だれに何件
       const who = (await qs(`SELECT ${WHO} AS who, count(*) AS n FROM mc_call_leads c WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC`, p)).rows;
       const free = +((who.find((x) => x.who == null) || {}).n || 0), bales = who.reduce((a, x) => a + +x.n, 0);
@@ -436,9 +446,9 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       // 「どれかを満たす」のときは、ほかの軸を足すほど増える向きなので、除く・キーワードだけをかけて数える
       const p = [ids]; const w = [...BASE, ...where(f.mode === "any" ? { exc: f.exc, q: f.q } : f, p, c.k)];
       const vx = c.multi ? "v" : c.sql;
-      const from = c.multi ? `mc_call_leads c, LATERAL unnest(COALESCE(NULLIF(${c.sql}, '{}'), ARRAY[${lit(c.none || "不明")}])) AS v` : "mc_call_leads c";
-      let items = (await qs(`SELECT ${vx} AS v, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called
-        FROM ${from} WHERE ${w.join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 120`, p)).rows.map((r) => ({ v: r.v, n: +r.n, apo: +r.apo, called: +r.called }));
+      const from = c.multi ? `mc_call_leads c ${A.join}, LATERAL unnest(COALESCE(NULLIF(${c.sql}, '{}'), ARRAY[${lit(c.none || "不明")}])) AS v` : `mc_call_leads c ${A.join}`;
+      let items = (await qs(`SELECT ${vx} AS v, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called, count(*) FILTER (WHERE ${A.conn}) AS conn
+        FROM ${from} WHERE ${w.join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 120`, p)).rows.map((r) => ({ v: r.v, n: +r.n, apo: +r.apo, called: +r.called, conn: +r.conn }));
       if (c.order) items.sort((a, b) => (c.order.indexOf(a.v) + 1 || 99) - (c.order.indexOf(b.v) + 1 || 99));
       //   値が分かる件数の割合で、本番で数えられる（半分以上）／一部だけ／まだ無い を決める（取り込みが進むと表示が変わる）
       if (c.st === "auto") { const all = items.reduce((a, x) => a + x.n, 0), known = items.filter((x) => !(c.unk || []).includes(x.v)).reduce((a, x) => a + x.n, 0);
@@ -446,11 +456,11 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       // 多い軸は上位だけ出し、残りは「そのほか」にまとめる（選んでいる値は残す）
       if (c.top && items.length > c.top) { const keep = new Set([...vals((f.inc || {})[c.k]), ...vals((f.exc || {})[c.k])]);
         const head2 = items.filter((x, i) => i < c.top || keep.has(x.v)); const rest = items.filter((x) => !head2.includes(x));
-        items = [...head2, { v: "", label: `そのほか ${rest.length}種類`, n: rest.reduce((a, x) => a + x.n, 0), apo: rest.reduce((a, x) => a + x.apo, 0), called: rest.reduce((a, x) => a + x.called, 0), rest: true }]; }
+        items = [...head2, { v: "", label: `そのほか ${rest.length}種類`, n: rest.reduce((a, x) => a + x.n, 0), apo: rest.reduce((a, x) => a + x.apo, 0), called: rest.reduce((a, x) => a + x.called, 0), conn: rest.reduce((a, x) => a + x.conn, 0), rest: true }]; }
       return { ...head, multi: c.multi, items };
     }));
     const p = [ids]; const w = [...BASE, ...where(f, p)];
-    const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+    const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called, count(*) FILTER (WHERE ${A.conn}) AS conn FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
     const all = (await qs(`SELECT count(*) AS n FROM mc_call_leads c WHERE ${BASE.join(" AND ")}`, [ids])).rows[0];
     // 当てはまるリードの一覧（2026-11-30 福井さん：デモのリード一覧のように列を選べる形）。切り口の値はすべての切り口ぶんを返し、画面で出す列を選ぶ。
     //   流れの段・ICP スコア・落ちた理由はリスト管理の行に結びつくリードだけ（mc_flow_rows）。件数は 50／200／500 から選ぶ
@@ -468,7 +478,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
         ORDER BY COALESCE(c.hot,0) DESC, c.id`, p)).rows
         .map((r) => { const x = {}; for (const k of Object.keys(r)) if (k.startsWith("x_")) { const v = r[k]; x[k.slice(2)] = Array.isArray(v) ? v.join("・") : v; delete r[k]; } return { ...r, x }; });
     } catch (e) { rowsErr = e.message; console.error("[mccuts] 当てはまるリードの一覧を作れませんでした", e.message); }
-    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, all: +all.n, cuts: out, rows, rowsErr, limit: lim, filters: f, admin: !!isAdmin(req) });
+    res.json({ ok: true, filled, total: +t.n, apo: +t.apo, called: +t.called, conn: +t.conn, all: +all.n, cuts: out, rows, rowsErr, limit: lim, filters: f, admin: !!isAdmin(req) });
   }));
   // リスト管理の5段（生リード・統合リード・温度・ステージ）の件数（2026-11-27 福井さん）。リスト管理のほかの読み取りと同じく、ログインしていれば読める
   //   DOC から MOCHICALL に入れたリード（2026-11-29 福井さん「DOC の取り込みを生リードの段に」）も、生リードの段に1リスト1枚で出す。

@@ -7,8 +7,10 @@
   const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
   const post = (u, b) => api(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
   const nf = (n) => Number(n || 0).toLocaleString();
-  // アポ率（アポ ÷ 架電）。架電が無いものは「-」
-  const rate = (apo, called) => (called ? `${(apo / called * 100).toFixed(1)}%` : "-");
+  // 率（分子 ÷ 分母）。分母が0のものは「-」。アポ率＝アポ÷架電、接続率＝担当接続÷架電、接続→アポ＝アポ÷担当接続
+  //   （2026-12-01 福井さん「コールからの担当接続率と接続からのアポ率も数字を出して」）。古いサーバーで conn が無いときは「-」
+  const rate = (a, b) => (b && a != null ? `${(a / b * 100).toFixed(1)}%` : "-");
+  const rates = (x) => `<small class="cn" title="担当接続率：担当者と話せた ${nf(x.conn)} ÷ 架電 ${nf(x.called)}">${rate(x.conn, x.called)}</small><small class="ca" title="接続からのアポ率：アポ ${nf(x.apo)} ÷ 担当者と話せた ${nf(x.conn)}">${rate(x.apo, x.conn)}</small><small title="アポ率：アポ ${nf(x.apo)} ÷ 架電 ${nf(x.called)}">${rate(x.apo, x.called)}</small>`;
   const ST = { ok: "本番で数えられる", part: "一部だけ", none: "まだ無い" };
   const SAVE_ICO = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9.5L20 8v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></svg>';
   // 条件：inc（含む）・exc（除く）は {切り口: [値]}。このブラウザにだけ覚える（画面を開き直しても続きから）
@@ -87,16 +89,16 @@
     const card = (c) => {
       const max = Math.max(1, ...c.items.map((x) => x.n));
       const body = c.st === "none" ? `<div class="ct-empty">${c.st2 ? `${esc(c.st2)}：` : "まだ無い："}${esc(c.src)}</div>`
-        : c.items.length ? c.items.map((x) => x.rest ? `<div class="ct-v rest" title="件数の多い順で上に出していないもの"><span>${esc(x.label)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small></div>`
-          : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="アポ ${nf(x.apo)} ÷ 架電 ${nf(x.called)}"><span>${esc(x.v)}</span><em>${nf(x.n)}</em><small>${rate(x.apo, x.called)}</small><i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
+        : c.items.length ? c.items.map((x) => x.rest ? `<div class="ct-v rest" title="件数の多い順で上に出していないもの"><span>${esc(x.label)}</span><em>${nf(x.n)}</em>${rates(x)}</div>`
+          : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="${esc(x.v)}：架電 ${nf(x.called)}・担当者と話せた ${nf(x.conn)}・アポ ${nf(x.apo)}"><span>${esc(x.v)}</span><em>${nf(x.n)}</em>${rates(x)}<i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
         : '<div class="ct-empty">当てはまるリードがありません（ほかの条件で絞ったあと）</div>';
-      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${fill.badge(c.k) ? `<div class="fz-cl">${fill.badge(c.k)}</div>` : ""}${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small>アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
+      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${fill.badge(c.k) ? `<div class="fz-cl">${fill.badge(c.k)}</div>` : ""}${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small title="担当接続率：担当者と話せた ÷ 架電">接続率</small><small title="接続からのアポ率：アポ ÷ 担当者と話せた">接続→アポ</small><small title="アポ率：アポ ÷ 架電">アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
     };
     root.innerHTML = `
       <div data-flowbar></div>
       <div class="ct-box fz-box" data-fillbar></div>
       <div class="ct-bar">
-        <div class="ct-row"><span class="mc-note">いまの絞り込み</span><span class="ct-big">${nf(d.total)}<small>件</small></span><span class="mc-note">全 ${nf(d.all)}件のうち・アポ率 <b class="ct-apo">${rate(d.apo, d.called)}</b>（${nf(d.apo)}/${nf(d.called)}）</span>
+        <div class="ct-row"><span class="mc-note">いまの絞り込み</span><span class="ct-big">${nf(d.total)}<small>件</small></span><span class="mc-note">全 ${nf(d.all)}件のうち・担当接続率 <b class="ct-cn">${rate(d.conn, d.called)}</b>（${nf(d.conn)}/${nf(d.called)}）・接続からのアポ率 <b class="ct-ca">${rate(d.apo, d.conn)}</b>（${nf(d.apo)}/${nf(d.conn)}）・アポ率 <b class="ct-apo">${rate(d.apo, d.called)}</b>（${nf(d.apo)}/${nf(d.called)}）</span>
           <span style="flex:1"></span>
           <span class="mc-note">条件どうし</span><div class="ct-seg"><button type="button" data-mode="all" class="${f.mode !== "any" ? "on" : ""}">すべて満たす（AND）</button><button type="button" data-mode="any" class="${f.mode === "any" ? "on" : ""}">どれかを満たす（OR）</button></div>
           <span class="mc-note">押したとき</span><div class="ct-seg"><button type="button" data-click="inc" class="${click === "inc" ? "on" : ""}">含む</button><button type="button" data-click="exc" class="${click === "exc" ? "on" : ""}">除く</button></div></div>
@@ -126,8 +128,8 @@
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
-      <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。アポ率＝前回の結果がアポ獲得 ÷ 架電したリード（いまある数え方）</span></div>
-      <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>
+      <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。どれも前回の結果で数えます：接続率＝担当者と話せた ÷ 架電したリード・接続→アポ＝アポ獲得 ÷ 担当者と話せた・アポ率＝アポ獲得 ÷ 架電したリード（問い合わせ・アプローチ禁止・窓口一本化は受付でも言われるので担当者と話せたに数えません）</span></div>
+      <div class="ct-board rt3">${(d.cuts || []).map(card).join("")}</div>
       <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に先頭${nf(d.limit || 50)}件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span><span style="flex:1"></span>
         <span class="mc-note">出す件数</span><div class="ct-seg">${[50, 200, 500].map((n) => `<button type="button" data-lim="${n}" class="${lim === n ? "on" : ""}">${n}件</button>`).join("")}</div>
         <button type="button" class="mt-btn ghost" data-colopen aria-expanded="${colOpen}">列を選ぶ（${nf(colsNow(d).length)}）</button></div>
