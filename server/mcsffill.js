@@ -112,6 +112,20 @@ export function splitName(v) {
   return { last: s, first: "" };
 }
 
+// SF の姓名（cur.LastName・FirstName）を、ヒアリングで確かめた採用担当者の名前 nm（splitName の値）に直すときに書く値。直さなくてよければ null
+//   （2026-12-01 福井さん「ヒヤリングで株式会社エーシーエ設計/黒柳様の様に SF の情報との相違があった場合は採用担当者名を変更して立ち上げて」）。
+//   ヒアリングが姓だけで、SF の姓と同じ人なら直さない（「黒柳 花子」を「黒柳」だけにして、SF の下の名前を消さないため）。
+//   SF では姓の欄に姓名をまとめて入れていることがある（LastName「黒柳 花子」）ので、姓の欄の最初の語も見る
+export function leadNameUpd(cur, nm) {
+  if (!nm || !nm.last) return null;
+  const k = (v) => nfkc(v).replace(/[\s　]+/g, "");
+  const last = k(cur && cur.LastName), first = k(cur && cur.FirstName);
+  const head = nfkc(cur && cur.LastName).trim().split(/[\s　]+/)[0] || "";
+  const same = k(nm.last) === last || (!first && k(nm.last) === k(head));
+  if (same && (!nm.first || k(nm.first) === first || k(nm.last + nm.first) === last)) return null;
+  return { LastName: String(nm.last).slice(0, 80), FirstName: String(nm.first || "").slice(0, 40) };
+}
+
 // 1つの電話番号を携帯か直通に振り分ける（10桁未満は内線などとみなして使わない）
 export function phoneCand(raw, src, why) {
   let d = digits(raw); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2);

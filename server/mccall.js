@@ -77,7 +77,7 @@ import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
 import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
-import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName } from "./mcsffill.js";
+import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName, leadNameUpd } from "./mcsffill.js";
 import { isJunkCompany } from "./mcjunk.js";   // 「テスト山田」「ロープレ練習」など会社名ではないリードを見分ける（2026-11-26 福井さん）
 import { formRun } from "./mcform.js";   // 問い合わせフォームの自動送信（2026-11-20）
 import { callbackShiftWindows, MCDASH_ROSTER } from "./mcdash.js";   // インサイド8名の名簿（「かける」の状態を管理者に見せるため）
@@ -5636,13 +5636,38 @@ export function registerMcCall(app, deps) {
     const mail = String(h.mail || "").normalize("NFKC").trim();
     if (!nm && !MAIL_RE.test(mail)) return { ok: true, skipped: true };
     const cur = ((await sfQuery(owner, `SELECT LastName, FirstName, Email FROM Lead WHERE Id='${id}'`)).records || [])[0] || {};
-    const upd = {};
-    if (nm && (String(cur.LastName || "").trim() !== nm.last || String(cur.FirstName || "").trim() !== nm.first)) { upd.LastName = clip(nm.last, 80); upd.FirstName = clip(nm.first, 40); }
+    const nu = leadNameUpd(cur, nm);   // SF の名前とヒアリングの名前が違うときだけ（姓だけ聞けて姓が同じなら、SF の下の名前を残す）
+    const upd = { ...(nu || {}) };
     if (MAIL_RE.test(mail) && String(cur.Email || "").trim().toLowerCase() !== mail.toLowerCase()) upd.Email = clip(mail, 80);
     if (!Object.keys(upd).length) return { ok: true, skipped: true };
-    await sfUpdateRecord(owner, "Lead", id, upd);
-    console.log(`[mccall] 立ち上げの前にリード ${id} の担当者を直した：${upd.LastName != null ? `${cur.LastName || ""} ${cur.FirstName || ""} → ${upd.LastName} ${upd.FirstName}` : ""}${upd.Email ? ` メール → ${upd.Email}` : ""}`);
+    const was = `${cur.LastName || ""} ${cur.FirstName || ""}`.trim();
+    try { await sfUpdateRecord(owner, "Lead", id, upd); }
+    catch (e) {
+      // 名前とメールを一緒に書いて断られたら（メールが SF の別の人と重なって重複ルールに止められる、など）、名前だけで書き直す。
+      //   メールのせいで名前まで古いままになり、取引先責任者が SF に入っていた前の担当者でできてしまうのを防ぐため（2026-12-01 福井さん）
+      if (!nu || !upd.Email) throw e;
+      await sfUpdateRecord(owner, "Lead", id, nu);
+      console.log(`[mccall] 立ち上げの前にリード ${id} の担当者名だけ直した（メールは断られた）：${was} → ${nu.LastName} ${nu.FirstName}`);
+      return { ok: false, reason: `担当者名は ${was || "（空）"} → ${`${nu.LastName} ${nu.FirstName}`.trim()} に直しましたが、メール（${upd.Email}）は書けませんでした（${sfWhy(e)}）`, fixed: ["LastName", "FirstName"] };
+    }
+    console.log(`[mccall] 立ち上げの前にリード ${id} の担当者を直した：${nu ? `${was} → ${nu.LastName} ${nu.FirstName}` : ""}${upd.Email ? ` メール → ${upd.Email}` : ""}`);
     return { ok: true, fixed: Object.keys(upd) };
+  }
+  // コンバートでできた取引先責任者の名前を、ヒアリングで確かめた採用担当者に合わせる（2026-12-01 福井さん「ヒヤリングで SF の情報との相違があった場合は
+  //   採用担当者名を変更して立ち上げて」）。立ち上げ前にリードの名前を直せなかったとき（SF に断られた等）でも、取引先責任者が前の担当者の名前で残らないように。
+  //   SF に前からあった取引先責任者に付けたとき（重複で既存の人に付けた）は、別の人の記録を書き換えてしまうかもしれないので直さず、FS に確かめてもらう
+  async function fixContactName(owner, conId, reused, g) {
+    const { person } = apoContact(g);
+    const nm = person && !isPlaceholderName(person, g.company) ? splitName(person) : null;
+    if (!conId || !nm) return { ok: true, skipped: true };
+    const cur = ((await sfQuery(owner, `SELECT LastName, FirstName FROM Contact WHERE Id='${idOnly(conId)}'`)).records || [])[0];
+    const nu = cur ? leadNameUpd(cur, nm) : null;
+    if (!nu) return { ok: true, skipped: true };
+    const was = `${cur.LastName || ""} ${cur.FirstName || ""}`.trim();
+    if (reused) return { ok: false, reason: `SF に前からある取引先責任者（${was}）に付けました。ヒアリングの採用担当者は ${person} 様なので、SF で確かめてください` };
+    await sfUpdateRecord(owner, "Contact", conId, nu);
+    console.log(`[mccall] 立ち上げでできた取引先責任者 ${idOnly(conId)} の名前を直した：${was} → ${nu.LastName} ${nu.FirstName}`);
+    return { ok: true, fixed: ["LastName", "FirstName"] };
   }
   // 商談の「顧客の現状」に入れるヒアリング（2026-12-01 福井さん「顧客の現状が不適切なデータで埋められている」「ヒアリングを埋めるように」
   //   「（■基本情報・■検討時期・■27卒採用状況（Must）…の）フォーマットに従って」）。書く形は mchearing.js の apoStatusText で決める。
@@ -5705,7 +5730,7 @@ export function registerMcCall(app, deps) {
         } catch (e) { steps.push(`取引先責任者を作れない（${sfWhy(e).slice(0, 120)}）`); }
       }
       const r = await tryConv("MOCHICA の取引先へ付けても重複", { ...args, accountId: accId, ...(conId ? { contactId: conId } : {}) });
-      if (r) return { ...r, made };
+      if (r) return { ...r, made, reused: conId && !made.contactId ? conId : "" };   // reused＝SF に前からあった取引先責任者に付けた（名前を勝手に書き換えない印）
     }
     const r = await tryConv("重複を許しても重複（SF の重複ルールが「ブロック」）", { ...args, allowDuplicate: true });
     if (r) return { ...r, made };
@@ -5782,7 +5807,7 @@ export function registerMcCall(app, deps) {
         conv = await convertDup(owner, args, lead.Id);   // 重複ルールで止められたら、MOCHICA の取引先・責任者を決めてからそこへ付ける
       }
       // 「立ち上げた」と言う前に、SF に商談ができたかをリードから確かめる（商談の番号が返らないことがあるため）
-      const after = ((await sfQuery(owner, `SELECT ConvertedOpportunityId, ConvertedAccountId FROM Lead WHERE Id='${idOnly(lead.Id)}'`)).records || [])[0] || {};
+      const after = ((await sfQuery(owner, `SELECT ConvertedOpportunityId, ConvertedAccountId, ConvertedContactId FROM Lead WHERE Id='${idOnly(lead.Id)}'`)).records || [])[0] || {};
       const oppId = after.ConvertedOpportunityId || (conv && conv.opportunityId) || "";
       const opp = oppId ? ((await sfQuery(owner, `SELECT Id, Name, StageName, Owner.Name FROM Opportunity WHERE Id='${idOnly(oppId)}'`)).records || [])[0] : null;
       if (!opp) return ng("リードはコンバートされましたが、商談が見つかりません。SF で取引先を確かめてください", { converted: true, accountId: after.ConvertedAccountId || "" });
@@ -5791,6 +5816,7 @@ export function registerMcCall(app, deps) {
       const made = (conv && conv.made) || {};
       if (made.accountId) await fill("取引先の所有者", () => sfUpdateRecord(owner, "Account", made.accountId, { OwnerId: fsUserId }));
       if (made.contactId) await fill("取引先責任者の所有者", () => sfUpdateRecord(owner, "Contact", made.contactId, { OwnerId: fsUserId }));
+      await fill("取引先責任者の名前", () => fixContactName(owner, after.ConvertedContactId || (conv && conv.contactId) || "", !!(conv && conv.reused), g));
       await fill("初回商談対応者", () => setFirstFs(owner, opp.Id, f.fs.name, fsUserId));
       await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoHearingText(g, f.fs)));
       const inst = String((conv && conv.instanceUrl) || "").replace(/\/+$/, "");
