@@ -2562,10 +2562,10 @@ async function renderPs(force) {
   const rows = inRange.filter((x) => (!_psState || (pick[_psState] || (() => true))(x)) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)));
   //   上の数字は、月を選んで「大きく＝その月」「小さく＝今期の累計」（2026-12-01 田中さん「プルダウンで月を選べて、大きい数字は当月、小さく今期累計」）
   //   どの日で数えるか：見積送付＝見積送付日・受注と受注金額＝受注日・受注率＝その月に見積を送った商談のうち受注した割合・進行中＝その月に作った商談で今も進行中のもの
-  //   今期＝9月始まりの1年（kincall のクオーターと同じ 9・12・3・6 月区切りの4つ分）
+  //   今期＝3月〜翌2月（2026-12-01 田中さん「今期は3月〜2月」）
   const nowYm = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
   if (!_psMonth) _psMonth = nowYm;
-  const fyStart = (ym) => { const [y, m] = ym.split("-").map(Number); return `${m >= 9 ? y : y - 1}-09`; };
+  const fyStart = (ym) => { const [y, m] = ym.split("-").map(Number); return `${m >= 3 ? y : y - 1}-03`; };
   const fy0 = fyStart(_psMonth);
   const inM = (d0) => !!d0 && d0.slice(0, 7) === _psMonth, inFy = (d0) => !!d0 && d0.slice(0, 7) >= fy0 && d0.slice(0, 7) <= _psMonth;
   const calc = (inP) => { const quoted = inRange.filter((x) => inP(x.quote)); const won = inRange.filter((x) => x.state === "won" && inP(x.won));
