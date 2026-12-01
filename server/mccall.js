@@ -58,6 +58,7 @@ import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcTodayAna } from "./mctodayana.js";
+import { registerMcPrefs } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
@@ -1637,6 +1638,7 @@ export function registerMcCall(app, deps) {
   registerMcUsage(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
   registerMcTodayAna(app, { guard });   // リスト管理のかけ先分析タブ（2026-12-01 福井さん）
+  registerMcPrefs(app, { guard, me });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
   // リサイクルの2週間ルールと復活（2026-12-01 第2段。server/mcrecycle.js）
   const recycle = registerMcRecycle({ app, P, adminOnly, getSettings, saveSettings, whenMonthsSql, me });

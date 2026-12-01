@@ -37,6 +37,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   // 表示項目：選んだ列はリストごとにこのブラウザに覚える（Bales の「表示項目」と同じ考え方）（2026-11-15）
   const colsKey = (k) => "kb_bales_cols2_" + k;   // 2026-11-16：列を「会社名・電話番号・担当者名…」に決めたので、前に選んだ列はいったん忘れる
   const savedCols = (k) => { try { return JSON.parse(localStorage.getItem(colsKey(k)) || "null"); } catch { return null; } };
+  // 2026-12-01 からは、リスト管理の全部の表で1つの並びを使い、ログインした人ごとにサーバーに覚える（public/mccols.js・server/mcprefs.js）。
+  //   上の「リストごとにブラウザに覚えた列」は、まだ新しい形で保存していない人の並びとしてだけ使う
+  let colPref = null, colPrefP = null;   // colPref：その人の並び（null＝まだ選んでいない＝おすすめの並び）
+  //   読めなかったときは、おすすめの並びで表を出し、次に表を開くときに読み直す（表が出ないよりよいので止めない）
+  const loadColPref = () => colPrefP || (colPrefP = api("/api/mccall/ui-prefs/bales-cols").then((j) => { colPref = Array.isArray(j.val) && j.val.length ? j.val : null; }).catch(() => { colPrefP = null; }));
   // 値の取り出し：「a.[].b」は配列の全部（a.0.b、a.1.b…）をつなげる。日時は Bales と同じ「11/13 10:31」に
   const valOf = (d, key) => { if (!String(key).includes("[]")) return d[key]; const re = new RegExp("^" + key.split("[]").map((x) => x.replace(/[.*+?^${}()|\\]/g, "\\$&")).join("\\d+") + "$"); return Object.keys(d).filter((k) => re.test(k)).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((k) => d[k]).filter((v) => v !== "" && v != null).join("、"); };
   const fmt = (v) => { const t = String(v ?? ""); if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t)) { const x = new Date(t); if (!isNaN(x)) { const p = (n) => String(n).padStart(2, "0"); return `${p(x.getMonth() + 1)}/${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}`; } } return t; };
@@ -83,7 +88,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   async function load() {
     const root = $("mcBalesView"); if (!root) return;
     // リストと見張りは同時に読む（順に読むと、その分だけ画面が出るのが遅れる）（2026-11-30 福井さん「表示を1秒未満に」）
-    try { const [d0, fd] = await Promise.all([api("/api/mochica/bales/lists"), api("/api/mochica/bales/feeds").catch(() => ({ items: [] }))]); lists = d0.items || []; diag = d0.diag || null; feeds = fd.items || []; wdiag = d0.wdiag || null; } catch (e) { root.innerHTML = `<div class="mc-box"><p class="mc-note">読めませんでした：${esc(e.message)}</p></div>`; return; }
+    try { const [d0, fd] = await Promise.all([api("/api/mochica/bales/lists"), api("/api/mochica/bales/feeds").catch(() => ({ items: [] })), loadColPref()]); lists = d0.items || []; diag = d0.diag || null; feeds = fd.items || []; wdiag = d0.wdiag || null; } catch (e) { root.innerHTML = `<div class="mc-box"><p class="mc-note">読めませんでした：${esc(e.message)}</p></div>`; return; }
     if (!cur || (!lists.some((l) => l.list_key === cur) && !feeds.some((f) => f.feed === cur))) cur = (feeds[0] || {}).feed || (lists.find((l) => l.status !== "running") || lists[0] || {}).list_key || null;
     // MOCHICA の商談がある会社（表の緑の印に使うだけ）は、待たずに先に画面を出す。読めたら、表を開いていれば印を付け直す
     if (!mtCos && window.mcMeetingCompanies) { mtCos = new Map(); window.mcMeetingCompanies().then((cs) => { mtCos = new Map(cs.map((c) => [coNorm(c), c])); if (mtCos.size && mode === "list" && $("blMain") && !feeds.some((f) => f.feed === cur)) detail(); }).catch(() => {}); }
@@ -619,7 +624,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const oc = ownerCol(l); const ownQ = !memberF && oc && ownF ? `&col2=${encodeURIComponent(oc)}&val2=${encodeURIComponent(ownF)}` : "";
     const ownOpts = !memberF && oc ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(oc)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
     const sfOpts = api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/sf-values`).catch(() => null);
-    const cols = pickCols(l.cols, cur, l.view); const coCol = cols.find((c) => c.label === "会社名"); const stCol = memberF ? null : cols.find((c) => /ステータス|ステージ/.test(c.label) && !c.key.includes("[]"));   // メンバーで絞っているときは、所有者の絞り込みと重ならないよう出さない
+    await loadColPref();   // 1回目は load() で読み始めているので、ここではほとんど待たない
+    const C = window.mcCols || null;
+    const cols = pickCols(l.cols, cur, l.view); const coCol = cols.find((c) => c.label === "会社名");
+    //   ステータスの絞り込みは、表にステータスの列があるときだけ（自分で選んだ並びがあれば、その中から探す）
+    const shown = colPref && C ? C.resolve(colPref, l, labelOf).filter((c) => !C.isVirt(c.key)) : cols;
+    const stCol = memberF ? null : shown.find((c) => /ステータス|ステージ/.test(c.label) && !c.key.includes("[]"));   // メンバーで絞っているときは、所有者の絞り込みと重ならないよう出さない
     // ステータスの選択肢は、表と同時に読む（表を読み終わってから読むと、その分だけ待たせていた）
     const stOpts = stCol ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(stCol.key)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
     let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}`); } catch (e) { box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>`; return; }
@@ -669,23 +679,24 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       pop.querySelector("[data-ok]").addEventListener("click", apply);
       setTimeout(() => document.addEventListener("click", off), 0);
     };
-    // 表の列の並び（2026-11-22 田中さん）：SF（いちばん左・2026-11-22 夜に変更）・会社名・電話番号・担当者名・最終活動日・最終架電結果・最終活動コメント・所有者。
-    //   「表示項目」で自分で選んだ列があるときは、その並びのあとに（最終活動日の右に）最終架電結果を入れる
-    const CR_COL = { key: "__cr", label: "最終架電結果" }, NX_COL = { key: "__nx", label: "次回アクション" }, hasNx = r.rows.some((d) => nxTextOf(d));
-    let tcols;
-    if (!savedCols(cur)) {
-      const ORDER = ["会社名", "電話番号", "担当者名", "最終活動日", "__cr", "最終活動コメント", ...(hasNx ? ["__nx"] : []), "所有者"];
-      tcols = ORDER.map((lb) => (lb === "__cr" ? CR_COL : lb === "__nx" ? NX_COL : cols.find((c) => c.label === lb))).filter(Boolean);
-      if (tcols.length <= 1) tcols = [...cols, CR_COL, ...(hasNx ? [NX_COL] : [])];   // Bales の見出しが違う形のときは、今までの列のまま
-    } else { const i = cols.findIndex((c) => c.label === "最終活動日"); tcols = i >= 0 ? [...cols.slice(0, i + 1), CR_COL, ...cols.slice(i + 1)] : [...cols, CR_COL]; if (hasNx && !tcols.some((c) => c.label === "次回アクションコメント")) tcols.push(NX_COL); }
+    // 表の列の並び：その人が「表示項目」で選んだ並び（リスト管理の全部の表で共通・2026-12-01 福井さん）。
+    //   選んでいなければおすすめの並び（アポ確率・SF・会社名・電話番号・担当者名・最終活動日・最終架電結果・最終活動コメント・次回アクション・所有者。2026-11-22 田中さんの並び）。
+    //   前にこのリストでだけ選んだ列（ブラウザに覚えたもの）があれば、新しく保存するまではそれを使う
+    const hasNx = r.rows.some((d) => nxTextOf(d));
+    const defCols = C ? C.defaults(pickCols(l.cols, null, l.view), hasNx) : null;
+    const mine = C && colPref ? C.resolve(colPref, l, labelOf) : null;
+    const tcols = !C ? [{ key: "__apo", label: "アポ確率" }, { key: "__sf", label: "SF" }, ...cols, { key: "__cr", label: "最終架電結果" }]   // 並びの部品が読めなかったときも表は出す
+      : mine && mine.length ? mine : savedCols(cur) ? C.legacy(cols, hasNx) : defCols;
+    //   商談ありの印・重複の数を付ける列：会社名。会社名を出していなければ、いちばん左の Bales の列
+    const coIdx = (() => { const i = coCol ? tcols.findIndex((c) => c.key === coCol.key) : -1; return i >= 0 ? i : tcols.findIndex((c) => !String(c.key).startsWith("__")); })();
     const uniName = uniF === "mql" || uniF === "call" ? "架けるリスト" : "統合リード";
     const uniTitle = uniF ? `${esc(tierF ? (TIER_STG.find(([k]) => k === tierF) || [, tierF])[1] : HOTS.some(([k]) => k === hotF) ? HOTS.find(([k]) => k === hotF)[1] : uniName)}${tierF || hotF ? ` <small style="font-size:12px;font-weight:600">（${uniName}）</small>` : ""}` : "";
     box.innerHTML = `<div class="bl-head"><div><button type="button" class="bl-back" data-home2>‹ リスト管理に戻る</button><h3>${uniF ? uniTitle : memberF ? `${esc(memberF)} のリード <small style="font-size:12px;font-weight:600">（${HOTS.some(([k]) => k === hotF) ? `${esc(HOTS.find(([k]) => k === hotF)[1])}・` : ""}${srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)}・` : ""}${stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])}・` : ""}${esc(l.name || l.list_key)} から）</small>` : HOTS.some(([k]) => k === hotF) && !srcF && !stgF ? `${esc(HOTS.find(([k]) => k === hotF)[1])} <small style="font-size:12px;font-weight:600">（ホット度・${esc(l.name || l.list_key)} から）</small>` : stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])} <small style="font-size:12px;font-weight:600">（ステージ別・${esc(l.name || l.list_key)} から）</small>` : srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)} <small style="font-size:12px;font-weight:600">（SFリードソース・${esc(l.name || l.list_key)} から）</small>` : esc(l.name || l.list_key)} <span class="bl-cnt">${Number(r.total || 0).toLocaleString()}件</span></h3><small>${uniF ? `全部の取り込みを会社名・電話の末尾10けたで1件にまとめた行${uniF === "mql" || uniF === "call" ? "のうち、架けるリストの会社" : ""}です（元のリストの中身は変えていません）　` : l.dup_hidden ? `重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめて表示中（Bales はそのまま）<button type="button" class="bl-duplk" data-dup="off">元に戻す</button>　` : l.status === "done" && !memberF && !srcF && !stgF ? `<button type="button" class="bl-duplk" data-dup="on">重複をまとめる</button>　` : ""}最後に取り込んだ日時：${l.status === "running" ? "取り込み中" : esc(dt(l.done_at || l.run_at))}${l.error ? ` ・ ${esc(l.error)}` : ""}</small></div>
         </div>
       <div class="bl-sfst" data-sfst></div>
       <div class="bl-find">${uniF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の100件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、今日かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
-      ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th><th title="次にかけたときにアポになる確率（毎晩学び直します）">アポ確率</th><th>SF${thf({ key: "__sf" })}</th>${tcols.map((c) => `<th>${esc(c.label)}${thf(c)}</th>`).join("")}</tr></thead><tbody>
-        ${r.rows.map(withCm).map((d) => `<tr class="bl-row" data-row="${esc(d.__k)}" data-rl="${esc(d.__l || cur)}"><td class="bl-ck"><input type="checkbox" data-sel="${esc(selKey(d))}" ${selRows.has(selKey(d)) ? "checked" : ""}></td><td class="bl-prc">${apoCell(d)}</td><td>${sfChip(d.__sf)}</td>${tcols.map((c, i) => c.key === "__cr" ? `<td>${crCell(d)}</td>` : c.key === "__nx" ? `<td title="${esc(nxTextOf(d))}">${esc(nxTextOf(d))}</td>` : `<td title="${esc(valOf(d, c.key))}">${(c.label === "会社名" || (i === 0 && !coCol)) && hasMt(d) ? `<button type="button" class="bl-mt" data-co="${esc(hasMt(d))}" title="MOCHICA の会社カードへ"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="3" fill="#1d9e75"/><rect x="5" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="9" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="5" y="10" width="6" height="2" rx=".6" fill="#fff"/></svg></button>` : ""}${/^https?:\/\//.test(valOf(d, c.key) || "") ? `<a href="${esc(valOf(d, c.key))}" target="_blank" rel="noopener">${esc(valOf(d, c.key))}</a>` : esc(fmt(valOf(d, c.key)))}${(c.label === "会社名" || (i === 0 && !coCol)) && d.__dupN ? `<span class="bl-dupb" title="重複していた ${d.__dupN}件をこのリードにまとめています">＋${d.__dupN}</span>` : ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${tcols.length + 3}" class="mc-note">当てはまる会社がありません。</td></tr>`}
+      ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th>${tcols.map((c) => c.key === "__apo" ? '<th title="次にかけたときにアポになる確率（毎晩学び直します）">アポ確率</th>' : `<th>${esc(c.label)}${thf(c)}</th>`).join("")}</tr></thead><tbody>
+        ${r.rows.map(withCm).map((d) => `<tr class="bl-row" data-row="${esc(d.__k)}" data-rl="${esc(d.__l || cur)}"><td class="bl-ck"><input type="checkbox" data-sel="${esc(selKey(d))}" ${selRows.has(selKey(d)) ? "checked" : ""}></td>${tcols.map((c, i) => c.key === "__apo" ? `<td class="bl-prc">${apoCell(d)}</td>` : c.key === "__sf" ? `<td>${sfChip(d.__sf)}</td>` : c.key === "__hot" ? `<td>${hotCell(d.__hot)}</td>` : c.key === "__cr" ? `<td>${crCell(d)}</td>` : c.key === "__nx" ? `<td title="${esc(nxTextOf(d))}">${esc(nxTextOf(d))}</td>` : `<td title="${esc(valOf(d, c.key))}">${i === coIdx && hasMt(d) ? `<button type="button" class="bl-mt" data-co="${esc(hasMt(d))}" title="MOCHICA の会社カードへ"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="3" fill="#1d9e75"/><rect x="5" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="9" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="5" y="10" width="6" height="2" rx=".6" fill="#fff"/></svg></button>` : ""}${/^https?:\/\//.test(valOf(d, c.key) || "") ? `<a href="${esc(valOf(d, c.key))}" target="_blank" rel="noopener">${esc(valOf(d, c.key))}</a>` : esc(fmt(valOf(d, c.key)))}${i === coIdx && d.__dupN ? `<span class="bl-dupb" title="重複していた ${d.__dupN}件をこのリードにまとめています">＋${d.__dupN}</span>` : ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${tcols.length + 1}" class="mc-note">当てはまる会社がありません。</td></tr>`}
         </tbody></table></div>` : '<div class="mc-note">まだ行がありません。</div>'}
       <div class="bl-pg"><span>${r.total ? `${(page * PER + 1).toLocaleString()}〜${Math.min(r.total, (page + 1) * PER).toLocaleString()} / ${r.total.toLocaleString()}件` : ""}</span>${page > 0 ? '<button type="button" class="mt-btn ghost" data-pg="-1">前へ</button>' : ""}${(page + 1) * PER < r.total ? '<button type="button" class="mt-btn ghost" data-pg="1">次へ</button>' : ""}</div>
       ${coCol ? '<p class="mc-note" style="margin-top:6px">緑の印＝MOCHICA に商談がある会社。押すとその会社カードへ。</p>' : ""}
@@ -725,7 +736,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     });
     //   ほかのリストから追加した行（今日かけるリスト・かけるリスト）は、その行のリストで開く
     box.querySelectorAll("[data-row]").forEach((tr) => tr.addEventListener("click", () => leadSheet(lists.find((x) => x.list_key === tr.dataset.rl) || l, tr.dataset.row, r.rows.find((d) => d.__k === tr.dataset.row && (d.__l || cur) === tr.dataset.rl))));
-    box.querySelector("[data-colsel]").addEventListener("click", () => colSheet(l));
+    box.querySelector("[data-colsel]").addEventListener("click", () => colSheet(l, { now: tcols, def: defCols }));
     // SF と結びつける：サーバーで読んで書く（2万件で数分）。進み具合を見せて、終わったら読み直す
     if (sfPolling !== cur) { api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/sf-link`).then((j) => { if (j.job && j.job.running) sfPoll(cur); }).catch(() => {}); }
   }
@@ -743,17 +754,69 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (j.running) { setTimeout(() => sfPoll(key), 3000); return; }
     sfPolling = ""; if (!j.error) load();
   }
-  // ===== 表示項目を選ぶ（取り込んだ項目すべてから）=====
-  function colSheet(l) {
-    const cur0 = pickCols(l.cols, l.list_key, l.view).map((c) => c.key);
-    const vk = (l.view || []).map((v) => v.key); const allc = [...(l.view || []).map((v) => ({ key: v.key, n: 0, vl: v.label })), ...(l.cols || []).filter((c) => !vk.includes(c.key))];
-    const sh = sheet(`<h3>表示項目</h3><p class="mc-note">表に出す項目を選びます（上から順に出ます）。このブラウザに覚えます。</p>
-      <input type="search" data-cf placeholder="項目を探す" class="bl-cf">
-      <div class="bl-cols">${allc.map((c) => { const lb = c.vl || labelOf(c.key); return `<label data-ck="${esc(c.key.toLowerCase() + " " + lb)}"><input type="checkbox" value="${esc(c.key)}" data-lb="${esc(lb)}" ${cur0.includes(c.key) ? "checked" : ""}><span><b>${esc(lb)}</b>${lb !== c.key ? `<small>${esc(c.key)}</small>` : ""}</span><small>${c.vl ? "Bales の一覧" : c.n.toLocaleString() + "件"}</small></label>`; }).join("")}</div>
-      <div style="display:flex;gap:8px;margin-top:12px"><button type="button" class="mt-btn" data-csave>この項目で表示</button><button type="button" class="mt-btn ghost" data-creset>${l.view && l.view.length ? "Bales の一覧と同じに戻す" : "おすすめに戻す"}</button></div>`);
+  // ===== 表示項目（2026-12-01 福井さん「SF みたいな表示項目編集」「チェックリストで選択」「ログインした人ごと」）=====
+  //   左：選べる項目のチェックリスト（kinbot の列・Bales の一覧の列・そのほか取り込んだ項目）。チェックを付けると「表示する順」の最後に入る
+  //   右：表示する順。つまんで動かす・矢印・×で外す。保存すると、リスト管理の全部の表がこの並びになる（その人のアカウントに覚える）
+  //   開いたリストに無い項目（ほかのリストにだけある項目）も消さずに残す（別の表では出るため）。「このリストには無い」と添える
+  const ICO_UP = '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 10.5 8 6l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICO_DN = '<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5.5 8 10l4.5-4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ICO_RM = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  const ICO_GRIP = '<svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="7" r="1.3"/><circle cx="7" cy="7" r="1.3"/><circle cx="3" cy="11" r="1.3"/><circle cx="7" cy="11" r="1.3"/></g></svg>';
+  function colSheet(l, ctx) {
+    const C = window.mcCols; if (!C) { alert("表示項目の画面を読み込めませんでした。ページを読み直してください。"); return; }
+    const ch = C.choices(l, labelOf), find = C.index(ch), byKey = new Map(ch.map((c) => [c.key, c]));
+    // isDef：おすすめの並びのまま（保存しても「選んでいない」にしておき、おすすめが変わったらそれに付いていく）
+    let order = (colPref || ctx.now || []).map((c) => ({ key: c.key, label: c.label })), isDef = !colPref && !savedCols(l.list_key), dragI = -1;
+    const GRP = [["kinbot", "kinbot の項目"], ["view", "Bales の一覧の項目"], ["cols", "そのほか取り込んだ項目（入っている件数）"]];
+    const sh = sheet(`<h3>表示項目</h3>
+      <p class="mc-note">チェックを付けた項目を表に出します。並びは右の「表示する順」で、つまんで動かすか矢印で変えられます。<b>リスト管理のすべての表で同じ並び</b>になり、あなたのアカウントに覚えます（どのパソコンで開いても同じ）。</p>
+      <div class="bl-colw">
+        <div class="bl-colc"><input type="search" data-cf placeholder="項目を探す（名前・英字の項目名）" class="bl-cf"><div class="bl-cols" data-cl>${GRP.map(([g, t]) => { const xs = ch.filter((c) => c.grp === g); return xs.length ? `<div class="bl-colg">${t}</div>${xs.map((c) => `<label data-ck="${esc((c.key + " " + c.label).toLowerCase())}"><input type="checkbox" value="${esc(c.key)}"><span><b>${esc(c.label)}</b>${c.note ? `<small>${esc(c.note)}</small>` : c.label !== c.key ? `<small>${esc(c.key)}</small>` : ""}</span>${c.grp === "cols" && c.n != null ? `<small>${Number(c.n).toLocaleString()}件</small>` : ""}</label>`).join("")}` : ""; }).join("")}</div></div>
+        <div class="bl-colo"><div class="bl-colo-h">表示する順<small data-cn></small></div><ol class="bl-colol" data-co></ol></div>
+      </div>
+      <div class="bl-colf"><button type="button" class="mt-btn ghost" data-creset>おすすめの並びに戻す</button><span class="sp"></span><button type="button" class="mt-btn ghost" data-ccancel>やめる</button><button type="button" class="mt-btn" data-csave>保存</button></div>
+      <p class="mc-note" data-cmsg role="status"></p>`);
+    const msg = (t) => { sh.querySelector("[data-cmsg]").textContent = t || ""; };
+    const drawO = () => {
+      sh.querySelector("[data-co]").innerHTML = order.map((o, i) => { const c = find(o); const lb = c ? (c.grp === "cols" ? o.label || c.label : c.label) : o.label || o.key;
+        return `<li draggable="true" data-i="${i}" class="${c ? "" : "miss"}"><span class="grip" title="つまんで動かす">${ICO_GRIP}</span><span class="lb"><b title="${esc(lb)}">${esc(lb)}</b>${c ? "" : "<small>このリストには無い項目（ほかの表では出ます）</small>"}</span><button type="button" data-mv="-1" title="上へ" aria-label="上へ" ${i ? "" : "disabled"}>${ICO_UP}</button><button type="button" data-mv="1" title="下へ" aria-label="下へ" ${i < order.length - 1 ? "" : "disabled"}>${ICO_DN}</button><button type="button" class="rm" data-rm title="外す" aria-label="外す">${ICO_RM}</button></li>`; }).join("")
+        || '<li class="none">表示する項目がありません。左のチェックで選んでください。</li>';
+      sh.querySelector("[data-cn]").textContent = `${order.length} / ${C.MAX}項目`;
+      const on = new Set(order.map((o) => (find(o) || o).key));
+      sh.querySelectorAll("[data-cl] input[type=checkbox]").forEach((x) => { x.checked = on.has(x.value); });
+    };
+    drawO();
     sh.querySelector("[data-cf]").addEventListener("input", (e) => { const v = e.target.value.trim().toLowerCase(); sh.querySelectorAll("[data-ck]").forEach((x) => { x.hidden = v && !x.dataset.ck.includes(v); }); });
-    sh.querySelector("[data-csave]").addEventListener("click", () => { const ks = [...sh.querySelectorAll("input[type=checkbox]:checked")].map((x) => ({ key: x.value, label: x.dataset.lb })); try { localStorage.setItem(colsKey(l.list_key), JSON.stringify(ks.slice(0, 20))); } catch {} closeSheet(); detail(); });
-    sh.querySelector("[data-creset]").addEventListener("click", () => { try { localStorage.removeItem(colsKey(l.list_key)); } catch {} closeSheet(); detail(); });
+    // チェック：付けたら最後に足す・外したら並びから抜く（上限を超えるときは付けない）
+    sh.querySelector("[data-cl]").addEventListener("change", (e) => { const x = e.target; if (!x.matches("input[type=checkbox]")) return; const c = byKey.get(x.value); if (!c) return;
+      if (x.checked) { if (order.length >= C.MAX) { x.checked = false; msg(`表示できるのは ${C.MAX}項目までです。ほかの項目を外してから選んでください。`); return; } order.push({ key: c.key, label: c.label }); }
+      else order = order.filter((o) => (find(o) || o).key !== c.key);
+      isDef = false; msg(""); drawO(); });
+    const ol = sh.querySelector("[data-co]");
+    ol.addEventListener("click", (e) => { const li = e.target.closest("li[data-i]"); const b = e.target.closest("button"); if (!li || !b) return; const i = Number(li.dataset.i);
+      if (b.hasAttribute("data-rm")) order.splice(i, 1); else if (b.dataset.mv) order = C.move(order, i, i + Number(b.dataset.mv)); else return;
+      isDef = false; msg(""); drawO(); });
+    // つまんで動かす：落とした行の位置へ入れる
+    const clearOver = () => ol.querySelectorAll(".over,.drag").forEach((x) => x.classList.remove("over", "drag"));
+    ol.addEventListener("dragstart", (e) => { const li = e.target.closest("li[data-i]"); if (!li) return; dragI = Number(li.dataset.i); li.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", String(dragI)); } catch {} });
+    ol.addEventListener("dragover", (e) => { if (dragI < 0) return; e.preventDefault(); const li = e.target.closest("li[data-i]"); ol.querySelectorAll(".over").forEach((x) => { if (x !== li) x.classList.remove("over"); }); if (li) li.classList.add("over"); });
+    ol.addEventListener("drop", (e) => { if (dragI < 0) return; e.preventDefault(); const li = e.target.closest("li[data-i]"); const to = li ? Number(li.dataset.i) : order.length - 1;
+      if (to !== dragI) { order = C.move(order, dragI, to); isDef = false; msg(""); } dragI = -1; drawO(); });
+    ol.addEventListener("dragend", () => { dragI = -1; clearOver(); });
+    sh.querySelector("[data-creset]").addEventListener("click", () => { order = (ctx.def || []).map((c) => ({ key: c.key, label: c.label })); isDef = true; drawO(); msg("おすすめの並びにしました。「保存」を押すと決まります。"); });
+    sh.querySelector("[data-ccancel]").addEventListener("click", () => closeSheet());
+    sh.querySelector("[data-csave]").addEventListener("click", async (e) => {
+      const val = isDef ? null : C.clean(order);
+      if (val && !val.length) { msg("表示する項目を1つ以上選んでください。"); return; }
+      const b = e.currentTarget; b.disabled = true; msg("保存しています…");
+      try {
+        const j = await api("/api/mccall/ui-prefs/bales-cols", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ val }) });
+        colPref = Array.isArray(j.val) && j.val.length ? j.val : null;
+        // 前の「リストごとにブラウザに覚えた列」は、もう使わないので消す（おすすめに戻したのに前の列が出る、を防ぐ）
+        try { Object.keys(localStorage).filter((k) => k.startsWith("kb_bales_cols2_")).forEach((k) => localStorage.removeItem(k)); } catch {}
+        closeSheet(); detail();
+      } catch (er) { b.disabled = false; msg(`保存できませんでした：${er.message}　もう一度「保存」を押してください。`); }
+    });
   }
   // ===== 会社まとめ（2026-11-20 福井さん）=====
   //   前は「取り込んだ全部の項目」と「詳しい中身」（Bales の読み先がほぼ 404 で空）を並べていて、ほとんど空白だった。

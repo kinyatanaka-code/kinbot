@@ -32,6 +32,7 @@ const 操作名 = [
   [/^PUT \/api\/mccall\/doc-settings$/, "資料送付の設定を変更"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/doc\/preview$/, "資料送付メールを下書き"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/doc\/send$/, "資料を送付"],
+  [/^PUT \/api\/mccall\/ui-prefs\/[^/]+$/, "リスト管理の表示項目を保存"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/preview$/, "日程調整メールを下書き"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/send$/, "日程調整メールを送付"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-link$/, "日程調整のURLを作成"],
