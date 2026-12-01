@@ -56,7 +56,11 @@ async function dayRows(day) {
 // 足し上げ（DB なし・試験で重さを測る）。member が空なら全員（同じ会社は1回だけ数える）
 const z = () => ({ n: 0, called: 0, person: 0, apo: 0 });
 const add = (o, r) => { o.n++; if (r.calls > 0) o.called++; if (r.person > 0) o.person++; if (r.apo > 0) o.apo++; };
-export function aggregateAna(rows, defs, member = "") {
+//   focus＝上の数字のどれを押したか（2026-12-01 福井さん「割り振った・かけた・担当につながった・アポを押すと、その会社のリード属性を下に」）。
+//   押した数に入る会社だけで値を並べ直す。並びと「そのほか」を割り振りの数で切ると、アポの会社がそのほかに埋もれるので、押した数で切る
+export const FOCUS = { n: (o) => o.n, called: (o) => o.called, person: (o) => o.person, apo: (o) => o.apo, left: (o) => o.n - o.called };
+export function aggregateAna(rows, defs, member = "", focus = "n") {
+  const fk = FOCUS[focus] ? focus : "n", fv = FOCUS[fk];
   const memMap = new Map();
   for (const r of rows) { const m = memMap.get(r.who) || { who: r.who, ...z(), calls: 0 }; add(m, r); m.calls += r.calls; memMap.set(r.who, m); }
   const seen = new Set(), pick = [];
@@ -71,14 +75,14 @@ export function aggregateAna(rows, defs, member = "") {
       const vs = c.multi ? (Array.isArray(v) && v.length ? [...new Set(v)] : [c.none || "不明"]) : [v == null || v === "" ? "（空）" : String(v)];
       for (const one of vs) { const o = m.get(one) || { v: one, ...z() }; add(o, r); m.set(one, o); }
     }
-    let items = [...m.values()].sort((a, b) => b.n - a.n);
+    let items = [...m.values()].filter((x) => fv(x) > 0).sort((a, b) => fv(b) - fv(a) || b.n - a.n);
     if (c.order) items.sort((a, b) => (c.order.indexOf(a.v) + 1 || 99) - (c.order.indexOf(b.v) + 1 || 99));
     const top = c.top || 12;
     if (items.length > top) { const rest = items.slice(top); const o = { v: "", label: `そのほか ${rest.length}種類`, rest: true, ...z() };
       for (const x of rest) { o.n += x.n; o.called += x.called; o.person += x.person; o.apo += x.apo; } items = [...items.slice(0, top), o]; }
     return { k: c.k, no: c.no, label: c.label, multi: c.multi, items };
   });
-  return { total, members: [...memMap.values()].sort((a, b) => b.n - a.n), cuts };
+  return { total, focus: fk, members: [...memMap.values()].sort((a, b) => b.n - a.n), cuts };
 }
 
 // 控え：同じ日を何人が開いても、DB に聞くのは今日なら1分・過去の日なら15分に1回（同時に来た頼みは1本の答えを待つ）
@@ -103,14 +107,15 @@ async function daysList() {
 }
 
 export function registerMcTodayAna(app, { guard }) {
-  // 日付（day＝YYYY-MM-DD。無ければ今日がある日のいちばん新しい日）とメンバー（member＝名前。空なら全員）
+  // 日付（day＝YYYY-MM-DD。無ければ今日がある日のいちばん新しい日）とメンバー（member＝名前。空なら全員）・focus（上の数字のどれで絞るか。n／called／person／apo／left）
+  //   focus を変えても DB には聞かない（控えた行を数え直すだけ）
   app.get("/api/mccall/today-ana", guard(async (req, res) => {
     const days = await daysList();
     const want = String(req.query.day || ""), day = /^\d{4}-\d{2}-\d{2}$/.test(want) ? want : ((days[0] || {}).day || jstDay());
     const member = String(req.query.member || "").slice(0, 200);
     const t0 = Date.now();
     const rows = await dayRowsMemo(day, req.query.fresh === "1");
-    const a = aggregateAna(rows, anaDefs(), member);
+    const a = aggregateAna(rows, anaDefs(), member, String(req.query.focus || "n"));
     res.json({ ok: true, day, today: jstDay(), member, days, ms: Date.now() - t0, skipped: ["最終架電の結果", "最終架電からの空き日数", "設定済みの次回アクション"], ...a });
   }));
 }

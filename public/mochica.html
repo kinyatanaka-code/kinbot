@@ -310,6 +310,10 @@
   .ta-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;}
   .ta-k{border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0;} .ta-k span{font-size:11px;font-weight:700;color:#5C7377;} .ta-k small{font-size:11px;color:#6B7C80;} .ta-k b{font-size:20px;font-weight:800;color:#0F3D44;} .ta-k b small{font-size:11px;margin-left:2px;color:#5C7377;}
   .ta-k.c{background:#F1FAF6;border-color:#CDE9E0;} .ta-k.c b{color:#0d5b47;} .ta-k.lo b,.ta-k.apo b{color:#C2410C;}
+  button.ta-k{font:inherit;text-align:left;background:#fff;cursor:pointer;transition:border-color .12s,box-shadow .12s;} button.ta-k:hover{border-color:#1d9e75;} .ta-k.on{border-color:#0d5b47;box-shadow:inset 0 0 0 1px #0d5b47;}
+  .ta-k span{display:flex;align-items:center;gap:6px;} .ta-on{font-style:normal;font-size:10px;font-weight:800;color:#fff;background:#0d5b47;border-radius:999px;padding:0 7px;line-height:16px;}
+  .ta-gh{align-items:center;} .ta-chips{display:flex;flex-wrap:wrap;gap:4px;} .ta-leg{margin:-2px 0 8px;}
+  .ta-chip{height:26px;border:1px solid #CDE9E0;border-radius:999px;background:#fff;padding:0 10px;font:inherit;font-size:12px;font-weight:700;color:#12292C;cursor:pointer;} .ta-chip:hover{border-color:#1d9e75;} .ta-chip[aria-pressed="true"]{background:#0d5b47;border-color:#0d5b47;color:#fff;}
   .ta-note{margin:0;font-size:11px;color:#6B7C80;line-height:1.6;}
   .ta-mem{margin-bottom:10px;} .ta-tblw{overflow-x:auto;} .ta-tbl{width:100%;border-collapse:collapse;font-size:12.5px;} .ta-tbl th,.ta-tbl td{padding:5px 8px;border-bottom:1px solid #EEF4F4;text-align:right;white-space:nowrap;} .ta-tbl thead th{font-size:11px;color:#8AA0A3;font-weight:700;}
   .ta-tbl th:first-child{text-align:left;color:#0F3D44;} .ta-tbl tbody tr{cursor:pointer;} .ta-tbl tbody tr:hover{background:#F1FAF6;} .ta-tbl tbody tr.on{background:#E3F4EE;} .ta-tbl tbody tr.on th{color:#0d5b47;}
@@ -514,7 +518,7 @@
   <script src="/mcbales.js?v=20261201col"></script>
   <script src="/mcflow.js?v=20261130kk"></script>
   <script src="/mccuts.js?v=20261201st56"></script>
-  <script src="/mctodayana.js?v=20261201ta"></script>
+  <script src="/mctodayana.js?v=20261201td"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>

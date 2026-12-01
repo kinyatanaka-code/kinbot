@@ -10,11 +10,23 @@
   const WD = "日月火水木金土";
   const dayTxt = (d, today) => { const t = new Date(`${d}T00:00:00+09:00`); return `${t.getMonth() + 1}/${t.getDate()}（${WD[t.getDay()]}）${d === today ? " 今日" : ""}`; };
   const RELOAD = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>';
-  let day = "", member = "", busy = false;
+  let day = "", member = "", focus = "n", busy = false;
 
-  // かけた率の色：件数が少ない値（5件未満）は色を付けない（1〜2件で 0% や 100% と目立たせないため）
-  const tone = (x, base) => { if (x.n < 5) return ""; const r = pct(x.called, x.n); return r <= base - 15 ? "lo" : r >= base + 15 ? "hi" : ""; };
-  const tip = (x) => `割り振り ${nf(x.n)}件・かけた ${nf(x.called)}件・担当者につながった ${nf(x.person)}件・アポ ${nf(x.apo)}件`;
+  // 上の数字を押すと、その数に入る会社だけで下の切り口を並べ直す（2026-12-01 福井さん「割り振った・かけた・担当につながった・アポを押すと、該当企業のリード属性を下に」）
+  //   cnt＝その値の会社の数、rate＝[分子, 分母]（値ごとの率）。率は「どこまで進んだか」が分かる分母にする（接続率・アポ率は、かけた会社のうち）
+  //   rel＝率が小さい（アポは数%）ので、色の境目を「全体の率の半分」にする。bad＝率が高いほど悪い（かけ残し）
+  const FOC = {
+    n: { lbl: "割り振った会社", short: "割り振り", cnt: (x) => x.n, rate: (x) => [x.called, x.n], rl: "かけた率" },
+    called: { lbl: "かけた会社", short: "かけた", cnt: (x) => x.called, rate: (x) => [x.called, x.n], rl: "かけた率", why: "かけた率＝その値で割り振った会社のうち、かけた会社" },
+    left: { lbl: "かけ残しの会社", short: "かけ残し", cnt: (x) => x.n - x.called, rate: (x) => [x.n - x.called, x.n], rl: "残し率", bad: true, why: "残し率＝その値で割り振った会社のうち、その日に1回もかけていない会社" },
+    person: { lbl: "担当者につながった会社", short: "担当者接続", cnt: (x) => x.person, rate: (x) => [x.person, x.called], rl: "接続率", rel: true, why: "接続率＝その値でかけた会社のうち、担当者につながった会社" },
+    apo: { lbl: "アポの会社", short: "アポ", cnt: (x) => x.apo, rate: (x) => [x.apo, x.called], rl: "アポ率", rel: true, why: "アポ率＝その値でかけた会社のうち、アポになった会社" },
+  };
+  const rateOf = (F, x) => { const [a, b] = F.rate(x); return pct(a, b); };
+  const thrOf = (F, base) => (F.rel ? Math.max(3, Math.round(base / 2)) : 15);
+  // 率の色：母数が少ない値（5件未満）は色を付けない（1〜2件で 0% や 100% と目立たせないため）。橙＝よくない側、緑＝よい側
+  const tone = (F, x, base) => { const [a, b] = F.rate(x); if (b < 5) return ""; const up = (pct(a, b) - base) * (F.bad ? -1 : 1), t = thrOf(F, base); return up <= -t ? "lo" : up >= t ? "hi" : ""; };
+  const tip = (x) => `割り振り ${nf(x.n)}件・かけた ${nf(x.called)}件・かけ残し ${nf(x.n - x.called)}件・担当者につながった ${nf(x.person)}件・アポ ${nf(x.apo)}件`;
 
   //   fresh＝「読み直す」を押したとき（サーバーの控えを使わずに数え直す。10秒以内に数えたばかりならそれを使う）
   async function render(root, fresh) {
@@ -22,45 +34,62 @@
     if (!root.querySelector("[data-ta]")) root.innerHTML = '<div data-ta><div class="mc-note">数えています…</div></div>';
     const box = root.querySelector("[data-ta]");
     let d;
-    try { busy = true; d = await api(`/api/mccall/today-ana?day=${encodeURIComponent(day)}&member=${encodeURIComponent(member)}${fresh ? "&fresh=1" : ""}`); }
+    try { busy = true; d = await api(`/api/mccall/today-ana?day=${encodeURIComponent(day)}&member=${encodeURIComponent(member)}&focus=${encodeURIComponent(focus)}${fresh ? "&fresh=1" : ""}`); }
     catch (e) { if (box.isConnected) box.innerHTML = `<div class="ct-box"><p class="mc-note">かけ先分析を数えられませんでした：${esc(e.message)}　少し待ってから「読み直す」を押すか、ページを読み直してください。</p><button type="button" class="mt-btn ghost" data-tare>${RELOAD} 読み直す</button></div>`; box.querySelector("[data-tare]")?.addEventListener("click", () => render(root, true)); return; }
     finally { busy = false; }
     if (!box.isConnected) return;
-    day = d.day; member = d.member || "";
+    day = d.day; member = d.member || ""; focus = FOC[d.focus] ? d.focus : "n";
     draw(root, box, d);
   }
 
   function draw(root, box, d) {
-    const T = d.total || {}, base = pct(T.called, T.n);
+    const T = d.total || {}, base = pct(T.called, T.n), F = FOC[focus], fBase = rateOf(F, T), fTot = F.cnt(T);
     if (!(d.days || []).length) { box.innerHTML = '<div class="ct-box"><p class="mc-note">まだ今日かけるリストを作った日がありません。インサイドが MOCHICALL で「今日かける」を開くと、その日の分が作られます。</p></div>'; return; }
     const dayOpts = d.days.map((x) => `<option value="${esc(x.day)}" ${x.day === d.day ? "selected" : ""}>${esc(dayTxt(x.day, d.today))}・${nf(x.members)}人・${nf(x.n)}件</option>`).join("");
     const mems = d.members || [];
     const memOpts = `<option value="">全員（${nf(mems.length)}人）</option>` + mems.map((m) => `<option value="${esc(m.who)}" ${m.who === member ? "selected" : ""}>${esc(m.who)}（${nf(m.n)}件）</option>`).join("");
-    const kpi = (lbl, v, sub, cls = "") => `<div class="ta-k ${cls}"><span>${lbl}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    //   上の数字は押せる。押したものは枠を濃くして「下に表示中」と出す
+    const kpi = (f, lbl, v, sub, cls = "") => `<button type="button" class="ta-k ${cls} ${f === focus ? "on" : ""}" data-tafoc="${f}" aria-pressed="${f === focus}" title="押すと、${esc(FOC[f].lbl)}のリード属性を下の切り口に出します">
+      <span>${lbl}${f === focus ? '<em class="ta-on">下に表示中</em>' : ""}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</button>`;
     // メンバーごとの表：押すとその人で絞る。かけた率の帯で、だれの分が残っているかを見る
     const memRow = (m) => { const r = pct(m.called, m.n); return `<tr class="${m.who === member ? "on" : ""}" data-tamem="${esc(m.who)}" tabindex="0" title="押すと、${esc(m.who)} さんの今日かけるリストで切り口を見ます">
       <th>${esc(m.who)}</th><td>${nf(m.n)}</td><td>${nf(m.called)}</td><td><span class="ta-rt"><span class="ta-bar"><i style="width:${Math.min(100, r)}%"></i></span><b>${r}%</b></span></td><td>${nf(m.person)}</td><td>${nf(m.apo)}</td><td>${nf(m.calls)}</td></tr>`; };
+    //   割り振った会社（focus＝n）はいままでどおり「割り振り・かけた・かけた率」。
+    //   ほかを押したときは「その会社の数・割合（押した数のうち）・その値の率」。帯は会社の数の長さ
     const card = (c) => {
-      const max = Math.max(1, ...c.items.map((x) => x.n));
-      const body = c.items.length ? c.items.map((x) => { const r = pct(x.called, x.n), t = x.rest ? "" : tone(x, base);
-        return `<div class="ta-v ${x.rest ? "rest" : ""} ${t}" title="${esc(`${x.rest ? x.label : x.v}\n${tip(x)}`)}"><span>${esc(x.rest ? x.label : x.v)}</span><em>${nf(x.n)}</em><em class="c">${nf(x.called)}</em><small>${r}%</small>
-          <i class="ta-vb" style="width:${Math.round(x.n / max * 100)}%"><i style="width:${r}%"></i></i></div>`; }).join("")
-        : '<div class="ct-empty">当てはまる会社がありません</div>';
-      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b></div><div class="ta-v h"><span>値</span><em>割り振り</em><em>かけた</em><small>かけた率</small></div>${body}</div>`;
+      const max = Math.max(1, ...c.items.map((x) => F.cnt(x)));
+      const body = c.items.length ? c.items.map((x) => { const n = F.cnt(x), r = rateOf(F, x), t = x.rest ? "" : tone(F, x, fBase);
+        const cols = focus === "n" ? `<em>${nf(x.n)}</em><em class="c">${nf(x.called)}</em><small>${r}%</small>` : `<em class="c">${nf(n)}</em><em>${pct(n, fTot)}%</em><small>${r}%</small>`;
+        return `<div class="ta-v ${x.rest ? "rest" : ""} ${t}" title="${esc(`${x.rest ? x.label : x.v}\n${tip(x)}`)}"><span>${esc(x.rest ? x.label : x.v)}</span>${cols}
+          <i class="ta-vb" style="width:${Math.round(n / max * 100)}%"><i style="width:${focus === "n" ? r : 100}%"></i></i></div>`; }).join("")
+        : `<div class="ct-empty">${esc(F.lbl)}がありません</div>`;
+      const head = focus === "n" ? "<em>割り振り</em><em>かけた</em>" : `<em>${esc(F.short)}</em><em>割合</em>`;
+      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b></div><div class="ta-v h"><span>値</span>${head}<small>${esc(F.rl)}</small></div>${body}</div>`;
     };
+    //   切り口の見出しの横にも同じ切り替えを置く（下まで見たあと、上に戻らずに切り替えられるように）
+    const chips = Object.entries(FOC).map(([f, o]) => `<button type="button" class="ta-chip" data-tafoc="${f}" aria-pressed="${f === focus}">${esc(o.short)} ${nf(o.cnt(T))}</button>`).join("");
+    const thr = thrOf(F, fBase);
+    const legend = focus === "n"
+      ? `緑の帯＝割り振った数、濃い緑＝そのうちかけた数。<b class="ta-lo">橙</b>はかけた率が全体（${base}%）より15ポイント以上低い値＝後回しにされている会社、<b class="ta-hi">緑</b>は15ポイント以上高い値（5件未満は色なし）`
+      : `${esc(F.lbl)} ${nf(fTot)}件の属性です。割合＝${nf(fTot)}件のうちその値の会社（採用区分のように1社に値がいくつもある切り口は、足すと100%を超えます）。${esc(F.why)}。`
+        + `<b class="ta-lo">橙</b>は${esc(F.rl)}が全体（${fBase}%）より${thr}ポイント以上${F.bad ? "高い" : "低い"}値、<b class="ta-hi">緑</b>は${thr}ポイント以上${F.bad ? "低い" : "高い"}値（母数5件未満は色なし）`;
     box.innerHTML = `<div class="ct-bar">
         <div class="ct-row"><span class="mc-note">日付</span><select class="ct-inp" data-taday aria-label="日付">${dayOpts}</select>
           <span class="mc-note">メンバー</span><select class="ct-inp" data-tamsel aria-label="メンバー">${memOpts}</select>
           <span style="flex:1"></span><button type="button" class="mt-btn ghost" data-tare title="いまの架電を数え直します（今日の分は1分ごとに新しくなります）">${RELOAD} 読み直す</button></div>
-        <div class="ta-kpis">${kpi("割り振った会社", `${nf(T.n)}<small>件</small>`, member ? esc(member) : "全員の今日かけるリスト")}${kpi("かけた会社", `${nf(T.called)}<small>件</small>`, `かけた率 ${base}%・架電 ${nf(T.calls)}回`, "c")}
-          ${kpi("かけ残し", `${nf(Math.max(0, T.n - T.called))}<small>件</small>`, "その日に1回もかけていない", "lo")}${kpi("担当者につながった", `${nf(T.person)}<small>件</small>`, `かけた会社の ${pct(T.person, T.called)}%`)}${kpi("アポ", `${nf(T.apo)}<small>件</small>`, `かけた会社の ${pct(T.apo, T.called)}%`, "apo")}</div>
+        <div class="ta-kpis">${kpi("n", "割り振った会社", `${nf(T.n)}<small>件</small>`, member ? esc(member) : "全員の今日かけるリスト")}${kpi("called", "かけた会社", `${nf(T.called)}<small>件</small>`, `かけた率 ${base}%・架電 ${nf(T.calls)}回`, "c")}
+          ${kpi("left", "かけ残し", `${nf(Math.max(0, T.n - T.called))}<small>件</small>`, "その日に1回もかけていない", "lo")}${kpi("person", "担当者につながった", `${nf(T.person)}<small>件</small>`, `かけた会社の ${pct(T.person, T.called)}%`)}${kpi("apo", "アポ", `${nf(T.apo)}<small>件</small>`, `かけた会社の ${pct(T.apo, T.called)}%`, "apo")}</div>
         <p class="ta-note">かけた＝その日（0〜24時）に MOCHICALL でだれかが1回以上かけた会社。切り口の値は<b>いまの値</b>です（その日の値は残っていないため）。かけると値が書き換わる切り口（${esc((d.skipped || []).join("・"))}）は外し、ステージは取り込んだときの値だけで見ます。${T.nolead ? `MOCHICALL のリードに結びつかない ${nf(T.nolead)}件は、件数には入れ、切り口には入れていません。` : ""}</p>
       </div>
       <div class="ct-box ta-mem"><div class="ct-gh" style="margin-top:0"><h4>メンバーごと</h4><span class="mc-note">押すと、その人の分で下の切り口を見ます${member ? `　<button type="button" class="bl-lc-sub" data-taall>全員に戻す</button>` : ""}</span></div>
         <div class="ta-tblw"><table class="ta-tbl"><thead><tr><th>メンバー</th><th>割り振り</th><th>かけた</th><th>かけた率</th><th>担当者接続</th><th>アポ</th><th>架電数</th></tr></thead><tbody>${mems.map(memRow).join("")}</tbody></table></div></div>
-      <div class="ct-gh"><h4>切り口ごと${member ? `（${esc(member)}）` : ""}</h4><span class="mc-note">緑の帯＝割り振った数、濃い緑＝そのうちかけた数。<b class="ta-lo">橙</b>はかけた率が全体（${base}%）より15ポイント以上低い値＝後回しにされている会社、<b class="ta-hi">緑</b>は15ポイント以上高い値（5件未満は色なし）</span></div>
+      <div class="ct-gh ta-gh" data-tacuts><h4>切り口ごと・${esc(F.lbl)}${member ? `（${esc(member)}）` : ""}</h4><div class="ta-chips" role="group" aria-label="どの会社の属性を見るか">${chips}</div></div>
+      <p class="ta-note ta-leg">${legend}</p>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>`;
-    const go = (o) => { if (busy) return; if (o.day != null) day = o.day; if (o.member != null) member = o.member; render(root); };
+    //   上の数字を押したときだけ、下の切り口まで動かす（見出しの切り替えから押したときは、その場のまま）
+    const go = async (o) => { if (busy) return; if (o.day != null) day = o.day; if (o.member != null) member = o.member; if (o.focus != null) focus = o.focus;
+      await render(root); if (o.scroll) root.querySelector("[data-tacuts]")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    box.querySelectorAll("[data-tafoc]").forEach((b) => b.addEventListener("click", () => go({ focus: b.dataset.tafoc, scroll: b.classList.contains("ta-k") })));
     box.querySelector("[data-taday]").addEventListener("change", (e) => go({ day: e.target.value, member: "" }));
     box.querySelector("[data-tamsel]").addEventListener("change", (e) => go({ member: e.target.value }));
     box.querySelector("[data-taall]")?.addEventListener("click", () => go({ member: "" }));
