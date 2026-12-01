@@ -2588,8 +2588,9 @@ async function renderPs(force) {
       + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
-  box.innerHTML = `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
-    + `<div class="ps-kpi">${kpi}</div>`
+  //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
+  box.innerHTML = `<div class="ps-kpi">${kpi}</div>`
+    + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     // 「DOC の担当ごと」「作成した月ごと」の表は外す（2026-12-01 田中さん「DOCの担当ごともいらない」「作成した月毎のやつはいらない」）
     + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
   box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));
