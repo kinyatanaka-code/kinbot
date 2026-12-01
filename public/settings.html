@@ -45,7 +45,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261201h" />
+    <link rel="stylesheet" href="style.css?v=20261201i" />
   </head>
   <body>
     <div class="app">
@@ -100,9 +100,9 @@
 
           <div class="set-pane" data-pane="general">
             <div class="set-card">
-              <h3>インサイト自動分析</h3>
-              <p class="note">実績の「インサイト」（勝ち／負けパターン）は、<b>平日（月〜金）18:30 に全対象（全体・各チーム・各個人）を自動で分析</b>します。翌朝には最新の結果が見られます。今すぐ全部を分析したい場合は下のボタンを押してください（商談数により数分かかります）。</p>
-              <div class="modal-actions">
+              <h3 hidden>インサイト自動分析</h3><!-- 2026-12-01 インサイトを止めたので隠す -->
+              <p class="note" hidden>実績の「インサイト」（勝ち／負けパターン）は、<b>平日（月〜金）18:30 に全対象（全体・各チーム・各個人）を自動で分析</b>します。翌朝には最新の結果が見られます。今すぐ全部を分析したい場合は下のボタンを押してください（商談数により数分かかります）。</p>
+              <div class="modal-actions" hidden>
                 <button class="btn" id="runAllInsightsBtn">今すぐ全対象を分析</button>
                 <span class="saved" id="runAllInsightsMsg" hidden>開始しました</span>
               
@@ -1086,8 +1086,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261201h"></script>
-      <script src="nav.js?v=20261201h"></script>
+    <script src="settings.js?v=20261201i"></script>
+      <script src="nav.js?v=20261201i"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
