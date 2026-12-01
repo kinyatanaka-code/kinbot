@@ -423,25 +423,37 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   //   「採用人数6人以上、従業員数100人以上に該当しないリストがどのくらいメンバーに配られているか」）。
   //   流れの集計（/api/mccall/flow）は全件を読むので本番で5分を超えて返らなかった。ここは配った行（担当・引き継ぎのある行）だけを1回読む。
   //   採用人数は切り口の「採用人数」と同じ式（割り振りの絞り込みと数をそろえる）、従業員数は流れの ICP と同じ読み方（mcicp.js empBand）。
-  //   読むだけ。何も書き換えない
-  app.get("/api/mccall/cuts/alloc-audit", adminOnly(async (req, res) => {
+  //   読むだけ。何も書き換えない。
+  //   初めの形（その場で数えて返す）は本番で5分を超えて切れた（配った行が多い・DB が混んでいる）。
+  //   なので裏で1回だけ数えて30分覚えておき、呼んだ人には「数えています」をすぐ返す（同時に何回呼ばれても数えるのは1回）
+  const _audit = new Map();   // "6|100" → { at, v, err, run }
+  async function auditRun(minH, minE) {
     const hc = live().find((c) => c.k === "hires");
-    const minH = Math.max(1, parseInt(req.query.hires, 10) || 6), minE = Math.max(1, parseInt(req.query.emp, 10) || 100);
     await ensureFlowTable();
-    const rows = (await qs(`WITH own AS (
+    const OWN = `WITH own AS (
         SELECT br.list_key, br.row_key, COALESCE(NULLIF(NULLIF(br.assign_name, ''), '__none__'), h.member) AS who,
           COALESCE(NULLIF(br.data->>'numberOfEmployees', ''), NULLIF(br.data->>'従業員数', '')) AS emp_b,
           COALESCE(NULLIF(br.data->>'companyName', ''), br.data->>'会社名') AS cn
         FROM mochica_bales_rows br JOIN mochica_bales_lists l ON l.list_key = br.list_key AND l.run_at = br.run_at AND l.status IS DISTINCT FROM 'running'
         LEFT JOIN mochica_bales_handoff h ON h.list_key = br.list_key AND h.row_key = br.row_key
-        WHERE br.dup_of IS NULL AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL OR h.member IS NOT NULL))
-      SELECT o.who, o.cn, o.emp_b, c.research->>'employees' AS emp_r, c.done, (c.id IS NOT NULL) AS has_lead,
-        CASE WHEN c.id IS NULL THEN NULL ELSE (${hc.sql}) END AS hires, TG_N.n AS hires_n,
-        COALESCE((SELECT fr.st FROM mc_flow_rows fr WHERE fr.list_key = o.list_key AND fr.row_key = o.row_key), 0) AS st
-      FROM own o
-      LEFT JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = o.list_key || '|' || o.row_key
-      LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)
-      LEFT JOIN LATERAL (SELECT NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')::int AS n) TG_N ON true`)).rows;
+        WHERE br.dup_of IS NULL AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL OR h.member IS NOT NULL))`;
+    //   重い式（採用人数）は、いまかける対象（MOCHICALL で終わっていない・流れの段3まで来た）に絞ってから計算する。
+    //   DB を長く握らないよう、この1本だけ上限10分（ほかの集計と同じく、同時に流すのは全体で3本まで）
+    await qsSlot();
+    const cx = await P().connect();
+    let all, rows;
+    try {
+      await cx.query("BEGIN"); await cx.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cx.query("SET LOCAL statement_timeout = '600s'");
+      all = (await cx.query(`${OWN} SELECT who, count(*) AS n FROM own GROUP BY who`)).rows;
+      rows = (await cx.query(`${OWN}
+        SELECT o.who, o.cn, o.emp_b, c.research->>'employees' AS emp_r, (${hc.sql}) AS hires,
+          NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')::int AS hires_n
+        FROM own o
+        JOIN mc_flow_rows fr ON fr.list_key = o.list_key AND fr.row_key = o.row_key AND fr.st >= 3
+        JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = o.list_key || '|' || o.row_key
+        JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id) AND NOT COALESCE(c.done, false)`)).rows;
+      await cx.query("COMMIT");
+    } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); qsDone(); }
     //   採用人数の帯 → 6人以上か（帯の下の数で見る。「3〜5名」は6未満、「6〜10名」から上は6以上）。聞いた数があればその数で見る
     const HLO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21名以上": 21 };
     const hiresOk = (r) => { if (r.hires_n > 0) return r.hires_n >= minH ? "ok" : "ng"; if (r.hires === "採用予定なし") return "ng"; const lo = HLO[r.hires]; return lo == null ? "unk" : lo >= minH ? "ok" : "ng"; };
@@ -454,22 +466,36 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       return "unk";
     };
     const per = new Map();
+    const pOf = (w) => { const who = String(w || "").trim() || "（不明）"; let p = per.get(who); if (!p) per.set(who, (p = { who, n: 0, open: 0, ok: 0, hiresNg: 0, hiresUnk: 0, empNg: 0, empUnk: 0, ng: 0, unk: 0, samples: [] })); return p; };
+    for (const a of all) pOf(a.who).n += Number(a.n) || 0;   // n＝配った行すべて（終わった会社も含む）
+    //   rows はいまかける対象（MOCHICALL で終わっていない・流れの段3「かけられる」まで来た）だけ。終わった会社は配っていても電話しない
     for (const r of rows) {
-      const who = String(r.who || "").trim() || "（不明）";
-      const p = per.get(who) || { who, n: 0, open: 0, ok: 0, hiresNg: 0, hiresUnk: 0, empNg: 0, empUnk: 0, ng: 0, unk: 0, samples: [] };
-      p.n++;
-      //   いまかける対象（MOCHICALL で終わっていない・流れの段3「かけられる」まで来た）だけを見る。終わった会社は配っていても電話しない
-      if (r.done || !(Number(r.st) >= 3)) { per.set(who, p); continue; }
+      const p = pOf(r.who);
       p.open++;
       const h = hiresOk(r), e = empOk(r);
       if (h === "ng") p.hiresNg++; if (h === "unk") p.hiresUnk++; if (e === "ng") p.empNg++; if (e === "unk") p.empUnk++;
       if (h === "ok" && e === "ok") p.ok++; else if (h === "ng" || e === "ng") p.ng++; else p.unk++;
       if ((h === "ng" || e === "ng") && p.samples.length < 10) p.samples.push({ company: r.cn, hires: r.hires_n || r.hires || "分からない", emp: r.emp_b || r.emp_r || "分からない" });
-      per.set(who, p);
     }
     const items = [...per.values()].sort((a, b) => b.open - a.open);
     const sum = items.reduce((t, p) => { for (const k of ["n", "open", "ok", "ng", "unk", "hiresNg", "hiresUnk", "empNg", "empUnk"]) t[k] += p[k]; return t; }, { n: 0, open: 0, ok: 0, ng: 0, unk: 0, hiresNg: 0, hiresUnk: 0, empNg: 0, empUnk: 0 });
-    res.json({ ok: true, rule: { hiresMin: minH, empMin: minE }, sum, items,
-      note: "open＝終わっていない・かけられる（段3）の会社。ok＝両方満たす、ng＝どちらかがはっきり外れる、unk＝外れはしないが分からない値がある" });
+    return { ok: true, rule: { hiresMin: minH, empMin: minE }, sum, items,
+      note: "n＝配った会社すべて、open＝そのうち終わっていない・かけられる（段3）の会社。ok＝両方満たす、ng＝どちらかがはっきり外れる、unk＝外れはしないが分からない値がある" };
+  }
+  app.get("/api/mccall/cuts/alloc-audit", adminOnly(async (req, res) => {
+    const minH = Math.max(1, parseInt(req.query.hires, 10) || 6), minE = Math.max(1, parseInt(req.query.emp, 10) || 100);
+    const key = `${minH}|${minE}`, m = _audit.get(key) || {};
+    const fresh = m.v && Date.now() - m.at < 30 * 60e3 && req.query.fresh !== "1";
+    if (!fresh && !m.run) {
+      const t0 = Date.now();
+      m.run = auditRun(minH, minE)
+        .then((v) => { m.v = v; m.at = Date.now(); m.err = ""; console.log(`[mccuts] 配った会社の条件の確かめを数えました（${Date.now() - t0}ms）`); })
+        .catch((e) => { m.err = e.message; console.error("[mccuts] 配った会社の条件の確かめを数えられませんでした", e.message); })
+        .finally(() => { m.run = null; });
+      m.since = t0; _audit.set(key, m);
+    }
+    if (m.v) return res.json({ ...m.v, at: new Date(m.at).toISOString(), running: !!m.run });
+    res.status(202).json({ ok: false, running: !!m.run, since: m.since ? new Date(m.since).toISOString() : null, error: m.err || "",
+      message: m.run ? "数えています。1〜2分たってからもう一度開いてください" : "数えられませんでした。もう一度開くとやり直します" });
   }));
 }
