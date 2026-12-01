@@ -59,7 +59,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   let mode = "home", memberF = "", members = null, memPick = null, srcF = "", stgF = "", stgHome = "", retStage = "", memHome = null, retMem = null;   // memHome：メンバーを押して開いた「リードソース別」の画面（{ name, blank }）。retMem：そこから表を開いたときの戻り先   // stgHome：ステージ別の箱を押して開いた「メンバーごと」の画面。retStage：そこから表を開いたときの戻り先   // stgF：ステージ別（nurture・recycle・archive）   // srcF：リードの出どころで絞ったリスト（2026-11-23）
   let hotF = "", hotSort = false, crF = "", ownF = "", sfF = "", apoSort = false;   // apoSort：アポ確率の高い順に並べる（2026-11-27。前の「優先度順」の代わり）
   let uniF = "", tierF = "";   // 統合リードの表（2026-11-27）：uniF="1" のとき、全部の取り込みを1件にまとめた行を出す。tierF＝ステージの段
-  let homeTab = "tiers"; try { homeTab = localStorage.getItem("kb_bales_tab") === "cuts" ? "cuts" : "tiers"; } catch {}   // リスト管理のタブ（段で見る／切り口で見る）。このブラウザに覚えるだけ
+  let homeTab = "tiers"; try { const t = localStorage.getItem("kb_bales_tab"); homeTab = t === "cuts" || t === "ana" ? t : "tiers"; } catch {}   // リスト管理のタブ（段で見る／切り口で見る／かけ先分析）。このブラウザに覚えるだけ
   const selRows = new Set();   // 表で選んだリード（割り振り用。表の条件を変えたら空にする）（2026-11-23）   // 所有者・SF の絞り込み（2026-11-22）
   // 架電結果：MOCHICALL（SF）と同じ8つにそろえる（サーバーの BALES_CR と同じ）（2026-11-22 田中さん）。
   //   担当者接触ニーズなし→お断り、資料送付→営業フォロー。空・どれにも当たらないものは「-」（当たらない結果は最終活動コメントの頭に出す）
@@ -192,14 +192,14 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const run = lists.filter((l) => l.status === "running");
     const m0 = mainList(); const oc = ownerCol(m0);
     const hotTxt = (l) => { const h = l.hot_n || {}; return (h.hot || h.warm) ? `<span class="bl-lc-hot"><i class="hot"></i>ホット ${Number(h.hot || 0).toLocaleString()}<i class="warm"></i>ウォーム ${Number(h.warm || 0).toLocaleString()}</span>` : ""; };
-    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" class="${homeTab === "tiers" ? "on" : ""}">段で見る</button><button type="button" role="tab" data-tab="cuts" class="${homeTab === "cuts" ? "on" : ""}">切り口で見る</button></div>`;
+    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" class="${homeTab === "tiers" ? "on" : ""}">段で見る</button><button type="button" role="tab" data-tab="cuts" class="${homeTab === "cuts" ? "on" : ""}">切り口で見る</button><button type="button" role="tab" data-tab="ana" class="${homeTab === "ana" ? "on" : ""}" title="日ごとに、今日かけるリストに割り振った会社と、その中で実際にかけた会社を切り口・メンバーごとに見ます">かけ先分析</button></div>`;
     // 生リードのカード（取り込み1回で1枚）。押すとそのリストの表。鉛筆でリードソース名を変えられる
     const rawCard = (l) => `<div class="bl-lc main raw" role="button" tabindex="0" data-l="${esc(l.list_key)}"><span class="bl-src">${esc(SRC_NAME[l.src] || "BALES")}</span><b>${esc(l.name || l.list_key)}</b><span class="n" data-raw-n="${esc(l.list_key)}">${Number(l.count || 0).toLocaleString()}<small>件</small></span>${l.dup_hidden ? `<small>重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめた</small>` : ""}${l.user_hidden ? `<small title="SF の取引先に、商談名に「新規」が付いた受注処理完了の商談があるリード">MOCHICAユーザー ${Number(l.user_hidden).toLocaleString()}件を省いた</small>` : ""}${l.ng_hidden ? `<small>アプローチ禁止 ${Number(l.ng_hidden).toLocaleString()}件を省いた</small>` : ""}${l.out_hidden ? `<small title="従業員数99名以下">対象外 ${Number(l.out_hidden).toLocaleString()}件を省いた</small>` : ""}<span data-apo-l="${esc(l.list_key)}"></span>${l === m0 ? "" : hotTxt(l)}<span class="bl-lsrc"><span>リードソース：<em>${l.lead_source ? esc(l.lead_source) : "未設定"}</em></span><button type="button" data-lsrc="${esc(l.list_key)}" title="この取り込みのリードソース名を変える（自分のリードソースが無いリードに使います）">${PEN}</button></span><small data-lsrc-n="${esc(l.list_key)}"></small><small>${esc(dt(l.done_at || l.run_at))} に取り込み</small></div>`;
     const tierH = (no, t, d) => `<div class="bl-tier-h"><span class="no">${no}</span><h3>${t}</h3><small>${d}</small></div>`;
     root.innerHTML = `<div class="bl-home">
       <div class="bl-home-h"><h2>リスト管理</h2><span class="bl-acts"><span data-fix4></span><button type="button" class="bl-add" data-addlist>${PLUS}リスト追加</button></span></div>
       ${tabs}
-      ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : `
+      ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "ana" ? '<div data-tana><div class="mc-note">読み込んでいます…</div></div></div>' : `
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
       ${tierH(1, "生リード", "取り込み1回で1枚（取り込み元・日時・件数）")}
       <div class="bl-lgrid" data-rawg>${lists.filter((l) => l.status !== "running").map(rawCard).join("") || '<div class="bl-empty">まだ取り込んだリストがありません。右上の「リスト追加」から、Bales のリストを取り込んでください。</div>'}</div>
@@ -279,6 +279,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       };
     });
     if (homeTab === "cuts") { const el = root.querySelector("[data-cuts]"); if (window.mcCuts && el) window.mcCuts.render(el); else if (el) el.innerHTML = '<div class="mc-note">切り口の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
+    if (homeTab === "ana") { const el = root.querySelector("[data-tana]"); if (window.mcTodayAna && el) window.mcTodayAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">かけ先分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     // 統合リード・温度・ステージの件数（5段）。押すと、その条件の統合リードの表
     const openUni = (o) => { if (!m0) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = o.uni || "1"; tierF = o.tier || ""; hotF = o.hot || ""; page = 0; openList(); };
     // かけられるリストのうち MOCHICALL に無い行を入れる（2026-11-30 福井さん「約3万件を MOCHICALL に入れて」）。管理者だけに出す（ほかの人は 403 で出さない）

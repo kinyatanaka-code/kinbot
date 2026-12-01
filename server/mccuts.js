@@ -180,6 +180,8 @@ export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} 
 // 充足率を数える切り口（数えられる式があるもの全部）。server/mcfill.js が使う
 export const fillCuts = () => live().map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
 const live = () => cuts().filter((c) => c.st !== "none" && c.sql);
+// 切り口の式と並び（かけ先分析タブ：server/mctodayana.js が、今日かけるリストの会社を同じ式で分けるのに使う。画面ごとに値の言葉が食い違わないように）
+export const cutDefs = () => live().map((c) => ({ k: c.k, no: c.no, label: c.label, sql: c.sql, multi: !!c.multi, none: c.none, order: c.order, top: c.top }));
 
 // 値が当たるかの式（1社に値が複数ある軸は「どれか」が当たれば）
 function hitSql(c, p, vals) {
