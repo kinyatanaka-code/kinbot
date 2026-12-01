@@ -15239,15 +15239,19 @@ async function ensurePs() {
   await pool.query(`CREATE TABLE IF NOT EXISTS ps_members (email TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', active BOOLEAN NOT NULL DEFAULT true, added_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   await pool.query(`CREATE TABLE IF NOT EXISTS ps_notes (file_id TEXT PRIMARY KEY, event_id TEXT, member_email TEXT, title TEXT, company TEXT, co_key TEXT, start_at TIMESTAMPTZ, url TEXT, notes TEXT, transcript TEXT, read_err TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   await pool.query(`CREATE INDEX IF NOT EXISTS ps_notes_co_key ON ps_notes (co_key)`);
+  //   部署（RM東・RM西・RI東・RI西）と、RM東の中のチーム（NEXT・FRONTIER・GROWTH・CORE）（2026-12-02 田中さん）
+  await pool.query(`ALTER TABLE ps_members ADD COLUMN IF NOT EXISTS dept TEXT NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE ps_members ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT ''`);
   _psReady = true;
 }
-export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, created_at FROM ps_members ORDER BY created_at, email`)).rows; }
+export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, dept, team, created_at FROM ps_members ORDER BY dept, team, created_at, email`)).rows; }
 export async function psMembersUpsert(rows, by = "") {
   if (!pool) return 0; await ensurePs(); let n = 0;
-  for (const r of rows) { await pool.query(`INSERT INTO ps_members (email, name, added_by) VALUES ($1,$2,$3) ON CONFLICT (email) DO UPDATE SET name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE ps_members.name END, active = true`, [String(r.email).toLowerCase(), r.name || "", by]); n++; }
+  for (const r of rows) { await pool.query(`INSERT INTO ps_members (email, name, added_by, dept, team) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (email) DO UPDATE SET name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE ps_members.name END, dept = EXCLUDED.dept, team = EXCLUDED.team, active = true`, [String(r.email).toLowerCase(), r.name || "", by, r.dept || "", r.team || ""]); n++; }
   return n;
 }
 //   メンバーを外すときは消さずに「使わない」にする（読んだメモは残す）
+export async function psMemberSetDept(email, dept, team) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_members SET dept=$2, team=$3 WHERE email=$1`, [String(email).toLowerCase(), dept || "", team || ""]); }
 export async function psMemberSetActive(email, active) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_members SET active=$2 WHERE email=$1`, [String(email).toLowerCase(), !!active]); }
 export async function psNoteIds() { if (!pool) return new Set(); await ensurePs(); return new Set((await pool.query(`SELECT file_id FROM ps_notes WHERE read_err IS NULL OR read_err = ''`)).rows.map((r) => r.file_id)); }
 export async function psNoteSave(n) {

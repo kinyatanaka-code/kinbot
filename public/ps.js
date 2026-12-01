@@ -15,7 +15,7 @@ const ICON_SYNC = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 
 let view = new URLSearchParams(location.search).get("v") || "co";
 let coKey = new URLSearchParams(location.search).get("co") || "";
-let q = "", companies = null;
+let q = "", companies = null, grpF = "";   // grpF：会社の一覧を部署・チームでしぼる（"RM東" か "RM東/NEXT"）
 
 function go(v, key = "") {
   view = v; coKey = key;
@@ -37,14 +37,18 @@ async function render() {
 
 async function renderCompanies(box) {
   if (!companies) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; const j = await api("/api/ps/companies"); companies = j; }
-  const j = companies, list = (j.items || []).filter((c) => !q || `${c.name} ${(c.members || []).join(" ")}`.includes(q));
+  const j = companies, list = (j.items || []).filter((c) => (!q || `${c.name} ${(c.members || []).join(" ")}`.includes(q)) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))));
+  //   部署・チームのしぼりこみ（RM東 の中は NEXT・FRONTIER・GROWTH・CORE）
+  const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
+  const chipHtml = `<div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === grpF ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-g="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const sc = j.scan;
   const scanTxt = j.busy ? "いまメモを読んでいます…" : sc ? `最後に読んだのは ${new Date(sc.at).toLocaleString("ja-JP")}（新しく ${sc.saved} 件）` : "";
-  box.innerHTML = `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
-    + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">メモ ${c.n}件</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div></div>`).join("")}</div>`
+  box.innerHTML = chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
+    + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">メモ ${c.n}件</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div>${(c.groups || []).filter(Boolean).length ? `<div class="meta">${(c.groups || []).filter(Boolean).map((g) => `<span class="ps-dept">${esc(g.replace("/", " "))}</span>`).join("")}</div>` : ""}</div>`).join("")}</div>`
       : `<div class="ps-empty">${(j.items || []).length ? "当てはまる会社がありません" : "まだメモがありません。メンバーを入れてから「いま読む」を押してください。"}</div>`);
   $("psQ").addEventListener("input", (e) => { q = e.target.value.trim(); const pos = e.target.selectionStart; renderCompanies(box).then(() => { const i = $("psQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
   $("psScan").addEventListener("click", scanNow);
+  box.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => { grpF = b.dataset.g; renderCompanies(box); }));
   box.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("click", () => go("co", el.dataset.k)));
 }
 
@@ -73,15 +77,38 @@ async function renderCompany(box) {
 async function renderMembers(box) {
   box.innerHTML = '<div class="ps-note">読み込み中…</div>';
   const j = await api("/api/ps/members");
-  box.innerHTML = `<div class="ps-box"><h2>メンバーを一括で入れる</h2><div class="ps-note" style="margin-bottom:6px">1行に1人、「名前 アドレス」を入れてください（スプレッドシートからそのまま貼り付けられます）。ここに入れた人は kinbot・kinXs・kincall のメンバーにはなりません。</div>
+  const depts = j.depts || [], teams = j.teams || {};
+  //   部署とチームの選び方（RM東 を選んだときだけチームを選べる）
+  const deptSel = (id, v) => `<select id="${id}" class="ps-in ps-sel"><option value="">部署を選ぶ</option>${depts.map((d) => `<option${d === v ? " selected" : ""}>${esc(d)}</option>`).join("")}</select>`;
+  const teamSel = (id, d, v) => (teams[d] || []).length ? `<select id="${id}" class="ps-in ps-sel"><option value="">チームを選ぶ</option>${teams[d].map((t) => `<option${t === v ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>` : "";
+  //   一覧は部署 → チームの順にまとめる
+  const groups = [];
+  for (const d of [...depts, ""]) {
+    const inD = j.items.filter((m) => (m.dept || "") === d); if (!inD.length) continue;
+    const ts = [...(teams[d] || []), ""];
+    for (const t of ts) { const inT = inD.filter((m) => (m.team || "") === t); if (inT.length) groups.push({ label: d ? (t ? `${d}　${t}` : (teams[d] ? `${d}（チーム未設定）` : d)) : "部署未設定", items: inT }); }
+  }
+  const row = (m) => `<tr class="${m.active ? "" : "off"}"><td>${esc(m.name)}</td><td>${esc(m.email)}</td>`
+    + `<td><select class="ps-in ps-sel" data-dept="${esc(m.email)}"><option value="">部署</option>${depts.map((d) => `<option${d === m.dept ? " selected" : ""}>${esc(d)}</option>`).join("")}</select>`
+    + ((teams[m.dept] || []).length ? ` <select class="ps-in ps-sel" data-team="${esc(m.email)}"><option value="">チーム</option>${teams[m.dept].map((t) => `<option${t === m.team ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>` : "")
+    + `</td><td style="text-align:right"><button class="ps-btn ghost" data-em="${esc(m.email)}" data-on="${m.active ? "0" : "1"}">${m.active ? "外す" : "戻す"}</button></td></tr>`;
+  box.innerHTML = `<div class="ps-box"><h2>メンバーを一括で入れる</h2><div class="ps-note" style="margin-bottom:6px">部署（RM東はチームも）を選んでから、1行に1人「名前 アドレス」を入れてください（スプレッドシートからそのまま貼り付けられます）。ここに入れた人は kinbot・kinXs・kincall のメンバーにはなりません。</div>
+      <div class="ps-bar" style="margin-bottom:6px">${deptSel("psDept", "")}<span id="psTeamBox"></span></div>
       <textarea id="psBulk" class="ps-in" placeholder="山田太郎　（その人のアドレス）"></textarea><div class="ps-bar" style="margin:8px 0 0"><button id="psAdd" class="ps-btn">入れる</button><span id="psAddMsg" class="ps-note"></span></div></div>`
-    + `<div class="ps-box"><h2>メンバー ${j.items.filter((m) => m.active).length}人</h2>${j.items.length ? `<table class="ps-tbl"><tr><th>名前</th><th>アドレス</th><th></th></tr>${j.items.map((m) => `<tr class="${m.active ? "" : "off"}"><td>${esc(m.name)}</td><td>${esc(m.email)}</td><td style="text-align:right"><button class="ps-btn ghost" data-em="${esc(m.email)}" data-on="${m.active ? "0" : "1"}">${m.active ? "外す" : "戻す"}</button></td></tr>`).join("")}</table>` : '<div class="ps-note">まだいません</div>'}</div>`;
+    + `<div class="ps-box"><h2>メンバー ${j.items.filter((m) => m.active).length}人</h2>${groups.length ? groups.map((g) => `<div class="ps-gh">${esc(g.label)}<span>${g.items.filter((m) => m.active).length}人</span></div><table class="ps-tbl">${g.items.map(row).join("")}</table>`).join("") : '<div class="ps-note">まだいません</div>'}</div>`;
+  $("psDept").addEventListener("change", () => { $("psTeamBox").innerHTML = teamSel("psTeam", $("psDept").value, ""); });
   $("psAdd").addEventListener("click", async () => {
-    const msg = $("psAddMsg");
-    try { const r = await api("/api/ps/members", { method: "POST", body: JSON.stringify({ text: $("psBulk").value }) });
-      msg.textContent = `${r.saved}人を入れました${r.bad.length ? `。アドレスが無くて入れられなかった行：${r.bad.join("／")}` : ""}`; companies = null; setTimeout(() => renderMembers(box), r.bad.length ? 4000 : 800); }
+    const msg = $("psAddMsg"), dept = $("psDept").value, team = $("psTeam") ? $("psTeam").value : "";
+    if (!dept) { msg.textContent = "先に部署を選んでください"; return; }
+    if ((teams[dept] || []).length && !team) { msg.textContent = `${dept} はチームも選んでください`; return; }
+    try { const r = await api("/api/ps/members", { method: "POST", body: JSON.stringify({ text: $("psBulk").value, dept, team }) });
+      msg.textContent = `${r.saved}人を ${dept}${team ? " " + team : ""} に入れました${r.bad.length ? `。アドレスが無くて入れられなかった行：${r.bad.join("／")}` : ""}`; companies = null; setTimeout(() => renderMembers(box), r.bad.length ? 4000 : 900); }
     catch (e) { msg.textContent = `入れられませんでした：${e.message}`; }
   });
+  //   1人ずつ部署・チームを直す（部署を変えたらチームは選び直し）
+  const save = async (email, dept, team) => { try { await api("/api/ps/members/dept", { method: "POST", body: JSON.stringify({ email, dept, team }) }); companies = null; renderMembers(box); } catch (e) { alert(e.message); } };
+  box.querySelectorAll("[data-dept]").forEach((sel) => sel.addEventListener("change", () => save(sel.dataset.dept, sel.value, "")));
+  box.querySelectorAll("[data-team]").forEach((sel) => sel.addEventListener("change", () => { const d = box.querySelector(`[data-dept="${CSS.escape(sel.dataset.team)}"]`).value; save(sel.dataset.team, d, sel.value); }));
   box.querySelectorAll("[data-em]").forEach((b) => b.addEventListener("click", async () => {
     try { await api("/api/ps/members/active", { method: "POST", body: JSON.stringify({ email: b.dataset.em, active: b.dataset.on === "1" }) }); renderMembers(box); }
     catch (e) { alert(e.message); }

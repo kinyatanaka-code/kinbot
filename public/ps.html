@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261202e" />
+    <link rel="stylesheet" href="style.css?v=20261202f" />
     <style>
       /* kinbot for PS（2026-12-02）：会社ごとのカードを詰めて並べる。色はタブのアイコンに合わせてピンク・水色（田中さん「中身のデザインもトンマナ合わせて」） */
       body{background:#fff6fa;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3a2a33}
@@ -45,6 +45,16 @@
       textarea.ps-in{width:100%;min-height:140px;box-sizing:border-box;font-size:13px}
       .ps-box{background:#fff;border:1px solid #f3dbe6;border-radius:14px;padding:12px 14px;margin-bottom:12px}
       .ps-box h2{font-size:14px;margin:0 0 6px;color:#c93f78}
+      /* 部署・チーム（2026-12-02） */
+      .ps-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+      .ps-chip{border:1px solid #f0cfde;background:#fff;color:#c93f78;border-radius:99px;padding:5px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+      .ps-chip.sub{font-size:11.5px;padding:4px 10px;color:#2b7fb8;border-color:#cfe6f7}
+      .ps-chip.on{background:#e0558d;color:#fff;border-color:#e0558d}
+      .ps-chip.sub.on{background:#62b8ec;border-color:#62b8ec;color:#fff}
+      .ps-dept{display:inline-block;background:#fde8f1;color:#c93f78;border-radius:99px;padding:1px 8px;font-size:11px}
+      .ps-sel{min-width:0;padding:5px 8px;font-size:12.5px}
+      .ps-gh{display:flex;align-items:center;gap:8px;font-weight:700;color:#c93f78;font-size:13px;margin:12px 0 6px}
+      .ps-gh span{font-weight:400;color:#8a7080;font-size:12px}
       .ps-empty{padding:30px;text-align:center;color:#8a7080;background:#fff;border:1px dashed #f0cfde;border-radius:14px}
     </style>
   </head>
@@ -55,6 +65,6 @@
       <div class="ps-tabs"><button class="ps-tab" data-v="co">会社</button><button class="ps-tab" data-v="mem">メンバー</button></div>
     </div>
     <div class="ps-main" id="psMain"></div>
-    <script src="ps.js?v=20261202e"></script>
+    <script src="ps.js?v=20261202f"></script>
   </body>
 </html>
