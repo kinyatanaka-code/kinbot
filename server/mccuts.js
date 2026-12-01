@@ -6,7 +6,7 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fromBales } from "./mccall.js";
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
@@ -429,6 +429,22 @@ async function groupStats() {
   _grpMemo = { at: Date.now(), v: out };
   return out;
 }
+// 1つのグループを、担当ごとに分けた件数とアポ率（2026-12-01 福井さん「ナーチャリングのメンバーごとに見るの画面を、グループにも」）。
+//   グループのカードの「担当あり／なし・だれに何件」と同じ式（WHO）で数える。表に出せるのはリスト管理の行がある会社だけなので、その分（bales）とグループ全体（n）を分けて返す
+export async function groupMembers(id) {
+  const g = await cutGroupOf(id); if (!g) return null;
+  await ensureXd().catch(() => {}); if (g.filters.flow || g.filters.fillCall) await ensureFlowTable();
+  await linkImp(g.filters.imp);
+  const ids = await scope(); const A = apoRate();
+  const p = [ids]; const w = [...BASE, ...where(g.filters, p)];
+  const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c WHERE ${w.join(" AND ")}`, p)).rows[0];
+  const who = (await qs(`SELECT ${WHO} AS who, count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called
+    FROM mc_call_leads c WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, p)).rows.map((x) => ({ v: x.who, n: +x.n, apo: +x.apo, called: +x.called }));
+  const blank = who.find((x) => x.v == null) || { n: 0, apo: 0, called: 0 };
+  const sum = (k) => who.reduce((a, x) => a + x[k], 0);
+  return { id: g.id, name: g.name, n: +t.n, apo: +t.apo, called: +t.called, bales: { n: sum("n"), apo: sum("apo"), called: sum("called") },
+    items: who.filter((x) => x.v != null), blank: { v: "", n: blank.n, apo: blank.apo, called: blank.called } };
+}
 
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   // 18の切り口の件数・アポ率と、条件に合うリードの先頭50件
@@ -491,6 +507,20 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       let doc = null; try { doc = await docTier(t && t.made_at); } catch (e) { console.error("[mccuts] DOC の生リードを数えられませんでした", e.message); }
       return { ok: true, ...t, doc };
     }));
+  }));
+  // 架けるリスト・温度を所有者ごとに分けた件数（段で見るの「メンバーごとに見る」：2026-12-01 福井さん）。col＝所有者の列。
+  //   hot＝温度（空なら架けるリスト全体）。call=0 は流れをまだ数えていないとき（統合リードで数える。カードの数と同じ集まり）
+  app.get("/api/mochica/bales/tiers/members", guard(async (req, res) => {
+    const col = String(req.query.col || "").slice(0, 80); if (!col) return res.status(400).json({ error: "所有者の列が分かりません。ページを読み直してください" });
+    const hot = ["hot", "warm", "cold"].includes(String(req.query.hot)) ? String(req.query.hot) : "", call = req.query.call !== "0";
+    res.json({ ok: true, ...(await balesMemo(`tiermem|${col}|${hot}|${call ? 1 : 0}`, () => mcBalesTierMembers(col, { hot, call }))) });
+  }));
+  // 1つのグループを担当ごとに分けた件数（段で見るの「メンバーごとに見る」：2026-12-01 福井さん）。割り振ると控えが捨てられ、次は数え直す
+  app.get("/api/mccall/cuts/groups/:id/members", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10); if (!(id > 0)) return res.status(400).json({ error: "グループの番号が正しくありません" });
+    const out = await balesMemo(`grpmem|${id}`, () => groupMembers(id));
+    if (!out) return res.status(404).json({ error: "グループが見つかりません（消された可能性があります）。リスト管理に戻って読み直してください" });
+    res.json({ ok: true, ...out });
   }));
   // 取り込み（生リード）のリードソース名を変える（2026-11-27 福井さん「リードソース名を画面で編集できるように」）
   app.put("/api/mochica/bales/lists/:key/lead-source", guard(async (req, res) => {

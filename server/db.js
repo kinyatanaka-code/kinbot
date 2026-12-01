@@ -13450,7 +13450,7 @@ export const BALES_HID = `(${BALES_MCU} OR ng IS TRUE OR ${BALES_OUT})`;
 const stgVis = (stg) => (stg === "archive" ? `(${BALES_HID} OR ${BALES_STG.archive.replace(/data->>/g, "r.data->>")})` : `NOT ${BALES_HID}${Object.hasOwn(BALES_STG, stg) ? ` AND ${BALES_STG[stg].replace(/data->>/g, "r.data->>")}` : ""}`);
 export const BALES_SRC_COLS = [0, 1, 2, 3, 4].map((i) => `data->>'leadSources.${i}.name'`).join(",");
 export function balesCr(v) { const t = String(v || ""); for (const [k, re] of BALES_CR) if (new RegExp(re).test(t)) return k; return "-"; }
-export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "" } = {}) {
+export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "" } = {}) {
   if (!pool) return { total: 0, rows: [] }; await ensureMcBales();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { total: 0, rows: [] };
   // まとめた重複は出さない。MOCHICA ユーザーもふだんは出さず、stg=mcuser のときだけ MOCHICA ユーザーを出す（アーカイブの中のカード：2026-11-23 田中さん）
@@ -13464,12 +13464,26 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     w[1] = `($2::timestamptz IS NULL OR TRUE)`; w[2] = "TRUE";
     if (uni === "call" || uni === "mql") { await ensureMcFlowRows(); w.push(`EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = mochica_bales_rows.list_key AND fr.row_key = mochica_bales_rows.row_key AND fr.st >= ${FLOW_KAKERU})`); }
     if (Object.hasOwn(BALES_TIER, tier)) w.push(BALES_TIER[tier]); }
+  // グループの行（2026-12-01 福井さん「グループもメンバーごとに見る」）：グループの条件に当たる MOCHICALL のリードと結びつくリスト管理の行（どのリストの行でも）。
+  //   グループのカードの「配れる会社」と同じ集まり（server/mccuts.js cutsBalesKeys）。gw＝その人の担当の分（グループのカードと同じく、kinbot の割り振り → 無ければ引き継ぎ先で見る）。
+  //   gw が __none__ のときは担当なし。$1・$2 は形だけ使う
+  const grpMode = !!String(grp || "").trim();
+  if (grpMode) { const { cutGroupOf, cutsBalesKeys } = await import("./mccuts.js");
+    const g = await cutGroupOf(grp); const ks = g ? await cutsBalesKeys(g.filters) : [];
+    p.push(ks.map((x) => x[0])); p.push(ks.map((x) => x[1]));
+    w[0] = `$1::text IS NOT NULL AND (list_key, row_key) IN (SELECT u.a, u.b FROM unnest($${p.length - 1}::text[], $${p.length}::text[]) AS u(a, b))`;
+    w[1] = `($2::timestamptz IS NULL OR TRUE) AND run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = mochica_bales_rows.list_key)`; w[2] = "TRUE";
+    const ASN = `NULLIF(NULLIF(assign_name, ''), '${BALES_NONE}')`, HO = `mochica_bales_handoff h WHERE h.list_key = mochica_bales_rows.list_key AND h.row_key = mochica_bales_rows.row_key`;
+    if (gw === BALES_NONE) w.push(`${ASN} IS NULL AND NOT EXISTS (SELECT 1 FROM ${HO})`);
+    else if (gw) { p.push(String(gw).slice(0, 80)); w.push(`COALESCE(${ASN}, (SELECT h.member FROM ${HO} LIMIT 1)) = $${p.length}`); } }
+  const uniMode = uni === "1" || uni === "call" || uni === "mql" || grpMode;
   if (q) { p.push(`%${String(q).slice(0, 80)}%`); w.push(`EXISTS (SELECT 1 FROM jsonb_each_text(data) e WHERE e.value ILIKE $${p.length})`); }   // 項目の名前ではなく中身だけで探す
   //   今日かけるリストは下で今日の分の行だけにする（未割り振りから入れた過去失注もあるので、所有者では絞らない）
   if (col && stg !== "today") { p.push(String(col).slice(0, 80)); p.push(String(val)); w.push(`COALESCE(${colX(col, `$${p.length - 1}`)},'') = $${p.length}`);
     // その人のかけるリストに追加した会社（2026-11-25 福井さん「個人が持っているリストに特定の企業・リードを追加」）：
     //   すべてのリード（主のリスト）でその人の分を見るときは、ほかのリストから追加した会社も同じ表に出す（ステージなどの絞り込みはそのまま効く）
-    if (isOwnCol(col) && String(val) !== "" && listKey === await mcBalesMainKey()) {
+    //   統合リード・グループの表（どのリストの行も出す）では、上の行の集まりを消さないよう、この入れ替えはしない（2026-12-01 メンバーごとに見る）
+    if (isOwnCol(col) && String(val) !== "" && !uniMode && listKey === await mcBalesMainKey()) {
       const vi = p.length, own = w.pop();
       w[0] = `((list_key=$1 AND run_at=$2 AND ${own}) OR (list_key <> $1 AND EXISTS (SELECT 1 FROM mochica_bales_handoff h JOIN mochica_bales_lists l2 ON l2.list_key = h.list_key
         WHERE h.list_key = mochica_bales_rows.list_key AND h.row_key = mochica_bales_rows.row_key AND h.member = $${vi} AND l2.run_at = mochica_bales_rows.run_at AND l2.status IS DISTINCT FROM 'running')
@@ -13703,6 +13717,21 @@ export async function mcBalesTiers() {
     WHERE l.status IS DISTINCT FROM 'running' GROUP BY l.list_key`)).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank) }));
   const raw = per.reduce((a, x) => a + x.raw, 0);
   return { ...o, raw, merged: Math.max(0, raw - o.total), per, made_at: meta && meta.made_at, mql };
+}
+// 架けるリスト・温度を、所有者ごとに分けた件数（2026-12-01 福井さん「ナーチャリングのメンバーごとに見るの画面を、温度とかけるリストにも」）。
+//   段で見るのカードと同じ行の集まり（統合リード、call のときはそのうち流れで架けるリストまで進んだ行）を、所有者（kinbot の割り振り → 無ければ BALES の所有者）で数える。
+//   v が空＝未割り振り。表（mcBalesRows の uni・hot・col/val）で開いたときと同じ数になるよう、同じ式で数える
+export async function mcBalesTierMembers(col, { hot = "", call = true } = {}) {
+  if (!pool) return null; await ensureMcBales(); await mcBalesUniEnsure();
+  const HW = { hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" };
+  if (call) await ensureMcFlowRows();
+  const fr = call ? `JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}` : "";
+  const rows = (await pool.query(`SELECT COALESCE(${colX(col, "$1", "r.")}, '') AS v, count(*) AS n, ${BAPO_SEL}
+    FROM mochica_bales_uni u ${fr} JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+    WHERE ${HW[hot] || "TRUE"} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, [String(col).slice(0, 80)])).rows.map((x) => ({ v: x.v, n: Number(x.n), ...apoOf(x) }));
+  const blank = rows.find((x) => x.v === "") || { v: "", n: 0, apo: 0, called: 0 };
+  const sum = (k) => rows.reduce((a, x) => a + x[k], 0);
+  return { items: rows.filter((x) => x.v !== ""), blank, total: { n: sum("n"), apo: sum("apo"), called: sum("called") } };
 }
 // 取り込みのリードソース名を変える（空にすると、付けていない状態に戻す）
 export async function mcBalesSetLeadSource(listKey, name) {

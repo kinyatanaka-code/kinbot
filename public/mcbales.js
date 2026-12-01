@@ -64,6 +64,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   let mode = "home", memberF = "", members = null, memPick = null, srcF = "", stgF = "", stgHome = "", retStage = "", memHome = null, retMem = null;   // memHome：メンバーを押して開いた「リードソース別」の画面（{ name, blank }）。retMem：そこから表を開いたときの戻り先   // stgHome：ステージ別の箱を押して開いた「メンバーごと」の画面。retStage：そこから表を開いたときの戻り先   // stgF：ステージ別（nurture・recycle・archive）   // srcF：リードの出どころで絞ったリスト（2026-11-23）
   let hotF = "", hotSort = false, crF = "", ownF = "", sfF = "", apoSort = false;   // apoSort：アポ確率の高い順に並べる（2026-11-27。前の「優先度順」の代わり）
   let uniF = "", tierF = "";   // 統合リードの表（2026-11-27）：uniF="1" のとき、全部の取り込みを1件にまとめた行を出す。tierF＝ステージの段
+  //   段で見るの「メンバーごとに見る」（2026-12-01 福井さん「ナーチャリングと同じ画面を、グループ・温度・かけるリストにも」）
+  //   mvHome：開いているメンバーの画面（{ kind: "call"|"hot"|"grp", key, name, call }）。retMv：そこから表を開いたときの戻り先
+  //   grpF：グループの表（グループの番号）。gwF：グループの表を担当で絞る（__none__＝担当なし）
+  let mvHome = null, retMv = null, grpF = "", gwF = "";
   let homeTab = "tiers"; try { const t = localStorage.getItem("kb_bales_tab"); homeTab = t === "cuts" || t === "ana" ? t : "tiers"; } catch {}   // リスト管理のタブ（段で見る／切り口で見る／かけ先分析）。このブラウザに覚えるだけ
   const selRows = new Set();   // 表で選んだリード（割り振り用。表の条件を変えたら空にする）（2026-11-23）   // 所有者・SF の絞り込み（2026-11-22）
   // 架電結果：MOCHICALL（SF）と同じ8つにそろえる（サーバーの BALES_CR と同じ）（2026-11-22 田中さん）。
@@ -147,12 +151,13 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   // 一覧へ戻る。ブラウザの「戻る」でも戻れるよう、リストを開くときに履歴を1つ足しておく（2026-11-22 田中さん「戻れるように」）
   function goHome(fromPop) { if (!fromPop && history.state && history.state.blList) { history.back(); return; }
     // ステージ別のメンバーの画面から表を開いていたら、そこへ戻る
-    uniF = ""; tierF = "";
+    uniF = ""; tierF = ""; grpF = ""; gwF = "";
+    if (mode === "list" && retMv) { mode = "mview"; mvHome = retMv; retMv = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
     if (mode === "list" && retMem) { mode = "member"; memHome = retMem; retMem = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
     if (mode === "list" && retStage) { mode = "stage"; stgHome = retStage; retStage = ""; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
-    stgHome = ""; retStage = ""; memHome = null; retMem = null; hotF = ""; mode = "home"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); }
+    stgHome = ""; retStage = ""; memHome = null; retMem = null; mvHome = null; retMv = null; hotF = ""; mode = "home"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); }
   function openList() { selRows.clear(); try { history.pushState({ blList: 1 }, "", location.href); } catch {} draw(); window.scrollTo(0, 0); }
-  window.addEventListener("popstate", () => { if (mode === "list" || mode === "stage" || mode === "member") goHome(true); });
+  window.addEventListener("popstate", () => { if (mode === "list" || mode === "stage" || mode === "member" || mode === "mview") goHome(true); });
   function draw() {
     const root = $("mcBalesView"); if (!root) return;
     if (mode === "list" && cur && (lists.some((l) => l.list_key === cur) || feeds.some((f) => f.feed === cur))) {
@@ -163,6 +168,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     }
     if (mode === "stage" && stgHome) return stageView(root);
     if (mode === "member" && memHome) return memberView(root);
+    if (mode === "mview" && mvHome) return mvView(root);
     home(root);
   }
   // ---- グループの段（2026-11-30 福井さん「切り口で作ったリストを保存して段のタブに出す。そのまとまりをグループとし、グループごとに割り振る」） ----
@@ -195,14 +201,14 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <small>配れる会社（リスト管理の行あり）${Number(g.bales || 0).toLocaleString()}件：担当なし <b class="bl-grp-free">${Number(g.free || 0).toLocaleString()}</b>件・担当あり ${Number((g.bales || 0) - (g.free || 0)).toLocaleString()}件</small>
       ${(g.owners || []).length ? `<span class="bl-grp-who">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
       ${pushTxt(pushOf(g))}${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
-      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
+      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${g.err ? "" : `<button type="button" class="bl-lc-sub" data-grpmem="${g.id}" title="このグループの会社を、担当のメンバーごとに分けて見ます">メンバーごとに見る</button>`}${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
         const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales && !live;
         return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${live ? "このグループはいま今日かけるリストで優先中です。止めてから入れ直してください" : g.bales ? "このグループの会社を、選んだ人の今日かけるリストの先頭に入れます（約束・超ホットは3割まで。かけ終わるまで毎朝。入れる前に下見を出します）" : "リスト管理の行がある会社がありません"}">${TODAY_ICO}今日に入れる</button>`; })() : ""}</span></div>`;
     const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
     box.innerHTML = (d.items || []).map(card).join("") + make;
     const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));
     box.querySelectorAll("[data-grp]").forEach((el) => { const go = () => { const g = byId(el.dataset.grp); if (g) toCuts(g.filters); };
-      el.addEventListener("click", (e) => { if (e.target.closest("[data-grpgive],[data-grppush],[data-pushstop]")) return; go(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) go(); }); });
+      el.addEventListener("click", (e) => { if (e.target.closest("[data-grpgive],[data-grppush],[data-pushstop],[data-grpmem]")) return; go(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) go(); }); });
     box.querySelectorAll("[data-grpgive]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
       window.mcFlow.assign({ group: Number(b.dataset.grpgive) }, () => { grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }); }));
     box.querySelectorAll("[data-grppush]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!window.mcFlow || !window.mcFlow.push) { alert("入れる画面を読み込めませんでした。ページを読み直してください。"); return; }
@@ -213,6 +219,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       b.disabled = true;
       try { await api("/api/mccall/flow/push/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: Number(b.dataset.pushstop) }) }); grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }
       catch (er) { b.disabled = false; alert("止められませんでした：" + er.message); } }));
+    //   メンバーごとに見る（ナーチャリングと同じ画面。2026-12-01 福井さん）
+    box.querySelectorAll("[data-grpmem]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const g = byId(b.dataset.grpmem); if (!g) return;
+      mode = "mview"; mvHome = { kind: "grp", key: g.id, name: g.name }; openList(); }));
     box.querySelector("[data-grpmake]")?.addEventListener("click", () => { homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); });
   }
   async function home(root) {
@@ -232,11 +241,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${tierH(1, "生リード", "取り込み1回で1枚（取り込み元・日時・件数）")}
       <div class="bl-lgrid" data-rawg>${lists.filter((l) => l.status !== "running").map(rawCard).join("") || '<div class="bl-empty">まだ取り込んだリストがありません。右上の「リスト追加」から、Bales のリストを取り込んでください。</div>'}</div>
       ${tierH(2, "統合リード", "生リードを会社名・電話の末尾10けたで1件にまとめたもの")}
-      <div class="bl-lgrid" data-unig>${m0 ? '<button type="button" class="bl-lc uni" data-uni><b>統合リード</b><span class="n" data-t="total">…<small>件</small></span><span data-ta="total"></span><small data-t-sub></small><small data-t-hid></small></button><button type="button" class="bl-lc uni call" data-ucall title="統合リードのうち、架けるリストの条件（かけてはいけない・今は外す・売れる形でない。切り口タブの「条件を直す」で選ぶ）に当たらない会社。流れの段2「架けるリスト」と同じ数"><b>架けるリスト</b><span class="n" data-c="total">…<small>件</small></span><span data-ca="total"></span><small>架けるリストの統合リード</small><small data-c-at></small></button>' : ""}</div>
+      <div class="bl-lgrid" data-unig>${m0 ? '<button type="button" class="bl-lc uni" data-uni><b>統合リード</b><span class="n" data-t="total">…<small>件</small></span><span data-ta="total"></span><small data-t-sub></small><small data-t-hid></small></button><div class="bl-lc uni call" role="button" tabindex="0" data-ucall title="統合リードのうち、架けるリストの条件（かけてはいけない・今は外す・売れる形でない。切り口タブの「条件を直す」で選ぶ）に当たらない会社。流れの段2「架けるリスト」と同じ数"><b>架けるリスト</b><span class="n" data-c="total">…<small>件</small></span><span data-ca="total"></span><small>架けるリストの統合リード</small><small data-c-at></small><button type="button" class="bl-lc-sub" data-mv="call" title="架けるリストを、所有者のメンバーごとに分けて見ます">メンバーごとに見る</button></div>' : ""}</div>
       <div data-cimp hidden></div>
       <div data-srcs hidden></div>
       ${tierH(3, "リード温度", "架けるリストを分けたもの（合計は架けるリストと同じ件数）")}
-      <div class="bl-lgrid">${m0 ? HOTS.map(([k, l, d]) => `<button type="button" class="bl-lc hotc ${k}" data-thot="${k}"><b><i class="bl-hdot ${k}"></i>${l}</b><span class="n" data-t="h_${k}">…<small>件</small></span><span data-ta="h_${k}"></span><small>${d}</small><small data-tu="h_${k}"></small>${k === "cold" ? "<small data-t-yet></small>" : ""}</button>`).join("") : ""}</div>
+      <div class="bl-lgrid">${m0 ? HOTS.map(([k, l, d]) => `<div class="bl-lc hotc ${k}" role="button" tabindex="0" data-thot="${k}"><b><i class="bl-hdot ${k}"></i>${l}</b><span class="n" data-t="h_${k}">…<small>件</small></span><span data-ta="h_${k}"></span><small>${d}</small><small data-tu="h_${k}"></small>${k === "cold" ? "<small data-t-yet></small>" : ""}<button type="button" class="bl-lc-sub" data-mv="hot" data-mvk="${k}" title="${l}を、所有者のメンバーごとに分けて見ます">メンバーごとに見る</button></div>`).join("") : ""}</div>
       <p class="bl-tsum" data-tsum="h"></p>
       ${tierH(4, "リードステージ", "架けるリストを分けたもの（合計は架けるリストと同じ件数）")}
       <div class="bl-lgrid" data-stgs>${m0 ? TIER_STG.map(([k, l, d]) => `<div class="bl-lc stg ${k}" role="button" tabindex="0" data-tstg="${k}"><b>${l}</b><span class="n" data-t="s_${k}">…<small>件</small></span><span data-ta="s_${k}"></span><small>${d}</small><small data-tu="s_${k}"></small>${k !== "other" ? `<button type="button" class="bl-lc-sub" data-stg="${k}" title="主のリスト（${esc(m0.name || "")}）の${l}を、メンバーごとに分けて見ます">メンバーごとに見る</button>` : ""}</div>`).join("") : ""}</div>
@@ -332,10 +341,15 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       if (d.running) setTimeout(() => cimpDraw(box), 4000);
     }
     let callOk = false;   // 架けるリストを数えられたか（数えられないときは、温度・ステージを統合リードで出して、押した表も統合リードにする）
-    root.querySelector("[data-ucall]")?.addEventListener("click", () => openUni({ uni: "mql" }));
+    //   架けるリスト・温度のカードは中に「メンバーごとに見る」のボタンがあるので、カードは div にして、ボタンを押したときはカードの動きを止める
+    const cardGo = (el, fn) => { if (!el) return; el.addEventListener("click", (e) => { if (e.target.closest("[data-mv]")) return; fn(); }); el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === el) fn(); }); };
+    cardGo(root.querySelector("[data-ucall]"), () => openUni({ uni: "mql" }));
     if (m0) cimpDraw(root.querySelector("[data-cimp]"));
     root.querySelector("[data-uni]")?.addEventListener("click", () => openUni({}));
-    root.querySelectorAll("[data-thot]").forEach((b) => b.addEventListener("click", () => openUni({ hot: b.dataset.thot, uni: callOk ? "mql" : "1" })));
+    root.querySelectorAll("[data-thot]").forEach((b) => cardGo(b, () => openUni({ hot: b.dataset.thot, uni: callOk ? "mql" : "1" })));
+    //   メンバーごとに見る（ナーチャリングと同じ画面。2026-12-01 福井さん）。温度は、カードの数と同じ集まり（架けるリストを数えられないときは統合リード）で分ける
+    root.querySelectorAll("[data-mv]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!m0) return;
+      mode = "mview"; mvHome = b.dataset.mv === "hot" ? { kind: "hot", key: b.dataset.mvk, call: callOk } : { kind: "call", key: "", call: true }; openList(); }));
     root.querySelectorAll("[data-tstg]").forEach((b) => { b.addEventListener("click", (e) => { if (e.target.closest("[data-stg]")) return; openUni({ tier: b.dataset.tstg, uni: callOk ? "mql" : "1" }); }); b.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === b) openUni({ tier: b.dataset.tstg, uni: callOk ? "mql" : "1" }); }); });
     if (m0) api("/api/mochica/bales/tiers").then((t) => { if (!root.isConnected) return;
       const put = (k) => { const en = root.querySelector(`[data-t="${k}"]`); if (en) en.innerHTML = `${Number(t[k] || 0).toLocaleString()}<small>件</small>`; const ea = root.querySelector(`[data-ta="${k}"]`); if (ea) ea.innerHTML = apoTxt(t[`${k === "total" ? "" : k + "_"}apo`], t[`${k === "total" ? "" : k + "_"}called`]); };
@@ -603,6 +617,48 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const ou = box.querySelector("[data-stout]"); if (ou) ou.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "out"; retStage = stgHome; page = 0; openList(); });
     const mu = box.querySelector("[data-stmcu]"); if (mu) mu.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "mcuser"; retStage = stgHome; page = 0; openList(); });
   }
+  // 架けるリスト・温度・グループ → メンバーごとの件数（2026-12-01 福井さん「ナーチャリングのメンバーごとに見るの画面を、グループと温度とかけるリストにも」）。
+  //   形はステージ別（stageView）と同じ：全員・メンバー・未割り振りのカード。押すと、その人の分の表（戻るとこの画面へ）。
+  //   架けるリスト・温度は所有者（kinbot の割り振り → 無ければ BALES の所有者）、グループはグループのカードと同じ担当（kinbot の割り振り → 無ければ引き継ぎ先）で分ける
+  async function mvView(root) {
+    headActs(null);
+    const mv = mvHome, m0 = mainList(), oc = ownerCol(m0), grp = mv.kind === "grp";
+    const H = mv.kind === "hot" ? HOTS.find(([k]) => k === mv.key) || [mv.key, mv.key, ""] : null;
+    const title = grp ? mv.name : H ? H[1] : "架けるリスト";
+    const base = mv.call ? "架けるリスト" : "統合リード";
+    const sub = grp ? "グループ・担当（kinbot で割り振った人 → 無ければ引き継ぎ先）で分けています" : `${H ? `${base}のうち${H[2]}` : "統合リードのうち、架けるリストの会社"}・所有者（kinbot で割り振った人 → 無ければ BALES の所有者）で分けています`;
+    const cls = grp ? "grp" : H ? `hotc ${esc(mv.key)}` : "uni call";
+    root.innerHTML = `<div class="bl-home"><button type="button" class="bl-back" data-mvback>‹ リスト管理に戻る</button>
+      <div class="bl-home-h"><h2>${H ? `<i class="bl-hdot ${esc(mv.key)}" style="margin-right:6px"></i>` : ""}${esc(title)}<small style="font-size:12px;font-weight:600;color:#5C7377;margin-left:8px">メンバー別・${esc(sub)}</small></h2></div>
+      <div class="bl-lgrid" data-mvmem><div class="mc-note">読み込んでいます…</div></div></div>`;
+    root.querySelector("[data-mvback]").addEventListener("click", () => goHome());
+    const box0 = root.querySelector("[data-mvmem]");
+    if (!m0) { box0.innerHTML = '<div class="mc-note">まだ取り込んだリストがありません。リスト管理に戻って、リストを取り込んでください。</div>'; return; }
+    if (!grp && !oc) { box0.innerHTML = '<div class="mc-note">リストに「所有者」の列が無いので、メンバーに分けられません。</div>'; return; }
+    let d; try { d = grp ? await api(`/api/mccall/cuts/groups/${encodeURIComponent(mv.key)}/members`)
+      : await api(`/api/mochica/bales/tiers/members?col=${encodeURIComponent(oc)}&hot=${encodeURIComponent(H ? mv.key : "")}&call=${mv.call ? 1 : 0}`); }
+    catch (e) { if (box0.isConnected) box0.innerHTML = `<div class="mc-note">メンバーごとに数えられませんでした：${esc(e.message)}　少し待ってから、もう一度開いてください。</div>`; return; }
+    if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
+    const box = root.querySelector("[data-mvmem]"); if (!box || !root.isConnected || mode !== "mview" || mvHome !== mv) return;
+    // メンバー別で選んだ人（0件でも出す）＋その人たち以外で件数のある人（合計が全員とそろうように。ステージ別は選んだ人だけ）
+    const vals = d.items || [], roster = Array.isArray(members) && members.length ? members : [];
+    const shown = [...roster.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }), ...vals.filter((v) => !roster.includes(v.v))];
+    const tot = grp ? d.bales || {} : d.total || {}, bl = d.blank || {};
+    const lbl = grp ? "グループ" : H ? H[1] : "架けるリスト";
+    const allNote = grp ? `グループ全体 ${Number(d.n || 0).toLocaleString()}件${Number(d.n || 0) > Number(tot.n || 0) ? `（リスト管理の行が無い ${(Number(d.n) - Number(tot.n || 0)).toLocaleString()}件は表に出ません）` : ""}` : `${base}から`;
+    box.innerHTML = `<button type="button" class="bl-lc main ${cls}" data-mvall><b>全員</b><span class="n">${Number(tot.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(tot.apo, tot.called)}<small>${esc(allNote)}</small></button>`
+      + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem ${cls}" data-mvm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(v.apo, v.called)}<small>${esc(lbl)}</small></button>`).join("")
+        : `<div class="mc-note">${grp ? "このグループの会社を担当しているメンバーがいません。" : "この中のリードを持っているメンバーがいません。"}</div>`)
+      + (Number(bl.n || 0) ? `<button type="button" class="bl-lc mem none ${cls}" data-mvnone><span class="av">−</span><b>未割り振り</b><span class="n">${Number(bl.n).toLocaleString()}<small>件</small></span>${apoTxt(bl.apo, bl.called)}<small>${esc(lbl)}・${grp ? "担当なし" : "所有者なし"}</small></button>` : "");
+    const open = (who, none) => { cur = m0.list_key; mode = "list"; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; tierF = ""; page = 0;
+      memberF = none ? "未割り振り" : who;
+      if (grp) { grpF = String(mv.key); gwF = none ? "__none__" : who; uniF = ""; hotF = ""; fcol = ""; fval = ""; }
+      else { grpF = ""; gwF = ""; uniF = mv.call ? "mql" : "1"; hotF = H ? mv.key : ""; fcol = who || none ? oc : ""; fval = none ? "" : who; }
+      retMv = mv; openList(); };
+    box.querySelector("[data-mvall]").addEventListener("click", () => open(""));
+    box.querySelectorAll("[data-mvm]").forEach((b) => b.addEventListener("click", () => open(b.dataset.mvm)));
+    box.querySelector("[data-mvnone]")?.addEventListener("click", () => open("", true));
+  }
   // ===== 見張りの1日分：誰が・どこに・何件・どんな結果だったか（2026-11-15 田中さん「インターン生の架電を分析したい」）=====
   const jstDay = (t = Date.now()) => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
   async function feedDetail() {
@@ -655,12 +711,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const stCol = memberF ? null : shown.find((c) => /ステータス|ステージ/.test(c.label) && !c.key.includes("[]"));   // メンバーで絞っているときは、所有者の絞り込みと重ならないよう出さない
     // ステータスの選択肢は、表と同時に読む（表を読み終わってから読むと、その分だけ待たせていた）
     const stOpts = stCol ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(stCol.key)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
-    let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}`); } catch (e) { box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>`; return; }
+    let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}`); } catch (e) { box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>`; return; }
     if ($("blMain") !== box) return;
     const vals = await stOpts;
     const diff = l.prev_count != null && l.status !== "running" ? l.count - l.prev_count : null;
     const hasMt = (d) => coCol && mtCos && mtCos.get(coNorm(valOf(d, coCol.key)));
-    const csvQ = `q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}`;
+    const csvQ = `q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}`;
     const hn = l.hot_n || {}; void hn; void diff;
     const ownList = await ownOpts; const sv = await sfOpts;
     const sfList = sv ? [["open", "商談あり：進行中", sv.open], ["won", "商談あり：受注", sv.won], ["lost", "商談あり：失注", sv.lost], ...(sv.leads || []).map((x) => [`lead:${x.v}`, `リード：${x.v}`, x.n]), ["none", "SF に無い", sv.none]].filter((x) => x[2] > 0 || x[0] === sfF) : [];
@@ -713,11 +769,13 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   商談ありの印・重複の数を付ける列：会社名。会社名を出していなければ、いちばん左の Bales の列
     const coIdx = (() => { const i = coCol ? tcols.findIndex((c) => c.key === coCol.key) : -1; return i >= 0 ? i : tcols.findIndex((c) => !String(c.key).startsWith("__")); })();
     const uniName = uniF === "mql" || uniF === "call" ? "架けるリスト" : "統合リード";
-    const uniTitle = uniF ? `${esc(tierF ? (TIER_STG.find(([k]) => k === tierF) || [, tierF])[1] : HOTS.some(([k]) => k === hotF) ? HOTS.find(([k]) => k === hotF)[1] : uniName)}${tierF || hotF ? ` <small style="font-size:12px;font-weight:600">（${uniName}）</small>` : ""}` : "";
-    box.innerHTML = `<div class="bl-head"><div><button type="button" class="bl-back" data-home2>‹ リスト管理に戻る</button><h3>${uniF ? uniTitle : memberF ? `${esc(memberF)} のリード <small style="font-size:12px;font-weight:600">（${HOTS.some(([k]) => k === hotF) ? `${esc(HOTS.find(([k]) => k === hotF)[1])}・` : ""}${srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)}・` : ""}${stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])}・` : ""}${esc(l.name || l.list_key)} から）</small>` : HOTS.some(([k]) => k === hotF) && !srcF && !stgF ? `${esc(HOTS.find(([k]) => k === hotF)[1])} <small style="font-size:12px;font-weight:600">（ホット度・${esc(l.name || l.list_key)} から）</small>` : stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])} <small style="font-size:12px;font-weight:600">（ステージ別・${esc(l.name || l.list_key)} から）</small>` : srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)} <small style="font-size:12px;font-weight:600">（SFリードソース・${esc(l.name || l.list_key)} から）</small>` : esc(l.name || l.list_key)} <span class="bl-cnt">${Number(r.total || 0).toLocaleString()}件</span></h3><small>${uniF ? `全部の取り込みを会社名・電話の末尾10けたで1件にまとめた行${uniF === "mql" || uniF === "call" ? "のうち、架けるリストの会社" : ""}です（元のリストの中身は変えていません）　` : l.dup_hidden ? `重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめて表示中（Bales はそのまま）<button type="button" class="bl-duplk" data-dup="off">元に戻す</button>　` : l.status === "done" && !memberF && !srcF && !stgF ? `<button type="button" class="bl-duplk" data-dup="on">重複をまとめる</button>　` : ""}最後に取り込んだ日時：${l.status === "running" ? "取り込み中" : esc(dt(l.done_at || l.run_at))}${l.error ? ` ・ ${esc(l.error)}` : ""}</small></div>
+    //   メンバーごとに見る（2026-12-01）から開いたときは、見出しにだれの分かを足す
+    const uniTitle = grpF ? `${esc((retMv && retMv.name) || "グループ")} <small style="font-size:12px;font-weight:600">（${memberF ? `${esc(memberF)}・` : ""}グループ）</small>`
+      : uniF ? `${esc(tierF ? (TIER_STG.find(([k]) => k === tierF) || [, tierF])[1] : HOTS.some(([k]) => k === hotF) ? HOTS.find(([k]) => k === hotF)[1] : uniName)}${tierF || hotF || memberF ? ` <small style="font-size:12px;font-weight:600">（${memberF ? `${esc(memberF)}・` : ""}${uniName}）</small>` : ""}` : "";
+    box.innerHTML = `<div class="bl-head"><div><button type="button" class="bl-back" data-home2>‹ リスト管理に戻る</button><h3>${uniF || grpF ? uniTitle : memberF ? `${esc(memberF)} のリード <small style="font-size:12px;font-weight:600">（${HOTS.some(([k]) => k === hotF) ? `${esc(HOTS.find(([k]) => k === hotF)[1])}・` : ""}${srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)}・` : ""}${stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])}・` : ""}${esc(l.name || l.list_key)} から）</small>` : HOTS.some(([k]) => k === hotF) && !srcF && !stgF ? `${esc(HOTS.find(([k]) => k === hotF)[1])} <small style="font-size:12px;font-weight:600">（ホット度・${esc(l.name || l.list_key)} から）</small>` : stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])} <small style="font-size:12px;font-weight:600">（ステージ別・${esc(l.name || l.list_key)} から）</small>` : srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)} <small style="font-size:12px;font-weight:600">（SFリードソース・${esc(l.name || l.list_key)} から）</small>` : esc(l.name || l.list_key)} <span class="bl-cnt">${Number(r.total || 0).toLocaleString()}件</span></h3><small>${grpF ? "グループの条件に当たる MOCHICALL のリードと結びつく、リスト管理の行です（どのリストの行でも。元のリストの中身は変えていません）　" : uniF ? `全部の取り込みを会社名・電話の末尾10けたで1件にまとめた行${uniF === "mql" || uniF === "call" ? "のうち、架けるリストの会社" : ""}です（元のリストの中身は変えていません）　` : l.dup_hidden ? `重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめて表示中（Bales はそのまま）<button type="button" class="bl-duplk" data-dup="off">元に戻す</button>　` : l.status === "done" && !memberF && !srcF && !stgF ? `<button type="button" class="bl-duplk" data-dup="on">重複をまとめる</button>　` : ""}最後に取り込んだ日時：${l.status === "running" ? "取り込み中" : esc(dt(l.done_at || l.run_at))}${l.error ? ` ・ ${esc(l.error)}` : ""}</small></div>
         </div>
       <div class="bl-sfst" data-sfst></div>
-      <div class="bl-find">${uniF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の100件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、今日かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
+      <div class="bl-find">${uniF || grpF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の100件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、今日かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
       ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th>${tcols.map((c) => c.key === "__apo" ? '<th title="次にかけたときにアポになる確率（毎晩学び直します）">アポ確率</th>' : `<th>${esc(c.label)}${thf(c)}</th>`).join("")}</tr></thead><tbody>
         ${r.rows.map(withCm).map((d) => `<tr class="bl-row" data-row="${esc(d.__k)}" data-rl="${esc(d.__l || cur)}"><td class="bl-ck"><input type="checkbox" data-sel="${esc(selKey(d))}" ${selRows.has(selKey(d)) ? "checked" : ""}></td>${tcols.map((c, i) => c.key === "__apo" ? `<td class="bl-prc">${apoCell(d)}</td>` : c.key === "__sf" ? `<td>${sfChip(d.__sf)}</td>` : c.key === "__hot" ? `<td>${hotCell(d.__hot)}</td>` : c.key === "__cr" ? `<td>${crCell(d)}</td>` : c.key === "__nx" ? `<td title="${esc(nxTextOf(d))}">${esc(nxTextOf(d))}</td>` : `<td title="${esc(valOf(d, c.key))}">${i === coIdx && hasMt(d) ? `<button type="button" class="bl-mt" data-co="${esc(hasMt(d))}" title="MOCHICA の会社カードへ"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="3" fill="#1d9e75"/><rect x="5" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="9" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="5" y="10" width="6" height="2" rx=".6" fill="#fff"/></svg></button>` : ""}${/^https?:\/\//.test(valOf(d, c.key) || "") ? `<a href="${esc(valOf(d, c.key))}" target="_blank" rel="noopener">${esc(valOf(d, c.key))}</a>` : esc(fmt(valOf(d, c.key)))}${i === coIdx && d.__dupN ? `<span class="bl-dupb" title="重複していた ${d.__dupN}件をこのリードにまとめています">＋${d.__dupN}</span>` : ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${tcols.length + 1}" class="mc-note">当てはまる会社がありません。</td></tr>`}
         </tbody></table></div>` : '<div class="mc-note">まだ行がありません。</div>'}
