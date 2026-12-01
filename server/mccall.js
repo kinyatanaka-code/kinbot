@@ -14,7 +14,7 @@
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
-import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
+import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
@@ -5112,10 +5112,26 @@ export function registerMcCall(app, deps) {
     const email = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m) ? clip(m, 200) : pickCol(g.data, /メール|e-?mail/i);
     return { person, email };
   }
-  async function afterApo(req, logId) {
+  // 途中で止まったアポのやり直し（fix）で、止まった回が作った予定を探す（2026-12-01 福井さん「エーシーエ設計のカレンダーにヒアリングが入っていない」）。
+  //   同じ時刻に始まり、kinbot の目印があり、題名に会社名がある予定。見つかれば作り直さず（予定が2つにならないように）本文だけ書き直す
+  async function findApoEv(owner, cal, g, start) {
+    try {
+      if (!owner || !(await googleConnected(owner).catch(() => false))) return null;
+      const evs = await listCalendarEvents(owner, cal, { timeMin: new Date(start.getTime() - 60e3).toISOString(), timeMax: new Date(start.getTime() + 60e3).toISOString() });
+      const e = evs.find((x) => String(x.description || "").includes(APO_MARK) && (!g.company || String(x.title || "").includes(g.company)) && new Date(x.start).getTime() === start.getTime());
+      return e ? { ok: true, id: e.id, owner, cal, found: true, attendees: (e.attendees || []).map((a) => String(a.email || "").toLowerCase()) } : null;
+    } catch { return null; }
+  }
+  // やり直しで、案内メールがもう送られているか・下書きがあるかを FS の Gmail で確かめる（下書きを2通にしないため）
+  async function apoMailState(fsEmail, to) {
+    if (!to) return "";
+    const q = (w) => gmailSearchThreads(fsEmail, `${w} to:${to} newer_than:14d`, 1).then((r) => r.length > 0).catch(() => false);
+    return (await q("in:sent")) ? "sent" : (await q("in:drafts")) ? "draft" : "";
+  }
+  async function afterApo(req, logId, { fix = false } = {}) {
     const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src, l.name AS list_name
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
-    if (!g || !g.apo_at || g.outcome !== "apo") return null;
+    if (!g || !g.apo_at || g.outcome !== "apo" || (fix && (g.undone || g.apo_flow))) return null;
     const setter = String(g.caller || "").toLowerCase();
     // MOCHICALL の候補は1時間枠（/api/mccall/slots と同じ）。担当 FS が決まったら、その人の長さ（fsApoMin）に直す
     const start = new Date(g.apo_at), end60 = new Date(start.getTime() + 60 * 60e3);
@@ -5124,11 +5140,19 @@ export function registerMcCall(app, deps) {
     const [names, closers, mySetter, st] = await Promise.all([nameMap(), cs ? csClosers() : mcClosers(), cs ? { team: "", random: false } : mySetterOf(req), getSettings().catch(() => ({}))]);
     const myTeam = mySetter.team;
     const setterName = names.get(setter) || setter;
-    const flow = { at: new Date().toISOString(), team: cs ? "顧客リスト（CS）" : teamLabel(myTeam), warn: [], ...(cs ? { cs: true } : {}) };
+    const flow = { at: new Date().toISOString(), team: cs ? "顧客リスト（CS）" : teamLabel(myTeam), warn: [], ...(cs ? { cs: true } : {}), ...(fix ? { fixed: true } : {}) };
+    // やり直し：止まった回が FS の予定まで作っていれば、その FS を担当のままにする
+    //   （いま選び直すと、その予定で FS が埋まって見えて、別の FS に予定がもう1つできてしまうため）
+    let fixFs = null, fixFsEv = null;
+    if (fix) {
+      for (const c of closers) { const e = c.email !== setter ? await findApoEv(c.email, "primary", g, start) : null; if (e) { fixFs = c; fixFsEv = e; break; } }
+      const io = String(st.apoInviteOwner || st.apoScanOwner || "").trim().toLowerCase();
+      if (!fixFs && io) { const e = await findApoEv(io, String(st.apoInviteCalendarId || "").trim() || "primary", g, start); const c = e && closers.find((x) => e.attendees.includes(x.email)); if (c) { fixFs = c; fixFsEv = e; } }
+    }
     // 1) 担当の FS
-    let busy = null; try { busy = closers.length ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
+    let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
     const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
-    const fs = cs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam);
+    const fs = fixFs || (cs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam));
     const end = new Date(start.getTime() + (fs ? fsApoMin(fs) : 60) * 60e3);   // 予定・知らせ・案内メールは担当 FS の長さで
     if (fs) flow.fs = { email: fs.email, name: fs.name, team: teamLabel(fs.team), other: !!fs.other, conflict: !!fs.conflict, random: !!fs.random };
     if (fs && fs.random) flow.team = `ランダム→${teamLabel(fs.team) || "チームなし"}`;   // 予定の【アポ獲得】に、くじで決めたチームを出す
@@ -5169,31 +5193,45 @@ export function registerMcCall(app, deps) {
     const ev = { summary: label, description: desc.slice(0, 7000), start: start.toISOString(), end: end.toISOString() };
     const ops = String(st.apoScanOwner || st.apoInviteOwner || "").trim().toLowerCase();
     const inviteOps = String(st.apoInviteOwner || st.apoScanOwner || "").trim().toLowerCase();
+    // やり直しで見つけた予定は、作り直さずに予定名と本文（ヒアリング入り）だけ書き直す
+    const reuse = async (e) => {
+      try { await patchCalendarEvent(e.owner, e.id, { summary: ev.summary, description: ev.description }, e.cal); }
+      catch (err) { flow.warn.push(`予定の本文を書き直せませんでした（${String(err.message || err).slice(0, 80)}）`); }
+      const { attendees, ...rest } = e; return rest;
+    };
     // 2) IS のカレンダー
-    flow.isEv = await calPut([{ owner: setter, cal: "primary" }, ops && ops !== setter ? { owner: ops, cal: setter } : null], ev);
+    const isFound = fix ? (await findApoEv(setter, "primary", g, start)) || (ops && ops !== setter ? await findApoEv(ops, setter, g, start) : null) : null;
+    flow.isEv = isFound ? await reuse(isFound) : await calPut([{ owner: setter, cal: "primary" }, ops && ops !== setter ? { owner: ops, cal: setter } : null], ev);
     if (!flow.isEv.ok) flow.warn.push(`あなたのカレンダーに予定を作れませんでした（${flow.isEv.err}）`);
     // 5) 先方への確定メールを FS の Gmail に下書き（FS への知らせに「下書きがある」と書くので、知らせより先に作る）
+    //   やり直しでは、もう送ってある・下書きがあるなら作らない（止まった回が下書きまで作っていることがあるため）
     if (fs) {
-      flow.mail = await apoGuideDraft(g, fs, { person, email, start, setter }).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) }));
+      const ms = fix ? await apoMailState(fs.email, email) : "";
+      flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, at: new Date().toISOString() }
+        : await apoGuideDraft(g, fs, { person, email, start, setter }).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) }));
       if (!flow.mail.ok) flow.warn.push(`先方への案内メールの下書きを作れませんでした（${flow.mail.err}）。${fs.email === setter ? "" : `${fs.name}さんが`}手で案内を送ってください`);
       else if (flow.mail.noRoom) flow.warn.push(`${fs.name}さんの会議室 URL（設定 → 登録リンク）が無いので、案内メールの下書きの URL が空です。送る前に入れてください`);
     }
     // 3) FS のカレンダー（FS が自分で取ったアポは 2) が本人の予定なので作らない）
     if (fs && fs.email !== setter) {
-      flow.fsEv = await calPut([{ owner: fs.email, cal: "primary" }, inviteOps && inviteOps !== fs.email ? { owner: inviteOps, cal: String(st.apoInviteCalendarId || "").trim() || "primary", guests: [fs.email] } : null], ev);
+      flow.fsEv = fixFsEv ? await reuse(fixFsEv) : await calPut([{ owner: fs.email, cal: "primary" }, inviteOps && inviteOps !== fs.email ? { owner: inviteOps, cal: String(st.apoInviteCalendarId || "").trim() || "primary", guests: [fs.email] } : null], ev);
       if (!flow.fsEv.ok) flow.warn.push(`${fs.name}さんのカレンダーに予定を作れませんでした（${flow.fsEv.err}）。${fs.name}さんに直接伝えてください`);
-      // 4) FS への知らせ
+      // 4) FS への知らせ。ヒアリングは Chat では1行ずつの短い形（予定の本文は hearingCalText の長い型なので、別に作る）
+      //   （2026-12-01 10時の変更で hearing が文字列になったのに、ここで .join していて落ち、知らせ・記録の保存・SF の立ち上げが止まっていた）
+      const hearShort = hearingLines(g.hearing || g.lead_hearing);
       const text = [
-        "📅 *アポが入りました（MOCHICALL）*", `　${label}`, `🕐 ${dayText(start)}〜${hhmm(end)}`,
+        fix ? "📅 *アポが入りました（MOCHICALL）※ kinbot の不具合で、お知らせが遅れました*" : "📅 *アポが入りました（MOCHICALL）*", `　${label}`, `🕐 ${dayText(start)}〜${hhmm(end)}`,
         `🙋 アポ獲得：${setterName}${flow.team ? `（${flow.team}）` : ""}`,
         fs.other ? `※ ${flow.team || "アポ獲得者のチーム"}の FS がこの時間に空いていなかったため、他チームのアポとしてお願いします` : "",
         fs.conflict ? "⚠️ この時間はあなたのカレンダーに予定があります（または読めませんでした）。日程の調整をお願いします" : "",
         person ? `担当：${person}様　電話：${clip(g.phone || g.lead_phone, 40) || "（未登録）"}` : "",
         g.imp ? `担当者の印象：${impText(g.imp)}` : "",
-        hearing.length ? `ヒアリング：${hearing.join("／")}` : "", g.memo ? `メモ：${clip(g.memo, 300)}` : "",
+        hearShort.length ? `ヒアリング：${hearShort.join("／")}` : "", g.memo ? `メモ：${clip(g.memo, 300)}` : "",
         rec ? `🎧 通話の録音：${rec}（アポイントの「録音の一覧」からも聞けます）` : "", sfUrl ? `SF：${sfUrl}` : "",
-        flow.fsEv.ok ? "カレンダーに商談予定を入れました。" : "カレンダーには入れられませんでした。予定を手で入れてください。",
-        flow.mail && flow.mail.ok ? `✉️ あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書きを作りました。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
+        !flow.fsEv.ok ? "カレンダーには入れられませんでした。予定を手で入れてください。"
+          : flow.fsEv.found ? "カレンダーの商談予定に、ヒアリングの内容を入れ直しました。" : "カレンダーに商談予定を入れました。",
+        flow.mail && flow.mail.sent ? `✉️ 先方（${flow.mail.to}）への案内メールは、もう送られています。`
+          : flow.mail && flow.mail.ok ? `✉️ あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書き${flow.mail.found ? "があります（まだ送られていません）" : "を作りました"}。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
           : "✉️ 先方への案内メールは作れませんでした。手で案内を送ってください。",
       ].filter(Boolean).join("\n");
       const n = await notifyPerson(fs.email, text).catch((e) => ({ ok: false, reason: e.message }));
@@ -5201,8 +5239,9 @@ export function registerMcCall(app, deps) {
       if (!flow.notify.ok) flow.warn.push(`${fs.name}さんに Chat で知らせられませんでした（${flow.notify.reason || "理由不明"}）。直接伝えてください`);
     }
     await P().query(`UPDATE mc_call_logs SET apo_flow=$2, apo_who=COALESCE($3, apo_who) WHERE id=$1`, [logId, flow, flow.fs ? `${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "・他チーム" : ""}` : null]).catch(() => {});
-    console.log(`[mccall] アポのあと：${label} ${dayText(start)} 獲得 ${setterName}${flow.team ? `（${flow.team}）` : ""} → FS ${flow.fs ? flow.fs.name : "未定"}${flow.fs && flow.fs.other ? "（他チーム）" : ""}` +
-      ` 予定 IS:${flow.isEv.ok ? "○" : "×"} FS:${flow.fsEv ? (flow.fsEv.ok ? "○" : "×") : "-"} 知らせ:${flow.notify ? (flow.notify.ok ? "○" : "×") : "-"}`);
+    console.log(`[mccall] アポのあと${fix ? "（止まった分のやり直し）" : ""}：${label} ${dayText(start)} 獲得 ${setterName}${flow.team ? `（${flow.team}）` : ""} → FS ${flow.fs ? flow.fs.name : "未定"}${flow.fs && flow.fs.other ? "（他チーム）" : ""}` +
+      ` 予定 IS:${flow.isEv.ok ? "○" : "×"} FS:${flow.fsEv ? (flow.fsEv.ok ? "○" : "×") : "-"} 知らせ:${flow.notify ? (flow.notify.ok ? "○" : "×") : "-"}` +
+      ` 案内メール:${!flow.mail ? "-" : flow.mail.sent ? "送信済み" : flow.mail.found ? "下書きあり" : flow.mail.ok ? "下書きを作成" : "×"}`);
     return { fs: flow.fs ? { name: flow.fs.name, team: flow.fs.team, other: flow.fs.other, conflict: flow.fs.conflict } : null, team: flow.team,
       isCal: flow.isEv.ok, fsCal: flow.fsEv ? flow.fsEv.ok : null, notified: flow.notify ? flow.notify.ok : null,
       mail: flow.mail ? { ok: !!flow.mail.ok, to: flow.mail.to || "", noRoom: !!flow.mail.noRoom } : null, warn: flow.warn };
@@ -5778,10 +5817,33 @@ export function registerMcCall(app, deps) {
     const t = setTimeout(() => { sfLaunch(logId).catch((e) => console.error("[mccall] SF の立ち上げ", logId, e.message)); }, Math.max(1000, ms));
     if (t.unref) t.unref();
   }
+  // 2026-12-01 10時〜の不具合（FS への知らせを作るところで落ちていた）で、アポのあとの流れが途中で止まったアポを、起動のときに1回だけやり直す。
+  //   apo_flow が無い＝途中で止まった印（やり直したら入るので、次の起動では拾わない）。商談の日が過ぎたもの・起動のあとに取ったもの
+  //   （いま流れている最中）は触らない。止まったせいで「担当の FS が決まっていません」で止まった SF の立ち上げも、FS が決まってからやり直す
+  const BOOT_AT = new Date();
+  async function fixStoppedApos() {
+    const rows = (await P().query(`SELECT id, caller, sf_launch FROM mc_call_logs WHERE outcome='apo' AND NOT undone AND apo_flow IS NULL
+      AND created_at >= '2026-12-01T01:00:00Z'::timestamptz AND created_at < $1 AND apo_at > now() ORDER BY created_at`, [BOOT_AT])).rows;
+    let n = 0;
+    for (const r of rows) {
+      try {
+        const out = await afterApo({ user: String(r.caller || "").toLowerCase(), headers: {} }, r.id, { fix: true });
+        if (out) n++;
+        if (out && out.fs && r.sf_launch && !r.sf_launch.ok) launchLater(r.id, 5000 * n);
+      } catch (e) {
+        console.error("[mccall] 止まったアポのやり直し", r.id, e.message);
+        // 落ちても印を残す（起動のたびに同じアポで FS に知らせが何度も飛ばないように）
+        await P().query(`UPDATE mc_call_logs SET apo_flow=$2 WHERE id=$1 AND apo_flow IS NULL`, [r.id, { at: new Date().toISOString(), fixed: true, fixErr: String(e.message).slice(0, 160), warn: [] }]).catch(() => {});
+      }
+    }
+    if (rows.length) console.log(`[mccall] 止まっていたアポのあとの流れをやり直しました：${n}/${rows.length}件`);
+  }
   // 再起動（デプロイ）でタイマーが消えた分を、起動の2分後に1回だけ拾い直す。古いアポ（LAUNCH_FROM より前・7日より前）は拾わない
+  //   その前に止まったアポをやり直す（担当 FS が決まっていないと立ち上げが止まるため、先に FS を決める）
   setTimeout(async () => {
     try {
       await ensure();
+      await fixStoppedApos().catch((e) => console.error("[mccall] 止まったアポのやり直しを読めませんでした", e.message));
       const rows = (await P().query(`SELECT id, created_at FROM mc_call_logs WHERE outcome='apo' AND NOT undone AND sf_launch IS NULL
         AND created_at >= $1::timestamptz AND created_at >= now() - interval '7 days' ORDER BY created_at`, [LAUNCH_FROM])).rows;
       rows.forEach((r, i) => launchLater(r.id, new Date(r.created_at).getTime() + LAUNCH_WAIT - Date.now() + i * 5000));   // 同時に SF を叩かないよう5秒ずつずらす
