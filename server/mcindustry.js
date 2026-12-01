@@ -32,21 +32,120 @@ export const GYOKAI_TO_SF = [
   ["農業，林業", /農業|林業|農林/],
   ["漁業", /漁業|水産/],
 ];
+// ---- BALES の業種のタグ「【0831】大分類(小分類)」（2026-12-02 オーナー決定・Item 12） ----
+//   なぜ：本番の試し（12/1）で、BALES の業種の言葉 29種類・70件が「業種が決まらない」になった。
+//   BALES の言葉は「【0831】メーカー(建設・設備関連)」の形で、SF には同じ言葉が全角のかっこで入っている
+//   （「【0831】メーカー（建設・設備関連）」2,401件 など 48種類・12/2 に本番の SF で確かめた）。
+//   ただし、この値は SF の業種の「いま選べる選択肢」には入っていない。そこで
+//     ・SF の業種が「選択肢に無い値も書ける」項目（describe の restrictedPicklist が false）なら、SF に入っている全角の値をそのまま書く
+//     ・「選択肢の値しか書けない」項目なら、小分類の言葉から、いま選べる選択肢（日本標準産業分類の中分類の名前など）1つに寄せる。
+//       小分類の言葉が2つ以上の業種にまたがって1つに決められないものは、寄せずに「要確認」に残す（候補だけ出す）
+//   並び：[大分類, 小分類, 寄せる先（上から順に、SF にある最初のもの）, 決められないときに出す候補]
+export const BALES_CATS = [
+  ["メーカー", "建設・設備関連", ["不動産・建設・設備", "建設"], ["総合工事業", "設備工事業", "職別工事業（設備工事業を除く）"]],
+  ["メーカー", "住宅・インテリア", ["不動産・建設・設備", "建設"], ["総合工事業", "家具・装備品製造業", "職別工事業（設備工事業を除く）"]],
+  ["メーカー", "機械", ["生産用機械器具製造業"], ["はん用機械器具製造業", "業務用機械器具製造業"]],
+  ["メーカー", "食品", ["食料品製造業"], ["飲料・たばこ・飼料製造業"]],
+  ["メーカー", "電子・電気・OA機器", ["電気機械器具製造業"], ["電子部品・デバイス・電子回路製造業", "情報通信機械器具製造業"]],
+  ["メーカー", "鉄鋼・金属・鉱業", [], ["金属製品製造業", "鉄鋼業", "非鉄金属製造業", "鉱業，採石業，砂利採取業"]],
+  ["メーカー", "自動車・輸送用機器", ["輸送用機械器具製造業"], []],
+  ["メーカー", "化学・石油", ["化学工業"], ["石油製品・石炭製品製造業"]],
+  ["メーカー", "プラント・エンジニアリング・環境", ["技術サービス業（他に分類されないもの）"], ["設備工事業", "総合工事業"]],
+  ["メーカー", "精密・医療機器", ["業務用機械器具製造業"], []],
+  ["メーカー", "印刷・事務機器・日用品", [], ["印刷・同関連業", "業務用機械器具製造業", "その他の製造業"]],
+  ["メーカー", "その他メーカー・製造関連", ["その他の製造業"], []],
+  ["メーカー", "薬品・化粧品", ["化学工業"], []],
+  ["メーカー", "農林・水産", [], ["農業", "林業", "漁業（水産養殖業を除く）", "水産養殖業"]],
+  ["メーカー", "アパレル・服飾関連", ["繊維工業"], []],
+  ["メーカー", "繊維・紙・パルプ", [], ["繊維工業", "パルプ・紙・紙加工品製造業"]],
+  ["メーカー", "ゴム・ガラス・セラミックス", [], ["窯業・土石製品製造業", "ゴム製品製造業"]],
+  ["メーカー", "スポーツ・玩具・ゲーム製品", ["その他の製造業"], []],
+  ["商社", "商社", ["商社", "各種商品卸売業"], ["その他の卸売業"]],
+  ["商社", "総合商社", ["商社", "各種商品卸売業"], []],
+  ["ソフトウエア・通信", "ソフトウエア・情報処理・ネット関連", ["情報サービス業"], ["インターネット附随サービス業"]],
+  ["ソフトウエア・通信", "通信", ["通信業"], []],
+  ["ソフトウエア・通信", "ゲームソフト", ["情報サービス業"], []],
+  ["サービス・インフラ", "福祉サービス", ["社会保険・社会福祉・介護事業"], ["介護・保育・医療法人等"]],
+  ["サービス・インフラ", "専門・その他サービス", [], ["その他のサービス業", "専門サービス業（他に分類されないもの）", "その他の事業サービス業"]],
+  ["サービス・インフラ", "陸運・海運・物流", ["道路貨物運送業"], ["倉庫業", "水運業", "運輸に附帯するサービス業"]],
+  ["サービス・インフラ", "コンサルティング・シンクタンク・調査", ["コンサルティング", "専門サービス業（他に分類されないもの）"], ["学術・開発研究機関"]],
+  ["サービス・インフラ", "不動産", ["不動産・建設・設備", "不動産取引業"], ["不動産賃貸業・管理業"]],
+  ["サービス・インフラ", "医療機関・調剤薬局", ["医療業"], ["介護・保育・医療法人等"]],
+  ["サービス・インフラ", "教育", ["その他の教育，学習支援業"], ["学校教育"]],
+  ["サービス・インフラ", "ホテル・旅行", ["宿泊業"], ["その他の生活関連サービス業"]],
+  ["サービス・インフラ", "レストラン・給食・フードサービス", ["飲食店"], ["持ち帰り・配達飲食サービス業"]],
+  ["サービス・インフラ", "人材サービス（派遣・紹介）", ["職業紹介・労働者派遣業"], []],
+  ["サービス・インフラ", "電力・ガス・エネルギー", ["公共インフラ・エネルギー・環境", "電気業"], ["ガス業"]],
+  ["サービス・インフラ", "アミューズメント・レジャー", ["娯楽業"], []],
+  ["サービス・インフラ", "冠婚葬祭", ["その他の生活関連サービス業"], []],
+  ["サービス・インフラ", "フィットネスクラブ・エステ・理美容", ["洗濯・理容・美容・浴場業"], ["娯楽業"]],
+  ["サービス・インフラ", "鉄道・航空・道路", [], ["鉄道業", "道路旅客運送業", "航空運輸業"]],
+  ["流通・小売", "専門店", ["その他の小売業"], []],
+  ["流通・小売", "百貨店・スーパー・コンビニ", ["各種商品小売業"], ["飲食料品小売業"]],
+  ["金融", "信金・労金・信組", ["協同組織金融業"], []],
+  ["金融", "クレジット・信販・リース・その他金融", ["貸金業，クレジットカード業等非預金信用機関"], ["物品賃貸業"]],
+  ["金融", "銀行・証券", ["銀行業"], ["金融商品取引業，商品先物取引業"]],
+  ["金融", "生保・損保", ["保険業（保険媒介代理業，保険サービス業を含む）"], []],
+  ["広告・出版・マスコミ", "マスコミ（出版・広告）", ["広告業"], ["映像・音声・文字情報制作業"]],
+  ["広告・出版・マスコミ", "マスコミ（放送・新聞）", ["放送業"], ["映像・音声・文字情報制作業"]],
+  ["広告・出版・マスコミ", "芸能・映画・音楽", ["映像・音声・文字情報制作業"], ["娯楽業"]],
+  ["官公庁・公社・団体", "官公庁・公社・団体", [], ["地方公務", "政治・経済・文化団体", "国家公務"]],
+];
+// SF に入っている形（全角のかっこ）。SF の業種が「選択肢に無い値も書ける」項目のときだけ、これをそのまま書く
+export const balesCatValue = (major, minor) => `【0831】${major}（${minor}）`;
+const stripTag = (k) => k.replace(/^【[^】]*】/, "");
+const CAT_BY_KEY = new Map(), CAT_BY_MINOR = new Map();
+for (const [major, minor, pick, cands] of BALES_CATS) {
+  const e = { major, minor, pick, cands, sf: balesCatValue(major, minor) };
+  CAT_BY_KEY.set(nkey(`${major}(${minor})`), e);
+  const mk = nkey(minor); CAT_BY_MINOR.set(mk, CAT_BY_MINOR.has(mk) ? null : e);
+}
+// 業種の言葉 → BALES のタグの形なら { major, minor, known（表にある）, e（表の行） }。形が違えば null
+//   「【0831】」の印が無い・ほかの日付の印でも、「大分類(小分類)」の形なら同じに扱う
+export function balesCat(word) {
+  const k = stripTag(nkey(word)); if (!k) return null;
+  const e = CAT_BY_KEY.get(k);
+  if (e) return { major: e.major, minor: e.minor, known: true, e };
+  const m = /^([^()]+)\((.+)\)$/.exec(k);
+  if (!m) return null;
+  //   表に無い組み合わせ（大分類の書き方が少し違うなど）：小分類が表に1つだけあれば、それを使う
+  const byMinor = CAT_BY_MINOR.get(nkey(m[2]));
+  if (byMinor) return { major: byMinor.major, minor: byMinor.minor, known: true, e: byMinor };
+  return { major: m[1], minor: m[2], known: false, e: null };
+}
+
 // opts：SF の選択肢 [{ value, label }]。fixes：{ words: Map(言葉の鍵 → 値), leads: Map(リードの id → 値) }
 //   cands：{ id, words:[業種の言葉…], company, biz（企業調査の事業内容） }
+//   o.restricted：SF の業種が「選択肢の値しか書けない」項目か（分からないときは true＝選択肢の値だけ書く）
 //   返すのは { value, by } か { value:"", why, cands:[候補] }
-export function pickIndustry(opts, c, fixes = {}) {
+export function pickIndustry(opts, c, fixes = {}, o = {}) {
   if (!opts || !opts.length) return { value: "", why: "SF の業種の選択肢を読めない" };
-  const has = (v) => opts.find((o) => o.value === v);
+  const restricted = o.restricted !== false;
+  const has = (v) => opts.find((x) => x.value === v);
+  const find = (v) => { const k = nkey(v); return opts.find((x) => nkey(x.value) === k || nkey(x.label) === k); };
   const lf = fixes.leads && fixes.leads.get(Number(c.id)); if (lf && has(lf)) return { value: lf, by: "人が決めた（このリード）" };
   const words = (c.words || []).map((w) => String(w || "").trim()).filter(Boolean);
   for (const w of words) { const wf = fixes.words && fixes.words.get(nkey(w)); if (wf && has(wf)) return { value: wf, by: `人が決めた（「${w}」）` }; }
-  for (const w of words) { const k = nkey(w); const o = opts.find((x) => nkey(x.value) === k || nkey(x.label) === k); if (o) return { value: o.value, by: "同じ言葉" }; }
-  const g = gyokaiOf(words.join(" "), "") || gyokaiOf(c.biz || "", "") || gyokaiOf("", c.company || "");
+  for (const w of words) { const x = find(w); if (x) return { value: x.value, by: "同じ言葉" }; }
+  // BALES のタグ「【0831】大分類(小分類)」
+  let tagCands = null, tag = null;
+  for (const w of words) {
+    const b = balesCat(w); if (!b) continue;
+    tag = tag || b;
+    if (!b.known) continue;
+    if (!restricted) return { value: b.e.sf, by: `SF に入っている値（「${b.e.sf}」をそのまま）` };
+    for (const p of b.e.pick) { const x = find(p); if (x) return { value: x.value, by: `決まり（小分類「${b.minor}」）` }; }
+    const cs = [...b.e.pick, ...b.e.cands].map(find).filter(Boolean).map((x) => x.value);
+    if (!tagCands) tagCands = { b, cands: [...new Set(cs)] };
+  }
+  //   業界の見立て：タグの形の言葉は、小分類 → 大分類の順に見る（「メーカー(建設・設備関連)」を言葉の並びだけで見ないように）
+  const text = tag ? "" : words.join(" ");
+  const g = (tag ? gyokaiOf(tag.minor, "") || gyokaiOf(tag.major, "") : gyokaiOf(text, "")) || gyokaiOf(c.biz || "", "") || gyokaiOf("", c.company || "");
+  if (tagCands && tagCands.cands.length) return { value: "", why: `小分類「${tagCands.b.minor}」は SF の業種1つに決められない（選んでください）`, cands: tagCands.cands, gyokai: g || "" };
   if (!g) return { value: "", why: `業種「${words[0] || "（空）"}」から業界を決められない` };
   const rule = GYOKAI_TO_SF.find(([k]) => k === g);
-  const hit = rule ? opts.filter((o) => rule[1].test(`${o.value} ${o.label || ""}`)) : [];
+  const hit = rule ? opts.filter((x) => rule[1].test(`${x.value} ${x.label || ""}`)) : [];
   if (hit.length === 1) return { value: hit[0].value, by: `決まり（${g}）` };
-  return { value: "", why: hit.length ? `業界「${g}」に当たる SF の業種が ${hit.length}つある（選んでください）` : `業界「${g}」に当たる SF の業種が無い`, cands: hit.map((o) => o.value), gyokai: g };
+  return { value: "", why: hit.length ? `業界「${g}」に当たる SF の業種が ${hit.length}つある（選んでください）` : `業界「${g}」に当たる SF の業種が無い`, cands: hit.map((x) => x.value), gyokai: g };
 }
 export const industryWordKey = nkey;

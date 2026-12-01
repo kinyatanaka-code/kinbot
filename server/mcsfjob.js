@@ -56,6 +56,16 @@ export async function readByIdPages(query, base, { hasWhere = false, map = (r) =
   return out;
 }
 
+// ---- 夜の窓（2026-12-02 オーナー決定「重い裏の処理は夜21時〜朝7時だけ」）----
+//   なぜ：SF にリードを作る実行は、SF へ1件ずつ書く長い処理。昼（架電の時間）に回すと SF の API とサーバーを取り合うので、
+//   夜の窓の中だけ進める。昼に押されたものは控えておき、窓が開いたら始める（server/mcsfsync.js）。時刻は日本時間
+export const NIGHT_FROM = 21, NIGHT_TO = 7;
+export const NIGHT_LABEL = `夜 ${NIGHT_FROM}時〜朝 ${NIGHT_TO}時`;
+export function nightWindowOpen(now = new Date()) {
+  const h = new Date(new Date(now).getTime() + 9 * 3600e3).getUTCHours();
+  return h >= NIGHT_FROM || h < NIGHT_TO;
+}
+
 // 裏で1つだけ回す試し。build({ ...opts, ctl }) が試しの中身を返す
 export function makePlanJob(build, { maxMs, heapMax, startHeapMax = 0.6, heap = heapRatio } = {}) {
   let cur = null, last = null;

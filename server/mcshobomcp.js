@@ -143,7 +143,9 @@ export async function shoboMcpCall(name, args, req) {
     const order = (k) => (k === "create" ? 0 : k === "link" ? 1 : 2);
     samples.sort((x, y) => order(x.action) - order(y.action));
     return safe({ dryRun: true, state: j.running ? "前回の結果（新しい試しを作成中）" : r.stale ? "前回の結果（10分より古い）" : "最新", progress, server: r.server, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
-      bySrc: r.bySrc, indBy: r.indBy, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
+      bySrc: r.bySrc, indBy: r.indBy, indSamples: r.indSamples,
+      //   リード元の決め方（BALES のリード元から／アウトバウンドにした など）の件数・見本・寄せられなかった言葉と、SF の選択肢（制限つきか・いま選べる値）（2026-12-02）
+      source: r.source, sourceValues: r.sourceValues, industries: r.industries, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
       samples: samples.slice(0, 10), sf: r.sf, dropped: r.dropped, launch: r.launch, note: "これは試しです。SF には何も書いていません。実行は MCCALL_SF_LAUNCH=1 を入れてから、オーナーが画面で押します" });
   }
   if (name === "mochicall_usage") {

@@ -289,11 +289,15 @@
       busy = true; err = ""; draw(el);
       try { plan = await api(`/api/mccall/sf-launch/plan${fresh ? "" : "?cached=1"}`); st = plan.launch || st; }
       catch (e) { err = e.message; }
-      busy = false; draw(el); if (st && st.running) poll();
+      busy = false; draw(el); if (st && st.running) poll(); else if (st && st.queue) pollSlow();
     }
     function poll() { clearTimeout(timer); timer = setTimeout(async () => {
       try { st = await api("/api/mccall/sf-launch/status"); } catch {}
-      if (el && el.isConnected) { draw(el); if (st && (st.running || (st.link && st.link.running))) poll(); else if (plan) load(true); } }, 3000); }
+      if (el && el.isConnected) { draw(el); if (st && (st.running || (st.link && st.link.running))) poll(); else if (st && st.queue) pollSlow(); else if (plan) load(true); } }, 3000); }
+    //   夜に始める控えがある間は、1分ごとに様子を見る（始まったら進み具合に切り替わる。試しは作り直さない）
+    function pollSlow() { clearTimeout(timer); timer = setTimeout(async () => {
+      try { st = await api("/api/mccall/sf-launch/status"); } catch {}
+      if (el && el.isConnected) { draw(el); if (st && st.running) poll(); else if (st && st.queue) pollSlow(); } }, 60000); }
     const curHtml = (c, title) => !c ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(c.phase || "")}
       ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
       ${c.total ? `<div class="bl-bar"><i style="width:${Math.min(100, Math.round((c.created + c.failed) / c.total * 100))}%"></i></div>` : ""}
@@ -302,7 +306,7 @@
       if (!box) return; el = box;
       const L = (plan && plan.launch) || {}; const s0 = st || L;
       const head = `<h4>SF にリードを作る<small class="mc-note" style="margin-left:6px">管理者だけ・SF に無い MOCHICALL のリードを SF の「Mochica（リード）」に立ち上げる</small></h4>`;
-      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-lopen>試しを見る（SF には書きません）</button><span class="mc-note">作る件数・既存に結びつける件数・要確認を数えます（SF の索引を読むので1〜2分かかることがあります）</span></div>${s0.running ? curHtml(s0.cur, "実行中") : ""}`;
+      if (!open) { box.innerHTML = `${head}<div class="ct-row"><button type="button" class="mt-btn ghost" data-lopen>試しを見る（SF には書きません）</button><span class="mc-note">作る件数・既存に結びつける件数・要確認を数えます（SF の索引を読むので1〜2分かかることがあります）</span></div>${s0.running ? curHtml(s0.cur, "実行中") : s0.queue ? '<div class="mc-note">夜に始める実行の控えがあります（「試しを見る」を開くと、中身と取り消しが出ます）。</div>' : ""}`;
         box.querySelector("[data-lopen]").addEventListener("click", () => { open = true; load(false); }); if (s0.running) poll(); return; }
       if (busy && !plan) { box.innerHTML = `${head}<div class="mc-note">試しを作っています…（SF の Mochica リードと取引先を読んでいます）</div>`; return; }
       if (err && !plan) { box.innerHTML = `${head}<div class="ct-lerr">試しを作れませんでした：${esc(err)}　SF の連携を確かめてから、もう一度押してください。</div><button type="button" class="mt-btn ghost" data-lre>もう一度</button>`;
@@ -317,12 +321,21 @@
       const need = (plan.needIndustry || []).map((g, i) => `<div class="ct-ln"><div><b>${esc(g.word || "（業種の言葉なし）")}</b><small>${nf(g.n)}件${g.gyokai ? `・業界の見立て ${esc(g.gyokai)}` : ""}・例：${esc((g.examples || []).join("、"))}</small></div>
         <select class="ct-inp" data-nfix="${i}" aria-label="${esc(g.word || "業種の言葉なし")} の SF の業種">${opt("", g.cands)}</select></div>`).join("");
       const by = plan.indBy || {};
+      // リード元の決め方（2026-12-02 オーナー決定）：BALES のリードごとのリード元を SF の選択肢に寄せ、寄せられない・空は「アウトバウンド」
+      const S = plan.source || null; const SL = (S && S.labels) || {};
+      const srcLine = S && S.total ? `<div class="mc-note">リード元（作る・業種の要確認を合わせた ${nf(S.total)}件）：BALES のリード元から <b>${nf(S.bales)}</b>件・リストやリードの列から ${nf(S.list)}件・「アウトバウンド」にした <b>${nf(S.outbound)}</b>件（寄せられない ${nf(S.outboundUnmapped)}・空 ${nf(S.outboundEmpty)}）。</div>
+        <details class="ct-ldet"><summary>リード元の決め方ごとの見本${(S.unmapped || []).length ? `・SF の選択肢に寄せられなかった言葉 ${nf(S.unmapped.length)}種類` : ""}</summary>
+          ${Object.entries(S.samples || {}).map(([k, a]) => `<div class="ct-sub">${esc(SL[k] || k)}（${nf((S.by || {})[k] || 0)}件）</div>
+            <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>元の言葉</th><th>SF に入れるリード元</th></tr></thead><tbody>${a.map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.list)}</td><td>${esc(r.raw || "（空）")}</td><td>${esc(r.source)}${r.how ? `<small class="mc-note">（${esc(r.how)}）</small>` : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+          ${(S.unmapped || []).length ? `<div class="ct-sub">SF の選択肢に寄せられなかった言葉（多い順。「アウトバウンド」で作ります）</div><div class="mc-note">${S.unmapped.map((x) => `${esc(x.word)} ${nf(x.n)}件`).join("・")}</div>` : ""}</details>` : "";
       const s1 = st || L; const lk = (st && st.link) || {};
+      const win = s1.window || L.window || {}; const que = s1.queue || null;
       box.innerHTML = `${head}
         <div class="ct-row"><span class="mc-note">試し：${esc(String(plan.at || "").slice(0, 16).replace("T", " "))}・対象 ${nf(plan.targets)}件（SF に結びついていない MOCHICALL のリード）</span><span style="flex:1"></span>
           <button type="button" class="mt-btn ghost" data-lre ${busy || s1.running ? "disabled" : ""}>${busy ? "作り直しています…" : "試しを作り直す"}</button><a class="mt-btn ghost" href="/api/mccall/sf-launch/plan?format=csv" download>全件の CSV</a></div>
         <div class="ct-lgrid">${rows || '<div class="mc-note">SF に立ち上げるリードはありません。</div>'}</div>
         ${nCreate ? `<div class="mc-note">作る ${nf(nCreate)}件の業種：${Object.entries(by).map(([k, v]) => `${esc(k)} ${nf(v)}件`).join("・")}。レコードタイプは必ず「Mochica（リード）」${plan.sf && plan.sf.recordType ? "" : '<b class="ct-lerr">（SF に見つからないので作れません）</b>'}。コンバート済み・アプローチ禁止の SF のリードには結びつけません。</div>` : ""}
+        ${srcLine}
         ${need ? `<details class="ct-ldet" ${(plan.needIndustry || []).length <= 6 ? "open" : ""}><summary>要確認：業種が決まらない ${nf(c.need_industry || 0)}件（業種の言葉ごと）</summary>
           <div class="mc-note">SF の業種は必須です。言葉ごとに選ぶと、同じ言葉のリードにまとめて効きます（これから入るリードにも）。AI は使いません。</div>
           <div class="ct-lnl">${need}</div><div class="ct-row"><button type="button" class="mt-btn" data-nsave disabled>選んだ業種を保存して試しを作り直す</button></div></details>` : ""}
@@ -331,8 +344,11 @@
           <div class="ct-row"><button type="button" class="mt-btn ghost" data-llink ${lk.running || s1.running ? "disabled" : ""}>${lk.running ? "結びつけています…" : "SF とつなぐだけ（SF には書きません）"}</button>
             <span class="mc-note">既存の SF のリード・同じ会社の取引先・コンバート先の取引先に結びつけます（新しくは作りません）${lk.last ? `。前回：リード ${nf(lk.last.lead)}・取引先 ${nf(lk.last.acct)}・コンバート先 ${nf(lk.last.conv)}・要確認 ${nf(lk.last.review)}件をつないだ${lk.last.error ? `（${esc(lk.last.error)}）` : ""}` : ""}</span></div>
           ${s1.running ? curHtml(s1.cur, "実行中") + '<button type="button" class="mt-btn ghost" data-lstop>途中で止める</button>'
+            : que ? `<div class="ct-lr"><b>夜に始めます</b>：SF に作るのは ${esc(win.label || "夜 21時〜朝 7時")} の間だけです（昼は架電と SF を取り合わないため）。最大 ${nf(que.max)}件を、窓が開いたら自動で始めます（押した人：${esc(que.by || "")}）。</div>
+              <button type="button" class="mt-btn ghost" data-lstop>夜の実行を取り消す</button>${s1.last ? curHtml(s1.last, "前回の実行") : ""}`
             : `${L.on ? `<label class="mc-note">1回で作る上限 <input class="ct-inp" type="number" data-lmax min="1" max="${L.max || 2000}" value="${Math.min(L.def || 300, nCreate || L.def || 300)}" style="width:80px"> 件（SF の API の回数を守るため、1件ずつ間をあけて作ります）</label>
-              <button type="button" class="mt-btn" data-lrun ${nCreate || c.link ? "" : "disabled"}>実行する（SF に作る・結びつける）</button>`
+              <button type="button" class="mt-btn" data-lrun ${nCreate || c.link ? "" : "disabled"}>実行する（SF に作る・結びつける）</button>
+              <div class="mc-note">SF に作るのは ${esc(win.label || "夜 21時〜朝 7時")} の間だけ進みます。${win.open ? "いまは窓の中なので、押すとすぐ始まります。" : "いま押すと控えておき、夜に自動で始めます（取り消せます）。"}</div>`
               : '<div class="mc-note">実行はまだできません（オーナーの承認後に Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れると、ここに「実行する」が出ます）。試しと CSV はいつでも見られます。</div>'}
              ${s1.last ? curHtml(s1.last, "前回の実行") : ""}`}
         </div>`;
@@ -347,9 +363,11 @@
       });
       box.querySelector("[data-lrun]")?.addEventListener("click", async (e) => {
         const max = parseInt((box.querySelector("[data-lmax]") || {}).value, 10) || 300;
-        if (!confirm(`SF に「Mochica（リード）」を最大 ${nf(Math.min(max, nCreate))}件作り、${nf(c.link || 0)}件を既存の SF のリードに結びつけます。\n\nSF のリードは取り消せません（作ったリードは SF で消すしかありません）。\n試しの中身（見本・CSV）を確かめましたか？　よければ OK を押してください。`)) return;
+        if (!confirm(`SF に「Mochica（リード）」を最大 ${nf(Math.min(max, nCreate))}件作り、${nf(c.link || 0)}件を既存の SF のリードに結びつけます。${win.open ? "" : `\n\nいまは昼なので、${win.label || "夜 21時〜朝 7時"} の窓が開いたら自動で始めます（それまでは取り消せます）。`}\n\nSF のリードは取り消せません（作ったリードは SF で消すしかありません）。\n試しの中身（見本・CSV）を確かめましたか？　よければ OK を押してください。`)) return;
         e.currentTarget.disabled = true;
-        try { await post("/api/mccall/sf-launch/run", { confirm: "SF に作る", max }); st = { running: true, cur: { phase: "始めています", created: 0, linked: 0, acct: 0, failed: 0 } }; draw(el); poll(); }
+        try { const r = await post("/api/mccall/sf-launch/run", { confirm: "SF に作る", max });
+          if (r && r.queued) { st = { ...(st || {}), running: false, queue: r.queue, window: r.window }; draw(el); pollSlow(); }
+          else { st = { running: true, cur: { phase: "始めています", created: 0, linked: 0, acct: 0, failed: 0 } }; draw(el); poll(); } }
         catch (er) { alert("実行できませんでした：" + er.message); draw(el); }
       });
       box.querySelector("[data-llink]")?.addEventListener("click", async (e) => {
@@ -357,7 +375,9 @@
         e.currentTarget.disabled = true;
         try { await post("/api/mccall/sf-launch/link", {}); st = { ...(st || {}), link: { running: true, last: lk.last } }; draw(el); poll(); } catch (er) { alert("始められませんでした：" + er.message); draw(el); }
       });
-      box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; try { await post("/api/mccall/sf-launch/stop", {}); } catch {} poll(); });
+      //   実行中なら止めて様子を見る。夜に始める控えの取り消しなら、状態だけ読み直す（重い試しは作り直さない）
+      box.querySelector("[data-lstop]")?.addEventListener("click", async (e) => { e.currentTarget.disabled = true; const wasRun = !!s1.running; try { await post("/api/mccall/sf-launch/stop", {}); } catch {}
+        if (wasRun) poll(); else { try { st = await api("/api/mccall/sf-launch/status"); } catch {} draw(el); } });
     }
     return { draw };
   })();

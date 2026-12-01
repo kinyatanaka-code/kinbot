@@ -60,6 +60,10 @@ globalThis.__mcFakeSf = {
       const cm = /CampaignMembers/.test(soql);
       return { records: ids.map((id) => FAKE.leads.get(id)).filter(Boolean).map((r) => { const o = { ...r }; if (!cm) delete o.CampaignMembers; else if (!("CampaignMembers" in o)) o.CampaignMembers = null; return o; }) };
     }
+    // 索引の作り直し（2026-12-01 から Id の順に 2000 件ずつ読む。server/mcsfjob.js readByIdPages）
+    const pg = /Id > '(\w+)'/.exec(soql); const page = (recs) => ({ records: recs.filter((r) => !pg || r.Id > pg[1]).sort((a, b) => (a.Id < b.Id ? -1 : 1)) });
+    if (/FROM Lead WHERE RecordType\.Name/.test(soql) && /ORDER BY Id LIMIT/.test(soql)) { if (!pg) FAKE.calls.idxLead++; return page(FAKE.mochicaLeads); }
+    if (/FROM Account/.test(soql) && /ORDER BY Id LIMIT/.test(soql)) { if (!pg) FAKE.calls.idxAcct++; return page(FAKE.accts); }
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async sfQueryAll(owner, soql) {
@@ -366,6 +370,9 @@ await call(A, "POST", `/api/mccall/lists/${LB}/from-csv`, { rows: [
 ] });
 await call(A, "PATCH", `/api/mccall/lists/${LB}`, { leadSource: "アウトバウンド" });
 await q(`UPDATE mc_call_leads SET done=true WHERE list_id=ANY($1)`, [[LA]]);
+// ほかのリストの SF に無いリードは、前は「リストにリード元が無い」で対象外だった。2026-12-02 からは「アウトバウンド」で作る側に入るので、
+//   この試験（業種の寄せ方を LB の6件で数える）では、取引先に結びつけ済みにして対象から外す
+await q(`UPDATE mc_call_leads SET sf_acct_id='001000000000SKP' WHERE list_id <> $1 AND sf_acct_id IS NULL AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [LB]);
 await sleep(800);
 let plan;
 await t("試し：業種を決まりで寄せる（製造・IT・通信・医療・福祉）。寄せられない「よろず屋」は要確認に言葉ごとにまとまる。SF には書かない", async () => {
@@ -387,7 +394,7 @@ await t("要確認を言葉ごとに直すと、同じ言葉の2件がまとめ�
 });
 await t("実行：MCCALL_SF_LAUNCH=1 でなければ断る。有効にすると、上限の件数だけ1件ずつ作り、進み具合と結果が見える", async () => {
   await assert.rejects(call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", max: 2 }), /403/);
-  process.env.MCCALL_SF_LAUNCH = "1";
+  process.env.MCCALL_SF_LAUNCH = "1"; process.env.MCCALL_SF_LAUNCH_ANYTIME = "1";   // 実行は夜の窓（21時〜朝7時）だけ進む（2026-12-02）。試験は時計に頼らないよう、窓を外す
   await assert.rejects(call(A, "POST", "/api/mccall/sf-launch/run", { max: 2 }), /確認の言葉/);
   const r = await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", max: 2 }); assert.equal(r.started, true);
   let s; for (let i = 0; i < 60; i++) { s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (!s.running) break; await sleep(300); }
@@ -404,7 +411,7 @@ await t("途中で止める：止めると、いま作っている1件で止ま�
   let s; for (let i = 0; i < 60; i++) { s = await call(A, "GET", "/api/mccall/sf-launch/status"); if (!s.running) break; await sleep(200); }
   assert.equal(s.last.stopped, true, JSON.stringify(s.last)); assert.ok(s.last.created >= 1 && s.last.created < 4, JSON.stringify(s.last));
   out.push(`    （止めたとき：作った ${s.last.created}件・${s.last.phase}）`);
-  delete process.env.MCCALL_SF_LAUNCH; FAKE.createMs = 0;
+  delete process.env.MCCALL_SF_LAUNCH; delete process.env.MCCALL_SF_LAUNCH_ANYTIME; FAKE.createMs = 0;
 });
 
 // ---------- 7. インテント：求人媒体（マイナビ）の企業ページ（2026-11-30 Item 14）。外にはつながない（読み取りは偽物を渡す） ----------

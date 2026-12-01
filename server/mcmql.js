@@ -17,6 +17,8 @@
 //
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 
+import { SRC_BY } from "./mcleadsrc.js";   // 試しの CSV に出す「リード元の決め方」の名前（mcleadsrc.js も DB・通信なし）
+
 // 計算のしかたを変えたら上げる（上がると、次に読んだときに全部やり直す）。2＝8つの定義（2026-11-30）
 export const MQL_V = 2;
 
@@ -228,8 +230,9 @@ export const LAUNCH_ACTION = {
   create: "SF にリードを作る",
   skip_ban: "作らない（アプローチ禁止）",
   skip_nocompany: "作れない（会社名が無い）",
+  //   need_source は 2026-12-02 から出ない（リード元が決まらないものは「アウトバウンド」で作る＝オーナー決定）。前の試しの結果を読むために名前だけ残す
   need_source: "作らない（リード元が決まっていない）",
-  bad_source: "作らない（リード元が SF の選択肢に無い）",
+  bad_source: "作らない（リストに付けたリード元が SF の選択肢に無い など）",
   // 架電画面の「SF にリードを作る」（2026-11-24）と同じ決まりにそろえた（2026-11-27）：業種は SF で必須・コンバート済みとアプローチ禁止のリードには結びつけない
   need_industry: "作らない（業種が決まらない。SF で必須）",
   skip_conv: "結びつけない（SF の同じ会社のリードはコンバート済み・要判断）",
@@ -306,12 +309,14 @@ export function leadFields(t, recordTypeId) {
 }
 
 // ---- CSV（試しの見本）----
+//   リード元・業種をどう決めたか（決め方と元の言葉）も出す（2026-12-02。オーナーが中身を確かめてから実行するため）
 const cell = (v) => { const s = String(v ?? ""); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 export const PLAN_COLS = [["id", "MOCHICALL のリード"], ["list", "リスト"], ["src", "取り込み元"], ["done", "終わったリード"], ["company", "会社名"], ["phone", "電話"],
   ["action", "判定"], ["why", "理由"], ["hitId", "結びつける SF の ID"], ["hitType", "SF の種類"], ["hitCompany", "SF の会社名"],
   ["f.Company", "作る：会社名"], ["f.LastName", "作る：姓"], ["f.Industry", "作る：業種"], ["f.Phone", "作る：電話"], ["f.Email", "作る：メール"], ["f.Website", "作る：Web"],
-  ["f.LeadSource", "作る：リード元"], ["f.Street", "作る：住所"], ["f.Title", "作る：役職"], ["f.Description", "作る：説明"]];
+  ["f.LeadSource", "作る：リード元"], ["f.Street", "作る：住所"], ["f.Title", "作る：役職"], ["f.Description", "作る：説明"],
+  ["srcBy", "リード元の決め方"], ["srcRaw", "元のリード元の言葉"], ["indBy", "業種の決め方"], ["word", "元の業種の言葉"]];
 export function planCsv(rows) {
-  const get = (r, k) => (k.startsWith("f.") ? (r.fields || {})[k.slice(2)] : k === "action" ? LAUNCH_ACTION[r.action] || r.action : k === "done" ? (r.done ? "はい" : "") : r[k]);
+  const get = (r, k) => (k.startsWith("f.") ? (r.fields || {})[k.slice(2)] : k === "action" ? LAUNCH_ACTION[r.action] || r.action : k === "done" ? (r.done ? "はい" : "") : k === "srcBy" ? SRC_BY[r.srcBy] || r.srcBy : r[k]);
   return "﻿" + [PLAN_COLS.map((c) => c[1]), ...rows.map((r) => PLAN_COLS.map(([k]) => get(r, k)))].map((a) => a.map(cell).join(",")).join("\r\n");
 }

@@ -4,7 +4,10 @@
 //   1. 夜の読み直しが、SF に結びついたリードを sf_lead_id で 200件ずつ読む（203件なら SF に2回）。SF で見つからないリードは「見つからない」と残す
 //   2. 読んだ項目で印が付き、オプトアウト・退職・実績ゼロ帯のリード元・戻らない失注理由・商談中の会社は「かける」に出ない。状態「アーカイブ」は出す
 //   3. 外れたリードは消えない（行はそのまま）。管理者の状態と「MQL 外の理由」の軸で理由ごとの数が見える
-//   4. SF 立ち上げの試し：SF の Mochica リード・取引先と重複を確かめ、結びつける・取引先だけ・要確認・作る を分ける。リストにリード元が無ければ作らない。
+//   4. SF 立ち上げの試し：SF の Mochica リード・取引先と重複を確かめ、結びつける・取引先だけ・要確認・作る を分ける。
+//      リード元（2026-12-02 オーナー決定）：BALES はリードごとのリード元を SF の選択肢に寄せ、寄せられない・空は「アウトバウンド」。CSV はリストのリード元、無ければ「アウトバウンド」。
+//      BALES の業種のタグ「【0831】大分類(小分類)」は、SF の業種が選択肢に無い値も書ける項目なら SF に入っている全角の値、そうでなければ今の選択肢に寄せる。
+//      実行は夜の窓（21時〜朝7時）の中だけ進む：昼に押すと控えになり、窓が開くと始まり、窓が閉じると止まって残りを次の夜に続ける。
 //      架電画面の「SF にリードを作る」と同じ決まり（業種は必須・コンバート済みのリードには結びつけない）（2026-11-27）。
 //      試しでは SF に1件も書かない（作る API が呼ばれない）。本番の実行は MCCALL_SF_LAUNCH=1 でなければ断る
 //   5. 手持ち300件・今日の100件（リスト管理の BALES の行から作る）にも MQL が効く。外れた行は消さず・担当も変えず、理由は /api/mccall/mql/out で見られる（2026-11-27）
@@ -50,7 +53,8 @@ globalThis.fetch = async (input, init) => {
 };
 
 // ---------- 偽の SF（mcsfsync.js が読む salesforce.js だけ差し替える） ----------
-const FAKE = { calls: { lead: 0, leadIds: [], recordType: 0, busy: 0, idxLead: 0, idxAcct: 0, describe: 0, create: 0 }, leads: new Map(), mochicaLeads: [], accts: [], busy: [] };
+const FAKE = { calls: { lead: 0, leadIds: [], recordType: 0, busy: 0, idxLead: 0, idxAcct: 0, describe: 0, create: 0 }, leads: new Map(), mochicaLeads: [], accts: [], busy: [],
+  industryRestricted: undefined, createOk: false, created: [] };   // industryRestricted：SF の業種が「選択肢の値しか書けない」か（undefined＝describe に出ない）。createOk：作る API を通すか
 globalThis.__mcFakeSf = {
   async sfQuery(owner, soql) {
     if (/FROM RecordType/.test(soql)) { FAKE.calls.recordType++; return { records: [{ Id: "012000000000MOC", Name: "Mochica（リード）" }, { Id: "012000000000MCX", Name: "Mochica旧（使わない）" }] }; }
@@ -60,6 +64,10 @@ globalThis.__mcFakeSf = {
       FAKE.calls.lead++; FAKE.calls.leadIds.push(ids.length);
       return { records: ids.map((id) => FAKE.leads.get(id)).filter(Boolean) };
     }
+    // 索引の作り直し（2026-12-01 から Id の順に 2000 件ずつ読む。server/mcsfjob.js readByIdPages）
+    const pg = /Id > '(\w+)'/.exec(soql); const page = (recs) => ({ records: recs.filter((r) => !pg || r.Id > pg[1]).sort((a, b) => (a.Id < b.Id ? -1 : 1)) });
+    if (/FROM Lead WHERE RecordType\.Name/.test(soql) && /ORDER BY Id LIMIT/.test(soql)) { if (!pg) FAKE.calls.idxLead++; return page(FAKE.mochicaLeads); }
+    if (/FROM Account/.test(soql) && /ORDER BY Id LIMIT/.test(soql)) { if (!pg) FAKE.calls.idxAcct++; return page(FAKE.accts); }
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async sfQueryAll(owner, soql) {
@@ -69,8 +77,9 @@ globalThis.__mcFakeSf = {
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async describeObject(owner, so) { FAKE.calls.describe++; return { fields: [{ name: "LeadSource", picklistValues: ["アウトバウンド", "失注リサイクル", "HR-EXPO"].map((value) => ({ value, active: true })) },
-    { name: "Industry", picklistValues: ["製造", "IT・通信"].map((value) => ({ value, active: true })) }] }; },
-  async sfCreateRecord() { FAKE.calls.create++; throw new Error("試しなのに SF に作ろうとした"); },
+    { name: "Industry", ...(FAKE.industryRestricted === undefined ? {} : { restrictedPicklist: FAKE.industryRestricted }), picklistValues: ["製造", "IT・通信"].map((value) => ({ value, active: true })) }] }; },
+  async sfCreateRecord(owner, so, fields) { FAKE.calls.create++; if (!FAKE.createOk) throw new Error("試しなのに SF に作ろうとした");
+    const id = `00Q8${String(FAKE.created.length + 1).padStart(11, "0")}`; FAKE.created.push({ id, fields }); return { id }; },
 };
 const realSf = pathToFileURL(path.join(ROOT, "server", "salesforce.js")).href;
 const fakeFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mcmql-fake-")), "salesforce-fake.mjs");
@@ -231,16 +240,30 @@ await t("管理者：状態に外れた数と理由、「MQL 外の理由」の�
 // ---------- SF 立ち上げの試し ----------
 await q(`UPDATE mc_call_leads SET done=false WHERE list_id=$1`, [LB]);
 let plan;
-await t("試し：結びつける1・取引先だけ1・要確認1。リストにリード元が無い新しい会社は作らない（need_source）。SF には書かない", async () => {
+await t("試し：結びつける1・取引先だけ1・要確認1。リストにリード元が無い新しい会社は「アウトバウンド」で作る（2026-12-02 オーナー決定）。SF には書かない", async () => {
   plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1");
   const by = Object.fromEntries(plan.samples ? Object.entries(plan.samples).flatMap(([k, a]) => a.map((r) => [r.company, k])) : []);
   assert.equal(by["株式会社 結び先"], "link"); assert.equal(by["有限会社 取引先だけ"], "acct"); assert.equal(by["株式会社 電話だけ同じ"], "review");
-  assert.equal(by["株式会社 まったく新しい"], "need_source"); assert.equal(by["株式会社 業種なし"], "need_source"); assert.equal(by["株式会社 コンバート先"], "skip_conv");
+  assert.equal(by["株式会社 まったく新しい"], "create"); assert.equal(by["株式会社 業種なし"], "need_industry"); assert.equal(by["株式会社 コンバート先"], "skip_conv");
+  assert.ok(!plan.count.need_source, JSON.stringify(plan.count));
+  const c0 = plan.samples.create[0]; assert.equal(c0.fields.LeadSource, "アウトバウンド"); assert.equal(c0.srcBy, "default_empty");
+  //   リード元のまとめ：作る1件＋業種の要確認1件が、どちらも「空なのでアウトバウンド」
+  assert.deepEqual([plan.source.total, plan.source.bales, plan.source.outbound, plan.source.outboundEmpty], [2, 0, 2, 2], JSON.stringify(plan.source));
+  assert.equal(plan.sf.industryRestricted, null); assert.deepEqual(plan.sourceValues, ["アウトバウンド", "失注リサイクル", "HR-EXPO"]);
   assert.equal(plan.dryRun, true); assert.equal(FAKE.calls.create, 0);
   // A のリードは SF に結びついているので対象にならない
   assert.equal(plan.targets, 6, JSON.stringify(plan.count));
 });
-await t("リストに SF のリード元（API）を付けると「作る」になり、作る中身はレコードタイプ Mochica・会社名・電話・姓名・リード元", async () => {
+await t("リストに SF のリード元を付けると、それで作る（書き方の違いは SF にそろえる）。作る中身はレコードタイプ Mochica・会社名・電話・姓名・リード元", async () => {
+  //   リストに付けた元が SF の選択肢に無いときは、作らずに知らせる（人が付けた値なので直してもらう）
+  await call(A, "PATCH", `/api/mccall/lists/${LB}`, { leadSource: "社内の呼び名" });
+  await sleep(500);
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan");
+  assert.equal(plan.count.bad_source, 2, JSON.stringify(plan.count)); assert.match(plan.samples.bad_source[0].why, /リストに付けたリード元「社内の呼び名」/);
+  await call(A, "PATCH", `/api/mccall/lists/${LB}`, { leadSource: "ｈｒ　ｅｘｐｏ" });
+  await sleep(500);
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan");
+  assert.deepEqual([plan.samples.create[0].fields.LeadSource, plan.samples.create[0].srcBy], ["HR-EXPO", "list"]);
   await call(A, "PATCH", `/api/mccall/lists/${LB}`, { leadSource: "アウトバウンド" });
   await sleep(500);
   plan = await call(A, "GET", "/api/mccall/sf-launch/plan");
@@ -338,6 +361,95 @@ await t("MQL を止める（MCCALL_MQL_GATE=0）と、今日の分にも外れ�
     for (const k of ["r2", "r3", "r4", "r5"]) assert.ok(td.keys.includes(k), `${k} が入らない：${td.keys}`);
     assert.equal(td.mql, null);
   } finally { delete process.env.MCCALL_MQL_GATE; }
+});
+
+// ---------- BALES のリードごとのリード元・業種のタグ（2026-12-02 オーナー決定・Item 12） ----------
+const LC = (await call(A, "POST", "/api/mccall/lists", { name: "試験 BALES のリード", members: [] })).id;
+const SK = "tl-src";
+await q(`INSERT INTO mochica_bales_lists (list_key, name, src, status, run_at, lead_source) VALUES ($1, '試験 リード元つきの取り込み', 'bales', 'done', now(), '失注')`, [SK]);
+const bl = async (k, tel, d, key = TL) => {
+  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,$2,$3,now())`, [key, k, JSON.stringify({ companyName: `株式会社 ${k}`, companyTel1: tel, ...d })]);
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,$3,$4)`, [LC, `${key}|${k}`, `株式会社 ${k}`, tel]);
+};
+await bl("元が同じ", "052-100-0001", { "leadSources.0.name": "ＨＲ－ＥＸＰＯ", businessCategory: "【0831】メーカー(食品)" });            // 書き方をそろえて HR-EXPO
+await bl("元が寄らない", "052-100-0002", { "leadSources.0.name": "どこにも無い展示会", businessCategory: "ソフトウェア開発" });      // 寄せられない → アウトバウンド
+await bl("元が空", "052-100-0003", { businessCategory: "【0831】メーカー(食品)" });                                              // 空 → アウトバウンド
+await bl("元が2つ", "052-100-0004", { "leadSources.0.name": "謎の元", "leadSources.1.name": "過去失注", businessCategory: "製造" });   // 2つ目の別名 → 失注リサイクル
+await bl("取り込みの元", "052-100-0005", { businessCategory: "製造" }, SK);                                                       // 行に無い → 取り込みに付けた元「失注」→ 失注リサイクル
+const csvRows = async () => {
+  const r = await call(A, "GET", "/api/mccall/sf-launch/plan?format=csv", null, true);
+  const lines = r.text.replace(/^﻿/, "").trim().split(/\r?\n/).map((l) => l.split(","));
+  const h = lines[0]; return Object.fromEntries(lines.slice(1).map((a) => [a[h.indexOf("会社名")], Object.fromEntries(h.map((k, i) => [k, a[i]]))]));
+};
+await t("BALES：リードごとのリード元を SF の選択肢に寄せて作る。寄せられない・空は「アウトバウンド」。リストにリード元が無くても作れる", async () => {
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1");
+  assert.ok(!plan.count.need_source && !plan.count.bad_source, JSON.stringify(plan.count));
+  const c = await csvRows();
+  const got = (k) => [c[`株式会社 ${k}`]["判定"], c[`株式会社 ${k}`]["作る：リード元"], c[`株式会社 ${k}`]["リード元の決め方"]];
+  assert.deepEqual(got("元が同じ"), ["SF にリードを作る", "HR-EXPO", "BALES のリードのリード元から"]);
+  assert.deepEqual(got("元が寄らない"), ["SF にリードを作る", "アウトバウンド", "アウトバウンド（リード元が SF の選択肢に寄せられない）"]);
+  assert.deepEqual(got("元が空"), ["SF にリードを作る", "アウトバウンド", "アウトバウンド（リード元が空）"]);
+  assert.deepEqual(got("元が2つ"), ["SF にリードを作る", "失注リサイクル", "BALES のリードのリード元から"]);
+  assert.deepEqual(got("取り込みの元"), ["SF にリードを作る", "失注リサイクル", "BALES の取り込みに付けたリード元から"]);
+  assert.equal(c["株式会社 元が寄らない"]["元のリード元の言葉"], "どこにも無い展示会");
+  //   まとめ：BALES から決めた 3件（リードごと 2・取り込み 1）。寄せられなかった言葉が多い順に出る
+  const S = plan.source;
+  assert.equal(S.bales, 3, JSON.stringify(S.by)); assert.equal(S.by.bales, 2); assert.equal(S.by.bales_list, 1); assert.equal(S.outboundUnmapped, 1);
+  assert.deepEqual(S.unmapped, [{ word: "どこにも無い展示会", n: 1 }]);
+  assert.ok(S.samples.bales.some((x) => x.company === "株式会社 元が同じ" && x.source === "HR-EXPO"), JSON.stringify(S.samples.bales));   // 全角の「ＨＲ－ＥＸＰＯ」も SF の書き方に
+  assert.ok(S.samples.bales.some((x) => x.raw === "過去失注" && x.source === "失注リサイクル" && x.how === "別名"), JSON.stringify(S.samples.bales));
+  assert.equal(S.total, S.bales + S.list + S.outbound);
+  assert.equal(FAKE.calls.create, 0, "試しなのに作る API が呼ばれた");
+  out.push(`    （リード元のまとめ：${JSON.stringify({ total: S.total, bales: S.bales, list: S.list, outbound: S.outbound, by: S.by, unmapped: S.unmapped })}）`);
+});
+await t("BALES の業種のタグ：SF の業種が選択肢の値しか書けない（分からない）ときは今の選択肢に寄せ、選択肢に無い値も書けるときは SF に入っている全角の値をそのまま", async () => {
+  let c = await csvRows();
+  assert.equal(c["株式会社 元が同じ"]["作る：業種"], "製造"); assert.equal(c["株式会社 元が寄らない"]["作る：業種"], "IT・通信");
+  FAKE.industryRestricted = false;
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); c = await csvRows();
+  assert.equal(plan.sf.industryRestricted, false);
+  assert.equal(c["株式会社 元が同じ"]["作る：業種"], "【0831】メーカー（食品）"); assert.equal(c["株式会社 元が空"]["作る：業種"], "【0831】メーカー（食品）");
+  assert.equal(c["株式会社 元が寄らない"]["作る：業種"], "IT・通信", "タグの形でない言葉は前と同じ");
+  assert.equal(plan.indBy["SF に入っている【0831】の値をそのまま"], 2, JSON.stringify(plan.indBy));
+  assert.ok((plan.indSamples["SF に入っている【0831】の値をそのまま"] || []).length === 2);
+  FAKE.industryRestricted = true;
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); c = await csvRows();
+  assert.equal(plan.sf.industryRestricted, true); assert.equal(c["株式会社 元が同じ"]["作る：業種"], "製造");
+  out.push(`    （業種の決め方：${JSON.stringify(plan.indBy)}）`);
+});
+// ---------- 実行は夜の窓の中だけ（2026-12-02）。時計に頼らないよう、窓の開け閉めを渡して確かめる ----------
+await t("実行：昼に押すと控えになり SF には書かない。夜の窓が開くと始まり、窓が閉じると止まって残りを次の夜に続ける。押した件数を超えて作らない", async () => {
+  process.env.MCCALL_SF_LAUNCH = "1"; FAKE.createOk = true;
+  try {
+    const owner = "fake-operator@test.local";
+    const nCreate = plan.count.create; assert.ok(nCreate >= 5, JSON.stringify(plan.count));
+    const r = await mq.launchRequest(owner, { by: "試験", max: 3, windowOpen: () => false });
+    assert.equal(r.queued, true); assert.equal(r.queue.max, 3); assert.equal(FAKE.calls.create, 0, "昼なのに作った");
+    const s1 = await call(A, "GET", "/api/mccall/sf-launch/status"); assert.equal(s1.queue.max, 3); assert.equal(s1.running, false); assert.ok(s1.window && s1.window.label);
+    assert.equal(await mq.launchQueueTick(async () => owner, { windowOpen: () => false }), false, "窓が閉じているのに始めた");
+    await assert.rejects(mq.launchRun(owner, { windowOpen: () => false }), /夜 21時〜朝 7時/);
+    //   窓が開く → 始まる。2件作ったところで窓が閉じる（見回り1・始め1・作る前の確認2回のあと閉じる）
+    let left = 4; const win = () => left-- > 0;
+    const k = await mq.launchQueueTick(async () => owner, { windowOpen: win, paceMs: 0 }); assert.ok(k && k.run);
+    const st = await k.run;
+    assert.equal(st.created, 2, JSON.stringify(st)); assert.equal(st.stopped, true); assert.equal(st.windowClosed, true); assert.equal(st.queuedLeft, 1); assert.match(st.stopWhy, /窓が閉じた/);
+    assert.equal(FAKE.calls.create, 2);
+    assert.equal((await call(A, "GET", "/api/mccall/sf-launch/status")).queue.max, 1, "残りの1件が控えに残る");
+    //   次の夜：残りの1件だけ作って、控えは消える
+    const k2 = await mq.launchQueueTick(async () => owner, { windowOpen: () => true, paceMs: 0 }); const st2 = await k2.run;
+    assert.equal(st2.created, 1, JSON.stringify(st2)); assert.equal(FAKE.calls.create, 3, "押した3件を超えて作った");
+    assert.equal((await call(A, "GET", "/api/mccall/sf-launch/status")).queue, null);
+    assert.equal(await mq.launchQueueTick(async () => owner, { windowOpen: () => true }), false, "控えが無いのに始めた");
+    //   作った中身：レコードタイプ・リード元（アウトバウンド か BALES から寄せた元）。作ったリードは MOCHICALL のリードに結びつく
+    for (const x of FAKE.created) { assert.equal(x.fields.RecordTypeId, "012000000000MOC"); assert.ok(["アウトバウンド", "HR-EXPO", "失注リサイクル"].includes(x.fields.LeadSource), x.fields.LeadSource); assert.ok(x.fields.Industry); }
+    assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE sf_lead_id LIKE '00Q8%'`)).rows[0].count, 3);
+    //   控えは取り消せる（まだ始まっていないもの）
+    await mq.launchRequest(owner, { by: "試験", max: 5, windowOpen: () => false });
+    const sp = await call(A, "POST", "/api/mccall/sf-launch/stop", {}); assert.equal(sp.cancelled, true);
+    assert.equal((await call(A, "GET", "/api/mccall/sf-launch/status")).queue, null);
+    assert.equal(FAKE.calls.create, 3);
+    out.push(`    （作った中身の見本：${JSON.stringify(FAKE.created[0].fields)}）`);
+  } finally { delete process.env.MCCALL_SF_LAUNCH; FAKE.createOk = false; }
 });
 
 console.log = quiet;
