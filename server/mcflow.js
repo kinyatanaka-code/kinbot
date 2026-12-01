@@ -187,7 +187,9 @@ export function flowRun(why = "", deps = {}) {
   return _running;
 }
 async function snap(deps, fresh = false) {
-  if (!fresh && _snap && Date.now() - _snap.at < 10 * 60e3) return _snap;
+  // 画面を開いたときに数え直すのは、前の数から60分たってから（2026-12-01 福井さん「重い処理を止めて」。前は10分で、
+  //   全件の消して入れ直しが何度も走り DB のつなぎをふさいでいた）。すぐ見たいときは「数え直し」のボタンで
+  if (!fresh && _snap && Date.now() - _snap.at < 60 * 60e3) return _snap;
   if (!fresh && _snap && _running) return _snap;   // 数え直している間は前の数を見せる
   return flowRun(fresh ? "数え直しのボタン" : "画面を開いたとき", deps);
 }

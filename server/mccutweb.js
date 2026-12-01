@@ -47,6 +47,10 @@ const PAGE_GAP_MS = 1000;   // 同じサイトのページを続けて読むと�
 const PAGE_MS = 8000;       // 1ページを待つ時間
 const MAX_MS = 60000;       // 1社にかける時間の上限
 const killed = () => process.env.MCCALL_CUTWEB === "0";
+// 自動の Web 調べは、環境変数 MCCALL_CUTWEB=1 のときだけ回す（2026-12-01 福井さん「重い処理を止めて」）。
+//   60秒ごとに全リードの重い集計を流し、DB のつなぎをふさいでいたため。1社だけ試す（手で押す）は今までどおり使える
+const autoOff = () => process.env.MCCALL_CUTWEB !== "1";
+const OFF_MSG = "サーバーの負荷を下げるため、自動の Web 調べは止めています（再開は Railway の環境変数 MCCALL_CUTWEB=1）";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 // 項目（切り口のどれを埋めるか）。画面の「足りない項目」の並びもこの順
@@ -479,7 +483,7 @@ async function todayCounts() {
 }
 let _on = { v: false, at: 0 };
 async function isOn() {
-  if (killed()) return false;
+  if (killed() || autoOff()) return false;
   if (Date.now() - _on.at < 30e3) return _on.v;
   const r = (await P().query(`SELECT on_ FROM mc_cut_web_ctl WHERE id=1`).catch(() => ({ rows: [] }))).rows[0];
   _on = { v: !!(r && r.on_), at: Date.now() }; return _on.v;
@@ -528,6 +532,7 @@ async function pumpOnce(deps) {
 let _started = false;
 export function startCutWeb() {
   if (_started) return; _started = true;
+  if (autoOff()) { setTimeout(() => ensureCutWeb().catch((e) => console.error("[mccutweb] 始められませんでした", e.message)), 30e3); return; }
   setInterval(() => cutWebPump().catch(() => {}), 60e3);
   setTimeout(() => ensureCutWeb().then(() => cutWebPump()).catch((e) => console.error("[mccutweb] 始められませんでした", e.message)), 30e3);
 }
@@ -567,7 +572,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     const [cov, today, recent, ctl] = await Promise.all([coverage(req.query.fresh === "1"), todayCounts(),
       P().query(`SELECT company, data, steps, at FROM mc_cut_web ORDER BY at DESC LIMIT 15`).then((x) => x.rows),
       P().query(`SELECT on_, by_user, at FROM mc_cut_web_ctl WHERE id=1`).then((x) => x.rows[0] || null)]);
-    res.json({ ok: true, on: !!(ctl && ctl.on_) && !killed(), killed: killed(), by: ctl ? ctl.by_user : "", switchedAt: ctl ? ctl.at : null,
+    res.json({ ok: true, on: !!(ctl && ctl.on_) && !killed() && !autoOff(), killed: killed() || autoOff(), offMsg: killed() ? "" : autoOff() ? OFF_MSG : "", by: ctl ? ctl.by_user : "", switchedAt: ctl ? ctl.at : null,
       today, caps: { daily: DAILY, search: SEARCH_DAILY, conc: CONC }, running: _running, last: _last, gbiz: gbizConfigured(), ...cov,
       recent: recent.map((r) => ({ company: r.company, at: r.at, filled: (r.data || {}).filled || [], need: (r.data || {}).need || [], data: r.data || {}, steps: r.steps || [] })) });
   }));
@@ -576,6 +581,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     await ensureCutWeb();
     if (killed()) return res.status(400).json({ error: "環境変数 MCCALL_CUTWEB=0 で止められています。Railway の環境変数を外してから押してください" });
     const on = !!(req.body || {}).on;
+    if (on && autoOff()) return res.status(400).json({ error: OFF_MSG });
     await P().query(`INSERT INTO mc_cut_web_ctl (id, on_, by_user, at) VALUES (1,$1,$2,now()) ON CONFLICT (id) DO UPDATE SET on_=$1, by_user=$2, at=now()`, [on, String(req.user || "").toLowerCase()]);
     _on = { v: on, at: Date.now() };
     console.log(`[mccutweb] 足りない情報の Web 調べを${on ? "始めました" : "止めました"} by ${req.user}`);

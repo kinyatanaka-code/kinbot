@@ -505,7 +505,7 @@
         <div class="ct-row"><span class="ct-st ${d.on ? "ok" : "none"}">${d.on ? "自動で調べている" : "止めている"}</span>
           <span class="mc-note">今日 ${nf(T.n)} / ${nf(C.daily)}社・Web 検索 ${nf(T.searched)} / ${nf(C.search)}社・読んだページ ${nf(T.pages)}・調べ済みの会社 ${nf(d.doneCompanies)} / ${nf(d.companies)}社${d.gbiz ? "" : "・gBizINFO の鍵が未設定（住所・業種は公式サイトと検索から）"}</span>
           <span style="flex:1"></span>
-          ${d.killed ? '<span class="mc-note">環境変数 MCCALL_CUTWEB=0 で止められています</span>' : `<button type="button" class="mt-btn${d.on ? " ghost" : ""}" data-cwsw="${d.on ? 0 : 1}">${d.on ? "止める" : "自動で調べ始める"}</button>`}
+          ${d.killed ? `<span class="mc-note">${d.offMsg ? esc(d.offMsg) : "環境変数 MCCALL_CUTWEB=0 で止められています"}</span>` : `<button type="button" class="mt-btn${d.on ? " ghost" : ""}" data-cwsw="${d.on ? 0 : 1}">${d.on ? "止める" : "自動で調べ始める"}</button>`}
           <button type="button" class="mt-btn ghost" data-cwre ${busy ? "disabled" : ""}>${busy ? "読み直しています…" : "読み直す"}</button></div>
         <div class="cw-flow">${flow}</div>
         <div class="ct-tbl"><table><thead><tr><th>項目</th><th>元のデータ・架電・企業調査で分かる</th><th>Web で埋めた</th><th>まだ分からない</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>

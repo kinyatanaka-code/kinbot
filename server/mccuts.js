@@ -19,7 +19,18 @@ import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER,
 const P = () => dbPool();
 // 切り口タブの集計は並列のワーカーを使わずに流す（2026-11-30 本番で「could not resize shared memory segment … No space left on device」）。
 //   Railway の Postgres は共有メモリ（/dev/shm）が小さく、20本ほどの集計を同時に流すと、並列のハッシュ結合が共有メモリを使い切って落ちるため
+// 同時に流す集計は、サーバー全体で3本まで（2026-12-01 福井さん「サーバー負荷を調べて」「重い処理を止めて」）。
+//   前は画面を1回開くと約18本を同時に流し、DB のつなぎ（20本）をほぼ使い切って、ほかの画面やログインの確かめまで待たせていた。
+//   何人が開いても3本までにして、残りは順番待ちにする（切り口の画面は少し遅くなるが、ほかの画面は止まらない）
+const QS_MAX = 3;
+let _qsRun = 0; const _qsWait = [];
+async function qsSlot() { if (_qsRun < QS_MAX) { _qsRun++; return; } await new Promise((ok) => _qsWait.push(ok)); }
+function qsDone() { const next = _qsWait.shift(); if (next) next(); else _qsRun--; }
 async function qs(sql, params) {
+  await qsSlot();
+  try { return await qsRaw(sql, params); } finally { qsDone(); }
+}
+async function qsRaw(sql, params) {
   const c = await P().connect();
   try {
     await c.query("BEGIN"); await c.query("SET LOCAL max_parallel_workers_per_gather = 0");
