@@ -1819,6 +1819,22 @@ export async function googleDirectorySearch(owner, query, max = 10) {
   return (d.people || []).map((p) => ({ name: ((p.names || [])[0] || {}).displayName || "", email: ((p.emailAddresses || [])[0] || {}).value || "" })).filter((x) => x.email);
 }
 
+// 会社の Google のアドレス帳を全部読む（名前とアドレス）（2026-12-02 kinbot for PS：メモの参加者が社内の人かを見分けるため）
+export async function googleDirectoryAll(owner) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const out = []; let pt = "";
+  for (let g = 0; g < 40; g++) {
+    const p = new URLSearchParams({ readMask: "names,emailAddresses", sources: "DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE", pageSize: "1000" }); if (pt) p.set("pageToken", pt);
+    const r = await fetch(`https://people.googleapis.com/v1/people:listDirectoryPeople?${p}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) throw new Error(`Googleのアドレス帳 ${r.status}: ${(await r.text()).slice(0, 150)}`);
+    const d = await r.json();
+    for (const x of d.people || []) out.push({ email: String(((x.emailAddresses || [])[0] || {}).value || "").toLowerCase(), name: ((x.names || [])[0] || {}).displayName || "" });
+    if (!d.nextPageToken) break; pt = d.nextPageToken;
+  }
+  return out;
+}
+
 // 範囲を指定して1行足す（シート名を省くと、いちばん左のシート）（2026-11-09）
 export async function appendSheetRowAt(owner, spreadsheetId, range, values) {
   const token = await accessToken(owner);
