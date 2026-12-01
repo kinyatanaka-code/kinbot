@@ -3120,7 +3120,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   //     名簿全員のコール数と追いかけ約束完遂率は、期間・リストに合わせて集計する。
   //   user＝管理者が見る人のメール（空なら自分）。people＝選ぶ欄に出す人（前に読んだ答えから取っておく）
   const RP = { from: "", to: "", list: "", user: "", people: [], filter: "all", j: null };
-  const repWhoOpts = () => `<option value="">人：自分</option>${(RP.user && !RP.people.some((m) => m.key === RP.user) ? [{ key: RP.user, name: RP.user }] : []).concat(RP.people)
+  //   "all"＝チーム全体（2026-12-01 福井さん「レポートの表示をチーム全体でも」。管理者だけ）
+  const repWhoOpts = () => `<option value="">人：自分</option><option value="all" ${RP.user === "all" ? "selected" : ""}>人：チーム全体</option>${(RP.user && RP.user !== "all" && !RP.people.some((m) => m.key === RP.user) ? [{ key: RP.user, name: RP.user }] : []).concat(RP.people)
     .map((m) => `<option value="${esc(m.key)}" ${RP.user === m.key ? "selected" : ""}>${esc(m.name)}</option>`).join("")}`;
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   let callbackRefresh = 0;
@@ -3185,10 +3186,11 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const box = $("mccAdmin");
     const n = new Date(), ago = (k) => ymd(new Date(n.getTime() - k * 86400e3));
     if (!RP.from) { RP.from = ago(0); RP.to = ago(0); }   // ふり返りは「今日」から（その日の終わりに見る想定）
-    const whoName = RP.user ? ((RP.people.find((m) => m.key === RP.user) || {}).name || RP.user) : "自分";
+    const team = S.admin && RP.user === "all";
+    const whoName = team ? "チーム全体" : RP.user ? ((RP.people.find((m) => m.key === RP.user) || {}).name || RP.user) : "自分";
     const pre = (l, f, t) => `<button class="mcc-chip" data-pre="${f}|${t}" aria-pressed="${RP.from === f && RP.to === t}">${l}</button>`;
     box.innerHTML = `<div class="mcc-card"><h2>レポート（${esc(whoName)}）</h2>
-      <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span><span>${RP.user ? `${esc(whoName)}さんが` : "自分が"}かけた電話を1本ずつ、そのまま並べています。どこにかけて、だれと話せて、何を聞けて、どうなったかを、録音と一緒にふり返ります。</span></p>
+      <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span><span>${team ? "チームの全員が" : RP.user ? `${esc(whoName)}さんが` : "自分が"}かけた電話を1本ずつ、そのまま並べています。どこにかけて、だれと話せて、何を聞けて、どうなったかを、録音と一緒にふり返ります。</span></p>
       <div class="mcc-filters">
         <input type="date" class="mcc-sel" id="mccRf" value="${RP.from}" aria-label="いつから" /><span>〜</span><input type="date" class="mcc-sel" id="mccRt" value="${RP.to}" aria-label="いつまで" />
         <div class="mcc-chips">${pre("今日", ago(0), ago(0))}${pre("昨日", ago(1), ago(1))}${pre("7日", ago(6), ago(0))}${pre("今月", ymd(new Date(n.getFullYear(), n.getMonth(), 1)), ago(0))}</div>
@@ -3201,8 +3203,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const go = () => { RP.from = $("mccRf").value; RP.to = $("mccRt").value; RP.list = $("mccRl").value; if ($("mccRu")) RP.user = $("mccRu").value; drawReport(); };
     ["mccRf", "mccRt", "mccRl", "mccRu"].forEach((id) => { if ($(id)) $(id).addEventListener("change", go); });
     box.querySelectorAll("[data-pre]").forEach((b) => b.addEventListener("click", () => { [RP.from, RP.to] = b.dataset.pre.split("|"); drawReport(); }));
-    // タイムラインは見ている人の1日（管理者がほかの人を選んだらその人）
-    RP.tlWho = S.admin ? (RP.user || String((S.meta && S.meta.me) || "").toLowerCase()) : "";
+    // タイムラインは見ている人の1日（管理者がほかの人を選んだらその人・チーム全体なら全員を1人1行）
+    RP.tlWho = S.admin ? (team ? "" : RP.user || String((S.meta && S.meta.me) || "").toLowerCase()) : "";
     if (!RP.tlDay || RP.tlDay < RP.from || RP.tlDay > RP.to) RP.tlDay = RP.to;
     drawTimeline();
     const want = [RP.from, RP.to, RP.list, RP.user].join("|");
@@ -3243,17 +3245,22 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   function renderReport() {
     const j = RP.j; if (!j || !$("mccRfn") || S.tab !== "report") return;   // 読んでいる間に別のタブへ移っていたら描かない
     const it = j.items || [];
-    const cnt = (f) => it.filter((x) => rfOk(x, f)).length, oc = (o) => it.filter((x) => x.outcome === o).length;
+    // 数はサーバーが全件で数えたもの（totals）を使う。一覧は新しいほうから1,000本までなので、
+    //   チーム全体の1日（数千本）を一覧から数えると足りなくなる（2026-12-01）。totals が無い古い答えのときだけ一覧から数える
+    const T = j.totals || null;
+    const cnt = (f) => (T && f in T ? T[f] : it.filter((x) => rfOk(x, f)).length), oc = (o) => (T && o in T ? T[o] : it.filter((x) => x.outcome === o).length);
+    const nCall = T ? T.calls : it.length;
     const box = (l, v, sub, cls) => `<div class="${cls || ""}"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
-    const firms = new Set(it.map((x) => x.company).filter(Boolean)).size;
+    const firms = T ? T.firms : new Set(it.map((x) => x.company).filter(Boolean)).size;
     // 率は、ここに出している数どうしで割る（2026-11-30 福井さん「コールからの担当者接続率・接続からのアポ率を％で」）。
     //   担当者接続率＝担当者と話せた÷コール、接続からのアポ率＝アポ÷担当者と話せた。0で割るときは「—」
     const nPerson = cnt("person"), nApo = cnt("apo");
     const rate = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}%` : "—");
     // 不在の記録のうち、その1本で受付から「いる時間」を聞けた割合（アポ施策①。午前・昼・午後・夕方を押した記録）
-    const nAbs = oc("absent"), nHrs = it.filter((x) => x.outcome === "absent" && ["午前", "昼", "午後", "夕方"].includes(x.hoursAsk)).length;
-    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${it.length}${j.more ? "+" : ""}`, `${firms}社`)}${box("つながった", it.filter((x) => x.reach && x.reach !== "none").length)}${box("担当者と話せた", nPerson)}${box("担当者接続率", rate(nPerson, it.length), `${nPerson} / ${it.length}コール`, "rate")}${box("アポ", nApo, "", "apo")}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo")}${box("資料送付", oc("doc_send"))}${box("フォロー", oc("follow"))}${box("お断り", cnt("reject"))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>
-      ${j.more ? '<p class="mcc-note">1,000本を超えたので、新しいほうから1,000本だけ並べています。期間を短くしてください。</p>' : ""}`;
+    const nAbs = oc("absent"), nHrs = T ? T.absentHrs : it.filter((x) => x.outcome === "absent" && ["午前", "昼", "午後", "夕方"].includes(x.hoursAsk)).length;
+    const nReach = T ? T.reached : it.filter((x) => x.reach && x.reach !== "none").length;
+    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`)}${box("つながった", nReach)}${box("担当者と話せた", nPerson)}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate")}${box("アポ", nApo, "", "apo")}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo")}${box("資料送付", oc("doc_send"))}${box("フォロー", oc("follow"))}${box("お断り", cnt("reject"))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>
+      ${j.more ? `<p class="mcc-note">${T ? "上の数は全部の架電で数えています。下の一覧は" : ""}1,000本を超えたので、新しいほうから1,000本だけ並べています。${T ? "古い分を見たいときは、期間を短くするか、人・リストで絞ってください。" : "期間を短くしてください。"}</p>` : ""}`;
     const card = $("mccRcalls"); card.hidden = false;
     const sk = (j.skips || []).map((x) => ({ ...x, _skip: true }));
     if (!it.length && !sk.length) { card.innerHTML = `<h2>架電の一覧</h2><p class="mcc-note">この期間の架電の記録はありません。</p>`; return; }
@@ -3264,16 +3271,18 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const days = []; for (const x of list) { const d = dayHead(x.at); const last = days[days.length - 1]; if (last && last.d === d) last.xs.push(x); else days.push({ d, xs: [x] }); }
     const tagOf = (x) => (x.outcome === "apo" ? "good" : x.reach === "person" ? "ok" : x.reach === "gate" ? "gate" : "none");
     const line = (l, v) => (v ? `<div class="mcc-rc-l"><span>${l}</span><div>${v}</div></div>` : "");
+    // チーム全体のときだけ、だれがかけたか（飛ばしたか）を時刻の横に出す
+    const byTag = (x) => (x.by ? `<small class="mcc-rc-list">${esc(x.by)}</small>` : "");
     const skipRow = (x) => `<div class="mcc-rc skip">
-      <div class="mcc-rc-h"><span class="mcc-rc-t">${hhmm(x.at)}</span><b>${esc(x.company || "（会社名なし）")}</b>${x.person ? `<small>${esc(x.person)}</small>` : ""}${x.list ? `<small class="mcc-rc-list">${esc(x.list)}</small>` : ""}</div>
+      <div class="mcc-rc-h"><span class="mcc-rc-t">${hhmm(x.at)}</span>${byTag(x)}<b>${esc(x.company || "（会社名なし）")}</b>${x.person ? `<small>${esc(x.person)}</small>` : ""}${x.list ? `<small class="mcc-rc-list">${esc(x.list)}</small>` : ""}</div>
       <div class="mcc-rc-r"><span class="mcc-tag none">飛ばした</span><span>電話をかけずに次の会社へ進みました</span></div></div>`;
     const row = (x) => x._skip ? skipRow(x) : `<div class="mcc-rc ${x.outcome === "apo" ? "apo" : ""}">
-      <div class="mcc-rc-h"><span class="mcc-rc-t">${hhmm(x.at)}</span><b>${esc(x.company || "（会社名なし）")}</b>${x.person ? `<small>${esc(x.person)}</small>` : ""}${x.list ? `<small class="mcc-rc-list">${esc(x.list)}</small>` : ""}
+      <div class="mcc-rc-h"><span class="mcc-rc-t">${hhmm(x.at)}</span>${byTag(x)}<b>${esc(x.company || "（会社名なし）")}</b>${x.person ? `<small>${esc(x.person)}</small>` : ""}${x.list ? `<small class="mcc-rc-list">${esc(x.list)}</small>` : ""}
         <span class="mcc-sp"></span>${x.edited && window.mcFix ? window.mcFix.editedTag(x.edited) : ""}${x.dur ? `<small>通話 ${mss(x.dur)}</small>` : ""}${x.rec ? `<button class="mcc-chip mcc-recb" data-rrec="${x.id}">${REC_ICON}録音・文字起こし</button>` : ""}${window.mcFix ? window.mcFix.editBtn(x.id) : ""}</div>
       <div class="mcc-rc-r"><span class="mcc-tag ${tagOf(x)}">${esc(x.reachLabel || "—")}</span><span>${esc(x.outcomeLabel)}${x.reason ? `（${esc(x.reason)}）` : ""}</span>${x.cross ? "<small>部署をまたいだ架電</small>" : ""}</div>
       ${line("受付で聞けたこと", esc(x.gate))}${line("聞けたこと", (x.hearing || []).map((h) => `<span class="mcc-rc-hr">${esc(h)}</span>`).join(""))}${line("メモ", x.memo ? esc(x.memo).replace(/\n/g, "<br>") : "")}${line("次回", esc(x.next))}${line("アポ", esc(x.apo))}</div>`;
     card.innerHTML = `<div class="mcc-chead"><h2>架電の一覧</h2>
-        <div class="mcc-chips" role="group" aria-label="結果で絞る">${RFILTER.map(([v, l]) => `<button class="mcc-chip" data-rf="${v}" aria-pressed="${RP.filter === v}">${l}<small> ${v === "all" ? all.length : v === "skip" ? sk.length : cnt(v)}</small></button>`).join("")}</div></div>
+        <div class="mcc-chips" role="group" aria-label="結果で絞る">${RFILTER.map(([v, l]) => `<button class="mcc-chip" data-rf="${v}" aria-pressed="${RP.filter === v}">${l}<small> ${v === "all" ? (T ? nCall + (j.skipped || 0) : all.length) : v === "skip" ? (T ? j.skipped || 0 : sk.length) : cnt(v)}</small></button>`).join("")}</div></div>
       ${list.length ? days.map((g) => { const ns = g.xs.filter((x) => x._skip).length, nc = g.xs.length - ns;
         return `<h3 class="mcc-rc-day">${esc(g.d)}<small>${nc ? `${nc}本` : ""}${nc && ns ? "・" : ""}${ns ? `飛ばした ${ns}社` : ""}</small></h3>${g.xs.map(row).join("")}`; }).join("") : '<p class="mcc-note">この絞り込みに当てはまる架電はありません。</p>'}
       <p class="mcc-note" style="margin-top:8px">MOCHICALL で記録した架電だけです（Bales で記録した過去の架電・取り消した記録は入りません）。「飛ばした」は架電中に「飛ばす」を押した会社で、同じ会社を何度飛ばしても1社として、最後に飛ばした時刻に出します。録音は Zoom Phone のもので、記録してから5分ほどで結びつきます。</p>`;
