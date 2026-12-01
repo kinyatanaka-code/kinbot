@@ -19535,7 +19535,10 @@ async function psScan({ days = 14 } = {}) {
       for (const e of evs) {
         const att = (e.attachments || []).filter(isNote); if (!att.length) continue;
         //   お客様との会議だけ（社外の人が招かれている予定）。社内の打ち合わせは会社のカードにしない
-        if (!(e.attendees || []).some((a) => a.email && !PS_DOMAIN_RE.test(a.email))) continue;
+        const ext = (e.attendees || []).filter((a) => a.email && !PS_DOMAIN_RE.test(a.email));
+        if (!ext.length) continue;
+        //   どのドメインを社外として数えたか（ドメインだけ。社内の会議が混じったときに見直すため）
+        r.extDomains = r.extDomains || {}; for (const d of new Set(ext.map((a) => a.email.split("@")[1].toLowerCase()))) r.extDomains[d] = (r.extDomains[d] || 0) + 1;
         const company = psCompanyName(e.title); const coKey = apoCompanyKey(company);
         for (const a of att) {
           r.found++; if (have.has(a.fileId)) continue; have.add(a.fileId);
