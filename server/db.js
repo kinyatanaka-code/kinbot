@@ -15229,3 +15229,40 @@ export async function kxTaskRecentTitles(accountId, days = 60) {
   if (!pool || !accountId) return []; await kxTaskInit();
   return (await pool.query(`SELECT title, status, deleted FROM kinxs_tasks WHERE account_id = $1 AND created_at > now() - ($2::int || ' days')::interval ORDER BY created_at DESC LIMIT 200`, [String(accountId), Math.max(1, Number(days) || 60)])).rows;
 }
+
+// ===== kinbot for PS（メディアの部署の Gemini メモを企業ごとに見る別の箱）（2026-12-02 田中さん）=====
+//   kinbot・kinXs・kincall のメンバーや商談には入れない。ここだけのメンバー表（ps_members）と、読んだメモ（ps_notes）を持つ。
+//   メモは DOC サポートのアカウントで読む（メンバー本人の Google 連携は要らない）
+let _psReady = false;
+async function ensurePs() {
+  if (_psReady || !pool) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS ps_members (email TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', active BOOLEAN NOT NULL DEFAULT true, added_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS ps_notes (file_id TEXT PRIMARY KEY, event_id TEXT, member_email TEXT, title TEXT, company TEXT, co_key TEXT, start_at TIMESTAMPTZ, url TEXT, notes TEXT, transcript TEXT, read_err TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS ps_notes_co_key ON ps_notes (co_key)`);
+  _psReady = true;
+}
+export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, created_at FROM ps_members ORDER BY created_at, email`)).rows; }
+export async function psMembersUpsert(rows, by = "") {
+  if (!pool) return 0; await ensurePs(); let n = 0;
+  for (const r of rows) { await pool.query(`INSERT INTO ps_members (email, name, added_by) VALUES ($1,$2,$3) ON CONFLICT (email) DO UPDATE SET name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE ps_members.name END, active = true`, [String(r.email).toLowerCase(), r.name || "", by]); n++; }
+  return n;
+}
+//   メンバーを外すときは消さずに「使わない」にする（読んだメモは残す）
+export async function psMemberSetActive(email, active) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_members SET active=$2 WHERE email=$1`, [String(email).toLowerCase(), !!active]); }
+export async function psNoteIds() { if (!pool) return new Set(); await ensurePs(); return new Set((await pool.query(`SELECT file_id FROM ps_notes WHERE read_err IS NULL OR read_err = ''`)).rows.map((r) => r.file_id)); }
+export async function psNoteSave(n) {
+  if (!pool) return; await ensurePs();
+  await pool.query(`INSERT INTO ps_notes (file_id, event_id, member_email, title, company, co_key, start_at, url, notes, transcript, read_err, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+    ON CONFLICT (file_id) DO UPDATE SET event_id=EXCLUDED.event_id, title=EXCLUDED.title, company=EXCLUDED.company, co_key=EXCLUDED.co_key, start_at=EXCLUDED.start_at, url=EXCLUDED.url,
+      notes=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.notes ELSE EXCLUDED.notes END, transcript=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.transcript ELSE EXCLUDED.transcript END, read_err=EXCLUDED.read_err, updated_at=now()`,
+    [n.fileId, n.eventId || "", n.member || "", n.title || "", n.company || "", n.coKey || "", n.start || null, n.url || "", n.notes || "", n.transcript || "", n.err || ""]);
+}
+export async function psCompanies() {
+  if (!pool) return []; await ensurePs();
+  return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(*)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members
+    FROM ps_notes WHERE co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;
+}
+export async function psCompanyNotes(coKey) {
+  if (!pool) return []; await ensurePs();
+  return (await pool.query(`SELECT file_id, member_email, title, company, start_at, url, notes, transcript, read_err FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
+}

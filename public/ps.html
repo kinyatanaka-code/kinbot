@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>kinbot for PS</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css?v=20261202a" />
+    <style>
+      /* kinbot for PS（2026-12-02）：kinbot と同じ緑で、会社ごとのカードを詰めて並べる */
+      body{background:#f4f8f6;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#22332c}
+      .ps-top{display:flex;align-items:center;gap:10px;padding:12px 18px;background:#fff;border-bottom:1px solid #e3ece7;position:sticky;top:0;z-index:5}
+      .ps-top .logo{width:30px;height:30px;border-radius:10px;background:#0d5b47;display:inline-flex;align-items:center;justify-content:center}
+      .ps-top b{font-size:17px;color:#0d5b47;letter-spacing:.02em}
+      .ps-top .sub{font-size:11.5px;color:#6b857b}
+      .ps-tabs{margin-left:auto;display:flex;gap:6px}
+      .ps-tab{border:1px solid #d6e5de;background:#fff;color:#0d5b47;border-radius:99px;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
+      .ps-tab.on{background:#0d5b47;color:#fff;border-color:#0d5b47}
+      .ps-main{max-width:1200px;margin:0 auto;padding:14px 18px 40px}
+      .ps-bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+      .ps-in{border:1px solid #d6e5de;border-radius:10px;padding:8px 11px;font:inherit;font-size:13.5px;background:#fff;min-width:240px}
+      .ps-btn{border:1px solid #1d9e75;background:#1d9e75;color:#fff;border-radius:10px;padding:8px 13px;font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+      .ps-btn.ghost{background:#fff;color:#0d5b47;border-color:#d6e5de}
+      .ps-btn:disabled{opacity:.5;cursor:default}
+      .ps-note{font-size:12px;color:#6b857b}
+      .ps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+      .ps-card{background:#fff;border:1px solid #e3ece7;border-radius:14px;padding:11px 13px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
+      .ps-card:hover{border-color:#5DCAA5;box-shadow:0 0 0 2px #E1F5EE}
+      .ps-card .nm{font-weight:700;font-size:14px;color:#0d5b47;line-height:1.35}
+      .ps-card .meta{font-size:11.5px;color:#6b857b;display:flex;gap:8px;flex-wrap:wrap}
+      .ps-pill{display:inline-block;background:#E1F5EE;color:#0d5b47;border-radius:99px;padding:1px 8px;font-size:11px}
+      .ps-back{display:inline-flex;align-items:center;gap:4px;color:#0d5b47;cursor:pointer;font-size:13px;margin-bottom:8px}
+      .ps-mt{background:#fff;border:1px solid #e3ece7;border-radius:14px;padding:12px 14px;margin-bottom:10px}
+      .ps-mt h3{margin:0 0 4px;font-size:14.5px;color:#22332c}
+      .ps-mt .meta{font-size:12px;color:#6b857b;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+      .ps-mt a{color:#1d9e75}
+      .ps-txt{white-space:pre-wrap;font-size:13px;line-height:1.7;background:#f8fbfa;border:1px solid #edf3f0;border-radius:10px;padding:10px 12px;max-height:420px;overflow:auto}
+      .ps-sw{display:flex;gap:6px;margin-bottom:6px}
+      .ps-sw button{border:1px solid #d6e5de;background:#fff;color:#0d5b47;border-radius:99px;padding:3px 11px;font:inherit;font-size:12px;cursor:pointer}
+      .ps-sw button.on{background:#E1F5EE;border-color:#5DCAA5}
+      .ps-tbl{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3ece7;border-radius:12px;overflow:hidden;font-size:13px}
+      .ps-tbl td,.ps-tbl th{padding:7px 10px;border-bottom:1px solid #eef3f1;text-align:left}
+      .ps-tbl th{background:#f4f8f6;font-weight:600;color:#33443d;font-size:12px}
+      .ps-tbl tr.off td{color:#9fb2aa}
+      textarea.ps-in{width:100%;min-height:140px;box-sizing:border-box;font-size:13px}
+      .ps-box{background:#fff;border:1px solid #e3ece7;border-radius:14px;padding:12px 14px;margin-bottom:12px}
+      .ps-box h2{font-size:14px;margin:0 0 6px;color:#0d5b47}
+      .ps-empty{padding:30px;text-align:center;color:#6b857b;background:#fff;border:1px dashed #d6e5de;border-radius:14px}
+    </style>
+  </head>
+  <body>
+    <div class="ps-top">
+      <span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5DCAA5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>
+      <div><b>kinbot for PS</b><div class="sub">Gemini のメモを会社ごとに</div></div>
+      <div class="ps-tabs"><button class="ps-tab" data-v="co">会社</button><button class="ps-tab" data-v="mem">メンバー</button></div>
+    </div>
+    <div class="ps-main" id="psMain"></div>
+    <script src="ps.js?v=20261202a"></script>
+  </body>
+</html>

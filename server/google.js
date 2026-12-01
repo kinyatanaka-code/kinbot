@@ -534,6 +534,26 @@ export async function driveGetContent(owner, fileId) {
   return { name: meta.name, mimeType: mt, buffer: Buffer.from(await res.arrayBuffer()) };
 }
 
+// Gemini のメモ（Google ドキュメント）を、タブごとの文字にして返す（2026-12-02 kinbot for PS）
+//   Gemini のメモは「メモ」と「文字起こし」が別のタブに分かれていることがあり、テキストに書き出すと最初のタブしか出ないため、Docs API で全部のタブを読む。
+//   Docs API が使えないときは、ドライブの書き出し（最初のタブだけ）で読む
+export async function docTabsText(owner, fileId) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const textOf = (body) => ((body && body.content) || []).map((el) => ((el.paragraph && el.paragraph.elements) || []).map((x) => (x.textRun && x.textRun.content) || "").join("")
+    + ((el.table && el.table.tableRows) || []).map((r) => (r.tableCells || []).map((c) => textOf(c)).join(" | ")).join("\n")).join("");
+  const res = await fetch(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(fileId)}?includeTabsContent=true`, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.ok) {
+    const d = await res.json(); const tabs = [];
+    const walk = (list) => { for (const t of list || []) { tabs.push({ title: (t.tabProperties && t.tabProperties.title) || "", text: textOf(t.documentTab && t.documentTab.body) }); walk(t.childTabs); } };
+    walk(d.tabs);
+    if (!tabs.length && d.body) tabs.push({ title: "", text: textOf(d.body) });
+    return { title: d.title || "", tabs };
+  }
+  const c = await driveGetContent(owner, fileId);
+  return { title: c.name || "", tabs: [{ title: "", text: c.text || "" }], fallback: res.status };
+}
+
 // ───────────────────────────────────────────────────────────
 // Gmail 連携（過去のやり取りの取得 / 返信の送信）
 // scope: gmail.readonly（読む） + gmail.send（送る）。
