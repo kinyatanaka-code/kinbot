@@ -8922,7 +8922,7 @@ function nmListKind(name) {
 const NM_ONLY_STAGE = true;
 // メンバー別に出す人（名字で探す）。森田・迫間・加藤・蘒原は出さない（2026-11-29 田中さん）
 const NM_SALES = ["中澤", "植野", "江田", "田中"];
-const NM_INSIDE = ["飯島", "中村", "栗林", "高橋", "菅原", "松本", "阿部"];
+const NM_INSIDE = ["飯島", "中村", "栗林", "高橋", "菅原", "松本", "阿部", "﨑山"];
 let _nmKindOpen = "";   // リスト別で、内訳を開いている種類   // リスト管理は「全体（すべてのリスト）」と「ステージ別」だけ出す（2026-11-28 いったん）
 var _nmStageCutAt = -1;
 function nmSpecialCard(key, name, n, sub) { return `<button type="button" class="nm-card" data-special="${key}"><div class="nm-card-name">${esc(name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${Number(n || 0).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`; }
