@@ -35,6 +35,26 @@ async function render() {
   } catch (e) { box.innerHTML = `<div class="ps-empty">${esc(e.message)}<br>時間をおいて、もう一度開いてください。</div>`; }
 }
 
+//   読み取りの進み具合（2026-12-02 田中さん「読み取り進捗わかるようにして」）。読んでいる間は15秒ごとに更新する
+let bfTimer = null;
+async function renderProgress() {
+  const el = $("psProg"); if (!el) return;
+  let g; try { g = await api("/api/ps/backfill"); } catch { return; }
+  const months = []; if (g.from) { let [y, m] = g.from.split("-").map(Number); const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
+    for (let i = 0; i < 24; i++) { const ym = `${y}-${String(m).padStart(2, "0")}`; if (ym > now) break; months.push(ym); m++; if (m > 12) { m = 1; y++; } } }
+  const done = new Map((g.done || []).map((d) => [d.ym, d]));
+  const cur = g.current, active = g.running || g.scanning;
+  const curYm = cur && cur.range ? cur.range.slice(0, 7) : "";
+  const pct = cur && cur.total ? Math.round((cur.members / cur.total) * 100) : 0;
+  const head = !g.from ? "" : g.finishedAt ? `${g.from.replace("-", "年")}月からの読み取りは終わりました` : active ? `${g.from.replace("-", "年")}月から読んでいます（${done.size}/${months.length}か月 終わり）` : `${g.from.replace("-", "年")}月からの読み取りは止まっています（${done.size}/${months.length}か月 終わり。サーバーが動き出すと続きから読みます）`;
+  el.innerHTML = !g.from && !active ? "" : `<div class="ps-box ps-prog"><div class="ps-prog-h">${esc(head || "最近の分を読んでいます")}</div>`
+    + (months.length ? `<div class="ps-prog-ms">${months.map((ym) => { const d = done.get(ym); const now = !d && (ym === curYm || ym === g.next) && active;
+        return `<span class="ps-pm${d ? " done" : now ? " now" : ""}" title="${d ? `メモ ${d.saved}件・開けない ${d.failed}件・録画 ${d.videos}件` : ""}">${Number(ym.slice(5))}月${d ? `<small>${d.saved + d.videos}</small>` : ""}</span>`; }).join("")}</div>` : "")
+    + (cur ? `<div class="ps-note" style="margin-top:6px">いま ${esc(cur.range)}：メンバー ${cur.members}/${cur.total}人（${pct}%）・新しく読んだメモ ${cur.saved}件・開けない ${cur.failed}件・録画 ${cur.videos}件</div><div class="ps-bar-o"><div class="ps-bar-i" style="width:${pct}%"></div></div>` : "")
+    + "</div>";
+  clearTimeout(bfTimer); if (active && view === "co" && !coKey) bfTimer = setTimeout(() => { renderProgress(); }, 15000);
+}
+
 async function renderCompanies(box) {
   if (!companies) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; const j = await api("/api/ps/companies"); companies = j; }
   const j = companies, list = (j.items || []).filter((c) => (!q || `${c.name} ${(c.members || []).join(" ")}`.includes(q)) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))) && (showAll || c.nExt > 0));
@@ -43,11 +63,12 @@ async function renderCompanies(box) {
   const chipHtml = `<div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === grpF ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-g="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const sc = j.scan;
   const scanTxt = j.busy ? "いまメモを読んでいます…" : sc ? `最後に読んだのは ${new Date(sc.at).toLocaleString("ja-JP")}（新しく ${sc.saved} 件）` : "";
-  box.innerHTML = chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="psAll"${showAll ? " checked" : ""}/>社内の会議・開けないメモも出す</label><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
+  box.innerHTML = `<div id="psProg"></div>` + chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="psAll"${showAll ? " checked" : ""}/>社内の会議・開けないメモも出す</label><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
     + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">${showAll ? `会議 ${c.n}件` : `社外あり ${c.nExt}件`}</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div>${(c.groups || []).filter(Boolean).length ? `<div class="meta">${(c.groups || []).filter(Boolean).map((g) => `<span class="ps-dept">${esc(g.replace("/", " "))}</span>`).join("")}</div>` : ""}</div>`).join("")}</div>`
       : `<div class="ps-empty">${(j.items || []).length ? "当てはまる会社がありません" : (j.items || []).length ? "当てはまる会社がありません" : "まだメモがありません。メンバーを入れてから「いま読む」を押してください。"}</div>`);
   $("psQ").addEventListener("input", (e) => { q = e.target.value.trim(); const pos = e.target.selectionStart; renderCompanies(box).then(() => { const i = $("psQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
   $("psScan").addEventListener("click", scanNow);
+  renderProgress();
   $("psAll").addEventListener("change", (e) => { showAll = e.target.checked; renderCompanies(box); });
   box.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => { grpF = b.dataset.g; renderCompanies(box); }));
   box.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("click", () => go("co", el.dataset.k)));

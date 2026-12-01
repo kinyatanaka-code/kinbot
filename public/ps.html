@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261202j" />
+    <link rel="stylesheet" href="style.css?v=20261202k" />
     <style>
       /* kinbot for PS（2026-12-02）：会社ごとのカードを詰めて並べる。色はタブのアイコンに合わせてピンク・水色（田中さん「中身のデザインもトンマナ合わせて」） */
       body{background:#fff6fa;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3a2a33}
@@ -55,6 +55,15 @@
       .ps-sel{min-width:0;padding:5px 8px;font-size:12.5px}
       .ps-gh{display:flex;align-items:center;gap:8px;font-weight:700;color:#c93f78;font-size:13px;margin:12px 0 6px}
       .ps-gh span{font-weight:400;color:#8a7080;font-size:12px}
+      /* 読み取りの進み具合 */
+      .ps-prog-h{font-weight:700;color:#c93f78;font-size:13px;margin-bottom:6px}
+      .ps-prog-ms{display:flex;gap:5px;flex-wrap:wrap}
+      .ps-pm{border:1px solid #f0cfde;border-radius:10px;padding:3px 9px;font-size:12px;color:#8a7080;background:#fff;display:inline-flex;gap:4px;align-items:baseline}
+      .ps-pm small{font-size:10.5px;color:#2b7fb8}
+      .ps-pm.done{background:#e3f3fd;border-color:#9fd6f7;color:#2b7fb8}
+      .ps-pm.now{background:#e0558d;border-color:#e0558d;color:#fff}
+      .ps-bar-o{height:6px;background:#f7e7ee;border-radius:99px;overflow:hidden;margin-top:5px}
+      .ps-bar-i{height:100%;background:linear-gradient(90deg,#62b8ec,#e0558d)}
       .ps-empty{padding:30px;text-align:center;color:#8a7080;background:#fff;border:1px dashed #f0cfde;border-radius:14px}
     </style>
   </head>
@@ -65,6 +74,6 @@
       <div class="ps-tabs"><button class="ps-tab" data-v="co">会社</button><button class="ps-tab" data-v="mem">メンバー</button></div>
     </div>
     <div class="ps-main" id="psMain"></div>
-    <script src="ps.js?v=20261202j"></script>
+    <script src="ps.js?v=20261202k"></script>
   </body>
 </html>
