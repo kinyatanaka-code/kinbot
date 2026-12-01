@@ -91,6 +91,43 @@ export async function initDb() {
     if (typeof cb === "function") return _connect((err, c, done) => cb(err, c ? wrap(c) : c, done));
     return _connect().then(wrap);
   };
+  // 起動のたびに走る「列を足す・索引を作る（IF NOT EXISTS）」で、画面が止まらないようにする（2026-12-01 田中さん「kinbot重たくなっている」）。
+  //   ALTER TABLE は列がもうあっても、まず表をまるごと押さえる鍵を取りにいく。そのとき同じ表で長い処理（新卒媒体の読み取りなど）が
+  //   動いていると鍵を待ち、その後ろに、その表を読む普通の処理が全部並ぶ。並んだ処理でつなぎが全部ふさがり、ログインの確かめまで止まっていた。
+  //   → もう有る列・索引なら DB に聞いて飛ばす（鍵を取らない）。本当に作るときも鍵は 5 秒しか待たない（待てなければ失敗にして、次の呼び出しでやり直す）
+  const _query = pool.query.bind(pool);
+  const _ddlSkip = new Set();
+  pool.query = function (text, ...rest) {
+    if (typeof text !== "string" || rest.length > 1 || typeof rest[0] === "function") return _query(text, ...rest);
+    const sql = text.trim();
+    const isAlter = /^ALTER\s+TABLE\b/i.test(sql), isIdx = /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY)/i.test(sql);
+    if (!isAlter && !isIdx) return _query(text, ...rest);
+    return (async () => {
+      if (_ddlSkip.has(sql)) return { rows: [], rowCount: 0 };
+      // もう有るかを確かめる（鍵は取らない）
+      if (isAlter) {
+        const m = sql.match(/^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?"?(\w+)"?\s+([\s\S]*)$/i);
+        const body = m ? m[2] : "";
+        const adds = [...body.matchAll(/\bADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?/gi)].map((x) => x[1].toLowerCase());
+        const onlyAdds = m && adds.length && (body.match(/\bADD\b/gi) || []).length === adds.length && !/\b(DROP|ALTER\s+COLUMN|RENAME|SET|VALIDATE|CONSTRAINT|PRIMARY|ENABLE|DISABLE|OWNER|ATTACH|DETACH)\b/i.test(body.replace(/DEFAULT\s+[^,]*/gi, ""));
+        if (onlyAdds) {
+          const r = await _query(`SELECT count(DISTINCT column_name)::int AS n FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = ANY($2)`, [m[1].toLowerCase(), adds]);
+          if (r.rows[0].n === new Set(adds).size) { _ddlSkip.add(sql); return { rows: [], rowCount: 0 }; }
+        }
+      } else {
+        const m = sql.match(/\bIF\s+NOT\s+EXISTS\s+"?(\w+)"?/i);
+        if (m) {
+          const r = await _query(`SELECT 1 FROM pg_class WHERE relname = $1 AND relkind IN ('i','I') LIMIT 1`, [m[1].toLowerCase()]);
+          if (r.rows.length) { _ddlSkip.add(sql); return { rows: [], rowCount: 0 }; }
+        }
+      }
+      // 本当に作る：鍵は 5 秒だけ待つ
+      const c = await pool.connect();
+      try { await c.query(`SET lock_timeout = '5s'`); const r = await c.query(text); _ddlSkip.add(sql); return r; }
+      catch (e) { if (/lock timeout/i.test(e.message)) console.warn("[db] 表の作り替えは、使用中なので後にしました：", sql.slice(0, 80)); throw e; }
+      finally { await c.query(`RESET lock_timeout`).catch(() => {}); c.release(); }
+    })();
+  };
   let _lastDump = 0;
   _dbDiag = () => ({ total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount, held: [..._held.values()].sort((a, b) => a.at - b.at).slice(0, 20).map((h) => ({ sec: Math.round((Date.now() - h.at) / 1000), site: h.site })), db: _lastDb });
   setInterval(async () => {
