@@ -2776,10 +2776,10 @@ function kxStageInfo(x) {
   // キックオフの実施日が入っていて、その日が今日以前なら、実施済み（設定も済み）。道のりの「キックオフ」で実施日を入れたら、すぐ次の段へ進む（2026-11-25 田中さん「キックオフ実施済みにしたらすぐに反映させてほしい」）
   const today0 = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   //   今日の日付が入っているだけでは、まだ実施済みにしない（朝の時点で「利用スケジュール未確定」に進んでいた・2026-12-01 田中さん「まだキックオフ未実施なのに」）。
-  //   今日のときは、カレンダーのキックオフの予定の時間を過ぎたら実施済み（時間が分からなければ明日から）
+  //   今日のときは、その日に kinbot の記録（CS連携のキックオフ・ユーザーフォローの議事録）が入ったら実施済み（2026-12-01 田中さん。
+  //   予定の時刻で決めると、キックオフの日を手で入れた会社は時刻が分からず翌日まで未実施のままだったため）。記録が無ければ明日から
   const koDay = String(x.kickoffOn || "").slice(0, 10);
-  const nowJ = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ");
-  const koDoneDate = !!koDay && (koDay < today0 || (koDay === today0 && !!x.kickoffPlan && String(x.kickoffPlan).slice(0, 10) === today0 && String(x.kickoffPlan) <= nowJ));
+  const koDoneDate = !!koDay && (koDay < today0 || (koDay === today0 && !!x.kickoffDone));
   const koNotDone = !koDoneDate && ((x.actions || []).some((a) => a.kind === "キックオフ未実施") || (x.label === "フォローMTG設定済" && !x.followDone));
   const koAct = (x.actions || []).find((a) => a.kind === "キックオフ未実施");
   const koSet = !koNotDone || !!x.kickoffClear || !!koDay || !!x.kickoffPlan || (koAct && koAct.ko && koAct.ko !== "未設定");   // キックオフの日が入っていれば「設定済み」（まだ実施前なら キックオフ未実施）
