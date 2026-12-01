@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261202a" />
+    <link rel="stylesheet" href="style.css?v=20261202b" />
     <style>
       /* kinbot for PS（2026-12-02）：kinbot と同じ緑で、会社ごとのカードを詰めて並べる */
       body{background:#f4f8f6;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#22332c}
       .ps-top{display:flex;align-items:center;gap:10px;padding:12px 18px;background:#fff;border-bottom:1px solid #e3ece7;position:sticky;top:0;z-index:5}
-      .ps-top .logo{width:30px;height:30px;border-radius:10px;background:#0d5b47;display:inline-flex;align-items:center;justify-content:center}
+      .ps-top .logo{width:34px;height:34px;object-fit:contain}   /* ロゴは kinbot と同じ（2026-12-02 田中さん） */
       .ps-top b{font-size:17px;color:#0d5b47;letter-spacing:.02em}
       .ps-top .sub{font-size:11.5px;color:#6b857b}
       .ps-tabs{margin-left:auto;display:flex;gap:6px}
@@ -50,11 +50,11 @@
   </head>
   <body>
     <div class="ps-top">
-      <span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5DCAA5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span>
+      <img class="logo" src="kinbot.svg" alt="kinbot" />
       <div><b>kinbot for PS</b><div class="sub">Gemini のメモを会社ごとに</div></div>
       <div class="ps-tabs"><button class="ps-tab" data-v="co">会社</button><button class="ps-tab" data-v="mem">メンバー</button></div>
     </div>
     <div class="ps-main" id="psMain"></div>
-    <script src="ps.js?v=20261202a"></script>
+    <script src="ps.js?v=20261202b"></script>
   </body>
 </html>
