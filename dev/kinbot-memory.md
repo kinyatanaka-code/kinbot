@@ -3382,3 +3382,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-01 田中さん「12月からはカレンダーにDOCサポートのGoogleアカウントを招待したら読み取られるように」（DOCサポートをGoogle連携済み）：kxPsCalScan が連携アカウントのうち support/サポート を含むもの（settings.psQuoteCalOwner で決め打ち可）の 12/1以降の予定を1時間ごとに読み、予定名の会社＝見積送付・予定日＝見積送付日として PS管理に重ねる。確認は GET /api/kinxs/ps-cal。同じ会社の2件目は1社として数える
 - 2026-12-01 田中さん：DOCサポートのアカウントは system_jikai。PUT /api/kinxs/ps-cal-owner（管理者）で settings.psQuoteCalOwner に入れて読む
 - 2026-12-01 見積送付のカレンダー読み取りで、DOCサポート自身が作った勤務場所「オフィス」を拾っていたため、招待された予定（主催者が自分でない・自分が出席者）だけにした
+- 2026-12-02 田中さん「メディアの部署全員のGeminiメモを読み取って、kinbotのように企業ごとのカードに議事録・文字起こし（kinbot for PS）」：まず DOC サポートでメンバーのカレンダーの予定に付いたGeminiメモを開けるかを確かめる GET /api/kinxs/gemini-probe を足した（AIなし・保存なし）。listCalendarEvents に attachments を足した

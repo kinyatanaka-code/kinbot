@@ -290,6 +290,8 @@ export async function listCalendarEvents(owner, calendarId, { timeMin, timeMax, 
         selfResponse: ((ev.attendees || []).find((a) => a && a.self) || {}).responseStatus || "",
         // 予定の説明欄。アポ獲得者が書いたメモを商談担当の予定にも引き継ぐために使う。
         description: ev.description || "",
+        // 予定に付いたファイル（Meet の「Gemini によるメモ」・文字起こしはここに付く）（2026-12-02）
+        attachments: (ev.attachments || []).map((a) => ({ fileId: a.fileId || "", title: a.title || "", mimeType: a.mimeType || "" })).filter((a) => a.fileId),
         // 招待されている人（アポメールの宛先をここから自動取得する）
         attendees: (ev.attendees || [])
           .filter((a) => a && a.email && !a.resource)
