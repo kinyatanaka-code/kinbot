@@ -79,7 +79,7 @@ import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KIN
 import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1か所で集める（SF・BALES・DOC のメールが画面に出なかったため。2026-11-24）
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
-import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, apoCheck, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
+import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -5076,7 +5076,10 @@ export function registerMcCall(app, deps) {
     //   担当者とメールは、アポのヒアリングで本人に確かめた値を先に使う（apoContact。元のデータの古い担当者・メールが出ていた）
     const { person, email } = apoContact(g);
     const web = pickCol(g.data, /^(web|url|hp|ホームページ|サイト|会社url|webサイト)/i);
-    const hearing = hearingLines(g.hearing || g.lead_hearing);
+    // ヒアリングは、いつもの商談メモの型（■基本情報〜■担当者情報）で書く（2026-12-01 福井さん）。
+    //   担当者名・メール・電話もこの型の■基本情報に入るので、【先方】には会社と Web だけを書く（同じことを2回書かない）
+    const tel = clip((g.hearing || g.lead_hearing || {}).tel || g.phone || g.lead_phone, 40);
+    const hearing = hearingCalText(g.hearing || g.lead_hearing, NEED_CHOICES, { name: person, mail: email, tel }, `${dayText(start)}〜${hhmm(end)}`, g.created_at);
     const gt = g.gate || g.lead_gate || {};
     let sfUrl = "";
     if (g.sf_lead_id) try { const info = await sfConnInfo(await sfActor(req)); if (info && info.instanceUrl) sfUrl = `${String(info.instanceUrl).replace(/\/+$/, "")}/lightning/r/Lead/${g.sf_lead_id}/view`; } catch {}
@@ -5088,10 +5091,10 @@ export function registerMcCall(app, deps) {
     const desc = [
       "kinbotが自動作成した商談予定です（MOCHICALL のアポ獲得から）", "",
       g.list_name ? `【リスト】${g.list_name}` : "",
-      "【先方】", `会社：${g.company || "（なし）"}`, person ? `担当：${person}様` : "", `電話：${clip(g.phone || g.lead_phone, 40) || "（未登録）"}`, email ? `メール：${email}` : "", web ? `Web：${web}` : "",
+      "【先方】", `会社：${g.company || "（なし）"}`, web ? `Web：${web}` : "",
       "", `【アポ獲得】${setterName}${flow.team ? `（${flow.team}）` : ""}`,
       flow.fs ? `【担当 FS】${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "　※ 他チーム（アポ獲得者のチームの FS が空いていなかったため）" : ""}` : "【担当 FS】未定",
-      hearing.length ? `\n【ヒアリング】\n${hearing.join("\n")}` : "",
+      `\n${hearing}\n`,
       gt.name || gt.hours || gt.direct ? `\n【受付で聞けたこと】${[gt.name && `担当 ${gt.name}`, gt.hours && `在席 ${gt.hours}`, gt.direct && `直通 ${gt.direct}`].filter(Boolean).join("・")}` : "",
       g.imp ? `\n【担当者の印象】${impText(g.imp)}` : "",
       g.memo ? `\n【メモ】\n${g.memo}` : "",

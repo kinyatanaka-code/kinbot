@@ -79,7 +79,7 @@ function phonesOf(c) {
   for (const x of I.contacts || []) add(x && x.phone);
   return out;
 }
-const HEAR_NEED = ["need", "target", "when", "priority", "budget3m", "hired", "source", "soon"];
+const HEAR_NEED = ["need", "target", "when", "priority", "budget3m", "hired", "source", "soon", "source28", "start28"];   // source28・start28 は 2026-12-01 の型で足した28卒の項目
 const heardNeed = (h) => !!h && HEAR_NEED.some((k) => h[k] !== "" && h[k] != null);
 
 // リードの行（＋その会社の架電の記録・Web 調べ・インテントの巡回）から、点数・印・鮮度を出す

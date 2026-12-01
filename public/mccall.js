@@ -1309,7 +1309,8 @@
   //   項目・選択肢・出し分けはサーバー（server/mchearing.js）から meta.hearItems で受け取る（画面とサーバーで食い違わないように）。
   //   前に聞いた値を最初から入れておき、変わったところだけ直せばよいようにする。担当者の名前・メール・電話は、
   //   ヒアリング欄が空なら受付で聞いた名前・会社の情報・かけた番号を入れておく（同じことを2回打たなくてよいように）
-  const HI = () => (S.meta && S.meta.hearItems) || [];
+  // 前の型の項目（group:"old"）は画面で聞かない（2026-12-01 福井さん「カレンダーのヒヤリングの型にそろえて」）。値はサーバーに残る
+  const HI = () => ((S.meta && S.meta.hearItems) || []).filter((x) => x.group !== "old");
   const HIk = (k) => HI().find((x) => x.k === k) || null;
   const KANJI = /[㐀-鿿豈-﫿々]/;
   const MAILRE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
@@ -1319,10 +1320,12 @@
     name: ["担当者名", "担当者", "採用担当"], mail: ["担当者メールアドレス", "メールアドレス", "メール", "連絡先メール"],
     tel: ["担当者の直通", "担当者の電話番号", "直通電話", "直通", "担当者携帯"],
     contact: ["説明会・面接の参加人数", "説明会参加人数", "説明会参加", "接触"], target: ["採用目標人数", "採用目標", "採用予定人数"],
-    when: ["次卒の選考開始", "選考開始予定時期", "選考開始時期", "選考開始", "選考時期", "選考"],
-    budget3m: ["3カ月以内の予算", "3ヶ月以内の予算", "3ヶ月以内の導入予算"],
-    budgetWhen: ["予算検討時期", "予算の検討時期", "予算時期"],
-    need_who: ["採用種別", "ほしい人"], need_pains: ["採用課題", "困りごと"],
+    hired: ["内定承諾数", "内定承諾", "採用実績人数", "採用実績"],
+    when: ["検討開始時期", "検討時期"],
+    start28: ["28卒の選考開始時期", "次卒の選考開始", "選考開始予定時期", "選考開始時期", "選考開始", "選考時期"],
+    source28: ["28卒の母集団形成", "母集団形成手法", "母集団形成の方法", "母集団形成"],
+    line: ["LINEの利用", "LINE"], ats: ["採用管理ツール", "ATS"], atsRenew: ["ATSの更新時期", "更新時期"],
+    need_pains: ["27卒の課題", "採用課題", "困りごと", "課題"],
   };
   const memoMail = (v) => /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(v) && !/@(?:neo-career|neocareer|c-career)\./i.test(v);
   function memoFieldValue(it, raw) {
@@ -1419,16 +1422,14 @@
   }
   // アポにしてよいか（サーバーの apoCheck と同じ決まり。サーバーでも同じことを確かめて断る）
   function apoCheckC() {
-    const block = [], warn = []; const BUD = HIk("budget3m"), PRI = HIk("priority");
+    const block = [], warn = [];
     const name = realNm(hv("name")) || realNm(hDefault("name"));
-    if (!name || !KANJI.test(name)) block.push({ key: "name", label: name ? "担当者氏名（漢字で）" : "担当者氏名" });
-    if (!MAILRE.test(hv("mail").trim())) block.push({ key: "mail", label: "担当者メール" });
-    if (hv("tel").normalize("NFKC").replace(/[^0-9]/g, "").length < 9) block.push({ key: "tel", label: "担当者電話" });
-    for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: `${it.no} ${it.label}` });
-    const budgetBlocked = BUD && hv("budget3m") === BUD.opts[1]
-      ? "3カ月以内に検討できる予算が無いときはアポにしません。「担当者接触：営業フォロー」で記録して、時期を改めて追ってください" : "";
-    // 接触人数が30人未満でも知らせない（サーバーの apoCheck と同じ。2026-11-30 福井さん「30人以下でも埋められるように」）
-    if (PRI && hShown(PRI) && hv("priority") === PRI.opts[2]) warn.push("エントリー数を増やしたい場合は、今回のサービスでは解決が難しいことを伝え、別の部署を案内してください");
+    if (!name || !KANJI.test(name)) block.push({ key: "name", label: name ? "担当者名（漢字で）" : "担当者名" });
+    if (!MAILRE.test(hv("mail").trim())) block.push({ key: "mail", label: "メールアドレス" });
+    if (hv("tel").normalize("NFKC").replace(/[^0-9]/g, "").length < 9) block.push({ key: "tel", label: "電話番号" });
+    for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: it.label });
+    // 予算が無いときに止める決まり・優先課題の知らせは、2026-12-01 の型で聞かなくなったのでやめた（サーバーの apoCheck と同じ）
+    const budgetBlocked = "";
     return { block, warn, budgetBlocked };
   }
   // ヒアリング欄の担当者氏名・メールが SF のリードと違うときの一言（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合がある」）。
@@ -1442,7 +1443,7 @@
     return same ? "" : `SF と違います（SF：${sv}）`;
   }
   function hFieldHtml(it) {
-    const req = it.group !== "more"; const lab = `${it.no ? `<span class="no">${esc(it.no)}</span>` : ""}${esc(it.label)}${req ? '<span class="mch-req">必須</span>' : ""}`;
+    const req = it.group === "basic" || it.group === "req"; const lab = `${it.no ? `<span class="no">${esc(it.no)}</span>` : ""}${esc(it.label)}${req ? '<span class="mch-req">必須</span>' : ""}`;
     const tip = it.hint ? ` title="${esc(it.hint)}"` : "";
     const labelId = `mccHLabel-${esc(it.k)}`;
     const fromMemo = it.type === "need" ? memoNeed(it.part) : memoValue(it.k);
@@ -1464,13 +1465,12 @@
     return `<div class="mch-stat ${ck.block.length || ck.budgetBlocked ? "ng" : "ok"}">${ck.budgetBlocked ? `<small>${esc(ck.budgetBlocked)}</small>` : ""}${ck.block.length ? `アポに必要な項目は <b>あと ${ck.block.length} 件</b>` : ck.budgetBlocked ? "" : "<b>アポに必要な項目がそろいました</b>"}</div>
       ${ck.warn.map((w) => `<p class="mch-warn">${esc(w)}</p>`).join("")}`;
   }
-  const FIRST_HEARING = new Set(["name", "mail", "tel", "contact", "target"]);
+  // ページはカレンダーに書く型の見出し（server/mchearing.js の HEAR_SECS）の順にまとめる（2026-12-01 福井さん）
+  const inSec = (...ks) => (it) => ks.includes(it.sec);
   const HEARING_PAGES = [
-    ["連絡先・採用人数（必須）", (it) => FIRST_HEARING.has(it.k)],
-    ["選考・予算・課題（必須）", (it) => it.group === "req" && !FIRST_HEARING.has(it.k)],
-    ["採用状況・利用ツール（任意）", (it) => it.group === "more" && /^[⑧-⑭]$/.test(it.no)],
-    ["担当者・採用条件（任意）", (it) => it.group === "more" && /^[⑮-⑳㉖]$/.test(it.no)],
-    ["採用時期・引き継ぎ（任意）", (it) => it.group === "more" && /^[㉑-㉕]$/.test(it.no)],
+    ["基本情報・27卒採用状況（必須）", inSec("basic", "y27")],
+    ["検討時期・28卒（できれば）", inSec("when", "y28")],
+    ["LINE・ATS・経緯・担当者情報（任意）", inSec("tool", "why", "who")],
   ];
   function hearingHtml() {
     return `<div id="mccHStat" aria-live="polite">${hStatHtml()}</div>
@@ -2031,7 +2031,7 @@
         ${pv.warn ? `<p class="mcc-note" style="color:var(--c-warn)">${esc(pv.warn)}</p>` : ""}
         <label class="mcc-field">宛先<input id="mccHMTo" type="email" value="${esc(pv.to)}" autocomplete="off" /></label>
         <label class="mcc-field">CC（なくてよい）<input id="mccHMCc" value="" autocomplete="off" /></label>
-        <div class="mcc-field">聞く項目<small style="font-weight:400">聞けている項目は「聞けた」と出ます</small><div class="mch-mailkeys">${pv.items.map((it) => `<label><input type="checkbox" data-hmk="${esc(it.k)}" ${pv.keys.includes(it.k) ? "checked" : ""} />${it.no ? `${esc(it.no)} ` : ""}${esc(it.label)}${it.group !== "more" ? '<span class="mch-req">必須</span>' : ""}${it.heard ? "<small>聞けた</small>" : ""}</label>`).join("")}</div></div>
+        <div class="mcc-field">聞く項目<small style="font-weight:400">聞けている項目は「聞けた」と出ます</small><div class="mch-mailkeys">${pv.items.map((it) => `<label><input type="checkbox" data-hmk="${esc(it.k)}" ${pv.keys.includes(it.k) ? "checked" : ""} />${it.no ? `${esc(it.no)} ` : ""}${esc(it.label)}${it.group === "basic" || it.group === "req" ? '<span class="mch-req">必須</span>' : ""}${it.heard ? "<small>聞けた</small>" : ""}</label>`).join("")}</div></div>
         <label class="mcc-field">件名<input id="mccHMSub" value="${esc(pv.subject)}" /></label>
         <label class="mcc-field">本文<textarea id="mccHMBody" style="min-height:220px">${esc(pv.body)}</textarea></label>
         <div><button class="mcc-btn" id="mccHMSig" type="button">自分の署名・名乗り</button></div></div>`);
