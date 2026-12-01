@@ -2555,7 +2555,8 @@ async function renderPs(force) {
   const yen = (n) => (n ? "¥" + Math.round(n).toLocaleString() : "-");
   const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 + "%" : "—");
   const md = (d0) => (d0 ? `${Number(d0.slice(5, 7))}/${Number(d0.slice(8, 10))}` : "");
-  const inRange = _psItems.filter((x) => (!_psFrom || x.created >= _psFrom) && (!_psTo || x.created <= _psTo));
+  //   期間でしぼるのは一旦やめて、全部を出す（2026-12-01 田中さん「一旦期間非表示」）
+  const inRange = _psItems.slice();
   const q = _psQ.trim();
   const pick = { quote: (x) => !!x.quote, won: (x) => x.state === "won", lost: (x) => x.state === "lost", open: (x) => x.state === "open" };
   const rows = inRange.filter((x) => (!_psState || (pick[_psState] || (() => true))(x)) && (!q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)));
@@ -2564,12 +2565,12 @@ async function renderPs(force) {
   const qWon = quoted.filter((x) => x.state === "won").length;
   const won = inRange.filter((x) => x.state === "won");
   const wonAmt = won.reduce((a, x) => a + x.amount, 0);
-  const kpi = `<div class="ps-k${_psState === "" ? " on" : ""}" data-pst=""><div class="l">商談数</div><div class="v">${inRange.length}</div></div>`
-    + `<div class="ps-k ps-flow${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付 → 受注</div><div class="v">${quoted.length}<span class="ps-arr">→</span>${qWon}</div></div>`
+  //   上の数字は「見積送付・受注・受注率・受注金額・進行中」の5つ（2026-12-01 田中さん「商談数もいらない」）
+  const kpi = `<div class="ps-k${_psState === "quote" ? " on" : ""}" data-pst="quote"><div class="l">見積送付</div><div class="v">${quoted.length}</div></div>`
+    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注</div><div class="v">${won.length}</div></div>`
     + `<div class="ps-k"><div class="l">受注率（見積送付から）</div><div class="v">${pct(qWon, quoted.length)}</div></div>`
-    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額（受注 ${won.length}件）</div><div class="v">${yen(wonAmt)}</div></div>`
-    + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${inRange.filter((x) => x.state === "open").length}</div></div>`
-    + `<div class="ps-k${_psState === "lost" ? " on" : ""}" data-pst="lost"><div class="l">失注</div><div class="v">${inRange.filter((x) => x.state === "lost").length}</div></div>`;
+    + `<div class="ps-k${_psState === "won" ? " on" : ""}" data-pst="won"><div class="l">受注金額</div><div class="v">${yen(wonAmt)}</div></div>`
+    + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${inRange.filter((x) => x.state === "open").length}</div></div>`;
   const group = (keyOf, label) => {
     const m = new Map();
     for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, qn: 0, w: 0, a: 0 }; o.n++; if (x.quote) o.qn++; if (x.state === "won") { o.w++; o.a += x.amount; } m.set(k, o); }
@@ -2587,7 +2588,7 @@ async function renderPs(force) {
       + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
-  box.innerHTML = `<div class="ps-bar"><span class="kx-sub" style="margin:0">作成日</span><input type="date" id="psFrom" value="${esc(_psFrom)}"> 〜 <input type="date" id="psTo" value="${esc(_psTo)}"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
+  box.innerHTML = `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     + `<div class="ps-kpi">${kpi}</div>`
     + `<div class="ps-grid">${group((x) => x.owner, "DOC の担当ごと")}${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`
     + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
