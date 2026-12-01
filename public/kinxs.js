@@ -2590,7 +2590,7 @@ async function renderPs(force) {
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   box.innerHTML = `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button></div>`
     + `<div class="ps-kpi">${kpi}</div>`
-    + `<div class="ps-grid">${group((x) => x.owner, "DOC の担当ごと")}${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`
+    + `<div class="ps-grid">${group((x) => x.created.slice(0, 7), "作成した月ごと")}</div>`   // DOC の担当ごとは外す（2026-12-01 田中さん「DOCの担当ごともいらない」）
     + `<div class="kx-sub" style="margin:4px 0 6px">案件一覧 ${rows.length}件${_psState ? `（${{ quote: "見積送付済み", won: "受注", lost: "失注", open: "進行中" }[_psState]}だけ。もう一度押すと全部に戻ります）` : ""}</div>` + list;
   box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));
   const f = $("psFrom"), t = $("psTo"), qq = $("psQ");
