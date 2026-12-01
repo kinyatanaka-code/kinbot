@@ -131,10 +131,12 @@ export async function shoboMcpCall(name, args, req) {
     if (a.stop) return safe(await mcApi("POST", "/api/mccall/sf-launch/plan/stop", req, {}));
     const r = await mcApi("GET", "/api/mccall/sf-launch/plan", req, { query: { bg: "1", ...(a.fresh ? { fresh: "1" } : {}), ...(a.force ? { force: "1" } : {}) } });
     const j = r.job || {};
-    const progress = { running: !!j.running, phase: j.phase || "", done: j.done || 0, total: j.total || 0, elapsedSec: j.elapsedSec, startedAt: j.startedAt, by: j.by, error: r.startError || j.error || "", stopped: !!j.stopped, resultAt: j.resultAt, resultAgeMin: j.resultAgeMin };
+    const progress = { running: !!j.running, phase: j.phase || "", done: j.done || 0, total: j.total || 0, elapsedSec: j.elapsedSec, startedAt: j.startedAt, by: j.by, error: r.startError || j.error || "", stopped: !!j.stopped, resultAt: j.resultAt, resultAgeMin: j.resultAgeMin,
+      ...(j.running && j.timing ? { phases: j.timing.phases } : {}) };   // 作っている途中：ここまでの段階ごとの秒
     if (!r.ready) {
-      return safe({ dryRun: true, state: j.running ? "作成中" : j.error ? "止まりました" : "まだありません", progress, server: r.server,
-        note: j.running ? "試しを裏で作っています。数分おいて、もう一度この道具を呼ぶと結果が出ます" : r.startError ? r.startError : j.error ? `前回は止まりました：${j.error}。もう一度呼ぶと作り直します` : "もう一度呼ぶと作り始めます" });
+      //   resume：作っている途中の再起動で消えて、自動の作り直しを待っているとき（夜の窓が開いたら始まる）
+      return safe({ dryRun: true, state: j.running ? "作成中" : r.resume && r.resume.waiting ? "再起動で消えたので作り直しを待っています" : j.error ? "止まりました" : "まだありません", progress, server: r.server, resume: r.resume || null,
+        note: j.running ? "試しを裏で作っています。数分おいて、もう一度この道具を呼ぶと結果が出ます" : r.startError ? r.startError : r.resume ? r.resume.note : j.error ? `前回は止まりました：${j.error}。もう一度呼ぶと作り直します` : "もう一度呼ぶと作り始めます" });
     }
     const L = r.labels || {}; const lab = (k) => (L[k] && (L[k].label || L[k])) || k;
     const samples = [];
@@ -142,7 +144,9 @@ export async function shoboMcpCall(name, args, req) {
     //   見本は「作る」「結びつける」を先に、合わせて10件
     const order = (k) => (k === "create" ? 0 : k === "link" ? 1 : 2);
     samples.sort((x, y) => order(x.action) - order(y.action));
-    return safe({ dryRun: true, state: j.running ? "前回の結果（新しい試しを作成中）" : r.stale ? "前回の結果（10分より古い）" : "最新", progress, server: r.server, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
+    return safe({ dryRun: true, state: j.running ? "前回の結果（新しい試しを作成中）" : r.restored ? `前回の結果（再起動の前に作って残したもの・${r.resultAgeMin}分前）` : r.stale ? `前回の結果（10分より古い・${r.resultAgeMin}分前）` : "最新", progress, server: r.server, at: r.at, targets: r.targets, count: Object.entries(r.count || {}).map(([k, n]) => ({ k, label: lab(k), n })).sort((x, y) => y.n - x.n),
+      //   いつ作った結果か（何分前か）・再起動の前に作って DB から戻したものか・段階ごとにかかった秒・作りかけで消えて作り直しを待っているか（2026-12-02）
+      resultAt: r.resultAt, resultAgeMin: r.resultAgeMin, restored: !!r.restored, timing: r.timing, resume: r.resume || null,
       bySrc: r.bySrc, indBy: r.indBy, indSamples: r.indSamples,
       //   リード元の決め方（BALES のリード元から／アウトバウンドにした など）の件数・見本・寄せられなかった言葉と、SF の選択肢（制限つきか・いま選べる値）（2026-12-02）
       source: r.source, sourceValues: r.sourceValues, industries: r.industries, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),

@@ -23,7 +23,8 @@ const yieldNow = () => new Promise((r) => setImmediate(r));
 export function makeCtl(st, { maxMs = 20 * 60e3, heapMax = 0.8, heap = heapRatio } = {}) {
   const t0 = Date.now();
   const ctl = {
-    phase(p) { st.phase = p; },
+    //   段階が変わるたびに時刻を控える（どの段階に何秒かかったかを結果に入れるため。2026-12-02）
+    phase(p) { st.phase = p; if (Array.isArray(st.phases)) { const now = Date.now(); const cur = st.phases[st.phases.length - 1]; if (cur && cur.end == null) cur.end = now; st.phases.push({ phase: String(p), start: now, end: null }); } },
     progress(done, total) { st.done = done; if (total != null) st.total = total; },
     check() {
       if (st.stop) throw new JobStopped("止めました（途中まで作ったものは捨てました）");
@@ -36,6 +37,13 @@ export function makeCtl(st, { maxMs = 20 * 60e3, heapMax = 0.8, heap = heapRatio
     async pause() { ctl.check(); await yieldNow(); },
   };
   return ctl;
+}
+
+// 段階ごとにかかった時間（秒）。作っている途中は、いまの段階はここまでの秒
+export function timingOf(st, now = Date.now()) {
+  const end = st.running ? now : st.finishedAt || now;
+  return { totalSec: st.startedAt ? Math.round((end - st.startedAt) / 100) / 10 : null,
+    phases: (st.phases || []).map((p) => ({ phase: p.phase, sec: Math.round(((p.end == null ? end : p.end) - p.start) / 100) / 10 })) };
 }
 
 // SF を Id の順に 2000 件ずつ読む（読んだらすぐ小さな形に変えて、SF の生の返事は持たない＝メモリを抑える）。
@@ -67,36 +75,54 @@ export function nightWindowOpen(now = new Date()) {
 }
 
 // 裏で1つだけ回す試し。build({ ...opts, ctl }) が試しの中身を返す
-export function makePlanJob(build, { maxMs, heapMax, startHeapMax = 0.6, heap = heapRatio } = {}) {
+//   hooks（どれも無くてよい。失敗しても試しは止めない）：試しの結果はメモリの中にあるので、デプロイでサーバーが再起動すると消える（12/2 に3回消えた）。
+//   そこで、呼ぶ側（server/mcsfsync.js）が DB に残せるように、節目で知らせる。この中では DB を呼ばない（試験でそのまま確かめられるように）
+//     onStart(info)      … 作り始めた（「作りかけ」の印を残す）。info：{ by, fresh, startedAt, opts }
+//     onDone(plan, info) … できた（結果を残し、「作りかけ」の印を消す）
+//     onEnd(info)        … 止めた・失敗した（「作りかけ」の印を消す。サーバーは生きているので、起動のあとの作り直しは要らない）
+//     onClear()          … 前の試しを使わないことにした（残した結果も消す）
+export function makePlanJob(build, { maxMs, heapMax, startHeapMax = 0.6, heap = heapRatio, hooks = {} } = {}) {
   let cur = null, last = null;
-  let st = { running: false, phase: "", done: 0, total: 0, startedAt: null, finishedAt: null, by: "", fresh: false, stop: false, error: "", stopped: false };
+  let st = { running: false, phase: "", done: 0, total: 0, startedAt: null, finishedAt: null, by: "", fresh: false, stop: false, error: "", stopped: false, phases: [] };
+  const fire = (name, ...a) => { try { const p = hooks[name] && hooks[name](...a); if (p && p.catch) p.catch((e) => console.error(`[mcsfjob] ${name} でつまずきました`, e && e.message)); } catch (e) { console.error(`[mcsfjob] ${name} でつまずきました`, e && e.message); } };
   const job = {
     running: () => !!cur,
     last: () => last,                 // { t, plan } 前回できた試し（止めた・失敗したときは前の試しのまま）
-    clear() { last = null; },         // 業種を決めた・結びつけたあとは、前の試しを使わない
+    clear() { last = null; fire("onClear"); },   // 業種を決めた・結びつけたあとは、前の試しを使わない（DB に残した結果も消す）
+    //   再起動のあと、DB に残した結果を戻す（{ t, plan, restored:true }）。もう新しい結果を持っていれば、そのまま
+    restore(x) { if (!x || !x.plan || (last && last.t >= x.t)) return false; last = { ...x, restored: true }; return true; },
     state() {
       const now = Date.now();
       return { running: st.running, phase: st.phase, done: st.done, total: st.total, by: st.by, fresh: st.fresh, error: st.error, stopped: st.stopped, stopping: st.running && st.stop,
         startedAt: st.startedAt ? new Date(st.startedAt).toISOString() : null, finishedAt: st.finishedAt ? new Date(st.finishedAt).toISOString() : null,
         elapsedSec: st.startedAt ? Math.round(((st.running ? now : st.finishedAt || now) - st.startedAt) / 1000) : null,
-        resultAt: last ? new Date(last.t).toISOString() : null, resultAgeMin: last ? Math.round((now - last.t) / 60e3) : null };
+        resultAt: last ? new Date(last.t).toISOString() : null, resultAgeMin: last ? Math.round((now - last.t) / 60e3) : null, restored: !!(last && last.restored),
+        timing: st.startedAt ? timingOf(st, now) : null };
     },
     // 始める（もう作っているなら、それを返す＝2つ目は作らない）。返すのは出来上がりの Promise
     start(opts = {}, by = "") {
       if (cur) return cur;
       const r = heap();
       if (r > startHeapMax) throw new Error(`いまサーバーのメモリに余裕がないので、試しを始めませんでした（使っている割合 ${Math.round(r * 100)}%）。少し待ってから、もう一度お試しください`);
-      st = { running: true, phase: "始めています", done: 0, total: 0, startedAt: Date.now(), finishedAt: null, by: String(by || ""), fresh: !!opts.fresh, stop: false, error: "", stopped: false };
+      st = { running: true, phase: "始めています", done: 0, total: 0, startedAt: Date.now(), finishedAt: null, by: String(by || ""), fresh: !!opts.fresh, stop: false, error: "", stopped: false, phases: [] };
+      const mine = st; const info = { by: st.by, fresh: st.fresh, startedAt: st.startedAt, opts };
       const ctl = makeCtl(st, { maxMs, heapMax, heap });
+      fire("onStart", info);
       const p = (async () => build({ ...opts, ctl }))()
-        .then((plan) => { last = { t: Date.now(), plan }; st.phase = "できました"; return plan; })
-        .catch((e) => { st.stopped = e instanceof JobStopped; st.error = String((e && e.message) || e).slice(0, 300); st.phase = st.stopped ? "止まりました" : "止まりました（エラー）"; throw e; })
+        .then((plan) => {
+          const now = Date.now(); const c = mine.phases[mine.phases.length - 1]; if (c && c.end == null) c.end = now;
+          //   かかった時間（合計と段階ごと）を結果に入れる（どこが遅いかを、あとから見られるように）
+          if (plan && typeof plan === "object") plan.timing = timingOf({ ...mine, running: false, finishedAt: now }, now);
+          last = { t: now, plan }; st.phase = "できました"; fire("onDone", plan, { ...info, t: now }); return plan;
+        })
+        .catch((e) => { st.stopped = e instanceof JobStopped; st.error = String((e && e.message) || e).slice(0, 300); st.phase = st.stopped ? "止まりました" : "止まりました（エラー）"; fire("onEnd", { ...info, error: st.error, stopped: st.stopped }); throw e; })
         .finally(() => { st.running = false; st.finishedAt = Date.now(); cur = null; });
       p.catch(() => {});   // 裏で回すときに、だれも待っていなくても落ちないように
       cur = p;
       return p;
     },
     stop() { if (!cur) return false; st.stop = true; return true; },
+    _forget() { last = null; },      // 試験用：再起動したのと同じに、メモリの中の結果だけ忘れる（onClear は呼ばない＝DB に残した結果は消さない）
   };
   return job;
 }

@@ -15,13 +15,15 @@
 //   MCCALL_MQL_NIGHTLY=0  … 夜の読み直しを止める。MCCALL_MQL_HOUR で時刻（日本時間・既定 2 時）
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
-import { makePlanJob, readByIdPages, nightWindowOpen, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
+import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
 import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
 import { refreshXd } from "./mcxdata.js";
 import { pickIndustry, industryWordKey } from "./mcindustry.js";
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
-import { inNight, nightState, nightDeny, nightRefuse, nightForced, regNightJob } from "./mcnight.js";   // 重い読み直し・試し・立ち上げは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
+import zlib from "node:zlib";
+import { promisify } from "node:util";
+import { inNight, nightState, nightDeny, nightRefuse, nightForced, regNightJob, onNightTick } from "./mcnight.js";   // 重い読み直し・試し・立ち上げは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
 
 const P = () => dbPool();
 const SF_ID = /^00Q[0-9A-Za-z]{12,15}$/;
@@ -223,6 +225,10 @@ export function startMql({ getOwner, refreshSeg, listIds, ensure }) {
   // 起動したら、まだ判定していないリードにだけ印を付ける（SF は読まない）
   setTimeout(() => { _hooks.ensure().then(async () => { await busyFresh(await getOwner().catch(() => "")); return computeMql({}); }).then((r) => r.n && console.log(`[mcmql] まだ判定していなかったリード ${r.n}件に印を付けました`)).catch((e) => console.error("[mcmql] 起動時の判定ができませんでした", e.message)); }, 45e3);
   // 夜に1回（日本時間の hour 時台）。再起動しても同じ日に2回走らないよう、走らせた日を設定に残す
+  //   試し（2026-12-02）：デプロイで再起動すると、メモリの中の試しは消える。起動して少ししたら、DB に残した結果を戻し、
+  //   作りかけで消えたものがあれば作り直す（夜の窓の外なら、窓が開いたときに。1分ごとの見回りは窓の中だけ動き、DB は読まない）
+  setTimeout(() => { planBootCheck(getOwner).catch((e) => console.error("[mcmql] 残しておいた試しを戻せませんでした", e.message)); }, PLAN_BOOT_WAIT_MS).unref?.();
+  onNightTick(() => planResumeTick(getOwner));
   setInterval(async () => {
     //   昼に押された SF 立ち上げの控えを、夜の窓が開いたら始める（同じ見回りに足す＝新しい定時処理は作らない）
     await launchQueueTick(getOwner).catch((e) => console.error("[mcmql] 控えていた SF 立ち上げを始められませんでした", e.message));
@@ -380,7 +386,7 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   if (ctl) { await ctl.pause(); ctl.phase("MOCHICALL のリードを読んでいます"); }
   const targets = await launchTargets(leadIds);
   const rows = [];
-  if (ctl) { ctl.phase("1件ずつ判定しています"); ctl.progress(0, targets.length); }
+  if (ctl) { await ctl.pause(); ctl.phase("1件ずつ判定しています"); ctl.progress(0, targets.length); }
   for (const t of targets) {
     //   何百件ごとに手を離す（判定は手元の計算だけで長く続くので、ほかの人の画面・架電の返事を止めないように）
     if (ctl) { await ctl.tick(rows.length); ctl.progress(rows.length); }
@@ -418,6 +424,7 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
     }
     rows.push(row);
   }
+  if (ctl) { await ctl.pause(); ctl.phase("件数と見本をまとめています"); }
   const count = {}; for (const r of rows) count[r.action] = (count[r.action] || 0) + 1;
   const bySrc = {}; for (const r of rows) { const o = bySrc[r.src] || (bySrc[r.src] = {}); o[r.action] = (o[r.action] || 0) + 1; }
   const samples = {}; for (const r of rows) { const a = samples[r.action] || (samples[r.action] = []); if (a.length < 5) a.push(r); }
@@ -443,7 +450,8 @@ let _launch = { running: false, stop: false, last: null, cur: null };
 // 実行は夜の窓（日本時間 21時〜朝7時）の中だけ進める（2026-12-02 オーナー決定「重い裏の処理は夜だけ」）。
 //   昼に押されたら控え（_queue。再起動しても消えないよう設定にも残す）に入れ、窓が開いたら始める。窓が閉じたら止めて、残りを次の夜に続ける。
 //   どうしても昼に回すときだけ、環境変数 MCCALL_SF_LAUNCH_ANYTIME=1（再起動が要る）
-export const launchWindowOpen = (now = new Date()) => process.env.MCCALL_SF_LAUNCH_ANYTIME === "1" || nightWindowOpen(now);
+//   窓の判定は、ほかの重い処理と同じ server/mcnight.js の inNight（MCCALL_NIGHT_START・END・OFF で変えられる）にそろえた
+export const launchWindowOpen = (now) => process.env.MCCALL_SF_LAUNCH_ANYTIME === "1" || inNight(now);
 let _queue = null, _queueLoaded = false;
 async function queueLoad() {
   if (_queueLoaded) return _queue;
@@ -590,9 +598,106 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
 
 // ---- 画面（API）。画面は増やさない：管理者が状態を見る・今すぐ読み直す・試しの CSV を落とす・承認後に実行する ----
 // 画面・コネクタの試し。裏で1つだけ作り、できたものを持つ（画面の cached=1 は10分以内のものを使う）
-const _planJob = makePlanJob(({ owner, fresh, ctl }) => launchPlan(owner, { fresh, ctl }));
+//
+// 試しの結果を DB に残す（2026-12-02 福井さん）
+//   なぜ：試しはメモリの中で作るので、デプロイでサーバーが再起動するたびに消えた（12/2 2:06・2:17・2:28 に始めた試しが、
+//   2:13・2:20・2:52 の再起動で3回とも結果を残さずに消えた）。そこで
+//     ① できた試しを mc_sf_plan_store の「last」の行に残す（件数・見本などのまとめ＝body、全件の CSV＝csv_gz。1行を上書きするだけで増えない）。
+//        再起動のあとはここから戻し、いつ作った結果か（何分前か）を返す
+//     ② 作り始めたら「building」の行に印を残し、できた・止めた・失敗したら消す。起動したときに印が残っていれば、
+//        前のサーバーが作りかけで消えたということなので、作り直す（夜の窓の中ならすぐ、外なら次の夜に）。
+//        試しそのものがサーバーを落としていた場合に落ち続けないよう、続けて作り直すのは PLAN_RESUME_MAX 回まで
+//     ③ どの段階に何秒かかったか（timing）は mcsfjob.js が結果に入れる
+const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
+export const PLAN_RESUME_MAX = 5;                       // 再起動で消えた試しを、続けて自動で作り直す回数の上限
+const PLAN_BOOT_WAIT_MS = 120e3;                        // 起動してから作り直すまで待つ時間（起動の直後は、ほかの読み込みで重いため）
+const PLAN_MARK_MAX_AGE_MS = 24 * 3600e3;               // これより古い「作りかけ」の印は、もう作り直さない
+const PLAN_CSV_MAX = 40 * 1024 * 1024;                  // これより大きい CSV は残さない（DB を太らせない。まとめだけ残す）
+let _storeReady = null;
+function ensurePlanStore() {
+  if (!_storeReady) _storeReady = P().query(`CREATE TABLE IF NOT EXISTS mc_sf_plan_store (k TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), body JSONB, csv_gz BYTEA)`).catch((e) => { _storeReady = null; throw e; });
+  return _storeReady;
+}
+//   JSONB に入らない文字（\u0000）は外す
+const toJsonb = (o) => JSON.stringify(o).replace(/\\u0000/g, "");
+async function planStoreSave(plan, info = {}) {
+  await ensurePlanStore();
+  const { rows, ...rest } = plan || {};
+  let csv = null;
+  if (Array.isArray(rows)) { const text = planCsv(rows); if (Buffer.byteLength(text) <= PLAN_CSV_MAX) csv = await gzip(Buffer.from(text, "utf8")); }
+  await P().query(`INSERT INTO mc_sf_plan_store (k, at, body, csv_gz) VALUES ('last', $1, $2::jsonb, $3)
+    ON CONFLICT (k) DO UPDATE SET at = EXCLUDED.at, body = EXCLUDED.body, csv_gz = EXCLUDED.csv_gz`, [new Date(info.t || Date.now()), toJsonb({ ...rest, by: info.by || "" }), csv]);
+  await P().query(`DELETE FROM mc_sf_plan_store WHERE k = 'building'`);
+}
+async function planStoreLoad() {
+  await ensurePlanStore();
+  const r = (await P().query(`SELECT at, body, csv_gz IS NOT NULL AS has_csv FROM mc_sf_plan_store WHERE k = 'last'`)).rows[0];
+  return r && r.body ? { t: new Date(r.at).getTime(), plan: { ...r.body, hasCsv: !!r.has_csv } } : null;
+}
+async function planStoreCsv() {
+  await ensurePlanStore();
+  const r = (await P().query(`SELECT csv_gz FROM mc_sf_plan_store WHERE k = 'last'`)).rows[0];
+  return r && r.csv_gz ? (await gunzip(r.csv_gz)).toString("utf8") : "";
+}
+const planMarkSet = async (m) => { await ensurePlanStore(); await P().query(`INSERT INTO mc_sf_plan_store (k, at, body) VALUES ('building', now(), $1::jsonb) ON CONFLICT (k) DO UPDATE SET at = now(), body = EXCLUDED.body, csv_gz = NULL`, [toJsonb(m)]); };
+const planMarkDel = async () => { await ensurePlanStore(); await P().query(`DELETE FROM mc_sf_plan_store WHERE k = 'building'`); };
+const planMarkGet = async () => { await ensurePlanStore(); const r = (await P().query(`SELECT at, body FROM mc_sf_plan_store WHERE k = 'building'`)).rows[0]; return r && r.body ? { ...r.body, at: new Date(r.at).getTime() } : null; };
+
+//   DB への書き込みは1つずつ順番に（すぐ終わる試しで、作り始めの印を書く前に「できた」の片づけが走らないように）
+let _storeQ = Promise.resolve();
+const inOrder = (fn) => { const p = _storeQ.then(fn, fn); _storeQ = p.catch(() => {}); return p; };
+export const planStoreIdle = () => _storeQ;   // 試験用：書き込みが落ち着くのを待つ
+const _planJob = makePlanJob(({ owner, fresh, ctl }) => launchPlan(owner, { fresh, ctl }), { hooks: {
+  //   作りかけの印：だれが・どう作っていたか（起動のあとの作り直しに使う）。tries＝再起動で消えて作り直した回数
+  onStart: (i) => { _resume = null; _resumeNote = ""; return inOrder(() => planMarkSet({ by: i.by, fresh: !!i.fresh, owner: String((i.opts && i.opts.owner) || ""), startedAt: new Date(i.startedAt).toISOString(), tries: (i.opts && i.opts.tries) || 0 })); },
+  onDone: (plan, i) => inOrder(() => planStoreSave(plan, i)).then(() => console.log(`[mcmql] SF 立ち上げの試しを DB に残しました（対象 ${plan && plan.targets}件・${plan && plan.timing ? plan.timing.totalSec : "-"}秒）`)),
+  onEnd: () => inOrder(() => planMarkDel()),
+  onClear: () => inOrder(() => ensurePlanStore().then(() => P().query(`DELETE FROM mc_sf_plan_store WHERE k = 'last'`))),
+} });
+// 試験用：再起動したのと同じ状態にする（メモリの中の試し・索引・戻した印を忘れる。DB は触らない）
+export function _planForgetForTest() { _planRestored = false; _planJob._forget(); _idx = null; _resume = null; _resumeNote = ""; }
 function _plan_reset() { _planJob.clear(); }
 const PLAN_FRESH_MS = 10 * 60e3;
+// 再起動のあと、DB に残した結果を1回だけ戻す（読めなかったら、次に呼ばれたときにもう一度）
+let _planRestored = false;
+export async function planRestore() {
+  if (_planRestored) return;
+  const x = await planStoreLoad(); _planRestored = true;
+  if (x && _planJob.restore(x)) console.log(`[mcmql] 再起動の前に作った SF 立ち上げの試しを戻しました（${Math.round((Date.now() - x.t) / 60e3)}分前の結果）`);
+}
+// 作りかけで消えた試し（起動のときに印から読む）。夜の窓の外なら、窓が開くまでここに持つ
+let _resume = null, _resumeNote = "";
+export const planResumeState = () => (_resume ? { waiting: true, by: _resume.by, startedAt: _resume.startedAt, tries: _resume.tries || 0,
+  note: `作っている途中でサーバーが再起動したので、${inNight() ? "まもなく自動で作り直します" : "夜の窓が開いたら自動で作り直します"}` } : _resumeNote ? { waiting: false, note: _resumeNote } : null);
+// 起動のあとに1回：残した結果を戻し、「作りかけ」の印が残っていれば作り直す
+export async function planBootCheck(getOwner) {
+  await planRestore().catch((e) => console.error("[mcmql] 残しておいた試しを読めませんでした", e.message));
+  if (_planJob.running()) return null;                 // 起動してすぐ人が作り始めていたら、その印なので触らない
+  const m = await planMarkGet(); if (!m) return null;
+  if (Date.now() - m.at > PLAN_MARK_MAX_AGE_MS) { await planMarkDel(); return null; }
+  if ((m.tries || 0) >= PLAN_RESUME_MAX) {
+    await planMarkDel();
+    _resumeNote = `作っている途中の再起動が ${PLAN_RESUME_MAX}回続いたので、自動の作り直しをやめました（試しが重くてサーバーが落ちているおそれがあります）。様子を見てから、手でもう一度作ってください`;
+    console.error(`[mcmql] SF 立ち上げの試し：${_resumeNote}`);
+    return null;
+  }
+  _resume = m;
+  console.log(`[mcmql] SF 立ち上げの試しが、作っている途中の再起動で消えていました（${m.by}・${(m.tries || 0) + 1}回目の作り直し）。${inNight() ? "作り直します" : "夜の窓が開いたら作り直します"}`);
+  return planResumeTick(getOwner);
+}
+// 作り直しを始める（夜の窓の中だけ。メモリに余裕がなければ、次の見回りでもう一度）。返すのは { run: Promise } か false
+export async function planResumeTick(getOwner) {
+  if (!_resume || _planJob.running() || !inNight()) return false;
+  const m = _resume;
+  const owner = m.owner || (await getOwner().catch(() => ""));
+  if (!owner || !_resume) return false;
+  const by = `${String(m.by || "").replace(/・再起動のあと自動で作り直し$/, "")}・再起動のあと自動で作り直し`;
+  let p;
+  try { p = _planJob.start({ owner, fresh: !!m.fresh, tries: (m.tries || 0) + 1 }, by); }
+  catch (e) { console.error("[mcmql] SF 立ち上げの試しの作り直しを、まだ始められません（次の見回りでもう一度）", e.message); return false; }
+  p.catch((e) => console.error("[mcmql] 作り直した SF 立ち上げの試しが止まりました", e.message));
+  return { run: p };
+}
 export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/mql/status", adminOnly(async (req, res) => {
     const t = (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE c.mql IS NULL) AS unjudged,
@@ -649,7 +754,10 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
   app.get("/api/mccall/sf-launch/plan", adminOnly(async (req, res) => {
     const owner = await sfActor(req);
     const fresh = req.query.fresh === "1";
+    await planRestore().catch((e) => console.error("[mcmql] 残しておいた試しを読めませんでした", e.message));   // 再起動のあとは、DB に残した結果から
     const last = _planJob.last();
+    //   いつ作った結果か（何分前か）・再起動の前に作って DB から戻したものか・作りかけで消えて作り直しを待っているか
+    const age = (l) => (l ? { resultAt: new Date(l.t).toISOString(), resultAgeMin: Math.round((Date.now() - l.t) / 60e3), restored: !!l.restored } : {});
     //   bg=1（コネクタの道具）：待たずに返す。作っていなければ裏で始め、前回の結果があればそれと進み具合を返す（もう一度呼ぶと新しい結果）
     if (req.query.bg === "1") {
       let started = false, startError = "";
@@ -664,11 +772,11 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
         } catch (e) { startError = String(e.message).slice(0, 300); }   // メモリに余裕がないときは始めない（前回の結果だけ返す）
       }
       const job = _planJob.state();
-      const base = { ok: true, dryRun: true, bg: true, started, startError, job, launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT },
+      const base = { ok: true, dryRun: true, bg: true, started, startError, job, resume: planResumeState(), launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT },
         server: { uptimeMin: Math.round(process.uptime() / 60), heapMB: Math.round(process.memoryUsage().heapUsed / 1048576), rssMB: Math.round(process.memoryUsage().rss / 1048576) } };
       if (!last) return res.json({ ...base, ready: false });
       const { rows, ...rest } = last.plan;
-      return res.json({ ...base, ready: true, stale: job.running || Date.now() - last.t >= PLAN_FRESH_MS, ...rest });
+      return res.json({ ...base, ready: true, stale: job.running || Date.now() - last.t >= PLAN_FRESH_MS, ...rest, ...age(last) });
     }
     //   画面：前と同じく出来上がりを待つ。ただし作っている途中なら、それを待つ（2つ目は作らない）
     let plan = req.query.cached === "1" && last && Date.now() - last.t < PLAN_FRESH_MS ? last.plan : null;
@@ -680,21 +788,28 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     }
     if (!plan) plan = await _planJob.start({ owner, fresh }, me(req));
     if (req.query.format === "csv") {
+      //   再起動の前に作った試しは、全件の行をメモリに持っていない。DB に残した CSV を出す
+      const csv = Array.isArray(plan.rows) ? planCsv(plan.rows) : await planStoreCsv().catch(() => "");
+      if (!csv) return res.status(409).json({ error: "この試しの全件の CSV は残っていません（サーバーの再起動で消えました）。「試しを作り直す」を押してから、もう一度落としてください" });
       res.setHeader("content-type", "text/csv; charset=utf-8");
       res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`MOCHICALL_SF立ち上げの試し_${plan.at.slice(0, 10)}.csv`)}`);
-      return res.end(planCsv(plan.rows));
+      return res.end(csv);
     }
     const { rows, ...rest } = plan;
-    res.json({ ok: true, dryRun: true, ...rest, ...(nightNote ? { nightNote } : {}), launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
+    const cur = _planJob.last();
+    res.json({ ok: true, dryRun: true, ...rest, ...age(cur && cur.plan === plan ? cur : null), resume: planResumeState(), ...(nightNote ? { nightNote } : {}), launch: { on: launchOn(), ...launchState(), paceMs: LAUNCH_PACE_MS, max: LAUNCH_MAX, def: LAUNCH_DEFAULT } });
   }));
   // 試しを途中で止める（作りかけは捨てる。前にできた試しはそのまま）
   app.post("/api/mccall/sf-launch/plan/stop", adminOnly(async (req, res) => {
     const ok = _planJob.stop(); if (ok) console.log(`[mcmql] SF 立ち上げの試しを止めます by ${me(req)}`);
-    res.json({ ok: true, stopping: ok, job: _planJob.state() });
+    //   作りかけで消えて、作り直しを待っているもの（夜の窓が開くのを待っている）も取り消す
+    const waiting = !!_resume; if (waiting) { _resume = null; await planMarkDel().catch(() => {}); console.log(`[mcmql] SF 立ち上げの試しの作り直しを取り消しました by ${me(req)}`); }
+    res.json({ ok: true, stopping: ok, cancelledResume: waiting, job: _planJob.state() });
   }));
   // 要確認の業種を決める（言葉ごと＝同じ言葉のリードにまとめて効く／リードごと）。SF には書かない。業種が SF の選択肢に無いものは断る
   app.post("/api/mccall/sf-launch/fix", adminOnly(async (req, res) => {
     const items = Array.isArray((req.body || {}).items) ? req.body.items : [];
+    await planRestore().catch(() => {});
     const lp = (_planJob.last() || {}).plan;
     const okSet = lp && lp.industries && lp.industries.length ? new Set(lp.industries) : null;
     const bad = items.filter((x) => x && x.industry && okSet && !okSet.has(String(x.industry)));
@@ -724,7 +839,8 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     const owner = await sfActor(req);
     _plan_reset();
     //   夜の窓（21時〜朝7時）の中ならすぐ始める。昼に押されたら控えて、夜に始める
-    const r = await launchRequest(owner, { by: `手で実行（${me(req)}）`, max: (req.body || {}).max });
+    //   force=1（確かめたうえで業務時間中に今すぐ）で通ってきたものは、控えずにそのまま始めて最後まで回す
+    const r = await launchRequest(owner, { by: `手で実行（${me(req)}）`, max: (req.body || {}).max, ...(nightForced(req) ? { windowOpen: () => true } : {}) });
     res.json({ ok: true, ...r, window: launchState().window });
   }));
   // 途中で止める（いま作っている1件が終わったところで止まる。作ったリードはそのまま）

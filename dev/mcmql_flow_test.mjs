@@ -7,6 +7,7 @@
 //   4. SF 立ち上げの試し：SF の Mochica リード・取引先と重複を確かめ、結びつける・取引先だけ・要確認・作る を分ける。
 //      リード元（2026-12-02 オーナー決定）：BALES はリードごとのリード元を SF の選択肢に寄せ、寄せられない・空は「アウトバウンド」。CSV はリストのリード元、無ければ「アウトバウンド」。
 //      BALES の業種のタグ「【0831】大分類(小分類)」は、SF の業種が選択肢に無い値も書ける項目なら SF に入っている全角の値、そうでなければ今の選択肢に寄せる。
+//      試しの結果は DB に残り、サーバーが再起動しても読める（何分前の結果か・かかった時間つき）。作っている途中の再起動で消えた試しは、起動のあと自動で作り直す（2026-12-02）。
 //      実行は夜の窓（21時〜朝7時）の中だけ進む：昼に押すと控えになり、窓が開くと始まり、窓が閉じると止まって残りを次の夜に続ける。
 //      架電画面の「SF にリードを作る」と同じ決まり（業種は必須・コンバート済みのリードには結びつけない）（2026-11-27）。
 //      試しでは SF に1件も書かない（作る API が呼ばれない）。本番の実行は MCCALL_SF_LAUNCH=1 でなければ断る
@@ -451,6 +452,85 @@ await t("実行：昼に押すと控えになり SF には書かない。夜の�
     assert.equal(FAKE.calls.create, 3);
     out.push(`    （作った中身の見本：${JSON.stringify(FAKE.created[0].fields)}）`);
   } finally { delete process.env.MCCALL_SF_LAUNCH; FAKE.createOk = false; }
+});
+
+// ---------- 試しの結果を DB に残す・再起動のあと作り直す（2026-12-02 福井さん） ----------
+//   12/2 の夜、作っている途中のデプロイ（再起動）で試しが3回消えた。メモリの中の試しを忘れさせて（_planForgetForTest）、再起動と同じ状態を作って確かめる
+const NIGHT = await import(pathToFileURL(path.join(ROOT, "server", "mcnight.js")).href);   // サーバーと同じもの（時刻を差し替える）
+const getOwnerT = async () => "fake-operator@test.local";
+const storeRows = async () => Object.fromEntries((await q(`SELECT k, at, body, csv_gz IS NOT NULL AS csv FROM mc_sf_plan_store`)).rows.map((r) => [r.k, r]));
+await t("できた試しは DB に残り、再起動のあとも読める（件数・見本・CSV・何分前の結果か・段階ごとにかかった時間）。SF は読み直さない", async () => {
+  const p1 = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); await mq.planStoreIdle();
+  assert.equal(p1.restored, false); assert.equal(p1.resultAgeMin, 0);
+  assert.ok(p1.timing && p1.timing.totalSec >= 0, JSON.stringify(p1.timing));
+  const names = p1.timing.phases.map((x) => x.phase.replace(/（.*$/, ""));
+  for (const w of ["SF のレコードタイプと選択肢を読んでいます", "SF の Mochica リードを読んでいます", "SF の取引先を読んでいます", "SF の索引を作っています", "MOCHICALL のリードを読んでいます", "1件ずつ判定しています", "件数と見本をまとめています"])
+    assert.ok(names.includes(w), `段階「${w}」が無い：${names.join("／")}`);
+  const csv1 = (await call(A, "GET", "/api/mccall/sf-launch/plan?cached=1&format=csv", null, true)).text;
+  let st = await storeRows(); assert.ok(st.last && st.last.csv, "結果が DB に無い"); assert.ok(!st.building, "できたのに作りかけの印が残っている");
+  assert.equal(st.last.body.targets, p1.targets); assert.ok(!("rows" in st.last.body), "全件の行はまとめに入れない（CSV で持つ）");
+  // ---- 再起動（メモリの中の試しと索引が消える） ----
+  mq._planForgetForTest();
+  const idx0 = FAKE.calls.idxLead;
+  const p2 = await call(A, "GET", "/api/mccall/sf-launch/plan?cached=1");
+  assert.equal(p2.restored, true, "DB から戻した結果のはず"); assert.equal(typeof p2.resultAgeMin, "number"); assert.equal(p2.resultAt, new Date(st.last.at).toISOString());
+  assert.deepEqual(p2.count, p1.count); assert.equal(p2.targets, p1.targets); assert.deepEqual(p2.source.by, p1.source.by); assert.deepEqual(p2.timing, p1.timing);
+  assert.deepEqual((p2.samples.create || []).map((r) => r.company), (p1.samples.create || []).map((r) => r.company));
+  const csv2 = await call(A, "GET", "/api/mccall/sf-launch/plan?cached=1&format=csv", null, true);
+  assert.equal(csv2.status, 200); assert.equal(csv2.text, csv1, "再起動のあとの CSV が前と違う");
+  const bg = await call(A, "GET", "/api/mccall/sf-launch/plan?bg=1");
+  assert.equal(bg.ready, true); assert.equal(bg.restored, true); assert.equal(bg.job.restored, true); assert.equal(typeof bg.resultAgeMin, "number"); assert.equal(bg.started, false);
+  assert.equal(FAKE.calls.idxLead, idx0, "戻すだけなのに SF の索引を読み直した");
+  // 業種を決める（前の試しを使わない）と、DB に残した結果も消える（古い件数が再起動のあとに戻ってこない）
+  await call(A, "POST", "/api/mccall/sf-launch/fix", { items: [{ id: 999999, industry: "製造" }] }); await mq.planStoreIdle();
+  st = await storeRows(); assert.ok(!st.last, "前の試しを使わないのに DB に残っている");
+  await call(A, "POST", "/api/mccall/sf-launch/fix", { items: [{ id: 999999, industry: "" }] });
+  out.push(`    （かかった時間：${JSON.stringify(p1.timing)}）`);
+});
+await t("作っている途中に再起動したら、起動のあと自動で作り直す：夜の窓の外なら待ち、窓が開いたら始める。できたら印は消える", async () => {
+  mq._planForgetForTest();
+  const mark = (tries, by = "試験 管理者") => q(`INSERT INTO mc_sf_plan_store (k, at, body) VALUES ('building', now(), $1::jsonb) ON CONFLICT (k) DO UPDATE SET at = now(), body = EXCLUDED.body`,
+    [JSON.stringify({ by, fresh: true, owner: "fake-operator@test.local", startedAt: new Date().toISOString(), tries })]);
+  await mark(0);
+  const jst = (h) => new Date(Date.UTC(2026, 11, 2, h - 9, 0));
+  delete process.env.MCCALL_NIGHT_OFF;
+  try {
+    // 昼（12時）に起動：作り直さずに待つ
+    NIGHT._test.setNow(jst(12));
+    const idx0 = FAKE.calls.idxLead;
+    assert.equal(await mq.planBootCheck(getOwnerT), false);
+    assert.equal(FAKE.calls.idxLead, idx0, "昼なのに作り直した");
+    const rs = mq.planResumeState(); assert.equal(rs.waiting, true); assert.match(rs.note, /夜の窓が開いたら自動で作り直します/);
+    const bg = await call(A, "GET", "/api/mccall/sf-launch/plan?bg=1"); assert.equal(bg.resume.waiting, true); assert.equal(bg.started, false);
+    assert.ok((await storeRows()).building, "待っている間は、作りかけの印を残す（もう一度再起動しても忘れない）");
+    assert.equal(await mq.planResumeTick(getOwnerT), false, "昼の見回りで始めた");
+    // 夜（22時）：見回りで始まる
+    NIGHT._test.setNow(jst(22));
+    const k = await mq.planResumeTick(getOwnerT); assert.ok(k && k.run, "夜の窓が開いたのに始まらない");
+    const during = await call(A, "GET", "/api/mccall/sf-launch/plan?bg=1"); assert.match(during.job.by, /試験 管理者・再起動のあと自動で作り直し/);
+    const plan2 = await k.run; await mq.planStoreIdle();
+    assert.ok(plan2.targets > 0); assert.equal(FAKE.calls.idxLead, idx0 + 1, "索引から作り直すはず");
+    const st = await storeRows(); assert.ok(st.last && !st.building, JSON.stringify(Object.keys(st)));
+    assert.equal(mq.planResumeState(), null); assert.equal(await mq.planResumeTick(getOwnerT), false, "できたのに、もう一度始めた");
+    const after = await call(A, "GET", "/api/mccall/sf-launch/plan?bg=1"); assert.equal(after.ready, true); assert.equal(after.restored, false); assert.equal(after.resume, null);
+    // 夜に起動：待たずにすぐ作り直す。作り直した回数（tries）を印に残す
+    mq._planForgetForTest(); await mark(2);
+    const b = await mq.planBootCheck(getOwnerT); assert.ok(b && b.run, "夜なのにすぐ始まらない");
+    await mq.planStoreIdle(); const m = (await storeRows()).building; assert.ok(!m || m.body.tries === 3, JSON.stringify(m && m.body));
+    await b.run; await mq.planStoreIdle(); assert.ok(!(await storeRows()).building);
+    // 再起動が続いた（5回）：試しが重くて落ちているおそれがあるので、自動の作り直しをやめる
+    mq._planForgetForTest(); await mark(mq.PLAN_RESUME_MAX);
+    const idx1 = FAKE.calls.idxLead;
+    assert.equal(await mq.planBootCheck(getOwnerT), null); assert.equal(FAKE.calls.idxLead, idx1);
+    assert.match(mq.planResumeState().note, /自動の作り直しをやめました/); assert.ok(!(await storeRows()).building);
+    // 1日より前の印は作り直さない
+    mq._planForgetForTest(); await mark(0); await q(`UPDATE mc_sf_plan_store SET at = now() - interval '25 hours' WHERE k = 'building'`);
+    assert.equal(await mq.planBootCheck(getOwnerT), null); assert.ok(!(await storeRows()).building); assert.equal(FAKE.calls.idxLead, idx1);
+    // 待っている作り直しは、「止める」で取り消せる
+    mq._planForgetForTest(); await mark(0); NIGHT._test.setNow(jst(12)); await mq.planBootCheck(getOwnerT);
+    const sp = await call(A, "POST", "/api/mccall/sf-launch/plan/stop", {}); assert.equal(sp.cancelledResume, true);
+    assert.equal(mq.planResumeState(), null); assert.ok(!(await storeRows()).building);
+  } finally { NIGHT._test.setNow(null); process.env.MCCALL_NIGHT_OFF = "1"; }
 });
 
 console.log = quiet;

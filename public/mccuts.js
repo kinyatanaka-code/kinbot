@@ -304,6 +304,15 @@
     function pollSlow() { clearTimeout(timer); timer = setTimeout(async () => {
       try { st = await api("/api/mccall/sf-launch/status"); } catch {}
       if (el && el.isConnected) { draw(el); if (st && st.running) poll(); else if (st && st.queue) pollSlow(); } }, 60000); }
+    // 試しをいつ作ったか（日本時間）。何分前か・サーバーの再起動の前に作って残したものかも添える（2026-12-02）
+    const planWhen = (p) => { const d = new Date(p.resultAt || p.at); const t = isNaN(d) ? String(p.at || "").slice(0, 16).replace("T", " ") : d.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      const age = p.resultAgeMin == null ? "" : p.resultAgeMin < 1 ? "・いま作った" : p.resultAgeMin < 90 ? `・${nf(p.resultAgeMin)}分前` : `・${nf(Math.round(p.resultAgeMin / 60))}時間前`;
+      return `${t}${age}${p.restored ? "（サーバーの再起動の前に作って残した結果）" : ""}`; };
+    // かかった時間（合計と、長かった段階を上から3つ）
+    const planTiming = (p) => { const tm = p.timing; if (!tm || tm.totalSec == null) return "";
+      const sec = (s) => (s >= 90 ? `${nf(Math.round(s / 6) / 10)}分` : `${nf(Math.round(s))}秒`);
+      const top = (tm.phases || []).slice().sort((a, b) => b.sec - a.sec).slice(0, 3).filter((x) => x.sec >= 1).map((x) => `${esc(String(x.phase).replace(/（.*$/, ""))} ${sec(x.sec)}`).join("・");
+      return `・作るのに ${sec(tm.totalSec)}${top ? `（${top}）` : ""}`; };
     const curHtml = (c, title) => !c ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(c.phase || "")}
       ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
       ${c.total ? `<div class="bl-bar"><i style="width:${Math.min(100, Math.round((c.created + c.failed) / c.total * 100))}%"></i></div>` : ""}
@@ -337,8 +346,9 @@
       const s1 = st || L; const lk = (st && st.link) || {};
       const win = s1.window || L.window || {}; const que = s1.queue || null;
       box.innerHTML = `${head}
-        <div class="ct-row"><span class="mc-note">試し：${esc(String(plan.at || "").slice(0, 16).replace("T", " "))}・対象 ${nf(plan.targets)}件（SF に結びついていない MOCHICALL のリード）</span><span style="flex:1"></span>
+        <div class="ct-row"><span class="mc-note">試し：${esc(planWhen(plan))}・対象 ${nf(plan.targets)}件（SF に結びついていない MOCHICALL のリード）${planTiming(plan)}</span><span style="flex:1"></span>
           <button type="button" class="mt-btn ghost" data-lre ${busy || s1.running ? "disabled" : ""}>${busy ? "作り直しています…" : "試しを作り直す"}</button><a class="mt-btn ghost" href="/api/mccall/sf-launch/plan?format=csv" download>全件の CSV</a></div>
+        ${plan.resume && plan.resume.note ? `<div class="mc-note">${esc(plan.resume.note)}</div>` : ""}
         <div class="ct-lgrid">${rows || '<div class="mc-note">SF に立ち上げるリードはありません。</div>'}</div>
         ${nCreate ? `<div class="mc-note">作る ${nf(nCreate)}件の業種：${Object.entries(by).map(([k, v]) => `${esc(k)} ${nf(v)}件`).join("・")}。レコードタイプは必ず「Mochica（リード）」${plan.sf && plan.sf.recordType ? "" : '<b class="ct-lerr">（SF に見つからないので作れません）</b>'}。コンバート済み・アプローチ禁止の SF のリードには結びつけません。</div>` : ""}
         ${srcLine}
