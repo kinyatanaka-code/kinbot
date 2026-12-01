@@ -4,50 +4,38 @@
 //   ここは DB も Google も使わない文字づくりだけ（試験 dev/mcapomail_check.mjs で中身を確かめられるように）。
 
 export const APO_MAIL_SUBJECT = "【ご案内】お打ち合わせ日程について（{自社名}）";
-// 本文に「MOCHICA」は書かない（福井さんの決まり）。商品の説明は「弊社のサービス」と書く。
-//   書き出しは3通り：メールの日程調整から／電話で取った人が送る／FS が送る（ほかの人が取ったアポの下書き）
-export const APO_MAIL_BODY = `{会社名}
-{お客様名}様
-
-いつも大変お世話になっております。
-{名乗り}でございます。
-
-{お礼の書き出し}
-またお打ち合わせのお時間をいただき、
-誠にありがとうございました。
-
-{担当の紹介}
-
-それでは、お打ち合わせの日程につきまして、
-下記のとおりご案内いたします。
-
-【日時】{商談日時}
-【形式】Web会議（Zoom）
-{ZoomURL}
-
-当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、
-弊社のサービスがどのようにお役立ちできるか、
-具体的にご案内させていただければと存じます。
-
-{お客様名}様にとって少しでも有意義なお時間となるよう準備してまいります。
-ご不明点などございましたら、お気軽にご連絡ください。
-
-{お客様名}様とお話しできることを心より楽しみにしております。
-当日はどうぞよろしくお願いいたします。
-
-{署名}`;
+// 本文は福井さんが渡したテンプレートのまま（2026-12-01「このテンプレートを崩さずに適応して」）。言い回し・改行・空行を変えない。
+//   段落の間は空行2つ、署名の中の区切りは空行4つ（渡されたとおり）。本文に「MOCHICA」は書かない。
+//   段落ごとに持ち、中身が空になった段落（FS が自分で取ったアポの「当日は〜が担当」など）は、前後の空行ごと消す
+//   （1行だけ消すと空行が4つ続いて、型が崩れるため）。
+//   書き出しは3通り：電話で取った人が送る／メールの日程調整から／FS が送る（ほかの人が取ったアポの下書き）
+export const APO_MAIL_GAP = "\n\n\n";
+export const APO_MAIL_PARAS = [
+  ["{会社名}", "{お客様名}様"],
+  ["いつも大変お世話になっております。", "{名乗り}でございます。"],
+  ["{お礼の書き出し}", "誠にありがとうございました。"],
+  ["{担当の紹介}"],
+  ["それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。"],
+  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{FSの携帯}"],
+  ["当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。"],
+  ["少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。"],
+  ["{署名}"],
+].map((lines) => lines.join("\n"));
 
 // 部署の電話（みんな共通）。2行目には本人の携帯を入れる（登録が無ければ2行目は出さない）
 export const MC_DEPT_TEL = "03-6756-0421";
 
-// {キー} を埋める。中身が空になった差し込みだけの行は消す（{担当の紹介} が無いときに空行が残らないように）
+// {キー} を埋める。差し込みだけの行が空になったら、その行を消す（{FSの携帯} が無い人は行ごと出さない）
 export function fillApoMail(tpl, vars) {
-  const lines = String(tpl).split("\n").flatMap((line) => {
+  return String(tpl).split("\n").flatMap((line) => {
     const keys = [...line.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).filter((k) => k in vars);
     const t = line.replace(/\{([^{}]+)\}/g, (w, k) => (k in vars ? String(vars[k] ?? "") : w));
     return keys.length && !t.trim() ? [] : [t];
-  });
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }).join("\n");
+}
+// 本文：段落を埋めて、空になった段落を消してから、空行2つでつなぐ
+export function fillApoBody(vars, paras = APO_MAIL_PARAS) {
+  return paras.map((p) => fillApoMail(p, vars)).filter((p) => p.trim()).join(APO_MAIL_GAP);
 }
 
 // ---- フリガナ → ローマ字（ヘボン式・パスポートの書き方。コウジ → Koji のように長い音は書かない）----
@@ -97,25 +85,27 @@ export function kanjiName(name, sei = "") {
 // 電話番号は数字とハイフンだけにする（署名に変な文字が入らないように）
 const telText = (t) => String(t || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
 
-// 署名（福井さんが渡した MOCHICA 事業部の型）。名前・ローマ字・メール・携帯を送る本人のものに置き換える
+// 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行4つ・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
+//   名前・ローマ字・メール・携帯だけを送る本人のものに置き換える
+const SIG_GAP = ["", "", "", ""];
 export function apoMailSig({ name = "", sei = "", romaji = "", email = "", mobile = "" } = {}) {
   const nm = kanjiName(name, sei), ro = String(romaji || "").trim(), mb = telText(mobile);
   return [
     "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
     "□LINEでコミュニケーションがとれる新しい採用管理ツール",
     "MOCHICA　https://official.mochica.jp/",
-    "",
-    "□最新の新卒採用情報を　新卒採用担当者のための総合情報サイト",
+    ...SIG_GAP,
+    "□最新の新卒採用情報を　新卒採用担当者のための総合情報サイト　",
     "新卒WATCH　https://shinsotsu-watch.com",
-    "",
+    ...SIG_GAP,
     "□私たちのサービス",
     "サービスの詳細　https://www.neo-career.co.jp/service_category/newgrad/",
-    "",
+    ...SIG_GAP,
     "■Neo Career ━━━━━━━━━━━━━━━━━━━━━━━━━━■",
     "株式会社ネオキャリア",
     "事業開発本部　MOCHICA事業部",
     ro ? `${nm}/${ro}` : nm,
-    "",
+    ...SIG_GAP,
     `E-mail：${email}`,
     "URL：http://www.neo-career.co.jp",
     `Phone：${MC_DEPT_TEL}`,
@@ -124,21 +114,30 @@ export function apoMailSig({ name = "", sei = "", romaji = "", email = "", mobil
   ].join("\n");
 }
 
+// 商談の日時「12月9日(水) 9:00〜9:45」（渡されたテンプレートのとおり、時は 0 を付けない）
+export function apoWhenText(start, end) {
+  const j = (d) => new Date(new Date(d).getTime() + 9 * 3600e3);
+  const hm = (d) => { const x = j(d); return `${x.getUTCHours()}:${String(x.getUTCMinutes()).padStart(2, "0")}`; };
+  const s = j(start);
+  return `${s.getUTCMonth() + 1}月${s.getUTCDate()}日(${"日月火水木金土"[s.getUTCDay()]}) ${hm(start)}〜${end ? hm(end) : ""}`;
+}
+
 // 件名と本文を作る。
 //   sender：送る人（{ nanori, sei, company, name, romaji, email, mobile }）
 //   who：  "setter"＝アポを取った人が送る（自動送信）／"fs"＝担当 FS が送る（下書き）
 //   fsSei：担当 FS の名字（取った人が送るとき「当日は、弊社の○○が担当」）。setterSei：取った人の名字（FS が送るとき）
-export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "" }) {
-  const thanks = byMail ? "お忙しいところ弊社からのメールをご確認いただきありがとうございます。"
+//   fsMobile：担当 FS の社用携帯（Zoom の URL の下に書く。登録が無ければ行ごと出さない）
+export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "", fsMobile = "" }) {
+  const thanks = byMail ? "お忙しいところ弊社からのメールをご確認いただき、"
     : who === "fs" && setterSei && !sameAsFs ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、";
   const intro = sameAsFs ? "" : who === "setter" ? (fsSei ? `当日は、弊社の${fsSei}が担当させていただきます。` : "")
     : setterSei ? `当日は、${setterSei}に代わりまして私が担当させていただきます。` : "";
   const vars = {
     "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.nanori || "株式会社ネオキャリア", "自社名": sender.company || "株式会社ネオキャリア",
-    "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room,
+    "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room, "FSの携帯": telText(fsMobile),
     "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
   };
-  return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoMail(APO_MAIL_BODY, vars) };
+  return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoBody(vars) };
 }
 // 本文のうち署名より上（「MOCHICA を書かない」を確かめる範囲）
 export const bodyAboveSig = (t) => String(t || "").split("■ Information")[0];

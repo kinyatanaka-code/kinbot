@@ -89,7 +89,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, romajiName, bodyAboveSig } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -5091,7 +5091,6 @@ export function registerMcCall(app, deps) {
   //     それ以外 … 担当 FS の Gmail に下書き（11-30 からの動き。FS が中身を見て送る）
   //   自動で送れないとき（取った人の Gmail がつながっていない・FS の会議室 URL が無い・宛先が無い）は送らずに、FS の下書きに回す
   //   （URL の無いメールや、宛先の分からないメールを先方に出さないため）
-  const apoWhen = (start, end) => { const j = new Date(start.getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}月${j.getUTCDate()}日(${"日月火水木金土"[j.getUTCDay()]}) ${hhmm(start)}〜${end ? hhmm(end) : ""}`; };
   // 会議室 URL が無いときに本文へ入れる目印。下書きなので、FS が開いたときに一目で気づけるようにする
   const NO_ROOM = "【ここに Zoom の URL を入れてください（設定 → 登録リンク に会議室 URL が登録されていません）】";
   // 宛先：アポのヒアリングで本人に確かめたメール（apoContact）を先に。無ければ資料送付・日程調整メールと同じ順
@@ -5107,8 +5106,10 @@ export function registerMcCall(app, deps) {
   async function apoMailParts(g, fs, { person, start, end, setter, from, who, room }) {
     const [s, other] = await Promise.all([senderOf({ user: from, headers: {} }),
       who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null)]);
+    // Zoom の URL の下に担当 FS の社用携帯（「自分の署名・名乗り」の携帯）を書く（2026-12-01 福井さんのテンプレート）。FS が送るときは送る本人の携帯
+    const fsMobile = who === "fs" ? s.mobile : other ? other.mobile : "";
     return apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
-      fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhen(start, end), room });
+      fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
   }
   async function apoGuideDraft(g, fs, { person, email, start, end, setter }) {
     if (!(await googleConnected(fs.email).catch(() => false))) return { ok: false, err: `${fs.name}さんの Google 連携がありません` };

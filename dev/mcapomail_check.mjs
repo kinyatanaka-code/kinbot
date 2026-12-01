@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { perf, rowsOf } from "./mcperf.mjs";
-import { apoMailText, apoMailSig, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL } from "../server/mcapomail.js";
+import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL } from "../server/mcapomail.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
@@ -25,62 +25,74 @@ async function t(name, fn) { await fn(); ok++; console.log("ok", name); }
 
 const ADACHI = { nanori: "株式会社ネオキャリアの足立", sei: "足立", company: "株式会社ネオキャリア", name: "足立 瞬弥", romaji: "Shunya　Adachi", email: "adachi@example.com", mobile: "080-1111-2222" };
 const SAITO = { nanori: "株式会社ネオキャリアの齊藤", sei: "齊藤", company: "株式会社ネオキャリア", name: "齊藤 玲耶", romaji: "", email: "saito@example.com", mobile: "" };
-const base = { company: "株式会社エーシーエ設計", person: "黒柳", when: "12月9日(水) 09:00〜09:45", room: "https://zoom.us/j/123" };
+const base = { company: "株式会社エーシーエ設計", person: "黒柳", when: "12月9日(水) 9:00〜9:45", room: "https://zoom.us/j/123", fsMobile: "090-3333-4444" };
 const V = {
   setter: apoMailText({ ...base, sender: ADACHI, who: "setter", fsSei: "齊藤" }),
   setterMail: apoMailText({ ...base, sender: ADACHI, who: "setter", fsSei: "齊藤", byMail: true }),
   fsSelf: apoMailText({ ...base, sender: SAITO, who: "setter", sameAsFs: true }),
   fsDraft: apoMailText({ ...base, sender: SAITO, who: "fs", setterSei: "足立" }),
 };
+// 福井さんが渡したテンプレート（2026-12-01「このテンプレートを崩さずに適応して」）に、見本の値を入れたもの。1字・1行も違わないこと
+const GAP4 = ["", "", "", ""];
+const EXPECT = [
+  "株式会社エーシーエ設計", "黒柳様", "", "",
+  "いつも大変お世話になっております。", "株式会社ネオキャリアの足立でございます。", "", "",
+  "先ほどはお電話にご対応いただき、", "誠にありがとうございました。", "", "",
+  "当日は、弊社の齊藤が担当させていただきます。", "", "",
+  "それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。", "", "",
+  "【日時】12月9日(水) 9:00〜9:45", "【形式】Web会議（Zoom）", "https://zoom.us/j/123", "090-3333-4444", "", "",
+  "当日は、黒柳様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。", "", "",
+  "少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。", "", "",
+  "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
+  "□LINEでコミュニケーションがとれる新しい採用管理ツール",
+  "MOCHICA　https://official.mochica.jp/", ...GAP4,
+  "□最新の新卒採用情報を　新卒採用担当者のための総合情報サイト　",
+  "新卒WATCH　https://shinsotsu-watch.com", ...GAP4,
+  "□私たちのサービス",
+  "サービスの詳細　https://www.neo-career.co.jp/service_category/newgrad/", ...GAP4,
+  "■Neo Career ━━━━━━━━━━━━━━━━━━━━━━━━━━■",
+  "株式会社ネオキャリア",
+  "事業開発本部　MOCHICA事業部",
+  "足立　瞬弥/Shunya　Adachi", ...GAP4,
+  "E-mail：adachi@example.com",
+  "URL：http://www.neo-career.co.jp",
+  "Phone：03-6756-0421",
+  "               080-1111-2222",
+  "■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■",
+].join("\n");
 
-await t("1 本文（署名より上）に MOCHICA が無い（4通りとも）", () => {
+await t("1 渡されたテンプレートと1字も違わない（件名・本文・署名）", () => {
+  assert.equal(V.setter.subject, "【ご案内】お打ち合わせ日程について（株式会社ネオキャリア）");
+  if (V.setter.bodyText !== EXPECT) {
+    const a = V.setter.bodyText.split("\n"), b = EXPECT.split("\n"); const i = a.findIndex((x, k) => x !== b[k]);
+    assert.fail(`${i + 1} 行目が違う：\n作った：${JSON.stringify(a[i])}\n渡された：${JSON.stringify(b[i])}`);
+  }
+  assert.equal(apoWhenText(new Date("2026-12-09T00:00:00Z"), new Date("2026-12-09T00:45:00Z")), "12月9日(水) 9:00〜9:45", "時は 0 を付けない");
+  assert.equal(apoWhenText(new Date("2026-12-09T04:30:00Z"), new Date("2026-12-09T05:30:00Z")), "12月9日(水) 13:30〜14:30");
+});
+
+await t("2 ほかの3通りも型が崩れない・本文に MOCHICA が無い", () => {
   for (const [k, v] of Object.entries(V)) {
     assert.equal(/MOCHICA/i.test(bodyAboveSig(v.bodyText)), false, `${k} の本文に MOCHICA がある`);
     assert.equal(/MOCHICA/i.test(v.subject), false, `${k} の件名に MOCHICA がある`);
-    assert.ok(v.bodyText.includes("■ Information"), `${k} に署名が無い`);
+    const above = bodyAboveSig(v.bodyText);
+    assert.equal(/\n\n\n\n/.test(above), false, `${k}：本文の段落の間が空行2つより多い`);
+    assert.ok(above.endsWith("当日はどうぞよろしくお願いいたします。\n\n\n"), `${k}：署名の前は空行2つ`);
   }
-  assert.equal(V.setter.subject, "【ご案内】お打ち合わせ日程について（株式会社ネオキャリア）");
-  assert.ok(V.setter.bodyText.includes("弊社のサービスがどのようにお役立ちできるか"));
-  assert.ok(V.setter.bodyText.includes("【日時】12月9日(水) 09:00〜09:45\n【形式】Web会議（Zoom）\nhttps://zoom.us/j/123"));
-});
-
-await t("2 書き出しと「当日は〜が担当」の出し分け", () => {
   const b = (k) => V[k].bodyText;
-  assert.ok(b("setter").startsWith("株式会社エーシーエ設計\n黒柳様\n\nいつも大変お世話になっております。\n株式会社ネオキャリアの足立でございます。"));
-  assert.ok(b("setter").includes("先ほどはお電話にご対応いただき、") && b("setter").includes("当日は、弊社の齊藤が担当させていただきます。"));
-  assert.ok(b("setterMail").includes("お忙しいところ弊社からのメールをご確認いただきありがとうございます。"));
-  assert.equal(b("fsSelf").includes("当日は"), true, "本文の「当日は、黒柳様の…」はある");
+  assert.ok(b("setterMail").includes("お忙しいところ弊社からのメールをご確認いただき、\n誠にありがとうございました。"));
   assert.equal(/当日は、弊社の|代わりまして/.test(b("fsSelf")), false, "FS が自分で取ったら担当の紹介は無い");
-  assert.ok(/\n\nそれでは、お打ち合わせの日程/.test(b("fsSelf")) && !/\n\n\n/.test(b("fsSelf")), "紹介が無くても空行が重ならない");
-  assert.ok(b("fsDraft").includes("先ほどは弊社足立からのお電話にご対応いただき、") && b("fsDraft").includes("当日は、足立に代わりまして私が担当させていただきます。"));
+  assert.ok(b("fsSelf").includes("誠にありがとうございました。\n\n\nそれでは、"), "紹介の段落ごと消して、空行2つのまま");
+  assert.ok(b("fsDraft").includes("先ほどは弊社足立からのお電話にご対応いただき、\n誠にありがとうございました。") && b("fsDraft").includes("当日は、足立に代わりまして私が担当させていただきます。"));
+  const noMb = apoMailText({ ...base, fsMobile: "", sender: ADACHI, who: "setter", fsSei: "齊藤" }).bodyText;
+  assert.ok(noMb.includes("https://zoom.us/j/123\n\n\n当日は、黒柳様"), "FS の携帯が無ければ行ごと出さない");
   const noName = apoMailText({ ...base, person: "", sender: ADACHI, who: "setter", fsSei: "齊藤" });
   assert.ok(noName.bodyText.includes("\nご担当者様\n"), "担当者名が無ければ「ご担当者様」");
 });
 
-await t("3 署名：渡された型・本人の名前とメールと携帯・部署は事業開発本部 MOCHICA 事業部", () => {
+await t("3 署名：本人の名前とメールと携帯だけ置き換わる", () => {
   const sig = apoMailSig({ name: "山田 光治", sei: "山田", romaji: "Koji　Yamada", email: "yamada@example.com", mobile: "080-4660-2095" });
-  assert.equal(sig, [
-    "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
-    "□LINEでコミュニケーションがとれる新しい採用管理ツール",
-    "MOCHICA　https://official.mochica.jp/",
-    "",
-    "□最新の新卒採用情報を　新卒採用担当者のための総合情報サイト",
-    "新卒WATCH　https://shinsotsu-watch.com",
-    "",
-    "□私たちのサービス",
-    "サービスの詳細　https://www.neo-career.co.jp/service_category/newgrad/",
-    "",
-    "■Neo Career ━━━━━━━━━━━━━━━━━━━━━━━━━━■",
-    "株式会社ネオキャリア",
-    "事業開発本部　MOCHICA事業部",
-    "山田　光治/Koji　Yamada",
-    "",
-    "E-mail：yamada@example.com",
-    "URL：http://www.neo-career.co.jp",
-    "Phone：03-6756-0421",
-    "               080-4660-2095",
-    "■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■",
-  ].join("\n"));
+  assert.ok(sig.includes("\n山田　光治/Koji　Yamada\n\n\n\n\nE-mail：yamada@example.com\n") && sig.endsWith("Phone：03-6756-0421\n               080-4660-2095\n■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■"));
   const noMb = apoMailSig({ name: "齊藤 玲耶", email: "saito@example.com" });
   assert.ok(noMb.includes(`Phone：${MC_DEPT_TEL}\n■ ━`), "携帯が無ければ2行目なし");
   assert.ok(noMb.includes("\n齊藤　玲耶\n"), "ローマ字が無ければ漢字の名前だけ（/ を付けない）");
