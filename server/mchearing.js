@@ -129,6 +129,37 @@ export function hearingLines(h, choices) {
   return HEAR_ITEMS.filter((it) => shown(it, h)).map((it) => { const v = valueText(it, h, choices); return v ? `${it.no ? `${it.no} ` : ""}${it.label}：${v}` : ""; }).filter(Boolean);
 }
 
+// SF の商談の「顧客の現状」に入れる文（2026-12-01 福井さん「このフォーマットに従って」）。
+//   ■基本情報／■検討時期／■〇卒採用状況（Must）／■〇卒（できれば）／■LINEやATSの利用／■アポの経緯／■担当者情報 の決まった形。
+//   聞けていない欄は「不明」にせず空のまま出す（見本どおり。どこを聞けていないかが FS に分かるように、行は消さない）。
+//   見本に欄の無い項目（予算・採用対象など）は、聞けたものだけ ■その他 に足す（せっかく聞いた答えを落とさないため）。
+//   卒年は、アポを取った日で決める（4月から翌年卒が「今の卒年」。12月なら27卒が今・28卒が次）。
+//   検討時期は ④ 次卒の選考開始予定時期（SF の「検討開始時期」と同じ欄として聞いているもの）を使う。
+export function apoStatusText({ h = {}, person = "", email = "", tel = "", start = null, mins = 60, at = null }, choices) {
+  const v = (k) => { const it = BY_K.get(k); return (it && valueText(it, h || {}, choices)) || ""; };
+  const tz = (d, o) => Object.fromEntries(new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hourCycle: "h23", ...o }).formatToParts(d).map((x) => [x.type, x.value]));
+  let when = "";
+  if (start && !isNaN(new Date(start))) {
+    const s = new Date(start), e = new Date(s.getTime() + (Number(mins) || 60) * 60e3);
+    const a = tz(s, { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" }), b = tz(e, { hour: "2-digit", minute: "2-digit" });
+    when = `${a.month}/${a.day}（${a.weekday}）${a.hour}:${a.minute}〜${b.hour}:${b.minute}`;
+  }
+  const base = tz(at && !isNaN(new Date(at)) ? new Date(at) : new Date(), { year: "numeric", month: "numeric" });
+  const cur = ((Number(base.month) >= 4 ? Number(base.year) + 1 : Number(base.year)) % 100), next = (cur + 1) % 100;
+  const extra = [["priority", "提案の優先課題"], ["budget3m", "3カ月以内の導入予算"], ["budgetYear", "想定年間採用予算"], ["budgetWhen", "予算検討時期"], ["need_who", "採用対象"], ["cond", "採用条件"], ["soon", "直近採用時期"], ["soonWhy", "直近採用の理由"], ["note", "備考"]]
+    .map(([k, l]) => [l, v(k)]).filter(([, x]) => x);
+  return [
+    "■基本情報", `担当者名：${person || ""}`, `メールアドレス：${email || ""}`, `電話番号：${tel || ""}`, `商談日程：${when}`, "",
+    "■検討時期", v("when"), "",
+    `■${cur}卒採用状況（Must）`, `・採用目標人数：${v("target")}`, `・内定承諾人数：${v("hired")}`, `・接触人数：${v("contact")}`, `・${cur}卒の課題：${v("need_pains")}`, "",
+    `■${next}卒（できれば）`, `・母集団形成手法：${v("source")}`, `・選考開始時期：${v("when")}`, "",
+    "■LINEやATSの利用", `・採用管理ツール：${v("ats")}`, `・採用管理ツールのLINE連携：${v("atsLine")}`, `・採用活動でのLINE利用：${v("line")}`, `・LINEの印象：${v("lineImage")}`, `・SNS利用の制限：${v("snsLimit")}`, "",
+    "■アポの経緯", v("why"), "",
+    "■担当者情報", `・役職：${v("role")}`, `・性別：${v("gender")}`, `・雰囲気：${v("mood")}`,
+    ...(extra.length ? ["", "■その他", ...extra.map(([l, x]) => `・${l}：${x}`)] : []),
+  ].join("\n");
+}
+
 // ---- ヒアリングのメール（電話で聞ききれなかったことを、メールで答えてもらう） ----
 export const MAIL_ITEMS = HEAR_ITEMS.filter((it) => it.mail !== false);
 // 最初にチェックを入れておく項目：必須でまだ聞けていないもの（出し分けの条件に合うものだけ）

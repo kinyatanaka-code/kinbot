@@ -79,7 +79,7 @@ import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KIN
 import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1か所で集める（SF・BALES・DOC のメールが画面に出なかったため。2026-11-24）
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
-import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoCheck, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
+import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, apoCheck, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -5547,17 +5547,14 @@ export function registerMcCall(app, deps) {
     console.log(`[mccall] 立ち上げの前にリード ${id} の担当者を直した：${upd.LastName != null ? `${cur.LastName || ""} ${cur.FirstName || ""} → ${upd.LastName} ${upd.FirstName}` : ""}${upd.Email ? ` メール → ${upd.Email}` : ""}`);
     return { ok: true, fixed: Object.keys(upd) };
   }
-  // 商談の「顧客の現状」に入れるヒアリング（2026-12-01 福井さん「顧客の現状が不適切なデータで埋められている」「ヒアリングを埋めるように」）。
-  //   前（11/30）は申請文（連絡先・日程つき、聞けていない欄は「不明」）を入れていたが、顧客の現状は「お客様の今の採用の様子」の欄なので、
-  //   電話で聞けたヒアリングの項目だけを入れる。担当者の名前・メール・電話は取引先責任者に入るので入れない。聞けていない項目は書かない。
-  //   ヒアリングは、このアポで聞いたものを使う（無いときだけ会社に残っている分。hearingLines と同じ考え方で、ほかの電話の古い答えをまぜない）
-  function apoHearingText(g, setterName) {
-    const h = { ...((g && (g.hearing || g.lead_hearing)) || {}) };
-    for (const it of HEAR_ITEMS) if (it.group === "basic") delete h[it.k];
-    const lines = hearingLines(h);
-    if (!lines.length) return "";
-    const d = g && g.created_at ? new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit" }).format(new Date(g.created_at)) : "";
-    return [`【MOCHICALL ヒアリング（${[d, setterName].filter(Boolean).join(" ")}）】`, ...lines].join("\n");
+  // 商談の「顧客の現状」に入れるヒアリング（2026-12-01 福井さん「顧客の現状が不適切なデータで埋められている」「ヒアリングを埋めるように」
+  //   「（■基本情報・■検討時期・■27卒採用状況（Must）…の）フォーマットに従って」）。書く形は mchearing.js の apoStatusText で決める。
+  //   ヒアリングは、このアポで聞いたものを使う（無いときだけ会社に残っている分。hearingLines と同じ考え方で、ほかの電話の古い答えをまぜない）。
+  //   担当者名・メールは apoContact（アポで本人に確かめた値を先に使う）、商談の長さは担当 FS の長さ（fsApoMin。齊藤さんは45分）
+  function apoHearingText(g, fs) {
+    const h = (g && (g.hearing || g.lead_hearing)) || {};
+    const { person, email } = apoContact(g);
+    return apoStatusText({ h, person, email, tel: clip(h.tel || g.phone || "", 40), start: g.apo_at, mins: fsApoMin(fs), at: g.created_at }, NEED_CHOICES);
   }
   // 「顧客の現状」の前にヒアリングを足す（2026-11-30 福井さん「前に足す」。入っている内容は消さない。同じ文が先頭にあれば足さない。
   //   聞けた項目が1つも無ければ何も書かない）
@@ -5698,7 +5695,7 @@ export function registerMcCall(app, deps) {
       if (made.accountId) await fill("取引先の所有者", () => sfUpdateRecord(owner, "Account", made.accountId, { OwnerId: fsUserId }));
       if (made.contactId) await fill("取引先責任者の所有者", () => sfUpdateRecord(owner, "Contact", made.contactId, { OwnerId: fsUserId }));
       await fill("初回商談対応者", () => setFirstFs(owner, opp.Id, f.fs.name, fsUserId));
-      await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoHearingText(g, setterName)));
+      await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoHearingText(g, f.fs)));
       const inst = String((conv && conv.instanceUrl) || "").replace(/\/+$/, "");
       const url = inst ? `${inst}/lightning/r/Opportunity/${opp.Id}/view` : "";
       const r = await save({ ok: true, oppId: opp.Id, oppName: opp.Name || oppName, stage: opp.StageName || "", accountId: after.ConvertedAccountId || "", url, ...plan, warn });
