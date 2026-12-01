@@ -5547,26 +5547,22 @@ export function registerMcCall(app, deps) {
     console.log(`[mccall] 立ち上げの前にリード ${id} の担当者を直した：${upd.LastName != null ? `${cur.LastName || ""} ${cur.FirstName || ""} → ${upd.LastName} ${upd.FirstName}` : ""}${upd.Email ? ` メール → ${upd.Email}` : ""}`);
     return { ok: true, fixed: Object.keys(upd) };
   }
-  // 商談の「顧客の現状」に入れるアポの申請文（2026-11-30 福井さん。DOC で使っている申請の書式に合わせ、FS が商談を開いて最初に読めるように）。
-  //   聞けていない項目は「不明」にする（空欄だと、聞いたのか聞いていないのか分からないため）
-  function apoAppText(g, setterName, team) {
-    const h = { ...((g && g.lead_hearing) || {}), ...((g && g.hearing) || {}) };
-    const it = (k) => HEAR_ITEMS.find((x) => x.k === k);
-    const v = (k) => { const x = it(k); return (x && valueText(x, h, NEED_CHOICES)) || ""; };
-    const t = (d, sec) => { if (!d) return ""; const p = Object.fromEntries(new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(d)).map((x) => [x.type, x.value])); return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}${sec ? `:${p.second}` : ""}`; };
-    const { person, email } = apoContact(g);
-    const ats = v("ats"), budget = [v("budget3m"), v("budgetYear") && `年間 ${v("budgetYear")}`].filter(Boolean).join("・");
-    const tm = /^ランダム/.test(team || "") ? "" : String(team || "").trim();   // 「ランダム→」は FS のチームなので申請者には付けない
-    const line = "ーーーーーーーーーーーーーーーーーーーーーーー";
-    return [line,
-      `申請日：${t(g.created_at, true)}`, `申請者：${[tm, setterName].filter(Boolean).join(" ")}`, `企業名：${g.company || "不明"}`,
-      `採用担当者：${person || "不明"}`, `電話番号：${clip(h.tel || g.phone || "", 40) || "不明"}`, `メールアドレス：${email || "不明"}`,
-      `日程：${t(g.apo_at, false) || "不明"}`, `採用人数：${v("target") || "不明"}`, `母集団形成：${v("source") || "不明"}`,
-      `管理方法：${ats ? `採用管理ツールを${ats}` : "不明"}`, `課題：${v("need_pains") || "不明"}`, `予算感：${budget || "不明"}`,
-      line].join("\n");
+  // 商談の「顧客の現状」に入れるヒアリング（2026-12-01 福井さん「顧客の現状が不適切なデータで埋められている」「ヒアリングを埋めるように」）。
+  //   前（11/30）は申請文（連絡先・日程つき、聞けていない欄は「不明」）を入れていたが、顧客の現状は「お客様の今の採用の様子」の欄なので、
+  //   電話で聞けたヒアリングの項目だけを入れる。担当者の名前・メール・電話は取引先責任者に入るので入れない。聞けていない項目は書かない。
+  //   ヒアリングは、このアポで聞いたものを使う（無いときだけ会社に残っている分。hearingLines と同じ考え方で、ほかの電話の古い答えをまぜない）
+  function apoHearingText(g, setterName) {
+    const h = { ...((g && (g.hearing || g.lead_hearing)) || {}) };
+    for (const it of HEAR_ITEMS) if (it.group === "basic") delete h[it.k];
+    const lines = hearingLines(h);
+    if (!lines.length) return "";
+    const d = g && g.created_at ? new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit" }).format(new Date(g.created_at)) : "";
+    return [`【MOCHICALL ヒアリング（${[d, setterName].filter(Boolean).join(" ")}）】`, ...lines].join("\n");
   }
-  // 「顧客の現状」の前に申請文を足す（2026-11-30 福井さん「前に足す」。入っている内容は消さない。同じ申請文が先頭にあれば足さない）
+  // 「顧客の現状」の前にヒアリングを足す（2026-11-30 福井さん「前に足す」。入っている内容は消さない。同じ文が先頭にあれば足さない。
+  //   聞けた項目が1つも無ければ何も書かない）
   async function prependOppStatus(owner, oppId, text) {
+    if (!text) return { ok: true, skipped: true };
     const id = idOnly(oppId);
     const cur = String((((await sfQuery(owner, `SELECT Client_Current_Status__c FROM Opportunity WHERE Id='${id}'`)).records || [])[0] || {}).Client_Current_Status__c || "");
     if (cur.startsWith(text)) return { ok: true, skipped: true };
@@ -5702,7 +5698,7 @@ export function registerMcCall(app, deps) {
       if (made.accountId) await fill("取引先の所有者", () => sfUpdateRecord(owner, "Account", made.accountId, { OwnerId: fsUserId }));
       if (made.contactId) await fill("取引先責任者の所有者", () => sfUpdateRecord(owner, "Contact", made.contactId, { OwnerId: fsUserId }));
       await fill("初回商談対応者", () => setFirstFs(owner, opp.Id, f.fs.name, fsUserId));
-      await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoAppText(g, setterName, f.team)));
+      await fill("顧客の現状", () => prependOppStatus(owner, opp.Id, apoHearingText(g, setterName)));
       const inst = String((conv && conv.instanceUrl) || "").replace(/\/+$/, "");
       const url = inst ? `${inst}/lightning/r/Opportunity/${opp.Id}/view` : "";
       const r = await save({ ok: true, oppId: opp.Id, oppName: opp.Name || oppName, stage: opp.StageName || "", accountId: after.ConvertedAccountId || "", url, ...plan, warn });
