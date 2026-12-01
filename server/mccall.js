@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
@@ -21,6 +21,12 @@ import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut } from "./db.js";
 import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
+// 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
+//   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
+//   SF のアプローチ禁止の種類・手で入れた禁止など、ほかの理由はこれまでどおり止める
+const csBanSkip = (lead, h) => !!h && !!lead && lead.src === "cust" && /^SF商談あり/.test(String(h.reason || ""));
+async function approachBanHitLead(lead, extra) { const h = await banHitLeadRaw(lead, extra); return csBanSkip(lead, h) ? null : h; }
+function approachBanHitLeadSync(lead, extra) { const h = banHitLeadSyncRaw(lead, extra); return csBanSkip(lead, h) ? null : h; }
 import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
@@ -2250,7 +2256,7 @@ export function registerMcCall(app, deps) {
     let added = 0, have = 0, banned = 0, notel = 0; const bannedEx = [];
     for (const { r, key } of pick) {
       const phone = clip(r.phone || telOf.get(companyKey(r.name)) || "", 40);
-      if (await approachBanHitLead({ company: r.name, phone })) { banned++; if (bannedEx.length < 5) bannedEx.push(r.name); continue; }
+      if (await approachBanHitLead({ src: "cust", company: r.name, phone })) { banned++; if (bannedEx.length < 5) bannedEx.push(r.name); continue; }
       if (!digits(phone)) notel++;
       const d = { "顧客の状態": ST[r.state] || "", "SF の担当": r.owner || "", "業種": r.industry || "", "従業員数": r.emp != null ? String(r.emp) : "", "所在地": [r.pref, r.city].filter(Boolean).join(" "),
         "取引開始": r.since || "", "次の更新": r.renew || "", "直近の受注": r.won ? `${r.won}（${r.wonType || ""}）` : "", "Web": r.web || "", "CSV の状態": (r.csvRow && r.csvRow.status) || "" };
