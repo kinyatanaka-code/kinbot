@@ -121,6 +121,7 @@ function clSortOptions(opts) {
 // 新規・過去・その他を選んだときだけ、その下に小さなタブでリストを並べる（上を広く使わないよう、1行ずつにぎゅっと）
 let _clFrames = {};   // リストID → new / past / other
 let _clKinds = {};    // リストID → リストの種類（新卒リスト・過去失注リストなど。管理画面のリスト別と同じ分け方）
+let _clOwnNew = new Set();   // 自分で作った自分だけのリスト（グループなし・配った分ではない。例：江田のリスト）。新規リストのタブに1つのリストとして出す（2026-12-01 田中さん「江田のリストだけ江田が見れるように 新規リストとして」）
 //   タブは「全てのリード・今日かける・新規リスト・過去失注リスト」の4つ（2026-11-29 田中さん「これで表示させて欲しい」）
 //   新規リスト／過去失注リストは、管理画面のリスト別と同じ種類で分ける（過去失注リスト＝過去失注、それ以外＝新規）
 const CL_CATS = [
@@ -136,6 +137,7 @@ function clCatOf(v) {
   if (["crosslost-now", "archive", "recycle"].includes(v)) return "past";
   //   新規・過去失注のタブの中は、リスト管理のリスト別と同じ種類（mk:種類）でまとめて出す。ひとつひとつのリストはタブに出さない（2026-11-29 田中さん）
   if (/^mk:/.test(String(v))) return String(v).slice(3) === "過去失注リスト" ? "past" : "new";
+  if (_clOwnNew.has(String(v))) return "new";
   return "hide";
 }
 function clCatLast(cat, v) {
@@ -229,7 +231,9 @@ async function loadLists() {
           .map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")
       : "") + specialOpt;
     if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
-    if (/^\d+$/.test(String(sel.value || "")) && [...sel.options].some((o) => o.value === "today")) sel.value = "today";   // ひとつひとつのリストはタブに出さないので、前に開いていたら「今日かける」へ
+    //   自分だけのリストかどうかを先に決める（ほかの人のリストは /api/calls/lists に来ないので、見えるのは作った本人だけ）
+    { const me = String(d.member || "").toLowerCase(); _clOwnNew = new Set(items.filter((x) => { const n = String(x.name || "").trim(); return !x.group_id && !x.hidden && !x.closed && me && String(x.作った人 || "").toLowerCase() === me && !/ - /.test(n) && !["アーカイブ", "リサイクル"].includes(n) && !n.startsWith("【ナーチャリング】"); }).map((x) => String(x.id))); }
+    if (/^\d+$/.test(String(sel.value || "")) && !_clOwnNew.has(String(sel.value)) && [...sel.options].some((o) => o.value === "today")) sel.value = "today";   // ひとつひとつのリストはタブに出さないので、前に開いていたら「今日かける」へ
     _clCounts = { all: items.reduce((s, x) => s + Number(x.残り || 0), 0) };
     _clCounts.box = boxN;
     //   今日の箱はタブに出さないので、最初に開くのもやめた（2026-11-29）
