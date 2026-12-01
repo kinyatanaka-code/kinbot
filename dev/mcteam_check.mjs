@@ -1,7 +1,7 @@
 // IS と FS のチーム（server/mcteam.js）の確かめ。使い方：node dev/mcteam_check.mjs
 //   取り違えると、同じチームの FS に渡るはずのアポが他チームへ行くので、「自分のチーム → 他チーム → 予定が重なっても自分のチーム」の順を見る
 import assert from "node:assert/strict";
-import { teamKey, teamLabel, teamOf, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "../server/mcteam.js";
+import { teamKey, teamLabel, teamShow, teamOf, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "../server/mcteam.js";
 
 let n = 0; const t = (name, fn) => { fn(); n++; console.log(`ok  ${name}`); };
 
@@ -9,6 +9,11 @@ t("チームの書き方の違いを同じチームにそろえる", () => {
   for (const v of ["餌取チーム", "餌取", " 餌取 チーム "]) assert.equal(teamKey(v), "餌取");
   for (const v of ["斎藤チーム", "齊藤", "斉藤チーム", "齋藤"]) assert.equal(teamKey(v), "斎藤");
   assert.equal(teamLabel("餌取"), "餌取チーム"); assert.equal(teamLabel(""), "");
+});
+t("見せるときは齊藤チーム（鍵は斎藤のまま・前に保存した札も直す）", () => {
+  assert.equal(teamLabel(teamKey("斉藤チーム")), "齊藤チーム");
+  for (const v of ["斎藤チーム", "ランダム→斎藤チーム", "齋藤チーム"]) assert.ok(teamShow(v).includes("齊藤チーム") && !/[斎斉齋]/.test(teamShow(v)), v);
+  assert.equal(teamShow("餌取チーム"), "餌取チーム"); assert.equal(teamShow(undefined), ""); assert.equal(teamShow("顧客リスト（CS）"), "顧客リスト（CS）");
 });
 t("名簿の既定のチーム（福井さん：餌取＝森・趙・重永・内藤／斎藤＝小賀坂・大沢・岩浪・足立）", () => {
   const T = (name) => teamOf({ email: "x@example.com", name }, []);

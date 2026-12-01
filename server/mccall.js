@@ -19,7 +19,7 @@ import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut } from "./db.js";
-import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
+import { teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
@@ -5903,7 +5903,7 @@ export function registerMcCall(app, deps) {
       const ct = apoContact(g);
       return { id: g.id, leadId: g.lead_id, company: g.company || "", person: ct.person, email: ct.email, phone: g.phone || "", sfLeadId: g.sf_lead_id || "",
         list: g.list_name || "", at: g.apo_at, gotAt: g.created_at, setter: names.get(caller) || caller, mine: caller === u,
-        fs: (f.fs && f.fs.name) || g.apo_who || "", fsEmail: (f.fs && f.fs.email) || "", fsMine: !!(f.fs && f.fs.email === u), team: f.team || "", canFs: canFs(g),
+        fs: (f.fs && f.fs.name) || g.apo_who || "", fsEmail: (f.fs && f.fs.email) || "", fsMine: !!(f.fs && f.fs.email === u), team: teamShow(f.team), canFs: canFs(g),
         memo: String(g.memo || "").slice(0, 400),
         // 通話の録音（FS が商談の前に聞けるように、札から開く）と担当者の印象（2026-12-01 第6段）。伏せたリストでも、取った本人と担当 FS は聞ける（mcblind.js）
         rec: !!(g.rec && g.rec.recId) && recAllowed({ blind: blindOn(g, viewer), caller, fsEmail: (f.fs && f.fs.email) || "", u }), imp: impText(g.imp),

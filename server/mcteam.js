@@ -28,7 +28,12 @@ export function teamKey(v) {
   const k = nz(v).replace(/チーム$/, "").replace(/[齊斉齋]/g, "斎");
   return k === RANDOM_TEAM ? "" : k;
 }
-export const teamLabel = (k) => (k ? `${k}チーム` : "");
+// 画面・予定・Chat に出す名前。鍵は異体字をそろえるため「斎藤」にしているが、ご本人の字は「齊藤」なので、見せるときは齊藤に戻す
+//   （2026-12-01 福井さん「齊藤チームの漢字が違う」）。鍵そのものは変えない（照合・くじの決まりがそのまま動くように）
+const TEAM_SHOW = { 斎藤: "齊藤" };
+export const teamLabel = (k) => (k ? `${TEAM_SHOW[k] || k}チーム` : "");
+// すでに保存してある札（前のアポの「斎藤チーム」「ランダム→斎藤チーム」）も、見せるときに直す
+export const teamShow = (s) => String(s || "").replace(/[斎斉齋]藤チーム/g, "齊藤チーム");
 
 // 名簿の既定のチーム（名前 → チームの鍵）。名簿の SF 名・Zoom 名・苗字だけの名前のどれでも引けるようにする
 function rosterTeams(roster = MCDASH_ROSTER) {
