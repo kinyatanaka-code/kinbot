@@ -2782,7 +2782,7 @@ function kxStageInfo(x) {
   const koDoneDate = !!koDay && (koDay < today0 || (koDay === today0 && !!x.kickoffPlan && String(x.kickoffPlan).slice(0, 10) === today0 && String(x.kickoffPlan) <= nowJ));
   const koNotDone = !koDoneDate && ((x.actions || []).some((a) => a.kind === "キックオフ未実施") || (x.label === "フォローMTG設定済" && !x.followDone));
   const koAct = (x.actions || []).find((a) => a.kind === "キックオフ未実施");
-  const koSet = !koNotDone || !!x.kickoffClear || (koAct && koAct.ko && koAct.ko !== "未設定");
+  const koSet = !koNotDone || !!x.kickoffClear || !!koDay || !!x.kickoffPlan || (koAct && koAct.ko && koAct.ko !== "未設定");   // キックオフの日が入っていれば「設定済み」（まだ実施前なら キックオフ未実施）
   // 初期費用なし（アチコチパースだけなど）は検収書が要らないので、検収書回収は飛ばして済みにする（2026-11-25 田中さん）
   const kenSkip = x.initFee === false;
   const kenReal = !!x.delivered || String(x.kenshuSt || x.kenshu || "").startsWith("回収済み") || x.kenshuSt === "対象外" || !!x.kenshuNa;
