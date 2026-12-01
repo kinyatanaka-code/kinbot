@@ -813,9 +813,45 @@
   async function changeStatus(v) {
     const T = S.lst; const id = S.d.lead.id; if (!T || T.leadId !== id || v === T.current) return;
     T.busy = true; drawLeft();
-    try { const j = await post(`/api/mccall/leads/${id}/sf-status`, { status: v, inbound: isInbound(id) ? S.inbound.id : null }); T.current = j.current; toast(`SF のリードの状況を「${j.current}」にしました${j.prev ? `（前は「${j.prev}」）` : ""}`); }
+    try {
+      const j = await post(`/api/mccall/leads/${id}/sf-status`, { status: v, inbound: isInbound(id) ? S.inbound.id : null });
+      if (j.need) { T.busy = false; if (S.d && S.d.lead.id === id) drawLeft(); stageNeedDialog(id, v, j); return; }
+      statusDone(T, j);
+    }
     catch (e) { toast(`リードの状況を変えられませんでした：${e.message}`); }
     T.busy = false; if (S.d && S.d.lead.id === id) drawLeft();
+  }
+  // 変えられたときの知らせ。SF の決まりで要る項目を埋めたときは、何を入れたかも出す（黙って SF の中身を変えないように）
+  function statusDone(T, j) {
+    T.current = j.current;
+    const f = (j.filled || []).map((x) => `${x.label}＝${String(x.value).slice(0, 20)}${x.src ? `（${x.src}）` : ""}`);
+    toast(`SF のリードの状況を「${j.current}」にしました${j.prev ? `（前は「${j.prev}」）` : ""}${f.length ? `。SF の決まりで要る項目を埋めました：${f.join("、")}` : ""}`);
+  }
+  // SF の入力規則で要る項目のうち、架電の記録・会社の情報で埋められなかったものだけを聞く（2026-12-01 福井さん）。
+  //   自動で決めた値も並べて、違っていたら直せるようにする。「入れて変える」で項目と状況を一緒に SF に書く
+  function stageNeedDialog(id, v, j, prev = {}) {
+    const T = S.lst; const label = ((T && T.options) || []).find((o) => o.value === v)?.label || v;
+    const input = (n, i) => {
+      const nm = `name="f${i}" data-api="${esc(n.api)}" data-type="${esc(n.type)}"`;
+      if (n.type === "picklist") return `<select class="mcc-sel" ${nm}><option value="">選んでください</option>${n.options.map((o) => `<option value="${esc(o.value)}" ${o.value === n.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
+      if (n.type === "multipicklist") { const on = new Set(String(n.value || "").split(";")); return `<div ${nm} style="display:flex;flex-wrap:wrap;gap:4px 10px;font-weight:600">${n.options.map((o) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" value="${esc(o.value)}" ${on.has(o.value) ? "checked" : ""} style="width:auto" />${esc(o.label)}</label>`).join("")}</div>`; }
+      if (n.type === "textarea") return `<textarea rows="2" ${nm}>${esc(n.value)}</textarea>`;
+      const t = n.type === "date" ? "date" : n.type === "datetime" ? "datetime-local" : ["double", "int", "percent", "currency"].includes(n.type) ? "number" : n.type === "email" ? "email" : n.type === "url" ? "url" : n.type === "phone" ? "tel" : "text";
+      return `<input type="${t}" ${nm} value="${esc(n.type === "datetime" ? String(n.value || "").slice(0, 16) : n.value)}" ${n.length ? `maxlength="${n.length}"` : ""} />`;
+    };
+    const rows = j.need.map((n, i) => `<label class="mcc-field">${esc(n.label)}${n.src ? `<small style="font-weight:600">${esc(n.src)}から自動で入れました。違っていたら直してください</small>` : ""}${input(n, i)}${n.why ? `<small style="font-weight:600;color:var(--c-muted)">SF の決まり：${esc(n.why)}</small>` : ""}</label>`).join("");
+    dialog(`「${label}」にするには入力が要ります`, "SF の決まり（入力規則）で、この項目が空だとリードの状況を変えられません。架電の記録と会社の情報で埋められなかった項目を入れてください。入れた値は状況と一緒に SF のリードに書きます。", "入れて変える", async (w) => {
+      const fills = { ...prev };   // 前の窓で入れた値も一緒に送る（送らないと、また同じ項目で断られるため）
+      for (const el of w.querySelectorAll("[data-api]")) {
+        const val = el.dataset.type === "multipicklist" ? [...el.querySelectorAll("input:checked")].map((c) => c.value).join(";") : el.value.trim();
+        if (!val) throw new Error(`「${el.closest(".mcc-field").firstChild.textContent}」を入れてください`);
+        fills[el.dataset.api] = el.dataset.type === "datetime" ? new Date(val).toISOString() : val;
+      }
+      const r = await post(`/api/mccall/leads/${id}/sf-status`, { status: v, fills, inbound: isInbound(id) ? S.inbound.id : null });
+      // 埋めたあとに別の決まりが出たら、その項目をもう一度聞く
+      if (r.need) { setTimeout(() => stageNeedDialog(id, v, r, fills), 0); return; }
+      if (S.lst && S.lst.leadId === id) { statusDone(S.lst, r); if (S.d && S.d.lead.id === id) drawLeft(); }
+    }, `<div style="display:grid;gap:10px;margin-top:10px">${rows}</div>`);
   }
   // SF のリードを作る・結びつける（2026-11-24 福井さん）。重複を作らないよう、SF に同じ会社の MOCHICA のリードがあれば先に見せる
   async function sfNewDialog() {

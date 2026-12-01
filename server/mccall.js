@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import { callbackBoard, callbackTiming } from "./mccallback.js";
 import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, mergeZoomDup, startZoomSync, spokenText, spokenData } from "./mchist.js";   // リードの過去アプローチを BALES・SF・Zoom Phone・DOC から集める（2026-11-20）
 import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMany, connectionInfo as sfConnInfo, describeObject, sfCreateRecord, sfUserIdByEmail,
-  convertLead, convertedLeadStatuses, findLeadField, createAccount, createContact, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote, salesforceConfigured, isConnected as sfIsConnected } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
+  convertLead, convertedLeadStatuses, findLeadField, createAccount, createContact, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote, salesforceConfigured, isConnected as sfIsConnected, sfValidationRules } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
 import { judgeHot } from "./mchot.js";
 import { heatOf } from "./mcheat.js";   // 熱いリードを架電画面のいちばん上に出す（2026-12-01 福井さん）
 import { needDigest, looksTemplate } from "./mcneed.js";   // ひと目での採用ニーズを、失注理由と採用の数字だけにする（2026-11-26 福井さん）
@@ -44,6 +44,7 @@ import { showableResearch, CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企�
 const balesNextWhy = (c, fb = "BALES で入れていた次のコールの予定") => (c?.next_comment ? `BALES 次回アクション：${c.next_comment}`.slice(0, 300) : c?.next_at ? fb : null);
 import { fetchPageText } from "./companyenrich.js";
 import { pickLeadStages, stageOf, stageCode, normCode, autoStage, LEAD_STAGES } from "./mcstage.js";   // リードの状況は基本の7つだけ出す（2026-11-24）
+import { writeStatusWithFill } from "./mcstagefill.js";   // SF の入力規則で断られたら空の項目を埋めて状況を書き直す（2026-12-01 福井さん）
 import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyOf, prefFromAddress, prefFromPhone } from "./mcseg.js";
 import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
@@ -1078,6 +1079,47 @@ export function registerMcCall(app, deps) {
       return done(sfErrText(e));
     }
   }
+  // リードの状況を SF に書く。SF の入力規則で断られたら、空の項目を埋めて書き直す（2026-12-01 福井さん「SF の仕様でステージ移動できないときに自動で埋めて移動」）。
+  //   埋める値は、このリードの新しい架電の記録（ヒアリング・断り理由・メモ）と会社の情報。日付の項目は今日。中身は mcstagefill.js。
+  //   項目の定義と入力規則は SF を何度も読まないよう控える（入力規則は1件ずつしか式を読めないので6時間、項目の定義は30分）。
+  //   どちらも断られたときに初めて読むので、ふつうに通るときの SF の呼び出しは今までと同じ1回
+  let _leadDesc = null, _leadRules = null;
+  async function leadDesc(owner) {
+    if (_leadDesc && Date.now() - _leadDesc.at < 30 * 60e3) return _leadDesc.v;
+    const v = await describeObject(owner, "Lead"); _leadDesc = { at: Date.now(), v }; return v;
+  }
+  function leadRules(owner) {
+    if (_leadRules && Date.now() - _leadRules.at < 6 * 3600e3) return _leadRules.p;
+    const p = sfValidationRules(owner, "Lead").catch((e) => { _leadRules = null; throw e; });
+    _leadRules = { at: Date.now(), p }; return p;
+  }
+  // 埋める値の候補。同じ項目は新しい架電の記録を使い、記録に無いものは会社の情報（担当者・電話・メール・Web など）から
+  async function stageKnown(leadId) {
+    const known = {};
+    const logs = (await P().query(`SELECT hearing, gate, reason, outcome, memo, created_at FROM mc_call_logs WHERE lead_id=$1 AND NOT undone ORDER BY id DESC LIMIT 5`, [leadId])).rows;
+    for (const g of logs) {
+      const day = new Date(new Date(g.created_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+      for (const p of planFills(fillCands(g), {}, { day })) if (p.send != null && p.send !== "" && !known[p.api]) known[p.api] = { value: p.send, src: `${day.slice(5).replace("-", "/")} の架電の記録` };
+    }
+    const L = (await P().query(`SELECT company, person, phone, info FROM mc_call_leads WHERE id=$1`, [leadId])).rows[0];
+    if (L) {
+      const I = L.info || {};
+      const b = leadFields({ company: L.company, person: L.person, phone: L.phone, email: I.email, web: I.web, title: I.title, industry: I.industry, address: I.address, pref: I.pref }, "");
+      delete b.RecordTypeId; if (!String(L.person || "").trim()) delete b.LastName;   // 担当者が分からないときに「ご担当者」を入れない
+      for (const [k, v] of Object.entries(b)) if (v && !known[k]) known[k] = { value: v, src: "会社の情報" };
+    }
+    return known;
+  }
+  async function writeLeadStatus(owner, leadId, sfId, status, { fills = {}, ask = true } = {}) {
+    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    return writeStatusWithFill(status, {
+      update: (f) => sfUpdateRecord(owner, "Lead", sfId, f),
+      describe: () => leadDesc(owner),
+      rules: () => leadRules(owner),
+      // 項目名は SF の項目の定義にあるものだけが来る（mcstagefill.js で絞っている）
+      readLead: async (apis) => ((await sfQuery(owner, `SELECT ${apis.join(", ")} FROM Lead WHERE Id='${sfId}'`)).records || [])[0] || {},
+    }, { known: () => stageKnown(leadId), fills, ask, today });
+  }
   // 架電の結果からリードの状況を自動で進める（2026-11-24 福井さん「架電後に自動でセールスステージも変更」）。
   //   どこまで進めるかは mcstage.js の autoStage（進めるだけで戻さない・99 は触らない）。
   //   コンバートでしか付けられない値（SF の LeadStatus で IsConverted）は書かない。失敗しても架電の記録と項目の書き込みは続ける
@@ -1088,9 +1130,11 @@ export function registerMcCall(app, deps) {
     try {
       const sv = await stageValues(owner); const val = sv.byCode.get(to);
       if (!val || sv.conv.has(val)) return;
-      await sfUpdateRecord(owner, "Lead", g.sf_lead_id, { Status: val });
-      await P().query(`UPDATE mc_call_logs SET sf_stage=$2 WHERE id=$1`, [g.id, { old: cur.Status || "", new: val }]);
-      console.log(`[mccall] 架電のあとリードの状況を進めた log=${g.id} ${cur.Status || "（空）"}→${val}`);
+      // SF の入力規則で断られたら、架電の記録・会社の情報で埋めて書き直す。埋められない項目があれば入力欄は出さずに理由を残す
+      const w = await writeLeadStatus(owner, g.lead_id, g.sf_lead_id, val, { ask: false });
+      const filled = (w.filled || []).map((x) => x.label);
+      await P().query(`UPDATE mc_call_logs SET sf_stage=$2 WHERE id=$1`, [g.id, { old: cur.Status || "", new: val, ...(filled.length ? { filled } : {}) }]);
+      console.log(`[mccall] 架電のあとリードの状況を進めた log=${g.id} ${cur.Status || "（空）"}→${val}${filled.length ? `（SF の決まりで要る項目を埋めた：${filled.join("・")}）` : ""}`);
       cur.Status = val; _sfCur.delete(g.sf_lead_id);
     } catch (e) {
       console.error("[mccall] リードの状況を進められませんでした", g.id, e.message);
@@ -3837,13 +3881,21 @@ export function registerMcCall(app, deps) {
     const cur = await sfCurrent(owner, r.lead.sf_lead_id, true);
     if (cur.IsConverted) return res.status(400).json({ error: "このリードは SF でコンバート済みなので、リードの状況は変えられません" });
     // 05：コンバートが SF で「取引の開始で付く値」になっていると、直接は書けずに断られる。そのときは理由が分かる言い方で返す
-    try { await sfUpdateRecord(owner, "Lead", r.lead.sf_lead_id, { Status: st }); }
-    catch (e) { if (stageOf(st)?.code === "05") return res.status(400).json({ error: `SF が「${st}」への変更を受け付けませんでした。コンバートは SF の「取引の開始」で行ってください（${String(e.message).slice(0, 80)}）` }); throw e; }
+    //   入力規則で断られたときは、空の項目を埋めて書き直す。埋められない項目が残れば何も書かずに need を返し、画面が入力欄を出す（2026-12-01 福井さん）
+    const leadId = parseInt(req.params.id, 10);
+    let w;
+    try { w = await writeLeadStatus(owner, leadId, r.lead.sf_lead_id, st, { fills: (req.body || {}).fills || {} }); }
+    catch (e) {
+      if (e.rule) return res.status(400).json({ error: e.message });
+      if (stageOf(st)?.code === "05") return res.status(400).json({ error: `SF が「${st}」への変更を受け付けませんでした。コンバートは SF の「取引の開始」で行ってください（${String(e.message).slice(0, 80)}）` }); throw e;
+    }
+    if (!w.ok) return res.json({ ok: false, need: w.need, why: w.why, status: st });
     _sfCur.delete(r.lead.sf_lead_id);
+    if (w.filled.length) console.log(`[mccall] リードの状況のために SF の決まりで要る項目を埋めた lead=${leadId} ${w.filled.map((x) => `${x.api}（${x.src}）`).join("・")} by ${me(req)}`);
     // リサイクル（89）にしたら今日から14日寝かせる。89 から外したら寝かせるのをやめる（2026-12-01 第2段）。失敗しても SF の変更は済んでいるので止めない
     await recycle.onStageSet(parseInt(req.params.id, 10), st, me(req)).catch((e) => console.error("[mcrecycle] リサイクルの印を付けられませんでした", e.message));
     console.log(`[mccall] リードの状況を変えた lead=${parseInt(req.params.id, 10)} ${cur.Status || "（空）"}→${st} by ${me(req)}`);
-    res.json({ ok: true, current: st, prev: cur.Status || "" });
+    res.json({ ok: true, current: st, prev: cur.Status || "", filled: w.filled });
   }));
   // ---- SF のリードと結びついていない会社を、架電画面から SF につなぐ（2026-11-24 福井さん「架電画面から SF リード新規作成」） ----
   //   リードの状況を変えられない・活動が SF に残らない、をその場でなくすため。
