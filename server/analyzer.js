@@ -186,15 +186,17 @@ export async function analyze({ transcript, prevSummary, repName, extraItems }) 
 // ユーザーフォロー（CS）の打ち合わせかどうか：題名で見分ける（商談履歴の「ユーザーフォロー」と同じ見分け方）
 export function isFollowMeetingTitle(t) { return /【ユ[/／]フォ】|ユーザーフォロー|キックオフ|フォローMTG|定例/.test(String(t || "")); }
 //   CS 用の要約の型（2026-11-30 皆葉さん「CS用プロンプトを追加してほしい」）。設定の summaryPromptCs があればそちらを使う
-export const CS_SUMMARY_PROMPT_DEFAULT = `この打ち合わせは、受注後のユーザーフォロー（CS）です。要約は、次の見出しの順に、それぞれ箇条書きでまとめてください（話に出なかった見出しは「なし」）。
-1. 要件整理（今日話した内容）
-2. 依頼事項の進捗確認
-3. 先方からの質問事項
-4. 弊社側からの回答
-5. 今後のスケジュール
-6. ご依頼事項（先方にお願いしたこと）
-7. 弊社対応事項（弊社がやること）
-8. NA（ネクストアクション：だれが・いつまでに・何を）`;
+//   2026-12-01 皆葉さん「先方への依頼事項と弊社側の対応事項、NA、話した内容をメインで要約してほしい」「再実行のたびに内容が変わる」：
+//   4つの見出しに絞り、毎回同じ並び・同じ書き方にする（温度も 0 にして、同じ商談なら同じ要約になるように）
+export const CS_SUMMARY_PROMPT_DEFAULT = `この打ち合わせは、受注後のユーザーフォロー（CS）です。要約は、次の4つをメインにまとめてください。
+【話した内容】今日の打ち合わせで話したこと・決まったこと・先方からの質問と弊社の回答（話の順に箇条書き）
+【ご依頼事項】先方にお願いしたこと（だれが・いつまでに・何を）
+【弊社対応事項】弊社がやること（だれが・いつまでに・何を）
+【NA】次回アクション（次回の日時と内容。決まっていなければ「未定」）
+書き方の決まり：
+・key_points には【話した内容】を、action_items には【ご依頼事項】【弊社対応事項】【NA】を、それぞれ各行の頭に見出しを付けて入れる（例「【ご依頼事項】先方：FAQの確認（12/18まで）」）
+・話に出なかったものは「なし」と書く。話していないことは書かない
+・毎回同じ見出し・同じ並びで書く。言い回しを変えたり、項目を足したりしない`;
 export async function getSummaryPromptCs() {
   try { const s = await getSettings(); const v = s && typeof s.summaryPromptCs === "string" ? s.summaryPromptCs.trim() : ""; return v || CS_SUMMARY_PROMPT_DEFAULT; } catch { return CS_SUMMARY_PROMPT_DEFAULT; }
 }
@@ -1378,7 +1380,7 @@ async function callOpenAICompat(system, user, maxTokens, { base, key, model, nam
     body: JSON.stringify({
       model,
       max_tokens: maxTokens,
-      temperature: 0.4,
+      temperature: json ? 0 : 0.4,
       ...(json ? { response_format: { type: "json_object" } } : {}),
       messages: [
         { role: "system", content: system },
@@ -1433,7 +1435,8 @@ async function callGeminiOnce(system, user, maxTokens, json = true, schema = nul
   if (!key) throw new Error("GEMINI_API_KEY が未設定です（Google AI Studio で発行）");
   const model = modelOverride || process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
-  const genConfig = { temperature: 0.4, maxOutputTokens: maxTokens };
+  //   JSON で項目を抜き出すときは温度 0（同じ材料なら同じ答えに。2026-12-01 皆葉さん「再実行するたびに内容が変わる」）
+  const genConfig = { temperature: json ? 0 : 0.4, maxOutputTokens: maxTokens };
   if (json) {
     genConfig.responseMimeType = "application/json";
     // スキーマが渡されていれば必須項目つきで強制（next_action/riskの省略などを防ぐ）
