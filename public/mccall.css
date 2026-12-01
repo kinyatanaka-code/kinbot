@@ -911,3 +911,47 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mca-recd div{margin-top:4px;padding:6px 10px;border-radius:10px;background:var(--c-bg);max-height:220px;overflow:auto;}
 .mca-recd p{margin:0 0 3px;white-space:pre-wrap;word-break:break-all;color:var(--c-ink);}
 @media (max-width:700px){.mca-grid.rec{grid-template-columns:1fr;}.mca-recn{flex-basis:96px;}}
+
+/* 2週間の空きの一覧表（2026-12-01 福井さん「空き日程をもう少し俯瞰で大きく見やすく」）。横＝日付・縦＝時刻、数字＝空いている FS の人数 */
+.mcc-slot-big{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--c-line);border-radius:6px;background:#fff;font:inherit;font-size:12px;font-weight:700;color:var(--c-deep);padding:4px 8px;cursor:pointer;white-space:nowrap;}
+.mcc-slot-big svg{width:14px;height:14px;}
+.mcc-slot-big:hover{border-color:var(--c-accent);}
+.mcc-sg{display:grid;grid-template-columns:34px repeat(var(--n),minmax(0,1fr));gap:3px;}
+.mcc-sg-corner{min-height:1px;}
+.mcc-sg-day{display:grid;justify-items:center;line-height:1.15;padding:2px 0 3px;border-radius:6px;}
+.mcc-sg-day b{font-size:12.5px;color:var(--c-ink);}
+.mcc-sg-day small{font-size:10.5px;color:var(--c-muted);font-weight:700;}
+
+.mcc-sg .wk{margin-left:6px;}
+.mcc-sg-hr{display:flex;align-items:center;justify-content:flex-end;padding-right:4px;font-size:11.5px;font-weight:700;color:var(--c-muted);}
+.mcc-sg-hr.noon{opacity:.6;}
+.mcc-sg-cell{position:relative;display:grid;place-items:center;align-content:center;min-width:0;height:30px;border:1px solid transparent;border-radius:7px;font:inherit;padding:0 2px;}
+.mcc-sg-cell.none{background:repeating-linear-gradient(135deg,#EEF3F4 0 4px,#F6F9FA 4px 8px);}
+button.mcc-sg-cell{cursor:pointer;color:var(--c-deep);}
+.mcc-sg-cell b{font-size:13px;font-weight:800;line-height:1;}
+.mcc-sg-cell.lv1{background:#E6F6F8;border-color:#CDEBEF;}
+.mcc-sg-cell.lv2{background:#A9E0E6;border-color:#8DD3DB;}
+.mcc-sg-cell.lv3{background:var(--c-accent);border-color:var(--c-accent);color:#fff;}
+.mcc-sg-cell[data-other="1"]{background:#fff;border:1px dashed var(--c-muted);color:var(--c-muted);}
+button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
+.mcc-sg-cell[aria-pressed="true"]{background:var(--c-deep);border-color:var(--c-deep);color:#fff;box-shadow:0 0 0 2px #fff inset;}
+.mcc-sg-pick{position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:#F2A93B;box-shadow:0 0 0 1.5px #fff;}
+.mcc-sg-legend{display:flex;flex-wrap:wrap;gap:2px 12px;margin:6px 0 0;font-size:11px;color:var(--c-muted);}
+.mcc-sg-legend span{display:inline-flex;align-items:center;gap:4px;}
+.mcc-sg-legend .mcc-sg-pick{position:static;}
+.mcc-sg-sw{display:inline-block;width:12px;height:12px;border-radius:3px;}
+.mcc-sg-sw.lv3{background:var(--c-accent);}
+.mcc-sg-sw.other{border:1px dashed var(--c-muted);background:#fff;}
+/* 「大きく見る」の窓：画面いっぱいに近い大きさで、枠の中に名前も出す */
+.mcc-dlg > div.mcc-sg-wrap{width:min(1180px,100%);padding:16px 20px;}
+.mcc-sg-wrap .mcc-slot-head h2{margin:0;font-size:17px;}
+.mcc-sg-wrap .mcc-slot-head h2 small{font-size:12px;color:var(--c-muted);font-weight:700;margin-left:6px;}
+.mcc-sg.big{grid-template-columns:44px repeat(var(--n),minmax(0,1fr));gap:5px;}
+.mcc-sg.big .mcc-sg-day b{font-size:15px;}
+.mcc-sg.big .mcc-sg-day small{font-size:12px;}
+.mcc-sg.big .mcc-sg-hr{font-size:13px;}
+.mcc-sg.big .mcc-sg-cell{height:54px;gap:2px;border-radius:9px;}
+.mcc-sg.big .mcc-sg-cell b{font-size:17px;}
+.mcc-sg.big .mcc-sg-cell small{max-width:100%;font-size:10.5px;font-weight:700;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mcc-sg.big .wk{margin-left:10px;}
+@media (max-width:760px){.mcc-sg.big .mcc-sg-cell small{display:none;}}

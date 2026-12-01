@@ -4914,7 +4914,12 @@ export function registerMcCall(app, deps) {
       if (s) out.push({ ...slotOut(s.t, s.free, members.length, team), week: d.week });   // 画面で「1週目・2週目」に分けて出すため
     }
     out.sort((a, b) => new Date(a.at) - new Date(b.at));
-    res.json({ ok: true, slots: out.slice(0, 12), ...teamInfo(members, team), cs, unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
+    // 2週間の空きの一覧表（2026-12-01 福井さん「空き日程をもう少し俯瞰で大きく見やすく」）。
+    //   おすすめの数枠だけでは、お客様に「ほかの日は？」と聞かれたときに答えられないため、同じ読み取り結果から全部の枠を返す（カレンダーを読み直さない）
+    const grid = days.map((d) => { const j = new Date(d.day + 9 * 3600e3);
+      return { md: `${j.getUTCMonth() + 1}/${j.getUTCDate()}`, dow: "日月火水木金土"[j.getUTCDay()], week: d.week,
+        cells: d.slots.map((s) => (s.free.length ? slotOut(s.t, s.free, members.length, team) : { at: new Date(s.t).toISOString(), freeN: 0 })) }; });
+    res.json({ ok: true, slots: out.slice(0, 12), grid, ...teamInfo(members, team), cs, unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
   }));
   // 選んだ1日の空き（30分きざみ・9〜19時・商談の長さ分まるごと空いている人）
   app.get("/api/mccall/slots/day", guard(async (req, res) => {

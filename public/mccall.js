@@ -1078,8 +1078,9 @@
     const d = S.d; if (!d) return; const f = S.f; const L = d.lead;
     const cs = choicesFor(); const P = phase();
     const ph = f.phone || (d.phones[0] && d.phones[0].number) || "";
-    // 日程の候補は担当者につながった時点から出す（結果を選ぶ前から、空いている日を言えるように）
-    const showSlots = P === "person" && (f.step === "reach" || f.step === "apo");
+    // 日程の候補は担当者につながった時点から出す（結果を選ぶ前から、空いている日を言えるように）。
+    //   結果を「検討」などにしたあとも出したままにする（話の途中で「来週なら」と言われても、すぐ空きを答えられるように。2026-12-01 福井さん）
+    const showSlots = P === "person";
     // 接続後は、日程と結果を中央に残し、通話中の作業は右のタブから開く。
     const stepLine = P === "person" ? `<button class="mcc-btn" id="mccBack" style="height:28px;padding:0 8px" aria-keyshortcuts="Backspace">${ICO.back}戻る</button><span class="crumb">担当者と話しています</span>`
       : `<button class="mcc-btn primary mcc-connect" id="mccConnect" aria-keyshortcuts="T">${ICO.person}担当者につながった<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">T</span></button>`;
@@ -1703,10 +1704,50 @@
   const slotUnreadHtml = (o) => o?.unread?.length
     ? `<p class="mcc-slot-status" title="${esc(o.unread.join("・"))}">カレンダー未確認 ${o.unread.length}人（空きに含めていません）</p>` : "";
 
+  // 2週間の空きの一覧表（2026-12-01 福井さん「空き日程をもう少し俯瞰で大きく見やすく」）
+  //   横に日付（2週間の平日）、縦に時刻（10〜17時の1時間枠）。数字は空いている FS の人数で、多いほど濃い緑。
+  //   おすすめの3枠だけだと、お客様に「ほかの日は？」と聞かれたときに答えられないため、全部を一目で見せる。
+  //   big＝「大きく見る」の窓の中。枠の中に空いている人の名前まで出す
+  function slotGridHtml(o, big) {
+    const days = o.grid || [];
+    const picks = new Set((o.slots || []).map((x) => x.at));
+    const max = Math.max(1, ...days.flatMap((d) => d.cells.map((c) => c.freeN || 0)));
+    const hours = (days[0]?.cells || []).map((c) => new Date(c.at).getHours());
+    // 週の区切り（月曜の前にすき間）。カレンダーと同じ見え方にして「来週の火曜」を探しやすくする
+    const wkOf = (d, i) => (i && d.dow === "月" ? " wk" : "");
+    const head = days.map((d, i) => `<div class="mcc-sg-day${wkOf(d, i)}"><b>${esc(d.md)}</b><small>${esc(d.dow)}</small></div>`).join("");
+    const rows = hours.map((h, r) => `<div class="mcc-sg-hr${h === 12 ? " noon" : ""}">${h}時</div>${days.map((d, i) => {
+      const x = d.cells[r]; const wk = wkOf(d, i);
+      if (!x || !x.freeN) return `<div class="mcc-sg-cell none${wk}" aria-hidden="true"></div>`;
+      const who = (x.free || []).join("・");
+      const lv = Math.min(3, Math.ceil((x.freeN / max) * 3));
+      const sel = S.f.apoAt === toLocalInput(x.at);
+      const label = `${x.md}（${x.dow}）${x.time} 空き：${who}${x.otherTeam ? "（他チーム）" : ""}`;
+      return `<button type="button" class="mcc-sg-cell lv${lv}${wk}" aria-pressed="${sel}" data-slot="${esc(x.at)}" data-who="${esc(who)}" data-other="${x.otherTeam ? "1" : ""}" title="${esc(label)}" aria-label="${esc(label)}">
+        ${picks.has(x.at) ? '<i class="mcc-sg-pick" aria-hidden="true"></i>' : ""}<b>${x.freeN}</b>${big ? `<small>${esc(who)}</small>` : ""}</button>`;
+    }).join("")}`).join("");
+    return `<div class="mcc-sg${big ? " big" : ""}" style="--n:${days.length}"><div class="mcc-sg-corner"></div>${head}${rows}</div>
+      <p class="mcc-sg-legend"><span><i class="mcc-sg-sw lv3"></i>数字＝空いている FS の人数（濃いほど多い）</span><span><i class="mcc-sg-pick" aria-hidden="true"></i>おすすめ</span><span><i class="mcc-sg-sw other"></i>点線＝他チームだけ空き</span></p>${slotUnreadHtml(o)}`;
+  }
+
+  // 一覧表を大きな窓で開く（名前まで見て選びたいとき）。枠を押すと窓を閉じてアポの日時に入る
+  function openSlotBig() {
+    const o = S.slots; if (!o || !o.grid) return;
+    const w = document.createElement("div"); w.className = "mcc-dlg"; w.setAttribute("role", "dialog"); w.setAttribute("aria-modal", "true"); w.setAttribute("aria-label", "2週間の空き");
+    w.innerHTML = `<div class="mcc-sg-wrap"><div class="mcc-slot-head"><h2>2週間の空き <small>1時間枠・明日から</small></h2><button type="button" class="mcc-btn" data-x>閉じる</button></div>${slotGridHtml(o, true)}</div>`;
+    const prev = S.dlg; w._prev = prev; document.body.appendChild(w); S.dlg = w;
+    const close = () => { w.remove(); S.dlg = prev && document.body.contains(prev) ? prev : null; };
+    w.querySelector("[data-x]").addEventListener("click", close);
+    w.addEventListener("click", (e) => { if (e.target === w) close(); });
+    w.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => { close(); chooseSlot(b.dataset.slot, b.dataset.who, b.dataset.other); }));
+    setTimeout(() => w.querySelector("[data-x]").focus(), 0);
+  }
+
   function slotBestHtml() {
     const o = S.slots;
     if (!o || o.loading) return '<p class="mcc-slot-status" role="status">空きを読み込み中…</p>';
     if (o.error) return `<p class="mcc-slot-status mcc-slot-error" role="status">空きを読めませんでした：${esc(o.error)}</p>`;
+    if (o.grid && o.grid.some((d) => d.cells.some((c) => c.freeN))) return slotGridHtml(o, false);
     if (!o.slots.length) return `<p class="mcc-slot-status">${esc(o.reason || "2週間のうちに空いている枠がありません")}</p>${slotUnreadHtml(o)}`;
     // 同じ日に自チームの空きがあれば、その時間を候補にする
     const preferred = new Map();
@@ -1747,8 +1788,8 @@
   function slotsHtml() {
     const mode = slotMode();
     return `<section id="mccSlots" aria-labelledby="mccSlotTitle">
-      <div class="mcc-slot-head"><h3 id="mccSlotTitle">日程候補 <small>1時間枠</small></h3>
-        <div class="mcc-slot-tabs" role="group" aria-label="日程の探し方"><button type="button" data-stab="best" aria-pressed="${mode === "best"}">おすすめ</button><button type="button" data-stab="other" aria-pressed="${mode === "other"}">他の日程</button></div>
+      <div class="mcc-slot-head"><h3 id="mccSlotTitle">空き日程 <small>1時間枠</small></h3>
+        <div class="mcc-slot-tabs" role="group" aria-label="日程の探し方"><button type="button" data-stab="best" aria-pressed="${mode === "best"}">2週間</button><button type="button" data-stab="other" aria-pressed="${mode === "other"}">他の日程</button><button type="button" id="mccSlotBig" class="mcc-slot-big" title="名前まで見える大きな表で開く">${ICO.cal}大きく見る</button></div>
       </div>
       <div id="mccSlotBody">${mode === "best" ? slotBestHtml() : slotOtherHtml()}</div>
     </section>`;
@@ -1758,9 +1799,10 @@
     S.f.apoAt = toLocalInput(at);
     S.f.apoWho = who || "";
     S.f.apoOther = other === "1";
-    if (S.f.step === "reach") {
-      Object.assign(S.f, { reach: "person", outcome: "apo", step: "apo", person: true, talkManual: null });
-      drawTalk();
+    // ほかの結果（検討など）を選んでいても、枠を選んだらアポに切り替える（日程が決まった＝アポが取れたため）
+    if (S.f.outcome !== "apo") {
+      Object.assign(S.f, { reach: "person", outcome: "apo", step: "apo", reason: "", nextAt: "", nextLabel: "", noRetry: false, person: true, talkManual: null });
+      drawTalk(); drawWork();
     }
     drawCenter();
   }
@@ -1790,6 +1832,7 @@
   }
 
   function bindSlots(panel) {
+    $("mccSlotBig")?.addEventListener("click", () => { if (S.slots && S.slots.grid) openSlotBig(); else loadSlots(); });
     const modes = panel.querySelectorAll("[data-stab]");
     modes.forEach((button) => button.addEventListener("click", () => {
       if (slotMode() === button.dataset.stab) return;
