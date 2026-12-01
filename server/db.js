@@ -15242,6 +15242,8 @@ async function ensurePs() {
   //   部署（RM東・RM西・RI東・RI西）と、RM東の中のチーム（NEXT・FRONTIER・GROWTH・CORE）（2026-12-02 田中さん）
   await pool.query(`ALTER TABLE ps_members ADD COLUMN IF NOT EXISTS dept TEXT NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE ps_members ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT ''`);
+  //   メモの種類（notes＝Gemini のメモ・transcript＝文字起こしのドキュメント）。同じ会議の2つを1つにまとめて見せるため（2026-12-02）
+  await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT ''`);
   _psReady = true;
 }
 export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, dept, team, created_at FROM ps_members ORDER BY dept, team, created_at, email`)).rows; }
@@ -15254,19 +15256,21 @@ export async function psMembersUpsert(rows, by = "") {
 export async function psMemberSetDept(email, dept, team) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_members SET dept=$2, team=$3 WHERE email=$1`, [String(email).toLowerCase(), dept || "", team || ""]); }
 export async function psMemberSetActive(email, active) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_members SET active=$2 WHERE email=$1`, [String(email).toLowerCase(), !!active]); }
 export async function psNoteIds() { if (!pool) return new Set(); await ensurePs(); return new Set((await pool.query(`SELECT file_id FROM ps_notes WHERE read_err IS NULL OR read_err = ''`)).rows.map((r) => r.file_id)); }
+//   読み方を変えたときに、読んだメモを読み直すため全部消す（中身は Google のメモにあるので、次の読み取りで戻る）
+export async function psNotesClearAll() { if (!pool) return; await ensurePs(); await pool.query(`DELETE FROM ps_notes`); }
 export async function psNoteSave(n) {
   if (!pool) return; await ensurePs();
-  await pool.query(`INSERT INTO ps_notes (file_id, event_id, member_email, title, company, co_key, start_at, url, notes, transcript, read_err, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
-    ON CONFLICT (file_id) DO UPDATE SET event_id=EXCLUDED.event_id, title=EXCLUDED.title, company=EXCLUDED.company, co_key=EXCLUDED.co_key, start_at=EXCLUDED.start_at, url=EXCLUDED.url,
+  await pool.query(`INSERT INTO ps_notes (file_id, event_id, member_email, title, company, co_key, start_at, url, notes, transcript, read_err, kind, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+    ON CONFLICT (file_id) DO UPDATE SET kind=EXCLUDED.kind, event_id=EXCLUDED.event_id, title=EXCLUDED.title, company=EXCLUDED.company, co_key=EXCLUDED.co_key, start_at=EXCLUDED.start_at, url=EXCLUDED.url,
       notes=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.notes ELSE EXCLUDED.notes END, transcript=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.transcript ELSE EXCLUDED.transcript END, read_err=EXCLUDED.read_err, updated_at=now()`,
-    [n.fileId, n.eventId || "", n.member || "", n.title || "", n.company || "", n.coKey || "", n.start || null, n.url || "", n.notes || "", n.transcript || "", n.err || ""]);
+    [n.fileId, n.eventId || "", n.member || "", n.title || "", n.company || "", n.coKey || "", n.start || null, n.url || "", n.notes || "", n.transcript || "", n.err || "", n.kind || ""]);
 }
 export async function psCompanies() {
   if (!pool) return []; await ensurePs();
-  return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(*)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members
+  return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members
     FROM ps_notes WHERE co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;
 }
 export async function psCompanyNotes(coKey) {
   if (!pool) return []; await ensurePs();
-  return (await pool.query(`SELECT file_id, member_email, title, company, start_at, url, notes, transcript, read_err FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
+  return (await pool.query(`SELECT file_id, event_id, kind, member_email, title, company, start_at, url, notes, transcript, read_err FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
 }

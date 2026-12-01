@@ -63,9 +63,9 @@ async function renderCompany(box) {
   const j = await api(`/api/ps/companies/${encodeURIComponent(coKey)}`);
   const name = (j.items[0] && (companies?.items || []).find((c) => c.key === coKey)?.name) || (j.items[0] && j.items[0].title) || "";
   box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}会社の一覧へ</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>`
-    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span><a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a></div>`
+    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}</div>`
       + (m.err && !m.notes ? `<div class="ps-note">このメモは開けませんでした（${esc(m.err)}）。メモの共有の設定を確かめてください。</div>`
-        : `<div class="ps-sw"><button class="on" data-i="${i}" data-t="notes">議事録</button><button data-i="${i}" data-t="tr"${m.transcript ? "" : " disabled"}>文字起こし${m.transcript ? "" : "（なし）"}</button></div><div class="ps-txt" id="psT${i}">${esc(m.notes || "（中身がありません）")}</div>`)
+        : `<div class="ps-sw"><button class="${m.notes || !m.transcript ? "on" : ""}" data-i="${i}" data-t="notes"${m.notes ? "" : " disabled"}>議事録${m.notes ? "" : "（なし）"}</button><button class="${!m.notes && m.transcript ? "on" : ""}" data-i="${i}" data-t="tr"${m.transcript ? "" : " disabled"}>文字起こし${m.transcript ? "" : "（なし）"}</button></div><div class="ps-txt" id="psT${i}">${esc(m.notes || m.transcript || "（中身がありません）")}</div>`)
       + "</div>").join("");
   $("psBack").addEventListener("click", () => go("co"));
   box.querySelectorAll(".ps-sw button").forEach((b) => b.addEventListener("click", () => {
