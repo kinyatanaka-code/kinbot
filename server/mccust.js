@@ -150,25 +150,43 @@ async function csvLatest() {
   // rows が空の行は「CSV を使うのをやめた」印
   csvMem.data = r && Array.isArray(r.rows) && r.rows.length ? { id: r.id, at: r.at, by: r.by_user || "", file: r.file || "", cols: r.cols || {}, rows: r.rows } : null;
   csvMem.loaded = true;
+  if (csvMem.data) await warmNameKeys(csvMem.data.rows.map((c) => c.name));
   return csvMem.data;
 }
+
+// 会社名キーの計算は1社あたり軽いが、2万社×毎回だと数十ms になる。名前はほぼ毎回同じなので答えを覚えておく
+//   （覚えすぎてメモリを食わないよう、5万件を超えたら空にしてやり直す。2026-12-01 福井さん「実運用で重すぎる」）
+const nameKeys = new Map();
+const nameKey = (v) => {
+  const s = String(v || ""); let k = nameKeys.get(s);
+  if (k === undefined) { if (nameKeys.size > 50000) nameKeys.clear(); k = normCompanyKey(s); nameKeys.set(s, k); }
+  return k;
+};
+// ほかの人の頼みを先に通すため、ひと区切りごとに手を放す
+const yieldNow = () => new Promise((r) => setImmediate(r));
+// 会社名キーを先に作っておく。2万社をまとめて作ると数十ms 止まるので、2000社ずつ手を放しながら作る
+export async function warmNameKeys(names) {
+  let i = 0; for (const n of names) { nameKey(n); if (++i % 2000 === 0) await yieldNow(); }
+}
+// localeCompare(…, "ja") は1回ごとに並べ方の表を作り直すので2万社で約60ms止まる。作っておいた1つを使い回す
+const JA = new Intl.Collator("ja");
 
 // SF の一覧に CSV を重ねる。SF の取引先 ID → 会社名の順で当てる。SF に無い会社は src:"csv" の行で足す
 export function mergeCsv(data, csv) {
   if (!csv) return { ...data, csv: null };
   const rows = data.rows.map((r) => ({ ...r, inCsv: false, csvRow: null }));
   const byId = new Map(rows.map((r) => [id15(r.id), r]));
-  const byName = new Map(); for (const r of rows) { const k = normCompanyKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
+  const byName = new Map(); for (const r of rows) { const k = nameKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
   let matched = 0; const only = []; const seen = new Set();
   for (const c of csv.rows) {
-    const k = normCompanyKey(c.name);
+    const k = nameKey(c.name);
     const hit = (c.sfid && byId.get(c.sfid)) || (k && byName.get(k)) || null;
     if (hit) { if (!hit.inCsv) { hit.inCsv = true; hit.csvRow = c; matched++; } continue; }
     const dk = c.sfid || k; if (seen.has(dk)) continue; seen.add(dk);   // 同じ会社が CSV に2行あっても1社にする
     only.push({ id: "", name: c.name, owner: c.owner, industry: c.industry, emp: null, pref: c.pref, city: "", web: "", phone: "", since: c.since,
       renew: c.renew, renewStage: "", won: "", wonAmt: null, wonType: "", state: "csv", active: false, src: "csv", inCsv: true, csvRow: c });
   }
-  only.sort((x, y) => x.name.localeCompare(y.name, "ja"));
+  only.sort((x, y) => JA.compare(x.name, y.name));
   return { ...data, rows: rows.concat(only), csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length } };
 }
 
@@ -181,12 +199,25 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
   // 見られるのはダッシュボードと同じ人（MOCHICA のメンバーと管理者）。インターンはサーバーの入口で止まる
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
   const cache = { at: 0, data: null, building: null };
+  const merged = { sf: null, csv: undefined, body: "", building: null };   // 顧客一覧の返事の控え（SF の控え・CSV のどちらかが入れ替わったら作り直す）
+  //   突き合わせと JSON 化は2万社で合わせて100ms 近くサーバーを止め、その間ほかの人の画面も待たされる。
+  //   SF の控えと CSV が同じあいだは答えも同じなので、1回作った文字列を返す。間で一度手を放し、同時に開かれても作るのは1回
+  const mergedBody = async (sf, csv) => {
+    if (merged.sf === sf && merged.csv === csv) return merged.body;
+    if (!merged.building || merged.building.sf !== sf || merged.building.csv !== csv) {
+      const p = (async () => { const m = mergeCsv(sf, csv); await yieldNow(); return JSON.stringify(m); })();
+      merged.building = { sf, csv, p };
+      p.then((body) => { if (merged.building && merged.building.p === p) Object.assign(merged, { sf, csv, body, building: null }); }, () => { merged.building = null; });
+    }
+    return merged.building.p;
+  };
   // CS のかけ先に入れるとき（server/mccall.js）も、画面と同じ一覧（SF の控え＋CSV）を使う（2026-12-01 福井さん）
   custLoader = async (req) => {
     if (!cache.data || Date.now() - cache.at >= TTL) {
       if (!cache.building) cache.building = (async () => {
         const owner = (await sfOperator().catch(() => "")) || (await sfActor(req));
-        const d = await build(sfQueryAll, sfInfo, owner); Object.assign(cache, { at: Date.now(), data: d }); return d;
+        const d = await build(sfQueryAll, sfInfo, owner); await warmNameKeys((d.rows || []).map((r) => r.name));
+        Object.assign(cache, { at: Date.now(), data: d }); return d;
       })().finally(() => { cache.building = null; });
       await cache.building;
     }
@@ -204,6 +235,7 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
           cache.building = (async () => {
             const owner = (await sfOperator().catch(() => "")) || (await sfActor(req));
             const d = await build(sfQueryAll, sfInfo, owner);
+            await warmNameKeys((d.rows || []).map((r) => r.name));   // CSV との突き合わせで一度に作らなくて済むように
             Object.assign(cache, { at: Date.now(), data: d });
             return d;
           })().finally(() => { cache.building = null; });
@@ -213,9 +245,8 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       // CSV は SF の控えとは別に持ち、返すときに重ねる（CSV を取り込み直しても SF を読み直さなくてよいように）
       let csv = null, csvErr = "";
       try { csv = await csvLatest(); } catch (e) { csvErr = "取り込んだ CSV を読めませんでした（" + String(e.message || e).slice(0, 120) + "）。"; }
-      const out = mergeCsv(cache.data, csv);
-      if (csvErr) out.notes = [...(out.notes || []), csvErr];
-      res.json(out);
+      if (csvErr) { const out = mergeCsv(cache.data, csv); out.notes = [...(out.notes || []), csvErr]; return res.json(out); }
+      res.type("json").send(await mergedBody(cache.data, csv));
     } catch (e) { res.status(500).json({ error: "SF から顧客を読めませんでした：" + String(e.message || e).slice(0, 200) }); }
   });
 

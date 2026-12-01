@@ -138,7 +138,9 @@
       await loadLists(); loadStats();
       if (!S.d) await loadQueue(true);
       if (!S.callbackTimer) { refreshCallbacks(); loadFollowups(); S.callbackTimer = setInterval(() => { refreshCallbacks(); if (!document.hidden) loadFollowups(); }, 60000); }
-      if (!S.inTimer) S.inTimer = setInterval(pollInbound, 4000);
+      // 着信の確認は8秒ごと（4秒だと30人で毎秒7回以上サーバーへ届く。電話が鳴ってから取るまでの数秒で間に合う。2026-12-01）
+      // perf-ok: 着信が無い人にはサーバーが DB を読まずに返す（inboundMaybe）。架電タブを見ているときだけ回る
+      if (!S.inTimer) S.inTimer = setInterval(pollInbound, 8000);
       if (!S.movesTimer) { loadMoves(); S.movesTimer = setInterval(() => { if (!document.hidden) loadMoves(); }, 60000); }
     } catch (e) { $("mccCenter").innerHTML = `<div class="mcc-empty">架電の画面を開けませんでした：${esc(e.message)}<br>少し待ってから、ページを読み込み直してください。</div>`; }
   }

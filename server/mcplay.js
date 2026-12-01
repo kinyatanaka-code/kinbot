@@ -296,8 +296,20 @@ export async function handleZoomPhoneEvent(body) {
   const lead = await findLeadByPhone(number).catch(() => null);
   await P().query(`INSERT INTO mc_inbound (email, number, lead_id, call_id) VALUES ($1,$2,$3,$4) ON CONFLICT (call_id, email) DO NOTHING`,
     [email, clip(number, 40), lead ? lead.id : null, clip(o.call_id || `${number}:${Date.now()}`, 120)]);
+  inboundAt.set(String(email).toLowerCase(), Date.now());
+}
+// 架電画面は数秒ごとに「着信は来た？」と聞くが、ほとんどは「来ていない」。そのたびに DB を読むと、30人で毎秒何回も DB に行く。
+//   着信を書いた時刻を手元に控え、3分以内に来ていない人には DB を読まずに「無し」と返す（2026-12-01 福井さん「実運用で重すぎる」）
+//   サーバーを立ち上げ直した直後の3分は控えが空なので、DB を読む
+const inboundAt = new Map();
+const bootAt = Date.now();
+export function inboundMaybe(email, now = Date.now()) {
+  if (now - bootAt < 3 * 60e3) return true;
+  const t = inboundAt.get(String(email || "").toLowerCase());
+  return !!t && now - t < 3 * 60e3;
 }
 export async function inboundFor(email) {
+  if (!inboundMaybe(email)) return null;
   return (await P().query(`SELECT i.id, i.number, i.lead_id, i.at, c.company FROM mc_inbound i LEFT JOIN mc_call_leads c ON c.id=i.lead_id
     WHERE i.email=$1 AND NOT i.seen AND i.at > now() - interval '3 minutes' ORDER BY i.at DESC LIMIT 1`, [email])).rows[0] || null;
 }
