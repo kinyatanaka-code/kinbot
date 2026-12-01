@@ -11,6 +11,9 @@ let pool = null;
 export const dbEnabled = () => !!pool;
 // 機能ごとのファイル（例：server/mccall.js）から同じつなぎ口を使うため（2026-11-16 MOCHICA の架電）
 export const dbPool = () => pool;
+// DB のつなぎの様子（2026-12-01）：ふさがるとログインの確かめも止まるので、DB を使わずに返す（数と、借りているコードの場所だけ。SQL や値は出さない）
+let _dbDiag = () => null, _lastDb = null;
+export const dbDiag = () => _dbDiag();
 
 // スキーマ作成を1文ずつ独立して実行する。
 // 1つ失敗しても残りを作り続け、失敗したものは名前つきで記録する。
@@ -89,6 +92,7 @@ export async function initDb() {
     return _connect().then(wrap);
   };
   let _lastDump = 0;
+  _dbDiag = () => ({ total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount, held: [..._held.values()].sort((a, b) => a.at - b.at).slice(0, 20).map((h) => ({ sec: Math.round((Date.now() - h.at) / 1000), site: h.site })), db: _lastDb });
   setInterval(async () => {
     try {
       if (!pool || pool.waitingCount <= 0) return;
@@ -101,6 +105,7 @@ export async function initDb() {
       try {
         const r = await cl.query(`SELECT pid, state, wait_event_type, wait_event, EXTRACT(EPOCH FROM now()-COALESCE(xact_start, query_start))::int AS sec, left(regexp_replace(query, '\\s+', ' ', 'g'), 90) AS q, pg_blocking_pids(pid) AS by
           FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() ORDER BY sec DESC NULLS LAST LIMIT 25`);
+        _lastDb = { at: new Date().toISOString(), rows: r.rows.map((x) => ({ pid: x.pid, state: x.state, wait: `${x.wait_event_type || ""}:${x.wait_event || ""}`, sec: x.sec, by: x.by })) };
         for (const x of r.rows) console.warn(`[db] DB ${x.pid} ${x.state} ${x.wait_event_type || ""}:${x.wait_event || ""} ${x.sec}秒 by[${(x.by || []).join(",")}] ${x.q}`);
       } finally { await cl.end().catch(() => {}); }
     } catch (e) { console.warn("[db] 様子を読めませんでした", e.message); }
