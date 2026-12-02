@@ -1763,13 +1763,13 @@ function kh4Layout(box, o) {
       <div class="h4-bar"><span class="h4-who"></span></div>
       <div class="h4-cards">
         <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
-        <section class="h4-stone h4-task"><div class="h4-th"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><button type="button" class="h2-link" data-h4="task">すべてのタスク（<span data-tk-n>${v(kh2.tkN)}</span>件・期限切れ <span data-tk-over2>${v(kh2.tkOver)}</span>）›</button></div><div class="h4-today" id="kh4Today"><div class="kx-note">読み込み中…</div></div></section>
+        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><span class="s">すべて <b data-tk-n>${v(kh2.tkN)}</b>件・期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>件</span></button>
       </div>
       <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
     </div>
     <div class="h4-side"></div>
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
-    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
+    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   if (scope) g.querySelector(".h4-who").appendChild(scope);
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
   const side = g.querySelector(".h4-side"); [mine, ren, miss].forEach((el) => { if (el) side.appendChild(el); });
@@ -1783,7 +1783,7 @@ function kh4Layout(box, o) {
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
   kh4Pub(); kh4Ps();
 }
-//   今日のタスクだけを、ホームのタスクの枠に並べる（2026-12-03 田中さん「タスクは今日のタスクだけ表示」）。押すとその会社を開く。全部は「すべてのタスク」で
+//   今日のタスクだけを、タスクの一覧（今日のタスクのボタンで開く）のいちばん上に並べる（2026-12-03 田中さん「タスクは今日のタスクの件数のボタンで」）。押すとその会社を開く
 function kh4PaintToday(items) {
   const el = $("kh4Today"); if (!el) return;
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
