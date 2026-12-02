@@ -1741,6 +1741,16 @@ function kh3Layout(box, o) {
 }
 // ホームの並び（2026-12-03 田中さん、ホワイトボードの絵「上に4つのボタン・左に要アクションとタスク・その下に未掲載と PS・右に担当企業と、これからの更新・情報不足」
 //   「エジプトっぽく石版感のあるボタンに」）。要アクションとタスクは数だけの石版のボタンにして、押すと一覧を大きく出す
+//   石版に刻む紋章（線だけの SVG。色は currentColor＝暗い溝の色）
+const KH4_EMB = {
+  sun: '<svg viewBox="-50 -14 100 28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M-46 0C-34-8-20-9-10-4M46 0C34-8 20-9 10-4M-42 6C-30 0-18-1-10 2M42 6C30 0 18-1 10 2M-36 11C-26 7-17 6-10 7M36 11C26 7 17 6 10 7"/><circle r="8"/><path d="M-6 9C-3 13 3 13 6 9"/></svg>',
+  ankh: '<svg viewBox="-10 -18 20 36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><ellipse cx="0" cy="-9" rx="5" ry="7"/><path d="M0-2V16M-8 1H8"/></svg>',
+  eye: '<svg viewBox="-14 -9 28 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M-12 0C-6-7 6-7 12 0C6 5-6 5-12 0Z"/><circle cy="-.5" r="2.6"/><path d="M-3 4L-5 11M2 4C6 9 9 9 11 6"/></svg>',
+  lotus: '<svg viewBox="-11 -13 22 26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M0 8C-2 0-2-6 0-11C2-6 2 0 0 8ZM0 8C-6 4-9-1-9-6C-5-3-2 2 0 8ZM0 8C6 4 9-1 9-6C5-3 2 2 0 8Z"/><path d="M-6 11H6"/></svg>',
+  scarab: '<svg viewBox="-13 -13 26 26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cy="2" rx="6" ry="8"/><path d="M0-6V10M-6-2L-11-6M6-2L11-6M-6 6L-11 9M6 6L11 9"/><circle cy="-9" r="3"/></svg>',
+  band: '<svg viewBox="0 0 280 8" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><g id="b"><path d="M0 1h10v6H0zM16 7l6-6 6 6M34 1v6M40 4h10M56 1c4 0 4 6 0 6M64 1l6 6M64 7l6-6M76 4a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/></g><use href="#b" x="96"/><use href="#b" x="192"/></svg>',
+};
+const kh4Emb = (k, cls) => `<span class="h4-emb ${cls}" aria-hidden="true">${KH4_EMB[k]}</span>`;
 function kh4Layout(box, o) {
   const row = box.querySelector(".h2-row"), act = box.querySelector(".h2-act");
   if (!row || !act) return;
@@ -1752,8 +1762,8 @@ function kh4Layout(box, o) {
   g.innerHTML = `<div class="h4-main">
       <div class="h4-bar"><span class="h4-who"></span></div>
       <div class="h4-cards">
-        <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act"><span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
-        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
+        <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
+        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="h4-emb col" aria-hidden="true" style="display:flex;flex-direction:column;align-items:center;justify-content:space-around;padding:6px 0">${["scarab", "lotus", "eye", "ankh"].map((k) => `<span style="width:20px;height:22px;display:block">${KH4_EMB[k]}</span>`).join("")}</span>${kh4Emb("sun", "top")}${kh4Emb("band", "band")}<span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
       </div>
       <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
     </div>
@@ -1764,6 +1774,8 @@ function kh4Layout(box, o) {
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
   const side = g.querySelector(".h4-side"); [mine, ren, miss].forEach((el) => { if (el) side.appendChild(el); });
   row.replaceWith(g); box.classList.add("h4on");
+  //   上の4つの石版にも、それぞれ紋章を1つずつ刻む（太陽・アンク・蓮・目）
+  box.querySelectorAll(".h2-kpi > button").forEach((b, i) => { if (!b.querySelector(".h4-emb")) b.insertAdjacentHTML("afterbegin", kh4Emb(["sun", "ankh", "lotus", "eye"][i % 4], "top")); });
   const open = (k) => { g.querySelectorAll("[data-h4m]").forEach((m) => { m.hidden = m.dataset.h4m !== k; }); };
   g.querySelectorAll("[data-h4]").forEach((b) => b.addEventListener("click", () => open(b.dataset.h4)));
   g.querySelectorAll("[data-h4x]").forEach((b) => b.addEventListener("click", () => open("")));
@@ -1780,7 +1792,7 @@ function kh4Pub() {
   const onb = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && kxPreDeliv(x) && (!scopeMe || !me || kxSurname(x.cs) === me)).length;
   const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
   el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
-    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span><b>${n}</b><small>社</small></button>`).join("")}
+    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
     <button type="button" class="h4-tab sub" data-h4go="onb"><span class="h4-rk rO">＋</span><span class="t">オンボーディング中</span><b>${onb}</b><small>社</small></button></div>`;
   el.querySelectorAll("[data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
 }
@@ -1792,7 +1804,7 @@ async function kh4Ps() {
     const q = items.filter((x) => inM(x.quote)).length, won = items.filter((x) => x.state === "won" && inM(x.won)), amt = won.reduce((a, x) => a + (Number(x.amount) || 0), 0);
     const open = items.filter((x) => x.state === "open").length;
     el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
-      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u]) => `<a class="h4-tab" href="/kinxs?p=ps"><span class="t">${l}</span><b>${n}</b><small>${u}</small></a>`).join("")}</div>`;
+      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u]) => `<a class="h4-tab" href="/kinxs?p=ps"><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></a>`).join("")}</div>`;
   };
   const c = window.__kh4Ps; if (c && Date.now() - c.at < 5 * 60000) return paint(c.items);
   el.innerHTML = '<div class="h2-h"><h2>PS</h2></div><div class="kx-note">読み込み中…</div>';

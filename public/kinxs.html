@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261203b" />
+    <link rel="stylesheet" href="style.css?v=20261203c" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1605,31 +1605,46 @@
 #kh2.h4on .h4-side > *,#kh2.h4on .h4-main > *,#kh2.h4on .h4-panels > *{grid-area:auto !important}   /* 前の並び（grid-area: mine など）が残って重ならないように */
 #kh2.h4on .h4-side .h2-ren,#kh2.h4on .h4-side .h2-miss{max-height:26vh;overflow:auto}
 @media (max-width:1100px){#kh2.h4on .h4{grid-template-columns:1fr}#kh2.h4on .h4-side{grid-template-rows:none}}
-/* 石版：砂岩の色・面取りした縁・彫ったような文字・上に小さな三角の帯 */
-.h4-stone,#kh2.h4on .h2-kpi .h2-hero,#kh2.h4on .h2-kpi .h2-card{position:relative;overflow:hidden;border:1px solid #b39a6b !important;border-radius:9px 13px 8px 12px !important;
-  background:radial-gradient(120% 90% at 20% 10%,rgba(255,255,255,.35),transparent 60%),repeating-radial-gradient(circle at 30% 40%,rgba(120,90,45,.05) 0 1px,transparent 1px 4px),linear-gradient(165deg,#f1e6c8 0%,#e0cca0 48%,#c9b07f 100%) !important;
-  box-shadow:inset 0 2px 0 rgba(255,255,255,.6),inset 0 -3px 0 rgba(110,85,45,.3),0 3px 0 #a88f61,0 7px 16px rgba(80,60,30,.18) !important;color:#4a3a22 !important;cursor:pointer;transition:transform .12s,box-shadow .12s}
-.h4-stone::before,#kh2.h4on .h2-kpi .h2-hero::before,#kh2.h4on .h2-kpi .h2-card::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;opacity:.45;
-  background:linear-gradient(135deg,transparent 33%,#9b7f4c 33% 50%,transparent 50%) 0 0/10px 6px,linear-gradient(225deg,transparent 33%,#9b7f4c 33% 50%,transparent 50%) 0 0/10px 6px}
-.h4-stone:hover,#kh2.h4on .h2-kpi .h2-hero:hover,#kh2.h4on .h2-kpi .h2-card:hover{transform:translateY(-1px)}
-.h4-stone:active,#kh2.h4on .h2-kpi .h2-hero:active,#kh2.h4on .h2-kpi .h2-card:active{transform:translateY(2px);box-shadow:inset 0 2px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(110,85,45,.3),0 1px 0 #a88f61,0 3px 8px rgba(80,60,30,.15) !important}
+/* 石版（2026-12-03 田中さん「古代エジプトの石板のように紋章が刻まれた、緑の石で」→ 案1「光沢感のある感じで」）：
+   深い緑の石（翡翠）に、内側の彫った枠・紋章（翼のある太陽・カルトゥーシュ・アンク・ホルスの目・スカラベ・蓮）、上から斜めの光沢 */
+.h4-stone,.h4-tab,#kh2.h4on .h2-kpi .h2-hero,#kh2.h4on .h2-kpi .h2-card{position:relative;overflow:hidden;isolation:isolate;cursor:pointer;color:#E1F5EE !important;border:2px solid #063527 !important;border-radius:10px !important;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cpath d='M0 30 C20 14 38 44 60 26 S90 36 90 32' fill='none' stroke='%235DCAA5' stroke-opacity='.16' stroke-width='1.4'/%3E%3Cpath d='M0 72 C30 60 44 84 90 66' fill='none' stroke='%2304342C' stroke-opacity='.28' stroke-width='1.2'/%3E%3Cpath d='M20 0 C26 20 12 40 30 60' fill='none' stroke='%239FE1CB' stroke-opacity='.08' stroke-width='3'/%3E%3C/svg%3E") 0 0/90px 90px,radial-gradient(130% 90% at 25% 0%,#3fb38c 0%,transparent 55%),linear-gradient(160deg,#2a9a76 0%,#11674f 50%,#0a4535 100%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -3px 6px rgba(0,0,0,.28),0 3px 0 #063527,0 8px 18px rgba(4,52,44,.28) !important;transition:transform .15s,box-shadow .15s}
+/* 内側の彫った枠（暗い溝＋下に細い光） */
+.h4-stone::before,#kh2.h4on .h2-kpi .h2-hero::before,#kh2.h4on .h2-kpi .h2-card::before{content:"";position:absolute;inset:7px;border-radius:6px;border:2px solid rgba(4,52,44,.6);box-shadow:0 1px 0 rgba(159,225,203,.28),inset 0 1px 0 rgba(159,225,203,.12);pointer-events:none;z-index:0;opacity:1;height:auto;background:none}
+/* 光沢：左上から斜めの照り返し */
+.h4-stone::after,.h4-tab::after,#kh2.h4on .h2-kpi .h2-hero::after,#kh2.h4on .h2-kpi .h2-card::after{content:"";display:block !important;position:absolute;inset:0;pointer-events:none;z-index:2;border-radius:inherit;width:auto;height:auto;top:0;right:0;
+  background:linear-gradient(118deg,rgba(255,255,255,.34) 0%,rgba(255,255,255,.12) 22%,rgba(255,255,255,0) 38%,rgba(255,255,255,0) 70%,rgba(255,255,255,.08) 86%,rgba(255,255,255,0) 100%),radial-gradient(70% 35% at 30% 0%,rgba(255,255,255,.3),transparent 70%);transition:opacity .2s}
+.h4-stone > *,.h4-tab > *,#kh2.h4on .h2-kpi .h2-hero > *,#kh2.h4on .h2-kpi .h2-card > *{position:relative;z-index:1}
+.h4-stone:hover,.h4-tab:hover,#kh2.h4on .h2-kpi .h2-hero:hover,#kh2.h4on .h2-kpi .h2-card:hover{transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -3px 6px rgba(0,0,0,.28),0 5px 0 #063527,0 12px 22px rgba(4,52,44,.32) !important}
+.h4-stone:active,.h4-tab:active,#kh2.h4on .h2-kpi .h2-hero:active,#kh2.h4on .h2-kpi .h2-card:active{transform:translateY(2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -2px 4px rgba(0,0,0,.3),0 1px 0 #063527 !important}
 #kh2.h4on .h2-kpi{grid-template-columns:repeat(4,minmax(0,1fr)) !important}
-#kh2.h4on .h2-kpi .h2-hero::after{display:none}
-#kh2.h4on .h2-kpi .l,#kh2.h4on .h2-kpi .s,#kh2.h4on .h2-kpi .h2-leg,.h4-stone .l,.h4-stone .s{color:#6b5634 !important;text-shadow:0 1px 0 rgba(255,255,255,.55)}
-#kh2.h4on .h2-kpi .v,.h4-stone .v b{color:#3d2f19 !important;text-shadow:0 1px 0 rgba(255,255,255,.6),0 -1px 0 rgba(90,65,30,.35);font-weight:800}
-#kh2.h4on .h2-kpi .dot{background:#9b7f4c !important}
-.h4-stone{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:16px 18px 14px;font:inherit;text-align:left;width:100%}
-.h4-stone .l{font-size:13px;font-weight:700;letter-spacing:.06em}
-.h4-stone .v{display:flex;align-items:baseline;gap:3px}.h4-stone .v b{font-size:40px;line-height:1.05}.h4-stone .v small{font-size:14px;color:#6b5634}
-.h4-stone .s{font-size:11.5px}.h4-stone .s b{color:#3d2f19}
-.h4-stone.hot .v b{color:#8e2a1c !important}
+/* 彫った文字：明るい字の上に暗い溝の影 */
+#kh2.h4on .h2-kpi .l,#kh2.h4on .h2-kpi .s,#kh2.h4on .h2-kpi .h2-leg,#kh2.h4on .h2-kpi .h2-leg span,.h4-stone .l,.h4-stone .s,.h4-tab small{color:#bfeedd !important;text-shadow:0 -1px 0 rgba(4,52,44,.6)}
+#kh2.h4on .h2-kpi .v,#kh2.h4on .h2-kpi .v small,.h4-stone .v b,.h4-tab b,.h4-tab .t{color:#F2FFFA !important;text-shadow:0 -1px 0 rgba(4,52,44,.75),0 1px 0 rgba(159,225,203,.25)}
+#kh2.h4on .h2-kpi .dot{background:#9FE1CB !important}
+#kh2.h4on .h2-kpi .h2-hero,#kh2.h4on .h2-kpi .h2-card{padding-top:38px !important}
+.h4-emb{position:absolute;pointer-events:none;color:#04342C;opacity:.85;z-index:1;filter:drop-shadow(0 1px 0 rgba(159,225,203,.3))}
+.h4-emb.top{top:10px;left:50%;transform:translateX(-50%);width:64px;height:24px}
+.h4-stone{display:flex;flex-direction:column;align-items:center;gap:2px;padding:44px 54px 30px;font:inherit;text-align:center;width:100%;min-height:150px}
+.h4-stone .l{font-size:13px;font-weight:700;letter-spacing:.18em}
+/* カルトゥーシュ（数字を囲む楕円の枠） */
+.h4-stone .v{display:flex;align-items:baseline;justify-content:center;gap:3px;padding:4px 30px;border-radius:999px;border:2.5px solid rgba(4,52,44,.65);box-shadow:0 1px 0 rgba(159,225,203,.28),inset 0 2px 6px rgba(0,0,0,.25);background:rgba(4,52,44,.22)}
+.h4-stone .v b{font-size:42px;line-height:1.1}.h4-stone .v small{font-size:14px;color:#bfeedd}
+.h4-stone .s{font-size:11.5px;margin-top:4px}.h4-stone .s b{color:#F2FFFA}
+.h4-stone.hot .v{border-color:rgba(60,10,5,.6)}.h4-stone.hot .v b{color:#ffe1d6 !important}
+.h4-emb.side{top:50%;width:26px;height:34px;margin-top:-10px}.h4-emb.side.l{left:20px}.h4-emb.side.r{right:20px}
+.h4-emb.band{bottom:12px;left:50%;transform:translateX(-50%);width:70%;height:10px;opacity:.7}
+.h4-emb.col{left:16px;top:16px;bottom:16px;width:34px;height:auto;border-radius:5px;background:rgba(4,52,44,.18);border:1.5px solid rgba(4,52,44,.55)}
+.h4-stone.h4-task{padding-left:70px}
 /* 未掲載・PS の行（小さな石版） */
-.h4-rows{display:flex;flex-direction:column;gap:7px}
-.h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px 11px 7px 10px;border:1px solid #cdb98f;background:linear-gradient(165deg,#f6eed9,#e9dab6);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 2px 0 #c2ab7d;color:#4a3a22;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
-.h4-tab:hover{transform:translateY(-1px)}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#3d2f19}.h4-tab small{font-size:11px;color:#6b5634}
-.h4-tab.sub{opacity:.85}
-.h4-rk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;font-weight:800;font-size:13px;color:#fff}
-.h4-rk.rA{background:#b23a2a}.h4-rk.rB{background:#c98a2c}.h4-rk.rC{background:#6f8f5a}.h4-rk.r0{background:#a8957a}.h4-rk.rO{background:#1d9e75}
+.h4-rows{display:flex;flex-direction:column;gap:8px}
+.h4-tab{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:9px !important;font:inherit;text-decoration:none;text-align:left;border-width:1.5px !important}
+.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:21px}.h4-tab small{font-size:11px}
+.h4-tab .h4-emb.mini{position:relative;width:52px;height:10px;opacity:.6;flex:0 0 auto}
+.h4-tab.sub{filter:saturate(.75)}
+.h4-rk{display:inline-flex;align-items:center;justify-content:center;width:30px;height:24px;border-radius:999px;font-weight:800;font-size:13px;color:#F2FFFA;background:rgba(4,52,44,.35);border:2px solid rgba(4,52,44,.7);box-shadow:0 1px 0 rgba(159,225,203,.3)}
+.h4-rk.rA{color:#ffd9cf}.h4-rk.rB{color:#ffe7b8}.h4-rk.rC{color:#d9f7e9}.h4-rk.r0,.h4-rk.rO{color:#bfeedd}
 /* 要アクション・タスクの一覧の窓 */
 .h4-modal{position:fixed;inset:0;z-index:60;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
 .h4-modal[hidden]{display:none}
@@ -1800,8 +1815,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261203b" defer></script>
-    <script src="kinxs.js?v=20261203b"></script>
+    <script src="kbchat.js?v=20261203c" defer></script>
+    <script src="kinxs.js?v=20261203c"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
