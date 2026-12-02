@@ -15586,12 +15586,17 @@ export async function psDocMarkPending(limit = 300) {
   return r.rowCount || 0;
 }
 //   DOC提案履歴：DOC の話をした会議がある会社。見積・送付の言葉が出た会社が分かるように
+//   社外の人として数えた名前のうち、4社以上の会議に出てくる人は社内の人（または広告媒体などの取引先の人）とみなす（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）。
+//   会社のアドレス帳に無い社内の人（グループ会社・入ったばかりの人など）が、社外の人として数えられていたため。お客様の担当者が4社に出ることはまず無い
+const PS_FREQ_CTE = `freq AS (SELECT n FROM ps_notes, unnest(string_to_array(ext_names, '、')) AS n WHERE ext_joined AND n <> '' GROUP BY n HAVING count(DISTINCT co_key) >= 4)`;
+const PS_EXT_SQL = `(ext_joined AND EXISTS (SELECT 1 FROM unnest(string_to_array(ext_names, '、')) AS x WHERE x <> '' AND x NOT IN (SELECT n FROM freq)))`;
+export async function psExtFreq() { if (!pool) return []; await ensurePs(); return (await pool.query(`WITH ${PS_FREQ_CTE} SELECT n FROM freq`)).rows.map((r) => r.n); }
 export async function psProposals() {
   if (!pool) return []; await ensurePs();
-  return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members,
+  return (await pool.query(`WITH ${PS_FREQ_CTE} SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members,
       count(DISTINCT event_id) FILTER (WHERE quote_snip <> '')::int AS n_quote, (array_agg(quote_snip ORDER BY start_at DESC) FILTER (WHERE quote_snip <> ''))[1] AS snip,
       max(start_at) FILTER (WHERE quote_snip <> '') AS quote_at, bool_or(ext_joined) AS ext, sum(doc_n)::int AS doc_n, (array_agg(doc_snip ORDER BY doc_n DESC, start_at DESC))[1] AS doc_snip
-    FROM ps_notes WHERE doc_hit AND ext_joined AND co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;   // 社外の人が参加した会議だけ（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）
+    FROM ps_notes WHERE doc_hit AND ${PS_EXT_SQL} AND co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;   // 社外の人が参加した会議だけ（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）
 }
 export async function psNoteCounts() {
   if (!pool) return {}; await ensurePs();
