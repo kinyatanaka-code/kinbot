@@ -306,6 +306,21 @@ async function anthropicTracked(input, init) {
   } catch {}
   return res;
 }
+// ───── Google 検索つきの1日の上限（2026-12-02 田中さん「1営業日1000円までの上限つけとこうか」）─────
+//   検索つきは1回あたり約 0.014 USD（Gemini 3 の Google 検索の値段）。その日（日本時間）の検索代の目安が上限に達したら、
+//   その日はもう検索つきでは送らず、429 と理由を返す（呼んだ側は「調べられなかった」として空で続ける）。次の日に自動で戻る。
+//   上限の円は環境変数 GEMINI_SEARCH_DAILY_JPY（既定 1000）。SHOBO は別のキー・別の月の上限があるので、ここでは数えない
+const searchCap = { day: "", count: 0, blocked: 0 };
+function searchCapCfg() { const usd = Number(process.env.GEMINI_SEARCH_USD || 0.014), rate = Number(process.env.AI_USD_JPY || 150), jpy = Number(process.env.GEMINI_SEARCH_DAILY_JPY || 1000); return { jpy, perJpy: usd * rate, max: Math.max(0, Math.floor(jpy / (usd * rate))) }; }
+function searchCapRoll() { const d = jstDay(); if (searchCap.day !== d) { searchCap.day = d; searchCap.count = 0; searchCap.blocked = 0; } }
+// index.js が起動したときに、今日すでに使った回数を DB から戻す（再起動で数え直しにならないように）
+export function geminiSearchCapLoad(countToday) { searchCapRoll(); searchCap.count = Math.max(searchCap.count, Number(countToday) || 0); }
+export function geminiSearchCapStatus() { searchCapRoll(); const c = searchCapCfg(); return { day: searchCap.day, count: searchCap.count, max: c.max, limitJpy: c.jpy, spentJpy: Math.round(searchCap.count * c.perJpy), blocked: searchCap.blocked, stopped: searchCap.count >= c.max }; }
+function searchCapStopped() {
+  const c = searchCapCfg();
+  const msg = `今日の Google 検索つきの調べものが上限（1日 ${c.jpy.toLocaleString()}円・${c.max}回）に達したので、今日はもう検索しません。明日の0時に自動で戻ります。`;
+  return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: msg } }), { status: 429, headers: { "content-type": "application/json" } });
+}
 globalThis.fetch = async function (input, init) {
   const url = typeof input === "string" ? input : (input && input.url) || "";
   if (url.startsWith("https://api.anthropic.com/v1/messages")) return anthropicTracked(input, init);
@@ -315,6 +330,11 @@ globalThis.fetch = async function (input, init) {
   if (!/:(generateContent|streamGenerateContent|embedContent|batchEmbedContents)\b/.test(url)) return routed(input, init);
   const body = init && init.body;
   const meta = { ...featureFromStack(), url, model: (url.match(/\/models\/([^:\/?]+):/) || [])[1] || "", search: typeof body === "string" && /google_?[sS]earch/.test(body) };
+  if (meta.search) {
+    searchCapRoll();
+    if (searchCap.count >= searchCapCfg().max) { searchCap.blocked++; if (searchCap.blocked === 1) console.warn(`[Gemini] 今日の検索の上限に達しました（${searchCap.count}回）。明日まで検索つきは送りません`); addUsage(meta, null, "", true); return searchCapStopped(); }
+    searchCap.count++;
+  }
   let res;
   try { res = await routed(input, init); } catch (e) { addUsage(meta, null, "", true); throw e; }
   trackResponse(meta, res);

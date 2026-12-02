@@ -3404,3 +3404,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-02 田中さん「kinXsのホームのタスクを全員のタスクも済とか処理できるようにして」：全員の一覧でも「✓ 済み」を出す。会社のタスクは会社の窓口（kxTaskUpdateAny）、会社なしのタスクは PUT /api/kinxs/tasks/:id で自分のでなければ kxTaskUpdateAny、自動のタスクは POST /api/kinxs/tasks/state に owner を渡してその人の分として済み・消す・期日を残す（kincsだけの人は不可）
 - 2026-12-02 田中さん「ClaudeのAPIまたごりごり減ってる。なににお金使っているか、安くしたい」：判定（judgeProvider=anthropic・ANALYZER_MODEL=Haiku 4.5）の judgeWithRetry が自信度 high まで最大5回、最後は Opus 4.1（既定）で読み直していた → やり直し2回・Opus なし（EXTRACT_ESCALATE_MODEL を入れたときだけ）。Anthropic の呼び出しも ai_usage に model=anthropic:<model> で数え、AI_PRICE に Claude の値段を足した
 - 2026-12-02 未判定の商談の自動判定（judgeSweep・30分ごと・Claude）：失敗すると判定の記録が残らず、同じ5件を30分ごとに送り直していた → settings.judgeSweepFailed で2回失敗した商談は自動では送らない
+- 2026-12-02 田中さん「1営業日1000円までの上限つけとこうか」（Google検索つきの調べもの）：gemini_failover.js で SHOBO 以外の検索つきを日本時間の1日ごとに数え、1回 0.014 USD×150円 で 1,000円（476回）に達したら429で返して送らない。起動時に ai_usage から今日の回数を戻す。GEMINI_SEARCH_DAILY_JPY で変えられる。/api/ai/usage に searchCap
