@@ -43,23 +43,26 @@ const PS_SOON = { case: ["導入事例", "DOCの導入事例をまとめて見�
 function renderSoon(box, v) { const [t, d] = PS_SOON[v]; box.innerHTML = `<h2 class="ps-h">${esc(t)}</h2><div class="ps-empty">${esc(d)}<br>いま準備中です。</div>`; }
 //   DOC提案履歴（2026-12-02 田中さん「DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話をしている記録が残っているもの。
 //   そのうえで『見積ください』『送付します』という言葉が出ている企業も分かるように」）
-let props = null, propQ = "", propOnlyQuote = false, propGrp = "";
+let props = null, propQ = "", propOnlyQuote = false, propGrp = "", propCust = false;   // propCust：DOC の導入企業も出す
 async function renderProposals(box) {
   if (!props) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; props = await api("/api/ps/proposals"); }
   const j = props;
-  const list = (j.items || []).filter((c) => (!propQ || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ)) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
-  const nQ = (j.items || []).filter((c) => c.nQuote > 0).length;
+  const base = (j.items || []).filter((c) => propCust || !c.customer);
+  const list = base.filter((c) => (!propQ || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ)) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
+  const nQ = base.filter((c) => c.nQuote > 0).length, nCust = (j.items || []).filter((c) => c.customer).length;
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   box.innerHTML = `<h2 class="ps-h">DOC提案履歴</h2>
-    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た会議がある会社 ${(j.items || []).length}社（うち「見積ください」「送付します」などの言葉が出た会社 ${nQ}社）</div>
+    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た会議がある会社 ${base.length}社（うち「見積ください」「送付します」などの言葉が出た会社 ${nQ}社）。DOC の導入企業 ${nCust}社は${propCust ? "入れています" : "外しています"}。</div>
     <div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === propGrp ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-pg="${esc(v)}">${esc(l)}</button>`).join("")}</div>
-    <div class="ps-bar"><input id="propQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(propQ)}" /><button id="propQuote" class="ps-chip${propOnlyQuote ? " on" : ""}">見積・送付の言葉が出た会社だけ（${nQ}）</button></div>`
+    <div class="ps-bar"><input id="propQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(propQ)}" /><button id="propQuote" class="ps-chip${propOnlyQuote ? " on" : ""}">見積・送付の言葉が出た会社だけ（${nQ}）</button><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="propCust"${propCust ? " checked" : ""}/>DOC の導入企業も出す</label></div>`
     + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card${c.nQuote ? " q" : ""}" data-pk="${esc(c.key)}"><div class="nm">${esc(c.name)}</div>
-        <div class="meta"><span class="ps-pill">DOC の話 ${c.n}回</span>${c.nQuote ? `<span class="ps-qt">見積・送付</span>` : ""}<span>${esc(ymd(c.last))}</span></div>
-        ${c.snip ? `<div class="ps-snip">「…${esc(c.snip)}…」</div>` : ""}
+        <div class="meta"><span class="ps-pill" title="DOC の話が出た会議の数・言葉が出た回数">会議 ${c.n}回・言葉 ${c.docN}回</span>${c.nQuote ? `<span class="ps-qt">見積・送付</span>` : ""}${c.customer ? '<span class="ps-dept">導入企業</span>' : ""}<span>${esc(ymd(c.last))}</span></div>
+        ${c.docSnip ? `<div class="ps-snip ds">DOC：「…${esc(c.docSnip)}…」</div>` : ""}
+        ${c.snip ? `<div class="ps-snip">見積・送付：「…${esc(c.snip)}…」</div>` : ""}
         <div class="meta">${esc((c.members || []).join("・"))}</div></div>`).join("")}</div>` : '<div class="ps-empty">当てはまる会社がありません</div>');
   $("propQ").addEventListener("input", (e) => { propQ = e.target.value.trim(); const pos = e.target.selectionStart; renderProposals(box).then(() => { const i = $("propQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
   $("propQuote").addEventListener("click", () => { propOnlyQuote = !propOnlyQuote; renderProposals(box); });
+  $("propCust").addEventListener("change", (e) => { propCust = e.target.checked; renderProposals(box); });
   box.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { propGrp = b.dataset.pg; renderProposals(box); }));
   box.querySelectorAll("[data-pk]").forEach((el) => el.addEventListener("click", () => go("prop", el.dataset.pk)));
 }
@@ -133,7 +136,7 @@ async function renderCompany(box) {
   if (view === "prop") j.items = j.items.filter((m) => m.doc);
   const name = ((companies?.items || []).find((c) => c.key === coKey)?.name) || ((props?.items || []).find((c) => c.key === coKey)?.name) || (j.items[0] && j.items[0].title) || "";
   box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>`
-    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.extJoined ? `<span class="ps-dept">社外：${esc(String(m.extNames || "").slice(0, 60))}</span>` : ""}${m.doc ? '<span class="ps-pill">DOC の話</span>' : ""}${m.quoteSnip ? `<span class="ps-qt" title="${esc(m.quoteSnip)}">見積・送付</span>` : ""}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}${m.videoUrl ? `<a href="${esc(m.videoUrl)}" target="_blank" rel="noopener">録画を見る</a>` : ""}</div>` + (m.quoteSnip ? `<div class="ps-snip" style="margin-bottom:8px">「…${esc(m.quoteSnip)}…」</div>` : "")
+    + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.extJoined ? `<span class="ps-dept">社外：${esc(String(m.extNames || "").slice(0, 60))}</span>` : ""}${m.doc ? '<span class="ps-pill">DOC の話</span>' : ""}${m.quoteSnip ? `<span class="ps-qt" title="${esc(m.quoteSnip)}">見積・送付</span>` : ""}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}${m.videoUrl ? `<a href="${esc(m.videoUrl)}" target="_blank" rel="noopener">録画を見る</a>` : ""}</div>` + (m.docSnip ? `<div class="ps-snip ds" style="margin-bottom:6px">DOC（${m.docN || 1}回）：「…${esc(m.docSnip)}…」</div>` : "") + (m.quoteSnip ? `<div class="ps-snip" style="margin-bottom:8px">見積・送付：「…${esc(m.quoteSnip)}…」</div>` : "")
       + (!m.notes && !m.transcript && m.videoUrl && !m.err ? `<div class="ps-note">この会議は録画だけがあります。</div>` : m.err && !m.notes && !m.transcript ? `<div class="ps-note">このメモは DOC サポートに共有されていないため開けませんでした。会議に DOC サポートを招待するか、メモの共有を「社内のだれでも見られる」にすると読めるようになります。</div>`
         : `<div class="ps-sw"><button class="${m.notes || !m.transcript ? "on" : ""}" data-i="${i}" data-t="notes"${m.notes ? "" : " disabled"}>議事録${m.notes ? "" : "（なし）"}</button><button class="${!m.notes && m.transcript ? "on" : ""}" data-i="${i}" data-t="tr"${m.transcript ? "" : " disabled"}>文字起こし${m.transcript ? "" : "（なし）"}</button></div><div class="ps-txt" id="psT${i}">${esc(m.notes || m.transcript || "（中身がありません）")}</div>`)
       + "</div>").join("");
