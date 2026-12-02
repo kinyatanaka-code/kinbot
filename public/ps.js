@@ -49,15 +49,15 @@ async function renderProposals(box) {
   const j = props;
   const base = (j.items || []).filter((c) => propCust || !c.customer);
   const list = base.filter((c) => (!propQ || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ)) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
-  const nQ = base.filter((c) => c.nQuote > 0).length, nCust = (j.items || []).filter((c) => c.customer).length;
+  const nPs = base.filter((c) => c.ps).length, nQ = base.filter((c) => c.nQuote > 0).length, nCust = (j.items || []).filter((c) => c.customer).length;
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   box.innerHTML = `<h2 class="ps-h">DOC提案履歴</h2>
-    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た会議がある会社 ${base.length}社（うち「見積ください」「送付します」などの言葉が出た会社 ${nQ}社）。DOC の導入企業 ${nCust}社は${propCust ? "入れています" : "外しています"}。</div>
+    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た会議がある会社 ${base.length}社（うち「見積ください」「送付します」などの言葉が出た会社 ${nQ}社）。DOC の導入企業 ${nCust}社は${propCust ? "入れています" : "外しています"}。kinXs の PS管理に載っている会社（${nPs}社）は、DOC の言葉が無くても出しています。</div>
     <div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === propGrp ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-pg="${esc(v)}">${esc(l)}</button>`).join("")}</div>
     <div class="ps-bar"><input id="propQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(propQ)}" /><button id="propQuote" class="ps-chip${propOnlyQuote ? " on" : ""}">見積・送付の言葉が出た会社だけ（${nQ}）</button><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="propCust"${propCust ? " checked" : ""}/>DOC の導入企業も出す</label></div>`
     + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card${c.nQuote ? " q" : ""}" data-pk="${esc(c.key)}"><div class="nm">${esc(c.name)}</div>
-        <div class="meta"><span class="ps-pill" title="DOC の話が出た会議の数・言葉が出た回数">会議 ${c.n}回・言葉 ${c.docN}回</span>${c.nQuote ? `<span class="ps-qt">見積・送付</span>` : ""}${c.customer ? '<span class="ps-dept">導入企業</span>' : ""}<span>${esc(ymd(c.last))}</span></div>
-        ${c.docSnip ? `<div class="ps-snip ds">DOC：「…${esc(c.docSnip)}…」</div>` : ""}
+        <div class="meta"><span class="ps-pill" title="DOC の話が出た会議の数・言葉が出た回数">会議 ${c.n}回・言葉 ${c.docN}回</span>${c.nQuote ? `<span class="ps-qt">見積・送付</span>` : ""}${c.customer ? '<span class="ps-dept">導入企業</span>' : ""}${c.ps ? `<span class="ps-psm" title="kinXs の PS管理に載っている会社">PS管理${c.ps.quote ? `・見積 ${Number(c.ps.quote.slice(5, 7))}/${Number(c.ps.quote.slice(8, 10)) || ""}` : ""}${c.ps.state === "won" ? "・受注" : ""}</span>` : ""}<span>${esc(ymd(c.last))}</span></div>
+        ${c.docSnip ? `<div class="ps-snip ds">DOC：「…${esc(c.docSnip)}…」</div>` : c.psOnly ? `<div class="ps-note">${c.n ? `Gemini のメモ ${c.n}件（DOC の言葉は見つかりませんでした）` : "Gemini のメモが見つかりません（担当がメンバーにいない・メモが共有されていない など）"}</div>` : ""}
         ${c.snip ? `<div class="ps-snip">見積・送付：「…${esc(c.snip)}…」</div>` : ""}
         <div class="meta">${esc((c.members || []).join("・"))}</div></div>`).join("")}</div>` : '<div class="ps-empty">当てはまる会社がありません</div>');
   $("propQ").addEventListener("input", (e) => { propQ = e.target.value.trim(); const pos = e.target.selectionStart; renderProposals(box).then(() => { const i = $("propQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
@@ -133,7 +133,8 @@ async function renderCompany(box) {
   box.innerHTML = '<div class="ps-note">読み込み中…</div>';
   const j = await api(`/api/ps/companies/${encodeURIComponent(coKey)}`);
   //   DOC提案履歴から開いたときは、DOC の話をした会議だけを出す
-  if (view === "prop") j.items = j.items.filter((m) => m.doc);
+  if (view === "prop" && j.items.some((m) => m.doc)) j.items = j.items.filter((m) => m.doc);   // DOC の話が1件も無い会社（PS管理だけの会社）は全部の会議を出す
+  if (!j.items.length) { box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><div class="ps-empty">この会社の Gemini のメモは見つかりませんでした。担当の人が kinbot for PS のメンバーに入っていないか、メモが DOC サポートに共有されていない可能性があります。</div>`; $("psBack").addEventListener("click", () => go(view === "prop" ? "prop" : "co")); return; }
   const name = ((companies?.items || []).find((c) => c.key === coKey)?.name) || ((props?.items || []).find((c) => c.key === coKey)?.name) || (j.items[0] && j.items[0].title) || "";
   box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>`
     + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.extJoined ? `<span class="ps-dept">社外：${esc(String(m.extNames || "").slice(0, 60))}</span>` : ""}${m.doc ? '<span class="ps-pill">DOC の話</span>' : ""}${m.quoteSnip ? `<span class="ps-qt" title="${esc(m.quoteSnip)}">見積・送付</span>` : ""}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}${m.videoUrl ? `<a href="${esc(m.videoUrl)}" target="_blank" rel="noopener">録画を見る</a>` : ""}</div>` + (m.docSnip ? `<div class="ps-snip ds" style="margin-bottom:6px">DOC（${m.docN || 1}回）：「…${esc(m.docSnip)}…」</div>` : "") + (m.quoteSnip ? `<div class="ps-snip" style="margin-bottom:8px">見積・送付：「…${esc(m.quoteSnip)}…」</div>` : "")
