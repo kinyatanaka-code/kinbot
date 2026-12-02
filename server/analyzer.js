@@ -1811,9 +1811,11 @@ async function extractLLMOpts(extra = {}, forceProvider) {
 // 判定共通のリトライ：自信度highが出るまで再試行し、最後まで低ければ上位モデル(Opus)にエスカレーション。
 // buildResult(o) は生JSONを整形して返す（必ず confidence を持たせること）。
 async function judgeWithRetry({ sys, user, schema, provider, maxTokens = 1400, retryNote, buildResult }) {
-  const maxTries = Math.max(1, Math.min(8, Number(process.env.EXTRACT_MAX_TRIES || 5)));
-  // 低自信のとき最後に使う上位モデル（未設定なら既定のOpus文字列。使えない場合は自動でGeminiにフォールバック）
-  const escalateModel = process.env.EXTRACT_ESCALATE_MODEL || "claude-opus-4-1";
+  //   やり直しは2回まで、上位モデル（Opus）には上げない（2026-12-02 田中さん「Claude の API がごりごり減ってる。安くしたい」）。
+  //   前は自信度が high になるまで最大5回、最後は Opus 4.1（Haiku の15倍の値段）で読み直していて、1件の商談で長い文字起こしを何回も送っていた。
+  //   上位モデルを使いたいときだけ、環境変数 EXTRACT_ESCALATE_MODEL を入れる
+  const maxTries = Math.max(1, Math.min(8, Number(process.env.EXTRACT_MAX_TRIES || 2)));
+  const escalateModel = process.env.EXTRACT_ESCALATE_MODEL || "";
   let best = null;
   for (let attempt = 1; attempt <= maxTries; attempt++) {
     const lowBefore = best && best.confidence === "low";

@@ -292,8 +292,23 @@ async function shoboFetch(input, init) {
   return res;
 }
 
+//   Claude（Anthropic）も同じ表で数える（2026-12-02 田中さん「Claude の API がごりごり減ってる。何にお金を使っているか」）
+//   キャッシュの読み込みは定価の1/10、書き込みは1.25倍なので、その分に直してから入力として数える（金額の目安を合わせるため）
+async function anthropicTracked(input, init) {
+  let model = ""; try { model = String(JSON.parse(String((init && init.body) || "{}")).model || ""); } catch {}
+  const meta = { ...featureFromStack(), url: "", model: model ? `anthropic:${model}` : "anthropic", search: false };
+  let res;
+  try { res = await _fetch(input, init); } catch (e) { addUsage(meta, null, "", true); throw e; }
+  try {
+    if (!res.ok) addUsage(meta, null, "", true);
+    else res.clone().json().then((j) => { const u = (j && j.usage) || {};
+      addUsage(meta, { promptTokenCount: Math.round((Number(u.input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0) * 1.25 + (Number(u.cache_read_input_tokens) || 0) * 0.1), candidatesTokenCount: Number(u.output_tokens) || 0 }, meta.model); }).catch(() => addUsage(meta, null, ""));
+  } catch {}
+  return res;
+}
 globalThis.fetch = async function (input, init) {
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  if (url.startsWith("https://api.anthropic.com/v1/messages")) return anthropicTracked(input, init);
   if (!url.includes(HOST)) return _fetch(input, init);
   if (isShoboCall()) return shoboFetch(input, init);
   // 数えるのは、文章・音声を作らせる呼び出しと、ベクトル化（埋め込み）
