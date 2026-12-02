@@ -2673,7 +2673,7 @@ function plNoplHtml(list) {
       <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
   return `<div class="pl-cards pl-split">
     <section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section>
-    <section class="pl-col"><div class="pl-sec"><b>未発生／未掲載</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
+    <section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
       <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "nopl", { label: lab(x, false) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>
   </div>`;
 }
