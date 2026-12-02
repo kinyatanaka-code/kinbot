@@ -1763,7 +1763,7 @@ function kh4Layout(box, o) {
       <div class="h4-bar"><span class="h4-who"></span></div>
       <div class="h4-cards">
         <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
-        <button type="button" class="h4-stone h4-task" data-h4="task">${kh4Emb("sun", "top")}${kh4Emb("band", "band")}<span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
+        <section class="h4-stone h4-task"><div class="h4-th"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><button type="button" class="h2-link" data-h4="task">すべてのタスク（<span data-tk-n>${v(kh2.tkN)}</span>件・期限切れ <span data-tk-over2>${v(kh2.tkOver)}</span>）›</button></div><div class="h4-today" id="kh4Today"><div class="kx-note">読み込み中…</div></div></section>
       </div>
       <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
     </div>
@@ -1782,6 +1782,14 @@ function kh4Layout(box, o) {
   g.querySelectorAll(".h4-modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) open(""); }));
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
   kh4Pub(); kh4Ps();
+}
+//   今日のタスクだけを、ホームのタスクの枠に並べる（2026-12-03 田中さん「タスクは今日のタスクだけ表示」）。押すとその会社を開く。全部は「すべてのタスク」で
+function kh4PaintToday(items) {
+  const el = $("kh4Today"); if (!el) return;
+  const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const list = (items || []).filter((t0) => t0.due === td);
+  el.innerHTML = list.length ? list.map((t0) => `<div class="h4-tdr" ${t0.accountId ? `data-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><b>${esc(t0.account || "（会社なし）")}</b><span>${esc(t0.title)}</span><small>${esc(t0.ownerName || "")}</small></div>`).join("") : '<div class="kx-note" style="padding:6px 2px">今日のタスクはありません</div>';
+  el.querySelectorAll("[data-open]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.open)));
 }
 //   未掲載（掲載先一覧の「未掲載」と同じ会社：納品が済んでいて掲載先が無い会社）を緊急度 A・B・C ごとに。押すと掲載先一覧の未掲載へ
 function kh4Pub() {
@@ -1842,6 +1850,7 @@ function kh2RenderTasks(d, who) {
   // 数は本当の数（全員のときは 200 件までしか並べないので、並べた数だと毎日 200 のままに見えていた・2026-11-19）
   const hidden0 = Math.max(0, (Number(d.total) || items.length) - (d.items || []).length);
   kh2.tkN = items.length + hidden0; const nb = document.querySelector("[data-tk-n]"); if (nb) nb.textContent = kh2.tkN;
+  kh4PaintToday(items);
   // 期限を過ぎているタスクの数（2026-11-13 田中さん）
   { const td0 = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); kh2.tkOver = items.filter((t0) => t0.due && t0.due < td0).length; kh2.tkOverSet = new Set(items.filter((t0) => t0.due && t0.due < td0)); kh2.tkToday = items.filter((t0) => t0.due === td0).length; kxTkOverPaint(); }
   const box = $("kh2Tasks"); if (!box) return;

@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261203f" />
+    <link rel="stylesheet" href="style.css?v=20261203g" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1611,7 +1611,27 @@
 .h4-stone .l{font-size:13px;font-weight:700;color:#0d5b47}
 .h4-stone .v{display:flex;align-items:baseline;gap:3px}.h4-stone .v b{font-size:40px;line-height:1.05;color:#0d5b47;font-weight:800}.h4-stone .v small{font-size:14px;color:#6b857b}
 .h4-stone .s{font-size:11.5px;color:#6b857b}.h4-stone .s b{color:#0d5b47}
-.h4-stone.hot .v b{color:#C43D3D}
+/* 要アクションは赤く目立たせる（2026-12-03 田中さん） */
+.h4-stone.h4-act{background:linear-gradient(150deg,#e04a3f,#b52a22);border-color:#a3241d;color:#fff;box-shadow:0 6px 16px rgba(180,40,30,.25)}
+.h4-stone.h4-act .l,.h4-stone.h4-act .s,.h4-stone.h4-act .v small{color:#ffe3df}.h4-stone.h4-act .v b{color:#fff}
+.h4-stone.h4-act:hover{border-color:#7d1a14;box-shadow:0 0 0 3px #ffd9d4,0 6px 16px rgba(180,40,30,.25)}
+.h4-stone.h4-act:not(.hot){background:#fff;border-color:#e3ece7;color:#33443d;box-shadow:none}.h4-stone.h4-act:not(.hot) .l{color:#0d5b47}.h4-stone.h4-act:not(.hot) .v b{color:#0d5b47}.h4-stone.h4-act:not(.hot) .s,.h4-stone.h4-act:not(.hot) .v small{color:#6b857b}
+/* 今日のタスク */
+.h4-stone.h4-task{cursor:default;align-items:stretch;gap:6px;padding:12px 14px}
+.h4-th{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.h4-th .h2-link{margin-left:auto;font-size:12px;background:none;border:0;cursor:pointer;color:#1d9e75;font:inherit;font-size:12px}
+.h4-th .v b{font-size:30px}
+.h4-today{display:flex;flex-direction:column;gap:4px;max-height:150px;overflow:auto}
+.h4-tdr{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) auto;gap:8px;align-items:center;padding:5px 8px;border-radius:9px;background:#f7faf8;border:1px solid #edf3f0;font-size:12.5px;cursor:pointer}
+.h4-tdr:hover{border-color:#5DCAA5;background:#fff}.h4-tdr b{color:#0d5b47;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.h4-tdr span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#33443d}.h4-tdr small{color:#6b857b;font-size:11px}
+/* 余白をなくす：枠は中身の高さで、下に詰める（2026-12-03 田中さん「余白は無くして」） */
+#kh2.h4on .h4-main{grid-template-rows:auto auto auto;align-content:start}
+#kh2.h4on .h4-cards{align-items:start}
+#kh2.h4on .h4-panels{align-items:start}
+#kh2.h4on .h4-panels .h2-box{overflow:visible}
+#kh2.h4on .h4-side{grid-template-rows:auto auto auto;align-content:start}
+#kh2.h4on .h4-side .h2-mine{overflow:visible}
+#kh2.h4on .h4-side .h2-ren,#kh2.h4on .h4-side .h2-miss{max-height:none}
+#kh2.h4on{overflow:auto}
 .h4-rows{display:flex;flex-direction:column;gap:6px}
 .h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:12px;border:1px solid #e3ece7;background:#f7faf8;color:#33443d;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
 .h4-tab:hover{border-color:#5DCAA5;background:#fff}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#0d5b47}.h4-tab small{font-size:11px;color:#6b857b}
@@ -1789,8 +1809,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261203f" defer></script>
-    <script src="kinxs.js?v=20261203f"></script>
+    <script src="kbchat.js?v=20261203g" defer></script>
+    <script src="kinxs.js?v=20261203g"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
