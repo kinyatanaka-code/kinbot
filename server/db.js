@@ -14693,6 +14693,16 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   const load = async () => (await pool.query(`SELECT keys, ext, info, made_at FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day])).rows[0];
   const stale = (x) => !x || Number((x.info || {}).v || 1) < BALES_TODAY_V;
   let t = rebuild ? null : await load();
+  //   グループを今日かけるリストに入れた・止めた時刻より前に作った今日の分なら、それを反映して作り直す（もうかけた会社は残す）。
+  //   2026-12-02：確定のあとの作り直しが、デプロイの再起動で4人目まで進んだところで切れ、3人の今日の分が古いままだった。
+  //   読むたびに見ておけば、本人が「かける」を開いたときに必ず上書きされる
+  if (!rebuild && t && !stale(t) && isOwnCol(col) && String(val) !== "" && t.made_at) {
+    const pa = await mcGrpPushChangedAt(String(val)).catch(() => null);
+    if (pa && new Date(t.made_at).getTime() < pa) {
+      const r = await mcGrpPushRebuild(listKey, col, String(val)).catch((e) => { console.warn(`[mcToday] ${val} の今日の分をグループに合わせて作り直せませんでした`, e.message); return null; });
+      if (r) return r;
+    }
+  }
   //   作るのは1つずつ（未割り振りの過去失注を2人に同時に配って重ならないように）。順番を待つ間にほかで作られていたらそれを使う
   if (rebuild || stale(t)) t = await mcTodayLocked(async () => {
     if (!rebuild) { const x = await load(); if (!stale(x)) return x; }
@@ -14879,6 +14889,14 @@ async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
     if (c.hof) return ownSame(c.hof, val);
     return c.list_key !== listKey || !String(c.bo || "").trim() || ownSame(c.bo, val);
   });
+}
+//   その人に関わるグループを入れた・止めた、いちばん新しい時刻（ミリ秒）。無ければ null（mcBalesToday が、これより前に作った今日の分を作り直す）。
+//   止めたものは1日たったら見ない（毎回古い分まで探さないため）
+async function mcGrpPushChangedAt(member) {
+  await ensureMcGrpPush();
+  const r = (await pool.query(`SELECT max(GREATEST(p.at, COALESCE(p.stop_at, p.at))) AS t FROM mc_grp_push p
+    WHERE (p.stop_at IS NULL OR p.stop_at > now() - interval '1 day') AND EXISTS (SELECT 1 FROM mc_grp_push_rows pr WHERE pr.push_id = p.id AND pr.member = $1)`, [member])).rows[0];
+  return r && r.t ? new Date(r.t).getTime() : null;
 }
 //   入れたことを残す。rows＝[{ l, k, member, email, owned }]（owned＝もとから本人が所有者の会社）
 export async function mcGrpPushSave({ groupId = null, name = "", by = "", per = [], rows = [] } = {}) {

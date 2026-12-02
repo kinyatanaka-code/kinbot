@@ -274,11 +274,11 @@
         if (!confirm(`グループ「${pv.name}」の ${nf(pv.placed)}件を、今日かけるリストに上書きで入れますか？\n選んだ人の今日の分はグループの会社が先になります${pv.reown ? `（所有者がほかの人の会社 ${nf(pv.reown)}件も付け替えて配ります）` : ""}。かけ終わるまで毎朝つづきます（カードの「止める」で止められます）。`)) return;
         btn.disabled = true; btn.lastElementChild.textContent = "入れています…";
         try { const r = await send("POST", "/api/mccall/flow/push/run", { token: pv.token });
-          const sent = Object.values(r.notified || {}).filter((v) => v === "ok").length;
+          //   今日の分の作り直しと Chat の知らせは裏で1人ずつ（1人15秒ほど）。途中で切れても、本人が「かける」を開くと作り直す（2026-12-02）
           body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件を今日かけるリストに入れました（上書き）</b>${r.gone ? `<div class="mc-note">下見のあとにほかで担当が変わった ${nf(r.gone)}件は入れていません。</div>` : ""}
-            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.member)} ${nf(x.own + x.give)}件（配った ${nf(x.give)}件${x.today != null ? `・今日の分 ${nf(x.todayN)}件のうちグループ ${nf(x.today)}件` : "・「かける」を開くと今日の分に入ります"}）`).join("<br>")}</div>
+            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.member)} ${nf(x.own + x.give)}件（配った ${nf(x.give)}件）`).join("<br>")}</div>
             ${(r.moved || []).length ? `<div class="mc-note">担当を付け替えた前の人：${esc(r.moved.map((m) => `${m.who} ${nf(m.n)}件`).join("・"))}</div>` : ""}
-            <div class="mc-note">Google Chat で知らせた人：${nf(sent)}人${sent < (r.per || []).length ? "（届かなかった人には口頭で伝えてください）" : ""}</div></div>`;
+            <div class="mc-note">各人の今日の分は、いま裏で1人ずつ作り直し、終わった人から Google Chat で知らせます（1人15秒ほど）。もう一度押す必要はありません。途中で止まっても、本人が「かける」を開いたときに作り直します。</div></div>`;
           F = null; if (done) done(); }
         catch (er) { btn.disabled = false; btn.lastElementChild.textContent = goTxt; alert("入れられませんでした：" + er.message); }
       });

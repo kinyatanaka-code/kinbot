@@ -136,7 +136,13 @@ for (let i = 1; i <= 3; i++) await put(`p${i}`, `森約束${i}`, { operatorName:
 for (let i = 1; i <= 20; i++) await put(`c${i}`, `森コールド${i}`, { operatorName: MORI_N }, 1, MORI_N, 0.02);
 await put("nh1", "内藤ウォーム1", { operatorName: NAITO_N }, 2, NAITO_N, 0.03);
 const todayOf = (name) => call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/today?col=operatorName&val=${encodeURIComponent(name)}&rebuild=1`);
-const todayRow = async (name) => (await q(`SELECT keys, ext, info FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [LK, `operatorName|${name}`, day])).rows[0];
+const todayRow = async (name) => (await q(`SELECT keys, ext, info, made_at FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [LK, `operatorName|${name}`, day])).rows[0];
+//   今日の分を作り直さずに読む（グループを入れた時刻より前に作った分なら、ここで作り直される）
+const todayNow = (name) => call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/today?col=operatorName&val=${encodeURIComponent(name)}`);
+//   確定のあとの作り直しは裏で回るので、終わるまで待つ
+const until = async (fn, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return; await new Promise((r) => setTimeout(r, 200)); } throw new Error("裏の作り直しを待ちきれませんでした"); };
+const pushAt = async (id) => new Date((await q(`SELECT at FROM mc_grp_push WHERE id=$1`, [id])).rows[0].at).getTime();
+const rebuiltAfter = (name, at) => until(async () => { const r = await todayRow(name); return !!r && new Date(r.made_at).getTime() > at; });
 
 let base0;
 await t("前：グループが無い人の今日の分は今までどおり（grp が無い・版は14のまま）", async () => {
@@ -187,7 +193,8 @@ await t("下見：所有者が選んだ人の会社はその人へ・それ以�
 let R1, moriN = 0, naitoN = 0;
 await t("確定：配った会社は選んだ人の持ちに・所有者の会社は所有者のまま・名簿外の人の会社は付け替える・お断りは触らない", async () => {
   R1 = await call(A, "POST", "/api/mccall/flow/push/run", { token: PV.token });
-  assert.equal(R1.n, 93); assert.equal(R1.gone, 0);
+  assert.equal(R1.n, 93); assert.equal(R1.gone, 0); assert.equal(R1.bg, true, "作り直しを裏に回さず待っている");
+  await rebuiltAfter(MORI_N, await pushAt(R1.id));
   const a = Object.fromEntries((await q(`SELECT row_key, assign_name FROM mochica_bales_rows WHERE list_key=$1 AND data->>'companyName' LIKE 'グループ社%'`, [LK])).rows.map((r) => [r.row_key, r.assign_name]));
   const g = Object.entries(a).filter(([k]) => /^g/.test(k));
   assert.equal(g.filter(([, v]) => v === MORI_N || v === NAITO_N).length, 90, "グループの会社が全部配られていない");
@@ -199,8 +206,8 @@ await t("確定：配った会社は選んだ人の持ちに・所有者の会�
   await assert.rejects(call(A, "POST", "/api/mccall/flow/push/run", { token: PV.token }), /409/);
 });
 await t("確定：今日の分を作ってある人はその場で作り直す。グループの会社が全部・100件に満たない分はいつもの会社（約束が先）・もうかけた会社は残る。まだ作っていない人は作らない", async () => {
-  const pm = R1.per.find((x) => x.member === MORI_N), pn = R1.per.find((x) => x.member === NAITO_N);
-  assert.equal(pm.today, moriN, JSON.stringify(R1.per)); assert.equal(pn.today, null, "今日の分を作っていない内藤さんの分を作った");
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await todayRow(NAITO_N), undefined, "今日の分を作っていない内藤さんの分を作った");
   const t0 = await todayRow(MORI_N), info = t0.info, keys = new Set(t0.keys);
   assert.deepEqual(info.grp, { n: moriN, left: moriN, other: 100 - moriN }, JSON.stringify(info.grp));
   assert.equal(info.n, 100);
@@ -243,6 +250,7 @@ await t("入れ直し（上書き）：止めずにもう一度入れると前�
   const r = await call(A, "POST", "/api/mccall/flow/push/run", { token: pv.token });
   assert.equal(r.n, 93, JSON.stringify(r).slice(0, 300));
   assert.ok(r.moved.some((m) => m.who === NAITO_N), JSON.stringify(r.moved));
+  const at2 = await pushAt(r.id); await rebuiltAfter(NAITO_N, at2); await rebuiltAfter(MORI_N, at2);
   const items = (await call(A, "GET", "/api/mccall/flow/push?fresh=1")).items;
   const old = items.find((p) => p.id === P1.id); P2 = items.find((p) => p.id === r.id);
   assert.ok(old.stop_at && /^入れ直し/.test(old.stop_by), JSON.stringify(old)); assert.ok(P2 && !P2.stop_at);
@@ -252,6 +260,18 @@ await t("入れ直し（上書き）：止めずにもう一度入れると前�
   assert.equal(nt.keys.filter((k) => all.has(k)).length, 0, "付け替えた会社が内藤さんの今日の分に残っている（開くと内藤さんに戻ってしまう）");
   const mt = await todayRow(MORI_N);
   assert.equal(mt.info.grp.n, 91, JSON.stringify(mt.info.grp)); assert.equal(mt.info.n, 100);
+});
+await t("裏の作り直しが途中で切れても、今日の分を読んだとき（本人が「かける」を開いたとき）に作り直す。もうかけた会社は残す", async () => {
+  //   入れる前に作った古い今日の分に戻す（裏の作り直しが再起動で切れた状態）
+  const old = await todayRow(MORI_N);
+  const called = old.keys.find((k) => k === "c1") || "c1";
+  await q(`UPDATE mochica_bales_today SET keys=$4, info = info - 'grp', made_at = $5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`,
+    [LK, `operatorName|${MORI_N}`, day, JSON.stringify(["h1", called]), new Date((await pushAt(P2.id)) - 60e3).toISOString()]);
+  const b = await todayNow(MORI_N);
+  assert.ok(b.grp && b.grp.n === 91, `読んだときに作り直していない：${JSON.stringify(b.grp)}`);
+  const t1 = await todayRow(MORI_N);
+  assert.ok(t1.keys.includes(called), "作り直しで、もうかけた会社が消えた");
+  const again = await todayNow(MORI_N); assert.equal(new Date(again.made_at).getTime(), new Date(t1.made_at).getTime(), "作り直したあとも、読むたびに作り直している");
 });
 await t("止める：管理者だけ。止めると今日の分はいつもの選び方に戻る（配った担当はそのまま）。2回目は 409", async () => {
   await assert.rejects(call(MORI, "POST", "/api/mccall/flow/push/stop", { id: P2.id }), /403/);
@@ -297,7 +317,8 @@ await t("上限なし・重さ：3000件のグループ（森さんが所有者�
   //   試験の DB（PGlite）は同じ Node の中で動くので、DB の時間も「止まった時間」に入る。止まった時間は広げ、全体の時間で判定する
   const pv = await perf(`下見：${N}件のグループ・2人`, () => call(A, "POST", "/api/mccall/flow/push/preview", { group: G2, people: [MORI, NAITO] }), { ms: 2000, block: 2000, runs: 1 });
   assert.equal(pv.own, N, JSON.stringify(pv).slice(0, 300));
-  await call(A, "POST", "/api/mccall/flow/push/run", { token: pv.token });
+  const rr = await perf(`確定：${N}件のグループ（作り直しは裏で）`, () => call(A, "POST", "/api/mccall/flow/push/run", { token: pv.token }), { ms: 3000, block: 3000, runs: 1 });
+  await rebuiltAfter(MORI_N, await pushAt(rr.id));
   const b = await perf(`今日の分の作り直し：グループ${N}件の人`, () => todayOf(MORI_N), { ms: 2000, block: 2000 });
   assert.ok(b.grp && b.grp.n >= N - 10 && b.grp.n === b.grp.left, `グループが全部今日の分に入っていない：${JSON.stringify(b.grp)}`);
   assert.ok(b.n >= b.grp.n && b.grp.other === 0, JSON.stringify({ n: b.n, grp: b.grp }));

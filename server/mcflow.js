@@ -538,36 +538,37 @@ export function registerMcFlow(app, deps) {
     }
     const id = await mcGrpPushSave({ groupId: pl.gid, name: pl.name, by: me(req), per, rows: items });
     mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
-    //   今日の分をもう作ってある人は、いま作り直す（1人ずつ順に）。まだの人は「かける」を開いたときに新しい作り方で作られる。
-    //   担当を付け替えた前の人も作り直す（前の人の今日の分に残っていると、その人が「かける」を開いたときにリードが前の人へ戻ってしまうため）
-    for (const x of per) {
-      const t = await mcGrpPushRebuild(bm.listKey, bm.col, x.member).catch((e) => { console.warn(`[mc-flow] ${x.member} の今日の分を作り直せませんでした`, e.message); return null; });
-      x.today = t ? (t.grp ? t.grp.n : 0) : null; x.todayN = t ? (t.keys || []).length + (t.ext || []).length : null;
-    }
     const moved = new Map();
     for (const x of items) if (!x.owned) { const f = x.pa || x.ph || x.from || ""; if (f && fold(f) !== fold(x.member)) moved.set(f, (moved.get(f) || 0) + 1); }
-    const redo = new Set([...prevMem, ...moved.keys()].filter((m) => !per.some((x) => fold(x.member) === fold(m))));
-    for (const m of redo) await mcGrpPushRebuild(bm.listKey, bm.col, m).catch((e) => { console.warn(`[mc-flow] ${m} の今日の分を作り直せませんでした`, e.message); return null; });
-    const notified = {};
-    for (const x of per) {
-      if (!x.email) continue;
-      const text = [`📋 *今日かけるリストをグループで上書きしました（MOCHICALL）*`,
-        `グループ「${pl.name}」の会社 ${x.own + x.give}件${x.give ? `（うち ${x.give}件は新しくあなたの持ちにしました）` : ""}を、今日かけるリストに全部入れました。`,
-        `今日かけるリストはグループの会社が先です（グループが100件に満たなければ、残りはいつもの会社で埋めます）。かけ終わるまで毎朝つづきます。`,
-        x.today != null ? `今日の分：${x.todayN}件（うちグループ ${x.today}件）` : "「かける」を開くと、今日の分に入ります。", `入れた人：${me(req)}`].join("\n");
-      const r = await notifyPerson(x.email, text).catch((e) => ({ ok: false, reason: e.message }));
-      notified[x.email] = r && r.ok ? "ok" : (r && (r.reason || (r.skipped && "送らない設定"))) || "送れませんでした";
-    }
-    //   担当を付け替えた前の人（名簿でメールの分かるインサイド）にも知らせる。届かなくても配ったことは取り消さない
-    if (moved.size) {
-      const ins = (await insidePeople(deps).catch(() => ({ people: [] }))).people;
-      for (const [f, n] of moved) {
-        const p = ins.find((y) => y.email && fold(y.owner) === fold(f)); if (!p || per.some((x) => x.email === p.email)) continue;
-        notifyPerson(p.email, `↪️ *グループ「${pl.name}」の会社 ${n}件を、今日かけるリストに入れるためにほかのインサイドへ付け替えました（MOCHICALL）*\n付け替えた人：${me(req)}`).catch(() => {});
+    const by = me(req);
+    console.log(`[mc-flow] グループ「${pl.name}」を今日かけるリストに入れました（上書き）#${id}：${items.length}件（${per.map((x) => `${x.member} ${x.own}+${x.give}`).join("・")}・付け替え ${[...moved].map(([f, n]) => `${f} ${n}`).join("・") || "なし"}）by ${by}`);
+    //   ここで返す（2026-12-02：7人の作り直しを待つと2分近くかかり、2回押されたり、途中の再起動で3人の分が古いまま残ったりした）。
+    //   作り直しと知らせは裏で1人ずつ。裏の作り直しが途中で切れても、本人が「かける」を開いたときに今日の分を作り直す（db.js mcBalesToday）
+    res.json({ ok: true, id, n: items.length, gone: pl.plan.length - items.length, per, bg: true, moved: [...moved].map(([who, n]) => ({ who, n })) });
+    (async () => {
+      //   今日の分をもう作ってある人は作り直す。まだの人は「かける」を開いたときに新しい作り方で作られる。
+      //   担当を付け替えた前の人も作り直す（前の人の今日の分に残っていると、その人が「かける」を開いたときにリードが前の人へ戻ってしまうため）
+      const redo = new Set([...prevMem, ...moved.keys()].filter((m) => !per.some((x) => fold(x.member) === fold(m))));
+      for (const m of redo) await mcGrpPushRebuild(bm.listKey, bm.col, m).catch((e) => { console.warn(`[mc-flow] ${m} の今日の分を作り直せませんでした`, e.message); return null; });
+      for (const x of per) {
+        const t = await mcGrpPushRebuild(bm.listKey, bm.col, x.member).catch((e) => { console.warn(`[mc-flow] ${x.member} の今日の分を作り直せませんでした`, e.message); return null; });
+        if (!x.email) continue;
+        const text = [`📋 *今日かけるリストをグループで上書きしました（MOCHICALL）*`,
+          `グループ「${pl.name}」の会社 ${x.own + x.give}件${x.give ? `（うち ${x.give}件は新しくあなたの持ちにしました）` : ""}を、今日かけるリストに全部入れました。`,
+          `今日かけるリストはグループの会社が先です（グループが100件に満たなければ、残りはいつもの会社で埋めます）。かけ終わるまで毎朝つづきます。`,
+          t ? `今日の分：${(t.keys || []).length + (t.ext || []).length}件（うちグループ ${t.grp ? t.grp.n : 0}件）` : "「かける」を開くと、今日の分に入ります。", `入れた人：${by}`].join("\n");
+        await notifyPerson(x.email, text).catch((e) => console.warn(`[mc-flow] ${x.member} に知らせられませんでした`, e.message));
       }
-    }
-    console.log(`[mc-flow] グループ「${pl.name}」を今日かけるリストに入れました（上書き）#${id}：${items.length}件（${per.map((x) => `${x.member} ${x.own}+${x.give}`).join("・")}・付け替え ${[...moved].map(([f, n]) => `${f} ${n}`).join("・") || "なし"}）by ${me(req)}`);
-    res.json({ ok: true, id, n: items.length, gone: pl.plan.length - items.length, per, notified, moved: [...moved].map(([who, n]) => ({ who, n })) });
+      //   担当を付け替えた前の人（名簿でメールの分かるインサイド）にも知らせる。届かなくても配ったことは取り消さない
+      if (moved.size) {
+        const ins = (await insidePeople(deps).catch(() => ({ people: [] }))).people;
+        for (const [f, n] of moved) {
+          const p = ins.find((y) => y.email && fold(y.owner) === fold(f)); if (!p || per.some((x) => x.email === p.email)) continue;
+          notifyPerson(p.email, `↪️ *グループ「${pl.name}」の会社 ${n}件を、今日かけるリストに入れるためにほかのインサイドへ付け替えました（MOCHICALL）*\n付け替えた人：${by}`).catch(() => {});
+        }
+      }
+      console.log(`[mc-flow] グループ #${id} の今日の分の作り直しと知らせが終わりました`);
+    })().catch((e) => console.warn(`[mc-flow] グループ #${id} の裏の作り直しで失敗しました（本人が開いたときに作り直します）`, e.message));
   }));
   // 止める（管理者）：次の作り直しからグループを先に入れない。今日の分を作ってある人は、いつもの選び方で作り直す。配った会社の担当はそのまま
   app.post("/api/mccall/flow/push/stop", adminOnly(async (req, res) => {
