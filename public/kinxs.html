@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261202zb" />
+    <link rel="stylesheet" href="style.css?v=20261203a" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1591,6 +1591,51 @@
   .pl-rsel.rA{background:#fde8e8;border-color:#d64545;color:#a32020}.pl-rsel.rB{background:#fdf1e0;border-color:#e89a2c;color:#8a5208}.pl-rsel.rC{background:#E1F5EE;border-color:#5DCAA5;color:#0d5b47}
   .pl-sec{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:6px 2px 2px;border-bottom:1px solid #e3ece7;margin-top:4px}
   .pl-sec b{font-size:14.5px;color:#0d5b47}.pl-sec-n{font-size:12.5px;font-weight:700;color:#1d9e75}.pl-sec-s{font-size:11.5px;color:#6b857b}
+
+/* ===== ホームの並び（2026-12-03 田中さん：ホワイトボードの絵・エジプトの石版のようなボタン） ===== */
+#kh2.h4on{display:flex;flex-direction:column;gap:12px;min-height:0}
+#kh2.h4on .h4{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px}
+#kh2.h4on .h4-main{display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:12px;min-height:0}
+#kh2.h4on .h4-bar{display:flex;justify-content:flex-end;min-height:0}
+#kh2.h4on .h4-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#kh2.h4on .h4-panels{display:grid;grid-template-columns:1fr 1fr;gap:14px;min-height:0}
+#kh2.h4on .h4-panels .h2-box{min-height:0;overflow:auto}
+#kh2.h4on .h4-side{display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:12px;min-height:0}
+#kh2.h4on .h4-side .h2-mine{min-height:0;overflow:auto}
+#kh2.h4on .h4-side .h2-ren,#kh2.h4on .h4-side .h2-miss{max-height:26vh;overflow:auto}
+@media (max-width:1100px){#kh2.h4on .h4{grid-template-columns:1fr}#kh2.h4on .h4-side{grid-template-rows:none}}
+/* 石版：砂岩の色・面取りした縁・彫ったような文字・上に小さな三角の帯 */
+.h4-stone,#kh2.h4on .h2-kpi .h2-hero,#kh2.h4on .h2-kpi .h2-card{position:relative;overflow:hidden;border:1px solid #b39a6b !important;border-radius:9px 13px 8px 12px !important;
+  background:radial-gradient(120% 90% at 20% 10%,rgba(255,255,255,.35),transparent 60%),repeating-radial-gradient(circle at 30% 40%,rgba(120,90,45,.05) 0 1px,transparent 1px 4px),linear-gradient(165deg,#f1e6c8 0%,#e0cca0 48%,#c9b07f 100%) !important;
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.6),inset 0 -3px 0 rgba(110,85,45,.3),0 3px 0 #a88f61,0 7px 16px rgba(80,60,30,.18) !important;color:#4a3a22 !important;cursor:pointer;transition:transform .12s,box-shadow .12s}
+.h4-stone::before,#kh2.h4on .h2-kpi .h2-hero::before,#kh2.h4on .h2-kpi .h2-card::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;opacity:.45;
+  background:linear-gradient(135deg,transparent 33%,#9b7f4c 33% 50%,transparent 50%) 0 0/10px 6px,linear-gradient(225deg,transparent 33%,#9b7f4c 33% 50%,transparent 50%) 0 0/10px 6px}
+.h4-stone:hover,#kh2.h4on .h2-kpi .h2-hero:hover,#kh2.h4on .h2-kpi .h2-card:hover{transform:translateY(-1px)}
+.h4-stone:active,#kh2.h4on .h2-kpi .h2-hero:active,#kh2.h4on .h2-kpi .h2-card:active{transform:translateY(2px);box-shadow:inset 0 2px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(110,85,45,.3),0 1px 0 #a88f61,0 3px 8px rgba(80,60,30,.15) !important}
+#kh2.h4on .h2-kpi{grid-template-columns:repeat(4,minmax(0,1fr)) !important}
+#kh2.h4on .h2-kpi .h2-hero::after{display:none}
+#kh2.h4on .h2-kpi .l,#kh2.h4on .h2-kpi .s,#kh2.h4on .h2-kpi .h2-leg,.h4-stone .l,.h4-stone .s{color:#6b5634 !important;text-shadow:0 1px 0 rgba(255,255,255,.55)}
+#kh2.h4on .h2-kpi .v,.h4-stone .v b{color:#3d2f19 !important;text-shadow:0 1px 0 rgba(255,255,255,.6),0 -1px 0 rgba(90,65,30,.35);font-weight:800}
+#kh2.h4on .h2-kpi .dot{background:#9b7f4c !important}
+.h4-stone{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:16px 18px 14px;font:inherit;text-align:left;width:100%}
+.h4-stone .l{font-size:13px;font-weight:700;letter-spacing:.06em}
+.h4-stone .v{display:flex;align-items:baseline;gap:3px}.h4-stone .v b{font-size:40px;line-height:1.05}.h4-stone .v small{font-size:14px;color:#6b5634}
+.h4-stone .s{font-size:11.5px}.h4-stone .s b{color:#3d2f19}
+.h4-stone.hot .v b{color:#8e2a1c !important}
+/* 未掲載・PS の行（小さな石版） */
+.h4-rows{display:flex;flex-direction:column;gap:7px}
+.h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px 11px 7px 10px;border:1px solid #cdb98f;background:linear-gradient(165deg,#f6eed9,#e9dab6);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 2px 0 #c2ab7d;color:#4a3a22;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
+.h4-tab:hover{transform:translateY(-1px)}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#3d2f19}.h4-tab small{font-size:11px;color:#6b5634}
+.h4-tab.sub{opacity:.85}
+.h4-rk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;font-weight:800;font-size:13px;color:#fff}
+.h4-rk.rA{background:#b23a2a}.h4-rk.rB{background:#c98a2c}.h4-rk.rC{background:#6f8f5a}.h4-rk.r0{background:#a8957a}.h4-rk.rO{background:#1d9e75}
+/* 要アクション・タスクの一覧の窓 */
+.h4-modal{position:fixed;inset:0;z-index:60;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
+.h4-modal[hidden]{display:none}
+.h4-mbox{background:#fff;border-radius:16px;width:min(1000px,100%);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
+.h4-mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #e3ece7}.h4-mh b{font-size:16px;color:#0d5b47}
+.h4-x{margin-left:auto;border:1px solid #d6e5de;background:#fff;border-radius:9px;padding:5px 12px;font:inherit;font-size:12.5px;color:#0d5b47;cursor:pointer}
+.h4-mlist{overflow:auto;padding:10px 14px;min-height:0}
 </style>
 </head>
   <body>
@@ -1754,8 +1799,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261202zb" defer></script>
-    <script src="kinxs.js?v=20261202zb"></script>
+    <script src="kbchat.js?v=20261203a" defer></script>
+    <script src="kinxs.js?v=20261203a"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

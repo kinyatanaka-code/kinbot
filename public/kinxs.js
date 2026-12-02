@@ -1739,6 +1739,66 @@ function kh3Layout(box, o) {
   left.innerHTML = ""; left.appendChild(sec);
   row.classList.add("h3");
 }
+// ホームの並び（2026-12-03 田中さん、ホワイトボードの絵「上に4つのボタン・左に要アクションとタスク・その下に未掲載と PS・右に担当企業と、これからの更新・情報不足」
+//   「エジプトっぽく石版感のあるボタンに」）。要アクションとタスクは数だけの石版のボタンにして、押すと一覧を大きく出す
+function kh4Layout(box, o) {
+  const row = box.querySelector(".h2-row"), act = box.querySelector(".h2-act");
+  if (!row || !act) return;
+  const mine = box.querySelector("#kh2Mine"), ren = box.querySelector(".h2-ren"), miss = box.querySelector(".h2-miss");
+  const scope = act.querySelector(".h2-scope"), list = act.querySelector(".h2-list");
+  const v = (n) => (n == null ? "…" : n);
+  const X = '<button type="button" class="h4-x" data-h4x>閉じる</button>';
+  const g = document.createElement("div"); g.className = "h4";
+  g.innerHTML = `<div class="h4-main">
+      <div class="h4-bar"><span class="h4-who"></span></div>
+      <div class="h4-cards">
+        <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act"><span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
+        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
+      </div>
+      <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
+    </div>
+    <div class="h4-side"></div>
+    <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
+    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
+  if (scope) g.querySelector(".h4-who").appendChild(scope);
+  if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
+  const side = g.querySelector(".h4-side"); [mine, ren, miss].forEach((el) => { if (el) side.appendChild(el); });
+  row.replaceWith(g); box.classList.add("h4on");
+  const open = (k) => { g.querySelectorAll("[data-h4m]").forEach((m) => { m.hidden = m.dataset.h4m !== k; }); };
+  g.querySelectorAll("[data-h4]").forEach((b) => b.addEventListener("click", () => open(b.dataset.h4)));
+  g.querySelectorAll("[data-h4x]").forEach((b) => b.addEventListener("click", () => open("")));
+  g.querySelectorAll(".h4-modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) open(""); }));
+  if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
+  kh4Pub(); kh4Ps();
+}
+//   未掲載（掲載先一覧の「未掲載」と同じ会社：納品が済んでいて掲載先が無い会社）を緊急度 A・B・C ごとに。押すと掲載先一覧の未掲載へ
+function kh4Pub() {
+  const el = $("kh4Pub"); if (!el || !lsData) return;
+  const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
+  const me = kxSurname(window.__kxMe || "") || "";
+  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || x.publishedOn || x.label === "利用中") && x.delivered && (!scopeMe || !me || kxSurname(x.cs) === me));
+  const onb = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && kxPreDeliv(x) && (!scopeMe || !me || kxSurname(x.cs) === me)).length;
+  const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
+  el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
+    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span><b>${n}</b><small>社</small></button>`).join("")}
+    <button type="button" class="h4-tab sub" data-h4go="onb"><span class="h4-rk rO">＋</span><span class="t">オンボーディング中</span><b>${onb}</b><small>社</small></button></div>`;
+  el.querySelectorAll("[data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
+}
+//   PS管理：今月の見積送付・受注・受注金額（PS管理と同じ数え方）。押すと PS管理へ
+async function kh4Ps() {
+  const el = $("kh4Ps"); if (!el) return;
+  const paint = (items) => {
+    const ym = kxNowYm(), inM = (d) => !!d && String(d).slice(0, 7) === ym;
+    const q = items.filter((x) => inM(x.quote)).length, won = items.filter((x) => x.state === "won" && inM(x.won)), amt = won.reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    const open = items.filter((x) => x.state === "open").length;
+    el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
+      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u]) => `<a class="h4-tab" href="/kinxs?p=ps"><span class="t">${l}</span><b>${n}</b><small>${u}</small></a>`).join("")}</div>`;
+  };
+  const c = window.__kh4Ps; if (c && Date.now() - c.at < 5 * 60000) return paint(c.items);
+  el.innerHTML = '<div class="h2-h"><h2>PS</h2></div><div class="kx-note">読み込み中…</div>';
+  try { const d = await api("/api/kinxs/ps"); window.__kh4Ps = { at: Date.now(), items: d.items || [] }; if ($("kh4Ps")) paint(window.__kh4Ps.items); }
+  catch (e) { el.innerHTML = `<div class="h2-h"><h2>PS</h2><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div><div class="kx-note">読めませんでした：${esc(e.message)}</div>`; }
+}
 function kh3PaintTiles() {
   const a = document.querySelector("[data-tk-over2]"); if (a && kh2.tkOver != null) a.textContent = kh2.tkOver;
   const b = document.querySelector("[data-tk-today]"); if (b && kh2.tkToday != null) b.textContent = kh2.tkToday;
@@ -1960,7 +2020,7 @@ function renderHomeV2() {
   <section class="h2-box h2-miss"><div class="h2-h"><h2>情報不足の企業</h2>${ms ? `<span class="h2-big" data-cu="${msItems.length}">${msItems.length}<small>社</small></span>` : ""}<a class="h2-link" href="/kinxs?p=missing">情報不足へ ›</a></div>
     ${ms ? `<div class="h2-bars">${reqN.filter(([, n]) => n).map(([r, n]) => `<button type="button" class="h2-bar" data-miss="${esc(r.key)}"><span class="k">${esc(r.short || r.name)}</span><span class="b" data-grow><i style="width:${(n / maxReq) * 100}%"></i></span><span class="n">${n}</span></button>`).join("") || '<div class="h2-note">足りない情報はありません</div>'}</div>` : '<div class="h2-note">SFを読んでいます…</div>'}</section></div>
   </div>`;
-  kh3Layout(box, { actCos, ksTxt: (() => { const n0 = actRows.filter((r) => r.a.kind === "検収書 未回収").length; const all0 = n0 + ksDoneRows.length; return all0 ? `${Number(kxThisYm.slice(5))}月の検収書 未回収 ${n0}／${all0}社` : ""; })() });
+  kh4Layout(box, { actCos, ksTxt: (() => { const n0 = actRows.filter((r) => r.a.kind === "検収書 未回収").length; const all0 = n0 + ksDoneRows.length; return all0 ? `${Number(kxThisYm.slice(5))}月の検収書 未回収 ${n0}／${all0}社` : ""; })() });
   kxFitHome2();
   if ($("kh2Mine")) renderMine($("kh2Mine"), { home: true, items: lsData.items || [], who: kxCsF });
   // 担当企業の枠の余白を押したら、担当企業の画面を大きくモーダルで出す（2026-11-25 田中さん「担当企業も余白クリックしたら大きくモーダルで」）。
@@ -2694,7 +2754,7 @@ async function renderPub() {
   box.innerHTML = '<div class="kx-empty">読み込み中…</div>';
   let d; try { d = await api(kxUsersUrl()); } catch (e) { box.innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; return; }
   const all = (d.items || []).filter((x) => !x.archived && kxHasDoc(x));
-  const st = window.__pub || (window.__pub = { tab: "has", q: "", ch: "", pl: "" });
+  const st = window.__pub || (window.__pub = { tab: ["has", "nopl", "onb"].includes(new URLSearchParams(location.search).get("tab")) ? new URLSearchParams(location.search).get("tab") : "has", q: "", ch: "", pl: "" });   // ホームの「未掲載」から開いたときは、そのタブで
   // 掲載先の名前をそろえる（前後の空白・全角半角の違いで別の掲載先として数えないように）
   const plKey = (w) => String(w || "").normalize("NFKC").trim() || "（名前なし）";
   const draw = () => {
