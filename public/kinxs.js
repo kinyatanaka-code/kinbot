@@ -2702,9 +2702,11 @@ async function renderPub() {
     const q = st.q.trim().toLowerCase();
     const base = all.filter((x) => (!st.ch || x.channel === st.ch) && (!q || [x.name, x.cs, x.fs, ...(x.places || []).map((p) => `${p.where} ${p.url} ${p.memo}`)].join(" ").toLowerCase().includes(q)));
     // 未掲載と決めた会社は「掲載済みで未記入」から外して、別のタブに置く（2026-11-19 久野さん「未掲載を選べるようにする」）
+    //   「掲載済みで未記入」は「未掲載」にまとめた（2026-12-02 皆葉さん「これは未掲載にまとめて」）。未掲載の中で、発生済み（納品済み）は左、未発生は右に分かれる
     const has = base.filter((x) => (x.places || []).length), none = base.filter((x) => !(x.places || []).length && !x.noPlace && (x.publishedOn || x.label === "利用中"));
     //   未掲載には、まだ納品が済んでいない会社（掲載先が無い）も入れる（2026-12-02 皆葉さん「納品中（未発生）／未掲載」）
-    const nopl = base.filter((x) => !(x.places || []).length && (x.noPlace || kxPreDeliv(x)));
+    const nopl = base.filter((x) => !(x.places || []).length && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中"));
+    if (st.tab === "none") st.tab = "nopl";
     // 掲載先ごとの社数（2026-11-17 田中さん「掲載先ごとの社数もだしたい」）。1社が同じ掲載先を2行入れても1社と数える。
     //   押すとその掲載先の会社だけにしぼる（もう一度押すと戻る）
     const cnt = new Map(); for (const x of base) for (const k of new Set((x.places || []).map((p) => plKey(p.where)))) cnt.set(k, (cnt.get(k) || 0) + 1);
@@ -2713,7 +2715,8 @@ async function renderPub() {
     let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl : base;
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
     //   カードを押すと、その掲載先に載せている会社のカードになる。会社名で探しているときは、すぐ会社のカードを出す
-    const tilesMode = st.tab === "has" && !st.pl && !q && cntList.length > 0;
+    //   掲載先ごとの社数はカードでなくタブにして、選んだ掲載先の会社を下に並べる（2026-12-02 皆葉さん「これはタブにしてもらって。企業一覧が下に出てくるイメージ」）
+    const tilesMode = false;
     const PIN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>';
     const tilesHtml = () => { const max = cntList[0] ? cntList[0][1] : 1;
       return `<div class="pl-cards pl-tiles">${cntList.map(([k, n]) => { const cos = has.filter((x) => (x.places || []).some((p) => plKey(p.where) === k)).map((x) => x.name);
@@ -2721,10 +2724,10 @@ async function renderPub() {
     if (st.pl) list = list.filter((x) => (x.places || []).some((p) => plKey(p.where) === st.pl));
     list.sort((a, b) => String(b.publishedOn || "").localeCompare(String(a.publishedOn || "")) || String(a.name).localeCompare(String(b.name), "ja"));
     const chs = [...new Set(all.map((x) => x.channel).filter(Boolean))];
-    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["none", `掲載済みで未記入（${none.length}）`], ["nopl", `未掲載（${nopl.length}）`], ["all", `すべて（${base.length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
+    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.length}）`], ["all", `すべて（${base.length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button></div>
-      ${tilesMode ? tilesHtml() : st.tab === "has" && st.pl ? `<div class="pl-back"><button type="button" data-psel="">← 掲載先ごとに戻る</button><b>${esc(st.pl)}</b><span>${list.length}社</span></div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
+      ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
       ${tilesMode ? "" : st.tab === "nopl" && list.length ? plNoplHtml(list) : `<div class="pl-cards">${list.length ? list.map((x) => kxPubCard(x, st.tab)).join("") : `<div class="kx-empty" style="grid-column:1/-1">${st.tab === "has" ? "まだ掲載先が入っている会社はありません。会社の詳しい画面の「掲載先」で入れてください" : st.tab === "nopl" ? "未掲載にした会社はありません。「掲載済みで未記入」のカードの［未掲載にする］で入ります" : "当てはまる会社はありません"}</div>`}</div>`}`;
     box.querySelectorAll("[data-pt]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.pt; st.pl = ""; st.top = 0; draw(); }));
     const ch = box.querySelector("[data-pch]"); if (ch) ch.addEventListener("change", () => { st.ch = ch.value; st.top = 0; draw(); });
