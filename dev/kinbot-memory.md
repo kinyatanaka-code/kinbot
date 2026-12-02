@@ -3403,3 +3403,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-02 田中さん「資料トラッキング、メール見ただけでも閲覧になってる？江田が送ったメールを見たらチャットに流れた」：調べると 12/1 夕方、江田さんの古い送付（中野プラスチック・タイヤワールド館ベスト）を同じ回線から5秒開いてダウンロード→ダウンロードの知らせ（秒数の下限なし）が流れていた。メールを開いただけ（画像）では流れない。資料ページは kinbot と同じドメインなので、kinbot にログインしているブラウザ（getUser）の閲覧・ダウンロード・開封は数えず流さないようにした
 - 2026-12-02 田中さん「kinXsのホームのタスクを全員のタスクも済とか処理できるようにして」：全員の一覧でも「✓ 済み」を出す。会社のタスクは会社の窓口（kxTaskUpdateAny）、会社なしのタスクは PUT /api/kinxs/tasks/:id で自分のでなければ kxTaskUpdateAny、自動のタスクは POST /api/kinxs/tasks/state に owner を渡してその人の分として済み・消す・期日を残す（kincsだけの人は不可）
 - 2026-12-02 田中さん「ClaudeのAPIまたごりごり減ってる。なににお金使っているか、安くしたい」：判定（judgeProvider=anthropic・ANALYZER_MODEL=Haiku 4.5）の judgeWithRetry が自信度 high まで最大5回、最後は Opus 4.1（既定）で読み直していた → やり直し2回・Opus なし（EXTRACT_ESCALATE_MODEL を入れたときだけ）。Anthropic の呼び出しも ai_usage に model=anthropic:<model> で数え、AI_PRICE に Claude の値段を足した
+- 2026-12-02 未判定の商談の自動判定（judgeSweep・30分ごと・Claude）：失敗すると判定の記録が残らず、同じ5件を30分ごとに送り直していた → settings.judgeSweepFailed で2回失敗した商談は自動では送らない
