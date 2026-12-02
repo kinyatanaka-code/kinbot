@@ -15517,6 +15517,10 @@ export async function psNoteSave(n) {
       notes=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.notes ELSE EXCLUDED.notes END, transcript=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.transcript ELSE EXCLUDED.transcript END, read_err=EXCLUDED.read_err, updated_at=now()`,
     [n.fileId, n.eventId || "", n.member || "", n.title || "", n.company || "", n.coKey || "", n.start || null, n.url || "", n.notes || "", n.transcript || "", n.err || "", n.kind || "", n.extNames || "", !!n.extJoined]);
 }
+export async function psNoteCounts() {
+  if (!pool) return {}; await ensurePs();
+  return (await pool.query(`SELECT count(*) FILTER (WHERE kind <> 'video' AND (notes <> '' OR transcript <> ''))::int AS notes, count(*) FILTER (WHERE kind = 'video')::int AS videos, count(*) FILTER (WHERE read_err <> '' AND notes = '' AND transcript = '')::int AS failed FROM ps_notes`)).rows[0] || {};
+}
 export async function psCompanies() {
   if (!pool) return []; await ensurePs();
   return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members,

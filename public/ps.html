@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261202l" />
+    <link rel="stylesheet" href="style.css?v=20261202m" />
     <style>
       /* kinbot for PS（2026-12-02）：会社ごとのカードを詰めて並べる。色はタブのアイコンに合わせてピンク・水色（田中さん「中身のデザインもトンマナ合わせて」） */
       body{background:#fff6fa;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3a2a33}
@@ -16,7 +16,16 @@
       .ps-tabs{margin-left:auto;display:flex;gap:6px}
       .ps-tab{border:1px solid #f0cfde;background:#fff;color:#c93f78;border-radius:99px;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
       .ps-tab.on{background:#c93f78;color:#fff;border-color:#c93f78}
-      .ps-main{max-width:1200px;margin:0 auto;padding:14px 18px 40px}
+      .ps-wrap{display:flex;align-items:flex-start}
+      .ps-nav{width:188px;flex:0 0 188px;position:sticky;top:59px;height:calc(100vh - 59px);overflow:auto;background:#fff;border-right:1px solid #f3dbe6;padding:12px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:2px}
+      .ps-ni,.ps-ng{display:flex;align-items:center;gap:8px;border:0;background:none;font:inherit;font-size:13.5px;color:#4a3440;padding:8px 10px;border-radius:10px;text-align:left;cursor:pointer}
+      .ps-ng{cursor:default;font-weight:700;color:#8a7080;font-size:12px;margin-top:10px;padding-bottom:4px}
+      .ps-ni svg,.ps-ng svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+      .ps-ni.sub{padding-left:34px;font-size:13px}
+      .ps-ni:hover{background:#fff6fa}
+      .ps-ni.on{background:#fde8f1;color:#c93f78;font-weight:700}
+      .ps-main{flex:1;min-width:0;max-width:1200px;margin:0 auto;padding:14px 18px 40px}
+      @media (max-width:760px){.ps-wrap{display:block}.ps-nav{position:static;width:auto;height:auto;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid #f3dbe6}.ps-ng{display:none}.ps-ni.sub{padding-left:10px}}
       .ps-bar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
       .ps-in{border:1px solid #f0cfde;border-radius:10px;padding:8px 11px;font:inherit;font-size:13.5px;background:#fff;min-width:240px}
       .ps-btn{border:1px solid #e0558d;background:#e0558d;color:#fff;border-radius:10px;padding:8px 13px;font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
@@ -64,6 +73,9 @@
       .ps-pm.now{background:#e0558d;border-color:#e0558d;color:#fff}
       .ps-bar-o{height:6px;background:#f7e7ee;border-radius:99px;overflow:hidden;margin-top:5px}
       .ps-bar-i{height:100%;background:linear-gradient(90deg,#62b8ec,#e0558d)}
+      .ps-h{margin:0 0 12px;font-size:18px;color:#c93f78}
+      .ps-lrow{display:flex;align-items:center;gap:8px;font-size:14px}
+      .ps-dot{width:10px;height:10px;border-radius:99px;display:inline-block}.ps-dot.ok{background:#62b8ec}.ps-dot.ng{background:#e0558d}
       .ps-empty{padding:30px;text-align:center;color:#8a7080;background:#fff;border:1px dashed #f0cfde;border-radius:14px}
     </style>
   </head>
@@ -71,9 +83,22 @@
     <div class="ps-top">
       <img class="logo" src="/ps-icon.svg?v=2" alt="kinbot for PS" style="border-radius:9px" />
       <div><b>kinbot for PS</b><div class="sub">Gemini のメモを会社ごとに</div></div>
-      <div class="ps-tabs"><button class="ps-tab" data-v="co">会社</button><button class="ps-tab" data-v="mem">メンバー</button></div>
     </div>
-    <div class="ps-main" id="psMain"></div>
-    <script src="ps.js?v=20261202l"></script>
+    <div class="ps-wrap">
+      <!-- メニュー（2026-12-02 田中さん「メニューバーを付けてほしい」） -->
+      <nav class="ps-nav" id="psNav">
+        <button class="ps-ni" data-v="co"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>商談履歴</button>
+        <button class="ps-ni" data-v="prop"><svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z"/><path d="M9 11h6M9 15h6"/></svg>DOC提案履歴</button>
+        <div class="ps-ng"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.5"/></svg>DOC情報</div>
+        <button class="ps-ni sub" data-v="case">導入事例</button>
+        <button class="ps-ni sub" data-v="doc">資料作成</button>
+        <button class="ps-ni sub" data-v="quote">見積作成</button>
+        <div class="ps-ng"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>設定</div>
+        <button class="ps-ni sub" data-v="mem">メンバー</button>
+        <button class="ps-ni sub" data-v="link">外部連携</button>
+      </nav>
+      <div class="ps-main" id="psMain"></div>
+    </div>
+    <script src="ps.js?v=20261202m"></script>
   </body>
 </html>

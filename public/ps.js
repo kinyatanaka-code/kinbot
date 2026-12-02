@@ -23,16 +23,35 @@ function go(v, key = "") {
   history.replaceState(null, "", `/ps${p.toString() ? "?" + p : ""}`);
   render();
 }
-document.querySelectorAll(".ps-tab").forEach((b) => b.addEventListener("click", () => go(b.dataset.v)));
+document.querySelectorAll(".ps-ni").forEach((b) => b.addEventListener("click", () => go(b.dataset.v)));
 
 async function render() {
-  document.querySelectorAll(".ps-tab").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
+  document.querySelectorAll(".ps-ni").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
   const box = $("psMain");
   try {
     if (view === "mem") return await renderMembers(box);
+    if (view === "link") return await renderLink(box);
+    if (PS_SOON[view]) return renderSoon(box, view);
     if (coKey) return await renderCompany(box);
     await renderCompanies(box);
   } catch (e) { box.innerHTML = `<div class="ps-empty">${esc(e.message)}<br>時間をおいて、もう一度開いてください。</div>`; }
+}
+
+//   まだ中身を決めていないメニュー（2026-12-02 メニューだけ先に作った）
+const PS_SOON = { prop: ["DOC提案履歴", "DOC（どこでもオープンカンパニー）を提案した会議を、会社ごとに並べる場所です。"], case: ["導入事例", "DOCの導入事例をまとめて見られる場所です。"], doc: ["資料作成", "DOCの提案資料を作る場所です。"], quote: ["見積作成", "DOCの見積を作る場所です。"] };
+function renderSoon(box, v) { const [t, d] = PS_SOON[v]; box.innerHTML = `<h2 class="ps-h">${esc(t)}</h2><div class="ps-empty">${esc(d)}<br>いま準備中です。</div>`; }
+//   外部連携：Gemini のメモを読むアカウント（DOC サポート）と、読み取りの様子
+async function renderLink(box) {
+  box.innerHTML = '<div class="ps-note">読み込み中…</div>';
+  const j = await api("/api/ps/link");
+  box.innerHTML = `<h2 class="ps-h">外部連携</h2>
+    <div class="ps-box"><h2>Google（Gemini のメモ・録画の読み取り）</h2>
+      <div class="ps-lrow"><span class="ps-dot ${j.connected ? "ok" : "ng"}"></span><b>${j.connected ? "つながっています" : j.owner ? "つながっていません" : "読み取りに使うアカウントが決まっていません"}</b></div>
+      <div class="ps-note" style="margin-top:6px">${j.owner ? `読み取りに使うアカウント：${esc(j.owner)}（DOC サポート）。` : ""}メンバーのカレンダーの予定に付いた「Gemini によるメモ」と録画を、このアカウントで読みます。メンバー本人の Google 連携は要りません。</div>
+      ${j.connected ? "" : '<div class="ps-note" style="margin-top:6px">kinbot に DOC サポートのアカウントでログインし、設定から Google 連携をしてください。</div>'}
+      <div class="ps-note" style="margin-top:8px">読んだメモ ${Number(j.notes || 0).toLocaleString()}件・録画 ${Number(j.videos || 0).toLocaleString()}件・開けなかったメモ ${Number(j.failed || 0).toLocaleString()}件。2時間ごとに、ここ2週間の分を読み直します。</div></div>
+    <div id="psProg"></div>`;
+  renderProgress();
 }
 
 //   読み取りの進み具合（2026-12-02 田中さん「読み取り進捗わかるようにして」）。読んでいる間は15秒ごとに更新する
