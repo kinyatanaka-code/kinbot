@@ -221,7 +221,8 @@ async function insidePeople(deps) {
 
 // 配る集合を作る：src＝{ stage: 1〜7 } か { items: [{ l, k }] } か { cuts: 切り口の条件 }（stage と一緒に使える）
 async function candidatesOf(src, deps) {
-  const S = await snap(deps);
+  //   流れの段の数え（snap）は段で配るときだけ読む（2026-12-02：グループ・切り口・選んだ会社では使わないのに、デプロイ直後は控えが空で
+  //   全件の数え直し（本番で数分）を待ち、グループの下見が 502 になっていた）
   let pairs = null, label = "";
   const st = stepNo(src && src.stage);   // 前の段2・3（MQL・かけられる）は架けるリストとして読む
   if (Array.isArray(src && src.items) && src.items.length) {
@@ -245,6 +246,7 @@ async function candidatesOf(src, deps) {
     label = label ? `${label}・${what}` : `${what}（MOCHICALL に入っている会社 ${ck.length}件）`;
   }
   if (st >= 1 && st <= 7) {
+    const S = await snap(deps);
     const ok = new Set(S.items.filter((x) => (st === 7 ? x.st >= 6 && x.asg : x.st >= st)).map((x) => `${x.l}\t${x.k}`));
     pairs = pairs ? pairs.filter(([l, k]) => ok.has(`${l}\t${k}`)) : [...ok].map((s) => s.split("\t"));
     const sp = stepOf(st);
