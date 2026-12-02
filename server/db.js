@@ -15606,7 +15606,7 @@ export async function psDocMarkPending(limit = 300) {
 //   DOC提案履歴：DOC の話をした会議がある会社。見積・送付の言葉が出た会社が分かるように
 //   社外の人として数えた名前のうち、4社以上の会議に出てくる人は社内の人（または広告媒体などの取引先の人）とみなす（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）。
 //   会社のアドレス帳に無い社内の人（グループ会社・入ったばかりの人など）が、社外の人として数えられていたため。お客様の担当者が4社に出ることはまず無い
-const PS_FREQ_CTE = `freq AS (SELECT n FROM ps_notes, unnest(string_to_array(ext_names, '、')) AS n WHERE ext_joined AND n <> '' GROUP BY n HAVING count(DISTINCT co_key) >= 4)`;
+const PS_FREQ_CTE = `freq AS (SELECT n FROM ps_notes, unnest(string_to_array(ext_names, '、')) AS n WHERE ext_joined AND n <> '' GROUP BY n HAVING count(DISTINCT co_key) >= 4 AND count(DISTINCT member_email) >= 4)`;   // 何社にも・何人ものメンバーの会議に出る人。同じお客様が会議名の違いで何社分かに分かれても、会うのは同じ担当なので社内とはみなさない
 const PS_EXT_SQL = `(ext_joined AND EXISTS (SELECT 1 FROM unnest(string_to_array(ext_names, '、')) AS x WHERE x <> '' AND x NOT IN (SELECT n FROM freq)))`;
 export async function psExtFreq() { if (!pool) return []; await ensurePs(); return (await pool.query(`WITH ${PS_FREQ_CTE} SELECT n FROM freq`)).rows.map((r) => r.n); }
 export async function psProposals() {

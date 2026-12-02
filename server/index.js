@@ -19653,6 +19653,7 @@ app.get("/ps", (req, res) => { res.sendFile(path.join(__dirname, "..", "public",
 //   前に読んだメモにも、DOC の話か・見積や送付の言葉かの印を付ける（起動して3分後から、印の無いものを少しずつ）（2026-12-02）
 const PS_DOC_VER = 3;   // DOC の話の言葉の決まりを変えたら上げる（全部の印を付け直す）
 setTimeout(async () => { try { const st = await getSettings().catch(() => ({})); if (Number(st.psDocVer || 0) < PS_DOC_VER) { await psDocResetAll(); await saveSettings({ psDocVer: PS_DOC_VER }); } let n = 0, k; do { k = await psDocMarkPending(300); n += k; await new Promise((r) => setTimeout(r, 1500)); } while (k > 0 && n < 100000); if (n) console.log(`[kinbot for PS] DOC の印を付けました ${n}件`); } catch (e) { console.warn("[kinbot for PS] DOC の印", e.message); } }, 180000);
+app.get("/api/ps/ext-freq", async (req, res) => { try { if (!(await canPs(req))) return res.status(403).json({ error: "見られません" }); res.json({ ok: true, names: await psExtFreq() }); } catch (e) { res.status(500).json({ error: e.message }); } });
 app.get("/api/ps/proposals", async (req, res) => {
   try {
     if (!(await canPs(req))) return res.status(403).json({ error: "見られません" });
