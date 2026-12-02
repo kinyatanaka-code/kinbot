@@ -2654,7 +2654,7 @@ function kxPubCard(x, tab, urg) {
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
     ${urg ? `<div class="pl-ugl"><span class="pl-ugd"></span>${esc(urg.label)}</div>` : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
-    <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
+    <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
 }
 // 未掲載のタブ：「発生済み／未掲載」と「納品中（未発生）／未掲載」に分け、どれだけ放っておいているかでカードの色を変える
@@ -2671,11 +2671,11 @@ function plNoplHtml(list) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   const sec = (title, sub, kind, arr) => {
-    const rows = arr.map((x) => ({ x, u: plUrg(daysOf(kind === "done" ? x.deliveredOn : bookedOf(x)), kind) })).sort((a, b) => b.u.t - a.u.t || String(a.x.name).localeCompare(String(b.x.name), "ja"));
+    const rows = arr.map((x) => { const d = daysOf(kind === "done" ? x.deliveredOn : bookedOf(x)); return { x, d, u: plUrg(d, kind) }; }).sort((a, b) => (b.d == null ? -1 : b.d) - (a.d == null ? -1 : a.d) || String(a.x.name).localeCompare(String(b.x.name), "ja"));   // 日数の長い順
     return `<div class="pl-sec" style="grid-column:1/-1"><b>${title}</b><span class="pl-sec-n">${arr.length}社</span><span class="pl-sec-s">${sub}</span><span class="pl-sec-g"><i></i>長く放っているほど赤</span></div>`
       + (rows.length ? rows.map((r) => kxPubCard(r.x, "nopl", r.u)).join("") : '<div class="kx-empty" style="grid-column:1/-1">当てはまる会社はありません</div>');
   };
-  const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered);
+  const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered);   // 納品中のカードには「未掲載を外す」は出さない（印を付けたわけではないので）
   return `<div class="pl-cards">${sec("発生済み／未掲載", "納品が済んで売上が立っているのに、まだ掲載していない会社（納品した日から数える）", "done", done)}${sec("納品中（未発生）／未掲載", "まだ納品が済んでいない会社（受注した日から数える）", "pre", pre)}</div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
@@ -2704,7 +2704,8 @@ async function renderPub() {
     const base = all.filter((x) => (!st.ch || x.channel === st.ch) && (!q || [x.name, x.cs, x.fs, ...(x.places || []).map((p) => `${p.where} ${p.url} ${p.memo}`)].join(" ").toLowerCase().includes(q)));
     // 未掲載と決めた会社は「掲載済みで未記入」から外して、別のタブに置く（2026-11-19 久野さん「未掲載を選べるようにする」）
     const has = base.filter((x) => (x.places || []).length), none = base.filter((x) => !(x.places || []).length && !x.noPlace && (x.publishedOn || x.label === "利用中"));
-    const nopl = base.filter((x) => !(x.places || []).length && x.noPlace);
+    //   未掲載には、まだ納品が済んでいない会社（掲載先が無い）も入れる（2026-12-02 皆葉さん「納品中（未発生）／未掲載」）
+    const nopl = base.filter((x) => !(x.places || []).length && (x.noPlace || kxPreDeliv(x)));
     // 掲載先ごとの社数（2026-11-17 田中さん「掲載先ごとの社数もだしたい」）。1社が同じ掲載先を2行入れても1社と数える。
     //   押すとその掲載先の会社だけにしぼる（もう一度押すと戻る）
     const cnt = new Map(); for (const x of base) for (const k of new Set((x.places || []).map((p) => plKey(p.where)))) cnt.set(k, (cnt.get(k) || 0) + 1);
