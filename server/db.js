@@ -13630,6 +13630,20 @@ const balesFollowSql = (p, nx = balesNextAt) => `(${nx(p)} IS NOT NULL AND NOT E
 //   MOCHICALL 側の追いかけ：かけた人が時刻を決めた掛け直し（mccadence.js の WHY_HUMAN と同じ文字）が終わらずに残っている
 const MC_WHY_HUMAN = "記録した人が決めた時刻";
 const mcFollowSql = (p) => `EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND NOT k.done AND k.next_at IS NOT NULL AND k.next_why = '${MC_WHY_HUMAN}')`;
+// 飛ばした会社（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）：その人が「飛ばす」を押した会社は、その人の「かける」・今日の分・追いかけに二度と出さない。
+//   前は飛ばした印をブラウザの中にだけ持っていたので、タブを閉じると同じ会社がまた出ていた。
+//   飛ばしたあとに本人がその会社にかけて記録したときは、飛ばしていない扱いに戻す（検索や追いかけから開いてかけ直した会社の約束を消さないため。押し間違えたときの戻し方にもなる）。
+//   lead＝リードの id の式、who＝その人のメール（小文字。mc_call_skips・mc_call_logs の caller も小文字で入る）の式
+export const mcSkippedSql = (lead, who) => `EXISTS (SELECT 1 FROM mc_call_skips s WHERE s.lead_id = ${lead} AND s.caller = ${who}
+  AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = s.lead_id AND g.caller = s.caller AND NOT g.undone AND g.created_at > s.created_at))`;
+//   BALES の行の印（list_key|row_key）のうち、MOCHICALL の担当の人が飛ばした会社。今日の分を選ぶときに外す
+//   （手持ちの作り方は担当の名前で動くので、メールは MOCHICALL のリードの担当で見る。今日の分に入れた会社には担当が付いている）
+async function mcSkippedKeys(keys) {
+  if (!keys.length) return new Set();
+  const r = await pool.query(`SELECT c.src_key FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
+    WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) AND k.assigned_to IS NOT NULL AND ${mcSkippedSql("k.id", "k.assigned_to")}`, [keys]);
+  return new Set(r.rows.map((x) => x.src_key));
+}
 //   追いかけリスト＝BALES 側（今日かけるリストに入れてよい行だけ）か MOCHICALL 側のどちらか
 const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bCanCall().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
 // アポ率（2026-11-23 田中さん「それぞれのリストのアポ率も」）：アポ＝最終架電結果がアポ獲得のリードだけ（立ち上げ済み＝コンバートは数えない：2026-11-23 田中さん）。
@@ -14548,7 +14562,10 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   2026-11-27 オーナー：優先度とホット度を並びから外し、アポ確率で決める（ホット度は確率の中に入っている。種類の分け方・割合は今までどおり）
   //   コールド育成の枠の中は、ICP B 以上（今かける理由は無いが、良い客の形）を先に（2026-11-29 福井さん。ほかの枠の並びはアポ確率のまま）
   const ord = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
-  const all = [...H.values()], taken = new Set(), out = [];
+  //   本人が飛ばした会社は今日の分に入れない（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）。手持ち（300件）の数え方・補充・担当は変えない。
+  //   読めなければ外さずに作る（「かける」に出す直前でもう一度外れるので、飛ばした会社は出ない）
+  const skipKeys = await mcSkippedKeys([...H.values()].map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（外さずに作ります）", e.message); return new Set(); });
+  const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`)), taken = new Set(), out = [];
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
@@ -14577,6 +14594,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
+    skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
     //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・other＝グループのほかに入れた会社（グループが100件に満たない人だけ）。グループが無ければ null
     grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, other: out.filter((x) => !x.grp).length } : null,
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）

@@ -229,7 +229,10 @@ await t("飛ばす → 記録が残り、レポートの「飛ばした」に同
   assert.equal(rep.rows.find((r) => r.key === I1).skipped, 1);
   const day = await call(A, "GET", "/api/mccall/report?by=day");
   assert.equal(day.rows.reduce((a, r) => a + r.skipped, 0), 1);
+  // 飛ばした会社は、飛ばした本人の「かける」にもう出ない（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）
+  assert.ok(!(await call(I1, "GET", "/api/mccall/queue")).items.some((x) => x.id === id), "飛ばした会社は本人の「かける」に出ない");
   await q(`DELETE FROM mc_call_skips`);
+  assert.ok((await call(I1, "GET", "/api/mccall/queue")).items.some((x) => x.id === id), "飛ばした記録が無ければまた出る（外れたのは飛ばしたから）");
 });
 await t("コールのペース：記録→次の発信の間隔を測り、今日の数字とレポートの時間ごとに出す（2026-11-26）", async () => {
   // 3本記録して、記録の時刻と発信の時刻を並べ直す：1本目 → 3分後に発信（2分超え）→ 1分後に発信（2分以内）

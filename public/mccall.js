@@ -221,7 +221,7 @@
     return a.length ? `管理者（${a.slice(0, 4).join("・")}${a.length > 4 ? " ほか" : ""}）` : "管理者"; }
   function emptyText() {
     const W = S.why || {}; const ask = adminsText();
-    if (S.skippedInQueue) return { html: `今回飛ばした企業を除くと、かける企業はありません。<br>飛ばした企業は、このタブを閉じるまで表示しません。` };
+    if (S.skippedInQueue) return { html: `飛ばした企業を除くと、かける企業はありません。<br>飛ばした企業は、これからも「かける」に出しません。` };
     if (S.stop === "ban") return { retry: 30000, html: `アプローチ禁止の名簿を読めないため、安全のため「かける」を止めています（禁止の会社にかけてしまわないように）。<br>30秒ごとに自動で読み直します。5分たっても直らないときは、${esc(ask)}に知らせてください。` };
     if (!S.lists.length) {
       if (S.admin) return { html: `まだ架電リストがありません。<br><button class="mcc-btn primary" id="mccGoLists" style="margin-top:12px">リストを作る</button>` };

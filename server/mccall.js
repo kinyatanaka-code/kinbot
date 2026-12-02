@@ -18,7 +18,7 @@ import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, 
 import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
-import { mcSequenceOptedOut } from "./db.js";
+import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
 import { teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
@@ -229,6 +229,8 @@ async function ensure() {
     //   前は飛ばしたことをブラウザの中にしか残しておらず、あとから数えられなかった。架電ではないので mc_call_logs には入れない（コール数に数えないため）
     await q(`CREATE TABLE IF NOT EXISTS mc_call_skips (id SERIAL PRIMARY KEY, lead_id INT, list_id INT, caller TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_call_skips_day ON mc_call_skips(created_at)`);
+    //   飛ばした会社を「かける」から外すときに、リードごと・人ごとに引く（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）
+    await q(`CREATE INDEX IF NOT EXISTS ix_mc_call_skips_lead ON mc_call_skips(lead_id, caller)`);
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS sf_pick JSONB`);
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS sf_fill_done BOOLEAN NOT NULL DEFAULT false`);
     // 架電のあとにリードの状況を自動で進めた結果 { old, new } か { err }（2026-11-24）。取り消したときに戻すのに使う
@@ -3370,6 +3372,7 @@ export function registerMcCall(app, deps) {
         OR (next_at IS NOT NULL AND (assigned_to = $2 OR (assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = mc_call_leads.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $2))))` : "";
     return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
+        AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}
         AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${recycle.holdWhere("mc_call_leads")}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql("mc_call_leads")}`;   // 精査で要確認になったリード（かけられる番号が無い・会社名が無い）も出さない（2026-12-01）。MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
   }
   // 自分の追いかけ（人が決めた次回の予定）のうち、期限を過ぎたものと1週間以内のもの（2026-11-30 福井さん
@@ -3389,6 +3392,7 @@ export function registerMcCall(app, deps) {
         AND COALESCE(l.product, 'mochica') <> 'careermixer'
         AND COALESCE((SELECT g.product FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1), '') <> 'careermixer'
         AND (c.assigned_to = $1 OR (c.assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $1))
+        AND NOT ${mcSkippedSql("c.id", "$1")}
       ORDER BY c.next_at LIMIT 200`, [u, WHY_HUMAN, String(STALE_NEXT_DAYS)])).rows;
     const now = Date.now();
     const items = rows.map((r) => {
@@ -3489,7 +3493,9 @@ export function registerMcCall(app, deps) {
     const front = (r) => r.tier < 2 || r.researched;
     // 画面に渡すのは必要な項目だけ（受付で聞いた直通などを、順番の一覧に載せない）
     const items = [...ranked.filter(front), ...ranked.filter((r) => !front(r))].slice(0, 60).map(({ hearing, gate: _g, phone: _p, info: _i, sf_lead_id: _s, src: _sr, src_key: _sk, mql: _m, revived_at: _ra, revive_why: _rw, ...x }) => x);
-    const later = (await P().query(`SELECT count(*) FROM mc_call_leads WHERE list_id = ANY($1) AND NOT done AND dup_of IS NULL AND next_at > now() AND next_at < $2${mqlGate ? ` AND ${MQL_OK_SQL}` : ""}${tm ? " AND assigned_to = $3" : ""}`, [use, jstAt(new Date(), 23, 59), ...(tm ? [u] : [])])).rows[0].count;
+    //   本人が飛ばした会社は「あとで出る」にも数えない（出ないのに数だけ残らないように。2026-12-02）
+    const later = (await P().query(`SELECT count(*) FROM mc_call_leads WHERE list_id = ANY($1) AND NOT done AND dup_of IS NULL AND next_at > now() AND next_at < $2${mqlGate ? ` AND ${MQL_OK_SQL}` : ""}${tm ? " AND assigned_to = $3" : ""}
+      AND NOT ${mcSkippedSql("mc_call_leads.id", "$3")}`, [use, jstAt(new Date(), 23, 59), u])).rows[0].count;
     // 出せる会社が無いときは、残りがどこにあるか（ほかの人の担当・ほかの人が開いている）を返す
     let why = null;
     if (!items.length) {
@@ -3510,9 +3516,10 @@ export function registerMcCall(app, deps) {
     //   前は「終わっていない会社」を数えていて、不在・受付で掛け直しになった会社も残りに入ったままだった。
     //   そのため、かけても数字が減らなかった（2026-11-25 福井さん）。今日かけて掛け直し待ちの会社は wait で別に返す
     //   検討時期待ちの分は残りに数えず、別に held で返す（「残り○件なのに出ない」と迷わないように）
+    //   本人が飛ばした会社も残りに数えない（もう出さないので。2026-12-02 福井さん）
     if (today) { const r = (await P().query(`SELECT count(*) FILTER (WHERE NOT ${HOLD_Q} AND (last_at IS NULL OR last_at < $4)) AS left,
           count(*) FILTER (WHERE NOT ${HOLD_Q} AND last_at >= $4) AS wait, count(*) FILTER (WHERE ${HOLD_Q}) AS held FROM mc_call_leads
-        WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND NOT done AND dup_of IS NULL`, [tm.tid, u, tm.day, jstDayStart(new Date())])).rows[0];
+        WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND NOT done AND dup_of IS NULL AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}`, [tm.tid, u, tm.day, jstDayStart(new Date())])).rows[0];
       today.left = +r.left; today.wait = +r.wait; today.held = +r.held; }
     await blindAttempts(items, u, req);
     res.json({ ok: true, items: items.map((x) => ({ ...x, outcome: outcomeLabel(x.last_outcome), streak: x.miss_streak || 0, why: x.reasons })), later: +later, noTalk, researching, why, today });
@@ -3841,7 +3848,8 @@ export function registerMcCall(app, deps) {
       sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
   // 開いたまま次へ行かなかったときに順番へ戻す
-  // 飛ばした記録を残して、開いていた印を外す（レポートの「飛ばした」に数える。2026-11-25 福井さん）
+  // 飛ばした記録を残して、開いていた印を外す（レポートの「飛ばした」に数える。2026-11-25 福井さん）。
+  //   この記録がある会社は、飛ばした本人の「かける」にもう出さない（db.js mcSkippedSql。2026-12-02 福井さん）
   app.post("/api/mccall/leads/:id/skip", guard(async (req, res) => {
     const id = parseInt(req.params.id, 10); const u = me(req);
     await P().query(`INSERT INTO mc_call_skips (lead_id, list_id, caller) SELECT id, list_id, $2 FROM mc_call_leads WHERE id=$1`, [id, u]);
