@@ -4354,6 +4354,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
           <div class="mca-sub">${[a.person && `${a.person} 様`, a.email, a.phone].filter(Boolean).map(esc).join("　") || "担当者名なし"}</div>
           <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
+          ${mailLine(a)}
           ${a.imp ? `<div class="mca-imp">担当者の印象：${esc(a.imp)}</div>` : ""}
           ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}
           ${a.rec ? `<button type="button" class="mca-recb" data-arec="${a.id}" title="アポになった通話の録音と文字起こしを開く">${recIco}通話の録音を聞く</button>` : ""}</div>
@@ -4463,6 +4464,18 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     if (s.state === "wait") return `<div class="mca-sf wait"><span>SF 商談は ${esc(hhmm(s.at))} ごろ自動で立ち上げます</span></div>`;
     if (s.state === "ng") return `<div class="mca-sf ng"><span>SF 商談を立ち上げられませんでした</span><small>${esc(s.reason || "")}</small>${btn}</div>`;
     return `<div class="mca-sf"><span>SF 商談：自動の立ち上げより前のアポです</span>${btn}</div>`;
+  }
+  // 先方への案内メールを送ったか（2026-11-30 福井さん「案内メールの送信有無をアポイントのサイドバーから見れるように」）。
+  //   kinbot は FS の Gmail に下書きを作るまで。FS が送ったかどうかを、サーバーが Gmail を見て返す（/api/mccall/apos の mail）
+  const mailIco = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/></svg>';
+  function mailLine(a) {
+    const m = a.mail; if (!m) return "";
+    const to = m.to ? `<small>宛先 ${esc(m.to)}</small>` : "";
+    if (m.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 送信済み（${esc(dayHead(m.at))} ${esc(hhmm(m.at))}）</span>${to}</div>`;
+    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（FS の Gmail に下書きのまま）</span>${to}</div>`;
+    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか、FS に確かめてください</small></div>`;
+    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールの下書きを作れませんでした</span><small>${esc(m.reason || "")}　手で案内を送ってください</small></div>`;
+    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>FS の Google 連携（Gmail の許可）を確かめてください</small></div>`;
   }
   // 立ち上げは SF で取り消せないので、先に何を入れるか（dryRun）を見せて、確かめてから立ち上げる
   async function launchApo(id) {
