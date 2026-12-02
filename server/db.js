@@ -15496,6 +15496,9 @@ async function ensurePs() {
   //   社外の人（カレンダーで招かれた neo 以外の人）と、その人がメモに出てくるか（＝実際に参加したか）（2026-12-02 田中さん「メモにネオキャリア外部の方が参加しているものをピックアップ」）
   await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS ext_names TEXT NOT NULL DEFAULT ''`);
   await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS ext_joined BOOLEAN NOT NULL DEFAULT false`);
+  //   DOC の話をしている会議か（doc_hit）と、見積・送付の言葉が出たところ（quote_snip）（2026-12-02 田中さん「DOC提案履歴」）
+  await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS doc_hit BOOLEAN`);
+  await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS quote_snip TEXT NOT NULL DEFAULT ''`);
   _psReady = true;
 }
 export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, dept, team, created_at FROM ps_members ORDER BY dept, team, created_at, email`)).rows; }
@@ -15517,6 +15520,26 @@ export async function psNoteSave(n) {
       notes=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.notes ELSE EXCLUDED.notes END, transcript=CASE WHEN EXCLUDED.read_err <> '' THEN ps_notes.transcript ELSE EXCLUDED.transcript END, read_err=EXCLUDED.read_err, updated_at=now()`,
     [n.fileId, n.eventId || "", n.member || "", n.title || "", n.company || "", n.coKey || "", n.start || null, n.url || "", n.notes || "", n.transcript || "", n.err || "", n.kind || "", n.extNames || "", !!n.extJoined]);
 }
+//   DOC の話か・見積や送付の言葉が出たかを、SQL の正規表現で決める（保存のときと、前に読んだ分の付け直しで同じ式を使う）
+//   「DOCサポート」（読み取り用のアカウント名）と「人間ドック」は DOC の話ではないので外してから見る
+const PS_TXT = `regexp_replace(regexp_replace(coalesce(notes,'') || ' ' || coalesce(transcript,''), 'DOC ?サポート|人間ドック', '', 'g'), '\\s+', ' ', 'g')`;
+const PS_DOC_SQL = `(${PS_TXT} ~ '(^|[^A-Za-z])DOC([^A-Za-z]|$)' OR ${PS_TXT} ~* '(ドック|どこでもオープンカンパニー|オープンカンパニー|AI ?カジュアル面談|カジュアル面談 ?AI|AI ?チャット ?ボット)')`;
+const PS_QUOTE_SQL = `coalesce((regexp_match(${PS_TXT}, '(.{0,40}(見積[^。]{0,20}(ください|下さい|いただけ|頂け|ほしい|欲しい|お願い)|(送付|お送り)(します|いたします|致します|させていただ)).{0,40})'))[1], '')`;
+export async function psDocMark(fileId) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_notes SET doc_hit = ${PS_DOC_SQL}, quote_snip = CASE WHEN ${PS_DOC_SQL} THEN ${PS_QUOTE_SQL} ELSE '' END WHERE file_id=$1`, [fileId]); }
+//   まだ印を付けていない分に、少しずつ付ける（一度にやると表が長く止まるので 300 件ずつ）。付けた件数を返す
+export async function psDocMarkPending(limit = 300) {
+  if (!pool) return 0; await ensurePs();
+  const r = await pool.query(`UPDATE ps_notes SET doc_hit = ${PS_DOC_SQL}, quote_snip = CASE WHEN ${PS_DOC_SQL} THEN ${PS_QUOTE_SQL} ELSE '' END WHERE file_id IN (SELECT file_id FROM ps_notes WHERE doc_hit IS NULL LIMIT $1)`, [limit]);
+  return r.rowCount || 0;
+}
+//   DOC提案履歴：DOC の話をした会議がある会社。見積・送付の言葉が出た会社が分かるように
+export async function psProposals() {
+  if (!pool) return []; await ensurePs();
+  return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members,
+      count(DISTINCT event_id) FILTER (WHERE quote_snip <> '')::int AS n_quote, (array_agg(quote_snip ORDER BY start_at DESC) FILTER (WHERE quote_snip <> ''))[1] AS snip,
+      max(start_at) FILTER (WHERE quote_snip <> '') AS quote_at, bool_or(ext_joined) AS ext
+    FROM ps_notes WHERE doc_hit AND co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;
+}
 export async function psNoteCounts() {
   if (!pool) return {}; await ensurePs();
   return (await pool.query(`SELECT count(*) FILTER (WHERE kind <> 'video' AND (notes <> '' OR transcript <> ''))::int AS notes, count(*) FILTER (WHERE kind = 'video')::int AS videos, count(*) FILTER (WHERE read_err <> '' AND notes = '' AND transcript = '')::int AS failed FROM ps_notes`)).rows[0] || {};
@@ -15529,5 +15552,5 @@ export async function psCompanies() {
 }
 export async function psCompanyNotes(coKey) {
   if (!pool) return []; await ensurePs();
-  return (await pool.query(`SELECT file_id, event_id, kind, member_email, title, company, start_at, url, notes, transcript, read_err, ext_names, ext_joined FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
+  return (await pool.query(`SELECT file_id, event_id, kind, member_email, title, company, start_at, url, notes, transcript, read_err, ext_names, ext_joined, doc_hit, quote_snip FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
 }
