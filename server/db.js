@@ -15573,7 +15573,7 @@ export async function psProposals() {
   return (await pool.query(`SELECT co_key, (array_agg(company ORDER BY start_at DESC))[1] AS company, count(DISTINCT event_id)::int AS n, max(start_at) AS last, array_agg(DISTINCT member_email) AS members,
       count(DISTINCT event_id) FILTER (WHERE quote_snip <> '')::int AS n_quote, (array_agg(quote_snip ORDER BY start_at DESC) FILTER (WHERE quote_snip <> ''))[1] AS snip,
       max(start_at) FILTER (WHERE quote_snip <> '') AS quote_at, bool_or(ext_joined) AS ext, sum(doc_n)::int AS doc_n, (array_agg(doc_snip ORDER BY doc_n DESC, start_at DESC))[1] AS doc_snip
-    FROM ps_notes WHERE doc_hit AND co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;
+    FROM ps_notes WHERE doc_hit AND ext_joined AND co_key <> '' GROUP BY co_key ORDER BY max(start_at) DESC`)).rows;   // 社外の人が参加した会議だけ（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）
 }
 export async function psNoteCounts() {
   if (!pool) return {}; await ensurePs();

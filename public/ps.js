@@ -52,7 +52,7 @@ async function renderProposals(box) {
   const nPs = base.filter((c) => c.ps).length, nQ = base.filter((c) => c.nQuote > 0).length, nCust = (j.items || []).filter((c) => c.customer).length;
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   box.innerHTML = `<h2 class="ps-h">DOC提案履歴</h2>
-    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た会議がある会社 ${base.length}社（うち「見積をお送りします」「見積をください」などの言葉が出た見積見込み ${nQ}社）。DOC の導入企業 ${nCust}社は${propCust ? "入れています" : "外しています"}。kinXs の PS管理に載っている会社（${nPs}社）は、DOC の言葉が無くても出しています。</div>
+    <div class="ps-note" style="margin-bottom:8px">DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話が出た、社外の人が参加した会議がある会社 ${base.length}社（うち「見積をお送りします」「見積をください」などの言葉が出た見積見込み ${nQ}社）。DOC の導入企業 ${nCust}社は${propCust ? "入れています" : "外しています"}。kinXs の PS管理に載っている会社（${nPs}社）は、DOC の言葉が無くても出しています。</div>
     <div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === propGrp ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-pg="${esc(v)}">${esc(l)}</button>`).join("")}</div>
     <div class="ps-bar"><input id="propQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(propQ)}" /><button id="propQuote" class="ps-chip${propOnlyQuote ? " on" : ""}">見積見込みだけ（${nQ}）</button><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="propCust"${propCust ? " checked" : ""}/>DOC の導入企業も出す</label></div>`
     + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card${c.nQuote ? " q" : ""}" data-pk="${esc(c.key)}"><div class="nm">${esc(c.name)}</div>
