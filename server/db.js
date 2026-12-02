@@ -15607,7 +15607,9 @@ export async function psDocMarkPending(limit = 300) {
 //   社外の人として数えた名前のうち、4社以上の会議に出てくる人は社内の人（または広告媒体などの取引先の人）とみなす（2026-12-02 田中さん「社内の人間しか参加してないんじゃない？」）。
 //   会社のアドレス帳に無い社内の人（グループ会社・入ったばかりの人など）が、社外の人として数えられていたため。お客様の担当者が4社に出ることはまず無い
 const PS_FREQ_CTE = `freq AS (SELECT n FROM ps_notes, unnest(string_to_array(ext_names, '、')) AS n WHERE ext_joined AND n <> '' GROUP BY n HAVING count(DISTINCT co_key) >= 4 AND count(DISTINCT member_email) >= 4)`;   // 何社にも・何人ものメンバーの会議に出る人。同じお客様が会議名の違いで何社分かに分かれても、会うのは同じ担当なので社内とはみなさない
-const PS_EXT_SQL = `(ext_joined AND EXISTS (SELECT 1 FROM unnest(string_to_array(ext_names, '、')) AS x WHERE x <> '' AND x NOT IN (SELECT n FROM freq)))`;
+//   お客様との会議か：社外の人がメモの参加者にいる、または予定名に会社らしい言葉（株式会社・法人・様・御中など）がある。
+//   お客様がゲストで入って参加者の欄に出ない会議（例「【DOC同席】株式会社ワイズ・パートナーズ」）も拾うため（2026-12-02 田中さん「DOCの話してるじゃん」）
+const PS_EXT_SQL = `((ext_joined AND EXISTS (SELECT 1 FROM unnest(string_to_array(ext_names, '、')) AS x WHERE x <> '' AND x NOT IN (SELECT n FROM freq))) OR title ~ '(株式会社|有限会社|合同会社|合資会社|法人|組合|協会|機構|病院|クリニック|学園|学校|大学|事務所|御中|様|さま|\\(株\\)|（株）)')`;
 export async function psExtFreq() { if (!pool) return []; await ensurePs(); return (await pool.query(`WITH ${PS_FREQ_CTE} SELECT n FROM freq`)).rows.map((r) => r.n); }
 export async function psProposals() {
   if (!pool) return []; await ensurePs();
