@@ -14181,6 +14181,7 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
+import { modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を、管理者が直した値で重ねる（2026-11-30 prio）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -14440,8 +14441,9 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     }
   }
   const st = await getSettings().catch(() => ({}));
-  const mode = TODAY_MODES[(st.mcTodayMode || {})[val]] ? (st.mcTodayMode || {})[val] : "balance";
-  const R = TODAY_MODES[mode].r;
+  const MODES = modesWith(TODAY_MODES, st);   // 管理者が「優先順位」で直した割合（無ければ既定。server/mcprio.js）
+  const mode = MODES[(st.mcTodayMode || {})[val]] ? (st.mcTodayMode || {})[val] : "balance";
+  const R = MODES[mode].r;
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc,
@@ -14481,7 +14483,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   従業員数99名以下（BALES に人数が無く企業調査で分かったもの）も手持ちに数えない（2026-11-30。担当は付けたまま）
   let empHold = 0;
   const H = new Map(); for (const c of [...mine, ...other]) { if (mqOut.has(`${c.list_key}|${c.row_key}`)) continue; if (empOut(c)) { empHold++; continue; } const x = toL(c);
-    const fd = c.fu && c.fu_at ? jstDay(new Date(c.fu_at).getTime()) : ""; x.fu = !!fd && fd <= day; if (x.fu) { x.fa = new Date(c.fu_at).toISOString(); x.cat = 0; }
+    const fd = c.fu && c.fu_at ? jstDay(new Date(c.fu_at).getTime()) : ""; x.fu = !!fd && fd <= day; if (x.fu) { x.fa = new Date(c.fu_at).toISOString(); x.cat = 0; x.ov = Date.parse(x.fa) <= Date.now(); }
     x.pin = !!c.cx || x.fu; if (!H.has(x.id)) H.set(x.id, x); }
   // グループの会社（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」）：止めていないグループで本人に入れた会社のうち、まだかけていないもの。
   //   所有者が本人のまま（BALES の所有者が本人で kinbot の担当なし）の会社は上の手持ちに入っていないことがあるので、ここで足す。
@@ -14521,7 +14523,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   let holdOver = 0, trimmed = [];
   //   グループの会社（grp）は枠の外：切るのはグループ以外の会社だけ（2026-12-02。グループの会社は全部残す）
   if (!dry && H.size - grpIds.size > capN) {
-    const ordH = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
+    //   追いかけの超過（予定の時刻を過ぎた追いかけ・ov）をいちばん先に残す（2026-11-30 福井さん「追いかけの超過は優先的に割り振る」）
+    const ordH = (a, b) => (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
     const xs = [...H.values()].filter((y) => !y.grp), keep = new Set();
     for (const x of xs.filter((y) => y.pin).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
     const have = [0, 0, 0]; for (const x of xs) if (keep.has(x.id)) have[x.cat]++;
@@ -14585,13 +14588,14 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
           ON CONFLICT (list_key, row_key) DO UPDATE SET member = EXCLUDED.member, src = EXCLUDED.src, added_at = now()`,
         [u.rows.map((r) => r.list_key), u.rows.map((r) => r.row_key), val, `auto:${day}`]).catch((e) => console.warn("[mcToday] 配った印を残せませんでした", e.message));
       for (const x of got) if (ok.has(`${x.l}\t${x.k}`)) { H.set(x.id, x); refilled++; }
-      console.log(`[mcToday] ${val} の手持ちを補充しました：${refilled}件（手持ち ${H.size}件・選び方 ${TODAY_MODES[mode].label}）`);
+      console.log(`[mcToday] ${val} の手持ちを補充しました：${refilled}件（手持ち ${H.size}件・選び方 ${MODES[mode].label}）`);
     }
   }
   // 今日の100件：選び方の割合で種類ごとに取る（種類の中は 予定日が今日以前 → アポ確率 → 最後にかけたのが古い順）。足りない種類の分はほかの種類で埋める
   //   2026-11-27 オーナー：優先度とホット度を並びから外し、アポ確率で決める（ホット度は確率の中に入っている。種類の分け方・割合は今までどおり）
   //   コールド育成の枠の中は、ICP B 以上（今かける理由は無いが、良い客の形）を先に（2026-11-29 福井さん。ほかの枠の並びはアポ確率のまま）
-  const ord = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
+  //   追いかけの超過（ov）は種類に関係なくいちばん先（2026-11-30 福井さん）
+  const ord = (a, b) => (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
   //   本人が飛ばした会社は今日の分に入れない（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）。手持ち（300件）の数え方・補充・担当は変えない。
   //   読めなければ外さずに作る（「かける」に出す直前でもう一度外れるので、飛ばした会社は出ない）
   const skipKeys = await mcSkippedKeys([...H.values()].map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（外さずに作ります）", e.message); return new Set(); });
@@ -14619,7 +14623,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   }
   if (out.length < TODAY_N) for (const x of all.sort(ord)) { if (out.length >= TODAY_N) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
-  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: TODAY_MODES[mode].label, ratio: R,
+  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: MODES[mode].label, ratio: R,
     hold: H.size, hold_target: HOLD_N, hold_over: holdOver, refilled, owned_n: owned ? owned.rows.length : null, released, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,

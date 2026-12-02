@@ -50,7 +50,8 @@ import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measure
 import { inNight, nightState, nightDeny, regNightJob, onNightTick } from "./mcnight.js";   // 重い裏の処理は夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん Item 26）
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
-import { queueOut } from "./mcicp.js";   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
+import { queueOut } from "./mcicp.js";
+import { cleanTodayRatio, modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を管理者が直す（2026-11-30 prio）   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
@@ -782,6 +783,12 @@ export function whenStateSql(t = "c") {
 }
 // 「かける」に出さないもの。人と約束した掛け直しの時刻は、時期待ちでも守る（本人と決めた時刻なので）
 export const whenHoldSql = (t = "c") => `(${whenStateSql(t)} = 'hold' AND COALESCE(${t}.next_why,'') <> ${sqlLit(WHY_HUMAN)})`;
+// 追いかけの超過（2026-11-30 福井さん「追いかけの超過は優先的に割り振るように」）：人が決めた次回の時刻（BALES の次回アクションで
+//   予定日を過ぎたものも）が過ぎたのに、まだかけていないリード。割り振り・移す・手持ちの選び直しで、これを先頭にする（約束を待たせないため）。
+//   90日より前に過ぎたものは「予定なし」と同じに数える（rankQueue・追いかけの一覧と同じ決まり）。並びに使うので NULL にならないよう COALESCE する
+export const BALES_OVER_WHY = "BALES の次回アクション（予定日を過ぎています）";
+export const fuOverSql = (t = "c") => `COALESCE(${t}.next_at <= now() AND ${t}.next_at > now() - interval '${STALE_NEXT_DAYS} days'
+  AND ${t}.next_why IN (${sqlLit(WHY_HUMAN)}, ${sqlLit(BALES_OVER_WHY)}), false)`;
 const RENEW_M = monthsAhead(`NULLIF(c.seg->>'renewYm','')`);
 // 最後に断られた理由（SHOBO で記録したもの）
 const LAST_REJECT = `(SELECT l.reason FROM mc_call_logs l WHERE l.lead_id = c.id AND l.outcome = 'reject' AND NOT l.undone ORDER BY l.created_at DESC LIMIT 1)`;
@@ -885,11 +892,13 @@ export const SEG_SORTS = {
 };
 // 並び順の ORDER BY。どの並びでも、同じ値の中は ホット → 最後にかけた日が古い順
 export function segOrder(filters = {}) {
+  //   どの並べ替えでも、追いかけの超過を先頭にする（2026-11-30 福井さん）。件数を絞って配るときも、超過から先に配られる
+  const head = `${fuOverSql("c")} DESC`;
   const tail = `COALESCE(c.hot,0) DESC, ${LAST_TS} ASC NULLS FIRST, c.id`;
   const s = filters.sort && filters.sort !== "default" ? SEG_SORTS[filters.sort] : null;
-  if (!s) return tail;
+  if (!s) return `${head}, ${tail}`;
   const dir = filters.dir === "asc" || filters.dir === "desc" ? filters.dir : (s.dir || "asc");
-  return `${s.sql.map((x) => `${x} ${dir.toUpperCase()} NULLS LAST`).join(", ")}, ${tail}`;
+  return `${head}, ${s.sql.map((x) => `${x} ${dir.toUpperCase()} NULLS LAST`).join(", ")}, ${tail}`;
 }
 const arrParam = (v) => (Array.isArray(v) ? v.map((x) => String(x).slice(0, 80)).filter(Boolean).slice(0, 200) : []);
 const numOrNull = (v) => { if (v === "" || v == null) return null; const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 && n < 1e6 ? n : null; };
@@ -2018,7 +2027,7 @@ export function registerMcCall(app, deps) {
     // 候補は多めに読む（リストのメンバーの決まりで配れない人がいると、先頭の n 件だけでは足りないため）
     const cp = [...p, Math.min(20000, n * 4 + 200)];
     const raw = (await P().query(`SELECT c.id, c.list_id, c.src, c.src_key FROM mc_call_leads c WHERE ${where}
-      ORDER BY COALESCE(c.hot,0) DESC, ${LAST_TS} NULLS FIRST, c.id LIMIT $${cp.length}`, cp)).rows;
+      ORDER BY ${fuOverSql("c")} DESC, COALESCE(c.hot,0) DESC, ${LAST_TS} NULLS FIRST, c.id LIMIT $${cp.length}`, cp)).rows;   // 追いかけの超過を先に配る（2026-11-30）
     // 移すときは、同じ元（src・src_key）のリードを2件同じリストへ入れない（入れると表の決まりで全部が失敗する）
     const seen = new Set(); const cands = toList ? raw.filter((c) => { const k = `${c.src}|${c.src_key}`; if (seen.has(k)) return false; seen.add(k); return true; }) : raw;
     // この種類での人ごとのアポ率（直近60日）
@@ -2753,8 +2762,21 @@ export function registerMcCall(app, deps) {
     return new Map((await P().query(`SELECT lower(c.assigned_to) AS e, count(*)::int AS n FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
       WHERE c.biz = $1 AND c.assigned_to IS NOT NULL AND NOT c.done AND NOT l.closed AND l.product IS DISTINCT FROM 'careermixer' GROUP BY 1`, [BIZ])).rows.map((r) => [r.e, r.n]));
   }
-  // 引き継ぐ順（いっぱいの人に、先に渡す・最後まで残すもの）：ステージ → BALES の予定が近い → ホット
-  const nurtureRank = (r) => (/コネクト情報/.test(r.stage || "") ? 0 : /ジャッジ/.test(r.stage || "") ? 1 : /(営業フォロー|資料送付)/.test(r.cres || "") ? 2 : 3);
+  // 引き継ぐ順（いっぱいの人に、先に渡す・最後まで残すもの）：種類 → BALES の予定が近い → ホット
+  //   2026-11-30 福井さん「リスト割り振りの各種優先順位を編集できるUI」：種類の順と、そのあとの並べ方の順を管理者が直せる（settings.mcAllocPrio.handover）。
+  //   種類の見分け方は今までと同じ（コネクト情報 → ジャッジ → 営業フォロー・資料送付 → そのほか の順に当てはめる）。直せるのは「どの種類を先に渡すか」だけ
+  const HO_KINDS = [
+    { k: "cx", label: "コネクト情報獲得", hit: (r) => /コネクト情報/.test(r.stage || "") },
+    { k: "judge", label: "ジャッジ", hit: (r) => /ジャッジ/.test(r.stage || "") },
+    { k: "follow", label: "営業フォロー・資料送付", hit: (r) => /(営業フォロー|資料送付)/.test(r.cres || "") },
+    { k: "next", label: "次回アクションだけ（そのほか）", hit: () => true },
+  ];
+  const HO_THEN = [{ k: "near", label: "BALES の予定が近い順" }, { k: "hot", label: "ホット度が高い順" }];
+  const HO_DEF = { kinds: HO_KINDS.map((x) => x.k), then: HO_THEN.map((x) => x.k) };
+  //   並びの指定を整える：知らない鍵・重なりは捨て、抜けた鍵は既定の順で後ろに足す（どの種類も必ずどこかに並ぶように）
+  const cleanOrder = (a, all) => { const s = new Set(all), out = []; for (const k of Array.isArray(a) ? a : []) if (s.has(k) && !out.includes(k)) out.push(k); for (const k of all) if (!out.includes(k)) out.push(k); return out; };
+  const handoverOrderOf = (st) => { const h = (st && st.mcAllocPrio && st.mcAllocPrio.handover) || {}; return { kinds: cleanOrder(h.kinds, HO_DEF.kinds), then: cleanOrder(h.then, HO_DEF.then) }; };
+  const nurtureKind = (r) => HO_KINDS.find((x) => x.hit(r)).k;
   // dry＝数えるだけ（管理者の下見）。戻り値は所有者ごとの件数と、どう扱ったかの内訳
   let _handoverAt = 0, _handoverRun = null;
   async function nurtureHandover({ dry = false, force = false } = {}) {
@@ -2773,7 +2795,10 @@ export function registerMcCall(app, deps) {
       const now = Date.now(), staleMs = HANDOVER_STALE_DAYS * 86400e3, day = todayDay();
       //   優先の高い順に並べる（手持ちがいっぱいに近い人には、この順で渡す）
       const nearOf = (r) => { const t = r.next_at ? new Date(r.next_at).getTime() : NaN; return Number.isFinite(t) && now - t <= staleMs ? Math.abs(t - now) : Infinity; };
-      rows.sort((a, b) => nurtureRank(a) - nurtureRank(b) || nearOf(a) - nearOf(b) || (b.hot || 0) - (a.hot || 0));
+      const ho = handoverOrderOf(await getSettings().catch(() => ({})));
+      const kRank = new Map(ho.kinds.map((k, i) => [k, i])), rank = new Map(rows.map((r) => [r, kRank.get(nurtureKind(r))]));
+      const then = { near: (a, b) => nearOf(a) - nearOf(b), hot: (a, b) => (b.hot || 0) - (a.hot || 0) };
+      rows.sort((a, b) => rank.get(a) - rank.get(b) || ho.then.reduce((d, k) => d || then[k](a, b) || 0, 0));   // 予定なし同士（Infinity−Infinity＝NaN）は同じ扱い
       const hold = await mcHoldCounts(), rankOf = new Map();
       const holdAdd = (e, d) => { if (!e) return; const k = String(e).toLowerCase(); hold.set(k, Math.max(0, (hold.get(k) || 0) + d)); };
       // いま MOCHICALL にあるリード（重複でまとめたものは、まとめ先）
@@ -2788,7 +2813,7 @@ export function registerMcCall(app, deps) {
       const up = [], add = [], seenKey = new Set();
       // BALES の次回アクション → MOCHICALL の掛け直し（先の予定は約束として、最近過ぎた予定は時刻が来た掛け直しとして。90日より前は写さない）
       const nextOf = (r) => { const t = r.next_at ? new Date(r.next_at).getTime() : NaN; if (!Number.isFinite(t) || now - t > staleMs) return [null, null];
-        return t > now ? [new Date(t), WHY_HUMAN] : [new Date(t), "BALES の次回アクション（予定日を過ぎています）"]; };
+        return t > now ? [new Date(t), WHY_HUMAN] : [new Date(t), BALES_OVER_WHY]; };
       // MOCHICALL にあるリード c をどうするか決めて up に積む（BALES の行から見つけたものと、重複で別の形で入っていたものの両方で使う）
       const decide = (c, o, u, nAt, nWhy, cl) => {
         if (c.done) return tally(o, "done");
@@ -2877,13 +2902,14 @@ export function registerMcCall(app, deps) {
       // 手持ちが上限を超えている人：引き継ぎで渡した分から、優先の低い順（BALES でナーチャリングでなくなったもの → 次回アクションだけ → … ）に担当を外す。
       //   今日の分・今日かけるリスト・本人が決めた掛け直し（追いかけ）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
       //   追いかけは期限を過ぎたものも外さない（2026-11-30：期限切れの追いかけこそ「緊急」で本人に出すもので、担当を外すと一覧から消えてしまうため）
+      //   BALES の次回アクションで予定日を過ぎたもの（追いかけの超過）も外さない（2026-11-30 福井さん「追いかけの超過は優先的に」）
       out.trimmed = [];
       const nm = await nameMap();
       for (const [e, n] of await mcHoldCounts()) {
         if (n <= HOLD_N) continue;
         const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
             WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
-              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4)
+              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4) AND NOT ${fuOverSql("c")}
               AND NOT (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes')
               AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND lower(g.caller) = $2 AND g.created_at >= now() - interval '14 days')`,
           [BIZ, e, day, WHY_HUMAN])).rows.map((r) => r.id);
@@ -2976,7 +3002,40 @@ export function registerMcCall(app, deps) {
   //   人（リスト管理の所有者の名前）ごとに settings.mcTodayMode に残す。決めていない人はバランス。
   //   変えたら次に今日の分を作るとき（翌朝）から効く。rebuild を付けると、その人の今日の分を今すぐ作り直す
   app.get("/api/mccall/today-mode", guard(async (req, res) => {
-    res.json({ ok: true, admin: isAdmin(req), modes: TODAY_MODES, hold: HOLD_N, map: (await getSettings().catch(() => ({}))).mcTodayMode || {} });
+    const st = await getSettings().catch(() => ({}));
+    res.json({ ok: true, admin: isAdmin(req), modes: modesWith(TODAY_MODES, st), hold: HOLD_N, map: st.mcTodayMode || {} });
+  }));
+  // ---- 割り振りの優先順位（2026-11-30 福井さん「リスト管理でリスト割り振りの各種優先順位を編集できるUI」。直せるのは管理者だけ） ----
+  //   ① 今日かける100件の枠の割合（選び方ごと。手持ち300件の補充の配分も同じ割合）
+  //   ② BALES からの引き継ぎで渡す順（種類の順・そのあとの並べ方の順）
+  //   settings.mcAllocPrio に残し、直す前の中身を mcAllocPrioPrev に1つだけ残す（間違えたときに戻せるように）。
+  //   ①は次に今日の分を作るとき（翌朝・作り直し）から、②は次の引き継ぎ（5分に1回まで）から効く。数え直しや作り直しはここではしない
+  const allocPrioView = (st, req) => ({ ok: true, admin: isAdmin(req), hold: HOLD_N,
+    modes: modesWith(TODAY_MODES, st), def: TODAY_MODES, cats: ["ナーチャリング・ホット", "ウォーム", "コールド"],
+    handover: handoverOrderOf(st), handoverDef: HO_DEF, kinds: HO_KINDS.map(({ k, label }) => ({ k, label })), then: HO_THEN,
+    by: (st.mcAllocPrio || {}).by || "", at: (st.mcAllocPrio || {}).at || null, hasPrev: !!st.mcAllocPrioPrev });
+  app.get("/api/mccall/alloc-prio", guard(async (req, res) => { res.json(allocPrioView(await getSettings().catch(() => ({})), req)); }));
+  app.put("/api/mccall/alloc-prio", adminOnly(async (req, res) => {
+    const b = req.body || {}, st = await getSettings().catch(() => ({}));
+    const ratios = {};
+    for (const [k, v] of Object.entries(TODAY_MODES)) {
+      const r = b.ratios && b.ratios[k] != null ? cleanTodayRatio(b.ratios[k]) : v.r;
+      if (!r) return res.status(400).json({ error: `「${v.label}」の割合は、0〜100の整数で、3つの合計が100になるように入れてください` });
+      ratios[k] = r;
+    }
+    const h = b.handover || {};
+    const handover = { kinds: cleanOrder(h.kinds, HO_DEF.kinds), then: cleanOrder(h.then, HO_DEF.then) };
+    await saveSettings({ mcAllocPrio: { ratios, handover, by: me(req), at: new Date().toISOString() }, mcAllocPrioPrev: st.mcAllocPrio || { ratios: {}, handover: HO_DEF } });
+    console.log(`[mccall] 割り振りの優先順位を変えました：割合 ${Object.entries(ratios).map(([k, r]) => `${TODAY_MODES[k].label}${r.join("/")}`).join("・")}／引き継ぎ ${handover.kinds.join(">")}・${handover.then.join(">")} by ${me(req)}`);
+    res.json(allocPrioView(await getSettings().catch(() => ({})), req));
+  }));
+  //   1つ前に戻す（戻したあとの「1つ前」は、戻す前の中身＝もう一度押すと元に戻る）
+  app.post("/api/mccall/alloc-prio/undo", adminOnly(async (req, res) => {
+    const st = await getSettings().catch(() => ({}));
+    if (!st.mcAllocPrioPrev) return res.status(400).json({ error: "戻せる前の設定がありません" });
+    await saveSettings({ mcAllocPrio: { ...st.mcAllocPrioPrev, by: me(req), at: new Date().toISOString() }, mcAllocPrioPrev: st.mcAllocPrio || null });
+    console.log(`[mccall] 割り振りの優先順位を1つ前に戻しました by ${me(req)}`);
+    res.json(allocPrioView(await getSettings().catch(() => ({})), req));
   }));
   app.post("/api/mccall/today-mode", adminOnly(async (req, res) => {
     const b = req.body || {}; const member = String(b.member || "").trim().slice(0, 80), mode = String(b.mode || "");
@@ -3098,7 +3157,7 @@ export function registerMcCall(app, deps) {
     const fu = fuIds.length ? await P().query(`UPDATE mc_call_leads c SET next_at = u.t, next_why = CASE WHEN u.t > now() THEN $3 ELSE $4 END
         FROM unnest($1::int[], $2::timestamptz[]) AS u(id, t)
         WHERE c.id = u.id AND NOT c.done AND c.next_at IS NULL AND (c.last_at IS NULL OR c.last_at < u.t) AND c.assigned_to = $5`,
-      [fuIds, fuAt, WHY_HUMAN, "BALES の次回アクション（予定日を過ぎています）", u]).catch((e) => { console.warn("[mccall] 追いかけの時刻を付けられませんでした", e.message); return { rowCount: 0 }; }) : { rowCount: 0 };
+      [fuIds, fuAt, WHY_HUMAN, BALES_OVER_WHY, u]).catch((e) => { console.warn("[mccall] 追いかけの時刻を付けられませんでした", e.message); return { rowCount: 0 }; }) : { rowCount: 0 };
     if (fu.rowCount) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：追いかけ ${fu.rowCount}件に BALES の次回アクションの時刻を付けました`);
     const res = { owner, n: pairs.length, ready: mv.rowCount, added, banned, fu_n: t.fu_n || 0, exp: t.exp || 0, due_nurture: t.due_nurture || 0, due_other: t.due_other || 0, pastlost: t.pastlost || 0, newlist: t.newlist || 0, prio_hi: t.prio_hi || 0, ext_n: t.ext_n || 0, made_at: t.made_at };
     if (added || mv.rowCount < res.n) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：${res.n}件中 ${mv.rowCount}件を「かける」へ（新しく入れた ${added}・禁止 ${banned}）`);

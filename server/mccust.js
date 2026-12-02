@@ -150,7 +150,9 @@ export function csvRows(head, rows) {
 let _csvTable = null;
 const csvTable = () => {
   const pool = dbPool(); if (!pool) return null;
+  // look＝CSV にだけある会社を SF の取引先・リードで探した答え（2026-11-30 福井さん「CSV にあるのに SF に無い…を振り分けて」）
   if (!_csvTable) _csvTable = pool.query(`CREATE TABLE IF NOT EXISTS mc_cust_csv (id serial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), by_user text, file text, cols jsonb, rows jsonb NOT NULL)`)
+    .then(() => pool.query(`ALTER TABLE mc_cust_csv ADD COLUMN IF NOT EXISTS look jsonb, ADD COLUMN IF NOT EXISTS look_at timestamptz`))
     .then(() => pool).catch((e) => { _csvTable = null; throw e; });
   return _csvTable;
 };
@@ -159,14 +161,19 @@ async function csvLatest() {
   if (csvMem.loaded) return csvMem.data;
   const t = csvTable(); if (!t) return null;
   const pool = await t;
-  const r = (await pool.query(`SELECT id, at, by_user, file, cols, rows FROM mc_cust_csv ORDER BY id DESC LIMIT 1`)).rows[0];
+  const r = (await pool.query(`SELECT id, at, by_user, file, cols, rows, look, look_at FROM mc_cust_csv ORDER BY id DESC LIMIT 1`)).rows[0];
   // rows が空の行は「CSV を使うのをやめた」印
-  csvMem.data = r && Array.isArray(r.rows) && r.rows.length ? { id: r.id, at: r.at, by: r.by_user || "", file: r.file || "", cols: r.cols || {}, rows: r.rows } : null;
+  csvMem.data = r && Array.isArray(r.rows) && r.rows.length ? { id: r.id, at: r.at, by: r.by_user || "", file: r.file || "", cols: r.cols || {}, rows: r.rows,
+    look: r.look && typeof r.look === "object" ? r.look : null, lookAt: r.look_at || null } : null;
   csvMem.loaded = true;
   if (csvMem.data) await warmNameKeys(csvMem.data.rows.map((c) => c.name));
   return csvMem.data;
 }
 
+// CSV と SF の振り分け（2026-11-30 福井さん「CSV にあるのに SF に無い、SF にあるのに CSV に無いなどを振り分けて、精緻な顧客リストを作れるように」）
+//   both＝両方にあり SF でも有効／csvgone＝CSV にあるが SF では解約・更新切れ／csvonly＝CSV にだけある
+//   nocsv＝SF で有効なのに CSV に無い／gone＝SF で解約済みで CSV にも無い（＝両方とも顧客ではないので、そろっている）
+export const BUCKETS = ["both", "csvgone", "csvonly", "nocsv", "gone"];
 // 会社名キーの計算は1社あたり軽いが、2万社×毎回だと数十ms になる。名前はほぼ毎回同じなので答えを覚えておく
 //   （覚えすぎてメモリを食わないよう、5万件を超えたら空にしてやり直す。2026-12-01 福井さん「実運用で重すぎる」）
 const nameKeys = new Map();
@@ -175,13 +182,13 @@ const nameKey = (v) => {
   if (k === undefined) { if (nameKeys.size > 50000) nameKeys.clear(); k = normCompanyKey(s); nameKeys.set(s, k); }
   return k;
 };
+const csvKey = (c) => c.sfid || nameKey(c.name);
 // ほかの人の頼みを先に通すため、ひと区切りごとに手を放す
 const yieldNow = () => new Promise((r) => setImmediate(r));
 // 会社名キーを先に作っておく。2万社をまとめて作ると数十ms 止まるので、2000社ずつ手を放しながら作る
 export async function warmNameKeys(names) {
   let i = 0; for (const n of names) { nameKey(n); if (++i % 2000 === 0) await yieldNow(); }
 }
-// localeCompare(…, "ja") は1回ごとに並べ方の表を作り直すので2万社で約60ms止まる。作っておいた1つを使い回す
 const JA = new Intl.Collator("ja");
 
 // SF の一覧に CSV を重ねる。SF の取引先 ID → 会社名の順で当てる。SF に無い会社は src:"csv" の行で足す
@@ -190,17 +197,102 @@ export function mergeCsv(data, csv) {
   const rows = data.rows.map((r) => ({ ...r, inCsv: false, csvRow: null }));
   const byId = new Map(rows.map((r) => [id15(r.id), r]));
   const byName = new Map(); for (const r of rows) { const k = nameKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
-  let matched = 0; const only = []; const seen = new Set();
+  let matched = 0, dup = 0; const only = []; const seen = new Set();
+  const look = csv.look || {};
   for (const c of csv.rows) {
     const k = nameKey(c.name);
     const hit = (c.sfid && byId.get(c.sfid)) || (k && byName.get(k)) || null;
-    if (hit) { if (!hit.inCsv) { hit.inCsv = true; hit.csvRow = c; matched++; } continue; }
-    const dk = c.sfid || k; if (seen.has(dk)) continue; seen.add(dk);   // 同じ会社が CSV に2行あっても1社にする
+    if (hit) { if (!hit.inCsv) { hit.inCsv = true; hit.csvRow = c; matched++; } else dup++; continue; }
+    const dk = c.sfid || k; if (seen.has(dk)) { dup++; continue; } seen.add(dk);   // 同じ会社が CSV に2行あっても1社にする
     only.push({ id: "", name: c.name, owner: c.owner, industry: c.industry, emp: null, pref: c.pref, city: "", web: "", phone: "", since: c.since,
-      renew: c.renew, renewStage: "", won: "", wonAmt: null, wonType: "", state: "csv", active: false, src: "csv", inCsv: true, csvRow: c });
+      renew: c.renew, renewStage: "", won: "", wonAmt: null, wonType: "", state: "csv", active: false, src: "csv", inCsv: true, csvRow: c,
+      key: dk, look: look[dk] || null });
   }
+  // localeCompare(…, "ja") は1回ごとに並べ方の表を作り直すので2万社で約60ms止まる。作っておいた1つを使い回す（2026-12-01 重さの確かめで判明）
   only.sort((x, y) => JA.compare(x.name, y.name));
-  return { ...data, rows: rows.concat(only), csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length } };
+  const all = rows.concat(only);
+  const buckets = Object.fromEntries(BUCKETS.map((b) => [b, 0]));
+  const looks = { acct: 0, lead: 0, none: 0, unknown: 0 };
+  for (const r of all) {
+    r.bucket = r.src === "csv" ? "csvonly" : r.inCsv ? (r.active ? "both" : "csvgone") : (r.active ? "nocsv" : "gone");
+    buckets[r.bucket]++;
+    if (r.src === "csv") looks[r.look ? r.look.kind : "unknown"]++;
+  }
+  return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null } };
+}
+
+// ── CSV にだけある会社を、SF の取引先（状態が「ユーザー」以外も）とリード（コンバートしていないもの）から探す
+//   「CSV にあるのに SF に無い」が、①取引先はある（状態のつけ忘れ・別の事業）②リードのまま ③SF にまったく無い のどれかを分けるため。
+//   押したときだけ動く（自動では回さない）。名前を20社ずつ LIKE でまとめて聞き、会社名キー（株式会社などを外す）が同じものだけを当たりにする
+//   （LIKE は「含む」なので、そのままだと別の会社も拾う）
+const LOOK_MAX = 1000, LOOK_CHUNK = 20;
+const HOJIN = /株式会社|（株）|\(株\)|㈱|有限会社|（有）|\(有\)|合同会社|合資会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|社会福祉法人|医療法人社団|医療法人|学校法人/g;
+const likeEsc = (v) => String(v).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/_/g, "\\_");
+// LIKE で探す言葉：法人格を外し、空白があればいちばん長いかたまり（SF の名前に空白が無くても当たるように）。全角のままと半角にしたものの両方
+export function likeWords(name) {
+  const out = new Set();
+  for (const v of [String(name || ""), String(name || "").normalize("NFKC")]) {
+    const w = v.replace(HOJIN, " ").trim().split(/[\s　]+/).filter(Boolean).sort((a, b) => b.length - a.length)[0] || "";
+    if (w.length >= 2) out.add(w.slice(0, 40));
+  }
+  return [...out];
+}
+async function inPool(items, n, fn) {
+  let i = 0; const run = async () => { while (i < items.length) { const k = i++; await fn(items[k]); } };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, run));
+}
+export async function lookupSf(sfQueryAll, owner, onlyRows) {
+  const targets = onlyRows.slice(0, LOOK_MAX);
+  const want = new Map();   // 会社名キー → CSV のキー
+  for (const r of targets) { const k = normCompanyKey(r.name); if (k && !want.has(k)) want.set(k, r.key); }
+  const acct = new Map(), lead = new Map();   // CSV のキー → 見つかったもの
+  const better = (cur, nu, mine) => !cur || (nu.rt === mine && cur.rt !== mine);   // MOCHICA のものを優先
+  const takeA = (a, key) => {
+    const v = { kind: "acct", id: a.Id, name: a.Name || "", rt: (a.RecordType && a.RecordType.Name) || "", status: a.acount_status__c || "", owner: (a.Owner && a.Owner.Name) || "" };
+    if (better(acct.get(key), v, "Mochica")) acct.set(key, v);
+  };
+  const ACF = "SELECT Id, Name, RecordType.Name, acount_status__c, Owner.Name FROM Account";
+  // SF の取引先ID が CSV にある行は ID で直接聞く（状態が「ユーザー」でない・Mochica でない取引先）
+  const byIdKey = new Map(targets.filter((r) => r.csvRow && r.csvRow.sfid).map((r) => [r.csvRow.sfid, r.key]));
+  const ids = [...byIdKey.keys()];
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 100) chunks.push({ ids: ids.slice(i, i + 100) });
+  const named = targets.filter((r) => !(r.csvRow && r.csvRow.sfid));
+  for (let i = 0; i < named.length; i += LOOK_CHUNK) chunks.push({ names: named.slice(i, i + LOOK_CHUNK) });
+  // 聞けなかったかたまりの会社は「SF に無い」と決めつけず、まだ探していない扱いのまま残す
+  let failed = 0; const failedKeys = new Set();
+  await inPool(chunks, 3, async (ch) => {
+    try {
+      if (ch.ids) {
+        const recs = await sfQueryAll(owner, `${ACF} WHERE Id IN (${ch.ids.map((x) => `'${x.replace(/[^0-9A-Za-z]/g, "")}'`).join(",")})`, 200);
+        for (const a of recs) { const key = byIdKey.get(id15(a.Id)); if (key) takeA(a, key); }
+        return;
+      }
+      const words = [...new Set(ch.names.flatMap((r) => likeWords(r.name)))];
+      if (!words.length) return;
+      const [accs, leads] = await Promise.all([
+        sfQueryAll(owner, `${ACF} WHERE ${words.map((w) => `Name LIKE '%${likeEsc(w)}%'`).join(" OR ")} LIMIT 2000`, 2000),
+        sfQueryAll(owner, `SELECT Id, Company, Status, RecordType.Name, Owner.Name FROM Lead WHERE IsConverted = false AND (${words.map((w) => `Company LIKE '%${likeEsc(w)}%'`).join(" OR ")}) LIMIT 2000`, 2000),
+      ]);
+      for (const a of accs) { const key = want.get(normCompanyKey(a.Name)); if (key) takeA(a, key); }
+      for (const l of leads) {
+        const key = want.get(normCompanyKey(l.Company)); if (!key) continue;
+        const v = { kind: "lead", id: l.Id, name: l.Company || "", rt: (l.RecordType && l.RecordType.Name) || "", status: l.Status || "", owner: (l.Owner && l.Owner.Name) || "" };
+        if (better(lead.get(key), v, "Mochica（リード）")) lead.set(key, v);
+      }
+    } catch (e) {
+      failed++;
+      if (ch.ids) for (const id of ch.ids) failedKeys.add(byIdKey.get(id)); else for (const r of ch.names) failedKeys.add(r.key);
+      console.warn("[mccust] CSV だけの会社を SF で探せませんでした:", String(e.message || e).slice(0, 200));
+    }
+  });
+  const look = {};
+  for (const r of targets) {
+    if (failedKeys.has(r.key)) continue;
+    const a = acct.get(r.key), l = lead.get(r.key);
+    look[r.key] = a ? { ...a, ...(l ? { lead: { id: l.id, rt: l.rt, status: l.status } } : {}) } : l || { kind: "none" };
+  }
+  return { look, n: targets.length, more: Math.max(0, onlyRows.length - targets.length), failed };
 }
 
 let custLoader = null;
@@ -224,6 +316,23 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
     }
     return merged.building.p;
   };
+  const sfOwner = async (req) => (await sfOperator().catch(() => "")) || (await sfActor(req));
+  // SF の一覧（控え）。「読み直す」でも30秒以内は同じ結果を返す（何度も押して SF を叩きすぎないように）
+  const sfData = async (req, refresh) => {
+    const fresh = cache.data && Date.now() - cache.at < (refresh ? 30e3 : TTL);
+    if (!fresh) {
+      if (!cache.building) {
+        cache.building = (async () => {
+          const d = await build(sfQueryAll, sfInfo, await sfOwner(req));
+          await warmNameKeys((d.rows || []).map((r) => r.name));   // CSV との突き合わせで一度に作らなくて済むように
+          Object.assign(cache, { at: Date.now(), data: d });
+          return d;
+        })().finally(() => { cache.building = null; });
+      }
+      await cache.building;
+    }
+    return cache.data;
+  };
   // CS のかけ先に入れるとき（server/mccall.js）も、画面と同じ一覧（SF の控え＋CSV）を使う（2026-12-01 福井さん）
   custLoader = async (req) => {
     if (!cache.data || Date.now() - cache.at >= TTL) {
@@ -240,24 +349,12 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
     try {
       if (!req.user) return res.status(401).json({ error: "ログインしてください" });
       if (!(await allowed(req))) return res.status(403).json({ error: "顧客リストは MOCHICA のメンバーだけが見られます" });
-      // 「読み直す」でも30秒以内は同じ結果を返す（何度も押して SF を叩きすぎないように）
-      const age = Date.now() - cache.at;
-      const fresh = cache.data && age < (req.query.refresh === "1" ? 30e3 : TTL);
-      if (!fresh) {
-        if (!cache.building) {
-          cache.building = (async () => {
-            const owner = (await sfOperator().catch(() => "")) || (await sfActor(req));
-            const d = await build(sfQueryAll, sfInfo, owner);
-            await warmNameKeys((d.rows || []).map((r) => r.name));   // CSV との突き合わせで一度に作らなくて済むように
-            Object.assign(cache, { at: Date.now(), data: d });
-            return d;
-          })().finally(() => { cache.building = null; });
-        }
-        await cache.building;
-      }
+      await sfData(req, req.query.refresh === "1");
       // CSV は SF の控えとは別に持ち、返すときに重ねる（CSV を取り込み直しても SF を読み直さなくてよいように）
       let csv = null, csvErr = "";
       try { csv = await csvLatest(); } catch (e) { csvErr = "取り込んだ CSV を読めませんでした（" + String(e.message || e).slice(0, 120) + "）。"; }
+      // 突き合わせと JSON 化は2万社で100ms以上サーバーを止め、その間ほかの人の画面も待たされる。
+      //   SF の控えと CSV が同じあいだは答えも同じなので、1回作った文字列を使い回す（2026-12-01 福井さん「実運用で重すぎる」）
       if (csvErr) { const out = mergeCsv(cache.data, csv); out.notes = [...(out.notes || []), csvErr]; return res.json(out); }
       res.type("json").send(await mergedBody(cache.data, csv));
     } catch (e) { res.status(500).json({ error: "SF から顧客を読めませんでした：" + String(e.message || e).slice(0, 200) }); }
@@ -287,6 +384,30 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       const cols = Object.fromEntries(Object.entries(parsed.map).map(([k, i]) => [k, cell(b.head[i], 60)]));
       res.json({ ok: true, n: parsed.rows.length, cols });
     } catch (e) { res.status(500).json({ error: "CSV を残せませんでした：" + String(e.message || e).slice(0, 200) }); }
+  });
+
+  // CSV にだけある会社を SF の取引先・リードで探して、答えをいまの CSV の行に残す（押したときだけ・同時に1つだけ）
+  let looking = null;
+  app.post("/api/mochica/customers/csv/lookup", async (req, res) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+      if (!(await allowed(req))) return res.status(403).json({ error: "顧客リストは MOCHICA のメンバーだけが使えます" });
+      if (looking) return res.status(409).json({ error: "いま別の人が SF で探しています。終わるまで1〜2分待ってから、もう一度押してください。" });
+      const csv = await csvLatest();
+      if (!csv) return res.status(400).json({ error: "CSV を取り込んでいません。先に「CSV を取り込む」で取り込んでください。" });
+      const merged = mergeCsv(await sfData(req, false), csv);
+      // まだ探していない会社を先に（1回に探すのは1000社まで。多いときは、もう一度押すと続きを探す）。探し済みの会社は探し直す（SF を直したあとに押す想定）
+      const only = merged.rows.filter((r) => r.src === "csv").sort((a, b) => (a.look ? 1 : 0) - (b.look ? 1 : 0));
+      if (!only.length) return res.json({ ok: true, n: 0, more: 0, failed: 0 });
+      looking = lookupSf(sfQueryAll, await sfOwner(req), only);
+      const out = await looking.finally(() => { looking = null; });
+      out.more = Math.max(0, only.filter((r) => !r.look).length - out.n);
+      // 前に探した答えに重ねて残す（今回探さなかった会社の答えは消さない）
+      const pool = await csvTable();
+      await pool.query(`UPDATE mc_cust_csv SET look = $1, look_at = now() WHERE id = $2`, [JSON.stringify({ ...(csv.look || {}), ...out.look }), csv.id]);
+      csvMem.loaded = false;
+      res.json({ ok: true, n: out.n, more: out.more, failed: out.failed });
+    } catch (e) { res.status(500).json({ error: "SF で探せませんでした：" + String(e.message || e).slice(0, 200) }); }
   });
 }
 
