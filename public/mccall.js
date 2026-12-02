@@ -1166,7 +1166,7 @@
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
         ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" aria-keyshortcuts="C">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
-        ${f.dialed ? "" : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
+        ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Zoom の電話を切るキーです。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
         <button class="mcc-btn" id="mccDoc">${ICO.mail}資料を送る</button>
         <button class="mcc-btn" id="mccBook" title="空いている日時の URL をメールで送り、お客様に選んでもらう">${ICO.cal}日程調整を送る</button>
       </div>
@@ -1233,6 +1233,7 @@
       lbl.textContent = "切れていたら、もう一度押すとかけ直します";
       armT = setTimeout(() => { redial.classList.remove("armed"); lbl.textContent = was; }, 4000);
     }); }
+    const hang = $("mccHang"); if (hang) hang.addEventListener("click", () => hangHelp(false));
     const apo = $("mccApo"); if (apo) { apo.addEventListener("input", () => {
       S.f.apoAt = apo.value; S.f.apoWho = ""; S.f.apoOther = false;
       $("mccApoWho")?.remove();
@@ -2831,7 +2832,22 @@
       <dt><kbd>Backspace</kbd></dt><dd>ひとつ前の選択に戻る</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>トークの段階を手で切り替える（ふだんは通話の進み具合で自動で切り替わる）</dd><dt><kbd>C</kbd></dt><dd>選んでいる番号に発信</dd>
       <dt><kbd>T</kbd></dt><dd>担当者につながった（トークが担当者向けに変わり、日程の候補が出る）</dd>
       <dt><kbd>S</kbd></dt><dd>この企業を飛ばす（このタブを閉じるまで再表示しない。発信する前だけ）</dd><dt><kbd>Z</kbd></dt><dd>いま記録したものを元に戻す</dd>
-      <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>メモを書いている途中でも記録する</dd><dt><kbd>Esc</kbd></dt><dd>入力欄から出る・窓を閉じる</dd></dl></div>`);
+      <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>メモを書いている途中でも記録する</dd><dt><kbd>Esc</kbd></dt><dd>入力欄から出る・窓を閉じる</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></dt><dd>電話を切る（Zoom のキー。Zoom の設定で「グローバル」にしておくと、MOCHICALL を開いたまま切れる）</dd></dl></div>`);
+  }
+  // 電話を切る（2026-12-02 森さん「電話切るボタンほしい」）。
+  //   MOCHICALL は zoomphonecall:// で Zoom アプリに発信を渡しているだけで、Zoom はブラウザから通話を切る仕組みを出していない
+  //   （API も埋め込みも「いまは無い」と Zoom の回答。埋め込みは 2026-11-07 に外した）。
+  //   そこで Zoom 自身の「通話を終了」キー（Ctrl+Shift+E）をグローバルにしてもらい、MOCHICALL を開いたまま切れるようにする。
+  //   keyFromPage＝そのキーがこの画面に届いた＝Zoom がキーを受け取っていない（設定がまだ）ので、それを先に伝える。
+  function hangHelp(keyFromPage) {
+    const lead = keyFromPage ? "いまの Ctrl+Shift+E は Zoom に届いていません（Zoom の設定がまだのようです）。下の設定を1回すると、次からはこのキーで切れます。"
+      : "MOCHICALL から Zoom の通話を直接は切れません（Zoom がその仕組みを出していないため）。かわりに、Zoom の設定を1回するだけで、MOCHICALL を開いたまま Ctrl+Shift+E で切れるようになります。";
+    dialog("電話を切る", lead, "閉じる", () => {}, `<div class="mcc-help"><ol class="mcc-hang-steps">
+      <li>Zoom アプリを開き、右上の自分のアイコン →「設定」</li>
+      <li>左の一覧から「キーボードショートカット」</li>
+      <li>「電話」の欄の「通話を終了」（英語の表示では End Current Call）の行で、「グローバルショートカットを有効にする」にチェック</li>
+      <li>これで MOCHICALL を開いたまま <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> で切れます（Zoom でキーを変えた人は、そのキー）</li></ol></div>`);
   }
 
   function syncSide() { document.body.classList.toggle("mcc-calling", !!visible()); if (window.mcSideSync) window.mcSideSync(); }
@@ -2839,6 +2855,8 @@
   function onKey(e) {
     if (S.dlg) { if (e.key === "Escape") { const t = S.dlg; t.remove(); S.dlg = t._prev && document.body.contains(t._prev) ? t._prev : null; } return; }
     if (e.defaultPrevented || !visible() || !S.d || !S.f) return;
+    // Zoom の「通話を終了」キーがグローバルなら Zoom が先に受け取り、この画面には来ない。来た＝設定がまだなので、設定のしかたを出す（発信してからだけ）
+    if (S.f.dialed && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === "KeyE") { e.preventDefault(); hangHelp(true); return; }
     const tag = (e.target && e.target.tagName) || ""; const typing = /INPUT|TEXTAREA|SELECT/.test(tag);
     if (typing) {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (ready()) record(); }
