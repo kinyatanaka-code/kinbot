@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261202w" />
+    <link rel="stylesheet" href="style.css?v=20261202x" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1577,15 +1577,17 @@
   .pl-cards.pl-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
   @media (max-width:860px){.pl-cards.pl-split{grid-template-columns:1fr}}
   .pl-col{display:flex;flex-direction:column;gap:10px;min-width:0}
-  .pl-lane{background:#f7faf8;border:1px dashed #cfe0d8;border-radius:14px;padding:8px}
+  .pl-lane{background:#f7faf8;border:1px solid #e3ece7;border-radius:14px;padding:8px}
   .pl-lane.over{background:#E1F5EE;border-color:#1d9e75}
   .pl-lane-h{display:flex;align-items:center;gap:8px;margin:0 2px 6px;font-size:13px;color:#33443d}
   .pl-rk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:8px;font-weight:800;font-size:13px;color:#fff}
   .pl-rk.rA{background:#d64545}.pl-rk.rB{background:#e89a2c}.pl-rk.rC{background:#5DCAA5}.pl-rk.r0{background:#b8c6bf}
   .pl-lane-b{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
-  .pl-lane-e{grid-column:1/-1;font-size:12px;color:#8aa197;padding:10px 4px;text-align:center}
+  .pl-lane-e{grid-column:1/-1;font-size:12px;color:#8aa197;padding:2px 4px 4px}
   .pl-card.pl-mini{cursor:default}.pl-card[draggable]{cursor:grab}.pl-card.dragging{opacity:.45}
-  .pl-ugl{font-size:11.5px;color:#6b857b;padding:0 12px 4px}
+  .pl-ugl{display:flex;align-items:center;gap:8px;font-size:11.5px;color:#6b857b;padding:0 12px 4px}
+  .pl-rsel{font:inherit;font-size:12px;font-weight:700;border-radius:8px;padding:3px 6px;border:1px solid #cfe0d8;background:#fff;color:#33443d;cursor:pointer}
+  .pl-rsel.rA{background:#fde8e8;border-color:#d64545;color:#a32020}.pl-rsel.rB{background:#fdf1e0;border-color:#e89a2c;color:#8a5208}.pl-rsel.rC{background:#E1F5EE;border-color:#5DCAA5;color:#0d5b47}
   .pl-sec{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:6px 2px 2px;border-bottom:1px solid #e3ece7;margin-top:4px}
   .pl-sec b{font-size:14.5px;color:#0d5b47}.pl-sec-n{font-size:12.5px;font-weight:700;color:#1d9e75}.pl-sec-s{font-size:11.5px;color:#6b857b}
 </style>
@@ -1751,8 +1753,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261202w" defer></script>
-    <script src="kinxs.js?v=20261202w"></script>
+    <script src="kbchat.js?v=20261202x" defer></script>
+    <script src="kinxs.js?v=20261202x"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

@@ -2647,12 +2647,12 @@ function kxPubCard(x, tab, urg) {
   const pub = pm ? `${Number(pm[1]) === new Date().getFullYear() ? "" : `${pm[1]}/`}${Number(pm[2])}/${Number(pm[3])}` : "";
   //   未掲載のやばさ（urg：0〜1）で、カードの色を緑→黄→赤に寄せる（2026-12-02 皆葉さん「各案件にやばさのグラデーション」）
   //   未掲載のタブでは、カードをつかんで A・B・C の段に動かせる（urg は「納品から○日」などの目安の文字だけ。色は付けない）
-  return `<article class="pl-card ${pls.length ? "" : "none"}${urg ? " pl-mini" : ""}"${urg && urg.drag ? ' draggable="true"' : ""} data-pcard="${esc(x.id)}">
+  return `<article class="pl-card ${pls.length ? "" : "none"}${urg ? " pl-mini" : ""}" data-pcard="${esc(x.id)}">
     <div class="pl-ch"><span class="pl-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}<b>${esc(ini)}</b></span>
       <button type="button" class="pl-co" data-pco="${esc(x.id)}" title="会社の詳しい画面を開く">${esc(x.name)}</button>
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
-    ${urg ? `<div class="pl-ugl">${esc(urg.label)}</div>` : ""}
+    ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}<span>${esc(urg.label)}</span></div>` : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
     <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
@@ -2670,9 +2670,9 @@ function plNoplHtml(list) {
   const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered).sort(byDays(false));
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
-      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), drag: true })).join("") || `<div class="pl-lane-e">${k ? `ここにカードを動かすと「${k}」になります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
+      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
   return `<div class="pl-cards pl-split">
-    <section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードをつかんで A・B・C に動かす</span></div>${lanes}</section>
+    <section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section>
     <section class="pl-col"><div class="pl-sec"><b>未発生／未掲載</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
       <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "nopl", { label: lab(x, false) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>
   </div>`;
@@ -2750,22 +2750,13 @@ async function renderPub() {
     box.querySelectorAll("[data-pco]").forEach((b) => b.addEventListener("click", () => openDetail(b.dataset.pco)));
     box.querySelectorAll("[data-psel]").forEach((b) => b.addEventListener("click", () => { st.pl = st.pl === b.dataset.psel ? "" : b.dataset.psel; st.top = 0; draw(); }));
     box.querySelectorAll("[data-ped]").forEach((b) => b.addEventListener("click", () => editCard(b.dataset.ped)));
-    //   発生済み・未掲載のカードを A・B・C・未ランクの段にドラッグして、緊急度を決める（2026-12-02 皆葉さん）
-    box.querySelectorAll(".pl-card[draggable]").forEach((c) => {
-      c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", c.dataset.pcard); e.dataTransfer.effectAllowed = "move"; c.classList.add("dragging"); });
-      c.addEventListener("dragend", () => { c.classList.remove("dragging"); box.querySelectorAll(".pl-lane.over").forEach((l) => l.classList.remove("over")); });
-    });
-    box.querySelectorAll("[data-plrank]").forEach((lane) => {
-      lane.addEventListener("dragover", (e) => { e.preventDefault(); lane.classList.add("over"); });
-      lane.addEventListener("dragleave", (e) => { if (!lane.contains(e.relatedTarget)) lane.classList.remove("over"); });
-      lane.addEventListener("drop", async (e) => {
-        e.preventDefault(); lane.classList.remove("over");
-        const id = e.dataTransfer.getData("text/plain"), rk = lane.dataset.plrank, x = all.find((y) => y.id === id); if (!x || (x.pubRank || "") === rk) return;
-        const old = x.pubRank || ""; x.pubRank = rk; draw();   // 先に動かして、失敗したら戻す
-        try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未ランク"}にしました`); }
-        catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
-      });
-    });
+    //   発生済み・未掲載のカードのプルダウンで緊急度 A・B・C を選ぶ（2026-12-02 皆葉さん「プルダウンで選んでく感じがいいかも」。前はドラッグ）
+    box.querySelectorAll("[data-prank]").forEach((sel) => sel.addEventListener("change", async () => {
+      const id = sel.dataset.prank, rk = sel.value, x = all.find((y) => y.id === id); if (!x) return;
+      const old = x.pubRank || ""; x.pubRank = rk; draw();   // 先に段を動かして、失敗したら戻す
+      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未設定"}にしました`); }
+      catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
+    }));
     // 未掲載にする／外す：その会社の info.no_place だけを書きかえる
     const setNo = async (id, on, btn) => { const x = all.find((y) => y.id === id); if (!x) return; btn.disabled = true;
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { no_place: on } }) }); x.noPlace = on; if (window.kbToast) window.kbToast(`${x.name} を${on ? "未掲載にしました" : "未掲載から外しました"}`); draw(); }
