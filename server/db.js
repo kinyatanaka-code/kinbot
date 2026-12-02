@@ -15554,7 +15554,9 @@ const PS_DOC_RE = `(^|[^A-Za-z])DOC([^A-Za-z]|$)|どこでもオープンカン�
 const PS_DOC_SQL = `(${PS_TXT} ~ '${PS_DOC_RE}')`;
 const PS_DOC_N_SQL = `(SELECT count(*) FROM regexp_matches(${PS_TXT}, '${PS_DOC_RE}', 'g'))::int`;
 const PS_DOC_SNIP_SQL = `coalesce((regexp_match(${PS_TXT}, '(.{0,40}(${PS_DOC_RE}).{0,40})'))[1], '')`;
-const PS_QUOTE_SQL = `coalesce((regexp_match(${PS_TXT}, '(.{0,40}(見積[^。]{0,20}(ください|下さい|いただけ|頂け|ほしい|欲しい|お願い)|(送付|お送り)(します|いたします|致します|させていただ)).{0,40})'))[1], '')`;
+//   見積見込み：「見積」と一緒に「送ります・お送り・送付・ください・いただけ・ほしい・お願い・出します」が出たときだけ（2026-12-02 田中さん
+//   「見積を送りますとか見積くださいっていう言葉が拾えているものだけに『見積見込み』のタグ」）。「資料をお送りします」だけでは付けない
+const PS_QUOTE_SQL = `coalesce((regexp_match(${PS_TXT}, '(.{0,40}(見積[^。？?]{0,15}(送り|送付|お送り|ください|下さい|いただけ|頂け|いただき|頂き|ほしい|欲しい|お願い|出し|提出)|(送り|送付|お送り|出し)[^。？?]{0,8}見積).{0,40})'))[1], '')`;
 const PS_MARK_SET = `doc_hit = ${PS_DOC_SQL}, quote_snip = CASE WHEN ${PS_DOC_SQL} THEN ${PS_QUOTE_SQL} ELSE '' END, doc_snip = CASE WHEN ${PS_DOC_SQL} THEN ${PS_DOC_SNIP_SQL} ELSE '' END, doc_n = CASE WHEN ${PS_DOC_SQL} THEN ${PS_DOC_N_SQL} ELSE 0 END`;
 export async function psDocMark(fileId) { if (!pool) return; await ensurePs(); await pool.query(`UPDATE ps_notes SET ${PS_MARK_SET} WHERE file_id=$1`, [fileId]); }
 //   言葉の決まりを変えたときに、全部の印を付け直す（印を消すと、起動後の付け直しで新しい決まりの印が付く）
