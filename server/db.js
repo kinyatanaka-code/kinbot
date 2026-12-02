@@ -14444,11 +14444,13 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   読めなければ、いつもの作り方で作る（グループが入らないだけで、今日の分は止めない）
   const grpRows = await mcGrpPushRowsOf(listKey, col, val, pick0, canCall).catch((e) => { console.warn("[mcToday] グループの会社を読めませんでした（いつもの作り方で作ります）", e.message); return []; });
   const grpOut = gate && grpRows.length ? await mcBalesMqlOut(grpRows).catch(() => new Map()) : new Map();
-  //   まだ手持ちに無い会社を足すのは、アポ確率の高い順に1日 TODAY_N 件まで（大きなグループで手持ち300件のほかの会社を押し出さないように。残りは次の日から順に入る）
-  let grpAdd = 0, grpLeft = 0;
+  //   グループの会社は全部手持ちに入れる（2026-12-02 福井さん「配られるリードが少なすぎる。今日かけるリストを上書きする形ですべて配って」。
+  //   前は1日100件までにしていた）。グループの会社は300件の枠の外として数える（下の切り方・担当の外し方・補充はグループ以外の会社だけで見る）
+  let grpLeft = 0;
   for (const x of grpRows.filter((c) => !grpOut.has(`${c.list_key}|${c.row_key}`)).map(toL).sort((a, b) => b.p - a.p)) {
     grpLeft++; const h = H.get(x.id);
-    if (h) h.grp = true; else if (grpAdd < TODAY_N) { x.grp = true; H.set(x.id, x); grpAdd++; } }
+    if (h) h.grp = true; else { x.grp = true; H.set(x.id, x); } }
+  const grpIds = new Set([...H.values()].filter((x) => x.grp).map((x) => x.id));
   const hold0 = H.size;
   //   配る前の下見：足す会社も、手持ちと同じ決まり（かけられる・MQL）で数える
   let extraN = 0;
@@ -14473,24 +14475,25 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const owned = await mcOwnedAll(listKey, run_at, col, val).catch((e) => { console.warn("[mcToday] 担当の総数を数えられませんでした（担当は外しません）", e.message); return null; });
   const capN = capOff ? HOLD_N : Math.max(0, HOLD_N - (owned ? owned.apo : 0));
   let holdOver = 0, trimmed = [];
-  if (!dry && H.size > capN) {
+  //   グループの会社（grp）は枠の外：切るのはグループ以外の会社だけ（2026-12-02。グループの会社は全部残す）
+  if (!dry && H.size - grpIds.size > capN) {
     const ordH = (a, b) => (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
-    const xs = [...H.values()], keep = new Set();
+    const xs = [...H.values()].filter((y) => !y.grp), keep = new Set();
     for (const x of xs.filter((y) => y.pin).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
-    //   グループの会社は外す印の次に残す（かけ終わるまで毎日入れるため、手持ちから落とさない）
-    for (const x of xs.filter((y) => y.grp && !keep.has(y.id)).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
     const have = [0, 0, 0]; for (const x of xs) if (keep.has(x.id)) have[x.cat]++;
     for (let c = 0; c < 3; c++) { let want = Math.max(0, Math.round(capN * R[c] / 100) - have[c]);
       for (const x of xs.filter((y) => y.cat === c && !keep.has(y.id)).sort(ordH)) { if (want <= 0 || keep.size >= capN) break; keep.add(x.id); want--; } }
     for (const x of xs.sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
-    holdOver = H.size - keep.size;
+    holdOver = xs.length - keep.size;
     trimmed = xs.filter((x) => !keep.has(x.id));   // 優先の高い順（外すときは後ろから）
-    for (const id of [...H.keys()]) if (!keep.has(id)) H.delete(id);
+    for (const id of [...H.keys()]) if (!keep.has(id) && !grpIds.has(id)) H.delete(id);
     console.log(`[mcToday] ${val} の手持ちが${capN}件を超えていたので、${holdOver}件を手持ちの外にしました`);
   }
   let released = 0;
   //   外すのは総数が300件を超えた分だけ。かけられない会社（お断り・MQL 外など、手持ちに入らない会社）から先に、次に手持ちからはみ出した会社を優先の低い順に
-  const excess = owned ? owned.rows.length - HOLD_N : 0;
+  //   グループの会社は総数にも数えない（グループで配った分で、その人のほかの担当を外さないため。2026-12-02）
+  const grpOwned = owned ? owned.rows.filter((x) => grpIds.has(x.id)).length : 0;
+  const excess = owned ? owned.rows.length - grpOwned - HOLD_N : 0;
   if (!dry && owned && !capOff && excess > 0) {
     //   外す順：①かけられない会社（お断り・アーカイブ・MQL 外）→ ②手持ちに入れていない BALES の所有者のままの会社（見込みアポ・ホット度の低い順）→ ③手持ちからはみ出した会社（優先の低い順）
     const tr = new Map(trimmed.map((x, i) => [x.id, i]));
@@ -14505,7 +14508,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   // 補充：300件に足りない分を、未割り振り・SF リードから選び方の割合に合わせて配る
   let refilled = 0;
   //   補充しても総数が300件を超えないようにする（手持ちに入らない担当の会社も枠を使う）
-  const need = owned && !capOff ? Math.min(capN - H.size, HOLD_N - (owned.rows.length - released)) : HOLD_N - H.size;
+  const hNoGrp = H.size - grpIds.size;
+  const need = owned && !capOff ? Math.min(capN - hNoGrp, HOLD_N - (owned.rows.length - grpOwned - released)) : HOLD_N - hNoGrp;
   //   管理者が担当を全部外した人（mcHoldStop）には補充しない（2026-12-01）
   const stopped = Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val);
   if (need > 0 && others && !dry && !stopped) {
@@ -14548,19 +14552,18 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
-  const G = all.filter((y) => y.grp); let grpA = 0;
+  const G = all.filter((y) => y.grp);
   if (G.length) {
-    // グループがあるとき（2026-12-01 福井さん「約束と超ホットが3割、残りをグループで」）：
-    //   ① 約束（相手が日付を言った掛け直し＝次回アクションの予定日が今日以前・追いかけ）と超ホット（ホット）・本人のコネクト情報獲得を、合わせて3割まで
-    //   ② 残りにグループの会社（アポ確率の高い順）③ グループが尽きたら、いつもの選び方の割合で100件まで
-    //   ①からあふれた約束・ホットは今日の分から外れるが、担当はそのまま（③で空きがあれば入る・次の日にまた選ばれる）
-    const capA = Math.round(TODAY_N * GRP_PUSH_A);
-    const ordA = (a, b) => (b.fu || b.due ? 1 : 0) - (a.fu || a.due ? 1 : 0) || (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.p - a.p || a.lc - b.lc;
-    for (const x of all.filter((y) => !y.grp && (y.pin || y.due || y.h >= 3)).sort(ordA)) { if (out.length >= capA) break; taken.add(x.id); out.push(x); }
-    grpA = out.length;
-    for (const x of G.sort(ord)) { if (out.length >= TODAY_N) break; taken.add(x.id); out.push(x); }
-    const n0 = TODAY_N - out.length, Q = R.map((r) => Math.round(n0 * r / 100));
-    for (let c = 0; c < 3; c++) { let k = 0; for (const x of all.filter((y) => y.cat === c && !taken.has(y.id)).sort(ord)) { if (k >= Q[c] || out.length >= TODAY_N) break; taken.add(x.id); out.push(x); k++; } }
+    // グループがあるとき（2026-12-02 福井さん「配られるリードが少なすぎる。すでに設定されている今日かけるリストを上書きする形ですべて配って」）：
+    //   今日の分をグループの会社で上書きする。グループの会社は件数の上限なしで全部（アポ確率の高い順）。
+    //   グループが100件に満たない人だけ、残りをいつもの選び方（コネクト情報・追いかけを先に、選び方の割合で）で100件まで埋める（「かける」が空かないように）。
+    //   （2026-12-01 の「約束と超ホットを3割まで・残り7割をグループ」は、この上書きに置きかえた）
+    for (const x of G.sort(ord)) { taken.add(x.id); out.push(x); }
+    if (out.length < TODAY_N) {
+      for (const x of all.filter((y) => y.pin && !taken.has(y.id)).sort(ord)) { if (out.length >= TODAY_N) break; taken.add(x.id); out.push(x); }
+      const n0 = TODAY_N - out.length, Q = R.map((r) => Math.round(n0 * r / 100));
+      for (let c = 0; c < 3; c++) { let k = 0; for (const x of all.filter((y) => y.cat === c && !taken.has(y.id)).sort(ord)) { if (k >= Q[c] || out.length >= TODAY_N) break; taken.add(x.id); out.push(x); k++; } }
+    }
   } else {
   for (const x of all.filter((y) => y.pin).sort(ord)) { taken.add(x.id); out.push(x); }
   const P = out.length, q0 = Math.max(R[0], P), rest = Math.max(0, TODAY_N - q0), q1 = R[1] + R[2] ? Math.round(rest * R[1] / (R[1] + R[2])) : 0;
@@ -14574,8 +14577,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
-    //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・a＝約束と超ホットに使った枠。グループが無ければ null
-    grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, a: grpA, cap: Math.round(TODAY_N * GRP_PUSH_A) } : null,
+    //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・other＝グループのほかに入れた会社（グループが100件に満たない人だけ）。グループが無ければ null
+    grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, other: out.filter((x) => !x.grp).length } : null,
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）
     fu_n: out.filter((x) => x.fu).length, fu_at: Object.fromEntries(out.filter((x) => x.fu && !x.ext).map((x) => [x.k, x.fa])),
     //   MQL で外した数（hold_out＝本人の手持ちから・refill_out＝補充の候補から）と理由ごとの数（2026-11-27）
@@ -14828,12 +14831,13 @@ export async function mcBalesHandoffRemove(member, { listKey = "", items = [] } 
 }
 // ===== グループを今日かけるリストに入れる（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る仕組み」）=====
 //   決め（福井さん）：
-//   ① 所有者がいる会社は所有者を変えない。所有者が配る相手に入っていれば、その人の今日の分へ。所有者がいない会社は選んだ人に配る（server/mcflow.js）。
+//   ① 所有者が配る相手に入っている会社は、その人の今日の分へ（所有者は変えない）。それ以外の会社は全部、選んだ人に同じ件数ずつ配る（server/mcflow.js）。
 //      所有者はリードの所有者（kinbot の割り振り・BALES の所有者）だけで決め、SF の担当は見ない
-//   ② 今日の100件は、約束（相手が日付を言った掛け直し）と超ホット（コネクト情報獲得を含む）を3割まで、残りをグループの会社で埋める（mcTodayHold）
+//      2026-12-02 福井さん「配られるリードが少なすぎる。すべて配って」：所有者がほかの人（配る相手にいない人）の会社も配る（kinbot の担当を付け替える。BALES の所有者は変えない）。
+//      持ちの300件の空きでも止めない（グループの会社は300件の枠の外として数える）
+//   ② 今日の分はグループの会社で上書きする（件数の上限なし）。グループが100件に満たない人だけ、いつもの選び方で100件まで埋める（mcTodayHold）
 //   ③ かけ終わるまで毎日。グループを入れたあとに1回かけた会社は終わり（結果は問わない。掛け直しはいつもの決まりで入る）。止めたら次の作り直しから外れる
 //   どの会社をだれに入れたかは入れたときに写して持つ（グループの条件はあとで変わるので、毎日数え直すと入れた中身がずれるため）
-export const GRP_PUSH_A = 0.3;
 let _grpPushP = null;
 function ensureMcGrpPush() {
   if (!pool) return Promise.resolve();

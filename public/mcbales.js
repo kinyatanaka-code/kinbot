@@ -218,8 +218,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${(g.owners || []).length ? `<span class="bl-grp-who">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
       ${pushTxt(pushOf(g))}${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
       <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${g.err ? "" : `<button type="button" class="bl-lc-sub" data-grpmem="${g.id}" title="このグループの会社を、担当のメンバーごとに分けて見ます">メンバーごとに見る</button>`}${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
-        const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales && !live;
-        return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${live ? "このグループはいま今日かけるリストで優先中です。止めてから入れ直してください" : g.bales ? "このグループの会社を、選んだ人の今日かけるリストの先頭に入れます（約束・超ホットは3割まで。かけ終わるまで毎朝。入れる前に下見を出します）" : "リスト管理の行がある会社がありません"}">${TODAY_ICO}今日に入れる</button>`; })() : ""}</span></div>`;
+        //   いま入れているグループも押せる（2026-12-02 福井さん「上書きする形ですべて配って」：入れ直すと前の分を止めて置きかえる）
+        const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales;
+        return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${!g.bales ? "リスト管理の行がある会社がありません" : live ? "入れ直します（いまの分を止めて、グループの会社を全部、今日かけるリストに上書きで入れ直します。入れる前に下見を出します）" : "このグループの会社を全部、選んだ人の今日かけるリストに上書きで入れます（かけ終わるまで毎朝。入れる前に下見を出します）"}">${TODAY_ICO}${live ? "入れ直す" : "今日に入れる"}</button>`; })() : ""}</span></div>`;
     const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
     box.innerHTML = (d.items || []).map(card).join("") + make;
     const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));

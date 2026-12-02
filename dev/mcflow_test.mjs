@@ -103,6 +103,9 @@ async function t(name, fn) {
 }
 
 // ---------- 準備：人・リスト管理（Bales）の取り込み ----------
+//   起動から120秒後の「BALES のリストを SHOBO へ移す（初回・自動）」を止める（試験が120秒を超えると途中でリードが12件足され、
+//   切り口・グループの件数がずれて落ちていた。2026-12-02）
+await q(`INSERT INTO settings (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = settings.data || EXCLUDED.data`, [JSON.stringify({ mcBalesMigrate: { at: new Date().toISOString(), by: "試験では移さない" } })]);
 for (const u of [ADMIN, MORI_U, NAITO_U]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
 const A = ADMIN.email, MORI = MORI_U.email, NAITO = NAITO_U.email;
 // 名簿（ダッシュボードのインサイド）にメールを結ぶ：割り振りの相手は名簿の人だけ
