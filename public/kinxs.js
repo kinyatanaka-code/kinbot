@@ -1750,7 +1750,7 @@ const KH4_EMB = {
   scarab: '<svg viewBox="-13 -13 26 26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><ellipse cy="2" rx="6" ry="8"/><path d="M0-6V10M-6-2L-11-6M6-2L11-6M-6 6L-11 9M6 6L11 9"/><circle cy="-9" r="3"/></svg>',
   band: '<svg viewBox="0 0 280 8" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><g id="b"><path d="M0 1h10v6H0zM16 7l6-6 6 6M34 1v6M40 4h10M56 1c4 0 4 6 0 6M64 1l6 6M64 7l6-6M76 4a3 3 0 1 0 6 0a3 3 0 1 0-6 0"/></g><use href="#b" x="96"/><use href="#b" x="192"/></svg>',
 };
-const kh4Emb = (k, cls) => `<span class="h4-emb ${cls}" aria-hidden="true">${KH4_EMB[k]}</span>`;
+const kh4Emb = () => "";   // 紋章は出さない（2026-12-03 田中さん「石板にする前に戻して」）
 function kh4Layout(box, o) {
   const row = box.querySelector(".h2-row"), act = box.querySelector(".h2-act");
   if (!row || !act) return;
@@ -1763,7 +1763,7 @@ function kh4Layout(box, o) {
       <div class="h4-bar"><span class="h4-who"></span></div>
       <div class="h4-cards">
         <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
-        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="h4-emb col" aria-hidden="true" style="display:flex;flex-direction:column;align-items:center;justify-content:space-around;padding:6px 0">${["scarab", "lotus", "eye", "ankh"].map((k) => `<span style="width:20px;height:22px;display:block">${KH4_EMB[k]}</span>`).join("")}</span>${kh4Emb("sun", "top")}${kh4Emb("band", "band")}<span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
+        <button type="button" class="h4-stone h4-task" data-h4="task">${kh4Emb("sun", "top")}${kh4Emb("band", "band")}<span class="l">タスク</span><span class="v"><b data-tk-n>${v(kh2.tkN)}</b><small>件</small></span><span class="s">期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>・今日 <b data-tk-today>${v(kh2.tkToday)}</b></span></button>
       </div>
       <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
     </div>
@@ -1775,7 +1775,7 @@ function kh4Layout(box, o) {
   const side = g.querySelector(".h4-side"); [mine, ren, miss].forEach((el) => { if (el) side.appendChild(el); });
   row.replaceWith(g); box.classList.add("h4on");
   //   上の4つの石版にも、それぞれ紋章を1つずつ刻む（太陽・アンク・蓮・目）
-  box.querySelectorAll(".h2-kpi > button").forEach((b, i) => { if (!b.querySelector(".h4-emb")) b.insertAdjacentHTML("afterbegin", kh4Emb(["sun", "ankh", "lotus", "eye"][i % 4], "top")); });
+
   const open = (k) => { g.querySelectorAll("[data-h4m]").forEach((m) => { m.hidden = m.dataset.h4m !== k; }); };
   g.querySelectorAll("[data-h4]").forEach((b) => b.addEventListener("click", () => open(b.dataset.h4)));
   g.querySelectorAll("[data-h4x]").forEach((b) => b.addEventListener("click", () => open("")));
