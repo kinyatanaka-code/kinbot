@@ -169,7 +169,12 @@
   // 次の更新日の状態：期限切れ（閉じていない）・今月・来月・それより先
   const renewState = (r, t) => (!r.renew ? "" : r.renew < t ? "over" : r.renew.slice(0, 7) === monthKey(0) ? "this" : r.renew.slice(0, 7) === monthKey(1) ? "next" : "later");
   // 今の有効ユーザーかどうか（サーバーが商談から決める）（2026-11-30 福井さん「過去利用ユーザー − 更新を過ぎた企業＝今のユーザー企業」）
-  const STATE = { active: ["有効", "ok"], overdue: ["更新日を過ぎた", "over"], cancel: ["解約（キャンセル）", "over"], churn: ["解約（99：解約）", "over"], none: ["1年以上受注・更新なし", "dim"], csv: ["CSV だけ（SF に無い）", "csv"] };
+  const STATE = { active: ["有効", "ok"], overdue: ["更新日を過ぎた", "over"], cancel: ["解約（キャンセル）", "over"], churn: ["解約（99：解約）", "over"], none: ["12か月以上受注・更新なし", "dim"], csv: ["CSV だけ（SF に無い）", "csv"] };
+  // 状態の札に重ねる説明。有効はどちらの条件で有効になったかを出す（2026-12-02 福井さん「SF からの抽出条件を明確に」）
+  const STATE_TIP = { renew: "有効：完了予定日が今日以降の、閉じていない更新の商談がある", won: "有効：12か月以内に受注（新規・更新・追加）がある",
+    overdue: "更新の商談が完了予定日を過ぎても閉じていない（閉じ忘れのことが多い）。12か月以内の受注も無い",
+    cancel: "最後の受注より後に MOCHICA（キャンセル）が確定し、閉じていない更新の商談も無い", churn: "最後の更新の商談が 99：解約で閉じた",
+    none: "12か月以内の受注も、これからの更新の商談も無い", csv: "取り込んだ CSV にだけある会社" };
   const STATE_ORDER = { active: 0, overdue: 1, cancel: 2, churn: 3, none: 4, csv: 5 };
   const COLS = [
     ["name", "会社名"], ["state", "状態"], ["owner", "担当"], ["industry", "業種"], ["emp", "従業員"], ["pref", "所在地"], ["since", "取引開始"], ["renew", "次の更新"], ["won", "直近の受注"],
@@ -213,7 +218,7 @@
       const u = sfLink(r);
       return `<tr>
         <td class="mcu-co">${csv && r.inCsv && r.src !== "csv" ? `<span class="mcu-tag csv" title="取り込んだ CSV にもある会社${r.csvRow && r.csvRow.status ? `（CSV の状態：${esc(r.csvRow.status)}）` : ""}">CSV</span>` : ""}${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="SF の取引先を開く">${esc(r.name || "会社名なし")}${ext}</a>` : esc(r.name || "会社名なし")}${r.web ? `<a class="mcu-web" href="${esc(/^https?:\/\//i.test(r.web) ? r.web : "https://" + r.web)}" target="_blank" rel="noopener">${esc(r.web.replace(/^https?:\/\//i, "").replace(/\/$/, ""))}</a>` : ""}</td>
-        <td class="mcu-st">${STATE[r.state] ? `<span class="mcu-tag ${STATE[r.state][1]}">${esc(STATE[r.state][0])}</span>` : '<span class="mcu-dim">—</span>'}</td>
+        <td class="mcu-st">${STATE[r.state] ? `<span class="mcu-tag ${STATE[r.state][1]}" title="${esc(STATE_TIP[r.state === "active" ? r.why : r.state] || "")}">${esc(STATE[r.state][0])}</span>` : '<span class="mcu-dim">—</span>'}</td>
         <td>${esc(r.owner) || '<span class="mcu-dim">—</span>'}</td>
         <td>${esc(r.industry) || '<span class="mcu-dim">—</span>'}</td>
         <td class="num">${r.emp != null ? `${esc(r.emp.toLocaleString("ja-JP"))}人` : '<span class="mcu-dim">—</span>'}</td>
@@ -248,7 +253,7 @@
       ${list.length ? `<div class="mcu-wrap"><table class="mcu-tbl"><thead><tr>${COLS.map(([c, l]) => `<th${c === "emp" ? ' class="num"' : ""}><button type="button" data-sort="${c}" aria-label="${l}で並べかえ">${l}${S.sort === c ? (S.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("")}</tr></thead>
         <tbody>${list.map(row).join("")}</tbody></table></div>`
         : `<p class="mca-empty">${all.length ? "条件に合う会社はありません。探す言葉や担当の絞り込みを変えてください。" : "SF に「ユーザー」の Mochica の取引先がありませんでした。"}</p>`}
-      <p class="mcu-note">過去利用ユーザー＝SF の取引先（レコードタイプ Mochica）で、取引先の状態が「ユーザー」の会社（解約しても「ユーザー」のまま残ります）。今の有効ユーザー＝そこから解約・更新を過ぎた会社を引いたもの：これからの更新の商談がある会社と、1年以内に受注して更新の商談がまだ無い会社。解約＝最後の受注より後に MOCHICA（キャンセル）が確定、または最後の更新が 99：解約。更新日を過ぎた＝更新の商談が完了予定日を過ぎても閉じていない。次の更新＝「リピート用」の閉じていない商談の完了予定日、直近の受注＝新規・更新（07：更新）・追加の受注のうち3年以内でいちばん新しいもの。読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${csv ? `<br>取り込んだ CSV：${esc(csv.file || "名前なし")}（${esc(new Date(csv.at).toLocaleString("ja-JP"))}・${esc(csv.by)}）。SF の取引先ID の列があればそれで、無ければ会社名（株式会社などを外して）で SF の会社と突き合わせます。 <button type="button" class="mcu-link" id="mcuCsvOff">CSV を使うのをやめる</button>` : ""}${(S.data.notes || []).map((n) => `<br>${esc(n)}`).join("")}${!all.length && other.length ? `<br>ほかの事業で「ユーザー」の取引先：${other.map(([k, n]) => `${esc(k)} ${n}社`).join("・")}` : ""}</p>`;
+      <p class="mcu-note">過去利用ユーザー＝SF の取引先（レコードタイプ Mochica）で、取引先の状態が「ユーザー」の会社（解約しても「ユーザー」のまま残ります）。<b>今の有効ユーザー</b>＝そのうち ①完了予定日が今日以降の、閉じていない更新の商談（リピート用）がある会社、または ②12か月以内に受注（新規・更新〔07：更新〕・追加）がある会社。ただし、最後の受注より後に MOCHICA（キャンセル）が確定し、閉じていない更新の商談も無い会社は除きます。完了予定日を過ぎても開いたままの更新の商談は閉じ忘れが多いので、有効かどうかには使いません。顧客リストの正解は取り込んだ CSV で、この決め方は CSV に合うように決めています。状態の札にマウスを乗せると、どの条件に当たったかが出ます。次の更新＝閉じていない更新の商談のうち、今日以降でいちばん近い完了予定日（今日以降が無ければ、過ぎたままのもの）、直近の受注＝新規・更新（07：更新）・追加の受注のうち3年以内でいちばん新しいもの。読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${csv ? `<br>取り込んだ CSV：${esc(csv.file || "名前なし")}（${esc(new Date(csv.at).toLocaleString("ja-JP"))}・${esc(csv.by)}）。SF の取引先ID の列があればそれで、無ければ会社名（株式会社などを外して）で SF の会社と突き合わせます。 <button type="button" class="mcu-link" id="mcuCsvOff">CSV を使うのをやめる</button>` : ""}${(S.data.notes || []).map((n) => `<br>${esc(n)}`).join("")}${!all.length && other.length ? `<br>ほかの事業で「ユーザー」の取引先：${other.map(([k, n]) => `${esc(k)} ${n}社`).join("・")}` : ""}</p>`;
     const qi = $("mcuQ");
     qi.addEventListener("input", () => { S.q = qi.value; const pos = qi.selectionStart; draw(); const n = $("mcuQ"); n.focus(); try { n.setSelectionRange(pos, pos); } catch {} });
     $("mcuOwner").addEventListener("change", (e) => { S.owner = e.target.value; ls.set("mcu_owner", S.owner); draw(); });

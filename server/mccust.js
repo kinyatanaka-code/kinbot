@@ -2,7 +2,8 @@
 //   SF の取引先は事業ごと（Mochica・DOC・BPO など）に分かれているので、レコードタイプ「Mochica」のものだけを出す。
 //   ほかの事業で「ユーザー」の取引先は、数だけ返す（Mochica が0社のとき、絞り方がずれていないか確かめられるように）。
 //   次の更新日は「リピート用」の閉じていない商談の完了予定日、直近の受注は 新規・リピート用（07：更新）・追加商談_MOCHICA から取る。
-//   今の有効ユーザー＝上のうち、契約が続いている会社（解約・更新を過ぎた会社を引く）。決め方は build の中
+//   今の有効ユーザー＝上のうち、これからの更新の商談があるか、12か月以内に受注した会社。決め方は build の中
+//   顧客リストの正解は取り込んだ CSV（2026-12-02 福井さん）。SF の決め方は CSV に合うように決めている
 //   読むのは開いたとき（10分は控えを返す）。SF の呼び出しは1回あたり3本だけで、自動では回さない。
 
 import { dbPool, normCompanyKey } from "./db.js";
@@ -37,13 +38,17 @@ async function build(sfQueryAll, sfInfo, owner) {
     if (rt !== "Mochica") { other[rt] = (other[rt] || 0) + 1; continue; }
     rows.push({ id: a.Id, name: a.Name || "", owner: (a.Owner && a.Owner.Name) || "", industry: a.Industry || "", emp: num(a.NumberOfEmployees),
       pref: a.BillingState || "", city: a.BillingCity || "", web: a.Website || "", phone: a.Phone || "", since: d10(a.account_date__c),
-      renew: "", renewStage: "", won: "", wonAmt: null, wonType: "", cancel: "", lastRenewClosed: "", lastRenewStage: "", state: "", active: false });
+      renew: "", renewStage: "", won: "", wonAmt: null, wonType: "", cancel: "", lastRenewClosed: "", lastRenewStage: "", state: "", why: "", active: false });
   }
   const by = new Map(rows.map((r) => [id15(r.id), r]));
-  // 次の更新日：閉じていない更新の商談のうち、いちばん近い完了予定日（期限を過ぎて閉じていないものも、そのまま出す＝対応もれに気づけるように）
+  const t = todayJst(), yearAgo = shiftDays(t, -365);
+  // 次の更新日：閉じていない更新の商談のうち、今日以降でいちばん近い完了予定日。
+  //   今日以降が無いときだけ、期限を過ぎて閉じていないもの（いちばん古いもの）を出す＝対応もれに気づけるように。
+  //   （前は過ぎたものを先に拾っていたので、閉じ忘れの古い商談が1つあるだけで、次の更新があっても「更新日を過ぎた」になっていた）
   for (const o of renews || []) {
     const r = by.get(id15(o.AccountId)); const d = d10(o.CloseDate); if (!r || !d) continue;
-    if (!r.renew || d < r.renew) { r.renew = d; r.renewStage = o.StageName || ""; }
+    const cur = r.renew, curFut = !!cur && cur >= t, fut = d >= t;
+    if (!cur || (fut ? !curFut || d < cur : !curFut && d < cur)) { r.renew = d; r.renewStage = o.StageName || ""; }
   }
   // 直近の受注：リピート用は 07：更新 だけを受注として数える（THE MODEL の数え方と同じ）
   for (const o of wons || []) {
@@ -55,19 +60,27 @@ async function build(sfQueryAll, sfInfo, owner) {
     if (type === "リピート用" ? !/^07/.test(o.StageName || "") : !o.IsWon) continue;
     if (!r.won || d > r.won) { r.won = d; r.wonAmt = num(o.Amount); r.wonType = type === "リピート用" ? "更新" : type === "新規" ? "新規" : "追加"; }
   }
-  // 今の有効ユーザーかどうか（2026-11-30 福井さん「過去利用ユーザー − 更新を過ぎた企業（解約企業）＝今のユーザー企業」）
-  //   取引先の状態「ユーザー」は解約しても残るので、商談から決める。上から順に当てはめる
-  const t = todayJst(), yearAgo = shiftDays(t, -365);
+  // 今の有効ユーザーかどうか（2026-12-02 福井さん「顧客リストは CSV の企業が正。SF からの抽出条件を明確に」）
+  //   取引先の状態「ユーザー」は解約しても残るので、商談から決める。
+  //   有効＝A か B に当たり、C に当たらない会社。
+  //     A. 完了予定日が今日以降の、閉じていない更新の商談がある
+  //     B. 12か月以内に受注（新規・更新07・追加）がある
+  //     C. 除く：最後の受注より後にキャンセルが確定していて、閉じていない更新の商談も無い
+  //   本番の CSV（425社）と突き合わせて決めた（12-01）：前の決め方は CSV の会社を85社取りこぼしていた。
+  //     ・期限を過ぎて閉じていない更新の商談は、ほぼ閉じ忘れ（CSV の41社のうち38社は1年内に別の商談で受注）→ 有効かどうかに使わない
+  //     ・キャンセルの確定は会社ごとの解約とは限らない（CSV の40社は全社に1年内の受注と更新の商談あり）→ 更新の商談が無いときだけ解約とみなす
   for (const r of rows) {
-    if (r.cancel && (!r.won || r.cancel >= r.won)) r.state = "cancel";                 // 最後の受注より後にキャンセルが確定＝解約
-    else if (r.renew && r.renew >= t) r.state = "active";                               // これからの更新の商談がある＝契約中
-    else if (r.renew) r.state = "overdue";                                              // 更新日を過ぎても閉じていない＝更新されていない
-    else if (/^99/.test(r.lastRenewStage)) r.state = "churn";                           // 最後の更新が 99：解約
-    else if (r.won && r.won >= yearAgo) r.state = "active";                             // 1年以内に受注（更新の商談がまだ無い新しい会社）
-    else r.state = "none";                                                              // 1年以上、受注も更新の予定も無い
+    const canceled = !!r.cancel && (!r.won || r.cancel >= r.won);
+    if (r.renew && r.renew >= t) { r.state = "active"; r.why = "renew"; }                           // A
+    else if (r.won && r.won >= yearAgo && !(canceled && !r.renew)) { r.state = "active"; r.why = "won"; }   // B（C は除く）
+    else if (canceled) r.state = "cancel";                                                           // 最後の受注より後にキャンセルが確定
+    else if (/^99/.test(r.lastRenewStage)) r.state = "churn";                                        // 最後の更新が 99：解約
+    else if (r.renew) r.state = "overdue";                                                           // 更新日を過ぎても閉じていない・12か月受注なし
+    else r.state = "none";                                                                           // 12か月以上、受注も更新の予定も無い
     r.active = r.state === "active";
   }
-  rows.sort((x, y) => x.name.localeCompare(y.name, "ja"));
+  // localeCompare(…, "ja") は1回ごとに並べ方の表を作るので、作っておいた JA を使い回す
+  rows.sort((x, y) => JA.compare(x.name, y.name));
   let sfBase = ""; try { sfBase = String((await sfInfo(owner))?.instanceUrl || "").replace(/\/+$/, ""); } catch {}
   const notes = [];
   if (!renews) notes.push("更新の商談を SF から読めなかったので、次の更新日は空です。");
