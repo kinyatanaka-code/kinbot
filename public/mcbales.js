@@ -6,6 +6,16 @@ const SHOW_FEEDS = false;
 const ASG_ICO = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><circle cx="5" cy="5" r="2.4" fill="currentColor"/><circle cx="11.5" cy="5.5" r="2" fill="currentColor" opacity=".7"/><path d="M1.2 13c.4-2.4 2-3.8 3.8-3.8s3.4 1.4 3.8 3.8z" fill="currentColor"/><path d="M8.6 13c.3-1.8 1.4-3 2.9-3s2.6 1.2 2.9 3z" fill="currentColor" opacity=".7"/></svg>';
 // リストアポ率の小さな表示（アポ ÷ 架電したリード）（2026-11-23 田中さん「それぞれのリストのアポ率も」→「リストアポ率に名前変えて」）
 const apoTxt = (apo, called) => { apo = Number(apo || 0); called = Number(called || 0); return `<span class="bl-apo" title="アポ（最終架電結果がアポ獲得）${apo.toLocaleString()}件 ÷ 架電したリード ${called.toLocaleString()}件">リストアポ率 <b>${called ? (apo / called * 100).toFixed(1) : "0.0"}%</b><small>${apo.toLocaleString()}/${called.toLocaleString()}</small></span>`; };
+// 段で見るのカードの3つの率（2026-12-02 福井さん「コールからのアポ率・コールからの接続率・接続からのアポ率を、すべての段で」）。
+//   接続＝担当者と話せた（最終架電結果で数える。切り口タブの接続率と同じ決まり）。コール→アポは今までのリストアポ率と同じ数。
+//   conn が無い（更新前の控えが返ってきた）ときは、接続の2つを「-」にする（0% と出すと、話せていないように見えるため）
+const rate3 = (apo, called, conn) => {
+  const nf = (v) => Number(v || 0).toLocaleString(), has = conn != null;
+  const pc = (a, b) => (b ? `${(a / b * 100).toFixed(1)}%` : "-");
+  apo = Number(apo || 0); called = Number(called || 0); conn = has ? Number(conn) : 0;
+  const one = (k, label, a, b, why) => `<span class="${k}" title="${why}"><small>${label}</small><b>${a == null ? "-" : pc(a, b)}</b><i>${a == null ? "" : `${nf(a)}/${nf(b)}`}</i></span>`;
+  return `<span class="bl-rt3">${one("ap", "コール→アポ", apo, called, `コールからのアポ率（リストアポ率）：アポ ${nf(apo)}件 ÷ 架電したリード ${nf(called)}件`)}${one("cn", "コール→接続", has ? conn : null, called, has ? `コールからの接続率：担当者と話せた ${nf(conn)}件 ÷ 架電したリード ${nf(called)}件` : "数え直しています。少し待ってページを読み直してください")}${one("ca", "接続→アポ", has ? apo : null, conn, has ? `接続からのアポ率：アポ ${nf(apo)}件 ÷ 担当者と話せた ${nf(conn)}件` : "数え直しています。少し待ってページを読み直してください")}</span>`;
+};
 // ステージ別の箱（サーバーの BALES_STG と同じ印）
 // ホット度のカード（すべてのリードの隣）（2026-11-23 田中さん）
 // ホット・ウォーム・コールドの件数を1行で（メンバー別のカード用）（2026-11-23 田中さん「各メンバーごとにもホット・ウォーム・コールドを」）
@@ -213,7 +223,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const toCuts = (filters) => { if (window.mcCuts && window.mcCuts.use) window.mcCuts.use(filters); homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); };
     const lastTxt = (x) => !x ? "" : `<small>前回の割り振り：${esc(dt(x.at))}・${Number(x.n || 0).toLocaleString()}件${x.by_user ? `（${esc(String(x.by_user).split("@")[0])}）` : ""}${x.undone_at ? "・取り消した" : ""}</small>`;
     const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「切り口で見る」を開きます"><b>${esc(g.name)}</b>
-      ${g.err ? `<small class="bl-grp-err">${esc(g.err)}</small>` : `<span class="n">${Number(g.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(g.apo, g.called)}
+      ${g.err ? `<small class="bl-grp-err">${esc(g.err)}</small>` : `<span class="n">${Number(g.n || 0).toLocaleString()}<small>件</small></span>${rate3(g.apo, g.called, g.conn)}
       <small>配れる会社（リスト管理の行あり）${Number(g.bales || 0).toLocaleString()}件：担当なし <b class="bl-grp-free">${Number(g.free || 0).toLocaleString()}</b>件・担当あり ${Number((g.bales || 0) - (g.free || 0)).toLocaleString()}件</small>
       ${(g.owners || []).length ? `<span class="bl-grp-who">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
       ${pushTxt(pushOf(g))}${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
@@ -369,27 +379,29 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       mode = "mview"; mvHome = b.dataset.mv === "hot" ? { kind: "hot", key: b.dataset.mvk, call: callOk } : { kind: "call", key: "", call: true }; openList(); }));
     root.querySelectorAll("[data-tstg]").forEach((b) => { b.addEventListener("click", (e) => { if (e.target.closest("[data-stg]")) return; openUni({ tier: b.dataset.tstg, uni: callOk ? "mql" : "1" }); }); b.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === b) openUni({ tier: b.dataset.tstg, uni: callOk ? "mql" : "1" }); }); });
     if (m0) api("/api/mochica/bales/tiers").then((t) => { if (!root.isConnected) return;
-      const put = (k) => { const en = root.querySelector(`[data-t="${k}"]`); if (en) en.innerHTML = `${Number(t[k] || 0).toLocaleString()}<small>件</small>`; const ea = root.querySelector(`[data-ta="${k}"]`); if (ea) ea.innerHTML = apoTxt(t[`${k === "total" ? "" : k + "_"}apo`], t[`${k === "total" ? "" : k + "_"}called`]); };
+      const put = (k) => { const en = root.querySelector(`[data-t="${k}"]`); if (en) en.innerHTML = `${Number(t[k] || 0).toLocaleString()}<small>件</small>`; const ea = root.querySelector(`[data-ta="${k}"]`); const p = k === "total" ? "" : k + "_"; if (ea) ea.innerHTML = rate3(t[`${p}apo`], t[`${p}called`], t[`${p}conn`]); };
       const ks = [...HOTS.map(([k]) => `h_${k}`), ...TIER_STG.map(([k]) => `s_${k}`)];
       put("total");
       // 温度・ステージは、架けるリストを分けた数（2026-11-30 福井さん「MQL・かけられる・ICP 適合をまとめて架けるリストに。段で見るの総合リードも架けるリストに」）。統合リード全体の数は小さく添える
       const c = t.mql; callOk = !!(c && c.total);
       const cn = root.querySelector('[data-c="total"]'); if (cn) cn.innerHTML = callOk ? `${Number(c.total).toLocaleString()}<small>件</small>` : "—";
-      const ca = root.querySelector('[data-ca="total"]'); if (ca && callOk) ca.innerHTML = apoTxt(c.apo, c.called);
+      const ca = root.querySelector('[data-ca="total"]'); if (ca && callOk) ca.innerHTML = rate3(c.apo, c.called, c.conn);
       const cat = root.querySelector("[data-c-at]"); if (cat) cat.textContent = callOk ? `統合リードの ${(c.total / Math.max(1, Number(t.total || 0)) * 100).toFixed(1)}%${c.made_at ? `・${dt(c.made_at)} に流れで数えた` : ""}` : "流れの段をまだ数えていません（リード全体マップを開くと数えます）。温度・ステージは統合リードで出しています";
       if (callOk) ks.forEach((k) => { const en = root.querySelector(`[data-t="${k}"]`); if (en) en.innerHTML = `${Number(c[k] || 0).toLocaleString()}<small>件</small>`;
-        const ea = root.querySelector(`[data-ta="${k}"]`); if (ea) ea.innerHTML = apoTxt(c[`${k}_apo`], c[`${k}_called`]);
+        const ea = root.querySelector(`[data-ta="${k}"]`); if (ea) ea.innerHTML = rate3(c[`${k}_apo`], c[`${k}_called`], c[`${k}_conn`]);
         const eu = root.querySelector(`[data-tu="${k}"]`); if (eu) eu.textContent = `統合リード全体では ${Number(t[k] || 0).toLocaleString()}件`; });
       else ks.forEach(put);
       const sub = root.querySelector("[data-t-sub]"); if (sub) sub.textContent = `生リード 合計 ${Number(t.raw || 0).toLocaleString()}件から ${Number(t.merged || 0).toLocaleString()}件をまとめた`;
       // DOC から MOCHICALL に入れたリード（2026-11-29 福井さん）：生リードに1リスト1枚。BALES の表を通らないので統合リードの合計には入れず、同じ会社の数を添える
       const rg = root.querySelector("[data-rawg]"); const dc = t.doc;
       if (rg && dc && dc.n) { rg.querySelector(".bl-empty")?.remove();
-        rg.insertAdjacentHTML("beforeend", (dc.lists || []).map((l) => `<div class="bl-lc main raw doc" title="DOC（kincall）から MOCHICALL のリスト「${esc(l.name)}」に入れたリード。統合リードの合計には入っていません"><span class="bl-src">DOC</span><b>${esc(l.name)}${l.closed ? "（閉じたリスト）" : ""}</b><span class="n">${Number(l.n || 0).toLocaleString()}<small>件</small></span>${l.at ? `<small>${esc(dt(l.at))} に最後に入れた</small>` : ""}</div>`).join("")
+        rg.insertAdjacentHTML("beforeend", (dc.lists || []).map((l) => `<div class="bl-lc main raw doc" title="DOC（kincall）から MOCHICALL のリスト「${esc(l.name)}」に入れたリード。統合リードの合計には入っていません"><span class="bl-src">DOC</span><b>${esc(l.name)}${l.closed ? "（閉じたリスト）" : ""}</b><span class="n">${Number(l.n || 0).toLocaleString()}<small>件</small></span>${l.called != null ? rate3(l.apo, l.called, l.conn) : ""}${l.at ? `<small>${esc(dt(l.at))} に最後に入れた</small>` : ""}</div>`).join("")
           + `<div class="bl-lc raw doc"><span class="bl-src">DOC</span><b>DOC の合計</b><span class="n">${Number(dc.n).toLocaleString()}<small>件</small></span><small>うち統合リードと同じ会社 ${Number(dc.inUni || 0).toLocaleString()}件（会社名・電話の末尾10けた）</small></div>`); }
       const hid = root.querySelector("[data-t-hid]"); if (hid && t.hid) hid.textContent = `MOCHICAユーザー・アプローチ禁止・対象外 ${Number(t.hid).toLocaleString()}件を含む（ステージではアーカイブ）`;
       const yv = callOk ? t.mql.h_yet : t.h_yet; const yet = root.querySelector("[data-t-yet]"); if (yet && yv) yet.textContent = `うち、まだ判定していない ${Number(yv).toLocaleString()}件（今の決まりでコールドに入れる）`;
       for (const x of t.per || []) { const n = root.querySelector(`[data-raw-n="${CSS.escape(x.list_key)}"]`); if (n) n.innerHTML = `${x.raw.toLocaleString()}<small>件</small>`;
+        //   主のリスト以外の取り込みにも3つの率（2026-12-02 福井さん「すべての段で」）。主のリストは今までどおり下の /stages で出す
+        const ea = x.list_key !== m0.list_key && x.called != null && root.querySelector(`[data-apo-l="${CSS.escape(x.list_key)}"]`); if (ea) ea.innerHTML = rate3(x.apo, x.called, x.conn);
         const ls = root.querySelector(`[data-lsrc-n="${CSS.escape(x.list_key)}"]`); const l = lists.find((y) => y.list_key === x.list_key); if (ls && l && l.lead_source && x.src_blank) ls.textContent = `リードソースが空の ${x.src_blank.toLocaleString()}件に使っています`; }
       // 合計が統合リードとそろっているかを見せる（そろわないときは理由も）
       const bt = callOk ? t.mql : t, bn = callOk ? "架けるリスト" : "統合リード", all = Number(bt.total || 0);
@@ -403,15 +415,15 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 押すと、そのステージをメンバーごとに分けた画面（2026-11-23 田中さん「カードを押すと各メンバーカードが出て、そのステージの件数」）
     root.querySelectorAll("[data-stg]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (!m0) return; mode = "stage"; stgHome = b.dataset.stg; openList(); }));
     // 主のリストのカードのリストアポ率（いままでと同じ数え方）
-    if (m0) api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/stages`).then((d) => { const em = root.querySelector(`[data-apo-l="${CSS.escape(m0.list_key)}"]`); if (em) em.innerHTML = apoTxt(d.total_apo, d.total_called); }).catch(() => {});
+    if (m0) api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/stages`).then((d) => { const em = root.querySelector(`[data-apo-l="${CSS.escape(m0.list_key)}"]`); if (em) em.innerHTML = rate3(d.total_apo, d.total_called, d.total_conn); }).catch(() => {});
     // リードの出どころごとのリスト（「すべてのリード」の隣に並べる）（2026-11-23 田中さん「リードのでどころでリスト作って」）
     if (m0) api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/sources`).then((d) => {
       const sb = root.querySelector("[data-srcs]"); if (!sb || !root.isConnected) return; const it = d.items || []; if (!it.length) { sb.remove(); return; }
       // 出どころは1枚の「SFリードソース」カードにまとめ、中に出どころと件数を並べる（2026-11-23 田中さん「SFリードソースカードにまとめて」）。押すとその出どころの表
       const grid = root.querySelector("[data-unig]"); const host = grid && grid !== sb ? grid : sb;   // 統合リードの段に並べる（2026-11-27）
       const named = it.filter((v) => v.v !== "-").length;
-      host.insertAdjacentHTML("beforeend", `<div class="bl-lc srcs"><div class="bl-srcs-h"><b>SFリードソース</b><small>${named}種類・件数／リストアポ率</small></div>
-        <div class="bl-srcs-l">${it.map((v) => `<button type="button" data-src="${esc(v.v)}" title="アポ ${Number(v.apo || 0).toLocaleString()} ÷ 架電 ${Number(v.called || 0).toLocaleString()}"><span>${esc(v.v === "-" ? "リードソースなし" : v.v)}</span><em>${Number(v.n || 0).toLocaleString()}</em><i>${v.called ? (v.apo / v.called * 100).toFixed(1) : "0.0"}%</i></button>`).join("")}</div>
+      host.insertAdjacentHTML("beforeend", `<div class="bl-lc srcs"><div class="bl-srcs-h"><b>SFリードソース</b><small>${named}種類・件数／コール→アポ・コール→接続・接続→アポ</small></div>
+        <div class="bl-srcs-l">${it.map((v) => `<button type="button" data-src="${esc(v.v)}" title="架電 ${Number(v.called || 0).toLocaleString()}・担当者と話せた ${v.conn != null ? Number(v.conn).toLocaleString() : "-"}・アポ ${Number(v.apo || 0).toLocaleString()}"><span>${esc(v.v === "-" ? "リードソースなし" : v.v)}</span><em>${Number(v.n || 0).toLocaleString()}</em><i>${v.called ? (v.apo / v.called * 100).toFixed(1) : "0.0"}%</i><i class="cn">${v.called && v.conn != null ? `${(v.conn / v.called * 100).toFixed(1)}%` : "-"}</i><i class="ca">${v.conn ? `${(v.apo / v.conn * 100).toFixed(1)}%` : "-"}</i></button>`).join("")}</div>
         <small>${esc(m0.name || "")} から・押すとそのリードの表</small></div>`);
       if (host !== sb) sb.remove();
       host.querySelectorAll("[data-src]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; stgF = ""; srcF = b.dataset.src; page = 0; openList(); }));

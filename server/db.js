@@ -13651,6 +13651,15 @@ const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? bales
 const BAPO = `(COALESCE(r.data->>'callResult','') ~ 'アポ獲得')`;
 const BCALLED = `(COALESCE(r.data->>'callResult','') <> '')`;
 const BAPO_SEL = `count(*) FILTER (WHERE ${BAPO}) AS apo, count(*) FILTER (WHERE ${BCALLED}) AS called`;
+// 担当接続（2026-12-02 福井さん「コールからのアポ率・コールからの接続率・接続からのアポ率を、リスト管理のすべての段で」）：
+//   最終架電結果が担当者と話せたもの。切り口タブの接続率（server/mccuts.js の apoRate().conn）と同じ決まりにするため、言葉はここに1つだけ置いて mccuts.js も読む。
+//   アポ獲得はいつも担当接続。受付・不在・コールのみ・使われていない番号は話せていない。担当者接触・お断り・営業フォロー・資料送付・ニーズなし・見送りは話せた。
+//   問い合わせ・アプローチ禁止・窓口一本化は受付でも言われ、名前だけでは分けられないので数えない。
+//   アポ・架電と同じ「最終架電結果」で数える（数え方をそろえないと、接続からのアポ率が 100% を超えることがあるため）
+export const MC_CONN_YES = "(接触|断り|フォロー|資料送付|ニーズなし|見送り)", MC_CONN_NO = "(受付|不在|コールのみ|使われて)";
+//   アポの判定は BAPO をそのまま使う（控えの表で数えるときは、先に計算してある列 f_apo に置きかわって軽くなる）
+const BCONN = `(CASE WHEN ${BAPO} THEN true WHEN COALESCE(r.data->>'callResult','') ~ '${MC_CONN_NO}' THEN false ELSE COALESCE(r.data->>'callResult','') ~ '${MC_CONN_YES}' END)`;
+const BCONN_SEL = `count(*) FILTER (WHERE ${BCONN}) AS conn`;
 // ホット度ごとの件数（メンバー別のカードにも出す：2026-11-23 田中さん）。コールドは判定前も含む
 const BHOT_SEL = `count(*) FILTER (WHERE r.hot >= 3) AS h_hot, count(*) FILTER (WHERE r.hot = 2) AS h_warm, count(*) FILTER (WHERE COALESCE(r.hot,0) <= 1) AS h_cold`;
 const hotOf = (x) => ({ hot: Number(x.h_hot || 0), warm: Number(x.h_warm || 0), cold: Number(x.h_cold || 0) });
@@ -13809,11 +13818,12 @@ export async function mcBalesSources(listKey, { col = "", val = null } = {}) {
   if (col && val != null) { args.push(String(col).slice(0, 80), String(val)); who = ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3`; }
   const stgSel = `, count(*) FILTER (WHERE ${BALES_STG.active.replace(/data->>/g, "r.data->>")}) AS active, count(*) FILTER (WHERE ${BALES_STG.nurture.replace(/data->>/g, "r.data->>")}) AS nurture`;
   const base = `FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${who}`;
-  const more = (x) => ({ ...apoOf(x), active: Number(x.active || 0), nurture: Number(x.nurture || 0) });
+  //   conn＝担当者と話せた件数（SFリードソースの行にも接続率・接続からのアポ率を出す：2026-12-02）
+  const more = (x) => ({ ...apoOf(x), conn: Number(x.conn || 0), active: Number(x.active || 0), nurture: Number(x.nurture || 0) });
   //   自分のリードソースが無い行は、取り込みに付けたリードソース名で数える（2026-11-27。付けていなければ今までどおり「-」）
   //   名前のある出どころと、出どころの無い件数は別の集計なので、同時に流す（2026-12-01）
-  const [nq, nrq] = await Promise.all([factsQ(T === "mochica_bales_facts", `SELECT v, count(*) AS n, ${BAPO_SEL}${stgSel} ${base.replace("WHERE", ", LATERAL (SELECT DISTINCT x AS v FROM unnest(ARRAY[" + BALES_SRC_COLS.replace(/data->>/g, "r.data->>") + ", CASE WHEN " + SRC_BLANK("r.") + " THEN NULLIF(l.lead_source,'') END]) x WHERE COALESCE(x,'') <> '') s WHERE")} GROUP BY v ORDER BY 2 DESC, 1 LIMIT 200`, args),
-    factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}${stgSel} ${base} AND ${SRC_BLANK("r.")} AND COALESCE(l.lead_source,'') = ''`, args)]);
+  const [nq, nrq] = await Promise.all([factsQ(T === "mochica_bales_facts", `SELECT v, count(*) AS n, ${BAPO_SEL}, ${BCONN_SEL}${stgSel} ${base.replace("WHERE", ", LATERAL (SELECT DISTINCT x AS v FROM unnest(ARRAY[" + BALES_SRC_COLS.replace(/data->>/g, "r.data->>") + ", CASE WHEN " + SRC_BLANK("r.") + " THEN NULLIF(l.lead_source,'') END]) x WHERE COALESCE(x,'') <> '') s WHERE")} GROUP BY v ORDER BY 2 DESC, 1 LIMIT 200`, args),
+    factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}, ${BCONN_SEL}${stgSel} ${base} AND ${SRC_BLANK("r.")} AND COALESCE(l.lead_source,'') = ''`, args)]);
   const named = nq.rows.map((x) => ({ v: x.v, n: Number(x.n), ...more(x) }));
   const nr = nrq.rows[0]; const none = Number(nr.n);
   return none ? [...named, { v: "-", n: none, ...more(nr) }] : named;
@@ -13860,7 +13870,8 @@ export async function mcBalesBlankCount(listKey, col, { stg = "", full = false }
 export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
   if (!pool) return {}; await ensureMcBales(); await mcBalesFactsCheck();
   const fx = _factsOn && (!col || balesFactHas(col)); const T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
-  const sel = Object.entries(BALES_STG).map(([k, c]) => { const cc = c.replace(/data->>/g, "r.data->>"); return `count(*) FILTER (WHERE ${cc}) AS ${k}, count(*) FILTER (WHERE ${cc} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${cc} AND ${BCALLED}) AS ${k}_called`; }).join(", ") + `, count(*) FILTER (WHERE ${BAPO}) AS total_apo, count(*) FILTER (WHERE ${BCALLED}) AS total_called`
+  //   total_conn＝担当者と話せた件数（段で見るの主のリストのカードに、接続率・接続からのアポ率を出すため：2026-12-02）
+  const sel = Object.entries(BALES_STG).map(([k, c]) => { const cc = c.replace(/data->>/g, "r.data->>"); return `count(*) FILTER (WHERE ${cc}) AS ${k}, count(*) FILTER (WHERE ${cc} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${cc} AND ${BCALLED}) AS ${k}_called`; }).join(", ") + `, count(*) FILTER (WHERE ${BAPO}) AS total_apo, count(*) FILTER (WHERE ${BCALLED}) AS total_called, count(*) FILTER (WHERE ${BCONN}) AS total_conn`
     // ホット度ごと（すべてのリードの隣のカード）（2026-11-23 田中さん）。コールドは判定前も含む（表の「コールドだけ」と同じ）
     + Object.entries({ hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" }).map(([k, c]) => `, count(*) FILTER (WHERE ${c}) AS h_${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS h_${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS h_${k}_called`).join("")
     // 追いかけリスト（2026-11-27 福井さん）：メンバーの画面のカード。1人分を見るときだけ数える（全員分だと重いため）
@@ -13950,13 +13961,20 @@ export async function mcBalesUniEnsure() {
 export async function mcBalesTiers() {
   if (!pool) return null; await ensureMcBales();
   const meta = await mcBalesUniEnsure(); const T = balesT();
-  const apoSel = (k, c) => `count(*) FILTER (WHERE ${c}) AS ${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS ${k}_called`;
+  //   段ごとに アポ・架電・担当接続（_conn）を数える（2026-12-02 福井さん「コールからのアポ率・接続率・接続からのアポ率をすべての段で」）。
+  //   段の条件（温度・ステージ）を先に書くので、担当接続の式はその段の行でだけ調べる（1行に1つの温度・1つのステージ）。
+  //   式を1行1回にまとめる形（LATERAL）も試したが、3万件で速さが変わらなかったので、読みやすいこの形にした（dev/mcbales_rates_test.mjs）
+  const apoSel = (k, c) => `count(*) FILTER (WHERE ${c}) AS ${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS ${k}_called, count(*) FILTER (WHERE ${c} AND ${BCONN}) AS ${k}_conn`;
   const parts = [["h_hot", "r.hot >= 3"], ["h_warm", "r.hot = 2"], ["h_cold", "COALESCE(r.hot,0) <= 1"], ...Object.entries(BALES_TIER).map(([k, c]) => [`s_${k}`, c.replace(/data->>/g, "r.data->>")])]
     .map(([k, c]) => apoSel(k, c)).join(", ");
   //   統合リード・架けるリスト・取り込みごとの3つは別々の集計なので、同時に流す（順に流すと3本分待たせる）（2026-12-01 福井さん「表示を0.5秒以内に」）
-  const tP = factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
+  const tP = factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${BCONN_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet, count(*) FILTER (WHERE ${BALES_HID.replace(/data->>/g, "r.data->>")}) AS hid
     FROM mochica_bales_uni u JOIN ${T} r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`);
-  const perP = factsQ(T === "mochica_bales_facts", `SELECT l.list_key, count(*) AS raw, count(u.row_key) AS kept, count(*) FILTER (WHERE ${SRC_BLANK("r.")}) AS src_blank
+  //   取り込みごとの率（生リードのカード）：主のリストのカード（mcBalesStages の total_）と同じく、重複・MOCHICAユーザー・アプローチ禁止・対象外を省いた行で数える
+  //   （カードに「〜を省いた」と書いてあるので、率もその残りで出す）
+  const RS = `r.dup_of IS NULL AND NOT ${BALES_HID}`;
+  const perP = factsQ(T === "mochica_bales_facts", `SELECT l.list_key, count(*) AS raw, count(u.row_key) AS kept, count(*) FILTER (WHERE ${SRC_BLANK("r.")}) AS src_blank,
+      count(*) FILTER (WHERE ${RS} AND ${BAPO}) AS apo, count(*) FILTER (WHERE ${RS} AND ${BCALLED}) AS called, count(*) FILTER (WHERE ${RS} AND ${BCONN}) AS conn
     FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
     LEFT JOIN mochica_bales_uni u ON u.list_key = r.list_key AND u.row_key = r.row_key
     WHERE l.status IS DISTINCT FROM 'running' GROUP BY l.list_key`);
@@ -13969,7 +13987,7 @@ export async function mcBalesTiers() {
   try {
     await ensureMcFlowRows(); await mcFlowFresh();
     const fm = (await pool.query(`SELECT made_at FROM mc_flow_meta WHERE id=1`)).rows[0];
-    const ct = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
+    const ct = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS total, ${BAPO_SEL}, ${BCONN_SEL}, ${parts}, count(*) FILTER (WHERE r.hot IS NULL) AS h_yet
       FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}
       JOIN ${T} r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at`)).rows[0] || {};
     mql = { ...Object.fromEntries(Object.entries(ct).map(([k, v]) => [k, Number(v || 0)])), made_at: fm ? fm.made_at : null };
@@ -13977,7 +13995,7 @@ export async function mcBalesTiers() {
   const t = (await tP).rows[0] || {};
   const o = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Number(v || 0)]));
   // 取り込みごと：生の件数・統合リードに残った件数・自分のリードソースが無い件数（取り込みのリードソース名を使う行）
-  const per = (await perP).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank) }));
+  const per = (await perP).rows.map((x) => ({ list_key: x.list_key, raw: Number(x.raw), kept: Number(x.kept), src_blank: Number(x.src_blank), apo: Number(x.apo), called: Number(x.called), conn: Number(x.conn) }));
   const raw = per.reduce((a, x) => a + x.raw, 0);
   return { ...o, raw, merged: Math.max(0, raw - o.total), per, made_at: meta && meta.made_at, mql };
 }

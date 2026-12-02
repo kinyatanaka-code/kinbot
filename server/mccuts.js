@@ -6,7 +6,7 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU, mcBalesFactsState, mcBalesFactsRebuild } from "./db.js";
+import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU, mcBalesFactsState, mcBalesFactsRebuild, MC_CONN_YES, MC_CONN_NO } from "./db.js";
 import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fromBales } from "./mccall.js";
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
@@ -49,10 +49,10 @@ const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 //   前回の結果の名前だけでは分けられないので数えない（アポはいつも担当接続に入れる）
 //   前回の結果の式は重い（記録・Bales の日時を比べる）ので、join（FROM の mc_call_leads c のうしろに付ける）で1行に1回だけ計算し、
 //   apo・called・conn はその値（ar.lr）を読む。式を3か所に書くと、3万件 × 18の切り口で2倍近く遅くなったため（dev/mccuts_rates_test.mjs）
-const CONN_YES = "(接触|断り|フォロー|資料送付|ニーズなし|見送り)", CONN_NO = "(受付|不在|コールのみ|使われて)";
+//   話せた・話せていない結果の言葉は db.js の MC_CONN_YES・MC_CONN_NO（段で見るの接続率と同じものを使う：2026-12-02）
 export const apoRate = () => ({ join: `CROSS JOIN LATERAL (SELECT (${SEG_DIMS.lastResult.sql}) AS lr OFFSET 0) ar`,
   apo: `(ar.lr ~ 'アポ獲得')`, called: `(ar.lr <> '未架電')`,
-  conn: `(CASE WHEN ar.lr ~ 'アポ獲得' THEN true WHEN ar.lr ~ '${CONN_NO}' THEN false ELSE ar.lr ~ '${CONN_YES}' END)` });
+  conn: `(CASE WHEN ar.lr ~ 'アポ獲得' THEN true WHEN ar.lr ~ '${MC_CONN_NO}' THEN false ELSE ar.lr ~ '${MC_CONN_YES}' END)` });
 
 // 切り口の並び。st：ok＝本番で数えられる／part＝一部だけ（データが少ない・推定まじり）／none＝まだ無い（件数を出さない）
 //   mccall.js と読み込みが輪になっているので、SEG_DIMS を使う式は呼ばれたときに作る
@@ -264,18 +264,24 @@ export { scope as cutsScope, where as cutsWhere, cleanFilters as cutsFilters, en
 // DOC の生リード：MOCHICALL のリストごとの件数と、統合リードと同じ会社の数（統合リードの作り直しごとに1回だけ数える）
 let _docMemo = { key: "", v: null };
 const tel10 = (v) => { const d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (d.length < 10) return ""; const t = d.slice(-10); return /^(\d)\1+$/.test(t) ? "" : t; };
-async function docTier(madeAt) {
-  const lists = (await P().query(`SELECT l.id, l.name, l.closed, count(c.id) AS n, max(c.created_at) AS at FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+export async function docTier(madeAt) {   // export は試験（dev/mcbales_rates_test.mjs）から呼ぶため
+  //   アポ・架電・担当接続も数える（DOC のカードにも3つの率を出す：2026-12-02 福井さん「すべての段で」）。切り口タブと同じく前回の結果で数える
+  const A = apoRate();
+  const lists = (await P().query(`SELECT l.id, l.name, l.closed, count(c.id) AS n, max(c.created_at) AS at,
+      count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called, count(*) FILTER (WHERE ${A.conn}) AS conn
+    FROM mc_call_leads c ${A.join} JOIN mc_call_lists l ON l.id = c.list_id
     WHERE c.src = 'doc' AND c.dup_of IS NULL AND l.biz = $1 GROUP BY l.id, l.name, l.closed ORDER BY max(c.created_at) DESC NULLS LAST LIMIT 60`, [BIZ])).rows;
   if (!lists.length) return { n: 0, lists: [], inUni: 0 };
+  //   率は架けるたびに変わり、件数（下の控えの鍵）は変わらないので、控えに入れず毎回ここで付け直す
+  const pick = (l) => ({ id: l.id, name: l.name, closed: !!l.closed, n: +l.n, at: l.at, apo: +l.apo, called: +l.called, conn: +l.conn });
   const key = `${madeAt || ""}|${lists.map((l) => `${l.id}:${l.n}`).join(",")}`;
-  if (_docMemo.key === key) return _docMemo.v;
+  if (_docMemo.key === key) return { ..._docMemo.v, lists: lists.map(pick) };
   const uni = (await P().query(`SELECT COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co, COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel
     FROM mochica_bales_uni u JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key`).catch(() => ({ rows: [] }))).rows;
   const ck = new Set(), tl = new Set(); for (const r of uni) { const k = ckeyOf(r.co); if (k.length >= 2) ck.add(k); const t = tel10(r.tel); if (t) tl.add(t); }
   const docs = (await P().query(`SELECT c.company, c.phone FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.src = 'doc' AND c.dup_of IS NULL AND l.biz = $1`, [BIZ])).rows;
   const inUni = docs.filter((d) => ck.has(ckeyOf(d.company)) || tl.has(tel10(d.phone))).length;
-  const v = { n: docs.length, inUni, lists: lists.map((l) => ({ id: l.id, name: l.name, closed: !!l.closed, n: +l.n, at: l.at })) };
+  const v = { n: docs.length, inUni, lists: lists.map(pick) };
   _docMemo = { key, v }; return v;
 }
 
@@ -419,11 +425,12 @@ async function groupStats() {
     try {
       await linkImp(f.imp);   // リスト管理の行のグループは、先に MOCHICALL のリードへ結びつける（30分ためる）
       const p = [ids]; const w = [...BASE, ...where(f, p)];
-      const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
+      //   conn＝担当者と話せた（グループのカードにも接続率・接続からのアポ率を出す：2026-12-02 福井さん「すべての段で」）
+      const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called, count(*) FILTER (WHERE ${A.conn}) AS conn FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
       //   配れるのはリスト管理の行がある会社（BALES・SF・CSV から入ったもの）だけ。その中の担当あり／なしと、だれに何件
       const who = (await qs(`SELECT ${WHO} AS who, count(*) AS n FROM mc_call_leads c WHERE ${[...w, "c.src = 'bales'"].join(" AND ")} GROUP BY 1 ORDER BY 2 DESC`, p)).rows;
       const free = +((who.find((x) => x.who == null) || {}).n || 0), bales = who.reduce((a, x) => a + +x.n, 0);
-      out.push({ ...base, n: +t.n, apo: +t.apo, called: +t.called, bales, free, owners: who.filter((x) => x.who != null).slice(0, 12).map((x) => ({ who: x.who, n: +x.n })) });
+      out.push({ ...base, n: +t.n, apo: +t.apo, called: +t.called, conn: +t.conn, bales, free, owners: who.filter((x) => x.who != null).slice(0, 12).map((x) => ({ who: x.who, n: +x.n })) });
     } catch (e) { console.error(`[mccuts] グループ ${g.id} を数えられませんでした`, e.message); out.push({ ...base, err: "数えられませんでした" }); }
   }
   _grpMemo = { at: Date.now(), v: out };
