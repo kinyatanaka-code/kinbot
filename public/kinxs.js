@@ -2662,7 +2662,7 @@ function kxPubCard(x, tab, urg) {
 //   発生済み＝納品が済んで売上が立っている会社（kinXs の「納品済み」）で、未掲載の印を付けた会社。未発生＝まだ納品が済んでいなくて掲載先も無い会社。
 //   発生済みのカードをつかんで A・B・C・未ランクの段に落とすと、その会社の緊急度（info.pub_rank）が変わる。カードの「納品から○日」は目安の文字だけ
 const PL_RANKS = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]];
-function plNoplHtml(list) {
+function plNoplHtml(list, mode) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   const lab = (x, done) => { const d = daysOf(done ? x.deliveredOn : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
@@ -2671,11 +2671,10 @@ function plNoplHtml(list) {
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
       <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
-  return `<div class="pl-cards pl-split">
-    <section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section>
-    <section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
-      <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "nopl", { label: lab(x, false) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>
-  </div>`;
+  //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
+  if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
+      <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x, false) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
+  return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
 function plFit() {
@@ -2714,7 +2713,7 @@ async function renderPub() {
     //   「その他」はいちばん後ろ（2026-12-02 皆葉さん「その他は一番うしろでいいな」）。ほかは社数の多い順
     const cntList = [...cnt.entries()].sort((a, b) => (a[0] === "その他") - (b[0] === "その他") || b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
-    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl : base;
+    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter((x) => x.delivered) : st.tab === "onb" ? nopl.filter((x) => !x.delivered) : base;
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
     //   カードを押すと、その掲載先に載せている会社のカードになる。会社名で探しているときは、すぐ会社のカードを出す
     //   掲載先ごとの社数はカードでなくタブにして、選んだ掲載先の会社を下に並べる（2026-12-02 皆葉さん「これはタブにしてもらって。企業一覧が下に出てくるイメージ」）
@@ -2726,11 +2725,11 @@ async function renderPub() {
     if (st.pl) list = list.filter((x) => (x.places || []).some((p) => plKey(p.where) === st.pl));
     list.sort((a, b) => String(b.publishedOn || "").localeCompare(String(a.publishedOn || "")) || String(a.name).localeCompare(String(b.name), "ja"));
     const chs = [...new Set(all.map((x) => x.channel).filter(Boolean))];
-    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
+    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.filter((x) => x.delivered).length}）`], ["onb", `オンボーディング中（${nopl.filter((x) => !x.delivered).length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button></div>
       ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
-      ${tilesMode ? "" : st.tab === "nopl" && list.length ? plNoplHtml(list) : `<div class="pl-cards">${list.length ? list.map((x) => kxPubCard(x, st.tab)).join("") : `<div class="kx-empty" style="grid-column:1/-1">${st.tab === "has" ? "まだ掲載先が入っている会社はありません。会社の詳しい画面の「掲載先」で入れてください" : st.tab === "nopl" ? "未掲載にした会社はありません。「掲載済みで未記入」のカードの［未掲載にする］で入ります" : "当てはまる会社はありません"}</div>`}</div>`}`;
+      ${tilesMode ? "" : (st.tab === "nopl" || st.tab === "onb") && list.length ? plNoplHtml(list, st.tab) : `<div class="pl-cards">${list.length ? list.map((x) => kxPubCard(x, st.tab)).join("") : `<div class="kx-empty" style="grid-column:1/-1">${st.tab === "has" ? "まだ掲載先が入っている会社はありません。会社の詳しい画面の「掲載先」で入れてください" : st.tab === "nopl" ? "未掲載にした会社はありません。「掲載済みで未記入」のカードの［未掲載にする］で入ります" : "当てはまる会社はありません"}</div>`}</div>`}`;
     box.querySelectorAll("[data-pt]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.pt; st.pl = ""; st.top = 0; draw(); }));
     const ch = box.querySelector("[data-pch]"); if (ch) ch.addEventListener("change", () => { st.ch = ch.value; st.top = 0; draw(); });
     // Excel で書き出す（2026-11-20 皆葉さん「掲載先一覧の掲載企業を一覧でエクセルで書き出したい」）。
