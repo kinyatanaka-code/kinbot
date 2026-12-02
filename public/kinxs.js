@@ -2711,7 +2711,8 @@ async function renderPub() {
     // 掲載先ごとの社数（2026-11-17 田中さん「掲載先ごとの社数もだしたい」）。1社が同じ掲載先を2行入れても1社と数える。
     //   押すとその掲載先の会社だけにしぼる（もう一度押すと戻る）
     const cnt = new Map(); for (const x of base) for (const k of new Set((x.places || []).map((p) => plKey(p.where)))) cnt.set(k, (cnt.get(k) || 0) + 1);
-    const cntList = [...cnt.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
+    //   「その他」はいちばん後ろ（2026-12-02 皆葉さん「その他は一番うしろでいいな」）。ほかは社数の多い順
+    const cntList = [...cnt.entries()].sort((a, b) => (a[0] === "その他") - (b[0] === "その他") || b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
     let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl : base;
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
