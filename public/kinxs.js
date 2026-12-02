@@ -2707,6 +2707,7 @@ async function renderPub() {
     //   未掲載には、まだ納品が済んでいない会社（掲載先が無い）も入れる（2026-12-02 皆葉さん「納品中（未発生）／未掲載」）
     const nopl = base.filter((x) => !(x.places || []).length && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中"));
     if (st.tab === "none") st.tab = "nopl";
+    if (st.tab === "all") st.tab = "has";   // 「すべて」のタブはなくした（2026-12-02 皆葉さん「すべてもいらない」）
     // 掲載先ごとの社数（2026-11-17 田中さん「掲載先ごとの社数もだしたい」）。1社が同じ掲載先を2行入れても1社と数える。
     //   押すとその掲載先の会社だけにしぼる（もう一度押すと戻る）
     const cnt = new Map(); for (const x of base) for (const k of new Set((x.places || []).map((p) => plKey(p.where)))) cnt.set(k, (cnt.get(k) || 0) + 1);
@@ -2724,7 +2725,7 @@ async function renderPub() {
     if (st.pl) list = list.filter((x) => (x.places || []).some((p) => plKey(p.where) === st.pl));
     list.sort((a, b) => String(b.publishedOn || "").localeCompare(String(a.publishedOn || "")) || String(a.name).localeCompare(String(b.name), "ja"));
     const chs = [...new Set(all.map((x) => x.channel).filter(Boolean))];
-    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.length}）`], ["all", `すべて（${base.length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
+    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button></div>
       ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
