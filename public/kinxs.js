@@ -2768,9 +2768,22 @@ function kxPubCard(x, tab, urg) {
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
     ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}<span>${esc(urg.label)}</span></div>` : ""}
+${urg ? kxPubStall(x) : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
     <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
+}
+//   未掲載・オンボーディング中のカードに、最終接点日・接点の種類・ネクストアクション・長引いている理由（2026-12-03 田中さん）。理由はその場で書ける
+function kxPubStall(x) {
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const touch = x.lastTouch ? `${md(new Date(Date.parse(x.lastTouch) + 9 * 3600000).toISOString())}（${x.sinceTouch}日前）` : "";
+  const naLate = x.na && x.naDue && x.naDue < td;
+  return `<dl class="pl-st">
+    <dt>最終接点</dt><dd class="${!touch || x.sinceTouch > 60 ? "bad" : ""}">${touch ? esc(touch) : "なし"}${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}</dd>
+    <dt>ネクスト</dt><dd class="${!x.na ? "bad" : naLate ? "bad" : ""}" title="${esc(x.na || "")}">${x.na ? `${x.naType ? `<span class="pl-kd">${esc(x.naType)}</span>` : ""}${esc(x.na)}${x.naDue ? `<small>${naLate ? "期日切れ " : ""}${esc(md(x.naDue))}</small>` : ""}` : "未設定"}</dd>
+    <dt>理由</dt><dd><input class="pl-why" data-pwhy="${esc(x.id)}" value="${esc(x.pubReason || "")}" maxlength="200" placeholder="長引いている理由を書く" aria-label="長引いている理由" /></dd>
+  </dl>`;
 }
 // 未掲載のタブ：左に「発生済み／未掲載」、右に「未発生／未掲載」（2026-12-02 皆葉さん）。
 //   やばさは人が決める（「やばさはこっちが判断。ユーザーのドラッグアンドドロップみたいに。発生済み未掲載の中でも緊急度高いものから A・B・C」）。
@@ -2873,6 +2886,15 @@ async function renderPub() {
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未設定"}にしました`); }
       catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
     }));
+    //   長引いている理由：書いて離れたら保存（2026-12-03 田中さん）
+    box.querySelectorAll("[data-pwhy]").forEach((inp) => {
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
+      inp.addEventListener("change", async () => {
+        const id = inp.dataset.pwhy, v = inp.value.trim(), x = all.find((y) => y.id === id); if (!x) return;
+        try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_reason: v } }) }); x.pubReason = v; if (window.kbToast) window.kbToast(`${x.name} の理由を保存しました`); }
+        catch (err) { alert(`保存できませんでした：${err.message}`); }
+      });
+    });
     // 未掲載にする／外す：その会社の info.no_place だけを書きかえる
     const setNo = async (id, on, btn) => { const x = all.find((y) => y.id === id); if (!x) return; btn.disabled = true;
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { no_place: on } }) }); x.noPlace = on; if (window.kbToast) window.kbToast(`${x.name} を${on ? "未掲載にしました" : "未掲載から外しました"}`); draw(); }

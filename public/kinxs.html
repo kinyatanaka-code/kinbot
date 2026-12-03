@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261203j" />
+    <link rel="stylesheet" href="style.css?v=20261203k" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1638,6 +1638,14 @@
 .h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:12px;border:1px solid #e3ece7;background:#f7faf8;color:#33443d;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
 .h4-tab:hover{border-color:#5DCAA5;background:#fff}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#0d5b47}.h4-tab small{font-size:11px;color:#6b857b}
 .h4-tab.sub{opacity:.9}
+/* 未掲載のカードの、最終接点・ネクスト・理由（2026-12-03） */
+.pl-st{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;margin:6px 0 8px;font-size:12px;align-items:center}
+.pl-st dt{color:#6b857b;font-weight:600;white-space:nowrap}.pl-st dd{margin:0;color:#33443d;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-st dd.bad{color:#B4441F;font-weight:600}.pl-st dd small{margin-left:6px;color:inherit;opacity:.85}
+.pl-kd{display:inline-block;margin:0 5px 0 4px;padding:0 6px;border-radius:6px;background:#E1F5EE;color:#0d5b47;font-size:11px;font-weight:600}
+.pl-st dd.bad .pl-kd{background:#f8e7e1;color:#B4441F}
+.pl-why{width:100%;box-sizing:border-box;border:1px solid #e3ece7;border-radius:8px;padding:4px 7px;font:inherit;font-size:12px;background:#f7faf8;color:#33443d}
+.pl-why:focus{outline:none;border-color:#5DCAA5;background:#fff;box-shadow:0 0 0 3px #E1F5EE}
 .h4-lgo{margin-left:auto;font-size:12.5px;color:#1d9e75;text-decoration:none}.h4-lgo + .h4-x{margin-left:10px}
 .h4-lr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.6fr) auto;gap:10px;align-items:center;padding:8px 10px;margin-bottom:5px;border-radius:10px;background:#f7faf8;border:1px solid #edf3f0;font-size:13px;cursor:pointer}
 .h4-lr:hover{border-color:#5DCAA5;background:#fff}.h4-lr.off{cursor:default}.h4-lr.off:hover{border-color:#edf3f0;background:#f7faf8}
@@ -1815,8 +1823,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261203j" defer></script>
-    <script src="kinxs.js?v=20261203j"></script>
+    <script src="kbchat.js?v=20261203k" defer></script>
+    <script src="kinxs.js?v=20261203k"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
