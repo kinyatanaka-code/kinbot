@@ -2757,6 +2757,7 @@ function kxPubCard(x, tab, urg) {
       const inner = `<span class="pl-w">${esc(p.where || "掲載先")}</span>${h ? `<span class="pl-h">${esc(h)}</span>` : ""}${p.memo ? `<span class="pl-m">${esc(p.memo)}</span>` : ""}`;
       return `<li>${p.url ? `<a class="pl-li" href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(p.url)}">${inner}<svg class="pl-go" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>` : `<div class="pl-li nolink">${inner}</div>`}</li>`;
     }).join("")}</ul>`
+    : urg ? `<button type="button" class="pl-addp" data-ped="${esc(x.id)}" title="掲載先を入れる"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>掲載先を入れる</button>`   // 未掲載のカードでは小さく（2026-12-03 田中さん）
     : `<button type="button" class="pl-empty" data-ped="${esc(x.id)}">まだ入っていません<span>押して入れる</span></button>`;
   const pm = String(x.publishedOn || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
   const pub = pm ? `${Number(pm[1]) === new Date().getFullYear() ? "" : `${pm[1]}/`}${Number(pm[2])}/${Number(pm[3])}` : "";
@@ -2779,11 +2780,14 @@ function kxPubStall(x) {
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const touch = x.lastTouch ? `${md(new Date(Date.parse(x.lastTouch) + 9 * 3600000).toISOString())}（${x.sinceTouch}日前）` : "";
   const naLate = x.na && x.naDue && x.naDue < td;
-  return `<dl class="pl-st">
-    <dt>最終接点</dt><dd class="${!touch || x.sinceTouch > 60 ? "bad" : ""}">${touch ? esc(touch) : "なし"}${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}</dd>
-    <dt>ネクスト</dt><dd class="${!x.na ? "bad" : naLate ? "bad" : ""}" title="${esc(x.na || "")}">${x.na ? `${x.naType ? `<span class="pl-kd">${esc(x.naType)}</span>` : ""}${esc(x.na)}${x.naDue ? `<small>${naLate ? "期日切れ " : ""}${esc(md(x.naDue))}</small>` : ""}` : "未設定"}</dd>
-    <dt>理由</dt><dd><input class="pl-why" data-pwhy="${esc(x.id)}" value="${esc(x.pubReason || "")}" maxlength="200" placeholder="長引いている理由を書く" aria-label="長引いている理由" /></dd>
-  </dl>`;
+  //   ネクストと理由は広くとって、その場で書ける（2026-12-03 田中さん「ネクストと理由をひろくとって、入力できるように」）。書いて離れたら保存
+  return `<div class="pl-st">
+    <div class="pl-st-t"><span class="k">最終接点</span><span class="${!touch || x.sinceTouch > 60 ? "bad" : ""}">${touch ? esc(touch) : "なし"}</span>${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}</div>
+    <label class="pl-st-f"><span class="k">ネクスト${x.naType ? `<span class="pl-kd">${esc(x.naType)}</span>` : ""}<input type="date" class="pl-nad${naLate ? " bad" : ""}" data-pnad="${esc(x.id)}" value="${esc(x.naDue || "")}" title="期日" aria-label="ネクストの期日" /></span>
+      <textarea class="pl-why${!x.na ? " empty" : ""}" data-pna="${esc(x.id)}" rows="2" maxlength="300" placeholder="ネクストアクションを書く（未設定）">${esc(x.na || "")}</textarea></label>
+    <label class="pl-st-f"><span class="k">長引いている理由</span>
+      <textarea class="pl-why" data-pwhy="${esc(x.id)}" rows="2" maxlength="200" placeholder="長引いている理由を書く">${esc(x.pubReason || "")}</textarea></label>
+  </div>`;
 }
 // 未掲載のタブ：左に「発生済み／未掲載」、右に「未発生／未掲載」（2026-12-02 皆葉さん）。
 //   やばさは人が決める（「やばさはこっちが判断。ユーザーのドラッグアンドドロップみたいに。発生済み未掲載の中でも緊急度高いものから A・B・C」）。
@@ -2889,15 +2893,13 @@ async function renderPub() {
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未設定"}にしました`); }
       catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
     }));
-    //   長引いている理由：書いて離れたら保存（2026-12-03 田中さん）
-    box.querySelectorAll("[data-pwhy]").forEach((inp) => {
-      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
-      inp.addEventListener("change", async () => {
-        const id = inp.dataset.pwhy, v = inp.value.trim(), x = all.find((y) => y.id === id); if (!x) return;
-        try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_reason: v } }) }); x.pubReason = v; if (window.kbToast) window.kbToast(`${x.name} の理由を保存しました`); }
-        catch (err) { alert(`保存できませんでした：${err.message}`); }
-      });
-    });
+    //   長引いている理由・ネクスト（中身と期日）：書いて離れたら保存（2026-12-03 田中さん）
+    const saveSt = async (id, body, ok, apply) => { const x = all.find((y) => y.id === id); if (!x) return;
+      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); apply(x); if (window.kbToast) window.kbToast(`${x.name} の${ok}を保存しました`); }
+      catch (err) { alert(`保存できませんでした：${err.message}`); } };
+    box.querySelectorAll("[data-pwhy]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); saveSt(inp.dataset.pwhy, { info: { pub_reason: v } }, "理由", (x) => { x.pubReason = v; }); }));
+    box.querySelectorAll("[data-pna]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); inp.classList.toggle("empty", !v); saveSt(inp.dataset.pna, { na_text: v }, "ネクスト", (x) => { x.na = v; }); }));
+    box.querySelectorAll("[data-pnad]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value; saveSt(inp.dataset.pnad, { na_at: v ? `${v}T09:00` : "" }, "ネクストの期日", (x) => { x.naDue = v; }); }));
     // 未掲載にする／外す：その会社の info.no_place だけを書きかえる
     const setNo = async (id, on, btn) => { const x = all.find((y) => y.id === id); if (!x) return; btn.disabled = true;
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { no_place: on } }) }); x.noPlace = on; if (window.kbToast) window.kbToast(`${x.name} を${on ? "未掲載にしました" : "未掲載から外しました"}`); draw(); }
