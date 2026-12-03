@@ -740,6 +740,11 @@
 .mca-ml.ng svg{color:#B4441F;}
 .mca-sfb{display:inline-flex;align-items:center;gap:3px;font:inherit;font-size:11.5px;font-weight:800;border-radius:99px;border:1px solid #5DCAA5;background:#fff;color:#1d9e75;padding:2px 9px;cursor:pointer;}
 .mca-sfb:hover{background:#E6F6F0;}
+/* 案内メールの「送る」「対応済にする」（2026-12-03）。理由の下に並べる */
+.mca-mlb{display:inline-flex;flex-wrap:wrap;gap:6px;}
+.mca-ml .mca-sfb svg{color:inherit;}
+.mca-sfb:disabled{opacity:.5;cursor:default;}
+.mca-mlundo{font:inherit;font-size:11px;border:0;background:none;color:#1d9e75;text-decoration:underline;cursor:pointer;padding:0;}
 .mca-sfplan{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:8px 0;}
 .mca-sfplan dt{color:var(--c-muted);}
 .mca-sfplan dd{margin:0;font-weight:700;word-break:break-all;}

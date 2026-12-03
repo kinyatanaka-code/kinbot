@@ -6077,6 +6077,8 @@ export function registerMcCall(app, deps) {
   async function apoMailSeen(g) {
     const f = g.apo_flow || {}, m = f.mail;
     if (!m) return null; // 案内メールの下書きを作るようになる前のアポ
+    // 人が「手で対応済み」にしたもの（2026-12-03）。Gmail は見に行かない
+    if (m.manual) return { state: "manual", at: m.manual.at || "", by: m.manual.byName || "", to: m.to || "" };
     if (!m.ok) return { state: "ng", reason: m.sendErr || m.err || "" };   // 送れなかった理由を先に（下書きの理由は送れない理由と同じことが多い）
     if (m.sentAt) return { state: "sent", at: m.sentAt, to: m.to || "" };
     if (m.sent) return { state: "sent", at: m.at || "", to: m.to || "" };   // 自動で送った・やり直しで送ってあると分かった
@@ -6146,6 +6148,70 @@ export function registerMcCall(app, deps) {
         // 「立ち上げる」を押せるのは、アポを取った本人・担当の FS・管理者だけ（/api/mccall/logs/:id/sf-launch と同じ決まり）
         sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req), mail: mails[i] };
     }) });
+  }));
+  // ---- 案内メールを、あとから送る・手で対応済みにする（2026-12-03 福井さん「一宮高知県自動車学校・日本企画株式会社は案内メールを送って。
+  //   ほかはこちらで対処済みなので、そのようなアポは手動で対応済にできるように」）----
+  //   FS の Gmail に下書きを作れなかった（＝先方へ何も出ていない）アポのカードから使う。
+  //   送るのは、アポを記録したときの自動送信と同じ apoUrlSend（取った人の Gmail から・担当 FS を CC・FS の会議室 URL）。
+  //   押せるのは、アポを取った本人・担当の FS・管理者（「立ち上げる」と同じ決まり）。送ってあるアポ・商談の時刻を過ぎたアポには送らない
+  const apoMailBusy = new Set();   // 2度押しで先方に2通送らないため
+  async function apoMailLoad(req, id) {
+    const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src
+      FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [id])).rows[0];
+    if (!g || g.undone || g.outcome !== "apo" || !g.apo_at) return { status: 404, error: "アポが見つかりません（取り消されたかもしれません）。画面を開き直してください" };
+    const f = g.apo_flow || {}, u = me(req), caller = String(g.caller || "").toLowerCase();
+    if (!(caller === u || (f.fs && f.fs.email === u) || isAdmin(req))) return { status: 403, error: "アポを取った人・担当の FS・管理者だけが使えます" };
+    return { g, f, m: f.mail || {}, caller };
+  }
+  app.post("/api/mccall/logs/:id/apo-mail/send", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const r = await apoMailLoad(req, id); if (r.error) return res.status(r.status).json({ error: r.error });
+    const { g, f, m, caller } = r;
+    if (m.sent || m.sentAt) return res.status(409).json({ error: "この案内メールは、もう送ってあります" });
+    if (!f.fs || !f.fs.email) return res.status(400).json({ error: "担当 FS が決まっていないので送れません。先に担当 FS を決めてください" });
+    const start = new Date(g.apo_at);
+    if (start.getTime() <= Date.now()) return res.status(400).json({ error: "商談の時刻を過ぎているので送りません" });
+    const closers = await (g.lead_src === "cust" ? csClosers() : mcClosers()).catch(() => []);
+    const fs = closers.find((c) => c.email === f.fs.email) || { email: f.fs.email, name: f.fs.name || f.fs.email };
+    const { person, email } = apoContact(g);
+    const o = { person, email, start, end: new Date(start.getTime() + fsApoMin(fs) * 60e3), setter: caller };
+    if (req.body && req.body.dryRun) {
+      // 送る前に、送る人・宛先・件名・本文を見せる（先方へ出るメールで取り消せないので、押す人が中身を確かめてから送る）
+      const [{ to, why }, room, names, google] = await Promise.all([apoMailTo(g, email, caller), roomOf(fs.email), nameMap().catch(() => new Map()), googleConnected(caller).catch(() => false)]);
+      const t = await apoMailParts(g, fs, { ...o, from: caller, who: "setter", room: room || NO_ROOM });
+      return res.json({ ok: true, dryRun: true, from: names.get(caller) || caller, fromEmail: caller, to, why, cc: fs.email !== caller ? fs.email : "", fsName: fs.name,
+        noRoom: !room, google, subject: t.subject, bodyText: t.bodyText });
+    }
+    if (apoMailBusy.has(id)) return res.status(409).json({ error: "いま送っています。少し待ってから画面を開き直してください" });
+    apoMailBusy.add(id);
+    try {
+      // 読んでから送るまでの間に、ほかの人が送っていないかをもう一度見る
+      const now = (await P().query(`SELECT apo_flow->'mail' AS m FROM mc_call_logs WHERE id=$1`, [id])).rows[0];
+      if (now && now.m && (now.m.sent || now.m.sentAt)) return res.status(409).json({ error: "この案内メールは、もう送ってあります" });
+      const s = await apoUrlSend(g, fs, o).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) }));
+      if (!s.ok) return res.status(400).json({ error: `送れませんでした：${s.err}` });
+      const mail = { ...s, late: true, by: me(req), ...(m.ok === false ? { prevErr: m.sendErr || m.err || "" } : {}) };
+      await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(COALESCE(apo_flow, '{}'::jsonb), '{mail}', $2::jsonb) WHERE id=$1`, [id, JSON.stringify(mail)]);
+      apoMailMemo.delete(id);
+      console.log(`[mccall] アポの案内メールをあとから送信：${g.company || ""} → ${s.to}（${caller} の Gmail・押した人 ${me(req)}）`);
+      res.json({ ok: true, to: s.to, cc: s.cc });
+    } finally { apoMailBusy.delete(id); }
+  }));
+  // 手で案内を送った・電話で伝えたなどで、もう要らないアポを「対応済み」にする（done:false で戻す）。先方へは何も送らない
+  app.post("/api/mccall/logs/:id/apo-mail/done", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    const r = await apoMailLoad(req, id); if (r.error) return res.status(r.status).json({ error: r.error });
+    if (!r.g.apo_flow || !r.g.apo_flow.mail) return res.status(400).json({ error: "このアポには案内メールの記録がありません" });
+    if (r.m.sent || r.m.sentAt) return res.status(409).json({ error: "この案内メールは、もう送ってあります" });
+    const done = !(req.body && req.body.done === false);
+    if (done) {
+      const names = await nameMap().catch(() => new Map());
+      const manual = { at: new Date().toISOString(), by: me(req), byName: names.get(me(req)) || me(req) };
+      await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{mail,manual}', $2::jsonb) WHERE id=$1 AND apo_flow ? 'mail'`, [id, JSON.stringify(manual)]);
+    } else await P().query(`UPDATE mc_call_logs SET apo_flow = apo_flow #- '{mail,manual}' WHERE id=$1`, [id]);
+    apoMailMemo.delete(id);
+    console.log(`[mccall] アポの案内メールを${done ? "手で対応済みに" : "対応済みから戻す"}：${r.g.company || ""}（${me(req)}）`);
+    res.json({ ok: true, done });
   }));
   app.get("/api/mccall/logs/:id/apo-event", guard(async (req, res) => {
     const r = await apoEvLoad(req, parseInt(req.params.id, 10)); if (r.error) return res.status(r.status).json({ error: r.error });

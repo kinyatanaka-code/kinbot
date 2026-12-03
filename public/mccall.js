@@ -4368,6 +4368,9 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.querySelectorAll(".mca-memo").forEach((m) => m.addEventListener("click", () => m.classList.toggle("open")));
     box.querySelectorAll("[data-apoed]").forEach((b) => b.addEventListener("click", () => editApoEvent(b.dataset.apoed, apoView)));
     box.querySelectorAll("[data-sfl]").forEach((b) => b.addEventListener("click", () => launchApo(b.dataset.sfl)));
+    box.querySelectorAll("[data-amsend]").forEach((b) => b.addEventListener("click", () => sendApoMail(b.dataset.amsend)));
+    box.querySelectorAll("[data-amdone]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amdone, true, b)));
+    box.querySelectorAll("[data-amundo]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amundo, false, b)));
     box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
     box.querySelectorAll("[data-arec]").forEach((b) => b.addEventListener("click", () => { const a = APO.items.find((x) => String(x.id) === b.dataset.arec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
     bindApoModes(box);
@@ -4458,14 +4461,38 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   // 先方への案内メールを送ったか（2026-11-30 福井さん「案内メールの送信有無をアポイントのサイドバーから見れるように」）。
   //   ふつうはアポを取った人の Gmail から自動で送ってある。送れずに下書きになったものは、送ったかをサーバーが Gmail を見て返す（/api/mccall/apos の mail）
   const mailIco = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/></svg>';
+  // 「送る」「対応済にする」（2026-12-03 福井さん）：先方へ何も出ていないアポ（送れなかった・下書きが消された）は、これからの商談ならカードから送れる。
+  //   手で送った・ほかの方法で伝えたなら「対応済にする」で赤い表示を消す。押せるのは取った本人・担当の FS・管理者（canLaunch と同じ決まり）
+  const okIco = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
   function mailLine(a) {
     const m = a.mail; if (!m) return "";
     const to = m.to ? `<small>宛先 ${esc(m.to)}</small>` : "";
+    const sendB = a.canLaunch && (m.state === "ng" || m.state === "gone") && new Date(a.at).getTime() > Date.now() ? `<button type="button" class="mca-sfb" data-amsend="${a.id}">${mailIco}送る</button>` : "";
+    const doneB = a.canLaunch ? `<button type="button" class="mca-sfb" data-amdone="${a.id}">${okIco}対応済にする</button>` : "";
+    const btns = sendB || doneB ? `<span class="mca-mlb">${sendB}${doneB}</span>` : "";
     if (m.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 送信済み（${esc(dayHead(m.at))} ${esc(hhmm(m.at))}）</span>${to}</div>`;
-    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（Gmail に下書きのまま）</span>${to}</div>`;
-    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか確かめてください</small></div>`;
-    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールを送れませんでした</span><small>${esc(m.reason || "")}　アポを取った人の Gmail から手で案内を送ってください</small></div>`;
-    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>下書きを作った人の Google 連携（Gmail の許可）を確かめてください</small></div>`;
+    if (m.state === "manual") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 手動で対応済み</span><small>${esc(m.by || "")}${m.at ? `　${esc(dayHead(m.at))} ${esc(hhmm(m.at))}` : ""}${a.canLaunch ? `　<button type="button" class="mca-mlundo" data-amundo="${a.id}">戻す</button>` : ""}</small></div>`;
+    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（Gmail に下書きのまま）</span>${to}${btns}</div>`;
+    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか確かめてください</small>${btns}</div>`;
+    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールを送れませんでした</span><small>${esc(m.reason || "")}</small>${btns}</div>`;
+    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>下書きを作った人の Google 連携（Gmail の許可）を確かめてください</small>${btns}</div>`;
+  }
+  // 送る前に、送る人・宛先・件名・本文を見せる（先方へ出るメールは取り消せないので）
+  async function sendApoMail(id) {
+    let p; try { p = await post(`/api/mccall/logs/${id}/apo-mail/send`, { dryRun: true }); } catch (e) { toast(e.message); return; }
+    if (!p.to) { toast(`お客様のメールアドレスが見つかりません${p.why ? `（${p.why}）` : ""}。手で送ったら「対応済にする」を押してください`); return; }
+    const rows = [["送る人", `${p.from}（${p.fromEmail}）の Gmail`], ["宛先", p.to], p.cc ? ["CC（担当 FS）", `${p.fsName}（${p.cc}）`] : null, ["件名", p.subject]].filter(Boolean);
+    const stop = !p.google ? `${p.from}さんの Google 連携が無いので送れません（設定 → 外部連携 → Google）` : p.noRoom ? `${p.fsName}さんの会議室 URL（設定 → 登録リンク）が無いので送れません` : "";
+    dialog("案内メールを送る", "先方へ当日の案内を送ります。送ったメールは取り消せません。宛先と中身を確かめてから送ってください。", "送る", async () => {
+      const r = await post(`/api/mccall/logs/${id}/apo-mail/send`, {});
+      toast(`${r.to} に案内メールを送りました`); apoView();
+    }, `<dl class="mca-sfplan">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || "")}</dd>`).join("")}</dl>${stop ? `<p class="mcc-note" style="color:#B4441F">${esc(stop)}</p>` : ""}
+      <pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:280px;overflow:auto;font-family:inherit;font-size:12.5px">${esc(p.bodyText || "")}</pre>`);
+  }
+  async function doneApoMail(id, done, b) {
+    b.disabled = true;
+    try { await post(`/api/mccall/logs/${id}/apo-mail/done`, { done }); toast(done ? "案内メールを対応済みにしました" : "対応済みを戻しました"); apoView(); }
+    catch (e) { toast(e.message); b.disabled = false; }
   }
   // 立ち上げは SF で取り消せないので、先に何を入れるか（dryRun）を見せて、確かめてから立ち上げる
   async function launchApo(id) {
