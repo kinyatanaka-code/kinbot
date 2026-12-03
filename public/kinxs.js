@@ -1806,7 +1806,7 @@ function kh4Pub() {
   //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。見出しの「掲載先一覧へ」だけは掲載先一覧に移る
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
-  const rowsOf = (list, done) => list.map((x) => ({ d: daysOf(done ? x.deliveredOn : bookedOf(x)), x })).sort((a, b) => (b.d ?? -1) - (a.d ?? -1))
+  const rowsOf = (list, done) => list.map((x) => ({ d: daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)), x })).sort((a, b) => (b.d ?? -1) - (a.d ?? -1))
     .map(({ d, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`, open: () => openDetail(x.id) }));
   el.querySelectorAll(".h4-rows [data-h4go]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・受注から長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL, false));
@@ -2793,8 +2793,8 @@ const PL_RANKS = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急�
 function plNoplHtml(list, mode) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
-  const lab = (x, done) => { const d = daysOf(done ? x.deliveredOn : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
-  const byDays = (done) => (a, b) => (daysOf(done ? b.deliveredOn : bookedOf(b)) ?? -1) - (daysOf(done ? a.deliveredOn : bookedOf(a)) ?? -1) || String(a.name).localeCompare(String(b.name), "ja");
+  const lab = (x, done) => { const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
+  const byDays = (done) => (a, b) => (daysOf(done ? (b.delivSheet || b.deliveredOn) : bookedOf(b)) ?? -1) - (daysOf(done ? (a.delivSheet || a.deliveredOn) : bookedOf(a)) ?? -1) || String(a.name).localeCompare(String(b.name), "ja");
   const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered).sort(byDays(false));
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
