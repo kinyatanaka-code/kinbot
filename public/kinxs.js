@@ -64,7 +64,8 @@ function render() {
   sel.innerHTML = `<option value="">CS担当：全員</option>` + css.map((c) => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("") + `<option value="__none" ${cur === "__none" ? "selected" : ""}>CS担当：未定</option>`;
   const q = $("kxQ").value || "";
   // DOC更新管理の対象は、受注商品に「アチコチバース」が入っている会社だけ（2026-11-06 久野さん）
-  const items = d.items.filter((x) => kxIsAchiX(x) && kxTrackOk(x) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
+  //   oVice がまだ契約中の会社も出す（DOC の商品が無くても）（2026-12-03 田中さん）
+  const items = d.items.filter((x) => ((kxIsAchiX(x) && kxTrackOk(x)) || (x.ovice && x.ovice.active && kxTrackGet() !== "SNS")) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
   // KPI（90日以内）
   const near = items.filter((x) => x.left != null && x.left >= -31 && x.left <= d.warnDays && x.rank !== "F");
   const warn = near.filter((x) => x.warn);
@@ -346,7 +347,10 @@ async function loadList() {
 }
 // 商品ラベルの小さな札（DOC＝緑、SNS＝紫）
 const KX_DOC_L = ["空間", "AI"], KX_SNS_L = ["SNS", "Instagram", "配信代行", "動画制作"];
-function kxPlTags(x) { const l = (x.prodLabels || []).map((t) => (t === "インスタ" ? "Instagram" : t)); return (l.length || x.manual) ? `<span class="kx-pltags">${l.map((t) => `<span class="kx-pl ${KX_SNS_L.includes(t) ? "sns" : "doc"}">${esc(t)}</span>`).join("")}${x.manual ? '<span class="kx-pl nosf" title="SFの商談に紐づいていません（モーダルの企業情報で紐づけられます）">SF未連携</span>' : ""}</span>` : ""; }
+//   oVice を使っている会社は oVice のタグ（2026-12-03 田中さん）。受注月から1年を過ぎた会社はうすく（解約あつかい）
+function kxOvTag(x) { const o = x && x.ovice; if (!o) return ""; const ym = (v) => `${v.slice(0, 4)}/${Number(v.slice(5, 7))}`;
+  return `<span class="kx-pl ovice${o.active ? "" : " off"}" title="oVice（受注 ${esc(o.booked)}・${o.active ? `更新月 ${ym(o.renew)}` : "1年を過ぎたので解約あつかい"}）">oVice</span>`; }
+function kxPlTags(x) { const l = (x.prodLabels || []).map((t) => (t === "インスタ" ? "Instagram" : t)); return (l.length || x.manual || x.ovice) ? `<span class="kx-pltags">${l.map((t) => `<span class="kx-pl ${KX_SNS_L.includes(t) ? "sns" : "doc"}">${esc(t)}</span>`).join("")}${kxOvTag(x)}${x.manual ? '<span class="kx-pl nosf" title="SFの商談に紐づいていません（モーダルの企業情報で紐づけられます）">SF未連携</span>' : ""}</span>` : ""; }
 // ユーザー一覧・更新管理の「すべて／DOC／SNS」（2026-10-27）
 function kxTrackGet() { try { return localStorage.getItem("kxTrack") || "all"; } catch { return "all"; } }
 function kxTrackSet(v) { try { localStorage.setItem("kxTrack", v); } catch {} }
