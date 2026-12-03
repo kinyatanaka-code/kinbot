@@ -15,7 +15,7 @@
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
-import { getUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
+import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
@@ -4798,7 +4798,31 @@ export function registerMcCall(app, deps) {
   }
   app.get("/api/mccall/apo-mail-settings", guard(async (req, res) => {
     res.json({ ok: true, mode: "send", admin: isAdmin(req),
-      google: await googleConnected(me(req)).catch(() => false), sample: await apoMailSample(req, String(req.query.fs || "")) });
+      google: await googleConnected(me(req)).catch(() => false), sample: await apoMailSample(req, String(req.query.fs || "")),
+      rooms: isAdmin(req) ? await fsRooms() : null });
+  }));
+  // ---- FS の会議室 URL を管理者が代わりに入れる（2026-12-03 福井さん「送れるようにして」）----
+  //   案内メールは担当 FS の会議室 URL（設定 → 登録リンク＝myZoomLink）が無いと送らない（URL の無い案内を先方に出さないため）。
+  //   FS が自分で入れていないと、その FS のアポはいつも止まるので、管理者が FS から聞いた URL を代わりに入れられるようにする。
+  //   入れられるのは MOCHICA の FS（クローザー）と顧客リストの担当だけ。kinbot のほかの画面（スマートリンクなど）も同じ URL を使う
+  async function fsRooms() {
+    const all = [...await mcClosers().catch(() => []), ...await csClosers().catch(() => [])];
+    const seen = new Set(), out = [];
+    for (const c of all) { if (!c.email || seen.has(c.email)) continue; seen.add(c.email); out.push({ email: c.email, name: c.name, url: await roomOf(c.email) }); }
+    return out;
+  }
+  // カレンダーの招待からコピーすると Google の転送の URL（google.com/url?q=…）になっていることがあるので、中の Zoom の URL を取り出す
+  const zoomUrlOf = (s) => { let u = String(s || "").trim(); try { const x = new URL(u); if (/(^|\.)google\.[a-z.]+$/.test(x.hostname) && x.searchParams.get("q")) u = x.searchParams.get("q").trim(); } catch {} return u; };
+  app.put("/api/mccall/fs-room", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "FS の会議室 URL を代わりに入れられるのは管理者だけです。本人が 設定 → 登録リンク で入れてください" });
+    const email = String((req.body && req.body.email) || "").trim().toLowerCase(), url = zoomUrlOf(req.body && req.body.url).slice(0, 500);
+    const fs = (await fsRooms()).find((c) => c.email === email);
+    if (!fs) return res.status(400).json({ error: "MOCHICA の FS（クローザー）ではありません。メンバー管理で役割を確かめてください" });
+    let ok = false; try { const x = new URL(url); ok = x.protocol === "https:" && /(^|\.)zoom\.us$/.test(x.hostname); } catch {}
+    if (!ok) return res.status(400).json({ error: "Zoom の URL（https://〜zoom.us/j/〜）を入れてください" });
+    await saveUserSettings(email, { myZoomLink: url });
+    console.log(`[mccall] FS の会議室 URL を管理者が入れた：${fs.name}（${me(req)}）${fs.url ? " ※前の URL を置きかえ" : ""}`);
+    res.json({ ok: true, email, url, replaced: !!fs.url });
   }));
   // 自分あてにだけ送る（先方には送らない）。件名の頭に【テスト】
   app.post("/api/mccall/apo-mail-test", guard(async (req, res) => {

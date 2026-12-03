@@ -2259,6 +2259,16 @@
   // ---- アポの当日の案内メール（2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」）----
   //   見本（自分が取ったアポとして作る）を見て、自分あてにテスト送信できる。
   //   送り方はいつも「取った人の Gmail から自動で送る」（2026-12-03 福井さん「FS に下書きを作成する必要はありません」で切り替えをなくした）
+  // FS ごとの会議室 URL の欄（管理者にだけサーバーが rooms を返す）。未登録の FS を上に出して、すぐ気づけるようにする
+  function roomsHtml(rooms) {
+    if (!rooms || !rooms.length) return "";
+    const list = [...rooms].sort((a, b) => (a.url ? 1 : 0) - (b.url ? 1 : 0));
+    return `<div class="mcc-field">FS の会議室 URL（設定 → 登録リンク）<p class="mcc-note" style="margin:2px 0 6px">これが無い FS のアポは、案内メールを送れません。FS から聞いた Zoom の URL を入れてください（カレンダーの招待からコピーした URL でも大丈夫です）。</p>
+      <div style="display:grid;gap:6px">${list.map((r) => `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <span style="min-width:7em;font-weight:700;${r.url ? "" : "color:#B4441F"}">${esc(r.name)}${r.url ? "" : "（未登録）"}</span>
+        <input class="mcc-sel" data-amroomv="${esc(r.email)}" value="${esc(r.url || "")}" placeholder="https://us02web.zoom.us/j/…" autocomplete="off" style="flex:1;min-width:200px;max-width:none" />
+        <button type="button" class="mca-sfb" data-amroom="${esc(r.email)}">入れる</button></div>`).join("")}</div></div>`;
+  }
   async function apoMailDialog(fsEmail = "") {
     let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }
     const sm = c.sample || {};
@@ -2268,7 +2278,14 @@
       <div class="mcc-field">件名<div style="border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px">${esc(sm.subject || "")}</div></div>
       <div class="mcc-field">本文<pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:320px;overflow:auto;font-family:inherit;font-size:13px">${esc(sm.bodyText || "")}</pre></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="mcc-btn" id="mccAmSig">自分の署名・名乗り</button>
-        <button type="button" class="mcc-btn" id="mccAmTest"${c.google ? "" : " disabled"}>自分あてにテスト送信</button>${c.google ? "" : '<span class="mcc-note">Google 連携が無いので送れません</span>'}</div></div>`);
+        <button type="button" class="mcc-btn" id="mccAmTest"${c.google ? "" : " disabled"}>自分あてにテスト送信</button>${c.google ? "" : '<span class="mcc-note">Google 連携が無いので送れません</span>'}</div>
+      ${roomsHtml(c.rooms)}</div>`);
+    // FS の会議室 URL（管理者だけ。2026-12-03）：URL が無い FS のアポは案内メールを送れないので、FS から聞いた URL を代わりに入れる
+    w.querySelectorAll("[data-amroom]").forEach((b) => b.addEventListener("click", async () => {
+      const inp = w.querySelector(`input[data-amroomv="${b.dataset.amroom}"]`); b.disabled = true;
+      try { await api("/api/mccall/fs-room", { method: "PUT", body: JSON.stringify({ email: b.dataset.amroom, url: inp.value }) }); toast("会議室 URL を入れました"); reopen(); }
+      catch (err) { toast(err.message); b.disabled = false; }
+    }));
     const reopen = () => { const fs = w.querySelector("#mccAmFs").value; w.querySelector("[data-x]").click(); apoMailDialog(fs); };
     w.querySelector("#mccAmFs").addEventListener("change", reopen);
     w.querySelector("#mccAmSig").addEventListener("click", () => senderDialog(reopen));

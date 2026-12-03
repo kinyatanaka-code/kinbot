@@ -63,3 +63,23 @@ import { perf, rowsOf } from "./mcperf.mjs";
   assert.doesNotMatch(done, /gmailSend|apoUrlSend/, "対応済みは先方へ何も送らない");
   console.log("ok あとから送る・対応済みの決まり");
 }
+
+// ---- FS の会議室 URL を管理者が代わりに入れる（2026-12-03 福井さん「送れるようにして」）----
+//   ・管理者だけ・MOCHICA の FS だけ・Zoom の URL だけ（https で zoom.us）・カレンダーからコピーした Google の転送 URL は中身を取り出す
+{
+  const line = src.split("\n").find((l) => l.includes("const zoomUrlOf = "));
+  const zoomUrlOf = new Function(`${line.trim()} return zoomUrlOf;`)();
+  const real = "https://us02web.zoom.us/j/3621710421?pwd=abc";
+  assert.equal(zoomUrlOf(real), real);
+  assert.equal(zoomUrlOf(`https://www.google.com/url?q=${encodeURIComponent(real)}&sa=D&source=calendar`), real, "Google の転送 URL から中身を取り出す");
+  assert.equal(zoomUrlOf("  " + real + " "), real);
+  const put = src.slice(src.indexOf('app.put("/api/mccall/fs-room"'), src.indexOf('app.put("/api/mccall/fs-room"') + 1500);
+  assert.match(put, /if \(!isAdmin\(req\)\) return res\.status\(403\)/, "管理者だけ");
+  assert.match(put, /\(await fsRooms\(\)\)\.find\(\(c\) => c\.email === email\)/, "MOCHICA の FS だけ");
+  assert.match(put, /x\.protocol === "https:" && \/\(\^\|\\.\)zoom\\.us\$\/\.test\(x\.hostname\)/, "Zoom の URL だけ");
+  assert.match(put, /saveUserSettings\(email, \{ myZoomLink: url \}\)/, "設定 → 登録リンクと同じところに入れる");
+  const get = src.slice(src.indexOf('app.get("/api/mccall/apo-mail-settings"'), src.indexOf('app.get("/api/mccall/apo-mail-settings"') + 400);
+  assert.match(get, /rooms: isAdmin\(req\) \? await fsRooms\(\) : null/, "会議室 URL の一覧は管理者にだけ返す");
+  await perf("Zoom の URL の取り出し 1000回", () => rowsOf(1000, (k) => zoomUrlOf(`https://www.google.com/url?q=${encodeURIComponent(real + k)}`)), { ms: 50 });
+  console.log("ok FS の会議室 URL は管理者だけ・Zoom の URL だけ・転送 URL を直す");
+}
