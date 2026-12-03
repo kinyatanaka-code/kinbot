@@ -65,7 +65,7 @@ function render() {
   const q = $("kxQ").value || "";
   // DOC更新管理の対象は、受注商品に「アチコチバース」が入っている会社だけ（2026-11-06 久野さん）
   //   oVice がまだ契約中の会社も出す（DOC の商品が無くても）（2026-12-03 田中さん）
-  const items = d.items.filter((x) => ((kxIsAchiX(x) && kxTrackOk(x)) || (x.ovice && x.ovice.active && kxTrackGet() !== "SNS")) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
+  const items = d.items.filter((x) => (kxTrackGet() === "oVice" ? kxTrackOk(x) : ((kxIsAchiX(x) && kxTrackOk(x)) || (x.ovice && x.ovice.active && kxTrackGet() !== "SNS"))) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
   // KPI（90日以内）
   const near = items.filter((x) => x.left != null && x.left >= -31 && x.left <= d.warnDays && x.rank !== "F");
   const warn = near.filter((x) => x.warn);
@@ -359,10 +359,11 @@ function kxChanGet() { try { return localStorage.getItem("kxChan") || "all"; } c
 function kxChanSet(v) { try { localStorage.setItem("kxChan", v); } catch {} }
 function kxInitGet() { try { return localStorage.getItem("kxInit") || "all"; } catch { return "all"; } }
 function kxInitSet(v) { try { localStorage.setItem("kxInit", v); } catch {} }
-function kxTrackOk(x) { const t = kxTrackGet(); if (t === "DOC") { const c = kxChanGet(), ii = kxInitGet(); return kxHasDoc(x) && (c === "all" || x.channel === c) && (ii === "all" || (ii === "yes" ? x.initFee === true : x.initFee === false)); } return t === "SNS" ? kxHasSns(x) : true; }
+function kxTrackOk(x) { const t = kxTrackGet(); if (t === "DOC") { const c = kxChanGet(), ii = kxInitGet(); return kxHasDoc(x) && (c === "all" || x.channel === c) && (ii === "all" || (ii === "yes" ? x.initFee === true : x.initFee === false)); } if (t === "oVice") return !!(x && x.ovice && x.ovice.active);   // oVice で絞る（契約中＝受注月から1年以内）（2026-12-03 田中さん）
+  return t === "SNS" ? kxHasSns(x) : true; }
 function kxTrackSeg(onChange) {
   const t = kxTrackGet(), c = kxChanGet();
-  const html = `<div class="kx-seg kx-trackseg" role="tablist">${[["all", "すべて"], ["DOC", "DOC"], ["SNS", "SNS"]].map(([k, l]) => `<button type="button" class="${t === k ? "on" : ""}" data-kxtrack="${k}">${l}</button>`).join("")}</div>${t === "DOC" ? `<div class="kx-seg kx-trackseg kx-chanseg" role="tablist" title="販売区分">${(() => { const src = (typeof lsData !== "undefined" && lsData && lsData.items) ? lsData.items.filter((x) => !x.archived && kxHasDoc(x)) : null;
+  const html = `<div class="kx-seg kx-trackseg" role="tablist">${[["all", "すべて"], ["DOC", "DOC"], ["SNS", "SNS"], ["oVice", "oVice"]].map(([k, l]) => `<button type="button" class="${t === k ? "on" : ""}" data-kxtrack="${k}">${l}</button>`).join("")}</div>${t === "DOC" ? `<div class="kx-seg kx-trackseg kx-chanseg" role="tablist" title="販売区分">${(() => { const src = (typeof lsData !== "undefined" && lsData && lsData.items) ? lsData.items.filter((x) => !x.archived && kxHasDoc(x)) : null;
       return [["all", "すべて"], ["直販", "直販"], ["PS", "PS"]].map(([k, l]) => `<button type="button" class="${c === k ? "on" : ""}" data-kxchan="${k}">${l}${src ? `<small style="margin-left:3px;opacity:.75">${k === "all" ? src.length : src.filter((x) => x.channel === k).length}</small>` : ""}</button>`).join(""); })()}</div>
       <div class="kx-seg kx-trackseg kx-chanseg" role="tablist" title="初期費用">${(() => { const ii = kxInitGet(); const src = (typeof lsData !== "undefined" && lsData && lsData.items) ? lsData.items.filter((x) => !x.archived && kxHasDoc(x) && (c === "all" || x.channel === c)) : null;
         return [["all", "初期：すべて"], ["yes", "初期あり"], ["no", "初期なし"]].map(([k, l]) => `<button type="button" class="${ii === k ? "on" : ""}" data-kxinit="${k}">${l}${src ? `<small style="margin-left:3px;opacity:.75">${k === "all" ? src.length : src.filter((x) => x.initFee === (k === "yes")).length}</small>` : ""}</button>`).join(""); })()}</div>` : ""}`;
