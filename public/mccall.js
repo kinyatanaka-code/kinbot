@@ -2586,20 +2586,22 @@
     }).catch((e) => { tr.innerHTML = `<p class="mcc-note">文字起こしを読めませんでした：${esc(e.message)}（録音は上で聞けます）</p>`; });
   }
   // アポの予定をあとから直す（2026-11-26 福井さん）。カレンダーの今の中身を読んで窓に出し、保存するとアポ獲得者と FS の両方の予定を同じ中身に書き換える
-  async function editApoEvent(logId, onDone) {
+  //   opt.start・opt.replyId・opt.reply：アポイントのタブで先方の返信（日程変更のご連絡）から開いたとき。日時に返信の候補を入れ、返信の本文を上に出す（2026-12-03 福井さん）
+  async function editApoEvent(logId, onDone, opt = {}) {
     let ev;
     try { ev = await api(`/api/mccall/logs/${logId}/apo-event`); } catch (e) { toast(`予定を開けませんでした：${e.message}`); return; }
     const mins = Math.max(15, Math.round((new Date(ev.end) - new Date(ev.start)) / 60e3) || 60);
-    const w = dialog("アポの予定を直す", `保存すると、${ev.where.join("・")}のカレンダーの予定を書き換えます（先方には何も送りません）。日時を変えたときは、担当の FS に Chat で知らせます。`, "保存する", async (w) => {
+    const rq = opt.reply ? `<div class="mca-rpq"><small>先方の返信</small>${esc(String(opt.reply).slice(0, 400))}</div>` : "";
+    const w = dialog(opt.replyId ? "先方のご連絡で日程を変える" : "アポの予定を直す", `保存すると、${ev.where.join("・")}のカレンダーの予定を書き換えます（先方には何も送りません）。日時を変えたときは、担当の FS に Chat で知らせます。`, "保存する", async (w) => {
       const v = (s) => w.querySelector(s).value;
       if (!v("#mccAeAt")) throw new Error("日時を入れてください");
-      const r = await post(`/api/mccall/logs/${logId}/apo-event`, { summary: v("#mccAeSum").trim(), start: new Date(v("#mccAeAt")).toISOString(), minutes: v("#mccAeMin"), description: v("#mccAeBody") });
+      const r = await post(`/api/mccall/logs/${logId}/apo-event`, { summary: v("#mccAeSum").trim(), start: new Date(v("#mccAeAt")).toISOString(), minutes: v("#mccAeMin"), description: v("#mccAeBody"), ...(opt.replyId ? { replyId: opt.replyId } : {}) });
       toast(`予定を直しました（${r.done.join("・")}）${r.fail.length ? `。直せなかった予定：${r.fail.join("・")}` : ""}${r.told ? `。${r.told}` : ""}`);
       if (onDone) onDone();   // アポイントの一覧から直したときは、一覧を読み直す
       if (r.moved && S.d) { const id = S.d.lead.id; S.cache.delete(id); try { const d = await api(`/api/mccall/leads/${id}`); if (S.d && S.d.lead.id === id) { S.d = d; drawRight(); } } catch {} }
-    }, `<div style="display:grid;gap:8px;margin-top:12px">
+    }, `${rq}<div style="display:grid;gap:8px;margin-top:12px">
         <label class="mcc-field">予定名<input id="mccAeSum" value="${esc(ev.summary)}" /></label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><label class="mcc-field" style="flex:1;min-width:200px">日時<input id="mccAeAt" type="datetime-local" value="${esc(toLocalInput(ev.start))}" /></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><label class="mcc-field" style="flex:1;min-width:200px">日時${opt.start ? `<small style="color:#1d9e75">（返信に書かれた日時を入れました。今は ${esc(dayHead(ev.start))} ${esc(hhmm(ev.start))}）</small>` : ""}<input id="mccAeAt" type="datetime-local" value="${esc(toLocalInput(opt.start || ev.start))}" /></label>
         <label class="mcc-field">長さ<select class="mcc-sel" id="mccAeMin">${[30, 45, 60, 90, 120].concat([30, 45, 60, 90, 120].includes(mins) ? [] : [mins]).map((m) => `<option value="${m}"${m === mins ? " selected" : ""}>${m}分</option>`).join("")}</select></label></div>
         <label class="mcc-field">本文<textarea id="mccAeBody" style="min-height:320px">${esc(ev.description)}</textarea></label></div>`);
     w.firstElementChild.classList.add("wide");
@@ -4346,22 +4348,104 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     try { const j = await api(`/api/mccall/apos?days=${APO.days}`); APO.items = j.items || []; APO.fsList = j.fsList || []; }
     catch (e) { box.innerHTML = `<p class="mca-empty">アポを読めませんでした（${esc(e.message)}）。少し待ってから、もう一度アポイントを開いてください。</p>`; return; }
     drawApos();
+    loadReplies();
+  }
+  // ---- 案内メールへの先方の返信（2026-12-03 福井さん）----
+  //   一覧を先に出してから、返信をあとで差し込む（返信はアポを取った人の Gmail を見に行くので、数秒かかることがある）。
+  //   定期処理はしない：タブを開いたとき・アポを読み直したときだけ。サーバーも同じ人の Gmail は3分に1回までしか見ない
+  const RP_KIND = { change: "日程変更のご連絡", resched: "リスケ（日程未定）のご連絡", auto: "自動返信", other: "返信" };
+  const RP_DONE = { change: "日程を変えました", resched: "リスケ失注にしました", seen: "確認済み" };
+  const rpIco = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 8 5 12.5 9.5 17"/><path d="M5.5 12.5H14a5 5 0 0 1 5 5V19"/></svg>';
+  async function loadReplies() {
+    const days = APO.days;
+    try {
+      const j = await api(`/api/mccall/apo-replies?days=${days}`);
+      if (days !== APO.days) return;   // 読んでいる間に期間を変えた
+      APO.replies = new Map(); for (const r of j.items || []) { if (!APO.replies.has(r.logId)) APO.replies.set(r.logId, []); APO.replies.get(r.logId).push(r); }
+      APO.rerrs = j.errs || [];
+    } catch (e) { APO.rerrs = [{ who: "", why: e.message }]; }
+    fillReplies();
+  }
+  const openReplies = (a) => ((APO.replies && APO.replies.get(a.id)) || []).filter((r) => !r.done && !a.lost);
+  // 各カードの返信の欄と、上の「返信 未対応」の札を書き直す（一覧ごと描き直すと、検索欄に打っている途中の字が消えるため、欄だけ）
+  function fillReplies() {
+    const box = $("mcApoBox"); if (!box || APO.mode !== "plan") return;
+    box.querySelectorAll("[data-rps]").forEach((el) => {
+      const a = APO.items.find((x) => String(x.id) === el.dataset.rps); if (!a) return;
+      el.innerHTML = replyHtml(a);
+      el.closest(".mca-card")?.classList.toggle("has-rp", openReplies(a).length > 0);
+    });
+    const n = APO.items.reduce((s, a) => s + openReplies(a).length, 0);
+    if (!n && APO.rpOnly) { APO.rpOnly = false; drawApos(); return; }   // 未対応が無くなったら絞り込みを外す
+    const note = $("mcaRpNote");
+    if (note) note.innerHTML = `${n ? `<button type="button" class="mcc-chip mca-rpchip" id="mcaRpOnly" aria-pressed="${!!APO.rpOnly}">${rpIco}返信 未対応 ${n}件</button>` : ""}${(APO.rerrs || []).length
+      ? `<small class="mca-rperr">返信を確かめられなかった人：${esc(APO.rerrs.map((e) => [e.who, e.why].filter(Boolean).join(" ")).join("・"))}（設定 → 外部連携 → Google で Gmail を許可）</small>` : ""}`;
+    $("mcaRpOnly")?.addEventListener("click", () => { APO.rpOnly = !APO.rpOnly; drawApos(); });
+    box.querySelectorAll("[data-rpch]").forEach((b) => b.addEventListener("click", () => { const { a, r } = rpOf(b.dataset.rpch); if (!a) return; const c = b.dataset.i != null ? r.cands[+b.dataset.i] : null; editApoEvent(a.id, apoView, { start: c ? c.at : "", replyId: r.id, reply: r.text }); }));
+    box.querySelectorAll("[data-rplose]").forEach((b) => b.addEventListener("click", () => { const { a, r } = rpOf(b.dataset.rplose); if (a) loseApo(a, r); }));
+    box.querySelectorAll("[data-rpseen]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await post(`/api/mccall/apo-replies/${b.dataset.rpseen}/done`, { how: b.dataset.how ?? "seen" }); const { r } = rpOf(b.dataset.rpseen); if (r) { r.done = b.dataset.how === "" ? "" : "seen"; r.doneBy = "あなた"; r.doneAt = new Date().toISOString(); } fillReplies(); }
+      catch (e) { b.disabled = false; toast(e.message); }
+    }));
+  }
+  function rpOf(id) {
+    for (const [logId, rs] of APO.replies || []) { const r = rs.find((x) => String(x.id) === String(id)); if (r) return { a: APO.items.find((x) => x.id === logId), r }; }
+    return {};
+  }
+  function replyHtml(a) {
+    const rs = (APO.replies && APO.replies.get(a.id)) || []; if (!rs.length) return "";
+    return rs.map((r) => {
+      const open = !r.done && !a.lost;
+      const head = `<div class="mca-rph">${rpIco}<b>先方から返信</b><span class="k k-${esc(r.kind)}">${esc(RP_KIND[r.kind] || "返信")}</span><small>${esc(r.from)}　${esc(dayHead(r.at))} ${esc(hhmm(r.at))}</small></div>`;
+      const short = r.text.length > 160 ? `${r.text.slice(0, 160)}…` : r.text;
+      const body = `<div class="mca-rpx">${esc(short)}</div>${r.text.length > 160 || r.gmail ? `<details class="mca-rpd"><summary>全文${r.gmail ? "・Gmail" : ""}</summary><div class="mca-rpt">${esc(r.text)}</div>${r.gmail ? `<a href="${esc(r.gmail)}" target="_blank" rel="noopener">Gmail で開く</a>` : ""}</details>` : ""}`;
+      if (!open) return `<div class="mca-rp done">${head}${body}<div class="mca-rpdone">${esc(a.lost && !r.done ? "このアポはリスケ失注にしてあります" : `${RP_DONE[r.done] || "対応済み"}${r.doneBy ? `（${r.doneBy}${r.doneAt ? ` ${dayHead(r.doneAt)}` : ""}）` : ""}`)}${r.done === "seen" ? `<button type="button" class="mca-rpb sm" data-rpseen="${r.id}" data-how="">未対応に戻す</button>` : ""}</div></div>`;
+      // ボタンは、見立てに合うものを先に・色を付けて（決めるのは人。見立てが違っても、ほかのボタンで進められる）
+      const cands = (r.cands || []).slice(0, 3);
+      const ch = a.canEdit ? (cands.length ? cands.map((c, i) => `<button type="button" class="mca-rpb${r.kind === "change" ? " go" : ""}" data-rpch="${r.id}" data-i="${i}" title="返信の「${esc(c.text)}」">${esc(dayHead(c.at))}${c.hasTime ? ` ${esc(hhmm(c.at))}` : ""} に変える</button>`).join("")
+        : `<button type="button" class="mca-rpb${r.kind === "change" ? " go" : ""}" data-rpch="${r.id}">日程を変える</button>`) : "";
+      const lose = a.canLose ? `<button type="button" class="mca-rpb${r.kind === "resched" ? " ng" : ""}" data-rplose="${r.id}">リスケ失注にする</button>` : "";
+      return `<div class="mca-rp k-${esc(r.kind)}">${head}${body}<div class="mca-rpbtns">${ch}${lose}<button type="button" class="mca-rpb" data-rpseen="${r.id}">確認した</button></div></div>`;
+    }).join("");
+  }
+  // リスケ失注：SF の商談を失注（理由はリスケ）にし、カレンダーの予定を消して FS に知らせる（server/mcaporeply.js）。
+  //   SF に断られたら、SF で手で失注にしてから「SF は手で失注にした」で kinbot の側だけを進められる
+  //   sfErr：SF に断られた理由（2回目の窓に出す。この窓では SF を変えない）
+  function loseApo(a, r, sfErr = "") {
+    const skipSf = !!sfErr;
+    const html = `<p class="mcc-note">${esc(a.company || "")}　${esc(dayHead(a.at))} ${esc(hhmm(a.at))}${a.fs ? `　FS ${esc(a.fs)}` : ""}</p>${r ? `<div class="mca-rpq"><small>先方の返信</small>${esc(r.text.slice(0, 400))}</div>` : ""}`
+      + (skipSf ? `<p class="mcc-note" style="color:#B4441F">${esc(sfErr)}</p>` : "");
+    const body = skipSf ? "SF は変えずに、kinbot のアポをリスケ失注にします。カレンダーの予定（アポを取った人と FS）を消して、FS に Chat で知らせます。お客様には何も送りません。"
+      : "SF の商談を失注（失注理由：初回商談リスケ）にし、カレンダーの予定（アポを取った人と FS）を消して、FS に Chat で知らせます。お客様には何も送りません。SF の失注と消した予定は kinbot から戻せません。";
+    dialog(skipSf ? "SF を失注にできませんでした" : "リスケ失注にする", body, skipSf ? "SF は手で失注にした（kinbot だけ進める）" : "リスケ失注にする", async () => {
+      try {
+        const j = await post(`/api/mccall/logs/${a.id}/apo-lose`, { replyId: r ? r.id : null, skipSf });
+        toast([j.note, j.told, ...(j.warn || [])].filter(Boolean).join("。"));
+        apoView();
+      } catch (e) {
+        // SF に断られたら、理由を出した2つ目の窓に切り替える（kinbot の側はまだ何も変えていない）
+        if (e.data && e.data.sfFailed && !skipSf) { setTimeout(() => loseApo(a, r, e.message), 0); return; }
+        throw e;
+      }
+    }, html);
   }
   function drawApos() {
     const box = $("mcApoBox"); if (!box) return;
     const others = APO.items.some((a) => !a.mine && !a.fsMine);
     const q = APO.q.trim().toLowerCase();
-    const list = APO.items.filter((a) => (!APO.mine || a.mine || a.fsMine) && (!q || `${a.company} ${a.person} ${a.email} ${a.setter} ${a.fs} ${a.list}`.toLowerCase().includes(q)));
+    const list = APO.items.filter((a) => (!APO.mine || a.mine || a.fsMine) && (!APO.rpOnly || openReplies(a).length) && (!q || `${a.company} ${a.person} ${a.email} ${a.setter} ${a.fs} ${a.list}`.toLowerCase().includes(q)));
     const t0 = new Date(); t0.setHours(0, 0, 0, 0);
     const up = list.filter((a) => new Date(a.at) >= t0), past = list.filter((a) => new Date(a.at) < t0).reverse();
     const ico = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17M10 15.5l4.5-4.5 1.5 1.5-4.5 4.5H10z"/></svg>';
-    const card = (a, past) => `<div class="mca-card${past ? " past" : ""}">
+    const card = (a, past) => `<div class="mca-card${past || a.lost ? " past" : ""}${openReplies(a).length ? " has-rp" : ""}">
         <div class="mca-at"><b>${esc(dayHead(a.at))}</b><span>${esc(hhmm(a.at))}</span></div>
         <div class="mca-body"><div class="mca-co" title="${esc(a.company)}">${esc(a.company || "会社名なし")}</div>
           <div class="mca-sub">${[a.person && `${a.person} 様`, a.email, a.phone].filter(Boolean).map(esc).join("　") || "担当者名なし"}</div>
-          <div class="mca-meta"><span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
+          <div class="mca-meta">${a.lost ? `<span class="lost" title="${esc(`${a.lost.by} が ${dayHead(a.lost.at)} にリスケ失注${a.lost.sf ? "（SF の商談も失注）" : ""}`)}">${esc(a.lost.why)}</span>` : ""}<span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
           ${mailLine(a)}
+          <div class="mca-rps" data-rps="${a.id}">${replyHtml(a)}</div>
           ${a.imp ? `<div class="mca-imp">担当者の印象：${esc(a.imp)}</div>` : ""}
           ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}
           ${a.rec ? `<button type="button" class="mca-recb" data-arec="${a.id}" title="アポになった通話の録音と文字起こしを開く">${recIco}通話の録音を聞く</button>` : ""}</div>
@@ -4373,6 +4457,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         <input class="mca-q" id="mcaQ" type="search" placeholder="会社・担当・獲得者・FS・リストで探す" value="${esc(APO.q)}" autocomplete="off" />
         ${others ? `<button type="button" class="mcc-chip" id="mcaMine" aria-pressed="${APO.mine}">自分のアポだけ</button>` : ""}
         <span class="mca-empty" style="padding:0">終わったアポ：</span>${[30, 90, 365].map((d) => `<button type="button" class="mcc-chip" data-days="${d}" aria-pressed="${APO.days === d}">${d === 365 ? "1年" : `${d}日`}</button>`).join("")}
+        <span id="mcaRpNote" class="mca-rpnote"></span>
       </div>
       <div class="mca-h">これからのアポ<small>${up.length}件</small></div>
       ${up.length ? upHtml : `<p class="mca-empty">これからのアポはありません。MOCHICALL で「担当者接触：アポ獲得」を記録すると、ここに出ます。</p>`}
@@ -4391,6 +4476,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
     box.querySelectorAll("[data-arec]").forEach((b) => b.addEventListener("click", () => { const a = APO.items.find((x) => String(x.id) === b.dataset.arec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
     bindApoModes(box);
+    fillReplies();   // 返信の欄のボタンと、上の「返信 未対応」の札
   }
   // ---- アポの録音の一覧（2026-12-01 福井さん・第6段 Item 23）----
   //   アポになった通話だけを新しい順に並べ、人（アポ獲得者）・チーム・日付・リストで絞る。録音と文字起こしはその場で開き、記録の中身（印象・ヒアリング・メモ）も見られる。

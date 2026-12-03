@@ -65,6 +65,7 @@ import { registerMcPrefs } from "./mcprefs.js";   // リスト管理の表示項
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
+import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
 import { registerMcFacts, factsForLead } from "./mcfacts.js";   // 会社の項目を1か所にまとめる（2026-12-01 第5段。ASUMO の移植とまとめる）
@@ -340,6 +341,7 @@ async function ensure() {
     // 施策（リスト×トーク）・企業調査・録音の読み取り・折り返しの着信（2026-11-20 福井さん）。mcplay.js
     await ensurePlay(q);
     await ensureMcRec(q);
+    await ensureMcApoReply(q);   // アポの案内メールへの先方の返信（2026-12-03）
     // 受付ブロックを終わりにする前（2026-11-26 より前）に記録して、残ったままの会社を終わりにする（2026-11-26 福井さん「もうかけない（お断りと同じ）」）。
     //   ①MOCHICALL で受付ブロックにしたもの（人が掛け直しの時刻を選んだものは残す）
     //   ②BALES で受付ブロックになり、自動の掛け直しが入ったもの（次の時刻が BALES から入れたもののときだけ。そのあと MOCHICALL で記録していれば触らない）
@@ -5946,6 +5948,8 @@ export function registerMcCall(app, deps) {
     if (g.sf_launch && g.sf_launch.ok) return { ...g.sf_launch, done: true };
     const f = g.apo_flow || {};
     const auto = !by;
+    // リスケ失注にしたアポは、30分後の自動の立ち上げをしない（失注にしたあとで、進んでいる商談ができてしまうため。2026-12-03）
+    if (auto && f.lost) return { ok: false, skip: true, reason: "リスケ失注にしたアポなので、自動では立ち上げません" };
     const save = async (r) => {
       if (!dryRun) await P().query(`UPDATE mc_call_logs SET sf_launch=$2 WHERE id=$1`, [logId, { ...r, at: new Date().toISOString(), by: by || "auto", tries: ((g.sf_launch && g.sf_launch.tries) || 0) + 1 }]).catch(() => {});
       return r;
@@ -6168,7 +6172,10 @@ export function registerMcCall(app, deps) {
         // 通話の録音（FS が商談の前に聞けるように、札から開く）と担当者の印象（2026-12-01 第6段）。伏せたリストでも、取った本人と担当 FS は聞ける（mcblind.js）
         rec: !!(g.rec && g.rec.recId) && recAllowed({ blind: blindOn(g, viewer), caller, fsEmail: (f.fs && f.fs.email) || "", u }), imp: impText(g.imp),
         // 予定を直せるのは、kinbot が予定を作れたアポで、アポを取った本人・担当の FS・管理者だけ（apoEvLoad と同じ決まり）
-        canEdit: !!((f.isEv && f.isEv.ok) || (f.fsEv && f.fsEv.ok)) && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
+        canEdit: !f.lost && !!((f.isEv && f.isEv.ok) || (f.fsEv && f.fsEv.ok)) && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
+        // リスケ失注（2026-12-03 福井さん。server/mcaporeply.js）。押せる人は予定を直せる人と同じ
+        lost: f.lost ? { at: f.lost.at, by: names.get(f.lost.by) || f.lost.by || "", why: f.lost.why || "リスケ失注", sf: !!(f.lost.sf && f.lost.sf.ok) } : null,
+        canLose: !f.lost && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
         // 「立ち上げる」を押せるのは、アポを取った本人・担当の FS・管理者だけ（/api/mccall/logs/:id/sf-launch と同じ決まり）
         sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req), mail: mails[i] };
     }) });
@@ -6271,14 +6278,19 @@ export function registerMcCall(app, deps) {
     if (moved) await P().query(`UPDATE mc_call_logs SET apo_at=$2, apo_flow = jsonb_set(COALESCE(apo_flow,'{}'::jsonb), '{moved}',
         COALESCE(CASE WHEN jsonb_typeof(apo_flow->'moved') = 'array' THEN apo_flow->'moved' END, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('from', $3::text, 'to', $2::text, 'at', now(), 'by', $4::text)))
       WHERE id=$1`, [r.g.id, start.toISOString(), r.g.apo_at ? new Date(r.g.apo_at).toISOString() : null, me(req)]).catch(() => {});
+    // アポイントのタブで、先方の返信（日程変更のご連絡）から開いて直したとき（2026-12-03 福井さん「日程変更の場合はアポイントの日程を変更して、FS に通知」）。
+    //   返信を「日程を変更した」にして、知らせの文に先方からのご連絡で変えたことを書く
+    const viaReply = moved && b.replyId ? await markReplyDone(b.replyId, r.g.id, "change", me(req)) : false;
     // 日時を変えたら担当の FS に知らせる（直したのが FS 本人なら送らない）
     let told = "";
     if (moved && r.f.fs && r.f.fs.email && r.f.fs.email !== me(req)) {
-      const n = await notifyPerson(r.f.fs.email, `🔁 *アポの日時が変わりました（MOCHICALL）*\n　${summary}\n🕐 ${r.g.apo_at ? `${dayText(r.g.apo_at)} → ` : ""}${dayText(start)}〜${hhmm(end)}\nカレンダーの予定も書き換えています。${r.f.mail && r.f.mail.sent ? "\n✉️ 先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください。" : r.f.mail && r.f.mail.ok ? "\n✉️ 先方への案内メール（下書き）は前の日時のままです。送る前に日時を直してください（送ったあとなら、新しい日時をご連絡ください）。" : ""}`).catch(() => null);
+      const mailNote = viaReply && r.f.mail && r.f.mail.sent ? "\n✉️ 新しい日時は先方からのご提案です。案内メールの Zoom の URL はそのまま使えます（先方の返信はアポを取った人の Gmail に届いています。確定のご返信がまだなら、お願いします）。"
+        : r.f.mail && r.f.mail.sent ? "\n✉️ 先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください。" : r.f.mail && r.f.mail.ok ? "\n✉️ 先方への案内メール（下書き）は前の日時のままです。送る前に日時を直してください（送ったあとなら、新しい日時をご連絡ください）。" : "";
+      const n = await notifyPerson(r.f.fs.email, `🔁 *アポの日時が変わりました（MOCHICALL）*${viaReply ? "\n📩 先方からメールで日程変更のご連絡があり、日時を変えました" : ""}\n　${summary}\n🕐 ${r.g.apo_at ? `${dayText(r.g.apo_at)} → ` : ""}${dayText(start)}〜${hhmm(end)}\nカレンダーの予定も書き換えています。${mailNote}`).catch(() => null);
       told = n && n.ok ? `${r.f.fs.name}さんに日時の変更を知らせました` : `${r.f.fs.name}さんに Chat で知らせられませんでした。直接伝えてください`;
     }
     // 案内メールを送ったあとに日時を変えたら、直した本人にも先方への連絡を頼む（先方の手元のメールは前の日時のままなので）
-    if (moved && r.f.mail && r.f.mail.sent) told = [told, "先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください"].filter(Boolean).join("。");
+    if (moved && r.f.mail && r.f.mail.sent) told = [told, viaReply ? "先方へ新しい日時の確定のご返信をお願いします（案内メールの URL はそのまま使えます）" : "先方への案内メールは前の日時で送っています。新しい日時を先方にご連絡ください"].filter(Boolean).join("。");
     console.log(`[mccall] アポの予定を直した：記録 ${r.g.id} ${dayText(start)} by ${me(req)} 書けた ${done.join("・")}${fail.length ? ` 書けない ${fail.join("・")}` : ""}`);
     res.json({ ok: true, done, fail, moved, told });
   }));
@@ -6395,6 +6407,8 @@ export function registerMcCall(app, deps) {
   }
   registerMcEdit(app, { P, guard, isAdmin, me, sfActor, nameMap, REACH, outcomeLabel, AUTO_RETRY, FINAL, NEED_CHOICES, REJECT_REASONS, GATE_REASONS,
     afterApo, undoApo, launchLater, sfWrite, sfLeadFill, taskFields, undoFills, undoStage, nextDefault, dayText, hhmm });
+  // アポの案内メールへの先方の返信をアポイントのタブに出す・リスケ失注（2026-12-03 福井さん）。中身は server/mcaporeply.js
+  registerMcApoReply(app, { guard, isAdmin, me, sfActor, sfLaunch, nameMap, dayText });
   registerMcBulkFix(app, { adminOnly, me, sfActor, nameMap, balesMain, todayOwnerOf, mochicaSet, isMcIntern, statusPicklist, stageValues, recycle, sfForget: (id) => _sfCur.delete(id) });
   registerMcTidy(app, { adminOnly, me, nameMap });
 }
