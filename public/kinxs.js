@@ -368,6 +368,9 @@ function kxTrackSeg(onChange) {
 }
 const kxHasSns = (x) => (x.prodLabels || []).some((t) => KX_SNS_L.includes(t));
 // 納品前の会社か（2026-11-17 田中さん「納品前の企業はタグ付けてほしい」）。納品＝検収書を回収した（または前からの契約）。解約・キャンセルの会社は付けない
+//   納品一覧の M列（納品予定日）がまだ先の会社は、納品済みでも「オンボーディング中」に入れる（2026-12-03 田中さん「納品予定はオンボーディングにいれてほしい」）
+const kxPubFut = (x) => !!(x && x.delivSheet && x.delivSheet > new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
+const kxPubDone = (x) => !!(x && x.delivered && !kxPubFut(x));
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
@@ -1797,8 +1800,8 @@ function kh4Pub() {
   const el = $("kh4Pub"); if (!el || !lsData) return;
   const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
   const me = kxSurname(window.__kxMe || "") || "";
-  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || x.publishedOn || x.label === "利用中") && x.delivered && (!scopeMe || !me || kxSurname(x.cs) === me));
-  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && kxPreDeliv(x) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
+  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || x.publishedOn || x.label === "利用中") && kxPubDone(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
+  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (kxPreDeliv(x) || (kxPubFut(x) && (x.noPlace || x.publishedOn || x.label === "利用中"))) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
   const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
   el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
     <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
@@ -1807,7 +1810,7 @@ function kh4Pub() {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   const rowsOf = (list, done) => list.map((x) => ({ d: daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)), x })).sort((a, b) => (b.d ?? -1) - (a.d ?? -1))
-    .map(({ d, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`, open: () => openDetail(x.id) }));
+    .map(({ d, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: kxPubFut(x) ? `納品予定 ${Number(x.delivSheet.slice(5, 7))}/${Number(x.delivSheet.slice(8, 10))}` : d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`, open: () => openDetail(x.id) }));
   el.querySelectorAll(".h4-rows [data-h4go]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・受注から長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL, false));
     const k = b.dataset.h4rk || "", l = (by.find((r) => r[0] === k) || [])[1] || "";
@@ -2799,10 +2802,10 @@ function plNoplHtml(list, mode) {
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   //   納品一覧の M列がまだ先の日付なら「納品予定 ○/○」と出す（日数は数えない・段のいちばん下へ）
   const futOf = (x) => { const d0 = x.delivSheet || ""; return d0 && d0 > new Date(now + 9 * 3600000).toISOString().slice(0, 10) ? d0 : ""; };
-  const lab = (x, done) => { const f = done && futOf(x); if (f) return `納品予定 ${Number(f.slice(5, 7))}/${Number(f.slice(8, 10))}`; const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
+  const lab = (x, done) => { const f = futOf(x); if (f) return `納品予定 ${Number(f.slice(5, 7))}/${Number(f.slice(8, 10))}`; const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
   const dd = (x, done) => (done && futOf(x) ? -1 : (daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)) ?? -1));
   const byDays = (done) => (a, b) => dd(b, done) - dd(a, done) || String(a.name).localeCompare(String(b.name), "ja");
-  const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered).sort(byDays(false));
+  const done = list.filter(kxPubDone), pre = list.filter((x) => !kxPubDone(x)).sort(byDays(false));
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
       <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
@@ -2848,7 +2851,7 @@ async function renderPub() {
     //   「その他」はいちばん後ろ（2026-12-02 皆葉さん「その他は一番うしろでいいな」）。ほかは社数の多い順
     const cntList = [...cnt.entries()].sort((a, b) => (a[0] === "その他") - (b[0] === "その他") || b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
-    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter((x) => x.delivered) : st.tab === "onb" ? nopl.filter((x) => !x.delivered) : base;
+    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter(kxPubDone) : st.tab === "onb" ? nopl.filter((x) => !kxPubDone(x)) : base;
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
     //   カードを押すと、その掲載先に載せている会社のカードになる。会社名で探しているときは、すぐ会社のカードを出す
     //   掲載先ごとの社数はカードでなくタブにして、選んだ掲載先の会社を下に並べる（2026-12-02 皆葉さん「これはタブにしてもらって。企業一覧が下に出てくるイメージ」）
@@ -2860,7 +2863,7 @@ async function renderPub() {
     if (st.pl) list = list.filter((x) => (x.places || []).some((p) => plKey(p.where) === st.pl));
     list.sort((a, b) => String(b.publishedOn || "").localeCompare(String(a.publishedOn || "")) || String(a.name).localeCompare(String(b.name), "ja"));
     const chs = [...new Set(all.map((x) => x.channel).filter(Boolean))];
-    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.filter((x) => x.delivered).length}）`], ["onb", `オンボーディング中（${nopl.filter((x) => !x.delivered).length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
+    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.filter(kxPubDone).length}）`], ["onb", `オンボーディング中（${nopl.filter((x) => !kxPubDone(x)).length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button></div>
       ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
