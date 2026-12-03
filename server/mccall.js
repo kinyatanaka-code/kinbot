@@ -4784,7 +4784,7 @@ export function registerMcCall(app, deps) {
     await saveSettings(patch); res.json({ ok: true });
   }));
   // ===== アポの当日の案内メール（2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」）=====
-  //   送り方の切り替えは管理者だけ（「自動で送る」は、文面を確かめてから入れる決まり）。
+  //   送り方はいつも「取った人の Gmail から自動で送る」（2026-12-03 福井さん。FS の下書きにする切り替えはなくした）。
   //   見本と自分あてのテスト送信はだれでも使える（自分の名前・ローマ字・携帯が署名に正しく入るかを確かめられるように）。
   //   見本は、架空の会社「テスト株式会社」に、自分が取ったアポとして作る。担当 FS は選んだ人（無ければ自分以外の MOCHICA の FS）
   async function apoMailSample(req, fsEmail) {
@@ -4797,15 +4797,8 @@ export function registerMcCall(app, deps) {
     return { ...t, fs: { name: fs.name, email: fs.email }, noMochica: !/MOCHICA/i.test(bodyAboveSig(t.bodyText)), fsList: closers.map((c) => ({ name: c.name, email: c.email })) };
   }
   app.get("/api/mccall/apo-mail-settings", guard(async (req, res) => {
-    const st = await getSettings().catch(() => ({}));
-    res.json({ ok: true, mode: st.mcApoMailMode === "send" ? "send" : "draft", admin: isAdmin(req),
+    res.json({ ok: true, mode: "send", admin: isAdmin(req),
       google: await googleConnected(me(req)).catch(() => false), sample: await apoMailSample(req, String(req.query.fs || "")) });
-  }));
-  app.put("/api/mccall/apo-mail-settings", adminOnly(async (req, res) => {
-    const mode = req.body && req.body.mode === "send" ? "send" : "draft";
-    await saveSettings({ mcApoMailMode: mode });
-    console.log(`[mccall] アポの案内メールの送り方を「${mode === "send" ? "アポを取った人の Gmail から自動で送る" : "担当 FS の Gmail に下書き"}」に（${me(req)}）`);
-    res.json({ ok: true, mode });
   }));
   // 自分あてにだけ送る（先方には送らない）。件名の頭に【テスト】
   app.post("/api/mccall/apo-mail-test", guard(async (req, res) => {
@@ -5195,12 +5188,13 @@ export function registerMcCall(app, deps) {
   const dayText = (d) => { const j = new Date(new Date(d).getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}/${j.getUTCDate()}（${"日月火水木金土"[j.getUTCDay()]}）${hhmm(d)}`; };
   // ---- アポ後の先方への確定メール（2026-11-30 福井さん「DOC 準拠のアポ後のメールを作成して送るように」）----
   //   文面・署名は server/mcapomail.js（2026-12-01 福井さん：本文に MOCHICA を書かない・署名は MOCHICA 事業部の型）。
-  //   送り方は設定 mcApoMailMode：
-  //     "send"  … アポを取った人の Gmail から自動で送る（担当 FS を CC）。2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」
-  //     それ以外 … 担当 FS の Gmail に下書き（11-30 からの動き。FS が中身を見て送る）
-  //   自動で送れないとき（取った人の Gmail がつながっていない・FS の会議室 URL が無い・宛先が無い）は送らずに、FS の下書きに回す
-  //   （URL の無いメールや、宛先の分からないメールを先方に出さないため）
-  // 会議室 URL が無いときに本文へ入れる目印。下書きなので、FS が開いたときに一目で気づけるようにする
+  //   いつもアポを取った人（インターン生）の Gmail から自動で送る（担当 FS を CC）。2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」
+  //   2026-12-03 福井さん「アポ獲得者の Gmail から送信なので FS に下書きを作成する必要はありません」：
+  //     前は設定（mcApoMailMode）が「自動で送る」でないと FS の Gmail に下書きを作っていて、FS の Gmail の許可が無いとアポのたびに警告が出ていた。
+  //     設定には関係なく、取った人の Gmail から送る。FS の Gmail には触らない。
+  //   自動で送れないとき（FS の会議室 URL が無い・宛先が無い・送る許可が無いなど）は送らずに、取った人の Gmail に下書きを作る
+  //   （URL の無いメールや、宛先の分からないメールを先方に出さないため。取った人が直して送る）
+  // 会議室 URL が無いときに本文へ入れる目印。下書きなので、開いたときに一目で気づけるようにする
   const NO_ROOM = "【ここに Zoom の URL を入れてください（設定 → 登録リンク に会議室 URL が登録されていません）】";
   // 宛先：アポのヒアリングで本人に確かめたメール（apoContact）を先に。無ければ資料送付・日程調整メールと同じ順
   //   （ヒアリング欄のメール → MOCHICALL で直したもの → SF → 元のデータ）。日程調整メールからのアポはお客様が入れたアドレスがヒアリング欄に入っている
@@ -5220,22 +5214,23 @@ export function registerMcCall(app, deps) {
     return apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
       fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
   }
+  // 自動で送れなかったときの下書き。取った人の Gmail に、送るはずだった中身（取った人が送る文面）で作る（FS の Gmail には作らない）
   async function apoGuideDraft(g, fs, { person, email, start, end, setter }) {
-    if (!(await googleConnected(fs.email).catch(() => false))) return { ok: false, err: `${fs.name}さんの Google 連携がありません` };
+    if (!(await googleConnected(setter).catch(() => false))) return { ok: false, err: "Google 連携がありません（設定 → 外部連携 → Google をつなぐ）" };
     const { to, why } = await apoMailTo(g, email, setter);
     if (!to) return { ok: false, err: `お客様のメールアドレスが見つかりません${why ? `（${why}）` : ""}` };
     const room = await roomOf(fs.email);
-    const { subject, bodyText } = await apoMailParts(g, fs, { person, start, end, setter, from: fs.email, who: "fs", room: room || NO_ROOM });
+    const { subject, bodyText } = await apoMailParts(g, fs, { person, start, end, setter, from: setter, who: "setter", room: room || NO_ROOM });
     try {
-      const r = await gmailCreateDraft(fs.email, { to, subject, bodyText });
-      console.log(`[mccall] アポの案内メールを下書き：${g.company || ""} → ${to}（${fs.email} の Gmail）${room ? "" : " ※会議室 URL なし"}`);
-      // owner＝下書きを作った Gmail（担当 FS を変えても、下書きは前の FS の Gmail に残るので、送ったかはそこで確かめる）
-      return { ok: true, draft: true, to, subject, id: (r && r.id) || null, owner: fs.email, noRoom: !room, at: new Date().toISOString() };
+      const r = await gmailCreateDraft(setter, { to, subject, bodyText });
+      console.log(`[mccall] アポの案内メールを下書き：${g.company || ""} → ${to}（${setter} の Gmail）${room ? "" : " ※会議室 URL なし"}`);
+      // owner＝下書きを作った Gmail（送ったかは、ここを見て確かめる）
+      return { ok: true, draft: true, to, subject, id: (r && r.id) || null, owner: setter, noRoom: !room, at: new Date().toISOString() };
     } catch (e) {
-      return { ok: false, err: e.needScope ? `${fs.name}さんの Gmail に下書きを作る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）` : String(e.message || e).slice(0, 160) };
+      return { ok: false, err: e.needScope ? "Gmail の許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : String(e.message || e).slice(0, 160) };
     }
   }
-  // アポを取った人の Gmail から先方へ送る（担当 FS を CC）。送れない理由があれば送らずに { ok:false, err } を返す（呼んだ側が FS の下書きに回す）
+  // アポを取った人の Gmail から先方へ送る（担当 FS を CC）。送れない理由があれば送らずに { ok:false, err } を返す（呼んだ側が取った人の下書きに回す）
   async function apoUrlSend(g, fs, { person, email, start, end, setter }) {
     if (!(await googleConnected(setter).catch(() => false))) return { ok: false, err: "あなたの Google 連携がありません（設定 → 外部連携 → Google をつなぐ）" };
     const room = await roomOf(fs.email);
@@ -5267,7 +5262,7 @@ export function registerMcCall(app, deps) {
       return e ? { ok: true, id: e.id, owner, cal, found: true, attendees: (e.attendees || []).map((a) => String(a.email || "").toLowerCase()) } : null;
     } catch { return null; }
   }
-  // やり直しで、案内メールがもう送られているか・下書きがあるかを FS の Gmail で確かめる（下書きを2通にしないため）
+  // やり直しで、案内メールがもう送られているか・下書きがあるかを、その人の Gmail で確かめる（下書きを2通にしないため）
   async function apoMailState(fsEmail, to) {
     if (!to) return "";
     const q = (w) => gmailSearchThreads(fsEmail, `${w} to:${to} newer_than:14d`, 1).then((r) => r.length > 0).catch(() => false);
@@ -5349,21 +5344,26 @@ export function registerMcCall(app, deps) {
     flow.isEv = isFound ? await reuse(isFound) : await calPut([{ owner: setter, cal: "primary" }, ops && ops !== setter ? { owner: ops, cal: setter } : null], ev);
     if (!flow.isEv.ok) flow.warn.push(`あなたのカレンダーに予定を作れませんでした（${flow.isEv.err}）`);
     // 5) 先方への当日の案内メール（FS への知らせに送った・下書きがあると書くので、知らせより先に）
-    //   設定が「自動で送る」なら取った人の Gmail から送る（FS を CC）。送れなければ、送らずに FS の Gmail に下書き。
-    //   やり直しでは、もう送ってある・下書きがあるなら作らない（止まった回が下書きまで作っていることがあるため）
+    //   いつも取った人の Gmail から送る（FS を CC）。送れなければ、送らずに取った人の Gmail に下書き（FS の Gmail には作らない。2026-12-03）。
+    //   やり直しでは送らない。もう送ってある・下書きがあるなら作らない（止まった回が下書きまで作っていることがあるため）。
+    //   見るのは取った人の Gmail と、前の作り（12/3 まで）で下書きを作っていた FS の Gmail
     if (fs) {
-      const ms = fix ? await apoMailState(fs.email, email) : "";
+      let ms = "", msOwner = "";
+      if (fix) for (const o of [...new Set([setter, fs.email])]) { if (!ms) { ms = await apoMailState(o, email); if (ms) msOwner = o; } }
       const err = (e) => ({ ok: false, err: String(e.message || e).slice(0, 160) });
       let sendErr = "";
-      if (!ms && !fix && st.mcApoMailMode === "send") {
+      if (!ms && !fix) {
         const r = await apoUrlSend(g, fs, { person, email, start, end, setter }).catch(err);
         if (r.ok) flow.mail = r; else sendErr = r.err;
       }
-      if (!flow.mail) flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, at: new Date().toISOString() }
+      if (!flow.mail) flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, owner: msOwner, at: new Date().toISOString() }
         : await apoGuideDraft(g, fs, { person, email, start, end, setter }).catch(err);
-      if (sendErr) { flow.mail.sendErr = sendErr; flow.warn.push(`先方への案内メールを自動で送れませんでした（${sendErr}）。${flow.mail.ok ? `${fs.email === setter ? "あなた" : `${fs.name}さん`}の Gmail に下書きを作ったので、確かめて送ってください` : "手で案内を送ってください"}`); }
-      else if (!flow.mail.ok) flow.warn.push(`先方への案内メールの下書きを作れませんでした（${flow.mail.err}）。${fs.email === setter ? "" : `${fs.name}さんが`}手で案内を送ってください`);
-      else if (flow.mail.noRoom) flow.warn.push(`${fs.name}さんの会議室 URL（設定 → 登録リンク）が無いので、案内メールの下書きの URL が空です。送る前に入れてください`);
+      // 画面に出す相手はアポを記録した本人。やり直しは本人以外（自動の見回り・管理者）が動かすので名前で書く
+      const you = fix ? `${setterName}さん` : "あなた";
+      const roomHint = flow.mail.noRoom ? `${fs.name}さんの会議室 URL（設定 → 登録リンク）が無いので、下書きの URL が空です。${fs.name}さんに聞いて入れてから送ってください` : "";
+      if (sendErr) { flow.mail.sendErr = sendErr; flow.warn.push(`先方への案内メールを自動で送れませんでした（${sendErr}）。${flow.mail.ok ? `${you}の Gmail に下書きを作ったので、確かめて送ってください。${roomHint}` : `${you}の Gmail から手で案内を送ってください`}`); }
+      else if (!flow.mail.ok) flow.warn.push(`先方への案内メールを作れませんでした（${flow.mail.err}）。${you}の Gmail から手で案内を送ってください`);
+      else if (roomHint) flow.warn.push(roomHint);
     }
     // 3) FS のカレンダー（FS が自分で取ったアポは 2) が本人の予定なので作らない）
     if (fs && fs.email !== setter) {
@@ -5385,8 +5385,9 @@ export function registerMcCall(app, deps) {
           : flow.fsEv.found ? "カレンダーの商談予定に、ヒアリングの内容を入れ直しました。" : "カレンダーに商談予定を入れました。",
         flow.mail && flow.mail.sent && flow.mail.from ? `✉️ ${setterName}さんの Gmail から、先方（${flow.mail.to}）へ当日の案内（あなたの Zoom の URL）を送りました。あなたも CC に入っています。`
           : flow.mail && flow.mail.sent ? `✉️ 先方（${flow.mail.to}）への案内メールは、もう送られています。`
-          : flow.mail && flow.mail.ok ? `✉️ ${flow.mail.sendErr ? `自動で送れなかったため（${flow.mail.sendErr}）、` : ""}あなたの Gmail に、先方（${flow.mail.to}）への案内メールの下書き${flow.mail.found ? "があります（まだ送られていません）" : "を作りました"}。中身を確かめて送ってください。${flow.mail.noRoom ? "会議室 URL が未登録なので、URL を入れてから送ってください。" : ""}`
-          : "✉️ 先方への案内メールは作れませんでした。手で案内を送ってください。",
+          // 下書きは取った人の Gmail（12/3 より前のやり直しで見つけたものは FS の Gmail のことがある）。送るのは下書きのある人
+          : flow.mail && flow.mail.ok ? `✉️ ${flow.mail.sendErr ? `自動で送れなかったため（${flow.mail.sendErr}）、` : ""}${flow.mail.owner === fs.email ? "あなた" : `${setterName}さん`}の Gmail に、先方（${flow.mail.to}）への案内メールの下書き${flow.mail.found ? "があります（まだ送られていません）" : "を作りました"}。${flow.mail.owner === fs.email ? "中身を確かめて送ってください。" : `${setterName}さんが確かめて送ります。`}${flow.mail.noRoom ? `あなたの会議室 URL（設定 → 登録リンク）が未登録です。登録して、URL を${setterName}さんに伝えてください。` : ""}`
+          : `✉️ 先方への案内メールを自動で送れませんでした${flow.mail && (flow.mail.sendErr || flow.mail.err) ? `（${flow.mail.sendErr || flow.mail.err}）` : ""}。${setterName}さんが手で送ります。`,
       ].filter(Boolean).join("\n");
       const n = await notifyPerson(fs.email, text).catch((e) => ({ ok: false, reason: e.message }));
       flow.notify = { ok: !!(n && n.ok), reason: n ? [n.reason, n.hint].filter(Boolean).join("。") : "" };
@@ -6066,7 +6067,7 @@ export function registerMcCall(app, deps) {
   //   取り消した記録は出さない。管理者は全員分、ほかの人は自分が取ったアポと、自分が担当 FS のアポだけ（架電の数字の見え方＝/api/mccall/report と同じ考え方）。
   //   商談の日が「今日より前の days 日」から先のものを出す（古いものまで全部読むと重くなるため。上限 1年）
   // 先方への案内メールを送ったか（2026-11-30 福井さん「案内メールの送信有無をアポイントのサイドバーから見れるように」）。
-  //   設定が「自動で送る」なら取った人の Gmail から送ってある（apo_flow.mail.sent）。それ以外は FS の Gmail に下書きを作るまでで、送るのは FS。
+  //   ふつうは取った人の Gmail から送ってある（apo_flow.mail.sent）。送れなかったときは取った人の Gmail に下書き（12/3 より前は FS の Gmail）。下書きのある Gmail は mail.owner。
   //   Gmail は下書きを送るとその下書きが消えるので、下書きが残っていれば「まだ送っていない」。
   //   消えていたら、送ったメールに先方あての物があるかで「送った」「送らずに消した」を分ける。
   //   送った・消したと分かったら apo_flow.mail に残して、次からは Gmail を見に行かない（見に行くのは下書きが残っているものだけ）。
@@ -6076,7 +6077,7 @@ export function registerMcCall(app, deps) {
   async function apoMailSeen(g) {
     const f = g.apo_flow || {}, m = f.mail;
     if (!m) return null; // 案内メールの下書きを作るようになる前のアポ
-    if (!m.ok) return { state: "ng", reason: m.err || "" };
+    if (!m.ok) return { state: "ng", reason: m.sendErr || m.err || "" };   // 送れなかった理由を先に（下書きの理由は送れない理由と同じことが多い）
     if (m.sentAt) return { state: "sent", at: m.sentAt, to: m.to || "" };
     if (m.sent) return { state: "sent", at: m.at || "", to: m.to || "" };   // 自動で送った・やり直しで送ってあると分かった
     if (m.gone) return { state: "gone", to: m.to || "" };

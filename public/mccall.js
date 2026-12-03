@@ -2257,22 +2257,12 @@
       <label class="mcc-field">署名${s.own ? "" : '<small style="font-weight:400">いまは自動で作った署名です。直して保存すると、こちらが使われます</small>'}<textarea id="mccSgSig" style="min-height:240px;font-family:inherit">${esc(s.sig || "")}</textarea></label></div>`);
   }
   // ---- アポの当日の案内メール（2026-12-01 福井さん「アポ獲得者の Gmail から自動送信」）----
-  //   見本（自分が取ったアポとして作る）を見て、自分あてにテスト送信できる。送り方の切り替えは管理者だけ
+  //   見本（自分が取ったアポとして作る）を見て、自分あてにテスト送信できる。
+  //   送り方はいつも「取った人の Gmail から自動で送る」（2026-12-03 福井さん「FS に下書きを作成する必要はありません」で切り替えをなくした）
   async function apoMailDialog(fsEmail = "") {
     let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }
     const sm = c.sample || {};
-    const w = dialog("アポの案内メール", "アポを記録した直後に、先方へ当日の案内（担当 FS の Zoom の URL）を送るメールです。「自動で送る」にすると、アポを取った人の Gmail から送り、担当 FS を CC に入れます。送れないとき（Google 連携が無い・FS の会議室 URL が無い・宛先が無い）は送らずに、担当 FS の Gmail に下書きを作ります。", c.admin ? "保存する" : "閉じる", async (w) => {
-      if (!c.admin) return;
-      const mode = w.querySelector("#mccAmMode").value;
-      // 先方へ自動で送られるようになるので、見本を確かめた印が無ければ切り替えない
-      if (mode === "send" && c.mode !== "send" && !w.querySelector("#mccAmOk").checked) throw new Error("「見本の文面を確かめた」にチェックを入れてから保存してください");
-      await api("/api/mccall/apo-mail-settings", { method: "PUT", body: JSON.stringify({ mode }) });
-      toast(mode === "send" ? "アポの案内メールを自動で送るようにしました" : "アポの案内メールを担当 FS の下書きにしました");
-    }, `<div style="display:grid;gap:8px;margin-top:12px">
-      <label class="mcc-field">送り方<select class="mcc-sel" id="mccAmMode" style="max-width:none"${c.admin ? "" : " disabled"}>
-        <option value="draft"${c.mode !== "send" ? " selected" : ""}>担当 FS の Gmail に下書き（FS が確かめて送る）</option>
-        <option value="send"${c.mode === "send" ? " selected" : ""}>アポを取った人の Gmail から自動で送る（担当 FS を CC）</option></select></label>
-      ${c.admin ? (c.mode === "send" ? "" : '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccAmOk" />見本の文面を確かめた（「自動で送る」に切り替えるときに必要です）</label>') : '<p class="mcc-note">送り方を変えられるのは管理者だけです。</p>'}
+    const w = dialog("アポの案内メール", "アポを記録した直後に、アポを取った人の Gmail から先方へ当日の案内（担当 FS の Zoom の URL）を自動で送り、担当 FS を CC に入れます。送れないとき（Google 連携が無い・FS の会議室 URL が無い・宛先が無い）は送らずに、アポを取った人の Gmail に下書きを作ります。", "閉じる", async () => {}, `<div style="display:grid;gap:8px;margin-top:12px">
       <label class="mcc-field">見本の担当 FS<select class="mcc-sel" id="mccAmFs" style="max-width:none">${(sm.fsList || []).map((f) => `<option value="${esc(f.email)}"${f.email === (sm.fs && sm.fs.email) ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
       <p class="mcc-note">見本：あなたが「テスト株式会社 テスト様」のアポを取ったときに、あなたの Gmail から送られる中身です。署名の名前・ローマ字・携帯は「自分の署名・名乗り」で直せます。${sm.noMochica ? "" : '<b style="color:var(--c-warn)">本文に MOCHICA が入っています</b>'}</p>
       <div class="mcc-field">件名<div style="border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px">${esc(sm.subject || "")}</div></div>
@@ -4466,16 +4456,16 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     return `<div class="mca-sf"><span>SF 商談：自動の立ち上げより前のアポです</span>${btn}</div>`;
   }
   // 先方への案内メールを送ったか（2026-11-30 福井さん「案内メールの送信有無をアポイントのサイドバーから見れるように」）。
-  //   kinbot は FS の Gmail に下書きを作るまで。FS が送ったかどうかを、サーバーが Gmail を見て返す（/api/mccall/apos の mail）
+  //   ふつうはアポを取った人の Gmail から自動で送ってある。送れずに下書きになったものは、送ったかをサーバーが Gmail を見て返す（/api/mccall/apos の mail）
   const mailIco = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="m4.5 7.5 7.5 5.5 7.5-5.5"/></svg>';
   function mailLine(a) {
     const m = a.mail; if (!m) return "";
     const to = m.to ? `<small>宛先 ${esc(m.to)}</small>` : "";
     if (m.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 送信済み（${esc(dayHead(m.at))} ${esc(hhmm(m.at))}）</span>${to}</div>`;
-    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（FS の Gmail に下書きのまま）</span>${to}</div>`;
-    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか、FS に確かめてください</small></div>`;
-    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールの下書きを作れませんでした</span><small>${esc(m.reason || "")}　手で案内を送ってください</small></div>`;
-    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>FS の Google 連携（Gmail の許可）を確かめてください</small></div>`;
+    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（Gmail に下書きのまま）</span>${to}</div>`;
+    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか確かめてください</small></div>`;
+    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールを送れませんでした</span><small>${esc(m.reason || "")}　アポを取った人の Gmail から手で案内を送ってください</small></div>`;
+    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>下書きを作った人の Google 連携（Gmail の許可）を確かめてください</small></div>`;
   }
   // 立ち上げは SF で取り消せないので、先に何を入れるか（dryRun）を見せて、確かめてから立ち上げる
   async function launchApo(id) {

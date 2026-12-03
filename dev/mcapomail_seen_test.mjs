@@ -12,7 +12,7 @@ const src = readFileSync(new URL("../server/mccall.js", import.meta.url), "utf8"
 const count = (re) => (src.match(re) || []).length;
 assert.equal(count(/async function apoMailState\(/g), 1, "apoMailState は1つだけ");
 assert.equal(count(/async function apoMailSeen\(/g), 1, "apoMailSeen は1つだけ");
-assert.match(src, /apoMailState\(fs\.email, email\)/, "やり直しは FS の Gmail を探す apoMailState を呼ぶ");
+assert.match(src, /apoMailState\(o, email\)/, "やり直しは取った人と FS の Gmail を探す apoMailState を呼ぶ");
 assert.match(src, /rows\.map\(\(g\) => apoMailSeen\(g\)/, "アポの一覧は apoMailSeen を呼ぶ");
 console.log("ok 名前がぶつかっていない");
 

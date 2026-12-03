@@ -7,7 +7,8 @@
 //   3. 署名：渡された型のまま、名前（漢字・ローマ字）・メール・携帯だけ本人のもの。部署は「事業開発本部　MOCHICA事業部」。携帯が無ければ2行目なし
 //   4. フリガナ → ローマ字（パスポートの書き方。Koji・Yuki・Ota・Kenichi）。読めない字が混ざれば作らない
 //   5. 自動で送る道（apoUrlSend）：取った人の Gmail から・FS を CC・送れない理由（Google 連携なし／会議室 URL なし／宛先なし／許可なし）なら送らない
-//   6. afterApo の分かれ道：「自動で送る」の設定のときだけ送る・やり直し（fix）では送らない・送れなければ FS の下書きに回す。切り替えは管理者だけ・テストは自分あてだけ
+//   6. afterApo の分かれ道：設定に関係なくいつも取った人の Gmail から送る・やり直し（fix）では送らない・送れなければ取った人の Gmail に下書き
+//      （FS の Gmail には作らない。2026-12-03 福井さん）・テストは自分あてだけ
 //   7. 重さ：1通ぶんの文づくりは 50ms 未満
 //
 // 使い方：node dev/mcapomail_check.mjs
@@ -156,13 +157,33 @@ await t("5 自動で送る道：取った人の Gmail から・FS を CC・送�
   }
 });
 
-await t("6 afterApo の分かれ道・切り替えは管理者だけ・テストは自分あてだけ", () => {
+await t("5b 送れなかったときの下書き：取った人の Gmail に作り、FS の Gmail には作らない（2026-12-03）", async () => {
+  const made = [];
+  const env = { googleConnected: async (u) => u !== "nogoogle@x", roomOf: async (u) => (u === "saito@x" ? "https://zoom.us/j/123" : ""),
+    apoMailTo: async (gg, email) => ({ to: email || "", why: "" }), apoMailParts: async (gg, fs, o) => ({ subject: "件名", bodyText: `本文 ${o.from} ${o.who} ${o.room}` }),
+    gmailCreateDraft: async (u, m) => { made.push({ u, ...m }); return { id: "d1" }; }, NO_ROOM: "【URL】", console: { log() {} } };
+  const draft = load("apoGuideDraft", env);
+  const r = await draft(g, FS, opts);
+  assert.equal(r.ok, true); assert.equal(r.owner, "adachi@x", "下書きの持ち主は取った人");
+  assert.equal(made.length, 1); assert.equal(made[0].u, "adachi@x", "取った人の Gmail に作る");
+  assert.ok(made[0].bodyText.includes("adachi@x setter https://zoom.us/j/123"), "送るはずだった中身（取った人の名乗り・FS の URL）");
+  // FS の Google 連携が無くても、取った人がつながっていれば作れる（前は FS の Gmail の許可が無いと毎回警告になっていた）
+  const r2 = await load("apoGuideDraft", { ...env, googleConnected: async (u) => u === "adachi@x" })(g, FS, opts);
+  assert.equal(r2.ok, true, "FS の Google 連携は見ない");
+  const r3 = await load("apoGuideDraft", { ...env, roomOf: async () => "" })(g, FS, opts);
+  assert.equal(r3.noRoom, true); assert.ok(made.at(-1).bodyText.includes("【URL】"), "URL が無ければ目印");
+  assert.ok(made.every((m) => m.u !== "saito@x"), "FS の Gmail には一度も作らない");
+  const r4 = await draft(g, FS, { ...opts, setter: "nogoogle@x" }); assert.equal(r4.ok, false); assert.match(r4.err, /Google 連携/);
+});
+
+await t("6 afterApo の分かれ道・テストは自分あてだけ", () => {
   const body = SRC.slice(SRC.indexOf("async function afterApo("), SRC.indexOf("async function undoApo("));
-  assert.ok(/if \(!ms && !fix && st\.mcApoMailMode === "send"\)/.test(body), "「自動で送る」の設定のときだけ・やり直しでは送らない");
+  assert.ok(/if \(!ms && !fix\) \{/.test(body), "設定に関係なくいつも送る・やり直しでは送らない");
+  assert.equal(/mcApoMailMode/.test(body), false, "送り方の設定（FS の下書きにする切り替え）を見ない");
   assert.ok(/apoUrlSend\(g, fs, \{ person, email, start, end, setter \}\)/.test(body));
-  assert.ok(/if \(!flow\.mail\) flow\.mail = ms \?[\s\S]{0,200}apoGuideDraft\(/.test(body), "送れなければ FS の下書きに回す");
+  assert.ok(/if \(!flow\.mail\) flow\.mail = ms \?[\s\S]{0,200}apoGuideDraft\(/.test(body), "送れなければ取った人の下書きに回す");
   assert.ok(/flow\.mail\.sendErr = sendErr/.test(body), "送れなかった理由を残す");
-  assert.ok(/app\.put\("\/api\/mccall\/apo-mail-settings", adminOnly\(/.test(SRC), "送り方の切り替えは管理者だけ");
+  assert.equal(/app\.put\("\/api\/mccall\/apo-mail-settings"/.test(SRC), false, "FS の下書きに戻す切り替えは無い");
   const test = SRC.slice(SRC.indexOf('app.post("/api/mccall/apo-mail-test"'), SRC.indexOf('app.post("/api/mccall/apo-mail-test"') + 900);
   assert.ok(/gmailSend\(u, \{ to: u, subject: `【テスト】/.test(test), "テストは自分あてだけ");
   const undo = SRC.slice(SRC.indexOf("async function undoApo("), SRC.indexOf("async function undoApo(") + 2200);
