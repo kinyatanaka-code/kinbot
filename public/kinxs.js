@@ -2793,8 +2793,11 @@ const PL_RANKS = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急�
 function plNoplHtml(list, mode) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
-  const lab = (x, done) => { const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
-  const byDays = (done) => (a, b) => (daysOf(done ? (b.delivSheet || b.deliveredOn) : bookedOf(b)) ?? -1) - (daysOf(done ? (a.delivSheet || a.deliveredOn) : bookedOf(a)) ?? -1) || String(a.name).localeCompare(String(b.name), "ja");
+  //   納品一覧の M列がまだ先の日付なら「納品予定 ○/○」と出す（日数は数えない・段のいちばん下へ）
+  const futOf = (x) => { const d0 = x.delivSheet || ""; return d0 && d0 > new Date(now + 9 * 3600000).toISOString().slice(0, 10) ? d0 : ""; };
+  const lab = (x, done) => { const f = done && futOf(x); if (f) return `納品予定 ${Number(f.slice(5, 7))}/${Number(f.slice(8, 10))}`; const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
+  const dd = (x, done) => (done && futOf(x) ? -1 : (daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)) ?? -1));
+  const byDays = (done) => (a, b) => dd(b, done) - dd(a, done) || String(a.name).localeCompare(String(b.name), "ja");
   const done = list.filter((x) => x.delivered), pre = list.filter((x) => !x.delivered).sort(byDays(false));
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
