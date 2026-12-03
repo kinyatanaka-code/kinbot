@@ -2269,17 +2269,38 @@
         <input class="mcc-sel" data-amroomv="${esc(r.email)}" value="${esc(r.url || "")}" placeholder="https://us02web.zoom.us/j/…" autocomplete="off" style="flex:1;min-width:200px;max-width:none" />
         <button type="button" class="mca-sfb" data-amroom="${esc(r.email)}">入れる</button></div>`).join("")}</div></div>`;
   }
+  // メンバーごとの名乗り（管理者だけ。2026-12-03「フォーマット厳守」）：姓・ローマ字・携帯が欠けている人は案内メールを送れないので、
+  //   足りない人を上に赤で出して、その場で入れられるようにする（入れる先は本人の「自分の署名・名乗り」と同じ）
+  function peopleHtml(people) {
+    if (!people || !people.length) return "";
+    return `<div class="mcc-field">メンバーの名乗り（案内メールの名乗り・担当の紹介・署名に入ります）<p class="mcc-note" style="margin:2px 0 6px">足りない人がいると、その人が取った・担当するアポの案内メールは送られません。姓は名前の頭の部分（例：森康晴 → 森）、ローマ字は「名　姓」（例：Yasuharu Mori）です。</p>
+      <div style="display:grid;gap:8px">${people.map((p) => `<div style="display:grid;gap:4px;border:1px solid ${p.miss.length ? "#F0C9BC" : "var(--c-line,#d0ddd8)"};border-radius:8px;padding:6px 8px">
+        <div style="font-weight:700;${p.miss.length ? "color:#B4441F" : ""}">${esc(p.name)}${p.fs ? "（FS）" : ""}${p.miss.length ? `<small style="font-weight:400">　足りない：${esc(p.miss.map((x) => x.replace(/^.*さんの/, "")).join("・"))}</small>` : ""}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <input class="mcc-sel" data-mpsei="${esc(p.email)}" value="${esc(p.sei)}" placeholder="姓" autocomplete="off" style="width:6em" />
+          <input class="mcc-sel" data-mpro="${esc(p.email)}" value="${esc(p.romaji)}" placeholder="ローマ字（名 姓）" autocomplete="off" style="flex:1;min-width:150px;max-width:none" />
+          <input class="mcc-sel" data-mpmb="${esc(p.email)}" value="${esc(p.mobile)}" placeholder="携帯 080-…" inputmode="tel" autocomplete="off" style="width:10em" />
+          <button type="button" class="mca-sfb" data-mpsave="${esc(p.email)}">入れる</button></div></div>`).join("")}</div></div>`;
+  }
   async function apoMailDialog(fsEmail = "") {
     let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }
     const sm = c.sample || {};
     const w = dialog("アポの案内メール", "アポを記録した直後に、アポを取った人の Gmail から先方へ当日の案内（担当 FS の Zoom の URL）を自動で送り、担当 FS を CC に入れます。送れないとき（Google 連携が無い・FS の会議室 URL が無い・宛先が無い）は送らずに、アポを取った人の Gmail に下書きを作ります。", "閉じる", async () => {}, `<div style="display:grid;gap:8px;margin-top:12px">
       <label class="mcc-field">見本の担当 FS<select class="mcc-sel" id="mccAmFs" style="max-width:none">${(sm.fsList || []).map((f) => `<option value="${esc(f.email)}"${f.email === (sm.fs && sm.fs.email) ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
       <p class="mcc-note">見本：あなたが「テスト株式会社 テスト様」のアポを取ったときに、あなたの Gmail から送られる中身です。署名の名前・ローマ字・携帯は「自分の署名・名乗り」で直せます。${sm.noMochica ? "" : '<b style="color:var(--c-warn)">本文に MOCHICA が入っています</b>'}</p>
+      ${(sm.missing || []).length ? `<p class="mcc-note" style="color:#B4441F;font-weight:700">型どおりに作るための情報が足りないので、このままでは送られません：${esc(sm.missing.join("・"))}</p>` : ""}
       <div class="mcc-field">件名<div style="border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px">${esc(sm.subject || "")}</div></div>
       <div class="mcc-field">本文<pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:320px;overflow:auto;font-family:inherit;font-size:13px">${esc(sm.bodyText || "")}</pre></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="mcc-btn" id="mccAmSig">自分の署名・名乗り</button>
         <button type="button" class="mcc-btn" id="mccAmTest"${c.google ? "" : " disabled"}>自分あてにテスト送信</button>${c.google ? "" : '<span class="mcc-note">Google 連携が無いので送れません</span>'}</div>
-      ${roomsHtml(c.rooms)}</div>`);
+      ${roomsHtml(c.rooms)}${peopleHtml(c.people)}</div>`);
+    w.querySelectorAll("[data-mpsave]").forEach((b) => b.addEventListener("click", async () => {
+      const e = b.dataset.mpsave, v = (k) => (w.querySelector(`input[data-${k}="${e}"]`) || {}).value || ""; b.disabled = true;
+      try {
+        const r = await api("/api/mccall/mail-person", { method: "PUT", body: JSON.stringify({ email: e, sei: v("mpsei"), romaji: v("mpro"), mobile: v("mpmb") }) });
+        toast(r.miss && r.miss.length ? `入れました（まだ足りない：${r.miss.join("・")}）` : "入れました。この人の案内メールは型どおりに送れます"); reopen();
+      } catch (err) { toast(err.message); b.disabled = false; }
+    }));
     // FS の会議室 URL（管理者だけ。2026-12-03）：URL が無い FS のアポは案内メールを送れないので、FS から聞いた URL を代わりに入れる
     w.querySelectorAll("[data-amroom]").forEach((b) => b.addEventListener("click", async () => {
       const inp = w.querySelector(`input[data-amroomv="${b.dataset.amroom}"]`); b.disabled = true;
@@ -4585,7 +4606,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     let p; try { p = await post(`/api/mccall/logs/${id}/apo-mail/send`, { dryRun: true }); } catch (e) { toast(e.message); return; }
     if (!p.to) { toast(`お客様のメールアドレスが見つかりません${p.why ? `（${p.why}）` : ""}。手で送ったら「対応済にする」を押してください`); return; }
     const rows = [["送る人", `${p.from}（${p.fromEmail}）の Gmail`], ["宛先", p.to], p.cc ? ["CC（担当 FS）", `${p.fsName}（${p.cc}）`] : null, ["件名", p.subject]].filter(Boolean);
-    const stop = !p.google ? `${p.from}さんの Google 連携が無いので送れません（設定 → 外部連携 → Google）` : p.noRoom ? `${p.fsName}さんの会議室 URL（設定 → 登録リンク）が無いので送れません` : "";
+    const stop = !p.google ? `${p.from}さんの Google 連携が無いので送れません（設定 → 外部連携 → Google）` : p.noRoom ? `${p.fsName}さんの会議室 URL（設定 → 登録リンク）が無いので送れません`
+      : (p.missing || []).length ? `型どおりに作るための情報が足りないので送れません：${p.missing.join("・")}（「アポの案内メール」の画面で管理者が入れられます）` : "";
     dialog("案内メールを送る", "先方へ当日の案内を送ります。送ったメールは取り消せません。宛先と中身を確かめてから送ってください。", "送る", async () => {
       const r = await post(`/api/mccall/logs/${id}/apo-mail/send`, {});
       toast(`${r.to} に案内メールを送りました`); apoView();

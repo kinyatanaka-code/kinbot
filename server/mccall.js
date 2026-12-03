@@ -93,7 +93,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -4656,9 +4656,10 @@ export function registerMcCall(app, deps) {
     return { company, dept, mobile, tel, zip: zm ? zm[1] : "", addr: zm ? zm[2].trim() : "", site };
   }
   const seedOf = (name) => SENDER_SEED[String(name || "").replace(/[\s　]+/g, "")] || {};
-  async function senderOf(req) {
-    const u = me(req); const c = await formSettings(); const st = await getSettings().catch(() => ({}));
-    const name = (await nameMap()).get(u) || "";
+  // pre：何人分もまとめて作るときに、設定と名前を1回だけ読んで渡す（mailPeople。人数ぶん DB を読まないように）
+  async function senderOf(req, pre = null) {
+    const u = me(req); const c = pre ? pre.c : await formSettings(); const st = pre ? pre.st : await getSettings().catch(() => ({}));
+    const name = (pre ? pre.names : await nameMap()).get(u) || "";
     const own = { ...seedOf(name), ...(((st.mcSenders || {})[u]) || {}) };
     own.sig = String(own.sig || "").replace(/\{メール\}/g, u);
     const sp = sigParts(own.sig);
@@ -4668,7 +4669,8 @@ export function registerMcCall(app, deps) {
     const kana = c.kana[u] || own.kana || "";
     // アポの案内メールの署名に使うローマ字と携帯（2026-12-01 福井さん）。ローマ字は本人が入れたもの → フリガナから作る。
     //   携帯は本人が入れたもの → 本人の署名の「携帯」の行
-    return { u, name, sei, sig: String(own.sig || ""), kana, company,
+    // seiSure：姓が確か（本人・管理者が入れた／名前に空白がある）。空白の無い名前は名前のままなので、アポの案内メールでは送らない（2026-12-03）
+    return { u, name, sei, seiSure: !!String(own.sei || "").trim() || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
       romaji: String(own.romaji || "").trim() || romajiName(kana), romajiOwn: !!String(own.romaji || "").trim(), mobile: String(own.mobile || "").trim() || sp.mobile || "",
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
       dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
@@ -4801,7 +4803,46 @@ export function registerMcCall(app, deps) {
   app.get("/api/mccall/apo-mail-settings", guard(async (req, res) => {
     res.json({ ok: true, mode: "send", admin: isAdmin(req),
       google: await googleConnected(me(req)).catch(() => false), sample: await apoMailSample(req, String(req.query.fs || "")),
-      rooms: isAdmin(req) ? await fsRooms() : null });
+      rooms: isAdmin(req) ? await fsRooms() : null, people: isAdmin(req) ? await mailPeople() : null });
+  }));
+  // ---- メンバーごとの名乗り（姓・ローマ字・携帯）を管理者が入れる（2026-12-03 福井さん「以下フォーマット厳守するようにして」）----
+  //   案内メールは型どおりに作れないと送らない（apoMailMissing）。kinbot の名前に空白が無い人は姓が分からないので、
+  //   本人の「自分の署名・名乗り」か、ここで管理者が入れる。入れる先は本人の画面と同じ mcSenders（2か所に分かれて食い違わないように）
+  async function mailPeople() {
+    const [ms, closers, c, st, names] = await Promise.all([listMembers().catch(() => []), fsRooms(), formSettings(), getSettings().catch(() => ({})), nameMap()]);
+    const fsSet = new Set(closers.map((c) => c.email));
+    const mc = ms.filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA"));
+    const out = [];
+    for (const m of mc) {
+      const email = String(m.email).toLowerCase(), s = await senderOf({ user: email, headers: {} }, { c, st, names }).catch(() => null);
+      if (!s) continue;
+      const fs = fsSet.has(email);
+      // FS は「担当 FS」としての足りないもの（姓・社用携帯）も見るので、自分が取って自分が担当になったときと同じ形で確かめる
+      const miss = apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x));
+      out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romaji || "", mobile: s.mobile || "", miss });
+    }
+    return out.sort((a, b) => (b.miss.length ? 1 : 0) - (a.miss.length ? 1 : 0) || (b.fs ? 1 : 0) - (a.fs ? 1 : 0));
+  }
+  app.put("/api/mccall/mail-person", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "ほかの人の名乗りを入れられるのは管理者だけです。本人が「自分の署名・名乗り」で入れてください" });
+    const b = req.body || {}, email = String(b.email || "").trim().toLowerCase();
+    const ms = await listMembers().catch(() => []);
+    const m = ms.find((x) => String(x.email || "").toLowerCase() === email && (x.businesses || []).includes("MOCHICA"));
+    if (!m) return res.status(400).json({ error: "MOCHICA のメンバーではありません。メンバー管理で事業を確かめてください" });
+    const sei = clip(String(b.sei || "").replace(/[\s　]+/g, ""), 20);
+    const name = String(m.name || "").replace(/[\s　]+/g, "");
+    // 姓は名前の頭と合っていないと、署名の「姓　名」に分けられない（打ち間違いをここで止める）
+    if (sei && name && !(name.startsWith(sei) && name.length > sei.length)) return res.status(400).json({ error: `姓は名前（${m.name}）の頭の部分を入れてください` });
+    const st = await getSettings().catch(() => ({}));
+    const all = { ...(st.mcSenders || {}) }; const cur = { ...seedOf(m.name), ...(all[email] || {}) };
+    cur.sei = sei;
+    cur.romaji = String(b.romaji || "").normalize("NFKC").replace(/[^A-Za-z\s'-]/g, "").replace(/\s+/g, "　").trim().slice(0, 40);
+    cur.mobile = String(b.mobile || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
+    all[email] = { sei: cur.sei || "", sig: cur.sig || "", ...(cur.romaji ? { romaji: cur.romaji } : {}), ...(cur.mobile ? { mobile: cur.mobile } : {}) };
+    await saveSettings({ mcSenders: all });
+    console.log(`[mccall] 案内メールの名乗りを管理者が入れた：${m.name}（${me(req)}）`);
+    const s = await senderOf({ user: email, headers: {} });
+    res.json({ ok: true, miss: apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x)) });
   }));
   // ---- FS の会議室 URL を管理者が代わりに入れる（2026-12-03 福井さん「送れるようにして」）----
   //   案内メールは担当 FS の会議室 URL（設定 → 登録リンク＝myZoomLink）が無いと送らない（URL の無い案内を先方に出さないため）。
@@ -5237,8 +5278,11 @@ export function registerMcCall(app, deps) {
       who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null)]);
     // Zoom の URL の下に担当 FS の社用携帯（「自分の署名・名乗り」の携帯）を書く（2026-12-01 福井さんのテンプレート）。FS が送るときは送る本人の携帯
     const fsMobile = who === "fs" ? s.mobile : other ? other.mobile : "";
-    return apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
+    const t = apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
       fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
+    // 型どおりに作るのに足りないもの（姓・ローマ字・携帯・会議室 URL）。apoUrlSend は1つでもあれば送らない（2026-12-03「フォーマット厳守」）
+    t.missing = who === "setter" ? apoMailMissing({ sender: s, fs: setter === fs.email ? s : other, fsName: fs.name, sameAsFs: setter === fs.email, room }) : [];
+    return t;
   }
   // 自動で送れなかったときの下書き。取った人の Gmail に、送るはずだった中身（取った人が送る文面）で作る（FS の Gmail には作らない）
   async function apoGuideDraft(g, fs, { person, email, start, end, setter }) {
@@ -5263,7 +5307,9 @@ export function registerMcCall(app, deps) {
     if (!room) return { ok: false, err: `${fs.name}さんの会議室 URL（設定 → 登録リンク）が登録されていません` };
     const { to, why } = await apoMailTo(g, email, setter);
     if (!to) return { ok: false, err: `お客様のメールアドレスが見つかりません${why ? `（${why}）` : ""}` };
-    const { subject, bodyText } = await apoMailParts(g, fs, { person, start, end, setter, from: setter, who: "setter", room });
+    const { subject, bodyText, missing } = await apoMailParts(g, fs, { person, start, end, setter, from: setter, who: "setter", room });
+    // 型から外れたメール（フルネームの名乗り・携帯の無い署名など）を先方に出さない（2026-12-03 福井さん「フォーマット厳守」）
+    if (missing && missing.length) return { ok: false, err: `型どおりに作るための情報が足りないので送りませんでした：${missing.join("・")}（MOCHICA の「アポの案内メール」の画面で管理者が入れられます）` };
     const cc = fs.email !== setter ? fs.email : "";
     try {
       await gmailSend(setter, { to, subject, bodyText, cc });
@@ -6211,7 +6257,7 @@ export function registerMcCall(app, deps) {
       const [{ to, why }, room, names, google] = await Promise.all([apoMailTo(g, email, caller), roomOf(fs.email), nameMap().catch(() => new Map()), googleConnected(caller).catch(() => false)]);
       const t = await apoMailParts(g, fs, { ...o, from: caller, who: "setter", room: room || NO_ROOM });
       return res.json({ ok: true, dryRun: true, from: names.get(caller) || caller, fromEmail: caller, to, why, cc: fs.email !== caller ? fs.email : "", fsName: fs.name,
-        noRoom: !room, google, subject: t.subject, bodyText: t.bodyText });
+        noRoom: !room, google, subject: t.subject, bodyText: t.bodyText, missing: t.missing || [] });
     }
     if (apoMailBusy.has(id)) return res.status(409).json({ error: "いま送っています。少し待ってから画面を開き直してください" });
     apoMailBusy.add(id);

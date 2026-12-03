@@ -88,8 +88,10 @@ const telText = (t) => String(t || "").normalize("NFKC").replace(/[^\d-]/g, "").
 // 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行4つ・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
 //   名前・ローマ字・メール・携帯だけを送る本人のものに置き換える
 const SIG_GAP = ["", "", "", ""];
+// ローマ字の名と姓の間は、型どおり全角の空白1つ（「Shunya　Adachi」。半角で入れられても型を崩さない）
+export const romajiText = (s) => String(s || "").normalize("NFKC").trim().replace(/\s+/g, "　");
 export function apoMailSig({ name = "", sei = "", romaji = "", email = "", mobile = "" } = {}) {
-  const nm = kanjiName(name, sei), ro = String(romaji || "").trim(), mb = telText(mobile);
+  const nm = kanjiName(name, sei), ro = romajiText(romaji), mb = telText(mobile);
   return [
     "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
     "□LINEでコミュニケーションがとれる新しい採用管理ツール",
@@ -132,12 +134,38 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
     : who === "fs" && setterSei && !sameAsFs ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、";
   const intro = sameAsFs ? "" : who === "setter" ? (fsSei ? `当日は、弊社の${fsSei}が担当させていただきます。` : "")
     : setterSei ? `当日は、${setterSei}に代わりまして私が担当させていただきます。` : "";
+  // 社名は型どおり「株式会社ネオキャリア」に固定し、名乗りは「株式会社ネオキャリアの{姓}」（2026-12-03 福井さん「フォーマット厳守」。
+  //   前はフォームの設定の社名を使っていて、そこが変わると件名・名乗りが型からずれた）
   const vars = {
-    "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.nanori || "株式会社ネオキャリア", "自社名": sender.company || "株式会社ネオキャリア",
+    "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.sei ? `${OUR_COMPANY}の${sender.sei}` : OUR_COMPANY, "自社名": OUR_COMPANY,
     "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room, "FSの携帯": telText(fsMobile),
     "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
   };
   return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoBody(vars) };
+}
+export const OUR_COMPANY = "株式会社ネオキャリア";
+// 型どおりに送るのに足りないもの（2026-12-03 福井さん「以下フォーマット厳守するようにして」）。
+//   kinbot の名前に空白が無い人（「森康晴」など）は姓と名を分けられず、名乗り・担当の紹介・署名がフルネームになって型から外れていた。
+//   取った人：姓・姓と名の区切り・ローマ字・携帯。担当 FS：姓・社用携帯・会議室 URL。足りない項目の名前を返す（空なら型どおりに作れる）。
+//   sender・fs は senderOf の形（seiSure＝姓が本人の入力か、名前の空白で確かに分かる）。fs が null なら FS の名乗りが読めなかった
+export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs = false, room = "" } = {}) {
+  const miss = [];
+  const nm = (s, d) => String((s && s.name) || d || "").trim();
+  const me = nm(sender, "アポを取った人");
+  if (!sender.seiSure || !sender.sei) miss.push(`${me}さんの姓`);
+  else if (!kanjiName(sender.name, sender.sei).includes("　")) miss.push(`${me}さんの姓と名の区切り（名前が姓から始まっていません）`);
+  if (!romajiText(sender.romaji).includes("　")) miss.push(`${me}さんのローマ字`);
+  if (!telText(sender.mobile)) miss.push(`${me}さんの携帯`);
+  if (!sameAsFs) {
+    const f = nm(fs, fsName || "担当 FS");
+    if (!fs) miss.push(`${f}さんの名乗り`);
+    else {
+      if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
+      if (!telText(fs.mobile)) miss.push(`${f}さんの社用携帯`);
+    }
+  }
+  if (!/^https:\/\/\S+$/.test(String(room || "").trim())) miss.push(`${sameAsFs ? me : nm(fs, fsName || "担当 FS")}さんの会議室 URL`);
+  return miss;
 }
 // 本文のうち署名より上（「MOCHICA を書かない」を確かめる範囲）
 export const bodyAboveSig = (t) => String(t || "").split("■ Information")[0];
