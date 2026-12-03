@@ -2783,7 +2783,7 @@ function kxPubStall(x) {
   //   ネクストと理由は広くとって、その場で書ける（2026-12-03 田中さん「ネクストと理由をひろくとって、入力できるように」）。書いて離れたら保存
   return `<div class="pl-st">
     <div class="pl-st-t"><span class="k">最終接点</span><span class="${!touch || x.sinceTouch > 60 ? "bad" : ""}">${touch ? esc(touch) : "なし"}</span>${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}</div>
-    <label class="pl-st-f"><span class="k">ネクスト${x.naType ? `<span class="pl-kd">${esc(x.naType)}</span>` : ""}<input type="date" class="pl-nad${naLate ? " bad" : ""}" data-pnad="${esc(x.id)}" value="${esc(x.naDue || "")}" title="期日" aria-label="ネクストの期日" /></span>
+    <label class="pl-st-f"><span class="k">ネクスト<select class="pl-nat" data-pnat="${esc(x.id)}" aria-label="ネクストの種別">${[["", "種別"], ["MTG", "商談"], ["メール", "メール"], ["電話", "電話"], ...(x.naType && !["MTG", "メール", "電話"].includes(x.naType) ? [[x.naType, x.naType]] : [])].map(([v0, l0]) => `<option value="${esc(v0)}" ${(x.naType || "") === v0 ? "selected" : ""}>${esc(l0)}</option>`).join("")}</select><input type="date" class="pl-nad${naLate ? " bad" : ""}" data-pnad="${esc(x.id)}" value="${esc(x.naDue || "")}" title="期日" aria-label="ネクストの期日" /></span>
       <textarea class="pl-why${!x.na ? " empty" : ""}" data-pna="${esc(x.id)}" rows="2" maxlength="300" placeholder="ネクストアクションを書く（未設定）">${esc(x.na || "")}</textarea></label>
     <label class="pl-st-f"><span class="k">長引いている理由</span>
       <textarea class="pl-why" data-pwhy="${esc(x.id)}" rows="2" maxlength="200" placeholder="長引いている理由を書く">${esc(x.pubReason || "")}</textarea></label>
@@ -2899,6 +2899,8 @@ async function renderPub() {
       catch (err) { alert(`保存できませんでした：${err.message}`); } };
     box.querySelectorAll("[data-pwhy]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); saveSt(inp.dataset.pwhy, { info: { pub_reason: v } }, "理由", (x) => { x.pubReason = v; }); }));
     box.querySelectorAll("[data-pna]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); inp.classList.toggle("empty", !v); saveSt(inp.dataset.pna, { na_text: v }, "ネクスト", (x) => { x.na = v; }); }));
+    //   種別はプルダウン（商談・メール・電話）（2026-12-03 田中さん）。商談は kinXs の種別「MTG」として残す
+    box.querySelectorAll("[data-pnat]").forEach((sel) => sel.addEventListener("change", () => { const v = sel.value; saveSt(sel.dataset.pnat, { na_type: v }, "ネクストの種別", (x) => { x.naType = v; }); }));
     box.querySelectorAll("[data-pnad]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value; saveSt(inp.dataset.pnad, { na_at: v ? `${v}T09:00` : "" }, "ネクストの期日", (x) => { x.naDue = v; }); }));
     // 未掲載にする／外す：その会社の info.no_place だけを書きかえる
     const setNo = async (id, on, btn) => { const x = all.find((y) => y.id === id); if (!x) return; btn.disabled = true;
