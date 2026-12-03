@@ -1769,6 +1769,7 @@ function kh4Layout(box, o) {
     </div>
     <div class="h4-side"></div>
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
+    <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   if (scope) g.querySelector(".h4-who").appendChild(scope);
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
@@ -1797,14 +1798,35 @@ function kh4Pub() {
   const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
   const me = kxSurname(window.__kxMe || "") || "";
   const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || x.publishedOn || x.label === "利用中") && x.delivered && (!scopeMe || !me || kxSurname(x.cs) === me));
-  const onb = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && kxPreDeliv(x) && (!scopeMe || !me || kxSurname(x.cs) === me)).length;
+  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && kxPreDeliv(x) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
   const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
   el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
-    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
+    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
     <button type="button" class="h4-tab sub" data-h4go="onb"><span class="h4-rk rO">＋</span><span class="t">オンボーディング中</span><b>${onb}</b><small>社</small></button></div>`;
-  el.querySelectorAll("[data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
+  //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。見出しの「掲載先一覧へ」だけは掲載先一覧に移る
+  const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
+  const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
+  const rowsOf = (list, done) => list.map((x) => ({ d: daysOf(done ? x.deliveredOn : bookedOf(x)), x })).sort((a, b) => (b.d ?? -1) - (a.d ?? -1))
+    .map(({ d, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`, open: () => openDetail(x.id) }));
+  el.querySelectorAll(".h4-rows [data-h4go]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・受注から長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL, false));
+    const k = b.dataset.h4rk || "", l = (by.find((r) => r[0] === k) || [])[1] || "";
+    const list = all.filter((x) => (x.pubRank || "") === k);
+    kh4OpenList(`未掲載・${l}`, `${list.length}社・納品から長い順`, "/kinxs?p=pub&tab=nopl", "掲載先一覧で開く ›", rowsOf(list, true));
+  }));
+  el.querySelectorAll(".h2-h [data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
 }
-//   PS管理：今月の見積送付・受注・受注金額（PS管理と同じ数え方）。押すと PS管理へ
+//   ホームの未掲載・PS の行を押したときの一覧（モーダル）。rows は { name, sub, right, open }。行を押すとモーダルを閉じて open を呼ぶ
+function kh4OpenList(title, note, href, goText, rows) {
+  const m = document.querySelector('.h4-modal[data-h4m="list"]'); if (!m) return;
+  document.querySelectorAll(".h4-modal").forEach((x) => { x.hidden = x !== m; });
+  m.querySelector("[data-h4lt]").textContent = title; m.querySelector("[data-h4ln]").textContent = note || "";
+  const go = m.querySelector("[data-h4lgo]"); go.href = href; go.textContent = goText;
+  const box = m.querySelector("[data-h4l]");
+  box.innerHTML = rows.length ? rows.map((r, i) => `<div class="h4-lr${r.open ? "" : " off"}" data-i="${i}" ${r.open ? 'role="button" tabindex="0"' : ""}><b>${esc(r.name || "（名前なし）")}</b><span>${esc(r.sub || "")}</span><small>${esc(r.right || "")}</small></div>`).join("") : '<div class="kx-note" style="padding:10px 4px">ありません</div>';
+  box.querySelectorAll(".h4-lr[role=button]").forEach((el) => { const go1 = () => { m.hidden = true; rows[Number(el.dataset.i)].open(); }; el.addEventListener("click", go1); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go1(); }); });
+}
+//   PS管理：今月の見積送付・受注・受注金額（PS管理と同じ数え方）。押すと一覧をモーダルで
 async function kh4Ps() {
   const el = $("kh4Ps"); if (!el) return;
   const paint = (items) => {
@@ -1812,7 +1834,17 @@ async function kh4Ps() {
     const q = items.filter((x) => inM(x.quote)).length, won = items.filter((x) => x.state === "won" && inM(x.won)), amt = won.reduce((a, x) => a + (Number(x.amount) || 0), 0);
     const open = items.filter((x) => x.state === "open").length;
     el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
-      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u]) => `<a class="h4-tab" href="/kinxs?p=ps"><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></a>`).join("")}</div>`;
+      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u], i) => `<button type="button" class="h4-tab" data-h4ps="${i}"><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></button>`).join("")}</div>`;
+    //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。行を押すと SF の商談を開く
+    const md0 = (d) => d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10)) || ""}`.replace(/\/$/, "月") : "";
+    const yen0 = (a) => a ? `${Math.round(a / 10000).toLocaleString()}万円` : "";
+    const rowsOf = (list, right) => list.map((x) => ({ name: x.account || x.name, sub: [x.owner, (x.plans || []).join("・"), x.stage].filter(Boolean).join("・"), right: right(x), open: x.id ? () => window.open(`https://neo-media.lightning.force.com/lightning/r/Opportunity/${encodeURIComponent(x.id)}/view`, "_blank", "noopener") : null }));
+    const sets = [
+      ["見積送付", items.filter((x) => inM(x.quote)).sort((a, b) => String(b.quote).localeCompare(String(a.quote))), (x) => `送付 ${md0(x.quote)}`],
+      ["受注", won.slice().sort((a, b) => String(b.won).localeCompare(String(a.won))), (x) => [`受注 ${md0(x.won)}`, yen0(Number(x.amount) || 0)].filter(Boolean).join("・")],
+      ["受注（金額）", won.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)), (x) => yen0(Number(x.amount) || 0) || "金額なし"],
+      ["進行中の商談", items.filter((x) => x.state === "open").sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || ""))), (x) => x.quote ? `送付 ${md0(x.quote)}` : (x.stage || "")]];
+    el.querySelectorAll("[data-h4ps]").forEach((b) => b.addEventListener("click", () => { const [t, list, r] = sets[Number(b.dataset.h4ps)]; kh4OpenList(`PS・${t}`, `${Number(ym.slice(5))}月・${list.length}件`, "/kinxs?p=ps", "PS管理で開く ›", rowsOf(list, r)); }));
   };
   const c = window.__kh4Ps; if (c && Date.now() - c.at < 5 * 60000) return paint(c.items);
   el.innerHTML = '<div class="h2-h"><h2>PS</h2></div><div class="kx-note">読み込み中…</div>';
