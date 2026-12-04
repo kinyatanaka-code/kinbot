@@ -2233,7 +2233,7 @@ export async function callSpansByDay(fromDay, toDay) {
               to_char(max(at) AT TIME ZONE 'Asia/Tokyo','HH24:MI') AS last_hm,
               count(*)::int AS cnt
          FROM call_logs
-        WHERE at >= ($1)::date AND at < (($2)::date + INTERVAL '1 day') AND COALESCE(caller,'') <> ''
+        WHERE at >= ($1)::date AND at < (($2)::date + INTERVAL '1 day') AND COALESCE(caller,'') <> '' AND COALESCE(result,'') <> '資料送付'
         GROUP BY 1,2`,
       [fromDay, toDay]);
     return rows;
@@ -4893,7 +4893,7 @@ export async function callCountsSince(sinceIso) {
   const out = {};
   if (!pool) return out;
   try {
-    const { rows } = await pool.query(`SELECT lower(coalesce(caller,'')) AS who, count(*)::int AS n FROM call_logs WHERE at >= $1::timestamptz GROUP BY 1`, [sinceIso]);
+    const { rows } = await pool.query(`SELECT lower(coalesce(caller,'')) AS who, count(*)::int AS n FROM call_logs WHERE at >= $1::timestamptz AND COALESCE(result,'') <> '資料送付' GROUP BY 1`, [sinceIso]);
     for (const r of rows) if (r.who) out[r.who] = r.n;
   } catch (e) { console.error("[db] callCountsSince", e.message); }
   return out;
@@ -5364,7 +5364,7 @@ export async function nurtureInflowDaily(fromJst, toJst, sources) {
   const { rows: calls } = await pool.query(
     `SELECT (l.at AT TIME ZONE 'Asia/Tokyo')::date AS d, l.result, count(*)::int AS n
        FROM call_logs l JOIN call_targets t ON t.id = l.target_id
-      WHERE (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
+      WHERE COALESCE(l.result,'') <> '資料送付' AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
         AND t.source = ANY($3)
         AND NOT EXISTS (SELECT 1 FROM call_logs p WHERE p.target_id = l.target_id AND p.at < l.at AND p.result ~ 'ジャッジ|営業フォロー')
       GROUP BY 1, 2`, p);
@@ -6201,13 +6201,14 @@ export async function pendingCallLogs(limit = 50) {
 }
 
 // その日の結果を数える
+// 架電の数（コール・接触・アポ）には「資料送付」の記録を入れない。資料送付メールを送ったときに自動で残る記録で、電話ではないため（2026-12-04 田中さん「資料送付はコール数に数えない」）
 export async function callStats(dateJst, caller = "") {
   if (!pool) return [];
   try {
     const { rows } = await pool.query(
       `SELECT caller, result, count(*)::int AS n
          FROM call_logs
-        WHERE (at AT TIME ZONE 'Asia/Tokyo')::date = $1::date
+        WHERE (at AT TIME ZONE 'Asia/Tokyo')::date = $1::date AND COALESCE(result,'') <> '資料送付'
           AND ($2 = '' OR caller = $2)
         GROUP BY caller, result`,
       [dateJst, String(caller || "").toLowerCase()]);
@@ -6222,7 +6223,7 @@ export async function callStatsRange(fromJst, toJst, caller = "") {
     const { rows } = await pool.query(
       `SELECT caller, result, count(*)::int AS n
          FROM call_logs
-        WHERE (at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(result,'') <> '資料送付' AND (at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
           AND ($3 = '' OR caller = $3)
         GROUP BY caller, result`,
@@ -10071,7 +10072,7 @@ export async function callStatsByDay(fromJst, toJst) {
       `SELECT to_char(at AT TIME ZONE 'Asia/Tokyo','YYYY-MM-DD') AS 日,
               caller, result, count(*)::int AS n
          FROM call_logs
-        WHERE (at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(result,'') <> '資料送付' AND (at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
         GROUP BY 1, 2, 3`,
       [fromJst, toJst]);
@@ -10170,7 +10171,7 @@ export async function callStatsByGroup(fromJst, toJst) {
          JOIN call_targets t ON t.id = l.target_id
          JOIN call_lists cl  ON cl.id = t.list_id
          JOIN call_list_groups g ON g.id = cl.group_id
-        WHERE (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(l.result,'') <> '資料送付' AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
         GROUP BY g.id, g.name, l.result`, [fromJst, toJst]);
     return rows;
@@ -10232,7 +10233,7 @@ export async function callStatsByTarget(fromJst, toJst) {
          JOIN call_targets t ON t.id = l.target_id
          JOIN call_lists cl  ON cl.id = t.list_id
          LEFT JOIN call_list_groups g ON g.id = cl.group_id
-        WHERE (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(l.result,'') <> '資料送付' AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
         GROUP BY t.id, t.lead_id, t.company, src_extra, cl.group_id, g.name, l.result`, [fromJst, toJst]);
     return rows;
@@ -10248,7 +10249,7 @@ export async function groupBreakdown(groupId, fromJst, toJst) {
          FROM call_logs l
          JOIN call_targets t ON t.id = l.target_id
          JOIN call_lists cl  ON cl.id = t.list_id
-        WHERE cl.group_id = $1
+        WHERE cl.group_id = $1 AND COALESCE(l.result,'') <> '資料送付'
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $2::date
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $3::date
         GROUP BY cl.id, cl.name, l.result`, [groupId, fromJst, toJst]);
@@ -10304,7 +10305,7 @@ export async function callStatsByList(fromJst, toJst) {
          FROM call_logs l
          JOIN call_targets t ON t.id = l.target_id
          JOIN call_lists cl  ON cl.id = t.list_id
-        WHERE (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(l.result,'') <> '資料送付' AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date
         GROUP BY cl.id, cl.name, cl.assigned_to, l.caller, l.result`,
       [fromJst, toJst]);
@@ -10323,7 +10324,7 @@ export async function callAnalysis(fromJst, toJst) {
               t.industry, t.area, t.stage
          FROM call_logs l
          LEFT JOIN call_targets t ON t.id = l.target_id
-        WHERE (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
+        WHERE COALESCE(l.result,'') <> '資料送付' AND (l.at AT TIME ZONE 'Asia/Tokyo')::date >= $1::date
           AND (l.at AT TIME ZONE 'Asia/Tokyo')::date <= $2::date`,
       [fromJst, toJst]);
     return rows;
