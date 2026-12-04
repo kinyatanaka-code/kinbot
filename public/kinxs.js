@@ -2132,10 +2132,12 @@ function renderHomeV2() {
 function kxRenewV2(itemsR) {
   const host = $("kxTable"); if (!host) return false;
   const ranks = window.__rnRanks || new Set();
-  const all = (lsData && lsData.items) ? lsData.items.filter((x) => !x.archived) : null;
+  //   oVice だけの会社は、更新月を oVice の受注月の1年後にする（更新管理のAPIが決めた値）。しまってあっても契約中なら出す（2026-12-04）
+  const rById = new Map(itemsR.map((x) => [x.id, x]));
+  const all = (lsData && lsData.items) ? lsData.items.filter((x) => !x.archived || (rById.get(x.id) || {}).oviceOnly) : null;
   if (!all) { api(kxUsersUrl()).then((d) => { lsData = d; render(); }).catch(() => {}); host.innerHTML = '<div class="kx-empty">読み込み中…</div>'; return true; }
   const okIds = new Set(itemsR.map((x) => x.id));
-  const items = all.filter((x) => okIds.has(x.id) && (!ranks.size || ranks.has(x.rank)));
+  const items = all.filter((x) => okIds.has(x.id) && (!ranks.size || ranks.has(x.rank))).map((x) => { const r = rById.get(x.id); return r && r.oviceOnly ? { ...x, renew: r.renew } : x; });
   const ym0 = kxNowYm(); const months = [0, 1, 2].map((n) => kxYmAdd(ym0, n));
   const card = (x) => `<button type="button" class="v2-card" data-open="${esc(x.id)}">${kxLogoMini(x)}<span class="nm">${esc(x.name)}</span><span class="kx-note">担当：${esc(kxSurname(x.cs) || "未定")}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}</button>`;   // oVice の会社は oVice のタグ（2026-12-04 田中さん）
   const past = items.filter((x) => x.renew && x.renew < ym0 && x.label !== "解約済み" && x.rank !== "F");
