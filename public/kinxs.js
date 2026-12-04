@@ -374,7 +374,19 @@ function kxTrackSeg(onChange) {
 const kxHasSns = (x) => (x.prodLabels || []).some((t) => KX_SNS_L.includes(t));
 // 納品前の会社か（2026-11-17 田中さん「納品前の企業はタグ付けてほしい」）。納品＝検収書を回収した（または前からの契約）。解約・キャンセルの会社は付けない
 //   納品一覧の M列（納品予定日）がまだ先の会社は、納品済みでも「オンボーディング中」に入れる（2026-12-03 田中さん「納品予定はオンボーディングにいれてほしい」）
-const kxPubFut = (x) => !!(x && x.delivSheet && x.delivSheet > new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
+//   掲載先一覧の納品日（2026-12-04 田中さん「全企業を納品日に。まだ納品していないのは受注から。納品予定も変更できるように」）
+//   手で直した日 → 納品一覧の M列 → 納品済みなら kinXs の納品日。どれも無ければ、まだ納品していない（受注からの日数を出す）
+const kxDelivDate = (x) => String((x && (x.delivManual || x.delivSheet || (x.delivered ? x.deliveredOn : ""))) || "").slice(0, 10);
+const kxBookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || x.booked || "";
+const kxPubFut = (x) => { const d = kxDelivDate(x); return !!(d && d > new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)); };
+//   カードの目安の文字：「納品から○日」／まだ先なら「納品予定 ○/○」／納品日が無ければ「受注から○日」。日数は並べ替えにも使う（先の予定・不明は -1）
+function kxDelivInfo(x) {
+  const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
+  const d = kxDelivDate(x);
+  if (d && kxPubFut(x)) return { label: `納品予定 ${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`, days: -1, date: d, kind: "plan" };
+  if (d) { const n = daysOf(d); return { label: n == null ? "" : `納品から ${n}日`, days: n ?? -1, date: d, kind: "done" }; }
+  const n = daysOf(kxBookedOf(x)); return { label: n == null ? "" : `受注から ${n}日`, days: n ?? -1, date: "", kind: "booked" };
+}
 const kxPubDone = (x) => !!(x && x.delivered && !kxPubFut(x));
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
@@ -1814,13 +1826,13 @@ function kh4Pub() {
   //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。見出しの「掲載先一覧へ」だけは掲載先一覧に移る
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
-  const rowsOf = (list, done) => list.map((x) => ({ d: daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)), x })).sort((a, b) => (b.d ?? -1) - (a.d ?? -1))
-    .map(({ d, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: kxPubFut(x) ? `納品予定 ${Number(x.delivSheet.slice(5, 7))}/${Number(x.delivSheet.slice(8, 10))}` : d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`, open: () => openDetail(x.id) }));
+  const rowsOf = (list) => list.map((x) => ({ di: kxDelivInfo(x), x })).sort((a, b) => b.di.days - a.di.days)
+    .map(({ di, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: di.label, open: () => openDetail(x.id) }));
   el.querySelectorAll(".h4-rows [data-h4go]").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・受注から長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL, false));
+    if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL));
     const k = b.dataset.h4rk || "", l = (by.find((r) => r[0] === k) || [])[1] || "";
     const list = all.filter((x) => (x.pubRank || "") === k);
-    kh4OpenList(`未掲載・${l}`, `${list.length}社・納品から長い順`, "/kinxs?p=pub&tab=nopl", "掲載先一覧で開く ›", rowsOf(list, true));
+    kh4OpenList(`未掲載・${l}`, `${list.length}社・納品から長い順`, "/kinxs?p=pub&tab=nopl", "掲載先一覧で開く ›", rowsOf(list));
   }));
   el.querySelectorAll(".h2-h [data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
 }
@@ -2781,11 +2793,18 @@ function kxPubCard(x, tab, urg) {
       <button type="button" class="pl-co" data-pco="${esc(x.id)}" title="会社の詳しい画面を開く">${esc(x.name)}</button>
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
-    ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}<span>${esc(urg.label)}</span></div>` : ""}
+    ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}${kxDelivBtn(x)}</div>` : `<div class="pl-ugl">${kxDelivBtn(x)}</div>`}
 ${urg ? kxPubStall(x) : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
     <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
+}
+//   カードの「納品から○日」「納品予定 ○/○」「受注から○日」。押すと納品日（予定）を直せる（2026-12-04 田中さん「納品予定も変更できるように」）
+function kxDelivBtn(x) {
+  const di = kxDelivInfo(x); if (!di.label && !x.id) return "";
+  const src = x.delivManual ? "手で直した日" : x.delivSheet ? "納品一覧の M列" : di.kind === "done" ? "kinXs の納品日" : "まだ納品日がありません";
+  return `<button type="button" class="pl-dlv ${di.kind}" data-pdeliv="${esc(x.id)}" data-pdv="${esc(di.date || kxDelivDate(x))}" title="納品日：${esc(di.date || "なし")}（${src}）
+押すと納品日（予定）を直せます">${esc(di.label || "納品日を入れる")}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>`;
 }
 //   未掲載・オンボーディング中のカードに、最終接点日・接点の種類・ネクストアクション・長引いている理由（2026-12-03 田中さん）。理由はその場で書ける
 function kxPubStall(x) {
@@ -2811,17 +2830,16 @@ function plNoplHtml(list, mode) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
   const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   //   納品一覧の M列がまだ先の日付なら「納品予定 ○/○」と出す（日数は数えない・段のいちばん下へ）
-  const futOf = (x) => { const d0 = x.delivSheet || ""; return d0 && d0 > new Date(now + 9 * 3600000).toISOString().slice(0, 10) ? d0 : ""; };
-  const lab = (x, done) => { const f = futOf(x); if (f) return `納品予定 ${Number(f.slice(5, 7))}/${Number(f.slice(8, 10))}`; const d = daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)); return d == null ? "" : `${done ? "納品から" : "受注から"} ${d}日`; };
-  const dd = (x, done) => (done && futOf(x) ? -1 : (daysOf(done ? (x.delivSheet || x.deliveredOn) : bookedOf(x)) ?? -1));
+  const lab = (x) => kxDelivInfo(x).label;
+  const dd = (x) => kxDelivInfo(x).days;
   const byDays = (done) => (a, b) => dd(b, done) - dd(a, done) || String(a.name).localeCompare(String(b.name), "ja");
   const done = list.filter(kxPubDone), pre = list.filter((x) => !kxPubDone(x)).sort(byDays(false));
   const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
-      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x, true), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
+      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
   //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
   if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
-      <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x, false) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
+      <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
   return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
@@ -2905,6 +2923,20 @@ async function renderPub() {
       const old = x.pubRank || ""; x.pubRank = rk; draw();   // 先に段を動かして、失敗したら戻す
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未設定"}にしました`); }
       catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
+    }));
+    //   納品日（予定）を直す：押すと日付の欄に変わる。空にすると手で直した日を消して、納品一覧・kinXs の日に戻す（2026-12-04 田中さん）
+    box.querySelectorAll("[data-pdeliv]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation(); const id = b.dataset.pdeliv, x = all.find((y) => y.id === id); if (!x) return;
+      const inp = document.createElement("input"); inp.type = "date"; inp.className = "pl-dlv-in"; inp.value = b.dataset.pdv || ""; inp.setAttribute("aria-label", "納品日（予定）");
+      b.replaceWith(inp); inp.focus(); try { inp.showPicker && inp.showPicker(); } catch {}
+      let done = false;
+      const finish = async (save) => { if (done) return; done = true; const v = inp.value;
+        if (save && v !== (b.dataset.pdv || "")) {
+          try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { deliv_on: v } }) }); x.delivManual = v; if (window.kbToast) window.kbToast(`${x.name} の納品日を${v ? ` ${v.replace(/-/g, "/")} に` : "元に"}しました`); }
+          catch (err) { alert(`保存できませんでした：${err.message}`); }
+        }
+        draw(); };   // 並び・タブ（オンボーディング中か未掲載か）も日付で変わるので描き直す
+      inp.addEventListener("change", () => finish(true)); inp.addEventListener("blur", () => finish(true)); inp.addEventListener("keydown", (ev) => { if (ev.key === "Escape") finish(false); if (ev.key === "Enter") finish(true); });
     }));
     //   長引いている理由・ネクスト（中身と期日）：書いて離れたら保存（2026-12-03 田中さん）
     const saveSt = async (id, body, ok, apply) => { const x = all.find((y) => y.id === id); if (!x) return;
