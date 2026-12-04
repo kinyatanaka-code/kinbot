@@ -219,14 +219,45 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   }
   const PLUS = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
   // ===== ページの上の帯（ヘッダー）に、会社名で探す・取り込み直す・CSV・SF と結び直す を出す（2026-11-22 田中さん「ヘッダーに移して」）=====
-  //   表を描き直しても、探す欄はそのまま（打っている途中で消えない）。一覧（カード）に戻ったら消す
+  //   表を描き直しても、探す欄はそのまま（打っている途中で消えない）。
+  //   一覧（カード）でも探す欄は出し、2文字以上入れると統合リードの表で探す（2026-12-04「リスト管理で企業検索」）
+  const FIND_ICO = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.5 13.5 17 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  // 統合リードの表を、探す言葉つきで開く（カード一覧・メンバー別・ステージ別のどれからでも同じ）
+  function openFind(v) {
+    const m0 = mainList();
+    if (!m0) { alert("まだ取り込んだリストがありません。右上の「リスト追加」から取り込んでください。"); return; }
+    q = String(v || "").trim(); page = 0;
+    cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "";
+    uniF = "1"; tierF = ""; hotF = ""; retMem = null; retStage = ""; stgHome = ""; memHome = null; grpF = ""; gwF = "";
+    openList();
+  }
+  // 一覧・メンバー別・ステージ別のときに出す探す欄（表を開くと headActs に差し替わる）
+  function headHomeFind() {
+    const h = $("mcHeadList"); if (!h) return;
+    h.hidden = false;
+    if (h.dataset.k !== "__find__") {
+      h.dataset.k = "__find__";
+      h.innerHTML = `<label class="mt-find bl-hfind">${FIND_ICO}<input type="search" data-hq placeholder="会社名・名前・電話番号で探す" value="${esc(q)}" autocomplete="off"></label>`;
+      let tm = null; const qi = h.querySelector("[data-hq]");
+      const run = () => {
+        const v = qi.value.trim();
+        if (v.length < 2) { if (!v) q = ""; return; }   // 1文字ではまだ探さない（誤って表が開かないように）
+        openFind(v);
+      };
+      qi.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(run, 400); });
+      qi.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { clearTimeout(tm); run(); } });
+    } else {
+      const qi = h.querySelector("[data-hq]");
+      if (qi && document.activeElement !== qi) qi.value = q;
+    }
+  }
   function headActs(l, csvQ) {
     const h = $("mcHeadList"); if (!h) return;
-    if (!l) { h.hidden = true; h.innerHTML = ""; h.dataset.k = ""; return; }
+    if (!l) { headHomeFind(); return; }
     h.hidden = false;
     if (h.dataset.k !== l.list_key) {
       h.dataset.k = l.list_key;
-      h.innerHTML = `<label class="mt-find bl-hfind"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.5 13.5 17 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input type="search" data-hq placeholder="会社名・名前・電話番号で探す" value="${esc(q)}"></label>
+      h.innerHTML = `<label class="mt-find bl-hfind">${FIND_ICO}<input type="search" data-hq placeholder="会社名・名前・電話番号で探す" value="${esc(q)}"></label>
         <a class="mt-btn ghost" href="https://mochica.balescloud.jp/app/lead-list" target="_blank" rel="noopener">取り込み直す ↗</a><a class="mt-btn ghost" data-hcsv href="#">CSV</a><button type="button" class="mt-btn" data-sf></button>`;
       let tm = null; const qi = h.querySelector("[data-hq]");
       qi.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { q = qi.value.trim(); page = 0; detail(); }, 400); });
