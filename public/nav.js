@@ -38,7 +38,7 @@ window.addEventListener("error", (e) => {
 (function () {
   if (!document.querySelector('script[src$="kbchat.js"]')) {
     const sc = document.createElement("script");
-    sc.src = "kbchat.js?v=20261204f";
+    sc.src = "kbchat.js?v=20261204g";
     sc.defer = true;
     document.head.appendChild(sc);
   }

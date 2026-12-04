@@ -382,11 +382,14 @@ const kxPubFut = (x) => { const d = kxDelivDate(x); return !!(d && d > new Date(
 //   カードの目安の文字：「納品から○日」／まだ先なら「納品予定 ○/○」／納品日が無ければ「受注から○日」。日数は並べ替えにも使う（先の予定・不明は -1）
 function kxDelivInfo(x) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
-  const d = kxDelivDate(x);
-  if (d && kxPubFut(x)) return { label: `納品予定 ${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`, days: -1, date: d, kind: "plan" };
-  if (d) { const n = daysOf(d); return { label: n == null ? "" : `納品から ${n}日`, days: n ?? -1, date: d, kind: "done" }; }
-  const n = daysOf(kxBookedOf(x)); return { label: n == null ? "" : `受注から ${n}日`, days: n ?? -1, date: "", kind: "booked" };
+  const d = kxDelivDate(x), md = (v) => `${Number(v.slice(5, 7))}/${Number(v.slice(8, 10))}`;
+  //   納品済み（kinXs）で、納品日が今日までなら「納品から○日」
+  if (x.delivered && d && !kxPubFut(x)) { const n = daysOf(d); return { label: n == null ? "" : `納品から ${n}日`, days: n ?? -1, date: d, kind: "done" }; }
+  //   まだ納品していない会社は「受注から○日」。納品予定の日があれば並べて出す（過ぎていれば赤）
+  const n = daysOf(kxBookedOf(x)), late = d && !kxPubFut(x);
+  return { label: `${n == null ? "" : `受注から ${n}日`}${d ? `${n == null ? "" : "・"}納品予定 ${md(d)}` : ""}`, days: n ?? -1, date: d, kind: late ? "late" : d ? "plan" : "booked" };
 }
+
 const kxPubDone = (x) => !!(x && x.delivered && !kxPubFut(x));
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
