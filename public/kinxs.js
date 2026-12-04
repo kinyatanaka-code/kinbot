@@ -2794,7 +2794,15 @@ function kxPubCard(x, tab, urg) {
   const pub = pm ? `${Number(pm[1]) === new Date().getFullYear() ? "" : `${pm[1]}/`}${Number(pm[2])}/${Number(pm[3])}` : "";
   //   未掲載のやばさ（urg：0〜1）で、カードの色を緑→黄→赤に寄せる（2026-12-02 皆葉さん「各案件にやばさのグラデーション」）
   //   未掲載のタブでは、カードをつかんで A・B・C の段に動かせる（urg は「納品から○日」などの目安の文字だけ。色は付けない）
-  return `<article class="pl-card ${pls.length ? "" : "none"}${urg ? " pl-mini" : ""}" data-pcard="${esc(x.id)}">
+  //   オンボーディング中は、受注からの日数で色を付ける：60日超え＝赤／45日超え＝黄／それ以下＝青。納品予定が来期（3月始まり）なら「来期」のスタンプ（2026-12-04 田中さん）
+  let age = "", nextFy = "";
+  if (tab === "onb") {
+    const b0 = kxBookedOf(x), t0 = b0 ? Date.parse(String(b0).slice(0, 10) + "T00:00:00+09:00") : NaN, dd0 = Number.isFinite(t0) ? Math.floor((Date.now() - t0) / 86400000) : null;
+    age = dd0 == null ? "" : dd0 > 60 ? " pl-age-r" : dd0 > 45 ? " pl-age-y" : " pl-age-b";
+    const nowJ = new Date(Date.now() + 9 * 3600000), fyStart = (nowJ.getUTCMonth() + 1 >= 3 ? nowJ.getUTCFullYear() : nowJ.getUTCFullYear() - 1) + 1;   // 来期の始まり＝次の3月1日
+    const dv = kxDelivDate(x); if (dv && dv >= `${fyStart}-03-01`) nextFy = `<span class="pl-nextfy" title="納品予定 ${esc(dv.replace(/-/g, "/"))}（来期）">来期</span>`;
+  }
+  return `<article class="pl-card ${pls.length ? "" : "none"}${urg ? " pl-mini" : ""}${age}" data-pcard="${esc(x.id)}">${nextFy}
     <div class="pl-ch"><span class="pl-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}<b>${esc(ini)}</b></span>
       <button type="button" class="pl-co" data-pco="${esc(x.id)}" title="会社の詳しい画面を開く">${esc(x.name)}</button>
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}

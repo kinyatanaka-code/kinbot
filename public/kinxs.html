@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261204i" />
+    <link rel="stylesheet" href="style.css?v=20261204j" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1123,6 +1123,13 @@
 
   /* 掲載先一覧のカード（2026-11-17） */
   .pl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;}
+  /* オンボーディング中：受注からの日数の色（左の太い線と、日数の文字）（2026-12-04） */
+  .pl-card.pl-age-r{box-shadow:inset 5px 0 0 #D64545,0 1px 2px rgba(13,91,71,.04);border-color:#F1C9C9;background:#FFF8F8}
+  .pl-card.pl-age-y{box-shadow:inset 5px 0 0 #E0A21B,0 1px 2px rgba(13,91,71,.04);border-color:#F1E0B5;background:#FFFCF3}
+  .pl-card.pl-age-b{box-shadow:inset 5px 0 0 #3B8FD9,0 1px 2px rgba(13,91,71,.04);border-color:#CFE2F4;background:#F8FBFF}
+  .pl-card.pl-age-r .pl-dlv{color:#B42F2F;font-weight:700}.pl-card.pl-age-y .pl-dlv{color:#9A6A00;font-weight:700}.pl-card.pl-age-b .pl-dlv{color:#1F5C8C;font-weight:600}
+  .pl-card{position:relative}
+  .pl-nextfy{position:absolute;top:8px;right:46px;transform:rotate(-12deg);border:2px solid #7A55C7;color:#7A55C7;border-radius:8px;padding:0 7px;font-size:12px;font-weight:800;letter-spacing:.1em;background:rgba(255,255,255,.85);pointer-events:none;z-index:1}
   .pl-card{background:#fff;border:1px solid #E1EBE6;border-radius:16px;padding:14px 14px 12px;display:flex;flex-direction:column;gap:10px;box-shadow:0 1px 2px rgba(13,91,71,.04);}
   .pl-card:hover{border-color:#BFDCCF;box-shadow:0 8px 20px -14px rgba(13,91,71,.45);}
   .pl-ch{display:flex;align-items:center;gap:10px;min-width:0;}
@@ -1833,8 +1840,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261204i" defer></script>
-    <script src="kinxs.js?v=20261204i"></script>
+    <script src="kbchat.js?v=20261204j" defer></script>
+    <script src="kinxs.js?v=20261204j"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
