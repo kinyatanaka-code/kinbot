@@ -390,7 +390,10 @@ function kxDelivInfo(x) {
   return { label: `${n == null ? "" : `受注から ${n}日`}${d ? `${n == null ? "" : "・"}納品予定 ${md(d)}` : ""}`, days: n ?? -1, date: d, kind: late ? "late" : d ? "plan" : "booked" };
 }
 
-const kxPubDone = (x) => !!(x && x.delivered && !kxPubFut(x));
+//   未掲載に出すのは、納品から60日以上たった会社だけ。それより短い会社はオンボーディング中に入れる（2026-12-04 田中さん）
+const KX_NOPL_DAYS = 60;
+const kxPubDone = (x) => { if (!(x && x.delivered && !kxPubFut(x))) return false; const d = kxDelivDate(x); if (!d) return true;
+  const t = Date.parse(d + "T00:00:00+09:00"); return !Number.isFinite(t) || (Date.now() - t) / 86400000 >= KX_NOPL_DAYS; };
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
@@ -2841,9 +2844,9 @@ function plNoplHtml(list, mode) {
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
       <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
   //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
-  if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社（受注した日が古い順）</span></div>
+  if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社（受注した日が古い順）</span></div>
       <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
-  return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品が済んで売上が立っているのに、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
+  return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
 function plFit() {
