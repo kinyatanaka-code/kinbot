@@ -4126,7 +4126,21 @@ const _kxCircus = new Map();
 // SF商談IDのコピー（2026-11-12 久野さんの要望）
 document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest(".kx-oppcp"); if (!b) return; e.preventDefault(); e.stopPropagation();
   const v = b.dataset.copy || ""; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => { b.textContent = "✓"; setTimeout(() => { b.textContent = "⧉"; }, 1200); }).catch(() => { window.prompt("商談ID", v); }); });
+//   SF の最新の受注を読み、表に無い商品（追加商談の oVice の更新など）を足す（2026-12-04 田中さん「セールスフォースの記録はつねに最新のも」）
+async function kxSfItemsMerge(bg, x) {
+  const tbl = bg.querySelector(".kx-ptbl"); if (!tbl || !x || !x.id) return;
+  let r; try { r = await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}/sf-items`); } catch { return; }
+  const k15 = (v) => String(v || "").slice(0, 15), have = new Set((x.productItems || []).map((p) => `${k15(p.opp)}|${p.name}`));
+  const add = (r.items || []).filter((p) => !have.has(`${k15(p.opp)}|${p.name}`)); if (!add.length) return;
+  const tag = (p) => (p.cls ? `<span class="kx-pl ${KX_SNS_L.includes(p.cls) ? "sns" : "doc"}">${esc(p.cls)}</span>` : /o-?vice/i.test(p.name) ? '<span class="kx-pl ovice">oVice</span>' : '<span class="kx-pl nosf" title="商品ラベルには入れない商品">対象外</span>');
+  const row = (p) => `<div class="r kx-sfnew" data-bk="${esc(p.booked || "")}" title="SF から直接読んだ受注（kinXs の取り込みには入っていない商談）"><span class="nm">${esc(p.name)}</span><span>${tag(p)}</span><span>${esc(String(p.booked || "").replace(/-/g, "/") || "—")}</span><span data-circus-opp="${esc(p.opp || "")}" data-circus-name="${esc(p.oppName || "")}" style="font-variant-numeric:tabular-nums">…</span><span class="kx-oppid"><a href="https://neo-media.my.salesforce.com/lightning/r/Opportunity/${encodeURIComponent(p.opp)}/view" target="_blank" rel="noopener" title="SFの商談を開く">${esc(p.opp)}</a><button type="button" class="kx-oppcp" data-copy="${esc(p.opp)}" title="商談IDをコピー" aria-label="商談IDをコピー">⧉</button></span><span class="kx-note">${esc(p.oppName || p.stage || "")}</span></div>`;
+  //   新しい受注が上に来るよう、計上日の新しい順に並べ直す
+  tbl.querySelectorAll(".r").forEach((el, i) => { if (!el.dataset.bk) el.dataset.bk = String(((x.productItems || [])[i] || {}).booked || ""); });
+  tbl.insertAdjacentHTML("beforeend", add.map(row).join(""));
+  [...tbl.querySelectorAll(".r")].sort((a, b) => String(b.dataset.bk).localeCompare(String(a.dataset.bk))).forEach((el) => tbl.appendChild(el));
+}
 async function kxCircusMount(bg, x) {
+  await kxSfItemsMerge(bg, x).catch(() => {});
   const cells = [...bg.querySelectorAll("[data-circus-opp]")]; if (!cells.length) return;
   let r = _kxCircus.get(x.id);
   if (!r) { try { r = await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}/circus`); _kxCircus.set(x.id, r); } catch (e) { r = { items: [], note: e.message }; } }
