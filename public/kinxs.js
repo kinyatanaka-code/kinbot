@@ -1641,7 +1641,7 @@ function kxCoListPopup(title, list) {
   document.querySelectorAll(".v2-pop-bg").forEach((x) => x.remove());
   const bg = document.createElement("div"); bg.className = "v2-pop-bg";
   bg.innerHTML = `<div class="v2-pop" role="dialog" aria-label="${esc(title)}"><div class="v2-pop-h"><b>${esc(title)}</b><span class="kx-note">${list.length}社</span><button type="button" class="kx-btn" data-x style="margin-left:auto">閉じる</button></div>
-    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}</span>${kxRankBadge(x.rank)}<span class="kx-note">${esc(x.label || "")}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
+    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}<span class="kx-note">${esc(x.label || "")}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${(x.nonDoc && x.ovice && x.ovice.active) ? `更新 ${esc(x.ovice.renew.replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
   document.body.appendChild(bg);
   const close = () => bg.remove();
   bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
@@ -2035,9 +2035,12 @@ function renderHomeV2() {
   // 「自分」のときは、自分がCS担当の会社だけ（これからの更新・情報不足も）（2026-11-12 田中さん）
   const kxMineCo = (x) => !kxCsF || !x || (kxSurname(x.cs) || "") === kxCsF;
   // 3か月の更新
-  const docs = items.filter((x) => kxHasDoc(x) && kxMineCo(x));
+  //   oVice だけの会社も入れる。更新月は oVice の受注月の1年後（1年を過ぎたら解約なので出さない）（2026-12-04 田中さん「ホームにも」）
+  const ovOnly = (x) => !!(x.nonDoc && x.ovice);
+  const docs = items.filter((x) => (kxHasDoc(x) || (ovOnly(x) && x.ovice.active)) && kxMineCo(x));
+  const rnIn = (x, m) => (ovOnly(x) ? x.ovice.active && x.ovice.renew === m : kxRenewIn(x, m));
   const R = ["S", "A", "B", "C", "Z"];
-  const renewMonths = [0, 1, 2].map((n) => { const m = kxYmAdd(kxNowYm(), n); const l = docs.filter((x) => kxRenewIn(x, m) && x.label !== "解約済み" && x.rank !== "F"); return { m, l, by: R.map((r) => [r, l.filter((x) => x.rank === r).length]) }; });
+  const renewMonths = [0, 1, 2].map((n) => { const m = kxYmAdd(kxNowYm(), n); const l = docs.filter((x) => rnIn(x, m) && x.label !== "解約済み" && x.rank !== "F"); return { m, l, ov: l.filter((x) => x.ovice && x.ovice.active).length, by: R.map((r) => [r, l.filter((x) => x.rank === r).length]) }; });
   // 情報不足
   const ms = kh2.miss; const coById = new Map(allIt.map((x) => [x.id, x])); const msItems = ms ? (ms.items || []).filter((m0) => kxMineCo(coById.get(m0.id) || m0)) : []; const req = ms ? ms.required || [] : [];
   const reqN = req.map((r) => [r, msItems.filter((x) => (x.missKeys || []).includes(r.key)).length]).sort((a, b) => b[1] - a[1]);
@@ -2078,7 +2081,7 @@ function renderHomeV2() {
       </section>
       ${/* 担当企業を要アクションの下に（2026-11-24 田中さん「要アクションが上、担当企業が下」）。中身は担当企業の画面と同じ */ ""}<section class="h2-box h2-mine" id="kh2Mine"></section></div>
     <div class="h2-side"><section class="h2-box h2-ren"><div class="h2-h"><h2>これからの更新</h2><button type="button" class="h2-link" data-rt-modal>更新表を見る ›</button></div>
-      ${renewMonths.map((r, i) => `<button type="button" class="h2-rm" data-rm="${r.m}"><span class="m"><b>${Number(r.m.slice(5))}月</b><small>${["今月", "来月", "再来月"][i]}</small></span><span class="st" data-grow>${r.by.map(([rk, n]) => `<i style="flex:${n};background:${KX_RC2[rk]}" title="${rk} ${n}社"></i>`).join("")}${r.l.length ? "" : '<em>なし</em>'}</span><span class="rk">${r.by.filter(([, n]) => n).map(([rk, n]) => `<span>${kxRankBadge(rk)}${n}</span>`).join("")}</span><span class="n">${r.l.length}<small>社</small></span></button>`).join("")}
+      ${renewMonths.map((r, i) => `<button type="button" class="h2-rm" data-rm="${r.m}"><span class="m"><b>${Number(r.m.slice(5))}月</b><small>${["今月", "来月", "再来月"][i]}</small></span><span class="st" data-grow>${r.by.map(([rk, n]) => `<i style="flex:${n};background:${KX_RC2[rk]}" title="${rk} ${n}社"></i>`).join("")}${r.l.length ? "" : '<em>なし</em>'}</span><span class="rk">${r.by.filter(([, n]) => n).map(([rk, n]) => `<span>${kxRankBadge(rk)}${n}</span>`).join("")}${r.ov ? `<span><span class="kx-pl ovice" title="oVice の会社">oVice</span>${r.ov}</span>` : ""}</span><span class="n">${r.l.length}<small>社</small></span></button>`).join("")}
       </section>
   <section class="h2-box h2-miss"><div class="h2-h"><h2>情報不足の企業</h2>${ms ? `<span class="h2-big" data-cu="${msItems.length}">${msItems.length}<small>社</small></span>` : ""}<a class="h2-link" href="/kinxs?p=missing">情報不足へ ›</a></div>
     ${ms ? `<div class="h2-bars">${reqN.filter(([, n]) => n).map(([r, n]) => `<button type="button" class="h2-bar" data-miss="${esc(r.key)}"><span class="k">${esc(r.short || r.name)}</span><span class="b" data-grow><i style="width:${(n / maxReq) * 100}%"></i></span><span class="n">${n}</span></button>`).join("") || '<div class="h2-note">足りない情報はありません</div>'}</div>` : '<div class="h2-note">SFを読んでいます…</div>'}</section></div>
@@ -2109,7 +2112,7 @@ function renderHomeV2() {
       const it = (lsData.items || []).find((y) => y.id === sel.dataset.homeNaown); if (it) it.naOwner = sel.value === sel.dataset.cs ? "" : sel.value; renderHomeV2(); } catch (e) { alert(e.message); } }); });
   box.querySelectorAll("button[data-ha]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.disabled = true; kxHomeAct(b).finally(() => { b.disabled = false; }); }));
   box.querySelectorAll("input[data-ha]").forEach((i) => { i.addEventListener("click", (e) => { e.stopPropagation(); try { i.showPicker(); } catch {} }); i.addEventListener("change", () => kxHomeAct(i)); });
-  box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { const m = b.dataset.rm; kxCoListPopup(`${kxYmLabel(m)} 更新`, docs.filter((x) => kxRenewIn(x, m) && x.label !== "解約済み" && x.rank !== "F")); }));
+  box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { const m = b.dataset.rm; kxCoListPopup(`${kxYmLabel(m)} 更新`, docs.filter((x) => rnIn(x, m) && x.label !== "解約済み" && x.rank !== "F")); }));
   const rtm = box.querySelector("[data-rt-modal]"); if (rtm) rtm.addEventListener("click", () => kxRenewTableModal(docs));
   box.querySelectorAll("[data-miss]").forEach((b) => b.addEventListener("click", () => { const r = req.find((x) => x.key === b.dataset.miss); kxCoListPopup(`情報不足：${r.short || r.name}がない`, msItems.filter((x) => (x.missKeys || []).includes(r.key)).map((x) => ({ ...x, ...(items.find((y) => y.id === x.id) || {}) }))); }));
   box.querySelectorAll("[data-home-actown]").forEach((sel) => sel.addEventListener("change", async () => {
