@@ -15471,6 +15471,7 @@ function arPlanOf(product, rules) {
   return { plan: "年間", known: !!p };
 }
 let _arSyncBusy = false;
+let _arDelivMiss = [], _arDelivN = 0;
 async function arSyncSheet(by = "自動") {
   if (_arSyncBusy) return { busy: true }; _arSyncBusy = true;
   try {
@@ -15523,8 +15524,11 @@ async function arSyncSheet(by = "自動") {
     //   同じ名前の会社が kinXs に2つある（しまった古い方など）ときも取りこぼさないよう、名前の合う会社すべてに付ける（2026-12-04 名港フラワーブリッジ）
     { const dv = {}; for (const [k, d] of delivBy) { const pk = (delivRow.get(k) || {}).plain || ""; const a = (links[k] && accts.find((x) => String(x.id) === String(links[k]))) || byKey.get(k); if (a) dv[a.id] = d;
         for (const b of accts) if (!b.merged_into && [b.name, b.name_override, ...(Array.isArray(b.former_names) ? b.former_names : [])].some((n) => n && (csCoKey(n) === k || (pk && plainKey(n) === pk)))) dv[b.id] = d; }
-      if (JSON.stringify(dv) !== JSON.stringify(st.arDelivOn || {})) await saveSettings({ arDelivOn: dv }).catch(() => {}); }
-    const r = { by, rows: best.size, matched, changed, aligned, csCol: CSC, unmatched, unknown: [...new Set(unknown)].slice(0, 30) };
+      if (JSON.stringify(dv) !== JSON.stringify(st.arDelivOn || {})) await saveSettings({ arDelivOn: dv }).catch(() => {});
+      //   納品一覧にあるのに kinXs の会社と合わなかった名前（見直し用に結果へ出す）
+      _arDelivMiss = [...delivRow.entries()].filter(([k0, v0]) => !accts.some((b) => [b.name, b.name_override, ...(Array.isArray(b.former_names) ? b.former_names : [])].some((n) => n && (csCoKey(n) === k0 || plainKey(n) === v0.plain)))).map(([k0, v0]) => ({ key: k0, plain: v0.plain }));
+      _arDelivN = Object.keys(dv).length; }
+    const r = { by, rows: best.size, matched, changed, aligned, csCol: CSC, unmatched, unknown: [...new Set(unknown)].slice(0, 30), delivN: _arDelivN, delivMiss: _arDelivMiss.slice(0, 40) };
     await arSyncLog(r);
     if (changed || unmatched.length) console.log(`[DOC自動更新] 納品一覧と同期：${best.size}社（突合 ${matched}・更新 ${changed}・未突合 ${unmatched.length}）`);
     return r;
