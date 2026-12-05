@@ -3834,7 +3834,12 @@ async function kcLoadNeoen(el, company, again = 0) {
   const cm = new Map();
   for (const x of arr(parts.pairs)) { const k = String(x.person || "").trim(); if (!k) continue; const c = cm.get(k) || { k, n: 0, last: "", unit: "" }; c.n += num(x.n); if (String(x.last || "") > c.last) { c.last = String(x.last || ""); c.unit = x.unit || ""; } cm.set(k, c); }
   const contacts = [...cm.values()].sort((a, b) => b.last.localeCompare(a.last));
-  const hist = arr(parts.history).slice().sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`));
+  //   最近の接点：同じ日に同じ人が何度も出るので1つに、事業部は短い名前で
+  const abbrOf = new Map(people.filter((x) => x.unit && x.abbr).map((x) => [x.unit, x.abbr]));
+  const hseen = new Set();
+  const hist = arr(parts.history).slice().sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`))
+    .filter((h) => { const k = `${h.date}|${h.name}`; if (hseen.has(k)) return false; hseen.add(k); return true; })
+    .map((h) => ({ ...h, unit: abbrOf.get(h.unit) || h.unit }));
   const deals = arr(parts.deals);
   const md = (x) => (x ? String(x).slice(0, 10).replace(/-/g, "/") : "");
   const stat = (l, v) => `<div class="kc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
