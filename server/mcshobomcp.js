@@ -1,8 +1,9 @@
 // SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん「SHOBO は SHOBO で MCP を作ってほしい。MOCHICALL も分析できるように」）
 //   Claude.ai から /shobo/mcp で読む。DOC の kinbot（/mcp）と混ざらないよう、MOCHICA の道具だけを出す。
 //   すべて読み取り。AI も有料の外のサービスも呼ばない（データベースと、すでにある SHOBO の読み取りを使うだけ）
-import { dbPool, listUsers } from "./db.js";
-import { callTool } from "./mcp.js";
+import { dbPool, listUsers, mcMiitelGet } from "./db.js";
+import { callTool, mcpHooks } from "./mcp.js";
+import { sfQuery } from "./salesforce.js";
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -46,6 +47,15 @@ export const SHOBO_TOOLS = [
   { name: "mochicall_people", description: "【管理者だけ】MOCHICALL の名簿（インサイド8名・FS・管理者）と kinbot のアカウントの結びつき。action=list：行ごとに登録済み／未登録・名前で当たった候補（人数）／action=register：rows で指定した行のうち、名前で1人だけに当たった行だけ、その人を登録する（候補が複数・無し・登録済みの行は登録しない）。",
     inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "register"], description: "既定 list" },
       rows: { type: "array", description: "register：登録する行（list で出る kind と key）", items: { type: "object", properties: { kind: { type: "string" }, key: { type: "string" } }, required: ["kind", "key"] } } } } },
+  // ---- SF の操作（2026-12-06 福井さん「SHOBO に SF 操作機能を。特定のリードの商談立ち上げと、商談ステージ移行の埋め作業を自動で。kinbot の実装の移植で」）
+  //   立ち上げ・ステージの書き込みは、画面と同じ処理を呼ぶ（道具のために作り直すと画面とずれるため）。AI も有料の外のサービスも呼ばない
+  //   （項目の値は、Claude が mochica_get_meeting の文字起こしを読んで決める）
+  { name: "sf_query", description: "Salesforce を SOQL で読む（読み取り）。kinbot のコネクタの sf_query と同じ。リード・取引先・商談の ID やいまの値を確かめるのに使う。例：SELECT Id, Name, StageName FROM Opportunity WHERE Account.Name LIKE '%会社名%'",
+    inputSchema: { type: "object", properties: { soql: { type: "string", description: "SOQL 文" } }, required: ["soql"] } },
+  { name: "mochicall_sf_launch", description: "【管理者だけ】MOCHICALL でアポを取ったリードを、SF でコンバートして商談を立ち上げる。log（アポの記録の id）・lead（MOCHICALL のリードの id）・sfLeadId（SF のリードの Id）・company（会社名の一部）のどれかで1社を決める（そのリードのいちばん新しいアポの記録を使う。何社にも当たったら候補を返すだけで何もしない）。既定は試しで、SF には書かずに、商談名・所有者（担当 FS）・主キャンペーンソース・インターン生を返す。confirm=true で本当に立ち上げる。コンバートは取り消せないので、必ず先に試しの中身を人に見せて「はい」をもらってから confirm=true で呼ぶ。中身はアポの30分後の自動の立ち上げ・画面の「立ち上げる」と同じ（空の必須項目を埋める・重複のときは既存の取引先へ付ける・担当 FS に知らせる）。立ち上げ済みなら二重に作らずその商談を返す。アポの記録が無いリード・顧客リスト（CS）のアポ・担当 FS が決まっていないアポは立ち上げない。",
+    inputSchema: { type: "object", properties: { log: { type: "number", description: "アポの記録の id（mochicall_call_logs の id）" }, lead: { type: "number", description: "MOCHICALL のリードの id" }, sfLeadId: { type: "string", description: "SF のリードの Id（00Q…）" }, company: { type: "string", description: "会社名の一部" }, confirm: { type: "boolean", description: "true で本当に立ち上げる（取り消せない）。省くと試しだけ" } } } },
+  { name: "mochica_sf_stage_fill", description: "SHOBO の商談（MiiTel の会議）に結びついた SF の商談を、次のステージへ進め、そのステージで入れる項目を埋める（ステージ移行の埋め作業）。stage（移るステージ。02・SS02 など番号で）を渡し、values を省くと、そのステージの項目（API 名・型・選択肢・いまの値・必須か）と、まだ空の必須を返す（読み取り）。項目の値は mochica_get_meeting の文字起こし・議事録だけを根拠に決め、話に出ていないことは入れない（昇格日は商談の日）。values（{API名: 値}）を渡すと、入れたあとの姿と、まだ足りない必須を返す。confirm=true で SF に書く（画面の「SF に記録」と同じ処理：必須が空なら書かずに止め、SF に止められた項目は次から必須として覚える）。書く前に、入れる値を人に見せて確かめてもらう。",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "MiiTel の会議の ID（mochica_list_meetings の id）" }, stage: { type: "string", description: "移るステージ（01〜06・08・99。SS02 や「02：有効商談」でもよい）" }, values: { type: "object", description: "入れる値 {API名: 値}。選択肢の項目は選択肢の文字そのまま、日付は YYYY-MM-DD、複数選択は ; でつなぐ" }, confirm: { type: "boolean", description: "true で SF に書く。省くと書かずに確かめるだけ" } }, required: ["id", "stage"] } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
@@ -76,7 +86,9 @@ async function safe(v) { return hideAll(v, await nameMap()); }
 
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};
-  if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form"].includes(name)) return callTool(name, a, req);
+  if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form", "sf_query"].includes(name)) return callTool(name, a, req);
+  if (name === "mochicall_sf_launch") return sfLaunchTool(a, req);
+  if (name === "mochica_sf_stage_fill") return stageFillTool(a, req);
   if (name === "mochicall_report") {
     const run = globalThis.__mcRunReport;
     if (typeof run !== "function") throw new Error("MOCHICALL のレポートがまだ準備できていません。少し待ってからもう一度お試しください");
@@ -198,4 +210,93 @@ export async function shoboMcpCall(name, args, req) {
     return safe({ at: f.at, total: f.total, uni: f.uni, steps: f.steps, defs: f.defs, cfgErr: f.cfgErr, cfg: f.cfg, cfgBy: f.cfgBy, cfgAt: f.cfgAt, apo });
   }
   throw new Error(`道具が見つかりません: ${name}`);
+}
+
+// ---- SF の商談の立ち上げ（mochicall_sf_launch）----
+//   MOCHICALL の立ち上げ（アポの記録ごと）を、会社名やリードからでも呼べるようにする。中身は画面の「立ち上げる」の API をそのまま呼ぶ
+//   （空の必須項目の埋め・重複のときの付け先・FS への知らせが画面と同じになるように）。コンバートは取り消せないので、既定は試し
+async function sfLaunchTool(a, req) {
+  const p = []; let w = "g.outcome = 'apo' AND NOT g.undone";
+  if (a.log) { p.push(parseInt(a.log, 10) || 0); w += ` AND g.id = $${p.length}`; }
+  else if (a.lead) { p.push(parseInt(a.lead, 10) || 0); w += ` AND l.id = $${p.length}`; }
+  else if (a.sfLeadId) { p.push(String(a.sfLeadId).replace(/[^A-Za-z0-9]/g, "")); w += ` AND l.sf_lead_id = $${p.length}`; }
+  else if (String(a.company || "").trim().length >= 2) { p.push(`%${String(a.company).trim()}%`); w += ` AND l.company ILIKE $${p.length}`; }
+  else throw new Error("log・lead・sfLeadId・company（2文字以上）のどれかで、立ち上げるリードを指定してください");
+  const { rows } = await P().query(`SELECT g.id, g.created_at, g.apo_at, g.caller, g.sf_launch, l.id AS lead_id, l.company, l.sf_lead_id
+    FROM mc_call_logs g JOIN mc_call_leads l ON l.id = g.lead_id WHERE ${w} ORDER BY g.created_at DESC LIMIT 30`, p);
+  if (!rows.length) throw new Error("その指定に当たるアポの記録が MOCHICALL にありません（取り消したアポは数えません）。立ち上げはアポを記録したリードだけできます。アポの記録が無い会社は SF の画面で立ち上げてください");
+  //   何社にも当たったら、勝手に選ばない（取り消せないため）。会社ごとにいちばん新しいアポを候補として返す
+  const leads = new Map(); for (const r of rows) if (!leads.has(r.lead_id)) leads.set(r.lead_id, r);
+  const nm = await nameMap();
+  const view = (r) => ({ log: r.id, lead: r.lead_id, company: r.company, sfLeadId: r.sf_lead_id || "", アポを取った日: r.created_at, 商談の日: r.apo_at, アポを取った人: nm.get(String(r.caller || "").toLowerCase()) || r.caller,
+    立ち上げ: r.sf_launch ? (r.sf_launch.ok ? `済み${r.sf_launch.oppName ? `（${r.sf_launch.oppName}）` : ""}` : `できなかった：${r.sf_launch.reason || ""}`) : "まだ" });
+  if (leads.size > 1) return { 立ち上げた: false, 候補: [...leads.values()].slice(0, 10).map(view), メモ: `${leads.size}社に当たりました。どの会社か決めて、log か lead を指定してもう一度呼んでください` };
+  const g = rows[0];
+  const r = await mcApi("POST", "/api/mccall/logs/:id/sf-launch", req, { params: { id: String(g.id) }, body: { dryRun: !a.confirm } });
+  const base = { 対象: view(g) };
+  if (r && r.done) return safe({ ...base, 立ち上げた: false, すでに立ち上げ済み: true, 商談: r.oppName || "", 商談のId: r.oppId || "", url: r.url || "" });
+  if (!r || !r.ok) return safe({ ...base, 立ち上げた: false, 理由: (r && r.reason) || "立ち上げられませんでした" });
+  if (r.dryRun) return safe({ ...base, 立ち上げた: false, 試し: true, 商談名: r.oppName, 所有者_担当FS: r.fs, 主キャンペーンソース: r.src, インターン生: r.intern || "（なし）", 注意: r.warn && r.warn.length ? r.warn : undefined,
+    次にすること: "これは試しです（SF には書いていません）。中身を人に見せて「はい」をもらってから、confirm=true でもう一度呼ぶと立ち上げます。コンバートは取り消せません" });
+  console.log(`[shobo-mcp] SF の商談を立ち上げました：記録 ${g.id} ${g.company} → ${r.oppName || ""}（${r.oppId || ""}）by ${req.user}`);
+  return safe({ ...base, 立ち上げた: true, すでに立ち上げ済みだった: !!r.already, 商談: r.oppName || "", 商談のId: r.oppId || "", ステージ: r.stage || "", 所有者_担当FS: r.fs || "", url: r.url || "", 注意: r.warn && r.warn.length ? r.warn : undefined });
+}
+
+// ---- 商談ステージ移行の埋め作業（mochica_sf_stage_fill）----
+//   項目の形・いまの値・必須は画面の「SF 連携」と同じもの（mcSfFormData）を読み、書くのも画面の「SF に記録」と同じ処理（mcSfSave）を通す
+const stageKeyOf = (v) => { const m = String(v || "").normalize("NFKC").match(/(\d{2})/); return m ? m[1] : ""; };
+async function stageFillTool(a, req) {
+  if (!req.user) throw new Error("ログインが必要です");
+  const H = mcpHooks.mochica || {};
+  if (!H.sfFormData || !H.sfSave || !H.pickSfUser) throw new Error("いまは使えません（サーバーの準備中）。少し待ってからもう一度お試しください");
+  const id = String(a.id || "").trim();
+  const row = await mcMiitelGet(id); if (!row) throw new Error("その会議は SHOBO に入っていません（mochica_list_meetings の id を使ってください）");
+  const owner = await H.pickSfUser(req.user);
+  const d = await H.sfFormData(owner, row);
+  if (!d.opp) return { 結びついた商談: null, メモ: "この会議には SF の商談が結びついていません。立ち上げがまだなら mochicall_sf_launch で立ち上げるか、SHOBO の画面で SF の商談を結びつけてください" };
+  const key = stageKeyOf(a.stage);
+  const def = (d.defs || []).find((x) => x.key === key);
+  if (!def) throw new Error(`stage は次のどれかにしてください：${(d.defs || []).map((x) => `${x.key}（${x.stageValue || x.label}）`).join("／")}`);
+  if (!def.stageValue) throw new Error(`「${def.label}」にあたるステージが SF の選択肢に見つかりません。SF のステージの選択肢を確かめてください`);
+  //   書いてよいのは、ステージ移行で扱う項目と、SF の入力規則で必須とわかっている項目だけ（打ち間違いで別の項目を書き換えないように）
+  const known = new Map(); for (const x of d.defs || []) for (const f of x.fields || []) if (f.name) known.set(f.name, f);
+  const reqd = [...new Set((d.required || {})[key] || [])];
+  const cur = { ...(d.current || {}) };
+  //   必須なのに画面の項目に無いもの（入力規則から読んだ項目）は、いまの値をここで読む（空と見間違えて止めないように）
+  const extra = reqd.filter((n) => !known.has(n) && /^[A-Za-z0-9_]+$/.test(n));
+  if (extra.length) { try { Object.assign(cur, ((await sfQuery(owner, `SELECT ${extra.join(", ")} FROM Opportunity WHERE Id = '${String(d.opp.Id).replace(/[^A-Za-z0-9]/g, "")}'`)).records || [])[0] || {}); } catch {} }
+  const vals = {}, bad = [];
+  for (const [k, v] of Object.entries(a.values && typeof a.values === "object" ? a.values : {})) {
+    const f = known.get(k);
+    if (!f && !reqd.includes(k)) { bad.push(`${k}：ステージ移行で扱う項目ではありません（項目の一覧の API名 を使ってください）`); continue; }
+    if (f && !f.updateable) { bad.push(`${f.label}（${k}）：SF で書き換えられない項目です`); continue; }
+    if (v === "" || v == null) continue;
+    if (f && f.options && f.options.length) {
+      const parts = f.type === "multipicklist" ? String(v).split(";").map((s) => s.trim()).filter(Boolean) : [String(v)];
+      const ng = parts.filter((x) => !f.options.includes(x));
+      if (ng.length) { bad.push(`${f.label}（${k}）：「${ng.join("・")}」は選択肢にありません。選択肢：${f.options.join("／")}`); continue; }
+    }
+    vals[k] = v;
+  }
+  const has = (v) => v != null && v !== "";
+  const labelOf = (n) => (known.get(n) || {}).label || n;
+  const lack = reqd.filter((n) => !has(vals[n]) && !has(cur[n]));
+  const head = { 商談: { Id: d.opp.Id, 商談名: d.opp.Name, 取引先: (d.opp.Account && d.opp.Account.Name) || "", いまのステージ: d.opp.StageName || "" }, 移るステージ: def.stageValue };
+  if (bad.length || lack.length || !a.confirm) {
+    return { ...head, 書いた: false,
+      項目: def.fields.map((f) => ({ 名前: f.label, API名: f.name || "（SF に見つからない項目）", 型: f.type, 選択肢: f.options && f.options.length ? f.options : undefined,
+        いまの値: f.name && has(cur[f.name]) ? cur[f.name] : null, 入れる値: f.name && vals[f.name] !== undefined ? vals[f.name] : undefined, 必須: !!(f.name && reqd.includes(f.name)) })),
+      ほかの必須: extra.length ? extra.map((n) => ({ API名: n, いまの値: has(cur[n]) ? cur[n] : null, 入れる値: vals[n] })) : undefined,
+      まだ空の必須: lack.map((n) => `${labelOf(n)}（${n}）`), 直すところ: bad.length ? bad : undefined,
+      次にすること: bad.length ? "直すところを直して、もう一度呼んでください"
+        : lack.length ? "まだ空の必須を、文字起こし・議事録から values に入れてください（話に出ていなければ、人に聞いてください）"
+        : Object.keys(vals).length ? "入れる値を人に見せて確かめてもらってから、confirm=true でもう一度呼ぶと SF に書きます"
+        : "文字起こし・議事録（mochica_get_meeting）から、このステージの項目の値を values に入れて、もう一度呼んでください" };
+  }
+  const r = await H.sfSave(owner, { oppId: d.opp.Id, stageKey: key, stageValue: def.stageValue, fields: vals, current: cur, vid: id }, req.user);
+  if (r.status) throw new Error(r.error);
+  if (!r.ok) return { ...head, 書いた: false, SFに止められた理由: (r.errors || []).map((e) => e.message).filter(Boolean), 足りない項目: (r.needs || []).map((n) => `${labelOf(n)}（${n}）`),
+    次にすること: "足りない項目を values に足して、もう一度 confirm=true で呼んでください（止められた項目は、次からこのステージの必須として覚えました）" };
+  console.log(`[shobo-mcp] SF の商談のステージを進めました：${d.opp.Name}（${d.opp.Id}）${d.opp.StageName || ""} → ${def.stageValue}・項目 ${Object.keys(vals).length} by ${req.user}`);
+  return { ...head, 書いた: true, 前のステージ: d.opp.StageName || "", 新しいステージ: def.stageValue, 書いた項目: Object.keys(vals).map(labelOf), SF: `${d.sfBase || "https://ap10.lightning.force.com"}/lightning/r/Opportunity/${d.opp.Id}/view` };
 }

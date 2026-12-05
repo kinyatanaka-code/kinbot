@@ -1650,13 +1650,14 @@ export function registerMcCall(app, deps) {
   // kinbot のコネクタ（MCP）の管理用の道具から、画面の API の処理をそのまま呼ぶ（2026-11-30 福井さん Item 17）。
   //   道具ごとに数え方を作り直すと画面とずれるので、登録済みの API（ルート）の処理に、呼んだ人のままの要求を渡す。
   //   管理者かどうかは画面と同じ決まり（isAdmin＝kinbot の管理者・オーナー・架電の管理者）で、呼んだ人の権限で見る
-  globalThis.__mcCallApi = async (method, path, from, { query = {}, body = {} } = {}) => {
+  //   params：「/api/mccall/logs/:id/sf-launch」のような :id 付きの API に渡す値（2026-12-06 SHOBO のコネクタから立ち上げを呼ぶため）
+  globalThis.__mcCallApi = async (method, path, from, { query = {}, body = {}, params = {} } = {}) => {
     const user = String((from && from.user) || "").trim().toLowerCase();
     if (!user) throw new Error("ログインしてから使ってください");
     const admins = (deps.adminEmails ? await deps.adminEmails().catch(() => []) : []).map((x) => String(x).toLowerCase());
     const m = String(method).toLowerCase();
     const rq = { user, isAdmin: !!(from && from.isAdmin), mcCallAdmin: admins.includes(user), viaMcp: true, method: m.toUpperCase(), path, url: path, originalUrl: path,
-      query, body, params: {}, headers: {}, ip: String((from && from.ip) || ""), get: () => "" };
+      query, body, params: { ...params }, headers: {}, ip: String((from && from.ip) || ""), get: () => "" };
     if (!isAdmin(rq)) throw new Error("この道具は MOCHICALL の管理者だけが使えます。管理者の方のアカウントでつないでください");
     const layer = (((app._router || app.router) || {}).stack || []).find((l) => l.route && l.route.path === path && l.route.methods[m]);
     if (!layer) throw new Error(`API が見つかりません：${method} ${path}`);
