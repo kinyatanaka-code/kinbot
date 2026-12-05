@@ -15487,6 +15487,8 @@ function ensureKxDocAi() {
     await pool.query(`CREATE TABLE IF NOT EXISTS kinxs_docai_chats (company_id TEXT NOT NULL, session_key TEXT NOT NULL, session_id TEXT, profile JSONB, qa JSONB, raw TEXT,
       url TEXT, sent_by TEXT, first_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (company_id, session_key))`).catch(() => {});
     await pool.query(`CREATE INDEX IF NOT EXISTS kinxs_docai_co ON kinxs_docai_chats (company_id)`).catch(() => {});
+    //   読んだときの管理画面のメッセージ数（増えていたら読み直す。2026-12-06）
+    await pool.query(`ALTER TABLE kinxs_docai_chats ADD COLUMN IF NOT EXISTS msgs INT`).catch(() => {});
   })();
   return _kxDocAiP;
 }
@@ -15498,6 +15500,7 @@ export async function kxDocAiSave(c) {
       raw = EXCLUDED.raw, url = EXCLUDED.url, sent_by = EXCLUDED.sent_by, updated_at = now()
     RETURNING company_id, session_key, (xmax = 0) AS inserted`,
     [c.companyId, c.sessionKey, c.sessionId || null, JSON.stringify(c.profile || {}), JSON.stringify(c.qa || []), c.raw || "", c.url || "", c.sentBy || ""]);
+  if (c.msgs > 0) await pool.query(`UPDATE kinxs_docai_chats SET msgs = $3 WHERE company_id = $1 AND session_key = $2`, [c.companyId, c.sessionKey, Number(c.msgs)]).catch(() => {});
   return rows[0] || null;
 }
 export async function kxDocAiList(companyId) {
@@ -15888,4 +15891,11 @@ export async function neoenTotalsByNames(names) {
   const rows = (await pool.query(`SELECT co_key, (data->'pick'->>'total')::int AS total, data->'pick'->>'last' AS last, data->'attach'->>'rank' AS rank
       FROM neoen_contacts WHERE co_key = ANY($1::text[]) AND data ? 'pick'`, [keys])).rows;
   return Object.fromEntries(rows.filter((r) => r.total > 0).map((r) => [r.co_key, { total: r.total, last: r.last || "", rank: r.rank || "" }]));
+}
+
+//   会社ごとの「読んだチャット → そのときのメッセージ数」（無ければ null。拡張機能が増えたチャットだけ読み直すため。2026-12-06）
+export async function kxDocAiKnownMsgs() {
+  if (!pool) return new Map(); await ensureKxDocAi();
+  const m = new Map(); for (const r of (await pool.query(`SELECT company_id, session_key, msgs FROM kinxs_docai_chats WHERE jsonb_array_length(COALESCE(qa, '[]'::jsonb)) > 0`)).rows) { if (!m.has(r.company_id)) m.set(r.company_id, {}); m.get(r.company_id)[r.session_key] = r.msgs == null ? null : Number(r.msgs); }
+  return m;
 }

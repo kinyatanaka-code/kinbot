@@ -239,6 +239,14 @@
   }
   // 表の文字は、目に見えない読み上げ用の表（glide-cell-列-行）にも入っている。1列目がセッションID（頭だけ）
   const rowId = (i) => { const c = document.querySelector(`[data-testid="glide-cell-1-${i}"]`); return c ? norm(c.textContent).replace(/[.…]+$/, "").toLowerCase() : ""; };
+  //   行のメッセージ数（表の「メッセージ」の列）。読み上げ用の表の見出しから列を探し、無ければ 3列目（ID・日付の次）（2026-12-06）
+  const rowMsgs = (i) => {
+    let col = 3;
+    const hs = [...document.querySelectorAll('[data-testid^="glide-column-header"], [role="columnheader"]')];
+    const h = hs.find((e) => /メッセージ/.test(e.textContent || "")); if (h) { const m = /(\d+)$/.exec(h.getAttribute("data-testid") || "") || /(\d+)/.exec(h.getAttribute("aria-colindex") || ""); if (m) col = Number(m[1]) - (h.hasAttribute("aria-colindex") ? 1 : 0); }
+    const c = document.querySelector(`[data-testid="glide-cell-${col}-${i}"]`); const v = c ? norm(c.textContent) : "";
+    return /^\d{1,4}$/.test(v) ? Number(v) : 0;
+  };
   const totalRows = () => { const m = (document.body.innerText || "").match(/(\d+)\s*件のセッションが見つかりました/) || (document.body.textContent || "").match(/(\d+)\s*件のセッションが見つかりました/); return m ? Number(m[1]) : 0; };
   // 表の i 行目のチェック（左端）を押す。見えていなければ表を動かしてから押す
   async function toggleRow(i, how) {
@@ -257,7 +265,7 @@
   }
   // 1件読む：行を押す → 回答レビューが変わるのを待つ → 読む → 送る → 行をもう一度押して外す
   let how = "point";
-  async function readRow(i, prevLabel, co) {
+  async function readRow(i, prevLabel, co, msgs) {
     await openTab("チャットセッション");
     // 行を押すと管理画面は URL を読み直すので、押す前に URL の会社をいまの会社にそろえておく（前の会社のチャットの ID が残っていると、前の会社にもどる）
     if (co) setUrlCompany(co);
@@ -276,7 +284,7 @@
     const tabOk = await openTab("回答レビュー"); await sleep(300); tr(`回答レビュー${tabOk ? "を開いた" : "が開けない"}`);
     // AI の答えは、いまは要らない（2026-11-18 田中さん「AIの答えは一旦いらない」）。質問の題だけなら折りたたみを開かずに読めるので速い
     const d = readReview(activePanel() || document.body);
-    const r = d ? await send(d) : { ok: false, error: "読めませんでした" };
+    const r = d ? await send({ ...d, msgs: msgs || 0 }) : { ok: false, error: "読めませんでした" };
     await openTab("チャットセッション");
     await toggleRow(i, how); await sleep(300); await quiet(1000);
     return { label, r };
@@ -341,7 +349,7 @@
       try { chrome.storage.local.set({ kbDocAiEmail: em }); } catch {}
       await new Promise((r) => { try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "set", email: em, pw }, () => r()); } catch { r(); } });
       const onlyNew = box.querySelector('input[name="kbdm"]:checked').value === "new";
-      crawl(mode === "cur" ? [{ company: cur, name: (cos.find((c) => c.company === cur) || {}).name || "", known: (cos.find((c) => c.company === cur) || {}).known || [] }] : cos.slice(0, n), onlyNew);
+      crawl(mode === "cur" ? [{ company: cur, name: (cos.find((c) => c.company === cur) || {}).name || "", known: (cos.find((c) => c.company === cur) || {}).known || [], knownMsgs: (cos.find((c) => c.company === cur) || {}).knownMsgs || {} }] : cos.slice(0, n), onlyNew);
     };
   };
   // ===== 1社ずつ、URL（chat_curator?company=企業ID）で開き直して読む（2026-11-18 田中さん「＝もその企業のIDにかえてもらえばいいかな」）=====
@@ -425,8 +433,8 @@
       if (!okLogin) return;
       const r = await kb("/api/kinxs/docai/companies");
       if (!r.ok) { run.list = []; run.log.push(`会社の一覧を読めませんでした：${r.error || ""}`); await finish(run); return; }
-      run.list = (r.companies || []).map((x) => ({ company: x.company, name: x.name || "", known: x.known || [] }));
-      run.phase = "open"; run.at = Date.now(); await setRun(run);
+      run.list = (r.companies || []).map((x) => ({ company: x.company, name: x.name || "", known: x.known || [], knownMsgs: x.knownMsgs || {} }));
+      run.phase = "open"; run.at = Date.now(); run.loginOk = Date.now(); await setRun(run);
       if (!run.list.length) { await finish(run); return; }
       openCompany(run.list[0].company); return;
     }
@@ -434,12 +442,18 @@
     setTarget(c.company);
     const log = run.log; const results = run.results;
     const paint = (msg) => { show(`<div style="font-size:12px;color:#5b6b66">${run.i}/${run.list.length}社　保存 ${run.saved}件・とばした会社 ${run.skipped}</div>${bar(run.list.length ? run.i / run.list.length : 0)}<div style="font-size:12.5px">${msg}</div><button type="button" data-stop style="margin-top:8px;border:1px solid #e7b37a;background:#fff;color:#7a4310;border-radius:9px;padding:5px 12px;cursor:pointer">止める</button>${log.length ? `<div style="font-size:11.5px;color:#7a4310;margin-top:6px;max-height:90px;overflow:auto">${log.slice(-6).map(esc0).join("<br>")}</div>` : ""}`); const sb = box.querySelector("[data-stop]"); if (sb) sb.onclick = async () => { stop = true; sb.disabled = true; sb.textContent = "止めています…"; const r2 = await getRun(); if (r2) await setRun({ ...r2, stop: true }); }; };
-    const next = async () => { run.i++; run.tries = 0; run.at = Date.now(); if (stop || run.stop || run.i >= run.list.length) { await finish(run); return; } await relogin(run); };
+    //   ログインは10分もつので、ログインしてから8分のあいだは開き直さずに次の会社へ（2026-12-06 田中さん「毎回読み直さなくてもいいか」）。
+    //   前の会社の画面にもどってしまったら（titleOk で分かる）、そのときだけログインし直す
+    const next = async () => {
+      run.i++; run.tries = 0; run.at = Date.now(); if (stop || run.stop || run.i >= run.list.length) { await finish(run); return; }
+      if (run.loginOk && Date.now() - run.loginOk < 8 * 60000 && !isLogin()) { run.phase = "open"; await setRun(run); openCompany(run.list[run.i].company); return; }
+      await relogin(run);
+    };
     // ログインし直しのあと：ログインできる（左にチャット管理が出る）まで待ってから、その会社を開く。
     //   メール・パスワード・確認コードは twofa.js が入れる（ログインの画面は別の枠の中のこともあるため）
     if (run.phase === "relogin" || isLogin()) {
       if (!(await waitLogin(run, `${esc0(c.name || c.company)} を読むために、ログインし直しています…`, paint))) return;
-      run.phase = "open"; run.at = Date.now(); await setRun(run);
+      run.phase = "open"; run.at = Date.now(); run.loginOk = Date.now(); await setRun(run);
       await sleep(1500); await quiet(1500);
       openCompany(c.company); return;
     }
@@ -459,8 +473,11 @@
       let prev = reviewLabel(document.body); let failRow = 0;
       for (let i = 0; i < n && !stop; i++) {
         paint(`${esc0(c.name || c.company)}：${i + 1}/${n} 件目を読んでいます`);
-        if (run.onlyNew && i > 0) { await toggleRow(i, "peek"); const rid = rowId(i); if (rid && known.has(rid.slice(0, 8))) break; }
-        const r = await readRow(i, prev, c.company);
+        //   前に読んだチャットは、メッセージ数が増えていなければとばす（前は最初に読んだチャットで止めていたので、その下の読めていないチャットを拾えなかった）。
+        //   メッセージ数を覚えていない（前の版で読んだ）チャットは1回だけ読み直して覚える（2026-12-06 田中さん「拾えてないものを拾うように」）
+        await toggleRow(i, "peek"); const rid = rowId(i).slice(0, 8); const msgs = rowMsgs(i);
+        if (run.onlyNew && rid && known.has(rid)) { const km = (c.knownMsgs || {})[rid]; if (km != null && (!msgs || km >= msgs)) continue; }
+        const r = await readRow(i, prev, c.company, msgs);
         if (!titleOk(c, "")) {
           tr(`行${i}で右が「${mainTitle()}」になった`);
           if (run.tries < 2) { run.tries++; run.at = Date.now(); await relogin(run); return; }   // ログインし直して、この会社を続きから
@@ -470,7 +487,6 @@
         if (r.fail) { failRow++; run.failed++; if (failRow >= 2) { log.push(`${c.company}：表のチェックを押せませんでした`); await diag("表の行を選べない"); break; } continue; }
         prev = r.label;
         if (r.r && r.r.ok) run.saved++; else log.push(`${c.company} ${r.label.slice(0, 8)}：${(r.r && r.r.error) || "送れませんでした"}`);
-        if (run.onlyNew && known.has(r.label.slice(0, 8))) break;   // 前に読んだチャットまで来た（一覧は新しい順）
         if (i % 5 === 4) { run.at = Date.now(); await setRun(run); }
       }
       await next();
