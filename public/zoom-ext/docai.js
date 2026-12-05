@@ -331,7 +331,7 @@
       <div style="font-weight:700;font-size:12.5px;margin-top:10px;color:${C.deep}">ログインし直すときに使う（2社目から）</div>
       <input type="email" data-em placeholder="管理画面のメールアドレス" autocomplete="off" style="width:100%;box-sizing:border-box;margin-top:4px;border:1px solid #cfe6dc;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px">
       <input type="password" data-pw placeholder="管理画面のパスワード" autocomplete="new-password" style="width:100%;box-sizing:border-box;margin-top:4px;border:1px solid #cfe6dc;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px">
-      <small style="display:block;color:#5b6b66;font-size:11px;margin-top:3px">パスワードは拡張機能の中にだけ置きます（kinbot には送りません）。この取り込みが終わると消します。「毎日」に印を付けたときは、Chrome を閉じるまで覚えます。確認コードはメールから自動で入れます。</small>
+      <small style="display:block;color:#5b6b66;font-size:11px;margin-top:3px">パスワードはこのパソコンの拡張機能の中にだけ保存します（kinbot には送りません）。毎朝の自動のログインに使います。確認コードはメールから自動で入れます。<span data-kept></span> <a href="#" data-forget style="color:#7a4310">保存したパスワードを消す</a></small>
       <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:10px"><input type="checkbox" data-daily> <span>毎日（平日） <input type="time" data-dtime value="09:00" style="border:1px solid #cfe6dc;border-radius:6px;padding:1px 4px"> を過ぎたら、増えたところだけ自動で読む</span></label>
       <button type="button" data-go style="margin-top:10px;width:100%;border:0;border-radius:10px;background:${C.main};color:#fff;font-weight:700;padding:9px;cursor:pointer">取り込みを始める</button>
       <div style="color:#5b6b66;font-size:11.5px;margin-top:6px">1社読むごとに管理画面を開き直して、ログインし直してから次の会社を読みます（前の会社にもどってしまうのを防ぐため）。終わるまで、このタブはさわらずに置いておいてください（ほかのタブは使えます）。1社で1〜3分ほどかかります（全社だと1〜3時間）。</div>`);
@@ -340,14 +340,18 @@
       try { chrome.runtime.sendMessage({ type: "kb-docai-daily", op: "get" }, (r) => { const d = (r && r.daily) || { on: false, time: "09:00" }; dc.checked = d.on === true; dt.value = d.time || "09:00"; }); } catch {}
       dc.onchange = save; dt.onchange = save; }
     { const em = box.querySelector("[data-em]"); try { chrome.storage.local.get(["kbDocAiEmail"], (st) => { if (st && st.kbDocAiEmail && !em.value) em.value = st.kbDocAiEmail; }); } catch {} }
+    { const kept = box.querySelector("[data-kept]"), fg = box.querySelector("[data-forget]");
+      const look = () => { try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "kept" }, (r) => { kept.textContent = r && r.kept ? "（保存しています。空のままでもログインできます）" : "（まだ保存していません）"; fg.style.display = r && r.kept ? "" : "none"; }); } catch {} };
+      look(); fg.onclick = (e) => { e.preventDefault(); if (!confirm("保存したパスワードを消しますか？毎朝の自動のログインは止まります")) return; try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "clear", all: true }, () => look()); } catch {} }; }
     box.querySelector("[data-go]").onclick = async () => {
       //   はじめから全社（2026-12-06 田中さん「10社ずつではなく全社読み取って欲しい」）
       const mode = box.querySelector('input[name="kbda"]:checked').value; const n = mode === "all" ? cos.length : Math.max(1, Math.min(cos.length, Number(box.querySelector("[data-n]").value) || 10));
       // ログインし直しに使うメール・パスワード。メールは次も使えるように覚える。パスワードは拡張機能の裏側（Chrome を閉じると消える置き場）にだけ置く
       const em = box.querySelector("[data-em]").value.trim(), pw = box.querySelector("[data-pw]").value;
-      if (mode !== "cur" && n > 1 && (!em || !pw) && !confirm("メールとパスワードが空です。2社目からのログインし直しは、Chrome に保存したパスワードが入るのを待ちます。入らないと止まります。このまま始めますか？")) return;
+      const keptNow = await new Promise((r) => { try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "kept" }, (x) => r(!!(x && x.kept))); } catch { r(false); } });
+      if (mode !== "cur" && n > 1 && (!em || !pw) && !keptNow && !confirm("メールとパスワードが空です。2社目からのログインし直しは、Chrome に保存したパスワードが入るのを待ちます。入らないと止まります。このまま始めますか？")) return;
       try { chrome.storage.local.set({ kbDocAiEmail: em }); } catch {}
-      await new Promise((r) => { try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "set", email: em, pw }, () => r()); } catch { r(); } });
+      if (em && pw) await new Promise((r) => { try { chrome.runtime.sendMessage({ type: "kb-docai-cred", op: "set", email: em, pw }, () => r()); } catch { r(); } });
       const onlyNew = box.querySelector('input[name="kbdm"]:checked').value === "new";
       crawl(mode === "cur" ? [{ company: cur, name: (cos.find((c) => c.company === cur) || {}).name || "", known: (cos.find((c) => c.company === cur) || {}).known || [], knownMsgs: (cos.find((c) => c.company === cur) || {}).knownMsgs || {} }] : cos.slice(0, n), onlyNew);
     };
@@ -399,7 +403,7 @@
         limit = 3 * 3600000;
         if (!asked) {
           asked = true;
-          show(`<div style="font-size:12.5px;font-weight:700;color:${C.deep}">毎日の質問の取り込みの時間です</div><div style="font-size:12px;color:#5b6b66;margin:4px 0">ログインに使うメールとパスワードを入れてください（Chrome を閉じるまで覚えます。kinbot には送りません）</div>
+          show(`<div style="font-size:12.5px;font-weight:700;color:${C.deep}">毎日の質問の取り込みの時間です</div><div style="font-size:12px;color:#5b6b66;margin:4px 0">ログインに使うメールとパスワードを入れてください（このパソコンの拡張機能に保存し、次の朝からは自動でログインします。kinbot には送りません）</div>
             <input type="email" data-em placeholder="メールアドレス" style="width:100%;box-sizing:border-box;margin-top:4px;border:1px solid #cfe6dc;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px"><input type="password" data-pw placeholder="パスワード" autocomplete="new-password" style="width:100%;box-sizing:border-box;margin-top:4px;border:1px solid #cfe6dc;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px">
             <button type="button" data-ok style="margin-top:8px;width:100%;border:0;border-radius:10px;background:${C.main};color:#fff;font-weight:700;padding:8px;cursor:pointer">この内容でログインして読む</button>
             <button type="button" data-skip style="margin-top:6px;width:100%;border:1px solid #e7b37a;border-radius:10px;background:#fff;color:#7a4310;padding:6px;cursor:pointer">今日はやめる</button>`);

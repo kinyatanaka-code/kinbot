@@ -259,10 +259,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== "kb-docai-cred") return;
   if (!sender || !sender.url || !/^https:\/\/casual-interview-api\.brainverse-ai\.com\//.test(sender.url)) { reply({}); return; }
-  const K = "kbDocAiCred";
-  if (msg.op === "set") { chrome.storage.session.set({ [K]: { email: String(msg.email || ""), pw: String(msg.pw || "") } }, () => reply({ ok: true })); return true; }
-  if (msg.op === "clear") { chrome.storage.session.remove([K], () => reply({ ok: true })); return true; }
-  chrome.storage.session.get([K], (st) => reply((st && st[K]) || {})); return true;
+  //   2026-12-06 田中さん「毎日自動で管理画面開いて、ログインして読みこみに行って欲しい」→「パソコンに保存して完全自動」を選んだので、
+  //   このパソコンの拡張機能の中（chrome.storage.local・kinbot には送らない）にも置き、Chrome を開き直しても毎朝ログインできるようにする。
+  //   消すときは管理画面の窓の「保存したパスワードを消す」（op: clear・all）
+  const K = "kbDocAiCred", KEEP = "kbDocAiCredKeep";
+  if (msg.op === "set") { const v = { email: String(msg.email || ""), pw: String(msg.pw || "") }; chrome.storage.session.set({ [K]: v }, () => { if (v.email && v.pw) chrome.storage.local.set({ [KEEP]: v }, () => reply({ ok: true })); else reply({ ok: true }); }); return true; }
+  if (msg.op === "clear") { chrome.storage.session.remove([K], () => { if (msg.all) chrome.storage.local.remove([KEEP], () => reply({ ok: true })); else reply({ ok: true }); }); return true; }
+  if (msg.op === "kept") { chrome.storage.local.get([KEEP], (st) => reply({ kept: !!(st && st[KEEP] && st[KEEP].pw) })); return true; }
+  chrome.storage.session.get([K], (st) => { const v = st && st[K]; if (v && v.pw) return reply(v); chrome.storage.local.get([KEEP], (l) => reply((l && l[KEEP]) || {})); }); return true;
 });
 
 // ===== DOC の AI の質問を毎日読む（2026-11-19 田中さん「質問内容は毎日監視して、増えたところを読み取るようにしたい」）=====
@@ -291,7 +295,8 @@ async function kbDocAiDailyCheck(force) {
       kbDocAiRun: { phase: "relogin", auto: true, list: null, i: 0, onlyNew: true, saved: 0, skipped: 0, failed: 0, log: [], results: [], tries: 0, started: Date.now(), at: Date.now(), stop: false },
     });
     //   ログインのパスワードが消えている（Chrome を開き直した）ときは、窓を前に出して気づけるようにする（裏のままだと止まって気づかない）
-    const cr = await chrome.storage.session.get(["kbDocAiCred"]); const hasPw = !!(cr.kbDocAiCred && cr.kbDocAiCred.pw);
+    const cr = await chrome.storage.session.get(["kbDocAiCred"]); const kp = await chrome.storage.local.get(["kbDocAiCredKeep"]);
+    const hasPw = !!((cr.kbDocAiCred && cr.kbDocAiCred.pw) || (kp.kbDocAiCredKeep && kp.kbDocAiCredKeep.pw));
     const w = await chrome.windows.create({ url: KB_DA_BASE, focused: !hasPw, state: "normal", width: 1280, height: 900 });
     await chrome.storage.local.set({ kbDocAiAutoWin: w && w.id });
     return { ok: true };
