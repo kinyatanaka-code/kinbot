@@ -3820,17 +3820,31 @@ async function kcLoadNeoen(el, company, again = 0) {
   if (it.status === "none") { el.innerHTML = head() + `<div class="note">NEOEN に接点はありません</div>`; return; }
   const da = it.data || {};
   if (it.status === "many") { el.innerHTML = head() + `<div class="note">NEOEN に似た名前の会社が ${(da.cands || []).length}社 あり、決めきれませんでした</div>` + (da.cands || []).slice(0, 4).map((c) => `<div class="kc-neo-c">${esc(c.name || "")}<span>${esc([c.total != null ? `${c.total}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join(""); return; }
-  const p = da.pick || {}, parts = da.parts || {};
-  const units = Array.isArray(p.units) ? p.units : (Array.isArray(parts.head && parts.head.units) ? parts.head.units : []);
-  const unitName = (u) => (u && typeof u === "object" ? (u.unit || u.name || "") : String(u || ""));
-  const people = Array.isArray(parts.people) ? parts.people.slice() : [];
-  people.sort((a, b) => (Number(b && b.n) || 0) - (Number(a && a.n) || 0));
-  const deals = Array.isArray(parts.deals) ? parts.deals : [];
+  //   届いた中身の形（2026-12-05 実データで確かめた）：pick＝{total 接点の回数, units 事業部の数, people 人数, last, industry}・head.first 初回
+  //   people＝会ったネオキャリアの社員 {name, abbr, unit, n, last}・pairs＝社員と先方の担当者の組 {person, unit, n, last}・history＝会った日 {date, time, name, unit}
+  const p = da.pick || {}, parts = da.parts || {}, hd = parts.head || {};
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  const num = (x) => Number(x) || 0;
+  const people = arr(parts.people).slice().sort((a, b) => num(b.n) - num(a.n) || String(b.last || "").localeCompare(String(a.last || "")));
+  //   事業部ごとに、会った回数を足す（多い順）
+  const um = new Map();
+  for (const x of people) { const k = x.abbr || x.unit || ""; if (!k) continue; const u = um.get(k) || { k, full: x.unit || "", n: 0, last: "" }; u.n += num(x.n); if (String(x.last || "") > u.last) u.last = String(x.last || ""); um.set(k, u); }
+  const units = [...um.values()].sort((a, b) => b.n - a.n);
+  //   先方の担当者（だれと会っていたか）：名前ごとにまとめ、新しい順
+  const cm = new Map();
+  for (const x of arr(parts.pairs)) { const k = String(x.person || "").trim(); if (!k) continue; const c = cm.get(k) || { k, n: 0, last: "", unit: "" }; c.n += num(x.n); if (String(x.last || "") > c.last) { c.last = String(x.last || ""); c.unit = x.unit || ""; } cm.set(k, c); }
+  const contacts = [...cm.values()].sort((a, b) => b.last.localeCompare(a.last));
+  const hist = arr(parts.history).slice().sort((a, b) => `${b.date || ""}${b.time || ""}`.localeCompare(`${a.date || ""}${a.time || ""}`));
+  const deals = arr(parts.deals);
+  const md = (x) => (x ? String(x).slice(0, 10).replace(/-/g, "/") : "");
   const stat = (l, v) => `<div class="kc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
   el.innerHTML = head(it.fetchedAt ? `NEOEN・${String(it.fetchedAt).slice(5, 10).replace("-", "/")} 時点` : "NEOEN") +
-    `<div class="kc-neo-stats">${stat("接点", p.total != null ? `${p.total}回` : "")}${stat("事業部", units.length || (typeof p.units === "number" ? p.units : ""))}${stat("最後に会った日", p.last || "")}</div>` +
-    (units.length ? `<div class="kc-neo-l">会っている事業部</div><div class="kc-neo-tags">${units.slice(0, 8).map((u) => `<span>${esc(unitName(u))}</span>`).join("")}${units.length > 8 ? `<span class="more">+${units.length - 8}</span>` : ""}</div>` : "") +
-    (people.length ? `<div class="kc-neo-l">よく会っている人</div>${people.slice(0, 3).map((x) => `<div class="kc-neo-p"><b>${esc(x.name || "")}</b><span>${esc([x.dept || x.unit || "", x.n != null ? `${x.n}回` : "", x.last ? `最終 ${x.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    `<div class="kc-neo-stats">${stat("接点", p.total != null ? `${p.total}回` : "")}${stat("事業部", p.units != null ? p.units : units.length)}${stat("最後に会った日", md(p.last || hd.last))}</div>` +
+    ((hd.first || p.industry) ? `<div class="kc-neo-sub">${esc([hd.first ? `初めて会った日 ${md(hd.first)}` : "", p.industry || hd.industry || ""].filter(Boolean).join("・"))}</div>` : "") +
+    (contacts.length ? `<div class="kc-neo-l">先方で会っていた人</div>${contacts.slice(0, 3).map((c) => `<div class="kc-neo-p"><b>${esc(c.k)}</b><span>${esc([`${c.n}回`, c.last ? `最終 ${md(c.last)}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    (units.length ? `<div class="kc-neo-l">会っている事業部</div><div class="kc-neo-tags">${units.slice(0, 6).map((u) => `<span title="${esc(u.full)}">${esc(u.k)} ${u.n}回</span>`).join("")}${units.length > 6 ? `<span class="more">+${units.length - 6}</span>` : ""}</div>` : "") +
+    (people.length ? `<div class="kc-neo-l">社内で聞ける人</div>${people.slice(0, 3).map((x) => `<div class="kc-neo-p"><b>${esc(x.name || "")}</b><span>${esc([x.abbr || x.unit || "", `${num(x.n)}回`, x.last ? `最終 ${md(x.last)}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    (hist.length ? `<div class="kc-neo-l">最近の接点</div>${hist.slice(0, 4).map((h) => `<div class="kc-neo-c">${esc(md(h.date))}<span>${esc([h.unit || "", h.name || ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
     (deals.length ? `<div class="kc-neo-l">取引履歴</div><div class="kc-neo-tags">${deals.slice(0, 6).map((x) => `<span class="deal">${esc(typeof x === "object" ? [x.name || x.unit || x.svc || "", x.status || "", x.last || x.until || ""].filter(Boolean).join(" ") : String(x))}</span>`).join("")}</div>` : "");
 }
 // 記録の窓：左（会社情報・トーク）・真ん中（記録）・右（おすすめの日程）を1つの大きな窓にまとめる。

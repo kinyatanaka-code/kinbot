@@ -7554,3 +7554,4 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
 .nx-tag { font-size:10.5px; border-radius:999px; padding:2px 7px; white-space:nowrap; background:#eef2f1; color:#6b7f78; }
 .nx-tag.ok { background:#e6f6ef; color:#0d5b47; } .nx-tag.err { background:#fdf0e3; color:#a5571a; } .nx-tag.many { background:#fff7df; color:#8a6a10; } .nx-tag.queued { background:#eef5ff; color:#3c63a6; }
 .nx-re { border:none; background:none; color:#1d9e75; cursor:pointer; padding:2px; border-radius:6px; display:flex; } .nx-re:hover { background:#e6f6ef; }
+.kc-neo-sub { font-size:11px; color:#6b857b; margin:-2px 0 4px; }
