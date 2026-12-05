@@ -373,7 +373,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="s"></p>
       ${tierH(5, "グループ", "切り口で作って名前を付けたリードのまとまり。開くたびに条件で数え直す・グループごとにインサイドへ配れる")}
       <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
-      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける100件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add" data-addmem ${oc ? "" : "disabled"}>${PLUS}メンバー追加</button></span></div>
+      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける100件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       ${SHOW_FEEDS && feeds.length ? `<div class="bl-home-h sub"><h3>見張り（架電の記録）</h3></div><div class="bl-lgrid">${feeds.map((f) => `<button type="button" class="bl-lc" data-l="${esc(f.feed)}"><b>${esc(f.name || f.feed)}</b><span class="n">${Number(f.total || 0).toLocaleString()}<small>件</small></span><small>${f.last_sync ? `${esc(dt(f.last_sync))} に読んだ（新しい ${f.last_new || 0}件）` : "まだ読んでいません"}</small></button>`).join("")}</div>` : ""}
       ${lists.length ? "" : diagHtml()}</div>`}`;
@@ -616,6 +616,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     box.querySelectorAll("[data-mem]").forEach((el) => { const go = () => { mode = "member"; memHome = { name: el.dataset.mem, blank: !el.dataset.mem }; openList(); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
     box.querySelectorAll("[data-mx]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); members = (members || []).filter((x) => x !== b.dataset.mx); try { await api("/api/mochica/bales/members", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ members }) }); } catch {} home(root); }));
     // 「メンバー追加」：所有者のなかから、カードにする人を選ぶ（2026-11-22 田中さん「メンバー追加にしてほしい」）
+    // 「メンバー追加」のボタンは外した（2026-12-06 オーナー決定「使われない機能の引き算」。メンバーはメンバー管理で足す）。
+    //   ボタンが無いので下は動かない。戻すときは、メンバー別の見出しの右にボタン（data-addmem）を足せばよい
     const am = root.querySelector("[data-addmem]");
     if (am) am.onclick = () => {
       const cur0 = new Set(Array.isArray(members) && members.length ? members : vals.map((v) => v.v));

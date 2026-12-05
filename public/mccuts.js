@@ -35,6 +35,9 @@
   const COL_FIX = { company: "会社名", person: "担当者", phone: "電話", list: "リスト", flow: "流れの段", icp: "ICP スコア", drop: "落ちた理由" };
   const COL_DEF = ["company", "person", "phone", "cut:source", "cut:hot", "cut:lastResult", "flow", "list"];
   let cols = COL_DEF, lim = 50, colOpen = false;
+  // 管理者用の手動の処理（Web 調べ・ATS の推定・精度と鮮度・会社の項目と営業時間）は「管理」の1か所にたたむ（2026-12-06 オーナー決定「使われない機能の引き算」）。
+  //   開くたびに閉じた状態から。開いている間は、条件を変えて描き直しても開いたままにする
+  let admOpen = false;
   try { const v = JSON.parse(localStorage.getItem("kb_cuts_cols") || "null"); if (v && Array.isArray(v.cols) && v.cols.length) cols = v.cols.map(String).slice(0, 40); if ([50, 200, 500].includes(v && v.lim)) lim = v.lim; } catch {}
   const keepCols = () => { try { localStorage.setItem("kb_cuts_cols", JSON.stringify({ cols, lim })); } catch {} };
   const keep = () => { try { localStorage.setItem("kb_cuts_f", JSON.stringify(f)); } catch {} };
@@ -128,10 +131,8 @@
           ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
         </div>
       </div>
-      ${admin ? '<div class="ct-box ct-launch" data-cutweb></div>' : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-atsest></div>' : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-quality></div>' : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-factsp></div>' : ""}
+      ${admin ? `<details class="ct-box ct-adm" data-adm ${admOpen ? "open" : ""}><summary><b>管理</b><span class="mc-note">管理者だけ・手で動かす処理（足りない情報の Web 調べ／利用ATSの推定／リードの精度と鮮度／会社の項目と営業時間）</span></summary>
+        <div class="ct-launch" data-cutweb></div><div class="ct-launch" data-atsest></div><div class="ct-launch" data-quality></div><div class="ct-launch" data-factsp></div></details>` : ""}
       ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
       ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
@@ -150,10 +151,10 @@
     const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
     const kb = root.querySelector("[data-linkfix]"); if (kb) linkfix.draw(kb);
     const rb = root.querySelector("[data-sfrep]"); if (rb) sfrep.draw(rb);
-    const wb = root.querySelector("[data-cutweb]"); if (wb) cutweb.draw(wb);
-    const ab = root.querySelector("[data-atsest]"); if (ab) atsest.draw(ab);
-    const qb = root.querySelector("[data-quality]"); if (qb) quality.draw(qb);
-    const fb = root.querySelector("[data-factsp]"); if (fb) factsp.draw(fb);
+    //   「管理」の中の4つは、開いたときにだけ描く（閉じている間は、中の数え直しの通信もしない）。押したときの動きは前と同じ
+    const adm = root.querySelector("[data-adm]");
+    const drawAdm = () => { cutweb.draw(adm.querySelector("[data-cutweb]")); atsest.draw(adm.querySelector("[data-atsest]")); quality.draw(adm.querySelector("[data-quality]")); factsp.draw(adm.querySelector("[data-factsp]")); };
+    if (adm) { if (adm.open) drawAdm(); adm.addEventListener("toggle", () => { admOpen = adm.open; if (adm.open) drawAdm(); }); }
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
     if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,

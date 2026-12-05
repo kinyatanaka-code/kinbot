@@ -101,6 +101,9 @@
 .mcc-ti .src{font-size:10.5px;font-weight:800;border-radius:6px;padding:0 6px;background:var(--c-bg);}
 .mcc-ti .t{font-size:13.5px;line-height:1.7;color:var(--c-ink);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;}
 .mcc-ti .t.open{display:block;}
+/* 長いメモは、メモそのものを押すと開く・たたむ（「全部見る」のボタンは外した。2026-12-06） */
+.mcc-ti .t.long{cursor:pointer;}
+.mcc-ti .t.long:not(.open):hover{color:var(--c-deep);}
 .mcc-ti button{border:0;background:none;font:inherit;font-size:11.5px;font-weight:800;color:var(--c-deep);cursor:pointer;padding:0;text-decoration:underline;}
 .mcc-nextco{border:1px dashed var(--c-line);border-radius:12px;padding:12px;margin-top:16px;font-size:12.5px;line-height:1.6;}
 .mcc-nextco small{display:block;font-weight:800;color:var(--c-muted);font-size:11.5px;}
@@ -598,10 +601,9 @@
 #mccHistory{align-self:flex-start;margin-top:auto;font-size:12px;height:30px;flex:none;}
 .mcc-script-reader{flex:1;display:flex;flex-direction:column;min-height:0;border:1px solid var(--c-line);border-radius:12px;background:var(--c-bg);padding:12px 14px;}
 .mcc-script-reader .mcc-stg{padding:0 0 8px;}
-.mcc-script-text{flex:1;min-height:5em;column-count:1;column-fill:auto;column-gap:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.75;}
-.mcc-script-pages{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;visibility:hidden;}
-.mcc-script-pages .mcc-btn,.mch-page-next .mcc-btn,#mccGoHearing{height:30px;font-size:12px;}
-.mcc-script-pages span{color:var(--c-muted);font-size:12px;font-weight:700;}
+/* 「前のページ／次のページ」を外したので、長いトークは枠の中で縦に読む（2026-12-06 オーナー決定） */
+.mcc-script-text{flex:1;min-height:5em;overflow:hidden auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.75;}
+.mch-page-next .mcc-btn,#mccGoHearing{height:30px;font-size:12px;}
 #mccMemoPanel #mccMemoBox,#mccMemoPanel .mcc-memo{flex:1;display:flex;flex-direction:column;margin:0;}
 #mccMemoPanel .mcc-memo small{margin-left:0;}
 #mccMemoPanel textarea{flex:1;min-height:150px;resize:none;}
@@ -931,8 +933,22 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 
 /* ---- 会社の項目（2026-12-01 第5段）：左の列の「ひと目で」の下。値の右に出どころを小さく出す ---- */
 .mcc-facts{border:1.5px solid var(--c-line);border-radius:12px;padding:8px 12px;margin:8px 0 4px;background:#fff;}
-.mcc-facts h3{margin:0 0 6px !important;display:flex;align-items:baseline;gap:8px;}
-.mcc-facts h3 small{font-size:11px;font-weight:700;color:var(--c-muted);}
+/* 会社の項目はたたんで出す（2026-12-06 オーナー決定：左の列を 1440×900 でスクロールなしに）。見出しを押すと開く */
+.mcc-facts{padding:4px 12px;}
+.mcc-facts[open]{padding-bottom:8px;}
+.mcc-facts summary{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:4px 0;list-style:none;font-size:12px;color:var(--c-muted);}
+.mcc-facts summary::-webkit-details-marker{display:none;}
+.mcc-facts summary::before{content:"";flex:0 0 auto;align-self:center;width:6px;height:6px;border-right:2px solid var(--c-muted);border-bottom:2px solid var(--c-muted);transform:rotate(-45deg);}
+.mcc-facts[open] summary::before{transform:rotate(45deg);}
+.mcc-facts[open] summary{margin-bottom:4px;}
+.mcc-facts summary b{font-weight:800;}
+.mcc-facts summary small{font-size:11px;font-weight:700;color:var(--c-muted);}
+.mcc-facts summary:hover b{color:var(--c-deep);}
+.mcc-facts summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;border-radius:6px;}
+/* ひと目での行を詰める（同じ決定）。まだ分からない行は1行にし、くわしい文は指を置くと出る */
+.mcc-glance{padding:4px 12px;margin:8px 0 4px;}
+.mcc-gl-row{padding:2px 0 2px 8px;line-height:1.45;}
+.mcc-gl-row.yet>div>.mcc-gl-yet{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .mcc-fc{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px 10px;}
 .mcc-fc span{font-size:12.5px;font-weight:700;color:var(--c-ink);word-break:break-all;line-height:1.45;}
 .mcc-fc span small{display:block;font-size:10.5px;font-weight:800;color:var(--c-muted);}
@@ -1065,3 +1081,23 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 @media (prefers-reduced-motion:reduce){
   .mcc *,.mcc-dlg *,.mca *,.mcc-ready *,.mcc-toast,.mcc-toast *,.mc-side-btn,.mc-side-btn *{transition-duration:.01ms !important;animation-duration:.01ms !important;animation-iteration-count:1 !important;}
 }
+/* ---- 中央の列を詰める（2026-12-06 オーナー決定：担当者につながった・アポ獲得の場面も 1440×900 でスクロールなしに） ---- */
+/* 担当者につながったあとは「戻る・担当者と話しています」を発信の行に入れる */
+.mcc-callrow .crumb{font-size:12px;font-weight:800;color:var(--c-deep);white-space:nowrap;}
+/* 足りない情報の質問は、質問と答える部品を同じ行に並べる（入りきらないときだけ折り返す） */
+.mcc-ask{gap:4px;padding:4px 12px 8px;}
+.mcc-ask-q{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px;}
+/* アポに必要なヒアリングの案内は、ボタンと足りない項目を同じ行に並べる（入りきらないときだけ折り返す） */
+#mccApoNeed .mch-stat{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;}
+#mccApoNeed .mch-stat small{flex-basis:100%;margin-top:0;}
+#mccApoNeed .mch-missing{margin-top:0;}
+#mccApoNeed .mch-stat{padding:6px 8px;gap:4px 6px;}
+#mccApoNeed #mccGoHearing{padding:0 8px;}
+#mccApoNeed .mch-missing .mcc-btn{padding:3px 6px;}
+/* すき間を少しずつ詰める：列の先頭の行の上・印象の欄の上下・記録ボタンの上 */
+#mccCenter>.mcc-callrow:first-child{margin-top:0;}
+.mcc-rec{padding:8px 12px;}
+.mcc-rec .mcc-impin{margin:4px 0 0;}
+.mcc-rec .mcc-foot{margin-top:4px;padding-top:6px;}
+/* 押した手ごたえ（たたんだ見出し・長いメモ） */
+.mcc-facts summary:active,.mcc-ti .t.long:active{opacity:.7;}
