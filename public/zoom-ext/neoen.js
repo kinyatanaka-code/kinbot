@@ -18,6 +18,8 @@
     catch { resolve({ ok: false, error: "拡張機能を読み込み直してください" }); }
   });
 
+  //   この枠で拡張機能が動いていることを、一番上の NEOEN の画面に知らせる（右上の小さな表示。うまく動かないときの手がかり）
+  const status = (text) => { try { chrome.runtime.sendMessage({ type: "kb-neoen-status", text: `${text}（${location.host.slice(0, 12)}…${location.pathname.slice(0, 20)}）` }); } catch {} };
   function toast(text, ok) {
     let el = document.getElementById("kbNeoenToast");
     if (!el) { el = document.createElement("div"); el.id = "kbNeoenToast"; el.style.cssText = `position:fixed;right:14px;bottom:14px;z-index:2147483000;max-width:340px;padding:9px 12px;border-radius:12px;background:#fff;border:1.5px solid ${C.line};color:${C.deep};font:12.5px/1.5 sans-serif;box-shadow:0 4px 14px rgba(13,91,71,.15)`; document.body.appendChild(el); }
@@ -55,5 +57,6 @@
   }
   //   NEOEN の画面が描き終わるのを待ってから始める（中の画面だけで動く）
   let tries = 0;
-  const t0 = setInterval(() => { tries++; if (isNeoen()) { clearInterval(t0); loop(); } else if (tries > 40) clearInterval(t0); }, 1500);
+  status("拡張機能が枠に入りました");
+  const t0 = setInterval(() => { tries++; if (isNeoen()) { clearInterval(t0); status("NEOEN の画面を見つけました。読み始めます"); loop(); } else if (tries > 40) { clearInterval(t0); status("この枠は NEOEN の画面ではありません"); } }, 1500);
 })();

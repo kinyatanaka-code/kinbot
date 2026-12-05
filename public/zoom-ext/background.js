@@ -326,3 +326,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   })();
   return true;
 });
+
+// NEOEN の中の枠からの様子を、同じタブの一番上の画面へ渡す（2026-12-05）
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== "kb-neoen-status" || !sender.tab) return;
+  try { chrome.tabs.sendMessage(sender.tab.id, { type: "kb-neoen-status", text: String(msg.text || "").slice(0, 200) }, { frameId: 0 }); } catch {}
+});
