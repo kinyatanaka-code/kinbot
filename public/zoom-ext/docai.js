@@ -245,11 +245,14 @@
     const G = grid(); if (!G || !G.cv) return false;
     if (G.sc) { const want = Math.max(0, (i - 3) * ROW); if (Math.abs(G.sc.scrollTop - want) > ROW * 2 || G.sc.scrollTop > i * ROW) { G.sc.scrollTop = want; G.sc.dispatchEvent(new Event("scroll", { bubbles: true })); await sleep(350); } }
     if (how === "peek") return true;
+    //   表が窓の外（下）にあると、その場所の要素が取れずに押せない（2026-12-06 リモートデスクトップの小さい窓で「チャットの表が見つかりません」になっていた）
+    { const rr = G.g.getBoundingClientRect(); if (rr.top < 0 || rr.top + G.head + ROW * 2 > window.innerHeight) { G.g.scrollIntoView({ block: "start" }); window.scrollBy(0, -60); await sleep(400); } }
     const base = (G.sc || G.cv).getBoundingClientRect(); const top = G.sc ? G.sc.scrollTop : 0;
     const x = base.left + 16; const y = base.top + G.head + i * ROW - top + ROW / 2;
     if (y > base.bottom - 4) return false;
     // 表は、上にかぶさっている「動かす枠」（.dvn-scroller）で押されたことを受け取る
-    const el = how === "scroller" ? (G.sc || G.cv) : document.elementFromPoint(x, y);
+    if (y > window.innerHeight - 2) return false;
+    const el = how === "scroller" ? (G.sc || G.cv) : (document.elementFromPoint(x, y) || G.sc || G.cv);
     return press(el, x, y);
   }
   // 1件読む：行を押す → 回答レビューが変わるのを待つ → 読む → 送る → 行をもう一度押して外す
