@@ -307,7 +307,8 @@
     const L = (t) => `<label style="display:flex;gap:6px;align-items:flex-start;font-size:12.5px;margin-top:4px">${t}</label>`;
     show(`<div style="color:#5b6b66;font-size:12px">kinXs で「AI 候補者画面」の URL が入っている会社：${cos.length}社（まだ読んでいない会社 ${fresh}社）</div>
       <div style="font-weight:700;font-size:12.5px;margin-top:10px;color:${C.deep}">どの会社を読むか</div>
-      ${L(`<input type="radio" name="kbda" value="n" checked style="margin-top:3px"> <span>まだ読んでいない会社から <input type="number" data-n min="1" max="${cos.length}" value="${Math.min(10, cos.length)}" style="width:52px;border:1px solid #cfe6dc;border-radius:6px;padding:1px 4px"> 社</span>`)}
+      ${L(`<input type="radio" name="kbda" value="all" checked style="margin-top:3px"> <span>全社（${cos.length}社。まだ読んでいない会社から順に）</span>`)}
+      ${L(`<input type="radio" name="kbda" value="n" style="margin-top:3px"> <span>まだ読んでいない会社から <input type="number" data-n min="1" max="${cos.length}" value="${Math.min(10, cos.length)}" style="width:52px;border:1px solid #cfe6dc;border-radius:6px;padding:1px 4px"> 社</span>`)}
       ${L(`<input type="radio" name="kbda" value="cur" style="margin-top:3px"> <span>いま選んでいる会社だけ（${cur || "未選択"}）</span>`)}
       <div style="font-weight:700;font-size:12.5px;margin-top:10px;color:${C.deep}">1社の中で、どのチャットを読むか</div>
       ${L(`<input type="radio" name="kbdm" value="new" checked style="margin-top:3px"> <span>前回の続きだけ<br><small style="color:#5b6b66">一覧の新しい方から読み、前に読んだチャットまで来たら次の会社へ（速い）</small></span>`)}
@@ -318,14 +319,15 @@
       <small style="display:block;color:#5b6b66;font-size:11px;margin-top:3px">パスワードは拡張機能の中にだけ置きます（kinbot には送りません）。この取り込みが終わると消します。「毎日」に印を付けたときは、Chrome を閉じるまで覚えます。確認コードはメールから自動で入れます。</small>
       <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:10px"><input type="checkbox" data-daily> <span>毎日（平日） <input type="time" data-dtime value="09:00" style="border:1px solid #cfe6dc;border-radius:6px;padding:1px 4px"> を過ぎたら、増えたところだけ自動で読む</span></label>
       <button type="button" data-go style="margin-top:10px;width:100%;border:0;border-radius:10px;background:${C.main};color:#fff;font-weight:700;padding:9px;cursor:pointer">取り込みを始める</button>
-      <div style="color:#5b6b66;font-size:11.5px;margin-top:6px">1社読むごとに管理画面を開き直して、ログインし直してから次の会社を読みます（前の会社にもどってしまうのを防ぐため）。終わるまで、このタブはさわらずに置いておいてください（ほかのタブは使えます）。1社で1〜3分ほどかかります。</div>`);
+      <div style="color:#5b6b66;font-size:11.5px;margin-top:6px">1社読むごとに管理画面を開き直して、ログインし直してから次の会社を読みます（前の会社にもどってしまうのを防ぐため）。終わるまで、このタブはさわらずに置いておいてください（ほかのタブは使えます）。1社で1〜3分ほどかかります（全社だと1〜3時間）。</div>`);
     { const dc = box.querySelector("[data-daily]"), dt = box.querySelector("[data-dtime]");
       const save = () => { try { chrome.runtime.sendMessage({ type: "kb-docai-daily", op: "set", on: dc.checked, time: dt.value }, () => {}); } catch {} };
       try { chrome.runtime.sendMessage({ type: "kb-docai-daily", op: "get" }, (r) => { const d = (r && r.daily) || { on: false, time: "09:00" }; dc.checked = d.on === true; dt.value = d.time || "09:00"; }); } catch {}
       dc.onchange = save; dt.onchange = save; }
     { const em = box.querySelector("[data-em]"); try { chrome.storage.local.get(["kbDocAiEmail"], (st) => { if (st && st.kbDocAiEmail && !em.value) em.value = st.kbDocAiEmail; }); } catch {} }
     box.querySelector("[data-go]").onclick = async () => {
-      const mode = box.querySelector('input[name="kbda"]:checked').value; const n = Math.max(1, Math.min(cos.length, Number(box.querySelector("[data-n]").value) || 10));
+      //   はじめから全社（2026-12-06 田中さん「10社ずつではなく全社読み取って欲しい」）
+      const mode = box.querySelector('input[name="kbda"]:checked').value; const n = mode === "all" ? cos.length : Math.max(1, Math.min(cos.length, Number(box.querySelector("[data-n]").value) || 10));
       // ログインし直しに使うメール・パスワード。メールは次も使えるように覚える。パスワードは拡張機能の裏側（Chrome を閉じると消える置き場）にだけ置く
       const em = box.querySelector("[data-em]").value.trim(), pw = box.querySelector("[data-pw]").value;
       if (mode !== "cur" && n > 1 && (!em || !pw) && !confirm("メールとパスワードが空です。2社目からのログインし直しは、Chrome に保存したパスワードが入るのを待ちます。入らないと止まります。このまま始めますか？")) return;
