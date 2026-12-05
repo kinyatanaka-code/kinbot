@@ -2,6 +2,8 @@
 //   ・kinbot に「次に読む会社」を聞く（かけるで開いた会社が先）→ NEOEN で会社名を検索 → 名前が合う会社の接点の中身を読む → kinbot に送る
 //   ・1社ずつ、間をあけて読む（NEOEN に負担をかけない）。NEOEN 側のデータは何も変えない
 (function () {
+  //   Apps Script の画面の枠（…-script.googleusercontent.com と、その中の白紙の枠）だけで動く
+  if (!/-script\.googleusercontent\.com$/.test(location.hostname) && !/-script\.googleusercontent\.com$/.test((() => { try { return window.parent.location.hostname; } catch { return ''; } })()) && location.protocol !== 'about:') return;
   if (window.__kbNeoen) return; window.__kbNeoen = true;
   const C = { deep: "#0d5b47", main: "#1d9e75", line: "#5DCAA5" };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

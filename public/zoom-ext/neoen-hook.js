@@ -2,6 +2,8 @@
 //   NEOEN の元データ（BigQuery）は外から読めないので、NEOEN の画面が使っている関数（google.script.run）を、
 //   開いている人のログインのまま呼ぶ。読むだけの関数（検索・接点の中身・事業部と業種の一覧）しか呼ばない
 (function () {
+  //   Apps Script の画面の枠（…-script.googleusercontent.com と、その中の白紙の枠）だけで動く
+  if (!/-script\.googleusercontent\.com$/.test(location.hostname) && !/-script\.googleusercontent\.com$/.test((() => { try { return window.parent.location.hostname; } catch { return ''; } })()) && location.protocol !== 'about:') return;
   if (window.__kbNeoenHook) return; window.__kbNeoenHook = true;
   const OK = new Set(["navSearch", "navParts", "navUnits", "navIndustries"]);
   window.addEventListener("message", (e) => {
