@@ -3,7 +3,9 @@
    上の知らせ欄は高さを固定して、知らせが増えても下の部品がずれないようにしている（押そうとした瞬間にボタンが動かない）。 */
 /* 色は確認ダイアログ（body 直下に出る .mcc-dlg）にも渡す。渡さないと実行ボタンが白文字・背景なしで見えなかった（2026-11-18） */
 .mcc,.mcc-dlg,.mcc-head,.mca,.mcc-ready{--c-accent:#0E9AA7;--c-deep:#0B6E78;--c-soft:#E6F6F8;--c-ink:#12292C;--c-muted:#5C7377;--c-line:#D9ECEE;--c-bg:#F2F9FA;
-  --c-doc:#1d9e75;--c-doc-soft:#E3F4EC;--c-danger:#B4441F;--c-danger-soft:#FDECE6;--c-warn:#A2480C;--c-warn-soft:#FFF1E6;--c-sf:#2563A8;--c-sf-soft:#E8F0FA;}
+  --c-doc:#1d9e75;--c-doc-soft:#E3F4EC;--c-danger:#B4441F;--c-danger-soft:#FDECE6;--c-warn:#A2480C;--c-warn-soft:#FFF1E6;--c-sf:#2563A8;--c-sf-soft:#E8F0FA;
+  /* 動きの長さと止まり方（2026-12-06）：押した瞬間は 100ms、色の変わりは 160ms。はね返らずに、すっと止まる */
+  --m-press:100ms;--m-move:160ms;--e-out:cubic-bezier(.2,.8,.2,1);}
 .mcc{display:flex;flex-direction:column;gap:8px;height:calc(100vh - 116px);min-height:560px;color:var(--c-ink);font-size:13.5px;}
 .mcc *{box-sizing:border-box;}
 /* display:flex などを付けた部品でも hidden で必ず隠れるように（隠した管理の欄が高さを半分取っていた） */
@@ -546,6 +548,14 @@
 .mcc-rec #mccMemoBox{margin-top:8px;}
 .mcc-rec .mcc-memo textarea{min-height:64px;}
 .mcc-rec .mcc-foot{position:static;margin-top:8px;padding-top:8px;}
+/* 結果を選んで追いかけの候補が出ると中央の列が伸び、「記録して次へ」が画面の外に出ていた（2026-12-06 実測：ボタンの上端 899px／画面の高さ 900px）。
+   列の中だけがスクロールする広い画面では、記録の行を列の下に貼り付けて、どの結果を選んでも見える・押せるようにする。
+   bottom の -12px は列の下の余白（12px）の分。0 だと、貼り付いた行の下のすき間からメモ欄がのぞいて見えた。
+   下の 10px は、貼り付いたときにボタンが列の縁にくっつかないための空き（枠の下の余白に重ねているので、ふだんの見た目は変わらない）。
+   狭い画面（1200px 以下＝ページ全体がスクロールする）は今までどおり。 */
+@media (min-width:1201px){
+  .mcc-rec .mcc-foot{position:sticky;bottom:-12px;z-index:1;padding-bottom:10px;margin-bottom:-10px;}
+}
 .mcc-resrow .mcc-apo-in{flex-direction:column;align-items:stretch;margin-top:0;gap:4px;}
 /* 日程を選んだあとも記録ボタンが見えるよう、メモの見出しを詰める */
 .mcc-rec .mcc-memo{display:block;margin:0;} .mcc-rec .mcc-memo textarea{display:block;margin-top:4px;min-height:56px;}
@@ -1036,3 +1046,22 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-cmline.rest{color:var(--c-muted);} .mcc-cmline.rest .ic{color:var(--c-muted);}
 .mcc-cmrep{margin:8px 0 0;} .mcc-cmrep b{color:var(--c-ink);font-variant-numeric:tabular-nums;} .mcc-cmrep small{margin-left:4px;}
 @media (prefers-reduced-motion:reduce){.mcc-cmline.count .bar i{transition:none;}}
+
+/* 押した手ごたえ（2026-12-06 福井さん・画面の評価の指摘2）
+   これまで押した瞬間の見た目（:active）が1つも無く、押せたのか分からず二度押ししやすかった。
+   押せる物は、押した瞬間に少し縮むか色が変わって応える。離すとすっと戻る。
+   ・transition は変える性質を名指しする（all にすると幅や余白まで動き、描き直しのたびに画面がにじむ）
+   ・変数が届かない場所（body に出る知らせ・サイドバー）でも動くよう、長さには予備の値を付けている
+   ・縮みは部品の大きさで変える（幅の広い物は同じ率だと動きが大きく見える）。押せない（disabled）物は動かさない */
+.mcc-btn,.mcc-chip,.mcc-choice,.mcc-phone,.mcc-tabs button,.mcc-toast button,.mch-seg button,.mch-mini,.mch-card,.mcc-slot-tabs button,.mcc-slot,.mcc-stg button,.mcc-tool-tabs button,.mca-ed,.mca-sfb,.mcc-hang,.mcc-find-act,.mca-meta button.mca-fs,.mca-rpb,.mca-modes button,.mca-recb,.mcc-slot-big,button.mcc-sg-cell{
+  transition:transform var(--m-press,100ms) var(--e-out,cubic-bezier(.2,.8,.2,1)),background-color var(--m-move,160ms) var(--e-out,cubic-bezier(.2,.8,.2,1)),border-color var(--m-move,160ms) var(--e-out,cubic-bezier(.2,.8,.2,1)),color var(--m-move,160ms) var(--e-out,cubic-bezier(.2,.8,.2,1));}
+.mcc-btn:active:not([disabled]),.mcc-chip:active:not([disabled]),.mcc-tabs button:active,.mcc-toast button:active,.mch-seg button:active,.mch-mini:active,.mcc-slot-tabs button:active,.mcc-stg button:active:not([disabled]),.mcc-tool-tabs button:active,.mca-ed:active,.mca-sfb:active,.mcc-hang:active,.mcc-find-act:active,.mca-meta button.mca-fs:active,.mca-rpb:active,.mca-modes button:active,.mca-recb:active,.mcc-slot-big:active,button.mcc-sg-cell:active{transform:scale(.97);}
+.mcc-btn.big:active:not([disabled]){transform:scale(.98);}
+.mcc-choice:active,.mcc-phone:active,.mch-card:active,.mcc-slot:active{transform:scale(.99);}
+/* 行や文字だけの押せる物は、縮めると読みにくいので色で応える */
+.mch-gh:active,.mch-li:active,.mcc-find-row:active,.mcc-fill-r:active,.mcc-browse tbody tr:active,.mca-fsl label:active{background-color:var(--c-soft);}
+.mcc-notice button:active,.mcc-ti button:active,.mcc-tml-name:active,.mca-memo:active,.mcc-script summary:active,.mcc-more summary:active,.mc-side-btn:active,.mca-mlundo:active,.mca-rpd summary:active,.mca-recd summary:active,.mcc-ready .mcc-people>summary:active,.mcc-cb-layout summary:active,.mcc-rec-tr .ln button:active,.mcc-notice .tx.go:active{opacity:.6;}
+/* 動きで酔いやすい人の設定（OS の「視差効果を減らす」など）では、動きを止める。止まらない点滅も1回で止まる */
+@media (prefers-reduced-motion:reduce){
+  .mcc *,.mcc-dlg *,.mca *,.mcc-ready *,.mcc-toast,.mcc-toast *,.mc-side-btn,.mc-side-btn *{transition-duration:.01ms !important;animation-duration:.01ms !important;animation-iteration-count:1 !important;}
+}
