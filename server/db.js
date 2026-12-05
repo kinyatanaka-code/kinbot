@@ -15686,7 +15686,8 @@ const NEOEN_EACH = process.env.NEOEN_EACH === "1";   // 1社ずつの自動の�
 export async function neoenTodo(limit = 10) {
   if (!pool) return []; await neoenEnsure();
   const n = Math.max(1, Math.min(50, Number(limit) || 10));
-  const q1 = (await pool.query(`SELECT name, data->'pick'->>'total' AS total, data->'pick'->>'last' AS last FROM neoen_contacts WHERE status = 'queued' ORDER BY requested_at DESC NULLS LAST LIMIT $1`, [n])).rows;
+  //   前の数（total・last）は、人や履歴の中身（parts）まで読めている会社だけ渡す（まとめ読みで数だけある会社は、中身を読みにいく）
+  const q1 = (await pool.query(`SELECT name, CASE WHEN jsonb_typeof(data->'parts') = 'object' THEN data->'pick'->>'total' END AS total, CASE WHEN jsonb_typeof(data->'parts') = 'object' THEN data->'pick'->>'last' END AS last FROM neoen_contacts WHERE status = 'queued' ORDER BY requested_at DESC NULLS LAST LIMIT $1`, [n])).rows;
   //   2026-12-05 まとめ読み（NEOEN の「リストに接点を追加」）に切り替えたので、1社ずつはかけるで開いた会社などの待ちだけ（費用を抑える）
   if (q1.length >= n || !NEOEN_EACH) return q1;
   const q2 = (await pool.query(`
@@ -15809,4 +15810,40 @@ export async function neoenJobGet(id) {
 export async function neoenJobList() {
   if (!pool) return []; await neoenJobEnsure();
   return (await pool.query(`SELECT id, kind, fn, left(args::text, 200) AS args, status, error, taken_by, created_at, done_at, length(result::text) AS size FROM neoen_jobs ORDER BY id DESC LIMIT 100`)).rows;
+}
+
+//   まとめ読み（NEOEN の「リストに接点を追加」＝ navAttach）（2026-12-06）
+//   kincall の会社名を1,000社ずつ渡し、返ってきた行（接点の数・事業部・一番会っている人・先方担当者・取引履歴・優先度）を会社ごとに貯める
+export async function neoenAttachTargets(onlyNew) {
+  if (!pool) return []; await neoenEnsure();
+  return (await pool.query(`
+    WITH tk AS (SELECT DISTINCT ON (${NEOEN_KEY_SQL("t.company")}) ${NEOEN_KEY_SQL("t.company")} AS k, btrim(t.company) AS name
+                  FROM call_targets t JOIN call_lists l ON l.id = t.list_id
+                 WHERE NOT l.closed AND NOT coalesce(l.hidden, false) AND coalesce(btrim(t.company),'') <> '')
+    SELECT tk.name FROM tk LEFT JOIN neoen_contacts c ON c.co_key = tk.k
+     WHERE tk.k <> '' AND ($1::boolean = false OR c.co_key IS NULL OR c.status = 'err' OR NOT (c.data ? 'attach' OR jsonb_typeof(c.data->'parts') = 'object'))
+     ORDER BY tk.name`, [!!onlyNew])).rows.map((r) => r.name);
+}
+export async function neoenAttachSave(rows) {
+  if (!pool) return 0; await neoenEnsure();
+  let n = 0;
+  for (const r of rows || []) {
+    const input = String((r && r.input) || "").trim(); const k = neoenKey(input); if (!k) continue;
+    const found = !!(r.name && r.nkey && Number(r.units) > 0);
+    const attach = { top: r.top || "", contact: r.contact || "", deal: r.deal || "", dealUnits: r.dealUnits || "", unitNames: r.unitNames || "", rank: r.rank || "", at: new Date().toISOString() };
+    const pick = found ? { name: r.name, nkey: r.nkey, total: r.total, units: r.units, people: r.people, last: r.last, industry: r.industry || "" } : null;
+    //   前に1社ずつ読んだ中身（parts）は残す。数が変わっていたら、中身は古いので次にかけるで開いたとき読み直す
+    await pool.query(`INSERT INTO neoen_contacts (co_key, name, status, data, fetched_at) VALUES ($1, $2, $3, $4, now())
+      ON CONFLICT (co_key) DO UPDATE SET name = EXCLUDED.name, fetched_at = now(),
+        status = CASE WHEN neoen_contacts.status = 'queued' THEN 'queued' ELSE EXCLUDED.status END,
+        data = coalesce(neoen_contacts.data, '{}'::jsonb) - 'error' || jsonb_build_object('attach', EXCLUDED.data->'attach') ||
+               CASE WHEN EXCLUDED.data ? 'pick' THEN jsonb_build_object('pick', EXCLUDED.data->'pick') ELSE '{}'::jsonb END`,
+      [k, input.slice(0, 200), found ? "ok" : "none", JSON.stringify(pick ? { pick, attach } : { attach })]);
+    n++;
+  }
+  return n;
+}
+export async function neoenJobPending(kind) {
+  if (!pool) return 0; await neoenJobEnsure();
+  return (await pool.query(`SELECT count(*)::int AS n FROM neoen_jobs WHERE kind = $1 AND status IN ('queued','running')`, [kind])).rows[0].n;
 }

@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" />
-    <link rel="stylesheet" href="style.css?v=20261205h" />
+    <link rel="stylesheet" href="style.css?v=20261206a" />
   </head>
   <body class="kc-body">
     <div class="app">
@@ -456,8 +456,9 @@
             <div class="nx-top">
               <div class="nx-how">
                 <b>貯め方</b>
-                <span>kinbot-ext を入れた Chrome で NEOEN を開いておくと、まだ読んでいない会社（新しいリスト・足した会社）から1社ずつ読んで、ここに貯まります。読んだ会社も1日ごとに確かめ、NEOEN で接点が増えていれば読み直します。「毎日自動で読む」をオンにすると、毎朝 NEOEN を裏で開いて読みます。</span>
+                <span>kincall の会社を NEOEN の「リストに接点を追加」に1,000社ずつ渡して、まとめて接点を付けます（毎朝、新しいリスト・足した会社を、月曜は全社を読み直し）。かけるで開いた会社は、人や履歴の中身まで1社ずつ読みます。読むのは kinbot-ext を入れた Chrome で NEOEN が開いているときです。「毎日自動で読む」をオンにすると、毎朝 NEOEN を裏で開きます。</span>
               </div>
+              <button type="button" class="btn ghost" id="nxBulk" title="kincall の閉じていないリストの会社を、NEOEN の「リストに接点を追加」に1,000社ずつ渡して、まとめて接点を付けます（NEOEN のタブが開いているときに進みます）">まとめて読む</button>
               <label class="nx-auto" title="オンにすると、この kinbot のアカウントでログインしている Chrome（kinbot-ext 2.2.42 以降）が、毎朝6時を過ぎたら NEOEN を裏のタブで開いて読みます。読み終わったらタブを閉じます"><input type="checkbox" id="nxAuto" /><span>毎日自動で読む</span></label>
               <a class="btn" id="nxOpen" href="https://script.google.com/a/macros/neo-career.co.jp/s/AKfycby6gOjEYnf1D0fHNPi_UffmpmrO97HZ4x9mjlfXO0_er_TXcXIC-qKlSC9Wvb2ekoqe/exec" target="_blank" rel="noopener">NEOEN を開いて読み始める</a>
             </div>
@@ -715,10 +716,10 @@
         </main>
       </div>
     </div>
-    <script src="sf-data.js?v=20261205h"></script>
-    <script src="caseshare.js?v=20261205h"></script>
-    <script src="calls.js?v=20261205h"></script>
-    <script src="nav.js?v=20261205h"></script>
+    <script src="sf-data.js?v=20261206a"></script>
+    <script src="caseshare.js?v=20261206a"></script>
+    <script src="calls.js?v=20261206a"></script>
+    <script src="nav.js?v=20261206a"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>

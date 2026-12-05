@@ -3817,8 +3817,10 @@ async function kcLoadNeoen(el, company, again = 0) {
     if (again < 6) setTimeout(() => kcLoadNeoen(el, company, again + 1), 15000);
     return;
   }
-  if (it.status === "none") { el.innerHTML = head() + `<div class="note">NEOEN に接点はありません</div>`; return; }
-  const da = it.data || {};
+  const da = it.data || {}, at = da.attach || {};
+  //   取引履歴（売上の記録から。NEOEN の「リストに接点を追加」の結果）
+  const dealHtml = at.deal && at.deal !== "なし" ? `<div class="kc-neo-l">取引履歴</div><div class="kc-neo-tags"><span class="deal">${esc(at.deal)}</span>${String(at.dealUnits || "").split("・").filter(Boolean).slice(0, 5).map((x) => `<span class="deal">${esc(x.replace(":", "（〜") + "）")}</span>`).join("")}</div>` : "";
+  if (it.status === "none") { el.innerHTML = head() + `<div class="note">NEOEN に接点はありません</div>` + dealHtml; return; }
   if (it.status === "many") { el.innerHTML = head() + `<div class="note">NEOEN に似た名前の会社が ${(da.cands || []).length}社 あり、決めきれませんでした</div>` + (da.cands || []).slice(0, 4).map((c) => `<div class="kc-neo-c">${esc(c.name || "")}<span>${esc([c.total != null ? `${c.total}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join(""); return; }
   //   届いた中身の形（2026-12-05 実データで確かめた）：pick＝{total 接点の回数, units 事業部の数, people 人数, last, industry}・head.first 初回
   //   people＝会ったネオキャリアの社員 {name, abbr, unit, n, last}・pairs＝社員と先方の担当者の組 {person, unit, n, last}・history＝会った日 {date, time, name, unit}
@@ -3829,11 +3831,14 @@ async function kcLoadNeoen(el, company, again = 0) {
   //   事業部ごとに、会った回数を足す（多い順）
   const um = new Map();
   for (const x of people) { const k = x.abbr || x.unit || ""; if (!k) continue; const u = um.get(k) || { k, full: x.unit || "", n: 0, last: "" }; u.n += num(x.n); if (String(x.last || "") > u.last) u.last = String(x.last || ""); um.set(k, u); }
-  const units = [...um.values()].sort((a, b) => b.n - a.n);
+  let units = [...um.values()].sort((a, b) => b.n - a.n);
+  //   人の中身をまだ読んでいない（まとめ読みだけ）ときは、会っている事業部の名前だけ出す
+  if (!units.length && at.unitNames) units = String(at.unitNames).split("・").filter(Boolean).map((k) => ({ k: k.replace(/事業部$|事業本部$|本部$/, ""), full: k, n: 0 }));
   //   先方の担当者（だれと会っていたか）：名前ごとにまとめ、新しい順
   const cm = new Map();
   for (const x of arr(parts.pairs)) { const k = String(x.person || "").trim(); if (!k) continue; const c = cm.get(k) || { k, n: 0, last: "", unit: "" }; c.n += num(x.n); if (String(x.last || "") > c.last) { c.last = String(x.last || ""); c.unit = x.unit || ""; } cm.set(k, c); }
   const contacts = [...cm.values()].sort((a, b) => b.last.localeCompare(a.last));
+  if (!contacts.length && at.contact) String(at.contact).split(/[・、,]/).filter(Boolean).slice(0, 3).forEach((k) => contacts.push({ k, n: 0, last: "" }));
   //   最近の接点：同じ日に同じ人が何度も出るので1つに、事業部は短い名前で
   const abbrOf = new Map(people.filter((x) => x.unit && x.abbr).map((x) => [x.unit, x.abbr]));
   const hseen = new Set();
@@ -3845,11 +3850,14 @@ async function kcLoadNeoen(el, company, again = 0) {
   const stat = (l, v) => `<div class="kc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
   el.innerHTML = head(it.fetchedAt ? `NEOEN・${String(it.fetchedAt).slice(5, 10).replace("-", "/")} 時点` : "NEOEN") +
     `<div class="kc-neo-stats">${stat("接点", p.total != null ? `${p.total}回` : "")}${stat("事業部", p.units != null ? p.units : units.length)}${stat("最後に会った日", md(p.last || hd.last))}</div>` +
+    (at.rank && at.rank !== "—" ? `<div class="kc-neo-sub">優先度 <b>${esc(at.rank)}</b>（${esc({ A: "2つ以上の事業部が1年以内に接点", B: "1年以内に接点", C: "1年より前に接点" }[at.rank] || "")}）</div>` : "") +
     ((hd.first || p.industry) ? `<div class="kc-neo-sub">${esc([hd.first ? `初めて会った日 ${md(hd.first)}` : "", p.industry || hd.industry || ""].filter(Boolean).join("・"))}</div>` : "") +
-    (contacts.length ? `<div class="kc-neo-l">先方で会っていた人</div>${contacts.slice(0, 3).map((c) => `<div class="kc-neo-p"><b>${esc(c.k)}</b><span>${esc([`${c.n}回`, c.last ? `最終 ${md(c.last)}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
-    (units.length ? `<div class="kc-neo-l">会っている事業部</div><div class="kc-neo-tags">${units.slice(0, 6).map((u) => `<span title="${esc(u.full)}">${esc(u.k)} ${u.n}回</span>`).join("")}${units.length > 6 ? `<span class="more">+${units.length - 6}</span>` : ""}</div>` : "") +
+    (contacts.length ? `<div class="kc-neo-l">先方で会っていた人</div>${contacts.slice(0, 3).map((c) => `<div class="kc-neo-p"><b>${esc(c.k)}</b><span>${esc([c.n ? `${c.n}回` : "件名からの推定", c.last ? `最終 ${md(c.last)}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    (units.length ? `<div class="kc-neo-l">会っている事業部</div><div class="kc-neo-tags">${units.slice(0, 6).map((u) => `<span title="${esc(u.full)}">${esc(u.k)}${u.n ? ` ${u.n}回` : ""}</span>`).join("")}${units.length > 6 ? `<span class="more">+${units.length - 6}</span>` : ""}</div>` : "") +
+    (!people.length && at.top ? `<div class="kc-neo-l">社内で聞ける人</div><div class="kc-neo-p"><b>${esc(at.top)}</b><span>一番よく会っている人</span></div>` : "") +
     (people.length ? `<div class="kc-neo-l">社内で聞ける人</div>${people.slice(0, 3).map((x) => `<div class="kc-neo-p"><b>${esc(x.name || "")}</b><span>${esc([x.abbr || x.unit || "", `${num(x.n)}回`, x.last ? `最終 ${md(x.last)}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
     (hist.length ? `<div class="kc-neo-l">最近の接点</div>${hist.slice(0, 4).map((h) => `<div class="kc-neo-c">${esc(md(h.date))}<span>${esc([h.unit || "", h.name || ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    (!deals.length ? dealHtml : "") +
     (deals.length ? `<div class="kc-neo-l">取引履歴</div><div class="kc-neo-tags">${deals.slice(0, 6).map((x) => `<span class="deal">${esc(typeof x === "object" ? [x.name || x.unit || x.svc || "", x.status || "", x.last || x.until || ""].filter(Boolean).join(" ") : String(x))}</span>`).join("")}</div>` : "");
 }
 // 記録の窓：左（会社情報・トーク）・真ん中（記録）・右（おすすめの日程）を1つの大きな窓にまとめる。
@@ -7299,6 +7307,13 @@ async function nxQueue(body, btn) {
 if ($("nxRecent")) {
   //   毎日の自動読み取り（人ごと。拡張機能がこの設定を見て、毎朝 NEOEN を裏で開く）
   fetch("/api/neoen/auto").then((r) => r.json()).then((d) => { if (d && d.ok) $("nxAuto").checked = !!d.on; }).catch(() => {});
+  $("nxBulk").addEventListener("click", async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const d = await (await fetch("/api/neoen/attach-all", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json(); if (d.error) throw new Error(d.error);
+      alert(d.skipped ? d.skipped : `${d.names.toLocaleString()}社を ${d.jobs}回に分けて NEOEN に渡します。NEOEN のタブが開いていれば、すぐ始まります`); }
+    catch (err) { alert(`頼めませんでした：${err.message}`); }
+    b.disabled = false; loadNeoenPane();
+  });
   $("nxAuto").addEventListener("change", async (e) => {
     const on = e.currentTarget.checked;
     try { const d = await (await fetch("/api/neoen/auto", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on }) })).json(); if (d.error) throw new Error(d.error); }
