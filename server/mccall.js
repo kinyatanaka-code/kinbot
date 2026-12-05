@@ -79,6 +79,7 @@ import { registerMcCutWeb, startCutWeb } from "./mccutweb.js";   // 切り口に
 import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO の利用ATS推定を全リードで回す（2026-11-30 福井さん）
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
+import { registerMcTodayMix } from "./mctodaymix.js";   // 今日の100件の配分（メンバーごとに、どのグループから何件）（2026-12-06 福井さん）
 import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリストに入れない会社（90日以内に断られた・次にかける日が先・検討時期待ち）（2026-12-06 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
@@ -1731,6 +1732,7 @@ export function registerMcCall(app, deps) {
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
   registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster });
+  registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf, internRoster, nameMap });
   registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
   // 見ている人（管理者か・インターンか）。過去の履歴を伏せるリストの決まり（mcblind.js）が読む
   const viewerOf = async (req) => ({ admin: isAdmin(req), intern: isAdmin(req) ? false : await isMcIntern(me(req)).catch(() => true) });

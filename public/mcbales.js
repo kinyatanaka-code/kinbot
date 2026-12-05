@@ -557,17 +557,21 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     (async () => {
       let tm; try { tm = await api("/api/mccall/today-mode"); } catch { box.querySelectorAll("[data-tm]").forEach((x) => { x.textContent = ""; }); return; }
       const lab = (m) => (tm.modes[m] || tm.modes.balance).label;
+      // 配分（2026-12-06 福井さん）：グループごとの件数で今日の100件を決めてある人は、札を「配分」と出す（管理者だけ。決まりは server/mctodaymix.js・窓は public/mcmix.js）
+      const mix = new Map(); if (tm.admin) try { for (const p of (await api("/api/mccall/today-mix/members")).members || []) if (p.mix) mix.set(p.name, p.mix); } catch { /* 読めなければ今までの表示のまま */ }
       box.querySelectorAll("[data-tm]").forEach((x) => {
-        const m = tm.map[x.dataset.tm] || "balance"; x.textContent = `選び方：${lab(m)}`;
+        const m = tm.map[x.dataset.tm] || "balance"; x.textContent = mix.has(x.dataset.tm) ? `選び方：配分（${mix.get(x.dataset.tm)}件）` : `選び方：${lab(m)}`;
         if (!tm.admin) { x.title = "今日かける100件の選び方（変えられるのは管理者だけ）"; return; }
         x.classList.add("on"); x.setAttribute("role", "button"); x.tabIndex = 0; x.title = "押すと今日かける100件の選び方を変えられます";
         const open = (e) => { e.stopPropagation(); e.preventDefault();
           const cur = tm.map[x.dataset.tm] || "balance";
           const sh = sheet(`<h3 class="bl-sh-t">${esc(x.dataset.tm)} さんの今日かける100件の選び方</h3>
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;margin:8px 0 12px"><button type="button" class="mt-btn" data-tmmix>グループの配分で決める</button><span class="mc-note" style="flex:1;min-width:180px">過去失注 20・ホット 30・検討時期今月 10 のように、グループごとの件数で決めます。${mix.has(x.dataset.tm) ? `<b>いまは配分（${mix.get(x.dataset.tm)}件）で作っています。</b>` : ""}</span></div>
             <p class="mc-note">手持ち（${tm.hold}件まで）から、種類ごとの割合で選びます。</p>
             <div class="bl-mpick">${Object.entries(tm.modes).map(([k, v]) => `<label><input type="radio" name="tmode" value="${k}" ${k === cur ? "checked" : ""}><span>${esc(v.label)}</span><small>ナーチャリング・ホット ${v.r[0]}・ウォーム ${v.r[1]}・コールド ${v.r[2]}</small></label>`).join("")}</div>
             <label class="mc-note" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" data-tmre>今日の分も今すぐ作り直す（入れなければ明日の朝から）</label>
             <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="mt-btn" data-tmsave>保存する</button></div>`);
+          sh.querySelector("[data-tmmix]")?.addEventListener("click", () => { closeSheet(); if (window.mcMix) window.mcMix.open({ member: x.dataset.tm, done: () => home(root) }); });
           sh.querySelector("[data-tmsave]").addEventListener("click", async () => {
             const mode = (sh.querySelector("input[name=tmode]:checked") || {}).value; if (!mode) return;
             try { await api("/api/mccall/today-mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member: x.dataset.tm, mode, rebuild: !!sh.querySelector("[data-tmre]").checked }) }); }

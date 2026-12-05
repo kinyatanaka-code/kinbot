@@ -14417,7 +14417,7 @@ export async function mcHoldCapUndo() {
   const k = await mcBalesMainKey(); if (k) await mcTodayReset(k);
   return { n: r.rowCount };
 }
-async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false } = {}) {
+async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false, raw = false } = {}) {
   await ensureMcHold();
   // BALES の所有者がほかの人の会社は、本人の手持ちにも補充にも入れない（2026-11-26 福井さん）
   const others = await mcOwnedByOthers(listKey, run_at, col, val).catch((e) => { console.warn("[mcToday] BALES の所有者を読めませんでした", e.message); return null; });
@@ -14445,6 +14445,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const MODES = modesWith(TODAY_MODES, st);   // 管理者が「優先順位」で直した割合（無ければ既定。server/mcprio.js）
   const mode = MODES[(st.mcTodayMode || {})[val]] ? (st.mcTodayMode || {})[val] : "balance";
   const R = MODES[mode].r;
+  //   配分（2026-12-06 福井さん）：管理者がこの人の「今日の100件の配分」（どのグループから何件）を決めていれば読む。決まりは server/mctodaymix.js
+  const mixCfg = _mcTodayMix ? await _mcTodayMix.cfg(val).catch((e) => { console.warn("[mcToday] 配分を読めませんでした（今までの選び方で作ります）", e.message); return null; }) : null;
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc, r.data->>'callResult' AS cr,
@@ -14470,7 +14472,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const toL = (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
     const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
     return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
-      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "" }; };
+      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur }; };
   //   本人の手持ちのコネクト情報獲得は、ナーチャリングとして毎日の選び直しで入れ替えない（pin）（2026-11-26 福井さん）。
   //   補充で配る候補（未割り振り・SF リード）はまだ本人のものと決まっていないので pin にしない
   //   MQL で外れる会社は手持ちに数えない＝今日の100件にも入らず、300件の残りは補充で埋まる（2026-11-27）。担当は付けたまま・消さない。
@@ -14574,9 +14576,12 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
     const have = [0, 0, 0]; for (const x of H.values()) have[x.cat]++;
     const got = [], used = new Set();
+    //   配分を決めている人は、配分で足りないグループに当てはまる会社を先に配る（担当のいない会社から。空き＝need の中だけ）
+    if (mixCfg) for (const x of await _mcTodayMix.prefer({ cfg: mixCfg, hold: [...H.values()], pool: pool0, need }).catch((e) => { console.warn("[mcToday] 配分に合わせた補充ができませんでした（今までの補充にします）", e.message); return []; })) {
+      if (got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); }
     for (let c = 0; c < 3; c++) {
       let want = Math.max(0, Math.round(HOLD_N * R[c] / 100) - have[c]);
-      for (const x of pool0.filter((y) => y.cat === c).sort(ordP)) { if (want <= 0 || got.length >= need) break; used.add(x.id); got.push(x); want--; }
+      for (const x of pool0.filter((y) => y.cat === c).sort(ordP)) { if (want <= 0 || got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); want--; }
     }
     if (got.length < need) for (const x of [...pool0].sort(ordP)) { if (got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); }
     if (got.length) {
@@ -14610,7 +14615,12 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
+  //   画面の下見用：選ぶ前の候補（手持ちから、飛ばした会社・今日入れない会社を外したもの）と並べ方だけを返す
+  if (raw) return { all, ord, hold: H.size, mixCfg };
   const G = all.filter((y) => y.grp);
+  //   配分どおりに選ぶ（各グループからアポ確率の順）。グループを今日かけるリストに入れている間（G）は、その上書きを先にする。
+  //   配分で選べなかったとき（読めない・エラー）は、今までの選び方で作る（「かける」を止めないため）
+  const mixSel = mixCfg && !G.length ? await _mcTodayMix.pick({ cfg: mixCfg, items: all, ord }).catch((e) => { console.warn("[mcToday] 配分どおりに選べませんでした（今までの選び方で作ります）", e.message); return null; }) : null;
   if (G.length) {
     // グループがあるとき（2026-12-02 福井さん「配られるリードが少なすぎる。すでに設定されている今日かけるリストを上書きする形ですべて配って」）：
     //   今日の分をグループの会社で上書きする。グループの会社は件数の上限なしで全部（アポ確率の高い順）。
@@ -14622,13 +14632,15 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
       const n0 = TODAY_N - out.length, Q = R.map((r) => Math.round(n0 * r / 100));
       for (let c = 0; c < 3; c++) { let k = 0; for (const x of all.filter((y) => y.cat === c && !taken.has(y.id)).sort(ord)) { if (k >= Q[c] || out.length >= TODAY_N) break; taken.add(x.id); out.push(x); k++; } }
     }
+  } else if (mixSel) {
+    for (const x of mixSel.items) { taken.add(x.id); out.push(x); }
   } else {
   for (const x of all.filter((y) => y.pin).sort(ord)) { taken.add(x.id); out.push(x); }
   const P = out.length, q0 = Math.max(R[0], P), rest = Math.max(0, TODAY_N - q0), q1 = R[1] + R[2] ? Math.round(rest * R[1] / (R[1] + R[2])) : 0;
   const Q = [q0, q1, rest - q1];
   for (let c = 0; c < 3; c++) for (const x of all.filter((y) => y.cat === c).sort(ord)) { if (out.filter((o) => o.cat === c).length >= Q[c]) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   }
-  if (out.length < TODAY_N) for (const x of all.sort(ord)) { if (out.length >= TODAY_N) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
+  if (!mixSel && out.length < TODAY_N) for (const x of all.sort(ord)) { if (out.length >= TODAY_N) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
   const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: MODES[mode].label, ratio: R,
     hold: H.size, hold_target: HOLD_N, hold_over: holdOver, refilled, owned_n: owned ? owned.rows.length : null, released, cats: byCat(out), hold_cats: byCat(all),
@@ -14636,6 +14648,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
     skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
+    mix: mixSel ? mixSel.info : mixCfg ? { off: G.length ? "grp" : "err" } : null,   // 配分で作ったときの内訳（グループごとの 欲しい件数・取れた件数・ほかから埋めた件数）。配分が無ければ null（2026-12-06）
     today_out: outN,   // 手持ちのうち、今日かけても仕方がないので今日の分に入れなかった数（reject＝担当者のお断り・gate＝受付での断り・later＝次にかける日が先・when＝検討時期待ち）（2026-12-06）
     //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・other＝グループのほかに入れた会社（グループが100件に満たない人だけ）。グループが無ければ null
     grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, other: out.filter((x) => !x.grp).length } : null,
@@ -14749,6 +14762,15 @@ let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
 // 今日かけるリストに入れない会社の決まり（server/mctodayout.js が起動時に渡す。渡されていなければ今までどおり＝何も外さない）（2026-12-06 福井さん）
 let _mcTodayOut = null;
+// 今日の100件の配分（メンバーごとに、どのグループから何件。server/mctodaymix.js が起動時に渡す。渡されていなければ今までの選び方）（2026-12-06 福井さん）
+let _mcTodayMix = null;
+export function setTodayMix(o) { _mcTodayMix = o; }
+//   その人の今日の分の候補（手持ちから、飛ばした会社・今日入れない会社を外したもの）を読むだけ（作らない・担当も付けない）。配分の画面の「使える件数」と下見に使う
+export async function mcTodayItems(listKey, col, val) {
+  if (!pool) return null; await ensureMcBales();
+  const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
+  return mcTodayHold(listKey, l.run_at, col, String(val), jstDay(), await mcRateFn(listKey, l.run_at), { dry: true, raw: true });
+}
 export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
 export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false } = {}) {
