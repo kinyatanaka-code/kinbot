@@ -16,7 +16,15 @@ export function cleanCols(v) {
   }
   return out.length ? out : null;
 }
-const KEYS = { "bales-cols": cleanCols };
+// コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まるコールモード」）のオン・オフと、発信までの秒数。
+//   本人ごとに覚える。まだ選んでいない人は行が無い＝オフ・3秒（画面 public/mccm.js の既定と同じ）
+export const CALLMODE_SECS = [0, 3, 5, 10];
+export function cleanCallMode(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const sec = Number(v.sec);
+  return { on: v.on === true, sec: CALLMODE_SECS.includes(sec) ? sec : 3 };
+}
+const KEYS = { "bales-cols": cleanCols, callmode: cleanCallMode };
 
 export function registerMcPrefs(app, { guard, me, pool }) {
   const P = () => pool || dbPool();

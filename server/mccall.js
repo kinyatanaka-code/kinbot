@@ -52,7 +52,7 @@ import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
 import { queueOut } from "./mcicp.js";
 import { cleanTodayRatio, modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を管理者が直す（2026-11-30 prio）   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
-import { PACE, gapStats, hourStats, overStreak, mmss } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
+import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
 import { registerMcGoal, goalOf } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
@@ -309,6 +309,9 @@ async function ensure() {
     // 「かける」を押した時刻（2026-11-26 福井さん「コールとコールの間隔は2分以内」）。前の記録からここまでを間隔として測る（server/mcpace.js）
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS dialed_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS customer_quote TEXT, ADD COLUMN IF NOT EXISTS callback_owner TEXT, ADD COLUMN IF NOT EXISTS callback_for INT`);
+    // その架電がコールモード中だったか（2026-12-05 福井さん「コールモード」。効き目をレポートで比べるため）。
+    //   空＝この列ができる前の記録・古い画面／0＝オフ／1＝オンで、手で「かける」を押した／2＝オンで、自動で発信した
+    await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS call_mode SMALLINT`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_attempt ON mc_call_logs(callback_for) WHERE callback_for IS NOT NULL AND NOT undone`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_slot ON mc_call_logs(lead_id,next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_customer_due ON mc_call_logs(next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
@@ -1443,6 +1446,20 @@ export function registerMcCall(app, deps) {
     return { target: PACE, by: byPerson ? "user" : "day", hourFrom: hours.length ? Math.min(...hours) : 9, hourTo: hours.length ? Math.max(...hours) : 18,
       total: rows.length > 1 ? { ...hourStats(all.cells), gap: gapStats(all.gaps) } : null, rows };
   }
+  // コールモードあり／なしの「1時間あたりのコール数」と「間隔」（2026-12-05 福井さん「効き目を測る」）。数え方は server/mcpace.js の modeStats。
+  //   リストの絞り込みはかけない（上の paceReport と同じ理由）。who が空ならチーム全体。DB を2回読むだけ（AI・外のサービスは使わない）
+  async function modeReport(from, to, who) {
+    const p = [from, to]; let w = "NOT g.undone AND g.created_at >= $1 AND g.created_at < $2";
+    if (who) { p.push(String(who).toLowerCase()); w += ` AND lower(g.caller)=$${p.length}`; }
+    const [cells, gaps] = await Promise.all([
+      P().query(`SELECT count(*)::int AS n, (count(*) FILTER (WHERE g.call_mode >= 1))::int AS cm FROM mc_call_logs g WHERE ${w}
+        GROUP BY g.caller, (g.created_at AT TIME ZONE 'Asia/Tokyo')::date, EXTRACT(HOUR FROM g.created_at AT TIME ZONE 'Asia/Tokyo')`, p).then((r) => r.rows),
+      P().query(`SELECT gap, cm FROM (SELECT COALESCE(g.call_mode, 0) >= 1 AS cm,
+          EXTRACT(EPOCH FROM g.dialed_at - lag(g.created_at) OVER (PARTITION BY g.caller, (g.created_at AT TIME ZONE 'Asia/Tokyo')::date ORDER BY g.created_at, g.id)) AS gap
+        FROM mc_call_logs g WHERE ${w}) x WHERE gap IS NOT NULL`, p).then((r) => r.rows),
+    ]);
+    return modeStats(cells, gaps.map((g) => ({ gap: Number(g.gap), cm: !!g.cm })));
+  }
   // 2分超えが続いた人を管理者に Chat で知らせる（2026-11-26 福井さん：画面で赤く出すのに加えて、管理者にも）。
   //   記録のたびに、その人の今日の直近の間隔を見るだけ（自動で回る処理は増やさない）。同じ人は PACE.alertEveryMin 分に1回まで。
   //   覚えはサーバーの中だけ（再起動で消える。そのときは1回多く届くことがあるだけ）
@@ -1580,7 +1597,7 @@ export function registerMcCall(app, deps) {
     const w = `NOT g.undone AND g.created_at >= $1 AND g.created_at < $2${cond}`, ws = `g.created_at >= $1 AND g.created_at < $2${cond}`;
     const LIMIT = 1000;
     // 読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
-    const [rows, skippedRows, skipRows, names, peopleRows, interns, totRows] = await Promise.all([
+    const [rows, skippedRows, skipRows, names, peopleRows, interns, totRows, callmode] = await Promise.all([
       P().query(`SELECT g.id, g.created_at, g.caller, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask, g.edit_n, g.edited_at,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
       WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
@@ -1605,6 +1622,8 @@ export function registerMcCall(app, deps) {
         count(*) FILTER (WHERE g.outcome='doc_send') AS doc_send, count(*) FILTER (WHERE g.outcome='follow') AS follow,
         count(*) FILTER (WHERE g.outcome='absent') AS absent, count(*) FILTER (WHERE g.outcome='absent' AND g.hours_ask IN ('午前','昼','午後','夕方')) AS "absentHrs"
         FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id WHERE ${w}`, p).then((r) => r.rows),
+      // コールモードあり／なしの比べ（読めなくても、レポートのほかの部分は出す）
+      modeReport(from, to, team ? "" : who).catch((e) => { console.error("[mccall] コールモードの比べ", e.message); return null; }),
     ]);
     const skipped = +skippedRows[0].n;
     const totals = Object.fromEntries(Object.entries(totRows[0] || {}).map(([k, v]) => [k, +v || 0]));
@@ -1612,7 +1631,7 @@ export function registerMcCall(app, deps) {
     const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
     // チーム全体のときは、1本ずつに「だれがかけたか」を付ける（1人のときは見出しで分かるので付けない）
     const byOf = (c) => (team ? names.get(String(c || "").toLowerCase()) || c || "" : undefined);
-    res.json({ ok: true, from, to, who, whoName: team ? "チーム全体" : names.get(who) || who, team, people, interns, skipped, totals, more: rows.length >= LIMIT,
+    res.json({ ok: true, from, to, who, whoName: team ? "チーム全体" : names.get(who) || who, team, people, interns, skipped, totals, callmode, more: rows.length >= LIMIT,
       skips: skipRows.map((s) => ({ id: s.lead_id, at: s.created_at, company: s.company || "", person: s.person || "", list: s.list || "", by: byOf(s.caller) })),
       items: rows.map((g) => ({ id: g.id, at: g.created_at, by: byOf(g.caller), company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
@@ -4439,6 +4458,8 @@ export function registerMcCall(app, deps) {
     // 「かける」を押した時刻（間隔を測るため）。パソコンの時計のずれや古い画面の値で変な間隔にならないよう、直近2時間の中だけ受け取る
     { const t = Number(b.dialAt); if (Number.isFinite(t) && t <= Date.now() + 60e3 && t >= Date.now() - 2 * 3600e3) await P().query(`UPDATE mc_call_logs SET dialed_at=$2 WHERE id=$1`, [log.id, new Date(Math.min(t, Date.now()))]); }
     if (hearing) await P().query(`UPDATE mc_call_logs SET hearing=$2 WHERE id=$1`, [log.id, hearing]);
+    // コールモード中の架電だったか（画面が送る 0・1・2 だけ受け取る。送ってこない古い画面の記録は空のまま）
+    { const cm = Number(b.callMode); if (b.callMode != null && [0, 1, 2].includes(cm)) await P().query(`UPDATE mc_call_logs SET call_mode=$2 WHERE id=$1`, [log.id, cm]); }
     // 担当者の印象（担当者と話せたときだけ・任意。押していなければ何も付けない）。アポのあとの流れ（予定の説明・FS への知らせ）が読むので、その前に付ける
     const imp = reach === "person" ? cleanImp(b.imp, { person: (hearing && hearing.name) || (gate && gate.name) || (lead.gate && lead.gate.name) || lead.person || "" }) : null;
     if (imp) await P().query(`UPDATE mc_call_logs SET imp=$2 WHERE id=$1`, [log.id, imp]);

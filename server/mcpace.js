@@ -50,6 +50,24 @@ export function hourStats(cells) {
   return { hours, calls, perHour: hours ? Math.round(calls / hours * 10) / 10 : null, full, hit };
 }
 
+// コールモード（結果を入れたら次の会社に自動で発信）の効き目を、あり／なしで並べる（2026-12-05 福井さん）。
+//   cells：{ n:その人・その日・その時のコール数, cm:そのうちコールモード中のコール数 } の配列
+//   gaps ：{ gap:秒, cm:コールモード中か } の配列（間隔＝前の記録 → その架電の「かける」。上の数え方と同じ）
+//   1つの時（人・日・時）は、コールモード中のコールが半分以上なら「あり」の時として数える
+//   （時の途中でオン・オフを切り替えた人がいても、どちらか一方にだけ数えて、1時間あたりの数を割り増ししないため）。
+//   1時間あたり＝その時のコールの合計 ÷ 時の数。間隔は1本ずつ、その架電がコールモード中だったかで分ける
+export function modeStats(cells, gaps) {
+  const side = () => ({ calls: 0, hours: 0, gaps: [] });
+  const on = side(), off = side();
+  for (const c of cells || []) {
+    const n = Number(c && c.n) || 0, cm = Number(c && c.cm) || 0; if (n <= 0) continue;
+    const s = cm * 2 >= n ? on : off; s.calls += n; s.hours++;
+  }
+  for (const g of gaps || []) { if (g && g.gap != null) (g.cm ? on : off).gaps.push(Number(g.gap)); }
+  const fin = (s) => ({ calls: s.calls, hours: s.hours, perHour: s.hours ? Math.round(s.calls / s.hours * 10) / 10 : null, gap: gapStats(s.gaps) });
+  return { on: fin(on), off: fin(off) };
+}
+
 // 直近の間隔が「2分超え」で何回続いているか（新しい順に並べた間隔で数える。休憩・数えないもので止める）
 export function overStreak(gapsNewestFirst) {
   let n = 0;

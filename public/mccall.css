@@ -1014,3 +1014,23 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-opp-h small{margin-left:auto;font-size:11px;color:var(--c-muted);}
 .mcc-opp.lost .mcc-opp-h b{color:#B4441F;} .mcc-opp.won .mcc-opp-h b{color:#0d5b47;}
 .mcc-opp-d{margin:3px 0 0;font-size:12px;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+
+/* ---- コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まる」）。中身は public/mccm.js ----
+   上の帯：オン・オフのチップ（オンのときだけ秒数と「休憩」）。中央：発信ボタンのすぐ下に、カウントダウン・止まった理由の1行。
+   部品は今あるチップ・選ぶ欄・キーの印だけで作る。列の中なので枠は付けず、薄い地で分ける。動きは残り時間の線だけ */
+.mcc-cm{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.mcc-cm .mcc-chip{white-space:nowrap;} .mcc-cm .mcc-chip[disabled]{opacity:.45;cursor:default;}
+.mcc-cm .mcc-chip svg,.mcc-cmline .mcc-chip svg{width:14px;height:14px;flex:0 0 auto;}
+.mcc-cm .mcc-cm-sec{max-width:132px;height:32px;padding:0 8px;}
+.mcc-cmline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative;overflow:hidden;margin:8px 0;padding:8px 12px;border-radius:12px;background:var(--c-bg);font-size:13px;font-weight:700;color:var(--c-ink);}
+.mcc-cmline .ic{display:inline-flex;color:var(--c-deep);} .mcc-cmline .ic svg{width:16px;height:16px;}
+.mcc-cmline .tx{flex:1 1 200px;min-width:0;line-height:1.5;} .mcc-cmline .tx small{margin-left:8px;font-size:12px;color:var(--c-muted);white-space:nowrap;}
+.mcc-cmline .mcc-chip{white-space:nowrap;} .mcc-cmline .mcc-key{height:20px;min-width:20px;font-size:11px;}
+.mcc-cmline.count{background:var(--c-soft);}
+.mcc-cmline.count b{font-size:20px;font-weight:800;line-height:1;min-width:1.2em;text-align:center;color:var(--c-deep);font-variant-numeric:tabular-nums;}
+.mcc-cmline.count .bar{position:absolute;left:0;right:0;bottom:0;height:4px;}
+.mcc-cmline.count .bar i{display:block;height:100%;width:0;background:var(--c-deep);transition:width .1s linear;}
+.mcc-cmline.stop{background:var(--c-warn-soft);color:var(--c-warn);} .mcc-cmline.stop .ic{color:var(--c-warn);}
+.mcc-cmline.rest{color:var(--c-muted);} .mcc-cmline.rest .ic{color:var(--c-muted);}
+.mcc-cmrep{margin:8px 0 0;} .mcc-cmrep b{color:var(--c-ink);font-variant-numeric:tabular-nums;} .mcc-cmrep small{margin-left:4px;}
+@media (prefers-reduced-motion:reduce){.mcc-cmline.count .bar i{transition:none;}}
