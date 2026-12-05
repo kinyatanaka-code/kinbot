@@ -582,10 +582,11 @@
     const alerts = (r.corporateSignals || []).filter(s => Object.hasOwn(labels, s.kind) && /^https?:\/\//i.test(s.url)).map(s =>
       `<p><b>${labels[s.kind]}の可能性</b>　${esc(s.evidence)} <a href="${esc(s.url)}" target="_blank" rel="noopener">出典を確認</a></p>`).join("");
     const src = (r.sources || []).slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">出典${i + 1}</a>`).join(" ");
-    return `<div class="mcc-research"><h3>企業調査<small>Web から調べた参考情報（${esc(day(r.at))}）。採用の情報は今の募集と確かめられたものだけ</small></h3>
+    // 説明の文は1行に詰め、くわしくは指を置くと出す（2026-12-06 オーナー決定「左の列のはみ出しを直す」。2〜3行使って左の列を押し出していた）
+    return `<div class="mcc-research"><h3>企業調査<small title="Web から調べた参考情報です。採用の情報は今の募集と確かめられたものだけ出します">Web 調べ（${esc(day(r.at))}）</small></h3>
       ${alerts ? `<div class="mcc-hook"><small>架電前に確認</small>${alerts}</div>` : ""}
       ${r.hook ? `<div class="mcc-hook"><small>話の切り口</small>${esc(r.hook)}</div>` : ""}
-      ${r.recruitHidden ? `<p class="mcc-note">採用の情報（媒体・職種・人数）は、${r.recruitHidden === "stale" ? "調べてから日が経ったので" : "今の募集か確かめる前の調べなので"}出していません。調べ直しが済むと出ます。</p>` : ""}
+      ${r.recruitHidden ? `<p class="mcc-note" title="採用の情報（媒体・職種・人数）は、${r.recruitHidden === "stale" ? "調べてから日が経ったので" : "今の募集か確かめる前の調べなので"}出していません。調べ直しが済むと出ます。">採用の情報は調べ直し待ち（${r.recruitHidden === "stale" ? "日が経ったため" : "今の募集か未確認"}）</p>` : ""}
       ${rows.length ? kvs(rows) : r.hook || more.length ? "" : '<p class="mcc-note">Web で分かることはほとんどありませんでした。</p>'}
       ${more.length || src ? `<details class="mcc-more"><summary>事業・従業員・所在地・設立${src ? "・出典" : ""}</summary>${more.length ? kvs(more) : ""}${src ? `<p class="mcc-note">${src}</p>` : ""}</details>` : ""}</div>`;
   }
@@ -751,7 +752,9 @@
     const hr = d.hours || {}; const bizTx = g.biz || hr.text || "";
     // BALES の最終架電結果（担当者接触：お断り など）と、その日時を先頭に出す（2026-11-30 困ったボタン「ベイルズで断られたのかどうかがわかりづらい」。
     //   前は活動の種類「電話」しか出ていなかった）。履歴を伏せるリストでは出さない
-    const bales = [["最終架電結果", !d.blind ? data.callResult : ""], ["最終架電", !d.blind && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
+    //   BALES のリードは上の札（balesBadge）に最終架電結果と日付が出るので、欄の中には重ねて出さない（2026-12-06 オーナー決定「左の BALES の欄もたたむ」）
+    const onBadge = L.src === "bales";
+    const bales = [["最終架電結果", !d.blind && !onBadge ? data.callResult : ""], ["最終架電", !d.blind && !onBadge && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
       ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
@@ -774,12 +777,18 @@
         ${i === 0 ? '<span class="mcc-key" aria-hidden="true">C</span>' : ""}<span class="n"><b>${esc(p.number)}</b><small>${esc(p.label)}${p.lastAt ? `・前回 ${esc(p.last)} ${esc(p.lastAt)}` : ""}</small></span>
         <span class="rate">${p.invalid ? "使えない番号" : p.n ? `${p.n}回中 ${p.reached}回つながった` : "まだかけていない"}</span></a>`).join("")}` : ""}
       ${sfRows.length ? `<h3>SF のリード</h3>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}` : ""}
-      ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? `<h3>${L.src === "doc" ? "DOC のリスト" : "Bales"}</h3>${kv(bales)}` : ""}`;
+      ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
     const fc = $("mccFacts"); if (fc) fc.addEventListener("toggle", () => ls.set("mcc_facts_open", fc.open ? "1" : "0"));
+    const bc = $("mccBalesBox"); if (bc) bc.addEventListener("toggle", () => ls.set("mcc_bales_open", bc.open ? "1" : "0"));
+  }
+  // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
+  //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
+  function balesBox(title, n, body) {
+    return `<details class="mcc-facts" id="mccBalesBox" ${ls.get("mcc_bales_open") === "1" ? "open" : ""}><summary><b>${esc(title)}</b><small>${n} 項目</small></summary>${body}</details>`;
   }
   // BALES の最終架電結果の札（2026-11-30 困ったボタン「ベイルズで断られたのかどうかがわかりづらい」）。
   //   断り・受付ブロック・使われていない番号は赤、アポ獲得は緑、そのほか（不在など）は灰色。履歴を伏せるリストでは出さない
@@ -854,7 +863,8 @@
     if (!T) return `<div class="mcc-lst"><span>リードの状況</span><small>読み込んでいます…</small></div>`;
     if (T.err) return `<div class="mcc-lst"><span>リードの状況</span><small class="err">SF から読めませんでした（${esc(T.err)}）</small></div>`;
     // SF のリードと結びついていない会社は、その場で SF のリードを作れる（2026-11-24 福井さん）
-    if (!T.options.length) return T.note ? `<div class="mcc-lst"><span>リードの状況</span><small>${esc(T.note)}</small>${T.unlinked ? '<button class="mcc-btn primary" id="mccSfNew" title="SF に MOCHICA のリードを作るか、もうあるリードと結びつけます">SF リードを作る</button>' : ""}</div>` : "";
+    //   結びついていないときは、言葉を短くしてボタンと1行に並べる（長い文は指を置くと出る。2026-12-06 オーナー決定「左の列のはみ出しを直す」）
+    if (!T.options.length) return T.note ? `<div class="mcc-lst"><span>リードの状況</span>${T.unlinked ? `<small title="${esc(T.note)}">SF と未連携</small>` : `<small>${esc(T.note)}</small>`}${T.unlinked ?'<button class="mcc-btn primary" id="mccSfNew" title="SF に MOCHICA のリードを作るか、もうあるリードと結びつけます">SF リードを作る</button>' : ""}</div>` : "";
     // 選べるのは基本の7つ（01〜05・89・99）だけ。今の値が古い名前（「NEW」など）なら「旧」と付けて先頭に出し、どの段階にあたるかを添える（2026-11-24 福井さん）
     const cur = T.options.find((o) => o.value === T.current);
     const opts = cur || !T.current ? T.options : [{ value: T.current, label: `旧：${T.current}` }, ...T.options];

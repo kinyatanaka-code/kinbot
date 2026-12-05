@@ -945,6 +945,14 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-facts summary small{font-size:11px;font-weight:700;color:var(--c-muted);}
 .mcc-facts summary:hover b{color:var(--c-deep);}
 .mcc-facts summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;border-radius:6px;}
+/* BALES（DOC）の欄もたたむ（2026-12-06 オーナー決定）。電話番号が複数ある会社でも左の列を 1440×900 でスクロールなしにするため、
+   左の列の中の見出しとたたんだ欄の上下の余白を少しだけ詰める（4 の倍数にそろえる） */
+#mccLeft h3{margin:8px 0 4px;}
+#mccLeft .mcc-facts{margin:8px 0 0;}
+#mccLeft .mcc-phone{margin-bottom:4px;}
+#mccLeft .mcc-phone + .mcc-facts{margin-top:4px;}
+#mccLeft .mcc-research{margin-top:8px;}
+#mccLeft .mcc-contacts{margin:4px 0;}
 /* ひと目での行を詰める（同じ決定）。まだ分からない行は1行にし、くわしい文は指を置くと出る */
 .mcc-glance{padding:4px 12px;margin:8px 0 4px;}
 .mcc-gl-row{padding:2px 0 2px 8px;line-height:1.45;}
