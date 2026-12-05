@@ -152,13 +152,17 @@
   }
   // 右の画面の題（「株式会社〇〇 チャット管理」）から、いま右に出ている会社の名前を読む
   function mainTitle() { const h = [...document.querySelectorAll("h1, h2")].map((e) => norm(e.textContent)).find((t) => /チャット管理$/.test(t)); return h ? h.replace(/\s*チャット管理$/, "").replace(/^[^\p{L}\p{N}]+/u, "") : ""; }
-  const nameKey = (t) => String(t || "").normalize("NFKC").replace(/株式会社|（株）|\(株\)|有限会社|合同会社|一般社団法人|社会福祉法人|医療法人|[\s　・．.]/g, "").toLowerCase();
+  //   旧字・異体字は新字にそろえる（2026-12-06 kinXs の「中外鑛業」と管理画面の「中外鉱業」が合わずにとばされていた）
+  const KYUJI = { 鑛: "鉱", 﨑: "崎", 嵜: "崎", 髙: "高", 邊: "辺", 邉: "辺", 齋: "斎", 齊: "斉", 澤: "沢", 濱: "浜", 廣: "広", 國: "国", 櫻: "桜", 眞: "真", 德: "徳", 惠: "恵", 榮: "栄", 會: "会", 學: "学", 實: "実", 藝: "芸", 龍: "竜", 瀨: "瀬", 冨: "富", 槇: "槙", 塚: "塚" };
+  const nameKey = (t) => String(t || "").normalize("NFKC").replace(/[鑛﨑嵜髙邊邉齋齊澤濱廣國櫻眞德惠榮會學實藝龍瀨冨槇]/g, (ch) => KYUJI[ch] || ch).replace(/株式会社|（株）|\(株\)|有限会社|合同会社|一般社団法人|社会福祉法人|医療法人|[\s　・．.]/g, "").toLowerCase();
   // 会社の名前（kinXs）と右の題が合っているか。名前が無いときは、前の会社の題から変わったかで見る
   let prevTitle = "";
+  //   会社は URL の企業ID で開いているので、名前が合わなくても（kinXs と管理画面で呼び名がちがう：サンヨー／サンヨーグループ など）、
+  //   前の会社の画面のままでなければ、その会社とみなす（2026-12-06 田中さん「飛ばされてしまうのはどうして？」）
   function titleOk(c, prev) {
     const t = nameKey(mainTitle()); if (!t) return false;
     const n = nameKey(c.name);
-    if (n && n.length >= 2) return t.includes(n) || n.includes(t);
+    if (n && n.length >= 2 && (t.includes(n) || n.includes(t))) return true;
     return !prev || t !== nameKey(prev);
   }
   // 左のメニューの「チャット管理」へ（ページは読み込み直さない）。force のときは、いま開いていても開き直す
@@ -442,11 +446,12 @@
       for (let k = 0; k < 40; k++) { if (isLogin() || (mainTitle() && (totalRows() > 0 || /0\s*件のセッション|セッションが見つかりません/.test(document.body.innerText || "")))) break; await sleep(1000); }
       if (isLogin()) { await relogin(run); return; }
       await openTab("チャットセッション"); await quiet(1200);
-      if (!titleOk(c, "")) {
+      if (!titleOk(c, run.prevTitle || "")) {
         if (run.tries < 1) { run.tries++; run.at = Date.now(); await relogin(run); return; }   // もう1回だけ、ログインし直して開き直す
         run.skipped++; results.push({ company: c.company, ok: false, why: "開いても右の画面がその会社にならない", title: mainTitle(), name: c.name }); log.push(`${c.company}：開いても右の画面が「${mainTitle() || "？"}」でした`); await next(); return;
       }
       const known = new Set((c.known || []).map((k) => String(k).slice(0, 8)));
+      run.prevTitle = mainTitle();   // 次の会社で「前の会社の画面のまま」かを見るため
       const n = Math.min(totalRows(), 300); results.push({ company: c.company, ok: true, rows: n, title: mainTitle() });
       let prev = reviewLabel(document.body); let failRow = 0;
       for (let i = 0; i < n && !stop; i++) {
