@@ -3486,3 +3486,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-06 NEOEN のまとめ読み：navAttach(名前の配列) は1回で {hit, rows:[{input,name,nkey,total,units,people,last,industry,top,contact,deal,dealUnits,unitNames,rank}]} を返す（見つからない会社は name 空・units 0、取引履歴だけある会社もある）。navFilter(条件なし) は count=124,576（NEOEN の全社）と上位200社。kincall の会社を1,000社ずつ attach の仕事にし、結果を neoen_contacts の data.attach / data.pick に貯める。毎朝5時に未取得分・月曜は全社。かけるで開いた会社だけ navParts まで読む
 - 2026-12-06 田中さん「web検索のボタンはいらない・業種はNEOENで拾えてそう」：かけるの会社情報から Web検索する／概要をWeb検索する を外し、業種を NEOEN（pick.industry・head.industry）から出す（無ければ「NEOEN に記載なし」）
 - 2026-12-06 田中さん「接点あるリードはないリードよりも上に表示」：/api/calls/targets の各リードに NEOEN {total,last,rank}（neoen_contacts の pick があり total>0）を付け、かけるの並び（sortRowsBase）で同じ段（まだ・かけ済み・今日の見込み順・新規）の中で接点ありを先に。予定の時刻が来たもの・資料を見ているもの・見出しで並べ替えたときはそのまま。会社名の横に「接点A/B/C」の印
+- 2026-12-06 田中さん「kinbotのkinXsみたいに、kincallのメニューバーにNEOEN連携ボタンで、水色のネオン調で」：kincall の左メニューの線の下（kinbot の上）に kc-neon-app（N のアイコン・水色の光）

@@ -7562,3 +7562,13 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
 .nx-cb.both { background:#f2faf6; border-color:#5DCAA5; } .nx-cb.kco b { color:#7a5a12; } .nx-cb.neo { background:#0d5b47; border-color:#0d5b47; } .nx-cb.neo span, .nx-cb.neo b { color:#fff; } .nx-cb.neo em { color:#b9e3d3; }
 .kc-co-ind { display:flex; align-items:baseline; gap:8px; margin-top:6px; font-size:12.5px; } .kc-co-ind span { font-size:11px; color:#6b857b; } .kc-co-ind b { color:#0d5b47; font-weight:600; } .kc-co-ind em { font-style:normal; font-size:10px; color:#1d9e75; background:#E1F5EE; border-radius:6px; padding:0 6px; } .kc-co-ind.none b { color:#9aa9a3; font-weight:400; }
 .kc-neo-badge { display:inline-block; margin-left:4px; font-size:10.5px; line-height:1.5; padding:0 6px; border-radius:999px; background:#E1F5EE; color:#0d5b47; border:1px solid #5DCAA5; font-weight:600; vertical-align:1px; }
+
+/* kincall のメニュー：NEOEN 連携（水色のネオン調。kinbot の kinXs のような別の道具の入口）（2026-12-06） */
+.kc-neon-app .side-label { color:#8ffbff; font-weight:800; letter-spacing:.05em; text-shadow:0 0 3px #00e5ff, 0 0 9px rgba(0,229,255,.55); white-space:nowrap; }
+.kc-neon-ico { width:24px; height:24px; flex:none; border-radius:7px; display:grid; place-items:center; color:#b6fdff; background:#03232b;
+  border:1.5px solid #5ff3ff; box-shadow:0 0 5px #00e5ff, 0 0 12px rgba(0,229,255,.35), inset 0 0 6px rgba(0,229,255,.45); animation:kcNeonGlow 3.2s ease-in-out infinite; }
+.kc-neon-ico svg { filter:drop-shadow(0 0 2px #00e5ff) drop-shadow(0 0 4px rgba(0,229,255,.7)); }
+.kc-neon-app:hover, .kc-neon-app.active { background:rgba(0,229,255,.10) !important; box-shadow:inset 0 0 0 1px rgba(95,243,255,.35); }
+.kc-neon-app.active .side-label { color:#d9feff; }
+@keyframes kcNeonGlow { 0%,100% { box-shadow:0 0 5px #00e5ff, 0 0 12px rgba(0,229,255,.35), inset 0 0 6px rgba(0,229,255,.45); } 50% { box-shadow:0 0 8px #00e5ff, 0 0 18px rgba(0,229,255,.5), inset 0 0 8px rgba(0,229,255,.6); } }
+@media (prefers-reduced-motion: reduce) { .kc-neon-ico { animation:none; } }
