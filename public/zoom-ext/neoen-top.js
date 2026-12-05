@@ -7,5 +7,6 @@
   el.textContent = `kinbot 連携 ${chrome.runtime.getManifest().version}：中の画面を待っています…`;
   const add = () => document.body && !el.isConnected && document.body.appendChild(el);
   add(); document.addEventListener("DOMContentLoaded", add);
-  chrome.runtime.onMessage.addListener((m) => { if (m && m.type === "kb-neoen-status") { add(); el.textContent = `kinbot 連携：${m.text}`; } });
+  let found = false;   // NEOEN の枠が見つかったら、ほかの枠の「NEOEN ではありません」は出さない
+  chrome.runtime.onMessage.addListener((m) => { if (!m || m.type !== "kb-neoen-status") return; const t = String(m.text || ""); if (/見つけました/.test(t)) found = true; if (found && /ではありません|入りました/.test(t)) return; add(); el.textContent = `kinbot 連携：${t}`; });
 })();

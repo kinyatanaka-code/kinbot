@@ -13,8 +13,10 @@
   const key = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|\(株\)|\s/g, "").toLowerCase();
 
   let seq = 0; const pend = new Map();
-  window.addEventListener("message", (e) => { if (e.source !== window) return; const m = e.data; if (!m || m.kbNeoen !== "res") return; const p = pend.get(m.id); if (p) { pend.delete(m.id); p(m); } });
-  const call = (fn, args, ms = 90000) => new Promise((res) => { const id = ++seq; const t = setTimeout(() => { pend.delete(id); res({ ok: false, error: "時間切れ" }); }, ms); pend.set(id, (m) => { clearTimeout(t); res(m); }); window.postMessage({ kbNeoen: "call", id, fn, args }, "*"); });
+  const onRes = (e) => { if (e.source !== window) return; const m = e.data; if (!m || m.kbNeoen !== "res") return; const p = pend.get(m.id); if (p) { pend.delete(m.id); p(m); } };
+  //   書き直しで受け口が消えても付け直す（neoen-hook.js と同じ）
+  setInterval(() => { const r = document.documentElement; if (r && r.dataset.kbNeoenIso !== "1") { r.dataset.kbNeoenIso = "1"; window.addEventListener("message", onRes); } }, 500);
+  const call = (fn, args, ms = 60000) => new Promise((res) => { const id = ++seq; const t = setTimeout(() => { pend.delete(id); res({ ok: false, error: "時間切れ" }); }, ms); pend.set(id, (m) => { clearTimeout(t); res(m); }); window.postMessage({ kbNeoen: "call", id, fn, args }, "*"); });
   const kb = (path, method = "GET", body) => new Promise((resolve) => {
     try { chrome.runtime.sendMessage({ type: "kb-neoen-api", path, method, body }, (r) => resolve(chrome.runtime.lastError || !r ? { ok: false, error: "拡張機能を読み込み直してください" } : r)); }
     catch { resolve({ ok: false, error: "拡張機能を読み込み直してください" }); }
