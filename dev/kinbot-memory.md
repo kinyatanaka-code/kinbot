@@ -3482,3 +3482,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-05 田中さん：kincall のメニュー名を「NEOEN 接点」→「NEOEN 連携」に
 - 2026-12-05 田中さん「自動で毎日新しいものは読み取るようにしたい」：NEOEN 連携に毎日の自動（kincall のページで人ごとにオン→拡張機能 2.2.42 が毎朝6時以降に NEOEN をピン留めの裏タブで開き、読み終わったら閉じる）。読む順＝先に読む→未読（21日以内にかけた／14日以内に作ったリスト）→1日たった会社を古い順。検索の total・last が前と同じなら中身は読まず fetched_at だけ更新（status same→neoenTouch）
 - 2026-12-05 田中さん「kincallにはなくNEOENにはある企業数・NEOENにはなくkincallにはある企業数」：NEOEN 連携ページに照らし合わせ（kincall の会社＝閉じていないリストの会社の鍵。両方＝ok、kincall だけ＝none、NEOEN だけ＝NEOEN 全社数−見つかった nkey 数で確かめ中は「最大」）。全社数は拡張機能 2.2.43 が navFilter（条件なし）の count を6時間ごとに /api/neoen/meta へ。読む対象は閉じていないリスト全部に
+- 2026-12-05 田中さん「NEOEN にだけある会社も kincall の架電リストに足す」：拡張機能 2.2.44 を「kinbot が頼んだ NEOEN の読む関数を呼んで結果を返すだけ」に（neoen_jobs・/api/neoen/jobs・job-result、管理者は /api/neoen/job で足す・/api/neoen/job/:id で見る）。まとめ読みは NEOEN の『リストに接点を追加』(navAttach) と『リスト作成』(navFilter：上位200社＋count) を使う予定。1社ずつの自動の読み直しは止めた（NEOEN_EACH=1 で戻る）

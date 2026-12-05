@@ -317,7 +317,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== "kb-neoen-api") return;
   (async () => {
     try {
-      const path = String(msg.path || ""); if (!/^\/api\/neoen\/(todo|save|auto|meta)(\?limit=\d+)?$/.test(path)) return reply({ ok: false, error: "使えない窓口です" });
+      const path = String(msg.path || ""); if (!/^\/api\/neoen\/(todo|save|auto|meta|jobs|job-result)(\?limit=\d+)?$/.test(path)) return reply({ ok: false, error: "使えない窓口です" });
       const r = await fetch(`https://kinbot-production-225f.up.railway.app${path}`, { method: msg.method === "POST" ? "POST" : "GET", credentials: "include", redirect: "manual", headers: { "content-type": "application/json" }, body: msg.method === "POST" ? JSON.stringify(msg.body || {}) : undefined });
       if (r.type === "opaqueredirect" || r.status === 401) return reply({ ok: false, error: "この Chrome で kinbot にログインしてください" });
       const j = await r.json().catch(() => ({}));
@@ -330,7 +330,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // NEOEN の関数を、NEOEN のタブの中の画面（Apps Script が書き出す白紙の枠）で呼ぶ（2026-12-05 作り直し）
 //   中の枠は Apps Script が書き直すたびに受け口が消えるので、待ち受けはやめて、呼ぶたびにその場で入れて呼ぶ。
 //   google.script.run がある枠だけが答える。NEOEN のデータを読むだけ（変える関数は呼ばない）
-const NEOEN_FNS = new Set(["navSearch", "navParts", "navFilter"]);   // navFilter は全社数を数えるだけ（条件なし）
+const NEOEN_FNS = new Set(["navSearch", "navParts", "navFilter", "navAttach", "navIndustries", "navUnits"]);   // 読むだけの関数（NEOEN の「リスト作成」「リストに接点を追加」と同じもの）
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== "kb-neoen-run" || !sender.tab) return;
   (async () => {
@@ -339,7 +339,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!probe && !NEOEN_FNS.has(fn)) return reply({ ok: false, error: "使えない関数です" });
       const rs = await chrome.scripting.executeScript({
         target: { tabId: sender.tab.id, allFrames: true }, world: "MAIN",
-        args: [fn, Array.isArray(msg.args) ? msg.args : [], Math.min(Number(msg.ms) || 60000, 120000)],
+        args: [fn, Array.isArray(msg.args) ? msg.args : [], Math.min(Number(msg.ms) || 60000, 360000)],
         func: (fn, args, ms) => {
           const g = window.google && window.google.script && window.google.script.run;
           if (!g) return null;

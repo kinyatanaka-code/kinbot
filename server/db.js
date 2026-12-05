@@ -15682,11 +15682,13 @@ export async function neoenRequest(name, force = false) {
 //   ① かけるで開いた・「先に読む」にした会社 ② リストに入ったのにまだ読んでいない会社（新しいリスト・足した会社）
 //   ③ 前に読んでから1日たった会社を、古い順に（NEOEN に新しい接点が増えていないかの確かめ。増えていなければ中身は読まない）
 //   読めなかった会社は1時間たてば読み直す。対象のリストは、閉じていない・隠していないもの全部（「kincall にある会社」と同じ範囲。2026-12-05）
+const NEOEN_EACH = process.env.NEOEN_EACH === "1";   // 1社ずつの自動の読み直しを戻すときだけ 1
 export async function neoenTodo(limit = 10) {
   if (!pool) return []; await neoenEnsure();
   const n = Math.max(1, Math.min(50, Number(limit) || 10));
   const q1 = (await pool.query(`SELECT name, data->'pick'->>'total' AS total, data->'pick'->>'last' AS last FROM neoen_contacts WHERE status = 'queued' ORDER BY requested_at DESC NULLS LAST LIMIT $1`, [n])).rows;
-  if (q1.length >= n) return q1;
+  //   2026-12-05 まとめ読み（NEOEN の「リストに接点を追加」）に切り替えたので、1社ずつはかけるで開いた会社などの待ちだけ（費用を抑える）
+  if (q1.length >= n || !NEOEN_EACH) return q1;
   const q2 = (await pool.query(`
     WITH lists AS (SELECT l.id FROM call_lists l WHERE NOT l.closed AND NOT coalesce(l.hidden, false)),
          tk AS (SELECT DISTINCT ON (${NEOEN_KEY_SQL("t.company")}) ${NEOEN_KEY_SQL("t.company")} AS k, t.company AS name
@@ -15773,4 +15775,38 @@ export async function neoenCompare() {
            count(DISTINCT c.data->'pick'->>'nkey') FILTER (WHERE c.data ? 'pick')::int AS nkeys
       FROM tk LEFT JOIN neoen_contacts c ON c.co_key = tk.k WHERE tk.k <> ''`)).rows[0];
   return r;
+}
+
+//   NEOEN の仕事（拡張機能に呼んでもらう関数）の表（2026-12-05）
+let _neoenJobReady = false;
+async function neoenJobEnsure() {
+  if (_neoenJobReady || !pool) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS neoen_jobs (id SERIAL PRIMARY KEY, kind TEXT, fn TEXT, args JSONB, meta JSONB, status TEXT DEFAULT 'queued', result JSONB, error TEXT, taken_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), taken_at TIMESTAMPTZ, done_at TIMESTAMPTZ)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS neoen_jobs_status ON neoen_jobs (status, id)`);
+  _neoenJobReady = true;
+}
+export async function neoenJobAdd(kind, fn, args, meta) {
+  if (!pool) return null; await neoenJobEnsure();
+  return (await pool.query(`INSERT INTO neoen_jobs (kind, fn, args, meta) VALUES ($1, $2, $3, $4) RETURNING id`, [String(kind).slice(0, 40), fn, JSON.stringify(args || []), meta ? JSON.stringify(meta) : null])).rows[0].id;
+}
+//   受け取って10分たっても返事が無い仕事は、もう一度渡す（タブを閉じたときなど）
+export async function neoenJobTake(by, limit = 2) {
+  if (!pool) return []; await neoenJobEnsure();
+  return (await pool.query(`UPDATE neoen_jobs SET status = 'running', taken_at = now(), taken_by = $1
+    WHERE id IN (SELECT id FROM neoen_jobs WHERE status = 'queued' OR (status = 'running' AND taken_at < now() - interval '10 minutes') ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED)
+    RETURNING id, fn, args`, [String(by || "").slice(0, 200), Math.max(1, Math.min(10, limit))])).rows;
+}
+export const neoenJobHooks = [];   // 仕事が終わったときに結果を貯める処理（index.js で足す）
+export async function neoenJobDone(id, ok, v, error) {
+  if (!pool) return; await neoenJobEnsure();
+  const r = (await pool.query(`UPDATE neoen_jobs SET status = $2, result = $3, error = $4, done_at = now() WHERE id = $1 RETURNING id, kind, fn, args, meta`, [id, ok ? "done" : "err", JSON.stringify(v === undefined ? null : v), error || null])).rows[0];
+  if (r && ok) for (const h of neoenJobHooks) { try { await h(r, v); } catch (e) { console.error("[neoen job hook]", e.message); } }
+}
+export async function neoenJobGet(id) {
+  if (!pool) return null; await neoenJobEnsure();
+  return (await pool.query(`SELECT * FROM neoen_jobs WHERE id = $1`, [id])).rows[0] || null;
+}
+export async function neoenJobList() {
+  if (!pool) return []; await neoenJobEnsure();
+  return (await pool.query(`SELECT id, kind, fn, left(args::text, 200) AS args, status, error, taken_by, created_at, done_at, length(result::text) AS size FROM neoen_jobs ORDER BY id DESC LIMIT 100`)).rows;
 }

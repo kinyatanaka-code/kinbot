@@ -51,10 +51,27 @@
     const n = f.ok && f.v && Number(f.v.count);
     if (n) await kb("/api/neoen/meta", "POST", { total: n });
   }
+  //   kinbot から頼まれた仕事（まとめて接点を付ける・一覧を取るなど）を先にやる。結果はそのまま kinbot へ
+  async function jobs() {
+    let did = 0;
+    for (;;) {
+      const j = await kb("/api/neoen/jobs?limit=1");
+      const list = (j.ok && j.jobs) || []; if (!list.length) return did;
+      for (const x of list) {
+        toast(`まとめて読んでいます…（${x.fn}・${did + 1}件目）`);
+        const r = await run(x.fn, x.args || [], 330000);
+        if (r.nohere) { toast("NEOEN の画面が出るのを待っています…", false); await sleep(5000); return did; }
+        const s = await kb("/api/neoen/job-result", "POST", { id: x.id, ok: !!r.ok, v: r.v, error: r.error });
+        if (!s.ok) toast(`結果を送れませんでした：${s.error}`, false);
+        did++; await sleep(1000);
+      }
+    }
+  }
   let total = 0;
   async function loop() {
     for (;;) {
       await countAll();
+      if (await jobs()) continue;
       const t = await kb("/api/neoen/todo?limit=10");
       if (!t.ok) { toast(`${t.error}（1分後にやり直します）`, false); await sleep(60000); continue; }
       const items = t.items || (t.names || []).map((name) => ({ name }));
