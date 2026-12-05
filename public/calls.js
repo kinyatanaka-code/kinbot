@@ -530,6 +530,11 @@ function sortRows(list) {
   return [...予定来た, ...見ている, ...sortRowsBase(others)];
 }
 function sortRowsBase(list) {
+  //   同じ段の中では、NEOEN で接点のあるリードを上に（数の多い順は使わず、元の並びは崩さない）（2026-12-06 田中さん）
+  const neoFirst = (arr) => [...arr.filter(hasNeoen), ...arr.filter((x) => !hasNeoen(x))];
+  return sortRowsBase0(list, neoFirst);
+}
+function sortRowsBase0(list, nf = (a) => a) {
   const now = Date.now();
   const due = (x) => {
     const v = x["次回予定"]; if (!v) return 0;
@@ -550,7 +555,7 @@ function sortRowsBase(list) {
     const 見込み順 = ほか.filter((x) => かけた(x)).sort((a, b) => exp(b) - exp(a) || closedRank(a) - closedRank(b));
     const 新規 = ほか.filter((x) => !かけた(x)).sort((a, b) => exp(b) - exp(a) || closedRank(a) - closedRank(b));
     const 印なし = (arr) => arr.filter((x) => !hasMtgTag(x)), 印あり = [...予定, ...見込み順, ...新規].filter(hasMtgTag);
-    return [...印なし(予定), ...印なし(見込み順), ...印なし(新規), ...印あり, ...済];
+    return [...印なし(予定), ...nf(印なし(見込み順)), ...nf(印なし(新規)), ...印あり, ...済];
   }
   const 予定来た = 未済.filter((x) => due(x)).sort((a, b) => due(a) - due(b));
   const 残り = 未済.filter((x) => !due(x));
@@ -560,7 +565,7 @@ function sortRowsBase(list) {
   // 商談済み・商談予定の印があるリードは、かける対象の下（対象外の上）にまとめる
   const 印なし = (arr) => arr.filter((x) => !hasMtgTag(x));
   const 印あり = [...予定来た, ...まだ, ...かけ済み].filter(hasMtgTag);
-  return [...印なし(予定来た), ...印なし(まだ), ...印なし(かけ済み), ...印あり, ...済];
+  return [...印なし(予定来た), ...nf(印なし(まだ)), ...nf(印なし(かけ済み)), ...印あり, ...済];
 }
 
 // 最終ステータスの文字列
@@ -695,6 +700,13 @@ function doneBadge(x) {
 }
 // 営業中/営業時間外（Googleの営業時間から）。会社名の下に小さく出す。
 function bizState(x) { return (x && x["営業"] && x["営業"]["状態"]) || ""; }
+//   NEOEN で接点のある会社の印（ネオキャリアのだれかが会ったことがある。2026-12-06 田中さん）
+const hasNeoen = (x) => !!(x && x.NEOEN && x.NEOEN.total > 0);
+function neoenBadge(x) {
+  if (!hasNeoen(x)) return "";
+  const v = x.NEOEN;
+  return ` <span class="kc-neo-badge" title="NEOEN：ネオキャリアで接点 ${esc(v.total)}回${v.last ? `・最後 ${esc(String(v.last).slice(0, 10))}` : ""}${v.rank && v.rank !== "—" ? `・優先度 ${esc(v.rank)}` : ""}">接点${v.rank && v.rank !== "—" ? esc(v.rank) : ""}</span>`;
+}
 function bizBadge(x) {
   const st = bizState(x);
   const ai = (x && x["営業"] && x["営業"]["出典"]) === "ai";
@@ -1248,7 +1260,7 @@ function render() {
       <tr data-id="${x.id}" class="${済 ? "kc-apo-done" : ""}${isViewed(x) ? " kc-row-viewed" : ""}">
         <td class="kc-fx-check"><input type="checkbox" class="kc-sel" data-id="${x.id}"${selectedIds.has(String(x.id)) ? " checked" : ""} /></td>
         <td class="kc-stage kc-fx-stage">${esc(x["ステージ"] || "-")}</td>
-        <td class="kc-co kc-fx-co">${esc(x["会社名"] || "")}${tempBadge(x)}${absentRankBadge(x)}${doneBadge(x)}${bizBadge(x)}${fromBadge(x)}${
+        <td class="kc-co kc-fx-co">${esc(x["会社名"] || "")}${neoenBadge(x)}${tempBadge(x)}${absentRankBadge(x)}${doneBadge(x)}${bizBadge(x)}${fromBadge(x)}${
           予定 ? ` <span class="kc-next-badge${予定.due ? " due" : ""}"><button type="button" class="kc-next-edit" data-id="${x.id}" title="クリックで日時を変更">${予定.due ? "架電予定 " : "予定 "}${esc(予定.md)} ${esc(予定.hhmm)}</button><button type="button" class="kc-next-x" data-id="${x.id}" title="この架電予定を消す">×</button></span>` : ""}</td>
         <td class="kc-person">${x["ふりがな"] ? `<span class="kc-kana">${esc(x["ふりがな"])}</span>` : ""}<span class="kc-pname">${esc(x["担当者"] || "")}</span></td>
         <td class="kc-mail">${esc(x["メール"] || "")}</td>

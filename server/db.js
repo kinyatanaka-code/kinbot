@@ -15847,3 +15847,13 @@ export async function neoenJobPending(kind) {
   if (!pool) return 0; await neoenJobEnsure();
   return (await pool.query(`SELECT count(*)::int AS n FROM neoen_jobs WHERE kind = $1 AND status IN ('queued','running')`, [kind])).rows[0].n;
 }
+
+//   リードの並び用：会社名ごとの NEOEN の接点（数・最後に会った日・優先度）をまとめて引く（2026-12-06 田中さん「接点あるリードはないリードよりも上に」）
+export async function neoenTotalsByNames(names) {
+  if (!pool || !names || !names.length) return {}; await neoenEnsure();
+  const keys = [...new Set(names.map(neoenKey).filter(Boolean))];
+  if (!keys.length) return {};
+  const rows = (await pool.query(`SELECT co_key, (data->'pick'->>'total')::int AS total, data->'pick'->>'last' AS last, data->'attach'->>'rank' AS rank
+      FROM neoen_contacts WHERE co_key = ANY($1::text[]) AND data ? 'pick'`, [keys])).rows;
+  return Object.fromEntries(rows.filter((r) => r.total > 0).map((r) => [r.co_key, { total: r.total, last: r.last || "", rank: r.rank || "" }]));
+}
