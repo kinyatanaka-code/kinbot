@@ -276,7 +276,10 @@ async function kbDocAiDailyCheck(force) {
   try {
     const st = await chrome.storage.local.get([KB_DA_DAILY, "kbDocAiRun"]);
     const d = st[KB_DA_DAILY] || { on: false, time: "09:00" };
-    if (!d.on && !force) return { ok: false, why: "off" };
+    //   kinXs の「候補者の質問」で「毎日自動で読む」をオンにした人も（2026-12-06 田中さん「毎日自動で読み取りに行って欲しい」）
+    let on = !!d.on;
+    if (!on && !force) { try { const r = await fetch("https://kinbot-production-225f.up.railway.app/api/kinxs/docai/auto", { credentials: "include", redirect: "manual" }); const j = r.ok ? await r.json() : null; on = !!(j && j.on); } catch {} }
+    if (!on && !force) return { ok: false, why: "off" };
     const now = new Date(); const today = kbYmdLocal(now);
     const [hh, mm] = String(d.time || "09:00").split(":").map(Number);
     if (!force && (now.getHours() * 60 + now.getMinutes() < (hh || 0) * 60 + (mm || 0) || d.lastDay === today)) return { ok: false, why: "not-yet" };
@@ -287,7 +290,9 @@ async function kbDocAiDailyCheck(force) {
       [KB_DA_DAILY]: { ...d, lastDay: today },
       kbDocAiRun: { phase: "relogin", auto: true, list: null, i: 0, onlyNew: true, saved: 0, skipped: 0, failed: 0, log: [], results: [], tries: 0, started: Date.now(), at: Date.now(), stop: false },
     });
-    const w = await chrome.windows.create({ url: KB_DA_BASE, focused: false, state: "normal", width: 1280, height: 900 });
+    //   ログインのパスワードが消えている（Chrome を開き直した）ときは、窓を前に出して気づけるようにする（裏のままだと止まって気づかない）
+    const cr = await chrome.storage.session.get(["kbDocAiCred"]); const hasPw = !!(cr.kbDocAiCred && cr.kbDocAiCred.pw);
+    const w = await chrome.windows.create({ url: KB_DA_BASE, focused: !hasPw, state: "normal", width: 1280, height: 900 });
     await chrome.storage.local.set({ kbDocAiAutoWin: w && w.id });
     return { ok: true };
   } catch (e) { return { ok: false, why: String(e && e.message || e) }; }

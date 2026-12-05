@@ -3560,10 +3560,22 @@ async function renderDocAiAll() {
   // 画面は止めたまま、会社のカードとよく聞かれることの中だけを動かす（2026-11-19 田中さん「ここも画面固定でスクロールできるように」）
   const dqFit = () => { kxFitScroll(document.querySelector("#dqBody .dq-cos"), "dq-scroll"); kxFitScroll(document.querySelector("#dqBody .dq-rank"), "dq-scroll"); };
   if (!window.__dqFitOn) { window.__dqFitOn = true; window.addEventListener("resize", () => { if (VIEW === "docai") dqFit(); }); }
-  box.innerHTML = `<div class="dq-top">${kpi("co", "会社", d.companies.length)}${kpi("chat", "チャット", d.chats)}${kpi("q", "質問", qTotal)}
+  //   最後に取り込んだ日と、毎日の自動（読み取りが止まっていたら気づけるように。2026-12-06 田中さん）
+  const lc = d.lastCapture ? new Date(d.lastCapture) : null;
+  const lcDays = lc ? Math.floor((Date.now() - lc.getTime()) / 86400000) : 99;
+  const lcTxt = lc ? `${lc.getMonth() + 1}/${lc.getDate()} ${lc.getHours()}:${String(lc.getMinutes()).padStart(2, "0")}` : "まだありません";
+  const autoHtml = `<div class="dq-auto${lcDays >= 3 ? " stale" : ""}"><div><small>最後に取り込んだ日</small><b>${esc(lcTxt)}</b>${lcDays >= 3 ? `<em>${lcDays}日止まっています。管理画面を開いてログインしてください</em>` : ""}</div>
+      <label title="オンにすると、この kinbot のアカウントでログインしている Chrome（kinbot-ext 2.2.45 以降）が、平日の朝9時を過ぎたら DOC の AI の管理画面を開いて、増えた質問を読みます。Chrome を開き直したあとはパスワードを1回聞きます"><input type="checkbox" data-dq-auto ${d.auto ? "checked" : ""}> 毎日自動で読む</label>
+      <a class="dq-open" href="https://casual-interview-api.brainverse-ai.com/" target="_blank" rel="noopener">管理画面を開く</a></div>`;
+  box.innerHTML = `<div class="dq-top">${kpi("co", "会社", d.companies.length)}${kpi("chat", "チャット", d.chats)}${kpi("q", "質問", qTotal)}${autoHtml}
       <label class="dq-q"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input data-dq-q placeholder="会社名・質問で絞りこむ" value="${esc(kxDqQ)}" /></label></div>
     <div id="dqBody"></div>`;
   const qi = box.querySelector("[data-dq-q]"); qi.addEventListener("input", () => { kxDqQ = qi.value; draw(); });
+  const ai = box.querySelector("[data-dq-auto]");
+  if (ai) ai.addEventListener("change", async () => {
+    try { const r = await (await fetch("/api/kinxs/docai/auto", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on: ai.checked }) })).json(); if (r.error) throw new Error(r.error); }
+    catch (e) { ai.checked = !ai.checked; alert(`切り替えられませんでした：${e.message}`); }
+  });
   draw();
 }
 let kxDqQ = "";
