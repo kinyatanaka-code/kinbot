@@ -15651,3 +15651,55 @@ export async function psCompanyNotes(coKey) {
   if (!pool) return []; await ensurePs();
   return (await pool.query(`SELECT file_id, event_id, kind, member_email, title, company, start_at, url, notes, transcript, read_err, ext_names, ext_joined, doc_hit, quote_snip, doc_snip, doc_n FROM ps_notes WHERE co_key=$1 ORDER BY start_at DESC`, [coKey])).rows;
 }
+
+
+// ===== NEOEN（全社の接点ナビ）から拡張機能で読んだ接点（2026-12-05 田中さん「NEOEN の6万社の接点を kincall のかけるで」）=====
+//   NEOEN は Apps Script の画面で、元データ（BigQuery）は直接読めない。田中さんの Chrome の拡張機能（kinbot-ext）が NEOEN の画面の中で
+//   navSearch / navParts を呼び、結果をそのまま送ってくる。会社名から「株式会社」などと空白を除いた名前（co_key）でまとめる
+const NEOEN_KEY_SQL = (col) => `lower(regexp_replace(normalize(coalesce(${col},''), NFKC), '株式会社|有限会社|合同会社|\\(株\\)|[[:space:]]', '', 'g'))`;
+let _neoenReady = false;
+async function neoenEnsure() {
+  if (_neoenReady || !pool) return; 
+  await pool.query(`CREATE TABLE IF NOT EXISTS neoen_contacts (co_key TEXT PRIMARY KEY, name TEXT, status TEXT, data JSONB, requested_at TIMESTAMPTZ, fetched_at TIMESTAMPTZ)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS neoen_contacts_status ON neoen_contacts (status, requested_at DESC)`);
+  _neoenReady = true;
+}
+export function neoenKey(s) { return String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|\(株\)|\s/g, "").toLowerCase(); }
+export async function neoenGet(name) {
+  if (!pool) return null; await neoenEnsure();
+  const k = neoenKey(name); if (!k) return null;
+  return (await pool.query(`SELECT co_key, name, status, data, requested_at, fetched_at FROM neoen_contacts WHERE co_key = $1`, [k])).rows[0] || null;
+}
+//   かけるで開いた会社を、拡張機能に先に取ってもらう（まだ取れていないときだけ）
+export async function neoenRequest(name) {
+  if (!pool) return; await neoenEnsure();
+  const k = neoenKey(name); if (!k) return;
+  await pool.query(`INSERT INTO neoen_contacts (co_key, name, status, requested_at) VALUES ($1, $2, 'queued', now())
+    ON CONFLICT (co_key) DO UPDATE SET requested_at = now(), status = CASE WHEN neoen_contacts.status IN ('ok','none','many') THEN neoen_contacts.status ELSE 'queued' END`, [k, String(name).slice(0, 200)]);
+}
+//   拡張機能が次に取りにいく会社：かけるで開かれた会社を先に、そのあと最近かけているリストの会社（まだ取っていない・30日より前に取った）
+export async function neoenTodo(limit = 10) {
+  if (!pool) return []; await neoenEnsure();
+  const n = Math.max(1, Math.min(50, Number(limit) || 10));
+  const q1 = (await pool.query(`SELECT name FROM neoen_contacts WHERE status = 'queued' ORDER BY requested_at DESC NULLS LAST LIMIT $1`, [n])).rows.map((r) => r.name);
+  if (q1.length >= n) return q1;
+  const q2 = (await pool.query(`
+    WITH lists AS (SELECT DISTINCT t2.list_id FROM call_logs l JOIN call_targets t2 ON t2.id = l.target_id WHERE l.at > now() - interval '21 days')
+    SELECT DISTINCT ON (${NEOEN_KEY_SQL("t.company")}) t.company AS name
+      FROM call_targets t
+     WHERE t.list_id IN (SELECT list_id FROM lists) AND coalesce(btrim(t.company),'') <> ''
+       AND NOT EXISTS (SELECT 1 FROM neoen_contacts c WHERE c.co_key = ${NEOEN_KEY_SQL("t.company")} AND (c.status = 'queued' OR c.fetched_at > now() - interval '30 days'))
+     LIMIT $1`, [n - q1.length])).rows.map((r) => r.name);
+  return [...q1, ...q2];
+}
+export async function neoenSave(name, status, data) {
+  if (!pool) return; await neoenEnsure();
+  const k = neoenKey(name); if (!k) return;
+  await pool.query(`INSERT INTO neoen_contacts (co_key, name, status, data, fetched_at) VALUES ($1, $2, $3, $4, now())
+    ON CONFLICT (co_key) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status, data = EXCLUDED.data, fetched_at = now()`, [k, String(name).slice(0, 200), String(status).slice(0, 20), JSON.stringify(data || null)]);
+}
+export async function neoenStats() {
+  if (!pool) return {}; await neoenEnsure();
+  const rows = (await pool.query(`SELECT status, count(*)::int AS n, max(fetched_at) AS last FROM neoen_contacts GROUP BY 1`)).rows;
+  return Object.fromEntries(rows.map((r) => [r.status || "", { n: r.n, last: r.last }]));
+}

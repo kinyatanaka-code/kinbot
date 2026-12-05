@@ -311,3 +311,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   })();
   return true;
 });
+
+// NEOEN（全社の接点ナビ）の画面から、kinbot の NEOEN の窓口（次に読む会社・読んだ結果）へ中継する。kinbot のログインのクッキーで送る（2026-12-05）
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== "kb-neoen-api") return;
+  (async () => {
+    try {
+      const path = String(msg.path || ""); if (!/^\/api\/neoen\/(todo|save)(\?limit=\d+)?$/.test(path)) return reply({ ok: false, error: "使えない窓口です" });
+      const r = await fetch(`https://kinbot-production-225f.up.railway.app${path}`, { method: msg.method === "POST" ? "POST" : "GET", credentials: "include", redirect: "manual", headers: { "content-type": "application/json" }, body: msg.method === "POST" ? JSON.stringify(msg.body || {}) : undefined });
+      if (r.type === "opaqueredirect" || r.status === 401) return reply({ ok: false, error: "この Chrome で kinbot にログインしてください" });
+      const j = await r.json().catch(() => ({}));
+      reply(r.ok ? { ok: true, ...j } : { ok: false, error: j.error || `（${r.status}）` });
+    } catch (e) { reply({ ok: false, error: String((e && e.message) || e) }); }
+  })();
+  return true;
+});

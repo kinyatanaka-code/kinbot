@@ -7511,3 +7511,16 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
   .pre-layout > .pre-note .live-note { min-height: 200px; }
 }
 .pre-chip.ats { background: #E9F0FB; border-color: #C9D9F2; color: #2B5A9A; }
+
+/* かけるの会社情報：ネオキャリアとの接点（NEOEN）（2026-12-05） */
+.kc-neoen:empty { display:none; }
+.kc-neoen { margin-top:8px; background:#fff; border:1px solid #cfe9dd; border-radius:10px; padding:9px 11px; font-size:12.5px; }
+.kc-neo-h { display:flex; align-items:center; gap:6px; color:#0d5b47; margin-bottom:6px; }
+.kc-neo-h b { font-weight:700; } .kc-neo-h span { margin-left:auto; font-size:11px; color:#8aa39a; }
+.kc-neo-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:7px; }
+.kc-neo-s { background:#f3f9f6; border-radius:8px; padding:4px 7px; } .kc-neo-s span { display:block; font-size:10.5px; color:#6b857b; } .kc-neo-s b { font-size:14px; color:#0d5b47; }
+.kc-neo-l { font-size:11px; color:#6b857b; margin:6px 0 3px; }
+.kc-neo-tags { display:flex; flex-wrap:wrap; gap:4px; } .kc-neo-tags span { background:#E1F5EE; color:#0d5b47; border-radius:6px; padding:1px 7px; font-size:11.5px; }
+.kc-neo-tags span.more { background:#eef2f0; color:#6b857b; } .kc-neo-tags span.deal { background:#E3F0FB; color:#1F5C8C; }
+.kc-neo-p { display:flex; align-items:baseline; gap:6px; padding:2px 0; } .kc-neo-p b { color:#33443d; } .kc-neo-p span { color:#8aa39a; font-size:11.5px; }
+.kc-neo-c { display:flex; gap:6px; padding:2px 0; color:#33443d; } .kc-neo-c span { color:#8aa39a; font-size:11.5px; }

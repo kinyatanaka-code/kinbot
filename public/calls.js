@@ -3770,7 +3770,7 @@ function openCompanyPanel(m, company, x) {
     const v = k ? String(pool[k] || "").trim() : "";
     atsHtml = `<div class="kc-ats"><span class="tag">LINE</span><span class="l">利用中ATS</span><b>${v ? esc(v) : '<span class="none">リストに記載なし</span>'}</b></div>`;
   }
-  panel.innerHTML = `<div class="kc-slot-h">会社情報</div><div class="kc-co-info" id="kcCoInfo"><div class="note">読み込んでいます…</div></div>` +
+  panel.innerHTML = `<div class="kc-slot-h">会社情報</div><div class="kc-co-info" id="kcCoInfo"><div class="note">読み込んでいます…</div></div><div class="kc-neoen" id="kcNeoen"></div>` +
     atsHtml + `<div class="kc-talk" id="kcTalk"><div class="note">トークスクリプトを読み込んでいます…</div></div>`;
   kcLoadTalk(panel.querySelector("#kcTalk"), x || { 会社名: company });
   document.body.appendChild(panel);
@@ -3801,6 +3801,37 @@ function openCompanyPanel(m, company, x) {
     } catch { notFound("会社情報を取得できませんでした", !web); }
   };
   load(false);
+  kcLoadNeoen(panel.querySelector("#kcNeoen"), company);
+}
+// ネオキャリアとの接点（NEOEN 全社の接点ナビ）。kinbot-ext が NEOEN の画面から読んで送ってきたものを出す（2026-12-05 田中さん）。
+//   まだ読めていない会社は、NEOEN を開いている仕事用の Chrome が先に読みにいく（開いてから数十秒で出る）
+async function kcLoadNeoen(el, company, again = 0) {
+  if (!el || !company) return;
+  const ico = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5M11 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5"/></svg>`;
+  const head = (sub) => `<div class="kc-neo-h">${ico}<b>ネオキャリアとの接点</b><span>${sub || "NEOEN"}</span></div>`;
+  let d; try { d = await (await fetch("/api/neoen/company?name=" + encodeURIComponent(company))).json(); } catch { el.innerHTML = ""; return; }
+  if (!document.body.contains(el)) return;
+  const it = d && d.item;
+  if (!it) {
+    el.innerHTML = head() + `<div class="note">NEOEN から読み込み待ちです（NEOEN を開いている Chrome が読みにいきます）</div>`;
+    if (again < 6) setTimeout(() => kcLoadNeoen(el, company, again + 1), 15000);
+    return;
+  }
+  if (it.status === "none") { el.innerHTML = head() + `<div class="note">NEOEN に接点はありません</div>`; return; }
+  const da = it.data || {};
+  if (it.status === "many") { el.innerHTML = head() + `<div class="note">NEOEN に似た名前の会社が ${(da.cands || []).length}社 あり、決めきれませんでした</div>` + (da.cands || []).slice(0, 4).map((c) => `<div class="kc-neo-c">${esc(c.name || "")}<span>${esc([c.total != null ? `${c.total}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join(""); return; }
+  const p = da.pick || {}, parts = da.parts || {};
+  const units = Array.isArray(p.units) ? p.units : (Array.isArray(parts.head && parts.head.units) ? parts.head.units : []);
+  const unitName = (u) => (u && typeof u === "object" ? (u.unit || u.name || "") : String(u || ""));
+  const people = Array.isArray(parts.people) ? parts.people.slice() : [];
+  people.sort((a, b) => (Number(b && b.n) || 0) - (Number(a && a.n) || 0));
+  const deals = Array.isArray(parts.deals) ? parts.deals : [];
+  const stat = (l, v) => `<div class="kc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
+  el.innerHTML = head(it.fetchedAt ? `NEOEN・${String(it.fetchedAt).slice(5, 10).replace("-", "/")} 時点` : "NEOEN") +
+    `<div class="kc-neo-stats">${stat("接点", p.total != null ? `${p.total}回` : "")}${stat("事業部", units.length || (typeof p.units === "number" ? p.units : ""))}${stat("最後に会った日", p.last || "")}</div>` +
+    (units.length ? `<div class="kc-neo-l">会っている事業部</div><div class="kc-neo-tags">${units.slice(0, 8).map((u) => `<span>${esc(unitName(u))}</span>`).join("")}${units.length > 8 ? `<span class="more">+${units.length - 8}</span>` : ""}</div>` : "") +
+    (people.length ? `<div class="kc-neo-l">よく会っている人</div>${people.slice(0, 3).map((x) => `<div class="kc-neo-p"><b>${esc(x.name || "")}</b><span>${esc([x.dept || x.unit || "", x.n != null ? `${x.n}回` : "", x.last ? `最終 ${x.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}` : "") +
+    (deals.length ? `<div class="kc-neo-l">取引履歴</div><div class="kc-neo-tags">${deals.slice(0, 6).map((x) => `<span class="deal">${esc(typeof x === "object" ? [x.name || x.unit || x.svc || "", x.status || "", x.last || x.until || ""].filter(Boolean).join(" ") : String(x))}</span>`).join("")}</div>` : "");
 }
 // 記録の窓：左（会社情報・トーク）・真ん中（記録）・右（おすすめの日程）を1つの大きな窓にまとめる。
 // それぞれの列は中だけスクロールする。狭い画面では縦に並べる。
