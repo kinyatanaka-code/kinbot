@@ -5,7 +5,7 @@
 // DB も通信も使わない（本番の SF で 12/2 に確かめた実際の値を見本に使う）
 import assert from "node:assert/strict";
 import { launchSource, resolveSource, sourceIndex, sourceSummary, balesSourceWords, isBlankSource, DEFAULT_SOURCE, SRC_BY } from "../server/mcleadsrc.js";
-import { pickIndustry, balesCat, balesCatValue, BALES_CATS } from "../server/mcindustry.js";
+import { pickIndustry, balesCat, balesCatValue, BALES_CATS, WORD_TO_CAT, WORD_CLASH, wordCat, wordKey, asIsIndustry, isBlankIndustry, industrySummary, IND_HOW, AS_IS_MAX } from "../server/mcindustry.js";
 import { nightWindowOpen } from "../server/mcsfjob.js";
 import { planCsv } from "../server/mcmql.js";
 
@@ -179,11 +179,107 @@ t("人が決めたもの・同じ言葉が先。表に無い小分類は、小�
   assert.equal(ind("【0831】メーカー(食品)", {}, fixes).value, "飲料・たばこ・飼料製造業");
   assert.equal(ind("【0831】メーカー(食品)", { restricted: false }, fixes).by, "人が決めた（「【0831】メーカー(食品)」）");
   assert.equal(ind("情報サービス業").by, "同じ言葉");
-  //   表に無い小分類：SF に入っていない値は、書ける項目でも新しく作らない（業界の見立てへ）
-  const u = ind("【0831】サービス・インフラ(保育園)", { restricted: false, opts: opts(["製造", "医療・福祉", "IT・通信"]) }); assert.deepEqual([u.value, u.by], ["医療・福祉", "決まり（医療，福祉）"]);
+  //   表に無い小分類：選択肢の値しか書けない項目では、業界の見立てで今の選択肢へ。書ける項目では、BALES の言葉をそのまま書く（2026-12-05）
+  const u = ind("【0831】サービス・インフラ(保育園)", { restricted: true, opts: opts(["製造", "医療・福祉", "IT・通信"]) }); assert.deepEqual([u.value, u.by], ["医療・福祉", "決まり（医療，福祉）"]);
+  const u2 = ind("【0831】サービス・インフラ(保育園)", { restricted: false, opts: opts(["製造", "医療・福祉", "IT・通信"]) }); assert.deepEqual([u2.value, u2.how], ["【0831】サービス・インフラ(保育園)", "asis"]);
   assert.equal(ind("", { opts: opts(["製造", "IT・通信"]) }, {}, { company: "山田製作所" }).value, "製造");
   assert.equal(ind("", {}, {}, { company: "株式会社 なにか" }).value, "");
   assert.equal(pickIndustry([], { words: ["【0831】メーカー(食品)"] }, {}, { restricted: false }).value, "", "SF の選択肢を読めないときは決めない");
+});
+
+// ---- 業種：SF に多い値へ寄せる・そのまま書く・空は作らない（2026-12-05 オーナー決定） ----
+const V = (major, minor) => balesCatValue(major, minor);
+const open = (word, more = {}, fixes = {}) => ind(word, { restricted: false }, fixes, more);
+t("寄せる：日本標準産業分類の名前・よくある言い方は、SF に多い【0831】の値1つになる（本番の試しで多かった言葉）", () => {
+  const want = { "老人福祉・介護事業": V("サービス・インフラ", "福祉サービス"), "児童福祉事業": V("サービス・インフラ", "福祉サービス"), "障害者福祉事業": V("サービス・インフラ", "福祉サービス"),
+    "介護・福祉サービス": V("サービス・インフラ", "福祉サービス"), "病院": V("サービス・インフラ", "医療機関・調剤薬局"), "病院・医療": V("サービス・インフラ", "医療機関・調剤薬局"), "一般診療所": V("サービス・インフラ", "医療機関・調剤薬局"),
+    "建設業": V("メーカー", "建設・設備関連"), "建設": V("メーカー", "建設・設備関連"), "一般土木建築工事業": V("メーカー", "建設・設備関連"), "食品": V("メーカー", "食品"), "パン・菓子製造業": V("メーカー", "食品"),
+    "教育,学習支援業": V("サービス・インフラ", "教育"), "旅館,ホテル": V("サービス・インフラ", "ホテル・旅行"), "一般貨物自動車運送業": V("サービス・インフラ", "陸運・海運・物流"),
+    "自動車・同附属品製造業": V("メーカー", "自動車・輸送用機器"), "財団法人・社団法人・宗教法人": V("官公庁・公社・団体", "官公庁・公社・団体"), "その他サービス": V("サービス・インフラ", "専門・その他サービス"),
+    "警備業": V("サービス・インフラ", "専門・その他サービス"), "人材派遣・人材紹介": V("サービス・インフラ", "人材サービス（派遣・紹介）"), "各種食料品小売業": V("流通・小売", "百貨店・スーパー・コンビニ"),
+    "燃料小売業": V("流通・小売", "専門店"), "信用金庫・労働金庫・信用組合": V("金融", "信金・労金・信組"), "損害保険": V("金融", "生保・損保"), "放送": V("広告・出版・マスコミ", "マスコミ（放送・新聞）"),
+    "広告": V("広告・出版・マスコミ", "マスコミ（出版・広告）"), "電気・ガス・熱供給・水道業": V("サービス・インフラ", "電力・ガス・エネルギー"), "インターネット関連": V("ソフトウエア・通信", "ソフトウエア・情報処理・ネット関連") };
+  for (const [w, v] of Object.entries(want)) { const r = open(w); assert.deepEqual([r.value, r.how, r.word], [v, "mapped", w], `${w} → ${JSON.stringify(r)}`); assert.match(r.by, /^対応表/); }
+  //   寄せる先は、SF のリードに実際に入っている【0831】の値（全角のかっこ）だけ。表に書き間違い（同じ言葉が2つの値にある・無い小分類）は無い
+  const sfValues = new Set(BALES_CATS.map(([a, b]) => balesCatValue(a, b)));
+  for (const [minor, ws] of WORD_TO_CAT) for (const w of ws.split(/\s+/)) { const e = wordCat(w); assert.ok(e && sfValues.has(e.sf) && e.minor === minor, `${minor}：${w}`); assert.ok(!/[()]/.test(e.sf)); }
+  assert.deepEqual(WORD_CLASH, []);
+  //   【0831】の小分類の名前だけの言葉も、その値へ
+  assert.equal(open("福祉サービス").value, V("サービス・インフラ", "福祉サービス")); assert.equal(open("農林・水産").value, V("メーカー", "農林・水産"));
+});
+t("寄せる：後ろの「(…)」を取った言葉でも探す（求人サイトの言い方・「…を除く」）。頭の分類の記号は外す", () => {
+  for (const w of ["商社(食品・農林・水産)", "商社(自動車関連・輸送用機器)", "商社(複合)", "総合商社・専門商社・卸売"]) assert.equal(open(w).value, V("商社", "商社"), w);
+  assert.equal(open("陸運(貨物・バス・タクシー)").value, V("サービス・インフラ", "陸運・海運・物流"));
+  assert.equal(open("専門店(自動車販売・自動車関連)").value, V("流通・小売", "専門店"));
+  assert.equal(open("倉庫業(冷蔵倉庫業を除く)").value, V("サービス・インフラ", "陸運・海運・物流"));
+  assert.equal(open("食堂,レストラン(専門料理店を除く)").value, V("サービス・インフラ", "レストラン・給食・フードサービス"));
+  assert.equal(open("不動産(管理)").value, V("サービス・インフラ", "不動産")); assert.equal(open("住宅(リフォーム)").value, V("メーカー", "住宅・インテリア"));
+  assert.equal(open("S5 公務").value, V("官公庁・公社・団体", "官公庁・公社・団体")); assert.equal(wordKey("L7 学術研究・専門"), "学術研究専門");
+  //   手前の言葉が表に無ければ寄せない（「サービス業」「製造業」は1つに決められない）
+  assert.equal(open("サービス業(他に分類されないもの)").how, "asis"); assert.equal(open("製造業(食料品を除く)").how, "asis"); assert.equal(open("メーカー(半導体)").how, "asis");
+});
+t("全角半角・かっこ・空白・区切り（, 、 ・ ／）のゆれは、そろえてから比べる", () => {
+  const fukushi = V("サービス・インフラ", "福祉サービス");
+  for (const w of ["老人福祉・介護事業", "老人福祉･介護事業", " 老人福祉・介護事業 ", "老人福祉 ・ 介護事業", "老人福祉、介護事業", "老人福祉／介護事業", "【0831】老人福祉・介護事業"]) assert.equal(open(w).value, fukushi, JSON.stringify(w));
+  const kyoiku = V("サービス・インフラ", "教育");
+  for (const w of ["教育,学習支援業", "教育，学習支援業", "教育、学習支援業", "教育・学習支援業", "教育　学習支援業"]) assert.equal(open(w).value, kyoiku, JSON.stringify(w));
+  assert.equal(open("ＩＴ").value, V("ソフトウエア・通信", "ソフトウエア・情報処理・ネット関連")); assert.equal(open("it").value, open("IT").value);
+  assert.equal(open("サービス（その他）").value, V("サービス・インフラ", "専門・その他サービス")); assert.equal(open("サービス(その他)").value, open("サービス（その他）").value);
+  assert.equal(open("商社（食品・農林・水産）").value, V("商社", "商社"));
+  //   BALES のタグは半角・全角のかっこのどちらでも、SF の全角の値に
+  assert.equal(open("【0831】メーカー(食品)").value, V("メーカー", "食品")); assert.equal(open("【0831】メーカー（食品）").value, V("メーカー", "食品")); assert.equal(open("【0831】メーカー(食品)").how, "mapped");
+});
+t("そのまま書く：2つ以上の値にまたがって1つに決められない言葉・表に無い言葉は、BALES の言葉をそのまま書く", () => {
+  for (const w of ["医療,福祉", "医療・福祉", "医療、福祉", "製造業", "製造", "サービス業", "サービス業(他に分類されないもの)", "情報通信", "情報通信業", "宿泊業,飲食サービス業", "卸売業,小売業", "商業(卸売業、小売業)",
+    "運輸業,郵便業", "L7 学術研究・専門", "生活関連サービス業,娯楽業", "農業協同組合(JA金融機関含む)", "複合サービス事業", "幼保連携型認定こども園", "メーカー", "小売業", "機械操作", "よろず屋"]) {
+    const r = open(w); assert.deepEqual([r.value, r.how, r.word], [w, "asis", w], `${w} → ${JSON.stringify(r)}`); assert.match(r.by, /^そのまま書いた/);
+  }
+  //   そのまま書くときは、前後の空白だけ取る（言葉は変えない）。会社名から業界を見立てて別の値にはしない
+  assert.equal(open("  医療,福祉  ").value, "医療,福祉");
+  assert.equal(open("よろず屋", { company: "山田製作所", biz: "金属部品の製造" }).value, "よろず屋");
+  //   長い文・URL・HTML は業種ではないので書かない（要確認に残して人が選ぶ）
+  const long = "当社は創業以来、地域のみなさまに寄り添う総合サービスを、関東を中心に幅広く展開しております";
+  assert.ok(long.length > AS_IS_MAX); assert.deepEqual([open(long).value, open(long).how], ["", "undecided"]); assert.match(open(long).why, /そのまま書けない/);
+  //   事業内容の文から取った言葉（業種として書かれていない）は、そのままは書かない。表で寄るなら寄せる・ほかに業種の言葉が無ければ空と同じ
+  const nb = (words, noAsIs) => pickIndustry(OPTS, { id: 1, words, company: "" }, {}, { restricted: false, noAsIs });
+  assert.deepEqual([nb(["求人広告の企画と販売"], ["求人広告の企画と販売"]).value, nb(["求人広告の企画と販売"], ["求人広告の企画と販売"]).how], ["", "empty"]);
+  assert.equal(nb(["病院"], ["病院"]).value, V("サービス・インフラ", "医療機関・調剤薬局")); assert.equal(nb(["求人広告の企画と販売", "よろず屋"], ["求人広告の企画と販売"]).value, "よろず屋");
+  assert.equal(asIsIndustry("https://example.com/about"), ""); assert.equal(asIsIndustry("<b>製造</b>"), ""); assert.equal(asIsIndustry("金属部品を作っています。"), ""); assert.equal(asIsIndustry("金属 　部品"), "金属 部品");
+});
+t("空は作らない：業種の言葉が無い・「不明」「-」などは、会社名から見立てずに「空なので作らない」", () => {
+  for (const w of ["", "   ", "不明", "-", "ー", "なし", "未設定", "N/A", "null"]) {
+    const r = open(w, { company: "山田製作所", biz: "金属部品の製造" }); assert.deepEqual([r.value, r.how, r.why], ["", "empty", "業種が空なので作らない"], JSON.stringify(w));
+  }
+  assert.ok(isBlankIndustry("　") && isBlankIndustry("不明") && !isBlankIndustry("その他") && !isBlankIndustry("製造"));
+  //   2つ目の言葉があれば、それで決める（1つ目が空・「不明」でも）
+  const r = pickIndustry(OPTS, { id: 1, words: ["不明", "", "病院"], company: "" }, {}, { restricted: false }); assert.deepEqual([r.value, r.word], [V("サービス・インフラ", "医療機関・調剤薬局"), "病院"]);
+  //   人がこのリードに決めたものは、空でも作れる
+  const f = { words: new Map(), leads: new Map([[1, "医療業"]]) }; assert.deepEqual([open("", {}, f).value, open("", {}, f).how], ["医療業", "mapped"]);
+});
+t("決める順：人が決めた → SF の選択肢と同じ言葉 → BALES のタグ → 対応表 → そのまま。選択肢の値しか書けない SF では、これまでどおり（そのままは書かない）", () => {
+  assert.deepEqual([open("医療業").value, open("医療業").by], ["医療業", "同じ言葉"]);                                  // SF の選択肢にある言葉は、そのまま選択肢の値
+  const fx = { words: new Map([["建設業", "総合工事業"]]), leads: new Map() }; assert.equal(open("建設業", {}, fx).value, "総合工事業");
+  for (const restricted of [true, undefined]) {
+    const a = ind("老人福祉・介護事業", { restricted }); assert.notEqual(a.how, "asis"); assert.ok(!String(a.value).startsWith("【0831】"), JSON.stringify(a));
+    const b = ind("よろず屋", { restricted }); assert.deepEqual([b.value, b.how], ["", "undecided"]);
+    assert.equal(ind("", { restricted, opts: opts(["製造", "IT・通信"]) }, {}, { company: "山田製作所" }).value, "製造", "選択肢の値しか書けない SF では、空のときの会社名からの見立てを残す");
+  }
+});
+t("試しのまとめ：寄せた・そのまま書いた・空なので作らない の件数と、言葉 → 書く値の見本（多い順に20種類）", () => {
+  const mk = (word, n) => Array.from({ length: n }, (_, i) => { const r = open(word); return { id: i, company: "X", action: r.value ? "create" : "need_industry", word: r.word || word, indHow: r.how, fields: r.value ? { Industry: r.value } : {} }; });
+  const rows = [...mk("病院", 5), ...mk("老人福祉・介護事業", 9), ...mk("医療,福祉", 7), ...mk("製造業", 3), ...mk("", 4), ...mk("建設業", 2), { id: 99, company: "結びつける行（業種を決めていない）" }];
+  const s = industrySummary(rows);
+  assert.deepEqual([s.total, s.mapped, s.asis, s.empty, s.undecided], [30, 16, 10, 4, 0]);
+  assert.deepEqual(s.samples.mapped.map((x) => [x.word, x.n]), [["老人福祉・介護事業", 9], ["病院", 5], ["建設業", 2]]);
+  assert.equal(s.samples.mapped[0].value, V("サービス・インフラ", "福祉サービス"));
+  assert.deepEqual(s.samples.asis, [{ word: "医療,福祉", value: "医療,福祉", n: 7 }, { word: "製造業", value: "製造業", n: 3 }]);
+  assert.deepEqual([s.kinds.mapped, s.kinds.asis, s.labels.mapped, s.labels.asis, s.labels.empty], [3, 2, "寄せた", "そのまま書いた", "空なので作らない"]); assert.equal(s.labels, IND_HOW);
+  //   見本は多い順に20種類まで（件数は全部数える）
+  const many = industrySummary(Array.from({ length: 30 }, (_, i) => ({ word: `言葉${i}`, indHow: "asis", fields: { Industry: `言葉${i}` } })));
+  assert.deepEqual([many.asis, many.kinds.asis, many.samples.asis.length, many.top], [30, 30, 20, 20]);
+  //   CSV にも決め方が出る
+  const csv = planCsv([{ id: 1, list: "L", src: "bales", company: "A", action: "create", why: "x", fields: { Industry: "医療,福祉" }, indBy: open("医療,福祉").by, word: "医療,福祉" }]);
+  assert.ok(csv.includes("そのまま書いた（対応表に無い言葉）") && csv.includes('"医療,福祉"'));
 });
 
 // ---- 夜の窓 ----

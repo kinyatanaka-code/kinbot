@@ -19,7 +19,7 @@ import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
 import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
 import { refreshXd } from "./mcxdata.js";
-import { pickIndustry, industryWordKey } from "./mcindustry.js";
+import { pickIndustry, industryWordKey, industrySummary } from "./mcindustry.js";
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
 import zlib from "node:zlib";
 import { promisify } from "node:util";
@@ -410,8 +410,12 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
       else if (!rt) { row.action = "bad_source"; row.why = "SF に「Mochica（リード）」のレコードタイプが見つからない（作らない）"; }
       const I = t.info || {}; const seg = sg || {};
       const word = seg.gyoshu || pickData(data, /^(業種|業種名|industry|businessCategory)$/i) || I.industry || "";
-      const ind = pickIndustry(pick.industries, { id: t.id, words: [seg.gyoshu, pickData(data, /^(業種|業種名|industry|businessCategory)$/i), I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false });
-      const industry = ind.value; row.word = String(word).slice(0, 60); row.indBy = ind.by || ""; row.gyokai = ind.gyokai || seg.gyokai || gyokaiOf(word, t.company) || "";
+      //   言葉の順：行に書いてあるままの言葉を先に（seg.gyoshu は全角半角をそろえた形なので、そのまま書くときに BALES の書き方が変わらないように）（2026-12-05）
+      const ind = pickIndustry(pick.industries, { id: t.id, words: [pickData(data, /^(業種|業種名|industry|businessCategory)$/i), seg.gyoshu, I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false,
+        //   業種の列が無く「事業内容」の文から取った言葉（seg.gyoshu）は、業種として書かれたものではないので、そのままは書かない（表で寄るなら寄せる）
+        noAsIs: ((b) => (b && seg.gyoshu && industryWordKey(b).startsWith(industryWordKey(seg.gyoshu)) ? [seg.gyoshu] : []))(pickData(data, /^事業内容$/i)) });
+      //   決め方の分け（寄せた・そのまま書いた・空なので作らない）と、決め手になった言葉を行に残す（2026-12-05）
+      const industry = ind.value; row.word = String(ind.word || word).slice(0, 60); row.indHow = ind.how || ""; row.indBy = ind.by || (ind.how === "empty" ? "空なので作らない" : ""); row.gyokai = ind.gyokai || seg.gyokai || gyokaiOf(word, t.company) || "";
       if (row.action === "create" && !industry) { row.action = "need_industry"; row.why = `${ind.why || "業種が決まらない"}（下の「要確認」で選ぶと作れるようになります）`; row.cands = ind.cands || []; }
       row.fields = leadFields({
         company: t.company, phone: t.phone || phones[0] || "", person: t.person || ((I.contacts || [])[0] || {}).name || "",
@@ -431,14 +435,16 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   // 要確認（業種が決まらない）は、業種の言葉ごとにまとめる（同じ言葉をまとめて1回で直せるように）
   const need = new Map();
   for (const r of rows.filter((x) => x.action === "need_industry")) { const k = r.word || ""; const g = need.get(k) || { word: k, n: 0, gyokai: r.gyokai, cands: r.cands || [], ids: [], examples: [] }; g.n++; if (g.ids.length < 500) g.ids.push(r.id); if (g.examples.length < 3) g.examples.push(r.company); need.set(k, g); }
-  const indKind = (by) => (/^決まり（小分類/.test(by) ? "小分類の決まりで寄せた" : /^決まり/.test(by) ? "決まりで寄せた" : /^人が/.test(by) ? "人が決めた" : /^SF に入っている値/.test(by) ? "SF に入っている【0831】の値をそのまま" : "同じ言葉");
+  const indKind = (by) => (/^決まり（小分類/.test(by) ? "小分類の決まりで寄せた" : /^決まり/.test(by) ? "決まりで寄せた" : /^人が/.test(by) ? "人が決めた" : /^SF に入っている値/.test(by) ? "SF に入っている【0831】の値をそのまま" : /^対応表/.test(by) ? "対応表で寄せた" : /^そのまま/.test(by) ? "そのまま書いた" : "同じ言葉");
   const indBy = {}, indSamples = {};
   for (const r of rows.filter((x) => x.action === "create")) { const k = indKind(r.indBy); indBy[k] = (indBy[k] || 0) + 1;
     const a = indSamples[k] || (indSamples[k] = []); if (a.length < 5) a.push({ company: r.company, word: r.word, industry: r.fields && r.fields.Industry, by: r.indBy }); }
   //   リード元の決め方ごとの件数と見本（SF に同じ会社が無く、作る判定まで進んだリード＝「作る」と業種の要確認を合わせた数）
   const source = sourceSummary(rows.filter((x) => x.srcBy && ["create", "need_industry"].includes(x.action)));
+  //   業種の決め方の3つの分け（寄せた・そのまま書いた・空なので作らない）の件数と、言葉 → 書く値の見本（多い順に20種類）（2026-12-05 オーナー決定）
+  const indHow = industrySummary(rows.filter((x) => x.indHow && ["create", "need_industry"].includes(x.action)));
   return { at: new Date().toISOString(), ms: Date.now() - t0, targets: rows.length, count, bySrc, samples, rows, labels: LAUNCH_ACTION,
-    needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, indSamples, source, industries: (pick.industries || []).map((o) => o.value), sourceValues: sources ? [...sources] : null,
+    needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, indSamples, indHow, source, industries: (pick.industries || []).map((o) => o.value), sourceValues: sources ? [...sources] : null,
     sf: { leads: idx.leads, accts: idx.accts, indexAt: new Date(idx.at).toISOString(), recordType: !!rt, sources: sources ? sources.size : null, industries: pick.industries ? pick.industries.length : null,
       sourceRestricted: pick.sourceRestricted, industryRestricted: pick.industryRestricted }, dropped: [..._dropped] };
 }
@@ -537,6 +543,8 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
     const plan = await launchPlan(owner, { leadIds, fresh: !leadIds });
     const creates = plan.rows.filter((x) => x.action === "create");
     st.total = Math.min(creates.length, lim); st.left = Math.max(0, creates.length - lim); st.phase = "結びつけています";
+    //   業種の決め方ごとの数（試しと同じ分け）：作ったリードのうち寄せた・そのまま書いた件数と、業種が空で作らなかった件数
+    st.ind = { mapped: 0, asis: 0, empty: (plan.indHow && plan.indHow.empty) || 0 };
     const changed = [];
     for (const r of plan.rows) {
       if (_launch.stop) break;
@@ -571,7 +579,7 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
       }
       if (!SF_ID.test(id)) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：作れませんでした`); continue; }
       await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, id]);
-      st.created++; changed.push(r.id);
+      st.created++; changed.push(r.id); if (r.indHow === "mapped" || r.indHow === "asis") st.ind[r.indHow]++;
       if (paceMs > 0) await new Promise((res) => setTimeout(res, paceMs));
     }
     if (_launch.stop) st.stopped = true;
@@ -591,7 +599,7 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
   finally {
     st.ms = Date.now() - t0; _launch = { running: false, stop: false, last: st, cur: null };
     await saveSettings({ mccallSfLaunchLast: st }).catch(() => {});
-    console.log(`[mcmql] SF 立ち上げ（${by}）：結びつけた ${st.linked}・作った ${st.created}・取引先だけ ${st.acct}・作れなかった ${st.failed}${st.stopped ? "・途中で止めた" : ""}`);
+    console.log(`[mcmql] SF 立ち上げ（${by}）：結びつけた ${st.linked}・作った ${st.created}・取引先だけ ${st.acct}・作れなかった ${st.failed}${st.ind ? `・業種：寄せた ${st.ind.mapped}・そのまま書いた ${st.ind.asis}・空で作らなかった ${st.ind.empty}` : ""}${st.stopped ? "・途中で止めた" : ""}`);
   }
   return st;
 }

@@ -411,9 +411,26 @@ await t("BALES の業種のタグ：SF の業種が選択肢の値しか書け�
   plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); c = await csvRows();
   assert.equal(plan.sf.industryRestricted, false);
   assert.equal(c["株式会社 元が同じ"]["作る：業種"], "【0831】メーカー（食品）"); assert.equal(c["株式会社 元が空"]["作る：業種"], "【0831】メーカー（食品）");
-  assert.equal(c["株式会社 元が寄らない"]["作る：業種"], "IT・通信", "タグの形でない言葉は前と同じ");
   assert.equal(plan.indBy["SF に入っている【0831】の値をそのまま"], 2, JSON.stringify(plan.indBy));
   assert.ok((plan.indSamples["SF に入っている【0831】の値をそのまま"] || []).length === 2);
+  //   2026-12-05 オーナー決定：選択肢に無い値も書ける SF では、表にある言葉は SF に多い【0831】の値へ寄せ、表に無い言葉はそのまま書き、空は作らない
+  assert.equal(c["株式会社 元が寄らない"]["作る：業種"], "【0831】ソフトウエア・通信（ソフトウエア・情報処理・ネット関連）"); assert.match(c["株式会社 元が寄らない"]["業種の決め方"], /^対応表/);
+  const setCat = (k, v) => q(`UPDATE mochica_bales_rows SET data = jsonb_set(data, '{businessCategory}', to_jsonb($2::text)) WHERE row_key=$1`, [k, v]);
+  await setCat("元が2つ", "医療，福祉"); await setCat("取り込みの元", "　");
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); c = await csvRows();
+  assert.deepEqual([c["株式会社 元が2つ"]["判定"], c["株式会社 元が2つ"]["作る：業種"], c["株式会社 元が2つ"]["業種の決め方"]], ["SF にリードを作る", "医療，福祉", "そのまま書いた（対応表に無い言葉）"]);
+  assert.deepEqual([c["株式会社 取り込みの元"]["判定"], c["株式会社 取り込みの元"]["作る：業種"], c["株式会社 取り込みの元"]["業種の決め方"]], [plan.labels.need_industry, "", "空なので作らない"]);
+  assert.match(c["株式会社 取り込みの元"]["理由"], /業種が空なので作らない/);
+  const H = plan.indHow;
+  assert.deepEqual([H.asis, H.empty, H.undecided, H.total], [1, plan.count.need_industry, 0, plan.count.create + plan.count.need_industry], JSON.stringify(H));
+  assert.equal(H.mapped, plan.count.create - 1); assert.ok(H.empty >= 1 && H.mapped >= 3, JSON.stringify(H));
+  assert.deepEqual(H.samples.asis, [{ word: "医療，福祉", value: "医療，福祉", n: 1 }]);
+  assert.ok(H.samples.mapped.some((x) => x.word === "【0831】メーカー(食品)" && x.value === "【0831】メーカー（食品）" && x.n === 2), JSON.stringify(H.samples.mapped));
+  assert.ok(H.samples.mapped.some((x) => x.word === "ソフトウェア開発" && /ネット関連）$/.test(x.value)), JSON.stringify(H.samples.mapped));
+  assert.equal(plan.indBy["そのまま書いた"], 1, JSON.stringify(plan.indBy)); assert.equal(plan.indBy["対応表で寄せた"], 1);
+  assert.equal(FAKE.calls.create, 0, "試しなのに作る API が呼ばれた");
+  out.push(`    （業種の決め方の分け：${JSON.stringify({ mapped: H.mapped, asis: H.asis, empty: H.empty, samples: H.samples })}）`);
+  await setCat("元が2つ", "製造"); await setCat("取り込みの元", "製造");
   FAKE.industryRestricted = true;
   plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); c = await csvRows();
   assert.equal(plan.sf.industryRestricted, true); assert.equal(c["株式会社 元が同じ"]["作る：業種"], "製造");
@@ -434,6 +451,8 @@ await t("実行：昼に押すと控えになり SF には書かない。夜の�
     let left = 4; const win = () => left-- > 0;
     const k = await mq.launchQueueTick(async () => owner, { windowOpen: win, paceMs: 0 }); assert.ok(k && k.run);
     const st = await k.run;
+    //   実行でも、作ったリードを業種の決め方（寄せた・そのまま書いた）ごとに数え、空で作らなかった件数を出す（試しと同じ分け）
+    assert.ok(st.ind && st.ind.mapped + st.ind.asis === 2 && st.ind.empty === (plan.indHow.empty || 0), JSON.stringify(st.ind));
     assert.equal(st.created, 2, JSON.stringify(st)); assert.equal(st.stopped, true); assert.equal(st.windowClosed, true); assert.equal(st.queuedLeft, 1); assert.match(st.stopWhy, /窓が閉じた/);
     assert.equal(FAKE.calls.create, 2);
     assert.equal((await call(A, "GET", "/api/mccall/sf-launch/status")).queue.max, 1, "残りの1件が控えに残る");

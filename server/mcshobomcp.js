@@ -148,6 +148,8 @@ export async function shoboMcpCall(name, args, req) {
       //   いつ作った結果か（何分前か）・再起動の前に作って DB から戻したものか・段階ごとにかかった秒・作りかけで消えて作り直しを待っているか（2026-12-02）
       resultAt: r.resultAt, resultAgeMin: r.resultAgeMin, restored: !!r.restored, timing: r.timing, resume: r.resume || null,
       bySrc: r.bySrc, indBy: r.indBy, indSamples: r.indSamples,
+      //   業種の決め方の3つの分け（寄せた・そのまま書いた・空なので作らない）の件数と、言葉 → 書く値の見本（多い順に20種類）（2026-12-05）
+      indHow: r.indHow,
       //   リード元の決め方（BALES のリード元から／アウトバウンドにした など）の件数・見本・寄せられなかった言葉と、SF の選択肢（制限つきか・いま選べる値）（2026-12-02）
       source: r.source, sourceValues: r.sourceValues, industries: r.industries, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
       samples: samples.slice(0, 10), sf: r.sf, dropped: r.dropped, launch: r.launch, note: "これは試しです。SF には何も書いていません。実行は MCCALL_SF_LAUNCH=1 を入れてから、オーナーが画面で押します" });

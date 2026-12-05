@@ -314,7 +314,7 @@
       const top = (tm.phases || []).slice().sort((a, b) => b.sec - a.sec).slice(0, 3).filter((x) => x.sec >= 1).map((x) => `${esc(String(x.phase).replace(/（.*$/, ""))} ${sec(x.sec)}`).join("・");
       return `・作るのに ${sec(tm.totalSec)}${top ? `（${top}）` : ""}`; };
     const curHtml = (c, title) => !c ? "" : `<div class="ct-lr"><b>${esc(title)}</b>：${esc(c.phase || "")}
-      ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
+      ・作った ${nf(c.created)}${c.total ? ` / ${nf(c.total)}` : ""}件・結びつけた ${nf(c.linked)}件・取引先だけ ${nf(c.acct)}件・作れなかった ${nf(c.failed)}件${c.ind ? `・業種：寄せた ${nf(c.ind.mapped)}・そのまま書いた ${nf(c.ind.asis)}・空で作らなかった ${nf(c.ind.empty)}件` : ""}${c.stopped ? "・途中で止めた" : ""}${c.stopWhy ? `（${esc(c.stopWhy)}）` : ""}${c.left ? `・残り ${nf(c.left)}件は次の実行で` : ""}
       ${c.total ? `<div class="bl-bar"><i style="width:${Math.min(100, Math.round((c.created + c.failed) / c.total * 100))}%"></i></div>` : ""}
       ${(c.errors || []).length ? `<details><summary>作れなかった理由（${nf(c.errors.length)}件まで）</summary><ul>${c.errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}${c.error ? `<div class="ct-lerr">${esc(c.error)}</div>` : ""}</div>`;
     function draw(box) {
@@ -336,6 +336,13 @@
       const need = (plan.needIndustry || []).map((g, i) => `<div class="ct-ln"><div><b>${esc(g.word || "（業種の言葉なし）")}</b><small>${nf(g.n)}件${g.gyokai ? `・業界の見立て ${esc(g.gyokai)}` : ""}・例：${esc((g.examples || []).join("、"))}</small></div>
         <select class="ct-inp" data-nfix="${i}" aria-label="${esc(g.word || "業種の言葉なし")} の SF の業種">${opt("", g.cands)}</select></div>`).join("");
       const by = plan.indBy || {};
+      // 業種の決め方の3つの分け（2026-12-05 オーナー決定）：SF に多い値へ寄せた・BALES の言葉をそのまま書いた・空なので作らない。
+      //   実行の前に「どの言葉が、SF のどの業種になるか」を確かめられるよう、言葉 → 書く値を多い順に出す
+      const H = plan.indHow || null; const HL = (H && H.labels) || {};
+      const howLine = H && H.total ? `<div class="mc-note">業種の決め方（${nf(H.total)}件）：SF に多い値へ寄せた <b>${nf(H.mapped)}</b>件・BALES の言葉をそのまま書いた <b>${nf(H.asis)}</b>件・業種が空なので作らない <b>${nf(H.empty)}</b>件${H.undecided ? `・決まらない ${nf(H.undecided)}件` : ""}。</div>
+        <details class="ct-ldet"><summary>業種の決め方ごとの見本（言葉 → SF に書く業種。多い順に ${nf(H.top || 20)}種類）</summary>
+          ${["mapped", "asis", "undecided"].filter((k) => ((H.samples || {})[k] || []).length).map((k) => `<div class="ct-sub">${esc(HL[k] || k)}（${nf(H[k])}件・${nf((H.kinds || {})[k] || 0)}種類）</div>
+            <div class="ct-tbl"><table><thead><tr><th>BALES の業種の言葉</th><th>SF に書く業種</th><th>件数</th></tr></thead><tbody>${H.samples[k].map((r) => `<tr><td>${esc(r.word || "（空）")}</td><td>${esc(r.value || "（決まらない）")}</td><td>${nf(r.n)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</details>` : "";
       // リード元の決め方（2026-12-02 オーナー決定）：BALES のリードごとのリード元を SF の選択肢に寄せ、寄せられない・空は「アウトバウンド」
       const S = plan.source || null; const SL = (S && S.labels) || {};
       const srcLine = S && S.total ? `<div class="mc-note">リード元（作る・業種の要確認を合わせた ${nf(S.total)}件）：BALES のリード元から <b>${nf(S.bales)}</b>件・リストやリードの列から ${nf(S.list)}件・「アウトバウンド」にした <b>${nf(S.outbound)}</b>件（寄せられない ${nf(S.outboundUnmapped)}・空 ${nf(S.outboundEmpty)}）。</div>
@@ -351,8 +358,9 @@
         ${plan.resume && plan.resume.note ? `<div class="mc-note">${esc(plan.resume.note)}</div>` : ""}
         <div class="ct-lgrid">${rows || '<div class="mc-note">SF に立ち上げるリードはありません。</div>'}</div>
         ${nCreate ? `<div class="mc-note">作る ${nf(nCreate)}件の業種：${Object.entries(by).map(([k, v]) => `${esc(k)} ${nf(v)}件`).join("・")}。レコードタイプは必ず「Mochica（リード）」${plan.sf && plan.sf.recordType ? "" : '<b class="ct-lerr">（SF に見つからないので作れません）</b>'}。コンバート済み・アプローチ禁止の SF のリードには結びつけません。</div>` : ""}
+        ${howLine}
         ${srcLine}
-        ${need ? `<details class="ct-ldet" ${(plan.needIndustry || []).length <= 6 ? "open" : ""}><summary>要確認：業種が決まらない ${nf(c.need_industry || 0)}件（業種の言葉ごと）</summary>
+        ${need ? `<details class="ct-ldet" ${(plan.needIndustry || []).length <= 6 ? "open" : ""}><summary>${H && H.empty && H.empty === (c.need_industry || 0) ? `業種が空なので作らない ${nf(H.empty)}件（ここで選ぶと作れます）` : `要確認：業種が決まらない ${nf(c.need_industry || 0)}件（業種の言葉ごと）`}</summary>
           <div class="mc-note">SF の業種は必須です。言葉ごとに選ぶと、同じ言葉のリードにまとめて効きます（これから入るリードにも）。AI は使いません。</div>
           <div class="ct-lnl">${need}</div><div class="ct-row"><button type="button" class="mt-btn" data-nsave disabled>選んだ業種を保存して試しを作り直す</button></div></details>` : ""}
         ${sample}
