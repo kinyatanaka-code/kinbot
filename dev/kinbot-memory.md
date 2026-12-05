@@ -3481,3 +3481,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-05 NEOEN の中身の形を実データで確認（pick: total/units数/people数/last/industry、parts.people=社員{name,abbr,unit,n,last}、pairs=先方担当{person,unit,n,last}、history{date,time,name,unit}）→ かけるの会社情報の表示を合わせた
 - 2026-12-05 田中さん：kincall のメニュー名を「NEOEN 接点」→「NEOEN 連携」に
 - 2026-12-05 田中さん「自動で毎日新しいものは読み取るようにしたい」：NEOEN 連携に毎日の自動（kincall のページで人ごとにオン→拡張機能 2.2.42 が毎朝6時以降に NEOEN をピン留めの裏タブで開き、読み終わったら閉じる）。読む順＝先に読む→未読（21日以内にかけた／14日以内に作ったリスト）→1日たった会社を古い順。検索の total・last が前と同じなら中身は読まず fetched_at だけ更新（status same→neoenTouch）
+- 2026-12-05 田中さん「kincallにはなくNEOENにはある企業数・NEOENにはなくkincallにはある企業数」：NEOEN 連携ページに照らし合わせ（kincall の会社＝閉じていないリストの会社の鍵。両方＝ok、kincall だけ＝none、NEOEN だけ＝NEOEN 全社数−見つかった nkey 数で確かめ中は「最大」）。全社数は拡張機能 2.2.43 が navFilter（条件なし）の count を6時間ごとに /api/neoen/meta へ。読む対象は閉じていないリスト全部に

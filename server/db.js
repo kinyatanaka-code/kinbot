@@ -15681,15 +15681,14 @@ export async function neoenRequest(name, force = false) {
 //   拡張機能が次に取りにいく会社（2026-12-05 田中さん「自動で毎日新しいものは読み取る」）
 //   ① かけるで開いた・「先に読む」にした会社 ② リストに入ったのにまだ読んでいない会社（新しいリスト・足した会社）
 //   ③ 前に読んでから1日たった会社を、古い順に（NEOEN に新しい接点が増えていないかの確かめ。増えていなければ中身は読まない）
-//   読めなかった会社は1時間たてば読み直す。対象のリストは、閉じていない・隠していないもので、21日以内にかけたか14日以内に作ったもの
+//   読めなかった会社は1時間たてば読み直す。対象のリストは、閉じていない・隠していないもの全部（「kincall にある会社」と同じ範囲。2026-12-05）
 export async function neoenTodo(limit = 10) {
   if (!pool) return []; await neoenEnsure();
   const n = Math.max(1, Math.min(50, Number(limit) || 10));
   const q1 = (await pool.query(`SELECT name, data->'pick'->>'total' AS total, data->'pick'->>'last' AS last FROM neoen_contacts WHERE status = 'queued' ORDER BY requested_at DESC NULLS LAST LIMIT $1`, [n])).rows;
   if (q1.length >= n) return q1;
   const q2 = (await pool.query(`
-    WITH lists AS (SELECT l.id FROM call_lists l WHERE NOT l.closed AND NOT coalesce(l.hidden, false)
-                     AND (l.created_at > now() - interval '14 days' OR EXISTS (SELECT 1 FROM call_logs cl JOIN call_targets t2 ON t2.id = cl.target_id WHERE t2.list_id = l.id AND cl.at > now() - interval '21 days'))),
+    WITH lists AS (SELECT l.id FROM call_lists l WHERE NOT l.closed AND NOT coalesce(l.hidden, false)),
          tk AS (SELECT DISTINCT ON (${NEOEN_KEY_SQL("t.company")}) ${NEOEN_KEY_SQL("t.company")} AS k, t.company AS name
                   FROM call_targets t WHERE t.list_id IN (SELECT id FROM lists) AND coalesce(btrim(t.company),'') <> '')
     SELECT tk.name, c.data->'pick'->>'total' AS total, c.data->'pick'->>'last' AS last
@@ -15757,4 +15756,21 @@ export async function neoenQueueList(listId) {
        WHERE list_id = $1 AND coalesce(btrim(company),'') <> '' AND ${NEOEN_KEY_SQL("company")} <> ''
     ON CONFLICT (co_key) DO UPDATE SET requested_at = now(), status = 'queued' WHERE neoen_contacts.status NOT IN ('ok','none','many')`, [Number(listId)]);
   return r.rowCount || 0;
+}
+
+//   kincall と NEOEN の照らし合わせ（2026-12-05 田中さん「kincallにはなくNEOENにはある企業数、NEOENにはなくkincallにはある企業数」）
+//   kincall の会社＝閉じていない・隠していないリストの会社（会社名の鍵で1社に数える）
+export async function neoenCompare() {
+  if (!pool) return null; await neoenEnsure();
+  const r = (await pool.query(`
+    WITH tk AS (SELECT DISTINCT ${NEOEN_KEY_SQL("t.company")} AS k FROM call_targets t JOIN call_lists l ON l.id = t.list_id
+                 WHERE NOT l.closed AND NOT coalesce(l.hidden, false) AND coalesce(btrim(t.company),'') <> '')
+    SELECT count(*)::int AS kc,
+           count(*) FILTER (WHERE c.status = 'ok' OR (c.status = 'queued' AND c.data ? 'pick'))::int AS both,
+           count(*) FILTER (WHERE c.status = 'none')::int AS kc_only,
+           count(*) FILTER (WHERE c.status = 'many')::int AS many,
+           count(*) FILTER (WHERE c.co_key IS NULL OR c.status = 'err' OR (c.status = 'queued' AND NOT c.data ? 'pick'))::int AS unread,
+           count(DISTINCT c.data->'pick'->>'nkey') FILTER (WHERE c.data ? 'pick')::int AS nkeys
+      FROM tk LEFT JOIN neoen_contacts c ON c.co_key = tk.k WHERE tk.k <> ''`)).rows[0];
+  return r;
 }

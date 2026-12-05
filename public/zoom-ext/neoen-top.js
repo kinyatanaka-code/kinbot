@@ -43,9 +43,18 @@
     return { name, status: "ok", v: 2, data: { pick, cands: cands.slice(0, 5), parts: p.ok ? p.v : null, partsErr: p.ok ? "" : p.error } };
   }
 
+  //   NEOEN の全社数：「リスト作成」の条件で絞り込みを、条件なしで呼んだときの数（6時間に1回 kinbot に送る）
+  let countedAt = 0;
+  async function countAll() {
+    if (Date.now() - countedAt < 6 * 3600000) return; countedAt = Date.now();
+    const f = await run("navFilter", [{ ind: "", kw: "", last: "", minUnits: "", deal: "", metUnit: "", notUnit: "" }], 120000);
+    const n = f.ok && f.v && Number(f.v.count);
+    if (n) await kb("/api/neoen/meta", "POST", { total: n });
+  }
   let total = 0;
   async function loop() {
     for (;;) {
+      await countAll();
       const t = await kb("/api/neoen/todo?limit=10");
       if (!t.ok) { toast(`${t.error}（1分後にやり直します）`, false); await sleep(60000); continue; }
       const items = t.items || (t.names || []).map((name) => ({ name }));

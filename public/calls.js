@@ -7259,6 +7259,17 @@ async function loadNeoenPane(quiet) {
       ["接点あり", n("ok"), "ok"], ["見つからない", n("none"), ""], ["候補が複数", n("many"), ""], ["読めなかった", n("err"), n("err") ? "ng" : ""], ["読む順を待っている", n("queued"), ""],
     ].map(([l, v, c]) => `<div class="nx-st ${c}"><b>${v.toLocaleString()}</b><span>${l}</span></div>`).join("")
       + `<div class="nx-st live ${live ? "on" : ""}"><b>${live ? "読んでいます" : "止まっています"}</b><span>最後に届いた：${ago(lastAt)}</span></div>`;
+    //   kincall と NEOEN の照らし合わせ（NEOEN だけの数は、NEOEN の全社数から kincall で見つかった NEOEN の会社を引く。確かめ終わるまでは「最大」）
+    const cm = d.compare, nt = d.neoenTotal && d.neoenTotal.total;
+    if (cm) {
+      const neoOnly = nt ? Math.max(0, nt - cm.nkeys) : null;
+      const box = (cls, label, val, note) => `<div class="nx-cb ${cls}"><span>${label}</span><b>${val}</b><em>${note}</em></div>`;
+      $("nxCmp").innerHTML =
+        box("kc", "kincall の会社", `${cm.kc.toLocaleString()}社`, "閉じていないリストの会社") +
+        box("both", "両方にある", `${cm.both.toLocaleString()}社`, cm.many ? `ほかに名前が決めきれない ${cm.many.toLocaleString()}社` : "NEOEN で接点が見つかった") +
+        box("kco", "kincall だけ（NEOEN にない）", `${cm.kc_only.toLocaleString()}社`, cm.unread ? `確かめ中。のこり ${cm.unread.toLocaleString()}社 で増える` : "ネオキャリアとして接点なし") +
+        box("neo", "NEOEN だけ（kincall にない）", neoOnly == null ? "—" : `${cm.unread ? "最大 " : ""}${neoOnly.toLocaleString()}社`, nt ? `NEOEN 全${nt.toLocaleString()}社のうち、kincall のリストに無い会社` : "NEOEN の全社数をまだ数えていません（拡張機能 2.2.43 で数えます）");
+    }
     const lists = d.lists || [];
     $("nxLists").innerHTML = lists.length ? lists.map((l) => {
       const done = l.ok + l.miss, pct = l.n ? Math.round(done / l.n * 100) : 0;
