@@ -14447,7 +14447,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const R = MODES[mode].r;
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
-      (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc,
+      (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc, r.data->>'callResult' AS cr,
       (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS},
       (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst, ${EMP_COLS}`;
   //   流れの段（2026-11-29 福井さん）：段6（アポ獲得条件）に当てはまる会社はウォームの枠へ、ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭へ。
@@ -14470,7 +14470,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const toL = (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
     const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
     return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
-      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false }; };
+      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "" }; };
   //   本人の手持ちのコネクト情報獲得は、ナーチャリングとして毎日の選び直しで入れ替えない（pin）（2026-11-26 福井さん）。
   //   補充で配る候補（未割り振り・SF リード）はまだ本人のものと決まっていないので pin にしない
   //   MQL で外れる会社は手持ちに数えない＝今日の100件にも入らず、300件の残りは補充で埋まる（2026-11-27）。担当は付けたまま・消さない。
@@ -14600,7 +14600,13 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   本人が飛ばした会社は今日の分に入れない（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）。手持ち（300件）の数え方・補充・担当は変えない。
   //   読めなければ外さずに作る（「かける」に出す直前でもう一度外れるので、飛ばした会社は出ない）
   const skipKeys = await mcSkippedKeys([...H.values()].map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（外さずに作ります）", e.message); return new Set(); });
-  const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`)), taken = new Set(), out = [];
+  //   今日かけても仕方のない会社は今日の分に入れない（2026-12-06 福井さん）：直近90日以内に断られた（担当者・受付）／次にかける日が明日以降／検討時期待ち。
+  //   決まりは server/mctodayout.js。飛ばした会社と同じく、手持ち（300件）の数え方・補充・担当は変えない。判定できなければ外さずに作る
+  const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, nd: x.nd })), day)
+    .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
+  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
+  for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { outN.n++; if (outN[w] != null) outN[w]++; } }
+  const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`)), taken = new Set(), out = [];
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
@@ -14630,6 +14636,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
     skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
+    today_out: outN,   // 手持ちのうち、今日かけても仕方がないので今日の分に入れなかった数（reject＝担当者のお断り・gate＝受付での断り・later＝次にかける日が先・when＝検討時期待ち）（2026-12-06）
     //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・other＝グループのほかに入れた会社（グループが100件に満たない人だけ）。グループが無ければ null
     grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, other: out.filter((x) => !x.grp).length } : null,
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）
@@ -14740,6 +14747,9 @@ function bCanCall() {
 }
 let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
+// 今日かけるリストに入れない会社の決まり（server/mctodayout.js が起動時に渡す。渡されていなければ今までどおり＝何も外さない）（2026-12-06 福井さん）
+let _mcTodayOut = null;
+export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
 export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
