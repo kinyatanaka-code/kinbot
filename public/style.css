@@ -7524,3 +7524,33 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
 .kc-neo-tags span.more { background:#eef2f0; color:#6b857b; } .kc-neo-tags span.deal { background:#E3F0FB; color:#1F5C8C; }
 .kc-neo-p { display:flex; align-items:baseline; gap:6px; padding:2px 0; } .kc-neo-p b { color:#33443d; } .kc-neo-p span { color:#8aa39a; font-size:11.5px; }
 .kc-neo-c { display:flex; gap:6px; padding:2px 0; color:#33443d; } .kc-neo-c span { color:#8aa39a; font-size:11.5px; }
+
+/* ===== kincall「NEOEN 接点」ページ（2026-12-05） ===== */
+.nx-top { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+.nx-how { flex:1; min-width:260px; font-size:12.5px; color:#3d5a50; background:#f2faf6; border:1px solid #cfe9dd; border-radius:10px; padding:8px 11px; display:flex; gap:8px; }
+.nx-how b { color:#0d5b47; white-space:nowrap; }
+.nx-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; margin-bottom:12px; }
+.nx-st { background:#fff; border:1px solid #e1ece7; border-radius:10px; padding:8px 10px; display:flex; flex-direction:column; }
+.nx-st b { font-size:18px; color:#0d5b47; } .nx-st span { font-size:11px; color:#7c958c; }
+.nx-st.ok { border-color:#5DCAA5; background:#f2faf6; } .nx-st.ng b { color:#b5651d; }
+.nx-st.live b { font-size:13.5px; color:#9aa9a3; padding:3px 0; } .nx-st.live.on { border-color:#1d9e75; } .nx-st.live.on b { color:#1d9e75; }
+.nx-cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px; }
+@media (max-width:900px) { .nx-cols { grid-template-columns:1fr; } }
+.nx-col { background:#fff; border:1px solid #e1ece7; border-radius:12px; padding:10px; min-height:200px; }
+.nx-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; color:#0d5b47; }
+.nx-h .note { font-size:11px; }
+.nx-li { padding:6px 2px; border-bottom:1px solid #f0f5f3; }
+.nx-li-t { display:flex; align-items:center; gap:6px; font-size:12.5px; }
+.nx-li-n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nx-li-c { font-size:11px; color:#7c958c; white-space:nowrap; }
+.nx-q { font-size:11px; border:1px solid #5DCAA5; color:#0d5b47; background:#fff; border-radius:999px; padding:2px 9px; cursor:pointer; }
+.nx-q:hover:not(:disabled) { background:#e6f6ef; } .nx-q:disabled { opacity:.4; cursor:default; }
+.nx-bar { height:5px; background:#edf3f0; border-radius:3px; margin-top:4px; overflow:hidden; } .nx-bar i { display:block; height:100%; background:#1d9e75; border-radius:3px; }
+.nx-add { display:flex; gap:6px; margin-bottom:8px; } .nx-add input { flex:1; }
+.nx-r { display:flex; align-items:center; gap:8px; padding:6px 2px; border-bottom:1px solid #f0f5f3; font-size:12.5px; }
+.nx-r-b { flex:1; min-width:0; } .nx-r-n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nx-r-s { font-size:11px; color:#7c958c; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nx-r-t { font-size:11px; color:#9aa9a3; white-space:nowrap; }
+.nx-tag { font-size:10.5px; border-radius:999px; padding:2px 7px; white-space:nowrap; background:#eef2f1; color:#6b7f78; }
+.nx-tag.ok { background:#e6f6ef; color:#0d5b47; } .nx-tag.err { background:#fdf0e3; color:#a5571a; } .nx-tag.many { background:#fff7df; color:#8a6a10; } .nx-tag.queued { background:#eef5ff; color:#3c63a6; }
+.nx-re { border:none; background:none; color:#1d9e75; cursor:pointer; padding:2px; border-radius:6px; display:flex; } .nx-re:hover { background:#e6f6ef; }

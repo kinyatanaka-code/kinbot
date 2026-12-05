@@ -327,8 +327,33 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   return true;
 });
 
-// NEOEN の中の枠からの様子を、同じタブの一番上の画面へ渡す（2026-12-05）
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || msg.type !== "kb-neoen-status" || !sender.tab) return;
-  try { chrome.tabs.sendMessage(sender.tab.id, { type: "kb-neoen-status", text: String(msg.text || "").slice(0, 200) }, { frameId: 0 }); } catch {}
+// NEOEN の関数を、NEOEN のタブの中の画面（Apps Script が書き出す白紙の枠）で呼ぶ（2026-12-05 作り直し）
+//   中の枠は Apps Script が書き直すたびに受け口が消えるので、待ち受けはやめて、呼ぶたびにその場で入れて呼ぶ。
+//   google.script.run がある枠だけが答える。NEOEN のデータを読むだけ（変える関数は呼ばない）
+const NEOEN_FNS = new Set(["navSearch", "navParts"]);
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== "kb-neoen-run" || !sender.tab) return;
+  (async () => {
+    try {
+      const fn = String(msg.fn || ""); const probe = fn === "probe";
+      if (!probe && !NEOEN_FNS.has(fn)) return reply({ ok: false, error: "使えない関数です" });
+      const rs = await chrome.scripting.executeScript({
+        target: { tabId: sender.tab.id, allFrames: true }, world: "MAIN",
+        args: [fn, Array.isArray(msg.args) ? msg.args : [], Math.min(Number(msg.ms) || 60000, 120000)],
+        func: (fn, args, ms) => {
+          const g = window.google && window.google.script && window.google.script.run;
+          if (!g) return null;
+          if (fn === "probe") return { here: true, ok: true, v: /NEOEN/.test(document.body ? document.body.innerText.slice(0, 1500) : "") };
+          return new Promise((res) => {
+            const t = setTimeout(() => res({ here: true, ok: false, error: "時間切れ（NEOEN から返事がありません）" }), ms);
+            g.withSuccessHandler((v) => { clearTimeout(t); res({ here: true, ok: true, v: JSON.parse(JSON.stringify(v === undefined ? null : v)) }); })
+             .withFailureHandler((e) => { clearTimeout(t); res({ here: true, ok: false, error: String((e && e.message) || e) }); })[fn](...args);
+          });
+        },
+      });
+      const hit = (rs || []).map((r) => r && r.result).find((r) => r && r.here);
+      reply(hit ? { ok: hit.ok, v: hit.v, error: hit.error } : { ok: false, nohere: true, error: "NEOEN の画面がまだ出ていません" });
+    } catch (e) { reply({ ok: false, error: String((e && e.message) || e) }); }
+  })();
+  return true;
 });

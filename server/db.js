@@ -15671,11 +15671,12 @@ export async function neoenGet(name) {
   return (await pool.query(`SELECT co_key, name, status, data, requested_at, fetched_at FROM neoen_contacts WHERE co_key = $1`, [k])).rows[0] || null;
 }
 //   かけるで開いた会社を、拡張機能に先に取ってもらう（まだ取れていないときだけ）
-export async function neoenRequest(name) {
+export async function neoenRequest(name, force = false) {
   if (!pool) return; await neoenEnsure();
   const k = neoenKey(name); if (!k) return;
+  //   force（手で「読み直す」）のときは、読み終わっていても読み直しに回す（前の中身は読み直せるまで残す）
   await pool.query(`INSERT INTO neoen_contacts (co_key, name, status, requested_at) VALUES ($1, $2, 'queued', now())
-    ON CONFLICT (co_key) DO UPDATE SET requested_at = now(), status = CASE WHEN neoen_contacts.status IN ('ok','none','many') THEN neoen_contacts.status ELSE 'queued' END`, [k, String(name).slice(0, 200)]);
+    ON CONFLICT (co_key) DO UPDATE SET requested_at = now(), status = CASE WHEN NOT $3 AND neoen_contacts.status IN ('ok','none','many') THEN neoen_contacts.status ELSE 'queued' END`, [k, String(name).slice(0, 200), !!force]);
 }
 //   拡張機能が次に取りにいく会社：かけるで開かれた会社を先に、そのあと最近かけているリストの会社（まだ取っていない・30日より前に取った）
 export async function neoenTodo(limit = 10) {
@@ -15688,7 +15689,7 @@ export async function neoenTodo(limit = 10) {
     SELECT DISTINCT ON (${NEOEN_KEY_SQL("t.company")}) t.company AS name
       FROM call_targets t
      WHERE t.list_id IN (SELECT list_id FROM lists) AND coalesce(btrim(t.company),'') <> ''
-       AND NOT EXISTS (SELECT 1 FROM neoen_contacts c WHERE c.co_key = ${NEOEN_KEY_SQL("t.company")} AND (c.status = 'queued' OR c.fetched_at > now() - interval '30 days'))
+       AND NOT EXISTS (SELECT 1 FROM neoen_contacts c WHERE c.co_key = ${NEOEN_KEY_SQL("t.company")} AND (c.status = 'queued' OR (c.status <> 'err' AND c.fetched_at > now() - interval '30 days') OR (c.status = 'err' AND c.fetched_at > now() - interval '1 hour')))
      LIMIT $1`, [n - q1.length])).rows.map((r) => r.name);
   return [...q1, ...q2];
 }
@@ -15702,4 +15703,44 @@ export async function neoenStats() {
   if (!pool) return {}; await neoenEnsure();
   const rows = (await pool.query(`SELECT status, count(*)::int AS n, max(fetched_at) AS last FROM neoen_contacts GROUP BY 1`)).rows;
   return Object.fromEntries(rows.map((r) => [r.status || "", { n: r.n, last: r.last }]));
+}
+
+//   取り込みページ（kincall「NEOEN 接点」）用：リストごとに、何社読めたか（2026-12-05 田中さん「kincallにNEOENの情報を蓄積させるページ」）
+//   読めなかった会社（err）は1時間たてば読み直す（上の neoenTodo）。手で「先に読む」を押した会社は queued にして先頭に回す
+export async function neoenOverview() {
+  if (!pool) return { lists: [], recent: [] }; await neoenEnsure();
+  const lists = (await pool.query(`
+    WITH tg AS (SELECT t.list_id, ${NEOEN_KEY_SQL("t.company")} AS k FROM call_targets t JOIN call_lists l ON l.id = t.list_id
+                 WHERE NOT l.closed AND NOT coalesce(l.hidden, false) AND coalesce(btrim(t.company),'') <> '' GROUP BY 1, 2),
+         act AS (SELECT t2.list_id, max(cl.at) AS last_call FROM call_logs cl JOIN call_targets t2 ON t2.id = cl.target_id WHERE cl.at > now() - interval '60 days' GROUP BY 1)
+    SELECT l.id, l.name, count(tg.k)::int AS n,
+           count(c.co_key) FILTER (WHERE c.status = 'ok')::int AS ok,
+           count(c.co_key) FILTER (WHERE c.status IN ('none','many'))::int AS miss,
+           count(c.co_key) FILTER (WHERE c.status = 'queued')::int AS queued,
+           count(c.co_key) FILTER (WHERE c.status = 'err')::int AS err,
+           act.last_call
+      FROM call_lists l JOIN tg ON tg.list_id = l.id
+      LEFT JOIN neoen_contacts c ON c.co_key = tg.k
+      LEFT JOIN act ON act.list_id = l.id
+     GROUP BY l.id, l.name, act.last_call
+     ORDER BY act.last_call DESC NULLS LAST, l.id DESC LIMIT 80`)).rows;
+  return { lists };
+}
+export async function neoenRecent({ q = "", status = "", limit = 60 } = {}) {
+  if (!pool) return []; await neoenEnsure();
+  const k = neoenKey(q); const st = ["ok", "none", "many", "err", "queued"].includes(status) ? status : "";
+  return (await pool.query(`SELECT name, status, fetched_at, requested_at,
+      data->'pick'->>'name' AS nname, data->'pick'->>'total' AS total, data->'pick'->>'last' AS last, data->'pick'->'units' AS units,
+      data->>'error' AS error, data->>'partsErr' AS parts_err, jsonb_array_length(CASE WHEN jsonb_typeof(data->'cands') = 'array' THEN data->'cands' ELSE '[]'::jsonb END) AS ncand
+    FROM neoen_contacts WHERE ($1 = '' OR co_key LIKE '%' || $1 || '%') AND ($2 = '' OR status = $2)
+    ORDER BY coalesce(fetched_at, requested_at) DESC NULLS LAST LIMIT $3`, [k, st, Math.max(1, Math.min(300, Number(limit) || 60))])).rows;
+}
+//   リストの会社をまとめて「先に読む」に入れる（読み終わっている会社はそのまま）
+export async function neoenQueueList(listId) {
+  if (!pool) return 0; await neoenEnsure();
+  const r = await pool.query(`INSERT INTO neoen_contacts (co_key, name, status, requested_at)
+      SELECT DISTINCT ON (${NEOEN_KEY_SQL("company")}) ${NEOEN_KEY_SQL("company")}, company, 'queued', now() FROM call_targets
+       WHERE list_id = $1 AND coalesce(btrim(company),'') <> '' AND ${NEOEN_KEY_SQL("company")} <> ''
+    ON CONFLICT (co_key) DO UPDATE SET requested_at = now(), status = 'queued' WHERE neoen_contacts.status NOT IN ('ok','none','many')`, [Number(listId)]);
+  return r.rowCount || 0;
 }

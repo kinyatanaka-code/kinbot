@@ -7210,7 +7210,7 @@ function showPane() {
     a.classList.toggle("active", mine);
   });
   // ヘッダーの表示を、いま開いているページに合わせる
-  const 名前 = { recs: ["アポの録音", "アポが取れた通話の録音を聞く・ダウンロードする"], mail: ["メルマガ", "トラッキング資料をまとめて送る"], talk: ["トーク", "自分のトークスクリプト"], call: ["架電リスト", ""], stats: ["実績", ""], lists: ["リスト管理", ""], shifts: ["出勤管理", "インサイドの稼働カレンダー"], daily: ["デイリー目標", "その日の稼働・目標"] }[p] || ["kincall", ""];
+  const 名前 = { recs: ["アポの録音", "アポが取れた通話の録音を聞く・ダウンロードする"], neoen: ["NEOEN 接点", "全社の接点ナビの中身を貯める"], mail: ["メルマガ", "トラッキング資料をまとめて送る"], talk: ["トーク", "自分のトークスクリプト"], call: ["架電リスト", ""], stats: ["実績", ""], lists: ["リスト管理", ""], shifts: ["出勤管理", "インサイドの稼働カレンダー"], daily: ["デイリー目標", "その日の稼働・目標"] }[p] || ["kincall", ""];
   const nm = document.querySelector(".kc-name"); if (nm) nm.textContent = 名前[0];
   const sub = document.querySelector(".kc-sub"); if (sub) { sub.textContent = 名前[1]; sub.style.display = 名前[1] ? "" : "none"; }
   if (p === "stats") { if (statsTop === "dash") loadDash(); else loadStats(); }
@@ -7220,6 +7220,62 @@ function showPane() {
   if (p === "talk") loadTalkPane();
   if (p === "mail") loadMailPane();
   if (p === "recs") loadApoRecs();
+  if (p === "neoen") loadNeoenPane();
+}
+// ===== NEOEN 接点（2026-12-05 田中さん「kincallにNEOENの情報を蓄積させるページ」）=====
+//   読むのは kinbot-ext（NEOEN のタブの中）。ここは「どこまで貯まったか」を見て、読む順を決める場所
+let _nxTimer = null;
+async function loadNeoenPane(quiet) {
+  const box = $("nxRecent"); if (!box) return;
+  clearTimeout(_nxTimer);
+  try {
+    const q = new URLSearchParams({ q: $("nxQ").value || "", status: $("nxSt").value || "", limit: 80 });
+    const d = await (await fetch(`/api/neoen/overview?${q}`)).json();
+    if (d.error) throw new Error(d.error);
+    const st = d.stats || {}, n = (k) => (st[k] && st[k].n) || 0;
+    const lastAt = Object.values(st).map((x) => x && x.last).filter(Boolean).sort().pop();
+    const ago = (iso) => { if (!iso) return "まだ届いていません"; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "たった今" : m < 60 ? `${m}分前` : m < 1440 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440)}日前`; };
+    const live = lastAt && Date.now() - new Date(lastAt) < 10 * 60000;
+    $("nxStats").innerHTML = [
+      ["接点あり", n("ok"), "ok"], ["見つからない", n("none"), ""], ["候補が複数", n("many"), ""], ["読めなかった", n("err"), n("err") ? "ng" : ""], ["読む順を待っている", n("queued"), ""],
+    ].map(([l, v, c]) => `<div class="nx-st ${c}"><b>${v.toLocaleString()}</b><span>${l}</span></div>`).join("")
+      + `<div class="nx-st live ${live ? "on" : ""}"><b>${live ? "読んでいます" : "止まっています"}</b><span>最後に届いた：${ago(lastAt)}</span></div>`;
+    const lists = d.lists || [];
+    $("nxLists").innerHTML = lists.length ? lists.map((l) => {
+      const done = l.ok + l.miss, pct = l.n ? Math.round(done / l.n * 100) : 0;
+      return `<div class="nx-li"><div class="nx-li-t"><span class="nx-li-n" title="${esc(l.name)}">${esc(l.name)}</span><span class="nx-li-c">${done}/${l.n}社${l.queued ? `・待ち${l.queued}` : ""}${l.err ? `・失敗${l.err}` : ""}</span>
+        <button type="button" class="nx-q" data-list="${l.id}" ${done >= l.n ? "disabled" : ""}>先に読む</button></div>
+        <div class="nx-bar"><i style="width:${pct}%"></i></div></div>`;
+    }).join("") : `<div class="empty-state">開いているリストがありません</div>`;
+    const lab = { ok: "接点あり", none: "見つからない", many: "候補が複数", err: "読めなかった", queued: "待ち" };
+    const rows = d.recent || [];
+    box.innerHTML = rows.length ? rows.map((r) => {
+      const units = Array.isArray(r.units) ? r.units.slice(0, 4).map((u) => esc(typeof u === "string" ? u : (u && (u.name || u.unit)) || "")).filter(Boolean).join("・") : "";
+      const sub = r.status === "ok" ? [r.total ? `接点 ${esc(r.total)}件` : "", r.last ? `最後 ${esc(String(r.last).slice(0, 10))}` : "", units].filter(Boolean).join("／")
+        : r.status === "many" ? `候補 ${r.ncand}社（名前がぴったり合いませんでした）` : r.status === "err" ? esc(r.error || r.parts_err || "") : r.status === "none" ? "NEOEN に会社がありません" : "読む順を待っています";
+      return `<div class="nx-r"><span class="nx-tag ${r.status}">${lab[r.status] || esc(r.status)}</span><div class="nx-r-b"><div class="nx-r-n">${esc(r.name)}</div><div class="nx-r-s">${sub}</div></div>
+        <span class="nx-r-t">${ago(r.fetched_at || r.requested_at)}</span>${r.status !== "queued" ? `<button type="button" class="nx-re" data-name="${esc(r.name)}" title="読み直す"><svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>` : ""}</div>`;
+    }).join("") : `<div class="empty-state">まだ届いていません。NEOEN を開くと読み始めます</div>`;
+  } catch (e) { if (!quiet) box.innerHTML = `<div class="empty-state">読み込めませんでした：${esc(e.message)}（ページを読み込み直してください）</div>`; }
+  //   開いているあいだは30秒ごとに新しくする
+  _nxTimer = setTimeout(() => { if (!document.querySelector('.kc-pane[data-p="neoen"]').hidden) loadNeoenPane(true); }, 30000);
+}
+async function nxQueue(body, btn) {
+  if (btn) btn.disabled = true;
+  try { const d = await (await fetch("/api/neoen/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json(); if (d.error) throw new Error(d.error); }
+  catch (e) { alert(`読む順に入れられませんでした：${e.message}`); }
+  loadNeoenPane();
+}
+if ($("nxRecent")) {
+  let t = null;
+  $("nxQ").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => loadNeoenPane(), 300); });
+  $("nxSt").addEventListener("change", () => loadNeoenPane());
+  $("nxAdd").addEventListener("click", (e) => { const names = String($("nxName").value || "").split(/[\n,、]/).map((x) => x.trim()).filter(Boolean); if (!names.length) return; $("nxName").value = ""; nxQueue({ names }, e.currentTarget); });
+  $("nxName").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) $("nxAdd").click(); });
+  document.querySelector('.kc-pane[data-p="neoen"]').addEventListener("click", (e) => {
+    const q = e.target.closest(".nx-q"); if (q) return nxQueue({ listId: Number(q.dataset.list) }, q);
+    const re = e.target.closest(".nx-re"); if (re) return nxQueue({ names: [re.dataset.name] }, re);
+  });
 }
 // ===== アポの録音（アポが取れた通話の録音の一覧・再生・ダウンロード） =====
 let _arData = null;

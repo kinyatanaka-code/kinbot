@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&display=swap" />
-    <link rel="stylesheet" href="style.css?v=20261205a" />
+    <link rel="stylesheet" href="style.css?v=20261205b" />
   </head>
   <body class="kc-body">
     <div class="app">
@@ -37,6 +37,8 @@
           <span class="kc-side-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-7 9h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.9V21h-2v-2.1A7 7 0 0 1 5 12z"/></svg></span><span class="side-label">アポの録音</span></a></div>
         <div class="side-wrap"><a class="side-item" href="/kincall?p=talk">
           <span class="kc-side-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 5v2h10V8zm0 4v2h7v-2z"/></svg></span><span class="side-label">トーク</span></a></div>
+        <div class="side-wrap"><a class="side-item" href="/kincall?p=neoen">
+          <span class="kc-side-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M7 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm10 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9.6 8.4l1.4 4.2 1.9-.6-1.4-4.2zm4.8 0-1.9 4.8 1.9.7 1.9-4.8zM9 7h6v2H9z"/></svg></span><span class="side-label">NEOEN 接点</span></a></div>
         <!-- メルマガは使っていないので出さない（2026-11-08 田中さん） -->
         <div class="side-wrap"><a class="side-item" id="kcSideDoc" href="#docset">
           <span class="kc-side-ico"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M6 2h8l4 4v16H6zm8 1.5V7h3.5zM8 11h8v2H8zm0 4h8v2H8z"/></svg></span><span class="side-label">資料送付設定</span></a></div>
@@ -449,6 +451,32 @@
             <div id="arBody"><div class="empty-state">読み込み中…</div></div>
           </section>
 
+          <!-- NEOEN 接点（全社の接点ナビの中身を kincall に貯める。読むのは kinbot-ext が NEOEN のタブの中で行う） -->
+          <section class="card kc-pane" data-p="neoen" hidden>
+            <div class="nx-top">
+              <div class="nx-how">
+                <b>貯め方</b>
+                <span>kinbot-ext を入れた Chrome で NEOEN を開いておくと、下の「読む順」の会社から1社ずつ読んで、ここに貯まります。タブは開いたままにしてください。</span>
+              </div>
+              <a class="btn" id="nxOpen" href="https://script.google.com/a/macros/neo-career.co.jp/s/AKfycby6gOjEYnf1D0fHNPi_UffmpmrO97HZ4x9mjlfXO0_er_TXcXIC-qKlSC9Wvb2ekoqe/exec" target="_blank" rel="noopener">NEOEN を開いて読み始める</a>
+            </div>
+            <div class="nx-stats" id="nxStats"></div>
+            <div class="nx-cols">
+              <div class="nx-col">
+                <div class="nx-h"><b>リストごとの進み</b><span class="note">「先に読む」でそのリストの会社を先頭に回します</span></div>
+                <div id="nxLists"><div class="empty-state">読み込み中…</div></div>
+              </div>
+              <div class="nx-col">
+                <div class="nx-h"><b>届いた会社</b>
+                  <select id="nxSt" class="kc-input" style="width:auto"><option value="">すべて</option><option value="ok">接点あり</option><option value="none">見つからない</option><option value="many">候補が複数</option><option value="err">読めなかった</option><option value="queued">読む順を待っている</option></select>
+                  <input type="search" id="nxQ" class="kc-input" placeholder="会社名で探す" style="width:150px" />
+                </div>
+                <div class="nx-add"><input type="text" id="nxName" class="kc-input" placeholder="会社名を入れて先に読む（「、」で区切れば何社でも）" /><button type="button" class="btn ghost" id="nxAdd">先に読む</button></div>
+                <div id="nxRecent"><div class="empty-state">読み込み中…</div></div>
+              </div>
+            </div>
+          </section>
+
           <!-- 出勤管理（インサイドの稼働カレンダー） -->
           <section class="card kc-pane" data-p="shifts" hidden>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
@@ -685,10 +713,10 @@
         </main>
       </div>
     </div>
-    <script src="sf-data.js?v=20261205a"></script>
-    <script src="caseshare.js?v=20261205a"></script>
-    <script src="calls.js?v=20261205a"></script>
-    <script src="nav.js?v=20261205a"></script>
+    <script src="sf-data.js?v=20261205b"></script>
+    <script src="caseshare.js?v=20261205b"></script>
+    <script src="calls.js?v=20261205b"></script>
+    <script src="nav.js?v=20261205b"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
