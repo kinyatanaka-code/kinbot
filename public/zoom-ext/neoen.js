@@ -5,7 +5,8 @@
   if (window.__kbNeoen) return; window.__kbNeoen = true;
   const C = { deep: "#0d5b47", main: "#1d9e75", line: "#5DCAA5" };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const isNeoen = () => !!(window.google || document.body) && /NEOEN/.test(String(document.body ? document.body.innerText.slice(0, 600) : ""));
+  //   NEOEN の画面か：中の枠の文字に「NEOEN」と「接点ナビ」がある（Apps Script の画面は白紙の枠の中に書かれる）
+  const isNeoen = () => { const t = String(document.body ? document.body.innerText.slice(0, 1500) : ""); return /NEOEN/.test(t) && /接点/.test(t); };
   //   会社名の照らし合わせ：「株式会社」などと空白を除いて小文字に（kinbot と同じ決まり）
   const key = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|\(株\)|\s/g, "").toLowerCase();
 
@@ -54,5 +55,5 @@
   }
   //   NEOEN の画面が描き終わるのを待ってから始める（中の画面だけで動く）
   let tries = 0;
-  const t0 = setInterval(() => { tries++; if (isNeoen()) { clearInterval(t0); loop(); } else if (tries > 20) clearInterval(t0); }, 1500);
+  const t0 = setInterval(() => { tries++; if (isNeoen()) { clearInterval(t0); loop(); } else if (tries > 40) clearInterval(t0); }, 1500);
 })();
