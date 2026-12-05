@@ -317,7 +317,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || msg.type !== "kb-neoen-api") return;
   (async () => {
     try {
-      const path = String(msg.path || ""); if (!/^\/api\/neoen\/(todo|save)(\?limit=\d+)?$/.test(path)) return reply({ ok: false, error: "使えない窓口です" });
+      const path = String(msg.path || ""); if (!/^\/api\/neoen\/(todo|save|auto)(\?limit=\d+)?$/.test(path)) return reply({ ok: false, error: "使えない窓口です" });
       const r = await fetch(`https://kinbot-production-225f.up.railway.app${path}`, { method: msg.method === "POST" ? "POST" : "GET", credentials: "include", redirect: "manual", headers: { "content-type": "application/json" }, body: msg.method === "POST" ? JSON.stringify(msg.body || {}) : undefined });
       if (r.type === "opaqueredirect" || r.status === 401) return reply({ ok: false, error: "この Chrome で kinbot にログインしてください" });
       const j = await r.json().catch(() => ({}));
@@ -354,6 +354,39 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const hit = (rs || []).map((r) => r && r.result).find((r) => r && r.here);
       reply(hit ? { ok: hit.ok, v: hit.v, error: hit.error } : { ok: false, nohere: true, error: "NEOEN の画面がまだ出ていません" });
     } catch (e) { reply({ ok: false, error: String((e && e.message) || e) }); }
+  })();
+  return true;
+});
+
+// 毎日の自動読み取り（2026-12-05 田中さん「自動で毎日新しいものは読み取るようにしたい」）
+//   kincall の「NEOEN 連携」で自動をオンにした人の Chrome だけ、毎朝6時を過ぎたら NEOEN を裏のタブ（ピン留め）で開く。
+//   読む会社が無くなったら、自分で開いたタブだけ閉じる。人が開いた NEOEN のタブはそのまま
+const KB_NEOEN_URL = "https://script.google.com/a/macros/neo-career.co.jp/s/AKfycby6gOjEYnf1D0fHNPi_UffmpmrO97HZ4x9mjlfXO0_er_TXcXIC-qKlSC9Wvb2ekoqe/exec";
+async function kbNeoenDaily(force) {
+  try {
+    const now = new Date(); const today = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+    const st = await chrome.storage.local.get(["kbNeoenDay", "kbNeoenAutoTab"]);
+    if (!force && (now.getHours() < 6 || st.kbNeoenDay === today)) return { ok: false, why: "not-yet" };
+    const r = await fetch("https://kinbot-production-225f.up.railway.app/api/neoen/auto", { credentials: "include", redirect: "manual" });
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    if (!j || !j.on) return { ok: false, why: "off" };
+    await chrome.storage.local.set({ kbNeoenDay: today });
+    //   もう NEOEN のタブがあれば、そのタブが読む
+    const tabs = await chrome.tabs.query({ url: "https://script.google.com/*" });
+    if (tabs.some((t) => /NEOEN/.test(t.title || "") || String(t.url || "").startsWith(KB_NEOEN_URL))) return { ok: true, why: "open" };
+    const t = await chrome.tabs.create({ url: KB_NEOEN_URL, active: false, pinned: true });
+    await chrome.storage.local.set({ kbNeoenAutoTab: t && t.id });
+    return { ok: true, why: "opened" };
+  } catch (e) { return { ok: false, why: String((e && e.message) || e) }; }
+}
+chrome.alarms.create("kb-neoen-daily", { periodInMinutes: 30, delayInMinutes: 2 });
+chrome.alarms.onAlarm.addListener((a) => { if (a && a.name === "kb-neoen-daily") kbNeoenDaily(false); });
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!msg || msg.type !== "kb-neoen-done" || !sender.tab) return;
+  (async () => {
+    const st = await chrome.storage.local.get(["kbNeoenAutoTab"]);
+    if (st.kbNeoenAutoTab && st.kbNeoenAutoTab === sender.tab.id) { await chrome.storage.local.remove("kbNeoenAutoTab"); try { await chrome.tabs.remove(sender.tab.id); } catch {} reply({ closed: true }); }
+    else reply({ closed: false });
   })();
   return true;
 });

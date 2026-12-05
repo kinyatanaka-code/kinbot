@@ -3480,3 +3480,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-05 田中さん「一社も読まれていない・kincallにNEOENの情報を蓄積させるページ」：kincall に p=neoen「NEOEN 接点」ページ（/api/neoen/overview・/api/neoen/queue）。拡張機能 2.2.41 は待ち受け型をやめ、一番上の画面（neoen-top.js）から background の chrome.scripting.executeScript（allFrames・MAIN）で google.script.run を呼ぶ形に（Apps Script の document.open で受け口が消えていたため）。err は1時間で読み直し
 - 2026-12-05 NEOEN の中身の形を実データで確認（pick: total/units数/people数/last/industry、parts.people=社員{name,abbr,unit,n,last}、pairs=先方担当{person,unit,n,last}、history{date,time,name,unit}）→ かけるの会社情報の表示を合わせた
 - 2026-12-05 田中さん：kincall のメニュー名を「NEOEN 接点」→「NEOEN 連携」に
+- 2026-12-05 田中さん「自動で毎日新しいものは読み取るようにしたい」：NEOEN 連携に毎日の自動（kincall のページで人ごとにオン→拡張機能 2.2.42 が毎朝6時以降に NEOEN をピン留めの裏タブで開き、読み終わったら閉じる）。読む順＝先に読む→未読（21日以内にかけた／14日以内に作ったリスト）→1日たった会社を古い順。検索の total・last が前と同じなら中身は読まず fetched_at だけ更新（status same→neoenTouch）

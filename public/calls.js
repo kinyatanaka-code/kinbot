@@ -7286,6 +7286,13 @@ async function nxQueue(body, btn) {
   loadNeoenPane();
 }
 if ($("nxRecent")) {
+  //   毎日の自動読み取り（人ごと。拡張機能がこの設定を見て、毎朝 NEOEN を裏で開く）
+  fetch("/api/neoen/auto").then((r) => r.json()).then((d) => { if (d && d.ok) $("nxAuto").checked = !!d.on; }).catch(() => {});
+  $("nxAuto").addEventListener("change", async (e) => {
+    const on = e.currentTarget.checked;
+    try { const d = await (await fetch("/api/neoen/auto", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on }) })).json(); if (d.error) throw new Error(d.error); }
+    catch (err) { e.currentTarget.checked = !on; alert(`切り替えられませんでした：${err.message}`); }
+  });
   let t = null;
   $("nxQ").addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => loadNeoenPane(), 300); });
   $("nxSt").addEventListener("change", () => loadNeoenPane());

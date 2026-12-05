@@ -28,7 +28,7 @@
     el.textContent = `kinbot 連携 ${ver}：${text}`;
   };
 
-  async function one(name) {
+  async function one(name, prev) {
     const s = await run("navSearch", [name]);
     if (!s.ok) return { name, status: "err", data: { error: s.error } };
     const cands = Array.isArray(s.v) ? s.v : [];
@@ -37,6 +37,8 @@
     //   名前がぴったり合わなくても、候補が1社で、どちらかの名前がもう一方を含むなら同じ会社とみなす
     if (!pick && cands.length === 1) { const ck = key(cands[0].name); if (ck && k && (ck.includes(k) || k.includes(ck))) pick = cands[0]; }
     if (!pick) return { name, status: cands.length ? "many" : "none", data: { cands: cands.slice(0, 10) } };
+    //   前に読んだときと接点の数・最後の日が同じなら、中身は読まない（毎日の確かめを軽く）
+    if (prev && prev.total != null && String(prev.total) === String(pick.total) && String(prev.last || "") === String(pick.last || "")) return { name, status: "same" };
     const p = await run("navParts", [pick.nkey, ["head", "people", "pairs", "history", "deals"]]);
     return { name, status: "ok", v: 2, data: { pick, cands: cands.slice(0, 5), parts: p.ok ? p.v : null, partsErr: p.ok ? "" : p.error } };
   }
@@ -46,12 +48,18 @@
     for (;;) {
       const t = await kb("/api/neoen/todo?limit=10");
       if (!t.ok) { toast(`${t.error}（1分後にやり直します）`, false); await sleep(60000); continue; }
-      const names = t.names || [];
-      if (!names.length) { toast(`読む会社はいまありません（これまで ${total}社 送りました）`); await sleep(60000); continue; }
+      const items = t.items || (t.names || []).map((name) => ({ name }));
+      if (!items.length) {
+        toast(`読む会社はいまありません（これまで ${total}社 送りました）`);
+        //   毎日の自動で開いたタブなら、ここで閉じる
+        const d = await send({ type: "kb-neoen-done" }); if (d && d.closed) return;
+        await sleep(10 * 60000); continue;
+      }
       const out = [];
-      for (const n of names) {
-        toast(`「${n}」を読んでいます…（これまで ${total}社）`);
-        const r = await one(n);
+      for (const it of items) {
+        const n = it.name;
+        toast(`「${n}」を${it.total != null ? "確かめて" : "読んで"}います…（これまで ${total}社）`);
+        const r = await one(n, it);
         //   画面が読み込み直し中などで中の枠が無いときは、その会社は送らずに少し待つ
         if (r.status === "err" && /画面がまだ出ていません/.test(r.data.error || "")) { toast("NEOEN の画面が出るのを待っています…", false); await sleep(5000); continue; }
         out.push(r); await sleep(1500);
