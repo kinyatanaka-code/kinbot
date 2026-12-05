@@ -7229,7 +7229,7 @@ function showPane() {
     a.classList.toggle("active", mine);
   });
   // ヘッダーの表示を、いま開いているページに合わせる
-  const 名前 = { recs: ["アポの録音", "アポが取れた通話の録音を聞く・ダウンロードする"], neoen: ["NEOEN 接点", "全社の接点ナビの中身を貯める"], mail: ["メルマガ", "トラッキング資料をまとめて送る"], talk: ["トーク", "自分のトークスクリプト"], call: ["架電リスト", ""], stats: ["実績", ""], lists: ["リスト管理", ""], shifts: ["出勤管理", "インサイドの稼働カレンダー"], daily: ["デイリー目標", "その日の稼働・目標"] }[p] || ["kincall", ""];
+  const 名前 = { recs: ["アポの録音", "アポが取れた通話の録音を聞く・ダウンロードする"], neoen: ["NEOEN 連携", "全社の接点ナビの中身を貯める"], mail: ["メルマガ", "トラッキング資料をまとめて送る"], talk: ["トーク", "自分のトークスクリプト"], call: ["架電リスト", ""], stats: ["実績", ""], lists: ["リスト管理", ""], shifts: ["出勤管理", "インサイドの稼働カレンダー"], daily: ["デイリー目標", "その日の稼働・目標"] }[p] || ["kincall", ""];
   const nm = document.querySelector(".kc-name"); if (nm) nm.textContent = 名前[0];
   const sub = document.querySelector(".kc-sub"); if (sub) { sub.textContent = 名前[1]; sub.style.display = 名前[1] ? "" : "none"; }
   if (p === "stats") { if (statsTop === "dash") loadDash(); else loadStats(); }
