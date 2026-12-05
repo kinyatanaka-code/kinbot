@@ -16,7 +16,7 @@
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
-import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION } from "./mcmql.js";
+import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION, launchJunkRow, junkSummary } from "./mcmql.js";
 import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
 import { refreshXd } from "./mcxdata.js";
 import { pickIndustry, industryWordKey, industrySummary } from "./mcindustry.js";
@@ -394,6 +394,9 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
     const phones = phoneCands({ phone: t.phone, data, gate: t.gate, info: t.info });
     const banned = !!approachBanHitLeadSync({ company: t.company, phone: t.phone, info: t.info }, phones);
     const m = matchLead({ company: t.company, phones, banned }, idx.index, approachKeys);
+    //   テスト・練習・確認用のリードと、取り込んだ表の見出しの行は SF に作らない（2026-12-05）。「作る」になったものだけ外す
+    //   （既存の SF のリードへの結びつけは SF に書かないので、そのまま）。実行は試しの「作る」だけを作るので、実行でも作られない
+    if (m.action === "create") { const junk = launchJunkRow(t.company, t.phone); if (junk) { m.action = "skip_test"; m.why = junk; } }
     //   架電画面の「結びつける」と同じ決まり：コンバート済み・アプローチ禁止の SF のリードには結びつけない（あとで書けない・かけてはいけないため）（2026-11-27）
     if (m.action === "link" && m.hit && m.hit.conv) { m.action = "skip_conv"; m.why = `${m.why}（SF ではコンバート済み）`; }
     else if (m.action === "link" && m.hit && m.hit.ban && !/^(なし|無し|解除)$/.test(String(m.hit.ban).trim())) { m.action = "skip_ban"; m.why = `当たった SF のリードがアプローチ禁止（${m.hit.ban}）`; }
@@ -443,8 +446,10 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   const source = sourceSummary(rows.filter((x) => x.srcBy && ["create", "need_industry"].includes(x.action)));
   //   業種の決め方の3つの分け（寄せた・そのまま書いた・空なので作らない）の件数と、言葉 → 書く値の見本（多い順に20種類）（2026-12-05 オーナー決定）
   const indHow = industrySummary(rows.filter((x) => x.indHow && ["create", "need_industry"].includes(x.action)));
+  //   テスト・練習・見出しの行として外したものの件数と見本（会社名と理由。多い順に20種類）
+  const testRows = junkSummary(rows.filter((x) => x.action === "skip_test"));
   return { at: new Date().toISOString(), ms: Date.now() - t0, targets: rows.length, count, bySrc, samples, rows, labels: LAUNCH_ACTION,
-    needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, indSamples, indHow, source, industries: (pick.industries || []).map((o) => o.value), sourceValues: sources ? [...sources] : null,
+    needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, indSamples, indHow, testRows, source, industries: (pick.industries || []).map((o) => o.value), sourceValues: sources ? [...sources] : null,
     sf: { leads: idx.leads, accts: idx.accts, indexAt: new Date(idx.at).toISOString(), recordType: !!rt, sources: sources ? sources.size : null, industries: pick.industries ? pick.industries.length : null,
       sourceRestricted: pick.sourceRestricted, industryRestricted: pick.industryRestricted }, dropped: [..._dropped] };
 }

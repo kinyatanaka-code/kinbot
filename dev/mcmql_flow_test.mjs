@@ -436,6 +436,36 @@ await t("BALES の業種のタグ：SF の業種が選択肢の値しか書け�
   assert.equal(plan.sf.industryRestricted, true); assert.equal(c["株式会社 元が同じ"]["作る：業種"], "製造");
   out.push(`    （業種の決め方：${JSON.stringify(plan.indBy)}）`);
 });
+// ---------- テスト・練習・確認用のリードと見出しの行は SF に作らない（2026-12-05） ----------
+await t("試し：会社名が「会社名」（見出しの行）・ロープレ・確認用のリードは「作らない（テスト・練習・見出しの行）」に分かれ、件数と見本が出る。「テスト」だけの会社は作る", async () => {
+  const before = (await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1")).count;
+  const names = ["会社名", "ロープレインターン練習", "【確認用】ロープレ山田用", "【確認用】ロープレ山田用", "テスト技研株式会社"];
+  const ids = [];
+  for (const [i, c] of names.entries()) ids.push((await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'csv',$2,$3,$4) RETURNING id`, [LC, `junk-${i}`, c, `052-900-00${10 + i}`])).rows[0].id);
+  try {
+    plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); const c = await csvRows();
+    assert.equal(plan.count.skip_test, 4, JSON.stringify(plan.count)); assert.equal(plan.labels.skip_test, "作らない（テスト・練習・見出しの行）");
+    //   「テスト」だけの会社は外さない（ほかのリードと同じに、作る か 業種が空で作らない のどちらかに入る）。足した5件のうち外すのは4件だけ
+    assert.equal((plan.count.create || 0) + (plan.count.need_industry || 0), (before.create || 0) + (before.need_industry || 0) + 1, JSON.stringify([before, plan.count]));
+    assert.deepEqual([c["会社名"]["判定"], c["会社名"]["理由"], c["会社名"]["作る：会社名"]], ["作らない（テスト・練習・見出しの行）", "会社名が「会社名」（取り込んだ表の見出しの行）", ""]);
+    assert.match(c["ロープレインターン練習"]["理由"], /会社名に「ロープレ」がある/); assert.notEqual(c["テスト技研株式会社"]["判定"], "作らない（テスト・練習・見出しの行）");
+    const T = plan.testRows;
+    assert.deepEqual([T.n, T.kinds, T.top], [4, 3, 20], JSON.stringify(T));
+    assert.deepEqual(T.samples[0], { company: "【確認用】ロープレ山田用", why: "会社名に「ロープレ」がある（テスト・練習・確認用のリード）", list: "試験 BALES のリード", n: 2 });
+    assert.ok(T.samples.some((x) => x.company === "会社名" && /見出しの行/.test(x.why) && x.n === 1));
+    //   まとめ（業種・リード元）には数えない。SF には書かない
+    assert.equal(plan.indHow.total, plan.count.create + plan.count.need_industry); assert.equal(FAKE.calls.create, 0, "試しなのに作る API が呼ばれた");
+    out.push(`    （テスト・練習・見出しの行：${JSON.stringify(T)}）`);
+    //   実行でも作らない：実行は試しの「作る」だけを作る。外した行は「作らなかった」の数に入る
+    process.env.MCCALL_SF_LAUNCH = "1"; FAKE.createOk = true; const n0 = FAKE.created.length;
+    try {
+      const st = await mq.launchRun("fake-operator@test.local", { by: "試験", leadIds: ids.slice(0, 4), max: 10, paceMs: 0, windowOpen: () => true });
+      assert.equal(st.created, 0, JSON.stringify(st)); assert.equal(st.skipped.skip_test, 4, JSON.stringify(st.skipped)); assert.equal(FAKE.created.length, n0, "テスト・練習・見出しの行を SF に作った");
+    } finally { delete process.env.MCCALL_SF_LAUNCH; FAKE.createOk = false; }
+    assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE id = ANY($1::int[]) AND sf_lead_id IS NOT NULL`, [ids])).rows[0].count, 0);
+  } finally { await q(`DELETE FROM mc_call_leads WHERE id = ANY($1::int[])`, [ids]); }   // 試験で足した行だけ片づける（あとの試験の件数を変えないため）
+  plan = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); assert.ok(!plan.count.skip_test, JSON.stringify(plan.count));
+});
 // ---------- 実行は夜の窓の中だけ（2026-12-02）。時計に頼らないよう、窓の開け閉めを渡して確かめる ----------
 await t("実行：昼に押すと控えになり SF には書かない。夜の窓が開くと始まり、窓が閉じると止まって残りを次の夜に続ける。押した件数を超えて作らない", async () => {
   process.env.MCCALL_SF_LAUNCH = "1"; FAKE.createOk = true;

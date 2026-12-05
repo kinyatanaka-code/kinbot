@@ -2,7 +2,7 @@
 //   外しすぎると「かける」が空になり、外し忘れるとかけてはいけない会社にかかるので、両方を見る。
 //   SF 立ち上げの判定（重複の見つけ方・作る中身）も、禁止名簿と同じ鍵（server/db.js）で確かめる
 import assert from "node:assert/strict";
-import { mqlOf, mqlOfBales, mqlPoints, phoneJudge, phoneCands, effectiveSource, hiresLow, sfxOf, buildIndex, matchLead, leadFields, personName, planCsv, MQL_SF_FIELDS, ZERO_SOURCES, MQL_WHY, MQL_V, mqlWhyNow } from "../server/mcmql.js";
+import { mqlOf, mqlOfBales, mqlPoints, phoneJudge, phoneCands, effectiveSource, hiresLow, sfxOf, buildIndex, matchLead, leadFields, personName, planCsv, launchJunkRow, junkSummary, LAUNCH_ACTION, MQL_SF_FIELDS, ZERO_SOURCES, MQL_WHY, MQL_V, mqlWhyNow } from "../server/mcmql.js";
 import { rankQueue } from "../server/mccadence.js";
 import { approachKeys } from "../server/db.js";
 
@@ -188,5 +188,28 @@ t("BALES の行（MOCHICALL に入る前）：電話・リード元・行に付�
   assert.deepEqual(mqlOfBales({ d: { companyTel1: "03-1234-5678" }, busyAcct: true }).why, ["account"]);
   // 個人の携帯（personalTel）が生きていれば出す
   assert.equal(mqlOfBales({ d: { companyTel1: "0120-111-222", personalTel: "090-1234-5678" } }).ok, true);
+});
+t("SF 立ち上げ：テスト・練習・確認用のリードと見出しの行は作らない（会社名が見出しの言葉そのもの／ロープレ・確認用・練習・ダミーを含む）", () => {
+  //   本番の試し（12/5）に混ざっていた形
+  for (const c of ["会社名", "ロープレインターン練習", "【確認用】ロープレ山田用", "【確認用】ロープレ山田用のコピー"]) assert.ok(launchJunkRow(c), c);
+  //   見出しの言葉そのもの（全角半角・空白・大文字小文字の違いはそろえる）
+  for (const c of ["会社名", " 会社名 ", "企業名", "社名", "会社", "法人名", "貴社名", "Company", "company name", "ＣＯＭＰＡＮＹ"]) assert.match(launchJunkRow(c), /見出しの行/, c);
+  assert.match(launchJunkRow("株式会社やまだ", "電話番号"), /電話の欄が「電話番号」/); assert.match(launchJunkRow("株式会社やまだ", "TEL"), /見出しの行/);
+  //   練習・確認用の言葉（半角カナも）
+  for (const [c, w] of [["ロープレ用の会社", "ロープレ"], ["ﾛｰﾌﾟﾚ練習", "ロープレ"], ["確認用リード", "確認用"], ["（確認用）株式会社やまだ", "確認用"], ["ダミー株式会社", "ダミー"], ["架電の練習", "練習"], ["練習用", "練習"]])
+    assert.equal(launchJunkRow(c), `会社名に「${w}」がある（テスト・練習・確認用のリード）`, c);
+  assert.equal(LAUNCH_ACTION.skip_test, "作らない（テスト・練習・見出しの行）");
+});
+t("SF 立ち上げ：外しすぎない。「テスト」だけ・見出しの言葉を含むだけ・練習場は、実在の会社なので作る", () => {
+  for (const c of ["株式会社テスト", "テスト技研株式会社", "日本テストセンター", "テスト", "test株式会社", "株式会社会社名鑑", "社名変更サービス株式会社", "会社四季報社", "株式会社やまだゴルフ練習場", "山田自動車練習所", "音楽練習室やまだ",
+    "株式会社確認", "有限会社ロープ", "株式会社ダミ", "株式会社やまだ", ""]) assert.equal(launchJunkRow(c, "03-1234-5678"), "", c);
+  assert.equal(launchJunkRow("株式会社やまだ", ""), ""); assert.equal(launchJunkRow("株式会社やまだ", "電話番号03-1234-5678"), "");
+});
+t("SF 立ち上げ：外した行のまとめ（件数・種類・会社名と理由の見本を多い順に20種類）", () => {
+  const row = (company, list = "L") => ({ company, list, action: "skip_test", why: launchJunkRow(company) });
+  const s = junkSummary([row("会社名"), row("会社名", "L2"), row("会社名"), row("ロープレ練習"), ...Array.from({ length: 25 }, (_, i) => row(`確認用${i}`))]);
+  assert.deepEqual([s.n, s.kinds, s.samples.length, s.top], [29, 27, 20, 20]);
+  assert.deepEqual(s.samples[0], { company: "会社名", why: "会社名が「会社名」（取り込んだ表の見出しの行）", list: "L", n: 3 });
+  assert.deepEqual(junkSummary([]), { n: 0, kinds: 0, samples: [], top: 20 });
 });
 console.log(`\nすべて通りました（${n} 件）`);

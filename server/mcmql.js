@@ -230,6 +230,8 @@ export const LAUNCH_ACTION = {
   create: "SF にリードを作る",
   skip_ban: "作らない（アプローチ禁止）",
   skip_nocompany: "作れない（会社名が無い）",
+  //   2026-12-05：テスト・練習・確認用のリードと、CSV の見出しの行（会社名が「会社名」）は SF に作らない（launchJunkRow）
+  skip_test: "作らない（テスト・練習・見出しの行）",
   //   need_source は 2026-12-02 から出ない（リード元が決まらないものは「アウトバウンド」で作る＝オーナー決定）。前の試しの結果を読むために名前だけ残す
   need_source: "作らない（リード元が決まっていない）",
   bad_source: "作らない（リストに付けたリード元が SF の選択肢に無い など）",
@@ -284,6 +286,32 @@ export function matchLead(t, index, keyFn) {
   const tl = leads.filter((h) => h.tel), ta = accts.filter((h) => h.tel);
   if (tl.length || ta.length) return { action: "review", why: `電話番号だけが同じ（SF では「${(pick(tl.length ? tl : ta) || {}).company || ""}」）`, hit: pick(tl.length ? tl : ta) };
   return { action: "create", why: "SF に同じ会社が見つからない" };
+}
+// ---- テスト・練習・確認用のリードと、CSV の見出しの行は SF に作らない（2026-12-05） ----
+//   なぜ：本番の試し（12/5 21:03）で、作る 5,842件の見本に、会社名が「会社名」（CSV の見出しの行がそのまま入ったもの）や
+//   「ロープレ…練習」「【確認用】ロープレ…」（架電の練習・確認のために作ったリード）が混ざっていた。SF に作ったリードは取り消せないので、作る前に外す。
+//   決まりは控えめに（外しすぎて本物の会社を作りそこねないように）：
+//     ・会社名が見出しの言葉そのもの（会社名・企業名・社名・会社 など。全角半角・空白の違いはそろえる）
+//     ・会社名に「ロープレ」「確認用」「ダミー」「練習」を含む（「ゴルフ練習場」のような施設の名前は外さない）
+//   「テスト」は実在の会社名にも入る（テスト技研・○○テストセンター）ので、それだけでは外さない
+//   返すのは理由の文（外さないときは ""）。DB も通信も使わない
+const HEADER_COMPANY = /^(会社名|企業名|社名|会社|法人名|貴社名|会社名称|企業名称|会社・団体名|company|companyname|company_name)$/;
+const HEADER_PHONE = /^(電話|電話番号|代表電話|代表電話番号|tel|phone|telephone)$/;
+const JUNK_WORDS = [[/ロープレ/, "ロープレ"], [/確認用/, "確認用"], [/ダミー/, "ダミー"], [/練習(?![場所室])/, "練習"]];
+export function launchJunkRow(company, phone = "") {
+  const c = nk(company).replace(/\s+/g, "").toLowerCase();
+  if (!c) return "";
+  if (HEADER_COMPANY.test(c)) return `会社名が「${nk(company)}」（取り込んだ表の見出しの行）`;
+  if (HEADER_PHONE.test(nk(phone).replace(/\s+/g, "").toLowerCase())) return `電話の欄が「${nk(phone)}」（取り込んだ表の見出しの行）`;
+  for (const [re, w] of JUNK_WORDS) if (re.test(c)) return `会社名に「${w}」がある（テスト・練習・確認用のリード）`;
+  return "";
+}
+// 試しのまとめ：外した行の件数と見本（会社名・理由・件数・リスト。多い順に top 種類）
+export function junkSummary(rows, top = 20) {
+  const g = new Map(); let n = 0;
+  for (const r of rows || []) { n++; const k = `${r.company}|${r.why}`; const e = g.get(k) || { company: r.company || "", why: r.why || "", list: r.list || "", n: 0 }; e.n++; g.set(k, e); }
+  const a = [...g.values()].sort((x, y) => y.n - x.n || x.company.localeCompare(y.company, "ja"));
+  return { n, kinds: a.length, samples: a.slice(0, top), top };
 }
 
 // ---- SF に作るリードの中身（まとめての立ち上げと、架電画面の「SF にリードを作る」で同じものを使う。作り方を2通りにしない）（2026-11-27） ----

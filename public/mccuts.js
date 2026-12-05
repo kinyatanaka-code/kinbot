@@ -289,7 +289,7 @@
   const launch = (() => {
     let plan = null, busy = false, err = "", st = null, timer = null, el = null, open = false;
     const act = (k) => (plan && plan.labels && plan.labels[k]) || k;
-    const ORDER = ["create", "link", "need_industry", "review", "acct", "skip_conv", "skip_ban", "need_source", "bad_source", "skip_nocompany"];
+    const ORDER = ["create", "link", "need_industry", "review", "acct", "skip_conv", "skip_ban", "skip_test", "need_source", "bad_source", "skip_nocompany"];
     const tone = { create: "ok", link: "ok", need_industry: "part", review: "part", acct: "part" };
     async function load(fresh, ask) {   // ask＝人が「試しを作り直す」を押したとき（開いただけ・終わったあとの読み直しでは聞かない）
       busy = true; err = ""; draw(el);
@@ -343,6 +343,11 @@
         <details class="ct-ldet"><summary>業種の決め方ごとの見本（言葉 → SF に書く業種。多い順に ${nf(H.top || 20)}種類）</summary>
           ${["mapped", "asis", "undecided"].filter((k) => ((H.samples || {})[k] || []).length).map((k) => `<div class="ct-sub">${esc(HL[k] || k)}（${nf(H[k])}件・${nf((H.kinds || {})[k] || 0)}種類）</div>
             <div class="ct-tbl"><table><thead><tr><th>BALES の業種の言葉</th><th>SF に書く業種</th><th>件数</th></tr></thead><tbody>${H.samples[k].map((r) => `<tr><td>${esc(r.word || "（空）")}</td><td>${esc(r.value || "（決まらない）")}</td><td>${nf(r.n)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</details>` : "";
+      // テスト・練習・確認用のリードと見出しの行は SF に作らない（2026-12-05）。外しすぎていないかを実行の前に確かめられるよう、会社名と理由を出す
+      const T = plan.testRows || null;
+      const testLine = T && T.n ? `<details class="ct-ldet"><summary>テスト・練習・見出しの行なので作らない ${nf(T.n)}件（会社名と理由）</summary>
+          <div class="mc-note">会社名が見出しの言葉そのもの（会社名・企業名 など）か、「ロープレ」「確認用」「練習」「ダミー」を含むリードです。「テスト」だけでは外しません。</div>
+          <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>理由</th><th>件数</th></tr></thead><tbody>${(T.samples || []).map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.list)}</td><td>${esc(r.why)}</td><td>${nf(r.n)}</td></tr>`).join("")}</tbody></table></div></details>` : "";
       // リード元の決め方（2026-12-02 オーナー決定）：BALES のリードごとのリード元を SF の選択肢に寄せ、寄せられない・空は「アウトバウンド」
       const S = plan.source || null; const SL = (S && S.labels) || {};
       const srcLine = S && S.total ? `<div class="mc-note">リード元（作る・業種の要確認を合わせた ${nf(S.total)}件）：BALES のリード元から <b>${nf(S.bales)}</b>件・リストやリードの列から ${nf(S.list)}件・「アウトバウンド」にした <b>${nf(S.outbound)}</b>件（寄せられない ${nf(S.outboundUnmapped)}・空 ${nf(S.outboundEmpty)}）。</div>
@@ -360,6 +365,7 @@
         ${nCreate ? `<div class="mc-note">作る ${nf(nCreate)}件の業種：${Object.entries(by).map(([k, v]) => `${esc(k)} ${nf(v)}件`).join("・")}。レコードタイプは必ず「Mochica（リード）」${plan.sf && plan.sf.recordType ? "" : '<b class="ct-lerr">（SF に見つからないので作れません）</b>'}。コンバート済み・アプローチ禁止の SF のリードには結びつけません。</div>` : ""}
         ${howLine}
         ${srcLine}
+        ${testLine}
         ${need ? `<details class="ct-ldet" ${(plan.needIndustry || []).length <= 6 ? "open" : ""}><summary>${H && H.empty && H.empty === (c.need_industry || 0) ? `業種が空なので作らない ${nf(H.empty)}件（ここで選ぶと作れます）` : `要確認：業種が決まらない ${nf(c.need_industry || 0)}件（業種の言葉ごと）`}</summary>
           <div class="mc-note">SF の業種は必須です。言葉ごとに選ぶと、同じ言葉のリードにまとめて効きます（これから入るリードにも）。AI は使いません。</div>
           <div class="ct-lnl">${need}</div><div class="ct-row"><button type="button" class="mt-btn" data-nsave disabled>選んだ業種を保存して試しを作り直す</button></div></details>` : ""}
