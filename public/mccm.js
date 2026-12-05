@@ -3,9 +3,14 @@
 // なぜ作ったか：1週目は1時間あたり 9.4 コール（目標 17）。記録してから次の「かける」までの中央値が 49 秒、2分超えが 122 回あった。
 //   記録したら次の会社を出すところまでは今までもあったので、そのあとの「かける」を押す1手を自動にする。
 //
-// 動き（オンのときだけ。既定はオフで、本人ごとに覚える）：
-//   結果を記録する・「飛ばす」→ 次の会社を出す → 数秒のカウントダウン（0・3・5・10秒）→ いまの「かける」ボタンを押したのと同じ道で発信。
+// 動き（オンの人だけ。既定はオフ）：
+//   結果を記録する・「飛ばす」→ 次の会社を出す → 3秒のカウントダウン → いまの「かける」ボタンを押したのと同じ道で発信。
 //   カウントダウン中は Space で今すぐかける・Esc で止める。「休憩」で止め、もう一度押すと再開。
+//
+// オン・オフと秒数（2026-12-06 福井さん・オーナー決定）：
+//   ・秒数は選ばせず3秒で固定する。
+//   ・かける人は、この画面でオン・オフを変えられない（いまの状態を見るだけ）。架電の管理者が、リスト管理の「メンバー別」から人ごとに決める。
+//   ・「休憩」（止める・再開）はかける人の手元に残す（電話を切る前に次の発信が始まりそうなとき、止める手段が要るため）。
 //
 // 止まる場面（理由を1行出す）：次の会社が無い・電話番号が無い／使えない・アプローチ禁止／重複・折り返しの着信・
 //   窓を開いている・架電の画面を見ていない・次の会社を開けなかった。
@@ -16,8 +21,7 @@
 // 架電画面の中身（どの会社を開いているか・発信ボタン）は public/mccall.js が持っているので、ここからは host を通してだけ触る。
 // このファイルが読めなくても、架電は今までどおり手で動く（mccall.js 側は window.mcCallMode が無ければ何もしない）。
 (function () {
-  const SECS = [0, 3, 5, 10];
-  const GRACE = 3;   // ワンタップで記録したときの取り消しの猶予（秒）。カウントダウンが0秒でも、これだけは待つ
+  const SEC = 3;   // 次の会社を出してから発信するまでの秒数（固定）。ワンタップで記録したときの取り消しの猶予も、この3秒
   const PREF = "/api/mccall/ui-prefs/callmode";
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const $ = (id) => document.getElementById(id);
@@ -55,29 +59,26 @@
     if (!usablePhone(x.phone)) return "電話番号の形が正しくないので、自動ではかけません。番号を直すか「飛ばす」を押してください";
     return "";
   }
-  // カウントダウンの秒数：ワンタップで記録した直後は、取り消せるよう最低でも GRACE 秒は待つ
-  const waitSec = (sec, oneTap) => (oneTap ? Math.max(sec, GRACE) : sec);
+  const st = { host: null, on: false, loaded: false, loadedAt: 0, paused: false, phase: "idle", why: "", leadId: 0, endAt: 0, total: SEC, oneTap: false, tick: 0 };
 
-  const st = { host: null, on: false, sec: 3, loaded: false, paused: false, phase: "idle", why: "", leadId: 0, endAt: 0, total: 0, oneTap: false, tick: 0, saving: 0 };
-
-  // ---- 設定（本人ごと。サーバーの mc_ui_prefs に置くので、別のパソコンでも同じ） ----
+  // ---- オン・オフを読む（管理者がリスト管理で決めた値。この画面からは変えない） ----
+  //   画面を開いたときと、この画面に戻ってきたとき（1分に1回まで）に読む。自動で回る見回りは足さない。
+  //   途中で管理者が切り替えたら、黙って動きを変えず、上に1行知らせる
   async function load() {
+    st.loadedAt = Date.now();
+    let on = st.on, got = false;
     try {
       const r = await fetch(PREF, { credentials: "include" }); const j = await r.json().catch(() => ({}));
-      if (r.ok && j.val) { st.on = j.val.on === true; st.sec = SECS.includes(Number(j.val.sec)) ? Number(j.val.sec) : 3; }
-    } catch { /* 読めなければオフのまま（勝手にかけない側に倒す） */ }
-    st.loaded = true; paint();
+      if (r.ok) { on = !!(j.val && j.val.on === true); got = true; }
+    } catch { /* 読めなければ今のまま（最初は、勝手にかけない側＝オフ） */ }
+    const first = !st.loaded; st.loaded = true;
+    if (got && on !== st.on) {
+      st.on = on; st.paused = false; clearTick(); st.phase = "idle"; st.why = "";
+      if (!first && st.host) { st.host.redraw(); st.host.toast(on ? "管理者がコールモードをオンにしました。結果を記録するか「飛ばす」と、3秒後に次の会社へ自動で発信します" : "管理者がコールモードをオフにしました。今までどおり「かける」を押して発信します"); }
+    }
+    paint();
   }
-  function save() {
-    // 続けて切り替えても最後の1回だけ送る
-    clearTimeout(st.saving);
-    st.saving = setTimeout(async () => {
-      try {
-        const r = await fetch(PREF, { method: "PUT", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ val: { on: st.on, sec: st.sec } }) });
-        if (!r.ok) throw new Error(String(r.status));
-      } catch { if (st.host) st.host.toast("コールモードの設定を保存できませんでした。この画面では効きますが、読み込み直すと元に戻ります"); }
-    }, 300);
-  }
+  const reload = () => { if (st.loaded && !document.hidden && Date.now() - st.loadedAt > 60000) load(); };
 
   // ---- いまの状況を host から集める ----
   function look(expectId) {
@@ -103,8 +104,7 @@
     const x = look(expectId); const why = blockWhy(x);
     if (why === null) { idle(); return; }
     if (why) { stop(why); return; }
-    st.leadId = x.lead.id; st.oneTap = oneTap; st.total = waitSec(st.sec, oneTap);
-    if (st.total <= 0) { fire(); return; }
+    st.leadId = x.lead.id; st.oneTap = oneTap; st.total = SEC;
     st.phase = "count"; st.why = ""; st.endAt = Date.now() + st.total * 1000; paint();
     st.tick = setInterval(() => { if (Date.now() >= st.endAt) fire(); else paintCount(); }, 100);
   }
@@ -127,12 +127,7 @@
   //   手で「かける」を押した → カウントダウンは終わり（自動でもう1回かけない）
   function dialed() { if (st.phase !== "idle") idle(); else paint(); }
 
-  // ---- 人の操作 ----
-  function setOn(v) {
-    st.on = !!v; st.paused = false; if (!st.on) clearTick(); st.phase = "idle"; st.why = ""; save(); paint();
-    if (st.host) { st.host.redraw(); st.host.toast(st.on ? `コールモードをオンにしました。結果を記録するか「飛ばす」と、${st.sec ? `${st.sec}秒後に` : "すぐ"}次の会社へ自動で発信します` : "コールモードをオフにしました。今までどおり「かける」を押して発信します"); }
-  }
-  function setSec(v) { const n = Number(v); if (!SECS.includes(n)) return; st.sec = n; save(); paint(); }
+  // ---- 人の操作（この画面でできるのは「休憩」と「再開」だけ。オン・オフは管理者がリスト管理で決める） ----
   // 「休憩」＝止める。もう一度押すと再開し、いま出ている会社から続ける
   function rest() {
     if (!st.on) return;
@@ -161,12 +156,10 @@
     const box = $("mccCm");
     if (box) {
       box.hidden = !h.callTab();
-      // 部品は今ある3種類の中のチップ（入／切）と選ぶ欄だけで作る（新しい見た目の部品を増やさない）。色だけで伝えないよう「オン・オフ」を文字でも出す
-      box.innerHTML = `<button type="button" class="mcc-chip" id="mccCmSw" aria-pressed="${st.on}" ${st.loaded ? "" : "disabled"} title="オンにすると、結果を記録するか「飛ばす」と、次の会社へ自動で発信します（本人ごとに覚えます）">${ICO.loop}コールモード：${st.on ? "オン" : "オフ"}</button>
-        ${st.on ? `<select class="mcc-sel mcc-cm-sec" id="mccCmSec" aria-label="自動で発信するまでの秒数" title="次の会社を出してから発信するまでの秒数">${SECS.map((s) => `<option value="${s}" ${s === st.sec ? "selected" : ""}>${s ? `${s}秒後に発信` : "すぐ発信"}</option>`).join("")}</select>
-        <button type="button" class="mcc-chip" id="mccCmRest" aria-pressed="${st.paused}" title="${st.paused ? "押すと、いま出ている会社から自動の発信を続けます" : "自動の発信を止めます。もう一度押すと再開します"}">${ICO.cup}${st.paused ? "休憩中（押すと再開）" : "休憩"}</button>` : ""}`;
-      const sw = $("mccCmSw"); if (sw) sw.addEventListener("click", () => setOn(!st.on));
-      const sc = $("mccCmSec"); if (sc) sc.addEventListener("change", () => setSec(sc.value));
+      // いまの状態は札（押せない物）で出す。オンのときだけ「休憩」のチップを添える。色だけで伝えないよう「オン・オフ」を文字でも出す
+      const tip = "オン・オフは、管理者がリスト管理の「メンバー別」で決めます（かける人はここでは変えられません）";
+      box.innerHTML = `<span class="mcc-badge mcc-cm-st${st.on ? " on" : ""}" id="mccCmSw" data-on="${st.on}" title="${tip}">${ICO.loop}コールモード：${st.loaded ? (st.on ? "オン" : "オフ") : "…"}</span>
+        ${st.on ? `<button type="button" class="mcc-chip" id="mccCmRest" aria-pressed="${st.paused}" title="${st.paused ? "押すと、いま出ている会社から自動の発信を続けます" : "自動の発信を止めます。もう一度押すと再開します"}">${ICO.cup}${st.paused ? "休憩中（押すと再開）" : "休憩"}</button>` : ""}`;
       const rs = $("mccCmRest"); if (rs) rs.addEventListener("click", rest);
     }
     paintSlot();
@@ -203,6 +196,7 @@
     if (st.host) return; st.host = host;
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("focus", reload); document.addEventListener("visibilitychange", reload);
     paint(); load();
   }
 
@@ -212,7 +206,7 @@
     // 記録に残す値：0＝オフ／1＝オンで手で発信／2＝オンで自動で発信（auto は mccall.js が発信の道で付ける）
     mark: (auto) => (st.on ? (auto ? 2 : 1) : 0),
     // 試験で確かめるための入口（画面からは使わない）
-    _t: { blockWhy, usablePhone, waitSec, state: () => { const d = st.host && st.host.lead(), f = st.host && st.host.form();
-      return { on: st.on, sec: st.sec, paused: st.paused, phase: st.phase, why: st.why, leadId: st.leadId, loaded: st.loaded, cur: d ? d.lead.id : 0, fresh: !!(st.host && st.host.fresh()), dialed: !!(f && f.dialed) }; } },
+    _t: { blockWhy, usablePhone, SEC, load, state: () => { const d = st.host && st.host.lead(), f = st.host && st.host.form();
+      return { on: st.on, paused: st.paused, phase: st.phase, why: st.why, leadId: st.leadId, loaded: st.loaded, cur: d ? d.lead.id : 0, fresh: !!(st.host && st.host.fresh()), dialed: !!(f && f.dialed) }; } },
   };
 })();

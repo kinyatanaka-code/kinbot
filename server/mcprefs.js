@@ -16,17 +16,19 @@ export function cleanCols(v) {
   }
   return out.length ? out : null;
 }
-// コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まるコールモード」）のオン・オフと、発信までの秒数。
-//   本人ごとに覚える。まだ選んでいない人は行が無い＝オフ・3秒（画面 public/mccm.js の既定と同じ）
-export const CALLMODE_SECS = [0, 3, 5, 10];
+// コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まるコールモード」）のオン・オフ。
+//   2026-12-06 福井さん（オーナー決定）：かける人は自分でオン・オフを変えられない。架電の管理者が、リスト管理のメンバー別から人ごとに決める。
+//   発信までの秒数は選ばせず3秒で固定（画面 public/mccm.js）。まだ決めていない人は行が無い＝オフ。
+//   置き場所はほかの「その人ごとの設定」と同じ mc_ui_prefs（who＝その人のメール）。だれがいつ変えたかは val の by・at と、mc_callmode_log に残す
 export function cleanCallMode(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const sec = Number(v.sec);
-  return { on: v.on === true, sec: CALLMODE_SECS.includes(sec) ? sec : 3 };
+  return { on: v.on === true };
 }
 const KEYS = { "bales-cols": cleanCols, callmode: cleanCallMode };
+// 本人が自分では変えられない設定（管理者だけが、下の専用の API から変える）
+const ADMIN_SET = { callmode: "コールモードのオン・オフは、管理者がリスト管理の「メンバー別」で決めます。変えたいときは管理者に頼んでください。" };
 
-export function registerMcPrefs(app, { guard, me, pool }) {
+export function registerMcPrefs(app, { guard, me, pool, isAdmin = () => false }) {
   const P = () => pool || dbPool();
   let _ready = null;
   const ready = () => (_ready ||= P().query(`CREATE TABLE IF NOT EXISTS mc_ui_prefs (who TEXT NOT NULL, key TEXT NOT NULL, val JSONB, updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (who, key))`).catch((e) => { _ready = null; throw e; }));
@@ -46,6 +48,7 @@ export function registerMcPrefs(app, { guard, me, pool }) {
   // 自分の設定を保存する。val が空（null・空の並び）なら行を消して、おすすめの並びに戻す
   app.put("/api/mccall/ui-prefs/:key", guard(async (req, res) => {
     const key = pick(req, res); if (!key) return;
+    if (ADMIN_SET[key]) return res.status(403).json({ error: ADMIN_SET[key] });
     const raw = req.body ? req.body.val : null;
     if (JSON.stringify(raw ?? null).length > 20000) return res.status(413).json({ error: "項目が多すぎます。表示する項目を減らしてから保存してください。" });
     const val = raw == null ? null : KEYS[key](raw);
@@ -55,5 +58,32 @@ export function registerMcPrefs(app, { guard, me, pool }) {
     else await P().query(`INSERT INTO mc_ui_prefs (who, key, val, updated_at) VALUES ($1, $2, $3::jsonb, now())
       ON CONFLICT (who, key) DO UPDATE SET val = EXCLUDED.val, updated_at = now()`, [me(req), key, JSON.stringify(val)]);
     res.json({ ok: true, key, val });
+  }));
+  // ---- コールモードのオン・オフ（管理者が人ごとに決める）----
+  //   読む：リスト管理のメンバー別に出すため、決めてある人の一覧を返す（だれでも見られる。変えた人・日時は管理者にだけ返す）
+  //   変える：架電の管理者だけ。変えるたびに mc_callmode_log に「だれの・オンかオフか・だれが・いつ」を1行足す（消さない）
+  let _logReady = null;
+  const logReady = () => (_logReady ||= P().query(`CREATE TABLE IF NOT EXISTS mc_callmode_log (id BIGSERIAL PRIMARY KEY, who TEXT NOT NULL, is_on BOOLEAN NOT NULL, by TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now())`).catch((e) => { _logReady = null; throw e; }));
+  app.get("/api/mccall/callmode/members", guard(async (req, res) => {
+    if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度開いてください。" });
+    await ready(); const admin = !!isAdmin(req);
+    const rows = (await P().query(`SELECT who, val, updated_at FROM mc_ui_prefs WHERE key='callmode'`)).rows;
+    const map = {};
+    for (const r of rows) { const v = r.val || {}; map[r.who] = admin ? { on: v.on === true, by: v.by || "", at: v.at || r.updated_at } : { on: v.on === true }; }
+    res.json({ ok: true, admin, map });
+  }));
+  app.post("/api/mccall/callmode/member", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "コールモードのオン・オフを変えられるのは、架電の管理者だけです。" });
+    if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度押してください。" });
+    const b = req.body || {}; const who = String(b.email || "").trim().toLowerCase().slice(0, 200);
+    if (!/^[^s@]+@[^s@]+$/.test(who)) return res.status(400).json({ error: "だれのコールモードかが分かりません（kinbot のアカウントのメールが要ります）。画面を読み直してください。" });
+    if (typeof b.on !== "boolean") return res.status(400).json({ error: "オンかオフかを選んでください。" });
+    await ready(); await logReady();
+    const val = { on: b.on, by: me(req), at: new Date().toISOString() };
+    await P().query(`INSERT INTO mc_ui_prefs (who, key, val, updated_at) VALUES ($1, 'callmode', $2::jsonb, now())
+      ON CONFLICT (who, key) DO UPDATE SET val = EXCLUDED.val, updated_at = now()`, [who, JSON.stringify(val)]);
+    await P().query(`INSERT INTO mc_callmode_log (who, is_on, by) VALUES ($1, $2, $3)`, [who, b.on, me(req)]);
+    console.log(`[mccall] コールモード：1人を${b.on ? "オン" : "オフ"}にしました（管理者の操作）`);   // だれの分かは mc_callmode_log に残す（ログにメールを出さない）
+    res.json({ ok: true, email: who, ...val });
   }));
 }

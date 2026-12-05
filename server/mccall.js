@@ -1690,7 +1690,7 @@ export function registerMcCall(app, deps) {
   registerMcCuts(app, { adminOnly, guard, isAdmin });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
-  registerMcPrefs(app, { guard, me });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
+  registerMcPrefs(app, { guard, me, isAdmin });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
   // リサイクルの2週間ルールと復活（2026-12-01 第2段。server/mcrecycle.js）
   const recycle = registerMcRecycle({ app, P, adminOnly, getSettings, saveSettings, whenMonthsSql, me });

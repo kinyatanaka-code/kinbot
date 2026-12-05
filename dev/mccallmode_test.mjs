@@ -1,8 +1,9 @@
 // コールモード（結果を入れたら次の会社に自動で発信）を、本物の画面で通す試験（2026-12-05 福井さん）
 //
 // 何を確かめるか：
-//   1. オン・オフ（既定はオフ・本人ごとに覚える・オフのときは今までどおり自動でかけない）
-//   2. カウントダウン → 自動で発信・Space で今すぐ・Esc で止める → 再開
+//   1. オン・オフ（既定はオフ・オフのときは今までどおり自動でかけない）と権限：
+//      かける人は架電画面でも API でも変えられない／架電の管理者がリスト管理のメンバー別から人ごとに変える／だれがいつ変えたかが残る
+//   2. カウントダウン（3秒で固定）→ 自動で発信・Space で今すぐ・Esc で止める → 再開
 //   3. 入力の要らない結果は、選んだら記録して次へ（取り消しの猶予つき・Z で取り消すとかけない）
 //   4. 必須の入力（お断りの理由・不在のいる時間・アポの日程）が残っているときは進まない
 //   5. 止まる場面ごと（電話番号なし・使えない番号・形のおかしい番号・アプローチ禁止・会社が尽きた・次を開けない・窓・別のタブ・休憩）
@@ -24,8 +25,10 @@ import pg from "pg";
 const BASE = process.env.MCCM_BASE || "http://localhost:8302";
 const PORT = Number(new URL(BASE).port || 8302);
 const PG_URL = process.env.MCCM_PG || `postgres://postgres@127.0.0.1:${PORT + 10000}/postgres?sslmode=disable`;
-const USER = { email: "intern1@demo.local", password: "demo-pass-1" };
+// 1回通すと、その人の今日の分を30社ほど使う。くり返すときは、別のデモの人で回す（MCCM_USER=intern4@demo.local など）か、デモを --reset で作り直す
+const USER = { email: process.env.MCCM_USER || "intern1@demo.local", password: "demo-pass-1" };
 const OTHER = { email: "intern2@demo.local", password: "demo-pass-1" };
+const ADMIN = { email: "kanri@demo.local", password: "demo-pass-1" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0; const ok = (name) => { pass++; console.log(`  ok  ${name}`); };
 
@@ -73,6 +76,9 @@ const st = (page) => page.evaluate(() => window.mcCallMode._t.state());
 const launches = (page) => page.evaluate(() => window.__launch.length);
 const lastLaunch = (page) => page.evaluate(() => window.__launch[window.__launch.length - 1] || "");
 const setPref = (ctx, val) => ctx.request.put(`${BASE}/api/mccall/ui-prefs/callmode`, { data: { val } });
+// 管理者として、1人のオン・オフを決める（リスト管理のメンバー別のスイッチが呼ぶ API）
+const setMode = (ctx, email, on) => ctx.request.post(`${BASE}/api/mccall/callmode/member`, { data: { email, on } });
+const modeMap = async (ctx) => (await ctx.request.get(`${BASE}/api/mccall/callmode/members`)).json();
 const getPref = async (ctx) => (await (await ctx.request.get(`${BASE}/api/mccall/ui-prefs/callmode`)).json()).val;
 // いまの会社に手で発信する（「かける」を押す）
 async function dial(page) { await page.click("#mccDial"); await page.waitForSelector("#mccRedial"); }
@@ -83,9 +89,9 @@ async function nextLead(page, prev) {
 }
 // 発信して「コールのみ」（数字キー 7）で記録し、次の会社が出るまで
 async function callAndRecord(page) { const a = (await st(page)).cur; await dial(page); await page.keyboard.press("7"); return nextLead(page, a); }
-async function setSec(page, sec) { await page.selectOption("#mccCmSec", String(sec)); assert.equal((await st(page)).sec, sec); }
 async function waitPhase(page, phase, timeout = 8000) { await page.waitForFunction((p) => window.mcCallMode._t.state().phase === p, phase, { timeout }); }
-async function waitLaunch(page, n, timeout = 12000) { await page.waitForFunction((k) => window.__launch.length >= k, n, { timeout }); }
+//   発信のあとは、発信ずみの表示に描き直されるまで待つ（描き直す前の結果の欄は、まだ選べないため）
+async function waitLaunch(page, n, timeout = 12000) { await page.waitForFunction((k) => window.__launch.length >= k, n, { timeout }); await page.waitForSelector("#mccRedial", { timeout: 5000 }); }
 
 try {
   // ---------- レポートの数え方（サーバーの中の計算だけ。画面も DB も使わない） ----------
@@ -102,28 +108,32 @@ try {
   // ---------- 0. 画面を触らずに決まるところ（かけてよいか・秒数） ----------
   {
     const { ctx, page } = await session(USER);
-    await setPref(ctx, { on: false, sec: 3 }); await hook(page); await openCall(page);
+    const admin = await session(ADMIN);
+    assert.equal((await setMode(admin.ctx, USER.email, false)).ok(), true, "管理者は人ごとにオン・オフを決められる");
+    await hook(page); await openCall(page);
     const r = await page.evaluate(() => {
-      const { blockWhy, usablePhone, waitSec } = window.mcCallMode._t;
+      const { blockWhy, usablePhone, SEC } = window.mcCallMode._t;
       const base = { visible: true, hidden: false, dialog: false, lead: { id: 5, ban: false, dup: false, phones: [{ number: "03-0123-4567", invalid: false }] }, fresh: true, expectId: 5, dialed: false, inbound: false, phone: "03-0123-4567", emptyWhy: "今日の分をかけ終わりました" };
       const w = (o) => blockWhy({ ...base, ...o });
       return { go: w({}), dialed: w({ dialed: true }), noLead: w({ lead: null }), other: w({ expectId: 6 }), stale: w({ fresh: false }), ban: w({ lead: { ...base.lead, ban: true } }), dup: w({ lead: { ...base.lead, dup: true } }),
         inbound: w({ inbound: true }), noPhone: w({ phone: "" }), invalid: w({ lead: { ...base.lead, phones: [{ number: "03-0123-4567", invalid: true }] } }), shape: w({ phone: "12345" }), dialog: w({ dialog: true }), away: w({ visible: false }), hidden: w({ hidden: true }),
-        phones: ["03-0123-4567", "０３ー０１２３ー４５６７", "090-0000-0000", "0120-000-000", "+81-3-0123-4567", "12345", "", "abc"].map(usablePhone), waits: [waitSec(0, false), waitSec(0, true), waitSec(5, true), waitSec(10, false)] };
+        phones: ["03-0123-4567", "０３ー０１２３ー４５６７", "090-0000-0000", "0120-000-000", "+81-3-0123-4567", "12345", "", "abc"].map(usablePhone), sec: SEC };
     });
     assert.equal(r.go, ""); assert.equal(r.dialed, null);
     assert.equal(r.noLead, "今日の分をかけ終わりました");
     for (const [k, word] of [["other", "開けなかった"], ["stale", "開けなかった"], ["ban", "アプローチ禁止"], ["dup", "重複"], ["inbound", "折り返し"], ["noPhone", "電話番号が無い"], ["invalid", "使えない番号"], ["shape", "形が正しくない"], ["dialog", "窓"], ["away", "見ていなかった"], ["hidden", "見ていなかった"]])
       assert.ok(String(r[k]).includes(word), `止まる理由（${k}）に「${word}」が入ること：${r[k]}`);
     assert.deepEqual(r.phones, [true, true, true, true, true, false, false, false]);
-    assert.deepEqual(r.waits, [0, 3, 5, 10]);
-    ok("かけてよいかの判定（止まる理由11通り）・電話番号の形・取り消しの猶予の秒数");
+    assert.equal(r.sec, 3, "発信までの秒数は3秒で固定");
+    ok("かけてよいかの判定（止まる理由11通り）・電話番号の形・秒数は3秒で固定");
 
     // ---------- 1. オン・オフ ----------
     let s = await st(page);
     assert.equal(s.on, false, "既定はオフ");
-    assert.equal(await page.getAttribute("#mccCmSw", "aria-pressed"), "false");
-    assert.equal(await page.locator("#mccCmSec").count(), 0, "オフのときは秒数・休憩を出さない");
+    assert.equal(await page.getAttribute("#mccCmSw", "data-on"), "false");
+    assert.ok((await page.textContent("#mccCmSw")).includes("コールモード：オフ"), "いまの状態を出す");
+    assert.equal(await page.locator("#mccCmSec").count(), 0, "秒数は選ばせない");
+    assert.equal(await page.locator("#mccCmRest").count(), 0, "オフのときは休憩を出さない");
     // オフ：記録しても自動ではかけない（今までどおり）
     let cur = await callAndRecord(page);
     assert.equal(await launches(page), 1);
@@ -137,25 +147,40 @@ try {
     await page.keyboard.press("Enter"); cur = await nextLead(page, cur);
     ok("オフ：既定はオフ・記録しても自動でかけない・プルダウンは選んだだけでは記録しない");
 
-    await page.click("#mccCmSw");
-    s = await st(page); assert.equal(s.on, true);
-    assert.equal(await page.getAttribute("#mccCmSw", "aria-pressed"), "true");
-    assert.equal(await page.locator("#mccCmSec").count(), 1); assert.equal(await page.locator("#mccCmRest").count(), 1);
+    // ---- 権限：かける人は変えられない ----
+    assert.equal(await page.evaluate(() => document.getElementById("mccCmSw").tagName), "SPAN", "状態は押せない札で出す（ボタンにしない）");
+    await page.click("#mccCmSw"); await sleep(600);
+    assert.equal((await st(page)).on, false, "かける人が架電画面の札を押しても、オンにならない");
+    { const r1 = await setPref(ctx, { on: true }); assert.equal(r1.status(), 403, "かける人は、自分の設定の API でもオンにできない");
+      assert.ok((await r1.json()).error.includes("管理者"), "断るときは、だれに頼めばよいかを返す");
+      const r2 = await setMode(ctx, USER.email, true); assert.equal(r2.status(), 403, "かける人は、管理者用の API でもオンにできない");
+      const r3 = await setMode(ctx, OTHER.email, true); assert.equal(r3.status(), 403, "かける人は、ほかの人のオン・オフも変えられない"); }
+    assert.equal((await getPref(ctx)).on, false, "断られたあとも、オフのまま");
+    ok("権限：かける人は、架電画面でも API でもオン・オフを変えられない（403・だれに頼むかを返す）");
+
+    // ---- 管理者がオンにする → かける人の画面は、戻ってきたとき（読み直し）から効く ----
+    { const bad = await setMode(admin.ctx, "", true); assert.equal(bad.status(), 400, "だれの分かが無いときは断る");
+      const bad2 = await admin.ctx.request.post(`${BASE}/api/mccall/callmode/member`, { data: { email: USER.email, on: "yes" } }); assert.equal(bad2.status(), 400, "オンかオフか分からないときは断る"); }
+    assert.equal((await setMode(admin.ctx, USER.email, true)).ok(), true);
+    { const m = await modeMap(admin.ctx); assert.equal(m.admin, true); const x = m.map[USER.email];
+      assert.equal(x.on, true); assert.equal(x.by, ADMIN.email, "だれが変えたかが残る"); assert.ok(Date.now() - Date.parse(x.at) < 60000, "いつ変えたかが残る");
+      const mine = await modeMap(ctx); assert.equal(mine.admin, false); assert.equal(mine.map[USER.email].on, true); assert.equal(mine.map[USER.email].by, undefined, "かける人には、変えた人を返さない"); }
+    await page.evaluate(() => window.mcCallMode._t.load());   // 画面に戻ってきたときと同じ読み直し
+    s = await st(page); assert.equal(s.on, true, "管理者がオンにすると、かける人の画面がオンになる");
+    assert.ok((await page.textContent("#mccCmSw")).includes("コールモード：オン")); assert.equal(await page.getAttribute("#mccCmSw", "data-on"), "true");
+    assert.ok((await page.textContent(".mcc-toast")).includes("管理者がコールモードをオンにしました"), "途中で切り替わったら、黙って変えずに知らせる");
+    assert.equal(await page.locator("#mccCmRest").count(), 1, "オンのときは「休憩」を出す"); assert.equal(await page.locator("#mccCmSec").count(), 0);
     await sleep(3500);
-    assert.equal(await launches(page), 2, "オンにしただけでは発信しない（最初の1本は手でかける）");
-    await setSec(page, 5); await sleep(700);
-    assert.deepEqual(await getPref(ctx), { on: true, sec: 5 }, "オン・オフと秒数をサーバーに覚える");
+    assert.equal(await launches(page), 2, "オンになっただけでは発信しない（最初の1本は手でかける）");
     await openCall(page);
-    s = await st(page); assert.equal(s.on, true, "読み込み直してもオンのまま"); assert.equal(s.sec, 5);
+    s = await st(page); assert.equal(s.on, true, "読み込み直してもオンのまま");
     await sleep(2500); assert.equal(await launches(page), 0, "読み込み直した直後は自動でかけない");
-    // 知らない秒数は3秒に寄せる
-    assert.deepEqual((await (await setPref(ctx, { on: true, sec: 7 })).json()).val, { on: true, sec: 3 });
-    // ほかの人には効かない（本人ごと）
-    { const o = await session(OTHER); assert.equal(await getPref(o.ctx), null, "ほかの人の設定は空（オフ）のまま"); await o.ctx.close(); }
-    ok("オン：切り替え・秒数を本人ごとに覚える・読み込み直しても残る・オンにしただけではかけない");
+    // ほかの人には効かない（人ごと）
+    { const o = await session(OTHER); const v = await getPref(o.ctx); assert.ok(!v || v.on !== true, "ほかの人はオフのまま"); await o.ctx.close(); }
+    ok("管理者がオンにする：その人だけオンになる・だれがいつ変えたかが残る・読み込み直しても残る・オンになっただけではかけない");
 
     // ---------- 2. カウントダウン・Space・Esc ----------
-    await openCall(page); await setSec(page, 3); cur = (await st(page)).cur;
+    await openCall(page); cur = (await st(page)).cur;
     let n0 = await launches(page);
     await page.click("#mccDial"); await page.waitForSelector("#mccRedial"); n0++;
     const tRec = Date.now(); await page.keyboard.press("Enter").catch(() => {});   // 結果を選んでいないので何も起きない
@@ -188,13 +213,13 @@ try {
     ok("Esc：カウントダウンを止める → 理由を出す →「再開」で続きからかける");
 
     // ---------- 3. 入力の要らない結果はワンタップで記録（取り消しの猶予つき） ----------
-    await setSec(page, 0);
+    await page.waitForSelector("#mccRedial");   // 発信ずみの表示に描き直されてから結果を選ぶ
     const tTap = Date.now(); await page.selectOption("#mccRes", "none:no_answer");   // プルダウンで選ぶだけ
     cur = await nextLead(page, cur); await waitPhase(page, "count");
     assert.ok((await page.textContent(".mcc-cmline.count")).includes("取り消す"), "ワンタップの記録のあとは、取り消せることを出す");
     await waitLaunch(page, n0 + 4);
-    assert.ok(Date.now() - tTap >= 2500, "0秒の設定でも、ワンタップで記録した直後は3秒の猶予を待つ");
-    ok("ワンタップ：プルダウンで「コールのみ」を選ぶだけで記録して次へ・0秒でも3秒の猶予");
+    assert.ok(Date.now() - tTap >= 2500, "ワンタップで記録した直後は、3秒の猶予を待ってから発信する");
+    ok("ワンタップ：プルダウンで「コールのみ」を選ぶだけで記録して次へ・取り消しの猶予3秒");
 
     const before = cur;
     await page.selectOption("#mccRes", "none:invalid"); cur = await nextLead(page, cur); await waitPhase(page, "count");
@@ -206,13 +231,11 @@ try {
     cur = before;
     ok("取り消し：猶予のあいだに Z で取り消すと、元の会社に戻り、自動の発信もしない");
 
-    // 0秒：「記録して次へ」「飛ばす」はすぐ発信
-    await page.keyboard.press("s"); cur = await nextLead(page, cur);   // 取り消した会社は飛ばす
-    await waitLaunch(page, n0 + 5, 3000);
-    ok("飛ばす（0秒）：次の会社へ進んで、すぐ発信");
+    { const tS = Date.now(); await page.keyboard.press("s"); cur = await nextLead(page, cur);   // 取り消した会社は飛ばす
+      await waitLaunch(page, n0 + 5); assert.ok(Date.now() - tS >= 2500, "「飛ばす」のあとも3秒待ってから発信する"); }
+    ok("飛ばす：次の会社へ進んで、3秒後に発信");
 
     // ---------- 4. 必須の入力が残っているときは進まない ----------
-    await setSec(page, 3);
     await page.selectOption("#mccRes", "person:reject"); await sleep(600);   // お断り → 理由が要る
     assert.equal((await st(page)).cur, cur, "お断りは、理由を選ぶまで記録しない");
     assert.equal(await page.isDisabled("#mccRec"), true, "理由を選ぶまで「記録して次へ」は押せない");
@@ -266,7 +289,7 @@ try {
     await openCall(page); cur = (await st(page)).cur; n0 = 0;   // 開けなかったあとは読み込み直す（画面の案内どおり）
 
     // 窓を開いている・別のタブを見ている：カウントダウンが終わっても発信しない
-    await setSec(page, 3); cur = await callAndRecord(page); await waitPhase(page, "count");
+    cur = await callAndRecord(page); await waitPhase(page, "count");
     await page.keyboard.press("?"); await page.waitForSelector(".mcc-dlg");
     await waitPhase(page, "stop"); await sleep(1500);
     assert.equal(await launches(page), 1, "窓を開いている間は自動でかけない");
@@ -354,7 +377,51 @@ try {
     assert.ok(/コールモード あり：1時間あたり [\d.]+コール・間隔の中央値 \d+:\d\d/.test(line) && line.includes("なし："), `レポートに1行出る：${line}`);
     ok(`レポート：「${line.trim()}」`);
 
-    await setPref(ctx, { on: false, sec: 3 });   // 次に試す人のためにオフへ戻す
+    // ---------- 9. 管理者がオフに戻す → かける人の画面はオフになり、カウントダウンも止まる ----------
+    await page.click('#mccTabs [data-t="call"]');
+    assert.equal((await setMode(admin.ctx, USER.email, false)).ok(), true);
+    await page.evaluate(() => window.mcCallMode._t.load());
+    s = await st(page); assert.equal(s.on, false); assert.ok((await page.textContent("#mccCmSw")).includes("コールモード：オフ"));
+    assert.ok((await page.textContent(".mcc-toast")).includes("管理者がコールモードをオフにしました"));
+    assert.equal(await page.locator("#mccCmRest").count(), 0);
+    ok("管理者がオフに戻す：かける人の画面がオフになり、知らせが出る");
+
+    // ---------- 10. リスト管理のメンバー別：管理者だけがスイッチで変えられる・変えた記録が残る ----------
+    {
+      const ap = admin.page; await ap.bringToFront();   // 裏に回っているページは描く合図が来ないので、前に出してから開く
+      await ap.goto(`${BASE}/mochica.html#list`);
+      await ap.waitForFunction(() => [...document.querySelectorAll("[data-cmm]")].some((x) => /コールモード：(オン|オフ)/.test(x.textContent)), null, { timeout: 60000 });
+      const before = await ap.evaluate(() => ({ cards: document.querySelectorAll("[data-mem]").length, lines: document.querySelectorAll("[data-cmm]").length, sw: document.querySelectorAll("[data-cmm].on").length }));
+      assert.ok(before.lines >= 1 && before.sw >= 1, `メンバーのカードにコールモードの行が出て、管理者は押せる：${JSON.stringify(before)}`);
+      const m0 = (await modeMap(admin.ctx)).map;
+      const sw = ap.locator("[data-cmm].on").first(); assert.ok((await sw.textContent()).includes("コールモード：オフ"));
+      await sw.click(); await ap.waitForSelector(".bl-sheet input[name=cmm]");
+      assert.equal(await ap.evaluate(() => document.querySelector(".bl-sheet input[name=cmm]:checked").value), "off");
+      await ap.click('.bl-sheet label:has(input[name=cmm][value="on"])'); await ap.click(".bl-sheet [data-cmsave]");
+      await ap.waitForSelector(".bl-sheet", { state: "detached" });
+      assert.ok((await sw.textContent()).includes("コールモード：オン"), "保存すると、カードの表示がオンに変わる");
+      const m1 = (await modeMap(admin.ctx)).map; const turned = Object.keys(m1).filter((e) => m1[e].on && !(m0[e] && m0[e].on));
+      assert.equal(turned.length, 1, "押した1人だけがオンになる"); assert.equal(m1[turned[0]].by, ADMIN.email);
+      await sw.click(); await ap.waitForSelector(".bl-sheet input[name=cmm]");
+      assert.ok((await ap.textContent(".bl-sheet")).includes("最後に変えた人"), "だれがいつ変えたかを出す");
+      await ap.click('.bl-sheet label:has(input[name=cmm][value="off"])'); await ap.click(".bl-sheet [data-cmsave]");
+      await ap.waitForSelector(".bl-sheet", { state: "detached" });
+      assert.ok((await sw.textContent()).includes("コールモード：オフ")); assert.equal((await modeMap(admin.ctx)).map[turned[0]].on, false);
+      assert.equal(await ap.evaluate(() => document.querySelectorAll("[data-mem]").length), before.cards, "メンバーのカードの数は変わらない");
+      // 変えた記録（だれの・オンかオフか・だれが・いつ）が1行ずつ残る
+      const db2 = new pg.Client({ connectionString: PG_URL }); await db2.connect();
+      const lg = (await db2.query(`SELECT who, is_on, by FROM mc_callmode_log WHERE at >= $1 ORDER BY id`, [t0])).rows; await db2.end();
+      assert.ok(lg.length >= 5 && lg.every((x) => x.by === ADMIN.email), `変えた記録が残る（${lg.length}行）`);
+      assert.deepEqual(lg.filter((x) => x.who === turned[0]).map((x) => x.is_on).slice(-2), [true, false]);
+      ok(`リスト管理のメンバー別：管理者がスイッチでオン・オフを変えられる・変えた記録が ${lg.length} 行残る`);
+      // かける人がリスト管理を開いても、押せる形にならない
+      const o = await session(OTHER); await o.page.bringToFront(); await o.page.goto(`${BASE}/mochica.html#list`);
+      const seen = await o.page.waitForFunction(() => [...document.querySelectorAll("[data-cmm]")].some((x) => /コールモード：/.test(x.textContent) && !/…/.test(x.textContent)), null, { timeout: 20000 }).then(() => true).catch(() => false);
+      if (seen) assert.equal(await o.page.locator("[data-cmm].on").count(), 0, "かける人には、リスト管理でも押せる形で出さない");
+      ok(seen ? "リスト管理：かける人には状態だけ（押せない）" : "リスト管理：かける人にはメンバー別が出ない（押せる所が無い）");
+      await o.ctx.close();
+    }
+    await admin.ctx.close();
     await ctx.close();
   }
   console.log(`\nコールモードの試験：${pass} 件すべて通りました`);

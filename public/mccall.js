@@ -2897,7 +2897,7 @@
       <dt><kbd>T</kbd></dt><dd>担当者につながった（トークが担当者向けに変わり、日程の候補が出る）</dd>
       <dt><kbd>S</kbd></dt><dd>この企業を飛ばす（このタブを閉じるまで再表示しない。発信する前だけ）</dd><dt><kbd>Z</kbd></dt><dd>いま記録したものを元に戻す</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>メモを書いている途中でも記録する</dd><dt><kbd>Esc</kbd></dt><dd>入力欄から出る・窓を閉じる</dd>
-      <dt><kbd>Space</kbd>・<kbd>Esc</kbd></dt><dd>コールモードのカウントダウン中：Space で今すぐかける・Esc で止める（右上の「コールモード」をオンにしたときだけ）</dd>
+      <dt><kbd>Space</kbd>・<kbd>Esc</kbd></dt><dd>コールモードのカウントダウン中：Space で今すぐかける・Esc で止める（右上が「コールモード：オン」の人だけ。オン・オフは管理者がリスト管理で決める）</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></dt><dd>電話を切る（Zoom のキー。Zoom の設定で「グローバル」にしておくと、MOCHICALL を開いたまま切れる）</dd></dl></div>`);
   }
   // 電話を切る（2026-12-02 森さん「電話切るボタンほしい」）。
