@@ -14,6 +14,7 @@
 //   4. 折り返しの着信（mc_inbound）：Zoom Phone の着信の知らせを受け、その会社の架電画面を着信した人の画面に出す。
 import { dbPool } from "./db.js";
 import { analyzeMcCallRecording } from "./analyzer.js";
+import { schedPump } from "./mcsched.js";
 import { researchMcLeadFree } from "./mcresearch.js";
 import { leadCorporateNumber } from "./mccorporate.js";
 import { CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企業調査は AI を使わず Web 検索・gBizINFO で（2026-11-20 福井さん）
@@ -351,5 +352,7 @@ export function startPlayPumps() {
   if (_started) return; _started = true;
   setInterval(() => researchPump().catch(() => {}), 60e3);
   setInterval(() => recPump().catch(() => {}), 3 * 60e3);
+  // 日程打診の判定（担当者と話せた電話の文字起こしを読む。mcsched.js）。録音が結びつく recPump の後に回す
+  setInterval(() => schedPump().catch(() => {}), 3 * 60e3);
   setTimeout(() => { researchPump().catch(() => {}); recPump().catch(() => {}); }, 20e3);
 }

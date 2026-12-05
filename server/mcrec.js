@@ -65,6 +65,39 @@ export function parseTranscript(buf) {
   return raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const m = l.match(/^([^:：]{1,40})[:：]\s*(.+)$/); return m ? { who: m[1], text: m[2], t: null } : { who: "", text: l, t: null }; });
 }
 
+// Zoom のダウンロード先（録音・文字起こし）。覚えていなければ、記録した日の前後1日の録音一覧から探して覚える
+async function files(g) {
+  const f = g.rec.files;
+  if (f && (f.downloadUrl || f.transcriptUrl) && (f.transcriptUrl || Date.now() - new Date(f.at || 0).getTime() > 6 * 3600e3 || Date.now() - new Date(g.created_at).getTime() > 2 * 86400e3)) return f;
+  if (!zoomPhoneConfigured()) return null;
+  const at = new Date(g.created_at).getTime();
+  const recs = await zoomPhoneRecordings({ from: day(at - 86400e3), to: day(Math.min(Date.now(), at + 86400e3)), max: 3000 });
+  const r = recs.find((x) => x.id === g.rec.recId);
+  if (!r) return null;
+  const nf = { downloadUrl: r.downloadUrl, transcriptUrl: r.transcriptUrl, at: new Date().toISOString() };
+  await P().query(`UPDATE mc_call_logs SET rec = rec || jsonb_build_object('files', $2::jsonb) WHERE id=$1`, [g.id, JSON.stringify(nf)]).catch(() => {});
+  g.rec.files = nf;
+  return nf;
+}
+
+// 文字起こしの行を返す（控えがあれば控え、無ければ Zoom から読んで控える）。{ lines, missing }。
+//   missing＝Zoom に文字起こしが無い・読めなかった。日程打診の判定（mcsched.js）とこの画面の両方が使う
+export async function transcriptLinesOf(g) {
+  if (g.transcript && g.transcript.v === TR_V && Array.isArray(g.transcript.lines)) return { lines: g.transcript.lines, missing: false };
+  if (!zoomPhoneConfigured() || !(g.rec && g.rec.recId)) return { lines: [], missing: true };
+  // 録音一覧の URL → 文字起こしの API の順に読む。一覧に URL が無くても API では読めることが多い（前はここで「ありません」と出ていた）
+  const f = await files(g).catch(() => null);
+  let tr = null;
+  for (const url of [f && f.transcriptUrl, trApi(g.rec.recId)].filter(Boolean)) {
+    try { tr = await zoomDownload(url); if (tr.buf && tr.buf.length) break; tr = null; }
+    catch (e) { if (!/ 404/.test(e.message)) console.error("[mcrec] 文字起こし", g.id, e.message); tr = null; }
+  }
+  if (!tr) return { lines: [], missing: true };
+  const lines = parseTranscript(tr.buf).slice(0, 2000).map((x) => ({ who: x.who.slice(0, 60), text: x.text.slice(0, 2000), t: x.t == null ? null : Math.round(x.t * 10) / 10 }));
+  if (lines.length) await P().query(`UPDATE mc_call_logs SET transcript=$2 WHERE id=$1`, [g.id, JSON.stringify({ v: TR_V, lines, at: new Date().toISOString() })]).catch(() => {});
+  return { lines, missing: false };
+}
+
 export function registerMcRec(app, { guard, isAdmin, me, viewerOf = null }) {
   // その記録を見てよいか。見られないときは理由の文を返す
   //   過去の履歴を伏せるリストでは、伏せる相手にはかけた本人の分と、そのアポの担当 FS の分だけ（決まりは mcblind.js）
@@ -77,21 +110,6 @@ export function registerMcRec(app, { guard, isAdmin, me, viewerOf = null }) {
     if (!(g.rec && g.rec.recId)) return { g, why: g.rec && g.rec.status === "none" ? "この通話の録音は見つかりませんでした（Zoom Phone の録音が無い通話です）" : "録音はまだ結びついていません。記録してから5分ほどで聞けるようになります" };
     return { g };
   }
-  // Zoom のダウンロード先（録音・文字起こし）。覚えていなければ、記録した日の前後1日の録音一覧から探して覚える
-  async function files(g) {
-    const f = g.rec.files;
-    if (f && (f.downloadUrl || f.transcriptUrl) && (f.transcriptUrl || Date.now() - new Date(f.at || 0).getTime() > 6 * 3600e3 || Date.now() - new Date(g.created_at).getTime() > 2 * 86400e3)) return f;
-    if (!zoomPhoneConfigured()) return null;
-    const at = new Date(g.created_at).getTime();
-    const recs = await zoomPhoneRecordings({ from: day(at - 86400e3), to: day(Math.min(Date.now(), at + 86400e3)), max: 3000 });
-    const r = recs.find((x) => x.id === g.rec.recId);
-    if (!r) return null;
-    const nf = { downloadUrl: r.downloadUrl, transcriptUrl: r.transcriptUrl, at: new Date().toISOString() };
-    await P().query(`UPDATE mc_call_logs SET rec = rec || jsonb_build_object('files', $2::jsonb) WHERE id=$1`, [g.id, JSON.stringify(nf)]).catch(() => {});
-    g.rec.files = nf;
-    return nf;
-  }
-
   const audioCache = new Map();   // 記録の番号 -> { buf, contentType }（最近の10件。再生の途中読み込みで何度も Zoom を呼ばないように）
   app.get("/api/mccall/logs/:id/audio", guard(async (req, res) => {
     const { g, why } = await load(req);
@@ -137,16 +155,8 @@ export function registerMcRec(app, { guard, isAdmin, me, viewerOf = null }) {
     if (!zoomPhoneConfigured()) return res.json({ ok: true, lines: [], duration, note: "Zoom Phone の連携が設定されていないので、文字起こしを読めません（録音も聞けません）" });
     const fresh = Date.now() - new Date(g.created_at).getTime() < 86400e3;
     const notYet = fresh ? "Zoom の文字起こしがまだできていません。少し時間をおいて開き直してください" : "この通話には Zoom の文字起こしがありません（録音だけ聞けます）";
-    // 録音一覧の URL → 文字起こしの API の順に読む。一覧に URL が無くても API では読めることが多い（前はここで「ありません」と出ていた）
-    const f = await files(g).catch(() => null);
-    let tr = null;
-    for (const url of [f && f.transcriptUrl, trApi(g.rec.recId)].filter(Boolean)) {
-      try { tr = await zoomDownload(url); if (tr.buf && tr.buf.length) break; tr = null; }
-      catch (e) { if (!/ 404/.test(e.message)) console.error("[mcrec] 文字起こし", g.id, e.message); tr = null; }
-    }
-    if (!tr) return res.json({ ok: true, lines: [], duration, note: notYet });
-    const lines = parseTranscript(tr.buf).slice(0, 2000).map((x) => ({ who: x.who.slice(0, 60), text: x.text.slice(0, 2000), t: x.t == null ? null : Math.round(x.t * 10) / 10 }));
-    if (lines.length) await P().query(`UPDATE mc_call_logs SET transcript=$2 WHERE id=$1`, [g.id, JSON.stringify({ v: TR_V, lines, at: new Date().toISOString() })]).catch(() => {});
+    const { lines, missing } = await transcriptLinesOf(g);
+    if (missing) return res.json({ ok: true, lines: [], duration, note: notYet });
     res.json({ ok: true, lines, duration, note: lines.length ? "" : "文字起こしの中身が空でした（ほとんど話していない通話です）" });
   }));
 }

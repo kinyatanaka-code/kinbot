@@ -120,7 +120,13 @@ export function classifyLog(log) {
   const when = String(h.when || "").trim(), need = String(h.need || "").trim();
   // 聞いたこと（hearing）から足した項目は「未定」でも時期に数えてしまうので、ホットは hearing の値そのものとメモの言葉だけで見る
   const hot = reached && ((!!when && when !== "未定" && !!need) || isHotDims(c.dims));
-  return { status, reached, dims: [...dims], reasons, schedule: c.schedule || log.outcome === "apo" || !!log.apo_at, hot };
+  // 日程打診：通話の文字起こしで判定した結果（mcsched.js が rec.sched に残す）があればそれを正にする（2026-12-06 福井さん「通話内容から精緻に」）。
+  //   メモには打診したかがほぼ書かれず、メモの言葉で数えるとアポを取れた電話とほぼ同じ数になっていたため。
+  //   判定が無い記録（録音なし・判定待ち）だけ、これまでどおりメモの言葉で数える。アポを取れた記録は打診したに決まっている
+  const sc = log.rec && log.rec.sched;
+  const byCall = !!sc && typeof sc.asked === "boolean";
+  const schedule = log.outcome === "apo" || !!log.apo_at || (byCall ? sc.asked : c.schedule);
+  return { status, reached, dims: [...dims], reasons, schedule, schedSrc: byCall ? "call" : "memo", hot };
 }
 
 // ───────── Zoom の発信とメモの突き合わせ ─────────
@@ -168,7 +174,7 @@ export function recordRows(matched, memos) {
 const MIN2 = 120;
 function blank() {
   // calls＝記録したコール（画面の「コール数」）・zoom＝Zoom の発信（記録率の分母）・matched＝記録と Zoom が結び付いた数
-  return { calls: 0, zoom: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0,
+  return { calls: 0, zoom: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0, rSchedCall: 0,
     talkSec: 0, status: {}, dims: {}, reasons: {}, refusals: 0, durBins: [0, 0, 0, 0, 0], src: { bales: 0, mochicall: 0 } };
 }
 const DUR_BINS = [60, 120, 180, 300];   // 〜1分・1〜2分・2〜3分・3〜5分・5分〜
@@ -188,6 +194,7 @@ function add(a, r) {
   if (long && hear) a.r2Hear++; if (long && c.schedule) a.r2Sched++;
   if (short && hear) a.rU2Hear++; if (short && c.schedule) a.rU2Sched++;
   if (hear && c.schedule) a.rHearSched++;
+  if (c.schedSrc === "call") a.rSchedCall++;   // 日程打診を通話の中身で判定できた数（残りはメモの言葉）
   for (const d of c.dims) a.dims[d] = (a.dims[d] || 0) + 1;
   if (c.status === "断り") { a.refusals++; for (const k of c.reasons) a.reasons[k] = (a.reasons[k] || 0) + 1; }
 }
@@ -254,14 +261,15 @@ export async function loadCallAna(deps, { from, to }) {
 
   // ③ MOCHICALL の記録（元に戻したものは除く）
   try {
-    const rs = (await P.query(`SELECT id, caller, phone, reach, outcome, reason, memo, hearing, apo_at, created_at FROM mc_call_logs
+    const rs = (await P.query(`SELECT id, caller, phone, reach, outcome, reason, memo, hearing, apo_at, rec, created_at FROM mc_call_logs
       WHERE created_at >= $1 AND created_at < $2 AND NOT undone AND biz = 'MOCHICA'`, [new Date(fromMs), new Date(toMs)])).rows;
     let n = 0;
     const personOf = deps.callerPerson || (async () => "");
     const who = new Map();
     for (const e of new Set(rs.map((r) => String(r.caller || "").toLowerCase()))) who.set(e, await personOf(e).catch(() => ""));
     for (const r of rs) { const k = telKey(r.phone); if (k) n++; memos.push({ id: "m" + r.id, t: new Date(r.created_at).getTime(), phones: k ? [k] : [], who: "", person: who.get(String(r.caller || "").toLowerCase()) || "", src: "mochicall", c: classifyLog(r) }); }
-    sources["MOCHICALL の記録"] = { status: "ok", note: `記録 ${rs.length}件（番号あり ${n}件）` };
+    const person = rs.filter((r) => r.reach === "person"), judged = person.filter((r) => r.rec && r.rec.sched && typeof r.rec.sched.asked === "boolean").length;
+    sources["MOCHICALL の記録"] = { status: "ok", note: `記録 ${rs.length}件（番号あり ${n}件）。担当者と話せた ${person.length}件のうち、日程打診を通話の文字起こしで判定済み ${judged}件` };
   } catch (e) { sources["MOCHICALL の記録"] = { status: "ng", note: "MOCHICALL の記録を読めませんでした：" + e.message }; }
 
   const authors = new Set(memos.filter((m) => m.src === "bales").map((m) => nz(m.who)).filter(Boolean));
@@ -285,7 +293,7 @@ export async function loadCallAna(deps, { from, to }) {
       "コール数＝MOCHICALL・Bales に記録したコール（1記録＝1コール）。Zoom Phone の発信は記録率（記録÷発信）を出すためだけに使い、記録の無い発信は数えません。",
       "担当者接続＝記録で担当者と話せたと分かったコール（MOCHICALL は「担当者と話せた」、Bales は断り・前向き・採用の中身が書かれたメモ）。",
       "ホットリスト化＝担当者と話せて、検討時期と採用ニーズ（採用の対象・人数・課題のどれか）を聞けた（MOCHICALL は聞いたことの「検討時期」「採用ニーズ」も見る）。",
-      "ヒアリング＝採用の中身（卒年・人数・時期・課題・媒体・ATS・予算・決裁・競合・採用状況）を1つでも書けた。深い＝3つ以上。日程打診＝打診・候補日・ご都合・アポ獲得などの言葉、または MOCHICALL のアポ獲得。",
+      "ヒアリング＝採用の中身（卒年・人数・時期・課題・媒体・ATS・予算・決裁・競合・採用状況）を1つでも書けた。深い＝3つ以上。日程打診＝架電者が商談・打ち合わせの日程を持ちかけた（取れたかは問わない。かけ直しの時間を聞いただけは含めない）。MOCHICALL は通話の文字起こしを AI が読んで判定し、録音の無い記録と Bales のメモだけ、打診・候補日・ご都合などの言葉で数えます。アポ獲得は打診に数えます。",
       "2分以上トーク＝担当者と話せたコールのうち、Zoom の通話が2分以上。記録と Zoom は同じ番号への「発信の2分前〜通話終了の30分後」で結び付けます（結び付かない記録は長さが分からないので数えません）。",
       "判定は言葉の一覧によるもので、人の確認はしていません。",
     ] };

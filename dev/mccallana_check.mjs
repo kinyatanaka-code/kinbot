@@ -37,6 +37,13 @@ eq("記録：聞いたことは項目", classifyLog({ reach: "person", outcome: 
 eq("記録：受付で断られた", classifyLog({ reach: "gate", outcome: "blocked", memo: "" }).status, "受付ブロック");
 eq("記録：担当者が不在は未接続", classifyLog({ reach: "gate", outcome: "absent", memo: "" }).reached, false);
 eq("記録：現アナ", classifyLog({ reach: "none", outcome: "invalid", memo: "" }).status, "リスト不備");
+// ── 日程打診：通話の文字起こしの判定（rec.sched）があればメモより先に使う（2026-12-06）
+eq("通話で打診あり・メモは断りだけ", classifyLog({ reach: "person", outcome: "reject", memo: "女性の担当者。新しいのは考えてない", rec: { sched: { asked: true } } }).schedule, true);
+eq("通話で打診あり・判定元", classifyLog({ reach: "person", outcome: "reject", memo: "", rec: { sched: { asked: true } } }).schedSrc, "call");
+eq("通話で打診なしならメモの言葉は使わない", classifyLog({ reach: "person", outcome: "follow", memo: "ご都合を聞いて再コール", rec: { sched: { asked: false } } }).schedule, false);
+eq("判定待ち（asked:null）はメモの言葉", classifyLog({ reach: "person", outcome: "follow", memo: "候補日を3つ出した", rec: { sched: { asked: null } } }).schedule, true);
+eq("判定待ちの判定元はメモ", classifyLog({ reach: "person", outcome: "follow", memo: "", rec: { sched: { asked: null } } }).schedSrc, "memo");
+eq("アポは通話の判定が無しでも打診", classifyLog({ reach: "person", outcome: "apo", memo: "", rec: { sched: { asked: false } } }).schedule, true);
 
 // ── 番号の鍵
 eq("+81 を 0 に", telKey("+81312345678"), "0312345678");
