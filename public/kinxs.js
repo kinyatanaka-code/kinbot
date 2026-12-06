@@ -2851,9 +2851,9 @@ function kxPubCardB(x) {
     <div class="plb-sum" data-psum="${esc(x.id)}">${plSumHtml(x)}</div>
     <div class="plb-edit">${kxPubStall(x)}<button type="button" class="plb-close" data-popen="${esc(x.id)}">閉じる</button></div>
     <div class="pl-body" data-pbody="${esc(x.id)}"></div>
+    <div class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(x.fs || "—")}・CS ${esc(x.cs || "—")}</div>
     <div class="plb-f"><select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>
-      <span class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(x.fs || "—")}・CS ${esc(x.cs || "—")}</span>
-      <button type="button" class="plb-ic add" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="plb-ic add" style="margin-left:auto" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" class="plb-ic" data-popen="${esc(x.id)}" title="ネクストと理由を書く" aria-label="ネクストと理由を書く"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       ${x.noPlace ? `<button type="button" class="plb-ic off" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します" aria-label="未掲載を外す"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : ""}</div>
   </article>`;
