@@ -1792,6 +1792,7 @@ function kh4Layout(box, o) {
         <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><span class="s">すべて <b data-tk-n>${v(kh2.tkN)}</b>件・期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>件</span></button>
       </div>
       <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
+      <div class="h4-panels h4-sub"></div>
     </div>
     <div class="h4-side"></div>
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
@@ -1799,7 +1800,9 @@ function kh4Layout(box, o) {
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   if (scope) g.querySelector(".h4-who").appendChild(scope);
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
-  const side = g.querySelector(".h4-side"); [mine, ren, miss].forEach((el) => { if (el) side.appendChild(el); });
+  //   右は担当企業だけを広く、これからの更新と情報不足は左の下へ（2026-12-06 田中さん）
+  const side = g.querySelector(".h4-side"); if (mine) side.appendChild(mine);
+  const sub = g.querySelector(".h4-sub"); [ren, miss].forEach((el) => { if (el) sub.appendChild(el); });
   row.replaceWith(g); box.classList.add("h4on");
   //   上の4つの石版にも、それぞれ紋章を1つずつ刻む（太陽・アンク・蓮・目）
 
