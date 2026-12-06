@@ -2842,11 +2842,17 @@ function kxPubCardB(x) {
         <div class="plb-touch${!touch || x.sinceReach > 60 ? " bad" : ""}">最終接点 ${touch ? esc(touch) : "不明"}${x.lastTouchKind ? `・${esc(x.lastTouchKind)}` : ""}</div></div>
       <button type="button" class="plb-days${dcls}" data-pdeliv="${esc(x.id)}" data-pdv="${esc(di.date || kxDelivDate(x))}" title="納品日：${esc(di.date || "なし")}（${src}）
 押すと納品日（予定）を直せます">${days != null ? `<b>${days}</b><small>納品から日</small>` : `<small>${esc(di.label || "納品日を入れる")}</small>`}</button></div>
+    <div class="plb-dates">${(() => {
+      //   受注日・納品日をはっきり出す（2026-12-06 田中さん「受注日と納品日をちゃんと入れて欲しい」）
+      const ymd = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[1]}/${Number(m[2])}/${Number(m[3])}` : ""; };
+      const bk = ymd(kxBookedOf(x)), dv = kxDelivDate(x), fut = kxPubFut(x);
+      return `<span><small>受注日</small>${bk ? esc(bk) : "不明"}</span><span><small>${fut ? "納品予定日" : "納品日"}</small>${dv ? esc(ymd(dv)) : "不明"}</span>`;
+    })()}</div>
     <div class="plb-sum" data-psum="${esc(x.id)}">${plSumHtml(x)}</div>
     <div class="plb-edit">${kxPubStall(x)}<button type="button" class="plb-close" data-popen="${esc(x.id)}">閉じる</button></div>
     <div class="pl-body" data-pbody="${esc(x.id)}"></div>
     <div class="plb-f"><select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>
-      <span class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}CS ${esc(x.cs || "—")}</span>
+      <span class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(x.fs || "—")}・CS ${esc(x.cs || "—")}</span>
       <button type="button" class="plb-ic add" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" class="plb-ic" data-popen="${esc(x.id)}" title="ネクストと理由を書く" aria-label="ネクストと理由を書く"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       ${x.noPlace ? `<button type="button" class="plb-ic off" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します" aria-label="未掲載を外す"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : ""}</div>
