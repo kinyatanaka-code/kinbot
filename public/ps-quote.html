@@ -37,6 +37,7 @@
       .grid2>div.r{border-left:1px solid #444}
       .grid2>div.last{border-bottom:0}
       .grid2 .h{background:#e6e6e6;font-size:12px;font-weight:700;padding:4px 10px}
+      .grid2 .un{color:#e00000;font-size:16px;font-weight:700}   /* 有効期限は今までのテンプレと同じく赤・大きめ（2026-12-06 田中さん「有効期限赤文字じゃない？」） */
       .grid2 .pl{grid-row:2 / span 3;border-bottom:0;font-size:18px;font-weight:600;line-height:1.5;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 12px}   /* 伸ばした枠に合わせて大きく・真ん中に（2026-12-06 田中さん「プラン名もその分大きくして」） */
       table.it{width:100%;border-collapse:collapse;font-size:13.5px}
       table.it th{background:#e6e6e6;font-weight:700;font-size:12.5px;border:1px solid #444;padding:5px 8px}
@@ -81,7 +82,7 @@
           <div class="staff"><table><tr><td class="h">担当者</td></tr><tr><td>${esc(d.staff)}</td></tr></table></div>
           <div class="total"><span class="h">合計金額</span><span class="v">${esc(yen(sum + tax))}</span><span class="t">（税込み）</span></div>
           <div class="grid2"><div class="h">プラン名</div><div class="h r">有効期限</div>
-            <div class="pl">${esc(d.plan)}</div><div class="r">${esc(jd(d.until))}（${esc(wd(d.until))}）　18時お申込迄</div>
+            <div class="pl">${esc(d.plan)}</div><div class="r un">${esc(jd(d.until))}（${esc(wd(d.until))}）　18時お申込迄</div>
             <div class="h r">支払条件</div><div class="r last">${esc(d.pay)}</div></div>
           <table class="it"><thead><tr><th>商品詳細</th><th>備考</th><th>金額</th></tr></thead><tbody>${rows.join("")}
             <tr class="sum"><td class="l" colspan="2">合計（税抜き）</td><td class="a">${esc(yen(sum))}</td></tr>
