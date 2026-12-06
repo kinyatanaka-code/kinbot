@@ -217,6 +217,10 @@ function bindActs(root) {
 }
 //   有効期限の既定：次の平日（いまのテンプレの使い方に合わせる）
 function nextWeekday() { const t = new Date(Date.now() + 9 * 3600000); do { t.setUTCDate(t.getUTCDate() + 1); } while ([0, 6].includes(t.getUTCDay())); return t.toISOString().slice(0, 10); }
+//   担当者は苗字だけ（2026-12-06 田中さん「担当者は苗字だけでいいよ」）。名前にすき間があればその前、無ければ前の2文字（佐々木のように「々」があれば3文字）。
+//   当てずっぽうになるので、直した苗字はこのブラウザで覚えて次から使う
+const surname = (n) => { const t = String(n || "").trim(); if (!t) return ""; const sp = t.split(/[\s　]+/); if (sp.length > 1) return sp[0]; return t.length <= 2 ? t : t[1] === "々" ? t.slice(0, 3) : t.slice(0, 2); };
+const staffDefault = (me) => { try { return localStorage.getItem("psQuoteStaff") || surname(me); } catch { return surname(me); } };
 //   editId があれば、その見積を直す（同じ見積書の中身を書き換える）
 async function openQuote(key, name, editId = "") {
   let m, prev = null;
@@ -231,7 +235,7 @@ async function openQuote(key, name, editId = "") {
       <label>型<select class="ps-in" id="qTpl">${m.templates.map((t) => `<option value="${t.id}"${t.id === t0.id ? " selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>
       <label>プラン名<input class="ps-in" id="qPlan" value="${esc(String(d0 ? d0.plan : t0.plan).replace(/\n/g, " / "))}"/></label>
       <label>有効期限（18時お申込迄）<input type="date" class="ps-in" id="qUntil" value="${esc(d0 ? d0.until : nextWeekday())}"/></label>
-      <label>担当者<input class="ps-in" id="qStaff" value="${esc(d0 ? d0.staff : m.me || "")}"/></label>
+      <label>担当者<input class="ps-in" id="qStaff" value="${esc(d0 ? d0.staff : staffDefault(m.me))}"/></label>
       <label>支払条件<input class="ps-in" id="qPay" value="${esc(d0 ? d0.pay : m.pay)}"/></label>
     </div>
     <div class="ps-msec">商品マスタ${m.sfErr ? `<span class="ps-note">（${esc(m.sfErr)}）</span>` : ""}</div>
@@ -266,6 +270,7 @@ async function openQuote(key, name, editId = "") {
   $("qAdd").addEventListener("click", () => { st.rows.push({ name: "", note: "", price: 0, qty: 1, own: true }); drawRows(); });
   $("qGo").addEventListener("click", async () => {
     const btn = $("qGo"); btn.disabled = true; $("qMsg").textContent = "見積書を作っています…";
+    try { if ($("qStaff").value.trim()) localStorage.setItem("psQuoteStaff", $("qStaff").value.trim()); } catch {}
     try {
       const r = await api("/api/ps/quote", { method: "POST", body: JSON.stringify({ id: editId || undefined, key, company: $("qCo").value, tpl: st.tpl, plan: $("qPlan").value.replace(/\s*\/\s*/g, "\n"), until: $("qUntil").value, staff: $("qStaff").value, pay: $("qPay").value, notes: $("qNotes").value, items: st.rows }) });
       close();
