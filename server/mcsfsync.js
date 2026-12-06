@@ -32,8 +32,17 @@ const chunks = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o
 const BATCH = 200;   // SF に1回で聞くリードの数（オーナー決定：1回200件ずつ）
 
 export const mqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
-export const launchOn = () => process.env.MCCALL_SF_LAUNCH === "1";
-export const launchAutoOn = () => launchOn() && process.env.MCCALL_SF_LAUNCH_AUTO === "1";
+// 実行してよいか（2026-12-06 福井さん「あんたがやって」）：
+//   オーナーは Railway の設定に触れない管理者（SHOBO のコネクタ）に実行を任せた。そこで環境変数 MCCALL_SF_LAUNCH=1 のほかに、
+//   管理者がコネクタの道具（mochicall_sf_launch_run）で confirm=true を付けて呼んだときに残す「実行を許可した（だれが・いつ）」（設定 mccallSfLaunchGrant）でも通す。
+//   画面の「実行する」も、この許可があれば押せる（同じ launchOn を見るため）。
+//   MCCALL_SF_LAUNCH=0 と明示したときは、許可があっても止める（止める手段を残すため）。
+//   取り込みのたびの自動の立ち上げ（AUTO）は、許可では通さず、今までどおり環境変数 =1 のときだけ
+let _grant = null;   // { by, at }。設定から読むのは queueLoad（控えと一緒に読む）
+export const launchEnvOff = () => process.env.MCCALL_SF_LAUNCH === "0";
+export const launchOn = () => process.env.MCCALL_SF_LAUNCH === "1" || (!launchEnvOff() && !!_grant);
+export const launchAutoOn = () => process.env.MCCALL_SF_LAUNCH === "1" && process.env.MCCALL_SF_LAUNCH_AUTO === "1";
+export const launchGrant = () => (_grant ? { ..._grant } : null);
 // 「かける」の SQL に足す1条件（列名は mc_call_leads のもの。まだ判定していないリードは出す＝デプロイ直後に全員の「かける」が空にならないように。
 //   出す直前に呼ぶ側でその場で判定する）。M9 のように時間がたてば外れる理由だけなら、until を過ぎたら出す
 //   until の形が崩れていても SQL ごと止まらないよう、日時の形のときだけ比べる（止まると全員の「かける」が出なくなるため）
@@ -468,11 +477,27 @@ async function queueLoad() {
   if (_queueLoaded) return _queue;
   const st = await getSettings().catch(() => null); if (!st) return _queue;   // 読めなかったら、次にもう一度読む
   const q = st.mccallSfLaunchQueue; _queue = q && q.max > 0 ? q : null; _queueLoaded = true;
+  const g = st.mccallSfLaunchGrant; _grant = g && g.by ? g : null;   // 再起動のあとも、許可を覚えている
   return _queue;
+}
+// 実行の許可を残す（コネクタの道具で confirm=true のとき）。だれが・いつ
+async function grantSave(by) {
+  const g = { by: String(by || ""), at: new Date().toISOString() };
+  await saveSettings({ mccallSfLaunchGrant: g });   // 残せなかったら実行もしない（呼んだ側にエラーを返す）
+  _grant = g; return g;
 }
 async function queueSave(q) { _queue = q; _queueLoaded = true; await saveSettings({ mccallSfLaunchQueue: q }).catch((e) => console.error("[mcmql] SF 立ち上げの控えを残せませんでした", e.message)); }
 export const launchState = () => ({ running: _launch.running, stopping: _launch.running && _launch.stop, cur: _launch.cur, last: _launch.last,
   queue: _queue ? { by: _queue.by, max: _queue.max, at: _queue.at } : null, window: { open: launchWindowOpen(), label: NIGHT_LABEL } });
+// 実行の結果のまとめ（コネクタの道具の下見に出す）：作った・結びつけた・失敗の件数と、失敗の理由の上位（会社名は外して理由だけ数える）・作った Id の見本
+export function summarizeRun(st) {
+  if (!st) return null;
+  const why = {};
+  for (const e of st.errors || []) { const k = String(e).replace(/^[^：]*：/, "").slice(0, 120) || "（理由なし）"; why[k] = (why[k] || 0) + 1; }
+  return { by: st.by, at: st.at, phase: st.phase, max: st.max, total: st.total, created: st.created || 0, linked: st.linked || 0, acct: st.acct || 0, failed: st.failed || 0,
+    reasons: Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, n]) => ({ reason, n })), ids: (st.ids || []).slice(0, 10),
+    left: st.left, queuedLeft: st.queuedLeft, stopped: !!st.stopped, stopWhy: st.stopWhy || "", windowClosed: !!st.windowClosed, error: st.error || "", ms: st.ms, ind: st.ind, skipped: st.skipped };
+}
 // 管理者が「実行する」を押したとき：夜の窓の中ならすぐ始め、外なら控えに入れる（返すのは { started } か { queued }）
 export async function launchRequest(owner, { by = "", max = LAUNCH_DEFAULT, windowOpen = launchWindowOpen } = {}) {
   if (!launchOn()) throw new Error("SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）");
@@ -486,8 +511,8 @@ export async function launchRequest(owner, { by = "", max = LAUNCH_DEFAULT, wind
 // 控えがあって夜の窓が開いていれば始める（5分ごとの見回りから呼ぶ。新しい定時処理は作らない）
 //   返すのは { run: 始めた実行の Promise }（始めなければ false。呼ぶ側は実行の終わりを待たない）。paceMs・windowOpen は試験から渡せるように
 export async function launchQueueTick(getOwner, { windowOpen = launchWindowOpen, paceMs = LAUNCH_PACE_MS } = {}) {
-  if (!launchOn() || _launch.running || _linkRun.running) return false;
-  const q = await queueLoad(); if (!q || !windowOpen()) return false;
+  if (_launch.running || _linkRun.running) return false;
+  const q = await queueLoad(); if (!launchOn() || !q || !windowOpen()) return false;   // 許可は控えと一緒に読むので、読んでから見る
   const owner = q.owner || (await getOwner().catch(() => ""));
   if (!owner) return false;
   const by = /夜の窓で開始$/.test(q.by || "") ? q.by : `${q.by || "控え"}・夜の窓で開始`;
@@ -542,7 +567,7 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
   if (!windowOpen()) throw new Error(`SF にリードを作るのは ${NIGHT_LABEL} の間だけです（昼は架電と SF を取り合わないため）。「実行する」を押しておくと、夜に自動で始まります`);
   const lim = Math.max(1, Math.min(LAUNCH_MAX, parseInt(max, 10) || LAUNCH_DEFAULT));
   _launch = { running: true, stop: false, last: _launch.last, cur: null };
-  const t0 = Date.now(); const st = { by, at: new Date().toISOString(), phase: "試しと同じ判定を作り直しています", max: lim, total: 0, linked: 0, acct: 0, created: 0, failed: 0, errors: [], stopped: false, calls: 0 };
+  const t0 = Date.now(); const st = { by, at: new Date().toISOString(), phase: "試しと同じ判定を作り直しています", max: lim, total: 0, linked: 0, acct: 0, created: 0, failed: 0, errors: [], ids: [], stopped: false, calls: 0 };
   _launch.cur = st;
   try {
     const plan = await launchPlan(owner, { leadIds, fresh: !leadIds });
@@ -585,6 +610,7 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
       if (!SF_ID.test(id)) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：作れませんでした`); continue; }
       await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, id]);
       st.created++; changed.push(r.id); if (r.indHow === "mapped" || r.indHow === "asis") st.ind[r.indHow]++;
+      if (st.ids.length < 10) st.ids.push(id);   // 作った SF のリードの Id の見本（SF で開いて確かめられるように。2026-12-06）
       if (paceMs > 0) await new Promise((res) => setTimeout(res, paceMs));
     }
     if (_launch.stop) st.stopped = true;
@@ -768,6 +794,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     const owner = await sfActor(req);
     const fresh = req.query.fresh === "1";
     await planRestore().catch((e) => console.error("[mcmql] 残しておいた試しを読めませんでした", e.message));   // 再起動のあとは、DB に残した結果から
+    await queueLoad();   // 再起動のあとでも、実行の許可（launch.on）と控えが正しく出るように
     const last = _planJob.last();
     //   いつ作った結果か（何分前か）・再起動の前に作って DB から戻したものか・作りかけで消えて作り直しを待っているか
     const age = (l) => (l ? { resultAt: new Date(l.t).toISOString(), resultAgeMin: Math.round((Date.now() - l.t) / 60e3), restored: !!l.restored } : {});
@@ -845,7 +872,8 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     res.json({ ok: true, on: launchOn(), ...launchState(), link: linkState(), last: launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null });
   }));
   app.post("/api/mccall/sf-launch/run", adminOnly(async (req, res) => {
-    if (!launchOn()) return res.status(403).json({ error: "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れてから、もう一度押してください" });
+    if (!launchOn()) return res.status(403).json({ error: launchEnvOff() ? "Railway の環境変数で MCCALL_SF_LAUNCH=0（止める）になっているので、実行しません"
+      : "SF への立ち上げは、オーナーの承認後に有効にします（いまは試しだけです）。Railway の環境変数 MCCALL_SF_LAUNCH=1 を入れるか、管理者がコネクタの道具 mochicall_sf_launch_run で実行を許可してから、もう一度押してください" });
     if (String((req.body || {}).confirm || "") !== "SF に作る") return res.status(400).json({ error: "確認の言葉（SF に作る）が入っていません" });
     if (_launch.running) return res.json({ ok: true, running: true });
     if (nightDeny(req, res, "SF にリードを作る（実行）")) return;   // 索引の作り直しと SF への書き込みが続くので、業務時間中は始めない
@@ -855,6 +883,36 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     //   force=1（確かめたうえで業務時間中に今すぐ）で通ってきたものは、控えずにそのまま始めて最後まで回す
     const r = await launchRequest(owner, { by: `手で実行（${me(req)}）`, max: (req.body || {}).max, ...(nightForced(req) ? { windowOpen: () => true } : {}) });
     res.json({ ok: true, ...r, window: launchState().window });
+  }));
+  // ---- コネクタの道具 mochicall_sf_launch_run から（2026-12-06 福井さん「あんたがやって」）----
+  //   下見（SF にも DB にも書かない）：次に実行したら作る・結びつける件数（前回の試しから）・1回の件数・夜の窓・いまの実行の様子と前回の結果
+  app.get("/api/mccall/sf-launch/run/preview", adminOnly(async (req, res) => {
+    await queueLoad(); await planRestore().catch(() => {});
+    const lp = _planJob.last();
+    const c = (lp && lp.plan && lp.plan.count) || null;
+    const last = launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null;
+    res.json({ ok: true, preview: true, env: process.env.MCCALL_SF_LAUNCH ?? "", on: launchOn(), envOff: launchEnvOff(), grant: launchGrant(),
+      next: c ? { create: c.create || 0, link: c.link || 0, acct: c.acct || 0, planAt: new Date(lp.t).toISOString(), planAgeMin: Math.round((Date.now() - lp.t) / 60e3),
+        note: "前回の試しの件数です。実行するときは、始める前に試しと同じ判定を作り直すので、少し変わることがあります" }
+        : { create: null, link: null, note: "試しの結果がありません（実行のあとや業種を決めたあとは消えます）。mochicall_sf_launch_trial で作ってから見てください" },
+      limit: { def: LAUNCH_DEFAULT, max: LAUNCH_MAX }, paceMs: LAUNCH_PACE_MS, window: launchState().window,
+      running: _launch.running, stopping: _launch.running && _launch.stop, cur: summarizeRun(_launch.cur), queue: launchState().queue, link: { running: linkState().running },
+      last: summarizeRun(last) });
+  }));
+  //   実行（confirm=true）：許可（だれが・いつ）を残してから、画面の「実行する」と同じ launchRequest を通す。
+  //   夜の窓の中ならすぐ始め、外なら控えに入れて夜に始める（窓の外でも今すぐ回す force はコネクタからは受けない）
+  app.post("/api/mccall/sf-launch/run/grant", adminOnly(async (req, res) => {
+    if (!req.viaMcp) return res.status(403).json({ error: "これはコネクタの道具（mochicall_sf_launch_run）から呼ぶ API です。画面からは「実行する」を押してください" });
+    if (launchEnvOff()) return res.status(403).json({ error: "Railway の環境変数で MCCALL_SF_LAUNCH=0（止める）になっているので、実行しません。動かすときは、オーナーがその設定を外してください" });
+    if (_launch.running) return res.json({ ok: true, running: true, cur: summarizeRun(_launch.cur) });
+    const lim = Math.max(1, Math.min(LAUNCH_MAX, parseInt((req.body || {}).limit, 10) || LAUNCH_DEFAULT));
+    const by = `コネクタで実行（${me(req)}）`;
+    const grant = await grantSave(by);
+    console.log(`[mcmql] SF 立ち上げの実行を許可しました（${lim}件まで）by ${me(req)}`);
+    const owner = await sfActor(req);
+    _plan_reset();
+    const r = await launchRequest(owner, { by, max: lim });
+    res.json({ ok: true, ...r, limit: lim, grant, window: launchState().window });
   }));
   // 途中で止める（いま作っている1件が終わったところで止まる。作ったリードはそのまま）
   app.post("/api/mccall/sf-launch/stop", adminOnly(async (req, res) => {

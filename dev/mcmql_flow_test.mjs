@@ -582,6 +582,68 @@ await t("作っている途中に再起動したら、起動のあと自動で�
   } finally { NIGHT._test.setNow(null); process.env.MCCALL_NIGHT_OFF = "1"; }
 });
 
+// ---------- コネクタの道具 mochicall_sf_launch_run（2026-12-06 福井さん「あんたがやって」）----------
+//   MCCALL_SF_LAUNCH が無くても、管理者が道具で confirm=true を付けたら（許可を DB に残して）実行できる。=0 なら止める
+const { shoboMcpCall } = await import(pathToFileURL(path.join(ROOT, "server", "mcshobomcp.js")).href);
+const tool = (who, args) => shoboMcpCall("mochicall_sf_launch_run", args, { user: who });
+await t("コネクタの道具で SF にリードを作る：下見は書かない・confirm で作る・limit が効く・窓の外では進まない・stop で止まる・=0 で止まる・管理者でない人は呼べない", async () => {
+  // 作る候補を足す（業種つきの新しい会社 8件）
+  const LC = (await call(A, "POST", "/api/mccall/lists", { name: "道具で作る", members: [] })).id;
+  await call(A, "POST", `/api/mccall/lists/${LC}/from-csv`, { rows: Array.from({ length: 8 }, (_, i) => ({ company: `株式会社 夜作り${i}`, phone: `045-5${pad(i, 2)}-${pad(i + 3000, 4)}`, person: "担当", extra: { 住所: "神奈川県横浜市1-1", 業種: "製造" } })) });
+  await call(A, "PUT", `/api/mccall/lists/${LC}/talks`, { talks: [{ label: "A", body: "試験のトーク" }] });
+  await sleep(1000);
+  const p = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); assert.ok(p.count.create >= 6, JSON.stringify(p.count));
+  delete process.env.MCCALL_SF_LAUNCH; FAKE.createOk = true; const c0 = FAKE.calls.create;
+  const jst = (h) => new Date(Date.UTC(2026, 11, 6, h - 9, 0));
+  delete process.env.MCCALL_NIGHT_OFF;
+  try {
+    //   管理者でない人は、下見も実行も止めるも呼べない
+    for (const args of [{}, { confirm: true, limit: 1 }, { stop: true }]) await assert.rejects(tool(I, args), /管理者だけ/);
+    //   下見：書かない。次の件数・1回の件数・窓・前回の結果。許可も控えも残らない
+    NIGHT._test.setNow(jst(12));
+    const pv = await tool(A, {});
+    assert.equal(pv.preview, true); assert.equal(pv.on, false); assert.equal(pv.grant, null); assert.equal(pv.next.create, p.count.create); assert.equal(pv.limit.def, 300); assert.equal(pv.limit.max, 2000);
+    assert.equal(pv.window.open, false); assert.equal(pv.queue, null); assert.equal(FAKE.calls.create, c0, "下見なのに作った");
+    assert.ok(pv.last && pv.last.ids, "前回の結果（作った Id の見本）が無い");
+    //   画面の「実行する」は、まだ許可が無いので断る
+    assert.equal((await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る", force: true }, true)).status, 403);
+    //   窓の外で confirm：控えるだけで進まない（許可は残る）
+    const q1 = await tool(A, { confirm: true, limit: 2 }); assert.equal(q1.queued, true, JSON.stringify(q1)); assert.equal(q1.limit, 2);
+    assert.equal(FAKE.calls.create, c0, "窓の外なのに作った");
+    assert.equal(await mq.launchQueueTick(getOwnerT, { paceMs: 0 }), false, "窓の外なのに始めた");
+    const pv2 = await tool(A, {}); assert.equal(pv2.on, true); assert.match(pv2.grant.by, /コネクタで実行/); assert.equal(pv2.queue.max, 2);
+    //   窓が開く（22時）→ 見回りで始まり、limit の2件だけ作る
+    NIGHT._test.setNow(jst(22));
+    const k = await mq.launchQueueTick(getOwnerT, { paceMs: 0 }); assert.ok(k && k.run); const r1 = await k.run;
+    assert.equal(r1.created, 2, JSON.stringify(r1)); assert.equal(FAKE.calls.create, c0 + 2, "limit を超えて作った"); assert.match(r1.by, /コネクタで実行/);
+    const pv3 = await tool(A, {}); assert.equal(pv3.last.created, 2); assert.equal(pv3.last.ids.length, 2); assert.ok(pv3.last.ids.every((x) => /^00Q8/.test(x)), JSON.stringify(pv3.last.ids)); assert.equal(pv3.queue, null);
+    //   窓の中で confirm：すぐ始まる（0.6秒に1件）。1件作ったら stop → 止まる
+    const s1 = await tool(A, { confirm: true, limit: 3 }); assert.equal(s1.started, true, JSON.stringify(s1));
+    for (let i = 0; i < 100 && FAKE.calls.create < c0 + 3; i++) await sleep(50);
+    const sp = await tool(A, { stop: true }); assert.equal(sp.stopping, true);
+    let pv4; for (let i = 0; i < 60; i++) { pv4 = await tool(A, {}); if (!pv4.running) break; await sleep(100); }
+    assert.equal(pv4.running, false); assert.equal(pv4.last.stopped, true); assert.ok(pv4.last.created >= 1 && pv4.last.created < 3, JSON.stringify(pv4.last));
+    //   失敗の件数と理由（会社名は外す）
+    FAKE.createOk = false;
+    const s2 = await tool(A, { confirm: true, limit: 1 }); assert.equal(s2.started, true);
+    let pv5; for (let i = 0; i < 60; i++) { pv5 = await tool(A, {}); if (!pv5.running) break; await sleep(100); }
+    assert.equal(pv5.last.failed, 1, JSON.stringify(pv5.last)); assert.match(pv5.last.reasons[0].reason, /試しなのに SF に作ろうとした/); assert.ok(!/夜作り/.test(pv5.last.reasons[0].reason));
+    FAKE.createOk = true;
+    //   =0 と明示したら、許可があっても止める（道具・画面・控えのどれでも）
+    process.env.MCCALL_SF_LAUNCH = "0"; const c1 = FAKE.calls.create;
+    await assert.rejects(tool(A, { confirm: true, limit: 1 }), /MCCALL_SF_LAUNCH=0/);
+    assert.equal((await call(A, "POST", "/api/mccall/sf-launch/run", { confirm: "SF に作る" }, true)).status, 403);
+    assert.equal((await tool(A, {})).on, false);
+    NIGHT._test.setNow(jst(12)); delete process.env.MCCALL_SF_LAUNCH; await tool(A, { confirm: true, limit: 1 }); process.env.MCCALL_SF_LAUNCH = "0"; NIGHT._test.setNow(jst(22));
+    assert.equal(await mq.launchQueueTick(getOwnerT, { paceMs: 0 }), false, "=0 なのに控えから始めた"); assert.equal(FAKE.calls.create, c1);
+    await tool(A, { stop: true });
+    //   画面の API（コネクタでない）からは許可を作れない
+    delete process.env.MCCALL_SF_LAUNCH;
+    assert.equal((await call(A, "POST", "/api/mccall/sf-launch/run/grant", { limit: 1 }, true)).status, 403);
+    out.push(`    （道具の下見：${JSON.stringify({ next: pv3.next, last: { created: pv3.last.created, ids: pv3.last.ids } })}）`);
+  } finally { NIGHT._test.setNow(null); process.env.MCCALL_NIGHT_OFF = "1"; delete process.env.MCCALL_SF_LAUNCH; FAKE.createOk = false; }
+});
+
 console.log = quiet;
 console.log(out.join("\n"));
 console.log(`\nSF に聞いた回数：リードの項目 ${FAKE.calls.lead}回（${FAKE.calls.leadIds.join("・")}件）・商談中の取引先 ${FAKE.calls.busy}回・索引（リード ${FAKE.calls.idxLead}・取引先 ${FAKE.calls.idxAcct}）・作る ${FAKE.calls.create}回`);
