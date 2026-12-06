@@ -30,6 +30,7 @@ import {
 import { sfQuery, sfUpdateRecord, sfCreateRecord, isConnected as sfIsConnected } from "./salesforce.js";
 import { registerUser } from "./auth.js";
 import { mcMiitelList, mcMiitelGet, updateMeetingMeta, mcBalesLists, mcBalesRows, mcBalesRow } from "./db.js";
+import { neoenGet, neoenOverview, neoenRecent, neoenCompare, neoenStats, neoenRequest } from "./db.js";
 // index.js から MOCHICA の道具（文字起こしの読み方・SF の項目の中身など）を受け取る（2026-11-14）
 import { auditMcpCall } from "./mcaudit.js";
 import { getProposalLibrary } from "./proposal_library.js";
@@ -291,6 +292,22 @@ const CALL_TOOLS = [
         limit: { type: "number", description: "取得するリスト数（任意・既定60・最大200）" },
       },
     },
+  },
+  //   NEOEN 連携もコネクタで読めるように（2026-12-07 田中さん「kinxsのps管理やNEOEN連携もClaudeでコネクタようにして欲しい」）。読むだけ
+  {
+    name: "neoen_overview",
+    description: "kincall の NEOEN 連携（全社の接点ナビ NEOEN から取り込んだ、ネオキャリアとお客様の接点）のまとめ（読み取り）。kincall と NEOEN の照らし合わせ（kincall の会社数・両方にある・kincall だけ・同じ名前が複数・まだ確かめていない）、NEOEN の全社数、読んだ状態ごとの数、リストごとに何社読めたかを返す。",
+    inputSchema: { type: "object", properties: { lists: { type: "boolean", description: "リストごとの数も付ける（既定 true）" } } },
+  },
+  {
+    name: "neoen_company",
+    description: "1社の NEOEN の接点（読み取り）。会社名を入れると、NEOEN での接点の数・事業部・会っている人・最後の接点・業種・先方担当者・取引履歴・優先度と、読めていれば人や履歴の中身を返す。まだ読めていない会社は、拡張機能に読みにいってもらう順番に入れる（refresh: true で読み直しも頼める）。",
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "会社名（株式会社などはあってもなくてもよい）" }, refresh: { type: "boolean", description: "true で NEOEN を読み直してもらう" } }, required: ["name"] },
+  },
+  {
+    name: "neoen_search",
+    description: "NEOEN から取り込んだ会社を、新しく読んだ順に探す（読み取り）。会社名の一部・状態（ok=接点あり／none=NEOEN に無い／many=同じ名前が複数／queued=読み待ち／err=読めなかった）で絞る。それぞれ接点の数・最後の接点・事業部の数を返す。",
+    inputSchema: { type: "object", properties: { q: { type: "string", description: "会社名の一部（任意）" }, status: { type: "string", description: "ok / none / many / queued / err（任意）" }, limit: { type: "number", description: "件数（既定60・最大300）" } } },
   },
 ];
 
@@ -564,6 +581,31 @@ export async function callTool(name, args, req) {
         作成者: resolveDisplayName(r.作成者, nameMap),
         担当別: (r.担当別 || []).map((o) => ({ ...o, 担当: resolveDisplayName(o.担当, nameMap) })),
       }));
+    }
+    case "neoen_overview": {
+      const [stats, cmp, ov, st] = await Promise.all([neoenStats(), neoenCompare(), args && args.lists === false ? Promise.resolve({ lists: [] }) : neoenOverview(), getSettings().catch(() => ({}))]);
+      return {
+        照らし合わせ: cmp ? { kincallの会社: cmp.kc, 両方にある: cmp.both, kincallだけ: cmp.kc_only, 同じ名前が複数: cmp.many, まだ確かめていない: cmp.unread, NEOENの会社として当たった数: cmp.nkeys } : null,
+        NEOENの全社数: (st.neoenMeta && st.neoenMeta.total) || null, NEOENの全社数を数えた日: (st.neoenMeta && st.neoenMeta.at) || null,
+        読んだ状態ごと: stats,
+        リストごと: (ov.lists || []).map((l) => ({ リスト: l.name, 会社数: l.n, 接点あり: l.ok, NEOENに無い_複数: l.miss, 読み待ち: l.queued, 読めなかった: l.err, 最後の架電: l.last_call })),
+      };
+    }
+    case "neoen_company": {
+      const name = String((args && args.name) || "").trim(); if (!name) throw new Error("name（会社名）を入れてください");
+      if (args && args.refresh) await neoenRequest(name, true).catch(() => {});
+      const r = await neoenGet(name);
+      if (!r) { await neoenRequest(name).catch(() => {}); return { 会社: name, 状態: "まだ読んでいません。拡張機能（kinbot-ext）に読みにいく順番に入れました。しばらくしてもう一度聞いてください。" }; }
+      const d = r.data || {};
+      //   中身が大きい会社があるので、人や履歴は長さを切って返す
+      const cut = (v, n) => { try { if (v && typeof v === "object" && !Array.isArray(v)) { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = Array.isArray(x) ? x.slice(0, 40) : x; v = o; } else if (Array.isArray(v)) v = v.slice(0, 40);
+        const t = JSON.stringify(v); return t.length > n ? { 長すぎるので一部だけ: t.slice(0, n) } : v; } catch { return null; } };
+      return { 会社: r.name, 状態: r.status, 読んだ日時: r.fetched_at, 頼んだ日時: r.requested_at, NEOENのまとめ: d.pick || null, 人や履歴: d.parts ? cut(d.parts, 60000) : null, 候補: Array.isArray(d.cands) ? d.cands.slice(0, 10) : undefined, エラー: d.error || undefined };
+    }
+    case "neoen_search": {
+      const rows = await neoenRecent({ q: (args && args.q) || "", status: (args && args.status) || "", limit: (args && args.limit) || 60 });
+      return rows.map((x) => ({ 会社: x.name, 状態: x.status, NEOENの名前: x.nname || undefined, 接点の数: x.total != null ? Number(x.total) : undefined, 最後の接点: x.last || undefined,
+        事業部の数: Array.isArray(x.units) ? x.units.length : undefined, 読んだ日時: x.fetched_at, エラー: x.error || undefined }));
     }
     case "list_apo_appointments": {
       const now = new Date(Date.now() + 9 * 3600 * 1000);

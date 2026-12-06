@@ -3526,3 +3526,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-06 田中さん依頼「株式会社Ｑ Ｌｉｖｉｎｇを見積もり送付済みに」「サーカス送付済みはメールからピックアップして」：kinXs PS管理に Sarcus メール（subject:[Sarcus]・冒頭の〇〇 御中）からサーカス送付を拾う kxSarcusScan と、見積送付の手入力（settings.psQuoteManual・シートより優先）を足した（sar2：Sarcus メールは見積送付の数に足さない・サーカスの列だけ。田中さんの直販も混ざるため）
 ||||||| parent of bb6e3d8f8 (SHOBO インサイドの日程打診を通話の文字起こしから判定する)
 - 2026-12-06 福井さん「インサイドの日程打診の数字が明らかにおかしい、通話内容から精緻に」：メモに打診がほぼ書かれずアポ数とほぼ同じになっていた。担当者と話せた MOCHICALL の記録の文字起こしを Gemini flash-lite で1件1回判定（server/mcsched.js・rec.sched）し、インサイドの数はそれを優先。AI が増えるので田中さんの許可待ち・未 push。
+- 2026-12-07 田中さん依頼「kinxsのps管理やNEOEN連携もClaudeでコネクタように」：kinXs コネクタ（/kinxs/mcp）に list_ps・ps_add_quote・ps_hide_quote、kincall コネクタ（/kincall/mcp・server/mcp.js）に neoen_overview・neoen_company・neoen_search
