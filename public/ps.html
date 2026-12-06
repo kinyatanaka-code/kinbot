@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261206x" />
+    <link rel="stylesheet" href="style.css?v=20261206y" />
     <style>
       /* kinbot for PS（2026-12-02）：会社ごとのカードを詰めて並べる。色はタブのアイコンに合わせてピンク・水色（田中さん「中身のデザインもトンマナ合わせて」） */
       body{background:#fff6fa;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3a2a33}
@@ -78,6 +78,32 @@
       .ps-dot{width:10px;height:10px;border-radius:99px;display:inline-block}.ps-dot.ok{background:#62b8ec}.ps-dot.ng{background:#e0558d}
       .ps-qt{display:inline-block;background:#e0558d;color:#fff;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:700}
       .ps-card.q{border-color:#f0a5c5}
+      /* 見積作成・ネオステ申請（2026-12-06） */
+      .ps-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
+      .ps-act{display:inline-flex;align-items:center;gap:4px;border-radius:99px;padding:4px 10px;font:inherit;font-size:11.5px;cursor:pointer;text-decoration:none;border:1px solid}
+      .ps-act.q{background:#fdf0f6;color:#c93f78;border-color:#f0cfde}
+      .ps-act.n{background:#eef7fd;color:#2b7fb8;border-color:#cfe6f7}
+      .ps-act.d{background:#fff;color:#8a7080;border-color:#eadde4}
+      .ps-act:hover{filter:brightness(.97)}
+      .ps-ov{position:fixed;inset:0;background:rgba(60,20,40,.28);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto}
+      .ps-modal{background:#fff;border-radius:16px;padding:16px 18px;width:min(860px,100%);box-shadow:0 12px 40px rgba(0,0,0,.18)}
+      .ps-mh{display:flex;align-items:center;justify-content:space-between;color:#c93f78;font-size:15px;margin-bottom:10px}
+      .ps-x{border:none;background:none;font-size:18px;color:#b08a9c;cursor:pointer;line-height:1}
+      .ps-mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
+      .ps-mgrid label{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:#8a7080}
+      .ps-mgrid .ps-in{min-width:0}
+      .ps-msec{font-size:12.5px;font-weight:700;color:#c93f78;margin:14px 0 6px;display:flex;align-items:center;gap:8px}
+      .ps-mlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:5px;max-height:220px;overflow:auto;margin-top:6px}
+      .ps-mi{display:flex;justify-content:space-between;gap:8px;text-align:left;border:1px solid #f3dbe6;background:#fff;border-radius:10px;padding:6px 9px;font:inherit;font-size:12px;cursor:pointer}
+      .ps-mi:hover{border-color:#62b8ec}
+      .ps-mi em{display:block;font-style:normal;font-size:10.5px;color:#2b7fb8}
+      .ps-mi b{color:#c93f78;white-space:nowrap}
+      .ps-qr{display:grid;grid-template-columns:2.2fr 1.4fr 1fr 64px 100px 24px;gap:6px;align-items:center;margin-bottom:5px}
+      .ps-qr.h{font-size:11px;color:#8a7080}
+      .ps-qr .ps-in{min-width:0;padding:6px 8px;font-size:12.5px}
+      .ps-qr b{font-size:13px;text-align:right;color:#333}
+      .ps-mfoot{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:13px}
+      .ps-mfoot b{color:#c93f78;font-size:15px}
       .ps-snip.ds{background:#eef7fd;color:#2b5f86}
       .ps-psm{display:inline-block;background:#62b8ec;color:#fff;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:700}
       .ps-snip{font-size:11.5px;color:#6a4a5a;background:#fff6fa;border-radius:8px;padding:5px 7px;line-height:1.5}
@@ -104,6 +130,6 @@
       </nav>
       <div class="ps-main" id="psMain"></div>
     </div>
-    <script src="ps.js?v=20261206x"></script>
+    <script src="ps.js?v=20261206y"></script>
   </body>
 </html>

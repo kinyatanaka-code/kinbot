@@ -32,6 +32,7 @@ async function render() {
     if (view === "mem") return await renderMembers(box);
     if (view === "link") return await renderLink(box);
     if (view === "prop" && !coKey) return await renderProposals(box);
+    if (view === "quote") return await renderQuotes(box);
     if (PS_SOON[view]) return renderSoon(box, view);
     if (coKey) return await renderCompany(box);
     await renderCompanies(box);
@@ -39,13 +40,14 @@ async function render() {
 }
 
 //   まだ中身を決めていないメニュー（2026-12-02 メニューだけ先に作った）
-const PS_SOON = { case: ["導入事例", "DOCの導入事例をまとめて見られる場所です。"], doc: ["資料作成", "DOCの提案資料を作る場所です。"], quote: ["見積作成", "DOCの見積を作る場所です。"] };
+const PS_SOON = { case: ["導入事例", "DOCの導入事例をまとめて見られる場所です。"], doc: ["資料作成", "DOCの提案資料を作る場所です。"] };
 function renderSoon(box, v) { const [t, d] = PS_SOON[v]; box.innerHTML = `<h2 class="ps-h">${esc(t)}</h2><div class="ps-empty">${esc(d)}<br>いま準備中です。</div>`; }
 //   DOC提案履歴（2026-12-02 田中さん「DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話をしている記録が残っているもの。
 //   そのうえで『見積ください』『送付します』という言葉が出ている企業も分かるように」）
 let props = null, propQ = "", propOnlyQuote = false, propGrp = "", propCust = false;   // propCust：DOC の導入企業も出す
 async function renderProposals(box) {
   if (!props) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; props = await api("/api/ps/proposals"); }
+  if (!qMaster) await quoteMaster().catch(() => {});   // 作った見積をカードに出すため
   const j = props;
   const base = (j.items || []).filter((c) => propCust || !c.customer);
   const list = base.filter((c) => (!propQ || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ)) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
@@ -59,12 +61,13 @@ async function renderProposals(box) {
         <div class="meta"><span class="ps-pill" title="DOC の話が出た会議の数・言葉が出た回数">会議 ${c.n}回・言葉 ${c.docN}回</span>${c.nQuote ? `<span class="ps-qt">見積見込み</span>` : ""}${c.customer ? '<span class="ps-dept">導入企業</span>' : ""}${c.ps ? `<span class="ps-psm" title="kinXs の PS管理に載っている会社">PS管理${c.ps.quote ? `・見積 ${Number(c.ps.quote.slice(5, 7))}/${Number(c.ps.quote.slice(8, 10)) || ""}` : ""}${c.ps.state === "won" ? "・受注" : ""}</span>` : ""}<span>${esc(ymd(c.last))}</span></div>
         ${c.docSnip ? `<div class="ps-snip ds">DOC：「…${esc(c.docSnip)}…」</div>` : c.psOnly ? `<div class="ps-note">${c.n ? `Gemini のメモ ${c.n}件（DOC の言葉は見つかりませんでした）` : "Gemini のメモが見つかりません（担当がメンバーにいない・メモが共有されていない など）"}</div>` : ""}
         ${c.snip ? `<div class="ps-snip">見積：「…${esc(c.snip)}…」</div>` : ""}
-        <div class="meta">${esc((c.members || []).join("・"))}</div></div>`).join("")}</div>` : '<div class="ps-empty">当てはまる会社がありません</div>');
+        <div class="meta">${esc((c.members || []).join("・"))}</div>${psActsHtml(c.key, c.name)}</div>`).join("")}</div>` : '<div class="ps-empty">当てはまる会社がありません</div>');
   $("propQ").addEventListener("input", (e) => { propQ = e.target.value.trim(); const pos = e.target.selectionStart; renderProposals(box).then(() => { const i = $("propQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
   $("propQuote").addEventListener("click", () => { propOnlyQuote = !propOnlyQuote; renderProposals(box); });
   $("propCust").addEventListener("change", (e) => { propCust = e.target.checked; renderProposals(box); });
   box.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { propGrp = b.dataset.pg; renderProposals(box); }));
   box.querySelectorAll("[data-pk]").forEach((el) => el.addEventListener("click", () => go("prop", el.dataset.pk)));
+  bindActs(box);
 }
 
 //   外部連携：Gemini のメモを読むアカウント（DOC サポート）と、読み取りの様子
@@ -134,14 +137,15 @@ async function renderCompany(box) {
   const j = await api(`/api/ps/companies/${encodeURIComponent(coKey)}`);
   //   DOC提案履歴から開いたときは、DOC の話をした会議だけを出す
   if (view === "prop" && j.items.some((m) => m.doc)) j.items = j.items.filter((m) => m.doc);   // DOC の話が1件も無い会社（PS管理だけの会社）は全部の会議を出す
-  if (!j.items.length) { box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><div class="ps-empty">この会社の Gemini のメモは見つかりませんでした。担当の人が kinbot for PS のメンバーに入っていないか、メモが DOC サポートに共有されていない可能性があります。</div>`; $("psBack").addEventListener("click", () => go(view === "prop" ? "prop" : "co")); return; }
+  if (!j.items.length) { box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><div class="ps-empty">この会社の Gemini のメモは見つかりませんでした。担当の人が kinbot for PS のメンバーに入っていないか、メモが DOC サポートに共有されていない可能性があります。</div>${view === "prop" ? psActsHtml(coKey, ((props?.items || []).find((c) => c.key === coKey)?.name) || "") : ""}`; $("psBack").addEventListener("click", () => go(view === "prop" ? "prop" : "co")); bindActs(box); return; }
   const name = ((companies?.items || []).find((c) => c.key === coKey)?.name) || ((props?.items || []).find((c) => c.key === coKey)?.name) || (j.items[0] && j.items[0].title) || "";
-  box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>`
+  box.innerHTML = `<div class="ps-back" id="psBack">${ICON_BACK}${view === "prop" ? "DOC提案履歴へ" : "会社の一覧へ"}</div><h2 style="margin:0 0 10px;font-size:18px;color:#c93f78">${esc(name)}</h2>${view === "prop" ? psActsHtml(coKey, name) : ""}`
     + j.items.map((m, i) => `<div class="ps-mt"><h3>${esc(m.title)}</h3><div class="meta"><span>${esc(ymd(m.start))}</span><span class="ps-pill">${esc(m.member)}</span>${m.extJoined ? `<span class="ps-dept">社外：${esc(String(m.extNames || "").slice(0, 60))}</span>` : ""}${m.doc ? '<span class="ps-pill">DOC の話</span>' : ""}${m.quoteSnip ? `<span class="ps-qt" title="${esc(m.quoteSnip)}">見積見込み</span>` : ""}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">Gemini のメモを開く</a>` : ""}${m.trUrl ? `<a href="${esc(m.trUrl)}" target="_blank" rel="noopener">文字起こしを開く</a>` : ""}${m.videoUrl ? `<a href="${esc(m.videoUrl)}" target="_blank" rel="noopener">録画を見る</a>` : ""}</div>` + (m.docSnip ? `<div class="ps-snip ds" style="margin-bottom:6px">DOC（${m.docN || 1}回）：「…${esc(m.docSnip)}…」</div>` : "") + (m.quoteSnip ? `<div class="ps-snip" style="margin-bottom:8px">見積：「…${esc(m.quoteSnip)}…」</div>` : "")
       + (!m.notes && !m.transcript && m.videoUrl && !m.err ? `<div class="ps-note">この会議は録画だけがあります。</div>` : m.err && !m.notes && !m.transcript ? `<div class="ps-note">このメモは DOC サポートに共有されていないため開けませんでした。会議に DOC サポートを招待するか、メモの共有を「社内のだれでも見られる」にすると読めるようになります。</div>`
         : `<div class="ps-sw"><button class="${m.notes || !m.transcript ? "on" : ""}" data-i="${i}" data-t="notes"${m.notes ? "" : " disabled"}>議事録${m.notes ? "" : "（なし）"}</button><button class="${!m.notes && m.transcript ? "on" : ""}" data-i="${i}" data-t="tr"${m.transcript ? "" : " disabled"}>文字起こし${m.transcript ? "" : "（なし）"}</button></div><div class="ps-txt" id="psT${i}">${esc(m.notes || m.transcript || "（中身がありません）")}</div>`)
       + "</div>").join("");
   $("psBack").addEventListener("click", () => go(view === "prop" ? "prop" : "co"));
+  bindActs(box);
   box.querySelectorAll(".ps-sw button").forEach((b) => b.addEventListener("click", () => {
     const m = j.items[Number(b.dataset.i)]; b.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
     $(`psT${b.dataset.i}`).textContent = b.dataset.t === "tr" ? m.transcript : (m.notes || "（中身がありません）");
@@ -190,3 +194,91 @@ async function renderMembers(box) {
 }
 
 render();
+
+//   見積作成・ネオステ申請（2026-12-06 田中さん「ここから、見積もりとかネオステ申請ができるようにしたい」「kinbotから商品マスタを選んで見積もりを作りたい テンプレはスプレッドシートだけどね」）
+//   見積：商品マスタ（Salesforce の商品＋自分で足した品目）から選び、見積書のスプレッドシートのテンプレを複製して書き込む。
+//   ネオステ申請：NeoSTAGE の企業検索を、この会社を入れた状態で開く（拡張機能 kinbot-ext が入力を手伝う。申請ボタンは自分で押す）
+const ICON_QUOTE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9.5 13h5M9.5 17h5"/></svg>';
+const ICON_NEO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h12"/><path d="M13 7l5 5-5 5"/><rect x="3" y="4" width="18" height="16" rx="4" opacity=".35"/></svg>';
+let qMaster = null;
+async function quoteMaster(force = false) { if (!qMaster || force) qMaster = await api("/api/ps/quote/master"); return qMaster; }
+const yen = (n) => `¥${Math.round(Number(n) || 0).toLocaleString("ja-JP")}`;
+const neoUrl = (name) => `https://neo-crm.net/corp_search#kbq=${encodeURIComponent(name || "")}&kbname=${encodeURIComponent(name || "")}`;
+//   カード・会社の画面に置くボタン。押してもカードが開かないようにする
+function psActsHtml(key, name) {
+  const docs = ((qMaster && qMaster.docs) || []).filter((d) => (key && d.key === key) || d.name === name).slice(0, 3);
+  return `<div class="ps-acts"><button class="ps-act q" data-qk="${esc(key)}" data-qn="${esc(name)}" title="商品マスタから選んで、見積書を作ります">${ICON_QUOTE}見積を作る</button>`
+    + `<a class="ps-act n" href="${esc(neoUrl(name))}" target="_blank" rel="noopener" title="NeoSTAGE の企業検索を、この会社を入れて開きます（拡張機能 kinbot-ext が要ります。申請ボタンは自分で押してください）">${ICON_NEO}ネオステ申請</a>`
+    + docs.map((d) => `<a class="ps-act d" href="${esc(d.url)}" target="_blank" rel="noopener" title="${esc(d.tab)}">見積 ${esc(ymd(d.at).slice(5))}・${esc(yen(d.total))}</a>`).join("") + "</div>";
+}
+function bindActs(root) {
+  root.querySelectorAll("[data-qk]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openQuote(b.dataset.qk, b.dataset.qn); }));
+  root.querySelectorAll(".ps-act[href]").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
+}
+//   有効期限の既定：次の平日（いまのテンプレの使い方に合わせる）
+function nextWeekday() { const t = new Date(Date.now() + 9 * 3600000); do { t.setUTCDate(t.getUTCDate() + 1); } while ([0, 6].includes(t.getUTCDay())); return t.toISOString().slice(0, 10); }
+async function openQuote(key, name) {
+  let m;
+  try { m = await quoteMaster(); } catch (e) { alert(`商品マスタを読めませんでした：${e.message}`); return; }
+  const st = { tpl: m.templates[0].gid, plan: m.templates[0].plan, rows: [], q: "" };
+  const ov = document.createElement("div"); ov.className = "ps-ov";
+  ov.innerHTML = `<div class="ps-modal"><div class="ps-mh"><b>見積を作る</b><button class="ps-x" id="qClose" title="閉じる">×</button></div>
+    <div class="ps-mgrid">
+      <label>宛名<input class="ps-in" id="qCo" value="${esc(name)}"/></label>
+      <label>テンプレ<select class="ps-in" id="qTpl">${m.templates.map((t) => `<option value="${t.gid}">${esc(t.name)}</option>`).join("")}</select></label>
+      <label>プラン名<input class="ps-in" id="qPlan" value="${esc(st.plan.replace(/\n/g, " / "))}"/></label>
+      <label>有効期限（18時お申込迄）<input type="date" class="ps-in" id="qUntil" value="${nextWeekday()}"/></label>
+      <label>担当者<input class="ps-in" id="qStaff" value="${esc(m.me || "")}"/></label>
+    </div>
+    <div class="ps-msec">商品マスタ${m.sfErr ? `<span class="ps-note">（${esc(m.sfErr)}）</span>` : ""}</div>
+    <input class="ps-in" id="qQ" placeholder="商品名でさがす" style="width:100%;box-sizing:border-box"/>
+    <div class="ps-mlist" id="qList"></div>
+    <div class="ps-msec">見積に入れる品目 <button class="ps-btn ghost" id="qAdd" style="padding:4px 10px;font-size:12px">自分で品目を足す</button></div>
+    <div id="qRows"></div>
+    <div class="ps-mfoot"><span id="qSum"></span><span style="flex:1"></span><span class="ps-note" id="qMsg"></span><button class="ps-btn" id="qGo">${ICON_QUOTE}見積書を作る</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  $("qClose").addEventListener("click", close);
+  ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+  const drawList = () => {
+    const hit = m.items.filter((x) => !st.q || x.name.includes(st.q));
+    $("qList").innerHTML = hit.length ? hit.map((x, i) => `<button class="ps-mi" data-mi="${m.items.indexOf(x)}"><span>${esc(x.name)}${x.src === "own" ? '<em>自分で足した品目</em>' : ""}</span><b>${esc(yen(x.price))}</b></button>`).join("") : '<div class="ps-note">当てはまる商品がありません。「自分で品目を足す」で入れられます。</div>';
+    $("qList").querySelectorAll("[data-mi]").forEach((b) => b.addEventListener("click", () => { const x = m.items[Number(b.dataset.mi)]; st.rows.push({ name: x.name, note: x.note || "", price: x.price, qty: 1 }); drawRows(); }));
+  };
+  const drawRows = () => {
+    $("qRows").innerHTML = st.rows.length ? `<div class="ps-qr h"><span>品目</span><span>備考</span><span>単価</span><span>数量</span><span>金額</span><span></span></div>` + st.rows.map((r, i) => `<div class="ps-qr">
+      <input class="ps-in" data-r="${i}" data-f="name" value="${esc(r.name)}"/><input class="ps-in" data-r="${i}" data-f="note" value="${esc(r.note)}" placeholder="例：月額10,000円"/>
+      <input class="ps-in" type="number" data-r="${i}" data-f="price" value="${r.price}"/><input class="ps-in" type="number" min="1" max="99" data-r="${i}" data-f="qty" value="${r.qty}"/>
+      <b>${esc(yen(r.price * r.qty))}</b><button class="ps-x" data-del="${i}" title="この品目を外す">×</button></div>`).join("") : '<div class="ps-note">上の商品マスタから選んでください。</div>';
+    $("qRows").querySelectorAll("[data-r]").forEach((el) => el.addEventListener("change", () => { const r = st.rows[Number(el.dataset.r)]; const f = el.dataset.f; r[f] = f === "price" || f === "qty" ? Number(el.value) || 0 : el.value; drawRows(); }));
+    $("qRows").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { st.rows.splice(Number(b.dataset.del), 1); drawRows(); }));
+    const sum = st.rows.reduce((s, r) => s + r.price * Math.max(1, r.qty), 0);
+    $("qSum").innerHTML = `合計（税抜き）<b>${esc(yen(sum))}</b>　税込み <b>${esc(yen(Math.round(sum * 1.1)))}</b>`;
+  };
+  $("qQ").addEventListener("input", (e) => { st.q = e.target.value.trim(); drawList(); });
+  $("qTpl").addEventListener("change", (e) => { const t = m.templates.find((x) => String(x.gid) === e.target.value); st.tpl = t.gid; $("qPlan").value = t.plan.replace(/\n/g, " / "); });
+  $("qAdd").addEventListener("click", () => { st.rows.push({ name: "", note: "", price: 0, qty: 1, own: true }); drawRows(); });
+  $("qGo").addEventListener("click", async () => {
+    const btn = $("qGo"); btn.disabled = true; $("qMsg").textContent = "見積書を作っています…";
+    try {
+      const r = await api("/api/ps/quote", { method: "POST", body: JSON.stringify({ key, company: $("qCo").value, tpl: st.tpl, plan: $("qPlan").value.replace(/\s*\/\s*/g, "\n"), until: $("qUntil").value, staff: $("qStaff").value, items: st.rows }) });
+      ov.querySelector(".ps-modal").innerHTML = `<div class="ps-mh"><b>見積書を作りました</b><button class="ps-x" id="qClose2">×</button></div>
+        <div class="ps-note" style="margin:6px 0 12px">スプレッドシートに「${esc(r.tab)}」のタブを作りました（合計 税抜き ${esc(yen(r.total))}）。中身を確かめて、PDF にしてお送りください。</div>
+        <div style="display:flex;gap:8px"><a class="ps-btn" href="${esc(r.url)}" target="_blank" rel="noopener">${ICON_QUOTE}見積書を開く</a><a class="ps-btn ghost" href="${esc(neoUrl($("qCo") ? $("qCo").value : name))}" target="_blank" rel="noopener">${ICON_NEO}ネオステ申請へ</a></div>`;
+      ov.querySelector("#qClose2").addEventListener("click", close);
+      await quoteMaster(true).catch(() => {}); render();
+    } catch (e) { $("qMsg").textContent = e.message; btn.disabled = false; }
+  });
+  drawList(); drawRows();
+}
+
+//   見積作成のメニュー：作った見積の一覧と、会社名を入れて新しく作る入口（2026-12-06）
+async function renderQuotes(box) {
+  box.innerHTML = '<div class="ps-note">読み込み中…</div>';
+  const m = await quoteMaster(true);
+  box.innerHTML = `<h2 class="ps-h">見積作成</h2>
+    <div class="ps-note" style="margin-bottom:8px">商品マスタ（Salesforce の商品と、自分で足した品目）から選んで、<a href="${esc(m.sheetUrl)}" target="_blank" rel="noopener">見積書のスプレッドシート</a>のテンプレを複製して作ります。DOC提案履歴のカードからも作れます。</div>
+    <div class="ps-bar"><input id="qNewCo" class="ps-in" placeholder="宛名（会社名）"/><button class="ps-btn" id="qNew">${ICON_QUOTE}見積を作る</button></div>`
+    + ((m.docs || []).length ? `<div class="ps-grid">${m.docs.map((d) => `<a class="ps-card" href="${esc(d.url)}" target="_blank" rel="noopener" style="text-decoration:none"><div class="nm">${esc(d.name)}</div><div class="meta"><span>${esc(ymd(d.at))}</span><span class="ps-pill">税抜き ${esc(yen(d.total))}</span></div><div class="meta">${esc(d.tab)}</div></a>`).join("")}</div>` : '<div class="ps-empty">まだ kinbot から作った見積はありません</div>');
+  $("qNew").addEventListener("click", () => openQuote("", $("qNewCo").value.trim()));
+}
