@@ -2780,6 +2780,7 @@ function kxPlaceChip(p, withMemo) {
 // 掲載先一覧はカードで並べる（2026-11-17 田中さん「掲載一覧を仕上げたい」→「見た目をカード型に」）。
 //   1社1枚。上に会社（ロゴ・名前・掲載日）、まん中に掲載先（どこ・ページのドメイン・メモ）、下に販売区分・受注者・CS担当
 function kxPubCard(x, tab, urg) {
+  if (tab === "nopl" && urg) return kxPubCardB(x);
   const ini = String(x.name || "？").replace(/^(株式会社|有限会社|合同会社|社会福祉法人|医療法人社団|医療法人|一般社団法人|一般財団法人|学校法人|公益社団法人|公益財団法人)\s*/, "").slice(0, 1) || "？";
   const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
   const pls = x.places || [];
@@ -2811,6 +2812,44 @@ function kxPubCard(x, tab, urg) {
 ${urg ? kxPubStall(x) : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
     <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
+  </article>`;
+}
+// 未掲載のカード（B案・2026-12-06 田中さん「掲載先一覧をもっと見やすく」→ デザイン案の B）。
+//   ふだんは薄く：上に会社・最終接点・納品からの日数、まん中にネクスト（種別・期日・中身1行）と理由を1行ずつ。
+//   押すと、ネクストと理由を書く欄が開く（中の欄は前と同じ kxPubStall なので、保存のしかたは変わらない）
+const PL_NAT = { MTG: "商談" };
+function plSumHtml(x) {
+  const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const late = x.naDue && x.naDue < td, today = x.naDue && x.naDue === td;
+  const next = x.na || x.naDue || x.naType
+    ? `${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}${x.naDue ? `<b class="plb-nd">${esc(md(x.naDue))}</b>` : ""}${late ? '<em class="plb-late">過ぎています</em>' : today ? '<em class="plb-today">今日</em>' : ""}<span class="plb-nx">${esc(x.na || "（中身が未記入）")}</span>`
+    : '<span class="plb-add">＋ ネクストを書く</span>';
+  return `<button type="button" class="plb-next${late ? " late" : ""}" data-popen="${esc(x.id)}" title="押すとネクストと理由を書けます">${next}</button>
+    <button type="button" class="plb-why${x.pubReason ? "" : " empty"}" data-popen="${esc(x.id)}" title="押すとネクストと理由を書けます">${x.pubReason ? `理由：${esc(x.pubReason)}` : "＋ 長引いている理由を書く"}</button>`;
+}
+function kxPubCardB(x) {
+  const ini = String(x.name || "？").replace(/^(株式会社|有限会社|合同会社|社会福祉法人|医療法人社団|医療法人|一般社団法人|一般財団法人|学校法人|公益社団法人|公益財団法人)\s*/, "").slice(0, 1) || "？";
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const touch = x.lastReach ? `${md(new Date(Date.parse(x.lastReach) + 9 * 3600000).toISOString())}（${x.sinceReach}日前）` : "";
+  const di = kxDelivInfo(x), days = di.kind === "done" && di.days != null ? di.days : null;
+  const dcls = days == null ? "" : days >= 180 ? " r" : days >= 120 ? " o" : " g";
+  const open = !!((window.__pub || {}).open || new Set()).has(x.id);
+  const src = x.delivManual ? "手で直した日" : x.delivSheet ? "納品一覧の M列" : di.kind === "done" ? "kinXs の納品日" : "まだ納品日がありません";
+  return `<article class="pl-card pl-b${open ? " pl-open" : ""}" data-pcard="${esc(x.id)}">
+    <div class="plb-h"><span class="pl-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}<b>${esc(ini)}</b></span>
+      <div class="plb-t"><button type="button" class="pl-co" data-pco="${esc(x.id)}" title="会社の詳しい画面を開く">${esc(x.name)}</button>
+        <div class="plb-touch${!touch || x.sinceReach > 60 ? " bad" : ""}">最終接点 ${touch ? esc(touch) : "不明"}${x.lastTouchKind ? `・${esc(x.lastTouchKind)}` : ""}</div></div>
+      <button type="button" class="plb-days${dcls}" data-pdeliv="${esc(x.id)}" data-pdv="${esc(di.date || kxDelivDate(x))}" title="納品日：${esc(di.date || "なし")}（${src}）
+押すと納品日（予定）を直せます">${days != null ? `<b>${days}</b><small>納品から日</small>` : `<small>${esc(di.label || "納品日を入れる")}</small>`}</button></div>
+    <div class="plb-sum" data-psum="${esc(x.id)}">${plSumHtml(x)}</div>
+    <div class="plb-edit">${kxPubStall(x)}<button type="button" class="plb-close" data-popen="${esc(x.id)}">閉じる</button></div>
+    <div class="pl-body" data-pbody="${esc(x.id)}"></div>
+    <div class="plb-f"><select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>
+      <span class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}CS ${esc(x.cs || "—")}</span>
+      <button type="button" class="plb-ic add" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="plb-ic" data-popen="${esc(x.id)}" title="ネクストと理由を書く" aria-label="ネクストと理由を書く"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+      ${x.noPlace ? `<button type="button" class="plb-ic off" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します" aria-label="未掲載を外す"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : ""}</div>
   </article>`;
 }
 //   カードの「納品から○日」「納品予定 ○/○」「受注から○日」。押すと納品日（予定）を直せる（2026-12-04 田中さん「納品予定も変更できるように」）
@@ -2854,7 +2893,17 @@ function plNoplHtml(list, mode) {
   //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
   if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社（受注した日が古い順）</span></div>
       <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
-  return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
+  //   今日やること（ネクストの期日が今日か過ぎている会社）を上に（B案・2026-12-06）。押すとその会社のカードへ
+  const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const todo = (window.__plAll || done).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
+  const lateN = todo.filter((x) => x.naDue < td).length;
+  const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
+    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${x.pubRank ? `<span class="pl-rk r${esc(x.pubRank)}">${esc(x.pubRank)}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
+  //   抜けを見つける（押すとその会社だけ。もう一度押すと戻る）
+  const gaps = window.__plGaps || {};
+  const gapHtml = `<div class="plb-gaps"><span>抜けを見つける</span>${[["touch", "最終接点が不明"], ["why", "理由が空"], ["next", "ネクストが空"]].map(([k, l]) => `<button type="button" class="plb-gap${(window.__pub || {}).gap === k ? " on" : ""}" data-pgap="${k}">${l}<b>${gaps[k] || 0}</b></button>`).join("")}</div>`;
+  return `<div class="pl-cards pl-one">${todayHtml}${gapHtml}<section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
 function plFit() {
@@ -2894,6 +2943,14 @@ async function renderPub() {
     const cntList = [...cnt.entries()].sort((a, b) => (a[0] === "その他") - (b[0] === "その他") || b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
     let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter(kxPubDone) : st.tab === "onb" ? nopl.filter((x) => !kxPubDone(x)) : base;
+    //   未掲載：抜けの数と、押したときのしぼりこみ（B案・2026-12-06）
+    if (st.tab === "nopl") {
+      const gapOf = { touch: (x) => !x.lastReach, why: (x) => !x.pubReason, next: (x) => !x.na && !x.naDue };
+      window.__plGaps = Object.fromEntries(Object.entries(gapOf).map(([k, f]) => [k, list.filter(f).length]));
+      window.__plAll = list;
+      if (st.gap && gapOf[st.gap]) list = list.filter(gapOf[st.gap]);
+    }
+    if (!st.open) st.open = new Set();
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
     //   カードを押すと、その掲載先に載せている会社のカードになる。会社名で探しているときは、すぐ会社のカードを出す
     //   掲載先ごとの社数はカードでなくタブにして、選んだ掲載先の会社を下に並べる（2026-12-02 皆葉さん「これはタブにしてもらって。企業一覧が下に出てくるイメージ」）
@@ -2933,6 +2990,13 @@ async function renderPub() {
     });
     const qi = box.querySelector("[data-pq]"); let t = null; qi.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { st.q = qi.value; st.top = 0; draw(); const n = box.querySelector("[data-pq]"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); });
     box.querySelectorAll("[data-pco]").forEach((b) => b.addEventListener("click", () => openDetail(b.dataset.pco)));
+    //   B案のカード：押すとネクストと理由を書く欄を開く・閉じる。開いたままは描き直しても覚えておく
+    const openCard = (id, on) => { const c = box.querySelector(`[data-pcard="${CSS.escape(id)}"]`); if (!c) return; const v = on == null ? !c.classList.contains("pl-open") : on;
+      c.classList.toggle("pl-open", v); if (v) { st.open.add(id); const ta = c.querySelector("[data-pna]"); if (ta && !ta.value) ta.focus(); } else st.open.delete(id); };
+    box.querySelectorAll("[data-popen]").forEach((b) => b.addEventListener("click", () => openCard(b.dataset.popen)));
+    box.querySelectorAll("[data-pgap]").forEach((b) => b.addEventListener("click", () => { st.gap = st.gap === b.dataset.pgap ? "" : b.dataset.pgap; st.top = 0; draw(); }));
+    box.querySelectorAll("[data-ptodo]").forEach((b) => b.addEventListener("click", () => { const id = b.dataset.ptodo; if (st.gap) { st.gap = ""; draw(); }
+      const c = box.querySelector(`[data-pcard="${CSS.escape(id)}"]`); if (!c) return; c.scrollIntoView({ block: "center", behavior: "smooth" }); openCard(id, true); c.classList.add("plb-flash"); setTimeout(() => c.classList.remove("plb-flash"), 1600); }));
     box.querySelectorAll("[data-psel]").forEach((b) => b.addEventListener("click", () => { st.pl = st.pl === b.dataset.psel ? "" : b.dataset.psel; st.top = 0; draw(); }));
     box.querySelectorAll("[data-ped]").forEach((b) => b.addEventListener("click", () => editCard(b.dataset.ped)));
     //   発生済み・未掲載のカードのプルダウンで緊急度 A・B・C を選ぶ（2026-12-02 皆葉さん「プルダウンで選んでく感じがいいかも」。前はドラッグ）
@@ -2958,7 +3022,9 @@ async function renderPub() {
     }));
     //   長引いている理由・ネクスト（中身と期日）：書いて離れたら保存（2026-12-03 田中さん）
     const saveSt = async (id, body, ok, apply) => { const x = all.find((y) => y.id === id); if (!x) return;
-      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); apply(x); if (window.kbToast) window.kbToast(`${x.name} の${ok}を保存しました`); }
+      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); apply(x); if (window.kbToast) window.kbToast(`${x.name} の${ok}を保存しました`);
+        //   B案のカードの1行の要約も書きかえる（開いた欄はそのまま）
+        const sum = box.querySelector(`[data-psum="${CSS.escape(id)}"]`); if (sum) { sum.innerHTML = plSumHtml(x); sum.querySelectorAll("[data-popen]").forEach((b) => b.addEventListener("click", () => openCard(b.dataset.popen))); } }
       catch (err) { alert(`保存できませんでした：${err.message}`); } };
     box.querySelectorAll("[data-pwhy]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); saveSt(inp.dataset.pwhy, { info: { pub_reason: v } }, "理由", (x) => { x.pubReason = v; }); }));
     box.querySelectorAll("[data-pna]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); inp.classList.toggle("empty", !v); saveSt(inp.dataset.pna, { na_text: v }, "ネクスト", (x) => { x.na = v; }); }));
