@@ -2027,28 +2027,3 @@ export async function gmailFindSentRequests(owner, { subjectWord = "kinbot依頼
   return out;
 }
 
-// 見積書のテンプレのタブを複製して、決まったセルに書き込む（kinbot for PS の見積作成。2026-12-06 田中さん）
-//   テンプレの書式（枠・色・結合・合計の式）はそのまま使いたいので、新しく作らずに「タブの複製」で作る。
-//   同じ名前のタブがあれば「(2)」を付ける。insertIndex：テンプレのすぐ後ろ（新しい順に並べているため）
-export async function sheetDuplicateFill(owner, spreadsheetId, sourceSheetId, title, cells, insertIndex = 1) {
-  const token = await accessToken(owner);
-  if (!token) { const e = new Error("Google未連携です。設定から Google 連携をしてください"); e.needScope = true; throw e; }
-  const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}`;
-  const meta = await fetch(`${base}?fields=sheets.properties(title,sheetId)`, { headers: { authorization: `Bearer ${token}` } });
-  if (!meta.ok) { const t = await meta.text(); const e = new Error(`見積書のスプレッドシートを開けません（${meta.status}）。編集できる権限があるか確かめてください：${t.slice(0, 160)}`); if (meta.status === 403) e.noAccess = true; throw e; }
-  const sheets = ((await meta.json()).sheets || []).map((s) => s.properties);
-  if (!sheets.some((s) => s.sheetId === Number(sourceSheetId))) throw new Error("見積書のテンプレのタブが見つかりません。タブを消したり名前を変えたりしていないか確かめてください");
-  const titles = new Set(sheets.map((s) => s.title));
-  let name = String(title || "見積").slice(0, 90); for (let i = 2; titles.has(name); i++) name = `${String(title).slice(0, 85)}(${i})`;
-  const dup = await fetch(`${base}:batchUpdate`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ requests: [{ duplicateSheet: { sourceSheetId: Number(sourceSheetId), insertSheetIndex: insertIndex, newSheetName: name } }] }) });
-  if (!dup.ok) { const t = await dup.text(); const e = new Error(`テンプレを複製できません（${dup.status}）。編集できる権限があるか確かめてください：${t.slice(0, 160)}`); if (dup.status === 403) e.noAccess = true; throw e; }
-  const gid = (((await dup.json()).replies || [])[0] || {}).duplicateSheet?.properties?.sheetId;
-  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-  if (cells.length) {
-    const put = await fetch(`${base}/values:batchUpdate`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: cells.map((c) => ({ range: `${q(name)}!${c.range}`, values: [[c.value]] })) }) });
-    if (!put.ok) { const t = await put.text(); throw new Error(`見積書に書き込めません（${put.status}）：${t.slice(0, 160)}`); }
-  }
-  return { tab: name, gid, url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${gid}` };
-}

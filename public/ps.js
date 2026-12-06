@@ -195,8 +195,9 @@ async function renderMembers(box) {
 
 render();
 
-//   見積作成・ネオステ申請（2026-12-06 田中さん「ここから、見積もりとかネオステ申請ができるようにしたい」「kinbotから商品マスタを選んで見積もりを作りたい テンプレはスプレッドシートだけどね」）
-//   見積：商品マスタ（Salesforce の商品＋自分で足した品目）から選び、見積書のスプレッドシートのテンプレを複製して書き込む。
+//   見積作成・ネオステ申請（2026-12-06 田中さん「ここから、見積もりとかネオステ申請ができるようにしたい」「kinbotから商品マスタを選んで見積もりを作りたい」
+//   →「スプレッドシートを動かすよりはkinbotが作っちゃう仕様に」）
+//   見積：商品マスタ（Salesforce の商品＋自分で足した品目）から選ぶと、kinbot が見積書を作る（/ps/quote/<id>。PDF は印刷で保存）。
 //   ネオステ申請：NeoSTAGE の企業検索を、この会社を入れた状態で開く（拡張機能 kinbot-ext が入力を手伝う。申請ボタンは自分で押す）
 const ICON_QUOTE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9.5 13h5M9.5 17h5"/></svg>';
 const ICON_NEO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h12"/><path d="M13 7l5 5-5 5"/><rect x="3" y="4" width="18" height="16" rx="4" opacity=".35"/></svg>';
@@ -209,7 +210,7 @@ function psActsHtml(key, name) {
   const docs = ((qMaster && qMaster.docs) || []).filter((d) => (key && d.key === key) || d.name === name).slice(0, 3);
   return `<div class="ps-acts"><button class="ps-act q" data-qk="${esc(key)}" data-qn="${esc(name)}" title="商品マスタから選んで、見積書を作ります">${ICON_QUOTE}見積を作る</button>`
     + `<a class="ps-act n" href="${esc(neoUrl(name))}" target="_blank" rel="noopener" title="NeoSTAGE の企業検索を、この会社を入れて開きます（拡張機能 kinbot-ext が要ります。申請ボタンは自分で押してください）">${ICON_NEO}ネオステ申請</a>`
-    + docs.map((d) => `<a class="ps-act d" href="${esc(d.url)}" target="_blank" rel="noopener" title="${esc(d.tab)}">見積 ${esc(ymd(d.at).slice(5))}・${esc(yen(d.total))}</a>`).join("") + "</div>";
+    + docs.map((d) => `<a class="ps-act d" href="${esc(d.url)}" target="_blank" rel="noopener" title="見積書を開く">見積 ${esc(ymd(d.at).slice(5))}・${esc(yen(d.total))}</a>`).join("") + "</div>";
 }
 function bindActs(root) {
   root.querySelectorAll("[data-qk]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openQuote(b.dataset.qk, b.dataset.qn); }));
@@ -217,38 +218,44 @@ function bindActs(root) {
 }
 //   有効期限の既定：次の平日（いまのテンプレの使い方に合わせる）
 function nextWeekday() { const t = new Date(Date.now() + 9 * 3600000); do { t.setUTCDate(t.getUTCDate() + 1); } while ([0, 6].includes(t.getUTCDay())); return t.toISOString().slice(0, 10); }
-async function openQuote(key, name) {
-  let m;
-  try { m = await quoteMaster(); } catch (e) { alert(`商品マスタを読めませんでした：${e.message}`); return; }
-  const st = { tpl: m.templates[0].gid, plan: m.templates[0].plan, rows: [], q: "" };
+//   editId があれば、その見積を直す（同じ見積書の中身を書き換える）
+async function openQuote(key, name, editId = "") {
+  let m, prev = null;
+  try { m = await quoteMaster(); if (editId) prev = await api(`/api/ps/quote/${encodeURIComponent(editId)}`); } catch (e) { alert(`読めませんでした：${e.message}`); return; }
+  const d0 = prev ? prev.data : null;
+  const t0 = m.templates.find((t) => t.id === (d0 && d0.tpl)) || m.templates[0];
+  const st = { tpl: t0.id, rows: d0 ? d0.items.map((x) => ({ ...x })) : [], q: "" };
   const ov = document.createElement("div"); ov.className = "ps-ov";
-  ov.innerHTML = `<div class="ps-modal"><div class="ps-mh"><b>見積を作る</b><button class="ps-x" id="qClose" title="閉じる">×</button></div>
+  ov.innerHTML = `<div class="ps-modal"><div class="ps-mh"><b>${prev ? "見積を直す" : "見積を作る"}</b><button class="ps-x" id="qClose" title="閉じる">×</button></div>
     <div class="ps-mgrid">
-      <label>宛名<input class="ps-in" id="qCo" value="${esc(name)}"/></label>
-      <label>テンプレ<select class="ps-in" id="qTpl">${m.templates.map((t) => `<option value="${t.gid}">${esc(t.name)}</option>`).join("")}</select></label>
-      <label>プラン名<input class="ps-in" id="qPlan" value="${esc(st.plan.replace(/\n/g, " / "))}"/></label>
-      <label>有効期限（18時お申込迄）<input type="date" class="ps-in" id="qUntil" value="${nextWeekday()}"/></label>
-      <label>担当者<input class="ps-in" id="qStaff" value="${esc(m.me || "")}"/></label>
+      <label>宛名<input class="ps-in" id="qCo" value="${esc(d0 ? d0.company : name)}"/></label>
+      <label>型<select class="ps-in" id="qTpl">${m.templates.map((t) => `<option value="${t.id}"${t.id === t0.id ? " selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>
+      <label>プラン名<input class="ps-in" id="qPlan" value="${esc(String(d0 ? d0.plan : t0.plan).replace(/\n/g, " / "))}"/></label>
+      <label>有効期限（18時お申込迄）<input type="date" class="ps-in" id="qUntil" value="${esc(d0 ? d0.until : nextWeekday())}"/></label>
+      <label>担当者<input class="ps-in" id="qStaff" value="${esc(d0 ? d0.staff : m.me || "")}"/></label>
+      <label>支払条件<input class="ps-in" id="qPay" value="${esc(d0 ? d0.pay : m.pay)}"/></label>
     </div>
     <div class="ps-msec">商品マスタ${m.sfErr ? `<span class="ps-note">（${esc(m.sfErr)}）</span>` : ""}</div>
     <input class="ps-in" id="qQ" placeholder="商品名でさがす" style="width:100%;box-sizing:border-box"/>
     <div class="ps-mlist" id="qList"></div>
     <div class="ps-msec">見積に入れる品目 <button class="ps-btn ghost" id="qAdd" style="padding:4px 10px;font-size:12px">自分で品目を足す</button></div>
     <div id="qRows"></div>
-    <div class="ps-mfoot"><span id="qSum"></span><span style="flex:1"></span><span class="ps-note" id="qMsg"></span><button class="ps-btn" id="qGo">${ICON_QUOTE}見積書を作る</button></div></div>`;
+    <div class="ps-msec">備考・特記事項</div>
+    <textarea class="ps-in" id="qNotes" style="width:100%;box-sizing:border-box;min-height:54px">${esc(d0 ? d0.notes : t0.notes)}</textarea>
+    <div class="ps-mfoot"><span id="qSum"></span><span style="flex:1"></span><span class="ps-note" id="qMsg"></span><button class="ps-btn" id="qGo">${ICON_QUOTE}${prev ? "直した見積書を出す" : "見積書を作る"}</button></div></div>`;
   document.body.appendChild(ov);
   const close = () => ov.remove();
   $("qClose").addEventListener("click", close);
   ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
   const drawList = () => {
     const hit = m.items.filter((x) => !st.q || x.name.includes(st.q));
-    $("qList").innerHTML = hit.length ? hit.map((x, i) => `<button class="ps-mi" data-mi="${m.items.indexOf(x)}"><span>${esc(x.name)}${x.src === "own" ? '<em>自分で足した品目</em>' : ""}</span><b>${esc(yen(x.price))}</b></button>`).join("") : '<div class="ps-note">当てはまる商品がありません。「自分で品目を足す」で入れられます。</div>';
+    $("qList").innerHTML = hit.length ? hit.map((x) => `<button class="ps-mi" data-mi="${m.items.indexOf(x)}"><span>${esc(x.name)}${x.src === "own" ? '<em>自分で足した品目</em>' : ""}</span><b>${esc(yen(x.price))}</b></button>`).join("") : '<div class="ps-note">当てはまる商品がありません。「自分で品目を足す」で入れられます。</div>';
     $("qList").querySelectorAll("[data-mi]").forEach((b) => b.addEventListener("click", () => { const x = m.items[Number(b.dataset.mi)]; st.rows.push({ name: x.name, note: x.note || "", price: x.price, qty: 1 }); drawRows(); }));
   };
   const drawRows = () => {
     $("qRows").innerHTML = st.rows.length ? `<div class="ps-qr h"><span>品目</span><span>備考</span><span>単価</span><span>数量</span><span>金額</span><span></span></div>` + st.rows.map((r, i) => `<div class="ps-qr">
       <input class="ps-in" data-r="${i}" data-f="name" value="${esc(r.name)}"/><input class="ps-in" data-r="${i}" data-f="note" value="${esc(r.note)}" placeholder="例：月額10,000円"/>
-      <input class="ps-in" type="number" data-r="${i}" data-f="price" value="${r.price}"/><input class="ps-in" type="number" min="1" max="99" data-r="${i}" data-f="qty" value="${r.qty}"/>
+      <input class="ps-in" type="number" data-r="${i}" data-f="price" value="${r.price}"/><input class="ps-in" type="number" min="1" max="999" data-r="${i}" data-f="qty" value="${r.qty}"/>
       <b>${esc(yen(r.price * r.qty))}</b><button class="ps-x" data-del="${i}" title="この品目を外す">×</button></div>`).join("") : '<div class="ps-note">上の商品マスタから選んでください。</div>';
     $("qRows").querySelectorAll("[data-r]").forEach((el) => el.addEventListener("change", () => { const r = st.rows[Number(el.dataset.r)]; const f = el.dataset.f; r[f] = f === "price" || f === "qty" ? Number(el.value) || 0 : el.value; drawRows(); }));
     $("qRows").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { st.rows.splice(Number(b.dataset.del), 1); drawRows(); }));
@@ -256,29 +263,30 @@ async function openQuote(key, name) {
     $("qSum").innerHTML = `合計（税抜き）<b>${esc(yen(sum))}</b>　税込み <b>${esc(yen(Math.round(sum * 1.1)))}</b>`;
   };
   $("qQ").addEventListener("input", (e) => { st.q = e.target.value.trim(); drawList(); });
-  $("qTpl").addEventListener("change", (e) => { const t = m.templates.find((x) => String(x.gid) === e.target.value); st.tpl = t.gid; $("qPlan").value = t.plan.replace(/\n/g, " / "); });
+  $("qTpl").addEventListener("change", (e) => { const t = m.templates.find((x) => x.id === e.target.value); st.tpl = t.id; $("qPlan").value = t.plan.replace(/\n/g, " / "); $("qNotes").value = t.notes; });
   $("qAdd").addEventListener("click", () => { st.rows.push({ name: "", note: "", price: 0, qty: 1, own: true }); drawRows(); });
   $("qGo").addEventListener("click", async () => {
     const btn = $("qGo"); btn.disabled = true; $("qMsg").textContent = "見積書を作っています…";
     try {
-      const r = await api("/api/ps/quote", { method: "POST", body: JSON.stringify({ key, company: $("qCo").value, tpl: st.tpl, plan: $("qPlan").value.replace(/\s*\/\s*/g, "\n"), until: $("qUntil").value, staff: $("qStaff").value, items: st.rows }) });
-      ov.querySelector(".ps-modal").innerHTML = `<div class="ps-mh"><b>見積書を作りました</b><button class="ps-x" id="qClose2">×</button></div>
-        <div class="ps-note" style="margin:6px 0 12px">スプレッドシートに「${esc(r.tab)}」のタブを作りました（合計 税抜き ${esc(yen(r.total))}）。中身を確かめて、PDF にしてお送りください。</div>
-        <div style="display:flex;gap:8px"><a class="ps-btn" href="${esc(r.url)}" target="_blank" rel="noopener">${ICON_QUOTE}見積書を開く</a><a class="ps-btn ghost" href="${esc(neoUrl($("qCo") ? $("qCo").value : name))}" target="_blank" rel="noopener">${ICON_NEO}ネオステ申請へ</a></div>`;
-      ov.querySelector("#qClose2").addEventListener("click", close);
-      await quoteMaster(true).catch(() => {}); render();
+      const r = await api("/api/ps/quote", { method: "POST", body: JSON.stringify({ id: editId || undefined, key, company: $("qCo").value, tpl: st.tpl, plan: $("qPlan").value.replace(/\s*\/\s*/g, "\n"), until: $("qUntil").value, staff: $("qStaff").value, pay: $("qPay").value, notes: $("qNotes").value, items: st.rows }) });
+      close();
+      if (editId) { location.href = r.url; return; }   // 直したら、その見積書を開き直す
+      window.open(r.url, "_blank", "noopener");
+      await quoteMaster(true).catch(() => {}); if (typeof render === "function") render();
     } catch (e) { $("qMsg").textContent = e.message; btn.disabled = false; }
   });
   drawList(); drawRows();
 }
-
 //   見積作成のメニュー：作った見積の一覧と、会社名を入れて新しく作る入口（2026-12-06）
 async function renderQuotes(box) {
   box.innerHTML = '<div class="ps-note">読み込み中…</div>';
   const m = await quoteMaster(true);
   box.innerHTML = `<h2 class="ps-h">見積作成</h2>
-    <div class="ps-note" style="margin-bottom:8px">商品マスタ（Salesforce の商品と、自分で足した品目）から選んで、<a href="${esc(m.sheetUrl)}" target="_blank" rel="noopener">見積書のスプレッドシート</a>のテンプレを複製して作ります。DOC提案履歴のカードからも作れます。</div>
+    <div class="ps-note" style="margin-bottom:8px">商品マスタ（Salesforce の商品と、自分で足した品目）から選ぶと、kinbot が見積書を作ります。開いた見積書の「PDF で保存」で PDF にできます。DOC提案履歴のカードからも作れます。</div>
     <div class="ps-bar"><input id="qNewCo" class="ps-in" placeholder="宛名（会社名）"/><button class="ps-btn" id="qNew">${ICON_QUOTE}見積を作る</button></div>`
-    + ((m.docs || []).length ? `<div class="ps-grid">${m.docs.map((d) => `<a class="ps-card" href="${esc(d.url)}" target="_blank" rel="noopener" style="text-decoration:none"><div class="nm">${esc(d.name)}</div><div class="meta"><span>${esc(ymd(d.at))}</span><span class="ps-pill">税抜き ${esc(yen(d.total))}</span></div><div class="meta">${esc(d.tab)}</div></a>`).join("")}</div>` : '<div class="ps-empty">まだ kinbot から作った見積はありません</div>');
+    + ((m.docs || []).length ? `<div class="ps-grid">${m.docs.map((d) => `<a class="ps-card" href="${esc(d.url)}" target="_blank" rel="noopener" style="text-decoration:none"><div class="nm">${esc(d.name)}</div><div class="meta"><span>${esc(ymd(d.at))}</span><span class="ps-pill">税抜き ${esc(yen(d.total))}</span></div><div class="meta">${esc(d.id)}</div></a>`).join("")}</div>` : '<div class="ps-empty">まだ kinbot から作った見積はありません</div>');
   $("qNew").addEventListener("click", () => openQuote("", $("qNewCo").value.trim()));
 }
+
+//   見積書の画面の「直す」から来たとき（/ps?v=quote&qedit=<id>）は、その見積を直す窓を開く
+{ const qe = new URLSearchParams(location.search).get("qedit"); if (qe) setTimeout(() => openQuote("", "", qe), 300); }

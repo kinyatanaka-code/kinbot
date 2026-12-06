@@ -3512,3 +3512,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-06 田中さん「担当企業は広くとって、これからの更新と情報不足は左側に移設」：kinXs ホームの kh4Layout で右（h4-side）は担当企業だけ・列の幅 1:1.35、これからの更新と情報不足は左の未掲載・PS の下の段（h4-sub）
 - 2026-12-06 田中さん「ミーテるの拡張機能は今の拡張機能ファイルから分けてダウンロードできるように。めちゃくちゃ重たい」：public/miitel-ext（kinbot MiiTel 連携 1.0.0：miitel-hook.js・miitel.js・kinbot.js・background.js の取り込み・20分ごとの自動・過去分の読み込み）を分け、dev/build-ext.sh で kinbot-miitel-ext.zip も作る。kinbot-ext は 2.4.0 で MiiTel を外した（kbTok・Bales・NEOEN などはそのまま）。設定の拡張機能 → MiiTel にダウンロード。拡張機能を直したら miitel-ext の manifest の version も上げる
 - 2026-12-06 田中さん依頼：kinbot for PS の DOC提案履歴から見積作成（SF標準価格表のDOC商品＋自分で足した品目を選び、見積書テンプレ 1Nnse2RV… のタブを複製して書き込む。履歴は settings.psQuoteDocs・自作品目は psQuoteOwn）とネオステ申請（neo-crm.net corp_search#kbq）を足した
+- 2026-12-06 田中さん依頼「スプレッドシートを動かすよりはkinbotが作っちゃう仕様に」：PS の見積は kinbot が見積書を作る形に変更（ps_quotes 表・/ps/quote/<id>・印刷でPDF）。シートの複製は使わない（田中さんの Google でも見積書テンプレの複製が 403 だった）

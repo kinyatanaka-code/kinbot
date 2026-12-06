@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>御見積書</title>
+    <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
+    <style>
+      /* kinbot が作る見積書（2026-12-06 田中さん「スプレッドシートを動かすよりはkinbotが作っちゃう仕様に」）。
+         並びは今までのスプレッドシートの見積書テンプレに合わせる（題・日付・宛名・自社・担当者・合計金額・プラン名と有効期限・支払条件・品目・合計・備考）。
+         紙は A4 縦。「PDF で保存」はブラウザの印刷で PDF にする（新しい道具を足さないため） */
+      @page{size:A4;margin:14mm 14mm}
+      *{box-sizing:border-box}
+      body{margin:0;background:#f3eef1;font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;color:#222}
+      .bar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;justify-content:center;padding:10px;background:#fff;border-bottom:1px solid #f3dbe6;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
+      .bar .b{display:inline-flex;align-items:center;gap:6px;border:1px solid #e0558d;background:#e0558d;color:#fff;border-radius:10px;padding:8px 14px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
+      .bar .b.g{background:#fff;color:#c93f78;border-color:#f0cfde}
+      .bar .n{font-size:12px;color:#8a7080}
+      .paper{width:210mm;min-height:297mm;margin:16px auto;background:#fff;padding:16mm 15mm;box-shadow:0 4px 20px rgba(0,0,0,.08)}
+      h1{text-align:center;font-size:24px;letter-spacing:.6em;margin:0 0 14px;font-weight:600}
+      .date{text-align:right;font-size:13px;margin-bottom:10px}
+      .head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+      .to{font-size:19px;border-bottom:1.5px solid #222;padding:0 18px 4px 2px;min-width:50%;margin-top:8px}
+      .from{font-size:12px;line-height:1.7;text-align:left}
+      .from b{font-size:14px}
+      .staff{display:flex;justify-content:flex-end;margin-top:8px}
+      .staff table{border-collapse:collapse;font-size:12px}
+      .staff td{border:1px solid #999;padding:3px 14px;text-align:center;min-width:72px}
+      .staff td.h{background:#f4f4f4}
+      .total{display:flex;align-items:center;border:1.5px solid #222;margin:18px 0 14px}
+      .total .h{background:#f4f4f4;padding:10px 16px;font-size:14px;letter-spacing:.3em;border-right:1.5px solid #222}
+      .total .v{flex:1;padding:8px 16px;font-size:24px;font-weight:700;text-align:center}
+      .total .t{padding-right:14px;font-size:12px}
+      .grid2{display:grid;grid-template-columns:1fr 1fr;border:1px solid #999;border-bottom:0}
+      .grid2>div{border-bottom:1px solid #999;padding:6px 10px;font-size:13px;white-space:pre-line}
+      .grid2>div:nth-child(odd){border-right:1px solid #999}
+      .grid2 .h{background:#f4f4f4;font-size:12px;padding:4px 10px}
+      .pay{display:grid;grid-template-columns:1fr 1fr;margin-bottom:14px}
+      .pay>div{border:1px solid #999;border-top:0;padding:6px 10px;font-size:13px}
+      .pay>div:first-child{border:0}
+      .pay .h{background:#f4f4f4;font-size:12px;padding:4px 10px}
+      table.it{width:100%;border-collapse:collapse;font-size:13px}
+      table.it th{background:#f4f4f4;font-weight:600;font-size:12px;border:1px solid #999;padding:5px 8px}
+      table.it td{border:1px solid #999;padding:7px 8px;height:30px}
+      table.it td.a{text-align:right;white-space:nowrap;width:22%}
+      table.it td.nt{width:28%;font-size:12px}
+      table.it tr.sum td{font-weight:700}
+      table.it tr.sum td.l{text-align:right;background:#f4f4f4}
+      .notes{margin-top:16px;font-size:12px;line-height:1.7}
+      .notes p{margin:0 0 0 1em;white-space:pre-line}
+      .msg{text-align:center;color:#8a7080;padding:60px 0;font-family:sans-serif}
+      @media print{body{background:#fff}.bar{display:none}.paper{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}}
+    </style>
+  </head>
+  <body>
+    <div class="bar" id="bar" style="display:none">
+      <button class="b" id="pdf"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>PDF で保存</button>
+      <a class="b g" id="edit" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>直す</a>
+      <a class="b g" id="neo" href="#" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h12"/><path d="M13 7l5 5-5 5"/></svg>ネオステ申請</a>
+      <span class="n">印刷の画面で「PDF に保存」を選んでください</span>
+    </div>
+    <div class="paper" id="paper"><div class="msg">読み込み中…</div></div>
+    <script>
+      const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const yen = (n) => `¥${Math.round(Number(n) || 0).toLocaleString("ja-JP")}`;
+      const jd = (s) => { const [y, m, d] = String(s || "").split("-").map(Number); return y ? `${y}年${m}月${d}日` : ""; };
+      const wd = (s) => s ? "日月火水木金土"[new Date(`${s}T00:00:00Z`).getUTCDay()] : "";
+      const id = decodeURIComponent(location.pathname.split("/").pop() || "");
+      (async () => {
+        const r = await fetch(`/api/ps/quote/${encodeURIComponent(id)}`);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { document.getElementById("paper").innerHTML = `<div class="msg">${esc(j.error || "見積書を開けませんでした")}<br>kinbot にログインしているか確かめてください。</div>`; return; }
+        const d = j.data, sum = d.items.reduce((s, x) => s + x.price * x.qty, 0), tax = Math.round(sum * 0.1);
+        document.title = `御見積書_${d.company}_${d.date}`;   // PDF に保存したときのファイル名になる
+        //   品目の行は今までのテンプレと同じく、少なくとも8行の枠を出す（空の行も線を引く）
+        const rows = d.items.map((x) => `<tr><td>${esc(x.name)}</td><td class="nt">${esc([x.note, x.qty > 1 ? `${yen(x.price)}×${x.qty}` : ""].filter(Boolean).join("　"))}</td><td class="a">${esc(yen(x.price * x.qty))}</td></tr>`);
+        while (rows.length < 8) rows.push('<tr><td></td><td class="nt"></td><td class="a"></td></tr>');
+        document.getElementById("paper").innerHTML = `<h1>御見積書</h1>
+          <div class="date">${esc(jd(d.date))}</div>
+          <div class="head"><div class="to">${esc(d.company)}　御中</div>
+            <div class="from"><b>株式会社ネオキャリア</b><br>〒160-0023<br>東京都新宿区西新宿１丁目２２−２<br>新宿サンエービル４階<br>TEL：03-6756-0433　FAX：03-6756-5102</div></div>
+          <div class="staff"><table><tr><td class="h">担当者</td></tr><tr><td>${esc(d.staff)}</td></tr></table></div>
+          <div class="total"><span class="h">合計金額</span><span class="v">${esc(yen(sum + tax))}</span><span class="t">（税込み）</span></div>
+          <div class="grid2"><div class="h">プラン名</div><div class="h">有効期限</div><div>${esc(d.plan)}</div><div>${esc(jd(d.until))}（${esc(wd(d.until))}）　18時お申込迄</div></div>
+          <div class="pay"><div></div><div><div class="h" style="margin:-6px -10px 6px">支払条件</div>${esc(d.pay)}</div></div>
+          <table class="it"><thead><tr><th>商品詳細</th><th>備考</th><th>金額</th></tr></thead><tbody>${rows.join("")}
+            <tr class="sum"><td class="l" colspan="2">合計（税抜き）</td><td class="a">${esc(yen(sum))}</td></tr>
+            <tr><td class="l" colspan="2" style="text-align:right;background:#f4f4f4">消費税（10%）</td><td class="a">${esc(yen(tax))}</td></tr>
+            <tr class="sum"><td class="l" colspan="2">合計（税込み）</td><td class="a">${esc(yen(sum + tax))}</td></tr></tbody></table>
+          ${d.notes ? `<div class="notes">＜備考・特記事項＞<p>${esc(d.notes)}</p></div>` : ""}`;
+        document.getElementById("bar").style.display = "";
+        document.getElementById("pdf").addEventListener("click", () => window.print());
+        document.getElementById("edit").href = `/ps?v=quote&qedit=${encodeURIComponent(id)}`;
+        document.getElementById("neo").href = `https://neo-crm.net/corp_search#kbq=${encodeURIComponent(d.company)}&kbname=${encodeURIComponent(d.company)}`;
+      })();
+    </script>
+  </body>
+</html>

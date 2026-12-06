@@ -15616,6 +15616,22 @@ async function ensurePs() {
   await pool.query(`ALTER TABLE ps_notes ADD COLUMN IF NOT EXISTS doc_n INT NOT NULL DEFAULT 0`);
   _psReady = true;
 }
+//   kinbot で作った見積（2026-12-06 田中さん「スプレッドシートを動かすよりはkinbotが作っちゃう仕様に」）。中身（宛名・品目・金額など）は data に丸ごと持つ
+let _psqReady = false;
+async function ensurePsQuotes() {
+  if (_psqReady || !pool) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS ps_quotes (id TEXT PRIMARY KEY, co_key TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', total BIGINT NOT NULL DEFAULT 0, data JSONB NOT NULL DEFAULT '{}'::jsonb, created_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  _psqReady = true;
+}
+export async function psQuoteSave({ id, coKey, company, total, data, by }) {
+  if (!pool) throw new Error("データベースにつながっていません");
+  await ensurePsQuotes();
+  const r = await pool.query(`INSERT INTO ps_quotes (id, co_key, company, total, data, created_by) VALUES ($1,$2,$3,$4,$5,$6)
+    ON CONFLICT (id) DO UPDATE SET co_key = EXCLUDED.co_key, company = EXCLUDED.company, total = EXCLUDED.total, data = EXCLUDED.data, updated_at = now() RETURNING id, created_at`, [id, coKey || "", company || "", total || 0, data || {}, by || ""]);
+  return r.rows[0];
+}
+export async function psQuoteGet(id) { if (!pool) return null; await ensurePsQuotes(); return (await pool.query(`SELECT * FROM ps_quotes WHERE id = $1`, [id])).rows[0] || null; }
+export async function psQuoteList(limit = 300) { if (!pool) return []; await ensurePsQuotes(); return (await pool.query(`SELECT id, co_key, company, total, created_by, created_at, updated_at FROM ps_quotes ORDER BY created_at DESC LIMIT $1`, [limit])).rows; }
 export async function psMembersList() { if (!pool) return []; await ensurePs(); return (await pool.query(`SELECT email, name, active, dept, team, created_at FROM ps_members ORDER BY dept, team, created_at, email`)).rows; }
 export async function psMembersUpsert(rows, by = "") {
   if (!pool) return 0; await ensurePs(); let n = 0;
