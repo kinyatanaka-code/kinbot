@@ -73,6 +73,7 @@ globalThis.__mcFakeSf = {
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async describeObject(owner, so) { FAKE.calls.describe++; return { fields: [{ name: "LeadSource", picklistValues: ["アウトバウンド", "失注リサイクル"].map((value) => ({ value, active: true })) },
+    ...["RecordTypeId", "Company", "LastName", "Phone", "Email", "Website", "Title", "Street"].map((name) => ({ name, createable: true })),
     { name: "Industry", picklistValues: ["製造", "IT・通信", "医療・福祉", "サービス", "その他"].map((value) => ({ value, active: true })) }] }; },
   async sfCreateRecord(owner, so, fields) { FAKE.calls.create++; if (FAKE.createMs) await new Promise((r) => setTimeout(r, FAKE.createMs)); const id = `00Q7${String(FAKE.calls.create).padStart(11, "0")}`; FAKE.created.push({ id, fields }); return { id }; },
 };

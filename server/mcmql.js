@@ -333,7 +333,8 @@ export function leadFields(t, recordTypeId) {
   if (t.source) f.LeadSource = t.source;
   // 住所は「住所（番地）」の欄にまとめて入れる。都道府県の欄（State）は、SF で国・都道府県の選択リストを使っていると国が無いと断られるので入れない
   const addr = nk(t.address); if (addr) f.Street = (t.pref && !addr.startsWith(t.pref) ? t.pref + addr : addr).slice(0, 255);
-  if (t.list || t.src) f.Description = `MOCHICALL から立ち上げ（リスト「${nk(t.list).slice(0, 60)}」・取り込み元 ${({ csv: "CSV", doc: "DOC", bales: "BALES", sf: "SF" })[t.src] || t.src || ""}）`;
+  //   説明（Description）に「MOCHICALL から立ち上げ（リスト・取り込み元）」を入れていたが、本番の代理アカウントから Lead の Description が見えず
+  //   300件すべてが INVALID_FIELD で失敗した（2026-12-06）。代わりに書ける項目は決まっていないので書かない（リスト・取り込み元は MOCHICALL のリードに残っている）
   return f;
 }
 
@@ -343,7 +344,7 @@ const cell = (v) => { const s = String(v ?? ""); return /[",\r\n]/.test(s) ? `"$
 export const PLAN_COLS = [["id", "MOCHICALL のリード"], ["list", "リスト"], ["src", "取り込み元"], ["done", "終わったリード"], ["company", "会社名"], ["phone", "電話"],
   ["action", "判定"], ["why", "理由"], ["hitId", "結びつける SF の ID"], ["hitType", "SF の種類"], ["hitCompany", "SF の会社名"],
   ["f.Company", "作る：会社名"], ["f.LastName", "作る：姓"], ["f.Industry", "作る：業種"], ["f.Phone", "作る：電話"], ["f.Email", "作る：メール"], ["f.Website", "作る：Web"],
-  ["f.LeadSource", "作る：リード元"], ["f.Street", "作る：住所"], ["f.Title", "作る：役職"], ["f.Description", "作る：説明"],
+  ["f.LeadSource", "作る：リード元"], ["f.Street", "作る：住所"], ["f.Title", "作る：役職"],
   ["srcBy", "リード元の決め方"], ["srcRaw", "元のリード元の言葉"], ["indBy", "業種の決め方"], ["word", "元の業種の言葉"]];
 export function planCsv(rows) {
   const get = (r, k) => (k.startsWith("f.") ? (r.fields || {})[k.slice(2)] : k === "action" ? LAUNCH_ACTION[r.action] || r.action : k === "done" ? (r.done ? "はい" : "") : k === "srcBy" ? SRC_BY[r.srcBy] || r.srcBy : r[k]);

@@ -169,6 +169,8 @@ export async function shoboMcpCall(name, args, req) {
       testRows: r.testRows,
       //   リード元の決め方（BALES のリード元から／アウトバウンドにした など）の件数・見本・寄せられなかった言葉と、SF の選択肢（制限つきか・いま選べる値）（2026-12-02）
       source: r.source, sourceValues: r.sourceValues, industries: r.industries, needIndustry: (r.needIndustry || []).map((g) => ({ word: g.word, n: g.n, gyokai: g.gyokai, cands: (g.cands || []).slice(0, 5), examples: g.examples })),
+      //   作れないので外した項目（SF の describe で見えない・createable でない。2026-12-06）
+      dropFields: r.dropFields || [], fieldsChecked: r.fieldsChecked,
       samples: samples.slice(0, 10), sf: r.sf, dropped: r.dropped, launch: r.launch, note: "これは試しです。SF には何も書いていません。実行は mochicall_sf_launch_run（下見のあと confirm=true）" });
   }
   if (name === "mochicall_sf_launch_run") {

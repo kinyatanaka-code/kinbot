@@ -55,7 +55,7 @@ globalThis.fetch = async (input, init) => {
 
 // ---------- 偽の SF（mcsfsync.js が読む salesforce.js だけ差し替える） ----------
 const FAKE = { calls: { lead: 0, leadIds: [], recordType: 0, busy: 0, idxLead: 0, idxAcct: 0, describe: 0, create: 0 }, leads: new Map(), mochicaLeads: [], accts: [], busy: [],
-  industryRestricted: undefined, createOk: false, created: [] };   // industryRestricted：SF の業種が「選択肢の値しか書けない」か（undefined＝describe に出ない）。createOk：作る API を通すか
+  industryRestricted: undefined, createOk: false, created: [], hidden: [] };   // hidden：代理アカウントから見えない項目（describe に出ない。2026-12-06 本番では Description）   // industryRestricted：SF の業種が「選択肢の値しか書けない」か（undefined＝describe に出ない）。createOk：作る API を通すか
 globalThis.__mcFakeSf = {
   async sfQuery(owner, soql) {
     if (/FROM RecordType/.test(soql)) { FAKE.calls.recordType++; return { records: [{ Id: "012000000000MOC", Name: "Mochica（リード）" }, { Id: "012000000000MCX", Name: "Mochica旧（使わない）" }] }; }
@@ -78,8 +78,13 @@ globalThis.__mcFakeSf = {
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async describeObject(owner, so) { FAKE.calls.describe++; return { fields: [{ name: "LeadSource", picklistValues: ["アウトバウンド", "失注リサイクル", "HR-EXPO"].map((value) => ({ value, active: true })) },
-    { name: "Industry", ...(FAKE.industryRestricted === undefined ? {} : { restrictedPicklist: FAKE.industryRestricted }), picklistValues: ["製造", "IT・通信"].map((value) => ({ value, active: true })) }] }; },
+    { name: "Industry", ...(FAKE.industryRestricted === undefined ? {} : { restrictedPicklist: FAKE.industryRestricted }), picklistValues: ["製造", "IT・通信"].map((value) => ({ value, active: true })) },
+    //   本番と同じく Description は見えない（describe に出ない）。ほかの標準の項目は作れる。CreatedDate は見えるが作れない
+    ...["RecordTypeId", "Company", "LastName", "Phone", "Email", "Website", "Title", "Street"].filter((n) => !(FAKE.hidden || []).includes(n)).map((name) => ({ name, createable: true })), { name: "CreatedDate", createable: false }] }; },
   async sfCreateRecord(owner, so, fields) { FAKE.calls.create++; if (!FAKE.createOk) throw new Error("試しなのに SF に作ろうとした");
+    //   見えない項目を送ると、本番と同じく INVALID_FIELD で断る
+    const bad = Object.keys(fields).find((k) => k === "Description" || (FAKE.hidden || []).includes(k) || k === "CreatedDate");
+    if (bad) throw new Error(`SF create 400: No such column ${bad} on sobject of type Lead（INVALID_FIELD）`);
     const id = `00Q8${String(FAKE.created.length + 1).padStart(11, "0")}`; FAKE.created.push({ id, fields }); return { id }; },
 };
 const realSf = pathToFileURL(path.join(ROOT, "server", "salesforce.js")).href;
@@ -589,7 +594,7 @@ const tool = (who, args) => shoboMcpCall("mochicall_sf_launch_run", args, { user
 await t("コネクタの道具で SF にリードを作る：下見は書かない・confirm で作る・limit が効く・窓の外では進まない・stop で止まる・=0 で止まる・管理者でない人は呼べない", async () => {
   // 作る候補を足す（業種つきの新しい会社 8件）
   const LC = (await call(A, "POST", "/api/mccall/lists", { name: "道具で作る", members: [] })).id;
-  await call(A, "POST", `/api/mccall/lists/${LC}/from-csv`, { rows: Array.from({ length: 8 }, (_, i) => ({ company: `株式会社 夜作り${i}`, phone: `045-5${pad(i, 2)}-${pad(i + 3000, 4)}`, person: "担当", extra: { 住所: "神奈川県横浜市1-1", 業種: "製造" } })) });
+  await call(A, "POST", `/api/mccall/lists/${LC}/from-csv`, { rows: Array.from({ length: 25 }, (_, i) => ({ company: `株式会社 夜作り${i}`, phone: `045-5${pad(i, 2)}-${pad(i + 3000, 4)}`, person: "担当", extra: { 住所: "神奈川県横浜市1-1", 業種: "製造" } })) });
   await call(A, "PUT", `/api/mccall/lists/${LC}/talks`, { talks: [{ label: "A", body: "試験のトーク" }] });
   await sleep(1000);
   const p = await call(A, "GET", "/api/mccall/sf-launch/plan?fresh=1"); assert.ok(p.count.create >= 6, JSON.stringify(p.count));
@@ -628,6 +633,23 @@ await t("コネクタの道具で SF にリードを作る：下見は書かな�
     const s2 = await tool(A, { confirm: true, limit: 1 }); assert.equal(s2.started, true);
     let pv5; for (let i = 0; i < 60; i++) { pv5 = await tool(A, {}); if (!pv5.running) break; await sleep(100); }
     assert.equal(pv5.last.failed, 1, JSON.stringify(pv5.last)); assert.match(pv5.last.reasons[0].reason, /試しなのに SF に作ろうとした/); assert.ok(!/夜作り/.test(pv5.last.reasons[0].reason));
+    FAKE.createOk = true;
+    //   見えない項目（2026-12-06 本番の Description）：試しで分かり（外した項目の名前と件数）、作るときは送らない。作ったリードには入っていない
+    FAKE.hidden = ["Street"];
+    const tr = await shoboMcpCall("mochicall_sf_launch_trial", { fresh: true, force: true }, { user: A });
+    let tr2 = tr; for (let i = 0; i < 100 && !(tr2.state === "最新" && tr2.dropFields); i++) { await sleep(100); tr2 = await shoboMcpCall("mochicall_sf_launch_trial", {}, { user: A }); }
+    assert.equal(tr2.fieldsChecked, true); assert.ok(tr2.dropFields.some((x) => x.field === "Street" && x.n > 0), JSON.stringify(tr2.dropFields));
+    assert.ok(!tr2.dropFields.some((x) => x.field === "Description"), "Description はもう作る項目に入れない");
+    const nC = FAKE.created.length;
+    const s3 = await tool(A, { confirm: true, limit: 1 }); assert.equal(s3.started, true);
+    let pv6; for (let i = 0; i < 60; i++) { pv6 = await tool(A, {}); if (!pv6.running) break; await sleep(100); }
+    assert.equal(pv6.last.created, 1, JSON.stringify(pv6.last)); assert.ok(pv6.last.droppedFields.some((x) => x.field === "Street"), JSON.stringify(pv6.last.droppedFields));
+    const made = FAKE.created.slice(nC); assert.equal(made.length, 1); assert.ok(!("Street" in made[0].fields) && !("Description" in made[0].fields), JSON.stringify(made[0].fields));
+    FAKE.hidden = [];
+    //   同じ理由の失敗が10件続いたら止める（300件むだに試さない）
+    FAKE.createOk = false; const cS = FAKE.calls.create;
+    const s4 = await mq.launchRun("fake-operator@test.local", { by: "試験", max: 300, paceMs: 0, windowOpen: () => true });
+    assert.equal(FAKE.calls.create - cS, 10, `10件で止まるはず：${FAKE.calls.create - cS}`); assert.equal(s4.failed, 10); assert.equal(s4.stopped, true); assert.match(s4.stopWhy, /同じ理由の失敗が 10件続いた/);
     FAKE.createOk = true;
     //   =0 と明示したら、許可があっても止める（道具・画面・控えのどれでも）
     process.env.MCCALL_SF_LAUNCH = "0"; const c1 = FAKE.calls.create;

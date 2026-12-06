@@ -332,9 +332,12 @@ async function leadPicklists(owner) {
     const vals = (f) => (f ? (f.picklistValues || []).filter((v) => v.active !== false) : null);
     const rst = (f) => (f && typeof f.restrictedPicklist === "boolean" ? f.restrictedPicklist : null);
     const fs = field("LeadSource"), fi = field("Industry"); const src = vals(fs), ind = vals(fi);
+    //   作れる項目（2026-12-06 本番の実行で、代理アカウントから Lead の Description が見えず 300件全部が INVALID_FIELD で失敗した）。
+    //   describe には、その人に見える項目しか出ない。出ていない項目・createable でない項目は、作るときに送らない
+    const writable = (d.fields || []).length ? new Set(d.fields.filter((x) => x && x.name && x.createable !== false).map((x) => x.name)) : null;
     return { sources: src ? new Set(src.map((v) => v.value)) : null, industries: ind ? ind.map((v) => ({ value: v.value, label: v.label || v.value })) : null,
-      sourceRestricted: rst(fs), industryRestricted: rst(fi) };
-  } catch (e) { console.error("[mcmql] リードの選択肢を読めませんでした", e.message); return { sources: null, industries: null, sourceRestricted: null, industryRestricted: null }; }
+      sourceRestricted: rst(fs), industryRestricted: rst(fi), writable };
+  } catch (e) { console.error("[mcmql] リードの選択肢を読めませんでした", e.message); return { sources: null, industries: null, sourceRestricted: null, industryRestricted: null, writable: null }; }
 }
 // 業種：リードに書いてある業種の言葉を、決まり（mcindustry.js の対応表）で SF の選択肢に寄せる（2026-11-29 福井さん）。
 //   架電画面のように AI で見立てると1社ごとにお金がかかるので、まとめての立ち上げではしない。寄せられないものは「要確認」に残し、
@@ -394,7 +397,7 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   await loadApproachBans();
   if (ctl) { await ctl.pause(); ctl.phase("MOCHICALL のリードを読んでいます"); }
   const targets = await launchTargets(leadIds);
-  const rows = [];
+  const rows = []; const dropFields = {};
   if (ctl) { await ctl.pause(); ctl.phase("1件ずつ判定しています"); ctl.progress(0, targets.length); }
   for (const t of targets) {
     //   何百件ごとに手を離す（判定は手元の計算だけで長く続くので、ほかの人の画面・架電の返事を止めないように）
@@ -437,6 +440,8 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
         pref: seg.prefBy === "住所" ? seg.pref : prefFromAddress(pickData(data, /^(companyAddress|address|住所|所在地|本社所在地|会社住所)$/i)), address: pickData(data, /^(companyAddress|address|住所|所在地|本社所在地|会社住所)$/i),
         industry, source: es.v, list: t.list, src: t.src,
       }, rt);
+      //   この人が作れない項目（見えない・createable でない）は送らない。外した項目の名前は試しと実行の結果に出す（作る前に分かるように）
+      if (pick.writable) for (const k of Object.keys(row.fields)) if (!pick.writable.has(k)) { delete row.fields[k]; dropFields[k] = (dropFields[k] || 0) + 1; }
     }
     rows.push(row);
   }
@@ -458,6 +463,8 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   //   テスト・練習・見出しの行として外したものの件数と見本（会社名と理由。多い順に20種類）
   const testRows = junkSummary(rows.filter((x) => x.action === "skip_test"));
   return { at: new Date().toISOString(), ms: Date.now() - t0, targets: rows.length, count, bySrc, samples, rows, labels: LAUNCH_ACTION,
+    //   作れないので外した項目（項目の名前と、外したリードの数）。SF の describe が読めず確かめられなかったときは fieldsChecked=false
+    dropFields: Object.entries(dropFields).sort((a, b) => b[1] - a[1]).map(([field, n]) => ({ field, n })), fieldsChecked: !!pick.writable,
     needIndustry: [...need.values()].sort((a, b) => b.n - a.n).slice(0, 200), indBy, indSamples, indHow, testRows, source, industries: (pick.industries || []).map((o) => o.value), sourceValues: sources ? [...sources] : null,
     sf: { leads: idx.leads, accts: idx.accts, indexAt: new Date(idx.at).toISOString(), recordType: !!rt, sources: sources ? sources.size : null, industries: pick.industries ? pick.industries.length : null,
       sourceRestricted: pick.sourceRestricted, industryRestricted: pick.industryRestricted }, dropped: [..._dropped] };
@@ -465,7 +472,7 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
 // 本番の立ち上げ（MCCALL_SF_LAUNCH=1 のときだけ・管理者が画面で押したときだけ）。試しと同じ判定で、結びつける・取引先を残す・1件ずつ作る。
 //   始める前に索引を作り直す（途中で止まってやり直しても、前に作ったリードを「結びつける」に回して二重に作らないため）。
 //   SF の API の回数を守るため、作るのは1件ずつ間をあけて（PACE_MS）・1回の実行で max 件まで。止める（stop）を押すと、いま作っている1件で止まる
-export const LAUNCH_PACE_MS = 600, LAUNCH_MAX = 2000, LAUNCH_DEFAULT = 300;
+export const LAUNCH_PACE_MS = 600, LAUNCH_MAX = 2000, LAUNCH_DEFAULT = 300, LAUNCH_SAME_FAIL_MAX = 10;
 let _launch = { running: false, stop: false, last: null, cur: null };
 // 実行は夜の窓（日本時間 21時〜朝7時）の中だけ進める（2026-12-02 オーナー決定「重い裏の処理は夜だけ」）。
 //   昼に押されたら控え（_queue。再起動しても消えないよう設定にも残す）に入れ、窓が開いたら始める。窓が閉じたら止めて、残りを次の夜に続ける。
@@ -496,7 +503,7 @@ export function summarizeRun(st) {
   for (const e of st.errors || []) { const k = String(e).replace(/^[^：]*：/, "").slice(0, 120) || "（理由なし）"; why[k] = (why[k] || 0) + 1; }
   return { by: st.by, at: st.at, phase: st.phase, max: st.max, total: st.total, created: st.created || 0, linked: st.linked || 0, acct: st.acct || 0, failed: st.failed || 0,
     reasons: Object.entries(why).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, n]) => ({ reason, n })), ids: (st.ids || []).slice(0, 10),
-    left: st.left, queuedLeft: st.queuedLeft, stopped: !!st.stopped, stopWhy: st.stopWhy || "", windowClosed: !!st.windowClosed, error: st.error || "", ms: st.ms, ind: st.ind, skipped: st.skipped };
+    droppedFields: st.droppedFields || [], left: st.left, queuedLeft: st.queuedLeft, stopped: !!st.stopped, stopWhy: st.stopWhy || "", windowClosed: !!st.windowClosed, error: st.error || "", ms: st.ms, ind: st.ind, skipped: st.skipped };
 }
 // 管理者が「実行する」を押したとき：夜の窓の中ならすぐ始め、外なら控えに入れる（返すのは { started } か { queued }）
 export async function launchRequest(owner, { by = "", max = LAUNCH_DEFAULT, windowOpen = launchWindowOpen } = {}) {
@@ -575,7 +582,18 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
     st.total = Math.min(creates.length, lim); st.left = Math.max(0, creates.length - lim); st.phase = "結びつけています";
     //   業種の決め方ごとの数（試しと同じ分け）：作ったリードのうち寄せた・そのまま書いた件数と、業種が空で作らなかった件数
     st.ind = { mapped: 0, asis: 0, empty: (plan.indHow && plan.indHow.empty) || 0 };
+    //   作れないので送らなかった項目（試しと同じ。SF の describe で見えない・createable でない項目）
+    st.droppedFields = plan.dropFields || []; st.fieldsChecked = plan.fieldsChecked !== false;
     const changed = [];
+    //   同じ理由の失敗が続いたら止める（2026-12-06：Description が見えず 300件すべて同じ理由で失敗した。10件続いたら残りも同じなので、むだに試さない）
+    let streak = 0, lastWhy = "";
+    const failed = (r, msg) => {
+      st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：${msg}`);
+      const why = String(msg).replace(/0[0-9A-Za-z]{14,17}/g, "…").slice(0, 200);
+      streak = why === lastWhy ? streak + 1 : 1; lastWhy = why;
+      if (streak >= LAUNCH_SAME_FAIL_MAX) { st.stopped = true; st.stopWhy = `同じ理由の失敗が ${LAUNCH_SAME_FAIL_MAX}件続いたので止めました：${why}`; return true; }
+      return false;
+    };
     for (const r of plan.rows) {
       if (_launch.stop) break;
       if (r.action === "link" && SF_ID.test(r.hitId)) {
@@ -598,16 +616,18 @@ export async function launchRun(owner, { leadIds = null, by = "", max = LAUNCH_D
       if (fromQueue && tried && tried % 25 === 0 && _queue) await queueSave({ ..._queue, max: Math.max(1, lim - tried) });
       tried++;
       //   レコードタイプは必ず「Mochica（リード）」（試しで見つからなければ create にならないが、念のため作る直前にも確かめる）
-      if (!r.fields || !r.fields.RecordTypeId) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：レコードタイプ「${MC_RT}」が無いので作りませんでした`); continue; }
+      if (!r.fields || !r.fields.RecordTypeId) { if (failed(r, `レコードタイプ「${MC_RT}」が無いので作りませんでした`)) break; continue; }
       let id = ""; st.calls++;
       try { id = String(((await sfCreateRecord(owner, "Lead", r.fields)) || {}).id || ""); }
       catch (e) {
-        st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：${String(e.message).slice(0, 200)}`);
+        const stop = failed(r, String(e.message).slice(0, 200));
         //   SF の API の回数の上限・権限切れ・つなぎ切れは、続けても全部失敗するので止める
         if (/REQUEST_LIMIT_EXCEEDED|TotalRequests|INVALID_SESSION_ID|401|つなが|連携/i.test(String(e.message))) { st.stopped = true; st.stopWhy = "SF の API の上限か、つなぎが切れたので止めました"; break; }
+        if (stop) break;
         await new Promise((res) => setTimeout(res, paceMs)); continue;
       }
-      if (!SF_ID.test(id)) { st.failed++; if (st.errors.length < 50) st.errors.push(`${r.company}：作れませんでした`); continue; }
+      if (!SF_ID.test(id)) { if (failed(r, "作れませんでした")) break; continue; }
+      streak = 0; lastWhy = "";
       await P().query(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1 AND (sf_lead_id IS NULL OR sf_lead_id !~ '^00Q')`, [r.id, id]);
       st.created++; changed.push(r.id); if (r.indHow === "mapped" || r.indHow === "asis") st.ind[r.indHow]++;
       if (st.ids.length < 10) st.ids.push(id);   // 作った SF のリードの Id の見本（SF で開いて確かめられるように。2026-12-06）
@@ -892,7 +912,7 @@ export function registerMcMql(app, { adminOnly, sfActor, getOwner, me }) {
     const c = (lp && lp.plan && lp.plan.count) || null;
     const last = launchState().last || (await getSettings().catch(() => ({}))).mccallSfLaunchLast || null;
     res.json({ ok: true, preview: true, env: process.env.MCCALL_SF_LAUNCH ?? "", on: launchOn(), envOff: launchEnvOff(), grant: launchGrant(),
-      next: c ? { create: c.create || 0, link: c.link || 0, acct: c.acct || 0, planAt: new Date(lp.t).toISOString(), planAgeMin: Math.round((Date.now() - lp.t) / 60e3),
+      next: c ? { create: c.create || 0, link: c.link || 0, acct: c.acct || 0, dropFields: lp.plan.dropFields || [], fieldsChecked: lp.plan.fieldsChecked, planAt: new Date(lp.t).toISOString(), planAgeMin: Math.round((Date.now() - lp.t) / 60e3),
         note: "前回の試しの件数です。実行するときは、始める前に試しと同じ判定を作り直すので、少し変わることがあります" }
         : { create: null, link: null, note: "試しの結果がありません（実行のあとや業種を決めたあとは消えます）。mochicall_sf_launch_trial で作ってから見てください" },
       limit: { def: LAUNCH_DEFAULT, max: LAUNCH_MAX }, paceMs: LAUNCH_PACE_MS, window: launchState().window,

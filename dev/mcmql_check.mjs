@@ -165,7 +165,7 @@ t("SF 立ち上げ：作る中身（レコードタイプ・姓名・業種・�
   const f = leadFields({ company: " 株式会社はじめて ", phone: "03-7777-8888", person: "山田 太郎 様", email: "a@b.co.jp", industry: "IT・通信", pref: "東京都", address: "東京都千代田区1-1", source: "アウトバウンド", list: "11月", src: "csv" }, "012RT");
   assert.equal(leadFields({ company: "A社", pref: "大阪府", address: "大阪市北区1-1" }, "x").Street, "大阪府大阪市北区1-1");
   assert.equal(f.RecordTypeId, "012RT"); assert.equal(f.Company, "株式会社はじめて"); assert.equal(f.LastName, "山田 太郎"); assert.equal("FirstName" in f, false); assert.equal(f.Industry, "IT・通信");
-  assert.equal(f.LeadSource, "アウトバウンド"); assert.equal("State" in f, false); assert.equal(f.Street, "東京都千代田区1-1"); assert.match(f.Description, /MOCHICALL から立ち上げ（リスト「11月」・取り込み元 CSV）/);
+  assert.equal(f.LeadSource, "アウトバウンド"); assert.equal("State" in f, false); assert.equal(f.Street, "東京都千代田区1-1"); assert.equal("Description" in f, false);
   assert.deepEqual(personName(""), { LastName: "ご担当者" }); assert.deepEqual(personName("採用ご担当者様"), { LastName: "ご担当者" }); assert.deepEqual(personName("佐藤"), { LastName: "佐藤" });
   // 架電画面から作るとき（リスト・取り込み元を渡さない）は説明を入れない（2026-11-24 の作りのまま）
   const g = leadFields({ company: "株式会社その場", person: "", phone: "03-1111-2222", email: "x@y.jp", web: "https://x.jp", industry: "製造" }, "012RT");
