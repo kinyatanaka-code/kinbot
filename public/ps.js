@@ -193,7 +193,6 @@ async function renderMembers(box) {
   }));
 }
 
-render();
 
 //   見積作成・ネオステ申請（2026-12-06 田中さん「ここから、見積もりとかネオステ申請ができるようにしたい」「kinbotから商品マスタを選んで見積もりを作りたい」
 //   →「スプレッドシートを動かすよりはkinbotが作っちゃう仕様に」）
@@ -290,3 +289,6 @@ async function renderQuotes(box) {
 
 //   見積書の画面の「直す」から来たとき（/ps?v=quote&qedit=<id>）は、その見積を直す窓を開く
 { const qe = new URLSearchParams(location.search).get("qedit"); if (qe) setTimeout(() => openQuote("", "", qe), 300); }
+
+//   最初の表示は、ファイルの終わりで（見積の変数などをすべて用意してから。途中で呼ぶと「初期化の前」で止まる）
+render();
