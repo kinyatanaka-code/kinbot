@@ -3116,7 +3116,7 @@ const KX_STAGES = [
   { k: "s6", l: "要確認", c: "#B4441F", hide: true },
   { k: "s7", done: "納品メール回収済み", l: "要確認", c: "#B4441F", tag: "要フォロー", cond: "検収書・納品メール回収済み／掲載予定日も掲載URLも未確認", next: "掲載時期の確認連絡" },
   { k: "s8", done: "掲載予定日決定済み", l: "オンボーディング中", c: "#1E7A8C", tag: "掲載準備", cond: "掲載予定日が決定／掲載先一覧に掲載URLが未登録", next: "掲載準備の支援" },
-  { k: "s9", done: "掲載URL登録済み", l: "掲載・利用中", c: "#1d9e75", tag: "ゴール", cond: "掲載先一覧に掲載URLが登録済み", next: "運用フォロー", goal: true },
+  { k: "s9", done: "掲載先登録済み", l: "掲載・利用中", c: "#1d9e75", tag: "ゴール", cond: "掲載先一覧に掲載先が1つ以上登録済み", next: "運用フォロー", goal: true },
 ];
 const KX_STAGES_SHOW = KX_STAGES.filter((g) => !g.hide);   // 箱・選択肢に出す段（s6 は出さない）
 function kxStageInfo(x) {
@@ -3148,10 +3148,14 @@ function kxStageInfo(x) {
   //   掲載の予定日が過ぎてもまだ掲載していない → 要確認。予定日がまだ先で、2か月（60日）以内に接点がある → オンボーディング中
   const planPast = !!x.usePlanOn && String(x.usePlanOn).slice(0, 10) < today0;
   const touch60 = !!x.lastTouch && x.sinceTouch != null && x.sinceTouch <= 60;
-  //   掲載・利用中は、掲載先一覧に URL がある会社だけ（2026-11-26 田中さん「掲載先一覧に URL がない企業はオンボーディング中で、2か月間接点がなかったりしたら要確認に」）
+  //   （前は、掲載・利用中は掲載先一覧に URL がある会社だけだった〔2026-11-26〕。2026-12-06 から掲載先が1つでもあれば掲載・利用中）
   //   掲載した印・掲載先（URL なし）・活用の公開掲載だけの会社は、2か月以内に接点があればオンボーディング中、なければ要確認
   const pubUrl = (x.places || []).some((p) => /^https?:\/\//i.test(String((p && p.url) || "")));
-  if (i < 0) i = pubUrl ? 9 : planPast ? 7 : pub ? (touch60 ? 8 : 7) : (x.usePlanOn && touch60) ? 8 : mailDays != null && mailDays >= 60 ? 7 : 6;
+  //   掲載先が1つでもあれば（URL が無くても・前の段が残っていても）掲載・利用中（2026-12-06 田中さん「掲載先が一つでもあればそのステージに移す」）。
+  //   掲載先一覧の「掲載先あり」と同じ数え方にそろえる（前は URL がある会社だけで、掲載先一覧と数が合わなかった）
+  const hasPlace = (x.places || []).some((p) => p && (p.where || p.url));
+  if (hasPlace) { i = 9; done.fill(true); }
+  if (i < 0) i = planPast ? 7 : pub ? (touch60 ? 8 : 7) : (x.usePlanOn && touch60) ? 8 : mailDays != null && mailDays >= 60 ? 7 : 6;
   //   要確認のうち、前の「要確認」の決まり（納品メールから2か月・予定日を過ぎた・URL なしで2か月接点なし）に当たる会社は alert（箱に「うち〇社」と赤で出す）
   const alert = i === 7;
   if (i === 6) i = 7;   // 前の「納品メール回収済」は要確認にまとめる（2026-11-27 久野さん）
@@ -3159,7 +3163,7 @@ function kxStageInfo(x) {
   let mi = /^s[1-9]$/.test(String(x.stageManual || "")) ? Number(String(x.stageManual).slice(1)) : 0;
   if (mi === 6) mi = 7;
   if (mi) return { i: mi, auto: i, manual: true, done: done.map((v, j) => j < mi), pub, mailDays, kenSkip, planPast, touch60, alert: mi === 7 && alert };
-  return { i, done, pub, pubUrl, mailDays, kenSkip, planPast, touch60, alert };
+  return { i, done, pub, pubUrl, hasPlace, mailDays, kenSkip, planPast, touch60, alert };
 }
 const kxStageOf = (x) => kxStageInfo(x).i;
 // 一覧の会社の下に出す一言（その段で何を待っているか）
@@ -3173,10 +3177,10 @@ function kxStageNote(x, gi) {
   if (gi === 4) return `検収書：${x.kenshuSt || x.kenshu || "未回収"}${x.ksMonth ? `・回収予定 ${Number(x.ksMonth.slice(5))}月` : ""}`;
   if (gi === 5) return `納品メール：${x.mail || "未送付"}`;
   if ((gi === 6 || gi === 7) && !si.alert) return `納品メールから${si.mailDays != null ? `${si.mailDays}日` : "—"}・掲載・利用はまだ確認できていません`;
-  if (gi === 7 && si.pub && !si.pubUrl && !si.planPast) return `掲載先一覧に URL がなく、2か月以上接点がありません（最後の接点 ${x.lastTouch ? `${x.sinceTouch}日前` : "なし"}）`;
+  if (gi === 7 && si.pub && !si.hasPlace && !si.planPast) return `掲載先一覧に掲載先がなく、2か月以上接点がありません（最後の接点 ${x.lastTouch ? `${x.sinceTouch}日前` : "なし"}）`;
   if (gi === 7 && si.planPast) return `掲載の予定日（${String(x.usePlanOn).slice(5, 10).replace("-", "/")}）を過ぎても、掲載・利用が確認できていません`;
   if (gi === 7) return `納品メールから${si.mailDays}日たっても、掲載・利用が確認できていません`;
-  if (gi === 8 && si.pub && !si.pubUrl) return `オンボーディング中（掲載先一覧に URL がまだありません）・最後の接点 ${x.sinceTouch}日前`;
+  if (gi === 8 && si.pub && !si.hasPlace) return `オンボーディング中（掲載先一覧に掲載先がまだありません）・最後の接点 ${x.sinceTouch}日前`;
   if (gi === 8) return `オンボーディング中・最後の接点 ${x.sinceTouch}日前・掲載開始の予定 ${x.usePlanOn ? x.usePlanOn.slice(5).replace("-", "/") : "—"}`;
   return `掲載 ${x.publishedOn || "日付なし"}${(x.places || []).length ? `・${x.places.map((p) => p.where).filter(Boolean).slice(0, 2).join("・")}` : ""}`;
 }
