@@ -2751,13 +2751,14 @@ async function renderPs(force) {
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
       + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
-      + `<td>${x.circus ? esc(x.circus) : '<span class="ps-sub">-</span>'}</td>`
+      //   サーカス：SF のサーカスNo と、Sarcus のメールで拾った送付（2026-12-06 田中さん「サーカス送付済みはメールからピックアップして」）
+      + `<td>${x.circusSent ? `<span class="ps-st won" title="Sarcus の「お見積り提示のお知らせ」メールから">送付済み ${md(x.circusSent)}</span>` : ""}${x.circus ? `<div class="ps-sub">${esc(x.circus)}</div>` : ""}${!x.circusSent && x.circusLast ? `<div class="ps-sub">${esc(x.circusLast)}</div>` : ""}${!x.circus && !x.circusSent && !x.circusLast ? '<span class="ps-sub">-</span>' : ""}</td>`
       + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
   box.innerHTML = monthSel + `<div class="ps-kpi">${kpi}</div>`
-    + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button>${_psHidden.length ? `<button type="button" class="kx-btn" id="psHid">消した見積送付 ${_psHidden.length}件</button>` : ""}</div>`
+    + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button><button type="button" class="kx-btn" id="psAddQ" title="シート・カレンダー・サーカスのメールで拾えなかった見積送付を手で足します">見積送付を足す</button>${_psHidden.length ? `<button type="button" class="kx-btn" id="psHid">消した見積送付 ${_psHidden.length}件</button>` : ""}</div>`
     //   消した見積送付の一覧（戻せる）（2026-12-06 田中さん「PS管理で見積もり送付一覧を消せるように」）
     + (_psHidOpen && _psHidden.length ? `<div class="ps-hid">${_psHidden.map((h) => `<span class="ps-hidi">${esc(h.name || h.k)}・${md(h.d)}<button type="button" class="kx-btn" data-qundo="${esc(h.name || h.k)}" data-qd="${esc(h.d)}">戻す</button></span>`).join("")}</div>` : "")
     // 「DOC の担当ごと」「作成した月ごと」の表は外す（2026-12-01 田中さん「DOCの担当ごともいらない」「作成した月毎のやつはいらない」）
@@ -2771,6 +2772,18 @@ async function renderPs(force) {
   if (qq) qq.addEventListener("change", () => { _psQ = qq.value; renderPs(); });
   if ($("psReload")) $("psReload").addEventListener("click", () => renderPs(true));
   if ($("psHid")) $("psHid").addEventListener("click", () => { _psHidOpen = !_psHidOpen; renderPs(); });
+  //   見積送付を手で足す（2026-12-06 田中さん「株式会社Ｑ Ｌｉｖｉｎｇを見積もり送付済みに入れといて」）
+  if ($("psAddQ")) $("psAddQ").addEventListener("click", async () => {
+    const name = (prompt("見積を送った会社名", "") || "").trim(); if (!name) return;
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const date = (prompt("見積送付日（例 2026-12-03）", today) || "").trim(); if (!date) return;
+    try {
+      const r = await fetch("/api/kinxs/ps-quote-add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, date }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "足せませんでした");
+      const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; }
+      if (window.kbToast) window.kbToast(`${name} を見積送付（${date}）に足しました`); renderPs();
+    } catch (e) { alert(e.message); }
+  });
   //   消す・戻すのあとは、数（見積送付・受注率）も合わせて読み直す
   const hideReq = async (name, date, undo) => {
     const r = await fetch("/api/kinxs/ps-quote-hide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, date, undo }) });

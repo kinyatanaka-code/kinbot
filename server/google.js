@@ -2027,3 +2027,22 @@ export async function gmailFindSentRequests(owner, { subjectWord = "kinbot依頼
   return out;
 }
 
+
+// メールを1通ずつ（件名・差出人・日付・冒頭）並べる。スレッドにまとめず、同じ件名の知らせを会社ごとに拾うため
+//   （2026-12-06 kinXs PS管理の「サーカス送付」を Sarcus の知らせメールから拾う）。本文は読まず、既読にもしない
+export async function gmailListMessages(owner, query, max = 100) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=${Math.min(500, max)}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) { const t = await r.text(); const e = new Error(`Gmail検索 ${r.status}: ${t.slice(0, 160)}`); if (r.status === 403) e.needScope = true; throw e; }
+  const ids = ((await r.json()).messages || []).map((m) => m.id);
+  const out = [];
+  for (const id of ids) {
+    const m = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!m.ok) continue;
+    const d = await m.json(); const h = (d.payload && d.payload.headers) || [];
+    const hv = (n) => (h.find((x) => String(x.name).toLowerCase() === n.toLowerCase()) || {}).value || "";
+    out.push({ id, subject: hv("Subject"), from: hv("From"), date: d.internalDate ? new Date(Number(d.internalDate)).toISOString() : hv("Date"), snippet: decodeEnt(d.snippet || "") });
+  }
+  return out;
+}
