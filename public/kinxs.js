@@ -2822,8 +2822,10 @@ function plSumHtml(x) {
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
   const late = x.naDue && x.naDue < td, today = x.naDue && x.naDue === td;
+  //   長いネクストは AI の1文の要約を出す（全文は押して開いた欄に）（2026-12-06 田中さん「長いネクストを1文に要約」）
+  const naShow = x.na && x.naSum && x.naSumOf === x.na ? x.naSum : x.na;
   const next = x.na || x.naDue || x.naType
-    ? `${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}${x.naDue ? `<b class="plb-nd">${esc(md(x.naDue))}</b>` : ""}${late ? '<em class="plb-late">過ぎています</em>' : today ? '<em class="plb-today">今日</em>' : ""}<span class="plb-nx">${esc(x.na || "（中身が未記入）")}</span>`
+    ? `${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}${x.naDue ? `<b class="plb-nd">${esc(md(x.naDue))}</b>` : ""}${late ? '<em class="plb-late">過ぎています</em>' : today ? '<em class="plb-today">今日</em>' : ""}<span class="plb-nx"${naShow !== x.na ? ` title="${esc(x.na)}"` : ""}>${esc(naShow || "（中身が未記入）")}</span>`
     : '<span class="plb-add">＋ ネクストを書く</span>';
   return `<button type="button" class="plb-next${late ? " late" : ""}" data-popen="${esc(x.id)}" title="押すとネクストと理由を書けます">${next}</button>
     <button type="button" class="plb-why${x.pubReason ? "" : " empty"}" data-popen="${esc(x.id)}" title="押すとネクストと理由を書けます">${x.pubReason ? `理由：${esc(x.pubReason)}` : "＋ 長引いている理由を書く"}</button>`;
@@ -3000,6 +3002,13 @@ async function renderPub() {
     const openCard = (id, on) => { const c = box.querySelector(`[data-pcard="${CSS.escape(id)}"]`); if (!c) return; const v = on == null ? !c.classList.contains("pl-open") : on;
       c.classList.toggle("pl-open", v); if (v) { st.open.add(id); const ta = c.querySelector("[data-pna]"); if (ta && !ta.value) ta.focus(); } else st.open.delete(id); };
     box.querySelectorAll("[data-popen]").forEach((b) => b.addEventListener("click", () => openCard(b.dataset.popen)));
+    const refreshSum = (id) => { const x = all.find((y) => y.id === id); const sum = box.querySelector(`[data-psum="${CSS.escape(id)}"]`); if (!x || !sum) return; sum.innerHTML = plSumHtml(x); sum.querySelectorAll("[data-popen]").forEach((b) => b.addEventListener("click", () => openCard(b.dataset.popen))); };
+    //   長いネクスト（46文字以上）を1文に要約してもらう（同じ文はサーバーが覚えている）
+    const reqSums = (arr) => { const need = arr.filter((x) => String(x.na || "").length > 45 && x.naSumOf !== x.na && x.naSumTry !== x.na); if (!need.length) return;
+      need.forEach((x) => { x.naSumTry = x.na; });
+      api("/api/kinxs/na-sum", { method: "POST", body: JSON.stringify({ items: need.map((x) => ({ id: x.id, text: x.na })) }) })
+        .then((r) => { for (const x of need) { const sm = r && r.sums && r.sums[x.id]; if (sm) { x.naSum = sm; x.naSumOf = x.naSumTry; refreshSum(x.id); } } }).catch(() => {}); };
+    if (st.tab === "nopl") reqSums(list);
     box.querySelectorAll("[data-pgap]").forEach((b) => b.addEventListener("click", () => { st.gap = st.gap === b.dataset.pgap ? "" : b.dataset.pgap; st.top = 0; draw(); }));
     box.querySelectorAll("[data-ptodo]").forEach((b) => b.addEventListener("click", () => { const id = b.dataset.ptodo; if (st.gap) { st.gap = ""; draw(); }
       const c = box.querySelector(`[data-pcard="${CSS.escape(id)}"]`); if (!c) return; c.scrollIntoView({ block: "center", behavior: "smooth" }); openCard(id, true); c.classList.add("plb-flash"); setTimeout(() => c.classList.remove("plb-flash"), 1600); }));
@@ -3029,8 +3038,8 @@ async function renderPub() {
     //   長引いている理由・ネクスト（中身と期日）：書いて離れたら保存（2026-12-03 田中さん）
     const saveSt = async (id, body, ok, apply) => { const x = all.find((y) => y.id === id); if (!x) return;
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) }); apply(x); if (window.kbToast) window.kbToast(`${x.name} の${ok}を保存しました`);
-        //   B案のカードの1行の要約も書きかえる（開いた欄はそのまま）
-        const sum = box.querySelector(`[data-psum="${CSS.escape(id)}"]`); if (sum) { sum.innerHTML = plSumHtml(x); sum.querySelectorAll("[data-popen]").forEach((b) => b.addEventListener("click", () => openCard(b.dataset.popen))); } }
+        //   B案のカードの1行の要約も書きかえる（開いた欄はそのまま）。ネクストが長くなったら要約も作り直す
+        refreshSum(id); reqSums([x]); }
       catch (err) { alert(`保存できませんでした：${err.message}`); } };
     box.querySelectorAll("[data-pwhy]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); saveSt(inp.dataset.pwhy, { info: { pub_reason: v } }, "理由", (x) => { x.pubReason = v; }); }));
     box.querySelectorAll("[data-pna]").forEach((inp) => inp.addEventListener("change", () => { const v = inp.value.trim(); inp.classList.toggle("empty", !v); saveSt(inp.dataset.pna, { na_text: v }, "ネクスト", (x) => { x.na = v; }); }));
