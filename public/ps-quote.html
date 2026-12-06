@@ -11,44 +11,44 @@
          紙は A4 縦。「PDF で保存」はブラウザの印刷で PDF にする（新しい道具を足さないため） */
       @page{size:A4;margin:14mm 14mm}
       *{box-sizing:border-box}
-      body{margin:0;background:#f3eef1;font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;color:#222}
+      body{margin:0;background:#f3eef1;font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",Meiryo,sans-serif;color:#111}   /* 明朝は細くて薄く見えたので、ゴシックで濃く（2026-12-06 田中さん「色が薄い気がする」） */
       .bar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;justify-content:center;padding:10px;background:#fff;border-bottom:1px solid #f3dbe6;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
       .bar .b{display:inline-flex;align-items:center;gap:6px;border:1px solid #e0558d;background:#e0558d;color:#fff;border-radius:10px;padding:8px 14px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
       .bar .b.g{background:#fff;color:#c93f78;border-color:#f0cfde}
       .bar .n{font-size:12px;color:#8a7080}
       .paper{width:210mm;min-height:297mm;margin:16px auto;background:#fff;padding:16mm 15mm;box-shadow:0 4px 20px rgba(0,0,0,.08)}
-      h1{text-align:center;font-size:24px;letter-spacing:.6em;margin:0 0 14px;font-weight:600}
+      h1{text-align:center;font-size:25px;letter-spacing:.6em;margin:0 0 14px;font-weight:800}
       .date{text-align:right;font-size:13px;margin-bottom:10px}
       .head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
-      .to{font-size:19px;border-bottom:1.5px solid #222;padding:0 18px 4px 2px;min-width:50%;margin-top:8px}
+      .to{font-size:19px;font-weight:700;border-bottom:2px solid #111;padding:0 18px 4px 2px;min-width:50%;margin-top:8px}
       .from{font-size:12px;line-height:1.7;text-align:left}
       .from b{font-size:14px}
       .staff{display:flex;justify-content:flex-end;margin-top:8px}
       .staff table{border-collapse:collapse;font-size:12px}
-      .staff td{border:1px solid #999;padding:3px 14px;text-align:center;min-width:72px}
-      .staff td.h{background:#f4f4f4}
-      .total{display:flex;align-items:center;border:1.5px solid #222;margin:18px 0 14px}
-      .total .h{background:#f4f4f4;padding:10px 16px;font-size:14px;letter-spacing:.3em;border-right:1.5px solid #222}
-      .total .v{flex:1;padding:8px 16px;font-size:24px;font-weight:700;text-align:center}
+      .staff td{border:1px solid #444;padding:3px 14px;text-align:center;min-width:72px}
+      .staff td.h{background:#e6e6e6;font-weight:700}
+      .total{display:flex;align-items:center;border:2px solid #111;margin:18px 0 14px}
+      .total .h{background:#e6e6e6;padding:10px 16px;font-size:14px;font-weight:700;letter-spacing:.3em;border-right:2px solid #111}
+      .total .v{flex:1;padding:8px 16px;font-size:26px;font-weight:800;text-align:center}
       .total .t{padding-right:14px;font-size:12px}
       /* プラン名と、有効期限・支払条件を1つの枠に。左の列も右と同じ高さまで伸ばす（2026-12-06 田中さん「左と右で幅合わせて」） */
-      .grid2{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto auto;border:1px solid #999;margin-bottom:14px}
-      .grid2>div{padding:6px 10px;font-size:13px;white-space:pre-line;border-bottom:1px solid #999}
-      .grid2>div.r{border-left:1px solid #999}
+      .grid2{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto auto;border:1px solid #444;margin-bottom:14px}
+      .grid2>div{padding:6px 10px;font-size:13.5px;white-space:pre-line;border-bottom:1px solid #444}
+      .grid2>div.r{border-left:1px solid #444}
       .grid2>div.last{border-bottom:0}
-      .grid2 .h{background:#f4f4f4;font-size:12px;padding:4px 10px}
+      .grid2 .h{background:#e6e6e6;font-size:12px;font-weight:700;padding:4px 10px}
       .grid2 .pl{grid-row:2 / span 3;border-bottom:0;font-size:18px;font-weight:600;line-height:1.5;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 12px}   /* 伸ばした枠に合わせて大きく・真ん中に（2026-12-06 田中さん「プラン名もその分大きくして」） */
-      table.it{width:100%;border-collapse:collapse;font-size:13px}
-      table.it th{background:#f4f4f4;font-weight:600;font-size:12px;border:1px solid #999;padding:5px 8px}
-      table.it td{border:1px solid #999;padding:7px 8px;height:30px}
+      table.it{width:100%;border-collapse:collapse;font-size:13.5px}
+      table.it th{background:#e6e6e6;font-weight:700;font-size:12.5px;border:1px solid #444;padding:5px 8px}
+      table.it td{border:1px solid #444;padding:7px 8px;height:30px}
       table.it td.a{text-align:right;white-space:nowrap;width:22%}
       table.it td.nt{width:28%;font-size:12px}
       table.it tr.sum td{font-weight:700}
-      table.it tr.sum td.l{text-align:right;background:#f4f4f4}
-      .notes{margin-top:16px;font-size:12px;line-height:1.7}
+      table.it tr.sum td.l{text-align:right;background:#e6e6e6}
+      .notes{margin-top:16px;font-size:12.5px;line-height:1.7}
       .notes p{margin:0 0 0 1em;white-space:pre-line}
       .msg{text-align:center;color:#8a7080;padding:60px 0;font-family:sans-serif}
-      @media print{body{background:#fff}.bar{display:none}.paper{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}}
+      @media print{body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bar{display:none}.paper{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}}
     </style>
   </head>
   <body>
@@ -85,7 +85,7 @@
             <div class="h r">支払条件</div><div class="r last">${esc(d.pay)}</div></div>
           <table class="it"><thead><tr><th>商品詳細</th><th>備考</th><th>金額</th></tr></thead><tbody>${rows.join("")}
             <tr class="sum"><td class="l" colspan="2">合計（税抜き）</td><td class="a">${esc(yen(sum))}</td></tr>
-            <tr><td class="l" colspan="2" style="text-align:right;background:#f4f4f4">消費税（10%）</td><td class="a">${esc(yen(tax))}</td></tr>
+            <tr><td class="l" colspan="2" style="text-align:right;background:#e6e6e6">消費税（10%）</td><td class="a">${esc(yen(tax))}</td></tr>
             <tr class="sum"><td class="l" colspan="2">合計（税込み）</td><td class="a">${esc(yen(sum + tax))}</td></tr></tbody></table>
           ${d.notes ? `<div class="notes">＜備考・特記事項＞<p>${esc(d.notes)}</p></div>` : ""}`;
         document.getElementById("bar").style.display = "";
