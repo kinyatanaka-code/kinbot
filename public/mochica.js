@@ -495,7 +495,7 @@
     if (tr.length >= 6) mtChapters(id, tr, (p.mt_chapters && p.mt_chapters.chapters) || [], Number(it.duration_sec) || 0, hostOf(mtAll.find((x) => x.id === id) || it));
     // 録画の取り込み：拡張機能が MiiTel の会議を裏で開いて、録画の細切れを kinbot に送る
     const gb = main.querySelector("[data-grab]"); if (gb) gb.addEventListener("click", () => {
-      if (!document.documentElement.dataset.kbMiitelExt) { alert("拡張機能 kinbot-ext（1.5.0 以上）が必要です。入れ直して、この画面を開き直してください。"); return; }
+      if (!document.documentElement.dataset.kbMiitelExt) { alert("拡張機能「kinbot MiiTel 連携」が必要です（kinbot の設定 → 拡張機能 → MiiTel からダウンロード）。入れて、この画面を開き直してください。"); return; }
       if (!confirm("MiiTel にログインしたまま、この会議を裏のタブで開いて、録画を kinbot（Google ドライブ）に取り込みます。1時間の会議で数分かかります。始めますか？")) return;
       window.postMessage({ __kbMiitelCrawl: true, urls: [`${url}#kbGrabVideo`] }, "*"); gb.disabled = true; gb.textContent = "取り込んでいます…";
       const t0 = Date.now(); const tick = setInterval(() => { try { const pg = JSON.parse(document.documentElement.dataset.kbMtVid || "null"); const sEl = $("mtGrabSt");
@@ -518,7 +518,7 @@
       } catch (e) { box.textContent = "集計できませんでした：" + e.message; } finally { rb.disabled = false; rb.textContent = "もう一度集計する"; } }); }
   // 拡張機能で、文字起こしがまだの会議を MiiTel で裏で開いて読む（1回30件まで）（2026-11-12）
   { const rb = $("mtRead"); if (rb) rb.addEventListener("click", () => {
-      if (!document.documentElement.dataset.kbMiitelExt) { alert("拡張機能 kinbot-ext（1.4.0 以上）が必要です。kinbot の設定 → 拡張機能 から入れ直して、この画面を開き直してください。"); return; }
+      if (!document.documentElement.dataset.kbMiitelExt) { alert("拡張機能「kinbot MiiTel 連携」が必要です（kinbot の設定 → 拡張機能 → MiiTel からダウンロード）。入れて、この画面を開き直してください。"); return; }
       // 自動と同じ流れ（新しい会議の一覧 → 文字起こし・録画がまだの会議）を今すぐ動かす（2026-11-12）
       if (!confirm("MiiTel にログインしたまま、新しい会議を探して、文字起こし・議事録・録画がまだの会議を裏のタブで読みます（20分ごとにも自動で動いています）。今すぐ始めますか？")) return;
       window.postMessage({ __kbMiitelAutoNow: true }, "*"); rb.disabled = true; rb.textContent = "読んでいます…";

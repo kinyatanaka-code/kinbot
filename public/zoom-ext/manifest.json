@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "kinbot-ext",
-  "version": "2.3.0",
-  "description": "kinbot の拡張機能：kincall の Zoom アカウントのサインイン補助、kinXs の下書きをメールワイズへ入れる、メールワイズのメールを読んで kinXs のタスク作りに使う、MiiTel・Bales Cloud の画面から kinbot に取り込む、NeoSTAGE の取引申請の欄を SF から埋める、DOC の AI の管理画面で開いた候補者のチャットを kinXs に貯める・その管理画面の2段階認証の確認コードを Gmail から入れる・NEOEN（全社の接点ナビ）の接点を kincall に送る（ネオキャリア社内用）。",
+  "version": "2.4.0",
+  "description": "kinbot の拡張機能：kincall の Zoom アカウントのサインイン補助、kinXs の下書きをメールワイズへ入れる、メールワイズのメールを読んで kinXs のタスク作りに使う、Bales Cloud の画面から kinbot に取り込む、NeoSTAGE の取引申請の欄を SF から埋める、DOC の AI の管理画面で開いた候補者のチャットを kinXs に貯める・その管理画面の2段階認証の確認コードを Gmail から入れる・NEOEN（全社の接点ナビ）の接点を kincall に送る（ネオキャリア社内用）。",
   "permissions": [
     "storage",
     "tabs",
@@ -16,7 +16,6 @@
     "https://zoom.us/*",
     "https://*.zoom.us/*",
     "https://*.cybozu.com/*",
-    "https://*.miitel.com/*",
     "https://*.balescloud.jp/*",
     "https://neo-crm.net/*",
     "https://casual-interview-api.brainverse-ai.com/*",
@@ -66,27 +65,6 @@
         "mailwise.js"
       ],
       "run_at": "document_idle",
-      "all_frames": false
-    },
-    {
-      "matches": [
-        "https://*.miitel.com/app/*"
-      ],
-      "js": [
-        "miitel-hook.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN",
-      "all_frames": false
-    },
-    {
-      "matches": [
-        "https://*.miitel.com/app/*"
-      ],
-      "js": [
-        "miitel.js"
-      ],
-      "run_at": "document_start",
       "all_frames": false
     },
     {

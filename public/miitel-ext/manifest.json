@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "kinbot MiiTel 連携",
+  "version": "1.0.0",
+  "description": "MiiTel の会議の文字起こし・議事録・録画を kinbot（SHOBO）に取り込む（ネオキャリア社内用・MOCHICA の営業向け）。kinbot-ext から分けたものです。",
+  "icons": { "128": "icon128.png" },
+  "permissions": ["storage", "alarms", "tabs"],
+  "host_permissions": ["https://*.miitel.com/*", "https://kinbot-production-225f.up.railway.app/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://kinbot-production-225f.up.railway.app/*"], "js": ["kinbot.js"], "run_at": "document_idle", "all_frames": false },
+    { "matches": ["https://*.miitel.com/app/*"], "js": ["miitel-hook.js"], "run_at": "document_start", "world": "MAIN", "all_frames": false },
+    { "matches": ["https://*.miitel.com/app/*"], "js": ["miitel.js"], "run_at": "document_start", "all_frames": false }
+  ]
+}

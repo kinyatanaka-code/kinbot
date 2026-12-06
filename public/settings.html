@@ -45,7 +45,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261206w" />
+    <link rel="stylesheet" href="style.css?v=20261206x" />
   </head>
   <body>
     <div class="app">
@@ -252,9 +252,10 @@
             </div>
             <div class="set-card">
               <h3>MiiTel の文字起こし・議事録・録画の読み込み</h3>
-              <p class="note">MiiTel には外から読む鍵（API）が無いので、<b>営業担当それぞれの Chrome</b> に入れた kinbot-ext で読みます。パスワードは kinbot に入れません。</p>
+              <p class="note">MiiTel には外から読む鍵（API）が無いので、<b>営業担当それぞれの Chrome</b> に入れた拡張機能「kinbot MiiTel 連携」で読みます。パスワードは kinbot に入れません。<br>2026-12-06 から kinbot-ext とは別の拡張機能になりました（kinbot-ext が重くなっていたため）。MiiTel を使う人だけが入れてください。</p>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0"><a class="btn" href="/kinbot-miitel-ext.zip" download>kinbot MiiTel 連携をダウンロード</a></div>
               <ol class="note" style="padding-left:20px;line-height:1.9">
-                <li>各自の Chrome に拡張機能 <b>kinbot-ext</b> を入れる（この一覧の「kinbot-ext」に入れ方があります）</li>
+                <li>各自の Chrome に拡張機能 <b>kinbot MiiTel 連携</b> を入れる（下のボタン。kinbot-ext とは別の拡張機能です。入れ方は kinbot-ext と同じで、展開した「kinbot-miitel-ext」フォルダを chrome://extensions の「パッケージ化されていない拡張機能を読み込む」で選ぶ）</li>
                 <li>その Chrome で、自分の MiiTel のアカウントでログインしておく</li>
                 <li>20分ごとに自動で、新しい会議の文字起こし・議事録・録画が kinbot に入る。すぐ入れたいときは SHOBO の「商談（MiiTel）」の右上から読む</li>
               </ol>
@@ -1098,8 +1099,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261206w"></script>
-      <script src="nav.js?v=20261206w"></script>
+    <script src="settings.js?v=20261206x"></script>
+      <script src="nav.js?v=20261206x"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
