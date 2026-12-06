@@ -163,6 +163,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const b = root.querySelector("[data-prio]"); if (!b) return;
     b.onclick = async () => {
       const box = sheet('<div data-prio-box><p class="mc-note">読み込んでいます…</p></div>').querySelector("[data-prio-box]");
+      if (window.mcMix) window.mcMix.reset();   // 窓を開き直したら、前に組みかけていた割合は捨てて読み直す
       let d; try { d = await api("/api/mccall/alloc-prio"); } catch (er) { box.innerHTML = `<p class="mc-note">読み込めませんでした：${esc(er.message)}。少し待ってからもう一度開いてください。</p>`; return; }
       prioRender(box, d);
     };
@@ -178,11 +179,14 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       // 割合の入力中の値は、描き直しても消えないように拾っておく
       const cur = {}; box.querySelectorAll("[data-rk]").forEach((tr) => { cur[tr.dataset.rk] = [...tr.querySelectorAll("[data-ri]")].map((x) => x.value); });
       const modes = Object.fromEntries(Object.entries(d.modes).map(([k, v]) => [k, { ...v, r: cur[k] || v.r }]));
+      const oldEl = box.querySelector("[data-oldr]"), oldOpen = oldEl ? oldEl.open : !ad;   // たたんだ枠の開け閉めは、描き直しても変えない
       box.innerHTML = `<h3 class="bl-sh-t">割り振りの優先順位</h3>
         <p class="mc-note">${ad ? "直したら「保存する」を押してください。" : "見るだけです（直せるのは管理者だけ）。"}${d.at ? `　最後に直した人：${esc(d.by || "-")}（${esc(new Date(d.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}）` : "　いまは決まった初めの値のままです。"}</p>
         <section class="bl-pr-sec"><h4>① 今日かける100件の枠の割合（％）</h4>
-          <p class="mc-note">手持ち（${Number(d.hold || 300)}件まで）から、種類ごとにこの割合で選びます。手持ちを300件まで足すときの種類の配分も同じ割合です。3つの合計を100にしてください。次に今日の分を作るとき（翌朝、または選び方の画面で「今すぐ作り直す」）から効きます。</p>
-          <table class="bl-pr-tb"><thead><tr><th>選び方</th>${d.cats.map((c) => `<th>${esc(c)}</th>`).join("")}<th>合計</th></tr></thead><tbody>${Object.entries(modes).map(([k, v]) => ratioRow(k, v)).join("")}</tbody></table></section>
+          ${ad && window.mcMix ? "<div data-mixbox></div>" : ""}
+          <details class="bl-more" data-oldr ${oldOpen ? "open" : ""}><summary>選び方ごとの枠（グループの割合を決めていない人の分と、手持ちを足すときの配分）</summary>
+          <p class="mc-note">グループの割合を決めていない人は、手持ち（${Number(d.hold || 300)}件まで）から、種類ごとにこの割合で選びます。手持ちを300件まで足すときの種類の配分も同じ割合です。3つの合計を100にしてください。次に今日の分を作るとき（翌朝、または上で「今日の分も今すぐ作り直す」を入れて保存したとき）から効きます。下の「保存する」で保存します。</p>
+          <table class="bl-pr-tb"><thead><tr><th>選び方</th>${d.cats.map((c) => `<th>${esc(c)}</th>`).join("")}<th>合計</th></tr></thead><tbody>${Object.entries(modes).map(([k, v]) => ratioRow(k, v)).join("")}</tbody></table></details></section>
         <section class="bl-pr-sec"><h4>② BALES からの引き継ぎで渡す順</h4>
           <p class="mc-note">手持ちが${Number(d.hold || 300)}件に近い人には、上の種類から先に渡します（あふれた分は担当なしで待たせます）。次の引き継ぎ（5分に1回まで）から効きます。</p>
           <div class="bl-pr-2"><div><h5>種類の順</h5>${orderList(kinds, kLab, "k")}</div><div><h5>同じ種類の中の並べ方</h5>${orderList(then, tLab, "t")}</div></div></section>
@@ -192,6 +196,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         el.textContent = String(s); el.classList.toggle("ng", s !== 100); if (s !== 100) ok = false; });
         const sv = box.querySelector("[data-psave]"); if (sv) sv.disabled = !ok; return ok; };
       sums();
+      // グループの割合（全員の既定・メンバーごと）。中身は public/mcmix.js。組みかけの値は部品が持っているので、描き直しても消えない
+      if (ad && window.mcMix) window.mcMix.mount(box.querySelector("[data-mixbox]"));
       if (!ad) return;
       box.querySelectorAll("[data-ri]").forEach((x) => x.addEventListener("input", sums));
       box.querySelectorAll("[data-mv]").forEach((x) => x.addEventListener("click", () => {
@@ -540,7 +546,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
     const shown0 = Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }) : vals;
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
-    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span><span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span></span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${apoTxt(...(apoM.get(v.v) || [0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-tm="${esc(v.v)}">選び方：…</span><span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${Number(v.n || 0).toLocaleString()}件（${esc(m0.name || "")} から）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
+    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span><span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span></span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${apoTxt(...(apoM.get(v.v) || [0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${Number(v.n || 0).toLocaleString()}件（${esc(m0.name || "")} から）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
     // 今日かけるリストの見込みアポ率（2026-11-23 田中さん「ここで今日かけるのアポ率も見えたら」）。
     //   その日初めてだと1人ずつリストを作るので、一度に全員分を頼まず1人ずつ順に読む（サーバーを詰まらせないため）
@@ -553,34 +559,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
           : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
         if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold || 0).toLocaleString()}／${Number(t.hold_target || 300)}件</small>`); }
       catch { el.innerHTML = "今日かける見込みアポ率<em>-</em>"; } } })();
-    // 今日かける100件の選び方（全力でアポ・バランス・コールド育成）。だれでも見られ、変えられるのは管理者だけ（2026-11-26 福井さん）
-    (async () => {
-      let tm; try { tm = await api("/api/mccall/today-mode"); } catch { box.querySelectorAll("[data-tm]").forEach((x) => { x.textContent = ""; }); return; }
-      const lab = (m) => (tm.modes[m] || tm.modes.balance).label;
-      // 配分（2026-12-06 福井さん）：グループごとの件数で今日の100件を決めてある人は、札を「配分」と出す（管理者だけ。決まりは server/mctodaymix.js・窓は public/mcmix.js）
-      const mix = new Map(); if (tm.admin) try { for (const p of (await api("/api/mccall/today-mix/members")).members || []) if (p.mix) mix.set(p.name, p.mix); } catch { /* 読めなければ今までの表示のまま */ }
-      box.querySelectorAll("[data-tm]").forEach((x) => {
-        const m = tm.map[x.dataset.tm] || "balance"; x.textContent = mix.has(x.dataset.tm) ? `選び方：配分（${mix.get(x.dataset.tm)}件）` : `選び方：${lab(m)}`;
-        if (!tm.admin) { x.title = "今日かける100件の選び方（変えられるのは管理者だけ）"; return; }
-        x.classList.add("on"); x.setAttribute("role", "button"); x.tabIndex = 0; x.title = "押すと今日かける100件の選び方を変えられます";
-        const open = (e) => { e.stopPropagation(); e.preventDefault();
-          const cur = tm.map[x.dataset.tm] || "balance";
-          const sh = sheet(`<h3 class="bl-sh-t">${esc(x.dataset.tm)} さんの今日かける100件の選び方</h3>
-            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;margin:8px 0 12px"><button type="button" class="mt-btn" data-tmmix>グループの配分で決める</button><span class="mc-note" style="flex:1;min-width:180px">過去失注 20・ホット 30・検討時期今月 10 のように、グループごとの件数で決めます。${mix.has(x.dataset.tm) ? `<b>いまは配分（${mix.get(x.dataset.tm)}件）で作っています。</b>` : ""}</span></div>
-            <p class="mc-note">手持ち（${tm.hold}件まで）から、種類ごとの割合で選びます。</p>
-            <div class="bl-mpick">${Object.entries(tm.modes).map(([k, v]) => `<label><input type="radio" name="tmode" value="${k}" ${k === cur ? "checked" : ""}><span>${esc(v.label)}</span><small>ナーチャリング・ホット ${v.r[0]}・ウォーム ${v.r[1]}・コールド ${v.r[2]}</small></label>`).join("")}</div>
-            <label class="mc-note" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" data-tmre>今日の分も今すぐ作り直す（入れなければ明日の朝から）</label>
-            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="mt-btn" data-tmsave>保存する</button></div>`);
-          sh.querySelector("[data-tmmix]")?.addEventListener("click", () => { closeSheet(); if (window.mcMix) window.mcMix.open({ member: x.dataset.tm, done: () => home(root) }); });
-          sh.querySelector("[data-tmsave]").addEventListener("click", async () => {
-            const mode = (sh.querySelector("input[name=tmode]:checked") || {}).value; if (!mode) return;
-            try { await api("/api/mccall/today-mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member: x.dataset.tm, mode, rebuild: !!sh.querySelector("[data-tmre]").checked }) }); }
-            catch (er) { alert("保存できませんでした：" + er.message); return; }
-            closeSheet(); home(root); });
-        };
-        x.addEventListener("click", open); x.addEventListener("keydown", (e) => { if (e.key === "Enter") open(e); });
-      });
-    })();
+    // 今日かける100件の選び方・グループの割合は、上の「優先順位」の窓の①で決める（2026-12-07 福井さん：カードの札と別の窓はやめて①にまとめた）
     // コールモード（架電画面で、結果を入れたら次の会社へ自動で発信）のオン・オフ（2026-12-06 福井さん・オーナー決定）。
     //   かける人は自分では変えられず、架電の管理者がここで人ごとに決める。だれでも見られ、変えられるのは管理者だけ（選び方と同じ形）。
     //   カードの名前（所有者の名前）を kinbot のアカウントに結びつけて、その人のメールで覚える。アカウントが見つからない人は決められない
