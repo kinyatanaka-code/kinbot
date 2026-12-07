@@ -1883,7 +1883,9 @@ async function kh4Ps() {
   const paint = (items) => {
     const ym = kxNowYm(), inM = (d) => !!d && String(d).slice(0, 7) === ym;
     const q = items.filter((x) => inM(x.quote)).length, won = items.filter((x) => x.state === "won" && inM(x.won)), amt = won.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-    const open = items.filter((x) => x.state === "open").length;
+    //   進行中の商談は、今月できた商談だけ数える（2026-12-07 田中さん「進行中は51社もない。今月からカウントしてほしい」）。
+    //   SF の商談は作った日、シートだけの行は見積送付日で月を見る
+    const openL = items.filter((x) => x.state === "open" && inM(x.created || x.quote)), open = openL.length;
     el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
       <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u], i) => `<button type="button" class="h4-tab" data-h4ps="${i}"><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></button>`).join("")}</div>`;
     //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。行を押すと SF の商談を開く
@@ -1894,7 +1896,7 @@ async function kh4Ps() {
       ["見積送付", items.filter((x) => inM(x.quote)).sort((a, b) => String(b.quote).localeCompare(String(a.quote))), (x) => `送付 ${md0(x.quote)}`],
       ["受注", won.slice().sort((a, b) => String(b.won).localeCompare(String(a.won))), (x) => [`受注 ${md0(x.won)}`, yen0(Number(x.amount) || 0)].filter(Boolean).join("・")],
       ["受注（金額）", won.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)), (x) => yen0(Number(x.amount) || 0) || "金額なし"],
-      ["進行中の商談", items.filter((x) => x.state === "open").sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || ""))), (x) => x.quote ? `送付 ${md0(x.quote)}` : (x.stage || "")]];
+      ["進行中の商談", openL.slice().sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || ""))), (x) => x.quote ? `送付 ${md0(x.quote)}` : (x.stage || "")]];
     el.querySelectorAll("[data-h4ps]").forEach((b) => b.addEventListener("click", () => { const [t, list, r] = sets[Number(b.dataset.h4ps)]; kh4OpenList(`PS・${t}`, `${Number(ym.slice(5))}月・${list.length}件`, "/kinxs?p=ps", "PS管理で開く ›", rowsOf(list, r)); }));
   };
   const c = window.__kh4Ps; if (c && Date.now() - c.at < 5 * 60000) return paint(c.items);
