@@ -140,4 +140,20 @@ t("ats：SF への写し（readInputs）は名前つきでも壊れず、勝手�
   assert.equal(SFF.readInputs({ hearing: { ats: "利用している：HRMOS" } }).some((x) => x.api === "ATS__c"), false);
   assert.equal(SFF.readInputs({ hearing: { ats: "利用していない" } }).some((x) => x.api === "ATS__c" && x.value === "無し"), true);
 });
+// 2026-12-07 s12：アポに必要な4つ（担当者名・メール・採用目標人数・内定承諾人数）が無いと通らず、そろえば通る
+t("アポ必須：担当者名・メール・採用目標人数・内定承諾人数が1つでも無いと止まり、足りない名前が出る", () => {
+  for (const [k, label] of [["name", "担当者氏名"], ["mail", "担当者メール"], ["target", "採用目標人数"], ["hired", "内定承諾人数"]]) {
+    const h = { ...full, [k]: k === "target" || k === "hired" ? null : "" };
+    assert.deepEqual(apoCheck(h, {}, C).block, [label], k);
+  }
+  assert.ok(apoCheck({ ...full, mail: "abc" }, {}, C).block.includes("担当者メール"), "形が崩れたメールは通らない");
+  assert.deepEqual(apoCheck(full, {}, C).block, []);
+  const src = fs.readFileSync(new URL("../public/mccall.js", import.meta.url), "utf8");
+  assert.ok(src.includes("アポに必要：${m.join(\"・\")}"), "足もとに足りない項目を出す");
+});
+t("アポ以外の結果では必須ヒアリングを確かめない（サーバーはアポのときだけ apoCheck を呼ぶ）", () => {
+  const call = fs.readFileSync(new URL("../server/mccall.js", import.meta.url), "utf8");
+  const i = call.indexOf("apoCheck(hearing || lead.hearing");
+  assert.ok(i > 0 && /outcome\s*===\s*"apo"/.test(call.slice(Math.max(0, i - 1500), i)));
+});
 console.log(`${n}件 ok`);

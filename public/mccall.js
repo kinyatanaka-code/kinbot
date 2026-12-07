@@ -1822,7 +1822,9 @@
     if (ready() || !canPick || (f.step === "when" && f.outcome === "absent" && !f.nextAt)) return "";
     if (f.outcome === "closed" && !f.nextAt) return "掛け直しの時刻を入れてください";
     if (f.outcome === "apo" && !f.apoAt) return "日時を入れてください";
-    if (f.outcome === "apo") return "必須のヒアリングを埋めると記録できます";
+    // どれが足りないかを1行で出す（2026-12-07 現場の声：アポに必要な担当者名・メール・採用目標人数・内定承諾人数を入れさせたい。
+    //   必須の判定は apoCheckC＝サーバーの apoCheck と同じなので、足りない項目の名前をそのまま並べる）
+    if (f.outcome === "apo") { const m = apoCheckC().block.map((x) => x.label); return m.length ? `アポに必要：${m.join("・")}` : "必須のヒアリングを埋めると記録できます"; }
     if (f.step === "when") return "時間を選ぶか、日時を指定してください";
     if (f.step === "greason") return "断り文句を選んでください";
     return f.step === "reason" ? "断りの理由を選んでください" : "結果を選んでください";
