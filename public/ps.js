@@ -33,6 +33,7 @@ async function render() {
     if (view === "link") return await renderLink(box);
     if (view === "prop" && !coKey) return await renderProposals(box);
     if (view === "quote") return await renderQuotes(box);
+    if (view === "sf") return await renderSfLaunchPage(box);
     if (PS_SOON[view]) return renderSoon(box, view);
     if (coKey) return await renderCompany(box);
     await renderCompanies(box);
@@ -242,7 +243,7 @@ function openSfLaunch(key, name) {
       ov.querySelector(".ps-modal").innerHTML = `<div class="ps-mh"><b>立ち上げました</b><button class="ps-x" id="sfClose2">×</button></div>
         <div class="ps-note" style="margin:6px 0 12px">${esc(r.oppName || co)}${r.salesType ? `（営業種別：${esc(r.salesType)}）` : ""}${r.salesTypeErr ? `<br>営業種別を社内代理店にできませんでした。SF で直してください：${esc(r.salesTypeErr)}` : ""}</div>
         <a class="ps-btn" href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(r.oppId)}/view" target="_blank" rel="noopener">${ICON_SF}Salesforce で開く</a>`;
-      ov.querySelector("#sfClose2").addEventListener("click", close);
+      ov.querySelector("#sfClose2").addEventListener("click", () => { close(); if (view === "sf") render(); });   // SF立ち上げのページなら履歴を読み直す
     } catch (e) { $("sfMsg").textContent = e.message; btn.disabled = false; }
   });
 }
@@ -343,5 +344,30 @@ async function renderQuotes(box) {
 //   見積書の画面の「直す」から来たとき（/ps?v=quote&qedit=<id>）は、その見積を直す窓を開く
 { const qe = new URLSearchParams(location.search).get("qedit"); if (qe) setTimeout(() => openQuote("", "", qe), 300); }
 
+//   SF立ち上げのページ（2026-12-07 田中さん「SF立ち上げのページをつくってほしい」）。
+//   会社名を入れて立ち上げる入口と、DOC提案履歴の会社から選ぶ一覧、PS から立ち上げた（立ち上げようとした）履歴
+let sfQ = "";
+async function renderSfLaunchPage(box) {
+  box.innerHTML = '<div class="ps-note">読み込み中…</div>';
+  if (!props) props = await api("/api/ps/proposals");
+  const hist = await api("/api/ps/sf-launch/list").catch(() => ({ items: [] }));
+  const done = new Map((hist.items || []).filter((h) => h.ok).map((h) => [h.company, h]));
+  const draw = () => {
+    const qq = sfQ.trim();
+    const list = (props.items || []).filter((c) => !qq || c.name.includes(qq)).slice(0, 60);
+    $("sfList").innerHTML = list.length ? list.map((c) => { const h = done.get(c.name);
+      return `<div class="ps-card" style="cursor:default"><div class="nm">${esc(c.name)}</div><div class="meta"><span>${esc(ymd(c.last))}</span>${c.nQuote ? '<span class="ps-pill">見積見込み</span>' : ""}</div><div class="meta">${esc((c.members || []).join("・"))}</div>
+        <div class="ps-acts">${h ? `<a class="ps-act d" href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(h.oppId)}/view" target="_blank" rel="noopener">立ち上げ済み ${esc(ymd(h.at).slice(5))}</a>` : `<button class="ps-act s" data-sfk="${esc(c.key)}" data-sfn="${esc(c.name)}">${ICON_SF}SF立ち上げ</button>`}</div></div>`; }).join("") : '<div class="ps-empty">当てはまる会社がありません。上の欄に会社名を入れて立ち上げられます。</div>';
+    bindActs($("sfList"));
+  };
+  box.innerHTML = `<h2 class="ps-h">SF立ち上げ</h2>
+    <div class="ps-note" style="margin-bottom:8px">PS から立ち上げる商談は、主キャンペーンソース「他部署案件共有」・営業種別「社内代理店」で作ります。リードのコンバートは取り消せないので、立ち上げる前に中身を確かめる窓が出ます。</div>
+    <div class="ps-bar"><input id="sfQ" class="ps-in" placeholder="会社名でさがす・入れる" value="${esc(sfQ)}"/><button class="ps-btn" id="sfNew">${ICON_SF}この会社名で立ち上げる</button></div>
+    ${(hist.items || []).length ? `<div class="ps-msec">PS から立ち上げた履歴</div><div class="ps-hist">${hist.items.slice(0, 30).map((h) => `<div class="ps-hr${h.ok ? "" : " ng"}"><b>${esc(h.company)}</b><span>${esc(h.person || "")}</span><span>${esc(ymd(h.at))}</span>${h.ok ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(h.oppId)}/view" target="_blank" rel="noopener">${esc(h.oppName || "SF で開く")}</a>` : `<span class="ps-ng-t">できませんでした：${esc(h.reasonText || h.reason || "")}</span>`}</div>`).join("")}</div>` : ""}
+    <div class="ps-msec">DOC提案履歴の会社から選ぶ</div><div class="ps-grid" id="sfList"></div>`;
+  psBindSearch("sfQ", (v) => { sfQ = v; }, async () => draw());
+  $("sfNew").addEventListener("click", () => { const n = $("sfQ").value.trim(); if (!n) { $("sfQ").focus(); return; } openSfLaunch("", n); });
+  draw();
+}
 //   最初の表示は、ファイルの終わりで（見積の変数などをすべて用意してから。途中で呼ぶと「初期化の前」で止まる）
 render();

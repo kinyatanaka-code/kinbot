@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>kinbot for PS</title>
     <link rel="icon" href="/ps-icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="style.css?v=20261207g" />
+    <link rel="stylesheet" href="style.css?v=20261207h" />
     <style>
       /* kinbot for PS（2026-12-02）：会社ごとのカードを詰めて並べる。色はタブのアイコンに合わせてピンク・水色（田中さん「中身のデザインもトンマナ合わせて」） */
       body{background:#fff6fa;margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3a2a33}
@@ -83,6 +83,10 @@
       .ps-act{display:inline-flex;align-items:center;gap:4px;border-radius:99px;padding:4px 10px;font:inherit;font-size:11.5px;cursor:pointer;text-decoration:none;border:1px solid}
       .ps-act.q{background:#fdf0f6;color:#c93f78;border-color:#f0cfde}
       .ps-act.n{background:#eef7fd;color:#2b7fb8;border-color:#cfe6f7}
+      .ps-hist{display:flex;flex-direction:column;gap:4px;margin-bottom:6px}
+      .ps-hr{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) 90px minmax(0,2fr);gap:8px;align-items:center;font-size:12.5px;background:#fff;border:1px solid #f3dbe6;border-radius:10px;padding:6px 10px}
+      .ps-hr b{color:#c93f78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ps-hr a{color:#2f5fb3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .ps-hr.ng{background:#fff7f7}.ps-ng-t{color:#b04545;font-size:12px}
       .ps-act.s{background:#eef4fd;color:#2f5fb3;border-color:#d3e0f5}   /* SF立ち上げ（2026-12-07） */
       .ps-act.d{background:#fff;color:#8a7080;border-color:#eadde4}
       .ps-act:hover{filter:brightness(.97)}
@@ -125,12 +129,13 @@
         <button class="ps-ni sub" data-v="case">導入事例</button>
         <button class="ps-ni sub" data-v="doc">資料作成</button>
         <button class="ps-ni sub" data-v="quote">見積作成</button>
+        <button class="ps-ni sub" data-v="sf">SF立ち上げ</button>
         <div class="ps-ng"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>設定</div>
         <button class="ps-ni sub" data-v="mem">メンバー</button>
         <button class="ps-ni sub" data-v="link">外部連携</button>
       </nav>
       <div class="ps-main" id="psMain"></div>
     </div>
-    <script src="ps.js?v=20261207g"></script>
+    <script src="ps.js?v=20261207h"></script>
   </body>
 </html>

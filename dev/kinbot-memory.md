@@ -3582,3 +3582,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-07 田中さん依頼「会社名だけをピックアップするようにしてほしい」：PS の psCompanyName で、法人名があるとき最後に空白で付いた漢字・かな1〜5字（先方の名前）を外す。ps_notes の company・co_key も起動時に作り直す（psFixCompanyNames）
 - 2026-12-07 田中さん依頼「PSの方からでもSFを立ちあげれるように／主キャンペーンソースは他部署案件共有／種別は社内代理店」：/api/ps/sf-launch（tryAutoLaunch に campaignSource・salesType を足す。main_campaign__c を他部署案件共有に入れ直し、Opportunity.salestype__c＝社内代理店）。PS のカードに「SF立ち上げ」
 - 2026-12-07 田中さん「テキストがバグる」：PS のさがす欄（propQ・psQ）は1文字ごとに描き直し・trim していて、日本語の変換が崩れた。psBindSearch（変換中は描き直さない・200ms まとめて・値はそのまま）に
+- 2026-12-07 田中さん依頼「SF立ち上げのページをつくってほしい」：PS の左メニュー DOC情報に「SF立ち上げ」（view=sf）。/api/ps/sf-launch/list（sf_autolaunch の slug ps:）で履歴

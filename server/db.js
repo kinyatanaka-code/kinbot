@@ -7824,6 +7824,11 @@ export async function assignCounts(business = "") {
   } catch { return raw; }
 }
 
+//   kinbot for PS から立ち上げた（立ち上げようとした）記録（slug が ps: で始まる）（2026-12-07）
+export async function psSfLaunchList(limit = 200) {
+  if (!pool) return [];
+  return (await pool.query(`SELECT slug, company, person, ok, reason, detail, opp_id, tried_at FROM sf_autolaunch WHERE slug LIKE 'ps:%' ORDER BY tried_at DESC LIMIT $1`, [limit])).rows;
+}
 export async function saveAutolaunch(r) {
   if (!pool || !r?.slug) return null;
   try {
