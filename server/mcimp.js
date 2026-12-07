@@ -18,6 +18,7 @@ export const IMP = {
   power: { label: "決裁への近さ", opts: ["決裁者", "決裁に近い", "担当者", "分からない"] },
 };
 export const IMP_KEYS = Object.keys(IMP);
+export const NOTE_MAX = 200;   // 印象の文章の上限（画面の maxlength と同じ）
 
 export async function ensureImp(q) {
   await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS imp JSONB`);
@@ -27,8 +28,12 @@ export function cleanImp(v, { person = "" } = {}) {
   if (!v || typeof v !== "object") return null;
   const o = {};
   for (const k of IMP_KEYS) { const s = String(v[k] ?? "").trim(); if (IMP[k].opts.includes(s)) o[k] = s; }
+  // 文章の印象（2026-12-07 現場の声「担当者の印象をテキストで定性で書き込めるように」）。押す選択肢と両方使える。
+  //   改行・連続した空白は1つの空白にし、200字で切る（長文で画面や通知があふれないように）。空なら何も残さない
+  const note = String(v.note ?? "").replace(/\s+/g, " ").trim().slice(0, NOTE_MAX);
+  if (note) o.note = note;
   if (!Object.keys(o).length) return null;
-  const p = String(person || v.person || "").normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 40);
+  const p =String(person || v.person || "").normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 40);
   if (p) o.person = p;
   return o;
 }

@@ -643,20 +643,24 @@
   }
   // 担当者の印象（2026-12-01 福井さん・第6段）：前に話した人が残した印象を、担当者名のすぐ下に出す（次にかける人が話し方を選べるように）
   function impLineHtml(d) {
-    const m = d.imp; if (!m || !m.text) return "";
-    return `<div class="mcc-impline ${m.mood === "好意的" ? "good" : m.mood === "否定的" ? "bad" : ""}" title="担当者と話した人が残した印象です"><b>${esc(m.text)}</b><small>${esc(day(m.at))} ${esc(m.who || "")}${m.person ? `（${esc(m.person)}様）` : ""}</small></div>`;
+    const m = d.imp; if (!m || (!m.text && !m.note)) return "";
+    // 文章の印象は選択肢の下に小さく出す（前回の人が書いた一言）
+    return `<div class="mcc-impline ${m.mood === "好意的" ? "good" : m.mood === "否定的" ? "bad" : ""}" title="担当者と話した人が残した印象です">${m.text ? `<b>${esc(m.text)}</b>` : ""}<small>${esc(day(m.at))} ${esc(m.who || "")}${m.person ? `（${esc(m.person)}様）` : ""}</small>${m.note ? `<span class="mcc-impnote">${esc(m.note)}</span>` : ""}</div>`;
   }
   const IMP = [["mood", "担当者の印象", ["好意的", "普通", "否定的"]], ["ease", "話しやすさ", ["話しやすい", "普通", "話しにくい"]], ["power", "決裁への近さ", ["決裁者", "決裁に近い", "担当者", "分からない"]]];
   // 記録の欄に出す印象のボタン。印象だけを先に出し、話しやすさ・決裁への近さは「くわしく」で開く（入力を増やしすぎない。押さなくても記録できる）
   function impInHtml() {
     const f = S.f; const v = f.imp || {}; const rows = f.impOpen ? IMP : IMP.slice(0, 1);
-    return `<div class="mcc-impin" id="mccImp">${rows.map(([k, label, opts], i) => `<div class="row"><span class="lbl">${esc(label)}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}${i === 0 && !f.impOpen ? '<button type="button" class="mcc-chip ghost" id="mccImpMore">くわしく</button>' : ""}</div>`).join("")}</div>`;
+    return `<div class="mcc-impin" id="mccImp">${rows.map(([k, label, opts], i) => `<div class="row"><span class="lbl">${esc(label)}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}${i === 0 && !f.impOpen ? '<button type="button" class="mcc-chip ghost" id="mccImpMore">くわしく</button>' : ""}</div>`).join("")}
+      <input class="mcc-impnote-in" id="mccImpNote" maxlength="200" autocomplete="off" placeholder="例：話し方が丁寧、採用に前向き" value="${esc(v.note || "")}" aria-label="担当者の印象（文章）" /></div>`;
   }
   function bindImp() {
     const box = $("mccImp"); if (!box) return;
     const redraw = () => { box.outerHTML = impInHtml(); bindImp(); };
     box.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => { const f = S.f; f.imp = f.imp || {}; if (f.imp[b.dataset.imp] === b.dataset.v) delete f.imp[b.dataset.imp]; else f.imp[b.dataset.imp] = b.dataset.v; redraw(); }));
     const m = $("mccImpMore"); if (m) m.addEventListener("click", () => { S.f.impOpen = true; redraw(); });
+    // 文章の印象。空にしたら note ごと外す（空の印象を送らないため）。打っている最中は描き直さない
+    const nt = $("mccImpNote"); if (nt) nt.addEventListener("input", () => { const f = S.f; f.imp = f.imp || {}; const s = nt.value.trim(); if (s) f.imp.note = nt.value.slice(0, 200); else delete f.imp.note; });
   }
   // 記録のあとから印象を付ける・直す（「これまで」の自分の記録から）
   function impDialog(logId, cur) {
@@ -665,8 +669,9 @@
     const w = dialog("担当者の印象", "次にかける人と FS に見えます。押したものだけ残ります（もう一度押すと外れます）。", "残す", async () => {
       await post(`/api/mccall/logs/${logId}/imp`, { imp: v }); toast("担当者の印象を残しました");
       if (S.d) { S.cache.delete(S.d.lead.id); const id = S.d.lead.id; try { const j = await api(`/api/mccall/leads/${id}`); if (S.d && S.d.lead.id === id) { S.d.imp = j.imp; S.d.timeline = j.timeline; drawLeft(); drawTl(); } } catch { /* 次に開いたときに出る */ } }
-    }, `<div data-impd>${html()}</div>`);
-    const bind = () => w.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => { if (v[b.dataset.imp] === b.dataset.v) delete v[b.dataset.imp]; else v[b.dataset.imp] = b.dataset.v; w.querySelector("[data-impd]").innerHTML = html(); bind(); }));
+    }, `<div data-impd>${html()}</div><input class="mcc-impnote-in" data-impnote maxlength="200" autocomplete="off" placeholder="例：話し方が丁寧、採用に前向き" value="${esc(v.note || "")}" aria-label="担当者の印象（文章）" />`);
+    w.querySelector("[data-impnote]").addEventListener("input", (e) => { if (e.target.value.trim()) v.note = e.target.value.slice(0, 200); else delete v.note; });
+    const bind =() => w.querySelectorAll("[data-imp]").forEach((b) => b.addEventListener("click", () => { if (v[b.dataset.imp] === b.dataset.v) delete v[b.dataset.imp]; else v[b.dataset.imp] = b.dataset.v; w.querySelector("[data-impd]").innerHTML = html(); bind(); }));
     bind();
   }
   // ひと目で：採用ニーズ・検討時期・前回までの架電（2026-11-18 福井さん「架電時に調べなくても一目でわかるように」）

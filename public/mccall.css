@@ -982,6 +982,9 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-impin .lbl{font-size:12.5px;font-weight:800;color:var(--c-ink);min-width:96px;}
 .mcc-impin .lbl small{display:block;font-size:10.5px;font-weight:700;color:var(--c-muted);}
 .mcc-impin .mcc-chip{height:28px;padding:0 11px;font-size:12px;}
+.mcc-impnote{flex-basis:100%;font-size:11.5px;color:var(--c-muted);line-height:1.45;}
+.mcc-impnote-in{width:100%;box-sizing:border-box;margin-top:6px;height:30px;padding:0 10px;border:1px solid var(--c-line,#d6e4de);border-radius:99px;font-size:12.5px;}
+.mcc-impnote-in:focus{outline:2px solid #5DCAA5;outline-offset:0;}
 .mcc-impin .mcc-chip.ghost{border-style:dashed;color:var(--c-muted);}
 /* ---- アポイント：予定と録音の一覧の切り替え・録音の一覧（2026-12-01 第6段）---- */
 .mca-modes{display:inline-flex;gap:2px;padding:3px;border-radius:99px;background:var(--c-soft);margin-bottom:10px;}
