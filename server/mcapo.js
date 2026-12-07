@@ -122,7 +122,7 @@ export function featuresOf(r = {}, whyHuman = "記録した人が決めた時刻
   x.hires = tg > 0 ? bucket(tg, HIRES) : null;
   const nm = txt(h.name || r.person).replace(/(様|さま|さん|殿)$/, "");
   x.name = nm && !/不明|担当者?$|^-+$|ご担当/.test(nm) ? "分かっている" : "分からない";
-  x.ats = txt(seg.ats) || (lostOk && txt(lost.rival)) || h.ats === "利用している" ? "使っている" : h.ats === "利用していない" ? "使っていない" : null;
+  x.ats = txt(seg.ats) || (lostOk && txt(lost.rival)) || /^利用している(：|$)/.test(String(h.ats || "")) ? "使っている" : h.ats === "利用していない" ? "使っていない" : null;
   x.mynavi = r.mynavi === "listed" ? "載っている" : r.mynavi ? "載っていない" : null;
   x.pref = txt(seg.pref) || null;
   x.gyokai = txt(seg.gyokai) && seg.gyokai !== "不明" ? txt(seg.gyokai) : null;

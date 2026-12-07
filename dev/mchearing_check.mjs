@@ -1,7 +1,7 @@
 // server/mchearing.js（アポの必須ヒアリング・ヒアリングのメール）の確かめ。node dev/mchearing_check.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { apoCheck, apoContact, cleanHearing, mergeHearing, hearingLines, mailDefaults, hearMailBody, HEAR_ITEMS, BUDGET_NONE, PRIORITY_ENTRY } from "../server/mchearing.js";
+import { atsSplit, atsJoin, atsIsUsing, ATS_NAMES, shown, apoCheck, apoContact, cleanHearing, mergeHearing, hearingLines, mailDefaults, hearMailBody, HEAR_ITEMS, BUDGET_NONE, PRIORITY_ENTRY } from "../server/mchearing.js";
 
 const C = { pains: ["母集団が集まらない", "特に困っていない"], who: ["新卒", "中途", "パート・アルバイト"] };
 let n = 0; const t = (name, fn) => { fn(); n++; console.log("ok", name); };
@@ -103,5 +103,41 @@ t("apoContact はこの1つだけ（mccall.js・mcedit.js に同じ名前の関�
   const call = fs.readFileSync(new URL("../server/mccall.js", import.meta.url), "utf8");
   assert.match(call, /import \{[^}]*\bapoContact\b[^}]*\} from "\.\/mchearing\.js"/);
   assert.match(call, /apoCheck\(hearing \|\| lead\.hearing, apoContact\(lead, gate, b\.phone\), NEED_CHOICES\)/, "記録のときの必須確認が apoContact の補う値を使っている");
+});
+// 2026-12-07 s10：採用管理ツールを「使っている」ときのツール名（記録は「利用している：HRMOS」の形）
+t("ats：ツール名つきの値を読み書きできる（名前は20字まで・「／」は除く）", () => {
+  assert.deepEqual(atsSplit("利用している：HRMOS"), { state: "利用している", name: "HRMOS" });
+  assert.deepEqual(atsSplit("利用している"), { state: "利用している", name: "" });
+  assert.deepEqual(atsSplit("利用していない"), { state: "利用していない", name: "" });
+  assert.deepEqual(atsSplit("利用していない：HRMOS"), { state: "利用していない", name: "" }, "使っていないなら名前は持たない");
+  assert.deepEqual(atsSplit("なんでも"), { state: "", name: "" });
+  assert.equal(atsJoin({ state: "利用している", name: "HERP" }), "利用している：HERP");
+  assert.equal(atsJoin({ state: "利用している", name: "" }), "利用している");
+  assert.equal(atsSplit("利用している：あ／い" + "う".repeat(30)).name.length, 20);
+  assert.ok(!atsSplit("利用している：あ／い").name.includes("／"));
+  assert.ok(atsIsUsing("利用している：sonar") && atsIsUsing("利用している") && !atsIsUsing("利用していない") && !atsIsUsing(""));
+});
+t("ats：cleanHearing は名前つきを残し、選択肢にない言葉は捨てる。mergeHearing で名前が消えない", () => {
+  assert.equal(cleanHearing({ ats: "利用している：HRMOS", name: "山田" }).ats, "利用している：HRMOS");
+  assert.equal(cleanHearing({ ats: "利用している：" + "あ".repeat(40), name: "山田" }).ats.length, "利用している：".length + 20);
+  assert.equal(cleanHearing({ ats: "ほげ", name: "山田" }).ats, "");
+  assert.equal(cleanHearing({ ats: "利用していない：HRMOS", name: "山田" }).ats, "利用していない");
+  assert.equal(mergeHearing({ ats: "利用している：HRMOS" }, cleanHearing({ ats: "", name: "山田" })).ats, "利用している：HRMOS");
+  assert.ok(ATS_NAMES.includes("HRMOS") && ATS_NAMES.includes("MOCHICA") && !ATS_NAMES.includes("その他"));
+  assert.deepEqual(HEAR_ITEMS.find((x) => x.k === "ats").names, ATS_NAMES, "画面へ渡す候補");
+});
+t("ats：名前つきでも「更新時期」は出る・本文にも名前が出る・使っていないなら出ない", () => {
+  const rn = HEAR_ITEMS.find((x) => x.k === "atsRenew");
+  assert.equal(shown(rn, { ats: "利用している：HRMOS" }), true);
+  assert.equal(shown(rn, { ats: "利用している" }), true);
+  assert.equal(shown(rn, { ats: "利用していない" }), false);
+  assert.equal(shown(rn, {}), false);
+  const L = hearingLines({ ...full, ats: "利用している：HRMOS", atsRenew: "2027年3月" }, C).join("\n");
+  assert.ok(L.includes("利用している：HRMOS") && L.includes("2027年3月"), L);
+});
+t("ats：SF への写し（readInputs）は名前つきでも壊れず、勝手に書かない・使っていないは今までどおり", async () => {
+  const SFF = await import("../server/mcsffill.js");
+  assert.equal(SFF.readInputs({ hearing: { ats: "利用している：HRMOS" } }).some((x) => x.api === "ATS__c"), false);
+  assert.equal(SFF.readInputs({ hearing: { ats: "利用していない" } }).some((x) => x.api === "ATS__c" && x.value === "無し"), true);
 });
 console.log(`${n}件 ok`);

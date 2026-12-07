@@ -686,11 +686,17 @@
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
     return `<div class="mcc-glance"><h3>最新のヒアリング情報</h3>
       ${row("採用ニーズ", g.need, "困りごと・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
-      ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats, up.sfv)}</div>`;
+      ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats, up.sfv, (d.lead.hearing || {}).ats)}</div>`;
   }
   // 利用ATS（2026-11-30 福井さん）：SF の利用中ATS があればそれ、無ければ公式サイトからの推定（server/mcats.js）。
   //   推定は「ATS の画面に新卒の証拠があった」「応募の受け方から ATS が無いと言い切れた」ときだけ値が出る。分からない会社は行ごと出さない
-  function atsHtml(a, upSf) {
+  //   人がヒアリングで聞いた値（hearing.ats）があれば、それを先に出す。推定は title に残す（2026-12-07 福井さん「何を使っているかを埋められるように」）
+  function atsHtml(a, upSf, heard) {
+    const hs = atsSplitC(heard);
+    if (hs.state && (hs.name || hs.state === "利用していない")) {
+      const est = a && a.value ? `${a.sf ? "SF の利用中ATS" : "公式サイトからの推定"}：${a.value}` : "";
+      return `<div class="mcc-gl-row ${hs.name ? "ok" : "no"}"><b>利用ATS</b><div title="${esc(est)}"><small>架電で聞いた</small>${esc(hs.name || "使っていない")}</div></div>`;
+    }
     if (!a || !a.value) return "";
     // 採用ニーズの行にすでに「利用中ATS」として同じ値が出ているときは、ここでは出さない（上のほうを残す）
     if (a.sf && (upSf || []).some(([k, v]) => /ATS/.test(k) && dupSame(v, a.value))) return "";
@@ -1461,8 +1467,12 @@
       $(id)?.addEventListener("click", () => { setHearingPage(S.f.hearingPage + step); pages.focus(); });
     }
     box.querySelectorAll("[data-hselect]").forEach((select) => select.addEventListener("change", () => {
-      S.f.hearing[select.dataset.hselect] = select.value; saveHearing(); queueFill(); hRefresh();
+      const k = select.dataset.hselect;
+      // 採用管理ツール：「利用している」のままなら選んだツール名を残す。「利用していない」にしたら名前は消える
+      S.f.hearing[k] = k === "ats" ? atsJoinC({ state: select.value, name: atsSplitC(hv("ats")).name }) : select.value;
+      saveHearing(); queueFill(); atsRedraw(); hRefresh();
     }));
+    bindAts();
     const hb = box.querySelector("#mccHMail"); if (hb) hb.addEventListener("click", sendHearMail);
     // 受付で聞けたことは、欄を離れたら自動で保存（「保存」ボタンを押し忘れて消えることがないように）
     [["mccGName", "name"], ["mccGDirect", "direct"]].forEach(([id, k]) => { const i = $(id); if (!i) return; i.addEventListener("input", () => { S.f.gate[k] = i.value; queueFill(); }); i.addEventListener("blur", saveGate); });
@@ -1614,7 +1624,17 @@
   };
   const memoValue = (k) => !Object.hasOwn(S.f.hearing, k) && !storedHearing(k) ? S.f.memoHearing[k] : "";
   const hv = (k) => k === "need" ? hearingNeed() : storedHearing(k) || memoValue(k) || "";
-  function hShown(it) { const s = it.show; if (!s) return true; const v = hv(s.k); if (s.lt != null) return v !== "" && Number(v) < s.lt; return v === s.eq; }
+  // 採用管理ツールの値は「利用している：HRMOS」の形（server/mchearing.js の atsSplit と同じ。名前は「／」を除いて20字まで）
+  const atsSplitC = (v) => { const m = /^(利用している|利用していない)(?:：(.*))?$/.exec(String(v || "").trim()); return m ? { state: m[1], name: m[1] === "利用している" ? String(m[2] || "").replace(/[／\s]+/g, " ").trim().slice(0, 20) : "" } : { state: "", name: "" }; };
+  const atsJoinC = (a) => a.state === "利用している" && a.name ? `利用している：${a.name}` : a.state || "";
+  function atsNameHtml(it) {
+    const a = atsSplitC(hv("ats")); if (a.state !== "利用している") return "";
+    const names = it.names || []; const other = !!a.name && !names.includes(a.name);
+    const chips = names.map((n) => `<button type="button" class="mcc-chip" data-atsn="${esc(n)}" aria-pressed="${a.name === n}">${esc(n)}</button>`).join("");
+    return `${chips}<button type="button" class="mcc-chip" data-atsn="その他" aria-pressed="${other || a.name === "その他"}">その他</button>`
+      + (other || a.name === "その他" ? `<label class="mcc-field mch-atsother">ツール名（20字まで）<input type="text" maxlength="20" data-atsother value="${esc(other ? a.name : "")}" autocomplete="off"></label>` : "");
+  }
+  function hShown(it) { const s = it.show; if (!s) return true; const v = hv(s.k); if (s.lt != null) return v !== "" && Number(v) < s.lt; return v === s.eq || v.startsWith(s.eq + "："); }
   // 聞けたか（サーバーの valueText と同じ見方。前に自由に書いた採用ニーズの文は課題感に数える）
   function hFilled(it) {
     if (it.type !== "need") return hv(it.k) !== "";
@@ -1652,8 +1672,9 @@
     if (it.type === "need") return row(`<div role="group" ${labelled}>${needChips(it.part)}</div>`);
     if (it.type === "choice" || it.type === "month") {
       const opts = it.type === "month" ? [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"] : it.opts;
-      const v = hv(it.k);
-      return row(`<select class="mcc-sel" data-hselect="${esc(it.k)}" ${labelled}><option value="" disabled ${opts.includes(v) ? "" : "selected"}>${esc(v || "選択してください")}</option>${opts.map((o) => `<option value="${esc(o)}" ${v === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`);
+      const v = it.names ? atsSplitC(hv(it.k)).state || hv(it.k) : hv(it.k);   // 採用管理ツールは「利用している：HRMOS」でも選択は「利用している」
+      const nameBox = it.names ? `<div class="mch-atsname" data-atsname>${atsNameHtml(it)}</div>` : "";
+      return row(`<select class="mcc-sel" data-hselect="${esc(it.k)}" ${labelled}><option value="" disabled ${opts.includes(v) ? "" : "selected"}>${esc(v || "選択してください")}</option>${opts.map((o) => `<option value="${esc(o)}" ${v === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${nameBox}`);
     }
     if (it.type === "long") return row(`<textarea data-hk="${esc(it.k)}" ${labelled} placeholder="${esc(it.hint || "")}">${esc(hv(it.k))}</textarea>`);
     const t = it.type === "num" ? ' inputmode="numeric"' : it.type === "tel" ? ' inputmode="tel"' : it.type === "mail" ? ' type="email"' : "";
@@ -1699,6 +1720,21 @@
     row.querySelector("input, select, textarea, button")?.focus();
   }
   // 入力のたびに描き直すと書いている欄から抜けてしまうので、出し分けとアポの判定だけを差し替える
+  // 採用管理ツール名のチップ（押すと名前が入る・もう一度押すと外れる）。「その他」は横に20字までの自由記入
+  function atsRedraw() { const it = HIk("ats"), b = it && $("mccWork") && $("mccWork").querySelector("[data-atsname]"); if (b) { b.innerHTML = atsNameHtml(it); bindAts(); } }
+  function bindAts() {
+    const box = $("mccWork"); if (!box) return;
+    const put = (name) => { S.f.hearing.ats = atsJoinC({ state: "利用している", name }); };
+    box.querySelectorAll("[data-atsn]").forEach((b) => b.addEventListener("click", () => {
+      const cur = atsSplitC(hv("ats")).name; const n = b.dataset.atsn;
+      put(cur === n ? "" : n); saveHearing(); queueFill(); atsRedraw(); hRefresh();
+      box.querySelector(`[data-atsn="${n}"]`)?.focus({ preventScroll: true });
+    }));
+    box.querySelectorAll("[data-atsother]").forEach((i) => {
+      i.addEventListener("input", () => { put(i.value.replace(/[／]/g, "").slice(0, 20).trim() || "その他"); queueFill(); hRefresh(); });
+      i.addEventListener("blur", saveHearing);
+    });
+  }
   function hRefresh() {
     const box = $("mccWork"); if (box) box.querySelectorAll("[data-hrow]").forEach((r) => {
       const it = HIk(r.dataset.hrow); if (!it) return;

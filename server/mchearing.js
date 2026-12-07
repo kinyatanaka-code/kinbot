@@ -29,6 +29,22 @@ export const HEAR_SECS = [
 // show：ほかの項目の答えで出し分ける条件。mail：ヒアリングのメールで聞けるか（担当者の性別・雰囲気・社内の管理用の値は聞かない）。
 // ask：メールで聞くときの文。unit：記録の本文に付ける単位。
 // cal：カレンダーの型での行の書き方（"・" 付きの項目名。"" は見出しの下に値だけを書く）
+// 採用管理ツールを「使っている」ときに選べるツール名（2026-12-07 現場の声「何を使っているかを埋められるように」）。
+//   名前は server/mcats_vendor.js の ATS の一覧からよく出るものを短い呼び名で。ここに無いものは「その他」で20字まで自由記入
+//   記録の値は「利用している：HRMOS」の形（既存の「利用している／利用していない」の前方一致で今までの集計もそのまま動く）
+export const ATS_NAMES = ["HRMOS", "ジョブカン", "採用一括かんりくん", "i-web", "sonar", "HERP", "MOCHICA", "e2R", "AOL"];
+export const ATS_OTHER = "その他";
+// 値を「状態」と「ツール名」に分ける（名前が無ければ name は空）
+export function atsSplit(v) {
+  const t = String(v ?? "").trim(); const m = /^(利用している|利用していない)(?:：(.*))?$/.exec(t);
+  if (!m) return { state: "", name: "" };
+  return { state: m[1], name: m[1] === "利用している" ? clipName(m[2]) : "" };
+}
+// 「／」は記録の区切りに使うので名前に入れない。20字まで
+const clipName = (s) => String(s ?? "").replace(/[／\s]+/g, " ").trim().slice(0, 20);
+export function atsJoin({ state, name }) { return state === "利用している" && name ? `利用している：${name}` : state || ""; }
+export const atsIsUsing = (v) => atsSplit(v).state === "利用している";
+
 export const HEAR_ITEMS = [
   { k: "name", sec: "basic", group: "basic", label: "担当者名", cal: "担当者名", type: "text", hint: "名字だけでも可（漢字で）", mail: false },
   { k: "mail", sec: "basic", group: "basic", label: "メールアドレス", cal: "メールアドレス", type: "mail", hint: "案内の送り先", mail: false },
@@ -41,7 +57,7 @@ export const HEAR_ITEMS = [
   { k: "source28", sec: "y28", group: "more", label: "母集団形成手法", cal: "・母集団形成手法", type: "text", hint: "28卒の集め方。例：マイナビ、リクナビ、学内説明会、紹介", ask: "28卒の母集団形成の方法（例：マイナビ、リクナビ、学内説明会、紹介など）" },
   { k: "start28", sec: "y28", group: "more", label: "選考開始時期", cal: "・選考開始時期", type: "month", hint: "28卒の選考を始める月（未定も可）", ask: "28卒の選考開始のご予定時期（未定でも構いません）" },
   { k: "line", sec: "tool", group: "more", label: "LINEを使っているか", cal: "・LINEを使っているか", type: "choice", opts: ["利用している", "利用していない"], ask: "採用活動での LINE のご利用の有無" },
-  { k: "ats", sec: "tool", group: "more", label: "採用管理ツールを社内で使っているか", cal: "・今回ご紹介させていただくのがLINEと連携した採用管理システムなのですが、現状採用管理ツールを社内で使っていますか？", type: "choice", opts: ["利用している", "利用していない"], hint: "聞き方：今回ご紹介させていただくのがLINEと連携した採用管理システムなのですが、現状採用管理ツールを社内で使っていますか？", ask: "採用管理ツールのご利用の有無（ご利用中ならツール名も）" },
+  { k: "ats", sec: "tool", group: "more", label: "採用管理ツールを社内で使っているか", cal: "・今回ご紹介させていただくのがLINEと連携した採用管理システムなのですが、現状採用管理ツールを社内で使っていますか？", type: "choice", opts: ["利用している", "利用していない"], names: ATS_NAMES, hint: "聞き方：今回ご紹介させていただくのがLINEと連携した採用管理システムなのですが、現状採用管理ツールを社内で使っていますか？", ask: "採用管理ツールのご利用の有無（ご利用中ならツール名も）" },
   { k: "atsRenew", sec: "tool", group: "more", label: "（ATSを使っている場合）更新時期", cal: "・（ATSを使っている場合）更新時期", type: "text", show: { k: "ats", eq: "利用している" }, hint: "例：2027年3月", ask: "ご利用中の採用管理ツールの契約更新時期" },
   { k: "why", sec: "why", group: "more", label: "アポをとった際の経緯", cal: "", type: "long", hint: "何に興味を持ってアポをくれたか", mail: false },
   { k: "gender", sec: "who", group: "more", label: "性別", cal: "・性別", type: "choice", opts: ["男性", "女性", "わからない"], mail: false },
@@ -85,7 +101,7 @@ export function cleanHearing(h = {}) {
     const v = h[it.k];
     if (it.type === "num") o[it.k] = intOrNull(v);
     else if (it.type === "month") { const s = clip(v, 10); o[it.k] = MONTHS.includes(s) ? s : ""; }
-    else if (it.type === "choice") { const s = clip(v, 60); o[it.k] = it.opts.includes(s) ? s : ""; }
+    else if (it.type === "choice") { const s = clip(v, 60); o[it.k] = it.opts.includes(s) ? s : (it.names ? atsJoin(atsSplit(s)) : ""); }
     else if (it.type === "long") o[it.k] = String(v ?? "").trim().slice(0, 1000);
     else if (it.type === "mail") { const s = clip(v, 120); o[it.k] = isMail(s) ? s : ""; }
     else o[it.k] = clip(v, it.type === "tel" ? 40 : 200);
@@ -113,7 +129,8 @@ export function needParts(need, choices) {
 export function shown(it, h) {
   const s = it.show; if (!s) return true; const v = (h || {})[s.k];
   if (s.lt != null) return v != null && v !== "" && Number(v) < s.lt;
-  return v === s.eq;
+  // 「利用している：HRMOS」のようにツール名が付いていても「利用している」の答えとして数える（2026-12-07）
+  return v === s.eq || (typeof v === "string" && v.startsWith(`${s.eq}：`));
 }
 // 1項目の値を文字にする（記録の本文・メールの下書き・画面で同じ見せ方にする）
 export function valueText(it, h, choices) {

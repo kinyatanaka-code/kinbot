@@ -198,7 +198,7 @@ const num = (s) => { const m = String(s ?? "").replace(/[０-９]/g, (c) => Stri
 export function derivedInputOf(lead) {
   const seg = lead.seg || {}, hr = lead.hearing || {}, sfx = lead.sfx && !lead.sfx._missing ? lead.sfx : {}, rs = lead.research || {};
   let ats = String(seg.ats || "").trim();
-  if (!ats && hr.ats === "利用している") ats = "採用管理ツール（ヒアリングで利用中）";
+  if (!ats && /^利用している(：|$)/.test(String(hr.ats || ""))) ats = "採用管理ツール（ヒアリングで利用中）";
   if (hr.ats === "利用していない") ats = "";
   const hire = num(hr.target) || num(sfx.Number_of_hires__c) || num(rs.headcount);
   const employees = num(rs.employees);

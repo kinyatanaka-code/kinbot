@@ -100,7 +100,7 @@ function cuts() {
   const COMP_YES = "ATS を使っている（聞いた）", COMP_NO = "ATS を使っていない（聞いた）", COMP_SITE = "競合 ATS を利用中（サイトで推定）", COMP_SITE_NO = "新卒の ATS なし（サイトで推定）";
   //   利用ATSの推定（mcats.js）で「無し」「母集団形成の媒体で管理」と言い切れた会社は、聞けていなければ「ATS なし」側に出す（推定の ATS 名は SEG_DIMS が出す）
   const ATS_SITE_NO = `(SELECT a.value FROM mc_ats a WHERE a.ckey = c.seg->>'ckey') IN (${[SF_ATS_NONE, SF_ATS_MEDIA].map(lit).join(",")})`;
-  const compSql = `(CASE WHEN (${SEG_DIMS.competitor.sql}) <> '競合の印なし' THEN (${SEG_DIMS.competitor.sql}) WHEN c.hearing->>'ats' = '利用している' THEN ${lit(COMP_YES)}
+  const compSql = `(CASE WHEN (${SEG_DIMS.competitor.sql}) <> '競合の印なし' THEN (${SEG_DIMS.competitor.sql}) WHEN (c.hearing->>'ats' = '利用している' OR c.hearing->>'ats' LIKE '利用している：%') THEN ${lit(COMP_YES)}
       WHEN c.hearing->>'ats' = '利用していない' THEN ${lit(COMP_NO)} WHEN ${ATS_SITE_NO} THEN ${lit(COMP_SITE_NO)} ELSE '競合の印なし' END)`;
   //   SF にリードが無い会社は、SF の項目でしか分からない失注の次回日・採用イベントを「無し」とする（SF に無い＝失注も参加の記録も無い）
   const xdNoSf = (k, none) => `(CASE WHEN ${NOSF} AND COALESCE(c.xd->>'${k}','') IN ('', ${lit(XV.unknownSf)}) THEN ${lit(none)} ELSE ${XD(k)} END)`;

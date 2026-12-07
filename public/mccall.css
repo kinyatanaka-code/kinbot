@@ -1123,3 +1123,7 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-fuhigh:hover{border-color:#c62828;color:#c62828;}
 .mcc-fuhigh.on{background:#c62828;border-color:#c62828;color:#fff;}
 .mcc-move-btns .mcc-fuhigh{margin-left:0;height:30px;}
+/* 採用管理ツール名のチップ（2026-12-07 s10）：「利用している」のときだけ選択の下に並ぶ */
+.mch-atsname{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;}
+.mch-atsname:empty{display:none;}
+.mch-atsother{flex:1 1 100%;font-size:12px;}
