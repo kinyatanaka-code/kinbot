@@ -10,7 +10,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261207a" />
+    <link rel="stylesheet" href="style.css?v=20261207b" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
   </head>
   <body>
@@ -99,7 +99,8 @@
                 </label>
                 <label>比べる期間
                   <select id="rcWindow">
-                    <option value="month">当月</option>
+                    <option value="month">当月（毎月1日にそろえ直す）</option>
+                    <option value="2month">先月と今月（先月の差も埋める）</option>
                     <option value="all">通算</option>
                   </select>
                 </label>
@@ -177,7 +178,8 @@
               <div class="ap-cfg-row">
                 <label>期間
                   <select id="tsWindow">
-                    <option value="month">当月</option>
+                    <option value="month">当月（毎月1日にそろえ直す）</option>
+                    <option value="2month">先月と今月（先月の差も埋める）</option>
                     <option value="all">通算</option>
                   </select>
                 </label>
@@ -213,7 +215,8 @@
               <div class="ap-cfg-row">
                 <label>期間
                   <select id="pfWindow">
-                    <option value="month">当月</option>
+                    <option value="month">当月（毎月1日にそろえ直す）</option>
+                    <option value="2month">先月と今月（先月の差も埋める）</option>
                     <option value="all">通算</option>
                   </select>
                 </label>
@@ -501,9 +504,9 @@
         </main>
       </div>
     </div>
-    <script src="product.js?v=20261207a"></script>
-    <script src="apo.js?v=20261207a"></script>
-    <script src="nav.js?v=20261207a"></script>
+    <script src="product.js?v=20261207b"></script>
+    <script src="apo.js?v=20261207b"></script>
+    <script src="nav.js?v=20261207b"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>

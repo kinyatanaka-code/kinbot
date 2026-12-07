@@ -3564,3 +3564,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-07 福井さん：MOCHICALL 切り口の SF の3区画（SF にリードを作る・SF の紐づけを直す・SF のレポートからリストを作る）を、先にあった「管理」の折りたたみの中に入れてたたむ（開いたときだけ描く・public/mccuts.js の drawAdm）。BUILD_TAG=2026-12-07fold
 
 - 2026-12-07 BUILD_TAG=2026-12-07line 福井さん「LINE友達採用アカウント 27期11月の調査表（CSV）で公式LINE情報を充足させて」：切り口「公式 LINE の利用」（mc_cut_web.data.line）に、調査表で採用に公式LINEを使うと分かった会社を「あり」で入れる。dev/mc_line_csv.mjs が CSV から選ぶ（媒体・就活支援のLINE、会社が特定できていない行、ATS欄が「推定」の行は理由つきで除く。237行中、入れるのは177社）→ 管理者API POST /api/mccall/cuts/line-import（server/mccutweb.js importLineCsv）。既定は確かめだけ（apply:true で書く）。「なし」は作らない（表に無い＝LINEを使っていない、とは言えない）。lineSrc=csv の印を付け、あとの Web の自動読みが「なし」と読んでも saveCompany が「あり」を戻さない。Web調べですでに「あり」の会社は触らない
+- 2026-12-07 田中さん依頼「その月でリセットするのではなく、前月の差も鑑みて均等になるように」：割り振りの比べる期間に 2month（先月1日〜今月末・件数÷稼働日）を足し、設定を 2month にした

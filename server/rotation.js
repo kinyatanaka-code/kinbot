@@ -63,7 +63,8 @@ export async function getRotationConfig() {
     // 稼働日を数える起点（未設定なら90日前から）
     fairnessStart: /^\d{4}-\d{2}-\d{2}$/.test(String(s.apoFairnessStart || "")) ? String(s.apoFairnessStart) : "",
     // 均等化を判断する期間（month=当月・all=通算）
-    balanceWindow: s.apoBalanceWindow === "all" ? "all" : "month",
+    //   2month＝先月と今月（2026-12-07 田中さん「その月でリセットするのではなく、前月の差も鑑みて均等になるように」）
+    balanceWindow: ["all", "2month"].includes(s.apoBalanceWindow) ? s.apoBalanceWindow : "month",
   };
 }
 
@@ -80,6 +81,14 @@ export function balanceRange(window, fairnessStart = "") {
   }
   const nowJst = new Date(Date.now() + 9 * 3600 * 1000);
   const y = nowJst.getUTCFullYear(), m = nowJst.getUTCMonth();
+  //   先月と今月：先月1日から数える。月が変わっても、先月に残った差を今月の割り振りで埋め合わせる（毎月1日に0へ戻さない）。
+  //   1件あたりは「件数÷稼働日」で比べるので、先月の分が足されても人ごとの比べ方は変わらない
+  if (window === "2month") {
+    const f2 = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0) - 9 * 3600 * 1000);
+    const t2 = new Date(Date.UTC(y, m + 1, 1, 0, 0, 0) - 9 * 3600 * 1000);
+    const pm = new Date(Date.UTC(y, m - 1, 1));
+    return { from: f2.toISOString(), to: t2.toISOString(), label: `${pm.getUTCMonth() + 1}月と${m + 1}月` };
+  }
   const from = new Date(Date.UTC(y, m, 1, 0, 0, 0) - 9 * 3600 * 1000);
   const to = new Date(Date.UTC(y, m + 1, 1, 0, 0, 0) - 9 * 3600 * 1000);
   return { from: from.toISOString(), to: to.toISOString(), label: `${y}年${m + 1}月` };
