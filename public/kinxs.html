@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261207l" />
+    <link rel="stylesheet" href="style.css?v=20261207m" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1700,7 +1700,8 @@
 .h4-rk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;font-weight:800;font-size:13px;color:#fff}
 .h4-rk.rA{background:#d64545}.h4-rk.rB{background:#e89a2c}.h4-rk.rC{background:#5DCAA5}.h4-rk.r0{background:#b8c6bf}.h4-rk.rO{background:#1d9e75}
 /* 要アクション・タスクの一覧の窓 */
-.h4-modal{position:fixed;inset:0;z-index:60;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
+/* 左のメニュー（z-index:400）より前に出す。60 のままだと窓の左がメニューの下に隠れていた（2026-12-07 田中さん「バグってる」） */
+.h4-modal{position:fixed;inset:0;z-index:1000;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
 .h4-modal[hidden]{display:none}
 .h4-mbox{background:#fff;border-radius:16px;width:min(1000px,100%);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
 .h4-mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #e3ece7}.h4-mh b{font-size:16px;color:#0d5b47}
@@ -1914,8 +1915,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261207l" defer></script>
-    <script src="kinxs.js?v=20261207l"></script>
+    <script src="kbchat.js?v=20261207m" defer></script>
+    <script src="kinxs.js?v=20261207m"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
