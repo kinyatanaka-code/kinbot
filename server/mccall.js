@@ -3779,7 +3779,8 @@ export function registerMcCall(app, deps) {
           FROM mc_call_leads WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND dup_of IS NULL`, [tid, p.email, day, dayStart])).rows[0] : { n: 0, left: 0, wait: 0, held: 0 };
         const I = (peek && peek.info) || {};
         today = { made, n: made ? peek.n : 0, inCall: +r.n, left: +r.left, wait: +r.wait, held: +r.held,
-          hold: made && I.hold != null ? Number(I.hold) : null, holdTarget: Number(I.hold_target || HOLD_N), mode: String(I.mode_label || "") };
+          //   手持ちは今日かけられない会社を除いた数（枠に数えるもの。2026-12-07）。usable＝今日の分に入れられる会社の数（古い今日の分には無いので null）
+          hold: made && I.hold != null ? Number(I.hold_use != null ? I.hold_use : I.hold) : null, usable: made && I.usable != null ? Number(I.usable) : null, holdTarget: Number(I.hold_target || HOLD_N), mode: String(I.mode_label || "") };
       }
       const n = { lists: ids.length, talkLists: use.length, now: ok.length, nowMore: cand.length >= 3000, unresearched: ok.filter((r) => r.unr).length, others: +c.others, held: today ? today.held : +c.held, mode: tm ? "today" : "all", today };
       let level = "ok", msg;
@@ -3787,7 +3788,7 @@ export function registerMcCall(app, deps) {
       else if (today && !today.inCall) msg = `今日の分 ${today.n}件（まだ「かける」に入っていません。本人が開くと入ります）`;
       else if (today) msg = `今日の分 残り ${today.left}件／${today.inCall}件${today.wait ? `（掛け直し待ち ${today.wait}件）` : ""}・今かけられる ${n.now}件`;
       else msg = `今かけられる会社 ${n.now}件${n.nowMore ? "以上" : ""}${n.unresearched && gate ? `（うち企業調査中 ${n.unresearched}件。調査中でもかけられます）` : ""}`;
-      if (today && today.hold != null) msg += `。手持ち ${today.hold}／${today.holdTarget}件${today.mode ? `（選び方：${today.mode}）` : ""}`;
+      if (today && today.hold != null) msg += `。手持ち ${today.hold}／${today.holdTarget}件${today.usable != null ? `（今日かけられる ${today.usable}件）` : ""}${today.mode ? `（選び方：${today.mode}）` : ""}`;
       if (n.held) msg += `。検討時期待ち ${n.held}件は時期が来るまで出しません`;
       if (!intern && !ids.length) { level = "stop"; msg = `MOCHICA のインターンと判定されていません（kinbot の名前「${p.name}」が名簿と合いません）。下の「名簿とメール」で、この人の行に kinbot のメールを登録してください`; }
       else if (!ids.length) { level = "stop"; msg = "入れるリストがありません。リストのメンバーに入れるか、メンバーを空（MOCHICA 全員）にしてください"; }
