@@ -3109,7 +3109,9 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const R = j.research || {};
     // 今日の分の欄：今日かけるリストから出す人は「残り／今日の分」と手持ち。そうでない人は「-」（担当のリストすべてから出る）
     const todayCell = (x) => { const t = x.today; if (!x.email || !t) return "-"; if (!t.made) return '<small>まだ作っていない</small>';
-      return `${t.inCall ? `${Number(t.left)}／${Number(t.inCall)}` : `${Number(t.n)}<small>（未）</small>`}${t.hold != null ? `<br><small>手持ち ${Number(t.hold)}／${Number(t.holdTarget || 300)}</small>` : ""}`; };
+      //   押さなくても、理由別の内訳が title で見える（「残りが多いのに出ない」を数で説明するため。2026-12-07）
+      const au = t.audit && t.audit.why ? Object.entries(t.audit.why).filter(([k, v]) => v > 0 && k !== "callable").map(([k, v]) => `${({ done: "今日もうかけた", wait: "掛け直し待ち", later: "次にかける日が先", skip: "本人が飛ばした", when: "検討時期待ち", hide: "出さない会社", locked: "ほかの人が開いている", ban: "アポ禁", owner: "所有者がほかの人", same: "同じ会社名をかけた", out: "対象外" })[k] || k} ${v}`).join("・") : "";
+      return `<span title="${esc(au ? `いまかけられる ${Number(t.left)}件。出ない内訳：${au}` : "")}">${t.inCall ? `${Number(t.left)}／${Number(t.inCall)}` : `${Number(t.n)}<small>（未）</small>`}</span>${t.hold != null ? `<br><small>手持ち ${Number(t.hold)}／${Number(t.holdTarget || 300)}</small>` : ""}`; };
     box.innerHTML = `<h2>インサイドの「かける」の状態${bad ? `<span class="mcc-badge danger" style="margin-left:8px">止まっている人 ${bad}人</span>` : '<span class="mcc-badge" style="margin-left:8px">全員かけられます</span>'}</h2>
       ${j.banOk ? "" : '<p class="mcc-note" style="color:#B4441F;font-weight:700">アプローチ禁止の名簿が読めないため、全員の「かける」が止まっています。</p>'}
       ${(j.orphans || []).length ? `<p class="mcc-note">BALES の所有者のうち、kinbot のだれとも名前が合わない人：${(j.orphans || []).map((o) => `${esc(o.name)}（${Number(o.n || 0)}件）`).join("・")}。この人たちの今日かけるリストは、だれの「かける」にも出ません（インターンでない人はそのままで大丈夫です）。</p>` : ""}

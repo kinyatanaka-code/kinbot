@@ -167,7 +167,7 @@ await t("a. 手持ち300件のうち100件（飛ばし40・受付で断り30・�
   assert.equal(j.refilled, 100, `補充が100件にならない：${JSON.stringify(j).slice(0, 500)}`);
   assert.equal(j.hold_free, 100, JSON.stringify(j).slice(0, 500));
   assert.equal(j.hold_use, 300, JSON.stringify(j).slice(0, 500));
-  assert.equal(j.hold, 400); assert.equal(j.v, 15);
+  assert.equal(j.hold, 400); assert.equal(j.v, 17);
   assert.equal(j.usable, 300, `今日の分に入れられる会社が300件にならない：usable=${j.usable}`);
   assert.equal(j.n, 100);
   // 外れた会社も担当は外れない（手持ちに残る）／補充の100件に担当が付く

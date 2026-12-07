@@ -144,7 +144,7 @@ await t("作ったとき：BALES で受付ブロック（10日前）・次回ア
   const j = await call(MORI, "GET", "/api/mccall/queue"); assert.equal(j.today.n, 100, JSON.stringify(j.today).slice(0, 200));
   const { keys, info } = await todayKeys();
   assert.ok(!keys.has("m007") && !keys.has("m008")); assert.ok(keys.has("m001") && keys.has("m101") && keys.has("m102"), "空いた枠は手持ちの次の会社が埋める");
-  assert.deepEqual(info.today_out, { n: 2, reject: 0, gate: 1, later: 1, when: 0, hide: 0, ban: 0, done: 0 });
+  assert.deepEqual(info.today_out, { n: 2, reject: 0, gate: 1, later: 1, when: 0, hide: 0, ban: 0, done: 0, out: 0 });
 });
 await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブロック（20日前）・掛け直しが明日以降・検討時期待ち。100日前のお断り・あとで営業フォローは外れない。今日の23:59の自動の掛け直しは、時刻が来るまで枠に入れない（wait・2026-12-07。くわしくは dev/mcabsentwait_test.mjs）", async () => {
   await logAt("m001", "reject", 10); await logAt("m002", "blocked", 20); await logAt("m003", "reject", 100);
@@ -157,7 +157,7 @@ await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブ�
   const { keys, info } = await todayKeys();
   for (const k of ["m001", "m002", "m005", "m006", "m007", "m008", "m009"]) assert.ok(!keys.has(k), `${k} は入らない`);
   for (const k of ["m003", "m004", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
-  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1, hide: 0, ban: 0, done: 0 }); assert.equal(keys.size, 100);
+  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(keys.size, 100);
   assert.equal(info.today_wait, 1, "m006 は today_out ではなく today_wait に数える");
   // 手持ち・担当は変えない（消さない）
   assert.equal(info.hold, 110);
@@ -172,12 +172,12 @@ await t("戻る：お断りから90日を過ぎる・掛け直しの日が来る
   await rebuild();
   const { keys, info } = await todayKeys();
   assert.ok(keys.has("m001") && keys.has("m005")); assert.ok(!keys.has("m002"));
-  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, hide: 0, ban: 0, done: 0 });
+  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, hide: 0, ban: 0, done: 0, out: 0 });
 });
 await t("管理者は外れる件数を数えられる（下見）。インターン生は見られない", async () => {
   const j = await call(A, "GET", "/api/mccall/today-out");
   const m = j.members.find((x) => x.name === OWN); assert.ok(m, JSON.stringify(j).slice(0, 300));
-  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, hide: 0, ban: 0, done: 0 }); assert.equal(j.total.gate, 2); assert.equal(j.days, 90);
+  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(j.total.gate, 2); assert.equal(j.days, 90);
   assert.equal((await raw(MORI, "GET", "/api/mccall/today-out")).status, 403);
 });
 

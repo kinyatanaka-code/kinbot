@@ -63,7 +63,7 @@ const PASS = "test-pass-1";
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
-  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`,
+  MCCALL_ADMIN_EMAILS: ADMIN.email, MCCALL_MQL_GATE: "0", PUBLIC_URL: `http://localhost:${PORT}`,
   MCCALL_RESEARCH_DAILY: "1200", MCCALL_RESEARCH_CONC: "1",
 });
 
@@ -147,6 +147,27 @@ await t("readiness：森さんが「かける」を開いたあと、今日の�
   assert.equal(x.today.made, true); assert.equal(x.today.left, MQ.today.left); assert.equal(x.now, MQ.items.length, x.msg);
   assert.ok(x.today.hold != null && x.today.holdTarget === 300, JSON.stringify(x.today)); assert.match(x.msg, /手持ち \d+／300件/);
   assert.equal(x.level, "warn", "今日の分が50件未満なので要確認"); assert.match(x.msg, /少なめ/);
+});
+await t("readiness：今日の分の内訳（audit）の「いまかけられる」が、「かける」が実際に出す会社の数と同じ（飛ばした・今日かけた会社は数えない。2026-12-07）", async () => {
+  const tid = MQ.today.list;
+  await call(A, "PUT", `/api/mccall/lists/${tid}/talks`, { talks: [{ label: "A", body: "今日のトーク" }] });
+  await q(`UPDATE mc_call_leads SET research='{"status":"ok"}', research_at=now() WHERE list_id=$1`, [tid]);
+  const ids = (await q(`SELECT id FROM mc_call_leads WHERE list_id=$1 AND dup_of IS NULL AND today_day IS NOT NULL ORDER BY id`, [tid])).rows.map((r) => r.id);
+  assert.equal(ids.length, 3, `今日の分が3件にならない：${ids.length}`);
+  const mine = (await q(`SELECT DISTINCT assigned_to FROM mc_call_leads WHERE id = ANY($1)`, [ids])).rows.map((r) => r.assigned_to);
+  assert.deepEqual(mine, [MORI]);
+  try {
+    let j = await call(MORI, "GET", "/api/mccall/queue"), x = who(await rd(), MORI);
+    assert.equal(j.items.length, 3, "準備：3件とも出るはず " + JSON.stringify({ ...j, items: [] }).slice(0, 600)); assert.equal(x.today.audit.callable, 3); assert.equal(x.today.left, 3); assert.equal(x.now, 3);
+    await q(`INSERT INTO mc_call_skips (lead_id, list_id, caller) VALUES ($1, $2, $3)`, [ids[0], tid, MORI]);   // 1件は本人が飛ばした
+    await q(`UPDATE mc_call_leads SET last_at = now(), next_at = NULL WHERE id = $1`, [ids[1]]);   // 1件は今日かけて次の時刻なし
+    j = await call(MORI, "GET", "/api/mccall/queue"); x = who(await rd(), MORI);
+    const au = x.today.audit;
+    assert.equal(j.items.length, 1, "「かける」は残り1件のはず");
+    assert.equal(au.callable, 1); assert.equal(au.why.skip, 1); assert.equal(au.why.done, 1); assert.equal(au.n, 3);
+    assert.equal(x.today.left, j.items.length, "今日の分の残りが「かける」と違う"); assert.equal(x.now, j.items.length, "今かけられるが「かける」と違う");
+    assert.match(x.msg, /出ない内訳：.*本人が飛ばした 1/);
+  } finally { await q(`DELETE FROM mc_call_skips WHERE lead_id = ANY($1)`, [ids]); await q(`UPDATE mc_call_leads SET last_at = NULL WHERE id = ANY($1)`, [ids]); MQ = await call(MORI, "GET", "/api/mccall/queue"); }
 });
 await t("readiness：今日かけるリストでない大沢さんの「今かけられる」は、BALES の所有者がほかの人の会社（m9）を数えない＝「かける」と同じ", async () => {
   const j = await call(OSAWA, "GET", "/api/mccall/queue");
