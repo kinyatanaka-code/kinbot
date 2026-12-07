@@ -13733,11 +13733,14 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     // その人のかけるリストに追加した会社（2026-11-25 福井さん「個人が持っているリストに特定の企業・リードを追加」）：
     //   すべてのリード（主のリスト）でその人の分を見るときは、ほかのリストから追加した会社も同じ表に出す（ステージなどの絞り込みはそのまま効く）
     //   統合リード・グループの表（どのリストの行も出す）では、上の行の集まりを消さないよう、この入れ替えはしない（2026-12-01 メンバーごとに見る）
+    //   2026-12-07：ほかのリストの会社は、カードの件数（mcBalesStages）・担当の総数（mcOwnedAll）と同じ集まりにした
+    //   （担当の名前が付いた会社＋担当が空で渡した印のある会社。前は渡した印のある会社だけで、補充で配った SF リードなどが表に出ていなかった）
     if (isOwnCol(col) && String(val) !== "" && !uniMode && listKey === await mcBalesMainKey()) {
       const vi = p.length, own = w.pop();
-      w[0] = `((list_key=$1 AND run_at=$2 AND ${own}) OR (list_key <> $1 AND EXISTS (SELECT 1 FROM mochica_bales_handoff h JOIN mochica_bales_lists l2 ON l2.list_key = h.list_key
-        WHERE h.list_key = ${T}.list_key AND h.row_key = ${T}.row_key AND h.member = $${vi} AND l2.run_at = ${T}.run_at AND l2.status IS DISTINCT FROM 'running')
-        AND COALESCE(assign_name, $${vi}) = $${vi}))`; w[1] = "TRUE"; } }
+      w[0] = `((list_key=$1 AND run_at=$2 AND ${own}) OR (list_key <> $1 AND EXISTS (SELECT 1 FROM mochica_bales_lists l2
+        WHERE l2.list_key = ${T}.list_key AND l2.run_at = ${T}.run_at AND l2.status IS DISTINCT FROM 'running')
+        AND (assign_name = $${vi} OR (COALESCE(assign_name,'') = '' AND EXISTS (SELECT 1 FROM mochica_bales_handoff h
+          WHERE h.list_key = ${T}.list_key AND h.row_key = ${T}.row_key AND h.member = $${vi})))))`; w[1] = "TRUE"; } }
   // 2つめの項目で絞る（所有者など）（2026-11-22 田中さん「所有者で絞り込みたい」）
   //   架電結果・所有者・SF は「|」でつないで複数選べる（どれかに当たれば出す）（2026-11-22 田中さん「複数選択できるように」）
   const many = (v) => [...new Set(String(v || "").split("|").map((x) => x.trim()).filter(Boolean))].slice(0, 60);
@@ -13817,7 +13820,8 @@ export async function mcBalesSources(listKey, { col = "", val = null } = {}) {
   // col・val を付けると、その人（所有者）のリードだけで数える。val が空文字なら未割り振り（2026-11-23 田中さん「メンバーを選んだらリードソース別のカード」）
   const args = [listKey]; let who = "";
   if (col && val != null) { args.push(String(col).slice(0, 80), String(val)); who = ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3`; }
-  const stgSel = `, count(*) FILTER (WHERE ${BALES_STG.active.replace(/data->>/g, "r.data->>")}) AS active, count(*) FILTER (WHERE ${BALES_STG.nurture.replace(/data->>/g, "r.data->>")}) AS nurture`;
+  //   残りの架け先（active）は、メンバー別のカード・かけるリストの内訳と同じ決まり（今日かけるリストに入れてよい会社＝bCanCall）で数える（2026-12-07。前はステージだけで見ていた）
+  const stgSel = `, count(*) FILTER (WHERE ${bCanCall()}) AS active, count(*) FILTER (WHERE ${BALES_STG.nurture.replace(/data->>/g, "r.data->>")}) AS nurture`;
   const base = `FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${who}`;
   //   conn＝担当者と話せた件数（SFリードソースの行にも接続率・接続からのアポ率を出す：2026-12-02）
   const more = (x) => ({ ...apoOf(x), conn: Number(x.conn || 0), active: Number(x.active || 0), nurture: Number(x.nurture || 0) });
@@ -13877,20 +13881,36 @@ export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
     + Object.entries({ hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" }).map(([k, c]) => `, count(*) FILTER (WHERE ${c}) AS h_${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS h_${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS h_${k}_called, count(*) FILTER (WHERE ${c} AND ${BCONN}) AS h_${k}_conn`).join("")
     // 追いかけリスト（2026-11-27 福井さん）：メンバーの画面のカード。1人分を見るときだけ数える（全員分だと重いため）
     //   件数だけ（アポ率は出さない。同じ式を何度も数えると重くなるため）
-    + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.", fx)}) AS followup` : "");
+    + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.", fx)}) AS followup` : "")
+    // かけるリストのうち、かけられない会社（2026-12-07 福井さん「かけるリストと残りの架け先の件数が合わない」）：
+    //   残りの架け先＝今日かけるリストに入れてよい会社（bCanCall）。かけるリスト＝残りの架け先＋かけられない会社、になるように
+    //   かけられない理由を重ならない3つ（アポ済み→お断り→SF の状態がアーカイブ／リサイクル）に分けて数える。アポ済みは call_apo と同じ数
+    + (col && val != null ? (() => { const cl = BALES_STG.call.replace(/data->>/g, "r.data->>"), rej = `COALESCE(r.data->>'callResult','') ~ 'お断り'`;
+      return `, count(*) FILTER (WHERE ${cl} AND NOT (${bCanCall()})) AS cant, count(*) FILTER (WHERE ${cl} AND NOT ${BAPO} AND ${rej}) AS cant_rej`
+        + `, count(*) FILTER (WHERE ${cl} AND NOT ${BAPO} AND NOT (${rej}) AND COALESCE(r.sf->'sum'->>'status','') ~ '(アーカイブ|リサイクル)') AS cant_sf`; })() : "");
   //   アーカイブの中のカードの分は別の集計なので、先に流し始めておく（順に流すと2本分待たせる）（2026-12-01）
   const hP = factsQ(fx, `SELECT count(*) AS n, ${BAPO_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${BALES_HID}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey]).catch(() => ({ rows: [{}] }));
   const r = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey])).rows[0] || {};
   const o = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Number(v)]));
   // その人のかけるリストに追加した会社（ほかのリストの会社）も、その人の件数に足す（2026-11-25 福井さん）。表（mcBalesRows）と同じ数え方。added＝その件数
+  //   2026-12-07：ほかのリストの会社は、担当の総数（300件の上限・mcOwnedAll）と同じ集まりにした
+  //   （担当の名前が付いた会社＋担当が空で渡した印のある会社）。前は渡した印のある会社だけを数えていたので、
+  //   SF リードから補充で配った会社などが、上限には数えられているのに、かけるリストの件数と表には出ていなかった。
+  //   担当の名前で引く分と渡した印で引く分は、OR でまとめずに別々に読んで足す（mcOwnedAll と同じ。OR だと全部の行を読むため）
   if (col && isOwnCol(col) && val != null && String(val) !== "" && listKey === await mcBalesMainKey()) {
-    const a = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM mochica_bales_handoff h JOIN mochica_bales_lists l ON l.list_key = h.list_key AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'
-      JOIN ${T} r ON r.list_key = l.list_key AND r.run_at = l.run_at AND r.row_key = h.row_key
-      WHERE h.member = $2 AND COALESCE(r.assign_name, h.member) = $2 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND r.ng IS NOT TRUE AND NOT ${BALES_OUT}`, [listKey, String(val)])
+    const lj = `JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'`;
+    const vis = `r.dup_of IS NULL AND NOT ${BALES_MCU} AND r.ng IS NOT TRUE AND NOT ${BALES_OUT}`;
+    const a = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM (
+        SELECT r.* FROM ${T} r ${lj} WHERE r.assign_name = $2 AND ${vis}
+        UNION ALL
+        SELECT r.* FROM mochica_bales_handoff h JOIN ${T} r ON r.list_key = h.list_key AND r.row_key = h.row_key ${lj}
+          WHERE h.member = $2 AND COALESCE(r.assign_name,'') = '' AND ${vis}) r`, [listKey, String(val)])
       .catch((e) => { console.warn("[mcBales] かけるリストに追加した会社を数えられませんでした", e.message); return { rows: [{}] }; })).rows[0] || {};
     for (const [k, v] of Object.entries(a)) o[k] = (o[k] || 0) + Number(v || 0);
     o.added = Number(a.total || 0);
   }
+  //   残りの架け先＝かけるリスト−かけられない会社（足すとかけるリストになるように、引き算で出す）。cant_apo＝アポ済み（call_apo と同じ）
+  if (o.cant != null) { o.can = (o.call || 0) - o.cant; o.cant_apo = o.call_apo || 0; }
   // アーカイブの中のカードの分も、アーカイブの件数に足す（kinbot の中ではアーカイブ扱い）
   const h = (await hP).rows[0] || {};
   o.archive = (o.archive || 0) + Number(h.n || 0); o.archive_apo = (o.archive_apo || 0) + Number(h.apo || 0); o.archive_called = (o.archive_called || 0) + Number(h.called || 0);
@@ -14416,6 +14436,31 @@ export async function mcHoldCapUndo() {
     WHERE assign_name = '${BALES_NONE}' AND assign_prev->>'why' = 'cap'`);
   const k = await mcBalesMainKey(); if (k) await mcTodayReset(k);
   return { n: r.rowCount };
+}
+// ===== メンバー別の「残りの架け先」と「かけるリスト」（2026-12-07 福井さん「かけるリストの件数と残りの架け先の件数が合わない」）=====
+//   前は、メンバー別のカードの「残りの架け先」が主のリストだけをステージで数えた件数（アポ済み・お断りも入り、ほかのリストの担当は入らない）で、
+//   その人の画面の「かけるリスト」はほかのリストから追加した会社も足した件数だったので、同じ人でも数が合わなかった。
+//   いまは2つを同じ集まり＝その人の担当（担当の総数300件の上限と同じ mcOwnedAll の数え方：主のリストの所有者＋ほかのリストの担当。
+//   リサイクル・アーカイブ・隠した会社は数えない）で数え、かけるリスト＝call、残りの架け先＝そのうち今日かけるリストに入れてよい会社（bCanCall）＝can にする。
+//   人の画面の内訳（mcBalesStages の can・cant）も同じ式。
+//   全員分を1人ずつ数えると重いので、主のリスト（所有者ごと）・ほかのリストの担当の名前ごと・渡した印ごとの3つにまとめて数えて足す
+export async function mcBalesCallSplitAll() {
+  if (!pool) return { items: [] }; await ensureMcBales(); await mcBalesFactsCheck();
+  const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : ""; if (!listKey || !col) return { items: [] };
+  const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { items: [] };
+  const fx = _factsOn && balesFactHas(col), T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
+  const A = `r.dup_of IS NULL AND NOT ${BALES_HID} AND ${BALES_STG.active.replace(/data->>/g, "r.data->>")}`;   // mcOwnedAll と同じ
+  const F = `count(*) AS call, count(*) FILTER (WHERE ${bCanCall()}) AS can`;
+  const lj = `JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'`;
+  const [m, o] = await Promise.all([
+    factsQ(fx, `SELECT COALESCE(${colX(col, "$3", "r.")},'') AS v, ${F} FROM ${T} r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} GROUP BY 1`, [listKey, l.run_at, String(col).slice(0, 80)]),
+    factsQ(fx, `SELECT r.assign_name AS v, ${F} FROM ${T} r ${lj} WHERE r.assign_name IS NOT NULL AND r.assign_name NOT IN ('', '${BALES_NONE}') AND ${A} GROUP BY 1
+      UNION ALL
+      SELECT hh.member AS v, ${F} FROM mochica_bales_handoff hh JOIN ${T} r ON r.list_key = hh.list_key AND r.row_key = hh.row_key ${lj}
+        WHERE COALESCE(hh.member,'') <> '' AND COALESCE(r.assign_name,'') = '' AND ${A} GROUP BY 1`, [listKey])]);
+  const by = new Map();
+  for (const x of [...m.rows, ...o.rows]) { const c = by.get(x.v) || { v: x.v, call: 0, can: 0 }; c.call += Number(x.call || 0); c.can += Number(x.can || 0); by.set(x.v, c); }
+  return { items: [...by.values()].map((x) => ({ ...x, cant: x.call - x.can })).sort((a, b) => b.call - a.call) };
 }
 async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false, raw = false } = {}) {
   await ensureMcHold();
