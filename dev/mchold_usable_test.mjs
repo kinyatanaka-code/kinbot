@@ -14,6 +14,7 @@
 //
 // 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   MCCALL_TEST_PGLITE=<PGlite の入っているフォルダ> node dev/mchold_usable_test.mjs
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

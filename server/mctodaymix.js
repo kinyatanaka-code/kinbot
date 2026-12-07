@@ -205,9 +205,9 @@ async function savedGroups() {
 setTodayMix({
   cfg: cfgOf,
   // 今日の分を選ぶ
-  pick: async ({ cfg, items, ord }) => {
-    const rows = rowsOf(cfg.items), { tags, err } = await tagItems(items, rows.map((x) => x.g));
-    const r = pickByMix({ items, rows, tags, ord, total: TODAY_N });
+  pick: async ({ cfg, items, ord, total = TODAY_N }) => {   // total＝選ぶ件数（日中の補充では足す件数）
+    const rows = rowsOf(cfg.items).map((x) => ({ ...x, n: Math.round(total * x.pct / 100) })), { tags, err } = await tagItems(items, rows.map((x) => x.g));
+    const r = pickByMix({ items, rows, tags, ord, total });
     const names = new Map((await savedGroups()).map((g) => [g.id, g.name]));
     return { items: r.items, info: { n: r.n, total: r.total, rows: r.rows.map((x, i) => ({ ...x, pct: rows[i].pct, label: mixLabel(x.g, names) })), pins: r.pins, pinFree: r.pinFree, fill: r.fill, fillBy: r.fillBy, short: r.short, err, own: !!cfg.own, by: cfg.by || "", at: cfg.at || null } };
   },

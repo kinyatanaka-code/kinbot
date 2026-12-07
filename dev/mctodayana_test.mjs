@@ -1,5 +1,6 @@
 // かけ先分析タブ（server/mctodayana.js）の足し上げの確かめと、現場の量で重くないかの確かめ（2026-12-01 福井さん）
 //   node dev/mctodayana_test.mjs
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import assert from "node:assert/strict";
 import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 import { aggregateAna } from "../server/mctodayana.js";

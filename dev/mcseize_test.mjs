@@ -13,6 +13,7 @@
 // 使い方：node dev/mcseize_test.mjs
 //   親のプロセスで PGlite（MCCALL_TEST_PGLITE か dev/demo）をポート 8625 に立て、試験は子のプロセスで本物のサーバー（ポート 8615）を起こして走らせる
 //   （同じプロセスで PGlite を動かすと、perf の「止まった時間」に DB の時間が入るため）
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

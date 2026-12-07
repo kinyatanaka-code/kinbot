@@ -5,6 +5,7 @@
 //     （MIX_TIER_BASE=<ファイル> を付けて、変える前に1回（書く）・変えたあとに1回（比べる）回す）
 //   ・30人分の100件づくりが、今までのグループだけのときと比べて重くならない
 //   使い方：MCCALL_TEST_PGLITE=<PGlite を入れたフォルダ> node dev/mctodaymix_tier_test.mjs（ポートは 8616。MCTE_PORT で変えられる）
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

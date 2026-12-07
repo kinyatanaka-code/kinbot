@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -3264,6 +3264,21 @@ export function registerMcCall(app, deps) {
     if (added || mv.rowCount < res.n) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：${res.n}件中 ${mv.rowCount}件を「かける」へ（新しく入れた ${added}・禁止 ${banned}）`);
     _todaySync.set(u, { ck, at: Date.now(), res }); return res;
   }
+  // 日中の補充（2026-12-07 福井さん「日中に補充しなおす仕組みを構築して」）：「かける」を開いたとき、今かけられる残りが TOPUP_LOW 件を切っていたら、
+  //   今日の分を TODAY_N 件になるまで足す（db.js mcBalesTodayTopUp。入れた会社は動かさず、足すだけ）。
+  //   なぜ開いたときか：時計で回す処理を増やさず、実際にかけている人の分だけ数えるため。裏で走らせるので「かける」は待たせない（足した分は次の読み込みで出る）。
+  //   同じ人は3分に1回だけ残りを数え、足せなかったときは30分あける（手持ちが尽きた人を何度も数え直さないため）。DB だけ読む（AI・SF・有料の API は呼ばない）
+  const _topupAt = new Map(), _topupBusy = new Set(), TOPUP_GAP = Math.max(0, parseInt(process.env.MC_TOPUP_GAP_MS, 10) || 3 * 60e3);   // 試験では MC_TOPUP_GAP_MS で短くする
+  function maybeTopUp(u, owner, bm, tid) {
+    if (_topupBusy.has(u) || Date.now() < (_topupAt.get(u) || 0)) return;
+    _topupBusy.add(u); _topupAt.set(u, Date.now() + TOPUP_GAP);
+    (async () => {
+      const a = await slotAudit({ email: u, tid, day: todayDay() });
+      if (a.callable >= TOPUP_LOW) return;
+      const t = await mcBalesTodayTopUp(bm.listKey, { col: bm.col, val: owner, want: Math.max(1, TODAY_N - a.callable) });
+      if (t && !t.added) _topupAt.set(u, Date.now() + TOPUP_GAP * 10);
+    })().catch((e) => console.warn(`[mccall] ${u} の今日の分の日中の補充ができませんでした`, e.message)).finally(() => _topupBusy.delete(u));
+  }
   // 「かける」を今日かけるリストから出す人なら { tid, day, info }。そうでなければ null（今までどおり）
   const _todayFlight = new Map();
   async function todayModeFor(u) {
@@ -3272,6 +3287,7 @@ export function registerMcCall(app, deps) {
     const tid = await todayList(); if (!tid) return null;
     if (!_todayFlight.has(u)) _todayFlight.set(u, syncToday(u, owner, bm, tid).finally(() => _todayFlight.delete(u)));   // 同じ人の読み込みが重なっても1回だけ作る
     const info = await _todayFlight.get(u); if (!info) return null;
+    maybeTopUp(u, owner, bm, tid);   // 今日の分を移し終えてから（作る途中の人に重ならないように）
     return { tid, day: todayDay(), info };
   }
 
@@ -3876,7 +3892,7 @@ export function registerMcCall(app, deps) {
         // 今日かけるリストの人：残りがあるのに1社も出せないときだけ止まっている。かけ終わった・掛け直し待ちは止まっていない
         if (today.inCall && today.left && !n.now) { level = "stop"; msg += "。残りがあるのに出せません（ほかの人が開いている・BALES の所有者がほかの人の会社など）。リスト管理で担当を確かめてください"; }
         // 今日の分は100件。半分に届かないときは手持ちが足りない（未割り振り・SF リードの補充も尽きている）
-        else if (today.made && today.n < 50) { level = "warn"; msg += "。今日の分が少なめです（100件の予定）。リスト管理で、この人に会社を割り振ってください"; }
+        else if (today.made && today.n < TODAY_N / 2) { level = "warn"; msg += `。今日の分が少なめです（${TODAY_N}件の予定）。リスト管理で、この人に会社を割り振ってください`; }
       }
       else if (!n.now) { level = "stop"; msg = n.others ? `今かけられる会社がありません（残り ${n.others}件はほかの人の担当）。担当を付け直すか、リードを足してください` : `今かけられる会社がありません${n.held ? `（検討時期待ち ${n.held}件だけ）` : ""}。リードを足してください`; }
       else if (n.now < 20) { level = "warn"; msg += "。今日のうちに無くなりそうです。リードを足してください"; }

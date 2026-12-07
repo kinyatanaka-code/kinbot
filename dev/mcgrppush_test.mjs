@@ -16,6 +16,7 @@
 //
 // 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   node dev/mcgrppush_test.mjs
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import { perf, rowsOf } from "./mcperf.mjs";
 import net from "node:net";
 import { register, createRequire } from "node:module";

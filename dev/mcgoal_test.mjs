@@ -8,6 +8,7 @@
 //
 // 本番に何も届かないように：DB は PGlite（メモリだけ）。Chat は偽物（mcgoal.js・mcwatch.js の _test）。シフト表も偽物。外への通信は全部断る。
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の入った dev/demo> node dev/mcgoal_test.mjs
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

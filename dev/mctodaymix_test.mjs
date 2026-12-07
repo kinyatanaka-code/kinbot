@@ -1,6 +1,7 @@
 // 今日かける100件の枠の割合（グループごとの％）の試験（2026-12-06・12-07 福井さん）。決まりは server/mctodaymix.js
 //   確かめること：割合どおりに作られる／100％に足りないときの埋め方／全員の既定とメンバーごとの上書き／今日入れない会社が先に外れる／権限／作り直しで消えない／割合を外す
 //   使い方：node dev/mctodaymix_test.mjs（PGlite は dev/demo か MCCALL_TEST_PGLITE）
+process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
