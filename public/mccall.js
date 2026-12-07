@@ -723,8 +723,13 @@
   }
   // アポ確率（2026-11-27 オーナー）：毎晩学び直した「次にかけたときにアポになる確率」と、何で上がった・下がったかの上位3つ
   const apoWhy = (L) => (Array.isArray(L.apo_why) ? L.apo_why : []).slice(0, 3).map((w) => `<span class="${w.up ? "up" : "dn"}">${esc(w.label)}「${esc(w.v)}」${w.pt > 0 ? "+" : ""}${esc(w.pt)}pt</span>`).join("");
-  function apoBadge(L) { if (L.apo_p == null) return ""; const p = Number(L.apo_p);
-    return `<span class="mcc-badge apo${p >= 0.1 ? " hi" : ""}" title="次にかけたときにアポになる確率（これまでの架電の記録と SF のコンバートから毎晩学び直しています）">アポ確率 ${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%</span>`; }
+  // 判断の札（2026-12-07 インターン「アポ確率を見て何を判断すればいいか分からない」）。
+  //   同じリストの会社と比べて札を出す。基準はいまのキュー（S.queue）の確率の平均で、平均の2倍以上＝今日優先、半分未満＝後回しでよい。
+  //   全体の率は画面に無いので、同じリストの今の並びから平均を出す。比べる会社が5社未満だと偏るので、札は出さない
+  function apoListMean() { const ps = (S.queue || []).filter((x) => x.apo_p != null).map((x) => Number(x.apo_p)); return ps.length < 5 ? null : ps.reduce((a, b) => a + b, 0) / ps.length; }
+  function apoBadge(L) { if (L.apo_p == null) return ""; const p = Number(L.apo_p); const m = apoListMean();
+    const tag = m == null ? "" : p >= 2 * m ? '<span class="mcc-badge" style="background:rgba(29,158,117,.16);color:#0d5b47;font-weight:700">今日優先</span>' : p < m / 2 ? '<span class="mcc-badge" style="background:#eef0f2;color:#6b7280">後回しでよい</span>' : "";
+    return `<span class="mcc-badge apo${p >= 0.1 ? " hi" : ""}" title="同じリストの会社と比べた、アポになりやすさ。高い会社から先にかけると、同じ時間でアポが増えます">アポ確率 ${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%</span>${tag}`; }
   function hotBadge(h) { const n = Number(h || 0); return n >= 3 ? '<span class="mcc-badge hot">ホット</span>' : n === 2 ? '<span class="mcc-badge warm">ウォーム</span>' : '<span class="mcc-badge cold">コールド</span>'; }
   // BALES の未完了次回アクションのうち最も早い予約（予約日時がなければコメント付き先頭）を返す
   function balesNext(data = {}) {
