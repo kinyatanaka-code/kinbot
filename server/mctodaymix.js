@@ -17,7 +17,7 @@
 //     （今までの補充と同じ場所・同じ決まり。ほかの人の会社は取らない）。
 //   ・掛け直しの約束（「かける」が時刻どおりに先に出す）と、今日入れない会社（server/mctodayout.js）は、配分より先に効く（候補から外れたあとで選ぶ）。
 //   ・変えられるのは管理者（架電の管理者）だけ。AI・有料の API・SF への書き込み・自動の見回りは足していない（DB だけ）。
-import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, HOLD_N, listUsers } from "./db.js";
+import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, HOLD_N, listUsers, BALES_TIER } from "./db.js";
 import { heatOf } from "./mcheat.js";
 import { loadPeople } from "./mcpeople.js";
 import { RESCH_ORDER, LINE_ORDER, EVENT_ORDER, INTENT_ORDER } from "./mcxmark.js";
@@ -37,6 +37,11 @@ export const MIX_GROUPS = [
   { k: "cold", label: "コールド", ref: true, from: "ホット度（判定前も含む）", base: (x) => x.h <= 1 },
   { k: "nur", label: "ナーチャリング", ref: true, from: "ステージがジャッジ・コネクト情報、または最終結果が営業フォロー・資料送付", base: (x) => !!x.nur },
   { k: "revive", label: "リサイクル", ref: false, from: "リサイクルから復活した会社（リサイクルのままの会社はかけないので入りません）", mc: (m) => !!m.revived_at },
+  //   段で見るの「そのほか」（2026-12-07 福井さん「段ごとに今日かける枠の割合を」。段＝リスト管理の『段で見る』の段）。
+  //   ナーチャリング・リサイクル（復活）はグループにあったが、どちらでもない会社（新規・未接触など）を選ぶグループが無かったので足した。
+  //   中身は段で見ると同じ式（db.js BALES_TIER.other）をそのまま使って決める（式を写すと、段で見るの数え方を直したときに食い違うため）。
+  //   tier＝BALES_TIER のどの段か。今までのグループ（ナーチャリング など）の決め方は変えていない（12/7 から現場が使っているため）
+  { k: "tother", label: "そのほか（段で見る）", ref: true, from: "段で見るの『そのほか』と同じ数え方（ナーチャリング・リサイクル・アーカイブのどれでもない会社＝新規・未接触など）", tier: "other" },
   { k: "heat", label: "熱い", ref: false, from: "架電画面の「アツい」の帯と同じ点数（3〜4点）", mc: (m) => m.heat === "hot" },
   { k: "heatmax", label: "激アツ", ref: false, from: "架電画面の「激アツ」の帯と同じ点数（5点以上）", mc: (m) => m.heat === "max" },
   { k: "when0", label: "検討時期今月", ref: true, from: "切り口「予算検討時期」＝今月", dim: "when", ok: has(["今月"]) },
@@ -137,6 +142,17 @@ async function tagItems(items, keys = null) {
   const idOf = new Map(items.map((x) => [`${x.l}|${x.k}`, x.id])), sks = [...idOf.keys()];
   const needDim = (d) => !want || [...want].some((k) => k.startsWith(`${d}:`)) || MIX_GROUPS.some((g) => g.dim === d && want.has(g.k));
   const needMc = !want || MIX_GROUPS.some((g) => g.mc && want.has(g.k));
+  // 段で見るの段（「そのほか」）：候補の行が、段で見ると同じ式（BALES_TIER）に当たるかを行の表で確かめる。
+  //   今日の分の候補（db.js mcTodayHold）には段の印を持たせず、ここで読む（今日の100件の作りそのものを触らずに済むように）。
+  //   割合にその段が入っているときだけ読む（入っていない人の今日の分づくりは、今までと同じ問い合わせだけで終わる）。読めなければ、その段だけ0件にして続ける
+  for (const g of MIX_GROUPS) if (g.tier && need(g.k)) {
+    const set = new Set(); tags.set(g.k, set); if (!sks.length) continue;
+    try {
+      const rows = (await P().query(`SELECT r.list_key, r.row_key FROM mochica_bales_rows r WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b))
+          AND ${BALES_TIER[g.tier].replace(/data->>/g, "r.data->>")}`, [items.map((x) => String(x.l)), items.map((x) => String(x.k))])).rows;
+      for (const r of rows) { const id = idOf.get(`${r.list_key}|${r.row_key}`); if (id != null) set.add(id); }
+    } catch (e) { console.warn(`[mctodaymix] 段で見るの「${g.label}」を読めませんでした`, e.message); err.push(g.k); }
+  }
   if (!sks.length) return { tags, vals, err };
   const FROM = `FROM mc_call_leads c0 JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id) WHERE c0.src = 'bales' AND c0.src_key = ANY($1::text[])`;
   // 切り口と同じ式で値を読む（式は server/mccuts.js・mccall.js のものを借りる。写さない）。式が読めない値は、そのグループだけ0件にして続ける
