@@ -8,7 +8,7 @@
 // 決まり（2026-11-25 福井さんが「結果ごとに動かす」を選んだ）：
 //   ・アポ獲得・お断り … 今日の「かける」から外す（終わりにする）
 //   ・BALES に次回アクションの予約がある … その日時に掛け直す（人が決めた約束として、自動の掛け直しより先に並べる）
-//   ・不在・受付で止まった・話し中など … 同じ日の2時間後に掛け直す。今日の時間に収まらなければ、今までの掛け直しの型（nextMissAt）にまかせる
+//   ・不在・受付で止まった・話し中など … 次の時刻は入れない（2026-12-07 廃止。前は同じ日の2時間後に自動で掛け直していた）。届かなかった回数だけ数え、8回続いたら休ませる
 //   ・それ以外（担当者と話せた・資料送付など） … 今日はもうかけない（翌営業日の朝から並びに戻す）
 //   BALES は読むだけ（正本は BALES と SF。MOCHICA ルール3）。
 //
@@ -20,7 +20,7 @@ export const CALL_KEYS = ["lastCalledAt", "lastCalledComment", "callResult", "la
 export const NEXT_RE = /^nextActions\.\d+\.(?:reservedAt|isDone|id|[A-Za-z]+(?:\.[A-Za-z]+)?)$/;
 // 古すぎる架電は写さない（初めて動いたときに、何か月も前の架電で並びを動かさないため）
 export const MAX_AGE_H = 24;
-// 不在のあと同じ日に掛け直すまでの時間
+// 不在のあと同じ日に掛け直すまでの時間（2026-12-07 自動の掛け直しの廃止で使わなくなった。ほかの所が読んでいても壊れないよう値だけ残す）
 export const SAME_DAY_GAP_H = 2;
 
 //   受付ブロック（受付NG・受付拒否）もお断りと同じく終わり（2026-11-26 福井さん）。下の MISS_RE の「受付」より先に見るので、自動の掛け直しにならない
@@ -116,10 +116,10 @@ export function planFromBales(d = {}, lead = {}, { now = new Date(), rates = nul
     const streak = streak0 + 1;
     const r = nextMissAt({ now: new Date(at), streak, gateHours: (lead.gate && lead.gate.hours) || "", rates });
     if (r.parked) return { kind: "miss", done: false, nextAt: r.at, why: `${tag}・${r.why}`, streak: 0, parked: true };
-    const soon = new Date(at + SAME_DAY_GAP_H * 3600e3);
-    const sameDay = new Date(soon.getTime() + 9 * 3600e3).toISOString().slice(0, 10) === new Date(at + 9 * 3600e3).toISOString().slice(0, 10);
-    if (sameDay && jstHour(soon) <= CADENCE.lastHour) return { kind: "miss", done: false, nextAt: soon, why: `${tag}・同じ日の${SAME_DAY_GAP_H}時間後に掛け直し`, streak };
-    return { kind: "miss", done: false, nextAt: r.at, why: `${tag}・${r.why}`, streak };
+    // 不在の自動の掛け直しは廃止（2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現」）。
+    //   前は「同じ日の2時間後」か次の営業日に自動で入れていた。今は届かなかった回数だけ数え、次の時刻は入れない（8回で休ませるのは上のとおり）。
+    //   BALES に次回アクションの予約があるときは、その上の promise で約束の掛け直しになる
+    return { kind: "miss", done: false, nextAt: null, why: `${tag}・次の時刻は入れません（不在の自動の掛け直しは廃止）`, streak };
   }
   // 担当者と話せた・資料送付など：今日はもうかけない（翌営業日の朝から並びに戻す）
   return { kind: "other", done: false, nextAt: jstAt(nextWeekday(new Date(at)), 10, 0), why: `${tag}・今日はもうかけない`, streak: /担当者|接続|資料|ジャッジ|フォロー/.test(result) ? 0 : streak0 };

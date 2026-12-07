@@ -12,7 +12,7 @@
 //
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
-//   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
+//   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
@@ -143,7 +143,12 @@ const absHrsX = (a) => `(${a}.outcome='absent' AND (${a}.hours_ask IN ('午前',
 //   ③相手が指定した時刻にかけて不在 → 次の平日の同じ時刻 ④それ以外は今までどおり（mccadence.js nextMissAt）。8回で休ませるのはどれも同じ
 //   logs：このリードの記録（新しい順・今回の分は入っていない）
 function absentNext({ lead, logs = [], heardHours = "", streak = 1, now = new Date(), rates = null, pinAt = null } = {}) {
-  const hrs = String(heardHours || ((lead && lead.gate) || {}).hours || "").trim();
+  // 不在の「自動の掛け直し」は廃止（2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現したので、不在の時の自動追いかけ設定を廃止」）。
+  //   人が何も選ばないまま自動で次の時刻を入れると、午前にかけた会社が同じ日の午後に「かける」へ戻ってきていたため。
+  //   残すのは、相手から聞いた情報で決まるものと、かけすぎを止める休ませだけ：
+  //   ①今回「いる時間」を聞けた ②相手が指定した時刻にかけて不在 ③8回続けて届かなかった（一度休ませる）。どれでもなければ null（次の時刻なし）
+  if (!String(heardHours || "").trim() && !pinAt && streak < CADENCE.maxMiss) return null;
+  const hrs =String(heardHours || ((lead && lead.gate) || {}).hours || "").trim();
   const miss = hrs && !heardHours ? slotMissCount(logs, { auto: AUTO_RETRY }) : 0;
   const drop = !!hrs && miss >= ABSENT.slotMissMax;
   const r = nextMissAt({ now, streak, gateHours: drop ? "" : hrs, rates });
@@ -3526,7 +3531,10 @@ export function registerMcCall(app, deps) {
     const HOLD_Q = whenHoldSql("mc_call_leads");
     const todayW = tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? ` AND ((list_id = ${Number(tm.tid)} AND assigned_to = $2 AND today_day = '${tm.day}')
         OR (next_at IS NOT NULL AND (assigned_to = $2 OR (assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = mc_call_leads.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $2))))` : "";
-    return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())
+    // 今日もうかけた会社で、次の時刻が無いものは今日は出さない（2026-12-07 福井さん）。不在の自動の掛け直しをやめたので、
+    //   次の時刻が空のまま残るため、これが無いと、かけた直後にまた「かける」へ戻ってしまう。翌日（日本時間0時）からは並びに戻る
+    const calledToday = ` AND NOT (next_at IS NULL AND last_at >= '${jstDayStart().toISOString()}'::timestamptz)`;
+    return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())${calledToday}
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
         AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}
         AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${recycle.holdWhere("mc_call_leads")}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql("mc_call_leads")}`;   // 精査で要確認になったリード（かけられる番号が無い・会社名が無い）も出さない（2026-12-01）。MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
@@ -3653,7 +3661,17 @@ export function registerMcCall(app, deps) {
     // 従業員数99名以下の会社は出さない（2026-11-30 困ったボタン「従業員が少ない企業が入っている」→ 福井さん「99名以下を外す」＝リスト管理の対象外と同じ線）。
     // 今日かけるリストの人には、SF のリードの状況がアーカイブの会社も出さない（2026-12-02 困ったボタン「リード状況アーカイブが出てくる」）。
     //   決まりの中身（外さないもの：キャリミキ・顧客リスト・本人が決めた掛け直しの従業員数）は mcicp.js の queueOut
-    const cand = cand0.filter((r) => !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
+    // 今日、本人が同じ会社名の別の行でかけていたら出さない（2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現」。例：株式会社せんどう）。
+    //   同じ会社でも、CSV の行と SF の行で電話番号などが違うと重複として止まらず、別のリードとして2回かかってしまう。
+    //   会社名は companyKey（株式会社・空白・全角半角をならす）で比べる。本人が決めた掛け直しの約束（WHY_HUMAN）は、約束の時刻にかけるので外さない。
+    //   読むのは今日の自分の記録だけ（SF・AI は呼ばない）。読めないときは外さず今までどおり出す（「かける」を止めないため）
+    let calledCo = null;
+    try {
+      const cr = (await P().query(`SELECT DISTINCT l.company FROM mc_call_logs g JOIN mc_call_leads l ON l.id = g.lead_id WHERE g.caller = $1 AND NOT g.undone AND g.created_at >= $2`, [u, jstDayStart()])).rows;
+      calledCo = new Set(cr.map((x) => companyKey(x.company)).filter(Boolean));
+    } catch (e) { console.warn("[mccall] 今日かけた会社名を読めませんでした（同じ会社の別の行も出します）", e.message); }
+    const calledSameCo = (r) => !!calledCo && calledCo.size > 0 && r.next_why !== WHY_HUMAN && calledCo.has(companyKey(r.company));
+    const cand = cand0.filter((r) => !calledSameCo(r) && !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
       && !queueOut(r, { careermixer: prod.get(r.list_id) === "careermixer", today: !!tm, human: WHY_HUMAN }));
     // 掛け直しの約束・時刻が来た掛け直し（tier 0・1）と調べ終わった会社を前に、まだ調べていない会社を後ろに
     //   掛け直し（tier 0・1）より後ろは、アポ確率の高い順（rankQueue の中で並べる。2026-11-27 オーナー「優先度を外し、並びはアポ確率で」）
@@ -4506,8 +4524,10 @@ export function registerMcCall(app, deps) {
       //   営業時間が分かっていれば（今回聞いた値も含む）、その中へ寄せる（2026-12-01 第5段）
       const hrs = await hoursForLead({ ...lead, gate: gate || lead.gate }).catch(() => null);
       const r = fitNext(absentNext({ lead, logs: lg, heardHours: (gate && gate.hours) || "", streak, now, rates: await ratesNow(), pinAt }), hrs, now);
-      nextAt = r.at; why = r.why;
-      if (r.parked) { streak = 0; parkedAt = now; }   // 上限まで届かなかった会社は一度休ませ、次の周回を0から数える
+      if (r) {   // r が null＝自動の掛け直しなし（上の absentNext の説明）。次の時刻は空のまま
+        nextAt = r.at; why = r.why;
+        if (r.parked) { streak = 0; parkedAt = now; }   // 上限まで届かなかった会社は一度休ませ、次の周回を0から数える
+      }
     }
     if (outcome === "callback_req" && !nextAt) return res.status(400).json({ error: "掛け直す時刻を選んでください" });
     // ヒアリングは担当者と話せたときだけ記録に付ける（受付・不在で前の値が SF に二重に書かれないように）

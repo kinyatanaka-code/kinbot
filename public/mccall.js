@@ -4,7 +4,7 @@
 //   （2026-11-17 クリックだけにした版を、福井さんの指示でキー操作ありに戻した。クリックでもすべて操作できる）
 //   確認はブラウザの小窓（alert/confirm）を使わない。知らせは上の1か所に1件ずつ。
 //   2026-11-20 福井さん「架電を阻害する機能や表示は一切削除」：リストの一覧と「次の企業」の先出しをなくし、1社ずつしか見えない。
-//   発信してからでないと結果を選べない（飛ばすのはいつでもできる）。つながらない・現アナは押した瞬間に記録して次へ。不在は掛け直す時間を選ぶ（自動なら1を押すだけ）。
+//   発信してからでないと結果を選べない（飛ばすのはいつでもできる）。つながらない・現アナは押した瞬間に記録して次へ。不在は掛け直す時間を選ぶ（聞けなければ1を押すだけ＝掛け直さない。2026-12-07 自動の掛け直しは廃止）。
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1137,11 +1137,11 @@
     if (f.step === "reason") return S.meta.rejectReasons.map((r) => ({ k: r, label: r }));
     // 受付の断り文句：押すと記録して次へ（メモは押す前に書いておけば一緒に残る）。その他はメモに書いてから記録
     if (f.step === "greason") return (S.meta.gateReasons || []).map((r) => ({ k: r, label: r, cls: r === "その他" ? "" : "bad" }));
-    // 不在のときは、いちばん上に「聞けず（自動で掛け直し）」を置く（これまでどおり1を押すだけで記録して次へ進めるように）。
+    // 不在のときは、いちばん上に「聞けず（掛け直さない）」を置く（これまでどおり1を押すだけで記録して次へ進めるように）。
     //   いる時間を聞けたときは、上の「午前・昼・午後・夕方」のボタンを押す（アポ施策①。数字キーは今のままにして、押し間違えを増やさない）
+    //   2026-12-07 福井さん「不在の時の自動追いかけ設定を廃止」：聞けず＝次の時刻は入れない（今日はもう出ず、別の日の並びに戻る）。キーの k は今のまま "auto"
     if (f.step === "when") {
-      const prevH = (S.d.lead.gate && S.d.lead.gate.hours) || "";
-      return [...(f.outcome === "absent" ? [{ k: "auto", label: "聞けず（自動で掛け直し）", sub: prevH ? `前回聞いた「${prevH}」に掛け直し` : "" }] : []), ...whenChoices()];
+      return [...(f.outcome === "absent" ? [{ k: "auto", label: "聞けず（掛け直さない）", sub: "今日はもう出ません" }] : []), ...whenChoices()];
     }
     return [];
   }
@@ -1203,10 +1203,10 @@
       const c = S.d.cadence;
       if (c && c.next && c.next.parked) return `これで${c.streak + 1}回続けて届きません。<b>いったん休ませて ${esc(day(c.next.at))} ごろに再開</b>します`;
       //   今回聞いた「いる時間」は、まだサーバーの見立てに入っていないので、その時間に掛け直すとだけ出す
-      if (f.gate.hours || !c || !c.next) return `次は <b>自動で掛け直し</b>（受付で聞いたいる時間に）`;
-      //   前に聞いた「いる時間」があるときは、サーバーの見立て（2回不在なら時間帯を変える。2026-12-01 第2段）をそのまま出す
-      if (S.d.lead.gate && S.d.lead.gate.hours) return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し<small>（${esc(c.next.why || "")}）</small>`;
-      return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し（${c.streak + 1}/${c.max}回目）`;
+      if (f.gate.hours) return `次は <b>掛け直し</b>（聞いたいる時間に）`;
+      //   不在の自動の掛け直しは廃止（2026-12-07）。サーバーが次の時刻を返すのは、いる時間を聞けたとき・8回続けて届かないときだけ（上の休ませは別に出す）
+      if (c && c.next && c.next.at) return `次は <b>${esc(tm(c.next.at))}</b> に掛け直し<small>（${esc(c.next.why || "")}）</small>`;
+      return `<b>次の掛け直しは入れません</b>（今日はもう出ません。${c ? `${c.streak + 1}/${c.max}回目。` : ""}掛け直すなら時刻を選んでください）`;
     }
     const dn = defaultNextText(f); if (dn) return dn;
     if (["invalid", "apo", "reject", "blocked", "ban", "single"].includes(f.outcome)) return "この会社は、このリストではこれで終わりです";
@@ -1351,7 +1351,7 @@
         ${f.outcome === "doc_send" ? `<div class="mcc-next"><button class="mcc-chip" id="mccDocNow">DocRoomの資料とメールを確認</button></div>` : ""}
         ${f.outcome === "ban" || f.outcome === "single" ? `<div class="mcc-next">${f.banSent ? `${f.outcome === "single" ? "窓口一本化" : "アプローチ禁止"}の申請を<b>送りました</b>。` : `全社のアプローチ禁止の登録フォーム（${f.outcome === "single" ? "窓口一本化" : "全社アプローチ禁止"}）には、まだ送っていません。`}<button class="mcc-chip" id="mccBanNow" style="color:#b42318" title="先方に「もう連絡しないで」と言われたとき：全社のアプローチ禁止の登録フォームに、この会社の情報を入れて送る">${ICO.ban}${f.banSent ? "もう一度開く" : "禁止申請"}</button></div>` : ""}
         ${f.outcome === "inquiry" ? `<div class="mcc-next">${f.formSent ? `問い合わせフォームから<b>${esc(f.formSent)}</b>。` : "問い合わせフォームからは、まだ送っていません。"}<button class="mcc-chip" id="mccFormNow">${f.formSent ? "もう一度開く" : "フォームから送る"}</button></div>` : ""}
-        ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && f.outcome !== "closed" && !f.noRetry ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>自動の掛け直しをやめる</button>` : ""}</div>
+        ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && f.outcome !== "closed" && !f.noRetry && f.gate.hours ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>掛け直しをやめる</button>` : ""}</div>
           ${f.outcome !== "callback_req" && f.outcome !== "closed" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
           ${f.outcome !== "apo" ? whenManualHtml(f) : ""}` : ""}
         ${P === "person" ? "" : '<div id="mccMemoSlot"></div>'}

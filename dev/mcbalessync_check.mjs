@@ -9,12 +9,15 @@ const jst = (d) => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 16)
 // アポ・お断り → 終わり
 assert.equal(planFromBales({ lastCalledAt: at("13:00"), callResult: "アポ獲得" }, {}, { now }).done, true);
 assert.equal(planFromBales({ lastCalledAt: at("13:00"), callResult: "担当者お断り" }, {}, { now }).kind, "final");
-// 不在 → 同じ日の2時間後、回数+1
+// 不在 → 自動の掛け直しは入れない（2026-12-07 廃止）。回数だけ+1
 let p = planFromBales({ lastCalledAt: at("13:00"), callResult: "担当者不在" }, { miss_streak: 2 }, { now });
-assert.equal(jst(p.nextAt), "2026-11-25T15:00"); assert.equal(p.streak, 3);
-// 夕方の不在 → 今日に収まらないので翌営業日以降（掛け直しの型）
+assert.equal(p.kind, "miss"); assert.equal(p.nextAt, null); assert.equal(p.streak, 3);
+// 夕方の不在も同じ（次の時刻なし）
 p = planFromBales({ lastCalledAt: at("16:30"), callResult: "不在" }, {}, { now: new Date(at("17:00")) });
-assert.ok(jst(p.nextAt) > "2026-11-26T00:00", jst(p.nextAt));
+assert.equal(p.nextAt, null);
+// 8回続けて届かなかったときは、これまでどおり休ませる（45日後）
+p = planFromBales({ lastCalledAt: at("13:00"), callResult: "担当者不在" }, { miss_streak: 7 }, { now });
+assert.equal(p.parked, true); assert.ok(jst(p.nextAt) > "2027-01-01T00:00", jst(p.nextAt));
 // 次回アクションの予約 → その日時に約束の掛け直し
 p = planFromBales({ lastCalledAt: at("13:00"), callResult: "担当者接続", "nextActions.0.id": "x", "nextActions.0.reservedAt": "2026-11-27T11:00:00+09:00", "nextActions.0.isDone": "false" }, {}, { now });
 assert.equal(p.kind, "promise"); assert.equal(jst(p.nextAt), "2026-11-27T11:00");
