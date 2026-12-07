@@ -146,7 +146,7 @@ await t("作ったとき：BALES で受付ブロック（10日前）・次回ア
   assert.ok(!keys.has("m007") && !keys.has("m008")); assert.ok(keys.has("m001") && keys.has("m101") && keys.has("m102"), "空いた枠は手持ちの次の会社が埋める");
   assert.deepEqual(info.today_out, { n: 2, reject: 0, gate: 1, later: 1, when: 0 });
 });
-await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブロック（20日前）・掛け直しが明日以降・検討時期待ち。100日前のお断り・あとで営業フォロー・今日の23:59の掛け直しは外れない", async () => {
+await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブロック（20日前）・掛け直しが明日以降・検討時期待ち。100日前のお断り・あとで営業フォローは外れない。今日の23:59の自動の掛け直しは、時刻が来るまで枠に入れない（wait・2026-12-07。くわしくは dev/mcabsentwait_test.mjs）", async () => {
   await logAt("m001", "reject", 10); await logAt("m002", "blocked", 20); await logAt("m003", "reject", 100);
   await logAt("m004", "reject", 30); await logAt("m004", "follow", 5);
   await q(`UPDATE mc_call_leads SET next_at = now() + interval '3 days', next_why = '自動の掛け直し' WHERE src_key = $1`, [sk("m005")]);
@@ -155,9 +155,10 @@ await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブ�
   await q(`UPDATE mc_call_leads SET hearing = $2 WHERE src_key = $1`, [sk("m009"), JSON.stringify({ when: `${mo}月`, at: new Date().toISOString() })]);
   await rebuild();
   const { keys, info } = await todayKeys();
-  for (const k of ["m001", "m002", "m005", "m007", "m008", "m009"]) assert.ok(!keys.has(k), `${k} は入らない`);
-  for (const k of ["m003", "m004", "m006", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
+  for (const k of ["m001", "m002", "m005", "m006", "m007", "m008", "m009"]) assert.ok(!keys.has(k), `${k} は入らない`);
+  for (const k of ["m003", "m004", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
   assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1 }); assert.equal(keys.size, 100);
+  assert.equal(info.today_wait, 1, "m006 は today_out ではなく today_wait に数える");
   // 手持ち・担当は変えない（消さない）
   assert.equal(info.hold, 110);
   assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name=$2`, [LK, OWN])).rows[0].count, 110);
