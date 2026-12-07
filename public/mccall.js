@@ -608,8 +608,11 @@
     const more = [["事業", r.biz], ["求人媒体", r.media], ["従業員", r.employees], ["所在地", r.location], ["設立", r.founded]].filter(([, v]) => v);
     const labels = { formerName: "旧社名", merger: "企業統合", bankruptcy: "倒産" };
     const alerts = (r.corporateSignals || []).filter(s => Object.hasOwn(labels, s.kind) && /^https?:\/\//i.test(s.url)).map(s =>
-      `<p><b>${labels[s.kind]}の可能性</b>　${esc(s.evidence)} <a href="${esc(s.url)}" target="_blank" rel="noopener">出典を確認</a></p>`).join("");
-    const src = (r.sources || []).slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">出典${i + 1}</a>`).join(" ");
+      // 「出典を確認」を別に付けず、書いてある文言そのものを出典ページへのリンクにする（2026-12-07 現場の声「飛んだ先で見れる情報の文言をハイパーリンクする」）
+      `<p><b>${labels[s.kind]}の可能性</b>　<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.evidence)}</a></p>`).join("");
+    // 出典は http/https だけ通し、「出典1」ではなく飛んだ先の名前（サイトの名前）をリンクの文言にする
+    const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+    const src = (r.sources || []).filter((u) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 3).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(hostOf(u) || u)}</a>`).join(" ");
     // 説明の文は1行に詰め、くわしくは指を置くと出す（2026-12-06 オーナー決定「左の列のはみ出しを直す」。2〜3行使って左の列を押し出していた）
     return `<div class="mcc-research"><h3>企業調査<small title="Web から調べた参考情報です。採用の情報は今の募集と確かめられたものだけ出します">Web 調べ（${esc(day(r.at))}）</small></h3>
       ${alerts ? `<div class="mcc-hook"><small>架電前に確認</small>${alerts}</div>` : ""}

@@ -284,6 +284,9 @@
 .mcc-research h3{margin:0 0 6px !important;color:#0d5b47;}
 .mcc-research .mcc-kv{margin:4px 0;}
 .mcc-research .mcc-note a{color:#0d5b47;margin-left:4px;}
+/* 項目の文言そのものがリンク。押せると分かるよう、緑の下線を付ける */
+.mcc-research a{color:#0d5b47;text-decoration:underline;text-decoration-color:#5DCAA5;text-underline-offset:2px;}
+.mcc-research a:hover{text-decoration-color:#0d5b47;}
 .mcc-hook{background:#fff;border-radius:10px;padding:6px 10px;margin-bottom:6px;font-weight:700;font-size:13.5px;line-height:1.6;}
 .mcc-hook small{display:block;font-size:11px;color:#1d9e75;font-weight:800;}
 .mcc-ivr{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;border:1.5px dashed #1d9e75;border-radius:12px;padding:8px 12px;margin:8px 0;font-size:13px;}
