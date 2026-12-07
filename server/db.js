@@ -14115,7 +14115,7 @@ export const BALES_TODAY_N = 150, BALES_TODAY_MIN = 100;   // 多くて150件・
 export const BALES_TODAY_PL = 50;
 //   人に足したリストから1日に入れる件数（2026-11-25 福井さん）。足したリストだけで今日の分が埋まらないよう、過去失注の枠と同じ50件にする
 export const BALES_TODAY_EXT = 50;
-const BALES_TODAY_V = 15;   // 15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
+const BALES_TODAY_V = 16;   // 16＝「かける」に出ない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）・アポ禁・今日もうかけた会社を今日の分に入れない。作り直しても、かけ済みの会社は残す（2026-12-07 福井さん）。15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
 //   9＝手持ち300件から選び方で100件（2026-11-26）。上げ忘れて、朝に前の作り方（過去失注50件の枠＋アポ率の高い順）で作った分が
 //   その日ずっと使われ、コールド育成にしても過去失注の多いアポ率の高いリストのままだった（2026-11-26 福井さん）
 const jstDay = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -14822,7 +14822,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   BALES の追いかけ（fu）は今までどおり入れるので印を渡す。だれの今日の分か（listKey・col・val）も渡す（担当が本人かを確かめるため）
   const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
     .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
-  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
+  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0 };
   let waitN = 0;   // wait は today_out に入れず別に数える（今日かけても仕方のない会社ではなく、あとで出る会社なので）
   for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { if (w === "wait") { waitN++; continue; } outN.n++; if (outN[w] != null) outN[w]++; } }
   const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`)), taken = new Set(), out = [];
@@ -15008,8 +15008,22 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   }
   //   作るのは1つずつ（未割り振りの過去失注を2人に同時に配って重ならないように）。順番を待つ間にほかで作られていたらそれを使う
   if (rebuild || stale(t)) t = await mcTodayLocked(async () => {
-    if (!rebuild) { const x = await load(); if (!stale(x)) return x; }
+    const prev0 = await load();   // 作り直す前の今日の分（もうかけた会社を残すため）
+    if (!rebuild && !stale(prev0)) return prev0;
     const b = await mcTodayBuild(listKey, l.run_at, col, val, day, ok);
+    //   作り直しても、今日もうかけた会社は今日の分に残す（2026-12-07 福井さん「リセットしてもすぐになくなる」）。
+    //   かけ済みの会社は「かける」に出ないので、選び直しの100件には入れていない（mctodayout.js の done）。残さないと、かけた件数が今日の分から消えて分析の数がずれる。
+    //   残した分は「残り」に数えない（かけ済み）ので、作り直した100件がそのまま今かけられる件数になる
+    if (prev0) {
+      const pv = [...(Array.isArray(prev0.keys) ? prev0.keys : []).map((k) => [listKey, String(k)]), ...(Array.isArray(prev0.ext) ? prev0.ext : []).map((x) => [String(x[0]), String(x[1])])];
+      const called = await mcCalledAmong(pv, day).catch(() => []);
+      const hk = new Set(b.keys), he = new Set(b.ext.map((x) => `${x[0]}	${x[1]}`)); let kept = 0;
+      for (const r of called) {
+        if (r.list_key === listKey) { if (!hk.has(r.row_key)) { hk.add(r.row_key); b.keys.push(r.row_key); kept++; } }
+        else if (!he.has(`${r.list_key}	${r.row_key}`)) { he.add(`${r.list_key}	${r.row_key}`); b.ext.push([r.list_key, r.row_key]); kept++; }
+      }
+      if (kept) b.info = { ...b.info, kept_called: kept };
+    }
     return (await pool.query(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, ext, info) VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (list_key, owner_key, day) DO UPDATE SET keys=EXCLUDED.keys, ext=EXCLUDED.ext, info=EXCLUDED.info, made_at=now() RETURNING keys, ext, info, made_at`, [listKey, ok, day, JSON.stringify(b.keys), JSON.stringify(b.ext), JSON.stringify(b.info)])).rows[0];
   });
@@ -15228,6 +15242,14 @@ export async function mcGrpPushStop(id, by = "") {
   _grpPushMemo = null;
   return (await pool.query(`SELECT DISTINCT member FROM mc_grp_push_rows WHERE push_id = $1`, [r.rows[0].id])).rows.map((x) => x.member);
 }
+//   今日の分の中で、もう今日かけた会社（BALES の最後の架電日が今日・MOCHICALL で今日かけた）を探す。prev＝[[list_key, row_key]]
+async function mcCalledAmong(prev, day) {
+  if (!prev.length) return [];
+  return (await pool.query(`SELECT r.list_key, r.row_key FROM unnest($1::text[], $2::text[]) AS u(a, b) JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b
+    WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3
+      OR EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key AND c.last_at >= (($3::date)::timestamp AT TIME ZONE 'Asia/Tokyo'))`,
+    [prev.map((x) => x[0]), prev.map((x) => x[1]), day])).rows;
+}
 //   その人の今日の分を作り直す（グループを入れた・止めたとき）。まだ今日の分を作っていない人は作らない（開いたときに新しい作り方で作られる）。
 //   作り直す前の今日の分のうち、もうかけた会社は残す（リスト管理の「かけ先分析」の、割り振った会社の中でかけた数がずれないように）
 export async function mcGrpPushRebuild(listKey, col, member) {
@@ -15239,10 +15261,7 @@ export async function mcGrpPushRebuild(listKey, col, member) {
   if (!t) return null;
   const prev = [...(Array.isArray(old.keys) ? old.keys : []).map((k) => [listKey, String(k)]), ...(Array.isArray(old.ext) ? old.ext : []).map((x) => [String(x[0]), String(x[1])])];
   if (!prev.length) return { ...t, kept: 0 };
-  const called = (await pool.query(`SELECT r.list_key, r.row_key FROM unnest($1::text[], $2::text[]) AS u(a, b) JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b
-    WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3
-      OR EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key AND c.last_at >= (($3::date)::timestamp AT TIME ZONE 'Asia/Tokyo'))`,
-    [prev.map((x) => x[0]), prev.map((x) => x[1]), day])).rows;
+  const called = await mcCalledAmong(prev, day);
   const keys = [...t.keys], ext = [...t.ext], hk = new Set(keys), he = new Set(ext.map((x) => `${x[0]}\t${x[1]}`));
   let kept = 0;
   for (const r of called) {

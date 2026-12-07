@@ -1803,7 +1803,7 @@ export function registerMcCall(app, deps) {
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
-  registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster });
+  registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql: (t) => queueShownSql(t), banHitIds: (rows) => banHitIds(rows) });
   registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf, internRoster, nameMap });
   registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
   // 見ている人（管理者か・インターンか）。過去の履歴を伏せるリストの決まり（mcblind.js）が読む
@@ -3527,6 +3527,12 @@ export function registerMcCall(app, deps) {
   //   掛け直しの時刻が来たときだけ出す（2026-11-26 福井さん「300件から最もアポが取れるものを今日かける100件に」）
   //   tid は数・day は日付の形なので、そのまま SQL に書く（ほかの問い合わせと $ の数を変えないため）
   //   相手が日時を指定した掛け直し（再架電リストで引き継ぐもの）は、まだかけていなければ出さない（callbacks と同じ・2026-11-27）
+  // 「かける」に出してよい会社の条件のうち、リードの行だけで決まるもの（お客さまの引用が付いて掛け直しが済んでいない・リサイクル待ち・MQL 外・精査で要確認）。
+  //   「かける」の並び（queueBaseSql）と、今日の分に入れない会社の判定（mctodayout.js）が同じ式を使う（2026-12-07 福井さん。
+  //   今日の分に入れたのに「かける」には出ない会社が、今日の分の枠を取って「すぐなくなる」原因だったため、ずれないように1か所にした）。t＝テーブルの別名
+  const queueShownSql = (t) => ` AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=${t}.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone))${recycle.holdWhere(t)}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql(t)}`;
+  //   アプローチ禁止（アポ禁）に当たるリードの id（今日の分に入れない会社の判定用）。名簿が読めなければ判定しない（空を返す＝今までどおり入れる）
+  const banHitIds = async (rows) => { try { await banListOrStop(); } catch { return new Set(); } return new Set(rows.filter((r) => approachBanHitLeadSync(r)).map((r) => r.id)); };
   function queueBaseSql(tm) {
     const HOLD_Q = whenHoldSql("mc_call_leads");
     const todayW = tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? ` AND ((list_id = ${Number(tm.tid)} AND assigned_to = $2 AND today_day = '${tm.day}')
@@ -3537,7 +3543,7 @@ export function registerMcCall(app, deps) {
     return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())${calledToday}
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
         AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}
-        AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=mc_call_leads.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone)) AND NOT ${HOLD_Q}${recycle.holdWhere("mc_call_leads")}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql("mc_call_leads")}`;   // 精査で要確認になったリード（かけられる番号が無い・会社名が無い）も出さない（2026-12-01）。MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
+        AND NOT ${HOLD_Q}${queueShownSql("mc_call_leads")}`;   // 精査で要確認になったリード（かけられる番号が無い・会社名が無い）も出さない（2026-12-01）。MQL 外は出さない（「かける」と「かけるの状態」で同じ数え方にする・2026-11-27）
   }
   // 自分の追いかけ（人が決めた次回の予定）のうち、期限を過ぎたものと1週間以内のもの（2026-11-30 福井さん
   //   「追いかけを早めにかけられるように・1週間前にアラート・赤字で目立たせる・追いかけ日が過ぎているのに追いかけられていないものは緊急でアラート」）。

@@ -18,6 +18,12 @@
 //           人が決めた掛け直し（WHY_HUMAN）と BALES の追いかけ（次回アクション）は今までどおり入れる。
 //           この数は today_out ではなく today_wait に出す（今日かけても仕方のない会社ではなく、あとで出る会社なので）
 //
+//   hide  ＝「かける」の並びがそもそも出さない会社（お客さまの引用が付いて掛け直しが済んでいない・リサイクル待ち・MQL 外・精査で要確認）（2026-12-07 福井さん）
+//   ban   ＝アプローチ禁止（アポ禁）に当たる会社（同上）
+//   done  ＝今日もうかけて、次にかける時刻が無い会社（「かける」は今日はもう出さない。作り直しのたびに、かけ済みの会社が新しい枠を取らないように）（同上）
+//           なぜ：今日の分は「かける」で出る会社と同じ決まりで選ばないと、岩浪さんのように今日の分の残りが96件でも今かけられるのは8件、になり、
+//           作り直してもすぐに空になる。この3つは「かける」の並び（mccall.js queueBaseSql）と同じ式・同じ名簿で見る。
+//
 // 決めたこと：
 //   ・断られたあとに、担当者と前向きに話せた記録（アポ・資料送付・営業フォロー・掛け直しの指定）がある会社は「断られた会社」にしない。
 //   ・90日を過ぎたら外さない。次にかける日・検討時期は、その日・その時期が来たら外さない（毎朝の作り直しで判定し直す）。
@@ -31,7 +37,8 @@ import { WHY_HUMAN } from "./mccadence.js";   // 人が決めた掛け直しの�
 
 export const OUT_DAYS = 90;
 export const TODAY_OUT_WHY = { reject: "担当者のお断り（90日以内）", gate: "受付での断り（90日以内）", later: "次にかける日が明日以降", when: "検討時期待ち",
-  wait: "自動の掛け直しの時刻がまだ（時刻が来たら「かける」に出ます）" };
+  wait: "自動の掛け直しの時刻がまだ（時刻が来たら「かける」に出ます）",
+  hide: "「かける」には出さない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）", ban: "アプローチ禁止（アポ禁）", done: "今日もうかけた（次の時刻なし）" };
 const GOOD = ["apo", "doc_send", "follow", "callback_req"];   // 断られたあとにこれがあれば、断られた会社にしない
 const ms = (v) => { if (v == null || v === "") return 0; const t = v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };
 
@@ -42,6 +49,10 @@ const ms = (v) => { if (v == null || v === "") return 0; const t = v instanceof 
 export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
   const since = now - OUT_DAYS * 86400e3, m = mc || {};
   const rej = ms(m.rej), blk = ms(m.blk), pos = ms(m.pos);
+  //   「かける」の並びが出さない会社は、ほかの理由より先に外す（枠を取らせない）。アポ禁・今日もうかけた会社も同じ
+  if (m.ban) return "ban";
+  if (m.hide) return "hide";
+  if (m.done) return "done";
   if (rej >= since && rej > pos && rej >= blk) return "reject";
   if (blk >= since && blk > pos) return "gate";
   //   BALES で受付ブロックのまま、MOCHICALL ではまだ前向きに話せていない会社
@@ -58,14 +69,14 @@ export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
 }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {
-  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
+  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0 };
   for (const w of map.values()) { c.n++; if (c[w] != null) c[w]++; }
   return c;
 }
 
 // db.js mcTodayHold が、今日の分を選ぶ前に呼ぶ。items＝[{ sk: "リストの印|行の印", cr, lc, nd }] → 入れない会社だけの Map（sk → 理由）
 //   whenHoldSql は mccall.js の式（「かける」と同じ決まりで判定するため、写さずに借りる）
-export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster }) {
+export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql, banHitIds }) {
   const P = () => dbPool();
   //   who＝{ listKey, col, val }：だれの今日の分を作っているか（db.js mcTodayHold が渡す。無ければ wait は判定しない＝今までどおり）
   setTodayOutRule(async (items = [], day = "", who = null) => {
@@ -74,12 +85,19 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     const one = (o) => `(SELECT max(g.created_at) FROM mc_call_logs g WHERE g.lead_id IN (k.id, c.id) AND NOT g.undone AND g.outcome ${o})`;
     for (let i = 0; i < sks.length; i += 2000) {
       //   tl＝今日かけるリストにあるリード（時刻が来たときに「かける」の本人の掛け直しで出る場所）
-      const rows = (await P().query(`SELECT c.src_key, k.next_at, k.next_why, k.last_at, k.assigned_to, (${whenHoldSql("k")}) AS whold,
+      //   hide＝「かける」の並びが出さない条件（mccall.js queueShownSql。リードの行だけで決まるもの）に当たる・done＝今日もうかけて次の時刻が無い（queueBaseSql の calledToday と同じ）。
+      //   ban の判定には、名簿に当てるための電話・会社名などを一緒に読む
+      const hid = queueShownSql ? `EXISTS (SELECT 1 FROM mc_call_leads q WHERE q.id = k.id AND NOT (TRUE${queueShownSql("q")}))` : "FALSE";
+      const rows = (await P().query(`SELECT c.src_key, k.id AS kid, k.src, k.company, k.phone, k.sf_lead_id, jsonb_build_object('phones', k.info->'phones', 'contacts', k.info->'contacts') AS info,
+          (${hid}) AS hide, (k.next_at IS NULL AND k.last_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS done,
+          k.next_at, k.next_why, k.last_at, k.assigned_to, (${whenHoldSql("k")}) AS whold,
           EXISTS (SELECT 1 FROM mc_call_lists tl WHERE tl.id = k.list_id AND tl.today_src AND NOT tl.closed) AS tl,
           ${one("= 'reject'")} AS rej, ${one("= 'blocked'")} AS blk, ${one(`IN (${GOOD.map((x) => `'${x}'`).join(",")})`)} AS pos
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
         WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) ORDER BY (c.dup_of IS NULL), c.id DESC`, [sks.slice(i, i + 2000)])).rows;
-      for (const r of rows) mc.set(r.src_key, r);   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
+      //   アポ禁（名簿が読めないときは判定しない）
+      const banned = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.kid, company: r.company, phone: r.phone, sf_lead_id: r.sf_lead_id, src: r.src, src_key: r.src_key, info: r.info }))).catch(() => new Set()) : new Set();
+      for (const r of rows) { r.ban = banned.has(r.kid); mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
     }
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社も今日の分に入れます）", e.message));
@@ -106,13 +124,13 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   if (app && adminOnly) app.get("/api/mccall/today-out", adminOnly(async (req, res) => {
     const bm = await balesMain(); if (!bm) return res.status(404).json({ error: "リスト管理の主のリストがありません。先に BALES から取り込んでください" });
     const users = (await listUsers().catch(() => [])).filter((x) => x && x.email), seen = new Set(), members = [];
-    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
+    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0 };
     let wait = 0;   // 自動の掛け直しの時刻がまだで入れない数（あとで出るので out とは別。2026-12-07）
     for (const p of await internRoster(users, await loadPeople())) {
       if (!p.email) continue;
       const owner = await todayOwnerOf(p.email, bm).catch(() => ""); if (!owner || seen.has(owner)) continue; seen.add(owner);
       const i = await mcHoldPeek(bm.listKey, bm.col, owner).catch((e) => ({ err: e.message }));
-      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
+      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0 };
       for (const k of Object.keys(total)) total[k] += Number(o[k] || 0);
       const w = i ? Number(i.today_wait || 0) : 0; wait += w;
       members.push({ name: owner, hold: i ? Number(i.hold || 0) : 0, today: i ? Number(i.n || 0) : 0, out: o, wait: w, ...(i && i.err ? { error: i.err } : {}) });
