@@ -865,7 +865,7 @@
       ${d.phones.map((p, i) => `<a class="mcc-phone ${p.invalid ? "bad" : ""} ${digits(p.number) === digits(S.f && S.f.phone) ? "cur" : ""}" href="${callHref(p.number)}" data-ph="${esc(p.number)}">
         ${i === 0 ? '<span class="mcc-key" aria-hidden="true">C</span>' : ""}<span class="n"><b>${esc(p.number)}</b><small>${esc(p.label)}${p.lastAt ? `・前回 ${esc(p.last)} ${esc(p.lastAt)}` : ""}</small></span>
         <span class="rate">${p.invalid ? "使えない番号" : p.n ? `${p.n}回中 ${p.reached}回つながった` : "まだかけていない"}</span></a>`).join("")}` : ""}
-      ${sfRows.length ? `<h3>SF のリード</h3>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}` : ""}
+      ${sfRows.length ? `<details class="mcc-facts" id="mccSfBox" ${ls.get("mcc_sf_open") === "1" ? "open" : ""}><summary><b>SF のリード</b><small>${sfRows.length} 項目</small></summary>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}</details>` : ""}
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
@@ -874,6 +874,8 @@
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
     const fc = $("mccFacts"); if (fc) fc.addEventListener("toggle", () => ls.set("mcc_facts_open", fc.open ? "1" : "0"));
     const bc = $("mccBalesBox"); if (bc) bc.addEventListener("toggle", () => ls.set("mcc_bales_open", bc.open ? "1" : "0"));
+    // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
+    const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
