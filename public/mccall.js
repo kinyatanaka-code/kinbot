@@ -1125,6 +1125,8 @@
     if (f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" &&
       (!f.callbackSource || (f.callbackSource === "customer" && f.outcome !== "absent" && !f.customerQuote?.trim()))) return false;
     if (f.outcome === "callback_req" && !f.nextAt) return false;
+    // 営業時間外は、自動の候補では掛け直しの時刻が相手の営業時間の外になりやすいので、時刻を手で入れるまで記録させない（2026-12-07 福井さん「営業時間外は手入力させる」）
+    if (f.outcome === "closed" && !f.nextAt) return false;
     return true;
   }
   function crumb() {
@@ -1136,6 +1138,7 @@
   function nextText() {
     const f = S.f;
     if (f.nextAt) return `次は <b>${esc(tm(f.nextAt))}</b> に掛け直し（${esc(f.nextLabel || "選んだ時刻")}）`;
+    if (f.outcome === "closed") return "営業時間外です。掛け直す時刻を、下の欄に入れてください";
     if (AUTO.has(f.outcome) && !f.noRetry) {
       const c = S.d.cadence;
       if (c && c.next && c.next.parked) return `これで${c.streak + 1}回続けて届きません。<b>いったん休ませて ${esc(day(c.next.at))} ごろに再開</b>します`;
@@ -1259,8 +1262,8 @@
         ${f.outcome === "doc_send" ? `<div class="mcc-next"><button class="mcc-chip" id="mccDocNow">DocRoomの資料とメールを確認</button></div>` : ""}
         ${f.outcome === "ban" || f.outcome === "single" ? `<div class="mcc-next">${f.banSent ? `${f.outcome === "single" ? "窓口一本化" : "アプローチ禁止"}の申請を<b>送りました</b>。` : `全社のアプローチ禁止の登録フォーム（${f.outcome === "single" ? "窓口一本化" : "全社アプローチ禁止"}）には、まだ送っていません。`}<button class="mcc-chip" id="mccBanNow" style="color:#b42318" title="先方に「もう連絡しないで」と言われたとき：全社のアプローチ禁止の登録フォームに、この会社の情報を入れて送る">${ICO.ban}${f.banSent ? "もう一度開く" : "禁止申請"}</button></div>` : ""}
         ${f.outcome === "inquiry" ? `<div class="mcc-next">${f.formSent ? `問い合わせフォームから<b>${esc(f.formSent)}</b>。` : "問い合わせフォームからは、まだ送っていません。"}<button class="mcc-chip" id="mccFormNow">${f.formSent ? "もう一度開く" : "フォームから送る"}</button></div>` : ""}
-        ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && !f.noRetry ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>自動の掛け直しをやめる</button>` : ""}</div>
-          ${f.outcome !== "callback_req" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
+        ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && f.outcome !== "closed" && !f.noRetry ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>自動の掛け直しをやめる</button>` : ""}</div>
+          ${f.outcome !== "callback_req" && f.outcome !== "closed" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
           ${f.outcome !== "apo" ? whenManualHtml(f) : ""}` : ""}
         ${P === "person" ? "" : '<div id="mccMemoSlot"></div>'}
         ${P === "person" ? '<div id="mccAsk"></div>' : ""}
@@ -1723,6 +1726,7 @@
   function footHint() {
     const f = S.f; if (!f || !S.d) return ""; const canPick = f.dialed || isInbound(S.d.lead.id);
     if (ready() || !canPick || (f.step === "when" && f.outcome === "absent" && !f.nextAt)) return "";
+    if (f.outcome === "closed" && !f.nextAt) return "掛け直しの時刻を入れてください";
     if (f.outcome === "apo" && !f.apoAt) return "日時を入れてください";
     if (f.outcome === "apo") return "必須のヒアリングを埋めると記録できます";
     if (f.step === "when") return "時間を選ぶか、日時を指定してください";
