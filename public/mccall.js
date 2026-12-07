@@ -623,12 +623,14 @@
   //   元のデータ・架電・マイナビの企業ページ・Web 調べ・企業調査の値を、サーバーが決まった順に重ねたもの（server/mcfacts.js）。
   //   値の右に出どころを小さく出し、マウスを乗せるとくわしい出どころと日付が出る。どこにも無い項目は「未取得」とまとめる（それらしい値で埋めない）
   const FACT_BY = { human: "人", src: "元データ", call: "架電", media: "マイナビ", web: "Web", research: "企業調査", guess: "推定", calc: "" };
+  // 固定電話は札を出さない（2026-12-07 現場の声「初心者がとっつきにくい」）。判定は server/mcfacts.js のまま、画面に出すところだけで外す
   function factsHtml(f) {
     if (!f || !Array.isArray(f.items)) return "";
-    const have = f.items.filter((x) => x.v), none = f.items.filter((x) => !x.v);
+    const items = f.items.filter((x) => !(x.k === "phoneKind" && x.v === "固定電話"));
+    const have = items.filter((x) => x.v), none = items.filter((x) => !x.v);
     const tip = (x) => `${x.src || ""}${x.at ? `（${day(x.at)}）` : ""}${x.note ? `／${x.note}` : ""}`;
     // たたんで出す（2026-12-06 オーナー決定「左の列のはみ出しを直す」）。押すと開き、開いた・閉じたは覚えておく（毎回開き直さなくてよいように）
-    return `<details class="mcc-facts" id="mccFacts" ${ls.get("mcc_facts_open") === "1" ? "open" : ""}><summary><b>会社の項目</b><small>${have.length}/${f.items.length} 項目</small></summary>
+    return `<details class="mcc-facts" id="mccFacts" ${ls.get("mcc_facts_open") === "1" ? "open" : ""}><summary><b>会社の項目</b><small>${have.length}/${items.length} 項目</small></summary>
       ${have.length ? `<div class="mcc-fc">${have.map((x) => `<span class="by-${esc(x.by)}" title="${esc(tip(x))}"><small>${esc(x.label)}</small>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.v)}</a>` : esc(x.v)}${FACT_BY[x.by] ? `<em>${esc(FACT_BY[x.by])}</em>` : ""}</span>`).join("")}</div>` : ""}
       ${none.length ? `<p class="mcc-fc-none" title="${esc(none.map((x) => `${x.label}：${x.how || ""}`).join("\n"))}">未取得：${none.map((x) => esc(x.label)).join("・")}</p>` : ""}</details>`;
   }
@@ -675,7 +677,7 @@
         h ? `<div><small>${esc(h.src)}${h.at ? ` ${esc(day(h.at))}` : ""}${h.who ? ` ${esc(h.who)}` : ""}${h.st === "なし" ? "（無いと言われた）" : ""}</small>「${esc(h.why)}」</div>` : ""].join("");
       return `<div class="mcc-gl-row ${st}"><b>${lbl}</b><div>${body || `<span class="mcc-gl-yet" title="まだ聞けていません。${ask}">未確認｜${ask}</span>`}</div></div>`; };
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
-    return `<div class="mcc-glance"><h3>ひと目で</h3>
+    return `<div class="mcc-glance"><h3>最新のヒアリング情報</h3>
       ${row("採用ニーズ", g.need, "困りごと・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
       ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats)}</div>`;
   }
@@ -790,7 +792,7 @@
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
       <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
-      <div class="mcc-person">${esc(g.name || L.person || "担当者名はまだ分かりません")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
+      <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
       <div class="mcc-badges">${apoBadge(L)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
