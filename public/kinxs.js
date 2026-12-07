@@ -394,12 +394,13 @@ function kxDelivInfo(x) {
 const KX_NOPL_DAYS = 60;
 const kxPubDone = (x) => { if (!(x && x.delivered && !kxPubFut(x))) return false; const d = kxDelivDate(x); if (!d) return true;
   const t = Date.parse(d + "T00:00:00+09:00"); return !Number.isFinite(t) || (Date.now() - t) / 86400000 >= KX_NOPL_DAYS; };
-//   掲載先一覧の未掲載・オンボーディング中は、担当企業の段と同じ決め方にそろえる（2026-12-07 田中さん「揃える」）：
-//   掲載先が無い会社のうち、段が「要確認」なら未掲載、それ以外（納品前・オンボーディング中）はオンボーディング中。
-//   前は SF の札（利用中など）で絞っていて、札がオンボーディング中・更新検討時期の納品済みの会社がどちらにも出ていなかった。手で決めた段もそのまま効く
+//   掲載先一覧の未掲載・オンボーディング中（ホームの未掲載の枠も同じ）。掲載先が無く、未掲載の印・掲載した印・SF の札が利用中・納品前のどれか。
+//   納品から60日以上が未掲載、それより短い（納品前も）がオンボーディング中。
+//   （2026-12-07 に担当企業の段で決める形にしたが、田中さん「未掲載の22社が正しい」で、この決め方に戻した）
 const kxNoPl = (x) => !!x && !(x.places || []).length;
-const kxIsNopl = (x) => kxNoPl(x) && kxStageOf(x) === 7;
-const kxIsOnb = (x) => kxNoPl(x) && ![7, 9].includes(kxStageOf(x));
+const kxPlIn = (x) => kxNoPl(x) && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中");
+const kxIsNopl = (x) => kxPlIn(x) && kxPubDone(x);
+const kxIsOnb = (x) => kxPlIn(x) && !kxPubDone(x);
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
