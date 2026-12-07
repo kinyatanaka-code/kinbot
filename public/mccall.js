@@ -383,7 +383,7 @@
       if (!last.length) { list.innerHTML = note(`「${esc(q.value.trim())}」に合う会社がありません。`); return; }
       list.innerHTML = last.map((r) => {
         const sub = r.open ? [r.person, r.phone, r.list] : [r.list];
-        const st = `${r.attempts ? `${r.attempts}回 かけた${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
+        const st = `${r.attempts ? `${esc(fuFreq(r.attempts, r.lastAt))}${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
         const own = r.owner === "other" ? `<span class="mcc-own other">${esc(r.ownerName || "ほかの人")}さんのリード</span>` : r.owner === "mine" ? `<span class="mcc-own mine">${OWN.mine}</span>` : "";
         const act = r.open
           ? (r.owner === "mine" ? `<button type="button" class="mcc-find-act give" data-give="${r.id}" title="このリードをほかの人に渡す（受け取る人が許可したら移ります）">${ICO.move}渡す</button>` : "")
@@ -482,6 +482,31 @@
     if (x.getTime() <= Date.now()) return dd < 0 ? `${-dd}日過ぎています` : "今日・時刻を過ぎています";
     return dd === 0 ? "今日" : dd === 1 ? "明日" : `あと${dd}日`;
   }
+  // 「N回・前回◯日前」（2026-12-07 福井さん「企業ごとの架電回数と前回架電からの経過時間」）。追いかけの一覧・検索結果で使う。
+  //   日付の切れ目で数える（freqHtml と同じ。昨日の23時は、今朝見ても「昨日」）
+  function fuFreq(n, lastAt) {
+    n = Number(n) || 0;
+    if (!n && !lastAt) return "まだかけていない";
+    let ago = "";
+    if (lastAt && !isNaN(new Date(lastAt))) {
+      const x = new Date(lastAt), d0 = new Date(); d0.setHours(0, 0, 0, 0); x.setHours(0, 0, 0, 0);
+      const dd = Math.max(0, Math.round((d0 - x) / 86400e3));
+      ago = `前回${dd === 0 ? "今日" : dd === 1 ? "昨日" : `${dd}日前`}`;
+    }
+    return [n ? `${n}回` : "", ago].filter(Boolean).join("・");
+  }
+  // 追いかけの「高」の印（2026-12-07 福井さん）。一覧の行と、架電画面の「次回の追いかけ」の横に出す小さなトグル。
+  //   付けられるのは担当の人と管理者だけ（サーバーも見る）。印は自動では消えない
+  const FLAG_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4h10l-2 4 2 4H6"/></svg>';
+  const fuHighBtn = (id, on) => `<button type="button" class="mcc-fuhigh${on ? " on" : ""}" data-fuhigh="${id}" data-on="${on ? 1 : 0}" aria-pressed="${on}" title="${on ? "追いかけの「高」の印を外す" : "追いかけで先にやる印「高」を付ける（自分で外すまで残ります）"}">${FLAG_SVG}高</button>`;
+  async function fuHighSet(id, on) {
+    try { await api(`/api/mccall/leads/${id}/fu-high`, { method: "POST", body: JSON.stringify({ on }) }); }
+    catch (e) { toast(`「高」の印を変えられませんでした：${e.message}`); return; }
+    for (const x of (S.fu && S.fu.items) || []) if (x.leadId === id) x.high = on;
+    if (S.d && S.d.lead && S.d.lead.id === id) S.d.lead.fu_high_at = on ? new Date().toISOString() : null;
+    document.querySelectorAll(`[data-fuhigh="${id}"]`).forEach((b) => { b.outerHTML = fuHighBtn(id, on); });
+    const box = $("mccFuBox"); if (box && !box.hidden) drawFollowups();   // 並び（高を先に）も付け直す
+  }
   // 音：ブラウザの中で鳴らす（ファイルもライブラリも使わない）。緊急は高い音を3回、1週間前の知らせは低い音を1回
   function fuBeep(urgent) {
     try {
@@ -532,9 +557,11 @@
     const row = (x) => `<div class="mcc-mv-row mcc-fu-row${x.overdue ? " over" : ""}">
         <div><b>${esc(x.company || "会社名なし")}</b>${x.person ? `<small>${esc(x.person)}様</small>` : ""}
           <span class="mcc-fu-when">次回 ${esc(fuWhen(x.nextAt))}・${esc(fuLeft(x.nextAt))}</span>
-          ${x.memo ? `<small>前回のメモ：${esc(x.memo)}</small>` : ""}<small>${esc(x.list)}</small></div>
-        <div class="mcc-move-btns"><button type="button" class="mcc-btn primary" data-fuopen="${x.leadId}">${x.overdue ? "いまかける" : "先に開く"}</button></div></div>`;
-    const over = items.filter((x) => x.overdue), week = items.filter((x) => !x.overdue);
+          ${x.memo ? `<small>前回のメモ：${esc(x.memo)}</small>` : ""}<small>${esc(x.list)}・${esc(fuFreq(x.attempts, x.lastAt))}</small></div>
+        <div class="mcc-move-btns">${fuHighBtn(x.leadId, x.high)}<button type="button" class="mcc-btn primary" data-fuopen="${x.leadId}">${x.overdue ? "いまかける" : "先に開く"}</button></div></div>`;
+    // 同じ段（期限切れ／1週間以内）の中で「高」を先に並べる（sort は安定なので、「高」どうし・そうでないものどうしは次回の早い順のまま）
+    const hiFirst = (a, b) => (b.high ? 1 : 0) - (a.high ? 1 : 0);
+    const over = items.filter((x) => x.overdue).sort(hiFirst), week = items.filter((x) => !x.overdue).sort(hiFirst);
     box.innerHTML = `<h4 class="over">期限切れ・まだ追いかけていない（${over.length}件）</h4>${over.map(row).join("") || '<p class="mcc-note">ありません。</p>'}
       <h4>1週間以内の追いかけ（${week.length}件）</h4>${week.map(row).join("") || '<p class="mcc-note">ありません。</p>'}
       <p class="mcc-note">自分が決めた次回の予定だけを出しています。かけて記録すると、ここから消えます。</p>`;
@@ -542,6 +569,7 @@
   }
   function fuBox() {
     const btn = $("mccFu"), box = $("mccFuBox");
+    document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-fuhigh]"); if (b) { e.stopPropagation(); fuHighSet(Number(b.dataset.fuhigh), b.dataset.on !== "1"); } });
     btn.addEventListener("click", (e) => { e.stopPropagation(); box.hidden = !box.hidden; if (!box.hidden) drawFollowups(); });
     document.addEventListener("click", (e) => { if (!e.target.closest("#mccFuWrap")) box.hidden = true; });
   }
@@ -722,12 +750,14 @@
   // 次回は中央のこの1か所だけに出す（2026-11-30 福井さん「次回が3か所に出て、日付も食い違う」）。
   //   自分たちが記録で決めた次回をいちばんに出す。BALES の次回アクションは、そのあとに誰かがもうかけている（＝済んだ・古い）ものは出さない
   //   （BALES 側で「済み」にしないまま残った 10/15 の予定が、11/26 の再架電より先に出ていた）
+  // 印を付けられる人だけにボタンを出す：管理者・担当本人（担当が空のときはサーバーが最後にかけた人かを見て断る）
+  const canFuHigh = (L) => !!(S.admin || !L.assigned_to || String(L.assigned_to).toLowerCase() === String((S.meta && S.meta.me) || "").toLowerCase());
   function nxSummaryHtml(d) {
     if (!d || d.blind) return "";
     const L = d.lead || {};
     if (L.next_why === "記録した人が決めた時刻" && L.next_at) {
       const late = Date.parse(L.next_at) <= Date.now(), soon = Date.parse(L.next_at) - Date.now() <= 7 * 86400e3;
-      return `<div class="mcc-sum-nx${late ? " over" : soon ? " soon" : ""}"><small>次回の追いかけ</small>${esc(fuWhen(L.next_at))}・${esc(fuLeft(L.next_at))}</div>`;
+      return `<div class="mcc-sum-nx${late ? " over" : soon ? " soon" : ""}"><small>次回の追いかけ</small>${esc(fuWhen(L.next_at))}・${esc(fuLeft(L.next_at))}${canFuHigh(L) ? fuHighBtn(L.id, !!L.fu_high_at) : ""}</div>`;
     }
     const lastCall = Math.max(0, ...(d.timeline || []).filter(isCallTl).map((t) => new Date(t.at).getTime()));
     let nx = balesNext(L.data || {});
@@ -811,7 +841,7 @@
       const st = o.stage.replace(/^\d+[:：]\s*/, "");
       const end = lost ? `失注${o.close ? ` ${esc(day(o.close))}` : ""}` : won ? `受注${o.close ? ` ${esc(day(o.close))}` : ""}` : esc(st || "進行中");
       return `<div class="mcc-opp ${lost ? "lost" : won ? "won" : ""}">
-        <div class="mcc-opp-h"><span>商談 ${o.date ? esc(day(o.date)) : "日付不明"}</span><b>→ ${end}</b>${o.owner && !isId(o.owner) ? `<small>${esc(o.owner)}</small>` : ""}</div>
+        <div class="mcc-opp-h"><span>商談 ${o.date ? esc(day(o.date)) : "日付不明"}</span><b>→ ${end}</b>${o.owner && !isId(o.owner) ? `<small>${esc(o.owner)}${o.biz ? `<span class="mcc-biz ${o.biz === "DOC" ? "doc" : "mo"}" title="${o.biz === "DOC" ? "DOC 事業部の商談（所有者のメンバー管理の事業）" : "MO 事業部の商談（所有者のメンバー管理の事業）"}">${o.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}</small>` : ""}</div>
         ${o.lost ? `<div class="mcc-gl-lost"><small>失注理由</small>${esc(o.lost)}</div>` : lost ? '<div class="mcc-gl-lost"><small>失注理由</small>SF に書かれていません</div>' : ""}
         ${o.detail ? `<p class="mcc-opp-d">${esc(o.detail)}</p>` : ""}</div>`;
     }).join("");
