@@ -126,7 +126,7 @@ export function aggregateAna(rows, defs, member = "", focus = "n") {
       for (const x of rest) for (const f of Object.keys(z())) o[f] += x[f]; items = [...items.slice(0, top), o]; }
     return { k: c.k, no: c.no, label: c.label, multi: c.multi, items };
   });
-  return { total, focus: fk, members: [...memMap.values()].sort((a, b) => b.n - a.n), cuts };
+  return { total, focus: fk, members: [...memMap.values()].sort((a, b) => b.called - a.called || b.n - a.n), cuts };
 }
 
 // 控え：同じ日を何人が開いても、DB に聞くのは今日なら1分・過去の日なら15分に1回（同時に来た頼みは1本の答えを待つ）

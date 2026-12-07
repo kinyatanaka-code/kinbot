@@ -55,9 +55,13 @@
       <span>${lbl}${f === focus ? '<em class="ta-on">下に表示中</em>' : ""}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</button>`;
     // メンバーごとの表：押すとその人で絞る。かけた率（リストからかけた÷割り振り）の帯で、だれの分が残っているかを見る。
     //   その日に今日かけるリストが無かった人（リスト外だけ）は、かけた率を「—」にする
-    const memRow = (m) => { const r = pct(m.lc, m.n); return `<tr class="${m.who === member ? "on" : ""}" data-tamem="${esc(m.who)}" tabindex="0" title="押すと、${esc(m.who)} さんの分で切り口を見ます">
-      <th>${esc(m.who)}</th><td>${nf(m.n)}</td><td>${nf(m.lc)}</td><td>${m.n ? `<span class="ta-rt"><span class="ta-bar"><i style="width:${Math.min(100, r)}%"></i></span><b>${r}%</b></span>` : '<span class="mc-note">—</span>'}</td>
-      <td>${nf(m.out)}</td><td>${nf(m.person)}</td><td>${nf(m.apo)}</td><td>${nf(m.calls)}</td></tr>`; };
+    //   主は「かけた会社」（リスト＋リスト外）。リストから外れた会社もかけた会社に入るので、リストの作り直しで数が低く見えない（2026-12-07 福井さん）。
+    //   帯は、メンバーの中でいちばん多い人を100%にした長さ。割り振り・リストからかけた・かけた率は、右に小さく出す
+    const maxCalled = Math.max(1, ...(d.members || []).map((x) => x.called || 0));
+    const memRow = (m) => { const r = pct(m.lc, m.n); return `<tr class="${m.who === member ? "on" : ""}" data-tamem="${esc(m.who)}" tabindex="0" title="押すと、${esc(m.who)} さんの分で切り口を見ます\n${esc(tip(m))}">
+      <th>${esc(m.who)}</th><td><span class="ta-rt"><span class="ta-bar"><i style="width:${Math.round((m.called || 0) / maxCalled * 100)}%"></i></span><b>${nf(m.called)}</b></span></td>
+      <td>${nf(m.lc)}</td><td>${nf(m.out)}</td><td>${nf(m.n)}</td><td>${m.n ? `${r}%` : '<span class="mc-note">—</span>'}</td>
+      <td>${nf(m.person)}</td><td>${nf(m.apo)}</td><td>${nf(m.calls)}</td></tr>`; };
     //   割り振った会社（focus＝n）はいままでどおり「割り振り・かけた・かけた率」。
     //   ほかを押したときは「その会社の数・割合（押した数のうち）・その値の率」。帯は会社の数の長さ
     const card = (c) => {
@@ -86,7 +90,7 @@
         <p class="ta-note">かけた＝その日（0〜24時）に MOCHICALL でだれかが1回以上かけた会社。今日かけるリストの外でかけた会社（掛け直し・追いかけ・リストを作り直して外れた会社・リストが無い人がかけた会社）も<b>リスト外</b>として、かけた・担当者接続・アポに入れます（割り振り・かけた率・かけ残しはリストの中だけ）。リスト外はかけた人の分です。切り口の値は<b>いまの値</b>です（その日の値は残っていないため）。かけると値が書き換わる切り口（${esc((d.skipped || []).join("・"))}）は外し、ステージは取り込んだときの値だけで見ます。${T.nolead ? `MOCHICALL のリードに結びつかない ${nf(T.nolead)}件は、件数には入れ、切り口には入れていません。` : ""}</p>
       </div>
       <div class="ct-box ta-mem"><div class="ct-gh" style="margin-top:0"><h4>メンバーごと</h4><span class="mc-note">押すと、その人の分で下の切り口を見ます${member ? `　<button type="button" class="bl-lc-sub" data-taall>全員に戻す</button>` : ""}</span></div>
-        <div class="ta-tblw"><table class="ta-tbl"><thead><tr><th>メンバー</th><th>割り振り</th><th>リストからかけた</th><th>かけた率</th><th>リスト外でかけた</th><th>担当者接続</th><th>アポ</th><th>架電数</th></tr></thead><tbody>${mems.map(memRow).join("")}</tbody></table></div></div>
+        <div class="ta-tblw"><table class="ta-tbl"><thead><tr><th>メンバー</th><th>かけた会社</th><th>うちリストから</th><th>うちリスト外</th><th>割り振り</th><th>リストのかけた率</th><th>担当者接続</th><th>アポ</th><th>架電数</th></tr></thead><tbody>${mems.map(memRow).join("")}</tbody></table></div></div>
       <div class="ct-gh ta-gh" data-tacuts><h4>切り口ごと・${esc(F.lbl)}${member ? `（${esc(member)}）` : ""}</h4><div class="ta-chips" role="group" aria-label="どの会社の属性を見るか">${chips}</div></div>
       <p class="ta-note ta-leg">${legend}</p>
       <div class="ct-board">${(d.cuts || []).map(card).join("")}</div>`;
