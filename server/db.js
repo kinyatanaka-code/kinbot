@@ -805,6 +805,9 @@ export async function initDb() {
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS excluded_reason TEXT;`);         // 除外理由（死番/候補者専用番号等）
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS block_reception BOOLEAN NOT NULL DEFAULT false;`); // 受付ブロック（死番とは別）
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS consecutive_absent INT NOT NULL DEFAULT 0;`); // 連続不通回数
+  //   一度でもジャッジ（営業フォロー）にした印（2026-12-07 田中さん「ジャッジにしていた場合はどんな架電ステータスでも他の人にうつさないで」）。
+  //   あとで断り・不在・不通になってステージが変わっても、この印があるリードは他の人へ移さず、リサイクルにもしない
+  await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS judged_at TIMESTAMPTZ;`);
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS absent_rank TEXT;`);        // 担当者不在ランク A/B/C
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS absent_rank_at TIMESTAMPTZ;`); // そのランクを付けた日時（リサイクル移動の起点）
   await sq(`ALTER TABLE call_targets ADD COLUMN IF NOT EXISTS employees INT;`);        // 従業員数（kincall内・SF非連動）
@@ -4382,13 +4385,13 @@ export async function redistributeListTargets(listId, plan, { onlyPending = true
   const where = onlyPending ? "AND done = false" : "";
   // Salesforceで「ジャッジ」（リード状況＝stageに「ジャッジ」を含む）のリードは、既定では別担当に割り振らない。
   // includeJudge=true のときは、ジャッジも含めて割り振る（画面で選べる）。
-  const judgeFilter = includeJudge ? "" : "AND COALESCE(stage,'') NOT ILIKE '%ジャッジ%'";
+  const judgeFilter = includeJudge ? "" : "AND COALESCE(stage,'') NOT ILIKE '%ジャッジ%' AND judged_at IS NULL";
   const { rows } = await pool.query(
     `SELECT id FROM call_targets WHERE list_id = $1 ${where} ${judgeFilter}`, [listId]);
   let judgeKept = 0;
   if (!includeJudge) {
     const { rows: jr } = await pool.query(
-      `SELECT count(*)::int AS n FROM call_targets WHERE list_id = $1 ${where} AND COALESCE(stage,'') ILIKE '%ジャッジ%'`, [listId]);
+      `SELECT count(*)::int AS n FROM call_targets WHERE list_id = $1 ${where} AND (COALESCE(stage,'') ILIKE '%ジャッジ%' OR judged_at IS NOT NULL)`, [listId]);
     judgeKept = jr[0] ? jr[0].n : 0;
   }
   const ids = rows.map((r) => r.id);
@@ -6022,6 +6025,8 @@ export async function setCallTargetStatus(id, { stage, status } = {}) {
   if (stage !== undefined) { vals.push(String(stage || "").slice(0, 60)); sets.push(`stage = $${vals.length}`); }
   if (status !== undefined) { vals.push(String(status || "").slice(0, 120)); sets.push(`status = $${vals.length}`); }
   if (!sets.length) return null;
+  //   ジャッジ・営業フォローにしたら、一度ジャッジにした印を付ける（消さない）
+  if (/ジャッジ|営業フォロー/.test(`${stage || ""} ${status || ""}`)) sets.push(`judged_at = COALESCE(judged_at, now())`);
   try {
     const { rows } = await pool.query(
       `UPDATE call_targets SET ${sets.join(", ")} WHERE id = $1 RETURNING *`, vals);
@@ -10021,6 +10026,21 @@ export async function groupPeersForTarget(id) {
     return rows.map((r) => r.em).filter(Boolean);
   } catch (e) { console.error("[db] groupPeersForTarget", e.message); return []; }
 }
+// 一度ジャッジにした印を、まだ付いていないリードに付ける（SF のステージがジャッジ・前の架電で営業フォロー・ナーチャリングに入ったことがある）
+//   full：前の架電の記録（営業フォロー）からも拾う（重いので最初の1回だけ。あとは今のステージ・最終ステータスだけ見る）
+export async function markJudgedTargets({ full = false } = {}) {
+  if (!pool) return 0;
+  try {
+    const r = full
+      ? await pool.query(`UPDATE call_targets t SET judged_at = COALESCE(j.at, now())
+          FROM (SELECT target_id, min(at) AS at FROM call_logs WHERE result ~ '営業フォロー|ジャッジ' AND target_id IS NOT NULL GROUP BY 1) j
+         WHERE t.id = j.target_id AND t.judged_at IS NULL`)
+      : await pool.query(`UPDATE call_targets t SET judged_at = now()
+         WHERE t.judged_at IS NULL AND ( COALESCE(t.stage,'') ~ 'ジャッジ|営業フォロー' OR COALESCE(t.status,'') ~ 'ジャッジ|営業フォロー' OR t.nurture_from_id IS NOT NULL )`);
+    if (r.rowCount) console.log(`[kincall] 一度ジャッジにした印を ${r.rowCount}件に付けました`);
+    return r.rowCount;
+  } catch (e) { console.error("[db] markJudgedTargets", e.message); return 0; }
+}
 // リサイクル移動の対象：担当者不在ランクCのみ（1ヶ月経過）。A・Bは移動しない。ナーチャリングに入っているものは移動しない。
 export async function listRankRecycleDue() {
   if (!pool) return [];
@@ -10030,6 +10050,7 @@ export async function listRankRecycleDue() {
          FROM call_targets t JOIN call_lists l ON l.id = t.list_id
         WHERE t.done = false AND t.absent_rank = 'C' AND t.absent_rank_at IS NOT NULL
           AND t.absent_rank_at <= now() - INTERVAL '1 month'
+          AND t.judged_at IS NULL   -- 一度ジャッジにしたリードは、不在が続いても他の人へ回さない（2026-12-07）
           AND COALESCE(l.kind,'') <> 'nurture' AND l.name NOT LIKE '【ナーチャリング】%'
           AND NOT EXISTS (SELECT 1 FROM call_list_groups pg WHERE pg.id = l.group_id AND pg.name LIKE '%過去失注%')
         LIMIT 500`);
@@ -12483,7 +12504,7 @@ export async function mergeCallListInto(srcId, dstId, { keepJudge = true } = {})
   if (!pool) return { moved: 0 };
   const s = parseInt(srcId, 10), d = parseInt(dstId, 10);
   if (!s || !d || s === d) throw new Error("リストが正しくありません");
-  const cond = keepJudge ? `AND NOT (${NURTURE_WHERE})` : "";
+  const cond = keepJudge ? `AND NOT (${NURTURE_WHERE}) AND t.judged_at IS NULL` : "";
   const r = await pool.query(`UPDATE call_targets t SET list_id = $2, assigned_to = NULL WHERE t.list_id = $1 ${cond}`, [s, d]);
   const left = (await pool.query(`SELECT count(*)::int AS n FROM call_targets WHERE list_id = $1`, [s])).rows[0].n;
   return { moved: r.rowCount, left };
@@ -12502,7 +12523,7 @@ export async function setCallListsOrder(ids = []) {
 // ===== グループのリードを、メンバーのリスト（「グループ名 - 名前」）に配る（2026-11-08 田中さん）=====
 //   poolIds：配る前のリスト（人の名前が付いていない元のリスト）。filters：size（all|lt50|100_500|gt500）・lastDays（0|7|30）・stages（new|absent|reception）
 function _distWhere(filters = {}) {
-  const w = [`NOT (${NURTURE_WHERE})`, `COALESCE(t.stage,'') !~ 'ユーザー|失注|アーカイブ|リサイクル|ジャッジ|営業フォロー'`, `COALESCE(t.status,'') !~ '営業フォロー|アポ獲得|使われて|現在使わ|現アナ|欠番|不通'`];
+  const w = [`NOT (${NURTURE_WHERE})`, `t.judged_at IS NULL`, `COALESCE(t.stage,'') !~ 'ユーザー|失注|アーカイブ|リサイクル|ジャッジ|営業フォロー'`, `COALESCE(t.status,'') !~ '営業フォロー|アポ獲得|使われて|現在使わ|現アナ|欠番|不通'`];
   const sz = String(filters.size || "all");
   const EMP = `NULLIF(regexp_replace(COALESCE(t.employees::text,''), '[^0-9]', '', 'g'), '')::bigint`;   // 従業員数（文字で入っていても数に）
   if (sz === "lt50") w.push(`${EMP} BETWEEN 1 AND 49`);
@@ -12556,10 +12577,10 @@ export async function moveRecycleCToCold() {
   let l = (await pool.query(`SELECT id FROM call_lists WHERE name = 'コールドリスト' AND group_id = $1 ORDER BY id LIMIT 1`, [g.id])).rows[0];
   if (!l) l = (await pool.query(`INSERT INTO call_lists (name, owner, note, created_by, group_id) VALUES ('コールドリスト', NULL, 'リサイクルで温度Cになったリード（自動）', 'kincall', $1) RETURNING id`, [g.id])).rows[0];
   const r = await pool.query(`UPDATE call_targets SET list_id = $1, stage = 'コールド', assigned_to = NULL
-      WHERE COALESCE(stage,'') ILIKE '%リサイクル%' AND upper(COALESCE(temperature,'')) = 'C' AND list_id IS DISTINCT FROM $1`, [l.id]);
+      WHERE COALESCE(stage,'') ILIKE '%リサイクル%' AND upper(COALESCE(temperature,'')) = 'C' AND list_id IS DISTINCT FROM $1 AND judged_at IS NULL`, [l.id]);
   // 「当分架電しない」（次にかける日が150日より先）もコールドへ（2026-11-09 田中さん）。ジャッジ・営業フォローは除く
   const r2 = await pool.query(`UPDATE call_targets t SET list_id = $1, stage = 'コールド', assigned_to = NULL
-      WHERE t.next_call_at > now() + interval '150 days' AND t.list_id IS DISTINCT FROM $1 AND NOT (${NURTURE_WHERE})`, [l.id]);
+      WHERE t.next_call_at > now() + interval '150 days' AND t.list_id IS DISTINCT FROM $1 AND NOT (${NURTURE_WHERE}) AND t.judged_at IS NULL`, [l.id]);
   return { moved: r.rowCount + r2.rowCount, recycleC: r.rowCount, hold: r2.rowCount, listId: l.id, groupId: g.id };
 }
 
