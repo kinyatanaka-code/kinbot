@@ -627,9 +627,13 @@
   //   値の右に出どころを小さく出し、マウスを乗せるとくわしい出どころと日付が出る。どこにも無い項目は「未取得」とまとめる（それらしい値で埋めない）
   const FACT_BY = { human: "人", src: "元データ", call: "架電", media: "マイナビ", web: "Web", research: "企業調査", guess: "推定", calc: "" };
   // 固定電話は札を出さない（2026-12-07 現場の声「初心者がとっつきにくい」）。判定は server/mcfacts.js のまま、画面に出すところだけで外す
-  function factsHtml(f) {
+  function factsHtml(f, up) {
     if (!f || !Array.isArray(f.items)) return "";
-    const items = f.items.filter((x) => !(x.k === "phoneKind" && x.v === "固定電話"));
+    // 上の企業調査（事業・従業員・所在地・設立）とマイナビ・ヒアリング情報（採用人数・業種）に同じ値があるものは、ここでは出さない（上のほうを残す）
+    const r = (up && up.r) || {}, m = (up && up.m) || null; const hireUp = [m && m.plannedHires, ...((up && up.sfv) || []).filter(([k]) => k === "採用人数").map(([, v]) => v)].filter(Boolean);
+    const dupUp = (x) => !!x.v && ((x.k === "employees" && r.employees && dupNum(x.v, r.employees)) || (x.k === "location" && r.location && dupSame(x.v, r.location)) || (x.k === "founded" && r.founded && dupSame(x.v, r.founded))
+      || (x.k === "gyoshu" && m && m.industry && dupSame(x.v, m.industry)) || (x.k === "hires" && hireUp.some((u) => dupNum(x.v, u))));
+    const items = f.items.filter((x) => !(x.k === "phoneKind" && x.v === "固定電話") && !dupUp(x));
     const have = items.filter((x) => x.v), none = items.filter((x) => !x.v);
     const tip = (x) => `${x.src || ""}${x.at ? `（${day(x.at)}）` : ""}${x.note ? `／${x.note}` : ""}`;
     // たたんで出す（2026-12-06 オーナー決定「左の列のはみ出しを直す」）。押すと開き、開いた・閉じたは覚えておく（毎回開き直さなくてよいように）
@@ -674,20 +678,22 @@
       facts.length ? `<div class="mcc-gl-facts">${facts.map(([k, v]) => `<span><small>${esc(k)}</small>${esc(v)}</span>`).join("")}</div>` : ""];
   }
   function glanceHtml(d) {
-    const g = d.glance || {};
+    const g = d.glance || {}; const up = leftUpper(d);
     const row = (lbl, x, ask) => { x = x || {}; const h = x.hit; const st = (x.kb && x.kb.length) || (x.sf && x.sf.length) || (h && h.st === "あり") ? "ok" : h && h.st === "なし" ? "no" : "yet";
-      const body = [x.kb && x.kb.length ? `<div><small>架電で聞いた${x.by ? ` ${esc(day(x.by.at))} ${esc(x.by.who)}` : ""}</small>${x.kb.map(([k, v]) => k === "採用ニーズ" || k === "検討時期" ? esc(v) : `${esc(k.replace("説明会・面接の参加人数", "説明会・面接の参加"))} ${esc(v)}`).join("／")}</div>` : "", ...(x.dig ? digHtml(x.sf) : (x.sf || []).map(([k, v]) => `<div><small>SF ${esc(k)}</small>${esc(v)}</div>`)),
+      const body = [x.kb && x.kb.length ? `<div><small>架電で聞いた${x.by ? ` ${esc(day(x.by.at))} ${esc(x.by.who)}` : ""}</small>${x.kb.map(([k, v]) => k === "採用ニーズ" || k === "検討時期" ? esc(v) : `${esc(k.replace("説明会・面接の参加人数", "説明会・面接の参加"))} ${esc(v)}`).join("／")}</div>` : "", ...(x.dig ? digHtml((x.sf || []).filter(([k, v]) => !(k === "失注理由" && up.lost.some((u) => dupText(v, u))))) : (x.sf || []).map(([k, v]) => `<div><small>SF ${esc(k)}</small>${esc(v)}</div>`)),
         h ? `<div><small>${esc(h.src)}${h.at ? ` ${esc(day(h.at))}` : ""}${h.who ? ` ${esc(h.who)}` : ""}${h.st === "なし" ? "（無いと言われた）" : ""}</small>「${esc(h.why)}」</div>` : ""].join("");
       return `<div class="mcc-gl-row ${st}"><b>${lbl}</b><div>${body || `<span class="mcc-gl-yet" title="まだ聞けていません。${ask}">未確認｜${ask}</span>`}</div></div>`; };
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
     return `<div class="mcc-glance"><h3>最新のヒアリング情報</h3>
       ${row("採用ニーズ", g.need, "困りごと・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
-      ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats)}</div>`;
+      ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats, up.sfv)}</div>`;
   }
   // 利用ATS（2026-11-30 福井さん）：SF の利用中ATS があればそれ、無ければ公式サイトからの推定（server/mcats.js）。
   //   推定は「ATS の画面に新卒の証拠があった」「応募の受け方から ATS が無いと言い切れた」ときだけ値が出る。分からない会社は行ごと出さない
-  function atsHtml(a) {
+  function atsHtml(a, upSf) {
     if (!a || !a.value) return "";
+    // 採用ニーズの行にすでに「利用中ATS」として同じ値が出ているときは、ここでは出さない（上のほうを残す）
+    if (a.sf && (upSf || []).some(([k, v]) => /ATS/.test(k) && dupSame(v, a.value))) return "";
     if (a.sf) return `<div class="mcc-gl-row ok"><b>利用ATS</b><div><small>SF の利用中ATS</small>${esc(a.value)}</div></div>`;
     return `<div class="mcc-gl-row ${a.none ? "no" : "ok"}"><b>利用ATS</b><div><small>公式サイトから推定${a.at ? `（${esc(day(a.at))}）` : ""}${a.evidence ? ` <a href="${esc(a.evidence)}" target="_blank" rel="noopener">根拠を開く</a>` : ""}</small>${esc(a.value)}${a.vendor && a.vendor !== a.value ? `（${esc(a.vendor)}）` : ""}<span class="mcc-gl-yet">　推定です。話せたら確かめてください</span></div></div>`;
   }
@@ -777,12 +783,34 @@
       : (L.next_why && L.next_why !== "記録した人が決めた時刻" && L.next_why !== "BALES で入れていた次のコールの予定" ? L.next_why : "");
     return text ? `<div class="mcc-sum-nx"><small>次回</small>${esc(text)}</div>` : "";
   }
+  // 左の列で同じ値が2か所に出ないようにする（2026-12-07 現場の声「情報の被りがある。重複をはじく」）。
+  //   先に目に入る上のほうを残し、下のほうを出さない。空白・全角半角・「株式会社」などの違いはそろえてから比べ、値が違うときは両方残す。
+  //   たたんだ欄（会社の項目・BALES）の中にしかない値は消さない（上に同じ値が無ければ残る）
+  const dupNz = (v) => String(v == null ? "" : v).normalize("NFKC").toLowerCase().replace(/株式会社|有限会社|合同会社|\(株\)|\(有\)/g, "").replace(/[\s,、.。・\/:\-\(\)「」『』]/g, "").replace(/(様|さん|殿|御中)$/, "");
+  const dupSame = (a, b) => { const x = dupNz(a), y = dupNz(b); return !!x && x === y; };
+  // 長い文（失注理由など）は、片方がもう片方をそっくり含むときも同じとみなす（短い値では誤ってはじかないよう8文字以上だけ）
+  const dupText = (a, b) => { const x = dupNz(a), y = dupNz(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 8 && (x.includes(y) || y.includes(x)))); };
+  // 数（従業員数・人数）は「1,200名」と「1200人」を同じとみなす。数が複数あるときは全部そろったときだけ
+  const dupNum = (a, b) => { const f = (v) => (String(v == null ? "" : v).normalize("NFKC").replace(/,/g, "").match(/\d+(\.\d+)?/g) || []).join("-"); const x = f(a), y = f(b); return !!x && x === y; };
+  // 上に出している値を集める（glance の SF 行・過去の商談の失注理由・企業調査・マイナビ・採用ニーズの数字）
+  function leftUpper(d) {
+    const g = d.glance || {}; const sfv = []; for (const x of [g.need, g.when]) if (x && Array.isArray(x.sf)) for (const [k, v] of x.sf) sfv.push([k, v]);
+    const opps = (d.sf && Array.isArray(d.sf.opps) ? d.sf.opps : []).filter((o) => o.date || o.stage).slice(0, 3);
+    const r = d.lead.research && d.lead.research.status !== "error" ? d.lead.research : null;
+    const m = d.mynavi && d.mynavi.status === "listed" ? d.mynavi : null;
+    return { sfv, lost: opps.map((o) => o.lost).filter(Boolean), r, m };
+  }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
     const sf = d.sf && d.sf.lead ? d.sf.lead : null; const sum = d.sf && d.sf.sum;
+    const up = leftUpper(d); const T0 = S.lst && S.lst.leadId === L.id ? S.lst : null;
     // SF の ID（006…・005… の英数字の並び）は人が読めないので出さない（2026-11-30 福井さん「失注商談の所有者が 0052r… と出る」）
     const isSfId = (v) => /^[0-9a-zA-Z]{15}([0-9a-zA-Z]{3})?$/.test(String(v).trim()) && /\d/.test(v) && /[a-zA-Z]/.test(v);
-    const sfRows = sf ? Object.entries(sf).filter(([k, v]) => v && !isSfId(v) && !["id", "name", "company", "created", "converted"].includes(k) && /status|owner|失注|課題|検討|更新|利用|現状/i.test(k)).slice(0, 8) : [];
+    const sfRows = sf ? Object.entries(sf).filter(([k, v]) => v && !isSfId(v) && !["id", "name", "company", "created", "converted"].includes(k) && /status|owner|失注|課題|検討|更新|利用|現状/i.test(k))
+      // 上の「リードの状況」の選び欄と同じ値の「リードの状態」、上のヒアリング情報・過去の商談と同じ文は出さない
+      .filter(([k, v]) => !(k === "status" && T0 && !T0.err && T0.options.length && (dupSame(v, T0.current) || (T0.options.find((o) => o.value === T0.current) || {}).label === v)))
+      .filter(([, v]) => !up.sfv.some(([, u]) => dupText(v, u)) && !up.lost.some((u) => dupText(v, u)))
+      .slice(0, 8) : [];
     const kv = (o) => o.length ? `<dl class="mcc-kv">${o.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
     const nk = { status: "リードの状態", owner: "SF の所有者" };
     // 次回アクションは中央の「次回」だけに出す（左にも出すと、古い予定と新しい予定が並んで迷う）
@@ -795,7 +823,10 @@
     //   BALES のリードは上の札（balesBadge）に最終架電結果と日付が出るので、欄の中には重ねて出さない（2026-12-06 オーナー決定「左の BALES の欄もたたむ」）
     const onBadge = L.src === "bales";
     const bales = [["最終架電結果", !d.blind && !onBadge ? data.callResult : ""], ["最終架電", !d.blind && !onBadge && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
-      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v);
+      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v)
+      // 業種は上の会社の項目・マイナビと同じ値なら出さない。所有者は上の「SF の所有者」と同じ名前なら出さない
+      .filter(([k, v]) => !(k === "業種" && ((up.m && dupSame(v, up.m.industry)) || ((d.facts && d.facts.items) || []).some((x) => x.k === "gyoshu" && dupSame(v, x.v)))))
+      .filter(([k, v]) => !(k === "所有者" && sfRows.some(([sk, sv]) => sk === "owner" && dupSame(v, sv))));
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
@@ -809,9 +840,9 @@
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
-      ${contactsHtml(L.info, d)}
+      ${contactsHtml(L.info, d, g.name || L.person)}
       ${glanceHtml(d)}
-      ${factsHtml(d.facts)}
+      ${factsHtml(d.facts, up)}
       ${d.phones.length > 1 || (d.phones[0] && d.phones[0].invalid) ? `<h3>電話番号（押すと発信）</h3>
       ${d.phones.map((p, i) => `<a class="mcc-phone ${p.invalid ? "bad" : ""} ${digits(p.number) === digits(S.f && S.f.phone) ? "cur" : ""}" href="${callHref(p.number)}" data-ph="${esc(p.number)}">
         ${i === 0 ? '<span class="mcc-key" aria-hidden="true">C</span>' : ""}<span class="n"><b>${esc(p.number)}</b><small>${esc(p.label)}${p.lastAt ? `・前回 ${esc(p.last)} ${esc(p.lastAt)}` : ""}</small></span>
@@ -1009,11 +1040,13 @@
   // MOCHICALL で足した担当者とメール（2026-11-18 福井さん「会社・担当者情報の編集と複数番号」）
   //   メールは MOCHICALL で直した値だけでなく、SF のリードの今の Email・BALES/DOC/CSV の中身も出す（サーバーの mcmail.js で集めた d.mails。
   //   2026-11-24 浦田空調工業：SF にメールがあるのに出ていなかった）。どこから来たメールかを横に添える。足した担当者のメールは名前の横に出す
-  function contactsHtml(info, d = {}) {
+  function contactsHtml(info, d = {}, top = "") {
     const I = info || {}; const cs = I.contacts || [];
     const ms = (d.mails || []).filter((m) => m.src !== "contact");
+    // 上の担当者名と同じ名前は繰り返さない（肩書き・メールが付いているときは、それだけ出す）。上のメール欄と同じアドレスも出さない
+    const cOk = (c) => !(dupSame(c.name, top) && !c.role && !c.email);
     if (!cs.length && !ms.length && !d.mailErr && !I.web && !I.corp) return "";
-    return `<div class="mcc-contacts">${ms.map((m) => `<div><small>メール</small>${esc(m.addr)}<span>${esc(m.label)}</span></div>`).join("")}${d.mailErr && !ms.some((m) => m.src === "sf") ? `<div style="color:var(--c-warn)"><small>メール</small>${esc(d.mailErr)}</div>` : ""}${I.web ? `<div><small>Web</small><a href="${esc(/^https?:/i.test(I.web) ? I.web : `https://${I.web}`)}" target="_blank" rel="noopener">${esc(I.web)}</a></div>` : ""}${I.corp ? `<div><small>法人番号</small>${esc(I.corp)}</div>` : ""}${cs.map((c) => `<div><b>${esc(c.name || "名前なし")}</b>${c.role ? `<small>${esc(c.role)}</small>` : ""}${c.email ? `<span>${esc(c.email)}</span>` : ""}</div>`).join("")}</div>`;
+    return `<div class="mcc-contacts">${ms.map((m) => `<div><small>メール</small>${esc(m.addr)}<span>${esc(m.label)}</span></div>`).join("")}${d.mailErr && !ms.some((m) => m.src === "sf") ? `<div style="color:var(--c-warn)"><small>メール</small>${esc(d.mailErr)}</div>` : ""}${I.web ? `<div><small>Web</small><a href="${esc(/^https?:/i.test(I.web) ? I.web : `https://${I.web}`)}" target="_blank" rel="noopener">${esc(I.web)}</a></div>` : ""}${I.corp ? `<div><small>法人番号</small>${esc(I.corp)}</div>` : ""}${cs.map((c) => ({ ...c, email: c.email && ms.some((m) => dupSame(m.addr, c.email)) ? "" : c.email })).filter(cOk).map((c) => `<div>${dupSame(c.name, top) ? "" : `<b>${esc(c.name || "名前なし")}</b>`}${c.role ? `<small>${esc(c.role)}</small>` : ""}${c.email ? `<span>${esc(c.email)}</span>` : ""}</div>`).join("")}</div>`;
   }
   // 会社・担当者の情報を直す。番号と担当者は行を足して増やせる（BALES と同じく1社に何人・何本でも持てるように）
   function editDialog() {
