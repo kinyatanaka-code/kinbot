@@ -224,6 +224,10 @@ export function readInputs({ hearing = null, gate = null, reason = "", outcome =
     }
   }
   { const m = nfkc(h.mail).trim(); if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(m) && !OWN_MAIL.test(m)) add("Email", m.toLowerCase(), "hearing", "ヒアリング：担当者メール", sure); }
+  // 担当者の電話（2026-12-07 福井さん「アポとった採用担当者が SF リードの担当者になるように」）：氏名・メールは書いていたが、
+  //   アポの必須で聞いた電話（直通・携帯）だけ SF に書いていなかった。携帯なら「携帯」、それ以外は「電話2（直通）」へ。
+  //   人の項目なので、SF が空のときだけ埋める（sure にしない＝人が入れた別の番号は上書きしない）。会社の代表番号と同じなら planFills が「同じ」にする
+  if (h.tel) { const c = phoneCand(h.tel, "hearing", "ヒアリング：担当者電話"); if (c) add(c.api, c.value, c.src, c.why); }
   if (MONTHS.includes(h.when)) add("Start_Considering_Date__c", h.when, "hearing", "ヒアリング：検討時期");
   { const b = hiresBucket(h.target); if (b) add("Number_of_hires__c", b, "hearing", `ヒアリング：採用目標 ${h.target}名`); }
   if (h.need) add("Client_Issue__c", String(h.need).trim(), "hearing", "ヒアリング：採用ニーズ");
