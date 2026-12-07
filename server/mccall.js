@@ -3902,6 +3902,23 @@ export function registerMcCall(app, deps) {
       if (!owner && bm) { msg += "（今日かけるリスト：BALES の所有者の名前と合わないため出ません。下の「名簿とメール」でこの人の行にメールを登録するか、BALES の所有者の名前をそろえてください）"; if (level === "ok") level = "warn"; }
       items.push({ ...p, intern, ...n, owner, level, msg });
     }
+    // 今日の分の内訳（リードソース別）（2026-12-07 福井さん「各メンバーの今日の200が、どこからのリードが何件か、帯で比率が一目で分かるように」）。
+    //   式は切り口「リードソース」（mccuts.js の srcSql）と同じ（元のデータのリードソース → 取り込んだリストのリード元 → 取り込み元）。画面ごとに名前が食い違わないように。
+    //   かけ終わった会社も含めて数える（「今日の200の顔ぶれ」を見るため。残りだけにすると、かけるほど比率が変わってしまう）。
+    //   人ごとに数えると重いので、全員分を1回で読む。名前が多い人は上位12個と「そのほか」にまとめる（帯は小さいので、細かすぎると読めない）
+    const inToday = items.filter((x) => x.today && x.today.inCall && x.email);
+    if (tid && inToday.length) {
+      const srcQ = `COALESCE(NULLIF(c.seg->>'source',''), (SELECT NULLIF(x.lead_source,'') FROM mc_call_lists x WHERE x.id = c.list_id), '取り込み元：' || (${SEG_DIMS.origin.sql}))`;
+      const sr = (await P().query(`SELECT c.assigned_to AS e, ${srcQ} AS v, count(*) AS n FROM mc_call_leads c
+        WHERE c.list_id = $1 AND c.assigned_to = ANY($2) AND c.today_day = $3 AND c.dup_of IS NULL GROUP BY 1, 2 ORDER BY 3 DESC, 2`, [tid, inToday.map((x) => x.email), day]).catch(() => ({ rows: [] }))).rows;
+      const by = new Map();
+      for (const r of sr) { const a = by.get(r.e) || []; a.push({ v: String(r.v || "（不明）"), n: +r.n }); by.set(r.e, a); }
+      for (const x of inToday) {
+        const a = by.get(x.email) || [];
+        const top = a.slice(0, 12), rest = a.slice(12).reduce((t, y) => t + y.n, 0);
+        x.today.srcs = rest ? [...top, { v: "そのほか", n: rest }] : top;
+      }
+    }
     // BALES の所有者のうち、だれにも結びつかない名前（今日かけるリストを作っても、だれの「かける」にも出ない）
     let orphans = [];
     if (bm) {

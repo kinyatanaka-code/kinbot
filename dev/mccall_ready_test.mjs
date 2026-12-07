@@ -169,6 +169,37 @@ await t("readiness：今日の分の内訳（audit）の「いまかけられる
     assert.match(x.msg, /出ない内訳：.*本人が飛ばした 1/);
   } finally { await q(`DELETE FROM mc_call_skips WHERE lead_id = ANY($1)`, [ids]); await q(`UPDATE mc_call_leads SET last_at = NULL WHERE id = ANY($1)`, [ids]); MQ = await call(MORI, "GET", "/api/mccall/queue"); }
 });
+await t("readiness：今日の分の内訳（リードソース別）が、切り口「リードソース」と同じ名前・かけ終わった会社も含めて返る（2026-12-07）", async () => {
+  const tid = MQ.today.list;
+  const ids = (await q(`SELECT id FROM mc_call_leads WHERE list_id=$1 AND dup_of IS NULL AND today_day IS NOT NULL ORDER BY id`, [tid])).rows.map((r) => r.id);
+  assert.equal(ids.length, 3);
+  const was = (await q(`SELECT id, seg, last_at FROM mc_call_leads WHERE id = ANY($1)`, [ids])).rows;
+  try {
+    await q(`UPDATE mc_call_leads SET seg = COALESCE(seg,'{}'::jsonb) || '{"source":"資料請求"}'::jsonb WHERE id = ANY($1)`, [ids.slice(0, 2)]);
+    await q(`UPDATE mc_call_leads SET seg = COALESCE(seg,'{}'::jsonb) - 'source' WHERE id = $1`, [ids[2]]);
+    await q(`UPDATE mc_call_leads SET last_at = now() WHERE id = $1`, [ids[0]]);   // かけ終わった会社も数える
+    const x = who(await rd(), MORI);
+    const s = x.today.srcs; assert.ok(Array.isArray(s) && s.length === 2, JSON.stringify(s));
+    assert.deepEqual(s[0], { v: "資料請求", n: 2 }); assert.match(s[1].v, /^取り込み元：BALES$/); assert.equal(s[1].n, 1);
+    assert.equal(s.reduce((t, y) => t + y.n, 0), x.today.inCall, "内訳の合計が今日の分と合わない");
+    assert.ok(!who(await rd(), OSAWA).today, "今日かけるリストでない人には内訳を付けない");
+  } finally { for (const w of was) await q(`UPDATE mc_call_leads SET seg=$2, last_at=$3 WHERE id=$1`, [w.id, w.seg, w.last_at]); }
+});
+await t("readiness：今日の分の内訳の読み取りは、全員分（30人×200件）を1回で読んでも軽い（現場の量・2026-12-07）", async () => {
+  const tid = MQ.today.list, day = (await q(`SELECT today_day FROM mc_call_leads WHERE list_id=$1 AND today_day IS NOT NULL LIMIT 1`, [tid])).rows[0].today_day;
+  const emails = Array.from({ length: 30 }, (_, i) => `perf${i}@test.local`);
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, today_day, seg)
+    SELECT $1, 'bales', 'perf|' || (e.i * 1000 + g), '会社' || g, '03' || (e.i * 1000 + g), 'perf' || e.i || '@test.local', $2,
+      jsonb_build_object('source', 'ソース' || (g % 15)) FROM generate_series(0, 29) e(i), generate_series(1, 200) g`, [tid, day]);
+  try {
+    const origin = `CASE c.src WHEN 'sf' THEN 'SF' WHEN 'bales' THEN 'BALES' ELSE c.src END`;   // 本物は SEG_DIMS.origin.sql。ここは量を測るだけなので簡略
+    const sql = `SELECT c.assigned_to AS e, COALESCE(NULLIF(c.seg->>'source',''), (SELECT NULLIF(x.lead_source,'') FROM mc_call_lists x WHERE x.id = c.list_id), '取り込み元：' || (${origin})) AS v, count(*) AS n
+      FROM mc_call_leads c WHERE c.list_id = $1 AND c.assigned_to = ANY($2) AND c.today_day = $3 AND c.dup_of IS NULL GROUP BY 1, 2 ORDER BY 3 DESC, 2`;
+    const t0 = Date.now(); const r = await q(sql, [tid, emails, day]); const ms = Date.now() - t0;
+    assert.equal(r.rows.length, 30 * 15, "30人×15種類");
+    assert.ok(ms < 1000, `全員分の内訳の読み取りが ${ms}ms かかった（上限 1000ms）`);
+  } finally { await q(`DELETE FROM mc_call_leads WHERE src_key LIKE 'perf|%'`); }
+});
 await t("readiness：今日かけるリストでない大沢さんの「今かけられる」は、BALES の所有者がほかの人の会社（m9）を数えない＝「かける」と同じ", async () => {
   const j = await call(OSAWA, "GET", "/api/mccall/queue");
   assert.ok(!j.today); assert.ok(!j.items.some((i) => i.company === "株式会社 バレスm9"), "m9 が大沢さんに出ている");
