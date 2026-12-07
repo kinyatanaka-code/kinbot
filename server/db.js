@@ -14341,8 +14341,14 @@ async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
   if (!rows.length) return 0;
   const L = rows.map((x) => x.l), K = rows.map((x) => x.k);
   //   clear は控えを上書きする（前に cap で外して戻った会社でも、この人の分として戻せるように）
-  const prev = `jsonb_build_object('e', COALESCE(r.assign_email,''), 'n', CASE WHEN r.list_key <> $4 THEN $3 ELSE COALESCE(r.assign_name,'') END, 'at', now(), 'why', $5::text, 'm', $3::text)`;
-  const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = ${why === "clear" ? prev : `COALESCE(r.assign_prev, ${prev})`},
+  //   seize（残りの架け先でない会社の没収：2026-12-07）も上書きし、元の担当の名前はそのまま（ほかのリストで担当が空なら空）と、
+  //   渡した印（handoff）・配った印（hold）の中身も控える（下で印を消すので、戻すときに元どおりに入れ直せるように。mcBalesSeizeUndo）
+  const prev = why === "seize"
+    ? `jsonb_build_object('e', COALESCE(r.assign_email,''), 'n', COALESCE(r.assign_name,''), 'at', now(), 'why', $5::text, 'm', $3::text, 'main', r.list_key = $4,
+        'ho', (SELECT jsonb_build_object('m', h.member, 'e', h.email, 'b', h.added_by, 'at', h.added_at) FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = $3),
+        'hd', (SELECT jsonb_build_object('m', h.member, 's', h.src, 'at', h.added_at) FROM mochica_bales_hold h WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = $3))`
+    : `jsonb_build_object('e', COALESCE(r.assign_email,''), 'n', CASE WHEN r.list_key <> $4 THEN $3 ELSE COALESCE(r.assign_name,'') END, 'at', now(), 'why', $5::text, 'm', $3::text)`;
+  const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = ${why === "clear" || why === "seize" ? prev : `COALESCE(r.assign_prev, ${prev})`},
       assign_email = NULL, assign_name = '${BALES_NONE}'
     FROM unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE r.list_key = x.lk AND r.row_key = x.rk AND (r.assign_name = $3 OR COALESCE(r.assign_name,'') = '')
     RETURNING r.list_key, r.row_key`, [L, K, val, listKey, why])).rows;
@@ -14442,7 +14448,7 @@ export async function mcHoldCapUndo() {
 //   その人の画面の「かけるリスト」はほかのリストから追加した会社も足した件数だったので、同じ人でも数が合わなかった。
 //   いまは2つを同じ集まり＝その人の担当（担当の総数300件の上限と同じ mcOwnedAll の数え方：主のリストの所有者＋ほかのリストの担当。
 //   リサイクル・アーカイブ・隠した会社は数えない）で数え、かけるリスト＝call、残りの架け先＝そのうち今日かけるリストに入れてよい会社（bCanCall）＝can にする。
-//   人の画面の内訳（mcBalesStages の can・cant）も同じ式。
+//   人の画面の内訳（mcBalesStages の can・cant）と、没収の下見（mcSeizePlan）も同じ式。
 //   全員分を1人ずつ数えると重いので、主のリスト（所有者ごと）・ほかのリストの担当の名前ごと・渡した印ごとの3つにまとめて数えて足す
 export async function mcBalesCallSplitAll() {
   if (!pool) return { items: [] }; await ensureMcBales(); await mcBalesFactsCheck();
@@ -14461,6 +14467,109 @@ export async function mcBalesCallSplitAll() {
   const by = new Map();
   for (const x of [...m.rows, ...o.rows]) { const c = by.get(x.v) || { v: x.v, call: 0, can: 0 }; c.call += Number(x.call || 0); c.can += Number(x.can || 0); by.set(x.v, c); }
   return { items: [...by.values()].map((x) => ({ ...x, cant: x.call - x.can })).sort((a, b) => b.call - a.call) };
+}
+// ===== 残りの架け先でない会社をリストから外す（没収）（2026-12-07 福井さん「割り振っているかけるリストのうち、残りの架け先になっていない企業を没収する。
+//   ナーチャリングと追いかけのリストは対象外」）=====
+//   対象＝その人の担当（mcOwnedAll）のうち、残りの架け先でない会社（bCanCall が偽＝アポ済み・お断り・SF でアーカイブ／リサイクル）。
+//   外さない会社（迷うものは外さない側に倒す）：アポを取った会社（11/30 cap2 の決め）／今日の分に入っている・今日かけた会社（外すと今日の分が作り直されるため）／
+//     追いかけ（BALES の終わっていない次回アクションがある・MOCHICALL で本人が決めた掛け直しが残っている）／ナーチャリング（ジャッジ・コネクト情報・営業フォロー・資料送付）
+//   行き先は未割り振り（担当だけ外す。リード・架電の記録は消さない）。元の担当・渡した印・配った印は assign_prev（why=seize）に控え、mcBalesSeizeUndo で戻せる。
+//   管理者が画面で押したときだけ動く（自動では動かさない）。AI・有料の API は使わない
+const SEIZE_SAMPLE = 5;
+async function mcSeizePlan(listKey, run_at, col, val) {
+  const owned = await mcOwnedAll(listKey, run_at, col, val);
+  const cant = owned.rows.filter((x) => !x.cc);
+  const out = { name: val, call: owned.rows.length, can: owned.rows.length - cant.length, cant: cant.length,
+    why: { apo: 0, rej: 0, sf: 0 }, keep: { apo: 0, today: 0, follow: 0, nurture: 0, other: 0 }, n: 0, by: { rej: 0, sf: 0 }, rows: [], sample: [] };
+  if (!cant.length) return out;
+  //   その人の今日の分（今日かけるリスト）に入っている会社
+  const t = (await pool.query(`SELECT keys, ext FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`,
+    [listKey, `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`, jstDay()])).rows[0];
+  const inToday = new Set([...(t && Array.isArray(t.keys) ? t.keys : []).map((k) => `${listKey}\t${k}`), ...(t && Array.isArray(t.ext) ? t.ext : []).map((x) => `${x[0]}\t${x[1]}`)]);
+  const R = (s) => s.replace(/(?<![.\w])data->>/g, "r.data->>");
+  //   今日かけた＝BALES の最後の架電日が今日（頭の10文字。mcBalesToday と同じ見方）か、MOCHICALL で今日かけた
+  const det = (await pool.query(`SELECT r.list_key, r.row_key, r.data->>'companyName' AS co, ${BAPO} AS apo, (COALESCE(r.data->>'callResult','') ~ 'お断り') AS rej, (${bCanCall()}) AS cc,
+      ${R(T_NUR)} AS nur, (${balesNextAt("r.")} IS NOT NULL OR ${mcFollowSql("r.")}) AS fol,
+      (left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3 OR EXISTS (SELECT 1 ${mcLeadOfRow("r.")} AND k.last_at >= $4::timestamptz)) AS called
+    FROM mochica_bales_rows r JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON r.list_key = x.lk AND r.row_key = x.rk`,
+    [cant.map((x) => x.l), cant.map((x) => x.k), jstDay(), `${jstDay()}T00:00:00+09:00`])).rows;
+  const D = new Map(det.map((r) => [`${r.list_key}\t${r.row_key}`, r]));
+  for (const x of cant) {
+    const id = `${x.l}\t${x.k}`, d = D.get(id);
+    if (!d || d.cc) { out.keep.other++; continue; }   // 数えている間に消えた・かけられる会社に戻った行（外さない）
+    const why = d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
+    const kp = d.apo ? "apo" : inToday.has(id) || d.called ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
+    if (kp) { out.keep[kp]++; continue; }
+    out.n++; out.by[why]++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why });
+  }
+  out.sample = [...out.rows].sort((a, b) => a.co.localeCompare(b.co, "ja")).slice(0, SEIZE_SAMPLE).map((r) => ({ co: r.co, why: r.why, other: r.l !== listKey }));
+  return out;
+}
+//   name＝1人、all＝全員（メンバー別に出している人。選んでいなければ担当のいる全員）。dry＝下見だけ。
+//   expect＝下見の件数。確定のときに数え直した件数と違えば、何も変えずに changed を返す（下見のあとに変わった分まで黙って外さないため）
+export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "" } = {}) {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday(); await ensureMcHold();
+  const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : "";
+  if (!listKey || !col) throw new Error("BALES の主のリストがありません");
+  const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) throw new Error("BALES の主のリストがありません");
+  let names;
+  if (all) {
+    const st = await getSettings().catch(() => ({}));
+    names = Array.isArray(st.mcBalesMembers) && st.mcBalesMembers.length ? st.mcBalesMembers.map(String)
+      : (await mcBalesCallSplitAll()).items.filter((x) => x.v && x.cant > 0).map((x) => x.v);
+  } else { const v = String(name || "").trim(); if (!v) throw new Error("名前を指定してください"); names = [v]; }
+  const go = async () => {
+    const people = [];
+    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v));
+    const sum = (f) => people.reduce((s, x) => s + f(x), 0), keys = (o) => Object.keys(o);
+    const head = { all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
+      why: Object.fromEntries(keys(people[0] ? people[0].why : {}).map((k) => [k, sum((x) => x.why[k])])),
+      keep: Object.fromEntries(keys(people[0] ? people[0].keep : {}).map((k) => [k, sum((x) => x.keep[k])])),
+      by: Object.fromEntries(keys(people[0] ? people[0].by : {}).map((k) => [k, sum((x) => x.by[k])])),
+      sample: !all && people[0] ? people[0].sample : [] };   // 1人のときは外す会社の見本（数社）も返す
+    const pub = (x) => { const { rows, ...rest } = x; return rest; };
+    if (dry) return { dry: true, ...head, people: people.map(pub) };
+    if (expect != null && Number(expect) !== head.n) return { changed: true, expect: Number(expect), ...head, people: people.map(pub) };
+    let released = 0;
+    for (const x of people) { x.released = x.rows.length ? await mcHoldRelease(listKey, col, x.name, x.rows, "seize") : 0; released += x.released; }
+    if (released) console.log(`[mcBales] 残りの架け先でない会社の担当を外して未割り振りに戻しました（没収）：${people.filter((x) => x.released).map((x) => `${x.name} ${x.released}件`).join("・")}${by ? ` by ${by}` : ""}`);
+    return { ...head, released, people: people.map(pub) };
+  };
+  //   確定は今日の分を作る処理と同じ順番待ちに入れる（数え直し〜外すまでの間に、今日の分の作り直しと重ならないように）
+  return dry ? go() : mcTodayLocked(go);
+}
+//   没収で外した会社を元の担当に戻す（外したあと、ほかの人に配られた会社は戻さない＝担当が未割り振りのままのものだけ）。
+//   担当と一緒に、渡した印・配った印も入れ直す（そのあと別の人の印が付いていたら、そちらを残す）。dry＝数えるだけ（gone＝ほかの人に配られて戻せない件数）
+export async function mcBalesSeizeUndo({ name = "", all = false, dry = false, expect = null } = {}) {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcHold();
+  const v = String(name || "").trim(); if (!all && !v) throw new Error("名前を指定してください");
+  const w = `assign_prev->>'why' = 'seize'${all ? "" : ` AND assign_prev->>'m' = $1`}`, args = all ? [] : [v];
+  if (dry) {
+    const c = (await pool.query(`SELECT assign_prev->>'m' AS m, count(*) FILTER (WHERE assign_name = '${BALES_NONE}')::int AS n, count(*) FILTER (WHERE assign_name <> '${BALES_NONE}')::int AS gone,
+        max(assign_prev->>'at') AS at FROM mochica_bales_rows WHERE assign_name IS NOT NULL AND ${w} GROUP BY 1 ORDER BY 2 DESC`, args)).rows;
+    return { dry: true, undo: true, all: !!all, name: all ? "" : v, n: c.reduce((s, x) => s + x.n, 0), gone: c.reduce((s, x) => s + x.gone, 0), people: c.map((x) => ({ name: x.m, n: x.n, gone: x.gone, at: x.at })) };
+  }
+  return mcTodayLocked(async () => {
+    const cl = await pool.connect();
+    try {
+      await cl.query("BEGIN");
+      const u = (await cl.query(`WITH t AS (SELECT list_key, row_key, assign_prev AS p FROM mochica_bales_rows WHERE assign_name = '${BALES_NONE}' AND ${w} FOR UPDATE)
+        UPDATE mochica_bales_rows r SET assign_email = NULLIF(t.p->>'e',''), assign_name = NULLIF(t.p->>'n',''), assign_prev = NULL
+        FROM t WHERE r.list_key = t.list_key AND r.row_key = t.row_key RETURNING r.list_key, r.row_key, t.p`, args)).rows;
+      if (expect != null && Number(expect) !== u.length) { await cl.query("ROLLBACK"); return { changed: true, undo: true, expect: Number(expect), n: u.length }; }
+      const ho = u.filter((x) => x.p && x.p.ho && x.p.ho.m), hd = u.filter((x) => x.p && x.p.hd && x.p.hd.m);
+      if (ho.length) await cl.query(`INSERT INTO mochica_bales_handoff (list_key, row_key, member, email, added_by, added_at)
+          SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[]) ON CONFLICT (list_key, row_key) DO NOTHING`,
+        [ho.map((x) => x.list_key), ho.map((x) => x.row_key), ho.map((x) => x.p.ho.m), ho.map((x) => x.p.ho.e || null), ho.map((x) => x.p.ho.b || null), ho.map((x) => x.p.ho.at || new Date().toISOString())]);
+      if (hd.length) await cl.query(`INSERT INTO mochica_bales_hold (list_key, row_key, member, src, added_at)
+          SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[]) ON CONFLICT (list_key, row_key) DO NOTHING`,
+        [hd.map((x) => x.list_key), hd.map((x) => x.row_key), hd.map((x) => x.p.hd.m), hd.map((x) => x.p.hd.s || null), hd.map((x) => x.p.hd.at || new Date().toISOString())]);
+      await cl.query("COMMIT");
+      const per = new Map(); for (const x of u) { const m = (x.p && x.p.m) || ""; per.set(m, (per.get(m) || 0) + 1); }
+      if (u.length) console.log(`[mcBales] 没収した会社を元の担当に戻しました：${[...per].map(([m, n]) => `${m} ${n}件`).join("・")}`);
+      return { undo: true, all: !!all, name: all ? "" : v, n: u.length, handoff: ho.length, hold: hd.length, people: [...per].map(([m, n]) => ({ name: m, n })) };
+    } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
+  });
 }
 async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false, raw = false } = {}) {
   await ensureMcHold();

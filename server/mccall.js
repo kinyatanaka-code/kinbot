@@ -62,7 +62,7 @@ import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ�
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcPrefs } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
-import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる（2026-12-07 福井さん）
+import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
@@ -1694,7 +1694,7 @@ export function registerMcCall(app, deps) {
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   registerMcPrefs(app, { guard, me, isAdmin });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
-  registerMcSeize(app, { guard, adminOnly, isAdmin, me });   // メンバー別の残りの架け先（2026-12-07 福井さん）
+  registerMcSeize(app, { guard, adminOnly, isAdmin, me });   // メンバー別の残りの架け先・残りの架け先でない会社の没収（2026-12-07 福井さん）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
   // リサイクルの2週間ルールと復活（2026-12-01 第2段。server/mcrecycle.js）
   const recycle = registerMcRecycle({ app, P, adminOnly, getSettings, saveSettings, whenMonthsSql, me });

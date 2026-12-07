@@ -18,6 +18,7 @@ const 操作名 = [
   [/^POST \/api\/mccall\/lists\/[^/]+\/assign$/, "架電リストの担当を割り振り"],
   [/^PUT \/api\/mccall\/alloc-prio$/, "割り振りの優先順位を変更"],
   [/^POST \/api\/mccall\/alloc-prio\/undo$/, "割り振りの優先順位を1つ前に戻す"],
+  [/^POST \/api\/mccall\/seize$/, "残りの架け先でない会社の没収・戻し"],   // 件数は server/mcseize.js が結果として別に残す（2026-12-07）
   [/^POST \/api\/mccall\/lists\/[^/]+\/move$/, "架電リストのリードを移動"],
   [/^POST \/api\/mccall\/lists\/[^/]+\/from-bales$/, "BALESからリードを取り込み"],
   [/^POST \/api\/mccall\/lists\/[^/]+\/from-csv$/, "CSVからリードを取り込み"],
