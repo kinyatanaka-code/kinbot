@@ -462,13 +462,34 @@
         else { let best = ""; const walk = (o, d) => { if (d > 5 || o == null) return; if (typeof o === "string") { if (o.length > best.length) best = o; return; } if (typeof o === "object") Object.values(o).forEach((x) => walk(x, d + 1)); }; walk(sm, 0); minutes = best; } }
     }
     const at = it.started_at || it.received_at; const url = it.url || `https://mochica.app.miitel.com/app/video/${id}`;
+    // 文字起こしの全文コピー（2026-12-07）：先頭に会社名・商談の日付を1行入れ、発言は「話者（時刻）：本文」の1行ずつを改行でつなぐ。
+    //   時刻は画面に出している書き方（分:秒、または日時の時刻）にそろえる。コピーできないときは、手で選んでコピーする方法を出す
+    const trCopyText = () => {
+      const co = cal && cal.company && cal.company !== "(無題)" ? cal.company : "";
+      const dt = at ? `${md(at)}（${wk(at)}） ${hm(at)}` : "";
+      const head = [co, dt].filter(Boolean).join("　");
+      const lines = tr.map((u) => {
+        const tmv = u.at != null ? (typeof u.at === "number" ? `${Math.floor(u.at / 60)}:${String(Math.floor(u.at % 60)).padStart(2, "0")}` : String(u.at).slice(11, 16)) : "";
+        const pre = u.s ? `${u.s}${tmv ? `（${tmv}）` : ""}：` : tmv ? `（${tmv}）：` : "";
+        return pre + u.t;
+      });
+      return (head ? [head] : []).concat(lines).join("\n");
+    };
+    const bindTrCopy = (root) => {
+      const b = root.querySelector("[data-trcopy]"); if (!b) return;
+      const msg = root.querySelector("[data-trmsg]");
+      b.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(trCopyText()); if (msg) msg.textContent = ""; b.textContent = "コピーしました"; setTimeout(() => (b.textContent = "全文をコピー"), 1500); }
+        catch { if (msg) msg.textContent = "コピーできませんでした。文字を選んで Ctrl+C でコピーしてください"; }
+      });
+    };
     // Webhook で届いた中身から、録画のファイルらしい URL を探す（mp4・m3u8・webm、または download／recording／media／video_url の項目）（2026-11-12）
     const media = (() => { const hits = []; const walk = (o, k0, d) => { if (d > 6 || o == null) return; if (typeof o === "string") { if (/^https?:\/\//.test(o) && (/\.(mp4|m3u8|webm|mov|m4a|mp3|wav)(\?|$)/i.test(o) || /(download|recording|media|video_url|audio_url|file_url)/i.test(k0 || ""))) hits.push({ k: k0, u: o }); return; } if (Array.isArray(o)) { o.forEach((x) => walk(x, k0, d + 1)); return; } if (typeof o === "object") for (const [k, x] of Object.entries(o)) walk(x, k, d + 1); }; walk(p, "", 0); return hits; })();
     const playable = media.find((h) => /\.(mp4|webm|mov|m4a|mp3|wav)(\?|$)/i.test(h.u)) || media[0] || null;
     // SF の更新は会社のカードでまとめてする（2026-11-15 田中さん「商談のところの SF 連携は削除」）
     const tabs = [["tr", "文字起こし"], ["mn", "議事録"], ["sm", "要約"], ["an", "FB & 分析"]];
     const pane = (k) => {
-      if (k === "tr") return tr.length ? `<div class="mt-tr">${tr.map((u) => `<div class="ln">${u.at != null ? `<span class="tm">${esc(typeof u.at === "number" ? `${Math.floor(u.at / 60)}:${String(Math.floor(u.at % 60)).padStart(2, "0")}` : String(u.at).slice(11, 16))}</span>` : ""}${u.s ? `<span class="spk">${esc(u.s)}</span>` : ""}<span>${esc(u.t)}</span></div>`).join("")}</div>`
+      if (k === "tr") return tr.length ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:6px"><span class="mc-note" data-trmsg></span><button type="button" class="mt-btn ghost" data-trcopy>全文をコピー</button></div><div class="mt-tr">${tr.map((u) => `<div class="ln">${u.at != null ? `<span class="tm">${esc(typeof u.at === "number" ? `${Math.floor(u.at / 60)}:${String(Math.floor(u.at % 60)).padStart(2, "0")}` : String(u.at).slice(11, 16))}</span>` : ""}${u.s ? `<span class="spk">${esc(u.s)}</span>` : ""}<span>${esc(u.t)}</span></div>`).join("")}</div>`
         : '<div class="mt-wait">文字起こしは、まだ kinbot に入っていません。MiiTel の Webhook で文字起こしごと届いた会議は、ここに話した人つきで出ます。録画と文字起こしは上の「MiiTel で開く」から見られます。</div>';
       if (k === "mn") return minutesHtml ? minutesHtml : minutes ? `<div class="mt-doc">${esc(minutes)}</div>` : '<div class="mt-wait">MiiTel の議事録は、まだ kinbot に入っていません（MiiTel の Webhook の通知ルールに「議事録作成完了時」を足すと届きます）。</div>';
       if (k === "sm" || k === "an") return tr.length >= 6 ? '<div id="mtRv"><div class="mt-wait">読み込んでいます…</div></div>' : '<div class="mt-wait">文字起こしが入った会議から、kinbot が要約を作ります。この会議にはまだ文字起こしがありません。</div>';
@@ -488,6 +509,7 @@
     if (hasVid) { const ve = $("mtVideo"); const src = `/api/mochica/miitel/video/${encodeURIComponent(id)}.m3u8`;
       if (window.Hls && window.Hls.isSupported()) { const h = new window.Hls(); h.loadSource(src); h.attachMedia(ve); } else ve.src = src; }
     // 商談名：直して保存・カレンダーの予定から選ぶ（kinbot の商談履歴と同じ）（2026-11-14 田中さん）
+    bindTrCopy(main);
     mtTitleTools(id, it);
     // 担当を直す（kinbot のアカウントから選ぶ。MOCHICA のメンバーが上）（2026-11-14 田中さん「担当者名を変えられるように」）
     mtRepTools(id);
@@ -502,7 +524,7 @@
         if (pg && pg.at > t0 && pg.videoId === id) { if (pg.error) { clearInterval(tick); gb.disabled = false; gb.textContent = "もう一度取り込む"; if (sEl) sEl.textContent = "取り込めませんでした：" + pg.error; }
           else if (pg.done) { clearInterval(tick); if (sEl) sEl.textContent = "取り込みました。開き直しています…"; setTimeout(() => mtOpen(id), 3000); }
           else if (sEl) sEl.textContent = `${pg.i}/${pg.total}`; } } catch {} }, 3000); });
-    main.querySelectorAll("[data-mtab]").forEach((b) => b.addEventListener("click", () => { mtOpen.tab = b.dataset.mtab; main.querySelectorAll("[data-mtab]").forEach((x) => x.classList.toggle("on", x === b)); $("mtPane").innerHTML = pane(b.dataset.mtab); if (b.dataset.mtab === "sf") mtSfLoad(id, { title: (cal && cal.title) || it.title || "", at: it.started_at, review: p.mt_review, co: (cal && cal.company) || "" }); if (b.dataset.mtab === "sm" || b.dataset.mtab === "an") mtReview(id, tr, b.dataset.mtab, p.mt_review); if (b.dataset.mtab === "ml") mtThanks(id, tr, it, p); }));
+    main.querySelectorAll("[data-mtab]").forEach((b) => b.addEventListener("click", () => { mtOpen.tab = b.dataset.mtab; main.querySelectorAll("[data-mtab]").forEach((x) => x.classList.toggle("on", x === b)); $("mtPane").innerHTML = pane(b.dataset.mtab); bindTrCopy($("mtPane")); if (b.dataset.mtab === "sf") mtSfLoad(id, { title: (cal && cal.title) || it.title || "", at: it.started_at, review: p.mt_review, co: (cal && cal.company) || "" }); if (b.dataset.mtab === "sm" || b.dataset.mtab === "an") mtReview(id, tr, b.dataset.mtab, p.mt_review); if (b.dataset.mtab === "ml") mtThanks(id, tr, it, p); }));
     mtDeep.saved = p.mt_deep ? { id, d: p.mt_deep } : (mtDeep.saved && mtDeep.saved.id === id ? mtDeep.saved : null);
     if (cur === "sm" || cur === "an") mtReview(id, tr, cur, p.mt_review);
     if (cur === "ml") mtThanks(id, tr, it, p);

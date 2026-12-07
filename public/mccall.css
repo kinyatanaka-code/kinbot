@@ -816,6 +816,7 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 /* 過去の架電の録音と文字起こし（2026-11-29） */
 .mcc-ti button.mcc-recb{color:#0d5b47;}
 .mcc-recv audio{width:100%;margin:4px 0 2px;}
+.mcc-rec-cp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;}
 .mcc-rec-tr{border:1px solid var(--c-line);border-radius:12px;padding:8px 10px;max-height:52vh;overflow:auto;margin-top:6px;}
 .mcc-rec-tr .ln{display:grid;grid-template-columns:44px 1fr;gap:8px;padding:5px 4px;border-radius:8px;font-size:13.5px;line-height:1.7;}
 .mcc-rec-tr .ln.on{background:#e6f4ee;}

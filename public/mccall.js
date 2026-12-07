@@ -2502,6 +2502,22 @@
       if (!j.ok) { tr.innerHTML = `<p class="mcc-note">${esc(j.error || "読めませんでした")}</p>`; return; }
       if (!j.lines.length) { tr.innerHTML = `<p class="mcc-note">${esc(j.note || "文字起こしはありません")}</p>`; return; }
       tr.innerHTML = j.lines.map((x, i) => `<div class="ln" data-i="${i}">${x.t != null ? `<button data-t="${x.t}" title="ここから再生">${mss(x.t)}</button>` : "<span></span>"}<div><b>${esc(/^\+?[\d\s()-]{7,}$/.test(x.who || "") ? `相手（${x.who}）` : x.who || "")}</b>${esc(x.text)}</div></div>`).join("");
+      // 全文をコピー（2026-12-07）：「話者（時刻）：本文」を1行ずつ改行でつなぐ。番号だけの話者は画面と同じく「相手（番号）」にそろえる
+      //   文字が無いときはこの行まで来ないので、ボタンも出ない。コピーできなかったときは、手で選んでコピーする方法を出す
+      const cpRow = document.createElement("div"); cpRow.className = "mcc-rec-cp";
+      cpRow.innerHTML = '<button type="button" class="mcc-btn" data-trcopy>全文をコピー</button><span class="mcc-note" data-trmsg></span>';
+      tr.before(cpRow);
+      cpRow.querySelector("[data-trcopy]").addEventListener("click", async () => {
+        const b = cpRow.querySelector("[data-trcopy]"), msg = cpRow.querySelector("[data-trmsg]");
+        const txt = j.lines.filter((x) => String(x.text || "").trim()).map((x) => {
+          const who = /^\+?[\d\s()-]{7,}$/.test(x.who || "") ? `相手（${x.who}）` : x.who || "";
+          const tm = x.t != null ? mss(x.t) : "";
+          const pre = who ? `${who}${tm ? `（${tm}）` : ""}：` : tm ? `（${tm}）：` : "";
+          return pre + String(x.text);
+        }).join("\n");
+        try { await navigator.clipboard.writeText(txt); msg.textContent = ""; b.textContent = "コピーしました"; setTimeout(() => (b.textContent = "全文をコピー"), 1500); }
+        catch { msg.textContent = "　コピーできませんでした。文字を選んで Ctrl+C でコピーしてください"; }
+      });
       tr.querySelectorAll("[data-t]").forEach((b) => b.addEventListener("click", () => { au.currentTime = Number(b.dataset.t); au.play().catch(() => {}); }));
       // 再生している場所の行に色を付ける（どこを話しているかを追えるように）
       const ts = j.lines.map((x) => x.t);
