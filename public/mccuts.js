@@ -131,11 +131,8 @@
           ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
         </div>
       </div>
-      ${admin ? `<details class="ct-box ct-adm" data-adm ${admOpen ? "open" : ""}><summary><b>管理</b><span class="mc-note">管理者だけ・手で動かす処理（足りない情報の Web 調べ／利用ATSの推定／リードの精度と鮮度／会社の項目と営業時間）</span></summary>
-        <div class="ct-launch" data-cutweb></div><div class="ct-launch" data-atsest></div><div class="ct-launch" data-quality></div><div class="ct-launch" data-factsp></div></details>` : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-launch></div>' : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-linkfix></div>' : ""}
-      ${admin ? '<div class="ct-box ct-launch" data-sfrep></div>' : ""}
+      ${admin ? `<details class="ct-box ct-adm" data-adm ${admOpen ? "open" : ""}><summary><b>管理</b><span class="mc-note">管理者だけ・手で動かす処理（足りない情報の Web 調べ／利用ATSの推定／リードの精度と鮮度／会社の項目と営業時間／SF にリードを作る・SF の紐づけを直す・SF のレポートからリストを作る）</span></summary>
+        <div class="ct-launch" data-cutweb></div><div class="ct-launch" data-atsest></div><div class="ct-launch" data-quality></div><div class="ct-launch" data-factsp></div><div class="ct-launch" data-launch></div><div class="ct-launch" data-linkfix></div><div class="ct-launch" data-sfrep></div></details>` : ""}
       <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。どれも前回の結果で数えます：接続率＝担当者と話せた ÷ 架電したリード・接続→アポ＝アポ獲得 ÷ 担当者と話せた・アポ率＝アポ獲得 ÷ 架電したリード（問い合わせ・アプローチ禁止・窓口一本化は受付でも言われるので担当者と話せたに数えません）</span></div>
       <div class="ct-board rt3">${(d.cuts || []).map(card).join("")}</div>
       <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に先頭${nf(d.limit || 50)}件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span><span style="flex:1"></span>
@@ -148,12 +145,10 @@
     root.querySelectorAll("[data-fillu]").forEach((b) => b.addEventListener("click", () => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); }));
     root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
     root.querySelector("[data-unimp]")?.addEventListener("click", () => { f.imp = null; again(); });
-    const lb = root.querySelector("[data-launch]"); if (lb) launch.draw(lb);
-    const kb = root.querySelector("[data-linkfix]"); if (kb) linkfix.draw(kb);
-    const rb = root.querySelector("[data-sfrep]"); if (rb) sfrep.draw(rb);
-    //   「管理」の中の4つは、開いたときにだけ描く（閉じている間は、中の数え直しの通信もしない）。押したときの動きは前と同じ
+    //   「管理」の中の7つは、開いたときにだけ描く（閉じている間は、中の数え直しの通信もしない）。押したときの動きは前と同じ
     const adm = root.querySelector("[data-adm]");
-    const drawAdm = () => { cutweb.draw(adm.querySelector("[data-cutweb]")); atsest.draw(adm.querySelector("[data-atsest]")); quality.draw(adm.querySelector("[data-quality]")); factsp.draw(adm.querySelector("[data-factsp]")); };
+    const drawAdm = () => { cutweb.draw(adm.querySelector("[data-cutweb]")); atsest.draw(adm.querySelector("[data-atsest]")); quality.draw(adm.querySelector("[data-quality]")); factsp.draw(adm.querySelector("[data-factsp]"));
+      launch.draw(adm.querySelector("[data-launch]")); linkfix.draw(adm.querySelector("[data-linkfix]")); sfrep.draw(adm.querySelector("[data-sfrep]")); };
     if (adm) { if (adm.open) drawAdm(); adm.addEventListener("toggle", () => { admOpen = adm.open; if (adm.open) drawAdm(); }); }
     const again = () => { keep(); render(root); };
     //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
