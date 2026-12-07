@@ -3176,6 +3176,11 @@ const KX_STAGES = [
   { k: "s9", done: "掲載先登録済み", l: "掲載・利用中", c: "#1d9e75", tag: "ゴール", cond: "掲載先一覧に掲載先が1つ以上登録済み", next: "運用フォロー", goal: true },
 ];
 const KX_STAGES_SHOW = KX_STAGES.filter((g) => !g.hide);   // 箱・選択肢に出す段（s6 は出さない）
+//   来期の予定か：納品（予定）日が次の期の始まり（3月1日）以降。掲載先一覧の「来期」のスタンプと同じ決め方
+function kxNextFy(x) {
+  const nowJ = new Date(Date.now() + 9 * 3600000), fy = (nowJ.getUTCMonth() + 1 >= 3 ? nowJ.getUTCFullYear() : nowJ.getUTCFullYear() - 1) + 1;
+  const dv = kxDelivDate(x); return !!dv && dv >= `${fy}-03-01`;
+}
 function kxStageInfo(x) {
   const pub = !!(x.published || x.publishedOn || (x.places || []).length) || /^活用：(公開掲載|限定公開)/.test(String(x.usage || ""));
   // キックオフの実施日が入っていて、その日が今日以前なら、実施済み（設定も済み）。道のりの「キックオフ」で実施日を入れたら、すぐ次の段へ進む（2026-11-25 田中さん「キックオフ実施済みにしたらすぐに反映させてほしい」）
@@ -3218,12 +3223,16 @@ function kxStageInfo(x) {
   if (i < 0) i = kxPubDone(x) ? 7 : 8;
   //   要確認のうち、前の「要確認」の決まり（納品メールから2か月・予定日を過ぎた・URL なしで2か月接点なし）に当たる会社は alert（箱に「うち〇社」と赤で出す）
   const alert = i === 7 && oldI === 7;
+  //   来期（次の3月1日から）に納品・利用の予定の会社は、まだ掲載していなければ「利用スケジュール未確定」に入れる（2026-12-07 田中さん「利用スケジュール未確定に来期予定を入れて欲しい」）。
+  //   箱には「うち来期予定 〇社」と出す
+  const nextFy = kxNextFy(x) && !hasPlace && i >= 4 && i <= 8;
+  if (nextFy) { i = 3; for (let j = 3; j < done.length; j++) done[j] = false; }
   if (i === 6) i = 7;   // 前の「納品メール回収済」は要確認にまとめる（2026-11-27 久野さん）
   // 手で決めた段階があれば、それを使う（下げることもできる）
   let mi = /^s[1-9]$/.test(String(x.stageManual || "")) ? Number(String(x.stageManual).slice(1)) : 0;
   if (mi === 6) mi = 7;
   if (mi) return { i: mi, auto: i, manual: true, done: done.map((v, j) => j < mi), pub, mailDays, kenSkip, planPast, touch60, alert: mi === 7 && alert };
-  return { i, done, pub, pubUrl, hasPlace, mailDays, kenSkip, planPast, touch60, alert };
+  return { i, done, pub, pubUrl, hasPlace, mailDays, kenSkip, planPast, touch60, alert, nextFy };
 }
 const kxStageOf = (x) => kxStageInfo(x).i;
 // 一覧の会社の下に出す一言（その段で何を待っているか）
@@ -3232,6 +3241,7 @@ function kxStageNote(x, gi) {
   if (gi === 0) return "受注日がまだ入っていません";
   if (gi === 1) return "キックオフ未設定（カレンダーのキックオフの予定も CS 連携もありません）";
   if (gi === 2) { const a = (x.actions || []).find((a0) => a0.kind === "キックオフ未実施"); return (a && a.detail) || "キックオフ（確認MTG）の予定はあるが、まだ実施していません"; }
+  if (gi === 3 && kxStageInfo(x).nextFy) return `来期の利用予定（納品予定 ${kxDelivDate(x).replace(/-/g, "/")}）`;
   if (gi === 3) return "利用（納品）の予定月がまだ決まっていません";
   if (gi === 4 && x.initFee === false) return `初期費用なし（検収書は不要）${x.kenshuMonth || x.deliveryMonth ? `・利用予定 ${Number(String(x.kenshuMonth || x.deliveryMonth).slice(5))}月` : ""}`;
   if (gi === 4) return `検収書：${x.kenshuSt || x.kenshu || "未回収"}${x.ksMonth ? `・回収予定 ${Number(x.ksMonth.slice(5))}月` : ""}`;
@@ -3355,8 +3365,9 @@ async function renderMine(boxArg, opts = {}) {
         const g = KX_STAGES.find((x0) => x0.k === k) || {};
         const n0 = mine.filter(f).length; const hot = (k === "s1" || k === "s7") && n0 > 0;
         const alertN = k === "s7" ? mine.filter((x) => f(x) && kxStageInfo(x).alert).length : 0;
+        const fyN = k === "s3" ? mine.filter((x) => f(x) && kxStageInfo(x).nextFy).length : 0;   // 利用スケジュール未確定のうち来期予定（2026-12-07 田中さん）
         const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>';
-        return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
+        return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s3" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
       ${st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
