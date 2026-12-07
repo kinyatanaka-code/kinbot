@@ -155,6 +155,7 @@
     try {
       if (!S.meta) { S.meta = await api("/api/mccall/meta"); S.admin = !!S.meta.admin; }
       drawTabs(); setTab(S.tab);
+      loadFocus();
       await loadLists(); loadStats();
       if (!S.d) await loadQueue(true);
       if (!S.callbackTimer) { refreshCallbacks(); loadFollowups(); S.callbackTimer = setInterval(() => { refreshCallbacks(); if (!document.hidden) loadFollowups(); }, 60000); }
@@ -1264,6 +1265,34 @@
   }
   //   担当者につながったら「前回」と「この1本で確定させること」は隠す（発信前に読むもの。右の「これまで」と「聞けたこと」に同じ中身がある）。
   //   空いた場所に結果の4つと日程の候補を出し、中央をスクロールせずに使えるようにする
+  // 架電中に意識すること（2026-12-07 福井さん「トークスクリプトの代わりに、真ん中の画面の上に常に出す」）
+  //   文言は管理者が決める。読むのは画面を開いたときの1回だけ（会社を変えても読み直さない）。管理者にだけ鉛筆を出す。
+  //   書き換え中の文字は、会社が切り替わって描き直されても消えないように S.focusEdit に覚えておく
+  const FOCUS_ICO = { pencil: ICO.edit };
+  function focusHtml() {
+    const fc = S.focus || { text: "" }; const editing = S.admin && S.focusEdit != null;
+    if (editing) return `<div class="mcc-focus editing"><textarea id="mccFocusTa" rows="3" maxlength="300" placeholder="架電中に意識すること（300字・3行まで）。空にして保存すると帯が消えます">${esc(S.focusEdit)}</textarea>
+      <div class="mcc-focus-act"><span class="mcc-note" id="mccFocusMsg"></span><button class="mcc-btn" id="mccFocusCancel">やめる</button><button class="mcc-btn primary" id="mccFocusSave">保存</button></div></div>`;
+    if (!fc.text) return S.admin ? `<div class="mcc-focus empty"><span>架電中に意識することを、ここに常に出せます</span><button class="mcc-focus-pen" id="mccFocusEdit" title="書く">${FOCUS_ICO.pencil}</button></div>` : "";
+    return `<div class="mcc-focus"><div class="mcc-focus-body"><small>架電中に意識すること</small>${esc(fc.text).replace(/\n/g, "<br>")}</div>${S.admin ? `<button class="mcc-focus-pen" id="mccFocusEdit" title="書き換える">${FOCUS_ICO.pencil}</button>` : ""}</div>`;
+  }
+  function bindFocus() {
+    const eb = $("mccFocusEdit"); if (eb) eb.addEventListener("click", () => { S.focusEdit = (S.focus && S.focus.text) || ""; drawCenter(); const t = $("mccFocusTa"); if (t) t.focus(); });
+    const ta = $("mccFocusTa"); if (!ta) return;
+    ta.addEventListener("input", () => { S.focusEdit = ta.value; });
+    $("mccFocusCancel").addEventListener("click", () => { S.focusEdit = null; drawCenter(); });
+    $("mccFocusSave").addEventListener("click", async () => {
+      const msg = $("mccFocusMsg"); const b = $("mccFocusSave"); b.disabled = true;
+      try { const r = await api("/api/mccall/focus", { method: "PUT", body: JSON.stringify({ text: ta.value }) }); S.focus = { text: r.text }; S.focusEdit = null; drawCenter(); }
+      catch (e) { b.disabled = false; if (msg) msg.textContent = e.message; }
+    });
+  }
+  async function loadFocus() {
+    if (S.focus !== undefined) return;
+    S.focus = null;   // 読んでいる間にもう一度呼ばれても、読み直さない
+    try { const r = await api("/api/mccall/focus"); S.focus = { text: r.text || "" }; if (S.d) drawCenter(); } catch { S.focus = { text: "" }; }
+  }
+
   function drawCenter() {
     const d = S.d; if (!d) return; const f = S.f; const L = d.lead;
     const cs = choicesFor(); const P = phase();
@@ -1284,6 +1313,7 @@
     const act = document.activeElement; const memoFocus = memoEl && act && memoEl.contains(act) ? act : null;
     const caret = memoFocus && memoFocus.selectionStart != null ? [memoFocus.selectionStart, memoFocus.selectionEnd] : null;
     $("mccCenter").innerHTML = `
+      ${focusHtml()}
       ${P === "person" ? "" : `<div class="mcc-sum"><small>前回</small>${d.summary ? esc(d.lead && d.lead.next_why === "記録した人が決めた時刻" && d.lead.next_at ? String(d.summary).replace(/ → [^→]*に再架電$/, "") : d.summary) : d.blind ? "このリストは過去の履歴を伏せています（あなたの記録はまだありません）" : "この会社に kinbot から架電した記録はまだありません"}${nxSummaryHtml(d)}</div>`}
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
@@ -1346,6 +1376,7 @@
     const fn = $("mccFormNow"); if (fn) fn.addEventListener("click", sendForm);
     const bn = $("mccBanNow"); if (bn) bn.addEventListener("click", banDialog);
     const cn = $("mccConnect"); if (cn) cn.addEventListener("click", () => connect(true));
+    bindFocus();
     if (showSlots) bindSlots($("mccSlots"));
     if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKind())) loadSlots();
     $("mccRec").addEventListener("click", record);
