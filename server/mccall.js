@@ -130,7 +130,12 @@ const AUTO_RETRY = new Set(["no_answer", "busy", "voicemail", "absent", "closed"
 // これ以上かけない結果（アプローチ禁止・窓口一本化は「もう連絡しないで」「窓口はほかに決めている」と言われたので、お断りと同じく終わり）
 const FINAL = new Set(["invalid", "apo", "reject", "ban", "single"]);
 // 不在のときに押す「いる時間」（mccadence.js の SLOT と同じ4つ＋聞けず）（2026-11-23 アポ施策①。11/30 入れ直し）
-const HOURS_ASK = ["午前", "昼", "午後", "夕方", "聞けず"];
+const HOURS_ASK = ["午前", "昼", "午後", "夕方", "聞けず", "指定"];
+// レポート「不在でいる時間を聞けた」の分子。いまの画面は、時間帯のボタンを押す以外に「30分後」「明日の午前」・カレンダーで掛け直しの時刻を自分で選ぶ人が多く、
+// その記録は hours_ask が空（11/30 21:49 より前は空のまま・以後は「指定」）で、ボタンだけ数えると 0 件になっていたため、時刻を自分で選んだ記録も数える。
+// 「聞けず」（自動の掛け直し）は数えない
+const ABS_HRS_SINCE = "2026-11-30 21:49:00+09";
+const absHrsX = (a) => `(${a}.outcome='absent' AND (${a}.hours_ask IN ('午前','昼','午後','夕方','指定') OR (${a}.hours_ask IS NULL AND ${a}.created_at >= '${ABS_HRS_SINCE}')))`;
 // 担当者に届かなかったあとの次の時刻（担当者不在の回し。2026-12-01 第2段・説明は server/mcrecycle.js）。
 //   ①今回「いる時間」を聞けた → その時間 ②前に聞いた「いる時間」に2回かけても不在 → その時間を外して、前回と違う時間帯へ
 //   ③相手が指定した時刻にかけて不在 → 次の平日の同じ時刻 ④それ以外は今までどおり（mccadence.js nextMissAt）。8回で休ませるのはどれも同じ
@@ -1511,7 +1516,7 @@ export function registerMcCall(app, deps) {
     const cols = `count(*) AS calls, count(*) FILTER (WHERE g.reach <> 'none') AS reached, count(*) FILTER (WHERE g.reach='person') AS person,
       count(*) FILTER (WHERE g.outcome='apo') AS apo, count(*) FILTER (WHERE g.outcome='doc_send') AS doc, count(*) FILTER (WHERE g.outcome='follow') AS follow,
       count(*) FILTER (WHERE g.outcome='reject') AS reject, count(*) FILTER (WHERE g.cross_from IS NOT NULL) AS cross, count(DISTINCT g.lead_id) AS leads,
-      count(*) FILTER (WHERE g.outcome='absent') AS absent, count(*) FILTER (WHERE g.outcome='absent' AND g.hours_ask IN ('午前','昼','午後','夕方')) AS absent_hrs`;
+      count(*) FILTER (WHERE g.outcome='absent') AS absent, count(*) FILTER (WHERE ${absHrsX('g')}) AS absent_hrs`;
     // absentHrs：不在の記録のうち、その1本で「いる時間」を聞けた数（アポ施策①の前後で見る）
     const num = (r) => { const o = {}; for (const k of ["calls", "reached", "person", "apo", "doc", "follow", "reject", "cross", "leads", "absent"]) o[k] = +r[k]; o.absentHrs = +r.absent_hrs; return o; };
     const rows = (await P().query(`SELECT ${key} AS k, ${cols} FROM mc_call_logs g WHERE ${w} GROUP BY 1 ORDER BY 1`, p)).rows;
@@ -1625,7 +1630,7 @@ export function registerMcCall(app, deps) {
         count(*) FILTER (WHERE g.reach='person') AS person, count(*) FILTER (WHERE g.reach='gate') AS gate, count(*) FILTER (WHERE g.reach='none') AS none,
         count(*) FILTER (WHERE g.outcome='apo') AS apo, count(*) FILTER (WHERE g.outcome='reject') AS reject,
         count(*) FILTER (WHERE g.outcome='doc_send') AS doc_send, count(*) FILTER (WHERE g.outcome='follow') AS follow,
-        count(*) FILTER (WHERE g.outcome='absent') AS absent, count(*) FILTER (WHERE g.outcome='absent' AND g.hours_ask IN ('午前','昼','午後','夕方')) AS "absentHrs"
+        count(*) FILTER (WHERE g.outcome='absent') AS absent, count(*) FILTER (WHERE ${absHrsX('g')}) AS "absentHrs"
         FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id WHERE ${w}`;
     const LIMIT = 1000;
     // 読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
@@ -4451,7 +4456,7 @@ export function registerMcCall(app, deps) {
     if (outcome === "apo" && (!apoAt || isNaN(apoAt) || apoAt.getTime() < Date.now() - 3600e3)) return res.status(400).json({ error: "アポの日時を入れてください（過去の日時は入れられません）" });
     // 不在のときに押した「いる時間」。聞けた時間は受付で聞けたことと同じ所（gate.hours）に入れ、掛け直しをその時間に寄せる（アポ施策①）
     const hoursAsk = outcome === "absent" && HOURS_ASK.includes(String(b.hoursAsk || "")) ? String(b.hoursAsk) : null;
-    const g0 = { ...(b.gate && typeof b.gate === "object" ? b.gate : {}) }; if (hoursAsk && hoursAsk !== "聞けず") g0.hours = hoursAsk;
+    const g0 = { ...(b.gate && typeof b.gate === "object" ? b.gate : {}) }; if (hoursAsk && !["聞けず", "指定"].includes(hoursAsk)) g0.hours = hoursAsk;
     //   営業時間（結果「営業時間外」のときに入れる欄）も同じ所に残す。前は画面から送っていたのにここで落としていて、保存されていなかった（2026-12-01 第5段で直した）
     const gate = g0.name || g0.hours || g0.direct || g0.biz ? { name: clip(g0.name, 40), hours: clip(g0.hours, 30), direct: clip(g0.direct, 30), ...(clip(g0.biz, 60) ? { biz: clip(g0.biz, 60) } : {}), at: new Date().toISOString(), by: u } : null;
     const now = new Date();
@@ -4629,7 +4634,7 @@ export function registerMcCall(app, deps) {
       FROM mc_call_leads WHERE list_id = ANY($1) AND NOT done`, [ids])).rows[0] : { parked: 0, streak3: 0 };
     const rates = await ratesNow();
     // 不在の記録のうち、その1本で「いる時間」を聞けた割合（直近14日。管理者は全員、ほかは自分）（アポ施策①）
-    const ah = (await P().query(`SELECT count(*) AS absent, count(*) FILTER (WHERE hours_ask IN ('午前','昼','午後','夕方')) AS hrs FROM mc_call_logs
+    const ah = (await P().query(`SELECT count(*) AS absent, count(*) FILTER (WHERE ${absHrsX('mc_call_logs')}) AS hrs FROM mc_call_logs
       WHERE NOT undone AND biz=$1 AND outcome='absent' AND created_at >= now() - interval '14 days'${admin ? "" : " AND caller=$2"}`, admin ? [BIZ] : [BIZ, me(req)])).rows[0];
     res.json({ ok: true, slot: slotNow(rates), hours: rates.hours, base: rates.base, baseCalls: rates.calls, absentHours: { absent: +ah.absent, hrs: +ah.hrs }, after: AFTER,
       me: rateOf(mineRow || {}), team: admin ? sum(per) : null,

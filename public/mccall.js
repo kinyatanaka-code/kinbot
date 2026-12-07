@@ -2385,7 +2385,7 @@
     const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null,
       callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
-      hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "" : "聞けず") : "",
+      hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",
       // 担当者の印象（担当者と話せたときだけ・任意。押していなければ送らない）
       imp: f.reach === "person" && f.imp && Object.keys(f.imp).length ? f.imp : null,
       talkId: S.d.talk ? S.d.talk.id : null, dialAt: f.dialAt || null, inbound: isInbound(L.id) ? S.inbound.id : null, sfPick: f.picks,
@@ -3335,7 +3335,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const T = j.totals || null;
     const cnt = (f) => (T && f in T ? T[f] : it.filter((x) => rfOk(x, f)).length), oc = (o) => (T && o in T ? T[o] : it.filter((x) => x.outcome === o).length);
     const nCall = T ? T.calls : it.length;
-    const box = (l, v, sub, cls, vs) => `<div class="${cls || ""}"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}${vs || ""}</div>`;
+    const box = (l, v, sub, cls, vs, tip) => `<div class="${cls || ""}"${tip ? ` title="${tip}"` : ""}><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}${vs || ""}</div>`;
     // 前の期間（直前の同じ長さ）との比べ（2026-12-07 福井さん「過去の自分と比べる」）。数はサーバーが同じ式で数えた prevTotals。
     //   増えたら緑・減ったら控えめな灰色。お断り・不在は増減のよし悪しを決めつけないので色は付けず、符号だけ出す
     const PT = j.prevTotals || null;
@@ -3358,7 +3358,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const nPerson = cnt("person"), nApo = cnt("apo");
     const rate = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}%` : "—");
     // 不在の記録のうち、その1本で受付から「いる時間」を聞けた割合（アポ施策①。午前・昼・午後・夕方を押した記録）
-    const nAbs = oc("absent"), nHrs = T ? T.absentHrs : it.filter((x) => x.outcome === "absent" && ["午前", "昼", "午後", "夕方"].includes(x.hoursAsk)).length;
+    const nAbs = oc("absent"), nHrs = T ? T.absentHrs : it.filter((x) => x.outcome === "absent" && ["午前", "昼", "午後", "夕方", "指定"].includes(x.hoursAsk)).length;
     const nReach = T ? T.reached : it.filter((x) => x.reach && x.reach !== "none").length;
     // コールモードあり／なしの比べ（2026-12-05 福井さん「効き目を測る」）。数え方はサーバー（server/mcpace.js の modeStats）
     const cmLine = (() => {
@@ -3366,7 +3366,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const one = (s) => (s.calls ? `1時間あたり <b>${esc(s.perHour)}</b>コール・間隔の中央値 <b>${s.gap.med == null ? "—" : mmss(s.gap.med)}</b><small>（${s.calls}本・間隔 ${s.gap.n}回）</small>` : "<small>この期間はまだありません</small>");
       return `<p class="mcc-note mcc-cmrep" title="1つの時（人・日・時）のコールの半分以上がコールモード中なら「あり」の時として数えます。間隔＝前の記録から次の「かける」まで（30分より空いたものは休憩として数えません）。リストの絞り込みはかけていません">コールモード <b>あり</b>：${one(c.on)}　／　<b>なし</b>：${one(c.off)}</p>`;
     })();
-    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`, "", vsN(nCall, "calls"))}${box("つながった", nReach, "", "", vsN(nReach, "reached"))}${box("担当者と話せた", nPerson, "", "", vsN(nPerson, "person"))}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate", vsR(nPerson, nCall, "person", "calls"))}${box("アポ", nApo, "", "apo", vsN(nApo, "apo"))}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo", vsR(nApo, nPerson, "apo", "person"))}${box("日程打診", cnt("sched"), `担当者と話せた件数の${rate(cnt("sched"), nPerson)}`, "", vsN(cnt("sched"), "sched"))}${box("資料送付", oc("doc_send"), "", "", vsN(oc("doc_send"), "doc_send"))}${box("フォロー", oc("follow"), "", "", vsN(oc("follow"), "follow"))}${box("お断り", cnt("reject"), "", "", vsN(cnt("reject"), "reject", true))}${box("担当者不在", nAbs, `コールの${rate(nAbs, nCall)}・${nAbs} / ${nCall}コール`, "rate", vsN(nAbs, "absent", true))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate", vsR(nHrs, nAbs, "absentHrs", "absent")) : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${cmLine}
+    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`, "", vsN(nCall, "calls"))}${box("つながった", nReach, "", "", vsN(nReach, "reached"))}${box("担当者と話せた", nPerson, "", "", vsN(nPerson, "person"))}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate", vsR(nPerson, nCall, "person", "calls"))}${box("アポ", nApo, "", "apo", vsN(nApo, "apo"))}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo", vsR(nApo, nPerson, "apo", "person"))}${box("日程打診", cnt("sched"), `担当者と話せた件数の${rate(cnt("sched"), nPerson)}`, "", vsN(cnt("sched"), "sched"))}${box("資料送付", oc("doc_send"), "", "", vsN(oc("doc_send"), "doc_send"))}${box("フォロー", oc("follow"), "", "", vsN(oc("follow"), "follow"))}${box("お断り", cnt("reject"), "", "", vsN(cnt("reject"), "reject", true))}${box("担当者不在", nAbs, `コールの${rate(nAbs, nCall)}・${nAbs} / ${nCall}コール`, "rate", vsN(nAbs, "absent", true))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate", vsR(nHrs, nAbs, "absentHrs", "absent"), "不在の記録のうち、いる時間の帯（午前・昼・午後・夕方）を押した、または掛け直しの時刻を自分で選んだ記録の割合。「聞けず（自動で掛け直し）」は数えません") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${cmLine}
       ${j.more ? `<p class="mcc-note">${T ? "上の数は全部の架電で数えています。下の一覧は" : ""}1,000本を超えたので、新しいほうから1,000本だけ並べています。${T ? "古い分を見たいときは、期間を短くするか、人・リストで絞ってください。" : "期間を短くしてください。"}</p>` : ""}`;
     const card = $("mccRcalls"); card.hidden = false;
     const sk = (j.skips || []).map((x) => ({ ...x, _skip: true }));
