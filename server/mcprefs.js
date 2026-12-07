@@ -76,7 +76,8 @@ export function registerMcPrefs(app, { guard, me, pool, isAdmin = () => false })
     if (!isAdmin(req)) return res.status(403).json({ error: "コールモードのオン・オフを変えられるのは、架電の管理者だけです。" });
     if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度押してください。" });
     const b = req.body || {}; const who = String(b.email || "").trim().toLowerCase().slice(0, 200);
-    if (!/^[^s@]+@[^s@]+$/.test(who)) return res.status(400).json({ error: "だれのコールモードかが分かりません（kinbot のアカウントのメールが要ります）。画面を読み直してください。" });
+    // \s（空白）の「\」が抜けて [^s@] になり、英字の s を含むメールの人をオンにできなかった（2026-12-07）
+    if (!/^[^\s@]+@[^\s@]+$/.test(who)) return res.status(400).json({ error: "だれのコールモードかが分かりません（kinbot のアカウントのメールが要ります）。画面を読み直してください。" });
     if (typeof b.on !== "boolean") return res.status(400).json({ error: "オンかオフかを選んでください。" });
     await ready(); await logReady();
     const val = { on: b.on, by: me(req), at: new Date().toISOString() };

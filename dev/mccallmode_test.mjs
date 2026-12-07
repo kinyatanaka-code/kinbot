@@ -160,7 +160,12 @@ try {
 
     // ---- 管理者がオンにする → かける人の画面は、戻ってきたとき（読み直し）から効く ----
     { const bad = await setMode(admin.ctx, "", true); assert.equal(bad.status(), 400, "だれの分かが無いときは断る");
-      const bad2 = await admin.ctx.request.post(`${BASE}/api/mccall/callmode/member`, { data: { email: USER.email, on: "yes" } }); assert.equal(bad2.status(), 400, "オンかオフか分からないときは断る"); }
+      const bad2 = await admin.ctx.request.post(`${BASE}/api/mccall/callmode/member`, { data: { email: USER.email, on: "yes" } }); assert.equal(bad2.status(), 400, "オンかオフか分からないときは断る");
+      const bad3 = await setMode(admin.ctx, "a b@demo.local", true); assert.equal(bad3.status(), 400, "空白の入ったメールは断る");
+      // 本番で s を含むメール（sho.〜 など）だけ断られた（正規表現の \s の \ 抜け）。試験のメールに s が無く見落としたので、ここで確かめる
+      const sMail = "sasaki.test@demo.local";
+      assert.equal((await setMode(admin.ctx, sMail, true)).ok(), true, "s を含むメールの人もオンにできる");
+      assert.equal((await setMode(admin.ctx, sMail, false)).ok(), true); }
     assert.equal((await setMode(admin.ctx, USER.email, true)).ok(), true);
     { const m = await modeMap(admin.ctx); assert.equal(m.admin, true); const x = m.map[USER.email];
       assert.equal(x.on, true); assert.equal(x.by, ADMIN.email, "だれが変えたかが残る"); assert.ok(Date.now() - Date.parse(x.at) < 60000, "いつ変えたかが残る");
