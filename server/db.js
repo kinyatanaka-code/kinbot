@@ -4378,11 +4378,13 @@ export async function setCallTargetNextCall(id, iso) {
 // リストの架電先を、メンバーごとの「別々の新しいリスト」に分けて移す。
 // これで、1人ずつ独立したリストになり、片方を消しても他の人のリストは消えない。
 // plan: [{email, count, listName}]（count 未指定は均等・余りは指定なしの人へ／listName はそのメンバーの新リスト名）
-export async function redistributeListTargets(listId, plan, { onlyPending = true, dryRun = false, includeJudge = false } = {}) {
+export async function redistributeListTargets(listId, plan, { onlyPending = true, dryRun = false, includeJudge = false, neverCalled = false } = {}) {
   if (!pool || !listId) return { total: 0, byMember: {}, lists: [] };
   const members = (plan || []).map((p) => String(p.email || "").trim().toLowerCase()).filter(Boolean);
   if (!members.length) return { total: 0, byMember: {}, lists: [] };
-  const where = onlyPending ? "AND done = false" : "";
+  // neverCalled=true：一度も架電していない先だけ（「済み」の印が付かないリストでも、まだかけていない先を選べるように）。
+  const where = (onlyPending ? "AND done = false" : "") +
+    (neverCalled ? " AND NOT EXISTS (SELECT 1 FROM call_logs c WHERE c.target_id = call_targets.id)" : "");
   // Salesforceで「ジャッジ」（リード状況＝stageに「ジャッジ」を含む）のリードは、既定では別担当に割り振らない。
   // includeJudge=true のときは、ジャッジも含めて割り振る（画面で選べる）。
   const judgeFilter = includeJudge ? "" : "AND COALESCE(stage,'') NOT ILIKE '%ジャッジ%' AND judged_at IS NULL";

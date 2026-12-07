@@ -3584,3 +3584,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-07 田中さん「テキストがバグる」：PS のさがす欄（propQ・psQ）は1文字ごとに描き直し・trim していて、日本語の変換が崩れた。psBindSearch（変換中は描き直さない・200ms まとめて・値はそのまま）に
 - 2026-12-07 田中さん依頼「SF立ち上げのページをつくってほしい」：PS の左メニュー DOC情報に「SF立ち上げ」（view=sf）。/api/ps/sf-launch/list（sf_autolaunch の slug ps:）で履歴
 - 2026-12-07 田中さん「ホームはスクロールしなくても画面内で納めて」：kinXs ホームに kh4Fit（入りきらなければ #kh2 に tight→tight2 を付けて詰める。ResizeObserver で中身が入ったら測り直す）
+- 2026-12-07 田中さん：﨑山さんのクロスリストのまだかけていない先を均等に割り振るため、/api/calls/lists/:id/redistribute に neverCalled（call_logs が1件も無い先だけ）を足した
