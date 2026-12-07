@@ -1111,7 +1111,8 @@ export async function ensureLeadMeetingDate(owner, leadId, dateStr) {
 // 空だと「コンバート時には主キャンペーンソース入力が必要です」で弾かれる。
 // 項目がキャンペーンの参照（ルックアップ）なら、その名前のキャンペーンを探してIDを入れる。
 // すでに値が入っていれば触らない。
-export async function ensureLeadCampaignSource(owner, leadId, value) {
+//   force：すでに値が入っていても入れ直す（kinbot for PS から立ち上げるときは「他部署案件共有」にする・2026-12-07）
+export async function ensureLeadCampaignSource(owner, leadId, value, { force = false } = {}) {
   const v = String(value || "").trim();
   if (!leadId || !v) return { ok: false, skipped: true };
   const f = await findLeadField(owner, {
@@ -1124,7 +1125,7 @@ export async function ensureLeadCampaignSource(owner, leadId, value) {
   try {
     const d = await sfQuery(owner, `SELECT Id, ${f.name} FROM Lead WHERE Id = '${id}' LIMIT 1`);
     const cur = (d.records || [])[0] || {};
-    if (cur[f.name]) return { ok: true, already: true, field: f.name, value: cur[f.name] };
+    if (cur[f.name] && !force) return { ok: true, already: true, field: f.name, value: cur[f.name] };
   } catch {}
 
   let put = v;

@@ -200,6 +200,38 @@ async function renderMembers(box) {
 //   ネオステ申請：NeoSTAGE の企業検索を、この会社を入れた状態で開く（拡張機能 kinbot-ext が入力を手伝う。申請ボタンは自分で押す）
 const ICON_QUOTE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9.5 13h5M9.5 17h5"/></svg>';
 const ICON_NEO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h12"/><path d="M13 7l5 5-5 5"/><rect x="3" y="4" width="18" height="16" rx="4" opacity=".35"/></svg>';
+const ICON_SF = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.2 9.1 4.5 4.5 0 0 0 7 18z"/><path d="M12 11v5M9.5 13.5 12 11l2.5 2.5"/></svg>';
+//   SF立ち上げ（2026-12-07 田中さん「PSの方からでもSFを立ちあげれるようにしたい／主キャンペーンソースは他部署案件共有／種別は社内代理店」）。
+//   リードのコンバートは取り消せないので、窓で中身を確かめてから押してもらう
+function openSfLaunch(key, name) {
+  const it = ((props && props.items) || []).find((c) => c.key === key) || {};
+  const ov = document.createElement("div"); ov.className = "ps-ov";
+  ov.innerHTML = `<div class="ps-modal" style="width:min(520px,100%)"><div class="ps-mh"><b>Salesforce に商談を立ち上げる</b><button class="ps-x" id="sfClose" title="閉じる">×</button></div>
+    <div class="ps-mgrid" style="grid-template-columns:1fr">
+      <label>会社名<input class="ps-in" id="sfCo" value="${esc(name)}"/></label>
+      <label>先方の担当者名<input class="ps-in" id="sfPerson" placeholder="例：山田太郎（分からなければ空でよい）"/></label>
+      <label>先方のメール（任意）<input class="ps-in" id="sfMail" placeholder="例：yamada@example.co.jp"/></label>
+      <label>商談日<input type="date" class="ps-in" id="sfDate" value="${esc(it.last ? ymd(it.last) : "")}"/></label>
+    </div>
+    <div class="ps-note" style="margin:10px 0">主キャンペーンソースは「他部署案件共有」、営業種別は「社内代理店」で立ち上げます。リードのコンバートは取り消せません。</div>
+    <div class="ps-mfoot"><span style="flex:1"></span><span class="ps-note" id="sfMsg"></span><button class="ps-btn" id="sfGo">${ICON_SF}立ち上げる</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  $("sfClose").addEventListener("click", close); ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+  $("sfGo").addEventListener("click", async () => {
+    const co = $("sfCo").value.trim(); if (!co) { $("sfMsg").textContent = "会社名を入れてください"; return; }
+    if (!confirm(`${co} を Salesforce に立ち上げます。よろしいですか？（取り消せません）`)) return;
+    const btn = $("sfGo"); btn.disabled = true; $("sfMsg").textContent = "立ち上げています…（1分ほどかかります）";
+    try {
+      const r = await api("/api/ps/sf-launch", { method: "POST", body: JSON.stringify({ key, company: co, person: $("sfPerson").value.trim(), email: $("sfMail").value.trim(), meetingDate: $("sfDate").value }) });
+      if (!r.ok) throw new Error(r.reasonText || r.detail || "立ち上げられませんでした");
+      ov.querySelector(".ps-modal").innerHTML = `<div class="ps-mh"><b>立ち上げました</b><button class="ps-x" id="sfClose2">×</button></div>
+        <div class="ps-note" style="margin:6px 0 12px">${esc(r.oppName || co)}${r.salesType ? `（営業種別：${esc(r.salesType)}）` : ""}${r.salesTypeErr ? `<br>営業種別を社内代理店にできませんでした。SF で直してください：${esc(r.salesTypeErr)}` : ""}</div>
+        <a class="ps-btn" href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(r.oppId)}/view" target="_blank" rel="noopener">${ICON_SF}Salesforce で開く</a>`;
+      ov.querySelector("#sfClose2").addEventListener("click", close);
+    } catch (e) { $("sfMsg").textContent = e.message; btn.disabled = false; }
+  });
+}
 let qMaster = null;
 async function quoteMaster(force = false) { if (!qMaster || force) qMaster = await api("/api/ps/quote/master"); return qMaster; }
 const yen = (n) => `¥${Math.round(Number(n) || 0).toLocaleString("ja-JP")}`;
@@ -208,12 +240,14 @@ const neoUrl = (name) => `https://neo-crm.net/corp_search#kbq=${encodeURICompone
 function psActsHtml(key, name) {
   const docs = ((qMaster && qMaster.docs) || []).filter((d) => (key && d.key === key) || d.name === name).slice(0, 3);
   return `<div class="ps-acts"><button class="ps-act q" data-qk="${esc(key)}" data-qn="${esc(name)}" title="商品マスタから選んで、見積書を作ります">${ICON_QUOTE}見積を作る</button>`
+    + `<button class="ps-act s" data-sfk="${esc(key)}" data-sfn="${esc(name)}" title="Salesforce に商談を立ち上げます（主キャンペーンソース：他部署案件共有・営業種別：社内代理店）">${ICON_SF}SF立ち上げ</button>`
     + `<a class="ps-act n" href="${esc(neoUrl(name))}" target="_blank" rel="noopener" title="NeoSTAGE の企業検索を、この会社を入れて開きます（拡張機能 kinbot-ext が要ります。申請ボタンは自分で押してください）">${ICON_NEO}ネオステ申請</a>`
     + docs.map((d) => `<a class="ps-act d" href="${esc(d.url)}" target="_blank" rel="noopener" title="見積書を開く">見積 ${esc(ymd(d.at).slice(5))}・${esc(yen(d.total))}</a>`).join("") + "</div>";
 }
 function bindActs(root) {
   root.querySelectorAll("[data-qk]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openQuote(b.dataset.qk, b.dataset.qn); }));
   root.querySelectorAll(".ps-act[href]").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
+  root.querySelectorAll("[data-sfk]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openSfLaunch(b.dataset.sfk, b.dataset.sfn); }));
 }
 //   有効期限の既定：次の平日（いまのテンプレの使い方に合わせる）
 function nextWeekday() { const t = new Date(Date.now() + 9 * 3600000); do { t.setUTCDate(t.getUTCDate() + 1); } while ([0, 6].includes(t.getUTCDay())); return t.toISOString().slice(0, 10); }
