@@ -3276,7 +3276,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const whoName = team ? "チーム全体" : RP.user ? ((RP.people.find((m) => m.key === RP.user) || {}).name || RP.user) : "自分";
     const pre = (l, f, t) => `<button class="mcc-chip" data-pre="${f}|${t}" aria-pressed="${RP.from === f && RP.to === t}">${l}</button>`;
     box.innerHTML = `<div class="mcc-card"><h2>レポート（${esc(whoName)}）</h2>
-      <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span><span>${team ? "チームの全員が" : RP.user ? `${esc(whoName)}さんが` : "自分が"}かけた電話を1本ずつ、そのまま並べています。どこにかけて、だれと話せて、何を聞けて、どうなったかを、録音と一緒にふり返ります。</span></p>
+      <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span></p>
       <div class="mcc-filters">
         <input type="date" class="mcc-sel" id="mccRf" value="${RP.from}" aria-label="いつから" /><span>〜</span><input type="date" class="mcc-sel" id="mccRt" value="${RP.to}" aria-label="いつまで" />
         <div class="mcc-chips">${pre("今日", ago(0), ago(0))}${pre("昨日", ago(1), ago(1))}${pre("7日", ago(6), ago(0))}${pre("今月", ymd(new Date(n.getFullYear(), n.getMonth(), 1)), ago(0))}${pre("先週", ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7) - 7)), ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7) - 1)))}${pre("先月", ymd(new Date(n.getFullYear(), n.getMonth() - 1, 1)), ymd(new Date(n.getFullYear(), n.getMonth(), 0)))}</div>
@@ -3319,8 +3319,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       <td>${r.due ? (100 * r.completed / r.due).toFixed(1) + "%" : "対象なし"}</td><td>${r.completed} / ${r.due}件</td></tr>`;
     card.innerHTML = `<h2>インターン全員の架電実績</h2>
       <table class="mcc-apot"><thead><tr><th>名前</th><th>コール数</th><th>追いかけ約束完遂率</th><th>完遂 / 対象</th></tr></thead>
-      <tbody>${rows.map(line).join("")}</tbody><tfoot>${line(total)}</tfoot></table>
-      <p class="mcc-note">約束は、相手が指定した日が集計期間に入るものを、約束を受けた人ごとに数えます。指定時刻から15分経過した約束のうち、指定時刻から15分未満にZoomで発信を確認できた割合です。別の担当者が引き継いだ発信や、相手が不在だった発信も完遂に含みます。</p>`;
+      <tbody>${rows.map(line).join("")}</tbody><tfoot>${line(total)}</tfoot></table>`;
     card.hidden = false;
   }
   // 一覧の絞り込み（結果の種類）。上の件数の合計と同じ切り分け
@@ -3498,10 +3497,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       body = `<p class="mcc-note">${esc(r.label)}：${hm(first)} 〜 ${hm(lastT)}・<b>${r.calls.length}本</b>・続けてかけていた時間 <b>${hmLen(sess.reduce((a, s) => a + s.b - s.a, 0))}</b>・かける→記録 ${hmLen(sum(segs, "call"))}・間隔 ${hmLen(sum(segs, "ok") + sum(segs, "over"))}（うち ${mmss(GAP)} 超え ${segs.filter((s) => s.k === "over").length}回）・休憩 ${hmLen(sum(segs, "brk"))}</p>`
         + line("call", callRow) + rest.map((k) => line(k, segs.filter((s) => s.k === k).map(bar).join(""))).join("");
     }
-    const noDial = all.some(({ segs }) => segs.some((s) => s.k === "mark"));
     box.innerHTML = head(`<div class="mcc-tml">${body}${axis}</div>
-      <p class="mcc-note" style="margin-top:8px"><span class="mcc-tml-key"><i class="tml-call"></i>かける→記録</span><span class="mcc-tml-key"><i class="tml-ok"></i>間隔 ${mmss(GAP)} 以内</span><span class="mcc-tml-key"><i class="tml-over"></i>間隔 ${mmss(GAP)} 超え</span>${S.admin && !RP.tlWho ? "" : `<span class="mcc-tml-key"><i class="tml-brk"></i>休憩</span><span class="mcc-tml-key"><i class="tml-sess"></i>続けてかけていたまとまり</span>`}<span class="mcc-tml-key"><i class="tml-skip"></i>飛ばした</span><span class="mcc-tml-key"><b class="tml-pin">▼</b>担当者と話せた</span><span class="mcc-tml-key"><b class="tml-pin apo">★</b>アポ</span></p>
-      <p class="mcc-note">MOCHICALL で「かける」を押した時刻と記録した時刻から描いています（PC の操作は見ていません）。通話の長さは「かける→記録」に入っています。${Math.round(BRK / 60)}分より空いたところは休憩として、間隔に数えません。${noDial ? "「かける」を押した時刻が無い記録（11/26 より前の記録・折り返しの着信など）は、記録した時刻に細い印だけを出しています。" : ""}帯にマウスを乗せると時刻が出ます。</p>`);
+      <p class="mcc-note" style="margin-top:8px"><span class="mcc-tml-key"><i class="tml-call"></i>かける→記録</span><span class="mcc-tml-key"><i class="tml-ok"></i>間隔 ${mmss(GAP)} 以内</span><span class="mcc-tml-key"><i class="tml-over"></i>間隔 ${mmss(GAP)} 超え</span>${S.admin && !RP.tlWho ? "" : `<span class="mcc-tml-key"><i class="tml-brk"></i>休憩</span><span class="mcc-tml-key"><i class="tml-sess"></i>続けてかけていたまとまり</span>`}<span class="mcc-tml-key"><i class="tml-skip"></i>飛ばした</span><span class="mcc-tml-key"><b class="tml-pin">▼</b>担当者と話せた</span><span class="mcc-tml-key"><b class="tml-pin apo">★</b>アポ</span></p>`);
     bind();
     const who = $("mccTlWho"); if (who) who.innerHTML = whoSel;
     const sel = $("mccTlSel"); if (sel) sel.addEventListener("change", () => { RP.tlWho = sel.value; drawTimeline(); });
