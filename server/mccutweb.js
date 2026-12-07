@@ -472,7 +472,9 @@ export async function saveCompany(t, { data, steps }) {
   await P().query(`INSERT INTO mc_cut_web (ckey, company, data, steps, at, next_at) VALUES ($1,$2,$3,$4,now(),$5)
     ON CONFLICT (ckey) DO UPDATE SET company=$2, data = CASE WHEN COALESCE((mc_cut_web.data->>'v')::int,0) = $6
       -- 前に分かった値は、今回分からなかった項目では消さない（読めない日があっても切り口の値が消えないように）
-      THEN COALESCE(mc_cut_web.data,'{}'::jsonb) || jsonb_strip_nulls($3::jsonb) ELSE $3::jsonb END, steps=$4, at=now(), next_at=$5`,
+      THEN COALESCE(mc_cut_web.data,'{}'::jsonb) || jsonb_strip_nulls($3::jsonb) ELSE $3::jsonb END
+      -- 調査表（CSV）で「公式 LINE あり」と人の調べで分かった会社は、Web の自動読みで「なし」に戻さない（自動読みは LINE の導線を見落とすことがある）
+      || CASE WHEN mc_cut_web.data->>'lineSrc' = 'csv' THEN jsonb_build_object('line','あり','lineSrc','csv') ELSE '{}'::jsonb END, steps=$4, at=now(), next_at=$5`,
   [t.ckey, t.company, JSON.stringify(data), JSON.stringify(steps.concat([{ k: "save", st: "ok", why: data.filled.length ? `${data.filled.length}項目を保存` : "分かった値なし（次に調べ直す時刻だけ保存）" }])), nextAfter(data, steps), WEB_V]);
 }
 
@@ -605,4 +607,42 @@ export function registerMcCutWeb(app, { adminOnly }) {
       const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out });
     } finally { _busy.delete(k); }
   }));
+}
+
+// ---- 調査表（CSV）から「公式 LINE あり」を入れる（2026-12-07 福井さん「LINE友達採用アカウントの調査表で公式LINE情報を充足させて」）----
+//   切り口「公式 LINE の利用」は、聞いた・企業調査で分からない会社を、この表（mc_cut_web の data.line）で埋める。
+//   人が調べた「あり」だけ入れる（調査表に載っていない・ATS が別の会社を「なし」とは言えないので、「なし」は作らない）。
+//   Web の自動読みですでに「あり」の会社は触らない。「なし」だった会社は、人の調べを優先して「あり」にする（lineSrc='csv' の印で、のちの自動読みに戻されない）。
+//   rows：[{ company, names:[会社名の候補], url }]。apply が true のときだけ書く（既定は数えるだけ）。
+export async function importLineCsv(rows, { apply = false } = {}) {
+  await ensureCutWeb();
+  const items = [];
+  for (const r of (Array.isArray(rows) ? rows : []).slice(0, 2000)) {
+    const keys = [...new Set((Array.isArray(r && r.names) && r.names.length ? r.names : [r && r.company]).map((n) => ckeyOf(String(n || ""))).filter((k) => k.length >= 2))];
+    if (keys.length) items.push({ company: String(r.company || "").slice(0, 120), keys, url: /^https?:\/\//.test(String(r.url || "")) ? String(r.url).slice(0, 200) : "" });
+  }
+  const allKeys = [...new Set(items.flatMap((i) => i.keys))];
+  // リード側の会社名の鍵（MOCHICA の全件。切り口が数える範囲と同じ SCOPE）
+  const leads = new Map((await P().query(`SELECT c.seg->>'ckey' AS k, min(c.company) AS company FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE ${SCOPE} AND c.seg->>'ckey' = ANY($1) GROUP BY 1`, [allKeys])).rows.map((x) => [x.k, x.company]));
+  const have = new Map((await P().query(`SELECT ckey, data->>'line' AS line FROM mc_cut_web WHERE ckey = ANY($1)`, [[...leads.keys()]])).rows.map((x) => [x.ckey, x.line || ""]));
+  const out = { ok: true, apply: !!apply, rows: items.length, matched: 0, unmatched: [], already: 0, fromNashi: 0, written: 0, samples: [] };
+  const seen = new Set();
+  for (const it of items) {
+    const k = it.keys.find((x) => leads.has(x));
+    if (!k) { out.unmatched.push(it.company); continue; }
+    if (seen.has(k)) continue; seen.add(k);
+    out.matched++;
+    if (have.get(k) === "あり") { out.already++; continue; }
+    if (have.get(k) === "なし") out.fromNashi++;
+    if (out.samples.length < 8) out.samples.push(`${it.company} → ${leads.get(k)}`);
+    if (!apply) continue;
+    const patch = { line: "あり", lineSrc: "csv", ...(it.url ? { lineUrl: it.url } : {}) };
+    await P().query(`INSERT INTO mc_cut_web (ckey, company, data, steps, at, next_at) VALUES ($1,$2,$3,$4,now(),NULL)
+      ON CONFLICT (ckey) DO UPDATE SET data = COALESCE(mc_cut_web.data,'{}'::jsonb) || $5::jsonb`,
+    [k, leads.get(k), JSON.stringify({ v: WEB_V, sources: [], searched: false, pages: 0, filled: ["line"], ...patch }),
+      JSON.stringify([{ k: "line", st: "ok", why: "調査表（LINE友達採用アカウント）で公式 LINE を確認" }]), JSON.stringify(patch)]);
+    out.written++;
+  }
+  return out;
 }

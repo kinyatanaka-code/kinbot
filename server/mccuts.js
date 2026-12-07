@@ -12,6 +12,7 @@ import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fro
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
+import { importLineCsv } from "./mccutweb.js";
 import { balesMemo } from "./mcbalescache.js";
 import { MQL_OK_SQL } from "./mcsfsync.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
@@ -644,6 +645,13 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     return { ok: true, rule: { hiresMin: minH, empMin: minE }, sum, items,
       note: "n＝配った会社すべて、open＝そのうち終わっていない・かけられる（段3）の会社。ok＝両方満たす、ng＝どちらかがはっきり外れる、unk＝外れはしないが分からない値がある" };
   }
+  // 調査表（CSV）の「公式 LINE あり」を切り口に入れる（管理者）。apply:true のときだけ書く。dev/mc_line_csv.mjs が作る { rows } をそのまま渡す
+  app.post("/api/mccall/cuts/line-import", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const r = await importLineCsv(b.rows, { apply: b.apply === true });
+    console.log(`[mccuts] 公式LINEの調査表：${r.apply ? "書き込み" : "確かめだけ"}（表${r.rows}社・一致${r.matched}社・書いた${r.written}社）by ${req.user}`);
+    res.json(r);
+  }));
   app.get("/api/mccall/cuts/alloc-audit", adminOnly(async (req, res) => {
     const minH = Math.max(1, parseInt(req.query.hires, 10) || 6), minE = Math.max(1, parseInt(req.query.emp, 10) || 100);
     const key = `${minH}|${minE}`, m = _audit.get(key) || {};

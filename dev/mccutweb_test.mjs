@@ -219,6 +219,8 @@ for (const u of [ADMIN, USER]) await call(u.email, "POST", "/api/register", { em
 const A = ADMIN.email, U = USER.email;
 await call(A, "GET", "/api/mochica/bales/lists");   // リスト管理の表を作らせる（属性の計算が読む）
 await call(A, "GET", "/api/mccall/cutweb");   // 表を作らせる
+// 起動の120秒後に BALES のリストを SHOBO へ自動で移す処理が走ると、試験の途中でリードが増えて数がずれる。試験では移さない
+await q(`INSERT INTO settings (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = settings.data || EXCLUDED.data`, [JSON.stringify({ mcBalesMigrate: { at: new Date().toISOString(), by: "試験では移さない" } })]);
 const L1 = (await q(`INSERT INTO mc_call_lists (name, members) VALUES ('Web 調べ 試験','{}') RETURNING id`)).rows[0].id;
 const LS = (await q(`INSERT INTO mc_call_lists (name, members, stock) VALUES ('保管 試験','{}',true) RETURNING id`)).rows[0].id;
 const LC = (await q(`INSERT INTO mc_call_lists (name, members, closed) VALUES ('閉じた 試験','{}',true) RETURNING id`)).rows[0].id;
@@ -303,6 +305,30 @@ await t("C6 1社だけ試す：範囲に無い会社は断る・外につなが�
   assert.ok(["fail", "none"].includes(r.steps.find((s) => s.k === "site").st), JSON.stringify(r.steps));
   const row = (await q(`SELECT next_at FROM mc_cut_web WHERE company = '株式会社保管だけ'`)).rows[0];
   assert.ok(row && new Date(row.next_at) - Date.now() < 4 * 86400e3, "失敗は3日後に調べ直す");
+});
+
+await t("C7 調査表（CSV）の公式 LINE あり：確かめだけでは書かない・書くと切り口に出る・自動読みの「なし」で戻らない・管理者だけ", async () => {
+  const rows = [{ company: "保管だけ 採用担当", names: ["株式会社保管だけ", "保管だけ"], url: "https://lin.ee/zzzz" }, { company: "株式会社住所あり", names: ["株式会社住所あり"] },
+    { company: "株式会社どこにもない", names: ["株式会社どこにもない"] }, { company: "媒体", names: ["あいう媒体"] }];
+  const ng = await call(U, "POST", "/api/mccall/cuts/line-import", { rows }, { ok: false });
+  assert.ok(ng.status === 403 || ng.status === 401, `status ${ng.status}`);
+  const AR = "公式 LINE あり（企業調査）";
+  const before = (await cutVals("line"))[AR] || 0;
+  const dry = await call(A, "POST", "/api/mccall/cuts/line-import", { rows });
+  assert.equal(dry.apply, false); assert.equal(dry.written, 0); assert.equal(dry.matched, 2, JSON.stringify(dry));
+  assert.deepEqual(dry.unmatched.sort(), ["媒体", "株式会社どこにもない"].sort());
+  assert.equal((await cutVals("line"))[AR] || 0, before, "確かめだけでは数が変わらない");
+  const r = await call(A, "POST", "/api/mccall/cuts/line-import", { rows, apply: true });
+  assert.equal(r.written, 2, JSON.stringify(r));
+  const after = (await cutVals("line"))[AR] || 0;
+  assert.equal(after - before, 2, `切り口に出る（${before}→${after}）`);
+  const row = (await q(`SELECT data FROM mc_cut_web WHERE company = '株式会社保管だけ'`)).rows[0].data;
+  assert.equal(row.line, "あり"); assert.equal(row.lineSrc, "csv"); assert.equal(row.lineUrl, "https://lin.ee/zzzz");
+  const again = await call(A, "POST", "/api/mccall/cuts/line-import", { rows, apply: true });
+  assert.equal(again.written, 0); assert.equal(again.already, 2, "2回目は触らない");
+  // その後の自動読みが「なし」と読んでも、調査表の「あり」は戻らない
+  await W.saveCompany({ ckey: "保管だけ", company: "株式会社保管だけ" }, { data: { v: W.WEB_V, line: "なし", filled: ["line"], need: [] }, steps: [] });
+  assert.equal((await q(`SELECT data->>'line' AS l FROM mc_cut_web WHERE ckey = '保管だけ'`)).rows[0].l, "あり");
 });
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);

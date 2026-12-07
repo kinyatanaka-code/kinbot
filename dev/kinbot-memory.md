@@ -3562,3 +3562,5 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-07 田中さん「kincallのNEOENの情報が俺以外見れない」：kincall だけの人（kincallOnly）は /api/neoen/ が isKincallPath に無く弾かれていた。通すようにし、左メニューの NEOEN 連携も消さないように
 - 2026-12-07 福井さん：案内メール未送信だった kjケミカルズ・濃飛西濃運輸・株式会社朝日を、あとから送った（森さんの Gmail・FS を CC）。止まっていた理由は担当 FS の名乗り不足なので、管理者として餌取さん（姓・社用携帯 070-7513-1424）と齊藤さん（社用携帯 070-7513-1432）を入れた。番号は福井さんの Gmail にある過去メールから拾った
 - 2026-12-07 福井さん：MOCHICALL 切り口の SF の3区画（SF にリードを作る・SF の紐づけを直す・SF のレポートからリストを作る）を、先にあった「管理」の折りたたみの中に入れてたたむ（開いたときだけ描く・public/mccuts.js の drawAdm）。BUILD_TAG=2026-12-07fold
+
+- 2026-12-07 BUILD_TAG=2026-12-07line 福井さん「LINE友達採用アカウント 27期11月の調査表（CSV）で公式LINE情報を充足させて」：切り口「公式 LINE の利用」（mc_cut_web.data.line）に、調査表で採用に公式LINEを使うと分かった会社を「あり」で入れる。dev/mc_line_csv.mjs が CSV から選ぶ（媒体・就活支援のLINE、会社が特定できていない行、ATS欄が「推定」の行は理由つきで除く。237行中、入れるのは177社）→ 管理者API POST /api/mccall/cuts/line-import（server/mccutweb.js importLineCsv）。既定は確かめだけ（apply:true で書く）。「なし」は作らない（表に無い＝LINEを使っていない、とは言えない）。lineSrc=csv の印を付け、あとの Web の自動読みが「なし」と読んでも saveCompany が「あり」を戻さない。Web調べですでに「あり」の会社は触らない
