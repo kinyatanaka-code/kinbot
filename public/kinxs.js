@@ -2931,23 +2931,25 @@ function plNoplHtml(list, mode) {
   const dd = (x) => kxDelivInfo(x).days;
   const byDays = (done) => (a, b) => dd(b, done) - dd(a, done) || String(a.name).localeCompare(String(b.name), "ja");
   const done = list.filter(kxPubDone), pre = list.filter((x) => !kxPubDone(x)).sort(byDays(false));
-  const lanes = PL_RANKS.map(([k, l]) => { const arr = done.filter((x) => (x.pubRank || "") === k).sort(byDays(true));
+  //   オンボーディング中も未掲載と同じ形（今日やること・抜けを見つける・A・B・C の段・薄いカード）にする（2026-12-07 田中さん「オンボーディング中も未掲載みたいな感じにしてほしい」）
+  const onb = mode === "onb", main = onb ? pre : done;
+  const lanes = PL_RANKS.map(([k, l]) => { const arr = main.filter((x) => (x.pubRank || "") === k).sort(byDays(!onb));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
       <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
   //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
-  if (mode === "onb") return `<div class="pl-cards pl-one"><section class="pl-col"><div class="pl-sec"><b>オンボーディング中</b><span class="pl-sec-n">${pre.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社（受注した日が古い順）</span></div>
-      <div class="pl-lane-b">${pre.map((x) => kxPubCard(x, "onb", { label: lab(x) })).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section></div>`;
   //   今日やること（ネクストの期日が今日か過ぎている会社）を上に（B案・2026-12-06）。押すとその会社のカードへ
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
-  const todo = (window.__plAll || done).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
+  const todo = (window.__plAll || main).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
   const lateN = todo.filter((x) => x.naDue < td).length;
   const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
     <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${x.pubRank ? `<span class="pl-rk r${esc(x.pubRank)}">${esc(x.pubRank)}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
   //   抜けを見つける（押すとその会社だけ。もう一度押すと戻る）
   const gaps = window.__plGaps || {};
   const gapHtml = `<div class="plb-gaps"><span>抜けを見つける</span>${[["touch", "最終接点が不明"], ["why", "理由が空"], ["next", "ネクストが空"]].map(([k, l]) => `<button type="button" class="plb-gap${(window.__pub || {}).gap === k ? " on" : ""}" data-pgap="${k}">${l}<b>${gaps[k] || 0}</b></button>`).join("")}</div>`;
-  return `<div class="pl-cards pl-one">${todayHtml}${gapHtml}<section class="pl-col"><div class="pl-sec"><b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span></div>${lanes}</section></div>`;
+  const head = onb ? `<b>オンボーディング中</b><span class="pl-sec-n">${main.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社。カードのプルダウンで A・B・C を選ぶ</span>`
+    : `<b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span>`;
+  return `<div class="pl-cards pl-one">${todayHtml}${gapHtml}<section class="pl-col"><div class="pl-sec">${head}</div>${lanes}</section></div>`;
 }
 // 掲載先一覧のカードの所の高さ：画面の下まで（スマホはページごとスクロールのまま）
 function plFit() {
@@ -2988,7 +2990,7 @@ async function renderPub() {
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
     let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter(kxPubDone) : st.tab === "onb" ? nopl.filter((x) => !kxPubDone(x)) : base;
     //   未掲載：抜けの数と、押したときのしぼりこみ（B案・2026-12-06）
-    if (st.tab === "nopl") {
+    if (st.tab === "nopl" || st.tab === "onb") {   // オンボーディング中も同じ（2026-12-07）
       const gapOf = { touch: (x) => !x.lastReach, why: (x) => !x.pubReason, next: (x) => !x.na && !x.naDue };
       window.__plGaps = Object.fromEntries(Object.entries(gapOf).map(([k, f]) => [k, list.filter(f).length]));
       window.__plAll = list;
