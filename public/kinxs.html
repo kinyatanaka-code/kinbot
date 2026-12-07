@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261207i" />
+    <link rel="stylesheet" href="style.css?v=20261207j" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1667,8 +1667,9 @@
 #kh2.h4on.tight2 .h4-stone{padding:7px 12px 6px}#kh2.h4on.tight2 .h4-stone .v b{font-size:24px}
 #kh2.h4on.tight2 .h4-tab{padding:3px 10px}#kh2.h4on.tight2 .h4-tab b{font-size:15px}#kh2.h4on.tight2 .h4-tab .t{font-size:12px}
 #kh2.h4on.tight2 .h4,#kh2.h4on.tight2 .h4-main{min-height:0}
-#kh2.h4on.tight2 .h4-main{grid-template-rows:auto auto auto minmax(0,1fr)}
-#kh2.h4on.tight2 .h4-main > .h4-sub{min-height:0}
+#kh2.h4on.tight2 .h4-main{grid-template-rows:auto auto minmax(0,max-content) minmax(96px,1fr)}
+#kh2.h4on.tight2 .h4-main > .h4-panels{min-height:0}#kh2.h4on.tight2 .h4-panels:not(.h4-sub){align-items:stretch}
+#kh2.h4on.tight2 .h4-panels:not(.h4-sub) > .h2-box{min-height:0;overflow:auto}   /* とても低い画面では、未掲載・PS も枠の中で動かす（下の2つの枠が隠れないように） */
 #kh2.h4on.tight2 .h4-sub > .h2-box{max-height:100% !important;min-height:0;overflow:auto}
 .h4-rows{display:flex;flex-direction:column;gap:6px}
 .h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:12px;border:1px solid #e3ece7;background:#f7faf8;color:#33443d;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
@@ -1913,8 +1914,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261207i" defer></script>
-    <script src="kinxs.js?v=20261207i"></script>
+    <script src="kbchat.js?v=20261207j" defer></script>
+    <script src="kinxs.js?v=20261207j"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
