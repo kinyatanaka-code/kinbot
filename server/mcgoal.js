@@ -34,6 +34,8 @@ export const GOAL_DEFAULT = {
   connRate: null,      // 担当者接続の率（null＝直近30日の実績）
   apoHours: null,      // アポ1件あたりのシフト時間（null＝シフト表の「アポ目標時間」）
   to: [],              // チームの知らせを送る Chat の通知先（chat_targets の id）。空なら見張りの送り先（管理者）へ
+  eveningOn: false,    // 夕方の「今日の実績と目標の比べ」をチームへ送るか（自動で回る処理が増えるので、田中さんの許可が出るまで既定はオフ）
+  eveningAt: 18 * 60 + 30,   // 夕方に送る時刻（日本時間・分。朝の at と同じ数え方）
 };
 const CONN_FALLBACK = 0.08;   // 直近30日に記録が無いときの接続率（立ち上げ直後の実績に近い値）
 const CONN_DAYS = 30;
@@ -201,6 +203,54 @@ export function teamText(today, prev) {
   return lines.join("\n");
 }
 
+// 夕方の知らせの本文（チームあてだけ・本人には送らない）。today は planDay(day,{withActual:true}) の答え。
+//   なぜ1人1行か：チームの Chat で「今日だれがどこまで進んだか」をひと目で比べられるようにするため。休みの人（目標なし）は出さない。
+const EVENING_MAX = 21 * 60;   // 夜遅くに再起動しても、翌朝までに古い知らせが届かないように（この時刻を過ぎたら送らない）
+export function eveningText(today) {
+  const on = today.rows.filter((r) => r.goal);
+  const z = { calls: 0, person: 0, apo: 0 };
+  const lines = [`🌆 *MOCHICALL 今日の実績と目標（${md(today.day)}）* 出勤 ${on.length}人`];
+  const tot = { a: { ...z }, g: { ...z } };
+  const teams = new Map(); for (const r of on) { const k = r.teamLabel; if (!teams.has(k)) teams.set(k, []); teams.get(k).push(r); }
+  for (const [k, arr] of [...teams].sort((a, b) => (a[0] === "チームなし") - (b[0] === "チームなし") || a[0].localeCompare(b[0], "ja"))) {
+    lines.push(`*${k}*（${arr.length}人）`);
+    for (const r of arr) {
+      const a = { ...z, ...(r.actual || {}) }, g = r.goal;
+      for (const f of Object.keys(z)) { tot.a[f] += a[f] || 0; tot.g[f] += g[f] || 0; }
+      lines.push(`・${r.name}　コール ${a.calls}/${g.calls}（${pct(a.calls, g.calls)}）　接続 ${a.person}/${g.person}　アポ ${a.apo}/${r1(g.apo)}`);
+    }
+  }
+  if (on.length) lines.push(`合計　コール ${tot.a.calls}/${tot.g.calls}（${pct(tot.a.calls, tot.g.calls)}）　接続 ${tot.a.person}/${tot.g.person}　アポ ${tot.a.apo}/${r1(tot.g.apo)}`);
+  else lines.push("今日はシフトの入っている人がいません。");
+  if (today.shErr) lines.push(`⚠️ ${today.shErr}。目標を出せませんでした`);
+  lines.push("（接続＝担当者と話せた件数。数え方はレポートと同じ）");
+  return lines.join("\n");
+}
+export async function eveningBuild(day = jstDay()) {
+  const today = await planDay(day, { withActual: true });
+  return { day, today, team: eveningText(today) };
+}
+export async function eveningSend(day = jstDay()) {
+  const cfg = await goalCfg();
+  const b = await eveningBuild(day);
+  const team = await sendTeam(cfg, b.team);
+  console.log(`[mc-goal] ${day} 夕方の目標比べ：チーム ${team.ok ? "送った" : "送れなかった"}`);
+  return { day, team };
+}
+// 見張りの10分ごとから呼ぶ：オンで、平日の送る時刻を過ぎていて、今日まだ送っていなければ1回だけ送る
+export async function checkEvening({ now = NOW() } = {}) {
+  const cfg = await goalCfg(); if (!cfg.eveningOn || !C) return false;
+  const j = J(now); const min = j.getUTCHours() * 60 + j.getUTCMinutes();
+  if (min < cfg.eveningAt || min >= EVENING_MAX) return false;
+  const day = jstDay(now);
+  const st = await getSettings().catch(() => ({}));
+  if (isOffDay(day, C.jpHolidays || {}, Array.isArray(st.closedDays) ? st.closedDays : [])) return false;
+  if (st.mcGoalEveningSent === day) return false;
+  await saveSettings({ mcGoalEveningSent: day }).catch(() => {});   // 先に印を付ける（失敗しても10分ごとに送り直さない）
+  await eveningSend(day);
+  return true;
+}
+
 // 朝の知らせを作る（送らない）。画面の下見と、送る処理の両方で使う
 export async function morningBuild(day = jstDay()) {
   const st = await getSettings().catch(() => ({}));
@@ -273,6 +323,7 @@ export function registerMcGoal(app, ctx) {
   C = ctx;
   const { adminOnly, guard, isAdmin, me } = ctx;
   addWatchJob("朝の目標", () => checkMorning());
+  addWatchJob("夕方の目標比べ", () => checkEvening());   // 既定はオフ（eveningOn）。新しい setInterval は作らず、見張りの10分ごとに乗る
   // 今日（day）の目標と実績。インターン生は自分の行だけ、管理者は全員と設定・送った記録
   app.get("/api/mccall/goal", guard(async (req, res) => {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || "")) ? String(req.query.day) : jstDay();
@@ -298,6 +349,8 @@ export function registerMcGoal(app, ctx) {
       if (!(k in b)) continue; const v = n(k === "connRate" && b[k] !== "" && b[k] != null ? +b[k] / 100 : b[k], lo, hi);
       if (v === undefined) return res.status(400).json({ error: `${msg}入れてください（空にすると既定に戻ります）` }); next[k] = v;
     }
+    if ("eveningOn" in b) next.eveningOn = !!b.eveningOn;
+    if ("eveningAt" in b) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(b.eveningAt || "")); const t = m ? +m[1] * 60 + +m[2] : -1; if (t < 15 * 60 || t >= 21 * 60) return res.status(400).json({ error: "夕方に送る時刻は 15:00〜20:59 の「時:分」で入れてください" }); next.eveningAt = t; }
     if ("to" in b) next.to = (Array.isArray(b.to) ? b.to : []).map(String).filter(Boolean).slice(0, 10);
     await saveSettings({ mcGoal: next });
     _dayMemo = { key: "", at: 0, v: null }; _connMemo = null;
@@ -311,6 +364,11 @@ export function registerMcGoal(app, ctx) {
     if (b.send === "all") { await saveSettings({ mcGoalSent: day }).catch(() => {}); return res.json({ ok: true, ...(await morningSend(day)) }); }
     const v = await morningBuild(day);
     res.json({ ok: true, day: v.day, prevDay: v.prevDay, team: v.team, people: v.people });
+  }));
+  // 管理者：夕方の知らせの下見（送らない・印も付けない）
+  app.get("/api/mccall/goal/evening-preview", adminOnly(async (req, res) => {
+    const v = await eveningBuild(jstDay());
+    res.json({ ok: true, day: v.day, team: v.team });
   }));
 }
 

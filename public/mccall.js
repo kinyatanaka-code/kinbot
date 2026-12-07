@@ -2896,16 +2896,18 @@
           <label class="mcc-note">送る時刻 <input data-g="at" type="time" style="width:90px" value="${hm(c.at || 570).padStart(5, "0")}"></label>
           <label class="mcc-note"><input data-g="on" type="checkbox" ${c.on ? "checked" : ""}> 朝の通知を送る</label>
           <label class="mcc-note"><input data-g="personal" type="checkbox" ${c.personal ? "checked" : ""}> 本人にも1対1で送る</label>
+          <label class="mcc-note"><input data-g="eveningOn" type="checkbox" ${c.eveningOn ? "checked" : ""}> 夕方に実績と目標の比べをチームへ送る</label>
+          <label class="mcc-note">夕方に送る時刻 <input data-g="eveningAt" type="time" style="width:90px" value="${hm(c.eveningAt || 1110).padStart(5, "0")}"></label>
         </div>
         <div class="mcc-note">チームの知らせの送り先（選ばなければ見張りの送り先＝管理者に1対1）：${(j.targets || []).map((t) => `<label style="margin-right:8px"><input type="checkbox" data-gto="${esc(t.id)}" ${(c.to || []).includes(t.id) ? "checked" : ""}> ${esc(t.name)}</label>`).join("") || "Chat の通知先がありません"}</div>
-        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="mcc-btn primary" data-gsave>保存する</button><button type="button" class="mcc-btn" data-gpre>朝の通知を下見</button><button type="button" class="mcc-btn" data-gme>自分に試しで送る</button></div>
+        <div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="mcc-btn primary" data-gsave>保存する</button><button type="button" class="mcc-btn" data-gpre>朝の通知を下見</button><button type="button" class="mcc-btn" data-gpre2>夕方の通知を下見</button><button type="button" class="mcc-btn" data-gme>自分に試しで送る</button></div>
         <pre data-gout class="mcc-note" style="white-space:pre-wrap;max-height:320px;overflow:auto"></pre>
         ${(j.log || []).length ? `<div class="mcc-note">送った記録：${j.log.map((x) => `${esc(x.day)} 本人 ${x.sent}人${x.failed.length ? `（送れなかった ${x.failed.length}人）` : ""}`).join("・")}</div>` : ""}
       </details>`;
     const out = el.querySelector("[data-gout]");
     el.querySelector("[data-gsave]").addEventListener("click", async (e) => {
       const v = (k) => el.querySelector(`[data-g="${k}"]`); e.currentTarget.disabled = true;
-      try { await post("/api/mccall/goal/config", { perHour: v("perHour").value, connRate: v("connRate").value, apoHours: v("apoHours").value, at: v("at").value, on: v("on").checked, personal: v("personal").checked,
+      try { await post("/api/mccall/goal/config", { perHour: v("perHour").value, connRate: v("connRate").value, apoHours: v("apoHours").value, at: v("at").value, on: v("on").checked, personal: v("personal").checked, eveningOn: v("eveningOn").checked, eveningAt: v("eveningAt").value,
           to: [...el.querySelectorAll("[data-gto]")].filter((x) => x.checked).map((x) => x.dataset.gto) }); toast("保存しました"); drawGoal(el); }
       catch (er) { out.textContent = "保存できませんでした：" + er.message; e.currentTarget.disabled = false; }
     });
@@ -2916,6 +2918,11 @@ ${r.team}
 
 ${(r.people || []).filter((p) => p.send).map((p) => `【${p.name}さんあて】
 ${p.text}`).join(String.fromCharCode(10, 10))}`; }
+      catch (er) { out.textContent = "下見を作れませんでした：" + er.message; }
+    });
+    el.querySelector("[data-gpre2]").addEventListener("click", async () => {
+      out.textContent = "作っています…";
+      try { const r = await api("/api/mccall/goal/evening-preview"); out.textContent = `【夕方・チームあて】\n${r.team}`; }
       catch (er) { out.textContent = "下見を作れませんでした：" + er.message; }
     });
     el.querySelector("[data-gme]").addEventListener("click", async (e) => {
