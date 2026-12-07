@@ -1719,7 +1719,18 @@ function kxFitHome2() {
   const box = $("kh2"); if (!box || VIEW !== "home" || kxPhone()) return;
   document.documentElement.style.overflow = "hidden";
   box.style.height = `${Math.max(480, window.innerHeight - box.getBoundingClientRect().top - 14)}px`;
+  kh4Fit();
 }
+//   入りきらなければ段階的に詰める（ふつう→tight→tight2）。毎回ふつうに戻してから測るので、広げたときも元に戻る（2026-12-07 田中さん「ホームはスクロールしなくても画面内で納めて」）
+function kh4Fit() {
+  const box = $("kh2"); if (!box || !box.classList.contains("h4on") || kxPhone()) return;
+  box.classList.remove("tight", "tight2");
+  const over = () => box.scrollHeight > box.clientHeight + 2;
+  if (over()) box.classList.add("tight");
+  if (over()) box.classList.add("tight2");
+}
+let _kh4FitT = 0;
+const kh4FitSoon = () => { clearTimeout(_kh4FitT); _kh4FitT = setTimeout(kh4Fit, 60); };
 window.addEventListener("resize", () => kxFitHome2());
 // ヘッダーの月の切りかえ（ホーム・年間施策で使う）
 function kxHeadMonth(ym, onMove) {
@@ -1812,6 +1823,9 @@ function kh4Layout(box, o) {
   g.querySelectorAll(".h4-modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) open(""); }));
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
   kh4Pub(); kh4Ps();
+  //   中身があとから入って高さが変わったら、収まるか測り直す
+  try { const ro = new ResizeObserver(kh4FitSoon); ro.observe(g.querySelector(".h4-panels")); g.querySelectorAll(".h4-panels .h2-box, .h4-sub").forEach((el) => ro.observe(el)); } catch {}
+  kh4FitSoon();
 }
 //   今日のタスクだけを、タスクの一覧（今日のタスクのボタンで開く）のいちばん上に並べる（2026-12-03 田中さん「タスクは今日のタスクの件数のボタンで」）。押すとその会社を開く
 function kh4PaintToday(items) {

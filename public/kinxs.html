@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261207h" />
+    <link rel="stylesheet" href="style.css?v=20261207i" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1658,6 +1658,18 @@
 /* 画面の高さが足りないとき、未掲載・PS の枠が下の「これからの更新・情報不足」と重なっていた（2026-12-07 田中さん「これかぶっちゃってるよ」）。
    枠を中身の高さより縮めず、足りない分はホーム全体を下へスクロールできるようにする（右の担当企業も同じ高さまで伸びる） */
 #kh2.h4on .h4,#kh2.h4on .h4-main,#kh2.h4on .h4-main > *{min-height:auto}
+/* ホームはスクロールせずに画面に収める（2026-12-07 田中さん「ホームはスクロールしなくても画面内で納めて」）。
+   入りきらないときだけ、段階的に詰める：tight＝カード・行の余白と数字を小さく／tight2＝さらに詰め、下の「これからの更新・情報不足」は枠の中で動かす */
+#kh2.h4on.tight .h4-stone{padding:10px 14px 9px}#kh2.h4on.tight .h4-stone .v b{font-size:30px}
+#kh2.h4on.tight .h2-box{padding:10px 14px}#kh2.h4on.tight .h2-h{margin-bottom:5px}
+#kh2.h4on.tight .h4-rows{gap:4px}#kh2.h4on.tight .h4-tab{padding:5px 10px}#kh2.h4on.tight .h4-tab b{font-size:17px}
+#kh2.h4on.tight .h4-main,#kh2.h4on.tight .h4-cards,#kh2.h4on.tight .h4-panels{gap:10px}
+#kh2.h4on.tight2 .h4-stone{padding:7px 12px 6px}#kh2.h4on.tight2 .h4-stone .v b{font-size:24px}
+#kh2.h4on.tight2 .h4-tab{padding:3px 10px}#kh2.h4on.tight2 .h4-tab b{font-size:15px}#kh2.h4on.tight2 .h4-tab .t{font-size:12px}
+#kh2.h4on.tight2 .h4,#kh2.h4on.tight2 .h4-main{min-height:0}
+#kh2.h4on.tight2 .h4-main{grid-template-rows:auto auto auto minmax(0,1fr)}
+#kh2.h4on.tight2 .h4-main > .h4-sub{min-height:0}
+#kh2.h4on.tight2 .h4-sub > .h2-box{max-height:100% !important;min-height:0;overflow:auto}
 .h4-rows{display:flex;flex-direction:column;gap:6px}
 .h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:12px;border:1px solid #e3ece7;background:#f7faf8;color:#33443d;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
 .h4-tab:hover{border-color:#5DCAA5;background:#fff}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#0d5b47}.h4-tab small{font-size:11px;color:#6b857b}
@@ -1901,8 +1913,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261207h" defer></script>
-    <script src="kinxs.js?v=20261207h"></script>
+    <script src="kbchat.js?v=20261207i" defer></script>
+    <script src="kinxs.js?v=20261207i"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
