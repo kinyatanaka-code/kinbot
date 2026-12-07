@@ -1886,14 +1886,17 @@ async function kh4Ps() {
     //   進行中の商談は、今月できた商談だけ数える（2026-12-07 田中さん「進行中は51社もない。今月からカウントしてほしい」）。
     //   SF の商談は作った日、シートだけの行は見積送付日で月を見る
     const openL = items.filter((x) => x.state === "open" && inM(x.created || x.quote)), open = openL.length;
+    //   見積送付の下に、内訳のようにサーカス送付の数（今月 Sarcus の「お見積り提示のお知らせ」が届いた PS の会社。1社1回）（2026-12-07 田中さん）
+    const sarL = [...new Map(items.filter((x) => inM(x.circusSent)).map((x) => [x.account || x.name, x])).values()];
     el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
-      <div class="h4-rows">${[["見積送付", q, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u], i) => `<button type="button" class="h4-tab" data-h4ps="${i}"><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></button>`).join("")}</div>`;
+      <div class="h4-rows">${[["見積送付", q, "社"], ["サーカス送付", sarL.length, "社", true], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u, sub], i) => `<button type="button" class="h4-tab${sub ? " h4-psub" : ""}" data-h4ps="${i}"><span class="t">${l}</span>${sub ? "" : kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></button>`).join("")}</div>`;
     //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。行を押すと SF の商談を開く
     const md0 = (d) => d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10)) || ""}`.replace(/\/$/, "月") : "";
     const yen0 = (a) => a ? `${Math.round(a / 10000).toLocaleString()}万円` : "";
     const rowsOf = (list, right) => list.map((x) => ({ name: x.account || x.name, sub: [x.owner, (x.plans || []).join("・"), x.stage].filter(Boolean).join("・"), right: right(x), open: x.id ? () => window.open(`https://neo-media.lightning.force.com/lightning/r/Opportunity/${encodeURIComponent(x.id)}/view`, "_blank", "noopener") : null }));
     const sets = [
       ["見積送付", items.filter((x) => inM(x.quote)).sort((a, b) => String(b.quote).localeCompare(String(a.quote))), (x) => `送付 ${md0(x.quote)}`],
+      ["サーカス送付", sarL.slice().sort((a, b) => String(b.circusSent).localeCompare(String(a.circusSent))), (x) => `サーカス送付 ${md0(x.circusSent)}`],
       ["受注", won.slice().sort((a, b) => String(b.won).localeCompare(String(a.won))), (x) => [`受注 ${md0(x.won)}`, yen0(Number(x.amount) || 0)].filter(Boolean).join("・")],
       ["受注（金額）", won.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)), (x) => yen0(Number(x.amount) || 0) || "金額なし"],
       ["進行中の商談", openL.slice().sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || ""))), (x) => x.quote ? `送付 ${md0(x.quote)}` : (x.stage || "")]];
