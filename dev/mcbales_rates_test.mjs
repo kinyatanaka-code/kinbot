@@ -136,12 +136,42 @@ await t("D2. DOC の生リードのカード：リストごとにアポ・架電
   assert.equal(l2.conn, 3, "かけたあとも、控えの古い率のまま");
 });
 
+// ---------- F. メンバー別・SFリードソース・ステージ・ホット度にも接続の数が出る（2026-12-07 福井さん「リスト管理に接続アポ率を追加」）----------
+//   bales:one は 14行（g=1..14）。g 行目の所有者・リードソース・ホット度・架電結果は addRows の並びと同じ式で、ここで手で数えて合わせる
+await t("F. メンバー別（values）・未割り振り・SFリードソース・ステージ・ホット度の接続の数が、手で数えた数と同じ", async () => {
+  //   1人分のカードは「追いかけリスト」も数えるので、MOCHICALL のリードの表に要る列を足しておく（D2 で作った試験用の表。本物は mccall.js の ensure が作る）
+  for (const c of ["done BOOLEAN NOT NULL DEFAULT false", "next_at TIMESTAMPTZ", "next_why TEXT"]) await pool.query(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS ${c}`);
+  const OWN = ["山田太郎", "佐藤花子", "鈴木一郎", ""], SRC = ["展示会", "ウェビナー", "資料請求"];
+  const rows = Array.from({ length: RESULTS.length }, (_, i) => { const g = i + 1, [res, c] = RESULTS[g % RESULTS.length]; return { own: OWN[g % 4], src: SRC[g % 3], hot: g % 4, apo: res === "担当者接触：アポ獲得", called: !!res, conn: c === true }; });
+  const sum = (xs, k) => xs.reduce((a, x) => a + (x[k] ? 1 : 0), 0);
+  const pick = (x) => ({ apo: x.apo, called: x.called, conn: x.conn });
+  const want = (xs) => ({ apo: sum(xs, "apo"), called: sum(xs, "called"), conn: sum(xs, "conn") });
+  //   所有者ごと（段で見る・メンバー別の一覧）
+  const vals = await db.mcBalesValues("bales:one", "operatorName");
+  for (const o of OWN.filter(Boolean)) assert.deepEqual(pick(vals.find((v) => v.v === o)), want(rows.filter((r) => r.own === o)), "メンバー " + o);
+  const blank = await db.mcBalesBlankCount("bales:one", "operatorName", { full: true });
+  assert.deepEqual(pick(blank), want(rows.filter((r) => !r.own)), "未割り振り");
+  //   ステージ別・ホット度別（メンバーの画面のカード）：その人 1 人分でも数が出る
+  const st = await db.mcBalesStages("bales:one", { col: "operatorName", val: "山田太郎" });
+  const mine = rows.filter((r) => r.own === "山田太郎");
+  assert.equal(st.total_conn, want(mine).conn, "ステージ total_conn");
+  for (const [k, f] of [["hot", (r) => r.hot >= 3], ["warm", (r) => r.hot === 2], ["cold", (r) => r.hot <= 1]]) {
+    assert.deepEqual({ apo: st[`h_${k}_apo`], called: st[`h_${k}_called`], conn: st[`h_${k}_conn`] }, want(mine.filter(f)), "ホット度 " + k);
+  }
+  for (const k of ["active", "nurture", "recycle", "archive"]) le({ apo: st[`${k}_apo`], called: st[`${k}_called`], conn: st[`${k}_conn`] }, "ステージ " + k);
+  //   SFリードソース（表の列に出す conn）
+  const src = await db.mcBalesSources("bales:one");
+  for (const o of SRC) assert.deepEqual(pick(src.find((v) => v.v === o)), want(rows.filter((r) => r.src === o)), "リードソース " + o);
+});
+
 await t(`E. 重さ：リード ${SCALE.leads}件で5段・主のリスト・出どころを数えても Node を止めない`, async () => {
   //   DB は別のプロセス（手元の PGlite）なので、ここで測る「止まった時間」は kinbot の Node だけの分。全体の時間は PGlite が本番より遅いので広めに取る
   //   （5段の答えは server/mcbalescache.js が控えるので、開いた人数ぶん数え直すことはない）
   console.log = say;   // perf の結果（何件で何ms）を出す
   await perf(`5段（統合リード・架けるリスト・温度・ステージ・取り込みごと）${SCALE.leads}件`, () => db.mcBalesTiers(), { ms: 20000 });
   await perf(`主のリストのカード（/stages）${BIG[0][2]}件`, () => db.mcBalesStages("bales:main"), { ms: 8000 });
+  await perf(`メンバー別の一覧（/values）${BIG[0][2]}件`, () => db.mcBalesValues("bales:main", "operatorName"), { ms: 8000 });
+  await perf(`1人分のカード（/stages?col&val）${BIG[0][2]}件`, () => db.mcBalesStages("bales:main", { col: "operatorName", val: "山田太郎" }), { ms: 8000 });
   await perf(`SFリードソース（/sources）${BIG[0][2]}件`, () => db.mcBalesSources("bales:main"), { ms: 8000 });
 });
 

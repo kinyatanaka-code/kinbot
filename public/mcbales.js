@@ -537,7 +537,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   メンバーの名簿も同時に読む（3つを読み終わってから読むと、その分だけ待たせていた）
     const memP = members == null ? api("/api/mochica/bales/members").then((x) => x.members).catch(() => null) : Promise.resolve(members);
     const [d0, d1, d2] = await Promise.all([vq(""), vq("active"), vq("nurture")]); members = await memP;
-    const vals = d0.items || []; bl.all = d0.blank || 0; const apoM = new Map(vals.map((v) => [v.v, [v.apo, v.called]])); apoM.set("", [d0.blankApo, d0.blankCalled]);
+    const vals = d0.items || []; bl.all = d0.blank || 0; const apoM = new Map(vals.map((v) => [v.v, [v.apo, v.called, v.conn]])); apoM.set("", [d0.blankApo, d0.blankCalled, d0.blankConn]);   // 接続の件数も持つ（接続率・接続からのアポ率を出すため：2026-12-07）。未割り振りの分はサーバーの返事に無ければ「-」
     const hotM = new Map(vals.map((v) => [v.v, { hot: v.hot, warm: v.warm, cold: v.cold }])); hotM.set("", d0.blankHot || null);
     // 残りの架け先：リサイクル・アーカイブにしていない件数／ナーチャリングの件数（2026-11-23 田中さん）
     const act = new Map((d1.items || []).map((v) => [v.v, v.n])); act.set("", d1.blank || 0);
@@ -546,7 +546,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
     const shown0 = Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }) : vals;
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
-    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span><span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span></span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${apoTxt(...(apoM.get(v.v) || [0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${Number(v.n || 0).toLocaleString()}件（${esc(m0.name || "")} から）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
+    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span><span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span></span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${Number(v.n || 0).toLocaleString()}件（${esc(m0.name || "")} から）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
     // 今日かけるリストの見込みアポ率（2026-11-23 田中さん「ここで今日かけるのアポ率も見えたら」）。
     //   その日初めてだと1人ずつリストを作るので、一度に全員分を頼まず1人ずつ順に読む（サーバーを詰まらせないため）
@@ -628,21 +628,23 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 先頭に「全部」（その人の全リード）。件数は各リードソースの重なりを含まないよう、全部のカードは別に足し上げない（出どころが複数あるリードがあるため）
     // 1枚の「SFリードソース」カードにまとめ、1行ずつ：リードソース・残りの架け先・ナーチャリング・リストアポ率（2026-11-23 田中さん「1枚目みたいにまとめて、ナーチャリングの数は出して」）
     const pct = (v) => (v.called ? (v.apo / v.called * 100).toFixed(1) : "0.0");
+    //   接続率（接続÷架電）・接続からのアポ率（アポ÷接続）。段で見る（rate3）と同じ決まり。conn が無い返事（古い控え）は「-」（2026-12-07）
+    const pc2 = (a, b, has) => (!has ? "-" : b ? `${(a / b * 100).toFixed(1)}%` : "-");
     box.innerHTML = it.length ? `<div class="bl-lc srcs msrc"><div class="bl-srcs-h"><b>SFリードソース</b><small>${it.filter((v) => v.v !== "-").length}種類</small></div>
-      <div class="bl-msrc-hw">${'<div class="bl-msrc-hd"><span>リードソース</span><span>全件数</span><span>残りの架け先</span><span>ナーチャリング</span><span>リストアポ率</span></div>'.repeat(2)}</div>
-      <div class="bl-msrc-l">${it.map((v) => `<button type="button" data-ms="${esc(v.v)}" title="アポ ${Number(v.apo || 0).toLocaleString()} ÷ 架電 ${Number(v.called || 0).toLocaleString()}"><span>${esc(v.v === "-" ? "リードソースなし" : v.v)}</span><em class="all">${Number(v.n || 0).toLocaleString()}</em><em>${Number(v.active || 0).toLocaleString()}</em><em class="nur">${Number(v.nurture || 0).toLocaleString()}</em><i>${pct(v)}%</i></button>`).join("")}</div>
-      <small>押すとその人のそのリードソースの表・リストアポ率にマウスを乗せるとアポ／架電の件数</small></div>` : '<div class="mc-note">この人のリードがありません。</div>';
+      <div class="bl-msrc-hw">${'<div class="bl-msrc-hd"><span>リードソース</span><span>全件数</span><span>残りの架け先</span><span>ナーチャリング</span><span>リストアポ率</span><span>接続率</span><span>接続→アポ</span></div>'.repeat(2)}</div>
+      <div class="bl-msrc-l">${it.map((v) => `<button type="button" data-ms="${esc(v.v)}" title="アポ ${Number(v.apo || 0).toLocaleString()} ÷ 架電 ${Number(v.called || 0).toLocaleString()}／接続 ${Number(v.conn || 0).toLocaleString()}（担当者と話せた）"><span>${esc(v.v === "-" ? "リードソースなし" : v.v)}</span><em class="all">${Number(v.n || 0).toLocaleString()}</em><em>${Number(v.active || 0).toLocaleString()}</em><em class="nur">${Number(v.nurture || 0).toLocaleString()}</em><i>${pct(v)}%</i><i class="cn">${pc2(v.conn, v.called, v.conn != null)}</i><i class="ca">${pc2(v.apo, v.conn, v.conn != null)}</i></button>`).join("")}</div>
+      <small>押すとその人のそのリードソースの表・リストアポ率・接続率・接続→アポにマウスを乗せるとアポ／接続／架電の件数</small></div>` : '<div class="mc-note">この人のリードがありません。</div>';
     // 上に「かけるリスト・ナーチャリング・リサイクル・アーカイブ」のカード（その人のリードで）（2026-11-23 田中さん）。押すとその表
     const sb = root.querySelector("[data-mstg]");
     api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/stages?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`).then((d) => {
       if (!sb || !root.isConnected || mode !== "member") return;
       // ホット・ウォーム・コールドのカード（その人のリードで）。押すとその人のそのホット度の表
       const hb = root.querySelector("[data-mhot]");
-      if (hb) { hb.innerHTML = HOTS.map(([k, l2, dsc]) => `<button type="button" class="bl-lc hotc ${k}" data-mhc="${k}"><b><i class="bl-hdot ${k}"></i>${l2}</b><span class="n">${Number(d[`h_${k}`] || 0).toLocaleString()}<small>件</small></span>${apoTxt(d[`h_${k}_apo`], d[`h_${k}_called`])}<small>${dsc}</small></button>`).join("");
+      if (hb) { hb.innerHTML = HOTS.map(([k, l2, dsc]) => `<button type="button" class="bl-lc hotc ${k}" data-mhc="${k}"><b><i class="bl-hdot ${k}"></i>${l2}</b><span class="n">${Number(d[`h_${k}`] || 0).toLocaleString()}<small>件</small></span>${rate3(d[`h_${k}_apo`], d[`h_${k}_called`], d[`h_${k}_conn`])}<small>${dsc}</small></button>`).join("");
         hb.querySelectorAll("[data-mhc]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; hotF = b.dataset.mhc; retMem = mh; page = 0; openList(); })); }
       // 並び（2026-11-23 田中さん）：1行目 かけるリスト・ナーチャリング／2行目（新規リスト・過去失注リスト）・リサイクル・アーカイブ
       //   （ ）の2枚はかけるリストの内訳。足すとかけるリストの件数になる（新規の商談が無い会社／ある会社で分けているため）
-      const card = ([k, l, dsc]) => `<button type="button" class="bl-lc stg ${k}" data-mst="${k}"><b>${l}</b><span class="n">${Number(d[k] || 0).toLocaleString()}<small>件</small></span>${apoTxt(d[`${k}_apo`], d[`${k}_called`])}<small>${dsc}</small></button>`;
+      const card = ([k, l, dsc]) => `<button type="button" class="bl-lc stg ${k}" data-mst="${k}"><b>${l}</b><span class="n">${Number(d[k] || 0).toLocaleString()}<small>件</small></span>${rate3(d[`${k}_apo`], d[`${k}_called`], d[`${k}_conn`])}<small>${dsc}</small></button>`;
       const S = Object.fromEntries(STG.map((x) => [x[0], x]));
       // かけるリストの左隣に「今日かけるリスト」（2026-11-23 田中さん）。中身は別に読む（初めて開いた日は作るので少し待つ）
       sb.innerHTML = `<button type="button" class="bl-lc stg today" data-mst="today"><b>今日かけるリスト<span class="bl-rb" data-rb title="今のデータで作り直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span></b><span class="n">…</span><small data-tst>作っています…</small></button>`
@@ -728,15 +730,15 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     root.querySelector("[data-sback]").addEventListener("click", () => goHome());
     if (!m0) return;
     const k = encodeURIComponent(m0.list_key);
-    let tot = 0, vals = [], tApo = [0, 0];
-    try { const d = await api(`/api/mochica/bales/lists/${k}/stages`); tot = Number(d[stgHome] || 0); tApo = [d[`${stgHome}_apo`], d[`${stgHome}_called`]]; } catch {}
-    let blank = 0, bApo = [0, 0]; try { if (oc) { const d = await api(`/api/mochica/bales/lists/${k}/values?col=${encodeURIComponent(oc)}&stg=${encodeURIComponent(stgHome)}&blank=1`); vals = d.items || []; blank = d.blank || 0; bApo = [d.blankApo, d.blankCalled]; } } catch {}
+    let tot = 0, vals = [], tApo = [0, 0, 0];
+    try { const d = await api(`/api/mochica/bales/lists/${k}/stages`); tot = Number(d[stgHome] || 0); tApo = [d[`${stgHome}_apo`], d[`${stgHome}_called`], d[`${stgHome}_conn`]]; } catch {}
+    let blank = 0, bApo = [0, 0, undefined]; try { if (oc) { const d = await api(`/api/mochica/bales/lists/${k}/values?col=${encodeURIComponent(oc)}&stg=${encodeURIComponent(stgHome)}&blank=1`); vals = d.items || []; blank = d.blank || 0; bApo = [d.blankApo, d.blankCalled, d.blankConn]; } } catch {}
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-stmem]"); if (!box || !root.isConnected || mode !== "stage") return;
     // メンバー別で選んだ人がいればその人たち（0件でも出す）、いなければ件数のある人全員
     const shown = Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }) : vals;
-    box.innerHTML = `<button type="button" class="bl-lc main stg ${esc(stgHome)}" data-stall><b>全員</b><span class="n">${tot.toLocaleString()}<small>件</small></span>${apoTxt(...tApo)}<small>${esc(m0.name || "")} から</small></button>`
-      + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem stg ${esc(stgHome)}" data-stm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(v.apo, v.called)}<small>${esc(st[1])}</small></button>`).join("")
+    box.innerHTML = `<button type="button" class="bl-lc main stg ${esc(stgHome)}" data-stall><b>全員</b><span class="n">${tot.toLocaleString()}<small>件</small></span>${rate3(...tApo)}<small>${esc(m0.name || "")} から</small></button>`
+      + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem stg ${esc(stgHome)}" data-stm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${rate3(v.apo, v.called, v.conn)}<small>${esc(st[1])}</small></button>`).join("")
         : `<div class="mc-note">${oc ? "このステージのリードを持っているメンバーがいません。" : "リストに「所有者」の列が無いので、メンバーに分けられません。"}</div>`)
       // アーカイブの中に「MOCHICAユーザー」のカード（ほかの表・件数からは省いている人たち）（2026-11-23 田中さん）
       + (stgHome === "archive" && m0.user_hidden ? `<button type="button" class="bl-lc mem stg archive mcu" data-stmcu><span class="av">M</span><b>MOCHICAユーザー</b><span class="n">${Number(m0.user_hidden).toLocaleString()}<small>件</small></span><small>SF で商談名に「新規」・受注処理完了</small></button>` : "")
@@ -744,7 +746,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       + (stgHome === "archive" && m0.out_hidden ? `<button type="button" class="bl-lc mem stg archive mcu" data-stout><span class="av">外</span><b>対象外</b><span class="n">${Number(m0.out_hidden).toLocaleString()}<small>件</small></span><small>従業員数99名以下</small></button>` : "")
       // アーカイブの中に「アプローチ禁止」のカード（シート「②企業リスト_All」の企業名に当たるリード）（2026-11-23 田中さん）
       + (stgHome === "archive" ? `<div class="bl-lc mem stg archive mcu" role="button" tabindex="0" data-stng><span class="av">禁</span><b>アプローチ禁止</b><span class="n">${Number(m0.ng_hidden || 0).toLocaleString()}<small>件</small></span><small>シート「②企業リスト_All」の企業名</small><button type="button" class="bl-duplk" data-ngre style="margin:4px 0 0">シートを読み直す</button></div>` : "")
-      + (oc && blank ? `<button type="button" class="bl-lc mem none stg ${esc(stgHome)}" data-stnone><span class="av">−</span><b>未割り振り</b><span class="n">${blank.toLocaleString()}<small>件</small></span>${apoTxt(...bApo)}<small>${esc(st[1])}・所有者なし</small></button>` : "");
+      + (oc && blank ? `<button type="button" class="bl-lc mem none stg ${esc(stgHome)}" data-stnone><span class="av">−</span><b>未割り振り</b><span class="n">${blank.toLocaleString()}<small>件</small></span>${rate3(...bApo)}<small>${esc(st[1])}・所有者なし</small></button>` : "");
     const open = (who, none) => { cur = m0.list_key; mode = "list"; memberF = none ? "未割り振り" : who; fcol = who || none ? oc : ""; fval = none ? "" : who; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = stgHome; retStage = stgHome; page = 0; openList(); };
     box.querySelector("[data-stall]").addEventListener("click", () => open(""));
     box.querySelectorAll("[data-stm]").forEach((b) => b.addEventListener("click", () => open(b.dataset.stm)));
@@ -785,10 +787,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const tot = grp ? d.bales || {} : d.total || {}, bl = d.blank || {};
     const lbl = grp ? "グループ" : H ? H[1] : "架けるリスト";
     const allNote = grp ? `グループ全体 ${Number(d.n || 0).toLocaleString()}件${Number(d.n || 0) > Number(tot.n || 0) ? `（リスト管理の行が無い ${(Number(d.n) - Number(tot.n || 0)).toLocaleString()}件は表に出ません）` : ""}` : `${base}から`;
-    box.innerHTML = `<button type="button" class="bl-lc main ${cls}" data-mvall><b>全員</b><span class="n">${Number(tot.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(tot.apo, tot.called)}<small>${esc(allNote)}</small></button>`
-      + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem ${cls}" data-mvm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${apoTxt(v.apo, v.called)}<small>${esc(lbl)}</small></button>`).join("")
+    box.innerHTML = `<button type="button" class="bl-lc main ${cls}" data-mvall><b>全員</b><span class="n">${Number(tot.n || 0).toLocaleString()}<small>件</small></span>${rate3(tot.apo, tot.called, tot.conn)}<small>${esc(allNote)}</small></button>`
+      + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem ${cls}" data-mvm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${rate3(v.apo, v.called, v.conn)}<small>${esc(lbl)}</small></button>`).join("")
         : `<div class="mc-note">${grp ? "このグループの会社を担当しているメンバーがいません。" : "この中のリードを持っているメンバーがいません。"}</div>`)
-      + (Number(bl.n || 0) ? `<button type="button" class="bl-lc mem none ${cls}" data-mvnone><span class="av">−</span><b>未割り振り</b><span class="n">${Number(bl.n).toLocaleString()}<small>件</small></span>${apoTxt(bl.apo, bl.called)}<small>${esc(lbl)}・${grp ? "担当なし" : "所有者なし"}</small></button>` : "");
+      + (Number(bl.n || 0) ? `<button type="button" class="bl-lc mem none ${cls}" data-mvnone><span class="av">−</span><b>未割り振り</b><span class="n">${Number(bl.n).toLocaleString()}<small>件</small></span>${rate3(bl.apo, bl.called, bl.conn)}<small>${esc(lbl)}・${grp ? "担当なし" : "所有者なし"}</small></button>` : "");
     const open = (who, none) => { cur = m0.list_key; mode = "list"; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; tierF = ""; page = 0;
       memberF = none ? "未割り振り" : who;
       if (grp) { grpF = String(mv.key); gwF = none ? "__none__" : who; uniF = ""; hotF = ""; fcol = ""; fval = ""; }
