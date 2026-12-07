@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -95,7 +95,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, pickRomajiMobile } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -4695,9 +4695,20 @@ export function registerMcCall(app, deps) {
   }
   const seedOf = (name) => SENDER_SEED[String(name || "").replace(/[\s　]+/g, "")] || {};
   // pre：何人分もまとめて作るときに、設定と名前を1回だけ読んで渡す（mailPeople。人数ぶん DB を読まないように）
+  // メンバー管理のローマ字・電話（読むだけ）。メールを送るたびに全員分を読み直さないよう60秒だけ覚える。
+  //   まとめて作る mailPeople は、読んだ一覧から作って渡す（pre.mem）
+  let memProfCache = { at: 0, map: null };
+  async function memProfMap() {
+    if (memProfCache.map && Date.now() - memProfCache.at < 60e3) return memProfCache.map;
+    const o = await memberProfiles().catch(() => ({}));
+    const map = new Map(Object.entries(o || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
+    memProfCache = { at: Date.now(), map };
+    return map;
+  }
   async function senderOf(req, pre = null) {
     const u = me(req); const c = pre ? pre.c : await formSettings(); const st = pre ? pre.st : await getSettings().catch(() => ({}));
     const name = (pre ? pre.names : await nameMap()).get(u) || "";
+    const mem = ((pre && pre.mem) || await memProfMap()).get(u) || {};
     const own = { ...seedOf(name), ...(((st.mcSenders || {})[u]) || {}) };
     own.sig = String(own.sig || "").replace(/\{メール\}/g, u);
     const sp = sigParts(own.sig);
@@ -4708,8 +4719,10 @@ export function registerMcCall(app, deps) {
     // アポの案内メールの署名に使うローマ字と携帯（2026-12-01 福井さん）。ローマ字は本人が入れたもの → フリガナから作る。
     //   携帯は本人が入れたもの → 本人の署名の「携帯」の行
     // seiSure：姓が確か（本人・管理者が入れた／名前に空白がある）。空白の無い名前は名前のままなので、アポの案内メールでは送らない（2026-12-03）
+    //   2026-12-07：①本人・管理者の入力 → ②メンバー管理の値 → ③自動、の順（pickRomajiMobile）。①が入っている人の結果は変わらない
+    const pk = pickRomajiMobile({ own, mem: { nameRoman: mem.nameRoman, phone: mem.phone }, kana, sigMobile: sp.mobile });
     return { u, name, sei, seiSure: !!String(own.sei || "").trim() || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
-      romaji: String(own.romaji || "").trim() || romajiName(kana), romajiOwn: !!String(own.romaji || "").trim(), mobile: String(own.mobile || "").trim() || sp.mobile || "",
+      romaji: pk.romaji, romajiOwn: pk.romajiOwn, mobile: pk.mobile, src: pk,
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
       dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
       nanori: sei ? `${company}の${sei}` : company };
@@ -4848,16 +4861,21 @@ export function registerMcCall(app, deps) {
   //   本人の「自分の署名・名乗り」か、ここで管理者が入れる。入れる先は本人の画面と同じ mcSenders（2か所に分かれて食い違わないように）
   async function mailPeople() {
     const [ms, closers, c, st, names] = await Promise.all([listMembers().catch(() => []), fsRooms(), formSettings(), getSettings().catch(() => ({})), nameMap()]);
+    // 人数ぶん読み直さないよう、読んだ一覧からローマ字・電話の対応を1回だけ作る
+    const mem = new Map(ms.filter((m) => m.email).map((m) => [String(m.email).toLowerCase(), m.profile || {}]));
     const fsSet = new Set(closers.map((c) => c.email));
     const mc = ms.filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA"));
     const out = [];
     for (const m of mc) {
-      const email = String(m.email).toLowerCase(), s = await senderOf({ user: email, headers: {} }, { c, st, names }).catch(() => null);
+      const email = String(m.email).toLowerCase(), s = await senderOf({ user: email, headers: {} }, { c, st, names, mem }).catch(() => null);
       if (!s) continue;
       const fs = fsSet.has(email);
       // FS は「担当 FS」としての足りないもの（姓・社用携帯）も見るので、自分が取って自分が担当になったときと同じ形で確かめる
       const miss = apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x));
-      out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romaji || "", mobile: s.mobile || "", miss });
+      out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romaji || "", mobile: s.mobile || "", miss,
+        // 値の取得元（mochicall／member／auto）と、MOCHICALL とメンバー管理の食い違い（2026-12-07）
+        from: { romaji: s.src.romajiFrom, mobile: s.src.mobileFrom }, memberRomaji: s.src.memRomaji, memberMobile: s.src.memMobile,
+        conflict: { romaji: s.src.romajiConflict, mobile: s.src.mobileConflict } });
     }
     return out.sort((a, b) => (b.miss.length ? 1 : 0) - (a.miss.length ? 1 : 0) || (b.fs ? 1 : 0) - (a.fs ? 1 : 0));
   }

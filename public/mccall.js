@@ -2192,6 +2192,13 @@
   }
   // メンバーごとの名乗り（管理者だけ。2026-12-03「フォーマット厳守」）：姓・ローマ字・携帯が欠けている人は案内メールを送れないので、
   //   足りない人を上に赤で出して、その場で入れられるようにする（入れる先は本人の「自分の署名・名乗り」と同じ）
+  // どこから来た値か（2026-12-07）：MOCHICALL＝ここで入れた値／メンバー管理＝メンバー管理の値／自動＝フリガナや署名から作った値。
+  //   MOCHICALL とメンバー管理の両方に入っていて食い違う人は印を付ける（直すのは今までどおり、この画面の MOCHICALL の欄）
+  const FROM_LABEL = { mochicall: "MOCHICALL", member: "メンバー管理", auto: "自動" };
+  function fromHtml(label, from, conflict, memVal) {
+    if (!from && !conflict) return "";
+    return `<span style="margin-right:10px">${label}：${from ? `<span style="padding:0 6px;border-radius:8px;background:${from === "mochicall" ? "#E1F5EE" : from === "member" ? "#E6F1FB" : "#F1EFE8"};color:#0d5b47">${FROM_LABEL[from]}</span>` : ""}${conflict ? `<b style="color:#B4441F;margin-left:6px">メンバー管理と食い違い（${esc(memVal)}）</b>` : ""}</span>`;
+  }
   function peopleHtml(people) {
     if (!people || !people.length) return "";
     return `<div class="mcc-field">メンバーの名乗り（案内メールの名乗り・担当の紹介・署名に入ります）<p class="mcc-note" style="margin:2px 0 6px">足りない人がいると、その人が取った・担当するアポの案内メールは送られません。姓は名前の頭の部分（例：森康晴 → 森）、ローマ字は「名　姓」（例：Yasuharu Mori）です。</p>
@@ -2201,7 +2208,8 @@
           <input class="mcc-sel" data-mpsei="${esc(p.email)}" value="${esc(p.sei)}" placeholder="姓" autocomplete="off" style="width:6em" />
           <input class="mcc-sel" data-mpro="${esc(p.email)}" value="${esc(p.romaji)}" placeholder="ローマ字（名 姓）" autocomplete="off" style="flex:1;min-width:150px;max-width:none" />
           <input class="mcc-sel" data-mpmb="${esc(p.email)}" value="${esc(p.mobile)}" placeholder="携帯 080-…" inputmode="tel" autocomplete="off" style="width:10em" />
-          <button type="button" class="mca-sfb" data-mpsave="${esc(p.email)}">入れる</button></div></div>`).join("")}</div></div>`;
+          <button type="button" class="mca-sfb" data-mpsave="${esc(p.email)}">入れる</button></div>
+        ${p.from ? `<div style="font-size:11px;color:var(--c-sub,#5f6f69)">${fromHtml("ローマ字", p.from.romaji, p.conflict && p.conflict.romaji, p.memberRomaji)}${fromHtml("携帯", p.from.mobile, p.conflict && p.conflict.mobile, p.memberMobile)}</div>` : ""}</div>`).join("")}</div></div>`;
   }
   async function apoMailDialog(fsEmail = "") {
     let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }

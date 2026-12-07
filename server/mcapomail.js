@@ -85,6 +85,34 @@ export function kanjiName(name, sei = "") {
 // 電話番号は数字とハイフンだけにする（署名に変な文字が入らないように）
 const telText = (t) => String(t || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
 
+// ---- 署名のローマ字・携帯の取得元をそろえる（2026-12-07 福井さん「MOCHICALL を正のままにし、空のときだけメンバー管理の値を使う」）----
+//   同じ人のローマ字・携帯が、MOCHICALL（settings.mcSenders）とメンバー管理（nameRoman・phone）の2か所にあった。
+//   決め方の順番：① MOCHICALL に本人・管理者が入れた値（今出ている署名はこれまでどおり変えない）
+//     → ② メンバー管理の値（人が入れた値なので、機械が作る③より信用できる）
+//     → ③ 今までの自動（ローマ字＝フリガナから作る／携帯＝署名の「携帯」の行）
+//   メンバー管理の値は、署名に入れる形に整えて使う。形が足りないもの（姓と名が分かれていないローマ字・携帯らしくない番号）は
+//   使わず③に回す（足りない形を入れると、今は③で送れている人の案内メールが送れなくなるため）。
+const romajiFix = (s) => String(s || "").normalize("NFKC").replace(/[^A-Za-z\s'-]/g, "").trim().replace(/\s+/g, "　").slice(0, 40);
+const mobileLike = (t) => /^0[789]0-?\d{4}-?\d{4}$/.test(telText(t));   // 携帯の番号（070・080・090）。固定電話は携帯の欄に入れない
+export function pickRomajiMobile({ own = {}, mem = {}, kana = "", sigMobile = "" } = {}) {
+  const ownRo = String(own.romaji || "").trim(), ownMb = String(own.mobile || "").trim();
+  const memRo = (() => { const r = romajiFix(mem.nameRoman); return r.includes("　") ? r : ""; })();
+  const memMb = mobileLike(mem.phone) ? telText(mem.phone) : "";
+  const same = (a, b) => a.replace(/[\s　]+/g, "").toLowerCase() === b.replace(/[\s　]+/g, "").toLowerCase();
+  const autoRo = romajiName(kana);
+  const romaji = ownRo || memRo || autoRo;
+  const mobile = ownMb || memMb || sigMobile || "";
+  return {
+    romaji, romajiOwn: !!ownRo, mobile,
+    romajiFrom: ownRo ? "mochicall" : memRo ? "member" : autoRo ? "auto" : "",
+    mobileFrom: ownMb ? "mochicall" : memMb ? "member" : sigMobile ? "auto" : "",
+    // 両方に入っていて食い違う人（直すのは MOCHICALL の欄。メンバー管理は読むだけ）
+    romajiConflict: !!(ownRo && memRo && !same(ownRo, memRo)),
+    mobileConflict: !!(ownMb && memMb && telText(ownMb).replace(/-/g, "") !== memMb.replace(/-/g, "")),
+    memRomaji: memRo, memMobile: memMb,
+  };
+}
+
 // 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行4つ・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
 //   名前・ローマ字・メール・携帯だけを送る本人のものに置き換える
 const SIG_GAP = ["", "", "", ""];
