@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # kinbot のツールを、コネクタを使わずに呼ぶための小さなプログラム（Claude のスキル用・2026-11-18）
 #   使い方：
-#     python3 kinbot.py tools <kinbot|kincall|kinxs>
-#     python3 kinbot.py call  <kinbot|kincall|kinxs> <ツール名> '<JSON>'
+#     python3 kinbot.py tools <kinbot|kincall|kinxs|shobo>
+#     python3 kinbot.py call  <kinbot|kincall|kinxs|shobo> <ツール名> '<JSON>'
 #   合言葉（token）と kinbot の場所（base）は、スキルのフォルダの config.json にある。
 import json, os, sys, urllib.request, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG_PATHS = [os.path.join(HERE, "..", "config.json"), os.path.join(HERE, "config.json")]
-PATHS = {"kinbot": "/mcp", "kincall": "/kincall/mcp", "kinxs": "/kinxs/mcp"}
+PATHS = {"kinbot": "/mcp", "kincall": "/kincall/mcp", "kinxs": "/kinxs/mcp", "shobo": "/shobo/mcp"}  # shobo＝SHOBO（MOCHICA の商談・MOCHICALL の分析。2026-12-07 北川さんがコネクタを使えないため）
 
 
 def load_cfg():
@@ -22,7 +22,7 @@ def load_cfg():
 def rpc(server, method, params=None):
     cfg = load_cfg()
     if server not in PATHS:
-        sys.exit(f"つなぎ先は kinbot / kincall / kinxs のどれかです（{server}）")
+        sys.exit(f"つなぎ先は kinbot / kincall / kinxs / shobo のどれかです（{server}）")
     url = cfg["base"].rstrip("/") + PATHS[server]
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers={
@@ -67,7 +67,7 @@ def main():
         if res.get("isError"):
             sys.exit(1)
         return
-    print(__doc__ or "", "使い方：\n  python3 kinbot.py tools <kinbot|kincall|kinxs>\n  python3 kinbot.py call <kinbot|kincall|kinxs> <ツール名> '<JSON>'")
+    print(__doc__ or "", "使い方：\n  python3 kinbot.py tools <kinbot|kincall|kinxs|shobo>\n  python3 kinbot.py call <kinbot|kincall|kinxs|shobo> <ツール名> '<JSON>'")
 
 
 if __name__ == "__main__":
