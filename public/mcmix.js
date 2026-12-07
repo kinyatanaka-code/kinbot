@@ -57,11 +57,15 @@
   const sum = () => T.rows.reduce((a, r) => a + (parseInt(r.n, 10) || 0), 0);
   const grp = (k) => ((T.v && T.v.groups) || []).find((g) => g.k === k) || null;
   const items = () => T.rows.filter((r) => (parseInt(r.n, 10) || 0) > 0).map((r) => ({ g: r.g, n: parseInt(r.n, 10) }));
+  //   数え方の説明を title に出すグループ。「そのほか（段で見る）」は今までのナーチャリング・リサイクルと違い、段で見るの式で数えるので、
+  //   選ぶ人が「段で見るの『そのほか』と同じ会社」と分かるようにする（2026-12-07 福井さん。ほかのグループの見た目は変えない）
+  const TIP = new Set(["tother"]);
+  const tip = (g) => (g && TIP.has(g.k) && g.from ? ` title="${esc(g.from)}"` : "");
   function options(sel) {
     const gs = T.v.groups || [], used = new Set(T.rows.map((r) => r.g));
-    const sec = [["温度・ステージ", (g) => ["pl", "hot", "warm", "cold", "nur", "revive"].includes(g.k)], ["熱さ・時期", (g) => ["heat", "heatmax", "when0", "resch", "cal"].includes(g.k)],
+    const sec = [["温度・ステージ", (g) => ["pl", "hot", "warm", "cold", "nur", "revive", "tother"].includes(g.k)], ["熱さ・時期", (g) => ["heat", "heatmax", "when0", "resch", "cal"].includes(g.k)],
       ["切り口", (g) => ["line", "event", "ats", "intent"].includes(g.k)], ["業界", (g) => g.dim === "業界"], ["職種", (g) => g.dim === "職種"], ["保存したグループ", (g) => g.dim === "保存したグループ"]];
-    const opt = (g) => `<option value="${esc(g.k)}" ${g.k === sel ? "selected" : ""} ${used.has(g.k) && g.k !== sel ? "disabled" : ""}>${esc(g.label)}${g.empty ? "（まだリードが入りません）" : g.avail == null ? "" : `（使える ${g.avail}件）`}</option>`;
+    const opt = (g) => `<option value="${esc(g.k)}" ${g.k === sel ? "selected" : ""} ${used.has(g.k) && g.k !== sel ? "disabled" : ""}${tip(g)}>${esc(g.label)}${g.empty ? "（まだリードが入りません）" : g.avail == null ? "" : `（使える ${g.avail}件）`}</option>`;
     //   保存してある割合のグループが、いまの一覧に無いとき（業界の値がその人の手持ちに無い など）も、行は消さずに出す
     const miss = sel && !gs.some((g) => g.k === sel) ? `<option value="${esc(sel)}" selected>${esc(sel.replace(/^gyokai:/, "業界：").replace(/^roles:/, "職種：").replace(/^saved:/, "保存したグループ "))}${T.who === ALL ? "" : "（いまは使える会社がありません）"}</option>` : "";
     return `<option value="">グループを選ぶ</option>${miss}${sec.map(([name, f]) => { const xs = gs.filter(f); return xs.length ? `<optgroup label="${esc(name)}">${xs.map(opt).join("")}</optgroup>` : ""; }).join("")}`;
@@ -99,7 +103,7 @@
       <div class="mx-who"><label for="mxWho">だれの割合か</label><select id="mxWho" data-who><option value="${ALL}" ${all ? "selected" : ""}>全員の既定</option>${(v.members || []).map((p) => `<option value="${esc(p.name)}" ${p.name === T.who ? "selected" : ""}>${esc(p.name)}${p.own ? "（この人だけの割合あり）" : ""}</option>`).join("")}</select></div>
       <p class="mc-note" style="line-height:1.8">グループごとの割合（％）で、今日かける${v.n}件を作ります。各グループからアポ確率の高い順に取ります。${state}</p>
       <div class="mx-rows">${T.rows.map((r, i) => { const g = grp(r.g), n = Math.round(v.n * (parseInt(r.n, 10) || 0) / 100);
-        return `<div class="mx-row"><select data-g="${i}" aria-label="グループ">${options(r.g)}</select><span class="mx-pct"><input type="number" min="0" max="100" step="5" inputmode="numeric" value="${esc(r.n)}" data-n="${i}" aria-label="割合（％）">％</span>
+        return `<div class="mx-row"><select data-g="${i}" aria-label="グループ"${tip(g)}>${options(r.g)}</select><span class="mx-pct"><input type="number" min="0" max="100" step="5" inputmode="numeric" value="${esc(r.n)}" data-n="${i}" aria-label="割合（％）">％</span>
           <span class="mx-av${g && g.avail != null && n > g.avail ? " lack" : ""}">${g ? (g.empty ? "入りません" : g.avail == null ? "" : `使える ${g.avail}件`) : ""}</span><button type="button" class="mx-ib" data-del="${i}" title="この行を外す" aria-label="この行を外す">${I.x}</button></div>`; }).join("")}</div>
       <div class="mx-bar"><button type="button" class="bl-add" data-add>${I.plus}グループを足す</button>${T.rows.length ? "" : '<button type="button" class="bl-add" data-eg title="過去失注 20％・ホット 30％・検討時期今月 10％・インテント 20％・コールド 20％">例を入れる</button>'}
         <span class="mx-sum${s === 100 || s === 0 ? "" : " ng"}">合計 <b>${s}</b>％</span></div>
