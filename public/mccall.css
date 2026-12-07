@@ -512,7 +512,7 @@
 .mcc-stg button[aria-selected="true"]{background:#0d5b47;border-color:#0d5b47;color:#fff;}
 .mcc-stg button.empty{opacity:.5;}
 /* 2026-11-23 福井さん：メモを右の列の上に・聞けたことの欄も右へ・担当者につながったら日程の候補 */
-.mcc-col.right:not(.connected) > :is(#mccTalk,#mccWork){flex:none;}
+.mcc-col.right:not(.connected) > #mccWork{flex:none;}
 .mcc-memo{margin-bottom:12px;}
 .mcc-memo small{font-weight:700;color:var(--c-muted);margin-left:8px;font-size:11px;}
 .mcc-memo textarea{min-height:96px;}
@@ -568,7 +568,8 @@
 /* ヒアリング28項目（2026-11-23）：ラベルを左、答えを右に1行ずつ。必須がそろうまでアポは記録できない */
 .mch{display:block;}
 /* 縦長（2026-12-07 福井さん・インターン生の声「ヒヤリングフォーマットを縦長に」）：ラベルを上、答えをその下に全幅で1列に並べる。右の列は細く、左ラベル＋右答えだと答えの欄が狭くチップが何段にも折れていたため */
-.mch-row{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;align-items:start;padding:5px 0;}
+/* .mch .mch-row と強めに書くのは、ヘルプの部品（mchelp.js）が同じ名前の .mch-row{display:flex} をあとから差し込み、ラベルと答えが左右に分かれていたため（2026-12-07） */
+.mch-row,.mch .mch-row{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;align-items:start;justify-content:stretch;margin-top:0;padding:5px 0;}
 .mch-row + .mch-row{border-top:1px dashed var(--c-line);}
 .mch-row[hidden]{display:none;}
 .mch-l{font-size:11.5px;font-weight:700;color:var(--c-muted);line-height:1.3;}
@@ -597,7 +598,7 @@
 
 /* 接続後は、選んだ作業だけを表示して各欄を画面内で使えるようにする。 */
 .mcc-col.right.connected{overflow:visible;max-height:none;gap:12px;min-width:0;}
-.mcc-tool-tabs{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;background:var(--c-bg);border-radius:12px;}
+.mcc-tool-tabs{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;background:var(--c-bg);border-radius:12px;}
 .mcc-tool-tabs button{min-height:42px;padding:5px 4px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--c-deep);font:inherit;font-size:12px;font-weight:800;cursor:pointer;line-height:1.35;}
 .mcc-tool-tabs button:hover{background:var(--c-soft);}
 .mcc-tool-tabs button[aria-selected="true"]{background:var(--c-deep);color:#fff;}
@@ -608,15 +609,18 @@
 .mcc-script-reader .mcc-stg{padding:0 0 8px;}
 /* 「前のページ／次のページ」を外したので、長いトークは枠の中で縦に読む（2026-12-06 オーナー決定） */
 .mcc-script-text{flex:1;min-height:5em;overflow:hidden auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.75;}
-.mch-page-next .mcc-btn,#mccGoHearing{height:30px;font-size:12px;}
+#mccGoHearing{height:30px;font-size:12px;}
 #mccMemoPanel #mccMemoBox,#mccMemoPanel .mcc-memo{flex:1;display:flex;flex-direction:column;margin:0;}
 #mccMemoPanel .mcc-memo small{margin-left:0;}
 #mccMemoPanel textarea{flex:1;min-height:150px;resize:none;}
 .connected #mccWork .mch{margin:8px 0 0;}
 #mccHStat .mch-stat{margin:0;}
-.mch-page-label{margin-bottom:8px;}
 .mch .mcc-sel{width:100%;max-width:none;height:32px;padding:3px 24px 3px 8px;font-size:12px;}
-.mch-page-next{display:flex;justify-content:space-between;margin-top:10px;}
+/* 2026-12-07 福井さん：ヒアリングは全項目を縦1列に並べる。まとまりの名前は小さな見出しで区切る */
+.mch-sechead{margin:10px 0 2px;font-size:11.5px;font-weight:800;color:var(--c-deep);}
+[data-hpage]:first-child > .mch-sechead{margin-top:0;}
+/* 右の列は伸ばさず、ヒアリングの欄だけが枠の中で縦にスクロールする */
+.mcc-col.right.connected > #mccWork{overflow-y:auto;overscroll-behavior:contain;}
 .mch-v .mcc-chips{flex-wrap:wrap;}
 @media (max-width:1200px), (max-height:649px){
   .mcc-script-text{flex:none;height:14em;}
@@ -1156,3 +1160,28 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-srcleg span{display:inline-flex;align-items:center;gap:5px;}
 .mcc-srcleg i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none;}
 .mcc-srcleg small{color:var(--c-muted);font-weight:600;font-variant-numeric:tabular-nums;}
+/* 掛け直しの枠の整え（2026-12-07 福井さん）：「日時を決めたのは」の2択チップと「追いかけ優先度：高」を同じ見た目で並べる */
+/* .mcc-field の縦並び（column）が勝つと、ラベルとチップが中央に縦積みになり間延びするので、横1行・左寄せを明示する */
+.mcc-gateform .mcc-field.mcc-cbsrc-row{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap;margin-top:2px;}
+.mcc-cbsrc-lb{font-size:12px;font-weight:700;color:var(--c-muted);min-width:96px;}
+.mcc-seg{display:inline-flex;border:1px solid var(--c-line);border-radius:99px;background:#fff;padding:2px;gap:2px;}
+.mcc-seg-b{height:28px;padding:0 14px;border:0;border-radius:99px;background:transparent;font:inherit;font-size:12.5px;font-weight:700;color:var(--c-ink);cursor:pointer;}
+.mcc-seg-b[aria-pressed="true"]{background:#0d5b47;color:#fff;}
+.mcc-fuhi-chip{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 14px;border:1px solid var(--c-line);border-radius:99px;background:#fff;font:inherit;font-size:12.5px;font-weight:700;color:var(--c-muted);cursor:pointer;}
+.mcc-fuhi-chip svg{width:14px;height:14px;}
+.mcc-fuhi-chip.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
+.mcc-gateform #mccNextNote:empty{display:none;}
+.mcc-gateform #mccNextNote{margin:2px 0 0;}
+/* 2026-12-07 福井さん：トークスクリプトは真ん中の列（意識することの帯のすぐ下）に常に出す。右の列からは外した。
+   真ん中は結果の入力を押し下げすぎないよう、本文に最大の高さをつけて枠の中で縦に読む */
+#mccCenter #mccTalk:empty{display:none;}
+#mccCenter #mccTalk{margin:0 0 10px;}
+#mccCenter #mccTalk .mcc-script{margin-bottom:0;}
+#mccCenter #mccTalk .mcc-script .body{max-height:16em;overflow-y:auto;overscroll-behavior:contain;}
+#mccCenter .mcc-script-reader{flex:none;padding:10px 12px;}
+#mccCenter .mcc-script-text{flex:none;min-height:5em;height:auto;max-height:16em;overflow-y:auto;font-size:13.5px;line-height:1.7;}
+#mccCenter .mcc-script-reader h3{margin-top:0;}
+/* 意識することが空のとき、管理者にだけ出す小さな書き込み口（帯は出さない） */
+.mcc-focus-add{display:flex;justify-content:flex-end;margin:0 0 4px;}
+.mcc-focus-add .mcc-focus-pen{width:auto;height:24px;border-radius:12px;padding:0 10px 0 6px;gap:4px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:700;color:#1d9e75;}
+.mcc-focus-add .mcc-focus-pen svg{width:14px;height:14px;}
