@@ -32063,7 +32063,7 @@ app.get("/api/mochica/bales/lists/:key/values", async (req, res) => {
     const key = String(req.params.key), col = String(req.query.col || ""), blank = req.query.blank === "1";
     //   人ごとの件数と未割り振りの件数は、別々の SQL なので同時に数える（順に数えると倍待たせる）
     const make = async () => { const [items, b] = await Promise.all([mcBalesValues(key, col, o), blank ? mcBalesBlankCount(key, col, { ...o, full: true }) : null]);
-      return { ok: true, items, ...(b ? { blank: b.n, blankApo: b.apo, blankCalled: b.called, blankHot: { hot: b.hot, warm: b.warm, cold: b.cold } } : {}) }; };
+      return { ok: true, items, ...(b ? { blank: b.n, blankApo: b.apo, blankCalled: b.called, blankConn: b.conn, blankHot: { hot: b.hot, warm: b.warm, cold: b.cold } } : {}) }; };
     res.json(await balesMemo("val|" + key + "|" + col + "|" + o.stg + "|" + (blank ? 1 : 0), make)); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
