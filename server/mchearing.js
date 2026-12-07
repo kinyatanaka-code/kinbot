@@ -100,9 +100,12 @@ export function mergeHearing(old, neu) {
   return o;
 }
 // 採用ニーズの文（「困りごと：〜／ほしい人：〜」）から ⑥⑦ を読む。前に自由に書いた文（選択肢に当たらない）は課題感に数える
+// 「その他」を選んだときは「その他：〈書いた文〉」で持つ（2026-12-07 課題に「その他」を足した）。文は「／」の手前まで
 export function needParts(need, choices) {
   const t = String(need || ""); const C = choices || { pains: [], who: [] };
   const p = { pains: C.pains.filter((x) => t.includes(x)), who: C.who.filter((x) => t.includes(x)) };
+  const o = /その他：([^／]*)/.exec(t);
+  if (o && p.pains.includes("その他") && o[1].trim()) p.other = o[1].trim();
   if (t && !p.pains.length && !p.who.length) p.free = t;
   return p;
 }
@@ -114,7 +117,12 @@ export function shown(it, h) {
 }
 // 1項目の値を文字にする（記録の本文・メールの下書き・画面で同じ見せ方にする）
 export function valueText(it, h, choices) {
-  if (it.type === "need") { const p = needParts(h.need, choices); return it.part === "who" ? p.who.join("・") : (p.pains.join("・") || p.free || ""); }
+  if (it.type === "need") {
+    const p = needParts(h.need, choices);
+    // 「その他」は書いた文を付けて出す（文が無ければ「その他」だけ）
+    if (it.part !== "who") return p.pains.map((x) => (x === "その他" && p.other ? `その他：${p.other}` : x)).join("・") || p.free || "";
+    return p.who.join("・");
+  }
   const v = (h || {})[it.k]; if (v == null || v === "") return "";
   return `${v}${it.unit || ""}`;
 }

@@ -1450,6 +1450,12 @@
       box.querySelectorAll("[data-hn]")[i]?.focus({ preventScroll: true });
     }));
     box.querySelectorAll("[data-hk]").forEach((i) => { const k = i.dataset.hk; i.addEventListener("input", () => { S.f.hearing[k] = i.value; queueFill(); hRefresh(); }); i.addEventListener("blur", saveHearing); });
+    // 「その他」の自由記入：「／」は区切りに使うので入れさせない。40字で切る（画面の maxlength と同じ）
+    box.querySelectorAll("[data-hother]").forEach((i) => i.addEventListener("input", () => {
+      const p = needParse(hv("need")); p.other = i.value.replace(/[／]/g, "").slice(0, 40); S.f.editedNeed.add("pains");
+      S.f.hearing.need = needText(p); queueFill(); hRefresh();
+    }));
+    box.querySelectorAll("[data-hother]").forEach((i) => i.addEventListener("blur", saveHearing));
     const pages = $("mccHPage"); if (pages) pages.addEventListener("change", () => setHearingPage(Number(pages.value)));
     for (const [id, step] of [["mccHPrev", -1], ["mccHNext", 1]]) {
       $(id)?.addEventListener("click", () => { setHearingPage(S.f.hearingPage + step); pages.focus(); });
@@ -1718,22 +1724,28 @@
   //   値は「困りごと：〜／ほしい人：〜」の文にして今までと同じ欄に入れる（SF の顧客の課題感にもこの文で入る）。
   //   前に自由に書いた文で選択肢に当たらないものは、消さずに下に見せる（選び直すと置き換わる）
   const needOpts = () => (S.meta && S.meta.needChoices) || { pains: [], who: [] };
-  const needParse = (v) => { const t = String(v || ""); const C = needOpts(); return { pains: C.pains.filter((x) => t.includes(x)), who: C.who.filter((x) => t.includes(x)) }; };
-  const needText = (p) => [p.pains.length && `困りごと：${p.pains.join("・")}`, p.who.length && `ほしい人：${p.who.join("・")}`].filter(Boolean).join("／");
+  // 「その他」は「その他：〈書いた文〉」で持つ（2026-12-07 課題に「その他」を足した。文は「／」の手前まで）
+  const needParse = (v) => { const t = String(v || ""); const C = needOpts(); const o = /その他：([^／]*)/.exec(t); return { pains: C.pains.filter((x) => t.includes(x)), who: C.who.filter((x) => t.includes(x)), other: o && t.includes("その他") ? o[1].trim() : "" }; };
+  const needText = (p) => [p.pains.length && `困りごと：${p.pains.map((x) => (x === "その他" && p.other ? `その他：${p.other}` : x)).join("・")}`, p.who.length && `ほしい人：${p.who.join("・")}`].filter(Boolean).join("／");
   // ⑥ 採用対象＝ほしい人、⑦ 課題感＝困りごと。前に自由に書いた文で選択肢に当たらないものは、消さずに課題感の下に見せる
   function needChips(part) {
     const C = needOpts(); const cur = hv("need"); const p = needParse(cur); const arr = C[part] || [];
     const free = part === "pains" && cur && !p.pains.length && !p.who.length ? `<p class="mcc-note">前に書いた採用ニーズ：${esc(cur)}（選ぶと置き換わります）</p>` : "";
-    return `<div class="mcc-chips">${arr.map((x) => `<button class="mcc-chip" data-hn="${part}" data-v="${esc(x)}" aria-pressed="${p[part].includes(x)}">${esc(x)}</button>`).join("")}</div>${free}`;
+    // 「その他」を選んだときだけ、横に短い自由記入（40字まで）を出す。欄を離れたら保存する
+    const other = part === "pains" && p.pains.includes("その他") ? `<label class="mcc-field">その他の困りごと（40字まで）<input type="text" maxlength="40" data-hother value="${esc(p.other)}" autocomplete="off"></label>` : "";
+    return `<div class="mcc-chips">${arr.map((x) => `<button class="mcc-chip" data-hn="${part}" data-v="${esc(x)}" aria-pressed="${p[part].includes(x)}">${esc(x)}</button>`).join("")}</div>${other}${free}`;
   }
   function toggleNeed(k, v) {
     const p = needParse(storedHearing("need")); const NONE = "特に困っていない";
     p[k] = needParse(hv("need"))[k];
+    p.other = needParse(hv("need")).other;
     S.f.editedNeed.add(k);
     p[k] = p[k].includes(v) ? p[k].filter((x) => x !== v) : [...p[k], v];
     // 「特に困っていない」とほかの困りごとは一緒に選べない（あとで数えるときに食い違わないように）
     if (k === "pains" && v === NONE && p.pains.includes(NONE)) p.pains = [NONE];
     else if (k === "pains") p.pains = p.pains.filter((x) => x !== NONE);
+    // 「その他」を外したら、書いた文も消す
+    if (!p.pains.includes("その他")) p.other = "";
     // 並びは選択肢の順にそろえる（押した順で文が変わり、同じ中身が別の値に見えないように）
     const C = needOpts(); p.pains = C.pains.filter((x) => p.pains.includes(x)); p.who = C.who.filter((x) => p.who.includes(x));
     S.f.hearing.need = needText(p);
