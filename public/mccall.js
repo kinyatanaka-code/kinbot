@@ -3368,7 +3368,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   //   user＝管理者が見る人のメール（空なら自分）。people＝選ぶ欄に出す人（前に読んだ答えから取っておく）
   const RP = { from: "", to: "", list: "", user: "", people: [], filter: "all", j: null };
   //   "all"＝チーム全体（2026-12-01 福井さん「レポートの表示をチーム全体でも」。管理者だけ）
-  const repWhoOpts = () => `<option value="">人：自分</option><option value="all" ${RP.user === "all" ? "selected" : ""}>人：チーム全体</option>${(RP.user && RP.user !== "all" && !RP.people.some((m) => m.key === RP.user) ? [{ key: RP.user, name: RP.user }] : []).concat(RP.people)
+  const repWhoOpts = () => `<option value="">人：自分</option><option value="all" ${RP.user === "all" ? "selected" : ""}>人：チーム全体</option>${(RP.teams || [{ key: "餌取", name: "餌取チーム" }, { key: "斎藤", name: "齊藤チーム" }]).map((t) => `<option value="team:${esc(t.key)}" ${RP.user === "team:" + t.key ? "selected" : ""}>人：${esc(t.name)}</option>`).join("")}${(RP.user && RP.user !== "all" && !RP.user.startsWith("team:") &&!RP.people.some((m) => m.key === RP.user) ? [{ key: RP.user, name: RP.user }] : []).concat(RP.people)
     .map((m) => `<option value="${esc(m.key)}" ${RP.user === m.key ? "selected" : ""}>${esc(m.name)}</option>`).join("")}`;
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   let callbackRefresh = 0;
@@ -3433,8 +3433,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const box = $("mccAdmin");
     const n = new Date(), ago = (k) => ymd(new Date(n.getTime() - k * 86400e3));
     if (!RP.from) { RP.from = ago(0); RP.to = ago(0); }   // ふり返りは「今日」から（その日の終わりに見る想定）
-    const team = S.admin && RP.user === "all";
-    const whoName = team ? "チーム全体" : RP.user ? ((RP.people.find((m) => m.key === RP.user) || {}).name || RP.user) : "自分";
+    const team = S.admin && (RP.user === "all" || RP.user.startsWith("team:"));   // team:餌取 のようにチームで絞る場合も、1本ずつに「だれが」を付ける
+    const whoName = team ? (RP.user === "all" ? "チーム全体" : (((RP.teams || []).find((t) => "team:" + t.key === RP.user) || {}).name || RP.user.slice(5) + "チーム")) : RP.user ? ((RP.people.find((m) => m.key === RP.user) || {}).name || RP.user) : "自分";
     const pre = (l, f, t) => `<button class="mcc-chip" data-pre="${f}|${t}" aria-pressed="${RP.from === f && RP.to === t}">${l}</button>`;
     box.innerHTML = `<div class="mcc-card"><h2>レポート（${esc(whoName)}）</h2>
       <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span></p>
@@ -3462,6 +3462,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     // 人を選ぶ欄は、読んだ答えの人で作り直す（最初に開いたときは「自分」しか無いため）
     if (S.admin && Array.isArray(j.people)) {
       RP.people = j.people;
+      if (Array.isArray(j.teams)) RP.teams = j.teams;
       if ($("mccRu")) $("mccRu").innerHTML = repWhoOpts();
       if (RP.user && j.whoName) { const h = box.querySelector(".mcc-card h2"); if (h) h.textContent = `レポート（${j.whoName}）`; }
     }
@@ -3527,7 +3528,9 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const one = (s) => (s.calls ? `1時間あたり <b>${esc(s.perHour)}</b>コール・間隔の中央値 <b>${s.gap.med == null ? "—" : mmss(s.gap.med)}</b><small>（${s.calls}本・間隔 ${s.gap.n}回）</small>` : "<small>この期間はまだありません</small>");
       return `<p class="mcc-note mcc-cmrep" title="1つの時（人・日・時）のコールの半分以上がコールモード中なら「あり」の時として数えます。間隔＝前の記録から次の「かける」まで（30分より空いたものは休憩として数えません）。リストの絞り込みはかけていません">コールモード <b>あり</b>：${one(c.on)}　／　<b>なし</b>：${one(c.off)}</p>`;
     })();
-    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`, "", vsN(nCall, "calls"))}${box("つながった", nReach, "", "", vsN(nReach, "reached"))}${box("担当者と話せた", nPerson, "", "", vsN(nPerson, "person"))}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate", vsR(nPerson, nCall, "person", "calls"))}${box("アポ", nApo, "", "apo", vsN(nApo, "apo"))}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo", vsR(nApo, nPerson, "apo", "person"))}${box("日程打診", cnt("sched"), `担当者と話せた件数の${rate(cnt("sched"), nPerson)}`, "", vsN(cnt("sched"), "sched"))}${box("資料送付", oc("doc_send"), "", "", vsN(oc("doc_send"), "doc_send"))}${box("フォロー", oc("follow"), "", "", vsN(oc("follow"), "follow"))}${box("お断り", cnt("reject"), "", "", vsN(cnt("reject"), "reject", true))}${box("担当者不在", nAbs, `コールの${rate(nAbs, nCall)}・${nAbs} / ${nCall}コール`, "rate", vsN(nAbs, "absent", true))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate", vsR(nHrs, nAbs, "absentHrs", "absent"), "不在の記録のうち、いる時間の帯（午前・昼・午後・夕方）を押した、または掛け直しの時刻を自分で選んだ記録の割合。「聞けず（自動で掛け直し）」は数えません") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${cmLine}
+    // チーム別の小さな表（チーム全体のときだけ。2026-12-07 福井さん）。率は上の箱と同じ割り方
+    const teamTbl = j.teamTable ? `<table class="mcc-apot" aria-label="チーム別"><thead><tr><th>チーム別</th><th>コール</th><th>つながった</th><th>担当者接続率</th><th>アポ</th><th>接続からのアポ率</th><th>日程打診</th></tr></thead><tbody>${j.teamTable.map((t) => `<tr><th scope="row">${esc(t.name)}</th><td>${t.calls}</td><td>${t.reached}</td><td>${rate(t.person, t.calls)}</td><td>${t.apo}</td><td>${rate(t.apo, t.person)}</td><td>${t.sched}</td></tr>`).join("")}</tbody></table>` : "";
+    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`, "", vsN(nCall, "calls"))}${box("つながった", nReach, "", "", vsN(nReach, "reached"))}${box("担当者と話せた", nPerson, "", "", vsN(nPerson, "person"))}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate", vsR(nPerson, nCall, "person", "calls"))}${box("アポ", nApo, "", "apo", vsN(nApo, "apo"))}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo", vsR(nApo, nPerson, "apo", "person"))}${box("日程打診", cnt("sched"), `担当者と話せた件数の${rate(cnt("sched"), nPerson)}`, "", vsN(cnt("sched"), "sched"))}${box("資料送付", oc("doc_send"), "", "", vsN(oc("doc_send"), "doc_send"))}${box("フォロー", oc("follow"), "", "", vsN(oc("follow"), "follow"))}${box("お断り", cnt("reject"), "", "", vsN(cnt("reject"), "reject", true))}${box("担当者不在", nAbs, `コールの${rate(nAbs, nCall)}・${nAbs} / ${nCall}コール`, "rate", vsN(nAbs, "absent", true))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate", vsR(nHrs, nAbs, "absentHrs", "absent"), "不在の記録のうち、いる時間の帯（午前・昼・午後・夕方）を押した、または掛け直しの時刻を自分で選んだ記録の割合。「聞けず（自動で掛け直し）」は数えません") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${teamTbl}${cmLine}
       ${j.more ? `<p class="mcc-note">${T ? "上の数は全部の架電で数えています。下の一覧は" : ""}1,000本を超えたので、新しいほうから1,000本だけ並べています。${T ? "古い分を見たいときは、期間を短くするか、人・リストで絞ってください。" : "期間を短くしてください。"}</p>` : ""}`;
     const card = $("mccRcalls"); card.hidden = false;
     const sk = (j.skips || []).map((x) => ({ ...x, _skip: true }));

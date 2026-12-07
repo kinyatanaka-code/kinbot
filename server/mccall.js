@@ -19,7 +19,7 @@ import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBales
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
-import { teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
+import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
@@ -1471,7 +1471,8 @@ export function registerMcCall(app, deps) {
   //   リストの絞り込みはかけない（上の paceReport と同じ理由）。who が空ならチーム全体。DB を2回読むだけ（AI・外のサービスは使わない）
   async function modeReport(from, to, who) {
     const p = [from, to]; let w = "NOT g.undone AND g.created_at >= $1 AND g.created_at < $2";
-    if (who) { p.push(String(who).toLowerCase()); w += ` AND lower(g.caller)=$${p.length}`; }
+    if (Array.isArray(who)) { p.push(who); w += ` AND lower(g.caller)=ANY($${p.length}::text[])`; }   // チームで絞るときはメールの一覧（2026-12-07）
+    else if (who) { p.push(String(who).toLowerCase()); w += ` AND lower(g.caller)=$${p.length}`; }
     const [cells, gaps] = await Promise.all([
       P().query(`SELECT count(*)::int AS n, (count(*) FILTER (WHERE g.call_mode >= 1))::int AS cm FROM mc_call_logs g WHERE ${w}
         GROUP BY g.caller, (g.created_at AT TIME ZONE 'Asia/Tokyo')::date, EXTRACT(HOUR FROM g.created_at AT TIME ZONE 'Asia/Tokyo')`, p).then((r) => r.rows),
@@ -1610,10 +1611,17 @@ export function registerMcCall(app, deps) {
     if (to - from > 62 * 86400e3 || to <= from) return res.status(400).json({ error: "期間は1日から2か月までで選んでください（1本ずつ並べるため）" });
     // 管理者は「チーム全体」（user=all）も選べる（2026-12-01 福井さん「レポートの表示をチーム全体でも」）。
     //   かける人は今までどおり自分の分だけ（MOCHICA 全体を見るのは管理者だけ、の決まりに合わせる）
-    const team = isAdmin(req) && String(req.query.user || "").trim().toLowerCase() === "all";
-    const who = team ? "all" : (isAdmin(req) && String(req.query.user || "").toLowerCase().trim().slice(0, 200)) || me(req);
+    const userQ = String(req.query.user || "").trim().toLowerCase();
+    const team = isAdmin(req) && (userQ === "all" || userQ.startsWith("team:"));
+    // チームで絞る（2026-12-07 福井さん「チームで分けられるように」）：user=team:餌取 → メンバー管理のチーム欄（無ければ名簿の既定）が
+    //   そのチームの人だけにする。メンバーの一覧は1回だけ読んで、そのチームの人のメールをまとめて渡す（1人ずつ DB を読まない）
+    const teamQ = team && userQ !== "all" ? teamKey(userQ.slice(5)) : "";
+    const members = team ? await listMembers().catch(() => []) : [];
+    const teamEmails = teamQ ? members.filter((m) => m.email && teamOf(m, members) === teamQ).map((m) => String(m.email).toLowerCase()) : [];
+    const who = team ? (teamQ ? `team:${teamQ}` : "all") : (isAdmin(req) && userQ.slice(0, 200)) || me(req);
     const p = [from, to]; let cond = "";
-    if (!team) { p.push(who); cond += ` AND lower(g.caller)=$${p.length}`; }
+    if (teamQ) { p.push(teamEmails); cond += ` AND lower(g.caller)=ANY($${p.length}::text[])`; }
+    else if (!team) { p.push(who); cond += ` AND lower(g.caller)=$${p.length}`; }
     const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); cond += ` AND g.list_id=$${p.length}`; }
     const w = `NOT g.undone AND g.created_at >= $1 AND g.created_at < $2${cond}`, ws = `g.created_at >= $1 AND g.created_at < $2${cond}`;
     // 上の数の集計式。直前の期間（prevTotals）でも同じ式を使い回すため、1つの文字列にしてある（2026-12-07 福井さん）
@@ -1638,7 +1646,7 @@ export function registerMcCall(app, deps) {
         FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id WHERE ${w}`;
     const LIMIT = 1000;
     // 読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
-    const [rows, skippedRows, skipRows, names, peopleRows, interns, totRows, callmode, prevRows] = await Promise.all([
+    const [rows, skippedRows, skipRows, names, peopleRows, interns, totRows, callmode, prevRows, perCaller] = await Promise.all([
       P().query(`SELECT g.id, g.created_at, g.caller, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask, g.edit_n, g.edited_at, (${SCHED_X}) AS sched,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
       WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, [...p, ...schedP]).then((r) => r.rows),
@@ -1658,10 +1666,16 @@ export function registerMcCall(app, deps) {
       //   画面で一覧から数えると、チーム全体の1日（30人なら数千本）で数が足りなくなるため（2026-12-01）
       P().query(TOT_SQL, [...p, ...schedP]).then((r) => r.rows),
       // コールモードあり／なしの比べ（読めなくても、レポートのほかの部分は出す）
-      modeReport(from, to, team ? "" : who).catch((e) => { console.error("[mccall] コールモードの比べ", e.message); return null; }),
+      modeReport(from, to, teamQ ? teamEmails : team ? "" : who).catch((e) => { console.error("[mccall] コールモードの比べ", e.message); return null; }),
       // 直前の同じ長さの期間（from−長さ 〜 from）を1本だけ数える。$1・$2 を前の期間にずらすだけで、人・リストの絞りは同じ（2026-12-07 福井さん「過去の自分と比べる」）
       //   読めなくても今の期間の表示は止めない
       P().query(TOT_SQL, [new Date(from.getTime() - (to - from)), from, ...p.slice(2), ...schedP]).then((r) => r.rows).catch((e) => { console.error("[mccall] 前の期間の集計", e.message); return []; }),
+      // チーム別の表（2026-12-07）：チーム全体のときだけ、人ごとに1回で数えて、下でチームに足し合わせる（数え方は上の箱と同じ式）
+      team && !teamQ ? P().query(`SELECT lower(g.caller) AS k, count(*) AS calls,
+        count(*) FILTER (WHERE g.reach IS NOT NULL AND g.reach <> '' AND g.reach <> 'none') AS reached,
+        count(*) FILTER (WHERE g.reach='person') AS person, count(*) FILTER (WHERE g.outcome='apo') AS apo,
+        count(*) FILTER (WHERE ${SCHED_X}) AS sched
+        FROM mc_call_logs g WHERE ${w} GROUP BY lower(g.caller)`, [...p, ...schedP]).then((r) => r.rows).catch((e) => { console.error("[mccall] チーム別の集計", e.message); return null; }) : null,
     ]);
     const skipped = +skippedRows[0].n;
     const totals = Object.fromEntries(Object.entries(totRows[0] || {}).map(([k, v]) => [k, +v || 0]));
@@ -1670,7 +1684,19 @@ export function registerMcCall(app, deps) {
     const gateText = (g) => (g && (g.name || g.hours || g.direct) ? [g.name && `担当 ${g.name}`, g.hours && `在席 ${g.hours}`, g.direct && `直通 ${g.direct}`].filter(Boolean).join("・") : "");
     // チーム全体のときは、1本ずつに「だれがかけたか」を付ける（1人のときは見出しで分かるので付けない）
     const byOf = (c) => (team ? names.get(String(c || "").toLowerCase()) || c || "" : undefined);
-    res.json({ ok: true, from, to, who, whoName: team ? "チーム全体" : names.get(who) || who, team, people, interns, skipped, totals, prevTotals, prevFrom: new Date(from.getTime() - (to - from)), callmode, more: rows.length >= LIMIT,
+    // チーム別：行＝餌取・斎藤・チーム無し。チームは teamOf（メンバー管理のチーム欄→名簿の既定）で決める
+    const teamTable = perCaller && (() => {
+      const acc = new Map([["餌取", null], ["斎藤", null], ["", null]]);
+      for (const k of acc.keys()) acc.set(k, { calls: 0, reached: 0, person: 0, apo: 0, sched: 0 });
+      for (const r of perCaller) {
+        let t = teamOf({ email: r.k, name: names.get(r.k) }, members);
+        if (!acc.has(t)) t = "";   // 餌取・斎藤のほかのチームは「チーム無し」にまとめる（合計をチーム全体にそろえるため）
+        const a = acc.get(t);
+        for (const f of ["calls", "reached", "person", "apo", "sched"]) a[f] += +r[f] || 0;
+      }
+      return [...acc].map(([k, v]) => ({ key: k, name: k ? teamLabel(k) : "チーム無し", ...v }));
+    })() || null;
+    res.json({ ok: true, from, to, who, whoName: team ? (teamQ ? teamLabel(teamQ) : "チーム全体") : names.get(who) || who, team, teamTable, teams: ["餌取", "斎藤"].map((k) => ({ key: k, name: teamLabel(k) })), people, interns, skipped, totals, prevTotals, prevFrom: new Date(from.getTime() - (to - from)), callmode, more: rows.length >= LIMIT,
       skips: skipRows.map((s) => ({ id: s.lead_id, at: s.created_at, company: s.company || "", person: s.person || "", list: s.list || "", by: byOf(s.caller) })),
       items: rows.map((g) => ({ id: g.id, at: g.created_at, by: byOf(g.caller), company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",

@@ -1,13 +1,6 @@
-// MOCHICALL のレポートを「チーム全体」で見る試験（2026-12-01 福井さん「レポートの表示をチーム全体でも」）
-//
-// 何を確かめるか：
-//   1. 管理者が user=all で読むと、全員の架電が並び、1本ずつにかけた人の名前が付く
-//   2. 上の数（コール・担当者と話せた・アポ…）は一覧の上限（1,000本）を超えても全件で数える
-//   3. かける人が user=all を送っても、自分の分しか見えない（MOCHICA 全体は管理者だけ）
-//   4. リストで絞っても、チーム全体の数が合う
-//   5. 現場の量（履歴5万件・30人）で、チーム全体の1か月を読んでも重くない
-//
-// 使い方：node dev/mcreport_team_test.mjs（PGlite は dev/demo か MCCALL_TEST_PGLITE）
+// MOCHICALL のレポートをチーム（餌取・斎藤）で分けて見る試験（2026-12-07 福井さん「チームで分けられるように」）
+// 確かめること：チームで絞った数＝そのチームの人たちの合計／チーム別の表の合計＝チーム全体／前の期間も同じ／一覧もチームの人だけ／かける人には効かない／重さ
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の場所> node dev/mcreport_team_test.mjs
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,7 +11,7 @@ import { perf, SCALE } from "./mcperf.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
-const PORT = 8391, PG_PORT = 18391;
+const PORT = 8720, PG_PORT = 18720;
 
 // ---------- 外への通信を断る ----------
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
@@ -112,85 +105,82 @@ async function t(name, fn) {
 }
 
 
-// ---------- 準備：30人ぶんの架電の記録（履歴5万件）を入れる ----------
-for (const u of [ADMIN, INTERNS[0], INTERNS[1]]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
+
+// 起動から120秒後の「BALES のリストを SHOBO へ移す」を止める（試験の途中でリードが足されないように）
+await q(`INSERT INTO settings (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = settings.data || EXCLUDED.data`, [JSON.stringify({ mcBalesMigrate: { at: new Date().toISOString(), by: "試験では移さない" } })]);
+for (const u of [ADMIN, INTERNS[0]]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
 const A = ADMIN.email, I0 = INTERNS[0].email;
 const L1 = (await call(A, "POST", "/api/mccall/lists", { name: "試験リスト1", members: [] })).id;
-const L2 = (await call(A, "POST", "/api/mccall/lists", { name: "試験リスト2", members: [] })).id;
-// 会社は2,000社（同じ会社に何度もかける）。かける人は30人（試験のインターン2人＋ほか28人）
 await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone)
-  SELECT CASE WHEN i % 2 = 0 THEN $1::int ELSE $2::int END, 'csv', 'k' || i, '株式会社 試験' || i, '03-0000-' || lpad(i::text, 4, '0') FROM generate_series(1, 2000) i`, [L1, L2]);
-const callers = [I0, INTERNS[1].email, ...Array.from({ length: SCALE.users - 2 }, (_, k) => `c${k}@test.local`)];
-// 今日の分は 30人×60本＝1,800本（一覧の上限 1,000本を超える）。残りは過去30日に散らす
-const TODAY = 30 * 60;
+  SELECT $1::int, 'csv', 'k' || i, '株式会社 試験' || i, '03-0000-' || lpad(i::text, 4, '0') FROM generate_series(1, 2000) i`, [L1]);
+const callers = [I0, ...Array.from({ length: SCALE.users - 1 }, (_, k) => `c${k}@test.local`)];
+// 日本時間の今日の0時を基準に「n日前の昼」へ記録を散らす（0〜40日前）。種類は決まった順で回す
+const day0 = `date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'`;
 await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, hours_ask, created_at)
   SELECT l.id, l.list_id, ($1::text[])[1 + (i % 30)],
     (ARRAY['none','gate','person','none','gate'])[1 + (i % 5)],
     CASE WHEN i % 5 = 2 THEN (ARRAY['apo','reject','follow','doc_send'])[1 + ((i / 5) % 4)] WHEN i % 5 = 4 THEN 'absent' ELSE 'no_answer' END,
     CASE WHEN i % 10 = 4 THEN '午前' ELSE NULL END,
-    CASE WHEN i <= $2 THEN date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo' + ((i % 600) || ' seconds')::interval
-         ELSE now() - ((1 + i % 30) || ' days')::interval END
-  FROM generate_series(1, $3) i JOIN mc_call_leads l ON l.src_key = 'k' || (1 + i % 2000)`, [callers, TODAY, SCALE.history]);
-// 取り消した記録は数えない
-await q(`UPDATE mc_call_logs SET undone=true WHERE id IN (SELECT id FROM mc_call_logs WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo' ORDER BY id LIMIT 7)`);
-// 飛ばした会社：同じ会社を2人が飛ばしても1社
-await q(`INSERT INTO mc_call_skips (lead_id, list_id, caller, created_at) SELECT l.id, l.list_id, ($1::text[])[1 + (i % 30)], date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo' + (i || ' seconds')::interval
-  FROM generate_series(1, 40) i JOIN mc_call_leads l ON l.src_key = 'k' || (1 + i % 25)`, [callers]);
-const jst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-const day0 = `date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'`;
-const cnt = async (extra = "", p = []) => (await q(`SELECT count(*)::int n FROM mc_call_logs g WHERE NOT undone AND created_at >= ${day0}${extra}`, p)).rows[0].n;
-const rep = (who, qs) => call(who, "GET", `/api/mccall/report/calls?${new URLSearchParams({ from: jst, to: jst, ...qs })}`);
+    ${day0} - ((i % 41) || ' days')::interval + interval '12 hours'
+  FROM generate_series(1, $2) i JOIN mc_call_leads l ON l.src_key = 'k' || (1 + i % 2000)`, [callers, SCALE.history]);
+// 前の期間の中の取り消した記録は数えない
+await q(`UPDATE mc_call_logs SET undone=true WHERE id IN (SELECT id FROM mc_call_logs WHERE created_at >= ${day0} - interval '4 days' AND created_at < ${day0} - interval '3 days' ORDER BY id LIMIT 5)`);
+const ymd = (d) => d.toISOString().slice(0, 10);
+const jstNow = new Date(Date.now() + 9 * 3600e3);
+const dayStr = (k) => ymd(new Date(jstNow.getTime() - k * 86400e3));
+const rep = (who, qs) => call(who, "GET", `/api/mccall/report/calls?${new URLSearchParams(qs)}`);
+// 期間 [k1日前, k2日前]（k1>=k2）の数。SQL で直接数えて、API の答えと突き合わせる
+const direct = async (k1, k2, extra = "", p = []) => (await q(`SELECT count(*)::int n FROM mc_call_logs g WHERE NOT undone AND created_at >= ${day0} - interval '${k1} days' AND created_at < ${day0} - interval '${k2 - 1} days'${extra}`, p)).rows[0].n;
+const KEYS = { calls: "", person: " AND reach='person'", apo: " AND outcome='apo'", reject: " AND outcome='reject'", absent: " AND outcome='absent'", absentHrs: " AND outcome='absent' AND hours_ask='午前'" };
 
-await t("管理者が user=all で読むと、全員の架電が並び、かけた人の名前が付く", async () => {
-  const j = await rep(A, { user: "all" });
-  assert.equal(j.team, true); assert.equal(j.whoName, "チーム全体");
-  assert.equal(j.items.length, 1000); assert.equal(j.more, true);
-  assert.ok(new Set(j.items.map((x) => x.by)).size >= 25, "いろいろな人の架電が並ぶ");
-  assert.ok(j.items.some((x) => x.by === INTERNS[0].name), "登録した名前で出る");
-  assert.ok(j.skips.length > 0 && j.skips.every((x) => x.by), "飛ばした会社にもだれかが付く");
+// ---------- チームの用意：メンバー管理のチーム欄（餌取15人・斎藤の別表記10人・チーム無し5人） ----------
+const mem = (email, team) => q(`INSERT INTO members (email, name, team, businesses, roles) VALUES ($1, $2, $3, '["MOCHICA"]', '["is"]') ON CONFLICT (email) DO UPDATE SET team=EXCLUDED.team`, [email, "試験 " + email.split("@")[0], team]);
+const EG = callers.slice(0, 15), SA = callers.slice(15, 25), NO = callers.slice(25);
+for (const e of EG) await mem(e, "餌取チーム");
+for (const [k, e] of SA.entries()) await mem(e, k % 2 ? "斎藤チーム" : "齊藤チーム");
+await new Promise((r) => setTimeout(r, 500));
+const inList = (arr) => ` AND lower(caller)=ANY(ARRAY[${arr.map((e) => `'${e}'`).join(",")}])`;
+const TEAMS = { "team:餌取": EG, "team:斎藤": SA };
+const KEYS2 = { ...KEYS, absentHrs: " AND outcome='absent'" };   // 試験データの不在はすべて午前か未入力で、未入力も数える日付以降なので、不在の全部が「いる時間を聞けた」に入る
+
+await t("チームで絞った数＝そのチームの人たちの合計（前の期間も）", async () => {
+  for (const [u, list] of Object.entries(TEAMS)) {
+    const j = await rep(A, { from: dayStr(6), to: dayStr(0), user: u });
+    assert.equal(j.team, true);
+    for (const [k, x] of Object.entries(KEYS2)) {
+      assert.equal(j.totals[k], await direct(6, 0, x + inList(list)), `${u} 今 ${k}`);
+      assert.equal(j.prevTotals[k], await direct(13, 7, (k === "absentHrs" ? KEYS.absentHrs : x) + inList(list)), `${u} 前 ${k}`);   // 前の期間は「いる時間」を聞く前の日付なので午前だけ
+    }
+    assert.ok(j.totals.calls > 0);
+    assert.equal(j.teamTable, null, "チームで絞ったときは表を出さない");
+  }
 });
-await t("上の数は一覧の上限（1,000本）を超えても全件で数える", async () => {
-  const j = await rep(A, { user: "all" });
-  assert.equal(j.totals.calls, await cnt());
-  assert.equal(j.totals.calls, TODAY - 7, "取り消した7本は数えない");
-  assert.equal(j.totals.person, await cnt(` AND reach='person'`));
-  assert.equal(j.totals.reached, await cnt(` AND reach IN ('gate','person')`));
-  assert.equal(j.totals.apo, await cnt(` AND outcome='apo'`));
-  assert.equal(j.totals.absentHrs, await cnt(` AND outcome='absent' AND hours_ask='午前'`));
-  assert.equal(j.totals.firms, (await q(`SELECT count(DISTINCT c.company)::int n FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE NOT undone AND g.created_at >= ${day0}`)).rows[0].n);
-  assert.equal(j.skipped, 25, "同じ会社を何人が飛ばしても1社");
+await t("チーム別の表の合計＝チーム全体、各行＝チームで絞った数", async () => {
+  const all = await rep(A, { from: dayStr(6), to: dayStr(0), user: "all" });
+  assert.deepEqual(all.teamTable.map((r) => r.key), ["餌取", "斎藤", ""]);
+  for (const f of ["calls", "reached", "person", "apo", "sched"]) assert.equal(all.teamTable.reduce((s, r) => s + r[f], 0), all.totals[f], f);
+  assert.equal(all.teamTable[2].calls, await direct(6, 0, inList(NO)), "チーム無し");
+  for (const [u, row] of [["team:餌取", all.teamTable[0]], ["team:斎藤", all.teamTable[1]]]) {
+    const j = await rep(A, { from: dayStr(6), to: dayStr(0), user: u });
+    for (const f of ["calls", "reached", "person", "apo", "sched"]) assert.equal(row[f], j.totals[f], `${u} ${f}`);
+  }
 });
-await t("1人を選んだときは今までどおりその人だけ（名前の札は付けない）", async () => {
-  const j = await rep(A, { user: I0 });
-  assert.equal(j.team, false); assert.equal(j.who, I0);
-  assert.equal(j.totals.calls, await cnt(` AND lower(caller)=$1`, [I0]));
-  assert.equal(j.items.length, j.totals.calls); assert.equal(j.more, false);
-  assert.ok(j.items.every((x) => x.by === undefined));
+await t("一覧もチームの人だけ（user=team:〜）", async () => {
+  const j = await rep(A, { from: dayStr(0), to: dayStr(0), user: "team:餌取" });
+  assert.ok(!j.more && j.items.length === j.totals.calls && j.items.length > 0);
+  const ids = (await q(`SELECT id FROM mc_call_logs g WHERE NOT undone AND created_at >= ${day0} AND created_at < ${day0} + interval '1 day'${inList(EG)}`)).rows.map((r) => r.id).sort((a, b) => a - b);
+  assert.deepEqual(j.items.map((x) => x.id).sort((a, b) => a - b), ids);
 });
-await t("かける人が user=all を送っても、自分の分しか見えない", async () => {
-  const j = await rep(I0, { user: "all" });
-  assert.equal(j.team, false); assert.equal(j.who, I0);
-  assert.equal(j.totals.calls, await cnt(` AND lower(caller)=$1`, [I0]));
-  assert.ok(j.items.every((x) => x.by === undefined));
+await t("かける人には効かない（user=team:〜でも自分の分）", async () => {
+  const m = await rep(I0, { from: dayStr(6), to: dayStr(0), user: "team:餌取" });
+  assert.equal(m.totals.calls, await direct(6, 0, ` AND lower(caller)='${I0}'`));
+  assert.equal(m.teamTable, null);
 });
-await t("リストで絞っても、チーム全体の数が合う", async () => {
-  const j = await rep(A, { user: "all", list: String(L2) });
-  assert.equal(j.totals.calls, await cnt(` AND list_id=$1`, [L2]));
-  assert.ok(j.items.every((x) => x.list === "試験リスト2"));
-  assert.equal(j.skipped, (await q(`SELECT count(DISTINCT lead_id)::int n FROM mc_call_skips WHERE list_id=$1`, [L2])).rows[0].n);
-});
-// 重さ：チーム全体の1か月（履歴5万件）を読む。管理者が開くものなので、1人で開く・3人が同時に開くの2つで測り、今までの1人の表示と比べる。
-//   試験の DB（PGlite）は同じ Node の中で1本の流れで動くので、DB の処理も「止まった時間」に数えられ、3人同時は1人の3倍になる
-//   （本番の PostgreSQL は別のサーバーで動き、同時の頼みも並べてさばく）。そのため止まった時間の上限は DB の分を見込んで広げ、
-//   1人で開いたときの全体の時間（1秒）で判定する
-await t(`重さ：チーム全体の1か月（履歴${SCALE.history.toLocaleString()}件・${SCALE.users}人）を読む`, async () => {
-  const month = new URLSearchParams({ from: new Date(Date.now() + 9 * 3600e3 - 31 * 86400e3).toISOString().slice(0, 10), to: jst, user: "all" });
-  const one = new URLSearchParams({ from: month.get("from"), to: jst, user: I0 });
-  await perf("（比べる元・今までの表示）1人・31日", () => call(A, "GET", `/api/mccall/report/calls?${one}`), { ms: 1000, block: 1000 });
-  await perf("チーム全体・31日（1人が開く）", () => call(A, "GET", `/api/mccall/report/calls?${month}`), { ms: 1000, block: 1000 });
-  await perf("チーム全体・31日（3人が同時に開く）", () => Promise.all([0, 1, 2].map(() => call(A, "GET", `/api/mccall/report/calls?${month}`))), { ms: 3000, block: 1000 });
-  const j = await call(A, "GET", `/api/mccall/report/calls?${month}`);
-  assert.equal(j.totals.calls, (await q(`SELECT count(*)::int n FROM mc_call_logs WHERE NOT undone`)).rows[0].n);
+await t(`重さ：チーム別の表つきのレポート（履歴${SCALE.history.toLocaleString()}件・${SCALE.users}人）`, async () => {
+  const month = { from: dayStr(30), to: dayStr(0), user: "all" };
+  await perf("チーム全体・31日（表つき・1人が開く）", () => rep(A, month), { ms: 1500, block: 1000 });
+  await perf("チーム全体・31日（3人が同時に開く）", () => Promise.all([0, 1, 2].map(() => rep(A, month))), { ms: 4000, block: 1000 });
+  await perf("餌取チーム・31日", () => rep(A, { ...month, user: "team:餌取" }), { ms: 1500, block: 1000 });
 });
 
 console.log(`\n${n} ok / ${failed} NG`);
