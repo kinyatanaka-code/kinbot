@@ -14607,10 +14607,13 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const skipKeys = await mcSkippedKeys([...H.values()].map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（外さずに作ります）", e.message); return new Set(); });
   //   今日かけても仕方のない会社は今日の分に入れない（2026-12-06 福井さん）：直近90日以内に断られた（担当者・受付）／次にかける日が明日以降／検討時期待ち。
   //   決まりは server/mctodayout.js。飛ばした会社と同じく、手持ち（300件）の数え方・補充・担当は変えない。判定できなければ外さずに作る
-  const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, nd: x.nd })), day)
+  //   自動の掛け直し（不在など）で、時刻がまだ来ていない本人の会社（wait）も外す（2026-12-07 福井さん。時刻が来たら本人の掛け直しとして「かける」に出る）。
+  //   BALES の追いかけ（fu）は今までどおり入れるので印を渡す。だれの今日の分か（listKey・col・val）も渡す（担当が本人かを確かめるため）
+  const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
     .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
   const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0 };
-  for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { outN.n++; if (outN[w] != null) outN[w]++; } }
+  let waitN = 0;   // wait は today_out に入れず別に数える（今日かけても仕方のない会社ではなく、あとで出る会社なので）
+  for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { if (w === "wait") { waitN++; continue; } outN.n++; if (outN[w] != null) outN[w]++; } }
   const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`)), taken = new Set(), out = [];
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
@@ -14650,6 +14653,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
     mix: mixSel ? mixSel.info : mixCfg ? { off: G.length ? "grp" : "err" } : null,   // 配分で作ったときの内訳（グループごとの 欲しい件数・取れた件数・ほかから埋めた件数）。配分が無ければ null（2026-12-06）
     today_out: outN,   // 手持ちのうち、今日かけても仕方がないので今日の分に入れなかった数（reject＝担当者のお断り・gate＝受付での断り・later＝次にかける日が先・when＝検討時期待ち）（2026-12-06）
+    today_wait: waitN,   // 手持ちのうち、自動の掛け直しの時刻がまだなので今日の分の枠に入れなかった数（時刻が来たら「かける」に出る）（2026-12-07）
     //   グループ（2026-12-01）：n＝今日の分に入れたグループの会社・left＝まだかけていないグループの会社（今日かけてよいもの）・other＝グループのほかに入れた会社（グループが100件に満たない人だけ）。グループが無ければ null
     grp: G.length ? { n: out.filter((x) => x.grp).length, left: grpLeft, other: out.filter((x) => !x.grp).length } : null,
     //   追いかけ（2026-11-27 福井さん）：今日の分に入れた追いかけの件数と、行ごとの予定日時（「かける」に出す時刻にする。mccall.js syncToday）

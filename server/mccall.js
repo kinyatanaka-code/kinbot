@@ -2929,6 +2929,9 @@ export function registerMcCall(app, deps) {
       //   今日の分・今日かけるリスト・本人が決めた掛け直し（追いかけ）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
       //   追いかけは期限を過ぎたものも外さない（2026-11-30：期限切れの追いかけこそ「緊急」で本人に出すもので、担当を外すと一覧から消えてしまうため）
       //   BALES の次回アクションで予定日を過ぎたもの（追いかけの超過）も外さない（2026-11-30 福井さん「追いかけの超過は優先的に」）
+      //   自動の掛け直し（不在など）が残っていて、時刻がまだ来ていない・14日以内にかけた（BALES でかけたものも含む＝last_at）ものも外さない（2026-12-07 福井さん）。
+      //   担当だけ外すと掛け直しの時刻は残るのに、時刻が来ても「かける」に出る人がいなくなる（担当なしで出るのは MOCHICALL で最後にかけた人だけで、
+      //   BALES でかけた会社・休ませている会社はだれにも出ない）ため
       out.trimmed = [];
       const nm = await nameMap();
       for (const [e, n] of await mcHoldCounts()) {
@@ -2936,6 +2939,7 @@ export function registerMcCall(app, deps) {
         const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
             WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
               AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4) AND NOT ${fuOverSql("c")}
+              AND NOT (c.next_at IS NOT NULL AND (c.next_at > now() OR c.last_at >= now() - interval '14 days'))
               AND NOT (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes')
               AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND lower(g.caller) = $2 AND g.created_at >= now() - interval '14 days')`,
           [BIZ, e, day, WHY_HUMAN])).rows.map((r) => r.id);
@@ -3617,7 +3621,8 @@ export function registerMcCall(app, deps) {
     //   そのため、かけても数字が減らなかった（2026-11-25 福井さん）。今日かけて掛け直し待ちの会社は wait で別に返す
     //   検討時期待ちの分は残りに数えず、別に held で返す（「残り○件なのに出ない」と迷わないように）
     //   本人が飛ばした会社も残りに数えない（もう出さないので。2026-12-02 福井さん）
-    if (today) { const r = (await P().query(`SELECT count(*) FILTER (WHERE NOT ${HOLD_Q} AND (last_at IS NULL OR last_at < $4)) AS left,
+    //   掛け直しの時刻がまだ来ていない会社も残りに数えない（「かける」には時刻まで出ないので「残り○件なのに出ない」になっていた。このあとの数は later に入る。2026-12-07）
+    if (today) { const r = (await P().query(`SELECT count(*) FILTER (WHERE NOT ${HOLD_Q} AND (last_at IS NULL OR last_at < $4) AND (next_at IS NULL OR next_at <= now())) AS left,
           count(*) FILTER (WHERE NOT ${HOLD_Q} AND last_at >= $4) AS wait, count(*) FILTER (WHERE ${HOLD_Q}) AS held FROM mc_call_leads
         WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND NOT done AND dup_of IS NULL AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}`, [tm.tid, u, tm.day, jstDayStart(new Date())])).rows[0];
       today.left = +r.left; today.wait = +r.wait; today.held = +r.held; }
@@ -3701,7 +3706,8 @@ export function registerMcCall(app, deps) {
         FROM mc_call_leads WHERE list_id = ANY($1) AND NOT done AND dup_of IS NULL`, [use, p.email])).rows[0] : { others: 0, held: 0 };
       let today = null;
       if (tm) {
-        const r = tid ? (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE NOT done AND NOT ${HOLD_Q} AND (last_at IS NULL OR last_at < $4)) AS left,
+        //   残り（left）は本人の画面と同じ数え方（掛け直しの時刻がまだの会社は数えない。2026-12-07）
+        const r = tid ? (await P().query(`SELECT count(*) AS n, count(*) FILTER (WHERE NOT done AND NOT ${HOLD_Q} AND (last_at IS NULL OR last_at < $4) AND (next_at IS NULL OR next_at <= now())) AS left,
             count(*) FILTER (WHERE NOT done AND NOT ${HOLD_Q} AND last_at >= $4) AS wait, count(*) FILTER (WHERE NOT done AND ${HOLD_Q}) AS held
           FROM mc_call_leads WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND dup_of IS NULL`, [tid, p.email, day, dayStart])).rows[0] : { n: 0, left: 0, wait: 0, held: 0 };
         const I = (peek && peek.info) || {};
