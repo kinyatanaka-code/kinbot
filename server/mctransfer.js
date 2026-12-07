@@ -102,7 +102,7 @@ export function registerMcTransfer(app, d) {
     const total = +(await P().query(`SELECT count(*) FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where}`, p)).rows[0].count;
     p.push(u);
     // かけていない会社 → かけ終わっていない会社 → 終わった会社の順。同じなかではホット度の高い順
-    const rows = (await P().query(`SELECT c.id, c.list_id, l.name AS list, c.company, c.person, c.phone, c.hot, c.attempts, c.last_outcome, c.done, c.src, c.src_key, c.sf_lead_id, c.assigned_to,
+    const rows = (await P().query(`SELECT c.id, c.list_id, l.name AS list, c.company, c.person, c.phone, c.hot, c.attempts, c.last_at, c.last_outcome, c.done, c.src, c.src_key, c.sf_lead_id, c.assigned_to,
         (c.locked_by IS NOT NULL AND c.locked_by <> $${p.length} AND c.locked_at > now() - interval '10 minutes') AS busy
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where} ORDER BY c.done, COALESCE(c.hot,0) DESC, c.id LIMIT 30`, p)).rows;
     const [c, mine] = await Promise.all([ctx(u), listIdsFor(u, { admin })]);
@@ -114,7 +114,7 @@ export function registerMcTransfer(app, d) {
       const o = judgeOwner(r, c);
       // 開ける：管理者はすべて。ほかの人は、ほかの人のリードでなく、自分がかけてよいリストにあるか自分の担当になっているもの
       const open = admin || (o.st !== "other" && (myLists.has(r.list_id) || low(r.assigned_to) === u));
-      const base = { id: r.id, company: r.company, list: r.list, done: r.done, attempts: r.attempts, outcome: r.last_outcome || "", busy: r.busy,
+      const base = { id: r.id, company: r.company, list: r.list, done: r.done, attempts: r.attempts, lastAt: r.last_at, outcome: r.last_outcome || "", busy: r.busy,
         owner: o.st, ownerName: o.name, open, waitId: wait.get(r.id) || null };
       // 開けない会社は電話・担当者を出さない（移行の前にかけてしまわないため）
       return open ? { ...base, person: r.person, phone: r.phone } : base;

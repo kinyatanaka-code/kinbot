@@ -339,6 +339,10 @@ async function ensure() {
     // はじめて引き継いだときの元の値（担当・リスト・掛け直し）。引き継ぎをやめて元に戻すときに使う
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS handover_prev JSONB`);
     await q(`ALTER TABLE mc_call_lists ADD COLUMN IF NOT EXISTS handover_src BOOLEAN NOT NULL DEFAULT false`);
+    // 追いかけで先にやる印「高」（2026-12-07 福井さん）。付けた日時とだれが付けたか。NULL なら印なし。自動では消さない
+    //   （11/27 に廃止した MOCHICALL の「優先度」とも、kinXs の要望の優先度とも別物）
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS fu_high_at TIMESTAMPTZ`);
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS fu_high_by TEXT`);
     await backfillLeadKeys();
     await q(`CREATE TABLE IF NOT EXISTS mc_cross_moves (
       id SERIAL PRIMARY KEY, from_biz TEXT, to_biz TEXT, from_ref TEXT, from_name TEXT, to_list_id INT,
@@ -389,10 +393,8 @@ async function nameMap() {
 // 履歴の行が、どの事業部の架電・活動か（2026-11-30 福井さん「過去架電履歴で MO 事業部なのか DOC 事業部なのか判別できる UI に」）。
 //   MOCHICALL の記録と BALES は MO、kincall の記録は DOC。SF と Zoom の行は、した人のメンバー管理の事業で決める
 //   （MOCHICA だけなら MO・DOC だけなら DOC。両方・どちらも無い・名簿に無い人は決めつけず空にする）
-async function tagBiz(items) {
-  for (const t of items) { if (t.src === "kinbot" || t.src === "Bales") t.biz = "MO"; else if (t.src === "DOC") t.biz = "DOC"; }
-  const rest = items.filter((t) => !t.biz && t.who);
-  if (!rest.length) return;
+// 名前・メールから事業部を引く関数を返す（メンバー管理の事業で決める。MOCHICA だけなら MO・DOC だけなら DOC・両方や名簿に無い人は空）
+async function bizByWho() {
   const norm = (v) => String(v || "").normalize("NFKC").replace(/[\s　]+/g, "").toLowerCase();
   const by = new Map();
   for (const m of await listMembers().catch(() => [])) {
@@ -400,7 +402,14 @@ async function tagBiz(items) {
     const v = mo && !doc ? "MO" : doc && !mo ? "DOC" : "";
     if (v) for (const k of [norm(m.name), norm(m.email)]) if (k) by.set(k, v);
   }
-  for (const t of rest) t.biz = by.get(norm(t.who)) || "";
+  return (who) => by.get(norm(who)) || "";
+}
+async function tagBiz(items) {
+  for (const t of items) { if (t.src === "kinbot" || t.src === "Bales") t.biz = "MO"; else if (t.src === "DOC") t.biz = "DOC"; }
+  const rest = items.filter((t) => !t.biz && t.who);
+  if (!rest.length) return;
+  const of = await bizByWho();
+  for (const t of rest) t.biz = of(t.who);
 }
 function jstText(d) { if (!d) return ""; const j = new Date(new Date(d).getTime() + 9 * 3600e3); return `${j.getUTCMonth() + 1}/${j.getUTCDate()} ${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`; }
 function outcomeLabel(o) { for (const r of Object.values(REACH)) if (r.outcomes[o]) return r.outcomes[o]; return o || ""; }
@@ -3470,7 +3479,7 @@ export function registerMcCall(app, deps) {
   //   キャリミキのリストにある会社と、最後にキャリミキとしてかけた会社を外す。次回の予定そのものは消さない（キャリミキのリストでかけるときの掛け直しには残す）
   app.get("/api/mccall/followups", guard(async (req, res) => {
     const u = me(req);
-    const rows = (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.next_at, c.last_at, c.last_outcome, l.name AS list_name,
+    const rows = (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.next_at, c.last_at, c.last_outcome, c.attempts, c.fu_high_at, l.name AS list_name,
         (SELECT g.memo FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) AS memo
       FROM mc_call_leads c LEFT JOIN mc_call_lists l ON l.id = c.list_id
       WHERE NOT c.done AND c.dup_of IS NULL AND c.next_why = $2 AND c.next_at IS NOT NULL
@@ -3480,11 +3489,12 @@ export function registerMcCall(app, deps) {
         AND (c.assigned_to = $1 OR (c.assigned_to IS NULL AND (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) = $1))
         AND NOT ${mcSkippedSql("c.id", "$1")}
       ORDER BY c.next_at LIMIT 200`, [u, WHY_HUMAN, String(STALE_NEXT_DAYS)])).rows;
+    await blindAttempts(rows, u, req);   // 履歴を伏せるリストは、回数も自分がかけた分だけにそろえる（左の画面と同じ）
     const now = Date.now();
     const items = rows.map((r) => {
       const at = new Date(r.next_at).getTime();
       return { leadId: r.id, listId: r.list_id, list: r.list_name || "", company: r.company || "", person: r.person || "", phone: r.phone || "",
-        nextAt: r.next_at, lastAt: r.last_at, lastOutcome: r.last_outcome || "", memo: clip(String(r.memo || "").replace(/\s+/g, " "), 80),
+        nextAt: r.next_at, lastAt: r.last_at, attempts: r.attempts || 0, high: !!r.fu_high_at, lastOutcome: r.last_outcome || "", memo: clip(String(r.memo || "").replace(/\s+/g, " "), 80),
         overdue: at <= now, days: Math.ceil((at - now) / 86400e3) };
     });
     res.json({ items, overdue: items.filter((x) => x.overdue).length, week: items.filter((x) => !x.overdue).length });
@@ -3830,6 +3840,8 @@ export function registerMcCall(app, deps) {
     //   伏せる相手の決まりは mcblind.js（管理者には見える・「インターンだけに伏せる」も選べる。2026-12-01 第6段）
     const blindList = (await P().query(`SELECT hide_history, hide_scope FROM mc_call_lists WHERE id=$1`, [lead.list_id])).rows[0] || {};
     const blind = blindOn(blindList, await viewerOf(req));
+    // 過去の商談の事業部は、右の履歴と同じく所有者のメンバー管理の事業で決める（決まらなければ空＝札を出さない）。商談があるときだけ名簿を読む
+    const bizOf = sf && Array.isArray(sf.opps) && sf.opps.length && !blind ? await bizByWho() : () => "";
     const blindSeen = !blind && !!blindList.hide_history;   // 伏せたリストだが、この人（管理者・社員）には見えている
     const logs = (await P().query(`SELECT * FROM mc_call_logs WHERE lead_id=$1 AND NOT undone${blind ? " AND caller=$2" : ""} ORDER BY created_at DESC LIMIT 50`, blind ? [id, u] : [id])).rows;
     // 番号ごとの「つながった実績」（MOCHICA の記録すべてから。リードが変わっても番号で数える）
@@ -3947,7 +3959,7 @@ export function registerMcCall(app, deps) {
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
       //   （2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）。履歴を伏せるリストでは出さない
-      sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "" })) } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
+      sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "", biz: bizOf(o.owner) })) } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
   // 開いたまま次へ行かなかったときに順番へ戻す
   // 飛ばした記録を残して、開いていた印を外す（レポートの「飛ばした」に数える。2026-11-25 福井さん）。
@@ -4230,6 +4242,19 @@ export function registerMcCall(app, deps) {
     res.json({ ok: true, run: id, total: n });
   }));
   // 自動の掛け直しを解除する
+  // 追いかけの「高」の印を付ける・外す（2026-12-07 福井さん）。付けられるのは、その会社の担当本人と管理者だけ。
+  //   担当本人＝追いかけの一覧に出す条件と同じ（担当が自分、担当が空なら最後にかけた人が自分）。印は自動では消さない
+  app.post("/api/mccall/leads/:id/fu-high", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10), u = me(req), on = !!(req.body && req.body.on);
+    if (!id) return res.status(400).json({ error: "リードが正しくありません。画面を開き直してください" });
+    const c = (await P().query(`SELECT c.assigned_to, (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) AS last_caller
+      FROM mc_call_leads c WHERE c.id=$1`, [id])).rows[0];
+    if (!c) return res.status(404).json({ error: "このリードは見つかりません（リストから外された可能性があります）" });
+    const owner = String(c.assigned_to || c.last_caller || "").toLowerCase();
+    if (!isAdmin(req) && owner !== u) return res.status(403).json({ error: "「高」の印を付けられるのは、この会社の担当の人と管理者だけです" });
+    await P().query(`UPDATE mc_call_leads SET fu_high_at = ${on ? "now()" : "NULL"}, fu_high_by = ${on ? "$2" : "NULL"} WHERE id=$1`, on ? [id, u] : [id]);
+    res.json({ ok: true, on });
+  }));
   app.post("/api/mccall/leads/:id/clear-next", guard(async (req, res) => {
     await P().query(`UPDATE mc_call_leads SET next_at=NULL, next_why=NULL WHERE id=$1`, [parseInt(req.params.id, 10)]); res.json({ ok: true });
   }));
