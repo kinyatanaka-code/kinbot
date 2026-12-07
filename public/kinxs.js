@@ -394,6 +394,12 @@ function kxDelivInfo(x) {
 const KX_NOPL_DAYS = 60;
 const kxPubDone = (x) => { if (!(x && x.delivered && !kxPubFut(x))) return false; const d = kxDelivDate(x); if (!d) return true;
   const t = Date.parse(d + "T00:00:00+09:00"); return !Number.isFinite(t) || (Date.now() - t) / 86400000 >= KX_NOPL_DAYS; };
+//   掲載先一覧の未掲載・オンボーディング中は、担当企業の段と同じ決め方にそろえる（2026-12-07 田中さん「揃える」）：
+//   掲載先が無い会社のうち、段が「要確認」なら未掲載、それ以外（納品前・オンボーディング中）はオンボーディング中。
+//   前は SF の札（利用中など）で絞っていて、札がオンボーディング中・更新検討時期の納品済みの会社がどちらにも出ていなかった。手で決めた段もそのまま効く
+const kxNoPl = (x) => !!x && !(x.places || []).length;
+const kxIsNopl = (x) => kxNoPl(x) && kxStageOf(x) === 7;
+const kxIsOnb = (x) => kxNoPl(x) && ![7, 9].includes(kxStageOf(x));
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
@@ -1840,9 +1846,9 @@ function kh4Pub() {
   const el = $("kh4Pub"); if (!el || !lsData) return;
   const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
   const me = kxSurname(window.__kxMe || "") || "";
-  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || x.publishedOn || x.label === "利用中") && kxPubDone(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
+  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && kxIsNopl(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
   //   オンボーディング中は掲載先一覧のタブと同じ数え方（納品前と、納品から60日たっていない会社。2026-12-07 田中さん「掲載先一覧が正しい」）
-  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && !(x.places || []).length && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中") && !kxPubDone(x) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
+  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && kxIsOnb(x) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
   const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
   el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
     <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
@@ -2945,7 +2951,7 @@ function plNoplHtml(list, mode) {
   const lab = (x) => kxDelivInfo(x).label;
   const dd = (x) => kxDelivInfo(x).days;
   const byDays = (done) => (a, b) => dd(b, done) - dd(a, done) || String(a.name).localeCompare(String(b.name), "ja");
-  const done = list.filter(kxPubDone), pre = list.filter((x) => !kxPubDone(x)).sort(byDays(false));
+  const done = list.filter(kxIsNopl), pre = list.filter((x) => !kxIsNopl(x)).sort(byDays(false));
   //   オンボーディング中も未掲載と同じ形（今日やること・抜けを見つける・A・B・C の段・薄いカード）にする（2026-12-07 田中さん「オンボーディング中も未掲載みたいな感じにしてほしい」）
   const onb = mode === "onb", main = onb ? pre : done;
   const lanes = PL_RANKS.map(([k, l]) => { const arr = main.filter((x) => (x.pubRank || "") === k).sort(byDays(!onb));
@@ -2994,7 +3000,7 @@ async function renderPub() {
     //   「掲載済みで未記入」は「未掲載」にまとめた（2026-12-02 皆葉さん「これは未掲載にまとめて」）。未掲載の中で、発生済み（納品済み）は左、未発生は右に分かれる
     const has = base.filter((x) => (x.places || []).length), none = base.filter((x) => !(x.places || []).length && !x.noPlace && (x.publishedOn || x.label === "利用中"));
     //   未掲載には、まだ納品が済んでいない会社（掲載先が無い）も入れる（2026-12-02 皆葉さん「納品中（未発生）／未掲載」）
-    const nopl = base.filter((x) => !(x.places || []).length && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中"));
+    const nopl = base.filter((x) => kxIsNopl(x) || kxIsOnb(x));
     if (st.tab === "none") st.tab = "nopl";
     if (st.tab === "all") st.tab = "has";   // 「すべて」のタブはなくした（2026-12-02 皆葉さん「すべてもいらない」）
     // 掲載先ごとの社数（2026-11-17 田中さん「掲載先ごとの社数もだしたい」）。1社が同じ掲載先を2行入れても1社と数える。
@@ -3003,7 +3009,7 @@ async function renderPub() {
     //   「その他」はいちばん後ろ（2026-12-02 皆葉さん「その他は一番うしろでいいな」）。ほかは社数の多い順
     const cntList = [...cnt.entries()].sort((a, b) => (a[0] === "その他") - (b[0] === "その他") || b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
     if (st.pl && !cnt.has(st.pl)) st.pl = "";
-    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter(kxPubDone) : st.tab === "onb" ? nopl.filter((x) => !kxPubDone(x)) : base;
+    let list = st.tab === "has" ? has : st.tab === "none" ? none : st.tab === "nopl" ? nopl.filter(kxIsNopl) : st.tab === "onb" ? nopl.filter(kxIsOnb) : base;
     //   未掲載：抜けの数と、押したときのしぼりこみ（B案・2026-12-06）
     if (st.tab === "nopl" || st.tab === "onb") {   // オンボーディング中も同じ（2026-12-07）
       const gapOf = { touch: (x) => !x.lastReach, why: (x) => !x.pubReason, next: (x) => !x.na && !x.naDue };
@@ -3023,7 +3029,7 @@ async function renderPub() {
     if (st.pl) list = list.filter((x) => (x.places || []).some((p) => plKey(p.where) === st.pl));
     list.sort((a, b) => String(b.publishedOn || "").localeCompare(String(a.publishedOn || "")) || String(a.name).localeCompare(String(b.name), "ja"));
     const chs = [...new Set(all.map((x) => x.channel).filter(Boolean))];
-    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.filter(kxPubDone).length}）`], ["onb", `オンボーディング中（${nopl.filter((x) => !kxPubDone(x)).length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
+    box.innerHTML = `<div class="pl-tools"><div class="kx-seg">${[["has", `掲載先あり（${has.length}）`], ["nopl", `未掲載（${nopl.filter(kxIsNopl).length}）`], ["onb", `オンボーディング中（${nopl.filter(kxIsOnb).length}）`]].map(([k, l]) => `<button type="button" class="${st.tab === k ? "on" : ""}" data-pt="${k}">${l}</button>`).join("")}</div>
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button><button type="button" class="pl-xl" data-psync title="納品一覧（DOC_アチコチバース（年間））の M列（納品日）をいま読み直します。ふだんは1時間ごとに自動で読み直しています"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>納品一覧を読み直す</button></div>
       ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
