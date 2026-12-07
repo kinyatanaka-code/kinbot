@@ -163,7 +163,7 @@ export function compareLine(a, g) {
   if (!a || !(a.calls > 0)) return g ? "記録なし" : "シフトなし・記録なし";
   const parts = [`コール ${vs(a.calls, g && g.calls)}${g ? `（${pct(a.calls, g.calls)}）` : ""}`, `担当者 ${vs(a.person, g && g.person)}`, `アポ ${vs(a.apo, g && g.apo)}`];
   if (a.perHour != null) parts.push(`1時間 ${a.perHour}本`);
-  if (a.gap && a.gap.n) parts.push(`2分以内 ${pct(a.gap.ok, a.gap.n)}`);
+  if (a.gap && a.gap.n) parts.push(`${Math.round(PACE.gapSec / 60)}分以内 ${pct(a.gap.ok, a.gap.n)}`);
   return parts.join("・");
 }
 

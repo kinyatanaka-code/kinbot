@@ -199,13 +199,14 @@
       const gt = g ? ` title="${esc(`今日の目標（シフト ${g.hours}時間・${g.shift}）
 コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・今日の分 ${g.today}件`)}"` : "";
       $("mccStats").innerHTML = `<span${gt}><b>${m.calls}</b>${of(g && g.calls)}コール</span><span title="担当者と話せた"><b>${m.person}</b>${of(g && g.person)}話せた</span><span class="apo"><b>${m.apo}</b>${of(g && g.apo)}アポ</span><span class="mcc-pace" id="mccPace"></span>`; S.allStats = j.all;
-      S.pace = j.pace ? { ...j.pace, hour: jstHour() } : null; paceTick();
+      S.pace = j.pace ? { ...j.pace, hour: jstHour(), dayCalls: m.calls, dayGoal: g && g.calls > 0 ? g.calls : 0 } : null; paceTick();   // 今日全体の％の元（シフトが無い日は dayGoal=0 で時台の表示のまま）
       S.sf = j.sf || null; drawNotices();
     } catch { $("mccStats").innerHTML = `<span>今日の数字を読めませんでした</span>`; }
   }
-  // 1時間17コール・間隔2分以内（2026-11-26 福井さん「各メンバーのコール数を徹底できるように」）。
-  //   上の数字の横に「この時台のコール数／17」と「記録してから何分たったか」を出し、2分を超えたら赤くする。
-  //   間隔は前の記録 → 次の「かける」で、通話中は数えない（話している人を急かさないため）。30分を超えたら休憩として数えない。
+  // 2026-12-07 現場の声で、間隔の基準は2分→5分・休憩は30分→10分・「◯時台」は今日全体の目標に対する％（目標が無い日は時台のまま）に変えた。
+  // 1時間17コール・間隔5分以内（2026-11-26 福井さん「各メンバーのコール数を徹底できるように」）。
+  //   上の数字の横に「この時台のコール数／17」と「記録してから何分たったか」を出し、5分を超えたら赤くする。
+  //   間隔は前の記録 → 次の「かける」で、通話中は数えない（話している人を急かさないため）。10分を超えたら休憩として数えない。
   //   数え方は server/mcpace.js と同じ。2分超えが続くと管理者に Chat が届く（サーバー側）
   const jstHour = () => new Date(Date.now() + 9 * 3600e3).getUTCHours();
   const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
@@ -216,14 +217,18 @@
     const left = Math.max(0, P.target - hc), minLeft = 60 - new Date(Date.now() + 9 * 3600e3).getUTCMinutes();
     const t = P.today || {}; const okRate = t.n ? Math.round(t.ok / t.n * 100) : null;
     const hrTitle = `${h}時台のコール ${hc}本（目標 ${P.target}本）${left ? `。あと${left}本・この時台の残り${minLeft}分` : "。目標に届きました"}${okRate != null ? `
-今日の間隔：2分以内 ${t.ok}／${t.n}回（${okRate}%）・中央値 ${mmss(t.med || 0)}` : ""}`;
+今日の間隔：${Math.round(P.gapSec / 60)}分以内 ${t.ok}／${t.n}回（${okRate}%）・中央値 ${mmss(t.med || 0)}` : ""}`;
     let gap = "";
     const since = P.lastAt ? (Date.now() - Date.parse(P.lastAt)) / 1000 : null;
     if (S.f && S.f.dialed) gap = `<i class="call">通話中</i>`;
     else if (since == null || since < 0) gap = "";
-    else if (since > P.breakSec) gap = `<i class="rest" title="前の記録から30分を超えたので、休憩として間隔に数えていません">休憩中</i>`;
-    else gap = `<i class="${since > P.gapSec ? "over" : "ok"}" title="前の記録からの時間。2分以内に次の「かける」を押します">${since > P.gapSec ? "2分超え " : "次まで "}${mmss(since)}</i>`;
-    el.innerHTML = `<span class="hr ${hc >= P.target ? "done" : ""}" title="${esc(hrTitle)}"><b>${hc}</b>/${P.target}<small>${h}時台</small></span>${gap}`;
+    else if (since > P.breakSec) gap = `<i class="rest" title="前の記録から${Math.round(P.breakSec / 60)}分を超えたので、休憩として間隔に数えていません">休憩中</i>`;
+    else gap = `<i class="${since > P.gapSec ? "over" : "ok"}" title="前の記録からの時間。${Math.round(P.gapSec / 60)}分以内に次の「かける」を押します">${since > P.gapSec ? `${Math.round(P.gapSec / 60)}分超え ` : "次まで "}${mmss(since)}</i>`;
+    const dp = P.dayGoal ? Math.round(P.dayCalls / P.dayGoal * 100) : null;   // 今日全体の目標に対する％（目標が無い日は時台の表示）
+    el.innerHTML = dp != null
+      ? `<span class="hr ${P.dayCalls >= P.dayGoal ? "done" : ""}" title="${esc(`${hrTitle}
+今日 ${P.dayCalls}／${P.dayGoal}コール`)}">今日 <b>${dp}%</b><small>コール ${P.dayCalls}/${P.dayGoal}</small></span>${gap}`
+      : `<span class="hr ${hc >= P.target ? "done" : ""}" title="${esc(hrTitle)}"><b>${hc}</b>/${P.target}<small>${h}時台</small></span>${gap}`;
   }
   setInterval(paceTick, 1000);
   async function loadQueue(openFirst) {
@@ -3047,7 +3052,7 @@
     const rows = (j.rows || []).slice().sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || String(a.teamLabel).localeCompare(String(b.teamLabel), "ja"));
     el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・今日の分 ${esc(R.todayN)}件</small></h2>
       ${j.shErr ? `<p class="mcc-note" style="color:#B4441F">${esc(j.shErr)}</p>` : ""}
-      <table class="mcc-tbl"><thead><tr><th>名前</th><th>チーム</th><th class="num">シフト</th><th class="num">コール</th><th class="num">担当者</th><th class="num">アポ</th><th class="num" title="記録の間隔が2分以内だった割合">2分以内</th></tr></thead><tbody>
+      <table class="mcc-tbl"><thead><tr><th>名前</th><th>チーム</th><th class="num">シフト</th><th class="num">コール</th><th class="num">担当者</th><th class="num">アポ</th><th class="num" title="記録の間隔が5分以内だった割合">5分以内</th></tr></thead><tbody>
       ${rows.map((r) => { const g = r.goal, a = r.actual || {}; return `<tr><td>${esc(r.name)}</td><td>${esc(r.teamLabel)}</td><td class="num">${g ? `${esc(g.hours)}h<br><small>${esc(r.shift.type)}</small>` : `<small>${r.shift && r.shift.type === "off" ? "休み" : "シフトなし"}</small>`}</td>
         <td class="num">${cell(a.calls, g && g.calls)}</td><td class="num">${cell(a.person, g && g.person)}</td><td class="num">${cell(a.apo, g && g.apo)}</td><td class="num">${a.gap && a.gap.n ? `${Math.round(a.gap.ok / a.gap.n * 100)}%` : "-"}</td></tr>`; }).join("")}</tbody></table>
       <details class="mcc-more"><summary>目標の決め方と朝の通知（${c.on ? `平日 ${hm(c.at)} に送る${j.sent ? `・最後に送った日 ${esc(j.sent)}` : ""}` : "送らない"}）</summary>
@@ -3526,7 +3531,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const cmLine = (() => {
       const c = j.callmode; if (!c || !(c.on.calls + c.off.calls)) return "";
       const one = (s) => (s.calls ? `1時間あたり <b>${esc(s.perHour)}</b>コール・間隔の中央値 <b>${s.gap.med == null ? "—" : mmss(s.gap.med)}</b><small>（${s.calls}本・間隔 ${s.gap.n}回）</small>` : "<small>この期間はまだありません</small>");
-      return `<p class="mcc-note mcc-cmrep" title="1つの時（人・日・時）のコールの半分以上がコールモード中なら「あり」の時として数えます。間隔＝前の記録から次の「かける」まで（30分より空いたものは休憩として数えません）。リストの絞り込みはかけていません">コールモード <b>あり</b>：${one(c.on)}　／　<b>なし</b>：${one(c.off)}</p>`;
+      return `<p class="mcc-note mcc-cmrep" title="1つの時（人・日・時）のコールの半分以上がコールモード中なら「あり」の時として数えます。間隔＝前の記録から次の「かける」まで（10分より空いたものは休憩として数えません）。リストの絞り込みはかけていません">コールモード <b>あり</b>：${one(c.on)}　／　<b>なし</b>：${one(c.off)}</p>`;
     })();
     // チーム別の小さな表（チーム全体のときだけ。2026-12-07 福井さん）。率は上の箱と同じ割り方
     const teamTbl = j.teamTable ? `<table class="mcc-apot" aria-label="チーム別"><thead><tr><th>チーム別</th><th>コール</th><th>つながった</th><th>担当者接続率</th><th>アポ</th><th>接続からのアポ率</th><th>日程打診</th></tr></thead><tbody>${j.teamTable.map((t) => `<tr><th scope="row">${esc(t.name)}</th><td>${t.calls}</td><td>${t.reached}</td><td>${rate(t.person, t.calls)}</td><td>${t.apo}</td><td>${rate(t.apo, t.person)}</td><td>${t.sched}</td></tr>`).join("")}</tbody></table>` : "";
@@ -3602,7 +3607,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     let t; try { t = await api(`/api/mccall/report/timeline?day=${encodeURIComponent(day)}`); }
     catch (e) { box.innerHTML = head(`<p class="mcc-note">読めませんでした：${esc(e.message)}</p>`); bind(); return; }
     if (RP.tlDay !== day || !$("mccRtl")) return;   // 読んでいる間に日を変えた・タブを移った
-    const GAP = t.gapSec || 120, BRK = t.breakSec || 1800;
+    const GAP = t.gapSec || 300, BRK = t.breakSec || 600;
     // 管理者が1人を選んだら、その人だけ（中身ごとの行）にする。いない人を選んだままなら全員に戻す
     const rows = S.admin && !RP.tlWho ? t.rows : t.rows.filter((r) => !S.admin || r.key === RP.tlWho);
     const whoSel = S.admin && t.rows.length ? `<select class="mcc-sel" id="mccTlSel" aria-label="だれを見るか"><option value="">全員（1人1行）</option>${t.rows.map((r) => `<option value="${esc(r.key)}" ${RP.tlWho === r.key ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>` : "";

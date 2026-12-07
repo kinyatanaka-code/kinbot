@@ -1495,10 +1495,10 @@ export function registerMcCall(app, deps) {
     const hc = +(await P().query(`SELECT count(*) AS n FROM mc_call_logs WHERE NOT undone AND caller=$1 AND created_at >= date_trunc('hour', now())`, [u])).rows[0].n;
     const names = await nameMap(); const who = names.get(u) || u;
     const hour = new Date(Date.now() + 9 * 3600e3).getUTCHours();
-    const text = `⏱ *コールの間隔が2分を超えています（MOCHICALL）*\n${who}さん：記録してから次にかけるまでが ${mmss(PACE.gapSec)} を超えた間隔が ${n}回続いています（直近 ${gaps.slice(0, n).map(mmss).join("・")}）。\n${hour}時台のコール ${hc}／${PACE.perHour}\n手が止まっていないか、声をかけてください。`;
+    const text = `⏱ *コールの間隔が${Math.round(PACE.gapSec / 60)}分を超えています（MOCHICALL）*\n${who}さん：記録してから次にかけるまでが ${mmss(PACE.gapSec)} を超えた間隔が ${n}回続いています（直近 ${gaps.slice(0, n).map(mmss).join("・")}）。\n${hour}時台のコール ${hc}／${PACE.perHour}\n手が止まっていないか、声をかけてください。`;
     const to = (deps.adminEmails ? await deps.adminEmails().catch(() => []) : []).map((x) => String(x).toLowerCase()).filter((x) => x.includes("@") && x !== u);
     for (const e of to) await notifyPerson(e, text).catch(() => {});
-    console.log(`[mccall] 間隔の知らせ：${who} 2分超え${n}回 → 管理者${to.length}人`);
+    console.log(`[mccall] 間隔の知らせ：${who} ${Math.round(PACE.gapSec / 60)}分超え${n}回 → 管理者${to.length}人`);
   }
 
   // ---- レポート（期間・人・リスト・日ごと）（2026-11-18 福井さん。BALES のレポートのかわり） ----
