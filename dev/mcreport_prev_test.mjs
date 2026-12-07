@@ -138,7 +138,8 @@ const dayStr = (k) => ymd(new Date(jstNow.getTime() - k * 86400e3));
 const rep = (who, qs) => call(who, "GET", `/api/mccall/report/calls?${new URLSearchParams(qs)}`);
 // 期間 [k1日前, k2日前]（k1>=k2）の数。SQL で直接数えて、API の答えと突き合わせる
 const direct = async (k1, k2, extra = "", p = []) => (await q(`SELECT count(*)::int n FROM mc_call_logs g WHERE NOT undone AND created_at >= ${day0} - interval '${k1} days' AND created_at < ${day0} - interval '${k2 - 1} days'${extra}`, p)).rows[0].n;
-const KEYS = { calls: "", person: " AND reach='person'", apo: " AND outcome='apo'", reject: " AND outcome='reject'", absent: " AND outcome='absent'", absentHrs: " AND outcome='absent' AND hours_ask='午前'" };
+const KEYS = { calls: "", person: " AND reach='person'", apo: " AND outcome='apo'", reject: " AND outcome='reject'", absent: " AND outcome='absent'", absentHrs: " AND outcome='absent' AND (hours_ask IN ('午前','昼','午後','夕方','指定') OR (hours_ask IS NULL AND created_at >= '2026-11-30 21:49:00+09'))" };
+// absentHrs の式は server/mccall.js の absHrsX と同じ（時間帯ボタン＋「指定」＋11/30 21:49 以後の空。「聞けず」は数えない）
 
 await t("1日（今日）の前の期間は昨日1日分", async () => {
   const j = await rep(A, { from: dayStr(0), to: dayStr(0), user: "all" });
