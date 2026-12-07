@@ -44,13 +44,27 @@ const PS_SOON = { case: ["導入事例", "DOCの導入事例をまとめて見�
 function renderSoon(box, v) { const [t, d] = PS_SOON[v]; box.innerHTML = `<h2 class="ps-h">${esc(t)}</h2><div class="ps-empty">${esc(d)}<br>いま準備中です。</div>`; }
 //   DOC提案履歴（2026-12-02 田中さん「DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話をしている記録が残っているもの。
 //   そのうえで『見積ください』『送付します』という言葉が出ている企業も分かるように」）
+//   さがす欄：日本語の変換中は描き直さない（変換中に描き直すと、文字が消えたり二重になったりしていた・2026-12-07 田中さん「テキストがバグる」）。
+//   打った文字は空白も含めてそのまま残し（前は空白を消していて、カーソルが飛んだ）、さがすときだけ前後の空白を外す。少し待ってからまとめて描き直す
+function psBindSearch(id, set, redraw) {
+  const el = $(id); if (!el) return;
+  let comp = false, t = 0;
+  const go = () => { clearTimeout(t); t = setTimeout(async () => {
+    const i0 = $(id); const raw = i0 ? i0.value : ""; const pos = i0 ? i0.selectionStart : raw.length;
+    set(raw); await redraw();
+    const i = $(id); if (i) { i.value = raw; i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
+  }, 200); };
+  el.addEventListener("compositionstart", () => { comp = true; clearTimeout(t); });
+  el.addEventListener("compositionend", () => { comp = false; go(); });
+  el.addEventListener("input", (e) => { if (comp || e.isComposing) return; go(); });
+}
 let props = null, propQ = "", propOnlyQuote = false, propGrp = "", propCust = false;   // propCust：DOC の導入企業も出す
 async function renderProposals(box) {
   if (!props) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; props = await api("/api/ps/proposals"); }
   if (!qMaster) await quoteMaster().catch(() => {});   // 作った見積をカードに出すため
   const j = props;
   const base = (j.items || []).filter((c) => propCust || !c.customer);
-  const list = base.filter((c) => (!propQ || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ)) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
+  const list = base.filter((c) => (!propQ.trim() || `${c.name} ${(c.members || []).join(" ")}`.includes(propQ.trim())) && (!propOnlyQuote || c.nQuote > 0) && (!propGrp || (c.groups || []).some((g) => g === propGrp || g.startsWith(propGrp + "/"))));
   const nPs = base.filter((c) => c.ps).length, nQ = base.filter((c) => c.nQuote > 0).length, nCust = (j.items || []).filter((c) => c.customer).length;
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   box.innerHTML = `<h2 class="ps-h">DOC提案履歴</h2>
@@ -62,7 +76,7 @@ async function renderProposals(box) {
         ${c.docSnip ? `<div class="ps-snip ds">DOC：「…${esc(c.docSnip)}…」</div>` : c.psOnly ? `<div class="ps-note">${c.n ? `Gemini のメモ ${c.n}件（DOC の言葉は見つかりませんでした）` : "Gemini のメモが見つかりません（担当がメンバーにいない・メモが共有されていない など）"}</div>` : ""}
         ${c.snip ? `<div class="ps-snip">見積：「…${esc(c.snip)}…」</div>` : ""}
         <div class="meta">${esc((c.members || []).join("・"))}</div>${psActsHtml(c.key, c.name)}</div>`).join("")}</div>` : '<div class="ps-empty">当てはまる会社がありません</div>');
-  $("propQ").addEventListener("input", (e) => { propQ = e.target.value.trim(); const pos = e.target.selectionStart; renderProposals(box).then(() => { const i = $("propQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
+  psBindSearch("propQ", (v) => { propQ = v; }, () => renderProposals(box));
   $("propQuote").addEventListener("click", () => { propOnlyQuote = !propOnlyQuote; renderProposals(box); });
   $("propCust").addEventListener("change", (e) => { propCust = e.target.checked; renderProposals(box); });
   box.querySelectorAll("[data-pg]").forEach((b) => b.addEventListener("click", () => { propGrp = b.dataset.pg; renderProposals(box); }));
@@ -106,7 +120,7 @@ async function renderProgress() {
 
 async function renderCompanies(box) {
   if (!companies) { box.innerHTML = '<div class="ps-note">読み込み中…</div>'; const j = await api("/api/ps/companies"); companies = j; }
-  const j = companies, list = (j.items || []).filter((c) => (!q || `${c.name} ${(c.members || []).join(" ")}`.includes(q)) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))) && (showAll || c.nExt > 0));
+  const j = companies, list = (j.items || []).filter((c) => (!q.trim() || `${c.name} ${(c.members || []).join(" ")}`.includes(q.trim())) && (!grpF || (c.groups || []).some((g) => g === grpF || g.startsWith(grpF + "/"))) && (showAll || c.nExt > 0));
   //   部署・チームのしぼりこみ（RM東 の中は NEXT・FRONTIER・GROWTH・CORE）
   const chips = [["", "すべて"], ...(j.depts || []).flatMap((d) => [[d, d], ...((j.teams || {})[d] || []).map((t) => [`${d}/${t}`, t])])];
   const chipHtml = `<div class="ps-chips">${chips.map(([v, l]) => `<button class="ps-chip${v === grpF ? " on" : ""}${v.includes("/") ? " sub" : ""}" data-g="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
@@ -115,7 +129,7 @@ async function renderCompanies(box) {
   box.innerHTML = `<div id="psProg"></div>` + chipHtml + `<div class="ps-bar"><input id="psQ" class="ps-in" placeholder="会社名・メンバーでさがす" value="${esc(q)}" /><label class="ps-note" style="display:inline-flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" id="psAll"${showAll ? " checked" : ""}/>社内の会議・開けないメモも出す</label><button id="psScan" class="ps-btn ghost">${ICON_SYNC}いま読む</button><span class="ps-note">${esc(scanTxt)}</span></div>`
     + (list.length ? `<div class="ps-grid">${list.map((c) => `<div class="ps-card" data-k="${esc(c.key)}"><div class="nm">${esc(c.name)}</div><div class="meta"><span class="ps-pill">${showAll ? `会議 ${c.n}件` : `社外あり ${c.nExt}件`}</span><span>${esc(ymd(c.last))}</span></div><div class="meta">${esc((c.members || []).join("・"))}</div>${(c.groups || []).filter(Boolean).length ? `<div class="meta">${(c.groups || []).filter(Boolean).map((g) => `<span class="ps-dept">${esc(g.replace("/", " "))}</span>`).join("")}</div>` : ""}</div>`).join("")}</div>`
       : `<div class="ps-empty">${(j.items || []).length ? "当てはまる会社がありません" : (j.items || []).length ? "当てはまる会社がありません" : "まだメモがありません。メンバーを入れてから「いま読む」を押してください。"}</div>`);
-  $("psQ").addEventListener("input", (e) => { q = e.target.value.trim(); const pos = e.target.selectionStart; renderCompanies(box).then(() => { const i = $("psQ"); i.focus(); i.setSelectionRange(pos, pos); }); });
+  psBindSearch("psQ", (v) => { q = v; }, () => renderCompanies(box));
   $("psScan").addEventListener("click", scanNow);
   renderProgress();
   $("psAll").addEventListener("change", (e) => { showAll = e.target.checked; renderCompanies(box); });
