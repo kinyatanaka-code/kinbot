@@ -643,7 +643,7 @@
   // 記録の欄に出す印象のボタン。印象だけを先に出し、話しやすさ・決裁への近さは「くわしく」で開く（入力を増やしすぎない。押さなくても記録できる）
   function impInHtml() {
     const f = S.f; const v = f.imp || {}; const rows = f.impOpen ? IMP : IMP.slice(0, 1);
-    return `<div class="mcc-impin" id="mccImp">${rows.map(([k, label, opts], i) => `<div class="row"><span class="lbl">${esc(label)}${i === 0 ? "<small>任意・押すだけ</small>" : ""}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}${i === 0 && !f.impOpen ? '<button type="button" class="mcc-chip ghost" id="mccImpMore">くわしく</button>' : ""}</div>`).join("")}</div>`;
+    return `<div class="mcc-impin" id="mccImp">${rows.map(([k, label, opts], i) => `<div class="row"><span class="lbl">${esc(label)}</span>${opts.map((o) => `<button type="button" class="mcc-chip" data-imp="${k}" data-v="${esc(o)}" aria-pressed="${v[k] === o}">${esc(o)}</button>`).join("")}${i === 0 && !f.impOpen ? '<button type="button" class="mcc-chip ghost" id="mccImpMore">くわしく</button>' : ""}</div>`).join("")}</div>`;
   }
   function bindImp() {
     const box = $("mccImp"); if (!box) return;
@@ -1076,12 +1076,12 @@
     if (f.step === "outcome") return Object.entries(R[f.reach].outcomes).map(([k, l]) => ({ k, label: l, cls: k === "apo" ? "good" : k === "reject" || k === "invalid" ? "bad" : "" }));
     if (f.step === "reason") return S.meta.rejectReasons.map((r) => ({ k: r, label: r }));
     // 受付の断り文句：押すと記録して次へ（メモは押す前に書いておけば一緒に残る）。その他はメモに書いてから記録
-    if (f.step === "greason") return (S.meta.gateReasons || []).map((r) => ({ k: r, label: r, sub: r === "その他" ? "メモに書いて記録" : "押すと記録して次へ", cls: r === "その他" ? "" : "bad" }));
+    if (f.step === "greason") return (S.meta.gateReasons || []).map((r) => ({ k: r, label: r, cls: r === "その他" ? "" : "bad" }));
     // 不在のときは、いちばん上に「聞けず（自動で掛け直し）」を置く（これまでどおり1を押すだけで記録して次へ進めるように）。
     //   いる時間を聞けたときは、上の「午前・昼・午後・夕方」のボタンを押す（アポ施策①。数字キーは今のままにして、押し間違えを増やさない）
     if (f.step === "when") {
       const prevH = (S.d.lead.gate && S.d.lead.gate.hours) || "";
-      return [...(f.outcome === "absent" ? [{ k: "auto", label: "聞けず（自動で掛け直し）", sub: prevH ? `前回聞いた「${prevH}」に掛け直し・押すと記録して次へ` : "押すと記録して次へ" }] : []), ...whenChoices()];
+      return [...(f.outcome === "absent" ? [{ k: "auto", label: "聞けず（自動で掛け直し）", sub: prevH ? `前回聞いた「${prevH}」に掛け直し` : "" }] : []), ...whenChoices()];
     }
     return [];
   }
@@ -1143,7 +1143,7 @@
       if (f.gate.hours || !c || !c.next) return `次は <b>自動で掛け直し</b>（受付で聞いたいる時間に）`;
       //   前に聞いた「いる時間」があるときは、サーバーの見立て（2回不在なら時間帯を変える。2026-12-01 第2段）をそのまま出す
       if (S.d.lead.gate && S.d.lead.gate.hours) return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し<small>（${esc(c.next.why || "")}）</small>`;
-      return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し（${c.streak + 1}/${c.max}回目。前回と違う時間帯・1〜2日あけます）`;
+      return `次は <b>${esc(tm(c.next.at))}</b> に自動で掛け直し（${c.streak + 1}/${c.max}回目）`;
     }
     const dn = defaultNextText(f); if (dn) return dn;
     if (["invalid", "apo", "reject", "blocked", "ban", "single"].includes(f.outcome)) return "この会社は、このリストではこれで終わりです";
@@ -1156,7 +1156,7 @@
     if (f.reach !== "person" || f.nextAt) return "";
     const A = S.meta.after || { followDays: 2, docDays: 2, laterDays: 90 }; const h = Math.min(17, Math.max(9, new Date().getHours()));
     const md = (d) => `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`;
-    const chip = "<small>（既定。下の候補やカレンダーで変えられます）</small>";
+    const chip = "";
     if (f.outcome === "follow") return `次は <b>${md(bizDaysLater(A.followDays))} ${h}時台</b> に掛け直し（${A.followDays}営業日後・いま話せた時間帯）${chip}`;
     if (f.outcome === "doc_send") return `次は <b>${md(bizDaysLater(A.docDays))} ${h}時台</b> に掛け直し（資料を送って${A.docDays}営業日後）${chip}`;
     if (f.outcome === "reject" && (S.meta.pauseReasons || []).includes(f.reason)) {
@@ -1171,8 +1171,7 @@
   const BANDS = ["午前", "昼", "午後", "夕方"];
   function bandsHtml() {
     const prevH = (S.d.lead.gate && S.d.lead.gate.hours) || "";
-    return `<div class="mcc-bands" aria-label="受付で聞けたいる時間"><small>担当者のいる時間を聞けたら押す（押すと記録して次へ）</small>
-      <div class="row">${BANDS.map((h) => `<button class="mcc-choice" data-band="${h}" aria-pressed="${h === prevH}">${h}${h === prevH ? "<small>前回も</small>" : ""}</button>`).join("")}</div></div>`;
+    return `<div class="mcc-bands" aria-label="受付で聞けたいる時間"><div class="row">${BANDS.map((h) => `<button class="mcc-choice" data-band="${h}" aria-pressed="${h === prevH}">${h}${h === prevH ? "<small>前回も</small>" : ""}</button>`).join("")}</div></div>`;
   }
   function pickBand(h) {
     const f = S.f; if (!BANDS.includes(h) || f.outcome !== "absent") return;
@@ -1189,11 +1188,11 @@
     if (!has(g.need)) goals.push("採用で困っていること");
     if (!gate.hours) goals.push("担当者のいる時間");
     const lines = [];
-    if (goals.length) lines.push(`<b>この1本で確定させること</b>：${goals.slice(0, 3).map(esc).join("・")}<small>（つながらなくても、受付で聞けたら前進です）</small>`);
-    if (c.streak) lines.push(`担当者に届いていない回数：<b>${c.streak}回続き</b>（上限${c.max}回）${c.streak >= 3 ? "。電話だけでなく、資料送付（メール）で先に接点を作ると、つながりやすくなります" : ""}`);
+    if (goals.length) lines.push(`<b>この1本で確定させること</b>：${goals.slice(0, 3).map(esc).join("・")}`);
+    if (c.streak) lines.push(`担当者に届いていない回数：<b>${c.streak}回続き</b>（上限${c.max}回）`);
     if (c.parked) lines.push("一度休ませてから再開した会社です。前回までと時期が変わっている可能性があります");
     // リサイクル（89）の2週間ルール（2026-12-01 第2段）：復活した会社は、前回から時期・状況が変わっている前提で話す
-    if (c.recycle && c.recycle.revived) lines.push(`<b>${esc(c.recycle.text)}</b>。前回から採用の時期・状況が変わっている前提で、今の状況から聞き直してください`);
+    if (c.recycle && c.recycle.revived) lines.push(`<b>${esc(c.recycle.text)}</b>`);
     if (c.recycle && c.recycle.holding) lines.push(`リサイクル（89）で寝かせている会社です（${esc(day(c.recycle.since))}から2週間は「かける」に出しません${c.recycle.why ? `・${esc(c.recycle.why)}` : ""}）`);
     return lines.length ? `<div class="mcc-plan">${lines.map((x) => `<div>${x}</div>`).join("")}</div>` : "";
   }
@@ -1233,8 +1232,8 @@
       ${P === "person" ? "" : `<div class="mcc-sum"><small>前回</small>${d.summary ? esc(d.lead && d.lead.next_why === "記録した人が決めた時刻" && d.lead.next_at ? String(d.summary).replace(/ → [^→]*に再架電$/, "") : d.summary) : d.blind ? "このリストは過去の履歴を伏せています（あなたの記録はまだありません）" : "この会社に kinbot から架電した記録はまだありません"}${nxSummaryHtml(d)}</div>`}
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
-        ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" aria-keyshortcuts="C">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
-        ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Zoom の電話を切るキーです。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
+        ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" aria-keyshortcuts="C" title="C で発信">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
+        ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Ctrl+Shift+E で切る（Zoom の電話を切るキー）。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る</button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S" title="S で飛ばす">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
         <button class="mcc-btn" id="mccDoc">${ICO.mail}資料を送る</button>
         <button class="mcc-btn" id="mccBook" title="空いている日時の URL をメールで送り、お客様に選んでもらう">${ICO.cal}日程調整を送る</button>
         ${P === "person" ? stepLine : ""}
@@ -1255,8 +1254,7 @@
         ${f.step === "when" && f.outcome === "absent" ? bandsHtml() : ""}
         ${(f.step === "greason" || f.step === "when") && cs.length ? `<div class="mcc-choices ${cs.length > 4 ? "two" : ""}">${cs.map((c, i) => `<button class="mcc-choice ${c.cls || ""}" data-c="${esc(c.k)}" data-l="${esc(c.label)}" aria-keyshortcuts="${i + 1}"><span class="mcc-key">${i + 1}</span><span>${esc(c.label)}${c.sub ? `<small>${esc(c.sub)}</small>` : ""}</span></button>`).join("")}</div>` : ""}
         ${f.step === "when" ? whenManualHtml(f) : ""}
-        ${!canPick ? `<p class="mcc-note">まず発信してください（<b>C</b>）。かけない会社は「飛ばす」（<b>S</b>）。</p>` : ""}
-        ${f.outcome === "apo" && f.apoWho ? `<p id="mccApoWho" class="mcc-note${f.apoOther ? " mcc-warn-tx" : ""}">担当になる FS：${esc(String(f.apoWho).split("・")[0])}${f.apoOther ? "（他チーム）" : ""}。記録すると、予定を入れて知らせます</p>` : ""}
+        ${f.outcome === "apo" && f.apoWho ? `<p id="mccApoWho" class="mcc-note${f.apoOther ? " mcc-warn-tx" : ""}">担当になる FS：${esc(String(f.apoWho).split("・")[0])}${f.apoOther ? "（他チーム）" : ""}</p>` : ""}
         ${f.outcome === "apo" ? `<div id="mccApoNeed">${apoNeedHtml()}</div>` : ""}
         ${f.outcome === "doc_send" ? `<div class="mcc-next"><button class="mcc-chip" id="mccDocNow">DocRoomの資料とメールを確認</button></div>` : ""}
         ${f.outcome === "ban" || f.outcome === "single" ? `<div class="mcc-next">${f.banSent ? `${f.outcome === "single" ? "窓口一本化" : "アプローチ禁止"}の申請を<b>送りました</b>。` : `全社のアプローチ禁止の登録フォーム（${f.outcome === "single" ? "窓口一本化" : "全社アプローチ禁止"}）には、まだ送っていません。`}<button class="mcc-chip" id="mccBanNow" style="color:#b42318" title="先方に「もう連絡しないで」と言われたとき：全社のアプローチ禁止の登録フォームに、この会社の情報を入れて送る">${ICO.ban}${f.banSent ? "もう一度開く" : "禁止申請"}</button></div>` : ""}
@@ -1344,7 +1342,7 @@
     //   結果をほかに変えると、また出る（聞けた分は消えない）
     if (S.f && S.f.outcome === "apo") { box.innerHTML = ""; return; }
     const a = S.ask; const items = a && S.d && a.id === S.d.lead.id ? a.items.filter((it) => !a.done[it.k]) : [];
-    if (!items.length) { box.innerHTML = a && Object.keys(a.done).length ? '<p class="mcc-note mcc-ask-ok">聞けたことを入れました（記録のときに SF にも書きます）</p>' : ""; return; }
+    if (!items.length) { box.innerHTML = a && Object.keys(a.done).length ? '<p class="mcc-note mcc-ask-ok">聞けたことを入れました</p>' : ""; return; }
     const chip = (k, v, l = v, pressed = false) => `<button type="button" class="mcc-chip" data-ask="${esc(k)}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${pressed}">${esc(l)}</button>`;
     const ctl = (it) => {
       const ai = it.ai != null ? `<button type="button" class="mcc-chip mcc-ask-ai" data-ask="${esc(it.k)}" data-v="${esc(JSON.stringify(it.ai))}" title="前の通話の文字起こしから拾った候補です。確かめてから押してください">候補：${esc(Array.isArray(it.ai) ? it.ai.join("・") : it.ai)}</button>` : "";
@@ -1356,7 +1354,7 @@
           + `<button type="button" class="mcc-chip" data-askmput="${esc(it.k)}" ${sel.length ? "" : "disabled"}>入れる</button>${chip(it.k, [it.none], it.none)}`; }
       return "";
     };
-    box.innerHTML = `<div class="mcc-ask" aria-label="足りない情報"><small>聞けたら押す（足りない情報・聞けなければ飛ばしてよい）</small>
+    box.innerHTML = `<div class="mcc-ask" aria-label="足りない情報">
       ${items.map((it) => `<div class="mcc-ask-q"><span>${esc(it.q || it.label)}</span><div class="mcc-chips">${ctl(it)}</div></div>`).join("")}</div>`;
     const id = a.id;
     const send = async (k, v) => {
@@ -1376,7 +1374,7 @@
     if (!S.d || !S.f) { box.innerHTML = ""; box._f = null; return; }
     if (box._f === S.f && box.querySelector("#mccMemo")) return;
     box._f = S.f;
-    box.innerHTML = `<label class="mcc-field mcc-memo">架電メモ<small>Ctrl+Enter で記録</small><textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>`;
+    box.innerHTML = `<label class="mcc-field mcc-memo" title="Ctrl+Enter で記録">架電メモ<textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>`;
     const m = box.querySelector("#mccMemo");
     m.addEventListener("input", () => {
       S.f.memo = m.value;
@@ -1724,14 +1722,12 @@
   function refreshFoot() { const b = $("mccRec"); if (b) b.disabled = !ready(); const h = $("mccHint"); if (h) h.textContent = footHint(); }
   function footHint() {
     const f = S.f; if (!f || !S.d) return ""; const canPick = f.dialed || isInbound(S.d.lead.id);
-    if (f.step === "when" && f.outcome === "absent" && !f.nextAt) return "いる時間を押すと記録して次へ（聞けなければ 1 か Enter）";
-    if (ready()) return "Enter で記録（押してもよい）";
-    if (!canPick) return "発信すると記録できます";
+    if (ready() || !canPick || (f.step === "when" && f.outcome === "absent" && !f.nextAt)) return "";
     if (f.outcome === "apo" && !f.apoAt) return "日時を入れてください";
     if (f.outcome === "apo") return "必須のヒアリングを埋めると記録できます";
     if (f.step === "when") return "時間を選ぶか、日時を指定してください";
-    if (f.step === "greason") return "断り文句を選んでください（押すと記録して次へ）";
-    return f.step === "reason" ? "断りの理由を選んでください" : "結果を選んでください（数字キーでも可）";
+    if (f.step === "greason") return "断り文句を選んでください";
+    return f.step === "reason" ? "断りの理由を選んでください" : "結果を選んでください";
   }
   // 掛け直す日時を手で指定する（2026-11-23 福井さん：担当者が不在のとき、受付で聞いた戻り時間などに合わせて掛け直せるように）
   //   過去の日時は入れない（すぐ順番が回ってきてしまうため）。指定したら Enter でそのまま記録できる
@@ -1742,8 +1738,8 @@
       <p class="mcc-note full" id="mccNextNote">${manualNote(f)}</p></div>`;
   }
   const MANUAL = "指定した日時";
-  const manualNote = (f) => (f.nextAt && f.nextLabel === MANUAL ? `次は <b>${esc(tm(f.nextAt))}</b> に掛け直します。Enter で記録`
-    : f.step === "ready" ? "候補にない日時は、欄を押してカレンダーから選べます" : "例：受付で「15時に戻る」と聞いたら、その時刻を入れる");
+  const manualNote = (f) => (f.nextAt && f.nextLabel === MANUAL ? `次は <b>${esc(tm(f.nextAt))}</b> に掛け直します`
+    : "");
   function pickManual(val) {
     const f = S.f; const d = val ? new Date(val) : null; const note = $("mccNextNote");
     if (!d || isNaN(d)) { if (f.nextLabel === MANUAL) { f.nextAt = ""; f.nextLabel = ""; } }
@@ -1788,7 +1784,7 @@
   const bizNow = () => S.f.gate.biz || (S.d.lead.gate && S.d.lead.gate.biz) || "";
   function bizHtml() {
     const v = bizNow();
-    return `<div class="mcc-biz"><label class="mcc-field">営業時間<small>自動音声・HP・受付で分かったら</small><input id="mccBiz" value="${esc(v)}" placeholder="例：平日 9:00〜18:00（12〜13時は昼休み）" autocomplete="off" /></label>
+    return `<div class="mcc-biz"><label class="mcc-field">営業時間<input id="mccBiz" value="${esc(v)}" placeholder="例：平日 9:00〜18:00（12〜13時は昼休み）" autocomplete="off" /></label>
       <div class="mcc-chips">${BIZ_PRESETS.map((p) => `<button class="mcc-chip" data-biz="${esc(p)}" aria-pressed="${v === p}">${esc(p)}</button>`).join("")}</div></div>`;
   }
   function bindBiz() {
