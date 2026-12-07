@@ -3528,3 +3528,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-06 福井さん「インサイドの日程打診の数字が明らかにおかしい、通話内容から精緻に」：メモに打診がほぼ書かれずアポ数とほぼ同じになっていた。担当者と話せた MOCHICALL の記録の文字起こしを Gemini flash-lite で1件1回判定（server/mcsched.js・rec.sched）し、インサイドの数はそれを優先。AI が増えるので田中さんの許可待ち・未 push。
 - 2026-12-07 田中さん依頼「kinxsのps管理やNEOEN連携もClaudeでコネクタように」：kinXs コネクタ（/kinxs/mcp）に list_ps・ps_add_quote・ps_hide_quote、kincall コネクタ（/kincall/mcp・server/mcp.js）に neoen_overview・neoen_company・neoen_search
 - 2026-12-07 福井さん「コールモードがオンにできない」：管理者がリスト管理からオンにすると「だれのコールモードかが分かりません」で断られていた。server/mcprefs.js のメールの確かめ /^[^s@]+@[^s@]+$/ が \s の \ 抜けで「英字の s を含むメール」を断っていた（試験のメール intern1@demo.local に s が無く見落とし）。/^[^\s@]+@[^\s@]+$/ に直し、dev/mccallmode_test.mjs に s を含むメール・空白入りの確かめを足した
+- 2026-12-07 田中さん「kincallのNEOENの情報が俺以外見れない」：kincall だけの人（kincallOnly）は /api/neoen/ が isKincallPath に無く弾かれていた。通すようにし、左メニューの NEOEN 連携も消さないように

@@ -7552,8 +7552,9 @@ let selectedIds = new Set();          // 一覧で選択した架電先のid
     canFindAll = true;   // 全メンバー・全リストから探す（誰でも）
     _isTanaka = !!(me && String(me.username || "").toLowerCase() === "kinya.tanaka@neo-career.co.jp");
     if (me && me.kincallOnly) {
-      document.querySelectorAll(".kc-side .side-app, .kc-side .side-sep")
-        .forEach((el) => el.remove());
+      //   kinbot へ戻る入口は外すが、NEOEN 連携は kincall の中の道具なので残す（2026-12-07）
+      document.querySelectorAll(".kc-side .side-app:not(.kc-neon-app), .kc-side .side-sep")
+        .forEach((el) => { const w = el.closest(".side-wrap"); (w && !w.querySelector(".kc-neon-app") ? w : el).remove(); });
       // リスト管理は見せる（メンバーカードを選んでリストを使えるように）。
       // ただし「リスト作成」はSalesforceの中身が見えるので、kincallだけの人には出さない。
       const mk = document.querySelector('.kc-ptab[data-ls="make"]');
