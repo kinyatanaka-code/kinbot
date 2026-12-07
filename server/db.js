@@ -13857,24 +13857,24 @@ export async function mcNurtureTargets(listKey, col) {
 export async function mcBalesValues(listKey, col, { stg = "", blank = false } = {}) {
   if (!pool) return []; await ensureMcBales(); await mcBalesFactsCheck(); const T = _factsOn && balesFactHas(col) ? "mochica_bales_facts" : "mochica_bales_rows";
   // stg（ステージ別）を付けると、その分だけ数える（メンバー別の「残りの架け先」＝active）
-  return (await factsQ(T === "mochica_bales_facts", `SELECT ${colX(col, "$2", "r.")} AS v, count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
-    WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') <> '' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 60`, [listKey, String(col).slice(0, 80)])).rows.map((r) => ({ v: r.v, n: Number(r.n), ...apoOf(r), ...hotOf(r) }));
+  return (await factsQ(T === "mochica_bales_facts", `SELECT ${colX(col, "$2", "r.")} AS v, count(*) AS n, ${BAPO_SEL}, ${BCONN_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+    WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') <> '' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 60`, [listKey, String(col).slice(0, 80)])).rows.map((r) => ({ v: r.v, n: Number(r.n), ...apoOf(r), conn: Number(r.conn || 0), ...hotOf(r) }));
 }
 // その項目が空のもの（所有者がいない＝未割り振り）の件数（2026-11-23 田中さん「未割り振りのカードを」）
 export async function mcBalesBlankCount(listKey, col, { stg = "", full = false } = {}) {
   if (!pool) return 0; await ensureMcBales(); await mcBalesFactsCheck(); const T = _factsOn && balesFactHas(col) ? "mochica_bales_facts" : "mochica_bales_rows";
-  const x = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+  const x = (await factsQ(T === "mochica_bales_facts", `SELECT count(*) AS n, ${BAPO_SEL}, ${BCONN_SEL}, ${BHOT_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
     WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${stgVis(stg)} AND COALESCE(${colX(col, "$2", "r.")},'') = ''`, [listKey, String(col).slice(0, 80)])).rows[0];
-  return full ? { n: Number(x.n), ...apoOf(x), ...hotOf(x) } : Number(x.n);
+  return full ? { n: Number(x.n), ...apoOf(x), conn: Number(x.conn || 0), ...hotOf(x) } : Number(x.n);
 }
 // ステージ別の件数（ナーチャリング・リサイクル・アーカイブ・残りの架け先）
 export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
   if (!pool) return {}; await ensureMcBales(); await mcBalesFactsCheck();
   const fx = _factsOn && (!col || balesFactHas(col)); const T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
   //   total_conn＝担当者と話せた件数（段で見るの主のリストのカードに、接続率・接続からのアポ率を出すため：2026-12-02）
-  const sel = Object.entries(BALES_STG).map(([k, c]) => { const cc = c.replace(/data->>/g, "r.data->>"); return `count(*) FILTER (WHERE ${cc}) AS ${k}, count(*) FILTER (WHERE ${cc} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${cc} AND ${BCALLED}) AS ${k}_called`; }).join(", ") + `, count(*) FILTER (WHERE ${BAPO}) AS total_apo, count(*) FILTER (WHERE ${BCALLED}) AS total_called, count(*) FILTER (WHERE ${BCONN}) AS total_conn`
+  const sel = Object.entries(BALES_STG).map(([k, c]) => { const cc = c.replace(/data->>/g, "r.data->>"); return `count(*) FILTER (WHERE ${cc}) AS ${k}, count(*) FILTER (WHERE ${cc} AND ${BAPO}) AS ${k}_apo, count(*) FILTER (WHERE ${cc} AND ${BCALLED}) AS ${k}_called, count(*) FILTER (WHERE ${cc} AND ${BCONN}) AS ${k}_conn`; }).join(", ") + `, count(*) FILTER (WHERE ${BAPO}) AS total_apo, count(*) FILTER (WHERE ${BCALLED}) AS total_called, count(*) FILTER (WHERE ${BCONN}) AS total_conn`
     // ホット度ごと（すべてのリードの隣のカード）（2026-11-23 田中さん）。コールドは判定前も含む（表の「コールドだけ」と同じ）
-    + Object.entries({ hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" }).map(([k, c]) => `, count(*) FILTER (WHERE ${c}) AS h_${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS h_${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS h_${k}_called`).join("")
+    + Object.entries({ hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" }).map(([k, c]) => `, count(*) FILTER (WHERE ${c}) AS h_${k}, count(*) FILTER (WHERE ${c} AND ${BAPO}) AS h_${k}_apo, count(*) FILTER (WHERE ${c} AND ${BCALLED}) AS h_${k}_called, count(*) FILTER (WHERE ${c} AND ${BCONN}) AS h_${k}_conn`).join("")
     // 追いかけリスト（2026-11-27 福井さん）：メンバーの画面のカード。1人分を見るときだけ数える（全員分だと重いため）
     //   件数だけ（アポ率は出さない。同じ式を何度も数えると重くなるため）
     + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.", fx)}) AS followup` : "");
@@ -14008,12 +14008,12 @@ export async function mcBalesTierMembers(col, { hot = "", call = true } = {}) {
   const HW = { hot: "r.hot >= 3", warm: "r.hot = 2", cold: "COALESCE(r.hot,0) <= 1" };
   if (call) await ensureMcFlowRows();
   const fr = call ? `JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}` : "";
-  const rows = (await pool.query(`SELECT COALESCE(${colX(col, "$1", "r.")}, '') AS v, count(*) AS n, ${BAPO_SEL}
+  const rows = (await pool.query(`SELECT COALESCE(${colX(col, "$1", "r.")}, '') AS v, count(*) AS n, ${BAPO_SEL}, ${BCONN_SEL}
     FROM mochica_bales_uni u ${fr} JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
-    WHERE ${HW[hot] || "TRUE"} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, [String(col).slice(0, 80)])).rows.map((x) => ({ v: x.v, n: Number(x.n), ...apoOf(x) }));
-  const blank = rows.find((x) => x.v === "") || { v: "", n: 0, apo: 0, called: 0 };
+    WHERE ${HW[hot] || "TRUE"} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, [String(col).slice(0, 80)])).rows.map((x) => ({ v: x.v, n: Number(x.n), ...apoOf(x), conn: Number(x.conn || 0) }));
+  const blank = rows.find((x) => x.v === "") || { v: "", n: 0, apo: 0, called: 0, conn: 0 };
   const sum = (k) => rows.reduce((a, x) => a + x[k], 0);
-  return { items: rows.filter((x) => x.v !== ""), blank, total: { n: sum("n"), apo: sum("apo"), called: sum("called") } };
+  return { items: rows.filter((x) => x.v !== ""), blank, total: { n: sum("n"), apo: sum("apo"), called: sum("called"), conn: sum("conn") } };
 }
 // 取り込みのリードソース名を変える（空にすると、付けていない状態に戻す）
 export async function mcBalesSetLeadSource(listKey, name) {
