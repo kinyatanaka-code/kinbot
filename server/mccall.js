@@ -35,6 +35,7 @@ import { ensureZoomHistory, pastApproach, balesItems, dedupeTimeline, mergeZoomD
 import { createTask, deleteTask, sfQuery, sfQueryAll, sfUpdateRecord, sfUpdateMany, connectionInfo as sfConnInfo, describeObject, sfCreateRecord, sfUserIdByEmail,
   convertLead, convertedLeadStatuses, findLeadField, createAccount, createContact, ensureLeadApoDate, ensureLeadVisitDate, ensureLeadMeetingDate, ensureLeadFsNote, salesforceConfigured, isConnected as sfIsConnected, sfValidationRules } from "./salesforce.js";   // アポのあとの商談の立ち上げ（2026-11-26）
 import { judgeHot } from "./mchot.js";
+import { SCHED_SQL_SRC } from "./mccallana.js";   // レポートの「日程打診」を、インサイドの人別一覧と同じ言葉で数える（2026-12-07 福井さん）
 import { heatOf } from "./mcheat.js";   // 熱いリードを架電画面のいちばん上に出す（2026-12-01 福井さん）
 import { needDigest, looksTemplate } from "./mcneed.js";   // ひと目での採用ニーズを、失注理由と採用の数字だけにする（2026-11-26 福井さん）
 import { lookupMynaviFree, gbizFor } from "./mcresearch.js";   // マイナビの調べも AI・有料の検索を使わない（2026-11-20 福井さん）
@@ -1607,7 +1608,19 @@ export function registerMcCall(app, deps) {
     const listId = parseInt(req.query.list, 10); if (listId) { p.push(listId); cond += ` AND g.list_id=$${p.length}`; }
     const w = `NOT g.undone AND g.created_at >= $1 AND g.created_at < $2${cond}`, ws = `g.created_at >= $1 AND g.created_at < $2${cond}`;
     // 上の数の集計式。直前の期間（prevTotals）でも同じ式を使い回すため、1つの文字列にしてある（2026-12-07 福井さん）
+    // 日程打診（2026-12-07 福井さん）：server/mccallana.js の classifyLog と同じ決まり。
+    //   アポの記録は打診したことにする → 通話の文字起こしの判定（rec.sched.asked が true/false）があればそれ → 無い記録だけメモの言葉。
+    //   AI は呼ばず、すでに残っている判定を読むだけ。メモの下ごしらえ（全角→半角・電話番号だけの行と決まった書き出しを落とす）も memoBody に合わせる
+    const sn = p.length;
+    const schedP = [SCHED_SQL_SRC.phone, SCHED_SQL_SRC.tmpl, SCHED_SQL_SRC.word];
+    const SCHED_X = `(g.outcome='apo' OR g.apo_at IS NOT NULL OR CASE WHEN jsonb_typeof(g.rec->'sched'->'asked')='boolean' THEN (g.rec->'sched'->>'asked')='true'
+        WHEN COALESCE(g.memo,'') = '' THEN false
+        ELSE normalize(g.memo, NFKC) ~ $${sn + 3}
+          AND (normalize(g.memo, NFKC) !~ '(名以上|リスト|初回コール|再コール|状況確認|日程調整)' OR regexp_replace(regexp_replace(replace(normalize(g.memo, NFKC), E'\\r', ''), $${sn + 1}, '', 'ng'), $${sn + 2}, '', 'ng') ~ $${sn + 3}) END)`;
+    // ↑ 落とす行を取り除く処理は重いので、(1) 落とす前の文に言葉が1つも無い記録（ほとんど）を先に外し、(2) 落とす行の目印の言葉が無ければ落とす処理も省く。
+    //   落とすと言葉が増えることは無いので、結果は省かないときと同じ（試験で classifyLog と突き合わせている）
     const TOT_SQL = `SELECT count(*) AS calls, count(DISTINCT NULLIF(c.company, '')) AS firms,
+        count(*) FILTER (WHERE ${SCHED_X}) AS sched,
         count(*) FILTER (WHERE g.reach IS NOT NULL AND g.reach <> '' AND g.reach <> 'none') AS reached,
         count(*) FILTER (WHERE g.reach='person') AS person, count(*) FILTER (WHERE g.reach='gate') AS gate, count(*) FILTER (WHERE g.reach='none') AS none,
         count(*) FILTER (WHERE g.outcome='apo') AS apo, count(*) FILTER (WHERE g.outcome='reject') AS reject,
@@ -1617,9 +1630,9 @@ export function registerMcCall(app, deps) {
     const LIMIT = 1000;
     // 読み込みは互いに待つ必要がないので同時に読む（2026-11-30 表示を1秒以内に。順に待つと足し算で遅くなる）
     const [rows, skippedRows, skipRows, names, peopleRows, interns, totRows, callmode, prevRows] = await Promise.all([
-      P().query(`SELECT g.id, g.created_at, g.caller, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask, g.edit_n, g.edited_at,
+      P().query(`SELECT g.id, g.created_at, g.caller, g.reach, g.outcome, g.reason, g.memo, g.gate, g.hearing, g.next_at, g.apo_at, g.rec, g.cross_from, g.hours_ask, g.edit_n, g.edited_at, (${SCHED_X}) AS sched,
         c.company, c.person, l.name AS list FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id
-      WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, p).then((r) => r.rows),
+      WHERE ${w} ORDER BY g.created_at DESC LIMIT ${LIMIT}`, [...p, ...schedP]).then((r) => r.rows),
       P().query(`SELECT count(DISTINCT g.lead_id) AS n FROM mc_call_skips g WHERE ${ws}`, p).then((r) => r.rows),
       // 飛ばした会社の一覧（2026-11-30 福井さん「架電履歴一覧で飛ばした企業も見られるように」）。
       //   上の「飛ばした N社」と数をそろえるため、同じ会社を何度飛ばしても1社＝いちばん最後に飛ばした時刻で1行にする
@@ -1634,12 +1647,12 @@ export function registerMcCall(app, deps) {
       internReport(from, to, listId),
       // 上の数（コール・担当者と話せた・アポ…）は全件で数える。一覧は新しいほうから1,000本までなので、
       //   画面で一覧から数えると、チーム全体の1日（30人なら数千本）で数が足りなくなるため（2026-12-01）
-      P().query(TOT_SQL, p).then((r) => r.rows),
+      P().query(TOT_SQL, [...p, ...schedP]).then((r) => r.rows),
       // コールモードあり／なしの比べ（読めなくても、レポートのほかの部分は出す）
       modeReport(from, to, team ? "" : who).catch((e) => { console.error("[mccall] コールモードの比べ", e.message); return null; }),
       // 直前の同じ長さの期間（from−長さ 〜 from）を1本だけ数える。$1・$2 を前の期間にずらすだけで、人・リストの絞りは同じ（2026-12-07 福井さん「過去の自分と比べる」）
       //   読めなくても今の期間の表示は止めない
-      P().query(TOT_SQL, [new Date(from.getTime() - (to - from)), from, ...p.slice(2)]).then((r) => r.rows).catch((e) => { console.error("[mccall] 前の期間の集計", e.message); return []; }),
+      P().query(TOT_SQL, [new Date(from.getTime() - (to - from)), from, ...p.slice(2), ...schedP]).then((r) => r.rows).catch((e) => { console.error("[mccall] 前の期間の集計", e.message); return []; }),
     ]);
     const skipped = +skippedRows[0].n;
     const totals = Object.fromEntries(Object.entries(totRows[0] || {}).map(([k, v]) => [k, +v || 0]));
@@ -1653,7 +1666,7 @@ export function registerMcCall(app, deps) {
       items: rows.map((g) => ({ id: g.id, at: g.created_at, by: byOf(g.caller), company: g.company || "", person: g.person || "", list: g.list || "",
         reach: g.reach || "", reachLabel: (REACH[g.reach] || {}).label || "", outcome: g.outcome || "", outcomeLabel: outcomeLabel(g.outcome), reason: g.reason || "",
         memo: g.memo || "", gate: gateText(g.gate), hearing: hearingLines(g.hearing), next: g.next_at ? jstText(g.next_at) : "", apo: g.apo_at ? jstText(g.apo_at) : "",
-        cross: !!g.cross_from, hoursAsk: g.hours_ask || "", rec: !!(g.rec && g.rec.recId), dur: g.rec && Number(g.rec.duration) > 0 ? Number(g.rec.duration) : null,
+        sched: !!g.sched, cross: !!g.cross_from, hoursAsk: g.hours_ask || "", rec: !!(g.rec && g.rec.recId), dur: g.rec && Number(g.rec.duration) > 0 ? Number(g.rec.duration) : null,
         // 後から直した記録の印（2026-12-01 第4段）。この一覧は本人の分か、管理者が選んだ人の分なので、出ている記録はどれも直せる
         edited: +g.edit_n || 0, editedAt: g.edited_at || null })) });
   }));
