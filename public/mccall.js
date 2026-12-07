@@ -3216,7 +3216,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       <p class="mcc-purpose"><span class="mcc-tag ok">ふり返り</span><span>${team ? "チームの全員が" : RP.user ? `${esc(whoName)}さんが` : "自分が"}かけた電話を1本ずつ、そのまま並べています。どこにかけて、だれと話せて、何を聞けて、どうなったかを、録音と一緒にふり返ります。</span></p>
       <div class="mcc-filters">
         <input type="date" class="mcc-sel" id="mccRf" value="${RP.from}" aria-label="いつから" /><span>〜</span><input type="date" class="mcc-sel" id="mccRt" value="${RP.to}" aria-label="いつまで" />
-        <div class="mcc-chips">${pre("今日", ago(0), ago(0))}${pre("昨日", ago(1), ago(1))}${pre("7日", ago(6), ago(0))}${pre("今月", ymd(new Date(n.getFullYear(), n.getMonth(), 1)), ago(0))}</div>
+        <div class="mcc-chips">${pre("今日", ago(0), ago(0))}${pre("昨日", ago(1), ago(1))}${pre("7日", ago(6), ago(0))}${pre("今月", ymd(new Date(n.getFullYear(), n.getMonth(), 1)), ago(0))}${pre("先週", ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7) - 7)), ymd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() + 6) % 7) - 1)))}${pre("先月", ymd(new Date(n.getFullYear(), n.getMonth() - 1, 1)), ymd(new Date(n.getFullYear(), n.getMonth(), 0)))}</div>
         ${S.admin ? `<select class="mcc-sel" id="mccRu" aria-label="人">${repWhoOpts()}</select>` : ""}
         <select class="mcc-sel" id="mccRl" aria-label="リスト"><option value="">リスト：すべて</option>${S.lists.map((l) => `<option value="${l.id}" ${String(RP.list) === String(l.id) ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
       </div><div id="mccRfn"><p class="mcc-note">読み込んでいます…</p></div></div>
@@ -3273,7 +3273,23 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const T = j.totals || null;
     const cnt = (f) => (T && f in T ? T[f] : it.filter((x) => rfOk(x, f)).length), oc = (o) => (T && o in T ? T[o] : it.filter((x) => x.outcome === o).length);
     const nCall = T ? T.calls : it.length;
-    const box = (l, v, sub, cls) => `<div class="${cls || ""}"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    const box = (l, v, sub, cls, vs) => `<div class="${cls || ""}"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}${vs || ""}</div>`;
+    // 前の期間（直前の同じ長さ）との比べ（2026-12-07 福井さん「過去の自分と比べる」）。数はサーバーが同じ式で数えた prevTotals。
+    //   増えたら緑・減ったら控えめな灰色。お断り・不在は増減のよし悪しを決めつけないので色は付けず、符号だけ出す
+    const PT = j.prevTotals || null;
+    const vsLine = (cur, prev, text, diffText, neutral) => {
+      const d = cur - prev, sign = d > 0 ? "+" : d < 0 ? "−" : "±", cl = neutral || d === 0 ? "" : d > 0 ? "up" : "dn";
+      return `<small class="mcc-vs" title="直前の同じ長さの期間との比べ">前の期間 ${text}${diffText == null ? "" : `<i class="${cl}">（${sign}${diffText(Math.abs(d))}）</i>`}</small>`;
+    };
+    const vsN = (cur, f, neutral) => (PT && f in PT ? vsLine(cur, PT[f], PT[f], (x) => x, neutral) : "");
+    // 率はポイント差。前の期間の分母が0（率が出せない）ときは差を出さず、前の期間の率を「—」にする
+    const vsR = (a, b, fa, fb) => {
+      if (!PT) return "";
+      const pa = PT[fa], pb = PT[fb];
+      if (!pb) return `<small class="mcc-vs">前の期間 —</small>`;
+      const cur = b ? (a / b) * 100 : 0, prev = (pa / pb) * 100;
+      return vsLine(Math.round(cur * 10) / 10, Math.round(prev * 10) / 10, `${prev.toFixed(1)}%`, b ? (x) => `${x.toFixed(1)}pt` : null);
+    };
     const firms = T ? T.firms : new Set(it.map((x) => x.company).filter(Boolean)).size;
     // 率は、ここに出している数どうしで割る（2026-11-30 福井さん「コールからの担当者接続率・接続からのアポ率を％で」）。
     //   担当者接続率＝担当者と話せた÷コール、接続からのアポ率＝アポ÷担当者と話せた。0で割るときは「—」
@@ -3288,7 +3304,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const one = (s) => (s.calls ? `1時間あたり <b>${esc(s.perHour)}</b>コール・間隔の中央値 <b>${s.gap.med == null ? "—" : mmss(s.gap.med)}</b><small>（${s.calls}本・間隔 ${s.gap.n}回）</small>` : "<small>この期間はまだありません</small>");
       return `<p class="mcc-note mcc-cmrep" title="1つの時（人・日・時）のコールの半分以上がコールモード中なら「あり」の時として数えます。間隔＝前の記録から次の「かける」まで（30分より空いたものは休憩として数えません）。リストの絞り込みはかけていません">コールモード <b>あり</b>：${one(c.on)}　／　<b>なし</b>：${one(c.off)}</p>`;
     })();
-    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`)}${box("つながった", nReach)}${box("担当者と話せた", nPerson)}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate")}${box("アポ", nApo, "", "apo")}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo")}${box("資料送付", oc("doc_send"))}${box("フォロー", oc("follow"))}${box("お断り", cnt("reject"))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate") : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${cmLine}
+    $("mccRfn").innerHTML = `<div class="mcc-kpis">${box("コール", `${nCall}${!T && j.more ? "+" : ""}`, `${firms}社`, "", vsN(nCall, "calls"))}${box("つながった", nReach, "", "", vsN(nReach, "reached"))}${box("担当者と話せた", nPerson, "", "", vsN(nPerson, "person"))}${box("担当者接続率", rate(nPerson, nCall), `${nPerson} / ${nCall}コール`, "rate", vsR(nPerson, nCall, "person", "calls"))}${box("アポ", nApo, "", "apo", vsN(nApo, "apo"))}${box("接続からのアポ率", rate(nApo, nPerson), `${nApo} / ${nPerson}人`, "rate apo", vsR(nApo, nPerson, "apo", "person"))}${box("資料送付", oc("doc_send"), "", "", vsN(oc("doc_send"), "doc_send"))}${box("フォロー", oc("follow"), "", "", vsN(oc("follow"), "follow"))}${box("お断り", cnt("reject"), "", "", vsN(cnt("reject"), "reject", true))}${box("担当者不在", nAbs, `コールの${rate(nAbs, nCall)}・${nAbs} / ${nCall}コール`, "rate", vsN(nAbs, "absent", true))}${nAbs ? box("不在でいる時間を聞けた", rate(nHrs, nAbs), `${nHrs} / ${nAbs}件`, "rate", vsR(nHrs, nAbs, "absentHrs", "absent")) : ""}${box("飛ばした", j.skipped || 0, "社")}</div>${cmLine}
       ${j.more ? `<p class="mcc-note">${T ? "上の数は全部の架電で数えています。下の一覧は" : ""}1,000本を超えたので、新しいほうから1,000本だけ並べています。${T ? "古い分を見たいときは、期間を短くするか、人・リストで絞ってください。" : "期間を短くしてください。"}</p>` : ""}`;
     const card = $("mccRcalls"); card.hidden = false;
     const sk = (j.skips || []).map((x) => ({ ...x, _skip: true }));
