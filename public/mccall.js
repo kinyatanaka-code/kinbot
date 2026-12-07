@@ -32,6 +32,7 @@
     help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>',
     mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M4 7l8 6 8-6"/></svg>',
     cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M8 14h2M14 14h2M8 17.5h2"/></svg>',
+    ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
@@ -842,7 +843,7 @@
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
-      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
+      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button>${d.ban ? "" : `<button class="mcc-btn mcc-edit" id="mccBanReq" title="アポ禁（アプローチ禁止）をチームの社員に申請する">${ICO.ban}アポ禁を申請</button>`}</p>
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
@@ -863,6 +864,7 @@
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
+    const banReq = $("mccBanReq"); if (banReq) banReq.addEventListener("click", banRequestDialog);
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
     const fc = $("mccFacts"); if (fc) fc.addEventListener("toggle", () => ls.set("mcc_facts_open", fc.open ? "1" : "0"));
@@ -2443,6 +2445,38 @@
     const pages = [0, 1, ...(v.kind === BAN_KIND[1] ? [2] : v.kind === BAN_KIND[2] ? [3] : []), 4, ...(sp ? [sp[1]] : []), 8, ...(v.scope === BAN_SCOPE[3] ? [9] : []), 10];
     return { mail, show, pages };
   }
+  // アポ禁の申請（2026-12-07 福井さん「アポ禁申請依頼を社員に出せるように」）。
+  //   インターン生が理由とメモを送ると、チームの社員に Chat で URL が届く。承認されたときだけ、アポ禁の名簿に入る（server/mcban.js）
+  const BAN_REQ_REASONS = ["先方から断り", "取引NG", "競合", "その他"];
+  function banRequestDialog() {
+    if (!S.d) return; const L = S.d.lead;
+    const w = dialog(`アポ禁の申請：${L.company || ""}`, "チームの社員に、アポ禁（アプローチ禁止）にしてよいか確かめてもらいます。承認されるまで、この会社には今までどおりかけられます。",
+      "申請する", async (w) => {
+        const reason = w.querySelector("[data-br]").value, memo = w.querySelector("[data-bm]").value.trim();
+        if (!reason) throw new Error("理由を選んでください");
+        const j = await post("/api/mccall/ban-requests", { leadId: L.id, reason, memo });
+        toast(`「${L.company || ""}」のアポ禁を申請しました。${j.told || j.warn || ""}`);
+      }, `<div style="display:grid;gap:8px;margin-top:12px">
+        <label class="mcc-field">理由 <b style="color:#b42318">*</b><select class="mcc-sel" style="max-width:none;width:100%" data-br><option value="">選んでください</option>${BAN_REQ_REASONS.map((o) => `<option>${esc(o)}</option>`).join("")}</select></label>
+        <label class="mcc-field">相手の言葉・メモ（200字まで）<textarea data-bm maxlength="200" placeholder="どう言われたか（例：受付で「今後一切の営業電話はお断り」と言われた）">${esc((S.f && S.f.memo) || "")}</textarea></label></div>`);
+    return w;
+  }
+  // Chat の URL（#call/ban/申請番号）から開く：申請の中身を見て、承認・却下できる（申請した人は見るだけ）
+  window.mcBanOpen = async function (id) {
+    let j; try { j = await api(`/api/mccall/ban-requests/${encodeURIComponent(id)}`); } catch (e) { toast(e.message); return; }
+    const r = j.item, st = { pending: "申請中", approved: "承認済み", rejected: "却下済み" }[r.status] || r.status;
+    const body = `<div class="mcc-note" style="display:grid;gap:4px;margin-top:8px"><div><b>${esc(r.company)}</b>${r.phone ? `（${esc(r.phone)}）` : ""}</div><div>理由：${esc(r.reason)}</div>
+      ${r.memo ? `<div>相手の言葉・メモ：${esc(r.memo)}</div>` : ""}<div>申請した人：${esc(r.requesterName)}${r.team ? `（${esc(r.team)}チーム）` : ""}</div>
+      <div>状態：<b>${esc(st)}</b>${r.decidedBy ? `（${esc(r.decidedBy)}さん）` : ""}${r.note ? `　${esc(r.note)}` : ""}</div></div>`;
+    if (!j.canDecide) { dialog("アポ禁の申請", "", "閉じる", () => {}, body).querySelector("[data-x]").hidden = true; return; }
+    const w = dialog("アポ禁の申請", "承認すると、この会社はアポ禁（アプローチ禁止）の名簿に入り、MOCHICALL からかけられなくなります。", "承認する", async (w) => {
+      const o = await post(`/api/mccall/ban-requests/${r.id}/decide`, { decision: "approve", note: w.querySelector("[data-bn]").value.trim() });
+      toast(`承認しました。${o.told || ""}`);
+    }, `${body}<label class="mcc-field" style="margin-top:8px">却下するときの理由（任意）<input data-bn maxlength="200" autocomplete="off" /></label>`);
+    const rej = document.createElement("button"); rej.className = "mcc-btn"; rej.textContent = "却下する";
+    rej.addEventListener("click", async () => { rej.disabled = true; try { const o = await post(`/api/mccall/ban-requests/${r.id}/decide`, { decision: "reject", note: w.querySelector("[data-bn]").value.trim() }); toast(`却下しました。${o.told || ""}`); w.remove(); S.dlg = null; } catch (e) { rej.disabled = false; toast(e.message); } });
+    w.querySelector("[data-ok]").before(rej);
+  };
   async function banDialog() {
     if (!S.d) return; const d = S.d; const L = d.lead; const I = L.info || {};
     let s = {}; try { s = await api("/api/mccall/my-sender"); } catch { /* 名前が取れなくても、手で入れれば送れる */ }

@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -68,6 +68,7 @@ import { registerMcSeize } from "./mcseize.js";   // かけるリストと残り
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
+import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請を、チームの社員に出して承認してもらう（2026-12-07 福井さん）
 import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
@@ -359,6 +360,7 @@ async function ensure() {
     await ensurePlay(q);
     await ensureMcRec(q);
     await ensureMcApoReply(q);   // アポの案内メールへの先方の返信（2026-12-03）
+    await ensureMcBan(q);   // アポ禁の申請（2026-12-07）
     // 受付ブロックを終わりにする前（2026-11-26 より前）に記録して、残ったままの会社を終わりにする（2026-11-26 福井さん「もうかけない（お断りと同じ）」）。
     //   ①MOCHICALL で受付ブロックにしたもの（人が掛け直しの時刻を選んだものは残す）
     //   ②BALES で受付ブロックになり、自動の掛け直しが入ったもの（次の時刻が BALES から入れたもののときだけ。そのあと MOCHICALL で記録していれば触らない）
@@ -6559,6 +6561,10 @@ export function registerMcCall(app, deps) {
     afterApo, undoApo, launchLater, sfWrite, sfLeadFill, taskFields, undoFills, undoStage, nextDefault, dayText, hhmm });
   // アポの案内メールへの先方の返信をアポイントのタブに出す・リスケ失注（2026-12-03 福井さん）。中身は server/mcaporeply.js
   registerMcApoReply(app, { guard, isAdmin, me, sfActor, sfLaunch, nameMap, dayText });
+  // アポ禁の申請（2026-12-07 福井さん「アポ禁申請依頼を社員に出せるように」）。承認したときだけ、いまあるアポ禁の名簿の登録（設定のアプローチ禁止と同じ）を呼ぶ。中身は server/mcban.js
+  registerMcBan(app, { guard, isAdmin, me, nameMap, listMembers, teamOf, watchTo: watchRecipients, publicUrl: pubBase,
+    banHit: (lead) => approachBanHitLead({ company: lead.company, phone: lead.phone, sf_lead_id: lead.sf_lead_id }),
+    banAdd: async (items, by) => { const r = await addApproachBans(items, by); await applyApproachBansToTargets().catch(() => {}); return r; } });
   registerMcBulkFix(app, { adminOnly, me, sfActor, nameMap, balesMain, todayOwnerOf, mochicaSet, isMcIntern, statusPicklist, stageValues, recycle, sfForget: (id) => _sfCur.delete(id) });
   registerMcTidy(app, { adminOnly, me, nameMap });
 }
