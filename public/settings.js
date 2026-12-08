@@ -3665,6 +3665,33 @@ function showExtDetail(k) {
   load();
 })();
 
+// ===== Claude チャットで読む（読み取り専用スキル）（2026-12-09 田中さん）=====
+(function () {
+  const dl = document.getElementById("crSkillDl"); if (!dl) return;
+  const off = document.getElementById("crSkillOff"), st = document.getElementById("crSkillSt"), ub = document.getElementById("crSkillUrl"), ut = document.getElementById("crSkillUrlT");
+  const fmt = (t) => { if (!t) return ""; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const load = async () => { try { const d = await (await fetch("/api/me/claude-chat-read")).json(); off.hidden = !d.active; if (ub.hidden) st.textContent = d.active ? `いまの鍵：${fmt(d.createdAt)} に作成${d.lastUsed ? `・最後に読んだのは ${fmt(d.lastUsed)}` : "・まだ読まれていません"}` : "まだ作っていません"; } catch {} };
+  dl.addEventListener("click", async () => {
+    if (!off.hidden && !confirm("作り直すと、前に入れたスキルの URL は使えなくなります。よいですか？")) return;
+    dl.disabled = true; st.textContent = "作っています…";
+    try {
+      const r = await fetch("/api/me/claude-chat-read/zip", { method: "POST" });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "作れませんでした"); }
+      const url = decodeURIComponent(r.headers.get("x-read-url") || "");
+      const b = await r.blob(); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "kinbot-read-skill.zip"; document.body.appendChild(a); a.click(); a.remove();
+      if (url) { ut.textContent = url; ub.hidden = false; }
+      st.textContent = "ダウンロードしました。Claude の 設定 → 機能 → スキル でアップロードしてください"; off.hidden = false;
+    } catch (e) { st.textContent = e.message; }
+    dl.disabled = false;
+  });
+  document.getElementById("crSkillCopy").addEventListener("click", async (ev) => { try { await navigator.clipboard.writeText(ut.textContent); ev.target.textContent = "コピーしました"; setTimeout(() => { ev.target.textContent = "コピー"; }, 1500); } catch {} });
+  off.addEventListener("click", async () => {
+    if (!confirm("Claude チャットで読むスキルの URL を無効にします。よいですか？")) return;
+    try { await fetch("/api/me/claude-chat-read", { method: "DELETE" }); ub.hidden = true; await load(); st.textContent = "無効にしました"; } catch (e) { st.textContent = e.message; }
+  });
+  load();
+})();
+
 // ===== Claude Code でつなぐ（2026-12-08 田中さん「Claudeコードからスキル設定できるようにして」）=====
 //   1回だけ使えるコマンド（期限なし）を作って見せる。実行するとパソコンの ~/.claude/skills/kinbot にスキルが入る
 (function () {

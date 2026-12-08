@@ -71,3 +71,39 @@ export function buildKinbotSkillInstaller({ base, token, who, win }) {
   out.push('chmod 600 "$D/config.json"', 'echo "kinbot のスキルを入れました：$D"', 'echo "Claude Code を開き直して「kinbot で今月の受注を教えて」のように話しかけてください"');
   return out.join("\n") + "\n";
 }
+
+// Claude チャットで読む（読み取り専用）スキル（2026-12-09 田中さん「組織の通信の許可に引っかからないウェブを読む道具で、合言葉入りの URL から kinbot の数字を読ませるスキルを作って。許可はもらった」）。
+//   チャットのスキルのコードは組織の通信許可で止まるので、Claude の「ウェブを読む」道具で、その人専用の読み取り URL（/r/<鍵>/…）を読ませる。
+//   読む道具だけ（書き換えはできない）・1人1つ・作り直すと前の URL は止まる・読んだ記録はサーバーに残る
+export function buildKinbotChatSkillZip({ base, key, who }) {
+  const u = `${base}/r/${key}`;
+  const md = `---
+name: kinbot-read
+description: ネオキャリアの kinbot・kincall・kinXs・SHOBO（MOCHICA の商談・MOCHICALL の架電）と Salesforce の最新の数字を読む。架電数・アポ・接続率・お断り理由・商談・議事録・導入企業などを分析するときに使う。読むだけで、書き換えはできない。
+---
+
+# kinbot を読む（Claude チャット用・読み取り専用）
+
+このスキルは、コードを動かさずに **ウェブを読む道具（web fetch / ウェブ取得）** で kinbot の最新の数字を読みます。
+
+## 使い方
+
+1. まず、次の URL をウェブを読む道具で開いて、使える道具と引数を見る。
+   ${u}/
+2. 道具は次の形の URL を開いて呼ぶ。引数はクエリ（?名前=値&…）で渡す。日付は YYYY-MM-DD。
+   ${u}/<つなぎ先>/<道具の名前>?引数=値
+   - つなぎ先：shobo（MOCHICA・MOCHICALL）、kincall（DOC の架電・アポ）、kinbot（DOC の商談・SF）、kinxs（DOC の導入企業）
+   - 例：${u}/shobo/mochicall_report?from=2026-12-01&to=2026-12-08&by=user
+   - 例：${u}/shobo/mochicall_call_logs?from=2026-12-08&to=2026-12-08&limit=300
+   - 例：${u}/kincall/list_call_stats?from=2026-12-01&to=2026-12-08
+3. 返ってくるのは JSON。数字はそのまま使い、自分で作らない。足りなければ別の道具・期間で読み直す。
+
+## 決まり
+
+- 読むだけ。書き換え・SF の更新・リストの変更はできない（頼まれたら、kinbot の画面か Claude Code でと伝える）。
+- この URL には ${who} さん専用の鍵が入っている。答えや作ったファイルに URL を書かない。人に渡さない。
+- ウェブを読む道具で「この URL は開けない」と断られたら、kinbot の 設定 → 連携 →「Claude チャットで読む」に出ている URL を、チャットに一度貼ってもらうよう頼む。
+- 鍵を止めたいときは、kinbot の同じ場所で「無効にする」を押す（作り直しても前の URL は使えなくなる）。
+`;
+  return makeZip([{ name: "kinbot-read/SKILL.md", data: md }]);
+}

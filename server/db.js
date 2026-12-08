@@ -650,6 +650,14 @@ export async function initDb() {
   await sq(`CREATE INDEX IF NOT EXISTS idx_oauth_tokens_refresh ON oauth_tokens(refresh_token);`);
   // Claude Code にスキルを入れるコマンドの番号（2026-12-08）。期限なし・1回きり・1人1つ（作り直すと前の番号は消える）。
   //   サーバーが入れ替わっても使えるよう DB に置く。番号そのものは持たず、ハッシュだけ持つ
+  // Claude チャットで読む（読み取り専用）の鍵（2026-12-09）。1人1つ・作り直すと前のは使えない。ハッシュだけ持つ
+  await sq(`CREATE TABLE IF NOT EXISTS cc_read_keys (
+      key_hash   TEXT PRIMARY KEY,
+      owner      TEXT NOT NULL,
+      is_admin   BOOLEAN DEFAULT false,
+      created_at TIMESTAMPTZ DEFAULT now(),
+      last_used  TIMESTAMPTZ
+    );`);
   await sq(`CREATE TABLE IF NOT EXISTS cc_skill_codes (
       code_hash  TEXT PRIMARY KEY,
       owner      TEXT NOT NULL,
@@ -16309,4 +16317,25 @@ export async function ccSkillCodeStatus(owner) {
   if (!pool) return null;
   const { rows } = await pool.query(`SELECT created_at FROM cc_skill_codes WHERE owner = $1`, [owner]);
   return rows[0] ? rows[0].created_at : null;
+}
+
+// ===== Claude チャットで読む（読み取り専用）の鍵（2026-12-09 田中さん：組織の許可をもらって作成）=====
+export async function ccReadKeySave(owner, isAdmin, key) {
+  if (!pool) throw new Error("データベースにつながっていません");
+  await pool.query(`DELETE FROM cc_read_keys WHERE owner = $1`, [owner]);
+  await pool.query(`INSERT INTO cc_read_keys (key_hash, owner, is_admin) VALUES ($1, $2, $3)`, [ccHash(key), owner, !!isAdmin]);
+}
+export async function ccReadKeyFind(key) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`UPDATE cc_read_keys SET last_used = now() WHERE key_hash = $1 RETURNING owner, is_admin`, [ccHash(key)]);
+  return rows[0] || null;
+}
+export async function ccReadKeyStatus(owner) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT created_at, last_used FROM cc_read_keys WHERE owner = $1`, [owner]);
+  return rows[0] || null;
+}
+export async function ccReadKeyDelete(owner) {
+  if (!pool) return 0;
+  const r = await pool.query(`DELETE FROM cc_read_keys WHERE owner = $1`, [owner]); return r.rowCount;
 }

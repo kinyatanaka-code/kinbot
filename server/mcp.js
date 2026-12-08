@@ -891,6 +891,8 @@ export function mountMcpEndpoint(app, path, { tools, serverInfo, call }) {
   app.get(path, (req, res) => res.status(200).json({ name: serverInfo.name, protocol: "mcp", transport: "streamable-http" }));
 }
 // Expressにマウントする関数
+// Claude チャットで読む（/r/…）から、道具の一覧を引くため（2026-12-09）
+export function mcpToolsOf(server) { return server === "kincall" ? CALL_TOOLS : TOOLS; }
 export function mountMcpServer(app) {
   const KINCALL_INFO = { name: "kincall", version: "1.0.0" };
   // 1つのMCPエンドポイントを作る（tools＝出すツール、serverInfo＝名前）

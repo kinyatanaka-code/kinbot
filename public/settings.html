@@ -46,7 +46,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261208t" />
+    <link rel="stylesheet" href="style.css?v=20261209a" />
   </head>
   <body>
     <div class="app">
@@ -670,6 +670,23 @@
               <p class="note">ダウンロードし直すと、前の zip の合言葉は使えなくなります（入れ直してください）。合言葉の期限は180日です。</p>
             </div>
 
+            <div class="set-card" id="crSkillCard">
+              <h3>Claude チャットで読む（読み取り専用スキル）</h3>
+              <p class="note">組織の設定で、Claude のチャットのコネクタやスキルの通信が止められている人向けです。Claude の「ウェブを読む」道具で、あなた専用の URL から kinbot・kincall・kinXs・SHOBO の最新の数字を読みます。<b>読むだけ</b>で、書き換えはできません。</p>
+              <div class="apidoc-h">入れ方</div>
+              <ol class="cc-steps">
+                <li>下の「スキルをダウンロード」を押す（kinbot-read-skill.zip）</li>
+                <li>Claude の 設定 → 機能 → スキル で、その zip をアップロードしてオンにする</li>
+                <li>チャットで「kinbot で昨日の MOCHICALL のコール数を人別に出して」のように頼む</li>
+              </ol>
+              <div class="skill-row"><button class="btn primary" id="crSkillDl" type="button">スキルをダウンロード</button><button class="btn" id="crSkillOff" type="button" hidden>無効にする</button><span class="note" id="crSkillSt"></span></div>
+              <div id="crSkillUrl" hidden>
+                <div class="apidoc-h">あなた専用の URL（Claude に「開けない」と言われたら、チャットに一度貼る）</div>
+                <div class="cc-cmd"><code id="crSkillUrlT"></code><button class="btn ghost" type="button" id="crSkillCopy">コピー</button></div>
+              </div>
+              <p class="note">URL にはあなた専用の鍵が入っています。人に渡さないでください。ダウンロードし直すか「無効にする」を押すと、前の URL は使えなくなります。読んだ記録は kinbot に残ります。</p>
+            </div>
+
             <div class="set-card" id="ccSkillCard">
               <h3>Claude Code でつなぐ（スキル）</h3>
               <p class="note">Claude Code（ターミナルやデスクトップの Claude Code）に、上と同じスキルを入れます。Claude Code はあなたのパソコンから通信するので、<b>組織の通信の許可がなくても動きます</b>。合言葉はコマンドにも画面にも出ず、実行したときにパソコンへ直接書き込みます。</p>
@@ -1119,8 +1136,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261208t"></script>
-      <script src="nav.js?v=20261208t"></script>
+    <script src="settings.js?v=20261209a"></script>
+      <script src="nav.js?v=20261209a"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
