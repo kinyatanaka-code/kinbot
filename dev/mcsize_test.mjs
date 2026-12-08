@@ -37,6 +37,9 @@ assert.equal(pickEmp([{ url: "https://a.example.jp/x", title: "ルノン株式�
 // 検索先に止められた（null）ときは「調べられなかった」（blocked）。0件はふつうの「見つからない」
 const blk = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => null, gbiz: null, mynaviNow: false, site: async () => null });
 assert.equal(blk.blocked, true);
+// gBizINFO で従業員数が取れて、検索は止められた → 見つかった値は残し、採用人数はあとで調べ直す（partial）
+const part = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => null, gbiz: async () => ({ employee_number: "231", corporate_number: "1" }), mynaviNow: false, site: async () => null });
+assert.equal(part.emp.n, 231); assert.equal(part.blocked, false); assert.equal(part.partial, true);
 const zero = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => [], gbiz: null, mynaviNow: false, site: async () => null });
 assert.equal(zero.blocked, false);
 // 夜の処理ではマイナビの企業ページは読まず、番号だけ返す（別の列で2分に1社ずつ読む）

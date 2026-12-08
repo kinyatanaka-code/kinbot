@@ -173,10 +173,17 @@ let _sNext = 0;
 async function gap() { const w = Math.max(0, _sNext - Date.now()); _sNext = Math.max(Date.now(), _sNext) + SEARCH_GAP_MS; if (w) await new Promise((r) => setTimeout(r, w)); }
 //     Yahoo に断られた（429 など）ときは、Bing だけでは決めない：Bing は日本語の社名を「株式会社」だけで探すことがあり、
 //     その結果で「見つからない」と保存すると誤りになるため（2026-12-08 の試しで、5社とも Wikipedia の「株式会社」の記事が返った）
+//     断られたら15分は Yahoo に当てない（429＝「多すぎるので待って」の合図を守る）。その間も gBizINFO の道は進める
+let _restUntil = 0;
+//   gBizINFO（国の API）にも続けて当てすぎないよう、1社ごとに0.5秒あける（検索が休みのあいだは gBizINFO だけで次々に進むため）
+let _gNext = 0;
+async function gbizGap() { const w = Math.max(0, _gNext - Date.now()); _gNext = Math.max(Date.now(), _gNext) + 500; if (w) await new Promise((r) => setTimeout(r, w)); }
+export const searchResting = () => Date.now() < _restUntil;
 async function bothSearch(q, n, name) {
+  if (searchResting()) return null;
   await gap();
   const y = await searchOn("yahoo", q, n);
-  if (y == null) return null;
+  if (y == null) { _restUntil = Date.now() + 15 * 60e3; return null; }
   if (sameCompany(y, name).length >= 2) return y.map((x) => ({ ...x, by: "yahoo" }));
   const b = await searchOn("bing", q, n);
   return [...(y || []).map((x) => ({ ...x, by: "yahoo" })), ...(b || []).map((x) => ({ ...x, by: "bing" }))];
@@ -215,6 +222,7 @@ export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, 
   // ② gBizINFO
   if (!emp && gbiz) {
     tried.push("gBizINFO");
+    await gbizGap();
     const g = await gbiz(name).catch(() => null);
     const n = g && toInt(g.employee_number || String(g.employees || "").replace(/名$/, ""));
     if (n) emp = { n, src: "gBizINFO（国の法人情報）", url: g.corporate_number ? `https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}` : "https://info.gbiz.go.jp/" };
@@ -275,7 +283,10 @@ export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, 
   const empOut = emp ? { ...emp, text: emp.text || `${emp.n}名` } : null;
   const hiresOut = hires ? { ...hires, text: hires.text || `${hires.n}名（${[hires.year, hires.kind].filter(Boolean).join(" ")}・${hires.src}）` } : null;
   //   blocked＝聞いた検索がすべて止められた（見つからないのではなく、調べられなかった）
-  return { emp: needEmp ? empOut : null, hires: needHires ? hiresOut : null, tried, mynaviId: mynavi ? mynavi.id : "", blocked: asked > 0 && blocked === asked && !empOut && !hiresOut };
+  //   partial＝検索の一部が止められた（足りない値は、検索が使えるときにもう一度調べる）
+  if (blocked) tried.push("検索に止められた（あとで調べ直す）");
+  return { emp: needEmp ? empOut : null, hires: needHires ? hiresOut : null, tried, mynaviId: mynavi ? mynavi.id : "",
+    blocked: asked > 0 && blocked === asked && !empOut && !hiresOut, partial: blocked > 0 && ((needEmp && !empOut) || (needHires && !hiresOut)) };
 }
 
 // ───── 保存と、ICP が読む場所への写し ─────
@@ -295,7 +306,8 @@ export async function ensureSize() {
 export async function saveSize(ckey, company, r, { by = "" } = {}) {
   await ensureSize();
   const e = r.emp, h = r.hires, found = !!(e || h);
-  const next = new Date(Date.now() + (found ? 90 : 30) * 86400e3);
+  //   次に調べ直す時刻：検索に止められて調べ切れていない → 6時間後／見つかった → 90日後／どの道でも見つからない → 30日後
+  const next = new Date(Date.now() + (r.blocked || r.partial ? 0.25 : found ? 90 : 30) * 86400e3);
   await P().query(`INSERT INTO mc_size (ckey, company, emp, emp_text, emp_src, emp_url, emp_at, hires, hires_text, hires_year, hires_kind, hires_src, hires_url, hires_at, tried, tries, v, at, next_at)
     VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $3::int IS NOT NULL THEN now() END,$7,$8,$9,$10,$11,$12,CASE WHEN $7::int IS NOT NULL THEN now() END,$13,1,$14,now(),$15)
     ON CONFLICT (ckey) DO UPDATE SET company=$2,
@@ -402,8 +414,9 @@ async function one(t) {
   try { out = await Promise.race([researchSize(t, { mynaviNow: false }), cap]); }
   catch (e) { out = { emp: null, hires: null, tried: [`打ち切り（${String(e.message).slice(0, 60)}）`] }; }
   finally { clearTimeout(tm); }
-  //   検索先に止められたときは保存しない（「見つからない」にすると30日調べなくなる）。15分休んでから、同じ会社をまた選ぶ
-  if (out.blocked) { _night.blocked++; _pauseUntil = Date.now() + 15 * 60e3; console.error("[mcsize] 検索先に止められたので15分休みます", t.company); return; }
+  //   検索先に止められて何も分からなかった会社は「見つからない」にせず、6時間後に調べ直す印で残す（saveSize の next_at）。
+  //   検索が休みのあいだも gBizINFO の道は進めるので、ここでは止まらない
+  if (out.blocked) _night.blocked++;
   out.pri = t.pri;
   //   DB にもうあった値（マイナビの会社データ・Web 調べ）は、通信せずに見つかった値として残す
   if (!out.emp && t.pre && t.pre.emp) out.emp = { ...t.pre.emp, text: `${t.pre.emp.n}名` };
@@ -411,7 +424,7 @@ async function one(t) {
   if (out.emp && out.emp.n < 0) out.emp = null;
   if (out.hires && out.hires.n < 0) out.hires = null;
   await saveSize(t.ckey, t.company, out, { by: "auto" });
-  _night.done++; if (out.emp) _night.emp++; if (out.hires) _night.hires++; if (!out.emp && !out.hires) _night.none++;
+  _night.done++; if (out.emp) _night.emp++; if (out.hires) _night.hires++; if (!out.emp && !out.hires && !out.blocked) _night.none++;
   _last = { company: t.company, at: new Date().toISOString(), emp: out.emp ? out.emp.n : null, hires: out.hires ? out.hires.n : null };
 }
 export async function sizePump() {
@@ -455,7 +468,7 @@ async function mynaviLane() {
   finally { _mRunning = false; }
 }
 regNightJob("size", "従業員数・採用人数の調べ（出どころ付き）", () => ({ running: _running > 0 || _mRunning,
-  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて休んだ ${_night.blocked}回）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}` }));
+  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて調べ直し待ち ${_night.blocked}社${searchResting() ? "・いま検索は休み中" : ""}）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}` }));
 let _started = false;
 export function startSize() {
   if (_started || killed()) return; _started = true;
