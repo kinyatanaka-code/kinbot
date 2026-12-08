@@ -7985,7 +7985,7 @@ function nmManyPill(x) {
 //   一目でわかるように、割合を大きく・色付きで（50%以上 赤・30%以上 オレンジ・それ未満 緑）。アポ率の行と同じ形（2026-12-08 田中さん「わかりやすく」）
 function nmManyLine(n, d, title) {
   const p = Math.round((n / d) * 100), col = p >= 50 ? "#c0392b" : p >= 30 ? "#c77700" : "#0d5b47", bg = p >= 50 ? "#fdecec" : p >= 30 ? "#fdf3e2" : "#e8f6f0";
-  return `<div class="nm-many" title="${esc(title)}" style="margin-top:4px;padding:3px 8px;border-radius:8px;background:${bg};font-size:12px;color:#3d544b;display:flex;align-items:baseline;gap:6px">4回以上架電 <b style="color:${col};font-size:16px">${p}%</b><span style="font-size:11px;color:#6b857b">${n.toLocaleString()}/${d.toLocaleString()}件</span></div>`;
+  return `<div class="nm-many" title="${esc(title)}" style="margin-top:4px;padding:3px 8px;border-radius:8px;background:${bg};font-size:12px;color:#3d544b;display:flex;align-items:baseline;gap:6px;white-space:nowrap">4回以上 <b style="color:${col};font-size:16px">${p}%</b><span style="font-size:11px;color:#6b857b">${n.toLocaleString()}/${d.toLocaleString()}件</span></div>`;
 }
 function nmRatePill(o, title) {
   if (!o || !o.calls) return `<span class="nm-rate none" title="${esc(title || "アポ率（直近3か月）")}">アポ率 —</span>`;
