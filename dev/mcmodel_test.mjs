@@ -1,0 +1,100 @@
+// 値オブジェクト（server/mcmodel_*.js）の試験。DB・通信なし。node dev/mcmodel_test.mjs
+// 「今の関数と同じ結果」を守るため、下の legacy* は元の実装を写した固定の見本（元を直しても、この見本は変えない）。
+import assert from "node:assert/strict";
+import { JstDate, jstYmd } from "../server/mcmodel_jst.js";
+import { OwnerName, NONE_KEY } from "../server/mcmodel_owner.js";
+import { RowKey } from "../server/mcmodel_rowkey.js";
+import { PhoneNumber, phoneKeyOf, phoneTail10 } from "../server/mcmodel_phone.js";
+import { CompanyName, companyKeyOf } from "../server/mcmodel_company.js";
+import { Temperature, hotLabel } from "../server/mcmodel_temperature.js";
+import { hireBand, empBand, empSmall99 } from "../server/mcmodel_band.js";
+import { McStage } from "../server/mcmodel_stage.js";
+import { LeadSource, BLANK_SOURCE_LABEL } from "../server/mcmodel_leadsource.js";
+
+let n = 0, ng = 0;
+const t = (name, fn) => { n++; try { fn(); } catch (e) { ng++; console.log("NG", name, "\n   ", e.message.split("\n")[0]); } };
+
+// ---- 元の実装（見本） ----
+const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+const legacyPhoneKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };           // mccall.js:470
+const legacyTail10Mql = (v) => { let d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d.slice(-10) : ""; }; // mcmql.js:101
+const legacyTel10Cuts = (v) => { const d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (d.length < 10) return ""; const t = d.slice(-10); return /^(\d)\1+$/.test(t) ? "" : t; };   // mccuts.js:267
+const legacyCompanyKey = (name) => String(name || "").normalize("NFKC").toLowerCase()
+  .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, "")
+  .replace(/[\s・,.、。'"「」()（）\-ー‐]/g, "");                                                                                              // mccall.js:458
+
+const PHONES = ["03-1234-5678", "０３－１２３４－５６７８", "+81 3 1234 5678", "+81-90-1234-5678", "090-1234-5678", "0120-123-456", "0800123456", "123", "", null, undefined,
+  "0000000000", "1111111111", "03 (1234) 5678 内線12", "81312345678", "8101234567", "abc", "０９０１２３４５６７８"];
+const NAMES = ["株式会社テスト", "テスト（株）", "(株)テスト", "㈱テスト", "ﾃｽﾄ株式会社", "Ａｂｃ　Ｃｏ．", "有限会社 山田・商店", "合同会社A", "社会福祉法人あおぞら", "一般社団法人ねこ", "A", "株式会社", "", null, "ＮＴＴ-データ", "コーヒー　ショップ", "  株式会社  テスト  "];
+
+t("PhoneNumber.key は今の phoneKey と全入力で同じ", () => { for (const p of PHONES) assert.equal(phoneKeyOf(p), legacyPhoneKey(p), `入力 ${p}`); });
+t("PhoneNumber.tail10 は mcmql の tail10 と同じ（同一数字の繰り返しだけ空）", () => {
+  for (const p of PHONES) { const a = phoneTail10(p), b = legacyTail10Mql(p); const rep = /^(\d)\1+$/.test(b || "x"); assert.equal(a, rep ? "" : b, `入力 ${p}`); }
+});
+t("PhoneNumber.tail10 は mccuts の tel10 と、10 桁以上では同じ（違うのは +81 形式だけ＝今回の統一で直る所）", () => { for (const p of PHONES) if (digits(p).length >= 10 && !/^81/.test(digits(p))) assert.equal(phoneTail10(p), legacyTel10Cuts(p), `入力 ${p}`); });
+t("PhoneNumber の基本", () => {
+  assert.equal(PhoneNumber.parse("+81 90-1234-5678").digits, "09012345678");
+  assert.equal(PhoneNumber.parse("123").isValid, false);
+  assert.equal(PhoneNumber.parse(null), PhoneNumber.NONE);
+  assert.equal(PhoneNumber.parse("0120-123-456").isFree, true);
+  assert.equal(PhoneNumber.parse("03-1234-5678").equals(PhoneNumber.parse("+81312345678")), true);
+  assert.equal(PhoneNumber.parse("").equals(PhoneNumber.parse("")), false);   // 空どうしは同じ番号ではない
+});
+
+t("CompanyName.key は今の companyKey と全入力で同じ", () => { for (const s of NAMES) assert.equal(companyKeyOf(s), legacyCompanyKey(s), `入力 ${s}`); });
+t("CompanyName の基本", () => {
+  assert.equal(CompanyName.of("株式会社テスト").same("テスト（株）"), true);
+  assert.equal(CompanyName.of("A").isUsable, false);          // 2 文字未満は鍵にしない
+  assert.equal(CompanyName.of("A").same("A"), false);
+  assert.equal(CompanyName.of(null).key, "");
+});
+
+t("JstDate", () => {
+  assert.equal(jstYmd(Date.parse("2026-12-09T15:30:00Z")), "2026-12-10");     // UTC 15:30 は JST では翌日
+  assert.equal(jstYmd(Date.parse("2026-12-09T14:59:59Z")), "2026-12-09");
+  assert.equal(jstYmd("読めない"), "");                                          // 0 にしない
+  assert.equal(jstYmd(null), "");
+  assert.equal(JstDate.fromMs(new Date("2026-01-01T00:00:00Z")).ymd, "2026-01-01");
+});
+t("OwnerName", () => {
+  assert.equal(OwnerName.of(NONE_KEY).isNone, true);
+  assert.equal(OwnerName.of("").isNone, true);
+  assert.equal(OwnerName.of(null).isNone, true);
+  assert.equal(OwnerName.of("山田 太郎").same("山田　太郎"), true);          // 全角空白も同じ人
+  assert.equal(OwnerName.of("Ａ").same("a"), true);
+  assert.equal(OwnerName.NONE.same(OwnerName.NONE), false);                  // 未割り振りどうしは同じ人ではない
+});
+t("RowKey は '|' が入っても往復できる", () => {
+  for (const [l, k] of [["l1", "r1"], ["l|x", "r|y"], ["a%b", "c%7Cd"], ["l", "12"]]) {
+    const r = RowKey.parse(RowKey.of(l, k).toString());
+    assert.equal(r.listKey, l); assert.equal(r.rowKey, k);
+  }
+  assert.equal(RowKey.of("", "x"), null); assert.equal(RowKey.parse("nobar"), null);
+});
+t("Temperature は今の 3/2/他 と同じ。NULL は未判定", () => {
+  const legacy = (hot) => { const h = Number(hot) || 0; return h >= 3 ? "ホット" : h === 2 ? "ウォーム" : "コールド"; };    // mcflow.js:111 ほか
+  for (const h of [3, 4, 2, 1, 0, null, undefined, "", "3", "2", "x", NaN, -1]) assert.equal(hotLabel(h), legacy(h), `入力 ${h}`);
+  assert.equal(Temperature.of(null).isJudged, false);
+  assert.equal(Temperature.of(0).isJudged, true);
+  assert.equal(Temperature.of(3).cls, "hot");
+});
+t("帯", () => {
+  assert.equal(hireBand(2), "1〜2名"); assert.equal(hireBand(51), "51名以上"); assert.equal(hireBand(0), null);
+  assert.equal(empBand("120名"), "100〜299人"); assert.equal(empBand("50～100人未満"), "30〜99人"); assert.equal(empBand("～20人未満"), "1〜29人"); assert.equal(empBand("不明"), null);
+  assert.equal(empSmall99("99名"), true); assert.equal(empSmall99("100名"), false); assert.equal(empSmall99("50名以上"), null); assert.equal(empSmall99("～50人未満"), true); assert.equal(empSmall99(""), null);
+});
+t("McStage", () => {
+  assert.equal(McStage.parse("01：新規").isKakeru, true);
+  assert.equal(McStage.parse("LS:99 アーカイブ").isArchive, true);
+  assert.equal(McStage.parse("リサイクル").isRecycle, true);
+  assert.equal(McStage.parse("独自の値"), McStage.UNKNOWN);
+  assert.equal(McStage.parse("05：コンバート").isKakeru, false);
+});
+t("LeadSource", () => {
+  assert.equal(LeadSource.of("なし").label, BLANK_SOURCE_LABEL);
+  assert.equal(LeadSource.of("").isBlank, true);
+  assert.equal(LeadSource.of(" Ｂｏｘｉｌ ").value, "Boxil");
+});
+
+console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
+process.exit(ng ? 1 : 0);
