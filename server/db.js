@@ -13983,11 +13983,11 @@ export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
 //   生リード＝取り込み1回ごとのまとまり（Bales・CSV・SF）。統合リード＝それを会社名の鍵・電話の末尾10けたで1件にまとめたもの。
 //   温度とステージは統合リードを分けたものなので、どちらも合計が統合リードと同じになる（同じ行の集まりを、重ならない条件で分ける）
 // 会社名の鍵（server/mcseg.js の ckeyOf と同じ形。db.js から mcseg.js を読むと読み込みが輪になるので、同じ式をここにも置く）
-const uniCkey = (name) => String(name || "").normalize("NFKC").toLowerCase()
-  .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, "")
-  .replace(/[\s・,.、。'"「」()（）\-ー‐]/g, "");
-// 電話の末尾10けた。0000000000 のような仮の番号で別の会社どうしがまとまらないよう、同じ数字だけのものは使わない
-const uniTel = (v) => { const d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (d.length < 10) return ""; const t = d.slice(-10); return /^(\d)\1+$/.test(t) ? "" : t; };
+//   （2026-12-10 mcmodel_company.js は何も読み込まないので輪にならない。会社名の入口に一本化。結果は前と同じ）
+const uniCkey = (name) => companyKeyOf(name);
+// 電話の末尾10けた（mcmodel_phone.js の PhoneNumber.tail10）。0000000000 のような仮の番号で別の会社どうしがまとまらないよう、同じ数字だけのものは使わない。
+//   2026-12-10 から +81 形式も 0 始まりにそろえ、9 桁の番号も対象にする（前は 10 桁以上だけ・+81 はそのまま末尾10けた）。まとまる向きにしか変わらないので、別の会社がまとまる心配は小さい
+const uniTel = (v) => phoneTail10(v);
 // ステージの段（下段）：ナーチャリング＝コネクト情報（獲得）・ジャッジ・営業フォロー・資料送付。MOCHICAユーザー・アプローチ禁止・対象外は
 //   いまのステージ別と同じくアーカイブに入れる。どれでもないもの（新規・担当者未接触など）は「そのほか」にして、合計を統合リードとそろえる。
 //   いまの BALES_STG.nurture（今日かけるリストやメンバー別で使っている）は変えず、この段だけコネクト情報も足す
@@ -14271,6 +14271,8 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
+import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
+import { phoneTail10 } from "./mcmodel_phone.js";
 import { modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を、管理者が直した値で重ねる（2026-11-30 prio）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
