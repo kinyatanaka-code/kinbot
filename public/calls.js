@@ -625,6 +625,7 @@ function fromBadge(x) {
   const mtg = x && x["直近商談"];
   if (mtg && mtg.day) parts.push(`<span class="kc-src-tag mtg" title="この会社は${mtg.kind === "これから商談" ? "これから商談があります" : "直近に商談しています"}（${esc(mtg.day)}）。今日かけるリードには入れていません">${mtg.kind === "これから商談" ? "商談予定" : "商談済み"} ${Number(String(mtg.day).slice(5, 7))}/${Number(String(mtg.day).slice(8, 10))}</span>`);
   if (/ジャッジ|営業フォロー/.test(`${(x && x["ステージ"]) || ""} ${(x && x["最終ステータス"]) || ""}`)) parts.push(`<span class="kc-src-tag nur" title="ジャッジ・営業フォローのリード">ナーチャリング</span>`);
+  if (x && x["今日の箱"]) parts.push(`<span class="kc-src-tag nur" style="background:#fdf3e2;color:#9a5b00" title="今日だけかけるリード（お休みの人のナーチャリングなど）。担当は元の人のままです">今日だけ</span>`);
   if (src && src !== "要確認") parts.push(`<span class="kc-src-tag ${fr}" title="どこから来たリードか（ソース）">${esc(src)}</span>`);
   const listShown = origin || (multi ? ln : "");
   // リストの移り変わり（どこからどこへ・いつ）。札に乗せると全部出る（2026-11-04）
