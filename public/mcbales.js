@@ -94,6 +94,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   //   名簿（メンバー別に出す人）も、空白だけ違う名前は最初の書き方だけ残す
   const memUniq = (names) => { const seen = new Set(); return (names || []).filter((nm) => { const k = memKey(nm); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
   let feeds = [], fday = "", wdiag = null, diag = null, lists = [], cur = null, q = "", fcol = "", fval = "", page = 0, poll = null, mtCos = null;
+  // メンバー別のカードにまとめた名前 → 元の書き方（「岩浪大己」→「岩浪大己」「岩浪 大己」）（2026-12-08 福井さん「メンバーの画面が今日かける200・かけるリスト300しか出ない」）。
+  //   カードは書き方の違う名前を1人に足しているのに、メンバーの画面は1つの書き方だけで数えていて、BALES の所有者の分（「岩浪 大己」）が抜けていた。
+  //   メンバーの画面の件数（かけるリスト・内訳・リードソース別）は、ここにある書き方を全部読んで足す
+  const memAka = new Map();
   // 画面の形：「リスト管理」の一覧（カード）→ 押すとそのリストの表（2026-11-22 田中さん：ホワイトボードの絵のとおり）
   //   home＝全てのリード・メンバー別・見張りのカード／list＝1つのリスト（メンバーのカードは、そのリストを所有者で絞ったもの）
   let mode = "home", memberF = "", members = null, memPick = null, srcF = "", stgF = "", stgHome = "", retStage = "", memHome = null, retMem = null;   // memHome：メンバーを押して開いた「リードソース別」の画面（{ name, blank }）。retMem：そこから表を開いたときの戻り先   // stgHome：ステージ別の箱を押して開いた「メンバーごと」の画面。retStage：そこから表を開いたときの戻り先   // stgF：ステージ別（nurture・recycle・archive）   // srcF：リードの出どころで絞ったリスト（2026-11-23）
@@ -557,6 +561,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const [d0r, d2r, cs, ros] = await Promise.all([vq(""), vq("nurture"), csP, rosP]); members = await memP;
     const nz = (x) => String(x || "").replace(/\s/g, ""), canon = (v) => { if (!v) return v; const z = nz(v), c = ros.filter((r) => nz(r).startsWith(z)); return c.length === 1 ? c[0] : v; };
     const mergeItems = (items, keys) => { const mp = new Map(); for (const it of items || []) { const k = canon(it.v), c = mp.get(k) || { v: k }; for (const f of keys) c[f] = (c[f] || 0) + Number(it[f] || 0); mp.set(k, c); } return [...mp.values()]; };
+    //   まとめる前の書き方を控える（メンバーの画面で、同じ書き方を全部読んで足すため）
+    memAka.clear();
+    for (const it of [...(d0r.items || []), ...(d2r.items || []), ...((cs && cs.items) || [])]) { if (!it.v) continue; const k = canon(it.v); if (!memAka.has(k)) memAka.set(k, new Set([k])); memAka.get(k).add(it.v); }
     const NK = ["n", "apo", "called", "conn", "hot", "warm", "cold"];
     const d0 = { ...d0r, items: mergeItems(d0r.items, NK) }, d2 = { ...d2r, items: mergeItems(d2r.items, ["n"]) };
     if (cs) cs.items = mergeItems(cs.items, ["call", "can", "apo", "called", "conn", "oth"]);
@@ -680,7 +687,15 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       if (!seizeAdmin || !szb.isConnected) return; szb.hidden = false;
       szb.onclick = () => seizeSheet({ member: mh.name }, () => { if (root.isConnected && mode === "member" && memHome === mh) memberView(root); }); });
     if (!m0 || !oc) return;
-    let it = []; try { it = (await api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/sources?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`)).items || []; } catch {}
+    //   この人の名前の書き方を全部（メンバー別のカードと同じ集まりで数えるため：memAka）。書き方ごとに読んで、件数を足す
+    const akaSet = mh.blank ? null : memAka.get(mh.name) || [...memAka.entries()].find(([k]) => k.replace(/\s/g, "") === String(mh.name).replace(/\s/g, ""))?.[1];
+    const akas = mh.blank ? [""] : [...new Set([mh.name, ...(akaSet || [])])];
+    const whoQ = (nm) => (mh.blank ? "blank=1" : `val=${encodeURIComponent(nm)}`);
+    const sumNum = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) if (typeof v === "number") o[k] = (typeof o[k] === "number" ? o[k] : 0) + v; else if (!(k in o)) o[k] = v; return o; };
+    let it = []; try {
+      const parts = await Promise.all(akas.map((nm) => api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/sources?col=${encodeURIComponent(oc)}&${whoQ(nm)}`).then((x) => x.items || [])));
+      const mp = new Map(); for (const x of parts.flat()) mp.set(x.v, mp.has(x.v) ? sumNum(mp.get(x.v), x) : { ...x });
+      it = [...mp.values()].sort((a, b) => (b.n || 0) - (a.n || 0)); } catch {}
     const box = root.querySelector("[data-msrc]"); if (!box || !root.isConnected || mode !== "member") return;
     // 先頭に「全部」（その人の全リード）。件数は各リードソースの重なりを含まないよう、全部のカードは別に足し上げない（出どころが複数あるリードがあるため）
     // 1枚の「SFリードソース」カードにまとめ、1行ずつ：リードソース・残りの架け先・ナーチャリング・リストアポ率（2026-11-23 田中さん「1枚目みたいにまとめて、ナーチャリングの数は出して」）
@@ -693,7 +708,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <small>押すとその人のそのリードソースの表・リストアポ率・接続率・接続→アポにマウスを乗せるとアポ／接続／架電の件数</small></div>` : '<div class="mc-note">この人のリードがありません。</div>';
     // 上に「かけるリスト・ナーチャリング・リサイクル・アーカイブ」のカード（その人のリードで）（2026-11-23 田中さん）。押すとその表
     const sb = root.querySelector("[data-mstg]");
-    api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/stages?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`).then((d) => {
+    Promise.all(akas.map((nm) => api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/stages?col=${encodeURIComponent(oc)}&${whoQ(nm)}`))).then((ds) => ds.reduce((a, b) => sumNum(a, b), {})).then((d) => {
       if (!sb || !root.isConnected || mode !== "member") return;
       // ホット・ウォーム・コールドのカード（その人のリードで）。押すとその人のそのホット度の表
       const hb = root.querySelector("[data-mhot]");
