@@ -83,6 +83,16 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     return out.slice(0, 6);
   };
   const coNorm = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|一般社団法人|一般財団法人|社会福祉法人|医療法人|学校法人|\(株\)|㈱|（株）|\s/g, "").toLowerCase();
+  // 同じ人のカードは1枚だけ（2026-12-08 福井さん「ドッペルゲンガー。仕組みとして2つ作れないように」）。
+  //   Bales の所有者・名簿・kinbot の担当で、同じ人が「岩浪 大己」「岩浪大己」のように空白の有る無しだけ違って入っている。
+  //   カードを作る前に、空白を取った名前が同じものは1つにまとめ、件数・率は足す（どの画面のメンバーのカードもこれを通す）
+  const memKey = (s) => String(s ?? "").replace(/\s/g, "");
+  const memMerge = (items) => { const mp = new Map();
+    for (const it of items || []) { const k = memKey(it.v), c = mp.get(k); if (!c) { mp.set(k, { ...it }); continue; }
+      for (const [f, x] of Object.entries(it)) if (f !== "v" && typeof x === "number") c[f] = (Number(c[f]) || 0) + x; }
+    return [...mp.values()]; };
+  //   名簿（メンバー別に出す人）も、空白だけ違う名前は最初の書き方だけ残す
+  const memUniq = (names) => { const seen = new Set(); return (names || []).filter((nm) => { const k = memKey(nm); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
   let feeds = [], fday = "", wdiag = null, diag = null, lists = [], cur = null, q = "", fcol = "", fval = "", page = 0, poll = null, mtCos = null;
   // 画面の形：「リスト管理」の一覧（カード）→ 押すとそのリストの表（2026-11-22 田中さん：ホワイトボードの絵のとおり）
   //   home＝全てのリード・メンバー別・見張りのカード／list＝1つのリスト（メンバーのカードは、そのリストを所有者で絞ったもの）
@@ -564,7 +574,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const nur = new Map((d2.items || []).map((v) => [v.v, v.n])); nur.set("", d2.blank || 0);
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
-    const shown0 = Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => v.v === canon(nm)) || { v: canon(nm), n: 0 }) : vals;
+    // 同じ人のカードは1枚だけ（2026-12-08 福井さん「また ドッペルゲンガー。仕組みとして2つ作れないように」）：
+    //   名簿に「足立」と「足立瞬弥」のように同じ人が2通りで入っていると、どちらも「足立 瞬弥」に寄せられて2枚になっていた。
+    //   寄せたあとの名前（空白を取ったもの）で重なりを落とす。名簿の保存・読み出しでも空白だけ違う名前は1つにしている（server/index.js mcMemberList）
+    const seenM = new Set(), onceM = (v) => { const kk = nz(v.v); if (seenM.has(kk)) return false; seenM.add(kk); return true; };
+    const shown0 = (Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => nz(v.v) === nz(canon(nm))) || { v: canon(nm), n: 0 }) : vals).filter(onceM);
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
     box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span><span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>${v.v ? `<small class="bl-lc-usable" data-usable="${esc(v.v)}" style="color:#0d5b47;font-weight:600">今日かけられる …</small>` : ""}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
@@ -627,7 +641,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     })();
     // メンバーのカードを押すと、その人のリードソース別のカード（2026-11-23 田中さん）
     box.querySelectorAll("[data-mem]").forEach((el) => { const go = () => { mode = "member"; memHome = { name: el.dataset.mem, blank: !el.dataset.mem }; openList(); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
-    box.querySelectorAll("[data-mx]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); members = (members || []).filter((x) => x !== b.dataset.mx); try { await api("/api/mochica/bales/members", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ members }) }); } catch {} home(root); }));
+    box.querySelectorAll("[data-mx]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); members = (members || []).filter((x) => nz(canon(x)) !== nz(b.dataset.mx)); /* 同じ人の別の書き方もまとめて外す（残すと、外したのにカードが残る） */ try { await api("/api/mochica/bales/members", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ members }) }); } catch {} home(root); }));
     // 「メンバー追加」：所有者のなかから、カードにする人を選ぶ（2026-11-22 田中さん「メンバー追加にしてほしい」）
     // 「メンバー追加」のボタンは外した（2026-12-06 オーナー決定「使われない機能の引き算」。メンバーはメンバー管理で足す）。
     //   ボタンが無いので下は動かない。戻すときは、メンバー別の見出しの右にボタン（data-addmem）を足せばよい
@@ -796,7 +810,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     let names = Array.isArray(members) && members.length ? members : [];
     if (!names.length) { const m0 = mainList(), oc = ownerCol(m0); if (m0 && oc) { try { names = ((await api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/values?col=${encodeURIComponent(oc)}`)).items || []).map((o) => o.v); } catch {} } }
-    names = names.filter((v) => v && v !== "-");
+    names = memUniq(names.filter((v) => v && v !== "-"));   // 同じ人を2回並べない（2026-12-08）
     if (!names.length) { alert("追加できる人がいません。リスト管理の「メンバー追加」で選んでください。"); return; }
     const n = selRows.size, items = [...selRows].map(pairOf);
     // メンバーの画面から開いた表なら、その人を先に選んでおく
@@ -844,7 +858,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-stmem]"); if (!box || !root.isConnected || mode !== "stage") return;
     // メンバー別で選んだ人がいればその人たち（0件でも出す）、いなければ件数のある人全員
-    const shown = Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }) : vals;
+    //   同じ人は1枚だけ（2026-12-08 福井さん「ドッペルゲンガー」）：空白だけ違う名前はまとめて件数を足す（memMerge）
+    vals = memMerge(vals);
+    const shown = Array.isArray(members) && members.length ? memUniq(members).map((nm) => vals.find((v) => memKey(v.v) === memKey(nm)) || { v: nm, n: 0 }) : vals;
     box.innerHTML = `<button type="button" class="bl-lc main stg ${esc(stgHome)}" data-stall><b>全員</b><span class="n">${tot.toLocaleString()}<small>件</small></span>${rate3(...tApo)}<small>${esc(m0.name || "")} から</small></button>`
       + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem stg ${esc(stgHome)}" data-stm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${rate3(v.apo, v.called, v.conn)}<small>${esc(st[1])}</small></button>`).join("")
         : `<div class="mc-note">${oc ? "このステージのリードを持っているメンバーがいません。" : "リストに「所有者」の列が無いので、メンバーに分けられません。"}</div>`)
@@ -890,8 +906,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-mvmem]"); if (!box || !root.isConnected || mode !== "mview" || mvHome !== mv) return;
     // メンバー別で選んだ人（0件でも出す）＋その人たち以外で件数のある人（合計が全員とそろうように。ステージ別は選んだ人だけ）
-    const vals = d.items || [], roster = Array.isArray(members) && members.length ? members : [];
-    const shown = [...roster.map((nm) => vals.find((v) => v.v === nm) || { v: nm, n: 0 }), ...vals.filter((v) => !roster.includes(v.v))];
+    //   同じ人は1枚だけ（2026-12-08 福井さん「ドッペルゲンガー」）：空白だけ違う名前はまとめて件数を足す（memMerge）
+    const vals = memMerge(d.items || []), roster = memUniq(Array.isArray(members) && members.length ? members : []), rk = new Set(roster.map(memKey));
+    const shown = [...roster.map((nm) => vals.find((v) => memKey(v.v) === memKey(nm)) || { v: nm, n: 0 }), ...vals.filter((v) => !rk.has(memKey(v.v)))];
     const tot = grp ? d.bales || {} : d.total || {}, bl = d.blank || {};
     const lbl = grp ? "グループ" : H ? H[1] : "架けるリスト";
     const allNote = grp ? `グループ全体 ${Number(d.n || 0).toLocaleString()}件${Number(d.n || 0) > Number(tot.n || 0) ? `（リスト管理の行が無い ${(Number(d.n) - Number(tot.n || 0)).toLocaleString()}件は表に出ません）` : ""}` : `${base}から`;
