@@ -14165,6 +14165,9 @@ export const HOLD_N = 300, TODAY_N = Math.max(1, parseInt(process.env.MC_TODAY_N
 //   日中の補充：今日かけられる残りが TOPUP_LOW 件を切ったら、残りが TODAY_N 件になるまで足す。1人1日 TOPUP_MAX 回まで（暴走して配り切らないため）
 export const TOPUP_LOW = 60, TOPUP_MAX = 4;
 let _mcHoldInit = false;
+// 手持ちの上限の「強制」（超えた担当を外す・超える追加を断る）。2026-12-08 福井さん「上限撤回」で止めた。
+//   補充の目標（足りなければ300件まで配る）は HOLD_N のまま残す＝自動では300件を超えて配らない。戻すときは true
+export const HOLD_ENFORCE = false;
 async function ensureMcHold() {
   if (!pool || _mcHoldInit) return; _mcHoldInit = true;
   await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_hold (list_key TEXT, row_key TEXT, member TEXT, src TEXT, added_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`).catch(() => {});
@@ -14416,7 +14419,7 @@ export async function mcHoldCapAll({ dry = false, resume = false } = {}) {
   for (const v of vals) {
     const o = await mcOwnedAll(listKey, l.run_at, col, v).catch(() => null); if (!o) continue;
     const x = { name: v, total: o.rows.length, apo: o.apo };
-    if (!dry && o.rows.length > HOLD_N) Object.assign(x, await mcTodayLocked(() => mcTodayHold(listKey, l.run_at, col, v, jstDay(), rate, { capOnly: true })));
+    if (HOLD_ENFORCE && !dry && o.rows.length > HOLD_N) Object.assign(x, await mcTodayLocked(() => mcTodayHold(listKey, l.run_at, col, v, jstDay(), rate, { capOnly: true })));
     out.push(x);
   }
   out.sort((a, b) => b.total - a.total);
@@ -14713,7 +14716,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   止めたいとき（mcHoldCapUndo で戻したとき）は設定 mcHoldCapOff で、前の切り方（手持ちだけ300件・担当は残す）に戻る
   const capOff = !!st.mcHoldCapOff;
   const owned = await mcOwnedAll(listKey, run_at, col, val).catch((e) => { console.warn("[mcToday] 担当の総数を数えられませんでした（担当は外しません）", e.message); return null; });
-  const capN = capOff ? HOLD_N : Math.max(0, HOLD_N - (owned ? owned.apo : 0));
+  const capN = !HOLD_ENFORCE ? Infinity : capOff ? HOLD_N : Math.max(0, HOLD_N - (owned ? owned.apo : 0));
   // 今日かけられない会社は300件の枠に数えない（2026-12-07 福井さん「今日かけられる会社が300件になるように、外れる会社は枠から出して補充で新しい会社を配って」）。
   //   なぜ：岩浪さんは手持ち312件のうち約219件が、断られて90日以内・飛ばした・次にかける日が先・検討時期待ちで今日の分に入れられず、
   //   その会社が枠を占めたまま補充が止まり、今日の分が93件で打ち止めになっていた（「残りの架け先300」なのに今日かけるリードが足りない）。
@@ -14751,7 +14754,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const grpOwned = owned ? owned.rows.filter((x) => grpIds.has(x.id)).length : 0;
   const freeOwned = owned ? owned.rows.filter((x) => freeIds.has(x.id)).length : 0;   // 今日かけられない会社も総数には数えない（上の freeIds）
   const excess = owned ? owned.rows.length - grpOwned - freeOwned - HOLD_N : 0;
-  if (!dry && owned && !capOff && excess > 0) {
+  if (HOLD_ENFORCE && !dry && owned && !capOff && excess > 0) {
     //   外す順：①かけられない会社（お断り・アーカイブ・MQL 外）→ ②手持ちに入れていない BALES の所有者のままの会社（見込みアポ・ホット度の低い順）→ ③手持ちからはみ出した会社（優先の低い順）
     const tr = new Map(trimmed.map((x, i) => [x.id, i]));
     const grp = (x) => (!x.cc || mqIds.has(x.id) ? 0 : tr.has(x.id) ? 2 : 1);
@@ -15159,7 +15162,7 @@ export async function mcBalesHandoff(items = [], member, { email = "", by = "", 
   const run = (await pool.query(`SELECT list_key FROM mochica_bales_lists WHERE list_key = ANY($1::text[]) AND status = 'running'`, [[...new Set(ls)]])).rows;
   if (run.length) throw new Error("取り込み中のリストの会社は追加できません。取り込みが終わってから追加してください");
   let over = 0, hold = null;
-  if (cap) {
+  if (cap && HOLD_ENFORCE) {
     const m0 = await mcBalesMainKey(), col0 = m0 ? await mcBalesMainCol(m0) : "";
     const i0 = col0 ? await mcHoldPeek(m0, col0, member).catch((e) => { console.warn("[mcBales] 手持ちを数えられませんでした（上限を見ずに追加します）", e.message); return null; }) : null;
     if (i0) {

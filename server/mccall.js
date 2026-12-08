@@ -15,7 +15,7 @@
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
-import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
+import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
@@ -2944,7 +2944,7 @@ export function registerMcCall(app, deps) {
         if (busyOther) return tally(o, "busy");   // ほかの人が開いている・今日の分でかけている：次の回にする
         if (takeOver && String(c.assigned_to || "").toLowerCase() !== u) {
           //   手持ちがいっぱい（HOLD_N 件）：担当は付けず（ほかの人の担当はそのまま）、トークのあるリストで待たせる。空きができた回に渡す
-          if ((hold.get(u) || 0) >= HOLD_N) {
+          if (HOLD_ENFORCE && (hold.get(u) || 0) >= HOLD_N) {
             if (needMove || !c.handover_at || c.handover_owner !== o) up.push({ id: c.id, a: c.assigned_to || null, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
             return tally(o, "full");
           }
@@ -2960,7 +2960,7 @@ export function registerMcCall(app, deps) {
         const [nAt, nWhy] = nextOf(r);
         if (!c) {
           //   新しく入れる分も、手持ちがいっぱいなら担当なしで入れて待たせる
-          const full = u && (hold.get(u) || 0) >= HOLD_N; if (u && !full) holdAdd(u, 1);
+          const full = HOLD_ENFORCE && u && (hold.get(u) || 0) >= HOLD_N; if (u && !full) holdAdd(u, 1);
           add.push({ r, o, u: full ? null : u, nAt, nWhy, i }); return tally(o, full ? "addFull" : "add");
         }
         rankOf.set(c.id, i);
@@ -2970,7 +2970,7 @@ export function registerMcCall(app, deps) {
       if (dry) {
         out.plan = { update: up.length, add: add.length };
         //   下見：引き継いだあとも上限を超える人（このあと優先の低い順に担当を外す）
-        const nm = await nameMap(); out.over = [...hold].filter(([, n]) => n > HOLD_N).map(([e, n]) => ({ name: nm.get(e) || e, hold: n, trim: n - HOLD_N }));
+        const nm = await nameMap(); out.over = [...hold].filter(([, n]) => HOLD_ENFORCE && n > HOLD_N).map(([e, n]) => ({ name: nm.get(e) || e, hold: n, trim: n - HOLD_N }));
         return out;
       }
       // 新しく入れる。同じ会社が別の形ですでに MOCHICALL にあって入れられないときは、そのリードを引き継ぐ（2026-11-25：1回目で40件中34件がこれだった）
@@ -3018,7 +3018,7 @@ export function registerMcCall(app, deps) {
       out.trimmed = [];
       const nm = await nameMap();
       for (const [e, n] of await mcHoldCounts()) {
-        if (n <= HOLD_N) continue;
+        if (!HOLD_ENFORCE || n <= HOLD_N) continue;
         const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
             WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
               AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4) AND NOT ${fuOverSql("c")}

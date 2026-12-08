@@ -21,7 +21,7 @@
 // SF に書き戻すのは今の決まりどおり：ヒアリングの項目（mcsffill.js の決まり。MCCALL_FILL_SF=0 で止まる）とステージだけ。
 //   まとめての直しは個人の評価（SF の項目を埋めた数＝mc_sf_fills）には数えない。
 // AI・有料のサービスは使わない。SF の呼び出しは、SF に書く項目を直したリード1件につき2回（今の値を読む・書く）。1回の CSV は5,000行まで。
-import { dbPool, mcBalesHandoff, mcHoldCapAll, mcOwnerIndexReset, normCompanyKey, HOLD_N, BALES_NONE } from "./db.js";
+import { dbPool, mcBalesHandoff, mcHoldCapAll, mcOwnerIndexReset, normCompanyKey, HOLD_N, HOLD_ENFORCE, BALES_NONE } from "./db.js";
 import { ASK, cleanAnswer, answerPatch, ensureFill } from "./mcfill.js";
 import { cleanHearing, mergeHearing } from "./mchearing.js";
 import { readInputs, planFills, pickedFields, FILL_SOQL_FIELDS } from "./mcsffill.js";
@@ -274,7 +274,7 @@ export function registerMcBulkFix(app, d) {
           const o = await resolveOwner(cv.v); if (o.err) { addErr(line, lead.company, `担当：${o.err}`); continue; }
           const bn = await nameFor(o.email, o.name);
           if (hk(cur.v) === hk(bn) || hk(cur.v) === hk(o.name)) { sum.same++; continue; }
-          if (hold && !lead.done) { const key = hk(bn); const n = (hold.get(key) || 0) + 1; if (n > HOLD_N) { addErr(line, lead.company, `担当：${o.name}さんの担当が ${HOLD_N} 件の上限を超えるので付けません`); continue; } hold.set(key, n); }
+          if (HOLD_ENFORCE && hold && !lead.done) { const key = hk(bn); const n = (hold.get(key) || 0) + 1; if (n > HOLD_N) { addErr(line, lead.company, `担当：${o.name}さんの担当が ${HOLD_N} 件の上限を超えるので付けません`); continue; } hold.set(key, n); }
           val = { v: o.email, name: o.name, bales: bn }; show = o.name;
         }
         if (cv.clear ? (Array.isArray(cur.v) ? !cur.v.length : cur.v === "" || cur.v == null) : (k !== "owner" && same(cur.v, val.v))) { sum.same++; continue; }
