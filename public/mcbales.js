@@ -1133,7 +1133,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 商談ありの数は、今の絞り込みの全件で数える（会社名だけ読む）
     (async () => { const el = box.querySelector("[data-mtn]"); if (!el || !coCol || !mtCos) return; try { let n = 0; for (let off = 0; ; off += 5000) { const a = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?offset=${off}&limit=5000`); n += a.rows.filter((d) => mtCos.get(coNorm(valOf(d, coCol.key)))).length; if (a.rows.length < 5000) break; } el.textContent = n.toLocaleString(); } catch { el.textContent = "—"; } })();
     headActs(l, csvQ);
-    cmHits(box, q);
+    cmHits(box, q, r.rows.map((d) => d.companyName));
     // 列の見出しの絞り込み：押すと選択肢が出る（2026-11-22 田中さん「列のところに絞り込みのボタンを」）
     box.querySelectorAll("[data-thf]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); thPop(b, b.dataset.thf); }));
     const hb2 = box.querySelector("[data-home2]"); if (hb2) hb2.addEventListener("click", () => goHome());
@@ -1170,24 +1170,29 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // SF と結びつける：サーバーで読んで書く（2万件で数分）。進み具合を見せて、終わったら読み直す
     if (sfPolling !== cur) { api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/sf-link`).then((j) => { if (j.job && j.job.running) sfPoll(cur); }).catch(() => {}); }
   }
-  // キャリミキのリストで当たった会社（2026-12-08 福井さん「ライク株式会社がキャリミキにあるのに出てこない」）。
-  //   リスト管理の表は SHOBO に取り込んだ行だけで、キャリミキのリストは MOCHICALL の中にしか無いため、探しても出てこなかった。
-  //   キャリミキの会社は MOCHICA の表には混ぜない決まり（2026-11-25）なので、表とは別の枠に出す。
-  //   探す先は架電画面の「探してかける」と同じ（/api/mccall/find・DB だけ）。ほかの人の会社は電話・担当者を伏せたまま返ってくる
-  async function cmHits(box, word) {
+  // MOCHICALL のリストにあるのに、この表に出ない会社（2026-12-08 福井さん「ライク株式会社がキャリミキにあるのに出てこない」）。
+  //   リスト管理の表は SHOBO に取り込んだ行だけ。MOCHICALL のリスト（元キャリミキなど）にしか無い会社や、
+  //   統合リードで電話・会社名がつながって別の会社の行にまとめられた会社は、探しても表に出てこなかった。
+  //   はじめはキャリミキのリストだけ探していたが、同じ日にキャリミキを MOCHICA に移した（商材を切り替えた）ので、商材を問わず探す。
+  //   表にもう出ている会社は、ここには重ねて出さない。探す先は架電画面の「探してかける」と同じ（/api/mccall/find・DB だけ）。
+  //   ほかの人の会社は電話・担当者を伏せたまま返ってくる
+  async function cmHits(box, word, shown) {
     const el = box.querySelector("[data-cmhit]"); const v = String(word || "").trim();
     if (!el || v.length < 2) return;
-    let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, prod: "careermixer" })}`); } catch { return; }   // 出せなくても表はそのまま使える
-    if (!el.isConnected || q !== word || !(j.items || []).length) return;
-    const it = j.items.slice(0, 10);
+    let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v })}`); } catch { return; }   // 出せなくても表はそのまま使える
+    if (!el.isConnected || q !== word) return;
+    const inTable = new Set((shown || []).map(coNorm).filter(Boolean));
+    const all = (j.items || []).filter((r) => !inTable.has(coNorm(r.company)));
+    if (!all.length) return;
+    const it = all.slice(0, 10);
     const who = (r) => (r.owner === "other" ? `${r.ownerName || "ほかの人"}さんの担当` : r.owner === "mine" ? "あなたの担当" : "担当なし");
     const st = (r) => (r.attempts ? `前回 ${r.outcome || "—"}` : "まだかけていない") + (r.done ? "・かけ終わり" : "");
     el.hidden = false;
     el.innerHTML = `<div class="mc-box" style="margin:8px 0;padding:10px 12px;border-left:3px solid #1d9e75">
-      <b style="color:#0d5b47">キャリミキのリストにある会社 ${Number(j.total || it.length).toLocaleString()}件</b>
-      <small class="mc-note" style="margin-left:6px">キャリミキは MOCHICA の表に混ぜないので、ここに分けて出しています。かけるときは架電画面のリスト選択でキャリミキのリストを選んでください。</small>
+      <b style="color:#0d5b47">MOCHICALL のリストにある会社 ${all.length.toLocaleString()}件</b>
+      <small class="mc-note" style="margin-left:6px">この表（リスト管理に取り込んだ行）には出ていない会社です。架電画面の「探してかける」で開けます。</small>
       <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small></li>`).join("")}</ul>
-      ${Number(j.total || 0) > it.length ? `<small class="mc-note">ほかに ${(j.total - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}</div>`;
+      ${all.length > it.length ? `<small class="mc-note">ほかに ${(all.length - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}</div>`;
   }
   // SF の結びつきの小さな印（商談の数・いちばん新しい段階。受注は緑、失注は黄色）
   const sfChip = (x) => { if (!x) return ""; if (!x.n) return x.status ? `<span class="bl-sfc">リード：${esc(x.status)}</span>` : ""; return `<span class="bl-sfc ${x.won ? "won" : x.lost ? "lost" : ""}" title="${esc(x.last)}（${esc(x.lastDate)}）">商談${x.n}・${esc(String(x.last).replace(/^\d+\s*[:：]\s*/, "").slice(0, 8))}</span>`; };
