@@ -3698,7 +3698,7 @@ function showExtDetail(k) {
   const mk = document.getElementById("ccSkillMake"); if (!mk) return;
   const off = document.getElementById("ccSkillOff"), st = document.getElementById("ccSkillSt"), box = document.getElementById("ccSkillCmds");
   const fmt = (t) => { if (!t) return ""; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
-  const load = async () => { try { const d = await (await fetch("/api/me/claude-code-skill")).json(); off.hidden = !d.active; if (!box.hidden) return; st.textContent = (d.active ? `いまの合言葉：${fmt(d.createdAt)} に作成・${fmt(d.expiresAt)} まで有効` : "まだ入れていません") + (d.pendingAt ? `（まだ使っていないコマンドがあります：${fmt(d.pendingAt)} に作成）` : ""); } catch {} };
+  const load = async () => { try { const d = await (await fetch("/api/me/claude-code-skill")).json(); off.hidden = !d.active; if (!box.hidden) return; st.textContent = (d.active ? `いまの合言葉：${fmt(d.createdAt)} に作成・期限なし` : "まだ入れていません") + (d.pendingAt ? `（まだ使っていないコマンドがあります：${fmt(d.pendingAt)} に作成）` : ""); } catch {} };
   mk.addEventListener("click", async () => {
     mk.disabled = true; st.textContent = "作っています…";
     try {
