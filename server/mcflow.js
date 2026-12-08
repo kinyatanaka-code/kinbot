@@ -276,6 +276,10 @@ async function rowsNow(pairs) {
 //   how＝fill：1人300件までの空きに合わせる／even：同じ件数ずつ（300件を超えない分）
 //   noCap：持ちの300件の空きを見ない（グループを今日かけるリストに入れるときは全部配る。2026-12-02 福井さん「すべて配って」）
 //   conn：アポ確率を 0.1% きざみにそろえ、同じきざみの中は接続率（リードソース×ホット度のかたまり）の高い順にする（メンバーを選んで配るとき。2026-12-08 福井さん「接続率とアポ率が最大化するように」）
+// 300件の枠に数える持ち（2026-12-08 福井さん「なんで配れないのかな」）：今日の分を作るとき（db.js mcTodayHold）と同じく、
+//   今日かけられない会社（断り・次回日が先・飛ばした など＝hold_free）とグループの会社は数えない。
+//   前は手持ちの全部（hold）で空きを数えていたので、枠に空きがあるのに「持ちが300件でいっぱい」になり、1件も配れなかった
+export const holdUseOf = (i) => (i ? Math.max(0, Number(i.hold_use != null ? i.hold_use : i.hold || 0) - Number((i.grp && i.grp.left) || 0)) : 0);
 export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap = false, conn = false } = {}) {
   const cap = new Map(people.map((p) => [p.owner, noCap ? Infinity : Math.max(0, HOLD_N - (p.hold0 || 0))]));
   if (how === "even" && people.length) {
@@ -400,7 +404,7 @@ export function registerMcFlow(app, deps) {
     }
     //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る
     const ownerOk = (r, p) => !mcOwnedByOther(idx, p.owner, { src: "bales", src_key: `${r.l}|${r.k}`, company: r.cn, sf_lead_id: r.lid });
-    for (const p of people) { const i0 = await mcHoldPeek(bm.listKey, bm.col, p.owner).catch(() => null); p.hold0 = i0 ? Number(i0.hold || 0) : 0; p.i0 = i0; }
+    for (const p of people) { const i0 = await mcHoldPeek(bm.listKey, bm.col, p.owner).catch(() => null); p.hold0 = holdUseOf(i0); p.i0 = i0; }
     const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose });
     Object.assign(skip, sk);
     const per = [];
@@ -408,7 +412,7 @@ export function registerMcFlow(app, deps) {
       const add = p.ok && got.has(p.owner) ? got.get(p.owner) : [];
       const sel = people.includes(p);
       const i1 = sel && add.length ? await mcHoldPeek(bm.listKey, bm.col, p.owner, add.map((x) => ({ l: x.l, k: x.k }))).catch(() => null) : p.i0 || null;
-      const view = (i) => (i ? { hold: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], mode: i.mode_label || "", ratio: i.ratio || [], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
+      const view = (i) => (i ? { hold: holdUseOf(i), all: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], mode: i.mode_label || "", ratio: i.ratio || [], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
       per.push({ email: p.email, name: p.name, team: p.team, owner: p.owner, ok: p.ok, why: p.why, sel, add: add.length, before: view(p.i0), after: view(i1), addAp: add.reduce((t, x) => t + (x.p || 0), 0), addApN: add.filter((x) => x.p != null).length });
     }
     const plan = [];
