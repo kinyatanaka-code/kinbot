@@ -7976,6 +7976,14 @@ async function nmFetch() {
 }
 // カードに出すアポ率（直近3か月）。先にカードを出して、届いたら描き直す
 let _nmRates = null;
+// リストの中で4回以上架電したリードの割合（2026-12-08 田中さん／中澤さん「つながりづらいリストにずっとかけている状態をなくしたい」）。
+//   アーカイブは除いて数える。50%以上は赤、30%以上は黄
+function nmManyPill(x) {
+  const n = Number(x.回4以上 || 0), d = Number(x.回4母数 || 0);
+  if (!d) return "";
+  const p = Math.round((n / d) * 100), c = p >= 50 ? "r" : p >= 30 ? "y" : "g";
+  return `<div class="nm-many" title="このリストのリード（アーカイブを除く）のうち、kincall で4回以上かけたもの"><span class="nm-rate ${c}">4回以上架電 ${n.toLocaleString()}/${d.toLocaleString()}（${p}%）</span></div>`;
+}
 function nmRatePill(o, title) {
   if (!o || !o.calls) return `<span class="nm-rate none" title="${esc(title || "アポ率（直近3か月）")}">アポ率 —</span>`;
   const v = o.apos / o.calls * 100;
@@ -9388,7 +9396,7 @@ function nmRenderDetail() {
       <label class="nm-check"><input type="checkbox" class="nm-selchk" data-id="${x.id}"${on ? " checked" : ""}></label>
       <div class="nm-lcard-name"><span class="nm-lname-t" title="${esc(x.name)}">${esc(x.name)}</span><button type="button" class="nm-rename" data-id="${x.id}" data-name="${esc(x.name)}" title="名前を変える">✎</button></div>
       <div class="nm-lcard-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${zan.toLocaleString()}</span>${nmRatePill(_nmRates && _nmRates.byList && _nmRates.byList[String(x.id)], "このリストでかけた分のアポ率（直近3か月）")}${(() => { const e = _nmRates && _nmRates.expected && _nmRates.expected[String(x.id)]; return e ? nmExpPill(e.rate, `想定アポ率：このリストの実績（${e.calls}コール）を${e.basis}の実績に寄せてならした見込み`) : ""; })()}</div>
-      <div class="nm-lcard-sub">ナーチャリング ${nur}・全 ${all}${_nmSel.type !== "owner" && sub ? "・" + esc(sub) : ""}</div>${nmBar(zan, all)}
+      <div class="nm-lcard-sub">ナーチャリング ${nur}・全 ${all}${_nmSel.type !== "owner" && sub ? "・" + esc(sub) : ""}</div>${nmBar(zan, all)}${nmManyPill(x)}
       <div class="nm-lcard-grp"><select class="nm-group" data-id="${x.id}" title="このリストのグループ">${nmGroupOpts(x.group_id)}</select></div>
       <div class="nm-lcard-ops"><select class="nm-move" data-id="${x.id}"><option value="">別の人へ割り振り…</option><option value="__unassign__">その他（未割り当て）へ</option>${opts}</select><div class="nm-kebab-wrap"><button type="button" class="nm-kebab" title="その他の操作">⋯</button><div class="nm-kmenu" hidden><button type="button" class="nm-mi nm-redist" data-id="${x.id}" data-name="${esc(x.name)}">複数人に分ける</button>${hid ? `<button type="button" class="nm-mi nm-unhide" data-id="${x.id}" data-name="${esc(x.name)}">表示に戻す</button>` : `<button type="button" class="nm-mi nm-hide" data-id="${x.id}" data-name="${esc(x.name)}">非表示にする</button>`}<button type="button" class="nm-mi nm-hh" data-id="${x.id}" data-name="${esc(x.name)}" data-on="${_nmHideHist.has(Number(x.id)) ? 1 : 0}">${_nmHideHist.has(Number(x.id)) ? "架電履歴を見せる" : "架電履歴を見せない（履歴なしにする）"}</button><button type="button" class="nm-mi nm-del" data-id="${x.id}" data-name="${esc(x.name)}">削除する</button></div></div></div>
     </div>`;

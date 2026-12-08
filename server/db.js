@@ -4700,6 +4700,20 @@ export async function crosslostCountsByMember() {
 }
 
 let _viewOrderReady = false;
+// リストごとに「4回以上架電したリード」の数（2026-12-08 田中さん／中澤さん「つながりづらいリストにずっとかけている状態をなくしたい」）。
+//   kincall の架電記録（call_logs）を数える。アーカイブ（使われていない番号も）は分子・分母の両方から外す
+export async function listCallManyCounts(min = 4) {
+  if (!pool) return {};
+  const { rows } = await pool.query(
+    `WITH c AS (SELECT target_id, count(*) AS n FROM call_logs GROUP BY target_id)
+     SELECT t.list_id, count(*)::int AS all_n, count(*) FILTER (WHERE COALESCE(c.n,0) >= $1)::int AS many
+       FROM call_targets t LEFT JOIN c ON c.target_id = t.id
+      WHERE NOT ${KC_ARCHIVE_SQL.replace(/\b(stage|status)\b/g, "t.$1")}
+      GROUP BY t.list_id`, [min]);
+  const out = {};
+  for (const r of rows) out[String(r.list_id)] = { all: r.all_n, many: r.many };
+  return out;
+}
 export async function listAllCallLists() {
   if (!pool) return [];
   try {
