@@ -2318,7 +2318,7 @@ export function registerMcCall(app, deps) {
         AND (c.locked_by IS NULL OR c.locked_at < now() - interval '10 minutes')`, [sk, who]);
       if (up.rowCount) { moved++; per.set(who, per.get(who) + 1); done.push({ k: r.row_key, who }); i++; continue; }
       const c = balesCarry(r.data || {});
-      const x = await addLeadUnique({ list_id: id, src: "bales", src_key: sk, company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot, assigned_to: who, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, { data: r.data });
+      const x = await leadRepo.insertUnique(Lead.fromBalesRow(r, { listKey: key, carry: c, nextWhy: balesNextWhy(c), assignedTo: who }), id);
       if (x.added) { added++; per.set(who, per.get(who) + 1); done.push({ k: r.row_key, who }); i++; } else if (x.banned) banned++; else if (x.bad) bad++; else dup++;
     }
     console.log(`[mccall] SHOWIN から割り振り：${added + moved}件（新しく入れた ${added}・付け替え ${moved}・禁止 ${banned}・重複 ${dup}）→「${lst.name}」`);
@@ -2449,7 +2449,7 @@ export function registerMcCall(app, deps) {
       const r = sfLeadRow(rec, judgeHot);
       if (r.ban || approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.sf_lead_id })) { banned++; continue; }
       if (!r.company && digits(r.phone).length < 9) { bad++; continue; }
-      const x = await addLeadUnique({ list_id: id, src: "sf", src_key: String(rec.Id).slice(0, 18), company: r.company, phone: r.phone, person: r.person, sf_lead_id: r.sf_lead_id, hot: r.hot, data: r.data }, { data: r.data });
+      const x = await leadRepo.insertUnique(Lead.fromSfRow(r, rec), id);   // cols・鍵は server/mcmodel_lead.js
       if (x.added) { added++; if (x.nokey) nokey++; companies.push(r.company); newIds.push(x.id); } else if (x.banned) banned++; else if (x.bad) bad++; else { dup++; ex.push(r.company, x.dup); }
     }
     mynaviEnqueue(companies).catch((e) => console.error("[mccall] マイナビの調べを始められませんでした", e.message));
@@ -2563,7 +2563,7 @@ export function registerMcCall(app, deps) {
       const r = sfLeadRow(rec, judgeHot);
       if (r.ban || approachBanHitSync({ company: r.company, phone: r.phone, leadId: r.sf_lead_id })) { st.banned++; continue; }
       if (!r.company && digits(r.phone).length < 9) { st.bad++; continue; }
-      const x = await addLeadUnique({ list_id: dst.id, src: "sf", src_key: String(rec.Id).slice(0, 18), company: r.company, phone: r.phone, person: r.person, sf_lead_id: r.sf_lead_id, hot: r.hot, data: r.data }, { data: r.data });
+      const x = await leadRepo.insertUnique(Lead.fromSfRow(r, rec), dst.id);
       if (x.added) { st.added++; if (x.nokey) st.nokey++; newIds.push(x.id); } else if (x.banned) st.banned++; else if (x.bad) st.bad++; else st.dup++;
     }
     st.phase = "MQL の印と SF の項目を付けています";
