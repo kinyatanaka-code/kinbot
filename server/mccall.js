@@ -178,6 +178,9 @@ function fitNext(r, hours, now = new Date()) {
 }
 
 const P = () => dbPool();
+// メンバー（メールの一覧）をそろえる：空・null を落とし、小文字・前後の空白なし・重複なし。
+//   なぜ：前は String(null) の "null" が、そのままメンバーとして保存されていたため
+const cleanEmails = (a, max = 200) => [...new Set((Array.isArray(a) ? a : []).map((x) => (x == null ? "" : String(x).toLowerCase().trim())).filter(Boolean))].slice(0, max);
 const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 
@@ -1342,14 +1345,14 @@ export function registerMcCall(app, deps) {
   }));
   app.post("/api/mccall/lists", adminOnly(async (req, res) => {
     const name = clip(req.body && req.body.name, 80); if (!name) return res.status(400).json({ error: "リストの名前を入れてください" });
-    const members = Array.isArray(req.body.members) ? req.body.members.map((x) => String(x).toLowerCase()).slice(0, 200) : [];
+    const members = cleanEmails(req.body.members, 200);
     const r = (await P().query(`INSERT INTO mc_call_lists (name, note, members, created_by, product, lead_source) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [name, clip(req.body.note, 400), members, me(req), productOf(req.body.product), clip(req.body.leadSource, 80) || null])).rows[0];
     res.json({ ok: true, id: r.id });
   }));
   app.patch("/api/mccall/lists/:id", adminOnly(async (req, res) => {
     const id = parseInt(req.params.id, 10); const b = req.body || {};
     if (b.name != null) await P().query(`UPDATE mc_call_lists SET name=$2 WHERE id=$1`, [id, clip(b.name, 80) || "名前なし"]);
-    if (Array.isArray(b.members)) await P().query(`UPDATE mc_call_lists SET members=$2 WHERE id=$1`, [id, b.members.map((x) => String(x).toLowerCase()).slice(0, 200)]);
+    if (Array.isArray(b.members)) await P().query(`UPDATE mc_call_lists SET members=$2 WHERE id=$1`, [id, cleanEmails(b.members, 200)]);
     if (b.closed != null) await P().query(`UPDATE mc_call_lists SET closed=$2 WHERE id=$1`, [id, !!b.closed]);
     if (b.stock != null) await P().query(`UPDATE mc_call_lists SET stock=$2 WHERE id=$1`, [id, !!b.stock]);
     if (b.product != null) await P().query(`UPDATE mc_call_lists SET product=$2 WHERE id=$1`, [id, productOf(b.product)]);
@@ -1909,7 +1912,7 @@ export function registerMcCall(app, deps) {
     const id = parseInt(req.params.id, 10); const b = req.body || {};
     const l = (await P().query(`SELECT members FROM mc_call_lists WHERE id=$1`, [id])).rows[0];
     if (!l) return res.status(404).json({ error: "リストが見つかりません" });
-    const members = [...new Set((Array.isArray(b.members) ? b.members : []).map((x) => String(x).toLowerCase().trim()).filter(Boolean))].slice(0, 100);
+    const members = cleanEmails(b.members, 100);
     // リストにメンバーが決まっているのに、その外の人に配ると、その人の「かける」にリストが出ず宙に浮く
     if (l.members && l.members.length) {
       const out = members.filter((m) => !l.members.map((x) => String(x).toLowerCase()).includes(m));
@@ -2151,7 +2154,7 @@ export function registerMcCall(app, deps) {
   //   いま架電中（10分以内に開いた）のリードは動かさない。並びは ホット → 最後にかけた日が古い順（条件で割り振る と同じ）
   app.post("/api/mccall/sources/distribute", adminOnly(async (req, res) => {
     const b = req.body || {};
-    const members = [...new Set((Array.isArray(b.members) ? b.members : []).map((x) => String(x).toLowerCase().trim()).filter(Boolean))].slice(0, 100);
+    const members = cleanEmails(b.members, 100);
     const n = Math.max(0, Math.min(5000, parseInt(b.n, 10) || 0));
     const mode = b.mode === "rate" ? "rate" : "equal";
     const from = String(b.from || "").toLowerCase().trim();
