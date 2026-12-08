@@ -168,6 +168,8 @@ async function researchOne(id) {
     AND info IS NOT DISTINCT FROM $4::jsonb AND data IS NOT DISTINCT FROM $5::jsonb`, [id, { ...r, at: new Date().toISOString() }, lead.company, lead.info, lead.data]);
   //   調べた結果（所在地・事業内容）で、足りない都道府県・業種・業界をその場で埋める（充足率 Item 15。夜を待たない・DB だけ）
   import("./mcfill.js").then((m) => m.autoFill({ leadIds: [id] })).catch(() => {});
+  //   research を丸ごと書き直したので、従業員数の調べ（mcsize.js）で分かった人数を戻す（企業調査で人数が取れなかったときだけ入る）
+  import("./mcsize.js").then((m) => m.applySize({ leadIds: [id] })).catch(() => {});
 }
 async function researchPick(n) {
   const hot = [..._rHot].filter((x) => !_rBusy.has(x)).slice(0, n);

@@ -1,0 +1,162 @@
+// 従業員数・採用人数の調べ（server/mcsize.js）の DB まわりの試験（2026-12-08 福井さん「従業員数を全件埋める・採用目標も調べる」）
+//
+// 何を確かめるか（本物のサーバーと手元の PGlite。外への通信は全部断る）：
+//   B1 調べる会社は、かけるリストで従業員数か採用人数が分からない会社だけ・同じ会社は1回・保管のリストは入れない
+//   B2 見つかった従業員数は、同じ会社のすべてのリードの research.employees に写る（企業調査の値があれば上書きしない）・出どころの URL も残る
+//   B3 見つかった採用人数は、切り口「採用人数」に出る（HIRE_EST が mc_size を読む）
+//   B4 一度調べた会社は次に選ばない・見つからなかった回で前の値を消さない
+//   B5 数えの API（管理者だけ）・人が調べた値の取り込みは出どころの URL が要る
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ> node dev/mcsize_db_test.mjs
+import net from "node:net";
+import { register, createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const PORT = 8397, PG_PORT = 18397;
+
+// ---------- 外への通信を断る ----------
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
+const origConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  let o = args[0]; if (Array.isArray(o)) o = o[0];
+  let host = "localhost", pipe = false;
+  if (o && typeof o === "object") { if (o.path) pipe = true; else host = String(o.host || "localhost"); }
+  else if (typeof o === "string" && !/^\d+$/.test(o)) pipe = true;
+  else if (typeof args[1] === "string") host = args[1];
+  if (pipe || LOCAL.test(host.replace(/^\[|\]$/g, ""))) return origConnect.apply(this, args);
+  process.nextTick(() => this.destroy(new Error(`試験のため外部（${host}）にはつなぎません`)));
+  return this;
+};
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (LOCAL.test(url.hostname)) return realFetch(input, init);
+  throw new TypeError(`試験のため外部（${url.hostname}）にはつなぎません`);
+};
+const stub = "export const chromium={launch:async()=>{throw new Error('試験ではブラウザを使いません')}};export default {chromium, executablePath: async()=>'', args: []};";
+register("data:text/javascript," + encodeURIComponent(`export async function resolve(s, c, n) {
+  if (s === "playwright-core" || s === "@sparticuz/chromium") return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(stub)}), shortCircuit: true };
+  return n(s, c); }`));
+
+// ---------- 環境変数 ----------
+const PGLITE_DIR = process.env.MCCALL_TEST_PGLITE || "";
+for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
+const ADMIN = { email: "kanri@test.local", name: "試験 管理者" }, USER = { email: "is@test.local", name: "試験 インサイド" };
+const PASS = "test-pass-1";
+Object.assign(process.env, {
+  PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
+  SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_ATS_AUTOSTART: "0",
+  MCCALL_CUTWEB: "0", MCCALL_INTENT: "0", MCCALL_SIZE: "0",
+});
+
+let n = 0, failed = 0;
+async function t(name, fn) {
+  try { await fn(); n++; console.log(`ok  ${name}`); }
+  catch (e) { failed++; console.log(`NG  ${name}\n    ${String(e.message).split("\n").join("\n    ")}`); }
+}
+// ====================== B. 本物のサーバーと手元の DB ======================
+const pgDir = PGLITE_DIR || path.join(HERE, "demo");
+let PGlite, PGLiteSocketServer;
+try {
+  const req = createRequire(path.join(pgDir, "package.json"));
+  ({ PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href));
+  ({ PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href));
+} catch {
+  console.error(`PGlite が見つかりません（${pgDir}）。MCCALL_TEST_PGLITE で場所を教えてください。`);
+  process.exit(2);
+}
+const db = await PGlite.create();
+const pgs = new PGLiteSocketServer({ db, port: PG_PORT, host: "127.0.0.1", maxConnections: 40 });
+await pgs.start();
+process.chdir(ROOT);
+process.env.DOTENV_CONFIG_PATH = path.join(HERE, ".env-試験では読まない");
+const quiet = console.log; console.log = () => {};
+await import(pathToFileURL(path.join(ROOT, "server", "index.js")).href);
+const base = `http://localhost:${PORT}`;
+for (let i = 0; i < 120; i++) { try { if ((await realFetch(`${base}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+await new Promise((r) => setTimeout(r, 3000));
+console.log = quiet;
+const pg = (await import("pg")).default;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const q = (s, p) => pool.query(s, p);
+const jar = {};
+async function call(who, method, url, body, { ok = true } = {}) {
+  const r = await realFetch(base + url, { method, headers: { "content-type": "application/json", cookie: jar[who] || "" }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get("set-cookie"); if (sc) jar[who] = sc.split(";")[0];
+  const tx = await r.text(); let j; try { j = JSON.parse(tx); } catch { j = { raw: tx.slice(0, 200) }; }
+  if (ok && !r.ok) throw new Error(`${method} ${url} → ${r.status} ${tx.slice(0, 300)}`);
+  return { status: r.status, ...j };
+}
+for (const u of [ADMIN, USER]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
+const A = ADMIN.email, U = USER.email;
+await call(A, "GET", "/api/mochica/bales/lists");   // リスト管理の表を作らせる（属性の計算が読む）
+await call(A, "GET", "/api/mccall/ats");            // MOCHICALL の表を作らせる（mcats_test と同じ）
+const M = await import(pathToFileURL(path.join(ROOT, "server", "mcsize.js")).href);
+const L1 = (await q(`INSERT INTO mc_call_lists (name, members) VALUES ('従業員 試験','{}') RETURNING id`)).rows[0].id;
+const LS = (await q(`INSERT INTO mc_call_lists (name, members, stock) VALUES ('保管 試験','{}',true) RETURNING id`)).rows[0].id;
+const lead = async (list, key, company, data = {}, research = null) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, research) VALUES ($1,'csv',$2,$3,'03-1000-0000',$4,$5) RETURNING id`,
+  [list, key, company, JSON.stringify(data), research ? JSON.stringify(research) : null])).rows[0].id;
+const a1 = await lead(L1, "a1", "株式会社アルファ");
+const a2 = await lead(L1, "a2", "株式会社アルファ");                                  // 同じ会社がもう1行
+await lead(L1, "b1", "株式会社ベータ", { 従業員数: "250" });                           // 元の行に従業員数がある（採用人数だけ分からない）
+const c1 = await lead(L1, "c1", "株式会社ガンマ", {}, { employees: "80名", at: "x" }); // 企業調査の人数がある
+await lead(LS, "s1", "株式会社保管だけ");                                             // 保管のリストだけ
+await call(A, "POST", "/api/mccall/cuts", { filters: {} });   // 属性（seg）を計算させる
+const cutVals = async (k) => { const d = await call(A, "POST", "/api/mccall/cuts", { filters: {} }); return Object.fromEntries(((d.cuts.find((c) => c.k === k) || {}).items || []).map((x) => [x.v, x.n])); };
+
+let picked;
+await t("B1 調べる会社は、分からない値がある会社だけ・同じ会社は1回・保管のリストは入れない", async () => {
+  picked = await M.pickCompanies(20);
+  const names = picked.map((x) => x.company).sort();
+  assert.deepEqual(names, ["株式会社アルファ", "株式会社ガンマ", "株式会社ベータ"].sort(), JSON.stringify(names));
+  const beta = M.targetOf(picked.find((x) => x.company === "株式会社ベータ"));
+  assert.equal(beta.have.emp.n, -1, "元の行に従業員数があれば従業員数は調べない");
+  assert.equal(beta.have.hires, null);
+  const alpha = M.targetOf(picked.find((x) => x.company === "株式会社アルファ"));
+  assert.equal(alpha.have.emp, null);
+});
+await t("B2 見つかった従業員数は同じ会社のすべてのリードに写る（企業調査の値は上書きしない）", async () => {
+  await M.saveSize(picked.find((x) => x.company === "株式会社アルファ").k, "株式会社アルファ",
+    { emp: { n: 320, src: "公式サイト（会社概要）", url: "https://alpha.example.jp/company/" }, hires: { n: 8, year: "2027年卒", kind: "新卒・募集人数", src: "マイナビ2027", url: "https://job.mynavi.jp/27/pc/search/corp1/outline.html" }, tried: ["Web検索（従業員数）"] });
+  for (const id of [a1, a2]) {
+    const r = (await q(`SELECT research FROM mc_call_leads WHERE id=$1`, [id])).rows[0].research;
+    assert.equal(r.employees, "320名"); assert.equal(r.empUrl, "https://alpha.example.jp/company/"); assert.equal(r.empBy, "公式サイト（会社概要）");
+  }
+  await M.saveSize(picked.find((x) => x.company === "株式会社ガンマ").k, "株式会社ガンマ", { emp: { n: 999, src: "x", url: "https://g.example.jp/" }, hires: null, tried: [] });
+  assert.equal((await q(`SELECT research->>'employees' AS e FROM mc_call_leads WHERE id=$1`, [c1])).rows[0].e, "80名");
+});
+await t("B3 見つかった採用人数が切り口「採用人数」に出る（6〜10名）", async () => {
+  const v = await cutVals("hires");
+  assert.equal(v["6〜10名"], 2, JSON.stringify(v));   // アルファの2行
+});
+await t("B4 一度調べた会社は次に選ばない・見つからなかった回で前の値を消さない", async () => {
+  const again = (await M.pickCompanies(20)).map((x) => x.company);
+  assert.ok(!again.includes("株式会社アルファ"), JSON.stringify(again));
+  const k = picked.find((x) => x.company === "株式会社アルファ").k;
+  await M.saveSize(k, "株式会社アルファ", { emp: null, hires: null, tried: ["gBizINFO"] });
+  const s = (await q(`SELECT emp, hires, tries FROM mc_size WHERE ckey=$1`, [k])).rows[0];
+  assert.equal(s.emp, 320); assert.equal(s.hires, 8); assert.equal(s.tries, 2);
+});
+await t("B5 数えの API は管理者だけ・ICP の判定（従業員100名以上・採用6名以上）", async () => {
+  assert.equal((await call(U, "GET", "/api/mccall/size/stats", null, { ok: false })).status, 403);
+  const s = await call(A, "GET", "/api/mccall/size/stats?fresh=1");
+  assert.equal(s.all.n, 4, JSON.stringify(s.all));   // アルファ2・ベータ・ガンマ（保管は入らない）
+  assert.equal(s.all.emp, 4);                         // アルファ2（調べた）・ベータ（元の行）・ガンマ（企業調査）
+  assert.equal(s.all.icpIn, 2);                       // アルファ（320名・8名）
+  assert.equal(s.all.icpOut, 1);                      // ガンマ（80名）
+});
+await t("B6 人が調べた値の取り込みは出どころの URL が要る", async () => {
+  const r = await call(A, "POST", "/api/mccall/size/import", { rows: [{ company: "株式会社ベータ", hires: 12, hiresKind: "新卒・募集人数", hiresYear: "2027年卒", hiresSrc: "リクナビ2027" }, { company: "株式会社ベータ", hires: 12, hiresUrl: "https://job.rikunabi.com/2027/company/r1/", hiresKind: "新卒・募集人数", hiresYear: "2027年卒", hiresSrc: "リクナビ2027" }] });
+  assert.equal(r.saved, 1); assert.equal(r.ng.length, 1);
+  const v = await cutVals("hires");
+  assert.equal(v["11〜20名"], 1, JSON.stringify(v));
+});
+
+console.log(`\n${n}件 ok / ${failed}件 NG`);
+await pool.end().catch(() => {});
+process.exit(failed ? 1 : 0);

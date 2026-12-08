@@ -72,6 +72,7 @@ import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請
 import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
+import { registerMcSize, startSize } from "./mcsize.js";   // 従業員数・採用人数を出どころ付きで調べる（2026-12-08 福井さん「全件埋める」）
 import { registerMcFacts, factsForLead } from "./mcfacts.js";   // 会社の項目を1か所にまとめる（2026-12-01 第5段。ASUMO の移植とまとめる）
 import { registerMcHours, hoursForLead, fitToHours, ensureHours } from "./mchours.js";   // 営業時間を1つにまとめ、掛け直しの時間帯に使う（2026-12-01 第5段。まとめて取るのは既定で止めている）
 import { registerMcImp, ensureImp, cleanImp, impText, latestImp } from "./mcimp.js";   // 担当者の印象をワンタップで残す（2026-12-01 第6段）
@@ -275,6 +276,11 @@ async function ensure() {
     await q(`CREATE TABLE IF NOT EXISTS mc_mynavi (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, at TIMESTAMPTZ DEFAULT now())`);
     // 切り口に足りない情報の Web 調べ（会社ごと。mccutweb.js）。切り口の式が読むので、調べを始める前から表だけは作っておく
     await q(`CREATE TABLE IF NOT EXISTS mc_cut_web (ckey TEXT PRIMARY KEY, company TEXT, data JSONB, steps JSONB, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
+    // 従業員数・採用人数の調べ（会社ごと・出どころ付き。mcsize.js）。採用人数の推定（HIRE_EST）が読むので、調べを始める前から表だけは作っておく（列は mcsize.js の ensureSize と同じ）
+    await q(`CREATE TABLE IF NOT EXISTS mc_size (ckey TEXT PRIMARY KEY, company TEXT,
+      emp INT, emp_text TEXT, emp_src TEXT, emp_url TEXT, emp_at TIMESTAMPTZ,
+      hires INT, hires_text TEXT, hires_year TEXT, hires_kind TEXT, hires_src TEXT, hires_url TEXT, hires_at TIMESTAMPTZ,
+      tried JSONB, tries INT DEFAULT 0, v INT, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
     // 利用ATSの推定（会社ごと。mcats.js）。切り口の式が読むので、推定を始める前から表だけは作っておく（列は mcats.js の ensureAts と同じ）
     await q(`CREATE TABLE IF NOT EXISTS mc_ats (ckey TEXT PRIMARY KEY, company TEXT, site TEXT, value TEXT, vendor TEXT, reason TEXT, evidence TEXT,
       grade TEXT, entry TEXT, pages INT, v INT, at TIMESTAMPTZ DEFAULT now(), next_at TIMESTAMPTZ)`);
@@ -768,7 +774,8 @@ const RX = (k) => `(CASE WHEN c.research->'check'->>'v' = '${CHECK_V}' AND (c.re
 const firstNum = (x) => `NULLIF(substring(translate(COALESCE(${x},''), '０１２３４５６７８９', '0123456789') from '([0-9]+)'), '')::int`;
 // 採用人数：架電で聞いた採用目標人数 → 企業調査の採用人数 → マイナビの採用予定人数
 const HIRE_HEARD = `CASE WHEN COALESCE(c.hearing->>'target','') ~ '^[0-9]+$' THEN (c.hearing->>'target')::int END`;
-export const HIRE_EST = `COALESCE(${firstNum(RX("headcount"))}, ${firstNum(`${MN}->>'plannedHires'`)}, ${firstNum(WBR("headcount"))})`;
+//   最後に、従業員数・採用人数の調べ（mcsize.js：マイナビの募集人数・新卒採用実績・リクナビなどの採用予定人数。出どころと年度は mc_size に残す）（2026-12-08 福井さん）
+export const HIRE_EST = `COALESCE(${firstNum(RX("headcount"))}, ${firstNum(`${MN}->>'plannedHires'`)}, ${firstNum(WBR("headcount"))}, (SELECT NULLIF(s.hires, 0) FROM mc_size s WHERE s.ckey = c.seg->>'ckey'))`;
 const HIRE = `COALESCE(${HIRE_HEARD}, ${HIRE_EST})`;
 // 年月（YYYY-MM）または月だけ（M）→ 今月から何か月先か（月だけのときは次に来るその月。過ぎたことにはしない）
 const monthsAhead = (x) => `(CASE WHEN ${x} ~ '^[0-9]{4}-[0-9]{2}$' THEN (substr(${x},1,4)::int*12 + substr(${x},6,2)::int) - (EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)
@@ -1811,6 +1818,7 @@ export function registerMcCall(app, deps) {
   registerMcRec(app, { guard, isAdmin, me, viewerOf });   // 過去の架電の録音と文字起こし（2026-11-29 福井さん）。中身は server/mcrec.js   // リードの流れ7段・段4〜6の設定・割り振り（2026-11-29 福井さん）
   // 第5段・第6段（2026-12-01 福井さん）：会社の項目のまとめ・営業時間・担当者の印象・アポの録音の一覧。どれも AI・有料の API を既定では呼ばない
   registerMcFacts(app, { adminOnly });
+  registerMcSize(app, { adminOnly }); startSize();   // 従業員数・採用人数の調べ（2026-12-08 福井さん。夜の窓だけ・AI なし）。中身は server/mcsize.js
   registerMcHours(app, { adminOnly, me });
   registerMcImp(app, { guard, isAdmin, me });
   registerMcApoRec(app, { guard, isAdmin, me, nameMap, closers: () => mcClosers(), viewerOf, hearingLines, apoContact: (g) => apoContact(g) });
