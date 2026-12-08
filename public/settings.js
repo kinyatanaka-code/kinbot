@@ -3645,7 +3645,7 @@ function showExtDetail(k) {
   if (host) host.textContent = location.host;
   const fmt = (t) => { if (!t) return ""; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
   const load = async () => {
-    try { const d = await (await fetch("/api/me/claude-skill")).json(); off.hidden = !d.active; st.textContent = d.active ? `いまの合言葉：${fmt(d.createdAt)} に作成・${fmt(d.expiresAt)} まで有効` : "まだ作っていません"; } catch { st.textContent = ""; }
+    try { const d = await (await fetch("/api/me/claude-skill")).json(); off.hidden = !d.active; st.textContent = d.active ? `いまの合言葉：${fmt(d.createdAt)} に作成・期限なし` : "まだ作っていません"; } catch { st.textContent = ""; }
   };
   dl.addEventListener("click", async () => {
     dl.disabled = true; st.textContent = "作っています…";
