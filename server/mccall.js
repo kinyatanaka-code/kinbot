@@ -2276,9 +2276,10 @@ export function registerMcCall(app, deps) {
     let added = 0, banned = 0, dup = 0, bad = 0, nokey = 0; const ex = dupSamples();
     for (const r of rows) {
       const f = fromBales(r.data || {});
-      if (approachBanHitSync({ company: f.company, phone: f.phone, leadId: r.lid })) { banned++; continue; }
       const c = balesCarry(r.data || {});
-      const x = await addLeadUnique({ list_id: id, src: "bales", src_key: `${key}|${r.row_key}`, company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, { data: r.data });
+      const lead = Lead.fromBalesRow(r, { listKey: key, carry: c, nextWhy: balesNextWhy(c) });   // 取り出し方・鍵・cols は server/mcmodel_lead.js
+      if (approachBanHitSync(lead.banArgs)) { banned++; continue; }
+      const x = await leadRepo.insertUnique(lead, id);
       if (x.added) { added++; if (x.nokey) nokey++; } else if (x.banned) banned++; else if (x.bad) bad++; else { dup++; ex.push(f.company, x.dup); }
     }
     mynaviEnqueue(rows.map((r) => fromBales(r.data || {}).company)).catch((e) => console.error("[mccall] マイナビの調べを始められませんでした", e.message));

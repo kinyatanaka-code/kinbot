@@ -138,6 +138,23 @@ t("LeadRepository は addLeadUnique に今と同じ形で渡す", async () => {
   assert.equal(r.added, true); assert.equal(calls[0][0].list_id, 4); assert.deepEqual(calls[0][1], { data: { k: "v" } });
   assert.throws(() => new LeadRepository(null));
 });
+t("Lead.fromBalesRow は今の from-bales と同じ cols・ctx を作る", () => {
+  const r = { row_key: "r9", hot: 3, lid: "00Qabcdefghijklm", data: { companyName: "甲商事", companyTel1: "03-1234-5678", targetName: "山田" } };
+  const c = { next_at: "2026-12-10T00:00:00Z", attempts: 2 };
+  const l = Lead.fromBalesRow(r, { listKey: "L1", carry: c, nextWhy: "追いかけ" });
+  assert.deepEqual(l.toCols(8), { list_id: 8, src: "bales", src_key: "L1|r9", company: "甲商事", phone: "03-1234-5678", person: "山田", sf_lead_id: "00Qabcdefghijklm", hot: 3, next_at: c.next_at, next_why: "追いかけ", attempts: 2 });
+  assert.equal(l.ctxData, r.data);
+  assert.deepEqual(l.banArgs, { company: "甲商事", phone: "03-1234-5678", leadId: "00Qabcdefghijklm" });
+  const a = Lead.fromBalesRow({ ...r, lid: null }, { listKey: "L1", carry: c, assignedTo: "u@example.test" });
+  assert.equal(a.toCols(8).sf_lead_id, null); assert.equal(a.toCols(8).assigned_to, "u@example.test");
+  assert.equal(Lead.fromBalesRow({ ...r, lid: "形が違う" }, { listKey: "L1", carry: c }).toCols(1).sf_lead_id, "形が違う");   // 今の呼び出しはそのまま渡していた
+});
+t("Lead.fromSfRow は今の SF 取り込みと同じ cols・ctx を作る", () => {
+  const row = { company: "乙工業", phone: "06-1111-2222", person: "鈴木", sf_lead_id: "00Qabcdefghijklm", hot: 2, data: { k: "v" } };
+  const l = Lead.fromSfRow(row, { Id: "00Qabcdefghijklm123456" });
+  assert.deepEqual(l.toCols(4), { list_id: 4, src: "sf", src_key: "00Qabcdefghijklm12", company: "乙工業", phone: "06-1111-2222", person: "鈴木", sf_lead_id: "00Qabcdefghijklm", data: { k: "v" }, hot: 2 });
+  assert.deepEqual(l.ctxData, { k: "v" });
+});
 await Promise.all(pending);
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
 process.exit(ng ? 1 : 0);

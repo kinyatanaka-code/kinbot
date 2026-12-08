@@ -42,6 +42,9 @@ export class Lead {
     this.sfLink = p.sfLink || SfLink.NONE; this.source = p.source || LeadSource.BLANK; this.stage = p.stage || McStage.UNKNOWN;
     this.temperature = p.temperature || Temperature.UNKNOWN; this.owner = p.owner || OwnerName.NONE;
     this.rawPhone = p.rawPhone ?? p.contact.phone.digits;   // 取り込んだままの電話の文字（addLeadUnique・禁止の確かめにはこちらを渡す）
+    this.colsData = p.colsData;   // cols.data に入れる値（CSV・SF だけ。無ければ入れない）
+    this.sfLeadIdRaw = p.sfLeadIdRaw;   // 形の確かめなしでそのまま渡す SF リード ID（BALES・SF の今の呼び出しが、そのまま渡していたため）
+    this.extra = p.extra || {};   // hot・next_at・attempts・assigned_to など、取り込み元ごとに足す列
     this.data = p.data; this.ctxData = p.ctxData || p.data || {}; this.crossFrom = p.crossFrom; this.crossId = p.crossId;
     Object.freeze(this);
   }
@@ -57,12 +60,28 @@ export class Lead {
     const extra = {}; if (r.extra && typeof r.extra === "object") for (const [k, v] of Object.entries(r.extra).slice(0, 60)) { const kk = clip(k, 60), vv = clip(v, 1000); if (kk && vv) extra[kk] = vv; }
     const raw = digitsOnly(phone), ck = CompanyName.of(company).key;
     return new Lead({ company: Company.of(company), contact: new Contact({ person, phone: PhoneNumber.parse(phone) }), srcKind: "csv",
-      srcKey: raw.length >= 9 ? raw : `co:${ck}`, sfLink: SfLink.of(r.sfLeadId), data: extra, rawPhone: phone });
+      srcKey: raw.length >= 9 ? raw : `co:${ck}`, sfLink: SfLink.of(r.sfLeadId), colsData: extra, data: extra, rawPhone: phone });
   }
   /** DOC（kincall 側の call_targets の1行）から。cross：部署をまたぐ記録 */
   static fromDoc(t = {}, { moveId } = {}) {
     return new Lead({ company: Company.of(t.company), contact: new Contact({ person: t.person || "", phone: PhoneNumber.parse(t.phone), email: t.email || "" }), srcKind: "doc", srcKey: String(t.id), rawPhone: t.phone,
       sfLink: SfLink.of(t.lead_id), ctxData: { email: t.email }, crossFrom: "DOC", crossId: moveId });
+  }
+  /**
+   * リスト管理（mochica_bales_rows）の1行 {row_key, data, hot, lid} から。
+   * @param {{listKey:string, carry:{next_at?:any, attempts?:any}, nextWhy?:any, assignedTo?:string}} o carry は mcseg.balesCarry の結果
+   */
+  static fromBalesRow(r = {}, { listKey = "", carry = {}, nextWhy = null, assignedTo } = {}) {
+    const b = Lead.fromBales(r.data || {});
+    const extra = { hot: r.hot };
+    if (assignedTo !== undefined) extra.assigned_to = assignedTo;
+    Object.assign(extra, { next_at: carry.next_at, next_why: nextWhy, attempts: carry.attempts });
+    return new Lead({ company: b.company, contact: b.contact, srcKind: "bales", srcKey: `${listKey}|${r.row_key}`, rawPhone: b.rawPhone, sfLink: SfLink.of(r.lid), sfLeadIdRaw: r.lid, extra, ctxData: r.data });
+  }
+  /** SF のリード（sfLeadRow の結果 r と、元の Lead レコード rec）から。取り込み用 */
+  static fromSfRow(r = {}, rec = {}) {
+    return new Lead({ company: Company.of(r.company), contact: new Contact({ person: r.person || "", phone: PhoneNumber.parse(r.phone) }), srcKind: "sf", srcKey: String(rec.Id).slice(0, 18), rawPhone: r.phone,
+      sfLink: SfLink.of(r.sf_lead_id), sfLeadIdRaw: r.sf_lead_id, extra: { hot: r.hot }, colsData: r.data, ctxData: r.data });
   }
   /** SF のリード（Lead レコード）から */
   static fromSf(rec = {}) {
@@ -73,12 +92,13 @@ export class Lead {
   /** 取り込めない行か：会社名が無く、電話も 9 桁未満（今の CSV の「bad」と同じ） */
   get isBad() { return !this.company.raw && digitsOnly(this.rawPhone).length < 9; }
   /** アプローチ禁止の確かめに渡す形 */
-  get banArgs() { return { company: this.company.raw, phone: this.rawPhone, leadId: this.sfLink.leadId || null }; }
+  get banArgs() { return { company: this.company.raw, phone: this.rawPhone, leadId: this.sfLeadIdRaw !== undefined ? this.sfLeadIdRaw : (this.sfLink.leadId || null) }; }
 
   /** addLeadUnique に渡す cols（今の呼び出しと同じキー） */
   toCols(listId) {
-    const c = { list_id: listId, src: this.srcKind, src_key: this.srcKey, company: this.company.raw, phone: this.rawPhone, person: this.contact.person, sf_lead_id: this.sfLink.leadId || null };
-    if (this.srcKind === "csv") c.data = this.data;
+    const c = { list_id: listId, src: this.srcKind, src_key: this.srcKey, company: this.company.raw, phone: this.rawPhone, person: this.contact.person, sf_lead_id: this.sfLeadIdRaw !== undefined ? (this.sfLeadIdRaw || null) : (this.sfLink.leadId || null) };
+    if (this.colsData !== undefined) c.data = this.colsData;
+    Object.assign(c, this.extra);
     if (this.crossFrom) { c.cross_from = this.crossFrom; c.cross_id = this.crossId; }
     return c;
   }
