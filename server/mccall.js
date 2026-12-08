@@ -5545,7 +5545,7 @@ export function registerMcCall(app, deps) {
   //   kincall（server/index.js の createApoFromKincall → autoAssignOne → createApoInvite）と同じ順で、MOCHICA の表と人だけで回す：
   //     1) 担当の FS を決める：同じチームで空いている FS → いなければ他チームで空いている FS（「他チーム」と明示）
   //        → だれも空いていない・読めないときは自分のチームの FS を担当にして「予定が重なる」と知らせる（アポを落とさない）
-  //     2) 獲得した IS のカレンダーに【初回】会社名/○○様 の予定（kincall と同じ。本人の Google → 無ければ予定作成の運用者が IS のカレンダーに書く）
+  //     2) 獲得した IS のカレンダーに【新/ヒ】会社名/○○様 の予定（kincall と同じ。本人の Google → 無ければ予定作成の運用者が IS のカレンダーに書く）
   //     3) FS のカレンダーに商談予定（kincall の createApoInvite と同じ。FS 本人の Google ならゲストなし・通知なしで本人の予定に、
   //        無ければ運用者の予定に FS をゲストで招待）。FS が自分で取ったアポは 2) が本人の予定なので作らない（kincall と同じ）
   //     4) FS に Google Chat で1対1の知らせ（kincall の notifyPerson と同じ仕組み）
@@ -5706,7 +5706,8 @@ export function registerMcCall(app, deps) {
     let sfUrl = "";
     if (g.sf_lead_id) try { const info = await sfConnInfo(await sfActor(req)); if (info && info.instanceUrl) sfUrl = `${String(info.instanceUrl).replace(/\/+$/, "")}/lightning/r/Lead/${g.sf_lead_id}/view`; } catch {}
     const rec = recLink(logId);
-    const label = `【初回】${g.company || "会社名なし"}${person ? `/${person}様` : ""}`;
+    // 予定名の頭は【新/ヒ】（2026-12-08 福井さん）。FS・集計・SF の立ち上げは【新/ヒ】も【初回】と同じように拾う
+    const label = `【新/ヒ】${g.company || "会社名なし"}${person ? `/${person}様` : ""}`;
     // 先頭の目印は server/index.js の KINBOT_INVITE_MARK と同じ文。DOC のアポの自動スキャン（collectApoAppointments）は
     //   この目印のある予定を「kinbot が作った予定」として拾わない。FS や運用者が DOC のクローザーにも入っているとき、
     //   この予定が DOC のアポとして取り込まれ、DOC の割り振り・SF の立ち上げが走るのを防ぐ
@@ -6689,7 +6690,7 @@ export function registerMcCall(app, deps) {
     let desc = cur ? calText(cur.description) : `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n会社：${g.company || "（なし）"}${person ? `\n担当：${person}様` : ""}`;
     desc = /【担当 FS】[^\n]*/.test(desc) ? desc.replace(/【担当 FS】[^\n]*/, fsLine(fs)) : `${desc}\n${fsLine(fs)}`;
     if (!desc.includes(APO_MARK)) desc = `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n${desc}`;   // 目印は消さない（apo-event と同じ理由）
-    const ev = { summary: (cur && cur.title) || `【初回】${g.company || "会社名なし"}${person ? `/${person}様` : ""}`, description: desc.slice(0, 7000), start: start.toISOString(), end: end.toISOString() };
+    const ev = { summary: (cur && cur.title) || `【新/ヒ】${g.company || "会社名なし"}${person ? `/${person}様` : ""}`, description: desc.slice(0, 7000), start: start.toISOString(), end: end.toISOString() };
     const flow = { ...f, fs, fsHist: [...(Array.isArray(f.fsHist) ? f.fsHist : []), { from: old ? old.email : "", fromName: old ? old.name : "", to: fs.email, at: new Date().toISOString(), by: u }] };
     //   新しい FS の予定を先に作る（作れなかったときに、前の予定まで消えて誰の予定にも無い、を防ぐ）。FS がアポを取った本人なら、本人の予定（isEv）があるので作らない
     if (fs.email !== setter) {
