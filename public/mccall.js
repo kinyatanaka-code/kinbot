@@ -3678,6 +3678,26 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const axis = `<div class="mcc-tml-row axis"><span></span><div class="mcc-tml-trk">${Array.from({ length: hHi - hLo + 1 }, (_, i) => `<em style="left:${(i / (hHi - hLo) * 100).toFixed(3)}%">${hLo + i}:00</em>`).join("")}</div></div>`;
     const sum = (segs, k) => segs.filter((s) => s.k === k).reduce((a, s) => a + (s.b - s.a), 0);
     const hmLen = (ms) => { const m = Math.round(ms / 60e3); return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`; };
+    // 時間の使い方の円グラフ（2026-12-08 福井さん「1日のタイムラインを円グラフで％見れる図解を」）
+    //   帯だけだと「通話と記録」「次をかけるまでの間隔」「休憩」のどれが長いかを目で比べにくいので、割合（％）で見せる。
+    //   全員を見ているときは全員分を足した割合。かけた時刻の無い記録（印だけ）・飛ばしたは長さが無いので数えない
+    const pie = () => {
+      const parts = [["call", "#0d5b47"], ["ok", "#5DCAA5"], ["over", "#f0a43a"], ["brk", "#dfe6e8"]]
+        .map(([k, col]) => ({ k, col, ms: all.reduce((a, x) => a + sum(x.segs, k), 0) })).filter((p) => p.ms > 0);
+      const tot = parts.reduce((a, p) => a + p.ms, 0); if (!tot) return "";
+      // 四捨五入だと合計が 99% や 101% になるので、端数の大きい順に1%ずつ足して合計を100にそろえる
+      const raw = parts.map((p) => p.ms / tot * 100); const pct = raw.map(Math.floor);
+      raw.map((v, i) => [v - pct[i], i]).sort((a, b) => b[0] - a[0]).slice(0, 100 - pct.reduce((a, v) => a + v, 0)).forEach(([, i]) => pct[i]++);
+      // 円周を100にすると、％をそのまま線の長さに使える。12時の位置から時計回りに並べる
+      let cum = 0;
+      const arcs = parts.map((p, i) => { const v = raw[i]; const off = ((25 - cum) % 100 + 100) % 100; cum += v;
+        return `<circle r="15.915" cx="21" cy="21" fill="none" stroke="${p.col}" stroke-width="6" stroke-dasharray="${v.toFixed(3)} ${(100 - v).toFixed(3)}" stroke-dashoffset="${off.toFixed(3)}"><title>${esc(KIND[p.k])}：${pct[i]}%（${hmLen(p.ms)}）</title></circle>`; }).join("");
+      const ci = parts.findIndex((p) => p.k === "call");
+      return `<div class="mcc-tml-pie"><svg viewBox="0 0 42 42" role="img" aria-label="1日の時間の使い方の割合">${arcs}
+          <text x="21" y="21" class="v">${ci < 0 ? 0 : pct[ci]}%</text><text x="21" y="26.5" class="l">かける→記録</text></svg>
+        <ul>${parts.map((p, i) => `<li><span><i style="background:${p.col}"></i>${esc(KIND[p.k])}</span><b>${pct[i]}%</b><small>${hmLen(p.ms)}</small></li>`).join("")}
+          <li class="tot"><span>${S.admin && !RP.tlWho ? "全員の合計" : "合計"}</span><b></b><small>${hmLen(tot)}</small></li></ul></div>`;
+    };
     let body;
     if (S.admin && !RP.tlWho) {
       // 全員：1人1行。名前を押すとその人の中身ごとの表示へ
@@ -3696,7 +3716,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       body = `<p class="mcc-note">${esc(r.label)}：${hm(first)} 〜 ${hm(lastT)}・<b>${r.calls.length}本</b>・続けてかけていた時間 <b>${hmLen(sess.reduce((a, s) => a + s.b - s.a, 0))}</b>・かける→記録 ${hmLen(sum(segs, "call"))}・間隔 ${hmLen(sum(segs, "ok") + sum(segs, "over"))}（うち ${mmss(GAP)} 超え ${segs.filter((s) => s.k === "over").length}回）・休憩 ${hmLen(sum(segs, "brk"))}</p>`
         + line("call", callRow) + rest.map((k) => line(k, segs.filter((s) => s.k === k).map(bar).join(""))).join("");
     }
-    box.innerHTML = head(`<div class="mcc-tml">${body}${axis}</div>
+    box.innerHTML = head(`${pie()}<div class="mcc-tml">${body}${axis}</div>
       <p class="mcc-note" style="margin-top:8px"><span class="mcc-tml-key"><i class="tml-call"></i>かける→記録</span><span class="mcc-tml-key"><i class="tml-ok"></i>間隔 ${mmss(GAP)} 以内</span><span class="mcc-tml-key"><i class="tml-over"></i>間隔 ${mmss(GAP)} 超え</span>${S.admin && !RP.tlWho ? "" : `<span class="mcc-tml-key"><i class="tml-brk"></i>休憩</span><span class="mcc-tml-key"><i class="tml-sess"></i>続けてかけていたまとまり</span>`}<span class="mcc-tml-key"><i class="tml-skip"></i>飛ばした</span><span class="mcc-tml-key"><b class="tml-pin">▼</b>担当者と話せた</span><span class="mcc-tml-key"><b class="tml-pin apo">★</b>アポ</span></p>`);
     bind();
     const who = $("mccTlWho"); if (who) who.innerHTML = whoSel;
