@@ -46,7 +46,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261208m" />
+    <link rel="stylesheet" href="style.css?v=20261208n" />
   </head>
   <body>
     <div class="app">
@@ -675,7 +675,7 @@
               <p class="note">Claude Code（ターミナルやデスクトップの Claude Code）に、上と同じスキルを入れます。Claude Code はあなたのパソコンから通信するので、<b>組織の通信の許可がなくても動きます</b>。合言葉はコマンドにも画面にも出ず、実行したときにパソコンへ直接書き込みます。</p>
               <div class="apidoc-h">入れ方</div>
               <ol class="cc-steps">
-                <li>下の「コマンドを作る」を押す（10分だけ・1回だけ使えます）</li>
+                <li>下の「コマンドを作る」を押す（期限はありません。1回だけ使えます）</li>
                 <li>Claude Code に「このコマンドを実行して kinbot のスキルを入れて」と頼んで、コマンドを貼る（自分でターミナルに貼って実行してもよい）</li>
                 <li>Claude Code を開き直して、「kinbot で昨日のコール数を出して」のように話しかける</li>
               </ol>
@@ -686,7 +686,7 @@
                 <div class="apidoc-h">Windows（PowerShell）</div>
                 <div class="cc-cmd"><code id="ccSkillWin"></code><button class="btn ghost" type="button" data-cc-copy="ccSkillWin">コピー</button></div>
               </div>
-              <p class="note">Python 3 が入っているパソコンで動きます。作り直すと、前に入れたスキルの合言葉は使えなくなります。合言葉の期限は180日です。</p>
+              <p class="note">Python 3 が入っているパソコンで動きます。コマンドは人に渡さないでください（渡ってしまったら「コマンドを作る」を押し直せば、前のコマンドは使えなくなります）。入れ直すと、前に入れたスキルの合言葉は使えなくなります。合言葉の期限は180日です。</p>
             </div>
 
             <details class="set-card cc-collapsible">
@@ -1119,8 +1119,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261208m"></script>
-      <script src="nav.js?v=20261208m"></script>
+    <script src="settings.js?v=20261208n"></script>
+      <script src="nav.js?v=20261208n"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>

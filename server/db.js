@@ -648,6 +648,14 @@ export async function initDb() {
     );
   `);
   await sq(`CREATE INDEX IF NOT EXISTS idx_oauth_tokens_refresh ON oauth_tokens(refresh_token);`);
+  // Claude Code にスキルを入れるコマンドの番号（2026-12-08）。期限なし・1回きり・1人1つ（作り直すと前の番号は消える）。
+  //   サーバーが入れ替わっても使えるよう DB に置く。番号そのものは持たず、ハッシュだけ持つ
+  await sq(`CREATE TABLE IF NOT EXISTS cc_skill_codes (
+      code_hash  TEXT PRIMARY KEY,
+      owner      TEXT NOT NULL,
+      is_admin   BOOLEAN DEFAULT false,
+      created_at TIMESTAMPTZ DEFAULT now()
+    );`);
 
   // ===== 日程調整ページ =====
   // お客様に「空いている時間から選んでもらう」URL。
@@ -16268,4 +16276,23 @@ export async function kxDocAiKnownMsgs() {
   if (!pool) return new Map(); await ensureKxDocAi();
   const m = new Map(); for (const r of (await pool.query(`SELECT company_id, session_key, msgs FROM kinxs_docai_chats WHERE jsonb_array_length(COALESCE(qa, '[]'::jsonb)) > 0`)).rows) { if (!m.has(r.company_id)) m.set(r.company_id, {}); m.get(r.company_id)[r.session_key] = r.msgs == null ? null : Number(r.msgs); }
   return m;
+}
+
+// ===== Claude Code にスキルを入れるコマンドの番号（2026-12-08 田中さん「10分以内はやばい。無制限でできるように」）=====
+const ccHash = (code) => crypto.createHash("sha256").update(String(code || "")).digest("hex");
+export async function ccSkillCodeSave(owner, isAdmin, code) {
+  if (!pool) throw new Error("データベースにつながっていません");
+  await pool.query(`DELETE FROM cc_skill_codes WHERE owner = $1`, [owner]);   // 1人1つ。作り直したら前のは使えない
+  await pool.query(`INSERT INTO cc_skill_codes (code_hash, owner, is_admin) VALUES ($1, $2, $3)`, [ccHash(code), owner, !!isAdmin]);
+}
+// 使ったら消す（1回きり）。無ければ null
+export async function ccSkillCodeTake(code) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`DELETE FROM cc_skill_codes WHERE code_hash = $1 RETURNING owner, is_admin, created_at`, [ccHash(code)]);
+  return rows[0] || null;
+}
+export async function ccSkillCodeStatus(owner) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT created_at FROM cc_skill_codes WHERE owner = $1`, [owner]);
+  return rows[0] ? rows[0].created_at : null;
 }
