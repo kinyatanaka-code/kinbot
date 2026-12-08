@@ -15217,6 +15217,56 @@ export async function mcBalesHandoffRemove(member, { listKey = "", items = [] } 
   return (await pool.query(`UPDATE mochica_bales_rows r SET assign_email=NULL, assign_name=NULL FROM unnest($1::text[], $2::text[], $3::text[]) AS u(a, b, m)
     WHERE r.list_key = u.a AND r.row_key = u.b AND r.assign_name = u.m`, [del.map((x) => x.list_key), del.map((x) => x.row_key), del.map((x) => x.member)])).rowCount;
 }
+// ===== リスト管理で1社ずつ作るリード（2026-12-08 福井さん「リスト管理からリード追加作成」。作る先は MOCHICALL だけ・SF には作らない）=====
+//   作ったリードは、生リードの取り込み「手で作ったリード」（list_key='hand:new'）に1行ずつ足す。
+//   いつも使っている取り込みの行と同じ形にしておけば、表・件数・かけるリストへの追加・今日の分・「かける」がそのまま使えるため。
+//   src は 'csv' にする：主のリスト（毎日の今日の分を作る元）は「CSV・SF から足したものでない、いちばん新しい取り込み」で決まるので、
+//   'csv' 以外にすると、作った瞬間にこの小さなリストが主のリストに入れ替わり、全員の今日の分が崩れる。
+//   見出し（view）も付けて、表の列が日本語で出るようにする。行の中身は Bales と同じ項目名にそろえる（fromBales・会社の画面が読めるように）
+export const MC_HAND_KEY = "hand:new";
+const MC_HAND_VIEW = [["会社名", "companyName"], ["電話番号", "companyTel1"], ["担当者名", "targetName"], ["役職", "position"], ["部署", "department"], ["担当者の電話", "personalTel"],
+  ["メール", "email"], ["住所", "companyAddress"], ["会社 URL", "companyUrl"], ["業種", "businessCategory"], ["リードソース", "leadSource"], ["メモ", "memo"], ["作った人", "createdBy"], ["作った日時", "createdAt"]];
+//   sameAs(rows)：このリストにもうある行（[{row_key, company, phone}]）から同じ会社を探す関数。見つけたらその行を返す（作らない）。
+//   確かめと書き込みを同じ鍵の中で行うので、2人が同じ会社を同時に作っても1件しか入らない
+export async function mcBalesHandAdd(data, sameAs = null) {
+  if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales();
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    // 2人が同時に作っても件数・列の数がずれないよう、このリストへの書き込みは1つずつ
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('mochica-bales-hand'))");
+    if (sameAs) {
+      //   手で作るリストは小さい（人が1件ずつ作る）ので全部読んで比べる
+      const rows = (await c.query(`SELECT row_key, data->>'companyName' AS company, data->>'companyTel1' AS phone FROM mochica_bales_rows WHERE list_key=$1 LIMIT 20000`, [MC_HAND_KEY])).rows;
+      const hit = sameAs(rows);
+      if (hit) { await c.query("ROLLBACK"); return { dup: hit }; }
+    }
+    await c.query(`INSERT INTO mochica_bales_lists (list_key, name, src, status, run_at, done_at, total, got, count, cols, view)
+      VALUES ($1, '手で作ったリード', 'csv', 'done', date_trunc('milliseconds', now()), now(), 0, 0, 0, '[]'::jsonb, $2) ON CONFLICT (list_key) DO NOTHING`,
+      [MC_HAND_KEY, JSON.stringify(MC_HAND_VIEW.map(([label, key]) => ({ label, key })))]);
+    const l = (await c.query(`SELECT run_at, cols FROM mochica_bales_lists WHERE list_key=$1`, [MC_HAND_KEY])).rows[0];
+    const rowKey = "h" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    await c.query(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,$2,$3,$4)`, [MC_HAND_KEY, rowKey, JSON.stringify(data), l.run_at]);
+    //   列ごとの「入っている件数」（表の列の出し分けに使う）を足す
+    const cols = Array.isArray(l.cols) ? l.cols.map((x) => ({ key: x.key, n: Number(x.n || 0) })) : [];
+    for (const [k, v] of Object.entries(data)) { if (v == null || v === "") continue; const x = cols.find((y) => y.key === k); if (x) x.n++; else cols.push({ key: k, n: 1 }); }
+    await c.query(`UPDATE mochica_bales_lists SET count=COALESCE(count,0)+1, total=COALESCE(total,0)+1, got=COALESCE(got,0)+1, cols=$2, done_at=now(), status='done' WHERE list_key=$1`, [MC_HAND_KEY, JSON.stringify(cols)]);
+    await c.query("COMMIT");
+    return { listKey: MC_HAND_KEY, rowKey };
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+}
+// 作った行に、企業リストのアプローチ禁止の印（ng）が付いたか
+export async function mcBalesHandNg(rowKey) {
+  if (!pool) return false; await ensureMcBales();
+  return !!((await pool.query(`SELECT ng FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [MC_HAND_KEY, String(rowKey)])).rows[0] || {}).ng;
+}
+// 作ったばかりの1行を取り消す（アプローチ禁止に当たった・手持ちがいっぱいで追加できなかったとき）。だれにも渡していない、この手で作ったリストの行だけ
+export async function mcBalesHandDrop(rowKey) {
+  if (!pool) return 0; await ensureMcBales();
+  const d = await pool.query(`DELETE FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2 AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key=$1 AND h.row_key=$2)`, [MC_HAND_KEY, String(rowKey)]);
+  if (d.rowCount) await pool.query(`UPDATE mochica_bales_lists SET count=GREATEST(0, COALESCE(count,0)-1), total=GREATEST(0, COALESCE(total,0)-1), got=GREATEST(0, COALESCE(got,0)-1) WHERE list_key=$1`, [MC_HAND_KEY]);
+  return d.rowCount;
+}
 // ===== グループを今日かけるリストに入れる（2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る仕組み」）=====
 //   決め（福井さん）：
 //   ① 所有者が配る相手に入っている会社は、その人の今日の分へ（所有者は変えない）。それ以外の会社は全部、選んだ人に同じ件数ずつ配る（server/mcflow.js）。

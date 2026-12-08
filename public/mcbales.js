@@ -378,7 +378,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const rawCard = (l) => `<div class="bl-lc main raw" role="button" tabindex="0" data-l="${esc(l.list_key)}"><span class="bl-src">${esc(SRC_NAME[l.src] || "BALES")}</span><b>${esc(l.name || l.list_key)}</b><span class="n" data-raw-n="${esc(l.list_key)}">${Number(l.count || 0).toLocaleString()}<small>件</small></span>${l.dup_hidden ? `<small>重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめた</small>` : ""}${l.user_hidden ? `<small title="SF の取引先に、商談名に「新規」が付いた受注処理完了の商談があるリード">MOCHICAユーザー ${Number(l.user_hidden).toLocaleString()}件を省いた</small>` : ""}${l.ng_hidden ? `<small>アプローチ禁止 ${Number(l.ng_hidden).toLocaleString()}件を省いた</small>` : ""}${l.out_hidden ? `<small title="従業員数99名以下">対象外 ${Number(l.out_hidden).toLocaleString()}件を省いた</small>` : ""}<span data-apo-l="${esc(l.list_key)}"></span>${l === m0 ? "" : hotTxt(l)}<span class="bl-lsrc"><span>リードソース：<em>${l.lead_source ? esc(l.lead_source) : "未設定"}</em></span><button type="button" data-lsrc="${esc(l.list_key)}" title="この取り込みのリードソース名を変える（自分のリードソースが無いリードに使います）">${PEN}</button></span><small data-lsrc-n="${esc(l.list_key)}"></small><small>${esc(dt(l.done_at || l.run_at))} に取り込み</small></div>`;
     const tierH = (no, t, d) => `<div class="bl-tier-h"><span class="no">${no}</span><h3>${t}</h3><small>${d}</small></div>`;
     root.innerHTML = `<div class="bl-home">
-      <div class="bl-home-h"><h2>リスト管理</h2><span class="bl-acts"><span data-fix4></span><button type="button" class="bl-add" data-addlist>${PLUS}リスト追加</button></span></div>
+      <div class="bl-home-h"><h2>リスト管理</h2><span class="bl-acts"><span data-fix4></span><button type="button" class="bl-add" data-newlead hidden title="会社を1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ・SF には作りません。管理者だけ）">${PLUS}リードを作る</button><button type="button" class="bl-add" data-addlist>${PLUS}リスト追加</button></span></div>
       ${tabs}
       ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "ana" ? '<div data-tana><div class="mc-note">読み込んでいます…</div></div></div>' : `
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
@@ -401,6 +401,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       ${SHOW_FEEDS && feeds.length ? `<div class="bl-home-h sub"><h3>見張り（架電の記録）</h3></div><div class="bl-lgrid">${feeds.map((f) => `<button type="button" class="bl-lc" data-l="${esc(f.feed)}"><b>${esc(f.name || f.feed)}</b><span class="n">${Number(f.total || 0).toLocaleString()}<small>件</small></span><small>${f.last_sync ? `${esc(dt(f.last_sync))} に読んだ（新しい ${f.last_new || 0}件）` : "まだ読んでいません"}</small></button>`).join("")}</div>` : ""}
       ${lists.length ? "" : diagHtml()}</div>`}`;
     readyWire(root); prioWire(root);
+    // 「リードを作る」（2026-12-08 福井さん）：管理者だけに出す（作る API は管理者だけ。押せないボタンを見せない）
+    { const nl = root.querySelector("[data-newlead]");
+      if (nl) (seizeAdmin == null ? api("/api/mccall/callsplit").then((x) => { seizeAdmin = !!x.admin; }).catch(() => {}) : Promise.resolve()).then(() => {
+        if (!seizeAdmin || !nl.isConnected) return; nl.hidden = false; nl.onclick = () => newLeadSheet(() => { if (mode === "home") load(); }); }); }
     // 「CSV でまとめて直す」「リストの整理」（管理者だけ。2026-12-01 第4段。中身は public/mcfix.js）
     if (window.mcFix) window.mcFix.wireHome(root.querySelector("[data-fix4]"));
     root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { homeTab = b.dataset.tab; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); }));
@@ -859,6 +863,42 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       try { const r = await api("/api/mochica/bales/handoff/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) });
         closeSheet(); selRows.clear(); alert(Number(r.n || 0) ? `外しました（担当を外した ${Number(r.n).toLocaleString()}件）` : "選んだ会社の中に、かけるリストに追加した会社はありませんでした"); detail(); }
       catch (er) { alert("外せませんでした：" + er.message); btn.disabled = false; }
+    });
+  }
+  // ===== リードを作る（2026-12-08 福井さん「リスト管理からリード追加作成」）=====
+  //   会社を1社ずつ手で入れて、選んだ人のかけるリストに入れる。作る先は MOCHICALL だけ（SF には作らない）。
+  //   生リードの「手で作ったリード」に1行足し、いつもの「かけるリストに追加」と同じく担当にして今日の分にも足す（server/mcleadnew.js）
+  async function newLeadSheet(after) {
+    if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
+    const names = (Array.isArray(members) ? members : []).filter((v) => v && v !== "-");
+    if (!names.length) { alert("入れる先のメンバーがいません。メンバー管理でメンバーを足してから、もう一度押してください。"); return; }
+    const F = [["company", "会社名", true, "株式会社〇〇"], ["phone", "電話番号", true, "03-1234-5678"], ["person", "担当者名"], ["title", "役職"], ["dept", "部署"], ["personalTel", "担当者の電話"],
+      ["email", "メール", false, "taro@example.co.jp"], ["url", "会社 URL", false, "https://example.co.jp"], ["industry", "業種"], ["address", "住所", false, "", true], ["leadSource", "リードソース", false, "手入力"]];
+    const sh = sheet(`<h3 class="bl-sh-t">リードを作る</h3>
+      <p class="mc-note" style="line-height:1.8;margin-top:0">1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ。SF にはリードを作りません）。<br>アプローチ禁止の会社・もうある会社（会社名と電話などが同じ）は作れません。作ったリードは、生リードの「手で作ったリード」に入ります。</p>
+      <form data-nl novalidate><div class="bl-nl">${F.map(([k, l, req, ph, wide]) => `<label class="${wide ? "wide" : ""}"><span class="lt">${l}${req ? '<span class="req">必須</span>' : ""}</span><input name="${k}" ${req ? "required" : ""} maxlength="${k === "address" || k === "url" ? 300 : k === "company" ? 200 : 100}" placeholder="${esc(ph || "")}" autocomplete="off" ${k === "phone" || k === "personalTel" ? 'inputmode="tel"' : k === "email" ? 'inputmode="email"' : ""}></label>`).join("")}
+        <label class="wide">メモ<textarea name="memo" rows="2" maxlength="1000" placeholder="どこで知った会社か・聞いておきたいことなど"></textarea></label></div>
+      <label class="mc-note" style="display:block;margin:12px 0 4px;font-weight:800">だれのかけるリストに入れるか<span class="req" style="color:#0d5b47;font-size:11px;margin-left:4px">必須</span></label><div class="bl-mpick" data-nlm>${names.map((nm, i) => `<label><input type="radio" name="blnl" value="${i}"><span>${esc(nm)}</span></label>`).join("")}</div>
+      <p class="bl-nl-err" data-nlerr role="alert"></p>
+      <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="submit" class="mt-btn" data-nlgo>作って入れる</button></div></form>`);
+    const form = sh.querySelector("[data-nl]"), err = sh.querySelector("[data-nlerr]"), go = sh.querySelector("[data-nlgo]");
+    setTimeout(() => { const c = form.querySelector('input[name="company"]'); if (c) c.focus(); }, 0);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault(); err.textContent = "";
+      const v = Object.fromEntries([...new FormData(form).entries()].map(([k, x]) => [k, String(x).trim()]));
+      if (!v.company) { err.textContent = "会社名を入れてください"; form.company.focus(); return; }
+      if (String(v.phone || "").replace(/[^0-9０-９]/g, "").length < 9) { err.textContent = "電話番号を入れてください（市外局番から、9けた以上）"; form.phone.focus(); return; }
+      const pi = (sh.querySelector('input[name="blnl"]:checked') || {}).value;
+      if (pi == null) { err.textContent = "だれのかけるリストに入れるかを選んでください"; return; }
+      const nm = names[Number(pi)];
+      go.disabled = true; go.textContent = "作っています…";
+      try {
+        const memberEmail = await repEmail(nm).catch(() => "");
+        const r = await api("/api/mccall/lead-new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, blnl: undefined, member: nm, memberEmail }) });
+        closeSheet();
+        alert(`「${r.company}」を作り、${nm} さんのかけるリストに入れました。${r.today ? "\n今日かけるリストにも足しました。" : "\n今日かけるリストには、次に作るとき（明日、または作り直したとき）から入ります。"}`);
+        if (after) after();
+      } catch (er) { err.textContent = er.message || "作れませんでした。もう一度押してください"; go.disabled = false; go.textContent = "作って入れる"; }
     });
   }
   // ステージ別 → メンバーごとの件数。メンバーを押すと、その人のそのステージのリードの表

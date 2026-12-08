@@ -171,6 +171,10 @@
   .bl-cr.apo{background:#DDF5E8;color:#0F6E46;} .bl-cr.re{background:#DDF0FB;color:#1F5F8B;} .bl-cr.ab{background:#FDF0D8;color:#8A5A00;} .bl-cr.ng{background:#FBE3E1;color:#A8322A;} .bl-cr.no{background:#EEF3F3;color:#5C7377;} .bl-cr.ng2{background:#3C4A4C;color:#fff;}
   .bl-sh-t{margin:0 0 10px;font-size:16px;color:#0F3D44;}
   .bl-mpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;max-height:50vh;overflow:auto;} .bl-mpick label{display:flex;align-items:center;gap:8px;border:1px solid #DDEFF2;border-radius:10px;padding:8px 10px;font-size:13px;cursor:pointer;} .bl-mpick small{margin-left:auto;color:#5C7377;font-size:11px;}
+  /* リードを作る窓（2026-12-08 福井さん）：入れる欄を2〜3列のカードに詰めて並べる。狭い画面では1列 */
+  .bl-nl{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:8px 12px;} .bl-nl .lt{display:flex;align-items:center;} .bl-nl label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:#0F3D44;}
+  .bl-nl input,.bl-nl textarea{border:1px solid #DDEFF2;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px;font-weight:400;min-width:0;} .bl-nl input:focus,.bl-nl textarea:focus{outline:2px solid #5DCAA5;border-color:#1d9e75;}
+  .bl-nl .wide{grid-column:1/-1;} .bl-nl .req{color:#0d5b47;font-size:11px;margin-left:4px;} .bl-nl-err{color:#A8322A;font-size:12.5px;font-weight:700;min-height:1em;margin:8px 0 0;}
   /* 割り振りの優先順位のシート（2026-11-30 福井さん） */
   .bl-pr-sec{border:1px solid #DDEFF2;border-radius:12px;padding:10px 12px;margin-top:10px;} .bl-pr-sec h4{margin:0 0 4px;font-size:13.5px;color:#0B6E78;} .bl-pr-sec h5{margin:6px 0 4px;font-size:12px;color:#5C7377;}
   .bl-pr-tb{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px;} .bl-pr-tb th,.bl-pr-tb td{padding:4px 6px;text-align:center;border-bottom:1px solid #EEF6F7;} .bl-pr-tb tbody th{text-align:left;font-weight:700;}

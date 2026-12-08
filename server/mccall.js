@@ -55,6 +55,7 @@ import { queueOut } from "./mcicp.js";
 import { cleanTodayRatio, modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を管理者が直す（2026-11-30 prio）   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
+import { registerMcLeadNew } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
 import { registerMcGoal, goalOf } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
@@ -1232,6 +1233,9 @@ export function registerMcCall(app, deps) {
   registerMcLinkFix(app, { adminOnly, sfActor, me });
   // SF のレポートからリストを作る（2026-12-01 第3段 Item 21）。重複は今の鍵（addLeadUnique）で防ぐ。中身は server/mcsfreport.js
   registerMcSfReport(app, { P, adminOnly, sfActor, me, addLeadUnique,
+    dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
+  // リスト管理からリードを1社ずつ作り、選んだ人のかけるリストに入れる（2026-12-08 福井さん。MOCHICALL だけ・SF には作らない）。中身は server/mcleadnew.js
+  registerMcLeadNew(app, { adminOnly, me, dupText, companyKey,
     dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
 
   // 時間帯ごとのつながりやすさ（MOCHICA の直近90日の記録から。掛け直しの時刻の選び方と、画面の「いま」に使う）。
