@@ -4378,6 +4378,8 @@ export async function setCallTargetNextCall(id, iso) {
 // リストの架電先を、メンバーごとの「別々の新しいリスト」に分けて移す。
 // これで、1人ずつ独立したリストになり、片方を消しても他の人のリストは消えない。
 // plan: [{email, count, listName}]（count 未指定は均等・余りは指定なしの人へ／listName はそのメンバーの新リスト名）
+// アーカイブのリード（ステージにアーカイブ・使われていない番号）。割り振りの対象から必ず外す（2026-12-08）
+export const KC_ARCHIVE_SQL = `(COALESCE(stage,'') ILIKE '%アーカイブ%' OR COALESCE(status,'') ~ '使われて|現在使わ|現アナ|欠番|不通' OR COALESCE(stage,'') ~ '使われて|現在使わ|現アナ|欠番|不通')`;
 export async function redistributeListTargets(listId, plan, { onlyPending = true, dryRun = false, includeJudge = false, neverCalled = false } = {}) {
   if (!pool || !listId) return { total: 0, byMember: {}, lists: [] };
   const members = (plan || []).map((p) => String(p.email || "").trim().toLowerCase()).filter(Boolean);
@@ -4388,8 +4390,9 @@ export async function redistributeListTargets(listId, plan, { onlyPending = true
   // Salesforceで「ジャッジ」（リード状況＝stageに「ジャッジ」を含む）のリードは、既定では別担当に割り振らない。
   // includeJudge=true のときは、ジャッジも含めて割り振る（画面で選べる）。
   const judgeFilter = includeJudge ? "" : "AND COALESCE(stage,'') NOT ILIKE '%ジャッジ%' AND judged_at IS NULL";
+  //   アーカイブ（使われていない番号も）は、どんな場合も割り振り直さない（2026-12-08 田中さん「アーカイブになったやつはぜったいに割り振りしなおさないで」）
   const { rows } = await pool.query(
-    `SELECT id FROM call_targets WHERE list_id = $1 ${where} ${judgeFilter}`, [listId]);
+    `SELECT id FROM call_targets WHERE list_id = $1 ${where} ${judgeFilter} AND NOT ${KC_ARCHIVE_SQL}`, [listId]);
   let judgeKept = 0;
   if (!includeJudge) {
     const { rows: jr } = await pool.query(
@@ -5602,6 +5605,7 @@ export async function assignCallTargets(listId, emails = [], { onlyUnassigned = 
       `SELECT id FROM call_targets
         WHERE list_id = $1 AND NOT done
           AND COALESCE(stage,'') NOT ILIKE '%ジャッジ%'
+          AND NOT ${KC_ARCHIVE_SQL}
           ${onlyUnassigned ? "AND assigned_to IS NULL" : ""}
         ORDER BY sort_order, id`, [listId]);
     const { rows: jr } = await pool.query(
