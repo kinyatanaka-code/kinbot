@@ -1191,9 +1191,19 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     el.innerHTML = `<div class="mc-box" style="margin:8px 0;padding:10px 12px;border-left:3px solid #1d9e75">
       <b style="color:#0d5b47">MOCHICALL のリストにある会社 ${all.length.toLocaleString()}件</b>
       <small class="mc-note" style="margin-left:6px">この表（リスト管理に取り込んだ行）には出ていない会社です。架電画面の「探してかける」で開けます。</small>
-      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li style="margin:3px 0"><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small>${j.admin ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmown="${r.id}">${ASG_ICO}担当を変える</button><span data-cmownbox="${r.id}"></span>` : ""}</li>`).join("")}</ul>
+      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li style="margin:3px 0"><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small>${(r.bans || []).length ? `<br><small style="color:#C43D3D;font-weight:700">アプ禁に当たっています：${esc(r.bans.map((h) => `${h.company}（${h.reason || "理由なし"}・${h.source}・${h.by}で一致）`).join("／"))}</small> <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmban="${r.id}" data-co="${esc(r.company || "")}" title="確かめて、この会社はアプ禁ではないと分かったときだけ押してください（MOCHICALL の中だけで外れます）">アプ禁ではない（外す）</button><br>` : ""}${j.admin ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmown="${r.id}">${ASG_ICO}担当を変える</button><span data-cmownbox="${r.id}"></span>` : ""}</li>`).join("")}</ul>
       ${all.length > it.length ? `<small class="mc-note">ほかに ${(all.length - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}
       ${j.admin ? "" : '<small class="mc-note">担当を変えるときは、架電画面の「探してかける」から移行申請をしてください（管理者はここで変えられます）。</small>'}</div>`;
+    // アプ禁ではないと確かめた会社を外す（2026-12-08 福井さん「アプ禁なのはライクキッズでライク株式会社ではない」）。
+    //   SF の禁止がグループの別の会社の商談で当たることがあるため。外れるのは MOCHICALL の中だけで、今当たっている禁止だけ（server/mctransfer.js）
+    el.querySelectorAll("[data-cmban]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`「${b.dataset.co}」は、確かめた結果アプ禁ではない会社ですか？\n外すと MOCHICALL でかけられるようになります（kincall は今までどおり止まります。あとで別の禁止が付けばまた止まります）。`)) return;
+      b.disabled = true; b.textContent = "外しています…";
+      try {
+        const r = await api(`/api/mccall/leads/${encodeURIComponent(b.dataset.cmban)}/ban-ok`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+        b.outerHTML = `<small style="color:#0d5b47;font-weight:700">${r.none ? "いまは当たっている禁止がありません" : "アプ禁から外しました（MOCHICALL の中だけ）"}</small>`;
+      } catch (e) { alert(`外せませんでした：${e.message}`); b.disabled = false; b.textContent = "アプ禁ではない（外す）"; }
+    }));
     // 管理者が担当を決める（2026-12-08 福井さん「リスト管理から検索すると所有者変更できない」）。表に行が無い会社なので、表の「割り振る」の代わりにここで付け替える
     el.querySelectorAll("[data-cmown]").forEach((b) => b.addEventListener("click", async () => {
       const id = b.dataset.cmown, slot = el.querySelector(`[data-cmownbox="${id}"]`); if (!slot) return;

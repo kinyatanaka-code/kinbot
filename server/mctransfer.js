@@ -11,7 +11,8 @@
 //   ・移すときは MOCHICALL の担当と、リスト管理の持ち主（db.js mcBalesHandoff：Bales の所有者そのものは変えない）を両方付け替える。
 //     片方だけだと、「かける」で他人の会社として外れたままになるため
 //   ・AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
-import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey } from "./db.js";
+import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, loadApproachBans, approachBanHitSync } from "./db.js";
+import { loadBanOk, banOkSync, banSig, addBanOk } from "./mcbanok.js";
 import { notifyPerson } from "./chat.js";
 
 const P = () => dbPool();
@@ -71,8 +72,24 @@ export function registerMcTransfer(app, d) {
     for (const [e, n] of names) { const f = fold(n); if (f && !fmap.has(f)) fmap.set(f, e); }
     return { u, names, bm, idx, fmap, myB: fold(myB) };
   }
-  const leadRow = async (id) => (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.done, l.name AS list, l.product, l.closed
+  const leadRow = async (id) => (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.done, c.info, l.name AS list, l.product, l.closed
     FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.id = $1 AND l.biz = $2`, [id, BIZ])).rows[0];
+  // そのリードに当たっているアプローチ禁止（「確認してOK」の例外にしたものは除く）を全部。
+  //   判定（db.js approachBanHitSync）は最初の1件しか返さないので、SF のリード・会社名・電話ごとに当てて集める（mcleadnew.js と同じ考え方）。
+  //   名簿は先に読んでおくこと（loadApproachBans・loadBanOk）
+  const phonesOf = (r) => { const I = r.info || {}; return [r.phone, ...(I.phones || []).map((p) => p && p.number), ...(I.contacts || []).map((p) => p && p.phone)].filter(Boolean); };
+  function bansOf(r) {
+    const phones = phonesOf(r), out = [];
+    for (const x of [{ leadId: r.sf_lead_id }, { company: r.company }, ...phones.map((phone) => ({ phone }))]) {
+      if (!x.leadId && !x.company && !x.phone) continue;
+      const h = approachBanHitSync(x);
+      if (h && !banOkSync({ company: r.company, phones }, h) && !out.some((y) => banSig(y) === banSig(h))) out.push(h);
+    }
+    return out;
+  }
+  const BAN_SRC = { sf: "SF の禁止", manual: "kinbot で入れた禁止", sheet: "企業リストのシート" };
+  const BAN_BY = { tel: "電話番号", co: "会社名", cl: "会社名", lead: "SF のリード" };
+  const banShow = (h) => ({ company: String(h.company || ""), reason: String(h.reason || ""), source: BAN_SRC[h.source] || String(h.source || ""), by: BAN_BY[h.by] || String(h.by || "") });
   async function admins() { return (adminEmails ? await adminEmails().catch(() => []) : []).map(low).filter((x) => x.includes("@")); }
   // 渡す相手に選べる人：MOCHICA のメンバーと、60日以内に MOCHICALL でかけた人（インターンを含む）
   async function people() {
@@ -102,10 +119,13 @@ export function registerMcTransfer(app, d) {
     const total = +(await P().query(`SELECT count(*) FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where}`, p)).rows[0].count;
     p.push(u);
     // かけていない会社 → かけ終わっていない会社 → 終わった会社の順。同じなかではホット度の高い順
-    const rows = (await P().query(`SELECT c.id, c.list_id, l.name AS list, c.company, c.person, c.phone, c.hot, c.attempts, c.last_at, c.last_outcome, c.done, c.src, c.src_key, c.sf_lead_id, c.assigned_to,
+    const rows = (await P().query(`SELECT c.id, c.list_id, l.name AS list, c.company, c.person, c.phone, c.hot, c.attempts, c.last_at, c.last_outcome, c.done, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.info,
         (c.locked_by IS NOT NULL AND c.locked_by <> $${p.length} AND c.locked_at > now() - interval '10 minutes') AS busy
       FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where} ORDER BY c.done, COALESCE(c.hot,0) DESC, c.id LIMIT 30`, p)).rows;
     const [c, mine] = await Promise.all([ctx(u), listIdsFor(u, { admin })]);
+    //   管理者には、当たっているアプローチ禁止も見せる（2026-12-08 福井さん「アプ禁なのは別の会社」）。名簿が読めないときは出さない（判定はかける画面で止まる）
+    let banOn = false;
+    if (admin) { try { await loadApproachBans(); await loadBanOk(); banOn = true; } catch (e) { console.warn("[mctransfer] アプローチ禁止の名簿が読めないので、検索では禁止を出しません", e.message); } }
     const myLists = new Set(mine);
     await blindAttempts(rows, u);
     const ids = rows.map((r) => r.id);
@@ -115,7 +135,7 @@ export function registerMcTransfer(app, d) {
       // 開ける：管理者はすべて。ほかの人は、ほかの人のリードでなく、自分がかけてよいリストにあるか自分の担当になっているもの
       const open = admin || (o.st !== "other" && (myLists.has(r.list_id) || low(r.assigned_to) === u));
       const base = { id: r.id, company: r.company, list: r.list, done: r.done, attempts: r.attempts, lastAt: r.last_at, outcome: r.last_outcome || "", busy: r.busy,
-        owner: o.st, ownerName: o.name, open, waitId: wait.get(r.id) || null };
+        owner: o.st, ownerName: o.name, open, waitId: wait.get(r.id) || null, ...(banOn ? { bans: bansOf(r).map(banShow) } : {}) };
       // 開けない会社は電話・担当者を出さない（移行の前にかけてしまわないため）
       return open ? { ...base, person: r.person, phone: r.phone } : base;
     });
@@ -148,6 +168,25 @@ export function registerMcTransfer(app, d) {
     if (from && from !== u && from !== to) await say(from, `🔁 *あなたのリードの担当が変わりました（MOCHICALL）*\n　${lead.company || ""} → ${names.get(to) || to}さん（${who}さんが変更）`);
     console.log(`[mctransfer] 管理者が担当を決めた：${lead.company} → ${to}（${u}）`, result);
     res.json({ ok: true, to: names.get(to) || to, result });
+  }));
+
+  // ---- 管理者が「アプ禁ではない」と確かめた会社を、MOCHICALL の禁止から外す（2026-12-08 福井さん「アプ禁なのはライクキッズでライク株式会社ではない」） ----
+  //   SF の禁止は、グループの別の会社の商談が同じ電話・会社名の形で当たることがある。人が確かめた会社だけ、
+  //   「リードを作る」と同じ例外（server/mcbanok.js の mc_ban_ok）に残す。効くのは MOCHICALL の中だけ（kincall は今までどおり止める）。
+  //   効くのは今当たっている禁止だけで、あとで別の禁止が付けばまた止まる。外すのをやめるときは mc_ban_ok の行を消す
+  app.post("/api/mccall/leads/:id/ban-ok", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "アプローチ禁止から外せるのは管理者だけです" });
+    const lead = await leadRow(parseInt(req.params.id, 10));
+    if (!lead) return res.status(404).json({ error: "このリードは見つかりません（リストから外された可能性があります）" });
+    try { await loadApproachBans(); await loadBanOk(true); }
+    catch (e) { return res.status(503).json({ error: "アプローチ禁止の名簿を読めなかったので、何も変えていません。少し待ってからもう一度押してください" }); }
+    const bans = bansOf(lead);
+    if (!bans.length) return res.json({ ok: true, none: true });
+    const u = me(req);
+    const id = await addBanOk({ company: lead.company, phones: phonesOf(lead), bans, by: u, note: `リスト管理の検索で管理者が確認（リード ${lead.id}）${req.body && req.body.note ? `：${clip(req.body.note, 200)}` : ""}` });
+    if (!id) return res.status(500).json({ error: "例外を残せませんでした（会社名が短すぎる可能性があります）。何も変えていません" });
+    console.log(`[mctransfer] アプローチ禁止から外した：${lead.company}（リード ${lead.id}・例外 ${id}）by ${u}`, bans.map(banSig));
+    res.json({ ok: true, id, bans: bans.map(banShow) });
   }));
 
   // ---- 渡す相手の候補 ----
