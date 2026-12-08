@@ -3797,11 +3797,24 @@ export function registerMcCall(app, deps) {
       if (e) { seen.add(e); people.push({ name: uName.get(e) || p.sf, email: e, roster: true, key: p.sf, noEmail: false }); continue; }
       const hit = users.filter((x) => !(reg.get(String(x.email).toLowerCase()) || {}).is && rosterHit(x.name, [p]));
       if (!hit.length) { people.push({ name: p.sf || p.name, email: "", roster: true, key: p.sf, noEmail: true }); continue; }
-      for (const x of hit) { const e2 = String(x.email).toLowerCase(); if (!seen.has(e2)) { seen.add(e2); people.push({ name: x.name || e2, email: e2, roster: true, key: p.sf, noEmail: true }); } }
+      // 名簿の1人に当たるアカウントが複数あっても、1人は1行にする（先に見つけた1つを本人とし、残りは別名のメールとして持つ）。
+      //   これまでは当たった全部を並べていたので、同じ人が増えて見えた（2026-12-08 福井さん「メンバーが増殖。インターンは8人」）
+      const fresh = hit.map((x) => ({ x, e2: String(x.email).toLowerCase() })).filter((h) => !seen.has(h.e2));
+      if (!fresh.length) continue;
+      for (const h of fresh) seen.add(h.e2);
+      people.push({ name: fresh[0].x.name || fresh[0].e2, email: fresh[0].e2, roster: true, key: p.sf, noEmail: true, aliases: fresh.slice(1).map((h) => h.e2) });
     }
+    // 名簿の外のインターンも、同じ名前（旧字・順番・添え書きの違いをそろえて比べる）は1人にまとめる。
+    //   名簿の人と同じ名前なら、その人の別アカウントなので並べない
+    const foldSeen = new Set(people.map((p) => foldPersonName(p.name)).filter(Boolean));
     for (const x of users) {
       const e = String(x.email).toLowerCase(); if (seen.has(e)) continue;
-      if (await isMcIntern(e).catch(() => false)) { seen.add(e); people.push({ name: x.name || e, email: e, roster: false }); }
+      if (!(await isMcIntern(e).catch(() => false))) continue;
+      seen.add(e);
+      const f = foldPersonName(x.name);
+      if ((f && foldSeen.has(f)) || rosterHit(x.name, MCDASH_ROSTER.is)) continue;
+      if (f) foldSeen.add(f);
+      people.push({ name: x.name || e, email: e, roster: false });
     }
     return people;
   }
