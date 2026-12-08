@@ -596,6 +596,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     (async () => { for (const el of box.querySelectorAll("[data-td]")) { if (!el.isConnected) return; const nm = el.dataset.td;
       try { const t = await api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/today?col=${encodeURIComponent(oc)}&${nm ? `val=${encodeURIComponent(nm)}` : "blank=1"}`);
         el.innerHTML = `今日かける見込みアポ率<em>${(Number(t.exp || 0) * 100).toFixed(1)}%</em><small>${Number(t.n || 0).toLocaleString()}件</small>`;
+        //   リードソース別の内訳（2026-12-08 福井さん）：多い順に3つを並べ、全部は押す前の吹き出し（title）で見る。過去失注の件数も添える
+        const sr = Array.isArray(t.srcs) ? t.srcs : [];
+        if (sr.length) { const pl = sr.reduce((a, x) => a + Number(x.pl || 0), 0), all = sr.map((x) => `${x.s}：${x.n}件${x.pl ? `（過去失注 ${x.pl}）` : ""}`).join(" / ");
+          el.insertAdjacentHTML("beforeend", `<small class="bl-lc-src" title="${esc("今日の分のリードソース別：" + all)}">リードソース ${sr.slice(0, 3).map((x) => `${esc(x.s)} ${x.n}`).join("・")}${sr.length > 3 ? ` ほか${sr.length - 3}` : ""}${pl ? `・過去失注 ${pl}` : ""}</small>`); }
         // 手持ち300件から選んでいるときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん）
         const c = Array.isArray(t.cats) ? t.cats : null;
         el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（${t.mode_label || ""}：ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}${t.hold_over ? `・300件を超えた ${Number(t.hold_over)}件は手持ちの外で待っています（担当はそのまま）` : ""}）`

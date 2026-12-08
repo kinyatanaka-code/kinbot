@@ -15056,8 +15056,14 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
       count(*) FILTER (WHERE ${BAPO})::int AS apo, ${BHOT_SEL} FROM mochica_bales_rows r WHERE (r.list_key=$1 AND r.row_key = ANY($2::text[]))
       OR ((r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($4::text[], $5::text[]) AS u(a, b)) AND r.run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = r.list_key))`,
     [listKey, keys, day, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [{}] }))).rows[0] : {};
+  // リードソース別の内訳（2026-12-08 福井さん「今日の分の内訳（リードソース別）を見れるように」）：今日の分の会社を、リードソース（無ければ取り込みに付けた名前）ごとに数える。
+  //   pl＝そのうち過去失注（SF に新規商談のあるリード）。ホット度と同じく後から変わるので毎回数える。読めなければ出さない（今日の分は止めない）
+  const srcs = keys.length || ext.length ? (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(l.lead_source,''), '-') AS s, count(*)::int AS n, count(*) FILTER (WHERE ${BALES_PL})::int AS pl
+      FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+      WHERE (r.list_key=$1 AND r.row_key = ANY($2::text[])) OR ((r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($3::text[], $4::text[]) AS u(a, b)))
+      GROUP BY 1 ORDER BY 2 DESC LIMIT 30`, [listKey, keys, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [] }))).rows : [];
   // ホット・ウォーム・コールドの内訳（2026-11-23 田中さん「今日かけるにホット・ウォーム・コールドの内訳も」）。ホット度は後から変わるので毎回数える
-  return { day, keys, ext, ...(t.info || {}), made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
+  return { day, keys, ext, srcs, ...(t.info || {}), made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
 }
 // 日中の補充（2026-12-07 福井さん「日中に補充しなおす仕組みを構築して」）：今日の分に入れた会社はそのまま残し、
 //   手持ちから「まだ今日の分に入れていない会社」を want 件まで足す。手持ちの補充（300件まで未割り振り・SF リードから配る）も同時に走るので、
