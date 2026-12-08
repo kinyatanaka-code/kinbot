@@ -390,6 +390,26 @@ await t("グループ：消すとカードから消える（リードと担当�
   assert.equal((await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name IS NOT NULL`, [LK])).rows[0].count, asg);
 });
 
+// ---------- 9. 重さ：選んで配るの下見（2026-12-08 福井さん「下見が時間かかりすぎている」） ----------
+//   候補 MCFLOW_BIG 件（未割り振り）・森さんと内藤さんの持ち 300件ずつで、下見の段ごとの時間を出す
+await t("重さ：選んで配るの下見（持ちが300件の2人）。2回目は今の持ちを数え直さず、配った後も数え直さない", async () => {
+  const BIG = Number(process.env.MCFLOW_BIG || 8000);
+  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name, seq)
+    SELECT $1, 'z' || g, jsonb_build_object('companyName', '株式会社 重さ' || g, 'companyTel1', '06' || lpad(g::text, 8, '0'), 'numberOfEmployees', '150', 'businessCategory', '金属製造',
+        'leadSources.0.name', CASE WHEN g % 3 = 0 THEN '失注リサイクル' ELSE 'Web' END, 'operatorName', CASE WHEN g <= 300 THEN '森 康晴' WHEN g <= 600 THEN '内藤 賴郁亜' ELSE '' END,
+        'callResult', CASE WHEN g % 7 = 0 THEN '受付：不在' WHEN g % 11 = 0 THEN '担当者接触：資料送付' ELSE '' END),
+      $2, 1 + g % 3, CASE WHEN g <= 300 THEN '森 康晴' WHEN g <= 600 THEN '内藤 賴郁亜' END, 1000 + g FROM generate_series(1, $3::int) g`, [LK, run, BIG]);
+  await q(`ANALYZE`);
+  const t1 = Date.now(); await call(A, "GET", "/api/mccall/flow?fresh=1"); const flowMs = Date.now() - t1;
+  const go = async () => { const s0 = Date.now(); const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 4 }, choose: true, people: [MORI, NAITO], recentDays: 7 }); return { j, wall: Date.now() - s0 }; };
+  const r1 = await go(), r2 = await go();
+  console.log(`    流れの数え直し ${flowMs}ms／下見1回目 ${r1.wall}ms ${JSON.stringify(r1.j.ms)}／2回目 ${r2.wall}ms ${JSON.stringify(r2.j.ms)}／候補 ${r1.j.cand}・配る ${r1.j.placed}`);
+  //   2回目（チェックの付け外しで下見し直すのと同じ）は、今の持ちを数え直さない。配った後は数え直さない（after がほぼ0）
+  assert.ok(r1.j.ms.after < 100, `配った後を数え直している：${JSON.stringify(r1.j.ms)}`);
+  assert.ok(r2.j.ms.before < 50, `2回目も今の持ちを数え直している：${JSON.stringify(r2.j.ms)}`);
+  const mo = r1.j.per.find((p) => p.email === MORI); assert.ok(mo.before.all >= 300, `森さんの手持ち ${mo.before.all}`);
+});
+
 console.log(`\n${n} ok / ${failed} NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

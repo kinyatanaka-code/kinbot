@@ -211,7 +211,7 @@
           ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に配る"></td>
               <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}・${esc((p.after || p.before || {}).mode || "バランス")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
               <td class="r" title="300件の枠に数える持ち（今日かけられない会社・グループの会社は数えない）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
-              <td>${view(p.before)}${p.add ? ` → <b>${view(p.after)}</b>` : ""}</td><td class="r">${apoTxt(p.add ? p.after : p.before)}</td></tr>`
+              <td>${view(p.before)}${p.add ? (p.after && p.after.est ? ' <small>→ 確定のときに作り直します</small>' : ` → <b>${view(p.after)}</b>`) : ""}</td><td class="r">${apoTxt(p.after && p.after.est ? p.before : p.add ? p.after : p.before)}</td></tr>`
             : `<tr class="off"><td><input type="checkbox" disabled aria-label="配れません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="4" class="mc-note" style="white-space:normal">配れません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
         ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}
         <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>

@@ -338,6 +338,25 @@ async function connRates(listKey) {
   _connMemo = { k: listKey, at: Date.now(), fn };
   return fn;
 }
+// 下見の速さ（2026-12-08 福井さん「下見が時間かかりすぎている」）：
+//   下見の時間のほとんどは、選んだ人ごとに今日の分の作り方を試しに回す mcHoldPeek（今の持ち＝before と、配った後＝after の2回）だった。
+//   ・今の持ちは2分だけ覚える（チェックの付け外しで下見し直すたびに数え直さない）。確定・取り消しのあとは忘れる
+//   ・配った後は数え直さず「今の持ち＋足す件数」で出す（配った後の今日の分の内訳は、確定のときに作り直すので下見では出さない）
+//   ・今の持ちは3人ずつ同時に数える
+const _peekMemo = new Map();
+const PEEK_TTL = 2 * 60e3;
+function peekForget() { _peekMemo.clear(); }
+async function peekNow(bm, owner) {
+  const k = `${bm.listKey}|${bm.col}|${owner}`, c = _peekMemo.get(k);
+  if (c && Date.now() - c.at < PEEK_TTL) return c.v;
+  const v = await mcHoldPeek(bm.listKey, bm.col, owner).catch(() => null);
+  if (v) _peekMemo.set(k, { at: Date.now(), v });
+  return v;
+}
+async function eachLimit(arr, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, arr.length) }, async () => { while (i < arr.length) { const x = arr[i++]; await fn(x); } }));
+}
 const _plans = new Map();   // 下見の印 → 案（15分。確定は下見を見た案だけ＝見ていない中身を配らない）
 const _pushPlans = new Map();   // グループを今日かけるリストに入れる下見（同じく15分・確定は1回）
 export function registerMcFlow(app, deps) {
@@ -379,6 +398,7 @@ export function registerMcFlow(app, deps) {
   // ---- 割り振り ----
   async function preview(req) {
     const b = req.body || {};
+    const T0 = Date.now(), ms = {}; let t0 = T0; const lap = (k) => { const n = Date.now(); ms[k] = n - t0; t0 = n; };   // 段ごとの時間（下見が遅いときにどこが重いかを見る）
     const how = b.how === "even" ? "even" : "fill";
     const { people: all, bm } = await insidePeople(deps);
     if (!bm) throw Object.assign(new Error("リスト管理の主のリストがありません。BALES から取り込んでから配ってください"), { code: 400 });
@@ -387,9 +407,10 @@ export function registerMcFlow(app, deps) {
     //   メンバーを選んで配るときは、選んだ人だけ（だれも選んでいなければだれにも配らない。全員に配ってしまわないように）
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : choose ? new Set() : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
-    const { pairs, label } = await candidatesOf(b.src || {}, deps);
-    const rows = await rowsNow(pairs);
-    const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null);
+    lap("people");
+    const { pairs, label } = await candidatesOf(b.src || {}, deps); lap("cand");
+    const rows = await rowsNow(pairs); lap("rows");
+    const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null); lap("owner");
     if (!idx) throw Object.assign(new Error("BALES の所有者を読めませんでした。ほかの人の会社を配らないよう、いまは配れません。少し待ってからもう一度下見してください"), { code: 503 });
     const skip = { assigned: 0, notCallable: 0, recent: 0, missing: Math.max(0, pairs.length - rows.length) };
     const recentFrom = recentDays ? Date.now() - recentDays * 86400e3 : 0;
@@ -404,17 +425,20 @@ export function registerMcFlow(app, deps) {
     }
     //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る
     const ownerOk = (r, p) => !mcOwnedByOther(idx, p.owner, { src: "bales", src_key: `${r.l}|${r.k}`, company: r.cn, sf_lead_id: r.lid });
-    for (const p of people) { const i0 = await mcHoldPeek(bm.listKey, bm.col, p.owner).catch(() => null); p.hold0 = holdUseOf(i0); p.i0 = i0; }
-    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose });
+    lap("free");
+    await eachLimit(people, 3, async (p) => { const i0 = await peekNow(bm, p.owner); p.hold0 = holdUseOf(i0); p.i0 = i0; });
+    lap("before");
+    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose }); lap("plan");
     Object.assign(skip, sk);
     const per = [];
     for (const p of all) {
       const add = p.ok && got.has(p.owner) ? got.get(p.owner) : [];
       const sel = people.includes(p);
-      const i1 = sel && add.length ? await mcHoldPeek(bm.listKey, bm.col, p.owner, add.map((x) => ({ l: x.l, k: x.k }))).catch(() => null) : p.i0 || null;
       const view = (i) => (i ? { hold: holdUseOf(i), all: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], mode: i.mode_label || "", ratio: i.ratio || [], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
-      per.push({ email: p.email, name: p.name, team: p.team, owner: p.owner, ok: p.ok, why: p.why, sel, add: add.length, before: view(p.i0), after: view(i1), addAp: add.reduce((t, x) => t + (x.p || 0), 0), addApN: add.filter((x) => x.p != null).length });
+      const v0 = view(p.i0), v1 = v0 && add.length ? { ...v0, hold: v0.hold + add.length, all: v0.all + add.length, est: true } : v0;
+      per.push({ email: p.email, name: p.name, team: p.team, owner: p.owner, ok: p.ok, why: p.why, sel, add: add.length, before: v0, after: v1, addAp: add.reduce((t, x) => t + (x.p || 0), 0), addApN: add.filter((x) => x.p != null).length });
     }
+    lap("after");
     const plan = [];
     for (const p of people) for (const x of got.get(p.owner) || []) plan.push({ l: x.l, k: x.k, to: p.owner, email: p.email, pn: x.prevName || null, pe: x.prevEmail || null });
     const token = crypto.randomBytes(12).toString("hex");
@@ -422,7 +446,9 @@ export function registerMcFlow(app, deps) {
     //   記録に残す src：グループのときはグループの番号（グループのカードに「前回の割り振り」を出すため）
     const g = b.src && b.src.group != null && b.src.group !== "" ? parseInt(b.src.group, 10) : null;
     _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays } : {}) }, how, choose });
-    return { ok: true, token, label, how, choose, recentDays, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
+    ms.total = Date.now() - T0;
+    console.log(`[mc-flow] 割り振りの下見 ${ms.total}ms（${Object.entries(ms).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join("・")}）候補 ${pairs.length}件・選んだ ${people.length}人`);
+    return { ok: true, ms, token, label, how, choose, recentDays, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
     try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
@@ -442,7 +468,7 @@ export function registerMcFlow(app, deps) {
       const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req), cap: false });   // 配る前に1人300件で割っているので、ここでは数え直さない
       per.push({ to, email: a.email, n: r.n, today: r.today });
     }
-    mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
+    mcOwnerIndexReset(); peekForget(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     //   メンバーを選んで配ったときは、その人たちの今日の分を作り直す（今日かけるリストも均等にする。もうかけた会社は残す。まだ作っていない人は開いたときに作られる）
     if (pl.choose) {
       const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
@@ -494,7 +520,7 @@ export function registerMcFlow(app, deps) {
       await c.query(`UPDATE mc_flow_batches SET undone_at = now(), undone_by = $2, undo = $3 WHERE id = $1`, [id, me(req), JSON.stringify({ back })]);
       await c.query("COMMIT");
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
-    mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
+    mcOwnerIndexReset(); peekForget(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     for (const p of Array.isArray(last.per) ? last.per : []) if (p.email) notifyPerson(p.email, `↩️ *さきほどのリードの割り振りを取り消しました（MOCHICALL）*\n足した ${p.n}件は、あなたの持ちから外れます。`).catch(() => {});
     console.log(`[mc-flow] 割り振り #${id} を取り消しました：${back}件を前の担当に戻した by ${me(req)}`);
     res.json({ ok: true, id, back, n: items.length });
@@ -578,7 +604,7 @@ export function registerMcFlow(app, deps) {
       const m = await mcGrpPushStop(p.id, `入れ直し（${me(req)}）`).catch(() => null); for (const x of m || []) prevMem.add(x);
     }
     const id = await mcGrpPushSave({ groupId: pl.gid, name: pl.name, by: me(req), per, rows: items });
-    mcOwnerIndexReset(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
+    mcOwnerIndexReset(); peekForget(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     const moved = new Map();
     for (const x of items) if (!x.owned) { const f = x.pa || x.ph || x.from || ""; if (f && fold(f) !== fold(x.member)) moved.set(f, (moved.get(f) || 0) + 1); }
     const by = me(req);
