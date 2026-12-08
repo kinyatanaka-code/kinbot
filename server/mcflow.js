@@ -30,7 +30,7 @@ import { INTENT_ORDER } from "./mcxmark.js";   // インテントの帯（2026-1
 
 const P = () => dbPool();
 const DAY = 86400e3;
-const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
 const fold = (s) => String(s || "").replace(/[\s　]+/g, "");
 const jst = (t) => new Date(t + 9 * 3600e3);

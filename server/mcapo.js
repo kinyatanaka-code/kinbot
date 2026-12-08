@@ -53,7 +53,7 @@ const LABEL = new Map(APO_FEATS.map((f) => [f.k, f.label]));
 
 const DAY = 86400e3;
 const jst = (t) => new Date(t + 9 * 3600e3);
-const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 // 前回の結果：MOCHICALL の記録の値（no_answer など）と、BALES・SF の結果の言葉を同じ箱にそろえる
 const PREV_KEY = { no_answer: "つながらない", busy: "つながらない", voicemail: "つながらない", closed: "つながらない", invalid: "使われていない番号",
   absent: "受付：担当者不在", blocked: "受付ブロック", callback_req: "掛け直しを指定された", inquiry: "問い合わせ",

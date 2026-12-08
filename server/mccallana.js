@@ -15,7 +15,7 @@
 // 純関数（classifyMemo・matchCalls・summarize）は DB も通信も使わないので、dev/mccallana_check.mjs で直接試せる。
 
 const nz = (v) => String(v || "").replace(/[\s　]/g, "");
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // mchist.js と同じ番号の鍵（+81… を 0… に直す）。Zoom の相手番号とリードの番号をそろえる
 export const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
 const rx = (...a) => new RegExp(a.join("|"));

@@ -7,7 +7,7 @@
 //   切り口（mccuts.js）とアポ確率（mcapo.js）が同じ値を使うように、決まりはここ1か所にまとめる。
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（mcapo.js と同じ作り）。
 
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const DAY = 86400e3;
 const ym = (t) => { const d = new Date(t + 9 * 3600e3); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
 const jstDay = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);

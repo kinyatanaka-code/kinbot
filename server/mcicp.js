@@ -17,7 +17,7 @@
 
 import { normCode } from "./mcstage.js";   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
 
-const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
 
 // ---- 属性の帯 ----

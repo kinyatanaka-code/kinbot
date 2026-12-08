@@ -11,7 +11,7 @@ import { sfQuery, sfSearch } from "./salesforce.js";
 import { nextActionsOf } from "./mcbalessync.js";
 
 const P = () => dbPool();
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // +81 の国番号を 0 に直す（Zoom は +81… で返すため、リード側の 03… とそろえる）
 const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);

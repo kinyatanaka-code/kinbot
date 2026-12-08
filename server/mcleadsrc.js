@@ -16,7 +16,7 @@ export const DEFAULT_SOURCE = "アウトバウンド";
 
 // 比べるための形：全角半角・大文字小文字・空白・記号（ハイフン・長音・かっこ・中黒など）の違いをなくす
 export const srcKey = (v) => String(v ?? "").normalize("NFKC").toLowerCase().replace(/[\s\-_‐‑–—―ー・.,、。/:;()\[\]【】「」'"@]/g, "");
-const nk = (v) => String(v ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 
 // 分からないのと同じ言葉（空として扱う）。「不明」は SF の選択肢にもあるが、実績ゼロ帯で「かける」から外れる元なので、わざわざ寄せない
 const BLANK = new Set(["", "不明", "なし", "無し", "未設定", "未入力", "ソースなし", "balesソースなし", "csv取り込み", "docソースなし", "sfソースなし", "none", "null", "undefined", "na", "未定"].map(srcKey));

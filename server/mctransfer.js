@@ -19,7 +19,7 @@ const P = () => dbPool();
 const fold = (s) => String(s || "").replace(/[\s　]+/g, "");
 const low = (s) => String(s || "").trim().toLowerCase();
 const clip = (s, n) => String(s == null ? "" : s).normalize("NFKC").trim().slice(0, n);
-const digits = (s) => String(s || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 
 let _ready = null;
 async function ensure() {

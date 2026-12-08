@@ -34,7 +34,7 @@ const CALLBACK = /再架電|かけ直|掛け直|架け直|折り返|電話(し�
 const TEXT_KEY = /comment|memo|content|fieldValue|field_value|note/i;
 const NAME_KEYS = ["targetName", "target_name", "contactName", "contact_name"];
 
-const clean = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as clean } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 // 文に分ける（「〜はあるが、〜はない」のように1文に両方あるときは、その文はどちらにも数えない）
 const sentences = (t) => String(t).split(/[。．！!？?\n\r]|、(?=[^、]{0,4}(が|けど|けれど|しかし|ただ))/).map((x) => x && x.trim()).filter(Boolean);
 

@@ -12,7 +12,7 @@ import { pickNextAction } from "./mcbalessync.js";
 // 3：ASUMO /teleapo と同じ絞り込み（2026-11-20）。社名の鍵（マイナビと結ぶ）・市区町村・検討時期・更新月・利用中の競合・SF の課題感・SF の最終活動日
 export const SEG_V = 3;
 
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 
 // ---- 都道府県 ----
 export const PREFS = ["北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県", "茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県",

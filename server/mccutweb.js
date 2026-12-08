@@ -76,7 +76,7 @@ export const STEPS = [
 ];
 
 // ───── 読み取り（通信しない。試験から直接呼べる） ─────
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const unEnt = (s) => String(s || "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&#(\d+);/g, (_, n) => { const c = +n; return c > 0 && c < 0x10ffff ? String.fromCodePoint(c) : " "; });
 // HTML → 行の並び。会社概要は表（<th>所在地</th><td>東京都…</td>）が多いので、セルと段落の切れ目を改行にして「見出しの次の行が値」と読めるようにする

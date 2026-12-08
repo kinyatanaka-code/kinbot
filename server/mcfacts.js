@@ -19,7 +19,7 @@ import { dbPool } from "./db.js";
 import { prefFromAddress, cityFromAddress, prefFromPhone, ckeyOf } from "./mcseg.js";
 
 const P = () => dbPool();
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const digits = (v) => String(v ?? "").normalize("NFKC").replace(/[^0-9+]/g, "").replace(/^\+81/, "0").replace(/\D/g, "");
 
 // ---- 電話の種類（番号の頭で決まる。総務省の番号の割り当てどおり）----

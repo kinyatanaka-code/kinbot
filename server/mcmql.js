@@ -23,7 +23,7 @@ import { SRC_BY } from "./mcleadsrc.js";   // 試しの CSV に出す「リー�
 // 計算のしかたを変えたら上げる（上がると、次に読んだときに全部やり直す）。2＝8つの定義（2026-11-30）
 export const MQL_V = 2;
 
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const DAY = 86400e3;
 const JST = 9 * 3600e3;
 // 日本時間の日付は server/mcmodel_jst.js（読めない値は例外にせず ""）

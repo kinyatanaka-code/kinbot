@@ -240,7 +240,7 @@ async function summary(fresh = false) {
   const v = { companies: tot.companies, sfKnown: tot.sf_known, read: done.read, noSite: done.nosite, valued: done.valued, byValue: byV };
   _sumMemo = { at: Date.now(), v }; return v;
 }
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 export function registerMcAts(app, { adminOnly }) {
   app.get("/api/mccall/ats", adminOnly(async (req, res) => {
     await ensureAts();

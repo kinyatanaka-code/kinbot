@@ -181,7 +181,7 @@ const P = () => dbPool();
 // メンバー（メールの一覧）をそろえる：空・null を落とし、小文字・前後の空白なし・重複なし。
 //   なぜ：前は String(null) の "null" が、そのままメンバーとして保存されていたため
 const cleanEmails = (a, max = 200) => [...new Set((Array.isArray(a) ? a : []).map((x) => (x == null ? "" : String(x).toLowerCase().trim())).filter(Boolean))].slice(0, max);
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 
 let _ready = null;

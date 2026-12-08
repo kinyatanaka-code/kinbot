@@ -25,7 +25,7 @@ import { ckeyOf } from "./mcseg.js";
 const P = () => dbPool();
 const BIZ = "MOCHICA";
 const JST = 9 * 3600e3;
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 
 // ---- 文字の営業時間を読む（「平日 9:00〜18:00」「午前9時から午後6時」「9:00-17:30（土日祝休み）」）----

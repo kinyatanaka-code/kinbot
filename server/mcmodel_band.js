@@ -1,6 +1,6 @@
 // 採用人数・従業員数の「帯」の入口。なぜ：同じ区切りが mcicp・mccuts・mctodayout・mcintent_media・db.js に別々に書かれていたため。
 // 実装は mcicp.js にあったものをそのまま移した（結果は変えない）。mcicp.js はここを再エクスポートする。DB・通信なし。
-const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 
 export const HIRE_BANDS = ["1〜2名", "3〜5名", "6〜10名", "11〜20名", "21〜50名", "51名以上"];
 export const EMP_BANDS = ["1〜29人", "30〜99人", "100〜299人", "300〜999人", "1000人以上"];

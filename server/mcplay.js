@@ -22,7 +22,7 @@ import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload, zoomPhoneUsers 
 import { inNight, jstHourNow, regNightJob } from "./mcnight.js";   // 先回りの企業調査は夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）
 
 const P = () => dbPool();
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // +81 の番号は 0 から始まる形にそろえる（着信の番号と、リストの番号を同じ形で比べるため）
 const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
 const clip = (v, n = 400) => String(v ?? "").trim().slice(0, n);

@@ -33,7 +33,7 @@ const P = () => dbPool();
 export const MAX_ROWS = 5000;
 export const CLEAR = "（消す）";
 const PREVIEW_LIFE_MIN = 60;
-const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
+import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const isSfLead = (v) => /^00Q[0-9A-Za-z]{12,15}$/.test(String(v || ""));
 const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);

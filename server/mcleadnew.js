@@ -31,7 +31,7 @@ const banShow = (h) => ({ company: String(h.company || ""), reason: String(h.rea
 
 const MAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const one = (v, n) => String(v == null ? "" : v).replace(/[\r\n\t]+/g, " ").trim().slice(0, n);
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 
 // 画面から届いた値を、リスト管理の行（Bales と同じ項目名）にする。足りない・おかしい値は、直し方の分かる言葉で返す
 export function leadRowOf(b = {}, { by = "", now = new Date() } = {}) {

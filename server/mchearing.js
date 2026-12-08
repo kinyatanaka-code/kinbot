@@ -86,7 +86,7 @@ export const HEAR_KEYS = [...new Set(HEAR_ITEMS.map((x) => (x.type === "need" ? 
 
 const clip = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const intOrNull = (v) => { const n = parseInt(String(v ?? "").normalize("NFKC").replace(/[^0-9]/g, ""), 10); return Number.isFinite(n) && n >= 0 && n < 1e6 ? n : null; };
-const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 const isMail = (v) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(v || "").trim());
 const KANJI = /[㐀-鿿豈-﫿々]/;
 // SF・Bales の仮置きの名前（「担当者」「採用担当」など）は、聞けた名前に数えない
