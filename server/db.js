@@ -14663,7 +14663,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const toL = (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
     const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
     return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
-      lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur }; };
+      cn: rate && rate.conn ? rate.conn(c.s, c.h) : null, lc: c.lc ? Date.parse(c.lc) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur }; };
   //   本人の手持ちのコネクト情報獲得は、ナーチャリングとして毎日の選び直しで入れ替えない（pin）（2026-11-26 福井さん）。
   //   補充で配る候補（未割り振り・SF リード）はまだ本人のものと決まっていないので pin にしない
   //   MQL で外れる会社は手持ちに数えない＝今日の100件にも入らず、300件の残りは補充で埋まる（2026-11-27）。担当は付けたまま・消さない。
@@ -14828,7 +14828,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   2026-11-27 オーナー：優先度とホット度を並びから外し、アポ確率で決める（ホット度は確率の中に入っている。種類の分け方・割合は今までどおり）
   //   コールド育成の枠の中は、ICP B 以上（今かける理由は無いが、良い客の形）を先に（2026-11-29 福井さん。ほかの枠の並びはアポ確率のまま）
   //   追いかけの超過（ov）は種類に関係なくいちばん先（2026-11-30 福井さん）
-  const ord = (a, b) => (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
+  const ord = (a, b) => (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || Math.round(b.p * 1000) - Math.round(a.p * 1000) || (b.cn ?? -1) - (a.cn ?? -1) || b.p - a.p || a.lc - b.lc;   // アポ確率は 0.1% きざみ、同じきざみの中は接続率の高い順（2026-12-08）
   //   本人が飛ばした会社は今日の分に入れない（2026-12-02 福井さん「飛ばした企業は今後出てこないように」）。手持ち（300件）の数え方・補充・担当は変えない。
   //   読めなければ外さずに作る（「かける」に出す直前でもう一度外れるので、飛ばした会社は出ない）
   const skipKeys = await mcSkippedKeys([...H.values()].map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（外さずに作ります）", e.message); return new Set(); });
@@ -14901,16 +14901,21 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
 //   メンバー別のカードで全員分を続けて作るので、15分は覚えておく（毎回リスト全体を数え直さないため）
 async function mcRateFn(listKey, run_at) {
   const ck = `${listKey}|${new Date(run_at).getTime()}`, cc = _mcSegCache.get(ck);
-  const seg = cc && Date.now() - cc.at < 15 * 60 * 1000 ? cc.seg : (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, ${BAPO_SEL}
+  const seg = cc && Date.now() - cc.at < 15 * 60 * 1000 ? cc.seg : (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, ${BAPO_SEL}, ${BCONN_SEL}
     FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${VIS} GROUP BY 1,2,3`, [listKey, run_at])).rows;
   if (!cc || cc.seg !== seg) _mcSegCache.set(ck, { at: Date.now(), seg });
   const add = (m, k, a, c) => { const x = m.get(k) || [0, 0]; x[0] += a; x[1] += c; m.set(k, x); };
-  const all = [0, 0], mid = new Map(), fine = new Map();
-  for (const g of seg) { const a = Number(g.apo), c = Number(g.called); all[0] += a; all[1] += c; add(mid, `${g.pl}|${g.h}`, a, c); add(fine, `${g.s}|${g.pl}|${g.h}`, a, c); }
+  const all = [0, 0], mid = new Map(), fine = new Map(), cAll = [0, 0], cSeg = new Map();
+  for (const g of seg) { const a = Number(g.apo), c = Number(g.called); all[0] += a; all[1] += c; add(mid, `${g.pl}|${g.h}`, a, c); add(fine, `${g.s}|${g.pl}|${g.h}`, a, c);
+    const cn = Number(g.conn || 0); cAll[0] += cn; cAll[1] += c; add(cSeg, `${g.s}|${g.h}`, cn, c); }
   // 件数の少ないかたまりは、ひとつ上のまとまりの率に寄せる（数件の架電で 0% や 50% と決めつけないため）
   const K = 30, base = all[1] ? all[0] / all[1] : 0.03;
   const sm = (x, prior) => (x ? (x[0] + K * prior) / (x[1] + K) : prior);
-  return (s, pl, h) => { const pm = sm(mid.get(`${pl}|${h}`), base); return sm(fine.get(`${s}|${pl}|${h}`), pm); };
+  const fn = (s, pl, h) => { const pm = sm(mid.get(`${pl}|${h}`), base); return sm(fine.get(`${s}|${pl}|${h}`), pm); };
+  // 接続率（2026-12-08 福井さん「接続率とアポ率が最大化するように」）：リードソース×ホット度のかたまりの接続率（件数の少ないかたまりは全体に寄せる）。
+  //   今日の分の並びで、アポ確率が同じ 0.1% のきざみの中なら接続率の高い順にするために使う（配る処理 mcflow.js planOf と同じ決まり）
+  const cb = cAll[1] ? cAll[0] / cAll[1] : 0.1; fn.conn = (s, h) => sm(cSeg.get(`${s}|${h}`), cb);
+  return fn;
 }
 async function mcTodayBuild(listKey, run_at, col, val, day, ok = "", opt = {}) {
   const rate = await mcRateFn(listKey, run_at);
