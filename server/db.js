@@ -15058,10 +15058,7 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
     [listKey, keys, day, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [{}] }))).rows[0] : {};
   // リードソース別の内訳（2026-12-08 福井さん「今日の分の内訳（リードソース別）を見れるように」）：今日の分の会社を、リードソース（無ければ取り込みに付けた名前）ごとに数える。
   //   pl＝そのうち過去失注（SF に新規商談のあるリード）。ホット度と同じく後から変わるので毎回数える。読めなければ出さない（今日の分は止めない）
-  const srcs = keys.length || ext.length ? (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(l.lead_source,''), '-') AS s, count(*)::int AS n, count(*) FILTER (WHERE ${BALES_PL})::int AS pl
-      FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
-      WHERE (r.list_key=$1 AND r.row_key = ANY($2::text[])) OR ((r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($3::text[], $4::text[]) AS u(a, b)))
-      GROUP BY 1 ORDER BY 2 DESC LIMIT 30`, [listKey, keys, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [] }))).rows : [];
+  const srcs = await todaySrcsOf(listKey, keys, ext);
   // ホット・ウォーム・コールドの内訳（2026-11-23 田中さん「今日かけるにホット・ウォーム・コールドの内訳も」）。ホット度は後から変わるので毎回数える
   return { day, keys, ext, srcs, ...(t.info || {}), made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
 }
@@ -15096,13 +15093,21 @@ export async function mcBalesTodayTopUp(listKey, { col = "", val = "", want = TO
 }
 // その人の今日のリストを読むだけ（作らない）。管理者の「かけるの状態」で使う。
 //   mcBalesToday は無ければ作る（手持ちの補充で担当も付く）ので、様子を見るだけの画面からは呼ばない。まだ作っていなければ null
+// 今日の分の会社のリードソース別の件数（過去失注つき）。リード元が無ければ取り込みに付けた名前、それも無ければ「-」（2026-12-08 福井さん）。読めなければ空（今日の分は止めない）
+async function todaySrcsOf(listKey, keys, ext) {
+  if (!pool || !(keys.length || ext.length)) return [];
+  return (await pool.query(`SELECT COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(l.lead_source,''), '-') AS s, count(*)::int AS n, count(*) FILTER (WHERE ${BALES_PL})::int AS pl
+      FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+      WHERE (r.list_key=$1 AND r.row_key = ANY($2::text[])) OR ((r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($3::text[], $4::text[]) AS u(a, b)))
+      GROUP BY 1 ORDER BY 2 DESC LIMIT 30`, [listKey, keys, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [] }))).rows;
+}
 export async function mcBalesTodayPeek(listKey, { col = "", val = "" } = {}) {
   if (!pool) return null; await ensureMcToday();
   const ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
   const t = (await pool.query(`SELECT keys, ext, info, made_at FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, jstDay()])).rows[0];
   if (!t) return null;
   const n = (Array.isArray(t.keys) ? t.keys.length : 0) + (Array.isArray(t.ext) ? t.ext.length : 0);
-  return { n, info: t.info || {}, made_at: t.made_at, old: Number((t.info || {}).v || 1) < BALES_TODAY_V };
+  return { n, info: t.info || {}, made_at: t.made_at, old: Number((t.info || {}).v || 1) < BALES_TODAY_V, srcs: await todaySrcsOf(listKey, Array.isArray(t.keys) ? t.keys : [], Array.isArray(t.ext) ? t.ext : []) };
 }
 export async function mcBalesHotOrder(listKey, keys = []) {
   if (!pool || !keys.length) return []; await ensureMcBales();

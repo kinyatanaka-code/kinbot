@@ -3892,7 +3892,7 @@ export function registerMcCall(app, deps) {
         const audit = tid ? await slotAudit({ email: p.email, tid, day, ownIdx, owner, useOwn }).catch((e) => { console.warn("[mccall] 今日の分の内訳を数えられませんでした", e.message); return null; }) : null;
         today = { made, n: made ? peek.n : 0, inCall: +r.n, left: audit ? audit.callable : +r.left, wait: +r.wait, held: +r.held, audit,
           //   手持ちは今日かけられない会社を除いた数（枠に数えるもの。2026-12-07）。usable＝今日の分に入れられる会社の数（古い今日の分には無いので null）
-          hold: made && I.hold != null ? Number(I.hold_use != null ? I.hold_use : I.hold) : null, usable: made && I.usable != null ? Number(I.usable) : null, holdTarget: Number(I.hold_target || HOLD_N), mode: String(I.mode_label || "") };
+          hold: made && I.hold != null ? Number(I.hold_use != null ? I.hold_use : I.hold) : null, usable: made && I.usable != null ? Number(I.usable) : null, holdTarget: Number(I.hold_target || HOLD_N), mode: String(I.mode_label || ""), srcs: made && peek && Array.isArray(peek.srcs) ? peek.srcs : [] };
       }
       const n = { lists: ids.length, talkLists: use.length, now: ok.length, nowMore: cand.length >= 3000, unresearched: ok.filter((r) => r.unr).length, others: +c.others, held: today ? today.held : +c.held, mode: tm ? "today" : "all", today };
       let level = "ok", msg;
@@ -3903,6 +3903,8 @@ export function registerMcCall(app, deps) {
       //   今日の分のうち、いまかけられない会社の理由別の数（残りが多いのに出ない、を人が見て分かるように。2026-12-07）
       if (today && today.audit) { const w = Object.entries(today.audit.why).filter(([k, v]) => v > 0 && k !== "callable").map(([k, v]) => `${SLOT_WHY[k]} ${v}`); if (w.length) msg += `（出ない内訳：${w.join("・")}）`; }
       if (today && today.hold != null) msg += `。手持ち ${today.hold}／${today.holdTarget}件${today.usable != null ? `（今日かけられる ${today.usable}件）` : ""}${today.mode ? `（選び方：${today.mode}）` : ""}`;
+      //   今日の分のリードソース別（多い順に3つ。過去失注も）（2026-12-08 福井さん「かけるの状態から見れるように」）。全部は today.srcs で画面に出す
+      if (today && today.srcs && today.srcs.length) { const pl = today.srcs.reduce((t, x) => t + Number(x.pl || 0), 0); msg += `。リードソース別：${today.srcs.slice(0, 4).map((x) => `${x.s} ${x.n}`).join("・")}${today.srcs.length > 4 ? `ほか${today.srcs.length - 4}` : ""}${pl ? `（過去失注 ${pl}）` : ""}`; }
       if (n.held) msg += `。検討時期待ち ${n.held}件は時期が来るまで出しません`;
       if (!intern && !ids.length) { level = "stop"; msg = `MOCHICA のインターンと判定されていません（kinbot の名前「${p.name}」が名簿と合いません）。下の「名簿とメール」で、この人の行に kinbot のメールを登録してください`; }
       else if (!ids.length) { level = "stop"; msg = "入れるリストがありません。リストのメンバーに入れるか、メンバーを空（MOCHICA 全員）にしてください"; }
