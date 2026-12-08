@@ -2,7 +2,7 @@
 // 「今の関数と同じ結果」を守るため、下の legacy* は元の実装を写した固定の見本（元を直しても、この見本は変えない）。
 import assert from "node:assert/strict";
 import { JstDate, jstYmd } from "../server/mcmodel_jst.js";
-import { OwnerName, NONE_KEY } from "../server/mcmodel_owner.js";
+import { OwnerName, NONE_KEY, assignedName } from "../server/mcmodel_owner.js";
 import { RowKey } from "../server/mcmodel_rowkey.js";
 import { PhoneNumber, phoneKeyOf, phoneTail10 } from "../server/mcmodel_phone.js";
 import { CompanyName, companyKeyOf } from "../server/mcmodel_company.js";
@@ -96,5 +96,6 @@ t("LeadSource", () => {
   assert.equal(LeadSource.of(" Ｂｏｘｉｌ ").value, "Boxil");
 });
 
+t("assignedName は未割り振りの印を空にする（名前はそのまま）", () => { assert.equal(assignedName("__none__"), ""); assert.equal(assignedName(null), ""); assert.equal(assignedName(""), ""); assert.equal(assignedName("山田 太郎"), "山田 太郎"); });
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
 process.exit(ng ? 1 : 0);

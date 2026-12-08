@@ -245,7 +245,7 @@ export function compileCond(src) {
   const E = (m) => new Error(m);
   function operand() {
     const t = next(); if (!t) throw E("式が途中で終わっています。最後の比べる値が抜けていないか見てください。");
-    if (t.t === "id") { if (!FIELDS[t.v]) throw E(`「${t.v}」という項目はありません。「使える項目」の名前を使ってください。`); used.add(t.v); const k = t.v; return { f: true, g: (l) => l[k] }; }
+    if (t.t === "id") { if (!Object.hasOwn(FIELDS, t.v)) throw E(`「${t.v}」という項目はありません。「使える項目」の名前を使ってください。`); used.add(t.v); const k = t.v; return { f: true, g: (l) => l[k] }; }
     if (t.t === "s" || t.t === "n") return { g: () => t.v };
     if (t.t === "p" && t.v === "-" && peek() && peek().t === "n") { const n = -next().v; return { g: () => n }; }
     if (t.t === "k" && (t.v === "TRUE" || t.v === "FALSE")) { const b = t.v === "TRUE"; return { g: () => b }; }

@@ -2776,7 +2776,7 @@ export function registerMcCall(app, deps) {
     await P().query(`UPDATE mc_cross_moves SET count=$2 WHERE id=$1`, [mv.id, added]);
     sfActor(req).then((o) => afterImport(o, newIds, "DOC から写す")).catch(() => {});
     mynaviEnqueue(ts.map((t) => t.company)).catch((e) => console.error("[mccall] マイナビの調べを始められませんでした", e.message));
-    res.json({ ok: true, added, banned, dup, bad, nokey, skipped: dup, examples: ex.list, moveId: mv.id });
+    res.json({ ok: true, added, banned, dup, bad, nokey, skipped: dup, examples: ex.list, moveId: mv.id, truncated: ts.length >= 5000 });   // 5000 件で切っているので、切ったときは画面に知らせられるように返す
   }));
 
   // 部署をまたいだ記録（持ってきた履歴と、そのリードへの架電の数）

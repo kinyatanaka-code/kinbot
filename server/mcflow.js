@@ -18,6 +18,7 @@ import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, 
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
+import { assignedName } from "./mcmodel_owner.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
@@ -311,7 +312,7 @@ export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap
 //   kinbot の割り振り（未割り振りは除く）→ 渡した印 → 主のリストの行の所有者（索引＝手で割り振った担当、無ければ BALES の所有者）→
 //   同じ SF リード・同じ会社名の主のリストの所有者（「かける」でほかの人の会社を見分けるのと同じ決まり）。1人に決まらなければ "?"（だれかのもの）
 export function ownerOf(r, idx) {
-  const asg = r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "";
+  const asg = assignedName(r.assign_name);
   if (asg) return asg;
   if (r.hof) return r.hof;
   if (r.l === idx.listKey) { const o = idx.row.get(r.k); if (o) return o; }
@@ -418,7 +419,7 @@ export function registerMcFlow(app, deps) {
     const cr = choose ? await connRates(bm.listKey).catch(() => null) : null;
     const free = [];
     for (const r of rows) {
-      const asg = r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "";
+      const asg = assignedName(r.assign_name);
       if (asg || r.hof) { skip.assigned++; continue; }
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       if (recentFrom && Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0) >= recentFrom) { skip.recent++; continue; }
@@ -461,7 +462,7 @@ export function registerMcFlow(app, deps) {
     if (!pl) return res.status(409).json({ error: "下見が古くなったか、もう確定しています。もう一度「下見」してから確定してください" });
     _plans.delete(token);
     const now = await rowsNow(pl.plan.map((x) => [x.l, x.k]));
-    const freeNow = new Set(now.filter((r) => !(r.assign_name && r.assign_name !== BALES_NONE) && !r.hof).map((r) => `${r.l}\t${r.k}`));
+    const freeNow = new Set(now.filter((r) => !assignedName(r.assign_name) && !r.hof).map((r) => `${r.l}\t${r.k}`));
     const items = pl.plan.filter((x) => freeNow.has(`${x.l}\t${x.k}`));
     const byTo = new Map(); for (const x of items) { const a = byTo.get(x.to) || { email: x.email, items: [] }; a.items.push(x); byTo.set(x.to, a); }
     const per = [], notified = {};
@@ -554,7 +555,7 @@ export function registerMcFlow(app, deps) {
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       //   pa・ph＝下見のときの kinbot の担当・渡した印（確定の直前に、下見のあとで変わっていないかを見るため）
       const x = { l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null,
-        pa: r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "", ph: r.hof || "" };
+        pa: assignedName(r.assign_name), ph: r.hof || "" };
       const o = ownerOf(r, idx);
       const p = o && o !== "?" ? byName.get(fold(o)) : null;
       if (p) { own.get(p.owner).push(x); continue; }
@@ -593,7 +594,7 @@ export function registerMcFlow(app, deps) {
     if (!bm) return res.status(400).json({ error: "リスト管理の主のリストを読めませんでした。少し待ってから、もう一度下見してください" });
     const gv = pl.plan.filter((x) => !x.owned);
     const now = new Map((await rowsNow(gv.map((x) => [x.l, x.k]))).map((r) => [`${r.l}\t${r.k}`, r]));
-    const same = (x) => { const r = now.get(`${x.l}\t${x.k}`); return !!r && (r.assign_name && r.assign_name !== BALES_NONE ? r.assign_name : "") === x.pa && (r.hof || "") === x.ph; };
+    const same = (x) => { const r = now.get(`${x.l}\t${x.k}`); return !!r && assignedName(r.assign_name) === x.pa && (r.hof || "") === x.ph; };
     const items = [...pl.plan.filter((x) => x.owned), ...gv.filter(same)];
     const byTo = new Map();
     for (const x of items) { const a = byTo.get(x.member) || { email: x.email, own: 0, give: [] }; if (x.owned) a.own++; else a.give.push({ l: x.l, k: x.k }); byTo.set(x.member, a); }

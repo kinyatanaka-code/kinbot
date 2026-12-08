@@ -15,3 +15,6 @@ export class OwnerName {
   toString() { return this.name; }
 }
 OwnerName.NONE = Object.freeze(new OwnerName(""));
+
+/** 「未割り振り」の印（"__none__"）を空にして返す。mcflow の assign_name の手書き判定を1か所にしたもの（名前そのものは変えない） */
+export const assignedName = (v) => (v && v !== NONE_KEY ? v : "");

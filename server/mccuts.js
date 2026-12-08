@@ -191,7 +191,8 @@ function fsOf(c) {
   const U = arr(c.unk || []), N = arr(c.nv || []);
   if (!(c.unk || []).length && !(c.nv || []).length) return `'k'`;
   if (c.multi) { const v = `COALESCE(${c.sql}, '{}'::text[])`; return `CASE WHEN cardinality(${v}) = 0 OR ${v} <@ ${U} THEN 'u' WHEN ${v} <@ ${N} THEN 'n' ELSE 'k' END`; }
-  return `CASE WHEN (${c.sql}) = ANY(${U}) THEN 'u' WHEN (${c.sql}) = ANY(${N}) THEN 'n' ELSE 'k' END`;
+  //   値が NULL（まだ分からない）は「確かめ済み」にせず未確認（u）に数える（前は ELSE の k に落ちて、充足率が高く出ていた）
+  return `CASE WHEN (${c.sql}) IS NULL OR (${c.sql}) = ANY(${U}) THEN 'u' WHEN (${c.sql}) = ANY(${N}) THEN 'n' ELSE 'k' END`;
 }
 // 未確認を「自動で調べ中（a）」と「自動では分からない（u）＝架電で聞く・埋める作業へ」に分けた印。ap の無い切り口は、人に聞くしかないので u のまま
 export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} THEN 'a' ELSE (${c.fs}) END)` : `(${c.fs})`);
@@ -476,7 +477,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
         FROM ${from} WHERE ${w.join(" AND ")} GROUP BY 1 ORDER BY 2 DESC LIMIT 120`, p)).rows.map((r) => ({ v: r.v, n: +r.n, apo: +r.apo, called: +r.called, conn: +r.conn }));
       if (c.order) items.sort((a, b) => (c.order.indexOf(a.v) + 1 || 99) - (c.order.indexOf(b.v) + 1 || 99));
       //   値が分かる件数の割合で、本番で数えられる（半分以上）／一部だけ／まだ無い を決める（取り込みが進むと表示が変わる）
-      if (c.st === "auto") { const all = items.reduce((a, x) => a + x.n, 0), known = items.filter((x) => !(c.unk || []).includes(x.v)).reduce((a, x) => a + x.n, 0);
+      if (c.st === "auto") { const all = items.reduce((a, x) => a + x.n, 0), known = items.filter((x) => x.v != null && !(c.unk || []).includes(x.v)).reduce((a, x) => a + x.n, 0);
         head.st = !known ? "none" : known * 2 >= all ? "ok" : "part"; head.st2 = !known ? "まだ無い" : ""; head.cov = { known, all }; }
       // 多い軸は上位だけ出し、残りは「そのほか」にまとめる（選んでいる値は残す）
       if (c.top && items.length > c.top) { const keep = new Set([...vals((f.inc || {})[c.k]), ...vals((f.exc || {})[c.k])]);
