@@ -32,7 +32,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
 (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const rawApi = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  //   失敗の返事の中身（e.data）も渡す：「リードを作る」で、当たったアプローチ禁止の相手を窓に出すため（2026-12-08）
+  const rawApi = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.status); e.data = j; throw e; } return j; };
   // 読み取りは、このブラウザの控え（public/mcsnap.js）をまず返す（2026-12-01 福井さん「表示をいつも0.5秒以内に」）。
   //   控えが少し古ければ裏で読み直し、答えが変わっていたら、いま出している画面を出し直す（下の softRedraw）。
   //   控えるのは件数と表の1ページだけ。取り込みの進み具合・まとめ読み（5000件）・作り直し（rebuild）は、いつも新しく読む。
@@ -875,16 +876,34 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const F = [["company", "会社名", true, "株式会社〇〇"], ["phone", "電話番号", true, "03-1234-5678"], ["person", "担当者名"], ["title", "役職"], ["dept", "部署"], ["personalTel", "担当者の電話"],
       ["email", "メール", false, "taro@example.co.jp"], ["url", "会社 URL", false, "https://example.co.jp"], ["industry", "業種"], ["address", "住所", false, "", true], ["leadSource", "リードソース", false, "手入力"]];
     const sh = sheet(`<h3 class="bl-sh-t">リードを作る</h3>
-      <p class="mc-note" style="line-height:1.8;margin-top:0">1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ。SF にはリードを作りません）。<br>アプローチ禁止の会社・もうある会社（会社名と電話などが同じ）は作れません。作ったリードは、生リードの「手で作ったリード」に入ります。</p>
+      <p class="mc-note" style="line-height:1.8;margin-top:0">1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ。SF にはリードを作りません）。<br>もうある会社（会社名と電話などが同じ）は作れません。アプローチ禁止に当たったときは当たった相手を出すので、確かめてから作ってください。作ったリードは、生リードの「手で作ったリード」に入ります。</p>
       <form data-nl novalidate><div class="bl-nl">${F.map(([k, l, req, ph, wide]) => `<label class="${wide ? "wide" : ""}"><span class="lt">${l}${req ? '<span class="req">必須</span>' : ""}</span><input name="${k}" ${req ? "required" : ""} maxlength="${k === "address" || k === "url" ? 300 : k === "company" ? 200 : 100}" placeholder="${esc(ph || "")}" autocomplete="off" ${k === "phone" || k === "personalTel" ? 'inputmode="tel"' : k === "email" ? 'inputmode="email"' : ""}></label>`).join("")}
         <label class="wide">メモ<textarea name="memo" rows="2" maxlength="1000" placeholder="どこで知った会社か・聞いておきたいことなど"></textarea></label></div>
       <label class="mc-note" style="display:block;margin:12px 0 4px;font-weight:800">だれのかけるリストに入れるか<span class="req" style="color:#0d5b47;font-size:11px;margin-left:4px">必須</span></label><div class="bl-mpick" data-nlm>${names.map((nm, i) => `<label><input type="radio" name="blnl" value="${i}"><span>${esc(nm)}</span></label>`).join("")}</div>
       <p class="bl-nl-err" data-nlerr role="alert"></p>
+      <div class="bl-nl-ban" data-nlban hidden></div>
       <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="submit" class="mt-btn" data-nlgo>作って入れる</button></div></form>`);
-    const form = sh.querySelector("[data-nl]"), err = sh.querySelector("[data-nlerr]"), go = sh.querySelector("[data-nlgo]");
+    const form = sh.querySelector("[data-nl]"), err = sh.querySelector("[data-nlerr]"), go = sh.querySelector("[data-nlgo]"), banBox = sh.querySelector("[data-nlban]");
     setTimeout(() => { const c = form.querySelector('input[name="company"]'); if (c) c.focus(); }, 0);
+    // アプローチ禁止に当たったら、当たった相手を見せて、人が確かめたら作る（2026-12-08 福井さん「疑いがあっても確認してOKなら作れて、かけられるように」）。
+    //   確かめた種類（ban：禁止の名簿／sheet：企業リストのシート）を覚えて送り直す。会社名・電話を変えたら確かめ直し
+    const conf = new Set();
+    const banHide = () => { conf.clear(); banBox.hidden = true; banBox.innerHTML = ""; };
+    for (const k of ["company", "phone", "personalTel"]) { const el = form.querySelector(`input[name="${k}"]`); if (el) el.addEventListener("input", () => { if (conf.size || !banBox.hidden) banHide(); }); }
+    const banShow = (s) => {
+      const items = Array.isArray(s.items) ? s.items : [];
+      banBox.innerHTML = `<div class="bl-nl-ban-h"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3.5 2.8 19.5h18.4Z" fill="none" stroke="#A8322A" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.2" stroke="#A8322A" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.2" fill="#A8322A"/></svg>アプローチ禁止の疑いがあります</div>
+        <ul>${items.map((x) => `<li><b>${esc(x.company || "（会社名なし）")}</b><span>${esc(x.source || "")}${x.by ? `・${esc(x.by)}で一致` : ""}${x.reason ? `・理由：${esc(x.reason)}` : ""}</span></li>`).join("")}</ul>
+        <p class="mc-note" style="margin:6px 0">入れた会社と別の会社か、禁止が当てはまらないことを確かめてから作ってください。作ると、この会社は MOCHICALL で電話できるようになります（kincall など、ほかでは今までどおり止まります）。</p>
+        <label class="bl-nl-ban-ok"><input type="checkbox" data-nlbanck>確かめました。禁止の会社ではありません</label>
+        <div style="display:flex;justify-content:flex-end;margin-top:6px"><button type="button" class="mt-btn" data-nlbango disabled>確かめたので作る</button></div>`;
+      banBox.hidden = false;
+      const ck = banBox.querySelector("[data-nlbanck]"), bg = banBox.querySelector("[data-nlbango]");
+      ck.addEventListener("change", () => { bg.disabled = !ck.checked; });
+      bg.addEventListener("click", () => { conf.add(s.kind === "sheet" ? "sheet" : "ban"); form.requestSubmit(); });
+    };
     form.addEventListener("submit", async (e) => {
-      e.preventDefault(); err.textContent = "";
+      e.preventDefault(); err.textContent = ""; banBox.hidden = true;
       const v = Object.fromEntries([...new FormData(form).entries()].map(([k, x]) => [k, String(x).trim()]));
       if (!v.company) { err.textContent = "会社名を入れてください"; form.company.focus(); return; }
       if (String(v.phone || "").replace(/[^0-9０-９]/g, "").length < 9) { err.textContent = "電話番号を入れてください（市外局番から、9けた以上）"; form.phone.focus(); return; }
@@ -894,11 +913,14 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       go.disabled = true; go.textContent = "作っています…";
       try {
         const memberEmail = await repEmail(nm).catch(() => "");
-        const r = await api("/api/mccall/lead-new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, blnl: undefined, member: nm, memberEmail }) });
+        const r = await api("/api/mccall/lead-new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, blnl: undefined, member: nm, memberEmail, banOk: [...conf] }) });
         closeSheet();
         alert(`「${r.company}」を作り、${nm} さんのかけるリストに入れました。${r.today ? "\n今日かけるリストにも足しました。" : "\n今日かけるリストには、次に作るとき（明日、または作り直したとき）から入ります。"}`);
         if (after) after();
-      } catch (er) { err.textContent = er.message || "作れませんでした。もう一度押してください"; go.disabled = false; go.textContent = "作って入れる"; }
+      } catch (er) {
+        const bs = er.data && er.data.banSuspect;
+        if (bs) banShow(bs); else err.textContent = er.message || "作れませんでした。もう一度押してください";
+        go.disabled = false; go.textContent = "作って入れる"; }
     });
   }
   // ステージ別 → メンバーごとの件数。メンバーを押すと、その人のそのステージのリードの表

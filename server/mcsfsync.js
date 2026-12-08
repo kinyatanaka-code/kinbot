@@ -14,6 +14,7 @@
 //   MCCALL_MQL_GATE=0     … MQL で「かける」から外すのをやめる（印は付け続ける）
 //   MCCALL_MQL_NIGHTLY=0  … 夜の読み直しを止める。MCCALL_MQL_HOUR で時刻（日本時間・既定 2 時）
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
+import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁止ではない」とした会社は止めない（2026-12-08・MOCHICALL と同じ）
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION, launchJunkRow, junkSummary } from "./mcmql.js";
@@ -395,6 +396,7 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
   const [rt, pick, idx, fixes] = [await mochicaRtId(owner), await leadPicklists(owner), await sfIndex(owner, { fresh, ctl }), await loadFixes()];
   const sources = pick.sources; const sidx = sourceIndex(sources);
   await loadApproachBans();
+  await loadBanOk().catch(() => {});
   if (ctl) { await ctl.pause(); ctl.phase("MOCHICALL のリードを読んでいます"); }
   const targets = await launchTargets(leadIds);
   const rows = []; const dropFields = {};
@@ -404,7 +406,8 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
     if (ctl) { await ctl.tick(rows.length); ctl.progress(rows.length); }
     const data = t.src === "bales" ? (t.b_data || t.data || {}) : (t.data || {});
     const phones = phoneCands({ phone: t.phone, data, gate: t.gate, info: t.info });
-    const banned = !!approachBanHitLeadSync({ company: t.company, phone: t.phone, info: t.info }, phones);
+    const bh = approachBanHitLeadSync({ company: t.company, phone: t.phone, info: t.info }, phones);
+    const banned = !!banLeft({ company: t.company, phone: t.phone }, bh, phones);
     const m = matchLead({ company: t.company, phones, banned }, idx.index, approachKeys);
     //   テスト・練習・確認用のリードと、取り込んだ表の見出しの行は SF に作らない（2026-12-05）。「作る」になったものだけ外す
     //   （既存の SF のリードへの結びつけは SF に書かないので、そのまま）。実行は試しの「作る」だけを作るので、実行でも作られない

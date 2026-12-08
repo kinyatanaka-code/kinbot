@@ -15448,7 +15448,8 @@ async function mcTodayReset(listKey) { await ensureMcToday(); await pool.query(`
 export async function mcBalesNgSet(listKey, keys = []) {
   if (!pool) return 0; await ensureMcBales();
   await pool.query(`UPDATE mochica_bales_rows SET ng=NULL WHERE list_key=$1 AND ng IS NOT NULL`, [listKey]);
-  if (keys.length) await pool.query(`UPDATE mochica_bales_rows SET ng=true WHERE list_key=$1 AND row_key = ANY($2::text[])`, [listKey, keys]);
+  //   リスト管理の「リードを作る」で、人がシートの禁止を確かめて OK にした行（data.banOk.sheet）には付けない（2026-12-08 福井さん。server/mcleadnew.js）
+  if (keys.length) await pool.query(`UPDATE mochica_bales_rows SET ng=true WHERE list_key=$1 AND row_key = ANY($2::text[]) AND (data->'banOk'->>'sheet') IS DISTINCT FROM 'true'`, [listKey, keys]);
   return keys.length;
 }
 // 重複のまとめを付ける・外す。groups＝[{ keep, note, n, merge:[印…] }]。毎回いったん全部外してから付け直す（取り込み直すたびに作り直す印で、手入力ではない）
