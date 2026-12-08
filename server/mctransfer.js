@@ -119,7 +119,35 @@ export function registerMcTransfer(app, d) {
       // 開けない会社は電話・担当者を出さない（移行の前にかけてしまわないため）
       return open ? { ...base, person: r.person, phone: r.phone } : base;
     });
-    res.json({ ok: true, total, items });
+    res.json({ ok: true, total, items, admin });
+  }));
+
+  // ---- 管理者が担当を決める（2026-12-08 福井さん「リスト管理から検索すると所有者変更できない」） ----
+  //   統合リードで別の会社の行にまとめられた会社や、MOCHICALL のリストにしか無い会社は、リスト管理の表に行が無く、
+  //   表の「割り振る」で担当を変えられなかった。管理者は申請と許可の2段を待たずに、その場で付け替える。
+  //   付け替えは申請の許可と同じ moveLead（MOCHICALL の担当とリスト管理の持ち主を両方）。記録は申請の表に kind='admin' で残す
+  app.post("/api/mccall/moves/direct", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "担当を直接決められるのは管理者だけです。ほかの人は架電画面の「探してかける」から移行申請をしてください" });
+    await ensure();
+    const u = me(req), b = req.body || {}, to = b.to === "__me__" ? u : low(b.to);   // __me__＝自分（画面は自分のメールを持っていないため）
+    const lead = await leadRow(parseInt(b.leadId, 10));
+    if (!lead) return res.status(404).json({ error: "このリードは見つかりません（リストから外された可能性があります）" });
+    if (lead.closed) return res.status(400).json({ error: "閉じたリストのリードは移せません" });
+    if (!to) return res.status(400).json({ error: "担当にする人を選んでください" });
+    if (to !== u && !(await isMember(to))) return res.status(400).json({ error: "担当は MOCHICALL を使っている人から選んでください" });
+    if (low(lead.assigned_to) === to) return res.json({ ok: true, same: true });
+    const names = await nameMap();
+    const result = await moveLead(lead, to, u);
+    const from = low(lead.assigned_to) || null;
+    await P().query(`INSERT INTO mc_lead_moves (lead_id, kind, from_email, from_name, to_email, by_email, approver, status, decided_at, decided_by, result)
+      VALUES ($1,'admin',$2,$3,$4,$5,$5,'ok',now(),$5,$6)`, [lead.id, from, from ? names.get(from) || from : null, to, u, JSON.stringify(result)]);
+    // 同じリードの待っている申請は閉じる（持ち主が変わったため）
+    await P().query(`UPDATE mc_lead_moves SET status='void', decided_at=now(), decided_by=$2, answer='管理者が担当を決めた' WHERE lead_id=$1 AND status='wait'`, [lead.id, u]);
+    const who = names.get(u) || u;
+    if (to !== u) await say(to, `✅ *リードの担当になりました（MOCHICALL）*\n　${lead.company || ""}（${lead.list}）\n${who}さんが担当にしました。架電画面の「探してかける」から開いてかけられます。`);
+    if (from && from !== u && from !== to) await say(from, `🔁 *あなたのリードの担当が変わりました（MOCHICALL）*\n　${lead.company || ""} → ${names.get(to) || to}さん（${who}さんが変更）`);
+    console.log(`[mctransfer] 管理者が担当を決めた：${lead.company} → ${to}（${u}）`, result);
+    res.json({ ok: true, to: names.get(to) || to, result });
   }));
 
   // ---- 渡す相手の候補 ----

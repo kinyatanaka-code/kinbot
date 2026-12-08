@@ -1191,8 +1191,25 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     el.innerHTML = `<div class="mc-box" style="margin:8px 0;padding:10px 12px;border-left:3px solid #1d9e75">
       <b style="color:#0d5b47">MOCHICALL のリストにある会社 ${all.length.toLocaleString()}件</b>
       <small class="mc-note" style="margin-left:6px">この表（リスト管理に取り込んだ行）には出ていない会社です。架電画面の「探してかける」で開けます。</small>
-      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small></li>`).join("")}</ul>
-      ${all.length > it.length ? `<small class="mc-note">ほかに ${(all.length - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}</div>`;
+      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li style="margin:3px 0"><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small>${j.admin ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmown="${r.id}">${ASG_ICO}担当を変える</button><span data-cmownbox="${r.id}"></span>` : ""}</li>`).join("")}</ul>
+      ${all.length > it.length ? `<small class="mc-note">ほかに ${(all.length - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}
+      ${j.admin ? "" : '<small class="mc-note">担当を変えるときは、架電画面の「探してかける」から移行申請をしてください（管理者はここで変えられます）。</small>'}</div>`;
+    // 管理者が担当を決める（2026-12-08 福井さん「リスト管理から検索すると所有者変更できない」）。表に行が無い会社なので、表の「割り振る」の代わりにここで付け替える
+    el.querySelectorAll("[data-cmown]").forEach((b) => b.addEventListener("click", async () => {
+      const id = b.dataset.cmown, slot = el.querySelector(`[data-cmownbox="${id}"]`); if (!slot) return;
+      if (slot.innerHTML) { slot.innerHTML = ""; return; }
+      let ppl; try { ppl = (await api("/api/mccall/moves/people")).items || []; } catch (e) { alert(`担当の候補を読めませんでした：${e.message}`); return; }
+      slot.innerHTML = ` <select data-cmto style="font-size:12px"><option value="">担当にする人を選ぶ</option><option value="__me__">自分</option>${ppl.map((p) => `<option value="${esc(p.email)}">${esc(p.name)}</option>`).join("")}</select> <button type="button" class="mt-btn" style="padding:2px 8px;font-size:12px" data-cmgo>決める</button>`;
+      slot.querySelector("[data-cmgo]").addEventListener("click", async (e) => {
+        const sel = slot.querySelector("[data-cmto]").value; if (!sel) { alert("担当にする人を選んでください"); return; }
+        const go = e.currentTarget; go.disabled = true; go.textContent = "変えています…";
+        try {
+          const r = await api("/api/mccall/moves/direct", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ leadId: +id, to: sel }) });
+          slot.innerHTML = ` <small style="color:#0d5b47;font-weight:700">${r.same ? "もともとこの人の担当です" : `${esc(r.to)}さんの担当にしました`}</small>`;
+          cmHits(box, word, shown);   // 担当の表示を新しくする
+        } catch (er) { alert(`変えられませんでした：${er.message}`); go.disabled = false; go.textContent = "決める"; }
+      });
+    }));
   }
   // SF の結びつきの小さな印（商談の数・いちばん新しい段階。受注は緑、失注は黄色）
   const sfChip = (x) => { if (!x) return ""; if (!x.n) return x.status ? `<span class="bl-sfc">リード：${esc(x.status)}</span>` : ""; return `<span class="bl-sfc ${x.won ? "won" : x.lost ? "lost" : ""}" title="${esc(x.last)}（${esc(x.lastDate)}）">商談${x.n}・${esc(String(x.last).replace(/^\d+\s*[:：]\s*/, "").slice(0, 8))}</span>`; };
