@@ -38,6 +38,7 @@
   .pbiz button.on{background:#fff;color:#0d5b47;box-shadow:0 1px 3px rgba(13,91,71,.18);}
   .pbiz button[data-pbiz="mochica"].on{color:#0B6E78;}
   .pbiz-note{font-size:12px;color:#5C7068;}
+.cc-cmd{display:flex;gap:8px;align-items:center;background:#f4f8f6;border:1px solid #d9e7e1;border-radius:10px;padding:8px 10px;margin:4px 0 10px}.cc-cmd code{flex:1;font-size:12px;word-break:break-all;color:#0d5b47}
 </style>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
@@ -45,7 +46,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261208d" />
+    <link rel="stylesheet" href="style.css?v=20261208e" />
   </head>
   <body>
     <div class="app">
@@ -669,6 +670,25 @@
               <p class="note">ダウンロードし直すと、前の zip の合言葉は使えなくなります（入れ直してください）。合言葉の期限は180日です。</p>
             </div>
 
+            <div class="set-card" id="ccSkillCard">
+              <h3>Claude Code でつなぐ（スキル）</h3>
+              <p class="note">Claude Code（ターミナルやデスクトップの Claude Code）に、上と同じスキルを入れます。Claude Code はあなたのパソコンから通信するので、<b>組織の通信の許可がなくても動きます</b>。合言葉はコマンドにも画面にも出ず、実行したときにパソコンへ直接書き込みます。</p>
+              <div class="apidoc-h">入れ方</div>
+              <ol class="cc-steps">
+                <li>下の「コマンドを作る」を押す（10分だけ・1回だけ使えます）</li>
+                <li>Claude Code に「このコマンドを実行して kinbot のスキルを入れて」と頼んで、コマンドを貼る（自分でターミナルに貼って実行してもよい）</li>
+                <li>Claude Code を開き直して、「kinbot で昨日のコール数を出して」のように話しかける</li>
+              </ol>
+              <div class="skill-row"><button class="btn primary" id="ccSkillMake" type="button">コマンドを作る</button><button class="btn" id="ccSkillOff" type="button" hidden>合言葉を無効にする</button><span class="note" id="ccSkillSt"></span></div>
+              <div id="ccSkillCmds" hidden>
+                <div class="apidoc-h">Mac・Linux</div>
+                <div class="cc-cmd"><code id="ccSkillMac"></code><button class="btn ghost" type="button" data-cc-copy="ccSkillMac">コピー</button></div>
+                <div class="apidoc-h">Windows（PowerShell）</div>
+                <div class="cc-cmd"><code id="ccSkillWin"></code><button class="btn ghost" type="button" data-cc-copy="ccSkillWin">コピー</button></div>
+              </div>
+              <p class="note">Python 3 が入っているパソコンで動きます。作り直すと、前に入れたスキルの合言葉は使えなくなります。合言葉の期限は180日です。</p>
+            </div>
+
             <details class="set-card cc-collapsible">
               <summary><h3 class="cc-collapsible-title">Claude Code などで分析する（APIトークン）</h3></summary>
               <p class="note">発行済みのAPIトークンを使うと、Claude Code やターミナルから商談データを取得して分析できます。トークンは Railway の環境変数 <code>API_TOKENS</code> で発行します。よく使うトークンをここに貼っておくと、下のコード例に自動で差し込まれてコピーしやすくなります。</p>
@@ -1099,8 +1119,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261208d"></script>
-      <script src="nav.js?v=20261208d"></script>
+    <script src="settings.js?v=20261208e"></script>
+      <script src="nav.js?v=20261208e"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>

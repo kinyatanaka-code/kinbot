@@ -42,3 +42,32 @@ export function buildKinbotSkillZip({ base, token, who }) {
     { name: "kinbot/scripts/kinbot.py", data: py },
   ]);
 }
+
+// Claude Code にスキルを入れるためのスクリプト（2026-12-08 田中さん「Claudeコードからスキル設定できるようにして」）。
+//   ~/.claude/skills/kinbot に SKILL.md・config.json（合言葉）・scripts/kinbot.py を書く。
+//   Mac・Linux は sh（ヒアドキュメント）、Windows は PowerShell（base64 で書く。改行や記号の取りちがえを防ぐため）
+export function buildKinbotSkillInstaller({ base, token, who, win }) {
+  const skill = fs.readFileSync(path.join(HERE, "skill", "SKILL.md"), "utf8");
+  const py = fs.readFileSync(path.join(HERE, "skill", "kinbot.py"), "utf8");
+  const cfg = JSON.stringify({ base, token, who, note: "この合言葉はあなた専用です（Claude Code 用）。人に渡さないでください。無効にするときは kinbot の設定 → 連携 → Claude から" }, null, 2);
+  const files = [["SKILL.md", skill], ["config.json", cfg], ["scripts/kinbot.py", py]];
+  if (win) {
+    const b64 = (t) => Buffer.from(t, "utf8").toString("base64");
+    return [
+      "$ErrorActionPreference = 'Stop'",
+      "$D = Join-Path $HOME '.claude\\skills\\kinbot'",
+      "New-Item -ItemType Directory -Force -Path (Join-Path $D 'scripts') | Out-Null",
+      "$enc = New-Object System.Text.UTF8Encoding $false",
+      ...files.map(([n, t]) => `[IO.File]::WriteAllText((Join-Path $D '${n.replace("/", "\\")}'), [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(t)}')), $enc)`),
+      "Write-Host \"kinbot のスキルを入れました：$D\"",
+      "Write-Host 'Claude Code を開き直して「kinbot で今月の受注を教えて」のように話しかけてください（python が要ります）'",
+    ].join("\r\n") + "\r\n";
+  }
+  const out = ["#!/bin/sh", "set -e", 'D="$HOME/.claude/skills/kinbot"', 'mkdir -p "$D/scripts"'];
+  files.forEach(([n, t], i) => {
+    const tag = `KINBOT_SKILL_EOF_${i}`;
+    out.push(`cat > "$D/${n}" <<'${tag}'`, t.replace(/\n?$/, ""), tag);
+  });
+  out.push('chmod 600 "$D/config.json"', 'echo "kinbot のスキルを入れました：$D"', 'echo "Claude Code を開き直して「kinbot で今月の受注を教えて」のように話しかけてください"');
+  return out.join("\n") + "\n";
+}

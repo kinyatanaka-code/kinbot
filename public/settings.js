@@ -3665,6 +3665,32 @@ function showExtDetail(k) {
   load();
 })();
 
+// ===== Claude Code でつなぐ（2026-12-08 田中さん「Claudeコードからスキル設定できるようにして」）=====
+//   10分だけ・1回だけ使えるコマンドを作って見せる。実行するとパソコンの ~/.claude/skills/kinbot にスキルが入る
+(function () {
+  const mk = document.getElementById("ccSkillMake"); if (!mk) return;
+  const off = document.getElementById("ccSkillOff"), st = document.getElementById("ccSkillSt"), box = document.getElementById("ccSkillCmds");
+  const fmt = (t) => { if (!t) return ""; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+  const load = async () => { try { const d = await (await fetch("/api/me/claude-code-skill")).json(); off.hidden = !d.active; if (!box.hidden) return; st.textContent = d.active ? `いまの合言葉：${fmt(d.createdAt)} に作成・${fmt(d.expiresAt)} まで有効` : "まだ入れていません"; } catch {} };
+  mk.addEventListener("click", async () => {
+    mk.disabled = true; st.textContent = "作っています…";
+    try {
+      const r = await fetch("/api/me/claude-code-skill/code", { method: "POST" }); const d = await r.json(); if (!r.ok) throw new Error(d.error || "作れませんでした");
+      document.getElementById("ccSkillMac").textContent = d.mac; document.getElementById("ccSkillWin").textContent = d.win;
+      box.hidden = false; st.textContent = `${d.minutes}分以内に、1回だけ使えます`;
+    } catch (e) { st.textContent = e.message; }
+    mk.disabled = false;
+  });
+  box.querySelectorAll("[data-cc-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(document.getElementById(b.dataset.ccCopy).textContent); b.textContent = "コピーしました"; setTimeout(() => { b.textContent = "コピー"; }, 1500); } catch { b.textContent = "コピーできません"; }
+  }));
+  off.addEventListener("click", async () => {
+    if (!confirm("Claude Code に入れたスキルの合言葉を無効にします。よいですか？")) return;
+    try { await fetch("/api/me/claude-code-skill", { method: "DELETE" }); box.hidden = true; await load(); st.textContent = "無効にしました"; } catch (e) { st.textContent = e.message; }
+  });
+  load();
+})();
+
 // ===== Gemini でつなぐ（2026-11-18）=====
 //   その人専用の合言葉付きの URL（kinbot・kincall・kinXs）を作ってコピーできるようにする。URL は作ったときだけ見せる（あとから見直せない）
 (function () {
