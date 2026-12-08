@@ -3629,3 +3629,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-09 田中さん「180日間ではなく無制限にしたい」→ Claude Code 用スキルの合言葉（claude-code-skill）の期限を100年に（実質なし）。画面の文言も「期限なし」
 - 2026-12-09 田中さん「制限なしで」→ チャット用スキル（claude-skill）の合言葉も100年に。いま入っている claude-skill・claude-code-skill の合言葉の期限も起動時に1回だけ100年に延ばす（settings.skillTokNoLimit）
 - 2026-12-09 福井さん「餌取さんもMOCHICALL触れるようにGitHub共有。編集はMOCHICALL側のみ、一度僕にプルリクエスト」→ 田中さん「MOCHICALLだけ共同編集者にしたい」：owner-guard.mjs で「開発: 餌取」も MOCHICA だけに縛り、main への直接 push を止める（KINBOT_PUSH_TARGET=branch のときだけ通す）。CLAUDE.md に 6-2 を足した。招待は GitHub の画面で田中さんが（ユーザー名待ち）
+- 2026-12-09 福井さん「アポ予測寄与率はデプロイ環境でも読めるように記録」→ 管理者用の /api/mccall/cuts/apo-prediction-contributions で集計結果を本番DBに記録・参照。

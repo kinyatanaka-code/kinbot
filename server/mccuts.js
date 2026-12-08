@@ -6,7 +6,7 @@
 //   2026-11-29：失注の次回アクション日・リスケ・公式 LINE・採用イベント・インテントを、夜の読み直しで作る印（mc_call_leads.xd。mcxdata.js）から数える。
 //   これらは「値が分かる件数の割合」で、本番で数えられる（半分以上）／一部だけ／まだ無い を毎回決める（st: "auto"）。
 //   読むのは DB だけ。外のサービス（SF・ASUMO など）は呼ばない
-import { dbPool, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU, mcBalesFactsState, mcBalesFactsRebuild, MC_CONN_YES, MC_CONN_NO } from "./db.js";
+import { dbPool, saveSettings, mcBalesTiers, mcBalesTierMembers, mcBalesSetLeadSource, ensureMcFlowRows, FLOW_KAKERU, mcBalesFactsState, mcBalesFactsRebuild, MC_CONN_YES, MC_CONN_NO } from "./db.js";
 import { stepNo } from "./mcicp.js";
 import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fromBales } from "./mccall.js";
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
@@ -456,7 +456,56 @@ export async function groupMembers(id) {
     items: who.filter((x) => x.v != null), blank: { v: "", n: blank.n, apo: blank.apo, called: blank.called, conn: blank.conn } };
 }
 
+const APO_CONTRIBUTION_PATH = "/api/mccall/cuts/apo-prediction-contributions";
+const isReportDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const isShare = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
+
+function apoContributionReport(input) {
+  const { cutSnapshotDate, windows } = input || {};
+  if (!isReportDate(cutSnapshotDate) || !Array.isArray(windows) || windows.length < 1 || windows.length > 12) return null;
+  const defs = live();
+  const clean = [];
+  for (const item of windows) {
+    const { from, until, leads, appointments, auc, cuts: values } = item || {};
+    if (!isReportDate(from) || !isReportDate(until) || from >= until ||
+        !Number.isSafeInteger(leads) || leads < 1 || !Number.isSafeInteger(appointments) || appointments < 0 ||
+        appointments > leads || !isShare(auc) || !values || typeof values !== "object" ||
+        Object.keys(values).length !== defs.length) return null;
+    const cuts = [];
+    for (const { k, no, label } of defs) {
+      if (!Object.hasOwn(values, k)) return null;
+      const value = values[k];
+      const { share, logLossGainPer1000, ci95 } = value || {};
+      if (value !== null && (!isShare(share) || !Number.isFinite(logLossGainPer1000) ||
+          !Array.isArray(ci95) || ci95.length !== 2 || !ci95.every(Number.isFinite) || ci95[0] > ci95[1])) return null;
+      cuts.push({ key: k, number: no, label, share: share ?? null,
+        logLossGainPer1000: logLossGainPer1000 ?? null, ci95: ci95 ?? null });
+    }
+    const sum = cuts.reduce((total, cut) => total + (cut.share ?? 0), 0);
+    if (sum !== 0 && Math.abs(sum - 1) > 0.000001) return null;
+    clean.push({ from, until, leads, appointments, auc, cuts });
+  }
+  return { version: 1, cutSnapshotDate, source: "BALES dated snapshots",
+    method: "L2 logistic regression with out-of-time evaluation and company separation. Share is positive leave-one-cut-out log-loss gain normalized to sum to 1. Null means not estimated. Until is exclusive.",
+    windows: clean };
+}
+
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
+  app.get(APO_CONTRIBUTION_PATH, adminOnly(async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!P()) return res.status(503).json({ error: "アポ予測寄与率のDBに接続できません" });
+    const { rows } = await P().query("SELECT data->'mcApoPredictionContributions' AS report FROM settings WHERE id = 1");
+    if (!rows[0]?.report) return res.status(404).json({ error: "アポ予測寄与率はまだ登録されていません" });
+    res.json(rows[0].report);
+  }));
+  app.put(APO_CONTRIBUTION_PATH, adminOnly(async (req, res) => {
+    const report = apoContributionReport(req.body);
+    if (!report) return res.status(400).json({ error: "アポ予測寄与率の形式が正しくありません" });
+    const { persisted } = await saveSettings({ mcApoPredictionContributions: report });
+    if (!persisted) return res.status(503).json({ error: "アポ予測寄与率をDBに保存できませんでした" });
+    res.json({ ok: true });
+  }));
   // 18の切り口の件数・アポ率と、条件に合うリードの先頭50件
   app.post("/api/mccall/cuts", guard(async (req, res) => {
     const f = cleanFilters((req.body || {}).filters);
