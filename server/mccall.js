@@ -6418,12 +6418,53 @@ export function registerMcCall(app, deps) {
     }
     if (rows.length) console.log(`[mccall] 止まっていたアポのあとの流れをやり直しました：${n}/${rows.length}件`);
   }
+  // 2026-12-08 福井さん「すでにとったものもすべて変更」：予定名の頭を【初回】→【新/ヒ】に変えたので、これまでに作った予定も書き換える。
+  //   kinbot が作った予定（apo_flow に残した IS・FS の予定の番号）だけを見て、いまの名前が「【初回】」で始まるものだけ直す。
+  //   【初回/過去失注】など種別が入っているものや、手で別の名前にしたものは触らない。先方・ゲストには通知しない（patchCalendarEvent は sendUpdates=none）。
+  //   直したアポには apo_flow.retitled を残し、次の起動では見ない（force なら残っていても見直す）。1件ずつ間をあけて Google を叩きすぎない
+  let retitling = false;
+  async function retitleApoEvents({ force = false } = {}) {
+    if (retitling) return { running: true };
+    retitling = true;
+    const out = { logs: 0, events: 0, changed: 0, skipped: 0, gone: 0, errors: [] };
+    try {
+      const rows = (await P().query(`SELECT id, apo_flow FROM mc_call_logs WHERE outcome='apo' AND NOT undone AND apo_flow IS NOT NULL
+        ${force ? "" : "AND NOT (apo_flow ? 'retitled')"} ORDER BY id`)).rows;
+      for (const r of rows) {
+        const evs = ["isEv", "fsEv"].map((k) => r.apo_flow[k]).filter((e) => e && e.ok && e.id && e.owner);
+        if (!evs.length) continue;
+        out.logs++;
+        let bad = 0;
+        for (const e of evs) {
+          out.events++;
+          try {
+            const cur = await getCalendarEventState(e.owner, e.id, e.cal || "primary");
+            if (!cur || cur.status === "cancelled") { out.gone++; continue; }
+            if (!/^\s*【初回】/.test(cur.title)) { out.skipped++; continue; }
+            await patchCalendarEvent(e.owner, e.id, { summary: cur.title.replace(/^\s*【初回】/, "【新/ヒ】") }, e.cal || "primary");
+            out.changed++;
+          } catch (err) { bad++; if (out.errors.length < 20) out.errors.push(`${r.id}（${e.owner}）：${String(err.message || err).slice(0, 80)}`); }
+          await new Promise((ok) => setTimeout(ok, 250));
+        }
+        // 読めなかった予定（Google 連携が切れた人など）があるアポには印を付けない（連携し直したあとの再実行で拾えるように）
+        if (!bad) await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{retitled}', 'true'::jsonb) WHERE id=$1`, [r.id]).catch(() => {});
+      }
+      console.log(`[mccall] アポの予定名を【新/ヒ】に直しました：${out.changed}件（予定${out.events}件・すでに別の名前${out.skipped}件・予定なし${out.gone}件・失敗${out.errors.length}件）`);
+    } finally { retitling = false; }
+    return out;
+  }
+  // 管理者が手で回す（起動のときの自動で読めなかった予定を、連携し直したあとに拾い直す用）。force=1 で、印があるアポも見直す
+  app.post("/api/mccall/apo-retitle", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "予定名の一括変更は管理者だけができます" });
+    res.json({ ok: true, ...(await retitleApoEvents({ force: !!(req.body && req.body.force) })) });
+  }));
   // 再起動（デプロイ）でタイマーが消えた分を、起動の2分後に1回だけ拾い直す。古いアポ（LAUNCH_FROM より前・7日より前）は拾わない
   //   その前に止まったアポをやり直す（担当 FS が決まっていないと立ち上げが止まるため、先に FS を決める）
   setTimeout(async () => {
     try {
       await ensure();
       await fixStoppedApos().catch((e) => console.error("[mccall] 止まったアポのやり直しを読めませんでした", e.message));
+      retitleApoEvents().catch((e) => console.error("[mccall] アポの予定名の書き換えを読めませんでした", e.message));   // 待たずに裏で回す（SF の立ち上げ待ちを遅らせない）
       const rows = (await P().query(`SELECT id, created_at FROM mc_call_logs WHERE outcome='apo' AND NOT undone AND sf_launch IS NULL
         AND created_at >= $1::timestamptz AND created_at >= now() - interval '7 days' ORDER BY created_at`, [LAUNCH_FROM])).rows;
       rows.forEach((r, i) => launchLater(r.id, new Date(r.created_at).getTime() + LAUNCH_WAIT - Date.now() + i * 5000));   // 同時に SF を叩かないよう5秒ずつずらす
