@@ -7980,9 +7980,12 @@ let _nmRates = null;
 //   アーカイブは除いて数える。50%以上は赤、30%以上は黄
 function nmManyPill(x) {
   const n = Number(x.回4以上 || 0), d = Number(x.回4母数 || 0);
-  if (!d) return "";
-  const p = Math.round((n / d) * 100), c = p >= 50 ? "r" : p >= 30 ? "y" : "g";
-  return `<div class="nm-many" title="このリストのリード（アーカイブを除く）のうち、kincall で4回以上かけたもの"><span class="nm-rate ${c}">4回以上架電 ${n.toLocaleString()}/${d.toLocaleString()}（${p}%）</span></div>`;
+  return d ? nmManyLine(n, d, "このリストのリード（アーカイブを除く）のうち、kincall で4回以上かけたもの") : "";
+}
+//   一目でわかるように、割合を大きく・色付きで（50%以上 赤・30%以上 オレンジ・それ未満 緑）。アポ率の行と同じ形（2026-12-08 田中さん「わかりやすく」）
+function nmManyLine(n, d, title) {
+  const p = Math.round((n / d) * 100), col = p >= 50 ? "#c0392b" : p >= 30 ? "#c77700" : "#0d5b47", bg = p >= 50 ? "#fdecec" : p >= 30 ? "#fdf3e2" : "#e8f6f0";
+  return `<div class="nm-many" title="${esc(title)}" style="margin-top:4px;padding:3px 8px;border-radius:8px;background:${bg};font-size:12px;color:#3d544b;display:flex;align-items:baseline;gap:6px">4回以上架電 <b style="color:${col};font-size:16px">${p}%</b><span style="font-size:11px;color:#6b857b">${n.toLocaleString()}/${d.toLocaleString()}件</span></div>`;
 }
 function nmRatePill(o, title) {
   if (!o || !o.calls) return `<span class="nm-rate none" title="${esc(title || "アポ率（直近3か月）")}">アポ率 —</span>`;
@@ -8773,8 +8776,7 @@ function nmRenderCards() {
             let na = 0, nw = 0; for (const [e, v] of Object.entries((_nmNur && _nmNur.byMember) || {})) if (ows.some((w) => String(w).toLowerCase() === String(e).toLowerCase())) { na += Number(v.all || 0); nw += Number(v.week || 0); }
             return `<div class="nm-card-sub" style="margin-top:2px;font-size:12px;color:#3d544b">ナーチャリング <b style="color:#0d5b47;font-size:14px">${na.toLocaleString()}</b>${nw ? `<span style="color:#b4441f;margin-left:4px">今週 ${nw.toLocaleString()}</span>` : ""}</div>`; })()}${(() => { // かけるリードのうち、その人が4回以上かけたもの（2026-12-08 田中さん）
             let k = 0, m = 0; for (const w of ows) { const o = ((sa.manyByOwner || {})[String(w).toLowerCase()]); if (o) { k += Number(o.kakeru || 0); m += Number(o.many || 0); } }
-            if (!k) return ""; const p = Math.round(m / k * 100), c = p >= 50 ? "r" : p >= 30 ? "y" : "g";
-            return `<div class="nm-many" title="持っている「かける」のリードのうち、この人が4回以上かけたもの"><span class="nm-rate ${c}">4回以上架電 ${m.toLocaleString()}/${k.toLocaleString()}（${p}%）</span></div>`; })()}</button>`; };
+            if (!k) return ""; return nmManyLine(m, k, "持っている「かける」のリードのうち、この人が4回以上かけたもの"); })()}</button>`; };
         //   出勤の表示は、前と同じ（出勤管理のシフトから：出勤中・これから・終わり・今日はお休み）。インサイドは出勤する人を前に並べ、今日の出勤の人数を出す（2026-11-29 田中さん「前に表示させてたみたいに」）
         const emOf = (nm) => (findOwners(nm).find((w) => String(w).includes("@")) || "");
         const shRank = (nm) => { const sh = nmShiftOf(emOf(nm)); if (!sh) return 9; const nowJ = new Date(Date.now() + 9 * 3600000), n = nowJ.getUTCHours() * 60 + nowJ.getUTCMinutes(); return sh.start == null ? 1 : n < sh.start ? 1 : n <= sh.end ? 0 : 2; };
