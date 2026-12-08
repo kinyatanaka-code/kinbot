@@ -254,6 +254,39 @@ await t("割り振りの取り消し：前の担当に戻し、追加の印も�
   assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_handoff WHERE list_key=$1`, [LK])).rows[0].count, 0);
   await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/undo", { id: LAST.id }), /409/);
 });
+// ---------- 3b. 今日のシフトの人に配る（2026-12-08 福井さん） ----------
+await t("シフトで配る：今日のシフトに入っている人がいなければ 400（理由つき）。管理者だけ", async () => {
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, shift: true }), /今日のシフトに入っている人がいません/);
+  await assert.rejects(call(MORI, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, shift: true }), /403/);
+});
+await t("シフトで配る：今日シフトの森さんだけを選び（欠勤の内藤さんは選ばない）、7日以内にかけた a9 は配らない。0日にすると配る", async () => {
+  const d = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  await q(`INSERT INTO inside_shifts (email, name, day, start_min, end_min, absent) VALUES ($1,'森 康晴',$3,600,1080,false), ($2,'内藤 賴郁亜',$3,600,1080,true)`, [MORI, NAITO, d]);
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', $2::text) WHERE list_key=$1 AND row_key='a9'`, [LK, new Date(Date.now() - 2 * 86400e3).toISOString()]);
+  const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, shift: true, recentDays: 7 });
+  assert.equal(j.shift, true); assert.equal(j.recentDays, 7);
+  const mo = j.per.find((p) => p.email === MORI), na = j.per.find((p) => p.email === NAITO);
+  assert.ok(mo.sel && mo.shift); assert.ok(!na.sel && !na.shift, "欠勤の人は選ばない");
+  assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.skip.owned, 1, "a7（内藤さんの会社）は森さんに配らない"); assert.equal(j.placed, 3);
+  const j0 = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, shift: true, recentDays: 0 });
+  assert.equal(j0.skip.recent, 0); assert.equal(j0.placed, 4);
+  const r = await call(A, "POST", "/api/mccall/flow/assign/run", { token: j.token });
+  assert.equal(r.n, 3); assert.equal(r.per[0].to, "森 康晴");
+  assert.equal((await q(`SELECT assign_name FROM mochica_bales_rows WHERE list_key=$1 AND row_key='a9'`, [LK])).rows[0].assign_name, null, "直近にかけた a9 は配らない");
+  // あとの試験のために戻す
+  const last = (await call(A, "GET", "/api/mccall/flow/assign/last")).last; await call(A, "POST", "/api/mccall/flow/assign/undo", { id: last.id });
+  await q(`DELETE FROM inside_shifts WHERE day = $1`, [d]);
+  await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
+});
+await t("並べ方：シフトで配るときは、アポ確率が同じくらい（0.1% きざみ）なら接続率の高い会社を先に配る", async () => {
+  const { planOf } = await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href);
+  const ppl = [{ owner: "A" }, { owner: "B" }];
+  const rows = [{ l: "x", k: "lo", p: 0.05001, cr: 0.1 }, { l: "x", k: "hi", p: 0.05004, cr: 0.4 }, { l: "x", k: "top", p: 0.2, cr: 0 }];
+  const g = planOf(rows, ppl, { conn: true }).got, g0 = planOf(rows, ppl, {}).got;
+  assert.deepEqual(g.get("A").map((x) => x.k), ["top"]); assert.deepEqual(g.get("B").map((x) => x.k), ["hi", "lo"], "同じきざみなら接続率の高い hi が先");
+  assert.deepEqual(g0.get("B").map((x) => x.k), ["hi", "lo"]);
+});
+
 await t("割り振り：切り口の絞り込みからも下見できる（MOCHICALL に入っていない会社は数えない）", async () => {
   const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { cuts: { flow: 5 } }, people: [MORI] });
   assert.equal(j.cand, 0); assert.match(j.label, /切り口/);

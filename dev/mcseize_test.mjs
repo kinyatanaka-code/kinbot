@@ -198,9 +198,9 @@ await t("2. 没収の下見：外すのはお断り・SF の状態の9件（ア�
   pv = await call(A, "GET", `/api/mccall/seize?member=${encodeURIComponent(NM)}`);
   const s = await stg(NM);
   assert.deepEqual({ call: pv.call, can: pv.can, cant: pv.cant }, { call: s.call, can: s.can, cant: s.cant }, "下見とかけるリストの内訳が違う");
-  assert.deepEqual(pv.why, { apo: 2, rej: 12, sf: 3 });
+  assert.deepEqual(pv.why, { apo: 2, rej: 12, sf: 3, can: 0 });
   assert.deepEqual(pv.keep, { apo: 2, today: 2, follow: 2, nurture: 2, other: 0 });
-  assert.equal(pv.n, 9); assert.deepEqual(pv.by, { rej: 7, sf: 2 });
+  assert.equal(pv.n, 9); assert.deepEqual(pv.by, { rej: 7, sf: 2, can: 0 });
   assert.ok(pv.sample.length === 5 && pv.sample.every((x) => x.co && (x.why === "rej" || x.why === "sf")), JSON.stringify(pv.sample));
   assert.equal((await stg(NM)).call, 39, "下見で担当が変わった");
 });
@@ -273,6 +273,25 @@ await t("4b. 全員まとめて：メンバー別の2人分を下見→確定→
   assert.equal((await stg(NM)).call, 38); assert.equal((await stg(NB)).call, 6);
 });
 
+await t("4c. 全部抜く（wide・2026-12-08）：かけられる会社も抜く。アポ・今日かけた・追いかけ・ナーチャリングは残す。今日の分に入っているだけの会社は抜く。戻すで戻る", async () => {
+  const p = await call(A, "GET", `/api/mccall/seize?member=${encodeURIComponent(NM)}&wide=1`);
+  const k = p.keep, kept = k.apo + k.today + k.follow + k.nurture + k.other;
+  assert.equal(p.wide, true); assert.equal(p.n, p.call - kept, JSON.stringify(p));
+  assert.equal(k.today, 1, "今日かけた t1 だけ残す（今日の分に入っているだけの t2・c1 は抜く）");
+  assert.ok(p.by.can >= 15, `かけられる会社も抜く：${JSON.stringify(p.by)}`);
+  const n0 = await call(A, "GET", `/api/mccall/seize?member=${encodeURIComponent(NM)}`);
+  assert.ok(p.n > n0.n, "全部抜くは、没収より多く抜く");
+  await assert.rejects(() => call(MORI, "GET", `/api/mccall/seize?member=${encodeURIComponent(NM)}&wide=1`), /403/);
+  const r = await call(A, "POST", "/api/mccall/seize", { member: NM, wide: true, confirm: true, expect: p.n }); assert.equal(r.released, p.n);
+  for (const x of ["c1", "c2", "t2"]) assert.equal((await row(LK, x)).assign_name, "__none__", `${x} は抜く`);
+  for (const x of ["t1", "a1", "r5", "n1", "s3"]) assert.notEqual((await row(LK, x)).assign_name, "__none__", `${x} は残す`);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [LK, `operatorName|${NM}`, day])).rows[0].n, 0, "今日の分は作り直し（消える）");
+  const u0 = await call(A, "GET", `/api/mccall/seize?undo=1&member=${encodeURIComponent(NM)}`); assert.equal(u0.n, p.n);
+  const u = await call(A, "POST", "/api/mccall/seize", { undo: true, member: NM, confirm: true, expect: u0.n }); assert.equal(u.n, p.n);
+  assert.equal((await row(LK, "c1")).assign_name, null, "c1 は元の担当（BALES の所有者のまま）に戻る");
+  assert.equal((await stg(NM)).call, p.call);
+});
+
 // ---------- 5. 重さ ----------
 await t(`5. 重さ：リード ${SCALE.leads}件・${SCALE.users}人（1人280件）で、カード・人の画面・下見・確定が Node を止めない`, async () => {
   const BIG = "bales:没収大";
@@ -307,6 +326,13 @@ await t(`5. 重さ：リード ${SCALE.leads}件・${SCALE.users}人（1人280�
   assert.equal(u0.n, all.n);
   const u = await perf(`戻す 全員（${u0.n}件）`, () => db.mcBalesSeizeUndo({ all: true, expect: u0.n }), { ms: 30000, runs: 1 });
   assert.equal(u.n, all.n);
+  //   全部抜く（wide・2026-12-08）：1人280件のほぼ全部を見るので、没収より重い。全員分の下見→確定→戻す
+  const wAll = await perf(`全部抜くの下見 全員（${people.length}人）`, () => db.mcBalesSeize({ all: true, wide: true, dry: true }), { ms: 60000 });
+  assert.ok(wAll.n > all.n, "全部抜くは没収より多い");
+  const wDone = await perf(`全部抜くの確定 全員（${wAll.n}件）`, () => db.mcBalesSeize({ all: true, wide: true, expect: wAll.n }), { ms: 90000, runs: 1 });
+  assert.equal(wDone.released, wAll.n);
+  const wu = await perf(`全部抜くを戻す 全員`, () => db.mcBalesSeizeUndo({ all: true, expect: wAll.n }), { ms: 60000, runs: 1 });
+  assert.equal(wu.n, wAll.n);
   console.log = () => {};
   assert.equal((await stgB(P0)).call, s0.call, "戻したあとの件数が元と違う");
   assert.equal((await db.mcBalesCallSplitAll()).items.find((x) => x.v === P0).call, s0.call, "メンバー別のカードと人の画面が違う");

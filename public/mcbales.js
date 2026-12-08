@@ -382,7 +382,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="s"></p>
       ${tierH(5, "グループ", "切り口で作って名前を付けたリードのまとまり。開くたびに条件で数え直す・グループごとにインサイドへ配れる")}
       <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
-      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button></span></div>
+      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add" data-deal-shift hidden title="未割り振りの架けるリストの会社を、今日のシフトに入っている人に同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}シフトの人に配る</button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       ${SHOW_FEEDS && feeds.length ? `<div class="bl-home-h sub"><h3>見張り（架電の記録）</h3></div><div class="bl-lgrid">${feeds.map((f) => `<button type="button" class="bl-lc" data-l="${esc(f.feed)}"><b>${esc(f.name || f.feed)}</b><span class="n">${Number(f.total || 0).toLocaleString()}<small>件</small></span><small>${f.last_sync ? `${esc(dt(f.last_sync))} に読んだ（新しい ${f.last_new || 0}件）` : "まだ読んでいません"}</small></button>`).join("")}</div>` : ""}
       ${lists.length ? "" : diagHtml()}</div>`}`;
@@ -563,6 +563,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 没収（全員）：管理者だけに出す。押すと下見の窓（その中で確定する）
     const sza = root.querySelector("[data-seize-all]");
     if (sza && seizeAdmin) { sza.hidden = false; sza.onclick = () => seizeSheet({ all: true }, () => { if (root.isConnected && mode === "home") home(root); }); }
+    //   全部抜く・シフトの人に配る（2026-12-08 福井さん）。どちらも下見 → 確認 → 確定。管理者だけ
+    const swa = root.querySelector("[data-sweep-all]"), dsh = root.querySelector("[data-deal-shift]");
+    if (swa && seizeAdmin) { swa.hidden = false; swa.onclick = () => seizeSheet({ all: true, wide: true }, () => { if (root.isConnected && mode === "home") home(root); }); }
+    if (dsh && seizeAdmin) { dsh.hidden = false; dsh.onclick = () => {
+      if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
+      window.mcFlow.assign({ stage: 4 }, () => { if (root.isConnected && mode === "home") home(root); }, { shift: true }); }; }
     // 今日かけるリストの見込みアポ率（2026-11-23 田中さん「ここで今日かけるのアポ率も見えたら」）。
     //   その日初めてだと1人ずつリストを作るので、一度に全員分を頼まず1人ずつ順に読む（サーバーを詰まらせないため）
     (async () => { for (const el of box.querySelectorAll("[data-td]")) { if (!el.isConnected) return; const nm = el.dataset.td;
@@ -712,27 +718,29 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   //   管理者だけ。下見（件数・内訳・数社の見本）→ 窓の中の確認 → 確定、の順にしか外さない（ブラウザの確認の窓は使わない）。
   //   戻すのも同じ窓から（戻す下見 → 確認 → 戻す）。tg＝{ member: 名前 } か { all: true }。after＝外した・戻したあとに画面を描き直す
   function seizeSheet(tg, after) {
-    const who = tg.all ? "メンバー別の全員" : `${tg.member} さん`, qs = tg.all ? "all=1" : `member=${encodeURIComponent(tg.member)}`, body0 = tg.all ? { all: true } : { member: tg.member };
-    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の没収（残りの架け先でない会社）</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
+    const wide = !!tg.wide;   // 全部抜く（ナーチャリング・追いかけ以外。かけられる会社も抜く）
+    const who = tg.all ? "メンバー別の全員" : `${tg.member} さん`, qs = (tg.all ? "all=1" : `member=${encodeURIComponent(tg.member)}`) + (wide ? "&wide=1" : ""), body0 = { ...(tg.all ? { all: true } : { member: tg.member }), ...(wide ? { wide: true } : {}) };
+    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の${wide ? "全部抜く（ナーチャリング・追いかけ以外）" : "没収（残りの架け先でない会社）"}</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
     const box = sh.querySelector("[data-sz]"), nn = (x) => Number(x || 0).toLocaleString();
     const post = (b) => api("/api/mccall/seize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body0, ...b, confirm: true }) });
     const btns = (l, r) => `<div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap"><span>${l || ""}</span><span style="display:flex;gap:8px">${r}</span></div>`;
-    const WHY = { rej: "お断り", sf: "SF でアーカイブ／リサイクル", apo: "アポ済み" };
+    const WHY = { rej: "お断り", sf: "SF でアーカイブ／リサイクル", apo: "アポ済み", can: "かけられる" };
     const err = (e) => `<p class="mc-note" style="color:#B4441F">できませんでした：${esc(e.message)}　少し待ってから、もう一度開いてください。</p>`;
     const preview = async () => {
       box.innerHTML = '<p class="mc-note">数えています…</p>';
       let d; try { d = await api(`/api/mccall/seize?${qs}`); } catch (e) { if (box.isConnected) box.innerHTML = err(e); return; }
       if (!box.isConnected) return;
       const w = d.why || {}, k = d.keep || {}, by = d.by || {};
-      const ppl = tg.all ? (d.people || []).filter((x) => x.cant) : [];
+      const ppl = tg.all ? (d.people || []).filter((x) => (wide ? x.call : x.cant)) : [];
       const smp = tg.all ? [] : d.sample || [];
       box.innerHTML = `<p class="mc-note" style="line-height:1.9">かけるリスト <b>${nn(d.call)}</b>件 ＝ 残りの架け先 <b>${nn(d.can)}</b>件 ＋ かけられない <b>${nn(d.cant)}</b>件（アポ済み ${nn(w.apo)}・お断り ${nn(w.rej)}・SF でアーカイブ／リサイクル ${nn(w.sf)}）</p>
-        <p class="mc-note" style="line-height:1.9">かけられない ${nn(d.cant)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。<br>
-          外さない会社：アポを取った会社 ${nn(k.apo)}・今日の分に入っている／今日かけた会社 ${nn(k.today)}・追いかけ（次回アクション・掛け直しの予定あり）${nn(k.follow)}・ナーチャリング ${nn(k.nurture)}${k.other ? `・数えている間に変わった会社 ${nn(k.other)}` : ""}</p>
-        ${ppl.length ? `<div class="mc-note" style="line-height:1.8;max-height:180px;overflow:auto;border:1px solid #E3EEEF;border-radius:10px;padding:6px 10px">${ppl.map((x) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(x.name)}</span><span>かけられない ${nn(x.cant)}件 → 外す <b>${nn(x.n)}</b>件</span></div>`).join("")}</div>` : ""}
+        <p class="mc-note" style="line-height:1.9">${wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。`
+          : `かけられない ${nn(d.cant)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。`}<br>
+          外さない会社：アポを取った会社 ${nn(k.apo)}・${wide ? "今日かけた会社" : "今日の分に入っている／今日かけた会社"} ${nn(k.today)}・追いかけ（次回アクション・掛け直しの予定あり）${nn(k.follow)}・ナーチャリング ${nn(k.nurture)}${k.other ? `・数えている間に変わった会社 ${nn(k.other)}` : ""}</p>
+        ${ppl.length ? `<div class="mc-note" style="line-height:1.8;max-height:180px;overflow:auto;border:1px solid #E3EEEF;border-radius:10px;padding:6px 10px">${ppl.map((x) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(x.name)}</span><span>${wide ? `かけるリスト ${nn(x.call)}件` : `かけられない ${nn(x.cant)}件`} → 外す <b>${nn(x.n)}</b>件</span></div>`).join("")}</div>` : ""}
         ${smp.length ? `<p class="mc-note" style="line-height:1.8">外す会社の例：${smp.map((x) => `${esc(x.co || "（会社名なし）")}（${WHY[x.why] || ""}${x.other ? "・ほかのリスト" : ""}）`).join("、")}${d.n > smp.length ? ` ほか ${nn(d.n - smp.length)}件` : ""}</p>` : ""}
         <p class="mc-note" style="line-height:1.8">外すのは担当だけです。リード・架電の記録は消えません。あとから「戻す」で元の担当（渡した印・配った印も）に戻せます。ただし、外したあとにほかの人に配られた会社は戻りません。</p>
-        ${btns(`<button type="button" class="mt-btn ghost" data-szundo>前に没収した会社を戻す…</button>`, `<button type="button" class="mt-btn ghost" data-szno>やめる</button><button type="button" class="mt-btn" data-szgo ${d.n ? "" : "disabled"} style="background:#B4441F">${d.n ? `${nn(d.n)}件を没収する…` : "没収する会社はありません"}</button>`)}<div data-szc></div>`;
+        ${btns(`<button type="button" class="mt-btn ghost" data-szundo>前に没収した会社を戻す…</button>`, `<button type="button" class="mt-btn ghost" data-szno>やめる</button><button type="button" class="mt-btn" data-szgo ${d.n ? "" : "disabled"} style="background:#B4441F">${d.n ? `${nn(d.n)}件を${wide ? "抜く" : "没収する"}…` : "没収する会社はありません"}</button>`)}<div data-szc></div>`;
       box.querySelector("[data-szno]").onclick = closeSheet;
       box.querySelector("[data-szundo]").onclick = undoPreview;
       //   確認（窓の中）：もう一度件数を見せて、確定のボタンを押したときだけ外す。下見の件数（expect）を一緒に送り、下見のあとに変わっていたら外さない
