@@ -15,11 +15,19 @@
 //   ・はじくもの：会社名でない名前（テスト・ロープレ）、アプローチ禁止（SF の Ban_Type__c と手動の名簿・企業リストのシート）、
 //     MOCHICALL にもうある会社（会社名＋電話・メール・Web の鍵）、手で作ったリストにもうある会社（会社名の形か電話が同じ）
 //   ・はじけなかった（禁止のシートに当たった・手持ちがいっぱい）ときは、作った行を取り消す（だれにも渡っていない行だけ）
+//   ・アプローチ禁止は「疑い」として当たった相手を見せ、人が確かめて「作る」を押したら作る（2026-12-08 福井さん「確認してOKならリードを作れて、かけられるように」）。
+//     OK にした禁止は MOCHICALL だけの例外（server/mcbanok.js）に残すので、かける画面・今日の分でも止まらない
 // 人が押したときだけ動く（定期処理は足さない）。AI・有料の API・SF は呼ばない
 import { mcBalesHandAdd, mcBalesHandDrop, mcBalesHandNg, mcBalesHandoff, loadApproachBans, approachBanHitSync, MC_HAND_KEY } from "./db.js";
 import { balesMemoClear } from "./mcbalescache.js";
 import { isJunkCompany } from "./mcjunk.js";
 import { writeAudit } from "./mcaudit.js";
+import { loadBanOk, banOkSync, banSig, addBanOk } from "./mcbanok.js";
+
+// 画面に出す「当たった禁止」（どの名簿の・どの会社に・何で当たったか）
+const BAN_SRC = { sf: "SF のアプローチ禁止", manual: "kinbot で手入力した禁止", sheet: "企業リストのシート" };
+const BAN_BY = { tel: "電話番号", co: "会社名", cl: "会社名（書き方をそろえた形）", lead: "SF のリード" };
+const banShow = (h) => ({ company: String(h.company || ""), reason: String(h.reason || ""), source: BAN_SRC[h.source] || String(h.source || ""), by: BAN_BY[h.by] || String(h.by || "") });
 
 const MAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const one = (v, n) => String(v == null ? "" : v).replace(/[\r\n\t]+/g, " ").trim().slice(0, n);
@@ -59,8 +67,19 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
     // アプローチ禁止：名簿が読めないまま作ると禁止の会社が混ざるので、読めなければ止める（取り込みと同じ決まり）
     try { await loadApproachBans(); }
     catch (e) { console.error("[mcleadnew] アプローチ禁止の名簿が読めないため止めました", e.message); return res.status(503).json({ error: "アプローチ禁止の名簿を確かめられなかったので、作っていません。少し待ってからもう一度押してください" }); }
-    if (approachBanHitSync({ company: d.companyName, phone: d.companyTel1 }) || (d.personalTel && approachBanHitSync({ company: d.companyName, phone: d.personalTel })))
-      return res.status(400).json({ error: `「${d.companyName}」はアプローチ禁止の会社なので作れません` });
+    //   当たっても「疑い」として当たった相手を見せ、人が確かめて OK（banOk）なら作る（2026-12-08 福井さん）。
+    //   OK にした禁止は MOCHICALL の例外（server/mcbanok.js）に残し、かける画面・今日の分でも止めない。前に OK にした禁止はもう聞かない
+    const conf = new Set(Array.isArray(b.banOk) ? b.banOk.map(String) : []);
+    await loadBanOk().catch((e) => console.warn("[mcleadnew] 禁止の例外が読めません（例外なしで確かめます）", e.message));
+    const phones = [d.companyTel1, d.personalTel].filter(Boolean);
+    const bans = [];
+    //   判定は最初の1件しか返さないので、会社名だけ・電話ごとにも当てて、当たった禁止を全部見せる（確かめていない禁止を残さないため）
+    for (const x of [{ company: d.companyName }, ...phones.map((phone) => ({ phone }))]) {
+      const h = approachBanHitSync(x);
+      if (h && !banOkSync({ company: d.companyName, phones }, h) && !bans.some((y) => banSig(y) === banSig(h))) bans.push(h);
+    }
+    if (bans.length && !conf.has("ban")) return res.status(409).json({ error: `「${d.companyName}」はアプローチ禁止の名簿に当たりました。別の会社か確かめてください`, banSuspect: { kind: "ban", items: bans.map(banShow) } });
+    if (conf.size) d.banOk = { by, at: new Date().toISOString(), ban: bans.map(banShow), sheet: conf.has("sheet") };
     // MOCHICALL にもうある会社（リードは MOCHICA 全体で1件だけ）
     const hit = await dupHit({ company: d.companyName, phone: d.companyTel1 }, d);
     if (hit) return res.status(409).json({ error: `もうある会社なので作っていません（${dupText(hit)}）。リスト管理の上の欄で会社名を探し、その会社を「かけるリストに追加」してください`, dup: true });
@@ -72,8 +91,12 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
       // 企業リストのシート（②企業リスト_All）のアプローチ禁止は、行に印を付ける形でしか確かめられないので、入れてから見る
       if (globalThis.__mcNgApply) {
         await globalThis.__mcNgApply(r.listKey);
-        if (await mcBalesHandNg(r.rowKey)) return res.status(400).json({ error: `「${d.companyName}」はアプローチ禁止企業（企業リスト）に入っているので作れません` });
+        //   確かめて OK にした行は印が付かない（db.js mcBalesNgSet）。付いたら、まだ確かめていないので当たった相手を見せる
+        if (await mcBalesHandNg(r.rowKey)) return res.status(409).json({ error: `「${d.companyName}」はアプローチ禁止企業（企業リストのシート）に当たりました。別の会社か確かめてください`,
+          banSuspect: { kind: "sheet", items: [{ company: d.companyName, reason: "企業リストのシート（②企業リスト_All）に同じ会社名があります", source: BAN_SRC.sheet, by: BAN_BY.co }] } });
       }
+      //   人に渡す前に例外を残す（残せなかったら作らない。残さずに渡すと、かける画面で止まって電話できないため）
+      if (bans.length && !(await addBanOk({ company: d.companyName, phones, bans, by, note: `リスト管理でリードを作るときに確認（${r.rowKey}）` }))) throw new Error("禁止の例外を残せませんでした");
       const h = await mcBalesHandoff([row], member, { email: memberEmail, by });
       if (!Number(h.n || 0)) {
         if (h.over) return res.status(409).json({ error: `${member} さんの手持ちは ${Number(h.hold || 0).toLocaleString()}件で、上限 ${h.cap || 300}件に届いているため作っていません。先に手持ちを減らすか、ほかの人を選んでください`, full: true });
@@ -82,7 +105,7 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
       ok = true;
       balesMemoClear();   // 生リードの件数・メンバー別の数を数え直させる
       writeAudit({ actor: req.impersonatorFrom || by, asUser: by, source: "web", method: "POST", path: req.path, action: "リスト管理でリードを作った", target: d.companyName,
-        params: { member, row: r.rowKey, today: h.today || 0 }, status: 200, ok: true });
+        params: { member, row: r.rowKey, today: h.today || 0, ...(d.banOk ? { banOk: { ban: d.banOk.ban, sheet: d.banOk.sheet } } : {}) }, status: 200, ok: true });
       console.log(`[mcleadnew] リードを作りました：${d.companyName}（${r.rowKey}）→ ${member} のかけるリスト（今日の分${h.today ? "に足した" : "は次に作るときから"}）by ${by}`);
       res.json({ ok: true, listKey: r.listKey, rowKey: r.rowKey, member, today: Number(h.today || 0), company: d.companyName });
     } finally {

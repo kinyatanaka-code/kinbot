@@ -25,6 +25,7 @@
 // SF は読むだけ（索引は立ち上げの区画と共有して6時間持つ。押したときだけ作る）。自動で回る処理は足していない。AI は使わない。
 import { nightDeny } from "./mcnight.js";
 import { dbPool, approachKeys, loadApproachBans, approachBanHitLeadSync } from "./db.js";
+import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁止ではない」とした会社は止めない（2026-12-08・MOCHICALL と同じ）
 import { sfQuery } from "./salesforce.js";
 import { sfIndex, refreshSfx, computeMql } from "./mcsfsync.js";
 import { matchLead, phoneCands } from "./mcmql.js";
@@ -113,12 +114,14 @@ export async function scanLinks(owner, { fresh = false, leadIds = null } = {}) {
   const idx = await _idxFn(owner, { fresh });
   const byId = new Map(idx.recs.map((r) => [k15(r.id), r]));
   await loadApproachBans().catch(() => {});
+  await loadBanOk().catch(() => {});
   const rows = await leadRows(leadIds);
   const items = []; const groups = new Map();
   for (const r of rows) {
     const data = r.src === "bales" ? (r.b_data || r.data || {}) : (r.data || {});
     const phones = phoneCands({ phone: r.phone, data, gate: r.gate, info: r.info });
-    const banned = !!approachBanHitLeadSync({ company: r.company, phone: r.phone, info: r.info }, phones);
+    const bh = approachBanHitLeadSync({ company: r.company, phone: r.phone, info: r.info }, phones);
+    const banned = !!banLeft({ company: r.company, phone: r.phone }, bh, phones);
     const x = judgeLink({ company: r.company, phones, banned, sf_lead_id: r.sf_lead_id, sf_acct_id: r.sf_acct_id, missing: !!r.missing, sfxRead: !!r.sfx_read }, idx, byId);
     if (SF_ID.test(String(r.sf_lead_id || ""))) { const k = k15(r.sf_lead_id); if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ r, phones, bad: !!x }); }
     if (!x) continue;

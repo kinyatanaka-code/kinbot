@@ -13,7 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -21,12 +21,20 @@ import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
+import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
 //   SF のアプローチ禁止の種類・手で入れた禁止など、ほかの理由はこれまでどおり止める
 const csBanSkip = (lead, h) => !!h && !!lead && lead.src === "cust" && /^SF商談あり/.test(String(h.reason || ""));
-async function approachBanHitLead(lead, extra) { const h = await banHitLeadRaw(lead, extra); return csBanSkip(lead, h) ? null : h; }
-function approachBanHitLeadSync(lead, extra) { const h = banHitLeadSyncRaw(lead, extra); return csBanSkip(lead, h) ? null : h; }
+// 人が確かめて「禁止ではない」とした会社（server/mcbanok.js）は、MOCHICALL の中だけ止めない（2026-12-08 福井さん「確認してOKならリードを作れて、かけられるように」）。
+//   効くのは確認したときに当たっていた禁止だけ。kincall などほかの判定は db.js をそのまま使うので変わらない
+const leadPhones = (lead, extra) => { const I = (lead && lead.info) || {}; return [...(I.phones || []).map((p) => p && p.number), ...(I.contacts || []).map((p) => p && p.phone), ...(extra || [])].filter(Boolean); };
+const leftLead = (lead, extra, h) => (!h || csBanSkip(lead, h)) ? null : !lead ? h
+  : banLeft({ company: lead.company, phone: lead.phone, leadId: lead.sf_lead_id || lead.leadId || lead.lead_id }, h, leadPhones(lead, extra), (x) => csBanSkip(lead, x));
+async function loadApproachBans(force) { const r = await loadBansRaw(force); await loadBanOk(force).catch((e) => console.warn("[mccall] 禁止の例外が読めません（例外なしで止めます）", e.message)); return r; }
+function approachBanHitSync(x) { return banLeft(x, banHitSyncRaw(x)); }
+async function approachBanHitLead(lead, extra) { await loadBanOk().catch(() => {}); return leftLead(lead, extra, await banHitLeadRaw(lead, extra)); }
+function approachBanHitLeadSync(lead, extra) { return leftLead(lead, extra, banHitLeadSyncRaw(lead, extra)); }
 import { fixMojibake } from "./docs.js";
 import { randomBytes } from "node:crypto";   // 日程調整メールの URL の鍵（2026-11-27）
 import { fileURLToPath } from "node:url";
