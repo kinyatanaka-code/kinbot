@@ -37,10 +37,13 @@ const SHARED = new Set(["server/index.js", "server/db.js"]);
 const range = process.argv[2] || "origin/main..HEAD";
 const shas = git("rev-list", "--reverse", range).split("\n").filter(Boolean);
 const bad = [];
+const eatori = [];   // 餌取さんのコミット（main へは直接上げず、ブランチで福井さんにプルリクエストを出す）
 
 for (const sha of shas) {
   const body = git("log", "-1", "--format=%B", sha);
-  if (!/開発[:：]\s*福井/.test(body)) continue;
+  //   餌取さんも福井さんと同じく MOCHICA（MOCHICALL）だけ（2026-12-09 田中さん「MOCHICALLだけ共同編集者にしたい」）
+  if (/開発[:：]\s*餌取/.test(body)) eatori.push(sha.slice(0, 7));
+  if (!/開発[:：]\s*(福井|餌取)/.test(body)) continue;
   const files = git("diff-tree", "--no-commit-id", "--name-only", "-r", sha).split("\n").filter(Boolean);
   for (const f of files) {
     if (OK.some((re) => re.test(f))) continue;
@@ -73,11 +76,19 @@ for (const sha of shas) {
 
 if (bad.length) {
   console.log("");
-  console.log("福井さんの直しに、MOCHICA の外（kincall・kinbot・kinXs・共通の作り）が入っています。");
+  console.log("福井さん・餌取さんの直しに、MOCHICA の外（kincall・kinbot・kinXs・共通の作り）が入っています。");
   console.log("kincall・kinbot・kinXs は田中さんだけが直す決まりです（2026-11-24 田中さん）。このままでは上げられません。");
   for (const b of bad) console.log("  - " + b);
   console.log("MOCHICA の外を直す必要があるときは、何を・なぜ直したいかを田中さんに伝えて、田中さんに直してもらってください。");
   console.log("直したところを外すには、そのファイルを元に戻してコミットし直してください（例：git checkout origin/main -- <ファイル>）。");
+  process.exit(1);
+}
+//   餌取さんの直しは main に直接上げない。ブランチに上げて、福井さんにプルリクエストを出す（2026-12-09 福井さん・田中さん）
+if (eatori.length && process.env.KINBOT_PUSH_TARGET !== "branch") {
+  console.log("");
+  console.log(`餌取さんのコミット（${eatori.join("・")}）は、main に直接上げない決まりです。`);
+  console.log("ブランチに上げて、福井さんにプルリクエストを出してください：");
+  console.log("  git push origin HEAD:eatori/<直したことの短い名前>  → GitHub で main へのプルリクエストを作り、福井さんをレビューに入れる");
   process.exit(1);
 }
 console.log(`持ち場の確認：OK（見たコミット ${shas.length} 件）`);
