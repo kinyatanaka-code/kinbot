@@ -9,11 +9,15 @@ import { CompanyName, companyKeyOf } from "../server/mcmodel_company.js";
 import { Temperature, hotLabel } from "../server/mcmodel_temperature.js";
 import { hireBand, empBand, empSmall99 } from "../server/mcmodel_band.js";
 import { Industry } from "../server/mcmodel_industry.js";
+import { Lead } from "../server/mcmodel_lead.js";
+import { LeadRepository } from "../server/mcmodel_leadrepo.js";
 import { McStage } from "../server/mcmodel_stage.js";
 import { LeadSource, BLANK_SOURCE_LABEL } from "../server/mcmodel_leadsource.js";
 
 let n = 0, ng = 0;
-const t = (name, fn) => { n++; try { fn(); } catch (e) { ng++; console.log("NG", name, "\n   ", e.message.split("\n")[0]); } };
+const pending = [];
+const fail = (name, e) => { ng++; console.log("NG", name, "\n   ", String(e.message).split("\n")[0]); };
+const t = (name, fn) => { n++; try { const r = fn(); if (r && r.then) pending.push(r.catch((e) => fail(name, e))); } catch (e) { fail(name, e); } };
 
 // ---- 元の実装（見本） ----
 const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
@@ -106,5 +110,34 @@ t("Industry", () => {
   assert.equal(Industry.of("  ").isDecided, false);
   assert.equal(Industry.of("製造").value, "製造");
 });
+t("Lead.fromCsv は今の CSV 取り込みと同じ cols を作る", () => {
+  const l = Lead.fromCsv({ company: " <b>株式会社テスト</b> ", phone: "０３-1234-5678", person: "山田", sfLeadId: "00Qabcdefghijklm", extra: { 部署: "営業", 空: "" } });
+  assert.deepEqual(l.toCols(5), { list_id: 5, src: "csv", src_key: "0312345678", company: "株式会社テスト", phone: "０３-1234-5678", person: "山田", sf_lead_id: "00Qabcdefghijklm", data: { 部署: "営業" } });
+  assert.equal(l.isBad, false);
+  assert.equal(Lead.fromCsv({ company: "", phone: "123" }).isBad, true);                    // 会社名なし・電話 9 桁未満
+  assert.equal(Lead.fromCsv({ company: "", phone: "03-1234-5678" }).isBad, false);
+  assert.equal(Lead.fromCsv({ company: "株式会社甲乙", phone: "" }).toCols(1).src_key, "co:甲乙");   // 電話が無ければ会社名の鍵
+  assert.equal(Lead.fromCsv({ company: "A", sfLeadId: "bad" }).sfLink.isLinked, false);
+});
+t("Lead.fromDoc は今の DOC 取り込みと同じ cols・ctx を作る", () => {
+  const l = Lead.fromDoc({ id: 7, company: "乙商事", person: "鈴木", phone: "03-1111-2222", email: "a@b.jp", lead_id: "00Qabcdefghijklm" }, { moveId: 9 });
+  assert.deepEqual(l.toCols(3), { list_id: 3, src: "doc", src_key: "7", company: "乙商事", phone: "03-1111-2222", person: "鈴木", sf_lead_id: "00Qabcdefghijklm", cross_from: "DOC", cross_id: 9 });
+  assert.deepEqual(l.ctxData, { email: "a@b.jp" });
+});
+t("Lead.fromBales / fromSf / toApi / toSfLead", () => {
+  const b = Lead.fromBales({ company_name: "丙工業", personalTel: "090-1111-2222", targetName: "佐藤" });
+  assert.equal(b.company.raw, "丙工業"); assert.equal(b.contact.person, "佐藤"); assert.equal(b.rawPhone, "090-1111-2222");
+  const s = Lead.fromSf({ Id: "00Qabcdefghijklm", Company: "丁株式会社", LastName: "高橋", Phone: "+81 3 1234 5678", LeadSource: "なし", Status: "01：新規" });
+  assert.equal(s.sfLink.leadId, "00Qabcdefghijklm"); assert.equal(s.contact.phone.digits, "0312345678"); assert.equal(s.source.isBlank, true); assert.equal(s.stage.isKakeru, true);
+  assert.equal(s.toApi().stage, "01"); assert.equal(s.toApi().source, "（未記録）");
+  assert.equal(b.toSfLead("012xxxx").LastName, "佐藤"); assert.equal(Lead.fromBales({ companyName: "X" }).toSfLead("r").LastName, "ご担当者");
+});
+t("LeadRepository は addLeadUnique に今と同じ形で渡す", async () => {
+  const calls = []; const repo = new LeadRepository(async (cols, ctx) => { calls.push([cols, ctx]); return { added: true, id: 1 }; });
+  const r = await repo.insertUnique(Lead.fromCsv({ company: "戊己商会", phone: "06-1234-5678", extra: { k: "v" } }), 4);
+  assert.equal(r.added, true); assert.equal(calls[0][0].list_id, 4); assert.deepEqual(calls[0][1], { data: { k: "v" } });
+  assert.throws(() => new LeadRepository(null));
+});
+await Promise.all(pending);
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
 process.exit(ng ? 1 : 0);

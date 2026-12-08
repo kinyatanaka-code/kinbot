@@ -15,6 +15,8 @@
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
 import { companyKeyOf } from "./mcmodel_company.js";
 import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
+import { Lead } from "./mcmodel_lead.js";
+import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
@@ -518,6 +520,8 @@ async function banListOrStop() {
   try { await loadApproachBans(); }
   catch (e) { console.error("[mccall] アプローチ禁止の名簿が読めないため止めました", e.message); throw new Error("アプローチ禁止の名簿を確認できなかったため、念のため1件も入れていません。少し待ってからやり直してください"); }
 }
+// リードの出し入れの入口（server/mcmodel_leadrepo.js）。取り込み（CSV・DOC）は Lead を作ってここから入れる。ほかの取り込みも順にここへ移す
+const leadRepo = new LeadRepository((cols, ctx) => addLeadUnique(cols, ctx));
 export async function addLeadUnique(cols, ctx = {}) {
   // どの取り込みから呼ばれても、最後にここで必ずアプローチ禁止をはじく（呼ぶ側の確かめ忘れがあっても入らないように）。
   //   電話は代表・追加・担当者の番号すべてと、元のデータの電話らしい項目も見る
@@ -2334,18 +2338,16 @@ export function registerMcCall(app, deps) {
     const fill = await csvFillFromSf(req, rows);
     let added = 0, banned = 0, dup = 0, bad = 0, nolead = 0, nokey = 0, nophone = 0; const companies = []; const ex = dupSamples(); const newIds = [];
     for (const r of rows) {
-      const company = clip(r.company, 200), phone = clip(r.phone, 40), person = clip(r.person, 100);
-      const ph = digits(phone), ck = companyKey(company);
-      if (!company && ph.length < 9) { bad++; continue; }
+      const lead = Lead.fromCsv(r);   // 長さ・タグの落とし方・取り込みの鍵は server/mcmodel_lead.js
+      const company = lead.company.raw;
+      if (lead.isBad) { bad++; continue; }
       if (r._sfBan) { banned++; continue; }
-      const lid = /^00Q[0-9A-Za-z]{12,15}$/.test(String(r.sfLeadId || "").trim()) ? String(r.sfLeadId).trim() : null;
-      if (approachBanHitSync({ company, phone, leadId: lid })) { banned++; continue; }
-      const extra = {}; if (r.extra && typeof r.extra === "object") for (const [k, v] of Object.entries(r.extra).slice(0, 60)) { const kk = clip(k, 60), vv = clip(v, 1000); if (kk && vv) extra[kk] = vv; }
-      const x = await addLeadUnique({ list_id: id, src: "csv", src_key: ph.length >= 9 ? ph : `co:${ck}`, company, phone, person, sf_lead_id: lid, data: extra }, { data: extra });
+      if (approachBanHitSync(lead.banArgs)) { banned++; continue; }
+      const x = await leadRepo.insertUnique(lead, id);
       if (x.banned) { banned++; continue; }
       if (x.bad) { bad++; continue; }
       if (!x.added) { dup++; ex.push(company, x.dup); continue; }
-      added++; if (!lid) nolead++; if (x.nokey) nokey++; if (ph.length < 9) nophone++; companies.push(company); newIds.push(x.id);
+      added++; if (!lead.sfLink.leadId) nolead++; if (x.nokey) nokey++; if (digits(lead.rawPhone).length < 9) nophone++; companies.push(company); newIds.push(x.id);
     }
     mynaviEnqueue(companies).catch((e) => console.error("[mccall] マイナビの調べを始められませんでした", e.message));
     // MQL の印（SF のリードが分かっているものは SF の項目も読む）。立ち上げが有効なら SF に無いリードを SF に立ち上げる（2026-11-23）
@@ -2771,7 +2773,7 @@ export function registerMcCall(app, deps) {
     let added = 0, banned = 0, dup = 0, bad = 0, nokey = 0; const ex = dupSamples(); const newIds = [];
     for (const t of ts) {
       if (approachBanHitSync({ company: t.company, phone: t.phone, leadId: t.lead_id })) { banned++; continue; }
-      const x = await addLeadUnique({ list_id: id, src: "doc", src_key: String(t.id), company: t.company, phone: t.phone, person: t.person, sf_lead_id: t.lead_id || null, cross_from: "DOC", cross_id: mv.id }, { data: { email: t.email } });
+      const x = await leadRepo.insertUnique(Lead.fromDoc(t, { moveId: mv.id }), id);
       if (x.added) { added++; if (x.nokey) nokey++; newIds.push(x.id); } else if (x.banned) banned++; else if (x.bad) bad++; else { dup++; ex.push(t.company, x.dup); }
     }
     await P().query(`UPDATE mc_cross_moves SET count=$2 WHERE id=$1`, [mv.id, added]);
