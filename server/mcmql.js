@@ -28,6 +28,7 @@ const DAY = 86400e3;
 const JST = 9 * 3600e3;
 // 日本時間の日付は server/mcmodel_jst.js（読めない値は例外にせず ""）
 import { jstYmd } from "./mcmodel_jst.js";
+import { SF_EMPTY_SOURCE } from "./mcmodel_leadsource.js";
 
 // ---- 判定に使う SF のリードの項目（夜にまとめて読み直す。SF から足すときにも読む） ----
 //   アプローチ禁止・コンバート・オプトアウト・退職・電話の除外・前回の結果・人の最終活動日・失注・MA・採用人数・取引先への結びつき
@@ -53,7 +54,7 @@ export function sfxOf(rec, at = new Date()) {
 // ---- M6：実績ゼロ帯のリード元（SF の過去180日：100件以上あって、コンバート率 0.35% 未満の16の元。約1.3万件で17件だけ） ----
 //   リード元が空（SF で「なし」）も 2,112件で0件なので同じ扱い（下の effectiveSource で空を「（なし）」にする）
 export const ZERO_SOURCES = ["HR-EXPO", "BPOアウトバウンド", "新卒研修", "HR-EXPO東京20250625", "HR EXPO 東京_20230510", "RIハウスリード", "HRオンライン展示会",
-  "Hrog", "DXPO", "新卒WATCH", "HRオンライン展示会202012", "Bスポンサーズ", "不明", "九州EXPO", "BOXIL", "（なし）"];
+  "Hrog", "DXPO", "新卒WATCH", "HRオンライン展示会202012", "Bスポンサーズ", "不明", "九州EXPO", "BOXIL", SF_EMPTY_SOURCE];
 // 並びの点を足すリード元（アウトバウンド 1.16%・失注リサイクル 4.17%・自然検索 9〜20%・過去ユーザー 2.46%。平均 1.04%）
 export const GOOD_SOURCES = ["アウトバウンド", "失注リサイクル", "Google Natural Search", "Bing Natural Search", "過去ユーザー"];
 // M7：かけても戻らない失注理由（合わせて 491件中1件。同じ失注リサイクルの平均なら約25件は出るはず）
@@ -89,9 +90,9 @@ const SF_PLACEHOLDER = nk("SF（ソースなし）");
 //   SF のリードと結びついていて元が空なら「（なし）」（ゼロ帯）。SF に無いリードで分からないものは外さない（known=false）
 export function effectiveSource({ sfx, seg, src, listSource } = {}) {
   const S = sfx && !sfx._missing ? sfx : null;
-  if (S) return { v: nk(S.LeadSource) || "（なし）", known: true, by: "SF" };
+  if (S) return { v: nk(S.LeadSource) || SF_EMPTY_SOURCE, known: true, by: "SF" };
   const s = nk(seg && seg.source);
-  if (src === "sf") return { v: s && s !== SF_PLACEHOLDER ? s : "（なし）", known: true, by: "SF" };
+  if (src === "sf") return { v: s && s !== SF_PLACEHOLDER ? s : SF_EMPTY_SOURCE, known: true, by: "SF" };
   if (s && !SEG_PLACEHOLDER.has(s)) return { v: s, known: true, by: "リード" };
   const l = nk(listSource);
   if (l) return { v: l, known: true, by: "リスト" };

@@ -8,6 +8,7 @@ import { PhoneNumber, phoneKeyOf, phoneTail10 } from "../server/mcmodel_phone.js
 import { CompanyName, companyKeyOf } from "../server/mcmodel_company.js";
 import { Temperature, hotLabel } from "../server/mcmodel_temperature.js";
 import { hireBand, empBand, empSmall99 } from "../server/mcmodel_band.js";
+import { Industry } from "../server/mcmodel_industry.js";
 import { McStage } from "../server/mcmodel_stage.js";
 import { LeadSource, BLANK_SOURCE_LABEL } from "../server/mcmodel_leadsource.js";
 
@@ -97,5 +98,13 @@ t("LeadSource", () => {
 });
 
 t("assignedName は未割り振りの印を空にする（名前はそのまま）", () => { assert.equal(assignedName("__none__"), ""); assert.equal(assignedName(null), ""); assert.equal(assignedName(""), ""); assert.equal(assignedName("山田 太郎"), "山田 太郎"); });
+t("Industry", () => {
+  const opts = [{ value: "IT・通信", label: "IT・通信" }, { value: "製造", label: "製造" }];
+  assert.equal(Industry.pick(opts, { id: 1, words: ["IT・通信"] }).value, "IT・通信");
+  assert.equal(Industry.pick(opts, { id: 1, words: ["IT・通信"] }).isDecided, true);
+  assert.equal(Industry.pick(null, { id: 1, words: ["x"] }).isDecided, false);          // 選択肢が読めなければ決めない
+  assert.equal(Industry.of("  ").isDecided, false);
+  assert.equal(Industry.of("製造").value, "製造");
+});
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
 process.exit(ng ? 1 : 0);

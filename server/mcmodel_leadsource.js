@@ -14,3 +14,6 @@ export class LeadSource {
   get label() { return this.isBlank ? BLANK_SOURCE_LABEL : this.value; }
 }
 LeadSource.BLANK = Object.freeze(new LeadSource(""));
+
+/** SF のリードと結びついているのに、リード元が空のときの名前。「実績ゼロ帯」の判定に使う意味（表示名の「（未記録）」＝元を記録していない、とは別物）。名前を変えると mcmql の ZERO_SOURCES の判定が変わる */
+export const SF_EMPTY_SOURCE = "（なし）";

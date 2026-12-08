@@ -14,6 +14,7 @@
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
 import { companyKeyOf } from "./mcmodel_company.js";
+import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
@@ -865,7 +866,7 @@ export const SEG_DIMS = {
   // どこから足したリードか（2026-11-19 福井さん「SF・BALES・SHOBO から」）。SHOBO＝CSV で SHOBO に直接入れたもの
   origin: { label: "取り込み元", sql: `CASE c.src WHEN 'sf' THEN 'SF' WHEN 'bales' THEN 'BALES' WHEN 'csv' THEN 'SHOBO（CSV）' WHEN 'doc' THEN 'DOC' WHEN 'cust' THEN '顧客リスト（CS）' ELSE c.src END`, order: ["SF", "BALES", "SHOBO（CSV）", "DOC", "顧客リスト（CS）"] },
   list: { label: "リスト", sql: `COALESCE((SELECT x.name FROM mc_call_lists x WHERE x.id = c.list_id), '（不明）')`, poolOnly: true },
-  source: { label: "リード元", sql: `COALESCE(NULLIF(c.seg->>'source',''),'（未記録）')` },
+  source: { label: "リード元", sql: `COALESCE(NULLIF(c.seg->>'source',''),'${BLANK_SOURCE_LABEL}')` },
   stage: { label: "ステージ（BALES・SF・DOC）", sql: `COALESCE(NULLIF(c.seg->>'stage',''),'なし')` },
   //   業界：元のデータの業種から当てたもの → Web 調べ（公式サイトの事業内容・gBizINFO）→ 会社名から当てたもの
   gyokai: { label: "業界（大分類）", sql: `COALESCE(CASE WHEN COALESCE(c.seg->>'gyoshu','') <> '' THEN NULLIF(c.seg->>'gyokai','') END, ${WB("gyokai")}, NULLIF(c.seg->>'gyokai',''),'不明')` },
