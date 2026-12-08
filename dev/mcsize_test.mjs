@@ -2,7 +2,7 @@
 //   node dev/mcsize_test.mjs          … 文字の読み取りだけ（通信なし）
 //   LIVE=1 node dev/mcsize_test.mjs   … 実際の会社で検索・ページ読みまで（当たり率と1社の時間を見る）
 import assert from "node:assert/strict";
-import { empFromText, plannedFromText, hiredFromMynavi, sameCompany, nameKey, mynaviCorp, srcLabel, researchSize } from "../server/mcsize.js";
+import { empFromText, plannedFromText, hiredFromMynavi, sameCompany, nameKey, mynaviCorp, srcLabel, researchSize, pickEmp } from "../server/mcsize.js";
 import { perf } from "./mcperf.mjs";
 
 // ---- 読み取り ----
@@ -30,6 +30,19 @@ assert.equal(none.emp, null); assert.ok(none.tried.length >= 2);
 // 持っている値は調べない
 const skip = await researchSize({ company: "株式会社テスト", have: { emp: { n: -1 }, hires: { n: -1 } } }, { search: async () => { throw new Error("呼ばれない"); }, gbiz: null });
 assert.equal(skip.emp, null); assert.equal(skip.hires, null);
+// 抜粋の選び方：知っている出どころを先に。知らないサイトだけのときは2つが近い数で合っているときだけ
+assert.equal(pickEmp([{ url: "https://www.kawaguchicci.or.jp/x", title: "ルノン株式会社", desc: "従業員数 16名" }, { url: "https://job.mynavi.jp/27/pc/search/corp38445/outline.html", title: "ルノン(株)の会社概要", desc: "従業員: 130名" }]).n, 130);
+assert.equal(pickEmp([{ url: "https://www.kawaguchicci.or.jp/x", title: "ルノン株式会社", desc: "従業員数 16名" }]), null);
+assert.equal(pickEmp([{ url: "https://a.example.jp/x", title: "ルノン株式会社", desc: "従業員数 130名" }, { url: "https://b.example.jp/y", title: "ルノン株式会社", desc: "社員数 128名" }]).n, 130);
+// 検索先に止められた（null）ときは「調べられなかった」（blocked）。0件はふつうの「見つからない」
+const blk = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => null, gbiz: null, mynaviNow: false, site: async () => null });
+assert.equal(blk.blocked, true);
+const zero = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => [], gbiz: null, mynaviNow: false, site: async () => null });
+assert.equal(zero.blocked, false);
+// 夜の処理ではマイナビの企業ページは読まず、番号だけ返す（別の列で2分に1社ずつ読む）
+const mn = await researchSize({ company: "ルノン株式会社", have: {} }, { gbiz: null, mynaviNow: false, site: async () => null, read: async () => { throw new Error("読まない"); },
+  search: async () => [{ url: "https://job.mynavi.jp/27/pc/search/corp38445/outline.html", title: "ルノン(株)の会社概要", desc: "従業員: 130名" }] });
+assert.equal(mn.mynaviId, "38445"); assert.equal(mn.emp.n, 130);
 console.log("OK 読み取り");
 // 重さ：読むページは最大 800KB。1ページの読み取り（3つの式）でサーバーを 50ms 以上止めない
 const big = "会社概要 事業内容 ".repeat(50000) + " 従業員 844名 過去3年間の新卒採用者数（男女別） 2026年 13 名 9 名 22 名 採用予定人数 10名";
@@ -37,12 +50,14 @@ await perf("800KB のページから従業員数・採用人数を読む", () =>
 
 if (process.env.LIVE === "1") {
   const names = (process.env.NAMES || "ルノン株式会社,シチズンファインデバイス株式会社,株式会社タカゾノ,岐セン株式会社,株式会社ワキタ商会,株式会社美西,エムエスティ保険サービス株式会社,株式会社東洋商品研究所,ヤマハサウンドシステム株式会社,みどり産業株式会社,宝種苗株式会社,大阪ダイハツ販売株式会社,株式会社椿本マシナリー,矢崎ネットワークシステムズ株式会社,栃誠工機株式会社,ビッグボーン商事株式会社,株式会社ユービーエム,平和技研株式会社,CKD日機電装株式会社,環境整備株式会社").split(",");
+  const keep = setInterval(() => {}, 1000);   // politeGet の待ちは unref なので、試験のプロセスが途中で終わらないように
   let e = 0, h = 0; const T0 = Date.now();
   for (const n of names) {
     const t0 = Date.now();
-    const r = await researchSize({ company: n, have: {} }, { gbiz: null });
+    const r = await researchSize({ company: n, have: {} }, { gbiz: null, mynaviNow: false });
     if (r.emp) e++; if (r.hires) h++;
     console.log(`${n}\t従業員 ${r.emp ? `${r.emp.n}（${r.emp.src} ${r.emp.url}）` : "-"}\t採用 ${r.hires ? r.hires.text : "-"}\t${((Date.now() - t0) / 1000).toFixed(1)}秒\t${r.tried.join(">")}`);
   }
+  clearInterval(keep);
   console.log(`従業員数 ${e}/${names.length}・採用人数 ${h}/${names.length}・1社あたり ${((Date.now() - T0) / names.length / 1000).toFixed(1)}秒`);
 }

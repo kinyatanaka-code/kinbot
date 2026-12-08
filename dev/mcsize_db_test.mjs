@@ -157,6 +157,16 @@ await t("B6 人が調べた値の取り込みは出どころの URL が要る", 
   assert.equal(v["11〜20名"], 1, JSON.stringify(v));
 });
 
+await t("B7 マイナビの番号を残し、企業ページを読んだ結果は分からなかった項目だけに入る（読んだ時刻も入る）", async () => {
+  const k = picked.find((x) => x.company === "株式会社ベータ").k;
+  await M.saveSize(k, "株式会社ベータ", { emp: null, hires: null, tried: ["Web検索（従業員数）"], mynaviId: "123", pri: 0 });
+  let s = (await q(`SELECT mynavi_id, pri, mynavi_at FROM mc_size WHERE ckey=$1`, [k])).rows[0];
+  assert.equal(s.mynavi_id, "123"); assert.equal(s.pri, 0); assert.equal(s.mynavi_at, null);
+  await M.saveMynavi(k, { url: "https://job.mynavi.jp/27/pc/search/corp123/outline.html", year: "27", emp: 260, planned: null, hired: { n: 9, year: "2026" } });
+  s = (await q(`SELECT emp, hires, hires_kind, hires_year, mynavi_at FROM mc_size WHERE ckey=$1`, [k])).rows[0];
+  assert.equal(s.emp, 260); assert.equal(s.hires, 12, "人が入れた 12 名は上書きしない"); assert.ok(s.mynavi_at);
+});
+
 console.log(`\n${n}件 ok / ${failed}件 NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

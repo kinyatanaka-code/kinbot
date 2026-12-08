@@ -93,6 +93,12 @@ export async function freeWebSearch(query, count = 8) {
 }
 // 検索に入れる会社名：そのまま使う（"" でくくったり「株式会社」を外したりすると、Bing が「ネオ」だけで探すなど外れが増えた）
 const qName = (s) => String(s || "").normalize("NFKC").trim();
+// 検索先を名前で選んで1回だけ探す（休ませる決まりは使わない。間あけだけは共通）。止められた・つながらないときは null
+//   従業員数の調べ（mcsize.js）が、Yahoo で同じ会社が見つからなかったときに Bing でも探すために使う（2026-12-08）
+export async function searchOn(engine, query, count = 8) {
+  const f = { yahoo, bing, ddg }[engine]; if (!f) return null;
+  try { const r = await paced(() => f(query, count)); if (r) _used[engine]++; return r; } catch { return null; }
+}
 export function freeSearchStats() { return { failed: _searchFail, used: { ..._used }, resting: Object.keys(_restUntil).filter((k) => Date.now() < _restUntil[k]) }; }
 
 // ───── 会社名のそろえ方（gBizINFO の候補から同じ会社を選ぶため） ─────
