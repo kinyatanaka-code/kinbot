@@ -26,7 +26,8 @@ export const MQL_V = 2;
 const nk = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
 const DAY = 86400e3;
 const JST = 9 * 3600e3;
-const jstYmd = (t) => new Date(new Date(t).getTime() + JST).toISOString().slice(0, 10);
+// 日本時間の日付は server/mcmodel_jst.js（読めない値は例外にせず ""）
+import { jstYmd } from "./mcmodel_jst.js";
 
 // ---- 判定に使う SF のリードの項目（夜にまとめて読み直す。SF から足すときにも読む） ----
 //   アプローチ禁止・コンバート・オプトアウト・退職・電話の除外・前回の結果・人の最終活動日・失注・MA・採用人数・取引先への結びつき

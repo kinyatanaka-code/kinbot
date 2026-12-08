@@ -13,6 +13,7 @@
 //
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 import { normCode } from "./mcstage.js";
+import { hotLabel } from "./mcmodel_temperature.js";
 import { hiresOf, lineOf, XV } from "./mcxmark.js";
 
 export const APO_V = 1;   // 特徴の作り方を変えたら上げる（古い作り方の記録を学びに混ぜないため）
@@ -87,7 +88,7 @@ export function featuresOf(r = {}, whyHuman = "記録した人が決めた時刻
   const seg = r.seg || {}, h = r.hearing || {}, at = r.at ? new Date(r.at).getTime() : Date.now();
   const x = {};
   x.source = txt(seg.source).slice(0, 40) || null;
-  if (!r.safe) { const n = Number(r.hot); x.hot = Number.isFinite(n) ? (n >= 3 ? "ホット" : n === 2 ? "ウォーム" : "コールド") : null; }
+  if (!r.safe) { const n = Number(r.hot); x.hot = Number.isFinite(n) ? hotLabel(n) : null; }
   const st = normCode(seg.stage);
   //   作り直しのときは、アポのあとに付く段階（コンバート）を使わない
   x.stage = st && !(r.safe && st === "05") ? st : null;

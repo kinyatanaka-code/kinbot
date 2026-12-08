@@ -17,6 +17,7 @@ import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, 
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
 import { segOf } from "./mcseg.js";
+import { hotLabel } from "./mcmodel_temperature.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
@@ -108,7 +109,7 @@ function baseOf(r, seg, mc, now) {
   const ap = mc && mc.apo_p != null ? Number(mc.apo_p) : r.apo_p != null ? Number(r.apo_p) : null;
   const hot = Number(r.hot) || 0;
   return {
-    hot: hot >= 3 ? "ホット" : hot === 2 ? "ウォーム" : "コールド", hot_conditions: hot,
+    hot: hotLabel(hot), hot_conditions: hot,
     last_result: Number.isFinite(lt) ? (lr || "そのほか") : "未架電", days_since_call: Number.isFinite(lt) ? Math.max(0, Math.floor((now - lt) / DAY)) : null,
     budget_month_offset: wm != null ? wm - nowM : null,
     next_action: mc && mc.next_why === WHY_HUMAN ? "約束の掛け直し" : mc && mc.next_at ? "自動の掛け直し" : r.bna ? "BALES の次回アクション" : "なし",

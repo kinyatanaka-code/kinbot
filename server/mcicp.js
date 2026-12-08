@@ -21,43 +21,9 @@ const txt = (v) => String(v == null ? "" : v).normalize("NFKC").replace(/\s+/g, 
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
 
 // ---- 属性の帯 ----
-export const HIRE_BANDS = ["1〜2名", "3〜5名", "6〜10名", "11〜20名", "21〜50名", "51名以上"];
-export const EMP_BANDS = ["1〜29人", "30〜99人", "100〜299人", "300〜999人", "1000人以上"];
-export function hireBand(n) {
-  if (!(n > 0)) return null;
-  return n <= 2 ? "1〜2名" : n <= 5 ? "3〜5名" : n <= 10 ? "6〜10名" : n <= 20 ? "11〜20名" : n <= 50 ? "21〜50名" : "51名以上";
-}
-// 従業員数の書き方はいろいろ（「120名」「50～100人未満」「～50人未満」「1,200」）。下の数で帯を決める。
-//   「～50人未満」のように下の数が無いときは、上の数が30以下なら「1〜29人」、それ以外は分からない（30人未満かどうか決められないため）
-export function empBand(v) {
-  const s = txt(v).replace(/[〜~]/g, "～").replace(/[,，]/g, "");
-  if (!s || /不明|^-+$/.test(s)) return null;
-  let lo = null;
-  const m = s.match(/^(\d+)/);
-  if (m) lo = Number(m[1]);
-  else { const u = s.match(/～\s*(\d+)\s*人?未満/); if (u && Number(u[1]) <= 30) lo = 1; }
-  if (!(lo > 0) || lo > 10000000) return null;
-  return lo < 30 ? "1〜29人" : lo < 100 ? "30〜99人" : lo < 300 ? "100〜299人" : lo < 1000 ? "300〜999人" : "1000人以上";
-}
-// 従業員数が99名以下か（リスト管理の「対象外」＝db.js の BALES_OUT と同じ線。2026-11-23 田中さん「一旦、従業員数99名以下」）。
-//   true＝99名以下・false＝100名以上・null＝分からない（分からない会社は外さない）。
-//   「50～100人未満」「～50人未満」は上の数が100以下なら99名以下。「50名以上」「50名超」は上が分からないので null
-//   2026-11-30 困ったボタン（MOCHICALL の「かける」で「従業員が少ない企業が入っている」）：BALES に従業員数が無い会社は、企業調査（gBiz・公式サイト）の人数でも見るために作った
-export function empSmall99(v) {
-  const s = txt(v).replace(/[〜~]/g, "~").replace(/[,，\s]/g, "");
-  if (!s || /不明|^-+$/.test(s)) return null;
-  const u = s.match(/^(\d*)~(\d+)[人名]?未満$/);
-  if (u) return Number(u[2]) <= 100;
-  //   「10～50人」のように上も下も書いてあるときは、上が99以下なら99名以下（前は「～」があると分からない扱いで残っていた。2026-12-02）
-  const r = s.match(/^(\d+)~(\d+)[人名]?$/);
-  if (r && Number(r[2]) <= 99) return true;
-  const m = s.match(/\d+/);
-  if (!m) return null;
-  const n = Number(m[0]);
-  if (!(n > 0)) return null;
-  if (n <= 99 && /以上|超|~/.test(s)) return null;
-  return n <= 99;
-}
+// 実装は server/mcmodel_band.js に移した（結果は前と同じ。従業員数・採用人数の帯の決まりを1か所にするため）
+import { HIRE_BANDS, EMP_BANDS, hireBand, empBand, empSmall99 } from "./mcmodel_band.js";
+export { HIRE_BANDS, EMP_BANDS, hireBand, empBand, empSmall99 };
 // SF のリードの状況が「99：アーカイブ」（今後かけない）か。「アーカイブ」「99：アーカイブ」「LS:99」「99_trashlead」のどれでも true
 export const sfArchived = (v) => normCode(v) === "99";
 // 「かける」に出さない理由（出すときは ""）。DB を使わずに試せるよう、ここに置く（dev/mcqueue_gate_test.mjs）。
