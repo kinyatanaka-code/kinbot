@@ -14488,7 +14488,7 @@ export async function mcBalesCallSplitAll() {
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { items: [] };
   const fx = _factsOn && balesFactHas(col), T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
   const A = `r.dup_of IS NULL AND NOT ${BALES_HID} AND ${BALES_STG.active.replace(/data->>/g, "r.data->>")}`;   // mcOwnedAll と同じ
-  const F = `count(*) AS call, count(*) FILTER (WHERE ${bCanCall()}) AS can`;
+  const F = `count(*) AS call, count(*) FILTER (WHERE ${bCanCall()}) AS can, count(*) FILTER (WHERE ${BAPO}) AS apo, count(*) FILTER (WHERE ${BCALLED}) AS called, count(*) FILTER (WHERE ${BCONN}) AS conn`;   // 2026-12-08 アポ・架電・接続も同じ集まりで数える（ほかのリストから配った分もカードの率に入れるため）
   const lj = `JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'`;
   const [m, o] = await Promise.all([
     factsQ(fx, `SELECT COALESCE(${colX(col, "$3", "r.")},'') AS v, ${F} FROM ${T} r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} GROUP BY 1`, [listKey, l.run_at, String(col).slice(0, 80)]),
@@ -14497,7 +14497,8 @@ export async function mcBalesCallSplitAll() {
       SELECT hh.member AS v, ${F} FROM mochica_bales_handoff hh JOIN ${T} r ON r.list_key = hh.list_key AND r.row_key = hh.row_key ${lj}
         WHERE COALESCE(hh.member,'') <> '' AND COALESCE(r.assign_name,'') = '' AND ${A} GROUP BY 1`, [listKey])]);
   const by = new Map();
-  for (const x of [...m.rows, ...o.rows]) { const c = by.get(x.v) || { v: x.v, call: 0, can: 0 }; c.call += Number(x.call || 0); c.can += Number(x.can || 0); by.set(x.v, c); }
+  const add = (x, isO) => { const c = by.get(x.v) || { v: x.v, call: 0, can: 0, apo: 0, called: 0, conn: 0, oth: 0 }; c.call += Number(x.call || 0); c.can += Number(x.can || 0); c.apo += Number(x.apo || 0); c.called += Number(x.called || 0); c.conn += Number(x.conn || 0); if (isO) c.oth += Number(x.call || 0); by.set(x.v, c); };
+  for (const x of m.rows) add(x, false); for (const x of o.rows) add(x, true);
   return { items: [...by.values()].map((x) => ({ ...x, cant: x.call - x.can })).sort((a, b) => b.call - a.call) };
 }
 // ===== 残りの架け先でない会社をリストから外す（没収）（2026-12-07 福井さん「割り振っているかけるリストのうち、残りの架け先になっていない企業を没収する。
