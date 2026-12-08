@@ -17,6 +17,7 @@
 //
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 
+import { PhoneNumber } from "./mcmodel_phone.js";
 import { SRC_BY } from "./mcleadsrc.js";   // 試しの CSV に出す「リード元の決め方」の名前（mcleadsrc.js も DB・通信なし）
 
 // 計算のしかたを変えたら上げる（上がると、次に読んだときに全部やり直す）。2＝8つの定義（2026-11-30）
@@ -97,8 +98,8 @@ export function effectiveSource({ sfx, seg, src, listSource } = {}) {
 }
 
 // ---- 電話番号（M4） ----
-const digitsOf = (v) => { let d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d; };
-const tail10 = (v) => { const d = digitsOf(v); return d.length >= 9 ? d.slice(-10) : ""; };
+const digitsOf = (v) => PhoneNumber.parse(v).digits;   // 電話の入口は server/mcmodel_*.jsphone.js
+const tail10 = (v) => PhoneNumber.parse(v).tail10;
 // 1社にある番号の候補（画面で発信できる番号と同じ：代表・元のデータの電話・受付で聞いた直通・追加の番号・担当者の番号）
 export function phoneCands({ phone, data, gate, info } = {}) {
   const out = [];

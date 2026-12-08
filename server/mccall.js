@@ -13,6 +13,8 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
+import { companyKeyOf } from "./mcmodel_company.js";
+import { phoneKeyOf } from "./mcmodel_phone.js";
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
@@ -455,11 +457,8 @@ function oneLine(log, gate, names) {
 }
 
 // 会社名を比べるための形（全角半角・空白・株式会社などの違いをならす）。マイナビの調べ結果を会社ごとに持つのに使う
-export function companyKey(name) {
-  return String(name || "").normalize("NFKC").toLowerCase()
-    .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, "")
-    .replace(/[\s・,.、。'"「」()（）\-ー‐]/g, "");
-}
+//   中身は server/mcmodel_*.jscompany.js（会社名の入口。結果は前と同じ）
+export function companyKey(name) { return companyKeyOf(name); }
 
 // ---- リードの重複の鍵（2026-11-18 福井さん「リードの重複が絶対に起こらないルール」） ----
 //   同じリード＝「会社名が同じ」かつ「電話番号・メールアドレス・Web ページ・法人番号のどれか1つが同じ」（福井さん決定）。
@@ -467,7 +466,7 @@ export function companyKey(name) {
 //   なので鍵は「会社名｜値」の組み合わせ。会社名が無い・4つのどれも無いリードは、鍵が作れず判定できない（入れるが、件数を知らせる）。
 //   電話は数字だけ（+81 は 0 に）で9桁以上、メールは小文字、Web はドメイン（www. を外す）、法人番号は13桁
 const MAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-export function phoneKey(v) { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; }
+export function phoneKey(v) { return phoneKeyOf(v); }   // 中身は server/mcmodel_*.jsphone.js（電話の入口。結果は前と同じ）
 // 元のデータ（Bales/CSV/DOC）は、項目の名前で読む。担当者・所有者・作成者などの項目と社内のドメインは、
 // うちの人のメールや URL なので使わない（使うと関係ないリードどうしが同じ鍵になる）
 const OWN_FIELD = /operator|owner|user|staff|creat|updat|setter|rep_|sender|担当|所有|作成|更新/i;

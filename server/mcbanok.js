@@ -14,8 +14,9 @@
 // 名簿の読み方は禁止の名簿と同じ：手元に持ち、1分たったら読み直す（ほかのサーバーで足した分もそれで届く）。
 //   読めないときは「例外なし」＝禁止のまま止める側に倒す（かけてはいけない会社にかけるほうが重いため）
 import { dbPool, normCompanyKey, approachBanHitSync } from "./db.js";
+import { phoneTail10 } from "./mcmodel_phone.js";
 
-const tel10 = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "").slice(-10);
+const tel10 = (v) => phoneTail10(v);   // 電話の入口は server/mcmodel_*.jsphone.js（+81 形式も 0 始まりにそろえる）
 const ckeyOf = (v) => normCompanyKey(String(v || "")).toLowerCase();
 
 let _ready = null;

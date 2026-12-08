@@ -12,6 +12,7 @@ import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fro
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
+import { phoneTail10 } from "./mcmodel_phone.js";
 import { importLineCsv } from "./mccutweb.js";
 import { balesMemo } from "./mcbalescache.js";
 import { MQL_OK_SQL } from "./mcsfsync.js";
@@ -264,7 +265,7 @@ export { scope as cutsScope, where as cutsWhere, cleanFilters as cutsFilters, en
 
 // DOC の生リード：MOCHICALL のリストごとの件数と、統合リードと同じ会社の数（統合リードの作り直しごとに1回だけ数える）
 let _docMemo = { key: "", v: null };
-const tel10 = (v) => { const d = String(v || "").normalize("NFKC").replace(/[^0-9]/g, ""); if (d.length < 10) return ""; const t = d.slice(-10); return /^(\d)\1+$/.test(t) ? "" : t; };
+const tel10 = (v) => phoneTail10(v);   // 電話の入口は server/mcmodel_*.jsphone.js（+81 形式も 0 始まりにそろえる）
 export async function docTier(madeAt) {   // export は試験（dev/mcbales_rates_test.mjs）から呼ぶため
   //   アポ・架電・担当接続も数える（DOC のカードにも3つの率を出す：2026-12-02 福井さん「すべての段で」）。切り口タブと同じく前回の結果で数える
   const A = apoRate();

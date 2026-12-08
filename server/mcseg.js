@@ -5,6 +5,7 @@
 // 「リードソース・都道府県・業界・業種・Bales での最終架電・ホットの条件・SF の過去失注」を1つの形にそろえて
 // mc_call_leads.seg に持つ。毎回 JSON を全部読むと重いので、計算は1回だけ（SEG_V を上げると全部やり直す）。
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている。
+import { companyKeyOf } from "./mcmodel_company.js";
 import { pickNextAction } from "./mcbalessync.js";
 
 // 2：ステージと、SF から足したリードを足した（2026-11-19）
@@ -101,11 +102,7 @@ export function ymOf(v) {
   return "";
 }
 // 会社名を比べるための形（server/mccall.js の companyKey と同じ。マイナビの調べ mc_mynavi.ckey と結ぶ）
-export function ckeyOf(name) {
-  return String(name || "").normalize("NFKC").toLowerCase()
-    .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, "")
-    .replace(/[\s・,.、。'"「」()（）\-ー‐]/g, "");
-}
+export function ckeyOf(name) { return companyKeyOf(name); }   // 中身は server/mcmodel_*.jscompany.js（mccall の companyKey と同じもの）
 
 // 元のデータから、名前の合う項目の値を1つ取る（Bales は英語の名前、CSV は見出しのまま、DOC は extra）
 function pick(d, re) {
