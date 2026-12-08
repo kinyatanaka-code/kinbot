@@ -901,7 +901,7 @@
       const st = o.stage.replace(/^\d+[:：]\s*/, "");
       const end = lost ? `失注${o.close ? ` ${esc(day(o.close))}` : ""}` : won ? `受注${o.close ? ` ${esc(day(o.close))}` : ""}` : esc(st || "進行中");
       return `<div class="mcc-opp ${lost ? "lost" : won ? "won" : ""}">
-        <div class="mcc-opp-h"><span>商談 ${o.date ? esc(day(o.date)) : "日付不明"}</span><b>→ ${end}</b>${o.owner && !isId(o.owner) ? `<small>${esc(o.owner)}${o.biz ? `<span class="mcc-biz ${o.biz === "DOC" ? "doc" : "mo"}" title="${o.biz === "DOC" ? "DOC 事業部の商談（所有者のメンバー管理の事業）" : "MO 事業部の商談（所有者のメンバー管理の事業）"}">${o.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}</small>` : ""}</div>
+        <div class="mcc-opp-h"><span>商談 ${o.date ? esc(day(o.date)) : "日付不明"}</span><b>→ ${end}</b>${o.owner && !isId(o.owner) ? `<small title="この商談を担当していた人（SF の商談の所有者）">当時の担当 ${esc(o.owner)}${o.biz ? `<span class="mcc-biz ${o.biz === "DOC" ? "doc" : "mo"}" title="${o.biz === "DOC" ? "DOC 事業部の商談（所有者のメンバー管理の事業）" : "MO 事業部の商談（所有者のメンバー管理の事業）"}">${o.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}</small>` : lost ? "<small>当時の担当 SF に書かれていません</small>" : ""}</div>
         ${o.lost ? `<div class="mcc-gl-lost"><small>失注理由</small>${esc(o.lost)}</div>` : lost ? '<div class="mcc-gl-lost"><small>失注理由</small>SF に書かれていません</div>' : ""}
         ${o.detail ? `<p class="mcc-opp-d">${esc(o.detail)}</p>` : ""}</div>`;
     }).join("");

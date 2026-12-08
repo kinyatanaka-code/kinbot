@@ -1110,6 +1110,41 @@ export function registerMcCall(app, deps) {
       return { email: String(cur.Email || "").trim(), person: isPlaceholderName(cur.LastName, cur.Company) ? "" : person, err: "" };
     } catch (e) { return { email: "", person: "", err: `SF のリードのメールを読めませんでした（${String(e.message).slice(0, 60)}）` }; }
   }
+  // 過去失注の会社の「当時の担当者」（2026-12-08 困ったボタン「失注リストをかける際に、その当時の担当者が分かるように」）。
+  //   BALES 以外（SF から足したリード・過去失注の保管リスト）には、左の「過去の商談」に出す元の情報が無く、当時の担当が見えなかった。
+  //   そこで SF のリードがもつ失注商談（LostOppID__c）かコンバート先の取引先から、商談を新しい順に5件まで読み、BALES と同じ形で返す。
+  //   画面を開くたびに SF を読まないよう10分覚える。読めない・遅いときは null を返すだけで、画面は今までどおり開く
+  const _pastOpps = new Map();
+  const looksSfId = (v) => /^[0-9a-zA-Z]{15}([0-9a-zA-Z]{3})?$/.test(String(v || "").trim()) && /\d/.test(v) && /[a-zA-Z]/.test(v);
+  async function sfPastOppsOf(req, lead) {
+    const sfId = sfLeadIdOf(lead, null); if (!sfId) return null;
+    const c = _pastOpps.get(sfId); if (c && Date.now() - c.at < 600e3) return c.v;
+    try {
+      const run = async () => {
+        const owner = await sfActor(req);
+        const L = ((await sfQuery(owner, `SELECT Owner.Name, LostOppID__c, ConvertedAccountId FROM Lead WHERE Id='${sfId}'`)).records || [])[0];
+        if (!L) return null;
+        const lostId = /^006[0-9A-Za-z]{12,15}$/.test(String(L.LostOppID__c || "")) ? String(L.LostOppID__c) : "";
+        let aid = /^001[0-9A-Za-z]{12,15}$/.test(String(L.ConvertedAccountId || "")) ? String(L.ConvertedAccountId) : "";
+        if (!aid && lostId) aid = String((((await sfQuery(owner, `SELECT AccountId FROM Opportunity WHERE Id='${lostId}'`)).records || [])[0] || {}).AccountId || "");
+        if (!/^001[0-9A-Za-z]{12,15}$/.test(aid) && !lostId) return { leadOwner: (L.Owner && L.Owner.Name) || "", opps: [] };
+        const cols = "Id, Name, StageName, CreatedDate, CloseDate, appointment__c, order_date__c, owner_text__c, Owner.Name, Loss_Reason__c, Loss_Reason1__c, order_reason_detail__c";
+        const recs = ((await sfQuery(owner, `SELECT ${cols} FROM Opportunity WHERE ${/^001/.test(aid) ? `AccountId='${aid}'` : `Id='${lostId}'`} ORDER BY CreatedDate DESC LIMIT 5`)).records || []);
+        const d10 = (v) => (v ? String(v).slice(0, 10) : "");
+        const biz = await bizByWho().catch(() => () => "");
+        const opps = recs.map((o) => {
+          // 所有者は、商談に書かれた名前（owner_text__c）が人の名前ならそれ、SF の ID のようなら SF の所有者の名前にする（ID は人が読めない）
+          const who = !looksSfId(o.owner_text__c) && o.owner_text__c ? String(o.owner_text__c) : (o.Owner && o.Owner.Name) || "";
+          return { name: o.Name || "", stage: o.StageName || "", date: d10(o.appointment__c || o.CreatedDate), close: d10(o.order_date__c || o.CloseDate),
+            lost: [o.Loss_Reason__c, o.Loss_Reason1__c].filter(Boolean).join("／"), detail: String(o.order_reason_detail__c || "").replace(/\s+/g, " ").slice(0, 200), owner: who, biz: biz(who) };
+        });
+        return { leadOwner: (L.Owner && L.Owner.Name) || "", opps };
+      };
+      const v = await Promise.race([run(), new Promise((_, ng) => setTimeout(() => ng(new Error("SF の返事が遅い")), 6000))]);
+      _pastOpps.set(sfId, { at: Date.now(), v }); if (_pastOpps.size > 500) _pastOpps.delete(_pastOpps.keys().next().value);
+      return v;
+    } catch (e) { console.error("[mccall] 過去の商談（当時の担当）を読めませんでした", e.message); return null; }
+  }
   // 架電の内容（ヒアリング・受付で聞けたこと・断り理由・メモ）から埋める項目の候補。下書き（preview）と記録の両方で同じものを使う
   const fillCands = ({ hearing, gate, reason, outcome, memo }) => [...readInputs({ hearing, gate, reason, outcome }), ...readMemo(memo, { outcome })];
   // 架電の内容を SF のリードの項目に入れる（正本は SF。ルール3）。埋めた項目は1つずつ mc_sf_fills に残し、評価（レポート）に使う。
@@ -4044,6 +4079,8 @@ export function registerMcCall(app, deps) {
       data = Object.fromEntries(Object.entries(lead.data || {}).filter(([k]) => !k.startsWith("_")));
     }
     const sfMailP = sfMailOf(req, lead, sf);   // ほかを読むあいだに SF のメールを読んでおく
+    // BALES 以外で、過去の商談がまだ無い会社は、SF から当時の担当者つきで読んでおく（履歴を伏せるリストでは使わない）
+    const oppsP = !(sf && sf.lead) && lead.sf_lead_id ? sfPastOppsOf(req, lead) : null;
     const ban = await approachBanHitLead(lead).catch(() => ({ reason: "アプローチ禁止の名簿を確認できなかったため、念のため止めています" }));
     // 過去の履歴を伏せるリスト：自分の記録だけを出し、ほかの人・ほかの元データの記録は読まない（前の記録に引っぱられずにかけるため）
     //   伏せる相手の決まりは mcblind.js（管理者には見える・「インターンだけに伏せる」も選べる。2026-12-01 第6段）
@@ -4157,6 +4194,10 @@ export function registerMcCall(app, deps) {
       : revivedRecently(lead.revived_at) ? { revived: true, text: reviveText(lead.revive_why, lead.revived_at) } : null;
     // メールは左の欄・ヒアリング欄・資料送付で同じものを使う（mcmail.js）
     const sm = await sfMailP;
+    // SF から読んだ過去の商談（当時の担当者つき）。あれば BALES の商談と同じ形で画面に渡す（なければ今までどおり）
+    const pastX = oppsP && !blind ? await oppsP : null;
+    const pastSf = pastX && pastX.opps.length ? { lead: { owner: pastX.leadOwner }, opps: pastX.opps,
+      sum: { n: pastX.opps.length, lastDate: pastX.opps[0].date, won: pastX.opps.some((o) => /受注/.test(o.stage) || /^0[6-8]/.test(o.stage)), lost: pastX.opps.some((o) => /失注/.test(o.stage)) } } : null;
     // 熱さ（激アツ・アツい）。手元の値を足すだけなので、AI もお金も使わない（mcheat.js）
     let heat = null; try { heat = heatOf({ lead, glance, logs, books: bmails, ban }); } catch (e) { console.error("[mcheat]", e.message); }
     // 会社の項目（従業員数・業種・所在地・採用人数・採用区分・電話の種類。どこで分かった値かも付ける。mcfacts.js）と、担当者の印象（mcimp.js）
@@ -4168,7 +4209,7 @@ export function registerMcCall(app, deps) {
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
       //   （2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）。履歴を伏せるリストでは出さない
-      sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "", biz: bizOf(o.owner) })) } : null, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
+      sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "", biz: bizOf(o.owner) })) } : pastSf, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
   // 開いたまま次へ行かなかったときに順番へ戻す
   // 飛ばした記録を残して、開いていた印を外す（レポートの「飛ばした」に数える。2026-11-25 福井さん）。
