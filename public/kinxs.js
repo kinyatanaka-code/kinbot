@@ -4797,12 +4797,16 @@ function kxGuideMount(bg, x, d) {
     list.hidden = false;
     list.querySelectorAll("[data-id]").forEach((el) => el.addEventListener("mousedown", (e) => { e.preventDefault(); hide(); inp.blur(); openDetail(el.dataset.id); }));
   };
-  inp.addEventListener("input", () => {
+  //   日本語の変換中は、探さない・矢印や Enter を横取りしない（変換の候補を選べず「木よい」のように途中で決まってしまうため）（2026-12-09 田中さん「検索の入力がおかしい」）
+  const ime = (e) => e.isComposing || e.keyCode === 229;
+  inp.addEventListener("compositionend", () => inp.dispatchEvent(new Event("input")));
+  inp.addEventListener("input", (e) => {
+    if (e && e.isComposing) return;
     clearTimeout(tm); const q = inp.value.trim(); if (q.length < 2) { hide(); return; }
     tm = setTimeout(async () => { const my = ++seq; try { const d = await api(`/api/kinxs/search?q=${encodeURIComponent(q)}`); if (my !== seq) return; rows = d.items || []; sel = rows.length ? 0 : -1; draw(); } catch { } }, 250);
   });
   inp.addEventListener("keydown", (e) => {
-    if (list.hidden) return;
+    if (list.hidden || ime(e)) return;
     if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(rows.length - 1, sel + 1); draw(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
     else if (e.key === "Enter" && rows[sel]) { e.preventDefault(); const id = rows[sel].id; hide(); inp.blur(); openDetail(id); }

@@ -14007,8 +14007,10 @@ function kcSearchSelect(sel, { placeholder = "探す…", onOpen = null } = {}) 
   const choose = (v) => { sel.value = v; sel.dispatchEvent(new Event("change", { bubbles: true })); inp.value = textOf(); pop.hidden = true; inp.blur(); };
   const open = async () => { pop.hidden = false; inp.select(); hi = 0; draw(); if (onOpen) { try { await onOpen(); } catch {} draw(); } };
   inp.addEventListener("focus", open);
-  inp.addEventListener("input", () => { hi = 0; pop.hidden = false; draw(); });
+  inp.addEventListener("input", (e) => { if (e.isComposing) return; hi = 0; pop.hidden = false; draw(); });
+  inp.addEventListener("compositionend", () => { hi = 0; pop.hidden = false; draw(); });
   inp.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;   // 日本語の変換中は矢印・Enter を横取りしない（2026-12-09）
     const its = [...pop.querySelectorAll(".kc-ss-it")];
     if (e.key === "ArrowDown") { hi = Math.min(hi + 1, its.length - 1); draw(); e.preventDefault(); }
     else if (e.key === "ArrowUp") { hi = Math.max(hi - 1, 0); draw(); e.preventDefault(); }

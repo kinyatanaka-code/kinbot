@@ -81,7 +81,8 @@
     input = root.querySelector(".cmdk-input");
     listEl = root.querySelector("#cmdk-list");
     root.querySelector(".cmdk-back").addEventListener("click", close);
-    input.addEventListener("input", () => render(input.value));
+    input.addEventListener("input", (e) => { if (e.isComposing) return; render(input.value); });
+    input.addEventListener("compositionend", () => render(input.value));
     input.addEventListener("keydown", onKey);
   }
 
@@ -134,6 +135,7 @@
     if (on) on.scrollIntoView({ block: "nearest" });
   }
   function onKey(ev) {
+    if (ev.isComposing || ev.keyCode === 229) return;   // 日本語の変換中は横取りしない（2026-12-09）
     if (ev.key === "Escape") { close(); return; }
     if (ev.key === "ArrowDown") { ev.preventDefault(); active = Math.min(active + 1, items.length - 1); paint(); }
     else if (ev.key === "ArrowUp") { ev.preventDefault(); active = Math.max(active - 1, 0); paint(); }
