@@ -25,3 +25,6 @@ package-lock.json
 # MOCHICALL のデモ環境（dev/demo/start.mjs）の手元の DB と偽の SF の中身
 dev/demo/.data/
 dev/demo/.data-sf.json
+
+# 退勤時の引き継ぎメモ（/handoff が書く）。scripts/handoff/handoff.ps1 が別ブランチ handoff/* に保存するので、普通の commit には入れない
+.handoff/

@@ -1,0 +1,585 @@
+﻿<#
+.SYNOPSIS
+  退勤時の引き継ぎ。kinbot の全 worktree について、引き継ぎメモを書かせ、作業状態を別ブランチ handoff/<ブランチ名> に保存する。
+
+.DESCRIPTION
+  1. `git worktree list` で全 worktree を数え、変更（未コミット・未 push のコミット）の無いものは飛ばす
+  2. エージェントが動いていない worktree では `claude --continue --fork-session -p /handoff` を走らせて .handoff/HANDOFF.md を書かせる
+     （動いている最中の worktree は触らない：結果一覧に「手動で /handoff を」と出す）
+  3. 作業状態を「WIP コミット」にして origin の handoff/<ブランチ名> へ push する
+     - 一時的な索引（インデックス）で作るので、作業フォルダ・本物の索引・HEAD・元のブランチは1文字も変わらない
+     - main / master・元のブランチには push しない。force push もしない（前回の handoff を親にして、毎回「追加」で積む）
+     - .env・鍵・node_modules などは、除外の指定と、できあがりの確認の二重で入れない
+  4. 結果一覧を画面とログファイルに出す
+
+  使い方の例：
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\handoff\handoff.ps1 -DryRun   # 何も変えず、予定だけ見る
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\handoff\handoff.ps1            # 本番（全 worktree）
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\handoff\handoff.ps1 -Only '*butterfish*'   # 1つだけ
+
+  終了コード：0=すべて成功（飛ばしたものを含む）／1=NG が1つ以上／2=実行できなかった（多重起動・git が無い など）
+#>
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    # 何も変えずに「何をするか」だけ表示する（claude も push もコミットも実行しない）
+    [switch]$DryRun,
+    # 対象を絞る。worktree のパスかブランチ名に当てはまるワイルドカード（例: *butterfish*）。複数可
+    [string[]]$Only,
+    # push 先のリモート（名前でも URL でもよい）
+    [string]$Remote = 'origin',
+    # kinbot のリポ（どの worktree でもよい）。省略すると、このスクリプトのあるリポ
+    [string]$RepoDir,
+    # 1つの worktree でメモを書かせる最長の時間（秒）。超えたら止めて、次へ進む
+    [int]$ClaudeTimeoutSec = 300,
+    # 直近この分数以内に会話が動いていた worktree は「稼働中」とみなして触らない
+    [int]$ActiveMinutes = 15,
+    # 稼働中の判定を無視して、メモも書かせる（試験用。動いているエージェントの横で走るので、本番では使わない）
+    [switch]$IgnoreActive,
+    # claude を走らせない（git の状態から作る簡易メモだけで保存する）
+    [switch]$NoMemo,
+    # コミットまで作って push はしない（試験用）
+    [switch]$NoPush,
+    # メモを書かせるモデル（省略すると claude の既定）
+    [string]$Model,
+    # 1回のメモに使ってよい上限額（ドル）。会話が長いときの使いすぎ防止
+    [double]$MaxBudgetUsd = 3,
+    # ログの置き場（省略すると %LOCALAPPDATA%\kinbot-handoff\logs）
+    [string]$LogDir,
+    # claude の設定フォルダ（会話履歴の場所）を決め打ちする。省略すると自動で探す
+    [string[]]$ConfigDir,
+    # 1つのファイルがこれより大きいと、その worktree は保存しない（MB）
+    [int]$MaxFileMB = 20
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+Set-Utf8Console
+
+$script:Started = Get-Date
+$script:LogFile = $null
+$script:Results = New-Object System.Collections.ArrayList
+
+function Write-Log {
+    param([string]$Text = '')
+    Write-Host $Text
+    if ($script:LogFile) {
+        try { Add-Content -LiteralPath $script:LogFile -Value $Text -Encoding UTF8 } catch { }
+    }
+}
+
+# ---------------------------------------------------------------- 準備
+if (-not $RepoDir) { $RepoDir = Join-Path $PSScriptRoot '..\..' }
+$RepoDir = (Resolve-Path -LiteralPath $RepoDir).Path
+$repoTop = Get-RepoRoot -StartDir $RepoDir
+
+if (-not $LogDir) { $LogDir = Join-Path (Get-DefaultLogDir) 'logs' }
+try {
+    if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+    $tag = if ($DryRun) { '-dryrun' } else { '' }
+    $script:LogFile = Join-Path $LogDir ('handoff-' + $script:Started.ToString('yyyyMMdd-HHmmss') + $tag + '.log')
+} catch {
+    $script:LogFile = $null
+}
+
+# 多重起動の防止（20:00 の自動実行と、手で動かしたものがぶつからないように）
+$lockFile = Join-Path (Split-Path -Parent $LogDir) 'handoff.lock'
+$haveLock = $false
+if (-not $DryRun) {
+    try {
+        if (Test-Path -LiteralPath $lockFile) {
+            $age = (Get-Date) - (Get-Item -LiteralPath $lockFile).LastWriteTime
+            $oldPid = 0
+            try { $oldPid = [int](Get-Content -LiteralPath $lockFile -TotalCount 1) } catch { }
+            $alive = $false
+            if ($oldPid -gt 0) { $alive = [bool](Get-Process -Id $oldPid -ErrorAction SilentlyContinue) }
+            if ($alive -and $age.TotalHours -lt 3) {
+                Write-Log "別の handoff が実行中です（PID $oldPid）。重ねて動かさないので終了します。"
+                exit 2
+            }
+        }
+        Set-Content -LiteralPath $lockFile -Value $PID -Encoding ASCII
+        $haveLock = $true
+    } catch { }
+}
+
+Write-Log ('=== handoff 開始 ' + $script:Started.ToString('yyyy-MM-dd HH:mm:ss') + $(if ($DryRun) { '（DryRun：何も変えません）' } else { '' }) + ' ===')
+Write-Log "リポ: $repoTop"
+Write-Log "push先: $Remote（handoff/<ブランチ名>）"
+Write-Log "ログ: $($script:LogFile)"
+
+$claudeExe = Find-Exe 'claude'
+if (-not $claudeExe -and -not $NoMemo) { Write-Log '注意: claude コマンドが見つかりません。メモは git の状態から作る簡易版だけになります。' }
+
+# ---------------------------------------------------------------- Orca で動いているエージェント
+$orcaMap = @{}
+$orcaOk = $false
+$orcaExe = Find-Exe 'orca'
+if ($orcaExe) {
+    try {
+        $r = Invoke-Native -File $orcaExe -ArgList @('worktree', 'ps', '--since', '2d', '--json') -TimeoutSec 60
+        if ($r.Code -eq 0) {
+            $j = Get-JsonObject $r.Out
+            $list = Get-Field (Get-Field $j 'result') 'worktrees'
+            foreach ($w in $list) {
+                $p = Get-NormPath ([string](Get-Field $w 'path'))
+                $agents = @()
+                foreach ($a in @(Get-Field $w 'agents')) {
+                    if ($null -eq $a) { continue }
+                    $agents += [pscustomobject]@{ Type = [string](Get-Field $a 'agentType'); State = [string](Get-Field $a 'state') }
+                }
+                $orcaMap[$p] = [pscustomobject]@{ Status = [string](Get-Field $w 'status'); Agents = $agents }
+            }
+            $orcaOk = $true
+        }
+    } catch {
+        Write-Log ("注意: Orca の稼働状況を読めませんでした（会話ファイルの更新時刻だけで判定します）: " + $_.Exception.Message)
+    }
+} else {
+    Write-Log '注意: orca コマンドが無いので、稼働中かどうかは会話ファイルの更新時刻だけで判定します。'
+}
+
+# ---------------------------------------------------------------- claude の会話履歴の置き場
+function Get-ClaudeConfigDirs {
+    $dirs = New-Object System.Collections.ArrayList
+    $cands = @()
+    if ($ConfigDir) { $cands += $ConfigDir }
+    $cands += $env:CLAUDE_CONFIG_DIR
+    $cands += $env:ORCA_CLAUDE_INJECTED_CONFIG_DIR
+    # Orca は、アカウントごとに専用の設定フォルダ（claude-profiles\<id>\home）を使う
+    foreach ($base in @($env:APPDATA, (Join-Path $HOME 'Library/Application Support'), (Join-Path $HOME '.config'))) {
+        if (-not $base) { continue }
+        $pr = Join-Path $base 'orca/claude-profiles'
+        if (Test-Path -LiteralPath $pr) {
+            foreach ($d in Get-ChildItem -LiteralPath $pr -Directory -ErrorAction SilentlyContinue) {
+                $cands += (Join-Path $d.FullName 'home')
+            }
+        }
+    }
+    $cands += (Join-Path $HOME '.claude')
+    foreach ($c in $cands) {
+        if (-not $c) { continue }
+        if (-not (Test-Path -LiteralPath (Join-Path $c 'projects'))) { continue }
+        $n = Get-NormPath $c
+        if (-not ($dirs | Where-Object { (Get-NormPath $_) -eq $n })) { [void]$dirs.Add($c) }
+    }
+    return @($dirs)
+}
+$cfgDirs = Get-ClaudeConfigDirs
+$projNameCache = @{}
+function Get-SessionInfo {
+    # その worktree の claude の会話（.jsonl）のうち、いちばん新しいものを、設定フォルダの全候補から探す
+    param([string]$WtPath)
+    $enc = [regex]::Replace($WtPath, '[^A-Za-z0-9]', '-')
+    $best = $null
+    foreach ($c in $cfgDirs) {
+        if (-not $projNameCache.ContainsKey($c)) {
+            $projNameCache[$c] = @(Get-ChildItem -LiteralPath (Join-Path $c 'projects') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        }
+        foreach ($name in $projNameCache[$c]) {
+            if ($name -ine $enc) { continue }
+            $f = Get-ChildItem -LiteralPath (Join-Path (Join-Path $c 'projects') $name) -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($f -and ((-not $best) -or $f.LastWriteTime -gt $best.LastWrite)) {
+                $best = [pscustomobject]@{ ConfigDir = $c; LastWrite = $f.LastWriteTime; File = $f.FullName }
+            }
+        }
+    }
+    return $best
+}
+
+# ---------------------------------------------------------------- worktree の一覧
+$wl = Invoke-Git -Dir $repoTop -GitArgs @('worktree', 'list', '--porcelain')
+if ($wl.Code -ne 0) { Write-Log ('git worktree list に失敗: ' + $wl.Err); exit 2 }
+$worktrees = New-Object System.Collections.ArrayList
+$cur = $null
+foreach ($line in ($wl.Out -split "`r?`n")) {
+    if ($line -like 'worktree *') {
+        if ($cur) { [void]$worktrees.Add($cur) }
+        $cur = @{ Path = $line.Substring(9); Branch = ''; Head = ''; Detached = $false; Bare = $false; Prunable = $false }
+    } elseif ($cur) {
+        if ($line -like 'HEAD *') { $cur.Head = $line.Substring(5) }
+        elseif ($line -like 'branch *') { $cur.Branch = ($line.Substring(7) -replace '^refs/heads/', '') }
+        elseif ($line -eq 'detached') { $cur.Detached = $true }
+        elseif ($line -eq 'bare') { $cur.Bare = $true }
+        elseif ($line -like 'prunable*') { $cur.Prunable = $true }
+    }
+}
+if ($cur) { [void]$worktrees.Add($cur) }
+Write-Log ("worktree: " + $worktrees.Count + " 件")
+
+function Add-Result {
+    param($Wt, [string]$Status, [string]$Kind, [string]$Memo, [string]$Push, [string]$Note)
+    $label = $Wt.Branch
+    if (-not $label) { $label = '(detached ' + $Wt.Head.Substring(0, [Math]::Min(7, $Wt.Head.Length)) + ')' }
+    [void]$script:Results.Add([pscustomobject]@{ Path = $Wt.Path; Label = $label; Status = $Status; Kind = $Kind; Memo = $Memo; Push = $Push; Note = $Note })
+}
+
+# ---------------------------------------------------------------- 1つの worktree を処理する
+$excludeSpecs = @(':(exclude).handoff') + $script:SecretPathspecs
+
+function Get-AutoMemo {
+    # 会話の無い（または触れない）ときの簡易メモ。git の事実だけ。秘密の値は入れない
+    param($Wt, [string]$Branch, [string]$StatusText, [string]$Why, [string]$LogText, [string]$StatText, [int]$Unpushed)
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('# 引き継ぎメモ（自動作成の簡易版）')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('- 作成: ' + (Get-Date).ToString('yyyy-MM-dd'))   # 時刻は入れない（同じ日に変更が無ければ「更新なし」と判定できるように）
+    [void]$sb.AppendLine('- ブランチ: ' + $(if ($Branch) { $Branch } else { 'detached @ ' + $Wt.Head }))
+    [void]$sb.AppendLine('- 元の場所: ' + $Wt.Path)
+    [void]$sb.AppendLine('- 未 push のコミット: ' + $Unpushed + ' 件')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('> このメモは scripts/handoff/handoff.ps1 が git の状態だけから作りました。')
+    [void]$sb.AppendLine('> 理由: ' + $Why)
+    [void]$sb.AppendLine('> 会話の中身（目的・進捗・次の一手）は入っていません。再開したら、まず人に目的を聞いてください。')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('## 直近のコミット')
+    [void]$sb.AppendLine('```')
+    [void]$sb.AppendLine($LogText.TrimEnd())
+    [void]$sb.AppendLine('```')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('## 作業中のファイル（git status）')
+    [void]$sb.AppendLine('```')
+    [void]$sb.AppendLine($StatusText.TrimEnd())
+    [void]$sb.AppendLine('```')
+    if ($StatText) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('## 変更の大きさ（git diff --stat 末尾）')
+        [void]$sb.AppendLine('```')
+        [void]$sb.AppendLine($StatText.TrimEnd())
+        [void]$sb.AppendLine('```')
+    }
+    return $sb.ToString()
+}
+
+function Invoke-Memo {
+    # claude に /handoff を実行させる。戻り値: @{ State = 'OK'|'NG'|'SKIP'; Text = 説明 }
+    param($Wt, $Session, [string]$WtPathWin)
+    $memoPath = Join-Path (Join-Path $WtPathWin '.handoff') 'HANDOFF.md'
+    $before = $null
+    if (Test-Path -LiteralPath $memoPath) { $before = (Get-Item -LiteralPath $memoPath).LastWriteTime }
+
+    $emptyMcp = Join-Path $script:TmpDir ('handoff-empty-mcp-' + [guid]::NewGuid().ToString('N') + '.json')
+    Set-Content -LiteralPath $emptyMcp -Value '{"mcpServers":{}}' -Encoding ASCII
+    try {
+        # 「読む・調べる」と「.handoff の中に書く」だけ許す（Edit の許可は Write も含む）。それ以外は聞かずに拒否（dontAsk）＝無人でも止まらない
+        $allowed = 'Read,Glob,Grep,Edit(.handoff/**),Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git show:*),Bash(git remote:*),Bash(git config --get:*)'
+        $cargs = @('--continue', '--fork-session', '-p', '/handoff',
+            '--permission-mode', 'dontAsk',
+            '--allowedTools', $allowed,
+            '--strict-mcp-config', '--mcp-config', $emptyMcp,
+            '--max-budget-usd', [string]$MaxBudgetUsd)
+        if ($Model) { $cargs += @('--model', $Model) }
+        # 親のエージェント（Orca・Claude Code）の目印を引き継ぐと、子の claude が親の一部と誤解されるので外す
+        $remove = @('CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'ORCA_STRUCTURED_SESSION', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'ORCA_AGENT_SESSION_SPAWN_TOKEN')
+        foreach ($k in [System.Environment]::GetEnvironmentVariables().Keys) {
+            if ($k -like 'CLAUDE_CODE_*' -or $k -like 'CLAUDE_AGENT_SDK_*') { $remove += $k }
+        }
+        $envSet = @{ CLAUDE_CONFIG_DIR = $Session.ConfigDir }
+        $r = Invoke-Native -File $claudeExe -ArgList $cargs -WorkDir $WtPathWin -EnvSet $envSet -EnvRemove $remove -TimeoutSec $ClaudeTimeoutSec
+    } finally {
+        Remove-Item -LiteralPath $emptyMcp -Force -ErrorAction SilentlyContinue
+    }
+    $tail = ($r.Out + "`n" + $r.Err).Trim()
+    if ($tail.Length -gt 400) { $tail = $tail.Substring($tail.Length - 400) }
+    $tail = ($tail -replace '\s+', ' ')
+    $after = $null
+    if (Test-Path -LiteralPath $memoPath) { $after = (Get-Item -LiteralPath $memoPath).LastWriteTime }
+    if ($r.TimedOut) { return @{ State = 'NG'; Text = "時間切れ（${ClaudeTimeoutSec}秒）で止めました" } }
+    $written = ($after -and ((-not $before) -or $after -gt $before))
+    if ($r.Code -eq 0 -and $written) { return @{ State = 'OK'; Text = 'エージェントがメモを書きました（' + $after.ToString('HH:mm') + '）' } }
+    if ($written) { return @{ State = 'OK'; Text = "メモは書かれました（終了コード $($r.Code)）" } }
+    return @{ State = 'NG'; Text = "メモが書かれませんでした（終了コード $($r.Code)）: $tail" }
+}
+
+function Save-Snapshot {
+    # 一時的な索引で「作業状態まるごと」のコミットを作り、handoff/<ブランチ> へ push する。作業フォルダには触らない
+    param($Wt, [string]$Branch, [string]$WtPathWin, [string]$AutoMemo, [string]$MemoNote)
+    $dir = $WtPathWin
+    $head = (Invoke-Git -Dir $dir -GitArgs @('rev-parse', 'HEAD')).Out.Trim()
+    if ($head -notmatch '^[0-9a-f]{40}$') { return @{ State = 'NG'; Text = 'HEAD を読めません（まだコミットが無い？）' } }
+
+    # push 先の名前。detached のときはフォルダ名から作る
+    $leaf = $Branch
+    if (-not $leaf) { $leaf = 'detached-' + (Split-Path -Leaf $dir) }
+    $leaf = ($leaf -replace '[\s~^:?*\[\\]', '-')
+    $target = 'refs/heads/handoff/' + $leaf
+    if ($target -match '^refs/heads/(main|master)$' -or $target -notlike 'refs/heads/handoff/*') {
+        return @{ State = 'NG'; Text = "push 先が不正です（$target）。main/master には上げません" }
+    }
+    $chk = Invoke-Git -Dir $dir -GitArgs @('check-ref-format', $target)
+    if ($chk.Code -ne 0) { return @{ State = 'NG'; Text = "ブランチ名が git の名前として使えません（$target）" } }
+
+    $idx = Join-Path $script:TmpDir ('handoff-index-' + [guid]::NewGuid().ToString('N'))
+    $tmpFiles = @($idx)
+    $genv = @{ GIT_INDEX_FILE = $idx }
+    try {
+        $r = Invoke-Git -Dir $dir -GitArgs @('read-tree', 'HEAD') -EnvSet $genv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('read-tree に失敗: ' + $r.Err.Trim()) } }
+        $addArgs = @('add', '-A', '--', '.') + $excludeSpecs
+        $r = Invoke-Git -Dir $dir -GitArgs $addArgs -EnvSet $genv -TimeoutSec 600
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('git add に失敗: ' + $r.Err.Trim()) } }
+
+        # メモ（.handoff）は .gitignore に頼らず、明示で入れる。ただし鍵・トークンの値らしい文字列があれば、メモは保存しない
+        $memoFile = Join-Path (Join-Path $dir '.handoff') 'HANDOFF.md'
+        $warn = ''
+        if ((Test-Path -LiteralPath $memoFile) -and (Test-SecretText ([System.IO.File]::ReadAllText($memoFile)))) {
+            $warn = 'HANDOFF.md に鍵・トークンの値らしい文字列があったので、メモは保存から外しました（手元のファイルを確認して値を消してください）'
+        } elseif (Test-Path -LiteralPath $memoFile) {
+            $r = Invoke-Git -Dir $dir -GitArgs @('add', '-f', '--', '.handoff/HANDOFF.md') -EnvSet $genv
+            if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('メモの追加に失敗: ' + $r.Err.Trim()) } }
+        }
+        $autoTmp = Join-Path $script:TmpDir ('handoff-auto-' + [guid]::NewGuid().ToString('N') + '.md')
+        $tmpFiles += $autoTmp
+        [System.IO.File]::WriteAllText($autoTmp, $AutoMemo, (New-Object System.Text.UTF8Encoding($false)))
+        $r = Invoke-Git -Dir $dir -GitArgs @('hash-object', '-w', $autoTmp)
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('簡易メモの保存に失敗: ' + $r.Err.Trim()) } }
+        $autoSha = $r.Out.Trim()
+        $r = Invoke-Git -Dir $dir -GitArgs @('update-index', '--add', '--cacheinfo', "100644,$autoSha,.handoff/HANDOFF.auto.md") -EnvSet $genv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('簡易メモの追加に失敗: ' + $r.Err.Trim()) } }
+
+        # できあがりの確認：HEAD から変わるファイルに、秘密っぽい名前・大きすぎるファイルが無いか
+        $r = Invoke-Git -Dir $dir -GitArgs @('diff-index', '--cached', '--raw', '--no-renames', 'HEAD') -EnvSet $genv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('差分の確認に失敗: ' + $r.Err.Trim()) } }
+        $changed = @()
+        foreach ($l in ($r.Out -split "`r?`n")) {
+            if ($l -match '^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w\t(.+)$') { $changed += [pscustomobject]@{ Sha = $Matches[1]; Path = $Matches[2] } }
+        }
+        if ($changed.Count -gt 5000) { return @{ State = 'NG'; Text = "変わったファイルが多すぎます（$($changed.Count) 件）。node_modules の取り込みなどを疑って止めました" } }
+        $bad = @($changed | Where-Object { $_.Path -ne '.handoff/HANDOFF.md' -and $_.Path -ne '.handoff/HANDOFF.auto.md' -and (Test-SecretPath $_.Path) })
+        if ($bad.Count -gt 0) { return @{ State = 'NG'; Text = ('秘密情報・不要物の名前のファイルが入りそうなので止めました: ' + (($bad | Select-Object -First 3 | ForEach-Object { $_.Path }) -join ', ')) } }
+        $shas = @($changed | Where-Object { $_.Sha -notmatch '^0+$' } | ForEach-Object { $_.Sha })
+        if ($shas.Count -gt 0) {
+            $sizes = Invoke-Git -Dir $dir -GitArgs @('cat-file', '--batch-check=%(objectsize)') -TimeoutSec 120 -InputText (($shas -join "`n") + "`n")
+            if ($sizes.Code -eq 0) {
+                $max = 0
+                foreach ($s in ($sizes.Out -split "`r?`n")) { $n = 0; if ([long]::TryParse($s.Trim(), [ref]$n) -and $n -gt $max) { $max = $n } }
+                if ($max -gt ($MaxFileMB * 1MB)) { return @{ State = 'NG'; Text = ("${MaxFileMB}MB を超えるファイルが入りそうなので止めました（最大 " + [int]($max / 1MB) + 'MB）') } }
+            }
+        }
+
+        $r = Invoke-Git -Dir $dir -GitArgs @('write-tree') -EnvSet $genv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('write-tree に失敗: ' + $r.Err.Trim()) } }
+        $tree = $r.Out.Trim()
+
+        # 前回の handoff（あれば）を親にして、force push なしで「追加」にする
+        $prev = ''
+        $r = Invoke-Git -Dir $dir -GitArgs @('ls-remote', '--heads', $Remote, $target) -TimeoutSec 90
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('リモートに接続できません: ' + $r.Err.Trim()) } }
+        if ($r.Out -match '^([0-9a-f]{40})\s') { $prev = $Matches[1] }
+        if ($prev) {
+            $r = Invoke-Git -Dir $dir -GitArgs @('cat-file', '-e', ($prev + '^{commit}'))
+            if ($r.Code -ne 0) {
+                $r = Invoke-Git -Dir $dir -GitArgs @('fetch', '--no-tags', '--quiet', $Remote, $target) -TimeoutSec 180
+                if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('前回の handoff を取得できません: ' + $r.Err.Trim()) } }
+            }
+            $r = Invoke-Git -Dir $dir -GitArgs @('rev-parse', ($prev + '^{tree}'))
+            if ($r.Code -eq 0 -and $r.Out.Trim() -eq $tree) {
+                return @{ State = 'OK'; Text = '更新なし（前回の保存と同じ内容）'; Target = $target; Sha = $prev; Warn = $warn }
+            }
+        }
+
+        $msg = @(
+            ('chore(handoff): WIP ' + $leaf + ' ' + (Get-Date).ToString('yyyy-MM-dd HH:mm')),
+            '',
+            '退勤時の引き継ぎ用の自動保存（scripts/handoff/handoff.ps1）。main には入れない。',
+            '',
+            ('Handoff-Base: ' + $head),
+            ('Handoff-Branch: ' + $(if ($Branch) { $Branch } else { '(detached)' })),
+            ('Handoff-Host: ' + $env:COMPUTERNAME),
+            ('Handoff-Memo: ' + $MemoNote)
+        ) -join "`n"
+        $msgFile = Join-Path $script:TmpDir ('handoff-msg-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $tmpFiles += $msgFile
+        [System.IO.File]::WriteAllText($msgFile, $msg + "`n", (New-Object System.Text.UTF8Encoding($false)))
+        $ct = @('commit-tree', $tree, '-p', $head)
+        if ($prev) { $ct += @('-p', $prev) }
+        $ct += @('-F', $msgFile)
+        # 作者が未設定のPC（家のPCなど）でも止まらないように、無いときだけ仮の名前を使う
+        $cenv = @{}
+        $nm = Invoke-Git -Dir $dir -GitArgs @('config', 'user.name')
+        if ($nm.Out.Trim() -eq '') { $cenv['GIT_AUTHOR_NAME'] = 'kinbot-handoff'; $cenv['GIT_COMMITTER_NAME'] = 'kinbot-handoff' }
+        $em = Invoke-Git -Dir $dir -GitArgs @('config', 'user.email')
+        if ($em.Out.Trim() -eq '') { $cenv['GIT_AUTHOR_EMAIL'] = 'kinbot-handoff@localhost'; $cenv['GIT_COMMITTER_EMAIL'] = 'kinbot-handoff@localhost' }
+        $r = Invoke-Git -Dir $dir -GitArgs $ct -EnvSet $cenv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('コミットの作成に失敗: ' + $r.Err.Trim()) } }
+        $commit = $r.Out.Trim()
+
+        if ($NoPush) { return @{ State = 'OK'; Text = "コミットのみ作成（-NoPush）: $($commit.Substring(0, 7))"; Target = $target; Sha = $commit; Warn = $warn } }
+
+        # force は使わない。「追加」で積んであるので、普通の push で通る。拒否されたら NG にする
+        $r = Invoke-Git -Dir $dir -GitArgs @('push', '--quiet', $Remote, ($commit + ':' + $target)) -TimeoutSec 300
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('push に失敗: ' + ($r.Err.Trim() -replace '\s+', ' ')) } }
+        return @{ State = 'OK'; Text = 'push しました'; Target = $target; Sha = $commit; Warn = $warn }
+    } finally {
+        foreach ($f in $tmpFiles) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Test-GlobAny {
+    param([string[]]$Patterns, [string[]]$Values)
+    foreach ($p in $Patterns) { foreach ($v in $Values) { if ($v -like $p) { return $true } } }
+    return $false
+}
+
+foreach ($wt in $worktrees) {
+    $pathWin = $wt.Path -replace '/', [System.IO.Path]::DirectorySeparatorChar
+    try {
+        if ($wt.Bare) { continue }
+        if ($Only -and -not (Test-GlobAny -Patterns $Only -Values @($wt.Path, $pathWin, $wt.Branch))) { continue }
+        if ($wt.Prunable -or -not (Test-Path -LiteralPath $pathWin)) {
+            Add-Result $wt 'SKIP' '' '' '' 'フォルダが無い（git worktree prune の対象）'
+            continue
+        }
+
+        # --- 変更があるか（.handoff は数えない）
+        $st = Invoke-Git -Dir $pathWin -GitArgs (@('status', '--porcelain=v1', '--', '.', ':(exclude).handoff')) -TimeoutSec 180
+        if ($st.Code -ne 0) { Add-Result $wt 'NG' '' '' '' ('git status に失敗: ' + $st.Err.Trim()); continue }
+        $statusLines = @($st.Out -split "`r?`n" | Where-Object { $_ -ne '' })
+        $ur = Invoke-Git -Dir $pathWin -GitArgs @('rev-list', '--count', 'HEAD', '--not', '--exclude=refs/remotes/*/handoff/*', '--remotes') -TimeoutSec 60
+        $unpushed = 0
+        if ($ur.Code -eq 0) { [void][int]::TryParse($ur.Out.Trim(), [ref]$unpushed) }
+
+        if ($statusLines.Count -eq 0 -and $unpushed -eq 0) {
+            Add-Result $wt 'SKIP' '' '' '' '変更なし（未コミットも未 push のコミットも無い）'
+            continue
+        }
+        $kind = "未コミットの項目 $($statusLines.Count) 件・未 push のコミット $unpushed 件"
+
+        # --- Orca / 会話ファイルから「いま動いているか」
+        $o = $orcaMap[(Get-NormPath $wt.Path)]
+        $orcaWorking = $false
+        $otherAgents = @()
+        if ($o) {
+            if ($o.Status -eq 'working') { $orcaWorking = $true }
+            foreach ($a in $o.Agents) {
+                if ($a.State -and $a.State -notin @('done', 'idle', 'stopped', 'exited')) { $orcaWorking = $true }
+                if ($a.Type -and $a.Type -ne 'claude') { $otherAgents += $a.Type }
+            }
+        }
+        $session = Get-SessionInfo -WtPath $wt.Path
+        $recent = $false
+        if ($session -and ((Get-Date) - $session.LastWrite).TotalMinutes -lt $ActiveMinutes) { $recent = $true }
+        $active = (($orcaWorking -or $recent) -and -not $IgnoreActive)
+        $activeWhy = ''
+        if ($orcaWorking) { $activeWhy = 'Orca でエージェントが作業中' } elseif ($recent) { $activeWhy = "直近 $ActiveMinutes 分以内に会話が動いている" }
+
+        $manual = @()
+        if ($otherAgents.Count -gt 0) { $manual += ('Codex など Claude 以外のエージェント（' + (($otherAgents | Select-Object -Unique) -join ', ') + '）は自動化できません。手動で /handoff を') }
+
+        # --- 予定だけ表示（DryRun）
+        $leaf = $wt.Branch
+        if (-not $leaf) { $leaf = 'detached-' + (Split-Path -Leaf $pathWin) }
+        $targetName = 'handoff/' + ($leaf -replace '[\s~^:?*\[\\]', '-')
+        $secretHits = @($statusLines | ForEach-Object { $_.Substring([Math]::Min(3, $_.Length)) } | Where-Object { Test-SecretPath $_ })
+
+        $memoPlan = ''
+        if ($active) { $memoPlan = "飛ばす（$activeWhy）→ 簡易メモだけで保存" }
+        elseif ($NoMemo) { $memoPlan = '飛ばす（-NoMemo）→ 簡易メモだけで保存' }
+        elseif (-not $claudeExe) { $memoPlan = 'claude が無い → 簡易メモだけで保存' }
+        elseif (-not $session) { $memoPlan = '会話履歴が無い（--continue できない）→ 簡易メモだけで保存' }
+        else { $memoPlan = 'claude --continue --fork-session -p /handoff を実行（設定: ' + $session.ConfigDir + '）' }
+
+        if ($DryRun) {
+            $note = ''
+            if ($secretHits.Count -gt 0) { $note = '秘密情報らしい名前のファイル ' + $secretHits.Count + ' 件は保存から除外されます。' }
+            if ($active) { $manual += '稼働中のため自動ではメモを書けません。退勤前に、そのエージェントで /handoff を' }
+            Add-Result $wt 'PLAN' $kind $memoPlan ("$Remote $targetName") (($note + ' ' + ($manual -join ' / ')).Trim())
+            continue
+        }
+
+        # --- メモ
+        $memoState = ''
+        $memoNote = ''
+        if ($active) {
+            $memoState = "スキップ（$activeWhy）"
+            $memoNote = '簡易メモのみ（稼働中）'
+            $manual += '稼働中だったのでエージェントによるメモは無し。退勤前に、そのエージェントで /handoff を'
+        } elseif ($NoMemo -or -not $claudeExe) {
+            $memoState = '簡易メモのみ'
+            $memoNote = '簡易メモのみ'
+        } elseif (-not $session) {
+            $memoState = '会話履歴なし → 簡易メモのみ'
+            $memoNote = '簡易メモのみ（会話履歴なし）'
+        } else {
+            $m = Invoke-Memo -Wt $wt -Session $session -WtPathWin $pathWin
+            $memoState = $m.State + ': ' + $m.Text
+            $memoNote = $(if ($m.State -eq 'OK') { 'エージェントのメモあり' } else { '簡易メモのみ（メモ作成NG）' })
+            if ($m.State -ne 'OK') { $manual += 'メモ作成に失敗。そのエージェントで手動で /handoff を' }
+        }
+
+        # --- 古いメモが残っているとき（今回は書けなかったのに HANDOFF.md がある）は、そう知らせる
+        $oldMemo = Join-Path (Join-Path $pathWin '.handoff') 'HANDOFF.md'
+        if ((Test-Path -LiteralPath $oldMemo) -and ($memoState -notlike 'OK:*')) {
+            $manual += ('既存の .handoff/HANDOFF.md は ' + (Get-Item -LiteralPath $oldMemo).LastWriteTime.ToString('yyyy-MM-dd HH:mm') + ' のもの（古い可能性）')
+        }
+
+        # --- 保存（WIP コミット + push）
+        $statusNow = (Invoke-Git -Dir $pathWin -GitArgs @('status', '--short', '--', '.', ':(exclude).handoff')).Out
+        $logNow = (Invoke-Git -Dir $pathWin -GitArgs @('log', '--oneline', '-8')).Out
+        $statNow = (Invoke-Git -Dir $pathWin -GitArgs @('diff', '--stat', 'HEAD', '--', '.', ':(exclude).handoff')).Out
+        $statTail = (($statNow -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -Last 15) -join "`n")
+        $why = $memoNote
+        $auto = Get-AutoMemo -Wt $wt -Branch $wt.Branch -StatusText $statusNow -Why $why -LogText $logNow -StatText $statTail -Unpushed $unpushed
+
+        $beforeHead = (Invoke-Git -Dir $pathWin -GitArgs @('rev-parse', 'HEAD')).Out.Trim()
+        $beforeStatus = (Invoke-Git -Dir $pathWin -GitArgs @('status', '--porcelain=v1')).Out
+        $snap = Save-Snapshot -Wt $wt -Branch $wt.Branch -WtPathWin $pathWin -AutoMemo $auto -MemoNote $memoNote
+        $afterHead = (Invoke-Git -Dir $pathWin -GitArgs @('rev-parse', 'HEAD')).Out.Trim()
+        $afterStatus = (Invoke-Git -Dir $pathWin -GitArgs @('status', '--porcelain=v1')).Out
+        $intact = ($beforeHead -eq $afterHead -and $beforeStatus -eq $afterStatus)
+
+        $pushText = ''
+        if ($snap.State -eq 'OK') { $pushText = $Remote + ' ' + ($snap.Target -replace '^refs/heads/', '') + ' (' + $snap.Sha.Substring(0, 7) + ') ' + $snap.Text } else { $pushText = '保存NG: ' + $snap.Text }
+        $note2 = @()
+        if (-not $intact) { $note2 += '警告: 保存の前後で作業フォルダの状態が変わりました。確認してください' }
+        if ($secretHits.Count -gt 0) { $note2 += ('秘密情報らしい名前のファイル ' + $secretHits.Count + ' 件は保存から除外') }
+        if ($snap.Warn) { $note2 += ('警告: ' + $snap.Warn) }
+        $note2 += $manual
+        $overall = 'OK'
+        if ($snap.State -ne 'OK') { $overall = 'NG' }
+        if ($memoState -like 'NG:*') { $overall = 'NG' }
+        Add-Result $wt $overall $kind $memoState $pushText ($note2 -join ' / ')
+    } catch {
+        Add-Result $wt 'NG' '' '' '' ('例外: ' + $_.Exception.Message)
+    }
+}
+
+# ---------------------------------------------------------------- 結果一覧
+$ok = @($script:Results | Where-Object { $_.Status -eq 'OK' })
+$ng = @($script:Results | Where-Object { $_.Status -eq 'NG' })
+$skip = @($script:Results | Where-Object { $_.Status -eq 'SKIP' })
+$plan = @($script:Results | Where-Object { $_.Status -eq 'PLAN' })
+
+Write-Log ''
+Write-Log '================ 結果一覧 ================'
+if ($DryRun) {
+    Write-Log ("DryRun：対象 $($plan.Count) 件（予定）／飛ばす $($skip.Count) 件（何も変えていません）")
+} else {
+    Write-Log ("保存OK $($ok.Count) 件／NG $($ng.Count) 件／飛ばす $($skip.Count) 件")
+}
+foreach ($x in ($script:Results | Where-Object { $_.Status -ne 'SKIP' })) {
+    Write-Log ''
+    Write-Log ("■ [$($x.Status)] $($x.Label)")
+    Write-Log ("    場所: $($x.Path)")
+    if ($x.Kind) { Write-Log ("    変更: $($x.Kind)") }
+    if ($x.Memo) { Write-Log ("    メモ: $($x.Memo)") }
+    if ($x.Push) { Write-Log ("    push: $($x.Push)") }
+    if ($x.Note) { Write-Log ("    備考: $($x.Note)") }
+}
+if ($skip.Count -gt 0) {
+    Write-Log ''
+    Write-Log '--- 飛ばした worktree ---'
+    foreach ($x in $skip) { Write-Log ("  - $($x.Label)  [$($x.Note)]") }
+}
+$manualList = @($script:Results | Where-Object { $_.Status -ne 'SKIP' -and $_.Note -match '手動で /handoff|退勤前に' })
+if ($manualList.Count -gt 0) {
+    Write-Log ''
+    Write-Log '--- 手動で /handoff が要るもの ---'
+    foreach ($x in $manualList) { Write-Log ("  - $($x.Label)  ($($x.Path))") }
+}
+Write-Log ''
+Write-Log ('=== handoff 終了 ' + (Get-Date).ToString('HH:mm:ss') + '（' + [int]((Get-Date) - $script:Started).TotalSeconds + ' 秒）===')
+
+if ($haveLock) { Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue }
+if ($ng.Count -gt 0) { exit 1 }
+exit 0
