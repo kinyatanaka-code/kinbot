@@ -15159,7 +15159,7 @@ export async function mcBalesAssignSet(listKey, items = []) {
   return r.rowCount;
 }
 // 主のリストの所有者の列（mccall.js の balesMain と同じ決め方）
-async function mcBalesMainCol(listKey) {
+export async function mcBalesMainCol(listKey) {
   const l = (await pool.query(`SELECT list_key, cols, view FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return "";
   const keys = new Set((Array.isArray(l.cols) ? l.cols : []).map((c) => c && c.key));
   if (keys.has("companyName") || keys.has("company_name") || String(l.list_key).startsWith("bales:")) return !keys.has("operatorName") && keys.has("operator_name") ? "operator_name" : "operatorName";
