@@ -14211,18 +14211,50 @@ async function ensureMcHold() {
 //   11/23 に過去失注を kinbot の中で「未割り振り」にしたため、BALES では足立さんの会社でも、300件の補充でほかの人に配られていた。
 //   主のリストで所有者の列に「本人以外の名前」が入っている行と、その会社（会社名・SF のリード）を、ほかのリスト（SF リード）でも本人以外のものとして扱う。
 //   名前は空白を外して比べる（kinbot の担当名は BALES の書き方に合わせているが、空白の有無だけずれることがあるため）
-const ownSame = (a, b) => String(a || "").replace(/[\s　]+/g, "") === String(b || "").replace(/[\s　]+/g, "");
+const spName = (s) => String(s || "").replace(/[\s　]+/g, "");
+// 同じ人の所有者の書き方の別名（2026-12-09 福井さん「青山商事が趙のリードなのに趙のリードになっていない」）。
+//   BALES の所有者は「趙」（名字だけ）、kinbot で割り振った担当は「趙彩娟」（フルネーム）と、同じ人が2通りで入る。
+//   本人の名前は完全に一致する方（趙彩娟）に決まる（mccall.js todayOwnerOf）ので、名字だけの行（趙さんは360件）が
+//   「ほかの人の会社」になり、本人が探してもかけられず、今日の分にも入らなかった。
+//   名字だけの名前は、その名字で始まる長い名前が、所有者の書き方と kinbot の人の名前を合わせて1つだけのときに、その人の別名とみなす。
+//   同じ名字の人が2人いたら当てない（ほかの人の会社をかけるよりは、かけられないほうがよい）。名前は空白を外して比べる。
+//   返すのは「空白を外した名前 → 同じ人の名前の集まり（自分も入る）」。別名の無い人は入らない
+export function ownerAliasMap(values, people = []) {
+  const vs = [...new Set((values || []).map(spName).filter(Boolean))];
+  const all = [...new Set([...vs, ...(people || []).map(spName).filter(Boolean)])];
+  const out = new Map();
+  const add = (a, b) => { const s = out.get(a) || new Set([a]); s.add(b); out.set(a, s); };
+  for (const b of vs) {
+    const longer = all.filter((x) => x.length > b.length && x.startsWith(b));
+    if (longer.length !== 1) continue;
+    add(longer[0], b); add(b, longer[0]);
+  }
+  return out;
+}
+const ownSame = (a, b) => spName(a) === spName(b);
+//   val と同じ人の名前（空白を外したもの）。主のリストの所有者の書き方（kinbot の割り振りを含む）と kinbot の人の名前から作る
+async function ownerAliasesOf(listKey, run_at, col, val) {
+  const me = spName(val); if (!me) return [];
+  const [vals, users] = await Promise.all([
+    pool.query(`SELECT DISTINCT ${colX(col, "$3", "r.")} AS v FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2`, [listKey, run_at, String(col).slice(0, 80)]).then((x) => x.rows.map((r) => r.v)),
+    listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []),
+  ]);
+  return [...(ownerAliasMap(vals, users).get(me) || [me])];
+}
 async function mcOwnedByOthers(listKey, run_at, col, val) {
   const rows = (await pool.query(`SELECT r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
       WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(r.data->>$3,'')) <> ''`, [listKey, run_at, col])).rows;
   const co = new Set(), lid = new Set();
+  const users = await listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []);
+  const mine = ownerAliasMap(rows.map((r) => r.bo), users).get(spName(val)) || new Set([spName(val)]);
+  const isMine = (bo) => mine.has(spName(bo));
   for (const r of rows) {
-    if (ownSame(r.bo, val)) continue;
+    if (isMine(r.bo)) continue;
     const k = normCompanyKey(r.cn || ""); if (k) co.add(k);
     if (r.lid) lid.add(String(r.lid).slice(0, 15));
   }
   // 1行ずつ：主のリストなら行の所有者そのもの、どのリストでも同じ会社・同じ SF リードがほかの人の所有ならほかの人のもの
-  return (x) => (x.list_key === listKey && String(x.bo || "").trim() !== "" && !ownSame(x.bo, val))
+  return (x) => (x.list_key === listKey && String(x.bo || "").trim() !== "" && !isMine(x.bo))
     || (!!x.lid && lid.has(String(x.lid).slice(0, 15))) || (!!x.cn && co.has(normCompanyKey(x.cn)));
 }
 // MOCHICALL の「かける」で、ほかの人の会社を出さないための見分け（2026-11-26 福井さん「所有者が大沢 瑛太の 親和電機株式会社 が福井の架電リストに出てきた」）。
@@ -14245,7 +14277,9 @@ export async function mcBalesOwnerIndex(listKey, col) {
   const row = new Map(), co = new Map(), lid = new Map();
   const put = (m, k, o) => { if (!k) return; const s = m.get(k) || new Set(); s.add(String(o).replace(/[\s　]+/g, "")); m.set(k, s); };
   for (const r of rows) { row.set(r.row_key, String(r.o).replace(/[\s　]+/g, "")); put(co, normCompanyKey(r.cn || ""), r.o); if (r.lid) put(lid, String(r.lid).slice(0, 15), r.o); }
-  const v = { listKey, row, co, lid };
+  //   alias＝同じ人の名前の別の書き方（「趙」と「趙彩娟」。ownerAliasMap）
+  const alias = ownerAliasMap(rows.map((r) => r.o), await listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []));
+  const v = { listKey, row, co, lid, alias };
   _ownIdx.clear(); _ownIdx.set(ck, v); return v;
 }
 //   リードの移行（2026-11-27 福井さん）で持ち主を付け替えたら、すぐ「かける」に効くように、覚えている索引を捨てる
@@ -14253,10 +14287,12 @@ export function mcOwnerIndexReset() { _ownIdx.clear(); }
 //   リード1件がほかの人の会社か。me は本人の BALES での名前（空なら、持ち主のいる会社はすべてほかの人の会社）
 export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = {}) {
   if (!idx) return false;
-  const m = String(me || "").replace(/[\s　]+/g, ""), other = (s) => !!s && s.size > 0 && !(m && s.has(m));
+  //   本人の名前の別の書き方（「趙」と「趙彩娟」）も本人とみなす（ownerAliasMap）
+  const m = spName(me), ms = (m && idx.alias && idx.alias.get(m)) || new Set(m ? [m] : []);
+  const other = (s) => !!s && s.size > 0 && ![...ms].some((x) => s.has(x));
   if (src === "bales" && String(src_key || "").startsWith(idx.listKey + "|")) {
     const o = idx.row.get(String(src_key).slice(idx.listKey.length + 1));
-    if (o) return o !== m;
+    if (o) return !ms.has(o);
   }
   if (sf_lead_id && other(idx.lid.get(String(sf_lead_id).slice(0, 15)))) return true;
   const k = normCompanyKey(company || "");
@@ -14689,8 +14725,11 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   // 手持ち（主のリスト）：kinbot で割り振った会社＋本人のコネクト情報獲得・ジャッジ＋本人の追いかけ（BALES の次回アクション）
   //   追いかけ（2026-11-27 福井さん）：BALES の所有者のままの会社でも、次回アクションが残っているものは手持ちに入れる（今週の精査の対象から外す）。
   //   fu＝追いかけ中（MOCHICALL で予定日のあとにかけたものは外す）、fu_at＝その予定日時
+  //   所有者が本人の別の書き方の会社（「趙彩娟」の人の「趙」の行）も本人の手持ちに入れる（2026-12-09 ownerAliasMap）。別名の無い人は今までどおり
+  const al = await ownerAliasesOf(listKey, run_at, col, val).catch((e) => { console.warn("[mcToday] 名前の別の書き方を読めませんでした（今までどおり作ります）", e.message); return []; });
+  const ownW = al.length > 1 ? `regexp_replace(${own}, '[\\s　]+', '', 'g') = ANY($5::text[])` : `${own} = $4`;
   const mine = (await pool.query(`SELECT ${pick0}, ${balesFollowSql("r.")} AS fu, ${balesNextAt("r.")} AS fu_at FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${VIS} AND ${canCall}
-      AND ${own} = $4 AND (COALESCE(r.assign_name,'') = $4 OR ${STG} ~ '(ジャッジ|コネクト情報)' OR ${balesFollowSql("r.")})`, [listKey, run_at, col, val])).rows;
+      AND ${ownW} AND (COALESCE(r.assign_name,'') = $4 OR ${STG} ~ '(ジャッジ|コネクト情報)' OR ${balesFollowSql("r.")})`, al.length > 1 ? [listKey, run_at, col, val, al] : [listKey, run_at, col, val])).rows;
   // 手持ち（ほかのリスト）：SF・CSV のリストでその人の担当の会社と、その人に渡した会社（取り込み直して担当が空に戻っていても渡した印で入れる）
   const other = (await pool.query(`SELECT ${pick0} FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'
       WHERE ${VIS} AND ${canCall} AND (r.assign_name = $2 OR (COALESCE(r.assign_name,'') = '' AND EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = $2)))`,
