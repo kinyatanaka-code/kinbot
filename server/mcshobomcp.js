@@ -1,7 +1,7 @@
 // SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん「SHOBO は SHOBO で MCP を作ってほしい。MOCHICALL も分析できるように」）
 //   Claude.ai から /shobo/mcp で読む。DOC の kinbot（/mcp）と混ざらないよう、MOCHICA の道具だけを出す。
 //   すべて読み取り。AI も有料の外のサービスも呼ばない（データベースと、すでにある SHOBO の読み取りを使うだけ）
-import { dbPool, listUsers, mcMiitelGet } from "./db.js";
+import { dbPool, listUsers, mcMiitelGet, getSettings, caseSharePrefillLocal } from "./db.js";
 import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 
@@ -50,6 +50,18 @@ export const SHOBO_TOOLS = [
   { name: "mochicall_people", description: "【管理者だけ】MOCHICALL の名簿（インサイド8名・FS・管理者）と kinbot のアカウントの結びつき。action=list：行ごとに登録済み／未登録・名前で当たった候補（人数）／action=register：rows で指定した行のうち、名前で1人だけに当たった行だけ、その人を登録する（候補が複数・無し・登録済みの行は登録しない）。",
     inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "register"], description: "既定 list" },
       rows: { type: "array", description: "register：登録する行（list で出る kind と key）", items: { type: "object", properties: { kind: { type: "string" }, key: { type: "string" } }, required: ["kind", "key"] } } } } },
+  // ---- 案件共有（2026-12-09 福井さん「MOCHICALL MCP で案件共有機能つけて」）----
+  //   社内の案件共有_申請フォームは、その人の Google のログインでしか送れない。なので道具は「入力済みのフォームの URL」まで作り、
+  //   送信の最後の1押しは人がする（中身を目で確かめる場にもなる）。AI も有料の外のサービスも呼ばない（中身は Claude が文字起こしから決める）
+  { name: "mochicall_case_share", description: "案件共有（社内の案件共有_申請フォーム）の下書きを作り、入力済みのフォームの URL を返す（読み取り。フォームには送らない）。company（会社名）か lead（MOCHICALL のリード id）で指定。先方担当者・電話・メール・企業URL・勤務地は MOCHICALL のリード・アポ一覧・kincall・SF から自動で埋める。想定分野・募集職種・時期・人数・単価は、mochica_get_meeting の文字起こしを読んで values に入れる。共有先の営業担当（to）は既定を入れない：人に聞いて、名前・メール・『指定なし』のどれかを入れる。返った formUrl を人に渡し、フォームで確かめて送信してもらう。",
+    inputSchema: { type: "object", properties: {
+      company: { type: "string", description: "会社名（2文字以上）" }, lead: { type: "number", description: "MOCHICALL のリードの id（mochicall_call_logs などで分かる）" },
+      values: { type: "object", description: "人や文字起こしから決めた値（自動で埋めた値より優先）。field は配列", properties: {
+        url: { type: "string" }, person: { type: "string" }, phone: { type: "string" }, email: { type: "string" },
+        field: { type: "array", items: { type: "string" }, description: "想定分野（複数可・選択肢から）" }, job: { type: "string", description: "募集職種" }, place: { type: "string", description: "募集勤務地（都道府県など）" },
+        attr: { type: "string", description: "共有元企業の属性（ユーザー／今期ユーザー／新規）" }, to: { type: "string", description: "共有先となる営業担当：社員の名前かメール、または『指定なし』" },
+        desk: { type: "string", description: "事務局対応（選択肢から）" }, date: { type: "string", description: "商談予定日時 YYYY-MM-DD か YYYY-MM-DD HH:MM" },
+        when: { type: "string", description: "希望採用/稼働時期（選択肢から）" }, how: { type: "string", description: "希望採用/稼働人数（選択肢から）" }, price: { type: "string", description: "希望採用/稼働単価" } } } } } },
   // ---- SF の操作（2026-12-06 福井さん「SHOBO に SF 操作機能を。特定のリードの商談立ち上げと、商談ステージ移行の埋め作業を自動で。kinbot の実装の移植で」）
   //   立ち上げ・ステージの書き込みは、画面と同じ処理を呼ぶ（道具のために作り直すと画面とずれるため）。AI も有料の外のサービスも呼ばない
   //   （項目の値は、Claude が mochica_get_meeting の文字起こしを読んで決める）
@@ -91,6 +103,7 @@ export async function shoboMcpCall(name, args, req) {
   const a = args || {};
   if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form", "sf_query"].includes(name)) return callTool(name, a, req);
   if (name === "mochicall_sf_launch") return sfLaunchTool(a, req);
+  if (name === "mochicall_case_share") return caseShareTool(a, req);
   if (name === "mochica_sf_stage_fill") return stageFillTool(a, req);
   if (name === "mochicall_report") {
     const run = globalThis.__mcRunReport;
@@ -256,6 +269,152 @@ async function sfLaunchTool(a, req) {
     次にすること: "これは試しです（SF には書いていません）。中身を人に見せて「はい」をもらってから、confirm=true でもう一度呼ぶと立ち上げます。コンバートは取り消せません" });
   console.log(`[shobo-mcp] SF の商談を立ち上げました：記録 ${g.id} ${g.company} → ${r.oppName || ""}（${r.oppId || ""}）by ${req.user}`);
   return safe({ ...base, 立ち上げた: true, すでに立ち上げ済みだった: !!r.already, 商談: r.oppName || "", 商談のId: r.oppId || "", ステージ: r.stage || "", 所有者_担当FS: r.fs || "", url: r.url || "", 注意: r.warn && r.warn.length ? r.warn : undefined });
+}
+
+// ---- 案件共有（mochicall_case_share）----
+//   選択肢・既定値・必須は、kinbot の案件共有の窓（public/caseshare.js）と同じにする（窓とずれると、フォームで選び直しになるため）
+const CS_FORM = "https://docs.google.com/forms/d/e/1FAIpQLScangZkXBazmLi1Amc7RM-xPtsyhKLdhn3rWO8P225_9QeLYw/viewform";
+//   設定（settings.caseShareEntries）が読めないときだけ使う、フォームの欄の番号（index.js の CASE_SHARE_ENTRIES_DEFAULT と同じ）
+const CS_ENTRIES = {
+  company: "entry.1241162822", url: "entry.1946171077", person: "entry.783636178", phone: "entry.97515935", email: "entry.1356576020",
+  field: "entry.1254828682", job: "entry.1006096460", place: "entry.1148810111", attr: "entry.136992332", to: "entry.814516665",
+  desk: "entry.1016291198", date: "entry.1929083812", when: "entry.1690898190", how: "entry.1954965802", price: "entry.114055248",
+};
+const CS_OPT = {
+  field: ["新卒採用(媒体)", "新卒採用(紹介)", "中途採用(媒体)", "二次店希望(PS)", "中途採用(紹介)/未経験OK", "中途採用(紹介)/未経験OK （Bee）", "中途採用(紹介)/経験必須", "アルバイト採用", "派遣利用（オフィスワーク）", "派遣利用（介護）", "派遣利用（その他）", "業務委託", "ツール制作（Web、パンフレット、スライド、動画など）", "どこでもオープンカンパニー", "Bスポンサーズ（高卒採用）"],
+  attr: ["ユーザー", "今期ユーザー", "新規"],
+  desk: ["事務局対応不要（自身で共有先へ連携済み）", "事務局対応必要（共有先と事前に接続希望）", "事務局対応必要（事務局側で担当者調整次第、先方へ直接連絡でOK）"],
+  when: ["すぐに", "1ヶ月以内", "3ヶ月以内", "半年以内", "常時", "27卒", "28卒", "不明"],
+  how: ["1名", "2-5名", "6-10名", "11名以上", "不明"],
+};
+const CS_LABEL = { company: "クライアント企業名", url: "企業URL", person: "先方担当者名", phone: "先方の電話番号", email: "先方のメールアドレス", field: "想定分野", job: "募集職種", place: "募集勤務地",
+  attr: "共有元企業の属性", to: "共有先となる営業担当", desk: "事務局対応", date: "商談予定日時", when: "希望採用/稼働時期", how: "希望採用/稼働人数", price: "希望採用/稼働単価" };
+const CS_REQ = ["company", "url", "person", "phone", "email", "field", "job", "place", "attr", "to", "desk", "when"];
+const CS_PREFS = "北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県".split(" ");
+//   会社名の比べ方：法人の種類と空白を除く（「株式会社〇〇」と「〇〇」を同じ会社とみなす）
+const csCo = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|\(株\)|\s/g, "").trim();
+//   人目に出る値なので、長さに上限を付け、改行・タグを落とす
+const csText = (v, max = 300) => String(v == null ? "" : v).replace(/<[^>]*>/g, " ").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
+//   リードの data（Bales・SF などから取り込んだ項目）から、項目名で URL・メール・住所を探す（取り込み元ごとに名前が違うため）
+function csFromData(data) {
+  const o = {}; if (!data || typeof data !== "object") return o;
+  for (const [k, v0] of Object.entries(data)) {
+    if (typeof v0 !== "string" || !v0.trim() || v0.length > 300) continue;
+    const v = v0.trim(), kk = String(k).toLowerCase();
+    if (!o.email && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v) && /mail|メール/.test(kk)) o.email = v;
+    else if (!o.url && /^(https?:\/\/)?[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(v) && /url|website|hp|ホームページ|サイト/.test(kk)) o.url = v;
+    else if (!o.address && /住所|所在地|address|street|都道府県|state/.test(kk) && CS_PREFS.some((p) => v.includes(p))) o.address = v;
+  }
+  return o;
+}
+async function caseShareTool(a, req) {
+  if (!req.user) throw new Error("ログインが必要です");
+  const v = a.values && typeof a.values === "object" ? a.values : {};
+  const out = {}, src = {};
+  const put = (k, val, from) => { val = csText(val); if (val && !out[k]) { out[k] = val; src[k] = from; } };
+  // 1) MOCHICALL のリード（いちばん確か：その会社にかけたときの担当者・電話）
+  let lead = null;
+  if (a.lead) lead = (await P().query(`SELECT id, company, person, phone, sf_lead_id, data FROM mc_call_leads WHERE id = $1`, [parseInt(a.lead, 10) || 0])).rows[0] || null;
+  else if (csCo(a.company).length >= 2) {
+    //   同じ会社の行がいくつもあるときは、担当者名が入っている新しい行を使う
+    const { rows } = await P().query(`SELECT id, company, person, phone, sf_lead_id, data FROM mc_call_leads
+      WHERE replace(replace(replace(company,'株式会社',''),' ',''),'　','') ILIKE '%' || $1 || '%'
+      ORDER BY (coalesce(person,'') <> '') DESC, id DESC LIMIT 5`, [csCo(a.company)]);
+    lead = rows[0] || null;
+  }
+  const company = csText(a.company) || (lead && lead.company) || "";
+  if (csCo(company).length < 2) throw new Error("company（会社名・2文字以上）か lead（MOCHICALL のリードの id）で、案件共有する会社を指定してください");
+  put("company", company, a.company ? "指定" : "MOCHICALL");
+  let address = "";
+  if (lead) {
+    const d = csFromData(lead.data);
+    put("person", lead.person, "MOCHICALL"); put("phone", lead.phone, "MOCHICALL"); put("email", d.email, "MOCHICALL"); put("url", d.url, "MOCHICALL");
+    if (d.address) { address = d.address; src.place = "MOCHICALL"; }
+  }
+  // 2) アポ一覧・kincall（kinbot の案件共有の窓と同じ探し方）
+  const loc = await caseSharePrefillLocal(company, csText(v.email)).catch(() => ({}));
+  if (loc.apo) { put("person", loc.apo.name, "アポ一覧"); put("email", loc.apo.email, "アポ一覧"); put("phone", loc.apo.phone, "アポ一覧"); }
+  if (loc.lead) { put("person", loc.lead.name, "kincall"); put("phone", loc.lead.phone, "kincall"); put("email", loc.lead.email, "kincall"); put("url", loc.lead.url, "kincall");
+    if (!address && loc.lead.address) { address = loc.lead.address; src.place = "kincall"; } }
+  // 3) Salesforce（読むだけ）：まだ空の欄があるときだけ聞く
+  let sfNote = "";
+  if (!out.person || !out.phone || !out.email || !out.url || !address) {
+    try {
+      const H = mcpHooks.mochica || {};
+      const sfU = H.pickSfUser ? await H.pickSfUser(req.user) : null;
+      if (sfU) {
+        const q = csCo(company).replace(/\\/g, "").replace(/'/g, "\\'").replace(/[%_]/g, "");
+        if (lead && lead.sf_lead_id && /^00Q[A-Za-z0-9]{12,15}$/.test(lead.sf_lead_id)) {
+          const ld = ((await sfQuery(sfU, `SELECT Name, Email, Phone, MobilePhone, Website, State, City, Street FROM Lead WHERE Id = '${lead.sf_lead_id}'`).catch(() => ({}))).records || [])[0];
+          if (ld) { put("person", ld.Name, "SFリード"); put("email", ld.Email, "SFリード"); put("phone", ld.Phone || ld.MobilePhone, "SFリード"); put("url", ld.Website, "SFリード");
+            if (!address) { address = [ld.State, ld.City, ld.Street].filter(Boolean).join(""); if (address) src.place = "SFリード"; } }
+        }
+        if (q.length >= 2 && (!out.person || !out.phone || !out.email || !out.url || !address)) {
+          const acc = ((await sfQuery(sfU, `SELECT Id, Website, Phone, BillingState, BillingCity, BillingStreet FROM Account WHERE Name LIKE '%${q}%' ORDER BY LastModifiedDate DESC LIMIT 1`).catch(() => ({}))).records || [])[0];
+          if (acc) {
+            put("url", acc.Website, "SF取引先"); put("phone", acc.Phone, "SF取引先");
+            if (!address) { address = [acc.BillingState, acc.BillingCity, acc.BillingStreet].filter(Boolean).join(""); if (address) src.place = "SF取引先"; }
+            const ct = ((await sfQuery(sfU, `SELECT Name, Email, Phone, MobilePhone FROM Contact WHERE AccountId = '${String(acc.Id).replace(/[^A-Za-z0-9]/g, "")}' ORDER BY LastModifiedDate DESC LIMIT 1`).catch(() => ({}))).records || [])[0];
+            if (ct) { put("person", ct.Name, "SF取引先責任者"); put("email", ct.Email, "SF取引先責任者"); put("phone", ct.Phone || ct.MobilePhone, "SF取引先責任者"); }
+          }
+        }
+      }
+    } catch (e) { sfNote = `SF は読めませんでした（${csText(e.message, 120)}）`; }
+  }
+  // 4) 人・文字起こしから決めた値は、自動で埋めた値より優先
+  const bad = [];
+  for (const k of ["company", "url", "person", "phone", "email", "job", "place", "price"]) if (csText(v[k])) { out[k] = csText(v[k], k === "job" ? 500 : 300); src[k] = "指定"; }
+  if (!out.place && address) { const pf = CS_PREFS.find((p) => address.includes(p)); if (pf) out.place = pf; else delete src.place; } else if (!out.place) delete src.place;
+  if (out.url && !/^https?:\/\//i.test(out.url)) out.url = "https://" + out.url;
+  //   選ぶ欄：選択肢に無い値は入れない（フォームで「その他」扱いになり、事務局が読み違えるため）
+  const fields = (Array.isArray(v.field) ? v.field : v.field ? [v.field] : []).map((x) => csText(x));
+  const okF = fields.filter((x) => CS_OPT.field.includes(x)), ngF = fields.filter((x) => !CS_OPT.field.includes(x));
+  if (ngF.length) bad.push(`想定分野「${ngF.join("・")}」は選択肢にありません`);
+  for (const k of ["attr", "desk", "when", "how"]) {
+    const x = csText(v[k]); if (!x) continue;
+    if (CS_OPT[k].includes(x)) { out[k] = x; src[k] = "指定"; } else bad.push(`${CS_LABEL[k]}「${x}」は選択肢にありません`);
+  }
+  //   窓と同じ既定値（企業URL が分からないときは https://example.com/ と入れる決まりのフォーム）
+  if (!out.url) { out.url = "https://example.com/"; src.url = "既定（URLが分からないとき）"; }
+  if (!out.job) { out.job = "詳細不明"; src.job = "既定"; }
+  for (const [k, d] of [["attr", "新規"], ["desk", CS_OPT.desk[2]], ["when", "不明"], ["how", "不明"]]) if (!out[k]) { out[k] = d; src[k] = "既定"; }
+  if (csText(v.date)) {
+    const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(csText(v.date));
+    if (m) { out.date = `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}${m[4] ? ` ${m[4].padStart(2, "0")}:${m[5]}` : ""}`; src.date = "指定"; }
+    else bad.push("商談予定日時は YYYY-MM-DD か YYYY-MM-DD HH:MM で入れてください");
+  }
+  //   共有先：既定は入れない（2026-11-14 田中さん「デフォで指定なしで入るのはやめたい」）。名前なら社員の名簿からメールにする
+  let toCands;
+  const to0 = csText(v.to);
+  if (to0) {
+    if (to0 === "指定なし" || /^[^@\s]+@[^@\s]+$/.test(to0)) out.to = to0;
+    else {
+      const n = to0.normalize("NFKC").replace(/\s/g, "");
+      const hit = (await listUsers().catch(() => [])).filter((u) => u && u.email && String(u.name || "").normalize("NFKC").replace(/\s/g, "").includes(n));
+      if (hit.length === 1) out.to = String(hit[0].email).toLowerCase();
+      else if (hit.length > 1) toCands = hit.slice(0, 8).map((u) => ({ 名前: u.name, メール: String(u.email).toLowerCase() }));
+      else bad.push(`共有先「${to0}」に当たる社員が名簿にいません。メールで入れてください`);
+    }
+    if (out.to) src.to = "指定";
+  }
+  // フォームの URL（入力済み）。欄の番号は設定が優先（田中さんがフォームを読み込み直したとき）
+  const st = await getSettings().catch(() => ({}));
+  const en = st.caseShareEntries && Object.keys(st.caseShareEntries).length >= 10 ? st.caseShareEntries : CS_ENTRIES;
+  const base = String(st.caseShareFormUrl || CS_FORM).replace(/\?.*$/, "");
+  const qs = new URLSearchParams(); qs.set("usp", "pp_url");
+  for (const k of ["company", "url", "person", "phone", "email", "job", "place", "to", "date", "price", "attr", "desk", "when", "how"]) if (en[k] && out[k]) qs.append(en[k], out[k]);
+  if (en.field) for (const x of okF) qs.append(en.field, x);
+  const lack = CS_REQ.filter((k) => (k === "field" ? !okF.length : !out[k])).map((k) => CS_LABEL[k]);
+  return {
+    会社: out.company, 下書き: Object.fromEntries(Object.keys(CS_LABEL).map((k) => [CS_LABEL[k], k === "field" ? okF : (out[k] || "")])),
+    出どころ: Object.fromEntries(Object.entries(src).map(([k, s]) => [CS_LABEL[k], s])),
+    まだ空の必須: lack, 直すところ: bad.length ? bad : undefined, 共有先の候補: toCands, SF: sfNote || undefined,
+    選択肢: { 想定分野: CS_OPT.field, 共有元企業の属性: CS_OPT.attr, 事務局対応: CS_OPT.desk, 希望採用_稼働時期: CS_OPT.when, 希望採用_稼働人数: CS_OPT.how },
+    formUrl: `${base}?${qs.toString()}`,
+    次にすること: bad.length || toCands ? "直すところ・共有先の候補を人に確かめて values を直し、もう一度呼んでください"
+      : lack.length ? `まだ空の必須（${lack.join("・")}）を、文字起こし（mochica_get_meeting）か人に聞いて values に入れ、もう一度呼んでください。共有先は人に聞いてください（既定は入れません）`
+      : "下書きを人に見せ、formUrl を開いてフォームで確かめてから送信してもらってください（送信はその人の Google のログインで、人が押します）",
+  };
 }
 
 // ---- 商談ステージ移行の埋め作業（mochica_sf_stage_fill）----

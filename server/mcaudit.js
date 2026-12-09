@@ -69,7 +69,9 @@ const MCP操作名 = { mochica_miitel_import: "MCPでMiiTelの会議を取り込
   mochicall_fill_stats: "MCPで充足率を確認", mochicall_mql: "MCPでMQLを確認・読み直し", mochicall_sf_launch_trial: "MCPでSF立ち上げの試しを確認",
   mochicall_usage: "MCPで使われ方を確認", mochicall_people: "MCPで名簿を確認・登録", mochicall_flow: "MCPで流れ7段を確認",
   // SHOBO の SF の操作（2026-12-06 福井さん）：取り消せない立ち上げと、ステージの書き込みは、試しも含めて「だれがいつ呼んだか」を残す
-  mochicall_sf_launch: "MCPでSFの商談を立ち上げ", mochicall_sf_launch_run: "MCPでSFにリードを作る（下見・実行・止める）",mochica_sf_stage_fill: "MCPでSFの商談ステージを更新" };
+  mochicall_sf_launch: "MCPでSFの商談を立ち上げ", mochicall_sf_launch_run: "MCPでSFにリードを作る（下見・実行・止める）",mochica_sf_stage_fill: "MCPでSFの商談ステージを更新",
+  // 案件共有（2026-12-09 福井さん）：先方の連絡先を読む道具なので、だれがいつ呼んだかを残す
+  mochicall_case_share: "MCPで案件共有の下書き" };
 export const MCP監査対象 = new Set(Object.keys(MCP操作名));
 
 function 名前を付ける(method, path) {
