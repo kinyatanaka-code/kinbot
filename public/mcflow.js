@@ -200,7 +200,8 @@
       if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
       const sk = pv.skip || {};
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
-        sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
+        sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`,
+        sk.icp && `採用6名以上・従業員100名以上・新卒採用ありに外れる ${nf(sk.icp)}件`].filter(Boolean);
       body.innerHTML = `<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
         <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
           <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）${choose ? "。同じくらいのアポ確率なら、接続率（リードソース×ホット度）の高い会社を先にします" : ""}</span></div>

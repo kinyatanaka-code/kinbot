@@ -435,7 +435,7 @@ export function registerMcFlow(app, deps) {
       if (recentFrom && Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0) >= recentFrom) { skip.recent++; continue; }
       free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cr: cr ? cr(r.ls, Number(r.hot)) : null, ls: r.ls || "-", pl: !!r.pl, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
     }
-    //   ICP 条件（2026-12-09 福井さん）：採用目標6名以上・従業員100名以上に、はっきり外れる会社は配らない。分からない会社は外さない（値が埋まれば自動で効く）。
+    //   ICP 条件（2026-12-09 福井さん）：採用目標6名以上・従業員100名以上・新卒採用あり（同日追加）に、はっきり外れる会社は配らない。分からない会社は外さない（値が埋まれば自動で効く）。
     //   メンバーを選んで配るときだけ（b.icp が false なら使わない）。読めなかったときは何も外さない
     if (choose && b.icp !== false && free.length) {
       const ic = await import("./mccuts.js").then((m) => m.icpVerdict(free.map((x) => [x.l, x.k]), 6, 100)).catch(() => new Map());

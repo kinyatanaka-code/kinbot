@@ -86,6 +86,8 @@ console.log = quiet;
 const pg = (await import("pg")).default;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 const q = (s, p) => pool.query(s, p);
+//   起動120秒後の「BALES のリストを SHOBO へ移す（初回・自動）」で試験のリードが増えて件数がずれるので、試験では移さない（dev/mcgrppush_test.mjs と同じ）
+await q(`INSERT INTO settings (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = settings.data || EXCLUDED.data`, [JSON.stringify({ mcBalesMigrate: { at: new Date().toISOString(), by: "試験では移さない" } })]);
 
 // ---------- 呼び出しの道具 ----------
 const jar = {};
@@ -276,6 +278,35 @@ await t("選んで配る：選んだ森さんだけに配り、7日以内にか�
   const last = (await call(A, "GET", "/api/mccall/flow/assign/last")).last; await call(A, "POST", "/api/mccall/flow/assign/undo", { id: last.id });
   await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
 });
+// 2026-12-09 福井さん「配る企業で新卒採用は必須に」：採用区分（切り口と同じ式）に新卒が無いと分かっている会社は配らない。
+//   高卒だけは新卒に含めない・分からない会社は配る（福井さん決定）
+await t("選んで配る：新卒採用が無いと分かっている会社（中途だけ・高卒だけ・採用していない）は配らない。新卒ありと分からない会社は配る", async () => {
+  const { newgradOk } = await import(pathToFileURL(path.join(ROOT, "server/mccuts.js")).href);
+  assert.equal(newgradOk(["新卒", "中途"]), "ok"); assert.equal(newgradOk(["中途"]), "ng"); assert.equal(newgradOk(["高卒"]), "ng");
+  assert.equal(newgradOk(["採用していない"]), "ng"); assert.equal(newgradOk([]), "unk"); assert.equal(newgradOk(["不明"]), "unk"); assert.equal(newgradOk(null), "unk");
+  const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('新卒の試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,'会社a9','03-7700-9909')`, [L, `${LK}|a9`]);
+  const pv = async (segs) => {
+    await q(`UPDATE mc_call_leads SET fill = jsonb_build_object('segments', jsonb_build_object('v', $2::jsonb, 'by', 'human')) WHERE list_id=$1`, [L, JSON.stringify(segs)]);
+    return call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI], recentDays: 0 });
+  };
+  try {
+    const base = await pv([]);
+    assert.equal(base.placed, 4, "分からない会社は配る"); assert.equal(base.skip.icp || 0, 0, JSON.stringify(base.skip));
+    for (const segs of [["中途"], ["高卒"], ["採用していない"], ["中途", "パート・アルバイト"]]) {
+      const j = await pv(segs);
+      assert.equal(j.placed, 3, `${segs} の a9 を配った`); assert.equal(j.skip.icp, 1, JSON.stringify(j.skip));
+    }
+    const ok = await pv(["新卒", "中途"]);
+    assert.equal(ok.placed, 4, "新卒ありの a9 を配らなかった"); assert.equal(ok.skip.icp || 0, 0);
+    //   ICP 条件を使わない（icp:false）ときは外さない
+    await q(`UPDATE mc_call_leads SET fill = jsonb_build_object('segments', jsonb_build_object('v', '["中途"]'::jsonb, 'by', 'human')) WHERE list_id=$1`, [L]);
+    const off = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI], recentDays: 0, icp: false });
+    assert.equal(off.placed, 4);
+  } finally {
+    await q(`DELETE FROM mc_call_leads WHERE list_id=$1`, [L]); await q(`DELETE FROM mc_call_lists WHERE id=$1`, [L]);
+  }
+});
 await t("空きの数え方：300件の枠に数える持ち＝今日かけられない会社とグループの会社を除いた数（今日の分を作るときと同じ）", async () => {
   const { holdUseOf, planOf } = await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href);
   assert.equal(holdUseOf({ hold: 390, hold_use: 250 }), 250);
@@ -408,6 +439,19 @@ await t("重さ：選んで配るの下見（持ちが300件の2人）。2回目
   assert.ok(r1.j.ms.after < 100, `配った後を数え直している：${JSON.stringify(r1.j.ms)}`);
   assert.ok(r2.j.ms.before < 50, `2回目も今の持ちを数え直している：${JSON.stringify(r2.j.ms)}`);
   const mo = r1.j.per.find((p) => p.email === MORI); assert.ok(mo.before.all >= 300, `森さんの手持ち ${mo.before.all}`);
+  //   ICP の見立て（2026-12-09 新卒の条件を足した。採用区分の式は会社ごとに企業調査・マイナビ・Web 調べを読む）：
+  //   MOCHICALL の行がある候補 BIG 件をまとめて見立てても、120秒の打ち切りに遠く届かないこと（DB で数えるので Node は止めない）
+  const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('重さ 新卒', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, seg, research)
+    SELECT $1, 'bales', $2 || '|z' || g, '株式会社 重さ' || g, '06' || lpad(g::text, 8, '0'), jsonb_build_object('ckey', 'zk' || g),
+      jsonb_build_object('hiring', CASE WHEN g % 2 = 0 THEN '新卒・中途' ELSE '中途' END) FROM generate_series(1, $3::int) g`, [L, LK, BIG]);
+  await q(`ANALYZE`);
+  const { icpVerdict } = await import(pathToFileURL(path.join(ROOT, "server/mccuts.js")).href);
+  const pairs = Array.from({ length: BIG }, (_, i) => [LK, `z${i + 1}`]);
+  const s1 = Date.now(); const ic = await icpVerdict(pairs, 6, 100); const icMs = Date.now() - s1;
+  console.log(`    ICP の見立て（新卒を含む）${BIG}件 ${icMs}ms・読めた ${ic.size}件`);
+  assert.equal(ic.size, BIG, "見立てが読めていない");
+  assert.ok(icMs < 30000, `ICP の見立てが遅い：${icMs}ms`);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);
