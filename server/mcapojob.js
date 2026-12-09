@@ -15,7 +15,7 @@ import { getSettings, saveSettings } from "./db.js";
 import { sfQuery } from "./salesforce.js";
 import { segOf } from "./mcseg.js";
 import { WHY_HUMAN } from "./mccadence.js";
-import { APO_V, APO_FEATS, featuresOf, fitApo, scoreApo, backtestApo, binsOf, aucOf, liftsOf, bandOf, whyText } from "./mcapo.js";
+import { APO_V, APO_FEATS, featuresOf, fitApo, scoreApo, backtestApo, binsOf, aucOf, liftsOf, bandOf, whyText, priorFromContrib } from "./mcapo.js";
 
 let C = null;   // mccall.js から渡される道具（P・sfOwner）
 //   架電のあとで書き換わる値。前の晩の印（apo_x）にだけ入れて、学ぶときに「その架電の前の値」として使う
@@ -154,8 +154,10 @@ export function runApo(P, why = "") {
     if (all.length) lf = await sfLifts(all[0].at).catch((e) => ({ lifts: null, calls: 0, note: `SF のコンバートの数を読めませんでした（前の晩の数を使います）：${e.message}` }));
     const lifts = lf.lifts || (prevM && prevM.model && prevM.model.lifts) || {};
     const t1 = Date.now();
-    const model = fitApo(all, { lifts });
-    const bt = backtestApo(all, { lifts });
+    //   重みの出発点：DB に記録した「アポ予測寄与率」（BALES の日付つきスナップショットで学んだもの）。読めない・形が違うときは今までどおり学んだ重みだけ
+    const prior = priorFromContrib((await getSettings().catch(() => ({}))).mcApoPredictionContributions);
+    const model = fitApo(all, { lifts, prior });
+    const bt = backtestApo(all, { lifts, prior });
     //   その日に画面に出していた確率で、実際にどうだったか（印があった架電だけ。学ぶ前の数字なので、いちばん正直な確かめ方）
     const live = all.filter((q) => q.src === "snap" && q.p != null).map((q) => ({ p: Number(q.p), y: q.y }));
     const check = { backtest: bt, live: { n: live.length, pos: live.reduce((t, q) => t + q.y, 0), bins: binsOf(live), auc: aucOf(live) } };
@@ -207,9 +209,11 @@ export function registerMcApo(app, { adminOnly, guard }) {
     const m = cur.model || {};
     const feats = (m.feats || []).map((f) => {
       const t = Object.entries((m.tab || {})[f] || {}).map(([v, x]) => ({ v, n: x[0], apo: x[1], e: x[2] })).sort((a, b) => b.n - a.n);
-      return { k: f, label: (APO_FEATS.find((x) => x.k === f) || {}).label || f, w: (m.w || {})[f] || 0, values: t.slice(0, 30) };
+      return { k: f, label: (APO_FEATS.find((x) => x.k === f) || {}).label || f, w: (m.w || {})[f] || 0, wl: (m.wl || {})[f] ?? null, wp: m.prior && m.prior.w ? m.prior.w[f] ?? null : null, values: t.slice(0, 30) };
     }).sort((a, b) => b.w - a.w);
-    res.json({ ok: true, made_at: cur.made_at, n: m.n, pos: m.pos, base: m.base, feats, check: cur.check_info, cost: cur.cost,
+    //   DB に記録した寄与率（画面の表に出す）。まだ登録されていなければ null
+    const contrib = ((await getSettings().catch(() => ({}))).mcApoPredictionContributions) || null;
+    res.json({ ok: true, made_at: cur.made_at, n: m.n, pos: m.pos, base: m.base, feats, prior: m.prior || null, contrib, check: cur.check_info, cost: cur.cost,
       history: rs.map((r) => ({ made_at: r.made_at, n: (r.model || {}).n, pos: (r.model || {}).pos, auc: (((r.check_info || {}).backtest) || {}).auc ?? null,
         brier: (((r.check_info || {}).backtest) || {}).brier ?? null, brier_base: (((r.check_info || {}).backtest) || {}).brier_base ?? null, ms: (r.cost || {}).ms })) });
   }));

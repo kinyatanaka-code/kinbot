@@ -163,7 +163,31 @@ const hashOf = (g) => { let h = 2166136261; for (const ch of String(g)) { h ^= c
 
 // samples：[{ x: 特徴, y: 1/0, g: リードの番号（同じリードを学ぶ側と確かめる側に分けないため）, at }]
 // lifts：SF のコンバートの差（{ source: { 値: 倍率 }, pref: {...} }）。無ければ全体の率に寄せる
-export function fitApo(samples, { lifts = {}, minCover = 0.03, folds = 5, iters = 300, l2 = 2, now = Date.now() } = {}) {
+// ---- DB に記録した「アポ予測寄与率」（BALES の日付つきスナップショットで学んだもの。settings.mcApoPredictionContributions）から、重みの出発点を作る ----
+//   なぜ：MOCHICALL で学べるアポはまだ十数件で、毎晩の重みが大きく揺れる（並びのよさ AUC が 0.22〜0.92）。
+//   BALES のスナップショットは期間を分けて確かめた数百件のアポで学んでいるので、アポが貯まるまではそちらを主に使う。
+//   寄与率の名前 → このモデルの切り口。対応が無いもの（インテントなど）はスナップショットに値が無く「推定なし」なので、出発点も無い
+export const CONTRIB_MAP = { source: "source", hot: "hot", stage: "stage", lastResult: "prev", lost: "lost", when: "budget", followup: "next", segments: "who",
+  person: "name", lostNext: "lostNext", resch: "resch", last: "gap", competitor: "ats", line: "line", mynavi: "mynavi", pref: "pref", event: "event",
+  intent: "intent", hires: "hires", gyokai: "gyokai" };
+// 寄与率 0.25 以上で重み 1（＝その切り口の値の上下をそのまま信じる）。0 なら 0。期間ごとのアポ数で平均する（アポの多い期間を重く）。
+// 期間のどれかで「推定なし」の切り口は、推定のあった期間だけで平均する。どの期間も推定なしなら出発点なし
+export function priorFromContrib(rep, { full = 0.25 } = {}) {
+  const ws = rep && Array.isArray(rep.windows) ? rep.windows.filter((w) => w && w.appointments > 0 && Array.isArray(w.cuts)) : [];
+  if (!ws.length) return null;
+  const w = {};
+  for (const [ck, f] of Object.entries(CONTRIB_MAP)) {
+    let num = 0, den = 0;
+    for (const x of ws) { const c = x.cuts.find((q) => q.key === ck); if (!c || c.share == null || !Number.isFinite(c.share)) continue; num += c.share * x.appointments; den += x.appointments; }
+    if (den) w[f] = Math.round(clamp(num / den / full, 0, 1) * 1000) / 1000;
+  }
+  return { w, from: ws[0].from, until: ws[ws.length - 1].until, apo: ws.reduce((t, x) => t + x.appointments, 0), asOf: rep.cutSnapshotDate || null };
+}
+// 学んだ重みと出発点のまぜ方：学んだアポが priorPos 件に届くまで、その割合だけ学んだ重みを使う（16件なら16%）。
+// 出発点が無い切り口は、学んだ重みをその割合だけ使う（根拠が薄いうちは 0 に寄せる）
+export const blendWeight = (wl, wp, pos, priorPos = 100) => { const lam = clamp(pos / priorPos, 0, 1); return wp != null ? (1 - lam) * wp + lam * wl : lam * wl; };
+
+export function fitApo(samples, { lifts = {}, minCover = 0.03, folds = 5, iters = 300, l2 = 2, now = Date.now(), prior = null, priorPos = 100 } = {}) {
   const n = samples.length, pos = samples.reduce((t, s) => t + (s.y ? 1 : 0), 0);
   const base = clamp((pos + 0.5) / (n + 1), 1e-4, 0.5);
   const K = clamp(3 / base, 30, 400);   // アポ3件ぶんの重みで寄せる（アポ率3%なら100件ぶん）
@@ -172,7 +196,8 @@ export function fitApo(samples, { lifts = {}, minCover = 0.03, folds = 5, iters 
     let c = 0; const vs = new Set(); for (const s of samples) if (s.x[f] != null) { c++; vs.add(s.x[f]); }
     return n && c / n >= minCover && vs.size >= 2;
   });
-  const model = { v: APO_V, made: new Date(now).toISOString(), n, pos, base, K, feats, w: {}, b: logit(base), tab: {}, lifts: {} };
+  const model = { v: APO_V, made: new Date(now).toISOString(), n, pos, base, K, feats, w: {}, wl: {}, b: logit(base), tab: {}, lifts: {} };
+  if (prior && prior.w) model.prior = { ...prior, priorPos, lam: Math.round(clamp(pos / priorPos, 0, 1) * 1000) / 1000 };
   if (!n || !pos || !feats.length) { for (const f of feats) model.w[f] = 0; return model; }
   // 重みを決めるときの値は「自分の組を抜いて数えた率」にする（自分のアポを数えた率で自分を当てると、強く見えすぎるため）
   const X = samples.map(() => new Float64Array(feats.length));
@@ -198,7 +223,10 @@ export function fitApo(samples, { lifts = {}, minCover = 0.03, folds = 5, iters 
   // 予測に使う表は全部の架電で数え直す（いちばん多くの件数で決めるため）
   const cnt = countOf(samples, feats), enc = encoder(cnt, base, K, lifts);
   feats.forEach((f, j) => {
-    model.w[f] = Math.round(w[j] * 1000) / 1000;
+    //   prior があるときは、学んだ重み（wl）と寄与率からの出発点（wp）をまぜたものを使う。画面には3つとも出す
+    const wp = prior && prior.w ? prior.w[f] : null;
+    model.wl[f] = Math.round(w[j] * 1000) / 1000;
+    model.w[f] = prior && prior.w ? Math.round(blendWeight(w[j], wp, pos, priorPos) * 1000) / 1000 : model.wl[f];
     const t = {}; for (const [val, c] of cnt[f]) t[val] = [c[0], c[1], Math.round(enc(f, val) * 1000) / 1000]; model.tab[f] = t;
     if (lifts[f]) model.lifts[f] = lifts[f];
   });

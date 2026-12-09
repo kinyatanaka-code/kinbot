@@ -222,7 +222,7 @@ export async function shoboMcpCall(name, args, req) {
       mcApi("GET", "/api/mccall/apo/model", req, {}).catch((e) => ({ error: e.message })),
     ]);
     const apo = m.error ? { error: m.error } : m.model === null ? { note: m.note } : { made_at: m.made_at, n: m.n, pos: m.pos, base: m.base, check: m.check,
-      feats: (m.feats || []).map((x) => ({ k: x.k, label: x.label, w: x.w })), history: (m.history || []).slice(0, 10) };
+      feats: (m.feats || []).map((x) => ({ k: x.k, label: x.label, w: x.w, wl: x.wl, wp: x.wp })), prior: m.prior || null, history: (m.history || []).slice(0, 10) };
     return safe({ at: f.at, total: f.total, uni: f.uni, steps: f.steps, defs: f.defs, cfgErr: f.cfgErr, cfg: f.cfg, cfgBy: f.cfgBy, cfgAt: f.cfgAt, apo });
   }
   throw new Error(`道具が見つかりません: ${name}`);

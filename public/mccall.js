@@ -3611,11 +3611,31 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const tbl = (bins) => `<table class="mcc-apot"><thead><tr><th>予測の帯</th><th>架電</th><th>アポ</th><th>予測の平均</th><th>実際のアポ率</th></tr></thead><tbody>${(bins || []).map((b) =>
       `<tr><td>${pct(b.lo, 0)}〜${b.hi >= 1 ? "" : pct(b.hi, 0)}</td><td>${b.n.toLocaleString()}</td><td>${b.apo}</td><td>${pct(b.pred)}</td><td><b>${b.n ? pct(b.act) : "－"}</b></td></tr>`).join("")}</tbody></table>`;
     const bt = j.check && j.check.backtest, lv = j.check && j.check.live;
+    // ---- アポ予測の寄与率（2026-12-09 福井さん「DBに記録した最新の重みでアポ予想・画面を直す」）----
+    //   DB（settings）に記録した、BALES の日付つきスナップショットで学んで期間を分けて確かめた寄与率。
+    //   MOCHICALL で学べたアポはまだ十数件で重みが毎晩揺れるので、こちらを主に見る（予想の重みの出発点にも使っている）。
+    //   期間のどちらでも正の切り口が「安定して効く」切り口。期間で入れ替わるものは偶然かもしれない
+    const ct = j.contrib, cws = ct && Array.isArray(ct.windows) ? ct.windows.filter((w) => w && Array.isArray(w.cuts)) : [];
+    const md = (s, back) => { const d = new Date(`${s}T00:00:00+09:00`); if (back) d.setDate(d.getDate() - 1); return `${d.getMonth() + 1}/${d.getDate()}`; };
+    const meanShare = (key) => { let a = 0, n = 0; for (const w of cws) { const c = w.cuts.find((x) => x.key === key); if (c && c.share != null) { a += c.share * w.appointments; n += w.appointments; } } return n ? a / n : null; };
+    const cCell = (w, key) => { const c = w.cuts.find((x) => x.key === key);
+      if (!c || c.share == null) return `<td style="color:#8a9aa0">推定なし</td>`;
+      const ci = Array.isArray(c.ci95) ? `・信頼区間（95%）${c.ci95[0].toFixed(2)}〜${c.ci95[1].toFixed(2)}` : "";
+      return `<td title="${esc(`1000件あたりの損失の改善 ${c.logLossGainPer1000 == null ? "－" : c.logLossGainPer1000.toFixed(2)}${ci}（0をまたぐなら偶然かもしれません）`)}"><span style="display:inline-block;height:8px;width:${Math.max(1, Math.round(c.share * 100))}px;background:${c.share > 0 ? "#1d9e75" : "#c9d6d2"};border-radius:4px;vertical-align:middle"></span> ${(c.share * 100).toFixed(0)}%</td>`; };
+    const contribHtml = cws.length ? (() => {
+      const keys = cws[0].cuts.map((c) => ({ key: c.key, label: c.label })), known = keys.filter((k) => meanShare(k.key) != null).sort((a, b) => meanShare(b.key) - meanShare(a.key)), none = keys.filter((k) => meanShare(k.key) == null);
+      return `<h3>アポ予測の寄与率（BALES の日付つきスナップショットで学び、期間を分けて確かめたもの）</h3>
+        <table class="mcc-apot"><thead><tr><th>切り口</th>${cws.map((w) => `<th>${md(w.from)}〜${md(w.until, 1)}<br><small>リード ${w.leads.toLocaleString()}・アポ ${w.appointments}・AUC ${Number(w.auc).toFixed(2)}</small></th>`).join("")}</tr></thead>
+        <tbody>${known.map((k) => `<tr><td>${esc(k.label)}</td>${cws.map((w) => cCell(w, k.key)).join("")}</tr>`).join("")}</tbody></table>
+        <p class="mcc-note">その切り口を抜いたときに予測がどれだけ悪くなるかの割合（正の分だけで合計100%）。<b>どの期間でも高い</b>切り口が安定して効いています。期間で入れ替わるものは偶然かもしれません。0% は「効かない」か「ほかの切り口と同じ情報」です。${none.length ? `推定なし（スナップショットに値が無い）：${esc(none.map((k) => k.label).join("・"))}。` : ""}記録 ${esc(ct.cutSnapshotDate || "")}</p>`; })() : `<p class="mcc-note">アポ予測の寄与率はまだ登録されていません（管理者の API /api/mccall/cuts/apo-prediction-contributions で登録します）。</p>`;
+    const pr = j.prior, lamTxt = pr ? `${Math.round((pr.lam || 0) * 100)}%` : "";
     box.innerHTML = `<div class="mcc-chead"><h2>アポ確率の当たり具合</h2><span class="mcc-sp"></span><button class="mcc-chip" id="mccApoRun" title="夜を待たずに学び直します（数分かかります）">今すぐ学び直す</button></div>
       ${!j.model && j.note ? `<p class="mcc-note">${esc(j.note)}</p>` : `<p class="mcc-note">学んだ日時 ${esc(new Date(j.made_at).toLocaleString("ja-JP"))}・架電 ${Number(j.n || 0).toLocaleString()}件（アポ ${j.pos}件・全体 ${pct(j.base)}）${j.cost ? `・かかった時間 ${Math.round((j.cost.ms || 0) / 1000)}秒・SF ${j.cost.sf_calls || 0}回` : ""}</p>${j.cost && j.cost.skipped ? `<p class="mcc-note">${esc(j.cost.skipped)}</p>` : ""}
       ${bt && bt.ok ? `<h3>過去の分で確かめた（古い8割で学び、新しい2割 ${bt.test.n.toLocaleString()}件を当てた）</h3>${tbl(bt.bins)}<p class="mcc-note">並びのよさ（AUC）${bt.auc ?? "－"}（0.5＝でたらめ・1＝完全）／ ずれ（ブライアスコア）${bt.brier}（全体の率だけで当てたとき ${bt.brier_base}。小さいほどよい）</p>` : `<p class="mcc-note">${esc((bt && bt.why) || "まだ確かめられていません")}</p>`}
       ${lv && lv.n ? `<h3>画面に出していた確率で（${lv.n.toLocaleString()}件）</h3>${tbl(lv.bins)}` : ""}
-      ${(j.feats || []).length ? `<h3>効いている切り口（重みの大きい順）</h3><div class="mcc-apof">${j.feats.map((f) => `<span title="${esc(f.values.slice(0, 8).map((v) => `${v.v}：${v.n}件中 ${v.apo}件`).join(" / "))}">${esc(f.label)} <b>${f.w.toFixed(2)}</b></span>`).join("")}</div>` : ""}`}`;
+      ${contribHtml}
+      ${(j.feats || []).length ? `<h3>いま予想に使っている重み（大きい順）</h3><div class="mcc-apof">${j.feats.map((f) => `<span title="${esc(`${f.wp != null ? `寄与率からの出発点 ${f.wp.toFixed(2)}・` : ""}${f.wl != null ? `MOCHICALL で学んだ重み ${f.wl.toFixed(2)}・` : ""}値ごとの件数　` + f.values.slice(0, 8).map((v) => `${v.v}：${v.n}件中 ${v.apo}件`).join(" / "))}">${esc(f.label)} <b>${f.w.toFixed(2)}</b></span>`).join("")}</div>
+        <p class="mcc-note">${pr ? `重みは、寄与率からの出発点と MOCHICALL で学んだ重みをまぜたものです。学んだアポが ${j.pos} 件のあいだは学んだ重みを ${lamTxt} だけ使い（100 件で学んだ重みだけ）、寄与率に値が無い切り口（インテントなど）は学んだ重みを ${lamTxt} に弱めています。` : "寄与率が登録されていないので、MOCHICALL で学んだ重みだけを使っています。"}${(j.pos || 0) < 30 ? "学んだアポが少ないので、並びは参考値です。" : ""}</p>` : ""}`}`;
     const rb = $("mccApoRun"); if (rb) rb.addEventListener("click", async () => { rb.disabled = true; try { await api("/api/mccall/apo/run", { method: "POST" }); rb.textContent = "学び直しています…（数分後に開き直してください）"; } catch (e) { alert(`学び直せませんでした：${e.message}`); rb.disabled = false; } });
   }
 

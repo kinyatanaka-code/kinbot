@@ -163,6 +163,37 @@ await t("SF のコンバートの差：件数の少ない値は1倍に寄せる"
   assert.ok(l.A > 1.5 && l.B < 0.5, JSON.stringify(l)); assert.ok(l.C < 1.5, `3件中3件でも1.5倍まで：${JSON.stringify(l)}`);
 });
 
+// ---- DB に記録した寄与率（2026-12-09 福井さん「アポ予測寄与率を DB に記録」→ 重みの出発点に使う） ----
+const { priorFromContrib, blendWeight } = await import(pathToFileURL(path.join(ROOT, "server", "mcapo.js")).href);
+const cut = (key, share) => ({ key, share });
+const REPORT = { cutSnapshotDate: "2026-12-09", windows: [
+  { from: "2026-09-01", until: "2026-10-01", leads: 3092, appointments: 44, auc: 0.77, cuts: [cut("lastResult", 0.2146), cut("last", 0), cut("person", 0), cut("intent", null), cut("source", 0.0049)] },
+  { from: "2026-10-01", until: "2026-11-16", leads: 4596, appointments: 71, auc: 0.72, cuts: [cut("lastResult", 0.3451), cut("last", 0.3989), cut("person", 0), cut("intent", null), cut("source", 0)] }] };
+await t("寄与率：アポ数で平均して重みの出発点にする（0.25 で 1・推定なしは出発点なし・名前の対応が変わる）", async () => {
+  const p = priorFromContrib(REPORT);
+  assert.equal(p.w.prev, 1, JSON.stringify(p.w));                      // lastResult → 前回の結果（平均 0.295 → 1）
+  assert.ok(p.w.gap > 0.9 && p.w.gap < 1, `空き日数は2期目だけ強い：${p.w.gap}`);   // last → 前回の架電から
+  assert.equal(p.w.name, 0, "担当者名は両期間 0");
+  assert.equal(p.w.intent, undefined, "どの期間も推定なしなら出発点なし");
+  assert.ok(p.w.source < 0.05); assert.equal(p.apo, 115); assert.equal(p.from, "2026-09-01"); assert.equal(p.until, "2026-11-16");
+  assert.equal(priorFromContrib(null), null); assert.equal(priorFromContrib({ windows: [] }), null);
+});
+await t("寄与率：学んだアポが少ないうちは出発点を主に使い、100件で学んだ重みだけになる", async () => {
+  assert.ok(Math.abs(blendWeight(2, 0, 16) - 0.32) < 1e-9, "出発点 0・学んだ 2・16件 → 0.32");
+  assert.ok(Math.abs(blendWeight(0.5, 1, 16) - (0.84 + 0.08)) < 1e-9);
+  assert.equal(blendWeight(0.7, 0.2, 100), 0.7); assert.equal(blendWeight(0.7, 0.2, 500), 0.7);
+  assert.ok(Math.abs(blendWeight(0.62, null, 16) - 0.0992) < 1e-9, "出発点が無い切り口は学んだ重みを割合だけ");
+});
+await t("寄与率つきで学ぶ：学んだ重みがどれだけ大きくても、出発点が 0 の切り口は小さく抑える", async () => {
+  const S = synth(1500, Date.parse("2026-10-01")), pos = S.filter((s) => s.y).length;
+  const base = fitApo(S), withP = fitApo(S, { prior: { w: { source: 0, prev: 1 }, from: "a", until: "b", apo: 115 } });
+  assert.ok(pos < 100, `この試験は100件未満のアポで回す：${pos}`);
+  assert.ok(withP.w.source < base.w.source || base.w.source === 0, `source ${withP.w.source} < ${base.w.source}`);
+  assert.equal(withP.wl.source, base.w.source, "学んだ重み自体は変わらない");
+  assert.ok(withP.prior && withP.prior.lam < 1 && base.prior === undefined);
+  const m = fitApo(S, { prior: null }); assert.deepEqual(m.w, base.w, "prior が無ければ今までと同じ");
+});
+
 // ---------- 2. 夜の学び直し（手元の DB） ----------
 for (const u of [ADMIN, USER]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
 const A = ADMIN.email;
