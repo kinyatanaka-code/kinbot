@@ -93,7 +93,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, romajiFromEmail, telFmt } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -4671,7 +4671,8 @@ export function registerMcCall(app, deps) {
     //   携帯は本人が入れたもの → 本人の署名の「携帯」の行
     // seiSure：姓が確か（本人・管理者が入れた／名前に空白がある）。空白の無い名前は名前のままなので、アポの案内メールでは送らない（2026-12-03）
     return { u, name, sei, seiSure: !!String(own.sei || "").trim() || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
-      romaji: String(own.romaji || "").trim() || romajiName(kana), romajiOwn: !!String(own.romaji || "").trim(), mobile: String(own.mobile || "").trim() || sp.mobile || "",
+      // ローマ字：入れたもの → メールアドレスの「名.姓」（2026-12-03 福井さん「メールアドレスからの推定」）→ フリガナ
+      romaji: String(own.romaji || "").trim() || romajiFromEmail(u) || romajiName(kana), romajiOwn: !!String(own.romaji || "").trim(), mobile: String(own.mobile || "").trim() || sp.mobile || "",
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
       dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
       nanori: sei ? `${company}の${sei}` : company };
@@ -4817,9 +4818,12 @@ export function registerMcCall(app, deps) {
       const email = String(m.email).toLowerCase(), s = await senderOf({ user: email, headers: {} }, { c, st, names }).catch(() => null);
       if (!s) continue;
       const fs = fsSet.has(email);
+      // 携帯は Zoom で架けている番号を先に（案内メールと同じ決まり。apoMailParts）。入力欄には入れた携帯を出し、使う番号は別に見せる
+      const zt = await zoomTelOf(email), use = zt ? { ...s, mobile: zt } : s;
       // FS は「担当 FS」としての足りないもの（姓・社用携帯）も見るので、自分が取って自分が担当になったときと同じ形で確かめる
-      const miss = apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x));
-      out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romaji || "", mobile: s.mobile || "", miss });
+      const miss = apoMailMissing({ sender: use, fs: use, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x));
+      out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romajiOwn ? s.romaji : "", romajiAuto: s.romajiOwn ? "" : s.romaji || "",
+        mobile: s.mobile || "", zoomTel: zt, miss });
     }
     return out.sort((a, b) => (b.miss.length ? 1 : 0) - (a.miss.length ? 1 : 0) || (b.fs ? 1 : 0) - (a.fs ? 1 : 0));
   }
@@ -4841,8 +4845,8 @@ export function registerMcCall(app, deps) {
     all[email] = { sei: cur.sei || "", sig: cur.sig || "", ...(cur.romaji ? { romaji: cur.romaji } : {}), ...(cur.mobile ? { mobile: cur.mobile } : {}) };
     await saveSettings({ mcSenders: all });
     console.log(`[mccall] 案内メールの名乗りを管理者が入れた：${m.name}（${me(req)}）`);
-    const s = await senderOf({ user: email, headers: {} });
-    res.json({ ok: true, miss: apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x)) });
+    const s = await senderOf({ user: email, headers: {} }), zt = await zoomTelOf(email), use = zt ? { ...s, mobile: zt } : s;
+    res.json({ ok: true, miss: apoMailMissing({ sender: use, fs: use, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x)) });
   }));
   // ---- FS の会議室 URL を管理者が代わりに入れる（2026-12-03 福井さん「送れるようにして」）----
   //   案内メールは担当 FS の会議室 URL（設定 → 登録リンク＝myZoomLink）が無いと送らない（URL の無い案内を先方に出さないため）。
@@ -5273,10 +5277,37 @@ export function registerMcCall(app, deps) {
   }
   const roomOf = async (email) => String(((await getUserSettings(email).catch(() => ({}))) || {}).myZoomLink || "").trim();
   // 件名と本文。from＝送る人のメール、who＝"setter"（取った人が送る）／"fs"（FS が送る）
+  // 「ZOOM で連絡している電話番号」（2026-12-03 福井さん「携帯は ZOOM で連絡している電話番号にしてください」）。
+  //   Zoom Phone の通話の写し（mc_zoom_calls。server/mchist.js が日ごとに写している）から、その人が最後に発信した自分側の番号を取る。
+  //   Zoom のアカウントを借りて架けている人（zoom_checkouts）は、借りていた間にそのアカウントで架けたときの番号も見て、新しいほう。
+  //   Zoom の API は新しく呼ばない（写しを読むだけなので、お金はかからない）。10分覚える（送るたび・画面を開くたびに読まないように）
+  const zoomTelMemo = new Map(); let zoomTelIdx = null;
+  async function zoomTelOf(email) {
+    const e = String(email || "").trim().toLowerCase(); if (!e) return "";
+    const hit = zoomTelMemo.get(e); if (hit && Date.now() - hit.t < 10 * 60e3) return hit.v;
+    // 持ち主で引く索引（無いと、全社の通話を毎回すべて読むことになる）。書き込みを止めないよう CONCURRENTLY で1回だけ作る
+    if (!zoomTelIdx) zoomTelIdx = P().query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_mc_zoom_calls_owner ON mc_zoom_calls (owner_email, at DESC)`).catch(() => { zoomTelIdx = null; });
+    await zoomTelIdx;
+    const OUT = `COALESCE(z.my_number,'')<>'' AND COALESCE(z.direction,'') NOT IN ('inbound','incoming')`;
+    let v = "";
+    try {
+      const own = (await P().query(`SELECT z.my_number, z.at FROM mc_zoom_calls z WHERE z.owner_email=$1 AND ${OUT} ORDER BY z.at DESC LIMIT 1`, [e])).rows[0];
+      const lent = (await P().query(`SELECT z.my_number, z.at FROM zoom_checkouts k JOIN mc_zoom_calls z ON z.owner_email=k.account AND z.at>=k.start_at AND (k.end_at IS NULL OR z.at<=k.end_at)
+        WHERE k.member=$1 AND ${OUT} ORDER BY z.at DESC LIMIT 1`, [e]).catch(() => ({ rows: [] }))).rows[0];
+      const best = [own, lent].filter(Boolean).sort((a, b) => new Date(b.at) - new Date(a.at))[0];
+      v = best ? telFmt(best.my_number) : "";
+    } catch {}
+    zoomTelMemo.set(e, { t: Date.now(), v });
+    return v;
+  }
   async function apoMailParts(g, fs, { person, start, end, setter, from, who, room }) {
-    const [s, other] = await Promise.all([senderOf({ user: from, headers: {} }),
+    let [s, other] = await Promise.all([senderOf({ user: from, headers: {} }),
       who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null)]);
     // Zoom の URL の下に担当 FS の社用携帯（「自分の署名・名乗り」の携帯）を書く（2026-12-01 福井さんのテンプレート）。FS が送るときは送る本人の携帯
+    // 携帯は「ZOOM で連絡している電話番号」を先に使う（2026-12-03 福井さん）。Zoom で架けた記録が無い人だけ、入れた携帯
+    const [zs, zo] = await Promise.all([zoomTelOf(from), other ? zoomTelOf(other.u) : ""]);
+    if (zs) s = { ...s, mobile: zs };
+    if (other && zo) other = { ...other, mobile: zo };
     const fsMobile = who === "fs" ? s.mobile : other ? other.mobile : "";
     const t = apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
       fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
