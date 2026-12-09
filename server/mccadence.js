@@ -104,7 +104,7 @@ export function nextMissAt({ now = new Date(), streak = 1, gateHours = "", rates
 // なぜ：時刻を選ばないと「また話す」はすぐ「かける」に戻り（同じ日に二重で架ける）、時刻の無い資料送付は終わり扱い、
 //   「時期が合わない」「今は必要ない」の断りは二度と出なかった。担当者と話せたのに、次の約束が宙に浮いていた。
 //   入力は増やさず、既定の日時を自動で入れる（人が時刻を選んだとき・相手が日時を指定したときは、そちらが優先）。
-//   受付で断られた（受付ブロック）は、2026-11-26 の決まりどおり終わりのまま（ここでは扱わない）。
+//   受付で断られた（受付ブロック）は、ここでは扱わない（下の nextAfterBlock）。
 export const AFTER = { followDays: 2, docDays: 2, laterDays: 90 };
 // 終わりにせず、時期を変えて再開する断り理由（REJECT_REASONS と同じ書き方）
 export const PAUSE_REASONS = ["時期が合わない", "今は必要ない"];
@@ -135,6 +135,20 @@ export function nextAfterTalk({ now = new Date(), outcome = "", reason = "", whe
     return { at, parked: true, why: `「${reason}」と断られたので、${AFTER.laterDays}日後に再開（それまで休ませます）` };
   }
   return null;
+}
+// ---- 受付ブロックのあとの掛け直し（2026-12-09 福井さん「受付ブロックを定期的にアプローチするようにして」）----
+// なぜ：11/26 から受付ブロックは「もうかけない（お断りと同じ）」にしていたが、受付で止められただけで担当者には一度も届いていない。
+//   受付の人・時間帯・相手の採用の時期が変われば通ることがあるので、間をあけて回し直す。
+// 決めたこと（福井さん）：30日後に、前回と違う時間帯（午前に断られたら15時台・午後なら10時台）。何回続いても終わりにしない（上限なし）。
+//   人が掛け直しの時刻を選んだとき・BALES に次回アクションの予約があるときは、そちらが優先。
+export const BLOCK = { days: 30 };
+//   BALES の最終架電結果で受付ブロックと見なす書き方（mcbalessync.js・mctodayout.js と同じ式を使う）
+export const BLOCK_RE = /受付(?:ブロック|NG|ＮＧ|拒否)/;
+export function nextAfterBlock(now = new Date()) {
+  const hour = jstHour(now) < 12 ? 15 : 10;
+  let d = new Date(now.getTime() + BLOCK.days * 86400e3);
+  while ([0, 6].includes(new Date(d.getTime() + JST).getUTCDay())) d = new Date(d.getTime() + 86400e3);   // 土日なら次の平日
+  return { at: jstAt(d, hour, 0), why: `受付ブロック：${BLOCK.days}日後に、前回と違う時間帯（${hour}時台）で掛け直し` };
 }
 // 2つの検討時期（「4月」など）のうち、今から見て先に来るほう（mccall.js の HEARD_M と同じ考え方）
 export function nearerWhen(a, b, now = new Date()) {

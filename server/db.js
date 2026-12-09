@@ -14916,7 +14916,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   BALES の追いかけ（fu）は今までどおり入れるので印を渡す。だれの今日の分か（listKey・col・val）も渡す（担当が本人かを確かめるため）
   const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, la: x.la, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
     .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
-  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 };   // sfapo＝SF でアポ獲得済み（2026-12-09）
+  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 };   // sfapo＝SF でアポ獲得済み（2026-12-09）・fin＝MOCHICALL で終わりにした会社（2026-12-09）
   let waitN = 0;   // wait は today_out に入れず別に数える（今日かけても仕方のない会社ではなく、あとで出る会社なので）
   for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { if (w === "wait") { waitN++; continue; } outN.n++; if (outN[w] != null) outN[w]++; } }
   const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`) && !(exclude && exclude.has(`${x.l}|${x.k}`))), taken = new Set(), out = [];

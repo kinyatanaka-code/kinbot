@@ -63,7 +63,7 @@ import { segOf, SEG_V, SF_LEAD_FIELDS, sfLeadRow, balesCarry, sfLeadWhere, ckeyO
 import { ensurePlay, talkForLead, activeTalks, saveTalks, listsWithTalk, measures, researchGate, researchSoon, researchHeadN, researchState, inboundFor, inboundAllows, startPlayPumps, TALK_LABELS } from "./mcplay.js";
 import { inNight, nightState, nightDeny, regNightJob, onNightTick } from "./mcnight.js";   // 重い裏の処理は夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん Item 26）
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
-import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS } from "./mccadence.js";
+import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS, BLOCK, nextAfterBlock } from "./mccadence.js";
 import { queueOut } from "./mcicp.js";
 import { cleanTodayRatio, modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を管理者が直す（2026-11-30 prio）   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
@@ -392,20 +392,44 @@ async function ensure() {
     await ensureMcRec(q);
     await ensureMcApoReply(q);   // アポの案内メールへの先方の返信（2026-12-03）
     await ensureMcBan(q);   // アポ禁の申請（2026-12-07）
-    // 受付ブロックを終わりにする前（2026-11-26 より前）に記録して、残ったままの会社を終わりにする（2026-11-26 福井さん「もうかけない（お断りと同じ）」）。
-    //   ①MOCHICALL で受付ブロックにしたもの（人が掛け直しの時刻を選んだものは残す）
-    //   ②BALES で受付ブロックになり、自動の掛け直しが入ったもの（次の時刻が BALES から入れたもののときだけ。そのあと MOCHICALL で記録していれば触らない）
-    //   消すのは次の時刻だけで、架電の記録は消さない。今は終わりにならない会社は無いので、2回目からは0件で終わる
-    try {
-      const a = await P().query(`UPDATE mc_call_leads SET done = true, next_at = NULL, next_why = NULL WHERE NOT done AND last_outcome = 'blocked' AND next_why IS DISTINCT FROM $1`, [WHY_HUMAN]);
-      const b = await q(`UPDATE mc_call_leads SET done = true, next_at = NULL, next_why = NULL WHERE NOT done AND COALESCE(bales_seen->>'kind','') = 'miss'
-          AND COALESCE(bales_seen->>'result','') ~ '受付(ブロック|NG|ＮＧ|拒否)' AND COALESCE(next_why,'') LIKE 'BALESで%'`);
-      if (a.rowCount || b.rowCount) console.log(`[mccall] 受付ブロックのまま残っていた会社を終わりにしました：MOCHICALL ${a.rowCount}件・BALES ${b.rowCount}件`);
-    } catch (e) { console.warn("[mccall] 受付ブロックの会社を終わりにできませんでした", e.message); }
+    // 受付ブロックで終わりにした会社を、一度だけ掛け直しに戻す（2026-12-09 福井さん「受付ブロックを定期的にアプローチ」「間隔が過ぎた分を戻す」）。
+    //   11/26〜12/9 は受付ブロックを「もうかけない」にして、起動のたびに残った会社を終わりにしていた（その処理はここで置きかえた）。
+    await reviveBlocked().catch((e) => console.warn("[mccall] 受付ブロックで終わりにした会社を戻せませんでした（次の起動でもう一度ためします）", e.message));
     // 「かける」に出す条件（MQL）の印と、判定に使う SF の項目（2026-11-23）。mcsfsync.js
     await ensureMql(q);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
+}
+
+// ---- 受付ブロックで終わりにした会社を、掛け直しに戻す（一度だけ。2026-12-09 福井さん「受付ブロックを定期的にアプローチ」） ----
+//   戻すのは、最後が受付ブロックで終わった会社だけ：
+//   ①MOCHICALL の最後の記録が受付ブロック（そのあと BALES でアポ・お断りになったものは除く）
+//   ②BALES の最終架電結果が受付ブロックで終わりにしたもの（「受付ブロック：お断り」と、MOCHICALL の最後の記録がアポ・お断りなどのものは除く）
+//   最後の受付ブロックから30日たっていない会社は、30日後（前回と違う時間帯）に掛け直しを入れる。
+//   30日たった会社は次の時刻を入れず、ふつうの会社に戻す（今日の分の選び方に任せる）。
+//   時刻を「いま」にすると、時刻が来た掛け直しとして「かける」の先頭に一度に並び、今日の分を押しのけてしまうため。
+//   架電の記録は消さない。済んだ印（mc_lead_keys の _v・blk1）を付けるので、2回目からは何もしない
+const BLOCK_SQL = "'受付(ブロック|NG|ＮＧ|拒否)'", FIN_SQL = "'(アポ獲得|お断り)'";
+export async function reviveBlocked({ now = new Date() } = {}) {
+  if ((await P().query(`SELECT 1 FROM mc_lead_keys WHERE kind='_v' AND k='blk1'`)).rows.length) return null;
+  const br = "COALESCE(bales_seen->>'result','')", bk = "COALESCE(bales_seen->>'kind','')";
+  const rows = (await P().query(`SELECT id, last_at FROM mc_call_leads WHERE done AND dup_of IS NULL AND (
+      (last_outcome = 'blocked' AND NOT (${bk} = 'final' AND (${br} !~ ${BLOCK_SQL} OR ${br} ~ ${FIN_SQL})))
+      OR (${bk} IN ('final', 'miss') AND ${br} ~ ${BLOCK_SQL} AND ${br} !~ ${FIN_SQL}
+          AND COALESCE(last_outcome, '') NOT IN ('apo', 'reject', 'invalid', 'ban', 'single', 'doc_send', 'inquiry')))`)).rows;
+  const ids = [], at = [], why = []; let later = 0;
+  for (const r of rows) {
+    const b = r.last_at ? nextAfterBlock(new Date(r.last_at)) : null;
+    ids.push(r.id);
+    if (b && b.at > now) { at.push(b.at); why.push(b.why); later++; } else { at.push(null); why.push(null); }
+  }
+  for (let i = 0; i < ids.length; i += 1000)
+    await P().query(`UPDATE mc_call_leads c SET done = false, next_at = u.t, next_why = u.w
+      FROM unnest($1::int[], $2::timestamptz[], $3::text[]) AS u(id, t, w) WHERE c.id = u.id AND c.done`, [ids.slice(i, i + 1000), at.slice(i, i + 1000), why.slice(i, i + 1000)]);
+  await P().query(`INSERT INTO mc_lead_keys (kind, k, lead_id) VALUES ('_v', 'blk1', 0) ON CONFLICT DO NOTHING`);
+  const out = { revived: ids.length, later, now: ids.length - later };
+  console.log(`[mccall] 受付ブロックで終わりにした会社を戻しました：${ids.length}件（${BLOCK.days}日たっていない ${later}件は${BLOCK.days}日後に掛け直し・たった ${out.now}件はふつうの会社に戻す）`);
+  return out;
 }
 
 // Bales の行から、会社名・電話・担当者を取り出す（camelCase と snake_case の両方がある）
@@ -657,7 +681,7 @@ export function applyBalesCalls() {
       WHERE c.biz = $1 AND NOT c.done AND c.dup_of IS NULL AND COALESCE(b.data->>'lastCalledAt', '') >= $2
         AND COALESCE(b.data->>'lastCalledAt', '') > COALESCE(c.bales_seen->>'at', '') LIMIT 2000`, [BIZ, since])).rows;
     const rates = _balesRates ? await _balesRates().catch(() => null) : null;
-    const out = { seen: rows.length, final: 0, promise: 0, miss: 0, other: 0, skip: 0, busy: 0 };
+    const out = { seen: rows.length, final: 0, promise: 0, block: 0, miss: 0, other: 0, skip: 0, busy: 0 };
     for (const r of rows) {
       if (r.busy) { out.busy++; continue; }
       const p = planFromBales(r.d || {}, r, { now, rates });
@@ -4761,10 +4785,13 @@ export function registerMcCall(app, deps) {
       const r = nextAfterTalk({ now, outcome, reason, when: nearerWhen(hh.when, hh.budgetWhen, now) });
       if (r) { nextAt = r.at; why = r.why; if (r.parked) { parkedAt = now; streak = 0; } }
     }
+    // 受付ブロックは、人が時刻を選ばなければ30日後に前回と違う時間帯で掛け直す（2026-12-09 福井さん「受付ブロックを定期的にアプローチするようにして」。上限なし）。
+    //   11/26〜12/9 は「もうかけない（お断りと同じ）」にしていた。そのさらに前は終わりにも掛け直しにもならず、
+    //   今日の分に残ったまま「かける」にまた出ていた（11/26 の不具合）。次の時刻を必ず入れるので、30日たつまでは「かける」にも今日の分にも出ない
+    if (outcome === "blocked" && !nextAt && !b.noRetry) { const r = nextAfterBlock(now); nextAt = r.at; why = r.why; }
     // 資料送付・問い合わせフォームは「送って終わり」。掛け直しの時刻を選んだときだけ残す（資料送付は、担当者と話せたなら既定で2営業日後が入る）
     //   「時期が合わない」「今は必要ない」の断りは終わりにせず、休ませて再開する（アポ施策③）
-    //   受付ブロックも、お断りと同じくもうかけない（2026-11-26 福井さん「受付ブロックにした企業が再架電設定になって今日かけるリストに出てくる」）。
-    //   これまでは終わりにも掛け直しにもならず、今日の分に残ったまま「かける」にまた出ていた。人が掛け直しの時刻を選んだときだけ残す
+    //   受付ブロックは上で30日後が入るので、終わりになるのは「掛け直さない」を選んだときだけ
     const done = (FINAL.has(outcome) && !(pause && nextAt)) || ((outcome === "doc_send" || outcome === "inquiry" || outcome === "blocked") && !nextAt);
     const prev = { next_at: lead.next_at, next_why: lead.next_why, last_at: lead.last_at, last_outcome: lead.last_outcome, attempts: lead.attempts, done: lead.done, gate: lead.gate, hearing: lead.hearing, miss_streak: lead.miss_streak || 0, parked_at: lead.parked_at || null };
     // アポは必須のヒアリング（担当者の基本3・必須7）がそろうまで記録しない（2026-11-23 福井さん）。

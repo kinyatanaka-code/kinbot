@@ -212,9 +212,10 @@ await t("受付で断られた：断り文句を選んで記録 → 記録に残
   assert.deepEqual(rep.gateReasons, [{ k: meta.gateReasons[0], n: 1 }]);
   const d = await call(I1, "GET", `/api/mccall/leads/${id}`);
   assert.ok(d.timeline.some((x) => x.title.includes(meta.gateReasons[0]) && x.who), "これまでに断り文句とだれが出る");
-  // 受付ブロックはお断りと同じく終わり（2026-11-26）。「かける」にまた出ない・掛け直しも入らない
-  assert.equal(r.done, true, "受付ブロックは終わり"); assert.equal(r.nextAt, null, "受付ブロックに掛け直しは入らない");
-  assert.ok(!(await call(I1, "GET", "/api/mccall/queue")).items.some((x) => x.id === id), "受付ブロックの会社は「かける」に出ない");
+  // 受付ブロックは終わりにせず、30日後に前回と違う時間帯で掛け直す（2026-12-09。11/26〜12/9 は終わりにしていた）。30日たつまで「かける」には出ない
+  assert.equal(r.done, false, "受付ブロックは終わりにしない"); assert.ok(r.nextAt, "受付ブロックは掛け直しが入る");
+  const dd = (new Date(r.nextAt) - Date.now()) / 86400e3; assert.ok(dd >= 29.5 && dd < 33, `30日後（土日なら次の平日） ${dd}`);
+  assert.ok(!(await call(I1, "GET", "/api/mccall/queue")).items.some((x) => x.id === id), "受付ブロックの会社は30日たつまで「かける」に出ない");
   await call(I1, "POST", `/api/mccall/logs/${r.logId}/undo`); await call(I1, "POST", `/api/mccall/leads/${id}/release`);
   assert.equal((await q(`SELECT done FROM mc_call_leads WHERE id=$1`, [id])).rows[0].done, false, "取り消すと終わりも戻る");
 });

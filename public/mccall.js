@@ -1215,6 +1215,8 @@
       return `<b>次の掛け直しは入れません</b>（今日はもう出ません。${c ? `${c.streak + 1}/${c.max}回目。` : ""}掛け直すなら時刻を選んでください）`;
     }
     const dn = defaultNextText(f); if (dn) return dn;
+    //   受付ブロックは終わりにせず、30日後に前回と違う時間帯で掛け直す（2026-12-09 福井さん。server/mccadence.js の BLOCK.days・nextAfterBlock と同じ決まり）
+    if (f.outcome === "blocked" && !f.noRetry) return `次は <b>30日後</b>（${esc(day(Date.now() + 30 * 86400e3))}ごろ）に、前回と違う時間帯で掛け直し`;
     if (["invalid", "apo", "reject", "blocked", "ban", "single"].includes(f.outcome)) return "この会社は、このリストではこれで終わりです";
     return "次の掛け直しはありません";
   }
