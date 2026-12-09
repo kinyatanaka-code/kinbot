@@ -126,8 +126,8 @@
           <div class="ct-pills">${pills("when", ["今月", "来月", "時期が過ぎた"])}</div>
           <div class="ct-src">予算検討時期（㉖）・選考開始時期（④）が今月・来月の会社を今月かける／過ぎた会社を拾い直す（押すと予算検討時期の条件に足します）</div>
         </div>
-        <div class="ct-box"><h4>グループ<small class="mc-note" style="margin-left:6px">切り口の条件に名前を付けたリードのまとまり・リスト管理の「段で見る」に出て、グループごとに配れます</small></h4>
-          <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="このグループの条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="このグループを消す（リードと割り振りは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。切り口で条件を作って名前を付けると、グループとしてここと「段で見る」に並びます。</div>'}</div>
+        <div class="ct-box"><h4>グループ<small class="mc-note" style="margin-left:6px">切り口の条件に名前を付けたリードのまとまり・リスト管理の「全体像」に出て、グループごとに配れます</small></h4>
+          <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="このグループの条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="このグループを消す（リードと割り振りは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。切り口で条件を作って名前を付けると、グループとしてここと「全体像」に並びます。</div>'}</div>
           ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
         </div>
       </div>

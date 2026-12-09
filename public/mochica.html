@@ -285,7 +285,8 @@
      商談・リスト管理・レポートなど架電以外の画面すべてで、下に横スクロールバーが出ていた（2026-12-06 実測：幅 1225 に対して中身 1305）。
      はみ出さない位置に寄せる（架電中だけは mccall.css で同じ打ち消しをしていた。SHOBO の全画面にそろえる） */
   .main::before{right:0;}
-  /* リスト管理の5段とタブ（2026-11-27 福井さん）：段で見る（生リード→統合リード→温度→ステージ→メンバー別）／切り口で見る */
+  /* リスト管理の5段とタブ（2026-11-27 福井さん）：段で見る（生リード→統合リード→温度→ステージ→メンバー別）／切り口で見る。
+     2026-12-09 タブ名を「全体像」にし、かけるリストを先頭に・生リード・統合リード・温度は畳んだ欄へ */
   .bl-tabs{display:flex;gap:2px;margin:10px 0 2px;border-bottom:1px solid #DDEFF2;} .bl-tabs button{border:0;background:transparent;font:inherit;font-size:13px;font-weight:800;color:#5C7377;padding:8px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px;} .bl-tabs button:hover{color:#0d5b47;} .bl-tabs button.on{color:#0d5b47;border-bottom-color:#1d9e75;}
   .bl-tier-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin:14px 0 8px;padding-top:10px;border-top:1px solid #DDEFF2;} .bl-tier-h .no{width:20px;height:20px;border-radius:50%;background:#0d5b47;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;align-self:center;} .bl-tier-h h3{margin:0;font-size:15px;color:#0F3D44;} .bl-tier-h small{font-size:11.5px;color:#5C7377;}
   .bl-src{font-size:10.5px;font-weight:800;color:#0d5b47;background:#E3F4EE;border-radius:999px;padding:1px 8px;}
@@ -307,6 +308,22 @@
   .bl-grp-push>span:first-child{display:inline-flex;align-items:center;gap:4px;font-weight:700;} .bl-grp-push b{color:#1d9e75;} .bl-grp-push .bl-lc-sub{align-self:flex-start;}
   .bl-lc-sub{margin-top:4px;border:1px solid #9FD9DF;background:#fff;color:#0B6E78;font:inherit;font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;} .bl-lc-sub:hover{background:#F2FAFB;}
   .bl-tsum{margin:6px 2px 0;font-size:11.5px;font-weight:700;color:#5C7377;} .bl-tsum.ok{color:#1d9e75;} .bl-tsum.ng{color:#C2410C;}
+  /* 全体像の流れ図（2026-12-09 福井さん「文章じゃなく図で」「かけるリストから見たい」）：生リード → 統合リード → かけるリスト。かけるリストを太枠で目立たせる */
+  .bl-fig{display:flex;align-items:center;flex-wrap:wrap;gap:8px 4px;margin:12px 0 2px;padding:12px;border:1px solid #DDEFF2;border-radius:14px;background:#FAFDFC;}
+  .bl-fig .st{display:flex;flex-direction:column;gap:2px;min-width:112px;padding:8px 12px;border-radius:12px;background:#fff;border:1px solid #DDEFF2;}
+  .bl-fig .st>small{font-size:11px;font-weight:800;color:#5C7377;} .bl-fig .st b{font-size:19px;color:#0F3D44;line-height:1.2;} .bl-fig .st b small{font-size:11px;margin-left:2px;color:#5C7377;}
+  .bl-fig .st.hero{flex:1 1 220px;max-width:420px;border:2px solid #1d9e75;background:linear-gradient(160deg,#F1FAF6,#fff);} .bl-fig .st.hero>small{color:#0d5b47;} .bl-fig .st.hero b{font-size:24px;color:#0d5b47;}
+  .bl-fig .ar{display:flex;flex-direction:column;align-items:center;color:#5DCAA5;min-width:62px;} .bl-fig .ar small{font-size:10.5px;font-weight:700;color:#5C7377;white-space:nowrap;}
+  .bl-fig .bar{display:flex;width:100%;height:8px;border-radius:999px;overflow:hidden;background:#EEF5F3;margin-top:4px;} .bl-fig .bar i{display:block;height:100%;}
+  .bl-fig .lg{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:10.5px;font-weight:700;color:#3F5559;} .bl-fig .lg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:0;}
+  .bl-fig i.nurture{background:#1d9e75;} .bl-fig i.other{background:#9FB8BC;} .bl-fig i.recycle{background:#D9A35B;} .bl-fig i.archive{background:#C9D3D5;}
+  /* かけるリストの外で数えたステージ（リサイクル・アーカイブ）：点線で「中ではない」と分かるように */
+  .bl-lc.stg.out{border-style:dashed;background:#FAFBFB;} .bl-lc.stg .bl-out{align-self:flex-start;font-size:10.5px;font-weight:800;color:#5C7377;background:#EEF2F3;border-radius:999px;padding:1px 8px;}
+  .bl-lc.uni.call{border-width:2px;border-color:#1d9e75;}
+  /* 畳んだ欄（取り込み・統合リード・温度）：必須でないものは普段隠す */
+  .bl-more{margin-top:16px;border-top:1px solid #DDEFF2;padding-top:4px;} .bl-more>summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:#0B6E78;padding:8px 2px;} .bl-more>summary::-webkit-details-marker{display:none;}
+  .bl-more>summary::before{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;} .bl-more[open]>summary::before{transform:rotate(45deg);} .bl-more>summary:hover{color:#0d5b47;}
+  @media (max-width:640px){ .bl-fig .ar{min-width:40px;} .bl-fig .st{min-width:96px;} }
   /* 切り口で見る（public/mccuts.js） */
   .ct-bar{position:sticky;top:0;z-index:5;background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin:10px 0;box-shadow:0 2px 8px rgba(13,91,71,.05);}
   .ct-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;} .ct-big{font-size:22px;font-weight:800;color:#0d5b47;} .ct-big small{font-size:12px;margin-left:2px;color:#5C7377;} .ct-apo{color:#C2410C;}
