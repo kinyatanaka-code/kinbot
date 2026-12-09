@@ -2875,7 +2875,7 @@ function kxPubCard(x, tab, urg) {
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
     ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}${kxDelivBtn(x)}</div>` : `<div class="pl-ugl">${kxDelivBtn(x)}</div>`}
-${urg ? kxPubStall(x) : ""}
+${urg ? kxPubStall(x) : ""}${tab === "has" ? kxPubTouch(x) : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
     <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
@@ -2952,6 +2952,31 @@ function kxPubStall(x) {
 //   やばさは人が決める（「やばさはこっちが判断。ユーザーのドラッグアンドドロップみたいに。発生済み未掲載の中でも緊急度高いものから A・B・C」）。
 //   発生済み＝納品が済んで売上が立っている会社（kinXs の「納品済み」）で、未掲載の印を付けた会社。未発生＝まだ納品が済んでいなくて掲載先も無い会社。
 //   発生済みのカードをつかんで A・B・C・未ランクの段に落とすと、その会社の緊急度（info.pub_rank）が変わる。カードの「納品から○日」は目安の文字だけ
+//   掲載先ありのカードの「最終接点」の行。60日を超えたら赤（2026-12-09 田中さん「接点が2か月くらいとれてないユーザーをわかりやすく」）
+function kxPubTouch(x) {
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const cold = !x.lastReach || x.sinceReach > 60;
+  const t = x.lastReach ? `${md(new Date(Date.parse(x.lastReach) + 9 * 3600000).toISOString())}（${x.sinceReach}日前）` : "不明";
+  return `<div class="pl-touch${cold ? " bad" : ""}"><span class="k">最終接点</span><b>${esc(t)}</b>${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}${cold ? '<span class="pl-cold">2か月以上なし</span>' : ""}</div>`;
+}
+// 掲載先ありも未掲載と同じ形に（2026-12-09 田中さん「掲載有も未掲載みたいな感じで、接点が2か月くらいとれてないユーザーをわかりやすくしてほしい」）：
+//   上に「今日やること」（ネクストが今日・過ぎている）、まん中に「接点が2か月以上ない」（長い順・赤）、下に「2か月以内に接点あり」
+function plHasHtml(list) {
+  const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
+  const isCold = (x) => !x.lastReach || x.sinceReach > 60;
+  const cold = list.filter(isCold).sort((a, b) => (b.lastReach ? b.sinceReach : 99999) - (a.lastReach ? a.sinceReach : 99999) || String(a.name).localeCompare(String(b.name), "ja"));
+  const warm = list.filter((x) => !isCold(x));
+  const todo = list.filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)));
+  const lateN = todo.filter((x) => x.naDue < td).length;
+  const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
+    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h"><b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.naSum && x.naSumOf === x.na ? x.naSum : x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
+  const sec = (title, n, sub, arr, cls) => `<section class="pl-col pl-hsec${cls}"><div class="pl-sec">${title}<span class="pl-sec-n">${n}社</span><span class="pl-sec-s">${sub}</span></div>
+    <div class="pl-hgrid">${arr.map((x) => kxPubCard(x, "has")).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>`;
+  return `<div class="pl-cards pl-one">${todayHtml}
+    ${sec('<b class="pl-cold-h">接点が2か月以上ない</b>', cold.length, "最後の接点（電話・メール・商談）から60日を超えた会社と、接点が分からない会社。長い順", cold, " cold")}
+    ${sec("<b>2か月以内に接点あり</b>", warm.length, "", warm, "")}</div>`;
+}
 const PL_RANKS = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]];
 function plNoplHtml(list, mode) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
@@ -3042,7 +3067,7 @@ async function renderPub() {
       ${chs.length ? `<select class="kx-in" data-pch style="width:auto"><option value="">販売区分：すべて</option>${chs.map((c) => `<option ${st.ch === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}
       <label class="pl-q" title="会社名・掲載先・担当で探す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input data-pq placeholder="会社名・掲載先・担当" value="${esc(st.q)}" aria-label="会社名・掲載先・担当で探す" /></label><button type="button" class="pl-xl" data-pxl title="いま出している会社を、Excel で開ける表（CSV）で書き出します"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>Excel で書き出す</button><button type="button" class="pl-xl" data-psync title="納品一覧（DOC_アチコチバース（年間））の M列（納品日）をいま読み直します。ふだんは1時間ごとに自動で読み直しています"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>納品一覧を読み直す</button></div>
       ${tilesMode ? tilesHtml() : st.tab === "has" && cntList.length ? `<div class="pl-ptabs" role="tablist"><button type="button" class="pl-ptab ${!st.pl ? "on" : ""}" data-psel="">すべて<b>${has.length}</b></button>${cntList.map(([k, n]) => `<button type="button" class="pl-ptab ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す">${PIN}<span>${esc(k)}</span><b>${n}</b></button>`).join("")}</div>` : cntList.length && st.tab === "all" ? `<div class="pl-stat"><span class="pl-stat-h">掲載先ごとの社数</span>${cntList.map(([k, n]) => `<button type="button" class="pl-sc ${st.pl === k ? "on" : ""}" data-psel="${esc(k)}" title="${esc(k)} に載せている会社だけを出す"><span>${esc(k)}</span><b>${n}</b>社</button>`).join("")}${st.pl ? `<button type="button" class="pl-sc-clr" data-psel="">しぼりこみを外す</button>` : ""}</div>` : ""}
-      ${tilesMode ? "" : (st.tab === "nopl" || st.tab === "onb") && list.length ? plNoplHtml(list, st.tab) : `<div class="pl-cards">${list.length ? list.map((x) => kxPubCard(x, st.tab)).join("") : `<div class="kx-empty" style="grid-column:1/-1">${st.tab === "has" ? "まだ掲載先が入っている会社はありません。会社の詳しい画面の「掲載先」で入れてください" : st.tab === "nopl" ? "未掲載にした会社はありません。「掲載済みで未記入」のカードの［未掲載にする］で入ります" : "当てはまる会社はありません"}</div>`}</div>`}`;
+      ${tilesMode ? "" : (st.tab === "nopl" || st.tab === "onb") && list.length ? plNoplHtml(list, st.tab) : st.tab === "has" && list.length ? plHasHtml(list) : `<div class="pl-cards">${list.length ? list.map((x) => kxPubCard(x, st.tab)).join("") : `<div class="kx-empty" style="grid-column:1/-1">${st.tab === "has" ? "まだ掲載先が入っている会社はありません。会社の詳しい画面の「掲載先」で入れてください" : st.tab === "nopl" ? "未掲載にした会社はありません。「掲載済みで未記入」のカードの［未掲載にする］で入ります" : "当てはまる会社はありません"}</div>`}</div>`}`;
     box.querySelectorAll("[data-pt]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.pt; st.pl = ""; st.top = 0; draw(); }));
     const ch = box.querySelector("[data-pch]"); if (ch) ch.addEventListener("change", () => { st.ch = ch.value; st.top = 0; draw(); });
     //   納品一覧の M列をいま読み直す（2026-12-04 田中さん。ふだんは1時間ごと）

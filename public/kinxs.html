@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261209c" />
+    <link rel="stylesheet" href="style.css?v=20261209d" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1592,6 +1592,14 @@
   .pl-cards.pl-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
   @media (max-width:860px){.pl-cards.pl-split{grid-template-columns:1fr}}
   .pl-col{display:flex;flex-direction:column;gap:10px;min-width:0}
+  /* 掲載先あり：接点が2か月以上ない会社を上に・赤で（2026-12-09 田中さん） */
+  .pl-hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:8px 0 14px}
+  .pl-hsec.cold .pl-card{border-color:#f3c2bd;box-shadow:0 0 0 1px #fbe3e0 inset}
+  .pl-cold-h{color:#b42318 !important}
+  .pl-touch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:#5f736c;margin-top:-4px}
+  .pl-touch .k{color:#8aa096}.pl-touch b{font-weight:700;color:#3d544b}
+  .pl-touch.bad b{color:#b42318}
+  .pl-cold{margin-left:auto;font-size:10.5px;font-weight:700;color:#b42318;background:#fdecec;border-radius:999px;padding:1px 8px}
   .pl-cards.pl-one{display:block}.pl-one .pl-lane-b{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
   .pl-lane{background:#f7faf8;border:1px solid #e3ece7;border-radius:14px;padding:8px}
   .pl-lane.over{background:#E1F5EE;border-color:#1d9e75}
@@ -1918,8 +1926,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261209c" defer></script>
-    <script src="kinxs.js?v=20261209c"></script>
+    <script src="kbchat.js?v=20261209d" defer></script>
+    <script src="kinxs.js?v=20261209d"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
