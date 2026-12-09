@@ -1168,7 +1168,7 @@
   //   アプローチ禁止・窓口一本化は受付でも担当者でも言われるので、担当者と話しているときは person: に付け替えて出す
   function resList() {
     const R = S.meta.reach, pp = phase() === "person";
-    return REACH_KEYS.filter(([k]) => !pp || k.startsWith("person:") || BOTH_REACH.has(k.split(":")[1]))
+    return REACH_KEYS.filter(([k]) => !pp || k.startsWith("person:") || BOTH_REACH.has(k.split(":")[1]) || k === "none:redial")
       .map(([k0, sub, cls]) => { const o = k0.split(":")[1]; const r = pp && BOTH_REACH.has(o) ? "person" : k0.split(":")[0]; const k = `${r}:${o}`; return { k, label: (R[r] && R[r].outcomes[o]) || o, sub, cls }; });
   }
   function whenChoices() {
@@ -1190,7 +1190,9 @@
     ["person:follow", ""], ["none:invalid", "押すと記録して次へ", "bad"], ["none:no_answer", "押すと記録して次へ（自動で掛け直し）"], ["gate:inquiry", "HP のフォームから送る"],
     ["person:doc_send", "メールで資料を送る"], ["none:closed", "営業時間を残して記録（ほかの時間に掛け直し）"],
     // 2026-11-27 福井さん：アプローチ禁止・窓口一本化。選ぶと禁止申請のボタンが出る（フォームの「禁止の種類」を合わせて開く）。どちらもお断りと同じく終わり
-    ["gate:ban", "禁止申請を送って記録", "bad"], ["gate:single", "禁止申請（窓口一本化）を送って記録", "bad"]];
+    ["gate:ban", "禁止申請を送って記録", "bad"], ["gate:single", "禁止申請（窓口一本化）を送って記録", "bad"],
+    // 2026-12-09 福井さん：再架電＝記録しても次の会社へ進まず、この会社の画面にとどまる（切れた・別の番号ですぐかけ直すとき）。担当者と話しているときも出す
+    ["none:redial", "記録して、この会社にとどまる"]];
   const BOTH_REACH = new Set(["ban", "single"]);
   function ready() {
     const f = S.f; if (!f.outcome) return false;
@@ -1216,6 +1218,7 @@
   }
   function nextText() {
     const f = S.f;
+    if (f.outcome === "redial") return "記録しても<b>次の会社へ進まず</b>、この会社のまま、もう一度かけられます";
     if (f.nextAt) return `次は <b>${esc(tm(f.nextAt))}</b> に掛け直し（${esc(f.nextLabel || "選んだ時刻")}）`;
     if (f.outcome === "closed") return "営業時間外です。掛け直す時刻を、下の欄に入れてください";
     if (AUTO.has(f.outcome) && !f.noRetry) {
@@ -1377,13 +1380,13 @@
         ${f.outcome === "ban" || f.outcome === "single" ? `<div class="mcc-next">${f.banSent ? `チームの社員にアポ禁の申請依頼を<b>送りました</b>。` : `まだ社員に申請依頼を出していません。<button class="mcc-chip" id="mccBanNow" style="color:#b42318" title="先方に「もう連絡しないで」と言われたとき：チームの社員にアポ禁の申請を依頼する（承認されるまでは今までどおりかけられる。二重に送らないよう、送った後はこの表示になる）">${ICO.ban}社員に申請依頼</button>`}</div>` : ""}
         ${f.outcome === "inquiry" ? `<div class="mcc-next">${f.formSent ? `問い合わせフォームから<b>${esc(f.formSent)}</b>。` : "問い合わせフォームからは、まだ送っていません。"}<button class="mcc-chip" id="mccFormNow">${f.formSent ? "もう一度開く" : "フォームから送る"}</button></div>` : ""}
         ${f.step === "ready" ? `<div class="mcc-next" id="mccNextTx"><span id="mccNextMsg">${nextText()}</span>${AUTO.has(f.outcome) && f.outcome !== "closed" && !f.noRetry && f.gate.hours ? ` <button class="mcc-chip" id="mccNoRetry" ${f.nextAt ? "hidden" : ""}>掛け直しをやめる</button>` : ""}</div>
-          ${f.outcome !== "callback_req" && f.outcome !== "closed" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
-          ${f.outcome !== "apo" ? whenManualHtml(f) : ""}` : ""}
+          ${f.outcome !== "callback_req" && f.outcome !== "closed" && f.outcome !== "redial" ? `<div class="mcc-chips">${laterChips().map(([l, dd]) => `<button class="mcc-chip" data-later="${dd.toISOString()}" data-ll="${esc(l)}" aria-pressed="${f.nextAt === dd.toISOString()}">${esc(l)}</button>`).join("")}${f.nextAt ? `<button class="mcc-chip" data-later="">時刻を外す</button>` : ""}</div>` : ""}
+          ${f.outcome !== "apo" && f.outcome !== "redial" ? whenManualHtml(f) : ""}` : ""}
         ${P === "person" ? "" : '<div id="mccMemoSlot"></div>'}
         ${P === "person" ? '<div id="mccAsk"></div>' : ""}
         ${f.reach === "person" && f.outcome ? impInHtml() : ""}
         <div id="mccFill"></div>
-        <div class="mcc-foot"><button class="mcc-btn primary big" id="mccRec" ${ready() ? "" : "disabled"} aria-keyshortcuts="Enter">記録して次へ<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">Enter</span></button>
+        <div class="mcc-foot"><button class="mcc-btn primary big" id="mccRec" ${ready() ? "" : "disabled"} aria-keyshortcuts="Enter">${f.outcome === "redial" ? "記録してこの会社にとどまる" : "記録して次へ"}<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">Enter</span></button>
           <span class="hint" id="mccHint">${footHint()}</span></div>
       </div>`;
     if (P === "person") {
@@ -2518,7 +2521,7 @@
     const f = S.f; const L = S.d.lead; const company = L.company;
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
     const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null,
-      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
+      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",
       // 担当者の印象（担当者と話せたときだけ・任意。押していなければ送らない）
@@ -2542,6 +2545,8 @@
       setTimeout(loadStats, 8000);   // SF への書き込みは記録のあとで行うので、少し待って書けたかを確かめ直す
       // 次の会社を開いたあとも、記録のたびに読み直す（今日かけるリストの「残り」をすぐ減らすため。
       //   前は順番が5件を切るまで読み直さず、数字が古いままだった。2026-11-25 福井さん）
+      // 再架電は次の会社へ進まず、同じ会社を開き直して、もう一度「かける」を押せるようにする。コールモードでも自動ではかけない（押す人が番号を選び直せるように）
+      if (f.outcome === "redial") { S.cache.delete(L.id); await open(L.id); loadQueue(false); return; }
       const n = nextItem(); if (n) { await open(n.id); loadQueue(false); } else { S.d = null; await loadQueue(true); }
       cm("next", n ? n.id : 0, oneTap === true);   // コールモード中なら、開いた会社へ自動で発信（オフなら何もしない）
     } catch (e) { S.busy = false; setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}` }]); }
