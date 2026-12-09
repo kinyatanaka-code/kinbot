@@ -50,6 +50,11 @@
   // MOCHICA は Zoom Phone で架電する決まりなので、いつも Zoom アプリで発信する
   // （kinbot の Zoom 連携の状態を読む API は、インターンのアカウントでは開けないため見ない）
   const callHref = (v) => `zoomphonecall://${digits(v)}`;
+  // その番号が、いま開いている会社の番号か（代表・リストの番号・追加の番号・担当者の番号のどれか）。
+  //   2026-12-09 重大事故：ヒワサキを開いているのに、発信ボタンがトナミ運輸の番号のままで、別の会社にかかった。
+  //   会社を開く処理が2つ重なり、遅れて返ってきた前の会社の番号が、次の会社の入力に書き込まれていた。
+  //   発信に使う番号は、必ずいま出ている会社の番号に限る（違えば使わない・かけない）
+  const ownPhone = (d, v) => { const n = digits(v); return !!(d && n.length >= 9 && (digits(d.lead && d.lead.phone) === n || (d.phones || []).some((p) => digits(p.number) === n))); };
   // コールモード（結果を入れたら次の会社に自動で発信。2026-12-05 福井さん）。中身は public/mccm.js。
   //   そのファイルが読めていなくても架電は今までどおり動くよう、無ければ何もしない呼び方にしておく
   const cm = (fn, ...a) => { const m = window.mcCallMode; return m && typeof m[fn] === "function" ? m[fn](...a) : undefined; };
@@ -96,10 +101,10 @@
     // コールモードに、この画面の中身を見る・「かける」を押すための入口を渡す（mccm.js はここを通してだけ画面に触る）
     cm("init", {
       lead: () => S.d, form: () => S.f, fresh: () => !!(S.d && S.fresh === S.d.lead.id), inbound: () => !!(S.d && isInbound(S.d.lead.id)),
-      phone: () => (S.d && S.f ? S.f.phone || (S.d.phones[0] && S.d.phones[0].number) || "" : ""),
+      phone: () => (S.d && S.f ? (S.f.phone && ownPhone(S.d, S.f.phone) ? S.f.phone : "") || (S.d.phones[0] && S.d.phones[0].number) || "" : ""),
       visible: () => !!visible(), callTab: () => S.tab === "call", emptyWhy: cmEmptyWhy, company: () => (S.d ? S.d.lead.company || "" : ""), toast,
       // 自動の発信も、いまの「かける」ボタンを押すのと同じ道を通す（発信の印・間隔の計測・二重に押さない守りがそのまま効く）
-      dial: () => { const a = $("mccDial"); if (!a || !S.f || S.f.dialed) return false; S.f.cmAuto = true; a.click(); return true; },
+      dial: () => { const a = $("mccDial"); if (!a || !S.f || S.f.dialed || !S.d || String(a.dataset.lead) !== String(S.d.lead.id)) return false; S.f.cmAuto = true; a.click(); return true; },
       redraw: () => { if (S.d && S.f) drawCenter(); else cm("paintSlot"); },
     });
     // 「メールシーケンス」のボタンと窓は外した（2026-12-06 オーナー決定「使われない機能の引き算」。11/27〜12/5 に一度も押されなかった）。
@@ -320,17 +325,23 @@
     // 会社を開き直すたびに、動いている自動発信のカウントダウンは捨てる（別の会社にかけないように）。
     //   S.fresh は「この会社を最新で読み終えた」印。読み終える前・読めなかったときは、自動ではかけない
     cm("opened"); S.fresh = 0;
+    // 何回目に開いたかの印。読み終えたときに、もっと後で別の会社を開いていたら、この返事は捨てる
+    //   （2026-12-09 重大事故：前の会社の返事が遅れて届き、次の会社の画面に前の会社の番号を書き込んでいた）
+    const seq = S.openSeq = (S.openSeq || 0) + 1;
     if (callbackId) S.d = null;
     S.f = blankForm(); S.f.callbackId = callbackId; S.fill = null; S.f.memo = ls.get(memoKey(id)) || "";
     if (cached) { S.d = cached; drawAll(); }
     else { $("mccCenter").innerHTML = `<div class="mcc-empty">読み込んでいます…</div>`; }
     try {
       const d = await api(`/api/mccall/leads/${id}?lock=1${callbackId ? `&callbackId=${callbackId}` : ""}${S.inbound && S.inbound.leadId === id ? `&inbound=${S.inbound.id}` : ""}`); S.cache.delete(id);
+      if (seq !== S.openSeq) return;   // もう別の会社を開いている。古い返事で画面と入力を書き換えない
       if (S.d && S.d.lead.id === id && cached) { S.d = d; drawLeft(); drawRight(); drawNotices(); } else { S.d = d; drawAll(); }
-      S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; S.fresh = id;
+      // 読み終える前にもう発信していたら、かけた番号を記録に残すため上書きしない
+      if (!S.f.dialed) { S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; drawCenter(); }   // 発信ボタンを、読み終えた最新の番号で描き直す
+      S.fresh = id;
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
       loadAsk(id);
-    } catch (e) { setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
+    } catch (e) { if (seq !== S.openSeq) return; setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
   // 次の企業の中身を、今の通話中に読んでおく（ASUMO 案2：次の企業の準備を今の通話中に）
@@ -1311,6 +1322,8 @@
   function drawCenter() {
     const d = S.d; if (!d) return; const f = S.f; const L = d.lead;
     const cs = choicesFor(); const P = phase();
+    // 入力に残った番号が、いまの会社の番号でなければ捨てる（別の会社にかけないため。2026-12-09 重大事故）
+    if (f.phone && !ownPhone(d, f.phone)) f.phone = "";
     const ph = f.phone || (d.phones[0] && d.phones[0].number) || "";
     // 日程の候補は担当者につながった時点から出す（結果を選ぶ前から、空いている日を言えるように）。
     //   結果を「検討」などにしたあとも出したままにする（話の途中で「来週なら」と言われても、すぐ空きを答えられるように。2026-12-01 福井さん）
@@ -1334,7 +1347,7 @@
       ${P === "person" ? "" : `<div class="mcc-sum"><small>前回</small>${d.summary ? esc(d.lead && d.lead.next_why === "記録した人が決めた時刻" && d.lead.next_at ? String(d.summary).replace(/ → [^→]*に再架電$/, "") : d.summary) : d.blind ? "このリストは過去の履歴を伏せています（あなたの記録はまだありません）" : "この会社に kinbot から架電した記録はまだありません"}${nxSummaryHtml(d)}</div>`}
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
-        ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" aria-keyshortcuts="C" title="C で発信">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
+        ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" data-lead="${L.id}" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" data-lead="${L.id}" aria-keyshortcuts="C" title="C で発信">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
         ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Ctrl+Shift+E で切る（Zoom の電話を切るキー）。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る</button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S" title="S で飛ばす">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
         <button class="mcc-btn" id="mccDoc">${ICO.mail}資料を送る</button>
         <button class="mcc-btn" id="mccBook" title="空いている日時の URL をメールで送り、お客様に選んでもらう">${ICO.cal}日程調整を送る</button>
@@ -1400,10 +1413,14 @@
     $("mccRec").addEventListener("click", record);
     // 発信したら受付の段階へ。日程の候補もこの時点で裏で読んでおく（担当者につながったらすぐ出せるように）
     //   もう発信しているのに押されたとき（描き直す前の一瞬に、手の「かける」と自動の発信が重なったとき）は、2本目をかけない（2026-12-05 コールモード）
-    const dial = $("mccDial"); if (dial) dial.addEventListener("click", (e) => { if (S.f.dialed) { e.preventDefault(); return; } S.f.phone = ph; if (!S.f.dialed) { S.f.dialed = true; S.f.dialAt = Date.now(); S.f.cm = cm("mark", !!S.f.cmAuto); cm("dialed"); paceTick(); S.f.talkManual = null; loadSlots(); setTimeout(() => { drawCenter(); drawTalk(); drawWork(); }, 0); } });
+    //   押した瞬間に、ボタンの会社・番号が、いま出ている会社のものかを確かめる。違えば発信を止めて描き直す（2026-12-09 重大事故：別の会社にかかった）
+    const wrongCo = (a) => !S.d || !S.f || String(S.d.lead.id) !== String(a.dataset.lead) || !ownPhone(S.d, ph);
+    const stopWrong = (e) => { e.preventDefault(); e.stopImmediatePropagation(); toast("画面の切り替わり中だったので、発信を止めました。会社名と番号を確かめて、もう一度「かける」を押してください"); setTimeout(() => { drawLeft(); drawCenter(); }, 0); };
+    const dial = $("mccDial"); if (dial) dial.addEventListener("click", (e) => { if (wrongCo(dial)) { stopWrong(e); return; } if (S.f.dialed) { e.preventDefault(); return; } S.f.phone = ph; if (!S.f.dialed) { S.f.dialed = true; S.f.dialAt = Date.now(); S.f.cm = cm("mark", !!S.f.cmAuto); cm("dialed"); paceTick(); S.f.talkManual = null; loadSlots(); setTimeout(() => { drawCenter(); drawTalk(); drawWork(); }, 0); } });
     // 発信ずみの表示は、1回押しただけではかけない（話している最中にうっかり押すと、もう1本かかってしまったため）。
     // 1回目で「もう一度押すとかけ直します」に変え、4秒以内にもう一度押したときだけかけ直す。
     const redial = $("mccRedial"); if (redial) { let armT = 0; redial.addEventListener("click", (e) => {
+      if (wrongCo(redial)) { stopWrong(e); return; }
       if (redial.classList.contains("armed")) { clearTimeout(armT); redial.classList.remove("armed"); return; }
       e.preventDefault(); redial.classList.add("armed"); const lbl = redial.querySelector("span"), was = lbl.textContent;
       lbl.textContent = "切れていたら、もう一度押すとかけ直します";
