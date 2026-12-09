@@ -1144,7 +1144,7 @@ export function registerMcCall(app, deps) {
         const opps = recs.map((o) => {
           // 所有者は、商談に書かれた名前（owner_text__c）が人の名前ならそれ、SF の ID のようなら SF の所有者の名前にする（ID は人が読めない）
           const who = !looksSfId(o.owner_text__c) && o.owner_text__c ? String(o.owner_text__c) : (o.Owner && o.Owner.Name) || "";
-          return { name: o.Name || "", stage: o.StageName || "", date: d10(o.appointment__c || o.CreatedDate), close: d10(o.order_date__c || o.CloseDate),
+          return { id: o.Id || "", name: o.Name || "", stage: o.StageName || "", date: d10(o.appointment__c || o.CreatedDate), close: d10(o.order_date__c || o.CloseDate),
             lost: [o.Loss_Reason__c, o.Loss_Reason1__c].filter(Boolean).join("／"), detail: String(o.order_reason_detail__c || "").replace(/\s+/g, " ").slice(0, 200), owner: who, biz: biz(who) };
         });
         return { leadOwner: (L.Owner && L.Owner.Name) || "", opps };
@@ -1153,6 +1153,32 @@ export function registerMcCall(app, deps) {
       _pastOpps.set(sfId, { at: Date.now(), v }); if (_pastOpps.size > 500) _pastOpps.delete(_pastOpps.keys().next().value);
       return v;
     } catch (e) { console.error("[mccall] 過去の商談（当時の担当）を読めませんでした", e.message); return null; }
+  }
+  // 過去の商談で「そのとき打ち合わせした先方（企業側）の担当者」（2026-12-09 福井さん「過去失注の時の、その時打ち合わせした企業の担当者名を表示」）。
+  //   「当時の担当」は当社側の所有者なので別もの。先方は SF の商談の「取引先責任者の役割」に入っている人で、主の担当者を先に並べる。
+  //   BALES 経由（保存済みの商談）にも SF 経由にも同じように付けたいので、商談の ID だけ受け取って1回の問い合わせで読む。
+  //   10分覚える（空だった商談も覚えて、開くたびに読み直さない）。読めない・遅いときは何も付けず、画面は今までどおり開く
+  const _oppContacts = new Map();
+  async function sfOppContacts(req, oppIds) {
+    const ids = [...new Set((oppIds || []).map((x) => String(x || "").trim()).filter((x) => /^006[0-9A-Za-z]{12,15}$/.test(x)))].slice(0, 10);
+    const out = {}; const need = [];
+    for (const id of ids) { const c = _oppContacts.get(id); if (c && Date.now() - c.at < 600e3) out[id] = c.v; else need.push(id); }
+    if (!need.length) return out;
+    try {
+      const owner = await sfActor(req);
+      const q = sfQuery(owner, `SELECT OpportunityId, Contact.Name, Contact.Title, IsPrimary FROM OpportunityContactRole WHERE OpportunityId IN (${need.map((x) => `'${x}'`).join(",")}) ORDER BY IsPrimary DESC, CreatedDate ASC`);
+      const recs = (await Promise.race([q, new Promise((_, ng) => setTimeout(() => ng(new Error("SF の返事が遅い")), 4000))])).records || [];
+      const by = {};
+      for (const r of recs) {
+        const nm = String((r.Contact && r.Contact.Name) || "").replace(/\s+/g, " ").trim(); if (!nm) continue;
+        const a = by[r.OpportunityId] || (by[r.OpportunityId] = []);
+        if (a.length < 3 && !a.some((p) => p.name === nm)) a.push({ name: nm, title: String((r.Contact && r.Contact.Title) || "").trim() });
+      }
+      // SF が返す ID は15桁か18桁のどちらかなので、15桁で突き合わせる
+      for (const id of need) { const v = by[id] || by[Object.keys(by).find((k) => k.slice(0, 15) === id.slice(0, 15))] || []; out[id] = v; _oppContacts.set(id, { at: Date.now(), v }); }
+      if (_oppContacts.size > 1000) _oppContacts.delete(_oppContacts.keys().next().value);
+    } catch (e) { console.error("[mccall] 過去の商談の先方の担当者を読めませんでした", e.message); }
+    return out;
   }
   // 架電の内容（ヒアリング・受付で聞けたこと・断り理由・メモ）から埋める項目の候補。下書き（preview）と記録の両方で同じものを使う
   const fillCands = ({ hearing, gate, reason, outcome, memo }) => [...readInputs({ hearing, gate, reason, outcome }), ...readMemo(memo, { outcome })];
@@ -4208,6 +4234,14 @@ export function registerMcCall(app, deps) {
     const pastX = oppsP && !blind ? await oppsP : null;
     const pastSf = pastX && pastX.opps.length ? { lead: { owner: pastX.leadOwner }, opps: pastX.opps,
       sum: { n: pastX.opps.length, lastDate: pastX.opps[0].date, won: pastX.opps.some((o) => /受注/.test(o.stage) || /^0[6-8]/.test(o.stage)), lost: pastX.opps.some((o) => /失注/.test(o.stage)) } } : null;
+    // 画面に出す過去の商談。履歴を伏せるリストでは出さない。先方の担当者（そのとき打ち合わせした人）を商談ごとに付ける
+    //   （2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）
+    const sfOut = sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ id: o.id || "", name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "", biz: bizOf(o.owner) })) } : pastSf;
+    if (sfOut && Array.isArray(sfOut.opps) && sfOut.opps.length) {
+      const cm = await sfOppContacts(req, sfOut.opps.slice(0, 3).map((o) => o.id)).catch(() => ({}));   // 画面に出すのは新しい3件まで
+      // 10分の覚え（_pastOpps）と同じ入れ物を書き換えないよう、写しを作って付ける
+      sfOut.opps = sfOut.opps.map(({ id, ...o }) => ({ ...o, contacts: cm[id] || cm[Object.keys(cm).find((k) => id && k.slice(0, 15) === id.slice(0, 15))] || [] }));
+    }
     // 熱さ（激アツ・アツい）。手元の値を足すだけなので、AI もお金も使わない（mcheat.js）
     let heat = null; try { heat = heatOf({ lead, glance, logs, books: bmails, ban }); } catch (e) { console.error("[mcheat]", e.message); }
     // 会社の項目（従業員数・業種・所在地・採用人数・採用区分・電話の種類。どこで分かった値かも付ける。mcfacts.js）と、担当者の印象（mcimp.js）
@@ -4219,7 +4253,7 @@ export function registerMcCall(app, deps) {
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
       //   （2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）。履歴を伏せるリストでは出さない
-      sf: sf && sf.lead ? { lead: sf.lead, sum: sf.sum || null, opps: blind || !Array.isArray(sf.opps) ? [] : sf.opps.slice(0, 5).map((o) => ({ name: o.name || "", stage: o.stage || "", date: o.date || "", close: o.close || "", lost: o.lost || "", detail: o.detail || "", owner: o.owner || "", biz: bizOf(o.owner) })) } : pastSf, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
+      sf: sfOut, cross: lead.cross_id ? (await P().query(`SELECT from_name, reason, at FROM mc_cross_moves WHERE id=$1`, [lead.cross_id])).rows[0] || null : null });
   }));
   // 開いたまま次へ行かなかったときに順番へ戻す
   // 飛ばした記録を残して、開いていた印を外す（レポートの「飛ばした」に数える。2026-11-25 福井さん）。
