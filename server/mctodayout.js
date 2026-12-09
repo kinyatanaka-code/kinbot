@@ -31,7 +31,8 @@
 //   ・外した会社は消さない。担当・手持ち300件の数え方・補充は変えない（今日の分を選ぶときに外すだけ）。
 //   ・BALES の最終架電結果が「お断り」の会社は、今までどおり期間を問わず入れない（2026-11-23 田中さん。db.js bCanCall）。ここでは変えない。
 //   ・DB を読むだけ。AI・有料の API・SF は使わない。新しい定期処理も足さない（今日の分を作るときに一緒に判定する）。
-import { dbPool, setTodayOutRule, mcHoldPeek, listUsers } from "./db.js";
+import { dbPool, setTodayOutRule, mcHoldPeek, listUsers, approachKeys } from "./db.js";
+import { sfQueryAll } from "./salesforce.js";   // 「前回の結果がアポ獲得」の SF リードの一覧を読むだけ（1時間に1回まで）
 import { loadPeople } from "./mcpeople.js";
 import { queueOut } from "./mcicp.js";   // 「かける」が出さない会社（従業員99名以下・SF アーカイブ）の判定。「かける」と同じ関数を使う
 import { WHY_HUMAN } from "./mccadence.js";   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）
@@ -42,13 +43,50 @@ export const OUT_DAYS = 90;
 export const RECENT_DAYS = 7;
 export const TODAY_OUT_WHY = { reject: "担当者のお断り（90日以内）", gate: "受付での断り（90日以内）", later: "次にかける日が明日以降", when: "検討時期待ち",
   recent: `直近${RECENT_DAYS}日以内に活動あり（商談・架電など）`,
-  sfapo: "SF でアポ獲得済み（商談が進行中・受注）",
+  sfapo: "SF でアポ獲得済み（商談が進行中・受注／SF のリードの前回の結果がアポ獲得）",
   wait: "自動の掛け直しの時刻がまだ（時刻が来たら「かける」に出ます）",
   hide: "「かける」には出さない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）", ban: "アプローチ禁止（アポ禁）", done: "今日もうかけた（次の時刻なし）",
   out: "対象外（従業員99名以下・SF のリードがアーカイブ）" };
 //   アプローチ禁止の名簿で、SF の商談（進行中・受注）から入った行の理由の書き出し（server/index.js syncSfApproachBans の「SF商談あり（…）」）
 const SF_APO_RE = /^SF商談あり/;
 const GOOD = ["apo", "doc_send", "follow", "callback_req"];   // 断られたあとにこれがあれば、断られた会社にしない
+
+// ---- SF の Mochica リードで「前回の結果」がアポ獲得（コンバート前）の会社（2026-12-09 福井さん） ----
+//   なぜ要るか：アポが取れても、商談を立てる（コンバート）前はアポ禁の名簿（SF の商談から作る）に入らない。
+//   MOCHICALL のリードは夜に読み直す SF の控え（sfx）で分かるが、まだ MOCHICALL に入っていない BALES の行には SF の値が無いので、SF から一覧を読む。
+//   コンバート済みのリードは見ない：アポのあと失注した会社（過去失注・失注リサイクルでまたかける会社）まで外してしまうため。
+//   商談が進行中・受注の会社は、名簿の「SF商談あり」で外れる。
+//   SF を読むのは今日の分を作るときだけ、1時間に1回まで（件数は数百件）。読めないときは前の一覧のまま（初めから読めなければ外さない＝今までどおり）
+const SF_PREV_SOQL = "SELECT Id, Company, Phone, MobilePhone FROM Lead WHERE RecordType.Name = 'Mochica（リード）' AND IsConverted = false AND last_action_status__c LIKE '%アポ獲得%'";
+const SF_PREV_TTL = 60 * 60e3;
+let _sfPrev = { at: 0, ids: new Set(), keys: new Set(), n: 0 };
+const id15 = (v) => { const s = String(v || "").trim(); return /^00Q[0-9A-Za-z]{12,15}$/.test(s) ? s.slice(0, 15) : ""; };
+function sfPrevBuild(recs = []) {
+  const ids = new Set(), keys = new Set();
+  for (const r of recs) {
+    const id = id15(r.Id); if (id) ids.add(id);
+    for (const k of approachKeys(r.Phone, r.Company)) keys.add(k);
+    if (r.MobilePhone) for (const k of approachKeys(r.MobilePhone, "")) keys.add(k);
+  }
+  return { at: Date.now(), ids, keys, n: recs.length };
+}
+// 試験から一覧を差し込む（SF につながない試験のため）
+export function setSfPrevApoForTest(recs) { _sfPrev = { ...sfPrevBuild(recs), at: Date.now() + 365 * 86400e3 }; }
+async function sfPrevApo(sfOwner) {
+  if (_sfPrev.at && Date.now() - _sfPrev.at < SF_PREV_TTL) return _sfPrev;
+  const owner = sfOwner ? await sfOwner().catch(() => "") : "";
+  if (!owner) return _sfPrev;
+  try { _sfPrev = sfPrevBuild(await sfQueryAll(owner, SF_PREV_SOQL, 5000)); }
+  catch (e) { console.warn("[mcTodayOut] SF の「前回の結果がアポ獲得」のリードを読めませんでした（前の一覧のまま）", e.message); _sfPrev = { ..._sfPrev, at: Date.now() - SF_PREV_TTL + 10 * 60e3 }; }   // 失敗したら10分あけて読み直す
+  return _sfPrev;
+}
+//   1社（リードの ID・会社名・電話のどれか）が一覧に当たるか
+function sfPrevHit(P0, { leadId, company, phones = [] } = {}) {
+  if (!P0 || !P0.n) return false;
+  const id = id15(leadId); if (id && P0.ids.has(id)) return true;
+  for (const ph of phones.length ? phones : [""]) for (const k of approachKeys(ph, company)) if (P0.keys.has(k)) return true;
+  return false;
+}
 const ms = (v) => { if (v == null || v === "") return 0; const t = v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };
 
 // 1社の判定（DB を使わない関数。試験で決まりだけを確かめられるように）。
@@ -63,6 +101,9 @@ export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
   //   m.ban＝MOCHICALL のリードで当てた名簿の理由、it.ban＝BALES の行（まだ MOCHICALL に入っていない会社）の会社名・電話で当てた理由
   const bh = m.ban || it.ban;
   if (bh) return SF_APO_RE.test(String(bh)) ? "sfapo" : "ban";
+  //   SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も同じく外す（2026-12-09 福井さん「前回の結果が MOCHICA でアポ獲得の会社も外して」）。
+  //   m.sfprev＝MOCHICALL のリードの SF の控え（sfx）、it.sfprev＝SF の一覧（sfPrevApo）に会社名・電話・リードの ID で当たった
+  if (m.sfprev || it.sfprev) return "sfapo";
   if (m.hide) return "hide";
   if (m.done) return "done";
   if (m.qout) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
@@ -96,7 +137,7 @@ export function todayOutCount(map) {
 
 // db.js mcTodayHold が、今日の分を選ぶ前に呼ぶ。items＝[{ sk: "リストの印|行の印", cr, lc, nd }] → 入れない会社だけの Map（sk → 理由）
 //   whenHoldSql は mccall.js の式（「かける」と同じ決まりで判定するため、写さずに借りる）
-export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql, queueOutCols, banHitIds }) {
+export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql, queueOutCols, banHitIds, sfOwner }) {
   const P = () => dbPool();
   //   who＝{ listKey, col, val }：だれの今日の分を作っているか（db.js mcTodayHold が渡す。無ければ wait は判定しない＝今までどおり）
   setTodayOutRule(async (items = [], day = "", who = null) => {
@@ -112,6 +153,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
           ${queueOutCols ? queueOutCols("k") : "NULL AS emp_t, NULL AS emp_r, NULL AS st_sf, NULL AS st_b"},
           (${hid}) AS hide, (k.next_at IS NULL AND k.last_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')) AS done,
           k.next_at, k.next_why, k.last_at, k.assigned_to, (${whenHoldSql("k")}) AS whold,
+          (k.sfx IS NOT NULL AND NOT (k.sfx ? '_missing') AND COALESCE(k.sfx->>'last_action_status__c', '') ~ 'アポ獲得' AND COALESCE(k.sfx->>'IsConverted', 'false') <> 'true') AS sfprev,
           EXISTS (SELECT 1 FROM mc_call_lists tl WHERE tl.id = k.list_id AND tl.today_src AND NOT tl.closed) AS tl,
           ${one("= 'reject'")} AS rej, ${one("= 'blocked'")} AS blk, ${one(`IN (${GOOD.map((x) => `'${x}'`).join(",")})`)} AS pos
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
@@ -122,23 +164,31 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     }
     //   まだ MOCHICALL に入っていない BALES の行も、会社名・電話で名簿に当てる（2026-12-09 福井さん「SF でアポを取った企業が今日のかけさきに入っていた」）。
     //   前は MOCHICALL のリードがある行だけを名簿に当てていたので、BALES から今日の分に初めて入る会社は、SF で商談が立っていても（名簿に入っていても）通っていた
-    const bban = await balesBan(sks.filter((sk) => !mc.has(sk))).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
+    //   SF の前回の結果がアポ獲得のリード（MOCHICALL のリードは SF の控えに加えて、この一覧でも当てる。控えは夜にしか読み直さないため）
+    const P0 = await sfPrevApo(sfOwner).catch(() => null);
+    for (const r of mc.values()) if (!r.sfprev && sfPrevHit(P0, { leadId: r.sf_lead_id, company: r.company, phones: [r.phone, ...((r.info && r.info.phones) || []).map((p) => p && p.number), ...((r.info && r.info.contacts) || []).map((p) => p && p.phone)].filter(Boolean) })) r.sfprev = true;
+    const bban = await balesBan(sks.filter((sk) => !mc.has(sk)), P0).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿・SF の一覧に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社も今日の分に入れます）", e.message));
-    for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ban: b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
+    for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });
-  //   BALES の行（sk＝「リストの印|行の印」）→ アポ禁の名簿の理由。会社名・代表電話・担当者の電話で当てる（MOCHICALL のリードと同じ banHitIds）。
+  //   BALES の行（sk＝「リストの印|行の印」）→ { ban: アポ禁の名簿の理由, sfprev: SF の前回の結果がアポ獲得のリードに当たった }。
+  //   会社名・代表電話・担当者の電話で当てる（MOCHICALL のリードと同じ banHitIds）。sfprev は BALES の行に付いた SF のリードの ID でも当てる。
   //   行の印は最後の「|」のあと（リストの印に「|」が入っても切り分けられるように）
-  async function balesBan(sks) {
-    const out = new Map(); if (!banHitIds || !sks.length) return out;
+  async function balesBan(sks, P0) {
+    const out = new Map(); if ((!banHitIds && !(P0 && P0.n)) || !sks.length) return out;
     const lk = [], rk = [];
     for (const sk of sks) { const i = sk.lastIndexOf("|"); if (i > 0) { lk.push(sk.slice(0, i)); rk.push(sk.slice(i + 1)); } }
     for (let i = 0; i < lk.length; i += 2000) {
-      const rows = (await P().query(`SELECT b.list_key || '|' || b.row_key AS sk, b.data->>'companyName' AS company, b.data->>'companyTel1' AS phone, b.data->>'personalTel' AS tel2
+      const rows = (await P().query(`SELECT b.list_key || '|' || b.row_key AS sk, b.data->>'companyName' AS company, b.data->>'companyTel1' AS phone, b.data->>'personalTel' AS tel2,
+          COALESCE(NULLIF(b.sf->'lead'->>'id', ''), substring(b.data->>'sfRelatedLinkInfo.sfRelatedLinks.0.url' from '/Lead/(00Q[0-9A-Za-z]{12,15})')) AS lid
           FROM mochica_bales_rows b JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON b.list_key = x.lk AND b.row_key = x.rk`, [lk.slice(i, i + 2000), rk.slice(i, i + 2000)])).rows;
-      const hit = await banHitIds(rows.map((r) => ({ id: r.sk, company: r.company || "", phone: r.phone || "", info: r.tel2 ? { phones: [{ number: r.tel2 }] } : {} })));
-      for (const [k, v] of hit) out.set(k, v);
+      const hit = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.sk, company: r.company || "", phone: r.phone || "", info: r.tel2 ? { phones: [{ number: r.tel2 }] } : {} }))) : new Map();
+      for (const r of rows) {
+        const ban = hit.get(r.sk) || false, sfprev = sfPrevHit(P0, { leadId: r.lid, company: r.company, phones: [r.phone, r.tel2].filter(Boolean) });
+        if (ban || sfprev) out.set(r.sk, { ban, sfprev });
+      }
     }
     return out;
   }

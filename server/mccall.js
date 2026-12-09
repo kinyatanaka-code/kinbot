@@ -1897,7 +1897,7 @@ export function registerMcCall(app, deps) {
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
   registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
-  registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql: (t) => queueShownSql(t), queueOutCols: (t) => queueOutColsOf(t), banHitIds: (rows) => banHitIds(rows) });
+  registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql: (t) => queueShownSql(t), queueOutCols: (t) => queueOutColsOf(t), banHitIds: (rows) => banHitIds(rows), sfOwner });
   registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf, internRoster, nameMap });
   registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
   // 見ている人（管理者か・インターンか）。過去の履歴を伏せるリストの決まり（mcblind.js）が読む

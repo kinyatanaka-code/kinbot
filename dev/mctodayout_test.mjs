@@ -123,6 +123,8 @@ await t("決まり：SF で商談が立った会社（名簿の理由「SF商談
   assert.equal(todayOutWhy({ ban: "SF：アポ禁" }, null, DAY, NOW), "ban");
   assert.equal(todayOutWhy({}, { ban: true }, DAY, NOW), "ban", "理由が分からない禁止は ban のまま");
   assert.equal(todayOutWhy({ ban: false }, null, DAY, NOW), "");
+  assert.equal(todayOutWhy({ sfprev: true }, null, DAY, NOW), "sfapo", "SF の前回の結果がアポ獲得（BALES の行）");
+  assert.equal(todayOutWhy({}, { sfprev: true }, DAY, NOW), "sfapo", "SF の前回の結果がアポ獲得（MOCHICALL のリード）");
 });
 await t("決まり：次にかける日が明日以降なら入れない。今日のうちの時刻・過ぎた時刻は入れる。検討時期待ちは入れない", () => {
   assert.equal(todayOutWhy({}, { next_at: new Date(day0 + 86400e3 + 60e3) }, DAY, NOW), "later");
@@ -250,6 +252,26 @@ await t("SF でアポを取った会社（商談が進行中）は、まだ MOCH
   assert.ok(info.today_out.sfapo >= 1 && info.today_out.ban >= 1, JSON.stringify(info.today_out));
   const j = await call(A, "GET", "/api/mccall/today-out");
   assert.ok(j.why.sfapo && j.total.sfapo >= 1, JSON.stringify(j.total));
+});
+
+await t("SF のリードの前回の結果がアポ獲得（コンバート前）の会社も入らない：BALES の行はリードの ID・会社名で、MOCHICALL のリードは SF の控えで（2026-12-09）", async () => {
+  // m113：BALES の行に付いた SF のリードの ID で当たる／m114：会社名（書き方違い）で当たる／m115：当たらない
+  await ins("m113", 0.88, { "sfRelatedLinkInfo.sfRelatedLinks.0.url": "https://x.my.salesforce.com/lightning/r/Lead/00QA9000003TES1MAC/view" });
+  await ins("m114", 0.87); await ins("m115", 0.86);
+  await rebuild();
+  let { keys } = await todayKeys();
+  assert.ok(["m113", "m114", "m115"].every((k) => keys.has(k)), "一覧が無ければ入る");
+  const { setSfPrevApoForTest } = await import(pathToFileURL(path.join(ROOT, "server", "mctodayout.js")).href);
+  setSfPrevApoForTest([{ Id: "00QA9000003TES1MAC", Company: "別名の会社", Phone: "" }, { Id: "00QA9000003TES2MAC", Company: "m114商事株式会社", Phone: "" }]);
+  // MOCHICALL のリード（m040）：SF の控えの前回の結果がアポ獲得。コンバート済み（m041）は外さない
+  await q(`UPDATE mc_call_leads SET sfx = $2 WHERE src_key = $1`, [sk("m040"), JSON.stringify({ last_action_status__c: "担当者接触：アポ獲得" })]);
+  await q(`UPDATE mc_call_leads SET sfx = $2 WHERE src_key = $1`, [sk("m041"), JSON.stringify({ last_action_status__c: "担当者接触：アポ獲得", IsConverted: true })]);
+  await rebuild();
+  let info; ({ keys, info } = await todayKeys());
+  for (const k of ["m113", "m114", "m040"]) assert.ok(!keys.has(k), `${k} は入らない`);
+  for (const k of ["m115", "m041"]) assert.ok(keys.has(k), `${k} は入る`);
+  assert.ok(info.today_out.sfapo >= 4, JSON.stringify(info.today_out));
+  setSfPrevApoForTest([]);
 });
 
 await t("重さ：判定は3000社でも一瞬。手持ち110件の今日の分の作り直しも数秒以内（PGlite は1本の流れなので止まった時間は広げて見る）", async () => {
