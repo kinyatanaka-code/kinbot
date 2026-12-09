@@ -37,7 +37,11 @@ import { queueOut } from "./mcicp.js";   // 「かける」が出さない会社
 import { WHY_HUMAN } from "./mccadence.js";   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）
 
 export const OUT_DAYS = 90;
+//   直近の活動で外す日数（2026-12-09 福井さん「商談も含めた最新の MOCHICA 活動履歴が直近あるものは今日かけるリストに表示されないように」）。
+//   「直近」の長さは決まっていなかったので、「直近架電したところは配らない」（2026-12-08）と同じ7日にした。変えるなら RECENT_DAYS だけ直す
+export const RECENT_DAYS = 7;
 export const TODAY_OUT_WHY = { reject: "担当者のお断り（90日以内）", gate: "受付での断り（90日以内）", later: "次にかける日が明日以降", when: "検討時期待ち",
+  recent: `直近${RECENT_DAYS}日以内に活動あり（商談・架電など）`,
   wait: "自動の掛け直しの時刻がまだ（時刻が来たら「かける」に出ます）",
   hide: "「かける」には出さない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）", ban: "アプローチ禁止（アポ禁）", done: "今日もうかけた（次の時刻なし）",
   out: "対象外（従業員99名以下・SF のリードがアーカイブ）" };
@@ -68,11 +72,18 @@ export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
   if (m.whold) return "when";
   //   自動の掛け直しで時刻がまだ（本人の担当で今日かけるリストにある会社だけ。人の約束・BALES の追いかけは入れる）（2026-12-07）
   if (m.mine && ms(m.next_at) > now && m.next_why !== WHY_HUMAN && !it.fu) return "wait";
+  //   直近の活動（2026-12-09）：BALES の最終活動（商談・メールなども入る）・BALES の最終架電・MOCHICALL の最終架電の、どれかが「今日より前の7日間」に入っている会社。
+  //   今日の活動は数えない（今日かけた会社は上の done が見る。今日の分を作り直したとき、本人の今日の架電で会社が消えないように）。
+  //   BALES の追いかけ（次回アクションの予定日が今日以前）は、人が決めた約束なので外さない
+  if (!it.fu) {
+    const to = day ? Date.parse(`${day}T00:00:00+09:00`) : now, from = to - RECENT_DAYS * 86400e3;
+    for (const t of [Number(it.la || 0), Number(it.lc || 0), ms(m.last_at)]) if (t >= from && t < to) return "recent";
+  }
   return "";
 }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {
-  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0, out: 0 };
+  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
   for (const w of map.values()) { c.n++; if (c[w] != null) c[w]++; }
   return c;
 }
@@ -128,13 +139,13 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   if (app && adminOnly) app.get("/api/mccall/today-out", adminOnly(async (req, res) => {
     const bm = await balesMain(); if (!bm) return res.status(404).json({ error: "リスト管理の主のリストがありません。先に BALES から取り込んでください" });
     const users = (await listUsers().catch(() => [])).filter((x) => x && x.email), seen = new Set(), members = [];
-    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0, out: 0 };
+    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
     let wait = 0;   // 自動の掛け直しの時刻がまだで入れない数（あとで出るので out とは別。2026-12-07）
     for (const p of await internRoster(users, await loadPeople())) {
       if (!p.email) continue;
       const owner = await todayOwnerOf(p.email, bm).catch(() => ""); if (!owner || seen.has(owner)) continue; seen.add(owner);
       const i = await mcHoldPeek(bm.listKey, bm.col, owner).catch((e) => ({ err: e.message }));
-      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0, out: 0 };
+      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
       for (const k of Object.keys(total)) total[k] += Number(o[k] || 0);
       const w = i ? Number(i.today_wait || 0) : 0; wait += w;
       members.push({ name: owner, hold: i ? Number(i.hold || 0) : 0, today: i ? Number(i.n || 0) : 0, out: o, wait: w, ...(i && i.err ? { error: i.err } : {}) });

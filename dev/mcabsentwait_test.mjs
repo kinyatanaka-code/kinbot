@@ -177,7 +177,7 @@ await t("①③ 作り直し：自動の掛け直しの時刻がまだの会社�
   for (const k of ["m002", "m003", "m005", "m006"]) assert.ok(keys.has(k), `${k} は入る`);
   assert.equal(keys.size, 100, "空いた枠は手持ちの次の会社が埋める"); assert.ok(keys.has("m101") && keys.has("m102"));
   assert.equal(info.today_wait, 2);
-  assert.deepEqual(info.today_out, { n: 0, reject: 0, gate: 0, later: 0, when: 0, hide: 0, ban: 0, done: 0 }, "今日かけても仕方のない会社（today_out）とは別に数える");
+  assert.deepEqual(info.today_out, { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0 }, "今日かけても仕方のない会社（today_out）とは別に数える");
   assert.equal(info.pin, 1, "pin は BALES の追いかけ（m003）だけ。時刻がまだの m004 は pin で押し込まない");
   // 担当・手持ちは変えない（消さない）
   assert.equal(info.hold, 110);
