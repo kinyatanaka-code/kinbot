@@ -1224,7 +1224,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v })}`); } catch { return; }   // 出せなくても表はそのまま使える
     if (!el.isConnected || q !== word) return;
     const inTable = new Set((shown || []).map(coNorm).filter(Boolean));
-    const all = (j.items || []).filter((r) => !inTable.has(coNorm(r.company)));
+    // 表に出ている会社は重ねない。ただしアプ禁に当たっている会社は、外すボタンがここにしか無いので表にあっても出す（2026-12-09 福井さん「表示されない」）
+    const all = (j.items || []).filter((r) => !inTable.has(coNorm(r.company)) || (r.bans || []).length);
     if (!all.length) return;
     const it = all.slice(0, 10);
     const who = (r) => (r.owner === "other" ? `${r.ownerName || "ほかの人"}さんの担当` : r.owner === "mine" ? "あなたの担当" : "担当なし");
