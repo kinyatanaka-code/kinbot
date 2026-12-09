@@ -1290,7 +1290,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const inTable = new Set((shown || []).map(coNorm).filter(Boolean));
     // 表に出ている会社は重ねない。ただしアプ禁に当たっている会社は、外すボタンがここにしか無いので表にあっても出す（2026-12-09 福井さん「表示されない」）
     const all = (j.items || []).filter((r) => !inTable.has(coNorm(r.company)) || (r.bans || []).length);
-    if (!all.length) return;
+    if (!all.length) { el.innerHTML = ""; el.hidden = true; return; }   // 外したあとに検索し直して、出す会社が無くなったときは古い表示を消す
     const it = all.slice(0, 10);
     const who = (r) => (r.owner === "other" ? `${r.ownerName || "ほかの人"}さんの担当` : r.owner === "mine" ? "あなたの担当" : "担当なし");
     const st = (r) => (r.attempts ? `前回 ${r.outcome || "—"}` : "まだかけていない") + (r.done ? "・かけ終わり" : "");
@@ -1308,7 +1308,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       b.disabled = true; b.textContent = "外しています…";
       try {
         const r = await api(`/api/mccall/leads/${encodeURIComponent(b.dataset.cmban)}/ban-ok`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-        b.outerHTML = `<small style="color:#0d5b47;font-weight:700">${r.none ? "いまは当たっている禁止がありません" : "アプ禁から外しました（MOCHICALL の中だけ）"}</small>`;
+        b.outerHTML = `<small style="color:#0d5b47;font-weight:700">${r.none ? "いまは当たっている禁止がありません" : "アプ禁から外しました（MOCHICALL の中だけ）"}。確かめています…</small>`;
+        // 押したあとに検索し直す。赤字が残ったままだと外れたのか分からないので、本当に外れたかを画面で見せる（2026-12-09 福井さん「赤字が消えない」）
+        await cmHits(box, word, shown);
+        if (el.isConnected && el.querySelector("[data-cmban]")) el.insertAdjacentHTML("afterbegin", '<div style="color:#B4441F;font-weight:700;font-size:12px;margin:6px 0">外したはずですが、まだアプ禁が当たっています。別の禁止（電話・会社名・SF のリードのどれか）が残っているか、外した内容が反映されていません。下の赤字の「何で一致」を見てください。</div>');
       } catch (e) { alert(`外せませんでした：${e.message}`); b.disabled = false; b.textContent = "アプ禁ではない（外す）"; }
     }));
     // 管理者が担当を決める（2026-12-08 福井さん「リスト管理から検索すると所有者変更できない」）。表に行が無い会社なので、表の「割り振る」の代わりにここで付け替える
