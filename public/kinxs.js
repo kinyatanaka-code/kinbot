@@ -2873,6 +2873,7 @@ function kxPubCard(x, tab, urg) {
     <div class="pl-ch"><span class="pl-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}<b>${esc(ini)}</b></span>
       <button type="button" class="pl-co" data-pco="${esc(x.id)}" title="会社の詳しい画面を開く">${esc(x.name)}</button>
       ${pub ? `<span class="pl-pub" title="掲載日 ${esc(x.publishedOn)}">掲載 ${esc(pub)}</span>` : ""}
+      ${tab === "has" ? `<button type="button" class="pl-wb${x.pubWatch ? " on" : ""}" data-pwatch="${esc(x.id)}" title="${x.pubWatch ? "要注意から外す" : "要注意に入れる"}" aria-label="${x.pubWatch ? "要注意から外す" : "要注意に入れる"}"><svg width="15" height="15" viewBox="0 0 24 24" fill="${x.pubWatch ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4.5c3-2 6 1.5 9 0s4.5-.5 5 0V14c-.5-.5-2-1.5-5 0s-6-2-9 0"/></svg></button>` : ""}
       <button type="button" class="pl-edb" data-ped="${esc(x.id)}" title="掲載先を直す・足す" aria-label="掲載先を直す・足す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div>
     ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}${kxDelivBtn(x)}</div>` : `<div class="pl-ugl">${kxDelivBtn(x)}</div>`}
 ${urg ? kxPubStall(x) : ""}${tab === "has" ? kxPubTouch(x) : ""}
@@ -2975,7 +2976,13 @@ function plHasHtml(list) {
     <div class="pl-hgrid">${arr.map((x) => kxPubCard(x, "has")).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>`;
   //   今日やることは出さない（2026-12-09 田中さん「今日やることはいらないかも」）。未掲載・オンボーディング中には残す
   void todayHtml;
-  return `<div class="pl-cards pl-one">
+  //   要注意の枠（未掲載の「今日やること」と同じ形）。中身は手で入れる（カードの旗のボタン）（2026-12-09 田中さん「要注意の枠をつくって。手作業でいれれるように」）
+  const watch = (window.__plHasAll || list).filter((x) => x.pubWatch).sort((a, b) => String(b.pubWatchAt).localeCompare(String(a.pubWatchAt)));
+  const watchHtml = `<section class="plb-today-box pl-watch-box"><div class="plb-today-h"><b>要注意</b><span>${watch.length ? `${watch.length}社・手で入れた会社` : "カードの旗のボタンで、気になる会社をここに入れられます"}</span></div>
+    ${watch.length ? `<div class="plb-today-g">${watch.map((x) => `<div class="plb-tc pl-wc" data-ptodo="${esc(x.id)}" role="button" tabindex="0" title="押すとこの会社のカードへ"><span class="plb-tc-h"><b>${esc(x.name)}</b><button type="button" class="pl-wc-x" data-pwatch="${esc(x.id)}" title="要注意から外す" aria-label="要注意から外す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>
+      <span class="plb-tc-s"><span class="pl-wc-t${isCold(x) ? " bad" : ""}">最終接点 ${x.lastReach ? `${esc(md(new Date(Date.parse(x.lastReach) + 9 * 3600000).toISOString()))}（${x.sinceReach}日前）` : "不明"}</span></span>
+      <button type="button" class="pl-wc-m${x.pubWatchMemo ? "" : " empty"}" data-pwmemo="${esc(x.id)}" title="押すと理由を書けます">${x.pubWatchMemo ? esc(x.pubWatchMemo) : "＋ 理由を書く"}</button></div>`).join("")}</div>` : ""}</section>`;
+  return `<div class="pl-cards pl-one">${watchHtml}
     ${sec('<b class="pl-cold-h">接点が2か月以上ない</b>', cold.length, "最後の接点（電話・メール・商談）から60日を超えた会社と、接点が分からない会社。長い順", cold, " cold")}
     ${sec("<b>2か月以内に接点あり</b>", warm.length, "", warm, "")}</div>`;
 }
@@ -3053,6 +3060,7 @@ async function renderPub() {
       window.__plAll = list;
       if (st.gap && gapOf[st.gap]) list = list.filter(gapOf[st.gap]);
     }
+    if (st.tab === "has") window.__plHasAll = has;   // 要注意の枠は、掲載先のしぼりこみに関係なく全部出す（2026-12-09）
     if (!st.open) st.open = new Set();
     // 掲載先ありは、まず掲載先ごとの社数をカードで出す（2026-11-19 久野さん「掲載先ごとの社数をメインの画面にする」）。
     //   カードを押すと、その掲載先に載せている会社のカードになる。会社名で探しているときは、すぐ会社のカードを出す
@@ -3115,6 +3123,22 @@ async function renderPub() {
       const old = x.pubRank || ""; x.pubRank = rk; draw();   // 先に段を動かして、失敗したら戻す
       try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_rank: rk } }) }); if (window.kbToast) window.kbToast(`${x.name} を${rk ? `「${rk}」` : "未設定"}にしました`); }
       catch (err) { x.pubRank = old; draw(); alert(`変えられませんでした：${err.message}`); }
+    }));
+    //   要注意に入れる・外す（2026-12-09 田中さん）。入れるときに理由を聞く（空でもよい）
+    box.querySelectorAll("[data-pwatch]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation(); const id = b.dataset.pwatch, x = all.find((y) => y.id === id); if (!x) return;
+      const on = !x.pubWatch; let memo = x.pubWatchMemo || "";
+      if (on) { const m = window.prompt(`${x.name} を要注意に入れます。理由（空でもかまいません）`, memo); if (m === null) return; memo = m.trim().slice(0, 200); }
+      const old = { w: x.pubWatch, m: x.pubWatchMemo, a: x.pubWatchAt }; x.pubWatch = on; x.pubWatchMemo = on ? memo : ""; x.pubWatchAt = on ? new Date().toISOString() : ""; draw();
+      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: on ? { pub_watch: true, pub_watch_memo: memo } : { pub_watch: false } }) }); if (window.kbToast) window.kbToast(on ? `${x.name} を要注意に入れました` : `${x.name} を要注意から外しました`); }
+      catch (err) { x.pubWatch = old.w; x.pubWatchMemo = old.m; x.pubWatchAt = old.a; draw(); alert(`変えられませんでした：${err.message}`); }
+    }));
+    box.querySelectorAll("[data-pwmemo]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation(); const id = b.dataset.pwmemo, x = all.find((y) => y.id === id); if (!x) return;
+      const m = window.prompt(`${x.name} を要注意にしている理由`, x.pubWatchMemo || ""); if (m === null) return;
+      const old = x.pubWatchMemo; x.pubWatchMemo = m.trim().slice(0, 200); draw();
+      try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ info: { pub_watch_memo: x.pubWatchMemo } }) }); }
+      catch (err) { x.pubWatchMemo = old; draw(); alert(`書けませんでした：${err.message}`); }
     }));
     //   納品日（予定）を直す：押すと日付の欄に変わる。空にすると手で直した日を消して、納品一覧・kinXs の日に戻す（2026-12-04 田中さん）
     box.querySelectorAll("[data-pdeliv]").forEach((b) => b.addEventListener("click", (e) => {

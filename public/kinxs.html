@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261209e" />
+    <link rel="stylesheet" href="style.css?v=20261209f" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1599,6 +1599,14 @@
   .pl-touch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:#5f736c;margin-top:-4px}
   .pl-touch .k{color:#8aa096}.pl-touch b{font-weight:700;color:#3d544b}
   .pl-touch.bad b{color:#b42318}
+  /* 要注意の枠（手で入れる）・カードの旗（2026-12-09） */
+  .pl-wb{border:1px solid #E1EBE6;background:#fff;color:#8aa096;border-radius:8px;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+  .pl-wb:hover{color:#c77700;border-color:#f0d4a8}.pl-wb.on{color:#c0392b;border-color:#f3c2bd;background:#fdecec}
+  .pl-wc{cursor:pointer;text-align:left}.pl-wc .plb-tc-h{display:flex;align-items:flex-start;gap:6px}.pl-wc .plb-tc-h b{flex:1}
+  .pl-wc-x{border:none;background:transparent;color:#8aa096;cursor:pointer;padding:2px;border-radius:6px;flex:none}.pl-wc-x:hover{color:#c0392b;background:#fdecec}
+  .pl-wc-t{font-size:11.5px;color:#5f736c}.pl-wc-t.bad{color:#b42318;font-weight:700}
+  .pl-wc-m{display:block;width:100%;text-align:left;border:none;background:#f7faf9;border-radius:8px;padding:5px 8px;margin-top:4px;font-size:12px;color:#3d544b;cursor:pointer;font-family:inherit}
+  .pl-wc-m.empty{color:#1d9e75}.pl-wc-m:hover{background:#eef6f2}
   .pl-cold{margin-left:auto;font-size:10.5px;font-weight:700;color:#b42318;background:#fdecec;border-radius:999px;padding:1px 8px}
   .pl-cards.pl-one{display:block}.pl-one .pl-lane-b{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
   .pl-lane{background:#f7faf8;border:1px solid #e3ece7;border-radius:14px;padding:8px}
@@ -1926,8 +1934,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261209e" defer></script>
-    <script src="kinxs.js?v=20261209e"></script>
+    <script src="kbchat.js?v=20261209f" defer></script>
+    <script src="kinxs.js?v=20261209f"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
