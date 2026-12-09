@@ -634,7 +634,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const seenM = new Set(), onceM = (v) => { const kk = nz(v.v); if (seenM.has(kk)) return false; seenM.add(kk); return true; };
     const shown0 = (Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => nz(v.v) === nz(canon(nm))) || { v: canon(nm), n: 0 }) : vals).filter(onceM);
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
-    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">今日かけられる</span><span class="n" data-usable="${esc(v.v)}" title="この人の担当のうち、今日の分に入れられる会社の数です（アポ済み・お断り・断られて90日以内・直近7日に活動がある・飛ばした・次にかける日が先・検討時期待ちを除く）">…</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
+    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">今日かけられる</span><span class="n" data-usable="${esc(v.v)}" title="この人の担当のうち、今日の分に入れられる会社の数です（アポ済み・お断り・断られて90日以内・直近7日に活動がある・飛ばした・次にかける日が先・検討時期待ちを除く）">…</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span><span class="bl-lc-mode" data-bmm="${esc(v.v)}">過去の履歴：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
     // 没収（全員）：管理者だけに出す。押すと下見の窓（その中で確定する）
     const sza = root.querySelector("[data-seize-all]");
@@ -691,6 +691,36 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
           sh.querySelector("[data-cmsave]").addEventListener("click", async (ev) => {
             const on = (sh.querySelector("input[name=cmm]:checked") || {}).value === "on"; const btn = ev.currentTarget; btn.disabled = true;
             try { const r = await api("/api/mccall/callmode/member", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, on }) }); cm.map[email] = { on: r.on, by: r.by, at: r.at }; }
+            catch (er) { alert("保存できませんでした：" + er.message); btn.disabled = false; return; }
+            closeSheet(); show(); });
+        };
+        x.addEventListener("click", open); x.addEventListener("keydown", (e) => { if (e.key === "Enter") open(e); });
+      }
+    })();
+    // 過去の履歴を伏せる（2026-12-09 福井さん「小賀坂さんの MOCHICALL には架電履歴を出さない。kincall 準拠で」）。
+    //   コールモードと同じ形：だれでも見られ、変えられるのは架電の管理者だけ。伏せた人は、どのリストでも架電画面の「これまで」が自分の記録だけになる
+    (async () => {
+      const els = [...box.querySelectorAll("[data-bmm]")]; if (!els.length) return;
+      let bm; try { bm = await api("/api/mccall/blind/members"); } catch { els.forEach((x) => { x.textContent = ""; }); return; }
+      for (const x of els) {
+        if (!x.isConnected) return;
+        const nm = x.dataset.bmm, email = await repEmail(nm);
+        const info = () => bm.map[email] || { on: false };
+        const show = () => { x.textContent = `過去の履歴：${email ? (info().on ? "伏せる" : "見せる") : "—"}`; };
+        show();
+        if (!email) { x.title = "kinbot のアカウントが見つからないので、決められません（名前を kinbot の名前にそろえると決められます）"; continue; }
+        if (!bm.admin) { x.title = "架電画面で、ほかの人の過去の架電履歴を出すか（変えられるのは管理者だけ）"; continue; }
+        x.classList.add("on"); x.setAttribute("role", "button"); x.tabIndex = 0; x.title = "押すと、この人に過去の架電履歴を見せるか伏せるかを変えられます";
+        const open = (e) => { e.stopPropagation(); e.preventDefault();
+          const cur = info(); const byName = cur.by ? ((repsMemo || []).find((u) => String(u.email || "").toLowerCase() === cur.by) || {}).name || "管理者" : "";
+          const sh = sheet(`<h3 class="bl-sh-t">${esc(nm)} さんの過去の架電履歴</h3>
+            <p class="mc-note" style="line-height:1.8">「伏せる」にすると、この人の架電画面では、どのリストでも、ほかの人の架電・メモ・BALES や SF の過去のやりとり・録音が出なくなり、自分の記録だけが出ます（kincall の「履歴を見せないリスト」と同じ）。前回の結果と日時、受付で聞けた担当者名・直通は出ます。記録は消えず、「見せる」に戻せば元どおり出ます。</p>
+            <div class="bl-mpick"><label><input type="radio" name="bmm" value="off" ${cur.on ? "" : "checked"}><span style="white-space:nowrap">見せる</span><small>今までどおり、ほかの人の履歴も出す</small></label><label><input type="radio" name="bmm" value="on" ${cur.on ? "checked" : ""}><span style="white-space:nowrap">伏せる</span><small>自分の記録だけを出す</small></label></div>
+            ${byName ? `<p class="mc-note" style="margin-top:8px">最後に変えた人：${esc(byName)}（${esc(dt(cur.at))}）</p>` : ""}
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="mt-btn" data-bmsave>保存する</button></div>`);
+          sh.querySelector("[data-bmsave]").addEventListener("click", async (ev) => {
+            const on = (sh.querySelector("input[name=bmm]:checked") || {}).value === "on"; const btn = ev.currentTarget; btn.disabled = true;
+            try { const r = await api("/api/mccall/blind/member", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, on }) }); bm.map[email] = { on: r.on, by: r.by, at: r.at }; }
             catch (er) { alert("保存できませんでした：" + er.message); btn.disabled = false; return; }
             closeSheet(); show(); });
         };

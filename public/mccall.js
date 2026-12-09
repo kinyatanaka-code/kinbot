@@ -731,7 +731,9 @@
     const h = d.hist || {}; const NAME = { sf: "SF", zoom: "Zoom Phone", bales: "BALES", doc: "DOC", kinbot: "MOCHICA の別リスト" };
     const ng = Object.entries(h).filter(([, v]) => v && (!v.ok || v.err)).map(([k, v]) => `${NAME[k] || k}：${v.err || "読めませんでした"}`);
     // 過去の履歴を伏せるリストは、ほかの人の記録が無いのではなく伏せていると分かるように出す
-    const bl = d.blind ? '<p class="mcc-note">このリストは過去の架電履歴を伏せています。出ているのはあなたの記録だけです。</p>'
+    //   人ごとに伏せている人（2026-12-09・管理者がメンバー別で決める）には、リストではなく本人の設定だと分かるように出す
+    const bl = d.blindMe ? '<p class="mcc-note">過去の架電履歴は伏せる設定です。出ているのはあなたの記録だけです（前回の結果と日時は出ます）。</p>'
+      : d.blind ? '<p class="mcc-note">このリストは過去の架電履歴を伏せています。出ているのはあなたの記録だけです。</p>'
       : d.blindSeen ? '<p class="mcc-note">このリストは過去の架電履歴を伏せる設定です（伏せる相手ではないので、あなたには全部見えています）。</p>' : "";
     return bl + (ng.length ? `<div class="mcc-gl-warn">${ng.map(esc).join("<br>")}</div>` : "");
   }

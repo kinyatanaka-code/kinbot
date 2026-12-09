@@ -18,10 +18,13 @@ export async function ensureBlind(q) {
   // 伏せる相手（all＝全員・intern＝インターンだけ）。いまある伏せたリストは今までどおり全員に伏せる
   await q(`ALTER TABLE mc_call_lists ADD COLUMN IF NOT EXISTS hide_scope TEXT NOT NULL DEFAULT 'all'`);
 }
-// このリストの履歴を、この人に伏せるか。list：{ hide_history, hide_scope }／viewer：{ admin, intern }
+// このリストの履歴を、この人に伏せるか。list：{ hide_history, hide_scope }／viewer：{ admin, intern, person }
+//   person＝人ごとに「過去の履歴を伏せる」と決めた人（2026-12-09 福井さん「小賀坂さんの MOCHICALL には架電履歴を出さない。kincall 準拠で」）。
+//   リストの設定に関係なく、どのリストでも伏せる（伏せ方・見えるものはリストで伏せたときと同じ）。決めるのは管理者（mcprefs.js）
 export function blindOn(list, viewer = {}) {
-  if (!list || !list.hide_history) return false;
   if (viewer.admin) return false;
+  if (viewer.person) return true;
+  if (!list || !list.hide_history) return false;
   if (blindScope(list.hide_scope) === "intern") return !!viewer.intern;
   return true;
 }

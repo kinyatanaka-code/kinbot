@@ -79,7 +79,7 @@ import { registerMcListAna } from "./mclistana.js";   // リスト管理の「�
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
-import { registerMcPrefs } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
+import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
 import { registerMcOwnAudit } from "./mcownaudit.js";   // 担当の印（BALES の所有者・割り振り・追加・配った記録）の食い違いを数える（読み取り専用・管理者だけ・2026-12-09 福井さん）
 import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
@@ -1382,12 +1382,18 @@ export function registerMcCall(app, deps) {
   async function blindAttempts(rows, u, req = null) {
     const lids = [...new Set(rows.map((r) => r.list_id).filter(Boolean))];
     if (!lids.length) return;
-    const viewer = req ? await viewerOf(req) : { admin: false, intern: true };
-    const hid = new Set((await P().query(`SELECT id, hide_history, hide_scope FROM mc_call_lists WHERE id = ANY($1) AND hide_history`, [lids])).rows.filter((r) => blindOn(r, viewer)).map((r) => r.id));
+    const viewer = req ? await viewerOf(req) : { admin: false, intern: true, person: await blindPersonOf(u, P()).catch(() => false) };
+    const hid = new Set((await P().query(`SELECT id, hide_history, hide_scope FROM mc_call_lists WHERE id = ANY($1)${viewer.person ? "" : " AND hide_history"}`, [lids])).rows.filter((r) => blindOn(r, viewer)).map((r) => r.id));
     const hit = rows.filter((r) => hid.has(r.list_id));
     if (!hit.length) return;
     const n = new Map((await P().query(`SELECT lead_id, count(*) AS n FROM mc_call_logs WHERE lead_id = ANY($1) AND caller=$2 AND NOT undone GROUP BY lead_id`, [hit.map((r) => r.id), u])).rows.map((r) => [r.lead_id, +r.n]));
     for (const r of hit) r.attempts = n.get(r.id) || 0;
+    // 一覧に出す最後のメモも、自分の記録のメモにする（kincall の「最終コメントは空」と同じ。ほかの人のメモを出さないため。2026-12-09）
+    const mh = hit.filter((r) => "memo" in r);
+    if (mh.length) {
+      const mm = new Map((await P().query(`SELECT DISTINCT ON (lead_id) lead_id, memo FROM mc_call_logs WHERE lead_id = ANY($1) AND caller=$2 AND NOT undone ORDER BY lead_id, created_at DESC`, [mh.map((r) => r.id), u])).rows.map((r) => [r.lead_id, r.memo]));
+      for (const r of mh) r.memo = mm.get(r.id) || "";
+    }
   }
 
   // ---- リスト ----
@@ -1925,7 +1931,9 @@ export function registerMcCall(app, deps) {
   registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf, internRoster, nameMap });
   registerMcMedia(app, { adminOnly, guard }); startMediaJob();   // 新卒媒体の掲載（2026-11-30 福井さん）。中身は server/mcmedia.js
   // 見ている人（管理者か・インターンか）。過去の履歴を伏せるリストの決まり（mcblind.js）が読む
-  const viewerOf = async (req) => ({ admin: isAdmin(req), intern: isAdmin(req) ? false : await isMcIntern(me(req)).catch(() => true) });
+  //   person＝管理者が人ごとに「過去の履歴を伏せる」と決めた人（2026-12-09・mcprefs.js）。どのリストでも伏せる
+  const viewerOf = async (req) => ({ admin: isAdmin(req), intern: isAdmin(req) ? false : await isMcIntern(me(req)).catch(() => true),
+    person: isAdmin(req) ? false : await blindPersonOf(me(req), P()).catch(() => false) });
   registerMcRec(app, { guard, isAdmin, me, viewerOf });   // 過去の架電の録音と文字起こし（2026-11-29 福井さん）。中身は server/mcrec.js   // リードの流れ7段・段4〜6の設定・割り振り（2026-11-29 福井さん）
   // 第5段・第6段（2026-12-01 福井さん）：会社の項目のまとめ・営業時間・担当者の印象・アポの録音の一覧。どれも AI・有料の API を既定では呼ばない
   registerMcFacts(app, { adminOnly });
@@ -4281,7 +4289,7 @@ export function registerMcCall(app, deps) {
     const imp = await latestImp(id, { onlyBy: blind ? u : "" }).catch(() => null);
     if (imp) imp.who = names.get(imp.by) || imp.by;
     res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp,
-      timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, summary: oneLine(logs[0], lead.gate, names),
+      timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, blindMe: blind && !blindList.hide_history, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
       //   （2026-11-30 困ったボタン「今年の6月や9月にアポを取った企業が出る」→ 福井さん「過去失注は出したまま、失注理由を見やすい画面に」）。履歴を伏せるリストでは出さない
