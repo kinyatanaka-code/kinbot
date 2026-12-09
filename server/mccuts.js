@@ -491,6 +491,43 @@ function apoContributionReport(input) {
     windows: clean };
 }
 
+// 配る前の ICP の見立て（2026-12-09 福井さん「割り振りに ICP 条件（採用目標6名以上・従業員100名以上）を入れる」）：
+//   配る候補の会社ごとに ok（両方満たす）・ng（どちらかがはっきり外れる）・unk（外れはしないが分からない値がある）を返す。
+//   分からない会社（unk）は外さない（福井さん決定。調べが終わって値が入れば、ここは値を読むだけなのでそのまま効く）。
+//   読み方は配った会社の確かめ（auditRun）と同じ：採用人数は切り口「採用人数」と同じ式・聞いた数があればその数、従業員数は BALES・CSV の列→企業調査。
+//   重いので1回 120秒で切り、読めなかったときは何も外さない（空の Map）
+export async function icpVerdict(pairs, minH = 6, minE = 100) {
+  const out = new Map(); if (!pairs || !pairs.length) return out;
+  const hc = live().find((c) => c.k === "hires"); if (!hc) return out;
+  const HLO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21名以上": 21 };
+  const hiresOk = (r) => { if (r.hires_n > 0) return r.hires_n >= minH ? "ok" : "ng"; if (r.hires === "採用予定なし") return "ng"; const lo = HLO[r.hires]; return lo == null ? "unk" : lo >= minH ? "ok" : "ng"; };
+  const empOk = (r) => {
+    const t = String(r.emp_b || r.emp_r || "").normalize("NFKC").replace(/[〜~]/g, "～").replace(/[,，]/g, "");
+    if (!t || /不明|^-+$/.test(t)) return "unk";
+    const lo = t.match(/^(\d+)/); if (lo) return Number(lo[1]) >= minE ? "ok" : "ng";
+    const up = t.match(/～\s*(\d+)\s*人?未満/); if (up) return Number(up[1]) <= minE ? "ng" : "unk";
+    return "unk";
+  };
+  const cx = await P().connect();
+  try {
+    await cx.query("BEGIN"); await cx.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cx.query("SET LOCAL statement_timeout = '120s'");
+    for (let i = 0; i < pairs.length; i += 4000) {
+      const ch = pairs.slice(i, i + 4000);
+      const rows = (await cx.query(`SELECT u.a AS l, u.b AS k, COALESCE(NULLIF(br.data->>'numberOfEmployees', ''), NULLIF(br.data->>'従業員数', '')) AS emp_b, c.research->>'employees' AS emp_r, (${hc.sql}) AS hires,
+          NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')::int AS hires_n
+        FROM unnest($1::text[], $2::text[]) AS u(a, b)
+        JOIN mochica_bales_lists l ON l.list_key = u.a
+        JOIN mochica_bales_rows br ON br.list_key = u.a AND br.row_key = u.b AND br.run_at = l.run_at
+        LEFT JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = u.a || '|' || u.b
+        LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows;
+      for (const r of rows) { const h = hiresOk(r), e = empOk(r); out.set(`${r.l}\t${r.k}`, h === "ng" || e === "ng" ? "ng" : h === "ok" && e === "ok" ? "ok" : "unk"); }
+    }
+    await cx.query("COMMIT");
+  } catch (e) { await cx.query("ROLLBACK").catch(() => {}); console.warn("[mccuts] ICP の見立てを読めませんでした（何も外さずに配ります）", e.message); return new Map(); }
+  finally { cx.release(); }
+  return out;
+}
+
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
   app.get(APO_CONTRIBUTION_PATH, adminOnly(async (_req, res) => {
     res.set("Cache-Control", "no-store");

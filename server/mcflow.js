@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff,
+import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, HOLD_ENFORCE, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
 import { segOf } from "./mcseg.js";
@@ -266,7 +266,7 @@ async function rowsNow(pairs) {
     const ch = pairs.slice(i, i + 5000);
     out.push(...(await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name, r.assign_email, r.apo_p, r.data->>'companyName' AS cn, r.data->>'会社名' AS cn2, r.sf->'lead'->>'id' AS lid,
         (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band,
-        r.data->>'lastCalledAt' AS lca, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS ls, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS hot,
+        r.data->>'lastCalledAt' AS lca, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS ls, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS hot, (${BALES_PL.replace(/sf->/g, "r.sf->")}) AS pl,
         (SELECT max(c.last_at) FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') AS mla
       FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
       LEFT JOIN mc_flow_rows f ON f.list_key = r.list_key AND f.row_key = r.row_key
@@ -292,11 +292,21 @@ export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap
   const sorted = [...rows].sort((a, b) => pk(b) - pk(a) || (conn ? (b.cr ?? -1) - (a.cr ?? -1) : 0) || (b.icp ?? -1) - (a.icp ?? -1));
   const got = new Map(people.map((p) => [p.owner, []])), skip = { full: 0, owned: 0 };
   let i = 0, dir = 1;
+  const cnt = new Map(people.map((p) => [p.owner, { k: new Map() }]));
   for (const r of sorted) {
     const cand = people.filter((p) => ownerOk(r, p));
     if (!cand.length) { skip.owned++; continue; }
-    // 折り返しの順で、空きのある最初の人
+    // メンバーを選んで配るとき（conn）：リードソース×過去失注の件数を、人の間でそろえる（2026-12-09 福井さん「リードソースと過去失注が1人に偏らないように」）。
+    //   アポ確率の高い順に見ていき、その種類をいちばん少なく持っている人（同じなら全体の件数が少ない人 → 折り返しの順）に渡す
     let put = null;
+    if (conn) {
+      const key = `${r.ls || "-"}|${r.pl ? 1 : 0}`; let best = null, bi = -1;
+      people.forEach((p, pi) => { if (!cand.includes(p) || !(cap.get(p.owner) > 0)) return;
+        const c = cnt.get(p.owner), sc = [c.k.get(key) || 0, 0, got.get(p.owner).length, pi];
+        if (!best || sc[0] < best[0] || (sc[0] === best[0] && (sc[2] < best[2] || (sc[2] === best[2] && sc[3] < best[3])))) { best = sc; bi = pi; } });
+      if (bi >= 0) { put = people[bi]; const c = cnt.get(put.owner); c.k.set(key, (c.k.get(key) || 0) + 1); }
+    } else
+    // 折り返しの順で、空きのある最初の人
     for (let t = 0; t < people.length; t++) {
       const p = people[i]; i += dir; if (i >= people.length) { i = people.length - 1; dir = -1; } else if (i < 0) { i = 0; dir = 1; }
       if (cand.includes(p) && cap.get(p.owner) > 0) { put = p; break; }
@@ -423,7 +433,14 @@ export function registerMcFlow(app, deps) {
       if (asg || r.hof) { skip.assigned++; continue; }
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       if (recentFrom && Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0) >= recentFrom) { skip.recent++; continue; }
-      free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cr: cr ? cr(r.ls, Number(r.hot)) : null, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
+      free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cr: cr ? cr(r.ls, Number(r.hot)) : null, ls: r.ls || "-", pl: !!r.pl, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
+    }
+    //   ICP 条件（2026-12-09 福井さん）：採用目標6名以上・従業員100名以上に、はっきり外れる会社は配らない。分からない会社は外さない（値が埋まれば自動で効く）。
+    //   メンバーを選んで配るときだけ（b.icp が false なら使わない）。読めなかったときは何も外さない
+    if (choose && b.icp !== false && free.length) {
+      const ic = await import("./mccuts.js").then((m) => m.icpVerdict(free.map((x) => [x.l, x.k]), 6, 100)).catch(() => new Map());
+      skip.icp = 0; skip.icpUnk = 0;
+      for (let i = free.length - 1; i >= 0; i--) { const v = ic.get(`${free[i].l}\t${free[i].k}`); if (v === "ng") { free.splice(i, 1); skip.icp++; } else if (v === "unk" || v == null) skip.icpUnk++; }
     }
     //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る
     const ownerOk = (r, p) => !mcOwnedByOther(idx, p.owner, { src: "bales", src_key: `${r.l}|${r.k}`, company: r.cn, sf_lead_id: r.lid });
