@@ -14181,7 +14181,7 @@ export const BALES_TODAY_N = 150, BALES_TODAY_MIN = 100;   // 多くて150件・
 export const BALES_TODAY_PL = 50;
 //   人に足したリストから1日に入れる件数（2026-11-25 福井さん）。足したリストだけで今日の分が埋まらないよう、過去失注の枠と同じ50件にする
 export const BALES_TODAY_EXT = 50;
-const BALES_TODAY_V = 20;   // 20＝SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も外す（2026-12-09 福井さん）。19＝SF でアポ獲得済み（商談が進行中・受注でアポ禁の名簿に入った会社）を、まだ MOCHICALL に入っていない BALES の行でも外す（2026-12-09 福井さん）。18＝商談も含めた直近7日の活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社を今日の分に入れない（2026-12-09 福井さん。server/mctodayout.js の recent）。17＝従業員99名以下・SF のリードがアーカイブの会社も、今日の分に入れない（「かける」の queueOut と同じ。2026-12-07 福井さん「今かけられる企業の数を精緻に」）。16＝「かける」に出ない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）・アポ禁・今日もうかけた会社を今日の分に入れない。作り直しても、かけ済みの会社は残す（2026-12-07 福井さん）。15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
+const BALES_TODAY_V = 21;   // 21＝今日の分は切り出さず、かけるリスト（今日かけられる会社の全部）にする。直近14日以内に動きがあった会社は入れない。今日の分の並び（info.order）を持つ（2026-12-09 福井さん）。20＝20＝SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も外す（2026-12-09 福井さん）。19＝SF でアポ獲得済み（商談が進行中・受注でアポ禁の名簿に入った会社）を、まだ MOCHICALL に入っていない BALES の行でも外す（2026-12-09 福井さん）。18＝商談も含めた直近7日の活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社を今日の分に入れない（2026-12-09 福井さん。server/mctodayout.js の recent）。17＝従業員99名以下・SF のリードがアーカイブの会社も、今日の分に入れない（「かける」の queueOut と同じ。2026-12-07 福井さん「今かけられる企業の数を精緻に」）。16＝「かける」に出ない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）・アポ禁・今日もうかけた会社を今日の分に入れない。作り直しても、かけ済みの会社は残す（2026-12-07 福井さん）。15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
 //   9＝手持ち300件から選び方で100件（2026-11-26）。上げ忘れて、朝に前の作り方（過去失注50件の枠＋アポ率の高い順）で作った分が
 //   その日ずっと使われ、コールド育成にしても過去失注の多いアポ率の高いリストのままだった（2026-11-26 福井さん）
 const jstDay = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -14227,6 +14227,9 @@ let _mcHoldInit = false;
 // 手持ちの上限の「強制」（超えた担当を外す・超える追加を断る）。2026-12-08 福井さん「上限撤回」で止めた。
 //   補充の目標（足りなければ300件まで配る）は HOLD_N のまま残す＝自動では300件を超えて配らない。戻すときは true
 export const HOLD_ENFORCE = false;
+//   今日の分を「手持ちから毎朝100〜200件を切り出す」作り方に戻すスイッチ（2026-12-09 福井さん「毎朝100件を切り出す仕組みはやめる。最適化されたかけるリストを分配し、各メンバーは上から順にかける」）。
+//   ふだんは切り出さない（手持ちのうち今日かけられる会社を全部、並べて今日の分にする）。本番で戻すときは環境変数 MC_TODAY_CUT=1。試験で前の作り方を確かめるときにも使う
+export const TODAY_CUT = process.env.MC_TODAY_CUT === "1";
 async function ensureMcHold() {
   if (!pool || _mcHoldInit) return; _mcHoldInit = true;
   await pool.query(`CREATE TABLE IF NOT EXISTS mochica_bales_hold (list_key TEXT, row_key TEXT, member TEXT, src TEXT, added_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`).catch(() => {});
@@ -14330,6 +14333,7 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 //   まだ入っていない会社は、BALES の行にある値でその場で判定する（mcmql.js mqlOfBales）。
 //   外した会社は消さない・担当も変えない。理由は /api/mccall/mql/out で見られる。MCCALL_MQL_GATE=0 で外すのをやめられる（「かける」と同じ切り替え）
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
+import { balesCallableSql, emptyOutCount, isRecent } from "./mccallable.js";   // 「かけられる」の決まり（2026-12-09 福井さん。bCanCall・今日の分の判定・「かける」の並びを1か所に）
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
@@ -14830,7 +14834,12 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const sk0 = await mcSkippedKeys(hv.map((x) => `${x.l}|${x.k}`)).catch((e) => { console.warn("[mcToday] 飛ばした会社を読めませんでした（枠から外さずに作ります）", e.message); return new Set(); });
     const ow0 = _mcTodayOut ? await _mcTodayOut(hv.map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, la: x.la, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
       .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（枠から外さずに作ります）", e.message); return new Map(); }) : new Map();
-    for (const x of hv) { if (freeIds.size >= HOLD_N) break; if (sk0.has(`${x.l}|${x.k}`) || ow0.has(`${x.l}|${x.k}`)) freeIds.add(x.id); }
+    //   直近14日以内にかけた会社（recent）は、枠の外に置ける数の上限（HOLD_N）に数えず、いつも枠の外に置く（2026-12-09 福井さん「直近かけていないは14日」）。
+    //   かけた会社は毎日増える（1日100件かければ14日で1,400件）ので、上限に数えると、2日目から枠が埋まったままになり補充が止まって、かけるリストが空になるため
+    let freeCapped = 0;
+    for (const x of hv) { const sk = `${x.l}|${x.k}`, w = ow0.get(sk);
+      if (w === "recent") { freeIds.add(x.id); continue; }
+      if (freeCapped >= HOLD_N) continue; if (sk0.has(sk) || w) { freeIds.add(x.id); freeCapped++; } }
   }
   let holdOver = 0, trimmed = [];
   //   グループの会社（grp）は枠の外：切るのはグループ以外の会社だけ（2026-12-02。グループの会社は全部残す）。今日かけられない会社（freeIds）も切らない
@@ -14883,7 +14892,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     //   補充の候補からも MQL で外れる会社を外す（配らない＝担当も付けない）（2026-11-27）
     const out0 = gate && raw0.length ? await mcBalesMqlOut(raw0).catch((e) => { console.warn("[mcToday] 補充の候補の MQL を判定できませんでした（外さずに配ります）", e.message); return new Map(); }) : new Map();
     mqRefill = out0.size;
-    const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`) && !empOut(x)).map(toL).filter((x) => !H.has(x.id));
+    //   BALES の最終架電が直近14日以内の会社は、はじめから候補に入れない（上位が全部これだと、選び直しの8回でも良い会社に届かず補充が止まるため）。約束の日が来ている会社は入れる
+    const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`) && !empOut(x)).map(toL).filter((x) => !H.has(x.id)).filter((x) => !isRecent(Math.max(x.lc || 0, x.la || 0), { day, nd: x.nd, fu: x.fu }));
     const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
     //   種類ごとの数は、今日かけられる手持ちだけで見る（今日かけられない会社が多いと、その種類が足りているように見えて補充が偏るため。2026-12-07）
     const have = [0, 0, 0]; for (const x of H.values()) if (!freeIds.has(x.id)) have[x.cat]++;
@@ -14941,7 +14951,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   BALES の追いかけ（fu）は今までどおり入れるので印を渡す。だれの今日の分か（listKey・col・val）も渡す（担当が本人かを確かめるため）
   const outWhy = _mcTodayOut ? await _mcTodayOut([...H.values()].map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, la: x.la, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
     .catch((e) => { console.warn("[mcToday] 今日の分に入れない会社を判定できませんでした（外さずに作ります）", e.message); return new Map(); }) : new Map();
-  const outN = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 };   // sfapo＝SF でアポ獲得済み（2026-12-09）・fin＝MOCHICALL で終わりにした会社（2026-12-09）
+  const outN = emptyOutCount();
   let waitN = 0;   // wait は today_out に入れず別に数える（今日かけても仕方のない会社ではなく、あとで出る会社なので）
   for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { if (w === "wait") { waitN++; continue; } outN.n++; if (outN[w] != null) outN[w]++; } }
   const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`) && !(exclude && exclude.has(`${x.l}|${x.k}`))), taken = new Set(), out = [];
@@ -14953,8 +14963,16 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const G = all.filter((y) => y.grp);
   //   配分どおりに選ぶ（各グループからアポ確率の順）。グループを今日かけるリストに入れている間（G）は、その上書きを先にする。
   //   配分で選べなかったとき（読めない・エラー）は、今までの選び方で作る（「かける」を止めないため）
-  const mixSel = mixCfg && !G.length ? await _mcTodayMix.pick({ cfg: mixCfg, items: all, ord, total: TN }).catch((e) => { console.warn("[mcToday] 配分どおりに選べませんでした（今までの選び方で作ります）", e.message); return null; }) : null;
-  if (G.length) {
+  const mixSel = TODAY_CUT && mixCfg && !G.length ? await _mcTodayMix.pick({ cfg: mixCfg, items: all, ord, total: TN }).catch((e) => { console.warn("[mcToday] 配分どおりに選べませんでした（今までの選び方で作ります）", e.message); return null; }) : null;
+  if (!TODAY_CUT) {
+    //   かけるリスト（2026-12-09 福井さん）：切り出さない。手持ちのうち今日かけられる会社（飛ばした・断り・次にかける日が先・検討時期待ち・直近14日以内にかけた、を除いたもの）を全部、
+    //   約束の追いかけ → 予定日が今日以前 → アポ確率（0.1%きざみ）→ 接続率の順（ord）に並べて今日の分にする。グループで配った会社は先に並べる。
+    //   各メンバーはこのリストを上から順にかける。補充（300件までの配り）は上で済んでいる
+    //   並びは「アポ確率（0.1%きざみ）→ 接続率」だけ（福井さんの決めた並び）。切り出していた頃の ord にあった「予定日が今日以前を先に」「コールド育成の ICP B 以上を先に」は、
+    //   選ぶための決まりだったので使わない（全部入るので、予定の会社も入る）。BALES の追いかけの超過（ov）だけは、時刻が決まった約束なので先頭
+    const ordAll = (a, b) => (b.grp ? 1 : 0) - (a.grp ? 1 : 0) || (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || Math.round(b.p * 1000) - Math.round(a.p * 1000) || (b.cn ?? -1) - (a.cn ?? -1) || b.p - a.p || a.lc - b.lc;
+    for (const x of [...all].sort(ordAll)) { taken.add(x.id); out.push(x); }
+  } else if (G.length) {
     // グループがあるとき（2026-12-02 福井さん「配られるリードが少なすぎる。すでに設定されている今日かけるリストを上書きする形ですべて配って」）：
     //   今日の分をグループの会社で上書きする。グループの会社は件数の上限なしで全部（アポ確率の高い順）。
     //   グループが100件に満たない人だけ、残りをいつもの選び方（コネクト情報・追いかけを先に、選び方の割合で）で100件まで埋める（「かける」が空かないように）。
@@ -14973,7 +14991,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const Q = [q0, q1, rest - q1];
   for (let c = 0; c < 3; c++) for (const x of all.filter((y) => y.cat === c).sort(ord)) { if (out.filter((o) => o.cat === c).length >= Q[c]) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   }
-  if (!mixSel && out.length < TN) for (const x of all.sort(ord)) { if (out.length >= TN) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
+  if (TODAY_CUT && !mixSel && out.length < TN) for (const x of all.sort(ord)) { if (out.length >= TN) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
   const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: MODES[mode].label, ratio: R,
     hold: H.size, hold_use: H.size - freeIds.size, hold_free: freeIds.size, usable: all.length, hold_target: HOLD_N, hold_over: holdOver,   // hold_use＝枠に数える手持ち（今日かけられない会社を除く）・usable＝今日の分に入れられる会社の数（2026-12-07）
@@ -14982,6 +15000,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
     skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
+    order: out.map((x) => `${x.l}|${x.k}`),   // 今日の分の並び（主のリストと足したリストをまとめた1本。「かける」が上から順に出す。mccall.js syncToday が today_ord にする）（2026-12-09）
     mix: mixSel ? mixSel.info : mixCfg ? { off: G.length ? "grp" : "err" } : null,   // 配分で作ったときの内訳（グループごとの 欲しい件数・取れた件数・ほかから埋めた件数）。配分が無ければ null（2026-12-06）
     today_out: outN,   // 手持ちのうち、今日かけても仕方がないので今日の分に入れなかった数（reject＝担当者のお断り・gate＝受付での断り・later＝次にかける日が先・when＝検討時期待ち）（2026-12-06）
     today_wait: waitN,   // 手持ちのうち、自動の掛け直しの時刻がまだなので今日の分の枠に入れなかった数（時刻が来たら「かける」に出る）（2026-12-07）
@@ -15093,10 +15112,10 @@ async function mcTodayBuild(listKey, run_at, col, val, day, ok = "", opt = {}) {
     mql: gate ? { hold_out: mqOut.size, why: mqlCount(mqOut.keys(), mqOut).why, refill_out: 0 } : null };   // 内訳は足すと件数になるよう、優先度：高と予定の分を除いて過去失注・新規に分ける。pl_free＝未割り振りから入れた過去失注。cold_left＝入れなかった本人のコールド。ext_n＝人に足したリストから入れた件数
   return { keys: out.filter((x) => !x.ext).map((x) => x.k), ext: out.filter((x) => x.ext).map((x) => [x.l, x.k]), info };
 }
-// 今日かけるリストに入れてよい行（かけるリストの中・アポ獲得でない・SF でアーカイブ／リサイクルでない・お断りでない）。人に渡して今日の分へ足すときも同じ決まりで見る
+// かけるリストに入れてよい行（かけるリストの中・アポ獲得でない・SF でアーカイブ／リサイクルでない・お断りでない）。人に渡して今日の分へ足すときも同じ決まりで見る
+//   決まりの本体は mccallable.js（今日の分の判定・「かける」の並びと同じ場所）。ここは mochica_bales_rows の行（r）の式を渡すだけ
 function bCanCall() {
-  return `${BALES_STG.call.replace(/data->>/g, "r.data->>")} AND NOT ${BAPO}
-      AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'`;
+  return balesCallableSql({ call: BALES_STG.call.replace(/data->>/g, "r.data->>"), apo: BAPO });   // 見る行は mochica_bales_rows（別名 r）
 }
 let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
@@ -15113,7 +15132,7 @@ export async function mcTodayItems(listKey, col, val) {
 }
 export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
-export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false } = {}) {
+export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, withLeft = false } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
@@ -15163,7 +15182,12 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   //   pl＝そのうち過去失注（SF に新規商談のあるリード）。ホット度と同じく後から変わるので毎回数える。読めなければ出さない（今日の分は止めない）
   const srcs = await todaySrcsOf(listKey, keys, ext);
   // ホット・ウォーム・コールドの内訳（2026-11-23 田中さん「今日かけるにホット・ウォーム・コールドの内訳も」）。ホット度は後から変わるので毎回数える
-  return { day, keys, ext, srcs, ...(t.info || {}), made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
+  //   かけるリストの残り（left）：今日の分から、もう今日かけた会社を引いた数。かけた会社は「直近14日以内にかけた」になって明日からは入らないので、かけた分だけ減る。
+  //   メンバー別のカードの大きい数字（保有しているかけるリストの件数）はこれ。今日の分を作ったときの件数（n）ではなく、いまの件数を出す
+  //   数えるのは画面から頼まれたとき（withLeft）だけ。「かける」を開くたびに呼ばれる今日の分の移し（mccall.js syncToday）では数えない（その分の問い合わせを増やさないため）
+  const calledNow = withLeft && (keys.length || ext.length) ? await mcCalledAmong([...keys.map((k) => [listKey, String(k)]), ...ext.map((x) => [String(x[0]), String(x[1])])], day).catch(() => null) : [];
+  const left = withLeft && calledNow ? Math.max(0, keys.length + ext.length - calledNow.length) : null;
+  return { day, keys, ext, srcs, ...(t.info || {}), left, made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
 }
 // 日中の補充（2026-12-07 福井さん「日中に補充しなおす仕組みを構築して」）：今日の分に入れた会社はそのまま残し、
 //   手持ちから「まだ今日の分に入れていない会社」を want 件まで足す。手持ちの補充（300件まで未割り振り・SF リードから配る）も同時に走るので、
@@ -15186,7 +15210,8 @@ export async function mcBalesTodayTopUp(listKey, { col = "", val = "", want = TO
     const addK = b.keys.filter((k) => !hk.has(k)), addE = b.ext.filter((x) => !he.has(`${x[0]}	${x[1]}`));
     const keys = [...keys0, ...addK], ext = [...ext0, ...addE], added = addK.length + addE.length;
     const bi = b.info || {};
-    const info = { ...info0, n: keys.length + ext.length, hold: bi.hold, hold_use: bi.hold_use, hold_free: bi.hold_free, usable: bi.usable, refilled: Number(info0.refilled || 0) + Number(bi.refilled || 0),
+    const addSet = new Set([...addK.map((k) => `${listKey}|${k}`), ...addE.map((x) => `${x[0]}|${x[1]}`)]);
+    const info = { ...info0, order: [...(Array.isArray(info0.order) ? info0.order : []), ...(Array.isArray(bi.order) ? bi.order : []).filter((o) => addSet.has(o))], n: keys.length + ext.length, hold: bi.hold, hold_use: bi.hold_use, hold_free: bi.hold_free, usable: bi.usable, refilled: Number(info0.refilled || 0) + Number(bi.refilled || 0),
       today_out: bi.today_out, today_wait: bi.today_wait, skip_out: bi.skip_out, topups: added ? n0 + 1 : n0, topup_at: new Date().toISOString(), topup_added: Number(info0.topup_added || 0) + added };
     // made_at を更新する＝「かける」へ移す側（syncToday）が、足した分を拾い直す合図にする
     await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5, info=$6, made_at=now() WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day, JSON.stringify(keys), JSON.stringify(ext), JSON.stringify(info)]);

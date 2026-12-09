@@ -15,6 +15,7 @@
 // 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   MCCALL_TEST_PGLITE=<PGlite の入っているフォルダ> node dev/mchold_usable_test.mjs
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -168,7 +169,7 @@ await t("a. 手持ち300件のうち100件（飛ばし40・受付で断り30・�
   assert.equal(j.refilled, 100, `補充が100件にならない：${JSON.stringify(j).slice(0, 500)}`);
   assert.equal(j.hold_free, 100, JSON.stringify(j).slice(0, 500));
   assert.equal(j.hold_use, 300, JSON.stringify(j).slice(0, 500));
-  assert.equal(j.hold, 400); assert.equal(j.v, 17);
+  assert.equal(j.hold, 400); assert.equal(j.v, 21);
   assert.equal(j.usable, 300, `今日の分に入れられる会社が300件にならない：usable=${j.usable}`);
   assert.equal(j.n, 100);
   // 外れた会社も担当は外れない（手持ちに残る）／補充の100件に担当が付く

@@ -671,7 +671,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const seenM = new Set(), onceM = (v) => { const kk = nz(v.v); if (seenM.has(kk)) return false; seenM.add(kk); return true; };
     const shown0 = (Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => nz(v.v) === nz(canon(nm))) || { v: canon(nm), n: 0 }) : vals).filter(onceM);
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
-    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">今日かけられる</span><span class="n" data-usable="${esc(v.v)}" title="この人の担当のうち、今日の分に入れられる会社の数です（アポ済み・お断り・断られて90日以内・直近7日に活動がある・飛ばした・次にかける日が先・検討時期待ちを除く）">…</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span><span class="bl-lc-mode" data-bmm="${esc(v.v)}">過去の履歴：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
+    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">かけるリスト</span><span class="n" data-usable="${esc(v.v)}" title="この人が持っていて、今かけられて、直近14日以内に動きがない会社の数です（アポ済み・お断り・断られて90日以内・飛ばした・次にかける日が先・検討時期待ちを除く）。アポ確率→接続率の高い順に並んでいて、上から順にかけます。かけた会社は直近にかけたことになるので、かけるたびに減ります">…</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span><span class="bl-lc-mode" data-bmm="${esc(v.v)}">過去の履歴：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
     // 没収（全員）：管理者だけに出す。押すと下見の窓（その中で確定する）
     const sza = root.querySelector("[data-seize-all]");
@@ -700,7 +700,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         //   「残りの架け先」の下に、今日かけられる数（2026-12-07 福井さん「残りの架け先の隣に今日かけられる数」）。
         //   残りの架け先は BALES 側の決まりで数えた件数で、MOCHICALL で断られた・飛ばした・次にかける日が先・検討時期待ちの会社も含む。ここはそれを除いた、今日の分に入れられる会社の数
         const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`);
-        if (us) { if (t.usable != null) { us.innerHTML = `${Number(t.usable).toLocaleString()}<small>件</small>`; us.title = `残りの架け先のうち、今日の分に入れられる会社の数です。断られて90日以内・直近7日に活動がある・本人が飛ばした・次にかける日が先・検討時期待ちの会社は今日の分に入らないので除いています${t.hold_free ? `（いま除いている会社 ${Number(t.hold_free).toLocaleString()}件）` : ""}`; } else us.textContent = "-"; } }
+        if (us) { if (t.usable != null) { us.innerHTML = `${Number(t.left != null ? t.left : t.usable).toLocaleString()}<small>件</small>`; us.title = `残りの架け先のうち、今日の分に入れられる会社の数です。断られて90日以内・直近7日に活動がある・本人が飛ばした・次にかける日が先・検討時期待ちの会社は今日の分に入らないので除いています${t.hold_free ? `（いま除いている会社 ${Number(t.hold_free).toLocaleString()}件）` : ""}`; } else us.textContent = "-"; } }
       catch { el.innerHTML = "今日かける見込みアポ率<em>-</em>"; const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`); if (us) us.textContent = "-"; } } })();
     // 今日かける200件の選び方・グループの割合は、上の「優先順位」の窓の①で決める（2026-12-07 福井さん：カードの札と別の窓はやめて①にまとめた）
     // コールモード（架電画面で、結果を入れたら次の会社へ自動で発信）のオン・オフ（2026-12-06 福井さん・オーナー決定）。
@@ -833,7 +833,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       const card = ([k, l, dsc]) => `<button type="button" class="bl-lc stg ${k}" data-mst="${k}"><b>${l}</b><span class="n">${Number(d[k] || 0).toLocaleString()}<small>件</small></span>${rate3(d[`${k}_apo`], d[`${k}_called`], d[`${k}_conn`])}<small>${dsc}</small></button>`;
       const S = Object.fromEntries(STG.map((x) => [x[0], x]));
       // かけるリストの左隣に「今日かけるリスト」（2026-11-23 田中さん）。中身は別に読む（初めて開いた日は作るので少し待つ）
-      sb.innerHTML = `<button type="button" class="bl-lc stg today" data-mst="today"><b>今日かけるリスト<span class="bl-rb" data-rb title="今のデータで作り直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span></b><span class="n">…</span><small data-tst>作っています…</small></button>`
+      sb.innerHTML = `<button type="button" class="bl-lc stg today" data-mst="today"><b>かけるリスト（上から順にかける）<span class="bl-rb" data-rb title="今のデータで作り直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span></b><span class="n">…</span><small data-tst>作っています…</small></button>`
         // 追いかけリスト（2026-11-27 福井さん「個々人のリストの中に追いかけリストも」）：BALES の次回アクションか MOCHICALL の掛け直しの約束が残っている会社。
         //   BALES の予定は、予定日が来たら今日かけるリストに必ず入り、時刻がまだ先ならその時刻から「かける」に出る
         + `<button type="button" class="bl-lc stg followup" data-mst="followup"><b>追いかけリスト</b><span class="n">${Number(d.followup || 0).toLocaleString()}<small>件</small></span><small>BALES の次回アクション・MOCHICALL で決めた掛け直しが残っている会社。予定日が来たら今日かけるリストに入ります</small></button>`
@@ -841,21 +841,24 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       const tq = `/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/today?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`;
       const tb = sb.querySelector('[data-mst="today"]');
       const showToday = (t) => { if (!tb || !tb.isConnected) return;
-        tb.querySelector(".n").innerHTML = `${Number(t.n || 0).toLocaleString()}<small>件</small>`;
+        //   大きい数字は、いまのかけるリストの件数（今日の分から、もう今日かけた会社を引いた数）。毎朝の切り出しはやめたので、今日の分＝この人のかけるリストの全部（2026-12-09 福井さん）
+        const left = t.left != null ? Number(t.left) : Number(t.n || 0);
+        tb.querySelector(".n").innerHTML = `${left.toLocaleString()}<small>件</small>`;
+        tb.title = "この人が持っていて、今かけられて、直近14日以内にかけていない会社です。アポ確率→接続率の高い順に並んでいて、上から順にかけます。かけた会社は直近にかけたことになるので、かけるたびに減ります";
         tb.querySelector("[data-tst]")?.remove();
         // 内訳（2026-11-23 田中さん「リストの内訳も小さく」）：足すと件数になる4つ。予定＝次回アクション日が今日以前
         // 内訳は1行に1つ（ラベル左・件数右）、ホット度は3つの小さな箱に（2026-11-23 田中さん「この辺も見づらい」：2列に詰めると件数と次のラベルがくっついて読みにくかった）
         //   かけるリストに追加した会社の分は内訳とは別に小さく添える
         const bd = [["予定（ナーチャリング）", t.due_nurture], ["予定（そのほか）", t.due_other], ["過去失注", t.pastlost], ["新規", t.newlist]];
         //   コールドは入れていない（2026-11-23 田中さん）ので、入れなかった件数を小さく添える
-        tb.insertAdjacentHTML("beforeend", `<span class="bl-apo" title="夜に学んだアポ確率（まだ確率の無い会社は、リードソース・過去失注かどうか・ホット度ごとのアポ率）の平均">見込みアポ率 <b>${(Number(t.exp || 0) * 100).toFixed(1)}%</b><small>今日かけた ${Number(t.called_today || 0).toLocaleString()}</small></span>`
+        tb.insertAdjacentHTML("beforeend", `<span class="bl-apo" title="夜に学んだアポ確率（まだ確率の無い会社は、リードソース・過去失注かどうか・ホット度ごとのアポ率）の平均">見込みアポ率 <b>${(Number(t.exp || 0) * 100).toFixed(1)}%</b><small>今日かけた ${Number(t.called_today || 0).toLocaleString()}・今日の分 ${Number(t.n || 0).toLocaleString()}件</small></span>`
           + `<span class="bl-tdbd" title="予定＝次回アクション日が今日以前">${bd.map(([a, n]) => `<i class="${Number(n || 0) ? "" : "z"}"><span>${a}</span><em>${Number(n || 0).toLocaleString()}</em></i>`).join("")}</span>`
           + `<span class="bl-tdht">${HOTS.map(([k, l2]) => `<i class="${k}"><span><b class="bl-hdot ${k}"></b>${l2}</span><em>${Number((t.hot || {})[k] || 0).toLocaleString()}</em></i>`).join("")}</span>`
           + (t.cold_left ? `<small class="bl-tdnote">ホット・ウォームを先に入れ、コールドは200件に届かない分だけ足しています（入れていないコールド ${Number(t.cold_left).toLocaleString()}件）</small>` : "")
           + (t.ext_n || t.ext_pool ? `<small class="bl-tdnote">ほかのリストから追加した会社 ${Number(t.ext_n || 0).toLocaleString()}件（残り ${Number(Math.max(0, (t.ext_pool || 0) - (t.ext_n || 0))).toLocaleString()}件・1日50件まで）</small>` : "")
           + (t.ext_err ? `<small class="bl-tdnote" style="color:#C43D3D">かけるリストに追加した会社を読めませんでした（${esc(t.ext_err)}）。作り直しの印を押してもう一度試してください</small>` : "")); };
       api(tq).then(showToday).catch(() => { if (tb && tb.isConnected) { tb.querySelector(".n").textContent = "-"; const x = tb.querySelector("[data-tst]"); if (x) x.textContent = "作れませんでした。もう一度開いてください"; } });
-      tb?.querySelector("[data-rb]")?.addEventListener("click", (e) => { e.stopPropagation(); if (!confirm("今日かけるリストを、今のデータで作り直しますか？（今日の中身が入れ替わります）")) return;
+      tb?.querySelector("[data-rb]")?.addEventListener("click", (e) => { e.stopPropagation(); if (!confirm("かけるリストを、今のデータで作り直しますか？（並びが入れ替わります。今日かけた会社は残ります）")) return;
         tb.querySelector(".n").textContent = "…"; tb.querySelectorAll(".bl-apo, .bl-tdbd, .bl-tdht, .bl-tdnote, [data-tst]").forEach((x) => x.remove()); tb.insertAdjacentHTML("beforeend", "<small data-tst>作っています…</small>");
         api(tq + "&rebuild=1").then(showToday).catch(() => {}); });
       if (d.added) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote">ほかのリストから追加した ${Number(d.added).toLocaleString()}件を含む</small>`);

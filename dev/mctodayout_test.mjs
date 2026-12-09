@@ -1,5 +1,7 @@
 // 今日かけるリストに入れない会社の試験（2026-12-06 福井さん：90日以内に断られた・次にかける日が先・検討時期待ち）。決まりは server/mctodayout.js
 //   使い方：node dev/mctodayout_test.mjs（PGlite は dev/demo か MCCALL_TEST_PGLITE）
+process.env.MC_TODAY_N = "100";   // 今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -107,7 +109,7 @@ await t("決まり：90日以内の担当者のお断り・30日以内の受付�
   assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 10 * 86400e3 }, null, DAY, NOW), "gate", "BALES の受付ブロック");
   assert.equal(todayOutWhy({ cr: "受付NG", lc: NOW - 10 * 86400e3 }, null, DAY, NOW), "gate", "BALES の受付NG も同じ");
   assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 31 * 86400e3 }, null, DAY, NOW), "");
-  assert.equal(todayOutWhy({ cr: "不在" , lc: NOW - 10 * 86400e3 }, null, DAY, NOW), "");
+  assert.equal(todayOutWhy({ cr: "不在" , lc: NOW - 20 * 86400e3 }, null, DAY, NOW), "");
 });
 await t("決まり：MOCHICALL で終わりにした会社（アポ・番号違い・90日より前のお断りなど）は fin で入れない。お断り・受付ブロックは reject・gate を先に見る（2026-12-09）", () => {
   assert.equal(todayOutWhy({}, { fin: true }, DAY, NOW), "fin");
@@ -115,10 +117,10 @@ await t("決まり：MOCHICALL で終わりにした会社（アポ・番号違�
   assert.equal(todayOutWhy({}, { fin: true, rej: ago(100) }, DAY, NOW), "fin", "90日より前のお断りで終わった会社も入れない");
   assert.equal(todayOutWhy({}, { fin: false }, DAY, NOW), "");
 });
-await t("決まり：直近7日（今日より前）に、商談も含めた活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社は入れない（2026-12-09）", () => {
+await t("決まり：直近14日（今日より前）に、商談も含めた活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社は入れない（2026-12-09）", () => {
   assert.equal(todayOutWhy({ la: day0 - 3600e3 }, null, DAY, NOW), "recent", "昨日の最終活動");
-  assert.equal(todayOutWhy({ la: day0 - 7 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど7日前の0時は入る");
-  assert.equal(todayOutWhy({ la: day0 - 7 * 86400e3 - 1 }, null, DAY, NOW), "", "7日より前は入れる");
+  assert.equal(todayOutWhy({ la: day0 - 14 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど14日前の0時は入る");
+  assert.equal(todayOutWhy({ la: day0 - 14 * 86400e3 - 1 }, null, DAY, NOW), "", "14日より前は入れる");
   assert.equal(todayOutWhy({ lc: day0 - 2 * 86400e3 }, null, DAY, NOW), "recent", "BALES の最終架電");
   assert.equal(todayOutWhy({}, { last_at: ago(0.0001 + (NOW - day0) / 86400e3 + 1) }, DAY, NOW), "recent", "MOCHICALL の最終架電（昨日）");
   assert.equal(todayOutWhy({ la: day0 + 60e3 }, null, DAY, NOW), "", "今日の活動は数えない（今日かけた会社は done が見る）");
@@ -139,7 +141,7 @@ await t("決まり：次にかける日が明日以降なら入れない。今�
   assert.equal(todayOutWhy({}, { next_at: new Date(day0 + 86400e3 - 60e3) }, DAY, NOW), "", "今日の23:59は入れる");
   assert.equal(todayOutWhy({}, { next_at: ago(3) }, DAY, NOW), "");
   assert.equal(todayOutWhy({ nd: "2999-01-01" }, null, DAY, NOW), "later", "BALES の次回アクション日が先");
-  assert.equal(todayOutWhy({ nd: "2999-01-01" }, { last_at: ago(10) }, DAY, NOW), "", "MOCHICALL でかけたあとは BALES の予定日で外さない");
+  assert.equal(todayOutWhy({ nd: "2999-01-01" }, { last_at: ago(20) }, DAY, NOW), "", "MOCHICALL でかけたあとは BALES の予定日で外さない");
   assert.equal(todayOutWhy({ nd: DAY }, null, DAY, NOW), "");
   assert.equal(todayOutWhy({}, { whold: true }, DAY, NOW), "when");
   assert.equal(todayOutWhy({}, null, DAY, NOW), "");
@@ -175,7 +177,7 @@ await t("作ったとき：BALES で受付ブロック（10日前）・次回ア
 });
 await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブロック（20日前）・掛け直しが明日以降・検討時期待ち。100日前のお断り・あとで営業フォローは外れない。今日の23:59の自動の掛け直しは、時刻が来るまで枠に入れない（wait・2026-12-07。くわしくは dev/mcabsentwait_test.mjs）", async () => {
   await logAt("m001", "reject", 10); await logAt("m002", "blocked", 20); await logAt("m003", "reject", 100);
-  await logAt("m004", "reject", 30); await logAt("m004", "follow", 5);
+  await logAt("m004", "reject", 30); await logAt("m004", "follow", 20);
   await q(`UPDATE mc_call_leads SET next_at = now() + interval '3 days', next_why = '自動の掛け直し' WHERE src_key = $1`, [sk("m005")]);
   await q(`UPDATE mc_call_leads SET next_at = $2, next_why = '自動の掛け直し' WHERE src_key = $1`, [sk("m006"), new Date(day0 + 86400e3 - 60e3)]);
   const mo = ((new Date(NOW + 9 * 3600e3).getUTCMonth() + 6) % 12) + 1;   // 6か月先の月
@@ -227,18 +229,18 @@ await t("「かける」が出さない会社（お客さまの引用・リサ�
   assert.ok(left >= 100 - 7, `かけられる会社が100件近く入っている：${left}`);
 });
 
-await t("直近7日に活動（商談など）がある会社は、作り直した今日の分に入らない。10日前の活動・活動なしは入る（2026-12-09）", async () => {
+await t("直近14日に活動（商談など）がある会社は、作り直した今日の分に入らない。20日前の活動・活動なしは入る（2026-12-09）", async () => {
   const before = (await todayKeys()).keys;
   assert.ok(["m030", "m031", "m032", "m033"].every((k) => before.has(k)), "前の今日の分には入っている");
   const setData = (k, o) => q(`UPDATE mochica_bales_rows SET data = data || $3::jsonb WHERE list_key = $1 AND row_key = $2`, [LK, k, JSON.stringify(o)]);
   await setData("m030", { lastActivityAt: ago(1).toISOString(), lastActivityTypeText: "商談" });   // 商談（BALES の最終活動）
   await setData("m031", { lastCalledAt: ago(3).toISOString() });                                  // BALES の最終架電
   await q(`UPDATE mc_call_leads SET last_at = $2, next_at = NULL WHERE src_key = $1`, [sk("m032"), ago(2)]);   // MOCHICALL の最終架電
-  await setData("m033", { lastActivityAt: ago(10).toISOString() });                               // 10日前は入る
+  await setData("m033", { lastActivityAt: ago(20).toISOString() });                               // 20日前は入る
   await rebuild();
   const { keys, info } = await todayKeys();
   for (const k of ["m030", "m031", "m032"]) assert.ok(!keys.has(k), `${k} は直近の活動があるので入らない`);
-  assert.ok(keys.has("m033"), "10日前の活動は入る");
+  assert.ok(keys.has("m033"), "20日前の活動は入る");
   assert.ok(info.today_out.recent >= 3, JSON.stringify(info.today_out));
 });
 

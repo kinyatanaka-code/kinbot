@@ -20,6 +20,8 @@
 // 使い方：
 //   PGlite はデモ環境（dev/demo）の部品を借りる。初回だけ  cd dev/demo && npm install
 //   node dev/mcmql_flow_test.mjs   （1分ほど）
+process.env.MC_TODAY_N = "100";   // 今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import os from "node:os";
 import { register, createRequire } from "node:module";

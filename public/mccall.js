@@ -61,7 +61,7 @@
   // 自動の発信が「会社が無い」で止まったときの1行（くわしい理由は中央の文に出ている）
   function cmEmptyWhy() {
     const t = !S.listId && S.today;
-    if (t && !Number(t.left || 0)) return `今日かけるリストのあなたの分（${Number(t.n || 0)}件）をかけ終わったので、自動の発信を止めました`;
+    if (t && !Number(t.left || 0)) return `かけるリストのあなたの分（${Number(t.n || 0)}件）をかけ終わったので、自動の発信を止めました`;
     return "いまかけられる会社が無いので、自動の発信を止めました（理由は下に出ています）";
   }
 
@@ -190,7 +190,7 @@
     const cmGroup = cm.length ? `<optgroup label="キャリアミキサー（キャリミキ）"><option value="-1" ${S.listId === -1 ? "selected" : ""}>キャリミキのリストすべて（今かける ${cm.reduce((a, l) => a + l.now, 0)}）</option>${cm.map(opt).join("")}</optgroup>` : "";
     // 今日かけるリストの人は、いちばん上が今日かけるリスト。下の MOCHICA・キャリミキのリストも選べる（2026-11-24 福井さん「リスト選択が止まっていて選べない」）。
     //   前はキャリミキのリストが無いと選ぶ欄ごと止まっていた
-    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>今日かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
+    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
       sel.title = `リスト管理の今日かけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
@@ -276,7 +276,7 @@
       const left = Number(t.left || 0), n = Number(t.n || 0);
       const lines = [
         // 残り＝今日まだかけていない会社（2026-11-25 福井さん）。0なら、今日の分は全部1回ずつかけ終わったということ
-        left ? `今日かけるリストのあなたの分は、まだかけていない会社が 残り <b>${left}件</b>／${n}件 ありますが、いまはどれもかけられません（ほかの人が開いている など）。` : `今日かけるリストのあなたの分（${n}件）は、全部1回ずつかけ終わりました。`,
+        left ? `かけるリストのあなたの分は、まだかけていない会社が 残り <b>${left}件</b>／${n}件 ありますが、いまはどれもかけられません（ほかの人が開いている など）。` : `今日かけるリストのあなたの分（${n}件）は、全部1回ずつかけ終わりました。`,
         W.locked ? `<b>${W.locked}件</b> はほかの人が開いています（10分たつと戻ります）。` : "",
         t.held ? `<b>${t.held}件</b> は ${HELD_TXT}` : "",
         S.later ? `今日このあと掛け直す企業が <b>${S.later}件</b> あります（時刻が来たら先頭に並びます）。` : "",

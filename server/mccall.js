@@ -18,7 +18,7 @@ import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -102,6 +102,7 @@ import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO �
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
 import { registerMcTodayMix } from "./mctodaymix.js";   // 今日の100件の配分（メンバーごとに、どのグループから何件）（2026-12-06 福井さん）
+import { calledTodaySql, SLOT_REASONS } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
 import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリストに入れない会社（90日以内に断られた・次にかける日が先・検討時期待ち）（2026-12-06 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
@@ -368,6 +369,8 @@ async function ensure() {
     await ensureImp(q);     // 担当者の印象（mc_call_logs.imp。2026-12-01 第6段）
     await ensureHours().catch((e) => console.warn("[mchours] 営業時間の表を作れませんでした（あとで作り直します）", e.message));   // 営業時間の控え（mc_biz_hours。架電画面が読む）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS today_day TEXT`);
+    //   today_ord＝今日の分（かけるリスト）の中での並び（0から。小さいほど上）。「かける」はこの順に出す（2026-12-09 福井さん「上から順にかける」。アポ確率→接続率の順は今日の分を作るときに決める）
+    await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS today_ord INTEGER`);
     // 企業の優先度（リスト管理で付けたもの。3＝高・2＝中・1＝低・空＝未設定）（2026-11-25 福井さん）。
     //   2026-11-27 から読まない（並びはアポ確率で決める。オーナー「優先度という概念を削除」）。付けた値は消さずに残す
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS prio SMALLINT`);
@@ -3336,7 +3339,7 @@ export function registerMcCall(app, deps) {
   }));
 
   // その人の今日の分を MOCHICALL に入れる（担当を付け、today_day に今日の日付）。同じ日の同じ中身なら10分に1回だけ（ほかの人が開いていて移せなかった分を拾い直す）
-  const _todaySync = new Map();
+  const _todaySync = new Map(), NEW_PER_SYNC = Math.max(1, parseInt(process.env.MC_NEW_PER_SYNC, 10) || 150);
   async function syncToday(u, owner, bm, tid) {
     const day = todayDay();
     const t = await mcBalesToday(bm.listKey, { col: bm.col, val: owner }); if (!t) return null;
@@ -3355,7 +3358,9 @@ export function registerMcCall(app, deps) {
     const ex = sks.length ? (await P().query(`SELECT id, src_key, dup_of FROM mc_call_leads WHERE src='bales' AND src_key = ANY($1) ORDER BY (dup_of IS NULL) DESC, id`, [sks])).rows : [];
     const found = new Map(); for (const r of ex) if (!found.has(r.src_key)) found.set(r.src_key, r.dup_of || r.id);
     const ids = [...found.values()]; let added = 0, banned = 0;
-    const miss = pairs.filter(([l, k]) => !found.has(`${l}|${k}`));
+    //   まだ MOCHICALL にいない会社は、1回に NEW_PER_SYNC 件まで（並びの上から）入れる。かけるリストは切り出さず全部なので、初めて開く朝に300件を一度に入れて「かける」を待たせないため。
+    //   残りは1分後の次の読み込みで続きを入れる（上のほうの会社からかけるので、先に入れた分で足りる）
+    const missAll = pairs.filter(([l, k]) => !found.has(`${l}|${k}`)), miss = missAll.slice(0, NEW_PER_SYNC), partial = missAll.length > miss.length;
     if (miss.length) {
       await banListOrStop();
       const rows = (await P().query(`SELECT list_key, row_key, data, hot, sf->'lead'->>'id' AS lid FROM mochica_bales_rows
@@ -3376,8 +3381,14 @@ export function registerMcCall(app, deps) {
     await P().query(`UPDATE mc_call_leads SET today_day=NULL WHERE list_id=$1 AND assigned_to=$2 AND today_day=$3 AND NOT (id = ANY($4::int[]))
       AND src='bales' AND left(src_key, length($5::text) + 1) = $5::text || '|'`, [tid, u, day, [...new Set(ids)], bm.listKey]);
     // 終わったリード（アポ・NG など）と、ほかの人が今開いているリードは動かさない。トークはリストごとなので、移したリードは選び直す
-    const mv = ids.length ? await P().query(`UPDATE mc_call_leads SET talk_label = CASE WHEN list_id = $2 THEN talk_label ELSE NULL END, list_id=$2, assigned_to=$3, today_day=$4
-      WHERE id = ANY($1::int[]) AND NOT done AND dup_of IS NULL AND (locked_by IS NULL OR locked_by=$3 OR locked_at < now() - interval '10 minutes') AND ${NOT_IN_CM()}`, [[...new Set(ids)], tid, u, day]) : { rowCount: 0 };
+    //   今日の分の並び（today_ord）も一緒に付ける（前の切り出す作り方のときは付けない＝並びは今までどおり）：作ったときの並び（アポ確率→接続率）のまま「かける」が上から出せるように。並びに無い id（重複で別のリードに寄った分）は後ろに付ける
+    //   並びは、作ったときの1本の並び（t.order）。無ければ（前の作り方で作った分）主のリスト→足したリストの順
+    const ordIds = [], seenO = new Set();
+    for (const sk of [...(Array.isArray(t.order) ? t.order : []), ...sks]) { const id = found.get(sk); if (id && !seenO.has(id)) { seenO.add(id); ordIds.push(id); } }
+    for (const id of new Set(ids)) if (!seenO.has(id)) { seenO.add(id); ordIds.push(id); }
+    const mv = ordIds.length ? await P().query(`UPDATE mc_call_leads c SET talk_label = CASE WHEN c.list_id = $2 THEN c.talk_label ELSE NULL END, list_id=$2, assigned_to=$3, today_day=$4, today_ord=${TODAY_CUT ? "NULL" : "u.o::int - 1"}
+      FROM unnest($1::int[]) WITH ORDINALITY AS u(id, o)
+      WHERE c.id = u.id AND NOT c.done AND c.dup_of IS NULL AND (c.locked_by IS NULL OR c.locked_by=$3 OR c.locked_at < now() - interval '10 minutes') AND ${NOT_IN_CM("c.list_id")}`, [ordIds, tid, u, day]) : { rowCount: 0 };
     // 追いかけ（2026-11-27 福井さん）：今日の分に入れた BALES の次回アクションの会社は、その予定日時を MOCHICALL の掛け直しにする。
     //   時刻がまだ先なら約束（WHY_HUMAN）としてその時刻から「かける」に出し、過ぎていれば時刻が来た掛け直しとして出す（nurtureHandover と同じ決まり）。
     //   MOCHICALL で掛け直しを決めてあるもの（next_at あり）・予定日のあとにかけたもの・本人の担当でないものは触らない
@@ -3390,7 +3401,7 @@ export function registerMcCall(app, deps) {
     if (fu.rowCount) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：追いかけ ${fu.rowCount}件に BALES の次回アクションの時刻を付けました`);
     const res = { owner, n: pairs.length, ready: mv.rowCount, added, banned, fu_n: t.fu_n || 0, exp: t.exp || 0, due_nurture: t.due_nurture || 0, due_other: t.due_other || 0, pastlost: t.pastlost || 0, newlist: t.newlist || 0, prio_hi: t.prio_hi || 0, ext_n: t.ext_n || 0, made_at: t.made_at };
     if (added || mv.rowCount < res.n) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：${res.n}件中 ${mv.rowCount}件を「かける」へ（新しく入れた ${added}・禁止 ${banned}）`);
-    _todaySync.set(u, { ck, at: Date.now(), res }); return res;
+    _todaySync.set(u, { ck, at: partial ? Date.now() - 9 * 60e3 : Date.now(), res }); return res;   // 入れ切れていないときは1分後にまた読む（同じ中身は10分は読み直さないが、続きを早く入れるため）
   }
   // 日中の補充（2026-12-07 福井さん「日中に補充しなおす仕組みを構築して」）：「かける」を開いたとき、今かけられる残りが TOPUP_LOW 件を切っていたら、
   //   今日の分を TODAY_N 件になるまで足す（db.js mcBalesTodayTopUp。入れた会社は動かさず、足すだけ）。
@@ -3690,7 +3701,8 @@ export function registerMcCall(app, deps) {
     //   次の時刻が空のまま残るため、これが無いと、かけた直後にまた「かける」へ戻ってしまう。翌日（日本時間0時）からは並びに戻る
     //   一度もかけていない会社は last_at が空（NULL）。「NULL >= 日時」は NULL になり、NOT (… AND NULL) も NULL＝偽扱いで、新しい会社まで全部外れてしまう
     //   （2026-12-07 午後の版で起きた：今日の分の残り115件なのに今かけられるのは7件）。IS NOT NULL を必ず付ける
-    const calledToday = ` AND NOT (next_at IS NULL AND last_at IS NOT NULL AND last_at >= '${jstDayStart().toISOString()}'::timestamptz)`;
+    //   式は mccallable.js calledTodaySql（今日の分に入れない会社の判定 mctodayout.js の done と同じ式）
+    const calledToday = ` AND NOT ${calledTodaySql("", `'${jstDayStart().toISOString()}'::timestamptz`)}`;
     return `list_id = ANY($1) AND NOT done AND dup_of IS NULL AND (next_at IS NULL OR next_at <= now())${calledToday}
         AND (assigned_to IS NULL OR assigned_to=$2) AND (locked_by IS NULL OR locked_by=$2 OR locked_at < now() - interval '10 minutes')${todayW}
         AND NOT ${mcSkippedSql("mc_call_leads.id", "$2")}
@@ -3721,8 +3733,7 @@ export function registerMcCall(app, deps) {
   //   理由の順：done（今日かけて次の時刻なし）→ wait（今日かけて掛け直し待ち）→ later（次にかける日が先）→ skip（本人が飛ばした）→ when（検討時期待ち）→ hide（引用・リサイクル待ち・MQL 外・要確認）
   //   → locked（ほかの人が開いている）→ ban（アポ禁）→ owner（BALES の所有者がほかの人）→ same（今日同じ会社名をかけた）→ out（従業員99名以下・SF アーカイブ）
   //   ここで数えた callable は、「かける」の並び（queue）が出す会社と同じ（並びの上限300・企業調査待ちの後ろ回しは数に影響しない）。DB を読むだけ・AI も SF も呼ばない
-  const SLOT_WHY = { callable: "いまかけられる", done: "今日もうかけた（次の時刻なし）", wait: "今日かけて掛け直し待ち", later: "次にかける日が先", skip: "本人が飛ばした", when: "検討時期待ち",
-    hide: "「かける」には出さない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）", locked: "ほかの人が開いている", ban: "アポ禁", owner: "BALES の所有者がほかの人", same: "今日同じ会社名の別の行をかけた", out: "対象外（従業員99名以下・SF アーカイブ）" };
+  const SLOT_WHY = SLOT_REASONS;   // 理由の名前と説明は mccallable.js の1か所（2026-12-09）
   async function slotAudit({ email, tid, day, ownIdx = null, owner = "", useOwn = false, withIds = false }) {
     const out = { n: 0, callable: 0, why: {} }; for (const k of Object.keys(SLOT_WHY)) out.why[k] = 0;
     if (!tid) return out;
@@ -3828,10 +3839,14 @@ export function registerMcCall(app, deps) {
     // 順番は mccadence.js の rankQueue で決める（約束の掛け直し → 時刻が来た掛け直し → ホット度・検討時期・在席時間の順）。SQL では候補を多め（300件）に絞るだけ
     //   候補の300件には、アポ確率の高い会社を先に入れる（2026-11-27 オーナー。前は人が付けた優先度で選んでいた）
     //   候補を選ぶときも、90日より前に過ぎた予定は「予定なし」と同じに数え、過ぎた予定は最近過ぎたものから選ぶ（rankQueue と同じ決まり。2026-11-25 福井さん）
-    const rankOrder = `(next_at IS NOT NULL AND next_at > now() - interval '${STALE_NEXT_DAYS} days') DESC, COALESCE(next_why = $3, false) DESC, apo_p DESC NULLS LAST, next_at DESC NULLS LAST, COALESCE(hot,0) DESC, attempts, id`;
+    //   今日の分に入っている会社は、今日の分の並び（today_ord）の順に候補へ入れる（候補の300件に、並びの上のほうが必ず入るように。画面の並びも rankQueue で同じ順）
+    const ordSql = tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? ` (CASE WHEN today_day = '${tm.day}' THEN today_ord END) ASC NULLS LAST,` : "";
+    const rankOrder = `(next_at IS NOT NULL AND next_at > now() - interval '${STALE_NEXT_DAYS} days') DESC, COALESCE(next_why = $3, false) DESC,${ordSql} apo_p DESC NULLS LAST, next_at DESC NULLS LAST, COALESCE(hot,0) DESC, attempts, id`;
     // emp_t＝リードの元の行に書いてある従業員数（CSV・SF の列、BALES の行）、emp_r＝企業調査で分かった従業員数（下の queueOut で使う）
     // st_sf＝夜に SF から読み直したリードの状況（sfx）、st_b＝BALES の行に控えた SF のリードの状況（今日かけるリストの人のアーカイブを外すのに使う。2026-12-02）
+    //   today_ord は今日の分の並び（今日の分に入っている会社だけ。前の日の並びは使わない）
     const cols = `id, list_id, company, person, hot, attempts, next_at, next_why, last_outcome, cross_from, miss_streak, hearing, gate, phone, info, sf_lead_id, apo_p, apo_why, src, src_key, mql, (research_at IS NOT NULL) AS researched, revived_at, revive_why,
+      ${tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? `CASE WHEN today_day = '${tm.day}' THEN today_ord END AS today_ord,` : ""}
       ${QUEUE_OUT_COLS}`;
     // 企業調査が終わった会社を先に出す（架電者が調べなくてよいように）。
     //   調べ終わった会社が足りないときは、まだの会社も後ろに足して出す（「調査中」と出すだけで、かけてよい）。
@@ -4039,8 +4054,8 @@ export function registerMcCall(app, deps) {
       else if (today) {
         // 今日かけるリストの人：残りがあるのに1社も出せないときだけ止まっている。かけ終わった・掛け直し待ちは止まっていない
         if (today.inCall && today.left && !n.now) { level = "stop"; msg += "。残りがあるのに出せません（ほかの人が開いている・BALES の所有者がほかの人の会社など）。リスト管理で担当を確かめてください"; }
-        // 今日の分は100件。半分に届かないときは手持ちが足りない（未割り振り・SF リードの補充も尽きている）
-        else if (today.made && today.n < TODAY_N / 2) { level = "warn"; msg += `。今日の分が少なめです（${TODAY_N}件の予定）。リスト管理で、この人に会社を割り振ってください`; }
+        // かけるリストが少ないときは手持ちが足りない（未割り振り・SF リードの補充も尽きている）。切り出していた頃（TODAY_CUT）は今日の分の件数の半分を目安にした
+        else if (today.made && today.n < (TODAY_CUT ? TODAY_N / 2 : TOPUP_LOW)) { level = "warn"; msg += TODAY_CUT ? `。今日の分が少なめです（${TODAY_N}件の予定）。リスト管理で、この人に会社を割り振ってください` : `。かけるリストが少なめです（${today.n}件）。リスト管理で、この人に会社を割り振ってください`; }
       }
       else if (!n.now) { level = "stop"; msg = n.others ? `今かけられる会社がありません（残り ${n.others}件はほかの人の担当）。担当を付け直すか、リードを足してください` : `今かけられる会社がありません${n.held ? `（検討時期待ち ${n.held}件だけ）` : ""}。リードを足してください`; }
       else if (n.now < 20) { level = "warn"; msg += "。今日のうちに無くなりそうです。リードを足してください"; }

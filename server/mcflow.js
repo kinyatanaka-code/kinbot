@@ -18,7 +18,7 @@ import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, 
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
-import { assignedName } from "./mcmodel_owner.js";
+import { assignedName, resolveOwner } from "./mcmodel_owner.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
@@ -329,10 +329,9 @@ export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap
 //   kinbot の割り振り（未割り振りは除く）→ 渡した印 → 主のリストの行の所有者（索引＝手で割り振った担当、無ければ BALES の所有者）→
 //   同じ SF リード・同じ会社名の主のリストの所有者（「かける」でほかの人の会社を見分けるのと同じ決まり）。1人に決まらなければ "?"（だれかのもの）
 export function ownerOf(r, idx) {
-  const asg = assignedName(r.assign_name);
-  if (asg) return asg;
-  if (r.hof) return r.hof;
-  if (r.l === idx.listKey) { const o = idx.row.get(r.k); if (o) return o; }
+  //   優先の順（割り振り → 追加した印 → BALES の所有者）は mcmodel_owner.js resolveOwner の1か所
+  const own = resolveOwner({ assign: r.assign_name, handoff: r.hof, bales: r.l === idx.listKey ? idx.row.get(r.k) : "" });
+  if (own) return own;
   const s = (r.lid && idx.lid.get(String(r.lid).slice(0, 15))) || idx.co.get(normCompanyKey(r.cn || r.cn2 || ""));
   if (!s || !s.size) return "";
   return s.size === 1 ? [...s][0] : "?";

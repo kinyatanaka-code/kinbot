@@ -10,6 +10,7 @@
 // 使い方：dev/mccall_flow_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   node dev/mccall_today_test.mjs
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

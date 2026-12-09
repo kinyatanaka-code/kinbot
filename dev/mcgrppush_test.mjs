@@ -17,6 +17,7 @@
 // 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   node dev/mcgrppush_test.mjs
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import { perf, rowsOf } from "./mcperf.mjs";
 import net from "node:net";
 import { register, createRequire } from "node:module";
@@ -150,7 +151,7 @@ await t("前：グループが無い人の今日の分は今までどおり（gr
   base0 = await todayOf(MORI_N);
   assert.equal(base0.grp, null, JSON.stringify(base0).slice(0, 300));
   assert.equal(base0.n, 63, "森さんの持ち63件がそのまま今日の分に入っていない");
-  assert.equal(base0.v, 14);
+  assert.equal(base0.v, 21);
 });
 // c1 は今日もうかけてお断りになった（今日かけてよい会社ではなくなる）→ 作り直しても今日の分に残ることを、あとで確かめる
 await q(`UPDATE mochica_bales_rows SET data = data || $2::jsonb WHERE list_key=$1 AND row_key='c1'`, [LK, JSON.stringify({ callResult: "担当者接触：お断り", lastCalledAt: `${day}T09:00:00+09:00` })]);

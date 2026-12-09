@@ -14,6 +14,7 @@
 //   親のプロセスで PGlite（MCCALL_TEST_PGLITE か dev/demo）をポート 8625 に立て、試験は子のプロセスで本物のサーバー（ポート 8615）を起こして走らせる
 //   （同じプロセスで PGlite を動かすと、perf の「止まった時間」に DB の時間が入るため）
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";

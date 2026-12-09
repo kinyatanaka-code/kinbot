@@ -192,6 +192,8 @@ export function priorityOf(l, now = new Date()) {
 //   理由（reasons）も確率の「何で上がった・下がったか」に替える（画面の『なぜこの順か』）
 export function rankQueue(rows, now = new Date()) {
   const ap = (r) => (r.apo_p == null ? -1 : Number(r.apo_p));
+  //   今日の分（かけるリスト）に入っている会社は、作ったときの並び（today_ord＝アポ確率→接続率）の順に出す（2026-12-09 福井さん「上から順にかける」）。並びの無い会社は、その後ろでいつもの並び
+  const od = (r) => (r.today_ord == null ? 1e9 : Number(r.today_ord));
   return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText); return q; }).sort((a, b) =>
-    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
+    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
 }
