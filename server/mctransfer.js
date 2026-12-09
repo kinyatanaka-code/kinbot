@@ -52,7 +52,9 @@ export function judgeOwner(lead, c) {
   const a = low(lead.assigned_to);
   if (a && a !== c.u) return { st: "other", email: a, name: c.names.get(a) || a };
   const s = balesOwners(c.idx, lead);
-  if (s.size && !(c.myB && s.has(c.myB))) { const o = [...s][0]; const e = c.fmap.get(o) || ""; return { st: "other", email: e === c.u ? "" : e, name: (e && c.names.get(e)) || o }; }
+  //   本人の名前の別の書き方（「趙」と「趙彩娟」）も本人とみなす（2026-12-09 db.js ownerAliasMap。青山商事が趙さん本人にも「趙さんのリード」と出て開けなかった）
+  const myAll = (c.myB && c.idx && c.idx.alias && c.idx.alias.get(c.myB)) || new Set(c.myB ? [c.myB] : []);
+  if (s.size && ![...myAll].some((x) => s.has(x))) { const o = [...s][0]; const e = c.fmap.get(o) || ""; return { st: "other", email: e === c.u ? "" : e, name: (e && c.names.get(e)) || o }; }
   if (a === c.u || s.size) return { st: "mine", email: c.u, name: c.names.get(c.u) || c.u };
   return { st: "none", email: "", name: "" };
 }
@@ -70,6 +72,8 @@ export function registerMcTransfer(app, d) {
     // そろえた名前→メール：BALES の所有者の書き方（使っている人だけ）と、kinbot の名前の両方から引く
     const fmap = new Map([...own].map(([o, e]) => [fold(o), low(e)]));
     for (const [e, n] of names) { const f = fold(n); if (f && !fmap.has(f)) fmap.set(f, e); }
+    //   名字だけの書き方（「趙」）も、同じ人のフルネーム（「趙彩娟」）のメールに当てる（移行申請が本人に届くように。db.js ownerAliasMap）
+    for (const [f, al] of (idx && idx.alias) || []) if (!fmap.has(f)) { const e = [...al].map((x) => fmap.get(x)).find(Boolean); if (e) fmap.set(f, e); }
     return { u, names, bm, idx, fmap, myB: fold(myB) };
   }
   const leadRow = async (id) => (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.done, c.info, l.name AS list, l.product, l.closed
