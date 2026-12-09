@@ -14,7 +14,7 @@
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff,
-  mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
+  mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, HOLD_ENFORCE, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
@@ -430,7 +430,8 @@ export function registerMcFlow(app, deps) {
     lap("free");
     await eachLimit(people, 3, async (p) => { const i0 = await peekNow(bm, p.owner); p.hold0 = holdUseOf(i0); p.i0 = i0; });
     lap("before");
-    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose }); lap("plan");
+    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose, noCap: !HOLD_ENFORCE });   // 手持ち300件の上限は 2026-12-08 に廃止（HOLD_ENFORCE=false）。ここだけ残っていて配れなかったため、強制している間だけ空きを見る
+    lap("plan");
     Object.assign(skip, sk);
     const per = [];
     for (const p of all) {
@@ -450,7 +451,7 @@ export function registerMcFlow(app, deps) {
     _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays } : {}) }, how, choose });
     ms.total = Date.now() - T0;
     console.log(`[mc-flow] 割り振りの下見 ${ms.total}ms（${Object.entries(ms).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join("・")}）候補 ${pairs.length}件・選んだ ${people.length}人`);
-    return { ok: true, ms, token, label, how, choose, recentDays, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
+    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
     try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
@@ -483,7 +484,7 @@ export function registerMcFlow(app, deps) {
     // 配った人に知らせる（Chat）。届かなくても配ったことは取り消さない
     for (const x of per) {
       const pv = pl.per.find((p) => p.owner === x.to), after = pv && pv.after ? pv.after.hold : null;
-      const text = [`📋 *リードを配りました（MOCHICALL）*`, `あなたの持ちに ${x.n}件を足しました${after != null ? `（持ち ${after}件／${HOLD_N}件）` : ""}。`,
+      const text = [`📋 *リードを配りました（MOCHICALL）*`, `あなたの持ちに ${x.n}件を足しました${after != null ? `（持ち ${after}件${HOLD_ENFORCE ? `／${HOLD_N}件` : ""}）` : ""}。`,
         x.todayN != null ? `今日かけるリストを作り直しました（${x.todayN}件）。` : x.today ? `今日かけるリストにも ${x.today}件を足しています。` : "明日の朝から、毎日の今日かけるリストに入ります。", `配った人：${me(req)}`].join("\n");
       const r = await notifyPerson(x.email, text).catch((e) => ({ ok: false, reason: e.message }));
       notified[x.email] = r && r.ok ? "ok" : (r && (r.reason || (r.skipped && "送らない設定"))) || "送れませんでした";

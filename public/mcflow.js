@@ -200,13 +200,13 @@
       if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
       const sk = pv.skip || {};
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
-        sk.full && `持ちが${300}件でいっぱい ${nf(sk.full)}件`, sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
+        sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
       body.innerHTML = `<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
-        <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">空きに合わせる（1人300件まで）</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
+        <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
           <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）${choose ? "。同じくらいのアポ確率なら、接続率（リードソース×ホット度）の高い会社を先にします" : ""}</span></div>
         ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="90" value="${recentDays}" data-recent style="width:56px">日以内（0＝外さない）</label>
           <span class="mc-note">${pick && pick.length ? `選んだ ${nf(pick.length)}人に配ります` : "<b>下の表の「配る」で、配るメンバーにチェックを入れてください</b>（選んだ人に同じ件数ずつ配ります）"}</span></div>` : ""}
-        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後（300件まで）</small></th>
+        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後${pv.cap ? `（${pv.cap}件まで）` : ""}</small></th>
           <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
           ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に配る"></td>
               <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}・${esc((p.after || p.before || {}).mode || "バランス")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
