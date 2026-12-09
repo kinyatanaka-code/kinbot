@@ -8182,6 +8182,15 @@ export async function listDocFiles({ owner = "", all = false } = {}) {
   } catch { return []; }
 }
 
+// 資料の大きさ（バイト）をまとめて返す。25MB を超える資料を送るURLだけ期限を付けるために使う（2026-12-09 田中さん）
+export async function docSizesOf(ids) {
+  if (!pool || !ids || !ids.length) return [];
+  try {
+    const { rows } = await pool.query(`SELECT id, COALESCE(size,0)::bigint AS size FROM doc_files WHERE id = ANY($1::int[])`, [ids]);
+    return rows.map((r) => ({ id: r.id, size: Number(r.size) || 0 }));
+  } catch { return []; }
+}
+
 export async function getDocBytes(id) {
   if (!pool) return null;
   try {

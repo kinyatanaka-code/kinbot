@@ -568,14 +568,6 @@ function deOpenPicker(btn) {
        <button type="button" class="btn ghost de-sf">SFで補完</button>
      </div>
      <div class="dp-line">
-       <label class="dp-exp"><span>公開の期限</span>
-         <select class="dp-expiry">
-           <option value="7" selected>1週間</option>
-           <option value="14">2週間</option>
-           <option value="30">30日</option>
-           <option value="0">なし</option>
-         </select>
-       </label>
        <button type="button" class="btn de-issue">発行する</button>
        <button type="button" class="btn ghost de-cancel">やめる</button>
        <span class="dp-st rev-status"></span>
@@ -711,8 +703,8 @@ async function deIssue(btn) {
     setSt("URLを発行中…");
     const r = await fetch("/api/doc-links", {
       method: "POST", headers: { "content-type": "application/json" },
-      // 期限は既定で1週間（2026-12-09 田中さん）。選んだ値をそのまま送る
-      body: JSON.stringify({ docId, docIds: ids, rows: [{ company, contact, email }], expiry: (wrap.querySelector(".dp-expiry") || {}).value || "7" }),
+      // 期限は付けない。25MB を超える資料が入っているときだけ、サーバー側で1週間にする（2026-12-09 田中さん）
+      body: JSON.stringify({ docId, docIds: ids, rows: [{ company, contact, email }], expiry: "0" }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "発行できませんでした");
