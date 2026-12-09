@@ -2960,7 +2960,7 @@ function kxPubTouch(x) {
   return `<div class="pl-touch${cold ? " bad" : ""}"><span class="k">最終接点</span><b>${esc(t)}</b>${x.lastTouchKind ? `<span class="pl-kd">${esc(x.lastTouchKind)}</span>` : ""}${cold ? '<span class="pl-cold">2か月以上なし</span>' : ""}</div>`;
 }
 // 掲載先ありも未掲載と同じ形に（2026-12-09 田中さん「掲載有も未掲載みたいな感じで、接点が2か月くらいとれてないユーザーをわかりやすくしてほしい」）：
-//   上に「今日やること」（ネクストが今日・過ぎている）、まん中に「接点が2か月以上ない」（長い順・赤）、下に「2か月以内に接点あり」
+//   上に「接点が2か月以上ない」（長い順・赤）、下に「2か月以内に接点あり」
 function plHasHtml(list) {
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
@@ -2973,7 +2973,9 @@ function plHasHtml(list) {
     <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h"><b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.naSum && x.naSumOf === x.na ? x.naSum : x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
   const sec = (title, n, sub, arr, cls) => `<section class="pl-col pl-hsec${cls}"><div class="pl-sec">${title}<span class="pl-sec-n">${n}社</span><span class="pl-sec-s">${sub}</span></div>
     <div class="pl-hgrid">${arr.map((x) => kxPubCard(x, "has")).join("") || '<div class="pl-lane-e">当てはまる会社はありません</div>'}</div></section>`;
-  return `<div class="pl-cards pl-one">${todayHtml}
+  //   今日やることは出さない（2026-12-09 田中さん「今日やることはいらないかも」）。未掲載・オンボーディング中には残す
+  void todayHtml;
+  return `<div class="pl-cards pl-one">
     ${sec('<b class="pl-cold-h">接点が2か月以上ない</b>', cold.length, "最後の接点（電話・メール・商談）から60日を超えた会社と、接点が分からない会社。長い順", cold, " cold")}
     ${sec("<b>2か月以内に接点あり</b>", warm.length, "", warm, "")}</div>`;
 }
