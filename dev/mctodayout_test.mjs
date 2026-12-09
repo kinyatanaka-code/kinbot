@@ -117,6 +117,13 @@ await t("決まり：直近7日（今日より前）に、商談も含めた活�
   assert.equal(todayOutWhy({ la: day0 - 3600e3, fu: true }, null, DAY, NOW), "", "BALES の追いかけ（人の約束）は外さない");
   assert.equal(todayOutWhy({ la: 0, lc: 0 }, { last_at: null }, DAY, NOW), "", "活動が無ければ入れる");
 });
+await t("決まり：SF で商談が立った会社（名簿の理由「SF商談あり」）は sfapo、ほかの禁止は ban。BALES の行で当てた理由も見る（2026-12-09）", () => {
+  assert.equal(todayOutWhy({ ban: "SF商談あり（進行中：01：アポ獲得）" }, null, DAY, NOW), "sfapo", "まだ MOCHICALL に入っていない BALES の行");
+  assert.equal(todayOutWhy({}, { ban: "SF商談あり（受注：08：受注処理完了）" }, DAY, NOW), "sfapo", "MOCHICALL のリード");
+  assert.equal(todayOutWhy({ ban: "SF：アポ禁" }, null, DAY, NOW), "ban");
+  assert.equal(todayOutWhy({}, { ban: true }, DAY, NOW), "ban", "理由が分からない禁止は ban のまま");
+  assert.equal(todayOutWhy({ ban: false }, null, DAY, NOW), "");
+});
 await t("決まり：次にかける日が明日以降なら入れない。今日のうちの時刻・過ぎた時刻は入れる。検討時期待ちは入れない", () => {
   assert.equal(todayOutWhy({}, { next_at: new Date(day0 + 86400e3 + 60e3) }, DAY, NOW), "later");
   assert.equal(todayOutWhy({}, { next_at: new Date(day0 + 86400e3 - 60e3) }, DAY, NOW), "", "今日の23:59は入れる");
@@ -154,7 +161,7 @@ await t("作ったとき：BALES で受付ブロック（10日前）・次回ア
   const j = await call(MORI, "GET", "/api/mccall/queue"); assert.equal(j.today.n, 100, JSON.stringify(j.today).slice(0, 200));
   const { keys, info } = await todayKeys();
   assert.ok(!keys.has("m007") && !keys.has("m008")); assert.ok(keys.has("m001") && keys.has("m101") && keys.has("m102"), "空いた枠は手持ちの次の会社が埋める");
-  assert.deepEqual(info.today_out, { n: 2, reject: 0, gate: 1, later: 1, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 });
+  assert.deepEqual(info.today_out, { n: 2, reject: 0, gate: 1, later: 1, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 });
 });
 await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブロック（20日前）・掛け直しが明日以降・検討時期待ち。100日前のお断り・あとで営業フォローは外れない。今日の23:59の自動の掛け直しは、時刻が来るまで枠に入れない（wait・2026-12-07。くわしくは dev/mcabsentwait_test.mjs）", async () => {
   await logAt("m001", "reject", 10); await logAt("m002", "blocked", 20); await logAt("m003", "reject", 100);
@@ -167,7 +174,7 @@ await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブ�
   const { keys, info } = await todayKeys();
   for (const k of ["m001", "m002", "m005", "m006", "m007", "m008", "m009"]) assert.ok(!keys.has(k), `${k} は入らない`);
   for (const k of ["m003", "m004", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
-  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1, recent: 0, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(keys.size, 100);
+  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(keys.size, 100);
   assert.equal(info.today_wait, 1, "m006 は today_out ではなく today_wait に数える");
   // 手持ち・担当は変えない（消さない）
   assert.equal(info.hold, 110);
@@ -182,12 +189,12 @@ await t("戻る：お断りから90日を過ぎる・掛け直しの日が来る
   await rebuild();
   const { keys, info } = await todayKeys();
   assert.ok(keys.has("m001") && keys.has("m005")); assert.ok(!keys.has("m002"));
-  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, hide: 0, ban: 0, done: 0, out: 0 });
+  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 });
 });
 await t("管理者は外れる件数を数えられる（下見）。インターン生は見られない", async () => {
   const j = await call(A, "GET", "/api/mccall/today-out");
   const m = j.members.find((x) => x.name === OWN); assert.ok(m, JSON.stringify(j).slice(0, 300));
-  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(j.total.gate, 2); assert.equal(j.days, 90);
+  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 }); assert.equal(j.total.gate, 2); assert.equal(j.days, 90);
   assert.equal((await raw(MORI, "GET", "/api/mccall/today-out")).status, 403);
 });
 
@@ -223,6 +230,26 @@ await t("直近7日に活動（商談など）がある会社は、作り直し�
   for (const k of ["m030", "m031", "m032"]) assert.ok(!keys.has(k), `${k} は直近の活動があるので入らない`);
   assert.ok(keys.has("m033"), "10日前の活動は入る");
   assert.ok(info.today_out.recent >= 3, JSON.stringify(info.today_out));
+});
+
+await t("SF でアポを取った会社（商談が進行中）は、まだ MOCHICALL に入っていない BALES の行でも今日の分に入らない。電話で当たる禁止も同じ（2026-12-09）", async () => {
+  // m111・m112：見込みが高く、今日の分に必ず入る会社。管理者の作り直しはリードを作らないので、MOCHICALL にはまだ無い
+  await ins("m111", 0.9); await ins("m112", 0.89);
+  await rebuild();
+  let { keys } = await todayKeys();
+  assert.ok(keys.has("m111") && keys.has("m112"), "禁止が無ければ入る");
+  assert.equal(+(await q(`SELECT count(*) FROM mc_call_leads WHERE src_key = ANY($1)`, [[sk("m111"), sk("m112")]])).rows[0].count, 0, "MOCHICALL にはまだ無い");
+  // m111：SF の商談から入った名簿（書き方の違う会社名）／m112：電話で当たる、ほかの禁止
+  await q(`INSERT INTO approach_bans (company, phone, reason, source, sf_id) VALUES ('m111商事株式会社', '', 'SF商談あり（進行中：01：アポ獲得）', 'sf', '001TEST'), ('別の名前', '03-1109-0112', 'SF：アポ禁', 'sf', '00QTEST')`);
+  const { loadApproachBans } = await import(pathToFileURL(path.join(ROOT, "server", "db.js")).href);
+  await loadApproachBans(true);
+  await rebuild();
+  let info; ({ keys, info } = await todayKeys());
+  assert.ok(!keys.has("m111"), "SF でアポを取った会社は入らない");
+  assert.ok(!keys.has("m112"), "電話で当たる禁止も入らない");
+  assert.ok(info.today_out.sfapo >= 1 && info.today_out.ban >= 1, JSON.stringify(info.today_out));
+  const j = await call(A, "GET", "/api/mccall/today-out");
+  assert.ok(j.why.sfapo && j.total.sfapo >= 1, JSON.stringify(j.total));
 });
 
 await t("重さ：判定は3000社でも一瞬。手持ち110件の今日の分の作り直しも数秒以内（PGlite は1本の流れなので止まった時間は広げて見る）", async () => {

@@ -3641,8 +3641,13 @@ export function registerMcCall(app, deps) {
   //   「かける」の並び（queueBaseSql）と、今日の分に入れない会社の判定（mctodayout.js）が同じ式を使う（2026-12-07 福井さん。
   //   今日の分に入れたのに「かける」には出ない会社が、今日の分の枠を取って「すぐなくなる」原因だったため、ずれないように1か所にした）。t＝テーブルの別名
   const queueShownSql = (t) => ` AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id=${t}.id AND NOT g.undone AND g.customer_quote IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_call_logs a WHERE a.callback_for=g.id AND NOT a.undone))${recycle.holdWhere(t)}${mqlGateOn() ? ` AND ${MQL_OK_SQL}` : ""}${qualityHoldSql(t)}`;
-  //   アプローチ禁止（アポ禁）に当たるリードの id（今日の分に入れない会社の判定用）。名簿が読めなければ判定しない（空を返す＝今までどおり入れる）
-  const banHitIds = async (rows) => { try { await banListOrStop(); } catch { return new Set(); } return new Set(rows.filter((r) => approachBanHitLeadSync(r)).map((r) => r.id)); };
+  //   アプローチ禁止（アポ禁）に当たるリードの id → 名簿の理由（今日の分に入れない会社の判定用）。名簿が読めなければ判定しない（空を返す＝今までどおり入れる）。
+  //   理由も返すのは、SF で商談が立った会社（名簿の理由「SF商談あり」）を「SF でアポ獲得済み」として分けて数えるため（2026-12-09）。Map なので has() は前と同じに使える
+  const banHitIds = async (rows) => {
+    try { await banListOrStop(); } catch { return new Map(); }
+    const out = new Map(); for (const r of rows) { const h = approachBanHitLeadSync(r); if (h) out.set(r.id, String(h.reason || "アプローチ禁止")); }
+    return out;
+  };
   function queueBaseSql(tm) {
     const HOLD_Q = whenHoldSql("mc_call_leads");
     const todayW = tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? ` AND ((list_id = ${Number(tm.tid)} AND assigned_to = $2 AND today_day = '${tm.day}')

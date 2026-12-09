@@ -42,9 +42,12 @@ export const OUT_DAYS = 90;
 export const RECENT_DAYS = 7;
 export const TODAY_OUT_WHY = { reject: "担当者のお断り（90日以内）", gate: "受付での断り（90日以内）", later: "次にかける日が明日以降", when: "検討時期待ち",
   recent: `直近${RECENT_DAYS}日以内に活動あり（商談・架電など）`,
+  sfapo: "SF でアポ獲得済み（商談が進行中・受注）",
   wait: "自動の掛け直しの時刻がまだ（時刻が来たら「かける」に出ます）",
   hide: "「かける」には出さない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）", ban: "アプローチ禁止（アポ禁）", done: "今日もうかけた（次の時刻なし）",
   out: "対象外（従業員99名以下・SF のリードがアーカイブ）" };
+//   アプローチ禁止の名簿で、SF の商談（進行中・受注）から入った行の理由の書き出し（server/index.js syncSfApproachBans の「SF商談あり（…）」）
+const SF_APO_RE = /^SF商談あり/;
 const GOOD = ["apo", "doc_send", "follow", "callback_req"];   // 断られたあとにこれがあれば、断られた会社にしない
 const ms = (v) => { if (v == null || v === "") return 0; const t = v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };
 
@@ -56,7 +59,10 @@ export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
   const since = now - OUT_DAYS * 86400e3, m = mc || {};
   const rej = ms(m.rej), blk = ms(m.blk), pos = ms(m.pos);
   //   「かける」の並びが出さない会社は、ほかの理由より先に外す（枠を取らせない）。アポ禁・今日もうかけた会社も同じ
-  if (m.ban) return "ban";
+  //   SF で商談が立った会社（アポ獲得済み：進行中・受注）は、名簿の理由が「SF商談あり」。ほかの禁止と分けて sfapo に数える（2026-12-09 福井さん）。
+  //   m.ban＝MOCHICALL のリードで当てた名簿の理由、it.ban＝BALES の行（まだ MOCHICALL に入っていない会社）の会社名・電話で当てた理由
+  const bh = m.ban || it.ban;
+  if (bh) return SF_APO_RE.test(String(bh)) ? "sfapo" : "ban";
   if (m.hide) return "hide";
   if (m.done) return "done";
   if (m.qout) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
@@ -83,7 +89,7 @@ export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) {
 }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {
-  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
+  const c = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 };
   for (const w of map.values()) { c.n++; if (c[w] != null) c[w]++; }
   return c;
 }
@@ -111,14 +117,31 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
         WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) ORDER BY (c.dup_of IS NULL), c.id DESC`, [sks.slice(i, i + 2000)])).rows;
       //   アポ禁（名簿が読めないときは判定しない）
-      const banned = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.kid, company: r.company, phone: r.phone, sf_lead_id: r.sf_lead_id, src: r.src, src_key: r.src_key, info: r.info }))).catch(() => new Set()) : new Set();
-      for (const r of rows) { r.ban = banned.has(r.kid); r.qout = !!queueOut(r, { today: true, human: WHY_HUMAN }); mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
+      const banned = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.kid, company: r.company, phone: r.phone, sf_lead_id: r.sf_lead_id, src: r.src, src_key: r.src_key, info: r.info }))).catch(() => new Map()) : new Map();
+      for (const r of rows) { r.ban = banned.get(r.kid) || false; r.qout = !!queueOut(r, { today: true, human: WHY_HUMAN }); mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
     }
+    //   まだ MOCHICALL に入っていない BALES の行も、会社名・電話で名簿に当てる（2026-12-09 福井さん「SF でアポを取った企業が今日のかけさきに入っていた」）。
+    //   前は MOCHICALL のリードがある行だけを名簿に当てていたので、BALES から今日の分に初めて入る会社は、SF で商談が立っていても（名簿に入っていても）通っていた
+    const bban = await balesBan(sks.filter((sk) => !mc.has(sk))).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社も今日の分に入れます）", e.message));
-    for (const it of items) { const w = todayOutWhy(it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
+    for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ban: b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });
+  //   BALES の行（sk＝「リストの印|行の印」）→ アポ禁の名簿の理由。会社名・代表電話・担当者の電話で当てる（MOCHICALL のリードと同じ banHitIds）。
+  //   行の印は最後の「|」のあと（リストの印に「|」が入っても切り分けられるように）
+  async function balesBan(sks) {
+    const out = new Map(); if (!banHitIds || !sks.length) return out;
+    const lk = [], rk = [];
+    for (const sk of sks) { const i = sk.lastIndexOf("|"); if (i > 0) { lk.push(sk.slice(0, i)); rk.push(sk.slice(i + 1)); } }
+    for (let i = 0; i < lk.length; i += 2000) {
+      const rows = (await P().query(`SELECT b.list_key || '|' || b.row_key AS sk, b.data->>'companyName' AS company, b.data->>'companyTel1' AS phone, b.data->>'personalTel' AS tel2
+          FROM mochica_bales_rows b JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON b.list_key = x.lk AND b.row_key = x.rk`, [lk.slice(i, i + 2000), rk.slice(i, i + 2000)])).rows;
+      const hit = await banHitIds(rows.map((r) => ({ id: r.sk, company: r.company || "", phone: r.phone || "", info: r.tel2 ? { phones: [{ number: r.tel2 }] } : {} })));
+      for (const [k, v] of hit) out.set(k, v);
+    }
+    return out;
+  }
   //   wait に使う「本人の担当か」（mine）：MOCHICALL の担当（メール）が、今日の分を作る人（who.val＝リスト管理の所有者の名前）と同じ人か。
   //   名前とメールは、「かける」が今日の分を作るときと同じ todayOwnerOf でつなぐ。主のリスト・主の所有者の列で作るときだけ見る
   //   （ほかの列で作った今日の分は「かける」に出ないので、外すと出なくなる）。調べるのは時刻がまだの自動の掛け直しがある会社の担当だけ（ふつうは本人1人）
@@ -139,13 +162,13 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   if (app && adminOnly) app.get("/api/mccall/today-out", adminOnly(async (req, res) => {
     const bm = await balesMain(); if (!bm) return res.status(404).json({ error: "リスト管理の主のリストがありません。先に BALES から取り込んでください" });
     const users = (await listUsers().catch(() => [])).filter((x) => x && x.email), seen = new Set(), members = [];
-    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
+    const total = { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 };
     let wait = 0;   // 自動の掛け直しの時刻がまだで入れない数（あとで出るので out とは別。2026-12-07）
     for (const p of await internRoster(users, await loadPeople())) {
       if (!p.email) continue;
       const owner = await todayOwnerOf(p.email, bm).catch(() => ""); if (!owner || seen.has(owner)) continue; seen.add(owner);
       const i = await mcHoldPeek(bm.listKey, bm.col, owner).catch((e) => ({ err: e.message }));
-      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, hide: 0, ban: 0, done: 0, out: 0 };
+      const o = (i && i.today_out) || { n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, out: 0 };
       for (const k of Object.keys(total)) total[k] += Number(o[k] || 0);
       const w = i ? Number(i.today_wait || 0) : 0; wait += w;
       members.push({ name: owner, hold: i ? Number(i.hold || 0) : 0, today: i ? Number(i.n || 0) : 0, out: o, wait: w, ...(i && i.err ? { error: i.err } : {}) });
