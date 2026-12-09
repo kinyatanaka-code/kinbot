@@ -1349,6 +1349,9 @@ export async function initDb() {
   // 既定は true＝テンプレ（これまで資料タブに登録してきた既存資料はすべてテンプレ扱いにする）。
   // 商談ごとの「＋追加」でその場アップロードしたものは false にして、テンプレの一覧・選択欄に出さない。
   await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS is_template BOOLEAN NOT NULL DEFAULT true;`);
+  // 大きい資料（25MB超）は中身をアップロードした人の Google ドライブに置き、ここにはファイルの ID と持ち主だけを残す（2026-12-09）
+  await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS drive_file_id TEXT;`);
+  await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS drive_owner TEXT;`);
 
   // リサイクル復活ルール（断り理由タグごとの設定マスタ）。まだロジックは動かさず、設定を貯める箱。
   await sq(`
@@ -8157,6 +8160,19 @@ export async function addDocFile({ name, filename, mime, buf, uploadedBy, isTemp
   } catch (e) { console.error("[db] addDocFile", e.message); return null; }
 }
 
+// 大きい資料（中身はドライブ）を登録する
+export async function addDocFileDrive({ name, filename, mime, size, driveFileId, driveOwner, uploadedBy, isTemplate = true }) {
+  if (!pool || !driveFileId) return null;
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO doc_files (name, filename, mime, bytes, size, uploaded_by, is_template, drive_file_id, drive_owner)
+       VALUES ($1,$2,$3,NULL,$4,$5,$6,$7,$8) RETURNING id, name, filename, mime, size, active, is_template, created_at`,
+      [String(name || filename || "資料").slice(0, 200), filename || null, mime || "application/octet-stream",
+       Number(size) || 0, uploadedBy || null, !!isTemplate, driveFileId, driveOwner || uploadedBy || null]);
+    return rows[0];
+  } catch (e) { console.error("[db] addDocFileDrive", e.message); return null; }
+}
+
 // 一覧では中身（bytes）を返さない。重いので。
 // 資料の一覧。
 //   owner を渡すと「自分が入れたもの＋チームに共有されているもの」だけを返す。
@@ -8194,7 +8210,7 @@ export async function docSizesOf(ids) {
 export async function getDocBytes(id) {
   if (!pool) return null;
   try {
-    const { rows } = await pool.query(`SELECT name, filename, mime, bytes FROM doc_files WHERE id=$1`, [id]);
+    const { rows } = await pool.query(`SELECT name, filename, mime, bytes, size, drive_file_id, drive_owner FROM doc_files WHERE id=$1`, [id]);
     return rows[0] || null;
   } catch { return null; }
 }

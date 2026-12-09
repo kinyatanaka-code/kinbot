@@ -208,18 +208,54 @@ async function loadDocs() {
   }
 }
 
-$("dfUp").addEventListener("click", async () => {
-  const f = $("dfFile").files[0];
-  if (!f) { say("dfStatus", "ファイルを選んでください", 4000); return; }
-  const fd = new FormData();
-  fd.append("file", f);
-  fd.append("name", $("dfName").value.trim());
-  $("dfUp").disabled = true;
-  say("dfStatus", "登録しています…");
-  try {
+// 資料を1つ登録する。25MB までは今までどおり、それより大きい（1GB まで）ものは 8MB ずつ Google ドライブへ送る（2026-12-09 田中さん）
+const DOC_SMALL_MAX = 25 * 1024 * 1024;
+const DOC_BIG_MAX = 1024 * 1024 * 1024;
+async function docUploadOne(file, name, template, onProg) {
+  if (file.size <= DOC_SMALL_MAX) {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (name) fd.append("name", name);
+    fd.append("template", template ? "true" : "false");
     const r = await fetch("/api/docs", { method: "POST", body: fd });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "登録できませんでした");
+    return d.doc;
+  }
+  if (file.size > DOC_BIG_MAX) throw new Error(`「${file.name}」は1GBを超えています`);
+  const st = await fetch("/api/docs/big/start", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ filename: file.name, size: file.size, name, template: template ? "true" : "false" }),
+  });
+  const sd = await st.json();
+  if (!st.ok) throw new Error(sd.error || "アップロードを始められませんでした");
+  let off = 0;
+  while (off < file.size) {
+    let d = null, tries = 0;
+    //   電波が一瞬切れても、同じところから3回まで送り直す
+    for (;;) {
+      try {
+        const r = await fetch(`/api/docs/big/${sd.id}?offset=${off}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: file.slice(off, off + sd.chunk) });
+        d = await r.json();
+        if (!r.ok) throw Object.assign(new Error(d.error || "送れませんでした"), { stop: r.status < 500 });
+        break;
+      } catch (e) { if (e.stop || ++tries >= 3) throw e; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
+    }
+    if (d.doc) { if (onProg) onProg(1); return d.doc; }
+    off = Number(d.next) || 0;
+    if (onProg) onProg(off / file.size);
+  }
+  throw new Error("最後まで送れませんでした。もう一度お試しください");
+}
+function pctText(p) { return `${Math.floor(p * 100)}%`; }
+
+$("dfUp").addEventListener("click", async () => {
+  const f = $("dfFile").files[0];
+  if (!f) { say("dfStatus", "ファイルを選んでください", 4000); return; }
+  $("dfUp").disabled = true;
+  say("dfStatus", "登録しています…");
+  try {
+    await docUploadOne(f, $("dfName").value.trim(), true, (p) => say("dfStatus", `大きい資料を送っています… ${pctText(p)}（このページを閉じないでください）`));
     $("dfName").value = ""; $("dfFile").value = "";
     say("dfStatus", "登録しました", 4000);
     loadDocs();
@@ -609,7 +645,7 @@ function dpOnChange(ev) {
   const fi = ev.target.closest && ev.target.closest(".dp-file");
   if (fi) {
     const wrap = fi.closest(".de-picker");
-    for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 25 * 1024 * 1024) { alert(`「${f.name}」は25MBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
+    for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
     fi.value = ""; dpPaint(wrap); return true;
   }
   return false;
@@ -619,15 +655,10 @@ async function dpUploadAll(wrap, setSt) {
   const items = dpItems(wrap); const ids = [];
   for (const it of items) {
     if (it.id) { ids.push(it.id); continue; }
-    const fd = new FormData();
-    fd.append("name", String(it.name || "").trim() || it.file.name.replace(/\.[a-z0-9]{1,5}$/i, ""));
-    fd.append("file", it.file);
-    fd.append("template", "false");
     if (setSt) setSt(`「${it.name}」を登録中…`);
-    const up = await fetch("/api/docs", { method: "POST", body: fd });
-    const ud = await up.json();
-    if (!up.ok) throw new Error(ud.error || "資料を登録できませんでした");
-    it.id = ud.doc && ud.doc.id; if (it.id) ids.push(it.id);
+    const doc = await docUploadOne(it.file, String(it.name || "").trim() || it.file.name.replace(/\.[a-z0-9]{1,5}$/i, ""), false,
+      (p) => setSt && setSt(`「${it.name}」を送っています… ${pctText(p)}（このページを閉じないでください）`));
+    it.id = doc && doc.id; if (it.id) ids.push(it.id);
   }
   if (items.some((it) => it.file)) await loadDocs();
   return ids;
@@ -688,15 +719,11 @@ async function deIssue(btn) {
     const ids = [];
     for (const it of items) {
       if (it.id) { ids.push(it.id); continue; }
-      const fd = new FormData();
-      fd.append("name", String(it.name || "").trim() || it.file.name.replace(/\.[a-z0-9]{1,5}$/i, ""));
-      fd.append("file", it.file);
-      fd.append("template", "false");   // この商談だけの資料（テンプレ一覧・選択欄には出さない）
       setSt(`「${it.name}」を登録中…`);
-      const up = await fetch("/api/docs", { method: "POST", body: fd });
-      const ud = await up.json();
-      if (!up.ok) throw new Error(ud.error || "資料を登録できませんでした");
-      it.id = ud.doc && ud.doc.id; if (it.id) ids.push(it.id);
+      // この商談だけの資料（テンプレ一覧・選択欄には出さない）
+      const doc = await docUploadOne(it.file, String(it.name || "").trim() || it.file.name.replace(/\.[a-z0-9]{1,5}$/i, ""), false,
+        (p) => setSt(`「${it.name}」を送っています… ${pctText(p)}（このページを閉じないでください）`));
+      it.id = doc && doc.id; if (it.id) ids.push(it.id);
     }
     if (items.some((it) => it.file)) await loadDocs();
     const docId = ids[0];
@@ -788,7 +815,7 @@ if ($("deList")) {
     const fi = ev.target.closest(".dp-file");
     if (fi) {
       const wrap = fi.closest(".de-picker");
-      for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 25 * 1024 * 1024) { alert(`「${f.name}」は25MBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
+      for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
       fi.value = ""; dpPaint(wrap);
     }
   });
