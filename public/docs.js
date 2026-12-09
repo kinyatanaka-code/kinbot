@@ -481,11 +481,15 @@ function deChip(l) {
   const detail = seen
     ? `滞在${fmtSecShort(l.total_seconds)}・最大${l.max_page || 0}ページ`
     : "まだ開かれていません";
-  return `<a class="de-chip" href="${esc(l.url)}" target="_blank" rel="noopener" data-url="${esc(l.url)}"
-      title="${esc(l.doc_name)}／${esc(detail)}（クリックでURLを表示）">
-      <span class="de-dot" style="background:${seen ? "#1d9e75" : "#b4b2a9"}"></span>
+  // 期限つきのURLは、いつまで開けるかを札に出す。切れたものは灰色にして、送り直しが要ると分かるように（2026-12-09 田中さん「1週間の有効期限」）
+  const exp = l.expires_at ? new Date(l.expires_at) : null;
+  const gone = !!exp && exp.getTime() < Date.now();
+  const expTxt = exp ? (gone ? "期限切れ" : `〜${exp.getMonth() + 1}/${exp.getDate()}`) : "";
+  return `<a class="de-chip${gone ? " de-gone" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener" data-url="${esc(l.url)}"
+      title="${esc(l.doc_name)}／${esc(detail)}${exp ? `／${gone ? "期限が切れていて、お客様は開けません" : `${exp.getMonth() + 1}/${exp.getDate()} まで開けます`}` : ""}（クリックでURLを表示）">
+      <span class="de-dot" style="background:${gone ? "#d3d1c7" : seen ? "#1d9e75" : "#b4b2a9"}"></span>
       <span class="de-chip-t">${esc(l.doc_name)}</span>
-      <span class="de-chip-s">${seen ? l.view_count + "回" : "未読"}</span></a>`;
+      <span class="de-chip-s">${seen ? l.view_count + "回" : "未読"}</span>${expTxt ? `<span class="de-chip-x">${esc(expTxt)}</span>` : ""}</a>`;
 }
 function deDocs(company, links) {
   return `<div class="de-row">
@@ -564,6 +568,14 @@ function deOpenPicker(btn) {
        <button type="button" class="btn ghost de-sf">SFで補完</button>
      </div>
      <div class="dp-line">
+       <label class="dp-exp"><span>公開の期限</span>
+         <select class="dp-expiry">
+           <option value="7" selected>1週間</option>
+           <option value="14">2週間</option>
+           <option value="30">30日</option>
+           <option value="0">なし</option>
+         </select>
+       </label>
        <button type="button" class="btn de-issue">発行する</button>
        <button type="button" class="btn ghost de-cancel">やめる</button>
        <span class="dp-st rev-status"></span>
@@ -699,7 +711,8 @@ async function deIssue(btn) {
     setSt("URLを発行中…");
     const r = await fetch("/api/doc-links", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ docId, docIds: ids, rows: [{ company, contact, email }], expiry: "0" }),
+      // 期限は既定で1週間（2026-12-09 田中さん）。選んだ値をそのまま送る
+      body: JSON.stringify({ docId, docIds: ids, rows: [{ company, contact, email }], expiry: (wrap.querySelector(".dp-expiry") || {}).value || "7" }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "発行できませんでした");
@@ -707,7 +720,7 @@ async function deIssue(btn) {
     say("deStatus", `「${company}」にURLを発行しました${ids.length > 1 ? `（資料${ids.length}点を1つのリンクに）` : ""}`, 4000);
     // その場でURLをコピーできるように表示する
     wrap.innerHTML =
-      `<div class="dp-line"><span class="dp-done">URLを発行しました</span></div>
+      `<div class="dp-line"><span class="dp-done">URLを発行しました${d.links && d.links[0] && d.links[0].expires_at ? `（${new Date(d.links[0].expires_at).getMonth() + 1}/${new Date(d.links[0].expires_at).getDate()} まで開けます）` : ""}</span></div>
        <div class="dp-line">
          <input type="text" class="dp-url" readonly value="${esc(newUrl)}" />
          <button type="button" class="btn de-copy" data-url="${esc(newUrl)}">コピー</button>

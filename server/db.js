@@ -8477,7 +8477,7 @@ export async function listDealDocTracking({ owner = "", isAdmin = false, q = "",
       lwhere += ` AND (lower(COALESCE(f.uploaded_by,'')) = $${lp.length} OR COALESCE(f.shared,true) = true)`;
     }
     const { rows: links } = await pool.query(
-      `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at,
+      `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at, l.expires_at,
               f.name AS doc_name, COALESCE(f.standing,false) AS standing,
               COALESCE(v.cnt,0) AS view_count, COALESCE(v.secs,0) AS total_seconds,
               COALESCE(v.max_page,0) AS max_page, v.last_at AS viewed_at
