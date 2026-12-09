@@ -179,6 +179,40 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   const PRIO_ICO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h4"/><path d="M18 5v14"/><path d="m15 16 3 3 3-3"/></svg>';
   const UP_ICO = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
   const DOWN_ICO = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  // 過去の履歴を伏せる人の一覧（2026-12-09 福井さん「リスト管理から変更できるようにして」）。
+  //   メンバー別のカードの小さな札だけでは見つけにくく、カードの無い人（所有者のリードが無い人）は決められなかったので、
+  //   MOCHICA のメンバー全員を1枚の窓に並べて切り替えられるようにした。変えられるのは管理者だけ（ほかの人は見るだけ）
+  const EYE_OFF_ICO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a12.6 12.6 0 0 1-2.6 3.4M6.6 7.6C4.6 8.9 3.2 10.7 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  let blindBm = null;   // { admin, map: {メール: {on, by, at}} }。メンバー別の札と一覧の窓で同じものを使う
+  function blindWire(root) {
+    const b = root.querySelector("[data-blindppl]"); if (!b) return;
+    b.onclick = async () => {
+      const box = sheet('<div data-blind-box><p class="mc-note">読み込んでいます…</p></div>').querySelector("[data-blind-box]");
+      let reps;
+      try { [blindBm, reps] = await Promise.all([api("/api/mccall/blind/members"), api("/api/mochica/reps").then((j) => j.items || [])]); }
+      catch (er) { box.innerHTML = `<p class="mc-note">読み込めませんでした：${esc(er.message)}。少し待ってからもう一度開いてください。</p>`; return; }
+      const bm = blindBm, admin = !!bm.admin;
+      // MOCHICA のメンバーを先に、伏せている人はメンバーでなくても出す（外れた人の設定が見えなくならないように）
+      const ppl = reps.filter((u) => u.mochica || (bm.map[u.email] && bm.map[u.email].on));
+      const nameOf = (em) => ((reps.find((u) => u.email === em) || {}).name) || "管理者";
+      const row = (u) => { const c = bm.map[u.email] || { on: false };
+        return `<label class="bl-bp-row" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #E5EEEF">
+          <span style="flex:1;min-width:0"><b>${esc(u.name)}</b>${u.intern ? '<small style="color:#5C7377;margin-left:6px">インターン</small>' : ""}${admin && c.by ? `<small style="display:block;color:#5C7377">最後に変えた人：${esc(nameOf(c.by))}（${esc(dt(c.at))}）</small>` : ""}</span>
+          ${admin ? `<select data-bpsel="${esc(u.email)}" style="font:inherit;padding:4px 8px;border-radius:8px;border:1px solid ${c.on ? "#1d9e75" : "#C9D6D8"};${c.on ? "color:#0d5b47;font-weight:800" : ""}"><option value="off" ${c.on ? "" : "selected"}>見せる</option><option value="on" ${c.on ? "selected" : ""}>伏せる</option></select>`
+            : `<span style="font-weight:800;color:${c.on ? "#0d5b47" : "#5C7377"}">${c.on ? "伏せる" : "見せる"}</span>`}</label>`; };
+      box.innerHTML = `<h3 class="bl-sh-t">過去の架電履歴を伏せる人</h3>
+        <p class="mc-note" style="line-height:1.8">「伏せる」にした人は、どのリストでも、架電画面にほかの人の架電・メモ・BALES や SF の過去のやりとり・録音が出なくなり、自分の記録だけが出ます（kincall の「履歴を見せないリスト」と同じ）。前回の結果と日時、受付で聞けた担当者名・直通は出ます。記録は消えず、「見せる」に戻せば元どおり出ます。${admin ? "選ぶとすぐ保存します。" : "変えられるのは管理者だけです。"}</p>
+        <div>${ppl.map(row).join("") || '<p class="mc-note">MOCHICA のメンバーが見つかりません。</p>'}</div>`;
+      box.querySelectorAll("[data-bpsel]").forEach((sel) => sel.addEventListener("change", async () => {
+        const email = sel.dataset.bpsel, on = sel.value === "on"; sel.disabled = true;
+        try { const r = await api("/api/mccall/blind/member", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, on }) }); bm.map[email] = { on: r.on, by: r.by, at: r.at }; }
+        catch (er) { alert("保存できませんでした：" + er.message); sel.value = on ? "off" : "on"; sel.disabled = false; return; }
+        sel.disabled = false; sel.style.borderColor = on ? "#1d9e75" : "#C9D6D8"; sel.style.color = on ? "#0d5b47" : ""; sel.style.fontWeight = on ? "800" : "";
+        // メンバー別のカードの札もそろえる
+        for (const x of root.querySelectorAll("[data-bmm]")) { if ((await repEmail(x.dataset.bmm)) === email) x.textContent = `過去の履歴：${on ? "伏せる" : "見せる"}`; }
+      }));
+    };
+  }
   function prioWire(root) {
     const b = root.querySelector("[data-prio]"); if (!b) return;
     b.onclick = async () => {
@@ -400,7 +434,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="s" hidden></p>
       ${tierH(2, "グループ", "")}
       <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
-      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
+      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add" data-blindppl title="架電画面で、ほかの人の過去の架電履歴を伏せる人を選びます（kincall の「履歴を見せないリスト」と同じ見え方。変えられるのは管理者だけ）">${EYE_OFF_ICO}履歴を伏せる人</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       <details class="bl-more" data-more${moreOpen() ? " open" : ""}><summary>取り込み・統合リード・リード温度を見る</summary>
       ${tierH("", "生リード", "")}
@@ -414,7 +448,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="h" hidden></p></details>
       ${SHOW_FEEDS && feeds.length ? `<div class="bl-home-h sub"><h3>見張り（架電の記録）</h3></div><div class="bl-lgrid">${feeds.map((f) => `<button type="button" class="bl-lc" data-l="${esc(f.feed)}"><b>${esc(f.name || f.feed)}</b><span class="n">${Number(f.total || 0).toLocaleString()}<small>件</small></span><small>${f.last_sync ? `${esc(dt(f.last_sync))} に読んだ（新しい ${f.last_new || 0}件）` : "まだ読んでいません"}</small></button>`).join("")}</div>` : ""}
       ${lists.length ? "" : diagHtml()}</div>`}`;
-    readyWire(root); prioWire(root);
+    readyWire(root); prioWire(root); blindWire(root);
     // 畳んだ欄（取り込み・統合リード・温度）を開いたかを、このブラウザに覚える（2026-12-09 必須でないものは隠す）
     root.querySelector("[data-more]")?.addEventListener("toggle", (e) => { try { localStorage.setItem("kb_bales_more", e.target.open ? "1" : "0"); } catch {} });
     // 「リードを作る」（2026-12-08 福井さん）：管理者だけに出す（作る API は管理者だけ。押せないボタンを見せない）
@@ -701,7 +735,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   コールモードと同じ形：だれでも見られ、変えられるのは架電の管理者だけ。伏せた人は、どのリストでも架電画面の「これまで」が自分の記録だけになる
     (async () => {
       const els = [...box.querySelectorAll("[data-bmm]")]; if (!els.length) return;
-      let bm; try { bm = await api("/api/mccall/blind/members"); } catch { els.forEach((x) => { x.textContent = ""; }); return; }
+      let bm; try { bm = blindBm = await api("/api/mccall/blind/members"); } catch { els.forEach((x) => { x.textContent = ""; }); return; }
       for (const x of els) {
         if (!x.isConnected) return;
         const nm = x.dataset.bmm, email = await repEmail(nm);
