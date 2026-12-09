@@ -3787,7 +3787,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         <label class="mcc-note" style="margin:0"><input type="checkbox" id="mcsSf" /> 直近14日に SF で他の人が接触した会社を隠す</label>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
-        <label class="mcc-note" style="margin:0">並べ替え <select class="mcc-sel" id="mcsSort" style="height:30px"><option value="default">既定（ホット → 最後にかけた日が古い順）</option></select></label>
+        <label class="mcc-note" style="margin:0">並べ替え <select class="mcc-sel" id="mcsSort" style="height:30px"><option value="default">既定（追いかけの超過 → ホット → 最後にかけた日が古い順）</option></select></label>
         <button type="button" class="mcc-btn" id="mcsDir" style="height:30px" title="昇順・降順を切り替える"></button>
         <button type="button" class="mcc-btn" id="mcsCsv" style="height:30px" title="いまの条件と並び順のまま、合うリードを CSV に書き出す">CSV</button>
         <button type="button" class="mcc-btn" id="mcsClr" style="height:30px" title="条件と並び順を既定に戻す">クリア</button>
@@ -3890,13 +3890,13 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   }
   const SEG_HTML = `<div id="mcsCtl" style="margin-top:10px"></div><p class="mcc-note" id="mcsSum" style="font-weight:700;color:var(--c-deep);margin-top:8px">数えています…</p><div id="mcsDims"></div>`;
 
-  // 条件で割り振る：絞ったリードを、選んだ人に 1人 N件ずつ（ホット → 最後にかけた日が古い順に交互に）配る。
+  // 条件で割り振る：絞ったリードを、選んだ人に 1人 N件ずつ（追いかけの超過 → ホット → 最後にかけた日が古い順に交互に）配る。
   //   まだ割り振っていないものだけを配るのが既定（今の担当を上書きしないため）。配る前に「だれに何件」を見せる
   function segAssign(l, who) {
     let pk = null;
     const chosen = () => [...w.querySelectorAll("[data-m][aria-pressed=true]")].map((b) => b.dataset.m);
     const body = (members, dryRun) => ({ filters: pk.filters, members, per: parseInt(w.querySelector("#mcsPer").value, 10) || 0, onlyFree: w.querySelector("#mcsFree").checked, dryRun });
-    const w = dialog("条件で割り振る", "条件を選ぶと、合うリードの数がすぐに変わります。同じ項目の中は「どれか」、項目どうしは「すべて」に当てはまるものを配ります。ホット → 最後にかけた日が古い順に、選んだ人へ交互に配ります。", "割り振る", async () => {
+    const w = dialog("条件で割り振る", "条件を選ぶと、合うリードの数がすぐに変わります。同じ項目の中は「どれか」、項目どうしは「すべて」に当てはまるものを配ります。追いかけの超過（予定の時刻を過ぎてまだかけていない会社）→ ホット → 最後にかけた日が古い順に、選んだ人へ交互に配ります。並べ替えを変えても、追いかけの超過は先に配ります。", "割り振る", async () => {
       const members = chosen(); if (!members.length) throw new Error("配る人を選んでください");
       const r = await post(`/api/mccall/lists/${l.id}/assign`, body(members, false));
       toast(`${r.assigned}件を割り振りました：${r.per.map((p) => `${p.name} ${p.n}件`).join("・")}`);
@@ -3966,7 +3966,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   function shoboDialog(listId) {
     let pk = null;
     const body = (dryRun) => ({ filters: pk.filters, limit: parseInt(w.querySelector("#mcpLim").value, 10) || 300, onlyFree: w.querySelector("#mcpFree").checked, dryRun });
-    const w = dialog("SHOBO から足す", "SHOBO のほかのリスト（BALES から移した保管のリストも含む）から、条件に合うリードをこのリストへ移します。ホット → 最後にかけた日が古い順です。いま架電中のリードは動かしません。架電の記録はそのまま残ります。", "移す", async () => {
+    const w = dialog("SHOBO から足す", "SHOBO のほかのリスト（BALES から移した保管のリストも含む）から、条件に合うリードをこのリストへ移します。追いかけの超過 → ホット → 最後にかけた日が古い順です。いま架電中のリードは動かしません。架電の記録はそのまま残ります。", "移す", async () => {
       const r = await post(`/api/mccall/lists/${listId}/from-shobo`, body(false));
       toast(`${r.moved}件をこのリストへ移しました（条件に合う ${r.matched}件のうち）`);
       await loadLists(); drawLists();
