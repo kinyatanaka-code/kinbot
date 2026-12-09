@@ -174,7 +174,7 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
 export const OUR_COMPANY = "株式会社ネオキャリア";
 // 型どおりに送るのに足りないもの（2026-12-03 福井さん「以下フォーマット厳守するようにして」）。
 //   kinbot の名前に空白が無い人（「森康晴」など）は姓と名を分けられず、名乗り・担当の紹介・署名がフルネームになって型から外れていた。
-//   取った人：姓・姓と名の区切り・ローマ字・携帯。担当 FS：姓・社用携帯・会議室 URL。足りない項目の名前を返す（空なら型どおりに作れる）。
+//   取った人：姓・姓と名の区切り・ローマ字。担当 FS：姓・会議室 URL（携帯は必須にしない）。足りない項目の名前を返す（空なら型どおりに作れる）。
 //   sender・fs は senderOf の形（seiSure＝姓が本人の入力か、名前の空白で確かに分かる）。fs が null なら FS の名乗りが読めなかった
 export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs = false, room = "" } = {}) {
   const miss = [];
@@ -183,13 +183,13 @@ export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs =
   if (!sender.seiSure || !sender.sei) miss.push(`${me}さんの姓`);
   else if (!kanjiName(sender.name, sender.sei).includes("　")) miss.push(`${me}さんの姓と名の区切り（名前が姓から始まっていません）`);
   if (!romajiText(sender.romaji).includes("　")) miss.push(`${me}さんのローマ字`);
-  if (!telText(sender.mobile)) miss.push(`${me}さんの携帯`);
+  // 携帯は必須にしない（2026-12-09 福井さん「電話番号不要でアポメールを送れるように」。商談当日に携帯の未登録で案内メールが止まったため）。
+  //   署名の携帯の行は登録が無ければ出さない作りなので、空でも型は崩れない
   if (!sameAsFs) {
     const f = nm(fs, fsName || "担当 FS");
     if (!fs) miss.push(`${f}さんの名乗り`);
     else {
       if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
-      if (!telText(fs.mobile)) miss.push(`${f}さんの社用携帯`);
     }
   }
   if (!/^https:\/\/\S+$/.test(String(room || "").trim())) miss.push(`${sameAsFs ? me : nm(fs, fsName || "担当 FS")}さんの会議室 URL`);

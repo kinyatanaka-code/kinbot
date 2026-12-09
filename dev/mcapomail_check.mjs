@@ -204,8 +204,8 @@ await t("6b 型どおりに作れないなら送らない（2026-12-03 福井さ
   assert.ok(mt.includes("株式会社ネオキャリアの森でございます。")); assert.ok(mt.includes("\n森　康晴/Yasuharu　Mori\n"), "署名は 姓　名/名　姓");
   assert.ok(apoMailMissing({ sender: { ...M2, sei: "林" }, fs: S, room: "https://z" }).some((x) => /区切り/.test(x)), "名前の頭と合わない姓は止める");
   assert.ok(apoMailMissing({ sender: { ...A, romaji: "" }, fs: S, room: "https://z" }).some((x) => /ローマ字/.test(x)));
-  assert.ok(apoMailMissing({ sender: { ...A, mobile: "" }, fs: S, room: "https://z" }).some((x) => /足立 瞬弥さんの携帯/.test(x)));
-  assert.ok(apoMailMissing({ sender: A, fs: { ...S, mobile: "" }, room: "https://z" }).some((x) => /社用携帯/.test(x)), "FS の社用携帯の行が無いと型が崩れる");
+  assert.deepEqual(apoMailMissing({ sender: { ...A, mobile: "" }, fs: S, room: "https://z" }), [], "携帯が空でも止めない（署名は携帯の行を出さない）");
+  assert.deepEqual(apoMailMissing({ sender: A, fs: { ...S, mobile: "" }, room: "https://z" }), [], "FS の社用携帯が空でも止めない（その行は出さない）");
   assert.ok(apoMailMissing({ sender: A, fs: { ...S, seiSure: false }, room: "https://z" }).some((x) => /齊藤 玲耶さんの姓/.test(x)), "「弊社の○○が担当」がフルネームになる");
   assert.ok(apoMailMissing({ sender: A, fs: null, fsName: "齊藤", room: "https://z" }).some((x) => /名乗り/.test(x)));
   assert.ok(apoMailMissing({ sender: A, fs: S, room: "【ここに Zoom の URL を入れてください】" }).some((x) => /会議室 URL/.test(x)));
