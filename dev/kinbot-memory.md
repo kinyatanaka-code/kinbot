@@ -3637,3 +3637,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 
 - 2026-12-09 BUILD_TAG=2026-12-09nophone 福井さん「電話番号不要でアポメールを送れるように」（商談当日、送り元の携帯が未登録で案内メールが止まった）：apoMailMissing（server/mcapomail.js）から取った人の携帯・担当 FS の社用携帯を必須から外した。署名の携帯の行と Zoom の下の携帯の行は、無ければ行ごと出す作りなので型は崩れない。姓・ローマ字・会議室 URL は今までどおり必須。
 - 2026-12-09 福井さん「DBに記録した最新の重みで、アポ予想と主成分分析（画面の「効いている切り口」）を修正」→ mcapo.js の priorFromContrib/blendWeight：settings.mcApoPredictionContributions（BALES の日付つきスナップショットの寄与率）を重みの出発点にし、MOCHICALL で学んだ重みは学んだアポ100件に向けて割合だけまぜる（16件なら16%。出発点の無いインテントなども同じ割合に弱める）。画面は寄与率の表（期間ごとの％）に差し替え。担当者名の漏れは調べたが無し（person を書き換えるのはリード編集だけ）で変更なし。学んだ値ごとの表（tab）は今までどおり MOCHICALL の記録とSFのリード元・都道府県の差から。
+- 2026-12-09 福井さん「退勤時に1コマンドで各worktreeの作業を保存し、家のPCで再開したい」→ 引き継ぎの道具を追加（scripts/handoff/・.claude/skills/handoff,resume）。作業状態は別ブランチ handoff/<ブランチ名> に WIP コミットで push（main・元ブランチには触らない・force なし・作業フォルダは変えない）。.env などは入れない。MOCHICA の外の共通ツールなので田中さんの確認が要る。使い方は scripts/handoff/README.md
