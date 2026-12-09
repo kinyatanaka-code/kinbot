@@ -42,7 +42,7 @@ export const MIX_GROUPS = [
   //   中身は段で見ると同じ式（db.js BALES_TIER.other）をそのまま使って決める（式を写すと、段で見るの数え方を直したときに食い違うため）。
   //   tier＝BALES_TIER のどの段か。今までのグループ（ナーチャリング など）の決め方は変えていない（12/7 から現場が使っているため）
   { k: "tother", label: "そのほか（全体像）", ref: true, from: "リスト管理の全体像の『そのほか』と同じ数え方（ナーチャリング・リサイクル・アーカイブのどれでもない会社＝新規・未接触など）", tier: "other" },
-  { k: "heat", label: "熱い", ref: false, from: "架電画面の「アツい」の帯と同じ点数（3〜4点）", mc: (m) => m.heat === "hot" },
+  { k: "heat", label: "熱い", ref: false, from: "架電画面の「アツい」の帯と同じ（時期の条件があって3〜4点）", mc: (m) => m.heat === "hot" },
   { k: "heatmax", label: "激アツ", ref: false, from: "架電画面の「激アツ」の帯と同じ点数（5点以上）", mc: (m) => m.heat === "max" },
   { k: "when0", label: "検討時期今月", ref: true, from: "切り口「予算検討時期」＝今月", dim: "when", ok: has(["今月"]) },
   { k: "resch", label: "リスケ", ref: true, from: "切り口「リスケ企業」＝新しい日程あり・日程未確定・リスケで未商談", dim: "resch", ok: has(RESCH_ORDER.slice(0, 3)) },
