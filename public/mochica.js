@@ -11,7 +11,7 @@
     let banId = 0; { const m = /^call\/ban\/(\d+)$/.exec(k || ""); if (m) { banId = +m[1]; k = "call"; } }
     if (banId) setTimeout(() => { if (window.mcBanOpen) window.mcBanOpen(banId); }, 300);
     if (!TITLES[k] || k === "home") k = "mtg";   // ホームは一旦しまっている（2026-11-15）
-    if (window.__mcCallOnly && !MC_CALL_ONLY_OK.includes(k)) k = "call";   // インターンは架電・自分のアポ（と自分の設定）だけ（2026-11-16・11-18・11-30）
+    if (window.__mcCallOnly && !MC_CALL_ONLY_OK.includes(k) && !(k === "list" && window.__mcListOpen)) k = "call";   // インターンは架電・自分のアポ（と自分の設定）だけ（2026-11-16・11-18・11-30）。管理者が開いた人はリスト管理（自分のリスト）も（2026-12-09）
     document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== k; });
     document.querySelectorAll(".side-item[data-go]").forEach((a) => a.classList.toggle("active", a.dataset.go === k));
     $("mcTitle").textContent = TITLES[k]; if (location.hash !== "#" + k) history.replaceState(null, "", "#" + k);
@@ -23,7 +23,11 @@
     // ダッシュボードも開いたときに初めて読む（SF などを読むので、使わない人に待ち時間をかけない）（2026-11-17）
     if (k === "dash") { const f = $("mcDashFrame"); if (f && !f.getAttribute("src")) f.setAttribute("src", f.dataset.src); }
     if (k === "mtg") loadMeetings();
-    if (k === "list" && window.mcBalesView) window.mcBalesView();   // Bales のリスト（2026-11-15）
+    // リスト管理を開けない人（インターン生）で管理者が開いた人は、自分の担当の会社だけの表（public/mcmylist.js）を出す（2026-12-09 福井さん）
+    const mine = k === "list" && !!window.__mcCallOnly;
+    if ($("mcBalesView")) $("mcBalesView").hidden = mine; if ($("mcMyList")) $("mcMyList").hidden = !mine;
+    if (mine) { if ($("mcWip")) $("mcWip").hidden = true; if ($("mcHeadList")) $("mcHeadList").hidden = true; if (window.mcMyList) window.mcMyList.view($("mcMyList")); }
+    else if (k === "list" && window.mcBalesView) window.mcBalesView();   // Bales のリスト（2026-11-15）
     if (k === "call" && window.mcCallView) window.mcCallView();
     if (k === "cust" && window.mcCustView) window.mcCustView();   // 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）
     if (k === "apo" && window.mcApoView) window.mcApoView();   // MOCHICALL で取ったアポの一覧（2026-11-26 福井さん）   // 架電（2026-11-16 新しく作成）
@@ -719,7 +723,13 @@
     if (window.mcSnap && me && me.username && window.mcSnap.setUser(me.username) && location.hash === "#list" && window.mcBalesView) window.mcBalesView();
     // kincall だけのアカウント（インターン）は、ほかの MOCHICA の画面を開けないので架電だけを出す（2026-11-16）
     // インターン生（kincall だけ・MOCHICA のインサイド8名）は架電・アポイントと設定だけを出す（2026-11-16・11-18・11-30）。設定は Google・Zoom の連携に使う
-    if (me && (me.kincallOnly || me.mcIntern)) { window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(location.hash.slice(1) === "apo" ? "apo" : "call"); }
+    if (me && (me.kincallOnly || me.mcIntern)) { const h0 = location.hash.slice(1); window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(h0 === "apo" ? "apo" : "call");
+      // 管理者が「リストを見せる人」に入れた人は、左の「リスト管理」を出す（中は自分の担当の会社だけ・2026-12-09 福井さん）
+      if (me.mcIntern) fetch("/api/mccall/list-open/me", { credentials: "include" }).then((r) => r.json()).then((x) => {
+        if (!x || !x.listed) return; window.__mcListOpen = true;
+        const a = document.querySelector('.side-item[data-go="list"]'); if (a) a.hidden = false;
+        if (h0 === "list") go("list");
+      }).catch(() => {}); }
     if (me && me.admin && $("mcAuditLink")) $("mcAuditLink").hidden = false;   // 監査ログは管理者だけ（2026-11-19）
     const who = $("who"); if (!who || !me) return; const name = me.name || me.username || "";
     who.textContent = name ? name + (me.admin ? "（管理者）" : "") : ""; who.title = me.username || "";
