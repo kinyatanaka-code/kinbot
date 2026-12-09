@@ -2494,6 +2494,38 @@
     rej.addEventListener("click", async () => { rej.disabled = true; try { const o = await post(`/api/mccall/ban-requests/${r.id}/decide`, { decision: "reject", note: w.querySelector("[data-bn]").value.trim() }); toast(`却下しました。${o.told || ""}`); w.remove(); S.dlg = null; } catch (e) { rej.disabled = false; toast(e.message); } });
     w.querySelector("[data-ok]").before(rej);
   };
+  // 「禁止ではない」の確認依頼（2026-12-09 福井さん「アプローチ禁止ではないのにかけられない。社員が確認して許可するフローを」）。
+  //   名前・電話が同じだけの別の会社が禁止の名簿に当たることがある。理由を書いて頼むと、チームの社員に Chat で URL が届き、
+  //   社員が当たっている禁止を見比べて許可すると、この会社は MOCHICALL からかけられるようになる（server/mcban.js）
+  const banHitsHtml = (bs) => (bs || []).map((h) => `<li><b>${esc(h.company || "（会社名なし）")}</b>　<small>${esc([h.source, h.by ? `${h.by}で一致` : "", h.reason].filter(Boolean).join("・"))}</small></li>`).join("");
+  function banOkRequestDialog() {
+    if (!S.d) return; const L = S.d.lead;
+    return dialog(`禁止ではないと確認を頼む：${L.company || ""}`, "チームの社員に、この会社が本当にアプローチ禁止か確かめてもらいます。許可されるまでは、今までどおりかけられません。",
+      "確認を頼む", async (w) => {
+        const memo = w.querySelector("[data-bom]").value.trim();
+        if (!memo) throw new Error("なぜ禁止ではないと思うかを書いてください");
+        const j = await post("/api/mccall/ban-ok-requests", { leadId: L.id, memo });
+        toast(`「${L.company || ""}」の確認を頼みました。${j.told || j.warn || ""}`);
+      }, `<label class="mcc-field" style="margin-top:12px">なぜ禁止ではないと思うか <b style="color:#b42318">*</b>（200字まで）<textarea data-bom maxlength="200" placeholder="例：禁止になっているのはグループの別の会社（ライクキッズ）で、この会社（ライク株式会社）ではない"></textarea></label>`);
+  }
+  // Chat の URL（#call/banok/番号）から開く：当たっている禁止を見比べて、許可・却下できる（頼んだ人は見るだけ）
+  window.mcBanOkOpen = async function (id) {
+    let j; try { j = await api(`/api/mccall/ban-ok-requests/${encodeURIComponent(id)}`); } catch (e) { toast(e.message); return; }
+    const r = j.item, st = { pending: "確認待ち", approved: "許可済み", rejected: "却下済み" }[r.status] || r.status;
+    const hits = j.now || r.bans;
+    const body = `<div class="mcc-note" style="display:grid;gap:4px;margin-top:8px"><div><b>${esc(r.company)}</b>${r.phone ? `（${esc(r.phone)}）` : ""}</div>
+      <div>禁止ではないと思う理由：${esc(r.memo)}</div><div>頼んだ人：${esc(r.requesterName)}${r.team ? `（${esc(r.team)}チーム）` : ""}</div>
+      <div>${j.now ? "いま当たっている禁止" : "頼んだときに当たっていた禁止"}：${hits.length ? `<ul style="margin:4px 0 0 1.2em;padding:0">${banHitsHtml(hits)}</ul>` : "（いまは当たっていません）"}</div>
+      <div>状態：<b>${esc(st)}</b>${r.decidedBy ? `（${esc(r.decidedBy)}さん）` : ""}${r.note ? `　${esc(r.note)}` : ""}</div></div>`;
+    if (!j.canDecide) { dialog("禁止ではないの確認依頼", "", "閉じる", () => {}, body).querySelector("[data-x]").hidden = true; return; }
+    const w = dialog("禁止ではないの確認依頼", "当たっている禁止の会社と、この会社が別の会社か確かめてください。許可すると、いま当たっている禁止はこの会社には効かなくなり、MOCHICALL からかけられます（kincall など、ほかの画面は今までどおり止まります）。", "許可する", async (w) => {
+      const o = await post(`/api/mccall/ban-ok-requests/${r.id}/decide`, { decision: "approve", note: w.querySelector("[data-bon]").value.trim() });
+      toast(`許可しました。${o.told || ""}`);
+    }, `${body}<label class="mcc-field" style="margin-top:8px">ひとこと（任意。却下のときは理由を書くと伝わります）<input data-bon maxlength="200" autocomplete="off" /></label>`);
+    const rej = document.createElement("button"); rej.className = "mcc-btn"; rej.textContent = "却下する（禁止のまま）";
+    rej.addEventListener("click", async () => { rej.disabled = true; try { const o = await post(`/api/mccall/ban-ok-requests/${r.id}/decide`, { decision: "reject", note: w.querySelector("[data-bon]").value.trim() }); toast(`却下しました。${o.told || ""}`); w.remove(); S.dlg = null; } catch (e) { rej.disabled = false; toast(e.message); } });
+    w.querySelector("[data-ok]").before(rej);
+  };
   async function banDialog() {
     if (!S.d) return; const d = S.d; const L = d.lead; const I = L.info || {};
     let s = {}; try { s = await api("/api/mccall/my-sender"); } catch { /* 名前が取れなくても、手で入れれば送れる */ }
@@ -2899,7 +2931,9 @@
     if (d) {
       if (isInbound(d.lead.id)) ns.push({ kind: "doc", text: `折り返しの着信です（${S.inbound.number}）。発信しなくても、そのまま結果を記録できます` });
       if (d.lead.dup_of) ns.push({ kind: "danger", text: "重複で止めたリードです（ほかのリードと会社名が同じで、電話・メール・Web ページ・法人番号のどれかも同じ）。かけずに「飛ばす」を押し、管理者に知らせてください" });
-      if (d.ban) ns.push({ kind: "danger", text: `アプローチ禁止の会社です（${d.ban.reason || "理由の記録なし"}）。かけずに「飛ばす」を押してください` });
+      // 禁止ではないと思うときは、その場で社員に確かめてもらえるようにする（2026-12-09 福井さん。許可されたらかけられる）
+      if (d.ban) ns.push({ kind: "danger", text: `アプローチ禁止の会社です（${d.ban.reason || "理由の記録なし"}）。かけずに「飛ばす」を押してください。禁止ではないと思うときは、社員に確認を頼めます`,
+        act: { label: "禁止ではないと確認を頼む", fn: async () => { banOkRequestDialog(); } } });
     }
     // 知らせは、止まって確かめる必要があるもの（SF に書けていない・アプローチ禁止・重複）と折り返しの着信だけにする。
     //   DOC から持ってきた・掛け直しの時刻が来た・SF と結びついていない などは眺めるだけなので出さない（2026-11-23 福井さん）

@@ -10,6 +10,9 @@
     // Chat のアポ禁の申請の URL（#call/ban/申請番号）：架電の画面を開いて、申請の窓を出す（2026-12-07 福井さん）
     let banId = 0; { const m = /^call\/ban\/(\d+)$/.exec(k || ""); if (m) { banId = +m[1]; k = "call"; } }
     if (banId) setTimeout(() => { if (window.mcBanOpen) window.mcBanOpen(banId); }, 300);
+    // 「禁止ではない」の確認依頼の URL（#call/banok/番号）：同じく架電の画面を開いて、確認の窓を出す（2026-12-09 福井さん）
+    let banOkId = 0; { const m = /^call\/banok\/(\d+)$/.exec(k || ""); if (m) { banOkId = +m[1]; k = "call"; } }
+    if (banOkId) setTimeout(() => { if (window.mcBanOkOpen) window.mcBanOkOpen(banOkId); }, 300);
     if (!TITLES[k] || k === "home") k = "mtg";   // ホームは一旦しまっている（2026-11-15）
     if (window.__mcCallOnly && !MC_CALL_ONLY_OK.includes(k) && !(k === "list" && window.__mcListOpen)) k = "call";   // インターンは架電・自分のアポ（と自分の設定）だけ（2026-11-16・11-18・11-30）。管理者が開いた人はリスト管理（自分のリスト）も（2026-12-09）
     document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== k; });

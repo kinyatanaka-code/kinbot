@@ -16,7 +16,8 @@ const pool = { query: async (sql, params) => { const r = await db.query(sql, par
 const S = (p) => pathToFileURL(path.resolve(import.meta.dirname, "../server", p)).href;
 const notes = [];
 let chatOk = true;
-mock.module(S("db.js"), { namedExports: { dbPool: () => pool } });
+// mcban.js は「禁止ではない」の確認依頼のために名簿の関数も読む（2026-12-09）。ここではアポ禁の申請だけ見るので、当たらない偽物でよい
+mock.module(S("db.js"), { namedExports: { dbPool: () => pool, loadApproachBans: async () => {}, approachBanHitSync: () => null, normCompanyKey: (s) => String(s || "") } });
 mock.module(S("chat.js"), { namedExports: { notifyPerson: async (to, text) => { notes.push({ to, text }); return { ok: chatOk }; } } });
 const { ensureMcBan, registerMcBan } = await import(S("mcban.js"));
 

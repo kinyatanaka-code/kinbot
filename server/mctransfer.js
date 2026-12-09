@@ -11,8 +11,8 @@
 //   ・移すときは MOCHICALL の担当と、リスト管理の持ち主（db.js mcBalesHandoff：Bales の所有者そのものは変えない）を両方付け替える。
 //     片方だけだと、「かける」で他人の会社として外れたままになるため
 //   ・AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
-import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, loadApproachBans, approachBanHitSync } from "./db.js";
-import { loadBanOk, banOkSync, banSig, addBanOk } from "./mcbanok.js";
+import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, loadApproachBans } from "./db.js";
+import { loadBanOk, banSig, addBanOk, leadBanPhones, leadBansAll, banShow } from "./mcbanok.js";
 import { notifyPerson } from "./chat.js";
 
 const P = () => dbPool();
@@ -78,22 +78,8 @@ export function registerMcTransfer(app, d) {
   }
   const leadRow = async (id) => (await P().query(`SELECT c.id, c.list_id, c.company, c.person, c.phone, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.done, c.info, l.name AS list, l.product, l.closed
     FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.id = $1 AND l.biz = $2`, [id, BIZ])).rows[0];
-  // そのリードに当たっているアプローチ禁止（「確認してOK」の例外にしたものは除く）を全部。
-  //   判定（db.js approachBanHitSync）は最初の1件しか返さないので、SF のリード・会社名・電話ごとに当てて集める（mcleadnew.js と同じ考え方）。
-  //   名簿は先に読んでおくこと（loadApproachBans・loadBanOk）
-  const phonesOf = (r) => { const I = r.info || {}; return [r.phone, ...(I.phones || []).map((p) => p && p.number), ...(I.contacts || []).map((p) => p && p.phone)].filter(Boolean); };
-  function bansOf(r) {
-    const phones = phonesOf(r), out = [];
-    for (const x of [{ leadId: r.sf_lead_id }, { company: r.company }, ...phones.map((phone) => ({ phone }))]) {
-      if (!x.leadId && !x.company && !x.phone) continue;
-      const h = approachBanHitSync(x);
-      if (h && !banOkSync({ company: r.company, phones }, h) && !out.some((y) => banSig(y) === banSig(h))) out.push(h);
-    }
-    return out;
-  }
-  const BAN_SRC = { sf: "SF の禁止", manual: "kinbot で入れた禁止", sheet: "企業リストのシート" };
-  const BAN_BY = { tel: "電話番号", co: "会社名", cl: "会社名", lead: "SF のリード" };
-  const banShow = (h) => ({ company: String(h.company || ""), reason: String(h.reason || ""), source: BAN_SRC[h.source] || String(h.source || ""), by: BAN_BY[h.by] || String(h.by || "") });
+  // そのリードに当たっている禁止を全部・画面に出す形は server/mcbanok.js（架電画面の「禁止ではない」の確認依頼でも使う）
+  const phonesOf = leadBanPhones, bansOf = (r) => leadBansAll(r);
   async function admins() { return (adminEmails ? await adminEmails().catch(() => []) : []).map(low).filter((x) => x.includes("@")); }
   // 渡す相手に選べる人：MOCHICA のメンバーと、60日以内に MOCHICALL でかけた人（インターンを含む）
   async function people() {
