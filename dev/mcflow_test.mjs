@@ -278,6 +278,29 @@ await t("選んで配る：選んだ森さんだけに配り、7日以内にか�
   const last = (await call(A, "GET", "/api/mccall/flow/assign/last")).last; await call(A, "POST", "/api/mccall/flow/assign/undo", { id: last.id });
   await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
 });
+// 2026-12-09 福井さん（小賀坂さん「直近1〜2か月で断られている会社が多い」）：既定は最後にかけてから180日。
+//   検討時期が今月・来月の会社は、直近にかけていても配る（取りこぼさない）。条件の文はインターン生も読める
+await t("選んで配る：既定は180日（60日前にかけた a9 は配らない）。検討時期が今月・来月なら2日前にかけていても配る・2か月後なら配らない。条件の文はだれでも読める", async () => {
+  const ym = (k) => { const d = new Date(Date.now() + 9 * 3600e3); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + k); return d.toISOString().slice(0, 7); };
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', $2::text) WHERE list_key=$1 AND row_key='a9'`, [LK, new Date(Date.now() - 60 * 86400e3).toISOString()]);
+  const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('検討時期の試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
+  try {
+    const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
+    assert.equal(j.recentDays, 180); assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.keep.when, 0);
+    assert.ok(j.rules.some((r) => r.k === "recent" && /180日/.test(r.t)), JSON.stringify(j.rules));
+    await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, last_at) VALUES ($1,'bales',$2,'会社a9','03-7700-9909', now() - interval '2 days')`, [L, `${LK}|a9`]);
+    for (const [k, kept] of [[0, true], [1, true], [2, false]]) {
+      await q(`UPDATE mc_call_leads SET seg = jsonb_build_object('whenYm', $2::text) WHERE list_id=$1`, [L, ym(k)]);
+      const j2 = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
+      assert.equal(j2.keep.when, kept ? 1 : 0, `${ym(k)}：${JSON.stringify(j2.keep)}`); assert.equal(j2.skip.recent, kept ? 0 : 1, `${ym(k)}：${JSON.stringify(j2.skip)}`);
+    }
+  } finally {
+    await q(`DELETE FROM mc_call_leads WHERE list_id=$1`, [L]); await q(`DELETE FROM mc_call_lists WHERE id=$1`, [L]);
+    await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
+  }
+  const r = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
+  assert.equal(r.recentDays, 180); assert.ok(r.rules.some((x) => x.k === "when"), JSON.stringify(r.rules));
+});
 // 2026-12-09 福井さん「配る企業で新卒採用は必須に」：採用区分（切り口と同じ式）に新卒が無いと分かっている会社は配らない。
 //   高卒だけは新卒に含めない・分からない会社は配る（福井さん決定）
 await t("選んで配る：新卒採用が無いと分かっている会社（中途だけ・高卒だけ・採用していない）は配らない。新卒ありと分からない会社は配る", async () => {
@@ -452,6 +475,14 @@ await t("重さ：選んで配るの下見（持ちが300件の2人）。2回目
   console.log(`    ICP の見立て（新卒を含む）${BIG}件 ${icMs}ms・読めた ${ic.size}件`);
   assert.equal(ic.size, BIG, "見立てが読めていない");
   assert.ok(icMs < 30000, `ICP の見立てが遅い：${icMs}ms`);
+  //   検討時期の印（2026-12-09）：候補 BIG 件の行を、MOCHICALL のリード（検討時期あり）と一緒に読み直しても重くならないこと
+  await q(`UPDATE mc_call_leads SET seg = seg || jsonb_build_object('whenYm', '2026-12'), last_at = now() - interval '30 days' WHERE list_id=$1`, [L]);
+  const { rowsNow } = await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href);
+  const s2 = Date.now(); const rw0 = await rowsNow(pairs); const r0Ms = Date.now() - s2;
+  const s3 = Date.now(); const rw = await rowsNow(pairs, { when: true }); const rwMs = Date.now() - s3;
+  console.log(`    配る直前の読み直し ${BIG}件：検討時期なし ${r0Ms}ms／あり ${rwMs}ms・今の印 ${rw.filter((x) => x.wnow).length}件`);
+  assert.equal(rw.length, rw0.length); assert.ok(rw.some((x) => x.wnow), "検討時期の印が読めていない");
+  assert.ok(rwMs < 30000, `検討時期つきの読み直しが遅い：${rwMs}ms`);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

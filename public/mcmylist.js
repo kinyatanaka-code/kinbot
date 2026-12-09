@@ -52,9 +52,12 @@
         <div class="ml-tools"><label class="ml-find">${FIND_ICO}<input type="search" data-q placeholder="会社名・名前・電話番号で探す" autocomplete="off"></label>
           <select class="ml-sort" data-sort title="並べる順"><option value="">いつもの順</option><option value="apo">アポ確率の高い順</option></select></div>
         <div class="ml-chips" style="flex-basis:100%">${STGS.map(([k, l, t]) => `<button type="button" class="ml-chip${k ? "" : " on"}" data-stg="${k}" title="${esc(t)}">${l}</button>`).join("")}</div></div>
+      <div data-arules></div>
       <div class="ml-card" data-body><div class="ml-empty">読み込んでいます…</div></div>
       <div class="ml-pager" data-pager></div></div>`;
     const body = el.querySelector("[data-body]"), num = el.querySelector("[data-num]"), pager = el.querySelector("[data-pager]");
+    // 配るリストの条件（2026-12-09 福井さん）：インターン生にも「どういう会社が配られているか」を表の上に大きく見せる（中身は public/mcflow.js rules）
+    if (window.mcFlow && window.mcFlow.rules) window.mcFlow.rules(el.querySelector("[data-arules]"));
     const load = async () => {
       const my = ++S.seq;
       const qs = new URLSearchParams({ offset: S.offset, limit: PAGE }); if (S.q) qs.set("q", S.q); if (S.stg) qs.set("stg", S.stg); if (S.sort) qs.set("sort", S.sort); if (who) qs.set("who", who);

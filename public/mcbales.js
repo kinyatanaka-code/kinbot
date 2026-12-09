@@ -424,6 +424,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         <div class="st hero" title="統合リードのうち、架けるリストの条件（かけてはいけない・今は外す・売れる形でない）に当たらない会社"><small>かけるリスト</small><b data-f="call">…</b><span class="bar" data-f="bar"></span><span class="lg" data-f="lg"></span></div></div>` : "";
     root.innerHTML = `<div class="bl-home">
       <div class="bl-home-h"><h2>リスト管理</h2><span class="bl-acts"><span data-fix4></span><button type="button" class="bl-add" data-newlead hidden title="会社を1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ・SF には作りません。管理者だけ）">${PLUS}リードを作る</button><button type="button" class="bl-add" data-listopen hidden title="ふだんリスト管理を開けない人（インターン生など）に、自分が担当の会社だけを全件見せます（読むだけ。管理者だけ）">${PLUS}リストを見せる人</button><button type="button" class="bl-add" data-addlist>${PLUS}リスト追加</button></span></div>
+      <div data-arules></div>
       ${tabs}
       ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "ana" ? '<div data-tana><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "lana" ? '<div data-lana><div class="mc-note">読み込んでいます…</div></div></div>' : `
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
@@ -457,6 +458,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         if (!seizeAdmin || !nl.isConnected) return; nl.hidden = false; nl.onclick = () => newLeadSheet(() => { if (mode === "home") load(); });
         // 「リストを見せる人」（2026-12-09 福井さん）：インターン生などに自分の担当の会社を見せるかを決める窓（中身は public/mcmylist.js）
         const lo = root.querySelector("[data-listopen]"); if (lo && window.mcMyList) { lo.hidden = false; lo.onclick = () => window.mcMyList.sheet(); } }); }
+    // 配るリストの条件（2026-12-09 福井さん「常に明示的に大き目で」）：どのタブでも見えるよう、タブの上に出す（中身は public/mcflow.js rules）
+    if (window.mcFlow && window.mcFlow.rules) window.mcFlow.rules(root.querySelector("[data-arules]"));
     // 「CSV でまとめて直す」「リストの整理」（管理者だけ。2026-12-01 第4段。中身は public/mcfix.js）
     if (window.mcFix) window.mcFix.wireHome(root.querySelector("[data-fix4]"));
     root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { homeTab = b.dataset.tab; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); }));

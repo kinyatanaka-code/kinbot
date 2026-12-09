@@ -21,6 +21,25 @@
     list: SVG('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/>'),
     today: SVG('<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M9 15.2h6M13 13l2.2 2.2L13 17.4"/>'),
   };
+  // ===== 配るリストの条件（2026-12-09 福井さん「割り振りリストの条件を常に明示的にリスト管理の画面に大き目で表示」）=====
+  //   リスト管理（管理者）・自分のリスト（インターン生）・配る窓の上に、同じカードを出す。文はサーバーの allocRules から（条件を変えたら画面も変わる）
+  const RULE_ICO = SVG('<circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.2"/>', 18);
+  const RULES_ICO = SVG('<rect x="4.5" y="3.5" width="15" height="17" rx="3.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/>', 20);
+  function rulesHtml(rules, foot = "") {
+    if (!rules || !rules.length) return "";
+    return `<section class="fl-rules" aria-label="配るリストの条件"><div class="fl-rules-h">${RULES_ICO}<h3>配るリストの条件</h3><small>「メンバーを選んで配る」で、この条件に合う会社だけを配ります</small></div>
+      <ul>${rules.map((r) => `<li data-rk="${esc(r.k)}">${RULE_ICO}<span><b>${esc(r.t)}</b><small>${esc(r.d)}</small></span></li>`).join("")}</ul>${foot ? `<div class="fl-rules-f">${foot}</div>` : ""}</section>`;
+  }
+  async function rules(el) {
+    if (!el) return;
+    try {
+      const j = await api("/api/mccall/flow/assign/rules");
+      if (!el.isConnected) return;
+      const L = j.last, diff = L && L.recentDays != null && L.recentDays !== j.recentDays;
+      el.innerHTML = rulesHtml(j.rules, L ? `前回配ったのは ${esc(tm(L.at))}（${esc(L.by)}・${nf(L.n)}件）${diff ? `。<b>このときは${L.recentDays ? `${nf(L.recentDays)}日以内にかけた会社だけ` : "最後にかけた日を見ずに"}外していたので、それより前に配った会社には条件に合わないものが残っています</b>` : ""}` : "");
+    } catch { el.innerHTML = ""; }
+  }
+
   // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
   let F = null, fAt = 0, loading = null;
   async function load(fresh) {
@@ -174,7 +193,7 @@
   async function assign(src, done, opt = {}) {
     const choose = !!opt.choose;
     const sh = sheet(`<h3 class="bl-sh-t">${choose ? "メンバーを選んで配る" : "インサイドに配る"}</h3><div data-last></div><div data-body><div class="mc-note">下見しています…（各人の持ちと今日の分を数えています）</div></div>`);
-    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = 7;
+    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = null;   // null＝サーバーの既定（180日・2026-12-09）
     const lastBox = sh.querySelector("[data-last]");
     const showLast = async () => {
       try { const { last } = await api("/api/mccall/flow/assign/last");
@@ -194,18 +213,20 @@
     const apoTxt = (x) => (!x ? "-" : x.ap_n ? `${x.ap_sum.toFixed(1)}件<small>（確率のある ${nf(x.ap_n)}件）</small>` : `${nf(x.n)}件<small>（確率はまだ）</small>`);
     async function preview() {
       if (busy) return; busy = true;
-      try { pv = await send("POST", "/api/mccall/flow/assign/preview", { src, how, people: pick, ...(choose ? { choose: true, recentDays } : {}) }); }
+      try { pv = await send("POST", "/api/mccall/flow/assign/preview", { src, how, people: pick, ...(choose ? { choose: true, ...(recentDays != null ? { recentDays } : {}) } : {}) }); }
       catch (e) { busy = false; body.innerHTML = `<div class="fl-err">下見できませんでした：${esc(e.message)}</div>`; return; }
       busy = false; if (!sheetEl) return;
       if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
+      if (choose) recentDays = pv.recentDays;
       const sk = pv.skip || {};
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
         sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`,
         sk.icp && `採用6名以上・従業員100名以上・新卒採用ありに外れる ${nf(sk.icp)}件`].filter(Boolean);
-      body.innerHTML = `<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
+      const kw = pv.keep && pv.keep.when ? `<p class="mc-note" style="margin-top:4px">検討時期が今月・来月なので、${nf(pv.recentDays)}日以内にかけていても配る ${nf(pv.keep.when)}件を入れています</p>` : "";
+      body.innerHTML = `${choose ? rulesHtml(pv.rules) : ""}<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
         <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
           <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）${choose ? "。同じくらいのアポ確率なら、接続率（リードソース×ホット度）の高い会社を先にします" : ""}</span></div>
-        ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="90" value="${recentDays}" data-recent style="width:56px">日以内（0＝外さない）</label>
+        ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="${pv.recentMax || 365}" value="${recentDays}" data-recent style="width:64px">日以内（0＝外さない・検討時期が今月・来月の会社は配る）</label>
           <span class="mc-note">${pick && pick.length ? `選んだ ${nf(pick.length)}人に配ります` : "<b>下の表の「配る」で、配るメンバーにチェックを入れてください</b>（選んだ人に同じ件数ずつ配ります）"}</span></div>` : ""}
         <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後${pv.cap ? `（${pv.cap}件まで）` : ""}</small></th>
           <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
@@ -214,12 +235,12 @@
               <td class="r" title="300件の枠に数える持ち（今日かけられない会社・グループの会社は数えない）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
               <td>${view(p.before)}${p.add ? (p.after && p.after.est ? ' <small>→ 確定のときに作り直します</small>' : ` → <b>${view(p.after)}</b>`) : ""}</td><td class="r">${apoTxt(p.after && p.after.est ? p.before : p.add ? p.after : p.before)}</td></tr>`
             : `<tr class="off"><td><input type="checkbox" disabled aria-label="配れません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="4" class="mc-note" style="white-space:normal">配れません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
-        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}
+        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}${kw}
         <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
           <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.ok}<span style="margin-left:4px">確定する（${nf(pv.placed)}件を配る）</span></button></div>
         <p class="mc-note">確定すると、配った人の持ち（kinbot の中の担当）に入り、${choose ? "配った人の今日かけるリストを作り直します（もうかけた会社は残ります）。" : "今日かけるリストにも空きの分を足します。"}配った人には Google Chat で知らせます。BALES の所有者は変えません。直前の1回だけ取り消せます。</p>`;
       body.querySelectorAll("[data-how]").forEach((b) => b.addEventListener("click", () => { if (how === b.dataset.how) return; how = b.dataset.how; preview(); }));
-      body.querySelector("[data-recent]")?.addEventListener("change", (e) => { const v = Math.max(0, Math.min(90, parseInt(e.target.value, 10) || 0)); if (v === recentDays) return; recentDays = v; preview(); });
+      body.querySelector("[data-recent]")?.addEventListener("change", (e) => { const v = Math.max(0, Math.min(pv.recentMax || 365, parseInt(e.target.value, 10) || 0)); if (v === recentDays) return; recentDays = v; preview(); });
       body.querySelectorAll("[data-pp]").forEach((x) => x.addEventListener("change", () => { const s = new Set(pick); if (x.checked) s.add(x.dataset.pp); else s.delete(x.dataset.pp); pick = [...s];
         clearTimeout(tmr); tmr = setTimeout(() => { if (!pick.length) { body.querySelector("[data-go]").disabled = true; return; } preview(); }, 400); }));
       body.querySelector("[data-re]").addEventListener("click", () => preview());
@@ -291,5 +312,5 @@
     }
     preview();
   }
-  window.mcFlow = { bar, assign, push, openCfg };
+  window.mcFlow = { bar, assign, push, openCfg, rules };
 })();

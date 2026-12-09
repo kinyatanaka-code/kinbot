@@ -259,17 +259,23 @@ async function candidatesOf(src, deps) {
   return { pairs, label };
 }
 // 配る直前の行の様子（DB から読み直す：数えたあとに割り振りが変わっているかもしれないため）
-async function rowsNow(pairs) {
+//   when：検討時期が「今」（PICK_WHEN_M か月先まで）の印 wnow も読む（メンバーを選んで配るときだけ。検討時期の計算が重いので、ほかでは読まない）
+export async function rowsNow(pairs, { when = false } = {}) {   // 試験で重さを測るため export
   if (!pairs.length) return [];
+  //   mccall.js は mcflow.js を読み込んでいるので、ここでは使うときに読む（読み込みの輪を作らない）
+  const WM = when ? (await import("./mccall.js")).whenMonthsSql("c") : null;
+  const mcCol = WM ? `mc.mla, mc.wnow` : `(SELECT max(c.last_at) FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') AS mla`;
+  const mcJoin = WM ? `LEFT JOIN LATERAL (SELECT max(c.last_at) AS mla, COALESCE(bool_or((${WM}) BETWEEN 0 AND ${PICK_WHEN_M}), false) AS wnow
+        FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') mc ON true` : "";
   const out = [];
   for (let i = 0; i < pairs.length; i += 5000) {
     const ch = pairs.slice(i, i + 5000);
     out.push(...(await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name, r.assign_email, r.apo_p, r.data->>'companyName' AS cn, r.data->>'会社名' AS cn2, r.sf->'lead'->>'id' AS lid,
         (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band,
         r.data->>'lastCalledAt' AS lca, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS ls, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS hot, (${BALES_PL.replace(/sf->/g, "r.sf->")}) AS pl,
-        (SELECT max(c.last_at) FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') AS mla
+        ${mcCol}
       FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
-      LEFT JOIN mc_flow_rows f ON f.list_key = r.list_key AND f.row_key = r.row_key
+      LEFT JOIN mc_flow_rows f ON f.list_key = r.list_key AND f.row_key = r.row_key ${mcJoin}
       WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND r.dup_of IS NULL`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows);
   }
   return out;
@@ -335,7 +341,24 @@ export function ownerOf(r, idx) {
 //   管理者が画面で選んだメンバーに、同じ件数ずつ配る（最初はだれも選ばない＝選ぶまで配らない）。
 //   直近にかけた会社（BALES の最後の架電日・MOCHICALL の最後の架電が recentDays 日以内）は配らない（「直近架電したところは配らないように」）。
 //   配ったあと、その人たちの今日の分を作り直す（今日かけるリストも均等にするため。もうかけた会社は残る＝mcGrpPushRebuild）
-export const PICK_RECENT_DAYS = 7;
+//   2026-12-09 福井さん（小賀坂さんから「直近1〜2か月で断られている会社が多い」）：7日 → 180日。
+//   「最後にかけてから半年以上あいた会社をどんどん回したい」。一度もかけていない会社は配る（福井さん決定）。
+//   ただし検討時期が今月・来月の会社は、取りこぼさないよう180日以内にかけていても配る（昨日かけていても配る＝福井さん決定）
+export const PICK_RECENT_DAYS = 180, PICK_RECENT_MAX = 365, PICK_WHEN_M = 1;
+//   配る条件の文（リスト管理・自分のリスト・配る窓の上に大きく出す。2026-12-09 福井さん「割り振りリストの条件を常に明示的に」）。
+//   条件を変えたらここも変わるよう、上の定数と preview の決まりから作る
+export function allocRules(recentDays = PICK_RECENT_DAYS) {
+  const r = [
+    { k: "free", t: "だれの持ちでもない会社", d: "ほかの人の担当・BALES の所有者がほかの人の会社は配りません" },
+    { k: "call", t: "架けるリストに入っている会社", d: "かけてはいけない・今は外す・売れる形でない会社（切り口タブの「条件を直す」で決めた条件）は入りません" },
+    recentDays > 0
+      ? { k: "recent", t: `最後にかけてから${recentDays}日以上たった会社（一度もかけていない会社も）`, d: `BALES と MOCHICALL の最後の架電日で見ます。${recentDays}日以内にかけた会社は配りません` }
+      : { k: "recent", t: "最後にかけた日は見ない", d: "直近にかけた会社も配ります" },
+    { k: "when", t: `検討時期が今月・来月の会社は、${recentDays > 0 ? `${recentDays}日以内にかけていても配る` : "いつでも配る"}`, d: "架電で聞いた④選考開始時期・㉖予算検討時期（無ければ SF の検討開始時期）で見ます" },
+    { k: "icp", t: "採用目標6名以上・従業員100名以上・新卒採用あり", d: "はっきり外れる会社だけ外します。分からない会社は配ります" },
+  ];
+  return r;
+}
 //   接続率のかたまり（リードソース×ホット度）。主のリストの最後の架電結果で数え、件数の少ないかたまりは全体の率に寄せる。15分覚える
 let _connMemo = null;
 async function connRates(listKey) {
@@ -415,16 +438,16 @@ export function registerMcFlow(app, deps) {
     const { people: all, bm } = await insidePeople(deps);
     if (!bm) throw Object.assign(new Error("リスト管理の主のリストがありません。BALES から取り込んでから配ってください"), { code: 400 });
     const choose = b.choose === true;
-    const recentDays = choose ? Math.max(0, Math.min(90, parseInt(b.recentDays ?? PICK_RECENT_DAYS, 10) || 0)) : 0;
+    const recentDays = choose ? Math.max(0, Math.min(PICK_RECENT_MAX, parseInt(b.recentDays ?? PICK_RECENT_DAYS, 10) || 0)) : 0;
     //   メンバーを選んで配るときは、選んだ人だけ（だれも選んでいなければだれにも配らない。全員に配ってしまわないように）
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : choose ? new Set() : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
     lap("people");
     const { pairs, label } = await candidatesOf(b.src || {}, deps); lap("cand");
-    const rows = await rowsNow(pairs); lap("rows");
+    const rows = await rowsNow(pairs, { when: !!recentDays }); lap("rows");
     const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null); lap("owner");
     if (!idx) throw Object.assign(new Error("BALES の所有者を読めませんでした。ほかの人の会社を配らないよう、いまは配れません。少し待ってからもう一度下見してください"), { code: 503 });
-    const skip = { assigned: 0, notCallable: 0, recent: 0, missing: Math.max(0, pairs.length - rows.length) };
+    const skip = { assigned: 0, notCallable: 0, recent: 0, missing: Math.max(0, pairs.length - rows.length) }, keep = { when: 0 };
     const recentFrom = recentDays ? Date.now() - recentDays * 86400e3 : 0;
     const cr = choose ? await connRates(bm.listKey).catch(() => null) : null;
     const free = [];
@@ -432,7 +455,10 @@ export function registerMcFlow(app, deps) {
       const asg = assignedName(r.assign_name);
       if (asg || r.hof) { skip.assigned++; continue; }
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
-      if (recentFrom && Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0) >= recentFrom) { skip.recent++; continue; }
+      if (recentFrom && Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0) >= recentFrom) {
+        if (r.wnow) keep.when++;   // 検討時期が今月・来月なら、直近にかけていても配る（取りこぼさないため）
+        else { skip.recent++; continue; }
+      }
       free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cr: cr ? cr(r.ls, Number(r.hot)) : null, ls: r.ls || "-", pl: !!r.pl, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
     }
     //   ICP 条件（2026-12-09 福井さん）：採用目標6名以上・従業員100名以上・新卒採用あり（同日追加）に、はっきり外れる会社は配らない。分からない会社は外さない（値が埋まれば自動で効く）。
@@ -468,7 +494,7 @@ export function registerMcFlow(app, deps) {
     _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays } : {}) }, how, choose });
     ms.total = Date.now() - T0;
     console.log(`[mc-flow] 割り振りの下見 ${ms.total}ms（${Object.entries(ms).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join("・")}）候補 ${pairs.length}件・選んだ ${people.length}人`);
-    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, cand: pairs.length, free: free.length, placed: plan.length, skip, per };
+    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, recentMax: PICK_RECENT_MAX, rules: choose ? allocRules(recentDays) : null, cand: pairs.length, free: free.length, placed: plan.length, skip, keep, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
     try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
@@ -682,5 +708,14 @@ export function registerMcFlow(app, deps) {
     await ensure();
     const r = (await P().query(`SELECT id, by_user, at, src, per, notified, undone_at, undone_by, jsonb_array_length(COALESCE(items, '[]'::jsonb)) AS n FROM mc_flow_batches ORDER BY id DESC LIMIT 1`)).rows[0];
     res.json({ ok: true, last: r || null });
+  }));
+  // 配る条件（だれでも読める：インターン生も自分のリストの上で「どういう会社が配られているか」を見られるように。2026-12-09 福井さん）。
+  //   次に「メンバーを選んで配る」ときの条件と、いちばん新しい「メンバーを選んで配る」（取り消していないもの）の日時・件数・そのとき外した日数
+  app.get("/api/mccall/flow/assign/rules", guard(async (req, res) => {
+    await ensure();
+    const r = (await P().query(`SELECT at, by_user, src->>'recentDays' AS rd, jsonb_array_length(COALESCE(items, '[]'::jsonb)) AS n FROM mc_flow_batches
+      WHERE undone_at IS NULL AND src->>'choose' = 'true' ORDER BY id DESC LIMIT 1`)).rows[0];
+    res.json({ ok: true, rules: allocRules(), recentDays: PICK_RECENT_DAYS,
+      last: r ? { at: r.at, by: String(r.by_user || "").split("@")[0], n: Number(r.n || 0), recentDays: r.rd != null ? Number(r.rd) : null } : null });
   }));
 }
