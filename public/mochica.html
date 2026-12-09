@@ -443,7 +443,7 @@
   .cw-recent{display:flex;flex-direction:column;gap:4px;} .cw-rc{border:1px solid #EEF4F4;border-radius:10px;padding:6px 10px;font-size:12px;} .cw-rc summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px;} .cw-rc.open{background:#F8FCFC;}
   @media(max-width:520px){.ct-ln{grid-template-columns:minmax(0,1fr);}}
   .ct-tbl{overflow:auto;background:#fff;border:1px solid #DDEFF2;border-radius:12px;} .ct-tbl table{width:100%;border-collapse:collapse;font-size:12px;} .ct-tbl th,.ct-tbl td{padding:6px 8px;border-bottom:1px solid #EEF4F4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;} .ct-tbl th{color:#5C7377;font-size:11px;background:#F7FBFA;}
-  /* 配るリストの条件（public/mcflow.js rulesHtml・2026-12-09 福井さん）：同日「大きすぎる」で1行の小さな札に。架けるリストで外す条件は折りたたみ・管理者は「直す」 */
+  /* かけるリストの条件（＝配るリスト。public/mcflow.js rulesHtml・2026-12-09 福井さん）：1行の小さな札＋外す条件の全部は折りたたみ・管理者は「条件を直す」 */
   .fl-rules{background:#F4FBF8;border:1px solid #CDE9E0;border-radius:12px;padding:7px 10px;margin:6px 0 10px;color:#0F3D44;min-width:0;font-size:12.5px;}
   .fl-rules-h{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;} .fl-rules-h>svg{color:#0d5b47;flex:none;} .fl-rules-h>b{color:#0d5b47;font-size:13px;margin-right:2px;}
   .fl-rc{display:inline-flex;align-items:center;gap:3px;background:#fff;border:1px solid #CDE9E0;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:700;cursor:help;overflow-wrap:anywhere;} .fl-rc svg{color:#1d9e75;flex:none;}
@@ -453,8 +453,7 @@
   .fl-rk-g>span{display:flex;flex-wrap:wrap;gap:3px;} .fl-rk-g i{font-style:normal;background:#fff;border:1px solid #DDEFF2;border-radius:6px;padding:1px 6px;font-size:11.5px;} .fl-rk-g em{font-style:normal;color:#8AA19B;font-size:11.5px;cursor:help;}
   .fl-rules-k .fl-ib{margin:6px 0 0 14px;}
   .fl-rules-f{margin-top:4px;font-size:11.5px;color:#5C7377;} .fl-rules-f b{color:#A2480C;font-weight:700;}
-  .fl-ae{display:flex;flex-direction:column;gap:8px;margin:10px 0;} .fl-ae label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;}
-  .fl-ae input[type=number]{width:72px;} .fl-ae select{font:inherit;}
+  .fl-kp{flex-direction:column;align-items:flex-start;gap:4px;margin-top:6px;font-size:12.5px;} .fl-kp select{width:auto;}
   /* リードの流れ7段（public/mcflow.js・2026-11-29 福井さん）：切り口タブの上の帯・条件を直す窓・配る窓 */
   .fl-bar{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;margin:10px 0;display:flex;flex-direction:column;gap:8px;min-width:0;}
   .fl-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;} .fl-head h4{margin:0;font-size:14px;color:#0F3D44;}
@@ -630,7 +629,7 @@
   <!-- 今日かける100件の枠の割合（グループごとの％。全員の既定とメンバーごと）の部品。リスト管理の「優先順位」の①に出す。mcbales.js が使うので先に読む（2026-12-07 福井さん） -->
   <script src="/mcmix.js?v=20261207fk"></script>
   <script src="/mcbales.js?v=20261209alloc2"></script>
-  <script src="/mcflow.js?v=20261209alloc2"></script>
+  <script src="/mcflow.js?v=20261209alloc3"></script>
   <script src="/mccuts.js?v=20261207a"></script>
   <script src="/mctodayana.js?v=20261207ta"></script>
   <script src="/mclistana.js?v=20261209la"></script>

@@ -346,43 +346,25 @@ export function ownerOf(r, idx) {
 //   「最後にかけてから半年以上あいた会社をどんどん回したい」。一度もかけていない会社は配る（福井さん決定）。
 //   ただし検討時期が今月・来月の会社は、取りこぼさないよう180日以内にかけていても配る（昨日かけていても配る＝福井さん決定）
 export const PICK_RECENT_DAYS = 180, PICK_RECENT_MAX = 365, PICK_WHEN_M = 1;
-// 配る条件（2026-12-09 福井さん「管理者が編集できるように」）。mc_flow_cfg の id=2 の行に1つだけ持つ（id=1 は流れの設定）。
-//   recentDays：最後にかけてからこの日数以内の会社は配らない（0＝見ない）／never：一度もかけていない会社も配る／
-//   whenM：検討時期が今月〜whenM か月後の会社は直近でも配る（-1＝使わない）／hires・emp：採用目標・従業員数の下限（0＝見ない）／newgrad：新卒採用ありを条件にする
-export const ALLOC_DEFAULT = Object.freeze({ recentDays: PICK_RECENT_DAYS, never: true, whenM: PICK_WHEN_M, hires: 6, emp: 100, newgrad: true });
-export function cleanAlloc(x = {}) {
-  const d = ALLOC_DEFAULT, o = x && typeof x === "object" ? x : {};
-  const int = (v, a, b, dv) => { const n = Math.round(Number(v)); return v == null || v === "" || !Number.isFinite(n) ? dv : Math.min(b, Math.max(a, n)); };
-  return { recentDays: int(o.recentDays, 0, PICK_RECENT_MAX, d.recentDays), never: "never" in o ? !!o.never : d.never, whenM: int(o.whenM, -1, 6, d.whenM),
-    hires: int(o.hires, 0, 100, d.hires), emp: int(o.emp, 0, 10000, d.emp), newgrad: "newgrad" in o ? !!o.newgrad : d.newgrad };
-}
-let _alloc = null;
-async function loadAlloc(force = false) {
-  if (_alloc && !force) return _alloc;
-  await ensure();
-  const r = (await P().query(`SELECT cfg, by_user, at FROM mc_flow_cfg WHERE id=2`)).rows[0];
-  _alloc = { cfg: cleanAlloc(r ? r.cfg : ALLOC_DEFAULT), by: r ? r.by_user : "", at: r ? r.at : null };
-  return _alloc;
-}
+//   2026-12-09 同日 福井さん「配るリストの条件とかいらない。かけるリストの絞り込み条件と同じにして、配るリストの条件として統合」：
+//   配るときだけの条件（最終架電の日数・検討時期の例外・採用人数・新卒）は、架けるリストの外す条件（server/mcicp.js の recent・hiresMin・noShinsotsu と kp）に移した。
+//   配るのは「架けるリストに入っていて、だれの持ちでもない会社」。配る直前にも同じ条件を今のデータで見直す（流れの数え直しは最大で数時間前のため）
 const WHEN_TXT = (m) => (m < 0 ? "" : m === 0 ? "今月" : m === 1 ? "今月・来月" : `今月〜${m}か月後`);
-//   配る条件の文（リスト管理・自分のリスト・配る窓の上に出す。2026-12-09 福井さん「割り振りリストの条件を常に明示的に」）。
-//   a＝配る条件（cleanAlloc の形）、kake＝流れの設定（架けるリストで外している条件をそのまま並べる＝「かけるリストで絞っている条件の詳細も明確に」）。
-//   t＝短い見出し（カードの1行）、d＝説明（押す前の吹き出し）、sub＝中身の一覧
-export function allocRules(a = ALLOC_DEFAULT, kake = null) {
-  const r = [{ k: "free", t: "だれの持ちでもない", d: "ほかの人の担当・BALES の所有者がほかの人の会社は配りません" }];
-  const call = { k: "call", t: "架けるリストに入っている", d: "下の「架けるリストで外している条件」のどれかに当たる会社は配りません" };
-  if (kake) call.sub = Object.entries(KAKE_GROUPS).map(([g, label]) => {
-    const on = KAKE_RULES.filter((x) => x.g === g && kake[g] && kake[g][x.k]);
-    return { g, label, on: on.map((x) => x.label), off: KAKE_RULES.filter((x) => x.g === g && !(kake[g] && kake[g][x.k])).map((x) => x.label) };
-  });
-  r.push(call);
-  const rd = a.recentDays, wt = WHEN_TXT(a.whenM);
-  r.push(rd > 0 ? { k: "recent", t: `最終架電から${rd}日以上${a.never ? "（未架電も）" : ""}`, d: `BALES と MOCHICALL の最後の架電日で見ます。${rd}日以内にかけた会社は配りません。${a.never ? "一度もかけていない会社も配ります" : "一度もかけていない会社は配りません"}` }
-    : { k: "recent", t: a.never ? "最終架電日は見ない" : "一度でもかけた会社だけ", d: a.never ? "直近にかけた会社も配ります" : "一度もかけていない会社は配りません" });
-  if (wt && rd > 0) r.push({ k: "when", t: `検討時期が${wt}なら直近でも配る`, d: `架電で聞いた④選考開始時期・㉖予算検討時期（無ければ SF の検討開始時期）が${wt}の会社は、${rd}日以内にかけていても配ります` });
-  const icp = [a.hires > 0 && `採用${a.hires}名以上`, a.emp > 0 && `従業員${a.emp}名以上`, a.newgrad && "新卒採用あり"].filter(Boolean);
-  if (icp.length) r.push({ k: "icp", t: icp.join("・"), d: "はっきり外れる会社だけ外します。分からない会社は配ります" });
-  return r;
+//   かけるリスト（＝配るリスト）の条件の文。cfg＝流れの設定（cleanCfg の形）。
+//   key＝1行に出す主な条件（数の入った条件）／groups＝外す条件の全部（3つのまとまりごと）
+export function allocRules(cfg) {
+  const c = cfg || cleanCfg({}), kp = c.kp, on = (g, k) => !!((c[g] || {})[k]);
+  const key = [];
+  if (on("call", "recent")) { const wt = WHEN_TXT(kp.whenM);
+    key.push({ k: "recent", t: `最終架電から${kp.recentDays}日以上${wt ? `（検討時期が${wt}なら直近でも）` : ""}`, d: `最後にかけてから${kp.recentDays}日たっていない会社は外します。一度もかけていない会社は入ります。${wt ? `検討時期が${wt}の会社は、直近にかけていても入れます` : ""}` }); }
+  if (on("out", "hiresMin")) key.push({ k: "hires", t: `採用目標${kp.hires}名以上`, d: "はっきり少ない会社だけ外します。分からない会社は入ります" });
+  if (on("call", "eout")) key.push({ k: "emp", t: "従業員100名以上", d: "リスト管理の従業員数で99人以下の会社を外します" });
+  if (on("out", "noShinsotsu")) key.push({ k: "newgrad", t: "新卒採用あり", d: "高卒だけ・中途だけと分かっている会社を外します。分からない会社は入ります" });
+  key.push({ k: "free", t: "だれの持ちでもない会社を配る", d: "ほかの人の担当・BALES の所有者がほかの人の会社は配りません" });
+  const lab = (r) => (r.k === "recent" ? `最終架電から${kp.recentDays}日以内${WHEN_TXT(kp.whenM) ? `（検討時期が${WHEN_TXT(kp.whenM)}は除く）` : ""}` : r.k === "hiresMin" ? `採用目標${kp.hires}名未満` : r.label);
+  const groups = Object.entries(KAKE_GROUPS).map(([g, label]) => ({ g, label,
+    on: KAKE_RULES.filter((x) => x.g === g && (x.lock || on(g, x.k))).map(lab), off: KAKE_RULES.filter((x) => x.g === g && !(x.lock || on(g, x.k))).map(lab) }));
+  return { key, groups };
 }
 //   接続率のかたまり（リードソース×ホット度）。主のリストの最後の架電結果で数え、件数の少ないかたまりは全体の率に寄せる。15分覚える
 let _connMemo = null;
@@ -463,9 +445,10 @@ export function registerMcFlow(app, deps) {
     const { people: all, bm } = await insidePeople(deps);
     if (!bm) throw Object.assign(new Error("リスト管理の主のリストがありません。BALES から取り込んでから配ってください"), { code: 400 });
     const choose = b.choose === true;
-    //   配る条件は管理者が画面で決めたもの（loadAlloc）。日数だけは配る窓でその回だけ変えられる
-    const A = choose ? (await loadAlloc()).cfg : null;
-    const recentDays = choose ? Math.max(0, Math.min(PICK_RECENT_MAX, parseInt(b.recentDays ?? A.recentDays, 10) || 0)) : 0;
+    //   配る条件＝架けるリストの条件（2026-12-09 統合）。配る直前にも、最近かけた・採用人数・従業員・新卒を今のデータで見直す
+    const FC = choose ? (await loadCfg()).cfg : null;
+    const A = choose ? { whenM: FC.kp.whenM, hires: FC.out.hiresMin ? FC.kp.hires : 0, emp: FC.call.eout ? 100 : 0, newgrad: !!FC.out.noShinsotsu } : null;
+    const recentDays = choose ? Math.max(0, Math.min(PICK_RECENT_MAX, parseInt(b.recentDays ?? (FC.call.recent ? FC.kp.recentDays : 0), 10) || 0)) : 0;
     //   メンバーを選んで配るときは、選んだ人だけ（だれも選んでいなければだれにも配らない。全員に配ってしまわないように）
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : choose ? new Set() : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
@@ -474,7 +457,7 @@ export function registerMcFlow(app, deps) {
     const rows = await rowsNow(pairs, { when: recentDays && A.whenM >= 0 ? A.whenM : null }); lap("rows");
     const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null); lap("owner");
     if (!idx) throw Object.assign(new Error("BALES の所有者を読めませんでした。ほかの人の会社を配らないよう、いまは配れません。少し待ってからもう一度下見してください"), { code: 503 });
-    const skip = { assigned: 0, notCallable: 0, recent: 0, never: 0, missing: Math.max(0, pairs.length - rows.length) }, keep = { when: 0 };
+    const skip = { assigned: 0, notCallable: 0, recent: 0, missing: Math.max(0, pairs.length - rows.length) }, keep = { when: 0 };
     const recentFrom = recentDays ? Date.now() - recentDays * 86400e3 : 0;
     const cr = choose ? await connRates(bm.listKey).catch(() => null) : null;
     const free = [];
@@ -483,14 +466,13 @@ export function registerMcFlow(app, deps) {
       if (asg || r.hof) { skip.assigned++; continue; }
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       const lastAt = Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0);
-      if (A && !A.never && !lastAt) { skip.never++; continue; }   // 一度もかけていない会社を配らない設定のとき
       if (recentFrom && lastAt >= recentFrom) {
         if (r.wnow) keep.when++;   // 検討時期が今月・来月なら、直近にかけていても配る（取りこぼさないため）
         else { skip.recent++; continue; }
       }
       free.push({ l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null, cr: cr ? cr(r.ls, Number(r.hot)) : null, ls: r.ls || "-", pl: !!r.pl, cn: r.cn || r.cn2 || "", lid: r.lid || "", prevName: r.assign_name, prevEmail: r.assign_email });
     }
-    //   ICP 条件（2026-12-09 福井さん）：採用目標6名以上・従業員100名以上・新卒採用あり（同日追加）に、はっきり外れる会社は配らない。分からない会社は外さない（値が埋まれば自動で効く）。
+    //   ICP 条件（2026-12-09 福井さん）：架けるリストの「採用目標が少ない」「従業員99人以下」「新卒採用が無い」を、配る直前に企業調査・Web 調べ・人が選んだ値まで含めて見直す。はっきり外れる会社は配らない。分からない会社は外さない
     //   メンバーを選んで配るときだけ（b.icp が false なら使わない）。読めなかったときは何も外さない
     if (choose && b.icp !== false && free.length && (A.hires > 0 || A.emp > 0 || A.newgrad)) {
       const ic = await import("./mccuts.js").then((m) => m.icpVerdict(free.map((x) => [x.l, x.k]), A.hires, A.emp, A.newgrad)).catch(() => new Map());
@@ -520,10 +502,10 @@ export function registerMcFlow(app, deps) {
     for (const [t, v] of _plans) if (Date.now() - v.at > 15 * 60e3) _plans.delete(t);
     //   記録に残す src：グループのときはグループの番号（グループのカードに「前回の割り振り」を出すため）
     const g = b.src && b.src.group != null && b.src.group !== "" ? parseInt(b.src.group, 10) : null;
-    _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays, alloc: A } : {}) }, how, choose });
+    _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays, kp: FC.kp } : {}) }, how, choose });
     ms.total = Date.now() - T0;
     console.log(`[mc-flow] 割り振りの下見 ${ms.total}ms（${Object.entries(ms).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join("・")}）候補 ${pairs.length}件・選んだ ${people.length}人`);
-    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, recentMax: PICK_RECENT_MAX, rules: choose ? allocRules({ ...A, recentDays }, (await loadCfg()).cfg) : null, alloc: A, cand: pairs.length, free: free.length, placed: plan.length, skip, keep, per };
+    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, recentMax: PICK_RECENT_MAX, rules: choose ? allocRules(FC) : null, cand: pairs.length, free: free.length, placed: plan.length, skip, keep, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
     try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
@@ -744,19 +726,8 @@ export function registerMcFlow(app, deps) {
     await ensure();
     const r = (await P().query(`SELECT at, by_user, src->>'recentDays' AS rd, jsonb_array_length(COALESCE(items, '[]'::jsonb)) AS n FROM mc_flow_batches
       WHERE undone_at IS NULL AND src->>'choose' = 'true' ORDER BY id DESC LIMIT 1`)).rows[0];
-    const al = await loadAlloc(), fc = await loadCfg(), admin = !!isAdmin(req);
-    res.json({ ok: true, rules: allocRules(al.cfg, fc.cfg), recentDays: al.cfg.recentDays, admin,
-      ...(admin ? { alloc: al.cfg, def: ALLOC_DEFAULT, max: PICK_RECENT_MAX, by: String(al.by || "").split("@")[0], at: al.at } : {}),
+    const fc = await loadCfg();
+    res.json({ ok: true, rules: allocRules(fc.cfg), recentDays: fc.cfg.call.recent ? fc.cfg.kp.recentDays : 0, admin: !!isAdmin(req),
       last: r ? { at: r.at, by: String(r.by_user || "").split("@")[0], n: Number(r.n || 0), recentDays: r.rd != null ? Number(r.rd) : null } : null });
-  }));
-  // 配る条件を直す（管理者だけ）。次に「メンバーを選んで配る」ときから効く（もう配った会社は入れ替えない）
-  app.put("/api/mccall/flow/alloc", adminOnly(async (req, res) => {
-    await ensure();
-    const cfg = cleanAlloc((req.body || {}).alloc || {});
-    await P().query(`INSERT INTO mc_flow_cfg (id, cfg, prev, by_user, at) VALUES (2, $1, NULL, $2, now())
-      ON CONFLICT (id) DO UPDATE SET prev = mc_flow_cfg.cfg, cfg = EXCLUDED.cfg, by_user = EXCLUDED.by_user, at = now()`, [JSON.stringify(cfg), me(req)]);
-    const al = await loadAlloc(true);
-    console.log(`[mc-flow] 配る条件を保存しました ${JSON.stringify(cfg)} by ${me(req)}`);
-    res.json({ ok: true, alloc: al.cfg, rules: allocRules(al.cfg, (await loadCfg()).cfg) });
   }));
 }

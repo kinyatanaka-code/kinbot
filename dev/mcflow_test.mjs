@@ -179,15 +179,15 @@ await t("段で見る：架けるリストの件数と、それを分けた温�
   assert.equal(c.total, F.steps[1].n);
 });
 await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP 該当）を混ぜて選べる。お断りを外さないと1件増える・アプローチ禁止は切っても外す。段の定義の表にも出る", async () => {
-  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold"]);
-  assert.equal(F.kakeRules.filter((r) => r.g === "mql").length, 8, "MQL は8つ"); assert.equal(F.kakeRules.filter((r) => r.g === "out").length, 4);
+  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold", "recent"]);   // recent は 2026-12-09 の統合で足した
+  assert.equal(F.kakeRules.filter((r) => r.g === "mql").length, 8, "MQL は8つ"); assert.equal(F.kakeRules.filter((r) => r.g === "out").length, 6);   // hiresMin・noShinsotsu（2026-12-09）
   assert.deepEqual(F.kakeRules.filter((r) => r.lock).map((r) => r.k), ["ng", "ban"]); assert.ok(F.kakeGroups && F.kakeGroups.mql);
   assert.equal(F.cfg.call.rej, true); assert.equal(F.cfg.mql.mcu, true);
   const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, call: { ...F.cfg.call, rej: false } } });
   assert.equal(k.steps[1].n, F.steps[1].n + 1);
   const ng = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, mql: { ...F.cfg.mql, ng: false } } });
   assert.equal(ng.steps[1].n, F.steps[1].n, "アプローチ禁止を切ったら通ってしまう");
-  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 18);
+  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 21);
   for (const w of ["お断り", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
 });
 
@@ -287,7 +287,7 @@ await t("選んで配る：既定は180日（60日前にかけた a9 は配ら�
   try {
     const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
     assert.equal(j.recentDays, 180); assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.keep.when, 0);
-    assert.ok(j.rules.some((r) => r.k === "recent" && /180日/.test(r.t)), JSON.stringify(j.rules));
+    assert.ok(j.rules.key.some((r) => r.k === "recent" && /180日/.test(r.t)), JSON.stringify(j.rules));
     await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, last_at) VALUES ($1,'bales',$2,'会社a9','03-7700-9909', now() - interval '2 days')`, [L, `${LK}|a9`]);
     for (const [k, kept] of [[0, true], [1, true], [2, false]]) {
       await q(`UPDATE mc_call_leads SET seg = jsonb_build_object('whenYm', $2::text) WHERE list_id=$1`, [L, ym(k)]);
@@ -299,31 +299,37 @@ await t("選んで配る：既定は180日（60日前にかけた a9 は配ら�
     await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
   }
   const r = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
-  assert.equal(r.recentDays, 180); assert.ok(r.rules.some((x) => x.k === "when"), JSON.stringify(r.rules));
+  assert.equal(r.recentDays, 180); assert.ok(r.rules.key.some((x) => x.k === "recent" && /今月・来月/.test(x.t)), JSON.stringify(r.rules));
 });
-// 2026-12-09 同日 福井さん「管理者が編集できるように」「かけるリストで絞っている条件の詳細も明確に」
-await t("配る条件：管理者だけが直せる。直すと下見の既定と条件の文が変わる。架けるリストで外している条件も文に並ぶ", async () => {
-  await assert.rejects(call(MORI, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 30 } }), /403/);
+// 2026-12-09 同日 福井さん「配るリストの条件とかいらない。かけるリストの絞り込み条件と同じにして、配るリストの条件として統合」
+await t("かけるリストの条件：最近かけた（日数・検討時期の例外）・採用目標が少ない・新卒が無いで外す。配る条件も同じ設定から作り、管理者が条件を直すで変えられる", async () => {
+  const { recentOut, icpOut, cleanCfg: cc } = await import(pathToFileURL(path.join(ROOT, "server/mcicp.js")).href);
+  const c0 = cc({});
+  assert.deepEqual(c0.kp, { recentDays: 180, whenM: 1, hires: 6 }); assert.equal(c0.call.recent, true); assert.equal(c0.out.hiresMin, true); assert.equal(c0.out.noShinsotsu, true);
+  assert.equal(recentOut({ days_since_call: 10, budget_month_offset: null }, c0), "最終架電から180日以内");
+  assert.equal(recentOut({ days_since_call: 200, budget_month_offset: null }, c0), "", "180日より前は外さない");
+  assert.equal(recentOut({ days_since_call: null, budget_month_offset: null }, c0), "", "未架電は外さない");
+  assert.equal(recentOut({ days_since_call: 10, budget_month_offset: 1 }, c0), "", "検討時期が来月なら外さない");
+  assert.ok(recentOut({ days_since_call: 10, budget_month_offset: 2 }, c0), "検討時期が2か月後なら外す");
+  assert.ok(recentOut({ days_since_call: 10, budget_month_offset: 0 }, cc({ kp: { whenM: -1 } })), "例外なしなら今月でも外す");
+  assert.equal(recentOut({ days_since_call: 10 }, cc({ call: { recent: false } })), "", "条件を切れば外さない");
+  assert.equal(icpOut({ hiresN: 3 }, c0), "採用目標6名未満"); assert.equal(icpOut({ hiresN: 6 }, c0), "");
+  assert.equal(icpOut({ needs: ["高卒"] }, c0), "新卒採用が無い（高卒だけ・中途だけ）"); assert.equal(icpOut({ needs: ["新卒", "中途"] }, c0), ""); assert.equal(icpOut({ needs: null }, c0), "");
+  //   画面の文（インサイドも読める）：主な条件と、外す条件の全部
   const r0 = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
-  assert.equal(r0.admin, false); assert.equal(r0.alloc, undefined, "インサイドに設定の中身を返している");
-  const call0 = r0.rules.find((x) => x.k === "call");
-  assert.ok(call0.sub && call0.sub.length === 3 && call0.sub.some((g) => g.on.includes("アプローチ禁止（kinbot の名簿）")), JSON.stringify(call0));
+  assert.equal(r0.admin, false);
+  assert.ok(r0.rules.key.some((x) => x.k === "hires" && /6名以上/.test(x.t)), JSON.stringify(r0.rules.key));
+  const callG = r0.rules.groups.find((g) => g.g === "call");
+  assert.ok(callG.on.includes("最終架電から180日以内（検討時期が今月・来月は除く）"), JSON.stringify(callG));
+  //   管理者が「条件を直す」で日数を変えると、配る窓の既定の日数と文が変わる
+  const f = await call(A, "GET", "/api/mccall/flow"), keepCfg = f.cfg;
   try {
-    const s = await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 30, never: false, whenM: -1, hires: 0, emp: 0, newgrad: false } });
-    assert.deepEqual(s.alloc, { recentDays: 30, never: false, whenM: -1, hires: 0, emp: 0, newgrad: false });
-    assert.ok(!s.rules.some((x) => x.k === "when" || x.k === "icp"), JSON.stringify(s.rules));
-    assert.ok(s.rules.some((x) => x.k === "recent" && /30日/.test(x.t)));
+    await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: { ...keepCfg, kp: { recentDays: 30, whenM: -1, hires: 3 } } });
+    const r1 = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
+    assert.equal(r1.recentDays, 30); assert.ok(r1.rules.key.some((x) => x.k === "recent" && x.t === "最終架電から30日以上"), JSON.stringify(r1.rules.key));
     const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
-    assert.equal(j.recentDays, 30); assert.equal(j.skip.icp, undefined, "ICP を見ない設定なのに見ている");
-    assert.ok(j.skip.never > 0, `一度もかけていない会社を配っている：${JSON.stringify(j.skip)}`); assert.equal(j.placed, 0);
-    //   おかしな値は範囲にそろえる
-    const s2 = await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 99999, whenM: "x", hires: -5 } });
-    assert.equal(s2.alloc.recentDays, 365); assert.equal(s2.alloc.whenM, 1); assert.equal(s2.alloc.hires, 0);
-  } finally {
-    await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: {} });
-  }
-  const r1 = await call(A, "GET", "/api/mccall/flow/assign/rules");
-  assert.equal(r1.admin, true); assert.equal(r1.recentDays, 180); assert.equal(r1.alloc.newgrad, true);
+    assert.equal(j.recentDays, 30);
+  } finally { await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: keepCfg }); }
 });
 // 2026-12-09 福井さん「配る企業で新卒採用は必須に」：採用区分（切り口と同じ式）に新卒が無いと分かっている会社は配らない。
 //   高卒だけは新卒に含めない・分からない会社は配る（福井さん決定）
