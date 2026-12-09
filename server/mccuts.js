@@ -507,7 +507,8 @@ export const newgradOk = (segs) => {
   const a = (Array.isArray(segs) ? segs : []).filter((x) => x && x !== "不明");
   return !a.length ? "unk" : a.includes("新卒") ? "ok" : "ng";
 };
-export async function icpVerdict(pairs, minH = 6, minE = 100) {
+//   needNew：新卒採用を条件にするか（2026-12-09 配る条件を管理者が直せるようにした。既定はいままでどおり見る）。minH・minE が 0 ならその条件は見ない
+export async function icpVerdict(pairs, minH = 6, minE = 100, needNew = true) {
   const out = new Map(); if (!pairs || !pairs.length) return out;
   const hc = live().find((c) => c.k === "hires"); if (!hc) return out;
   const sg = live().find((c) => c.k === "segments");
@@ -532,7 +533,7 @@ export async function icpVerdict(pairs, minH = 6, minE = 100) {
         JOIN mochica_bales_rows br ON br.list_key = u.a AND br.row_key = u.b AND br.run_at = l.run_at
         LEFT JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = u.a || '|' || u.b
         LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows;
-      for (const r of rows) { const h = hiresOk(r), e = empOk(r), g = newgradOk(r.segs); out.set(`${r.l}\t${r.k}`, h === "ng" || e === "ng" || g === "ng" ? "ng" : h === "ok" && e === "ok" && g === "ok" ? "ok" : "unk"); }
+      for (const r of rows) { const h = minH > 0 ? hiresOk(r) : "ok", e = minE > 0 ? empOk(r) : "ok", g = needNew ? newgradOk(r.segs) : "ok"; out.set(`${r.l}\t${r.k}`, h === "ng" || e === "ng" || g === "ng" ? "ng" : h === "ok" && e === "ok" && g === "ok" ? "ok" : "unk"); }
     }
     await cx.query("COMMIT");
   } catch (e) { await cx.query("ROLLBACK").catch(() => {}); console.warn("[mccuts] ICP の見立てを読めませんでした（何も外さずに配ります）", e.message); return new Map(); }

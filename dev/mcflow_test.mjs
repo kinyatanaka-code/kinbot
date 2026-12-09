@@ -301,6 +301,30 @@ await t("選んで配る：既定は180日（60日前にかけた a9 は配ら�
   const r = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
   assert.equal(r.recentDays, 180); assert.ok(r.rules.some((x) => x.k === "when"), JSON.stringify(r.rules));
 });
+// 2026-12-09 同日 福井さん「管理者が編集できるように」「かけるリストで絞っている条件の詳細も明確に」
+await t("配る条件：管理者だけが直せる。直すと下見の既定と条件の文が変わる。架けるリストで外している条件も文に並ぶ", async () => {
+  await assert.rejects(call(MORI, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 30 } }), /403/);
+  const r0 = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
+  assert.equal(r0.admin, false); assert.equal(r0.alloc, undefined, "インサイドに設定の中身を返している");
+  const call0 = r0.rules.find((x) => x.k === "call");
+  assert.ok(call0.sub && call0.sub.length === 3 && call0.sub.some((g) => g.on.includes("アプローチ禁止（kinbot の名簿）")), JSON.stringify(call0));
+  try {
+    const s = await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 30, never: false, whenM: -1, hires: 0, emp: 0, newgrad: false } });
+    assert.deepEqual(s.alloc, { recentDays: 30, never: false, whenM: -1, hires: 0, emp: 0, newgrad: false });
+    assert.ok(!s.rules.some((x) => x.k === "when" || x.k === "icp"), JSON.stringify(s.rules));
+    assert.ok(s.rules.some((x) => x.k === "recent" && /30日/.test(x.t)));
+    const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
+    assert.equal(j.recentDays, 30); assert.equal(j.skip.icp, undefined, "ICP を見ない設定なのに見ている");
+    assert.ok(j.skip.never > 0, `一度もかけていない会社を配っている：${JSON.stringify(j.skip)}`); assert.equal(j.placed, 0);
+    //   おかしな値は範囲にそろえる
+    const s2 = await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: { recentDays: 99999, whenM: "x", hires: -5 } });
+    assert.equal(s2.alloc.recentDays, 365); assert.equal(s2.alloc.whenM, 1); assert.equal(s2.alloc.hires, 0);
+  } finally {
+    await call(A, "PUT", "/api/mccall/flow/alloc", { alloc: {} });
+  }
+  const r1 = await call(A, "GET", "/api/mccall/flow/assign/rules");
+  assert.equal(r1.admin, true); assert.equal(r1.recentDays, 180); assert.equal(r1.alloc.newgrad, true);
+});
 // 2026-12-09 福井さん「配る企業で新卒採用は必須に」：採用区分（切り口と同じ式）に新卒が無いと分かっている会社は配らない。
 //   高卒だけは新卒に含めない・分からない会社は配る（福井さん決定）
 await t("選んで配る：新卒採用が無いと分かっている会社（中途だけ・高卒だけ・採用していない）は配らない。新卒ありと分からない会社は配る", async () => {

@@ -23,12 +23,27 @@
   };
   // ===== 配るリストの条件（2026-12-09 福井さん「割り振りリストの条件を常に明示的にリスト管理の画面に大き目で表示」）=====
   //   リスト管理（管理者）・自分のリスト（インターン生）・配る窓の上に、同じカードを出す。文はサーバーの allocRules から（条件を変えたら画面も変わる）
-  const RULE_ICO = SVG('<circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.2"/>', 18);
-  const RULES_ICO = SVG('<rect x="4.5" y="3.5" width="15" height="17" rx="3.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/>', 20);
-  function rulesHtml(rules, foot = "") {
+  //   2026-12-09 同日 福井さん「表示大きすぎる」「かけるリストで絞っている条件の詳細も明確に」「管理者が編集できるように」：
+  //   1行の小さな札にし、説明は押す前の吹き出し（title）に。架けるリストで外している条件は折りたたみで全部並べる。管理者には「直す」を出す
+  const RULE_ICO = SVG('<path d="M6 12.5l4 4L18 8"/>', 12);
+  const RULES_ICO = SVG('<rect x="4.5" y="3.5" width="15" height="17" rx="3.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/>', 15);
+  let kakeOpen = false; try { kakeOpen = localStorage.getItem("kb_alloc_kake") === "1"; } catch {}
+  function rulesHtml(rules, foot = "", admin = false) {
     if (!rules || !rules.length) return "";
-    return `<section class="fl-rules" aria-label="配るリストの条件"><div class="fl-rules-h">${RULES_ICO}<h3>配るリストの条件</h3><small>「メンバーを選んで配る」で、この条件に合う会社だけを配ります</small></div>
-      <ul>${rules.map((r) => `<li data-rk="${esc(r.k)}">${RULE_ICO}<span><b>${esc(r.t)}</b><small>${esc(r.d)}</small></span></li>`).join("")}</ul>${foot ? `<div class="fl-rules-f">${foot}</div>` : ""}</section>`;
+    const call = rules.find((r) => r.k === "call"), sub = (call && call.sub) || [];
+    const nOn = sub.reduce((t, g) => t + g.on.length, 0);
+    const kake = sub.length ? `<details class="fl-rules-k" data-kake ${kakeOpen ? "open" : ""}><summary>架けるリストで外している条件（${nOn}個）</summary>
+        ${sub.map((g) => `<div class="fl-rk-g"><small>${esc(g.label)}</small><span>${g.on.length ? g.on.map((x) => `<i>${esc(x)}</i>`).join("") : '<em>なし</em>'}${g.off.length ? `<em title="${esc("使っていない条件：" + g.off.join("・"))}">使っていない ${g.off.length}個</em>` : ""}</span></div>`).join("")}
+        ${admin ? `<button type="button" class="fl-ib" data-kake-edit>${I.gear}<span>架けるリストの条件を直す</span></button>` : ""}</details>` : "";
+    return `<section class="fl-rules" aria-label="配るリストの条件"><div class="fl-rules-h">${RULES_ICO}<b>配るリストの条件</b>
+      ${rules.map((r) => `<span class="fl-rc" data-rk="${esc(r.k)}" title="${esc(r.d)}">${RULE_ICO}${esc(r.t)}</span>`).join("")}
+      ${admin ? `<button type="button" class="fl-ib" data-alloc-edit title="配る条件（最終架電の日数・検討時期・採用人数・従業員数・新卒）を直します">${I.gear}<span>直す</span></button>` : ""}</div>
+      ${kake}${foot ? `<div class="fl-rules-f">${foot}</div>` : ""}</section>`;
+  }
+  function wireRules(el, again) {
+    el.querySelector("[data-kake]")?.addEventListener("toggle", (e) => { kakeOpen = e.target.open; try { localStorage.setItem("kb_alloc_kake", kakeOpen ? "1" : "0"); } catch {} });
+    el.querySelector("[data-kake-edit]")?.addEventListener("click", () => openCfg(again));
+    el.querySelector("[data-alloc-edit]")?.addEventListener("click", () => editAlloc(again));
   }
   async function rules(el) {
     if (!el) return;
@@ -36,8 +51,36 @@
       const j = await api("/api/mccall/flow/assign/rules");
       if (!el.isConnected) return;
       const L = j.last, diff = L && L.recentDays != null && L.recentDays !== j.recentDays;
-      el.innerHTML = rulesHtml(j.rules, L ? `前回配ったのは ${esc(tm(L.at))}（${esc(L.by)}・${nf(L.n)}件）${diff ? `。<b>このときは${L.recentDays ? `${nf(L.recentDays)}日以内にかけた会社だけ` : "最後にかけた日を見ずに"}外していたので、それより前に配った会社には条件に合わないものが残っています</b>` : ""}` : "");
+      el.innerHTML = rulesHtml(j.rules, L ? `前回配ったのは ${esc(tm(L.at))}（${esc(L.by)}・${nf(L.n)}件）${diff ? `。<b>このときは${L.recentDays ? `${nf(L.recentDays)}日以内にかけた会社だけ` : "最後にかけた日を見ずに"}外していたので、それより前に配った会社には今の条件に合わないものが残っています</b>` : ""}` : "", j.admin);
+      wireRules(el, () => rules(el));
     } catch { el.innerHTML = ""; }
+  }
+  // 配る条件を直す（管理者だけ）。保存すると次に配るときから効く
+  async function editAlloc(done) {
+    let j; try { j = await api("/api/mccall/flow/assign/rules"); } catch (e) { alert("配る条件を読めませんでした：" + e.message); return; }
+    if (!j.admin || !j.alloc) { alert("配る条件は管理者だけが直せます。"); return; }
+    const a = j.alloc, d = j.def || {};
+    const W = [[-1, "使わない"], [0, "今月"], [1, "今月・来月"], [2, "今月〜2か月後"], [3, "今月〜3か月後"]];
+    const sh = sheet(`<h3 class="bl-sh-t">配る条件を直す</h3>
+      <p class="mc-note">「メンバーを選んで配る」で使う条件です。保存すると次に配るときから効きます（もう配った会社は入れ替えません）。${j.by ? `最後に直した人：${esc(j.by)}（${esc(tm(j.at))}）` : "まだだれも直していません（既定の条件）"}</p>
+      <div class="fl-ae">
+        <label><span>最終架電から</span><input type="number" min="0" max="${j.max || 365}" data-a="recentDays" value="${a.recentDays}"><span>日以上たった会社を配る（0＝見ない）</span></label>
+        <label><input type="checkbox" data-a="never" ${a.never ? "checked" : ""}><span>一度もかけていない会社も配る</span></label>
+        <label><span>検討時期が</span><select data-a="whenM">${W.map(([v, t]) => `<option value="${v}" ${a.whenM === v ? "selected" : ""}>${t}</option>`).join("")}</select><span>の会社は、直近にかけていても配る</span></label>
+        <label><span>採用目標</span><input type="number" min="0" max="100" data-a="hires" value="${a.hires}"><span>名以上（0＝見ない）</span></label>
+        <label><span>従業員</span><input type="number" min="0" max="10000" data-a="emp" value="${a.emp}"><span>名以上（0＝見ない）</span></label>
+        <label><input type="checkbox" data-a="newgrad" ${a.newgrad ? "checked" : ""}><span>新卒採用ありの会社だけ（高卒だけは含めない）</span></label>
+      </div>
+      <p class="mc-note">採用目標・従業員・新卒は、はっきり外れる会社だけ外します。分からない会社は配ります。</p>
+      <div class="fl-foot"><button type="button" class="mt-btn ghost" data-def>${I.back}<span style="margin-left:4px">既定に戻す</span></button><span style="flex:1"></span>
+        <button type="button" class="mt-btn" data-save>${I.ok}<span style="margin-left:4px">保存する</span></button></div>`);
+    const val = () => { const o = {}; sh.querySelectorAll("[data-a]").forEach((x) => { o[x.dataset.a] = x.type === "checkbox" ? x.checked : Number(x.value); }); return o; };
+    sh.querySelector("[data-def]").addEventListener("click", () => { sh.querySelectorAll("[data-a]").forEach((x) => { const v = d[x.dataset.a]; if (x.type === "checkbox") x.checked = !!v; else x.value = v; }); });
+    sh.querySelector("[data-save]").addEventListener("click", async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try { await send("PUT", "/api/mccall/flow/alloc", { alloc: val() }); close(); if (done) done(); }
+      catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); }
+    });
   }
 
   // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
@@ -221,12 +264,13 @@
       const sk = pv.skip || {};
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
         sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`,
-        sk.icp && `採用6名以上・従業員100名以上・新卒採用ありに外れる ${nf(sk.icp)}件`].filter(Boolean);
-      const kw = pv.keep && pv.keep.when ? `<p class="mc-note" style="margin-top:4px">検討時期が今月・来月なので、${nf(pv.recentDays)}日以内にかけていても配る ${nf(pv.keep.when)}件を入れています</p>` : "";
+        sk.never && `一度もかけていない ${nf(sk.never)}件`,
+        sk.icp && `${((pv.rules || []).find((r) => r.k === "icp") || {}).t || "採用人数・従業員数・新卒"}に外れる ${nf(sk.icp)}件`].filter(Boolean);
+      const kw = pv.keep && pv.keep.when ? `<p class="mc-note" style="margin-top:4px">検討時期が近いので、${nf(pv.recentDays)}日以内にかけていても配る ${nf(pv.keep.when)}件を入れています</p>` : "";
       body.innerHTML = `${choose ? rulesHtml(pv.rules) : ""}<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
         <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
           <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）${choose ? "。同じくらいのアポ確率なら、接続率（リードソース×ホット度）の高い会社を先にします" : ""}</span></div>
-        ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="${pv.recentMax || 365}" value="${recentDays}" data-recent style="width:64px">日以内（0＝外さない・検討時期が今月・来月の会社は配る）</label>
+        ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="${pv.recentMax || 365}" value="${recentDays}" data-recent style="width:64px">日以内（0＝外さない・この回だけ。いつもの日数は条件の「直す」で）</label>
           <span class="mc-note">${pick && pick.length ? `選んだ ${nf(pick.length)}人に配ります` : "<b>下の表の「配る」で、配るメンバーにチェックを入れてください</b>（選んだ人に同じ件数ずつ配ります）"}</span></div>` : ""}
         <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後${pv.cap ? `（${pv.cap}件まで）` : ""}</small></th>
           <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
