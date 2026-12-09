@@ -28,6 +28,8 @@ const QS_MAX = 3;
 let _qsRun = 0; const _qsWait = [];
 async function qsSlot() { if (_qsRun < QS_MAX) { _qsRun++; return; } await new Promise((ok) => _qsWait.push(ok)); }
 function qsDone() { const next = _qsWait.shift(); if (next) next(); else _qsRun--; }
+//   リスト分析（server/mclistana.js）も同じ順番待ちに入れる（重い集計をサーバー全体で3本までにするため）
+export const cutsSlot = { wait: qsSlot, done: qsDone };
 async function qs(sql, params) {
   await qsSlot();
   try { return await qsRaw(sql, params); } finally { qsDone(); }
@@ -199,6 +201,8 @@ export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} 
 // 充足率を数える切り口（数えられる式があるもの全部）。server/mcfill.js が使う
 export const fillCuts = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
 const live = () => cuts().filter((c) => c.st !== "none" && c.sql);
+//   埋める作業の対象外（nofill：取り込んだリストなど）も含めた全部の式。リスト分析（server/mclistana.js）が「リストの種類」で使う
+export const cutDefsAll = () => live().map((c) => ({ k: c.k, label: c.label, sql: c.sql, multi: !!c.multi, order: c.order }));
 // 切り口の式と並び（かけ先分析タブ：server/mctodayana.js が、今日かけるリストの会社を同じ式で分けるのに使う。画面ごとに値の言葉が食い違わないように）
 export const cutDefs = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, sql: c.sql, multi: !!c.multi, none: c.none, order: c.order, top: c.top }));
 

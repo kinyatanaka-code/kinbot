@@ -1,0 +1,192 @@
+// リスト管理の「リスト分析」の試験（2026-12-09 福井さん：担当接続の差の中身・リスト要因・お断り理由の分布）
+//
+// 確かめること：直近90日・取り消し以外・MOCHICALL だけを数える。コール・接続・アポ・お断りがレポートと同じ決まり。属性（従業員数・担当者名）とメンバーごとに分かれる。管理者だけ。重さ（記録5万・リード3万・30人）。
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の場所> node dev/mclistana_test.mjs
+import net from "node:net";
+import { register, createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { perf, SCALE } from "./mcperf.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const PORT = 8716, PG_PORT = 18716;
+
+// ---------- 外への通信を断る ----------
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
+const origConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  let o = args[0]; if (Array.isArray(o)) o = o[0];
+  let host = "localhost", pipe = false;
+  if (o && typeof o === "object") { if (o.path) pipe = true; else host = String(o.host || "localhost"); }
+  else if (typeof o === "string" && !/^\d+$/.test(o)) pipe = true;
+  else if (typeof args[1] === "string") host = args[1];
+  if (pipe || LOCAL.test(host.replace(/^\[|\]$/g, ""))) return origConnect.apply(this, args);
+  process.nextTick(() => this.destroy(new Error(`試験のため外部（${host}）にはつなぎません`)));
+  return this;
+};
+const realFetch = globalThis.fetch;
+const SEARCH = /(^|\.)(search\.yahoo\.co\.jp|duckduckgo\.com|bing\.com)$/;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (LOCAL.test(url.hostname)) return realFetch(input, init);
+  // 企業調査の Web 検索は返事をしない（調べ終わらない会社を作り、「調査中でも出る」ことを確かめる）
+  if (SEARCH.test(url.hostname)) return new Promise(() => {});
+  throw new TypeError(`試験のため外部（${url.hostname}）にはつなぎません`);
+};
+const stub = "export const chromium={launch:async()=>{throw new Error('試験ではブラウザを使いません')}};export default {chromium, executablePath: async()=>'', args: []};";
+register("data:text/javascript," + encodeURIComponent(`export async function resolve(s, c, n) {
+  if (s === "playwright-core" || s === "@sparticuz/chromium") return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(stub)}), shortCircuit: true };
+  return n(s, c); }`));
+
+// ---------- 環境変数 ----------
+// PGlite の場所は、下で MCCALL_ の環境変数を消す前に読んでおく（消したあとに読むと、指定しても効かない）
+const PGLITE_DIR = process.env.MCCALL_TEST_PGLITE || "";
+for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
+const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
+// 名簿の8名を、わざと名簿と違う書き方で登録する（異体字・姓名の順・空白・添え書き）
+const INTERNS = [
+  ["mori@test.local", "森 康晴"], ["cho@test.local", "彩娟 趙"], ["shige@test.local", "重永　浩汰"], ["naito@test.local", "内藤 頼郁亜"],
+  ["koga@test.local", "小賀坂和也（インターン）"], ["osawa@test.local", "瑛太 大沢"], ["iwa@test.local", "岩浪 大己"], ["adachi@test.local", "足立瞬弥"],
+].map(([email, name]) => ({ email, name }));
+const OUTSIDER = { email: "yamamoto@test.local", name: "山本 次郎" };
+// 名前では名簿に当たらない人（ローマ字の表示名）。メールで登録すると判定される
+const ROMAJI = { email: "raia@test.local", name: "Raia Naito" };
+const PASS = "test-pass-1";
+Object.assign(process.env, {
+  PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
+  SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`,
+  MCCALL_RESEARCH_DAILY: "1200", MCCALL_RESEARCH_CONC: "1",
+});
+
+// ---------- 手元のデータベース（PGlite・メモリの中だけ） ----------
+const pgDir = PGLITE_DIR || path.join(HERE, "demo");
+let PGlite, PGLiteSocketServer;
+try {
+  const req = createRequire(path.join(pgDir, "package.json"));
+  ({ PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href));
+  ({ PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href));
+} catch {
+  console.error(`PGlite が見つかりません（${pgDir}）。先に  cd dev/demo && npm install  を実行するか、MCCALL_TEST_PGLITE で場所を教えてください。`);
+  process.exit(2);
+}
+const db = await PGlite.create();
+const pgs = new PGLiteSocketServer({ db, port: PG_PORT, host: "127.0.0.1", maxConnections: 40 });
+await pgs.start();
+
+// ---------- 本物のサーバーを起動 ----------
+process.chdir(ROOT);
+process.env.DOTENV_CONFIG_PATH = path.join(HERE, ".env-試験では読まない");
+const quiet = console.log; console.log = () => {};   // サーバーの起動ログは試験の結果を読みにくくするので止める
+await import(pathToFileURL(path.join(ROOT, "server", "index.js")).href);
+const base = `http://localhost:${PORT}`;
+for (let i = 0; i < 120; i++) { try { if ((await realFetch(`${base}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+await new Promise((r) => setTimeout(r, 3000));
+console.log = quiet;
+const pg = (await import("pg")).default;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const q = (s, p) => pool.query(s, p);
+
+// ---------- 呼び出しの道具 ----------
+const jar = {};
+async function call(who, method, url, body) {
+  const r = await realFetch(base + url, { method, headers: { "content-type": "application/json", cookie: jar[who] || "" }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get("set-cookie"); if (sc) jar[who] = sc.split(";")[0];
+  const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = { raw: t.slice(0, 200) }; }
+  if (!r.ok) throw new Error(`${method} ${url} → ${r.status} ${t.slice(0, 300)}`);
+  return j;
+}
+let n = 0, failed = 0;
+async function t(name, fn) {
+  try { await fn(); n++; console.log(`ok  ${name}`); }
+  catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").join("\n    ")}`); }
+}
+
+// 起動から120秒後の「BALES のリストを SHOBO へ移す」を止める（試験の途中でリードが足されないように）
+await q(`INSERT INTO settings (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = settings.data || EXCLUDED.data`, [JSON.stringify({ mcBalesMigrate: { at: new Date().toISOString(), by: "試験では移さない" } })]);
+const MORI = INTERNS[0], OSAWA = INTERNS[5];
+for (const u of [ADMIN, MORI, OSAWA]) await call(u.email, "POST", "/api/register", { email: u.email, password: PASS, displayName: u.name });
+const A = ADMIN.email;
+// リスト管理の表（mochica_bales_rows など）は初めて開いたときに作られる。属性の式（切り口と同じ）が読むので先に作らせる
+await call(A, "GET", "/api/mochica/bales/lists");
+const L1 = (await call(A, "POST", "/api/mccall/lists", { name: "試験リスト1", members: [] })).id;
+// 会社 a：従業員300・担当者名あり／b：従業員50・名前なし／c：従業員数が分からない
+const lead = async (key, data, hearing) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, hearing) VALUES ($1,'csv',$2,$3,'03-0000-0000',$4,$5) RETURNING id`,
+  [L1, key, "株式会社 " + key, JSON.stringify(data), hearing ? JSON.stringify(hearing) : null])).rows[0].id;
+const la = await lead("a", { numberOfEmployees: "300" }, { name: "山田" }), lb = await lead("b", { numberOfEmployees: "50" }), lc = await lead("c", {});
+const log = (id, who, reach, outcome, reason, { days = 3, undone = false, biz = "MOCHICA" } = {}) =>
+  q(`INSERT INTO mc_call_logs (lead_id, list_id, biz, caller, reach, outcome, reason, undone, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() - ($9 || ' days')::interval)`,
+    [id, L1, biz, who, reach, outcome, reason, undone, String(days)]);
+const many = async (k, f) => { for (let i = 0; i < k; i++) await f(i); };
+// 森：a に10本（接続6・うちアポ2）、b に10本（接続1＝お断り「今は必要ない」）
+await many(10, (i) => log(la, MORI.email, i < 6 ? "person" : "gate", i < 2 ? "apo" : i < 6 ? "follow" : "absent", null));
+await many(10, (i) => log(lb, MORI.email, i < 1 ? "person" : "gate", i < 1 ? "reject" : "absent", i < 1 ? "今は必要ない" : null));
+// 大沢：c に30本（接続2：お断り「他社を使っている」とフォロー）。2日に分ける
+await many(30, (i) => log(lc, OSAWA.email, i < 2 ? "person" : "gate", i === 0 ? "reject" : i === 1 ? "follow" : "absent", i === 0 ? "他社を使っている" : null, { days: i % 2 ? 3 : 4 }));
+// 数えないもの：91日より前・取り消し・DOC の記録
+await log(la, MORI.email, "person", "apo", null, { days: 100 });
+await log(la, MORI.email, "person", "apo", null, { undone: true });
+await log(la, MORI.email, "person", "apo", null, { biz: "DOC" });
+
+const ana = () => call(A, "GET", "/api/mccall/listana?fresh=1&wait=1");
+let j;
+await t("全体：コール50・接続9・アポ2・お断り2（90日より前・取り消し・DOC は数えない）", async () => {
+  j = await ana(); assert.equal(j.state === "ready" || j.state === "refreshing", true, j.state + " " + (j.error || ""));
+  assert.deepEqual([j.tot.calls, j.tot.conn, j.tot.apo, j.tot.rej], [50, 9, 2, 2]);
+});
+await t("メンバーごと：森 20本・接続7／大沢 30本・接続2・2日・1日15本。名前は名簿から", async () => {
+  const m = Object.fromEntries(j.members.map((x) => [x.who, x]));
+  assert.equal(m[MORI.email].calls, 20); assert.equal(m[MORI.email].conn, 7); assert.equal(m[MORI.email].name, MORI.name);
+  assert.equal(m[OSAWA.email].calls, 30); assert.equal(m[OSAWA.email].conn, 2); assert.equal(m[OSAWA.email].days, 2); assert.equal(m[OSAWA.email].perDay, 15);
+});
+await t("属性：従業員数は帯に（300〜999人＝10本・30〜99人＝10本・不明＝30本で最後）", async () => {
+  const e = j.dims.find((d) => d.k === "emp"); const by = Object.fromEntries(e.items.map((x) => [x.v, x.calls]));
+  assert.equal(by["300〜999人"], 10); assert.equal(by["30〜99人"], 10); assert.equal(by["不明"], 30); assert.equal(e.items.at(-1).v, "不明");
+  const it = e.items.find((x) => x.v === "300〜999人"); assert.equal(it.conn, 6); assert.equal(it.by[0].who, MORI.email);
+});
+await t("属性：担当者名が分かる会社（a）だけ「判明している」", async () => {
+  const p = j.dims.find((d) => d.k === "person"); const by = Object.fromEntries(p.items.map((x) => [x.v, x.calls]));
+  assert.equal(by["判明している"], 10); assert.equal(by["分からない"], 40);
+});
+await t("属性：リストの種類はリスト名（埋める作業の対象外の切り口も使える）", async () => {
+  const l = j.dims.find((d) => d.k === "list"); assert.equal(l.items[0].v, "試験リスト1"); assert.equal(l.items[0].calls, 50);
+});
+await t("お断り理由の分布：全体と人ごと", async () => {
+  assert.deepEqual(j.reasons.map((x) => [x.k, x.n]).sort(), [["今は必要ない", 1], ["他社を使っている", 1]]);
+  assert.equal(j.reasonsBy[OSAWA.email][0].k, "他社を使っている");
+});
+await t("リストの種類の割合（mix）：人ごとのコールの内訳", async () => {
+  const m = j.members.find((x) => x.who === MORI.email); assert.equal(m.mix.emp["300〜999人"], 10);
+});
+await t("接続率の差は30本以上かけた人だけで見る（森は20本なので入れない）", async () => {
+  assert.equal(j.gap.n, 1); assert.ok(Math.abs(j.gap.max - 2 / 30) < 1e-9);
+});
+await t("管理者でない人は見られない", async () => {
+  await assert.rejects(() => call(MORI.email, "GET", "/api/mccall/listana"), /40[13]/);
+});
+
+// ---------- 重さ（現場の量：リード3万・記録5万・30人） ----------
+await t("重さ：数え直し（裏で1回）・覚えた答えを30人が同時に開く・まとめる関数", async () => {
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data)
+    SELECT $1, 'csv', 'p' || i, '株式会社 重さ' || i, '03-1' || lpad(i::text, 7, '0'),
+      jsonb_build_object('numberOfEmployees', (ARRAY['20','80','150','500','1200',''])[1 + i % 6]) FROM generate_series(1, $2::int) i`, [L1, SCALE.leads]);
+  await q(`INSERT INTO mc_call_logs (lead_id, list_id, biz, caller, reach, outcome, reason, created_at)
+    SELECT l.id, $1, 'MOCHICA', 'u' || (i % $3) || '@test.local', CASE WHEN i % 7 = 0 THEN 'person' ELSE 'gate' END,
+      CASE WHEN i % 97 = 0 THEN 'apo' WHEN i % 13 = 0 THEN 'reject' ELSE 'absent' END, CASE WHEN i % 13 = 0 THEN '今は必要ない' END, now() - ((i % 85) || ' days')::interval
+    FROM generate_series(1, $2::int) i JOIN mc_call_leads l ON l.src_key = 'p' || (1 + i % $4)`, [L1, SCALE.history, SCALE.users, SCALE.leads]);
+  // 数え直しは30分に1回・裏で回る。PGlite は同じ Node の中で動くので、DB の時間も「止まった時間」に入る（本番の PostgreSQL では入らない）。全体の時間で見る
+  const r = await perf(`数え直し（記録${SCALE.history}・リード${SCALE.leads}・${SCALE.users}人）`, ana, { ms: 90000, block: 60000, runs: 1 });
+  assert.ok(r.tot.calls >= SCALE.history);
+  await perf(`覚えた答えを${SCALE.users}人が同時に開く`, () => Promise.all(Array.from({ length: SCALE.users }, () => call(A, "GET", "/api/mccall/listana"))), { ms: 3000, block: 200 });
+  const { summarize } = await import(pathToFileURL(path.join(ROOT, "server", "mclistana.js")).href);
+  const rows = Array.from({ length: SCALE.history }, (_, i) => ({ lead: i % SCALE.leads, who: "u" + (i % SCALE.users), calls: 1, conn: i % 7 === 0 ? 1 : 0, apo: 0, rej: 0 }));
+  const attrs = new Map(Array.from({ length: SCALE.leads }, (_, i) => [i, { list: "L" + (i % 40), source: "S" + (i % 9), person: i % 2 ? "判明している" : "分からない", emp: "30〜99人", gyokai: "G" + (i % 20), competitor: "なし", hires: "6〜10名" }]));
+  await perf(`まとめる関数（${SCALE.history}組）`, () => summarize({ rows, attrs }), { ms: 2000, block: 50 });
+});
+
+console.log(`\n${n} ok / ${failed} NG`);
+await pool.end().catch(() => {});
+process.exit(failed ? 1 : 0);

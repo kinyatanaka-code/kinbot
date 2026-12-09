@@ -75,6 +75,7 @@ import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, c
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
+import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
 import { registerMcPrefs } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
@@ -1821,6 +1822,7 @@ export function registerMcCall(app, deps) {
   }));
   registerMcUsage(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
+  registerMcListAna(app, { adminOnly, nameMap });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   registerMcFocus(app, { guard, me, isAdmin, getSettings, saveSettings });   // 架電中に意識すること（真ん中の列の上の帯。GET/PUT /api/mccall/focus）

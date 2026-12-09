@@ -364,6 +364,36 @@
   .ct-ln{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,220px);gap:8px;align-items:center;} .ct-ln small{display:block;font-size:11px;color:#6B7C80;}
   .ct-lrun{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid #EEF4F4;padding-top:8px;} .ct-lr{flex-basis:100%;font-size:12px;color:#3F5559;line-height:1.6;} .ct-lr details{margin-top:4px;}
   .ct-lerr{color:#C43D3D;font-size:12px;font-weight:700;}
+  /* リスト分析（public/mclistana.js・2026-12-09 福井さん「SF のダッシュボードのように、円グラフや図解で直感的に」） */
+  .la{display:flex;flex-direction:column;gap:10px;margin-top:10px;} .la-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+  .la-head .mt-btn{display:inline-flex;align-items:center;gap:5px;}
+  .la-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;}
+  .la-k{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:1px;} .la-k span{font-size:11px;font-weight:800;color:#5C7377;} .la-k b{font-size:22px;color:#0F3D44;line-height:1.2;} .la-k small{font-size:11px;color:#5C7377;}
+  .la-k.cn b{color:#0B6E78;} .la-k.ca b{color:#1d9e75;} .la-k.rj b{color:#B45309;}
+  .la-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;} @media (max-width:900px){ .la-grid{grid-template-columns:1fr;} }
+  .la-card{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:12px 14px;min-width:0;} .la-card h4{margin:0 0 8px;font-size:14px;color:#0F3D44;} .la-card h5{margin:12px 0 6px;font-size:12px;color:#3F5559;}
+  .la-gap{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:#5C7377;margin-bottom:8px;} .la-gap b{color:#0F3D44;font-size:13px;} .la-gap .dif b{color:#B45309;}
+  .la-gap .avg{display:inline-flex;align-items:center;gap:5px;} .la-gap .avg em{width:0;height:12px;border-left:2px dashed #0d5b47;}
+  .la-bar{display:grid;grid-template-columns:110px minmax(60px,1fr) 52px minmax(0,auto);align-items:center;gap:8px;padding:3px 0;font-size:12px;} .la-bar.few{opacity:.5;}
+  .la-bar .nm{font-weight:700;color:#0F3D44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .la-bar b{text-align:right;color:#0F3D44;} .la-bar small{font-size:10.5px;color:#5C7377;white-space:nowrap;}
+  .la-bar .tr{position:relative;height:12px;background:#EEF5F3;border-radius:999px;} .la-bar .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;} .la-bar .tr i.up{background:#1d9e75;} .la-bar .tr i.dn{background:#9FB8BC;}
+  .la-bar .tr em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #0d5b47;}
+  @media (max-width:640px){ .la-bar{grid-template-columns:80px minmax(50px,1fr) 46px;} .la-bar small{display:none;} }
+  .la-donut{display:flex;align-items:center;gap:14px;flex-wrap:wrap;} .la-dn{font-size:22px;font-weight:800;fill:#0F3D44;} .la-dl{font-size:11px;fill:#5C7377;}
+  .la-leg{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:160px;flex:1;} .la-leg li{display:grid;grid-template-columns:10px minmax(0,1fr) auto auto;align-items:center;gap:6px;font-size:12px;color:#0F3D44;}
+  .la-leg i,.la-leg2 i,.la-dr .v i{display:inline-block;width:10px;height:10px;border-radius:50%;} .la-leg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .la-leg small{color:#5C7377;font-size:10.5px;}
+  .la-ch{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;} .la-ch h4{margin:0;}
+  .la-chips{display:flex;flex-wrap:wrap;gap:4px;} .la-chips button{border:1px solid #CDE9E0;background:#fff;color:#0B6E78;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;} .la-chips button:hover{background:#F2FAFB;} .la-chips button.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
+  .la-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;} @media (max-width:900px){ .la-two{grid-template-columns:1fr;} }
+  .la-dr{display:flex;flex-direction:column;gap:2px;font-size:12px;} .la-dr-h,.la-dr-r{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(60px,1fr) 54px 64px 54px;align-items:center;gap:6px;} .la-dr-h span{font-size:10.5px;font-weight:800;color:#5C7377;text-align:right;} .la-dr-h span:nth-child(2){text-align:left;}
+  .la-dr-r{padding:2px 0;border-top:1px solid #F0F5F4;} .la-dr .v{display:flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#0F3D44;font-weight:700;} .la-dr .v i{flex:none;}
+  .la-dr .c{position:relative;height:14px;background:#F3F7F6;border-radius:4px;} .la-dr .c i{position:absolute;left:0;top:0;bottom:0;background:#CDE9E0;border-radius:4px;} .la-dr .c small{position:relative;padding-left:4px;font-size:10.5px;color:#0F3D44;line-height:14px;}
+  .la-dr-r b{text-align:right;font-size:12px;} .la-dr .cn{color:#0B6E78;} .la-dr .ca{color:#1d9e75;} .la-dr .rj{color:#B45309;}
+  .la-mix{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:8px;padding:3px 0;font-size:12px;} .la-mix .nm{font-weight:700;color:#0F3D44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .la-mix .st{display:flex;height:14px;border-radius:999px;overflow:hidden;background:#EEF5F3;} .la-mix .st i{display:block;height:100%;}
+  .la-leg2{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:6px;font-size:10.5px;color:#3F5559;} .la-leg2 span{display:inline-flex;align-items:center;gap:4px;}
+  .la-heat{overflow-x:auto;} .la-heat table{border-collapse:separate;border-spacing:3px;font-size:11px;} .la-heat th{font-weight:700;color:#3F5559;text-align:left;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;padding:2px 4px;}
+  .la-heat thead th{font-size:10.5px;text-align:center;} .la-heat td{min-width:52px;text-align:center;border-radius:6px;padding:3px 4px;} .la-heat td b{display:block;font-size:12px;} .la-heat td small{font-size:9.5px;opacity:.8;} .la-heat td.e{color:#B8C9C4;background:#F7FAF9;}
   /* かけ先分析（public/mctodayana.js・2026-12-01 福井さん）：今日かけるリストに割り振った会社と、その中でかけた会社 */
   .ta-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;}
   .ta-k{border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0;} .ta-k span{font-size:11px;font-weight:700;color:#5C7377;} .ta-k small{font-size:11px;color:#6B7C80;} .ta-k b{font-size:20px;font-weight:800;color:#0F3D44;} .ta-k b small{font-size:11px;margin-left:2px;color:#5C7377;}
@@ -589,6 +619,7 @@
   <script src="/mcflow.js?v=20261209nocap"></script>
   <script src="/mccuts.js?v=20261207a"></script>
   <script src="/mctodayana.js?v=20261207ta"></script>
+  <script src="/mclistana.js?v=20261209la"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>

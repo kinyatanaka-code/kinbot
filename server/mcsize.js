@@ -358,7 +358,7 @@ export async function applySize({ ckeys = null, leadIds = null } = {}) {
 
 // ───── 調べる会社を選ぶ ─────
 //   かけるリスト（切り口と同じ範囲）で、従業員数か採用人数が分からない会社。担当のいる会社 → 今日かけるリスト → そのほか の順
-const EMP_SRC = `COALESCE(NULLIF(c.data->>'numberOfEmployees',''), NULLIF(c.data->>'従業員数',''), NULLIF(c.data->>'NumberOfEmployees',''), NULLIF(c.research->>'employees',''),
+export const EMP_SRC = `COALESCE(NULLIF(c.data->>'numberOfEmployees',''), NULLIF(c.data->>'従業員数',''), NULLIF(c.data->>'NumberOfEmployees',''), NULLIF(c.research->>'employees',''),
   CASE WHEN c.src = 'bales' THEN (SELECT COALESCE(NULLIF(b.data->>'numberOfEmployees',''), NULLIF(b.data->>'従業員数','')) FROM mochica_bales_rows b
     WHERE b.list_key = split_part(c.src_key, '|', 1) AND b.row_key = split_part(c.src_key, '|', 2) LIMIT 1) END)`;
 //   採用人数が分かっているか：聞いた数 → SF → 切り口の推定（HIRE_EST。mc_size 自身も入る）。HIRE_EST は使うときに読む（mccall.js を先に読まないため）
