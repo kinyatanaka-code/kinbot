@@ -251,7 +251,7 @@
           <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
           ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に配る"></td>
               <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
-              <td class="r" title="300件の枠に数える持ち（今日かけられない会社・グループの会社は数えない）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
+              <td class="r" title="今日かけられる持ち（今日かけられない会社・グループの会社は数えない。件数の上限は無い）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
               <td>${view(p.before)}${p.add ? (p.after && p.after.est ? ' <small>→ 確定のときに作り直します</small>' : ` → <b>${view(p.after)}</b>`) : ""}</td><td class="r">${apoTxt(p.after && p.after.est ? p.before : p.add ? p.after : p.before)}</td></tr>`
             : `<tr class="off"><td><input type="checkbox" disabled aria-label="配れません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="4" class="mc-note" style="white-space:normal">配れません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
         ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}${kw}
@@ -280,7 +280,7 @@
 
   // ===== グループを今日かけるリストに入れる（管理者・2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」） =====
   //   2026-12-02 福井さん「配られるリードが少なすぎる。すでに設定されている今日かけるリストを上書きする形ですべて配って」：
-  //   所有者が選んだ人の会社はその人へ。それ以外（所有者なし・所有者が選んだ人にいない）は全部、選んだ人に同じ件数ずつ（持ちの300件の空きは見ない）。
+  //   所有者が選んだ人の会社はその人へ。それ以外（所有者なし・所有者が選んだ人にいない）は全部、選んだ人に同じ件数ずつ（持ちの件数の上限は無い）。
   //   今日の分はグループの会社で上書き（件数の上限なし）。同じグループを止めずに入れ直すと、前の分を止めて置きかえる（server/mcflow.js・db.js mcTodayHold）
   async function push(gid, done) {
     const sh = sheet(`<h3 class="bl-sh-t">今日かけるリストに入れる（上書き）</h3><div data-body><div class="mc-note">下見しています…（グループの会社の所有者を数えています）</div></div>`);
@@ -299,7 +299,7 @@
         ${pv.live ? `<div class="fl-last"><span>このグループはいま今日かけるリストに入れています（${esc(tm(pv.live.at))}・${nf(pv.live.n)}件）。確定すると、その分を止めてこちらで入れ直します。</span></div>` : ""}
         <div class="fl-rule">
           <div><b>今日の分</b><span>グループの会社で上書きします（件数の上限なし・アポ確率の高い順）。グループが100件に満たない人だけ、残りをいつもの選び方で100件まで埋めます</span></div>
-          <div><b>配り方</b><span>所有者が選んだ人の会社はその人へ。それ以外（所有者がいない・所有者が選んだ人の中にいない）は全部、選んだ人に同じ件数ずつ配ります。持ちの300件の空きは見ません（グループの会社は300件の枠の外）</span></div>
+          <div><b>配り方</b><span>所有者が選んだ人の会社はその人へ。それ以外（所有者がいない・所有者が選んだ人の中にいない）は全部、選んだ人に同じ件数ずつ配ります。持ちの件数の上限はありません</span></div>
           <div><b>いつまで</b><span>グループの会社をかけ終わるまで毎朝つづきます（1回かけた会社は終わり）。グループのカードの「止める」でいつでも止められます</span></div></div>
         ${pv.reown ? `<p class="mc-note">所有者がほかの人の会社 ${nf(pv.reown)}件も配ります（kinbot の担当を付け替え・BALES の所有者は変えません）：${esc((pv.others || []).map((o) => `${o.who} ${nf(o.n)}件`).join("・"))}</p>` : ""}
         <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>入れる</th><th>名前<br><small>チーム</small></th><th class="r">所有者の<br>会社</th><th class="r">配る</th><th class="r">今日の分に<br><small>入るグループの会社</small></th></tr></thead><tbody>

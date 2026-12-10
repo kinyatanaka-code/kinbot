@@ -22,7 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 const PORT = 8641, PG_PORT = 18641;
 // 重さの上限：手元の PGlite は DB の処理もサーバーの流れの中で動くので、止まりの上限は広く取り、全体の時間で見る（dev/mcreport_team_test.mjs と同じ考え方）
-const PERF_MS = 8000, PERF_BLOCK = 8000, REBUILD_MS = 2000;   // 補充あり（候補3万件を読む）は PGlite で約3秒・補充なしの作り直しは約0.5秒かかるので、それぞれ2倍以上の余裕を取る
+const PERF_MS = 8000, PERF_BLOCK = 8000, REBUILD_MS = 2000, REBUILD_BIG_MS = 5000;   // 補充あり（候補3万件を読む）は PGlite で約3秒・補充なしの作り直しは約0.5秒かかるので、それぞれ2倍以上の余裕を取る
 
 // ---------- 外への通信を断る ----------
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
@@ -212,41 +212,46 @@ await t("d・e. 残り（left）は、今日かけた会社を引いた数。作
   // 明日になれば、かけた5社は「直近にかけた」で入らない（判定のしかた）
   assert.ok(j2.keys.includes("x1"));
 });
-// ---------- f. 補充は今までどおり ----------
+// ---------- f. 補充：件数の目標なし（2026-12-10 上限の撤廃）。配れる会社は全部配る ----------
 const N4 = "補充 四郎", L4 = await newList("bales:cl-d");
-await t("f. 手持ちが200件なら補充で300件まで配る。配る候補のうち14日以内にかけた会社は配らない", async () => {
+await t("f. 手持ちが200件でも300件で止めず、配れる会社を全部配る。配る候補のうち14日以内にかけた会社は配らない", async () => {
   await addRows(L4, "own", 1, 200, { owner: N4, assign: N4 });
   await addRows(L4, "rc", 1, 150, { apo: 0.5, extra: { lastCalledAt: DAYS(4), callResult: "不在" } });   // 高いアポ確率だが4日前にかけた会社
   await addRows(L4, "gd", 1, 200, { apo: 0.1 });
   const j = await build(L4, N4);
-  assert.equal(j.refilled, 100, JSON.stringify(j).slice(0, 400));
+  assert.equal(j.refilled, 200, JSON.stringify(j).slice(0, 400));
   assert.equal((await q(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE list_key=$1 AND assign_name=$2 AND row_key LIKE 'rc%'`, [L4, N4])).rows[0].n, 0, "直近にかけた会社に担当が付いた");
-  assert.equal(await owned(L4, N4), 300); assert.equal(j.n, 300);
+  assert.equal(await owned(L4, N4), 400); assert.equal(j.n, 400);
 });
 // ---------- g. 直近にかけた会社が多くても、補充は止まらない ----------
 const N5 = "多数 五郎", L5 = await newList("bales:cl-e");
-await t("g. 直近14日以内にかけた会社を500件持っていても（枠の外に置ける上限300件を超えても）、かけられる会社が300件になるまで補充する", async () => {
+await t("g. 直近14日以内にかけた会社を500件持っていても補充は止まらない（配れる会社を全部配る）", async () => {
   await addRows(L5, "rc", 1, 500, { owner: N5, assign: N5, extra: { lastCalledAt: DAYS(5), callResult: "不在" } });   // 5日前にかけた会社（直近）
   await addRows(L5, "nw", 1, 100, { owner: N5, assign: N5 });                                                         // まだかけていない会社
   await addRows(L5, "pl", 1, 400, { apo: 0.1 });                                                                      // 未割り振りの候補
   const j = await build(L5, N5);
   assert.equal(j.hold_free, 500, `直近にかけた500件が枠の外になっていない：${JSON.stringify(j).slice(0, 300)}`);
-  assert.equal(j.refilled, 200, `補充が200件にならない：${JSON.stringify(j).slice(0, 300)}`);
-  assert.equal(j.n, 300, `かけるリストが300件にならない：n=${j.n}`);
+  assert.equal(j.refilled, 400, `補充が400件（候補の全部）にならない：${JSON.stringify(j).slice(0, 300)}`);
+  assert.equal(j.n, 500, `かけるリストが500件（まだかけていない100＋補充400）にならない：n=${j.n}`);
   assert.ok(!j.keys.some((k) => /^rc/.test(k)), "直近にかけた会社が入っている");
-  assert.equal(await owned(L5, N5), 800);   // 担当は外れない（直近にかけた500件も持ったまま）
+  assert.equal(await owned(L5, N5), 1000);   // 担当は外れない（直近にかけた500件も持ったまま）
   assert.equal(j.today_out.recent, 500);
 });
 // ---------- h. 重さ ----------
 const LP = await newList("bales:cl-perf");
 await t(`h. 重さ：手持ち300〜600件の人の今日の分（切り出さない）を作る（未割り振りの候補 ${SCALE.leads.toLocaleString()}件・直近にかけた会社を含む）`, async () => {
   await addRows(LP, "pl", 1, SCALE.leads - 4000, { apo: 0.05 }); await addRows(LP, "rc", 1, 4000, { apo: 0.3, extra: { lastCalledAt: DAYS(3), callResult: "不在" } });
+  //   ふだん動いている人を7人にする（本番のインサイドの人数）。配れる会社は人数で分ける（2026-12-10）ので、1人で3万件を全部取る場面にはしない
+  const yd = new Date(Date.now() - 864e5).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  for (const nm of ["量 300", "量 450", "量 600", "量 甲", "量 乙", "量 丙", "量 丁"]) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}') ON CONFLICT DO NOTHING`, [LP, `${COL}|${nm}`, yd]);
   for (const size of [300, 450, 600]) {
     const nm = `量 ${size}`;
     await addRows(LP, `n${size}x`, 1, size, { owner: nm, assign: nm });
     const first = await perf(`かけるリスト 手持ち${size}件（初回・補充あり）`, () => build(LP, nm), { ms: PERF_MS, block: PERF_BLOCK, runs: 1 });
     assert.ok(first.n >= Math.min(size, 300) - 1, `件数が少ない：${first.n}`);
-    await perf(`かけるリスト 手持ち${size}件・作り直し`, () => build(LP, nm), { ms: REBUILD_MS, block: PERF_BLOCK, runs: 3 });
+    //   手持ちの上限をなくした（2026-12-10）ので、この場面では候補2.6万件を7人で分けて1人約3,700件を持つ。作り直しは手持ちの件数にほぼ比例するので、
+    //   この量では上限を5秒にする（PGlite は DB の時間も止まった時間に入る。本番の今の配れる候補は約4,500件＝1人数百件で、手持ち600件の頃の重さと同じくらい）
+    await perf(`かけるリスト 手持ち${size}件・作り直し`, () => build(LP, nm), { ms: REBUILD_BIG_MS, block: PERF_BLOCK, runs: 3 });
     await perf(`かけるリスト 手持ち${size}件・残りの数（画面）`, () => db.mcBalesToday(LP, { col: COL, val: nm, withLeft: true }), { ms: 1500, block: PERF_BLOCK, runs: 3 });
   }
 });

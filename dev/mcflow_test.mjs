@@ -362,15 +362,15 @@ await t("選んで配る：新卒採用が無いと分かっている会社（�
     await q(`DELETE FROM mc_call_leads WHERE list_id=$1`, [L]); await q(`DELETE FROM mc_call_lists WHERE id=$1`, [L]);
   }
 });
-await t("空きの数え方：300件の枠に数える持ち＝今日かけられない会社とグループの会社を除いた数（今日の分を作るときと同じ）", async () => {
+await t("空きの数え方：枠に数える持ち＝今日かけられない会社とグループの会社を除いた数（今日の分を作るときと同じ）。持ちの件数の上限は無い", async () => {
   const { holdUseOf, planOf } = await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href);
   assert.equal(holdUseOf({ hold: 390, hold_use: 250 }), 250);
   assert.equal(holdUseOf({ hold: 390, hold_use: 250, grp: { left: 30 } }), 220);
   assert.equal(holdUseOf({ hold: 120 }), 120, "古い今日の分（hold_use なし）は hold");
   assert.equal(holdUseOf(null), 0);
-  //   手持ちの全部は300件を超えていても、枠に数える分が250件なら50件まで配れる
+  //   持ちが何件あっても全部配れる（2026-12-10 上限の撤廃。前は300件までの空きの50件だけだった）
   const g = planOf(Array.from({ length: 80 }, (_, i) => ({ l: "x", k: `k${i}`, p: 0.1 })), [{ owner: "A", hold0: holdUseOf({ hold: 390, hold_use: 250 }) }]).got;
-  assert.equal(g.get("A").length, 50);
+  assert.equal(g.get("A").length, 80);
 });
 await t("並べ方：選んで配るときは、アポ確率が同じくらい（0.1% きざみ）なら接続率の高い会社を先に配る", async () => {
   const { planOf } = await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href);

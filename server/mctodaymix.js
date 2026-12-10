@@ -17,7 +17,7 @@
 //     （今までの補充と同じ場所・同じ決まり。ほかの人の会社は取らない）。
 //   ・掛け直しの約束（「かける」が時刻どおりに先に出す）と、今日入れない会社（server/mctodayout.js）は、配分より先に効く（候補から外れたあとで選ぶ）。
 //   ・変えられるのは管理者（架電の管理者）だけ。AI・有料の API・SF への書き込み・自動の見回りは足していない（DB だけ）。
-import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, HOLD_N, listUsers, BALES_TIER } from "./db.js";
+import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, listUsers, BALES_TIER } from "./db.js";
 import { heatOf } from "./mcheat.js";
 import { loadPeople } from "./mcpeople.js";
 import { RESCH_ORDER, LINE_ORDER, EVENT_ORDER, INTENT_ORDER } from "./mcxmark.js";
@@ -267,7 +267,7 @@ export function registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf
     const def = (await cfgAll()).get(MIX_ALL), defItems = def && def.items.length ? lab(def.items) : [];
     const logOf = async (m) => (await P().query(`SELECT act, items, by_user, at FROM mc_today_mix_log WHERE member = $1 ORDER BY id DESC LIMIT 6`, [m])).rows
       .map((l) => ({ text: l.act === "clear" ? "割合を外した" : (Array.isArray(l.items) ? l.items : []).map((x) => `${mixLabel(x.g, names)} ${x.n}％`).join("／"), by: nm(l.by_user), at: l.at }));
-    const base = { ok: true, member, n: TODAY_N, holdMax: HOLD_N, def: defItems, members: await members(bm) };
+    const base = { ok: true, member, n: TODAY_N, holdMax: null, def: defItems, members: await members(bm) };
     if (all) {
       const groups = [...MIX_GROUPS.map((g) => ({ k: g.k, label: g.label, kind: g.ref ? "ref" : "new", from: g.from, avail: null, empty: !!g.empty })), ...(await valueOptions()),
         ...saved.map((g) => ({ k: `saved:${g.id}`, label: g.name, kind: "ref", dim: "保存したグループ", from: "切り口で保存したグループ（条件で数え直します）", avail: null }))];
@@ -283,7 +283,7 @@ export function registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf
     ];
     const own = await cfgOwn(member), use = own || (defItems.length ? def : null);
     const peek = await mcBalesTodayPeek(bm.listKey, { col: bm.col, val: member }).catch(() => null);
-    res.json({ ...base, hold: it.hold, cand: it.all.length, room: Math.max(0, HOLD_N - it.hold), err, groups,
+    res.json({ ...base, hold: it.hold, cand: it.all.length, room: null, err, groups,
       items: own ? lab(own.items) : [], by: own ? nm(own.by) : "", at: own ? own.at : null,
       preview: use ? await simulate(bm, member, use.items) : null, today: peek ? { n: peek.n, made_at: peek.made_at, mix: (peek.info || {}).mix || null } : null, log: await logOf(member) });
   }));

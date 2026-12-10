@@ -145,7 +145,7 @@ await t("管理者だけ・確認の印が無いとそろえない", async () =>
   assert.equal((await heldBy(P3[0])).length, 0);
 });
 let ms = 0;
-await t("だれも開いていなくても、全員に300件（本人の会社を含む）ずつ配る", async () => {
+await t("だれも開いていなくても、配れる会社を全部、全員で同じ件数ずつ配る（手持ちの300件の上限は 2026-12-10 になくした）", async () => {
   const t0 = Date.now();
   const r = await call(A, "POST", "/api/mccall/today/all", { confirm: true }); assert.equal(r.ok, true);
   const g = await waitDone(); ms = Date.now() - t0;
@@ -154,7 +154,7 @@ await t("だれも開いていなくても、全員に300件（本人の会社�
   for (const p of g.last.people) assert.ok(!p.error, `${p.name}：${p.error}`);
   const s = []; for (const m of P3) s.push(stat(await heldBy(m)));
   console.log(`    ${P3.map((m, i) => `${m} ${s[i].n}件・見込み ${s[i].p.toFixed(2)}`).join("／")}（${ms}ms）`);
-  for (const x of s) assert.equal(x.n, 299);   // 本人の会社（own）1件も300件の枠に入るので、配るのは299件
+  for (const x of s) assert.equal(x.n, POOL / 3);   // 上限が無いので、配れる会社（POOL 件）を3人で同じ件数ずつ
   const v = s.map((x) => x.p); assert.ok(Math.max(...v) / Math.min(...v) < 1.01, `見込みアポの差が1%未満（${(Math.max(...v) / Math.min(...v)).toFixed(3)}倍）`);
 });
 await t("上位の会社を1件ずつ交互に配っている（上から30社が10社ずつ・同じ人は3つおき）", async () => {
@@ -168,9 +168,9 @@ await t("全員の「かける」（今日かけるリスト）に入ってい�
   const m = new Map(r.map((x) => [x.assigned_to, x.n]));
   for (const e of [MORI, NAITO, CHO]) assert.ok((m.get(e) || 0) >= 150, `${e}：${m.get(e) || 0}件`);
 });
-await t("もう一度そろえても、件数は300件のまま（配りすぎない）", async () => {
+await t("もう一度そろえても、件数は変わらない（配れる会社はもう残っていない・配りすぎない）", async () => {
   await call(A, "POST", "/api/mccall/today/all", { confirm: true }); await waitDone();
-  for (const m of P3) assert.equal((await heldBy(m)).length, 299);
+  for (const m of P3) assert.equal((await heldBy(m)).length, POOL / 3);
 });
 await t("毎朝の自動のスイッチ（既定はオフ）", async () => {
   assert.equal((await call(A, "GET", "/api/mccall/today/all")).auto, false);

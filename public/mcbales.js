@@ -233,9 +233,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       box.innerHTML = `<h3 class="bl-sh-t">割り振りの優先順位</h3>
         <p class="mc-note">${ad ? "直したら「保存する」を押してください。" : "見るだけです（直せるのは管理者だけ）。"}${d.at ? `　最後に直した人：${esc(d.by || "-")}（${esc(new Date(d.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}）` : "　いまは決まった初めの値のままです。"}</p>
         <section class="bl-pr-sec"><h4>今日かけるリストの配り方（全員同じ・直すところはありません）</h4>
-          <p class="mc-note">手持ち（${Number(d.hold || 300)}件まで）に足りない分は、未割り振りの会社を「約束の日が来ている → アポ確率が高い → 接続率が高い」の順に並べ、メンバーの間で交互になるように配ります（先に「かける」を開いた人だけがよい会社を取らないように）。今日の分も同じ順に並びます。</p></section>
+          <p class="mc-note">手持ちに件数の上限はありません。未割り振りの会社を「約束の日が来ている → アポ確率が高い → 接続率が高い」の順に並べ、メンバーの間で交互になるように配ります（先に「かける」を開いた人だけがよい会社を取らないように）。今日の分も同じ順に並びます。</p></section>
         <section class="bl-pr-sec"><h4>BALES からの引き継ぎで渡す順</h4>
-          <p class="mc-note">手持ちが${Number(d.hold || 300)}件に近い人には、上の種類から先に渡します（あふれた分は担当なしで待たせます）。次の引き継ぎ（5分に1回まで）から効きます。</p>
+          <p class="mc-note">上の種類から先に渡します（件数の上限は無く、全部を所有者へ渡します）。次の引き継ぎ（5分に1回まで）から効きます。</p>
           <div class="bl-pr-2"><div><h5>種類の順</h5>${orderList(kinds, kLab, "k")}</div><div><h5>同じ種類の中の並べ方</h5>${orderList(then, tLab, "t")}</div></div></section>
         ${ad ? `<div class="bl-pr-acts"><button type="button" class="bl-add" data-pdef>初めの値にする</button>${d.hasPrev ? '<button type="button" class="bl-add" data-pundo>1つ前に戻す</button>' : ""}<span style="flex:1"></span><button type="button" class="mt-btn" data-psave>保存する</button></div><p class="mc-note" data-perr></p>` : ""}`;
       if (!ad) return;
@@ -681,12 +681,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         const sr = Array.isArray(t.srcs) ? t.srcs : [];
         if (sr.length) { const pl = sr.reduce((a, x) => a + Number(x.pl || 0), 0), all = sr.map((x) => `${x.s}：${x.n}件${x.pl ? `（過去失注 ${x.pl}）` : ""}`).join(" / ");
           el.insertAdjacentHTML("beforeend", `<small class="bl-lc-src" title="${esc("今日の分のリードソース別：" + all)}">リードソース ${sr.slice(0, 3).map((x) => `${esc(x.s)} ${x.n}`).join("・")}${sr.length > 3 ? ` ほか${sr.length - 3}` : ""}${pl ? `・過去失注 ${pl}` : ""}</small>`); }
-        // 手持ち300件から選んでいるときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん）
+        // 手持ちから作っているときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん。手持ちの上限は 2026-12-10 になくした）
         const c = Array.isArray(t.cats) ? t.cats : null;
-        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}${t.hold_over ? `・300件を超えた ${Number(t.hold_over)}件は手持ちの外で待っています（担当はそのまま）` : ""}）`
+        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件${t.refilled ? `（今日 ${t.refilled}件を未割り振り・SF リードから配った）` : ""}`
           : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
-        //   手持ちは「今日かけられない会社を除いた数」で出す（今日かけられない会社は300件の枠に数えない。2026-12-07）。前の数え方の今日の分は hold_use が無いので hold のまま
-        if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold_use != null ? t.hold_use : t.hold || 0).toLocaleString()}／${Number(t.hold_target || 300)}件</small>`);
+        //   手持ちは「今日かけられない会社を除いた数」で出す（2026-12-07）。前の数え方の今日の分は hold_use が無いので hold のまま
+        if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold_use != null ? t.hold_use : t.hold || 0).toLocaleString()}件</small>`);
         //   「残りの架け先」の下に、今日かけられる数（2026-12-07 福井さん「残りの架け先の隣に今日かけられる数」）。
         //   残りの架け先は BALES 側の決まりで数えた件数で、MOCHICALL で断られた・飛ばした・次にかける日が先・検討時期待ちの会社も含む。ここはそれを除いた、今日の分に入れられる会社の数
         const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`);
@@ -951,7 +951,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       btn.disabled = true; btn.textContent = "追加しています…";
       try { const email = await repEmail(nm);
         const r = await api("/api/mochica/bales/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member: nm, email, items }) });
-        // 1人の手持ちは300件まで（2026-11-30 福井さん）。空きを超えた分はサーバーで足さずに件数だけ返る
+        // 手持ちの上限は 2026-12-10 になくした（サーバーは全部足す）。古いサーバーが over を返したときだけ知らせる
         const ov = Number(r.over || 0), cap = Number(r.cap || 300), miss = n - Number(r.n || 0) - ov;
         if (ov && !Number(r.n || 0)) { alert(`${nm} の手持ちは ${Number(r.hold || 0).toLocaleString()}件で、上限 ${cap}件に届いているため追加できませんでした。\n先に手持ちを減らすか、ほかの人に追加してください。`); btn.disabled = false; btn.textContent = "追加する"; return; }
         closeSheet(); selRows.clear();

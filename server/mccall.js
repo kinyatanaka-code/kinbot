@@ -18,9 +18,9 @@ import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
-import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
+import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
@@ -2944,10 +2944,7 @@ export function registerMcCall(app, deps) {
   //   2026-11-30 福井さん「BALES のナーチャリングは全件 SHOBO のリストに移行。300件を超えても所有者のまま」：
   //   MOCHICALL をまだ使っていない MOCHICA の人にも所有者の担当で引き継ぐ。当たる人がいない所有者・未割り振りの分も、
   //   担当は変えずにトークのあるリストへ移す
-  //   2026-11-30 福井さん「個人の保有リストは300までに抑える」：1人の手持ち（MOCHICALL で担当していて終わっていないリード。
-  //   閉じたリスト・キャリミキは数えない）は HOLD_N 件まで。いっぱいの人の分は担当を付けずに引き継ぎのリストで待たせ、
-  //   空きができた回に優先の高い順（コネクト→ジャッジ→営業フォロー・資料送付→次回アクションだけ）で本人へ渡す。
-  //   すでに超えている人は、引き継ぎで渡した分から優先の低い順に担当を外す（今日の分・本人が決めた掛け直し・14日以内に本人がかけた・開いているものは外さない）
+  //   1人の手持ちの上限（2026-11-30 に300件にしていた）は 2026-12-10 にやめた（福井さん「網羅的に上限撤廃」）。件数を見ずに所有者へ渡す。
   //   新しい定期処理は足さず、BALES の見張り・取り込みが届いたとき（applyBalesCalls の続き）と、起動のあと1回だけ動く。AI・有料 API は使わない
   const HANDOVER_LIST_NAME = "BALES 引き継ぎ（ナーチャリング）";
   const HANDOVER_STALE_DAYS = 90;
@@ -3032,8 +3029,6 @@ export function registerMcCall(app, deps) {
       const kRank = new Map(ho.kinds.map((k, i) => [k, i])), rank = new Map(rows.map((r) => [r, kRank.get(nurtureKind(r))]));
       const then = { near: (a, b) => nearOf(a) - nearOf(b), hot: (a, b) => (b.hot || 0) - (a.hot || 0) };
       rows.sort((a, b) => rank.get(a) - rank.get(b) || ho.then.reduce((d, k) => d || then[k](a, b) || 0, 0));   // 予定なし同士（Infinity−Infinity＝NaN）は同じ扱い
-      const hold = await mcHoldCounts(), rankOf = new Map();
-      const holdAdd = (e, d) => { if (!e) return; const k = String(e).toLowerCase(); hold.set(k, Math.max(0, (hold.get(k) || 0) + d)); };
       // いま MOCHICALL にあるリード（重複でまとめたものは、まとめ先）
       const sks = rows.map((r) => `${bm.listKey}|${r.row_key}`);
       const map = new Map((await P().query(`SELECT src_key, COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key = ANY($1) ORDER BY (dup_of IS NULL) DESC, id`, [sks])).rows.reverse().map((r) => [r.src_key, r.id]));
@@ -3066,14 +3061,6 @@ export function registerMcCall(app, deps) {
         const busyOther = (c.busy && String(c.locked_by || "").toLowerCase() !== u) || (c.assigned_to && c.assigned_to !== u && c.today_day === day);
         if (!takeOver && !needMove) return tally(o, c.assigned_to === u ? "kept" : "keptOther");
         if (busyOther) return tally(o, "busy");   // ほかの人が開いている・今日の分でかけている：次の回にする
-        if (takeOver && String(c.assigned_to || "").toLowerCase() !== u) {
-          //   手持ちがいっぱい（HOLD_N 件）：担当は付けず（ほかの人の担当はそのまま）、トークのあるリストで待たせる。空きができた回に渡す
-          if (HOLD_ENFORCE && (hold.get(u) || 0) >= HOLD_N) {
-            if (needMove || !c.handover_at || c.handover_owner !== o) up.push({ id: c.id, a: c.assigned_to || null, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
-            return tally(o, "full");
-          }
-          holdAdd(u, 1); holdAdd(c.assigned_to, -1);
-        }
         up.push({ id: c.id, a: takeOver ? u : c.assigned_to, l: needMove ? hid : null, n: !c.handover_at ? nAt : null, w: !c.handover_at ? nWhy : null, o });
         tally(o, takeOver ? (c.assigned_to && c.assigned_to !== u ? "reassigned" : "assigned") : "moved");
       };
@@ -3083,18 +3070,13 @@ export function registerMcCall(app, deps) {
         const id = map.get(`${bm.listKey}|${r.row_key}`), c = id ? cur.get(id) : null;
         const [nAt, nWhy] = nextOf(r);
         if (!c) {
-          //   新しく入れる分も、手持ちがいっぱいなら担当なしで入れて待たせる
-          const full = HOLD_ENFORCE && u && (hold.get(u) || 0) >= HOLD_N; if (u && !full) holdAdd(u, 1);
-          add.push({ r, o, u: full ? null : u, nAt, nWhy, i }); return tally(o, full ? "addFull" : "add");
+          add.push({ r, o, u, nAt, nWhy, i }); return tally(o, "add");
         }
-        rankOf.set(c.id, i);
         decide(c, o, u, nAt, nWhy, callable);
       });
-      const out = { dry, list: hid, targets: rows.length, owners: [...per.values()].sort((a, b) => b.n - a.n), updated: 0, added: 0, dupTaken: 0, cap: HOLD_N };
+      const out = { dry, list: hid, targets: rows.length, owners: [...per.values()].sort((a, b) => b.n - a.n), updated: 0, added: 0, dupTaken: 0 };
       if (dry) {
         out.plan = { update: up.length, add: add.length };
-        //   下見：引き継いだあとも上限を超える人（このあと優先の低い順に担当を外す）
-        const nm = await nameMap(); out.over = [...hold].filter(([, n]) => HOLD_ENFORCE && n > HOLD_N).map(([e, n]) => ({ name: nm.get(e) || e, hold: n, trim: n - HOLD_N }));
         return out;
       }
       // 新しく入れる。同じ会社が別の形ですでに MOCHICALL にあって入れられないときは、そのリードを引き継ぐ（2026-11-25：1回目で40件中34件がこれだった）
@@ -3114,7 +3096,7 @@ export function registerMcCall(app, deps) {
           FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE c.id = ANY($1)`, [[...new Set(canon.values())]])).rows.map((r) => [r.id, r]));
         const clD = await listsWithTalk([...new Set([...rowsD.values()].map((c) => c.list_id))]);
         const n0 = up.length;
-        for (const a of dupOf) { const c = rowsD.get(canon.get(a.lead)); if (c) { if (!rankOf.has(c.id)) rankOf.set(c.id, a.i); decide(c, a.o, a.u, a.nAt, a.nWhy, clD); } }
+        for (const a of dupOf) { const c = rowsD.get(canon.get(a.lead)); if (c) { decide(c, a.o, a.u, a.nAt, a.nWhy, clD); } }
         out.dupTaken = up.length - n0;
       }
       // まとめて書く。終わったリード・ほかの人が開いたばかりのリード・キャリミキのリストのリードは、書く直前にもう一度確かめて動かさない
@@ -3132,31 +3114,6 @@ export function registerMcCall(app, deps) {
           [s.map((x) => x.id), s.map((x) => x.a), s.map((x) => x.l), s.map((x) => x.n), s.map((x) => x.w), s.map((x) => x.o)]);
         out.updated += x.rowCount;
       }
-      // 手持ちが上限を超えている人：引き継ぎで渡した分から、優先の低い順（BALES でナーチャリングでなくなったもの → 次回アクションだけ → … ）に担当を外す。
-      //   今日の分・今日かけるリスト・本人が決めた掛け直し（追いかけ）・14日以内に本人がかけた・開いているものは外さない（本人の約束と仕事を消さない）
-      //   追いかけは期限を過ぎたものも外さない（2026-11-30：期限切れの追いかけこそ「緊急」で本人に出すもので、担当を外すと一覧から消えてしまうため）
-      //   BALES の次回アクションで予定日を過ぎたもの（追いかけの超過）も外さない（2026-11-30 福井さん「追いかけの超過は優先的に」）
-      //   自動の掛け直し（不在など）が残っていて、時刻がまだ来ていない・14日以内にかけた（BALES でかけたものも含む＝last_at）ものも外さない（2026-12-07 福井さん）。
-      //   担当だけ外すと掛け直しの時刻は残るのに、時刻が来ても「かける」に出る人がいなくなる（担当なしで出るのは MOCHICALL で最後にかけた人だけで、
-      //   BALES でかけた会社・休ませている会社はだれにも出ない）ため
-      out.trimmed = [];
-      const nm = await nameMap();
-      for (const [e, n] of await mcHoldCounts()) {
-        if (!HOLD_ENFORCE || n <= HOLD_N) continue;
-        const cand = (await P().query(`SELECT c.id FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
-            WHERE c.biz = $1 AND lower(c.assigned_to) = $2 AND NOT c.done AND c.handover_at IS NOT NULL AND NOT l.closed AND NOT l.today_src AND l.product IS DISTINCT FROM 'careermixer'
-              AND c.today_day IS DISTINCT FROM $3 AND NOT (c.next_at IS NOT NULL AND c.next_why = $4) AND NOT ${fuOverSql("c")}
-              AND NOT (c.next_at IS NOT NULL AND (c.next_at > now() OR c.last_at >= now() - interval '14 days'))
-              AND NOT (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes')
-              AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND lower(g.caller) = $2 AND g.created_at >= now() - interval '14 days')`,
-          [BIZ, e, day, WHY_HUMAN])).rows.map((r) => r.id);
-        const lo = (id) => (rankOf.has(id) ? rankOf.get(id) : 1e9);
-        cand.sort((a, b) => lo(b) - lo(a));
-        const drop = cand.slice(0, n - HOLD_N); if (!drop.length) { out.trimmed.push({ name: nm.get(e) || e, hold: n, trimmed: 0, left: n }); continue; }
-        const x = await P().query(`UPDATE mc_call_leads SET assigned_to = NULL WHERE id = ANY($1) AND lower(assigned_to) = $2 AND NOT done`, [drop, e]);
-        out.trimmed.push({ name: nm.get(e) || e, hold: n, trimmed: x.rowCount, left: n - x.rowCount });
-        console.log(`[mccall] 手持ちの上限 ${HOLD_N}件：${e} の ${n}件から、引き継いだ ${x.rowCount}件の担当を外しました`);
-      }
       // 引き継いだ人を入れ先のリストのメンバーにする（その人の「かける」にリストが出るように）。ほかの人には出さない
       const mem =(await P().query(`SELECT DISTINCT assigned_to AS e FROM mc_call_leads WHERE list_id=$1 AND assigned_to IS NOT NULL`, [hid])).rows.map((r) => r.e);
       await P().query(`UPDATE mc_call_lists SET members=$2 WHERE id=$1`, [hid, mem.length ? mem : ["-"]]);
@@ -3168,20 +3125,16 @@ export function registerMcCall(app, deps) {
     _handoverRun = run.finally(() => { _handoverRun = null; });
     return _handoverRun;
   }
-  // 1人の担当は総数で300件まで（2026-11-30 福井さん「移行データの制限ではなく、総数で300」）。
-  //   今日の分を作るときにも外すが、MOCHICALL を開かない人（アカウントの無い BALES の所有者など）の分も揃えるため、
-  //   引き継ぎのあと（起動のあとと BALES の取り込みのあと）に続けて動かす。新しい定期処理は足さず、間は1時間空ける。AI・有料 API は使わない
-  let _capAt = 0;
-  const holdCapAuto = () => { if (Date.now() - _capAt < 60 * 60e3) return; _capAt = Date.now();
-    return mcHoldCapAll().catch((e) => console.warn("[mccall] 担当を300件までにそろえられませんでした:", e.message)); };
-  _handoverFn = () => nurtureHandover().finally(holdCapAuto);
-  setTimeout(() => { nurtureHandover().catch((e) => console.warn("[mccall] ナーチャリングを引き継げませんでした:", e.message)).finally(holdCapAuto); }, 90e3).unref?.();
-  // 管理者：人ごとの担当の総数（GET）・すぐそろえる（POST。{resume:true} で止めていたのを再開）・外した担当を戻して止める（POST {undo:true}）
-  app.get("/api/mccall/hold-cap", adminOnly(async (req, res) => { res.json({ ok: true, ...(await mcHoldCapAll({ dry: true })) }); }));
+  // 1人の担当を300件までにそろえる処理は 2026-12-10 にやめた（福井さん「300件上限は撤廃してください」「網羅的に上限撤廃」）。
+  //   引き継ぎのあとに毎時動かしていたのもやめた。前にそろえて外した担当を戻す（POST {undo:true}）だけ残す
+  _handoverFn = () => nurtureHandover();
+  setTimeout(() => { nurtureHandover().catch((e) => console.warn("[mccall] ナーチャリングを引き継げませんでした:", e.message)); }, 90e3).unref?.();
+  app.get("/api/mccall/hold-cap", adminOnly(async (req, res) => { res.json({ ok: true, off: true, note: "手持ちの上限はなくなりました（2026-12-10）" }); }));
   app.post("/api/mccall/hold-cap", adminOnly(async (req, res) => {
     const b = req.body || {};
-    const r = b.undo ? await mcHoldCapUndo() : await mcHoldCapAll({ resume: !!b.resume });
-    console.log(`[mccall] 担当の300件の${b.undo ? "戻し" : "そろえ"}を動かしました by ${me(req)}`);
+    if (!b.undo) return res.status(410).json({ error: "手持ちの上限（300件）はなくなりました。そろえる処理はもう動きません（前に外した担当を戻すときは undo を送ってください）" });
+    const r = await mcHoldCapUndo();
+    console.log(`[mccall] 前に300件にそろえて外した担当を戻しました by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));
   // 管理者：その人の担当を全部外して未割り振りへ戻し、メンバー別からも外す（2026-12-01 福井さん）。
@@ -3239,14 +3192,14 @@ export function registerMcCall(app, deps) {
   //   いまは全員が同じ1本の並び（約束の日 → アポ確率 → 接続率）で、補充は人の間で交互に配る（db.js mcTodayHold・server/mcfair.js）。
   //   古い画面が読みに来ても壊れないように、GET は「選び方なし」を返す。前に決めた settings.mcTodayMode は消さずに残す（読まないだけ）
   app.get("/api/mccall/today-mode", guard(async (req, res) => {
-    res.json({ ok: true, admin: isAdmin(req), off: true, modes: {}, hold: HOLD_N, map: {} });
+    res.json({ ok: true, admin: isAdmin(req), off: true, modes: {}, map: {} });
   }));
   // ---- 割り振りの優先順位（2026-11-30 福井さん「リスト管理でリスト割り振りの各種優先順位を編集できるUI」。直せるのは管理者だけ） ----
   //   BALES からの引き継ぎで渡す順（種類の順・そのあとの並べ方の順）。
   //   （前は「① 今日かける分の枠の割合（選び方ごと）」もここで直していたが、2026-12-10 に枠をやめた。前に保存した割合は settings に残るが読まない）
   //   settings.mcAllocPrio に残し、直す前の中身を mcAllocPrioPrev に1つだけ残す（間違えたときに戻せるように）。
   //   次の引き継ぎ（5分に1回まで）から効く。数え直しや作り直しはここではしない
-  const allocPrioView = (st, req) => ({ ok: true, admin: isAdmin(req), hold: HOLD_N,
+  const allocPrioView = (st, req) => ({ ok: true, admin: isAdmin(req),
     handover: handoverOrderOf(st), handoverDef: HO_DEF, kinds: HO_KINDS.map(({ k, label }) => ({ k, label })), then: HO_THEN,
     by: (st.mcAllocPrio || {}).by || "", at: (st.mcAllocPrio || {}).at || null, hasPrev: !!st.mcAllocPrioPrev });
   app.get("/api/mccall/alloc-prio", guard(async (req, res) => { res.json(allocPrioView(await getSettings().catch(() => ({})), req)); }));
@@ -4108,7 +4061,7 @@ export function registerMcCall(app, deps) {
         const audit = tid ? await slotAudit({ email: p.email, tid, day, ownIdx, owner, useOwn }).catch((e) => { console.warn("[mccall] 今日の分の内訳を数えられませんでした", e.message); return null; }) : null;
         today = { made, n: made ? peek.n : 0, inCall: +r.n, left: audit ? audit.callable : +r.left, wait: +r.wait, held: +r.held, audit,
           //   手持ちは今日かけられない会社を除いた数（枠に数えるもの。2026-12-07）。usable＝今日の分に入れられる会社の数（古い今日の分には無いので null）
-          hold: made && I.hold != null ? Number(I.hold_use != null ? I.hold_use : I.hold) : null, usable: made && I.usable != null ? Number(I.usable) : null, holdTarget: Number(I.hold_target || HOLD_N), mode: String(I.mode_label || ""), srcs: made && peek && Array.isArray(peek.srcs) ? peek.srcs : [] };
+          hold: made && I.hold != null ? Number(I.hold_use != null ? I.hold_use : I.hold) : null, usable: made && I.usable != null ? Number(I.usable) : null, mode: String(I.mode_label || ""), srcs: made && peek && Array.isArray(peek.srcs) ? peek.srcs : [] };
       }
       const n = { lists: ids.length, talkLists: use.length, now: ok.length, nowMore: cand.length >= 3000, unresearched: ok.filter((r) => r.unr).length, others: +c.others, held: today ? today.held : +c.held, mode: tm ? "today" : "all", today };
       let level = "ok", msg;
@@ -4118,7 +4071,7 @@ export function registerMcCall(app, deps) {
       else msg = `今かけられる会社 ${n.now}件${n.nowMore ? "以上" : ""}${n.unresearched && gate ? `（うち企業調査中 ${n.unresearched}件。調査中でもかけられます）` : ""}`;
       //   今日の分のうち、いまかけられない会社の理由別の数（残りが多いのに出ない、を人が見て分かるように。2026-12-07）
       if (today && today.audit) { const w = Object.entries(today.audit.why).filter(([k, v]) => v > 0 && k !== "callable").map(([k, v]) => `${SLOT_WHY[k]} ${v}`); if (w.length) msg += `（出ない内訳：${w.join("・")}）`; }
-      if (today && today.hold != null) msg += `。手持ち ${today.hold}／${today.holdTarget}件${today.usable != null ? `（今日かけられる ${today.usable}件）` : ""}${today.mode ? `（選び方：${today.mode}）` : ""}`;
+      if (today && today.hold != null) msg += `。手持ち ${today.hold}件${today.usable != null ? `（今日かけられる ${today.usable}件）` : ""}${today.mode ? `（選び方：${today.mode}）` : ""}`;
       //   今日の分のリードソース別（多い順に3つ。過去失注も）（2026-12-08 福井さん「かけるの状態から見れるように」）。全部は today.srcs で画面に出す
       if (today && today.srcs && today.srcs.length) { const pl = today.srcs.reduce((t, x) => t + Number(x.pl || 0), 0); msg += `。リードソース別：${today.srcs.slice(0, 4).map((x) => `${x.s} ${x.n}`).join("・")}${today.srcs.length > 4 ? `ほか${today.srcs.length - 4}` : ""}${pl ? `（過去失注 ${pl}）` : ""}`; }
       if (n.held) msg += `。検討時期待ち ${n.held}件は時期が来るまで出しません`;

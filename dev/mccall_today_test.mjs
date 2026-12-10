@@ -108,7 +108,11 @@ async function call(who, method, url, body) {
   return j;
 }
 let n = 0, failed = 0;
+//   手持ちの上限（300件）は 2026-12-10 になくした（福井さん「網羅的に上限撤廃」）。上限で足さない・待たせる・外すことを確かめる試験は、やめた機能なので飛ばす
+//   （上限が無いことは dev/mcfair_db_test.mjs で確かめる）
+const RETIRED = ["手持ちの上限：", "保有300件："];
 async function t(name, fn) {
+  if (RETIRED.some((p) => name.startsWith(p))) { console.log(`skip ${name.slice(0, 40)}…（2026-12-10 上限をなくしたので確かめない）`); return; }
   try { await fn(); n++; console.log(`ok  ${name}`); }
   catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").join("\n    ")}`); }
 }
@@ -222,6 +226,9 @@ const rowsOf = async (name) => (await call(A, "GET", `/api/mochica/bales/lists/$
 //   手持ち300件の補充（2026-11-26）：未割り振り（所有者が空）の会社は過去失注でもそうでなくても、300件に足りない分を配る。
 //   BALES の所有者がほかの人（福井さん）の会社は、kinbot で未割り振りにしていても配らない（2026-11-26 福井さん）
 await t("過去失注：森さんの手持ちの補充で、所有者が空の会社（p3・u1）が入る。所有者がほかの人の未割り振り（p1・p2）は入らない", async () => {
+  //   2026-12-10 から、今日の分を作った人どうしは未割り振りを交互に分ける（server/mcfair.js）。ここは「所有者で配る・配らない」を確かめたいので、
+  //   森さんだけが今日の分を作った朝として確かめる（ほかの人の今日の分の印を外す）
+  await q(`DELETE FROM mochica_bales_today WHERE list_key = $1 AND owner_key <> $2 AND right(owner_key, 1) <> '|'`, [LK, "operatorName|森 康晴"]);
   const j = await todayOf("森 康晴", true);
   const ks = await todayKeys("森 康晴");
   assert.deepEqual(ks, ["m1", "m2", "p3", "u1"], JSON.stringify(j)); assert.equal(j.refilled, 2); assert.equal(j.pastlost, 1);

@@ -145,7 +145,8 @@ await t("readiness：森さんが「かける」を開いたあと、今日の�
   assert.ok(MQ.today, `today が返らない：${JSON.stringify(MQ).slice(0, 200)}`);
   const x = who(await rd(), MORI);
   assert.equal(x.today.made, true); assert.equal(x.today.left, MQ.today.left); assert.equal(x.now, MQ.items.length, x.msg);
-  assert.ok(x.today.hold != null && x.today.holdTarget === 300, JSON.stringify(x.today)); assert.match(x.msg, /手持ち \d+／300件/);
+  //   手持ちの上限（300件）は 2026-12-10 になくした：目標の件数は返さず、「手持ち n件」とだけ出す
+  assert.ok(x.today.hold != null && x.today.holdTarget === undefined, JSON.stringify(x.today)); assert.match(x.msg, /手持ち \d+件/); assert.doesNotMatch(x.msg, /／300件/);
   assert.equal(x.level, "warn", "今日の分が50件未満なので要確認"); assert.match(x.msg, /少なめ/);
 });
 await t("readiness：今日の分の内訳（audit）の「いまかけられる」が、「かける」が実際に出す会社の数と同じ（飛ばした・今日かけた会社は数えない。2026-12-07）", async () => {

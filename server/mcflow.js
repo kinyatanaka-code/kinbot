@@ -2,19 +2,19 @@
 //
 // 流れ：全件統合 → 架けるリスト → ICP スコア B 以上 → アポ獲得条件 → 割り振り済み（2026-11-30 福井さん：MQL・かけられる・ICP 該当を架けるリストにまとめた）
 //   数える単位はリスト管理の行（mochica_bales_rows）。件数は統合リード（会社名・電話の末尾10けたで1件にまとめた代表の行）で出す。
-//   今日の100件・手持ち300件・「かける」に入る行と同じ単位にしないと、流れの件数と配れる件数が合わないため。
+//   今日の分・手持ち・「かける」に入る行と同じ単位にしないと、流れの件数と配れる件数が合わないため。
 //   架けるリストは、前の MQL 8つ・かけられる6つ・ICP 該当4つの外す条件から管理者が選んだもの（cfg.mql・cfg.call・cfg.out。アプローチ禁止は外せない）。判定は server/mcicp.js。
 //   行ごとの段は mc_flow_rows に入れる（今日の100件の枠を決める db.js mcTodayHold と、切り口タブの「段で絞る」が読む）。
 // 数え直すとき：流れの画面を開いたとき（10分ためる）・条件を保存したとき・今日の100件を作るときに6時間より古いとき。
 //   新しい定期処理は足していない（費用のルール）。AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
 //
 // 割り振り：選んだ集合を、インサイド（ダッシュボードの名簿の8名）に配る。
-//   配る前に、各人の今の持ち（300件まで）・足す件数・今日の100件の内訳・見込みアポ（アポ確率の合計）を見せ、確定は1回。
+//   配る前に、各人の今の持ち・足す件数・今日の100件の内訳・見込みアポ（アポ確率の合計）を見せ、確定は1回。
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
-  mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, HOLD_ENFORCE, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
+  mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
@@ -94,7 +94,7 @@ function defsOf(cfg) {
       data: Object.values(ATTR_LABEL).join("・") + "（静的な属性だけ。時期とインテントは混ぜない）" },
     { no: 6, rules: ["アポ獲得条件に当てはまらない"], cond: cfg.cond,
       data: "ホット度・最終架電の結果と日数・予算検討時期・次回アクション・リード元・失注の理由と時期・インテント・ICP スコア" },
-    { no: 7, rules: ["まだ配っていない"], data: "リスト管理の割り振り（担当）・インサイドへの引き継ぎ。持ちは1人300件まで" },
+    { no: 7, rules: ["まだ配っていない"], data: "リスト管理の割り振り（担当）・インサイドへの引き継ぎ。持ちの件数の上限は無い" },
   ];
 }
 function baseOf(r, seg, mc, now) {
@@ -282,15 +282,15 @@ export async function rowsNow(pairs, { when = null } = {}) {   // 試験で重�
   return out;
 }
 // 割り振りの案：見込みアポの高い順に、人の順番を折り返しながら1件ずつ配る（よいリードが1人に偏らない）。
-//   how＝fill：1人300件までの空きに合わせる／even：同じ件数ずつ（300件を超えない分）
-//   noCap：持ちの300件の空きを見ない（グループを今日かけるリストに入れるときは全部配る。2026-12-02 福井さん「すべて配って」）
+//   how＝fill：上から交互に全部配る／even：同じ件数ずつ。持ちの件数の上限は無い（2026-12-10 福井さん「網羅的に上限撤廃」。前は1人300件までの空きに合わせていた）
+//   noCap：前の呼び方の名残（上限が無いので見ない）
 //   conn：アポ確率を 0.1% きざみにそろえ、同じきざみの中は接続率（リードソース×ホット度のかたまり）の高い順にする（メンバーを選んで配るとき。2026-12-08 福井さん「接続率とアポ率が最大化するように」）
-// 300件の枠に数える持ち（2026-12-08 福井さん「なんで配れないのかな」）：今日の分を作るとき（db.js mcTodayHold）と同じく、
+// 枠に数える持ち（画面に出す数。2026-12-08 福井さん「なんで配れないのかな」）：今日の分を作るとき（db.js mcTodayHold）と同じく、
 //   今日かけられない会社（断り・次回日が先・飛ばした など＝hold_free）とグループの会社は数えない。
 //   前は手持ちの全部（hold）で空きを数えていたので、枠に空きがあるのに「持ちが300件でいっぱい」になり、1件も配れなかった
 export const holdUseOf = (i) => (i ? Math.max(0, Number(i.hold_use != null ? i.hold_use : i.hold || 0) - Number((i.grp && i.grp.left) || 0)) : 0);
 export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap = false, conn = false } = {}) {
-  const cap = new Map(people.map((p) => [p.owner, noCap ? Infinity : Math.max(0, HOLD_N - (p.hold0 || 0))]));
+  const cap = new Map(people.map((p) => [p.owner, Infinity]));   // 持ちの件数の上限は無い（2026-12-10）
   if (how === "even" && people.length) {
     const each = Math.ceil(rows.length / people.length);
     for (const p of people) cap.set(p.owner, Math.min(cap.get(p.owner), each));
@@ -485,7 +485,7 @@ export function registerMcFlow(app, deps) {
     lap("free");
     await eachLimit(people, 3, async (p) => { const i0 = await peekNow(bm, p.owner); p.hold0 = holdUseOf(i0); p.i0 = i0; });
     lap("before");
-    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose, noCap: !HOLD_ENFORCE });   // 手持ち300件の上限は 2026-12-08 に廃止（HOLD_ENFORCE=false）。ここだけ残っていて配れなかったため、強制している間だけ空きを見る
+    const { got, skip: sk } = planOf(free, people, { how, ownerOk, conn: choose, noCap: true });   // 持ちの件数の上限は無い（2026-12-08 に強制をやめ、2026-12-10 に上限そのものをなくした）
     lap("plan");
     Object.assign(skip, sk);
     const per = [];
@@ -506,7 +506,7 @@ export function registerMcFlow(app, deps) {
     _plans.set(token, { at: Date.now(), by: me(req), plan, per, src: { ...(b.src || {}), ...(g > 0 ? { group: String(g) } : {}), label, ...(choose ? { choose: true, recentDays, kp: FC.kp } : {}) }, how, choose });
     ms.total = Date.now() - T0;
     console.log(`[mc-flow] 割り振りの下見 ${ms.total}ms（${Object.entries(ms).filter(([k]) => k !== "total").map(([k, v]) => `${k} ${v}`).join("・")}）候補 ${pairs.length}件・選んだ ${people.length}人`);
-    return { ok: true, ms, token, label, how, cap: HOLD_ENFORCE ? HOLD_N : 0, choose, recentDays, recentMax: PICK_RECENT_MAX, rules: choose ? allocRules(FC) : null, cand: pairs.length, free: free.length, placed: plan.length, skip, keep, per };
+    return { ok: true, ms, token, label, how, cap: 0, choose, recentDays, recentMax: PICK_RECENT_MAX, rules: choose ? allocRules(FC) : null, cand: pairs.length, free: free.length, placed: plan.length, skip, keep, per };
   }
   app.post("/api/mccall/flow/assign/preview", adminOnly(async (req, res) => {
     try { res.json(await preview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }
@@ -539,7 +539,7 @@ export function registerMcFlow(app, deps) {
     // 配った人に知らせる（Chat）。届かなくても配ったことは取り消さない
     for (const x of per) {
       const pv = pl.per.find((p) => p.owner === x.to), after = pv && pv.after ? pv.after.hold : null;
-      const text = [`📋 *リードを配りました（MOCHICALL）*`, `あなたの持ちに ${x.n}件を足しました${after != null ? `（持ち ${after}件${HOLD_ENFORCE ? `／${HOLD_N}件` : ""}）` : ""}。`,
+      const text = [`📋 *リードを配りました（MOCHICALL）*`, `あなたの持ちに ${x.n}件を足しました${after != null ? `（持ち ${after}件）` : ""}。`,
         x.todayN != null ? `今日かけるリストを作り直しました（${x.todayN}件）。` : x.today ? `今日かけるリストにも ${x.today}件を足しています。` : "明日の朝から、毎日の今日かけるリストに入ります。", `配った人：${me(req)}`].join("\n");
       const r = await notifyPerson(x.email, text).catch((e) => ({ ok: false, reason: e.message }));
       notified[x.email] = r && r.ok ? "ok" : (r && (r.reason || (r.skipped && "送らない設定"))) || "送れませんでした";

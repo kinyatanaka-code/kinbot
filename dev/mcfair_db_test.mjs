@@ -1,5 +1,6 @@
 // 毎朝の補充を人の間で公平に配るかを、本物のサーバーと DB（PGlite）で確かめる（2026-12-10 福井さん「リストの均等化と接続率、アポ率の最大化」）
-//   確かめること：3人が順に開いても同じ件数・同じ質／交互に配る／今日の分は1本の並び／選び方の API はやめた／重さ
+//   確かめること：配れる会社を全部、人の間で同じ件数・同じ質で交互に配る（300件の上限なし）／断られた会社は配らない／日中の作り直しで残りを1人で取らない／
+//     翌朝、手を付けていない会社を戻して配り直す（かけた・ナーチャリング・アポは残す）／かけるリストへの追加に上限なし／上限・選び方の API はやめた／重さ
 //   使い方：MCCALL_TEST_PGLITE=<PGlite の場所> node dev/mcfair_db_test.mjs
 
 
@@ -9,6 +10,7 @@ import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { SCALE } from "./mcperf.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -112,53 +114,135 @@ const P3 = ["森 康晴", "内藤 賴郁亜", "趙 彩娟"];
 const POOL = Number(process.env.MCFAIR_POOL || 1800);
 const K = (i) => `u${String(i).padStart(4, "0")}`;
 const P = (i) => 0.06 - i * 0.00003;
-for (let s = 1; s <= POOL; s += 300) {
-  const ks = [], ds = [], ps = [];
-  for (let i = s; i < s + 300 && i <= POOL; i++) { ks.push(K(i)); ds.push(JSON.stringify({ companyName: `株式会社 ${K(i)}商事`, companyTel1: `03-2${String(i).padStart(3, "0").slice(-3)}-${String(i).padStart(4, "0")}`, operatorName: "" })); ps.push(P(i)); }
-  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p) SELECT $1, k, d::jsonb, $2, 1, p FROM unnest($3::text[], $4::text[], $5::real[]) AS t(k, d, p)`, [LK, run, ks, ds, ps]);
-}
+const AGO20 = new Date(Date.now() - 20 * 86400e3).toISOString();   // 20日前（直近14日より前・受付ブロックの30日以内）
+const insRows = async (lk, from, to, { owner = "", assign = null, extra = {}, key = K, pf = P } = {}) => {
+  for (let s = from; s <= to; s += 300) {
+    const ks = [], ds = [], ps = [];
+    for (let i = s; i < s + 300 && i <= to; i++) { ks.push(key(i)); ds.push(JSON.stringify({ companyName: `株式会社 ${key(i)}商事`, companyTel1: `03-${String(2000 + (i % 7000)).padStart(4, "0")}-${String(i).padStart(4, "0").slice(-4)}`, operatorName: owner, ...extra })); ps.push(pf(i)); }
+    await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) SELECT $1, k, d::jsonb, $2, 1, p, $6 FROM unnest($3::text[], $4::text[], $5::real[]) AS t(k, d, p)`,
+      [lk, (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [lk])).rows[0].run_at, ks, ds, ps, assign]);
+  }
+};
+await insRows(LK, 1, POOL);
+// 受付で断られて30日以内の会社（アポ確率はいちばん高い）：配らない
+await insRows(LK, 1, 30, { key: (i) => `g${String(i).padStart(3, "0")}`, extra: { callResult: "受付ブロック：窓口", lastCalledAt: AGO20 }, pf: () => 0.09 });
+// 森さんはすでに自分の会社（BALES の所有者）を400件持っている：前は300件を超えているので補充されなかった
+await insRows(LK, 1, 400, { key: (i) => `m${String(i).padStart(4, "0")}`, owner: P3[0], assign: P3[0], pf: () => 0.001 });
 // 3人とも昨日は今日の分を作っていた（＝ふだん動いている人）
 const yday = new Date(Date.now() - 864e5).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+const tday = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 await q(`CREATE TABLE IF NOT EXISTS mochica_bales_today (list_key TEXT, owner_key TEXT, day TEXT, keys JSONB, info JSONB, made_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, owner_key, day))`);   // サーバーは最初に今日の分を作るときに表を作るので、先に同じ形で作っておく
 for (const m of P3) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}')`, [LK, `operatorName|${m}`, yday]);
 const enc = encodeURIComponent;
-const rebuild = (owner) => call(A, "GET", `/api/mochica/bales/lists/${enc(LK)}/today?col=operatorName&val=${enc(owner)}&rebuild=1`);
-const heldBy = async (m) => (await q(`SELECT r.row_key AS k, r.apo_p AS p FROM mochica_bales_rows r WHERE r.list_key = $1 AND r.assign_name = $2`, [LK, m])).rows;
+const rebuild = (owner, lk = LK) => call(A, "GET", `/api/mochica/bales/lists/${enc(lk)}/today?col=operatorName&val=${enc(owner)}&rebuild=1`);
+//   自動で配った会社（補充）だけを数える
+const dealt = async (m, lk = LK) => (await q(`SELECT r.row_key AS k, r.apo_p AS p FROM mochica_bales_rows r JOIN mochica_bales_hold h ON h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = r.assign_name AND h.src LIKE 'auto:%'
+  WHERE r.list_key = $1 AND r.assign_name = $2`, [lk, m])).rows;
 const stat = (rows) => ({ n: rows.length, p: rows.reduce((t, x) => t + Number(x.p), 0) });
+const gap = (v) => Math.max(...v) / Math.min(...v);
 
 const got = {};
 await t("朝：3人が順に開くと、1人目は3人おき・2人目は2人おき・3人目は残りから取る", async () => {
-  for (const m of P3) { const j = await rebuild(m); got[m] = { info: j }; }
-  assert.equal(got[P3[0]].info.fair_n, 3); assert.equal(got[P3[1]].info.fair_n, 2); assert.equal(got[P3[2]].info.fair_n, 1);
+  for (const m of P3) { const j = await rebuild(m); got[m] = j; }
+  assert.equal(got[P3[0]].fair_n, 3); assert.equal(got[P3[1]].fair_n, 2); assert.equal(got[P3[2]].fair_n, 1);
 });
-await t("3人とも300件ずつ・見込みアポ（アポ確率の合計）がそろう", async () => {
-  const s = []; for (const m of P3) s.push(stat(await heldBy(m)));
+await t("上限なし：配れる会社を全部、3人で同じ件数ずつ分ける（300件で止まらない・森さんの手持ち400件があっても同じ件数）", async () => {
+  const s = []; for (const m of P3) s.push(stat(await dealt(m)));
   console.log(`    ${P3.map((m, i) => `${m} ${s[i].n}件・見込み ${s[i].p.toFixed(2)}`).join("／")}`);
-  for (const x of s) assert.equal(x.n, 300);
-  const v = s.map((x) => x.p); assert.ok(Math.max(...v) / Math.min(...v) < 1.01, `差が1%未満（${(Math.max(...v) / Math.min(...v)).toFixed(3)}倍）`);
+  for (const x of s) assert.equal(x.n, POOL / 3);
+  assert.ok(gap(s.map((x) => x.p)) < 1.01, `見込みアポの差が1%未満（${gap(s.map((x) => x.p)).toFixed(3)}倍）`);
+  const left = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'u%' AND COALESCE(assign_name,'') = ''`, [LK])).rows[0].count;
+  assert.equal(left, 0, "配れる会社は残らない");
+});
+await t("受付で断られて30日以内の会社は、アポ確率が高くても配らない", async () => {
+  const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'g%' AND COALESCE(assign_name,'') <> ''`, [LK])).rows[0].count;
+  assert.equal(n, 0);
 });
 await t("交互に配っている（1人目は1・4・7…番目、2人目は2・5・8…番目）", async () => {
-  const a = new Set((await heldBy(P3[0])).map((x) => x.k)), b = new Set((await heldBy(P3[1])).map((x) => x.k)), c = new Set((await heldBy(P3[2])).map((x) => x.k));
-  for (let i = 1; i <= 30; i++) { const who = a.has(K(i)) ? 0 : b.has(K(i)) ? 1 : c.has(K(i)) ? 2 : -1; assert.equal(who, (i - 1) % 3, `${K(i)} は ${P3[(i - 1) % 3]} に`); }
+  const sets = []; for (const m of P3) sets.push(new Set((await dealt(m)).map((x) => x.k)));
+  for (let i = 1; i <= 30; i++) { const who = sets.findIndex((s) => s.has(K(i))); assert.equal(who, (i - 1) % 3, `${K(i)} は ${P3[(i - 1) % 3]} に`); }
 });
-await t("今日の分は アポ確率の高い順（1本の並び）で、選び方の名残（mode）を持たない", async () => {
-  const r = (await q(`SELECT info FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day <> $3`, [LK, `operatorName|${P3[0]}`, yday])).rows[0].info;
-  assert.equal(r.mode, undefined); assert.equal(r.mode_label, undefined);
+await t("今日の分＝かけるリスト：300件で切らず全部（内藤さん600件）・アポ確率の高い順・選び方の名残（mode）なし", async () => {
+  const r = (await q(`SELECT info FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day = $3`, [LK, `operatorName|${P3[1]}`, tday])).rows[0].info;
+  assert.equal(r.mode, undefined); assert.equal(r.mode_label, undefined); assert.equal(r.hold_target, undefined);
+  assert.equal(r.n, POOL / 3);
   const ord = r.order.map((s) => s.split("|").pop());
-  assert.deepEqual(ord.slice(0, 5), [K(1), K(4), K(7), K(10), K(13)]);
+  assert.deepEqual(ord.slice(0, 5), [K(2), K(5), K(8), K(11), K(14)]);
 });
-await t("選び方を変える API はやめた（410）・優先順位は引き継ぎの順だけ", async () => {
-  const r = await raw(A, "POST", "/api/mccall/today-mode", { member: P3[0], mode: "full" }); assert.equal(r.status, 410);
-  const g = await call(A, "GET", "/api/mccall/today-mode"); assert.equal(g.off, true);
-  const p = await call(A, "GET", "/api/mccall/alloc-prio"); assert.equal(p.modes, undefined); assert.ok(p.handover);
-  const s = await call(A, "PUT", "/api/mccall/alloc-prio", { handover: p.handover }); assert.ok(s.ok);
+await t("日中に作り直しても、手持ちが十分ある人は新しく来た会社を取らない（まだ開いていない人の取り分を持っていかない）", async () => {
+  await insRows(LK, 5001, 5300, { pf: () => 0.01 });   // 日中に新しく来た300件
+  const j = await rebuild(P3[0]);
+  assert.equal(j.fair_n, 3, "今日もう作った人の作り直しは、ふだん動いている人数おき");
+  assert.equal(j.refilled, 0, "手持ちが十分なので補充しない");
+  const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key >= 'u5001' AND row_key <= 'u5300' AND COALESCE(assign_name,'') = ''`, [LK])).rows[0].count;
+  assert.equal(n, 300, "新しく来た300件は翌朝に配る（残っている）");
 });
-await t("重さ：1人分の作り直し（候補 " + POOL + " 件）", async () => {
-  await q(`UPDATE mochica_bales_rows SET assign_name = NULL WHERE list_key = $1 AND assign_name = $2`, [LK, P3[0]]);
-  await q(`DELETE FROM mochica_bales_hold WHERE member = $1`, [P3[0]]);
-  const t0 = Date.now(); const j = await rebuild(P3[0]); const ms = Date.now() - t0;
-  console.log(`    作り直し ${ms}ms（補充 ${j.refilled}件・${j.fair_n}人おき）`);
-  assert.ok(ms < 15000, "PGlite でも15秒以内");
+await t("昼間（もうだれかが今日の分を作ったあと）は、その日初めての作り直しでも戻さない（かけている途中のリストから会社を消さない）", async () => {
+  //   本番に出した日の昼間と同じ形：配った印は前の日のもの・その日の戻しはまだ・でも今日の分はもう作ってある
+  await q(`UPDATE mochica_bales_hold SET src = 'auto:' || $1 WHERE src LIKE 'auto:%'`, [yday]);
+  await q(`UPDATE settings SET data = data - 'mcFairRecallDay' WHERE id = 1`);
+  const before = []; for (const m of P3) before.push((await dealt(m)).length);
+  await rebuild(P3[1]);
+  const after = []; for (const m of P3) after.push((await dealt(m)).length);
+  assert.deepEqual(after, before, "昼間に戻してしまった");
+});
+await t("翌朝：まだ手を付けていない会社は戻して配り直す。かけた・ナーチャリング・アポの会社は持ち主に残る", async () => {
+  //   1日すすめる：今日作った分と配った印を昨日のことにする
+  await q(`DELETE FROM mochica_bales_today WHERE list_key = $1 AND day = $2`, [LK, yday]);
+  await q(`UPDATE mochica_bales_today SET day = $2 WHERE list_key = $1 AND day = $3`, [LK, yday, tday]);
+  await q(`UPDATE mochica_bales_hold SET src = 'auto:' || $1, added_at = now() - interval '1 day' WHERE src LIKE 'auto:%'`, [yday]);
+  await q(`UPDATE settings SET data = data - 'mcFairRecallDay' WHERE id = 1`);
+  await q(`UPDATE settings SET data = data || $1 WHERE id = 1`, [JSON.stringify({ mcFairRecallDay: yday })]);
+  //   内藤さんの上位5社は昨日かけた・1社は営業フォロー（ナーチャリング）・1社はアポ
+  const mine = (await dealt(P3[1])).map((x) => x.k).sort();
+  const called = mine.slice(0, 5), nur = mine[5], apo = mine[6];
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00') WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, called]);
+  await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"営業フォロー"}' WHERE list_key = $1 AND row_key = $2`, [LK, nur]);
+  await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"アポ獲得"}' WHERE list_key = $1 AND row_key = $2`, [LK, apo]);
+  const before = (await q(`SELECT count(*) FROM mochica_bales_hold WHERE src LIKE 'auto:%'`)).rows[0].count;
+  //   朝いちばん（趙さんが最初に開く）に戻して、3人が順に作る
+  const order = [P3[2], P3[0], P3[1]];
+  for (const m of order) got[m] = await rebuild(m);
+  for (const k of [...called, nur, apo]) {
+    const a = (await q(`SELECT assign_name FROM mochica_bales_rows WHERE list_key = $1 AND row_key = $2`, [LK, k])).rows[0].assign_name;
+    assert.equal(a, P3[1], `${k} は内藤さんに残る`);
+  }
+  assert.equal(got[order[0]].fair_n, 3);
+  const keep = new Set([...called, nur, apo]);
+  const s = []; for (const m of P3) s.push(stat((await dealt(m)).filter((x) => !keep.has(x.k))));   // 内藤さんに残した7件は除いて比べる
+  console.log(`    配った印 前の日 ${before}件 → 配り直し後 ${P3.map((m, i) => `${m} ${s[i].n}件・見込み ${s[i].p.toFixed(2)}`).join("／")}`);
+  const nn = s.map((x) => x.n); assert.ok(Math.max(...nn) - Math.min(...nn) <= 1, `件数の差が1件以内（${nn.join("・")}）`);
+  assert.ok(gap(s.map((x) => x.p)) < 1.02, `見込みアポの差が2%未満（${gap(s.map((x) => x.p)).toFixed(3)}倍）`);
+});
+await t("同じ日にもう一度作り直しても、配り直し（戻す）は2回動かない", async () => {
+  const a0 = (await dealt(P3[0])).length;
+  await rebuild(P3[0]);
+  assert.equal((await dealt(P3[0])).length, a0);
+});
+await t("かけるリストに追加：手持ちが多くても断らない（上限なし）", async () => {
+  const items = []; for (let i = 6001; i <= 6050; i++) items.push({ l: LK, k: K(i) });
+  await insRows(LK, 6001, 6050, { pf: () => 0.01 });
+  const r = await call(A, "POST", "/api/mochica/bales/handoff", { member: P3[0], email: MORI, items });
+  assert.equal(r.n, 50); assert.ok(!r.over); assert.equal(r.cap, undefined);
+});
+await t("300件にそろえる API はやめた（410）・選び方の API もやめた", async () => {
+  assert.equal((await raw(A, "POST", "/api/mccall/hold-cap", {})).status, 410);
+  assert.equal((await call(A, "GET", "/api/mccall/hold-cap")).off, true);
+  assert.equal((await raw(A, "POST", "/api/mccall/today-mode", { member: P3[0], mode: "full" })).status, 410);
+  const p = await call(A, "GET", "/api/mccall/alloc-prio"); assert.equal(p.modes, undefined); assert.equal(p.hold, undefined); assert.ok(p.handover);
+});
+await t(`重さ：配れる会社 ${SCALE.leads.toLocaleString()}件を5人で分ける朝（1人ずつ順に作る）`, async () => {
+  const LK2 = "bales:重さ";
+  await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'重さ','done',$2,now())`, [LK2, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
+  await insRows(LK2, 1, SCALE.leads, { key: (i) => `w${String(i).padStart(5, "0")}`, pf: (i) => 0.05 * Math.exp(-i / 5000) });
+  const P5 = ["山田 一郎", "佐藤 二郎", "鈴木 三郎", "高橋 四郎", "田中 五郎"];   // 姓が同じだと同じ人の別の書き方とみなされるので、別の姓にする
+  for (const m of P5) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}')`, [LK2, `operatorName|${m}`, yday]);
+  const ms = [];
+  for (const m of P5) { const t0 = Date.now(); const j = await rebuild(m, LK2); ms.push(Date.now() - t0); assert.ok(j.refilled > 0); }
+  const n = []; for (const m of P5) n.push((await dealt(m, LK2)).length);
+  console.log(`    作る時間 ${ms.map((x) => `${(x / 1000).toFixed(1)}秒`).join("・")}（1人目は候補ぜんぶの判定をする）／配った件数 ${n.join("・")}`);
+  assert.ok(Math.max(...n) - Math.min(...n) <= 1, "同じ件数ずつ");
+  assert.ok(ms[0] < 60000 && Math.max(...ms.slice(1)) < 30000, "PGlite でも1人目60秒・2人目から30秒以内（判定は1日覚えるので2人目からは軽い）");
 });
 
 console.log(`

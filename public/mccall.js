@@ -3104,7 +3104,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const todayCell = (x) => { const t = x.today; if (!x.email || !t) return "-"; if (!t.made) return '<small>まだ作っていない</small>';
       //   押さなくても、理由別の内訳が title で見える（「残りが多いのに出ない」を数で説明するため。2026-12-07）
       const au = t.audit && t.audit.why ? Object.entries(t.audit.why).filter(([k, v]) => v > 0 && k !== "callable").map(([k, v]) => `${({ done: "今日もうかけた", wait: "掛け直し待ち", later: "次にかける日が先", skip: "本人が飛ばした", when: "検討時期待ち", hide: "出さない会社", locked: "ほかの人が開いている", ban: "アポ禁", owner: "所有者がほかの人", same: "同じ会社名をかけた", out: "対象外" })[k] || k} ${v}`).join("・") : "";
-      return `<span title="${esc(au ? `いまかけられる ${Number(t.left)}件。出ない内訳：${au}` : "")}">${t.inCall ? `${Number(t.left)}／${Number(t.inCall)}` : `${Number(t.n)}<small>（未）</small>`}</span>${t.hold != null ? `<br><small>手持ち ${Number(t.hold)}／${Number(t.holdTarget || 300)}</small>` : ""}`; };
+      return `<span title="${esc(au ? `いまかけられる ${Number(t.left)}件。出ない内訳：${au}` : "")}">${t.inCall ? `${Number(t.left)}／${Number(t.inCall)}` : `${Number(t.n)}<small>（未）</small>`}</span>${t.hold != null ? `<br><small>手持ち ${Number(t.hold)}</small>` : ""}`; };
     // 今日の分の内訳の帯（2026-12-07 福井さん「各メンバーの今日の200が、どこからのリードが何件か、帯で比率が一目で分かるように」）。
     //   色は人をまたいで同じ（全員の合計が多い順に色を割り当てる）ので、人どうしを見比べられる。色が尽きた分は灰色の「そのほか」にまとめる
     const SRC_PAL = ["#0B6E78", "#E0A526", "#4C8BD6", "#1d9e75", "#D9663B", "#8A6FD1", "#C75B9B"], SRC_REST = "#B8C4C7";

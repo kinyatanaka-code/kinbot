@@ -170,7 +170,7 @@ const marks = async () => ({ ho: (await q(`SELECT row_key, member FROM mochica_b
 
 await db.mcBalesFactsReady();
 // ---------- 1. 同じ式 ----------
-await t("1. かけるリスト（人の画面）＝表の件数＝担当の総数（300件の上限）＝残りの架け先＋かけられない。メンバー別のカードも同じ数（写しでも元の表でも）", async () => {
+await t("1. かけるリスト（人の画面）＝表の件数＝残りの架け先＋かけられない。メンバー別のカードも同じ数（写しでも元の表でも）", async () => {
   for (const fx of [true, false]) {
     db.mcBalesFactsUse(fx);
     const s = await stg(NM);
@@ -183,8 +183,7 @@ await t("1. かけるリスト（人の画面）＝表の件数＝担当の総�
     assert.deepEqual({ call: c.call, can: c.can }, { call: s.call, can: s.can }, `メンバー別のカード（写し ${fx}）`);
   }
   db.mcBalesFactsUse(null);
-  const hc = await call(A, "GET", "/api/mccall/hold-cap");
-  assert.equal((hc.people.find((x) => x.name === NM) || {}).total, 39, "担当の総数（300件の上限の数え方）とかけるリストが違う");
+  //   担当の総数を300件にそろえる処理（GET /api/mccall/hold-cap の人ごとの総数）は 2026-12-10 にやめたので、ここでは見ない
   const j = await split(A); assert.equal(j.admin, true); assert.equal((j.items.find((x) => x.v === NM) || {}).can, 22);
   assert.equal((await split(MORI)).admin, false, "管理者でない人に admin が付いた");
   //   SFリードソースの「残りの架け先」も同じ決まり（主のリストの分だけ：c1〜c20）

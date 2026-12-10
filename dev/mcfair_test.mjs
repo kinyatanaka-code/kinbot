@@ -24,16 +24,19 @@ import { perf, rowsOf, SCALE } from "./mcperf.mjs";
   assert.equal(strideTake(s, 20, 4).length, 3, "4人おきなら候補10件のうち3件（0・4・8）");
   assert.equal(strideTake(s, 0, 4).length, 0);
   assert.equal(fairK(0), 1); assert.equal(fairK(500), 50); assert.equal(fairK("3"), 3);
+  assert.deepEqual(strideTake(s, Infinity, 3).map((x) => x.id), [0, 3, 6, 9], "件数の目標なし（Infinity）＝自分の取り分を全部（2026-12-10 上限の撤廃）");
+  assert.equal(strideTake(s, Infinity, 1).length, 10, "最後の人は残りを全部");
   console.log("ok k おきに取る");
 }
 
-// ③ 何人おきか：朝は自分＋まだ作っていない人、日中の足しは今日作った人＋自分
+// ③ 何人おきか：朝は自分＋まだ作っていない人、日中の作り直し・足しはふだん動いている人＋自分
 {
   const rows = [{ m: "A", today: true }, { m: "B", today: false }, { m: "C", today: false }, { m: "D", today: true }];
   assert.equal(fairKOf(rows, "B"), 2, "朝：B と C（A・D はもう取り終えた）");
   assert.equal(fairKOf(rows, "E"), 3, "記録に無い人も自分は数える");
-  assert.equal(fairKOf(rows, "A", { topup: true }), 2, "日中：今日作った A と D");
-  assert.equal(fairKOf(rows, "B", { topup: true }), 3, "日中：A・D と自分");
+  assert.equal(fairKOf(rows, "A", { topup: true }), 4, "日中の作り直し：ふだん動いている A・B・C・D（今日作った人だけで数えると、朝すぐ作り直した人が残りを全部取る）");
+  assert.equal(fairKOf(rows, "E", { topup: true }), 5, "日中：ふだん動いている4人と自分");
+  assert.equal(fairKOf([{ m: "A", today: true }], "A", { topup: true }), 1, "自分しか動いていなければ全部");
   assert.equal(fairKOf([], "A"), 1);
   console.log("ok 何人おきか");
 }
