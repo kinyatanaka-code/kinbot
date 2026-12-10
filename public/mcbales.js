@@ -623,7 +623,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 名前のそろえ（2026-12-08 福井さん「段で見るのメンバー別の数字が嘘」）：Bales の所有者の綴り（「趙」「岩浪 大己」「足立」）と、シフトの名前（「趙彩娟」「岩浪大己」「足立 瞬弥」）が
     //   別々のカードになり、他のリストから配った分の数字も入っていなかった。シフトの名前に前方一致で1つに決まる綴りは、その人のカードに合算する
     const rosP = api("/api/mccall/readiness").then((r) => (r.items || []).filter((x) => x.roster).map((x) => x.name)).catch(() => []);
-    const [d0r, d2r, cs, ros] = await Promise.all([vq(""), vq("nurture"), csP, rosP]); members = await memP;
+    //   上の「かけるリスト」のカードと同じ数え方（統合リードのうち架けるリストまで進んだ行）を所有者ごとに（2026-12-10 福井さん「メンバー別を全員足しても、かけるリストの全件と合わない」）。
+    //   前はカードの大きい数が「今日かけられる数」で、全件とは別の集まりだった。ここを足せば全件になるようにそろえる
+    const tmP = api(`/api/mochica/bales/tiers/members?col=${encodeURIComponent(oc)}&hot=&call=1`).catch(() => null);
+    const [d0r, d2r, cs, ros, tm] = await Promise.all([vq(""), vq("nurture"), csP, rosP, tmP]); members = await memP;
     const nz = (x) => String(x || "").replace(/\s/g, ""), canon = (v) => { if (!v) return v; const z = nz(v), c = ros.filter((r) => nz(r).startsWith(z)); return c.length === 1 ? c[0] : v; };
     const mergeItems = (items, keys) => { const mp = new Map(); for (const it of items || []) { const k = canon(it.v), c = mp.get(k) || { v: k }; for (const f of keys) c[f] = (c[f] || 0) + Number(it[f] || 0); mp.set(k, c); } return [...mp.values()]; };
     //   まとめる前の書き方を控える（メンバーの画面で、同じ書き方を全部読んで足すため）
@@ -632,6 +635,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const NK = ["n", "apo", "called", "conn", "hot", "warm", "cold"];
     const d0 = { ...d0r, items: mergeItems(d0r.items, NK) }, d2 = { ...d2r, items: mergeItems(d2r.items, ["n"]) };
     if (cs) cs.items = mergeItems(cs.items, ["call", "can", "apo", "called", "conn", "oth"]);
+    //   かけるリスト（全件と同じ数え方）：人ごとの件数。読めなかったとき（tm が null）は、前の数え方（callN）で出す
+    const tmM = new Map(); if (tm) { for (const it of mergeItems(tm.items, ["n"])) tmM.set(nz(it.v), it.n); tmM.set("", Number((tm.blank || {}).n || 0)); }
     const vals = d0.items || []; bl.all = d0.blank || 0; const apoM = new Map(vals.map((v) => [v.v, [v.apo, v.called, v.conn]])); if (cs) for (const x of cs.items || []) apoM.set(x.v, [x.apo, x.called, x.conn]);   // 率は、人の担当の全部（ほかのリストから配った分も）で出す apoM.set("", [d0.blankApo, d0.blankCalled, d0.blankConn]);   // 接続の件数も持つ（接続率・接続からのアポ率を出すため：2026-12-07）。未割り振りの分はサーバーの返事に無ければ「-」
     const hotM = new Map(vals.map((v) => [v.v, { hot: v.hot, warm: v.warm, cold: v.cold }])); hotM.set("", d0.blankHot || null);
     // 残りの架け先（2026-12-07 福井さん「かけるリストの件数と残りの架け先の件数が合わない」）：
@@ -641,8 +646,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const act = new Map(), callN = new Map(), othN = new Map();
     if (cs) { seizeAdmin = !!cs.admin; for (const x of cs.items || []) { act.set(x.v, x.can); callN.set(x.v, x.call); othN.set(x.v, x.oth || 0); } }
     else { const d1 = await vq("active"); for (const v of d1.items || []) act.set(v.v, v.n); act.set("", d1.blank || 0); }
+    const tmTxt = (nm) => `${Number(tmM.has(nz(nm)) ? tmM.get(nz(nm)) : (callN.get(nm) || 0)).toLocaleString()}<small>件</small>`;
     const cantTxt = (nm) => { if (!callN.has(nm)) return ""; const c = callN.get(nm), k = c - (act.get(nm) || 0);
-      return k > 0 ? `<small class="bl-lc-cant" title="かけるリスト（この人の担当で、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、アポ済み・お断り・SF でアーカイブ／リサイクルの会社は、今日かけるリストに入らないので残りの架け先に数えていません">かけるリスト ${c.toLocaleString()}件のうち かけられない ${k.toLocaleString()}件</small>` : ""; };
+      return k > 0 ? `<small class="bl-lc-cant" title="担当（この人が持っていて、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、アポ済み・お断り・SF でアーカイブ／リサイクルの会社は、今日かけるリストに入らないので残りの架け先に数えていません">担当 ${c.toLocaleString()}件のうち かけられない ${k.toLocaleString()}件</small>` : ""; };
     const nur = new Map((d2.items || []).map((v) => [v.v, v.n])); nur.set("", d2.blank || 0);
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
@@ -652,8 +658,11 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const seenM = new Set(), onceM = (v) => { const kk = nz(v.v); if (seenM.has(kk)) return false; seenM.add(kk); return true; };
     const shown0 = (Array.isArray(members) && members.length ? members.map((nm) => vals.find((v) => nz(v.v) === nz(canon(nm))) || { v: canon(nm), n: 0 }) : vals).filter(onceM);
     const shown = bl.all ? [...shown0, { v: "", n: bl.all }] : shown0;   // 最後に「未割り振り」（v が空）
-    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">かけるリスト</span><span class="n" data-usable="${esc(v.v)}" title="この人が持っていて、今かけられて、直近14日以内に動きがない会社の数です（アポ済み・お断り・断られて90日以内・飛ばした・次にかける日が先・検討時期待ちを除く）。アポ確率→接続率の高い順に並んでいて、上から順にかけます。かけた会社は直近にかけたことになるので、かけるたびに減ります">…</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">残りの架け先</span><span class="n">${Number(act.get(v.v) || 0).toLocaleString()}<small>件</small></span>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span><span class="bl-lc-mode" data-bmm="${esc(v.v)}">過去の履歴：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
+    box.innerHTML = shown.length ? shown.map((v) => `<div class="bl-lc mem${v.v ? "" : " none"}" role="button" tabindex="0" data-mem="${esc(v.v)}"><span class="bl-mh"><span class="av">${v.v ? esc(String(v.v).replace(/\s/g, "").slice(0, 1)) : "−"}</span><b>${v.v ? esc(v.v) : "未割り振り"}</b></span><span class="bl-mkv"><span>${v.v ? `<span class="bl-lc-k">かけるリスト</span><span class="n" title="統合リードのうち、架けるリストまで進んだ会社で、この人が所有者の数です。上の「かけるリスト」のカードの内訳で、全員（と未割り振り）を足すと全件になります">${tmTxt(v.v)}</span><small class="bl-lc-usable" style="color:#5C7377">今日かけられる <b data-usable="${esc(v.v)}" title="この人が持っていて、今かけられて、直近14日以内に動きがない会社の数です（アポ済み・お断り・断られて90日以内・飛ばした・次にかける日が先・検討時期待ちを除く）。アポ確率→接続率の高い順に並んでいて、上から順にかけます。かけた会社は直近にかけたことになるので、かけるたびに減ります">…</b>・残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>` : `<span class="bl-lc-k">かけるリスト</span><span class="n" title="統合リードのうち、架けるリストまで進んだ会社で、所有者がいない数です">${tmTxt("")}</span><small class="bl-lc-usable" style="color:#5C7377">残りの架け先 ${Number(act.get(v.v) || 0).toLocaleString()}件</small>`}</span><span><span class="bl-lc-k nur">ナーチャリング</span><span class="n nur">${Number(nur.get(v.v) || 0).toLocaleString()}<small>件</small></span></span></span>${cantTxt(v.v)}${rate3(...(apoM.get(v.v) || [0, 0, 0]))}<span class="bl-lc-td" data-td="${esc(v.v)}">今日かける見込みアポ率<em>…</em></span>${v.v ? `<span class="bl-lc-mode" data-cmm="${esc(v.v)}">コールモード：…</span><span class="bl-lc-mode" data-bmm="${esc(v.v)}">過去の履歴：…</span>` : ""}${hotLine(hotM.get(v.v))}<small>全 ${(Number(v.n || 0) + Number(othN.get(v.v) || 0)).toLocaleString()}件（${esc(m0.name || "")} から${othN.get(v.v) ? `・ほかのリストから ${Number(othN.get(v.v)).toLocaleString()}件` : ""}）</small>${v.v && Array.isArray(members) && members.length ? `<button type="button" class="bl-lc-x" data-mx="${esc(v.v)}" title="メンバー別から外す">×</button>` : ""}</div>`).join("")
       : '<div class="mc-note">所有者の入ったリードがありません。</div>';
+    // メンバー別に出していない人の分（名簿に入っていない所有者）：かけるリストの全件と足し算がそろうように、小さく1枚出す
+    if (tm) { const sk = new Set(shown.map((v) => nz(v.v))); let rest = 0, rn = 0; for (const [k, n] of tmM) if (k && !sk.has(k) && n > 0) { rest += n; rn++; }
+      if (rest > 0) box.insertAdjacentHTML("beforeend", `<div class="bl-lc mem none"><span class="bl-mh"><span class="av">他</span><b>メンバー別に出していない人</b></span><span class="bl-mkv"><span><span class="bl-lc-k">かけるリスト</span><span class="n" title="所有者の名前が、メンバー別に出している人に入っていない会社です。「リスト追加」で選ぶと、その人のカードに出ます">${rest.toLocaleString()}<small>件</small></span><small class="bl-lc-usable" style="color:#5C7377">${rn}人分</small></span></span></div>`); }
     // 没収（全員）：管理者だけに出す。押すと下見の窓（その中で確定する）
     const sza = root.querySelector("[data-seize-all]");
     if (sza && seizeAdmin) { sza.hidden = false; sza.onclick = () => seizeSheet({ all: true }, () => { if (root.isConnected && mode === "home") home(root); }); }
