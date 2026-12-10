@@ -3854,6 +3854,24 @@ if ($("lsCsvOut")) $("lsCsvOut").addEventListener("click", () => {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv" }));
   a.download = `kinXs_ユーザー一覧_${new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
+// スプレッドシートに書き出す：中身は CSV と同じ。押した人の Google ドライブの同じシートを上書きする（2026-12-10 田中さん）
+if ($("lsSheetOut")) $("lsSheetOut").addEventListener("click", async () => {
+  const items = window.__lsShown || [];
+  if (!items.length) { alert("書き出す会社がありません"); return; }
+  const btn = $("lsSheetOut"); const label = btn.innerHTML;
+  //   書き終わってから開くとポップアップとして止められるので、押したときに先に新しいタブを開いておく
+  const win = window.open("", "_blank");
+  btn.disabled = true; btn.lastChild.nodeValue = `書き出しています…（${items.length}社）`;
+  try {
+    const csv = [kxCsvLine(KX_CSV_COLS.map((c) => c[0])), ...items.map((x) => kxCsvLine(KX_CSV_COLS.map((c) => c[1](x))))].join("\r\n");
+    const r = await fetch("/api/kinxs/sheet-export", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ csv }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.link) throw new Error(d.error || "書き出せませんでした");
+    if (win) win.location.href = d.link; else window.open(d.link, "_blank");
+    kxDoneToast(`${items.length}社をスプレッドシートに書き出しました`);
+  } catch (e) { if (win) win.close(); alert(e.message); }
+  finally { btn.disabled = false; btn.innerHTML = label; }
+});
 if ($("lsCsvIn")) $("lsCsvIn").addEventListener("click", () => $("lsCsvFile").click());
 if ($("lsCsvFile")) $("lsCsvFile").addEventListener("change", async (e) => {
   const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
