@@ -34,16 +34,16 @@ const V = {
   fsDraft: apoMailText({ ...base, sender: SAITO, who: "fs", setterSei: "足立" }),
 };
 // 福井さんが渡したテンプレート（2026-12-01「このテンプレートを崩さずに適応して」）に、見本の値を入れたもの。1字・1行も違わないこと
-const GAP4 = ["", "", "", ""];
+const GAP4 = [""];
 const EXPECT = [
-  "株式会社エーシーエ設計", "黒柳様", "", "",
-  "いつも大変お世話になっております。", "株式会社ネオキャリアの足立でございます。", "", "",
-  "先ほどはお電話にご対応いただき、", "誠にありがとうございました。", "", "",
-  "当日は、弊社の齊藤が担当させていただきます。", "", "",
-  "それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。", "", "",
-  "【日時】12月9日(水) 9:00〜9:45", "【形式】Web会議（Zoom）", "https://zoom.us/j/123", "090-3333-4444", "", "",
-  "当日は、黒柳様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。", "", "",
-  "少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。", "", "",
+  "株式会社エーシーエ設計", "黒柳様", "",
+  "いつも大変お世話になっております。", "株式会社ネオキャリアの足立でございます。", "",
+  "先ほどはお電話にご対応いただき、", "誠にありがとうございました。", "",
+  "当日は、弊社の齊藤が担当させていただきます。", "",
+  "それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。", "",
+  "【日時】12月9日(水) 9:00〜9:45", "【形式】Web会議（Zoom）", "https://zoom.us/j/123", "090-3333-4444", "",
+  "当日は、黒柳様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。", "",
+  "少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。", "",
   "■ Information ━━━━━━━━━━━━━━━━━━━━━━━━━■",
   "□LINEでコミュニケーションがとれる新しい採用管理ツール",
   "MOCHICA　https://official.mochica.jp/", ...GAP4,
@@ -77,23 +77,23 @@ await t("2 ほかの3通りも型が崩れない・本文に MOCHICA が無い",
     assert.equal(/MOCHICA/i.test(bodyAboveSig(v.bodyText)), false, `${k} の本文に MOCHICA がある`);
     assert.equal(/MOCHICA/i.test(v.subject), false, `${k} の件名に MOCHICA がある`);
     const above = bodyAboveSig(v.bodyText);
-    assert.equal(/\n\n\n\n/.test(above), false, `${k}：本文の段落の間が空行2つより多い`);
-    assert.ok(above.endsWith("当日はどうぞよろしくお願いいたします。\n\n\n"), `${k}：署名の前は空行2つ`);
+    assert.equal(/\n\n\n/.test(above), false, `${k}：本文の段落の間が空行1つより多い`);
+    assert.ok(above.endsWith("当日はどうぞよろしくお願いいたします。\n\n"), `${k}：署名の前は空行1つ`);
   }
   const b = (k) => V[k].bodyText;
   assert.ok(b("setterMail").includes("お忙しいところ弊社からのメールをご確認いただき、\n誠にありがとうございました。"));
   assert.equal(/当日は、弊社の|代わりまして/.test(b("fsSelf")), false, "FS が自分で取ったら担当の紹介は無い");
-  assert.ok(b("fsSelf").includes("誠にありがとうございました。\n\n\nそれでは、"), "紹介の段落ごと消して、空行2つのまま");
+  assert.ok(b("fsSelf").includes("誠にありがとうございました。\n\nそれでは、"), "紹介の段落ごと消して、空行1つのまま");
   assert.ok(b("fsDraft").includes("先ほどは弊社足立からのお電話にご対応いただき、\n誠にありがとうございました。") && b("fsDraft").includes("当日は、足立に代わりまして私が担当させていただきます。"));
   const noMb = apoMailText({ ...base, fsMobile: "", sender: ADACHI, who: "setter", fsSei: "齊藤" }).bodyText;
-  assert.ok(noMb.includes("https://zoom.us/j/123\n\n\n当日は、黒柳様"), "FS の携帯が無ければ行ごと出さない");
+  assert.ok(noMb.includes("https://zoom.us/j/123\n\n当日は、黒柳様"), "FS の携帯が無ければ行ごと出さない");
   const noName = apoMailText({ ...base, person: "", sender: ADACHI, who: "setter", fsSei: "齊藤" });
   assert.ok(noName.bodyText.includes("\nご担当者様\n"), "担当者名が無ければ「ご担当者様」");
 });
 
 await t("3 署名：本人の名前とメールと携帯だけ置き換わる", () => {
   const sig = apoMailSig({ name: "山田 光治", sei: "山田", romaji: "Koji　Yamada", email: "yamada@example.com", mobile: "080-4660-2095" });
-  assert.ok(sig.includes("\n山田　光治/Koji　Yamada\n\n\n\n\nE-mail：yamada@example.com\n") && sig.endsWith("Phone：03-6756-0421\n               080-4660-2095\n■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■"));
+  assert.ok(sig.includes("\n山田　光治/Koji　Yamada\n\nE-mail：yamada@example.com\n") && sig.endsWith("Phone：03-6756-0421\n               080-4660-2095\n■ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━■"));
   const noMb = apoMailSig({ name: "齊藤 玲耶", email: "saito@example.com" });
   assert.ok(noMb.includes(`Phone：${MC_DEPT_TEL}\n■ ━`), "携帯が無ければ2行目なし");
   assert.ok(noMb.includes("\n齊藤　玲耶\n"), "ローマ字が無ければ漢字の名前だけ（/ を付けない）");
