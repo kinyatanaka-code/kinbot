@@ -15109,7 +15109,8 @@ let _mcTodayOut = null;
 //   名簿にない名前には配らず、何人おきかも名簿の人だけで数える。渡されていなければ（試験で db.js だけ使うとき）今までどおり
 let _fairPeople = null, _fairPeopleMemo = null;
 export function setFairPeople(fn) { _fairPeople = fn; _fairPeopleMemo = null; }
-const fairNameKey = (s) => String(s || "").replace(/[\s　]+/g, "");
+//   名前は一字一句そのまま比べる（MOCHICALL の補充＝mochica_bales_hold。空白を除いて比べると「足立瞬弥」が本人の「足立 瞬弥」と同じになり、読み取りで作られた別の書き方にも配ってしまうため）
+const fairNameKey = (s) => String(s || "").trim();
 //   名簿の人の名前（空白を除いた形）の集まり。10分覚える。読めなければ null（呼ぶ側で「配らない」にする）
 async function fairPeopleNow() {
   if (!_fairPeople) return undefined;
@@ -15123,7 +15124,7 @@ async function fairPeopleNow() {
 export async function mcFairRepair1210() {
   if (!pool) return null;
   const st = await getSettings().catch(() => ({}));
-  if (st.mcFairRepair1210) return { skipped: "済み" };
+  if (st.mcFairRepair1210b) return { skipped: "済み" };   // b＝名前を一字一句で比べる版（前の版は空白を除いて比べ、別の書き方を戻せなかった）
   const people = await fairPeopleNow();
   if (!people || !people.size) return { skipped: "名簿を読めない" };
   await ensureMcHold(); await ensureMcToday();
@@ -15145,7 +15146,7 @@ export async function mcFairRepair1210() {
   const td = (await pool.query(`SELECT owner_key FROM mochica_bales_today WHERE day = '2026-12-10' AND right(owner_key, 1) <> '|'`)).rows
     .map((x) => x.owner_key).filter((k) => !people.has(fairNameKey(String(k).slice(String(k).indexOf("|") + 1))));
   if (td.length) await pool.query(`DELETE FROM mochica_bales_today WHERE day = '2026-12-10' AND owner_key = ANY($1::text[])`, [td]);
-  await saveSettings({ mcFairRepair1210: new Date().toISOString() });
+  await saveSettings({ mcFairRepair1210b: new Date().toISOString() });
   return { back: rows.length, names, todayRemoved: td };
 }
 //   MOCHICALL の補充の候補を「今日の分に入れない会社」で判定した結果（その日のうちだけ覚える。人ごとに同じ候補を何度も判定しないため。2026-12-10）

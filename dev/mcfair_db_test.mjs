@@ -225,7 +225,8 @@ await t("同じ日にもう一度作り直しても、配り直し（戻す）�
 });
 await t("名簿にない名前（所有者の別の書き方など）で今日の分を作っても、その名前には配らない", async () => {
   await insRows(LK, 7001, 7300, { pf: () => 0.02 });
-  const j = await rebuild("森康晴");   // 森さんの別の書き方（空白なし）は同じ人として扱う
+  const j = await rebuild("森康晴");   // 森さんの別の書き方（空白なし）も、名簿の名前と一字一句同じでなければ配らない
+  assert.equal(j.refilled, 0, "別の書き方に配った");
   const j2 = await rebuild("所有者 だけ");   // 名簿にない名前
   assert.equal(j2.refilled, 0, JSON.stringify(j2).slice(0, 200));
   const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name = $2`, [LK, "所有者 だけ"])).rows[0].count;
@@ -239,7 +240,7 @@ await t("12/10 の後始末：名簿にない名前へ配った会社を戻し�
   await q(`UPDATE mochica_bales_rows SET assign_name = '足立' WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, ks]);
   await q(`INSERT INTO mochica_bales_hold (list_key, row_key, member, src) SELECT $1, k, '足立', 'auto:2026-12-10' FROM unnest($2::text[]) AS k ON CONFLICT (list_key, row_key) DO UPDATE SET member = EXCLUDED.member, src = EXCLUDED.src, added_at = now()`, [LK, ks]);
   await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1, 'operatorName|足立', '2026-12-10', '[]', '{}') ON CONFLICT DO NOTHING`, [LK]);
-  await q(`UPDATE settings SET data = data - 'mcFairRepair1210' WHERE id = 1`);
+  await q(`UPDATE settings SET data = data - 'mcFairRepair1210b' WHERE id = 1`);
   const r = await dbm.mcFairRepair1210();
   assert.ok(r.back >= 10, JSON.stringify(r));
   const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key = $1 AND assign_name = '足立'`, [LK])).rows[0].count;
