@@ -110,7 +110,7 @@ async function call(who, method, url, body) {
 let n = 0, failed = 0;
 //   手持ちの上限（300件）は 2026-12-10 になくした（福井さん「網羅的に上限撤廃」）。上限で足さない・待たせる・外すことを確かめる試験は、やめた機能なので飛ばす
 //   （上限が無いことは dev/mcfair_db_test.mjs で確かめる）
-const RETIRED = ["手持ちの上限：", "保有300件："];
+const RETIRED = ["手持ちの上限：", "保有300件：", "総数300件："];
 async function t(name, fn) {
   if (RETIRED.some((p) => name.startsWith(p))) { console.log(`skip ${name.slice(0, 40)}…（2026-12-10 上限をなくしたので確かめない）`); return; }
   try { await fn(); n++; console.log(`ok  ${name}`); }

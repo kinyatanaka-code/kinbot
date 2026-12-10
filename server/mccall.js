@@ -18,6 +18,7 @@ import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
+import { setFairPeople, mcFairRepair1210 } from "./db.js";   // 補充は名簿の人だけ（2026-12-10）
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
@@ -3455,6 +3456,18 @@ export function registerMcCall(app, deps) {
 
   // インターン生全員の今日の分を、まとめて同時に作る（2026-12-10 福井さん「すべてのインターン生に割り振られたリストのリードの均等化」）。
   //   本人が開いたときに1人ずつ作る今までの作り方では、開いていない人に配られなかった。決まりは server/mctodayall.js
+  // 補充を受け取れる人＝インターン生の名簿の人の、リスト管理の持ち主の名前（2026-12-10。db.js setFairPeople）。
+  //   名簿にない名前（BALES の所有者の別の書き方・インターン生でない所有者）で今日の分が作られても、その名前には配らない
+  setFairPeople(async () => {
+    const bm = await balesMain(); if (!bm) return [];
+    const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
+    const out = [];
+    for (const p of ro) { if (!p.email) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
+    if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
+    return out;
+  });
+  //   12/10 に名簿にない名前へ配った分の後始末（起動の2分後に1回だけ。済んだら設定に印）
+  setTimeout(() => { mcFairRepair1210().then((r) => r && !r.skipped && console.log("[mccall] 12/10 の後始末", JSON.stringify(r))).catch((e) => console.warn("[mccall] 12/10 の後始末ができませんでした", e.message)); }, 120e3).unref?.();
   registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
     roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
     flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays });

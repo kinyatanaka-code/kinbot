@@ -161,6 +161,8 @@ await t("未割り振りの印は db.js の BALES_NONE と mcmodel_owner.js の 
   assert.equal(resolveOwner({}), "");
 });
 // ---------- a〜e ----------
+//   補充はインターン生の名簿の人だけに配る（2026-12-10）。この試験の人は名簿に無い名前なので、配ってよい人として渡す
+db.setFairPeople(async () => ["全部 一郎", "直近 二郎", "残り 三郎", "補充 四郎", "多数 五郎", "量 300", "量 450", "量 600", "量 甲", "量 乙", "量 丙", "量 丁"]);
 const N1 = "全部 一郎", E1 = "all1@test.local", L1 = await newList("bales:cl-a");
 const DAYS = (d) => new Date(Date.now() - d * 86400e3).toISOString();
 await t("a. 切り出さない：今日かけられる会社250件は、今日の分も250件。b. 並びはアポ確率→接続率", async () => {

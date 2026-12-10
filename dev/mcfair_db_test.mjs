@@ -110,6 +110,10 @@ const LK = "bales:試験";
 await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'試験',$2,$3,now())`, [LK, "done", JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
 const run = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [LK])).rows[0].run_at;
 const P3 = ["森 康晴", "内藤 賴郁亜", "趙 彩娟"];
+//   補充はインターン生の名簿の人だけに配る（2026-12-10）。試験で使う人を「配ってよい人」として渡す（重さの5人は名簿に無い名前）
+const dbm = await import(pathToFileURL(path.join(ROOT, "server", "db.js")).href);
+const PEOPLE = [...P3, "山田 一郎", "佐藤 二郎", "鈴木 三郎", "高橋 四郎", "田中 五郎"];
+dbm.setFairPeople(async () => PEOPLE);
 // 未割り振り（所有者も担当も空）の会社 POOL 件。アポ確率は番号の小さい順に高い
 const POOL = Number(process.env.MCFAIR_POOL || 1800);
 const K = (i) => `u${String(i).padStart(4, "0")}`;
@@ -219,6 +223,32 @@ await t("同じ日にもう一度作り直しても、配り直し（戻す）�
   await rebuild(P3[0]);
   assert.equal((await dealt(P3[0])).length, a0);
 });
+await t("名簿にない名前（所有者の別の書き方など）で今日の分を作っても、その名前には配らない", async () => {
+  await insRows(LK, 7001, 7300, { pf: () => 0.02 });
+  const j = await rebuild("森康晴");   // 森さんの別の書き方（空白なし）は同じ人として扱う
+  const j2 = await rebuild("所有者 だけ");   // 名簿にない名前
+  assert.equal(j2.refilled, 0, JSON.stringify(j2).slice(0, 200));
+  const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name = $2`, [LK, "所有者 だけ"])).rows[0].count;
+  assert.equal(n, 0, "名簿にない名前に配った");
+});
+await t("12/10 の後始末：名簿にない名前へ配った会社を戻し、その名前の今日の分を消す（1回だけ）", async () => {
+  const tday0 = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  if (tday0 !== "2026-12-10") { console.log("    （12/10 のときだけ確かめる）"); return; }
+  //   読み取りで作られた形：名簿にない名前「足立」に配った印と担当、今日の分
+  const ks = []; for (let i = 7101; i <= 7110; i++) ks.push(K(i));
+  await q(`UPDATE mochica_bales_rows SET assign_name = '足立' WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, ks]);
+  await q(`INSERT INTO mochica_bales_hold (list_key, row_key, member, src) SELECT $1, k, '足立', 'auto:2026-12-10' FROM unnest($2::text[]) AS k ON CONFLICT (list_key, row_key) DO UPDATE SET member = EXCLUDED.member, src = EXCLUDED.src, added_at = now()`, [LK, ks]);
+  await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1, 'operatorName|足立', '2026-12-10', '[]', '{}') ON CONFLICT DO NOTHING`, [LK]);
+  await q(`UPDATE settings SET data = data - 'mcFairRepair1210' WHERE id = 1`);
+  const r = await dbm.mcFairRepair1210();
+  assert.ok(r.back >= 10, JSON.stringify(r));
+  const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key = $1 AND assign_name = '足立'`, [LK])).rows[0].count;
+  assert.equal(n, 0);
+  assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_today WHERE owner_key = 'operatorName|足立'`)).rows[0].count, 0);
+  const m = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key = $1 AND assign_name = $2`, [LK, P3[0]])).rows[0].count;
+  assert.ok(m > 0, "名簿の人の配りは戻さない");
+  assert.equal((await dbm.mcFairRepair1210()).skipped, "済み", "2回目は動かない");
+});
 await t("かけるリストに追加：手持ちが多くても断らない（上限なし）", async () => {
   const items = []; for (let i = 6001; i <= 6050; i++) items.push({ l: LK, k: K(i) });
   await insRows(LK, 6001, 6050, { pf: () => 0.01 });
@@ -235,7 +265,7 @@ await t(`重さ：配れる会社 ${SCALE.leads.toLocaleString()}件を5人で�
   const LK2 = "bales:重さ";
   await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'重さ','done',$2,now())`, [LK2, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
   await insRows(LK2, 1, SCALE.leads, { key: (i) => `w${String(i).padStart(5, "0")}`, pf: (i) => 0.05 * Math.exp(-i / 5000) });
-  const P5 = ["山田 一郎", "佐藤 二郎", "鈴木 三郎", "高橋 四郎", "田中 五郎"];   // 姓が同じだと同じ人の別の書き方とみなされるので、別の姓にする
+  const P5 = PEOPLE.slice(3);   // 姓が同じだと同じ人の別の書き方とみなされるので、別の姓にする
   for (const m of P5) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}')`, [LK2, `operatorName|${m}`, yday]);
   const ms = [];
   for (const m of P5) { const t0 = Date.now(); const j = await rebuild(m, LK2); ms.push(Date.now() - t0); assert.ok(j.refilled > 0); }

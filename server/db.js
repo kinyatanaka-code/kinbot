@@ -14856,7 +14856,11 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const need = Infinity;
   //   管理者が担当を全部外した人（mcHoldStop）には補充しない（2026-12-01）
   const stopped = Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val);
-  if (need > 0 && others && !dry && !stopped) {
+  //   名簿の人だけに配る（上の setFairPeople）。名簿を読めないときも配らない（配りすぎるより、配らないほうがよい）
+  const fairSet = !dry && need > 0 ? await fairPeopleNow() : undefined;
+  const notPerson = fairSet === null || (fairSet instanceof Set && !fairSet.has(fairNameKey(val)));
+  if (notPerson && !dry) console.log(`[mcToday] ${val} はインターン生の名簿の人ではないので、補充はしません（今日の分は手持ちだけで作ります）`);
+  if (need > 0 && others && !dry && !stopped && !notPerson) {
     //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社も補充に入れない（2026-12-10 福井さん「ナーチャリングのものははがさない」。mcNurHeldSql）
     //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
     const raw0 = (await pool.query(`SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
@@ -14879,7 +14883,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
         WHERE list_key = $1 AND left(owner_key, $4) = $5 AND right(owner_key, 1) <> '|' AND day >= $6 GROUP BY 1`,
       [listKey, `${String(col).slice(0, 80)}|`.length + 1, day, `${String(col).slice(0, 80)}|`.length, `${String(col).slice(0, 80)}|`, jstDay(Date.now() - 7 * 864e5)])
       .catch((e) => { console.warn("[mcToday] 公平に配るための人数を読めませんでした（上から配ります）", e.message); return { rows: [] }; })).rows
-      .filter((r) => !(Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(r.m)));
+      .filter((r) => !(Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(r.m)))
+      .filter((r) => !(fairSet instanceof Set) || fairSet.has(fairNameKey(r.m)));   // 名簿にない名前（別の書き方・インターン生でない所有者）は数えない
     //   朝（今日まだ作っていない人）は「自分＋まだ作っていない人」の人数おき、もう今日作った人の作り直し・日中の足しは「ふだん動いている人（直近7日）」の人数おき。
     //   作り直しで1人おき（全部）になって、まだ開いていない人の取り分まで1人が持っていかないようにするため
     const again = fairRows.some((r) => r.m === val && r.today);   // 今日もう作った人の作り直し
@@ -15098,6 +15103,51 @@ let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
 // 今日かけるリストに入れない会社の決まり（server/mctodayout.js が起動時に渡す。渡されていなければ今までどおり＝何も外さない）（2026-12-06 福井さん）
 let _mcTodayOut = null;
+// 補充を受け取れる人＝インターン生の名簿の人の、リスト管理の持ち主の名前（2026-12-10）。mccall.js が起動時に渡す（setFairPeople）。
+//   なぜ：手持ちの上限をなくしたので、補充は「残りの配れる会社のうち自分の取り分を全部」になった。名簿にない名前（BALES の所有者の別の書き方・
+//   インターン生でない所有者）で今日の分が作られると、その名前に何千件も配られてしまう（12/10 に「足立瞬弥」「足立」の名前で約4,800件ずつ配られた）。
+//   名簿にない名前には配らず、何人おきかも名簿の人だけで数える。渡されていなければ（試験で db.js だけ使うとき）今までどおり
+let _fairPeople = null, _fairPeopleMemo = null;
+export function setFairPeople(fn) { _fairPeople = fn; _fairPeopleMemo = null; }
+const fairNameKey = (s) => String(s || "").replace(/[\s　]+/g, "");
+//   名簿の人の名前（空白を除いた形）の集まり。10分覚える。読めなければ null（呼ぶ側で「配らない」にする）
+async function fairPeopleNow() {
+  if (!_fairPeople) return undefined;
+  if (_fairPeopleMemo && Date.now() - _fairPeopleMemo.at < 10 * 60e3) return _fairPeopleMemo.set;
+  try { const s = new Set([...(await _fairPeople())].map(fairNameKey).filter(Boolean)); _fairPeopleMemo = { at: Date.now(), set: s }; return s; }
+  catch (e) { console.warn("[mcToday] 補充を受け取れる人（名簿）を読めませんでした（今回は補充しません）", e.message); return null; }
+}
+// 12/10 の後始末（1回だけ。設定 mcFairRepair1210）：上限をなくした版を出した 15:21 からあと、名簿にない名前へ自動で配った会社を未割り振りへ戻し、
+//   その名前で作った今日の分を消す。戻す決まりは毎朝の配り直し（mcFairRecall）と同じ（担当を空へ・配った印を消す・MOCHICALL の今日の印を外す）。
+//   名簿にない名前でも、配ったあとに手を付けた会社（かけた・アポ・ナーチャリング）は戻さない
+export async function mcFairRepair1210() {
+  if (!pool) return null;
+  const st = await getSettings().catch(() => ({}));
+  if (st.mcFairRepair1210) return { skipped: "済み" };
+  const people = await fairPeopleNow();
+  if (!people || !people.size) return { skipped: "名簿を読めない" };
+  await ensureMcHold(); await ensureMcToday();
+  const rows = (await pool.query(`SELECT h.list_key, h.row_key, h.member FROM mochica_bales_hold h JOIN mochica_bales_rows r ON r.list_key = h.list_key AND r.row_key = h.row_key
+      WHERE h.src = 'auto:2026-12-10' AND h.added_at >= '2026-12-10T06:21:00Z' AND r.assign_name = h.member
+        AND NOT (COALESCE(r.data->>'callResult','') ~ 'アポ獲得') AND NOT ${mcNurtureSql("r.")}
+        AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = h.list_key || '|' || h.row_key AND (c.last_at >= h.added_at OR c.next_at IS NOT NULL OR c.done))`)).rows
+    .filter((x) => !people.has(fairNameKey(x.member)));
+  const names = [...new Set(rows.map((x) => x.member))];
+  if (rows.length) {
+    const L = rows.map((x) => x.list_key), K = rows.map((x) => x.row_key), M = rows.map((x) => x.member);
+    const u = await pool.query(`UPDATE mochica_bales_rows r SET assign_name = CASE WHEN r.assign_prev IS NOT NULL THEN '${BALES_NONE}' ELSE NULL END
+        FROM unnest($1::text[], $2::text[], $3::text[]) AS x(lk, rk, m) WHERE r.list_key = x.lk AND r.row_key = x.rk AND r.assign_name = x.m`, [L, K, M]);
+    await pool.query(`DELETE FROM mochica_bales_hold h USING unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE h.list_key = x.lk AND h.row_key = x.rk AND h.src = 'auto:2026-12-10'`, [L, K]);
+    await pool.query(`UPDATE mc_call_leads SET today_day = NULL WHERE src = 'bales' AND src_key = ANY($1::text[]) AND today_day IS NOT NULL AND last_at IS NULL`, [rows.map((x) => `${x.list_key}|${x.row_key}`)]).catch(() => {});
+    console.log(`[mcToday] 12/10 の後始末：名簿にない名前（${names.join("・")}）へ配った ${u.rowCount}件を未割り振りへ戻しました`);
+  }
+  //   名簿にない名前で 12/10 に作った今日の分も消す（何人おきかの数に入らないように。読み取りで作られたもの）
+  const td = (await pool.query(`SELECT owner_key FROM mochica_bales_today WHERE day = '2026-12-10' AND right(owner_key, 1) <> '|'`)).rows
+    .map((x) => x.owner_key).filter((k) => !people.has(fairNameKey(String(k).slice(String(k).indexOf("|") + 1))));
+  if (td.length) await pool.query(`DELETE FROM mochica_bales_today WHERE day = '2026-12-10' AND owner_key = ANY($1::text[])`, [td]);
+  await saveSettings({ mcFairRepair1210: new Date().toISOString() });
+  return { back: rows.length, names, todayRemoved: td };
+}
 //   MOCHICALL の補充の候補を「今日の分に入れない会社」で判定した結果（その日のうちだけ覚える。人ごとに同じ候補を何度も判定しないため。2026-12-10）
 let _fairOut = null;
 // 今日の100件の配分（メンバーごとに、どのグループから何件。server/mctodaymix.js が起動時に渡す。渡されていなければ今までの選び方）（2026-12-06 福井さん）
