@@ -4114,6 +4114,19 @@ export async function setSmartLinkInviteEvent(slug, eventId, eventOwner = null) 
     return rows[0] || null;
   } catch (e) { console.error("[db] setSmartLinkInviteEvent", e.message); return null; }
 }
+// 同じ商談日のメルマガのアポ（自分より先にできたもの）を返す。同じ会社の予定が2つ入ったときに、2つ目を重ねないため（2026-12-10）
+export async function mailmagaSameStart(slug, startTime) {
+  if (!pool || !slug || !startTime) return [];
+  try {
+    const { rows } = await pool.query(
+      `SELECT o.slug, o.label FROM smart_links o, smart_links me
+        WHERE me.slug=$1 AND o.slug<>me.slug AND COALESCE(o.mailmaga,false) AND NOT COALESCE(o.excluded,false)
+          AND o.start_time=$2 AND o.created_at <= me.created_at
+        ORDER BY o.created_at`, [slug, startTime]);
+    return rows;
+  } catch { return []; }
+}
+
 export async function getSmartLinkByEvent(eventId) {
   if (!pool || !eventId) return null;
   const { rows } = await pool.query(`SELECT * FROM smart_links WHERE event_id=$1`, [eventId]);
