@@ -3861,14 +3861,14 @@ if ($("lsSheetOut")) $("lsSheetOut").addEventListener("click", async () => {
   const btn = $("lsSheetOut"); const label = btn.innerHTML;
   //   書き終わってから開くとポップアップとして止められるので、押したときに先に新しいタブを開いておく
   const win = window.open("", "_blank");
-  btn.disabled = true; btn.lastChild.nodeValue = `書き出しています…（${items.length}社）`;
+  btn.disabled = true; btn.lastChild.nodeValue = "書き出しています…";
   try {
-    //   中身（企業情報：電話・担当者・メールなど）はサーバーで作る。ここからは、いま表示している会社の ID だけを送る
-    const r = await fetch("/api/kinxs/sheet-export", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: items.map((x) => x.id) }) });
+    //   中身（企業情報：電話・担当者・メールなど・アーカイブ以外の全社）はサーバーで作る。そのあとも kinXs が変わるたびにサーバーが書き直す
+    const r = await fetch("/api/kinxs/sheet-export", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.link) throw new Error(d.error || "書き出せませんでした");
     if (win) win.location.href = d.link; else window.open(d.link, "_blank");
-    kxDoneToast(`${items.length}社をスプレッドシートに書き出しました`);
+    kxDoneToast(`${d.count || ""}社をスプレッドシートに書き出しました。これからは kinXs が変わると自動で書き直します`);
   } catch (e) { if (win) win.close(); alert(e.message); }
   finally { btn.disabled = false; btn.innerHTML = label; }
 });
