@@ -13,6 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
+import { jstDay, jstShift } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { companyKeyOf } from "./mcmodel_company.js";
 import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
@@ -1277,7 +1278,7 @@ export function registerMcCall(app, deps) {
     return known;
   }
   async function writeLeadStatus(owner, leadId, sfId, status, { fills = {}, ask = true } = {}) {
-    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const today = jstDay();
     return writeStatusWithFill(status, {
       update: (f) => sfUpdateRecord(owner, "Lead", sfId, f),
       describe: () => leadDesc(owner),
@@ -1615,7 +1616,7 @@ export function registerMcCall(app, deps) {
     _paceAlerted.set(u, Date.now());
     const hc = +(await P().query(`SELECT count(*) AS n FROM mc_call_logs WHERE NOT undone AND caller=$1 AND created_at >= date_trunc('hour', now())`, [u])).rows[0].n;
     const names = await nameMap(); const who = names.get(u) || u;
-    const hour = new Date(Date.now() + 9 * 3600e3).getUTCHours();
+    const hour = jstShift().getUTCHours();
     const text = `⏱ *コールの間隔が${Math.round(PACE.gapSec / 60)}分を超えています（MOCHICALL）*\n${who}さん：記録してから次にかけるまでが ${mmss(PACE.gapSec)} を超えた間隔が ${n}回続いています（直近 ${gaps.slice(0, n).map(mmss).join("・")}）。\n${hour}時台のコール ${hc}／${PACE.perHour}\n手が止まっていないか、声をかけてください。`;
     const to = (deps.adminEmails ? await deps.adminEmails().catch(() => []) : []).map((x) => String(x).toLowerCase()).filter((x) => x.includes("@") && x !== u);
     for (const e of to) await notifyPerson(e, text).catch(() => {});
@@ -2183,7 +2184,7 @@ export function registerMcCall(app, deps) {
       if (mem.length && !mem.includes(r.who)) m.hidden += +r.n;
     }
     // アポ率（直近3か月。MOCHICALL で記録した架電だけ）：種類・取り込み元・全体ごとに、人ごと・月ごとも。リストごとは「種類#リスト」
-    const nowJ = new Date(Date.now() + 9 * 3600e3);
+    const nowJ = jstShift();
     const months = [2, 1, 0].map((k) => { const d = new Date(Date.UTC(nowJ.getUTCFullYear(), nowJ.getUTCMonth() - k, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; });
     const since = new Date(Date.UTC(+months[0].slice(0, 4), +months[0].slice(5) - 1, 1) - 9 * 3600e3);
     const lr = (await P().query(`SELECT ${T_ORIGIN} AS origin, ${T_SOURCE} AS source, g.list_id, lower(COALESCE(g.caller,'')) AS caller,
@@ -4380,7 +4381,7 @@ export function registerMcCall(app, deps) {
     const hearing = reach === "person" ? mergeHearing(lead.hearing, cleanHearing(b.hearing || {})) : null;
     const g = b.gate || {}; const gate = g.name || g.direct ? { name: clip(g.name, 40), direct: clip(g.direct, 30) } : null;
     const cands = fillCands({ hearing, gate, reason: outcome === "reject" ? clip(b.reason, 60) : "", outcome, memo: clip(b.memo, 2000) });
-    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const day = jstDay();
     if (!cands.length) return res.json({ ok: true, plan: [] });
     let cur = null, note = "";
     try { cur = await Promise.race([sfCurrent(await sfActor(req), lead.sf_lead_id), new Promise((_, ng) => setTimeout(() => ng(new Error("SF の返事が遅い")), 5000))]); }
@@ -5390,7 +5391,7 @@ export function registerMcCall(app, deps) {
       if (lead.sf_lead_id && /^00Q[0-9A-Za-z]{12,15}$/.test(lead.sf_lead_id)) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 資料送付", Type: "Email", Status: "完了",
-            ActivityDate: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),
+            ActivityDate: jstDay(),
             Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `資料：${docName}（doc-room）${url}`].filter(Boolean).join("\n") });
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_doc_sends SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
@@ -5449,7 +5450,7 @@ export function registerMcCall(app, deps) {
         try {
           const lab = new Map(HEAR_ITEMS.map((x) => [x.k, x.label]));
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] ヒアリングのメール", Type: "Email", Status: "完了",
-            ActivityDate: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),
+            ActivityDate: jstDay(),
             Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `聞いたこと：${keys.map((k) => lab.get(k) || k).join("・")}`].filter(Boolean).join("\n") });
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_hear_mails SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
@@ -5537,7 +5538,7 @@ export function registerMcCall(app, deps) {
       if (lead.sf_lead_id && /^00Q[0-9A-Za-z]{12,15}$/.test(lead.sf_lead_id)) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 問い合わせフォーム送信", Status: "完了",
-            ActivityDate: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),
+            ActivityDate: jstDay(),
             Description: [`送った人：${sender || u}（SHOBO）`, `フォーム：${r.url || url}`, FORM_ST[status], r.note || "", `件名：${prof.subject}`, "", prof.body].filter((x) => x != null).join("\n").slice(0, 30000) });
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_form_sends SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
@@ -6117,7 +6118,7 @@ export function registerMcCall(app, deps) {
       if (lead.sf_lead_id && /^00Q[0-9A-Za-z]{12,15}$/.test(lead.sf_lead_id)) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 日程調整メール", Type: "Email", Status: "完了",
-            ActivityDate: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10),
+            ActivityDate: jstDay(),
             Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `日程調整の URL：${url}`].filter(Boolean).join("\n") });
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_book_links SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);

@@ -10,6 +10,7 @@
 // 返信の探し方：案内メールはアポを取った人の Gmail から送っている（apo_flow.mail.sent。担当 FS は CC）。
 //   その人の Gmail で「先方のアドレスから来たメール」か「案内メールの件名への返信」を、送った時刻より後で探す。
 //   見つけた返信は mc_apo_replies に残す（同じメールを2回読まない・対応したかを残す）。同じ人の Gmail は3分に1回までしか見に行かない。
+import { jstDay } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { dbPool } from "./db.js";
 import { gmailSearchThreads, gmailGetThread, deleteCalendarEvent } from "./google.js";
 import { describeOpportunity, updateOpportunity, postChatter } from "./salesforce.js";
@@ -166,7 +167,7 @@ export async function sfLoseResched(owner, oppId, { detail = "リスケ", note =
   };
   pick("Loss_Reason__c", /^ニーズ・優先度不足$/);
   pick("Loss_Reason1__c", /^初回商談リスケ$/, /リスケ/);
-  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const today = jstDay();
   const put = (apis, labelRe, value, types) => {
     let f = null; for (const a of apis) { f = fieldOf(a); if (f) break; }
     if (!f) f = all.find((x) => x.updateable && labelRe.test(String(x.label || "")) && (!types || types.includes(x.type)));

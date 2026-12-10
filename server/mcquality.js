@@ -16,6 +16,7 @@
 // 外にはつながらない（DB の中を数えるだけ）・AI も使わない。止めるのは管理者パネルか MCCALL_QUALITY=0。
 //   初回の起動で自動で始める（MCCALL_QUALITY_AUTOSTART=0 なら止めておく）。
 
+import { jstDay } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { inNight, regNightJob } from "./mcnight.js";
 import { dbPool } from "./db.js";
 import { webKey } from "./mccall.js";
@@ -179,7 +180,7 @@ export async function computeHealth() {
   const h = { total: r.total, audited: r.audited, auditedPct: pct(r.audited), held: r.held, heldPct: pct(r.held), heldOpen: r.held_open, released: r.released,
     avgScore: r.avg_score, avgFresh: r.avg_fresh, researchedPct: pct(r.researched), flags, fresh, at: new Date().toISOString() };
   await P().query(`UPDATE mc_lead_quality_ctl SET health=$1, health_at=now() WHERE id=1`, [h]);
-  const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);   // 日本時間の日付
+  const day = jstDay();   // 日本時間の日付
   await P().query(`INSERT INTO mc_lead_quality_daily (day, health, at) VALUES ($1,$2,now()) ON CONFLICT (day) DO UPDATE SET health=$2, at=now()`, [day, h]);
   return h;
 }

@@ -32,7 +32,7 @@ t("会社名の鍵は mcmodel_company と同じ（入口は包むだけ）", () 
 });
 
 // 差し替えたファイルが読み込めること（import の名前の間違いは node --check では見つからないため）
-const FILES = ["mccallana", "mchist", "mcplay", "mcxmark", "mclistana", "mctodayana", "mcfill", "mcbulkfix", "mccutweb", "mcintent", "mcusage", "mccust", "mcshobomcp", "mcdash", "mcapo", "mcflow", "mcapojob"];
+const FILES = ["mccallana", "mchist", "mcplay", "mcxmark", "mclistana", "mctodayana", "mcfill", "mcbulkfix", "mccutweb", "mcintent", "mcusage", "mccust", "mcshobomcp", "mcdash", "mcapo", "mcflow", "mcapojob", "mcaporeply", "mccalfill", "mcquality", "mcskipana", "mcsfsync", "mccall"];
 for (const f of FILES) { n++; try { await import(`../server/${f}.js`); } catch (e) { ng++; console.log("NG 読み込み", f, String(e.message).split("\n")[0]); } }
 
 console.log(`mcnormalize_test: ${n - ng}/${n} 合格`);

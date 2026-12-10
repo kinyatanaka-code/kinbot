@@ -13,6 +13,7 @@
 // 止め方（環境変数。再起動が要る）：
 //   MCCALL_MQL_GATE=0     … MQL で「かける」から外すのをやめる（印は付け続ける）
 //   MCCALL_MQL_NIGHTLY=0  … 夜の読み直しを止める。MCCALL_MQL_HOUR で時刻（日本時間・既定 2 時）
+import { jstShift } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁止ではない」とした会社は止めない（2026-12-08・MOCHICALL と同じ）
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
@@ -245,7 +246,7 @@ export function startMql({ getOwner, refreshSeg, listIds, ensure }) {
     try {
       if (process.env.MCCALL_MQL_NIGHTLY === "0" || _night.running) return;
       if (!inNight()) return;   // 夜の窓（21:00〜翌7:00）の外では始めない（MCCALL_MQL_HOUR を窓の外にしていると動かないので、状態に出す）
-      const j = new Date(Date.now() + 9 * 3600e3); if (j.getUTCHours() !== hour) return;
+      const j = jstShift(); if (j.getUTCHours() !== hour) return;
       const day = j.toISOString().slice(0, 10);
       const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
       if (cur.day === day) return;

@@ -4,6 +4,7 @@
 //   同じ会社は元のリード（dup_of があればその先）で1社に数える。飛ばしてから同じ期間にかけた会社は、両方に入る（both で分かる）。
 //   属性は「いまの値」で数える（その時の値は残っていないため）。かけた結果で書き換わる切り口は anaDefs が外している。
 //   読むのは DB だけ。AI・外のサービスは呼ばない。管理者だけが読む（画面はまだ無い。API で読む）
+import { jstDay } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { dbPool } from "./db.js";
 import { anaDefs } from "./mctodayana.js";
 import { ensureXd } from "./mcxdata.js";
@@ -81,7 +82,7 @@ export function registerMcSkipAna(app, { adminOnly }) {
   // GET /api/mccall/skip-ana?from=YYYY-MM-DD&to=YYYY-MM-DD&user=メール（user を省くと全員）。期間は日本時間の日付で、92日まで
   app.get("/api/mccall/skip-ana", adminOnly(async (req, res) => {
     const dayOf = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]) - 9 * 3600e3) : null; };
-    const today = dayOf(new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10));
+    const today = dayOf(jstDay());
     const to = new Date((dayOf(req.query.to) || today).getTime() + 86400e3);
     const from = dayOf(req.query.from) || new Date(to.getTime() - 30 * 86400e3);
     if (to <= from || to - from > 92 * 86400e3) return res.status(400).json({ error: "期間は1日から92日までで選んでください（長いと DB が重くなるため）" });
