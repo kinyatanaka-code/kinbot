@@ -14221,14 +14221,11 @@ const _mcSegCache = new Map();
 //   手持ち＝主のリストで kinbot が割り振った会社（assign_name）＋本人のコネクト情報獲得・ジャッジ＋ほかのリスト（SF・CSV）でその人の担当の会社・その人に渡した会社。
 //     BALES の所有者のままの、そのほかの会社は入れない（今週は人が精査している最中のため）
 //   補充：手持ちが300件に足りなければ、未割り振り（主のリストで担当が空。過去失注を含む）と SF リード（SF から足したリストで担当が空）から、
-//     選び方の割合に合わせて種類ごとに見込みアポ率の高い順に配る（kinbot の担当＝assign_name を付ける。BALES の所有者は変えない）。
+//     約束の日 → アポ確率 → 接続率の1本の並びで、まだ今日の分を作っていない人数おきに上から配る（人の間で質をそろえる。server/mcfair.js）。
+//     kinbot の担当＝assign_name を付ける。BALES の所有者は変えない。
 //     配ったものは mochica_bales_hold に残す（いつ・だれに配ったか）。1人ずつ順に作るので、同じ会社を2人に配らない
-//   種類：ナーチャリング・ホット＝ステージがジャッジかコネクト情報・最終結果が営業フォローか資料送付・終わっていない次回アクションがある・ホット／ウォーム／コールド
-export const TODAY_MODES = {
-  full: { label: "全力でアポ", r: [70, 25, 5] },
-  balance: { label: "バランス", r: [40, 40, 20] },
-  cold: { label: "コールド育成", r: [15, 25, 60] },
-};
+//   種類（cat。数えて画面に出すだけ）：ナーチャリング・ホット＝ステージがジャッジかコネクト情報・最終結果が営業フォローか資料送付・終わっていない次回アクションがある・ホット／ウォーム／コールド
+//   選び方（全力でアポ・バランス・コールド育成の割合の枠）は 2026-12-10 にやめた（福井さん「割り振り枠の概念はなくしてほしい」）
 //   今日の分は200件（2026-12-07 福井さん「今日かけるは100件ではなく200件に」）。日中の補充（mcBalesTodayTopUp）で、残りが少なくなったら足す
 //   MC_TODAY_N は試験用（件数の決まりを100件のまま確かめる試験が残っているため）。本番では指定しない
 export const HOLD_N = 300, TODAY_N = Math.max(1, parseInt(process.env.MC_TODAY_N, 10) || 200);
@@ -14349,7 +14346,7 @@ import { balesCallableSql, emptyOutCount, isRecent } from "./mccallable.js";   /
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
-import { modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を、管理者が直した値で重ねる（2026-11-30 prio）
+import { fairOrd, strideTake, fairKOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -14748,11 +14745,12 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     }
   }
   const st = await getSettings().catch(() => ({}));
-  const MODES = modesWith(TODAY_MODES, st);   // 管理者が「優先順位」で直した割合（無ければ既定。server/mcprio.js）
-  const mode = MODES[(st.mcTodayMode || {})[val]] ? (st.mcTodayMode || {})[val] : "balance";
-  const R = MODES[mode].r;
-  //   配分（2026-12-06 福井さん）：管理者がこの人の「今日の100件の配分」（どのグループから何件）を決めていれば読む。決まりは server/mctodaymix.js
-  const mixCfg = _mcTodayMix ? await _mcTodayMix.cfg(val).catch((e) => { console.warn("[mcToday] 配分を読めませんでした（今までの選び方で作ります）", e.message); return null; }) : null;
+  //   割合の枠はやめた（2026-12-10 福井さん「バランス、全力、コールドみたいな割り振り枠の概念はなくしてほしい」）。
+  //   前は人ごとの選び方（全力でアポ 70/25/5・バランス 40/40/20・コールド育成 15/25/60）と、管理者が決める人ごとの配分（どのグループから何件）で、
+  //   補充する会社の種類を枠で決めていた。枠を埋めるためにアポ確率の低い会社を先に配ることがあり、人によって中身もばらばらだった。
+  //   いまは全員同じ1本の並び（約束の日 → アポ確率 → 接続率。server/mcfair.js）で、上の会社を人の間で交互に配る。
+  //   決めてあった選び方（settings.mcTodayMode）と配分（mc_today_mix の表）は消さずに残している（読まないだけ）
+  const mixCfg = null;
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
   const pick0 = `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc, r.data->>'lastActivityAt' AS la, r.data->>'callResult' AS cr,
@@ -14858,10 +14856,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     //   追いかけの超過（予定の時刻を過ぎた追いかけ・ov）をいちばん先に残す（2026-11-30 福井さん「追いかけの超過は優先的に割り振る」）
     const ordH = (a, b) => (b.ov ? 1 : 0) - (a.ov ? 1 : 0) || (b.due ? 1 : 0) - (a.due ? 1 : 0) || b.p - a.p || a.lc - b.lc;
     const xs = [...H.values()].filter((y) => !y.grp && !freeIds.has(y.id)), keep = new Set();
+    //   外さない印（pin）→ 残りは同じ並びで（種類ごとの割合の枠は 2026-12-10 にやめた）
     for (const x of xs.filter((y) => y.pin).sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
-    const have = [0, 0, 0]; for (const x of xs) if (keep.has(x.id)) have[x.cat]++;
-    for (let c = 0; c < 3; c++) { let want = Math.max(0, Math.round(capN * R[c] / 100) - have[c]);
-      for (const x of xs.filter((y) => y.cat === c && !keep.has(y.id)).sort(ordH)) { if (want <= 0 || keep.size >= capN) break; keep.add(x.id); want--; } }
     for (const x of xs.sort(ordH)) { if (keep.size >= capN) break; keep.add(x.id); }
     holdOver = xs.length - keep.size;
     trimmed = xs.filter((x) => !keep.has(x.id));   // 優先の高い順（外すときは後ろから）
@@ -14885,8 +14881,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     if (released) console.log(`[mcToday] ${val} の担当が${HOLD_N}件を超えていたので、${released}件の担当を外して未割り振りに戻しました（総数 ${owned.rows.length}件・アポ ${owned.apo}件）`);
   }
   if (capOnly) return { released, hold: H.size, owned: owned ? owned.rows.length : null, apo: owned ? owned.apo : 0 };
-  // 補充：300件に足りない分を、未割り振り・SF リードから選び方の割合に合わせて配る
-  let refilled = 0;
+  // 補充：300件に足りない分を、未割り振り・SF リードから、1本の並びで人の間で交互になるように配る（2026-12-10）
+  let refilled = 0, fairN = null;
   //   補充しても総数が300件を超えないようにする（手持ちに入らない担当の会社も枠を使う）
   //   今日かけられない会社（freeIds）は枠に数えないので、その分も補充で新しい会社を配る（2026-12-07）
   const hNoGrp = H.size - grpIds.size - freeIds.size;
@@ -14907,26 +14903,23 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     mqRefill = out0.size;
     //   BALES の最終架電が直近14日以内の会社は、はじめから候補に入れない（上位が全部これだと、選び直しの8回でも良い会社に届かず補充が止まるため）。約束の日が来ている会社は入れる
     const pool0 = raw0.filter((x) => !out0.has(`${x.list_key}|${x.row_key}`) && !empOut(x)).map(toL).filter((x) => !H.has(x.id)).filter((x) => !isRecent(Math.max(x.lc || 0, x.la || 0), { day, nd: x.nd, fu: x.fu }));
-    const ordP = (a, b) => b.pv - a.pv || (b.due ? 1 : 0) - (a.due ? 1 : 0) || (a.cat === 2 && b.cat === 2 ? (b.fb ? 1 : 0) - (a.fb ? 1 : 0) : 0) || b.p - a.p || a.lc - b.lc;
-    //   種類ごとの数は、今日かけられる手持ちだけで見る（今日かけられない会社が多いと、その種類が足りているように見えて補充が偏るため。2026-12-07）
-    const have = [0, 0, 0]; for (const x of H.values()) if (!freeIds.has(x.id)) have[x.cat]++;
-    //   配る候補を選ぶ（pool1 から）。配分を決めている人は、配分で足りないグループに当てはまる会社を先に配る（担当のいない会社から。空き＝need の中だけ）
-    const pickRefill = async (pool1) => {
-      const got = [], used = new Set();
-      if (mixCfg) for (const x of await _mcTodayMix.prefer({ cfg: mixCfg, hold: [...H.values()], pool: pool1, need }).catch((e) => { console.warn("[mcToday] 配分に合わせた補充ができませんでした（今までの補充にします）", e.message); return []; })) {
-        if (got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); }
-      for (let c = 0; c < 3; c++) {
-        let want = Math.max(0, Math.round(HOLD_N * R[c] / 100) - have[c]);
-        for (const x of pool1.filter((y) => y.cat === c).sort(ordP)) { if (want <= 0 || got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); want--; }
-      }
-      if (got.length < need) for (const x of [...pool1].sort(ordP)) { if (got.length >= need) break; if (used.has(x.id)) continue; used.add(x.id); got.push(x); }
-      return got;
-    };
+    //   並び：約束の日 → アポ確率（0.1% きざみ）→ 接続率（2026-12-10。前は種類ごとの割合の枠で選び、接続率は見ていなかった）
+    const sorted0 = [...pool0].sort(fairOrd);
+    //   人の間で公平に（2026-12-10 福井さん「リストの均等化」）：まだ今日の分を作っていない人数おきに上から取る（日中の足しは今日作った人数おき）。
+    //   前は開いた人が上から取っていたので、先に「かける」を開いた人ほどアポ確率の高い会社を持っていった。決まりは server/mcfair.js。
+    //   人数を読めなければ1人とみなす（上から取る＝前と同じ）
+    const fairRows = (await pool.query(`SELECT substr(owner_key, $2) AS m, bool_or(day = $3) AS today FROM mochica_bales_today
+        WHERE list_key = $1 AND left(owner_key, $4) = $5 AND right(owner_key, 1) <> '|' AND day >= $6 GROUP BY 1`,
+      [listKey, `${String(col).slice(0, 80)}|`.length + 1, day, `${String(col).slice(0, 80)}|`.length, `${String(col).slice(0, 80)}|`, jstDay(Date.now() - 7 * 864e5)])
+      .catch((e) => { console.warn("[mcToday] 公平に配るための人数を読めませんでした（上から配ります）", e.message); return { rows: [] }; })).rows
+      .filter((r) => !(Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(r.m)));
+    fairN = fairKOf(fairRows, val, { topup: !!exclude });
+    const pickRefill = async (pool1) => strideTake(pool1, need, fairN);
     //   配る会社も、今日の分に入れない会社（断られて90日以内・次にかける日が先・検討時期待ちなど）なら配らない（配っても枠を取るだけなので）。
     //   選んだ分だけを判定し、外れた会社を候補から除いて選び直す（最大8回。判定できなければ外さずに配る＝今までどおり）
     const bad = new Set(), okIds = new Set(); let got = [];
     for (let round = 0; round < 8; round++) {
-      got = await pickRefill(bad.size ? pool0.filter((y) => !bad.has(y.id)) : pool0);
+      got = await pickRefill(bad.size ? sorted0.filter((y) => !bad.has(y.id)) : sorted0);
       const chk = _mcTodayOut && !capOff ? got.filter((x) => !okIds.has(x.id)) : [];
       if (!chk.length) break;
       const w = await _mcTodayOut(chk.map((x) => ({ sk: `${x.l}|${x.k}`, cr: x.cr, lc: x.lc, la: x.la, nd: x.nd, fu: !!x.fu })), day, { listKey, col, val })
@@ -14947,10 +14940,10 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
           ON CONFLICT (list_key, row_key) DO UPDATE SET member = EXCLUDED.member, src = EXCLUDED.src, added_at = now()`,
         [u.rows.map((r) => r.list_key), u.rows.map((r) => r.row_key), val, `auto:${day}`]).catch((e) => console.warn("[mcToday] 配った印を残せませんでした", e.message));
       for (const x of got) if (ok.has(`${x.l}\t${x.k}`)) { H.set(x.id, x); refilled++; }
-      console.log(`[mcToday] ${val} の手持ちを補充しました：${refilled}件（手持ち ${H.size}件・選び方 ${MODES[mode].label}）`);
+      console.log(`[mcToday] ${val} の手持ちを補充しました：${refilled}件（手持ち ${H.size}件・${fairN}人おきに上から）`);
     }
   }
-  // 今日の100件：選び方の割合で種類ごとに取る（種類の中は 予定日が今日以前 → アポ確率 → 最後にかけたのが古い順）。足りない種類の分はほかの種類で埋める
+  // 今日の分：手持ちのうち今日かけられる会社を全部、下の並びで（切り出すとき＝MC_TODAY_CUT も、約束を先に、残りは同じ並び。種類ごとの割合の枠は 2026-12-10 にやめた）
   //   2026-11-27 オーナー：優先度とホット度を並びから外し、アポ確率で決める（ホット度は確率の中に入っている。種類の分け方・割合は今までどおり）
   //   コールド育成の枠の中は、ICP B 以上（今かける理由は無いが、良い客の形）を先に（2026-11-29 福井さん。ほかの枠の並びはアポ確率のまま）
   //   追いかけの超過（ov）は種類に関係なくいちばん先（2026-11-30 福井さん）
@@ -14993,20 +14986,16 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     for (const x of G.sort(ord)) { taken.add(x.id); out.push(x); }
     if (out.length < TN) {
       for (const x of all.filter((y) => y.pin && !taken.has(y.id)).sort(ord)) { if (out.length >= TN) break; taken.add(x.id); out.push(x); }
-      const n0 = TN - out.length, Q = R.map((r) => Math.round(n0 * r / 100));
-      for (let c = 0; c < 3; c++) { let k = 0; for (const x of all.filter((y) => y.cat === c && !taken.has(y.id)).sort(ord)) { if (k >= Q[c] || out.length >= TN) break; taken.add(x.id); out.push(x); k++; } }
     }
   } else if (mixSel) {
     for (const x of mixSel.items) { taken.add(x.id); out.push(x); }
   } else {
   for (const x of all.filter((y) => y.pin).sort(ord)) { taken.add(x.id); out.push(x); }
-  const P = out.length, q0 = Math.max(R[0], P), rest = Math.max(0, TN - q0), q1 = R[1] + R[2] ? Math.round(rest * R[1] / (R[1] + R[2])) : 0;
-  const Q = [q0, q1, rest - q1];
-  for (let c = 0; c < 3; c++) for (const x of all.filter((y) => y.cat === c).sort(ord)) { if (out.filter((o) => o.cat === c).length >= Q[c]) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   }
+  //   残りは同じ並び（ord）で埋める。種類ごとの割合の枠は 2026-12-10 にやめた
   if (TODAY_CUT && !mixSel && out.length < TN) for (const x of all.sort(ord)) { if (out.length >= TN) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
-  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, mode, mode_label: MODES[mode].label, ratio: R,
+  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, fair_n: fairN,   // fair_n＝補充で何人おきに取ったか（補充しなかった日は null。2026-12-10）
     hold: H.size, hold_use: H.size - freeIds.size, hold_free: freeIds.size, usable: all.length, hold_target: HOLD_N, hold_over: holdOver,   // hold_use＝枠に数える手持ち（今日かけられない会社を除く）・usable＝今日の分に入れられる会社の数（2026-12-07）
  refilled, owned_n: owned ? owned.rows.length : null, released, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,

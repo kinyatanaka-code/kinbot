@@ -91,7 +91,11 @@ async function raw(who, method, url, body) {
 }
 async function call(who, method, url, body) { const r = await raw(who, method, url, body); if (r.status >= 400) throw new Error(`${method} ${url} → ${r.status} ${JSON.stringify(r.j).slice(0, 300)}`); return r.j; }
 let n = 0, failed = 0;
+//   2026-12-10 福井さん「割り振り枠の概念はなくしてほしい」で、配分（割合）は今日の分の作り方に効かなくなった（db.js mcTodayHold は読まない）。
+//   「配分どおりに今日の分ができる」ことを確かめる試験は、やめた機能なので飛ばす。部品（pickByMix など）と権限の試験は残す
+const RETIRED = ["全員の既定を保存して作り直す", "作り直しても割合は消えない", "メンバーごとの上書き", "今日入れない会社（90日以内のお断り）は、割合より先に", "割合を外す"];
 async function t(name, fn) {
+  if (RETIRED.some((p) => name.startsWith(p))) { console.log(`skip ${name}（2026-12-10 配分をやめたので確かめない）`); return; }
   try { await fn(); n++; console.log(`ok  ${name}`); }
   catch (e) { failed++; console.log(`NG  ${name}\n    ${String(e.stack || e.message).split("\n").slice(0, 6).join("\n    ")}`); }
 }

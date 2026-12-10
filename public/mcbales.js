@@ -175,7 +175,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     };
   }
   // 割り振りの優先順位（2026-11-30 福井さん「リスト割り振りの各種優先順位を編集できるUI」）。
-  //   ① 今日かける200件の枠の割合（選び方ごと）② BALES からの引き継ぎで渡す順。だれでも見られ、直せるのは管理者だけ
+  //   BALES からの引き継ぎで渡す順（① 今日かける分の枠の割合は 2026-12-10 にやめた）。だれでも見られ、直せるのは管理者だけ
   const PRIO_ICO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h4"/><path d="M18 5v14"/><path d="m15 16 3 3 3-3"/></svg>';
   const UP_ICO = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
   const DOWN_ICO = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
@@ -217,7 +217,6 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const b = root.querySelector("[data-prio]"); if (!b) return;
     b.onclick = async () => {
       const box = sheet('<div data-prio-box><p class="mc-note">読み込んでいます…</p></div>').querySelector("[data-prio-box]");
-      if (window.mcMix) window.mcMix.reset();   // 窓を開き直したら、前に組みかけていた割合は捨てて読み直す
       let d; try { d = await api("/api/mccall/alloc-prio"); } catch (er) { box.innerHTML = `<p class="mc-note">読み込めませんでした：${esc(er.message)}。少し待ってからもう一度開いてください。</p>`; return; }
       prioRender(box, d);
     };
@@ -227,52 +226,34 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // 画面の中で並べ替えている途中の順（保存するまでサーバーには送らない）
     let kinds = d.handover.kinds.slice(), then = d.handover.then.slice();
     const kLab = new Map(d.kinds.map((x) => [x.k, x.label])), tLab = new Map(d.then.map((x) => [x.k, x.label]));
-    const ratioRow = (k, v) => `<tr data-rk="${esc(k)}"><th>${esc(v.label)}</th>${v.r.map((n, i) => `<td><input type="number" min="0" max="100" step="1" value="${Number(n)}" data-ri="${i}" ${dis} aria-label="${esc(v.label)}の${esc(d.cats[i])}"></td>`).join("")}<td class="bl-pr-sum" data-rsum></td></tr>`;
     const orderList = (arr, lab, key) => `<ol class="bl-pr-ol">${arr.map((k, i) => `<li><span class="bl-pr-no">${i + 1}</span><span class="bl-pr-l">${esc(lab.get(k) || k)}</span>${ad ? `<span class="bl-pr-mv"><button type="button" data-mv="${key}:${i}:-1" ${i ? "" : "disabled"} title="1つ上へ" aria-label="1つ上へ">${UP_ICO}</button><button type="button" data-mv="${key}:${i}:1" ${i < arr.length - 1 ? "" : "disabled"} title="1つ下へ" aria-label="1つ下へ">${DOWN_ICO}</button></span>` : ""}</li>`).join("")}</ol>`;
     const draw = () => {
-      // 割合の入力中の値は、描き直しても消えないように拾っておく
-      const cur = {}; box.querySelectorAll("[data-rk]").forEach((tr) => { cur[tr.dataset.rk] = [...tr.querySelectorAll("[data-ri]")].map((x) => x.value); });
-      const modes = Object.fromEntries(Object.entries(d.modes).map(([k, v]) => [k, { ...v, r: cur[k] || v.r }]));
-      const oldEl = box.querySelector("[data-oldr]"), oldOpen = oldEl ? oldEl.open : !ad;   // たたんだ枠の開け閉めは、描き直しても変えない
+      //   今日かける分の枠の割合（① 選び方ごとの割合・グループの配分）は 2026-12-10 にやめた（福井さん「割り振り枠の概念はなくしてほしい」）。
+      //   どう配るかは、直す項目ではなく決まりとして説明だけ出す
       box.innerHTML = `<h3 class="bl-sh-t">割り振りの優先順位</h3>
         <p class="mc-note">${ad ? "直したら「保存する」を押してください。" : "見るだけです（直せるのは管理者だけ）。"}${d.at ? `　最後に直した人：${esc(d.by || "-")}（${esc(new Date(d.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}）` : "　いまは決まった初めの値のままです。"}</p>
-        <section class="bl-pr-sec"><h4>① 今日かける200件の枠の割合（％）</h4>
-          ${ad && window.mcMix ? "<div data-mixbox></div>" : ""}
-          <details class="bl-more" data-oldr ${oldOpen ? "open" : ""}><summary>選び方ごとの枠（グループの割合を決めていない人の分と、手持ちを足すときの配分）</summary>
-          <p class="mc-note">グループの割合を決めていない人は、手持ち（${Number(d.hold || 300)}件まで）から、種類ごとにこの割合で選びます。手持ちを300件まで足すときの種類の配分も同じ割合です。3つの合計を100にしてください。次に今日の分を作るとき（翌朝、または上で「今日の分も今すぐ作り直す」を入れて保存したとき）から効きます。下の「保存する」で保存します。</p>
-          <table class="bl-pr-tb"><thead><tr><th>選び方</th>${d.cats.map((c) => `<th>${esc(c)}</th>`).join("")}<th>合計</th></tr></thead><tbody>${Object.entries(modes).map(([k, v]) => ratioRow(k, v)).join("")}</tbody></table></details></section>
-        <section class="bl-pr-sec"><h4>② BALES からの引き継ぎで渡す順</h4>
+        <section class="bl-pr-sec"><h4>今日かけるリストの配り方（全員同じ・直すところはありません）</h4>
+          <p class="mc-note">手持ち（${Number(d.hold || 300)}件まで）に足りない分は、未割り振りの会社を「約束の日が来ている → アポ確率が高い → 接続率が高い」の順に並べ、メンバーの間で交互になるように配ります（先に「かける」を開いた人だけがよい会社を取らないように）。今日の分も同じ順に並びます。</p></section>
+        <section class="bl-pr-sec"><h4>BALES からの引き継ぎで渡す順</h4>
           <p class="mc-note">手持ちが${Number(d.hold || 300)}件に近い人には、上の種類から先に渡します（あふれた分は担当なしで待たせます）。次の引き継ぎ（5分に1回まで）から効きます。</p>
           <div class="bl-pr-2"><div><h5>種類の順</h5>${orderList(kinds, kLab, "k")}</div><div><h5>同じ種類の中の並べ方</h5>${orderList(then, tLab, "t")}</div></div></section>
         ${ad ? `<div class="bl-pr-acts"><button type="button" class="bl-add" data-pdef>初めの値にする</button>${d.hasPrev ? '<button type="button" class="bl-add" data-pundo>1つ前に戻す</button>' : ""}<span style="flex:1"></span><button type="button" class="mt-btn" data-psave>保存する</button></div><p class="mc-note" data-perr></p>` : ""}`;
-      const sums = () => { let ok = true; box.querySelectorAll("[data-rk]").forEach((tr) => {
-        const s = [...tr.querySelectorAll("[data-ri]")].reduce((t, x) => t + (Number(x.value) || 0), 0), el = tr.querySelector("[data-rsum]");
-        el.textContent = String(s); el.classList.toggle("ng", s !== 100); if (s !== 100) ok = false; });
-        const sv = box.querySelector("[data-psave]"); if (sv) sv.disabled = !ok; return ok; };
-      sums();
-      // グループの割合（全員の既定・メンバーごと）。中身は public/mcmix.js。組みかけの値は部品が持っているので、描き直しても消えない
-      if (ad && window.mcMix) window.mcMix.mount(box.querySelector("[data-mixbox]"));
       if (!ad) return;
-      box.querySelectorAll("[data-ri]").forEach((x) => x.addEventListener("input", sums));
       box.querySelectorAll("[data-mv]").forEach((x) => x.addEventListener("click", () => {
         const [key, i, dir] = x.dataset.mv.split(":"), arr = key === "k" ? kinds : then, a = Number(i), c = a + Number(dir);
         if (c < 0 || c >= arr.length) return; [arr[a], arr[c]] = [arr[c], arr[a]]; draw(); }));
       box.querySelector("[data-pdef]").addEventListener("click", () => {
         kinds = d.handoverDef.kinds.slice(); then = d.handoverDef.then.slice();
-        d = { ...d, modes: Object.fromEntries(Object.entries(d.def).map(([k, v]) => [k, { ...v }])) };
-        box.querySelectorAll("[data-rk]").forEach((tr) => tr.remove());   // 入力中の値を拾わせず、初めの値で描く
         draw(); box.querySelector("[data-perr]").textContent = "初めの値を入れました。よければ「保存する」を押してください。"; });
       const send = async (url, init, btn) => {
         btn.disabled = true;
-        try { const j = await api(url, init); box.querySelectorAll("[data-rk]").forEach((tr) => tr.remove()); d = j; kinds = j.handover.kinds.slice(); then = j.handover.then.slice(); draw();
+        try { const j = await api(url, init); d = j; kinds = j.handover.kinds.slice(); then = j.handover.then.slice(); draw();
           box.querySelector("[data-perr]").textContent = "保存しました。"; }
         catch (er) { btn.disabled = false; box.querySelector("[data-perr]").textContent = `保存できませんでした：${er.message}`; } };
       const un = box.querySelector("[data-pundo]");
       if (un) un.addEventListener("click", () => send("/api/mccall/alloc-prio/undo", { method: "POST" }, un));
       box.querySelector("[data-psave]").addEventListener("click", (e) => {
-        if (!sums()) return;
-        const ratios = {}; box.querySelectorAll("[data-rk]").forEach((tr) => { ratios[tr.dataset.rk] = [...tr.querySelectorAll("[data-ri]")].map((x) => Number(x.value)); });
-        send("/api/mccall/alloc-prio", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ratios, handover: { kinds, then } }) }, e.currentTarget);
+        send("/api/mccall/alloc-prio", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handover: { kinds, then } }) }, e.currentTarget);
       });
     };
     draw();
@@ -693,7 +674,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
           el.insertAdjacentHTML("beforeend", `<small class="bl-lc-src" title="${esc("今日の分のリードソース別：" + all)}">リードソース ${sr.slice(0, 3).map((x) => `${esc(x.s)} ${x.n}`).join("・")}${sr.length > 3 ? ` ほか${sr.length - 3}` : ""}${pl ? `・過去失注 ${pl}` : ""}</small>`); }
         // 手持ち300件から選んでいるときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん）
         const c = Array.isArray(t.cats) ? t.cats : null;
-        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（${t.mode_label || ""}：ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}${t.hold_over ? `・300件を超えた ${Number(t.hold_over)}件は手持ちの外で待っています（担当はそのまま）` : ""}）`
+        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件（目標 ${Number(t.hold_target || 300)}件${t.refilled ? `・今日 ${t.refilled}件を未割り振り・SF リードから配った` : ""}${t.hold_over ? `・300件を超えた ${Number(t.hold_over)}件は手持ちの外で待っています（担当はそのまま）` : ""}）`
           : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
         //   手持ちは「今日かけられない会社を除いた数」で出す（今日かけられない会社は300件の枠に数えない。2026-12-07）。前の数え方の今日の分は hold_use が無いので hold のまま
         if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold_use != null ? t.hold_use : t.hold || 0).toLocaleString()}／${Number(t.hold_target || 300)}件</small>`);
@@ -702,7 +683,6 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`);
         if (us) { if (t.usable != null) { us.innerHTML = `${Number(t.left != null ? t.left : t.usable).toLocaleString()}<small>件</small>`; us.title = `残りの架け先のうち、今日の分に入れられる会社の数です。断られて90日以内・直近7日に活動がある・本人が飛ばした・次にかける日が先・検討時期待ちの会社は今日の分に入らないので除いています${t.hold_free ? `（いま除いている会社 ${Number(t.hold_free).toLocaleString()}件）` : ""}`; } else us.textContent = "-"; } }
       catch { el.innerHTML = "今日かける見込みアポ率<em>-</em>"; const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`); if (us) us.textContent = "-"; } } })();
-    // 今日かける200件の選び方・グループの割合は、上の「優先順位」の窓の①で決める（2026-12-07 福井さん：カードの札と別の窓はやめて①にまとめた）
     // コールモード（架電画面で、結果を入れたら次の会社へ自動で発信）のオン・オフ（2026-12-06 福井さん・オーナー決定）。
     //   かける人は自分では変えられず、架電の管理者がここで人ごとに決める。だれでも見られ、変えられるのは管理者だけ（選び方と同じ形）。
     //   カードの名前（所有者の名前）を kinbot のアカウントに結びつけて、その人のメールで覚える。アカウントが見つからない人は決められない

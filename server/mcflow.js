@@ -492,7 +492,7 @@ export function registerMcFlow(app, deps) {
     for (const p of all) {
       const add = p.ok && got.has(p.owner) ? got.get(p.owner) : [];
       const sel = people.includes(p);
-      const view = (i) => (i ? { hold: holdUseOf(i), all: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], mode: i.mode_label || "", ratio: i.ratio || [], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
+      const view = (i) => (i ? { hold: holdUseOf(i), all: Number(i.hold || 0), n: Number(i.n || 0), cats: i.cats || [0, 0, 0], ap_n: Number(i.ap_n || 0), ap_sum: Number(i.ap_sum || 0), flow: i.flow || null } : null);
       const v0 = view(p.i0), v1 = v0 && add.length ? { ...v0, hold: v0.hold + add.length, all: v0.all + add.length, est: true } : v0;
       per.push({ email: p.email, name: p.name, team: p.team, owner: p.owner, ok: p.ok, why: p.why, sel, add: add.length, before: v0, after: v1, addAp: add.reduce((t, x) => t + (x.p || 0), 0), addApN: add.filter((x) => x.p != null).length });
     }

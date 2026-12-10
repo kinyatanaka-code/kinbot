@@ -18,7 +18,7 @@ import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
-import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
+import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
@@ -65,7 +65,7 @@ import { inNight, nightState, nightDeny, regNightJob, onNightTick } from "./mcni
 import { ensureMcRec, registerMcRec } from "./mcrec.js";   // 過去の架電の録音と文字起こしを見る（2026-11-29 福井さん）
 import { CADENCE, BENCH, WHY_HUMAN, jstDayStart, jstAt, nextMissAt, nextAfterTalk, nearerWhen, PAUSE_REASONS, AFTER, hourRates, slotNow, rankQueue, STALE_NEXT_DAYS, BLOCK, nextAfterBlock } from "./mccadence.js";
 import { queueOut } from "./mcicp.js";
-import { cleanTodayRatio, modesWith } from "./mcprio.js";   // 今日の100件の枠の割合を管理者が直す（2026-11-30 prio）   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
+// 今日の分の枠の割合（選び方。mcprio.js）は 2026-12-10 にやめたので読み込まない   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
 import { registerMcLeadNew } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
@@ -3233,35 +3233,28 @@ export function registerMcCall(app, deps) {
       rows: [...agg].sort((a, b) => b[1][0] - a[1][0]).map(([k, x]) => `${k}|${x.join("|")}`), eg: Object.fromEntries(eg), mcHold: hold };
   }
   app.get("/api/mccall/nurture-map", adminOnly(async (req, res) => { res.json({ ok: true, ...(await nurtureMap()) }); }));
-  // ---- 今日かける100件の選び方（2026-11-26 福井さん「全力でアポ・バランス・コールド育成の3つ。選び方は管理者だけが決める」） ----
-  //   人（リスト管理の所有者の名前）ごとに settings.mcTodayMode に残す。決めていない人はバランス。
-  //   変えたら次に今日の分を作るとき（翌朝）から効く。rebuild を付けると、その人の今日の分を今すぐ作り直す
+  // ---- 今日かける分の選び方（全力でアポ・バランス・コールド育成）は 2026-12-10 にやめた（福井さん「割り振り枠の概念はなくしてほしい」） ----
+  //   いまは全員が同じ1本の並び（約束の日 → アポ確率 → 接続率）で、補充は人の間で交互に配る（db.js mcTodayHold・server/mcfair.js）。
+  //   古い画面が読みに来ても壊れないように、GET は「選び方なし」を返す。前に決めた settings.mcTodayMode は消さずに残す（読まないだけ）
   app.get("/api/mccall/today-mode", guard(async (req, res) => {
-    const st = await getSettings().catch(() => ({}));
-    res.json({ ok: true, admin: isAdmin(req), modes: modesWith(TODAY_MODES, st), hold: HOLD_N, map: st.mcTodayMode || {} });
+    res.json({ ok: true, admin: isAdmin(req), off: true, modes: {}, hold: HOLD_N, map: {} });
   }));
   // ---- 割り振りの優先順位（2026-11-30 福井さん「リスト管理でリスト割り振りの各種優先順位を編集できるUI」。直せるのは管理者だけ） ----
-  //   ① 今日かける100件の枠の割合（選び方ごと。手持ち300件の補充の配分も同じ割合）
-  //   ② BALES からの引き継ぎで渡す順（種類の順・そのあとの並べ方の順）
+  //   BALES からの引き継ぎで渡す順（種類の順・そのあとの並べ方の順）。
+  //   （前は「① 今日かける分の枠の割合（選び方ごと）」もここで直していたが、2026-12-10 に枠をやめた。前に保存した割合は settings に残るが読まない）
   //   settings.mcAllocPrio に残し、直す前の中身を mcAllocPrioPrev に1つだけ残す（間違えたときに戻せるように）。
-  //   ①は次に今日の分を作るとき（翌朝・作り直し）から、②は次の引き継ぎ（5分に1回まで）から効く。数え直しや作り直しはここではしない
+  //   次の引き継ぎ（5分に1回まで）から効く。数え直しや作り直しはここではしない
   const allocPrioView = (st, req) => ({ ok: true, admin: isAdmin(req), hold: HOLD_N,
-    modes: modesWith(TODAY_MODES, st), def: TODAY_MODES, cats: ["ナーチャリング・ホット", "ウォーム", "コールド"],
     handover: handoverOrderOf(st), handoverDef: HO_DEF, kinds: HO_KINDS.map(({ k, label }) => ({ k, label })), then: HO_THEN,
     by: (st.mcAllocPrio || {}).by || "", at: (st.mcAllocPrio || {}).at || null, hasPrev: !!st.mcAllocPrioPrev });
   app.get("/api/mccall/alloc-prio", guard(async (req, res) => { res.json(allocPrioView(await getSettings().catch(() => ({})), req)); }));
   app.put("/api/mccall/alloc-prio", adminOnly(async (req, res) => {
     const b = req.body || {}, st = await getSettings().catch(() => ({}));
-    const ratios = {};
-    for (const [k, v] of Object.entries(TODAY_MODES)) {
-      const r = b.ratios && b.ratios[k] != null ? cleanTodayRatio(b.ratios[k]) : v.r;
-      if (!r) return res.status(400).json({ error: `「${v.label}」の割合は、0〜100の整数で、3つの合計が100になるように入れてください` });
-      ratios[k] = r;
-    }
     const h = b.handover || {};
     const handover = { kinds: cleanOrder(h.kinds, HO_DEF.kinds), then: cleanOrder(h.then, HO_DEF.then) };
-    await saveSettings({ mcAllocPrio: { ratios, handover, by: me(req), at: new Date().toISOString() }, mcAllocPrioPrev: st.mcAllocPrio || { ratios: {}, handover: HO_DEF } });
-    console.log(`[mccall] 割り振りの優先順位を変えました：割合 ${Object.entries(ratios).map(([k, r]) => `${TODAY_MODES[k].label}${r.join("/")}`).join("・")}／引き継ぎ ${handover.kinds.join(">")}・${handover.then.join(">")} by ${me(req)}`);
+    //   割合（ratios）は 2026-12-10 にやめたので受け取らない。前に保存した値はそのまま持ち越す（戻すときのため）
+    await saveSettings({ mcAllocPrio: { ratios: (st.mcAllocPrio || {}).ratios || {}, handover, by: me(req), at: new Date().toISOString() }, mcAllocPrioPrev: st.mcAllocPrio || { ratios: {}, handover: HO_DEF } });
+    console.log(`[mccall] 割り振りの優先順位を変えました：引き継ぎ ${handover.kinds.join(">")}・${handover.then.join(">")} by ${me(req)}`);
     res.json(allocPrioView(await getSettings().catch(() => ({})), req));
   }));
   //   1つ前に戻す（戻したあとの「1つ前」は、戻す前の中身＝もう一度押すと元に戻る）
@@ -3272,16 +3265,9 @@ export function registerMcCall(app, deps) {
     console.log(`[mccall] 割り振りの優先順位を1つ前に戻しました by ${me(req)}`);
     res.json(allocPrioView(await getSettings().catch(() => ({})), req));
   }));
+  //   選び方を変える（2026-12-10 にやめた）：古い画面から送られても何も変えず、やめたことを伝える
   app.post("/api/mccall/today-mode", adminOnly(async (req, res) => {
-    const b = req.body || {}; const member = String(b.member || "").trim().slice(0, 80), mode = String(b.mode || "");
-    if (!member) return res.status(400).json({ error: "だれの選び方かを選んでください" });
-    if (!TODAY_MODES[mode]) return res.status(400).json({ error: "選び方は 全力でアポ・バランス・コールド育成 のどれかを選んでください" });
-    const map = { ...((await getSettings().catch(() => ({}))).mcTodayMode || {}), [member]: mode };
-    await saveSettings({ mcTodayMode: map });
-    console.log(`[mccall] 今日の選び方：${member} → ${TODAY_MODES[mode].label} by ${me(req)}`);
-    let today = null;
-    if (b.rebuild) { const bm = await balesMain(); if (bm) today = await mcBalesToday(bm.listKey, { col: bm.col, val: member, rebuild: true }).then((t) => ({ n: t.n, exp: t.exp, hold: t.hold, refilled: t.refilled })).catch((e) => ({ error: e.message })); }
-    res.json({ ok: true, member, mode, today });
+    res.status(410).json({ error: "選び方（全力でアポ・バランス・コールド育成）はなくなりました。全員が同じ並び（アポ確率→接続率）で、補充は人の間で交互に配ります。画面を読み込み直してください" });
   }));
   // ---- 今週（移行期間）の切り替え：昨日引き継いだうち、コネクト情報獲得・ジャッジ以外を元に戻す（2026-11-26 福井さん） ----
   //   「今週は BALES から持ってくるリストを精査する週。MOCHICALL で配るのは未割り振り・SF リード・過去失注から。
