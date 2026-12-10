@@ -625,6 +625,9 @@ function fromBadge(x) {
   const mtg = x && x["直近商談"];
   if (mtg && mtg.day) parts.push(`<span class="kc-src-tag mtg" title="この会社は${mtg.kind === "これから商談" ? "これから商談があります" : "直近に商談しています"}（${esc(mtg.day)}）。今日かけるリードには入れていません">${mtg.kind === "これから商談" ? "商談予定" : "商談済み"} ${Number(String(mtg.day).slice(5, 7))}/${Number(String(mtg.day).slice(8, 10))}</span>`);
   if (/ジャッジ|営業フォロー/.test(`${(x && x["ステージ"]) || ""} ${(x && x["最終ステータス"]) || ""}`)) parts.push(`<span class="kc-src-tag nur" title="ジャッジ・営業フォローのリード">ナーチャリング</span>`);
+  // ほかの人へ回るまでの日数（次にかける日を2日過ぎると、出勤しているほかのインサイドが今日の箱でかける。回る1週間前から出す）（2026-12-10 田中さん）
+  const hoLeft = Number(x && x["ほかの人へ"]) || 0;
+  if (hoLeft >= 1) parts.push(`<span class="kc-src-tag" style="${hoLeft <= 2 ? "background:#fdf3e2;color:#9a5b00" : "background:#f1efe8;color:#5f5e5a"}" title="次にかける日を2日過ぎてもかけていないと、出勤しているほかのインサイドがその日だけかけます（担当はあなたのまま）"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>あと${hoLeft}日でほかの人へ</span>`);
   if (x && x["今日の箱"]) parts.push(`<span class="kc-src-tag nur" style="background:#fdf3e2;color:#9a5b00" title="今日だけかけるリード（お休みの人のナーチャリングなど）。担当は元の人のままです">今日だけ</span>`);
   if (src && src !== "要確認") parts.push(`<span class="kc-src-tag ${fr}" title="どこから来たリードか（ソース）">${esc(src)}</span>`);
   const listShown = origin || (multi ? ln : "");
