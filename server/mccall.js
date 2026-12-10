@@ -23,7 +23,7 @@ import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
-import { mcSequenceOptedOut, mcSkippedSql } from "./db.js";
+import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
@@ -3340,6 +3340,42 @@ export function registerMcCall(app, deps) {
   app.post("/api/mccall/nurture-handover/revert", adminOnly(async (req, res) => {
     const r = await handoverRevert(false); console.log(`[mccall] 引き継ぎを戻しました by ${me(req)}`); res.json({ ok: true, ...r });
   }));
+  // はがされた追いかけを、約束した人へ戻す（2026-12-10 福井さん「松村物産が足立の追いかけリストなのに岩浪に割り振られていました。修正してください」）。
+  //   対象：終わっていない BALES のリードで、人が決めた掛け直し（追いかけ）が残っていて、
+  //     ①その約束を決めた記録がいちばん新しい（あとでだれもかけていない）②約束した人と今の担当が違う ③約束のあとで別のリストへ移されている（今日の分の写しで付け替わった形）
+  //   戻すのは担当と、約束したときのリスト（開いていて、同じ会社がまだ入っていないときだけ）。今日の印は外す。架電の記録・約束の時刻は変えない。
+  //   GET＝下見（何も変えない）。POST { expect }＝下見と同じ件数のときだけ戻す（下見のあとに変わった分まで黙って戻さないため）。管理者だけ
+  const PEELED_SQL = `SELECT c.id, c.company, c.assigned_to AS now_to, g.caller AS back_to, c.list_id, g.list_id AS back_list, c.next_at,
+        (bl.id IS NOT NULL AND NOT bl.closed AND NOT EXISTS (SELECT 1 FROM mc_call_leads d WHERE d.list_id = g.list_id AND d.src = c.src AND d.src_key = c.src_key)) AS list_ok
+      FROM mc_call_leads c
+      JOIN LATERAL (SELECT g.caller, g.list_id, g.next_at FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone ORDER BY g.created_at DESC, g.id DESC LIMIT 1) g ON true
+      LEFT JOIN mc_call_lists bl ON bl.id = g.list_id
+      WHERE c.biz = $1 AND c.src = 'bales' AND NOT c.done AND c.dup_of IS NULL AND c.assigned_to IS NOT NULL
+        AND c.next_at IS NOT NULL AND c.next_why = $2 AND g.next_at IS NOT NULL AND abs(extract(epoch FROM c.next_at - g.next_at)) < 60
+        AND g.caller IS NOT NULL AND lower(g.caller) <> lower(c.assigned_to) AND g.list_id IS NOT NULL AND g.list_id <> c.list_id
+        AND c.last_at > now() - interval '30 days' AND (c.locked_by IS NULL OR c.locked_at < now() - interval '10 minutes')
+      ORDER BY c.id`;
+  app.get("/api/mccall/nurture-peeled", adminOnly(async (req, res) => {
+    const rows = (await P().query(PEELED_SQL, [BIZ, WHY_HUMAN])).rows;
+    const names = await nameMap();
+    res.json({ ok: true, n: rows.length, items: rows.map((r) => ({ id: r.id, company: r.company, now: names.get(r.now_to) || r.now_to, back: names.get(String(r.back_to).toLowerCase()) || r.back_to,
+      next_at: r.next_at, list: r.list_id, backList: r.list_ok ? r.back_list : null })) });
+  }));
+  app.post("/api/mccall/nurture-peeled", adminOnly(async (req, res) => {
+    const expect = parseInt((req.body || {}).expect, 10);
+    if (!Number.isInteger(expect)) return res.status(400).json({ error: "先に下見（GET）をして、その件数を expect に入れてください" });
+    const rows = (await P().query(PEELED_SQL, [BIZ, WHY_HUMAN])).rows;
+    if (rows.length !== expect) return res.status(409).json({ error: `下見のあとで件数が変わりました（下見 ${expect}件 → いま ${rows.length}件）。もう一度下見してください`, n: rows.length });
+    let n = 0;
+    for (const r of rows) {
+      const toList = r.list_ok ? r.back_list : r.list_id;
+      const u = await P().query(`UPDATE mc_call_leads SET assigned_to = $2, list_id = $3, talk_label = CASE WHEN list_id = $3 THEN talk_label ELSE NULL END, today_day = NULL, today_ord = NULL
+          WHERE id = $1 AND NOT done AND lower(assigned_to) = lower($4)`, [r.id, String(r.back_to).toLowerCase(), toList, r.now_to]);
+      n += u.rowCount;
+    }
+    console.log(`[mccall] はがされた追いかけを約束した人へ戻しました：${n}件（${rows.map((r) => `${r.company}→${r.back_to}`).slice(0, 20).join("・")}）by ${me(req)}`);
+    res.json({ ok: true, n });
+  }));
 
   // その人の今日の分を MOCHICALL に入れる（担当を付け、today_day に今日の日付）。同じ日の同じ中身なら10分に1回だけ（ほかの人が開いていて移せなかった分を拾い直す）
   const _todaySync = new Map(), NEW_PER_SYNC = Math.max(1, parseInt(process.env.MC_NEW_PER_SYNC, 10) || 150);
@@ -3386,9 +3422,19 @@ export function registerMcCall(app, deps) {
     // 終わったリード（アポ・NG など）と、ほかの人が今開いているリードは動かさない。トークはリストごとなので、移したリードは選び直す
     //   今日の分の並び（today_ord）も一緒に付ける（前の切り出す作り方のときは付けない＝並びは今までどおり）：作ったときの並び（アポ確率→接続率）のまま「かける」が上から出せるように。並びに無い id（重複で別のリードに寄った分）は後ろに付ける
     //   並びは、作ったときの1本の並び（t.order）。無ければ（前の作り方で作った分）主のリスト→足したリストの順
+    //   ナーチャリング（追いかけを含む）でほかの人が MOCHICALL で持っている会社は、この人へ付け替えない（2026-12-10 福井さん
+    //   「松村物産が足立の追いかけリストなのに岩浪に割り振られていた。リストシャッフル時にナーチャリングのものははがさない」）。
+    //   今日の分の作り方（配る・補充）でも外しているが、前に配った分や読み違いがあっても、ここで最後に止める。読めなければ付け替えない側に倒す
+    const heldIds = ids.length ? await P().query(`SELECT c.id FROM mc_call_leads c JOIN mochica_bales_rows r ON c.src_key = r.list_key || '|' || r.row_key
+        WHERE c.id = ANY($1::int[]) AND c.src = 'bales' AND NOT c.done AND c.assigned_to IS NOT NULL AND lower(c.assigned_to) <> lower($2)
+          AND ((c.next_at IS NOT NULL AND c.next_why = $3) OR ${mcNurtureSql("r.")})`, [[...new Set(ids)], u, WHY_HUMAN])
+      .then((x) => new Set(x.rows.map((r) => r.id))).catch((e) => { console.warn("[mccall] ナーチャリングの持ち主を読めませんでした（ほかの人の担当の会社は付け替えません）", e.message); return null; }) : new Set();
+    const held = heldIds || new Set((await P().query(`SELECT id FROM mc_call_leads WHERE id = ANY($1::int[]) AND assigned_to IS NOT NULL AND lower(assigned_to) <> lower($2)`, [[...new Set(ids)], u])).rows.map((r) => r.id));
+    if (held.size) console.log(`[mccall] 今日かけるリスト ${u}（${owner}）：ほかの人が持っているナーチャリング・追いかけ ${held.size}件は付け替えませんでした`);
     const ordIds = [], seenO = new Set();
     for (const sk of [...(Array.isArray(t.order) ? t.order : []), ...sks]) { const id = found.get(sk); if (id && !seenO.has(id)) { seenO.add(id); ordIds.push(id); } }
     for (const id of new Set(ids)) if (!seenO.has(id)) { seenO.add(id); ordIds.push(id); }
+    if (held.size) for (let i = ordIds.length - 1; i >= 0; i--) if (held.has(ordIds[i])) ordIds.splice(i, 1);
     const mv = ordIds.length ? await P().query(`UPDATE mc_call_leads c SET talk_label = CASE WHEN c.list_id = $2 THEN c.talk_label ELSE NULL END, list_id=$2, assigned_to=$3, today_day=$4, today_ord=${TODAY_CUT ? "NULL" : "u.o::int - 1"}
       FROM unnest($1::int[]) WITH ORDINALITY AS u(id, o)
       WHERE c.id = u.id AND NOT c.done AND c.dup_of IS NULL AND (c.locked_by IS NULL OR c.locked_by=$3 OR c.locked_at < now() - interval '10 minutes') AND ${NOT_IN_CM("c.list_id")}`, [ordIds, tid, u, day]) : { rowCount: 0 };

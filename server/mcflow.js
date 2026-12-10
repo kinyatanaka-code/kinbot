@@ -15,7 +15,7 @@
 import crypto from "node:crypto";
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, HOLD_N, HOLD_ENFORCE, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
-  TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset } from "./db.js";
+  TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
 import { segOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
 import { assignedName, resolveOwner } from "./mcmodel_owner.js";
@@ -274,7 +274,7 @@ export async function rowsNow(pairs, { when = null } = {}) {   // 試験で重�
     out.push(...(await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name, r.assign_email, r.apo_p, r.data->>'companyName' AS cn, r.data->>'会社名' AS cn2, r.sf->'lead'->>'id' AS lid,
         (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band,
         r.data->>'lastCalledAt' AS lca, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS ls, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS hot, (${BALES_PL.replace(/sf->/g, "r.sf->")}) AS pl,
-        ${mcCol}
+        ${mcCol}, ${mcNurHeldSql("r.")} AS nh
       FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
       LEFT JOIN mc_flow_rows f ON f.list_key = r.list_key AND f.row_key = r.row_key ${mcJoin}
       WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b)) AND r.dup_of IS NULL`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows);
@@ -463,6 +463,8 @@ export function registerMcFlow(app, deps) {
     for (const r of rows) {
       const asg = assignedName(r.assign_name);
       if (asg || r.hof) { skip.assigned++; continue; }
+      //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は配らない（2026-12-10 福井さん「リストシャッフル時にナーチャリングのものははがさない」）
+      if (r.nh) { skip.nurture = (skip.nurture || 0) + 1; continue; }
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
       const lastAt = Math.max(Date.parse(r.lca || "") || 0, r.mla ? new Date(r.mla).getTime() : 0);
       if (recentFrom && lastAt >= recentFrom) {
@@ -516,7 +518,7 @@ export function registerMcFlow(app, deps) {
     if (!pl) return res.status(409).json({ error: "下見が古くなったか、もう確定しています。もう一度「下見」してから確定してください" });
     _plans.delete(token);
     const now = await rowsNow(pl.plan.map((x) => [x.l, x.k]));
-    const freeNow = new Set(now.filter((r) => !assignedName(r.assign_name) && !r.hof).map((r) => `${r.l}\t${r.k}`));
+    const freeNow = new Set(now.filter((r) => !assignedName(r.assign_name) && !r.hof && !r.nh).map((r) => `${r.l}\t${r.k}`));
     const items = pl.plan.filter((x) => freeNow.has(`${x.l}\t${x.k}`));
     const byTo = new Map(); for (const x of items) { const a = byTo.get(x.to) || { email: x.email, items: [] }; a.items.push(x); byTo.set(x.to, a); }
     const per = [], notified = {};
@@ -602,16 +604,21 @@ export function registerMcFlow(app, deps) {
     const rows = await rowsNow(pairs);
     const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null);
     if (!idx) throw Object.assign(new Error("リードの所有者を読めませんでした。ほかの人の会社を入れないよう、いまは入れられません。少し待ってからもう一度下見してください"), { code: 503 });
-    const skip = { notCallable: 0, missing: Math.max(0, pairs.length - rows.length) };
+    const skip = { notCallable: 0, nurture: 0, missing: Math.max(0, pairs.length - rows.length) };
+    const byMail = new Map(people.map((p) => [String(p.email || "").toLowerCase(), p]));
     const byName = new Map(people.map((p) => [fold(p.owner), p]));
     const own = new Map(people.map((p) => [p.owner, []])), free = [], others = new Map();
     for (const r of rows) {
       if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
+      //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は、その人のまま（2026-12-10 福井さん）。
+      //   持っている人が選んだ人の中にいれば、その人の分として入れる。いなければ入れない（ほかの人へはがさない）
+      const nh = r.nh ? byMail.get(String(r.nh)) : null;
+      if (r.nh && !nh) { skip.nurture++; continue; }
       //   pa・ph＝下見のときの kinbot の担当・渡した印（確定の直前に、下見のあとで変わっていないかを見るため）
       const x = { l: r.l, k: r.k, p: r.apo_p != null ? Number(r.apo_p) : null, icp: r.icp != null ? Number(r.icp) : null,
         pa: assignedName(r.assign_name), ph: r.hof || "" };
       const o = ownerOf(r, idx);
-      const p = o && o !== "?" ? byName.get(fold(o)) : null;
+      const p = nh || (o && o !== "?" ? byName.get(fold(o)) : null);
       if (p) { own.get(p.owner).push(x); continue; }
       if (o) { const w = o === "?" ? "（複数の人）" : o; x.from = o === "?" ? "" : o; others.set(w, (others.get(w) || 0) + 1); }
       free.push(x);
@@ -648,7 +655,7 @@ export function registerMcFlow(app, deps) {
     if (!bm) return res.status(400).json({ error: "リスト管理の主のリストを読めませんでした。少し待ってから、もう一度下見してください" });
     const gv = pl.plan.filter((x) => !x.owned);
     const now = new Map((await rowsNow(gv.map((x) => [x.l, x.k]))).map((r) => [`${r.l}\t${r.k}`, r]));
-    const same = (x) => { const r = now.get(`${x.l}\t${x.k}`); return !!r && assignedName(r.assign_name) === x.pa && (r.hof || "") === x.ph; };
+    const same = (x) => { const r = now.get(`${x.l}\t${x.k}`); return !!r && !r.nh && assignedName(r.assign_name) === x.pa && (r.hof || "") === x.ph; };
     const items = [...pl.plan.filter((x) => x.owned), ...gv.filter(same)];
     const byTo = new Map();
     for (const x of items) { const a = byTo.get(x.member) || { email: x.email, own: 0, give: [] }; if (x.owned) a.own++; else a.give.push({ l: x.l, k: x.k }); byTo.set(x.member, a); }

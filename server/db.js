@@ -13734,6 +13734,17 @@ async function mcSkippedKeys(keys) {
 }
 //   追いかけリスト＝BALES 側（今日かけるリストに入れてよい行だけ）か MOCHICALL 側のどちらか
 const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bCanCall().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
+// ナーチャリングの決まり（2026-12-10 福井さん「ナーチャリング定義に追いかけリストも追加」）：
+//   ステージ・結果のナーチャリング（T_NUR：ジャッジ・コネクト情報・営業フォロー・資料送付）か、追いかけリスト（followListSql）に入る会社。
+//   p は BALES の行の表の名前（"r." など）
+export const mcNurtureSql = (p) => `(${T_NUR.replace(/(?<![.\w])data->>/g, `${p}data->>`)} OR ${followListSql(p)})`;
+//   ナーチャリングの会社を MOCHICALL でだれかが担当していれば、その人のメール（小文字）。いなければ NULL。
+//   リストを配り直すとき（配る・グループで入れる・補充・今日の分の写し）は、この会社をその人からはがさない
+//   （2026-12-10 福井さん「松村物産が足立の追いかけリストなのに岩浪に割り振られていた。リストシャッフル時にナーチャリングのものははがさない」）。
+//   MOCHICALL の掛け直しの約束（追いかけ）は、BALES の行を読む前に見る（軽いものから先に）
+export const mcNurHeldSql = (p) => `(SELECT lower(k.assigned_to) FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
+  WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key AND NOT k.done AND k.assigned_to IS NOT NULL
+    AND ((k.next_at IS NOT NULL AND k.next_why = '${MC_WHY_HUMAN}') OR ${mcNurtureSql(p)}) LIMIT 1)`;
 // アポ率（2026-11-23 田中さん「それぞれのリストのアポ率も」）：アポ＝最終架電結果がアポ獲得のリードだけ（立ち上げ済み＝コンバートは数えない：2026-11-23 田中さん）。
 //   分母＝架電したリード（最終架電結果があるもの）。未架電は入れない
 const BAPO = `(COALESCE(r.data->>'callResult','') ~ 'アポ獲得')`;
@@ -14883,11 +14894,13 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   管理者が担当を全部外した人（mcHoldStop）には補充しない（2026-12-01）
   const stopped = Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val);
   if (need > 0 && others && !dry && !stopped) {
+    //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社も補充に入れない（2026-12-10 福井さん「ナーチャリングのものははがさない」。mcNurHeldSql）
     //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
     const raw0 = (await pool.query(`SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
           (r.list_key = $1 AND ${own} = '')
-          OR (l.src = 'sf' AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key)))`,
+          OR (l.src = 'sf' AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key)))
+        AND ${mcNurHeldSql("r.")} IS NULL`,
       [listKey, run_at, col]).catch((e) => { console.warn("[mcToday] 補充の候補を読めませんでした", e.message); return { rows: [] }; })).rows.filter((x) => !others(x));
     //   補充の候補からも MQL で外れる会社を外す（配らない＝担当も付けない）（2026-11-27）
     const out0 = gate && raw0.length ? await mcBalesMqlOut(raw0).catch((e) => { console.warn("[mcToday] 補充の候補の MQL を判定できませんでした（外さずに配ります）", e.message); return new Map(); }) : new Map();
