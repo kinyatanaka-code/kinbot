@@ -164,6 +164,25 @@ await t("リストの種類の割合（mix）：人ごとのコールの内訳",
 await t("接続率の差は30本以上かけた人だけで見る（森は20本なので入れない）", async () => {
   assert.equal(j.gap.n, 1); assert.ok(Math.abs(j.gap.max - 2 / 30) < 1e-9);
 });
+// 期間を区切る（2026-12-10 福井さん「期間を区切って分析できるように」）
+const jd = (n) => new Date(Date.now() + 9 * 3600e3 - n * 864e5).toISOString().slice(0, 10);   // n日前の日本の日付
+const anaR = (f, to) => call(A, "GET", `/api/mccall/listana?from=${f}&to=${to}&fresh=1&wait=1`);
+await t("期間：3日前〜今日は、4日前の大沢の15本を数えない（森20・大沢15）", async () => {
+  const r = await anaR(jd(3), jd(0)); assert.equal(r.from, jd(3)); assert.equal(r.days, 4);
+  assert.deepEqual(Object.fromEntries(r.members.map((m) => [m.who, m.calls])), { [MORI.email]: 20, [OSAWA.email]: 15 });
+});
+await t("期間：4日前の1日だけ／120〜90日前は100日前の1本だけ", async () => {
+  const r = await anaR(jd(4), jd(4)); assert.equal(r.tot.calls, 15); assert.equal(r.days, 1);
+  const o = await anaR(jd(120), jd(90)); assert.equal(o.tot.calls, 1); assert.equal(o.tot.apo, 1);
+});
+await t("期間：期間なしは今までどおり直近90日（期間ごとに別々に覚えている）", async () => {
+  const r = await call(A, "GET", "/api/mccall/listana"); assert.equal(r.tot.calls, 50); assert.equal(r.days, 90); assert.equal(r.to, jd(0));
+});
+await t("期間：読めない日付・逆さま・1年を超える期間は 400 で理由を返す", async () => {
+  await assert.rejects(() => call(A, "GET", "/api/mccall/listana?from=2026-02-30&to=2026-03-01"), /400|読めません/);
+  await assert.rejects(() => call(A, "GET", `/api/mccall/listana?from=${jd(1)}&to=${jd(5)}`), /400|後になって/);
+  await assert.rejects(() => call(A, "GET", `/api/mccall/listana?from=${jd(400)}&to=${jd(0)}`), /400|長すぎ/);
+});
 await t("管理者でない人は見られない", async () => {
   await assert.rejects(() => call(MORI.email, "GET", "/api/mccall/listana"), /40[13]/);
 });

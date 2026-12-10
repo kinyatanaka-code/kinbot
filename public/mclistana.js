@@ -1,7 +1,7 @@
 // リスト管理の「リスト分析」タブ（2026-12-09 福井さん：リスト管理へのフィードバック）。
 //   「担当接続に差が出すぎている。その中身が知りたい」「各メンバーはこういうところにかけた、その結果○○だった」
 //   「セールスフォースのダッシュボードを参考に、円グラフや図解で直感的に」「説明文じゃなく図で」。
-//   数えるのはサーバー（server/mclistana.js・直近90日の MOCHICALL の記録・管理者だけ）。図は SVG と CSS だけで描く（ライブラリを足さない）。
+//   数えるのはサーバー（server/mclistana.js・MOCHICALL の記録・管理者だけ）。期間は上のボタンか日付で選ぶ（はじめは直近90日・1年まで）。図は SVG と CSS だけで描く（ライブラリを足さない）。
 //   上から：数字のタイル → 担当接続率の差（メンバーの横棒）→ お断り理由（ドーナツ）→ 属性を選んで「どこにかけて・どうだったか」（属性ごとの率・メンバーごとのかけ先の割合・メンバー×属性の接続率の表）
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -16,6 +16,32 @@
   const colOf = (items) => { let i = 0; const m = new Map(); for (const it of items) m.set(it.v, it.v === "不明" || it.v === "分からない" ? UNK : PAL[i++ % PAL.length]); return m; };
   let dimK = "list", data = null;
   try { dimK = localStorage.getItem("kb_lana_dim") || "list"; } catch {}
+  // 期間（2026-12-10 福井さん「期間を区切って分析できるように」）。よく使う区切りはボタン、それ以外は日付を2つ選ぶ。
+  //   選んだ期間は人ごとのブラウザに覚え、次に開いたときも同じ期間で出す
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const PRESETS = [
+    { k: "d7", label: "直近7日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 6)), ymd(t)] },
+    { k: "d30", label: "直近30日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 29)), ymd(t)] },
+    { k: "d90", label: "直近90日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 89)), ymd(t)] },
+    { k: "tm", label: "今月", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)] },
+    { k: "lm", label: "先月", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))] },
+  ];
+  let per = { k: "d90" };
+  try { const s = JSON.parse(localStorage.getItem("kb_lana_per") || "null"); if (s && (PRESETS.some((p) => p.k === s.k) || (s.k === "custom" && s.from && s.to))) per = s; } catch {}
+  const range = () => { if (per.k === "custom") return [per.from, per.to]; return (PRESETS.find((p) => p.k === per.k) || PRESETS[2]).r(new Date()); };
+  const setPer = (p, el) => { per = p; try { localStorage.setItem("kb_lana_per", JSON.stringify(per)); } catch {} data = null; load(el, false); };
+  const md = (s) => { const [, m, d] = String(s).split("-"); return `${Number(m)}/${Number(d)}`; };
+  function perBar() {
+    const [f, t] = range();
+    return `<div class="la-per"><div class="la-chips" role="tablist" aria-label="期間">${PRESETS.map((p) => `<button type="button" role="tab" data-lper="${p.k}" class="${per.k === p.k ? "on" : ""}">${p.label}</button>`).join("")}</div>
+      <span class="la-pd${per.k === "custom" ? " on" : ""}"><input type="date" data-lf value="${esc(f)}" max="${ymd(new Date())}" aria-label="開始日"><span>〜</span><input type="date" data-lt value="${esc(t)}" max="${ymd(new Date())}" aria-label="終了日"><button type="button" class="mt-btn ghost" data-lgo title="選んだ日付の期間で数えます（1年まで）">この期間で見る</button></span></div>`;
+  }
+  function bindPer(el) {
+    el.querySelectorAll("[data-lper]").forEach((b) => b.addEventListener("click", () => setPer({ k: b.dataset.lper }, el)));
+    const go = el.querySelector("[data-lgo]");
+    if (go) go.onclick = () => { const f = el.querySelector("[data-lf]").value, t = el.querySelector("[data-lt]").value;
+      if (!f || !t) return; setPer({ k: "custom", from: f <= t ? f : t, to: f <= t ? t : f }, el); };
+  }
 
   // ドーナツ（お断り理由）。中央に合計
   function donut(items, total) {
@@ -73,7 +99,8 @@
     const cm = colOf(dm.items);
     const t = d.tot;
     el.innerHTML = `<div class="la">
-      <div class="la-head"><span class="mc-note">直近${d.days}日・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-lrel title="いまの記録で数え直します（30分ごとに自動で数え直しています）">${RELOAD}数え直す</button></div>
+      ${perBar()}
+      <div class="la-head"><span class="mc-note">${esc(md(d.from))}〜${esc(md(d.to))}（${nf(d.days)}日）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-lrel title="いまの記録で数え直します（30分ごとに自動で数え直しています）">${RELOAD}数え直す</button></div>
       <div class="la-kpis">
         <div class="la-k"><span>コール</span><b>${nf(t.calls)}</b></div>
         <div class="la-k cn"><span>接続率</span><b>${pc(t.conn, t.calls)}</b><small>${nf(t.conn)}</small></div>
@@ -89,20 +116,27 @@
           <div><h5>メンバーごとのかけ先の割合</h5>${mixBars(d, dm, cm)}<div class="la-leg2">${dm.items.map((x) => `<span><i style="background:${cm.get(x.v)}"></i>${esc(x.v)}</span>`).join("")}</div></div></div>
         <h5>メンバー × ${esc(dm.label)}：接続率</h5>${heat(d, dm)}</section></div>`;
     el.querySelector("[data-lrel]").onclick = () => load(el, true);
+    bindPer(el);
     el.querySelectorAll("[data-ldim]").forEach((b) => b.addEventListener("click", () => { dimK = b.dataset.ldim; try { localStorage.setItem("kb_lana_dim", dimK); } catch {} draw(el); }));
   }
 
+  // 期間を続けて切り替えたとき、前の期間の答えがあとから届いて上書きしないように、いちばん新しい頼みだけを描く
+  let seq = 0;
   async function load(el, fresh) {
-    if (!data || fresh) el.innerHTML = '<div class="mc-note">数えています…（直近90日の記録を会社の属性と突き合わせています。はじめは少し時間がかかります）</div>';
+    const my = ++seq, [f, t] = range();
+    const msg = (h) => { el.innerHTML = `<div class="la">${perBar()}${h}</div>`; bindPer(el); };
+    if (!data || fresh) msg(`<div class="mc-note">数えています…（${esc(md(f))}〜${esc(md(t))} の記録を会社の属性と突き合わせています。はじめて見る期間は少し時間がかかります）</div>`);
+    const q = `from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
     try {
-      let j = await api(`/api/mccall/listana${fresh ? "?fresh=1&wait=1" : ""}`);
-      if (j.state === "counting") j = await api("/api/mccall/listana?wait=1");   // まだ数えていないときは、数え終わるまで1回だけ待つ（何度も聞き直さない）
-      if (!el.isConnected) return;
-      if (!j.tot) { el.innerHTML = `<div class="mc-note">数えられませんでした：${esc(j.error || "もう一度開いてください")}。少し待って「数え直す」を押してください。</div>`; return; }
+      let j = await api(`/api/mccall/listana?${q}${fresh ? "&fresh=1&wait=1" : ""}`);
+      if (j.state === "counting") j = await api(`/api/mccall/listana?${q}&wait=1`);   // まだ数えていないときは、数え終わるまで1回だけ待つ（何度も聞き直さない）
+      if (!el.isConnected || my !== seq) return;
+      if (!j.tot) { msg(`<div class="mc-note">数えられませんでした：${esc(j.error || "もう一度開いてください")}。少し待って「数え直す」を押してください。</div>`); return; }
       data = j; draw(el);
     } catch (e) {
-      el.innerHTML = e.status === 403 ? '<div class="mc-note">リスト分析は、メンバー全員の数字が並ぶので管理者だけが見られます。</div>'
-        : `<div class="mc-note">読み込めませんでした：${esc(e.message)}。ページを読み直してください。</div>`;
+      if (my !== seq) return;
+      if (e.status === 403) { el.innerHTML = '<div class="mc-note">リスト分析は、メンバー全員の数字が並ぶので管理者だけが見られます。</div>'; return; }
+      msg(e.status === 400 ? `<div class="mc-note">${esc(e.message)}</div>` : `<div class="mc-note">読み込めませんでした：${esc(e.message)}。ページを読み直してください。</div>`);
     }
   }
   window.mcListAna = { render: (el) => { if (data) draw(el); load(el, false); } };

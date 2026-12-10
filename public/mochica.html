@@ -367,6 +367,9 @@
   /* リスト分析（public/mclistana.js・2026-12-09 福井さん「SF のダッシュボードのように、円グラフや図解で直感的に」） */
   .la{display:flex;flex-direction:column;gap:10px;margin-top:10px;} .la-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
   .la-head .mt-btn{display:inline-flex;align-items:center;gap:5px;}
+  /* 期間（2026-12-10 福井さん「期間を区切って分析」）：よく使う区切りのボタンと、日付2つ */
+  .la-per{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;}
+  .la-pd{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#5C7377;} .la-pd input{height:30px;border:1px solid #CFE6E9;border-radius:8px;padding:0 8px;font:inherit;font-size:12.5px;color:#0F3D44;background:#fff;} .la-pd.on input{border-color:#1d9e75;background:#F1FAF6;} .la-pd .mt-btn{height:30px;}
   .la-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;}
   .la-k{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:1px;} .la-k span{font-size:11px;font-weight:800;color:#5C7377;} .la-k b{font-size:22px;color:#0F3D44;line-height:1.2;} .la-k small{font-size:11px;color:#5C7377;}
   .la-k.cn b{color:#0B6E78;} .la-k.ca b{color:#1d9e75;} .la-k.rj b{color:#B45309;}
@@ -632,7 +635,7 @@
   <script src="/mcflow.js?v=20261209alloc3"></script>
   <script src="/mccuts.js?v=20261207a"></script>
   <script src="/mctodayana.js?v=20261207ta"></script>
-  <script src="/mclistana.js?v=20261209la"></script>
+  <script src="/mclistana.js?v=20261210lp"></script>
   <script src="/mcmylist.js?v=20261209alloc2"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->

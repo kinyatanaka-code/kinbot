@@ -23,7 +23,25 @@ import { empBand, EMP_BANDS } from "./mcmodel_band.js";
 
 const P = () => dbPool();
 export const LISTANA_DAYS = 90;
+// 期間を区切る（2026-12-10 福井さん「リスト分析の画面で期間を区切って分析できるように」）。
+//   長すぎると1回の集計が重くなるので、1年（366日）まで。日付は日本時間の「その日の0時〜最後の日の24時」で数える。
+export const LISTANA_MAX_DAYS = 366;
 const KEEP_MS = 30 * 60 * 1000;
+const MEMO_MAX = 8;   // 覚えておく期間の数（いろいろな期間を開いても、メモリを食いすぎないように古いものから捨てる）
+const ymdJst = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+const dayMs = (ymd) => Date.parse(`${ymd}T00:00:00+09:00`);
+// 画面から来た from/to を確かめる。無いときは「今日までの直近90日」。おかしな値は理由を返す（画面にそのまま出す）
+export function listanaRange(from, to, now = Date.now()) {
+  const re = /^\d{4}-\d{2}-\d{2}$/, today = ymdJst(now);
+  if (!from && !to) return { from: ymdJst(now - (LISTANA_DAYS - 1) * 864e5), to: today, days: LISTANA_DAYS };
+  if (!re.test(from || "") || !re.test(to || "") || Number.isNaN(dayMs(from)) || Number.isNaN(dayMs(to)) || ymdJst(dayMs(from)) !== from || ymdJst(dayMs(to)) !== to)
+    return { error: "期間の日付が読めません。開始日と終了日を選び直してください。" };
+  if (to > today) to = today;
+  if (from > to) return { error: "開始日が終了日より後になっています。日付を入れ替えてください。" };
+  const days = Math.round((dayMs(to) - dayMs(from)) / 864e5) + 1;
+  if (days > LISTANA_MAX_DAYS) return { error: `期間が長すぎます（${days}日）。重くなるので${LISTANA_MAX_DAYS}日までにしてください。` };
+  return { from, to, days };
+}
 // 見る属性（順に画面へ並べる）。k は切り口の k（emp だけはここで作る）
 export const LISTANA_DIMS = [
   { k: "list", label: "リストの種類" },
@@ -87,11 +105,11 @@ export async function summarize({ rows, attrs, days = new Map(), reasons = [], n
 }
 
 // ───── DB から読む ─────
-async function compute(days = LISTANA_DAYS, nameMap = async () => new Map()) {
-  const since = new Date(Date.now() - days * 864e5);
+async function compute(rg, nameMap = async () => new Map()) {
+  const since = new Date(dayMs(rg.from)), until = new Date(dayMs(rg.to) + 864e5);
   const defs = new Map(cutDefsAll().map((c) => [c.k, c]));
   const cols = LISTANA_DIMS.filter((d) => d.k !== "emp" && defs.get(d.k) && !defs.get(d.k).multi).map((d) => `(${defs.get(d.k).sql}) AS "${d.k}"`);
-  const W = `NOT g.undone AND g.biz = 'MOCHICA' AND g.created_at >= $1 AND g.lead_id IS NOT NULL`;
+  const W = `NOT g.undone AND g.biz = 'MOCHICA' AND g.created_at >= $1 AND g.created_at < $2 AND g.lead_id IS NOT NULL`;
   await cutsSlot.wait();
   const cx = await P().connect();
   let rows, at, dz, rz;
@@ -100,9 +118,9 @@ async function compute(days = LISTANA_DAYS, nameMap = async () => new Map()) {
     rows = (await cx.query(`SELECT g.lead_id AS lead, lower(g.caller) AS who, count(*)::int AS calls,
         count(*) FILTER (WHERE g.reach = 'person')::int AS conn, count(*) FILTER (WHERE g.outcome = 'apo')::int AS apo,
         count(*) FILTER (WHERE g.outcome = 'reject')::int AS rej
-      FROM mc_call_logs g WHERE ${W} GROUP BY 1, 2`, [since])).rows;
-    dz = (await cx.query(`SELECT lower(g.caller) AS who, count(DISTINCT (g.created_at AT TIME ZONE 'Asia/Tokyo')::date)::int AS d FROM mc_call_logs g WHERE ${W} GROUP BY 1`, [since])).rows;
-    rz = (await cx.query(`SELECT lower(g.caller) AS who, NULLIF(g.reason, '') AS k, count(*)::int AS n FROM mc_call_logs g WHERE ${W} AND g.outcome = 'reject' GROUP BY 1, 2`, [since])).rows;
+      FROM mc_call_logs g WHERE ${W} GROUP BY 1, 2`, [since, until])).rows;
+    dz = (await cx.query(`SELECT lower(g.caller) AS who, count(DISTINCT (g.created_at AT TIME ZONE 'Asia/Tokyo')::date)::int AS d FROM mc_call_logs g WHERE ${W} GROUP BY 1`, [since, until])).rows;
+    rz = (await cx.query(`SELECT lower(g.caller) AS who, NULLIF(g.reason, '') AS k, count(*)::int AS n FROM mc_call_logs g WHERE ${W} AND g.outcome = 'reject' GROUP BY 1, 2`, [since, until])).rows;
     const ids = [...new Set(rows.map((r) => r.lead))];
     at = ids.length ? (await cx.query(`SELECT c.id, (${EMP_SRC}) AS emp_t${cols.length ? ", " + cols.join(", ") : ""} FROM mc_call_leads c WHERE c.id = ANY($1::int[])`, [ids])).rows : [];
     await cx.query("COMMIT");
@@ -110,28 +128,41 @@ async function compute(days = LISTANA_DAYS, nameMap = async () => new Map()) {
   const attrs = new Map(at.map((r) => [r.id, { ...r, emp: r.emp_t ? empBand(r.emp_t) || UNKNOWN : UNKNOWN }]));
   const orders = { emp: EMP_BANDS }; for (const d of LISTANA_DIMS) { const c = defs.get(d.k); if (c && c.order) orders[d.k] = c.order; }
   const names = await nameMap().catch(() => new Map());
-  return { days, since: since.toISOString(), ...(await summarize({ rows, attrs, days: new Map(dz.map((r) => [r.who, r.d])), reasons: rz, names, orders })) };
+  return { days: rg.days, from: rg.from, to: rg.to, since: since.toISOString(), ...(await summarize({ rows, attrs, days: new Map(dz.map((r) => [r.who, r.d])), reasons: rz, names, orders })) };
 }
 
-const _memo = { at: 0, v: null, err: "", run: null };
-function kick(nameMap) {
-  if (_memo.run) return _memo.run;
-  const t0 = Date.now();
-  _memo.run = compute(LISTANA_DAYS, nameMap)
-    .then((v) => { _memo.v = v; _memo.at = Date.now(); _memo.err = ""; console.log(`[mclistana] リスト分析を数えました ${Date.now() - t0}ms（記録の組 ${v.tot.leads}件）`); })
-    .catch((e) => { _memo.err = e.message; console.error("[mclistana] リスト分析を数えられませんでした", e.message); })
-    .finally(() => { _memo.run = null; });
-  return _memo.run;
+// 期間（from_to）ごとに覚える。同じ期間を何人が開いても数えるのは1回
+const _memos = new Map();
+function memoOf(rg) {
+  const key = `${rg.from}_${rg.to}`;
+  let m = _memos.get(key);
+  if (!m) {
+    _memos.set(key, (m = { at: 0, v: null, err: "", run: null }));
+    for (const [k, x] of _memos) { if (_memos.size <= MEMO_MAX) break; if (!x.run && k !== key) _memos.delete(k); }
+  }
+  return m;
 }
-export const listanaReset = () => { _memo.at = 0; _memo.v = null; _memo.err = ""; };
+function kick(m, rg, nameMap) {
+  if (m.run) return m.run;
+  const t0 = Date.now();
+  m.run = compute(rg, nameMap)
+    .then((v) => { m.v = v; m.at = Date.now(); m.err = ""; console.log(`[mclistana] リスト分析を数えました ${rg.from}〜${rg.to} ${Date.now() - t0}ms（記録の組 ${v.tot.leads}件）`); })
+    .catch((e) => { m.err = e.message; console.error("[mclistana] リスト分析を数えられませんでした", e.message); })
+    .finally(() => { m.run = null; });
+  return m.run;
+}
+export const listanaReset = () => { _memos.clear(); };
 
 export function registerMcListAna(app, { adminOnly, nameMap }) {
   // 管理者だけ（ほかの人の数字が並ぶため。レポートの「全員」と同じ扱い）
   app.get("/api/mccall/listana", adminOnly(async (req, res) => {
+    const rg = listanaRange(String(req.query.from || ""), String(req.query.to || ""));
+    if (rg.error) return res.status(400).json({ ok: false, error: rg.error });
+    const m = memoOf(rg);
     const fresh = req.query.fresh === "1";
-    const old = !_memo.v || Date.now() - _memo.at > KEEP_MS;
-    if (fresh || old) { const p = kick(nameMap); if (req.query.wait === "1") await p; }
-    if (!_memo.v) return res.json({ ok: true, state: _memo.err && !_memo.run ? "error" : "counting", error: _memo.err || "" });
-    res.json({ ok: true, state: _memo.run ? "refreshing" : "ready", at: new Date(_memo.at).toISOString(), ..._memo.v });
+    const old = !m.v || Date.now() - m.at > KEEP_MS;
+    if (fresh || old) { const p = kick(m, rg, nameMap); if (req.query.wait === "1") await p; }
+    if (!m.v) return res.json({ ok: true, state: m.err && !m.run ? "error" : "counting", error: m.err || "", from: rg.from, to: rg.to, days: rg.days });
+    res.json({ ok: true, state: m.run ? "refreshing" : "ready", at: new Date(m.at).toISOString(), ...m.v });
   }));
 }
