@@ -3854,7 +3854,7 @@ if ($("lsCsvOut")) $("lsCsvOut").addEventListener("click", () => {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv" }));
   a.download = `kinXs_ユーザー一覧_${new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
-// スプレッドシートに書き出す：中身は CSV と同じ。押した人の Google ドライブの同じシートを上書きする（2026-12-10 田中さん）
+// スプレッドシートに書き出す：企業情報（SFID・電話・担当者・メール・受注日・更新月など）を、押した人の Google ドライブの同じシートに上書きする（2026-12-10 田中さん）
 if ($("lsSheetOut")) $("lsSheetOut").addEventListener("click", async () => {
   const items = window.__lsShown || [];
   if (!items.length) { alert("書き出す会社がありません"); return; }
@@ -3863,8 +3863,8 @@ if ($("lsSheetOut")) $("lsSheetOut").addEventListener("click", async () => {
   const win = window.open("", "_blank");
   btn.disabled = true; btn.lastChild.nodeValue = `書き出しています…（${items.length}社）`;
   try {
-    const csv = [kxCsvLine(KX_CSV_COLS.map((c) => c[0])), ...items.map((x) => kxCsvLine(KX_CSV_COLS.map((c) => c[1](x))))].join("\r\n");
-    const r = await fetch("/api/kinxs/sheet-export", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ csv }) });
+    //   中身（企業情報：電話・担当者・メールなど）はサーバーで作る。ここからは、いま表示している会社の ID だけを送る
+    const r = await fetch("/api/kinxs/sheet-export", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: items.map((x) => x.id) }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.link) throw new Error(d.error || "書き出せませんでした");
     if (win) win.location.href = d.link; else window.open(d.link, "_blank");
