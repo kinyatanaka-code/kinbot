@@ -34,7 +34,7 @@ const DAY = 86400e3;
 import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
 const fold = (s) => String(s || "").replace(/[\s　]+/g, "");
-const jst = (t) => new Date(t + 9 * 3600e3);
+import { jstShift as jst } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const ymNum = (s) => { const m = String(s || "").match(/(\d{4})[-/年](\d{1,2})/); return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null; };
 
 let _init = null;

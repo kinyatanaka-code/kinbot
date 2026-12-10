@@ -230,7 +230,7 @@ export function intentForLead(lead, { hits = new Map(), seen = new Set(), now = 
 const DAILY = Math.max(0, parseInt(process.env.MCCALL_INTENT_DAILY || "300", 10) || 0);
 const CONC = Math.max(1, Math.min(4, parseInt(process.env.MCCALL_INTENT_CONC || "2", 10) || 2));
 export const sweepOn = () => process.env.MCCALL_INTENT_SWEEP !== "0" && DAILY > 0;
-const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const JST_TODAY = `((now() AT TIME ZONE 'Asia/Tokyo')::date::timestamp AT TIME ZONE 'Asia/Tokyo')`;
 let _q = [], _qAt = 0, _day = "", _count = 0, _running = 0, _last = null;
 const _busy = new Set(), _touched = new Set();

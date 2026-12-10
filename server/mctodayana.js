@@ -13,7 +13,7 @@ const P = () => dbPool();
 const SKIP = new Set(["lastResult", "last", "followup"]);
 const STAGE_NONE = "取り込み時のステージなし";
 const OVERRIDE = { stage: `COALESCE(NULLIF(c.seg->>'stage',''), '${STAGE_NONE}')` };
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const nextDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400e3).toISOString().slice(0, 10);
 export const anaDefs = () => cutDefs().filter((c) => !SKIP.has(c.k)).map((c) => (OVERRIDE[c.k] ? { ...c, sql: OVERRIDE[c.k], order: null } : c));
 

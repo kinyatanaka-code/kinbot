@@ -177,7 +177,7 @@ export function runApo(P, why = "") {
 }
 
 // 毎晩3時台に1回。起動してから学んだものが1つも無ければ、3分後に1回（初めて本番に出した日から確率が出るように）
-const jstNow = () => new Date(Date.now() + 9 * 3600e3);
+import { jstShift as jstNow } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 export function startApo(P, deps = {}) {
   C = { P, ...deps };
   const tick = async (why) => {

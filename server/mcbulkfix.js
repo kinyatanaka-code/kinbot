@@ -36,7 +36,7 @@ const PREVIEW_LIFE_MIN = 60;
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const isSfLead = (v) => /^00Q[0-9A-Za-z]{12,15}$/.test(String(v || ""));
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // 直せる項目。kind：seg＝リードソース／owner＝担当／stage＝ステージ／ask＝埋める作業と同じ項目（mcfill.js の ASK）
 export const FIELDS = [

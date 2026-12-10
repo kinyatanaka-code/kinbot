@@ -20,7 +20,7 @@ const WON_SOQL = "SELECT AccountId, CloseDate, StageName, IsWon, IsClosed, Amoun
 
 const d10 = (v) => (v ? String(v).slice(0, 10) : "");
 const id15 = (v) => String(v || "").slice(0, 15);
-const todayJst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay as todayJst } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const shiftDays = (ymd, n) => { const d = new Date(ymd + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const num = (v) => (v == null || v === "" || !Number.isFinite(+v) ? null : +v);
 

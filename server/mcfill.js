@@ -35,7 +35,7 @@ const P = () => dbPool();
 const MONTHS = [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"];
 const WHO_OPTS = ["新卒", "高卒", "中途", "パート・アルバイト"];
 const clip = (v, n) => String(v ?? "").normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, n);
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // ---- 人が聞く・確かめる項目（切り口の鍵ごと）----
 //   q：架電で聞くときの言い方（短く）。type：month（1月〜12月・未定）／num（数字・none で「無い」）／multi（複数・none で「無い」）／choice／select／text。

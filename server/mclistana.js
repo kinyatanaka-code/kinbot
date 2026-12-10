@@ -28,7 +28,7 @@ export const LISTANA_DAYS = 90;
 export const LISTANA_MAX_DAYS = 366;
 const KEEP_MS = 30 * 60 * 1000;
 const MEMO_MAX = 8;   // 覚えておく期間の数（いろいろな期間を開いても、メモリを食いすぎないように古いものから捨てる）
-const ymdJst = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay as ymdJst } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const dayMs = (ymd) => Date.parse(`${ymd}T00:00:00+09:00`);
 // 画面から来た from/to を確かめる。無いときは「今日までの直近90日」。おかしな値は理由を返す（画面にそのまま出す）
 export function listanaRange(from, to, now = Date.now()) {

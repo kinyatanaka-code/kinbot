@@ -10,7 +10,7 @@
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const DAY = 86400e3;
 const ym = (t) => { const d = new Date(t + 9 * 3600e3); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
-const jstDay = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // 値の名前（画面の切り口にそのまま出す）
 export const XV = {

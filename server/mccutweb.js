@@ -492,7 +492,7 @@ async function isOn() {
   _on = { v: !!(r && r.on_), at: Date.now() }; return _on.v;
 }
 let _running = 0, _busy = new Set(), _queue = [], _last = null, _searchedToday = 0, _day = "";
-const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 async function one(t, deps = {}) {
   const ac = new AbortController();
   const run = runCompany(t, { canSearch: () => _searchedToday < SEARCH_DAILY, signal: ac.signal, ...deps });

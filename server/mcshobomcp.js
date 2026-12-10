@@ -7,7 +7,7 @@ import { sfQuery } from "./salesforce.js";
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
-const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay as today } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const monthStart = () => today().slice(0, 8) + "01";
 // 「YYYY-MM-DD」（日本の日付）を、その日の 0 時（日本）の時刻に
 const dayStartUtc = (d) => new Date(Date.parse(d + "T00:00:00+09:00"));
