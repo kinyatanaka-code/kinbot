@@ -449,10 +449,11 @@ export async function sizePump() {
   } finally { _pumping = false; }
 }
 // マイナビの企業ページの列：robots.txt の Crawl-delay 120秒を守り、1社ずつ順に読む（1晩で多くて300社）。担当がいる会社から
-let _mRunning = false, _mLast = null;
+import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _mLock = busyFlag(); let _mLast = null;
 async function mynaviLane() {
-  if (_mRunning || killed()) return;
-  _mRunning = true;
+  if (_mLock.busy || killed()) return;
+  _mLock.enter();
   try {
     for (;;) {
       const forced = Date.now() < _forceUntil;
@@ -465,9 +466,9 @@ async function mynaviLane() {
       _night.mynavi++; _mLast = { company: r.company, at: new Date().toISOString(), found: !!m };
     }
   } catch (e) { console.error("[mcsize] マイナビの列で止まりました", e.message); }
-  finally { _mRunning = false; }
+  finally { _mLock.leave(); }
 }
-regNightJob("size", "従業員数・採用人数の調べ（出どころ付き）", () => ({ running: _running > 0 || _mRunning,
+regNightJob("size", "従業員数・採用人数の調べ（出どころ付き）", () => ({ running: _running > 0 || _mLock.busy,
   note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて調べ直し待ち ${_night.blocked}社${searchResting() ? "・いま検索は休み中" : ""}）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}` }));
 let _started = false;
 export function startSize() {
@@ -477,9 +478,10 @@ export function startSize() {
 }
 
 // ───── 数え（管理者）：かけるリストで、ICP が読める従業員数・採用人数がどれだけ埋まったか ─────
-let _memo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _memo = ttlBox(10 * 60e3);
 export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
-  if (!fresh && _memo.v && Date.now() - _memo.at < 10 * 60e3 && _memo.v.rule.emp === emp && _memo.v.rule.hires === hires) return _memo.v;
+  { const m = _memo.get(); if (!fresh && m && m.rule.emp === emp && m.rule.hires === hires) return m; }
   await ensureSize();
   const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow } = await import("./mccuts.js");
   const { HIRE_EST } = await import("./mccall.js");
@@ -520,7 +522,7 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
   const v = { ok: true, at: new Date().toISOString(), rule: { emp, hires }, all: t, assigned: a,
     rate: { emp: t.n ? t.emp / t.n : 0, hires: t.n ? t.hires / t.n : 0 }, size: prog, empBySrc: bySrc, search: freeSearchStats(),
     note: "all＝かけるリストの会社（切り口・充足率と同じ範囲）。assigned＝そのうち担当がいる会社。emp＝ICP が読む従業員数がある（元の行の列か企業調査）。hires＝採用人数が分かる（聞いた数・SF・推定）。icpOut＝どちらかが条件を下回る、icpIn＝両方満たす、icpUnk＝外れはしないが分からない値がある" };
-  _memo = { at: Date.now(), v }; return v;
+  return _memo.set(v);
 }
 
 export function registerMcSize(app, { adminOnly }) {

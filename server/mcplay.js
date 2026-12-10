@@ -252,9 +252,10 @@ const recTextOf = (buf) => {
   } catch {}
   return text;
 };
-let _recRunning = false;
+import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _recLock = busyFlag();
 async function recPump() {
-  if (_recRunning || !P() || !zoomPhoneConfigured()) return; _recRunning = true;
+  if (_recLock.busy || !P() || !zoomPhoneConfigured()) return; _recLock.enter();
   try {
     const logs = (await P().query(`SELECT g.id, g.lead_id, g.caller, g.phone, g.reach, g.talk_id, g.created_at FROM mc_call_logs g
       WHERE g.rec IS NULL AND NOT g.undone AND g.created_at < now() - interval '2 minutes' AND g.created_at > now() - interval '2 days'
@@ -292,7 +293,7 @@ async function recPump() {
       }
     }
   } catch (e) { console.error("[mcplay] 録音", e.message); }
-  finally { _recRunning = false; }
+  finally { _recLock.leave(); }
 }
 
 // ---- 折り返しの着信 ----

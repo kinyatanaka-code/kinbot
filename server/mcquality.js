@@ -185,13 +185,14 @@ export async function computeHealth() {
 }
 
 // ───── 回し方 ─────
-let _busy = false, _lastHeld = 0, _lastHealth = 0, _last = null;
+import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _lock = busyFlag(); let _lastHeld = 0, _lastHealth = 0, _last = null;
 export async function qualityPump({ force = false } = {}) {
-  if (_busy) return null;
+  if (_lock.busy) return null;
   // 全リードを順に採点し直す処理なので、自動で回すのは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）。管理者が「今すぐ1回」を押したとき（force）は1回分だけ回す
   if (!force && !inNight()) return null;
   if (!(await readOn()) && !force) return null;
-  _busy = true;
+  _lock.enter();
   try {
     const t0 = Date.now();
     const a = await auditBatch();
@@ -201,9 +202,9 @@ export async function qualityPump({ force = false } = {}) {
     _last = { at: new Date().toISOString(), ms: Date.now() - t0, audited: a.n, held: a.held, revived: a.revived + (h ? h.revived : 0), removed: h ? h.removed : 0 };
     return _last;
   } catch (e) { console.error("[mcquality] リードの精査ができませんでした（次の回にやり直します）", e.message); _last = { at: new Date().toISOString(), error: e.message }; return _last; }
-  finally { _busy = false; }
+  finally { _lock.leave(); }
 }
-regNightJob("quality", "リードの精度・鮮度の精査", () => ({ running: _busy, note: _last ? `前回 ${_last.at}${_last.error ? `（失敗：${_last.error}）` : `・${_last.audited ?? 0}件を見た`}` : "まだ回っていません" }));
+regNightJob("quality", "リードの精度・鮮度の精査", () => ({ running: _lock.busy, note: _last ? `前回 ${_last.at}${_last.error ? `（失敗：${_last.error}）` : `・${_last.audited ?? 0}件を見た`}` : "まだ回っていません" }));
 let _started = false;
 export function startQuality() {
   if (_started) return; _started = true;
@@ -227,7 +228,7 @@ export function registerMcQuality(app, { adminOnly }) {
     const days = (await P().query(`SELECT day, health FROM mc_lead_quality_daily ORDER BY day DESC LIMIT 14`)).rows.reverse()
       .map((d) => ({ day: d.day, heldPct: d.health.heldPct, avgScore: d.health.avgScore, avgFresh: d.health.avgFresh, auditedPct: d.health.auditedPct }));
     res.json({ ok: true, on: !!ctl.on_ && !killed(), killed: killed(), by: ctl.by_user || "", switchedAt: ctl.at || null, healthAt: ctl.health_at || null,
-      health, held, days, last: _last, running: _busy, batch: BATCH, everyMin: EVERY_MS / 60e3,
+      health, held, days, last: _last, running: _lock.busy, batch: BATCH, everyMin: EVERY_MS / 60e3,
       labels: { flags: { ...QFLAG_LABEL, ...FFLAG_LABEL }, fresh: Object.fromEntries(FRESHNESS_KEYS.map((k) => [k, { label: FRESHNESS_FIELDS[k].label, halfLifeDays: FRESHNESS_FIELDS[k].halfLifeDays, expireDays: FRESHNESS_FIELDS[k].expireDays, verifiedBy: FRESHNESS_FIELDS[k].verifiedBy }])), states: STATE_LABEL } });
   }));
   // 自動で回す・止める。止めると、要確認のリードも「かける」に戻る（印と点数は残る）
@@ -245,7 +246,7 @@ export function registerMcQuality(app, { adminOnly }) {
   app.post("/api/mccall/quality/run", adminOnly(async (req, res) => {
     await ensureQuality();
     if (killed()) return res.status(400).json({ error: "環境変数 MCCALL_QUALITY=0 で止められています" });
-    if (_busy) return res.status(409).json({ error: "いま精査しています。少し待ってから読み直してください" });
+    if (_lock.busy) return res.status(409).json({ error: "いま精査しています。少し待ってから読み直してください" });
     const r = await qualityPump({ force: true });
     if (r && r.error) return res.status(500).json({ error: `精査できませんでした：${r.error}` });
     res.json({ ok: true, last: r });

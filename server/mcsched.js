@@ -69,10 +69,11 @@ const later = (g, why) => {
   return save(g.id, { asked: null, why, tries, next: new Date(Date.now() + tries * 30 * 60e3).toISOString(), done: tries >= MAX_TRIES });
 };
 
-let _running = false;
+import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _lock = busyFlag();
 export const schedState = { judged: 0, at: null, lastErr: "" };
 export async function schedPump({ limit = 15 } = {}) {
-  if (_running || !P()) return; _running = true;
+  if (_lock.busy || !P()) return; _lock.enter();
   try {
     const rows = (await P().query(`SELECT id, outcome, created_at, rec, transcript FROM mc_call_logs
       WHERE reach='person' AND NOT undone AND rec ? 'recId'
@@ -91,5 +92,5 @@ export async function schedPump({ limit = 15 } = {}) {
       schedState.judged++; schedState.at = new Date().toISOString();
     }
   } catch (e) { schedState.lastErr = e.message; console.error("[mcsched]", e.message); }
-  finally { _running = false; }
+  finally { _lock.leave(); }
 }

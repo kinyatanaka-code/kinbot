@@ -227,9 +227,10 @@ export async function atsOfCompany(company) {
 }
 
 // ───── 管理者の画面（切り口タブのパネル） ─────
-let _sumMemo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _sumMemo = ttlBox(3 * 60e3);
 async function summary(fresh = false) {
-  if (!fresh && _sumMemo.v && Date.now() - _sumMemo.at < 3 * 60e3) return _sumMemo.v;
+  if (!fresh && _sumMemo.get()) return _sumMemo.get();
   const [byV, tot] = await Promise.all([
     P().query(`SELECT COALESCE(value,'（分からない）') AS value, count(*)::int AS n FROM mc_ats WHERE COALESCE(site,'') <> '' GROUP BY 1 ORDER BY 2 DESC`).then((x) => x.rows),
     qs(`SELECT count(DISTINCT c.seg->>'ckey')::int AS companies,
@@ -238,7 +239,7 @@ async function summary(fresh = false) {
   ]);
   const done = (await P().query(`SELECT count(*) FILTER (WHERE COALESCE(site,'') <> '')::int AS read, count(*) FILTER (WHERE COALESCE(site,'') = '')::int AS nosite, count(*) FILTER (WHERE value IS NOT NULL)::int AS valued FROM mc_ats`)).rows[0];
   const v = { companies: tot.companies, sfKnown: tot.sf_known, read: done.read, noSite: done.nosite, valued: done.valued, byValue: byV };
-  _sumMemo = { at: Date.now(), v }; return v;
+  return _sumMemo.set(v);
 }
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 export function registerMcAts(app, { adminOnly }) {
@@ -273,7 +274,7 @@ export function registerMcAts(app, { adminOnly }) {
     try {
       const [t] = await pickCompanies(1, { ckey: k });
       if (!t) return res.status(404).json({ error: "MOCHICA のリードにその会社名が無いか、公式サイトが分かりません（リードの Web・企業調査・足りない情報の Web 調べのどれかでサイトが分かると試せます）" });
-      const out = await one(t); _sumMemo.at = 0; res.json({ ok: true, company: t.company, site: t.site, ...out });
+      const out = await one(t); _sumMemo.invalidate(); res.json({ ok: true, company: t.company, site: t.site, ...out });
     } finally { _busy.delete(k); }
   }));
 }

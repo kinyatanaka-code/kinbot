@@ -542,9 +542,10 @@ export function startCutWeb() {
 }
 
 // ---- 画面の数字：項目ごとの「元のデータで分かる／Web で埋めた／まだ分からない」と、段ごとの結果 ----
-let _covMemo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _covMemo = ttlBox(3 * 60e3);
 async function coverage(fresh = false) {
-  if (!fresh && _covMemo.v && Date.now() - _covMemo.at < 3 * 60e3) return _covMemo.v;
+  if (!fresh && _covMemo.get()) return _covMemo.get();
   const W = (k) => `NULLIF(w.data->>'${k}','')`;
   const r = (await qs(`SELECT count(*)::int AS all_,
       count(*) FILTER (WHERE c.seg->>'prefBy' = '住所')::int AS pref_src, count(*) FILTER (WHERE COALESCE(c.seg->>'prefBy','') <> '住所' AND ${W("pref")} IS NOT NULL)::int AS pref_web,
@@ -566,7 +567,7 @@ async function coverage(fresh = false) {
   const st = (await P().query(`SELECT s->>'k' AS k, s->>'st' AS st, count(*)::int AS n FROM mc_cut_web w, jsonb_array_elements(COALESCE(w.steps,'[]'::jsonb)) s GROUP BY 1, 2`)).rows;
   const steps = STEPS.map((s) => ({ ...s, ok: 0, none: 0, fail: 0, skip: 0, ...Object.fromEntries(st.filter((x) => x.k === s.k).map((x) => [x.st, x.n])) }));
   const v = { all: r.all_, companies: r.companies, doneCompanies: r.done_companies, fields, steps };
-  _covMemo = { at: Date.now(), v }; return v;
+  return _covMemo.set(v);
 }
 
 export function registerMcCutWeb(app, { adminOnly }) {
@@ -604,7 +605,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     try {
       const [t] = await pickCompanies(1, { ckey: k });
       if (!t) return res.status(404).json({ error: "MOCHICA のリードに、その会社名のリードがありません。会社名を確かめてください" });
-      const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out });
+      const out = await one(t); _covMemo.invalidate(); res.json({ ok: true, company: t.company, need: t.need, ...out });
     } finally { _busy.delete(k); }
   }));
 }

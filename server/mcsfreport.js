@@ -69,10 +69,11 @@ export function rowOf(row, ix, labels) {
 
 let C = null;   // mccall.js の道具（P・addLeadUnique・dupHit・sfActor・me・adminOnly）
 let _run = runReport;
-const _memo = new Map();   // レポートの ID → { at, rep }（下見のあと10分は読み直さない）
+import { ttlMap } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _memo = ttlMap(10 * 60e3);   // レポートの ID → rep（下見のあと10分は読み直さない）
 async function readReport(owner, id, fresh) {
-  const m = _memo.get(id); if (!fresh && m && Date.now() - m.at < 10 * 60e3) return m.rep;
-  const rep = await _run(owner, id); _memo.set(id, { at: Date.now(), rep }); return rep;
+  if (!fresh && _memo.has(id)) return _memo.get(id);
+  const rep = await _run(owner, id); return _memo.set(id, rep);
 }
 // 下見：列の当て方・件数・もうある・禁止・見本（DB にも SF にも書かない）
 export async function previewReport(owner, input, { fresh = false } = {}) {

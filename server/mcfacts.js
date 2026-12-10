@@ -210,9 +210,10 @@ export function tallyFacts(rows) {
   for (const it of items) it.rate = all ? it.have / all : null;
   return { all, items };
 }
-let _memo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _memo = ttlBox(10 * 60e3);
 export async function factsStats({ fresh = false, scope = null } = {}) {
-  if (!fresh && _memo.v && Date.now() - _memo.at < 10 * 60e3) return _memo.v;
+  if (!fresh && _memo.get()) return _memo.get();
   const { cutsScope, BASE, callableSql, RL, RK, cutsEnsureFlow } = await import("./mccuts.js");   // mccuts.js は mccall.js を読むので、使うときに読む
   await cutsEnsureFlow();
   const ids = scope || (await cutsScope());
@@ -235,7 +236,7 @@ export async function factsStats({ fresh = false, scope = null } = {}) {
   let rows, partial = "";
   try { rows = await run(true); } catch (e) { partial = String(e.message).slice(0, 160); rows = await run(false); }   // リスト管理（BALES）の表が無い環境
   const v = { ok: true, at: new Date().toISOString(), partial, byLabel: FACT_BY, ...tallyFacts(rows) };
-  _memo = { at: Date.now(), v }; return v;
+  return _memo.set(v);
 }
 
 export function registerMcFacts(app, { adminOnly }) {
