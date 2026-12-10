@@ -1,7 +1,7 @@
 // 顧客リストの CSV 取り込みの確かめ（2026-11-30 福井さん「顧客リストを CSV で読み取れるように」）
 //   node dev/mccust_csv_test.mjs
 import assert from "node:assert/strict";
-import { csvMap, csvRows, mergeCsv, likeWords, lookupSf } from "../server/mccust.js";
+import { csvMap, csvRows, mergeCsv, likeWords, lookupSf, applyEdits, custKeys } from "../server/mccust.js";
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok", name); };
@@ -77,5 +77,47 @@ await (async () => {
   assert.equal(bad.failed, 1); assert.equal(bad.look["abc商事"], undefined);
   n++; console.log("ok SF で探す（取引先・リード・無し・ID・失敗）");
 })();
+
+// ── MOCHICA の書き出し（見出しが途中に紛れる・見出しが無い）と、1社ずつ足す・外す（2026-12-10 福井さん）
+const HEAD = ["ログインID", "アカウント", "アカウント納品", "アカウント納品日", "会社ID", "法人名", "LINEアカウント登録企業名", "基本年間プラン", "現在利用プラン", "更新前プラン",
+  "アップグレードプラン①", "アップグレード①開始月", "アップグレードプラン②", "アップグレード②開始月", "Email", "LINE@ID", "無料開始月", "有料開始月", "有料終了月", "利用期間", "作成日", "備考欄", "12月"];
+const mc = (id, st, name, plan, end) => [id, st, "済み", "2020/01/06", "9" + id, name, name + "【採用】", "ミニマムプラン", plan, "", "", "", "", "", "a@example.com", "@x", "", "2026/02", end, "0", "2020/01/05", "", "01月"];
+
+t("MOCHICA の書き出し：見出しが無くても場所で読む・途中の見出しの行は飛ばす・有効以外は入れない", () => {
+  const rows = [mc("240", "有効", "株式会社ティエム2", "スタンダード", "2027/01"), HEAD, mc("241", "無効", "解約した会社", "", ""), mc("242", "有効", "株式会社テスト", "ミドルプラン", "2027/07")];
+  const p = csvRows(rows[0], rows.slice(1));
+  assert.equal(p.error, undefined);
+  assert.equal(p.rows.length, 2); assert.equal(p.skipped, 1);
+  assert.deepEqual([p.rows[0].name, p.rows[0].mcid, p.rows[0].plan, p.rows[0].end, p.rows[0].since], ["株式会社ティエム2", "240", "スタンダード", "2027-01", "2020-01-05"]);
+  assert.equal(p.labels.name, "法人名");   // 途中の見出しから列の名前が分かる
+});
+
+t("MOCHICA の書き出し：見出しが1行目でも、更新前プランを次の更新にしない", () => {
+  const p = csvRows(HEAD, [mc("10", "有効", "株式会社A", "ライト", "2026/12")]);
+  assert.equal(p.rows.length, 1); assert.equal(p.rows[0].renew, ""); assert.equal(p.rows[0].plan, "ライト"); assert.equal(p.rows[0].end, "2026-12");
+  // ふつうの見出しの CSV は今までどおり
+  assert.equal(csvRows(["会社名"], [["株式会社B"]]).rows[0].name, "株式会社B");
+});
+
+t("手で外す・足す（CSV を取り込み直しても効く・SF で有効な会社を外すと④に印・CSV が無くても足した会社で一覧になる）", () => {
+  const csv = { id: 3, rows: [{ name: "株式会社ネオキャリア", sfid: "" }, { name: "（株）ネオキャリア", sfid: "" }, { name: "株式会社A", sfid: "" }] };
+  const del = { id: 1, op: "del", keys: custKeys({ sfid: "001000000000009AAA", names: ["株式会社ネオキャリア"] }), name: "株式会社ネオキャリア", sfid: "001000000000009" };
+  const add = { id: 2, op: "add", keys: custKeys({ sfid: "https://x.my.salesforce.com/lightning/r/Account/001000000000008AAA/view", names: ["株式会社C"] }), name: "株式会社C", sfid: "001000000000008" };
+  assert.ok(del.keys.includes("001000000000009")); assert.ok(add.keys.includes("001000000000008"));
+  const eff = applyEdits(csv, [del, add]);
+  assert.deepEqual(eff.rows.map((r) => r.name), ["株式会社A", "株式会社C"]);   // ネオキャリアは2行とも外れる
+  assert.equal(eff.removedN, 2); assert.equal(eff.rawN, 3);
+  assert.equal(applyEdits(csv, []), csv);
+  const data = { rows: [{ id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000008AAA", name: "シー", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true }] };
+  const out = mergeCsv(data, eff);
+  const by = Object.fromEntries(out.rows.map((r) => [r.name, r]));
+  assert.equal(by["株式会社ネオキャリア"].bucket, "nocsv"); assert.equal(by["株式会社ネオキャリア"].removed, true);
+  assert.equal(by["シー"].inCsv, true);   // 足した会社は SF の取引先ID で当たる
+  assert.equal(by["株式会社A"].bucket, "both");
+  assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.added.length, 1); assert.equal(out.csv.removedN, 2);
+  const only = applyEdits(null, [add]);
+  assert.equal(only.id, 0); assert.equal(only.rows.length, 1);
+  assert.equal(applyEdits(null, [del]), null);
+});
 
 console.log(`${n}件 ok`);

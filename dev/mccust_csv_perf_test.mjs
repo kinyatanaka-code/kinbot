@@ -1,7 +1,7 @@
 // 顧客リストの CSV 取り込みが、現場の量（2万行 × SF 2万社）で重くないかの確かめ（2026-12-01 福井さん「実運用で重すぎる」）
 //   node dev/mccust_csv_perf_test.mjs
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { csvRows, mergeCsv, warmNameKeys } from "../server/mccust.js";
+import { csvRows, mergeCsv, warmNameKeys, applyEdits, custKeys } from "../server/mccust.js";
 
 const N = SCALE.customers;
 const head = ["取引先ID", "取引先名", "営業担当", "住所", "契約開始日", "契約更新日", "状態"];
@@ -15,4 +15,9 @@ const data = { rows: rowsOf(N, (i) => ({ id: `001${String(i * 2).padStart(12, "0
 await perf(`会社名キーの下ごしらえ ${N * 2} 社`, () => warmNameKeys([...data.rows.map((r) => r.name), ...parsed.rows.map((c) => c.name)]), { ms: 500 });
 // 突き合わせは SF の控え（10分ごと）か CSV が変わったときの1回だけ。一覧を開くたびには控えた文字列を返すだけ（mergedBody）
 await perf(`SF ${N} 社と CSV ${parsed.rows.length} 行を突き合わせ`, () => mergeCsv(data, { id: 1, rows: parsed.rows }), { ms: 300, block: BUDGET.onceMs });
+// 手で外した・足した会社を重ねる（2026-12-10 福井さん「削除追加できるようにして」）。CSV か手の直しが変わったときだけ。直しは多くても数百件だが、2000件で測る
+const edits = rowsOf(2000, (i) => i % 2 ? { id: i, op: "del", keys: custKeys({ names: [`株式会社テスト${i * 3}`] }), name: "", sfid: "" }
+  : { id: i, op: "add", keys: custKeys({ names: [`手で足した会社${i}`] }), name: `手で足した会社${i}`, sfid: "" });
+const eff = await perf(`CSV ${parsed.rows.length} 行に手の直し 2000 件を重ねる`, () => applyEdits({ id: 1, rows: parsed.rows }, edits), { ms: 300, block: BUDGET.onceMs });
+await perf(`手の直しを重ねた ${eff.rows.length} 行と SF ${N} 社を突き合わせ`, () => mergeCsv(data, eff), { ms: 300, block: BUDGET.onceMs });
 console.log("done");

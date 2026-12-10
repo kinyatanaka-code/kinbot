@@ -44,14 +44,15 @@ export const aidOk = (v) => /^(001[0-9A-Za-z]{12}|n:[^\u0000-\u001f]{1,80})$/.te
 export const aidOf = (r) => (r && r.id ? custId15(r.id) : r && r.key ? ("n:" + String(r.key)).slice(0, 82) : "");
 
 // 顧客リストの行に、CS が入れたもの（担当・フェーズ・確度・次回アクション）と、未完了のタスク・未対応の要望の数を重ねる
-//   live＝いまのお客様（SF で有効、または取り込んだ CSV にある会社）。解約した会社も行は返し、画面で絞る
-export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN = new Map()) {
+//   live＝いまのお客様。顧客リスト（取り込んだ CSV＋手で足した−手で外した）があれば、その会社だけ（2026-12-10 福井さん「この CSV の企業が正しい顧客リスト」）。
+//   無いときは、SF で有効な会社。解約した会社も行は返し、画面で絞る
+export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN = new Map(), hasList = false) {
   const out = [];
   for (const r of custRows || []) {
     const aid = aidOf(r); if (!aid) continue;
     const a = accts.get(aid) || {};
     out.push({ aid, id: r.id || "", name: r.name || "", sfOwner: r.owner || "", industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "",
-      since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: !!(r.active || r.inCsv),
+      since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: hasList ? !!r.inCsv : !!(r.active || r.inCsv),
       owner: a.cs_owner || "", phase: a.phase || "", rank: a.rank || "", next: a.next_action || "", due: a.next_due || "", memo: a.memo || "",
       tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0 });
   }
@@ -262,7 +263,7 @@ export function registerMcCs(app, deps = {}) {
         P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
         P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
       ]);
-      const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])));
+      const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv);
       await yieldNow();
       const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
       Object.assign(ov, { at: Date.now(), ver: v0, body });
