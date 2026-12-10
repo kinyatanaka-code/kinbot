@@ -77,6 +77,7 @@ import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ�
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
 import { registerMcTodayAna } from "./mctodayana.js";
+import { registerMcSkipAna } from "./mcskipana.js";
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
 import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
@@ -1885,6 +1886,8 @@ export function registerMcCall(app, deps) {
   registerMcUsage(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
   registerMcListAna(app, { adminOnly, nameMap });
+  //   飛ばした会社の切り口ごとの傾向（2026-12-10 福井さん。管理者だけ・読むだけ）。GET /api/mccall/skip-ana
+  registerMcSkipAna(app, { adminOnly });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   //   自分のリスト（2026-12-09 福井さん）：本人の担当の会社を、今日かけるリストと同じ所有者の名前（todayOwnerOf）で絞る
