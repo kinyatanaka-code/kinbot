@@ -25,6 +25,8 @@ const ok = (name) => { pass++; console.log("ok", name); };
   assert.deepEqual([rows[0].owner, rows[0].phase, rows[0].rank, rows[0].due, rows[0].tasks, rows[0].live, rows[0].sfOwner], ["担当A", "定着", "A", "2026-12-20", 2, true, "営業A"]);
   assert.deepEqual([rows[1].aid, rows[1].live, rows[1].voices, rows[1].owner], ["n:みなと物流", true, 1, ""]);
   assert.equal(rows[2].live, false);
+  // 顧客リストがあれば、SF で有効でも顧客リストに無い会社はお客様にしない（2026-12-10 福井さん「この CSV の企業が正しい顧客リスト」）
+  assert.deepEqual(csMerge([{ id: "001000000000001AAA", name: "A", active: true }, { id: "001000000000002AAA", name: "B", active: false, inCsv: true }], undefined, undefined, undefined, true).map((r) => r.live), [false, true]);
   ok("会社に CS の項目を重ねる");
 
   assert.deepEqual(cleanPatch({ rank: "ａ", due: "2026-12-20", owner: "  担当A\n", zzz: 1 }).p, { rank: "A", next_due: "2026-12-20", cs_owner: "担当A" });
