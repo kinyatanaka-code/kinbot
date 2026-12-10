@@ -216,7 +216,7 @@
       // 今日の目標（2026-12-01 第3段）：シフトの時間から決めた目標を「実績/目標」で並べる。シフトが無い日は今までどおり実績だけ
       const g = j.goal; const of = (n) => (g ? `<small>/${esc(n)}</small>` : "");
       const gt = g ? ` title="${esc(`今日の目標（シフト ${g.hours}時間・${g.shift}）
-コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・今日の分 ${g.today}件`)}"` : "";
+コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・${g.today ? `今日の分 ${g.today}件` : "かけるリストを上から順に"}`)}"` : "";
       $("mccStats").innerHTML = `<span${gt}><b>${m.calls}</b>${of(g && g.calls)}コール</span><span title="担当者と話せた"><b>${m.person}</b>${of(g && g.person)}話せた</span><span class="apo"><b>${m.apo}</b>${of(g && g.apo)}アポ</span><span class="mcc-pace" id="mccPace"></span>`; S.allStats = j.all;
       S.pace = j.pace ? { ...j.pace, hour: jstHour(), dayCalls: m.calls, dayGoal: g && g.calls > 0 ? g.calls : 0 } : null; paceTick();   // 今日全体の％の元（シフトが無い日は dayGoal=0 で時台の表示のまま）
       S.sf = j.sf || null; drawNotices();
@@ -3046,7 +3046,7 @@
     const R = j.rule || {}, c = j.cfg || {}; const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
     const cell = (a, g) => (g == null ? `${Number(a || 0)}` : `<b>${Number(a || 0)}</b><small>/${esc(g)}</small>`);
     const rows = (j.rows || []).slice().sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || String(a.teamLabel).localeCompare(String(b.teamLabel), "ja"));
-    el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・今日の分 ${esc(R.todayN)}件</small></h2>
+    el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・${R.todayN ? `今日の分 ${esc(R.todayN)}件` : "かけるリストを上から順に"}</small></h2>
       ${j.shErr ? `<p class="mcc-note" style="color:#B4441F">${esc(j.shErr)}</p>` : ""}
       <table class="mcc-tbl"><thead><tr><th>名前</th><th>チーム</th><th class="num">シフト</th><th class="num">コール</th><th class="num">担当者</th><th class="num">アポ</th><th class="num" title="記録の間隔が5分以内だった割合">5分以内</th></tr></thead><tbody>
       ${rows.map((r) => { const g = r.goal, a = r.actual || {}; return `<tr><td>${esc(r.name)}</td><td>${esc(r.teamLabel)}</td><td class="num">${g ? `${esc(g.hours)}h<br><small>${esc(r.shift.type)}</small>` : `<small>${r.shift && r.shift.type === "off" ? "休み" : "シフトなし"}</small>`}</td>

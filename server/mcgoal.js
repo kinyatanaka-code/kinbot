@@ -10,7 +10,8 @@
 //   コール　　＝ シフトの時間（休憩を除く。シフト表の shiftTypes）× 1時間17本（mcpace.js の PACE.perHour）
 //   担当者接続＝ コール × 接続率（直近30日の MOCHICALL のインターン生全員の「担当者と話せた ÷ コール」。決めたいときは設定で固定）
 //   アポ　　　＝ シフトの時間 ÷ アポ1件あたりの時間（シフト表の settings「アポ目標時間」。ダッシュボードの計画と同じ。無ければ3時間）
-//   今日の分　＝ 今日かけるリストの100件（db.js の TODAY_N）をかけ切る
+//   今日の分　＝ 2026-12-09 から毎朝の切り出し（100〜200件）をやめ、かけるリストを上から順にかける形になったので、件数の目標は出さない
+//               （2026-12-10 見直し。切り出しに戻すスイッチ MC_TODAY_CUT=1 のときだけ、前と同じく db.js の TODAY_N 件を出す）
 //   数え方（実績）はレポート・見張りと同じ：取り消していない MOCHICALL の記録。間隔は mcpace.js の測り方
 //
 // 送る仕組み：見張り（mcwatch.js）の10分ごとの処理に乗せる（自動で回る処理を増やさない）。平日（祝日・休業日・年末年始を除く）の
@@ -18,7 +19,10 @@
 //   本人へは1対1の Chat。チームへは、設定で選んだ Chat の通知先（chat_targets）へ。選んでいなければ見張りの送り先（管理者）へ。
 //   DOC のデイリー目標（kincall・通知の種類 daily）とは混ぜない（2026-11-19 田中さん「DOC の毎日の報告に MOCHICA が入らないように」）。
 // AI・有料の API は使わない。読むのは DB とシフト表（Google スプレッドシート。福井さんの Google 連携で読む＝無料）だけ。
-import { getSettings, saveSettings, listMembers, listChatTargets, TODAY_N } from "./db.js";
+import { getSettings, saveSettings, listMembers, listChatTargets, TODAY_N, TODAY_CUT } from "./db.js";
+// 今日の分の件数の目標。切り出していない（ふだん）は null＝件数を出さず「かけるリストを上から順に」と書く
+export const TODAY_GOAL = TODAY_CUT ? TODAY_N : null;
+export const todayGoalText = (n) => (n ? `今日の分 ${n}件をかけ切る` : "かけるリストを上から順にかける");
 import { notifyPerson, notifyTargets } from "./chat.js";
 import { PACE, gapStats, hourStats } from "./mcpace.js";
 import { _loadShifts } from "./mcdash.js";
@@ -74,7 +78,7 @@ export async function goalCfg() {
 export function planNumbers(hours, { perHour, connRate, apoHours }) {
   if (!(hours > 0)) return null;
   const calls = Math.round(hours * perHour);
-  return { hours: r1(hours), calls, person: Math.max(1, Math.round(calls * connRate)), apo: r1(hours / apoHours), today: TODAY_N };
+  return { hours: r1(hours), calls, person: Math.max(1, Math.round(calls * connRate)), apo: r1(hours / apoHours), today: TODAY_GOAL };
 }
 
 // シフト表の名前 → この人か（名簿の行・kinbot の名前のどちらかで当たれば）。同じ名前に2人当たるときは決めつけない（呼ぶ側で1人だけのものを使う）
@@ -154,7 +158,7 @@ export async function planDay(day, { withActual = false } = {}) {
     const team = teamOf({ email: p.email, name: p.name }, members) || "";
     return { email: p.email, name: p.name, team, teamLabel: team ? teamLabel(team) : "チームなし", shift: s, goal: s ? planNumbers(s.hours, rule) : null, actual: act ? act.get(p.email) : null };
   });
-  return { day, rule: { ...rule, connFrom: conn.from, gapSec: PACE.gapSec, todayN: TODAY_N }, shErr, rows };
+  return { day, rule: { ...rule, connFrom: conn.from, gapSec: PACE.gapSec, todayN: TODAY_GOAL }, shErr, rows };
 }
 
 // 1行の「目標と実績」（昨日の比べに使う）
@@ -177,7 +181,7 @@ export function personText(row, prevRow, today, prev) {
       `・コール ${g.calls}本（1時間${R.perHour}本・間隔${Math.round(R.gapSec / 60)}分以内）`,
       `・担当者と話す ${g.person}件（接続率 ${(R.connRate * 100).toFixed(1)}%${R.connFrom === "実績" ? "・直近30日" : ""}）`,
       `・アポ ${g.apo}件（${R.apoHours}時間に1件）`,
-      `・今日の分 ${g.today}件をかけ切る`);
+      `・${todayGoalText(g.today)}`);
   }
   if (prev && prevRow) lines.push(`前日（${md(prev.day)}）：${compareLine(prevRow.actual, prevRow.goal)}`);
   return lines.join("\n");
@@ -188,7 +192,7 @@ export function teamText(today, prev) {
   const sum = (arr, f) => arr.reduce((a, r) => a + (r.goal ? r.goal[f] : 0), 0);
   const R = today.rule;
   const lines = [`☀️ *MOCHICALL 今日の目標（${md(today.day)}）* 出勤 ${on.length}人・シフト ${r1(sum(on, "hours"))}時間`,
-    `合計：コール ${sum(on, "calls")}・担当者 ${sum(on, "person")}・アポ ${r1(sum(on, "apo"))}（1時間${R.perHour}本・接続率 ${(R.connRate * 100).toFixed(1)}%・${R.apoHours}時間に1アポ・今日の分 ${R.todayN}件）`];
+    `合計：コール ${sum(on, "calls")}・担当者 ${sum(on, "person")}・アポ ${r1(sum(on, "apo"))}（1時間${R.perHour}本・接続率 ${(R.connRate * 100).toFixed(1)}%・${R.apoHours}時間に1アポ${R.todayN ? `・今日の分 ${R.todayN}件` : "・かけるリストを上から順に"}）`];
   const teams = new Map(); for (const r of today.rows) { const k = r.teamLabel; if (!teams.has(k)) teams.set(k, []); teams.get(k).push(r); }
   for (const [k, arr] of [...teams].sort((a, b) => (a[0] === "チームなし") - (b[0] === "チームなし") || a[0].localeCompare(b[0], "ja"))) {
     const w = arr.filter((r) => r.goal); if (!w.length) continue;

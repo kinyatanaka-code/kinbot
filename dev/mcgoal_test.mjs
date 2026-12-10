@@ -8,7 +8,9 @@
 //
 // 本番に何も届かないように：DB は PGlite（メモリだけ）。Chat は偽物（mcgoal.js・mcwatch.js の _test）。シフト表も偽物。外への通信は全部断る。
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の入った dev/demo> node dev/mcgoal_test.mjs
-process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_N = "100";   // 切り出しに戻したとき（MC_TODAY_CUT=1）は今日の分を100件として確かめる（本番は200件）
+// 2026-12-10：ふだんは毎朝の切り出しが無いので、今日の分の件数の目標は null（「かけるリストを上から順にかける」と書く）
+const TG = process.env.MC_TODAY_CUT === "1" ? 100 : null;
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -141,7 +143,7 @@ async function addLog(caller, at, o = {}) {
   for (let i = 0; i < 30; i++) { const at = new Date(t0 + i * 4 * 60e3); await addLog(MORI, at, { dialed: new Date(at.getTime() - 150e3), reach: i % 10 === 0 ? "person" : "none", outcome: i === 5 ? "apo" : "no_answer" }); } }
 
 await t("純粋な決まり：目標の数・休みの日・前の営業日", async () => {
-  assert.deepEqual(G.planNumbers(5, { perHour: 17, connRate: 0.08, apoHours: 2.5 }), { hours: 5, calls: 85, person: 7, apo: 2, today: 100 });
+  assert.deepEqual(G.planNumbers(5, { perHour: 17, connRate: 0.08, apoHours: 2.5 }), { hours: 5, calls: 85, person: 7, apo: 2, today: TG });
   assert.equal(G.planNumbers(0, { perHour: 17, connRate: 0.08, apoHours: 3 }), null);
   assert.ok(G.isOffDay("2026-12-05") && G.isOffDay("2026-12-03", {}, ["2026-12-03"]) && G.isOffDay("2026-12-30") && G.isOffDay("2026-11-23", { "2026-11-23": "勤労感謝の日" }));
   assert.ok(!G.isOffDay("2026-12-02"));
@@ -156,7 +158,7 @@ await t("今日の目標（管理者は全員・インターン生は自分だ�
   const j = await call(A, "GET", "/api/mccall/goal?day=2026-12-02");
   const by = Object.fromEntries(j.rows.map((r) => [r.email, r]));
   assert.equal(j.rule.perHour, 17); assert.equal(j.rule.apoHours, 2.5); assert.equal(j.rule.connFrom, "既定");
-  assert.deepEqual(by[MORI].goal, { hours: 5, calls: 85, person: 7, apo: 2, today: 100 });
+  assert.deepEqual(by[MORI].goal, { hours: 5, calls: 85, person: 7, apo: 2, today: TG });
   assert.equal(by[CHO].goal.calls, 60); assert.equal(by[CHO].goal.apo, 1.4);
   assert.equal(by[NAITO].goal, null); assert.equal(by[NAITO].shift.type, "off");
   assert.equal(by[INTERNS[2].email].shift, null, "シフト表に行が無い人");
@@ -174,7 +176,7 @@ await t("朝の通知：9:30 より前は送らない → 9:35 に本人2人＋�
   const to = sent.map((x) => x.to).sort();
   assert.deepEqual(to, [A, CHO, MORI].sort(), "休み・シフトなしの人には送らない");
   const m = sent.find((x) => x.to === MORI).text;
-  assert.match(m, /今日の目標（12\/2（水））/); assert.match(m, /コール 85本/); assert.match(m, /担当者と話す 7件/); assert.match(m, /アポ 2件/); assert.match(m, /今日の分 100件/);
+  assert.match(m, /今日の目標（12\/2（水））/); assert.match(m, /コール 85本/); assert.match(m, /担当者と話す 7件/); assert.match(m, /アポ 2件/); assert.match(m, TG ? /今日の分 100件をかけ切る/ : /かけるリストを上から順にかける/);
   assert.match(m, /前日（12\/1（火））：コール 30\/85（35%）・担当者 3\/7・アポ 1\/2/);
   assert.match(m, /2分以内 100%/, "前の記録から次の発信まで 1分30秒");
   const team = sent.find((x) => x.to === A).text;
@@ -201,7 +203,7 @@ await t("設定：数字を変えると目標が変わる・おかしな値は�
   await call(A, "POST", "/api/mccall/goal/config", { perHour: 20, connRate: 10, apoHours: "", at: "9:15" });
   const j = await call(A, "GET", "/api/mccall/goal?day=2026-12-02");
   const m = j.rows.find((r) => r.email === MORI);
-  assert.deepEqual(m.goal, { hours: 5, calls: 100, person: 10, apo: 2, today: 100 });
+  assert.deepEqual(m.goal, { hours: 5, calls: 100, person: 10, apo: 2, today: TG });
   assert.equal(j.cfg.at, 9 * 60 + 15); assert.equal(j.rule.connFrom, "設定");
   assert.equal(m.actual.calls, 0, "12/2 はまだ記録なし");
   await call(A, "POST", "/api/mccall/goal/config", { perHour: "", connRate: "" });
