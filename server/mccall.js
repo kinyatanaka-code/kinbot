@@ -5712,6 +5712,29 @@ export function registerMcCall(app, deps) {
     t.missing = who === "setter" ? apoMailMissing({ sender: s, fs: setter === fs.email ? s : other, fsName: fs.name, sameAsFs: setter === fs.email, room }) : [];
     return t;
   }
+  // Gmail が返した英語のエラーを、何が起きたか・どうすればいいかの言葉に直す（2026-12-10 福井さん「アポメールが送られていないときに何が原因か分からない」）。
+  //   元のエラーも後ろに残す（言葉に直せなかったときや、管理者が詳しく調べるときに使う）。直したものをもう一度通しても二重にならないようにする
+  const MAIL_ERR = [
+    [/invalid_grant|Token has been expired|revoked|Gmail送信 401/i, "Google 連携の期限が切れています。送る人が 設定 → 外部連携 → Google をつなぎ直してください"],
+    [/Invalid To header|Invalid (to|cc|bcc)\b|invalid.*(address|recipient)|Recipient address required/i, "宛先のメールアドレスの形が正しくありません。アポのヒアリングの「担当者メール」を確かめてください"],
+    [/Gmail送信 429|rateLimitExceeded|userRateLimit|quota|limit exceeded/i, "Gmail の送信の上限に達していました。少し時間をおいてから送ってください"],
+    [/Gmail送信 5\d\d|backendError|internal error/i, "Gmail 側の一時的なエラーでした。もう一度送れば送れることが多いです"],
+    [/fetch failed|ETIMEDOUT|ECONNRESET|ENOTFOUND|socket hang up/i, "Gmail につながりませんでした（一時的な通信のエラー）。もう一度送れば送れることが多いです"],
+    [/Gmail送信 403/i, "Gmail に送るのを断られました（送る人のアカウントの制限かもしれません）。管理者に伝えてください"],
+  ];
+  function mailErrText(s) {
+    const t = String(s || "").trim();
+    if (!t || t.includes("（元のエラー：")) return t;
+    const h = MAIL_ERR.find(([re]) => re.test(t));
+    return h ? `${h[1]}（元のエラー：${t.slice(0, 120)}）` : t;
+  }
+  // 案内メールが下書きのまま（送られていない）になっている理由。apo_flow.mail に残した記録から分かる範囲で返す
+  function apoMailWhy(m, caller) {
+    if (m.sendErr) return `自動で送れなかった理由：${mailErrText(m.sendErr)}`;
+    if (m.found) return "途中で止まったアポのやり直しで、前の回が作った下書きを見つけました（やり直しでは先方へ送りません）";
+    if (m.owner && caller && m.owner !== caller) return "前の決まり（12/3 まで）で、担当 FS の Gmail に下書きを作っていました（自動では送らない設定でした）";
+    return "自動で送れなかった理由が記録に残っていません";
+  }
   // 自動で送れなかったときの下書き。取った人の Gmail に、送るはずだった中身（取った人が送る文面）で作る（FS の Gmail には作らない）
   async function apoGuideDraft(g, fs, { person, email, start, end, setter }) {
     if (!(await googleConnected(setter).catch(() => false))) return { ok: false, err: "Google 連携がありません（設定 → 外部連携 → Google をつなぐ）" };
@@ -5725,7 +5748,7 @@ export function registerMcCall(app, deps) {
       // owner＝下書きを作った Gmail（送ったかは、ここを見て確かめる）
       return { ok: true, draft: true, to, subject, id: (r && r.id) || null, owner: setter, noRoom: !room, at: new Date().toISOString() };
     } catch (e) {
-      return { ok: false, err: e.needScope ? "Gmail の許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : String(e.message || e).slice(0, 160) };
+      return { ok: false, err: e.needScope ? "Gmail の許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
     }
   }
   // アポを取った人の Gmail から先方へ送る（担当 FS を CC）。送れない理由があれば送らずに { ok:false, err } を返す（呼んだ側が取った人の下書きに回す）
@@ -5744,7 +5767,7 @@ export function registerMcCall(app, deps) {
       console.log(`[mccall] アポの案内メールを送信：${g.company || ""} → ${to}（${setter} の Gmail${cc ? `・CC ${cc}` : ""}）`);
       return { ok: true, sent: true, from: setter, to, cc, subject, at: new Date().toISOString() };
     } catch (e) {
-      return { ok: false, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : String(e.message || e).slice(0, 160) };
+      return { ok: false, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
     }
   }
   // アポの先方の担当者とメール（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合があるので修正して」）。
@@ -5855,7 +5878,9 @@ export function registerMcCall(app, deps) {
       let sendErr = "";
       if (!ms && !fix) {
         const r = await apoUrlSend(g, fs, { person, email, start, end, setter }).catch(err);
-        if (r.ok) flow.mail = r; else sendErr = r.err;
+        if (r.ok) flow.mail = r; else sendErr = mailErrText(r.err);
+        // 送れなかった理由を Railway のログにも残す（画面の表示だけでは、あとから管理者が追えないため）
+        if (sendErr) console.warn(`[mccall] アポの案内メールを自動で送れず下書きへ：${g.company || ""} → ${email || "（宛先なし）"}（${setter}）：${sendErr}`);
       }
       if (!flow.mail) flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, owner: msOwner, at: new Date().toISOString() }
         : await apoGuideDraft(g, fs, { person, email, start, end, setter }).catch(err);
@@ -6618,22 +6643,25 @@ export function registerMcCall(app, deps) {
   //   終わってから 7 日を過ぎたアポは、もう送らないので見に行かない。同じ画面を何度開いても見に行きすぎないよう、結果は 3 分だけ覚える。
   //   名前は apoMailSeen（上の apoMailState はやり直しのときに FS の Gmail を探す別の関数。同じ名前にすると後ろの定義で上書きされる）
   const apoMailMemo = new Map();
-  async function apoMailSeen(g) {
+  async function apoMailSeen(g, names = new Map()) {
     const f = g.apo_flow || {}, m = f.mail;
     if (!m) return null; // 案内メールの下書きを作るようになる前のアポ
     // 人が「手で対応済み」にしたもの（2026-12-03）。Gmail は見に行かない
     if (m.manual) return { state: "manual", at: m.manual.at || "", by: m.manual.byName || "", to: m.to || "" };
-    if (!m.ok) return { state: "ng", reason: m.sendErr || m.err || "" };   // 送れなかった理由を先に（下書きの理由は送れない理由と同じことが多い）
+    // 送れなかった理由を先に（下書きの理由は送れない理由と同じことが多い）。下書きも作れなかったときは、その理由も並べる
+    if (!m.ok) return { state: "ng", reason: [m.sendErr && `自動で送れなかった理由：${mailErrText(m.sendErr)}`, m.err && `下書きも作れなかった理由：${mailErrText(m.err)}`].filter(Boolean).join("／") };
     if (m.sentAt) return { state: "sent", at: m.sentAt, to: m.to || "" };
     if (m.sent) return { state: "sent", at: m.at || "", to: m.to || "" };   // 自動で送った・やり直しで送ってあると分かった
-    if (m.gone) return { state: "gone", to: m.to || "" };
     const owner = m.owner || (Array.isArray(f.fsHist) && f.fsHist[0] && f.fsHist[0].from) || (f.fs && f.fs.email) || "";
-    const draft = { state: "draft", to: m.to || "" };
+    // 下書きのまま・消された・確かめられないときに、なぜ送られていないか（why）と、下書きがだれの Gmail にあるか（where）を添える（2026-12-10 福井さん）
+    const why = apoMailWhy(m, String(g.caller || "").toLowerCase()), where = owner ? names.get(owner) || owner : "";
+    if (m.gone) return { state: "gone", to: m.to || "", why, where };
+    const draft = { state: "draft", to: m.to || "", why, where };
     if (!m.id || !owner || new Date(g.apo_at).getTime() < Date.now() - 7 * 86400e3) return draft;
     const hit = apoMailMemo.get(g.id); if (hit && Date.now() - hit.t < 3 * 60e3) return hit.v;
     let v = draft;
     const has = await gmailDraftExists(owner, m.id);
-    if (has === null) v = { state: "unknown", to: m.to || "" }; // Google 連携が切れているなど
+    if (has === null) v = { state: "unknown", to: m.to || "", why, where }; // Google 連携が切れているなど
     else if (has === false) {
       // 下書きが無い：作ったあとに先方あてに送ったメールを探す（件名は FS が直すことがあるので、宛先と時刻で見る）
       const after = Math.floor((new Date(m.at || g.created_at).getTime() - 60e3) / 1000);
@@ -6644,9 +6672,9 @@ export function registerMcCall(app, deps) {
         v = { state: "sent", at, to: m.to || "" };
         await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{mail,sentAt}', to_jsonb($2::text)) WHERE id=$1 AND apo_flow ? 'mail'`, [g.id, at]).catch(() => {});
       } else if (sent === null) {
-        v = { state: "gone", to: m.to || "" };
+        v = { state: "gone", to: m.to || "", why, where };
         await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{mail,gone}', 'true'::jsonb) WHERE id=$1 AND apo_flow ? 'mail'`, [g.id]).catch(() => {});
-      } else v = { state: "unknown", to: m.to || "" }; // 送ったメールを読む許可が無い
+      } else v = { state: "unknown", to: m.to || "", why, where }; // 送ったメールを読む許可が無い
     }
     apoMailMemo.set(g.id, { t: Date.now(), v });
     return v;
@@ -6676,7 +6704,7 @@ export function registerMcCall(app, deps) {
       const at = new Date(g.created_at).getTime();
       return at >= from ? { state: "wait", at: new Date(at + LAUNCH_WAIT).toISOString() } : { state: "manual" };
     };
-    const mails = await Promise.all(rows.map((g) => apoMailSeen(g).catch(() => null)));
+    const mails = await Promise.all(rows.map((g) => apoMailSeen(g, names).catch(() => null)));
     res.json({ ok: true, days, fsList, items: rows.map((g, i) => {
       const f = g.apo_flow || {}; const caller = String(g.caller || "").toLowerCase();
       // 担当者・メールは、アポのヒアリングで確かめた値を先に出す（予定・FS への知らせと同じ apoContact）
@@ -6736,7 +6764,7 @@ export function registerMcCall(app, deps) {
       const now = (await P().query(`SELECT apo_flow->'mail' AS m FROM mc_call_logs WHERE id=$1`, [id])).rows[0];
       if (now && now.m && (now.m.sent || now.m.sentAt)) return res.status(409).json({ error: "この案内メールは、もう送ってあります" });
       const s = await apoUrlSend(g, fs, o).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) }));
-      if (!s.ok) return res.status(400).json({ error: `送れませんでした：${s.err}` });
+      if (!s.ok) return res.status(400).json({ error: `送れませんでした：${mailErrText(s.err)}` });
       const mail = { ...s, late: true, by: me(req), ...(m.ok === false ? { prevErr: m.sendErr || m.err || "" } : {}) };
       await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(COALESCE(apo_flow, '{}'::jsonb), '{mail}', $2::jsonb) WHERE id=$1`, [id, JSON.stringify(mail)]);
       apoMailMemo.delete(id);

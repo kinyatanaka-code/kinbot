@@ -4790,10 +4790,13 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const btns = sendB || doneB ? `<span class="mca-mlb">${sendB}${doneB}</span>` : "";
     if (m.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 送信済み（${esc(dayHead(m.at))} ${esc(hhmm(m.at))}）</span>${to}</div>`;
     if (m.state === "manual") return `<div class="mca-sf ok mca-ml">${mailIco}<span>案内メール 手動で対応済み</span><small>${esc(m.by || "")}${m.at ? `　${esc(dayHead(m.at))} ${esc(hhmm(m.at))}` : ""}${a.canLaunch ? `　<button type="button" class="mca-mlundo" data-amundo="${a.id}">戻す</button>` : ""}</small></div>`;
-    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（Gmail に下書きのまま）</span>${to}${btns}</div>`;
-    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span><small>手で案内を送ったか確かめてください</small>${btns}</div>`;
-    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールを送れませんでした</span><small>${esc(m.reason || "")}</small>${btns}</div>`;
-    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span><small>下書きを作った人の Google 連携（Gmail の許可）を確かめてください</small>${btns}</div>`;
+    // なぜ送られていないか（why）と、下書きがだれの Gmail にあるか（where）。前は「下書きのまま」としか出ず、原因が分からなかった（2026-12-10 福井さん）
+    const why = m.why ? `<small class="warn">${esc(m.why)}</small>` : "";
+    const where = m.where ? `${esc(m.where)}さんの Gmail` : "Gmail";
+    if (m.state === "draft") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 未送信（${where}に下書きのまま）</span>${why}${to}${btns}</div>`;
+    if (m.state === "gone") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メール 送らずに下書きが消されました</span>${why}<small>手で案内を送ったか確かめてください（下書きがあったのは ${where}）</small>${btns}</div>`;
+    if (m.state === "ng") return `<div class="mca-sf ng mca-ml">${mailIco}<span>案内メールを送れませんでした</span><small>${esc(m.reason || "理由が記録に残っていません")}</small>${btns}</div>`;
+    return `<div class="mca-sf mca-ml">${mailIco}<span>案内メール 送ったか確かめられませんでした</span>${why}<small>${m.where ? `${esc(m.where)}さん` : "下書きを作った人"}の Google 連携（Gmail の許可）を確かめてください</small>${btns}</div>`;
   }
   // 送る前に、送る人・宛先・件名・本文を見せる（先方へ出るメールは取り消せないので）
   async function sendApoMail(id) {
