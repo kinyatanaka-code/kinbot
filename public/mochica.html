@@ -497,6 +497,8 @@
   .fl-rule>div{display:flex;gap:8px;} .fl-rule b{flex:0 0 5.5em;color:#0d5b47;}
   .fl-done{background:#F1FAF6;border:1px solid #CDE9E0;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;} .fl-done b{font-size:15px;color:#0d5b47;}
   @media(max-width:760px){.fl-steps{grid-template-columns:repeat(7,minmax(96px,1fr));}}
+  /* CS管理へのリンクのアイコン（丸みのあるハート。2026-12-10） */
+  .ico-cs{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");}
   /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
   .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
   .mcu-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;}
@@ -551,6 +553,9 @@
     <a class="side-item" data-go="apo"><span class="side-ico ico-apo"></span><span class="side-label">アポイント</span></a>
     <!-- 顧客リスト：MOCHICA を使っている会社（SF の取引先が「ユーザー」）の一覧（2026-11-30 福井さん） -->
     <a class="side-item" data-go="cust"><span class="side-ico ico-cust"></span><span class="side-label">顧客リスト</span></a>
+    <!-- CS管理：お客様ごとの担当・フェーズ・タスク・要望を追う別の画面（mccs.html）。kinXs と同じく、その画面だけのサイドバーを持つ（2026-12-10 福井さん）。
+         インターンには開けない画面なので、はじめは隠しておき、mochica.js がインターンでないと分かってから出す -->
+    <a class="side-item" id="mcCsLink" href="/mccs.html" hidden><span class="side-ico ico-cs"></span><span class="side-label">CS管理</span></a>
     <!-- ダッシュボード：商談プロセスの計画と実績のずれ。開くたびに SF・Zoom Phone・シフト表を読む（2026-11-17 福井） -->
     <a class="side-item" data-go="dash"><span class="side-ico ico-ana"></span><span class="side-label">ダッシュボード</span></a>
     <div class="side-sep"></div>
@@ -652,6 +657,6 @@
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261207ui3"></script>
   <script src="/mccust.js?v=20261202rest"></script>
-  <script src="/mochica.js?v=20261209banok"></script>
+  <script src="/mochica.js?v=20261210cs"></script>
 </body>
 </html>

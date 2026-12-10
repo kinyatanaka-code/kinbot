@@ -1,0 +1,494 @@
+// SHOBO の CS管理（2026-12-10 福井さん「kinXs の機能で MOCHICA に使えるものはすべて持ってきたい」「第1段階を中心に実装」）
+//   kinXs（DOC の CS 管理）と同じ考え方を、MOCHICA のお客様（顧客リストの会社）に当てたもの。kinXs の本体は直さず、ここに作り直している。
+//   第1段階：ホーム・顧客一覧・会社の詳細・タスク・活動記録・フェーズ別・要望/問い合わせ・CSV の取り込み。
+//   会社の一覧は顧客リスト（server/mccust.js。SF の取引先＋取り込んだ CSV）をそのまま使い、SF を読む回数は増やさない。
+//   CS が手で入れるもの（担当・フェーズ・確度・次回アクション・メモ・タスク・要望）だけを、新しい表 mc_cs_… に持つ。
+//   手で入れた内容は自動の処理で書きかえない（取り込みも、選ばないかぎり空欄を埋めるだけ）。消す操作は作らず、「完了」「取り消し」の印で残す。
+//   AI を使うのは「議事録から要望を拾う」だけ。押したときにだけ動き、SHOBO 用の Gemini（月の上限つき・gemini_failover.js）で呼ぶ。
+//   既定では止めてある（MCCS_VOICE_AI=1 で動く）。AI を呼ぶ回数が増えるので、動かす前に田中さんの許可をもらう決まり。
+import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
+import { custData, custId15, likeWords } from "./mccust.js";
+
+export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
+export const RANKS = ["S", "A", "B", "C"];
+export const VOICE_KINDS = ["要望", "問い合わせ"];
+const IMP_MAX = 5000;          // 1回に取り込める行
+const VOICE_PER_PRESS = 2;     // 1回押して読む議事録の数（AI を呼ぶ回数をおさえる）
+const aiVoiceOn = () => process.env.MCCS_VOICE_AI === "1";
+const aiVoiceDaily = () => Math.max(0, Math.min(200, parseInt(process.env.MCCS_VOICE_AI_DAILY || "20", 10) || 0));   // 1日に AI が読む議事録の上限
+
+const DDL = [
+  `CREATE TABLE IF NOT EXISTS mc_cs_accounts (aid TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', cs_owner TEXT NOT NULL DEFAULT '', phase TEXT NOT NULL DEFAULT '',
+     rank TEXT NOT NULL DEFAULT '', next_action TEXT NOT NULL DEFAULT '', next_due DATE, memo TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_tasks (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, title TEXT NOT NULL, due DATE, assignee TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
+     created_by TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), done_by TEXT NOT NULL DEFAULT '', done_at TIMESTAMPTZ)`,
+  `CREATE INDEX IF NOT EXISTS mc_cs_tasks_open ON mc_cs_tasks (status, aid)`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_history (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now(), by_user TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'memo', body TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS mc_cs_history_aid ON mc_cs_history (aid, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_voices (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '要望', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', quote TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL DEFAULT 'open', manual BOOLEAN NOT NULL DEFAULT true, src_id TEXT NOT NULL DEFAULT '', src_title TEXT NOT NULL DEFAULT '', src_at TIMESTAMPTZ, ukey TEXT UNIQUE,
+     created_by TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), done_by TEXT NOT NULL DEFAULT '', done_at TIMESTAMPTZ)`,
+  `CREATE INDEX IF NOT EXISTS mc_cs_voices_open ON mc_cs_voices (status, aid)`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_voice_scans (meeting_id TEXT PRIMARY KEY, aid TEXT NOT NULL, n INT NOT NULL DEFAULT 0, at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_conf (key TEXT PRIMARY KEY, val JSONB, updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+];
+
+// ---- 文字のそろえ方（画面から届いたものは、長さと制御文字をそろえてから DB に入れる）----
+const line = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const para = (v, n) => String(v ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim().slice(0, n);
+const ymd = (v) => { const s = String(v ?? "").trim().slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) ? s : ""; };
+const yieldNow = () => new Promise((r) => setImmediate(r));   // ほかの人の頼みを先に通すため、ひと区切りごとに手を放す
+
+// 会社の鍵：SF の取引先は ID の頭15文字。CSV にだけある会社は顧客リストの鍵（会社名キー）に n: を付ける
+export const aidOk = (v) => /^(001[0-9A-Za-z]{12}|n:[^\u0000-\u001f]{1,80})$/.test(String(v || ""));
+export const aidOf = (r) => (r && r.id ? custId15(r.id) : r && r.key ? ("n:" + String(r.key)).slice(0, 82) : "");
+
+// 顧客リストの行に、CS が入れたもの（担当・フェーズ・確度・次回アクション）と、未完了のタスク・未対応の要望の数を重ねる
+//   live＝いまのお客様（SF で有効、または取り込んだ CSV にある会社）。解約した会社も行は返し、画面で絞る
+export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN = new Map()) {
+  const out = [];
+  for (const r of custRows || []) {
+    const aid = aidOf(r); if (!aid) continue;
+    const a = accts.get(aid) || {};
+    out.push({ aid, id: r.id || "", name: r.name || "", sfOwner: r.owner || "", industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "",
+      since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: !!(r.active || r.inCsv),
+      owner: a.cs_owner || "", phase: a.phase || "", rank: a.rank || "", next: a.next_action || "", due: a.next_due || "", memo: a.memo || "",
+      tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0 });
+  }
+  return out;
+}
+
+// 会社の項目の直し。知らない項目は捨て、決まった形にそろえる
+const ACCT_LABEL = { cs_owner: "担当", phase: "フェーズ", rank: "確度", next_action: "次回アクション", next_due: "期限", memo: "メモ" };
+export function cleanPatch(b) {
+  const p = {}; b = b || {};
+  if (b.owner !== undefined) p.cs_owner = line(b.owner, 60);
+  if (b.phase !== undefined) p.phase = line(b.phase, 30);
+  if (b.rank !== undefined) { const r = line(b.rank, 2).normalize("NFKC").toUpperCase(); if (r && !RANKS.includes(r)) return { error: "確度は S・A・B・C のどれかにしてください。" }; p.rank = r; }
+  if (b.next !== undefined) p.next_action = line(b.next, 200);
+  if (b.due !== undefined) { const d = b.due ? ymd(b.due) : ""; if (b.due && !d) return { error: "期限の日付を読めませんでした。カレンダーから選び直してください。" }; p.next_due = d || null; }
+  if (b.memo !== undefined) p.memo = para(b.memo, 2000);
+  return { p };
+}
+export function cleanPhases(v) {
+  const list = (Array.isArray(v) ? v : String(v || "").split(/[、,，\n]/)).map((x) => line(x, 30)).filter(Boolean);
+  return [...new Set(list)].slice(0, 10);
+}
+
+// ---- CSV の取り込み（CS がいま使っている管理シートを、CSV にして入れる）----
+//   見出しの名前で列を当てる。会社は SF の取引先 ID → 会社名の順で、顧客リストの会社に当てる（当たらない行は入れずに、画面に出す）
+const IMP_COLS = [
+  ["sfid", /取引先\s*id|アカウント\s*id|account\s*id|sf\s*id|salesforce\s*id/i],
+  ["name", /会社名|企業名|取引先名|顧客名|法人名|社名|^会社$|^企業$|^取引先$|company|account\s*name/i],
+  // 「次回アクション日」は期限。「次回アクション」より先に見る
+  ["due", /期限|期日|次回.*日|アクション日|^due$/i],
+  ["next", /次回アクション|ネクスト|next\s*action|次にやること|^次回$/i],
+  // 「担当者」は先方の人のことが多いので当てない（CS の担当とはっきり分かる名前だけ）
+  ["owner", /cs\s*担当|担当\s*cs|^担当$|フォロー担当|サクセス担当/i],
+  ["phase", /フェーズ|段階|^phase$/i],
+  ["rank", /確度|ランク|^rank$/i],
+  ["memo", /メモ|備考|^note/i],
+];
+function impDate(v) {
+  const s = line(v, 40).normalize("NFKC"); if (!s) return "";
+  const m = s.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/);
+  if (m) return ymd(`${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`);
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString().slice(0, 10);   // Excel の通し番号
+  return "";
+}
+export function impMap(head) {
+  const map = {};
+  (head || []).forEach((h, i) => {
+    const t = line(h, 60).normalize("NFKC"); if (!t) return;
+    for (const [k, re] of IMP_COLS) { if (re.test(t)) { if (map[k] == null) map[k] = i; break; } }
+  });
+  return map;
+}
+export function impRows(head, rows) {
+  const map = impMap(head);
+  if (map.name == null && map.sfid == null) return { map, rows: [], error: "会社名の列が見つかりません。1行目（見出し）に「会社名」「企業名」「取引先名」のどれかを入れてください。" };
+  if (!["owner", "phase", "rank", "next", "due", "memo"].some((k) => map[k] != null)) return { map, rows: [], error: "取り込める列がありません。見出しに「担当」「フェーズ」「確度」「次回アクション」「期限」「メモ」のどれかを入れてください。" };
+  const out = [];
+  for (const r of rows || []) {
+    if (!Array.isArray(r)) continue;
+    const g = (k, n) => (map[k] == null ? "" : line(r[map[k]], n));
+    const sf = g("sfid", 18), name = g("name", 200);
+    const sfid = /^001[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/.test(sf) ? sf.slice(0, 15) : "";
+    if (!name && !sfid) continue;
+    const rank = g("rank", 4).normalize("NFKC").toUpperCase().slice(0, 1);
+    out.push({ sfid, name, cs_owner: g("owner", 60), phase: g("phase", 30), rank: RANKS.includes(rank) ? rank : "", next_action: g("next", 200), next_due: impDate(g("due", 40)),
+      memo: map.memo == null ? "" : para(r[map.memo], 2000) });
+    if (out.length >= IMP_MAX) break;
+  }
+  return { map, rows: out };
+}
+// 取り込む行を、顧客リストの会社に当てる。同じ会社が2行あれば上の行を使う
+//   会社名キーを全社ぶん作るので、2万社だと続けて100ms以上かかる。2000社ごとに手を放して、ほかの人の頼みを先に通す
+export async function impPlan(parsed, custRows) {
+  const byId = new Map(), byName = new Map(); let i = 0;
+  for (const r of custRows || []) {
+    if (++i % 2000 === 0) await yieldNow();
+    const aid = aidOf(r); if (!aid) continue;
+    const v = { aid, name: r.name || "" };
+    if (r.id) byId.set(custId15(r.id), v);
+    const k = normCompanyKey(r.name || ""); if (k && !byName.has(k)) byName.set(k, v);
+  }
+  const hit = [], miss = [], seen = new Set(); let dup = 0;
+  for (const c of parsed) {
+    const k = normCompanyKey(c.name || "");
+    const t = (c.sfid && byId.get(c.sfid)) || (k && byName.get(k)) || null;
+    if (!t) { miss.push(c.name || c.sfid); continue; }
+    if (seen.has(t.aid)) { dup++; continue; } seen.add(t.aid);
+    hit.push({ ...c, aid: t.aid, name: t.name });
+  }
+  return { hit, miss, dup };
+}
+
+// ---- 議事録の文字（MiiTel から届いた形がいくつかあるので、中をたどって文だけ取り出す）----
+export function meetingText(payload) {
+  const p = payload || {}; const v = p.video || p.meeting || p.data || p;
+  let minutes = String(v.minutes || (typeof v.summary === "string" ? v.summary : "") || "").trim();
+  if (!minutes && p.mt_summary != null) {
+    const parts = [];
+    const walk = (o, d) => {
+      if (d > 6 || o == null) return;
+      if (typeof o === "string") { if (o.trim()) parts.push(o.trim()); return; }
+      if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+      if (typeof o === "object") { const h = o.title || o.heading || o.name; const c = o.content || o.text || o.body || o.summary;
+        if (h || c) { parts.push([h, c].filter((x) => typeof x === "string" && x.trim()).join("\n")); return; } Object.values(o).forEach((x) => walk(x, d + 1)); }
+    };
+    walk(p.mt_summary, 0); minutes = parts.join("\n\n");
+  }
+  const out = [];
+  const walkT = (o, d) => {
+    if (d > 6 || o == null) return;
+    if (Array.isArray(o)) { for (const x of o) { if (x && typeof x === "object") { const t = x.text || x.phrase || x.content || x.sentence;
+      const sp = x.speaker_name || (x.speaker && (x.speaker.name || x.speaker)) || x.name || ""; if (t) out.push(`${typeof sp === "string" && sp ? sp + "：" : ""}${t}`); else walkT(x, d + 1); } } return; }
+    if (typeof o === "object") for (const x of Object.values(o)) walkT(x, d + 1);
+  };
+  walkT(p.mt_phrases || (p.video && p.video.transcript) || [], 0);
+  return { minutes, transcript: out.join("\n") };
+}
+// 会議の題名が、その会社のものか。会社名が題名に「ひとかたまり」で入っているときだけ当たりにする
+//   （含むだけで当てると「あおば工業」が「あおば工業所」の会議にも当たり、別の会社の話を AI に読ませてしまう）。
+//   前後が文字（漢字・かな・英数字）で続いていたら別の名前とみなす。後ろの「様」「さま」「御中」は続きに数えない
+const HOJIN = /株式会社|（株）|\(株\)|㈱|有限会社|（有）|\(有\)|合同会社|合資会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|社会福祉法人|医療法人社団|医療法人|学校法人/g;
+const WORD_CH = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}A-Za-z0-9ー]/u;
+export function titleHasCompany(title, name) {
+  const t = String(title || "").normalize("NFKC").replace(HOJIN, " ");
+  for (const w of likeWords(name).map((x) => x.normalize("NFKC"))) {
+    for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) {
+      const prev = t[i - 1] || "", rest = t.slice(i + w.length).replace(/^(様|さま|御中)/, " ");
+      if (!WORD_CH.test(prev) && !WORD_CH.test(rest[0] || "")) return true;
+    }
+  }
+  return false;
+}
+// AI の返事から、要望・問い合わせだけを決まった形で取り出す（長さをそろえ、形がちがうものは捨てる）
+export function voiceParse(ans) {
+  let j = ans;
+  if (typeof ans === "string") { try { j = JSON.parse(ans.replace(/```json|```/g, "").trim()); } catch { return []; } }
+  const items = j && Array.isArray(j.items) ? j.items : [];
+  return items.filter((v) => v && typeof v === "object" && line(v.title, 80)).slice(0, 8)
+    .map((v) => ({ kind: VOICE_KINDS.includes(v.kind) ? v.kind : "要望", title: line(v.title, 80), detail: line(v.detail, 300), quote: line(v.quote, 200) }));
+}
+const VOICE_SYS = "あなたは MOCHICA（採用管理のサービス）のカスタマーサクセスです。お客様との打ち合わせの記録から、サービスそのものに対する「要望」と「問い合わせ」だけを拾います。推測で作らず、記録にあることだけ。必ず JSON だけを返します。";
+const voiceUser = (name, title, day, minutes, transcript) => `会社：${name}\n打ち合わせ：${title}（${day}）\n\n【議事録】\n${minutes.slice(0, 3000)}\n\n【文字起こし】\n${transcript.slice(0, 12000)}\n\n次の形で返してください（無ければ items は空）：
+{"items":[{"kind":"要望 か 問い合わせ","title":"何をしてほしい／何ができるか聞かれたか（40字まで・言い切り）","detail":"背景や条件（100字まで）","quote":"お客様の発言をそのまま（60字まで）"}]}
+入れるもの：
+・要望＝サービスの機能・画面・仕様について「こうしてほしい」「こういう機能がほしい」
+・問い合わせ＝サービスで「これってできるの？」「こういう機能はある？」という確認
+入れないもの：日程や運用開始の時期、契約・料金・請求、担当者や連絡のこと、当社からの提案、雑談・感想。
+8件まで。当てはまるものが無ければ items は空。`;
+
+export function registerMcCs(app, deps = {}) {
+  const { mochicaSet = async () => new Set(), isAdmin = () => false } = deps;
+  const P = () => deps.pool || dbPool();
+  const loadCust = deps.custData || custData;
+  const members = deps.listMembers || listMembers;
+  const getMeeting = deps.getMeeting || mcMiitelGet;
+  // AI は analyzer.js の入口を使う（SHOBO の画面から来た頼みなので、SHOBO 用の Gemini と月の上限が自動で当たる）。使うときにだけ読みこむ
+  const llm = deps.llm || (async (...a) => (await import("./analyzer.js")).callLLMPublic(...a));
+
+  let _ready = null;
+  const ready = () => (_ready ||= (async () => { for (const q of DDL) await P().query(q); })().catch((e) => { _ready = null; throw e; }));
+  // 見られる・直せるのは顧客リストと同じ人（MOCHICA のメンバーと管理者）。インターンはサーバーの入口（/api/mochica/）で止まる
+  const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));
+  const guard = (fn) => async (req, res) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+      if (!(await allowed(req))) return res.status(403).json({ error: "CS管理は MOCHICA のメンバーだけが使えます" });
+      if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度試してください。" });
+      await ready();
+      await fn(req, res);
+    } catch (e) {
+      console.error("[mccs]", String(e && e.message || e).slice(0, 300));
+      if (!res.headersSent) res.status(500).json({ error: "うまくいきませんでした（" + String(e && e.message || e).slice(0, 160) + "）。少し待ってから、もう一度試してください。" });
+    }
+  };
+
+  // メンバー（5分は覚えておく）：担当の選択肢＝MOCHICA の役割が CS の人。名前の表示にも使う
+  const mem = { at: 0, cs: [], nameOf: new Map() };
+  async function memLoad() {
+    if (Date.now() - mem.at < 5 * 60e3) return mem;
+    const ms = await members().catch(() => []);
+    mem.nameOf = new Map(ms.filter((m) => m.email).map((m) => [String(m.email).toLowerCase(), m.name || m.email]));
+    mem.cs = ms.filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA") && memberRolesFor(m, "MOCHICA").includes("cs")).map((m) => m.name || m.email);
+    mem.at = Date.now();
+    return mem;
+  }
+  const who = async (req) => { const e = String(req.user || "").toLowerCase(); return (await memLoad()).nameOf.get(e) || e; };
+
+  async function phases() {
+    const r = (await P().query(`SELECT val FROM mc_cs_conf WHERE key='phases'`)).rows[0];
+    const list = r && Array.isArray(r.val) ? cleanPhases(r.val) : [];
+    return list.length ? list : PHASES_DEFAULT;
+  }
+  const hist = (aid, by, kind, body) => P().query(`INSERT INTO mc_cs_history (aid, by_user, kind, body) VALUES ($1,$2,$3,$4)`, [aid, by, kind, String(body).slice(0, 2000)]);
+  const ACCT_SEL = `SELECT aid, name, cs_owner, phase, rank, next_action, to_char(next_due,'YYYY-MM-DD') AS next_due, memo, updated_by, updated_at FROM mc_cs_accounts`;
+
+  // ---- 全体（ホーム・顧客一覧・フェーズ別が同じ1回の読み込みを使う）----
+  //   会社を重ねて JSON にするのは社数に比例して重いので、1回作った文字列を覚えておく。
+  //   だれかが書いたら（ver が進んだら）作り直す。何も変わらなくても1分たったら作り直す（顧客リストの読み直しを拾うため）
+  const ov = { at: 0, ver: -1, body: "", building: null };
+  let ver = 0; const touch = () => { ver++; };
+  async function overviewBody(req) {
+    if (ov.body && ov.ver === ver && Date.now() - ov.at < 60e3) return ov.body;
+    if (!ov.building) ov.building = (async () => {
+      const v0 = ver;
+      const data = await loadCust(req);
+      if (!data) throw new Error("顧客リストを読めませんでした");
+      const [a, t, v, ph, m] = await Promise.all([
+        P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
+        P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
+      ]);
+      const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])));
+      await yieldNow();
+      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
+      Object.assign(ov, { at: Date.now(), ver: v0, body });
+      return body;
+    })().finally(() => { ov.building = null; });
+    return ov.building;
+  }
+  app.get("/api/mochica/cs/overview", guard(async (req, res) => { res.type("json").send(await overviewBody(req)); }));
+  app.get("/api/mochica/cs/me", guard(async (req, res) => { res.json({ ok: true, name: await who(req), admin: !!isAdmin(req) }); }));
+
+  // 顧客リストにいる会社かを確かめる（画面から届いた鍵・名前をそのまま使わない）
+  async function acctOf(req, aid) {
+    if (!aidOk(aid)) return null;
+    const data = await loadCust(req);
+    const r = ((data && data.rows) || []).find((x) => aidOf(x) === aid);
+    return r ? { aid, name: r.name || "", row: r } : null;
+  }
+
+  // ---- 会社の詳細（タスク・活動記録・要望）----
+  app.get("/api/mochica/cs/accounts/:aid", guard(async (req, res) => {
+    const aid = String(req.params.aid || "");
+    if (!aidOk(aid)) return res.status(400).json({ error: "会社が分かりません。一覧から開き直してください。" });
+    const [a, t, h, v] = await Promise.all([
+      P().query(ACCT_SEL + ` WHERE aid=$1`, [aid]),
+      P().query(`SELECT id, aid, title, to_char(due,'YYYY-MM-DD') AS due, assignee, status, created_by, created_at, done_by, done_at FROM mc_cs_tasks WHERE aid=$1 AND status<>'cancel' ORDER BY (status='open') DESC, due NULLS LAST, id DESC LIMIT 200`, [aid]),
+      P().query(`SELECT id, at, by_user, kind, body FROM mc_cs_history WHERE aid=$1 ORDER BY id DESC LIMIT 200`, [aid]),
+      P().query(`SELECT id, aid, kind, title, detail, quote, status, manual, src_title, src_at, created_by, created_at, done_by, done_at FROM mc_cs_voices WHERE aid=$1 AND status<>'cancel' ORDER BY (status='open') DESC, id DESC LIMIT 200`, [aid]),
+    ]);
+    res.json({ ok: true, cs: a.rows[0] || null, tasks: t.rows, history: h.rows, voices: v.rows });
+  }));
+  // 担当・フェーズ・確度・次回アクション・メモを直す。変えた項目は活動記録に残す（だれが・何を・どう変えたか）
+  app.put("/api/mochica/cs/accounts/:aid", guard(async (req, res) => {
+    const acct = await acctOf(req, String(req.params.aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    const { p, error } = cleanPatch(req.body);
+    if (error) return res.status(400).json({ error });
+    const cur = (await P().query(ACCT_SEL + ` WHERE aid=$1`, [acct.aid])).rows[0] || {};
+    const cols = Object.keys(p).filter((c) => String(cur[c] ?? "") !== String(p[c] ?? ""));
+    if (cols.length) {
+      const by = await who(req);
+      await P().query(`INSERT INTO mc_cs_accounts (aid, name, updated_by, ${cols.join(", ")}) VALUES ($1, $2, $3, ${cols.map((_, i) => `$${i + 4}`).join(", ")})
+        ON CONFLICT (aid) DO UPDATE SET name = EXCLUDED.name, updated_by = EXCLUDED.updated_by, updated_at = now(), ${cols.map((c) => `${c} = EXCLUDED.${c}`).join(", ")}`,
+        [acct.aid, acct.name, by, ...cols.map((c) => p[c])]);
+      await hist(acct.aid, by, "edit", cols.map((c) => (c === "memo" ? "メモを直した" : `${ACCT_LABEL[c]}：${cur[c] || "（空）"} → ${p[c] || "（空）"}`)).join("／"));
+      touch();
+    }
+    res.json({ ok: true, cs: (await P().query(ACCT_SEL + ` WHERE aid=$1`, [acct.aid])).rows[0] || null, changed: cols.length });
+  }));
+  // 活動記録にメモを足す
+  app.post("/api/mochica/cs/accounts/:aid/memo", guard(async (req, res) => {
+    const acct = await acctOf(req, String(req.params.aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    const body = para(req.body && req.body.body, 2000);
+    if (!body) return res.status(400).json({ error: "記録の中身を書いてください。" });
+    const r = await P().query(`INSERT INTO mc_cs_history (aid, by_user, kind, body) VALUES ($1,$2,'memo',$3) RETURNING id, at, by_user, kind, body`, [acct.aid, await who(req), body]);
+    res.json({ ok: true, item: r.rows[0] });
+  }));
+
+  // ---- タスク（会社ごとの「やること」。ホームに集める）----
+  const TASK_SEL = `SELECT id, aid, title, to_char(due,'YYYY-MM-DD') AS due, assignee, status, created_by, created_at, done_by, done_at FROM mc_cs_tasks`;
+  app.get("/api/mochica/cs/tasks", guard(async (req, res) => {
+    res.json({ ok: true, items: (await P().query(TASK_SEL + ` WHERE status='open' ORDER BY due NULLS LAST, id DESC LIMIT 1000`)).rows });
+  }));
+  app.post("/api/mochica/cs/tasks", guard(async (req, res) => {
+    const b = req.body || {};
+    const acct = await acctOf(req, String(b.aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    const title = line(b.title, 200); if (!title) return res.status(400).json({ error: "やることを書いてください。" });
+    const due = b.due ? ymd(b.due) : ""; if (b.due && !due) return res.status(400).json({ error: "期限の日付を読めませんでした。カレンダーから選び直してください。" });
+    const by = await who(req);
+    const r = await P().query(`INSERT INTO mc_cs_tasks (aid, title, due, assignee, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`, [acct.aid, title, due || null, line(b.assignee, 60) || by, by]);
+    await hist(acct.aid, by, "task", `タスクを足した：${title}${due ? `（期限 ${due}）` : ""}`);
+    touch();
+    res.json({ ok: true, item: (await P().query(TASK_SEL + ` WHERE id=$1`, [r.rows[0].id])).rows[0] });
+  }));
+  // 完了にする・戻す・取り消す・中身を直す（行は消さない）
+  app.put("/api/mochica/cs/tasks/:id", guard(async (req, res) => {
+    const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "タスクが分かりません。画面を読み直してください。" });
+    const cur = (await P().query(TASK_SEL + ` WHERE id=$1`, [id])).rows[0];
+    if (!cur) return res.status(404).json({ error: "そのタスクは見つかりませんでした。画面を読み直してください。" });
+    const b = req.body || {}; const by = await who(req); const set = [], arg = [id];
+    const put = (sql, v) => { arg.push(v); set.push(sql.replace("?", `$${arg.length}`)); };
+    if (b.status !== undefined) {
+      if (!["open", "done", "cancel"].includes(b.status)) return res.status(400).json({ error: "タスクの状態が分かりません。画面を読み直してください。" });
+      put("status = ?", b.status); put("done_by = ?", b.status === "open" ? "" : by); set.push(b.status === "open" ? "done_at = NULL" : "done_at = now()");
+    }
+    if (b.title !== undefined) { const t = line(b.title, 200); if (!t) return res.status(400).json({ error: "やることを書いてください。" }); put("title = ?", t); }
+    if (b.due !== undefined) { const d = b.due ? ymd(b.due) : ""; if (b.due && !d) return res.status(400).json({ error: "期限の日付を読めませんでした。カレンダーから選び直してください。" }); put("due = ?", d || null); }
+    if (b.assignee !== undefined) put("assignee = ?", line(b.assignee, 60));
+    if (!set.length) return res.json({ ok: true, item: cur });
+    await P().query(`UPDATE mc_cs_tasks SET ${set.join(", ")} WHERE id=$1`, arg);
+    if (b.status !== undefined && b.status !== cur.status) await hist(cur.aid, by, "task", `タスクを${b.status === "done" ? "完了にした" : b.status === "cancel" ? "取り消した" : "未完了に戻した"}：${cur.title}`);
+    touch();
+    res.json({ ok: true, item: (await P().query(TASK_SEL + ` WHERE id=$1`, [id])).rows[0] });
+  }));
+
+  // ---- 要望・問い合わせ ----
+  const VOICE_SEL = `SELECT id, aid, kind, title, detail, quote, status, manual, src_title, src_at, created_by, created_at, done_by, done_at FROM mc_cs_voices`;
+  app.get("/api/mochica/cs/voices", guard(async (req, res) => {
+    res.json({ ok: true, kinds: VOICE_KINDS, items: (await P().query(VOICE_SEL + ` WHERE status<>'cancel' ORDER BY (status='open') DESC, id DESC LIMIT 1000`)).rows, ai: { on: aiVoiceOn() } });
+  }));
+  app.post("/api/mochica/cs/voices", guard(async (req, res) => {
+    const b = req.body || {};
+    const acct = await acctOf(req, String(b.aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。会社を選び直してください。" });
+    const title = line(b.title, 120); if (!title) return res.status(400).json({ error: "中身を書いてください。" });
+    const by = await who(req);
+    const r = await P().query(`INSERT INTO mc_cs_voices (aid, kind, title, detail, manual, created_by) VALUES ($1,$2,$3,$4,true,$5) RETURNING id`,
+      [acct.aid, VOICE_KINDS.includes(b.kind) ? b.kind : "要望", title, para(b.detail, 1000), by]);
+    await hist(acct.aid, by, "voice", `${VOICE_KINDS.includes(b.kind) ? b.kind : "要望"}を足した：${title}`);
+    touch();
+    res.json({ ok: true, item: (await P().query(VOICE_SEL + ` WHERE id=$1`, [r.rows[0].id])).rows[0] });
+  }));
+  app.put("/api/mochica/cs/voices/:id", guard(async (req, res) => {
+    const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "どれを直すのかが分かりません。画面を読み直してください。" });
+    const cur = (await P().query(VOICE_SEL + ` WHERE id=$1`, [id])).rows[0];
+    if (!cur) return res.status(404).json({ error: "見つかりませんでした。画面を読み直してください。" });
+    const b = req.body || {}; const by = await who(req); const set = [], arg = [id];
+    const put = (sql, v) => { arg.push(v); set.push(sql.replace("?", `$${arg.length}`)); };
+    if (b.status !== undefined) {
+      if (!["open", "done", "cancel"].includes(b.status)) return res.status(400).json({ error: "状態が分かりません。画面を読み直してください。" });
+      put("status = ?", b.status); put("done_by = ?", b.status === "open" ? "" : by); set.push(b.status === "open" ? "done_at = NULL" : "done_at = now()");
+    }
+    if (b.kind !== undefined && VOICE_KINDS.includes(b.kind)) put("kind = ?", b.kind);
+    if (b.title !== undefined) { const t = line(b.title, 120); if (!t) return res.status(400).json({ error: "中身を書いてください。" }); put("title = ?", t); }
+    if (b.detail !== undefined) put("detail = ?", para(b.detail, 1000));
+    if (!set.length) return res.json({ ok: true, item: cur });
+    await P().query(`UPDATE mc_cs_voices SET ${set.join(", ")} WHERE id=$1`, arg);
+    touch();
+    res.json({ ok: true, item: (await P().query(VOICE_SEL + ` WHERE id=$1`, [id])).rows[0] });
+  }));
+  // 議事録から AI が拾う（押したときだけ・1回に2件まで・同じ議事録は1回だけ読む）。既定では止めてある
+  let scanning = false;
+  app.post("/api/mochica/cs/voices/scan", guard(async (req, res) => {
+    if (!aiVoiceOn()) return res.status(403).json({ error: "AI の読み取りはまだ止めてあります。動かすには管理者の設定（MCCS_VOICE_AI=1）が要ります。いまは手で足してください。" });
+    if (scanning) return res.status(409).json({ error: "いま別の人が読み取っています。1分ほど待ってから、もう一度押してください。" });
+    const acct = await acctOf(req, String((req.body || {}).aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    scanning = true;
+    try {
+      // 1日の上限は DB の数から数える（メモリで数えると、再起動のたびに 0 に戻って上限が効かなくなるため）
+      //   n が -1 の行は、中身が空で AI を呼ばなかった議事録（上限には数えない）
+      const used = (await P().query(`SELECT count(*)::int AS n FROM mc_cs_voice_scans WHERE n >= 0 AND at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'`)).rows[0].n;
+      const left = aiVoiceDaily() - used;
+      if (left <= 0) return res.status(429).json({ error: `今日 AI が読める議事録の上限（${aiVoiceDaily()}件）に達しました。明日もう一度押すか、手で足してください。` });
+      // 題名に会社名が入っている会議を探す（文字起こしの入った大きな列は読まず、題名だけで探す）。会社名がひとかたまりで入っているものだけを当たりにする
+      const words = likeWords(acct.name);
+      if (!words.length) return res.json({ ok: true, read: 0, added: 0, rest: 0, note: "会社名が短すぎて、議事録を探せませんでした。" });
+      const since = ymd(acct.row && acct.row.since);   // 取引を始める前（営業の商談）の記録は読まない
+      const cand = (await P().query(`SELECT id, title, COALESCE(started_at, received_at) AS at FROM mochica_miitel_events
+        WHERE COALESCE(started_at, received_at) > now() - interval '400 days' AND (${words.map((_, i) => `title ILIKE $${i + 1}`).join(" OR ")}) ORDER BY COALESCE(started_at, received_at) DESC LIMIT 40`,
+        words.map((w) => `%${w.replace(/[\\%_]/g, "\\$&")}%`)).catch(() => ({ rows: [] }))).rows
+        .filter((m) => titleHasCompany(m.title, acct.name) && (!since || new Date(m.at).toISOString().slice(0, 10) >= since));
+      if (!cand.length) return res.json({ ok: true, read: 0, added: 0, rest: 0, note: "この会社の、取引を始めてからの議事録がまだありません。" });
+      const done = new Set((await P().query(`SELECT meeting_id FROM mc_cs_voice_scans WHERE meeting_id = ANY($1)`, [cand.map((m) => String(m.id))])).rows.map((r) => r.meeting_id));
+      const todo = cand.filter((m) => !done.has(String(m.id)));
+      const pick = todo.slice(0, Math.min(VOICE_PER_PRESS, left));
+      let added = 0, read = 0;
+      for (const m of pick) {
+        const row = await getMeeting(m.id).catch(() => null);
+        const { minutes, transcript } = meetingText(row && row.payload);
+        let items = []; const empty = !minutes && !transcript;
+        if (!empty) {
+          // AI を呼べなかった議事録は「読んだ」印を付けない（次に押したときに読み直せるように）
+          let ans; try { ans = await llm(VOICE_SYS, voiceUser(acct.name, line(m.title, 120), new Date(m.at).toISOString().slice(0, 10), minutes, transcript), 2000, { json: true }); }
+          catch (e) { return res.status(502).json({ error: "AI が読み取れませんでした（" + String(e.message || e).slice(0, 160) + "）。" + (added ? `ここまでに ${added} 件拾っています。` : "") }); }
+          items = voiceParse(ans);
+        }
+        for (const v of items) {
+          const r = await P().query(`INSERT INTO mc_cs_voices (aid, kind, title, detail, quote, manual, src_id, src_title, src_at, ukey, created_by) VALUES ($1,$2,$3,$4,$5,false,$6,$7,$8,$9,'AI') ON CONFLICT (ukey) DO NOTHING RETURNING id`,
+            // 同じ会社の同じ中身は、別の会議で出ても1件にまとめる
+            [acct.aid, v.kind, v.title, v.detail, v.quote, String(m.id), line(m.title, 120), m.at, `ai:${acct.aid}:${v.title.normalize("NFKC").replace(/\s+/g, "").slice(0, 60)}`]);
+          if (r.rows[0]) added++;
+        }
+        await P().query(`INSERT INTO mc_cs_voice_scans (meeting_id, aid, n) VALUES ($1,$2,$3) ON CONFLICT (meeting_id) DO NOTHING`, [String(m.id), acct.aid, empty ? -1 : items.length]);
+        read++;
+      }
+      if (added) { await hist(acct.aid, await who(req), "voice", `議事録 ${read} 件から、AI が要望・問い合わせを ${added} 件拾った`); touch(); }
+      console.log(`[mccs] 議事録から要望を拾いました：読んだ ${read} 件・足した ${added} 件`);
+      res.json({ ok: true, read, added, rest: Math.max(0, todo.length - pick.length) });
+    } finally { scanning = false; }
+  }));
+
+  // ---- フェーズの列（管理者が直す）----
+  app.put("/api/mochica/cs/phases", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "フェーズの列を直せるのは管理者だけです。" });
+    const list = cleanPhases(req.body && req.body.phases);
+    if (!list.length) return res.status(400).json({ error: "列の名前を1つ以上入れてください（「、」で区切ります）。" });
+    await P().query(`INSERT INTO mc_cs_conf (key, val, updated_by) VALUES ('phases', $1::jsonb, $2) ON CONFLICT (key) DO UPDATE SET val = EXCLUDED.val, updated_by = EXCLUDED.updated_by, updated_at = now()`, [JSON.stringify(list), await who(req)]);
+    touch();
+    res.json({ ok: true, phases: list });
+  }));
+
+  // ---- CSV の取り込み。apply が無ければ下見だけ（何社に当たるか・当たらない会社）----
+  //   mode＝fill：空いている項目だけ埋める（既定。手で入れた内容は変えない）／over：CSV に値がある項目は上書きする（CSV が空の項目は消さない）
+  app.post("/api/mochica/cs/import", guard(async (req, res) => {
+    const b = req.body || {};
+    if (!Array.isArray(b.head) || !Array.isArray(b.rows)) return res.status(400).json({ error: "CSV の中身が届きませんでした。ファイルを選び直してください。" });
+    if (b.rows.length > IMP_MAX) return res.status(400).json({ error: `行が多すぎます（${b.rows.length}行）。${IMP_MAX}行までに分けてください。` });
+    const parsed = impRows(b.head, b.rows);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const data = await loadCust(req);
+    if (!data) return res.status(503).json({ error: "顧客リストを読めませんでした。少し待ってから、もう一度試してください。" });
+    const plan = await impPlan(parsed.rows, data.rows);
+    const cols = Object.fromEntries(Object.entries(parsed.map).map(([k, i]) => [k, line(b.head[i], 60)]));
+    const ph = await phases();
+    const offPhase = [...new Set(plan.hit.map((h) => h.phase).filter((p) => p && !ph.includes(p)))].slice(0, 20);
+    const out = { ok: true, cols, n: parsed.rows.length, hit: plan.hit.length, miss: plan.miss.length, dup: plan.dup, missNames: plan.miss.slice(0, 50), offPhase,
+      sample: plan.hit.slice(0, 8).map((h) => ({ name: h.name, owner: h.cs_owner, phase: h.phase, rank: h.rank, next: h.next_action, due: h.next_due })) };
+    if (!b.apply) return res.json(out);
+    if (!plan.hit.length) return res.status(400).json({ error: "顧客リストの会社に当たる行がありませんでした。会社名か SF の取引先 ID を確かめてください。" });
+    const over = b.mode === "over"; const by = await who(req);
+    const T = ["cs_owner", "phase", "rank", "next_action", "memo"];
+    const setSql = T.map((c) => (over ? `${c} = COALESCE(NULLIF(EXCLUDED.${c}, ''), t.${c})` : `${c} = COALESCE(NULLIF(t.${c}, ''), EXCLUDED.${c})`)).join(", ") +
+      (over ? ", next_due = COALESCE(EXCLUDED.next_due, t.next_due)" : ", next_due = COALESCE(t.next_due, EXCLUDED.next_due)");
+    for (let i = 0; i < plan.hit.length; i += 200) {
+      const chunk = plan.hit.slice(i, i + 200); const arg = []; const vals = [];
+      for (const h of chunk) { const n = arg.length; arg.push(h.aid, h.name, h.cs_owner, h.phase, h.rank, h.next_action, h.next_due || null, h.memo, by);
+        vals.push(`($${n + 1},$${n + 2},$${n + 3},$${n + 4},$${n + 5},$${n + 6},$${n + 7}::date,$${n + 8},$${n + 9})`); }
+      await P().query(`INSERT INTO mc_cs_accounts AS t (aid, name, cs_owner, phase, rank, next_action, next_due, memo, updated_by) VALUES ${vals.join(",")}
+        ON CONFLICT (aid) DO UPDATE SET name = EXCLUDED.name, updated_by = EXCLUDED.updated_by, updated_at = now(), ${setSql}`, arg);
+      await yieldNow();
+    }
+    await hist("*", by, "import", `CSV「${line(b.file, 120)}」から ${plan.hit.length} 社を取り込んだ（${over ? "値がある項目は上書き" : "空いている項目だけ"}）`);
+    touch();
+    console.log(`[mccs] CSV の取り込み：${plan.hit.length} 社（当たらなかった ${plan.miss.length} 行）`);
+    res.json({ ...out, applied: true });
+  }));
+}

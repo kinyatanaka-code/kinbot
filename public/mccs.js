@@ -1,0 +1,455 @@
+// SHOBO の CS管理の画面（2026-12-10 福井さん「kinXs の機能で MOCHICA に使えるものはすべて持ってきたい」）
+//   会社の一覧はサーバー（/api/mochica/cs/overview）が顧客リストから作る。ここは、見る・絞る・直すだけ。
+//   読むのは開いたとき・「読み直す」を押したとき・会社の詳細を閉じたときだけ（決まった間隔では読まない＝開いたままでもサーバーに負担をかけない）。
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ls = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
+  const STATE = { active: ["契約中", "ok"], cancel: ["キャンセル", "bad"], churn: ["解約", "bad"], overdue: ["更新日を過ぎた", "warn"], none: ["動きなし", "grey"], csv: ["CSV のみ", "grey"] };
+  const NONE = "__none";
+  const S = { data: null, by: new Map(), me: { name: "", admin: false }, view: "home", tasks: null, voices: null, loading: false,
+    q: "", live: ls.get("mccs_live") !== "0", owner: "", phase: "", sort: ls.get("mccs_sort") || "name", shown: 200,
+    mine: false, phOwner: "", phEdit: false, vStatus: "open", vKind: "", vq: "", imp: null, d: null };
+
+  const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const today = () => ymdOf(new Date());
+  const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymdOf(d); };
+  const monthKey = (off) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + off); return ymdOf(d).slice(0, 7); };
+  const md = (s) => (s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : "");
+  const jd = (s) => (s ? String(s).slice(0, 10).replace(/-/g, "/") : "");
+  const dt = (s) => { if (!s) return ""; const d = new Date(s); return Number.isNaN(+d) ? "" : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const rank = (r) => (r ? `<span class="rk rk-${esc(r)}">${esc(r)}</span>` : "");
+  const dueChip = (d) => (!d ? "" : `<span class="chip ${d < today() ? "bad" : d <= addDays(7) ? "warn" : ""}">${md(d)}${d < today() ? " 期限切れ" : ""}</span>`);
+  const stateChip = (r) => { const s = STATE[r.state] || ["", "grey"]; return s[0] && r.state !== "active" ? `<span class="chip ${s[1]}">${s[0]}</span>` : ""; };
+  const nameOf = (aid) => (S.by.get(aid) || {}).name || "（一覧に無い会社）";
+  const liveRows = () => S.data.rows.filter((r) => r.live);
+
+  let toastT = 0;
+  function toast(msg, bad) {
+    const el = $("csToast"); el.textContent = msg; el.className = "toast" + (bad ? " bad" : ""); el.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, bad ? 6000 : 2600);
+  }
+  async function api(method, url, body) {
+    const r = await fetch(url, { method, credentials: "include", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.href = "/login.html"; throw new Error("ログインしてください"); }
+    if (!r.ok) throw new Error(j.error || `通信に失敗しました（${r.status}）`);
+    return j;
+  }
+  // 押してから終わるまで、同じボタンを二度押せないようにする
+  async function busy(btn, fn) {
+    if (btn) btn.disabled = true;
+    try { return await fn(); } catch (e) { toast(e.message, true); return null; } finally { if (btn && btn.isConnected) btn.disabled = false; }
+  }
+
+  // ---------- 読む ----------
+  async function load(silent) {
+    if (S.loading) return; S.loading = true;
+    try {
+      const [o, t, me] = await Promise.all([api("GET", "/api/mochica/cs/overview"), api("GET", "/api/mochica/cs/tasks"), S.me.name ? S.me : api("GET", "/api/mochica/cs/me")]);
+      S.data = o; S.by = new Map(o.rows.map((r) => [r.aid, r])); S.tasks = t.items || []; S.me = me; S.voices = null;
+      $("csWho").textContent = me.name ? me.name + (me.admin ? "（管理者）" : "") : "";
+      $("csAt").textContent = o.at ? `読んだ時刻 ${dt(o.at)}` : "";
+      $("csNotes").innerHTML = (o.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("");
+      const nv = o.rows.reduce((a, r) => a + (r.live ? r.voices : 0), 0); const nav = $("csNavVoice"); nav.hidden = !nv; nav.textContent = nv;
+    } catch (e) {
+      if (!S.data) $("csView").innerHTML = `<p class="empty">顧客を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`;
+      else if (!silent) toast("読み直せませんでした：" + e.message, true);
+      S.loading = false; return;
+    }
+    S.loading = false; draw();
+  }
+  function go(v) {
+    S.view = VIEWS[v] ? v : "home";
+    document.querySelectorAll(".cs-nav").forEach((a) => a.classList.toggle("on", a.dataset.v === S.view));
+    $("csTitle").textContent = VIEWS[S.view];
+    if (location.hash.slice(1) !== S.view) history.replaceState(null, "", "#" + S.view);
+    draw();
+  }
+  function draw() {
+    if (!S.data) return;
+    ({ home: drawHome, list: drawList, phase: drawPhase, voice: drawVoice, import: drawImport })[S.view]();
+  }
+
+  // ---------- ホーム ----------
+  // SF に入っていない項目（営業に入力を頼むもの）。CS が決める担当・フェーズは別に数える
+  const MISS_SF = [["renew", "次の更新"], ["industry", "業種"], ["emp", "従業員数"], ["phone", "電話"]];
+  const missOf = (r) => (r.id ? MISS_SF.filter(([k]) => r[k] == null || r[k] === "").map(([, l]) => l) : ["SF に取引先が無い"]);
+  function drawHome() {
+    const rows = liveRows(), t = today(), wk = addDays(7), m0 = monthKey(0);
+    const acts = rows.filter((r) => r.due && r.due <= wk).sort((a, b) => a.due.localeCompare(b.due));
+    const miss = rows.map((r) => ({ r, m: missOf(r) })).filter((x) => x.m.length).sort((a, b) => b.m.length - a.m.length);
+    const tasks = (S.tasks || []).filter((x) => !S.mine || x.assignee === S.me.name);
+    const noOwner = rows.filter((r) => !r.owner).length, noPhase = rows.filter((r) => !r.phase).length;
+    const months = [0, 1, 2].map((i) => monthKey(i)).map((mk) => ({ mk, list: rows.filter((r) => r.renew && r.renew.slice(0, 7) === mk).sort((a, b) => a.renew.localeCompare(b.renew)) }));
+    const kpi = (label, n, unit, act) => `<button type="button" class="kpi" data-act="${act}"><span>${label}</span><b>${n.toLocaleString("ja-JP")}<small>${unit}</small></b></button>`;
+    $("csView").innerHTML = `
+      <div class="kpis">
+        ${kpi("契約中の会社", rows.length, "社", "kpi-list")}
+        ${kpi("今月の更新", rows.filter((r) => r.renew && r.renew.slice(0, 7) === m0).length, "社", "kpi-renew")}
+        ${kpi("要アクション（7日以内）", acts.length, "件", "kpi-due")}
+        ${kpi("終わっていないタスク", (S.tasks || []).length, "件", "kpi-none")}
+        ${kpi("情報不足の会社", miss.length, "社", "kpi-none")}
+      </div>
+      ${noOwner || noPhase ? `<p class="note grey">担当が決まっていない会社が <button type="button" class="lk" data-act="f-noowner">${noOwner} 社</button>、フェーズが未設定の会社が <button type="button" class="lk" data-act="f-nophase">${noPhase} 社</button> あります。顧客一覧で会社を開いて決めるか、「管理シートの取り込み」でまとめて入れられます。</p>` : ""}
+      <div class="g2">
+        <section class="card"><div class="card-t">要アクション<small>期限が7日以内・過ぎたもの</small></div>
+          ${acts.length ? acts.slice(0, 12).map((r) => `<div class="row"><span class="g"><button type="button" class="lk" data-act="open" data-aid="${esc(r.aid)}">${esc(r.name)}</button> <small>${esc(r.next || "（中身なし）")}</small></span>${r.owner ? `<small>${esc(r.owner)}</small>` : ""}${dueChip(r.due)}</div>`).join("") + (acts.length > 12 ? `<small>ほか ${acts.length - 12} 件</small>` : "")
+            : `<p class="empty">期限の近い次回アクションはありません。会社を開いて「次回アクション」と「期限」を入れると、ここに並びます。</p>`}</section>
+        <section class="card"><div class="card-t">これからの更新<small>SF のリピート用の商談から</small></div>
+          ${months.map((m) => `<div class="row"><b style="width:46px">${+m.mk.slice(5)}月</b><span class="g">${m.list.length ? m.list.slice(0, 6).map((r) => `<button type="button" class="lk" data-act="open" data-aid="${esc(r.aid)}" style="font-weight:400;margin-right:8px">${rank(r.rank)} ${esc(r.name)}</button>`).join("") + (m.list.length > 6 ? `<small>ほか ${m.list.length - 6} 社</small>` : "") : "<small>なし</small>"}</span><span class="chip">${m.list.length}社</span></div>`).join("")}</section>
+        <section class="card"><div class="card-t">タスク<small>終わっていないもの</small><span class="sp seg"><button type="button" class="${S.mine ? "" : "on"}" data-act="mine" data-v="0">全員</button><button type="button" class="${S.mine ? "on" : ""}" data-act="mine" data-v="1">自分</button></span></div>
+          ${tasks.length ? tasks.slice(0, 15).map((x) => `<div class="row"><button type="button" class="chk" data-act="task-done" data-id="${x.id}" title="完了にする" aria-label="完了にする"></button><span class="g">${esc(x.title)} <button type="button" class="lk" data-act="open" data-aid="${esc(x.aid)}" style="font-weight:400"><small>${esc(nameOf(x.aid))}</small></button></span><small>${esc(x.assignee)}</small>${dueChip(x.due)}</div>`).join("") + (tasks.length > 15 ? `<small>ほか ${tasks.length - 15} 件</small>` : "")
+            : `<p class="empty">終わっていないタスクはありません。会社を開いて「タスク」から足せます。</p>`}</section>
+        <section class="card"><div class="card-t">情報不足の会社<small>SF に入っていない項目</small></div>
+          ${miss.length ? miss.slice(0, 12).map((x) => `<div class="row"><span class="g"><button type="button" class="lk" data-act="open" data-aid="${esc(x.r.aid)}">${esc(x.r.name)}</button></span>${x.m.map((l) => `<span class="chip warn">${esc(l)}</span>`).join("")}${x.r.id && S.data.sfBase ? `<a class="btn sm" href="${esc(S.data.sfBase)}/${esc(x.r.id)}" target="_blank" rel="noopener">SF を開く</a>` : ""}</div>`).join("") + (miss.length > 12 ? `<small>ほか ${miss.length - 12} 社（${t} 時点）</small>` : "")
+            : `<p class="empty">SF の項目はそろっています。</p>`}</section>
+      </div>`;
+  }
+
+  // ---------- 顧客一覧 ----------
+  function filtered() {
+    const q = S.q.trim().toLowerCase();
+    let rows = S.data.rows.filter((r) => (!S.live || r.live) && (!S.owner || (S.owner === NONE ? !r.owner : r.owner === S.owner)) && (!S.phase || (S.phase === NONE ? !r.phase : r.phase === S.phase)) &&
+      (!q || r.name.toLowerCase().includes(q) || (r.next || "").toLowerCase().includes(q)));
+    const far = "9999";
+    if (S.sort === "renew") rows = rows.slice().sort((a, b) => (a.renew || far).localeCompare(b.renew || far));
+    else if (S.sort === "due") rows = rows.slice().sort((a, b) => (a.due || far).localeCompare(b.due || far));
+    return rows;
+  }
+  function drawList() {
+    const owners = [...new Set(S.data.rows.map((r) => r.owner).filter(Boolean))].sort();
+    const phs = [...new Set([...S.data.phases, ...S.data.rows.map((r) => r.phase).filter(Boolean)])];
+    const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
+    $("csView").innerHTML = `
+      <div class="bar">
+        <input class="in q" id="csQ" type="search" placeholder="会社名・次回アクションでさがす" value="${esc(S.q)}" aria-label="会社名・次回アクションでさがす" />
+        <span class="seg"><button type="button" class="${S.live ? "on" : ""}" data-act="live" data-v="1">契約中</button><button type="button" class="${S.live ? "" : "on"}" data-act="live" data-v="0">すべて</button></span>
+        <select class="in" data-chg="owner" aria-label="担当で絞る">${opt("", "担当：すべて", S.owner)}${opt(NONE, "担当なし", S.owner)}${owners.map((o) => opt(o, o, S.owner)).join("")}</select>
+        <select class="in" data-chg="phase" aria-label="フェーズで絞る">${opt("", "フェーズ：すべて", S.phase)}${opt(NONE, "未設定", S.phase)}${phs.map((p) => opt(p, p, S.phase)).join("")}</select>
+        <select class="in" data-chg="sort" aria-label="並べ方">${opt("name", "会社名の順", S.sort)}${opt("renew", "更新が近い順", S.sort)}${opt("due", "期限が近い順", S.sort)}</select>
+        <button type="button" class="btn" data-act="csv-out">CSV で出す</button>
+        <button type="button" class="btn" data-act="go-import">CSV で入れる</button>
+      </div>
+      <div id="csListBody"></div>`;
+    drawListRows();
+  }
+  function drawListRows() {
+    const rows = filtered(); S.list = rows;
+    const body = $("csListBody"); if (!body) return;
+    body.innerHTML = `<p class="cnt">${rows.length.toLocaleString("ja-JP")} 社${rows.length > S.shown ? `（上から ${S.shown} 社を表示）` : ""}</p>` + (rows.length ? `
+      <div class="tblw"><table class="t"><thead><tr><th>会社名</th><th>担当</th><th>フェーズ</th><th>確度</th><th>次の更新</th><th>次回アクション</th><th class="num">タスク</th><th class="num">要望</th></tr></thead><tbody>
+      ${rows.slice(0, S.shown).map((r) => `<tr data-act="open" data-aid="${esc(r.aid)}"><td><b>${esc(r.name)}</b> ${stateChip(r)}</td><td>${esc(r.owner) || '<span class="dim">—</span>'}</td><td>${r.phase ? `<span class="chip">${esc(r.phase)}</span>` : '<span class="dim">—</span>'}</td><td>${rank(r.rank)}</td>
+        <td>${jd(r.renew) || '<span class="dim">—</span>'}</td><td>${esc(r.next)} ${dueChip(r.due)}</td><td class="num">${r.tasks || ""}</td><td class="num">${r.voices || ""}</td></tr>`).join("")}
+      </tbody></table></div>${rows.length > S.shown ? `<div class="bar" style="margin-top:10px"><button type="button" class="btn" data-act="more">さらに 200 社を出す</button></div>` : ""}`
+      : `<p class="empty">当てはまる会社がありません。絞り込みをゆるめてください。</p>`);
+  }
+  // いま出ている一覧を CSV にする。見出しは「CSV で入れる」でそのまま読める名前にしてある（Excel で開けるよう BOM を付ける）
+  function csvOut() {
+    const head = ["取引先ID", "会社名", "担当", "フェーズ", "確度", "次回アクション", "期限", "メモ", "次の更新", "営業担当", "業種"];
+    const cell = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const lines = [head].concat((S.list || []).map((r) => [r.id, r.name, r.owner, r.phase, r.rank, r.next, r.due, r.memo, r.renew, r.sfOwner, r.industry])).map((a) => a.map(cell).join(","));
+    const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" }));
+    const a = document.createElement("a"); a.href = url; a.download = `CS管理_顧客一覧_${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  // ---------- フェーズ別 ----------
+  function drawPhase() {
+    const rows = liveRows().filter((r) => !S.phOwner || (S.phOwner === NONE ? !r.owner : r.owner === S.phOwner));
+    const owners = [...new Set(liveRows().map((r) => r.owner).filter(Boolean))].sort();
+    const extra = [...new Set(rows.map((r) => r.phase).filter((p) => p && !S.data.phases.includes(p)))];
+    const cols = [["", "未設定"], ...S.data.phases.map((p) => [p, p]), ...extra.map((p) => [p, p + "（列にない）"])];
+    const opt = (v, l) => `<option value="${esc(v)}"${v === S.phOwner ? " selected" : ""}>${esc(l)}</option>`;
+    $("csView").innerHTML = `
+      <div class="bar">
+        <select class="in" data-chg="phOwner" aria-label="担当で絞る">${opt("", "担当：すべて")}${opt(NONE, "担当なし")}${owners.map((o) => opt(o, o)).join("")}</select>
+        <span class="cnt">会社のカードをつかんで別の列へ動かすと、フェーズが変わります。</span>
+        ${S.me.admin ? `<button type="button" class="btn" data-act="ph-edit" style="margin-left:auto">列を直す</button>` : ""}
+      </div>
+      ${S.phEdit ? `<div class="card"><div class="f"><label for="csPhIn">列の名前（「、」で区切る。10個まで）</label><input class="in" id="csPhIn" value="${esc(S.data.phases.join("、"))}" /></div>
+        <div class="bar"><button type="button" class="btn pri" data-act="ph-save">保存</button><button type="button" class="btn" data-act="ph-edit">やめる</button><span class="cnt">名前を変えても、会社に付いているフェーズは変わりません（「列にない」として右に出ます）。</span></div></div>` : ""}
+      <div class="kan">${cols.map(([p, label]) => { const list = rows.filter((r) => (r.phase || "") === p); return `<div class="ph-col" data-ph="${esc(p)}"><b>${esc(label)}<small>${list.length}社</small></b>
+        ${list.slice(0, 60).map((r) => `<div class="ph-card" draggable="true" data-act="open" data-aid="${esc(r.aid)}"><span class="nm">${esc(r.name)}</span><span class="mt">${rank(r.rank)}${r.owner ? `<span>${esc(r.owner)}</span>` : ""}${r.renew ? `<span>更新 ${md(r.renew)}</span>` : ""}${dueChip(r.due)}</span></div>`).join("")}
+        ${list.length > 60 ? `<small class="cnt">ほか ${list.length - 60} 社（顧客一覧でフェーズを絞ると全部見られます）</small>` : ""}</div>`; }).join("")}</div>`;
+  }
+  async function setPhase(aid, phase) {
+    const r = S.by.get(aid); if (!r || (r.phase || "") === phase) return;
+    const old = r.phase; r.phase = phase; drawPhase();   // 先に動かして見せ、だめだったら戻す
+    try { await api("PUT", `/api/mochica/cs/accounts/${encodeURIComponent(aid)}`, { phase }); toast(`${r.name} を「${phase || "未設定"}」に動かしました`); }
+    catch (e) { r.phase = old; drawPhase(); toast("動かせませんでした：" + e.message, true); }
+  }
+
+  // ---------- 要望・問い合わせ ----------
+  async function drawVoice() {
+    if (!S.voices) {
+      $("csView").innerHTML = `<p class="empty">要望・問い合わせを読んでいます…</p>`;
+      try { const j = await api("GET", "/api/mochica/cs/voices"); S.voices = j.items || []; } catch (e) { $("csView").innerHTML = `<p class="empty">読めませんでした（${esc(e.message)}）。「読み直す」を押してください。</p>`; return; }
+      if (S.view !== "voice") return;
+    }
+    const seg = (act, cur, list) => `<span class="seg">${list.map(([v, l]) => `<button type="button" class="${cur === v ? "on" : ""}" data-act="${act}" data-v="${v}">${l}</button>`).join("")}</span>`;
+    $("csView").innerHTML = `
+      <div class="card"><div class="card-t">足す<small>お客様から聞いた要望・問い合わせを、会社ごとに残します</small></div>
+        <div class="bar"><input class="in" id="csVCo" list="csVCoList" placeholder="会社名（候補から選ぶ）" style="flex:1 1 200px" aria-label="会社名" /><datalist id="csVCoList">${liveRows().slice(0, 3000).map((r) => `<option value="${esc(r.name)}"></option>`).join("")}</datalist>
+          <select class="in" id="csVKind" aria-label="種類"><option>要望</option><option>問い合わせ</option></select>
+          <input class="in" id="csVTitle" placeholder="中身（例：応募者の一覧を選考の段階で絞りたい）" style="flex:2 1 260px" maxlength="120" aria-label="中身" />
+          <button type="button" class="btn pri" data-act="v-add">足す</button></div>
+        <p class="cnt">${S.data.ai.voice ? "議事録から AI が拾うときは、会社を開いて「要望・問い合わせ」のタブから押します。" : "議事録から AI が拾う機能は、まだ止めてあります（動かす前に許可をもらう決まりです）。いまは手で足してください。"}</p></div>
+      <div class="bar">${seg("v-status", S.vStatus, [["open", "未対応"], ["done", "対応済み"], ["", "すべて"]])}${seg("v-kind", S.vKind, [["", "すべて"], ["要望", "要望"], ["問い合わせ", "問い合わせ"]])}
+        <input class="in q" id="csVQ" type="search" placeholder="会社名・中身でさがす" value="${esc(S.vq)}" aria-label="会社名・中身でさがす" /></div>
+      <div id="csVBody"></div>`;
+    drawVoiceRows();
+  }
+  const voiceCard = (v, withCo) => `<div class="card">
+    <div class="card-t"><span class="chip ${v.kind === "要望" ? "" : "warn"}">${esc(v.kind)}</span>${v.manual ? "" : '<span class="chip ai">AI が拾った</span>'}${v.status === "done" ? '<span class="chip ok">対応済み</span>' : ""}
+      ${withCo ? `<button type="button" class="lk sp" data-act="open" data-aid="${esc(v.aid)}">${esc(nameOf(v.aid))}</button>` : ""}</div>
+    <div>${esc(v.title)}</div>${v.detail ? `<small style="color:var(--mut)">${esc(v.detail)}</small>` : ""}${v.quote ? `<div class="vq">「${esc(v.quote)}」</div>` : ""}
+    <div class="bar"><small class="cnt">${v.manual ? `${esc(v.created_by)}・${dt(v.created_at)}` : `${esc(v.src_title)}（${jd(v.src_at && new Date(v.src_at).toISOString())}）`}${v.status === "done" ? `／対応：${esc(v.done_by)}` : ""}</small>
+      <button type="button" class="btn sm" style="margin-left:auto" data-act="${v.status === "done" ? "v-open" : "v-done"}" data-id="${v.id}">${v.status === "done" ? "未対応に戻す" : "対応済みにする"}</button></div></div>`;
+  function drawVoiceRows() {
+    const body = $("csVBody"); if (!body) return;
+    const q = S.vq.trim().toLowerCase();
+    const list = (S.voices || []).filter((v) => (!S.vStatus || v.status === S.vStatus) && (!S.vKind || v.kind === S.vKind) && (!q || v.title.toLowerCase().includes(q) || nameOf(v.aid).toLowerCase().includes(q)));
+    body.innerHTML = `<p class="cnt">${list.length} 件</p>` + (list.length ? `<div class="vgrid">${list.slice(0, 300).map((v) => voiceCard(v, true)).join("")}</div>` : `<p class="empty">当てはまる要望・問い合わせはありません。</p>`);
+  }
+
+  // ---------- 管理シートの取り込み ----------
+  //   読み方は顧客リストの CSV（mccust.js）と同じ：UTF-8 で読めなければ Shift_JIS（Excel の既定）で読み直す。列の当て方はサーバーが決める
+  function parseCsv(text) {
+    const sep = (text.split(/\r?\n/, 1)[0] || "").includes("\t") ? "\t" : ",";
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+      if (ch === '"') q = true;
+      else if (ch === sep) { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+      else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.map((r) => r.map((c) => c.trim())).filter((r) => r.some(Boolean));
+  }
+  async function readCsvFile(file) {
+    const buf = await file.arrayBuffer();
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/^﻿/, ""); }
+    catch { try { return new TextDecoder("shift_jis").decode(buf); } catch { return new TextDecoder().decode(buf); } }
+  }
+  function drawImport() {
+    const p = S.imp;
+    const COL = { sfid: "SF の取引先 ID", name: "会社名", owner: "担当", phase: "フェーズ", rank: "確度", next: "次回アクション", due: "期限", memo: "メモ" };
+    $("csView").innerHTML = `
+      <div class="card"><div class="card-t">CS の管理シートを取り込む</div>
+        <ol class="steps">
+          <li><i>1</i><span>いま使っているスプレッドシートを CSV にします（Google スプレッドシートなら「ファイル → ダウンロード → カンマ区切り形式」）。1行目は見出しにしてください。</span></li>
+          <li><i>2</i><span>見出しの名前で列を当てます：「会社名」（または SF の取引先 ID）と、「担当」「フェーズ」「確度」「次回アクション」「期限」「メモ」のうち、ある列だけ読みます。</span></li>
+          <li><i>3</i><span>下見で、何社に当たるかを確かめてから取り込みます。顧客リストに無い会社の行は取り込みません。</span></li>
+        </ol>
+        <div class="bar"><input type="file" id="csImpFile" accept=".csv,.tsv,.txt,text/csv" aria-label="CSV のファイル" /><span class="cnt">顧客一覧の「CSV で出す」で出したファイルは、そのまま読めます。</span></div></div>
+      ${p ? `<div class="card"><div class="card-t">下見：${esc(p.file)}</div>
+        <div class="bar"><span class="chip ok">取り込める ${p.hit} 社</span>${p.miss ? `<span class="chip warn">顧客リストに無い ${p.miss} 行</span>` : ""}${p.dup ? `<span class="chip grey">同じ会社の重なり ${p.dup} 行</span>` : ""}
+          <span class="cnt">読んだ列：${Object.entries(p.cols).map(([k, h]) => `${esc(COL[k] || k)}＝「${esc(h)}」`).join("・")}</span></div>
+        ${p.offPhase.length ? `<p class="note">フェーズの列にない名前があります：${p.offPhase.map(esc).join("・")}。そのまま取り込めますが、フェーズ別では「列にない」として右に出ます。</p>` : ""}
+        ${p.missNames.length ? `<p class="note grey">顧客リストに無い行（取り込みません）：${p.missNames.slice(0, 20).map(esc).join("・")}${p.miss > 20 ? " ほか" : ""}</p>` : ""}
+        ${p.sample.length ? `<div class="tblw"><table class="t" style="min-width:640px"><thead><tr><th>会社名</th><th>担当</th><th>フェーズ</th><th>確度</th><th>次回アクション</th><th>期限</th></tr></thead><tbody>${p.sample.map((s) => `<tr style="cursor:default"><td>${esc(s.name)}</td><td>${esc(s.owner)}</td><td>${esc(s.phase)}</td><td>${rank(s.rank)}</td><td>${esc(s.next)}</td><td>${jd(s.due)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${p.applied ? `<p class="note grey">取り込みました（${p.hit} 社）。顧客一覧で確かめてください。</p>` : p.hit ? `
+        <div class="bar"><label><input type="radio" name="csImpMode" value="fill" checked /> 空いている項目だけ埋める（いま入っている内容は変えない）</label>
+          <label><input type="radio" name="csImpMode" value="over" /> CSV に値がある項目は上書きする</label></div>
+        <div class="bar"><button type="button" class="btn pri" data-act="imp-apply">${p.hit} 社を取り込む</button></div>` : ""}</div>` : ""}`;
+  }
+  async function impPick(file) {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) return toast("ファイルが大きすぎます（15MB まで）。行を分けてください。", true);
+    const rows = parseCsv(await readCsvFile(file));
+    if (rows.length < 2) return toast("見出しと、その下に1行以上が要ります。ファイルを確かめてください。", true);
+    S.impRaw = { head: rows[0], rows: rows.slice(1), file: file.name };
+    try { const j = await api("POST", "/api/mochica/cs/import", S.impRaw); S.imp = { ...j, file: file.name }; drawImport(); }
+    catch (e) { S.imp = null; drawImport(); toast(e.message, true); }
+  }
+
+  // ---------- 会社の詳細（ポップアップ） ----------
+  async function openDetail(aid) {
+    const r = S.by.get(aid); if (!r) return toast("その会社は一覧に見つかりませんでした。「読み直す」を押してください。", true);
+    S.d = { aid, tab: (S.d && S.d.keepTab) || "task", data: null, dirty: false };
+    drawDetail();
+    try { S.d.data = await api("GET", `/api/mochica/cs/accounts/${encodeURIComponent(aid)}`); } catch (e) { toast("詳細を読めませんでした：" + e.message, true); return; }
+    if (S.d && S.d.aid === aid) drawDetail();
+  }
+  async function reloadDetail() {
+    if (!S.d) return; const aid = S.d.aid;
+    const j = await api("GET", `/api/mochica/cs/accounts/${encodeURIComponent(aid)}`);
+    if (S.d && S.d.aid === aid) { S.d.data = j; S.d.dirty = true; drawDetailTab(); }
+  }
+  function closeDetail() {
+    const dirty = S.d && S.d.dirty; S.d = null; $("csModal").hidden = true; $("csModal").innerHTML = "";
+    if (dirty) load(true);   // 直したときだけ、一覧を読み直す
+  }
+  function drawDetail() {
+    const r = S.by.get(S.d.aid); const st = STATE[r.state] || ["", "grey"];
+    const sel = (id, list, cur, blank) => `<select class="in" id="${id}"><option value="">${blank}</option>${[...new Set([...list, cur].filter(Boolean))].map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    $("csModal").hidden = false;
+    $("csModal").innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(r.name)}">
+      <div class="dlg-h"><h2>${esc(r.name)}</h2>${st[0] ? `<span class="chip ${st[1]}">${st[0]}</span>` : ""}${r.renew ? `<span class="chip">更新 ${jd(r.renew)}</span>` : ""}
+        ${r.id && S.data.sfBase ? `<a class="btn sm" href="${esc(S.data.sfBase)}/${esc(r.id)}" target="_blank" rel="noopener">SF を開く</a>` : ""}
+        <button type="button" class="x" data-act="close" aria-label="閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="dlg-b">
+        <div class="card">
+          <div class="f"><label for="csDOwner">担当</label>${sel("csDOwner", S.data.members, r.owner, "（決めていない）")}</div>
+          <div class="f"><label for="csDPhase">フェーズ</label>${sel("csDPhase", S.data.phases, r.phase, "（未設定）")}</div>
+          <div class="f"><label for="csDRank">確度</label>${sel("csDRank", S.data.ranks, r.rank, "（未設定）")}</div>
+          <div class="f"><label for="csDNext">次回アクション</label><input class="in" id="csDNext" maxlength="200" value="${esc(r.next)}" /></div>
+          <div class="f"><label for="csDDue">期限</label><input class="in" id="csDDue" type="date" value="${esc(r.due)}" /></div>
+          <div class="f"><label for="csDMemo">メモ</label><textarea class="in" id="csDMemo" rows="4" maxlength="2000">${esc(r.memo)}</textarea></div>
+          <button type="button" class="btn pri" data-act="d-save">保存</button>
+        </div>
+        <div class="card"><div class="tabs">${[["task", "タスク"], ["hist", "活動記録"], ["voice", "要望・問い合わせ"], ["info", "企業情報"]].map(([k, l]) => `<button type="button" data-act="tab" data-v="${k}" class="${S.d.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+          <div id="csDTab"></div></div>
+      </div></div>`;
+    drawDetailTab();
+  }
+  function drawDetailTab() {
+    const el = $("csDTab"); if (!el || !S.d) return;
+    document.querySelectorAll("#csModal .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.d.tab));
+    const r = S.by.get(S.d.aid), d = S.d.data;
+    if (S.d.tab === "info") {
+      const st = STATE[r.state] || ["—"];
+      el.innerHTML = `<dl class="info">${[["営業担当", r.sfOwner], ["業種", r.industry], ["従業員数", r.emp == null ? "" : `${Number(r.emp).toLocaleString("ja-JP")} 人`], ["所在地", r.pref], ["電話", r.phone], ["Web", r.web], ["取引開始", jd(r.since)],
+        ["次の更新", r.renew ? `${jd(r.renew)}${r.renewStage ? `（${r.renewStage}）` : ""}` : ""], ["直近の受注", r.won ? `${jd(r.won)}${r.wonType ? `（${r.wonType}）` : ""}` : ""], ["状態", st[0]]]
+        .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v) || '<span style="color:var(--mut)">—</span>'}</dd>`).join("")}</dl>
+        <p class="cnt">この欄は SF の取引先と商談から読んでいます。直すときは SF で直してください（次に読み直すと反映されます）。</p>`;
+      return;
+    }
+    if (!d) { el.innerHTML = `<p class="empty">読んでいます…</p>`; return; }
+    if (S.d.tab === "task") {
+      el.innerHTML = `<div class="bar"><input class="in" id="csTTitle" placeholder="やること" maxlength="200" style="flex:2 1 200px" aria-label="やること" /><input class="in" id="csTDue" type="date" aria-label="期限" />
+          <select class="in" id="csTWho" aria-label="担当">${[...new Set([S.me.name, ...S.data.members].filter(Boolean))].map((m) => `<option>${esc(m)}</option>`).join("")}</select>
+          <button type="button" class="btn pri" data-act="t-add">足す</button></div>
+        ${d.tasks.length ? d.tasks.map((x) => `<div class="row" style="${x.status === "done" ? "opacity:.55" : ""}"><button type="button" class="chk ${x.status === "done" ? "on" : ""}" data-act="${x.status === "done" ? "task-open" : "task-done"}" data-id="${x.id}" title="${x.status === "done" ? "未完了に戻す" : "完了にする"}" aria-label="${x.status === "done" ? "未完了に戻す" : "完了にする"}">${x.status === "done" ? CHECK : ""}</button>
+          <span class="g">${esc(x.title)}</span><small>${esc(x.assignee)}</small>${x.status === "done" ? `<small>${dt(x.done_at)} 完了</small>` : dueChip(x.due)}</div>`).join("") : `<p class="empty">タスクはまだありません。</p>`}`;
+    } else if (S.d.tab === "hist") {
+      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" };
+      el.innerHTML = `<div class="f"><textarea class="in" id="csHBody" rows="3" maxlength="2000" placeholder="電話や打ち合わせで話したことを残す" aria-label="活動の記録"></textarea></div><div class="bar"><button type="button" class="btn pri" data-act="h-add">記録する</button></div>
+        ${d.history.length ? d.history.map((h) => `<div class="row" style="align-items:flex-start"><span class="chip ${h.kind === "memo" ? "" : "grey"}">${KIND[h.kind] || "記録"}</span><span class="g hist">${esc(h.body)}</span><small style="white-space:nowrap">${esc(h.by_user)}<br>${dt(h.at)}</small></div>`).join("") : `<p class="empty">記録はまだありません。</p>`}`;
+    } else {
+      el.innerHTML = `<div class="bar"><select class="in" id="csDVKind" aria-label="種類"><option>要望</option><option>問い合わせ</option></select><input class="in" id="csDVTitle" placeholder="中身" maxlength="120" style="flex:2 1 200px" aria-label="中身" />
+          <button type="button" class="btn pri" data-act="dv-add">足す</button>
+          <button type="button" class="btn" data-act="dv-scan"${S.data.ai.voice ? "" : " disabled"} title="${S.data.ai.voice ? "この会社の議事録を、1回に2件まで AI が読みます" : "AI の読み取りは、まだ止めてあります"}">議事録から AI が拾う</button></div>
+        ${S.data.ai.voice ? "" : `<p class="cnt">議事録から AI が拾う機能は、まだ止めてあります（動かす前に許可をもらう決まりです）。</p>`}
+        ${d.voices.length ? `<div class="vgrid" style="grid-template-columns:minmax(0,1fr)">${d.voices.map((v) => voiceCard(v, false)).join("")}</div>` : `<p class="empty">要望・問い合わせはまだありません。</p>`}`;
+    }
+  }
+  async function saveDetail(btn) {
+    const r = S.by.get(S.d.aid);
+    const body = { owner: $("csDOwner").value, phase: $("csDPhase").value, rank: $("csDRank").value, next: $("csDNext").value, due: $("csDDue").value, memo: $("csDMemo").value };
+    await busy(btn, async () => {
+      const j = await api("PUT", `/api/mochica/cs/accounts/${encodeURIComponent(r.aid)}`, body);
+      const c = j.cs || {}; Object.assign(r, { owner: c.cs_owner || "", phase: c.phase || "", rank: c.rank || "", next: c.next_action || "", due: c.next_due || "", memo: c.memo || "" });
+      toast(j.changed ? "保存しました" : "変わったところはありませんでした");
+      if (j.changed) await reloadDetail();
+    });
+  }
+  // タスク・要望の印を変える（ホーム・一覧・詳細のどこから押しても同じ）
+  async function setTask(id, status, btn) {
+    await busy(btn, async () => {
+      await api("PUT", `/api/mochica/cs/tasks/${id}`, { status });
+      toast(status === "done" ? "完了にしました" : "未完了に戻しました");
+      if (S.d) await reloadDetail(); else await load(true);
+    });
+  }
+  async function setVoice(id, status, btn) {
+    await busy(btn, async () => {
+      const j = await api("PUT", `/api/mochica/cs/voices/${id}`, { status });
+      if (S.voices) { const i = S.voices.findIndex((v) => v.id === id); if (i >= 0) S.voices[i] = j.item; }
+      toast(status === "done" ? "対応済みにしました" : "未対応に戻しました");
+      if (S.d) await reloadDetail(); else drawVoiceRows();
+    });
+  }
+
+  // ---------- 押す・書く ----------
+  document.addEventListener("click", async (ev) => {
+    if (ev.target.id === "csModal") return closeDetail();   // ポップアップの外を押したら閉じる
+    const b = ev.target.closest("[data-act]"); if (!b) return;
+    // 表の行やカードの中のボタン・リンクを押したときは、行ごと開かない
+    if (b.dataset.act === "open" && ev.target.closest("a, button, .chk") && ev.target.closest("a, button, .chk") !== b) return;
+    const a = b.dataset.act, v = b.dataset.v;
+    if (a === "reload") return busy(b, () => load());
+    if (a === "open") return openDetail(b.dataset.aid);
+    if (a === "close") return closeDetail();
+    if (a === "tab") { S.d.tab = v; return drawDetailTab(); }
+    if (a === "d-save") return saveDetail(b);
+    if (a === "kpi-list") { Object.assign(S, { q: "", owner: "", phase: "", live: true, sort: "name" }); return go("list"); }
+    if (a === "kpi-renew") { Object.assign(S, { q: "", owner: "", phase: "", live: true, sort: "renew" }); return go("list"); }
+    if (a === "kpi-due") { Object.assign(S, { q: "", owner: "", phase: "", live: true, sort: "due" }); return go("list"); }
+    if (a === "f-noowner") { Object.assign(S, { q: "", owner: NONE, phase: "", live: true }); return go("list"); }
+    if (a === "f-nophase") { Object.assign(S, { q: "", owner: "", phase: NONE, live: true }); return go("list"); }
+    if (a === "mine") { S.mine = v === "1"; return drawHome(); }
+    if (a === "live") { S.live = v === "1"; ls.set("mccs_live", v); S.shown = 200; return drawList(); }
+    if (a === "more") { S.shown += 200; return drawListRows(); }
+    if (a === "csv-out") return csvOut();
+    if (a === "go-import") return go("import");
+    if (a === "ph-edit") { S.phEdit = !S.phEdit; return drawPhase(); }
+    if (a === "ph-save") return busy(b, async () => { const j = await api("PUT", "/api/mochica/cs/phases", { phases: $("csPhIn").value }); S.data.phases = j.phases; S.phEdit = false; toast("列を保存しました"); drawPhase(); });
+    if (a === "task-done" || a === "task-open") return setTask(Number(b.dataset.id), a === "task-done" ? "done" : "open", b);
+    if (a === "v-done" || a === "v-open") return setVoice(Number(b.dataset.id), a === "v-done" ? "done" : "open", b);
+    if (a === "v-status") { S.vStatus = v; return drawVoice(); }
+    if (a === "v-kind") { S.vKind = v; return drawVoice(); }
+    if (a === "v-add") return busy(b, async () => {
+      const name = $("csVCo").value.trim(), title = $("csVTitle").value.trim();
+      const r = liveRows().find((x) => x.name === name) || S.data.rows.find((x) => x.name === name);
+      if (!r) throw new Error("会社名を、候補の中から選んでください。");
+      if (!title) throw new Error("中身を書いてください。");
+      const j = await api("POST", "/api/mochica/cs/voices", { aid: r.aid, kind: $("csVKind").value, title });
+      S.voices.unshift(j.item); r.voices++; toast("足しました"); drawVoice();
+    });
+    if (a === "t-add") return busy(b, async () => {
+      const title = $("csTTitle").value.trim(); if (!title) throw new Error("やることを書いてください。");
+      await api("POST", "/api/mochica/cs/tasks", { aid: S.d.aid, title, due: $("csTDue").value, assignee: $("csTWho").value });
+      toast("タスクを足しました"); await reloadDetail();
+    });
+    if (a === "h-add") return busy(b, async () => {
+      const body = $("csHBody").value.trim(); if (!body) throw new Error("記録の中身を書いてください。");
+      await api("POST", `/api/mochica/cs/accounts/${encodeURIComponent(S.d.aid)}/memo`, { body });
+      toast("記録しました"); await reloadDetail();
+    });
+    if (a === "dv-add") return busy(b, async () => {
+      const title = $("csDVTitle").value.trim(); if (!title) throw new Error("中身を書いてください。");
+      await api("POST", "/api/mochica/cs/voices", { aid: S.d.aid, kind: $("csDVKind").value, title });
+      S.voices = null; toast("足しました"); await reloadDetail();
+    });
+    if (a === "dv-scan") return busy(b, async () => {
+      b.textContent = "読んでいます…（1分ほど）";
+      const j = await api("POST", "/api/mochica/cs/voices/scan", { aid: S.d.aid });
+      S.voices = null;
+      toast(j.note || `議事録を ${j.read} 件読み、${j.added} 件拾いました${j.rest ? `（まだ読んでいない議事録が ${j.rest} 件あります。もう一度押すと続きを読みます）` : ""}`);
+      await reloadDetail();
+    });
+    if (a === "imp-apply") return busy(b, async () => {
+      const mode = (document.querySelector('input[name="csImpMode"]:checked') || {}).value || "fill";
+      const j = await api("POST", "/api/mochica/cs/import", { ...S.impRaw, mode, apply: true });
+      S.imp = { ...j, file: S.impRaw.file }; toast(`${j.hit} 社を取り込みました`); await load(true);
+    });
+  });
+  document.addEventListener("input", (ev) => {
+    if (ev.target.id === "csQ") { S.q = ev.target.value; S.shown = 200; drawListRows(); }
+    else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
+  });
+  document.addEventListener("change", (ev) => {
+    const k = ev.target.dataset && ev.target.dataset.chg;
+    if (k === "owner" || k === "phase") { S[k] = ev.target.value; S.shown = 200; drawListRows(); }
+    else if (k === "sort") { S.sort = ev.target.value; ls.set("mccs_sort", S.sort); drawListRows(); }
+    else if (k === "phOwner") { S.phOwner = ev.target.value; drawPhase(); }
+    else if (ev.target.id === "csImpFile") impPick(ev.target.files && ev.target.files[0]);
+  });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && S.d) closeDetail(); });
+  // フェーズ別：カードをつかんで列へ落とす
+  document.addEventListener("dragstart", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-card"); if (c) { ev.dataTransfer.setData("text/plain", c.dataset.aid); ev.dataTransfer.effectAllowed = "move"; } });
+  document.addEventListener("dragover", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-col"); if (c) { ev.preventDefault(); document.querySelectorAll(".ph-col.over").forEach((x) => x !== c && x.classList.remove("over")); c.classList.add("over"); } });
+  document.addEventListener("dragend", () => document.querySelectorAll(".ph-col.over").forEach((x) => x.classList.remove("over")));
+  document.addEventListener("drop", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-col"); if (!c) return; ev.preventDefault(); c.classList.remove("over"); const aid = ev.dataTransfer.getData("text/plain"); if (aid) setPhase(aid, c.dataset.ph || ""); });
+  document.querySelectorAll(".cs-nav").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); go(a.dataset.v); }));
+  window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== S.view) go(v); });
+
+  go(location.hash.slice(1) || "home");
+  load();
+})();

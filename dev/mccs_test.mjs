@@ -1,0 +1,188 @@
+// SHOBO の CS管理（server/mccs.js）の試験（2026-12-10 福井さん「第1段階を中心に実装」）
+// 確かめること：
+//   ・顧客リストの会社に、担当・フェーズ・タスクの数が重なる／直した項目だけが変わり、活動記録に残る
+//   ・タスクと要望は消さずに「完了」の印で残る／メンバーでない人は使えない／フェーズの列は管理者だけ
+//   ・CSV の取り込み：下見では書かない・「空いている項目だけ」は手で入れた内容を変えない・「上書き」でも CSV が空の項目は消さない
+//   ・AI（議事録から要望を拾う）は既定で止まっている／動かしても同じ議事録は1回だけ読み、1日の上限で止まる
+//   ・現場の量（顧客2万社）で重くないか
+// 使い方：MCCALL_TEST_PGLITE=<PGlite を入れたフォルダ> node dev/mccs_test.mjs
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
+import { registerMcCs, titleHasCompany, csMerge, cleanPatch, cleanPhases, impMap, impRows, impPlan, voiceParse, meetingText, aidOk, aidOf, PHASES_DEFAULT } from "../server/mccs.js";
+
+let pass = 0;
+const ok = (name) => { pass++; console.log("ok", name); };
+
+// ---------- 1. DB を使わない部品 ----------
+{
+  assert.equal(aidOk("001000000000001"), true); assert.equal(aidOk("n:あおば工業"), true); assert.equal(aidOk("00Q000000000001"), false); assert.equal(aidOk(""), false);
+  assert.equal(aidOf({ id: "001000000000001AAA" }), "001000000000001"); assert.equal(aidOf({ id: "", key: "あおば工業" }), "n:あおば工業"); assert.equal(aidOf({}), "");
+  const rows = csMerge([{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, owner: "営業A", renew: "2027-01-31" }, { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }, { id: "001000000000003AAA", name: "解約した会社", active: false }, { name: "鍵のない行" }],
+    new Map([["001000000000001", { cs_owner: "担当A", phase: "定着", rank: "A", next_action: "更新の意向を聞く", next_due: "2026-12-20", memo: "m" }]]), new Map([["001000000000001", 2]]), new Map([["n:みなと物流", 1]]));
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rows[0].owner, rows[0].phase, rows[0].rank, rows[0].due, rows[0].tasks, rows[0].live, rows[0].sfOwner], ["担当A", "定着", "A", "2026-12-20", 2, true, "営業A"]);
+  assert.deepEqual([rows[1].aid, rows[1].live, rows[1].voices, rows[1].owner], ["n:みなと物流", true, 1, ""]);
+  assert.equal(rows[2].live, false);
+  ok("会社に CS の項目を重ねる");
+
+  assert.deepEqual(cleanPatch({ rank: "ａ", due: "2026-12-20", owner: "  担当A\n", zzz: 1 }).p, { rank: "A", next_due: "2026-12-20", cs_owner: "担当A" });
+  assert.ok(cleanPatch({ rank: "Z" }).error); assert.ok(cleanPatch({ due: "12/20" }).error);
+  assert.deepEqual(cleanPatch({ due: "" }).p, { next_due: null });
+  assert.deepEqual(cleanPhases("導入準備、 初期設定,運用開始\n導入準備"), ["導入準備", "初期設定", "運用開始"]);
+  ok("直す項目のそろえ方");
+
+  const head = ["取引先ID", "会社名", "担当", "担当者", "フェーズ", "確度", "次回アクション", "次回アクション日", "備考", "最終更新日"];
+  const m = impMap(head);
+  assert.deepEqual([m.sfid, m.name, m.owner, m.phase, m.rank, m.next, m.due, m.memo], [0, 1, 2, 4, 5, 6, 7, 8]);   // 「担当者」（先方の人）は担当にしない
+  const p = impRows(head, [["001000000000001AAA", "", "担当B", "先方の人", "運用開始", "ｓ", "相談会の案内", "2026/12/5", "備考\nです", ""], ["", "みなと物流（株）", "", "", "", "X", "", "45000", "", ""], ["", "", "x", "", "", "", "", "", "", ""]]);
+  assert.equal(p.rows.length, 2);
+  assert.deepEqual([p.rows[0].sfid, p.rows[0].cs_owner, p.rows[0].rank, p.rows[0].next_due, p.rows[0].memo], ["001000000000001", "担当B", "S", "2026-12-05", "備考\nです"]);
+  assert.deepEqual([p.rows[1].rank, p.rows[1].next_due], ["", "2023-03-15"]);
+  assert.ok(impRows(["担当", "フェーズ"], [["a", "b"]]).error); assert.ok(impRows(["会社名", "電話"], [["a", "b"]]).error);
+  const plan = await impPlan([...p.rows, { sfid: "", name: "株式会社みなと物流" }, { sfid: "", name: "知らない会社" }], [{ id: "001000000000001AAA", name: "株式会社あおば工業" }, { id: "", key: "みなと物流", name: "みなと物流" }]);
+  assert.deepEqual([plan.hit.length, plan.miss, plan.dup, plan.hit[1].aid], [2, ["知らない会社"], 1, "n:みなと物流"]);
+  ok("CSV の列の当て方・会社の当て方");
+
+  assert.deepEqual(voiceParse('```json\n{"items":[{"kind":"問い合わせ","title":"面接の日程をまとめて送れるか","detail":"d","quote":"q"},{"kind":"ほか","title":"x"},{"title":""},"文字"]}\n```').map((v) => [v.kind, v.title]), [["問い合わせ", "面接の日程をまとめて送れるか"], ["要望", "x"]]);
+  assert.deepEqual(voiceParse("JSON ではない"), []);
+  const mt = meetingText({ mt_summary: [{ title: "決まったこと", content: "来月から使う" }], mt_phrases: { list: [{ speaker_name: "先方", text: "一覧を絞りたい" }, { speaker: { name: "当社" }, phrase: "確認します" }] } });
+  assert.equal(mt.minutes, "決まったこと\n来月から使う"); assert.equal(mt.transcript, "先方：一覧を絞りたい\n当社：確認します");
+  assert.deepEqual(meetingText(null), { minutes: "", transcript: "" });
+  for (const [t, hit] of [["あおば工業様 定例", true], ["【CS】株式会社あおば工業 相談", true], ["あおば工業_フォロー", true], ["あおば工業所 定例", false], ["東あおば工業 定例", false], ["べつの会社 定例", false]])
+    assert.equal(titleHasCompany(t, "株式会社あおば工業"), hit, t);
+  ok("AI の返事・議事録の文字の取り出し・会議の題名と会社の当て方");
+}
+
+// ---------- 2. API を通しで（PGlite） ----------
+const dir = process.env.MCCALL_TEST_PGLITE;
+if (!dir) { console.log(`skip：MCCALL_TEST_PGLITE（PGlite を入れたフォルダ）が無いので、API の試験は飛ばします（部品 ${pass} 件は ok）`); }
+else {
+  const { PGlite } = await import(pathToFileURL(path.join(dir, "node_modules/@electric-sql/pglite/dist/index.js")).href);
+  const db = new PGlite();
+  const pool = { query: async (sql, params) => { const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  await pool.query(`CREATE TABLE mochica_miitel_events (id TEXT PRIMARY KEY, received_at TIMESTAMPTZ DEFAULT now(), title TEXT, started_at TIMESTAMPTZ, payload JSONB)`);
+
+  const routes = [];
+  const app = Object.fromEntries(["get", "post", "put"].map((m) => [m, (p, fn) => routes.push({ m: m.toUpperCase(), re: new RegExp("^" + p.replace(/:(\w+)/g, "(?<$1>[^/]+)") + "$"), fn })]));
+  const call = async (m, url, { user = "cs@example.com", body } = {}) => {
+    const r = routes.find((x) => x.m === m && x.re.test(url)); assert.ok(r, `道がありません：${m} ${url}`);
+    const params = Object.fromEntries(Object.entries(url.match(r.re).groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+    const res = { code: 200, body: null, headersSent: false, status(c) { this.code = c; return this; }, type() { return this; }, json(j) { this.body = j; this.headersSent = true; return this; }, send(s) { this.body = JSON.parse(s); this.headersSent = true; return this; } };
+    await r.fn({ user, params, body, query: {} }, res);
+    return { code: res.code, ...res.body };
+  };
+  let cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, owner: "営業A", since: "2026-01-01", renew: "2027-01-31" },
+    { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }, { id: "001000000000003AAA", name: "解約した会社", active: false }];
+  let llmCalls = 0, llmAns = '{"items":[{"kind":"要望","title":"応募者の一覧を選考の段階で絞りたい","detail":"","quote":"一覧を絞りたい"}]}';
+  registerMcCs(app, { pool, mochicaSet: async () => new Set(["cs@example.com"]), isAdmin: (req) => req.user === "admin@example.com",
+    custData: async () => ({ rows: cust, sfBase: "https://example.my.salesforce.com", notes: [] }),
+    listMembers: async () => [{ email: "cs@example.com", name: "担当A", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } }, { email: "doc@example.com", name: "DOCの人", active: true, businesses: ["DOC"], roles: ["cs"] }],
+    getMeeting: async (id) => (await pool.query(`SELECT * FROM mochica_miitel_events WHERE id=$1`, [id])).rows[0] || null,
+    llm: async () => { llmCalls++; return llmAns; } });
+  const A = "001000000000001";
+
+  assert.equal((await call("GET", "/api/mochica/cs/overview", { user: "" })).code, 401);
+  assert.equal((await call("GET", "/api/mochica/cs/overview", { user: "other@example.com" })).code, 403);
+  let o = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([o.code, o.rows.length, o.phases, o.members, o.ai.voice], [200, 3, PHASES_DEFAULT, ["担当A"], false]);
+  assert.deepEqual(await call("GET", "/api/mochica/cs/me").then((r) => [r.name, r.admin]), ["担当A", false]);
+  ok("全体を読む・メンバーでない人は使えない・担当の選択肢は MOCHICA の CS だけ");
+
+  let r = await call("PUT", `/api/mochica/cs/accounts/${A}`, { body: { owner: "担当A", phase: "定着", rank: "a", next: "更新の意向を聞く", due: "2026-12-20" } });
+  assert.deepEqual([r.code, r.changed, r.cs.rank, r.cs.next_due], [200, 5, "A", "2026-12-20"]);
+  r = await call("PUT", `/api/mochica/cs/accounts/${A}`, { body: { phase: "更新前", rank: "A" } });
+  assert.equal(r.changed, 1);   // 変わったのはフェーズだけ
+  assert.equal((await call("PUT", "/api/mochica/cs/accounts/001999999999999", { body: { phase: "x" } })).code, 404);   // 顧客リストに無い会社には書かない
+  assert.equal((await call("PUT", `/api/mochica/cs/accounts/${A}`, { body: { rank: "Z" } })).code, 400);
+  o = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([o.rows[0].owner, o.rows[0].phase, o.rows[0].due], ["担当A", "更新前", "2026-12-20"]);   // 書いたらすぐ全体に出る
+  let d = await call("GET", `/api/mochica/cs/accounts/${A}`);
+  assert.equal(d.history.length, 2); assert.match(d.history[0].body, /フェーズ：定着 → 更新前/); assert.equal(d.history[0].by_user, "担当A");
+  r = await call("POST", `/api/mochica/cs/accounts/${A}/memo`, { body: { body: "電話で話した。\n来週もう一度。" } });
+  assert.equal(r.item.body, "電話で話した。\n来週もう一度。");
+  assert.equal((await call("POST", `/api/mochica/cs/accounts/${A}/memo`, { body: { body: "  " } })).code, 400);
+  ok("会社の項目を直す・変えた項目だけ活動記録に残る");
+
+  r = await call("POST", "/api/mochica/cs/tasks", { body: { aid: A, title: "管理者の追加", due: "2026-12-15" } });
+  const tid = r.item.id; assert.deepEqual([r.item.assignee, r.item.status, r.item.due], ["担当A", "open", "2026-12-15"]);
+  await call("POST", "/api/mochica/cs/tasks", { body: { aid: "n:みなと物流", title: "相談会の日程を送る" } });
+  assert.equal((await call("POST", "/api/mochica/cs/tasks", { body: { aid: A, title: "" } })).code, 400);
+  assert.equal((await call("GET", "/api/mochica/cs/tasks")).items.length, 2);
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows[0].tasks, 1);
+  r = await call("PUT", `/api/mochica/cs/tasks/${tid}`, { body: { status: "done" } });
+  assert.deepEqual([r.item.status, r.item.done_by], ["done", "担当A"]);
+  assert.equal((await call("GET", "/api/mochica/cs/tasks")).items.length, 1);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM mc_cs_tasks`)).rows[0].n, 2);   // 完了にしても行は残る
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows[0].tasks, 0);
+  ok("タスクを足す・完了にする（行は消さない）");
+
+  r = await call("POST", "/api/mochica/cs/voices", { body: { aid: A, kind: "問い合わせ", title: "管理者を増やす手順" } });
+  const vid = r.item.id; assert.deepEqual([r.item.kind, r.item.manual, r.item.status], ["問い合わせ", true, "open"]);
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows[0].voices, 1);
+  r = await call("PUT", `/api/mochica/cs/voices/${vid}`, { body: { status: "done" } });
+  assert.equal(r.item.status, "done"); assert.equal((await call("GET", "/api/mochica/cs/voices")).items.length, 1);
+  ok("要望・問い合わせを足す・対応済みにする");
+
+  assert.equal((await call("PUT", "/api/mochica/cs/phases", { body: { phases: "A、B" } })).code, 403);
+  r = await call("PUT", "/api/mochica/cs/phases", { user: "admin@example.com", body: { phases: "導入、運用、 更新前" } });
+  assert.deepEqual(r.phases, ["導入", "運用", "更新前"]);
+  assert.deepEqual((await call("GET", "/api/mochica/cs/overview")).phases, ["導入", "運用", "更新前"]);
+  ok("フェーズの列は管理者だけが直せる");
+
+  // CSV：あおば工業は手で入れてある（担当A・更新前・A・次回アクションあり）。みなと物流は空
+  const head = ["会社名", "担当", "フェーズ", "確度", "次回アクション", "期限", "メモ"];
+  const rowsCsv = [["あおば工業株式会社", "担当B", "運用", "C", "", "", "CSV のメモ"], ["みなと物流", "担当B", "導入", "B", "初回の案内", "2026/12/25", ""], ["知らない会社", "x", "", "", "", "", ""]];
+  r = await call("POST", "/api/mochica/cs/import", { body: { head, rows: rowsCsv, file: "管理シート.csv" } });
+  assert.deepEqual([r.code, r.hit, r.miss, r.missNames, r.applied], [200, 2, 1, ["知らない会社"], undefined]);
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows[1].owner, "");   // 下見では書かない
+  r = await call("POST", "/api/mochica/cs/import", { body: { head, rows: rowsCsv, file: "管理シート.csv", apply: true } });
+  assert.equal(r.applied, true);
+  o = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([o.rows[0].owner, o.rows[0].phase, o.rows[0].rank, o.rows[0].next, o.rows[0].memo], ["担当A", "更新前", "A", "更新の意向を聞く", "CSV のメモ"]);   // 手で入れた項目はそのまま・空だったメモだけ入る
+  assert.deepEqual([o.rows[1].owner, o.rows[1].phase, o.rows[1].rank, o.rows[1].due], ["担当B", "導入", "B", "2026-12-25"]);
+  r = await call("POST", "/api/mochica/cs/import", { body: { head, rows: rowsCsv, mode: "over", apply: true } });
+  o = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([o.rows[0].owner, o.rows[0].phase, o.rows[0].rank, o.rows[0].next, o.rows[0].due], ["担当B", "運用", "C", "更新の意向を聞く", "2026-12-20"]);   // 上書きでも、CSV が空の項目は消さない
+  ok("CSV の取り込み（下見・空いている項目だけ・上書き）");
+
+  // AI：既定では止まっている
+  await pool.query(`INSERT INTO mochica_miitel_events (id, title, started_at, payload) VALUES
+    ('m1', 'あおば工業様 定例', '2026-11-01', '{"mt_phrases":[{"speaker_name":"先方","text":"一覧を絞りたい"}]}'),
+    ('m2', '【CS】株式会社あおば工業 相談', '2026-10-01', '{"mt_phrases":[{"speaker_name":"先方","text":"一覧を絞りたい"}]}'),
+    ('m3', 'あおば工業様 フォロー', '2026-09-01', '{"mt_phrases":[{"speaker_name":"先方","text":"通知を変えたい"}]}'),
+    ('m0', 'あおば工業様 初回商談', '2025-11-20', '{"mt_phrases":[{"text":"取引の前の商談"}]}'),
+    ('mx', 'あおば工業所 定例', '2026-11-02', '{}'), ('my', 'べつの会社 定例', '2026-11-03', '{}')`);
+  delete process.env.MCCS_VOICE_AI;
+  assert.equal((await call("POST", "/api/mochica/cs/voices/scan", { body: { aid: A } })).code, 403); assert.equal(llmCalls, 0);
+  process.env.MCCS_VOICE_AI = "1"; process.env.MCCS_VOICE_AI_DAILY = "3";
+  r = await call("POST", "/api/mochica/cs/voices/scan", { body: { aid: A } });
+  assert.deepEqual([r.code, r.read, r.added, r.rest, llmCalls], [200, 2, 1, 1, 2]);   // 1回に2件まで。同じ中身は1件にまとめる。取引の前（m0）と空の議事録の会議は数えない
+  r = await call("POST", "/api/mochica/cs/voices/scan", { body: { aid: A } });
+  assert.deepEqual([r.read, r.added, r.rest, llmCalls], [1, 0, 0, 3]);   // 残りの1件だけ読む（読んだ議事録は読み直さない）。今日の上限3件に達した
+  r = await call("POST", "/api/mochica/cs/voices/scan", { body: { aid: A } });
+  assert.equal(r.code, 429); assert.equal(llmCalls, 3);   // 上限に達したら AI を呼ばない
+  d = await call("GET", `/api/mochica/cs/accounts/${A}`);
+  assert.equal(d.voices.filter((v) => !v.manual).length, 1); assert.equal(d.voices.find((v) => !v.manual).src_title, "あおば工業様 定例");
+  ok("議事録から要望を拾う（既定で止まる・同じ議事録は1回・1日の上限）");
+
+  // ---------- 3. 現場の量で重くないか ----------
+  const N = SCALE.customers;
+  const big = rowsOf(N, (i) => ({ id: `001${String(i).padStart(12, "0")}AAA`, name: `株式会社テスト${i}`, active: i % 4 !== 0, owner: `営業${i % 40}`, industry: "メーカー", pref: "東京都", renew: "2027-01-31", since: "2025-04-01" }));
+  const accts = new Map(rowsOf(N, (i) => [`001${String(i).padStart(12, "0")}`, { cs_owner: `担当${i % 8}`, phase: PHASES_DEFAULT[i % 5], rank: "SABC"[i % 4], next_action: "更新の意向を聞く", next_due: "2026-12-20", memo: "" }]));
+  // 重ねるのは、だれかが書いたあとの1回だけ（返事は控えた文字列を使い回す）ので、止まってよい上限は onceMs
+  const merged = await perf(`顧客 ${N} 社に CS の項目を重ねる`, () => csMerge(big, accts, new Map(), new Map()), { ms: 300, block: BUDGET.onceMs });
+  assert.equal(merged.length, N);
+  const headB = ["取引先ID", "会社名", "担当", "フェーズ", "確度", "次回アクション", "期限", "メモ"];
+  const rawB = rowsOf(5000, (i) => [i % 2 ? "" : `001${String(i).padStart(12, "0")}AAA`, `株式会社テスト${i}`, `担当${i % 8}`, "定着", "A", "案内を送る", "2026/12/20", ""]);
+  const parsedB = await perf("CSV 5000 行を読む", () => impRows(headB, rawB), { ms: 300, block: BUDGET.onceMs });
+  await perf(`CSV 5000 行を顧客 ${N} 社に当てる`, () => impPlan(parsedB.rows, big), { ms: 500 });   // 2000社ごとに手を放すので、長くは止めない
+  await perf(`全体 ${N} 社を JSON にする`, () => JSON.stringify({ rows: merged }), { ms: 300, block: BUDGET.onceMs });   // だれかが書いたあとの1回だけ
+  // 全体の返事：だれも書いていなければ、控えた文字列を返すだけ（30人が同時に開いても作り直さない）
+  cust = big; await call("PUT", `/api/mochica/cs/accounts/${A}`, { body: { memo: "控えを作り直させる" } }).catch(() => {});
+  await call("GET", "/api/mochica/cs/overview");
+  await perf(`全体を ${SCALE.users} 人が同時に読む（控え）`, () => Promise.all(rowsOf(SCALE.users, () => routes.find((x) => x.re.test("/api/mochica/cs/overview")).fn({ user: "cs@example.com", params: {}, query: {} }, { status() { return this; }, type() { return this; }, send() {}, json() {} }))), { ms: 200 });
+  ok("重さ（顧客2万社）");
+}
+console.log(`\nすべて ok（${pass} 件）`);

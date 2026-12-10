@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CS管理 | SHOBO</title>
+<link rel="icon" href="/shobo.svg" />
+<!-- SHOBO の CS管理（2026-12-10 福井さん）。kinXs と同じく、この画面だけのサイドバーを持つ。
+     色は SHOBO の水色にそろえる。中身は mccs.js、サーバーは server/mccs.js（/api/mochica/cs/…） -->
+<style>
+  :root{--acc:#0E9AA7;--acc-d:#0B6C76;--acc-s:#E3F4F5;--ink:#12303A;--mut:#64818A;--line:#DAE6E7;--bg:#F1F6F6;--card:#fff;--ok:#1D9E75;--warn:#B77A06;--bad:#C8463B;
+    --jp:"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI","Yu Gothic","Noto Sans JP",system-ui,sans-serif;}
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{font-family:var(--jp);font-size:13px;line-height:1.6;color:var(--ink);background:var(--bg);}
+  button,input,select,textarea{font:inherit;color:inherit;}
+  button{cursor:pointer;}
+  a{color:var(--acc-d);}
+  [hidden]{display:none !important;}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px;}
+
+  .cs-app{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100%;}
+  .cs-side{background:linear-gradient(180deg,#0F3D44 0%,#082429 100%);color:#A8E8EE;padding:16px 10px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow-y:auto;}
+  .cs-brand{display:flex;align-items:center;gap:8px;color:#fff;font-weight:700;font-size:16px;letter-spacing:.06em;padding:2px 8px 12px;}
+  .cs-brand img{width:24px;height:24px;}
+  .cs-gl{font-size:10.5px;letter-spacing:.1em;color:rgba(168,232,238,.6);padding:12px 10px 3px;}
+  .cs-nav{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:9px;color:#A8E8EE;text-decoration:none;cursor:pointer;border-left:3px solid transparent;}
+  .cs-nav:hover{background:rgba(94,234,212,.10);color:#fff;}
+  .cs-nav.on{background:rgba(94,234,212,.16);color:#5EEAD4;border-left-color:#5EEAD4;font-weight:700;}
+  .cs-nav svg,.cs-back svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
+  .cs-nav .n{margin-left:auto;font-size:10.5px;background:rgba(94,234,212,.2);color:#CFF7FA;border-radius:99px;padding:0 7px;font-variant-numeric:tabular-nums;}
+  .cs-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.14);padding-top:10px;display:flex;flex-direction:column;gap:6px;}
+  .cs-back{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:9px;color:#CFF7FA;text-decoration:none;}
+  .cs-back:hover{background:rgba(94,234,212,.10);}
+  .cs-who{font-size:11.5px;color:rgba(168,232,238,.75);padding:0 10px;}
+
+  .cs-main{min-width:0;padding:18px 22px 40px;display:flex;flex-direction:column;gap:14px;}
+  .cs-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  .cs-top h1{margin:0;font-size:20px;}
+  .cs-at{color:var(--mut);font-size:11.5px;margin-left:auto;}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--acc-d);font-size:12.5px;white-space:nowrap;}
+  .btn:hover{border-color:var(--acc);}
+  .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;}
+  .btn.pri:hover{background:var(--acc-d);}
+  .btn.sm{height:26px;padding:0 9px;font-size:11.5px;}
+  .btn:disabled{opacity:.5;cursor:default;}
+  .btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .note{border-radius:10px;padding:8px 12px;font-size:12px;background:#FFF6E2;color:#7A5200;border:1px solid #F1D9A2;}
+  .note.grey{background:#EAF0F0;color:#4D6369;border-color:var(--line);}
+  .empty{color:var(--mut);padding:18px 4px;}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 15px;display:flex;flex-direction:column;gap:6px;min-width:0;}
+  .card-t{font-weight:700;display:flex;align-items:center;gap:8px;}
+  .card-t small{font-weight:400;color:var(--mut);}
+  .card-t .sp{margin-left:auto;}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 14px;text-align:left;}
+  button.kpi:hover{border-color:var(--acc);}
+  .kpi span{font-size:11.5px;color:var(--mut);display:block;}
+  .kpi b{font-size:26px;line-height:1.2;font-variant-numeric:tabular-nums;}
+  .kpi b small{font-size:12px;font-weight:400;color:var(--mut);margin-left:3px;}
+  .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+  .row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);min-width:0;}
+  .row:first-of-type{border-top:0;}
+  .row .g{flex:1;min-width:0;overflow-wrap:anywhere;}
+  .row small{color:var(--mut);}
+  .lk{background:none;border:0;padding:0;color:var(--acc-d);font-weight:700;text-align:left;cursor:pointer;}
+  .lk:hover{text-decoration:underline;}
+  .chip{display:inline-flex;align-items:center;font-size:10.5px;border-radius:99px;padding:1px 8px;background:var(--acc-s);color:var(--acc-d);white-space:nowrap;}
+  .chip.warn{background:#FFF1D6;color:#8A5A00;}.chip.bad{background:#FCE4E1;color:#A5372E;}.chip.ok{background:#DDF3EA;color:#13694E;}.chip.grey{background:#E8EEEE;color:#566C72;}.chip.ai{background:#EDE9FB;color:#5B3FB8;}
+  .rk{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;font-size:11px;font-weight:700;color:#fff;flex:none;}
+  .rk-S{background:#0E9AA7}.rk-A{background:#1D9E75}.rk-B{background:#C98A0B}.rk-C{background:#D4544A}
+  .chk{width:20px;height:20px;border-radius:7px;border:1.5px solid #9DB6BA;background:#fff;flex:none;display:grid;place-items:center;padding:0;}
+  .chk:hover{border-color:var(--acc);background:var(--acc-s);}
+  .chk.on{background:var(--acc);border-color:var(--acc);}
+  .chk svg{width:12px;height:12px;fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;}
+
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .in{height:32px;border:1px solid var(--line);border-radius:9px;background:var(--card);padding:0 10px;min-width:0;}
+  textarea.in{height:auto;padding:8px 10px;resize:vertical;width:100%;}
+  .bar .q{flex:1 1 180px;}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--card);}
+  .seg button{border:0;background:transparent;height:30px;padding:0 11px;font-size:12px;color:var(--mut);border-right:1px solid var(--line);}
+  .seg button:last-child{border-right:0;}
+  .seg button.on{background:var(--acc);color:#fff;font-weight:700;}
+  .cnt{color:var(--mut);font-size:12px;}
+  .tblw{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;}
+  table.t{width:100%;border-collapse:collapse;font-size:12.5px;min-width:820px;}
+  .t th{text-align:left;font-weight:500;color:var(--mut);font-size:11.5px;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;background:var(--card);}
+  .t td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle;}
+  .t tbody tr{cursor:pointer;}
+  .t tbody tr:hover{background:#F6FBFB;}
+  .t tbody tr:last-child td{border-bottom:0;}
+  .t .num{font-variant-numeric:tabular-nums;text-align:right;}
+  .t .dim{color:var(--mut);}
+
+  .kan{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(190px,1fr);gap:10px;overflow-x:auto;align-items:start;padding-bottom:6px;}
+  .ph-col{background:#E4EDED;border-radius:14px;padding:9px;display:flex;flex-direction:column;gap:7px;min-height:120px;border:2px solid transparent;}
+  .ph-col.over{border-color:var(--acc);background:var(--acc-s);}
+  .ph-col>b{display:flex;justify-content:space-between;gap:6px;font-size:12.5px;padding:0 2px;}
+  .ph-col>b small{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums;}
+  .ph-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 9px;cursor:grab;display:flex;flex-direction:column;gap:3px;}
+  .ph-card:hover{border-color:var(--acc);}
+  .ph-card .nm{font-weight:700;overflow-wrap:anywhere;}
+  .ph-card .mt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--mut);}
+
+  .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;}
+  .vq{color:var(--mut);font-size:12px;border-left:3px solid var(--line);padding-left:8px;}
+  .steps{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
+  .steps li{display:flex;gap:10px;align-items:flex-start;}
+  .steps i{flex:none;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-style:normal;font-weight:700;font-size:11px;display:grid;place-items:center;}
+
+  .modal{position:fixed;inset:0;background:rgba(8,36,41,.45);display:grid;place-items:start center;padding:28px 16px;overflow-y:auto;z-index:50;}
+  .dlg{width:min(940px,100%);background:var(--bg);border-radius:18px;box-shadow:0 24px 60px -20px rgba(0,0,0,.55);display:flex;flex-direction:column;}
+  .dlg-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;background:var(--card);border-radius:18px 18px 0 0;border-bottom:1px solid var(--line);}
+  .dlg-h h2{margin:0;font-size:18px;overflow-wrap:anywhere;}
+  .dlg-h .x{margin-left:auto;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;}
+  .dlg-h .x svg{width:14px;height:14px;fill:none;stroke:var(--mut);stroke-width:2.4;stroke-linecap:round;}
+  .dlg-b{padding:14px 18px 18px;display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:14px;align-items:start;}
+  .f{display:flex;flex-direction:column;gap:3px;}
+  .f label{font-size:11.5px;color:var(--mut);}
+  .f .in{width:100%;}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);flex-wrap:wrap;}
+  .tabs button{border:0;background:none;padding:7px 12px;font-size:12.5px;color:var(--mut);border-bottom:2px solid transparent;}
+  .tabs button.on{color:var(--acc-d);border-bottom-color:var(--acc);font-weight:700;}
+  .hist{white-space:pre-wrap;overflow-wrap:anywhere;}
+  dl.info{margin:0;display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 10px;}
+  dl.info dt{color:var(--mut);font-size:12px;}
+  dl.info dd{margin:0;overflow-wrap:anywhere;}
+
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#12303A;color:#fff;border-radius:11px;padding:9px 16px;font-size:12.5px;z-index:80;max-width:min(560px,90vw);box-shadow:0 10px 30px -10px rgba(0,0,0,.5);}
+  .toast.bad{background:var(--bad);}
+
+  @media (max-width:860px){
+    .cs-app{grid-template-columns:minmax(0,1fr);}
+    .cs-side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:8px 10px;}
+    .cs-brand{padding:2px 8px;}.cs-gl{display:none;}.cs-foot{margin:0 0 0 auto;border:0;padding:0;flex-direction:row;align-items:center;}
+    .cs-main{padding:14px 14px 32px;}
+    .g2,.dlg-b{grid-template-columns:minmax(0,1fr);}
+  }
+</style>
+</head>
+<body>
+<div class="cs-app">
+  <nav class="cs-side" aria-label="CS管理のメニュー">
+    <div class="cs-brand"><img src="/shobo.svg" alt="" /><span>CS管理</span></div>
+    <a class="cs-nav" data-v="home" href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg><span>ホーム</span></a>
+    <div class="cs-gl">顧客</div>
+    <a class="cs-nav" data-v="list" href="#list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>顧客一覧</span></a>
+    <a class="cs-nav" data-v="phase" href="#phase"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="4.4" height="14" rx="1.4"/><rect x="9.8" y="5" width="4.4" height="9" rx="1.4"/><rect x="15.6" y="5" width="4.4" height="11.5" rx="1.4"/></svg><span>フェーズ別</span></a>
+    <div class="cs-gl">声</div>
+    <a class="cs-nav" data-v="voice" href="#voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 18 16h-7l-4 3v-3H6a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 6 6z"/></svg><span>要望・問い合わせ</span><span class="n" id="csNavVoice" hidden></span></a>
+    <div class="cs-gl">取り込み</div>
+    <a class="cs-nav" data-v="import" href="#import"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M5 9h14M5 14h14M11 4v16"/></svg><span>管理シートの取り込み</span></a>
+    <div class="cs-foot">
+      <a class="cs-back" href="/mochica"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H6M11 6l-6 6 6 6"/></svg><span>SHOBO へ戻る</span></a>
+      <span class="cs-who" id="csWho"></span>
+    </div>
+  </nav>
+  <main class="cs-main">
+    <header class="cs-top">
+      <h1 id="csTitle">ホーム</h1>
+      <span class="cs-at" id="csAt"></span>
+      <button type="button" class="btn" data-act="reload" id="csReload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a7 7 0 0 1 12-4l2 2M19 5v4h-4M19 13a7 7 0 0 1-12 4l-2-2M5 19v-4h4"/></svg>読み直す</button>
+    </header>
+    <div id="csNotes"></div>
+    <div id="csView"><p class="empty">顧客を読んでいます…（はじめは少しかかります）</p></div>
+  </main>
+</div>
+<div id="csModal" class="modal" hidden></div>
+<div id="csToast" class="toast" hidden role="status"></div>
+<script src="/mccs.js?v=20261210a"></script>
+</body>
+</html>

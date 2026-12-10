@@ -734,6 +734,8 @@
         if (h0 === "list") go("list");
       }).catch(() => {}); }
     if (me && me.admin && $("mcAuditLink")) $("mcAuditLink").hidden = false;   // 監査ログは管理者だけ（2026-11-19）
+    // CS管理（別の画面 mccs.html）へのリンクは、インターンでない人にだけ出す（インターンはサーバーの入口で止まり、開いても何も出ないため・2026-12-10）
+    if (me && !(me.kincallOnly || me.mcIntern) && $("mcCsLink")) $("mcCsLink").hidden = false;
     const who = $("who"); if (!who || !me) return; const name = me.name || me.username || "";
     who.textContent = name ? name + (me.admin ? "（管理者）" : "") : ""; who.title = me.username || "";
     const foot = who.parentElement;
