@@ -23,7 +23,7 @@ import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as
 import { getUserSettings, saveUserSettings, mcHoldCapAll, mcHoldCapUndo, mcBalesClearMember, HOLD_ENFORCE } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
-import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql } from "./db.js";
+import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
@@ -3411,8 +3411,10 @@ export function registerMcCall(app, deps) {
     //   ナーチャリング（追いかけを含む）でほかの人が MOCHICALL で持っている会社は、この人へ付け替えない（2026-12-10 福井さん
     //   「松村物産が足立の追いかけリストなのに岩浪に割り振られていた。リストシャッフル時にナーチャリングのものははがさない」）。
     //   今日の分の作り方（配る・補充）でも外しているが、前に配った分や読み違いがあっても、ここで最後に止める。読めなければ付け替えない側に倒す
+    //   持っている人＝担当。担当が空でも人が決めた掛け直しの約束があれば最後にかけた人（mcHolderSql）
     const heldIds = ids.length ? await P().query(`SELECT c.id FROM mc_call_leads c JOIN mochica_bales_rows r ON c.src_key = r.list_key || '|' || r.row_key
-        WHERE c.id = ANY($1::int[]) AND c.src = 'bales' AND NOT c.done AND c.assigned_to IS NOT NULL AND lower(c.assigned_to) <> lower($2)
+        CROSS JOIN LATERAL (SELECT ${mcHolderSql("c")} AS e) h
+        WHERE c.id = ANY($1::int[]) AND c.src = 'bales' AND NOT c.done AND h.e IS NOT NULL AND h.e <> lower($2)
           AND ((c.next_at IS NOT NULL AND c.next_why = $3) OR ${mcNurtureSql("r.")})`, [[...new Set(ids)], u, WHY_HUMAN])
       .then((x) => new Set(x.rows.map((r) => r.id))).catch((e) => { console.warn("[mccall] ナーチャリングの持ち主を読めませんでした（ほかの人の担当の会社は付け替えません）", e.message); return null; }) : new Set();
     const held = heldIds || new Set((await P().query(`SELECT id FROM mc_call_leads WHERE id = ANY($1::int[]) AND assigned_to IS NOT NULL AND lower(assigned_to) <> lower($2)`, [[...new Set(ids)], u])).rows.map((r) => r.id));

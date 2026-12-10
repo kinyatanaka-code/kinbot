@@ -13742,9 +13742,14 @@ export const mcNurtureSql = (p) => `(${T_NUR.replace(/(?<![.\w])data->>/g, `${p}
 //   リストを配り直すとき（配る・グループで入れる・補充・今日の分の写し）は、この会社をその人からはがさない
 //   （2026-12-10 福井さん「松村物産が足立の追いかけリストなのに岩浪に割り振られていた。リストシャッフル時にナーチャリングのものははがさない」）。
 //   MOCHICALL の掛け直しの約束（追いかけ）は、BALES の行を読む前に見る（軽いものから先に）
-export const mcNurHeldSql = (p) => `(SELECT lower(k.assigned_to) FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
-  WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key AND NOT k.done AND k.assigned_to IS NOT NULL
-    AND ((k.next_at IS NOT NULL AND k.next_why = '${MC_WHY_HUMAN}') OR ${mcNurtureSql(p)}) LIMIT 1)`;
+//   持っている人＝MOCHICALL の担当。担当が空でも、人が決めた掛け直しの約束が残っていれば最後にかけた人（追いかけの一覧と同じ決まり。
+//   松村物産は担当が空のまま足立さんの追いかけだった）
+export const MC_CHASE_SQL = (k) => `(${k}.next_at IS NOT NULL AND ${k}.next_why = '${MC_WHY_HUMAN}')`;
+export const mcHolderSql = (k) => `lower(COALESCE(${k}.assigned_to, CASE WHEN ${MC_CHASE_SQL(k)}
+    THEN (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = ${k}.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) END))`;
+export const mcNurHeldSql = (p) => `(SELECT h.e FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) CROSS JOIN LATERAL (SELECT ${mcHolderSql("k")} AS e) h
+  WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key AND NOT k.done AND h.e IS NOT NULL
+    AND (${MC_CHASE_SQL("k")} OR ${mcNurtureSql(p)}) LIMIT 1)`;
 // アポ率（2026-11-23 田中さん「それぞれのリストのアポ率も」）：アポ＝最終架電結果がアポ獲得のリードだけ（立ち上げ済み＝コンバートは数えない：2026-11-23 田中さん）。
 //   分母＝架電したリード（最終架電結果があるもの）。未架電は入れない
 const BAPO = `(COALESCE(r.data->>'callResult','') ~ 'アポ獲得')`;

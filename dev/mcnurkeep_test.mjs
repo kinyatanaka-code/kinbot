@@ -132,6 +132,8 @@ const ROWS = [
   ["c3", "株式会社 ふつう広岡", { ...GOOD }, null, "plain"],                                           // ナーチャリングでも追いかけでもない
   ["c4", "株式会社 前に配った追いかけ", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", "chase"],   // 前の配りで岩浪さんに付いた・足立さんの追いかけ
   ["c5", "株式会社 前に配ったふつう", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", "plain"],     // 前の配りで岩浪さんに付いた・ふつう（付け替えてよい）
+  ["c6", "株式会社 担当なし松村", { ...GOOD }, null, "nullchase"],                                     // 本番の松村物産と同じ形：MOCHICALL の担当は空・最後にかけた足立さんの追いかけ
+  ["c7", "株式会社 担当なし前に配った", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", "nullchase"], // 同じ形で、前の配りで BALES は岩浪さんに付いた
   ["i1", "株式会社 岩浪の会社1", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", null],
   ["i2", "株式会社 岩浪の会社2", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", null],
 ];
@@ -143,7 +145,8 @@ for (const [k, cn, extra, asg, mc] of ROWS) {
     [LK, k, JSON.stringify({ companyName: cn, companyTel1: `03-7711-${String(1000 + seq).slice(-4)}`, ...extra }), run, asg, seq++]);
   if (mc) LEAD[k] = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at, next_why, last_at)
       VALUES ($1,'bales',$2,$3,$4,$5,$6,$7, now() - interval '20 days') RETURNING id`,
-    [HL, `${LK}|${k}`, cn, `03-7711-${String(1000 + seq - 1).slice(-4)}`, ADACHI, mc === "chase" ? new Date(Date.now() + 3 * 3600e3) : null, mc === "chase" ? WHY : null])).rows[0].id;
+    [HL, `${LK}|${k}`, cn, `03-7711-${String(1000 + seq - 1).slice(-4)}`, mc === "nullchase" ? null : ADACHI, mc !== "plain" ? new Date(Date.now() + 3 * 3600e3) : null, mc !== "plain" ? WHY : null])).rows[0].id;
+  if (mc === "nullchase") await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, next_at, created_at) VALUES ($1,$2,$3,'gate','absent', now() + interval '3 hours', now() - interval '20 days')`, [LEAD[k], HL, ADACHI]);
 }
 const lead = async (k) => (await q(`SELECT list_id, assigned_to, today_day FROM mc_call_leads WHERE id=$1`, [LEAD[k]])).rows[0];
 const asgOf = async (k) => (await q(`SELECT assign_name FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [LK, k])).rows[0].assign_name;
@@ -157,24 +160,26 @@ await t("岩浪さんの「かける」：前に配った足立さんの追い�
   assert.equal(c4.assigned_to, ADACHI, "足立さんの追いかけが岩浪さんへ付け替わった"); assert.equal(c4.list_id, HL); assert.equal(c4.today_day, null);
   assert.equal(c5.assigned_to, IWA, "ふつうの会社は今までどおり付け替わる"); assert.equal(c5.list_id, TID);
   assert.ok(!j.items.some((x) => x.id === LEAD.c4), "岩浪さんの「かける」に足立さんの追いかけが出た");
+  const c7 = await lead("c7");
+  assert.equal(c7.assigned_to, null, "担当が空の足立さんの追いかけが岩浪さんへ付け替わった"); assert.equal(c7.list_id, HL);
 });
 await t("補充：BALES の担当が空でも、足立さんの追いかけ（c1）・ナーチャリング（c2）は岩浪さんに配らない", async () => {
   await new Promise((r) => setTimeout(r, 1500));   // 日中の補充（裏で動く）を待つ
-  assert.equal(await asgOf("c1"), null, "追いかけを補充で配った"); assert.equal(await asgOf("c2"), null, "ナーチャリングを補充で配った");
+  assert.equal(await asgOf("c1"), null, "追いかけを補充で配った"); assert.equal(await asgOf("c6"), null, "担当が空の追いかけを補充で配った"); assert.equal(await asgOf("c2"), null, "ナーチャリングを補充で配った");
   for (const k of ["c1", "c2"]) assert.equal((await lead(k)).assigned_to, ADACHI, `${k} の MOCHICALL の担当が変わった`);
   //   見本：ナーチャリングでも追いかけでもない c3 は、今までどおり補充で岩浪さんに配られる（補充が動いていることの確かめ）
   assert.equal(await asgOf("c3"), "岩浪 大己", "ふつうの会社が補充で配られていない（補充が動いていない）");
 });
 
 // ---------- 3. 配る ----------
-await t("配る（下見・確定）：足立さんの追いかけ・ナーチャリング（c1・c2）は配らない", async () => {
+await t("配る（下見・確定）：足立さんの追いかけ・ナーチャリング（c1・c2・担当が空の c6）は配らない", async () => {
   await call(A, "GET", "/api/mccall/flow?fresh=1");
   await q(`UPDATE mochica_bales_rows SET assign_name = NULL WHERE list_key=$1 AND row_key='c3'`, [LK]);   // 補充で配られていても、配る対象に戻す
-  const items = ["c1", "c2", "c3"].map((k) => ({ l: LK, k }));
+  const items = ["c1", "c2", "c3", "c6"].map((k) => ({ l: LK, k }));
   const pv = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { items }, people: [IWA] });
-  assert.equal(pv.skip.nurture, 2, JSON.stringify(pv.skip));
+  assert.equal(pv.skip.nurture, 3, JSON.stringify(pv.skip));
   const r = await call(A, "POST", "/api/mccall/flow/assign/run", { token: pv.token });
-  assert.equal(await asgOf("c1"), null); assert.equal(await asgOf("c2"), null);
+  assert.equal(await asgOf("c1"), null); assert.equal(await asgOf("c2"), null); assert.equal(await asgOf("c6"), null);
   assert.ok(r.n <= 1, `配った件数 ${r.n}`);
 });
 
