@@ -112,6 +112,7 @@ import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でか�
 import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName, leadNameUpd } from "./mcsffill.js";
 import { isJunkCompany } from "./mcjunk.js";   // 「テスト山田」「ロープレ練習」など会社名ではないリードを見分ける（2026-11-26 福井さん）
 import { formRun } from "./mcform.js";   // 問い合わせフォームの自動送信（2026-11-20）
+import { zoomGet } from "./zoomphone.js";   // アポの案内メールのパスコードを Zoom から読む（2026-12-10・既定オフ）
 import { callbackShiftWindows, MCDASH_ROSTER } from "./mcdash.js";   // インサイド8名の名簿（「かける」の状態を管理者に見せるため）
 import { rosterHit, startsWithSurname, rosterForms, foldPersonName, pickBalesOwner } from "./mcname.js";   // 名前の照合（異体字・姓名の順などをそろえる）
 import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KINDS } from "./mcpeople.js";   // 名簿の人をメールで結びつける（2026-11-23）
@@ -119,7 +120,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile, mcInternSig, zoomMeetingId } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -5117,6 +5118,9 @@ export function registerMcCall(app, deps) {
     const mem = ((pre && pre.mem) || await memProfMap()).get(u) || {};
     const own = { ...seedOf(name), ...(((st.mcSenders || {})[u]) || {}) };
     own.sig = String(own.sig || "").replace(/\{メール\}/g, u);
+    // インターン生（名簿のインサイド）の署名は、送るとき・画面に出すときに MOCHICA 事業部・部署の電話に直す（2026-12-10 福井さん。mcInternSig）
+    const intern = !!(name && rosterHit(name, MCDASH_ROSTER.is));
+    if (intern) own.sig = mcInternSig(own.sig);
     const sp = sigParts(own.sig);
     // 名字：本人が入れたもの → 名前の空白より前。空白の無い名前（「福井聖」など）は分けられないので、名前のまま（画面で直せる）
     //   2026-12-10：空白の無い名前でも、名簿（MCDASH_ROSTER）に苗字があればそれを使う（岩浪大己 → 岩浪）
@@ -5132,7 +5136,7 @@ export function registerMcCall(app, deps) {
     return { u, name, sei, seiSure: !!String(own.sei || "").trim() || !!rSei || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
       romaji: pk.romaji, romajiOwn: pk.romajiOwn, mobile: pk.mobile, src: pk,
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
-      dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
+      dept: intern ? mcInternSig(c.dept || sp.dept) : (c.dept || sp.dept), tel: intern ? mcInternSig(c.tel || sp.mobile || sp.tel) : (c.tel || sp.mobile || sp.tel), zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
       nanori: sei ? `${company}の${sei}` : company };
   }
   // 前に保存されたひな形の「MOCHICA の{差出人}です」なども、名乗りに置き換えてから差し込む（保存し直さなくても直るように）
@@ -5737,13 +5741,27 @@ export function registerMcCall(app, deps) {
   }
   const roomOf = async (email) => String(((await getUserSettings(email).catch(() => ({}))) || {}).myZoomLink || "").trim();
   // 件名と本文。from＝送る人のメール、who＝"setter"（取った人が送る）／"fs"（FS が送る）
+  // 会議室のパスコードを Zoom から読む（2026-12-10 福井さん「zoom の ID とパスワードをデフォルトで」）。
+  //   Zoom の API を呼ぶ回数が増えるので、田中さんの許可が出るまで既定はオフ（環境変数 MC_ZOOM_PASS=1 でオン）。
+  //   同じ会議室は1日覚えて、アポのたびに Zoom を呼ばない。読めないとき（権限が無い・他のアカウントの会議室など）はパスコードの行を出さないだけ
+  const _zoomPass = new Map();
+  async function zoomPassOf(room) {
+    if (process.env.MC_ZOOM_PASS !== "1") return "";
+    const id = zoomMeetingId(room).replace(/\s/g, ""); if (!id) return "";
+    const c = _zoomPass.get(id); if (c && Date.now() - c.at < 86400e3) return c.v;
+    let v = "";
+    try { const d = await zoomGet(`/meetings/${id}`); v = String((d && d.password) || "").trim(); }
+    catch (e) { console.warn(`[mccall] 会議室のパスコードを Zoom から読めませんでした（${String(e.message || e).slice(0, 120)}）`); }
+    _zoomPass.set(id, { at: Date.now(), v }); return v;
+  }
   async function apoMailParts(g, fs, { person, start, end, setter, from, who, room }) {
-    const [s, other] = await Promise.all([senderOf({ user: from, headers: {} }),
-      who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null)]);
+    const [s, other, zoomPass] = await Promise.all([senderOf({ user: from, headers: {} }),
+      who === "fs" ? (setter === fs.email ? null : senderOf({ user: setter, headers: {} }).catch(() => null)) : senderOf({ user: fs.email, headers: {} }).catch(() => null),
+      zoomPassOf(room).catch(() => "")]);
     // Zoom の URL の下に担当 FS の社用携帯（「自分の署名・名乗り」の携帯）を書く（2026-12-01 福井さんのテンプレート）。FS が送るときは送る本人の携帯
     const fsMobile = who === "fs" ? s.mobile : other ? other.mobile : "";
     const t = apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
-      fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
+      fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile, zoomPass });
     // 送れないもの（会議室 URL が無い）。apoUrlSend はこれがあれば送らない。姓・ローマ字が無いだけでは止めない（2026-12-10 福井さん）
     t.missing = who === "setter" ? apoMailMissing({ sender: s, fs: setter === fs.email ? s : other, fsName: fs.name, sameAsFs: setter === fs.email, room }) : [];
     return t;
@@ -5954,6 +5972,19 @@ export function registerMcCall(app, deps) {
       const n = await notifyPerson(fs.email, text).catch((e) => ({ ok: false, reason: e.message }));
       flow.notify = { ok: !!(n && n.ok), reason: n ? [n.reason, n.hint].filter(Boolean).join("。") : "" };
       if (!flow.notify.ok) flow.warn.push(`${fs.name}さんに Chat で知らせられませんでした（${flow.notify.reason || "理由不明"}）。直接伝えてください`);
+      // 同じ中身をメールでも FS に届ける（2026-12-10 福井さん「アポ取ったときのカレンダー通知が、セールスにメールで届くように」）。
+      //   FS 本人のカレンダーに直接書く予定は Google から招待のメールが出ないので、取った人の Gmail から FS あてに送る（社内あて・先方には送らない）。
+      //   予定の作り方は変えない（予定が二重にならず、取り消し・日時変更・FS の付け替えの動きも今までどおり）。一度送れたら、やり直しでは送らない
+      if (!(flow.fsMail && flow.fsMail.ok)) {
+        try {
+          await gmailSend(setter, { to: fs.email, subject: `【アポ】${dayText(start)}〜${hhmm(end)} ${label}（MOCHICALL）`,
+            bodyText: `${fs.name}さん\n\n${text.replace(/\*/g, "")}\n\n（MOCHICALL から ${setterName}さんの Gmail で自動で送っています）` });
+          flow.fsMail = { ok: true, at: new Date().toISOString() };
+        } catch (e) {
+          flow.fsMail = { ok: false, err: mailErrText(String(e.message || e).slice(0, 200)) };
+          if (!flow.notify.ok) flow.warn.push(`${fs.name}さんにメールでも知らせられませんでした（${flow.fsMail.err}）`);
+        }
+      }
     }
     await P().query(`UPDATE mc_call_logs SET apo_flow=$2, apo_who=COALESCE($3, apo_who) WHERE id=$1`, [logId, flow, flow.fs ? `${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "・他チーム" : ""}` : null]).catch(() => {});
     console.log(`[mccall] アポのあと${fix ? "（止まった分のやり直し）" : ""}：${label} ${dayText(start)} 獲得 ${setterName}${flow.team ? `（${flow.team}）` : ""} → FS ${flow.fs ? flow.fs.name : "未定"}${flow.fs && flow.fs.other ? "（他チーム）" : ""}` +

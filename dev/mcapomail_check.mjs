@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { perf, rowsOf } from "./mcperf.mjs";
-import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, apoMailGaps, rosterSei, romajiText } from "../server/mcapomail.js";
+import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, apoMailGaps, rosterSei, romajiText, zoomMeetingId, mcInternSig } from "../server/mcapomail.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
@@ -234,6 +234,31 @@ await t("6b 送るのを止めるのは会議室 URL が無いときだけ・姓
   const x = sendEnv({ apoMailParts: async () => ({ subject: "件名", bodyText: "本文", missing: ["森康晴さんの姓"] }) });
   const r = await x.send(g, FS, opts); assert.equal(r.ok, false); assert.match(r.err, /型どおり.*森康晴さんの姓/); assert.equal(x.sent.length, 0, "送らない");
   await perf("足りないものの確かめ 1000人", () => rowsOf(1000, (i) => apoMailMissing({ sender: { ...A, mobile: i % 2 ? "" : "080" }, fs: S, room: "https://z" }).length), { ms: 50 });
+});
+
+await t("6c Zoom のミーティングID・パスコード・インターン生の署名・FS へのメール（2026-12-10 福井さん）", async () => {
+  // ID は URL から。パスコードは取れたときだけ。無ければ行ごと出さない
+  const room = "https://us06web.zoom.us/j/84958040841?pwd=abcDEF";
+  const b1 = apoMailText({ ...base, room, zoomPass: "123456" }).bodyText;
+  assert.ok(b1.includes(`${room}\nミーティングID：849 5804 0841\nパスコード：123456\n`), "URL の下に ID とパスコード");
+  const b2 = apoMailText({ ...base, room }).bodyText;
+  assert.ok(b2.includes("ミーティングID：849 5804 0841") && !b2.includes("パスコード"), "パスコードが無ければ行ごと出さない");
+  const b3 = apoMailText({ ...base, room: "【ここに Zoom の URL を入れてください】" }).bodyText;
+  assert.ok(!b3.includes("ミーティングID") && !b3.includes("パスコード"), "URL が無ければ ID も出さない");
+  assert.equal(zoomMeetingId("https://zoom.us/j/1234567890"), "123 456 7890");
+  assert.equal(zoomMeetingId("https://example.com/j/1234567890"), "", "Zoom 以外の URL からは作らない");
+  assert.ok(!apoMailText({ ...base, room, zoomPass: "<b>x</b> y" }).bodyText.includes("パスコード"), "変な値のパスコードは出さない");
+  // インターン生の署名：部署と電話だけ直す（FAX・住所などほかの行はそのまま）
+  const sig = "株式会社ネオキャリア\n事業開発本部　事業開発部\n岩浪大己\n電話：03-5908-8405\nFAX ：03-5908-8158";
+  const fixed = mcInternSig(sig);
+  assert.ok(fixed.includes("事業開発本部　MOCHICA事業部") && !fixed.includes("事業開発部"));
+  assert.ok(fixed.includes("電話：03-6756-0421") && fixed.includes("FAX ：03-5908-8158"));
+  assert.equal(mcInternSig("事業開発部\nTEL：03‐5908‐8405"), "MOCHICA事業部\nTEL：03-6756-0421", "部署だけの行・ハイフンの違いも");
+  assert.equal(mcInternSig(fixed), fixed, "二度通しても同じ");
+  // 中身の配線（senderOf はインターン生だけ直す・パスコードは既定オフ・FS へのメールは先方に送らない）
+  assert.ok(/const intern = !!\(name && rosterHit\(name, MCDASH_ROSTER\.is\)\);\s*\n\s*if \(intern\) own\.sig = mcInternSig\(own\.sig\);/.test(SRC), "インターン生だけ署名を直す");
+  assert.ok(/if \(process\.env\.MC_ZOOM_PASS !== "1"\) return "";/.test(SRC), "Zoom を呼ぶのは許可が出るまでオフ");
+  assert.ok(/gmailSend\(setter, \{ to: fs\.email, subject: `【アポ】/.test(SRC), "FS へのメールは FS あて（先方ではない）");
 });
 
 await t("7 重さ：1通ぶんの文づくり", async () => {

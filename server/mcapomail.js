@@ -19,7 +19,7 @@ export const APO_MAIL_PARAS = [
   ["{お礼の書き出し}", "誠にありがとうございました。"],
   ["{担当の紹介}"],
   ["それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。"],
-  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{FSの携帯}"],
+  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{ミーティングID}", "{パスコード}", "{FSの携帯}"],
   ["当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。"],
   ["少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。"],
   ["{署名}"],
@@ -160,7 +160,7 @@ export function apoWhenText(start, end) {
 //   who：  "setter"＝アポを取った人が送る（自動送信）／"fs"＝担当 FS が送る（下書き）
 //   fsSei：担当 FS の名字（取った人が送るとき「当日は、弊社の○○が担当」）。setterSei：取った人の名字（FS が送るとき）
 //   fsMobile：担当 FS の社用携帯（Zoom の URL の下に書く。登録が無ければ行ごと出さない）
-export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "", fsMobile = "" }) {
+export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "", fsMobile = "", zoomPass = "" }) {
   const thanks = byMail ? "お忙しいところ弊社からのメールをご確認いただき、"
     : who === "fs" && setterSei && !sameAsFs ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、";
   const intro = sameAsFs ? "" : who === "setter" ? (fsSei ? `当日は、弊社の${fsSei}が担当させていただきます。` : "")
@@ -170,9 +170,35 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
   const vars = {
     "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.sei ? `${OUR_COMPANY}の${sender.sei}` : OUR_COMPANY, "自社名": OUR_COMPANY,
     "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room, "FSの携帯": telText(fsMobile),
+    // ミーティングID は会議室 URL から作る。パスコードは Zoom から取れたときだけ（無ければ行ごと出さない）
+    "ミーティングID": zoomIdLine(room), "パスコード": zoomPassLine(zoomPass),
     "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
   };
   return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoBody(vars) };
+}
+// ---- Zoom のミーティングID・パスコード（2026-12-10 福井さん「アポ取ったときのメール zoom の ID とパスワードをデフォルトで」）----
+//   URL を開けない・アプリから番号で入りたい先方のために、URL の下に書く。
+//   ID は会議室 URL の /j/数字 から作る（URL が無い・形が違うときは行ごと出さない）。
+//   パスコードは URL の pwd= からは分からない（暗号化された別のもの）ので、Zoom から取れたときだけ書く
+export function zoomMeetingId(room) {
+  const m = String(room || "").match(/zoom\.us\/(?:j|my|s)\/(\d{9,12})(?:[?#/]|$)/);
+  if (!m) return "";
+  const d = m[1];
+  return d.length === 11 ? `${d.slice(0, 3)} ${d.slice(3, 7)} ${d.slice(7)}` : d.length === 10 || d.length === 9 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : d;
+}
+export const zoomIdLine = (room) => { const id = zoomMeetingId(room); return id ? `ミーティングID：${id}` : ""; };
+// パスコードは英数字と記号の短いものだけ（変な値をお客様に出さないため）
+export const zoomPassLine = (p) => { const t = String(p || "").trim(); return /^[\x21-\x7e]{1,32}$/.test(t) ? `パスコード：${t}` : ""; };
+
+// ---- インターン生の署名を MOCHICA 事業部に（2026-12-10 福井さん「インターン生のメール署名 事業開発部→MOCHICA事業部 TEL：03-5908-8405→03-6756-0421」）----
+//   インターン生の署名は、福井さんの署名（事業開発本部 事業開発部・新宿本社の電話）を写して作られていて、
+//   MOCHICALL から送る資料・日程調整などのメールに、MOCHICA 事業部ではない部署と電話が出ていた。
+//   保存してある署名は書き換えず、送るとき・画面に出すときに直す（直した署名を本人が保存すれば、そのまま残る）
+export function mcInternSig(sig) {
+  return String(sig || "")
+    .replace(/事業開発本部[ \t　]*事業開発部/g, "事業開発本部　MOCHICA事業部")
+    .replace(/事業開発部/g, "MOCHICA事業部")
+    .replace(/03[-‐－ー―]?5908[-‐－ー―]?8405/g, MC_DEPT_TEL);
 }
 export const OUR_COMPANY = "株式会社ネオキャリア";
 // 型どおりに送るのに足りないもの（2026-12-03 福井さん「以下フォーマット厳守するようにして」）。
