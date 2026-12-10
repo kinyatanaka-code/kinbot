@@ -119,7 +119,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, pickRomajiMobile } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -5085,7 +5085,9 @@ export function registerMcCall(app, deps) {
     own.sig = String(own.sig || "").replace(/\{メール\}/g, u);
     const sp = sigParts(own.sig);
     // 名字：本人が入れたもの → 名前の空白より前。空白の無い名前（「福井聖」など）は分けられないので、名前のまま（画面で直せる）
-    const sei = String(own.sei || String(name).trim().split(/[\s　]+/)[0] || "").trim();
+    //   2026-12-10：空白の無い名前でも、名簿（MCDASH_ROSTER）に苗字があればそれを使う（岩浪大己 → 岩浪）
+    const rSei = String(own.sei || "").trim() ? "" : rosterSei(name, [...MCDASH_ROSTER.is, ...MCDASH_ROSTER.sales]);
+    const sei = String(own.sei || rSei || String(name).trim().split(/[\s　]+/)[0] || "").trim();
     const company = c.company || sp.company || "株式会社ネオキャリア";
     const kana = c.kana[u] || own.kana || "";
     // アポの案内メールの署名に使うローマ字と携帯（2026-12-01 福井さん）。ローマ字は本人が入れたもの → フリガナから作る。
@@ -5093,7 +5095,7 @@ export function registerMcCall(app, deps) {
     // seiSure：姓が確か（本人・管理者が入れた／名前に空白がある）。空白の無い名前は名前のままなので、アポの案内メールでは送らない（2026-12-03）
     //   2026-12-07：①本人・管理者の入力 → ②メンバー管理の値 → ③自動、の順（pickRomajiMobile）。①が入っている人の結果は変わらない
     const pk = pickRomajiMobile({ own, mem: { nameRoman: mem.nameRoman, phone: mem.phone }, kana, sigMobile: sp.mobile });
-    return { u, name, sei, seiSure: !!String(own.sei || "").trim() || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
+    return { u, name, sei, seiSure: !!String(own.sei || "").trim() || !!rSei || /[\s　]/.test(String(name).trim()), sig: String(own.sig || ""), kana, company,
       romaji: pk.romaji, romajiOwn: pk.romajiOwn, mobile: pk.mobile, src: pk,
       companyKana: c.companyKana || (company === "株式会社ネオキャリア" ? "カブシキガイシャネオキャリア" : ""),
       dept: c.dept || sp.dept, tel: c.tel || sp.mobile || sp.tel, zip: c.zip || sp.zip, addr: c.addr || sp.addr, site: c.site || sp.site,
@@ -5243,7 +5245,7 @@ export function registerMcCall(app, deps) {
       if (!s) continue;
       const fs = fsSet.has(email);
       // FS は「担当 FS」としての足りないもの（姓・社用携帯）も見るので、自分が取って自分が担当になったときと同じ形で確かめる
-      const miss = apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x));
+      const miss = apoMailGaps({ sender: s, fs: s, sameAsFs: true });
       out.push({ email, name: s.name || email, fs, sei: s.seiSure ? s.sei : "", romaji: s.romaji || "", mobile: s.mobile || "", miss,
         // 値の取得元（mochicall／member／auto）と、MOCHICALL とメンバー管理の食い違い（2026-12-07）
         from: { romaji: s.src.romajiFrom, mobile: s.src.mobileFrom }, memberRomaji: s.src.memRomaji, memberMobile: s.src.memMobile,
@@ -5270,7 +5272,7 @@ export function registerMcCall(app, deps) {
     await saveSettings({ mcSenders: all });
     console.log(`[mccall] 案内メールの名乗りを管理者が入れた：${m.name}（${me(req)}）`);
     const s = await senderOf({ user: email, headers: {} });
-    res.json({ ok: true, miss: apoMailMissing({ sender: s, fs: s, sameAsFs: true, room: "https://x" }).filter((x) => !/会議室/.test(x)) });
+    res.json({ ok: true, miss: apoMailGaps({ sender: s, fs: s, sameAsFs: true }) });
   }));
   // ---- FS の会議室 URL を管理者が代わりに入れる（2026-12-03 福井さん「送れるようにして」）----
   //   案内メールは担当 FS の会議室 URL（設定 → 登録リンク＝myZoomLink）が無いと送らない（URL の無い案内を先方に出さないため）。
@@ -5708,7 +5710,7 @@ export function registerMcCall(app, deps) {
     const fsMobile = who === "fs" ? s.mobile : other ? other.mobile : "";
     const t = apoMailText({ company: g.company || "", person, sender: { ...s, email: from }, who, byMail: g.via === "mail", sameAsFs: setter === fs.email,
       fsSei: who === "setter" && other ? other.sei : "", setterSei: who === "fs" && other ? other.sei : "", when: apoWhenText(start, end), room, fsMobile });
-    // 型どおりに作るのに足りないもの（姓・ローマ字・携帯・会議室 URL）。apoUrlSend は1つでもあれば送らない（2026-12-03「フォーマット厳守」）
+    // 送れないもの（会議室 URL が無い）。apoUrlSend はこれがあれば送らない。姓・ローマ字が無いだけでは止めない（2026-12-10 福井さん）
     t.missing = who === "setter" ? apoMailMissing({ sender: s, fs: setter === fs.email ? s : other, fsName: fs.name, sameAsFs: setter === fs.email, room }) : [];
     return t;
   }

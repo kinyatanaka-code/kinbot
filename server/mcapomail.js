@@ -2,6 +2,7 @@
 //   「アポ獲得者の Gmail から自動送信」「メール本文に MOCHICA の名前を入れない」「署名は MOCHICA 事業部の型で、
 //   名前・メール・電話を本人のものに」「担当 FS を CC に」と決まったもの。送る・下書きにするのは server/mccall.js の afterApo。
 //   ここは DB も Google も使わない文字づくりだけ（試験 dev/mcapomail_check.mjs で中身を確かめられるように）。
+import { foldPersonName } from "./mcname.js";   // 名簿の名前と同じ人かを比べる（異体字・空白をそろえる）
 
 export const APO_MAIL_SUBJECT = "【ご案内】お打ち合わせ日程について（{自社名}）";
 // 本文は福井さんが渡したテンプレートのまま（2026-12-01「このテンプレートを崩さずに適応して」）。言い回し・改行・空行を変えない。
@@ -176,26 +177,42 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
 export const OUR_COMPANY = "株式会社ネオキャリア";
 // 型どおりに送るのに足りないもの（2026-12-03 福井さん「以下フォーマット厳守するようにして」）。
 //   kinbot の名前に空白が無い人（「森康晴」など）は姓と名を分けられず、名乗り・担当の紹介・署名がフルネームになって型から外れていた。
-//   取った人：姓・姓と名の区切り・ローマ字。担当 FS：姓・会議室 URL（携帯は必須にしない）。足りない項目の名前を返す（空なら型どおりに作れる）。
-//   sender・fs は senderOf の形（seiSure＝姓が本人の入力か、名前の空白で確かに分かる）。fs が null なら FS の名乗りが読めなかった
+//   sender・fs は senderOf の形（seiSure＝姓が本人の入力・名前の空白・名簿の苗字で確かに分かる）。fs が null なら FS の名乗りが読めなかった
+//
+// 2026-12-10 福井さん「必要項目なくしてメール送れるようにする」：姓・ローマ字が無いだけで案内メールが止まり、
+//   商談の当日に先方へ URL が届かないほうが困るので、送るのを止めるのは「会議室 URL が無い」ときだけにした。
+//   姓が分からなければ名乗り・署名はフルネーム、ローマ字が無ければ署名はローマ字なしで送る。
+//   姓・ローマ字の足りないもの（apoMailGaps）は、管理者の画面で「足りない」として見せ続ける（入れれば型どおりに戻る）。
 export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs = false, room = "" } = {}) {
+  const nm = (s, d) => String((s && s.name) || d || "").trim();
+  return /^https:\/\/\S+$/.test(String(room || "").trim()) ? [] : [`${sameAsFs ? nm(sender, "アポを取った人") : nm(fs, fsName || "担当 FS")}さんの会議室 URL`];
+}
+// 型どおりにするには足りないが、送るのは止めないもの（姓・姓と名の区切り・ローマ字・担当 FS の姓）
+export function apoMailGaps({ sender = {}, fs = null, fsName = "", sameAsFs = false } = {}) {
   const miss = [];
   const nm = (s, d) => String((s && s.name) || d || "").trim();
   const me = nm(sender, "アポを取った人");
   if (!sender.seiSure || !sender.sei) miss.push(`${me}さんの姓`);
   else if (!kanjiName(sender.name, sender.sei).includes("　")) miss.push(`${me}さんの姓と名の区切り（名前が姓から始まっていません）`);
   if (!romajiText(sender.romaji).includes("　")) miss.push(`${me}さんのローマ字`);
-  // 携帯は必須にしない（2026-12-09 福井さん「電話番号不要でアポメールを送れるように」。商談当日に携帯の未登録で案内メールが止まったため）。
-  //   署名の携帯の行は登録が無ければ出さない作りなので、空でも型は崩れない
+  // 携帯は足りないものに数えない（2026-12-09 福井さん「電話番号不要でアポメールを送れるように」。署名の携帯の行は登録が無ければ出さない）
   if (!sameAsFs) {
     const f = nm(fs, fsName || "担当 FS");
     if (!fs) miss.push(`${f}さんの名乗り`);
-    else {
-      if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
-    }
+    else if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
   }
-  if (!/^https:\/\/\S+$/.test(String(room || "").trim())) miss.push(`${sameAsFs ? me : nm(fs, fsName || "担当 FS")}さんの会議室 URL`);
   return miss;
+}
+// 名簿（mcdash.js MCDASH_ROSTER）に苗字があれば、空白の無い名前（「岩浪大己」）から姓を取る（2026-12-10）。
+//   名簿のフルネームと同じ人で、名前が本当にその苗字から始まるときだけ（違う人の苗字を名乗らないため）
+export function rosterSei(name, roster = []) {
+  const n = String(name || "").normalize("NFKC").trim();
+  if (!n || /[\s　]/.test(n)) return "";
+  for (const p of roster || []) {
+    const sur = String((p && p.name) || "").normalize("NFKC").trim(), full = String((p && (p.sf || p.key)) || "");
+    if (sur && n.length > sur.length && n.startsWith(sur) && foldPersonName(full) === foldPersonName(n)) return sur;
+  }
+  return "";
 }
 // 本文のうち署名より上（「MOCHICA を書かない」を確かめる範囲）
 export const bodyAboveSig = (t) => String(t || "").split("■ Information")[0];

@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { perf, rowsOf } from "./mcperf.mjs";
-import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, romajiText } from "../server/mcapomail.js";
+import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, apoMailGaps, rosterSei, romajiText } from "../server/mcapomail.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
@@ -191,25 +191,40 @@ await t("6 afterApo の分かれ道・テストは自分あてだけ", () => {
   assert.equal(/APO_MAIL_BODY = `/.test(SRC), false, "文面は mcapomail.js の1か所だけ");
 });
 
-await t("6b 型どおりに作れないなら送らない（2026-12-03 福井さん「フォーマット厳守」）", async () => {
+await t("6b 送るのを止めるのは会議室 URL が無いときだけ・姓とローマ字は足りないものとして見せる（2026-12-03 → 12-10）", async () => {
   const A = { ...ADACHI, seiSure: true }, S = { ...SAITO, seiSure: true, mobile: "090-3333-4444" };
   assert.deepEqual(apoMailMissing({ sender: A, fs: S, room: "https://zoom.us/j/1" }), [], "そろっていれば足りないものなし");
-  // kinbot の名前に空白が無く、姓を入れていない人（森康晴）：名乗りがフルネームになるので送らない
+  assert.deepEqual(apoMailGaps({ sender: A, fs: S }), []);
+  // kinbot の名前に空白が無く、姓を入れていない人（森康晴）：送るのは止めない（2026-12-10）。名乗りはフルネーム、画面には「姓」が足りないと出す
   const MORI = { name: "森康晴", sei: "森康晴", seiSure: false, romaji: "Yasuharu　Mori", mobile: "080-1", email: "m@x" };
-  assert.ok(apoMailMissing({ sender: MORI, fs: S, room: "https://z" }).some((x) => /森康晴さんの姓/.test(x)));
+  assert.deepEqual(apoMailMissing({ sender: MORI, fs: S, room: "https://z" }), [], "姓が無いだけでは止めない");
+  assert.ok(apoMailGaps({ sender: MORI, fs: S }).some((x) => /森康晴さんの姓/.test(x)));
+  assert.ok(apoMailText({ ...base, sender: MORI, who: "setter", fsSei: "齊藤" }).bodyText.includes("株式会社ネオキャリアの森康晴でございます。"), "姓が分からなければフルネームで名乗る");
   // 姓を入れれば「森　康晴」に分かれ、名乗りは「株式会社ネオキャリアの森」
   const M2 = { ...MORI, sei: "森", seiSure: true };
-  assert.deepEqual(apoMailMissing({ sender: M2, fs: S, room: "https://z" }), []);
+  assert.deepEqual(apoMailGaps({ sender: M2, fs: S }), []);
   const mt = apoMailText({ ...base, sender: M2, who: "setter", fsSei: "齊藤" }).bodyText;
   assert.ok(mt.includes("株式会社ネオキャリアの森でございます。")); assert.ok(mt.includes("\n森　康晴/Yasuharu　Mori\n"), "署名は 姓　名/名　姓");
-  assert.ok(apoMailMissing({ sender: { ...M2, sei: "林" }, fs: S, room: "https://z" }).some((x) => /区切り/.test(x)), "名前の頭と合わない姓は止める");
-  assert.ok(apoMailMissing({ sender: { ...A, romaji: "" }, fs: S, room: "https://z" }).some((x) => /ローマ字/.test(x)));
-  assert.deepEqual(apoMailMissing({ sender: { ...A, mobile: "" }, fs: S, room: "https://z" }), [], "携帯が空でも止めない（署名は携帯の行を出さない）");
-  assert.deepEqual(apoMailMissing({ sender: A, fs: { ...S, mobile: "" }, room: "https://z" }), [], "FS の社用携帯が空でも止めない（その行は出さない）");
-  assert.ok(apoMailMissing({ sender: A, fs: { ...S, seiSure: false }, room: "https://z" }).some((x) => /齊藤 玲耶さんの姓/.test(x)), "「弊社の○○が担当」がフルネームになる");
-  assert.ok(apoMailMissing({ sender: A, fs: null, fsName: "齊藤", room: "https://z" }).some((x) => /名乗り/.test(x)));
-  assert.ok(apoMailMissing({ sender: A, fs: S, room: "【ここに Zoom の URL を入れてください】" }).some((x) => /会議室 URL/.test(x)));
-  assert.deepEqual(apoMailMissing({ sender: A, fs: A, sameAsFs: true, room: "https://z" }), [], "FS が自分で取ったときは自分の携帯が FS の行に入る");
+  assert.ok(apoMailGaps({ sender: { ...M2, sei: "林" }, fs: S }).some((x) => /区切り/.test(x)), "名前の頭と合わない姓は足りないものに出す");
+  // ローマ字が無くても止めない。署名はローマ字なしの名前だけ
+  assert.deepEqual(apoMailMissing({ sender: { ...A, romaji: "" }, fs: S, room: "https://z" }), []);
+  assert.ok(apoMailGaps({ sender: { ...A, romaji: "" }, fs: S }).some((x) => /ローマ字/.test(x)));
+  assert.ok(/\n足立　瞬弥\n/.test(apoMailSig({ ...A, romaji: "" })), "ローマ字が無ければ名前だけ");
+  assert.deepEqual(apoMailGaps({ sender: { ...A, mobile: "" }, fs: { ...S, mobile: "" } }), [], "携帯は足りないものに数えない");
+  assert.deepEqual(apoMailMissing({ sender: A, fs: { ...S, seiSure: false }, room: "https://z" }), [], "FS の姓が無いだけでは止めない");
+  assert.ok(apoMailGaps({ sender: A, fs: { ...S, seiSure: false } }).some((x) => /齊藤 玲耶さんの姓/.test(x)));
+  assert.deepEqual(apoMailMissing({ sender: A, fs: null, fsName: "齊藤", room: "https://z" }), [], "FS の名乗りが読めなくても止めない");
+  assert.ok(apoMailGaps({ sender: A, fs: null, fsName: "齊藤" }).some((x) => /名乗り/.test(x)));
+  assert.ok(apoMailMissing({ sender: A, fs: S, room: "【ここに Zoom の URL を入れてください】" }).some((x) => /会議室 URL/.test(x)), "会議室 URL が無ければ送らない");
+  assert.deepEqual(apoMailMissing({ sender: A, fs: A, sameAsFs: true, room: "https://z" }), []);
+  // 名簿の苗字から姓を取る（岩浪大己 → 岩浪）。名簿のフルネームと違う人・名前が苗字で始まらない人には付けない
+  const R = [{ name: "岩浪", sf: "岩浪大己" }, { name: "内藤", sf: "内藤賴郁亜" }, { name: "餌取", key: "餌取鴻志" }];
+  assert.equal(rosterSei("岩浪大己", R), "岩浪");
+  assert.equal(rosterSei("内藤頼郁亜", R), "内藤", "異体字（賴／頼）でも同じ人");
+  assert.equal(rosterSei("餌取鴻志", R), "餌取", "FS（key だけの行）も");
+  assert.equal(rosterSei("岩浪太郎", R), "", "同じ苗字の別の人には付けない");
+  assert.equal(rosterSei("岩浪 大己", R), "", "空白があれば名前から取れるので見ない");
+  assert.equal(rosterSei("", R), "");
   // ローマ字の空白は全角1つに・社名は固定
   assert.equal(romajiText(" Shunya  Adachi "), "Shunya　Adachi");
   assert.ok(apoMailSig({ ...A, romaji: "Shunya Adachi" }).includes("足立　瞬弥/Shunya　Adachi"));
