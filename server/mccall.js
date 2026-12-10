@@ -26,6 +26,7 @@ import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
+import { registerMcTodayAll } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
@@ -3498,6 +3499,12 @@ export function registerMcCall(app, deps) {
       res.status(500).json({ error: `かけるリストを作り直せませんでした（${e.message}）。少し待ってからもう一度押してください` });
     }
   }));
+
+  // インターン生全員の今日の分を、まとめて同時に作る（2026-12-10 福井さん「すべてのインターン生に割り振られたリストのリードの均等化」）。
+  //   本人が開いたときに1人ずつ作る今までの作り方では、開いていない人に配られなかった。決まりは server/mctodayall.js
+  registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
+    roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
+    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays });
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。

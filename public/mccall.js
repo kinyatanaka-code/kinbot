@@ -3125,6 +3125,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const srcRestN = srcRank.slice(SRC_PAL.length).reduce((s, v) => s + srcTot.get(v), 0) + items.reduce((s, x) => s + (((x.today && x.today.srcs) || []).find((y) => y.v === "そのほか") || { n: 0 }).n, 0);
     const srcLegend = srcRank.length ? `<div class="mcc-srcleg">${srcRank.slice(0, SRC_PAL.length).map((v, i) => `<span><i style="background:${SRC_PAL[i]}"></i>${esc(v)}<small>${srcTot.get(v)}件</small></span>`).join("")}${srcRestN ? `<span><i style="background:${SRC_REST}"></i>そのほか<small>${srcRestN}件</small></span>` : ""}</div>` : "";
     box.innerHTML = `<h2>インサイドの「かける」の状態${bad ? `<span class="mcc-badge danger" style="margin-left:8px">止まっている人 ${bad}人</span>` : '<span class="mcc-badge" style="margin-left:8px">全員かけられます</span>'}</h2>
+      <div class="mcc-allbar" data-all></div>
       ${j.banOk ? "" : '<p class="mcc-note" style="color:#B4441F;font-weight:700">アプローチ禁止の名簿が読めないため、全員の「かける」が止まっています。</p>'}
       ${(j.orphans || []).length ? `<p class="mcc-note">BALES の所有者のうち、kinbot のだれとも名前が合わない人：${(j.orphans || []).map((o) => `${esc(o.name)}（${Number(o.n || 0)}件）`).join("・")}。この人たちの今日かけるリストは、だれの「かける」にも出ません（インターンでない人はそのままで大丈夫です）。</p>` : ""}
       <table class="mcc-tbl"><thead><tr><th>名前</th><th class="num" title="今日かけるリストの残り（今日まだかけていない会社）／今日の分">今日の分</th><th title="今日の分（かけ終わった会社も含む）が、どのリードソースからのリードか。色は人をまたいで同じ。マウスを乗せると件数と％が出ます">今日の分の内訳（リードソース別）</th><th class="num">今かけられる</th><th>状態</th></tr></thead><tbody>
@@ -3135,7 +3136,33 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       <div data-goal></div><div data-people></div>`;
     drawGoal(box.querySelector("[data-goal]"));
     drawPeople(box.querySelector("[data-people]"));
+    drawAllBar(box.querySelector("[data-all]"));
     return j;
+  }
+  // 全員の今日の分をそろえる（2026-12-10 福井さん「すべてのインターン生に割り振られたリストのリードの均等化」）。
+  //   本人が「かける」を開いたときだけ作る作り方では、開いていない人に配られなかったので、管理者が全員分をまとめて作れるようにした。
+  //   毎朝8:30の自動は、田中さんの許可が出るまでオフ（自動で回る処理が増えるため）。決まりは server/mctodayall.js
+  const ALL_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8.5 8.5 10.5 15M15.5 8.5 13.5 15M8.5 7h7"/></svg>';
+  async function drawAllBar(el) {
+    if (!el) return;
+    let j; try { j = await api("/api/mccall/today/all"); } catch (e) { el.innerHTML = `<p class="mcc-note">全員の今日の分の様子を読めませんでした：${esc(e.message)}</p>`; return; }
+    const L = j.last, at = (x) => new Date(x).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const lastTxt = j.running ? "全員の今日の分をそろえています…（1人ずつ順に作るので、1〜2分かかります）"
+      : !L ? "まだそろえていません（今日の分は、本人が「かける」を開いたときに1人ずつ作られています）"
+      : L.ok === false ? `${at(L.at)} にそろえられませんでした：${L.error}`
+      : `${at(L.at)} にそろえました（${L.by}）：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
+    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員の今日の分を作り直し、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員の今日の分をそろえる</button>
+      <label class="mcc-allauto" title="平日の毎朝${esc(j.autoAt)}に、全員の今日の分を自動でそろえます。自動で回る処理が増えるので、田中さんの許可が出てからオンにしてください"><input type="checkbox" data-all-auto ${j.auto ? "checked" : ""}> 毎朝${esc(j.autoAt)}に自動でそろえる（平日）</label>
+      <p class="mcc-note">${esc(lastTxt)}</p>`;
+    if (j.running) { setTimeout(async () => { if (!el.isConnected) return; const r = await api("/api/mccall/today/all").catch(() => null); if (r && !r.running) drawReady(); else drawAllBar(el); }, 4000); return; }
+    el.querySelector("[data-all-go]").addEventListener("click", () => dialog("全員の今日の分をそろえる",
+      "インターン生全員の今日の分を作り直し、未割り振りのリードを上（アポ確率の高い順）から1件ずつ交互に配って、全員の件数と中身をそろえます。今日もうかけた会社は今日の分に残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
+      "そろえる", async () => { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast("全員の今日の分をそろえ始めました"); drawAllBar(el); }));
+    el.querySelector("[data-all-auto]").addEventListener("change", async (e) => {
+      const on = e.target.checked;
+      try { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ auto: on }) }); toast(on ? `毎朝${j.autoAt}に自動でそろえます` : "毎朝の自動をやめました"); }
+      catch (err) { e.target.checked = !on; toast(`変えられませんでした：${err.message}`); }
+    });
   }
   // 名簿とメール（2026-11-23 福井さん決定「本人をメールで登録する」）：名簿の1行ずつに kinbot のログインのメールを結びつける。
   //   判定はメールが最優先で、未登録の人だけ名前で補う。未登録の行は、名前で当たった人を最初から選んでおく（確かめて「登録」を押すだけ）

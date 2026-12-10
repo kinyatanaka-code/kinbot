@@ -1206,3 +1206,9 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-focus-add{display:flex;justify-content:flex-end;margin:0 0 4px;}
 .mcc-focus-add .mcc-focus-pen{width:auto;height:24px;border-radius:12px;padding:0 10px 0 6px;gap:4px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:700;color:#1d9e75;}
 .mcc-focus-add .mcc-focus-pen svg{width:14px;height:14px;}
+
+/* 全員の今日の分をそろえる（2026-12-10 福井さん）：「かけるの状態」の見出しのすぐ下 */
+.mcc-allbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:4px 0 12px;}
+.mcc-allbar .mcc-note{flex-basis:100%;margin:0;}
+.mcc-allauto{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--c-deep);cursor:pointer;}
+.mcc-allauto input{accent-color:#1d9e75;}

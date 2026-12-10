@@ -14351,7 +14351,7 @@ import { balesCallableSql, emptyOutCount, isRecent } from "./mccallable.js";   /
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
-import { fairOrd, strideTake, fairKOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
+import { fairOrd, strideTake, fairKOf, fairK } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -14724,7 +14724,7 @@ export async function mcBalesSeizeUndo({ name = "", all = false, dry = false, ex
     } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
   });
 }
-async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false, raw = false, total = TODAY_N, exclude = null } = {}) {
+async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, extra = [], capOnly = false, raw = false, total = TODAY_N, exclude = null, fairK: fixK = null } = {}) {
   const TN = total;   // 今日の分の件数（日中の補充では「足す件数」。exclude＝すでに今日の分に入れた会社は選ばない）
   await ensureMcHold();
   // BALES の所有者がほかの人の会社は、本人の手持ちにも補充にも入れない（2026-11-26 福井さん）
@@ -14918,7 +14918,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
       [listKey, `${String(col).slice(0, 80)}|`.length + 1, day, `${String(col).slice(0, 80)}|`.length, `${String(col).slice(0, 80)}|`, jstDay(Date.now() - 7 * 864e5)])
       .catch((e) => { console.warn("[mcToday] 公平に配るための人数を読めませんでした（上から配ります）", e.message); return { rows: [] }; })).rows
       .filter((r) => !(Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(r.m)));
-    fairN = fairKOf(fairRows, val, { topup: !!exclude });
+    //   全員の分をまとめて作るとき（mctodayall.js）は、まだ作っていない人数を呼ぶ側が数えて渡す（fixK）。直近7日に作っていない人も数に入るように
+    fairN = fixK ? fairK(fixK) : fairKOf(fairRows, val, { topup: !!exclude });
     const pickRefill = async (pool1) => strideTake(pool1, need, fairN);
     //   配る会社も、今日の分に入れない会社（断られて90日以内・次にかける日が先・検討時期待ちなど）なら配らない（配っても枠を取るだけなので）。
     //   選んだ分だけを判定し、外れた会社を候補から除いて選び直す（最大8回。判定できなければ外さずに配る＝今までどおり）
@@ -15139,7 +15140,7 @@ export async function mcTodayItems(listKey, col, val) {
 }
 export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
-export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, withLeft = false } = {}) {
+export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, withLeft = false, fairK: fixK = null } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
@@ -15160,7 +15161,7 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   if (rebuild || stale(t)) t = await mcTodayLocked(async () => {
     const prev0 = await load();   // 作り直す前の今日の分（もうかけた会社を残すため）
     if (!rebuild && !stale(prev0)) return prev0;
-    const b = await mcTodayBuild(listKey, l.run_at, col, val, day, ok);
+    const b = await mcTodayBuild(listKey, l.run_at, col, val, day, ok, fixK ? { fairK: fixK } : {});   // fixK＝全員の分をまとめて作るときの「何人おき」（mctodayall.js。2026-12-10）
     //   作り直しても、今日もうかけた会社は今日の分に残す（2026-12-07 福井さん「リセットしてもすぐになくなる」）。
     //   かけ済みの会社は「かける」に出ないので、選び直しの100件には入れていない（mctodayout.js の done）。残さないと、かけた件数が今日の分から消えて分析の数がずれる。
     //   残した分は「残り」に数えない（かけ済み）ので、作り直した100件がそのまま今かけられる件数になる
