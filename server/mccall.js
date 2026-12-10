@@ -133,29 +133,16 @@ const productOf = (v) => (PRODUCTS.includes(String(v || "")) ? String(v) : "moch
 //   リードを MOCHICA のリスト（今日かけるリストも）へ移す UPDATE に付けて、キャリミキのリストにあるリードを動かさないための条件
 const NOT_IN_CM = (col = "list_id") => `${col} NOT IN (SELECT id FROM mc_call_lists WHERE product = 'careermixer')`;
 
-// 到達の段階と、その中身。key は画面とサーバーで同じものを使う
-export const REACH = {
-// 結果の名前は SF の「活動の結果」・kincall・Bales と同じ言葉にそろえる（2026-11-23 福井さん「選択肢はこの10個に」）。
-//   key（記録に残る値）は今までのものをそのまま使う（集計・掛け直しの決まり・過去の記録を変えないため）。
-//   話し中・留守電・掛け直しを指定された は画面のボタンから外したが、過去の記録の名前を出すために残す。営業時間外（closed）は新しく足した
-  //   再架電（redial）＝切れた・番号を変えてすぐかけ直すときに、この1本を記録して同じ会社の画面にとどまる（2026-12-09 福井さん「画面が次のリードに遷移しないようにするボタン」）。
-  //   受付・担当者まで届いたかは分からないので「つながらない」に数え、届かなかった回数（miss_streak）にも入れない。次の時刻は記録した今（すぐかけられるまま）
-  none: { label: "つながらない", outcomes: { no_answer: "コールのみ", busy: "話し中", voicemail: "留守電", invalid: "現在使われておりません", closed: "営業時間外", redial: "再架電" } },
-  // inquiry＝「HP の問い合わせフォームから送って」と言われた（受付でも担当者でも言われるので両方に置く。key と名前は同じにする）（2026-11-20 福井さん）
-  //   アプローチ禁止（ban）・窓口一本化（single）は受付でも担当者でも言われるので両方に置く（2026-11-27 福井さん「架電結果にアプローチ禁止・窓口一本化を」）
-  gate: { label: "受付まで", outcomes: { absent: "担当者不在", blocked: "受付ブロック", callback_req: "掛け直しを指定された", inquiry: "問い合わせ", ban: "アプローチ禁止", single: "窓口一本化" } },
-  person: { label: "担当者と話せた", outcomes: { apo: "担当者接触：アポ獲得", doc_send: "資料送付", follow: "担当者接触：営業フォロー", reject: "担当者接触：お断り", inquiry: "問い合わせ", ban: "アプローチ禁止", single: "窓口一本化" } },
-};
+// 到達の段階と、その中身。key は画面とサーバーで同じものを使う。中身は server/mcconst.js（決まった言葉の一覧）に移した
+import { REACH } from "./mcconst.js";
+export { REACH };
 const FORM_ST = { sent: "送信しました", unsure: "送信を押しましたが、届いたか分かりません", failed: "送れませんでした" };
 export const REJECT_REASONS = ["今は必要ない", "他社を使っている", "時期が合わない", "予算が無い", "採用の予定が無い", "その他"];
 // 受付で断られたときの断り文句（2026-11-23 福井さん「受付の断り文句をワンタップで選べるように」）。
 //   候補は担当者の断り理由（上）・SF の「お断り理由」・DOC の kincall の受付NG の言い方から、受付で多いものを多い順に。
 //   選んだ文句は mc_call_logs.reason に残し、レポートで担当者の断り理由と同じように数える。その他はメモに書く
 export const GATE_REASONS = ["営業電話はお断り", "担当者名が分からないとつなげない", "資料をメールで送って", "本社・別部署で採用している", "今は採用していない", "必要ない・間に合っている", "その他"];
-// 自動で掛け直す結果（つながらなかった・担当者がいなかった）。届かなかった回数 miss_streak もこの結果だけを数える
-const AUTO_RETRY = new Set(["no_answer", "busy", "voicemail", "absent", "closed"]);
-// これ以上かけない結果（アプローチ禁止・窓口一本化は「もう連絡しないで」「窓口はほかに決めている」と言われたので、お断りと同じく終わり）
-const FINAL = new Set(["invalid", "apo", "reject", "ban", "single"]);
+import { AUTO_RETRY, FINAL } from "./mcconst.js";   // 自動で掛け直す結果・これ以上かけない結果。中身は server/mcconst.js（決まった言葉の一覧）
 // 不在のときに押す「いる時間」（mccadence.js の SLOT と同じ4つ＋聞けず）（2026-11-23 アポ施策①。11/30 入れ直し）
 const HOURS_ASK = ["午前", "昼", "午後", "夕方", "聞けず", "指定"];
 // レポート「不在でいる時間を聞けた」の分子。いまの画面は、時間帯のボタンを押す以外に「30分後」「明日の午前」・カレンダーで掛け直しの時刻を自分で選ぶ人が多く、
@@ -7005,7 +6992,7 @@ export function registerMcCall(app, deps) {
     // 管理者の名前はインターンにも返す（「かける」が止まったときに、だれに知らせればよいかを画面に出すため）
     //   環境変数で足した管理者は名前が分からずメールアドレスのままなので、管理者以外には出さない
     const admins = (deps.adminNames ? await deps.adminNames().catch(() => []) : []).filter((x) => isAdmin(req) || !String(x).includes("@"));
-    res.json({ ok: true, reach: REACH, rejectReasons: REJECT_REASONS, gateReasons: GATE_REASONS, pauseReasons: PAUSE_REASONS, after: AFTER, needChoices: NEED_CHOICES, hearItems: HEAR_ITEMS, admin: isAdmin(req), admins, me: me(req) });
+    res.json({ ok: true, reach: REACH, autoRetry: [...AUTO_RETRY], rejectReasons: REJECT_REASONS, gateReasons: GATE_REASONS, pauseReasons: PAUSE_REASONS, after: AFTER, needChoices: NEED_CHOICES, hearItems: HEAR_ITEMS, admin: isAdmin(req), admins, me: me(req) });
   }));
 
   // ===== 第4段（2026-12-01 福井さん Item 22）：記録を後から直す・CSV で項目をまとめて直す・リストの整理 =====

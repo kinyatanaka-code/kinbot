@@ -1195,7 +1195,10 @@
     const now = new Date(); const at = (h, m, addDays) => { const x = new Date(now); x.setDate(x.getDate() + addDays); x.setHours(h, m, 0, 0); return x; };
     return [["明日の午前", at(10, 0, 1)], ["明日の午後", at(14, 0, 1)], ["来週", at(10, 0, 7)], ["1か月後", at(10, 0, 30)]];
   }
-  const AUTO = new Set(["no_answer", "busy", "voicemail", "absent", "closed"]);
+  // 自動で掛け直す結果。元はサーバー（server/mcconst.js の AUTO_RETRY）で、/api/mccall/meta の autoRetry で受け取る（2026-12-10 写しをやめた）。
+  //   meta をまだ読めていないときだけ、下の控え（前と同じ5つ）を使う
+  const AUTO0 = new Set(["no_answer", "busy", "voicemail", "absent", "closed"]);
+  const AUTO = { has: (o) => (S.meta && Array.isArray(S.meta.autoRetry) ? S.meta.autoRetry.includes(o) : AUTO0.has(o)) };
   // 押した瞬間に記録して次の会社へ進む結果（コールのみ・現在使われておりません）。
   //   担当者不在は 2026-11-23 福井さん「再架電の時間を手動で指定できるように」で、時間を選ぶ段をはさむ（自動の掛け直しは1を押すだけ）。
   //   受付ブロックは断り文句を選ぶ段へ（押すと記録して次へ）。営業時間外は営業時間を残せるよう Enter で記録する

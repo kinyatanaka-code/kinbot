@@ -290,7 +290,7 @@ const CS_OPT = {
 const CS_LABEL = { company: "クライアント企業名", url: "企業URL", person: "先方担当者名", phone: "先方の電話番号", email: "先方のメールアドレス", field: "想定分野", job: "募集職種", place: "募集勤務地",
   attr: "共有元企業の属性", to: "共有先となる営業担当", desk: "事務局対応", date: "商談予定日時", when: "希望採用/稼働時期", how: "希望採用/稼働人数", price: "希望採用/稼働単価" };
 const CS_REQ = ["company", "url", "person", "phone", "email", "field", "job", "place", "attr", "to", "desk", "when"];
-const CS_PREFS = "北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県".split(" ");
+import { PREFS as CS_PREFS } from "./mcconst.js";   // 中身は server/mcconst.js（決まった言葉の一覧。前は同じ47の写し）
 //   会社名の比べ方：法人の種類と空白を除く（「株式会社〇〇」と「〇〇」を同じ会社とみなす）
 const csCo = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|\(株\)|\s/g, "").trim();
 //   人目に出る値なので、長さに上限を付け、改行・タグを落とす
