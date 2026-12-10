@@ -71,6 +71,7 @@
       <div class="mcc-bar">
         <div class="mcc-tabs" role="tablist" id="mccTabs"></div>
         <select class="mcc-sel" id="mccList" aria-label="かけるリスト"></select>
+        <button type="button" class="mcc-rb" id="mccRebuild" hidden title="自分のかけるリストを、今のデータで作り直す" aria-label="自分のかけるリストを作り直す"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>
         <div class="mcc-find" id="mccFind"><input type="search" class="mcc-sel" id="mccFindQ" autocomplete="off" aria-label="会社を探してかける" placeholder="会社名・電話・担当者で探してかける" /><div class="mcc-find-list" id="mccFindList" role="listbox" hidden></div></div>
         <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
@@ -135,6 +136,7 @@
     document.addEventListener("keydown", onKey);
     findBox(); movesBox(); fuBox();
     $("mccList").addEventListener("change", () => { S.listId = parseInt($("mccList").value, 10) || 0; ls.set("mcc_list", String(S.listId)); release(); S.d = null; loadQueue(true); });
+    $("mccRebuild").addEventListener("click", rebuildMine);
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
   }
   function drawTabs() {
@@ -182,6 +184,7 @@
   //   「担当のリストすべて」は MOCHICA だけ。キャリミキは「キャリミキのリストすべて」（値 -1）か1本ずつ選ぶ
   function drawListSel() {
     const sel = $("mccList"), t = S.today;
+    const rb = $("mccRebuild"); if (rb) rb.hidden = !t;   // 作り直しの印は、かけるリスト（リスト管理）からかけている人だけに出す
     // トークの無いリストは選んでもかけられないので、選ぶ前に分かるよう印を付ける（2026-11-25 福井さん「困った」）
     const opt = (l) => `<option value="${l.id}" ${l.id === S.listId ? "selected" : ""}>${esc(l.name)}（今かける ${l.now}${l.talks === 0 ? "・トークなし" : ""}）</option>`;
     // 「今日かけるリスト（リスト管理）」は全員の今日の分を入れておく入れ物なので、選ぶ欄には出さない（2026-11-25 福井さん「今日かけるリストが二つある」）。
@@ -194,6 +197,17 @@
       sel.title = `リスト管理の今日かけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
+  }
+  // 自分のかけるリストを作り直す（2026-12-10 福井さん「かけるリストの割り振り直しをインターン生の MOCHICALL 画面からできるように」）。
+  //   前は「管理者に作り直しを頼んで」と出すだけだった。作り直せるのは自分の分だけ（server/mccall.js /api/mccall/today/rebuild）
+  function rebuildMine() {
+    dialog("かけるリストを作り直しますか", "まだかけていない会社を、今のデータで選び直して並べ直します。今日もうかけた会社と、約束した掛け直しは残ります。作り直せるのは自分の分だけで、10分に1回までです。", "作り直す", async () => {
+      const r = await post("/api/mccall/today/rebuild");
+      toast(`かけるリストを作り直しました（${Number(r.n || 0)}件）`);
+      //   いま開いている会社はそのまま（話している途中で消さないため）。次の会社から、作り直したかけるリストの上から出す
+      if (S.listId !== 0) { S.listId = 0; ls.set("mcc_list", "0"); }
+      await loadQueue(!S.d);
+    });
   }
   function isCm(l) { return l && l.product === "careermixer"; }
   async function loadStats() {
@@ -280,9 +294,9 @@
         W.locked ? `<b>${W.locked}件</b> はほかの人が開いています（10分たつと戻ります）。` : "",
         t.held ? `<b>${t.held}件</b> は ${HELD_TXT}` : "",
         S.later ? `今日このあと掛け直す企業が <b>${S.later}件</b> あります（時刻が来たら先頭に並びます）。` : "",
-        `上の「リスト」でほかのリストを選ぶと、そこからかけられます。${left ? "" : S.admin ? "今日の分を足すときは「リスト管理」で今日かけるリストを作り直してください。" : `今日の分が足りないときは、${esc(ask)}に今日かけるリストの作り直しを頼んでください。`}`,
+        `上の「リスト」でほかのリストを選ぶと、そこからかけられます。${left ? "" : S.admin ? "今日の分を足すときは「リスト管理」で今日かけるリストを作り直してください。" : `今日の分が足りないときは、下の「かけるリストを作り直す」を押してください（自分の分だけ作り直せます）。`}`,
       ].filter(Boolean);
-      return { retry: 60000, html: `今かける企業はありません。<br>${lines.join("<br>")}<br><button class="mcc-btn" id="mccReload" style="margin-top:12px">もう一度読む</button>` };
+      return { retry: 60000, html: `今かける企業はありません。<br>${lines.join("<br>")}<br><button class="mcc-btn" id="mccReload" style="margin-top:12px">もう一度読む</button>${left ? "" : ` <button class="mcc-btn primary" id="mccRebuildE" style="margin-top:12px">かけるリストを作り直す</button>`}` };
     }
     // ほかの人の今日かけるリストの分は、その人が今日かけるので付け直しを勧めない（2026-11-25 福井さん「困った」：「214件はほかの人の担当。付け直して」と出たが、
     //   中身はインターンの今日の分で、付け直すとその人の今日の分が減ってしまう）
@@ -308,6 +322,7 @@
     const g = $("mccGoLists"); if (g) g.addEventListener("click", () => setTab("lists"));
     clearTimeout(S.waitT); if (t.retry) S.waitT = setTimeout(() => { if (!S.d && S.tab === "call") loadQueue(true); }, t.retry);
     const r = $("mccReload"); if (r) r.addEventListener("click", () => loadQueue(true));
+    const rbE = $("mccRebuildE"); if (rbE) rbE.addEventListener("click", rebuildMine);
     $("mccCenter").querySelectorAll("[data-tcopy]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       try { const j = await api(`/api/mccall/lists/${b.dataset.tcopy}/talks/copy`, { method: "POST" }); toast(`「${j.from}」のトークを写しました`); await loadLists(); loadQueue(true); }

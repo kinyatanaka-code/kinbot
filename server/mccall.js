@@ -3467,6 +3467,37 @@ export function registerMcCall(app, deps) {
     maybeTopUp(u, owner, bm, tid);   // 今日の分を移し終えてから（作る途中の人に重ならないように）
     return { tid, day: todayDay(), info };
   }
+  // 自分のかけるリストを作り直す（2026-12-10 福井さん「かけるリストの割り振り直しをインターン生の MOCHICALL 画面からできるように」）。
+  //   前は「管理者に作り直しを頼んで」と出すだけで、頼む相手が席にいないとインターンの手が止まっていた。
+  //   作り直せるのは本人の分だけ（ほかの人の分は管理者がリスト管理から）。中身はリスト管理の「かけるリスト」の作り直しの印と同じ（mcBalesToday rebuild）で、
+  //   今日もうかけた会社は残り、まだかけていない会社を今のデータで選び直して並べ直す。DB だけ読む（AI・SF・有料の API は呼ばない）。
+  //   何度も押して配りの順番を独り占めしないよう、同じ人は REBUILD_GAP に1回まで
+  const _rebuildAt = new Map(), REBUILD_GAP = Math.max(0, parseInt(process.env.MC_SELF_REBUILD_GAP_MS, 10) || 10 * 60e3);   // 試験では環境変数で短くする
+  app.post("/api/mccall/today/rebuild", guard(async (req, res) => {
+    const u = me(req);
+    const wait = (_rebuildAt.get(u) || 0) + REBUILD_GAP - Date.now();
+    if (wait > 0) return res.status(429).json({ error: `さっき作り直したばかりです。あと${Math.ceil(wait / 60e3)}分たってからもう一度押してください` });
+    const bm = await balesMain(); if (!bm) return res.status(409).json({ error: "リスト管理にまだリストがありません。管理者に、BALES からの取り込みを頼んでください" });
+    const owner = await todayOwnerOf(u, bm);
+    if (!owner) return res.status(409).json({ error: "リスト管理の所有者の名前と、あなたのアカウントが結びついていません。管理者に、名簿へのメールの登録を頼んでください" });
+    const tid = await todayList(); if (!tid) return res.status(409).json({ error: `「${TODAY_LIST_NAME}」が閉じているので作り直せません。管理者に聞いてください` });
+    _rebuildAt.set(u, Date.now());
+    //   いま「かける」の読み込みで今日の分を移している途中なら、それが終わってから作り直す（同じ人の分を2つ同時に書かないため）
+    await (_todayFlight.get(u) || Promise.resolve()).catch(() => {});
+    const t0 = Date.now();
+    try {
+      await mcBalesToday(bm.listKey, { col: bm.col, val: owner, rebuild: true });
+      _todaySync.delete(u);   // 作り直した中身を、すぐ「かける」に写す（10分待たない）
+      const p = syncToday(u, owner, bm, tid); _todayFlight.set(u, p.finally(() => _todayFlight.delete(u)));
+      const info = await p;
+      console.log(`[mccall] ${u}（${owner}）が自分のかけるリストを作り直しました：${info ? info.n : 0}件（${Date.now() - t0}ms）`);
+      res.json({ ok: true, n: info ? info.n : 0, ready: info ? info.ready : 0 });
+    } catch (e) {
+      _rebuildAt.delete(u);   // 失敗したときは待たせずにもう一度押せるように
+      console.warn(`[mccall] ${u} のかけるリストを作り直せませんでした`, e.message);
+      res.status(500).json({ error: `かけるリストを作り直せませんでした（${e.message}）。少し待ってからもう一度押してください` });
+    }
+  }));
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。
