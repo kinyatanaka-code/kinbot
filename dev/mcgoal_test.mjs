@@ -177,7 +177,7 @@ await t("朝の通知：9:30 より前は送らない → 9:35 に本人2人＋�
   const to = sent.map((x) => x.to).sort();
   assert.deepEqual(to, [A, CHO, MORI].sort(), "休み・シフトなしの人には送らない");
   const m = sent.find((x) => x.to === MORI).text;
-  assert.match(m, /今日の目標（12\/2（水））/); assert.match(m, /コール 85本/); assert.match(m, /担当者と話す 7件/); assert.match(m, /アポ 2件/); assert.match(m, TG ? /今日の分 100件をかけ切る/ : /かけるリストを上から順にかける/);
+  assert.match(m, /今日の目標（12\/2（水））/); assert.match(m, /コール 85本/); assert.match(m, /担当者と話す 7件/); assert.match(m, /アポ 2件/); assert.match(m, TG ? /かけるリスト 100件をかけ切る/ : /かけるリストを上から順にかける/);
   assert.match(m, /前日（12\/1（火））：コール 30\/85（35%）・担当者 3\/7・アポ 1\/2/);
   assert.match(m, /2分以内 100%/, "前の記録から次の発信まで 1分30秒");
   const team = sent.find((x) => x.to === A).text;

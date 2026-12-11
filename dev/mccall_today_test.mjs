@@ -158,7 +158,7 @@ await t("森さん：「かける」は今日かけるリストの3社だけ（�
 });
 await t("入れ先のリストが自動ででき、既存リストのトークが写っている", async () => {
   const l = (await q(`SELECT name, today_src, stock, closed FROM mc_call_lists WHERE id=$1`, [TID])).rows[0];
-  assert.equal(l.name, "今日かけるリスト（リスト管理）"); assert.equal(l.today_src, true); assert.equal(l.stock, false);
+  assert.equal(l.name, "かけるリスト"); assert.equal(l.today_src, true); assert.equal(l.stock, false);
   const tk = (await q(`SELECT label, body FROM mc_call_talks WHERE list_id=$1 AND active`, [TID])).rows;
   assert.deepEqual(tk, [{ label: "A", body: "既存のトーク" }]);
 });

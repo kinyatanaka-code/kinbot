@@ -9,7 +9,7 @@
   const LIST_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="#0d5b47" stroke-width="2"/><path d="M8 9.5h8M8 13h8M8 16.5h5" stroke="#1d9e75" stroke-width="2" stroke-linecap="round"/></svg>';
   const FIND_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="#0d5b47" stroke-width="2"/><path d="m15.5 15.5 4 4" stroke="#0d5b47" stroke-width="2" stroke-linecap="round"/></svg>';
   const EYE_ICO = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.6" fill="#1d9e75"/></svg>';
-  const STGS = [["", "すべて", "アーカイブ以外の、担当の会社すべて"], ["followup", "追いかけ", "次回アクションか掛け直しの約束が残っている会社"], ["today", "今日の分", "今日の「かける」に入っている会社"], ["archive", "アーカイブ", "MOCHICA ユーザー・アプローチ禁止・対象外などで、ふだんはかけない会社"]];
+  const STGS = [["", "すべて", "アーカイブ以外の、担当の会社すべて"], ["followup", "追いかけ", "次回アクションか掛け直しの約束が残っている会社"], ["today", "かけるリスト", "今日の「かける」に入っている会社"], ["archive", "アーカイブ", "MOCHICA ユーザー・アプローチ禁止・対象外などで、ふだんはかけない会社"]];
   const PAGE = 100;
 
   // 見た目（この画面だけ。ほかの画面の作りとぶつからないよう ml- を頭に付ける）

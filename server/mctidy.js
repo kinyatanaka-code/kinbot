@@ -69,8 +69,8 @@ export function mergeCheck(from, to) {
   if (from.id === to.id) return { error: "同じリストにはまとめられません。別のリストを選んでください" };
   if (from.closed) return { error: "まとめる元のリストはもう閉じています" };
   if (to.closed) return { error: "まとめ先のリストは閉じています。開いているリストを選んでください" };
-  if (from.today_src || from.handover_src) return { error: "「今日かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先は、仕組みが使っているのでまとめられません" };
-  if (to.today_src || to.handover_src) return { error: "「今日かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先には、まとめられません（仕組みが中身を入れ替えるリストのため）。ほかのリストを選んでください" };
+  if (from.today_src || from.handover_src) return { error: "「かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先は、仕組みが使っているのでまとめられません" };
+  if (to.today_src || to.handover_src) return { error: "「かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先には、まとめられません（仕組みが中身を入れ替えるリストのため）。ほかのリストを選んでください" };
   if ((from.product || "mochica") !== (to.product || "mochica")) return { error: "商材が違うリストはまとめられません（MOCHICA とキャリミキは分けてかける決まりです）" };
   if (!!from.stock !== !!to.stock) return { error: from.stock ? "保管のリストは、保管のリストにだけまとめられます（かけるリストにまとめると、いっせいに「かける」に出てしまうため）" : "かけるリストは、保管のリストにはまとめられません（「かける」から消えてしまうため）" };
   if (!!from.hide_history !== !!to.hide_history) return { error: "過去の履歴を伏せるリストと見せるリストは、まとめられません（履歴の見え方が変わるため）" };
@@ -122,7 +122,7 @@ export function registerMcTidy(app, { adminOnly, me, nameMap }) {
     const log = (await P().query(`SELECT id, kind, from_id, to_id, from_name, to_name, by_user, info, at, undone_at, COALESCE(array_length(lead_ids,1),0) AS n FROM mc_tidy_log ORDER BY id DESC LIMIT 20`)).rows;
     res.json({ ok: true, idleDays: IDLE_DAYS, total: await totalLeads((s, p) => P().query(s, p)),
       lists: lists.map((l) => ({ id: l.id, name: l.name, stock: !!l.stock, product: l.product, total: l.total, open: l.open, assignedOpen: l.assigned_open, lastCall: l.last_call, createdAt: l.created_at,
-        guard: l.today_src ? "今日かけるリストの入れ先" : l.handover_src ? "ナーチャリングの引き継ぎの入れ先" : "", cand: cm.get(l.id) || null })),
+        guard: l.today_src ? "かけるリストの入れ先" : l.handover_src ? "ナーチャリングの引き継ぎの入れ先" : "", cand: cm.get(l.id) || null })),
       log: log.map((x) => ({ id: x.id, kind: x.kind, from: x.from_name, to: x.to_name, by: names.get(String(x.by_user || "").toLowerCase()) || x.by_user || "", at: x.at, undone: !!x.undone_at, n: +x.n, info: x.info || {} })) });
   }));
 
@@ -131,7 +131,7 @@ export function registerMcTidy(app, { adminOnly, me, nameMap }) {
     await ensureTidy(); const id = parseInt((req.body || {}).id, 10); const u = me(req);
     const l = (await stats()).find((x) => x.id === id);
     if (!l) return res.status(404).json({ error: "このリストは見つからないか、もう閉じています" });
-    if (l.today_src || l.handover_src) return res.status(400).json({ error: "「今日かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先は、仕組みが使っているので閉じられません" });
+    if (l.today_src || l.handover_src) return res.status(400).json({ error: "「かけるリスト」の入れ先・ナーチャリングの引き継ぎの入れ先は、仕組みが使っているので閉じられません" });
     if (l.assigned_open > 0) return res.status(400).json({ error: `担当が付いている未完了の会社が ${l.assigned_open} 社あります。閉じるとメンバーの「かける」から消えるので、先に「まとめる」でほかのリストへ移してください` });
     const info = { total: l.total, open: l.open };
     if ((req.body || {}).dryRun) return res.json({ ok: true, dryRun: true, name: l.name, ...info, warn: l.open ? [`未完了の ${l.open} 社（担当なし）が「かける」に出なくなります`] : [] });

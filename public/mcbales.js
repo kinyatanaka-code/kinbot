@@ -23,7 +23,7 @@ const rate3 = (apo, called, conn) => {
 const hotLine = (h) => (h ? `<span class="bl-lc-hot mini" title="ホット ${Number(h.hot || 0).toLocaleString()}・ウォーム ${Number(h.warm || 0).toLocaleString()}・コールド ${Number(h.cold || 0).toLocaleString()}"><i class="hot"></i>ホ ${Number(h.hot || 0).toLocaleString()}<i class="warm"></i>ウ ${Number(h.warm || 0).toLocaleString()}<i class="cold"></i>コ ${Number(h.cold || 0).toLocaleString()}</span>` : "");
 const HOTS = [["hot", "ホット", "担当者名・ニーズ・検討時期の3つ"], ["warm", "ウォーム", "3つのうち2つ"], ["cold", "コールド", "1つ以下・まだ判定していない"]];
 // stg=mcuser（MOCHICA ユーザー）の表の見出し用。STG の箱には出さない
-const STG_EXTRA = { mcuser: "MOCHICAユーザー", ng: "アプローチ禁止", pastlost: "過去失注リスト", newlist: "新規リスト", today: "今日かけるリスト", out: "対象外", followup: "追いかけリスト" };
+const STG_EXTRA = { mcuser: "MOCHICAユーザー", ng: "アプローチ禁止", pastlost: "過去失注リスト", newlist: "新規リスト", today: "かけるリスト（担当の分）", out: "対象外", followup: "追いかけリスト" };
 // リスト管理の5段（2026-11-27 福井さん）：温度とステージは「統合リード」を分けたもの（合計が統合リードと同じ）。サーバーの BALES_TIER と同じ印
 const TIER_STG = [["nurture", "ナーチャリング", "コネクト情報獲得・ジャッジ・営業フォロー・資料送付"], ["recycle", "リサイクル", "ステージがリサイクル"], ["archive", "アーカイブ", "ステージがアーカイブ・MOCHICAユーザー・対象外・アプローチ禁止"], ["other", "そのほか", "新規・担当者未接触など（上の3つ以外）"]];
 const SRC_NAME = { bales: "BALES", csv: "CSV", sf: "SF", doc: "DOC" };
@@ -232,8 +232,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       //   どう配るかは、直す項目ではなく決まりとして説明だけ出す
       box.innerHTML = `<h3 class="bl-sh-t">割り振りの優先順位</h3>
         <p class="mc-note">${ad ? "直したら「保存する」を押してください。" : "見るだけです（直せるのは管理者だけ）。"}${d.at ? `　最後に直した人：${esc(d.by || "-")}（${esc(new Date(d.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}）` : "　いまは決まった初めの値のままです。"}</p>
-        <section class="bl-pr-sec"><h4>今日かけるリストの配り方（全員同じ・直すところはありません）</h4>
-          <p class="mc-note">手持ちに件数の上限はありません。未割り振りの会社を「約束の日が来ている → アポ確率が高い → 接続率が高い」の順に並べ、メンバーの間で交互になるように配ります（先に「かける」を開いた人だけがよい会社を取らないように）。今日の分も同じ順に並びます。</p></section>
+        <section class="bl-pr-sec"><h4>かけるリストの配り方（全員同じ・直すところはありません）</h4>
+          <p class="mc-note">手持ちに件数の上限はありません。未割り振りの会社を「約束の日が来ている → アポ確率が高い → 接続率が高い」の順に並べ、メンバーの間で交互になるように配ります（先に「かける」を開いた人だけがよい会社を取らないように）。かけるリストも同じ順に並びます。</p></section>
         <section class="bl-pr-sec"><h4>BALES からの引き継ぎで渡す順</h4>
           <p class="mc-note">上の種類から先に渡します（件数の上限は無く、全部を所有者へ渡します）。次の引き継ぎ（5分に1回まで）から効きます。</p>
           <div class="bl-pr-2"><div><h5>種類の順</h5>${orderList(kinds, kLab, "k")}</div><div><h5>同じ種類の中の並べ方</h5>${orderList(then, tLab, "t")}</div></div></section>
@@ -351,10 +351,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   グループごとに、止めていないもの（無ければ、ここ14日に止めた・かけ終わったいちばん新しいもの）
     const pushOf = (g) => pushes.find((p) => p.group_id === g.id && !p.stop_at) || pushes.find((p) => p.group_id === g.id) || null;
     const pushTxt = (p) => !p ? "" : !p.stop_at
-      ? `<div class="bl-grp-push"><span>${TODAY_ICO}今日かけるリストで優先中（${esc(dt(p.at))} から）：残り <b>${Number(p.left || 0).toLocaleString()}</b>件／${Number(p.n || 0).toLocaleString()}件</span>
+      ? `<div class="bl-grp-push"><span>${TODAY_ICO}かけるリストで優先中（${esc(dt(p.at))} から）：残り <b>${Number(p.left || 0).toLocaleString()}</b>件／${Number(p.n || 0).toLocaleString()}件</span>
           ${(p.per || []).length ? `<span class="bl-grp-who">${p.per.map((o) => `<span>${esc(o.member)} <em>${Number(o.left).toLocaleString()}</em></span>`).join("")}</span>` : ""}
-          ${d.admin ? `<button type="button" class="bl-lc-sub stop" data-pushstop="${p.id}" title="次の作り直しからグループを先に入れません。今日の分を作ってある人は、いつもの選び方で作り直します（配った会社の担当はそのまま）">止める</button>` : ""}</div>`
-      : `<small>今日かけるリストへの優先：${p.stop_by === "かけ終わり" ? "かけ終わりました" : "止めました"}（${esc(dt(p.stop_at))}）</small>`;
+          ${d.admin ? `<button type="button" class="bl-lc-sub stop" data-pushstop="${p.id}" title="次の作り直しからグループを先に入れません。かけるリストを作ってある人は、いつもの選び方で作り直します（配った会社の担当はそのまま）">止める</button>` : ""}</div>`
+      : `<small>かけるリストへの優先：${p.stop_by === "かけ終わり" ? "かけ終わりました" : "止めました"}（${esc(dt(p.stop_at))}）</small>`;
     const toCuts = (filters) => { if (window.mcCuts && window.mcCuts.use) window.mcCuts.use(filters); homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); };
     const lastTxt = (x) => !x ? "" : `<small>前回の割り振り：${esc(dt(x.at))}・${Number(x.n || 0).toLocaleString()}件${x.by_user ? `（${esc(String(x.by_user).split("@")[0])}）` : ""}${x.undone_at ? "・取り消した" : ""}</small>`;
     const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「切り口で見る」を開きます"><b>${esc(g.name)}</b>
@@ -365,7 +365,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${g.err ? "" : `<button type="button" class="bl-lc-sub" data-grpmem="${g.id}" title="このグループの会社を、担当のメンバーごとに分けて見ます">メンバーごとに見る</button>`}${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
         //   いま入れているグループも押せる（2026-12-02 福井さん「上書きする形ですべて配って」：入れ直すと前の分を止めて置きかえる）
         const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales;
-        return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${!g.bales ? "リスト管理の行がある会社がありません" : live ? "入れ直します（いまの分を止めて、グループの会社を全部、今日かけるリストに上書きで入れ直します。入れる前に下見を出します）" : "このグループの会社を全部、選んだ人の今日かけるリストに上書きで入れます（かけ終わるまで毎朝。入れる前に下見を出します）"}">${TODAY_ICO}${live ? "入れ直す" : "今日に入れる"}</button>`; })() : ""}</span></div>`;
+        return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${!g.bales ? "リスト管理の行がある会社がありません" : live ? "入れ直します（いまの分を止めて、グループの会社を全部、かけるリストに上書きで入れ直します。入れる前に下見を出します）" : "このグループの会社を全部、選んだ人のかけるリストに上書きで入れます（かけ終わるまで毎朝。入れる前に下見を出します）"}">${TODAY_ICO}${live ? "入れ直す" : "今日に入れる"}</button>`; })() : ""}</span></div>`;
     const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
     box.innerHTML = (d.items || []).map(card).join("") + make;
     const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));
@@ -377,7 +377,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       window.mcFlow.push(Number(b.dataset.grppush), () => { grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }); }));
     box.querySelectorAll("[data-pushstop]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation();
       const p = pushes.find((x) => String(x.id) === b.dataset.pushstop);
-      if (!confirm(`グループ「${p ? p.name : ""}」を今日かけるリストの先頭に入れるのをやめますか？\n今日の分を作ってある人は、いつもの選び方で作り直します（もうかけた会社は残ります）。配った会社の担当はそのままです。`)) return;
+      if (!confirm(`グループ「${p ? p.name : ""}」をかけるリストの先頭に入れるのをやめますか？\nかけるリストを作ってある人は、いつもの選び方で作り直します（もうかけた会社は残ります）。配った会社の担当はそのままです。`)) return;
       b.disabled = true;
       try { await api("/api/mccall/flow/push/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: Number(b.dataset.pushstop) }) }); grpFresh = true; if (root.isConnected && homeTab !== "cuts") grpDraw(root); }
       catch (er) { b.disabled = false; alert("止められませんでした：" + er.message); } }));
@@ -391,7 +391,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     const run = lists.filter((l) => l.status === "running");
     const m0 = mainList(); const oc = ownerCol(m0);
     const hotTxt = (l) => { const h = l.hot_n || {}; return (h.hot || h.warm) ? `<span class="bl-lc-hot"><i class="hot"></i>ホット ${Number(h.hot || 0).toLocaleString()}<i class="warm"></i>ウォーム ${Number(h.warm || 0).toLocaleString()}</span>` : ""; };
-    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" class="${homeTab === "tiers" ? "on" : ""}" title="かけるリストを中心に、リードの流れ・グループ・メンバー別をまとめて見ます">全体像</button><button type="button" role="tab" data-tab="cuts" class="${homeTab === "cuts" ? "on" : ""}">切り口で見る</button><button type="button" role="tab" data-tab="ana" class="${homeTab === "ana" ? "on" : ""}" title="日ごとに、今日かけるリストに割り振った会社と、その中で実際にかけた会社を切り口・メンバーごとに見ます">かけ先分析</button><button type="button" role="tab" data-tab="lana" class="${homeTab === "lana" ? "on" : ""}" title="直近90日の MOCHICALL の記録で、メンバーごとにどんな会社にかけて、接続・アポ・お断りがどうだったかを図で見ます（管理者だけ）">リスト分析</button></div>`;
+    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" class="${homeTab === "tiers" ? "on" : ""}" title="かけるリストを中心に、リードの流れ・グループ・メンバー別をまとめて見ます">全体像</button><button type="button" role="tab" data-tab="cuts" class="${homeTab === "cuts" ? "on" : ""}">切り口で見る</button><button type="button" role="tab" data-tab="ana" class="${homeTab === "ana" ? "on" : ""}" title="日ごとに、かけるリストに割り振った会社と、その中で実際にかけた会社を切り口・メンバーごとに見ます">かけ先分析</button><button type="button" role="tab" data-tab="lana" class="${homeTab === "lana" ? "on" : ""}" title="直近90日の MOCHICALL の記録で、メンバーごとにどんな会社にかけて、接続・アポ・お断りがどうだったかを図で見ます（管理者だけ）">リスト分析</button></div>`;
     // 生リードのカード（取り込み1回で1枚）。押すとそのリストの表。鉛筆でリードソース名を変えられる
     const rawCard = (l) => `<div class="bl-lc main raw" role="button" tabindex="0" data-l="${esc(l.list_key)}"><span class="bl-src">${esc(SRC_NAME[l.src] || "BALES")}</span><b>${esc(l.name || l.list_key)}</b><span class="n" data-raw-n="${esc(l.list_key)}">${Number(l.count || 0).toLocaleString()}<small>件</small></span>${l.dup_hidden ? `<small>重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめた</small>` : ""}${l.user_hidden ? `<small title="SF の取引先に、商談名に「新規」が付いた受注処理完了の商談があるリード">MOCHICAユーザー ${Number(l.user_hidden).toLocaleString()}件を省いた</small>` : ""}${l.ng_hidden ? `<small>アプローチ禁止 ${Number(l.ng_hidden).toLocaleString()}件を省いた</small>` : ""}${l.out_hidden ? `<small title="従業員数99名以下">対象外 ${Number(l.out_hidden).toLocaleString()}件を省いた</small>` : ""}<span data-apo-l="${esc(l.list_key)}"></span>${l === m0 ? "" : hotTxt(l)}<span class="bl-lsrc"><span>リードソース：<em>${l.lead_source ? esc(l.lead_source) : "未設定"}</em></span><button type="button" data-lsrc="${esc(l.list_key)}" title="この取り込みのリードソース名を変える（自分のリードソースが無いリードに使います）">${PEN}</button></span><small data-lsrc-n="${esc(l.list_key)}"></small><small>${esc(dt(l.done_at || l.run_at))} に取り込み</small></div>`;
     //   番号・説明は無くてもよい（2026-12-09 福井さん「説明文が多い。文章じゃなく図で」：説明はカードの title と上の流れ図に寄せた）
@@ -416,7 +416,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="s" hidden></p>
       ${tierH(2, "グループ", "")}
       <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
-      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add" data-blindppl title="架電画面で、ほかの人の過去の架電履歴を伏せる人を選びます（kincall の「履歴を見せないリスト」と同じ見え方。変えられるのは管理者だけ）">${EYE_OFF_ICO}履歴を伏せる人</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add seize" data-must-all hidden title="メンバー別の全員の持ちのうち、必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日にコールで断られていない）がそろわない会社の担当を外して未割り振りに戻します（2026-12-11）。アポ・今日かけた・追いかけ・ナーチャリングは残します。外す前に下見を出し、あとから戻せます。抜いたあとは「全員の今日の分をそろえる」で配り直します（管理者だけ）">${SEIZE_ICO}条件外を抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
+      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add" data-blindppl title="架電画面で、ほかの人の過去の架電履歴を伏せる人を選びます（kincall の「履歴を見せないリスト」と同じ見え方。変えられるのは管理者だけ）">${EYE_OFF_ICO}履歴を伏せる人</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add seize" data-must-all hidden title="メンバー別の全員の持ちのうち、必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日にコールで断られていない）がそろわない会社の担当を外して未割り振りに戻します（2026-12-11）。アポ・今日かけた・追いかけ・ナーチャリングは残します。外す前に下見を出し、あとから戻せます。抜いたあとは「全員のかけるリストをそろえる」で配り直します（管理者だけ）">${SEIZE_ICO}条件外を抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあとかけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       <details class="bl-more" data-more${moreOpen() ? " open" : ""}><summary>取り込み・統合リード・リード温度を見る</summary>
       ${tierH("", "生リード", "")}
@@ -648,7 +648,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     else { const d1 = await vq("active"); for (const v of d1.items || []) act.set(v.v, v.n); act.set("", d1.blank || 0); }
     const tmTxt = (nm) => `${Number(tmM.has(nz(nm)) ? tmM.get(nz(nm)) : (callN.get(nm) || 0)).toLocaleString()}<small>件</small>`;
     const cantTxt = (nm) => { if (!callN.has(nm)) return ""; const c = callN.get(nm), k = c - (act.get(nm) || 0);
-      return k > 0 ? `<small class="bl-lc-cant" title="担当（この人が持っていて、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、アポ済み・お断り・SF でアーカイブ／リサイクルの会社は、今日かけるリストに入らないので残りの架け先に数えていません">担当 ${c.toLocaleString()}件のうち かけられない ${k.toLocaleString()}件</small>` : ""; };
+      return k > 0 ? `<small class="bl-lc-cant" title="担当（この人が持っていて、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、アポ済み・お断り・SF でアーカイブ／リサイクルの会社は、かけるリストに入らないので残りの架け先に数えていません">担当 ${c.toLocaleString()}件のうち かけられない ${k.toLocaleString()}件</small>` : ""; };
     const nur = new Map((d2.items || []).map((v) => [v.v, v.n])); nur.set("", d2.blank || 0);
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
@@ -684,21 +684,21 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         //   リードソース別の内訳（2026-12-08 福井さん）：多い順に3つを並べ、全部は押す前の吹き出し（title）で見る。過去失注の件数も添える
         const sr = Array.isArray(t.srcs) ? t.srcs : [];
         if (sr.length) { const pl = sr.reduce((a, x) => a + Number(x.pl || 0), 0), all = sr.map((x) => `${x.s}：${x.n}件${x.pl ? `（過去失注 ${x.pl}）` : ""}`).join(" / ");
-          el.insertAdjacentHTML("beforeend", `<small class="bl-lc-src" title="${esc("今日の分のリードソース別：" + all)}">リードソース ${sr.slice(0, 3).map((x) => `${esc(x.s)} ${x.n}`).join("・")}${sr.length > 3 ? ` ほか${sr.length - 3}` : ""}${pl ? `・過去失注 ${pl}` : ""}</small>`); }
+          el.insertAdjacentHTML("beforeend", `<small class="bl-lc-src" title="${esc("かけるリストのリードソース別：" + all)}">リードソース ${sr.slice(0, 3).map((x) => `${esc(x.s)} ${x.n}`).join("・")}${sr.length > 3 ? ` ほか${sr.length - 3}` : ""}${pl ? `・過去失注 ${pl}` : ""}</small>`); }
         // 手持ちから作っているときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん。手持ちの上限は 2026-12-10 になくした）
         const c = Array.isArray(t.cats) ? t.cats : null;
-        el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件${t.refilled ? `（今日 ${t.refilled}件を未割り振り・SF リードから配った）` : ""}`
+        el.title = c ? `かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件${t.refilled ? `（今日 ${t.refilled}件を未割り振り・SF リードから配った）` : ""}`
           : t.free ? (() => { const o = t.free_out || {};
-            return `未割り振りのうち、毎朝の配りで配れる会社 ${Number(t.n || 0).toLocaleString()}件のアポ確率の平均です（メンバーの今日かけるリストと同じ決まりで数えています）。`
+            return `未割り振りのうち、毎朝の配りで配れる会社 ${Number(t.n || 0).toLocaleString()}件のアポ確率の平均です（メンバーのかけるリストと同じ決まりで数えています）。`
               + `配れない会社は数えていません：BALES の所有者がいる ${Number(o.owned || 0).toLocaleString()}・MQL の外 ${Number(o.mql || 0).toLocaleString()}・従業員数 ${Number(o.emp || 0).toLocaleString()}・直近14日に動きがあった ${Number(o.recent || 0).toLocaleString()}・断られた／次にかける日が先／検討時期待ちなど ${Number(o.out || 0).toLocaleString()}。`
               + `配れる会社は毎朝メンバーに配るので、朝のあとは少なくなります。15分ごとに数え直します`; })()
-          : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
+          : `かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
         //   手持ちは「今日かけられない会社を除いた数」で出す（2026-12-07）。前の数え方の今日の分は hold_use が無いので hold のまま
         if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold_use != null ? t.hold_use : t.hold || 0).toLocaleString()}件</small>`);
         //   「残りの架け先」の下に、今日かけられる数（2026-12-07 福井さん「残りの架け先の隣に今日かけられる数」）。
         //   残りの架け先は BALES 側の決まりで数えた件数で、MOCHICALL で断られた・飛ばした・次にかける日が先・検討時期待ちの会社も含む。ここはそれを除いた、今日の分に入れられる会社の数
         const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`);
-        if (us) { if (t.usable != null) { us.innerHTML = `${Number(t.left != null ? t.left : t.usable).toLocaleString()}<small>件</small>`; us.title = `残りの架け先のうち、今日の分に入れられる会社の数です。断られて90日以内・直近7日に活動がある・本人が飛ばした・次にかける日が先・検討時期待ちの会社は今日の分に入らないので除いています${t.hold_free ? `（いま除いている会社 ${Number(t.hold_free).toLocaleString()}件）` : ""}`; } else us.textContent = "-"; } }
+        if (us) { if (t.usable != null) { us.innerHTML = `${Number(t.left != null ? t.left : t.usable).toLocaleString()}<small>件</small>`; us.title = `残りの架け先のうち、かけるリストに入れられる会社の数です。断られて90日以内・直近7日に活動がある・本人が飛ばした・次にかける日が先・検討時期待ちの会社はかけるリストに入らないので除いています${t.hold_free ? `（いま除いている会社 ${Number(t.hold_free).toLocaleString()}件）` : ""}`; } else us.textContent = "-"; } }
       catch { el.innerHTML = "今日かける見込みアポ率<em>-</em>"; const us = box.querySelector(`[data-usable="${CSS.escape(nm)}"]`); if (us) us.textContent = "-"; } } })();
     // コールモード（架電画面で、結果を入れたら次の会社へ自動で発信）のオン・オフ（2026-12-06 福井さん・オーナー決定）。
     //   かける人は自分では変えられず、架電の管理者がここで人ごとに決める。だれでも見られ、変えられるのは管理者だけ（選び方と同じ形）。
@@ -833,7 +833,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       sb.innerHTML = `<button type="button" class="bl-lc stg today" data-mst="today"><b>かけるリスト（上から順にかける）<span class="bl-rb" data-rb title="今のデータで作り直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span></b><span class="n">…</span><small data-tst>作っています…</small></button>`
         // 追いかけリスト（2026-11-27 福井さん「個々人のリストの中に追いかけリストも」）：BALES の次回アクションか MOCHICALL の掛け直しの約束が残っている会社。
         //   BALES の予定は、予定日が来たら今日かけるリストに必ず入り、時刻がまだ先ならその時刻から「かける」に出る
-        + `<button type="button" class="bl-lc stg followup" data-mst="followup"><b>追いかけリスト</b><span class="n">${Number(d.followup || 0).toLocaleString()}<small>件</small></span><small>BALES の次回アクション・MOCHICALL で決めた掛け直しが残っている会社。予定日が来たら今日かけるリストに入ります</small></button>`
+        + `<button type="button" class="bl-lc stg followup" data-mst="followup"><b>追いかけリスト</b><span class="n">${Number(d.followup || 0).toLocaleString()}<small>件</small></span><small>BALES の次回アクション・MOCHICALL で決めた掛け直しが残っている会社。予定日が来たらかけるリストに入ります</small></button>`
         + [S.call, S.nurture].map(card).join("");
       const tq = `/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/today?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`;
       const tb = sb.querySelector('[data-mst="today"]');
@@ -848,7 +848,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         //   かけるリストに追加した会社の分は内訳とは別に小さく添える
         const bd = [["予定（ナーチャリング）", t.due_nurture], ["予定（そのほか）", t.due_other], ["過去失注", t.pastlost], ["新規", t.newlist]];
         //   コールドは入れていない（2026-11-23 田中さん）ので、入れなかった件数を小さく添える
-        tb.insertAdjacentHTML("beforeend", `<span class="bl-apo" title="夜に学んだアポ確率（まだ確率の無い会社は、リードソース・過去失注かどうか・ホット度ごとのアポ率）の平均">見込みアポ率 <b>${(Number(t.exp || 0) * 100).toFixed(1)}%</b><small>今日かけた ${Number(t.called_today || 0).toLocaleString()}・今日の分 ${Number(t.n || 0).toLocaleString()}件</small></span>`
+        tb.insertAdjacentHTML("beforeend", `<span class="bl-apo" title="夜に学んだアポ確率（まだ確率の無い会社は、リードソース・過去失注かどうか・ホット度ごとのアポ率）の平均">見込みアポ率 <b>${(Number(t.exp || 0) * 100).toFixed(1)}%</b><small>今日かけた ${Number(t.called_today || 0).toLocaleString()}・かけるリスト ${Number(t.n || 0).toLocaleString()}件</small></span>`
           + `<span class="bl-tdbd" title="予定＝次回アクション日が今日以前">${bd.map(([a, n]) => `<i class="${Number(n || 0) ? "" : "z"}"><span>${a}</span><em>${Number(n || 0).toLocaleString()}</em></i>`).join("")}</span>`
           + `<span class="bl-tdht">${HOTS.map(([k, l2]) => `<i class="${k}"><span><b class="bl-hdot ${k}"></b>${l2}</span><em>${Number((t.hot || {})[k] || 0).toLocaleString()}</em></i>`).join("")}</span>`
           + (t.cold_left ? `<small class="bl-tdnote">ホット・ウォームを先に入れ、コールドは200件に届かない分だけ足しています（入れていないコールド ${Number(t.cold_left).toLocaleString()}件）</small>` : "")
@@ -862,7 +862,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       //   かけるリストの内訳（2026-12-07 福井さん「かけるリストと残りの架け先の件数が合わない」）：残りの架け先＋かけられない会社＝かけるリスト。
       //   メンバー別のカードの「残りの架け先」と、没収の下見の件数も同じ式で数えている（server/db.js mcBalesStages・mcBalesCallSplitAll・mcSeizePlan）
       const nn = (x) => Number(x || 0).toLocaleString();
-      if (d.cant != null) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote" title="かけられない会社は今日かけるリストに入りません。管理者は「没収」で担当を外して未割り振りに戻せます（アポを取った会社・ナーチャリング・追いかけ・今日かけた会社は外しません）">残りの架け先 <b>${nn(d.can)}</b>件・かけられない ${nn(d.cant)}件${d.cant ? `（アポ済み ${nn(d.cant_apo)}・お断り ${nn(d.cant_rej)}・SF でアーカイブ／リサイクル ${nn(d.cant_sf)}）` : ""}</small>`);
+      if (d.cant != null) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote" title="かけられない会社はかけるリストに入りません。管理者は「没収」で担当を外して未割り振りに戻せます（アポを取った会社・ナーチャリング・追いかけ・今日かけた会社は外しません）">残りの架け先 <b>${nn(d.can)}</b>件・かけられない ${nn(d.cant)}件${d.cant ? `（アポ済み ${nn(d.cant_apo)}・お断り ${nn(d.cant_rej)}・SF でアーカイブ／リサイクル ${nn(d.cant_sf)}）` : ""}</small>`);
       const sb2 = root.querySelector("[data-mstg2]");
       if (sb2) sb2.innerHTML = `<div class="bl-mgrp"><span class="bl-mgrp-h">かけるリストの内訳</span><div class="bl-mgrp-in">${[["newlist", "新規リスト", "SF に「新規」の商談が無い会社"], ["pastlost", "過去失注リスト", "SF に「新規」の商談がある会社"]].map(card).join("")}</div></div>${[S.recycle, S.archive].map(card).join("")}`;
       root.querySelectorAll("[data-mst]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = b.dataset.mst; retMem = mh; page = 0; openList(); }));
@@ -890,10 +890,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       const ppl = tg.all ? (d.people || []).filter((x) => (wide ? x.call : x.cant)) : [];
       const smp = tg.all ? [] : d.sample || [];
       box.innerHTML = `<p class="mc-note" style="line-height:1.9">かけるリスト <b>${nn(d.call)}</b>件 ＝ 残りの架け先 <b>${nn(d.can)}</b>件 ＋ かけられない <b>${nn(d.cant)}</b>件（アポ済み ${nn(w.apo)}・お断り ${nn(w.rej)}・SF でアーカイブ／リサイクル ${nn(w.sf)}）</p>
-        <p class="mc-note" style="line-height:1.9">${must ? `かけるリスト ${nn(d.call)}件のうち、必須の証拠がそろわない <b style="color:#9A3412">${nn(d.n)}件</b>（新卒媒体の掲載の証拠なし ${nn((d.mustWhy || {}).evGrad)}・従業員100名以上の証拠なし ${nn((d.mustWhy || {}).evEmp)}・直近30日にコールで断られた ${nn((d.mustWhy || {}).rej30)}。1社で重なることがあります）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。抜いたあとは「かけるの状態」の「全員の今日の分をそろえる」で、条件に合う会社を全員に同じ件数ずつ配り直します。<br><a href="/api/mccall/must?csv=1" download style="color:#0d5b47;font-weight:700">今日の分の証拠の一覧（CSV：会社ごとの新卒媒体と URL・従業員数と出どころ・30日の断り）</a>`
-          : wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。`
+        <p class="mc-note" style="line-height:1.9">${must ? `かけるリスト ${nn(d.call)}件のうち、必須の証拠がそろわない <b style="color:#9A3412">${nn(d.n)}件</b>（新卒媒体の掲載の証拠なし ${nn((d.mustWhy || {}).evGrad)}・従業員100名以上の証拠なし ${nn((d.mustWhy || {}).evEmp)}・直近30日にコールで断られた ${nn((d.mustWhy || {}).rej30)}。1社で重なることがあります）の担当を外して、未割り振りに戻します。かけるリストに入っていてまだかけていない会社も外すので、外した人のかけるリストは作り直しになります。抜いたあとは「かけるの状態」の「全員のかけるリストをそろえる」で、条件に合う会社を全員に同じ件数ずつ配り直します。<br><a href="/api/mccall/must?csv=1" download style="color:#0d5b47;font-weight:700">かけるリストの証拠の一覧（CSV：会社ごとの新卒媒体と URL・従業員数と出どころ・30日の断り）</a>`
+          : wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。かけるリストに入っていてまだかけていない会社も外すので、外した人のかけるリストは作り直しになります。`
           : `かけられない ${nn(d.cant)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。`}<br>
-          外さない会社：アポを取った会社 ${nn(k.apo)}・${wide ? "今日かけた会社" : "今日の分に入っている／今日かけた会社"} ${nn(k.today)}・追いかけ（次回アクション・掛け直しの予定あり）${nn(k.follow)}・ナーチャリング ${nn(k.nurture)}${k.other ? `・数えている間に変わった会社 ${nn(k.other)}` : ""}</p>
+          外さない会社：アポを取った会社 ${nn(k.apo)}・${wide ? "今日かけた会社" : "かけるリストに入っている／今日かけた会社"} ${nn(k.today)}・追いかけ（次回アクション・掛け直しの予定あり）${nn(k.follow)}・ナーチャリング ${nn(k.nurture)}${k.other ? `・数えている間に変わった会社 ${nn(k.other)}` : ""}</p>
         ${ppl.length ? `<div class="mc-note" style="line-height:1.8;max-height:180px;overflow:auto;border:1px solid #E3EEEF;border-radius:10px;padding:6px 10px">${ppl.map((x) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(x.name)}</span><span>${wide ? `かけるリスト ${nn(x.call)}件` : `かけられない ${nn(x.cant)}件`} → 外す <b>${nn(x.n)}</b>件</span></div>`).join("")}</div>` : ""}
         ${smp.length ? `<p class="mc-note" style="line-height:1.8">外す会社の例：${smp.map((x) => `${esc(x.co || "（会社名なし）")}（${x.mw ? esc(x.mw) : WHY[x.why] || ""}${x.other ? "・ほかのリスト" : ""}）`).join("、")}${d.n > smp.length ? ` ほか ${nn(d.n - smp.length)}件` : ""}</p>` : ""}
         <p class="mc-note" style="line-height:1.8">外すのは担当だけです。リード・架電の記録は消えません。あとから「戻す」で元の担当（渡した印・配った印も）に戻せます。ただし、外したあとにほかの人に配られた会社は戻りません。</p>
@@ -951,7 +951,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     // メンバーの画面から開いた表なら、その人を先に選んでおく
     const pre = retMem && !retMem.blank ? names.indexOf(retMem.name) : -1;
     const sh = sheet(`<h3 class="bl-sh-t">かけるリストに追加</h3>
-      <p class="mc-note" style="line-height:1.8">選んだ <b>${n.toLocaleString()}社</b> を、選んだ人のかけるリストに足します（その人の担当になります。kinbot の中だけで、Bales の所有者は変えません）。ほかの人に追加していた会社は付け替わります。<br>今日かけるリストにも入ります（1日50件まで。今日のリストがもうできていれば、今日の分にも足します）。</p>
+      <p class="mc-note" style="line-height:1.8">選んだ <b>${n.toLocaleString()}社</b> を、選んだ人のかけるリストに足します（その人の担当になります。kinbot の中だけで、Bales の所有者は変えません）。ほかの人に追加していた会社は付け替わります。<br>かけるリストにも入ります（1日50件まで。今日のリストがもうできていれば、かけるリストにも足します）。</p>
       <label class="mc-note" style="display:block;margin:12px 0 4px;font-weight:800">だれのかけるリストに</label><div class="bl-mpick" data-hm>${names.map((nm, i) => `<label><input type="radio" name="blho" value="${i}" ${i === pre ? "checked" : ""}><span>${esc(nm)}</span></label>`).join("")}</div>
       <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:14px"><button type="button" class="mt-btn ghost" data-hrm title="この画面で前に追加した会社だけが外れます（Bales の所有者の会社はそのまま）">選んだ会社をかけるリストから外す</button><button type="button" class="mt-btn" data-hgo>追加する</button></div>`);
     sh.querySelector("[data-hgo]").addEventListener("click", async (e) => {
@@ -965,12 +965,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         const ov = Number(r.over || 0), cap = Number(r.cap || 300), miss = n - Number(r.n || 0) - ov;
         if (ov && !Number(r.n || 0)) { alert(`${nm} の手持ちは ${Number(r.hold || 0).toLocaleString()}件で、上限 ${cap}件に届いているため追加できませんでした。\n先に手持ちを減らすか、ほかの人に追加してください。`); btn.disabled = false; btn.textContent = "追加する"; return; }
         closeSheet(); selRows.clear();
-        alert(`${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\n今日かけるリストにも ${r.today}件を足しました。` : "\n今日かけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${ov ? `\n手持ちの上限 ${cap}件に届くため、${ov.toLocaleString()}社は追加しませんでした（見込みアポの高い順に、空きの分だけ足しています）。` : ""}${miss > 0 ? `\n${miss.toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
+        alert(`${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\nかけるリストにも ${r.today}件を足しました。` : "\nかけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${ov ? `\n手持ちの上限 ${cap}件に届くため、${ov.toLocaleString()}社は追加しませんでした（見込みアポの高い順に、空きの分だけ足しています）。` : ""}${miss > 0 ? `\n${miss.toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
         detail(); }
       catch (er) { alert("追加できませんでした：" + er.message); btn.disabled = false; btn.textContent = "追加する"; }
     });
     sh.querySelector("[data-hrm]").addEventListener("click", async (e) => {
-      if (!confirm(`選んだ ${n.toLocaleString()}社のうち、かけるリストに追加していた会社を外しますか？\n担当が外れ、明日から今日かけるリストにも入らなくなります（リードは消えません）。`)) return;
+      if (!confirm(`選んだ ${n.toLocaleString()}社のうち、かけるリストに追加していた会社を外しますか？\n担当が外れ、明日からかけるリストにも入らなくなります（リードは消えません）。`)) return;
       const btn = e.currentTarget; btn.disabled = true;
       try { const r = await api("/api/mochica/bales/handoff/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }) });
         closeSheet(); selRows.clear(); alert(Number(r.n || 0) ? `外しました（担当を外した ${Number(r.n).toLocaleString()}件）` : "選んだ会社の中に、かけるリストに追加した会社はありませんでした"); detail(); }
@@ -1026,7 +1026,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         const memberEmail = await repEmail(nm).catch(() => "");
         const r = await api("/api/mccall/lead-new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...v, blnl: undefined, member: nm, memberEmail, banOk: [...conf] }) });
         closeSheet();
-        alert(`「${r.company}」を作り、${nm} さんのかけるリストに入れました。${r.today ? "\n今日かけるリストにも足しました。" : "\n今日かけるリストには、次に作るとき（明日、または作り直したとき）から入ります。"}`);
+        alert(`「${r.company}」を作り、${nm} さんのかけるリストに入れました。${r.today ? "\nかけるリストにも足しました。" : "\nかけるリストには、次に作るとき（明日、または作り直したとき）から入ります。"}`);
         if (after) after();
       } catch (er) {
         const bs = er.data && er.data.banSuspect;
@@ -1234,7 +1234,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         </div>
       <div class="bl-sfst" data-sfst></div>
       <div data-cmhit hidden></div>
-      <div class="bl-find">${uniF || grpF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の200件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、今日かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
+      <div class="bl-find">${uniF || grpF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の200件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
       ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th>${tcols.map((c) => c.key === "__apo" ? '<th title="次にかけたときにアポになる確率（毎晩学び直します）">アポ確率</th>' : `<th>${esc(c.label)}${thf(c)}</th>`).join("")}</tr></thead><tbody>
         ${r.rows.map(withCm).map((d) => `<tr class="bl-row" data-row="${esc(d.__k)}" data-rl="${esc(d.__l || cur)}"><td class="bl-ck"><input type="checkbox" data-sel="${esc(selKey(d))}" ${selRows.has(selKey(d)) ? "checked" : ""}></td>${tcols.map((c, i) => c.key === "__apo" ? `<td class="bl-prc">${apoCell(d)}</td>` : c.key === "__sf" ? `<td>${sfChip(d.__sf)}</td>` : c.key === "__hot" ? `<td>${hotCell(d.__hot)}</td>` : c.key === "__cr" ? `<td>${crCell(d)}</td>` : c.key === "__nx" ? `<td title="${esc(nxTextOf(d))}">${esc(nxTextOf(d))}</td>` : `<td title="${esc(valOf(d, c.key))}">${i === coIdx && hasMt(d) ? `<button type="button" class="bl-mt" data-co="${esc(hasMt(d))}" title="MOCHICA の会社カードへ"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="3" fill="#1d9e75"/><rect x="5" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="9" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="5" y="10" width="6" height="2" rx=".6" fill="#fff"/></svg></button>` : ""}${/^https?:\/\//.test(valOf(d, c.key) || "") ? `<a href="${esc(valOf(d, c.key))}" target="_blank" rel="noopener">${esc(valOf(d, c.key))}</a>` : esc(fmt(valOf(d, c.key)))}${i === coIdx && d.__dupN ? `<span class="bl-dupb" title="重複していた ${d.__dupN}件をこのリードにまとめています">＋${d.__dupN}</span>` : ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${tcols.length + 1}" class="mc-note">当てはまる会社がありません。</td></tr>`}
         </tbody></table></div>` : '<div class="mc-note">まだ行がありません。</div>'}

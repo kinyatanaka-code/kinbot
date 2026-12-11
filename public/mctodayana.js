@@ -46,7 +46,7 @@
 
   function draw(root, box, d) {
     const T = d.total || {}, base = pct(T.lc, T.n), F = FOC[focus], fBase = rateOf(F, T), fTot = F.cnt(T);
-    if (!(d.days || []).length) { box.innerHTML = '<div class="ct-box"><p class="mc-note">まだ今日かけるリストを作った日がありません。インサイドが MOCHICALL で「今日かける」を開くと、その日の分が作られます。</p></div>'; return; }
+    if (!(d.days || []).length) { box.innerHTML = '<div class="ct-box"><p class="mc-note">まだかけるリストを作った日がありません。インサイドが MOCHICALL で「今日かける」を開くと、その日の分が作られます。</p></div>'; return; }
     const dayOpts = d.days.map((x) => `<option value="${esc(x.day)}" ${x.day === d.day ? "selected" : ""}>${esc(dayTxt(x.day, d.today))}・${nf(x.members)}人・${nf(x.n)}件</option>`).join("");
     const mems = d.members || [];
     const memOpts = `<option value="">全員（${nf(mems.length)}人）</option>` + mems.map((m) => `<option value="${esc(m.who)}" ${m.who === member ? "selected" : ""}>${esc(m.who)}（${nf(m.n)}件${m.out ? `・リスト外 ${nf(m.out)}` : ""}）</option>`).join("");
@@ -84,10 +84,10 @@
     box.innerHTML = `<div class="ct-bar">
         <div class="ct-row"><span class="mc-note">日付</span><select class="ct-inp" data-taday aria-label="日付">${dayOpts}</select>
           <span class="mc-note">メンバー</span><select class="ct-inp" data-tamsel aria-label="メンバー">${memOpts}</select>
-          <span style="flex:1"></span><button type="button" class="mt-btn ghost" data-tare title="いまの架電を数え直します（今日の分は1分ごとに新しくなります）">${RELOAD} 読み直す</button></div>
-        <div class="ta-kpis">${kpi("n", "割り振った会社", `${nf(T.n)}<small>件</small>`, member ? esc(member) : "全員の今日かけるリスト")}${kpi("called", "かけた会社", `${nf(T.called)}<small>件</small>`, `リストから ${nf(T.lc)}（${base}%）・リスト外 ${nf(T.out)}・架電 ${nf(T.calls)}回`, "c")}
+          <span style="flex:1"></span><button type="button" class="mt-btn ghost" data-tare title="いまの架電を数え直します（かけるリストは1分ごとに新しくなります）">${RELOAD} 読み直す</button></div>
+        <div class="ta-kpis">${kpi("n", "割り振った会社", `${nf(T.n)}<small>件</small>`, member ? esc(member) : "全員のかけるリスト")}${kpi("called", "かけた会社", `${nf(T.called)}<small>件</small>`, `リストから ${nf(T.lc)}（${base}%）・リスト外 ${nf(T.out)}・架電 ${nf(T.calls)}回`, "c")}
           ${kpi("left", "かけ残し", `${nf(Math.max(0, T.n - T.lc))}<small>件</small>`, "リストの中で、その日に1回もかけていない", "lo")}${kpi("person", "担当者につながった", `${nf(T.person)}<small>件</small>`, `かけた会社の ${pct(T.person, T.called)}%`)}${kpi("apo", "アポ", `${nf(T.apo)}<small>件</small>`, `かけた会社の ${pct(T.apo, T.called)}%`, "apo")}</div>
-        <p class="ta-note">かけた＝その日（0〜24時）に MOCHICALL でだれかが1回以上かけた会社。今日かけるリストの外でかけた会社（掛け直し・追いかけ・リストを作り直して外れた会社・リストが無い人がかけた会社）も<b>リスト外</b>として、かけた・担当者接続・アポに入れます（割り振り・かけた率・かけ残しはリストの中だけ）。リスト外はかけた人の分です。切り口の値は<b>いまの値</b>です（その日の値は残っていないため）。かけると値が書き換わる切り口（${esc((d.skipped || []).join("・"))}）は外し、ステージは取り込んだときの値だけで見ます。${T.nolead ? `MOCHICALL のリードに結びつかない ${nf(T.nolead)}件は、件数には入れ、切り口には入れていません。` : ""}</p>
+        <p class="ta-note">かけた＝その日（0〜24時）に MOCHICALL でだれかが1回以上かけた会社。かけるリストの外でかけた会社（掛け直し・追いかけ・リストを作り直して外れた会社・リストが無い人がかけた会社）も<b>リスト外</b>として、かけた・担当者接続・アポに入れます（割り振り・かけた率・かけ残しはリストの中だけ）。リスト外はかけた人の分です。切り口の値は<b>いまの値</b>です（その日の値は残っていないため）。かけると値が書き換わる切り口（${esc((d.skipped || []).join("・"))}）は外し、ステージは取り込んだときの値だけで見ます。${T.nolead ? `MOCHICALL のリードに結びつかない ${nf(T.nolead)}件は、件数には入れ、切り口には入れていません。` : ""}</p>
       </div>
       <div class="ct-box ta-mem"><div class="ct-gh" style="margin-top:0"><h4>メンバーごと</h4><span class="mc-note">押すと、その人の分で下の切り口を見ます${member ? `　<button type="button" class="bl-lc-sub" data-taall>全員に戻す</button>` : ""}</span></div>
         <div class="ta-tblw"><table class="ta-tbl"><thead><tr><th>メンバー</th><th>かけた会社</th><th>うちリストから</th><th>うちリスト外</th><th>割り振り</th><th>リストのかけた率</th><th>担当者接続</th><th>アポ</th><th>架電数</th></tr></thead><tbody>${mems.map(memRow).join("")}</tbody></table></div></div>

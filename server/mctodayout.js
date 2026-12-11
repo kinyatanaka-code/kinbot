@@ -134,7 +134,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     for (const r of mc.values()) if (!r.sfprev && sfPrevHit(P0, { leadId: r.sf_lead_id, company: r.company, phones: [r.phone, ...((r.info && r.info.phones) || []).map((p) => p && p.number), ...((r.info && r.info.contacts) || []).map((p) => p && p.phone)].filter(Boolean) })) r.sfprev = true;
     const bban = await balesBan(sks.filter((sk) => !mc.has(sk)), P0).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿・SF の一覧に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
-    await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社も今日の分に入れます）", e.message));
+    await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社もかけるリストに入れます）", e.message));
     for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });

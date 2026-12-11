@@ -22,7 +22,7 @@
 import { getSettings, saveSettings, listMembers, listChatTargets, TODAY_N, TODAY_CUT } from "./db.js";
 // 今日の分の件数の目標。切り出していない（ふだん）は null＝件数を出さず「かけるリストを上から順に」と書く
 export const TODAY_GOAL = TODAY_CUT ? TODAY_N : null;
-export const todayGoalText = (n) => (n ? `今日の分 ${n}件をかけ切る` : "かけるリストを上から順にかける");
+export const todayGoalText = (n) => (n ? `かけるリスト ${n}件をかけ切る` : "かけるリストを上から順にかける");
 import { notifyPerson, notifyTargets } from "./chat.js";
 import { PACE, gapStats, hourStats } from "./mcpace.js";
 import { _loadShifts } from "./mcdash.js";
@@ -192,7 +192,7 @@ export function teamText(today, prev) {
   const sum = (arr, f) => arr.reduce((a, r) => a + (r.goal ? r.goal[f] : 0), 0);
   const R = today.rule;
   const lines = [`☀️ *MOCHICALL 今日の目標（${md(today.day)}）* 出勤 ${on.length}人・シフト ${r1(sum(on, "hours"))}時間`,
-    `合計：コール ${sum(on, "calls")}・担当者 ${sum(on, "person")}・アポ ${r1(sum(on, "apo"))}（1時間${R.perHour}本・接続率 ${(R.connRate * 100).toFixed(1)}%・${R.apoHours}時間に1アポ${R.todayN ? `・今日の分 ${R.todayN}件` : "・かけるリストを上から順に"}）`];
+    `合計：コール ${sum(on, "calls")}・担当者 ${sum(on, "person")}・アポ ${r1(sum(on, "apo"))}（1時間${R.perHour}本・接続率 ${(R.connRate * 100).toFixed(1)}%・${R.apoHours}時間に1アポ${R.todayN ? `・かけるリスト ${R.todayN}件` : "・かけるリストを上から順に"}）`];
   const teams = new Map(); for (const r of today.rows) { const k = r.teamLabel; if (!teams.has(k)) teams.set(k, []); teams.get(k).push(r); }
   for (const [k, arr] of [...teams].sort((a, b) => (a[0] === "チームなし") - (b[0] === "チームなし") || a[0].localeCompare(b[0], "ja"))) {
     const w = arr.filter((r) => r.goal); if (!w.length) continue;

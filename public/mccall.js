@@ -194,7 +194,7 @@
     // 今日かけるリストの人は、いちばん上が今日かけるリスト。下の MOCHICA・キャリミキのリストも選べる（2026-11-24 福井さん「リスト選択が止まっていて選べない」）。
     //   前はキャリミキのリストが無いと選ぶ欄ごと止まっていた
     if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
-      sel.title = `リスト管理の今日かけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
+      sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
   }
@@ -216,7 +216,7 @@
       // 今日の目標（2026-12-01 第3段）：シフトの時間から決めた目標を「実績/目標」で並べる。シフトが無い日は今までどおり実績だけ
       const g = j.goal; const of = (n) => (g ? `<small>/${esc(n)}</small>` : "");
       const gt = g ? ` title="${esc(`今日の目標（シフト ${g.hours}時間・${g.shift}）
-コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・${g.today ? `今日の分 ${g.today}件` : "かけるリストを上から順に"}`)}"` : "";
+コール ${g.calls}本（1時間${g.rule.perHour}本）・担当者 ${g.person}件（接続率 ${(g.rule.connRate * 100).toFixed(1)}%）・アポ ${g.apo}件（${g.rule.apoHours}時間に1件）・${g.today ? `かけるリスト ${g.today}件` : "かけるリストを上から順に"}`)}"` : "";
       $("mccStats").innerHTML = `<span${gt}><b>${m.calls}</b>${of(g && g.calls)}コール</span><span title="担当者と話せた"><b>${m.person}</b>${of(g && g.person)}話せた</span><span class="apo"><b>${m.apo}</b>${of(g && g.apo)}アポ</span><span class="mcc-pace" id="mccPace"></span>`; S.allStats = j.all;
       S.pace = j.pace ? { ...j.pace, hour: jstHour(), dayCalls: m.calls, dayGoal: g && g.calls > 0 ? g.calls : 0 } : null; paceTick();   // 今日全体の％の元（シフトが無い日は dayGoal=0 で時台の表示のまま）
       S.sf = j.sf || null; drawNotices();
@@ -290,11 +290,11 @@
       const left = Number(t.left || 0), n = Number(t.n || 0);
       const lines = [
         // 残り＝今日まだかけていない会社（2026-11-25 福井さん）。0なら、今日の分は全部1回ずつかけ終わったということ
-        left ? `かけるリストのあなたの分は、まだかけていない会社が 残り <b>${left}件</b>／${n}件 ありますが、いまはどれもかけられません（ほかの人が開いている など）。` : `今日かけるリストのあなたの分（${n}件）は、全部1回ずつかけ終わりました。`,
+        left ? `かけるリストのあなたの分は、まだかけていない会社が 残り <b>${left}件</b>／${n}件 ありますが、いまはどれもかけられません（ほかの人が開いている など）。` : `かけるリストのあなたの分（${n}件）は、全部1回ずつかけ終わりました。`,
         W.locked ? `<b>${W.locked}件</b> はほかの人が開いています（10分たつと戻ります）。` : "",
         t.held ? `<b>${t.held}件</b> は ${HELD_TXT}` : "",
         S.later ? `今日このあと掛け直す企業が <b>${S.later}件</b> あります（時刻が来たら先頭に並びます）。` : "",
-        `上の「リスト」でほかのリストを選ぶと、そこからかけられます。${left ? "" : S.admin ? "今日の分を足すときは「リスト管理」で今日かけるリストを作り直してください。" : `今日の分が足りないときは、下の「かけるリストを作り直す」を押してください（自分の分だけ作り直せます）。`}`,
+        `上の「リスト」でほかのリストを選ぶと、そこからかけられます。${left ? "" : S.admin ? "かけるリストを足すときは「リスト管理」でかけるリストを作り直してください。" : `かけるリストが足りないときは、下の「かけるリストを作り直す」を押してください（自分の分だけ作り直せます）。`}`,
       ].filter(Boolean);
       return { retry: 60000, html: `今かける企業はありません。<br>${lines.join("<br>")}<br><button class="mcc-btn" id="mccReload" style="margin-top:12px">もう一度読む</button>${left ? "" : ` <button class="mcc-btn primary" id="mccRebuildE" style="margin-top:12px">かけるリストを作り直す</button>`}` };
     }
@@ -302,7 +302,7 @@
     //   中身はインターンの今日の分で、付け直すとその人の今日の分が減ってしまう）
     const tOth = Math.min(Number(W.todayOthers || 0), Number(W.others || 0)), oth = Number(W.others || 0) - tOth;
     const more = [
-      tOth ? `<b>${tOth}件</b> は、ほかの人の今日かけるリストの分です（その人が今日かけるので、付け直さなくてよいです）。` : "",
+      tOth ? `<b>${tOth}件</b> は、ほかの人のかけるリストの分です（その人が今日かけるので、付け直さなくてよいです）。` : "",
       oth ? `${tOth ? "そのほかの" : "残りの"} <b>${oth}件</b> はほかの人の担当です。${S.admin ? "「リストの管理」で担当を付け直してください。" : `${esc(ask)}に、担当の付け直しかリードの追加を頼んでください。`}` : "",
       tOth && !oth ? `上の「リスト」でリストを1本選ぶと、そのリストのまだ担当の付いていない会社からかけられます。` : "",
       W.locked ? `<b>${W.locked}件</b> はほかの人が開いています（10分たつと戻ります）。` : "",
@@ -3048,7 +3048,7 @@
     const R = j.rule || {}, c = j.cfg || {}; const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
     const cell = (a, g) => (g == null ? `${Number(a || 0)}` : `<b>${Number(a || 0)}</b><small>/${esc(g)}</small>`);
     const rows = (j.rows || []).slice().sort((a, b) => (b.goal ? 1 : 0) - (a.goal ? 1 : 0) || String(a.teamLabel).localeCompare(String(b.teamLabel), "ja"));
-    el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・${R.todayN ? `今日の分 ${esc(R.todayN)}件` : "かけるリストを上から順に"}</small></h2>
+    el.innerHTML = `<h2>今日の目標<small class="mcc-note" style="margin-left:8px">シフト × 1時間${esc(R.perHour)}本・接続率 ${((R.connRate || 0) * 100).toFixed(1)}%（${esc(R.connFrom || "")}）・${esc(R.apoHours)}時間に1アポ・${R.todayN ? `かけるリスト ${esc(R.todayN)}件` : "かけるリストを上から順に"}</small></h2>
       ${j.shErr ? `<p class="mcc-note" style="color:#B4441F">${esc(j.shErr)}</p>` : ""}
       <table class="mcc-tbl"><thead><tr><th>名前</th><th>チーム</th><th class="num">シフト</th><th class="num">コール</th><th class="num">担当者</th><th class="num">アポ</th><th class="num" title="記録の間隔が5分以内だった割合">5分以内</th></tr></thead><tbody>
       ${rows.map((r) => { const g = r.goal, a = r.actual || {}; return `<tr><td>${esc(r.name)}</td><td>${esc(r.teamLabel)}</td><td class="num">${g ? `${esc(g.hours)}h<br><small>${esc(r.shift.type)}</small>` : `<small>${r.shift && r.shift.type === "off" ? "休み" : "シフトなし"}</small>`}</td>
@@ -3124,7 +3124,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         if (c === SRC_REST && last && last.c === SRC_REST) { last.n += s.n; last.names.push(s); } else segs.push({ c, n: s.n, names: [s] }); }
       const label = (g) => g.c === SRC_REST ? `そのほか：${g.names.map((s) => `${s.v === "そのほか" ? "ほか" : s.v} ${s.n}件`).join("・")}` : g.names[0].v;
       const pct = (n) => Math.round((n / tot) * 100);
-      return `<div class="mcc-srcband" role="img" aria-label="今日の分 ${tot}件の内訳：${esc(segs.map((g) => `${label(g)} ${g.n}件`).join("、"))}">${segs.map((g) =>
+      return `<div class="mcc-srcband" role="img" aria-label="かけるリスト ${tot}件の内訳：${esc(segs.map((g) => `${label(g)} ${g.n}件`).join("、"))}">${segs.map((g) =>
         `<span style="flex:${g.n} 1 0;background:${g.c}" title="${esc(label(g))}：${g.n}件（${pct(g.n)}％）">${g.n / tot >= 0.12 ? `<b>${g.n}</b>` : ""}</span>`).join("")}</div>`;
     };
     const srcRestN = srcRank.slice(SRC_PAL.length).reduce((s, v) => s + srcTot.get(v), 0) + items.reduce((s, x) => s + (((x.today && x.today.srcs) || []).find((y) => y.v === "そのほか") || { n: 0 }).n, 0);
@@ -3132,8 +3132,8 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.innerHTML = `<h2>インサイドの「かける」の状態${bad ? `<span class="mcc-badge danger" style="margin-left:8px">止まっている人 ${bad}人</span>` : '<span class="mcc-badge" style="margin-left:8px">全員かけられます</span>'}</h2>
       <div class="mcc-allbar" data-all></div>
       ${j.banOk ? "" : '<p class="mcc-note" style="color:#B4441F;font-weight:700">アプローチ禁止の名簿が読めないため、全員の「かける」が止まっています。</p>'}
-      ${(j.orphans || []).length ? `<p class="mcc-note">BALES の所有者のうち、kinbot のだれとも名前が合わない人：${(j.orphans || []).map((o) => `${esc(o.name)}（${Number(o.n || 0)}件）`).join("・")}。この人たちの今日かけるリストは、だれの「かける」にも出ません（インターンでない人はそのままで大丈夫です）。</p>` : ""}
-      <table class="mcc-tbl"><thead><tr><th>名前</th><th class="num" title="今日かけるリストの残り（今日まだかけていない会社）／今日の分">今日の分</th><th title="今日の分（かけ終わった会社も含む）が、どのリードソースからのリードか。色は人をまたいで同じ。マウスを乗せると件数と％が出ます">今日の分の内訳（リードソース別）</th><th class="num">今かけられる</th><th>状態</th></tr></thead><tbody>
+      ${(j.orphans || []).length ? `<p class="mcc-note">BALES の所有者のうち、kinbot のだれとも名前が合わない人：${(j.orphans || []).map((o) => `${esc(o.name)}（${Number(o.n || 0)}件）`).join("・")}。この人たちのかけるリストは、だれの「かける」にも出ません（インターンでない人はそのままで大丈夫です）。</p>` : ""}
+      <table class="mcc-tbl"><thead><tr><th>名前</th><th class="num" title="かけるリストの残り（今日まだかけていない会社）／全件">かけるリスト</th><th title="かけるリスト（かけ終わった会社も含む）が、どのリードソースからのリードか。色は人をまたいで同じ。マウスを乗せると件数と％が出ます">かけるリストの内訳（リードソース別）</th><th class="num">今かけられる</th><th>状態</th></tr></thead><tbody>
       ${items.map((x) => `<tr><td>${esc(x.name)}${x.email ? "" : '<small style="color:var(--c-muted)">（アカウントなし）</small>'}</td><td class="num">${todayCell(x)}</td><td class="mcc-srccell">${srcCell(x)}</td><td class="num">${x.email ? `${Number(x.now)}${x.nowMore ? "+" : ""}` : "-"}</td>
         <td><span class="mcc-badge ${x.level === "stop" ? "danger" : x.level === "warn" ? "warm" : "doc"}">${x.level === "stop" ? "止まっている" : x.noEmail ? "メール未登録" : x.level === "warn" ? "要確認" : "かけられる"}</span> ${esc(x.msg)}</td></tr>`).join("")}</tbody></table>
       ${srcLegend}
@@ -3150,19 +3150,19 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   const ALL_ICO = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8.5 8.5 10.5 15M15.5 8.5 13.5 15M8.5 7h7"/></svg>';
   async function drawAllBar(el) {
     if (!el) return;
-    let j; try { j = await api("/api/mccall/today/all"); } catch (e) { el.innerHTML = `<p class="mcc-note">全員の今日の分の様子を読めませんでした：${esc(e.message)}</p>`; return; }
+    let j; try { j = await api("/api/mccall/today/all"); } catch (e) { el.innerHTML = `<p class="mcc-note">全員のかけるリストの様子を読めませんでした：${esc(e.message)}</p>`; return; }
     const L = j.last, at = (x) => new Date(x).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    const lastTxt = j.running ? "全員の今日の分をそろえています…（1人ずつ順に作るので、1〜2分かかります）"
-      : !L ? "まだそろえていません（今日の分は、本人が「かける」を開いたときに1人ずつ作られています）"
+    const lastTxt = j.running ? "全員のかけるリストをそろえています…（1人ずつ順に作るので、1〜2分かかります）"
+      : !L ? "まだそろえていません（かけるリストは、本人が「かける」を開いたときに1人ずつ作られています）"
       : L.ok === false ? `${at(L.at)} にそろえられませんでした：${L.error}`
       : `${at(L.at)} にそろえました（${L.by}）：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
-    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員の今日の分を作り直し、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員の今日の分をそろえる</button>
-      <label class="mcc-allauto" title="平日の毎朝${esc(j.autoAt)}に、全員の今日の分を自動でそろえます。自動で回る処理が増えるので、田中さんの許可が出てからオンにしてください"><input type="checkbox" data-all-auto ${j.auto ? "checked" : ""}> 毎朝${esc(j.autoAt)}に自動でそろえる（平日）</label>
+    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員のかけるリストを作り直し、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員のかけるリストをそろえる</button>
+      <label class="mcc-allauto" title="平日の毎朝${esc(j.autoAt)}に、全員のかけるリストを自動でそろえます。自動で回る処理が増えるので、田中さんの許可が出てからオンにしてください"><input type="checkbox" data-all-auto ${j.auto ? "checked" : ""}> 毎朝${esc(j.autoAt)}に自動でそろえる（平日）</label>
       <p class="mcc-note">${esc(lastTxt)}</p>`;
     if (j.running) { setTimeout(async () => { if (!el.isConnected) return; const r = await api("/api/mccall/today/all").catch(() => null); if (r && !r.running) drawReady(); else drawAllBar(el); }, 4000); return; }
-    el.querySelector("[data-all-go]").addEventListener("click", () => dialog("全員の今日の分をそろえる",
-      "インターン生全員の今日の分を作り直し、未割り振りのリードを上（アポ確率の高い順）から1件ずつ交互に配って、全員の件数と中身をそろえます。今日もうかけた会社は今日の分に残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
-      "そろえる", async () => { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast("全員の今日の分をそろえ始めました"); drawAllBar(el); }));
+    el.querySelector("[data-all-go]").addEventListener("click", () => dialog("全員のかけるリストをそろえる",
+      "インターン生全員のかけるリストを作り直し、未割り振りのリードを上（アポ確率の高い順）から1件ずつ交互に配って、全員の件数と中身をそろえます。今日もうかけた会社はかけるリストに残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
+      "そろえる", async () => { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast("全員のかけるリストをそろえ始めました"); drawAllBar(el); }));
     el.querySelector("[data-all-auto]").addEventListener("change", async (e) => {
       const on = e.target.checked;
       try { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ auto: on }) }); toast(on ? `毎朝${j.autoAt}に自動でそろえます` : "毎朝の自動をやめました"); }

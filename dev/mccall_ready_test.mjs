@@ -222,7 +222,7 @@ await t("readiness：今日かけるリストにトークが無いと止まっ�
   await q(`UPDATE mc_call_talks SET active=false WHERE list_id=$1`, [tid]);
   try {
     const x = who(await rd(), MORI);
-    assert.equal(x.level, "stop"); assert.match(x.msg, /今日かけるリストにトークがありません/); assert.doesNotMatch(x.msg, /リストの管理/);
+    assert.equal(x.level, "stop"); assert.match(x.msg, /かけるリストにトークがありません/); assert.doesNotMatch(x.msg, /リストの管理/);
   } finally { await q(`UPDATE mc_call_talks SET active=true WHERE list_id=$1`, [tid]); }
 });
 await t("名簿とメール：インサイド8名・営業（FS）2名・管理者をメールで登録でき、readiness の「メール未登録」が消える", async () => {

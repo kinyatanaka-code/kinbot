@@ -42,7 +42,7 @@ export function registerMcTodayAll(app, d) {
   async function runAll(by) {
     const t0 = Date.now(), day = todayDay();
     const bm = await balesMain(); if (!bm) throw new Error("リスト管理にまだリストがありません");
-    const tid = await todayList(); if (!tid) throw new Error("今日かけるリストが閉じています");
+    const tid = await todayList(); if (!tid) throw new Error("かけるリストが閉じています");
     const st = await getSettings().catch(() => ({}));
     const stop = new Set(Array.isArray(st.mcHoldStop) ? st.mcHoldStop : []);
     // 名簿の全員のうち、kinbot のアカウントがあり、リスト管理の所有者の名前と結びついている人。管理者が担当を全部外した人（mcHoldStop）は配らない
@@ -67,12 +67,12 @@ export function registerMcTodayAll(app, d) {
         const I = t || {};   // mcBalesToday は info の中身を上の段に広げて返す（refilled・hold_use・exp）
         done.push({ name: p.name, n: Array.isArray(t && t.keys) ? t.keys.length + (Array.isArray(t.ext) ? t.ext.length : 0) : 0, refilled: Number(I.refilled || 0), hold: I.hold_use != null ? Number(I.hold_use) : null, exp: Number(I.exp || 0), k: order.length - i });
       } catch (e) {
-        console.warn(`[mcTodayAll] ${p.name} の今日の分を作れませんでした`, e.message);
+        console.warn(`[mcTodayAll] ${p.name} のかけるリストを作れませんでした`, e.message);
         done.push({ name: p.name, error: e.message });
       }
     }
     const r = { ok: true, day, by, at: new Date().toISOString(), ms: Date.now() - t0, people: done, skipped };
-    console.log(`[mcTodayAll] 全員の今日の分をそろえました（${by}）：${done.map((x) => `${x.name} ${x.error ? "失敗" : `${x.n}件（補充 ${x.refilled}）`}`).join("・")}（${r.ms}ms）`);
+    console.log(`[mcTodayAll] 全員のかけるリストをそろえました（${by}）：${done.map((x) => `${x.name} ${x.error ? "失敗" : `${x.n}件（補充 ${x.refilled}）`}`).join("・")}（${r.ms}ms）`);
     return r;
   }
   function start(by) {

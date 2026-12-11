@@ -64,14 +64,14 @@ export function emptyReason(body) {
   const parts = []; let kind = "";
   const noTalk = Array.isArray(body.noTalk) ? body.noTalk.filter(Boolean) : [];
   if (noTalk.length) { kind = kind || "talk"; parts.push(`トークが登録されていないリスト：${noTalk.slice(0, 3).join("・")}${noTalk.length > 3 ? ` ほか${noTalk.length - 3}本` : ""}`); }
-  if (+w.others > 0) { kind = kind || "owner"; parts.push(`残り ${fmt(w.others)}件はほかの人の担当${+w.todayOthers > 0 ? `（うち ${fmt(w.todayOthers)}件はほかの人の今日の分）` : ""}`); }
+  if (+w.others > 0) { kind = kind || "owner"; parts.push(`残り ${fmt(w.others)}件はほかの人の担当${+w.todayOthers > 0 ? `（うち ${fmt(w.todayOthers)}件はほかの人のかけるリスト）` : ""}`); }
   if (+w.locked > 0) { kind = kind || "owner"; parts.push(`ほかの人が開いている ${fmt(w.locked)}件`); }
   if (+w.held > 0) { kind = kind || "judge"; parts.push(`検討時期の判定で出していない ${fmt(w.held)}件`); }
   const t = body.today;
-  if (t && +t.left === 0) { kind = kind || "done"; parts.push(`今日の分をかけ終えた（掛け直し待ち ${fmt(t.wait)}件${+t.held ? `・検討時期待ち ${fmt(t.held)}件` : ""}）`); }
+  if (t && +t.left === 0) { kind = kind || "done"; parts.push(`かけるリストをかけ終えた（掛け直し待ち ${fmt(t.wait)}件${+t.held ? `・検討時期待ち ${fmt(t.held)}件` : ""}）`); }
   if (+body.later > 0) { kind = kind || "wait"; parts.push(`このあと時刻が来る掛け直し ${fmt(body.later)}件`); }
   if (!parts.length) return { kind: "none", label: "リード切れ", text: "かけられるリードがありません" };
-  const label = { talk: "トーク", owner: "担当", judge: "判定", done: "今日の分が終わった", wait: "時刻待ち" }[kind] || "リード切れ";
+  const label = { talk: "トーク", owner: "担当", judge: "判定", done: "かけるリストが終わった", wait: "時刻待ち" }[kind] || "リード切れ";
   return { kind, label, text: parts.join("／") };
 }
 
