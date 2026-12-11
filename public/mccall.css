@@ -154,6 +154,8 @@
 /* マイナビの中身は「見出し 値」を詰めて並べる（ひと目でが縦に伸びすぎないように）（2026-11-18） */
 .mcc-mn{display:inline-block;margin:0 10px 2px 0;}
 .mcc-mn em{font-style:normal;color:var(--c-muted);font-size:11px;margin-right:4px;}
+.mcc-mn a.mcc-evi{color:#0d5b47;font-size:11px;font-weight:700;text-decoration:underline;text-underline-offset:2px;margin-left:2px;}
+.mcc-mn a.mcc-evi:hover{color:#1d9e75;}
 /* BALES でできたことをMOCHICALL でも（2026-11-18）：情報の編集・トークスクリプト・一覧・レポート */
 .mcc-edit{height:26px;padding:0 8px;font-size:12px;vertical-align:middle;margin-left:6px;}
 .mcc-edit svg{width:14px;height:14px;}

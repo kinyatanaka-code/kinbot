@@ -759,7 +759,9 @@
     const head = (cls, t) => `<div class="mcc-gl-row ${cls}"><b>新卒採用</b><div>${t}</div></div>`;
     // 1行に詰める（2026-12-06）。言い切らない言い方（見つからず）は残し、くわしい文は指を置くと出す
     if (g.st !== "有") return head("yet", `<span class="mcc-gl-yet" title="${g.note ? `${esc(g.note)}。` : "読める新卒媒体には掲載が見つかりませんでした。"}新卒採用をしていないとは限らないので、話せたら聞いてください">${g.note ? esc(g.note) : "媒体の掲載は見つからず"}｜話せたら聞く</span>`);
-    const list = (g.media || []).map((m) => `<span class="mcc-mn"><em>${esc(m.name)}</em>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.grad || "掲載あり")}</a>` : esc(m.grad || "掲載あり")}</span>`).join("");
+    //   エビデンス（その媒体の掲載ページ）を「根拠を開く」と書いたリンクで、媒体ごとに並べる（2026-12-11 福井さん「新卒媒体のエビデンスとなるリンクは左側で表示」）。
+    //   前は「26卒」などの文字にだけリンクが付いていて、リンクだと気づけなかった。外のサイトから読んだ値なので http(s) のものだけリンクにする
+    const list = (g.media || []).map((m) => `<span class="mcc-mn"><em>${esc(m.name)}</em>${esc(m.grad || "掲載あり")}${/^https?:\/\//i.test(m.url || "") ? ` <a class="mcc-evi" href="${esc(m.url)}" target="_blank" rel="noopener" title="${esc(m.name)}の掲載ページを開く（根拠）">根拠を開く</a>` : ""}</span>`).join("");
     return head("ok", `<div><small>新卒媒体に掲載あり（${(g.media || []).length}媒体・${esc(g.basis || "")}）</small>${list}</div>`);
   }
   // マイナビ（新卒）の掲載（2026-11-18 福井さん）。取込時に Web 検索で調べた結果。
