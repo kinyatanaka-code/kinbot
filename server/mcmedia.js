@@ -87,11 +87,23 @@ function leadFacts(r) {
 }
 
 const nameMap = () => Object.fromEntries(MEDIA.map((m) => [m.id, m.name]));
-async function currentHits(mkeys) {
+async function currentHits(mkeys, pool = P()) {
   if (!mkeys.length) return new Map();
-  const rows = (await P().query(`SELECT media, mkey, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE mkey = ANY($1::text[]) AND seen_at > now() - make_interval(days => $2)`, [mkeys, WINDOW_DAYS])).rows;
+  const rows = (await pool.query(`SELECT media, mkey, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE mkey = ANY($1::text[]) AND seen_at > now() - make_interval(days => $2)`, [mkeys, WINDOW_DAYS])).rows;
   const m = new Map(); for (const r of rows) { if (!m.has(r.mkey)) m.set(r.mkey, []); m.get(r.mkey).push(r); }
   return m;
+}
+
+// MOCHICALL のリードになっていない会社（リスト管理の BALES・CSV・SF の行）も、今の掲載でまとめて判定する
+//   （2026-12-11 福井さん「新卒媒体の照合を、MOCHICALL に入っていない会社にも広げてから配って」。server/mcmust.js の必須の証拠が使う）。
+//   前は全リードの書き直し（refreshLeads）が mc_call_leads にしか書かず、まだ MOCHICALL に入っていない会社には証拠が付かなかった。
+//   ここは読むだけ（表には書かない・媒体は読みに行かない）。媒体の一覧（mc_media_corpus）を社名の形で引き、リードと同じ judgeLead で確かめる。
+//   rows＝[{ company, phone, data, pref }]（data＝行の中身。Web の列を探す）。pool＝呼ぶ側の DB のつなぎ。戻り値は同じ順の判定（無ければ null）
+export async function mediaMatchRows(rows, pool = P()) {
+  const keys = rows.map((r) => mediaKey(r.company));
+  const hitMap = await currentHits([...new Set(keys.filter((k) => k.length >= NAME_MIN))], pool);
+  const names = nameMap();
+  return rows.map((r, i) => (keys[i].length >= NAME_MIN ? judgeLead(leadFacts(r), hitMap.get(keys[i]), names) : null));
 }
 
 // 1件のリードを今の掲載で判定する（リードを開いたときに使う。表の値が古くても最新を見せる）

@@ -161,7 +161,7 @@ export function flowRun(why = "", deps = {}) {
       const ck = [...new Set(segs.map((s) => s.ckey).filter(Boolean))];
       //   必須の証拠（新卒媒体・従業員100名以上・30日のお断り）。条件のオン・オフに関係なく全部の印を付ける（条件を直したときに読み直さずに数え直すため）。
       //   読めなければ印を付けない（流れの数は目安。配るところ＝今日の分・選んで配るでは、読めなければ配らない）
-      const mu = (await mustCheck(P(), rows.map((r, i) => ({ l: r.list_key, k: r.row_key, ck: segs[i].ckey || "" })), { on: MUST_ALL, now, humanWhy: WHY_HUMAN })) || new Map();
+      const mu = (await mustCheck(P(), rows.map((r, i) => ({ l: r.list_key, k: r.row_key, ck: segs[i].ckey || "", pref: segs[i].pref || "" })), { on: MUST_ALL, now, humanWhy: WHY_HUMAN })) || new Map();
       const mn = new Map(ck.length ? (await P().query(`SELECT ckey, data->>'status' AS st, data->>'plannedHires' AS ph FROM mc_mynavi WHERE ckey = ANY($1::text[])`, [ck]).catch(() => ({ rows: [] }))).rows.map((x) => [x.ckey, x]) : []);
       rows.forEach((r, i) => {
         const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {};

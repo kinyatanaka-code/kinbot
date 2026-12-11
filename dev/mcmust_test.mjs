@@ -76,7 +76,7 @@ const pool = { query: (sql, params) => db.query(sql, params) };
 await db.exec(`
   CREATE TABLE mochica_bales_lists (list_key TEXT PRIMARY KEY, run_at TIMESTAMPTZ, src TEXT);
   CREATE TABLE mochica_bales_rows (list_key TEXT, row_key TEXT, run_at TIMESTAMPTZ, data JSONB, PRIMARY KEY (list_key, row_key, run_at));
-  CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, src TEXT, src_key TEXT, dup_of INT, seg JSONB, research JSONB, newgrad JSONB, last_at TIMESTAMPTZ, done BOOLEAN DEFAULT false, next_at TIMESTAMPTZ, next_why TEXT);
+  CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, src TEXT, src_key TEXT, dup_of INT, company TEXT, phone TEXT, seg JSONB, research JSONB, newgrad JSONB, last_at TIMESTAMPTZ, done BOOLEAN DEFAULT false, next_at TIMESTAMPTZ, next_why TEXT);
   CREATE INDEX ON mc_call_leads (src, src_key);
   CREATE TABLE mc_flow_cfg (id INT PRIMARY KEY, cfg JSONB NOT NULL);`);
 const RUN = "2026-12-10T00:00:00Z";
@@ -143,6 +143,31 @@ await t("2d 読めなかったときは null（呼ぶ側で「配らない」に
   mustMemoClear();
   const bad = { query: async (sql) => { if (/to_regclass/.test(sql)) return { rows: [{ r: "x" }] }; throw new Error("つながりません"); } };
   assert.equal(await mustCheck(bad, [{ l: "bales:main", k: "1" }], { on: ALL }), null);
+});
+
+await t("2e MOCHICALL に無い会社も、行の社名・電話・都道府県で新卒媒体の一覧とその場で突き合わせる・会社の鍵を行から作って夜の調べを引く", async () => {
+  const { mediaKey } = await import("../server/mcmedia.js");
+  const { ckeyOf } = await import("../server/mcseg.js");
+  await db.exec(`CREATE TABLE mc_media_corpus (media TEXT NOT NULL, item TEXT NOT NULL, mkey TEXT NOT NULL, company TEXT, pref TEXT, phone TEXT, web TEXT, url TEXT, grad TEXT,
+    first_at TIMESTAMPTZ DEFAULT now(), seen_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (media, item))`);
+  const C8 = "株式会社 東和精密工業", C9 = "株式会社 北斗物流サービス", C10 = "株式会社 南風ホールディングス";
+  await row("bales:main", "8", { companyName: C8, companyTel1: "03-1234-5678", companyAddress: "東京都千代田区1-1" });   // 従業員数の列なし・MOCHICALL に無い
+  await row("bales:main", "9", { companyName: C9, numberOfEmployees: "300", companyAddress: "大阪府大阪市1-1" });
+  await row("bales:main", "10", { companyName: C10, numberOfEmployees: "300" });
+  await db.query(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone, url, grad) VALUES
+    ('mynavi', 'a8', $1, $2, '東京都', '0312345678', 'https://job.mynavi.jp/27/pc/corp8/', '27卒'),
+    ('rikunabi', 'a9', $3, $4, '福岡県', '', 'https://job.rikunabi.com/2027/company/r9/', '27卒'),
+    ('career', 'a10', $5, $6, '', '', 'https://example.com/intern', '長期インターン')`,
+    [mediaKey(C8), C8, mediaKey(C9), C9, mediaKey(C10), C10]);
+  await db.query(`INSERT INTO mc_size VALUES ($1, 220, '220名', '公式サイト（会社概要）', 'https://towa.example.com/company')`, [ckeyOf(C8)]);
+  mustMemoClear();
+  const m = await mustCheck(pool, ["8", "9", "10"].map((k) => ({ l: "bales:main", k })), { on: ALL });
+  const v8 = m.get("bales:main|8");
+  assert.equal(v8.ok, true, JSON.stringify(v8));
+  assert.match(v8.ev.grad.how, /電話/); assert.equal(v8.ev.grad.media[0].url, "https://job.mynavi.jp/27/pc/corp8/");
+  assert.equal(v8.ev.emp.n, 220); assert.match(v8.ev.emp.src, /夜の調べ/); assert.equal(v8.ev.emp.url, "https://towa.example.com/company");
+  assert.deepEqual(m.get("bales:main|9").flags, ["evGrad"], "所在地が違う同名の会社は証拠にしない");
+  assert.deepEqual(m.get("bales:main|10").flags, ["evGrad"], "長期インターンだけは新卒の証拠にしない");
 });
 
 // ---- ③ 重さ：リード3万件をまとめて確かめる ----

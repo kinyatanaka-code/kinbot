@@ -173,7 +173,7 @@ await t("a. 切り出さない：今日かけられる会社250件は、今日�
       (SELECT run_at FROM mochica_bales_lists WHERE list_key = $1), 2, $3::text, 0.30 - (i * 0.001)
     FROM generate_series(1, 250) i`, [L1, COL, N1]);
   const j = await build(L1, N1);
-  assert.equal(j.v, 22, JSON.stringify(j).slice(0, 300));
+  assert.equal(j.v, 23, JSON.stringify(j).slice(0, 300));
   assert.equal(j.keys.length + (j.ext || []).length, 250, `切り出されている：n=${j.n}`);
   assert.equal(j.n, 250);
   assert.equal(j.usable, 250);

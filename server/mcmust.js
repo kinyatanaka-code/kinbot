@@ -7,7 +7,8 @@
 //   今までの条件は「分からない会社は外さない」決まりだったので、新卒媒体に載っているか・従業員が100名以上かが分からない会社も配っていた。
 //   福井さんが「証拠が無い会社は外す」を選んだので、ここでは「証拠（どこで確かめたか）がある会社だけ通す」。
 //   ・新卒媒体の掲載：新卒媒体の一覧と突き合わせて載っていた（mc_call_leads.newgrad の st＝有。媒体名と URL が証拠）か、
-//     マイナビの調べで掲載あり（mc_mynavi の status＝listed。マイナビのページの URL が証拠）
+//     マイナビの調べで掲載あり（mc_mynavi の status＝listed。マイナビのページの URL が証拠）。
+//     MOCHICALL のリードになっていない会社も、行の社名・電話・Web・都道府県で媒体の一覧とその場で突き合わせる（下の enrich。同日の2つ目の直し）
 //   ・従業員数100名以上：リスト管理の行の従業員数（BALES・CSV・SF）→ 夜の調べ（mc_size。出どころと URL が証拠）→ 企業調査、の順で
 //     はじめに数が読めたもので見る（今日の分の「従業員99名以下を外す」と同じ順）。「100〜299人」のような幅は下の数で見る
 //   ・直近30日のお断り：MOCHICALL の架電記録（担当者のお断り・受付での断り）と、BALES の最終架電結果「お断り」＋最終架電日。
@@ -57,10 +58,15 @@ export function mustJudge(r = {}, on = { rej30: true, evGrad: true, evEmp: true 
   if (on.rej30 && ev.rej) flags.push("rej30");
   // 新卒媒体の掲載
   const ng = r.ng && typeof r.ng === "object" ? r.ng : null;
+  const mediaOf = (a) => { const m = (Array.isArray(a) ? a : []).filter((x) => x && (x.name || x.id)).slice(0, 5)
+    .map((x) => ({ name: String(x.name || x.id).slice(0, 40), url: /^https?:\/\//.test(String(x.url || "")) ? String(x.url).slice(0, 400) : "" }));
+    return m.length ? m : [{ name: "新卒媒体", url: "" }]; };
+  const basis = (b) => (b ? `（${String(b).slice(0, 30)}）` : "");
   if (ng && ng.st === "有") {
-    const media = (Array.isArray(ng.media) ? ng.media : []).filter((m) => m && (m.name || m.id)).slice(0, 5)
-      .map((m) => ({ name: String(m.name || m.id).slice(0, 40), url: /^https?:\/\//.test(String(m.url || "")) ? String(m.url).slice(0, 400) : "" }));
-    ev.grad = { how: "新卒媒体の掲載企業の一覧", media: media.length ? media : [{ name: "新卒媒体", url: "" }] };
+    ev.grad = { how: `新卒媒体の掲載企業の一覧${basis(ng.basis)}`, media: mediaOf(ng.media) };
+  } else if (r.ngx && r.ngx.st === "有") {
+    //   MOCHICALL のリードになっていない会社を、行の社名・電話・Web・都道府県でその場で突き合わせた結果（mcmedia.js mediaMatchRows。2026-12-11）
+    ev.grad = { how: `新卒媒体の掲載企業の一覧${basis(r.ngx.basis || "社名が一致")}`, media: mediaOf(r.ngx.media) };
   } else if (r.mn_st === "listed") {
     ev.grad = { how: "マイナビの調べ", media: [{ name: "マイナビ", url: /^https?:\/\//.test(String(r.mn_url || "")) ? String(r.mn_url).slice(0, 400) : "" }] };
   }
@@ -106,6 +112,50 @@ async function hasTable(pool, t) {
   return ok;
 }
 
+// 証拠を広げる（2026-12-11 福井さん「新卒媒体の照合を、MOCHICALL に入っていない会社にも広げてから配って」）。
+//   前は新卒媒体の証拠が MOCHICALL のリード（mc_call_leads.newgrad）にしか無く、まだ MOCHICALL に入っていない会社は全部「証拠なし」だった
+//   （12/11 の本番でかけるリストが 44,574 → 918社に減った理由の1位）。読むだけで、表には書かない・媒体も読みに行かない。
+//   ① 会社の鍵が無い行（MOCHICALL のリードが無い）は、行の中身から会社の鍵と都道府県を作り（mcseg.js segOf。流れと同じ作り方）、
+//      夜の調べ（mc_size の従業員数）とマイナビの調べ（mc_mynavi）を引き直す
+//   ② 新卒媒体の証拠がまだ無い行は、媒体の一覧（mc_media_corpus）と社名・電話・Web・都道府県でその場で突き合わせる（mcmedia.js mediaMatchRows。
+//      MOCHICALL のリードと同じ決まり judgeLead：同名の別会社かもしれないときは証拠にしない）
+//   mcseg.js・mcmedia.js は db.js を読み込む側なので、ここでは使うときに読み込む（db.js がこのファイルを読み込むため、はじめから読むと輪になる）
+let _segMod = null, _mediaMod = null;
+async function enrich(pool, rows, { hasSize, hasMn, hasCorpus }) {
+  if (!rows.length) return;
+  const lack = rows.filter((r) => !r.ck2 || !r.cpref);
+  if (lack.length) {
+    if (!_segMod) _segMod = import("./mcseg.js").catch((e) => { _segMod = null; throw e; });
+    const { segOf } = await _segMod;
+    let n = 0;
+    for (const r of lack) {
+      if (++n % 500 === 0) await new Promise((ok) => setImmediate(ok));   // 4000件を続けて作るとサーバーを止めるので、500件ごとにほかの頼みへ手放す
+      const d = r.d || {};
+      const s = segOf({ src: r.lsrc === "sf" ? "sf" : r.lsrc === "csv" ? "csv" : "bales", data: d, company: r.cn, phone: d.companyTel1 || d["電話"] || d["電話番号"] || "" });
+      if (!r.ck2 && s.ckey) r.ckx = s.ckey;
+      if (!r.cpref) r.cpref = s.pref || "";
+    }
+  }
+  const ks = [...new Set(rows.map((r) => r.ckx).filter(Boolean))];
+  if (ks.length && hasSize) {
+    const m = new Map((await pool.query(`SELECT ckey, emp, emp_text, emp_src, emp_url FROM mc_size WHERE ckey = ANY($1::text[])`, [ks])).rows.map((x) => [x.ckey, x]));
+    for (const r of rows) { const x = r.ckx && m.get(r.ckx); if (x && r.emp_s == null && !r.emp_st) Object.assign(r, { emp_s: x.emp, emp_st: x.emp_text, emp_src: x.emp_src, emp_url: x.emp_url }); }
+  }
+  if (ks.length && hasMn) {
+    const m = new Map((await pool.query(`SELECT ckey, data->>'status' AS st, data->>'url' AS url FROM mc_mynavi WHERE ckey = ANY($1::text[])`, [ks])).rows.map((x) => [x.ckey, x]));
+    for (const r of rows) { const x = r.ckx && m.get(r.ckx); if (x && !r.mn_st) Object.assign(r, { mn_st: x.st, mn_url: x.url }); }
+  }
+  if (hasCorpus) {
+    const need = rows.filter((r) => !(r.ng && r.ng.st === "有") && r.mn_st !== "listed" && r.cn);
+    if (need.length) {
+      if (!_mediaMod) _mediaMod = import("./mcmedia.js").catch((e) => { _mediaMod = null; throw e; });
+      const { mediaMatchRows } = await _mediaMod;
+      const res = await mediaMatchRows(need.map((r) => { const d = r.d || {}; return { company: r.cn, phone: r.cphone || d.companyTel1 || d["電話"] || "", data: d, pref: r.cpref || "" }; }), pool);
+      need.forEach((r, i) => { const v = res[i]; if (v && v.st === "有") r.ngx = v; });
+    }
+  }
+}
+
 // 同じ会社を短い間に何度も読まない（今日の分は人ごとに作るので、同じ候補を人数ぶん読むことになる）。2分覚える
 const MEMO_MS = 120e3, _memo = new Map();
 // pairs＝[{ l: list_key, k: row_key, ck: 会社の鍵（分かれば）}]。戻り値：Map(`${l}|${k}` → mustJudge の結果)。
@@ -133,6 +183,7 @@ export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(),
         ${hasMn ? "y.data->>'status' AS mn_st, y.data->>'url' AS mn_url" : "NULL AS mn_st, NULL AS mn_url"},
         ${hasLog ? "j.created_at AS rej_at, j.outcome AS rej_kind, j.caller AS rej_by" : "CASE WHEN $4::int > 0 THEN NULL::timestamptz END AS rej_at, NULL AS rej_kind, NULL AS rej_by"},
         r.data->>'callResult' AS cr, r.data->>'lastCalledAt' AS lc, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社名') AS cn,
+        r.data AS d, ${CK} AS ck2, c.seg->>'pref' AS cpref, c.phone AS cphone,
         (left(COALESCE(r.data->>'lastCalledAt',''), 10) = to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD')
           OR c.last_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo') AS today,
         (c.id IS NOT NULL AND NOT COALESCE(c.done, false) AND c.next_at IS NOT NULL AND $5 <> '' AND c.next_why = $5) AS promise
@@ -147,9 +198,13 @@ export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(),
       ${hasLog ? `LEFT JOIN LATERAL (SELECT g.created_at, g.outcome, g.caller FROM mc_call_logs g
         WHERE g.lead_id IN (c0.id, c.id) AND NOT g.undone AND g.outcome IN ('reject', 'blocked') AND g.created_at >= now() - ($4::int * interval '1 day')
         ORDER BY g.created_at DESC LIMIT 1) j ON true` : ""}`;
+    const hasCorpus = await hasTable(pool, "mc_media_corpus");
     for (let i = 0; i < need.length; i += 4000) {
       const ch = need.slice(i, i + 4000);
       const rows = (await pool.query(sql, [ch.map((p) => String(p.l)), ch.map((p) => String(p.k)), ch.map((p) => String(p.ck || "")), MUST_REJ_DAYS, String(humanWhy || "")])).rows;
+      const byId = new Map(ch.map((p) => [`${p.l}|${p.k}`, p]));
+      for (const r of rows) { const p = byId.get(`${r.l}|${r.k}`); if (!r.cpref && p && p.pref) r.cpref = p.pref; }
+      await enrich(pool, rows, { hasSize, hasMn, hasCorpus });
       for (const r of rows) {
         const id = `${r.l}|${r.k}`, v = mustJudge(r, use, now);
         out.set(id, v); _memo.set(id, { at: now, tag, v });

@@ -152,7 +152,7 @@ await t("前：グループが無い人の今日の分は今までどおり（gr
   base0 = await todayOf(MORI_N);
   assert.equal(base0.grp, null, JSON.stringify(base0).slice(0, 300));
   assert.equal(base0.n, 63, "森さんの持ち63件がそのまま今日の分に入っていない");
-  assert.equal(base0.v, 22);   // 22＝必須の証拠（2026-12-11）
+  assert.equal(base0.v, 23);   // 22・23＝必須の証拠（2026-12-11）
 });
 // c1 は今日もうかけてお断りになった（今日かけてよい会社ではなくなる）→ 作り直しても今日の分に残ることを、あとで確かめる
 await q(`UPDATE mochica_bales_rows SET data = data || $2::jsonb WHERE list_key=$1 AND row_key='c1'`, [LK, JSON.stringify({ callResult: "担当者接触：お断り", lastCalledAt: `${day}T09:00:00+09:00` })]);
