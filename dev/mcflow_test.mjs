@@ -54,6 +54,7 @@ for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^
 const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const MORI_U = { email: "mori@test.local", name: "森 康晴" }, NAITO_U = { email: "naito@test.local", name: "内藤 頼郁亜" };
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
@@ -181,7 +182,7 @@ await t("段で見る：架けるリストの件数と、それを分けた温�
   assert.equal(c.total, F.steps[1].n);
 });
 await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP 該当）を混ぜて選べる。お断りを外さないと1件増える・アプローチ禁止は切っても外す。段の定義の表にも出る", async () => {
-  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold", "recent"]);   // recent は 2026-12-09 の統合で足した
+  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold", "recent", "rej30", "evGrad", "evEmp"]);   // recent は 2026-12-09 の統合で足した・rej30・evGrad・evEmp は 2026-12-11 の必須の証拠（server/mcmust.js）
   assert.equal(F.kakeRules.filter((r) => r.g === "mql").length, 8, "MQL は8つ"); assert.equal(F.kakeRules.filter((r) => r.g === "out").length, 6);   // hiresMin・noShinsotsu（2026-12-09）
   assert.deepEqual(F.kakeRules.filter((r) => r.lock).map((r) => r.k), ["ng", "ban"]); assert.ok(F.kakeGroups && F.kakeGroups.mql);
   assert.equal(F.cfg.call.rej, true); assert.equal(F.cfg.mql.mcu, true);
@@ -189,7 +190,7 @@ await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP
   assert.equal(k.steps[1].n, F.steps[1].n + 1);
   const ng = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, mql: { ...F.cfg.mql, ng: false } } });
   assert.equal(ng.steps[1].n, F.steps[1].n, "アプローチ禁止を切ったら通ってしまう");
-  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 21);
+  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 24);   // 2026-12-11 に必須の証拠の3つ（rej30・evGrad・evEmp）を足した
   for (const w of ["お断り", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
 });
 
@@ -403,7 +404,7 @@ await t("今日の100件：流れを使わないとき（古い）と使うと�
   assert.equal(a.hold, b.hold, "手持ちが変わった"); assert.ok(a.flow, JSON.stringify(a).slice(0, 300));
   assert.equal(a.cats[1], b.cats[1] + 1, `ウォームの枠：${b.cats} → ${a.cats}`); assert.equal(a.cats[2], b.cats[2] - 1);
   assert.equal(a.flow.cond, 3, JSON.stringify(a.flow)); assert.equal(a.flow.icpb, 3, "コールド育成の枠の ICP B 以上（m1・a2・a10）");
-  assert.equal(a.v, 21);   // 今日の100件の作り方の版（db.js BALES_TODAY_V）
+  assert.equal(a.v, 22);   // 今日の100件の作り方の版（db.js BALES_TODAY_V。22＝必須の証拠 2026-12-11）
 });
 
 // ---------- 5. ここで落ちた・段の定義・リード一覧の列（2026-11-30 福井さん：デモ「リード全体マップ」の残り） ----------

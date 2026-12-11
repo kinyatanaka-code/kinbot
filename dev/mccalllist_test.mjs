@@ -56,6 +56,7 @@ const PGLITE_DIR = process.env.MCCALL_TEST_PGLITE || "";
 for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
 const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
@@ -172,7 +173,7 @@ await t("a. 切り出さない：今日かけられる会社250件は、今日�
       (SELECT run_at FROM mochica_bales_lists WHERE list_key = $1), 2, $3::text, 0.30 - (i * 0.001)
     FROM generate_series(1, 250) i`, [L1, COL, N1]);
   const j = await build(L1, N1);
-  assert.equal(j.v, 21, JSON.stringify(j).slice(0, 300));
+  assert.equal(j.v, 22, JSON.stringify(j).slice(0, 300));
   assert.equal(j.keys.length + (j.ext || []).length, 250, `切り出されている：n=${j.n}`);
   assert.equal(j.n, 250);
   assert.equal(j.usable, 250);

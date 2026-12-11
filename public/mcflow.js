@@ -241,7 +241,8 @@
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
         sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`,
         sk.never && `一度もかけていない ${nf(sk.never)}件`,
-        sk.icp && `${((pv.rules || []).find((r) => r.k === "icp") || {}).t || "採用人数・従業員数・新卒"}に外れる ${nf(sk.icp)}件`].filter(Boolean);
+        sk.icp && `${((pv.rules || []).find((r) => r.k === "icp") || {}).t || "採用人数・従業員数・新卒"}に外れる ${nf(sk.icp)}件`,
+        sk.must && (sk.mustErr ? `必須の証拠を確かめられなかったので配らない ${nf(sk.must)}件` : `必須の証拠（新卒媒体・従業員100名以上・30日のお断り）がそろわない ${nf(sk.must)}件`)].filter(Boolean);
       const kw = pv.keep && pv.keep.when ? `<p class="mc-note" style="margin-top:4px">検討時期が近いので、${nf(pv.recentDays)}日以内にかけていても配る ${nf(pv.keep.when)}件を入れています</p>` : "";
       body.innerHTML = `${choose ? rulesHtml(pv.rules) : ""}<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
         <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>

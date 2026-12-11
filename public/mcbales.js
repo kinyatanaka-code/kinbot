@@ -416,7 +416,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       <p class="bl-tsum" data-tsum="s" hidden></p>
       ${tierH(2, "グループ", "")}
       <div class="bl-lgrid" data-grps><div class="mc-note">読み込んでいます…</div></div>
-      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add" data-blindppl title="架電画面で、ほかの人の過去の架電履歴を伏せる人を選びます（kincall の「履歴を見せないリスト」と同じ見え方。変えられるのは管理者だけ）">${EYE_OFF_ICO}履歴を伏せる人</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
+      <div class="bl-home-h sub"><h3>メンバー別</h3><span class="bl-acts"><button type="button" class="bl-add" data-prio title="今日かける200件の枠の割合と、BALES からの引き継ぎで渡す順（直せるのは管理者だけ）">${PRIO_ICO}優先順位</button><button type="button" class="bl-add" data-blindppl title="架電画面で、ほかの人の過去の架電履歴を伏せる人を選びます（kincall の「履歴を見せないリスト」と同じ見え方。変えられるのは管理者だけ）">${EYE_OFF_ICO}履歴を伏せる人</button><button type="button" class="bl-add bl-ready" data-ready hidden title="インサイドの「かける」の状態と、名簿のメールの登録（管理者だけ）">${READY_ICO}かけるの状態<span data-ready-b></span></button><button type="button" class="bl-add seize" data-seize-all hidden title="メンバー別の全員の、かけるリストのうち残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収（全員）</button><button type="button" class="bl-add seize" data-sweep-all hidden title="メンバー別の全員の、かけるリストのうち、ナーチャリング・追いかけ以外の会社（かけられる会社も含む）の担当を外して未割り振りに戻します。アポを取った会社・今日かけた会社は残します。外す前に下見を出し、あとから戻せます（管理者だけ）">${SEIZE_ICO}全部抜く（全員）</button><button type="button" class="bl-add seize" data-must-all hidden title="メンバー別の全員の持ちのうち、必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日にコールで断られていない）がそろわない会社の担当を外して未割り振りに戻します（2026-12-11）。アポ・今日かけた・追いかけ・ナーチャリングは残します。外す前に下見を出し、あとから戻せます。抜いたあとは「全員の今日の分をそろえる」で配り直します（管理者だけ）">${SEIZE_ICO}条件外を抜く（全員）</button><button type="button" class="bl-add" data-deal-pick hidden title="未割り振りの架けるリストの会社を、選んだメンバーに同じ件数ずつ配ります（アポ確率の高い順に折り返し・同じくらいなら接続率の高い順）。直近にかけた会社は配りません。配ったあと今日かけるリストを作り直します（管理者だけ）">${ASG_ICO}メンバーを選んで配る</button></span></div>
       <div class="bl-lgrid" data-mems>${oc ? '<div class="mc-note">読み込んでいます…</div>' : '<div class="mc-note">リストに「所有者」の列が無いので、メンバー別に分けられません。</div>'}</div>
       <details class="bl-more" data-more${moreOpen() ? " open" : ""}><summary>取り込み・統合リード・リード温度を見る</summary>
       ${tierH("", "生リード", "")}
@@ -669,6 +669,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   全部抜く・メンバーを選んで配る（2026-12-08 福井さん）。どちらも下見 → 確認 → 確定。管理者だけ
     const swa = root.querySelector("[data-sweep-all]"), dsh = root.querySelector("[data-deal-pick]");
     if (swa && seizeAdmin) { swa.hidden = false; swa.onclick = () => seizeSheet({ all: true, wide: true }, () => { if (root.isConnected && mode === "home") home(root); }); }
+    //   条件外を抜く（2026-12-11 福井さん「新卒媒体掲載・従業員数100名以上・直近1か月で断られた企業を除くを、エビデンス込みで必須に」→「条件に合わない会社を抜いて配り直す」）
+    const msa = root.querySelector("[data-must-all]");
+    if (msa && seizeAdmin) { msa.hidden = false; msa.onclick = () => seizeSheet({ all: true, must: true }, () => { if (root.isConnected && mode === "home") home(root); }); }
     if (dsh && seizeAdmin) { dsh.hidden = false; dsh.onclick = () => {
       if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
       window.mcFlow.assign({ stage: 4 }, () => { if (root.isConnected && mode === "home") home(root); }, { choose: true }); }; }
@@ -870,13 +873,14 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   //   管理者だけ。下見（件数・内訳・数社の見本）→ 窓の中の確認 → 確定、の順にしか外さない（ブラウザの確認の窓は使わない）。
   //   戻すのも同じ窓から（戻す下見 → 確認 → 戻す）。tg＝{ member: 名前 } か { all: true }。after＝外した・戻したあとに画面を描き直す
   function seizeSheet(tg, after) {
-    const wide = !!tg.wide;   // 全部抜く（ナーチャリング・追いかけ以外。かけられる会社も抜く）
-    const who = tg.all ? "メンバー別の全員" : `${tg.member} さん`, qs = (tg.all ? "all=1" : `member=${encodeURIComponent(tg.member)}`) + (wide ? "&wide=1" : ""), body0 = { ...(tg.all ? { all: true } : { member: tg.member }), ...(wide ? { wide: true } : {}) };
-    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の${wide ? "全部抜く（ナーチャリング・追いかけ以外）" : "没収（残りの架け先でない会社）"}</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
+    const must = !!tg.must;   // 条件外を抜く（必須の証拠がそろわない会社。かけられる会社でも抜く。2026-12-11）
+    const wide = !!tg.wide || must;   // 全部抜く（ナーチャリング・追いかけ以外。かけられる会社も抜く）。must も「今日の分に入っているだけの会社は抜く」は同じ
+    const who = tg.all ? "メンバー別の全員" : `${tg.member} さん`, qs = (tg.all ? "all=1" : `member=${encodeURIComponent(tg.member)}`) + (must ? "&must=1" : wide ? "&wide=1" : ""), body0 = { ...(tg.all ? { all: true } : { member: tg.member }), ...(must ? { must: true } : wide ? { wide: true } : {}) };
+    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の${must ? "条件外を抜く（新卒媒体・従業員100名以上・30日のお断り）" : wide ? "全部抜く（ナーチャリング・追いかけ以外）" : "没収（残りの架け先でない会社）"}</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
     const box = sh.querySelector("[data-sz]"), nn = (x) => Number(x || 0).toLocaleString();
     const post = (b) => api("/api/mccall/seize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body0, ...b, confirm: true }) });
     const btns = (l, r) => `<div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap"><span>${l || ""}</span><span style="display:flex;gap:8px">${r}</span></div>`;
-    const WHY = { rej: "お断り", sf: "SF でアーカイブ／リサイクル", apo: "アポ済み", can: "かけられる" };
+    const WHY = { rej: "お断り", sf: "SF でアーカイブ／リサイクル", apo: "アポ済み", can: "かけられる", must: "必須の証拠なし" };
     const err = (e) => `<p class="mc-note" style="color:#B4441F">できませんでした：${esc(e.message)}　少し待ってから、もう一度開いてください。</p>`;
     const preview = async () => {
       box.innerHTML = '<p class="mc-note">数えています…</p>';
@@ -886,11 +890,12 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
       const ppl = tg.all ? (d.people || []).filter((x) => (wide ? x.call : x.cant)) : [];
       const smp = tg.all ? [] : d.sample || [];
       box.innerHTML = `<p class="mc-note" style="line-height:1.9">かけるリスト <b>${nn(d.call)}</b>件 ＝ 残りの架け先 <b>${nn(d.can)}</b>件 ＋ かけられない <b>${nn(d.cant)}</b>件（アポ済み ${nn(w.apo)}・お断り ${nn(w.rej)}・SF でアーカイブ／リサイクル ${nn(w.sf)}）</p>
-        <p class="mc-note" style="line-height:1.9">${wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。`
+        <p class="mc-note" style="line-height:1.9">${must ? `かけるリスト ${nn(d.call)}件のうち、必須の証拠がそろわない <b style="color:#9A3412">${nn(d.n)}件</b>（新卒媒体の掲載の証拠なし ${nn((d.mustWhy || {}).evGrad)}・従業員100名以上の証拠なし ${nn((d.mustWhy || {}).evEmp)}・直近30日にコールで断られた ${nn((d.mustWhy || {}).rej30)}。1社で重なることがあります）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。抜いたあとは「かけるの状態」の「全員の今日の分をそろえる」で、条件に合う会社を全員に同じ件数ずつ配り直します。<br><a href="/api/mccall/must?csv=1" download style="color:#0d5b47;font-weight:700">今日の分の証拠の一覧（CSV：会社ごとの新卒媒体と URL・従業員数と出どころ・30日の断り）</a>`
+          : wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。今日の分に入っていてまだかけていない会社も外すので、外した人の今日の分は作り直しになります。`
           : `かけられない ${nn(d.cant)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。`}<br>
           外さない会社：アポを取った会社 ${nn(k.apo)}・${wide ? "今日かけた会社" : "今日の分に入っている／今日かけた会社"} ${nn(k.today)}・追いかけ（次回アクション・掛け直しの予定あり）${nn(k.follow)}・ナーチャリング ${nn(k.nurture)}${k.other ? `・数えている間に変わった会社 ${nn(k.other)}` : ""}</p>
         ${ppl.length ? `<div class="mc-note" style="line-height:1.8;max-height:180px;overflow:auto;border:1px solid #E3EEEF;border-radius:10px;padding:6px 10px">${ppl.map((x) => `<div style="display:flex;justify-content:space-between;gap:10px"><span>${esc(x.name)}</span><span>${wide ? `かけるリスト ${nn(x.call)}件` : `かけられない ${nn(x.cant)}件`} → 外す <b>${nn(x.n)}</b>件</span></div>`).join("")}</div>` : ""}
-        ${smp.length ? `<p class="mc-note" style="line-height:1.8">外す会社の例：${smp.map((x) => `${esc(x.co || "（会社名なし）")}（${WHY[x.why] || ""}${x.other ? "・ほかのリスト" : ""}）`).join("、")}${d.n > smp.length ? ` ほか ${nn(d.n - smp.length)}件` : ""}</p>` : ""}
+        ${smp.length ? `<p class="mc-note" style="line-height:1.8">外す会社の例：${smp.map((x) => `${esc(x.co || "（会社名なし）")}（${x.mw ? esc(x.mw) : WHY[x.why] || ""}${x.other ? "・ほかのリスト" : ""}）`).join("、")}${d.n > smp.length ? ` ほか ${nn(d.n - smp.length)}件` : ""}</p>` : ""}
         <p class="mc-note" style="line-height:1.8">外すのは担当だけです。リード・架電の記録は消えません。あとから「戻す」で元の担当（渡した印・配った印も）に戻せます。ただし、外したあとにほかの人に配られた会社は戻りません。</p>
         ${btns(`<button type="button" class="mt-btn ghost" data-szundo>前に没収した会社を戻す…</button>`, `<button type="button" class="mt-btn ghost" data-szno>やめる</button><button type="button" class="mt-btn" data-szgo ${d.n ? "" : "disabled"} style="background:#B4441F">${d.n ? `${nn(d.n)}件を${wide ? "抜く" : "没収する"}…` : "没収する会社はありません"}</button>`)}<div data-szc></div>`;
       box.querySelector("[data-szno]").onclick = closeSheet;

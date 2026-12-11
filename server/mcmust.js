@@ -1,0 +1,172 @@
+// かけるリストの「必須の条件」（証拠がそろった会社だけ配る）（2026-12-11 福井さん）
+//
+// 福井さん「かけるリストをリストの均等化と接続率・アポ率の最大化を、新卒媒体掲載・従業員数100名以上・直近1か月でコールで断られた企業を除くを
+//   エビデンス込みで必須項目として配ってください」。
+//
+// なぜ作ったか：
+//   今までの条件は「分からない会社は外さない」決まりだったので、新卒媒体に載っているか・従業員が100名以上かが分からない会社も配っていた。
+//   福井さんが「証拠が無い会社は外す」を選んだので、ここでは「証拠（どこで確かめたか）がある会社だけ通す」。
+//   ・新卒媒体の掲載：新卒媒体の一覧と突き合わせて載っていた（mc_call_leads.newgrad の st＝有。媒体名と URL が証拠）か、
+//     マイナビの調べで掲載あり（mc_mynavi の status＝listed。マイナビのページの URL が証拠）
+//   ・従業員数100名以上：リスト管理の行の従業員数（BALES・CSV・SF）→ 夜の調べ（mc_size。出どころと URL が証拠）→ 企業調査、の順で
+//     はじめに数が読めたもので見る（今日の分の「従業員99名以下を外す」と同じ順）。「100〜299人」のような幅は下の数で見る
+//   ・直近30日のお断り：MOCHICALL の架電記録（担当者のお断り・受付での断り）と、BALES の最終架電結果「お断り」＋最終架電日。
+//     お断りの今の条件（期間なしのお断り・180日・90日）は福井さんが「今のまま」を選んだのでそのまま。ここは「検討時期の例外などで
+//     すり抜けても、30日以内に断られた会社は必ず外す」ための、もう1つの止め
+//
+// 使うところ：今日の分の補充と手持ち（db.js mcTodayHold）・選んで配る（mcflow.js preview）・かけるリストの段（mcflow.js flowRun）・
+//   条件に合わない持ちを抜く（db.js mcBalesSeize の must）・証拠の一覧（GET /api/mccall/must）。
+// どれを見るかは「条件を直す」のかけるリストの条件（mc_flow_cfg の call.evGrad・evEmp・rej30）で選ぶ。既定は全部オン。
+//   全部止めて前の作りに戻すときは環境変数 MC_MUST_OFF=1。
+// このファイルは db.js を読み込まない（db.js からも借りるので、読み込み合いにしないため）。DB のつなぎは呼ぶ側が渡す。
+// AI・有料の API は使わない（もう入っている調べの結果を読むだけ）。
+
+export const MUST_EMP = 100;        // 従業員数の下限
+export const MUST_REJ_DAYS = 30;    // 断られてからこの日数のあいだは外す
+// 条件の印（かけるリストの条件 CALL_RULES の k と同じ）と、外した理由の名前（画面・報告に出す）
+export const MUST_WHY = {
+  rej30: `直近${MUST_REJ_DAYS}日にコールで断られた`,
+  evGrad: "新卒媒体の掲載の証拠が無い",
+  evEmp: `従業員${MUST_EMP}名以上の証拠が無い`,
+};
+export const MUST_KEYS = Object.keys(MUST_WHY);
+
+// 従業員数の文字から「少なくとも何人か」を読む。lo＝下の数（「100〜299人」なら100）、hi＝「〜99人」「100人未満」のように上だけ分かる数。
+//   読めなければ null（分からない）。mccuts.js icpVerdict の empOk と同じ読み方
+export function empRead(v) {
+  const t = String(v == null ? "" : v).normalize("NFKC").replace(/[〜~]/g, "～").replace(/[,，]/g, "").trim();
+  if (!t || /不明|^-+$/.test(t)) return null;
+  const lo = t.match(/^(\d{1,7})/); if (lo) return { lo: Number(lo[1]) };
+  const up = t.match(/～\s*(\d{1,7})\s*人?/) || t.match(/(\d{1,7})\s*人?\s*未満/); if (up) return { hi: Number(up[1]) };
+  return null;
+}
+
+const SRC_NAME = { bales: "BALES の従業員数", csv: "取り込んだ CSV の従業員数", sf: "SF の従業員数" };
+
+// 1行ぶんの判定（DB を使わない。試験で決まりだけを確かめられるように）。
+//   r＝下の mustCheck の SQL の1行。on＝{ rej30, evGrad, evEmp } のどれを見るか。now＝いまの時刻（ミリ秒）
+//   戻り値：{ ok, flags: 外れた条件の印, why: はじめの理由の名前, ev: 証拠, keep: 抜かない会社か（今日かけた・人が決めた掛け直し） }
+export function mustJudge(r = {}, on = { rej30: true, evGrad: true, evEmp: true }, now = Date.now()) {
+  const ev = { grad: null, emp: null, rej: null }, flags = [];
+  // 直近30日のお断り
+  const since = now - MUST_REJ_DAYS * 86400e3;
+  const ja = r.rej_at ? new Date(r.rej_at).getTime() : NaN;
+  if (Number.isFinite(ja) && ja >= since) ev.rej = { at: new Date(ja).toISOString(), how: r.rej_kind === "blocked" ? "受付での断り（MOCHICALL）" : "担当者のお断り（MOCHICALL）", by: r.rej_by || "" };
+  const bl = Date.parse(r.lc || "");
+  if (!ev.rej && /お断り/.test(String(r.cr || "")) && Number.isFinite(bl) && bl >= since) ev.rej = { at: new Date(bl).toISOString(), how: `${String(r.cr).slice(0, 30)}（BALES）`, by: "" };
+  if (on.rej30 && ev.rej) flags.push("rej30");
+  // 新卒媒体の掲載
+  const ng = r.ng && typeof r.ng === "object" ? r.ng : null;
+  if (ng && ng.st === "有") {
+    const media = (Array.isArray(ng.media) ? ng.media : []).filter((m) => m && (m.name || m.id)).slice(0, 5)
+      .map((m) => ({ name: String(m.name || m.id).slice(0, 40), url: /^https?:\/\//.test(String(m.url || "")) ? String(m.url).slice(0, 400) : "" }));
+    ev.grad = { how: "新卒媒体の掲載企業の一覧", media: media.length ? media : [{ name: "新卒媒体", url: "" }] };
+  } else if (r.mn_st === "listed") {
+    ev.grad = { how: "マイナビの調べ", media: [{ name: "マイナビ", url: /^https?:\/\//.test(String(r.mn_url || "")) ? String(r.mn_url).slice(0, 400) : "" }] };
+  }
+  if (on.evGrad && !ev.grad) flags.push("evGrad");
+  // 従業員数（はじめに数が読めたもので見る）
+  const cand = [
+    { v: r.emp_b, src: SRC_NAME[r.lsrc] || SRC_NAME.bales, url: "" },
+    { v: r.emp_s != null ? String(r.emp_s) : r.emp_st, src: r.emp_src ? `夜の調べ（${String(r.emp_src).slice(0, 40)}）` : "夜の調べ", url: r.emp_url || "" },
+    { v: r.emp_r, src: r.emp_rby ? `企業調査（${String(r.emp_rby).slice(0, 40)}）` : "企業調査", url: r.emp_rurl || "" },
+  ];
+  for (const c of cand) {
+    const e = empRead(c.v); if (!e) continue;
+    ev.emp = { text: String(c.v).slice(0, 40), n: e.lo != null ? e.lo : null, src: c.src, url: /^https?:\/\//.test(String(c.url)) ? String(c.url).slice(0, 400) : "", ok: e.lo != null && e.lo >= MUST_EMP };
+    break;
+  }
+  if (on.evEmp && !(ev.emp && ev.emp.ok)) flags.push("evEmp");
+  return { ok: !flags.length, flags, why: flags.length ? MUST_WHY[flags[0]] : "", ev, keep: !!(r.today || r.promise), cn: String(r.cn || "").slice(0, 80) };
+}
+
+// どの条件を見るか（「条件を直す」の設定から。読めなければ全部オン＝決まりを守る側に倒す）。1分覚える
+let _on = null;
+export async function mustOn(pool, { force = false } = {}) {
+  if (process.env.MC_MUST_OFF === "1") return null;
+  if (!force && _on && Date.now() - _on.at < 60e3) return _on.v;
+  let v = { rej30: true, evGrad: true, evEmp: true };
+  try {
+    const r = (await pool.query(`SELECT cfg->'call' AS c FROM mc_flow_cfg WHERE id = 1`)).rows[0];
+    const c = r && r.c && typeof r.c === "object" ? r.c : {};
+    v = Object.fromEntries(MUST_KEYS.map((k) => [k, k in c ? !!c[k] : true]));
+  } catch { /* 表がまだ無い（流れを一度も開いていない）ときは既定のまま */ }
+  if (!MUST_KEYS.some((k) => v[k])) v = null;   // 全部オフ＝見ない
+  _on = { at: Date.now(), v };
+  return v;
+}
+export const mustOnReset = () => { _on = null; };
+
+// 表があるか（夜の調べ・マイナビ・架電記録の表は、ほかの処理が作る。まだ無い環境でも判定は動くように）
+const _has = new Map();
+async function hasTable(pool, t) {
+  if (_has.has(t)) return _has.get(t);
+  const ok = !!(await pool.query(`SELECT to_regclass($1) AS r`, [t]).catch(() => ({ rows: [{}] }))).rows[0].r;
+  if (ok) _has.set(t, true);   // 無いときは覚えない（あとで作られることがある）
+  return ok;
+}
+
+// 同じ会社を短い間に何度も読まない（今日の分は人ごとに作るので、同じ候補を人数ぶん読むことになる）。2分覚える
+const MEMO_MS = 120e3, _memo = new Map();
+// pairs＝[{ l: list_key, k: row_key, ck: 会社の鍵（分かれば）}]。戻り値：Map(`${l}|${k}` → mustJudge の結果)。
+//   読めなかったときは null（呼ぶ側で「配らない・抜かない」に倒す）。on を省くと設定から読む（全部オフなら空の Map＝何も外さない）
+export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(), humanWhy = "" } = {}) {
+  const out = new Map();
+  if (process.env.MC_MUST_OFF === "1") return out;
+  const use = on === undefined ? await mustOn(pool) : on;
+  if (!use || !pairs || !pairs.length) return out;
+  const tag = MUST_KEYS.map((k) => (use[k] ? 1 : 0)).join("");
+  const need = [];
+  for (const p of pairs) {
+    const id = `${p.l}|${p.k}`, m = _memo.get(id);
+    if (m && now - m.at < MEMO_MS && m.tag === tag) out.set(id, m.v); else need.push(p);
+  }
+  if (_memo.size > 200000) _memo.clear();
+  if (!need.length) return out;
+  try {
+    const [hasSize, hasMn, hasLog] = [await hasTable(pool, "mc_size"), await hasTable(pool, "mc_mynavi"), await hasTable(pool, "mc_call_logs")];
+    const CK = `COALESCE(NULLIF(c.seg->>'ckey',''), NULLIF(u.ck,''))`;
+    const sql = `SELECT u.a AS l, u.b AS k, l.src AS lsrc,
+        COALESCE(NULLIF(r.data->>'numberOfEmployees',''), NULLIF(r.data->>'従業員数',''), NULLIF(r.data->>'NumberOfEmployees','')) AS emp_b,
+        c.research->>'employees' AS emp_r, c.research->>'empBy' AS emp_rby, c.research->>'empUrl' AS emp_rurl, c.newgrad AS ng,
+        ${hasSize ? "s.emp AS emp_s, s.emp_text AS emp_st, s.emp_src, s.emp_url" : "NULL::int AS emp_s, NULL AS emp_st, NULL AS emp_src, NULL AS emp_url"},
+        ${hasMn ? "y.data->>'status' AS mn_st, y.data->>'url' AS mn_url" : "NULL AS mn_st, NULL AS mn_url"},
+        ${hasLog ? "j.created_at AS rej_at, j.outcome AS rej_kind, j.caller AS rej_by" : "CASE WHEN $4::int > 0 THEN NULL::timestamptz END AS rej_at, NULL AS rej_kind, NULL AS rej_by"},
+        r.data->>'callResult' AS cr, r.data->>'lastCalledAt' AS lc, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社名') AS cn,
+        (left(COALESCE(r.data->>'lastCalledAt',''), 10) = to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD')
+          OR c.last_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo') AS today,
+        (c.id IS NOT NULL AND NOT COALESCE(c.done, false) AND c.next_at IS NOT NULL AND $5 <> '' AND c.next_why = $5) AS promise
+      FROM unnest($1::text[], $2::text[], $3::text[]) AS u(a, b, ck)
+      JOIN mochica_bales_lists l ON l.list_key = u.a
+      JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b AND r.run_at = l.run_at
+      LEFT JOIN LATERAL (SELECT c0.id, c0.dup_of FROM mc_call_leads c0 WHERE c0.src = 'bales' AND c0.src_key = u.a || '|' || u.b
+        ORDER BY (c0.dup_of IS NULL) DESC, c0.id DESC LIMIT 1) c0 ON true
+      LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)
+      ${hasSize ? `LEFT JOIN mc_size s ON s.ckey = ${CK}` : ""}
+      ${hasMn ? `LEFT JOIN mc_mynavi y ON y.ckey = ${CK}` : ""}
+      ${hasLog ? `LEFT JOIN LATERAL (SELECT g.created_at, g.outcome, g.caller FROM mc_call_logs g
+        WHERE g.lead_id IN (c0.id, c.id) AND NOT g.undone AND g.outcome IN ('reject', 'blocked') AND g.created_at >= now() - ($4::int * interval '1 day')
+        ORDER BY g.created_at DESC LIMIT 1) j ON true` : ""}`;
+    for (let i = 0; i < need.length; i += 4000) {
+      const ch = need.slice(i, i + 4000);
+      const rows = (await pool.query(sql, [ch.map((p) => String(p.l)), ch.map((p) => String(p.k)), ch.map((p) => String(p.ck || "")), MUST_REJ_DAYS, String(humanWhy || "")])).rows;
+      for (const r of rows) {
+        const id = `${r.l}|${r.k}`, v = mustJudge(r, use, now);
+        out.set(id, v); _memo.set(id, { at: now, tag, v });
+      }
+    }
+  } catch (e) {
+    console.warn("[mcmust] 必須の条件（新卒媒体・従業員数・30日のお断り）を確かめられませんでした", e.message);
+    return null;
+  }
+  return out;
+}
+export const mustMemoClear = () => _memo.clear();
+
+// 証拠を1行の文にする（CSV・画面の一覧に出す）
+export function evText(ev = {}) {
+  const g = ev.grad ? ev.grad.media.map((m) => `${m.name}${m.url ? ` ${m.url}` : ""}`).join(" ／ ") : "証拠なし";
+  const e = ev.emp ? `${ev.emp.text}（${ev.emp.src}${ev.emp.url ? ` ${ev.emp.url}` : ""}）` : "証拠なし";
+  const r = ev.rej ? `${ev.rej.at.slice(0, 10)} ${ev.rej.how}` : `直近${MUST_REJ_DAYS}日の断りなし`;
+  return { grad: g, emp: e, rej: r };
+}

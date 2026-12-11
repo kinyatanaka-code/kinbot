@@ -96,6 +96,11 @@ export const CALL_RULES = [
   //   2026-12-09（上の hiresMin と同じ統合）：最後にかけてから kp.recentDays 日たっていない会社。検討時期が今月〜kp.whenM か月後の会社は外さない（取りこぼさない）。
   //   一度もかけていない会社は外さない。最終架電は MOCHICALL と BALES の新しいほう（アポ獲得条件の days_since_call と同じ）
   { k: "recent", label: "最近かけた（日数と検討時期の例外は下の欄）" },
+  //   2026-12-11 福井さん「新卒媒体掲載・従業員数100名以上・直近1か月でコールで断られた企業を除くを、エビデンス込みで必須項目として配って」。
+  //   証拠（媒体の URL・従業員数の出どころ・断った日）がそろわない会社は外す（福井さんが「証拠が無い会社は外す」を選んだ）。判定は server/mcmust.js
+  { k: "rej30", label: "直近30日にコールで断られた（担当者・受付。検討時期の例外でも外す）" },
+  { k: "evGrad", label: "新卒媒体の掲載の証拠が無い（必須）" },
+  { k: "evEmp", label: "従業員100名以上の証拠が無い（必須）" },
 ];
 // 前の段2「MQL」の条件（2026-11-30 から架けるリストの条件の一部。管理者が選べる）。
 //   アプローチ禁止の2つだけは外せない（lock）：かけてはいけない相手にかけると、会社としての約束を破るため
@@ -110,7 +115,7 @@ export const KAKE_RULES = [
   ...CALL_RULES.map((r) => ({ ...r, g: "call" })),
   ...OUT_RULES.map((r) => ({ ...r, g: "out" })),
 ];
-export const KAKE_GROUPS = { mql: "かけてはいけない・かけても無駄（前の MQL）", call: "今は外す（前のかけられる）", out: "売れる形でない（前の ICP 該当。分からない会社は外さない）" };
+export const KAKE_GROUPS = { mql: "かけてはいけない・かけても無駄（前の MQL）", call: "今は外す（前のかけられる）・必須の証拠", out: "売れる形でない（前の ICP 該当。分からない会社は外さない）" };
 export const ATTR_LABEL = { hires: "採用人数", needs: "採用区分", emp: "従業員数", industry: "業界", source: "リード元", mynavi: "マイナビ掲載", ma: "MA スコア" };
 //   値の候補（画面の選ぶ欄）。source・industry は自由に書ける（含む）
 export const ATTR_VALUES = { hires: HIRE_BANDS, needs: ["新卒", "高卒"], emp: EMP_BANDS, mynavi: ["掲載あり"], ma: ["50以上", "1〜49"] };
@@ -127,7 +132,7 @@ AND (
 )`;
 export const ICP_DEFAULT = Object.freeze({
   mql: Object.fromEntries(MQL_RULES.map((r) => [r.k, true])),
-  call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true, recent: true },
+  call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true, hiresMin: true, noShinsotsu: true },
   //   架けるリストの数の条件（2026-12-09）：recentDays＝最近かけたとみなす日数・whenM＝検討時期が今月〜何か月後なら外さない（-1＝例外なし）・hires＝採用目標の下限
   kp: { recentDays: 180, whenM: 1, hires: 6 },

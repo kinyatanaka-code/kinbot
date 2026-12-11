@@ -22,6 +22,9 @@ import { assignedName, resolveOwner } from "./mcmodel_owner.js";
 import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
+import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証拠（2026-12-11）
+//   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
+const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
 import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
@@ -65,7 +68,8 @@ const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }
 // 架けるリストの条件（前の MQL 8つ・かけられる6つ）に当たるかの印は全部付けておき、どれで外すかは設定（cfg.mql・cfg.call）で決める
 //   （mcicp.js preApply）。こうすると、管理者が条件を変えたときも DB を読み直さずにその場で数え直せる。
 //   MQL の8つ（2026-11-30 福井さん）：kinbot の名簿のアプローチ禁止・MOCHICA ユーザー＋ mcmql.js の6つ（SF のアプローチ禁止・番号3つ・商談中の会社・ゼロ帯のリード元）
-function preOf(r, mq, mc) {
+//   mu＝必須の証拠（server/mcmust.js mustCheck の1件。2026-12-11）。外れた条件の印（rej30・evGrad・evEmp）をほかの印と同じく付けておく
+function preOf(r, mq, mc, mu = null) {
   const flags = [];
   let other = "";
   if (r.ng) flags.push("ng");
@@ -78,6 +82,7 @@ function preOf(r, mq, mc) {
   if (r.arch || r.sfarch) flags.push("arch");
   if (r.eout) flags.push("eout");
   if (mc && mc.whold) flags.push("whold");
+  if (mu && Array.isArray(mu.flags)) flags.push(...mu.flags);
   return flags.length || other ? { flags, other } : null;
 }
 // 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段の中身はいまの設定から作る（管理者が直すと変わる）
@@ -88,7 +93,7 @@ function defsOf(cfg) {
   return [
     { no: 1, rules: [], data: "リスト管理の全取り込み（SF・BALES・CSV）。会社名の正規化と電話の末尾10けたで1社1件にまとめる" },
     { no: FLOW_KAKERU, rules: KAKE_RULES.filter(on).map((r) => r.label),
-      note: `${off.length ? `外していない条件：${off.map((r) => r.label).join("・")}。` : ""}売れる形かどうか（従業員・採用人数・採用区分・業界）が分からない会社はまだ外さない`,
+      note: `${off.length ? `外していない条件：${off.map((r) => r.label).join("・")}。` : ""}売れる形かどうか（従業員・採用人数・採用区分・業界）が分からない会社はまだ外さない。ただし必須の証拠（新卒媒体の掲載・従業員100名以上）がオンなら、証拠が無い会社は外す`,
       data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元／リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・MOCHICALL の終わった印・ヒアリングの検討時期／業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
     { no: 5, rules: [`ICP スコア${cfg.band.B}点未満`], note: `土台 ${cfg.base}点＋項目ごとの点（${cfg.w.length}行）。A＝${cfg.band.A}点〜・B＝${cfg.band.B}点〜・C＝${cfg.band.C}点〜`,
       data: Object.values(ATTR_LABEL).join("・") + "（静的な属性だけ。時期とインテントは混ぜない）" },
@@ -154,10 +159,13 @@ export function flowRun(why = "", deps = {}) {
       const segs = rows.map((r) => { const d = r.d || {}, src = r.lsrc === "sf" ? "sf" : r.lsrc === "csv" ? "csv" : "bales";
         return segOf({ src, data: d, company: d.companyName || d["会社名"], phone: d.companyTel1 || d["電話"], person: d.targetName || d["担当者"], sfLead: r.sl, hotD: r.hot_d }); });
       const ck = [...new Set(segs.map((s) => s.ckey).filter(Boolean))];
+      //   必須の証拠（新卒媒体・従業員100名以上・30日のお断り）。条件のオン・オフに関係なく全部の印を付ける（条件を直したときに読み直さずに数え直すため）。
+      //   読めなければ印を付けない（流れの数は目安。配るところ＝今日の分・選んで配るでは、読めなければ配らない）
+      const mu = (await mustCheck(P(), rows.map((r, i) => ({ l: r.list_key, k: r.row_key, ck: segs[i].ckey || "" })), { on: MUST_ALL, now, humanWhy: WHY_HUMAN })) || new Map();
       const mn = new Map(ck.length ? (await P().query(`SELECT ckey, data->>'status' AS st, data->>'plannedHires' AS ph FROM mc_mynavi WHERE ckey = ANY($1::text[])`, [ck]).catch(() => ({ rows: [] }))).rows.map((x) => [x.ckey, x]) : []);
       rows.forEach((r, i) => {
         const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {};
-        const pre = preOf(r, mq.get(k), m);
+        const pre = preOf(r, mq.get(k), m, mu.get(k));
         const tg = parseInt(String(h.target || "").replace(/[^0-9]/g, ""), 10);
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: tg > 0 ? tg : firstNum(m && m.rhc) || firstNum(y && y.ph) || firstNum(d["採用人数"]),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
@@ -359,6 +367,12 @@ export function allocRules(cfg) {
   if (on("out", "hiresMin")) key.push({ k: "hires", t: `採用目標${kp.hires}名以上`, d: "はっきり少ない会社だけ外します。分からない会社は入ります" });
   if (on("call", "eout")) key.push({ k: "emp", t: "従業員100名以上", d: "リスト管理の従業員数で99人以下の会社を外します" });
   if (on("out", "noShinsotsu")) key.push({ k: "newgrad", t: "新卒採用あり", d: "高卒だけ・中途だけと分かっている会社を外します。分からない会社は入ります" });
+  //   必須の証拠（2026-12-11 福井さん。server/mcmust.js）：分からない会社も外す
+  if (process.env.MC_MUST_OFF !== "1") {
+    if (on("call", "evGrad")) key.push({ k: "evGrad", t: "新卒媒体に掲載（証拠あり・必須）", d: "新卒媒体の掲載企業の一覧かマイナビの調べで、掲載が確かめられた会社だけ入ります（媒体の URL が証拠）" });
+    if (on("call", "evEmp")) key.push({ k: "evEmp", t: "従業員100名以上（証拠あり・必須）", d: "リスト管理の従業員数・夜の調べ（gBizINFO・公式サイトなど）・企業調査のどれかで100名以上と確かめられた会社だけ入ります" });
+    if (on("call", "rej30")) key.push({ k: "rej30", t: "直近30日に断られていない", d: "MOCHICALL の架電記録（担当者のお断り・受付での断り）と BALES の最終架電結果で、30日以内に断られた会社を外します" });
+  }
   key.push({ k: "free", t: "だれの持ちでもない会社を配る", d: "ほかの人の担当・BALES の所有者がほかの人の会社は配りません" });
   const lab = (r) => (r.k === "recent" ? `最終架電から${kp.recentDays}日以内${WHEN_TXT(kp.whenM) ? `（検討時期が${WHEN_TXT(kp.whenM)}は除く）` : ""}` : r.k === "hiresMin" ? `採用目標${kp.hires}名未満` : r.label);
   const groups = Object.entries(KAKE_GROUPS).map(([g, label]) => ({ g, label,
@@ -430,6 +444,7 @@ export function registerMcFlow(app, deps) {
     await P().query(`INSERT INTO mc_flow_cfg (id, cfg, prev, by_user, at) VALUES (1, $1, $2, $3, now()) ON CONFLICT (id) DO UPDATE SET prev = mc_flow_cfg.cfg, cfg = EXCLUDED.cfg, by_user = EXCLUDED.by_user, at = now()`,
       [JSON.stringify(cfg), JSON.stringify(cur.cfg), me(req)]);
     await loadCfg(true);
+    mustOnReset();   // 必須の証拠のオン・オフを、今日の分の補充にもすぐ効かせる（server/mcmust.js は1分覚えている）
     console.log(`[mc-flow] 流れの設定を保存しました by ${me(req)}`);
     if (_snap) _snap = { ..._snap, items: restage(_snap.items, cfg, compileCond(cfg.cond).fn), cfgErr: "" };
     flowRun("設定を保存したとき", deps).catch((e) => console.warn("[mc-flow] 保存のあとの数え直しに失敗しました", e.message));
@@ -479,6 +494,14 @@ export function registerMcFlow(app, deps) {
       const ic = await import("./mccuts.js").then((m) => m.icpVerdict(free.map((x) => [x.l, x.k]), A.hires, A.emp, A.newgrad)).catch(() => new Map());
       skip.icp = 0; skip.icpUnk = 0;
       for (let i = free.length - 1; i >= 0; i--) { const v = ic.get(`${free[i].l}\t${free[i].k}`); if (v === "ng") { free.splice(i, 1); skip.icp++; } else if (v === "unk" || v == null) skip.icpUnk++; }
+    }
+    //   必須の証拠（2026-12-11 福井さん。server/mcmust.js）：配る直前に今のデータで見直す（流れの数え直しは数時間前のことがあるため）。
+    //   証拠がそろわない会社は配らない。読めなかったときは1件も配らない（必須の条件なので、確かめられないまま配らない）
+    if (free.length && (await mustOn(P()))) {
+      const mu = await mustCheck(P(), free.map((x) => ({ l: x.l, k: x.k })), { humanWhy: WHY_HUMAN });
+      skip.must = 0;
+      if (!mu) { skip.must = free.length; skip.mustErr = 1; free.length = 0; }
+      else for (let i = free.length - 1; i >= 0; i--) { const v = mu.get(`${free[i].l}|${free[i].k}`); if (!v || !v.ok) { free.splice(i, 1); skip.must++; } }
     }
     //   BALES の所有者（会社・SF リードで見る）がほかの人なら、その人には配らない。所有者が本人なら本人だけに配る
     const ownerOk = (r, p) => !mcOwnedByOther(idx, p.owner, { src: "bales", src_key: `${r.l}|${r.k}`, company: r.cn, sf_lead_id: r.lid });
