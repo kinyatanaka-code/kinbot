@@ -1153,10 +1153,10 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 
 /* 管理者「かける」の状態：今日の分の内訳の帯（リードソース別・2026-12-07 福井さん）。色は人をまたいで同じにして見比べられるようにする */
 .mcc-srccell{min-width:180px;width:34%;}
-.mcc-srcband{display:flex;gap:2px;height:20px;border-radius:10px;overflow:hidden;background:var(--c-line);}
+.mcc-srcband{display:flex;gap:2px;height:20px;border-radius:10px;overflow:hidden;background:var(--c-line,#D9ECEE);}
 .mcc-srcband span{display:flex;align-items:center;justify-content:center;min-width:3px;color:#fff;font-size:11px;line-height:1;cursor:default;}
 .mcc-srcband span b{font-weight:800;font-variant-numeric:tabular-nums;text-shadow:0 0 2px rgba(0,0,0,.35);}
-.mcc-srcleg{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 2px;font-size:12px;color:var(--c-ink,#0F3D44);}
+.mcc-srcleg{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 2px;font-size:12px;color:var(--c-ink,#12292C);}
 .mcc-srcleg span{display:inline-flex;align-items:center;gap:5px;}
 .mcc-srcleg i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none;}
 .mcc-srcleg small{color:var(--c-muted);font-weight:600;font-variant-numeric:tabular-nums;}
@@ -1185,3 +1185,9 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-focus-add{display:flex;justify-content:flex-end;margin:0 0 4px;}
 .mcc-focus-add .mcc-focus-pen{width:auto;height:24px;border-radius:12px;padding:0 10px 0 6px;gap:4px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:700;color:#1d9e75;}
 .mcc-focus-add .mcc-focus-pen svg{width:14px;height:14px;}
+.mcc-srcleg small{color:var(--c-muted,#5C7377);font-weight:600;font-variant-numeric:tabular-nums;}
+/* SHOWIN のメンバー別の画面：その人の今日の分の内訳（帯とソースごとの件数・％）。管理者の表と同じ色 */
+.mcc-srcmem{display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px 14px;border:1px solid #D9ECEE;border-radius:14px;background:#fff;}
+.mcc-srcmem>b{font-size:13px;color:#12292C;margin-right:8px;} .mcc-srcmem>small{font-size:12px;color:#5C7377;font-weight:600;}
+.mcc-srcmem .mcc-srcband{margin-top:8px;height:24px;border-radius:12px;} .mcc-srcmem .mcc-srcband span{font-size:12px;}
+.mcc-srcmem:empty{display:none;}
