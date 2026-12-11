@@ -676,7 +676,8 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     //   その日初めてだと1人ずつリストを作るので、一度に全員分を頼まず1人ずつ順に読む（サーバーを詰まらせないため）
     (async () => { for (const el of box.querySelectorAll("[data-td]")) { if (!el.isConnected) return; const nm = el.dataset.td;
       try { const t = await api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/today?col=${encodeURIComponent(oc)}&${nm ? `val=${encodeURIComponent(nm)}` : "blank=1"}`);
-        el.innerHTML = `今日かける見込みアポ率<em>${(Number(t.exp || 0) * 100).toFixed(1)}%</em><small>${Number(t.n || 0).toLocaleString()}件</small>`;
+        //   未割り振り（t.free）は「配れる会社」の見込み（2026-12-11 福井さん。メンバーと同じ決まりで、配れる会社を全部数えた平均）
+        el.innerHTML = `${t.free ? "配れる会社の見込みアポ率" : "今日かける見込みアポ率"}<em>${(Number(t.exp || 0) * 100).toFixed(1)}%</em><small>${Number(t.n || 0).toLocaleString()}件</small>`;
         //   リードソース別の内訳（2026-12-08 福井さん）：多い順に3つを並べ、全部は押す前の吹き出し（title）で見る。過去失注の件数も添える
         const sr = Array.isArray(t.srcs) ? t.srcs : [];
         if (sr.length) { const pl = sr.reduce((a, x) => a + Number(x.pl || 0), 0), all = sr.map((x) => `${x.s}：${x.n}件${x.pl ? `（過去失注 ${x.pl}）` : ""}`).join(" / ");
@@ -684,6 +685,10 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
         // 手持ちから作っているときは、手持ちの件数と種類ごとの内訳を出す（2026-11-26 福井さん。手持ちの上限は 2026-12-10 になくした）
         const c = Array.isArray(t.cats) ? t.cats : null;
         el.title = c ? `今日かけるリスト ${Number(t.n || 0)}件（ナーチャリング・ホット ${c[0]}・ウォーム ${c[1]}・コールド ${c[2]}）／手持ち ${Number(t.hold || 0)}件${t.refilled ? `（今日 ${t.refilled}件を未割り振り・SF リードから配った）` : ""}`
+          : t.free ? (() => { const o = t.free_out || {};
+            return `未割り振りのうち、毎朝の配りで配れる会社 ${Number(t.n || 0).toLocaleString()}件のアポ確率の平均です（メンバーの今日かけるリストと同じ決まりで数えています）。`
+              + `配れない会社は数えていません：BALES の所有者がいる ${Number(o.owned || 0).toLocaleString()}・MQL の外 ${Number(o.mql || 0).toLocaleString()}・従業員数 ${Number(o.emp || 0).toLocaleString()}・直近14日に動きがあった ${Number(o.recent || 0).toLocaleString()}・断られた／次にかける日が先／検討時期待ちなど ${Number(o.out || 0).toLocaleString()}。`
+              + `配れる会社は毎朝メンバーに配るので、朝のあとは少なくなります。15分ごとに数え直します`; })()
           : `今日かけるリスト ${Number(t.n || 0)}件（予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}）`;
         //   手持ちは「今日かけられない会社を除いた数」で出す（2026-12-07）。前の数え方の今日の分は hold_use が無いので hold のまま
         if (c) el.insertAdjacentHTML("beforeend", `<small class="bl-lc-hold">手持ち ${Number(t.hold_use != null ? t.hold_use : t.hold || 0).toLocaleString()}件</small>`);

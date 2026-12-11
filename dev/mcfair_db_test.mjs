@@ -144,6 +144,18 @@ const dealt = async (m, lk = LK) => (await q(`SELECT r.row_key AS k, r.apo_p AS 
   WHERE r.list_key = $1 AND r.assign_name = $2`, [lk, m])).rows;
 const stat = (rows) => ({ n: rows.length, p: rows.reduce((t, x) => t + Number(x.p), 0) });
 const gap = (v) => Math.max(...v) / Math.min(...v);
+//   未割り振りのカード（2026-12-11 福井さん「未割り振りの見込みアポが、配っているメンバーより大きいのはなぜ」→ メンバーと同じ決まりで数える）
+const blank = (lk = LK) => call(A, "GET", `/api/mochica/bales/lists/${enc(lk)}/today?col=operatorName&blank=1`);
+await t("未割り振りのカード（朝の前）：配れる会社を全部数えた平均（受付で断られた会社・所有者のいる会社は入れない・上位150件で切らない）・数えるだけで配らない", async () => {
+  const j = await blank();
+  assert.equal(j.free, true);
+  assert.equal(j.n, POOL, JSON.stringify(j.free_out));
+  let s = 0; for (let i = 1; i <= POOL; i++) s += P(i);
+  assert.ok(Math.abs(j.exp - s / POOL) < 1e-6, `平均 ${j.exp} ≠ ${s / POOL}（前は上位150件と受付で断られた会社の平均で高く出ていた）`);
+  assert.ok(j.free_out.out >= 30, `受付で断られた30件を外す ${JSON.stringify(j.free_out)}`);
+  const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'u%' AND COALESCE(assign_name,'') <> ''`, [LK])).rows[0].count;
+  assert.equal(n, 0, "数えるだけで配らない");
+});
 
 const got = {};
 await t("朝：3人が順に開くと、1人目は3人おき・2人目は2人おき・3人目は残りから取る", async () => {
@@ -157,6 +169,12 @@ await t("上限なし：配れる会社を全部、3人で同じ件数ずつ分�
   assert.ok(gap(s.map((x) => x.p)) < 1.01, `見込みアポの差が1%未満（${gap(s.map((x) => x.p)).toFixed(3)}倍）`);
   const left = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'u%' AND COALESCE(assign_name,'') = ''`, [LK])).rows[0].count;
   assert.equal(left, 0, "配れる会社は残らない");
+});
+await t("未割り振りのカード（朝のあと）：15分たつまでは前の数・たつと数え直して0件（配れる会社はもう配った）", async () => {
+  assert.equal((await blank()).n, POOL, "15分たっていないので前の数のまま");
+  await q(`UPDATE mochica_bales_today SET made_at = now() - interval '20 minutes' WHERE list_key=$1 AND owner_key='operatorName|' AND day=$2`, [LK, tday]);
+  const j = await blank();
+  assert.equal(j.n, 0, JSON.stringify(j.free_out)); assert.equal(j.exp, 0);
 });
 await t("受付で断られて30日以内の会社は、アポ確率が高くても配らない", async () => {
   const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'g%' AND COALESCE(assign_name,'') <> ''`, [LK])).rows[0].count;
@@ -268,6 +286,11 @@ await t(`重さ：配れる会社 ${SCALE.leads.toLocaleString()}件を5人で�
   await insRows(LK2, 1, SCALE.leads, { key: (i) => `w${String(i).padStart(5, "0")}`, pf: (i) => 0.05 * Math.exp(-i / 5000) });
   const P5 = PEOPLE.slice(3);   // 姓が同じだと同じ人の別の書き方とみなされるので、別の姓にする
   for (const m of P5) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}')`, [LK2, `operatorName|${m}`, yday]);
+  //   未割り振りのカード：配る前の3万件を数える（1回目は全部判定・2回目は覚えた分を読むだけ）
+  const b0 = Date.now(), jb = await blank(LK2), bms = Date.now() - b0, b1 = Date.now(); await blank(LK2); const bms2 = Date.now() - b1;
+  console.log(`    未割り振りのカード：配れる会社 ${jb.n.toLocaleString()}件を数える ${(bms / 1000).toFixed(1)}秒・2回目 ${(bms2 / 1000).toFixed(1)}秒`);
+  assert.equal(jb.n, SCALE.leads);
+  assert.ok(bms < 60000 && bms2 < 15000, "PGlite でも1回目60秒・2回目15秒以内");
   const ms = [];
   for (const m of P5) { const t0 = Date.now(); const j = await rebuild(m, LK2); ms.push(Date.now() - t0); assert.ok(j.refilled > 0); }
   const n = []; for (const m of P5) n.push((await dealt(m, LK2)).length);
