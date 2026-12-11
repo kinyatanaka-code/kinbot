@@ -84,6 +84,25 @@ export function kanjiName(name, sei = "") {
 }
 // 電話番号は数字とハイフンだけにする（署名に変な文字が入らないように）
 const telText = (t) => String(t || "").normalize("NFKC").replace(/[^\d-]/g, "").slice(0, 20);
+// メールアドレスからローマ字の名前（2026-12-03 福井さん「ローマ字はメールアドレスからの推定」）。
+//   社のアドレスは「名.姓@」（kazuya.kogasaka → Kazuya　Kogasaka）。署名の型は「名　姓」なので、そのままの順。
+//   「名.姓」の形でない（s_motozumi・murakami など）ときは作らない（間違ったローマ字を署名に出さないため）
+export function romajiFromEmail(email) {
+  const p = String(email || "").trim().toLowerCase().split("@")[0].split(/[._-]+/).filter(Boolean);
+  if (p.length !== 2 || !p.every((x) => /^[a-z]{2,}$/.test(x))) return "";
+  const cap = (x) => x[0].toUpperCase() + x.slice(1);
+  return `${cap(p[0])}　${cap(p[1])}`;
+}
+// Zoom の番号（+81… や数字だけ）を、署名に書く形（050-1234-5678・03-1234-5678）にする
+export function telFmt(v) {
+  let d = String(v || "").normalize("NFKC").replace(/\D/g, "");
+  if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2);
+  if (/^0[5789]0\d{8}$/.test(d)) return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+  if (/^0120\d{6}$/.test(d)) return `${d.slice(0, 4)}-${d.slice(4, 7)}-${d.slice(7)}`;
+  if (/^0[36]\d{8}$/.test(d)) return `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6)}`;
+  if (/^0\d{9}$/.test(d)) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+  return d;
+}
 
 // 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行4つ・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
 //   名前・ローマ字・メール・携帯だけを送る本人のものに置き換える
@@ -155,13 +174,15 @@ export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs =
   if (!sender.seiSure || !sender.sei) miss.push(`${me}さんの姓`);
   else if (!kanjiName(sender.name, sender.sei).includes("　")) miss.push(`${me}さんの姓と名の区切り（名前が姓から始まっていません）`);
   if (!romajiText(sender.romaji).includes("　")) miss.push(`${me}さんのローマ字`);
-  if (!telText(sender.mobile)) miss.push(`${me}さんの携帯`);
+  // 部署の電話と同じ番号は署名の2行目に出さない（apoMailSig）ので、無いのと同じ
+  const telOk = (t) => !!telText(t) && telText(t) !== MC_DEPT_TEL;
+  if (!telOk(sender.mobile)) miss.push(`${me}さんの携帯`);
   if (!sameAsFs) {
     const f = nm(fs, fsName || "担当 FS");
     if (!fs) miss.push(`${f}さんの名乗り`);
     else {
       if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
-      if (!telText(fs.mobile)) miss.push(`${f}さんの社用携帯`);
+      if (!telOk(fs.mobile)) miss.push(`${f}さんの社用携帯`);
     }
   }
   if (!/^https:\/\/\S+$/.test(String(room || "").trim())) miss.push(`${sameAsFs ? me : nm(fs, fsName || "担当 FS")}さんの会議室 URL`);

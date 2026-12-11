@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { perf, rowsOf } from "./mcperf.mjs";
-import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, romajiText } from "../server/mcapomail.js";
+import { apoMailText, apoMailSig, apoWhenText, kanaToRomaji, romajiName, kanjiName, bodyAboveSig, MC_DEPT_TEL, apoMailMissing, romajiText, romajiFromEmail, telFmt } from "../server/mcapomail.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
@@ -219,6 +219,34 @@ await t("6b 型どおりに作れないなら送らない（2026-12-03 福井さ
   const x = sendEnv({ apoMailParts: async () => ({ subject: "件名", bodyText: "本文", missing: ["森康晴さんの姓"] }) });
   const r = await x.send(g, FS, opts); assert.equal(r.ok, false); assert.match(r.err, /型どおり.*森康晴さんの姓/); assert.equal(x.sent.length, 0, "送らない");
   await perf("足りないものの確かめ 1000人", () => rowsOf(1000, (i) => apoMailMissing({ sender: { ...A, mobile: i % 2 ? "" : "080" }, fs: S, room: "https://z" }).length), { ms: 50 });
+});
+
+await t("6c ローマ字はメールから・携帯は Zoom で架けている番号（2026-12-03 福井さん）", async () => {
+  assert.equal(romajiFromEmail("kazuya.kogasaka@neo-career.co.jp"), "Kazuya　Kogasaka", "名.姓 → 名　姓");
+  assert.equal(romajiFromEmail("reiya.saito@x.jp"), "Reiya　Saito");
+  assert.equal(romajiFromEmail("s_motozumi@x.jp"), "", "名が1字なら作らない");
+  assert.equal(romajiFromEmail("murakami@x.jp"), "", "名.姓の形でなければ作らない");
+  assert.equal(romajiFromEmail("a.b.c@x.jp"), "");
+  assert.equal(telFmt("+815012345678"), "050-1234-5678"); assert.equal(telFmt("05012345678"), "050-1234-5678");
+  assert.equal(telFmt("+81312345678"), "03-1234-5678"); assert.equal(telFmt("0452345678"), "045-234-5678"); assert.equal(telFmt("09011112222"), "090-1111-2222");
+  // 部署の電話と同じ番号は携帯にならない（署名の2行目に出ないため）
+  assert.ok(apoMailMissing({ sender: { ...ADACHI, seiSure: true, mobile: MC_DEPT_TEL }, fs: { ...SAITO, seiSure: true, mobile: "090" }, room: "https://z" }).some((x) => /携帯/.test(x)));
+  // mccall の作り：Zoom の番号を先に・写しを読むだけ（Zoom の API を新しく呼ばない）・借りたアカウントも見る・10分覚える
+  const z = SRC.slice(SRC.indexOf("async function zoomTelOf("), SRC.indexOf("async function apoMailParts("));
+  const has = (src, s, msg) => assert.ok(src.includes(s), msg || s);
+  has(z, "FROM mc_zoom_calls z WHERE z.owner_email=$1"); has(z, "FROM zoom_checkouts k JOIN mc_zoom_calls z", "借りたアカウントも見る");
+  for (const w of ["zoomGet", "zoomPhoneUserNumber", "fetch("]) assert.ok(!z.includes(w), "Zoom の API は呼ばない");
+  has(z, "Date.now() - hit.t < 10 * 60e3", "10分覚える");
+  has(z, "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_mc_zoom_calls_owner", "持ち主の索引を書き込みを止めずに作る");
+  const parts = SRC.slice(SRC.indexOf("async function apoMailParts("), SRC.indexOf("async function apoGuideDraft("));
+  has(parts, "if (zs) s = { ...s, mobile: zs }", "取った人の携帯は Zoom の番号を先に");
+  has(parts, "if (other && zo) other = { ...other, mobile: zo }", "FS の社用携帯も Zoom の番号を先に");
+  has(SRC, "romajiFromEmail(u) || romajiName(kana)", "ローマ字は 入れたもの → メール → フリガナ");
+  // 森康晴（kosei.mori）：姓を入れれば、ローマ字はメール、携帯は Zoom の番号で型どおり
+  const M = { name: "森康晴", sei: "森", seiSure: true, romaji: romajiFromEmail("kosei.mori@x"), mobile: telFmt("+815011112222"), email: "kosei.mori@x" };
+  assert.deepEqual(apoMailMissing({ sender: M, fs: { ...SAITO, seiSure: true, mobile: telFmt("+815033334444") }, room: "https://z" }), []);
+  assert.ok(apoMailText({ ...base, sender: M, who: "setter", fsSei: "齊藤", fsMobile: "050-3333-4444" }).bodyText.includes("森　康晴/Kosei　Mori\n"));
+  await perf("メールからローマ字・番号の形 1000人", () => rowsOf(1000, (i) => romajiFromEmail(`name${i % 3 ? "" : "x"}.sei@x`) + telFmt("+8150" + String(10000000 + i))), { ms: 50 });
 });
 
 await t("7 重さ：1通ぶんの文づくり", async () => {
