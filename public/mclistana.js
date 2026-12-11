@@ -70,10 +70,10 @@
 
   // 属性ごとの結果：値ごとにコールの量（棒）と接続率・接続→アポ・アポ率
   function dimRates(dm, cm) {
-    const mx = Math.max(1, ...dm.items.map((x) => x.calls));
-    return `<div class="la-dr"><div class="la-dr-h"><span></span><span>コール</span><span title="担当者と話せた ÷ コール">接続率</span><span title="アポ ÷ 担当者と話せた">接続→アポ</span><span title="お断り ÷ 担当者と話せた">お断り</span></div>
+    const mx = Math.max(1, ...dm.items.map((x) => x.calls)), sum = dm.items.reduce((a, x) => a + x.calls, 0);   // 割合＝この値にかけたコール ÷ 全コール（新卒媒体の掲載比率もここで見る）
+    return `<div class="la-dr"><div class="la-dr-h"><span></span><span title="かけた本数と、全コールに占める割合">コール</span><span title="担当者と話せた ÷ コール">接続率</span><span title="アポ ÷ 担当者と話せた">接続→アポ</span><span title="お断り ÷ 担当者と話せた">お断り</span></div>
       ${dm.items.map((x) => `<div class="la-dr-r"><span class="v"><i style="background:${cm.get(x.v)}"></i>${esc(x.v)}</span>
-        <span class="c"><i style="width:${(x.calls / mx * 100).toFixed(1)}%"></i><small>${nf(x.calls)}</small></span>
+        <span class="c"><i style="width:${(x.calls / mx * 100).toFixed(1)}%"></i><small>${nf(x.calls)}・${pc(x.calls, sum)}</small></span>
         <b class="cn">${pc(x.conn, x.calls)}</b><b class="ca">${pc(x.apo, x.conn)}</b><b class="rj">${pc(x.rej, x.conn)}</b></div>`).join("")}</div>`;
   }
 

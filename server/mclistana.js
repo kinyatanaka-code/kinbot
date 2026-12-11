@@ -127,7 +127,7 @@ async function compute(rg, nameMap = async () => new Map()) {
     await cx.query("COMMIT");
   } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); cutsSlot.done(); }
   const attrs = new Map(at.map((r) => [r.id, { ...r, emp: r.emp_t ? empBand(r.emp_t) || UNKNOWN : UNKNOWN }]));
-  const orders = { emp: EMP_BANDS }; for (const d of LISTANA_DIMS) { const c = defs.get(d.k); if (c && c.order) orders[d.k] = c.order; }
+  const orders = { emp: EMP_BANDS, newgrad: ["掲載あり", "長期インターンだけ掲載", "同名の別会社かもしれない", "掲載の確認なし", "未確認"] };   // 新卒媒体の掲載は「掲載あり」を先頭に（切り口側に並びの指定が無いため） for (const d of LISTANA_DIMS) { const c = defs.get(d.k); if (c && c.order) orders[d.k] = c.order; }
   const names = await nameMap().catch(() => new Map());
   return { days: rg.days, from: rg.from, to: rg.to, since: since.toISOString(), ...(await summarize({ rows, attrs, days: new Map(dz.map((r) => [r.who, r.d])), reasons: rz, names, orders })) };
 }

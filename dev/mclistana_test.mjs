@@ -158,6 +158,7 @@ await t("属性：新卒媒体の掲載比率（掲載あり10・掲載の確認
   assert.equal(by["掲載あり"].calls, 10); assert.equal(by["掲載あり"].conn, 6); assert.equal(by["掲載あり"].apo, 2);
   assert.equal(by["掲載の確認なし"].calls, 10); assert.equal(by["掲載の確認なし"].conn, 1);
   assert.equal(by["未確認"].calls, 30); assert.equal(by["未確認"].conn, 2);
+  assert.deepEqual(n.items.map((x) => x.v), ["掲載あり", "掲載の確認なし", "未確認"]);   // 掲載あり が先頭
 });
 await t("属性：リストの種類はリスト名（埋める作業の対象外の切り口も使える）", async () => {
   const l = j.dims.find((d) => d.k === "list"); assert.equal(l.items[0].v, "試験リスト1"); assert.equal(l.items[0].calls, 50);
