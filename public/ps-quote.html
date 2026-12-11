@@ -49,13 +49,19 @@
       .notes{margin-top:16px;font-size:12.5px;line-height:1.7}
       .notes p{margin:0 0 0 1em;white-space:pre-line}
       .msg{text-align:center;color:#8a7080;padding:60px 0;font-family:sans-serif}
-      @media print{body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bar{display:none}.paper{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}}
+      /* 画面の上で文字を直すとき（2026-12-11 田中さん「この画面で改行などのテキスト編集できるようにしたい」）。印刷には枠を出さない */
+      .paper.editing{outline:2px dashed #e0558d;outline-offset:6px}
+      .paper.editing [contenteditable]:focus{outline:1px solid #f0a3c3;background:#fff7fb}
+      .bar .b.on{background:#c93f78;color:#fff;border-color:#c93f78}
+      @media print{body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bar{display:none}.paper{margin:0;box-shadow:none;width:auto;min-height:0;padding:0}.paper.editing{outline:0}.paper [contenteditable]:focus{outline:0;background:none}}
     </style>
   </head>
   <body>
     <div class="bar" id="bar" style="display:none">
       <button class="b" id="pdf"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>PDF で保存</button>
       <a class="b g" id="edit" href="#"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>直す</a>
+      <button class="b g" id="txt" type="button" title="見積書の上で直接、文字を直したり改行を入れたりできます（PDF で保存するときにそのまま出ます）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14M12 6v13M9 19h6"/></svg><span>文字を直す</span></button>
+      <button class="b g" id="txtReset" type="button" style="display:none" title="この画面で直した文字を消して、元の見積書に戻す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/></svg>元に戻す</button>
       <a class="b g" id="neo" href="#" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h12"/><path d="M13 7l5 5-5 5"/></svg>ネオステ申請</a>
       <span class="n">印刷の画面で「PDF に保存」を選んでください</span>
     </div>
@@ -90,6 +96,35 @@
             <tr class="sum"><td class="l" colspan="2">合計（税込み）</td><td class="a">${esc(yen(sum + tax))}</td></tr></tbody></table>
           ${d.notes ? `<div class="notes">＜備考・特記事項＞<p>${esc(d.notes)}</p></div>` : ""}`;
         document.getElementById("bar").style.display = "";
+        //   文字を直す：見積書の文字の入った場所（宛名・日付・プラン名・品目・備考など）を、その場で書きかえられるようにする。
+        //   直した中身はこのブラウザに覚えておく（もう一度開いても残る）。「直す」で見積書の中身が変わったら、覚えた分は使わない
+        const paper = document.getElementById("paper");
+        const fp = JSON.stringify(d);
+        const KEY = `psq-text:${id}`;
+        const SEL = "h1,.date,.to,.from,.staff td,.total .v,.total .t,.grid2>div,table.it th,table.it td,.notes";
+        try {
+          const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+          if (saved && saved.fp === fp && saved.html) { paper.innerHTML = saved.html; document.getElementById("txtReset").style.display = ""; }
+        } catch {}
+        const btn = document.getElementById("txt");
+        const setEdit = (on) => {
+          paper.classList.toggle("editing", on); btn.classList.toggle("on", on);
+          btn.querySelector("span").textContent = on ? "文字を直し終える" : "文字を直す";
+          paper.querySelectorAll(SEL).forEach((el) => { if (on) el.setAttribute("contenteditable", "true"); else el.removeAttribute("contenteditable"); });
+        };
+        const keep = () => {
+          try {
+            const c = paper.cloneNode(true); c.classList.remove("editing"); c.querySelectorAll("[contenteditable]").forEach((el) => el.removeAttribute("contenteditable"));
+            localStorage.setItem(KEY, JSON.stringify({ fp, html: c.innerHTML })); document.getElementById("txtReset").style.display = "";
+          } catch {}
+        };
+        btn.addEventListener("click", () => { const on = !paper.classList.contains("editing"); setEdit(on); if (!on) keep(); });
+        paper.addEventListener("input", () => keep());
+        //   貼り付けは文字だけにする（ほかの画面の色や大きさを持ち込まない）
+        paper.addEventListener("paste", (e) => { if (!paper.classList.contains("editing")) return; e.preventDefault(); const t = (e.clipboardData || window.clipboardData).getData("text"); document.execCommand("insertText", false, t); });
+        document.getElementById("txtReset").addEventListener("click", () => { if (!confirm("この画面で直した文字を消して、元の見積書に戻しますか？")) return; try { localStorage.removeItem(KEY); } catch {} location.reload(); });
+        //   PDF に保存するときは、直している途中の枠を外してから印刷する
+        window.addEventListener("beforeprint", () => { if (paper.classList.contains("editing")) setEdit(false); keep(); });
         document.getElementById("pdf").addEventListener("click", () => window.print());
         document.getElementById("edit").href = `/ps?v=quote&qedit=${encodeURIComponent(id)}`;
         document.getElementById("neo").href = `https://neo-crm.net/corp_search#kbq=${encodeURIComponent(d.company)}&kbname=${encodeURIComponent(d.company)}`;
