@@ -13,7 +13,8 @@
   // 値ごとの色（kinbot の緑を軸に、隣どうしが見分けられる順）。不明はいつも薄い灰色
   const PAL = ["#0d5b47", "#1d9e75", "#5DCAA5", "#0B6E78", "#9FD9DF", "#3E8E9E", "#D9A35B", "#E8C07D", "#7C9A92", "#B8C9C4", "#5C7377"];
   const UNK = "#DCE3E4";
-  const colOf = (items) => { let i = 0; const m = new Map(); for (const it of items) m.set(it.v, it.v === "不明" || it.v === "分からない" ? UNK : PAL[i++ % PAL.length]); return m; };
+  const UNK_V = /^(不明|分からない|未確認|掲載の確認なし)$/;
+  const colOf = (items) => { let i = 0; const m = new Map(); for (const it of items) m.set(it.v, UNK_V.test(it.v) ? UNK : PAL[i++ % PAL.length]); return m; };
   let dimK = "list", data = null;
   try { dimK = localStorage.getItem("kb_lana_dim") || "list"; } catch {}
   // 期間（2026-12-10 福井さん「期間を区切って分析できるように」）。よく使う区切りはボタン、それ以外は日付を2つ選ぶ。

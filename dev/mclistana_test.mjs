@@ -113,10 +113,12 @@ const A = ADMIN.email;
 // リスト管理の表（mochica_bales_rows など）は初めて開いたときに作られる。属性の式（切り口と同じ）が読むので先に作らせる
 await call(A, "GET", "/api/mochica/bales/lists");
 const L1 = (await call(A, "POST", "/api/mccall/lists", { name: "試験リスト1", members: [] })).id;
-// 会社 a：従業員300・担当者名あり／b：従業員50・名前なし／c：従業員数が分からない
-const lead = async (key, data, hearing) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, hearing) VALUES ($1,'csv',$2,$3,'03-0000-0000',$4,$5) RETURNING id`,
-  [L1, key, "株式会社 " + key, JSON.stringify(data), hearing ? JSON.stringify(hearing) : null])).rows[0].id;
-const la = await lead("a", { numberOfEmployees: "300" }, { name: "山田" }), lb = await lead("b", { numberOfEmployees: "50" }), lc = await lead("c", {});
+// 会社 a：従業員300・担当者名あり・新卒媒体に掲載あり／b：従業員50・名前なし・掲載の確認なし／c：従業員数が分からない・未確認
+const lead = async (key, data, hearing, newgrad) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, hearing, newgrad) VALUES ($1,'csv',$2,$3,'03-0000-0000',$4,$5,$6) RETURNING id`,
+  [L1, key, "株式会社 " + key, JSON.stringify(data), hearing ? JSON.stringify(hearing) : null, newgrad ? JSON.stringify(newgrad) : null])).rows[0].id;
+const la = await lead("a", { numberOfEmployees: "300" }, { name: "山田" }, { st: "有", media: [{ name: "マイナビ", grad: "掲載あり" }] }),
+  lb = await lead("b", { numberOfEmployees: "50" }, null, {}),
+  lc = await lead("c", {});
 const log = (id, who, reach, outcome, reason, { days = 3, undone = false, biz = "MOCHICA" } = {}) =>
   q(`INSERT INTO mc_call_logs (lead_id, list_id, biz, caller, reach, outcome, reason, undone, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() - ($9 || ' days')::interval)`,
     [id, L1, biz, who, reach, outcome, reason, undone, String(days)]);
@@ -150,6 +152,12 @@ await t("属性：従業員数は帯に（300〜999人＝10本・30〜99人＝10
 await t("属性：担当者名が分かる会社（a）だけ「判明している」", async () => {
   const p = j.dims.find((d) => d.k === "person"); const by = Object.fromEntries(p.items.map((x) => [x.v, x.calls]));
   assert.equal(by["判明している"], 10); assert.equal(by["分からない"], 40);
+});
+await t("属性：新卒媒体の掲載比率（掲載あり10・掲載の確認なし10・未確認30）", async () => {
+  const n = j.dims.find((d) => d.k === "newgrad"); const by = Object.fromEntries(n.items.map((x) => [x.v, x]));
+  assert.equal(by["掲載あり"].calls, 10); assert.equal(by["掲載あり"].conn, 6); assert.equal(by["掲載あり"].apo, 2);
+  assert.equal(by["掲載の確認なし"].calls, 10); assert.equal(by["掲載の確認なし"].conn, 1);
+  assert.equal(by["未確認"].calls, 30); assert.equal(by["未確認"].conn, 2);
 });
 await t("属性：リストの種類はリスト名（埋める作業の対象外の切り口も使える）", async () => {
   const l = j.dims.find((d) => d.k === "list"); assert.equal(l.items[0].v, "試験リスト1"); assert.equal(l.items[0].calls, 50);

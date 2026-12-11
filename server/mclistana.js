@@ -51,6 +51,7 @@ export const LISTANA_DIMS = [
   { k: "gyokai", label: "業界" },
   { k: "competitor", label: "採用 ATS の利用" },
   { k: "hires", label: "採用目標人数" },
+  { k: "newgrad", label: "新卒媒体の掲載" },
 ];
 const TOP = 10;   // 値が多い属性（リスト・業界など）は上位だけ出し、残りは「そのほか」にまとめる
 const UNKNOWN = "不明";
