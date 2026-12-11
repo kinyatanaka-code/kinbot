@@ -3699,3 +3699,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-11 BUILD_TAG=2026-12-11must2 福井さん「2で照合を広げてから配って」：必須の証拠で、かけるリストが 44,574→918社に減った（新卒媒体の証拠が MOCHICALL のリード mc_call_leads.newgrad にしか無く、まだ MOCHICALL に入っていない会社は全部「証拠なし」）。server/mcmust.js enrich で、会社の鍵が無い行は行の中身から会社の鍵と都道府県を作り（mcseg.js segOf）、夜の調べ（mc_size）とマイナビの調べ（mc_mynavi）を引き直す。新卒媒体の証拠が無い行は mcmedia.js mediaMatchRows で媒体の一覧（mc_media_corpus）と社名・電話・Web・都道府県でその場で突き合わせる（リードと同じ judgeLead）。読むだけ（表に書かない・媒体を読みに行かない・自動の処理は増やさない＝費用は増えない）。BALES_TODAY_V=23。試験 dev/mcmust_test.mjs 2e（14件・3万件 1.4秒）
 - 2026-12-11 田中さん「この画面で改行などのテキスト編集できるようにしたい」：ps-quote.html に「文字を直す」（contenteditable・localStorage psq-text:<id> にデータの指紋つきで保存・元に戻す・印刷前に編集枠を外す）
 - 2026-12-11 BUILD_TAG=2026-12-11lana 福井さん「リスト分析で新卒媒体掲載比率を出せるように」の続き（属性の追加は 22dbfcfce で入り済み）：属性ごとのコール数に全体の割合を添え、新卒媒体の掲載は「掲載あり」を先頭に並べた（server/mclistana.js・public/mclistana.js）
+- 2026-12-11 田中さん：kinXs の取り込み対象に「アチコチバース（月額自動更新プラン）」を足した。年間・空間デザイン制作だけが対象で、月額の初受注の株式会社タツミ（08 受注処理完了）が kinXs に出ていなかったため
