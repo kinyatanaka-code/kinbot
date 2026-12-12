@@ -188,10 +188,10 @@ async function tagItems(items, keys = null) {
   // 切り口で保存したグループ：条件で数え直す（server/mccuts.js。会社の一覧を写して持たない）
   const saved = want ? [...want].filter((k) => k.startsWith("saved:")) : [];
   if (saved.length) {
-    const { cutGroupOf, cutsBalesKeys } = await import("./mccuts.js");
+    const { groupRepo } = await import("./mccuts.js");
     for (const k of saved) {
       const set = new Set();
-      try { const g = await cutGroupOf(k.slice(6)); if (g) for (const [l, rk] of await cutsBalesKeys(g.filters)) { const id = idOf.get(`${l}|${rk}`); if (id != null) set.add(id); } }
+      try { const g = await groupRepo.find(k.slice(6)); if (g) for (const [l, rk] of await groupRepo.balesKeys(g.filters)) { const id = idOf.get(`${l}|${rk}`); if (id != null) set.add(id); } }
       catch (e) { console.warn(`[mctodaymix] 保存したグループ ${k} を数えられませんでした`, e.message); err.push(k); }
       tags.set(k, set);
     }

@@ -83,7 +83,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     for (const c of cols || []) { if (out.length >= 6) break; if (out.some((x) => x.key === c.key) || /(^|\.)(id|_id|uuid)$/i.test(c.key)) continue; out.push({ ...c, label: labelOf(c.key) }); }
     return out.slice(0, 6);
   };
-  const coNorm = (s) => String(s || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|一般社団法人|一般財団法人|社会福祉法人|医療法人|学校法人|\(株\)|㈱|（株）|\s/g, "").toLowerCase();
+  const coNorm = window.MCM.coKey;   // 会社名を比べる形は public/mcmodel.js の1か所
   // 同じ人のカードは1枚だけ（2026-12-08 福井さん「ドッペルゲンガー。仕組みとして2つ作れないように」）。
   //   Bales の所有者・名簿・kinbot の担当で、同じ人が「岩浪 大己」「岩浪大己」のように空白の有る無しだけ違って入っている。
   //   カードを作る前に、空白を取った名前が同じものは1つにまとめ、件数・率は足す（どの画面のメンバーのカードもこれを通す）

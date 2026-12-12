@@ -12,6 +12,7 @@ import { SEG_DIMS, SEG_CONDS, refreshSeg, whenMonthsSql, HIRE_EST, leadKeys, fro
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";
 import { ensureXd } from "./mcxdata.js";
 import { ckeyOf } from "./mcseg.js";
+import { GroupRepository } from "./mcmodel_grouprepo.js";
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { importLineCsv } from "./mccutweb.js";
 import { balesMemo } from "./mcbalescache.js";
@@ -266,6 +267,7 @@ export const BASE = ["c.list_id = ANY($1::int[])", "NOT c.done", "c.dup_of IS NU
 //   流れの印がまだ無い会社（DOC・CSV など、リスト管理の行が無いもの）は MQL だけで見る
 export const callableSql = () => `(${MQL_OK_SQL.replace(/\bmql\b/g, "c.mql")} AND NOT EXISTS (SELECT 1 FROM mc_call_lists sl WHERE sl.id = c.list_id AND sl.stock)
   AND NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fr WHERE fr.list_key = ${RL} AND fr.row_key = ${RK} AND fr.st < ${FLOW_KAKERU})))`;
+export const groupRepo = new GroupRepository({ find: (id) => cutGroupOf(id), members: (id) => groupMembers(id), balesKeys: (f) => cutsBalesKeys(f), syncImportLink: (im, o) => syncImportLink(im, o) });   // グループの出し入れの入口
 export { scope as cutsScope, where as cutsWhere, cleanFilters as cutsFilters, ensureFlowTable as cutsEnsureFlow };
 
 // DOC の生リード：MOCHICALL のリストごとの件数と、統合リードと同じ会社の数（統合リードの作り直しごとに1回だけ数える）
@@ -335,8 +337,10 @@ async function ensureImp() {
 }
 const _impMemo = new Map();
 export const impMemoReset = () => _impMemo.clear();
+// 読みの前に呼ぶ「結びつけの更新」＝書き込みはここだけ、と名前で分かるように（server/mcmodel_grouprepo.js の GroupRepository が使う）
+export const syncImportLink = (im, o) => linkImp(im, o);
 const SFID = /^00Q[0-9A-Za-z]{12,15}$/;
-export async function linkImp(im, { fresh = false } = {}) {
+export async function linkImp(im, { fresh = false } = {}) {   // mc_import_link に書く（読む前の結びつけ）。呼ぶ側は syncImportLink という名前で呼ぶ
   if (!im || !im.l) return null;
   const mk = JSON.stringify([im.l, im.w || []]); const t = _impMemo.get(mk);
   if (!fresh && t && Date.now() - t < 30 * 60e3) return null;
@@ -399,7 +403,7 @@ const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
 // 切り口の条件に合う会社を、リスト管理の行（[list_key, row_key]）で返す（割り振りの「いまの絞り込みを配る」で使う：server/mcflow.js）。
 //   MOCHICALL に CSV で直接入れたリードなど、リスト管理の行が無いものは配れないので含めない
 export async function cutsBalesKeys(filters) {
-  const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable(); await linkImp(f.imp);
+  const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable(); await syncImportLink(f.imp);
   const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
   return (await P().query(`SELECT DISTINCT regexp_replace(c.src_key, '[|][^|]*$', '') AS l, regexp_replace(c.src_key, '^.*[|]', '') AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
 }
@@ -430,7 +434,7 @@ async function groupStats() {
     const f = cleanFilters(g.filters);
     const base = { id: g.id, name: g.name, filters: f, by_user: g.by_user, created_at: g.created_at, last: last.get(String(g.id)) || null };
     try {
-      await linkImp(f.imp);   // リスト管理の行のグループは、先に MOCHICALL のリードへ結びつける（30分ためる）
+      await syncImportLink(f.imp);   // リスト管理の行のグループは、先に MOCHICALL のリードへ結びつける（30分ためる）
       const p = [ids]; const w = [...BASE, ...where(f, p)];
       //   conn＝担当者と話せた（グループのカードにも接続率・接続からのアポ率を出す：2026-12-02 福井さん「すべての段で」）
       const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called, count(*) FILTER (WHERE ${A.conn}) AS conn FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
@@ -448,7 +452,7 @@ async function groupStats() {
 export async function groupMembers(id) {
   const g = await cutGroupOf(id); if (!g) return null;
   await ensureXd().catch(() => {}); if (g.filters.flow || g.filters.fillCall) await ensureFlowTable();
-  await linkImp(g.filters.imp);
+  await syncImportLink(g.filters.imp);
   const ids = await scope(); const A = apoRate();
   const p = [ids]; const w = [...BASE, ...where(g.filters, p)];
   const t = (await qs(`SELECT count(*) AS n, count(*) FILTER (WHERE ${A.apo}) AS apo, count(*) FILTER (WHERE ${A.called}) AS called FROM mc_call_leads c ${A.join} WHERE ${w.join(" AND ")}`, p)).rows[0];
@@ -561,7 +565,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
     const f = cleanFilters((req.body || {}).filters);
     await ensureXd().catch(() => {});
     const ids = await scope(); if (f.flow || f.fillCall) await ensureFlowTable();
-    await linkImp(f.imp);
+    await syncImportLink(f.imp);
     // 属性（seg）をまだ計算していないリードがあれば、4秒までで埋める（残りは次に開いたとき）
     const filled = await refreshSeg(ids, { budgetMs: 4000 }).catch(() => 0);
     const A = apoRate();
@@ -663,7 +667,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
       const l = (await P().query(`SELECT name FROM mochica_bales_lists WHERE list_key = $1`, [f.imp.l])).rows[0];
       if (!l) return res.status(400).json({ error: "リスト管理のリストが見つかりません。画面を読み直してください" });
       if (!f.imp.name) f.imp.name = String(l.name || "").slice(0, 80);
-      await linkImp(f.imp, { fresh: true });
+      await syncImportLink(f.imp, { fresh: true });
     }
     const r = (await P().query(`INSERT INTO mc_cut_saved (name, filters, by_user) VALUES ($1, $2, $3) RETURNING id, name, filters, by_user, created_at`, [name, JSON.stringify(f), String(req.user || "").toLowerCase()])).rows[0];
     cutGroupsReset();

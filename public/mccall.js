@@ -834,7 +834,7 @@
   // 左の列で同じ値が2か所に出ないようにする（2026-12-07 現場の声「情報の被りがある。重複をはじく」）。
   //   先に目に入る上のほうを残し、下のほうを出さない。空白・全角半角・「株式会社」などの違いはそろえてから比べ、値が違うときは両方残す。
   //   たたんだ欄（会社の項目・BALES）の中にしかない値は消さない（上に同じ値が無ければ残る）
-  const dupNz = (v) => String(v == null ? "" : v).normalize("NFKC").toLowerCase().replace(/株式会社|有限会社|合同会社|\(株\)|\(有\)/g, "").replace(/[\s,、.。・\/:\-\(\)「」『』]/g, "").replace(/(様|さん|殿|御中)$/, "");
+  const dupNz = window.MCM.textKey;   // 言葉を比べる形は public/mcmodel.js の1か所
   const dupSame = (a, b) => { const x = dupNz(a), y = dupNz(b); return !!x && x === y; };
   // 長い文（失注理由など）は、片方がもう片方をそっくり含むときも同じとみなす（短い値では誤ってはじかないよう8文字以上だけ）
   const dupText = (a, b) => { const x = dupNz(a), y = dupNz(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 8 && (x.includes(y) || y.includes(x)))); };

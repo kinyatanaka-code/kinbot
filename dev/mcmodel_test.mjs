@@ -11,6 +11,7 @@ import { hireBand, empBand, empSmall99 } from "../server/mcmodel_band.js";
 import { Industry } from "../server/mcmodel_industry.js";
 import { Lead } from "../server/mcmodel_lead.js";
 import { LeadRepository } from "../server/mcmodel_leadrepo.js";
+import { GroupRepository } from "../server/mcmodel_grouprepo.js";
 import { McStage } from "../server/mcmodel_stage.js";
 import { LeadSource, BLANK_SOURCE_LABEL } from "../server/mcmodel_leadsource.js";
 
@@ -163,6 +164,11 @@ t("Lead.fromBalesParts は今の BALES 取り込み（追いかけ・引き継�
   const s = (lid) => Lead.fromBalesParts({ company: "己", phone: "1", srcKey: "k", lid, strictLid: true }).toCols(1).sf_lead_id;   // 大量割り振りは形が正しいときだけ
   assert.equal(s("00Qabcdefghijklm"), "00Qabcdefghijklm"); assert.equal(s("形が違う"), null); assert.equal(s(null), null);
   assert.equal(Lead.fromBalesParts({ company: "己", phone: "1", srcKey: "k", lid: "", extra: {} }).toCols(1).sf_lead_id, null);
+});
+t("GroupRepository は渡された関数にそのまま委ねる（読みと書きの入口が名前で分かれている）", async () => {
+  const log = []; const repo = new GroupRepository({ find: async (id) => (log.push(["find", id]), { id }), members: async (id) => (log.push(["members", id]), {}), balesKeys: async (f) => (log.push(["keys", f]), []), syncImportLink: async (im, o) => (log.push(["sync", im, o]), null) });
+  await repo.find(3); await repo.members(3); await repo.balesKeys({ a: 1 }); await repo.syncImportLink({ l: "x" }, { fresh: true });
+  assert.deepEqual(log.map((x) => x[0]), ["find", "members", "keys", "sync"]); assert.deepEqual(log[3][2], { fresh: true });
 });
 await Promise.all(pending);
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);

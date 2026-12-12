@@ -242,14 +242,14 @@ async function candidatesOf(src, deps) {
   //   グループ（2026-11-30 福井さん）：条件は画面から受け取らず、保存したグループの条件を DB から読む（配る中身とグループの中身を必ずそろえる）
   let grp = null;
   if (src && src.group != null && src.group !== "") {
-    const { cutGroupOf } = await import("./mccuts.js");
-    grp = await cutGroupOf(src.group);
+    const { groupRepo } = await import("./mccuts.js");
+    grp = await groupRepo.find(src.group);
     if (!grp) throw Object.assign(new Error("グループが見つかりません（消されたかもしれません）。画面を読み直してください"), { code: 404 });
   }
   const cutsF = grp ? grp.filters : src && src.cuts && typeof src.cuts === "object" ? src.cuts : null;
   if (cutsF) {
-    const { cutsBalesKeys } = await import("./mccuts.js");
-    const ck = await cutsBalesKeys(cutsF);
+    const { groupRepo } = await import("./mccuts.js");
+    const ck = await groupRepo.balesKeys(cutsF);
     const set = new Set(ck.map(([l, k]) => `${l}\t${k}`));
     pairs = pairs ? pairs.filter(([l, k]) => set.has(`${l}\t${k}`)) : ck;
     const what = grp ? `グループ「${grp.name}」` : "切り口の絞り込み";
@@ -622,8 +622,8 @@ export function registerMcFlow(app, deps) {
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
     const { pairs, label } = await candidatesOf({ group: gid }, deps);
-    const { cutGroupOf } = await import("./mccuts.js");
-    const grp = await cutGroupOf(gid);
+    const { groupRepo } = await import("./mccuts.js");
+    const grp = await groupRepo.find(gid);
     const rows = await rowsNow(pairs);
     const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null);
     if (!idx) throw Object.assign(new Error("リードの所有者を読めませんでした。ほかの人の会社を入れないよう、いまは入れられません。少し待ってからもう一度下見してください"), { code: 503 });

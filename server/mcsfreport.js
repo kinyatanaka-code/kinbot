@@ -17,6 +17,8 @@
 //   ・レポートにリード ID の列が無い行は、入れたあとに「SF の紐づけを直す」（mclinkfix.js）と同じ照合で、電話と会社名が同じ
 //     SF の Mochica リードがあれば結びつける（無ければ SF にリードを作る区画の対象になる）
 // AI は使わない。お金のかかる外のサービスも呼ばない（SF の API：レポート1本につき 2,000行ごとに1回ほど）。
+import { Lead } from "./mcmodel_lead.js";
+import { LeadRepository } from "./mcmodel_leadrepo.js";
 import crypto from "node:crypto";
 import { mcBalesImportList, mcBalesSetLeadSource, approachBanHitSync, loadApproachBans, getSettings, saveSettings } from "./db.js";
 import { runReport } from "./salesforce.js";
@@ -143,11 +145,12 @@ export async function importReport(owner, input, { name = "", leadSource = "", b
   const rows = (await P().query(`SELECT row_key, data FROM mochica_bales_rows WHERE list_key=$1 ORDER BY seq`, [listKey])).rows;
   const linked = new Set((await P().query(`SELECT DISTINCT left(sf_lead_id,15) AS id FROM mc_call_leads WHERE sf_lead_id ~ '^00Q'`)).rows.map((x) => x.id));
   const newIds = [], noId = [];
+  const leadRepo = new LeadRepository((cols, ctx) => C.addLeadUnique(cols, ctx));
   for (const r of rows) {
     const d = r.data || {}; const lead = LEAD_ID.test(String(d.sfLeadId || "")) ? d.sfLeadId : "", acct = ACCT_ID.test(String(d.sfAccountId || "")) ? d.sfAccountId : "";
     if (approachBanHitSync({ company: d.companyName, phone: d.companyTel1, leadId: lead })) { st.banned++; continue; }
     if (lead && linked.has(lead.slice(0, 15))) { st.linked++; continue; }
-    const x = await C.addLeadUnique({ list_id: list.id, src: "bales", src_key: `${listKey}|${r.row_key}`, company: d.companyName || "", phone: d.companyTel1 || d.personalTel || "", person: d.targetName || "", sf_lead_id: lead || null }, { data: d });
+    const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: d.companyName || "", phone: d.companyTel1 || d.personalTel || "", person: d.targetName || "", srcKey: `${listKey}|${r.row_key}`, lid: lead, ctxData: d }), list.id);   // 取り込みの形は server/mcmodel_lead.js
     if (x.added) {
       st.added++; newIds.push(x.id); if (lead) linked.add(lead.slice(0, 15));
       if (acct && !lead) { await P().query(`UPDATE mc_call_leads SET sf_acct_id=$2 WHERE id=$1 AND sf_acct_id IS NULL`, [x.id, acct]); st.acct++; }
