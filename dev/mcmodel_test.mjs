@@ -155,6 +155,15 @@ t("Lead.fromSfRow は今の SF 取り込みと同じ cols・ctx を作る", () =
   assert.deepEqual(l.toCols(4), { list_id: 4, src: "sf", src_key: "00Qabcdefghijklm12", company: "乙工業", phone: "06-1111-2222", person: "鈴木", sf_lead_id: "00Qabcdefghijklm", data: { k: "v" }, hot: 2 });
   assert.deepEqual(l.ctxData, { k: "v" });
 });
+t("Lead.fromBalesParts は今の BALES 取り込み（追いかけ・引き継ぎ・大量割り振り）と同じ cols・ctx を作る", () => {
+  const at = new Date("2026-12-10T00:00:00Z");
+  const a = Lead.fromBalesParts({ company: "戊商事", phone: "03-9999-0000", person: "高橋", srcKey: "L|k1", lid: "形が違う", extra: { hot: 1, assigned_to: "u@x.test", next_at: at, next_why: "なぜ", handover_at: at, handover_owner: "o" } });
+  assert.deepEqual(a.toCols(7), { list_id: 7, src: "bales", src_key: "L|k1", company: "戊商事", phone: "03-9999-0000", person: "高橋", sf_lead_id: "形が違う", hot: 1, assigned_to: "u@x.test", next_at: at, next_why: "なぜ", handover_at: at, handover_owner: "o" });
+  assert.deepEqual(a.ctxData, {});
+  const s = (lid) => Lead.fromBalesParts({ company: "己", phone: "1", srcKey: "k", lid, strictLid: true }).toCols(1).sf_lead_id;   // 大量割り振りは形が正しいときだけ
+  assert.equal(s("00Qabcdefghijklm"), "00Qabcdefghijklm"); assert.equal(s("形が違う"), null); assert.equal(s(null), null);
+  assert.equal(Lead.fromBalesParts({ company: "己", phone: "1", srcKey: "k", lid: "", extra: {} }).toCols(1).sf_lead_id, null);
+});
 await Promise.all(pending);
 console.log(`mcmodel_test: ${n - ng}/${n} 合格`);
 process.exit(ng ? 1 : 0);

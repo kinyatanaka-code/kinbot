@@ -2709,8 +2709,7 @@ export function registerMcCall(app, deps) {
           after = r.seq; const d = r.data || {}; const f = fromBales(d);
           if (approachBanHitSync({ company: f.company, phone: f.phone, leadId: r.lid })) { banned++; continue; }
           const c = balesCarry(d);
-          const x = await addLeadUnique({ list_id: dst.id, src: "bales", src_key: `${bl.list_key}|${r.row_key}`, company: f.company, phone: f.phone, person: f.person,
-            sf_lead_id: r.lid || null, hot: r.hot, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, { data: d });
+          const x = await leadRepo.insertUnique(Lead.fromBalesRow(r, { listKey: bl.list_key, carry: c, nextWhy: balesNextWhy(c) }), dst.id);
           if (x.added) { added++; if (x.nokey) nokey++; } else if (x.banned) banned++; else if (x.bad) bad++; else dup++;
         }
       }
@@ -2794,8 +2793,8 @@ export function registerMcCall(app, deps) {
         const skip = (why, id = null) => P().query(`INSERT INTO mc_callable_skip (list_key, row_key, why, lead_id) VALUES ($1,$2,$3,$4) ON CONFLICT (list_key, row_key) DO UPDATE SET why=$3, lead_id=$4, at=now()`, [r.list_key, r.row_key, why, id]);
         if (approachBanHitSync({ company: f.company, phone: f.phone, leadId: r.lid })) { st.banned++; ls.banned++; await skip("ban"); continue; }
         const c = balesCarry(d);
-        const x = await addLeadUnique({ list_id: dst.get(r.list_key), src: "bales", src_key: `${r.list_key}|${r.row_key}`, company: f.company, phone: f.phone, person: f.person,
-          sf_lead_id: /^00Q[0-9A-Za-z]{12,15}$/.test(String(r.lid || "")) ? r.lid : null, hot: r.hot, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, { data: d });
+        const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: `${r.list_key}|${r.row_key}`, lid: r.lid, strictLid: true,
+          extra: { hot: r.hot, next_at: c.next_at, next_why: balesNextWhy(c), attempts: c.attempts }, ctxData: d }), dst.get(r.list_key));
         if (x.added) { st.added++; ls.added++; newIds.push(x.id); if (x.nokey) st.nokey++; } else if (x.banned) { st.banned++; ls.banned++; await skip(x.junk ? "junk" : "ban"); }
         else if (x.bad) st.bad++; else { st.dup++; ls.dup++; await skip("dup", x.dup && x.dup.lead_id ? x.dup.lead_id : null); }
       }
@@ -3091,8 +3090,8 @@ export function registerMcCall(app, deps) {
       const dupOf = [];
       for (const a of add) {
         const { r, u, o, nAt, nWhy } = a;
-        const x = await addLeadUnique({ list_id: hid, src: "bales", src_key: `${bm.listKey}|${r.row_key}`, company: r.company, phone: r.phone, person: r.person, sf_lead_id: r.lid || null, hot: r.hot,
-          assigned_to: u, next_at: nAt, next_why: nWhy, handover_at: new Date(), handover_owner: o }, {}).catch((e) => ({ error: e.message }));
+        const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: r.company, phone: r.phone, person: r.person, srcKey: `${bm.listKey}|${r.row_key}`, lid: r.lid,
+          extra: { hot: r.hot, assigned_to: u, next_at: nAt, next_why: nWhy, handover_at: new Date(), handover_owner: o } }), hid).catch((e) => ({ error: e.message }));
         if (x.added) out.added++;
         else if (x.dup && x.dup.lead_id) dupOf.push({ ...a, lead: x.dup.lead_id });
       }
@@ -3356,7 +3355,8 @@ export function registerMcCall(app, deps) {
       for (const r of rows) {
         const f = fromBales(r.data || {});
         const c = balesCarry(r.data || {}), due = c.next_at && Date.parse(c.next_at) <= Date.now() ? c.next_at : null;
-        const x = await addLeadUnique({ list_id: tid, src: "bales", src_key: `${r.list_key}|${r.row_key}`, company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot, assigned_to: u, next_at: due, next_why: c.next_comment || due ? balesNextWhy(c) : null, attempts: c.attempts }, { data: r.data });
+        const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: `${r.list_key}|${r.row_key}`, lid: r.lid,
+          extra: { hot: r.hot, assigned_to: u, next_at: due, next_why: c.next_comment || due ? balesNextWhy(c) : null, attempts: c.attempts }, ctxData: r.data }), tid);
         const sk = `${r.list_key}|${r.row_key}`;
         if (x.added) { added++; ids.push(x.id); found.set(sk, x.id); } else if (x.banned) banned++;
         else if (x.dup && x.dup.lead_id) { const d = (await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE id=$1`, [x.dup.lead_id])).rows[0]; if (d) { ids.push(d.id); found.set(sk, d.id); } }   // 別の取り込みで入っている同じ会社
@@ -3543,7 +3543,8 @@ export function registerMcCall(app, deps) {
       // すでに MOCHICALL にある（同じ行から入れた・同じ会社の別の取り込み）なら、それを本人の掛け直しにする
       let id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key=$1 ORDER BY (dup_of IS NULL) DESC, id LIMIT 1`, [sk])).rows[0] || {}).id || null;
       if (!id && run) {
-        const x = await addLeadUnique({ list_id: tid, src: "bales", src_key: sk, company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot, assigned_to: u, next_at: next, next_why: nextWhy, attempts: c.attempts }, { data: d });
+        const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: sk, lid: r.lid,
+          extra: { hot: r.hot, assigned_to: u, next_at: next, next_why: nextWhy, attempts: c.attempts }, ctxData: d }), tid);
         if (x.added) { added++; per.set(u, (per.get(u) || 0) + 1); it.how = "新しく入れた"; items.push(it); continue; }
         if (x.banned) { skip.banned.push(it.company); continue; }
         if (x.dup && x.dup.lead_id) id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE id=$1`, [x.dup.lead_id])).rows[0] || {}).id || null;
@@ -3617,8 +3618,8 @@ export function registerMcCall(app, deps) {
       sks.push(`${listKey}|${r.row_key}`);
       let id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key = ANY($1) ORDER BY (dup_of IS NULL) DESC, id LIMIT 1`, [sks])).rows[0] || {}).id || null;
       if (!id && run) {
-        const x = await addLeadUnique({ list_id: hid, src: "bales", src_key: sks[sks.length - 1], company: f.company, phone: f.phone, person: f.person, sf_lead_id: r.lid || null, hot: r.hot,
-          assigned_to: to, next_at: new Date(at), next_why: WHY_HUMAN }, { data: d });
+        const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: sks[sks.length - 1], lid: r.lid,
+          extra: { hot: r.hot, assigned_to: to, next_at: new Date(at), next_why: WHY_HUMAN }, ctxData: d }), hid);
         if (x.added) { lids.add(x.id); it.how = "新しく入れた"; tick("added"); it.next = new Date(at).toISOString(); items.push(it); continue; }
         if (x.banned) { it.how = "アプローチ禁止のため入れない"; tick("banned"); items.push(it); continue; }
         if (x.dup && x.dup.lead_id) id = ((await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE id=$1`, [x.dup.lead_id])).rows[0] || {}).id || null;
