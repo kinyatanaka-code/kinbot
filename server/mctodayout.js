@@ -41,6 +41,7 @@ import { sfQueryAll } from "./salesforce.js";   // 「前回の結果がアポ�
 import { loadPeople } from "./mcpeople.js";
 import { queueOut } from "./mcicp.js";   // 「かける」が出さない会社（従業員99名以下・SF アーカイブ）の判定。「かける」と同じ関数を使う
 import { WHY_HUMAN, BLOCK, BLOCK_RE } from "./mccadence.js";
+import { OwnerName } from "./mcmodel_owner.js";
 import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
 
 export { OUT_DAYS, RECENT_DAYS };
@@ -163,7 +164,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   async function markMine(mc, who, now) {
     if (!who || !who.val || !balesMain || !todayOwnerOf) return;
     const bm = await balesMain(); if (!bm || bm.listKey !== who.listKey || bm.col !== who.col) return;
-    const same = (a, b) => !!String(a || "").trim() && String(a).replace(/[\s　]+/g, "") === String(b || "").replace(/[\s　]+/g, "");
+    const same = (a, b) => OwnerName.of(a).same(b);   // 担当者名の比べ方は server/mcmodel_owner.js（全角半角・空白・大文字小文字の違いは同じ人）
     const memo = new Map();
     for (const r of mc.values()) {
       if (!r.tl || !r.assigned_to || !(ms(r.next_at) > now) || r.next_why === WHY_HUMAN) continue;

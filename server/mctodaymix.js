@@ -21,6 +21,7 @@ import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODA
 import { heatOf } from "./mcheat.js";
 import { loadPeople } from "./mcpeople.js";
 import { RESCH_ORDER, LINE_ORDER, EVENT_ORDER, INTENT_ORDER } from "./mcxmark.js";
+import { OwnerName } from "./mcmodel_owner.js";
 
 const P = () => dbPool();
 // 割合は％で持つ（2026-12-07 福井さん「① 今日かける100件の枠の割合（％）に統合。全員の既定と、メンバーごとに変える割合を同じ場所で」）。
@@ -125,7 +126,7 @@ async function cfgAll() {
   const m = new Map((await P().query(`SELECT member, items, by_user, at FROM mc_today_mix`)).rows.map((r) => [r.member, { items: (Array.isArray(r.items) ? r.items : []).filter((x) => x && mixKeyOk(x.g) && x.n > 0), by: r.by_user, at: r.at }]));
   _cfg = { at: Date.now(), m }; return m;
 }
-const nz = (s) => String(s || "").replace(/[\s　]+/g, "");
+const nz = (s) => OwnerName.of(s).key;   // 担当者名の比べ方は server/mcmodel_owner.js（全角半角・空白・大文字小文字の違いは同じ人）
 async function cfgOwn(member) { const m = await cfgAll(); for (const [k, v] of m) if (k !== MIX_ALL && nz(k) === nz(member) && v.items.length) return v; return null; }
 // その人に効く割合：その人だけの割合 → 無ければ全員の既定 → どちらも無ければ null（今までの選び方）
 async function cfgOf(member) { const o = await cfgOwn(member); if (o) return { ...o, own: true }; const d = (await cfgAll()).get(MIX_ALL); return d && d.items.length ? { ...d, own: false } : null; }
