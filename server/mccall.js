@@ -81,6 +81,7 @@ import { registerMcCuts } from "./mccuts.js";
 import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcSkipAna } from "./mcskipana.js";
+import { registerMcRowId } from "./mcrowid.js";   // 行の番号とリードの row_id（段階1。2026-12-13）
 import { registerMcRebuild } from "./mcrebuild.js";   // リスト管理のデータの作り直しの調べ（管理者だけ・読むだけ。2026-12-13）
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
@@ -1891,6 +1892,8 @@ export function registerMcCall(app, deps) {
   registerMcSkipAna(app, { adminOnly });
   //   データの作り直し（2026-12-13 福井さん）：会社のまとめ方を変える前の調べ。GET /api/mccall/rebuild-check（管理者だけ・読むだけ・重い計算は夜の窓だけ）
   registerMcRebuild(app, { adminOnly });
+  //   行に番号（mochica_bales_rows.id）・リードに row_id を付ける作業と、読み先のフラグ（段階1）。夜の窓だけ進む。GET /api/mccall/rowid
+  registerMcRowId(app, { adminOnly });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   //   自分のリスト（2026-12-09 福井さん）：本人の担当の会社を、今日かけるリストと同じ所有者の名前（todayOwnerOf）で絞る

@@ -71,8 +71,8 @@ export const SHOBO_TOOLS = [
     inputSchema: { type: "object", properties: { log: { type: "number", description: "アポの記録の id（mochicall_call_logs の id）" }, lead: { type: "number", description: "MOCHICALL のリードの id" }, sfLeadId: { type: "string", description: "SF のリードの Id（00Q…）" }, company: { type: "string", description: "会社名の一部" }, confirm: { type: "boolean", description: "true で本当に立ち上げる（取り消せない）。省くと試しだけ" } } } },
   { name: "mochica_sf_stage_fill", description: "SHOBO の商談（MiiTel の会議）に結びついた SF の商談を、次のステージへ進め、そのステージで入れる項目を埋める（ステージ移行の埋め作業）。stage（移るステージ。02・SS02 など番号で）を渡し、values を省くと、そのステージの項目（API 名・型・選択肢・いまの値・必須か）と、まだ空の必須を返す（読み取り）。項目の値は mochica_get_meeting の文字起こし・議事録だけを根拠に決め、話に出ていないことは入れない（昇格日は商談の日）。values（{API名: 値}）を渡すと、入れたあとの姿と、まだ足りない必須を返す。confirm=true で SF に書く（画面の「SF に記録」と同じ処理：必須が空なら書かずに止め、SF に止められた項目は次から必須として覚える）。書く前に、入れる値を人に見せて確かめてもらう。",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "MiiTel の会議の ID（mochica_list_meetings の id）" }, stage: { type: "string", description: "移るステージ（01〜06・08・99。SS02 や「02：有効商談」でもよい）" }, values: { type: "object", description: "入れる値 {API名: 値}。選択肢の項目は選択肢の文字そのまま、日付は YYYY-MM-DD、複数選択は ; でつなぐ" }, confirm: { type: "boolean", description: "true で SF に書く。省くと書かずに確かめるだけ" } }, required: ["id", "stage"] } },
-  { name: "mochicall_rebuild_check", description: "【管理者だけ】リスト管理のデータの作り直し（段階0）の調べ（読み取り。何も書かない）。①今の統合（会社名の鍵か電話が同じなら同じ会社）と、新しい決まり（会社名・電話・会社URLのドメイン・SFのリードIDのどれか1つでも合えば同じ会社。3社以上で共有の鍵は使わない・1回でつながる社数に上限）の両方で数えた会社の数と差、新しくつながった上位20組（会社名と、つないだ鍵の種類）、分かれた会社、除外した鍵、上限で止めた数。②持ち越し（hold）と渡し（handoff）が別の人を指している会社の数（0なら「1社1人」で確定）。重い計算は裏で作り、夜の窓（21:00〜翌7:00）に自動で作る。窓の外では前回の結果を返す（今すぐ作り直すなら fresh=true と force=true）。shareMax（共有の上限社数・既定3）と cap（1回でつながる社数の上限・既定5）を変えて試せる（試すときは fresh と同じ扱い）。",
-    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "新しく作り直す（重い。夜の窓の中だけ。窓の外では前回の結果を返す）" }, force: { type: "boolean", description: "夜の窓の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" }, shareMax: { type: "number", description: "この社数以上で共有されている鍵は使わない（既定3）" }, cap: { type: "number", description: "1回のまとめでつながる社数の上限（既定5）" } } } },
+  { name: "mochicall_rebuild_check", description: "【管理者だけ】リスト管理のデータの作り直し（段階0）の調べ（読み取り。何も書かない）。①今の統合（会社名の鍵か電話が同じなら同じ会社）と、新しい決まり（会社名・電話・会社URLのドメイン・SFのリードIDのどれか1つでも合えば同じ会社。3社以上で共有の鍵は使わない・1回でつながる社数に上限）の両方で数えた会社の数と差、新しくつながった上位20組（会社名と、つないだ鍵の種類）、分かれた会社、除外した鍵、上限で止めた数。②持ち越し（hold）と渡し（handoff）が別の人を指している会社の数（0なら「1社1人」で確定）。重い計算は裏で作り、夜の窓（21:00〜翌7:00）に自動で作る。窓の外では前回の結果を返す（今すぐ作り直すなら fresh=true と force=true）。shareMax（共有の上限社数・既定3）と cap（1回でつながる社数の上限・既定5）を変えて試せる（試すときは fresh と同じ扱い）。段階1：check=row_id で「行に番号を付ける作業」の進み具合と、新旧（文字 src_key／番号 row_id）の結合の件数が一致しているか（rows_no_id・key_not_id・id_not_key・lead_to_row_old/new・row_to_lead_old/new）を1本で返す（番号は夜の窓に自動で付く）。rowLink=id または src_key と confirm=true で、行とリードの読み先のフラグを切り替える（これだけは書き込み。id にできるのは check が ok のときだけ・src_key（旧）にはいつでも戻せる）。",
+    inputSchema: { type: "object", properties: { check: { type: "string", enum: ["row_id"], description: "row_id：行に番号を付ける作業の進み具合と、新旧の結合の件数の一致" }, rowLink: { type: "string", enum: ["id", "src_key"], description: "行とリードを結ぶ読み先のフラグ（id＝番号／src_key＝文字。既定は src_key）" }, confirm: { type: "boolean", description: "rowLink を変えるときに true" }, fresh: { type: "boolean", description: "新しく作り直す（重い。夜の窓の中だけ。窓の外では前回の結果を返す）" }, force: { type: "boolean", description: "夜の窓の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" }, shareMax: { type: "number", description: "この社数以上で共有されている鍵は使わない（既定3）" }, cap: { type: "number", description: "1回のまとめでつながる社数の上限（既定5）" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
@@ -158,6 +158,12 @@ export async function shoboMcpCall(name, args, req) {
   }
   if (name === "mochicall_rebuild_check") {
     //   画面の API と同じ処理（管理者かどうかも mcApi で見る）。重い計算は裏で作り、夜の窓の外では前回の結果だけ返す
+    //   行に番号を付ける作業（段階1）：check=row_id で進み具合と新旧の結合の件数の一致を見る。rowLink と confirm=true で読み先のフラグを変える（新にできるのは一致しているときだけ）
+    if (a.rowLink) {
+      if (a.confirm !== true) return { note: "読み先のフラグを変えます。confirm=true を付けて呼んでください（先に check=row_id で一致を確かめる）", rowLink: a.rowLink };
+      return safe(await mcApi("PUT", "/api/mccall/rowid/mode", req, { body: { mode: a.rowLink } }));
+    }
+    if (a.check === "row_id") return safe(await mcApi("GET", "/api/mccall/rowid", req, { query: { check: "1" } }));
     const q = {}; if (a.fresh) q.fresh = "1"; if (a.force) q.force = "1"; if (a.shareMax != null) q.shareMax = String(a.shareMax); if (a.cap != null) q.cap = String(a.cap);
     return safe(await mcApi("GET", "/api/mccall/rebuild-check", req, { query: q }));
   }
