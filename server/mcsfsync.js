@@ -19,9 +19,10 @@ import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION, launchJunkRow, junkSummary } from "./mcmql.js";
-import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
+import { segOf, SEG_V, prefFromAddress } from "./mcseg.js";
+import { Industry } from "./mcmodel_industry.js";
 import { refreshXd } from "./mcxdata.js";
-import { pickIndustry, industryWordKey, industrySummary } from "./mcindustry.js";
+import { industryWordKey, industrySummary } from "./mcindustry.js";
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
 import zlib from "node:zlib";
 import { promisify } from "node:util";
@@ -430,11 +431,11 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
       const I = t.info || {}; const seg = sg || {};
       const word = seg.gyoshu || pickData(data, /^(業種|業種名|industry|businessCategory)$/i) || I.industry || "";
       //   言葉の順：行に書いてあるままの言葉を先に（seg.gyoshu は全角半角をそろえた形なので、そのまま書くときに BALES の書き方が変わらないように）（2026-12-05）
-      const ind = pickIndustry(pick.industries, { id: t.id, words: [pickData(data, /^(業種|業種名|industry|businessCategory)$/i), seg.gyoshu, I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false,
+      const ind = Industry.pick(pick.industries, { id: t.id, words: [pickData(data, /^(業種|業種名|industry|businessCategory)$/i), seg.gyoshu, I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false,
         //   業種の列が無く「事業内容」の文から取った言葉（seg.gyoshu）は、業種として書かれたものではないので、そのままは書かない（表で寄るなら寄せる）
         noAsIs: ((b) => (b && seg.gyoshu && industryWordKey(b).startsWith(industryWordKey(seg.gyoshu)) ? [seg.gyoshu] : []))(pickData(data, /^事業内容$/i)) });
       //   決め方の分け（寄せた・そのまま書いた・空なので作らない）と、決め手になった言葉を行に残す（2026-12-05）
-      const industry = ind.value; row.word = String(ind.word || word).slice(0, 60); row.indHow = ind.how || ""; row.indBy = ind.by || (ind.how === "empty" ? "空なので作らない" : ""); row.gyokai = ind.gyokai || seg.gyokai || gyokaiOf(word, t.company) || "";
+      const industry = ind.value; row.word = String(ind.word || word).slice(0, 60); row.indHow = ind.how || ""; row.indBy = ind.by || (ind.how === "empty" ? "空なので作らない" : ""); row.gyokai = ind.gyokai || seg.gyokai || Industry.gyokai(word, t.company) || "";
       if (row.action === "create" && !industry) { row.action = "need_industry"; row.why = `${ind.why || "業種が決まらない"}（下の「要確認」で選ぶと作れるようになります）`; row.cands = ind.cands || []; }
       row.fields = leadFields({
         company: t.company, phone: t.phone || phones[0] || "", person: t.person || ((I.contacts || [])[0] || {}).name || "",

@@ -27,7 +27,8 @@ import { dbPool } from "./db.js";
 import { fillCuts, cutsScope, BASE, callableSql, RL, RK, WHO, cutsEnsureFlow } from "./mccuts.js";
 import { ensureXd } from "./mcxdata.js";
 import { cleanHearing, mergeHearing, realName } from "./mchearing.js";
-import { PREFS, GYOKAI_NAMES, gyokaiOf, prefFromAddress } from "./mcseg.js";
+import { PREFS, GYOKAI_NAMES, prefFromAddress } from "./mcseg.js";
+import { Industry } from "./mcmodel_industry.js";
 import { readInputs, planFills, pickedFields, FILL_SOQL_FIELDS } from "./mcsffill.js";
 import { sfQuery, sfUpdateRecord } from "./salesforce.js";
 
@@ -87,7 +88,7 @@ export function answerPatch(k, v, oldHearing = {}) {
   else if (k === "competitor") h.ats = v;
   else if (k === "line") h.line = v;
   else if (k === "person") h.name = v;
-  else if (k === "gyoshu") { f.gyoshu = v; const g = gyokaiOf(v, ""); if (g) f._gyokai = g; }
+  else if (k === "gyoshu") { f.gyoshu = v; const g = Industry.gyokai(v, ""); if (g) f._gyokai = g; }
   else f[k] = v;
   return { h, f };
 }
@@ -264,7 +265,7 @@ export function autoOf(c, now = new Date().toISOString()) {
     const mi = clip(mn.status === "listed" ? mn.industry : "", 40), bz = clip(rs.biz, 30);
     ch = put("gyoshu", mi || (bz.length >= 2 ? bz : ""), mi ? "マイナビの業種" : "企業調査の事業内容") || ch;
   }
-  if (!seg.gyokai) { const g = gyokaiOf((human("gyoshu") && f.gyoshu.v) || (f.gyoshu && f.gyoshu.v) || "", "") || gyokaiOf(rs.biz || "", ""); ch = put("gyokai", g, "業種・事業内容の言葉") || ch; }
+  if (!seg.gyokai) { const g = Industry.gyokai((human("gyoshu") && f.gyoshu.v) || (f.gyoshu && f.gyoshu.v) || "", "") || Industry.gyokai(rs.biz || "", ""); ch = put("gyokai", g, "業種・事業内容の言葉") || ch; }
   if (!seg.pref) ch = put("pref", prefFromAddress(rs.location || ""), "企業調査の所在地（gBizINFO）") || ch;
   return ch ? f : null;
 }
