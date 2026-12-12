@@ -170,7 +170,8 @@ export function registerMcBulkFix(app, d) {
     for (const r of rows) m.set(`${r.l}\t${r.k}`, { n: r.n || "", e: r.e || "", hm: r.hm || "", he: r.he || "" });
     return m;
   }
-  const balesKeyOf = (lead) => (lead.src === "bales" && String(lead.src_key || "").includes("|") ? { l: String(lead.src_key).replace(/[|][^|]*$/, ""), k: String(lead.src_key).replace(/^.*[|]/, "") } : null);
+  // 最初の | で割る（server/mcrowlink.js の listKeyOfLead・rowKeyOfLead と同じ。行の鍵に | が入っても SQL 側と同じ行を指す）
+  const balesKeyOf = (lead) => { const sk = String(lead.src_key || ""), i = sk.indexOf("|"); return lead.src === "bales" && i >= 0 ? { l: sk.slice(0, i), k: sk.slice(i + 1) } : null; };
   // リードに「今の担当の名前」を付ける（リスト管理の担当 → MOCHICALL の担当の順）
   async function withOwners(leads, names) {
     const pairs = leads.map(balesKeyOf).filter(Boolean); const bo = await balesOwners(pairs);

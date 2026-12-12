@@ -186,6 +186,7 @@ export function startJob(opt = {}) {
     try {
       const r = await computeRebuildCheck(opt);
       _last = r;
+      if (opt.shareMax != null || opt.cap != null) return;   // 設定を変えた試しの結果は、毎晩の正式な控え（id=1）を上書きしない（再起動すると消える）
       await ensureTable();
       await P().query(`INSERT INTO ${TBL} (id, result, made_at) VALUES (1, $1::jsonb, now()) ON CONFLICT (id) DO UPDATE SET result = EXCLUDED.result, made_at = EXCLUDED.made_at`, [JSON.stringify(r)]);
     } catch (e) { _err = String(e && e.message || e).slice(0, 200); console.warn("[mcrebuild] 作り直しの調べを作れませんでした:", _err); }
