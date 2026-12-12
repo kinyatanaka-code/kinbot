@@ -29,6 +29,7 @@ import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁
 import { sfQuery } from "./salesforce.js";
 import { sfIndex, refreshSfx, computeMql } from "./mcsfsync.js";
 import { matchLead, phoneCands } from "./mcmql.js";
+import { rowOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { refreshXd } from "./mcxdata.js";
 
 const P = () => dbPool();
@@ -97,7 +98,7 @@ export function judgeLink(t, idx, byId) {
 }
 
 // ---- 調べる ----
-const BJOIN = `LEFT JOIN mochica_bales_rows b ON c.src='bales' AND b.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND b.row_key = regexp_replace(c.src_key, '^.*[|]', '')`;
+const BJOIN = lazySql(() => `LEFT JOIN mochica_bales_rows b ON ${rowOfLead("c", "b")}`);
 async function leadRows(leadIds) {
   //   顧客リスト（CS）の会社は SF の取引先につないであるので、昔のリードに結びつけ直さない（結びつくと商談の立ち上げに回るため。2026-12-01）
   const p = []; const w = ["c.dup_of IS NULL", "NOT l.closed", "c.src <> 'cust'"];

@@ -18,6 +18,7 @@ import { importLineCsv } from "./mccutweb.js";
 import { balesMemo } from "./mcbalescache.js";
 import { MQL_OK_SQL } from "./mcsfsync.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
+import { listKeyOfLead, rowKeyOfLead, rowOfLead, leadOfKeys, lazySql } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 // 切り口タブの集計は並列のワーカーを使わずに流す（2026-11-30 本番で「could not resize shared memory segment … No space left on device」）。
@@ -216,13 +217,13 @@ const vals = (v) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x).slice
 // 条件 f = { inc: {軸: [値]}, exc: {軸: [値]}, mode: "all"|"any", q }。skip の軸は外して数える（その軸の中で選び足せるように）。
 //   含む：同じ軸の中は「どれか」、軸どうしは mode。除く：mode によらず、いつも外す
 // MOCHICALL のリード（src_key＝「リストの鍵|行の鍵」）を、リスト管理の行に結びつける式
-export const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+export const RL = listKeyOfLead("c"), RK = rowKeyOfLead("c");
 //   リスト管理の行に担当がいるか（kinbot で割り振った担当・インサイドへの引き継ぎ）。段7と、グループの「担当あり／なし」で同じ式を使う
-const ASG = `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
-      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`;
+const ASG = lazySql(() => `EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE ${rowOfLead("c", "br")} AND (NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL
+      OR EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = br.list_key AND h.row_key = br.row_key)))`);
 //   だれの持ちか（担当の名前 → 無ければ引き継ぎ先）。グループのカードに「だれに何件」を出すため
-export const WHO = `COALESCE((SELECT NULLIF(NULLIF(br.assign_name, ''), '__none__') FROM mochica_bales_rows br WHERE br.list_key = ${RL} AND br.row_key = ${RK} AND NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL LIMIT 1),
-      (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = ${RL} AND h.row_key = ${RK} LIMIT 1))`;
+export const WHO = lazySql(() => `COALESCE((SELECT NULLIF(NULLIF(br.assign_name, ''), '__none__') FROM mochica_bales_rows br WHERE ${rowOfLead("c", "br")} AND NULLIF(NULLIF(br.assign_name, ''), '__none__') IS NOT NULL LIMIT 1),
+      (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = ${RL} AND h.row_key = ${RK} LIMIT 1))`);
 function where(f, p, skip = "") {
   const inc = [], exc = [];
   for (const c of live()) {
@@ -363,7 +364,7 @@ export async function linkImp(im, { fresh = false } = {}) {   // mc_import_link 
   const put = (m, how) => { for (const [rk, r] of m) if (!got.has(rk)) { got.set(rk, [r.cid, how]); st[how]++; } };
   for (let i = 0; i < rows.length; i += 2000) {
     const ch = rows.slice(i, i + 2000), rks = ch.map((r) => r.row_key);
-    const own = (await P().query(`SELECT regexp_replace(src_key, '^.*[|]', '') AS rk, id FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[])`, [rks.map((k) => `${im.l}|${k}`)])).rows;
+    const own = (await P().query(`SELECT ${rowKeyOfLead("mc_call_leads")} AS rk, id FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[])`, [rks.map((k) => `${im.l}|${k}`)])).rows;
     put(await canon(own.map((r) => [r.rk, r.id])), "own");
     const sk = (await P().query(`SELECT row_key, lead_id FROM mc_callable_skip WHERE list_key = $1 AND why = 'dup' AND lead_id IS NOT NULL AND row_key = ANY($2::text[])`, [im.l, rks]).catch(() => ({ rows: [] }))).rows;
     put(await canon(sk.filter((r) => !got.has(r.row_key)).map((r) => [r.row_key, r.lead_id])), "skip");
@@ -405,7 +406,7 @@ const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
 export async function cutsBalesKeys(filters) {
   const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable(); await syncImportLink(f.imp);
   const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
-  return (await P().query(`SELECT DISTINCT regexp_replace(c.src_key, '[|][^|]*$', '') AS l, regexp_replace(c.src_key, '^.*[|]', '') AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
+  return (await P().query(`SELECT DISTINCT ${listKeyOfLead("c")} AS l, ${rowKeyOfLead("c")} AS k FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows.map((r) => [r.l, r.k]);
 }
 // グループ（2026-11-30 福井さん「切り口で作ったリードのまとまりをグループとし、段のタブに出して、グループごとに割り振る」）。
 //   中身は保存した絞り込み（mc_cut_saved）の条件そのもの。会社の一覧を写して持つのではなく、開くたび・配るたびに条件で数え直す
@@ -535,7 +536,7 @@ export async function icpVerdict(pairs, minH = 6, minE = 100, needNew = true) {
         FROM unnest($1::text[], $2::text[]) AS u(a, b)
         JOIN mochica_bales_lists l ON l.list_key = u.a
         JOIN mochica_bales_rows br ON br.list_key = u.a AND br.row_key = u.b AND br.run_at = l.run_at
-        LEFT JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = u.a || '|' || u.b
+        LEFT JOIN mc_call_leads c0 ON ${leadOfKeys("c0", "u.a", "u.b")}
         LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)`, [ch.map((x) => x[0]), ch.map((x) => x[1])])).rows;
       for (const r of rows) { const h = minH > 0 ? hiresOk(r) : "ok", e = minE > 0 ? empOk(r) : "ok", g = needNew ? newgradOk(r.segs) : "ok"; out.set(`${r.l}\t${r.k}`, h === "ng" || e === "ng" || g === "ng" ? "ng" : h === "ok" && e === "ok" && g === "ok" ? "ok" : "unk"); }
     }
@@ -718,7 +719,7 @@ export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
           NULLIF(left(regexp_replace(COALESCE(c.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')::int AS hires_n
         FROM own o
         JOIN mc_flow_rows fr ON fr.list_key = o.list_key AND fr.row_key = o.row_key AND fr.st >= 3
-        JOIN mc_call_leads c0 ON c0.src = 'bales' AND c0.src_key = o.list_key || '|' || o.row_key
+        JOIN mc_call_leads c0 ON ${leadOfKeys("c0", "o.list_key", "o.row_key")}
         JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id) AND NOT COALESCE(c.done, false)`)).rows;
       await cx.query("COMMIT");
     } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); qsDone(); }

@@ -46,3 +46,9 @@ export function leadOfRow(c, r, { mode: m } = {}) {
  * フラグが新でも文字の連結のまま（行の番号が無いため）。式を1か所に置くのが目的
  */
 export const leadOfKeys = (c, l, k) => `${c}.src = 'bales' AND ${c}.src_key = ${l} || '|' || ${k}`;
+
+/**
+ * 読み込み時に文字列にしてしまう定数（モジュールの先頭の const）用：文字にするとき（SQL の中に ${…} で入れるとき）に毎回つくり直す。
+ * 読み先のフラグはあとから変わるので、読み込み時に固めると「新」にしても効かない所が残るため
+ */
+export const lazySql = (fn) => ({ toString: () => fn(), valueOf: () => fn(), [Symbol.toPrimitive]: () => fn() });

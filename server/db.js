@@ -13723,7 +13723,8 @@ const balesNextAt = (p) => `(SELECT min(z.t) FROM (SELECT CASE WHEN ${p}data->>(
     THEN (${p}data->>('nextActions.' || i || '.reservedAt'))::timestamptz END AS t FROM generate_series(0, 29) i
     WHERE COALESCE(${p}data->>('nextActions.' || i || '.isDone'), 'false') <> 'true') z WHERE z.t > now() - interval '90 days')`;
 //   その行の MOCHICALL のリード（重複でまとめたものは、まとめ先）。src_key の索引は mccall.js で作る
-const mcLeadOfRow = (p) => `FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key`;
+import { leadOfKeys, leadOfRow } from "./mcrowlink.js";   // MOCHICALL のリードと行の結び方（新旧の切り替えは mcrowlink.js）
+const mcLeadOfRow = (p) => `FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE ${leadOfKeys("c", `${p}list_key`, `${p}row_key`)}`;
 //   BALES 側の追いかけ：次回アクションがあり、MOCHICALL でまだ終わっていない・予定日のあとにかけていない（かけたら MOCHICALL の掛け直しに任せる）
 //   集計用の写し（mochica_bales_facts）で数えるときは、写しに持っている日時の並び（nxa）から同じ答えを出す（nx に balesNextAtF を渡す）
 const balesNextAtF = (p) => `(SELECT min(t) FROM unnest(${p}nxa) t WHERE t > now() - interval '90 days')`;
@@ -13761,7 +13762,7 @@ export const MC_CHASE_SQL = (k) => `(${k}.next_at IS NOT NULL AND ${k}.next_why 
 export const mcHolderSql = (k) => `lower(COALESCE(${k}.assigned_to, CASE WHEN ${MC_CHASE_SQL(k)}
     THEN (SELECT g.caller FROM mc_call_logs g WHERE g.lead_id = ${k}.id AND NOT g.undone ORDER BY g.created_at DESC LIMIT 1) END))`;
 export const mcNurHeldSql = (p) => `(SELECT h.e FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) CROSS JOIN LATERAL (SELECT ${mcHolderSql("k")} AS e) h
-  WHERE c.src = 'bales' AND c.src_key = ${p}list_key || '|' || ${p}row_key AND NOT k.done AND h.e IS NOT NULL
+  WHERE ${leadOfKeys("c", `${p}list_key`, `${p}row_key`)} AND NOT k.done AND h.e IS NOT NULL
     AND (${MC_CHASE_SQL("k")} OR ${mcNurtureSql(p)}) LIMIT 1)`;
 // アポ率（2026-11-23 田中さん「それぞれのリストのアポ率も」）：アポ＝最終架電結果がアポ獲得のリードだけ（立ち上げ済み＝コンバートは数えない：2026-11-23 田中さん）。
 //   分母＝架電したリード（最終架電結果があるもの）。未架電は入れない
@@ -14228,7 +14229,7 @@ const VIS = `dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BA
 //   どちらも分からない会社は今までどおり入れる（わからないものは残す）。リスト管理の「対象外」の数え方（BALES_OUT）は変えていない
 const EMP_COLS = `COALESCE(NULLIF(r.data->>'numberOfEmployees',''), r.data->>'従業員数') AS bemp,
       CASE WHEN COALESCE(NULLIF(r.data->>'numberOfEmployees',''), r.data->>'従業員数', '') ~ '[0-9]' THEN NULL
-        ELSE (SELECT k.research->>'employees' FROM mc_call_leads k WHERE k.src = 'bales' AND k.src_key = r.list_key || '|' || r.row_key AND COALESCE(k.research->>'employees', '') <> ''
+        ELSE (SELECT k.research->>'employees' FROM mc_call_leads k WHERE ${leadOfKeys("k", "r.list_key", "r.row_key")} AND COALESCE(k.research->>'employees', '') <> ''
           ORDER BY (k.dup_of IS NULL) DESC, k.id DESC LIMIT 1) END AS remp`;
 const empOut = (c) => { const b = empSmall99(c.bemp); return b != null ? b : empSmall99(c.remp) === true; };
 const _mcSegCache = new Map();
@@ -14776,7 +14777,7 @@ async function mcFairRecall(day, st) {
         AND NOT (COALESCE(r.data->>'callResult','') ~ 'アポ獲得')
         AND NOT ${mcNurtureSql("r.")}
         AND NOT (COALESCE(r.data->>'lastCalledAt','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' AND left(r.data->>'lastCalledAt', 19) >= to_char(h.added_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD"T"HH24:MI:SS'))
-        AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = h.list_key || '|' || h.row_key AND (c.last_at >= h.added_at OR c.next_at IS NOT NULL OR c.done)))
+        AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE ${leadOfKeys("c", "h.list_key", "h.row_key")} AND (c.last_at >= h.added_at OR c.next_at IS NOT NULL OR c.done)))
     UPDATE mochica_bales_rows r SET assign_name = CASE WHEN r.assign_prev IS NOT NULL THEN '${BALES_NONE}' ELSE NULL END
     FROM t WHERE r.list_key = t.list_key AND r.row_key = t.row_key AND r.assign_name = t.member RETURNING r.list_key, r.row_key, t.member`, [`auto:${day}`]);
   if (!u.rows.length) { console.log("[mcToday] 毎朝の配り直し：戻す会社はありませんでした"); return 0; }
@@ -15254,7 +15255,7 @@ export async function mcFairRepair1210() {
   const rows = (await pool.query(`SELECT h.list_key, h.row_key, h.member FROM mochica_bales_hold h JOIN mochica_bales_rows r ON r.list_key = h.list_key AND r.row_key = h.row_key
       WHERE h.src = 'auto:2026-12-10' AND h.added_at >= '2026-12-10T06:21:00Z' AND r.assign_name = h.member
         AND NOT (COALESCE(r.data->>'callResult','') ~ 'アポ獲得') AND NOT ${mcNurtureSql("r.")}
-        AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = h.list_key || '|' || h.row_key AND (c.last_at >= h.added_at OR c.next_at IS NOT NULL OR c.done))`)).rows
+        AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE ${leadOfKeys("c", "h.list_key", "h.row_key")} AND (c.last_at >= h.added_at OR c.next_at IS NOT NULL OR c.done))`)).rows
     .filter((x) => !people.has(fairNameKey(x.member)));
   const names = [...new Set(rows.map((x) => x.member))];
   if (rows.length) {
@@ -15624,7 +15625,7 @@ async function mcCalledAmong(prev, day) {
   if (!prev.length) return [];
   return (await pool.query(`SELECT r.list_key, r.row_key FROM unnest($1::text[], $2::text[]) AS u(a, b) JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b
     WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3
-      OR EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key AND c.last_at >= (($3::date)::timestamp AT TIME ZONE 'Asia/Tokyo'))`,
+      OR EXISTS (SELECT 1 FROM mc_call_leads c WHERE ${leadOfRow("c", "r")} AND c.last_at >= (($3::date)::timestamp AT TIME ZONE 'Asia/Tokyo'))`,
     [prev.map((x) => x[0]), prev.map((x) => x[1]), day])).rows;
 }
 //   その人の今日の分を作り直す（グループを入れた・止めたとき）。まだ今日の分を作っていない人は作らない（開いたときに新しい作り方で作られる）。
@@ -15661,7 +15662,7 @@ export async function mcGrpPushList() {
     const rs = (await pool.query(`SELECT pr.push_id, pr.member, pr.owned, p.at, r.data->>'lastCalledAt' AS lc,
         COALESCE((r.row_key IS NOT NULL AND ${VIS} AND ${bCanCall()}), false) AS cc,
         EXISTS (SELECT 1 FROM mc_call_leads c LEFT JOIN mc_call_leads d ON d.id = c.dup_of
-          WHERE c.src = 'bales' AND c.src_key = pr.list_key || '|' || pr.row_key AND GREATEST(c.last_at, d.last_at) >= p.at) AS mc
+          WHERE ${leadOfKeys("c", "pr.list_key", "pr.row_key")} AND GREATEST(c.last_at, d.last_at) >= p.at) AS mc
       FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id
         LEFT JOIN mochica_bales_lists l ON l.list_key = pr.list_key
         LEFT JOIN mochica_bales_rows r ON r.list_key = pr.list_key AND r.row_key = pr.row_key AND r.run_at = l.run_at

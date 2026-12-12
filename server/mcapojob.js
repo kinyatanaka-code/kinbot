@@ -11,6 +11,7 @@
 //   ④ 開いているリード全部と、リスト管理の表の行（BALES・SF・CSV）に確率と理由を付ける
 // 外の AI・有料のサービスは使わない。SF は集計の SOQL を4回だけ。
 import { inNight, regNightJob } from "./mcnight.js";
+import { rowOfLead } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { getSettings, saveSettings } from "./db.js";
 import { sfQuery } from "./salesforce.js";
 import { segOf } from "./mcseg.js";
@@ -135,7 +136,7 @@ async function scoreAll(P, model) {
     }
     //   MOCHICALL に入っている会社は、MOCHICALL の記録のほうが新しいので、リードの確率で上書きする（表と「かける」で数字をそろえる）
     await P().query(`UPDATE mochica_bales_rows r SET apo_p = c.apo_p, apo_why = c.apo_why FROM mc_call_leads c
-      WHERE c.src = 'bales' AND c.apo_p IS NOT NULL AND r.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND r.row_key = regexp_replace(c.src_key, '^.*[|]', '')`);
+      WHERE c.apo_p IS NOT NULL AND ${rowOfLead("c", "r")}`);
   } catch (e) { console.warn("[mc-apo] リスト管理の表の行に確率を付けられませんでした（リードの確率は付けました）", e.message); }
   return { leads, rows };
 }

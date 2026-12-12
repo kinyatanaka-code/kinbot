@@ -38,6 +38,7 @@ import { mynaviEnqueue, refreshSeg } from "./mccall.js";
 import { SEG_V } from "./mcseg.js";
 import { extractCompanyOutline } from "./mcintent_media.js";   // ASUMO の会社概要の読み取り（設立・資本金・従業員数。表と定義リストを形のまま読む）
 import { siteHours } from "./mchours.js";                     // 公式サイトに書いてある営業時間（読んだページのついでに拾う。お金はかからない）
+import { listKeyOfLead, rowKeyOfLead, rowOfLead } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 const BIZ = "MOCHICA";
@@ -436,8 +437,8 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
   //   BALES のリードの従業員数は BALES の行（mochica_bales_rows）にあるので、その表があるかも同じ1回で見る（問い合わせを増やさない）
   const reg = (await P().query(`SELECT to_regclass('mochica_bales_hold') AS t, to_regclass('mochica_bales_rows') AS r`).catch(() => ({ rows: [{}] }))).rows[0];
   const hasHold = !!reg.t, hasRows = !!reg.r;
-  const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND h.row_key = regexp_replace(c.src_key, '^.*[|]', '')))` : "false";
-  const balesEmp = hasRows ? `NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND br.row_key = regexp_replace(c.src_key, '^.*[|]', '') AND COALESCE(br.data->>'numberOfEmployees','') <> ''))` : "true";
+  const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = ${listKeyOfLead("c")} AND h.row_key = ${rowKeyOfLead("c")}))` : "false";
+  const balesEmp = hasRows ? `NOT (EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE ${rowOfLead("c", "br")} AND COALESCE(br.data->>'numberOfEmployees','') <> ''))` : "true";
   const p = []; let only = "";
   if (ckey) { p.push(ckey); only = `AND c.seg->>'ckey' = $${p.length}`; }
   const rows = (await qs(`WITH g AS (

@@ -196,6 +196,15 @@ await t("道具 mochicall_rebuild_check：check=row_id で確かめが読める�
   await S.shoboMcpCall("mochicall_rebuild_check", { rowLink: "src_key", confirm: true }, { user: A, isAdmin: true });
   await assert.rejects(() => S.shoboMcpCall("mochicall_rebuild_check", { check: "row_id" }, { user: U }), /管理者/);
 });
+await t("モジュール先頭の定数（WHO・ASG・EMP_SRC）も、フラグを変えるとすぐ効き、新旧どちらでも同じ値を返す", async () => {
+  const Cuts = await import(pathToFileURL(path.join(ROOT, "server", "mccuts.js")).href), Size = await import(pathToFileURL(path.join(ROOT, "server", "mcsize.js")).href);
+  await q(`UPDATE mochica_bales_rows SET assign_name = '担当A', data = data || '{"numberOfEmployees":"123"}'::jsonb WHERE list_key = $1 AND row_key IN ('r1','r2','r3')`, [LK]);
+  const run = async (mode) => { L.setRowLinkMode(mode); const sql = `SELECT c.id, ${Cuts.WHO} AS who, (${Size.EMP_SRC}) AS e FROM mc_call_leads c WHERE c.src = 'bales' ORDER BY c.id`; return { sql, rows: (await q(sql)).rows.map((x) => `${x.id}:${x.who}:${x.e}`) }; };
+  const a = await run("src_key"), b = await run("id"); L.setRowLinkMode("src_key");
+  assert.ok(a.sql.includes("src_key") && !a.sql.includes("row_id"), "旧は src_key で結ぶ"); assert.ok(b.sql.includes("row_id"), "新は row_id で結ぶ（定数が読み込み時に固まっていない）");
+  assert.deepEqual(a.rows, b.rows); assert.ok(a.rows.some((x) => x.includes("担当A")) && a.rows.some((x) => x.endsWith(":123")));
+  assert.ok(`${Cuts.WHO}`.includes("COALESCE") && String(Cuts.WHO) === `${Cuts.WHO}`);
+});
 await t("もう一度進めても何も壊れない（揃っていれば何もせず done）", async () => {
   const r = await M.rowIdStep({ force: true }); assert.equal(r.done, true);
   assert.equal((await M.rowIdCheck()).ok, true);

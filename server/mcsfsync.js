@@ -23,6 +23,7 @@ import { segOf, SEG_V, prefFromAddress } from "./mcseg.js";
 import { Industry } from "./mcmodel_industry.js";
 import { refreshXd } from "./mcxdata.js";
 import { industryWordKey, industrySummary } from "./mcindustry.js";
+import { rowOfLead, listKeyOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
 import zlib from "node:zlib";
 import { promisify } from "node:util";
@@ -159,7 +160,7 @@ export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max =
 //   force でなければ、まだ判定していない・計算のしかたが古いものだけ。戻り値の map は leadIds のときの id → 印
 let _balesJoin = true;
 const MQL_COLS = `c.id, c.src, c.company, c.phone, c.info, c.gate, c.data, c.seg, c.sfx, c.last_at, c.last_outcome, l.lead_source`;
-const BALES_JOIN = `LEFT JOIN mochica_bales_rows b ON c.src='bales' AND b.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND b.row_key = regexp_replace(c.src_key, '^.*[|]', '')`;
+const BALES_JOIN = lazySql(() => `LEFT JOIN mochica_bales_rows b ON ${rowOfLead("c", "b")}`);
 async function mqlRows(where, p) {
   if (_balesJoin) {
     try { return (await P().query(`SELECT ${MQL_COLS}, b.data AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id ${BALES_JOIN} WHERE ${where} ORDER BY c.id LIMIT 1000`, p)).rows; }
@@ -382,7 +383,7 @@ async function launchTargets(leadIds) {
   if (leadIds) { p.push(leadIds); w.push(`c.id = ANY($${p.length}::int[])`); }
   const sel = `SELECT c.id, c.src, c.company, c.phone, c.person, c.info, c.gate, c.data, c.seg, c.done, c.research->>'biz' AS biz, l.name AS list, l.lead_source`;
   //   BALES のリードは、行のデータ（リードごとのリード元 leadSources）と、取り込みに付けたリード元（リスト管理の lead_source）も読む（2026-12-02）
-  const BL = `(SELECT NULLIF(bl.lead_source, '') FROM mochica_bales_lists bl WHERE c.src = 'bales' AND bl.list_key = regexp_replace(c.src_key, '[|][^|]*$', ''))`;
+  const BL = `(SELECT NULLIF(bl.lead_source, '') FROM mochica_bales_lists bl WHERE c.src = 'bales' AND bl.list_key = ${listKeyOfLead("c")})`;
   //   リスト管理の表がまだ無い環境（手元・作りたて）でも読めるよう、読めるところまで順に落とす
   const tries = [[`b.data AS b_data, ${BL} AS b_list_source`, BALES_JOIN], ["b.data AS b_data, NULL::text AS b_list_source", BALES_JOIN], ["NULL::jsonb AS b_data, NULL::text AS b_list_source", ""]];
   for (let i = 0; i < tries.length; i++) {

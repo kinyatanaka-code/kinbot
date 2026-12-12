@@ -23,6 +23,7 @@ import { prevBucket } from "./mcapo.js";
 import { MQL_WHY } from "./mcmql.js";
 import { WHY_HUMAN } from "./mccadence.js";
 import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証拠（2026-12-11）
+import { leadOfRow } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 //   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
 const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
 import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
@@ -273,9 +274,9 @@ export async function rowsNow(pairs, { when = null } = {}) {   // 試験で重�
   //   mccall.js は mcflow.js を読み込んでいるので、ここでは使うときに読む（読み込みの輪を作らない）
   const wm = when === true ? PICK_WHEN_M : Number.isInteger(when) && when >= 0 ? when : null;
   const WM = wm != null ? (await import("./mccall.js")).whenMonthsSql("c") : null;
-  const mcCol = WM ? `mc.mla, mc.wnow` : `(SELECT max(c.last_at) FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') AS mla`;
+  const mcCol = WM ? `mc.mla, mc.wnow` : `(SELECT max(c.last_at) FROM mc_call_leads c WHERE ${leadOfRow("c", "r")}) AS mla`;
   const mcJoin = WM ? `LEFT JOIN LATERAL (SELECT max(c.last_at) AS mla, COALESCE(bool_or((${WM}) BETWEEN 0 AND ${wm}), false) AS wnow
-        FROM mc_call_leads c WHERE c.src_key = r.list_key || '|' || r.row_key AND c.src = 'bales') mc ON true` : "";
+        FROM mc_call_leads c WHERE ${leadOfRow("c", "r")}) mc ON true` : "";
   const out = [];
   for (let i = 0; i < pairs.length; i += 5000) {
     const ch = pairs.slice(i, i + 5000);

@@ -38,6 +38,7 @@ const P = () => dbPool();
 
 // 切り口・ICP の条件で使う言葉は mcxmark.js（帯3つは ASUMO と同じ。最後の1つは「読めていないので分からない」＝静かとは分ける）
 import { INTENT_UNREAD, INTENT_ORDER } from "./mcxmark.js";
+import { listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 export { INTENT_UNREAD, INTENT_ORDER };
 
 // 巡回の間隔（ASUMO lib/signals/repo.ts と同じ）：月1回。続けて読めなければ間をのばし、4回続けて読めなければ諦める
@@ -238,7 +239,7 @@ const _busy = new Set(), _touched = new Set();
 const QUEUE_TTL_MS = 3 * 3600e3;
 
 // 先に読む会社：今日の100件（2）→ 手持ち（1）。リスト管理の表（mccuts.js の RL・RK と同じ式で結ぶ）が無い環境では空
-const RL = `regexp_replace(c.src_key, '[|][^|]*$', '')`, RK = `regexp_replace(c.src_key, '^.*[|]', '')`;
+const RL = listKeyOfLead("c"), RK = rowKeyOfLead("c");
 export async function priorityCkeys(day = jstDay()) {
   try {
     //   表が無いときは問い合わせ自体をしない（失敗する問い合わせを毎回投げない）

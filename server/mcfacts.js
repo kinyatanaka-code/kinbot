@@ -17,6 +17,7 @@
 // お金：かからない。AI・有料の API は呼ばない（DB を読むだけ）。
 import { dbPool } from "./db.js";
 import { prefFromAddress, cityFromAddress, prefFromPhone, ckeyOf } from "./mcseg.js";
+import { rowOfLead } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
@@ -228,7 +229,7 @@ export async function factsStats({ fresh = false, scope = null } = {}) {
         FROM mc_call_leads c
           LEFT JOIN mc_cut_web w ON w.ckey = c.seg->>'ckey' LEFT JOIN mc_mynavi m ON m.ckey = c.seg->>'ckey'
           LEFT JOIN mc_intent_media im ON im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> ''
-          ${hasBales ? `LEFT JOIN mochica_bales_rows br ON c.src = 'bales' AND br.list_key = ${RL} AND br.row_key = ${RK}` : ""}
+          ${hasBales ? `LEFT JOIN mochica_bales_rows br ON ${rowOfLead("c", "br")}` : ""}
         WHERE ${[...BASE, callableSql()].join(" AND ")} GROUP BY ${Object.keys(S).map((_, i) => i + 1).join(", ")}`, [ids]);
       await cl.query("COMMIT"); return r.rows;
     } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }

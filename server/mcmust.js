@@ -22,6 +22,8 @@
 // このファイルは db.js を読み込まない（db.js からも借りるので、読み込み合いにしないため）。DB のつなぎは呼ぶ側が渡す。
 // AI・有料の API は使わない（もう入っている調べの結果を読むだけ）。
 
+import { leadOfKeys } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js。mcrowlink.js は何も読み込まないので輪にならない）
+
 export const MUST_EMP = 100;        // 従業員数の下限
 export const MUST_REJ_DAYS = 30;    // 断られてからこの日数のあいだは外す
 // 条件の印（かけるリストの条件 CALL_RULES の k と同じ）と、外した理由の名前（画面・報告に出す）
@@ -190,7 +192,7 @@ export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(),
       FROM unnest($1::text[], $2::text[], $3::text[]) AS u(a, b, ck)
       JOIN mochica_bales_lists l ON l.list_key = u.a
       JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b AND r.run_at = l.run_at
-      LEFT JOIN LATERAL (SELECT c0.id, c0.dup_of FROM mc_call_leads c0 WHERE c0.src = 'bales' AND c0.src_key = u.a || '|' || u.b
+      LEFT JOIN LATERAL (SELECT c0.id, c0.dup_of FROM mc_call_leads c0 WHERE ${leadOfKeys("c0", "u.a", "u.b")}
         ORDER BY (c0.dup_of IS NULL) DESC, c0.id DESC LIMIT 1) c0 ON true
       LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)
       ${hasSize ? `LEFT JOIN mc_size s ON s.ckey = ${CK}` : ""}

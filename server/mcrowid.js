@@ -205,6 +205,9 @@ export function registerMcRowId(app, { adminOnly }) {
     if (want !== "id" && want !== "src_key") return res.status(400).json({ error: "mode は id か src_key にしてください" });
     try { res.json({ ok: true, mode: await changeRowLinkMode(want, req.user) }); } catch (e) { res.status(409).json({ error: String(e.message) }); }
   }));
+  // 試験だけ：MCCALL_ROWID_BOOT=1 のとき、表ができたらすぐ（夜の窓に関係なく）番号を付けて決まり（トリガー）を入れる。
+  //   既存の流れの試験を MCCALL_ROWID_READ=1（番号で読む）でも回して、旧と同じ結果になるかを比べるため。本番では使わない
+  if (process.env.MCCALL_ROWID_BOOT === "1") (async () => { for (let i = 0; i < 90; i++) { const r = await rowIdStep({ force: true, maxMs: 30e3 }).catch(() => ({})); if (r.done) return; await sleep(1000); } })();
   regNightJob("rowid", "行に番号を付ける", () => ({ running: _st.running, note: _st.note || _st.step || "まだ動いていません" }));
   let doneKey = "";
   onNightTick(async () => {

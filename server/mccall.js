@@ -20,6 +20,7 @@ import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
 import { setFairPeople, mcFairRepair1210 } from "./db.js";   // 補充は名簿の人だけ（2026-12-10）
+import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // リードと行の結び方を1か所に寄せた式（前は SQL に直書き）
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
@@ -598,7 +599,7 @@ async function backfillLeadKeys() {
   try {
     rows = (await P().query(`SELECT c.id, c.company, c.phone, c.info, COALESCE(c.data, '{}'::jsonb) || COALESCE(r.data, '{}'::jsonb) || COALESCE(jsonb_build_object('email', t.email), '{}'::jsonb) AS data, c.dup_ok
       FROM mc_call_leads c
-      LEFT JOIN mochica_bales_rows r ON c.src='bales' AND r.list_key=split_part(c.src_key,'|',1) AND r.row_key=substr(c.src_key, strpos(c.src_key,'|')+1)
+      LEFT JOIN mochica_bales_rows r ON ${rowOfLead("c", "r")}
       LEFT JOIN call_targets t ON c.src='doc' AND t.id::text=c.src_key ORDER BY c.id`)).rows;
   } catch (e) { console.error("[mccall] 重複の鍵：元のデータを読めなかったので kinbot の分だけで登録します", e.message); rows = (await P().query(`${base} ORDER BY c.id`)).rows; }
   // 同じ鍵が21件以上のリードに出るものは、社内のメール・コールセンターの番号などの見込みが高いので鍵にしない（ログに残す）
@@ -684,7 +685,7 @@ export function applyBalesCalls() {
     const rows = (await P().query(`SELECT c.id, c.last_at, c.miss_streak, c.gate, c.done, c.next_at, c.next_why, c.parked_at,
         (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes') AS busy, b.data->>'lastCalledAt' AS bat,
         (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(b.data) e WHERE e.key IN ('lastCalledAt','lastCalledComment','callResult','lastActivityComment') OR e.key ~ '^nextActions\\.[0-9]+\\.') AS d
-      FROM mc_call_leads c JOIN mochica_bales_rows b ON c.src = 'bales' AND b.list_key = split_part(c.src_key, '|', 1) AND b.row_key = substr(c.src_key, length(split_part(c.src_key, '|', 1)) + 2)
+      FROM mc_call_leads c JOIN mochica_bales_rows b ON ${rowOfLead("c", "b")}
         JOIN mochica_bales_lists l ON l.list_key = b.list_key AND l.run_at = b.run_at
       WHERE c.biz = $1 AND NOT c.done AND c.dup_of IS NULL AND COALESCE(b.data->>'lastCalledAt', '') >= $2
         AND COALESCE(b.data->>'lastCalledAt', '') > COALESCE(c.bales_seen->>'at', '') LIMIT 2000`, [BIZ, since])).rows;
@@ -747,7 +748,7 @@ export async function refreshSeg(listId, { budgetMs = 0 } = {}) {
         t.source AS t_source, t.industry AS t_industry, t.status AS t_status, t.extra AS t_extra,
         (SELECT max(l.at) FROM call_logs l WHERE c.src='doc' AND l.target_id = t.id) AS t_last
       FROM mc_call_leads c
-      LEFT JOIN mochica_bales_rows b ON c.src='bales' AND b.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND b.row_key = regexp_replace(c.src_key, '^.*[|]', '')
+      LEFT JOIN mochica_bales_rows b ON ${rowOfLead("c", "b")}
       LEFT JOIN call_targets t ON c.src='doc' AND t.id = (CASE WHEN c.src_key ~ '^[0-9]{1,9}$' THEN c.src_key::int END)
       -- 9桁までに絞る：DOC 以外（BALES など）の12桁の番号も CASE は全行で評価されるため、int に入りきらず全体が止まった（2026-11-20）
       WHERE c.list_id = ANY($1::int[]) AND (c.seg IS NULL OR COALESCE((c.seg->>'v')::int,0) < $2) ORDER BY c.id LIMIT 1000`, [ids, SEG_V])).rows;
@@ -2349,7 +2350,7 @@ export function registerMcCall(app, deps) {
     if (!l) return res.status(404).json({ error: "Bales のリストが見つかりません。リスト（Bales Cloud）で取り込み直してください" });
     const HW = { hot: "AND hot >= 3", "warm+": "AND hot >= 2" }; const lim = Math.min(Math.max(parseInt(b.limit, 10) || 300, 1), 5000);
     const rows = (await P().query(`SELECT row_key, data, hot, sf->'lead'->>'id' AS lid FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2 ${HW[b.hot] || ""}
-      AND NOT EXISTS (SELECT 1 FROM mc_call_leads c JOIN mc_call_lists x ON x.id=c.list_id WHERE NOT x.closed AND NOT c.done AND c.src='bales' AND c.src_key = $1::text || '|' || mochica_bales_rows.row_key)
+      AND NOT EXISTS (SELECT 1 FROM mc_call_leads c JOIN mc_call_lists x ON x.id=c.list_id WHERE NOT x.closed AND NOT c.done AND ${leadOfRow("c", "mochica_bales_rows")})
       ORDER BY COALESCE(hot,0) DESC, seq LIMIT $3`, [key, l.run_at, lim])).rows;
     await banListOrStop();
     let added = 0, banned = 0, dup = 0, bad = 0, nokey = 0; const ex = dupSamples();
@@ -2765,7 +2766,7 @@ export function registerMcCall(app, deps) {
     const base = `FROM mochica_bales_uni u JOIN mc_flow_rows fr ON fr.list_key = u.list_key AND fr.row_key = u.row_key AND fr.st >= ${FLOW_KAKERU}
       JOIN mochica_bales_rows r ON r.list_key = u.list_key AND r.row_key = u.row_key
       JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
-      WHERE NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key)
+      WHERE NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE ${leadOfRow("c", "r")})
         AND NOT EXISTS (SELECT 1 FROM mc_callable_skip s WHERE s.list_key = r.list_key AND s.row_key = r.row_key)`;
     if (countOnly) return (await P().query(`SELECT l.list_key, l.name, count(*) AS n ${base} GROUP BY 1, 2 ORDER BY 3 DESC`)).rows.map((x) => ({ list_key: x.list_key, name: x.name, n: +x.n }));
     // 続きは (list_key, seq) の順で読む（入れられなかった行が残っても、同じ行を何度も読まないように）
@@ -3251,8 +3252,8 @@ export function registerMcCall(app, deps) {
         (c.locked_by IS NOT NULL AND c.locked_at >= now() - interval '10 minutes') AS busy,
         b.row_key IS NOT NULL AS found, COALESCE(b.data->>'lastLeadStageName', '') AS stage
       FROM mc_call_leads c
-      LEFT JOIN mochica_bales_lists l ON c.src = 'bales' AND l.list_key = split_part(c.src_key, '|', 1)
-      LEFT JOIN mochica_bales_rows b ON b.list_key = l.list_key AND b.run_at = l.run_at AND b.row_key = substr(c.src_key, length(split_part(c.src_key, '|', 1)) + 2)
+      LEFT JOIN mochica_bales_lists l ON c.src = 'bales' AND l.list_key = ${listKeyOfLead("c")}
+      LEFT JOIN mochica_bales_rows b ON b.list_key = l.list_key AND b.run_at = l.run_at AND b.row_key = ${rowKeyOfLead("c")}
       WHERE c.biz = $1 AND c.handover_at IS NOT NULL`, [BIZ])).rows;
     const bm = await balesMain();
     const home = bm ? ((await P().query(`SELECT id FROM mc_call_lists WHERE bales_key = $1 ORDER BY id LIMIT 1`, [bm.listKey])).rows[0] || {}).id || null : null;
@@ -3381,7 +3382,7 @@ export function registerMcCall(app, deps) {
     //   「松村物産が足立の追いかけリストなのに岩浪に割り振られていた。リストシャッフル時にナーチャリングのものははがさない」）。
     //   今日の分の作り方（配る・補充）でも外しているが、前に配った分や読み違いがあっても、ここで最後に止める。読めなければ付け替えない側に倒す
     //   持っている人＝担当。担当が空でも人が決めた掛け直しの約束があれば最後にかけた人（mcHolderSql）
-    const heldIds = ids.length ? await P().query(`SELECT c.id FROM mc_call_leads c JOIN mochica_bales_rows r ON c.src_key = r.list_key || '|' || r.row_key
+    const heldIds = ids.length ? await P().query(`SELECT c.id FROM mc_call_leads c JOIN mochica_bales_rows r ON ${leadOfRow("c", "r")}
         CROSS JOIN LATERAL (SELECT ${mcHolderSql("c")} AS e) h
         WHERE c.id = ANY($1::int[]) AND c.src = 'bales' AND NOT c.done AND h.e IS NOT NULL AND h.e <> lower($2)
           AND ((c.next_at IS NOT NULL AND c.next_why = $3) OR ${mcNurtureSql("r.")})`, [[...new Set(ids)], u, WHY_HUMAN])
@@ -3767,11 +3768,11 @@ export function registerMcCall(app, deps) {
   // 「かける」が会社を外すときに読む項目（従業員数・SF のリードの状況）。queueOut に渡す形。「かける」と「かけるの状態」で同じ項目を読む（2026-12-07）
   const queueOutColsOf = (t) => `COALESCE(NULLIF(${t}.data->>'numberOfEmployees',''), NULLIF(${t}.data->>'従業員数',''), NULLIF(${t}.data->>'NumberOfEmployees',''),
         CASE WHEN ${t}.src = 'bales' THEN (SELECT COALESCE(NULLIF(b.data->>'numberOfEmployees',''), b.data->>'従業員数') FROM mochica_bales_rows b
-          WHERE b.list_key = split_part(${t}.src_key, '|', 1) AND b.row_key = split_part(${t}.src_key, '|', 2) LIMIT 1) END) AS emp_t,
+          WHERE ${rowOfLead(t, "b")} LIMIT 1) END) AS emp_t,
       ${t}.research->>'employees' AS emp_r,
       CASE WHEN ${t}.sfx IS NOT NULL AND NOT (${t}.sfx ? '_missing') THEN NULLIF(${t}.sfx->>'Status', '') END AS st_sf,
       CASE WHEN ${t}.src = 'bales' THEN (SELECT NULLIF(b.sf->'sum'->>'status', '') FROM mochica_bales_rows b
-        WHERE b.list_key = split_part(${t}.src_key, '|', 1) AND b.row_key = split_part(${t}.src_key, '|', 2) LIMIT 1) END AS st_b`;
+        WHERE ${rowOfLead(t, "b")} LIMIT 1) END AS st_b`;
   const QUEUE_OUT_COLS = queueOutColsOf("mc_call_leads");
   // 今日、本人が同じ会社名の別の行でかけていたら出さない（「かける」と「かけるの状態」で同じ決まり。2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現」）。
   //   読めないときは外さず今までどおり出す。本人が決めた掛け直しの約束（WHY_HUMAN）は外さない
