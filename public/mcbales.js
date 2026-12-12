@@ -129,7 +129,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
   // ホット度の印：3つ（担当者名・ニーズ・検討時期）のそろい具合。丸の色で、聞けた（緑）・聞けたが無い（灰）・まだ（白）
   const HOT_TXT = { 3: "ホット", 2: "ウォーム" };
   const hotDot = (x, lbl) => { const st = (x || {}).st || ""; const cls = st === "あり" ? "ok" : st === "なし" ? "no" : ""; return `<span class="bl-hd ${cls}" title="${esc(lbl + "：" + (st === "あり" ? "聞けた" : st === "なし" ? "聞けたが無い" : "まだ") + ((x || {}).why ? "（" + x.why + "）" : ""))}">${esc(lbl.slice(0, 1))}</span>`; };
-  const hotCell = (h) => { if (!h) return '<span class="mc-note">判定待ち</span>'; const lv = h.n >= 3 ? "hot" : h.n === 2 ? "warm" : "cold"; return `<span class="bl-hot ${lv}">${HOT_TXT[h.n] || "コールド"}</span><span class="bl-hds">${hotDot(h.name, "担当者名")}${hotDot(h.need, "ニーズ")}${hotDot(h.when, "検討時期")}</span>`; };
+  const hotCell = (h) => { if (!h) return '<span class="mc-note">判定待ち</span>'; const t = window.MCM.hot(h.n); return `<span class="bl-hot ${t.cls}">${t.label}</span><span class="bl-hds">${hotDot(h.name, "担当者名")}${hotDot(h.need, "ニーズ")}${hotDot(h.when, "検討時期")}</span>`; };
 
   async function load() {
     const root = $("mcBalesView"); if (!root) return;
