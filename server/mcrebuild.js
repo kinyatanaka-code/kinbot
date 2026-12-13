@@ -20,7 +20,10 @@
 //   ・会社名の鍵が同じなら、いつでも同じ会社（上限の対象外）。
 //   ・自社（ネオキャリア）の行・テストや練習の行は会社名の鍵だけでまとめ、その行の電話・ドメインはどの行でも鍵にしない。
 //     会社名が無い・「[[Unknown]]」の行は名前の鍵を持たない（2026-12-14 段階2の直し。rowSkipKind）。
-//   ・関係の種類は2社の代表の名前で決める。名前に共通点が無ければ、電話は「電話が同じ」（架電画面には出さない）、ドメインはグループ。
+//   ・関係の種類は2社の代表の名前で決める。名前に共通点が無ければ、電話は「電話が同じ」、ドメインはグループ。
+//   ・電話も、会社名にも共通点があるとき（名前の芯が同じ・終わりの1字だけ違う）だけ同じ会社（2026-12-14 オーナー決定。ドメインと同じ扱い）。
+//     名前に共通点の無い電話だけの組（「株式会社一高」と「横田石油株式会社」）は別の会社にして「電話が同じ」（kind=phone）の関係で結ぶ。
+//     会社名の無い行は名前からは分からないので、今までどおり電話でつなぐ。
 //
 // 重い計算（全行を読む）は夜の窓（21:00〜翌7:00）だけ始める。窓の外では前回の結果を返す（mochicall_sf_launch_trial と同じ作り）。
 import { dbPool, mcBalesMainKey } from "./db.js";
@@ -35,7 +38,7 @@ const P = () => dbPool();
 export const DEFAULTS = { shareMax: 3, cap: 5 };
 const KIND_LABEL = { c: "会社名", t: "電話", d: "会社URLのドメイン" };
 // 関係の種類（DB の mc_company_rel.kind と同じ言葉）。branch・parent は向きがある（p＝本社・親会社、c＝支店・子会社）
-//   phone＝電話が同じだが、2社の会社名に共通点が無い（2026-12-14 段階2の直し）。支店・親子とは言えないので、架電画面のリンクには出さない（mccompany.js の relatedOfLead）
+//   phone＝電話が同じだが、2社の会社名に共通点が無い（2026-12-14 段階2の直し）。支店・親子とは言えないので、架電画面のリンクは親子・支店と分けて「電話が同じ」で出す（mccompany.js の relatedOfLead）
 export const REL_LABEL = { branch: "支店", parent: "親会社・子会社", branch_sib: "同じ会社の支店どうし", group: "グループ", phone: "電話が同じ（会社名に共通点なし）" };
 const REL_PRI = { branch: 4, parent: 3, branch_sib: 2, group: 1, phone: 0 };
 
@@ -144,10 +147,12 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   }
 
   const sets = rows.map((_, i) => new Set([tok[i]]));
-  const join = (a, b) => { if (a > b) [a, b] = [b, a]; const A = sets[a], B = sets[b]; const big = A.size >= B.size ? A : B, small = big === A ? B : A; for (const t of small) big.add(t); sets[a] = big; sets[b] = null; par[b] = a; };
+  // 会社ごとの「名前の読める行」（まだ無ければ -1）。電話で比べるとき、会社名の無い行が先に並んでいても、その会社の名前で比べるため
+  const nm = new Int32Array(n); for (let i = 0; i < n; i++) nm[i] = named(i) ? i : -1;
+  const join = (a, b) => { if (a > b) [a, b] = [b, a]; const A = sets[a], B = sets[b]; const big = A.size >= B.size ? A : B, small = big === A ? B : A; for (const t of small) big.add(t); sets[a] = big; sets[b] = null; par[b] = a; if (nm[a] < 0) nm[a] = nm[b]; };
   const mergedSize = (a, b) => { const A = sets[a], B = sets[b]; const [big, small] = A.size >= B.size ? [A, B] : [B, A]; let n2 = big.size; for (const t of small) if (!big.has(t)) n2++; return n2; };
 
-  const seen = new Map(), events = new Map(), capEx = [], rels = [], phoneEx = []; let capped = 0, phoneOnly = 0;
+  const seen = new Map(), events = new Map(), capEx = [], rels = [], phoneEx = [], splitEx = []; let capped = 0, phoneOnly = 0, phoneSplit = 0;
   for (let i = 0; i < n; i++) {
     for (const [k, v] of allKeys[i]) {
       const id = k + v;
@@ -157,18 +162,31 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
       if (a === b) continue;
       if (isNew && k !== "c") {
         // 名前の形で、同じ会社か・支店や親子やグループかを見分ける（j が先の行＝a 側）。会社名の無い・仮置きの行は「名前からは分からない」
-        const rel = named(j) && named(i) ? companyRelation(rows[j].co, rows[i].co) : { kind: "", unknown: true };
+        let rel;
+        if (k === "d") rel = named(j) && named(i) ? companyRelation(rows[j].co, rows[i].co) : { kind: "", unknown: true };
+        else {
+          //   電話は会社どうしの名前で比べる：行に名前が無ければ、その行がもう入っている会社の名前の読める行（nm）で比べる
+          //   （会社名の無い行が先に並んでいると、その行を通して名前の違う2社がまとまってしまうため）
+          const x = named(j) ? j : nm[a], y = named(i) ? i : nm[b];
+          rel = x >= 0 && y >= 0 ? companyRelation(rows[x].co, rows[y].co) : { kind: "", unknown: true };
+        }
         if (k === "d") {
           // ドメインは「会社名の芯も同じ」ときだけ同じ会社。名前が読めない行はつながない。ほかは関係（名前が無関係ならグループ）として残す
           if (rel.unknown) continue;
           if (rel.kind !== "same") { rels.push({ x: j, y: i, kind: rel.kind || "group", top: rel.top, via: k, hint: v }); continue; }
         } else if (rel.kind && rel.kind !== "same") {
-          // 電話：支店・親子・グループと分かる2社はまとめない（名前が無関係・読めないときは、今までどおり同じ会社）
+          // 電話：支店・親子・グループと分かる2社はまとめない
           rels.push({ x: j, y: i, kind: rel.kind, top: rel.top, via: k, hint: "" }); continue;
+        } else if (!rel.unknown && !rel.kind && !rel.near) {
+          // 電話：会社名に共通点の無い2社（「株式会社一高」と「横田石油株式会社」）は同じ会社にせず、「電話が同じ」の関係で結ぶ
+          //   （2026-12-14 オーナー決定。前は同じ会社にまとめていた＝段階2の本番で 4,656組）。同じ受付に同じ日に2回かけないのは、今日の分の作り方（db.js mcTodayHold）で守る
+          phoneSplit++; if (splitEx.length < 10) splitEx.push({ a: j, b: i });
+          rels.push({ x: j, y: i, kind: "phone", via: k, hint: "" }); continue;
         }
+        //   ここまで来た電話は、名前の芯が同じ・終わりの1字だけ違う（near）・名前が読めない（会社名の無い行）のどれか
         if (mergedSize(a, b) > cap) { capped++; if (capEx.length < 5) capEx.push({ a: j, b: i, kind: k }); continue; }
-        // 電話だけで、会社名に共通点の無い2社を同じ会社にした数（オーナーの決めどおりまとめる。数えて見せるだけ）
-        if (k === "t" && !rel.unknown && !rel.kind) { phoneOnly++; if (phoneEx.length < 10) phoneEx.push({ a: j, b: i }); }
+        // 電話で、名前の終わりの1字だけ違う2社を同じ会社にした数（書き方の揺れとみなす。数えて見せるだけ）
+        if (k === "t" && rel.near) { phoneOnly++; if (phoneEx.length < 10) phoneEx.push({ a: j, b: i }); }
       }
       if (base && k !== "c") {
         const x = base(j), y = base(i);
@@ -201,7 +219,7 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   // 関係を会社（代表の行）どうしの組にそろえる。同じ組は強い種類を残す（支店 ＞ 親子 ＞ 支店どうし ＞ グループ ＞ 電話が同じ）。まとまった会社の中の組は捨てる。
   //   種類は2社の代表の名前で決め直す（2026-12-14 段階2の直し）：行どうしは名前が似ていても、電話でまとまった別の名前の行が代表だと、
   //   「トーテックフロンティア」と「TOTO」のような、会社名に共通点の無い2社が親会社・子会社に見えていた。
-  //   代表の名前に共通点が無いときは、ドメインならグループ、電話なら「電話が同じ」（架電画面のリンクには出さない）。3社以上で共有の鍵から拾った組は捨てる
+  //   代表の名前に共通点が無いときは、ドメインならグループ、電話なら「電話が同じ」。3社以上で共有の鍵から拾った組は捨てる
   const relMap = new Map(); let relNoName = 0, relDropped = 0;
   for (const e of rels) {
     const rx = root[e.x], ry = root[e.y]; if (rx === ry) continue;
@@ -224,7 +242,7 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   const blockedInfo = [...blocked].map(([d, s]) => ({ domain: d, companies: s.size })).sort((x, y) => y.companies - x.companies);
   delete skipInfo.bump;
   return { n, groups, root, rep, find, excluded: exInfo, capped, capExamples: capEx, events, relations: [...relMap.values()], blocked: blockedInfo,
-    skipped: skipInfo, phoneOnly: { count: phoneOnly, examples: phoneEx }, relNoName, relDropped };
+    skipped: skipInfo, phoneOnly: { count: phoneOnly, examples: phoneEx }, phoneSplit: { count: phoneSplit, examples: splitEx }, relNoName, relDropped };
 }
 
 /** 新旧のまとめ方を比べる：件数・新しくつながった組の上位・分かれた古い会社・除外した鍵・上限で止めた数 */
@@ -269,7 +287,9 @@ export function compareRules(rows, opt = {}) {
     relations: { total: nu.relations.length, byKind: relByKind, top: relTop, noCommonName: nu.relNoName, droppedNoCommonName: nu.relDropped },
     capped: { count: nu.capped, examples: nu.capExamples.map((e) => ({ companyA: name(e.a), companyB: name(e.b), via: KIND_LABEL[e.kind] })) },
     skipped,
+    //   phoneOnlyJoins＝電話でつないだ、名前の終わりの1字だけ違う2社（書き方の揺れ）。phoneSplit＝電話は同じだが会社名に共通点が無いので分けた組（「電話が同じ」の関係）（2026-12-14）
     phoneOnlyJoins: { count: nu.phoneOnly.count, examples: nu.phoneOnly.examples.map((e) => ({ companyA: name(e.a), companyB: name(e.b) })) },
+    phoneSplit: { count: nu.phoneSplit.count, examples: nu.phoneSplit.examples.map((e) => ({ companyA: name(e.a), companyB: name(e.b) })) },
     _old: old, _new: nu,
   };
 }

@@ -10,7 +10,7 @@
 //   mc_company_row  … 行の番号（段階1の mochica_bales_rows.id）→ 会社の番号
 //   mc_company_rel  … 会社どうしの関係（a・b・種類）。branch＝b が a の支店・事業所／parent＝a が親会社で b が子会社・グループ会社／
 //                     branch_sib＝同じ会社の支店どうし／group＝グループ（ドメインが同じ・名前の頭が同じ別の会社）／
-//                     phone＝電話が同じだが会社名に共通点が無い（架電画面のリンクには出さない）
+//                     phone＝電話が同じだが会社名に共通点が無い（別の会社。架電画面では親子・支店と分けて「電話が同じ」のリンクで出す）
 //   作った晩の数字（確かめに使う）は、段階0と同じ表 mc_rebuild_check の id=2 に置く。
 //
 // 動き方：
@@ -248,22 +248,25 @@ export async function changeHoldHandoffPrefer(want, by = "") {
 }
 
 // ---- 架電画面：関係のある会社（あるときだけ出す）----
-// 見る側から見た相手の呼び方。branch・parent は向きがある（a＝本社・親会社）
+// 見る側から見た相手の呼び方。branch・parent は向きがある（a＝本社・親会社）。phone は会社名に共通点の無い「電話が同じ」会社
 const viewLabel = (kind, meIsA) => kind === "branch" ? (meIsA ? "支店" : "本社")
-  : kind === "parent" ? (meIsA ? "子会社" : "親会社") : kind === "branch_sib" ? "同じ会社の支店" : "グループ会社";
-const VIEW_ORDER = { 本社: 0, 親会社: 1, 子会社: 2, 支店: 3, 同じ会社の支店: 4, グループ会社: 5 };
+  : kind === "parent" ? (meIsA ? "子会社" : "親会社") : kind === "branch_sib" ? "同じ会社の支店" : kind === "phone" ? "電話が同じ" : "グループ会社";
+const VIEW_ORDER = { 本社: 0, 親会社: 1, 子会社: 2, 支店: 3, 同じ会社の支店: 4, グループ会社: 5, 電話が同じ: 6 };
 /**
  * リードの会社と関係のある会社のうち、同じ事業・商材の MOCHICALL のリードがある会社（押すと移れる会社）だけを返す。
- * lead＝mc_call_leads の行（row_id・list_id を使う）。表がまだ無い・番号がまだ無いときは空。返り値 { items:[{ label, company, lead_id }], more }
+ * lead＝mc_call_leads の行（row_id・list_id を使う）。表がまだ無い・番号がまだ無いときは空。
+ * 返り値 { items:[{ label, company, lead_id }], more, phone:[{ label, company, lead_id }], phoneMore }
+ *   items＝親子・支店・グループ、phone＝「電話が同じ」（会社名に共通点が無いので別の会社にした相手。2026-12-14 オーナー決定）。
+ *   画面で親子・支店と見分けられるよう、分けて返す
  */
-export async function relatedOfLead(lead, { limit = 6 } = {}) {
-  if (!lead || lead.row_id == null) return { items: [], more: 0 };
+export async function relatedOfLead(lead, { limit = 6, phoneLimit = 4 } = {}) {
+  const none = { items: [], more: 0, phone: [], phoneMore: 0 };
+  if (!lead || lead.row_id == null) return none;
   await ensureCompanyTables();   // 起動の直後は DB の用意がまだで表を作れていないことがある。初めての夜より前でも、空の表を読んで「関係なし」を返す（1回だけ）
   const me =(await P().query(`SELECT company_id::text AS cid FROM ${MAP} WHERE row_id = $1`, [lead.row_id])).rows[0];
-  if (!me) return { items: [], more: 0 };
-  //   「電話が同じ（会社名に共通点なし）」は支店・親子とは言えないので出さない（2026-12-14 段階2の直し）
-  const rs = (await P().query(`SELECT a::text AS a, b::text AS b, kind FROM ${REL} WHERE (a = $1 OR b = $1) AND kind <> 'phone' LIMIT 60`, [me.cid])).rows;
-  if (!rs.length) return { items: [], more: 0 };
+  if (!me) return none;
+  const rs = (await P().query(`SELECT a::text AS a, b::text AS b, kind FROM ${REL} WHERE (a = $1 OR b = $1) LIMIT 60`, [me.cid])).rows;
+  if (!rs.length) return none;
   const lab = new Map(rs.map((r) => { const meIsA = r.a === me.cid; return [meIsA ? r.b : r.a, viewLabel(r.kind, meIsA)]; }));
   // その会社の、同じ事業・商材の MOCHICALL のリード（いまのリストを先に。重複にした・閉じたリストは除く）
   const ls = (await P().query(`SELECT DISTINCT ON (m.company_id) m.company_id::text AS cid, c.id AS lead_id, c.company
@@ -273,9 +276,10 @@ export async function relatedOfLead(lead, { limit = 6 } = {}) {
       WHERE m.company_id = ANY($1::bigint[]) AND c.dup_of IS NULL AND NOT COALESCE(l.closed, false)
         AND l.biz IS NOT DISTINCT FROM me.biz AND COALESCE(l.product, 'mochica') = COALESCE(me.product, 'mochica')
       ORDER BY m.company_id, (c.list_id = $2) DESC, c.done, c.id`, [[...lab.keys()], lead.list_id])).rows;
-  const items = ls.map((x) => ({ label: lab.get(x.cid), company: String(x.company || "").slice(0, 80), lead_id: x.lead_id }))
+  const all = ls.map((x) => ({ label: lab.get(x.cid), company: String(x.company || "").slice(0, 80), lead_id: x.lead_id }))
     .sort((x, y) => (VIEW_ORDER[x.label] ?? 9) - (VIEW_ORDER[y.label] ?? 9) || x.lead_id - y.lead_id);
-  return { items: items.slice(0, limit), more: Math.max(0, items.length - limit) };
+  const items = all.filter((x) => x.label !== "電話が同じ"), phone = all.filter((x) => x.label === "電話が同じ");
+  return { items: items.slice(0, limit), more: Math.max(0, items.length - limit), phone: phone.slice(0, phoneLimit), phoneMore: Math.max(0, phone.length - phoneLimit) };
 }
 
 /** 管理者の API と、夜の窓の自動の番号付け */

@@ -56,6 +56,9 @@ const BRACKETS = /[【\[(〈《「『〔]([^【\]()〈〉《》「」『』〔�
 /** 比べるための会社名の芯（法人の種類・かっこの注記・記号を外す）。DB の鍵には使わない */
 export function companyCore(v) {
   let s = String(v ?? "").normalize("NFKC").toLowerCase();
+  // ひらがなはカタカナにそろえる（2026-12-14 段階2の直し）：「ともいき福祉会」と「トモイキ福祉会」のような書き方の違いを同じ名前とみなす。
+  //   電話でまとめるのは会社名にも共通点があるときだけにしたので、かなの違いだけで同じ会社を分けないように
+  s = s.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
   s = s.replace(BRACKETS, (m, inner) => (BRANCH.test(inner) ? inner : ""));
   return s.replace(LEGAL_ALL, "").replace(CORE_SYMBOLS, "");
 }
@@ -68,6 +71,8 @@ const lcp = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] =
  *          "branch_sib"（同じ会社の支店どうし）／"group"（名前の頭が同じ別の会社＝グループ）／""（名前からは分からない）
  *   top  = branch・parent のとき、本社・親会社の側（"a" か "b"）
  *   unknown = どちらかの名前が読めない（2文字未満）
+ *   near = kind が "" のうち、名前の終わりの1字だけが違う（「山田商事」と「山田商会」、「〇〇株式会」の書き損じ）。
+ *          会社名に共通点がある（書き方の揺れかもしれない）とみなす。電話が同じなら同じ会社にする（mcrebuild.js の groupCompanies）
  */
 export function companyRelation(a, b) {
   const x = companyCore(a), y = companyCore(b);
@@ -80,11 +85,12 @@ export function companyRelation(a, b) {
     if (HQ.test(extra)) return { kind: "same" };
     if (BRANCH.test(extra)) return { kind: "branch", top: shortSide };   // 長い方が、短い方の支店・事業所
     if (HOLDING.test(extra)) return { kind: "parent", top: longSide };    // 長い方が持株会社（親会社）
-    if (extra.length < 2) return { kind: "" };                            // 1字だけの違いは書き方の揺れかもしれない（決めかねる）
+    if (extra.length < 2) return { kind: "", near: true };                // 1字だけの違いは書き方の揺れかもしれない（決めかねる）
     return { kind: "parent", top: shortSide };                            // 短い名前の会社が親会社、長い方が子会社・グループ会社
   }
   const p = lcp(x, y), ex = x.slice(p), ey = y.slice(p);
   if (p >= 3 && BRANCH.test(ex) && BRANCH.test(ey)) return { kind: "branch_sib" };
   if (p >= 3 && ex.length >= 2 && ey.length >= 2) return { kind: "group" };
+  if (p >= 3 && ex.length <= 1 && ey.length <= 1) return { kind: "", near: true };   // 終わりの1字だけ違う（「山田商事」と「山田商会」）
   return { kind: "" };
 }

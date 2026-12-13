@@ -858,9 +858,17 @@
   }
   // 関係のある会社（親会社・子会社・本社・支店・グループ。段階2の会社の番号から。2026-12-14 福井さん）。
   //   会社名のすぐ下に、押すとその会社へ移れる小さなボタンを並べる。サーバーは移れる会社（MOCHICALL にリードがある会社）だけを返す。無ければ何も出さない
+  //   「電話が同じ」（会社名に共通点が無いので別の会社にした相手。2026-12-14 オーナー決定）は、親子・支店と取り違えないよう、
+  //   電話の印つきの見出しで分けて並べ、ボタンに関係の札を付けない（同じ受付にかかる会社、という意味だけを見せる）
   function relHtml(d) {
-    const r = d && d.rel; if (!r || !Array.isArray(r.items) || !r.items.length) return "";
-    return `<div class="mcc-rel"><span class="mcc-rel-h">関係のある会社</span>${r.items.map((x) => `<button type="button" class="mcc-btn mcc-rel-go" data-rel="${+x.lead_id}" data-rel-name="${esc(x.company)}" title="${esc(x.label)}：${esc(x.company)} に移る"><small>${esc(x.label)}</small><b>${esc(x.company)}</b>${ICO.next}</button>`).join("")}${r.more ? `<span class="mcc-rel-more">ほか ${+r.more}社</span>` : ""}</div>`;
+    const r = d && d.rel; if (!r) return "";
+    const fam = Array.isArray(r.items) ? r.items : [], ph = Array.isArray(r.phone) ? r.phone : [];
+    if (!fam.length && !ph.length) return "";
+    const go = (x, tag, title) => `<button type="button" class="mcc-btn mcc-rel-go" data-rel="${+x.lead_id}" data-rel-name="${esc(x.company)}" title="${esc(title)}">${tag}<b>${esc(x.company)}</b>${ICO.next}</button>`;
+    const more = (n) => (n ? `<span class="mcc-rel-more">ほか ${+n}社</span>` : "");
+    const a = fam.length ? `<span class="mcc-rel-h">関係のある会社</span>${fam.map((x) => go(x, `<small>${esc(x.label)}</small>`, `${x.label}：${x.company} に移る`)).join("")}${more(r.more)}` : "";
+    const b = ph.length ? `<span class="mcc-rel-h mcc-rel-ph">${ICO.phone}電話が同じ</span>${ph.map((x) => go(x, "", `電話番号が同じ別の会社：${x.company} に移る`)).join("")}${more(r.phoneMore)}` : "";
+    return `<div class="mcc-rel">${a}${b}</div>`;
   }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};

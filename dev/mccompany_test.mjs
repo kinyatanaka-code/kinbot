@@ -70,10 +70,52 @@ t("ドメイン：名前の芯が同じならまとまる（会社名の一部�
   assert.equal(g.groups, 3); assert.equal(g.root[1], 0); assert.equal(g.root[3], 3); assert.equal(g.relations.length, 0);
 });
 
-t("電話：支店・親子と分かる2社はまとめず関係に、名前が無関係なら今までどおり同じ会社", () => {
+t("電話：支店・親子と分かる2社はまとめず関係に、名前に共通点が無ければ別の会社で「電話が同じ」（2026-12-14 オーナー決定）", () => {
   const g = groupCompanies([R("日本赤十字社", "0311110000"), R("日本赤十字社 埼玉県支部", "0311110000"), R("東京商事", "0322220000"), R("トウキョウ商事", "0322220000")], { rule: "new" });
-  assert.equal(g.groups, 3); assert.equal(g.root[3], 2);
-  assert.equal(g.relations.length, 1); assert.equal(g.relations[0].kind, "branch");
+  assert.equal(g.groups, 4); assert.notEqual(g.root[3], g.root[2]);
+  assert.deepEqual(g.relations.map((r) => r.kind).sort(), ["branch", "phone"]);
+});
+
+t("電話：会社名に共通点がある（芯が同じ・終わりの1字だけ違う・かなの違い）ときだけ同じ会社。共通点が無い組は分けて phone", () => {
+  assert.equal(rel("山田商事", "山田商会").near, true);
+  assert.equal(rel("山田製作所", "株式会社山田製作").near, true);   // 片方が1字だけ長い
+  assert.equal(rel("社会福祉法人ともいき福祉会", "社会福祉法人トモイキ福祉会").kind, "same");   // ひらがなとカタカナの違い
+  assert.equal(rel("株式会社一高", "横田石油株式会社").kind, ""); assert.ok(!rel("株式会社一高", "横田石油株式会社").near);
+  const rows = [R("株式会社一高", "0311000011"), R("横田石油株式会社", "0311000011"),           // 本番の例：電話だけが同じ→別の会社
+    R("株式会社ジャナ通信社", "0322000022"), R("AIQVE ONE株式会社", "0322000022"),
+    R("山田商事", "0333000033"), R("山田商会", "0333000033"),                                     // 終わりの1字だけ違う→同じ会社
+    R("社会福祉法人ともいき福祉会", "0344000044"), R("社会福祉法人トモイキ福祉会", "0344000044")];  // かなの違い→同じ会社
+  const g = groupCompanies(rows, { rule: "new" });
+  assert.notEqual(g.root[0], g.root[1]); assert.notEqual(g.root[2], g.root[3]);
+  assert.equal(g.root[5], g.root[4]); assert.equal(g.root[7], g.root[6]);
+  assert.equal(g.groups, 6);
+  assert.equal(g.phoneSplit.count, 2); assert.equal(g.phoneOnly.count, 1);
+  const ph = g.relations.filter((r) => r.kind === "phone").map((r) => `${rows[r.p].co}|${rows[r.c].co}`).sort();
+  assert.deepEqual(ph, ["株式会社ジャナ通信社|AIQVE ONE株式会社", "株式会社一高|横田石油株式会社"]);
+  assert.ok(g.relations.every((r) => r.via === "t"));
+  const c = compareRules(rows);
+  assert.equal(c.phoneSplit.count, 2); assert.equal(c.relations.byKind["電話が同じ（会社名に共通点なし）"], 2);
+  // 前の決まり（old）では4組とも同じ会社だった
+  assert.equal(groupCompanies(rows, { rule: "old" }).groups, 4);
+});
+
+t("電話：会社名の無い行が先に並んでいても、その行を通して名前の違う2社をまとめない（会社の名前で比べる）", () => {
+  const rows = [R("[[Unknown]]", "0355000055"), R("株式会社一高", "0355000055"), R("横田石油株式会社", "0355000055")];
+  const g = groupCompanies(rows, { rule: "new", shareMax: 10 });   // 3社以上の共有の除外に頼らずに確かめる
+  assert.equal(g.root[1], g.root[0]);           // 会社名の無い行は一高につながる
+  assert.notEqual(g.root[2], g.root[0]);        // 横田石油は別の会社
+  assert.equal(g.relations.length, 1); assert.equal(g.relations[0].kind, "phone");
+  assert.equal(rows[g.rep[g.root[0]]].co, "株式会社一高");
+});
+
+t("番号の引き継ぎ：電話だけで1社だった会社が分かれたら、行の多い方が前の番号・分かれた方に新しい番号", () => {
+  const rows = [R("株式会社一高", "0311000011"), R("株式会社一高", ""), R("横田石油株式会社", "0311000011")];
+  const old = groupCompanies(rows, { rule: "old" }); assert.equal(old.groups, 1);
+  const g = groupCompanies(rows, { rule: "new" });
+  const groups = new Map(); rows.forEach((_, i) => { const r = g.root[i]; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(String(i + 1)); });
+  const prev = new Map([["1", "500"], ["2", "500"], ["3", "500"]]);   // 前の晩は3行とも会社 500
+  const { idOf, retired } = assignCompanyIds([...groups.values()], prev);
+  assert.deepEqual(idOf, ["500", null]); assert.deepEqual(retired, []);
 });
 
 t("3社以上で共有して使わない電話でも、支店・親子の関係だけは拾う（グループ・支店どうしは拾わない）", () => {
@@ -197,23 +239,25 @@ t("[[Unknown]]：仮置きの名前の行は1社にまとめない（電話の�
 
 t("関係の種類は2社の代表の名前で決める：名前に共通点の無い電話だけの組は「電話が同じ」（3社以上で共有の電話からは拾わない）", () => {
   const rows = [
-    R("トーテックフロンティア株式会社", "0311000001"), R("ＴＯＴＯ株式会社", "0311000001"),   // 名前に共通点なし・電話だけ→今までどおり同じ会社（代表はトーテック）
-    R("ＴＯＴＯ株式会社", "0322000002"), R("TOTOエムテック(株)", "0322000002"),               // TOTO と TOTOエムテックは親子（行どうし）
+    R("トーテックフロンティア株式会社", "0311000001"), R("ＴＯＴＯ株式会社", "0311000001"),   // 名前に共通点なし・電話だけ→別の会社で「電話が同じ」（2026-12-14 オーナー決定。前は同じ会社）
+    R("ＴＯＴＯ株式会社", "0322000002"), R("TOTOエムテック(株)", "0322000002"),               // TOTO と TOTOエムテックは親子
     R("株式会社大京", "0333000003"), R("株式会社大京穴吹不動産", "0333000003"),               // 代表どうしも名前が似ている→親子のまま
   ];
   const g = groupCompanies(rows, { rule: "new" });
-  assert.equal(g.root[1], g.root[0]); assert.equal(g.root[2], g.root[0]); assert.notEqual(g.root[3], g.root[0]);
-  assert.equal(g.phoneOnly.count, 1);
+  assert.notEqual(g.root[1], g.root[0]); assert.equal(g.root[2], g.root[1]); assert.notEqual(g.root[3], g.root[1]);
+  assert.equal(g.phoneOnly.count, 0); assert.equal(g.phoneSplit.count, 1);
   const kinds = g.relations.map((r) => `${rows[g.rep[r.p]].co}>${rows[g.rep[r.c]].co}:${r.kind}`).sort();
-  assert.deepEqual(kinds, ["トーテックフロンティア株式会社>TOTOエムテック(株):phone", "株式会社大京>株式会社大京穴吹不動産:parent"].sort());
+  assert.deepEqual(kinds, ["トーテックフロンティア株式会社>ＴＯＴＯ株式会社:phone", "ＴＯＴＯ株式会社>TOTOエムテック(株):parent", "株式会社大京>株式会社大京穴吹不動産:parent"].sort());
   assert.equal(g.relNoName, 1);
   const c = compareRules(rows);
-  assert.equal(c.relations.byKind["電話が同じ（会社名に共通点なし）"], 1); assert.equal(c.relations.byKind["親会社・子会社"], 1);
-  assert.equal(c.phoneOnlyJoins.count, 1); assert.equal(c.relations.noCommonName, 1);
+  assert.equal(c.relations.byKind["電話が同じ（会社名に共通点なし）"], 1); assert.equal(c.relations.byKind["親会社・子会社"], 2);
+  assert.equal(c.phoneOnlyJoins.count, 0); assert.equal(c.phoneSplit.count, 1); assert.equal(c.relations.noCommonName, 1);
   // 3社以上で共有して使わない電話：行どうしは親子でも、代表の名前に共通点が無ければ関係にしない
-  const r2 = [R("トーテックフロンティア株式会社", "0344000004"), R("ＴＯＴＯ株式会社", "0344000004"),
-    R("ＴＯＴＯ株式会社", "0355000005"), R("TOTOエムテック(株)", "0355000005"), R("無関係商事", "0355000005"), R("別の会社", "0355000005")];
+  //   （山田商会は終わりの1字だけ違う山田商事と電話でまとまり、代表は山田商事。山田商事と山田商会ホールディングスは名前からは決めかねる）
+  const r2 = [R("山田商事", "0344000004"), R("山田商会", "0344000004"),
+    R("山田商会", "0355000005"), R("山田商会ホールディングス", "0355000005"), R("無関係商事", "0355000005"), R("別の会社", "0355000005")];
   const g2 = groupCompanies(r2, { rule: "new" });
+  assert.equal(g2.root[1], g2.root[0]); assert.equal(g2.root[2], g2.root[0]);
   assert.equal(g2.relations.length, 0); assert.equal(g2.relDropped, 1);
 });
 
@@ -232,6 +276,27 @@ t("17万行でも数秒で終わる（関係の見分けを入れても）", () 
   const t0 = Date.now(); const c = compareRules(rows); const ms = Date.now() - t0;
   console.log(`      170000行：旧${c.old.companies}社／新${c.new.companies}社／関係${c.relations.total}組／${ms}ms`);
   assert.ok(ms < 20000);
+});
+
+// ---- 2026-12-14 同じ電話番号の会社を今日の分に2回入れない（db.js mcTelDedupe）----
+const { mcTelDedupe } = await import("../server/db.js");
+t("今日の分：同じ電話番号は並びの上の1社だけ・約束は必ず残す・ほかの人の今日の分の番号は入れない・番号の無い会社は外さない", () => {
+  const ord = (a, b) => b.p - a.p;
+  const I = (id, tel, p, x = {}) => ({ id, tel, p, ...x });
+  const items = [I("一高", "0311000011", 0.05), I("横田石油", "0311000011", 0.08), I("ジャナ", "0322000022", 0.02, { fu: true }), I("AIQVE", "0322000022", 0.09),
+    I("番号なし1", "", 0.01), I("番号なし2", "", 0.01), I("乙", "0333000033", 0.07), I("丙", "0344000044", 0.06)];
+  const r = mcTelDedupe(items, ord, new Set(["0344000044"]));
+  assert.deepEqual(r.items.map((x) => x.id), ["横田石油", "ジャナ", "番号なし1", "番号なし2", "乙"]);   // 元の並びのまま
+  assert.equal(r.self, 2); assert.equal(r.other, 1);
+  // ほかの人の番号でも、約束（追いかけ・グループ・コネクト情報）は残す
+  const r2 = mcTelDedupe([I("丁", "0355000055", 0.1, { pin: true }), I("戊", "0355000055", 0.2, { grp: true })], ord, new Set(["0355000055"]));
+  assert.equal(r2.items.length, 2); assert.equal(r2.other, 0);
+  // 今日もうかけた会社（keep）は、並びが下でも残して番号を押さえる
+  const called = I("己", "0366000066", 0.01), other = I("庚", "0366000066", 0.2);
+  const r4 = mcTelDedupe([other, called], ord, null, new Set([called]));
+  assert.deepEqual(r4.items.map((x) => x.id), ["己"]); assert.equal(r4.self, 1);
+  // 重なりが無ければ何も変えない
+  const r3 = mcTelDedupe(items.slice(4), ord); assert.equal(r3.items.length, 4); assert.equal(r3.self + r3.other, 0);
 });
 
 console.log(`\n${ok} 件 通りました${process.exitCode ? "（失敗あり）" : ""}`);
