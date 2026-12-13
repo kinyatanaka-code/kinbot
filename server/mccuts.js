@@ -140,7 +140,9 @@ function cuts() {
   //   同名の別会社かもしれない（電話・Web・都道府県で確かめられない）会社と、社名が短すぎて突き合わせない会社は、決めずに未確認のまま
   const NG_MY = (a) => `(${a}.newgrad->'media' @> '[{"id":"job-mynavi"}]'::jsonb)`;
   const NG_CHECKED = `(c.newgrad IS NOT NULL AND COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' AND length(COALESCE(c.seg->>'ckey','')) >= 3)`;
-  const MY_READ = !_mediaOk ? "false" : `EXISTS (SELECT 1 FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.status = 'ok' AND r.finished_at > now() - interval '21 days')`;
+  //   マイナビの一覧の読み取りは、名前の分からない会社を1晩で開き切れず、毎朝「中断（aborted）」で終わる作り。
+  //   「最後まで読めた回（ok）」を条件にすると掲載なしがほとんど決まらないので、21日以内に3万社以上を読めた回があるか（件数）で見る
+  const MY_READ = !_mediaOk ? "false" : `EXISTS (SELECT 1 FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.started_at > now() - interval '21 days' AND r.n >= 30000)`;
   const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' OR ${NG_MY("c")} THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし'
     WHEN ${SIB("1", `(${NG_MY("s2")} OR EXISTS (SELECT 1 FROM mc_mynavi m2 WHERE m2.ckey = s2.seg->>'ckey' AND m2.data->>'status' = 'listed'))`)} IS NOT NULL THEN '掲載あり'
     WHEN ${NG_CHECKED} AND ${MY_READ} THEN '掲載なし' ELSE '未確認' END`;

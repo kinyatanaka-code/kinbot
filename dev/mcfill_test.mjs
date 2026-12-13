@@ -273,7 +273,11 @@ await t("B11 新卒媒体：突き合わせ済みで見つからない会社は�
   assert.ok(s.why && s.why.newgrad, "残りの理由が数えられている");
 });
 await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれば、突き合わせ済みで載っていない会社は確認済みで無し", async () => {
-  await q(`INSERT INTO mc_media_runs (media, status, finished_at) VALUES ('job-mynavi', 'ok', now())`);
+  //   読めた件数が少ない回は「読み終えた」に数えない
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n) VALUES ('job-mynavi', 'aborted', now(), 5000)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "5000社しか読めていない回では決めない");
+  //   毎朝の「中断」で終わる回でも、3万社以上を読めていれば読み終えたとみなす
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n) VALUES ('job-mynavi', 'aborted', now(), 32086)`);
   const s = await stats();
   assert.deepEqual(by(s, "mynavi"), [1, 1, 1, 0]);
   await q(`UPDATE mc_call_leads SET newgrad = '{"st":null,"note":"同じ名前の会社が複数の都道府県で載っている（東京都・大阪府）"}'::jsonb WHERE id = $1`, [X2]);
