@@ -24,6 +24,7 @@ import { searchOn, freeSearchStats, gbizFor, pickOfficial } from "./mcresearch.j
 import { politeGet } from "./mcintent_fetch.js";
 import { ckeyOf } from "./mcseg.js";
 import { rowOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
+import { empNum, empParse, empNormSql, empBandSql, EMP_MAX } from "./mcmodel_band.js";   // 従業員数の数の読み方（切り口と同じ決まり）
 
 const P = () => dbPool();
 const killed = () => process.env.MCCALL_SIZE === "0";
@@ -348,12 +349,16 @@ export async function saveMynavi(ckey, m) {
 //   企業調査が後から research を書き直したときは、mcplay.js の researchOne がここをもう一度呼ぶ（値が消えないように）。
 //   採用人数は research には写さない（research.headcount は「今の募集と確かめた」印があるときだけ読まれるため）。
 //   切り口の採用人数の推定（mccall.js の HIRE_EST）が mc_size.hires を直に読む
+//   2026-12-14：research の値が人数として読めない（「2020年設立」だけ、など。帯が決まらない）ときも置き換える。前の文は employeesWas に残す
+export const empUnreadSql = (x) => `((SELECT ${empBandSql("z.t")} FROM (SELECT ${empNormSql(x)} AS t) z) IS NULL)`;
 export async function applySize({ ckeys = null, leadIds = null } = {}) {
   await ensureSize();
   const w = ckeys ? `c.seg->>'ckey' = ANY($1::text[])` : leadIds ? `c.id = ANY($1::int[])` : "TRUE";
   const args = ckeys ? [ckeys] : leadIds ? [leadIds] : [];
   const a = await P().query(`UPDATE mc_call_leads c SET research = COALESCE(c.research, '{}'::jsonb) || jsonb_build_object('employees', s.emp_text, 'empBy', s.emp_src, 'empUrl', s.emp_url, 'empAt', s.emp_at)
-    FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND ${w} AND s.emp IS NOT NULL AND COALESCE(c.research->>'employees', '') = ''`, args);
+      || CASE WHEN COALESCE(c.research->>'employees', '') <> '' THEN jsonb_build_object('employeesWas', c.research->>'employees') ELSE '{}'::jsonb END
+    FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND ${w} AND s.emp IS NOT NULL
+      AND (COALESCE(c.research->>'employees', '') = '' OR (${empUnreadSql("c.research->>'employees'")} AND COALESCE(c.research->>'employees', '') IS DISTINCT FROM s.emp_text))`, args);
   return { emp: a.rowCount };
 }
 
@@ -367,6 +372,7 @@ const hiresSrc = (est) => `COALESCE(NULLIF(c.hearing->>'target',''), NULLIF(c.xd
 //   2026-12-14 福井さん「4項目の充足を100%に」：
 //   ・かけるリストに調べる会社が残っていないときは、閉じていないリストの全件（充足率の「全件」と同じ範囲）から選ぶ（all）。
 //   ・分かっているかは充足率の切り口と同じ式で見る（同じ会社のほかの行で分かった会社・「採用予定なし」と聞いた会社は調べない）。
+//     従業員数は、値があっても人数として読めない（「2020年設立」だけ、など）会社は調べる（2026-12-14）。
 //   ・新卒媒体の掲載調べ（server/mcmedia.js）がマイナビの一覧で見つけた会社は、その企業ページの URL を使う（マイナビを検索で探さずに済む）
 export async function pickCompanies(n = 40, { all = false } = {}) {
   await ensureSize();
@@ -393,7 +399,7 @@ export async function pickCompanies(n = 40, { all = false } = {}) {
         FROM mc_call_leads c
         WHERE ${(all ? BASE : [...BASE, callableSql()]).join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
           AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND s.next_at > now() AND COALESCE(s.v, 0) >= ${SIZE_V})) x
-      WHERE NOT (emp_now IS NOT NULL OR emp_ok) OR NOT (hires_now IS NOT NULL OR hires_ok)
+      WHERE NOT emp_ok OR NOT (hires_now IS NOT NULL OR hires_ok)
       ORDER BY k, pri, id`, [ids]);
     await cl.query("COMMIT");
     const out = r.rows.sort((a, b) => a.pri - b.pri || a.id - b.id).slice(0, n);
@@ -402,17 +408,87 @@ export async function pickCompanies(n = 40, { all = false } = {}) {
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
 }
 // 選んだ行 → researchSize に渡す形（DB にもうある値は「持っている値」として渡し、通信しないで済ませる）
+const EMP_SRC_MEDIA = "マイナビの企業ページ（会社データ）", EMP_SRC_WEB = "Web 調べ（公式サイトの会社概要）";
 export function targetOf(r) {
   //   n:-1 ＝ 元の行・企業調査などで分かっている（ここでは調べない・保存もしない）
-  const have = { emp: r.emp_now || r.emp_ok ? { n: -1 } : null, hires: r.hires_now || r.hires_ok ? { n: -1 } : null };
+  //   従業員数は帯が決まるか（emp_ok）だけで見る（値があっても「2020年設立」のように人数として読めなければ調べる）
+  const have = { emp: r.emp_ok ? { n: -1 } : null, hires: r.hires_now || r.hires_ok ? { n: -1 } : null };
   const pre = {};
-  const me = r.memp && toInt(String(r.memp).replace(/[^0-9,]/g, ""));
-  if (!r.emp_now && me) pre.emp = { n: me, src: "マイナビの企業ページ（会社データ）", url: r.murl || "" };
-  const we = r.wemp && toInt(String(r.wemp).replace(/[^0-9,]/g, ""));
-  if (!r.emp_now && !pre.emp && we) pre.emp = { n: we, src: "Web 調べ（公式サイトの会社概要）", url: r.wsite || "" };
+  //   数は empNum で読む（前は数字を全部つなげていて、「50名（2024年4月現在）」を 5020244 にしていた。2026-12-14）
+  const me = r.memp && empNum(r.memp);
+  if (!r.emp_ok && me) pre.emp = { n: me, src: EMP_SRC_MEDIA, url: r.murl || "" };
+  const we = r.wemp && empNum(r.wemp);
+  if (!r.emp_ok && !pre.emp && we) pre.emp = { n: we, src: EMP_SRC_WEB, url: r.wsite || "" };
   const mp = r.mplanned && plannedFromText(`募集人数 ${r.mplanned}`);
   if (!r.hires_now && mp) pre.hires = { n: mp.n, year: "", kind: "新卒・募集人数", src: "マイナビ（新卒）", url: r.mynavi_url || "" };
   return { ckey: r.k, company: r.company, pri: r.pri, site: r.web || r.rsite || r.wsite || "", mynaviUrl: r.mynavi_url || r.murl || r.ng_mynavi || "", have: { emp: have.emp || pre.emp || null, hires: have.hires || pre.hires || null }, pre };
+}
+
+// ───── 入っている従業員数の読み直し（2026-12-14 福井さん「誤っていそうな値を数え、直せるものは直す」） ─────
+//   ① 数え（読むだけ）：リードの従業員数の文（EMP_SRC）を、前の読み方（文中の最初の数）と今の読み方（empParse）で帯にして比べる。
+//      年に見える数（1900〜2099）を前の読み方で使っていた件数・帯が変わった件数・読めなくなった（調べ直しに回る）件数を数える。
+//      リードの値そのものは書き換えない（読み方を直したので、切り口・充足率・ICP は次に数えたときから正しくなる）。
+//   ② 直す：DB にあった値から写した従業員数（マイナビの会社データ・Web 調べ）は、前は数字を全部つなげていた（「50名（2024年4月現在）」→ 5020244）。
+//      元の文を今の読み方で読み直し、違えば mc_size とリードの research（mc_size から写した値だけ）を直す。読めなければ値を外して調べ直しに回す。
+//   夜の窓で、サーバーが起きてから1回だけ動く（DB の読みは1回・書くのは違う行だけ）。結果は mc_fill_snap の 'empcheck' に残し、充足率の道具が返す
+const OLD_BAND = (t) => `(SELECT CASE WHEN o.t ~ '^～' THEN (CASE WHEN o.n BETWEEN 1 AND 30 THEN '1〜29人' ELSE '分からない' END) WHEN o.n IS NULL OR o.n <= 0 THEN '分からない'
+    WHEN o.n < 30 THEN '1〜29人' WHEN o.n < 100 THEN '30〜99人' WHEN o.n < 300 THEN '100〜299人' WHEN o.n < 1000 THEN '300〜999人' ELSE '1000人以上' END
+  FROM (SELECT ${t} AS t, NULLIF(substring(${t} from '([0-9]{1,8})'), '')::bigint AS n) o)`;
+const OLD_NORM = (x) => `regexp_replace(translate(COALESCE(${x}, ''), '０１２３４５６７８９，〜~', '0123456789,～～'), '[,\\s]', '', 'g')`;
+let _repaired = false, _repairRun = null;
+export function empRepair() {
+  if (_repairRun) return _repairRun;
+  _repairRun = (async () => {
+    await ensureSize();
+    const t0 = Date.now();
+    const { cutsScope, BASE, callableSql, cutsEnsureFlow } = await import("./mccuts.js");
+    await cutsEnsureFlow();
+    const ids = await cutsScope();
+    const cl = await P().connect();
+    let cnt;
+    try {
+      await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '300s'");
+      cnt = (await cl.query(`SELECT call, count(*)::int AS n, count(*) FILTER (WHERE old_y)::int AS old_year, count(*) FILTER (WHERE ob <> nb)::int AS changed,
+          count(*) FILTER (WHERE ob <> '分からない' AND nb = '分からない')::int AS to_unknown, count(*) FILTER (WHERE ob <> nb AND nb <> '分からない')::int AS band_fixed,
+          count(*) FILTER (WHERE old_y AND nb = '1000人以上')::int AS year_kept
+        FROM (SELECT ${callableSql()} AS call, ${OLD_BAND("x.ot")} AS ob, COALESCE(${empBandSql("x.t")}, '分からない') AS nb,
+            COALESCE(NULLIF(substring(x.ot from '([0-9]{1,8})'), '')::bigint BETWEEN 1900 AND 2099, false) AS old_y
+          FROM mc_call_leads c, LATERAL (SELECT ${OLD_NORM("e.v")} AS ot, ${empNormSql("e.v")} AS t FROM (SELECT (${EMP_SRC}) AS v OFFSET 0) e) x
+          WHERE ${BASE.join(" AND ")} AND x.ot <> '') q GROUP BY 1`, [ids])).rows;
+      await cl.query("COMMIT");
+    } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
+    const sum = (rows) => rows.reduce((a, r) => { for (const k of ["n", "old_year", "changed", "to_unknown", "band_fixed", "year_kept"]) a[k] = (a[k] || 0) + r[k]; return a; }, {});
+    const leads = { all: sum(cnt), call: sum(cnt.filter((r) => r.call)) };
+    // ② DB にあった値から写した従業員数の読み直し
+    const rows = (await P().query(`SELECT s.ckey, s.emp, s.emp_text, s.emp_src,
+        CASE WHEN s.emp_src = $1 THEN (SELECT im.state->'evidence'->'会社データ'->>'従業員数' FROM mc_intent_media im WHERE im.ckey = s.ckey AND COALESCE(im.fp,'') <> '' LIMIT 1)
+          ELSE (SELECT w.data->>'employees' FROM mc_cut_web w WHERE w.ckey = s.ckey) END AS raw
+      FROM mc_size s WHERE s.emp IS NOT NULL AND s.emp_src IN ($1, $2)`, [EMP_SRC_MEDIA, EMP_SRC_WEB]).catch(() => ({ rows: [] }))).rows;
+    const size = { checked: rows.length, fixed: 0, cleared: 0, noSource: 0, leadsFixed: 0, leadsCleared: 0, samples: [] };
+    for (const r of rows) {
+      if (r.raw == null || String(r.raw).trim() === "") { size.noSource++; continue; }
+      const n = empNum(r.raw);
+      if (n === r.emp) continue;
+      if (size.samples.length < 10) size.samples.push({ ckey: r.ckey, raw: String(r.raw).slice(0, 60), was: r.emp, now: n });
+      //   リードの research は、mc_size から写した値（同じ文・同じ出どころ）だけを直す（企業調査が自分で見つけた値は触らない）
+      const mine = `seg->>'ckey' = $1 AND research->>'employees' = $2 AND research->>'empBy' = $3`;
+      if (n) {
+        await P().query(`UPDATE mc_size SET emp = $2, emp_text = $3 WHERE ckey = $1`, [r.ckey, n, `${n}名`]);
+        size.leadsFixed += (await P().query(`UPDATE mc_call_leads SET research = research || jsonb_build_object('employees', $4::text) WHERE ${mine}`, [r.ckey, r.emp_text, r.emp_src, `${n}名`])).rowCount;
+        size.fixed++;
+      } else {
+        await P().query(`UPDATE mc_size SET emp = NULL, emp_text = NULL, emp_src = NULL, emp_url = NULL, emp_at = NULL, next_at = now() WHERE ckey = $1`, [r.ckey]);
+        size.leadsCleared += (await P().query(`UPDATE mc_call_leads SET research = research - 'employees' - 'empBy' - 'empUrl' - 'empAt' WHERE ${mine}`, [r.ckey, r.emp_text, r.emp_src])).rowCount;
+        size.cleared++;
+      }
+    }
+    const v = { at: new Date().toISOString(), ms: Date.now() - t0, leads, size,
+      note: "leads＝リードの従業員数の文（元の行の列・企業調査）を、前の読み方（文中の最初の数）と今の読み方で比べた件数（all＝全件・call＝かけるリスト）。old_year＝前の読み方が年に見える数（1900〜2099）を使っていた・changed＝帯が変わった・band_fixed＝別の帯に直った・to_unknown＝読めなくなった（調べ直しに回る）・year_kept＝年に見える数で、今も数だけの値なので 1000人以上のまま（「2020」だけの値。人数かもしれないので変えない）。size＝DB にあった値から写した従業員数（数字がつながっていた）の読み直し：fixed＝数を直した・cleared＝読めないので外して調べ直し・leadsFixed／leadsCleared＝リードに写していた値を直した件数" };
+    await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ('empcheck', $1, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [JSON.stringify(v)]).catch(() => {});
+    console.log(`[mcsize] 従業員数の読み直し：全件 ${leads.all.n || 0}件のうち帯が変わった ${leads.all.changed || 0}件（年に見える数 ${leads.all.old_year || 0}件）・写した値 ${rows.length}件のうち直した ${size.fixed}件・外した ${size.cleared}件（${Math.round(v.ms / 1000)}秒）`);
+    return v;
+  })().finally(() => { _repairRun = null; });
+  return _repairRun;
 }
 
 // ───── 夜の窓で回す ─────
@@ -442,6 +518,8 @@ export async function sizePump() {
   const forced = Date.now() < _forceUntil && _forceLeft > 0;
   if (killed() || (!inNight() && !forced)) { if (!forced) _queue = []; return; }
   if (P()) mynaviLane().catch(() => {});   // マイナビの列は検索を使わないので、検索で休んでいるあいだも進める
+  //   入っている従業員数の読み直し（夜の窓で、起きてから1回）
+  if (P() && inNight() && !_repaired) { _repaired = true; empRepair().catch((e) => console.error("[mcsize] 従業員数の読み直しで止まりました（次にサーバーが起きた夜にもう一度）", e.message)); }
   if (_pumping || Date.now() < _pauseUntil || !P()) return;
   _pumping = true;
   try {
@@ -511,7 +589,7 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
   const { empSmall99 } = await import("./mcicp.js");
   //   従業員数の判定：帯の書き方（「50～100人未満」など）は下の数で見る
-  const eNum = (v) => { const s = nk(v).replace(/[〜~]/g, "～").replace(/[,，]/g, ""); const m = s.match(/^(\d+)/) || s.match(/(\d+)/); return m ? Number(m[1]) : null; };
+  const eNum = (v) => empParse(v).n;   // 「2020年設立・従業員50名」の 2020 を使わない（mcmodel_band.js）
   const hLo = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21名以上": 21, "21〜50名": 21, "51名以上": 51 };
   const hNum = (v) => { if (v == null || v === "") return null; if (hLo[v] != null) return hLo[v]; const m = nk(v).match(/(\d+)/); return m ? Number(m[1]) : null; };
   const t = { n: 0, emp: 0, hires: 0, both: 0, tried: 0, icpIn: 0, icpOut: 0, icpUnk: 0, empOut: 0, hiresOut: 0 };

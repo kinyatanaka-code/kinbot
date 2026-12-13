@@ -238,6 +238,8 @@ async function buildStats(key) {
   for (const x of [...v.lists, ...v.members]) x.rate = rateOf(x, C);
   //   残りの内訳（理由の式がある切り口だけ）：まだ埋まっていない会社を、理由ごとに数える
   try { v.why = await whyOf(key, C, ids); } catch (e) { v.whyError = String(e.message).slice(0, 160); }
+  //   入っている従業員数の読み直しの結果（夜に1回。server/mcsize.js の empRepair）。報告用に一緒に返す
+  v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
   v.ms = Date.now() - t0;
   _memo.set(key, { at: Date.now(), v });
   await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ($1, $2, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [key, JSON.stringify(v)]).catch(() => {});

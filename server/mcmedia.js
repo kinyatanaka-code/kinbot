@@ -34,6 +34,8 @@ async function ensure() {
       status TEXT NOT NULL DEFAULT 'running', n INT NOT NULL DEFAULT 0, pages INT NOT NULL DEFAULT 0, error TEXT, by TEXT, resume TEXT)`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_media_runs_media ON mc_media_runs(media, started_at DESC)`);
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS newgrad JSONB`);
+    //   unknown＝その回の終わりに、一覧に載っているのに社名の分からない会社の数（2026-12-14。切り口のマイナビ掲載・新卒媒体が「無し」と言い切れるかに使う）
+    await q(`ALTER TABLE mc_media_runs ADD COLUMN IF NOT EXISTS unknown INT`);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
@@ -208,7 +210,7 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     await flush();
     // 夜の窓が閉じて止めた：失敗でも「少ない」でもない。中断（aborted）として続きの印（resume）を残す。nextDue は中断をいちばん先に選ぶので、次の夜はこの媒体の続きから始まる
     if (r.stopped === "window") {
-      await P().query(`UPDATE mc_media_runs SET finished_at=now(), status='aborted', pages=$2, n=$3, error=$4 WHERE id=$1`, [run.id, r.pages, r.n, "夜の窓（21:00〜翌7:00）が終わったので止めました。続きは次の夜に読みます"]);
+      await P().query(`UPDATE mc_media_runs SET finished_at=now(), status='aborted', pages=$2, n=$3, error=$4, unknown=$5 WHERE id=$1`, [run.id, r.pages, r.n, "夜の窓（21:00〜翌7:00）が終わったので止めました。続きは次の夜に読みます", r.unknown ?? null]);
       if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
       console.log(`[mcmedia] ${id} は夜の窓が終わったので途中で止めました（${r.n}社・${r.pages}ページまで。続きは次の夜）`);
       return { status: "aborted", n: r.n, pages: r.pages, error: null, stopped: "window" };
@@ -222,7 +224,8 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     const status = !r.ok || refused ? "error" : short ? "short" : "ok";
     const pendNote = r.ok && r.pending ? `新しい会社 ${r.pending}社は次の回に開きます` : null;
     const error = refused || (!r.ok ? r.error : short ? `読めた社数（${r.n}社）が見込み（${ad.expect}社）よりずっと少ない。媒体の作りが変わったかもしれません` : null);
-    await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote]);
+    //   読み切れなかった回（error）は社名の分からない会社の数を残さない（一覧を全部見ていないので、数が少なく出る）
+    await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END, unknown=$6 WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote, status === "error" ? null : r.unknown ?? null]);
     if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
     console.log(`[mcmedia] ${id} を読みました：${status}・${r.n}社・${r.pages}ページ${error ? `（${error}）` : ""}`);
     return { status, n: r.n, pages: r.pages, error };
