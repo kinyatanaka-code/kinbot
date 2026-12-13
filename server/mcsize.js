@@ -445,7 +445,7 @@ export function empRepair() {
     await cutsEnsureFlow();
     const ids = await cutsScope();
     const cl = await P().connect();
-    let cnt;
+    let cnt, pats = [];
     try {
       await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '300s'");
       cnt = (await cl.query(`SELECT call, count(*)::int AS n, count(*) FILTER (WHERE old_y)::int AS old_year, count(*) FILTER (WHERE ob <> nb)::int AS changed,
@@ -455,10 +455,15 @@ export function empRepair() {
             COALESCE(NULLIF(substring(x.ot from '([0-9]{1,8})'), '')::bigint BETWEEN 1900 AND 2099, false) AS old_y
           FROM mc_call_leads c, LATERAL (SELECT ${OLD_NORM("e.v")} AS ot, ${empNormSql("e.v")} AS t FROM (SELECT (${EMP_SRC}) AS v OFFSET 0) e) x
           WHERE ${BASE.join(" AND ")} AND x.ot <> '') q GROUP BY 1`, [ids])).rows;
+      //   読めなくなった書き方の多いもの（数字は N に置き換える）。どんな書き方を読めていないかを見て、読み方を足すため（2026-12-14）
+      pats = (await cl.query(`SELECT regexp_replace(left(x.t, 30), '[0-9]+', 'N', 'g') AS p, count(*)::int AS n
+          FROM mc_call_leads c, LATERAL (SELECT ${OLD_NORM("e.v")} AS ot, ${empNormSql("e.v")} AS t FROM (SELECT (${EMP_SRC}) AS v OFFSET 0) e) x
+          WHERE ${BASE.join(" AND ")} AND x.ot <> '' AND ${OLD_BAND("x.ot")} <> '分からない' AND ${empBandSql("x.t")} IS NULL
+          GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, [ids])).rows;
       await cl.query("COMMIT");
     } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
     const sum = (rows) => rows.reduce((a, r) => { for (const k of ["n", "old_year", "changed", "to_unknown", "band_fixed", "year_kept"]) a[k] = (a[k] || 0) + r[k]; return a; }, {});
-    const leads = { all: sum(cnt), call: sum(cnt.filter((r) => r.call)) };
+    const leads = { all: sum(cnt), call: sum(cnt.filter((r) => r.call)), unreadable: pats };
     // ② DB にあった値から写した従業員数の読み直し
     const rows = (await P().query(`SELECT s.ckey, s.emp, s.emp_text, s.emp_src,
         CASE WHEN s.emp_src = $1 THEN (SELECT im.state->'evidence'->'会社データ'->>'従業員数' FROM mc_intent_media im WHERE im.ckey = s.ckey AND COALESCE(im.fp,'') <> '' LIMIT 1)
@@ -483,7 +488,7 @@ export function empRepair() {
       }
     }
     const v = { at: new Date().toISOString(), ms: Date.now() - t0, leads, size,
-      note: "leads＝リードの従業員数の文（元の行の列・企業調査）を、前の読み方（文中の最初の数）と今の読み方で比べた件数（all＝全件・call＝かけるリスト）。old_year＝前の読み方が年に見える数（1900〜2099）を使っていた・changed＝帯が変わった・band_fixed＝別の帯に直った・to_unknown＝読めなくなった（調べ直しに回る）・year_kept＝年に見える数で、今も数だけの値なので 1000人以上のまま（「2020」だけの値。人数かもしれないので変えない）。size＝DB にあった値から写した従業員数（数字がつながっていた）の読み直し：fixed＝数を直した・cleared＝読めないので外して調べ直し・leadsFixed／leadsCleared＝リードに写していた値を直した件数" };
+      note: "leads＝リードの従業員数の文（元の行の列・企業調査）を、前の読み方（文中の最初の数）と今の読み方で比べた件数（all＝全件・call＝かけるリスト）。old_year＝前の読み方が年に見える数（1900〜2099）を使っていた・changed＝帯が変わった・band_fixed＝別の帯に直った・to_unknown＝読めなくなった（調べ直しに回る）・year_kept＝年に見える数で、今も数だけの値なので 1000人以上のまま（「2020」だけの値。人数かもしれないので変えない）・unreadable＝読めなくなった書き方の多いもの（数字は N）。size＝DB にあった値から写した従業員数（数字がつながっていた）の読み直し：fixed＝数を直した・cleared＝読めないので外して調べ直し・leadsFixed／leadsCleared＝リードに写していた値を直した件数" };
     await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ('empcheck', $1, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [JSON.stringify(v)]).catch(() => {});
     console.log(`[mcsize] 従業員数の読み直し：全件 ${leads.all.n || 0}件のうち帯が変わった ${leads.all.changed || 0}件（年に見える数 ${leads.all.old_year || 0}件）・写した値 ${rows.length}件のうち直した ${size.fixed}件・外した ${size.cleared}件（${Math.round(v.ms / 1000)}秒）`);
     return v;
@@ -564,6 +569,8 @@ export function startSize() {
   if (_started || killed()) return; _started = true;
   onNightTick(() => sizePump());
   setTimeout(() => ensureSize().catch((e) => console.error("[mcsize] 表を作れませんでした", e.message)), 50e3);
+  //   かけるリストの残りを AI で読む列（2026-12-14 田中さんの決定。合計 2,700円まで。server/mcsizeai.js）。この調べと同じ所から動かす
+  import("./mcsizeai.js").then((m) => m.startSizeAi()).catch((e) => console.error("[mcsize] AI の読み取りを動かせませんでした", e.message));
 }
 
 // ───── 数え（管理者）：かけるリストで、ICP が読める従業員数・採用人数がどれだけ埋まったか ─────

@@ -240,6 +240,8 @@ async function buildStats(key) {
   try { v.why = await whyOf(key, C, ids); } catch (e) { v.whyError = String(e.message).slice(0, 160); }
   //   入っている従業員数の読み直しの結果（夜に1回。server/mcsize.js の empRepair）。報告用に一緒に返す
   v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
+  //   AI で従業員数・採用人数を読む列の進み（使った額・入れた件数・入れなかった理由）。2026-12-14 田中さんの決定（合計 2,700円まで）
+  v.sizeAi = await import("./mcsizeai.js").then((m) => m.sizeAiStats()).catch(() => null);
   v.ms = Date.now() - t0;
   _memo.set(key, { at: Date.now(), v });
   await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ($1, $2, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [key, JSON.stringify(v)]).catch(() => {});

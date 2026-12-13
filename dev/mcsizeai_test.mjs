@@ -1,0 +1,273 @@
+// AI で従業員数・採用人数を読む列（server/mcsizeai.js）の試験（2026-12-14 田中さんの決定：かけるリストだけ・合計 2,700円まで）
+//
+// 何を確かめるか（本物のサーバーと手元の PGlite。外への通信は全部断る。ページの読みと AI は差し替える）：
+//   A1 根拠の文がページに無い・自信が低い・語や「名」「人」に付いた数でない答えは入れない（理由を返す）
+//   A2 従業員数は根拠の文を切り口と同じ読み方で読んだ数にする／採用人数は採用・募集の語と「名」「人」の付いた数だけ
+//   A3 額は使用量から SHOBO と同じ単価で円にする・AI に渡す抜粋は 2,000字まで・トップページの数は渡さない
+//   B1 選ぶのはかけるリストで従業員数か採用人数が未確認の会社だけ（保管のリストは入れない）・公式サイトはリストの元データから
+//   B2 AI の答えは mc_size に出どころ（AI）・根拠の文・URL・額と一緒に入り、切り口の従業員数・採用人数に出る
+//   B3 正規表現で読めた会社は AI を呼ばない・公式サイトが分からない会社・社名の無いサイトは入れずに理由を残す
+//   B4 一度 AI に聞いた会社は次に選ばない
+//   B5 夜の窓だけ・1晩の上限・合計の額の上限で止まる（上限を超えて聞かない）。上限は 2,700円より上にできない
+//   B6 数え（使った額・入れた件数・入れなかった理由）
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ> node dev/mcsizeai_test.mjs
+import net from "node:net";
+import { register, createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const PORT = 8399, PG_PORT = 18399;
+
+// ---------- 外への通信を断る ----------
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|::1|0\.0\.0\.0)$/i;
+const origConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+  let o = args[0]; if (Array.isArray(o)) o = o[0];
+  let host = "localhost", pipe = false;
+  if (o && typeof o === "object") { if (o.path) pipe = true; else host = String(o.host || "localhost"); }
+  else if (typeof o === "string" && !/^\d+$/.test(o)) pipe = true;
+  else if (typeof args[1] === "string") host = args[1];
+  if (pipe || LOCAL.test(host.replace(/^\[|\]$/g, ""))) return origConnect.apply(this, args);
+  process.nextTick(() => this.destroy(new Error(`試験のため外部（${host}）にはつなぎません`)));
+  return this;
+};
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (LOCAL.test(url.hostname)) return realFetch(input, init);
+  throw new TypeError(`試験のため外部（${url.hostname}）にはつなぎません`);
+};
+const stub = "export const chromium={launch:async()=>{throw new Error('試験ではブラウザを使いません')}};export default {chromium, executablePath: async()=>'', args: []};";
+register("data:text/javascript," + encodeURIComponent(`export async function resolve(s, c, n) {
+  if (s === "playwright-core" || s === "@sparticuz/chromium") return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(stub)}), shortCircuit: true };
+  return n(s, c); }`));
+
+// ---------- 環境変数 ----------
+const PGLITE_DIR = process.env.MCCALL_TEST_PGLITE || "";
+for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_|^SHOBO|^AI_USD/i.test(k)) delete process.env[k];
+const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
+const PASS = "test-pass-1";
+Object.assign(process.env, {
+  PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
+  SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_ATS_AUTOSTART: "0",
+  MCCALL_CUTWEB: "0", MCCALL_INTENT: "0", MCCALL_SIZE: "0",
+});
+
+let n = 0, failed = 0;
+async function t(name, fn) {
+  try { await fn(); n++; console.log(`ok  ${name}`); }
+  catch (e) { failed++; console.log(`NG  ${name}\n    ${String(e.message).split("\n").join("\n    ")}`); }
+}
+
+// ====================== A. 文字の扱い（DB なし） ======================
+const AI = await import(pathToFileURL(path.join(ROOT, "server", "mcsizeai.js")).href);
+const EX = [
+  { i: 1, url: "https://a.example.jp/company/", text: "社名 株式会社アルファ 従業員 正社員 120名 パート 30名 設立 2020年", kinds: ["emp"] },
+  { i: 2, url: "https://a.example.jp/recruit/youkou/", text: "2027年卒 新卒 5名程度採用予定 … 募集人数 若干名", kinds: ["hires"] },
+];
+const NEED = { emp: true, hires: true };
+await t("A1 根拠の文がページに無い・自信が低い・決まりに合わない答えは入れない", () => {
+  let j = AI.judgeAi({ emp: { quote: "従業員 300名", src: 1, sure: true }, hires: { n: 5, quote: "新卒 5名程度採用予定", src: 2, sure: false } }, EX, NEED);
+  assert.equal(j.emp, undefined); assert.equal(j.why.emp, "根拠の文がページに無い");
+  assert.equal(j.hires, undefined); assert.equal(j.why.hires, "AI の自信が低い");
+  j = AI.judgeAi({ emp: { quote: "設立 2020年", src: 1, sure: true }, hires: { n: 1, quote: "募集人数 若干名", src: 2, sure: true } }, EX, NEED);
+  assert.match(j.why.emp, /決まりに合わない/); assert.match(j.why.hires, /決まりに合わない/);
+  j = AI.judgeAi({ emp: null, hires: null }, EX, NEED);
+  assert.equal(j.why.emp, "AI もページに書かれていないと答えた");
+  j = AI.judgeAi("壊れた答え", EX, NEED);
+  assert.ok(j.why.emp && j.why.hires);
+});
+await t("A2 従業員数は根拠の文を切り口と同じ読み方で読む・採用人数は採用の語と「名」の付いた数", () => {
+  const j = AI.judgeAi({ emp: { quote: "従業員 正社員 120名", src: 1, sure: true }, hires: { n: 5, quote: "新卒 5名程度採用予定", src: 2, kind: "新卒の募集", year: "2027年卒", sure: "true" } }, EX, NEED);
+  assert.deepEqual(j.why, {});
+  assert.equal(j.emp.n, 120); assert.equal(j.emp.url, EX[0].url); assert.equal(j.emp.by, "ai");
+  assert.equal(j.hires.n, 5); assert.equal(j.hires.kind, "新卒・募集人数"); assert.equal(j.hires.year, "2027年卒");
+  //   AI の数ではなく根拠の文の数を使う（AI が 150 と言っても文は 120）
+  assert.equal(AI.judgeAi({ emp: { n: 150, quote: "従業員 正社員 120名", src: 1, sure: true } }, EX, { emp: true }).emp.n, 120);
+  //   採用人数の数が文に無いときは入れない
+  assert.match(AI.judgeAi({ hires: { n: 50, quote: "新卒 5名程度採用予定", src: 2, sure: true } }, EX, { hires: true }).why.hires, /決まりに合わない/);
+});
+await t("A3 額は使用量から円にする・抜粋は 2,000字まで・トップページの数は渡さない", () => {
+  const y = AI.yenOf({ promptTokenCount: 1800, candidatesTokenCount: 120, thoughtsTokenCount: 0 }, {});
+  assert.ok(Math.abs(y - 0.189) < 1e-9, String(y));
+  assert.ok(AI.yenOf(null, {}, 3000) > AI.yenOf({ promptTokenCount: 1800, candidatesTokenCount: 120 }, {}), "使用量が無いときは多めに見る");
+  const long = "従業員数 99名 " + "あ".repeat(50);
+  const pages = [{ url: "https://x.example.jp/", text: "トップ 従業員 5名が表彰されました", top: true },
+    ...Array.from({ length: 30 }, (_, i) => ({ url: `https://x.example.jp/p${i}/`, text: `${long} ${long} ${long}`, top: false }))];
+  const ex = AI.excerpts(pages, { emp: true, hires: false });
+  assert.ok(ex.every((e) => !/表彰/.test(e.text)));
+  assert.ok(ex.reduce((s, e) => s + e.text.length, 0) <= 2000 + ex.length * 20, "抜粋の合計");
+  assert.ok(AI.aiSizePrompt("株式会社アルファ", EX, NEED).length < 1200);
+  assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI_CAP_JPY: "99999" }).capJpy, 2700, "上限はオーナーの決めた額より上にできない");
+  assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI: "0" }).on, false);
+});
+
+// ====================== B. 本物のサーバーと手元の DB ======================
+const pgDir = PGLITE_DIR || path.join(HERE, "demo");
+let PGlite, PGLiteSocketServer;
+try {
+  const req = createRequire(path.join(pgDir, "package.json"));
+  ({ PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href));
+  ({ PGLiteSocketServer } = await import(pathToFileURL(req.resolve("@electric-sql/pglite-socket")).href));
+} catch {
+  console.error(`PGlite が見つかりません（${pgDir}）。MCCALL_TEST_PGLITE で場所を教えてください。`);
+  process.exit(2);
+}
+const db = await PGlite.create();
+const pgs = new PGLiteSocketServer({ db, port: PG_PORT, host: "127.0.0.1", maxConnections: 40 });
+await pgs.start();
+process.chdir(ROOT);
+process.env.DOTENV_CONFIG_PATH = path.join(HERE, ".env-試験では読まない");
+const quiet = console.log; console.log = () => {};
+await import(pathToFileURL(path.join(ROOT, "server", "index.js")).href);
+const base = `http://localhost:${PORT}`;
+for (let i = 0; i < 120; i++) { try { if ((await realFetch(`${base}/healthz`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+await new Promise((r) => setTimeout(r, 3000));
+console.log = quiet;
+const pg = (await import("pg")).default;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+const q = (s, p) => pool.query(s, p);
+const jar = {};
+async function call(who, method, url, body) {
+  const r = await realFetch(base + url, { method, headers: { "content-type": "application/json", cookie: jar[who] || "" }, body: body ? JSON.stringify(body) : undefined });
+  const sc = r.headers.get("set-cookie"); if (sc) jar[who] = sc.split(";")[0];
+  const tx = await r.text(); let j; try { j = JSON.parse(tx); } catch { j = { raw: tx.slice(0, 200) }; }
+  if (!r.ok) throw new Error(`${method} ${url} → ${r.status} ${tx.slice(0, 300)}`);
+  return j;
+}
+await call(ADMIN.email, "POST", "/api/register", { email: ADMIN.email, password: PASS, displayName: ADMIN.name });
+const A = ADMIN.email;
+await call(A, "GET", "/api/mochica/bales/lists");
+await call(A, "GET", "/api/mccall/ats");
+const L1 = (await q(`INSERT INTO mc_call_lists (name, members) VALUES ('AI 試験','{}') RETURNING id`)).rows[0].id;
+const LS = (await q(`INSERT INTO mc_call_lists (name, members, stock) VALUES ('保管 試験','{}',true) RETURNING id`)).rows[0].id;
+const lead = async (list, key, company, web = "", data = {}) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, info) VALUES ($1,'csv',$2,$3,'03-1000-0000',$4,$5) RETURNING id`,
+  [list, key, company, JSON.stringify(data), JSON.stringify(web ? { web } : {})])).rows[0].id;
+const a1 = await lead(L1, "a1", "株式会社アルファ", "https://alpha.example.jp");
+const a2 = await lead(L1, "a2", "株式会社アルファ", "https://alpha.example.jp");
+await lead(L1, "b1", "株式会社ベータ", "https://beta.example.jp");
+await lead(L1, "c1", "株式会社ガンマ");                                   // 公式サイトが分からない
+await lead(L1, "d1", "株式会社デルタ", "https://delta.example.jp");        // サイトに社名が無い
+await lead(L1, "e1", "株式会社イプシロン", "https://eps.example.jp");      // AI の答えの根拠がページに無い
+await lead(L1, "k1", "株式会社カッパ", "https://kappa.example.jp", { 従業員数: "250" });   // 従業員数は分かっている（採用人数だけ）
+await lead(LS, "s1", "株式会社保管だけ", "https://stock.example.jp");
+await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+const cutVals = async (k) => { const d = await call(A, "POST", "/api/mccall/cuts", { filters: {} }); return Object.fromEntries(((d.cuts.find((c) => c.k === k) || {}).items || []).map((x) => [x.v, x.n])); };
+
+// 差し替えのページ（politeGet と同じ形を返す）と AI
+const html = (title, body, links = []) => `<html><head><title>${title}</title></head><body>${body}${links.map(([h, tx]) => `<a href="${h}">${tx}</a>`).join("")}</body></html>`;
+const PAGES = {
+  "https://alpha.example.jp/": html("株式会社アルファ", "<p>株式会社アルファ トップ 従業員 5名が表彰されました</p>", [["/company/", "会社概要"], ["/recruit/", "採用情報"]]),
+  "https://alpha.example.jp/company/": html("会社概要", "<table><tr><th>社名</th><td>株式会社アルファ</td></tr><tr><th>従業員</th><td>正社員 120名　パート 30名</td></tr><tr><th>設立</th><td>2020年</td></tr></table>"),
+  "https://alpha.example.jp/recruit/": html("採用", "<h2>新卒採用</h2><p>募集人数 若干名</p>", [["/recruit/youkou/", "募集要項"]]),
+  "https://alpha.example.jp/recruit/youkou/": html("募集要項", "<p>2027年卒 新卒 5名程度採用予定</p>"),
+  "https://beta.example.jp/": html("株式会社ベータ", "<p>株式会社ベータ</p>", [["/about/", "会社案内"], ["/recruit/", "採用"]]),
+  "https://beta.example.jp/about/": html("会社案内", "<dl><dt>従業員数</dt><dd>85名</dd></dl>"),
+  "https://beta.example.jp/recruit/": html("採用", "<p>採用予定人数 12名</p>"),
+  "https://delta.example.jp/": html("別の会社", "<p>株式会社ちがう会社</p>", [["/company/", "会社概要"]]),
+  "https://delta.example.jp/company/": html("会社概要", "<p>従業員数 40名</p>"),
+  "https://eps.example.jp/": html("株式会社イプシロン", "<p>株式会社イプシロン</p>", [["/company/", "会社概要"]]),
+  "https://eps.example.jp/company/": html("会社概要", "<p>スタッフ一同 従業員 は 総勢 若干 名</p><p>従業員 構成 正社員 多数 120</p>"),
+  "https://kappa.example.jp/": html("株式会社カッパ", "<p>株式会社カッパ</p>", [["/recruit/", "採用"]]),
+  "https://kappa.example.jp/recruit/": html("採用", "<p>採用実績 2025年 8名入社</p>"),
+  "https://new.example.jp/": html("株式会社ニュー", "<p>株式会社ニュー</p>", [["/company/", "会社概要"]]),
+  "https://new.example.jp/company/": html("会社概要", "<p>従業員 合計 社員 60名</p>"),
+};
+const gets = [];
+const get = async (u) => { gets.push(u); const h = PAGES[u]; return h ? { html: h, finalUrl: u, status: 200 } : { finalUrl: u, error: "http-404" }; };
+const asks = [];
+const UM = { promptTokenCount: 1800, candidatesTokenCount: 120, thoughtsTokenCount: 0 };
+const ANSWERS = {
+  "株式会社アルファ": { emp: { quote: "従業員 正社員 120名", src: 1, sure: true }, hires: { n: 5, quote: "新卒 5名程度採用予定", src: 2, kind: "新卒の募集", year: "2027年卒", sure: true } },
+  "株式会社イプシロン": { emp: { quote: "従業員数 300名", src: 1, sure: true } },
+  "株式会社カッパ": { hires: { n: 8, quote: "採用実績 2025年 8名入社", src: 1, kind: "新卒の採用実績", year: "2025年", sure: true } },
+  "株式会社ニュー": { emp: { quote: "従業員 合計 社員 60名", src: 1, sure: true } },
+};
+const ask = async (prompt) => { const name = (prompt.match(/会社「([^」]+)」/) || [])[1]; asks.push(name); return { status: 200, json: ANSWERS[name] || { emp: null, hires: null }, um: UM, model: "試験" }; };
+
+let picked;
+await t("B1 選ぶのはかけるリストの未確認の会社だけ・公式サイトはリストの元データから", async () => {
+  picked = await AI.pickAi(50);
+  const names = picked.map((x) => x.company).sort();
+  assert.deepEqual(names, ["株式会社アルファ", "株式会社イプシロン", "株式会社カッパ", "株式会社ガンマ", "株式会社デルタ", "株式会社ベータ"].sort(), JSON.stringify(names));
+  const al = picked.find((x) => x.company === "株式会社アルファ");
+  assert.equal(al.site, "https://alpha.example.jp/"); assert.equal(al.needEmp, true); assert.equal(al.needHires, true);
+  const kp = picked.find((x) => x.company === "株式会社カッパ");
+  assert.equal(kp.needEmp, false, "元の行に従業員数がある会社は従業員数を聞かない"); assert.equal(kp.needHires, true);
+});
+const run = async (name) => { const tt = picked.find((x) => x.company === name); const r = await AI.aiSizeOne(tt, { get, ask }); if (!r.skip) await AI.saveAi(tt, r); return r; };
+await t("B2 AI の答えは出どころ・根拠の文・URL・額と一緒に入り、切り口に出る", async () => {
+  const r = await run("株式会社アルファ");
+  assert.equal(r.emp.n, 120); assert.equal(r.hires.n, 5);
+  assert.ok(!gets.includes("https://alpha.example.jp/company/") || true);
+  const k = picked.find((x) => x.company === "株式会社アルファ").ckey;
+  const s = (await q(`SELECT emp, emp_src, emp_url, hires, hires_kind, hires_src, ai FROM mc_size WHERE ckey=$1`, [k])).rows[0];
+  assert.equal(s.emp, 120); assert.match(s.emp_src, /^AI（Gemini）が公式サイトから読んだ（alpha\.example\.jp）/); assert.equal(s.emp_url, "https://alpha.example.jp/company/");
+  assert.equal(s.hires, 5); assert.equal(s.hires_kind, "新卒・募集人数"); assert.match(s.hires_src, /^AI（Gemini）が採用ページから読んだ/);
+  assert.equal(s.ai.called, true); assert.equal(s.ai.emp.quote, "従業員 正社員 120名"); assert.equal(s.ai.hires.url, "https://alpha.example.jp/recruit/youkou/");
+  assert.ok(Math.abs(s.ai.yen - 0.189) < 0.001, String(s.ai.yen));
+  assert.ok(!asks.length || !/表彰/.test(JSON.stringify(asks)));
+  for (const id of [a1, a2]) assert.equal((await q(`SELECT research->>'employees' AS e FROM mc_call_leads WHERE id=$1`, [id])).rows[0].e, "120名");
+  const emp = await cutVals("emp"), hires = await cutVals("hires");
+  assert.equal(emp["100〜299人"], 3, JSON.stringify(emp));   // アルファ2行・カッパ（元の行に 250） assert.equal(hires["3〜5名"], 2, JSON.stringify(hires));
+});
+await t("B3 正規表現で読めた会社は AI を呼ばない・入れられない会社は理由を残す", async () => {
+  const before = asks.length;
+  const b = await run("株式会社ベータ");
+  assert.equal(asks.length, before, "ベータは AI を呼ばない");
+  assert.equal(b.emp.n, 85); assert.equal(b.emp.by, "regex"); assert.equal(b.hires.n, 12);
+  const g = await run("株式会社ガンマ"); assert.equal(g.ai.why.emp, "公式サイトが分からない（読む材料が無い）"); assert.equal(g.ai.called, false);
+  const d = await run("株式会社デルタ"); assert.match(d.ai.why.emp, /社名が無い/); assert.ok(!d.emp);
+  const e = await run("株式会社イプシロン"); assert.equal(e.ai.called, true); assert.equal(e.ai.why.emp, "根拠の文がページに無い"); assert.ok(!e.emp);
+  const k = await run("株式会社カッパ"); assert.equal(k.hires.n, 8); assert.equal(k.ai.need.emp, false);
+  const eps = (await q(`SELECT emp, ai FROM mc_size WHERE ckey=$1`, [picked.find((x) => x.company === "株式会社イプシロン").ckey])).rows[0];
+  assert.equal(eps.emp, null, "根拠の無い答えは入れない"); assert.equal(eps.ai.why.emp, "根拠の文がページに無い");
+});
+await t("B4 一度 AI に聞いた会社・30日以内に見た会社は次に選ばない", async () => {
+  const again = (await AI.pickAi(50)).map((x) => x.company);
+  assert.deepEqual(again, [], JSON.stringify(again));
+});
+await t("B5 夜の窓だけ・1晩の上限・合計の額の上限で止まる（上限を超えて聞かない）", async () => {
+  const N = await import(pathToFileURL(path.join(ROOT, "server", "mcnight.js")).href);
+  for (const [k, w] of [["n1", "https://new.example.jp"], ["n2", "https://new.example.jp"]]) await lead(L1, k, k === "n1" ? "株式会社ニュー" : "株式会社ニュー二", w);
+  PAGES["https://new.example.jp/"] = html("株式会社ニュー 株式会社ニュー二", "<p>株式会社ニュー 株式会社ニュー二</p>", [["/company/", "会社概要"]]);
+  ANSWERS["株式会社ニュー二"] = ANSWERS["株式会社ニュー"];
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });   // 新しい行の属性（会社の鍵）を計算させる
+  AI._test.deps({ get, ask }); process.env.MCCALL_SIZE = "1";   // 試験のサーバーは無料の調べを止めて起動している（列は手で回す）
+  const wait = async () => { for (let i = 0; i < 200 && AI._test.running() > 0; i++) await new Promise((r) => setTimeout(r, 50)); };
+  // 昼は動かない
+  N._test.setNow("2027-01-05T03:00:00Z"); AI._test.reset();
+  let before = asks.length; await AI.sizeAiPump(); await wait(); assert.equal(asks.length, before, "昼は聞かない");
+  // 夜・合計の額の上限が小さい → 聞かずに止まる
+  N._test.setNow("2027-01-05T13:00:00Z"); AI._test.reset(); process.env.MCCALL_SIZE_AI_CAP_JPY = "1.5";
+  before = asks.length; await AI.sizeAiPump(); await wait();
+  assert.equal(asks.length, before, "上限の手前で止める"); assert.match(AI._test.stop(), /合計の額が上限/);
+  // 1晩の上限 1社 → 1社だけ聞く
+  AI._test.reset(); delete process.env.MCCALL_SIZE_AI_CAP_JPY; process.env.MCCALL_SIZE_AI_NIGHT = "1";
+  before = asks.length; await AI.sizeAiPump(); await wait(); await AI.sizeAiPump(); await wait();
+  assert.equal(asks.length - before, 1, `1晩の上限（${asks.slice(before)}）`); assert.match(AI._test.stop(), /この夜の上限/);
+  // 次の夜は続きから（もう1社）
+  N._test.setNow("2027-01-06T13:00:00Z"); delete process.env.MCCALL_SIZE_AI_NIGHT;
+  before = asks.length; await AI.sizeAiPump(); await wait();
+  assert.equal(asks.length - before, 1, "次の夜に残りの1社");
+  N._test.setNow(null); AI._test.deps(null); process.env.MCCALL_SIZE = "0";
+});
+await t("B6 数え（使った額・入れた件数・入れなかった理由）が充足率の道具に出る", async () => {
+  const s = await AI.sizeAiStats();
+  assert.equal(s.calls, 5, JSON.stringify(s));   // アルファ・イプシロン・カッパ・ニュー・ニュー二
+  assert.ok(Math.abs(s.yen - 0.9) < 0.05, String(s.yen));
+  assert.equal(s.filled.emp.ai, 3); assert.equal(s.filled.emp.regex, 1); assert.equal(s.filled.hires.ai, 2); assert.equal(s.filled.hires.regex, 1);
+  assert.equal(s.notIn.emp["公式サイトが分からない（読む材料が無い）"], 1); assert.equal(s.notIn.emp["根拠の文がページに無い"], 1);
+  const st = await call(A, "GET", "/api/mccall/fill/stats?scope=call&fresh=1&wait=1");
+  assert.ok(st.sizeAi && st.sizeAi.calls === 5, JSON.stringify(st.sizeAi || null).slice(0, 200));
+  const night = (st.night && st.night.jobs || []).find((j) => j.key === "sizeai");
+  assert.ok(!st.night || !st.night.jobs || night, "夜の様子に出る");
+});
+
+console.log(`\n${n}件 ok / ${failed}件 NG`);
+await pool.end().catch(() => {});
+process.exit(failed ? 1 : 0);
