@@ -2,12 +2,14 @@
 //
 // なぜ別のファイルか：
 //   統合リードの控え（db.js の mcBalesUniEnsure）が「今の統合（会社名の鍵か電話）」と「会社の番号」のどちらで会社をまとめるかを、
-//   このフラグで切り替える。db.js から読むので、ここは何も読み込まない（読み込みが輪にならないように。mcrowlink.js と同じ作り）。
+//   このフラグで切り替える。db.js から読むので、何も読み込まない mcmodel_company.js のほかは読み込まない（読み込みが輪にならないように。mcrowlink.js と同じ作り）。
 //
 // 決まり：
 //   ・既定は旧（uni＝今の統合）。新（company）は、夜の窓で番号を付け終わり、確かめ（mochicall_rebuild_check の check=company_id）が ok のあと、
 //     管理者がフラグを入れたときだけ（server/mccompany.js の changeCompanyReadMode）。旧にはいつでも戻せる。
 //   ・DB・通信なし。
+
+import { isPlaceholderName } from "./mcmodel_company.js";
 
 let _on = false;   // true のとき、会社の番号でまとめる
 export const companyReadMode = () => (_on ? "company" : "uni");
@@ -36,7 +38,7 @@ export function groupByCompany(rows) {
   const seen = new Map();
   for (let i = 0; i < n; i++) {
     const r = rows[i], ks = [];
-    if (r.ck && r.ck.length >= 2) ks.push("c" + r.ck);
+    if (r.ck && r.ck.length >= 2 && !isPlaceholderName(r.ck)) ks.push("c" + r.ck);   // 「[[Unknown]]」などの仮置きの名前ではつながない（夜の番号付けと同じ）
     if (r.tel) ks.push("t" + r.tel);
     for (const k of ks) { if (!seen.has(k)) seen.set(k, i); else union(seen.get(k), i); }
   }

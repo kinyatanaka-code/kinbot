@@ -197,6 +197,11 @@ await t("リードの詳細に関係のある会社が出る（呼び名つき�
   const d6 = await call(A, "GET", `/api/mccall/leads/${ids.r6}`); assert.equal(d6.rel.items[0].label, "親会社");
   const d1 = await call(A, "GET", `/api/mccall/leads/${ids.r1}`); assert.deepEqual(d1.rel, { items: [], more: 0 });
   assert.deepEqual(await C.relatedOfLead({ row_id: null, list_id: L1 }), { items: [], more: 0 });
+  // 「電話が同じ（会社名に共通点なし）」の関係は架電画面に出さない（2026-12-14 段階2の直し）
+  const [c1, c9] = await Promise.all(["r1", "r9"].map(cidOf));
+  await q(`INSERT INTO mc_company_rel (a, b, kind, via) VALUES ($1, $2, 'phone', 't')`, [c1, c9]);
+  assert.deepEqual((await call(A, "GET", `/api/mccall/leads/${ids.r1}`)).rel, { items: [], more: 0 });
+  await q(`DELETE FROM mc_company_rel WHERE a = $1 AND b = $2`, [c1, c9]);
 });
 await t("フラグ：管理者だけ・確かめが通らないと新にできない・新にすると統合リードが会社の番号で分かれ、旧に戻せる", async () => {
   assert.equal((await soft(U, "PUT", "/api/mccall/company/mode", { mode: "company" })).status, 403);

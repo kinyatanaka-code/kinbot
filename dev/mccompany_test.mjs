@@ -3,8 +3,8 @@
 //   server/mccompany.js の assignCompanyIds／server/mccompanylink.js の groupByCompany／server/mcmodel_owner.js の resolveCompanyOwner
 //   使い方：node dev/mccompany_test.mjs
 import assert from "node:assert/strict";
-import { companyKeyOf, companyRelation, companyCore } from "../server/mcmodel_company.js";
-import { groupCompanies, compareRules, blockedDomain, memberConflicts, BLOCK_DOMAINS } from "../server/mcrebuild.js";
+import { companyKeyOf, companyRelation, companyCore, isPlaceholderName } from "../server/mcmodel_company.js";
+import { groupCompanies, compareRules, blockedDomain, memberConflicts, BLOCK_DOMAINS, rowSkipKind } from "../server/mcrebuild.js";
 import { assignCompanyIds } from "../server/mccompany.js";
 import { groupByCompany, companyReadMode, setCompanyReadMode } from "../server/mccompanylink.js";
 import { resolveCompanyOwner, holdHandoffPrefer, setHoldHandoffPrefer, HOLD_HANDOFF_DEFAULT } from "../server/mcmodel_owner.js";
@@ -147,6 +147,83 @@ t("memberConflicts：食い違う会社の担当の決め（handoff の数・履
   assert.equal(m.holdVsHandoffDiffer, 2);
   assert.deepEqual(m.resolved, { prefer: "handoff", ownerFromHandoff: 2, ownerFromHold: 0, historyKept: 2 });
   assert.equal(m.samples[0].owner, "山田"); assert.deepEqual(m.samples[0].history, ["田中"]);
+});
+
+// ---- 2026-12-14 段階2の直し（本番の数字で見つかった4つ） ----
+t("行の見分け：自社・テスト・会社名なし（本物の会社は巻き込まない）", () => {
+  for (const s of ["株式会社ネオキャリア インサイドセールス部", "株式会社ネオキャリア リーベルキャリア事業部", "ネオキャリア", "NEO CAREER Co.,Ltd."]) assert.equal(rowSkipKind(s), "own", s);
+  for (const s of ["テスト企業", "テスト山田", "ロープレ練習", "【確認用】ロープレ", "会社名", "ダミー"]) assert.equal(rowSkipKind(s), "test", s);
+  for (const s of ["[[Unknown]]", "", "不明", "（不明）", "-", "株式会社"]) assert.equal(rowSkipKind(s), "noname", JSON.stringify(s));
+  for (const s of ["川崎重工業株式会社", "株式会社テストテック", "ゴルフ練習場株式会社", "コンテスト企画", "株式会社NA"]) assert.equal(rowSkipKind(s), "", s);
+  assert.equal(isPlaceholderName(companyKeyOf("[[Unknown]]")), true);   // 鍵の形でも同じ答え
+});
+
+t("自社の電話：自社の部署と川崎重工業が親子・支店にならない／テストの電話で別の会社がまとまらない", () => {
+  const rows = [
+    R("川崎重工業株式会社", "0300000001"), R("川崎重工業株式会社", "0311112222"),
+    R("株式会社ネオキャリア", "0300000001"),                        // 自社の電話（川崎の行の電話欄にも入っていた）
+    R("株式会社ネオキャリア インサイドセールス部", "0300000002", "neo-career.co.jp"),
+    R("株式会社ネオキャリア 保育ひろば事業部", "0300000002"),
+    R("テスト企業", "0399999999"), R("パナソニック ソリューションテクノロジー株式会社", "0399999999"), R("テスト山田", "0311112222"),
+    R("株式会社ABC", "", "neo-career.co.jp"),                       // 自社のドメインはお客さまの行でも鍵にしない
+  ];
+  const g = groupCompanies(rows, { rule: "new" });
+  const co = (i) => g.root[i];
+  assert.notEqual(co(0), co(2)); assert.notEqual(co(0), co(6)); assert.equal(co(0), co(1));
+  assert.equal(g.relations.length, 0, "自社・テストの行から関係を作らない");
+  assert.equal(g.skipped.ownRows, 3); assert.equal(g.skipped.testRows, 2);
+  assert.equal(g.skipped.rowsKeyRemoved, 4);   // 川崎×2（自社・テストの電話）・パナソニック（テストの電話）・ABC（自社のドメイン）
+  // 前の決まり（自社・テストも鍵にする）だと、川崎と自社がまとまっていた
+  const before = groupCompanies(rows, { rule: "old" });
+  assert.equal(before.root[2], before.root[0]);
+});
+
+t("[[Unknown]]：仮置きの名前の行は1社にまとめない（電話の合う会社にだけつながる。上限にも当たらない）", () => {
+  const rows = [R("[[Unknown]]", "0311110001"), R("[[Unknown]]", "0311110002"), R("[[Unknown]]", "0311110003"), R("[[Unknown]]", ""),
+    R("三井不動産ビルマネジメント株式会社", "0311110001"), R("(株)ビッグビート", "0311110002"), R("株式会社オートアールズ", "0311110003"),
+    R("株式会社JVCケンウッド・公共産業システム", "0311110004"), R("[[Unknown]]", "0311110004"), R("(株)リーガロイヤルホテル東京", "0311110005"), R("[[Unknown]]", "0311110005")];
+  const g = groupCompanies(rows, { rule: "new" });
+  assert.equal(g.capped, 0);
+  assert.equal(g.root[4], g.root[0]); assert.equal(g.root[5], g.root[1]); assert.notEqual(g.root[0], g.root[1]);
+  assert.equal(g.groups, 6);   // 5社＋電話の無い [[Unknown]] の行1つ
+  assert.equal(g.skipped.noNameRows, 6);
+  assert.equal(rows[g.rep[g.root[0]]].co, "三井不動産ビルマネジメント株式会社");   // 代表は名前の読める行（先に並んだ [[Unknown]] ではない）
+  const old = groupCompanies(rows, { rule: "old" });
+  assert.equal(old.groups, 1);   // 前は [[Unknown]] が名前の鍵で全部1社になり、電話で5社も巻き込んでいた
+  // 統合リードを番号で作るときも、仮置きの名前ではつながない
+  const root = groupByCompany([{ cid: null, ck: companyKeyOf("[[Unknown]]"), tel: "" }, { cid: null, ck: companyKeyOf("[[Unknown]]"), tel: "" }]);
+  assert.deepEqual(root, [0, 1]);
+});
+
+t("関係の種類は2社の代表の名前で決める：名前に共通点の無い電話だけの組は「電話が同じ」（3社以上で共有の電話からは拾わない）", () => {
+  const rows = [
+    R("トーテックフロンティア株式会社", "0311000001"), R("ＴＯＴＯ株式会社", "0311000001"),   // 名前に共通点なし・電話だけ→今までどおり同じ会社（代表はトーテック）
+    R("ＴＯＴＯ株式会社", "0322000002"), R("TOTOエムテック(株)", "0322000002"),               // TOTO と TOTOエムテックは親子（行どうし）
+    R("株式会社大京", "0333000003"), R("株式会社大京穴吹不動産", "0333000003"),               // 代表どうしも名前が似ている→親子のまま
+  ];
+  const g = groupCompanies(rows, { rule: "new" });
+  assert.equal(g.root[1], g.root[0]); assert.equal(g.root[2], g.root[0]); assert.notEqual(g.root[3], g.root[0]);
+  assert.equal(g.phoneOnly.count, 1);
+  const kinds = g.relations.map((r) => `${rows[g.rep[r.p]].co}>${rows[g.rep[r.c]].co}:${r.kind}`).sort();
+  assert.deepEqual(kinds, ["トーテックフロンティア株式会社>TOTOエムテック(株):phone", "株式会社大京>株式会社大京穴吹不動産:parent"].sort());
+  assert.equal(g.relNoName, 1);
+  const c = compareRules(rows);
+  assert.equal(c.relations.byKind["電話が同じ（会社名に共通点なし）"], 1); assert.equal(c.relations.byKind["親会社・子会社"], 1);
+  assert.equal(c.phoneOnlyJoins.count, 1); assert.equal(c.relations.noCommonName, 1);
+  // 3社以上で共有して使わない電話：行どうしは親子でも、代表の名前に共通点が無ければ関係にしない
+  const r2 = [R("トーテックフロンティア株式会社", "0344000004"), R("ＴＯＴＯ株式会社", "0344000004"),
+    R("ＴＯＴＯ株式会社", "0355000005"), R("TOTOエムテック(株)", "0355000005"), R("無関係商事", "0355000005"), R("別の会社", "0355000005")];
+  const g2 = groupCompanies(r2, { rule: "new" });
+  assert.equal(g2.relations.length, 0); assert.equal(g2.relDropped, 1);
+});
+
+t("compareRules：会社の名前は代表の行・会社名の無い行は「（会社名なし）」・見分けた行の数と見本", () => {
+  const rows = [R("[[Unknown]]", "0366000006"), R("株式会社甲山", "0366000006"), R("株式会社ネオキャリア", "0377000007"), R("株式会社乙川", "0377000007"), R("テスト企業", "")];
+  const c = compareRules(rows);
+  assert.equal(c.skipped.ownRows, 1); assert.equal(c.skipped.testRows, 1); assert.equal(c.skipped.noNameRows, 1); assert.equal(c.skipped.rowsKeyRemoved, 1);
+  assert.deepEqual(c.skipped.ownTop, [{ company: "株式会社ネオキャリア", rows: 1 }]);
+  assert.deepEqual(c.skipped.keyRemovedTop, [{ company: "株式会社乙川", rows: 1 }]);
+  assert.ok(c.split.top.every((s) => s.into.every((x) => x !== "[[Unknown]]")));
 });
 
 t("17万行でも数秒で終わる（関係の見分けを入れても）", () => {

@@ -18,6 +18,22 @@ export class CompanyName {
 }
 export const companyKeyOf = (v) => CompanyName.of(v).key;
 
+// ---- 会社を見分けるのに使わない名前（2026-12-14 福井さん「データの作り直し」段階2の直し）----
+// 仮置きの名前：Bales は会社名が分からない行に「[[Unknown]]」を入れる。鍵（companyKeyOf）では2文字以上の名前に見えるので、
+//   そのままだと会社名の分からない行が全部1社にまとまり、電話でほかの会社も巻き込んでいた（段階2の本番で、上限で止めた相手がみな [[Unknown]]）。
+//   括弧・記号を外して、下の言葉だけになるものは「名前が無い」とみなす。生の名前でも鍵（companyKeyOf の形）でも同じ答えになる
+const PLACEHOLDER = new Set(["unknown", "不明", "なし", "無し", "未設定", "未入力", "未記入", "該当なし", "null", "undefined", "会社名不明", "企業名不明"]);
+export function isPlaceholderName(v) {
+  const s = String(v ?? "").normalize("NFKC").toLowerCase().replace(/[\s\[\]【】()（）「」<>{}*_\-ー‐・.。、,'"/?!]/g, "");
+  return !s || PLACEHOLDER.has(s);
+}
+// 自社（ネオキャリア）の名前：リードの会社名に自社の部署（インサイドセールス部・保育ひろば事業部など）が入っている行がある。
+//   その行の電話・ドメインは自社のものなので、お客さまの会社どうしを結ぶ鍵にしてはいけない（段階2の本番で、自社の電話で川崎重工業と
+//   自社の部署が「親会社・子会社」「支店」になっていた）。足すときはここだけに書く
+const OWN_NAME = /(ネオキャリア|ネオ・キャリア|neocareer|neo-career|neo career)/;
+export const OWN_DOMAINS = ["neo-career.co.jp"];
+export const isOwnCompanyName = (v) => OWN_NAME.test(String(v ?? "").normalize("NFKC").toLowerCase());
+
 // ---- 会社どうしの関係（2026-12-14 福井さん「データの作り直し」段階2・オーナー決定）----
 // なぜ：電話・会社 URL のドメインが同じでも、支店・グループ会社・子会社（日本赤十字社と各県支部、パナソニックとグループ会社、
 //   積水ハウスとリフォームなど）は1社にまとめない。名前の形から「同じ会社の書き方の違い」か「支店」「親子」「グループ」かを見分け、

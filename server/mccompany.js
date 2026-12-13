@@ -9,7 +9,8 @@
 //   mc_company      … 会社（番号・代表の行・なくなった日と移った先）。名前は代表の行から読む（写さない）
 //   mc_company_row  … 行の番号（段階1の mochica_bales_rows.id）→ 会社の番号
 //   mc_company_rel  … 会社どうしの関係（a・b・種類）。branch＝b が a の支店・事業所／parent＝a が親会社で b が子会社・グループ会社／
-//                     branch_sib＝同じ会社の支店どうし／group＝グループ（ドメインが同じ・名前の頭が同じ別の会社）
+//                     branch_sib＝同じ会社の支店どうし／group＝グループ（ドメインが同じ・名前の頭が同じ別の会社）／
+//                     phone＝電話が同じだが会社名に共通点が無い（架電画面のリンクには出さない）
 //   作った晩の数字（確かめに使う）は、段階0と同じ表 mc_rebuild_check の id=2 に置く。
 //
 // 動き方：
@@ -84,11 +85,11 @@ async function computePlan(now) {
   const rows = await loadRows({ withId: true });
   const cmp = compareRules(rows);
   const nu = cmp._new, name = nameOfRow(rows);
-  // 会社ごとの行の番号。代表＝その会社でいちばん先に並んだ行（root はいちばん小さい位置）
+  // 会社ごとの行の番号。代表＝その会社で、名前の読める行のうちいちばん先に並んだ行（groupCompanies の rep。会社名の無い行を代表にしない）
   const gIndex = new Map(), groups = [], repOf = [];
   for (let i = 0; i < rows.length; i++) {
     const r = nu.root[i]; let g = gIndex.get(r);
-    if (g == null) { g = groups.length; gIndex.set(r, g); groups.push([]); repOf.push(i); }
+    if (g == null) { g = groups.length; gIndex.set(r, g); groups.push([]); repOf.push(nu.rep[r]); }
     if (rows[i].id != null) groups[g].push(rows[i].id);
   }
   const prev = new Map((await P().query(`SELECT row_id::text AS r, company_id::text AS c FROM ${MAP}`)).rows.map((x) => [x.r, x.c]));
@@ -260,7 +261,8 @@ export async function relatedOfLead(lead, { limit = 6 } = {}) {
   await ensureCompanyTables();   // 起動の直後は DB の用意がまだで表を作れていないことがある。初めての夜より前でも、空の表を読んで「関係なし」を返す（1回だけ）
   const me =(await P().query(`SELECT company_id::text AS cid FROM ${MAP} WHERE row_id = $1`, [lead.row_id])).rows[0];
   if (!me) return { items: [], more: 0 };
-  const rs = (await P().query(`SELECT a::text AS a, b::text AS b, kind FROM ${REL} WHERE a = $1 OR b = $1 LIMIT 60`, [me.cid])).rows;
+  //   「電話が同じ（会社名に共通点なし）」は支店・親子とは言えないので出さない（2026-12-14 段階2の直し）
+  const rs = (await P().query(`SELECT a::text AS a, b::text AS b, kind FROM ${REL} WHERE (a = $1 OR b = $1) AND kind <> 'phone' LIMIT 60`, [me.cid])).rows;
   if (!rs.length) return { items: [], more: 0 };
   const lab = new Map(rs.map((r) => { const meIsA = r.a === me.cid; return [meIsA ? r.b : r.a, viewLabel(r.kind, meIsA)]; }));
   // その会社の、同じ事業・商材の MOCHICALL のリード（いまのリストを先に。重複にした・閉じたリストは除く）

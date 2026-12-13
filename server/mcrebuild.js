@@ -18,20 +18,40 @@
 //       ドメインは「会社名の芯も同じ」ときだけ同じ会社。それ以外でドメインが同じものは関係（グループなど）として残す。
 //   ・t・d でまとめるときは、まとめたあとの社数（会社名の鍵の種類）が上限を超えるなら、まとめない。
 //   ・会社名の鍵が同じなら、いつでも同じ会社（上限の対象外）。
+//   ・自社（ネオキャリア）の行・テストや練習の行は会社名の鍵だけでまとめ、その行の電話・ドメインはどの行でも鍵にしない。
+//     会社名が無い・「[[Unknown]]」の行は名前の鍵を持たない（2026-12-14 段階2の直し。rowSkipKind）。
+//   ・関係の種類は2社の代表の名前で決める。名前に共通点が無ければ、電話は「電話が同じ」（架電画面には出さない）、ドメインはグループ。
 //
 // 重い計算（全行を読む）は夜の窓（21:00〜翌7:00）だけ始める。窓の外では前回の結果を返す（mochicall_sf_launch_trial と同じ作り）。
 import { dbPool, mcBalesMainKey } from "./db.js";
 import { inNight, nightKey, nightRefuse, onNightTick, regNightJob } from "./mcnight.js";
-import { companyKeyOf, companyRelation } from "./mcmodel_company.js";
+import { companyKeyOf, companyRelation, isPlaceholderName, isOwnCompanyName, OWN_DOMAINS } from "./mcmodel_company.js";
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { resolveCompanyOwner, holdHandoffPrefer } from "./mcmodel_owner.js";
+import { isJunkCompany } from "./mcjunk.js";
+import { launchJunkRow } from "./mcmql.js";
 
 const P = () => dbPool();
 export const DEFAULTS = { shareMax: 3, cap: 5 };
 const KIND_LABEL = { c: "会社名", t: "電話", d: "会社URLのドメイン" };
 // 関係の種類（DB の mc_company_rel.kind と同じ言葉）。branch・parent は向きがある（p＝本社・親会社、c＝支店・子会社）
-export const REL_LABEL = { branch: "支店", parent: "親会社・子会社", branch_sib: "同じ会社の支店どうし", group: "グループ" };
-const REL_PRI = { branch: 4, parent: 3, branch_sib: 2, group: 1 };
+//   phone＝電話が同じだが、2社の会社名に共通点が無い（2026-12-14 段階2の直し）。支店・親子とは言えないので、架電画面のリンクには出さない（mccompany.js の relatedOfLead）
+export const REL_LABEL = { branch: "支店", parent: "親会社・子会社", branch_sib: "同じ会社の支店どうし", group: "グループ", phone: "電話が同じ（会社名に共通点なし）" };
+const REL_PRI = { branch: 4, parent: 3, branch_sib: 2, group: 1, phone: 0 };
+
+// ---- 会社を見分ける鍵に使わない行（2026-12-14 福井さん「データの作り直し」段階2の直し。新しい決まりだけ。今の統合（old）は変えない）----
+//   own  ＝自社（ネオキャリア）の名前の行。会社名の鍵だけで番号を付け、電話・ドメインではどこともつながず、関係も作らない。
+//          その行の電話・ドメインは自社のものなので、ほかの行でも鍵にしない（お客さまの行の電話欄に自社の番号が入っていることがある）。
+//   test ＝テスト・練習・確認用・取り込んだ表の見出しの行（架電画面のリードから外す決まり mcjunk.js の isJunkCompany と、
+//          SF に作らない決まり mcmql.js の launchJunkRow の両方。「テスト企業」は SF の決まりだけだと外れないため）。扱いは own と同じ。
+//   noname＝会社名が無い・「[[Unknown]]」などの仮置き。その行1つで1社として数え、電話でだけつながる（ドメインではつながない）。今までの「名前の読めない行」と同じ扱い
+export function rowSkipKind(co) {
+  if (isPlaceholderName(co) || companyKeyOf(co).length < 2) return "noname";
+  if (isOwnCompanyName(co)) return "own";
+  if (isJunkCompany(co) || launchJunkRow(co)) return "test";
+  return "";
+}
+const ownDomain = (h) => OWN_DOMAINS.some((d) => h === d || h.endsWith("." + d));
 // 3社以上で共有して使わない鍵でも、支店・親子の関係だけは拾う（日本赤十字社と各県支部が同じ電話）。社数がこれより多い鍵は見ない（組み合わせが増えすぎるため）
 const REL_SHARE_MAX = 200;
 
@@ -82,17 +102,35 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   for (let i = 0; i < n; i++) par[i] = i;
   const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
   const isNew = rule === "new";
+  // 行の見分け（新しい決まりだけ）：自社・テスト・会社名なし（rowSkipKind）
+  const skip = isNew ? rows.map((r) => rowSkipKind(r.co)) : null;
+  const named = (i) => (isNew ? skip[i] !== "noname" : !!(rows[i].ck && rows[i].ck.length >= 2));
+  const fenced = (i) => isNew && (skip[i] === "own" || skip[i] === "test");   // 会社名の鍵だけでまとめる行
   // 会社名が読めない行は、その行1つで1社として数える（電話だけで共有された鍵を、除外・上限で慎重に扱うため）
-  const tok = rows.map((r, i) => (r.ck && r.ck.length >= 2 ? r.ck : `#${i}`));
+  const tok = rows.map((r, i) => (named(i) ? r.ck : `#${i}`));
+  // 自社・テストの行にある電話・ドメイン：ほかの行でも鍵にしない（自社の番号・試しの番号で、別々のお客さまの会社がつながらないように）
+  const ownKeys = new Set();
+  if (isNew) rows.forEach((r, i) => { if (!fenced(i)) return; if (r.tel) ownKeys.add("t" + r.tel); if (r.dom && !blockedDomain(r.dom)) ownKeys.add("d" + r.dom); });
+  const skipInfo = { ownRows: 0, testRows: 0, noNameRows: 0, ownPhones: 0, ownDomains: 0, rowsKeyRemoved: 0, ownNames: new Map(), testNames: new Map(), keyRemovedNames: new Map() };
+  if (isNew) {
+    const bump = (m, k) => { if (m.size < 5000 || m.has(k)) m.set(k, (m.get(k) || 0) + 1); };
+    for (const k of ownKeys) { if (k[0] === "t") skipInfo.ownPhones++; else skipInfo.ownDomains++; }
+    skip.forEach((s, i) => { if (s === "own") { skipInfo.ownRows++; bump(skipInfo.ownNames, String(rows[i].co).slice(0, 60)); } else if (s === "test") { skipInfo.testRows++; bump(skipInfo.testNames, String(rows[i].co).slice(0, 60)); } else if (s === "noname") skipInfo.noNameRows++; });
+    skipInfo.bump = bump;
+  }
   const blocked = new Map();   // 除外リストに当たったドメイン → 会社名の鍵の集まり（数えて見せるだけ）
   const keysOf = (r, i) => {
     const ks = [];
-    if (r.ck && r.ck.length >= 2) ks.push(["c", r.ck]);
-    if (r.tel) ks.push(["t", r.tel]);
+    if (r.ck && r.ck.length >= 2 && (!isNew || named(i))) ks.push(["c", r.ck]);
+    if (fenced(i)) return ks;   // 自社・テストの行は会社名の鍵だけ
+    let removed = false;
+    if (r.tel) { if (isNew && ownKeys.has("t" + r.tel)) removed = true; else ks.push(["t", r.tel]); }
     if (isNew && r.dom) {
-      if (!blockedDomain(r.dom)) ks.push(["d", r.dom]);
-      else { let s = blocked.get(r.dom); if (!s) blocked.set(r.dom, s = new Set()); s.add(tok[i]); }
+      if (blockedDomain(r.dom)) { let s = blocked.get(r.dom); if (!s) blocked.set(r.dom, s = new Set()); s.add(tok[i]); }
+      else if (ownKeys.has("d" + r.dom) || ownDomain(r.dom)) removed = true;
+      else ks.push(["d", r.dom]);
     }
+    if (removed) { skipInfo.rowsKeyRemoved++; skipInfo.bump(skipInfo.keyRemovedNames, named(i) ? String(r.co).slice(0, 60) : "（会社名なし）"); }
     return ks;
   };
   const allKeys = rows.map(keysOf);
@@ -109,7 +147,7 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   const join = (a, b) => { if (a > b) [a, b] = [b, a]; const A = sets[a], B = sets[b]; const big = A.size >= B.size ? A : B, small = big === A ? B : A; for (const t of small) big.add(t); sets[a] = big; sets[b] = null; par[b] = a; };
   const mergedSize = (a, b) => { const A = sets[a], B = sets[b]; const [big, small] = A.size >= B.size ? [A, B] : [B, A]; let n2 = big.size; for (const t of small) if (!big.has(t)) n2++; return n2; };
 
-  const seen = new Map(), events = new Map(), capEx = [], rels = []; let capped = 0;
+  const seen = new Map(), events = new Map(), capEx = [], rels = [], phoneEx = []; let capped = 0, phoneOnly = 0;
   for (let i = 0; i < n; i++) {
     for (const [k, v] of allKeys[i]) {
       const id = k + v;
@@ -118,8 +156,8 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
       const j = seen.get(id), a = find(j), b = find(i);
       if (a === b) continue;
       if (isNew && k !== "c") {
-        // 名前の形で、同じ会社か・支店や親子やグループかを見分ける（j が先の行＝a 側）
-        const rel = companyRelation(rows[j].co, rows[i].co);
+        // 名前の形で、同じ会社か・支店や親子やグループかを見分ける（j が先の行＝a 側）。会社名の無い・仮置きの行は「名前からは分からない」
+        const rel = named(j) && named(i) ? companyRelation(rows[j].co, rows[i].co) : { kind: "", unknown: true };
         if (k === "d") {
           // ドメインは「会社名の芯も同じ」ときだけ同じ会社。名前が読めない行はつながない。ほかは関係（名前が無関係ならグループ）として残す
           if (rel.unknown) continue;
@@ -129,6 +167,8 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
           rels.push({ x: j, y: i, kind: rel.kind, top: rel.top, via: k, hint: "" }); continue;
         }
         if (mergedSize(a, b) > cap) { capped++; if (capEx.length < 5) capEx.push({ a: j, b: i, kind: k }); continue; }
+        // 電話だけで、会社名に共通点の無い2社を同じ会社にした数（オーナーの決めどおりまとめる。数えて見せるだけ）
+        if (k === "t" && !rel.unknown && !rel.kind) { phoneOnly++; if (phoneEx.length < 10) phoneEx.push({ a: j, b: i }); }
       }
       if (base && k !== "c") {
         const x = base(j), y = base(i);
@@ -145,24 +185,46 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
       if (m.size > REL_SHARE_MAX) continue;
       const list = [...m.values()];
       for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+        if (!named(list[x]) || !named(list[y])) continue;
         const rel = companyRelation(rows[list[x]].co, rows[list[y]].co);
-        if (rel.kind === "branch" || rel.kind === "parent") rels.push({ x: list[x], y: list[y], kind: rel.kind, top: rel.top, via: id[0], hint: id[0] === "d" ? id.slice(1) : "" });
+        if (rel.kind === "branch" || rel.kind === "parent") rels.push({ x: list[x], y: list[y], kind: rel.kind, top: rel.top, via: id[0], hint: id[0] === "d" ? id.slice(1) : "", ex: true });
       }
     }
   }
   const root = Array.from({ length: n }, (_, i) => find(i));
   let groups = 0; for (let i = 0; i < n; i++) if (root[i] === i) groups++;
-  // 関係を会社（代表の行）どうしの組にそろえる。同じ組は強い種類を残す（支店 ＞ 親子 ＞ 支店どうし ＞ グループ）。まとまった会社の中の組は捨てる
-  const relMap = new Map();
+  // 会社の代表の行：その会社で、名前の読める行のうちいちばん先に並んだ行（無ければ先頭の行）。会社の名前はこの行から読む
+  //   （前は先頭の行だったので、会社名の無い行や電話でまとまった別の名前の行が代表になり、関係の相手の名前がずれて見えた）
+  const rep = new Int32Array(n).fill(-1);
+  for (let i = 0; i < n; i++) { const r = root[i]; if (rep[r] === -1 && named(i)) rep[r] = i; }
+  for (let i = 0; i < n; i++) if (root[i] === i && rep[i] === -1) rep[i] = i;
+  // 関係を会社（代表の行）どうしの組にそろえる。同じ組は強い種類を残す（支店 ＞ 親子 ＞ 支店どうし ＞ グループ ＞ 電話が同じ）。まとまった会社の中の組は捨てる。
+  //   種類は2社の代表の名前で決め直す（2026-12-14 段階2の直し）：行どうしは名前が似ていても、電話でまとまった別の名前の行が代表だと、
+  //   「トーテックフロンティア」と「TOTO」のような、会社名に共通点の無い2社が親会社・子会社に見えていた。
+  //   代表の名前に共通点が無いときは、ドメインならグループ、電話なら「電話が同じ」（架電画面のリンクには出さない）。3社以上で共有の鍵から拾った組は捨てる
+  const relMap = new Map(); let relNoName = 0, relDropped = 0;
   for (const e of rels) {
     const rx = root[e.x], ry = root[e.y]; if (rx === ry) continue;
-    const directed = e.kind === "branch" || e.kind === "parent";
-    const [p, c] = directed ? (e.top === "a" ? [rx, ry] : [ry, rx]) : (rx < ry ? [rx, ry] : [ry, rx]);
+    let kind = e.kind, top = e.top;
+    if (isNew) {
+      const px = rep[rx], py = rep[ry];
+      const rr = named(px) && named(py) ? companyRelation(rows[px].co, rows[py].co) : { kind: "" };
+      if (rr.kind && rr.kind !== "same") { kind = rr.kind; top = rr.top; }   // px は x の会社・py は y の会社なので、top の a／b の向きはそのまま使える
+      else if (!rr.kind) {
+        if (e.ex) { relDropped++; continue; }
+        kind = e.via === "d" ? "group" : "phone"; top = undefined; relNoName++;
+      }
+      // rr.kind が same（代表の名前は同じ会社に見える。上限などでまとまらなかった）：行どうしで見分けた種類のまま
+    }
+    const directed = kind === "branch" || kind === "parent";
+    const [p, c] = directed ? (top === "a" ? [rx, ry] : [ry, rx]) : (rx < ry ? [rx, ry] : [ry, rx]);
     const key = rx < ry ? `${rx}-${ry}` : `${ry}-${rx}`, cur = relMap.get(key);
-    if (!cur || REL_PRI[e.kind] > REL_PRI[cur.kind]) relMap.set(key, { p, c, kind: e.kind, via: e.via, hint: e.hint || "" });
+    if (!cur || REL_PRI[kind] > REL_PRI[cur.kind]) relMap.set(key, { p, c, kind, via: e.via, hint: e.hint || "" });
   }
   const blockedInfo = [...blocked].map(([d, s]) => ({ domain: d, companies: s.size })).sort((x, y) => y.companies - x.companies);
-  return { n, groups, root, find, excluded: exInfo, capped, capExamples: capEx, events, relations: [...relMap.values()], blocked: blockedInfo };
+  delete skipInfo.bump;
+  return { n, groups, root, rep, find, excluded: exInfo, capped, capExamples: capEx, events, relations: [...relMap.values()], blocked: blockedInfo,
+    skipped: skipInfo, phoneOnly: { count: phoneOnly, examples: phoneEx }, relNoName, relDropped };
 }
 
 /** 新旧のまとめ方を比べる：件数・新しくつながった組の上位・分かれた古い会社・除外した鍵・上限で止めた数 */
@@ -171,11 +233,13 @@ export function compareRules(rows, opt = {}) {
   const old = groupCompanies(rows, { rule: "old" });
   const nu = groupCompanies(rows, { rule: "new", shareMax, cap, base: old.find });
   const oldSize = new Map(); for (let i = 0; i < old.n; i++) oldSize.set(old.root[i], (oldSize.get(old.root[i]) || 0) + 1);
-  const name = (i) => String((rows[i] && rows[i].co) || "").slice(0, 60);
+  // 行の名前（会社名の無い・仮置きの行は「（会社名なし）」）と、会社の名前（代表の行の名前）
+  const name = (i) => { const s = String((rows[i] && rows[i].co) || ""); return isPlaceholderName(s) ? "（会社名なし）" : s.slice(0, 60); };
+  const oName = (r) => name(old.rep[r]), nName = (r) => name(nu.rep[r]);
   // 新しくつながった組：つないだ行の数が多い順
   const pairs = [...nu.events.values()].map((e) => ({ a: e.a, b: e.b, kinds: [...e.kinds], hint: e.hint, rows: (oldSize.get(e.a) || 0) + (oldSize.get(e.b) || 0) }))
     .sort((x, y) => y.rows - x.rows).slice(0, top)
-    .map((e) => ({ companyA: name(e.a), companyB: name(e.b), via: e.kinds.map((k) => KIND_LABEL[k]), domain: e.hint || undefined, rows: e.rows }));
+    .map((e) => ({ companyA: oName(e.a), companyB: oName(e.b), via: e.kinds.map((k) => KIND_LABEL[k]), domain: e.hint || undefined, rows: e.rows }));
   // 古いまとめでは1社だったのに、新しい決まりでは分かれたもの（除外した鍵・上限でつながらなくなった）
   const split = new Map();
   for (let i = 0; i < old.n; i++) { const o = old.root[i]; let s = split.get(o); if (!s) split.set(o, s = new Set()); s.add(nu.root[i]); }
@@ -183,14 +247,18 @@ export function compareRules(rows, opt = {}) {
   for (const [o, s] of split) if (s.size > 1) { splitGroups++; splitExtra += s.size - 1; splitTop.push({ o, s }); }
   //   分かれた会社の上位（行の多い順）：旧で1社だったものが、新でどの会社に分かれたか（支店・グループを分けた・除外した鍵でつながらなくなった）
   const splitEx = splitTop.sort((x, y) => (oldSize.get(y.o) || 0) - (oldSize.get(x.o) || 0)).slice(0, top)
-    .map(({ o, s }) => ({ company: name(o), rows: oldSize.get(o) || 0, parts: s.size, into: [...s].slice(0, 4).map(name) }));
+    .map(({ o, s }) => ({ company: oName(o), rows: oldSize.get(o) || 0, parts: s.size, into: [...s].slice(0, 4).map(nName) }));
   const byKind = { t: 0, d: 0 }; for (const e of nu.excluded) byKind[e.kind]++;
   const exTop = nu.excluded.sort((x, y) => y.companies - x.companies).slice(0, 10).map((e) => ({ kind: KIND_LABEL[e.kind], companies: e.companies, domain: e.kind === "d" ? e.v : undefined, examples: e.first.map(name) }));
   // 関係として残した組（まとめなかった支店・親子・グループ）：種類ごとの数と、行の多い順の例
   const newSize = new Map(); for (let i = 0; i < nu.n; i++) newSize.set(nu.root[i], (newSize.get(nu.root[i]) || 0) + 1);
   const relByKind = {}; for (const r of nu.relations) { const k = REL_LABEL[r.kind]; relByKind[k] = (relByKind[k] || 0) + 1; }
   const relTop = [...nu.relations].map((r) => ({ ...r, rows: (newSize.get(r.p) || 0) + (newSize.get(r.c) || 0) })).sort((x, y) => y.rows - x.rows).slice(0, top)
-    .map((r) => ({ kind: REL_LABEL[r.kind], top: name(r.p), other: name(r.c), via: KIND_LABEL[r.via], domain: r.hint || undefined, rows: r.rows }));
+    .map((r) => ({ kind: REL_LABEL[r.kind], top: nName(r.p), other: nName(r.c), via: KIND_LABEL[r.via], domain: r.hint || undefined, rows: r.rows }));
+  // 会社を見分けるのに使わなかった行（自社・テスト・会社名なし）と、自社・テストの電話・ドメインを外した行（2026-12-14 段階2の直し）
+  const sk = nu.skipped, topN = (m, k = 10) => [...m].sort((x, y) => y[1] - x[1]).slice(0, k).map(([company, rows]) => ({ company, rows }));
+  const skipped = { ownRows: sk.ownRows, testRows: sk.testRows, noNameRows: sk.noNameRows, ownPhones: sk.ownPhones, ownDomains: sk.ownDomains, rowsKeyRemoved: sk.rowsKeyRemoved,
+    ownTop: topN(sk.ownNames), testTop: topN(sk.testNames), keyRemovedTop: topN(sk.keyRemovedNames) };
   return {
     rows: rows.length, params: { shareMax, cap, keys: Object.values(KIND_LABEL), blockDomains: BLOCK_DOMAINS.length },
     old: { companies: old.groups }, new: { companies: nu.groups }, diff: nu.groups - old.groups,
@@ -198,8 +266,10 @@ export function compareRules(rows, opt = {}) {
     split: { oldCompanies: splitGroups, extraCompanies: splitExtra, top: splitEx },
     excludedKeys: { total: nu.excluded.length + nu.blocked.length, byKind: { 電話: byKind.t, 会社URLのドメイン: byKind.d, 除外リストのドメイン: nu.blocked.length }, top: exTop,
       blockedTop: nu.blocked.slice(0, 10) },
-    relations: { total: nu.relations.length, byKind: relByKind, top: relTop },
+    relations: { total: nu.relations.length, byKind: relByKind, top: relTop, noCommonName: nu.relNoName, droppedNoCommonName: nu.relDropped },
     capped: { count: nu.capped, examples: nu.capExamples.map((e) => ({ companyA: name(e.a), companyB: name(e.b), via: KIND_LABEL[e.kind] })) },
+    skipped,
+    phoneOnlyJoins: { count: nu.phoneOnly.count, examples: nu.phoneOnly.examples.map((e) => ({ companyA: name(e.a), companyB: name(e.b) })) },
     _old: old, _new: nu,
   };
 }
