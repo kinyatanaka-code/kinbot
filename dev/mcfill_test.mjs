@@ -134,6 +134,24 @@ await t("A8 従業員数の読み方：年・資本金・電話・郵便番号�
   for (const [v, n, band] of EMP_CASES) { assert.equal(BAND.empNum(v), n, v); assert.equal(BAND.empBand(v), band, v); }
   assert.equal(BAND.empSmall99("2020年設立・従業員50名"), true); assert.equal(BAND.empSmall99("50人未満"), true); assert.equal(BAND.empSmall99("2020年設立"), null);
 });
+await t("A9 マイナビの一覧：社名の分からない会社の数を残す（開いて分かった会社・ページが無い会社だけ減らす。読めなかった会社は残す）", async () => {
+  const { collect } = await import(pathToFileURL(path.join(ROOT, "server", "mcmediacollect.js")).href);
+  const { ADAPTERS } = await import(pathToFileURL(path.join(ROOT, "server", "mcmediaads.js")).href);
+  const B = "https://job.mynavi.jp";
+  const loc = (id) => `<url><loc>${B}/28/pc/search/corp${id}/outline.html</loc></url>`;
+  const pages = {
+    [`${B}/robots.txt`]: [404, ""], [`${B}/sitemap_2028_corp.xml`]: [200, `<urlset>${[999999901, 999999902, 999999903, 999999904].map(loc).join("")}</urlset>`], [`${B}/sitemap_2027_corp.xml`]: [200, "<urlset></urlset>"],
+    [`${B}/28/pc/search/corp999999901/outline.html`]: [200, "<h1>株式会社試験一</h1><p>本社 東京都千代田区</p>"],
+    [`${B}/28/pc/search/corp999999902/outline.html`]: [404, ""],
+    [`${B}/28/pc/search/corp999999903/outline.html`]: [403, ""],
+    [`${B}/28/pc/search/corp999999904/outline.html`]: [200, "<h1>ページが見つかりません</h1>"],
+  };
+  const fake = async (url) => { const [status, body] = pages[String(url)] || [404, ""]; return new Response(body, { status }); };
+  const got = [];
+  const r = await collect({ ...ADAPTERS["job-mynavi"], delayMs: 0 }, { fetchImpl: fake, onItem: async (it) => { got.push(it.name); } });
+  assert.deepEqual(got, ["株式会社試験一"]);
+  assert.equal(r.unknown, 1, "403 で読めなかった会社だけが社名の分からない会社として残る");
+});
 
 // ====================== B. 本物のサーバーと手元の DB ======================
 const pgDir = PGLITE_DIR || path.join(HERE, "demo");

@@ -63,10 +63,15 @@ ADAPTERS["job-mynavi"] = (() => {
       //   （名前の分からない会社がそのリードかもしれない）。開いて社名が分かり、表に入った会社だけ減らす（mc_media_runs.unknown に残る）
       ctx.unknown = (ctx.unknown || 0) + unknown.length;
       for (const id of unknown.slice(0, NEW_PER_RUN)) {
-        const url = urlOf(id); const html = await ctx.getText(url); if (!html) continue;
+        const url = urlOf(id); const res = await ctx.get(url);
+        //   ページが無い（404・410・「ページが見つかりません」）会社は、サイトマップに残っていても載っていない。社名の分からない会社の数から外す
+        //   （外さないと、消えた企業番号のせいで数がいつまでも0にならず、「掲載なし」が決まらないため。読めなかっただけの会社は外さない）
+        if (res.status === 404 || res.status === 410) { ctx.unknown--; continue; }
+        const html = res.status === 200 ? res.text : ""; if (!html) continue;
         // h1 の末尾に「NEW」の札や【】の飾りが付くことがあるので外す
         const name = stripTags((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/) || [])[1] || "").replace(/\s*NEW\s*$/i, "").replace(/[【\[].*?[】\]]/g, "").trim();
-        if (!name || /メンテナンス|ページが見つかりません/.test(name)) continue;
+        if (/ページが見つかりません/.test(name)) { ctx.unknown--; continue; }
+        if (!name || /メンテナンス/.test(name)) continue;
         const t = stripTags(html); const k = t.indexOf("本社");
         yield { name, url, key: id, pref: k >= 0 ? prefOf(t.slice(k, k + 120)) : "", phone: phoneOf(t), grad: gradOf(id) };
         ctx.unknown--;   // 次の会社を求められた＝受け取った側が書き終えた（途中で止めたときは、ここまで来ないので減らさない）

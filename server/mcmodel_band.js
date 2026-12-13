@@ -70,7 +70,6 @@ export function empSmall99(v) {
   if (r && Number(r[2]) <= 99) return true;
   const { n, up } = empParse(v);
   if (n == null) return up != null && up <= 100 ? true : null;   // 「50人未満」
-
   if (n <= 99 && /以上|超|~/.test(s)) return null;
   return n <= 99;
 }
