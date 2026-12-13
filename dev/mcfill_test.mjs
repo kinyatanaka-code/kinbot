@@ -166,7 +166,7 @@ const X2 = await lead(L1, "f2", "株式会社住所あり", "03-1111-2222", { �
 const X3 = await lead(L1, "f3", "株式会社三番目", "052-111-2222");
 await lead(LS, "f4", "株式会社保管だけ", "011-111-2222");
 await call(A, "POST", "/api/mccall/cuts", { filters: {} });   // 属性（seg）を計算させる
-const stats = async () => call(A, "GET", "/api/mccall/fill/stats?fresh=1");
+const stats = async () => call(A, "GET", "/api/mccall/fill/stats?fresh=1&wait=1");
 const by = (s, k) => s.total.by[k];
 
 let s0;
@@ -257,6 +257,64 @@ await t("B10 夜の処理（今すぐ回す）：充足率の控えが1日1行�
   const s = await call(A, "GET", "/api/mccall/fill/stats"); assert.ok(s.hist.length === 1);
   const ng = await call(U, "POST", "/api/mccall/fill/run", null, { ok: false }); assert.equal(ng.status, 403);
   assert.deepEqual(outside.filter((h) => /generativelanguage|salesforce|groq|anthropic|openai/.test(h)), [], `外へ：${outside.join(",")}`);
+});
+// 2026-12-14 福井さん「新卒媒体・マイナビ情報・従業員数・採用人数の充足を100%に」
+await t("B11 新卒媒体：突き合わせ済みで見つからない会社は確認済みで無し・まだの会社は自動で調べ中", async () => {
+  const mn = { st: "有", basis: "社名が一致", media: [{ id: "job-mynavi", name: "マイナビ", grad: "28卒", url: "https://job.mynavi.jp/28/pc/search/corp1/outline.html" }] };
+  await q(`UPDATE mc_call_leads SET newgrad = $2::jsonb WHERE id = $1`, [X1, JSON.stringify(mn)]);
+  await q(`UPDATE mc_call_leads SET newgrad = '{"st":null}'::jsonb WHERE id = $1`, [X2]);
+  await q(`UPDATE mc_call_leads SET newgrad = NULL WHERE id = $1`, [X3]);
+  await q(`DELETE FROM mc_mynavi`).catch(() => {});
+  const s = await stats();
+  assert.deepEqual(by(s, "newgrad"), [1, 1, 1, 0]);
+  assert.deepEqual(by(s, "newgradMedia"), [1, 1, 1, 0]);
+  //   マイナビの一覧をまだ最後まで読めていなければ、載っていない会社も「掲載なし」にしない（自動で調べ中）
+  assert.deepEqual(by(s, "mynavi"), [1, 0, 2, 0]);
+  assert.ok(s.why && s.why.newgrad, "残りの理由が数えられている");
+});
+await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれば、突き合わせ済みで載っていない会社は確認済みで無し", async () => {
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at) VALUES ('job-mynavi', 'ok', now())`);
+  const s = await stats();
+  assert.deepEqual(by(s, "mynavi"), [1, 1, 1, 0]);
+  await q(`UPDATE mc_call_leads SET newgrad = '{"st":null,"note":"同じ名前の会社が複数の都道府県で載っている（東京都・大阪府）"}'::jsonb WHERE id = $1`, [X2]);
+  const s2 = await stats();
+  assert.deepEqual(by(s2, "mynavi"), [1, 0, 1, 1], "同名の別会社かもしれない会社は人が確かめる側");
+  assert.ok(Object.keys(s2.why.mynavi).some((w) => /同名の別会社/.test(w)), JSON.stringify(s2.why.mynavi));
+  await q(`UPDATE mc_call_leads SET newgrad = '{"st":null}'::jsonb WHERE id = $1`, [X2]);
+});
+await t("B13 従業員数：切り口に入り、帯に分ける・調べ（mc_size）が終わるまでは自動で調べ中・終わって無ければ自動では分からない", async () => {
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research, '{}'::jsonb) || '{"employees":"約1,200名"}'::jsonb WHERE id = $1`, [X1]);
+  let s = await stats();
+  assert.ok(s.cuts.some((c) => c.k === "emp"), "従業員数の切り口");
+  assert.deepEqual(by(s, "emp"), [1, 0, 2, 0]);
+  const cut = await call(A, "POST", "/api/mccall/cuts", { filters: { q: "株式会社充足製作所" } });
+  assert.equal(cut.cuts.find((c) => c.k === "emp").items.find((x) => x.n > 0).v, "1000人以上");
+  const S = await import(pathToFileURL(path.join(ROOT, "server", "mcsize.js")).href);
+  const ck = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X2])).rows[0].k;
+  await q(`INSERT INTO mc_size (ckey, company, tried, v, at, next_at) VALUES ($1, '株式会社住所あり', '{"tried":["gBizINFO","Web検索（従業員数）"]}'::jsonb, $2, now(), now() + interval '30 days')`, [ck, S.SIZE_V]);
+  s = await stats();
+  assert.deepEqual(by(s, "emp"), [1, 0, 1, 1]);
+  assert.ok(Object.keys(s.why.emp).some((w) => /見つからない/.test(w)), JSON.stringify(s.why.emp));
+});
+await t("B14 同じ会社（会社の番号）のほかの行の値を読む（写さない）", async () => {
+  await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS row_id BIGINT`);
+  await q(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS id BIGINT`);
+  await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, id) VALUES ('t11', 'r1', '{"numberOfEmployees":"350"}'::jsonb, 9101), ('t11', 'r3', '{}'::jsonb, 9103)`);
+  await q(`UPDATE mc_call_leads SET row_id = 9103 WHERE id = $1`, [X3]);
+  await q(`INSERT INTO mc_company_row (row_id, company_id) VALUES (9101, 77), (9103, 77)`);
+  const s = await stats();
+  assert.deepEqual(by(s, "emp"), [2, 0, 0, 1], "X3 は同じ会社の行の 350名で分かる");
+  const r = (await q(`SELECT research->>'employees' AS e FROM mc_call_leads WHERE id = $1`, [X3])).rows[0];
+  assert.equal(r.e, null, "値は写さない");
+  await q(`UPDATE mc_call_leads SET row_id = NULL WHERE id = $1`, [X3]);
+});
+await t("B15 充足率の道具はすぐ返す：前に数えた値を返しながら裏で数え直す（building）", async () => {
+  const t0 = Date.now();
+  const r = await call(A, "GET", "/api/mccall/fill/stats?fresh=1");
+  assert.ok(r.total && r.total.n === 3, "前の値がすぐ返る");
+  assert.equal(r.building, true);
+  assert.ok(Date.now() - t0 < 5000);
+  const snap = (await q(`SELECT count(*)::int AS n FROM mc_fill_snap`)).rows[0].n; assert.ok(snap >= 1, "前の値が DB に残っている");
 });
 
 console.log(`\n${n}件 ok・${failed}件 NG`);

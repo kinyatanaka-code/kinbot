@@ -37,6 +37,8 @@ async function ensure() {
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
+//   切り口の式（server/mccuts.js のマイナビ掲載）が mc_media_runs を読むので、切り口を数える前にも表を作る
+export const ensureMedia = () => ensure();
 
 // ---- 社名の突き合わせ ----
 // 媒体は「【28卒】」「＜ブランド名＞」「（旧◯◯）」のような飾りを付けるので、かっこの中を外してから会社名の形（companyKey）にそろえる。

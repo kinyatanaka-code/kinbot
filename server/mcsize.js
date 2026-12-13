@@ -364,37 +364,47 @@ export const EMP_SRC = lazySql(() => `COALESCE(NULLIF(c.data->>'numberOfEmployee
     WHERE ${rowOfLead("c", "b")} LIMIT 1) END)`);
 //   採用人数が分かっているか：聞いた数 → SF → 切り口の推定（HIRE_EST。mc_size 自身も入る）。HIRE_EST は使うときに読む（mccall.js を先に読まないため）
 const hiresSrc = (est) => `COALESCE(NULLIF(c.hearing->>'target',''), NULLIF(c.xd->>'hiresSf',''), (${est})::text)`;
-export async function pickCompanies(n = 40) {
+//   2026-12-14 福井さん「4項目の充足を100%に」：
+//   ・かけるリストに調べる会社が残っていないときは、閉じていないリストの全件（充足率の「全件」と同じ範囲）から選ぶ（all）。
+//   ・分かっているかは充足率の切り口と同じ式で見る（同じ会社のほかの行で分かった会社・「採用予定なし」と聞いた会社は調べない）。
+//   ・新卒媒体の掲載調べ（server/mcmedia.js）がマイナビの一覧で見つけた会社は、その企業ページの URL を使う（マイナビを検索で探さずに済む）
+export async function pickCompanies(n = 40, { all = false } = {}) {
   await ensureSize();
-  const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow } = await import("./mccuts.js");
+  const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow, fillCuts } = await import("./mccuts.js");
   const { HIRE_EST } = await import("./mccall.js");
   await cutsEnsureFlow();
   const ids = await cutsScope();
+  const C = new Map(fillCuts().map((c) => [c.k, c.st]));
+  const okSql = (k) => (C.has(k) ? `((${C.get(k)}) IN ('k','n'))` : "false");
   const cl = await P().connect();
   try {
     await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '120s'");
     const r = await cl.query(`SELECT DISTINCT ON (k) * FROM (
         SELECT c.seg->>'ckey' AS k, c.company, c.info->>'web' AS web, c.research->>'site' AS rsite, (${EMP_SRC}) AS emp_now, (${hiresSrc(HIRE_EST)}) AS hires_now,
+          ${okSql("emp")} AS emp_ok, ${okSql("hires")} AS hires_ok,
+          (SELECT x->>'url' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' THEN c.newgrad->'media' ELSE '[]'::jsonb END) x WHERE x->>'id' = 'job-mynavi' LIMIT 1) AS ng_mynavi,
           (SELECT m.data->>'url' FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed') AS mynavi_url,
           (SELECT w.data->>'site' FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey') AS wsite,
           (SELECT w.data->>'employees' FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey') AS wemp,
           (SELECT im.state->'evidence'->'会社データ'->>'従業員数' FROM mc_intent_media im WHERE im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> '') AS memp,
           (SELECT im.url FROM mc_intent_media im WHERE im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> '') AS murl,
           (SELECT m.data->>'plannedHires' FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed') AS mplanned,
-          CASE WHEN (${WHO}) IS NOT NULL THEN 0 WHEN c.list_id = 7 THEN 1 ELSE 2 END AS pri, c.id
+          CASE WHEN (${WHO}) IS NOT NULL THEN 0 WHEN c.list_id = 7 THEN 1 ELSE ${all ? 3 : 2} END AS pri, c.id
         FROM mc_call_leads c
-        WHERE ${[...BASE, callableSql()].join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
+        WHERE ${(all ? BASE : [...BASE, callableSql()]).join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
           AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND s.next_at > now() AND COALESCE(s.v, 0) >= ${SIZE_V})) x
-      WHERE emp_now IS NULL OR hires_now IS NULL
+      WHERE NOT (emp_now IS NOT NULL OR emp_ok) OR NOT (hires_now IS NOT NULL OR hires_ok)
       ORDER BY k, pri, id`, [ids]);
     await cl.query("COMMIT");
-    return r.rows.sort((a, b) => a.pri - b.pri || a.id - b.id).slice(0, n);
+    const out = r.rows.sort((a, b) => a.pri - b.pri || a.id - b.id).slice(0, n);
+    //   かけるリストに残りが無ければ、全件から選ぶ（かけるリストを先に終わらせる）
+    return out.length || all ? out : pickCompanies(n, { all: true });
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
 }
 // 選んだ行 → researchSize に渡す形（DB にもうある値は「持っている値」として渡し、通信しないで済ませる）
 export function targetOf(r) {
   //   n:-1 ＝ 元の行・企業調査などで分かっている（ここでは調べない・保存もしない）
-  const have = { emp: r.emp_now ? { n: -1 } : null, hires: r.hires_now ? { n: -1 } : null };
+  const have = { emp: r.emp_now || r.emp_ok ? { n: -1 } : null, hires: r.hires_now || r.hires_ok ? { n: -1 } : null };
   const pre = {};
   const me = r.memp && toInt(String(r.memp).replace(/[^0-9,]/g, ""));
   if (!r.emp_now && me) pre.emp = { n: me, src: "マイナビの企業ページ（会社データ）", url: r.murl || "" };
@@ -402,7 +412,7 @@ export function targetOf(r) {
   if (!r.emp_now && !pre.emp && we) pre.emp = { n: we, src: "Web 調べ（公式サイトの会社概要）", url: r.wsite || "" };
   const mp = r.mplanned && plannedFromText(`募集人数 ${r.mplanned}`);
   if (!r.hires_now && mp) pre.hires = { n: mp.n, year: "", kind: "新卒・募集人数", src: "マイナビ（新卒）", url: r.mynavi_url || "" };
-  return { ckey: r.k, company: r.company, pri: r.pri, site: r.web || r.rsite || r.wsite || "", mynaviUrl: r.mynavi_url || r.murl || "", have: { emp: have.emp || pre.emp || null, hires: have.hires || pre.hires || null }, pre };
+  return { ckey: r.k, company: r.company, pri: r.pri, site: r.web || r.rsite || r.wsite || "", mynaviUrl: r.mynavi_url || r.murl || r.ng_mynavi || "", have: { emp: have.emp || pre.emp || null, hires: have.hires || pre.hires || null }, pre };
 }
 
 // ───── 夜の窓で回す ─────

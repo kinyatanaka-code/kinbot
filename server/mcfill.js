@@ -102,6 +102,8 @@ export function ensureFill() {
     await P().query(`CREATE INDEX IF NOT EXISTS ix_mc_fill_log_at ON mc_fill_log(at)`);
     //   夜に数えた充足率の控え（1日1行。今日の数字と前の日を比べるため）
     await P().query(`CREATE TABLE IF NOT EXISTS mc_fill_daily (day TEXT, scope TEXT, data JSONB, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (day, scope))`);
+    //   最後に数えた充足率の中身（見る形ごとに1行）。数え直しは裏で行い、画面・道具にはこの値をすぐ返す（2026-12-14 道具が本番で時間切れになったため）
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_fill_snap (scope TEXT PRIMARY KEY, data JSONB, at TIMESTAMPTZ DEFAULT now())`);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
@@ -128,7 +130,7 @@ export async function applyAnswer(id, k, raw, { who = "", via = "task" } = {}) {
   if (fill[k] && fill[k].skip && !f[k]) { const { skip, ...rest } = fill[k]; fill[k] = rest; if (!Object.keys(rest).length) delete fill[k]; }
   await P().query(`UPDATE mc_call_leads SET hearing=$2, fill=$3 WHERE id=$1`, [id, hearing, Object.keys(fill).length ? fill : null]);
   await P().query(`INSERT INTO mc_fill_log (lead_id, k, v, via, by_user) VALUES ($1,$2,$3,$4,$5)`, [id, k, Array.isArray(v) ? v.join("・") : String(v), via, who]);
-  _memo.clear();
+  fillStale();
   return { hearing, fill, value: v, sfHearing: h };
 }
 // 埋める作業で「確かめたが分からなかった」：値は入れず、14日は一覧に出さない（だれが押したかは残す）
@@ -199,9 +201,24 @@ export function aggregate(rows, C, listNames = new Map()) {
 }
 // 充足率（情報がある＝k＋n の割合）。cells＝会社数×切り口の数
 export function rateOf(o, C) { let ok = 0, all = 0; for (const c of C) { const b = o.by[c.k]; ok += b[0] + b[1]; all += b[0] + b[1] + b[2] + b[3]; } return all ? ok / all : null; }
-export async function fillStats({ scope = "call", fresh = false } = {}) {
+// 数え直しは重い（本番の全件で約2分。昼は道具の待ち時間を超えて時間切れになっていた）ので、裏で数えて覚えておき、
+//   画面・道具にはすぐ返す：覚えている値が10分より新しければそれを、古ければ古い値（stale）を返しながら裏で数え直す（building）。
+//   起動の直後で覚えている値が無いときは、DB に残した前回の値（mc_fill_snap）を返す。それも無ければ building だけ返す。
+//   wait＝数え終わるまで待つ（夜の処理が控えを残すとき）
+const MEMO_MS = 10 * 60e3;
+const _build = new Map();
+export function fillStale() { for (const m of _memo.values()) m.at = 0; }
+export async function fillStats({ scope = "call", fresh = false, wait = false } = {}) {
   const key = scope === "all" ? "all" : "call";
-  const m = _memo.get(key); if (!fresh && m && Date.now() - m.at < 10 * 60e3) return m.v;
+  const m = _memo.get(key); if (!fresh && m && Date.now() - m.at < MEMO_MS) return m.v;
+  let p = _build.get(key);
+  if (!p) { p = buildStats(key).finally(() => _build.delete(key)); _build.set(key, p); p.catch((e) => console.error("[mcfill] 充足率を数えられませんでした", key, String(e.message).slice(0, 200))); }
+  if (wait) return p;
+  let old = m ? m.v : null;
+  if (!old) old = await ensureFill().then(() => P().query(`SELECT data FROM mc_fill_snap WHERE scope=$1`, [key])).then((r) => (r.rows[0] || {}).data || null).catch(() => null);
+  return old ? { ...old, stale: true, building: true } : { ok: true, scope: key, building: true, cuts: [], total: null };
+}
+async function buildStats(key) {
   await ensureFill(); await cutsEnsureFlow();
   const t0 = Date.now(); const C = fillCuts(); const ids = await cutsScope();
   const w = [...BASE]; if (key === "call") w.push(callableSql());
@@ -219,8 +236,28 @@ export async function fillStats({ scope = "call", fresh = false } = {}) {
   const v = { ok: true, scope: key, at: new Date().toISOString(), ms: Date.now() - t0, cuts: C.map((c) => ({ k: c.k, no: c.no, label: c.label })), partial, ...aggregate(rows, C, names) };
   v.rate = rateOf(v.total, C); v.todayRate = v.today.n ? rateOf(v.today, C) : null;
   for (const x of [...v.lists, ...v.members]) x.rate = rateOf(x, C);
+  //   残りの内訳（理由の式がある切り口だけ）：まだ埋まっていない会社を、理由ごとに数える
+  try { v.why = await whyOf(key, C, ids); } catch (e) { v.whyError = String(e.message).slice(0, 160); }
+  v.ms = Date.now() - t0;
   _memo.set(key, { at: Date.now(), v });
+  await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ($1, $2, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [key, JSON.stringify(v)]).catch(() => {});
   return v;
+}
+// 理由ごとの件数 { 切り口: { 理由: { a: 自動で調べ中, u: 自動では分からない } } }（DB の結果をまとめるだけの部分は whyAgg。試験用）
+export function whyAgg(rows, ks) {
+  const out = {};
+  for (const r of rows) for (const k of ks) {
+    const st = r[`s_${k}`], w = r[`w_${k}`]; if (st !== "a" && st !== "u") continue;
+    const o = (out[k] = out[k] || {}); const x = (o[w || "そのほか"] = o[w || "そのほか"] || { a: 0, u: 0 }); x[st] += Number(r.n) || 0;
+  }
+  return out;
+}
+async function whyOf(key, C, ids) {
+  const W = C.filter((c) => c.why); if (!W.length) return {};
+  const w = [...BASE]; if (key === "call") w.push(callableSql());
+  const cols = W.map((c) => `${c.st} AS "s_${c.k}", CASE WHEN ${c.st} IN ('a','u') THEN ${c.why} END AS "w_${c.k}"`).join(", ");
+  const rows = (await qs(`SELECT ${cols}, count(*) AS n FROM mc_call_leads c WHERE ${w.join(" AND ")} GROUP BY ${W.map((_, i) => `${2 * i + 1}, ${2 * i + 2}`).join(", ")}`, [ids])).rows;
+  return whyAgg(rows, W.map((c) => c.k));
 }
 
 // ---- 埋める作業の一覧：自動では分からない（u）項目が残る会社を、今日の100件・ホットな順に ----
@@ -289,7 +326,7 @@ export async function autoFill({ leadIds = null } = {}) {
     n += items.length; after = rs[rs.length - 1].id;
     if (rs.length < 2000) break;
   }
-  if (n) _memo.clear();
+  if (n) fillStale();
   return { n, seen };
 }
 
@@ -303,7 +340,7 @@ export async function fillNight() {
   try { st.pre = await prefetch(); } catch (e) { st.preError = String(e.message).slice(0, 160); }
   try { st.ai = await aiSuggest(); } catch (e) { st.aiError = String(e.message).slice(0, 160); }
   try {
-    const v = await fillStats({ scope: "call", fresh: true });
+    const v = await fillStats({ scope: "call", fresh: true, wait: true });
     await P().query(`INSERT INTO mc_fill_daily (day, scope, data) VALUES ($1, 'call', $2) ON CONFLICT (day, scope) DO UPDATE SET data = EXCLUDED.data, at = now()`,
       [jstDay(), JSON.stringify({ n: v.total.n, rate: v.rate, todayN: v.today.n, todayRate: v.todayRate, by: v.total.by })]);
     st.rate = v.rate; st.n = v.total.n;
@@ -379,7 +416,8 @@ export function registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myL
   ensureFill().catch((e) => console.error("[mcfill] 表を作れませんでした（あとで作り直します）", e.message));
   // 充足率（管理者：全員分。ほかの人も見られる＝切り口タブと同じくログインしていれば読める）
   app.get("/api/mccall/fill/stats", guard(async (req, res) => {
-    const v = await fillStats({ scope: String(req.query.scope || "call"), fresh: req.query.fresh === "1" && isAdmin(req) });
+    //   wait=1（管理者だけ）：数え終わるまで待つ（試験・夜の確かめ用。道具は待たずに返す）
+    const v = await fillStats({ scope: String(req.query.scope || "call"), fresh: req.query.fresh === "1" && isAdmin(req), wait: req.query.wait === "1" && isAdmin(req) });
     const hist = (await P().query(`SELECT day, data->>'rate' AS rate, data->>'n' AS n FROM mc_fill_daily WHERE scope='call' ORDER BY day DESC LIMIT 14`).catch(() => ({ rows: [] }))).rows;
     //   自動で埋める処理（夜の窓だけ動く）がいま止まっているか・次にいつ動くかを1行で添える（処理ごとの様子は管理者だけ）
     res.json({ ...v, hist: hist.map((h) => ({ day: h.day, rate: h.rate == null ? null : Number(h.rate), n: Number(h.n) || 0 })), ai: aiOn(), admin: !!isAdmin(req), night: nightState(null, { jobs: !!isAdmin(req) }) });

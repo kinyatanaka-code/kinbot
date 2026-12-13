@@ -186,10 +186,14 @@
     const sumOf = (o) => { const t = [0, 0, 0, 0]; for (const c of (st && st.cuts) || []) { const b = (o.by || {})[c.k] || [0, 0, 0, 0]; for (let i = 0; i < 4; i++) t[i] += b[i]; } return t; };
     const rateOf = (b) => { const all = b[0] + b[1] + b[2] + b[3]; return all ? (b[0] + b[1]) / all : null; };
     const stack = (b) => { const all = Math.max(1, b[0] + b[1] + b[2] + b[3]); return `<div class="fz-bar" role="img" aria-label="${KIND.map(([, l], i) => `${l} ${nf(b[i])}`).join("・")}">${KIND.map(([k], i) => `<i class="${k}" style="width:${b[i] / all * 100}%"></i>`).join("")}</div>`; };
+    //   数え直しは裏で行われ、その間は前に数えた値（building）が返る。数え終わるまで20秒ごとに読み直す（画面を離れたら止める・10回まで）
+    let polls = 0, pollT = null;
     async function load(fresh) {
-      busy = true; err = ""; paint();
-      try { st = await api(`/api/mccall/fill/stats${fresh ? "?fresh=1" : ""}`); } catch (e) { err = e.message; }
+      busy = true; err = ""; paint(); clearTimeout(pollT);
+      let building = false;
+      try { const j = await api(`/api/mccall/fill/stats${fresh ? "?fresh=1" : ""}`); building = !!(j && j.building); st = j && j.total ? j : st; } catch (e) { err = e.message; }
       busy = false; loaded = true; if (cb.redraw) cb.redraw(); else paint();
+      if (building && polls < 10) { polls++; pollT = setTimeout(() => { if (el && el.isConnected) load(false); }, 20e3); } else polls = 0;
     }
     // 切り口の札に出す「充足 xx%・未確認 N件」（押すと、その切り口が未確認のかけるリストの会社を下の一覧に出す）
     function badge(k) {
@@ -215,7 +219,7 @@
           ${st.admin ? `<button type="button" class="mt-btn ghost" data-flre ${busy ? "disabled" : ""}>${busy ? "数えています…" : "数え直す"}</button>` : ""}
           <button type="button" class="mt-btn" data-fltask aria-expanded="${tOpen}">${tOpen ? "埋める作業を閉じる" : "埋める作業を始める"}</button></div>
         ${stack(T)}
-        <div class="fz-leg">${KIND.map(([k, l], i) => `<span><i class="${k}"></i>${l} ${nf(T[i])}</span>`).join("")}<span class="mc-note">（会社×切り口の数。${esc(st.at ? new Date(st.at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "")} に数えた値・10分ごとに数え直します。切り口の札の「充足」を押すと、その切り口が未確認の会社を下に出します）</span></div>
+        <div class="fz-leg">${KIND.map(([k, l], i) => `<span><i class="${k}"></i>${l} ${nf(T[i])}</span>`).join("")}<span class="mc-note">（会社×切り口の数。${esc(st.at ? new Date(st.at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "")} に数えた値${st.building ? "・いま裏で数え直しています" : "・10分ごとに数え直します"}。切り口の札の「充足」を押すと、その切り口が未確認の会社を下に出します）</span></div>
         ${st.partial ? `<div class="mc-note">リスト管理の表が読めなかったので、今日の100件とメンバーごとは数えていません。</div>` : ""}
         ${view === "lists" ? tableHtml(st.lists || [], (x) => x.name) : view === "members" ? tableHtml(st.members || [], (x) => String(x.who || "").split("@")[0]) : ""}
         ${tOpen ? '<div class="fz-task" data-fltaskbox></div>' : ""}`;

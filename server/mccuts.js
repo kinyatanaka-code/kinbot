@@ -19,6 +19,7 @@ import { balesMemo } from "./mcbalescache.js";
 import { MQL_OK_SQL } from "./mcsfsync.js";
 import { XV, LOST_NEXT_ORDER, EVENT_ORDER, RESCH_ORDER, LINE_ORDER, HIRES_ORDER, INTENT_ORDER, INTENT_UNREAD } from "./mcxmark.js";
 import { listKeyOfLead, rowKeyOfLead, rowOfLead, leadOfKeys, lazySql } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
+import { EMP_SRC, SIZE_V } from "./mcsize.js";   // 従業員数の読み方（ICP・リスト分析と同じ）と、従業員数・採用人数の調べの版
 
 const P = () => dbPool();
 // 切り口タブの集計は並列のワーカーを使わずに流す（2026-11-30 本番で「could not resize shared memory segment … No space left on device」）。
@@ -76,6 +77,18 @@ const arr = (xs) => `ARRAY[${xs.map(lit).join(",")}]::text[]`;
 //   SF に無いこと自体を「確かめた結果」とみなす（Item 6：SF に立ち上げるまでは MOCHICALL 側の値で埋める）
 export const NOSF = `(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q' OR COALESCE(c.sfx ? '_missing', false))`;
 let _cuts = null;
+// 同じ会社のほかの行を読めるか（会社の番号の表・リードの row_id・行の id がそろっているか）。そろうまでは読まない（式が表の無い列を読んで、切り口ごと数えられなくなるのを避ける）。
+//   本番は段階1・2で全部そろっている。試験の DB や、夜の窓で作り終わる前は false。変わったら切り口の式を作り直す
+let _sibOk = false, _mediaOk = false;
+export async function sibCheck() {
+  const r = (await P().query(`SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+      AND ((table_name = 'mc_call_leads' AND column_name = 'row_id') OR (table_name = 'mochica_bales_rows' AND column_name = 'id')))::int AS n,
+    to_regclass('mc_company_row') IS NOT NULL AS co, to_regclass('mc_media_runs') IS NOT NULL AS media`)).rows[0];
+  const ok = Number(r.n) === 2 && !!r.co, md = !!r.media;
+  //   新卒媒体の読み取りの記録（mc_media_runs）も、表が無い環境ではマイナビの一覧を「読み終えていない」とみなす
+  if (ok !== _sibOk || md !== _mediaOk) { _sibOk = ok; _mediaOk = md; _cuts = null; }
+  return ok;
+}
 function cuts() {
   if (_cuts) return _cuts;
   const MN = `(SELECT m.data FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey')`;
@@ -113,9 +126,59 @@ function cuts() {
   //   足りない情報の Web 調べ（mccutweb.js）がまだの会社。調べ終われば値か「見つからない」が決まるので、それまでは「自動で調べ中」。
   //   Web 調べを止めている（画面で止めた・MCCALL_CUTWEB=0）ときは待っても埋まらないので、人が確かめる側（未確認）に出す
   const WEBYET = process.env.MCCALL_CUTWEB === "0" ? "false" : `(EXISTS (SELECT 1 FROM mc_cut_web_ctl x WHERE x.id = 1 AND x.on_) AND NOT EXISTS (SELECT 1 FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey'))`;
-  const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし' ELSE '未確認' END`;
+  // 同じ会社のほかの行（2026-12-14 福井さん「会社の番号（段階2）が入ったので、同じ会社の行どうしで値を分け合えるならそうする」）。
+  //   会社の番号（mc_company_row。リスト管理の行ごと）が同じで、名前の違う行（電話・会社 URL で同じ会社と分かった行）にある値を読む。
+  //   値は元の場所（行の列・mc_size・mc_mynavi・newgrad）にだけ置き、ここでは読むだけ（写さない）。支店・子会社は別の番号なので読まない。
+  //   自分の値が無いときだけ読む（CASE・COALESCE の後ろに置く）ので、値のある会社では重くならない
+  //   b＝同じ会社のほかの行（リスト管理）・s2＝その行の MOCHICALL のリード（無いこともある）・s＝その会社名の鍵の従業員数・採用人数の調べ
+  const SIB = (sel, w, type = "text") => !_sibOk ? `NULL::${type}` : `(SELECT ${sel} FROM mc_company_row ra JOIN mc_company_row rb ON rb.company_id = ra.company_id AND rb.row_id <> ra.row_id
+      JOIN mochica_bales_rows b ON b.id = rb.row_id LEFT JOIN mc_call_leads s2 ON s2.row_id = rb.row_id LEFT JOIN mc_size s ON s.ckey = s2.seg->>'ckey'
+      WHERE ra.row_id = c.row_id AND ${w} LIMIT 1)`;
+  // マイナビ掲載（2026-12-14 福井さん「マイナビ情報の充足を100%に」）：MOCHICALL のマイナビの調べ（1社ずつ・調べた会社だけ）に加えて、
+  //   新卒媒体の掲載調べ（server/mcmedia.js）が読んでいるマイナビの掲載企業の一覧（28卒・27卒のサイトマップ＝いま載っている全社）との突き合わせを読む。
+  //   一覧に載っていれば「掲載あり」。一覧を読み終えていて（直近21日に最後まで読めた回がある）、突き合わせ済みで載っていない会社は「掲載なし」。
+  //   同名の別会社かもしれない（電話・Web・都道府県で確かめられない）会社と、社名が短すぎて突き合わせない会社は、決めずに未確認のまま
+  const NG_MY = (a) => `(${a}.newgrad->'media' @> '[{"id":"job-mynavi"}]'::jsonb)`;
+  const NG_CHECKED = `(c.newgrad IS NOT NULL AND COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' AND length(COALESCE(c.seg->>'ckey','')) >= 3)`;
+  const MY_READ = !_mediaOk ? "false" : `EXISTS (SELECT 1 FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.status = 'ok' AND r.finished_at > now() - interval '21 days')`;
+  const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' OR ${NG_MY("c")} THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし'
+    WHEN ${SIB("1", `(${NG_MY("s2")} OR EXISTS (SELECT 1 FROM mc_mynavi m2 WHERE m2.ckey = s2.seg->>'ckey' AND m2.data->>'status' = 'listed'))`)} IS NOT NULL THEN '掲載あり'
+    WHEN ${NG_CHECKED} AND ${MY_READ} THEN '掲載なし' ELSE '未確認' END`;
   // 新卒媒体の掲載：定期の読み取りを止めている（MC_MEDIA_OFF=1）ときは、待っても埋まらないので「自動で調べ中」にしない
   const MEDIA_AP = process.env.MC_MEDIA_OFF === "1" ? undefined : `(c.newgrad IS NULL)`;
+  //   新卒媒体の充足（2026-12-14 福井さん「調べても無いと分かったものは確認済みで無しに」）：読める新卒媒体の掲載企業の一覧すべてと突き合わせて
+  //   見つからなかった会社（値は「掲載の確認なし」のまま。採用していない、とは言わない）は「確認済みで無し」に数える。
+  //   まだ突き合わせていない会社・社名が短すぎて突き合わせない会社だけを未確認にする
+  const NG_SHORT = `length(COALESCE(c.seg->>'ckey','')) < 3`;
+  const NG_FS = `CASE WHEN c.newgrad IS NULL THEN 'u' WHEN c.newgrad->>'st' = '有' OR c.newgrad->>'note' IS NOT NULL THEN 'k' WHEN ${NG_SHORT} THEN 'u' ELSE 'n' END`;
+  const NGM_FS = `CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' AND jsonb_array_length(c.newgrad->'media') > 0 THEN 'k'
+    WHEN c.newgrad IS NULL OR NOT COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' OR ${NG_SHORT} THEN 'u' ELSE 'n' END`;
+  // 従業員数・採用人数の調べ（server/mcsize.js。夜の窓で1社ずつ・出どころ付き）がまだ終わっていない会社。終われば値か「見つからない」が決まるので、それまでは「自動で調べ中」。
+  //   検索先に止められて調べ切れていない会社・見つけたマイナビの企業ページをまだ読んでいない会社も、調べ中に入れる。
+  //   調べの元（会社名の鍵）が短すぎて調べに出せない会社は、待っても埋まらないので人が確かめる側（未確認）に出す
+  const SZ = (w) => `EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND ${w})`;
+  //   まだ埋まっていない理由（充足率の「残り」の内訳。server/mcfill.js が数える。値の式には使わない）
+  const SIZE_WHY = (last, web = false) => `CASE WHEN length(COALESCE(c.seg->>'ckey','')) < 2 THEN '会社名が短く、調べに出せない' WHEN NOT ${SZ(`COALESCE(s.v, 0) >= ${SIZE_V}`)} THEN '従業員数・採用人数の調べの順番待ち（夜の窓で1社ずつ）'
+    WHEN ${SZ(`COALESCE(s.tried->'tried', '[]'::jsonb) @> '["検索に止められた（あとで調べ直す）"]'::jsonb`)} THEN '検索先に止められたので、休んでから調べ直す'
+    WHEN ${SZ("s.mynavi_id IS NOT NULL AND s.mynavi_at IS NULL")} THEN 'マイナビの企業ページを読む順番待ち（robots を守って2分に1社）'
+    WHEN c.research_at IS NULL THEN '企業調査の順番待ち' ${web ? `WHEN ${WEBYET} THEN '足りない情報の Web 調べの順番待ち'` : ""} ELSE ${lit(last)} END`;
+  const NG_WHY = (amb) => `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN ${NG_SHORT} THEN '社名が短く（法人格を除いて2文字以下）、同名の別会社と区別できないので突き合わせない'
+    ${amb ? `WHEN NOT COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' THEN '同名の別会社が載っているが、電話・Web・都道府県で同じ会社と確かめられない'` : ""} ELSE 'そのほか' END`;
+  const SIZE_AP = `(length(COALESCE(c.seg->>'ckey','')) >= 2 AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND COALESCE(s.v, 0) >= ${SIZE_V}
+      AND NOT COALESCE(s.tried->'tried', '[]'::jsonb) @> '["検索に止められた（あとで調べ直す）"]'::jsonb AND NOT (s.mynavi_id IS NOT NULL AND s.mynavi_at IS NULL)))`;
+  // 従業員数（2026-12-14 福井さん「従業員数の充足を100%に」）：ICP・リスト分析と同じ読み方（元の行の列 → 企業調査。mcsize.js の EMP_SRC。
+  //   従業員数・採用人数の調べで見つけた値も企業調査の場所に入る）→ 同じ会社のほかの行。帯は mcmodel_band.js の EMP_BANDS と同じ区切り。
+  //   数の前に「～」だけがある書き方（「～50人未満」）は、上の数が30以下なら「1〜29人」、それ以外は分からない
+  const SIB_EMP = `COALESCE(NULLIF(b.data->>'numberOfEmployees',''), NULLIF(b.data->>'従業員数',''), NULLIF(s2.research->>'employees',''), NULLIF(s2.data->>'numberOfEmployees',''), NULLIF(s2.data->>'従業員数',''), s.emp_text)`;
+  const EMP_T = `COALESCE(${EMP_SRC}, ${SIB(SIB_EMP, `${SIB_EMP} IS NOT NULL`)})`;
+  const EMP_C = `regexp_replace(translate(COALESCE(${EMP_T}, ''), '０１２３４５６７８９，〜~', '0123456789,～～'), '[,\\s]', '', 'g')`;
+  const EMP_SQL = `(SELECT CASE WHEN e.t ~ '^～' THEN (CASE WHEN e.n BETWEEN 1 AND 30 THEN '1〜29人' ELSE '分からない' END) WHEN e.n IS NULL OR e.n <= 0 THEN '分からない'
+      WHEN e.n < 30 THEN '1〜29人' WHEN e.n < 100 THEN '30〜99人' WHEN e.n < 300 THEN '100〜299人' WHEN e.n < 1000 THEN '300〜999人' ELSE '1000人以上' END
+    FROM (SELECT x.t, NULLIF(substring(x.t from '([0-9]{1,8})'), '')::bigint AS n FROM (SELECT ${EMP_C} AS t OFFSET 0) x) e)`;
+  //   OFFSET 0：元の値（行の列・企業調査・同じ会社の行）を1社につき1回だけ読む（式を展開されて何度も読まないように）
+  //   採用人数の同じ会社のほかの行：従業員数・採用人数の調べ（mc_size）か、架電で聞いた採用目標人数
+  const SIB_H = `COALESCE(NULLIF(left(regexp_replace(COALESCE(s2.hearing->>'target',''), '[^0-9]', '', 'g'), 6), '')::int, NULLIF(s.hires, 0))`;
+  const SIB_HIRES = SIB(SIB_H, `COALESCE(${SIB_H}, 0) > 0`, "int");
   _cuts = [
     { k: "source", no: 1, label: "リードソース", st: "ok", src: "SF の LeadSource／BALES の leadSources／CSV の列 → 無ければ取り込んだリストのリード元 → 取り込み元（決まりで必ず埋まる）", ...d("source"), sql: srcSql, top: 12 },
     { k: "hot", no: 2, label: "ホット／ウォーム／コールド", st: "ok", src: "担当者名・ニーズ・検討時期のそろった数（3＝ホット・2＝ウォーム・1以下＝コールド）", ...d("hot") },
@@ -146,9 +209,11 @@ function cuts() {
         WHEN ${H("line")} = '利用していない' OR ${H("atsLine")} = '連携していない' THEN ${lit(LINE_ORDER[2])} WHEN c.xd->>'line' = ${lit(LINE_ORDER[3])} THEN ${lit(LINE_ORDER[3])}
         WHEN ${WB("line")} = 'あり' THEN ${lit(LINE_ORDER[1])} WHEN ${WB("line")} = 'なし' THEN ${lit(LINE_ORDER[3])} ELSE '分からない' END`,
       src: "架電で聞いた ⑪LINE 連携・⑫採用での LINE 利用 → 企業調査 → 足りない情報の Web 調べ（どちらも公式サイトの LINE 公式アカウントのリンク・友だち追加の案内）" },
-    { k: "mynavi", no: 15, label: "マイナビ掲載", st: "ok", src: "MOCHICALL のマイナビの調べ（調べた会社だけ）→ 架電・埋める作業で人が確かめた値",
+    { k: "mynavi", no: 15, label: "マイナビ掲載", st: "ok", src: "MOCHICALL のマイナビの調べ（調べた会社だけ）・新卒媒体の掲載調べが読むマイナビの掲載企業の一覧（28卒・27卒の全社）との突き合わせ → 同じ会社（会社の番号）のほかの行 → 架電・埋める作業で人が確かめた値",
       sql: withFill("mynavi", MYNAVI, ["未確認"]), order: ["掲載あり", "掲載なし", "未確認"], unk: ["未確認"], nv: ["掲載なし"],
-      ap: `(${MN} IS NULL OR ${MN}->>'status' = 'error')` },
+      //   自動で調べ中＝マイナビの一覧との突き合わせを待っている会社（突き合わせ前・一覧を読み終える前）。同名の別会社かもしれない会社は人が確かめる
+      ap: `((${MN} IS NULL OR ${MN}->>'status' = 'error') AND (c.newgrad IS NULL OR NOT ${MY_READ}))`,
+      why: `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN NOT ${MY_READ} THEN 'マイナビの掲載企業の一覧を最後まで読み終える前' ELSE (${NG_WHY(true)}) END` },
     { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 足りない情報の Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 無ければ市外局番から推定 → 企業調査の所在地 → 埋める作業で人が選んだ値", ...d("pref"),
       sql: withFill("pref", SEG_DIMS.pref.sql, ["（未登録）"]), unk: ["（未登録）"], ap: `(c.research_at IS NULL OR ${WEBYET})`, top: 12 },
     { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], nv: ["参加の記録なし"], sql: xdNoSf("event", "参加の記録なし"), order: [...EVENT_ORDER, YET],
@@ -162,8 +227,14 @@ function cuts() {
     { k: "hires", no: 19, label: "採用人数", st: "auto", unk: ["分からない"], nv: ["採用予定なし"], order: [...HIRES_ORDER.filter((x) => x !== "分からない"), "採用予定なし", "分からない"],
       sql: `CASE WHEN ${TG} IS NOT NULL AND ${TG}::int > 0 THEN (CASE WHEN ${TG}::int <= 2 THEN '1〜2名' WHEN ${TG}::int <= 5 THEN '3〜5名' WHEN ${TG}::int <= 10 THEN '6〜10名' WHEN ${TG}::int <= 20 THEN '11〜20名' ELSE '21名以上' END)
         WHEN ${FV("hires")} = '採用予定なし' THEN '採用予定なし'
-        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), CASE WHEN ${HIRE_EST} > 0 THEN ${bucket(HIRE_EST)} END, '分からない') END`, ap: `(c.research_at IS NULL OR ${WEBYET})`,
-      src: "架電で聞いた採用目標人数（「採用予定なし」も）→ SF の採用人数（Number_of_hires__c・夜の読み直し）→ 推定（企業調査・マイナビの採用予定人数・足りない情報の Web 調べ）" },
+        ELSE COALESCE(NULLIF(c.xd->>'hiresSf',''), CASE WHEN ${HIRE_EST} > 0 THEN ${bucket(HIRE_EST)} END, (SELECT ${bucket("h.n")} FROM (SELECT ${SIB_HIRES} AS n) h WHERE h.n > 0), '分からない') END`,
+      ap: `(c.research_at IS NULL OR ${WEBYET} OR ${SIZE_AP})`, why: SIZE_WHY("どの道（gBizINFO・マイナビ・リクナビなどの検索・公式サイト）でも採用人数が見つからない", true),
+      src: "架電で聞いた採用目標人数（「採用予定なし」も）→ SF の採用人数（Number_of_hires__c・夜の読み直し）→ 推定（企業調査・マイナビの採用予定人数・足りない情報の Web 調べ・従業員数と採用人数の調べ）→ 同じ会社（会社の番号）のほかの行" },
+    // 従業員数（2026-12-14 福井さん「従業員数の充足を100%に」）。前は切り口に無く、充足率にも数えていなかった
+    { k: "emp", no: 26, label: "従業員数", st: "auto", unk: ["分からない"], order: ["1〜29人", "30〜99人", "100〜299人", "300〜999人", "1000人以上", "分からない"], sql: EMP_SQL,
+      fs: `CASE WHEN ${EMP_SQL} = '分からない' THEN 'u' ELSE 'k' END`,   // 値はいつも帯か「分からない」（NULL にならない）ので、式を1回だけ使う
+      ap: `(c.research_at IS NULL OR ${SIZE_AP})`, why: SIZE_WHY("どの道（gBizINFO・マイナビ・検索・公式サイトの会社概要）でも従業員数が見つからない"),
+      src: "BALES・SF・CSV の従業員数の列 → 企業調査（gBizINFO・公式サイト）→ 従業員数・採用人数の調べ（gBizINFO・マイナビの企業ページ・公式サイトの会社概要・検索結果。出どころ付き）→ 同じ会社（会社の番号）のほかの行" },
     { k: "trigger", no: 20, label: "インテントのトリガー", st: "auto", unk: ["トリガーなし"], multi: true, none: "トリガーなし",
       sql: `ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(c.xd->'intentTr') = 'array' THEN c.xd->'intentTr' ELSE '[]'::jsonb END))`, src: "インテントの点を上げた理由（前年の採用が失敗した・採用計画が急拡大した など。ASUMO の9つのトリガー）", top: 12,
       //   採用ページを読めた会社でトリガーが無いのは「確かめた結果、無い」。読めていない会社は未確認（インテントと同じく巡回待ち／人が確かめる）
@@ -177,9 +248,9 @@ function cuts() {
       sql: withFill("gyoshu", SEG_DIMS.gyoshu.sql, ["不明"]), ap: `(c.research_at IS NULL OR ${MN} IS NULL OR ${WEBYET})`, top: 12 },
     // 新卒媒体の掲載（2026-11-30 福井さん「全新卒媒体の掲載状態でリード全件の新卒採用の有無を埋める」）。式は「条件で割り振る」と同じ（mccall.js SEG_DIMS.newgrad）。
     //   まだ突き合わせていない会社は、媒体の定期の読み直し（server/mcmedia.js）が埋めるので「自動で調べ中」
-    { k: "newgrad", no: 23, label: "新卒媒体の掲載", st: "auto", unk: ["未確認", "掲載の確認なし"], src: "新卒媒体の掲載企業の一覧（robots を守って読める63媒体を定期的に読み直す）と社名＋電話・Web・都道府県で突き合わせ。見つからない会社は「無」にせず「掲載の確認なし」",
-      ...d("newgrad"), ap: MEDIA_AP },
-    { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: MEDIA_AP, top: 15 },
+    { k: "newgrad", no: 23, label: "新卒媒体の掲載", st: "auto", unk: ["未確認", "掲載の確認なし"], src: "新卒媒体の掲載企業の一覧（robots を守って読める媒体を定期的に読み直す）と社名＋電話・Web・都道府県で突き合わせ。見つからない会社は「無」にせず「掲載の確認なし」（充足率では、突き合わせ済みなので確認済みで無しに数える）",
+      ...d("newgrad"), ap: MEDIA_AP, fs: NG_FS, why: NG_WHY(false) },
+    { k: "newgradMedia", no: 24, label: "掲載している新卒媒体", st: "auto", unk: ["掲載の確認なし"], src: "上と同じ。1社が複数の媒体に載っていれば、それぞれに数える", ...d("newgradMedia"), ap: MEDIA_AP, fs: NGM_FS, why: NG_WHY(true), top: 15 },
     // 取り込んだリスト（2026-12-01 福井さん「12/1 に SF から取り込んだ姜さんの KIJI のリードでグループを作って」）。
     //   リードソースだけでは前の取り込みの同じソースが混ざるので、「どの取り込みで入ったか」でもグループを作れるようにする。
     //   リスト管理から入ったリードはリスト管理のリスト名、それ以外（CSV・DOC を MOCHICALL に直接）は MOCHICALL のリスト名。
@@ -201,7 +272,8 @@ function fsOf(c) {
 // 未確認を「自動で調べ中（a）」と「自動では分からない（u）＝架電で聞く・埋める作業へ」に分けた印。ap の無い切り口は、人に聞くしかないので u のまま
 export const fillStSql = (c) => (c.ap ? `(CASE WHEN (${c.fs}) = 'u' AND ${c.ap} THEN 'a' ELSE (${c.fs}) END)` : `(${c.fs})`);
 // 充足率を数える切り口（数えられる式があるもの全部）。server/mcfill.js が使う
-export const fillCuts = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [] }));
+//   why＝まだ埋まっていない理由の式（一部の切り口だけ。充足率の「残り」の内訳に使う）
+export const fillCuts = () => live().filter((c) => !c.nofill).map((c) => ({ k: c.k, no: c.no, label: c.label, st: fillStSql(c), unk: c.unk || [], nv: c.nv || [], why: c.why || null }));
 const live = () => cuts().filter((c) => c.st !== "none" && c.sql);
 //   埋める作業の対象外（nofill：取り込んだリストなど）も含めた全部の式。リスト分析（server/mclistana.js）が「リストの種類」で使う
 export const cutDefsAll = () => live().map((c) => ({ k: c.k, label: c.label, sql: c.sql, multi: !!c.multi, order: c.order }));
@@ -261,6 +333,7 @@ function where(f, p, skip = "") {
 }
 // 数える範囲：閉じていない MOCHICA のリスト（キャリミキは除く）の、終わっていない・重複でないリード
 async function scope() {
+  await ensureCutTables();
   return (await P().query(`SELECT id FROM mc_call_lists WHERE biz=$1 AND NOT closed AND COALESCE(product,'mochica') <> 'careermixer'`, [BIZ])).rows.map((r) => r.id);
 }
 export const BASE = ["c.list_id = ANY($1::int[])", "NOT c.done", "c.dup_of IS NULL"];
@@ -400,7 +473,13 @@ export async function linkImp(im, { fresh = false } = {}) {   // mc_import_link 
   return st;
 }
 //   段で絞る式が読む表（まだ流れを一度も数えていなくても、切り口の画面が壊れないように）
-const ensureFlowTable = () => ensureMcFlowRows().catch(() => {});
+//   切り口の式が読む表（会社の番号・従業員数と採用人数の調べ・新卒媒体の読み取りの記録）も、無ければ作る（起動の直後や試験の DB で、表が無くて数えられないことが無いように）
+//   新しい表は1回だけ作る（scope() の頭で待つので、切り口・充足率・かけ先分析のどれから数え始めても表がそろっている）
+let _cutTabs = null;
+const ensureCutTables = () => _cutTabs || (_cutTabs = Promise.all([import("./mccompany.js").then((m) => m.ensureCompanyTables()), import("./mcsize.js").then((m) => m.ensureSize()),
+  import("./mcmedia.js").then((m) => m.ensureMedia())].map((x) => x.catch(() => {}))).then(() => sibCheck()).catch(() => { _cutTabs = null; }));
+//   同じ会社のほかの行を読めるかは毎回確かめ直す（軽い。夜の窓でリードの row_id ができたら、そこから読み始める）
+const ensureFlowTable = () => Promise.all([ensureMcFlowRows().catch(() => {}), ensureCutTables()]).then(() => sibCheck().catch(() => {}));
 // 切り口の条件に合う会社を、リスト管理の行（[list_key, row_key]）で返す（割り振りの「いまの絞り込みを配る」で使う：server/mcflow.js）。
 //   MOCHICALL に CSV で直接入れたリードなど、リスト管理の行が無いものは配れないので含めない
 export async function cutsBalesKeys(filters) {
@@ -547,6 +626,8 @@ export async function icpVerdict(pairs, minH = 6, minE = 100, needNew = true) {
 }
 
 export function registerMcCuts(app, { adminOnly, guard, isAdmin }) {
+  //   起動したら、同じ会社のほかの行を読めるかを1回確かめる（DB の用意を待って少しあとに。切り口の式はそのあと作り直される）
+  setTimeout(() => { if (P()) sibCheck().catch(() => {}); }, 20e3);
   app.get(APO_CONTRIBUTION_PATH, adminOnly(async (_req, res) => {
     res.set("Cache-Control", "no-store");
     if (!P()) return res.status(503).json({ error: "アポ予測寄与率のDBに接続できません" });
