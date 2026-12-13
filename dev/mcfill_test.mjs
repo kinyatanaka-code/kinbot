@@ -154,6 +154,8 @@ await t("A9 マイナビの一覧：社名の分からない会社の数を残�
   const r = await collect({ ...ADAPTERS["job-mynavi"], delayMs: 0 }, { fetchImpl: fake, onItem: async (it) => { got.push(it.name); } });
   assert.deepEqual(got, ["株式会社試験一"]);
   assert.equal(r.unknown, 1, "403 で読めなかった会社だけが社名の分からない会社として残る");
+  //   回ごとの記録（2026-12-14）：初めの社名の分からない会社の数・開いて社名が分かった数・ページが消えていた数
+  assert.deepEqual(r.names, { start: 4, named: 1, gone: 2 });
 });
 
 // ====================== B. 本物のサーバーと手元の DB ======================
@@ -322,6 +324,17 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   assert.deepEqual(by(sU, "newgrad"), [1, 0, 2, 0]);
   assert.ok(Object.keys(sU.why.mynavi).some((w) => /社名の分からない会社が残っている（1600社/.test(w)), JSON.stringify(sU.why.mynavi));
   assert.ok(Object.keys(sU.why.newgrad).some((w) => /社名の分からない会社/.test(w)), JSON.stringify(sU.why.newgrad));
+  //   2026-12-14 の案：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切る（既定0。決めるのはオーナー）
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0.5";
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "1,600社（一覧の約4.7％）は 0.5％を超えるので言い切らない");
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 1, 1, 0], "100社（一覧の約0.3％）は 0.5％以下なので言い切る");
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "50";
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 1600)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "2％より上にはできない");
+  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "既定（0）では1社でも残れば言い切らない");
   //   毎朝の「中断」で終わる回でも、3万社以上を読めていて社名の分からない会社が0なら、載っていない会社は掲載なし（確認済みで無し）
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 0)`);
   //   そのあとサーバーの入れ替わりで切れた回（数が無い）は飛ばして、数を残した最後の回で見る

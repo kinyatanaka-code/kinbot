@@ -242,6 +242,9 @@ async function buildStats(key) {
   v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
   //   AI で従業員数・採用人数を読む列の進み（使った額・入れた件数・入れなかった理由）。2026-12-14 田中さんの決定（合計 2,700円まで）
   v.sizeAi = await import("./mcsizeai.js").then((m) => m.sizeAiStats()).catch(() => null);
+  //   マイナビの一覧の社名の分からない会社の進み（毎晩いくつ分かり、いくつ残っているか）と、残りのせいで「無し」を誤るおそれの見込み（2026-12-14）
+  v.mynaviNames = await import("./mcmedia.js").then((m) => m.mynaviNameStats()).catch(() => null);
+  if (v.mynaviNames && v.mynaviNames.unknown != null && v.mynaviNames.n > 0 && v.total.by.mynavi) v.mynaviNames.estWrong = Math.round((v.mynaviNames.unknown * v.total.by.mynavi[0]) / v.mynaviNames.n);
   v.ms = Date.now() - t0;
   _memo.set(key, { at: Date.now(), v });
   await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ($1, $2, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [key, JSON.stringify(v)]).catch(() => {});

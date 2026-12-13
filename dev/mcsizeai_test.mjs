@@ -10,6 +10,12 @@
 //   B4 一度 AI に聞いた会社は次に選ばない
 //   B5 夜の窓だけ・1晩の上限・合計の額の上限で止まる（上限を超えて聞かない）。上限は 2,700円より上にできない
 //   B6 数え（使った額・入れた件数・入れなかった理由）
+//   C1 Google 検索の答えから公式サイトを取り出す決まり（根拠に出たドメインだけ・求人サイト・名簿は使わない）・額・探してよいかの決まり（合計・1晩・SHOBO の残り）
+//   C2 前に「公式サイトが分からない」とした会社を、検索を使えるようになったら選び直し、見つけたサイトを読んで入れる（探した額は額の数えに入る）
+//   C3 根拠に無い URL は使わず「検索でも見つからない」・2度は探さない
+//   C4 選ぶ順はアポ確率の高い順（同じ段の中）
+//   C5 1晩の検索の上限：残りは「次の夜に探す」になり、その夜は選び直さず、次の夜に選び直す
+//   C6 検索のあとで AI の読みが止まっても、探した結果と額は残り、次に選んだときも探し直さない
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ> node dev/mcsizeai_test.mjs
 import net from "node:net";
 import { register, createRequire } from "node:module";
@@ -55,6 +61,7 @@ Object.assign(process.env, {
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
   MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_ATS_AUTOSTART: "0",
   MCCALL_CUTWEB: "0", MCCALL_INTENT: "0", MCCALL_SIZE: "0",
+  MCCALL_SIZE_AI_SEARCH: "0",   // A・B は Google 検索を使わない前の決まりで確かめる（C で使う）
 });
 
 let n = 0, failed = 0;
@@ -280,6 +287,148 @@ await t("B6 数え（使った額・入れた件数・入れなかった理由�
   assert.ok(st.sizeAi && st.sizeAi.calls === 5, JSON.stringify(st.sizeAi || null).slice(0, 200));
   const night = (st.night && st.night.jobs || []).find((j) => j.key === "sizeai");
   assert.ok(!st.night || !st.night.jobs || night, "夜の様子に出る");
+  assert.ok(st.sizeAi.search && st.sizeAi.search.n === 0, JSON.stringify(st.sizeAi.search || null).slice(0, 300));
+  assert.ok(st.mynaviNames && Array.isArray(st.mynaviNames.runs) && st.mynaviNames.okPct === 0, JSON.stringify(st.mynaviNames || null).slice(0, 300));
+});
+
+// ====================== C. Google 検索で公式サイトを探す ======================
+const NS = { NOSITE: AI.NOSITE, NEXT: AI.NOSITE_NEXT, CAP: AI.NOSITE_CAP, NF: AI.NOSITE_NF };
+const { webKey } = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
+const { ownSiteUrl } = await import(pathToFileURL(path.join(ROOT, "server", "mcintent.js")).href);
+const K = { webKey, ownSiteUrl };
+await t("C1 答えの URL は検索の根拠に出たドメインのものだけ・求人サイト・名簿は使わない・額・探してよいかの決まり", () => {
+  const G = AI.groundHosts([{ web: { title: "gamma.example.jp", uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc" } }, { web: { title: "マイナビ2028", uri: "https://vertexaisearch.cloud.google.com/x" } }]);
+  assert.deepEqual(G, ["gamma.example.jp"]);
+  assert.equal(AI.siteFromAnswer("https://www.gamma.example.jp/", G, K).site, "https://www.gamma.example.jp/");
+  assert.equal(AI.siteFromAnswer("公式サイトは gamma.example.jp です。", G, K).site, "https://gamma.example.jp/", "URL でなくドメインだけの答え");
+  let r = AI.siteFromAnswer("https://fake.example.jp/", G, K); assert.equal(r.site, ""); assert.match(r.why, /根拠に無い/);
+  r = AI.siteFromAnswer("https://job.mynavi.jp/28/pc/search/corp1/outline.html", ["job.mynavi.jp"], K); assert.equal(r.site, ""); assert.match(r.why, /公式サイトではない/);
+  r = AI.siteFromAnswer("https://www.houjin.info/x", ["houjin.info"], K); assert.equal(r.site, "");
+  r = AI.siteFromAnswer("なし", G, K); assert.equal(r.site, ""); assert.match(r.why, /見つからない/);
+  //   額：読んだ量（検索の結果を読んだ分も）＋検索1回 0.014 USD × 回数（少なくとも1回）
+  const y = AI.searchYen({ promptTokenCount: 100, toolUsePromptTokenCount: 900, candidatesTokenCount: 20 }, 2, {});
+  assert.ok(Math.abs(y - (0.084 + 4.2)) < 1e-9, String(y));
+  assert.ok(Math.abs(AI.searchYen({ promptTokenCount: 0, candidatesTokenCount: 0 }, 0, {}) - 2.1) < 1e-9);
+  assert.match(AI.sitePrompt("株式会社ガンマ", "東京都"), /株式会社ガンマ」（東京都）/); assert.ok(!/未登録/.test(AI.sitePrompt("株式会社ガンマ", "（未登録）")));
+  //   探してよいか：合計の上限から AI の読みの分（100円）を引いた額・1晩の社数・SHOBO の月の残り
+  const c = AI.aiSizeCfg({});
+  assert.equal(c.search, true); assert.equal(c.searchNight, 800); assert.equal(c.searchKeep, 100); assert.equal(c.shoboKeep, 1000);
+  assert.equal(AI.searchGate(null, c, { yen: 100, resv: 0, snight: 0 }), "");
+  assert.equal(AI.searchGate(null, c, { yen: 2596, resv: 0, snight: 0 }).why, NS.CAP);
+  assert.ok(AI.searchGate(null, c, { yen: 0, resv: 0, snight: 800 }).why.startsWith(NS.NEXT));
+  assert.match(AI.searchGate({ spentJpy: 3996, limitJpy: 5000 }, c, { yen: 0, resv: 0, snight: 0 }).why, /SHOBO/);
+  assert.equal(AI.searchGate(null, AI.aiSizeCfg({ MCCALL_SIZE_AI_SEARCH: "0" }), { yen: 0, resv: 0, snight: 0 }).why, NS.NOSITE);
+  assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI_SEARCH_KEEP_JPY: "99999" }).searchKeep, 2700);
+});
+const searches = [];
+const SEARCH = {
+  "株式会社ガンマ": { text: "https://www.gamma.example.jp/", hosts: ["gamma.example.jp"] },
+  "株式会社タウ": { text: "https://tau-fake.example.jp/", hosts: ["other.example.jp"] },
+  "株式会社カイ": { text: "https://chi.example.jp/", hosts: ["chi.example.jp"] },
+  "株式会社ファイ": { text: "https://phi.example.jp/", hosts: ["phi.example.jp"] },
+};
+const search = async (prompt) => {
+  const name = (prompt.match(/会社「([^」]+)」/) || [])[1]; searches.push(name); const a = SEARCH[name] || { text: "なし", hosts: [] };
+  return { status: 200, text: a.text, chunks: a.hosts.map((h, i) => ({ web: { title: h, uri: `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${i}` } })),
+    queries: [`${name} 公式サイト`], um: { promptTokenCount: 120, toolUsePromptTokenCount: 800, candidatesTokenCount: 15 }, model: "試験" };
+};
+const resolved = []; const resolve = async (u) => { resolved.push(u); return ""; };
+Object.assign(PAGES, {
+  "https://www.gamma.example.jp/": html("株式会社ガンマ", "<p>株式会社ガンマ</p>", [["/company/", "会社概要"]]),
+  "https://www.gamma.example.jp/company/": html("会社概要", "<p>従業員数 70名</p>"),
+  "https://chi.example.jp/": html("株式会社カイ", "<p>株式会社カイ</p>", [["/company/", "会社概要"]]),
+  "https://chi.example.jp/company/": html("会社概要", "<p>従業員数 30名</p>"),
+  "https://phi.example.jp/": html("株式会社ファイ", "<p>株式会社ファイ</p>", [["/company/", "会社概要"]]),
+  "https://phi.example.jp/company/": html("会社概要", "<p>従業員数 40名</p>"),
+});
+const YEN1 = AI.searchYen({ promptTokenCount: 120, toolUsePromptTokenCount: 800, candidatesTokenCount: 15 }, 1);
+await t("C2 公式サイトが分からなかった会社を検索で選び直し、見つけたサイトを読んで入れる（額は数えに入る）", async () => {
+  process.env.MCCALL_SIZE_AI_SEARCH = "1";
+  const p = await AI.pickAi(50);
+  assert.deepEqual(p.map((x) => x.company), ["株式会社ガンマ"], JSON.stringify((await q(`SELECT company, ai FROM mc_size WHERE company = '株式会社メール'`)).rows));
+  const spent = [];
+  const r = await AI.aiSizeOne(p[0], { get, ask, search, resolve, searchBudget: () => "", searchSpend: (y) => spent.push(y) });
+  assert.equal(r.emp && r.emp.n, 70, JSON.stringify(r.ai)); assert.equal(r.ai.siteBy, "Gemini の Google 検索");
+  assert.equal(r.ai.search.site, "https://www.gamma.example.jp/"); assert.deepEqual(r.ai.search.q, ["株式会社ガンマ 公式サイト"]);
+  assert.equal(spent.length, 1); assert.ok(Math.abs(spent[0] - YEN1) < 1e-9);
+  await AI.saveAi(p[0], r);
+  const s = (await q(`SELECT emp, ai FROM mc_size WHERE ckey=$1`, [p[0].ckey])).rows[0];
+  assert.equal(s.emp, 70); assert.ok(Math.abs(s.ai.search.yen - YEN1) < 0.001);
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), [], "探した会社は選び直さない");
+  const st = await AI.sizeAiStats();
+  assert.equal(st.search.n, 1); assert.equal(st.search.found, 1); assert.equal(st.search.filled.emp, 1);
+  assert.ok(Math.abs(st.yen - (st.aiYen + st.search.yen)) < 0.11 && st.search.yen > 2, JSON.stringify(st.search));
+});
+await t("C3 根拠に無い URL は使わず「検索でも見つからない」・2度は探さない", async () => {
+  await lead(L1, "t1", "株式会社タウ");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  const p = await AI.pickAi(50);
+  assert.deepEqual(p.map((x) => x.company), ["株式会社タウ"]);
+  const before = gets.length;
+  const r = await AI.aiSizeOne(p[0], { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(r.ai.why.emp, NS.NF); assert.match(r.ai.search.why, /根拠に無い/); assert.equal(r.ai.search.site, "");
+  assert.equal(gets.length, before, "見つからなければページを読まない"); assert.ok(resolved.length >= 1, "根拠の転送の行き先も確かめる");
+  await AI.saveAi(p[0], r);
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), []);
+  //   前に探した結果を持っている会社（版を上げて見直したとき）は、もう探さない
+  const n0 = searches.length;
+  const r2 = await AI.aiSizeOne({ ...p[0], search: r.ai.search }, { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(searches.length, n0); assert.equal(r2.ai.why.emp, NS.NF); assert.equal(r2.ai.search.yen, r.ai.search.yen, "額の数えを持ち越す");
+});
+await t("C4 同じ段の中はアポ確率の高い順に選ぶ", async () => {
+  const f = await lead(L1, "f1", "株式会社ファイ"), c = await lead(L1, "x1", "株式会社カイ");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  await q(`UPDATE mc_call_leads SET apo_p = $2 WHERE id = $1`, [f, 0.1]); await q(`UPDATE mc_call_leads SET apo_p = $2 WHERE id = $1`, [c, 0.9]);
+  const p = await AI.pickAi(50);
+  assert.deepEqual(p.map((x) => x.company), ["株式会社カイ", "株式会社ファイ"]);
+  assert.equal(p[0].apo, 0.9);
+});
+await t("C5 1晩の検索の上限：残りは「次の夜に探す」になり、その夜は選び直さず、次の夜に選び直す", async () => {
+  const N = await import(pathToFileURL(path.join(ROOT, "server", "mcnight.js")).href);
+  const wait = async () => { for (let i = 0; i < 200 && AI._test.running() > 0; i++) await new Promise((r) => setTimeout(r, 50)); };
+  AI._test.deps({ get, ask, search, resolve }); process.env.MCCALL_SIZE = "1"; process.env.MCCALL_SIZE_AI_SEARCH_NIGHT = "1";
+  N._test.setNow("2027-01-07T13:00:00Z"); AI._test.reset();
+  const n0 = searches.length;
+  await AI.sizeAiPump(); await wait();
+  assert.equal(searches.length - n0, 1, JSON.stringify(searches.slice(n0)));
+  const rows = (await q(`SELECT company, emp, ai FROM mc_size WHERE company IN ('株式会社カイ','株式会社ファイ') ORDER BY company`)).rows;
+  const done = rows.find((r) => r.ai.search), wait1 = rows.find((r) => !r.ai.search);
+  assert.ok(done && wait1, JSON.stringify(rows.map((r) => [r.company, r.ai.why])));
+  assert.equal(done.company, "株式会社カイ", "アポ確率の高い会社を先に探す"); assert.equal(done.emp, 30);
+  assert.ok(String(wait1.ai.why.emp).startsWith(NS.NEXT), String(wait1.ai.why.emp));
+  //   同じ夜は選び直さない（見た時刻をこの夜の中にそろえる。試験は時刻を差し替えているため）
+  await q(`UPDATE mc_size SET ai = jsonb_set(ai, '{at}', to_jsonb('2027-01-07T13:30:00Z'::text)) WHERE company = $1`, [wait1.company]);
+  N._test.setNow("2027-01-07T14:00:00Z");
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), []);
+  //   次の夜は選び直して探す
+  N._test.setNow("2027-01-08T13:00:00Z"); AI._test.reset();
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), [wait1.company]);
+  await AI.sizeAiPump(); await wait();
+  assert.equal((await q(`SELECT emp FROM mc_size WHERE company = $1`, [wait1.company])).rows[0].emp, 40);
+  N._test.setNow(null); AI._test.deps(null); process.env.MCCALL_SIZE = "0"; delete process.env.MCCALL_SIZE_AI_SEARCH_NIGHT;
+});
+await t("C6 検索のあとで AI の読みが止まっても、探した結果と額は残り、次に選んだときも探し直さない", async () => {
+  await lead(L1, "o1", "株式会社オメガ");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  SEARCH["株式会社オメガ"] = { text: "https://omega.example.jp/", hosts: ["omega.example.jp"] };
+  PAGES["https://omega.example.jp/"] = html("株式会社オメガ", "<p>株式会社オメガ</p>", [["/company/", "会社概要"]]);
+  PAGES["https://omega.example.jp/company/"] = html("会社概要", "<p>従業員 構成 正社員 多数 120</p>");   // 正規表現では読めず、AI に聞く書き方
+  const p = (await AI.pickAi(50)).filter((x) => x.company === "株式会社オメガ");
+  assert.equal(p.length, 1);
+  const before = (await AI.sizeAiStats()).search;
+  const r = await AI.aiSizeOne(p[0], { get, ask: async () => ({ status: 429 }), search, resolve, searchBudget: () => "", onSearch: (sr) => AI.saveSearch(p[0], sr) });
+  assert.equal(r.skip, true); assert.match(r.stop, /今月の上限/);
+  const s = (await q(`SELECT ai FROM mc_size WHERE ckey=$1`, [p[0].ckey])).rows[0];
+  assert.equal(s.ai.search.site, "https://omega.example.jp/"); assert.equal(s.ai.v, 0);
+  const after = (await AI.sizeAiStats()).search;
+  assert.equal(after.n, before.n + 1); assert.ok(after.yen > before.yen + 2, "額は数えに残る");
+  const again = (await AI.pickAi(50)).filter((x) => x.company === "株式会社オメガ");
+  assert.equal(again.length, 1, "読み終わっていないので選び直す"); assert.equal(again[0].site, "https://omega.example.jp/"); assert.equal(again[0].siteBy, "Gemini の Google 検索");
+  const n0 = searches.length;
+  const r2 = await AI.aiSizeOne(again[0], { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(searches.length, n0, "探し直さない"); assert.equal(r2.ai.search.site, "https://omega.example.jp/"); assert.equal(r2.ai.called, true);
+  await AI.saveAi(again[0], r2);
+  assert.deepEqual((await AI.pickAi(50)).filter((x) => x.company === "株式会社オメガ"), [], "読み終わったら選び直さない");
 });
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);
