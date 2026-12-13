@@ -14060,7 +14060,13 @@ const UNI_MAX_AGE = 30 * 60 * 1000;   // 重複のまとめ・取り込み直し
 let _uniBusy = null;
 export async function mcBalesUniEnsure() {
   if (!pool) return null; await ensureMcBales(); await mcBalesFactsCheck();
-  const sig = (await pool.query(`SELECT COALESCE(string_agg(list_key || '@' || COALESCE(run_at::text,'') || '#' || COALESCE(count,0), '|' ORDER BY list_key), '') AS s FROM mochica_bales_lists WHERE status IS DISTINCT FROM 'running'`)).rows[0].s;
+  //   会社の番号で作るとき（段階2・フラグが新）は、夜の番号付けが終わった時刻も印に入れる（番号が変わったら作り直す）。旧のときの印は前と同じ
+  //   読み込みは、ここ（統合リード）だけで使うので、ここで（mccompanylink.js は何も読み込まないので輪にならない。2回目からは読み込み済みのものが返る）
+  const { companyReadMode, groupByCompany } = await import("./mccompanylink.js");
+  const coMode = companyReadMode() === "company";
+  const coAt = coMode ? ((await pool.query(`SELECT made_at FROM mc_rebuild_check WHERE id = 2`).catch(() => ({ rows: [] }))).rows[0] || {}).made_at : null;
+  const sig = (await pool.query(`SELECT COALESCE(string_agg(list_key || '@' || COALESCE(run_at::text,'') || '#' || COALESCE(count,0), '|' ORDER BY list_key), '') AS s FROM mochica_bales_lists WHERE status IS DISTINCT FROM 'running'`)).rows[0].s
+    + (coMode ? `|company@${coAt ? new Date(coAt).toISOString() : ""}` : "");
   const cur = (await pool.query(`SELECT sig, made_at, raw, uni FROM mochica_bales_uni_sig WHERE id=1`)).rows[0];
   if (cur && cur.sig === sig && Date.now() - new Date(cur.made_at).getTime() < UNI_MAX_AGE) return cur;
   //   取り込みが変わっていない（印が同じ）のに30分たっただけのときは、前の控えのまま返して待たせず、裏で作り直す（2026-12-01 福井さん「表示を0.5秒以内に」）
@@ -14068,17 +14074,28 @@ export async function mcBalesUniEnsure() {
   if (_uniBusy) return soft ? cur : _uniBusy;
   _uniBusy = (async () => {
     const main = await mcBalesMainKey(); const T = balesT();   // 会社名と電話だけ読めばよいので、細い写しがあればそちらで読む
+    //   会社の番号で作るときは、行の番号（段階1）から会社の番号（mc_company_row）を引く。細い写しには行の番号が無いので、元の表から番号だけ引く
+    const coJoin = !coMode ? "" : T === "mochica_bales_facts"
+      ? `LEFT JOIN mochica_bales_rows ri ON ri.list_key = r.list_key AND ri.row_key = r.row_key LEFT JOIN mc_company_row cr ON cr.row_id = ri.id`
+      : `LEFT JOIN mc_company_row cr ON cr.row_id = r.id`;
     // 残す行の順：主のリスト（Bales の全部）→ ほかの Bales → CSV・SF。同じ種類の中は新しい取り込みを先に
     const rows = (await pool.query(`SELECT r.list_key, r.row_key, COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co,
-        COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel
-      FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+        COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel${coMode ? ", cr.company_id::text AS cid" : ""}
+      FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at ${coJoin}
       WHERE l.status IS DISTINCT FROM 'running'
       ORDER BY (l.list_key = $1) DESC, (COALESCE(l.src,'') NOT IN ('csv','sf')) DESC, l.run_at DESC NULLS LAST, (r.dup_of IS NULL) DESC, r.seq`, [main])).rows;
-    // 会社名の鍵か電話のどちらかが同じなら同じ会社（つながったものは全部1つに）。先に出た行が残る
-    const par = rows.map((_, i) => i); const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
-    const seen = new Map();
-    rows.forEach((r, i) => { const ks = []; const ck = uniCkey(r.co); if (ck.length >= 2) ks.push("c" + ck); const t = uniTel(r.tel); if (t) ks.push("t" + t);
-      for (const k of ks) { if (!seen.has(k)) { seen.set(k, i); continue; } const a = find(seen.get(k)), b = find(i); if (a !== b) { if (a < b) par[b] = a; else par[a] = b; } } });
+    let find;
+    if (coMode) {
+      // 会社の番号ごとに1社（支店・グループ会社は分けたまま）。番号のまだ無い行は、今までどおり会社名の鍵か電話でつなぐ（mccompanylink.js）
+      const root = groupByCompany(rows.map((r) => ({ cid: r.cid, ck: uniCkey(r.co), tel: uniTel(r.tel) })));
+      find = (i) => root[i];
+    } else {
+      // 会社名の鍵か電話のどちらかが同じなら同じ会社（つながったものは全部1つに）。先に出た行が残る
+      const par = rows.map((_, i) => i); find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+      const seen = new Map();
+      rows.forEach((r, i) => { const ks = []; const ck = uniCkey(r.co); if (ck.length >= 2) ks.push("c" + ck); const t = uniTel(r.tel); if (t) ks.push("t" + t);
+        for (const k of ks) { if (!seen.has(k)) { seen.set(k, i); continue; } const a = find(seen.get(k)), b = find(i); if (a !== b) { if (a < b) par[b] = a; else par[a] = b; } } });
+    }
     const size = new Map(); rows.forEach((_, i) => { const g = find(i); size.set(g, (size.get(g) || 0) + 1); });
     const reps = rows.map((r, i) => [r, i]).filter(([, i]) => find(i) === i);
     const c = await pool.connect();

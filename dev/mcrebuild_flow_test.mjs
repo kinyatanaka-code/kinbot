@@ -117,14 +117,15 @@ await t("force で作る：結果が出る", async () => {
   const r = await until(async () => { const x = await call(A, "GET", "/api/mccall/rebuild-check"); return x.ready ? x : null; });
   assert.ok(r, "結果が出ませんでした"); res = r.result;
 });
-await t("新旧の会社の数：旧 4社（東京＋トウキョウ／甲／甲HD／A+B+C の鎖／孤立で5…）", async () => {
-  // 旧：{r1,r2} {r3} {r4} {r5,r6,r7} {r8} = 5。新：{r1,r2} {r3,r4} {r5} {r6} {r7} {r8} = 6
+await t("新旧の会社の数：旧 5社（東京＋トウキョウ／甲／甲HD／A+B+C の鎖／孤立）・新 7社", async () => {
+  // 旧：{r1,r2} {r3} {r4} {r5,r6,r7} {r8} = 5。新：{r1,r2} {r3} {r4} {r5} {r6} {r7} {r8} = 7
+  //   （2026-12-14 段階2の決まり：ドメインは会社名も同じときだけ同じ会社。甲製作所と甲ホールディングスは名前が違うので、まとめずに関係として残す）
   assert.equal(res.rows, 8);
-  assert.equal(res.old.companies, 5); assert.equal(res.new.companies, 6); assert.equal(res.diff, 1);
+  assert.equal(res.old.companies, 5); assert.equal(res.new.companies, 7); assert.equal(res.diff, 2);
 });
-await t("新しくつながった組（甲製作所と甲ホールディングス・ドメイン）／分かれた鎖／除外した電話", async () => {
-  assert.equal(res.newlyJoinedPairs, 1);
-  assert.deepEqual(res.top[0].via, ["会社URLのドメイン"]); assert.equal(res.top[0].domain, "kou.example.jp");
+await t("甲製作所と甲ホールディングスはつながず、ドメインの関係（グループ）として残る／分かれた鎖／除外した電話", async () => {
+  assert.equal(res.newlyJoinedPairs, 0);
+  assert.equal(res.relations.total, 1); assert.equal(res.relations.byKind["グループ"], 1);
   assert.equal(res.split.oldCompanies, 1);
   assert.equal(res.excludedKeys.byKind["電話"], 1);
 });
@@ -142,7 +143,7 @@ await t("管理者でない人の道具（mcApi）は断られる／管理者は
   const M = await import(pathToFileURL(path.join(ROOT, "server", "mcshobomcp.js")).href);
   assert.ok(M.SHOBO_TOOLS.some((x) => x.name === "mochicall_rebuild_check"));
   const r = await M.shoboMcpCall("mochicall_rebuild_check", {}, { user: A, isAdmin: true });
-  assert.equal(r.ready, true); assert.equal(r.result.new.companies, 6);
+  assert.equal(r.ready, true); assert.equal(r.result.new.companies, 7);
   await assert.rejects(() => M.shoboMcpCall("mochicall_rebuild_check", {}, { user: U }), /管理者/);
 });
 

@@ -33,10 +33,14 @@ t("新：2社だけが共有する電話は同じ会社（名前の揺れ）", (
   assert.equal(groupCompanies(rows, { rule: "new" }).groups, 1);
 });
 
-t("新：会社URLのドメイン・SFのリードIDでもつながる（旧ではつながらない）", () => {
-  const rows = [R("甲", "", "kou.co.jp"), R("甲ホールディングス", "", "kou.co.jp"), R("乙", "", "", "00Q000000000001"), R("乙商店", "", "", "00Q000000000001")];
-  assert.equal(groupCompanies(rows, { rule: "old" }).groups, 4);
-  assert.equal(groupCompanies(rows, { rule: "new" }).groups, 2);
+t("新（2026-12-14 決定）：ドメインは名前の芯も同じときだけつながる。SFのリードIDではつながらない", () => {
+  const rows = [R("株式会社甲山【本店】", "", "kouyama.co.jp"), R("甲山株式会社", "0311112222", "kouyama.co.jp"), R("甲山ホールディングス", "0311112222"),
+    R("乙川", "", "", "00Q000000000001"), R("乙川商店", "", "", "00Q000000000001")];
+  assert.equal(groupCompanies(rows, { rule: "old" }).groups, 4);   // 甲山【本店】／甲山＋ホールディングス（電話）／乙川／乙川商店
+  const g = groupCompanies(rows, { rule: "new" });
+  assert.equal(g.groups, 4);   // 甲山【本店】＋甲山（ドメイン・名前の芯が同じ）／ 甲山ホールディングス（親会社として関係に残る）／ 乙川 ／ 乙川商店
+  assert.equal(g.root[1], 0);
+  assert.equal(g.relations.length, 1); assert.equal(g.relations[0].kind, "parent");
 });
 
 t("新：グループ共通のドメイン（3社以上）は使わない", () => {
@@ -59,15 +63,17 @@ t("新：会社名の鍵が同じ行は、上限があってもまとまる", ()
   assert.equal(groupCompanies(rows, { rule: "new", cap: 2 }).groups, 1);
 });
 
-t("compareRules：新しくつながった組・分かれた会社・除外した鍵が出る", () => {
-  const rows = [R("甲", "0311112222", "kou.co.jp"), R("甲HD", "", "kou.co.jp"),
+t("compareRules：新しくつながった組・分かれた会社・除外した鍵・関係が出る", () => {
+  const rows = [R("株式会社甲山", "0311112222", "kouyama.co.jp"), R("甲山株式会社【採用】", "", "kouyama.co.jp"), R("甲山システムズ", "", "kouyama.co.jp".replace("kouyama", "kouyama-sys")),
     R("A社", "0120000001"), R("B社", "0120000001"), R("C社", "0120000001")];
   const c = compareRules(rows);
-  assert.equal(c.old.companies, 3); assert.equal(c.new.companies, 4); assert.equal(c.diff, 1);
-  assert.equal(c.newlyJoinedPairs, 1);
+  assert.equal(c.old.companies, 4); assert.equal(c.new.companies, 5); assert.equal(c.diff, 1);
+  assert.equal(c.newlyJoinedPairs, 1);   // 甲山と甲山【採用】が同じドメイン・同じ名前の芯でつながった
   assert.equal(c.top[0].via[0], "会社URLのドメイン");
   assert.equal(c.split.oldCompanies, 1);   // A・B・C の鎖が分かれた
+  assert.equal(c.split.top[0].parts, 3);
   assert.equal(c.excludedKeys.byKind["電話"], 1);
+  assert.equal(c.relations.total, 0);
 });
 
 t("memberConflicts：hold と handoff が別の人／同じ人／1社複数人", () => {

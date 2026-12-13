@@ -159,6 +159,14 @@
 /* BALES でできたことをMOCHICALL でも（2026-11-18）：情報の編集・トークスクリプト・一覧・レポート */
 .mcc-edit{height:26px;padding:0 8px;font-size:12px;vertical-align:middle;margin-left:6px;}
 .mcc-edit svg{width:14px;height:14px;}
+/* 関係のある会社（2026-12-14 段階2）：会社名のすぐ下に、押すと移れる小さなボタン（.mcc-edit と同じ高さ）。無い会社には出さない。長い名前は省いて title に全部 */
+.mcc-rel{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;}
+.mcc-rel-h{font-size:12px;font-weight:700;color:var(--c-muted);margin-right:4px;}
+.mcc-btn.mcc-rel-go{height:26px;padding:0 4px 0 8px;gap:4px;font-size:12px;max-width:100%;min-width:0;}
+.mcc-rel-go small{font-size:11px;font-weight:700;color:var(--c-muted);white-space:nowrap;}
+.mcc-rel-go b{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px;}
+.mcc-rel-go svg{width:14px;height:14px;}
+.mcc-rel-more{font-size:12px;color:var(--c-muted);}
 .mcc-contacts{display:grid;gap:4px;margin:8px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:12px;font-size:13px;}
 .mcc-contacts small{color:var(--c-muted);font-weight:700;margin:0 6px;}
 .mcc-contacts span{color:var(--c-muted);margin-left:6px;}

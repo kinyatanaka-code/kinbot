@@ -7,22 +7,60 @@
 //   会社の数がどう変わるかを、本番のデータで確かめる。変えてよいかは、この数字を見てオーナーが決める。
 //   あわせて「持ち越し（hold）と渡し（handoff）が別の人を指している会社」の数を出す（0なら「1社1人」で確定できる）。
 //
-// 新しい決まり：
-//   鍵は4種類：c＝会社名の鍵／t＝電話の下10けた／d＝会社 URL のドメイン／l＝SF のリード ID。
-//   ・t・d・l の鍵が3社以上（会社名の鍵が3種類以上）で共有されていたら、その鍵は使わない
+// 新しい決まり（2026-12-14 オーナー決定。段階0の数字を見て「実行」。会社の番号（server/mccompany.js）もこの決まりで作る）：
+//   鍵は3種類：c＝会社名の鍵／t＝電話の下10けた／d＝会社 URL のドメイン。SF のリード ID は使わない
+//     （段階0で、パパスと桔梗ヶ原病院・日野自動車の販売会社どうしなど、別の会社が同じリード ID でつながっていたため）。
+//   ・t・d の鍵が3社以上（会社名の鍵が3種類以上）で共有されていたら、その鍵は使わない
 //     （コールセンターの番号・グループ共通のドメインで、別々の会社が鎖のようにつながるのを防ぐため）。
-//   ・t・d・l でつなぐときは、つないだあとの社数（会社名の鍵の種類）が上限を超えるなら、つながない。
+//   ・ホームページの貸し場所・求人サイト・SNS などのドメイン（BLOCK_DOMAINS）は、2社だけの共有でも使わない（i-note.jp で中部ホームサービスと森永製菓がつながっていた）。
+//   ・支店・グループ会社・子会社は1社にまとめない（名前の形で見分ける。mcmodel_company.js の companyRelation）：
+//       電話でつながる2社が「支店」「親子」「グループ」なら、まとめずに関係として残す。
+//       ドメインは「会社名の芯も同じ」ときだけ同じ会社。それ以外でドメインが同じものは関係（グループなど）として残す。
+//   ・t・d でまとめるときは、まとめたあとの社数（会社名の鍵の種類）が上限を超えるなら、まとめない。
 //   ・会社名の鍵が同じなら、いつでも同じ会社（上限の対象外）。
 //
 // 重い計算（全行を読む）は夜の窓（21:00〜翌7:00）だけ始める。窓の外では前回の結果を返す（mochicall_sf_launch_trial と同じ作り）。
 import { dbPool, mcBalesMainKey } from "./db.js";
 import { inNight, nightKey, nightRefuse, onNightTick, regNightJob } from "./mcnight.js";
-import { companyKeyOf } from "./mcmodel_company.js";
+import { companyKeyOf, companyRelation } from "./mcmodel_company.js";
 import { phoneTail10 } from "./mcmodel_phone.js";
+import { resolveCompanyOwner, holdHandoffPrefer } from "./mcmodel_owner.js";
 
 const P = () => dbPool();
 export const DEFAULTS = { shareMax: 3, cap: 5 };
-const KIND_LABEL = { c: "会社名", t: "電話", d: "会社URLのドメイン", l: "SFのリードID" };
+const KIND_LABEL = { c: "会社名", t: "電話", d: "会社URLのドメイン" };
+// 関係の種類（DB の mc_company_rel.kind と同じ言葉）。branch・parent は向きがある（p＝本社・親会社、c＝支店・子会社）
+export const REL_LABEL = { branch: "支店", parent: "親会社・子会社", branch_sib: "同じ会社の支店どうし", group: "グループ" };
+const REL_PRI = { branch: 4, parent: 3, branch_sib: 2, group: 1 };
+// 3社以上で共有して使わない鍵でも、支店・親子の関係だけは拾う（日本赤十字社と各県支部が同じ電話）。社数がこれより多い鍵は見ない（組み合わせが増えすぎるため）
+const REL_SHARE_MAX = 200;
+
+// 会社を見分ける鍵に使わないドメイン（2026-12-14 オーナー決定）：ホームページの貸し場所・求人サイト・SNS・地図・口コミ。
+//   ここに書いたドメインと、その下のドメイン（tenshoku.mynavi.jp など）は、2社だけの共有でも使わない（会社ではなく場所の名前のため）。
+//   job.mynavi.jp は段階0で「3社以上の共有」として外れていたが、求人サイトなので明示しておく。足すときはここだけに書く
+export const BLOCK_DOMAINS = [
+  // 求人・就活
+  "mynavi.jp", "rikunabi.com", "en-japan.com", "en-gage.net", "doda.jp", "indeed.com", "townwork.net", "baitoru.com", "hellowork.mhlw.go.jp",
+  "wantedly.com", "green-japan.com", "type.jp", "bizreach.jp", "i-note.jp", "gakujo.ne.jp", "onecareer.jp", "offerbox.jp", "labbase.jp",
+  "syukatsu-kaigi.jp", "unistyleinc.com", "career-tasu.jp", "hatarako.net", "airwork.net", "jobcan.jp", "jobcan.ne.jp", "hrmos.co", "herp.cloud",
+  "talentio.com", "kyujinbox.com", "stanby.com", "jobtalk.jp", "openwork.jp", "vorkers.com", "en-hyouban.com", "careerconnection.jp", "re-katsu.jp",
+  "jobmedley.com", "job-medley.com", "kaigojob.com", "shigoto-in.jp", "jobhouse.jp", "an-pro.jp", "froma.com", "mynavi-agent.jp",
+  // ホームページの貸し場所・ブログ
+  "jimdo.com", "jimdofree.com", "jimdosite.com", "wixsite.com", "wix.com", "wordpress.com", "fc2.com", "ameblo.jp", "ameba.jp", "amebaownd.com",
+  "blogspot.com", "goo.ne.jp", "livedoor.jp", "livedoor.blog", "hatenablog.com", "hatenablog.jp", "note.com", "studio.site", "peraichi.com",
+  "crayonsite.net", "crayonsite.com", "weebly.com", "strikingly.com", "google.com", "business.site", "square.site", "shopinfo.jp", "thebase.in",
+  "base.shop", "stores.jp", "coocan.jp", "sakura.ne.jp", "xsrv.jp", "lolipop.jp", "main.jp", "chicappa.jp", "heteml.jp", "ocn.ne.jp", "nifty.com",
+  "biglobe.ne.jp", "so-net.ne.jp", "plala.or.jp", "dion.ne.jp", "eonet.ne.jp", "yahoo.co.jp", "geocities.jp", "web.fc2.com",
+  // SNS・地図・口コミ・会社の名簿
+  "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "line.me", "tiktok.com", "linkedin.com", "goo.gl", "bit.ly",
+  "tabelog.com", "hotpepper.jp", "ekiten.jp", "itp.ne.jp", "mapion.co.jp", "navitime.co.jp", "baseconnect.in", "salesnow.jp", "houjin.info",
+];
+const BLOCK_SET = new Set(BLOCK_DOMAINS);
+/** 除外リストのドメインか（そのドメインそのものか、その下のドメイン） */
+export function blockedDomain(h) {
+  const s = String(h || ""); if (!s) return false;
+  for (let i = -1; ; ) { if (BLOCK_SET.has(s.slice(i + 1))) return true; i = s.indexOf(".", i + 1); if (i < 0) return false; }
+}
 
 /** 会社 URL からドメインだけを取り出す（www や http:// を落とす。読めなければ空） */
 export function urlHost(v) {
@@ -34,9 +72,10 @@ export function urlHost(v) {
 }
 
 /**
- * 行を会社にまとめる。rows＝[{ ck（会社名の鍵）, tel（下10けた）, dom（ドメイン）, lid（SF リード ID） }]。残す行を先に並べておく（先の行が代表になる）。
+ * 行を会社にまとめる。rows＝[{ co（会社名）, ck（会社名の鍵）, tel（下10けた）, dom（ドメイン） }]。残す行を先に並べておく（先の行が代表になる）。
  * rule="old"：会社名の鍵か電話が同じなら同じ会社（今の統合と同じ。除外も上限も無い）。
  * rule="new"：上の新しい決まり。base に old の find を渡すと、old では別だったものが新しくつながった組を events に集める。
+ * 返り値の relations＝まとめずに関係として残した会社の組 [{ p, c, kind, via, hint }]（p・c は各会社の代表の行の位置。branch・parent は p が本社・親会社）
  */
 export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMax, cap = DEFAULTS.cap, base = null } = {}) {
   const n = rows.length, par = new Int32Array(n);
@@ -45,12 +84,15 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   const isNew = rule === "new";
   // 会社名が読めない行は、その行1つで1社として数える（電話だけで共有された鍵を、除外・上限で慎重に扱うため）
   const tok = rows.map((r, i) => (r.ck && r.ck.length >= 2 ? r.ck : `#${i}`));
-  const keysOf = (r) => {
+  const blocked = new Map();   // 除外リストに当たったドメイン → 会社名の鍵の集まり（数えて見せるだけ）
+  const keysOf = (r, i) => {
     const ks = [];
     if (r.ck && r.ck.length >= 2) ks.push(["c", r.ck]);
     if (r.tel) ks.push(["t", r.tel]);
-    if (isNew && r.dom) ks.push(["d", r.dom]);
-    if (isNew && r.lid) ks.push(["l", r.lid]);
+    if (isNew && r.dom) {
+      if (!blockedDomain(r.dom)) ks.push(["d", r.dom]);
+      else { let s = blocked.get(r.dom); if (!s) blocked.set(r.dom, s = new Set()); s.add(tok[i]); }
+    }
     return ks;
   };
   const allKeys = rows.map(keysOf);
@@ -67,7 +109,7 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
   const join = (a, b) => { if (a > b) [a, b] = [b, a]; const A = sets[a], B = sets[b]; const big = A.size >= B.size ? A : B, small = big === A ? B : A; for (const t of small) big.add(t); sets[a] = big; sets[b] = null; par[b] = a; };
   const mergedSize = (a, b) => { const A = sets[a], B = sets[b]; const [big, small] = A.size >= B.size ? [A, B] : [B, A]; let n2 = big.size; for (const t of small) if (!big.has(t)) n2++; return n2; };
 
-  const seen = new Map(), events = new Map(), capEx = []; let capped = 0;
+  const seen = new Map(), events = new Map(), capEx = [], rels = []; let capped = 0;
   for (let i = 0; i < n; i++) {
     for (const [k, v] of allKeys[i]) {
       const id = k + v;
@@ -75,7 +117,19 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
       if (excluded.has(id)) continue;
       const j = seen.get(id), a = find(j), b = find(i);
       if (a === b) continue;
-      if (isNew && k !== "c" && mergedSize(a, b) > cap) { capped++; if (capEx.length < 5) capEx.push({ a: j, b: i, kind: k }); continue; }
+      if (isNew && k !== "c") {
+        // 名前の形で、同じ会社か・支店や親子やグループかを見分ける（j が先の行＝a 側）
+        const rel = companyRelation(rows[j].co, rows[i].co);
+        if (k === "d") {
+          // ドメインは「会社名の芯も同じ」ときだけ同じ会社。名前が読めない行はつながない。ほかは関係（名前が無関係ならグループ）として残す
+          if (rel.unknown) continue;
+          if (rel.kind !== "same") { rels.push({ x: j, y: i, kind: rel.kind || "group", top: rel.top, via: k, hint: v }); continue; }
+        } else if (rel.kind && rel.kind !== "same") {
+          // 電話：支店・親子・グループと分かる2社はまとめない（名前が無関係・読めないときは、今までどおり同じ会社）
+          rels.push({ x: j, y: i, kind: rel.kind, top: rel.top, via: k, hint: "" }); continue;
+        }
+        if (mergedSize(a, b) > cap) { capped++; if (capEx.length < 5) capEx.push({ a: j, b: i, kind: k }); continue; }
+      }
       if (base && k !== "c") {
         const x = base(j), y = base(i);
         if (x !== y) { const ek = x < y ? `${x}-${y}` : `${y}-${x}`; let e = events.get(ek); if (!e) events.set(ek, e = { a: Math.min(x, y), b: Math.max(x, y), kinds: new Set(), hint: "" }); e.kinds.add(k); if (k === "d" && !e.hint) e.hint = v; }
@@ -83,9 +137,32 @@ export function groupCompanies(rows, { rule = "new", shareMax = DEFAULTS.shareMa
       join(a, b);
     }
   }
+  // 3社以上で共有して使わなかった鍵からも、支店・親子の関係だけは拾う（グループ・支店どうしは数が増えすぎて役に立たないので拾わない）
+  if (isNew && excluded.size) {
+    const reps = new Map();   // 鍵 → 会社名の鍵ごとに最初の行
+    allKeys.forEach((ks, i) => { for (const [k, v] of ks) { const id = k + v; if (k === "c" || !excluded.has(id)) continue; let m = reps.get(id); if (!m) reps.set(id, m = new Map()); if (m.size <= REL_SHARE_MAX && !m.has(tok[i])) m.set(tok[i], i); } });
+    for (const [id, m] of reps) {
+      if (m.size > REL_SHARE_MAX) continue;
+      const list = [...m.values()];
+      for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+        const rel = companyRelation(rows[list[x]].co, rows[list[y]].co);
+        if (rel.kind === "branch" || rel.kind === "parent") rels.push({ x: list[x], y: list[y], kind: rel.kind, top: rel.top, via: id[0], hint: id[0] === "d" ? id.slice(1) : "" });
+      }
+    }
+  }
   const root = Array.from({ length: n }, (_, i) => find(i));
   let groups = 0; for (let i = 0; i < n; i++) if (root[i] === i) groups++;
-  return { n, groups, root, find, excluded: exInfo, capped, capExamples: capEx, events };
+  // 関係を会社（代表の行）どうしの組にそろえる。同じ組は強い種類を残す（支店 ＞ 親子 ＞ 支店どうし ＞ グループ）。まとまった会社の中の組は捨てる
+  const relMap = new Map();
+  for (const e of rels) {
+    const rx = root[e.x], ry = root[e.y]; if (rx === ry) continue;
+    const directed = e.kind === "branch" || e.kind === "parent";
+    const [p, c] = directed ? (e.top === "a" ? [rx, ry] : [ry, rx]) : (rx < ry ? [rx, ry] : [ry, rx]);
+    const key = rx < ry ? `${rx}-${ry}` : `${ry}-${rx}`, cur = relMap.get(key);
+    if (!cur || REL_PRI[e.kind] > REL_PRI[cur.kind]) relMap.set(key, { p, c, kind: e.kind, via: e.via, hint: e.hint || "" });
+  }
+  const blockedInfo = [...blocked].map(([d, s]) => ({ domain: d, companies: s.size })).sort((x, y) => y.companies - x.companies);
+  return { n, groups, root, find, excluded: exInfo, capped, capExamples: capEx, events, relations: [...relMap.values()], blocked: blockedInfo };
 }
 
 /** 新旧のまとめ方を比べる：件数・新しくつながった組の上位・分かれた古い会社・除外した鍵・上限で止めた数 */
@@ -102,34 +179,55 @@ export function compareRules(rows, opt = {}) {
   // 古いまとめでは1社だったのに、新しい決まりでは分かれたもの（除外した鍵・上限でつながらなくなった）
   const split = new Map();
   for (let i = 0; i < old.n; i++) { const o = old.root[i]; let s = split.get(o); if (!s) split.set(o, s = new Set()); s.add(nu.root[i]); }
-  let splitGroups = 0, splitExtra = 0; for (const s of split.values()) if (s.size > 1) { splitGroups++; splitExtra += s.size - 1; }
-  const byKind = { t: 0, d: 0, l: 0 }; for (const e of nu.excluded) byKind[e.kind]++;
+  let splitGroups = 0, splitExtra = 0; const splitTop = [];
+  for (const [o, s] of split) if (s.size > 1) { splitGroups++; splitExtra += s.size - 1; splitTop.push({ o, s }); }
+  //   分かれた会社の上位（行の多い順）：旧で1社だったものが、新でどの会社に分かれたか（支店・グループを分けた・除外した鍵でつながらなくなった）
+  const splitEx = splitTop.sort((x, y) => (oldSize.get(y.o) || 0) - (oldSize.get(x.o) || 0)).slice(0, top)
+    .map(({ o, s }) => ({ company: name(o), rows: oldSize.get(o) || 0, parts: s.size, into: [...s].slice(0, 4).map(name) }));
+  const byKind = { t: 0, d: 0 }; for (const e of nu.excluded) byKind[e.kind]++;
   const exTop = nu.excluded.sort((x, y) => y.companies - x.companies).slice(0, 10).map((e) => ({ kind: KIND_LABEL[e.kind], companies: e.companies, domain: e.kind === "d" ? e.v : undefined, examples: e.first.map(name) }));
+  // 関係として残した組（まとめなかった支店・親子・グループ）：種類ごとの数と、行の多い順の例
+  const newSize = new Map(); for (let i = 0; i < nu.n; i++) newSize.set(nu.root[i], (newSize.get(nu.root[i]) || 0) + 1);
+  const relByKind = {}; for (const r of nu.relations) { const k = REL_LABEL[r.kind]; relByKind[k] = (relByKind[k] || 0) + 1; }
+  const relTop = [...nu.relations].map((r) => ({ ...r, rows: (newSize.get(r.p) || 0) + (newSize.get(r.c) || 0) })).sort((x, y) => y.rows - x.rows).slice(0, top)
+    .map((r) => ({ kind: REL_LABEL[r.kind], top: name(r.p), other: name(r.c), via: KIND_LABEL[r.via], domain: r.hint || undefined, rows: r.rows }));
   return {
-    rows: rows.length, params: { shareMax, cap, keys: Object.values(KIND_LABEL) },
+    rows: rows.length, params: { shareMax, cap, keys: Object.values(KIND_LABEL), blockDomains: BLOCK_DOMAINS.length },
     old: { companies: old.groups }, new: { companies: nu.groups }, diff: nu.groups - old.groups,
     newlyJoinedPairs: nu.events.size, top: pairs,
-    split: { oldCompanies: splitGroups, extraCompanies: splitExtra },
-    excludedKeys: { total: nu.excluded.length, byKind: { 電話: byKind.t, 会社URLのドメイン: byKind.d, SFのリードID: byKind.l }, top: exTop },
+    split: { oldCompanies: splitGroups, extraCompanies: splitExtra, top: splitEx },
+    excludedKeys: { total: nu.excluded.length + nu.blocked.length, byKind: { 電話: byKind.t, 会社URLのドメイン: byKind.d, 除外リストのドメイン: nu.blocked.length }, top: exTop,
+      blockedTop: nu.blocked.slice(0, 10) },
+    relations: { total: nu.relations.length, byKind: relByKind, top: relTop },
     capped: { count: nu.capped, examples: nu.capExamples.map((e) => ({ companyA: name(e.a), companyB: name(e.b), via: KIND_LABEL[e.kind] })) },
     _old: old, _new: nu,
   };
 }
 
-/** 持ち越し（hold）と渡し（handoff）が別の人を指している会社を数える。groupRoot[i]＝i 行目の会社の代表。各記録は { i, member } */
-export function memberConflicts(groupRoot, holds, handoffs, nameOf = () => "") {
+/**
+ * 持ち越し（hold）と渡し（handoff）が別の人を指している会社を数える。groupRoot[i]＝i 行目の会社の代表。各記録は { i, member, at }。
+ * 食い違う会社の担当は mcmodel_owner.js の resolveCompanyOwner（1か所の決め。既定は handoff）で決め、担当にしなかった人は履歴として数える
+ */
+export function memberConflicts(groupRoot, holds, handoffs, nameOf = () => "", prefer = holdHandoffPrefer()) {
   const by = new Map();
   const norm = (m) => String(m ?? "").normalize("NFKC").trim();
-  const put = (arr, f) => { for (const x of arr) { const m = norm(x.member); if (!m || x.i == null) continue; const g = groupRoot[x.i]; let e = by.get(g); if (!e) by.set(g, e = { hold: new Set(), hand: new Set(), i: x.i }); e[f].add(m); } };
+  const put = (arr, f) => { for (const x of arr) { const m = norm(x.member); if (!m || x.i == null) continue; const g = groupRoot[x.i]; let e = by.get(g); if (!e) by.set(g, e = { hold: new Set(), hand: new Set(), hr: [], dr: [], i: x.i }); e[f].add(m); (f === "hold" ? e.hr : e.dr).push({ member: m, at: x.at }); } };
   put(holds, "hold"); put(handoffs, "hand");
-  let withHold = 0, withHand = 0, conflict = 0, holdMulti = 0, handMulti = 0, anyMulti = 0; const samples = [];
+  let withHold = 0, withHand = 0, conflict = 0, holdMulti = 0, handMulti = 0, anyMulti = 0, toHandoff = 0, toHold = 0, kept = 0; const samples = [];
   for (const [, e] of by) {
     if (e.hold.size) withHold++; if (e.hand.size) withHand++;
     if (e.hold.size > 1) holdMulti++; if (e.hand.size > 1) handMulti++;
     if (new Set([...e.hold, ...e.hand]).size > 1) anyMulti++;
-    if (e.hold.size && e.hand.size && ([...e.hold].some((m) => !e.hand.has(m)) || [...e.hand].some((m) => !e.hold.has(m)))) { conflict++; if (samples.length < 10) samples.push({ company: nameOf(e.i), hold: [...e.hold], handoff: [...e.hand] }); }
+    if (e.hold.size && e.hand.size && ([...e.hold].some((m) => !e.hand.has(m)) || [...e.hand].some((m) => !e.hold.has(m)))) {
+      conflict++;
+      const o = resolveCompanyOwner({ holds: e.hr, handoffs: e.dr, prefer });
+      if (o.from === "handoff") toHandoff++; else if (o.from === "hold") toHold++;
+      if (o.history.length) kept++;
+      if (samples.length < 10) samples.push({ company: nameOf(e.i), hold: [...e.hold], handoff: [...e.hand], owner: o.owner, history: o.history });
+    }
   }
-  return { companiesWithHold: withHold, companiesWithHandoff: withHand, holdVsHandoffDiffer: conflict, holdManyPeople: holdMulti, handoffManyPeople: handMulti, anyManyPeople: anyMulti, samples };
+  return { companiesWithHold: withHold, companiesWithHandoff: withHand, holdVsHandoffDiffer: conflict, holdManyPeople: holdMulti, handoffManyPeople: handMulti, anyManyPeople: anyMulti,
+    resolved: { prefer, ownerFromHandoff: toHandoff, ownerFromHold: toHold, historyKept: kept }, samples };
 }
 
 // ---- DB から読む ----
@@ -137,25 +235,28 @@ const TBL = "mc_rebuild_check";
 async function ensureTable() {
   await P().query(`CREATE TABLE IF NOT EXISTS ${TBL} (id INT PRIMARY KEY, result JSONB, made_at TIMESTAMPTZ DEFAULT now())`);
 }
-async function loadRows() {
+/**
+ * 会社のまとめに使う行を読む（いま有効な取り込みの行だけ）。withId なら行の番号（段階1の mochica_bales_rows.id）も読む。
+ * 元の表で読む：細い写し（mochica_bales_facts）は項目を絞っていて、会社URL を持たないため。夜の窓だけの重い読みなので、元の表でよい
+ */
+export async function loadRows({ withId = false } = {}) {
   const main = await mcBalesMainKey().catch(() => "");
-  // 元の表で読む：細い写し（mochica_bales_facts）は項目を絞っていて、会社URL・SF のリード ID を持たないため。夜の窓だけの重い読みなので、元の表でよい
   const T = "mochica_bales_rows";
   // 並べ方は統合の控え（mcBalesUniEnsure）と同じ：主のリスト → ほかの Bales → CSV・SF。同じ種類の中は新しい取り込みを先に
-  const rs = (await P().query(`SELECT r.list_key, r.row_key, COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co,
+  const rs = (await P().query(`SELECT r.list_key, r.row_key, ${withId ? "r.id," : ""} COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co,
       COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel,
-      COALESCE(r.data->>'companyUrl', r.data->>'company_url', '') AS url,
-      left(COALESCE(NULLIF(r.sf->'lead'->>'id',''), r.data->>'システム管理情報：Salesforce：リードID', ''), 15) AS lid
+      COALESCE(r.data->>'companyUrl', r.data->>'company_url', '') AS url
     FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
     WHERE l.status IS DISTINCT FROM 'running'
     ORDER BY (l.list_key = $1) DESC, (COALESCE(l.src,'') NOT IN ('csv','sf')) DESC, l.run_at DESC NULLS LAST, (r.dup_of IS NULL) DESC, r.seq`, [main])).rows;
-  return rs.map((r) => ({ lk: r.list_key, rk: r.row_key, co: r.co, ck: companyKeyOf(r.co), tel: phoneTail10(r.tel), dom: urlHost(r.url), lid: /^00Q/.test(r.lid) ? r.lid : "" }));
+  return rs.map((r) => ({ lk: r.list_key, rk: r.row_key, ...(withId ? { id: r.id == null ? null : String(r.id) } : {}), co: r.co, ck: companyKeyOf(r.co), tel: phoneTail10(r.tel), dom: urlHost(r.url) }));
 }
-async function loadMembers(idx) {
+/** 持ち越し（hold）と渡し（handoff）の記録を、行の位置（idx：「リストの鍵\0行の鍵」→ 位置）に結んで読む */
+export async function loadMembers(idx) {
   const out = { holds: [], handoffs: [], lost: 0 };
   for (const [tbl, f] of [["mochica_bales_hold", "holds"], ["mochica_bales_handoff", "handoffs"]]) {
-    let rs = []; try { rs = (await P().query(`SELECT list_key, row_key, member FROM ${tbl}`)).rows; } catch { continue; }
-    for (const r of rs) { const i = idx.get(`${r.list_key}\u0000${r.row_key}`); if (i == null) out.lost++; else out[f].push({ i, member: r.member }); }
+    let rs = []; try { rs = (await P().query(`SELECT list_key, row_key, member, added_at FROM ${tbl}`)).rows; } catch { continue; }
+    for (const r of rs) { const i = idx.get(`${r.list_key}\u0000${r.row_key}`); if (i == null) out.lost++; else out[f].push({ i, member: r.member, at: r.added_at }); }
   }
   return out;
 }

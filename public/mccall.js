@@ -35,6 +35,7 @@
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+    next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
     move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13"/><path d="M14 4.5L17.5 8 14 11.5"/><path d="M20 16H7"/><path d="M10 12.5L6.5 16 10 19.5"/></svg>',
@@ -468,6 +469,13 @@
       S.queue = S.queue.filter((x) => x.id !== id);
       await open(id);
     }
+    // 関係のある会社（左の列のリンク）から移る（2026-12-14 段階2）：探す欄と同じ道で、その会社の名前で探す。
+    //   開けるリードならそのまま開き、開けないとき（ほかの人のリードなど）は探した結果を出して、移行申請を選べるようにする
+    S.findGo = async (name, leadId) => {
+      clearTimeout(tmr); q.value = String(name || "").slice(0, 60); await search();
+      const hit = last.find((r) => r.id === leadId);
+      if (hit && hit.open) await pick(leadId); else q.focus();
+    };
     q.addEventListener("input", () => { clearTimeout(tmr); tmr = setTimeout(search, 300); });
     q.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { hide(); q.value = ""; q.blur(); }
@@ -848,6 +856,12 @@
     const m = d.mynavi && d.mynavi.status === "listed" ? d.mynavi : null;
     return { sfv, lost: opps.map((o) => o.lost).filter(Boolean), r, m };
   }
+  // 関係のある会社（親会社・子会社・本社・支店・グループ。段階2の会社の番号から。2026-12-14 福井さん）。
+  //   会社名のすぐ下に、押すとその会社へ移れる小さなボタンを並べる。サーバーは移れる会社（MOCHICALL にリードがある会社）だけを返す。無ければ何も出さない
+  function relHtml(d) {
+    const r = d && d.rel; if (!r || !Array.isArray(r.items) || !r.items.length) return "";
+    return `<div class="mcc-rel"><span class="mcc-rel-h">関係のある会社</span>${r.items.map((x) => `<button type="button" class="mcc-btn mcc-rel-go" data-rel="${+x.lead_id}" data-rel-name="${esc(x.company)}" title="${esc(x.label)}：${esc(x.company)} に移る"><small>${esc(x.label)}</small><b>${esc(x.company)}</b>${ICO.next}</button>`).join("")}${r.more ? `<span class="mcc-rel-more">ほか ${+r.more}社</span>` : ""}</div>`;
+  }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
     const sf = d.sf && d.sf.lead ? d.sf.lead : null; const sum = d.sf && d.sf.sum;
@@ -879,6 +893,7 @@
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
       <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
+      ${relHtml(d)}
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
@@ -898,6 +913,7 @@
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
+    $("mccLeft").querySelectorAll("[data-rel]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (S.findGo) S.findGo(b.dataset.relName, +b.dataset.rel); }));
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
     const fc = $("mccFacts"); if (fc) fc.addEventListener("toggle", () => ls.set("mcc_facts_open", fc.open ? "1" : "0"));
