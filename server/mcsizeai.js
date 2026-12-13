@@ -34,6 +34,9 @@ export const aiSizeCfg = (env = process.env) => ({
 const MAX_MS = 150e3;          // 1社にかける時間の上限（ページの間あけ待ちも入る）
 const MARGIN_JPY = 1;          // 1回の AI でかかる額の多めの見込み（上限の手前で止めるため）
 const EX_CHARS = 2000;         // AI に渡す抜粋の合計の文字数（1社 約0.2円に収めるため）
+//   読み方の版。上げると、前の版で AI に聞かなかった会社（サイトが分からない など）を30日を待たずに見直す（AI に聞いた会社は聞き直さない）
+//   2：公式サイトを Bales の行の URL・会社のメールのドメインからも探す（2026-12-14）
+export const AI_V = 2;
 
 // ───── 文字の扱い（DB を使わない。dev/mcsizeai_test.mjs で試す） ─────
 const nk = (s) => String(s ?? "").normalize("NFKC");
@@ -53,6 +56,18 @@ const RECRUIT_LINK = /(採用|リクルート|recruit|career|新卒|募集要項
 const EMP_KW = /従業員|社員数|職員数|従業者数|スタッフ数|正社員|総人員/g;
 const HIRE_KW = /採用予定|募集人数|採用人数|採用実績|採用数|募集予定|入社実績|採用者数|名採用|名募集|名程度採用/g;
 
+// 会社のメールのドメイン → 公式サイトのトップ（info@abc.co.jp → https://abc.co.jp/）。フリーメール・携帯・プロバイダのメールは使わない。
+//   webKey（mccall.js）は、うちのドメイン・よくあるサービスのドメインを外す。別の会社のサイトだったときは、読むときに社名が無いので弾かれる
+const FREE_MAIL = /^(gmail\.com|googlemail\.com|yahoo\.co\.jp|ymail\.ne\.jp|icloud\.com|me\.com|mac\.com|hotmail\.(com|co\.jp)|outlook\.(com|jp)|live\.(com|jp)|msn\.com|aol\.com|nifty\.com|biglobe\.ne\.jp|ocn\.ne\.jp|so-net\.ne\.jp|docomo\.ne\.jp|ezweb\.ne\.jp|au\.com|softbank\.ne\.jp|i\.softbank\.jp|ybb\.ne\.jp|excite\.co\.jp|zoho\.com|proton\.me|protonmail\.com|plala\.or\.jp|dion\.ne\.jp|odn\.ne\.jp|infoseek\.jp|mail\.goo\.ne\.jp|.*\.(ne\.jp|or\.jp))$/i;
+export function mailSite(values, webKey) {
+  for (const v of values) {
+    const m = String(v || "").trim().toLowerCase().match(/^[^\s@<>]+@([a-z0-9.-]+\.[a-z]{2,})$/);
+    if (!m || FREE_MAIL.test(m[1])) continue;
+    const h = webKey ? webKey(m[1]) : m[1];
+    if (h) return `https://${h}/`;
+  }
+  return "";
+}
 // 公式サイトを読む（トップ → 会社概要2枚まで／採用ページ → 募集要項1枚。合わせて5枚まで）。トップは人数を読まない（お知らせの数を拾うため）
 export async function readPages(t, need, { get = politeGet, signal } = {}) {
   const pages = []; let tries = 0, top = null;
@@ -190,9 +205,9 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
   const need = { emp: !!t.needEmp, hires: !!t.needHires };
   const at = new Date().toISOString();
   const whyAll = (w) => Object.fromEntries(Object.keys(need).filter((k) => need[k]).map((k) => [k, w]));
-  if (!t.site && !(need.hires && t.recruitUrl)) return { ai: { at, v: 1, called: false, need, why: whyAll("公式サイトが分からない（読む材料が無い）") } };
+  if (!t.site && !(need.hires && t.recruitUrl)) return { ai: { at, v: AI_V, called: false, need, why: whyAll("公式サイトが分からない（読む材料が無い）") } };
   const { pages } = await readPages(t, need, { get, signal });
-  const ai = { at, v: 1, called: false, need, pages: pages.map((p) => p.url).slice(0, 6), why: {} };
+  const ai = { at, v: AI_V, called: false, need, siteBy: t.siteBy || "", pages: pages.map((p) => p.url).slice(0, 6), why: {} };
   if (!pages.length) return { ai: { ...ai, why: whyAll("公式サイトを読めなかった（つながらない・robots.txt で断られた）") } };
   const k = nameKey(t.company);
   if (k.length < 2 || !pages.some((p) => nameKey(p.text.slice(0, 30000)).includes(k))) return { ai: { ...ai, why: whyAll("ページに社名が無い（別の会社のサイトかもしれない）") } };
@@ -251,25 +266,34 @@ export async function pickAi(n = 300) {
   const has = async (tb) => !!(await P().query(`SELECT to_regclass($1) IS NOT NULL AS ok`, [tb])).rows[0].ok;
   const wsite = (await has("mc_cut_web")) ? `(SELECT w.data->>'site' FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey')` : `NULL::text`;
   const rurl = (await has("mc_intent_snap")) ? `(SELECT i.url FROM mc_intent_snap i WHERE i.ckey = c.seg->>'ckey' AND COALESCE(i.fp,'') <> '')` : `NULL::text`;
+  const { rowOfLead } = await import("./mcrowlink.js");
+  //   元データ（data）は丸ごと運ばず、URL・メールらしい値（「.」を含む短い値）だけを抜く（mcintent.js の巡回と同じ）。Bales から来たリードは Bales の行の値も見る
+  const urlish = (x) => `(SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each_text(CASE WHEN jsonb_typeof(${x}) = 'object' THEN ${x} ELSE '{}'::jsonb END) e WHERE e.value ~ '[.]' AND length(e.value) < 300)`;
   const cl = await P().connect();
   try {
     await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '180s'");
     //   選ぶのは n 社だけ（リストの元データ data を全社ぶん Node に運ばないため）
     //   mc_size にもう値がある項目は聞かない（切り口が元の行の読めない値を先に見て未確認になっている会社。AI に聞いても入れないので額のむだになる）
     const r = await cl.query(`SELECT * FROM (SELECT DISTINCT ON (k) * FROM (
-        SELECT c.seg->>'ckey' AS k, c.company, c.info, c.data, c.research->>'site' AS rsite, c.research->'sources' AS sources, ${wsite} AS wsite, ${rurl} AS rurl,
+        SELECT c.seg->>'ckey' AS k, c.company, c.info, ${urlish("c.data")} AS data,
+          CASE WHEN c.src = 'bales' THEN (SELECT ${urlish("b.data")} FROM mochica_bales_rows b WHERE ${rowOfLead("c", "b")} LIMIT 1) END AS bdata, c.research->>'site' AS rsite, c.research->'sources' AS sources, ${wsite} AS wsite, ${rurl} AS rurl,
           ((${C.get("emp")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s2 WHERE s2.ckey = c.seg->>'ckey' AND s2.emp IS NOT NULL)) AS need_emp,
           ((${C.get("hires")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s3 WHERE s3.ckey = c.seg->>'ckey' AND s3.hires IS NOT NULL)) AS need_hires,
           CASE WHEN (${WHO}) IS NOT NULL THEN 0 WHEN c.list_id = 7 THEN 1 ELSE 2 END AS pri, c.id
         FROM mc_call_leads c
         WHERE ${[...BASE, callableSql()].join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
           AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND s.ai IS NOT NULL
-            AND (s.ai->>'called' = 'true' OR (s.ai->>'at')::timestamptz > now() - interval '30 days'))) x
+            AND (s.ai->>'called' = 'true' OR ((s.ai->>'at')::timestamptz > now() - interval '30 days' AND COALESCE((s.ai->>'v')::int, 0) >= ${AI_V})))) x
       WHERE need_emp OR need_hires ORDER BY k, pri, id) y ORDER BY pri, id LIMIT $2`, [ids, n]);
     await cl.query("COMMIT");
-    return r.rows.sort((a, b) => a.pri - b.pri || a.id - b.id).slice(0, n).map((x) => ({
-      ckey: x.k, company: x.company, pri: x.pri, needEmp: !!x.need_emp, needHires: !!x.need_hires, recruitUrl: x.rurl || "",
-      site: siteOfLead({ info: x.info || {}, rsite: x.rsite, data: x.data || {}, sources: [...(Array.isArray(x.sources) ? x.sources : []), x.wsite].filter(Boolean) }) }));
+    const { webKey } = await import("./mccall.js");
+    return r.rows.sort((a, b) => a.pri - b.pri || a.id - b.id).slice(0, n).map((x) => {
+      const sources = [...(Array.isArray(x.sources) ? x.sources : []), x.wsite].filter(Boolean);
+      let site = siteOfLead({ info: x.info || {}, rsite: x.rsite, data: x.data || {}, sources }), siteBy = site ? "元の行・企業調査" : "";
+      if (!site && x.bdata) { site = siteOfLead({ info: {}, data: x.bdata }); siteBy = site ? "Bales の行" : ""; }
+      if (!site) { site = mailSite([x.info && x.info.email, ...Object.values(x.data || {}), ...Object.values(x.bdata || {})], webKey); siteBy = site ? "会社のメールのドメイン" : ""; }
+      return { ckey: x.k, company: x.company, pri: x.pri, needEmp: !!x.need_emp, needHires: !!x.need_hires, recruitUrl: x.rurl || "", site, siteBy };
+    });
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
 }
 

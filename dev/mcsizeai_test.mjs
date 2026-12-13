@@ -104,6 +104,9 @@ await t("A3 額は使用量から円にする・抜粋は 2,000字まで・ト�
   assert.ok(AI.aiSizePrompt("株式会社アルファ", EX, NEED).length < 1200);
   assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI_CAP_JPY: "99999" }).capJpy, 2700, "上限はオーナーの決めた額より上にできない");
   assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI: "0" }).on, false);
+  //   会社のメールのドメインから公式サイト（フリーメール・プロバイダのメールは使わない）
+  assert.equal(AI.mailSite(["taro@gmail.com", "x@abc.ne.jp", "saiyo@mailco.example.jp"]), "https://mailco.example.jp/");
+  assert.equal(AI.mailSite(["090-1234-5678", "https://x.example.jp/"]), "");
 });
 
 // ====================== B. 本物のサーバーと手元の DB ======================
@@ -154,6 +157,7 @@ await lead(L1, "c1", "株式会社ガンマ");                                  
 await lead(L1, "d1", "株式会社デルタ", "https://delta.example.jp");        // サイトに社名が無い
 await lead(L1, "e1", "株式会社イプシロン", "https://eps.example.jp");      // AI の答えの根拠がページに無い
 await lead(L1, "k1", "株式会社カッパ", "https://kappa.example.jp", { 従業員数: "250" });   // 従業員数は分かっている（採用人数だけ）
+await lead(L1, "m1", "株式会社メール", "", { メールアドレス: "saiyo@mailco.example.jp" });   // 公式サイトの列は無いが、会社のメールがある
 await lead(LS, "s1", "株式会社保管だけ", "https://stock.example.jp");
 await call(A, "POST", "/api/mccall/cuts", { filters: {} });
 const cutVals = async (k) => { const d = await call(A, "POST", "/api/mccall/cuts", { filters: {} }); return Object.fromEntries(((d.cuts.find((c) => c.k === k) || {}).items || []).map((x) => [x.v, x.n])); };
@@ -172,6 +176,8 @@ const PAGES = {
   "https://delta.example.jp/company/": html("会社概要", "<p>従業員数 40名</p>"),
   "https://eps.example.jp/": html("株式会社イプシロン", "<p>株式会社イプシロン</p>", [["/company/", "会社概要"]]),
   "https://eps.example.jp/company/": html("会社概要", "<p>スタッフ一同 従業員 は 総勢 若干 名</p><p>従業員 構成 正社員 多数 120</p>"),
+  "https://mailco.example.jp/": html("株式会社メール", "<p>株式会社メール</p>", [["/company/", "会社概要"]]),
+  "https://mailco.example.jp/company/": html("会社概要", "<p>従業員数 45名</p>"),
   "https://kappa.example.jp/": html("株式会社カッパ", "<p>株式会社カッパ</p>", [["/recruit/", "採用"]]),
   "https://kappa.example.jp/recruit/": html("採用", "<p>採用実績 2025年 8名入社</p>"),
   "https://new.example.jp/": html("株式会社ニュー", "<p>株式会社ニュー</p>", [["/company/", "会社概要"]]),
@@ -193,7 +199,9 @@ let picked;
 await t("B1 選ぶのはかけるリストの未確認の会社だけ・公式サイトはリストの元データから", async () => {
   picked = await AI.pickAi(50);
   const names = picked.map((x) => x.company).sort();
-  assert.deepEqual(names, ["株式会社アルファ", "株式会社イプシロン", "株式会社カッパ", "株式会社ガンマ", "株式会社デルタ", "株式会社ベータ"].sort(), JSON.stringify(names));
+  assert.deepEqual(names, ["株式会社アルファ", "株式会社イプシロン", "株式会社カッパ", "株式会社ガンマ", "株式会社デルタ", "株式会社ベータ", "株式会社メール"].sort(), JSON.stringify(names));
+  const ml = picked.find((x) => x.company === "株式会社メール");
+  assert.equal(ml.site, "https://mailco.example.jp/"); assert.equal(ml.siteBy, "会社のメールのドメイン");
   const al = picked.find((x) => x.company === "株式会社アルファ");
   assert.equal(al.site, "https://alpha.example.jp/"); assert.equal(al.needEmp, true); assert.equal(al.needHires, true);
   const kp = picked.find((x) => x.company === "株式会社カッパ");
@@ -224,12 +232,18 @@ await t("B3 正規表現で読めた会社は AI を呼ばない・入れられ�
   const d = await run("株式会社デルタ"); assert.match(d.ai.why.emp, /社名が無い/); assert.ok(!d.emp);
   const e = await run("株式会社イプシロン"); assert.equal(e.ai.called, true); assert.equal(e.ai.why.emp, "根拠の文がページに無い"); assert.ok(!e.emp);
   const k = await run("株式会社カッパ"); assert.equal(k.hires.n, 8); assert.equal(k.ai.need.emp, false);
+  const m = await run("株式会社メール"); assert.equal(m.emp.n, 45); assert.equal(m.ai.siteBy, "会社のメールのドメイン");
   const eps = (await q(`SELECT emp, ai FROM mc_size WHERE ckey=$1`, [picked.find((x) => x.company === "株式会社イプシロン").ckey])).rows[0];
   assert.equal(eps.emp, null, "根拠の無い答えは入れない"); assert.equal(eps.ai.why.emp, "根拠の文がページに無い");
 });
-await t("B4 一度 AI に聞いた会社・30日以内に見た会社は次に選ばない", async () => {
+await t("B4 一度 AI に聞いた会社・30日以内に見た会社は次に選ばない（探し方の版が古い会社は見直す）", async () => {
   const again = (await AI.pickAi(50)).map((x) => x.company);
   assert.deepEqual(again, [], JSON.stringify(again));
+  //   前の版で「サイトが分からない」とした会社は、探し方を広げた版では30日を待たずに見直す（AI に聞いた会社は聞き直さない）
+  const g = picked.find((x) => x.company === "株式会社ガンマ").ckey, al = picked.find((x) => x.company === "株式会社アルファ").ckey;
+  await q(`UPDATE mc_size SET ai = jsonb_set(ai, '{v}', '1') WHERE ckey = ANY($1)`, [[g, al]]);
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), ["株式会社ガンマ"]);
+  await q(`UPDATE mc_size SET ai = jsonb_set(ai, '{v}', '2') WHERE ckey = ANY($1)`, [[g, al]]);
 });
 await t("B5 夜の窓だけ・1晩の上限・合計の額の上限で止まる（上限を超えて聞かない）", async () => {
   const N = await import(pathToFileURL(path.join(ROOT, "server", "mcnight.js")).href);
@@ -260,7 +274,7 @@ await t("B6 数え（使った額・入れた件数・入れなかった理由�
   const s = await AI.sizeAiStats();
   assert.equal(s.calls, 5, JSON.stringify(s));   // アルファ・イプシロン・カッパ・ニュー・ニュー二
   assert.ok(Math.abs(s.yen - 0.9) < 0.05, String(s.yen));
-  assert.equal(s.filled.emp.ai, 3); assert.equal(s.filled.emp.regex, 1); assert.equal(s.filled.hires.ai, 2); assert.equal(s.filled.hires.regex, 1);
+  assert.equal(s.filled.emp.ai, 3); assert.equal(s.filled.emp.regex, 2);   // ベータ・メール assert.equal(s.filled.hires.ai, 2); assert.equal(s.filled.hires.regex, 1);
   assert.equal(s.notIn.emp["公式サイトが分からない（読む材料が無い）"], 1); assert.equal(s.notIn.emp["根拠の文がページに無い"], 1);
   const st = await call(A, "GET", "/api/mccall/fill/stats?scope=call&fresh=1&wait=1");
   assert.ok(st.sizeAi && st.sizeAi.calls === 5, JSON.stringify(st.sizeAi || null).slice(0, 200));
