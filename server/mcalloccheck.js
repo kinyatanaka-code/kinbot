@@ -66,35 +66,53 @@ export function redealPeople(own, roster) {
 //   動かせる会社を全員分まとめてアポ確率→接続率で並べ、件数（動かさない分＋配った分）がそろう目標を決め、
 //   リードソース×過去失注の組ごとに、各人の取り分の割合で分ける（ソース・過去失注の割合もそろう）
 export function redealPlan(own) {
-  const people = own.map((o) => ({ who: o.who, fixed: o.rows.filter((x) => x.fix), got: [] }));
-  const pool = own.flatMap((o) => o.rows.filter((x) => !x.fix).map((x) => ({ ...x, from: o.who }))).sort(fairOrd);
-  const groups = new Map();
-  for (const x of pool) { const k = balKey(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
-  //   1人あたりの目標＝（動かさない分＋動かせる分）÷人数。動かさない分が目標を超える人は、その人を除いて目標を計り直す（水を注ぐように）
+  //   2026-12-14 福井さん（コーディネーター経由）「動かす必要のない行き来を除き、多い人から少ない人へだけ動かす」：
+  //   ①1人あたりの目標件数を決める（動かさない分が目標を超える人は除いて計り直す）。整数にするときは端数の大きい人から1件ずつ足す。
+  //   ②目標より多い人（出す人）だけが、超えた分を出す。どの会社を出すかは、全体の割合（リードソース×過去失注の組）よりその人が多く持っている組から。
+  //     組の中は並びの上下に散らして出す（出す人の質も受け取る人の質も片寄らない）。
+  //   ③目標より少ない人（受け取る人）だけが受け取る。出た会社をアポ確率→接続率の順に、その組が全体の割合より足りない人へ（同じなら足りない件数の割合が大きい人へ）。
+  //   目標どおりの人・少ない人は何も出さないので、多い人どうしの入れ替えは起きない
+  const all = own.flatMap((o) => o.rows), N = all.length, P = own.length;
+  const gk = new Map(); for (const x of all) gk.set(balKey(x), (gk.get(balKey(x)) || 0) + 1);
+  const share = (k) => (gk.get(k) || 0) / Math.max(1, N);
+  const people = own.map((o) => ({ who: o.who, rows: o.rows, fixed: o.rows.filter((x) => x.fix), mov: o.rows.filter((x) => !x.fix).sort(fairOrd), out: [], got: [] }));
+  //   ① 目標（水を注ぐように）
   let act = people.slice(), T = 0;
-  for (;;) { const fx = act.reduce((t, p) => t + p.fixed.length, 0); T = (fx + pool.length) / Math.max(1, act.length);
-    const over = act.filter((p) => p.fixed.length > T); if (!over.length) break; act = act.filter((p) => p.fixed.length <= T); if (!act.length) break; }
-  const quota = new Map(people.map((p) => [p, act.includes(p) ? Math.max(0, T - p.fixed.length) : 0]));
-  const Q = [...quota.values()].reduce((t, v) => t + v, 0) || 1;
-  //   組ごとに、取り分（目標の残り）の割合で分ける（端数は大きい順）。組の中は、取り分に対して受け取りが少ない人へ順に渡す（上位の会社が1人に固まらない）
-  for (const arr of [...groups.values()].sort((a, b) => b.length - a.length)) {
-    const raw = people.map((p) => ({ p, w: (arr.length * quota.get(p)) / Q }));
-    const share = new Map(raw.map((x) => [x.p, Math.floor(x.w)]));
-    let left = arr.length - [...share.values()].reduce((t, v) => t + v, 0);
-    for (const x of [...raw].sort((a, b) => (b.w - Math.floor(b.w)) - (a.w - Math.floor(a.w)))) { if (left <= 0) break; if (quota.get(x.p) > 0) { share.set(x.p, share.get(x.p) + 1); left--; } }
-    const got = new Map(people.map((p) => [p, 0]));
-    for (const x of arr) {
-      let best = null, br = Infinity;
-      for (const p of people) { const sh = share.get(p); if (got.get(p) >= sh) continue; const r = got.get(p) / sh; if (r < br) { br = r; best = p; } }
-      if (!best) best = people.find((p) => act.includes(p)) || people[0];
-      best.got.push(x); got.set(best, got.get(best) + 1);
+  for (;;) { const fx = act.reduce((t, p) => t + p.fixed.length, 0), mv = people.reduce((t, p) => t + p.mov.length, 0) + people.filter((p) => !act.includes(p)).reduce((t, p) => t + 0, 0);
+    T = (fx + mv) / Math.max(1, act.length); const over = act.filter((p) => p.fixed.length > T); if (!over.length) break; act = act.filter((p) => p.fixed.length <= T); if (!act.length) break; }
+  for (const p of people) p.target = act.includes(p) ? Math.floor(T) : p.fixed.length;
+  let rest = N - people.reduce((t, p) => t + p.target, 0);
+  for (const p of [...act].sort((a, b) => (b.rows.length - b.target) - (a.rows.length - a.target))) { if (rest <= 0) break; p.target++; rest--; }
+  //   ② 出す人が出す会社
+  const pool = [];
+  for (const p of people) {
+    let give = p.rows.length - p.target; if (give <= 0) continue;
+    const by = new Map(); for (const x of p.mov) { const k = balKey(x); if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
+    const have = new Map(); for (const x of p.rows) have.set(balKey(x), (have.get(balKey(x)) || 0) + 1);
+    const n = new Map();   // 組ごとに出す数
+    for (; give > 0; give--) {
+      let bk = null, bs = -Infinity;
+      for (const [k, arr] of by) { const left = arr.length - (n.get(k) || 0); if (left <= 0) continue; const sur = (have.get(k) - (n.get(k) || 0)) - p.target * share(k); if (sur > bs) { bs = sur; bk = k; } }
+      if (bk == null) break; n.set(bk, (n.get(bk) || 0) + 1);
     }
+    for (const [k, c] of n) { const arr = by.get(k); for (let i = 0; i < c; i++) { const x = arr[Math.floor(((i + 0.5) * arr.length) / c)]; p.out.push(x); pool.push({ ...x, from: p.who }); } }
+  }
+  //   ③ 受け取る人へ
+  const recv = people.filter((p) => p.target > p.rows.length);
+  const hv = new Map(recv.map((p) => { const m = new Map(); for (const x of p.rows) m.set(balKey(x), (m.get(balKey(x)) || 0) + 1); return [p, m]; }));
+  for (const x of pool.sort(fairOrd)) {
+    const k = balKey(x); let best = null, bd = -Infinity, br = Infinity;
+    for (const p of recv) { const need = p.target - p.rows.length; if (p.got.length >= need) continue;
+      const d = p.target * share(k) - (hv.get(p).get(k) || 0), r = p.got.length / need;
+      if (d > bd + 1e-9 || (Math.abs(d - bd) <= 1e-9 && r < br)) { bd = d; br = r; best = p; } }
+    if (!best) { const src = people.find((p) => p.who === x.from); src.out = src.out.filter((y) => y.id !== x.id); continue; }   // 受け取る人がいなければ出さない
+    best.got.push(x); hv.get(best).set(k, (hv.get(best).get(k) || 0) + 1);
   }
   const moves = new Map();
-  for (const p of people) for (const x of p.got) if (x.from !== p.who) { const k = `${x.from}→${p.who}`; moves.set(k, (moves.get(k) || 0) + 1); }
+  for (const p of people) for (const x of p.got) { const key = `${x.from}→${p.who}`; moves.set(key, (moves.get(key) || 0) + 1); }
   const sum = (rows) => { const by = {}; let pl = 0; for (const x of rows) { by[x.s] = (by[x.s] || 0) + 1; if (x.pl) pl++; } return { n: rows.length, by, pl }; };
-  const before = own.map((o) => ({ who: o.who, ...sum(o.rows), fixed: o.rows.filter((x) => x.fix).length }));
-  const after = people.map((p) => ({ who: p.who, ...sum([...p.fixed, ...p.got]), fixed: p.fixed.length }));
+  const before = people.map((p) => ({ who: p.who, ...sum(p.rows), fixed: p.fixed.length }));
+  const after = people.map((p) => { const outIds = new Set(p.out.map((x) => x.id)); return { who: p.who, ...sum([...p.rows.filter((x) => !outIds.has(x.id)), ...p.got]), fixed: p.fixed.length }; });
   return { before, after, moved: [...moves.values()].reduce((t, n) => t + n, 0), moves: [...moves].map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n) };
 }
 

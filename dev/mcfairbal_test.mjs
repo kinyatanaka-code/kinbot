@@ -76,6 +76,9 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
   assert.equal(r.before.reduce((t, x) => t + x.n, 0), r.after.reduce((t, x) => t + x.n, 0), "合計は変わらない");
   const gapPl = (arr) => { const v = arr.map((x) => x.pl / x.n); return Math.max(...v) - Math.min(...v); };
   assert.ok(gapPl(r.after) < gapPl(r.before) / 2, `過去失注の割合の差が縮む（動かさない会社の分は残る。前 ${(gapPl(r.before) * 100).toFixed(1)}→後 ${(gapPl(r.after) * 100).toFixed(1)}）`);
+  const giv = new Set(r.moves.map((m) => m.k.split("→")[0])), rec = new Set(r.moves.map((m) => m.k.split("→")[1]));
+  assert.ok(![...giv].some((g) => rec.has(g)), "出す人と受け取る人が重ならない（多い人どうしの行き来をしない）");
+  assert.equal(r.moved, r.before.reduce((t, x, i) => t + Math.max(0, x.n - r.after[i].n), 0), "動く件数＝多い人が減らした分だけ");
   console.log(`ok 配り直しの下見（動く ${r.moved}件・${r.moves.slice(0, 3).map((x) => `${x.k} ${x.n}`).join("・")}）`);
 }
 // ⑥ 書き方違いの名前を名簿の名前にそろえる（2026-12-14）
