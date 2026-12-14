@@ -1105,11 +1105,11 @@ async function findAcrossMembers() {
         if (!byOwner.has(o)) byOwner.set(o, []);
         byOwner.get(o).push(l);
       }
+      //   「誰の」→「どのリスト」の2段で選ぶ（2026-12-14 田中さん。1本の長い一覧では探しにくかった）
+      _ahByOwner = byOwner;
       移し先 = [...byOwner.entries()]
-        .sort((a, b) => String(names[a[0]] || a[0]).localeCompare(String(names[b[0]] || b[0]), "ja"))
-        .map(([o, ls]) => `<optgroup label="${esc(o ? (names[o] || o.split("@")[0]) : "未割り当て")}">` +
-          ls.sort((a, b) => String(a.name).localeCompare(String(b.name), "ja"))
-            .map((l) => `<option value="${l.id}">${esc(l.name)}${l["件数"] != null ? "（" + l["件数"] + "件）" : ""}</option>`).join("") + `</optgroup>`).join("");
+        .sort((a, b) => (a[0] === "") - (b[0] === "") || String(names[a[0]] || a[0]).localeCompare(String(names[b[0]] || b[0]), "ja"))
+        .map(([o, ls]) => `<option value="${esc(o)}">${esc(o ? (names[o] || o.split("@")[0]) : "未割り当て（持ち主なし）")}（${ls.length}リスト）</option>`).join("");
     } catch {}
     box.innerHTML =
       `<details class="kc-allhit-d" open><summary>全メンバー・全リストから <b>${items.length}</b> 件みつかりました（上の表に出ていないもの）</summary>` +
@@ -1128,11 +1128,19 @@ async function findAcrossMembers() {
          <td class="kc-ah-act" data-id="${x.id}">
            <select class="kc-ah-stage"><option value="">ステージ（変えない）</option>${(状態の選択肢 || []).map((v) => `<option value="${esc(v.value)}">${esc(v.label)}</option>`).join("")}</select>
            <div class="kc-ah-btns"><button type="button" class="kc-btn" data-ah="stage">ステージだけ変える</button></div>
-           ${移し先 ? `<select class="kc-ah-list" title="移し先のリスト"><option value="">移し先のリストを選ぶ</option>${移し先.replace(`value="${curListId}"`, `value="${curListId}" selected`)}</select>
+           ${移し先 ? `<select class="kc-ah-who" title="移す相手"><option value="">① 誰のリストへ</option>${移し先}</select>
+           <select class="kc-ah-list" title="移し先のリスト" disabled><option value="">② どのリストへ（先に①）</option></select>
            <div class="kc-ah-btns"><button type="button" class="kc-btn kc-ah-rev" data-ah="revive">選んだリストへ移す</button></div>` : ""}
            <div class="kc-ah-st"></div>
          </td>
        </tr>`).join("") + `</tbody></table></div></details>`;
+    // ① を選んだら、その人のリストをリスト管理の種類ごとにまとめて ② に出す
+    box.querySelectorAll(".kc-ah-who").forEach((w) => w.addEventListener("change", () => {
+      const sel = w.parentElement.querySelector(".kc-ah-list"); if (!sel) return;
+      const ls = (_ahByOwner && _ahByOwner.get(w.value)) || [];
+      sel.disabled = !ls.length && w.value === "";
+      sel.innerHTML = `<option value="">② どのリストへ</option>` + kcListOptsByKind(ls, curListId);
+    }));
     box.querySelectorAll(".kc-ah-act").forEach((cell) => cell.addEventListener("click", async (e) => {
       const b = e.target.closest("[data-ah]"); if (!b) return;
       const id = cell.dataset.id, stage = cell.querySelector(".kc-ah-stage").value, st = cell.querySelector(".kc-ah-st");
@@ -2267,7 +2275,7 @@ function renderDock() {
     .kc-j-pen{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid #cfe0d8;background:#fff;color:#0d5b47;cursor:pointer;flex:0 0 auto;}
     .kc-j-pen:hover{background:#eef5f2;}
     .kc-j-pen.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
-    .kc-ah-list{display:block;width:100%;max-width:260px;margin-top:6px;font-size:12px;padding:4px 6px;border:1px solid #cfe0d8;border-radius:8px;background:#fff;}
+    .kc-ah-who,.kc-ah-list{display:block;width:100%;max-width:260px;margin-top:6px;font-size:12px;padding:4px 6px;border:1px solid #cfe0d8;border-radius:8px;background:#fff;}
     .sc-wrap{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start;margin-top:4px;}
     @media (max-width:760px){ .sc-wrap{grid-template-columns:1fr;} }
     .sc-left{background:#fff;border:1px solid #e3ece8;border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:2px;position:sticky;top:8px;}
@@ -9937,6 +9945,15 @@ async function fillRejectTags(sel, current) {
 }
 
 // 選んだ架電先を、他の（既存の）リストへそのまま移す窓
+// 移し先のリストを、リスト管理の種類（新卒リスト・クロスリスト・過去失注リスト…）ごとにまとめた選択肢（2026-12-14 田中さん）
+var _ahByOwner = null;
+function kcListOptsByKind(ls, curId) {
+  const by = new Map(NM_LIST_KINDS.map((k) => [k[0], []]));
+  for (const l of (ls || [])) { if (l.closed || l.hidden) continue; (by.get(nmKindOf(l)) || by.get("未分類リスト")).push(l); }
+  return [...by.entries()].filter(([, a]) => a.length).map(([k, a]) => `<optgroup label="${esc(k)}">` +
+    a.sort((x, y) => String(x.name).localeCompare(String(y.name), "ja"))
+      .map((l) => `<option value="${l.id}"${String(l.id) === String(curId || "") ? " disabled" : ""}>${esc(l.name)}${l["件数"] != null ? "（" + l["件数"] + "件）" : ""}${String(l.id) === String(curId || "") ? "・いまのリスト" : ""}</option>`).join("") + `</optgroup>`).join("");
+}
 async function openMoveTargets(ids) {
   const idList = (ids || []).map(String).filter(Boolean);
   if (!idList.length) return;
@@ -9977,7 +9994,7 @@ async function openMoveTargets(ids) {
       const o = who.value;
       const mine = lists.filter((l) => ownerOf(l) === o).sort((a, b) => String(a.name).localeCompare(String(b.name), "ja"));
       sel.innerHTML = who.value === "" && !mine.length ? `<option value="">先に「誰の」を選んでください</option>` :
-        `<option value="">選んでください</option>` + mine.map((l) => `<option value="${l.id}">${esc(l.name)}${l["件数"] != null ? " ・" + l["件数"] + "件" : ""}</option>`).join("");
+        `<option value="">選んでください</option>` + kcListOptsByKind(mine);
     });
   } catch { m.el.querySelector("#kcMoveWho").innerHTML = `<option value="">読み込めませんでした</option>`; }
 
