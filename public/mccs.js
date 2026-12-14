@@ -43,15 +43,15 @@
   }
   // 顧客リストの CSV が無いと、CS管理のどの画面にも会社が出ない（顧客リストは CSV の企業だけ）。
   //   空の画面だけ見せると理由が分からないので、どの画面でもいちばん上に理由と直し方を出す（2026-12-14 福井さん「本番で確認できない」）
+  //   2026-12-14（夜）福井さん「CSV は必須にしなくていい」：CSV が無いときは SF で有効な会社を出す。止めずに、何が足りないかだけ知らせる
   function csvAlert(o) {
     const c = o.csv || {}; if (!(c.noCsv || o.noCsv)) return "";
     const pv = c.prev;
-    return `<div class="cs-alert" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5l8.5 14.5h-17z"/><path d="M12 10v4.2M12 17v.2"/></svg>
-      <div><b>顧客リストの CSV が入っていないので、会社が出ていません</b>
-        <p>CS管理（顧客一覧・更新管理・ユーザー・更新架電）に出るのは、MOCHICA の利用企業一覧（管理画面から書き出した CSV）の会社だけです。${pv ? "前に取り込んだ CSV が残っているので、押せばすぐ戻せます。" : "MOCHICA の管理画面で企業一覧を書き出して、取り込んでください。"}</p>
+    return `<div class="cs-alert" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.2"/></svg>
+      <div><b>顧客リストの CSV が入っていないので、SF で有効な会社を出しています</b>
+        <p>MOCHICA の利用企業一覧（管理画面から書き出した CSV）を入れると、ID・プラン・有料終了月・アカウントが出て、更新管理の更新月も有料終了月になります（いまは SF の更新の商談の完了予定日の月）。</p>
         <div class="bar">${pv ? `<button type="button" class="btn pri" data-act="csv-restore">前に取り込んだ CSV に戻す（${esc(pv.file || "名前なし")}・${Number(pv.n).toLocaleString("ja-JP")}行・${esc(dt(pv.at))}）</button>` : ""}
-          <label class="btn${pv ? "" : " pri"}">${pv ? "新しい CSV を取り込む" : "CSV を取り込む"}<input type="file" id="csCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden /></label></div>
-        ${pv && !pv.ends ? `<p>前の CSV には有料終了月の列が無いので、戻しても更新管理には出ません。更新管理も使うときは、新しい CSV を取り込んでください。</p>` : ""}</div></div>`;
+          <label class="btn${pv ? "" : " pri"}">${pv ? "新しい CSV を取り込む" : "CSV を取り込む"}<input type="file" id="csCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden /></label></div></div></div>`;
   }
   async function csvRestore(btn) {
     await busy(btn, async () => {
@@ -253,17 +253,21 @@
   function drawRenew() {
     const { all, months, inFy, rows } = rnScope();
     const m0 = monthKey(0), st = rnStages(), last = st[st.length - 1];
-    const fys = [...new Set(all.map((r) => fyOf(r.end)).concat([fyOf(m0)]))].sort();
+    // 今期と来期はいつも出す（有料終了月が進んだ＝今期に更新が済んだ会社は来期に入る）。ほかの期は、その期に会社があるときだけ
+    const fy0 = fyOf(m0);
+    const fys = [...new Set(all.map((r) => fyOf(r.end)).filter((f) => f >= fy0 - 1).concat([fy0, fy0 + 1]))].sort();
+    const inFyN = (f) => { const ms = fyMonths(f); return all.filter((r) => ms.includes(r.end)).length; };
     const owners = [...new Set(inFy.map((r) => r.owner).filter(Boolean))].sort();
     const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
     const sum = (list, f) => list.reduce((a, r) => a + f(r), 0);
     const kk = (list, k) => list.filter((r) => (k === "-" ? !r.rn.kakudo || r.rn.kakudo === "-" : r.rn.kakudo === k)).length;
     // 月のタブ：シートでフィルタをかけていた「更新月」をタブに。数字は社数と〇の数
+    const fyName = S.rnFy === fy0 ? "今期" : S.rnFy === fy0 + 1 ? "来期" : S.rnFy === fy0 - 1 ? "前期" : "FY" + String(S.rnFy + 1).slice(2);
     const tab = (k, label, list) => `<button type="button" class="${(S.rnMon || "") === k ? "on" : ""}${k && k < m0 ? " past" : ""}${k === m0 ? " now" : ""}" data-act="rn-mon" data-v="${esc(k)}">${label}<small>${list.length}社${list.length ? `・〇${kk(list, "〇")}` : ""}</small></button>`;
     const g = sum(rows, goal), l = sum(rows, land), done = sum(rows.filter((r) => r.rn.keijo), land);
     $("csView").innerHTML = `
       <div class="bar">
-        <select class="in" data-chg="rnFy" aria-label="期">${fys.map((f) => opt(String(f), fyLabel(f), String(S.rnFy))).join("")}</select>
+        <span class="seg" aria-label="期">${fys.map((f) => `<button type="button" class="${f === S.rnFy ? "on" : ""}" data-act="rn-fy" data-v="${f}" title="${esc(fyLabel(f))}">${f === fy0 ? "今期" : f === fy0 + 1 ? "来期" : f === fy0 - 1 ? "前期" : "FY" + String(f + 1).slice(2)}<small style="margin-left:4px;opacity:.75">${inFyN(f)}社</small></button>`).join("")}</span>
         <span class="seg"><button type="button" class="${S.rnView === "kan" ? "" : "on"}" data-act="rn-view" data-v="tbl">表</button><button type="button" class="${S.rnView === "kan" ? "on" : ""}" data-act="rn-view" data-v="kan">かんばん</button></span>
         <input class="in" id="csRnQ" type="search" placeholder="企業名・ID・メモで探す" value="${esc(S.rnQ || "")}" style="flex:1 1 180px" aria-label="探す" />
         <select class="in" data-chg="rnOwner" aria-label="担当">${opt("", "担当：すべて", S.rnOwner)}${opt(NONE, "担当なし", S.rnOwner)}${owners.map((o) => opt(o, o, S.rnOwner)).join("")}</select>
@@ -272,7 +276,7 @@
         <select class="in" data-chg="rnSt" aria-label="進捗">${opt("", "進捗：すべて", S.rnSt)}${st.map((o) => opt(o, o, S.rnSt)).join("")}</select>
         <button type="button" class="btn" data-act="rn-out" style="margin-left:auto">CSV で書き出す</button>
       </div>
-      <div class="rn-tabs">${tab("", "今期すべて", inFy)}${months.map((k) => tab(k, `${+k.slice(5)}月`, inFy.filter((r) => r.end === k))).join("")}</div>
+      <div class="rn-tabs">${tab("", `${fyName}すべて`, inFy)}${months.map((k) => tab(k, `${+k.slice(5)}月`, inFy.filter((r) => r.end === k))).join("")}</div>
       <div class="rn-sum">
         <div><span>社数${S.rnMon ? `（${+S.rnMon.slice(5)}月更新）` : ""}</span><b>${rows.length}<small>社</small></b></div>
         <div><span>【目標】年間受注粗利</span><b>${yen(g)}<small>円</small></b></div>
@@ -798,6 +802,7 @@
     if (a === "go-import") return go("import");
     if (a === "rn-view") { S.rnView = v; ls.set("mccs_rnview", v); return drawRenew(); }
     if (a === "rn-mon") { S.rnMon = v; return drawRenew(); }
+    if (a === "rn-fy") { S.rnFy = Number(v); S.rnMon = ""; return drawRenew(); }
     if (a === "rn-sort") { if (S.rnSort === v) S.rnDir = -S.rnDir; else { S.rnSort = v; S.rnDir = 1; } return drawRenewBody(); }
     if (a === "rn-out") return renewOut();
     if (a === "csv-restore") return csvRestore(b);

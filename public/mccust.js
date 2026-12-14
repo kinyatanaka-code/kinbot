@@ -142,8 +142,8 @@
     try { await editCust({ op: "undo", id }); } catch (e) { alert("戻せませんでした：" + e.message); }
   }
   async function stopCsv() {
-    // 顧客リストは CSV の企業だけなので、やめると顧客リストも CS管理も空になる。知らずに押して「何も出ない」にならないよう、はっきり書く
-    if (!confirm("取り込んだ CSV を顧客リストに使うのをやめます。\n顧客リストは CSV の会社だけなので、やめると顧客リストも CS管理（更新管理・ユーザー・更新架電）も空になります。\nCSV の記録は消えません（「前に取り込んだ CSV に戻す」か、取り込み直せば戻ります）。")) return;
+    // やめると SF の有効な会社に切りかわり、CSV にしか無い項目が消える。知らずに押さないよう、はっきり書く
+    if (!confirm("取り込んだ CSV を顧客リストに使うのをやめます。\nやめると、顧客リストと CS管理は SF で有効な会社になり、ID・プラン・有料終了月は出なくなります。\nCSV の記録は消えません（「前に取り込んだ CSV に戻す」か、取り込み直せば戻ります）。")) return;
     try { await sendCsv({ off: true }); S.data = null; await view(false); } catch (e) { alert("やめられませんでした：" + e.message); }
   }
 

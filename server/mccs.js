@@ -85,7 +85,7 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
     const aid = aidOf(r); if (!aid) continue;
     const a = accts.get(aid) || {};
     const c = r.csvRow || {};
-    const end = /^\d{4}-\d{2}$/.test(c.end || "") ? c.end : "";
+    const end = rowEnd(r);
     const rn = end ? renew.get(aid + "|" + end) : null;
     out.push({ aid, id: r.id || "", name: r.name || "", sfOwner: r.owner || "", industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "",
       since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: hasList ? !!r.inCsv : !!(r.active || r.inCsv),
@@ -96,6 +96,10 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
   }
   return out;
 }
+
+const YM = /^\d{4}-\d{2}$/;
+// 会社の有料終了月。CSV が無いとき（SF で有効な会社を出しているとき）は、SF の次の更新（更新の商談の完了予定日）の月を使う
+export const rowEnd = (r) => { const c = (r && r.csvRow) || {}; return YM.test(c.end || "") ? c.end : !c.mcid && r && r.renew ? String(r.renew).slice(0, 7) : ""; };
 
 // 更新の手入力の列を画面の形にする。内部取引率がまだ無ければ、前の更新で入れた率を「前回」として出す（同じ会社で毎年同じことが多いので、打ち直さなくてよいように）
 function rnOut(rn, prevRate) {
@@ -392,11 +396,12 @@ export function registerMcCs(app, deps = {}) {
   //   更新月は画面から受け取らず、いまの CSV の有料終了月を使う（古い画面から別の年の更新を書きかえないよう、画面の月と違えば断る）
   app.put("/api/mochica/cs/renew/:aid", guard(async (req, res) => {
     const acct = await acctOf(req, String(req.params.aid || ""));
-    if (!acct || !acct.row.inCsv) return res.status(404).json({ error: "その会社は顧客リスト（CSV）に見つかりませんでした。画面を読み直してください。" });
+    if (!acct || !acct.row.inCsv) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
     const b = req.body || {};
-    const cycle = String((acct.row.csvRow && acct.row.csvRow.end) || "");
-    if (!/^\d{4}-\d{2}$/.test(cycle)) return res.status(400).json({ error: "この会社は CSV に有料終了月が無いので、更新を管理できません。MOCHICA の管理画面の有料終了月を確かめてください。" });
-    if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `有料終了月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度入れてください。` });
+    const end = rowEnd(acct.row);
+    if (!end) return res.status(400).json({ error: "この会社は更新月が分からないので、更新を管理できません（CSV の有料終了月か、SF の更新の商談を確かめてください）。" });
+    const cycle = end;
+    if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `更新月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度入れてください。` });
     const { p, error } = rnPatch(b);
     if (error) return res.status(400).json({ error });
     const keys = Object.keys(p); if (!keys.length) return res.status(400).json({ error: "直す項目がありませんでした。" });
@@ -648,7 +653,7 @@ export function registerMcCs(app, deps = {}) {
   // 架電の記録から、更新管理の段階を前へだけ進める（2026-12-14）。かけたら「アプローチ中」、日程が決まったら「日程調整済み」。
   //   手で先へ進めてある段階は戻さない。更新月は CSV の有料終了月（更新管理と同じ）。終了月が無い会社は何もしない
   async function renewAdvance(acct, to, by) {
-    const cycle = String((acct.row.csvRow && acct.row.csvRow.end) || "");
+    const cycle = rowEnd(acct.row);
     if (!/^\d{4}-\d{2}$/.test(cycle) || !RENEW_STAGES.includes(to)) return null;
     const prev = (await P().query(`SELECT stage FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0];
     const from = (prev && prev.stage) || RENEW_STAGES[0];

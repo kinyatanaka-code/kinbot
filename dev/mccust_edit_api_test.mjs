@@ -84,12 +84,13 @@ const log = (await pool.query(`SELECT op, off FROM mc_cust_edit ORDER BY id`)).r
 assert.equal(log.length, 2); assert.equal(log.filter((r) => !r.off).length, 1);
 console.log("ok CSV を取り込み直しても外した印が残る・直しの記録は消さない");
 
-// CSV を使うのをやめたら、顧客リストは空（SF で有効な会社でも入れない）
+// CSV を使うのをやめたら、顧客リスト＝SF で有効な会社（2026-12-14 夜「CSV は必須にしなくていい」）
 j = await call("POST", "/api/mochica/customers/csv", { body: { off: true } }); assert.equal(j.ok, true);
 all = await call("GET", "/api/mochica/customers");
-assert.equal(all.csv.noCsv, true); assert.equal(all.csv.sfBase, false);
-assert.deepEqual(await names(), []);
-console.log("ok CSV が無ければ顧客リストは空");
+assert.equal(all.csv.noCsv, true); assert.equal(all.csv.sfBase, true);
+assert.ok((await names()).length > 0);
+assert.ok(!(await names()).includes("みなと物流株式会社"));   // CSV にしか無い会社は出ない
+console.log("ok CSV が無ければ SF で有効な会社");
 
 // 前に取り込んだ CSV が残っていれば知らせ、1回で戻せる（2026-12-14 福井さん「本番で確認できない」）。戻しても、手で外した印は効いたまま
 assert.deepEqual([all.csv.prev.file, all.csv.prev.n, all.csv.prev.ends], ["list2.csv", 5, 5]);

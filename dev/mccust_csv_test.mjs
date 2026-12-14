@@ -118,12 +118,14 @@ t("手で外す（CSV を取り込み直しても効く・SF で有効な会社�
   assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.added.length, 0); assert.equal(out.csv.removedN, 2);
 });
 
-t("CSV が無いとき：顧客リストは空（SF で有効な会社でも入れない・足した印も効かない）", () => {
-  const data = { rows: [{ id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true }] };
+t("CSV が無いとき：顧客リスト＝SF で有効な会社−手で外した会社（2026-12-14 夜「CSV は必須にしなくていい」）。足した印は効かない", () => {
+  const data = { rows: [{ id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true }, { id: "001000000000002AAA", name: "解約した会社", active: false }] };
+  const del = { id: 1, op: "del", keys: custKeys({ sfid: "001000000000009AAA", names: ["株式会社ネオキャリア"] }), name: "株式会社ネオキャリア", sfid: "001000000000009" };
   const add = { id: 2, op: "add", keys: custKeys({ names: ["SF に無い会社"] }), name: "SF に無い会社", sfid: "" };
-  const out = mergeCsv(data, applyEdits(null, [add]));
-  assert.equal(out.csv.noCsv, true); assert.equal(out.csv.sfBase, false);
-  assert.equal(out.rows.filter((r) => r.inCsv).length, 0);
+  const out = mergeCsv(data, applyEdits(null, [del, add]));
+  assert.equal(out.csv.noCsv, true); assert.equal(out.csv.sfBase, true);
+  assert.deepEqual(out.rows.filter((r) => r.inCsv).map((r) => r.name), ["株式会社A"]);
+  assert.equal(out.rows.find((r) => r.name === "株式会社ネオキャリア").removed, true);
 });
 
 console.log(`${n}件 ok`);

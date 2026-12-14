@@ -223,12 +223,13 @@ export const custKeys = ({ sfid, names }) => [...new Set([sfIdIn(sfid), ...(name
 //   前は CSV が無いと手で外した印が効かず、表にも「外す」が出なかった。SF の会社はここでは持っていないので、
 //   印（sfBase）だけ立てて、mergeCsv で SF の有効な会社を元にする
 //   2026-12-14（夕）福井さん「ユーザー CSV の企業を正しいユーザーとして、それ以外の企業は顧客リストに入れないで」「手で足すのもやめる」：
-//   顧客リスト＝CSV の会社−手で外した会社だけにした。手で足した印（op:add）は DB に残すが、もう効かせない。
-//   CSV が無いときは SF の有効な会社で埋めず、空の顧客リスト（noCsv）にする（CSV に無い会社が混ざらないように）
+//   CSV があるときの顧客リスト＝CSV の会社−手で外した会社だけ。手で足した印（op:add）は DB に残すが、もう効かせない。
+//   2026-12-14（夜）福井さん「CSV は必須にしなくていい」：CSV が無いときは空にせず、SF で有効な会社−手で外した会社を出す
+//   （印 sfBase を立て、mergeCsv で SF の有効な会社を元にする。noCsv は「CSV が入っていない」と画面で知らせるための印）
 export function applyEdits(csv, edits) {
   const del = (edits || []).filter((e) => e.op === "del");
   const delKeys = new Set(del.flatMap((e) => e.keys));
-  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: false, noCsv: true, rows: [], delKeys, removedN: 0, rawN: 0,
+  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: true, noCsv: true, rows: [], delKeys, removedN: 0, rawN: 0,
     added: [], removed: del.map(editOut) };
   if (!del.length) return csv;
   const base = csv.rows;
@@ -573,8 +574,9 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
         // 手で足しただけの会社（CSV に無い）を外すときは、足した印を取り消すだけにする（外した印を残すと、戻しても一覧に出てこないため）
         if (b.op === "del" && hitE.some((e) => e.op === "add")) {
           const raw = await csvRaw().catch(() => null);
-          //   顧客リストの元は CSV だけなので、CSV に無ければ外した印は要らない
-          const inBase = !!raw && raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)));
+          //   CSV が無いときの元は SF で有効な会社なので、そこに入っている会社なら外した印も残す
+          const inBase = raw ? raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)))
+            : !!(cache.data && cache.data.rows.some((r) => r.active && (ks.has(id15(r.id)) || ks.has(nameKey(r.name)))));
           if (!inBase) { editMem.loaded = false; custVerN++; return res.json({ ok: true }); }
         }
         await pool.query(`INSERT INTO mc_cust_edit (by_user, op, keys, name, sfid) VALUES ($1, $2, $3, $4, $5)`, [who, b.op, JSON.stringify(keys), name || names[0] || "", sfid]);
