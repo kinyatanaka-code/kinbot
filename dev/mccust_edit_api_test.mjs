@@ -90,4 +90,16 @@ all = await call("GET", "/api/mochica/customers");
 assert.equal(all.csv.noCsv, true); assert.equal(all.csv.sfBase, false);
 assert.deepEqual(await names(), []);
 console.log("ok CSV が無ければ顧客リストは空");
+
+// 前に取り込んだ CSV が残っていれば知らせ、1回で戻せる（2026-12-14 福井さん「本番で確認できない」）。戻しても、手で外した印は効いたまま
+assert.deepEqual([all.csv.prev.file, all.csv.prev.n, all.csv.prev.ends], ["list2.csv", 5, 5]);
+assert.equal((await call("POST", "/api/mochica/customers/csv", { user: "other@example.com", body: { restore: true } })).code, 403);
+j = await call("POST", "/api/mochica/customers/csv", { body: { restore: true } });
+assert.deepEqual([j.ok, j.restored, j.n, j.file], [true, true, 5, "list2.csv"]);
+all = await call("GET", "/api/mochica/customers");
+assert.equal(all.csv.noCsv, false); assert.equal(all.csv.prev, null);
+assert.deepEqual(await names(), ["みなと物流株式会社", "株式会社あおば工業", "株式会社あたらしい"].sort());
+assert.equal((await call("POST", "/api/mochica/customers/csv", { body: { restore: true } })).code, 400);   // いま CSV があるときは戻さない
+assert.equal((await pool.query(`SELECT count(*)::int AS n FROM mc_cust_csv`)).rows[0].n, 4);   // 取り込み2回・やめた印・戻した分。行は消していない
+console.log("ok 前に取り込んだ CSV に戻す");
 console.log(`done（SF を読んだ回数 ${sfCalls}：一覧の控えで済んでいる）`);

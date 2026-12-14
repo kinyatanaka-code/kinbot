@@ -7,7 +7,7 @@
 //   AI を使うのは「議事録から要望を拾う」だけ。押したときにだけ動き、SHOBO 用の Gemini（月の上限つき・gemini_failover.js）で呼ぶ。
 //   既定では止めてある（MCCS_VOICE_AI=1 で動く）。AI を呼ぶ回数が増えるので、動かす前に田中さんの許可をもらう決まり。
 import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
-import { custData, custId15, likeWords, custCsvAccounts } from "./mccust.js";
+import { custData, custId15, likeWords, custCsvAccounts, custVer } from "./mccust.js";
 import { registerMcCsCall } from "./mccscall.js";
 
 export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
@@ -352,12 +352,13 @@ export function registerMcCs(app, deps = {}) {
   // ---- 全体（ホーム・顧客一覧・フェーズ別が同じ1回の読み込みを使う）----
   //   会社を重ねて JSON にするのは社数に比例して重いので、1回作った文字列を覚えておく。
   //   だれかが書いたら（ver が進んだら）作り直す。何も変わらなくても1分たったら作り直す（顧客リストの読み直しを拾うため）
-  const ov = { at: 0, ver: -1, body: "", building: null };
+  const ov = { at: 0, ver: -1, cv: -1, body: "", building: null };
+  const cver = deps.custVer || custVer;   // 顧客リスト（CSV・手の直し）が変わったら、1分待たずに作り直す
   let ver = 0; const touch = () => { ver++; };
   async function overviewBody(req) {
-    if (ov.body && ov.ver === ver && Date.now() - ov.at < 60e3) return ov.body;
+    if (ov.body && ov.ver === ver && ov.cv === cver() && Date.now() - ov.at < 60e3) return ov.body;
     if (!ov.building) ov.building = (async () => {
-      const v0 = ver;
+      const v0 = ver, c0 = cver();
       const data = await loadCust(req);
       if (!data) throw new Error("顧客リストを読めませんでした");
       const [a, t, v, ph, m, rn, accs] = await Promise.all([
@@ -369,8 +370,9 @@ export function registerMcCs(app, deps = {}) {
       const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv,
         renewMap(rn.rows), ai.count);
       await yieldNow();
-      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv), sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
-      Object.assign(ov, { at: Date.now(), ver: v0, body });
+      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv),
+        csv: data.csv ? { noCsv: !!data.csv.noCsv, file: data.csv.file || "", at: data.csv.at || null, n: data.csv.n || 0, prev: data.csv.prev || null } : null, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
+      Object.assign(ov, { at: Date.now(), ver: v0, cv: c0, body });
       return body;
     })().finally(() => { ov.building = null; });
     return ov.building;

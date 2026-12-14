@@ -88,11 +88,11 @@ else {
   };
   let cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, owner: "営業A", since: "2026-01-01", renew: "2027-01-31" },
     { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }, { id: "001000000000003AAA", name: "解約した会社", active: false }];
-  let custCsv = null, accList = [];
+  let custCsv = null, accList = [], custV = 0;
   let llmCalls = 0, llmAns = '{"items":[{"kind":"要望","title":"応募者の一覧を選考の段階で絞りたい","detail":"","quote":"一覧を絞りたい"}]}';
   registerMcCs(app, { pool, mochicaSet: async () => new Set(["cs@example.com"]), isAdmin: (req) => req.user === "admin@example.com",
     custData: async () => ({ rows: cust, sfBase: "https://example.my.salesforce.com", notes: [], ...(custCsv ? { csv: custCsv } : {}) }),
-    csvAccounts: async () => accList,
+    csvAccounts: async () => accList, custVer: () => custV,
     listMembers: async () => [{ email: "cs@example.com", name: "担当A", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } }, { email: "doc@example.com", name: "DOCの人", active: true, businesses: ["DOC"], roles: ["cs"] }],
     getMeeting: async (id) => (await pool.query(`SELECT * FROM mochica_miitel_events WHERE id=$1`, [id])).rows[0] || null,
     llm: async () => { llmCalls++; return llmAns; } });
@@ -232,7 +232,18 @@ else {
   assert.deepEqual([planPrice("ミニマムプラン"), planPrice("ライト"), planPrice("ライトプラン700"), rnGross("ミニマムプラン", 0.7), rnGross("スタンダード", null)], [360000, 240000, 480000, 108000, 720000]);
   const u = await call("GET", "/api/mochica/cs/users");
   assert.deepEqual(u.rows.map((x) => x.mcid), ["11", "12"]);
-  ok("更新管理（段階・更新月ごと・活動記録）とユーザー（CSV のアカウント）・CSV に無い会社は入らない");
+  // 顧客リストの CSV が無いと全部の画面が空になるので、理由（noCsv）と前の CSV（prev）を一覧に付けて返す。
+  //   顧客リストが変わったら（custVer）、だれも CS管理に書いていなくても、1分待たずに作り直す
+  custCsv = { noCsv: true, file: "", n: 0, prev: { id: 3, file: "list.csv", n: 420, ends: 400, at: "2026-12-10T03:00:00Z" } };
+  const saved = cust; cust = cust.map((x) => ({ ...x, inCsv: false }));
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows.length, 2);   // 顧客リストが変わった印が無いあいだは控えのまま
+  custV++;
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.length, ov.noCsv, ov.csv.noCsv, ov.csv.prev.file, ov.csv.prev.n], [0, true, true, "list.csv", 420]);
+  cust = saved; custCsv = { file: "list.csv", n: 2 }; custV++;
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.length, ov.noCsv, ov.csv.prev], [2, false, null]);
+  ok("更新管理（段階・更新月ごと・活動記録）とユーザー（CSV のアカウント）・CSV に無い会社は入らない・CSV が無いときの知らせ");
 
   // ---------- 3. 現場の量で重くないか ----------
   const N = SCALE.customers;

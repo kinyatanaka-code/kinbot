@@ -41,6 +41,38 @@
     if (!r.ok) throw new Error(j.error || `通信に失敗しました（${r.status}）`);
     return j;
   }
+  // 顧客リストの CSV が無いと、CS管理のどの画面にも会社が出ない（顧客リストは CSV の企業だけ）。
+  //   空の画面だけ見せると理由が分からないので、どの画面でもいちばん上に理由と直し方を出す（2026-12-14 福井さん「本番で確認できない」）
+  function csvAlert(o) {
+    const c = o.csv || {}; if (!(c.noCsv || o.noCsv)) return "";
+    const pv = c.prev;
+    return `<div class="cs-alert" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5l8.5 14.5h-17z"/><path d="M12 10v4.2M12 17v.2"/></svg>
+      <div><b>顧客リストの CSV が入っていないので、会社が出ていません</b>
+        <p>CS管理（顧客一覧・更新管理・ユーザー・更新架電）に出るのは、MOCHICA の利用企業一覧（管理画面から書き出した CSV）の会社だけです。${pv ? "前に取り込んだ CSV が残っているので、押せばすぐ戻せます。" : "MOCHICA の管理画面で企業一覧を書き出して、取り込んでください。"}</p>
+        <div class="bar">${pv ? `<button type="button" class="btn pri" data-act="csv-restore">前に取り込んだ CSV に戻す（${esc(pv.file || "名前なし")}・${Number(pv.n).toLocaleString("ja-JP")}行・${esc(dt(pv.at))}）</button>` : ""}
+          <label class="btn${pv ? "" : " pri"}">${pv ? "新しい CSV を取り込む" : "CSV を取り込む"}<input type="file" id="csCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden /></label></div>
+        ${pv && !pv.ends ? `<p>前の CSV には有料終了月の列が無いので、戻しても更新管理には出ません。更新管理も使うときは、新しい CSV を取り込んでください。</p>` : ""}</div></div>`;
+  }
+  async function csvRestore(btn) {
+    await busy(btn, async () => {
+      const j = await api("POST", "/api/mochica/customers/csv", { restore: true });
+      toast(`CSV を戻しました（${j.file || "名前なし"}・${j.n}行）`); await load(true);
+    });
+  }
+  async function csvPick(file) {
+    if (!file) return;
+    try {
+      if (!/\.(csv|tsv|txt)$/i.test(file.name)) throw new Error("CSV ファイル（.csv）を選んでください。Excel の場合は「名前を付けて保存」で CSV にしてください。");
+      if (file.size > 15 * 1024 * 1024) throw new Error("ファイルが大きすぎます（15MB まで）。");
+      const table = parseCsv(await readCsvFile(file));
+      if (!table.length) throw new Error("CSV が空でした。MOCHICA の管理画面から書き出した企業一覧を選んでください。");
+      if (!confirm(`「${file.name}」の ${table.length}行を顧客リストに取り込みます。`)) return;
+      toast("取り込んでいます…");
+      const j = await api("POST", "/api/mochica/customers/csv", { file: file.name, head: table[0], rows: table.slice(1) });
+      toast(`${j.n}行を取り込みました${j.kind === "mochica" ? "（MOCHICA の企業一覧として読みました）" : ""}${j.skipped ? `。有効でないアカウント ${j.skipped}行は入れていません` : ""}${j.cols && !j.cols.end ? "。有料終了月の列が見つからなかったので、更新管理には出ません" : ""}`);
+      await load(true);
+    } catch (e) { toast("CSV を取り込めませんでした：" + e.message, true); }
+  }
   // 押してから終わるまで、同じボタンを二度押せないようにする
   async function busy(btn, fn) {
     if (btn) btn.disabled = true;
@@ -55,7 +87,7 @@
       S.data = o; S.by = new Map(o.rows.map((r) => [r.aid, r])); S.tasks = t.items || []; S.me = me; S.voices = null; S.users = null;
       $("csWho").textContent = me.name ? me.name + (me.admin ? "（管理者）" : "") : "";
       $("csAt").textContent = o.at ? `読んだ時刻 ${dt(o.at)}` : "";
-      $("csNotes").innerHTML = (o.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("");
+      $("csNotes").innerHTML = csvAlert(o) + (o.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("");
       const nv = o.rows.reduce((a, r) => a + (r.live ? r.voices : 0), 0); const nav = $("csNavVoice"); nav.hidden = !nv; nav.textContent = nv;
     } catch (e) {
       if (!S.data) $("csView").innerHTML = `<p class="empty">顧客を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`;
@@ -249,7 +281,7 @@
         <div><span>Sarcus回収</span><b>${rows.filter((r) => r.rn.sarcus).length}<small>/ ${rows.length}社</small></b><em>計上 ${rows.filter((r) => r.rn.keijo).length}社</em></div>
         <div class="${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length ? "warn" : ""}"><span>更新月を過ぎて未回収</span><b>${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length}<small>社</small></b><em>確度✕の会社は数えない</em></div>
       </div>
-      ${S.data.noCsv ? `<p class="empty">顧客リストの CSV がまだありません。顧客リストの画面で MOCHICA の利用企業一覧（CSV）を取り込むと、ここに出ます。</p>` : ""}
+      ${!S.data.noCsv && liveRows().length && !all.length ? `<p class="note">顧客リストの CSV に有料終了月が入っていないので、更新管理に出せる会社がありません。MOCHICA の管理画面から書き出した企業一覧（ログインID・法人名・有料終了月の列があるもの）を、顧客リストの画面で取り込み直してください。</p>` : ""}
       <div id="csRnBody"></div>`;
     drawRenewBody();
   }
@@ -768,6 +800,7 @@
     if (a === "rn-mon") { S.rnMon = v; return drawRenew(); }
     if (a === "rn-sort") { if (S.rnSort === v) S.rnDir = -S.rnDir; else { S.rnSort = v; S.rnDir = 1; } return drawRenewBody(); }
     if (a === "rn-out") return renewOut();
+    if (a === "csv-restore") return csvRestore(b);
     if (a === "u-out") return usersOut();
     if (a === "ph-edit") { S.phEdit = !S.phEdit; return drawPhase(); }
     if (a === "ph-save") return busy(b, async () => { const j = await api("PUT", "/api/mochica/cs/phases", { phases: $("csPhIn").value }); S.data.phases = j.phases; S.phEdit = false; toast("列を保存しました"); drawPhase(); });
@@ -831,6 +864,7 @@
     }
     else if (k === "dRn" && S.d) setRenew(S.d.aid, ev.target.value, () => reloadDetail());
     else if (ev.target.id === "csImpFile") impPick(ev.target.files && ev.target.files[0]);
+    else if (ev.target.id === "csCsvFile") csvPick(ev.target.files && ev.target.files[0]);
   });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && S.d) closeDetail(); });
   // フェーズ別：カードをつかんで列へ落とす

@@ -94,6 +94,13 @@
   .t .num{font-variant-numeric:tabular-nums;text-align:right;}
   .t .dim{color:var(--mut);}
 
+  /* 顧客リストの CSV が無いときの知らせ（どの画面でもいちばん上に出す） */
+  .cs-alert{display:flex;gap:12px;align-items:flex-start;background:#FFF7E6;border:1px solid #E0A24A;border-radius:14px;padding:12px 16px;margin-bottom:10px;}
+  .cs-alert>svg{width:22px;height:22px;flex:none;fill:none;stroke:#B77A06;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;margin-top:1px;}
+  .cs-alert b{font-size:14px;color:#6B4700;}
+  .cs-alert p{margin:4px 0 8px;font-size:12.5px;color:#6B4700;line-height:1.6;}
+  .cs-alert p:last-child{margin-bottom:0;}
+  .cs-alert label.btn{cursor:pointer;}
   /* 更新管理：シート（ユーザー更新進捗一覧）と同じ並びの表。左の ID・企業名と見出しは止めて、横に流しても会社が分かるように */
   .rn-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;}
   .rn-tabs button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:5px 11px;font-size:12px;color:var(--ink);display:flex;flex-direction:column;align-items:flex-start;line-height:1.3;}
@@ -258,6 +265,6 @@
 </div>
 <div id="csModal" class="modal" hidden></div>
 <div id="csToast" class="toast" hidden role="status"></div>
-<script src="/mccs.js?v=20261214cscall2"></script>
+<script src="/mccs.js?v=20261214csvfix"></script>
 </body>
 </html>
