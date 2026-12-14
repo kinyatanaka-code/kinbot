@@ -2,6 +2,8 @@
 //   確かめること：今日の分は200件／残りが60件を切ると足す（入れた会社は動かさない・重ならない）／手持ちが尽きたら足せない／1日4回まで
 //   使い方：node dev/mctodaymix_test.mjs（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 process.env.MC_TOPUP_GAP_MS = "1";   // 残りを数える間隔を短くする（本番は3分）
+process.env.MC_TODAY_N = "100";   // 今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -46,6 +48,7 @@ const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const MORI = "mori@test.local", NAITO = "naito@test.local", CHO = "cho@test.local", OSAWA = "osawa@test.local";
 const USERS = [ADMIN, { email: MORI, name: "森 康晴" }, { email: NAITO, name: "内藤 頼郁亜" }, { email: CHO, name: "彩娟 趙" }, { email: OSAWA, name: "瑛太 大沢" }];
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",

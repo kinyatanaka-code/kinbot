@@ -42,13 +42,15 @@ export async function collect(adapter, { maxPages = Infinity, maxItems = Infinit
       if (f.pages >= maxPages) { stopped = "pages"; break; }
     }
   } catch (e) {
-    if (e instanceof StopNow || halt) return { ok: true, n, pages: f.pages, denied, skipped, stopped: "window", pending: ctx.pending || 0, statuses: f.statuses };
+    if (e instanceof StopNow || halt) return { ok: true, n, pages: f.pages, denied, skipped, stopped: "window", pending: ctx.pending || 0, unknown: ctx.unknown ?? null, names: ctx.names || null, statuses: f.statuses };
     if (e instanceof RobotsDenied) denied++;
     return { ok: false, n, pages: f.pages, denied, skipped, statuses: f.statuses, error: String(e.message || e).slice(0, 300) };
   }
   //   媒体の読み取りが止める合図（StopNow）を握りつぶして終わったときも、「読み切った」とは扱わない
   if (halt) stopped = "window";
-  return { ok: true, n, pages: f.pages, denied, skipped, stopped, pending: ctx.pending || 0, statuses: f.statuses };
+  //   unknown＝一覧に載っているのに社名の分からない会社の数（1社ずつ開く媒体だけ。ほかは null）
+  //   names＝その回の初めの社名の分からない会社の数（start）・開いて社名が分かった数（named）・ページが消えていた数（gone）。マイナビだけ
+  return { ok: true, n, pages: f.pages, denied, skipped, stopped, pending: ctx.pending || 0, unknown: ctx.unknown ?? null, names: ctx.names || null, statuses: f.statuses };
 }
 
 // 会社名らしくないもの（空・長すぎ・URL・記号だけ）は入れない

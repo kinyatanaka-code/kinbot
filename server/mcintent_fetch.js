@@ -385,6 +385,16 @@ const TIMEOUT_MS = 12000;
 const MAX_BYTES = 2 * 1024 * 1024;
 const _lastHit = new Map();   // ホスト → 最後に当てた時刻
 const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); });
+// 同じサイトに当てる時刻を1つ予約する（ここの politeGet と、新卒媒体の一覧の読み取り mcmediafetch.js の両方が使う）。
+//   2026-12-14：マイナビ（Crawl-delay 120秒）を、媒体の一覧の読み取りとインテント・従業員数の調べがそれぞれ2分おきに読んでいて、
+//   合わせると相手の求める間隔の半分になっていた。予約の表を1つにして、どの処理から読んでも同じサイトには間をあけて1本ずつにする。
+//   notBefore＝呼んだ側が自分で決めた「この時刻より前には当てない」（媒体の読み取りの間隔）
+export function hostSlot(host, gapMs, notBefore = 0) {
+    if (_lastHit.size > 5000) _lastHit.clear();
+    const slot = Math.max(Date.now(), notBefore, (_lastHit.get(host) || 0) + gapMs);
+    _lastHit.set(host, slot);
+    return slot;
+}
 export const politeStats = { fetched: 0, blocked: 0, failed: 0 };
 
 async function readCapped(res) {
@@ -418,9 +428,7 @@ export async function politeGet(url, { signal, fetchFn = globalThis.fetch, maxCr
         if (cd != null && cd > maxCrawlDelayMs) { politeStats.blocked++; return { finalUrl: u.href, blocked: true, error: "crawl-delay-too-long" }; }
         const gap = Math.max(HOST_GAP_MS, cd || 0);
         // 当てる時刻を先に予約してから待つ（同じサイトに2社ぶんが同時に来ても、間をあけて順に当てる）
-        if (_lastHit.size > 5000) _lastHit.clear();
-        const slot = Math.max(Date.now(), (_lastHit.get(u.host) || 0) + gap);
-        _lastHit.set(u.host, slot);
+        const slot = hostSlot(u.host, gap);
         if (slot > Date.now()) await sleep(slot - Date.now());
         const ac = new AbortController(); const t = setTimeout(() => ac.abort(), TIMEOUT_MS); if (t.unref) t.unref();
         const onAbort = () => ac.abort(); signal?.addEventListener("abort", onAbort);

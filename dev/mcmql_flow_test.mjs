@@ -20,6 +20,8 @@
 // 使い方：
 //   PGlite はデモ環境（dev/demo）の部品を借りる。初回だけ  cd dev/demo && npm install
 //   node dev/mcmql_flow_test.mjs   （1分ほど）
+process.env.MC_TODAY_N = "100";   // 今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import os from "node:os";
 import { register, createRequire } from "node:module";
@@ -107,6 +109,7 @@ for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^
 const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const INTERN = { email: "mori@test.local", name: "森 康晴" };
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",

@@ -28,7 +28,8 @@ import { promises as dnsP } from "node:dns";
 import { dbPool } from "./db.js";
 import { freeWebSearch, gbizFor, pickOfficial, corpKey, recruitFacts } from "./mcresearch.js";
 import { gbizConfigured } from "./gbizinfo.js";
-import { prefFromAddress, cityFromAddress, gyokaiOf, ckeyOf } from "./mcseg.js";
+import { prefFromAddress, cityFromAddress, ckeyOf } from "./mcseg.js";
+import { Industry } from "./mcmodel_industry.js";
 import { extractEmployeesRegex } from "./companyenrich.js";
 import { lineInHtml } from "./mcxmark.js";
 import { recruitClock, CHECK_V, STALE_DAYS } from "./mcfresh.js";
@@ -37,6 +38,7 @@ import { mynaviEnqueue, refreshSeg } from "./mccall.js";
 import { SEG_V } from "./mcseg.js";
 import { extractCompanyOutline } from "./mcintent_media.js";   // ASUMO の会社概要の読み取り（設立・資本金・従業員数。表と定義リストを形のまま読む）
 import { siteHours } from "./mchours.js";                     // 公式サイトに書いてある営業時間（読んだページのついでに拾う。お金はかからない）
+import { listKeyOfLead, rowKeyOfLead, rowOfLead } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 const BIZ = "MOCHICA";
@@ -261,7 +263,7 @@ export async function runCompany(t, deps = {}) {
   const left = () => Object.keys(need).filter((k) => need[k]);
   const src = (u) => { if (u && data.sources.length < 6 && !data.sources.includes(u)) data.sources.push(String(u).slice(0, 200)); };
   const setPref = (a, by) => { if (!a || !a.pref || !need.pref) return; data.pref = a.pref; data.city = a.city || ""; data.addr = a.addr || ""; data.prefBy = by; need.pref = false; };
-  const setInd = (word, by) => { const w = nk(word).slice(0, 40); if (!w || !need.gyoshu) return; const gk = gyokaiOf(w, name); data.gyoshu = w; data.gyokai = gk; data.gyoshuBy = by; need.gyoshu = false; };
+  const setInd = (word, by) => { const w = nk(word).slice(0, 40); if (!w || !need.gyoshu) return; const gk = Industry.gyokai(w, name); data.gyoshu = w; data.gyokai = gk; data.gyoshuBy = by; need.gyoshu = false; };
 
   // ① 足りない項目
   data.need = left();
@@ -271,7 +273,7 @@ export async function runCompany(t, deps = {}) {
   // ② 手持ちの企業調査（同じ会社のどれかのリードで調べたもの）
   const R = t.research || {}; const had = [];
   if (need.pref && R.location) { const a = addressOf([String(R.location)]) || (prefFromAddress(R.location) ? { pref: prefFromAddress(R.location), city: cityFromAddress(R.location, prefFromAddress(R.location)), addr: String(R.location).slice(0, 60) } : null); if (a) { setPref(a, "企業調査（gBizINFO の住所）"); had.push("都道府県"); } }
-  if (need.gyoshu && R.biz && gyokaiOf(R.biz, "")) { setInd(R.biz, "企業調査（事業内容）"); had.push("業種"); }
+  if (need.gyoshu && R.biz && Industry.gyokai(R.biz, "")) { setInd(R.biz, "企業調査（事業内容）"); had.push("業種"); }
   if (R.employees) { data.employees = String(R.employees).slice(0, 20); need.emp = false; }
   step("have", had.length ? "ok" : "none", had.length ? `${had.join("・")}を埋めた` : "使える値なし");
 
@@ -281,7 +283,7 @@ export async function runCompany(t, deps = {}) {
     const g = await Promise.resolve(gbiz(name)).catch(() => null);
     if (g) {
       if (g.location) setPref(addressOf([String(g.location)]) || { pref: prefFromAddress(g.location), city: cityFromAddress(g.location, prefFromAddress(g.location)), addr: String(g.location).slice(0, 60) }, "gBizINFO（登記の住所）");
-      if (g.industry && gyokaiOf(g.industry, "")) setInd(g.industry, "gBizINFO（業種）");
+      if (g.industry && Industry.gyokai(g.industry, "")) setInd(g.industry, "gBizINFO（業種）");
       if (!data.employees && g.employees) data.employees = String(g.employees).slice(0, 20);
       if (data.employees) need.emp = false;
       if (!site && g.company_url) site = safeUrl(/^https?:/.test(g.company_url) ? g.company_url : `https://${g.company_url}`);
@@ -337,7 +339,7 @@ export async function runCompany(t, deps = {}) {
         if (w) { setInd(w, "公式サイト（事業内容）"); got.push("業種"); }
         else { const desc = (top.html.match(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']{10,300})["']/i) || [])[1];
           //   事業内容の見出しが無いサイトは、会社が自分で書いた説明文から業界だけを当てる（業種の言葉は空のまま）
-          const gk = gyokaiOf(unEnt(desc || ""), ""); if (gk) { data.gyokai = gk; data.gyoshuBy = "公式サイト（説明文から業界だけ）"; need.gyoshu = false; got.push("業界"); } }
+          const gk = Industry.gyokai(unEnt(desc || ""), ""); if (gk) { data.gyokai = gk; data.gyoshuBy = "公式サイト（説明文から業界だけ）"; need.gyoshu = false; got.push("業界"); } }
       }
       // 会社概要の表（ASUMO の読み取り＝extractCompanyOutline）：従業員数・設立・資本金。見出しの隣の値だけを読むので、本文の数字と取り違えない。
       //   表で読めなかった従業員数だけ、今までの言い回しの読み取り（extractEmployeesRegex）で補う
@@ -435,8 +437,8 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
   //   BALES のリードの従業員数は BALES の行（mochica_bales_rows）にあるので、その表があるかも同じ1回で見る（問い合わせを増やさない）
   const reg = (await P().query(`SELECT to_regclass('mochica_bales_hold') AS t, to_regclass('mochica_bales_rows') AS r`).catch(() => ({ rows: [{}] }))).rows[0];
   const hasHold = !!reg.t, hasRows = !!reg.r;
-  const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND h.row_key = regexp_replace(c.src_key, '^.*[|]', '')))` : "false";
-  const balesEmp = hasRows ? `NOT (c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE br.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND br.row_key = regexp_replace(c.src_key, '^.*[|]', '') AND COALESCE(br.data->>'numberOfEmployees','') <> ''))` : "true";
+  const held = hasHold ? `bool_or(c.src = 'bales' AND EXISTS (SELECT 1 FROM mochica_bales_hold h WHERE h.list_key = ${listKeyOfLead("c")} AND h.row_key = ${rowKeyOfLead("c")}))` : "false";
+  const balesEmp = hasRows ? `NOT (EXISTS (SELECT 1 FROM mochica_bales_rows br WHERE ${rowOfLead("c", "br")} AND COALESCE(br.data->>'numberOfEmployees','') <> ''))` : "true";
   const p = []; let only = "";
   if (ckey) { p.push(ckey); only = `AND c.seg->>'ckey' = $${p.length}`; }
   const rows = (await qs(`WITH g AS (
@@ -492,7 +494,7 @@ async function isOn() {
   _on = { v: !!(r && r.on_), at: Date.now() }; return _on.v;
 }
 let _running = 0, _busy = new Set(), _queue = [], _last = null, _searchedToday = 0, _day = "";
-const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 async function one(t, deps = {}) {
   const ac = new AbortController();
   const run = runCompany(t, { canSearch: () => _searchedToday < SEARCH_DAILY, signal: ac.signal, ...deps });
@@ -542,9 +544,10 @@ export function startCutWeb() {
 }
 
 // ---- 画面の数字：項目ごとの「元のデータで分かる／Web で埋めた／まだ分からない」と、段ごとの結果 ----
-let _covMemo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _covMemo = ttlBox(3 * 60e3);
 async function coverage(fresh = false) {
-  if (!fresh && _covMemo.v && Date.now() - _covMemo.at < 3 * 60e3) return _covMemo.v;
+  if (!fresh && _covMemo.get()) return _covMemo.get();
   const W = (k) => `NULLIF(w.data->>'${k}','')`;
   const r = (await qs(`SELECT count(*)::int AS all_,
       count(*) FILTER (WHERE c.seg->>'prefBy' = '住所')::int AS pref_src, count(*) FILTER (WHERE COALESCE(c.seg->>'prefBy','') <> '住所' AND ${W("pref")} IS NOT NULL)::int AS pref_web,
@@ -566,7 +569,7 @@ async function coverage(fresh = false) {
   const st = (await P().query(`SELECT s->>'k' AS k, s->>'st' AS st, count(*)::int AS n FROM mc_cut_web w, jsonb_array_elements(COALESCE(w.steps,'[]'::jsonb)) s GROUP BY 1, 2`)).rows;
   const steps = STEPS.map((s) => ({ ...s, ok: 0, none: 0, fail: 0, skip: 0, ...Object.fromEntries(st.filter((x) => x.k === s.k).map((x) => [x.st, x.n])) }));
   const v = { all: r.all_, companies: r.companies, doneCompanies: r.done_companies, fields, steps };
-  _covMemo = { at: Date.now(), v }; return v;
+  return _covMemo.set(v);
 }
 
 export function registerMcCutWeb(app, { adminOnly }) {
@@ -604,7 +607,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     try {
       const [t] = await pickCompanies(1, { ckey: k });
       if (!t) return res.status(404).json({ error: "MOCHICA のリードに、その会社名のリードがありません。会社名を確かめてください" });
-      const out = await one(t); _covMemo.at = 0; res.json({ ok: true, company: t.company, need: t.need, ...out });
+      const out = await one(t); _covMemo.invalidate(); res.json({ ok: true, company: t.company, need: t.need, ...out });
     } finally { _busy.delete(k); }
   }));
 }

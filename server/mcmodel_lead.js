@@ -78,6 +78,15 @@ export class Lead {
     Object.assign(extra, { next_at: carry.next_at, next_why: nextWhy, attempts: carry.attempts });
     return new Lead({ company: b.company, contact: b.contact, srcKind: "bales", srcKey: `${listKey}|${r.row_key}`, rawPhone: b.rawPhone, sfLink: SfLink.of(r.lid), sfLeadIdRaw: r.lid, extra, ctxData: r.data });
   }
+  /**
+   * BALES のリードを、取り出し済みの会社名・電話・担当者から作る（追いかけ・引き継ぎ・大量割り振りなど、行の形が人ごとに違う入口用）。
+   * @param {{company:string, phone:string, person?:string, srcKey:string, lid?:any, strictLid?:boolean, extra?:object, ctxData?:object}} o
+   *   strictLid：SF のリード ID の形が正しいときだけ入れる（今の大量割り振りの決まり）。偽なら lid をそのまま渡す
+   */
+  static fromBalesParts({ company, phone, person = "", srcKey, lid, strictLid = false, extra = {}, ctxData }) {
+    const raw = strictLid ? (SfLink.of(lid).leadId || null) : (lid || null);
+    return new Lead({ company: Company.of(company), contact: new Contact({ person, phone: PhoneNumber.parse(phone) }), srcKind: "bales", srcKey, rawPhone: phone, sfLink: SfLink.of(lid), sfLeadIdRaw: raw, extra, ctxData });
+  }
   /** SF のリード（sfLeadRow の結果 r と、元の Lead レコード rec）から。取り込み用 */
   static fromSfRow(r = {}, rec = {}) {
     return new Lead({ company: Company.of(r.company), contact: new Contact({ person: r.person || "", phone: PhoneNumber.parse(r.phone) }), srcKind: "sf", srcKey: String(rec.Id).slice(0, 18), rawPhone: r.phone,

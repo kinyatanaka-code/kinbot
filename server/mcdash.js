@@ -22,6 +22,7 @@ import { paceRows, BREAK_MIN, RE_PRESS_SEC } from "./mcdashpace.js";
 import { loadCallAna } from "./mccallana.js";
 import { swrCache, sendCached } from "./mcswr.js";
 import { registerMcCust } from "./mccust.js";
+import { registerMcCs } from "./mccs.js";
 
 // 対象メンバー（2026-11-16 福井さん指定）。key/sf は SF の氏名（空白なし）、zoom は Zoom の表示名（空白なし）
 // team は IS と FS の組の既定（2026-11-23 福井さん：餌取チーム＝森・趙・重永・内藤／斎藤チーム＝小賀坂・大沢・岩浪・足立）。
@@ -49,7 +50,7 @@ const HOLIDAYS = ["2026-01-01", "2026-01-12", "2026-02-11", "2026-02-23", "2026-
 const nz = (v) => String(v || "").replace(/[\s　]/g, "");
 const jst = (iso) => (iso ? new Date(Date.parse(iso) + 9 * 3600000).toISOString().slice(0, 10) : null);
 const dateOnly = (v) => (!v ? null : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : jst(v));
-const todayJst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+import { jstDay as todayJst } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const monthStart = (d) => d.slice(0, 8) + "01";
 const addMonths = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
 const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -388,6 +389,8 @@ function cachedData(cache, asOf, refresh, build) {
 export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, readSheet, mochicaSet, isAdmin }) {
   // 顧客リスト（MOCHICA を使っている会社）も同じ見られる人・同じ SF の読み手なので、ここで一緒に登録する（2026-11-30 福井さん）
   registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin });
+  // CS管理（顧客リストの会社に、担当・フェーズ・タスク・要望を重ねる）も、見られる人が同じなのでここで登録する（2026-12-10 福井さん）
+  registerMcCs(app, { mochicaSet, isAdmin });
   const deps = { sfQueryAll, readSheet, sfInfo, roster: MCDASH_ROSTER };
   const zoomCache = {};
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));

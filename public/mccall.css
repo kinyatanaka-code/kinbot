@@ -19,6 +19,9 @@
 .mcc-stats span{white-space:nowrap;font-size:12px;color:var(--c-muted);font-weight:700;} .mcc-stats b{font-size:18px;margin-right:4px;color:var(--c-ink);}
 .mcc-stats .apo b{color:var(--c-deep);}
 .mcc-bar .mcc-sp{flex:1;}
+/* 自分のかけるリストを作り直す印（リスト選択の横・2026-12-10）。小さく丸く、押せる色で */
+.mcc-rb{width:36px;height:36px;margin-left:-6px;border:1px solid var(--c-line);border-radius:50%;background:#fff;color:var(--c-deep);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;}
+.mcc-rb:hover{background:var(--c-soft);} .mcc-rb[hidden]{display:none;}
 
 /* ボタンは3種類だけ */
 .mcc-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;border-radius:10px;padding:0 16px;font:inherit;font-size:13px;font-weight:800;cursor:pointer;border:1px solid var(--c-line);background:#fff;color:var(--c-deep);text-decoration:none;}
@@ -151,9 +154,23 @@
 /* マイナビの中身は「見出し 値」を詰めて並べる（ひと目でが縦に伸びすぎないように）（2026-11-18） */
 .mcc-mn{display:inline-block;margin:0 10px 2px 0;}
 .mcc-mn em{font-style:normal;color:var(--c-muted);font-size:11px;margin-right:4px;}
+.mcc-mn a.mcc-evi{color:#0d5b47;font-size:11px;font-weight:700;text-decoration:underline;text-underline-offset:2px;margin-left:2px;}
+.mcc-mn a.mcc-evi:hover{color:#1d9e75;}
 /* BALES でできたことをMOCHICALL でも（2026-11-18）：情報の編集・トークスクリプト・一覧・レポート */
 .mcc-edit{height:26px;padding:0 8px;font-size:12px;vertical-align:middle;margin-left:6px;}
 .mcc-edit svg{width:14px;height:14px;}
+/* 関係のある会社（2026-12-14 段階2）：会社名のすぐ下に、押すと移れる小さなボタン（.mcc-edit と同じ高さ）。無い会社には出さない。長い名前は省いて title に全部 */
+.mcc-rel{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;}
+.mcc-rel-h{font-size:12px;font-weight:700;color:var(--c-muted);margin-right:4px;}
+.mcc-btn.mcc-rel-go{height:26px;padding:0 4px 0 8px;gap:4px;font-size:12px;max-width:100%;min-width:0;}
+.mcc-rel-go small{font-size:11px;font-weight:700;color:var(--c-muted);white-space:nowrap;}
+.mcc-rel-go b{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px;}
+.mcc-rel-go svg{width:14px;height:14px;}
+.mcc-rel-more{font-size:12px;color:var(--c-muted);}
+/* 「電話が同じ」（会社名に共通点が無い別の会社）：親子・支店の札と取り違えないよう、電話の印つきの見出しで分ける。前に関係のある会社が並ぶときは少し離す */
+.mcc-rel-ph{display:inline-flex;align-items:center;gap:4px;}
+.mcc-rel-ph svg{width:14px;height:14px;}
+.mcc-rel-go + .mcc-rel-ph,.mcc-rel-more + .mcc-rel-ph{margin-left:8px;}
 .mcc-contacts{display:grid;gap:4px;margin:8px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:12px;font-size:13px;}
 .mcc-contacts small{color:var(--c-muted);font-weight:700;margin:0 6px;}
 .mcc-contacts span{color:var(--c-muted);margin-left:6px;}
@@ -1076,6 +1093,10 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-opp-h span{color:var(--c-muted);font-weight:700;}
 .mcc-opp-h small{margin-left:auto;font-size:11px;color:var(--c-muted);}
 .mcc-opp.lost .mcc-opp-h b{color:#B4441F;} .mcc-opp.won .mcc-opp-h b{color:#0d5b47;}
+.mcc-opp-c{margin:0 0 3px;padding:3px 8px;border-radius:8px;background:#E8F5F0;color:#0d5b47;font-size:12.5px;font-weight:700;}
+.mcc-opp-c small{display:inline-block;margin-right:6px;color:#1d9e75;font-size:11px;font-weight:700;}
+.mcc-opp-c .mcc-opp-t{margin-left:4px;color:var(--c-muted);font-size:11px;font-weight:400;}
+.mcc-opp-c.none{background:var(--c-line);color:var(--c-muted);font-weight:400;}
 .mcc-opp-d{margin:3px 0 0;font-size:12px;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 
 /* ---- コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まる」）。中身は public/mccm.js ----
@@ -1199,3 +1220,9 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-focus-add{display:flex;justify-content:flex-end;margin:0 0 4px;}
 .mcc-focus-add .mcc-focus-pen{width:auto;height:24px;border-radius:12px;padding:0 10px 0 6px;gap:4px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:700;color:#1d9e75;}
 .mcc-focus-add .mcc-focus-pen svg{width:14px;height:14px;}
+
+/* 全員の今日の分をそろえる（2026-12-10 福井さん）：「かけるの状態」の見出しのすぐ下 */
+.mcc-allbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:4px 0 12px;}
+.mcc-allbar .mcc-note{flex-basis:100%;margin:0;}
+.mcc-allauto{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--c-deep);cursor:pointer;}
+.mcc-allauto input{accent-color:#1d9e75;}

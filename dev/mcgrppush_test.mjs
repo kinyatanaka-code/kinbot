@@ -17,6 +17,7 @@
 // 使い方：dev/mccall_today_test.mjs と同じ（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 //   node dev/mcgrppush_test.mjs
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import { perf, rowsOf } from "./mcperf.mjs";
 import net from "node:net";
 import { register, createRequire } from "node:module";
@@ -62,6 +63,7 @@ for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^
 const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const MORI_U = { email: "mori@test.local", name: "森 康晴" }, NAITO_U = { email: "naito@test.local", name: "内藤 頼郁亜" };
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
@@ -150,7 +152,7 @@ await t("前：グループが無い人の今日の分は今までどおり（gr
   base0 = await todayOf(MORI_N);
   assert.equal(base0.grp, null, JSON.stringify(base0).slice(0, 300));
   assert.equal(base0.n, 63, "森さんの持ち63件がそのまま今日の分に入っていない");
-  assert.equal(base0.v, 14);
+  assert.equal(base0.v, 24);   // 22・23＝必須の証拠（2026-12-11）・24＝同じ電話番号の会社を1日1社だけ（2026-12-14）
 });
 // c1 は今日もうかけてお断りになった（今日かけてよい会社ではなくなる）→ 作り直しても今日の分に残ることを、あとで確かめる
 await q(`UPDATE mochica_bales_rows SET data = data || $2::jsonb WHERE list_key=$1 AND row_key='c1'`, [LK, JSON.stringify({ callResult: "担当者接触：お断り", lastCalledAt: `${day}T09:00:00+09:00` })]);

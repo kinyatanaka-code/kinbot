@@ -16,12 +16,12 @@
 //   検討時期・採用目標人数・採用管理ツール・LINE・採用担当者名・採用区分 → ヒアリング（mc_call_leads.hearing）／足した値（fill）＝埋める作業（mcfill.js）と同じ
 //   マイナビ掲載・都道府県・業界・業種 → 足した値（fill。by=human）
 //   リードソース → seg.source（人が直した印を fill.source に残し、属性を計算し直しても消えないようにする）。SF には書かない
-//   担当 → リードの移行（mctransfer.js）と同じ：リスト管理の担当（1人300件まで）＋ MOCHICALL の担当
+//   担当 → リードの移行（mctransfer.js）と同じ：リスト管理の担当（件数の上限なし）＋ MOCHICALL の担当
 //   ステージ → SF のリードの状況（架電画面で変えるときと同じ決まり：基本の7つだけ・コンバート用の値は書かない・SF に無いリードは変えられない）
 // SF に書き戻すのは今の決まりどおり：ヒアリングの項目（mcsffill.js の決まり。MCCALL_FILL_SF=0 で止まる）とステージだけ。
 //   まとめての直しは個人の評価（SF の項目を埋めた数＝mc_sf_fills）には数えない。
 // AI・有料のサービスは使わない。SF の呼び出しは、SF に書く項目を直したリード1件につき2回（今の値を読む・書く）。1回の CSV は5,000行まで。
-import { dbPool, mcBalesHandoff, mcHoldCapAll, mcOwnerIndexReset, normCompanyKey, HOLD_N, HOLD_ENFORCE, BALES_NONE } from "./db.js";
+import { dbPool, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, BALES_NONE } from "./db.js";
 import { ASK, cleanAnswer, answerPatch, ensureFill } from "./mcfill.js";
 import { cleanHearing, mergeHearing } from "./mchearing.js";
 import { readInputs, planFills, pickedFields, FILL_SOQL_FIELDS } from "./mcsffill.js";
@@ -36,7 +36,7 @@ const PREVIEW_LIFE_MIN = 60;
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const isSfLead = (v) => /^00Q[0-9A-Za-z]{12,15}$/.test(String(v || ""));
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // 直せる項目。kind：seg＝リードソース／owner＝担当／stage＝ステージ／ask＝埋める作業と同じ項目（mcfill.js の ASK）
 export const FIELDS = [
@@ -170,7 +170,8 @@ export function registerMcBulkFix(app, d) {
     for (const r of rows) m.set(`${r.l}\t${r.k}`, { n: r.n || "", e: r.e || "", hm: r.hm || "", he: r.he || "" });
     return m;
   }
-  const balesKeyOf = (lead) => (lead.src === "bales" && String(lead.src_key || "").includes("|") ? { l: String(lead.src_key).replace(/[|][^|]*$/, ""), k: String(lead.src_key).replace(/^.*[|]/, "") } : null);
+  // 最初の | で割る（server/mcrowlink.js の listKeyOfLead・rowKeyOfLead と同じ。行の鍵に | が入っても SQL 側と同じ行を指す）
+  const balesKeyOf = (lead) => { const sk = String(lead.src_key || ""), i = sk.indexOf("|"); return lead.src === "bales" && i >= 0 ? { l: sk.slice(0, i), k: sk.slice(i + 1) } : null; };
   // リードに「今の担当の名前」を付ける（リスト管理の担当 → MOCHICALL の担当の順）
   async function withOwners(leads, names) {
     const pairs = leads.map(balesKeyOf).filter(Boolean); const bo = await balesOwners(pairs);
@@ -238,9 +239,7 @@ export function registerMcBulkFix(app, d) {
     let stg = null, stgErr = "";
     if (has("stage")) { try { const owner = await sfActor(req); const opts = await statusPicklist(owner); const sv = await stageValues(owner); stg = { opts, conv: sv.conv, byCode: sv.byCode }; } catch (e) { stgErr = `SF を読めないので、ステージは直せません（${String(e.message).slice(0, 60)}）`; } }
     const stageOfCell = (s) => { const t = nk(s); const o = stg.opts.find((x) => x.value === t || x.label === t); const v = o ? o.value : stg.byCode.get(stageCode(t) || t.replace(/[^0-9]/g, "").padStart(2, "0")); return v && !stg.conv.has(v) ? v : ""; };
-    // 担当の300件の上限：今の総数に、この CSV で増える分を足して数える
-    let hold = null;
-    if (has("owner")) { const hc = await mcHoldCapAll({ dry: true }).catch(() => null); if (hc && Array.isArray(hc.people)) hold = new Map(hc.people.map((x) => [hk(x.name), x.total])); }
+    // 担当の件数の上限は無い（2026-12-10 上限の撤廃。前は1人300件を超える担当を付けなかった）
     const bm = has("owner") ? await balesMain().catch(() => null) : null;
     const balesName = new Map();
     const nameFor = async (email, fb) => { if (!balesName.has(email)) balesName.set(email, (bm ? await todayOwnerOf(email, bm).catch(() => "") : "") || fb); return balesName.get(email); };
@@ -274,7 +273,6 @@ export function registerMcBulkFix(app, d) {
           const o = await resolveOwner(cv.v); if (o.err) { addErr(line, lead.company, `担当：${o.err}`); continue; }
           const bn = await nameFor(o.email, o.name);
           if (hk(cur.v) === hk(bn) || hk(cur.v) === hk(o.name)) { sum.same++; continue; }
-          if (HOLD_ENFORCE && hold && !lead.done) { const key = hk(bn); const n = (hold.get(key) || 0) + 1; if (n > HOLD_N) { addErr(line, lead.company, `担当：${o.name}さんの担当が ${HOLD_N} 件の上限を超えるので付けません`); continue; } hold.set(key, n); }
           val = { v: o.email, name: o.name, bales: bn }; show = o.name;
         }
         if (cv.clear ? (Array.isArray(cur.v) ? !cur.v.length : cur.v === "" || cur.v == null) : (k !== "owner" && same(cur.v, val.v))) { sum.same++; continue; }

@@ -18,6 +18,7 @@
 //
 // SF の呼び出し：読むのはリードの一覧（2,000件ずつ）だけ、書くのは 200件ずつまとめて。Google・SF とも有料の呼び出しは無い。
 
+import { jstDay } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { dbPool, listUsers, listGoogleConnectedOwners, getSettings } from "./db.js";
 import { driveAccessToken } from "./google.js";
 import { sfQuery, sfQueryAll, sfUpdateMany } from "./salesforce.js";
@@ -328,7 +329,7 @@ export function registerMcCalFill(app, deps) {
     if (!run) throw new Error("下見が見つかりません。もう一度カレンダーを読んでください");
     const want = ids && ids.length ? new Set(ids) : null;
     const items = (run.items || []).filter((it) => !want || want.has(it.id));
-    const written = run.written || {}; const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const written = run.written || {}; const day = jstDay();
     job.total = items.length; job.done = 0; job.phase = "SF に書いています";
     let ok = 0, ng = 0, nf = 0;
     for (let i = 0; i < items.length; i += 200) {

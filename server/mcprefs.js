@@ -24,9 +24,24 @@ export function cleanCallMode(v) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
   return { on: v.on === true };
 }
-const KEYS = { "bales-cols": cleanCols, callmode: cleanCallMode };
+const KEYS = { "bales-cols": cleanCols, callmode: cleanCallMode, blind: cleanCallMode };
 // 本人が自分では変えられない設定（管理者だけが、下の専用の API から変える）
-const ADMIN_SET = { callmode: "コールモードのオン・オフは、管理者がリスト管理の「メンバー別」で決めます。変えたいときは管理者に頼んでください。" };
+const ADMIN_SET = { callmode: "コールモードのオン・オフは、管理者がリスト管理の「メンバー別」で決めます。変えたいときは管理者に頼んでください。",
+  blind: "過去の履歴を伏せるかどうかは、管理者がリスト管理の「メンバー別」で決めます。変えたいときは管理者に頼んでください。" };
+
+// 人ごとの「過去の履歴を伏せる」（2026-12-09 福井さん「小賀坂さんの MOCHICALL には架電履歴を出さない。kincall 準拠で」）。
+//   オンの人は、どのリストでも架電画面の「これまで」が自分の記録だけになる（決まりは mcblind.js の person）。
+//   架電画面を開くたびに読むので、1分だけ覚えておく（DB を何度も読まないため）。管理者が変えたらすぐ忘れる
+let _blindMemo = null, _blindAt = 0;
+export async function blindPersonOf(email, pool = null) {
+  const who = String(email || "").trim().toLowerCase(); if (!who) return false;
+  const P = pool || dbPool(); if (!P) return false;
+  if (!_blindMemo || Date.now() - _blindAt > 60e3) {
+    const rows = (await P.query(`SELECT who, val FROM mc_ui_prefs WHERE key='blind'`).catch(() => ({ rows: [] }))).rows;
+    _blindMemo = new Set(rows.filter((r) => r.val && r.val.on === true).map((r) => String(r.who).toLowerCase())); _blindAt = Date.now();
+  }
+  return _blindMemo.has(who);
+}
 
 export function registerMcPrefs(app, { guard, me, pool, isAdmin = () => false }) {
   const P = () => pool || dbPool();
@@ -85,6 +100,34 @@ export function registerMcPrefs(app, { guard, me, pool, isAdmin = () => false })
       ON CONFLICT (who, key) DO UPDATE SET val = EXCLUDED.val, updated_at = now()`, [who, JSON.stringify(val)]);
     await P().query(`INSERT INTO mc_callmode_log (who, is_on, by) VALUES ($1, $2, $3)`, [who, b.on, me(req)]);
     console.log(`[mccall] コールモード：1人を${b.on ? "オン" : "オフ"}にしました（管理者の操作）`);   // だれの分かは mc_callmode_log に残す（ログにメールを出さない）
+    res.json({ ok: true, email: who, ...val });
+  }));
+  // ---- 過去の履歴を伏せる（管理者が人ごとに決める。2026-12-09）----
+  //   コールモードと同じ形：読むのはだれでも（変えた人・日時は管理者にだけ）、変えるのは架電の管理者だけ。
+  //   だれがいつ変えたかは val の by・at と mc_blind_log に残す（消さない）
+  let _bLogReady = null;
+  const bLogReady = () => (_bLogReady ||= P().query(`CREATE TABLE IF NOT EXISTS mc_blind_log (id BIGSERIAL PRIMARY KEY, who TEXT NOT NULL, is_on BOOLEAN NOT NULL, by TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now())`).catch((e) => { _bLogReady = null; throw e; }));
+  app.get("/api/mccall/blind/members", guard(async (req, res) => {
+    if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度開いてください。" });
+    await ready(); const admin = !!isAdmin(req);
+    const rows = (await P().query(`SELECT who, val, updated_at FROM mc_ui_prefs WHERE key='blind'`)).rows;
+    const map = {};
+    for (const r of rows) { const v = r.val || {}; map[r.who] = admin ? { on: v.on === true, by: v.by || "", at: v.at || r.updated_at } : { on: v.on === true }; }
+    res.json({ ok: true, admin, map });
+  }));
+  app.post("/api/mccall/blind/member", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "過去の履歴を伏せるかどうかを変えられるのは、架電の管理者だけです。" });
+    if (!P()) return res.status(503).json({ error: "データベースにつながっていません。少し待ってから、もう一度押してください。" });
+    const b = req.body || {}; const who = String(b.email || "").trim().toLowerCase().slice(0, 200);
+    if (!/^[^\s@]+@[^\s@]+$/.test(who)) return res.status(400).json({ error: "だれの設定かが分かりません（kinbot のアカウントのメールが要ります）。画面を読み直してください。" });
+    if (typeof b.on !== "boolean") return res.status(400).json({ error: "伏せるか見せるかを選んでください。" });
+    await ready(); await bLogReady();
+    const val = { on: b.on, by: me(req), at: new Date().toISOString() };
+    await P().query(`INSERT INTO mc_ui_prefs (who, key, val, updated_at) VALUES ($1, 'blind', $2::jsonb, now())
+      ON CONFLICT (who, key) DO UPDATE SET val = EXCLUDED.val, updated_at = now()`, [who, JSON.stringify(val)]);
+    await P().query(`INSERT INTO mc_blind_log (who, is_on, by) VALUES ($1, $2, $3)`, [who, b.on, me(req)]);
+    _blindMemo = null;   // すぐ効くように、覚えていた一覧を忘れる
+    console.log(`[mccall] 過去の履歴：1人を${b.on ? "伏せる" : "見せる"}にしました（管理者の操作）`);   // だれの分かは mc_blind_log に残す
     res.json({ ok: true, email: who, ...val });
   }));
 }

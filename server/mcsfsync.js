@@ -13,14 +13,17 @@
 // 止め方（環境変数。再起動が要る）：
 //   MCCALL_MQL_GATE=0     … MQL で「かける」から外すのをやめる（印は付け続ける）
 //   MCCALL_MQL_NIGHTLY=0  … 夜の読み直しを止める。MCCALL_MQL_HOUR で時刻（日本時間・既定 2 時）
+import { jstShift } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { dbPool, getSettings, saveSettings, approachKeys, approachCoKey, loadApproachBans, approachBanHitLeadSync, mcBalesMqlRows } from "./db.js";
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 人が確かめて「禁止ではない」とした会社は止めない（2026-12-08・MOCHICALL と同じ）
 import { sfQuery, sfQueryAll, sfCreateRecord, describeObject } from "./salesforce.js";
 import { makePlanJob, readByIdPages, NIGHT_LABEL } from "./mcsfjob.js";   // 試しを裏で1つだけ回す・SF を少しずつ読む（2026-12-01）・夜の窓（2026-12-02）
 import { MQL_V, MQL_SF_FIELDS, sfxOf, mqlOf, buildIndex, buildIndexAsync, matchLead, leadFields, planCsv, phoneCands, MQL_WHY, LAUNCH_ACTION, launchJunkRow, junkSummary } from "./mcmql.js";
-import { segOf, SEG_V, prefFromAddress, gyokaiOf } from "./mcseg.js";
+import { segOf, SEG_V, prefFromAddress } from "./mcseg.js";
+import { Industry } from "./mcmodel_industry.js";
 import { refreshXd } from "./mcxdata.js";
-import { pickIndustry, industryWordKey, industrySummary } from "./mcindustry.js";
+import { industryWordKey, industrySummary } from "./mcindustry.js";
+import { rowOfLead, listKeyOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { launchSource, sourceIndex, sourceSummary } from "./mcleadsrc.js";   // リード元を SF の選択肢に寄せる（2026-12-02 Item 12）
 import zlib from "node:zlib";
 import { promisify } from "node:util";
@@ -157,7 +160,7 @@ export async function refreshSfx(owner, { leadIds = null, staleHours = 20, max =
 //   force でなければ、まだ判定していない・計算のしかたが古いものだけ。戻り値の map は leadIds のときの id → 印
 let _balesJoin = true;
 const MQL_COLS = `c.id, c.src, c.company, c.phone, c.info, c.gate, c.data, c.seg, c.sfx, c.last_at, c.last_outcome, l.lead_source`;
-const BALES_JOIN = `LEFT JOIN mochica_bales_rows b ON c.src='bales' AND b.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND b.row_key = regexp_replace(c.src_key, '^.*[|]', '')`;
+const BALES_JOIN = lazySql(() => `LEFT JOIN mochica_bales_rows b ON ${rowOfLead("c", "b")}`);
 async function mqlRows(where, p) {
   if (_balesJoin) {
     try { return (await P().query(`SELECT ${MQL_COLS}, b.data AS b_data FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id ${BALES_JOIN} WHERE ${where} ORDER BY c.id LIMIT 1000`, p)).rows; }
@@ -245,7 +248,7 @@ export function startMql({ getOwner, refreshSeg, listIds, ensure }) {
     try {
       if (process.env.MCCALL_MQL_NIGHTLY === "0" || _night.running) return;
       if (!inNight()) return;   // 夜の窓（21:00〜翌7:00）の外では始めない（MCCALL_MQL_HOUR を窓の外にしていると動かないので、状態に出す）
-      const j = new Date(Date.now() + 9 * 3600e3); if (j.getUTCHours() !== hour) return;
+      const j = jstShift(); if (j.getUTCHours() !== hour) return;
       const day = j.toISOString().slice(0, 10);
       const cur = (await getSettings().catch(() => ({}))).mccallMqlNightly || {};
       if (cur.day === day) return;
@@ -380,7 +383,7 @@ async function launchTargets(leadIds) {
   if (leadIds) { p.push(leadIds); w.push(`c.id = ANY($${p.length}::int[])`); }
   const sel = `SELECT c.id, c.src, c.company, c.phone, c.person, c.info, c.gate, c.data, c.seg, c.done, c.research->>'biz' AS biz, l.name AS list, l.lead_source`;
   //   BALES のリードは、行のデータ（リードごとのリード元 leadSources）と、取り込みに付けたリード元（リスト管理の lead_source）も読む（2026-12-02）
-  const BL = `(SELECT NULLIF(bl.lead_source, '') FROM mochica_bales_lists bl WHERE c.src = 'bales' AND bl.list_key = regexp_replace(c.src_key, '[|][^|]*$', ''))`;
+  const BL = `(SELECT NULLIF(bl.lead_source, '') FROM mochica_bales_lists bl WHERE c.src = 'bales' AND bl.list_key = ${listKeyOfLead("c")})`;
   //   リスト管理の表がまだ無い環境（手元・作りたて）でも読めるよう、読めるところまで順に落とす
   const tries = [[`b.data AS b_data, ${BL} AS b_list_source`, BALES_JOIN], ["b.data AS b_data, NULL::text AS b_list_source", BALES_JOIN], ["NULL::jsonb AS b_data, NULL::text AS b_list_source", ""]];
   for (let i = 0; i < tries.length; i++) {
@@ -429,11 +432,11 @@ export async function launchPlan(owner, { leadIds = null, fresh = false, ctl = n
       const I = t.info || {}; const seg = sg || {};
       const word = seg.gyoshu || pickData(data, /^(業種|業種名|industry|businessCategory)$/i) || I.industry || "";
       //   言葉の順：行に書いてあるままの言葉を先に（seg.gyoshu は全角半角をそろえた形なので、そのまま書くときに BALES の書き方が変わらないように）（2026-12-05）
-      const ind = pickIndustry(pick.industries, { id: t.id, words: [pickData(data, /^(業種|業種名|industry|businessCategory)$/i), seg.gyoshu, I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false,
+      const ind = Industry.pick(pick.industries, { id: t.id, words: [pickData(data, /^(業種|業種名|industry|businessCategory)$/i), seg.gyoshu, I.industry], company: t.company, biz: t.biz }, fixes, { restricted: pick.industryRestricted !== false,
         //   業種の列が無く「事業内容」の文から取った言葉（seg.gyoshu）は、業種として書かれたものではないので、そのままは書かない（表で寄るなら寄せる）
         noAsIs: ((b) => (b && seg.gyoshu && industryWordKey(b).startsWith(industryWordKey(seg.gyoshu)) ? [seg.gyoshu] : []))(pickData(data, /^事業内容$/i)) });
       //   決め方の分け（寄せた・そのまま書いた・空なので作らない）と、決め手になった言葉を行に残す（2026-12-05）
-      const industry = ind.value; row.word = String(ind.word || word).slice(0, 60); row.indHow = ind.how || ""; row.indBy = ind.by || (ind.how === "empty" ? "空なので作らない" : ""); row.gyokai = ind.gyokai || seg.gyokai || gyokaiOf(word, t.company) || "";
+      const industry = ind.value; row.word = String(ind.word || word).slice(0, 60); row.indHow = ind.how || ""; row.indBy = ind.by || (ind.how === "empty" ? "空なので作らない" : ""); row.gyokai = ind.gyokai || seg.gyokai || Industry.gyokai(word, t.company) || "";
       if (row.action === "create" && !industry) { row.action = "need_industry"; row.why = `${ind.why || "業種が決まらない"}（下の「要確認」で選ぶと作れるようになります）`; row.cands = ind.cands || []; }
       row.fields = leadFields({
         company: t.company, phone: t.phone || phones[0] || "", person: t.person || ((I.contacts || [])[0] || {}).name || "",

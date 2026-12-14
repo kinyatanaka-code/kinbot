@@ -25,7 +25,7 @@ async function ensure() {
   }
   return _ready;
 }
-const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // ---- 1. API の呼び出し回数（メモリにためて5分ごとに書く。数え損ねても本来の操作は止めない） ----
 const _api = new Map();   // "day\troute\twho" → 回数

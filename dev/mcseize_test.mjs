@@ -14,6 +14,7 @@
 //   親のプロセスで PGlite（MCCALL_TEST_PGLITE か dev/demo）をポート 8625 に立て、試験は子のプロセスで本物のサーバー（ポート 8615）を起こして走らせる
 //   （同じプロセスで PGlite を動かすと、perf の「止まった時間」に DB の時間が入るため）
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -75,6 +76,7 @@ register("data:text/javascript," + encodeURIComponent(`export async function res
 const DBURL = process.env.MCSEIZE_DB;
 for (const k of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|_URL$|^SF_|^ZOOM|^BALES|^MIITEL|^GOOGLE|^GEMINI|^GROQ|^OPENAI|^ANTHROPIC|^RECALL|^DEEPGRAM|^MUX|^CSP_|^MC_FORM|^DRIVE|^GITHUB|^GH_|^KINBOT|^MCCALL_/i.test(k)) delete process.env[k];
 const ADMIN = { email: "kanri@test.local", name: "試験 管理者" }, MORI_U = { email: "mori@test.local", name: "森 康晴" };
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: DBURL, SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
   MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_RESEARCH_CONC: "1",
@@ -169,7 +171,7 @@ const marks = async () => ({ ho: (await q(`SELECT row_key, member FROM mochica_b
 
 await db.mcBalesFactsReady();
 // ---------- 1. 同じ式 ----------
-await t("1. かけるリスト（人の画面）＝表の件数＝担当の総数（300件の上限）＝残りの架け先＋かけられない。メンバー別のカードも同じ数（写しでも元の表でも）", async () => {
+await t("1. かけるリスト（人の画面）＝表の件数＝残りの架け先＋かけられない。メンバー別のカードも同じ数（写しでも元の表でも）", async () => {
   for (const fx of [true, false]) {
     db.mcBalesFactsUse(fx);
     const s = await stg(NM);
@@ -182,8 +184,7 @@ await t("1. かけるリスト（人の画面）＝表の件数＝担当の総�
     assert.deepEqual({ call: c.call, can: c.can }, { call: s.call, can: s.can }, `メンバー別のカード（写し ${fx}）`);
   }
   db.mcBalesFactsUse(null);
-  const hc = await call(A, "GET", "/api/mccall/hold-cap");
-  assert.equal((hc.people.find((x) => x.name === NM) || {}).total, 39, "担当の総数（300件の上限の数え方）とかけるリストが違う");
+  //   担当の総数を300件にそろえる処理（GET /api/mccall/hold-cap の人ごとの総数）は 2026-12-10 にやめたので、ここでは見ない
   const j = await split(A); assert.equal(j.admin, true); assert.equal((j.items.find((x) => x.v === NM) || {}).can, 22);
   assert.equal((await split(MORI)).admin, false, "管理者でない人に admin が付いた");
   //   SFリードソースの「残りの架け先」も同じ決まり（主のリストの分だけ：c1〜c20）

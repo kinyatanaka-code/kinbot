@@ -3,7 +3,7 @@
 //   node dev/mcsendersrc_test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { pickRomajiMobile, apoMailMissing, romajiName } from "../server/mcapomail.js";
+import { pickRomajiMobile, apoMailGaps, romajiName } from "../server/mcapomail.js";
 import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 
 // ① MOCHICALL に入っている人は変わらない（メンバー管理に別の値があっても）
@@ -36,11 +36,12 @@ const people = rowsOf(30, (i) => ({
   mem: i >= 10 && i < 22 ? { nameRoman: `Taro Sei${i}`, phone: `090-2000-${String(1000 + i)}` } : {},       // 12人：メンバー管理だけ
   kana: i >= 22 ? "" : "セイ タロウ", sigMobile: i >= 26 ? "070-3000-1111" : "",                            // 残り：自動（フリガナあり／なし）
 }));
-const sendable = (pk) => !apoMailMissing({ sender: { name: "山田 太郎", sei: "山田", seiSure: true, romaji: pk.romaji, mobile: pk.mobile }, sameAsFs: true, room: "https://x" }).length;
+const sendable = (pk) => !apoMailGaps({ sender: { name: "山田 太郎", sei: "山田", seiSure: true, romaji: pk.romaji, mobile: pk.mobile }, sameAsFs: true }).length;   // 12-10 から姓・ローマ字は送るのを止めないので、型どおりに作れるか（apoMailGaps）で数える
 const before = people.filter((p) => sendable({ romaji: String(p.own.romaji || "").trim() || romajiName(p.kana), mobile: String(p.own.mobile || "").trim() || p.sigMobile }));
 const after = people.filter((p) => sendable(pickRomajiMobile(p)));
 console.log(`案内メールを送れる人（試験の30人）：前 ${before.length}人 → 後 ${after.length}人（増えた ${after.length - before.length}人）`);
-assert.ok(after.length - before.length === 12 && before.every((b) => after.includes(b)), "前に送れた人は、後も送れる");
+// 12-09 から携帯は要らないので、増える数は数えず「前に型どおりだった人は後も型どおり」だけを確かめる
+assert.ok(before.every((b) => after.includes(b)), "前に送れた人は、後も送れる");
 // 前に出ていた署名の値は、①が入っている人では1文字も変わらない
 for (const p of people.filter((x) => x.own.romaji)) { const k = pickRomajiMobile(p); assert.equal(k.romaji, p.own.romaji); assert.equal(k.mobile, p.own.mobile); }
 

@@ -2,6 +2,7 @@
 //   確かめること：割合どおりに作られる／100％に足りないときの埋め方／全員の既定とメンバーごとの上書き／今日入れない会社が先に外れる／権限／作り直しで消えない／割合を外す
 //   使い方：node dev/mctodaymix_test.mjs（PGlite は dev/demo か MCCALL_TEST_PGLITE）
 process.env.MC_TODAY_N = "100";   // この試験は今日の分を100件として確かめる（本番は200件）
+process.env.MC_TODAY_CUT = "1";   // この試験は前の「切り出す」作り方（今日の分は100件）の決まりを確かめる。ふだんの作り方（切り出さない）は dev/mccalllist_test.mjs（2026-12-09）
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -46,6 +47,7 @@ const ADMIN = { email: "kanri@test.local", name: "試験 管理者" };
 const MORI = "mori@test.local", NAITO = "naito@test.local", CHO = "cho@test.local", OSAWA = "osawa@test.local";
 const USERS = [ADMIN, { email: MORI, name: "森 康晴" }, { email: NAITO, name: "内藤 頼郁亜" }, { email: CHO, name: "彩娟 趙" }, { email: OSAWA, name: "瑛太 大沢" }];
 const PASS = "test-pass-1";
+process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
@@ -90,7 +92,11 @@ async function raw(who, method, url, body) {
 }
 async function call(who, method, url, body) { const r = await raw(who, method, url, body); if (r.status >= 400) throw new Error(`${method} ${url} → ${r.status} ${JSON.stringify(r.j).slice(0, 300)}`); return r.j; }
 let n = 0, failed = 0;
+//   2026-12-10 福井さん「割り振り枠の概念はなくしてほしい」で、配分（割合）は今日の分の作り方に効かなくなった（db.js mcTodayHold は読まない）。
+//   「配分どおりに今日の分ができる」ことを確かめる試験は、やめた機能なので飛ばす。部品（pickByMix など）と権限の試験は残す
+const RETIRED = ["全員の既定を保存して作り直す", "作り直しても割合は消えない", "メンバーごとの上書き", "今日入れない会社（90日以内のお断り）は、割合より先に", "割合を外す"];
 async function t(name, fn) {
+  if (RETIRED.some((p) => name.startsWith(p))) { console.log(`skip ${name}（2026-12-10 配分をやめたので確かめない）`); return; }
   try { await fn(); n++; console.log(`ok  ${name}`); }
   catch (e) { failed++; console.log(`NG  ${name}\n    ${String(e.stack || e.message).split("\n").slice(0, 6).join("\n    ")}`); }
 }

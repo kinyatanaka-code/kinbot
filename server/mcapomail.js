@@ -2,21 +2,24 @@
 //   「アポ獲得者の Gmail から自動送信」「メール本文に MOCHICA の名前を入れない」「署名は MOCHICA 事業部の型で、
 //   名前・メール・電話を本人のものに」「担当 FS を CC に」と決まったもの。送る・下書きにするのは server/mccall.js の afterApo。
 //   ここは DB も Google も使わない文字づくりだけ（試験 dev/mcapomail_check.mjs で中身を確かめられるように）。
+import { foldPersonName } from "./mcname.js";   // 名簿の名前と同じ人かを比べる（異体字・空白をそろえる）
 
 export const APO_MAIL_SUBJECT = "【ご案内】お打ち合わせ日程について（{自社名}）";
 // 本文は福井さんが渡したテンプレートのまま（2026-12-01「このテンプレートを崩さずに適応して」）。言い回し・改行・空行を変えない。
-//   段落の間は空行2つ、署名の中の区切りは空行4つ（渡されたとおり）。本文に「MOCHICA」は書かない。
+//   段落の間・署名の中の区切りは空行1つ。本文に「MOCHICA」は書かない。
+//   （2026-12-10 福井さん：前は渡された文面どおり空行2つ・4つにしていたが、貼り付けで改行が倍になっていたもので、
+//    お客さんに「謎の空行」が届いていた。空行1つに直した）
 //   段落ごとに持ち、中身が空になった段落（FS が自分で取ったアポの「当日は〜が担当」など）は、前後の空行ごと消す
 //   （1行だけ消すと空行が4つ続いて、型が崩れるため）。
 //   書き出しは3通り：電話で取った人が送る／メールの日程調整から／FS が送る（ほかの人が取ったアポの下書き）
-export const APO_MAIL_GAP = "\n\n\n";
+export const APO_MAIL_GAP = "\n\n";
 export const APO_MAIL_PARAS = [
   ["{会社名}", "{お客様名}様"],
   ["いつも大変お世話になっております。", "{名乗り}でございます。"],
   ["{お礼の書き出し}", "誠にありがとうございました。"],
   ["{担当の紹介}"],
   ["それでは、お打ち合わせの日程につきまして、", "下記のとおりご案内いたします。"],
-  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{FSの携帯}"],
+  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{ミーティングID}", "{パスコード}", "{FSの携帯}"],
   ["当日は、{お客様名}様の現在の新卒採用の状況をお伺いさせていただき、", "市況のトレンドも含めてご案内いたします。"],
   ["少しでも有意義なお時間となるよう準備してまいりますので、", "お話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。"],
   ["{署名}"],
@@ -113,9 +116,9 @@ export function pickRomajiMobile({ own = {}, mem = {}, kana = "", sigMobile = ""
   };
 }
 
-// 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行4つ・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
+// 署名（福井さんが渡した MOCHICA 事業部の型。区切りの空行は1つ（2026-12-10）・「総合情報サイト」の後ろの全角の空白も渡されたまま）。
 //   名前・ローマ字・メール・携帯だけを送る本人のものに置き換える
-const SIG_GAP = ["", "", "", ""];
+const SIG_GAP = [""];
 // ローマ字の名と姓の間は、型どおり全角の空白1つ（「Shunya　Adachi」。半角で入れられても型を崩さない）
 export const romajiText = (s) => String(s || "").normalize("NFKC").trim().replace(/\s+/g, "　");
 export function apoMailSig({ name = "", sei = "", romaji = "", email = "", mobile = "" } = {}) {
@@ -157,7 +160,7 @@ export function apoWhenText(start, end) {
 //   who：  "setter"＝アポを取った人が送る（自動送信）／"fs"＝担当 FS が送る（下書き）
 //   fsSei：担当 FS の名字（取った人が送るとき「当日は、弊社の○○が担当」）。setterSei：取った人の名字（FS が送るとき）
 //   fsMobile：担当 FS の社用携帯（Zoom の URL の下に書く。登録が無ければ行ごと出さない）
-export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "", fsMobile = "" }) {
+export function apoMailText({ company = "", person = "", sender = {}, who = "setter", fsSei = "", setterSei = "", sameAsFs = false, byMail = false, when = "", room = "", fsMobile = "", zoomPass = "" }) {
   const thanks = byMail ? "お忙しいところ弊社からのメールをご確認いただき、"
     : who === "fs" && setterSei && !sameAsFs ? `先ほどは弊社${setterSei}からのお電話にご対応いただき、` : "先ほどはお電話にご対応いただき、";
   const intro = sameAsFs ? "" : who === "setter" ? (fsSei ? `当日は、弊社の${fsSei}が担当させていただきます。` : "")
@@ -167,33 +170,75 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
   const vars = {
     "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.sei ? `${OUR_COMPANY}の${sender.sei}` : OUR_COMPANY, "自社名": OUR_COMPANY,
     "お礼の書き出し": thanks, "担当の紹介": intro, "商談日時": when, "ZoomURL": room, "FSの携帯": telText(fsMobile),
+    // ミーティングID は会議室 URL から作る。パスコードは Zoom から取れたときだけ（無ければ行ごと出さない）
+    "ミーティングID": zoomIdLine(room), "パスコード": zoomPassLine(zoomPass),
     "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
   };
   return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoBody(vars) };
 }
+// ---- Zoom のミーティングID・パスコード（2026-12-10 福井さん「アポ取ったときのメール zoom の ID とパスワードをデフォルトで」）----
+//   URL を開けない・アプリから番号で入りたい先方のために、URL の下に書く。
+//   ID は会議室 URL の /j/数字 から作る（URL が無い・形が違うときは行ごと出さない）。
+//   パスコードは URL の pwd= からは分からない（暗号化された別のもの）ので、Zoom から取れたときだけ書く
+export function zoomMeetingId(room) {
+  const m = String(room || "").match(/zoom\.us\/(?:j|my|s)\/(\d{9,12})(?:[?#/]|$)/);
+  if (!m) return "";
+  const d = m[1];
+  return d.length === 11 ? `${d.slice(0, 3)} ${d.slice(3, 7)} ${d.slice(7)}` : d.length === 10 || d.length === 9 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : d;
+}
+export const zoomIdLine = (room) => { const id = zoomMeetingId(room); return id ? `ミーティングID：${id}` : ""; };
+// パスコードは英数字と記号の短いものだけ（変な値をお客様に出さないため）
+export const zoomPassLine = (p) => { const t = String(p || "").trim(); return /^[\x21-\x7e]{1,32}$/.test(t) ? `パスコード：${t}` : ""; };
+
+// ---- インターン生の署名を MOCHICA 事業部に（2026-12-10 福井さん「インターン生のメール署名 事業開発部→MOCHICA事業部 TEL：03-5908-8405→03-6756-0421」）----
+//   インターン生の署名は、福井さんの署名（事業開発本部 事業開発部・新宿本社の電話）を写して作られていて、
+//   MOCHICALL から送る資料・日程調整などのメールに、MOCHICA 事業部ではない部署と電話が出ていた。
+//   保存してある署名は書き換えず、送るとき・画面に出すときに直す（直した署名を本人が保存すれば、そのまま残る）
+export function mcInternSig(sig) {
+  return String(sig || "")
+    .replace(/事業開発本部[ \t　]*事業開発部/g, "事業開発本部　MOCHICA事業部")
+    .replace(/事業開発部/g, "MOCHICA事業部")
+    .replace(/03[-‐－ー―]?5908[-‐－ー―]?8405/g, MC_DEPT_TEL);
+}
 export const OUR_COMPANY = "株式会社ネオキャリア";
 // 型どおりに送るのに足りないもの（2026-12-03 福井さん「以下フォーマット厳守するようにして」）。
 //   kinbot の名前に空白が無い人（「森康晴」など）は姓と名を分けられず、名乗り・担当の紹介・署名がフルネームになって型から外れていた。
-//   取った人：姓・姓と名の区切り・ローマ字。担当 FS：姓・会議室 URL（携帯は必須にしない）。足りない項目の名前を返す（空なら型どおりに作れる）。
-//   sender・fs は senderOf の形（seiSure＝姓が本人の入力か、名前の空白で確かに分かる）。fs が null なら FS の名乗りが読めなかった
+//   sender・fs は senderOf の形（seiSure＝姓が本人の入力・名前の空白・名簿の苗字で確かに分かる）。fs が null なら FS の名乗りが読めなかった
+//
+// 2026-12-10 福井さん「必要項目なくしてメール送れるようにする」：姓・ローマ字が無いだけで案内メールが止まり、
+//   商談の当日に先方へ URL が届かないほうが困るので、送るのを止めるのは「会議室 URL が無い」ときだけにした。
+//   姓が分からなければ名乗り・署名はフルネーム、ローマ字が無ければ署名はローマ字なしで送る。
+//   姓・ローマ字の足りないもの（apoMailGaps）は、管理者の画面で「足りない」として見せ続ける（入れれば型どおりに戻る）。
 export function apoMailMissing({ sender = {}, fs = null, fsName = "", sameAsFs = false, room = "" } = {}) {
+  const nm = (s, d) => String((s && s.name) || d || "").trim();
+  return /^https:\/\/\S+$/.test(String(room || "").trim()) ? [] : [`${sameAsFs ? nm(sender, "アポを取った人") : nm(fs, fsName || "担当 FS")}さんの会議室 URL`];
+}
+// 型どおりにするには足りないが、送るのは止めないもの（姓・姓と名の区切り・ローマ字・担当 FS の姓）
+export function apoMailGaps({ sender = {}, fs = null, fsName = "", sameAsFs = false } = {}) {
   const miss = [];
   const nm = (s, d) => String((s && s.name) || d || "").trim();
   const me = nm(sender, "アポを取った人");
   if (!sender.seiSure || !sender.sei) miss.push(`${me}さんの姓`);
   else if (!kanjiName(sender.name, sender.sei).includes("　")) miss.push(`${me}さんの姓と名の区切り（名前が姓から始まっていません）`);
   if (!romajiText(sender.romaji).includes("　")) miss.push(`${me}さんのローマ字`);
-  // 携帯は必須にしない（2026-12-09 福井さん「電話番号不要でアポメールを送れるように」。商談当日に携帯の未登録で案内メールが止まったため）。
-  //   署名の携帯の行は登録が無ければ出さない作りなので、空でも型は崩れない
+  // 携帯は足りないものに数えない（2026-12-09 福井さん「電話番号不要でアポメールを送れるように」。署名の携帯の行は登録が無ければ出さない）
   if (!sameAsFs) {
     const f = nm(fs, fsName || "担当 FS");
     if (!fs) miss.push(`${f}さんの名乗り`);
-    else {
-      if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
-    }
+    else if (!fs.seiSure || !fs.sei) miss.push(`${f}さんの姓`);
   }
-  if (!/^https:\/\/\S+$/.test(String(room || "").trim())) miss.push(`${sameAsFs ? me : nm(fs, fsName || "担当 FS")}さんの会議室 URL`);
   return miss;
+}
+// 名簿（mcdash.js MCDASH_ROSTER）に苗字があれば、空白の無い名前（「岩浪大己」）から姓を取る（2026-12-10）。
+//   名簿のフルネームと同じ人で、名前が本当にその苗字から始まるときだけ（違う人の苗字を名乗らないため）
+export function rosterSei(name, roster = []) {
+  const n = String(name || "").normalize("NFKC").trim();
+  if (!n || /[\s　]/.test(n)) return "";
+  for (const p of roster || []) {
+    const sur = String((p && p.name) || "").normalize("NFKC").trim(), full = String((p && (p.sf || p.key)) || "");
+    if (sur && n.length > sur.length && n.startsWith(sur) && foldPersonName(full) === foldPersonName(n)) return sur;
+  }
+  return "";
 }
 // 本文のうち署名より上（「MOCHICA を書かない」を確かめる範囲）
 export const bodyAboveSig = (t) => String(t || "").split("■ Information")[0];

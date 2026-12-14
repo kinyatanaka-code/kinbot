@@ -1186,6 +1186,49 @@ export async function driveUploadFromUrl(owner, { url, name, folderId, mimeType 
   return { fileId: pd.id, link: pd.webViewLink || `https://drive.google.com/file/d/${pd.id}/view`, size: Number(pd.size || 0) };
 }
 
+// ===== 大きい資料（25MB超〜1GB）を、アップロードした人のドライブに少しずつ送る（2026-12-09 田中さん「1GBでも入れられるように」）=====
+//   データベースには入りきらないので、中身はドライブに置き、kinbot には「どのファイルか」だけを残す。
+//   ブラウザ → kinbot → ドライブ の順に 8MB ずつ渡す（1回でサーバーのメモリに乗せるのは 8MB まで）。
+export async function driveStartResumable(owner, { name, mimeType, size, folderName = "kinbot 資料トラッキング" }) {
+  const token = await driveAccessToken(owner);
+  if (!token) throw new Error("Google が連携されていません。設定→連携で Google をつないでから、もう一度お試しください。");
+  //   置き場所は、その人のマイドライブのフォルダ（無ければ作る）。kinbot が作ったものだけを探す（drive.file の範囲）
+  const q = `name='${String(folderName).replace(/'/g, "")}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+  const fr = await fetch(`https://www.googleapis.com/drive/v3/files?${new URLSearchParams({ q, spaces: "drive", fields: "files(id)" })}`, { headers: { Authorization: `Bearer ${token}` } });
+  const fd = await fr.json().catch(() => ({}));
+  let folderId = fr.ok && fd.files && fd.files[0] ? fd.files[0].id : "";
+  if (!folderId) {
+    const mk = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: folderName, mimeType: "application/vnd.google-apps.folder" }),
+    });
+    const md = await mk.json().catch(() => ({}));
+    if (!mk.ok || !md.id) throw new Error(`ドライブにフォルダを作れませんでした（${mk.status}）`);
+    folderId = md.id;
+  }
+  const start = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mimeType, "X-Upload-Content-Length": String(size) },
+    body: JSON.stringify({ name, parents: [folderId] }),
+  });
+  if (!start.ok) throw new Error(`ドライブへのアップロードを始められませんでした（${start.status}）`);
+  const session = start.headers.get("location");
+  if (!session) throw new Error("ドライブへのアップロードを始められませんでした");
+  return { session, folderId };
+}
+//   1つ分（8MB）を送る。続きがあれば次に送る位置を、終わればファイルの ID を返す
+export async function driveSendChunk(session, buf, offset, total) {
+  const end = offset + buf.length - 1;
+  const r = await fetch(session, { method: "PUT", headers: { "content-range": `bytes ${offset}-${end}/${total}` }, body: buf });
+  if (r.status === 308) {
+    const rg = r.headers.get("range");   // 例 bytes=0-8388607（ドライブが受け取り済みの範囲）
+    const m = /-(\d+)$/.exec(String(rg || ""));
+    return { done: false, next: m ? Number(m[1]) + 1 : 0 };
+  }
+  if (r.ok) { const d = await r.json().catch(() => ({})); return { done: true, fileId: d.id, size: Number(d.size || total) }; }
+  throw new Error(`ドライブに送れませんでした（${r.status}）${(await r.text().catch(() => "")).slice(0, 120)}`);
+}
+
 // 社内の人が見られるように共有する（ドメイン指定。指定が無ければ何もしない）
 export async function driveShareDomain(owner, fileId, domain) {
   if (!domain) return;

@@ -17,7 +17,7 @@
 const nz = (v) => String(v || "").replace(/[\s　]/g, "");
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // mchist.js と同じ番号の鍵（+81… を 0… に直す）。Zoom の相手番号とリードの番号をそろえる
-export const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
+export { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const rx = (...a) => new RegExp(a.join("|"));
 
 // ───────── メモの読み方 ─────────
@@ -216,7 +216,7 @@ export function summarize(rows) {
 }
 
 // ───────── 読み込み（本番のデータ） ─────────
-const jstDay = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const okResult = (s, r) => s > 0 && !/cancel|no.?answer|reject|busy|miss|voicemail/i.test(String(r || ""));
 const soqlDt = (day) => `${day}T00:00:00+09:00`;
 const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };

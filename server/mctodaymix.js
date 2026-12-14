@@ -17,10 +17,11 @@
 //     （今までの補充と同じ場所・同じ決まり。ほかの人の会社は取らない）。
 //   ・掛け直しの約束（「かける」が時刻どおりに先に出す）と、今日入れない会社（server/mctodayout.js）は、配分より先に効く（候補から外れたあとで選ぶ）。
 //   ・変えられるのは管理者（架電の管理者）だけ。AI・有料の API・SF への書き込み・自動の見回りは足していない（DB だけ）。
-import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, HOLD_N, listUsers, BALES_TIER } from "./db.js";
+import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, listUsers, BALES_TIER } from "./db.js";
 import { heatOf } from "./mcheat.js";
 import { loadPeople } from "./mcpeople.js";
 import { RESCH_ORDER, LINE_ORDER, EVENT_ORDER, INTENT_ORDER } from "./mcxmark.js";
+import { OwnerName } from "./mcmodel_owner.js";
 
 const P = () => dbPool();
 // 割合は％で持つ（2026-12-07 福井さん「① 今日かける100件の枠の割合（％）に統合。全員の既定と、メンバーごとに変える割合を同じ場所で」）。
@@ -41,8 +42,8 @@ export const MIX_GROUPS = [
   //   ナーチャリング・リサイクル（復活）はグループにあったが、どちらでもない会社（新規・未接触など）を選ぶグループが無かったので足した。
   //   中身は段で見ると同じ式（db.js BALES_TIER.other）をそのまま使って決める（式を写すと、段で見るの数え方を直したときに食い違うため）。
   //   tier＝BALES_TIER のどの段か。今までのグループ（ナーチャリング など）の決め方は変えていない（12/7 から現場が使っているため）
-  { k: "tother", label: "そのほか（段で見る）", ref: true, from: "段で見るの『そのほか』と同じ数え方（ナーチャリング・リサイクル・アーカイブのどれでもない会社＝新規・未接触など）", tier: "other" },
-  { k: "heat", label: "熱い", ref: false, from: "架電画面の「アツい」の帯と同じ点数（3〜4点）", mc: (m) => m.heat === "hot" },
+  { k: "tother", label: "そのほか（全体像）", ref: true, from: "リスト管理の全体像の『そのほか』と同じ数え方（ナーチャリング・リサイクル・アーカイブのどれでもない会社＝新規・未接触など）", tier: "other" },
+  { k: "heat", label: "熱い", ref: false, from: "架電画面の「アツい」の帯と同じ（時期の条件があって3〜4点）", mc: (m) => m.heat === "hot" },
   { k: "heatmax", label: "激アツ", ref: false, from: "架電画面の「激アツ」の帯と同じ点数（5点以上）", mc: (m) => m.heat === "max" },
   { k: "when0", label: "検討時期今月", ref: true, from: "切り口「予算検討時期」＝今月", dim: "when", ok: has(["今月"]) },
   { k: "resch", label: "リスケ", ref: true, from: "切り口「リスケ企業」＝新しい日程あり・日程未確定・リスケで未商談", dim: "resch", ok: has(RESCH_ORDER.slice(0, 3)) },
@@ -125,7 +126,7 @@ async function cfgAll() {
   const m = new Map((await P().query(`SELECT member, items, by_user, at FROM mc_today_mix`)).rows.map((r) => [r.member, { items: (Array.isArray(r.items) ? r.items : []).filter((x) => x && mixKeyOk(x.g) && x.n > 0), by: r.by_user, at: r.at }]));
   _cfg = { at: Date.now(), m }; return m;
 }
-const nz = (s) => String(s || "").replace(/[\s　]+/g, "");
+const nz = (s) => OwnerName.of(s).key;   // 担当者名の比べ方は server/mcmodel_owner.js（全角半角・空白・大文字小文字の違いは同じ人）
 async function cfgOwn(member) { const m = await cfgAll(); for (const [k, v] of m) if (k !== MIX_ALL && nz(k) === nz(member) && v.items.length) return v; return null; }
 // その人に効く割合：その人だけの割合 → 無ければ全員の既定 → どちらも無ければ null（今までの選び方）
 async function cfgOf(member) { const o = await cfgOwn(member); if (o) return { ...o, own: true }; const d = (await cfgAll()).get(MIX_ALL); return d && d.items.length ? { ...d, own: false } : null; }
@@ -187,10 +188,10 @@ async function tagItems(items, keys = null) {
   // 切り口で保存したグループ：条件で数え直す（server/mccuts.js。会社の一覧を写して持たない）
   const saved = want ? [...want].filter((k) => k.startsWith("saved:")) : [];
   if (saved.length) {
-    const { cutGroupOf, cutsBalesKeys } = await import("./mccuts.js");
+    const { groupRepo } = await import("./mccuts.js");
     for (const k of saved) {
       const set = new Set();
-      try { const g = await cutGroupOf(k.slice(6)); if (g) for (const [l, rk] of await cutsBalesKeys(g.filters)) { const id = idOf.get(`${l}|${rk}`); if (id != null) set.add(id); } }
+      try { const g = await groupRepo.find(k.slice(6)); if (g) for (const [l, rk] of await groupRepo.balesKeys(g.filters)) { const id = idOf.get(`${l}|${rk}`); if (id != null) set.add(id); } }
       catch (e) { console.warn(`[mctodaymix] 保存したグループ ${k} を数えられませんでした`, e.message); err.push(k); }
       tags.set(k, set);
     }
@@ -267,7 +268,7 @@ export function registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf
     const def = (await cfgAll()).get(MIX_ALL), defItems = def && def.items.length ? lab(def.items) : [];
     const logOf = async (m) => (await P().query(`SELECT act, items, by_user, at FROM mc_today_mix_log WHERE member = $1 ORDER BY id DESC LIMIT 6`, [m])).rows
       .map((l) => ({ text: l.act === "clear" ? "割合を外した" : (Array.isArray(l.items) ? l.items : []).map((x) => `${mixLabel(x.g, names)} ${x.n}％`).join("／"), by: nm(l.by_user), at: l.at }));
-    const base = { ok: true, member, n: TODAY_N, holdMax: HOLD_N, def: defItems, members: await members(bm) };
+    const base = { ok: true, member, n: TODAY_N, holdMax: null, def: defItems, members: await members(bm) };
     if (all) {
       const groups = [...MIX_GROUPS.map((g) => ({ k: g.k, label: g.label, kind: g.ref ? "ref" : "new", from: g.from, avail: null, empty: !!g.empty })), ...(await valueOptions()),
         ...saved.map((g) => ({ k: `saved:${g.id}`, label: g.name, kind: "ref", dim: "保存したグループ", from: "切り口で保存したグループ（条件で数え直します）", avail: null }))];
@@ -283,7 +284,7 @@ export function registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf
     ];
     const own = await cfgOwn(member), use = own || (defItems.length ? def : null);
     const peek = await mcBalesTodayPeek(bm.listKey, { col: bm.col, val: member }).catch(() => null);
-    res.json({ ...base, hold: it.hold, cand: it.all.length, room: Math.max(0, HOLD_N - it.hold), err, groups,
+    res.json({ ...base, hold: it.hold, cand: it.all.length, room: null, err, groups,
       items: own ? lab(own.items) : [], by: own ? nm(own.by) : "", at: own ? own.at : null,
       preview: use ? await simulate(bm, member, use.items) : null, today: peek ? { n: peek.n, made_at: peek.made_at, mix: (peek.info || {}).mix || null } : null, log: await logOf(member) });
   }));

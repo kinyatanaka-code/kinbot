@@ -6,6 +6,7 @@
 //   - 失敗は 5xx・429 だけ間をあけて2回までやり直す
 //   AI も有料の検索も使わない（媒体のページを読むだけ）
 import zlib from "node:zlib";
+import { hostSlot } from "./mcintent_fetch.js";   // 同じサイトに当てる時刻の予約（インテント・従業員数の調べと1つの表で持つ）
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MOCHICA-media-check/1.0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -87,13 +88,16 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
       else throw new Error(`robots.txt が読めません（${res.status}）`);
     } catch (e) { throw new Error(`${origin} の robots.txt を確かめられないので止めました：${e.message}`); }
     robotsCache.set(origin, r); lastAt.set(origin, Date.now());   // robots.txt を取ったのも1回と数え、次のページまで間隔をあける
+    hostSlot(new URL(origin).host, 0);   // ほかの処理（インテント・従業員数の調べ）にも、いま当てたことを知らせる
     return r;
   }
+  //   2026-12-14：当てる時刻は、ほかの処理（server/mcintent_fetch.js の politeGet。インテント・従業員数の調べ）と1つの予約の表で決める。
+  //   マイナビ（Crawl-delay 120秒）を、ここと politeGet がそれぞれ2分おきに読み、合わせると相手の求める間隔の半分になっていたため
   async function wait(origin, robots) {
     const gap = Math.max(delayMs, (robots.delay || 0) * 1000);
-    const since = Date.now() - (lastAt.get(origin) || 0);
-    if (since < gap) await sleep(gap - since);
-    lastAt.set(origin, Date.now());
+    const slot = hostSlot(new URL(origin).host, gap, (lastAt.get(origin) || 0) + gap);
+    lastAt.set(origin, slot);
+    if (slot > Date.now()) await sleep(slot - Date.now());
   }
   // 1ページ取る。返り値 { status, url（たどり着いた先）, text }。robots で禁止なら RobotsDenied を投げる
   async function get(url, { headers = {}, method = "GET", body, binary = false, accept } = {}) {
@@ -154,6 +158,6 @@ export function stripTags(s) {
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&#x27;/g, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/\s+/g, " ").trim();
 }
-export const PREFS = ["北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県", "茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県", "新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県", "静岡県", "愛知県", "三重県", "滋賀県", "京都府", "大阪府", "兵庫県", "奈良県", "和歌山県", "鳥取県", "島根県", "岡山県", "広島県", "山口県", "徳島県", "香川県", "愛媛県", "高知県", "福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県"];
+import { PREFS } from "./mcconst.js"; export { PREFS };   // 中身は server/mcconst.js（決まった言葉の一覧。前は mcseg.js と同じ47の写し）
 // 住所などの文から都道府県を1つ取り出す（見つからなければ ""）
 export function prefOf(s) { const t = String(s || ""); let best = "", at = Infinity; for (const p of PREFS) { const i = t.indexOf(p); if (i >= 0 && i < at) { at = i; best = p; } } return best; }

@@ -10,7 +10,7 @@
 //
 // 作り：
 //   ・リスト管理の生リード「手で作ったリード」（server/db.js mcBalesHandAdd）に1行足し、
-//     いつもの「かけるリストに追加」（mcBalesHandoff）で選んだ人に付ける。手持ち300件の上限もそこで守る。
+//     いつもの「かけるリストに追加」（mcBalesHandoff）で選んだ人に付ける。（手持ちの件数の上限は 2026-12-10 になくした）
 //     「かける」を開いたとき、今日の分の行から MOCHICALL のリードが作られる（mccall.js syncToday）ので、そこから先は今までと同じ
 //   ・はじくもの：会社名でない名前（テスト・ロープレ）、アプローチ禁止（SF の Ban_Type__c と手動の名簿・企業リストのシート）、
 //     MOCHICALL にもうある会社（会社名＋電話・メール・Web の鍵）、手で作ったリストにもうある会社（会社名の形か電話が同じ）
@@ -106,7 +106,7 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
       balesMemoClear();   // 生リードの件数・メンバー別の数を数え直させる
       writeAudit({ actor: req.impersonatorFrom || by, asUser: by, source: "web", method: "POST", path: req.path, action: "リスト管理でリードを作った", target: d.companyName,
         params: { member, row: r.rowKey, today: h.today || 0, ...(d.banOk ? { banOk: { ban: d.banOk.ban, sheet: d.banOk.sheet } } : {}) }, status: 200, ok: true });
-      console.log(`[mcleadnew] リードを作りました：${d.companyName}（${r.rowKey}）→ ${member} のかけるリスト（今日の分${h.today ? "に足した" : "は次に作るときから"}）by ${by}`);
+      console.log(`[mcleadnew] リードを作りました：${d.companyName}（${r.rowKey}）→ ${member} のかけるリスト（${h.today ? "すぐ足した" : "次に作るときから入る"}）by ${by}`);
       res.json({ ok: true, listKey: r.listKey, rowKey: r.rowKey, member, today: Number(h.today || 0), company: d.companyName });
     } finally {
       //   入れられなかった行は残さない（だれの担当でもない、手で作ったリストの行だけ消す）

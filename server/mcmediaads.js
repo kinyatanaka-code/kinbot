@@ -59,13 +59,24 @@ ADAPTERS["job-mynavi"] = (() => {
       }
       ctx.log(`マイナビ：社名の分からない新しい会社 ${unknown.length}社（今回 ${Math.min(unknown.length, NEW_PER_RUN)}社を開く）`);
       ctx.pending = Math.max(0, unknown.length - NEW_PER_RUN);   // 次の回に回した社数
+      //   社名の分からない会社の数（2026-12-14 福井さん）。この数が0になるまでは、一覧に載っていないリードも「掲載なし」と言い切れない
+      //   （名前の分からない会社がそのリードかもしれない）。開いて社名が分かり、表に入った会社だけ減らす（mc_media_runs.unknown に残る）
+      ctx.unknown = (ctx.unknown || 0) + unknown.length;
+      //   その回で社名が分かった数・消えていた数（2026-12-14 福井さん「社名の分かった数と残り」を毎晩の記録 mc_media_runs.names に残す）
+      ctx.names = { start: unknown.length, named: 0, gone: 0 };
       for (const id of unknown.slice(0, NEW_PER_RUN)) {
-        const url = urlOf(id); const html = await ctx.getText(url); if (!html) continue;
+        const url = urlOf(id); const res = await ctx.get(url);
+        //   ページが無い（404・410・「ページが見つかりません」）会社は、サイトマップに残っていても載っていない。社名の分からない会社の数から外す
+        //   （外さないと、消えた企業番号のせいで数がいつまでも0にならず、「掲載なし」が決まらないため。読めなかっただけの会社は外さない）
+        if (res.status === 404 || res.status === 410) { ctx.unknown--; ctx.names.gone++; continue; }
+        const html = res.status === 200 ? res.text : ""; if (!html) continue;
         // h1 の末尾に「NEW」の札や【】の飾りが付くことがあるので外す
         const name = stripTags((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/) || [])[1] || "").replace(/\s*NEW\s*$/i, "").replace(/[【\[].*?[】\]]/g, "").trim();
-        if (!name || /メンテナンス|ページが見つかりません/.test(name)) continue;
+        if (/ページが見つかりません/.test(name)) { ctx.unknown--; ctx.names.gone++; continue; }
+        if (!name || /メンテナンス/.test(name)) continue;
         const t = stripTags(html); const k = t.indexOf("本社");
         yield { name, url, key: id, pref: k >= 0 ? prefOf(t.slice(k, k + 120)) : "", phone: phoneOf(t), grad: gradOf(id) };
+        ctx.unknown--; ctx.names.named++;   // 次の会社を求められた＝受け取った側が書き終えた（途中で止めたときは、ここまで来ないので減らさない）
       }
     },
   };

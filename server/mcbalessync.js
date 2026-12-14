@@ -8,12 +8,13 @@
 // 決まり（2026-11-25 福井さんが「結果ごとに動かす」を選んだ）：
 //   ・アポ獲得・お断り … 今日の「かける」から外す（終わりにする）
 //   ・BALES に次回アクションの予約がある … その日時に掛け直す（人が決めた約束として、自動の掛け直しより先に並べる）
+//   ・受付ブロック（受付NG・受付拒否） … 30日後に、前回と違う時間帯で掛け直す（2026-12-09 福井さん。11/26〜12/9 は終わりにしていた）
 //   ・不在・受付で止まった・話し中など … 次の時刻は入れない（2026-12-07 廃止。前は同じ日の2時間後に自動で掛け直していた）。届かなかった回数だけ数え、8回続いたら休ませる
 //   ・それ以外（担当者と話せた・資料送付など） … 今日はもうかけない（翌営業日の朝から並びに戻す）
 //   BALES は読むだけ（正本は BALES と SF。MOCHICA ルール3）。
 //
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
-import { CADENCE, WHY_HUMAN, jstAt, jstHour, nextWeekday, nextMissAt } from "./mccadence.js";
+import { CADENCE, WHY_HUMAN, jstAt, jstHour, nextWeekday, nextMissAt, BLOCK_RE, nextAfterBlock } from "./mccadence.js";
 
 // 見張りの行（BALES のリード一覧の1行）から MOCHICALL の行に写す項目（架電で変わるものだけ。所有者などは写さない）
 export const CALL_KEYS = ["lastCalledAt", "lastCalledComment", "callResult", "lastActivityAt", "lastActivityTypeText", "lastActivityComment", "lastLeadStageName"];
@@ -23,8 +24,10 @@ export const MAX_AGE_H = 24;
 // 不在のあと同じ日に掛け直すまでの時間（2026-12-07 自動の掛け直しの廃止で使わなくなった。ほかの所が読んでいても壊れないよう値だけ残す）
 export const SAME_DAY_GAP_H = 2;
 
-//   受付ブロック（受付NG・受付拒否）もお断りと同じく終わり（2026-11-26 福井さん）。下の MISS_RE の「受付」より先に見るので、自動の掛け直しにならない
-const FINAL_RE = /アポ獲得|お断り|受付(?:ブロック|NG|ＮＧ|拒否)/;
+//   受付ブロックは 2026-11-26 から終わりにしていたが、2026-12-09 から30日後に掛け直す（福井さん「受付ブロックを定期的にアプローチ」）。
+//   受付ブロックの判定（BLOCK_RE）は下の MISS_RE の「受付」より先に見るので、届かなかった回数には数えない。
+//   「受付ブロック：お断り」のようにお断りが付いたものは、今までどおり終わり（db.js bCanCall も今日の分に入れない）
+const FINAL_RE = /アポ獲得|お断り/;
 // 担当者に届かなかった結果（BALES の結果の言葉）
 const MISS_RE = /不在|留守|話し中|つながらず|繋がらず|不通|受付|外出|会議中|休み|折り返し待ち|応答なし|出ない/;
 
@@ -110,8 +113,10 @@ export function planFromBales(d = {}, lead = {}, { now = new Date(), rates = nul
   if (res != null && res > at) {
     const nx = pickNextAction(d);
     const cmt = nx?.comment ? `（${nx.comment.slice(0, 120)}）` : "";
-    return { kind: "promise", done: false, nextAt: new Date(res), why: WHY_HUMAN, note: `${tag}・BALES の次回アクションの予約${cmt}`, streak: MISS_RE.test(result) ? streak0 + 1 : 0 };
+    return { kind: "promise", done: false, nextAt: new Date(res), why: WHY_HUMAN, note: `${tag}・BALES の次回アクションの予約${cmt}`, streak: MISS_RE.test(result) && !BLOCK_RE.test(result) ? streak0 + 1 : 0 };
   }
+  //   受付ブロック：BALES でかけた時刻から30日後に掛け直す（予約があれば上の promise が先）。届かなかった回数は変えない
+  if (BLOCK_RE.test(result)) { const b = nextAfterBlock(new Date(at)); return { kind: "block", done: false, nextAt: b.at, why: `${tag}・${b.why}`, streak: streak0 }; }
   if (MISS_RE.test(result)) {
     const streak = streak0 + 1;
     const r = nextMissAt({ now: new Date(at), streak, gateHours: (lead.gate && lead.gate.hours) || "", rates });

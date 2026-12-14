@@ -11,6 +11,7 @@
 //   ④ 開いているリード全部と、リスト管理の表の行（BALES・SF・CSV）に確率と理由を付ける
 // 外の AI・有料のサービスは使わない。SF は集計の SOQL を4回だけ。
 import { inNight, regNightJob } from "./mcnight.js";
+import { rowOfLead } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { getSettings, saveSettings } from "./db.js";
 import { sfQuery } from "./salesforce.js";
 import { segOf } from "./mcseg.js";
@@ -135,16 +136,16 @@ async function scoreAll(P, model) {
     }
     //   MOCHICALL に入っている会社は、MOCHICALL の記録のほうが新しいので、リードの確率で上書きする（表と「かける」で数字をそろえる）
     await P().query(`UPDATE mochica_bales_rows r SET apo_p = c.apo_p, apo_why = c.apo_why FROM mc_call_leads c
-      WHERE c.src = 'bales' AND c.apo_p IS NOT NULL AND r.list_key = regexp_replace(c.src_key, '[|][^|]*$', '') AND r.row_key = regexp_replace(c.src_key, '^.*[|]', '')`);
+      WHERE c.apo_p IS NOT NULL AND ${rowOfLead("c", "r")}`);
   } catch (e) { console.warn("[mc-apo] リスト管理の表の行に確率を付けられませんでした（リードの確率は付けました）", e.message); }
   return { leads, rows };
 }
 
 // ①〜④ を通しで。結果は mc_apo_models に1行
-let _running = null;
+import { sharedRun } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _apoRun = sharedRun();
 export function runApo(P, why = "") {
-  if (_running) return _running;
-  _running = (async () => {
+  return _apoRun.run(async () => {
     const t0 = Date.now(); await ensureApo(P);
     const s = await addSamples(P);
     const all = (await P().query(`SELECT lead_id, at, y, x, p, src FROM mc_apo_samples WHERE v = $1 ORDER BY at`, [APO_V])).rows
@@ -172,12 +173,11 @@ export function runApo(P, why = "") {
     await P().query(`DELETE FROM mc_apo_models WHERE id NOT IN (SELECT id FROM mc_apo_models ORDER BY id DESC LIMIT 90)`);
     console.log(`[mc-apo] 学び直しました：架電 ${all.length}件（アポ ${model.pos}件・今回足した ${s.added}件）・切り口 ${model.feats.length}・リード ${sc.leads}件・表の行 ${sc.rows}件・SF ${lf.calls}回・${Math.round(cost.ms / 1000)}秒`);
     return { model, check, cost };
-  })().finally(() => { _running = null; });
-  return _running;
+  });
 }
 
 // 毎晩3時台に1回。起動してから学んだものが1つも無ければ、3分後に1回（初めて本番に出した日から確率が出るように）
-const jstNow = () => new Date(Date.now() + 9 * 3600e3);
+import { jstShift as jstNow } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 export function startApo(P, deps = {}) {
   C = { P, ...deps };
   const tick = async (why) => {
@@ -192,7 +192,7 @@ export function startApo(P, deps = {}) {
       await runApo(P, why);
     } catch (e) { console.error("[mc-apo] アポ確率の学び直しができませんでした（次の晩にやり直します。今までの確率はそのまま使います）", e.message); }
   };
-  regNightJob("apo", "アポ確率の学び直し（毎晩3時台）", () => ({ running: !!_running, note: "学び終わるまで止めません（数分）。夜の窓の外では始めません" }));
+  regNightJob("apo", "アポ確率の学び直し（毎晩3時台）", () => ({ running: _apoRun.running, note: "学び終わるまで止めません（数分）。夜の窓の外では始めません" }));
   setTimeout(() => tick("start"), 3 * 60e3).unref?.();
   setInterval(() => tick("night"), 10 * 60e3).unref?.();
 }

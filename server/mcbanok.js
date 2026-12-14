@@ -86,3 +86,21 @@ export async function addBanOk({ company, phones = [], bans = [], note = "", by 
   await loadBanOk(true);
   return r.rows[0].id;
 }
+
+// そのリードに当たっているアプローチ禁止（「確認してOK」の例外にしたものは除く）を全部（2026-12-09 mctransfer.js から移した）。
+//   判定（db.js approachBanHitSync）は最初の1件しか返さないので、SF のリード・会社名・電話ごとに当てて集める（mcleadnew.js と同じ考え方）。
+//   名簿は先に読んでおくこと（db.js loadApproachBans・loadBanOk）。skip は数えない禁止（顧客リストの「SF商談あり」など、呼ぶ側の決まり）
+export const leadBanPhones = (r) => { const I = (r && r.info) || {}; return [r && r.phone, ...(I.phones || []).map((p) => p && p.number), ...(I.contacts || []).map((p) => p && p.phone)].filter(Boolean); };
+export function leadBansAll(r, skip = null) {
+  const phones = leadBanPhones(r), out = [];
+  for (const x of [{ leadId: r.sf_lead_id }, { company: r.company }, ...phones.map((phone) => ({ phone }))]) {
+    if (!x.leadId && !x.company && !x.phone) continue;
+    const h = approachBanHitSync(x);
+    if (h && !(skip && skip(h)) && !banOkSync({ company: r.company, phones }, h) && !out.some((y) => banSig(y) === banSig(h))) out.push(h);
+  }
+  return out;
+}
+// 画面に出す形（どの名簿の・何で当たったか）。確かめる人が「名前が似ているだけか」を見分けられるように、当たった側の会社名も出す
+const BAN_SRC = { sf: "SF の禁止", manual: "kinbot で入れた禁止", sheet: "企業リストのシート" };
+const BAN_BY = { tel: "電話番号", co: "会社名", cl: "会社名", lead: "SF のリード" };
+export const banShow = (h) => ({ company: String(h.company || ""), reason: String(h.reason || ""), source: BAN_SRC[h.source] || String(h.source || ""), by: BAN_BY[h.by] || String(h.by || "") });

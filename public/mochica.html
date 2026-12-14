@@ -9,7 +9,7 @@
 <link rel="icon" href="/favicon-mochica-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon-mochica.png" />
 <link rel="stylesheet" href="/style.css?v=20261116d" />
-<link rel="stylesheet" href="/mccall.css?v=20261208tlpie" />
+<link rel="stylesheet" href="/mccall.css?v=20261214tel" />
 <style>
   .side-brand .brand-mark{background-image:url("/shobo.svg") !important;filter:drop-shadow(0 2px 6px rgba(94,234,212,.4)) !important;}
   .side-brand > span:last-child{white-space:nowrap;}
@@ -285,7 +285,8 @@
      商談・リスト管理・レポートなど架電以外の画面すべてで、下に横スクロールバーが出ていた（2026-12-06 実測：幅 1225 に対して中身 1305）。
      はみ出さない位置に寄せる（架電中だけは mccall.css で同じ打ち消しをしていた。SHOBO の全画面にそろえる） */
   .main::before{right:0;}
-  /* リスト管理の5段とタブ（2026-11-27 福井さん）：段で見る（生リード→統合リード→温度→ステージ→メンバー別）／切り口で見る */
+  /* リスト管理の5段とタブ（2026-11-27 福井さん）：段で見る（生リード→統合リード→温度→ステージ→メンバー別）／切り口で見る。
+     2026-12-09 タブ名を「全体像」にし、かけるリストを先頭に・生リード・統合リード・温度は畳んだ欄へ */
   .bl-tabs{display:flex;gap:2px;margin:10px 0 2px;border-bottom:1px solid #DDEFF2;} .bl-tabs button{border:0;background:transparent;font:inherit;font-size:13px;font-weight:800;color:#5C7377;padding:8px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px;} .bl-tabs button:hover{color:#0d5b47;} .bl-tabs button.on{color:#0d5b47;border-bottom-color:#1d9e75;}
   .bl-tier-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin:14px 0 8px;padding-top:10px;border-top:1px solid #DDEFF2;} .bl-tier-h .no{width:20px;height:20px;border-radius:50%;background:#0d5b47;color:#fff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;align-self:center;} .bl-tier-h h3{margin:0;font-size:15px;color:#0F3D44;} .bl-tier-h small{font-size:11.5px;color:#5C7377;}
   .bl-src{font-size:10.5px;font-weight:800;color:#0d5b47;background:#E3F4EE;border-radius:999px;padding:1px 8px;}
@@ -307,6 +308,22 @@
   .bl-grp-push>span:first-child{display:inline-flex;align-items:center;gap:4px;font-weight:700;} .bl-grp-push b{color:#1d9e75;} .bl-grp-push .bl-lc-sub{align-self:flex-start;}
   .bl-lc-sub{margin-top:4px;border:1px solid #9FD9DF;background:#fff;color:#0B6E78;font:inherit;font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;} .bl-lc-sub:hover{background:#F2FAFB;}
   .bl-tsum{margin:6px 2px 0;font-size:11.5px;font-weight:700;color:#5C7377;} .bl-tsum.ok{color:#1d9e75;} .bl-tsum.ng{color:#C2410C;}
+  /* 全体像の流れ図（2026-12-09 福井さん「文章じゃなく図で」「かけるリストから見たい」）：生リード → 統合リード → かけるリスト。かけるリストを太枠で目立たせる */
+  .bl-fig{display:flex;align-items:center;flex-wrap:wrap;gap:8px 4px;margin:12px 0 2px;padding:12px;border:1px solid #DDEFF2;border-radius:14px;background:#FAFDFC;}
+  .bl-fig .st{display:flex;flex-direction:column;gap:2px;min-width:112px;padding:8px 12px;border-radius:12px;background:#fff;border:1px solid #DDEFF2;}
+  .bl-fig .st>small{font-size:11px;font-weight:800;color:#5C7377;} .bl-fig .st b{font-size:19px;color:#0F3D44;line-height:1.2;} .bl-fig .st b small{font-size:11px;margin-left:2px;color:#5C7377;}
+  .bl-fig .st.hero{flex:1 1 220px;max-width:420px;border:2px solid #1d9e75;background:linear-gradient(160deg,#F1FAF6,#fff);} .bl-fig .st.hero>small{color:#0d5b47;} .bl-fig .st.hero b{font-size:24px;color:#0d5b47;}
+  .bl-fig .ar{display:flex;flex-direction:column;align-items:center;color:#5DCAA5;min-width:62px;} .bl-fig .ar small{font-size:10.5px;font-weight:700;color:#5C7377;white-space:nowrap;}
+  .bl-fig .bar{display:flex;width:100%;height:8px;border-radius:999px;overflow:hidden;background:#EEF5F3;margin-top:4px;} .bl-fig .bar i{display:block;height:100%;}
+  .bl-fig .lg{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:10.5px;font-weight:700;color:#3F5559;} .bl-fig .lg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:0;}
+  .bl-fig i.nurture{background:#1d9e75;} .bl-fig i.other{background:#9FB8BC;} .bl-fig i.recycle{background:#D9A35B;} .bl-fig i.archive{background:#C9D3D5;}
+  /* かけるリストの外で数えたステージ（リサイクル・アーカイブ）：点線で「中ではない」と分かるように */
+  .bl-lc.stg.out{border-style:dashed;background:#FAFBFB;} .bl-lc.stg .bl-out{align-self:flex-start;font-size:10.5px;font-weight:800;color:#5C7377;background:#EEF2F3;border-radius:999px;padding:1px 8px;}
+  .bl-lc.uni.call{border-width:2px;border-color:#1d9e75;}
+  /* 畳んだ欄（取り込み・統合リード・温度）：必須でないものは普段隠す */
+  .bl-more{margin-top:16px;border-top:1px solid #DDEFF2;padding-top:4px;} .bl-more>summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:#0B6E78;padding:8px 2px;} .bl-more>summary::-webkit-details-marker{display:none;}
+  .bl-more>summary::before{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;} .bl-more[open]>summary::before{transform:rotate(45deg);} .bl-more>summary:hover{color:#0d5b47;}
+  @media (max-width:640px){ .bl-fig .ar{min-width:40px;} .bl-fig .st{min-width:96px;} }
   /* 切り口で見る（public/mccuts.js） */
   .ct-bar{position:sticky;top:0;z-index:5;background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin:10px 0;box-shadow:0 2px 8px rgba(13,91,71,.05);}
   .ct-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;} .ct-big{font-size:22px;font-weight:800;color:#0d5b47;} .ct-big small{font-size:12px;margin-left:2px;color:#5C7377;} .ct-apo{color:#C2410C;}
@@ -347,6 +364,39 @@
   .ct-ln{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,220px);gap:8px;align-items:center;} .ct-ln small{display:block;font-size:11px;color:#6B7C80;}
   .ct-lrun{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border-top:1px solid #EEF4F4;padding-top:8px;} .ct-lr{flex-basis:100%;font-size:12px;color:#3F5559;line-height:1.6;} .ct-lr details{margin-top:4px;}
   .ct-lerr{color:#C43D3D;font-size:12px;font-weight:700;}
+  /* リスト分析（public/mclistana.js・2026-12-09 福井さん「SF のダッシュボードのように、円グラフや図解で直感的に」） */
+  .la{display:flex;flex-direction:column;gap:10px;margin-top:10px;} .la-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+  .la-head .mt-btn{display:inline-flex;align-items:center;gap:5px;}
+  /* 期間（2026-12-10 福井さん「期間を区切って分析」）：よく使う区切りのボタンと、日付2つ */
+  .la-per{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;}
+  .la-pd{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#5C7377;} .la-pd input{height:30px;border:1px solid #CFE6E9;border-radius:8px;padding:0 8px;font:inherit;font-size:12.5px;color:#0F3D44;background:#fff;} .la-pd.on input{border-color:#1d9e75;background:#F1FAF6;} .la-pd .mt-btn{height:30px;}
+  .la-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;}
+  .la-k{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:1px;} .la-k span{font-size:11px;font-weight:800;color:#5C7377;} .la-k b{font-size:22px;color:#0F3D44;line-height:1.2;} .la-k small{font-size:11px;color:#5C7377;}
+  .la-k.cn b{color:#0B6E78;} .la-k.ca b{color:#1d9e75;} .la-k.rj b{color:#B45309;}
+  .la-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;} @media (max-width:900px){ .la-grid{grid-template-columns:1fr;} }
+  .la-card{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:12px 14px;min-width:0;} .la-card h4{margin:0 0 8px;font-size:14px;color:#0F3D44;} .la-card h5{margin:12px 0 6px;font-size:12px;color:#3F5559;}
+  .la-gap{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:#5C7377;margin-bottom:8px;} .la-gap b{color:#0F3D44;font-size:13px;} .la-gap .dif b{color:#B45309;}
+  .la-gap .avg{display:inline-flex;align-items:center;gap:5px;} .la-gap .avg em{width:0;height:12px;border-left:2px dashed #0d5b47;}
+  .la-bar{display:grid;grid-template-columns:110px minmax(60px,1fr) 52px minmax(0,auto);align-items:center;gap:8px;padding:3px 0;font-size:12px;} .la-bar.few{opacity:.5;}
+  .la-bar .nm{font-weight:700;color:#0F3D44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .la-bar b{text-align:right;color:#0F3D44;} .la-bar small{font-size:10.5px;color:#5C7377;white-space:nowrap;}
+  .la-bar .tr{position:relative;height:12px;background:#EEF5F3;border-radius:999px;} .la-bar .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;} .la-bar .tr i.up{background:#1d9e75;} .la-bar .tr i.dn{background:#9FB8BC;}
+  .la-bar .tr em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #0d5b47;}
+  @media (max-width:640px){ .la-bar{grid-template-columns:80px minmax(50px,1fr) 46px;} .la-bar small{display:none;} }
+  .la-donut{display:flex;align-items:center;gap:14px;flex-wrap:wrap;} .la-dn{font-size:22px;font-weight:800;fill:#0F3D44;} .la-dl{font-size:11px;fill:#5C7377;}
+  .la-leg{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:160px;flex:1;} .la-leg li{display:grid;grid-template-columns:10px minmax(0,1fr) auto auto;align-items:center;gap:6px;font-size:12px;color:#0F3D44;}
+  .la-leg i,.la-leg2 i,.la-dr .v i{display:inline-block;width:10px;height:10px;border-radius:50%;} .la-leg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .la-leg small{color:#5C7377;font-size:10.5px;}
+  .la-ch{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;} .la-ch h4{margin:0;}
+  .la-chips{display:flex;flex-wrap:wrap;gap:4px;} .la-chips button{border:1px solid #CDE9E0;background:#fff;color:#0B6E78;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;} .la-chips button:hover{background:#F2FAFB;} .la-chips button.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
+  .la-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;} @media (max-width:900px){ .la-two{grid-template-columns:1fr;} }
+  .la-dr{display:flex;flex-direction:column;gap:2px;font-size:12px;} .la-dr-h,.la-dr-r{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(60px,1fr) 54px 64px 54px;align-items:center;gap:6px;} .la-dr-h span{font-size:10.5px;font-weight:800;color:#5C7377;text-align:right;} .la-dr-h span:nth-child(2){text-align:left;}
+  .la-dr-r{padding:2px 0;border-top:1px solid #F0F5F4;} .la-dr .v{display:flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#0F3D44;font-weight:700;} .la-dr .v i{flex:none;}
+  .la-dr .c{position:relative;height:14px;background:#F3F7F6;border-radius:4px;} .la-dr .c i{position:absolute;left:0;top:0;bottom:0;background:#CDE9E0;border-radius:4px;} .la-dr .c small{position:relative;padding-left:4px;font-size:10.5px;color:#0F3D44;line-height:14px;}
+  .la-dr-r b{text-align:right;font-size:12px;} .la-dr .cn{color:#0B6E78;} .la-dr .ca{color:#1d9e75;} .la-dr .rj{color:#B45309;}
+  .la-mix{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:8px;padding:3px 0;font-size:12px;} .la-mix .nm{font-weight:700;color:#0F3D44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .la-mix .st{display:flex;height:14px;border-radius:999px;overflow:hidden;background:#EEF5F3;} .la-mix .st i{display:block;height:100%;}
+  .la-leg2{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:6px;font-size:10.5px;color:#3F5559;} .la-leg2 span{display:inline-flex;align-items:center;gap:4px;}
+  .la-heat{overflow-x:auto;} .la-heat table{border-collapse:separate;border-spacing:3px;font-size:11px;} .la-heat th{font-weight:700;color:#3F5559;text-align:left;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;padding:2px 4px;}
+  .la-heat thead th{font-size:10.5px;text-align:center;} .la-heat td{min-width:52px;text-align:center;border-radius:6px;padding:3px 4px;} .la-heat td b{display:block;font-size:12px;} .la-heat td small{font-size:9.5px;opacity:.8;} .la-heat td.e{color:#B8C9C4;background:#F7FAF9;}
   /* かけ先分析（public/mctodayana.js・2026-12-01 福井さん）：今日かけるリストに割り振った会社と、その中でかけた会社 */
   .ta-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;}
   .ta-k{border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0;} .ta-k span{font-size:11px;font-weight:700;color:#5C7377;} .ta-k small{font-size:11px;color:#6B7C80;} .ta-k b{font-size:20px;font-weight:800;color:#0F3D44;} .ta-k b small{font-size:11px;margin-left:2px;color:#5C7377;}
@@ -396,6 +446,17 @@
   .cw-recent{display:flex;flex-direction:column;gap:4px;} .cw-rc{border:1px solid #EEF4F4;border-radius:10px;padding:6px 10px;font-size:12px;} .cw-rc summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:6px;} .cw-rc.open{background:#F8FCFC;}
   @media(max-width:520px){.ct-ln{grid-template-columns:minmax(0,1fr);}}
   .ct-tbl{overflow:auto;background:#fff;border:1px solid #DDEFF2;border-radius:12px;} .ct-tbl table{width:100%;border-collapse:collapse;font-size:12px;} .ct-tbl th,.ct-tbl td{padding:6px 8px;border-bottom:1px solid #EEF4F4;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;} .ct-tbl th{color:#5C7377;font-size:11px;background:#F7FBFA;}
+  /* かけるリストの条件（＝配るリスト。public/mcflow.js rulesHtml・2026-12-09 福井さん）：1行の小さな札＋外す条件の全部は折りたたみ・管理者は「条件を直す」 */
+  .fl-rules{background:#F4FBF8;border:1px solid #CDE9E0;border-radius:12px;padding:7px 10px;margin:6px 0 10px;color:#0F3D44;min-width:0;font-size:12.5px;}
+  .fl-rules-h{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;} .fl-rules-h>svg{color:#0d5b47;flex:none;} .fl-rules-h>b{color:#0d5b47;font-size:13px;margin-right:2px;}
+  .fl-rc{display:inline-flex;align-items:center;gap:3px;background:#fff;border:1px solid #CDE9E0;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:700;cursor:help;overflow-wrap:anywhere;} .fl-rc svg{color:#1d9e75;flex:none;}
+  .fl-rc[data-rk="recent"],.fl-rc[data-rk="when"]{border-color:#5DCAA5;background:#E3F4EE;}
+  .fl-rules-k{margin-top:5px;} .fl-rules-k summary{cursor:pointer;color:#0d5b47;font-weight:700;font-size:12px;}
+  .fl-rk-g{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;margin:4px 0 0 14px;} .fl-rk-g>small{color:#5C7377;min-width:13em;}
+  .fl-rk-g>span{display:flex;flex-wrap:wrap;gap:3px;} .fl-rk-g i{font-style:normal;background:#fff;border:1px solid #DDEFF2;border-radius:6px;padding:1px 6px;font-size:11.5px;} .fl-rk-g em{font-style:normal;color:#8AA19B;font-size:11.5px;cursor:help;}
+  .fl-rules-k .fl-ib{margin:6px 0 0 14px;}
+  .fl-rules-f{margin-top:4px;font-size:11.5px;color:#5C7377;} .fl-rules-f b{color:#A2480C;font-weight:700;}
+  .fl-kp{flex-direction:column;align-items:flex-start;gap:4px;margin-top:6px;font-size:12.5px;} .fl-kp select{width:auto;}
   /* リードの流れ7段（public/mcflow.js・2026-11-29 福井さん）：切り口タブの上の帯・条件を直す窓・配る窓 */
   .fl-bar{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:10px 12px;margin:10px 0;display:flex;flex-direction:column;gap:8px;min-width:0;}
   .fl-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;} .fl-head h4{margin:0;font-size:14px;color:#0F3D44;}
@@ -436,6 +497,8 @@
   .fl-rule>div{display:flex;gap:8px;} .fl-rule b{flex:0 0 5.5em;color:#0d5b47;}
   .fl-done{background:#F1FAF6;border:1px solid #CDE9E0;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;} .fl-done b{font-size:15px;color:#0d5b47;}
   @media(max-width:760px){.fl-steps{grid-template-columns:repeat(7,minmax(96px,1fr));}}
+  /* CS管理へのリンクのアイコン（丸みのあるハート。2026-12-10） */
+  .ico-cs{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");}
   /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
   .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
   .mcu-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;}
@@ -466,6 +529,14 @@
   .mcu-sub[aria-pressed="true"]{background:#245C93;color:#fff;} .mcu-sub.look{background:#1d9e75;color:#fff;} .mcu-sub.look:disabled{opacity:.6;cursor:wait;}
   .mcu-bk{white-space:nowrap;} .mcu-bk .mcu-tag{margin-left:0;} .mcu-bk small{display:block;font-size:11.5px;margin-top:2px;} .mcu-bk small a{color:#0d5b47;}
   .mcu-dim{color:var(--c-muted);} .mcu-note{font-size:12px;color:var(--c-muted);margin:10px 2px 0;line-height:1.6;}
+  /* 顧客リストに足す・外す（2026-12-10 福井さん）。外すは控えめに、押せると分かる色だけ付ける */
+  .mcu-actc{white-space:nowrap;text-align:right;width:1%;} .mcu-plan{white-space:nowrap;} .mcu-plan small{display:block;font-size:11.5px;}
+  .mcu-act{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--c-line);background:#fff;border-radius:99px;padding:3px 9px 3px 7px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;}
+  .mcu-act.add{color:#0d5b47;border-color:#5DCAA5;} .mcu-act.add:hover{background:#E1F5EC;}
+  .mcu-act.del{color:var(--c-muted);} .mcu-act.del:hover{color:#B4540A;border-color:#F0B98F;background:#FDF3EC;}
+  .mcu-f{display:block;margin:0 0 12px;} .mcu-f span{display:block;font-size:12px;font-weight:700;color:var(--c-deep);margin-bottom:4px;} .mcu-f span b{margin-left:6px;font-size:11px;color:#B4540A;}
+  .mcu-f input{width:100%;box-sizing:border-box;height:36px;border:1px solid var(--c-line);border-radius:10px;padding:0 10px;font:inherit;font-size:14px;}
+  .mcu-add.bl-sheet{width:min(480px,96vw);}
   /* CS のかけ先に入れる（2026-12-01 福井さん）。SF と CSV の両方・SF だけ・CSV だけに分けて1社ずつ選ぶ */
   .mcu-cs-g{border:1px solid var(--c-line,#DCE6E8);border-radius:12px;margin:0 0 12px;overflow:hidden;}
   .mcu-cs-gh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:10px 12px;background:#F3F8F7;}
@@ -490,6 +561,9 @@
     <a class="side-item" data-go="apo"><span class="side-ico ico-apo"></span><span class="side-label">アポイント</span></a>
     <!-- 顧客リスト：MOCHICA を使っている会社（SF の取引先が「ユーザー」）の一覧（2026-11-30 福井さん） -->
     <a class="side-item" data-go="cust"><span class="side-ico ico-cust"></span><span class="side-label">顧客リスト</span></a>
+    <!-- CS管理：お客様ごとの担当・フェーズ・タスク・要望を追う別の画面（mccs.html）。kinXs と同じく、その画面だけのサイドバーを持つ（2026-12-10 福井さん）。
+         インターンには開けない画面なので、はじめは隠しておき、mochica.js がインターンでないと分かってから出す -->
+    <a class="side-item" id="mcCsLink" href="/mccs.html" hidden><span class="side-ico ico-cs"></span><span class="side-label">CS管理</span></a>
     <!-- ダッシュボード：商談プロセスの計画と実績のずれ。開くたびに SF・Zoom Phone・シフト表を読む（2026-11-17 福井） -->
     <a class="side-item" data-go="dash"><span class="side-ico ico-ana"></span><span class="side-label">ダッシュボード</span></a>
     <div class="side-sep"></div>
@@ -533,6 +607,8 @@
     <section data-pane="list" hidden>
       <!-- Bales のリスト（拡張機能で Bales の画面から取り込んだもの）（2026-11-15 田中さん） -->
       <div id="mcBalesView"><div class="mc-note">読み込んでいます…</div></div>
+      <!-- 自分のリスト（管理者が開いたインターン生などに、自分の担当の会社だけを全件見せる。中身は mcmylist.js・2026-12-09 福井さん） -->
+      <div id="mcMyList" hidden></div>
       <!-- 「Bales に SF の情報を入れる」は一旦しまう（2026-11-15 田中さん「ここは一旦無くして」）。中身と API は残している -->
       <div class="mc-box" style="display:none"><h2>Bales に SF の情報を入れる</h2>
         <p class="mc-note">Bales のカスタム情報（失注商談失注日・失注理由 大/中/詳細/小・失注前ステージ・顧客の現状・利用中ATS・採用人数 など21項目）は、SF の「Mochica（リード）」の同じ名前の項目です。Bales の <b>SalesforceID（00Q…）</b>＝SF のリードの ID なので、SF のリードの値を、そのまま Bales に入れるファイルを作ります。</p>
@@ -566,12 +642,13 @@
   <!-- 読み取りの控え（前回の答えをすぐ出す）。リスト管理より先に読む（2026-12-01 福井さん「表示を0.5秒以内に」） -->
   <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
-  <!-- 今日かける100件の枠の割合（グループごとの％。全員の既定とメンバーごと）の部品。リスト管理の「優先順位」の①に出す。mcbales.js が使うので先に読む（2026-12-07 福井さん） -->
-  <script src="/mcmix.js?v=20261207fk"></script>
-  <script src="/mcbales.js?v=20261208src"></script>
-  <script src="/mcflow.js?v=20261202gpc"></script>
-  <script src="/mccuts.js?v=20261207a"></script>
-  <script src="/mctodayana.js?v=20261207ta"></script>
+  <script src="/mcmodel.js?v=20261213model2"></script>
+  <script src="/mcbales.js?v=20261213model2"></script>
+  <script src="/mcflow.js?v=20261211kakeru"></script>
+  <script src="/mccuts.js?v=20261214fill"></script>
+  <script src="/mctodayana.js?v=20261211kakeru"></script>
+  <script src="/mclistana.js?v=20261211ngratiob"></script>
+  <script src="/mcmylist.js?v=20261211kakeru"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>
@@ -581,12 +658,12 @@
   <script src="/mcusage.js?v=20261127use"></script>
   <!-- コールモード（結果を入れたら次の会社に自動で発信）。mccall.js が最初に使うので、その前に読む（2026-12-05 福井さん） -->
   <script src="/mccm.js?v=20261206cm"></script>
-  <script src="/mccall.js?v=20261209apoc"></script>
+  <script src="/mccall.js?v=20261214tel"></script>
   <!-- MOCHICALL の使い方・機能の案内（右上のボタンと、初めての人への自動の案内）。mccall.js が置いた部品を使うので、その後に読む（2026-11-23 福井さん） -->
-  <script src="/mctour.js?v=20261130cut4"></script>
+  <script src="/mctour.js?v=20261211kakeru"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
-  <script src="/mctip.js?v=20261207ui3"></script>
-  <script src="/mccust.js?v=20261202rest"></script>
-  <script src="/mochica.js?v=20261207s17"></script>
+  <script src="/mctip.js?v=20261211kakeru"></script>
+  <script src="/mccust.js?v=20261210cedit"></script>
+  <script src="/mochica.js?v=20261210cs"></script>
 </body>
 </html>

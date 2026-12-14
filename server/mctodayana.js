@@ -8,12 +8,13 @@
 import { dbPool } from "./db.js";
 import { cutDefs } from "./mccuts.js";
 import { ensureXd } from "./mcxdata.js";
+import { leadOfKeys } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 const SKIP = new Set(["lastResult", "last", "followup"]);
 const STAGE_NONE = "取り込み時のステージなし";
 const OVERRIDE = { stage: `COALESCE(NULLIF(c.seg->>'stage',''), '${STAGE_NONE}')` };
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const nextDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400e3).toISOString().slice(0, 10);
 export const anaDefs = () => cutDefs().filter((c) => !SKIP.has(c.k)).map((c) => (OVERRIDE[c.k] ? { ...c, sql: OVERRIDE[c.k], order: null } : c));
 
@@ -43,7 +44,7 @@ export function anaSql(D = anaDefs()) {
   const xs = D.map((c) => `(${c.sql}) AS "x_${c.k}"`).join(", ");
   return `WITH ${TD},
     ta_a AS (SELECT td.ta_l, td.ta_k, td.ta_who, c0.id AS ta_lead, COALESCE(c0.dup_of, c0.id) AS ta_root FROM td
-      LEFT JOIN LATERAL (SELECT c1.id, c1.dup_of FROM mc_call_leads c1 WHERE c1.src = 'bales' AND c1.src_key = td.ta_l || '|' || td.ta_k ORDER BY (c1.dup_of IS NULL) DESC, c1.id DESC LIMIT 1) c0 ON true),
+      LEFT JOIN LATERAL (SELECT c1.id, c1.dup_of FROM mc_call_leads c1 WHERE ${leadOfKeys("c1", "td.ta_l", "td.ta_k")} ORDER BY (c1.dup_of IS NULL) DESC, c1.id DESC LIMIT 1) c0 ON true),
     ta_g AS (SELECT COALESCE(c2.dup_of, c2.id) AS ta_root, lower(COALESCE(lg.caller, '')) AS ta_caller, lg.reach AS ta_reach, lg.outcome AS ta_outcome
       FROM mc_call_logs lg JOIN mc_call_leads c2 ON c2.id = lg.lead_id WHERE NOT lg.undone AND lg.created_at >= $2::timestamptz AND lg.created_at < $3::timestamptz),
     ta_gr AS (SELECT ta_root, count(*) AS ta_calls, count(*) FILTER (WHERE ta_reach = 'person') AS ta_person, count(*) FILTER (WHERE ta_outcome = 'apo') AS ta_apo FROM ta_g GROUP BY 1),

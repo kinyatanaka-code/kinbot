@@ -21,6 +21,40 @@
     list: SVG('<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="17.5" r="1.2"/>'),
     today: SVG('<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M9 15.2h6M13 13l2.2 2.2L13 17.4"/>'),
   };
+  // ===== 配るリストの条件（2026-12-09 福井さん「割り振りリストの条件を常に明示的にリスト管理の画面に大き目で表示」）=====
+  //   リスト管理（管理者）・自分のリスト（インターン生）・配る窓の上に、同じカードを出す。文はサーバーの allocRules から（条件を変えたら画面も変わる）
+  //   2026-12-09 同日 福井さん「表示大きすぎる」「かけるリストで絞っている条件の詳細も明確に」「管理者が編集できるように」：
+  //   1行の小さな札にし、説明は押す前の吹き出し（title）に。架けるリストで外している条件は折りたたみで全部並べる。管理者には「直す」を出す
+  const RULE_ICO = SVG('<path d="M6 12.5l4 4L18 8"/>', 12);
+  const RULES_ICO = SVG('<rect x="4.5" y="3.5" width="15" height="17" rx="3.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/>', 15);
+  let kakeOpen = false; try { kakeOpen = localStorage.getItem("kb_alloc_kake") === "1"; } catch {}
+  //   同日 福井さん「配るリストの条件とかいらない。かけるリストの絞り込み条件と同じにして、配るリストの条件として統合」：
+  //   カードは「かけるリストの条件」1つ。主な条件（数の入ったもの）を1行の札に、外す条件の全部は折りたたみに。直すのは「条件を直す」（流れの設定）だけ
+  function rulesHtml(R, foot = "", admin = false) {
+    if (!R || !R.key) return "";
+    const nOn = R.groups.reduce((t, g) => t + g.on.length, 0);
+    return `<section class="fl-rules" aria-label="かけるリストの条件"><div class="fl-rules-h">${RULES_ICO}<b title="配るのも、このかけるリストの中の会社だけです">かけるリストの条件（配るリストも同じ）</b>
+      ${R.key.map((r) => `<span class="fl-rc" data-rk="${esc(r.k)}" title="${esc(r.d)}">${RULE_ICO}${esc(r.t)}</span>`).join("")}
+      ${admin ? `<button type="button" class="fl-ib" data-kake-edit title="外す条件・日数・採用人数などを直します">${I.gear}<span>条件を直す</span></button>` : ""}</div>
+      <details class="fl-rules-k" data-kake ${kakeOpen ? "open" : ""}><summary>外している条件をすべて見る（${nOn}個）</summary>
+        ${R.groups.map((g) => `<div class="fl-rk-g"><small>${esc(g.label)}</small><span>${g.on.length ? g.on.map((x) => `<i>${esc(x)}</i>`).join("") : "<em>なし</em>"}${g.off.length ? `<em title="${esc("使っていない条件：" + g.off.join("・"))}">使っていない ${g.off.length}個</em>` : ""}</span></div>`).join("")}</details>
+      ${foot ? `<div class="fl-rules-f">${foot}</div>` : ""}</section>`;
+  }
+  function wireRules(el, again) {
+    el.querySelector("[data-kake]")?.addEventListener("toggle", (e) => { kakeOpen = e.target.open; try { localStorage.setItem("kb_alloc_kake", kakeOpen ? "1" : "0"); } catch {} });
+    el.querySelector("[data-kake-edit]")?.addEventListener("click", () => openCfg(again));
+  }
+  async function rules(el) {
+    if (!el) return;
+    try {
+      const j = await api("/api/mccall/flow/assign/rules");
+      if (!el.isConnected) return;
+      const L = j.last, diff = L && L.recentDays != null && L.recentDays !== j.recentDays;
+      el.innerHTML = rulesHtml(j.rules, L ? `前回配ったのは ${esc(tm(L.at))}（${esc(L.by)}・${nf(L.n)}件）${diff ? `。<b>このときは${L.recentDays ? `${nf(L.recentDays)}日以内にかけた会社だけ` : "最後にかけた日を見ずに"}外していたので、それより前に配った会社には今の条件に合わないものが残っています</b>` : ""}` : "", j.admin);
+      wireRules(el, () => { F = null; rules(el); });
+    } catch { el.innerHTML = ""; }
+  }
+
   // 帯の数は1分ためる（切り口の条件を押すたびに数え直さない）
   let F = null, fAt = 0, loading = null;
   async function load(fresh) {
@@ -113,7 +147,9 @@
     for (const g of ["mql", "call", "out"]) if (!cfg[g]) cfg[g] = {};
     const sh = sheet(`<h3 class="bl-sh-t">流れの条件を直す<small>架けるリスト・ICP スコア・アポ獲得条件</small></h3>
       <p class="mc-note">保存すると、全員の流れの件数と、次に作る今日の100件の枠（アポ獲得条件に当てはまる会社はウォームの枠・ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭）に効きます。並び順はアポ確率のままです。${d.cfgBy ? `<br>最後に直した人：${esc(String(d.cfgBy).split("@")[0])}（${esc(tm(d.cfgAt))}）` : ""}</p>
-      <div class="fl-sec"><h4><span class="no">2</span>架けるリスト（統合リードから外す条件）</h4><div data-kake></div><p class="mc-note">チェックした条件に1つでも当たる会社を外します。チェックを外した条件では外しません。アプローチ禁止の2つは外せません。売れる形かどうかが分からない会社は外しません。</p></div>
+      <div class="fl-sec"><h4><span class="no">2</span>架けるリスト（統合リードから外す条件）</h4><div data-kake></div>
+        <div class="fl-row fl-kp"><span>「最近かけた」：最終架電から <input class="ct-inp fl-num" type="number" min="1" max="365" data-kp="recentDays"> 日以内は外す（一度もかけていない会社は外さない）。検討時期が <select class="ct-inp" data-kp="whenM"><option value="-1">例外なし</option><option value="0">今月</option><option value="1">今月・来月</option><option value="2">今月〜2か月後</option><option value="3">今月〜3か月後</option></select> の会社は外さない</span>
+          <span>「採用目標が少ない」：採用目標 <input class="ct-inp fl-num" type="number" min="1" max="100" data-kp="hires"> 名未満を外す（分からない会社は外さない）</span></div><p class="mc-note">チェックした条件に1つでも当たる会社を外します。配る（メンバーを選んで配る）のも、この架けるリストのうち、だれの持ちでもない会社です。チェックを外した条件では外しません。アプローチ禁止の2つは外せません。売れる形かどうかが分からない会社は外しません。</p></div>
       <div class="fl-sec"><h4><span class="no">3</span>ICP スコア（静的な属性の点。時期とインテントは混ぜない）</h4>
         <div class="fl-row">土台 <input class="ct-inp fl-num" type="number" data-base> 点　A <input class="ct-inp fl-num" type="number" data-ba> 点〜　B <input class="ct-inp fl-num" type="number" data-bb> 点〜　C <input class="ct-inp fl-num" type="number" data-bc> 点〜</div>
         <div class="ct-tbl" style="margin-top:8px;max-height:300px"><table><thead><tr><th>項目</th><th>値</th><th>点</th><th></th></tr></thead><tbody data-w></tbody></table></div>
@@ -130,6 +166,7 @@
       const KR = d.kakeRules || [], KG = d.kakeGroups || {};
       sh.querySelector("[data-kake]").innerHTML = Object.keys(KG).map((g) => `<div class="fl-kg"><div class="mc-note">${esc(KG[g])}</div>${KR.filter((r) => r.g === g).map((r) =>
         `<label class="fl-chk"><input type="checkbox" data-kg="${esc(g)}" data-kk="${esc(r.k)}" ${r.lock || (cfg[g] || {})[r.k] ? "checked" : ""} ${r.lock ? "disabled title=\"アプローチ禁止は外せません\"" : ""}>${esc(r.label)}</label>`).join("")}</div>`).join("");
+      const kp = cfg.kp || { recentDays: 180, whenM: 1, hires: 6 }; sh.querySelectorAll("[data-kp]").forEach((x) => { x.value = kp[x.dataset.kp]; });
       sh.querySelector("[data-base]").value = cfg.base; sh.querySelector("[data-ba]").value = cfg.band.A; sh.querySelector("[data-bb]").value = cfg.band.B; sh.querySelector("[data-bc]").value = cfg.band.C;
       sh.querySelector("[data-w]").innerHTML = cfg.w.map((r, i) => { const free = r.k === "source" || r.k === "industry";
         return `<tr><td>${esc(AL[r.k] || r.k)}</td><td>${free ? `<input class="ct-inp" data-wv="${i}" value="${esc(r.v)}" maxlength="40" style="width:160px">` : esc(r.v)}</td>
@@ -139,6 +176,7 @@
     };
     const collect = () => {
       sh.querySelectorAll("[data-kk]").forEach((x) => { (cfg[x.dataset.kg] = cfg[x.dataset.kg] || {})[x.dataset.kk] = x.checked; });
+      cfg.kp = {}; sh.querySelectorAll("[data-kp]").forEach((x) => { cfg.kp[x.dataset.kp] = Number(x.value); });
       cfg.base = Number(sh.querySelector("[data-base]").value); cfg.band = { A: Number(sh.querySelector("[data-ba]").value), B: Number(sh.querySelector("[data-bb]").value), C: Number(sh.querySelector("[data-bc]").value) };
       sh.querySelectorAll("[data-wp]").forEach((x) => { cfg.w[Number(x.dataset.wp)].pts = Number(x.value); });
       sh.querySelectorAll("[data-wv]").forEach((x) => { cfg.w[Number(x.dataset.wv)].v = x.value.trim(); });
@@ -155,7 +193,7 @@
           ${j.sample && j.sample.length ? `<div class="fl-smp">${j.sample.map((x) => `<span>${esc(x.company || "（社名なし）")}<em>${x.band ? `ICP ${esc(x.band)}・${x.icp}点` : ""}${x.apo != null ? `・アポ確率 ${x.apo}%` : ""}</em></span>`).join("")}</div>` : ""}`; }
       catch (e) { if (my !== seq) return; box.className = "fl-live ng"; box.innerHTML = `<b>条件が読めません</b><div>${esc(e.message)}</div>`; } }, 450); };
     function bind() {
-      sh.querySelectorAll("input,textarea").forEach((x) => x.addEventListener("input", live));
+      sh.querySelectorAll("input,textarea,select").forEach((x) => x.addEventListener(x.tagName === "SELECT" ? "change" : "input", live));
       sh.querySelectorAll("[data-wx]").forEach((b) => b.addEventListener("click", () => { collect(); cfg.w.splice(Number(b.dataset.wx), 1); draw(); live(); }));
     }
     sh.querySelectorAll("[data-addw]").forEach((b) => b.addEventListener("click", () => { collect(); cfg.w.push({ k: b.dataset.addw, v: "", pts: 0 }); draw(); const v = sh.querySelectorAll("[data-wv]"); if (v.length) v[v.length - 1].focus(); }));
@@ -173,8 +211,8 @@
   //   opt.choose（2026-12-08 福井さん）：選んだメンバーに、同じ件数ずつ配る（最初はだれも選ばない）。直近にかけた会社は配らない。配ったあと今日の分を作り直す
   async function assign(src, done, opt = {}) {
     const choose = !!opt.choose;
-    const sh = sheet(`<h3 class="bl-sh-t">${choose ? "メンバーを選んで配る" : "インサイドに配る"}</h3><div data-last></div><div data-body><div class="mc-note">下見しています…（各人の持ちと今日の分を数えています）</div></div>`);
-    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = 7;
+    const sh = sheet(`<h3 class="bl-sh-t">${choose ? "メンバーを選んで配る" : "インサイドに配る"}</h3><div data-last></div><div data-body><div class="mc-note">下見しています…（各人の持ちとかけるリストを数えています）</div></div>`);
+    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = null;   // null＝サーバーの既定（180日・2026-12-09）
     const lastBox = sh.querySelector("[data-last]");
     const showLast = async () => {
       try { const { last } = await api("/api/mccall/flow/assign/last");
@@ -194,31 +232,34 @@
     const apoTxt = (x) => (!x ? "-" : x.ap_n ? `${x.ap_sum.toFixed(1)}件<small>（確率のある ${nf(x.ap_n)}件）</small>` : `${nf(x.n)}件<small>（確率はまだ）</small>`);
     async function preview() {
       if (busy) return; busy = true;
-      try { pv = await send("POST", "/api/mccall/flow/assign/preview", { src, how, people: pick, ...(choose ? { choose: true, recentDays } : {}) }); }
+      try { pv = await send("POST", "/api/mccall/flow/assign/preview", { src, how, people: pick, ...(choose ? { choose: true, ...(recentDays != null ? { recentDays } : {}) } : {}) }); }
       catch (e) { busy = false; body.innerHTML = `<div class="fl-err">下見できませんでした：${esc(e.message)}</div>`; return; }
       busy = false; if (!sheetEl) return;
       if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
+      if (choose) recentDays = pv.recentDays;
       const sk = pv.skip || {};
       const skipTxt = [sk.assigned && `ほかの人の持ち ${nf(sk.assigned)}件`, sk.owned && `BALES の所有者がほかの人 ${nf(sk.owned)}件`, sk.notCallable && `架けるリストの外 ${nf(sk.notCallable)}件`,
-        sk.full && `持ちが${300}件でいっぱい ${nf(sk.full)}件`, sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
-      body.innerHTML = `<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
-        <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">空きに合わせる（1人300件まで）</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
+        sk.full && (pv.cap ? `持ちが${pv.cap}件でいっぱい ${nf(sk.full)}件` : `同じ件数ずつの上限で配れなかった ${nf(sk.full)}件`), sk.recent && `${nf(pv.recentDays)}日以内にかけた ${nf(sk.recent)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`,
+        sk.never && `一度もかけていない ${nf(sk.never)}件`,
+        sk.icp && `${((pv.rules || []).find((r) => r.k === "icp") || {}).t || "採用人数・従業員数・新卒"}に外れる ${nf(sk.icp)}件`,
+        sk.must && (sk.mustErr ? `必須の証拠を確かめられなかったので配らない ${nf(sk.must)}件` : `必須の証拠（新卒媒体・従業員100名以上・30日のお断り）がそろわない ${nf(sk.must)}件`)].filter(Boolean);
+      const kw = pv.keep && pv.keep.when ? `<p class="mc-note" style="margin-top:4px">検討時期が近いので、${nf(pv.recentDays)}日以内にかけていても配る ${nf(pv.keep.when)}件を入れています</p>` : "";
+      body.innerHTML = `${choose ? rulesHtml(pv.rules) : ""}<p class="mc-note">配るもの：<b>${esc(pv.label)}</b>　候補 ${nf(pv.cand)}件のうち、だれの持ちでもない ${nf(pv.free)}件</p>
+        <div class="fl-row"><span class="mc-note">配り方</span><div class="ct-seg"><button type="button" data-how="fill" class="${how === "fill" ? "on" : ""}">${pv.cap ? `空きに合わせる（1人${pv.cap}件まで）` : "全部配る"}</button><button type="button" data-how="even" class="${how === "even" ? "on" : ""}">同じ件数ずつ</button></div>
           <span class="mc-note">アポ確率の高い順に、人の順番を折り返しながら1件ずつ配ります（よいリードが1人に偏らない）${choose ? "。同じくらいのアポ確率なら、接続率（リードソース×ホット度）の高い会社を先にします" : ""}</span></div>
-        ${choose ? `<div class="fl-row"><label class="mc-note">直近にかけた会社は配らない：<input type="number" min="0" max="90" value="${recentDays}" data-recent style="width:56px">日以内（0＝外さない）</label>
-          <span class="mc-note">${pick && pick.length ? `選んだ ${nf(pick.length)}人に配ります` : "<b>下の表の「配る」で、配るメンバーにチェックを入れてください</b>（選んだ人に同じ件数ずつ配ります）"}</span></div>` : ""}
-        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム・今日の選び方</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後（300件まで）</small></th>
+        ${choose ? `<div class="fl-row"><span class="mc-note">${pick && pick.length ? `選んだ ${nf(pick.length)}人に配ります` : "<b>下の表の「配る」で、配るメンバーにチェックを入れてください</b>（選んだ人に同じ件数ずつ配ります）"}</span></div>` : ""}
+        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>配る</th><th>名前<br><small>チーム</small></th><th class="r">足す</th><th class="r">持ち（枠に数える分）<br><small>今 → 配った後${pv.cap ? `（${pv.cap}件まで）` : ""}</small></th>
           <th>今日の100件の内訳<br><small>ナーチャリング・ホット／ウォーム／コールド</small></th><th class="r">見込みアポ<br><small>今日の100件</small></th></tr></thead><tbody>
           ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に配る"></td>
-              <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}・${esc((p.after || p.before || {}).mode || "バランス")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
-              <td class="r" title="300件の枠に数える持ち（今日かけられない会社・グループの会社は数えない）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
+              <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td>
+              <td class="r" title="今日かけられる持ち（今日かけられない会社・グループの会社は数えない。件数の上限は無い）${p.before && p.before.all != null ? `。手持ちの全部は ${nf(p.before.all)}件` : ""}">${p.before ? nf(p.before.hold) : "-"}${p.add && p.after ? ` → <b>${nf(p.after.hold)}</b>` : ""}</td>
               <td>${view(p.before)}${p.add ? (p.after && p.after.est ? ' <small>→ 確定のときに作り直します</small>' : ` → <b>${view(p.after)}</b>`) : ""}</td><td class="r">${apoTxt(p.after && p.after.est ? p.before : p.add ? p.after : p.before)}</td></tr>`
             : `<tr class="off"><td><input type="checkbox" disabled aria-label="配れません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="4" class="mc-note" style="white-space:normal">配れません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
-        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}
+        ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">配らないもの：${esc(skipTxt.join("・"))}</p>` : ""}${kw}
         <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
           <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.ok}<span style="margin-left:4px">確定する（${nf(pv.placed)}件を配る）</span></button></div>
-        <p class="mc-note">確定すると、配った人の持ち（kinbot の中の担当）に入り、${choose ? "配った人の今日かけるリストを作り直します（もうかけた会社は残ります）。" : "今日かけるリストにも空きの分を足します。"}配った人には Google Chat で知らせます。BALES の所有者は変えません。直前の1回だけ取り消せます。</p>`;
+        <p class="mc-note">確定すると、配った人の持ち（kinbot の中の担当）に入り、${choose ? "配った人のかけるリストを作り直します（もうかけた会社は残ります）。" : "かけるリストにも空きの分を足します。"}配った人には Google Chat で知らせます。BALES の所有者は変えません。直前の1回だけ取り消せます。</p>`;
       body.querySelectorAll("[data-how]").forEach((b) => b.addEventListener("click", () => { if (how === b.dataset.how) return; how = b.dataset.how; preview(); }));
-      body.querySelector("[data-recent]")?.addEventListener("change", (e) => { const v = Math.max(0, Math.min(90, parseInt(e.target.value, 10) || 0)); if (v === recentDays) return; recentDays = v; preview(); });
       body.querySelectorAll("[data-pp]").forEach((x) => x.addEventListener("change", () => { const s = new Set(pick); if (x.checked) s.add(x.dataset.pp); else s.delete(x.dataset.pp); pick = [...s];
         clearTimeout(tmr); tmr = setTimeout(() => { if (!pick.length) { body.querySelector("[data-go]").disabled = true; return; } preview(); }, 400); }));
       body.querySelector("[data-re]").addEventListener("click", () => preview());
@@ -229,7 +270,7 @@
         try { const r = await send("POST", "/api/mccall/flow/assign/run", { token: pv.token });
           const sent = Object.values(r.notified || {}).filter((v) => v === "ok").length;
           body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件を配りました</b>${r.gone ? `<div class="mc-note">下見のあとにほかで割り振られた ${nf(r.gone)}件は配っていません。</div>` : ""}
-            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.to)} ${nf(x.n)}件${x.todayN != null ? `（今日の分 ${nf(x.todayN)}件に作り直し）` : x.today ? `（今日の分に ${nf(x.today)}件）` : ""}`).join("・")}</div>
+            <div class="mc-note">${(r.per || []).map((x) => `${esc(x.to)} ${nf(x.n)}件${x.todayN != null ? `（かけるリスト ${nf(x.todayN)}件に作り直し）` : x.today ? `（かけるリストに ${nf(x.today)}件）` : ""}`).join("・")}</div>
             <div class="mc-note">Google Chat で知らせた人：${nf(sent)}人${sent < (r.per || []).length ? "（届かなかった人には口頭で伝えてください）" : ""}</div></div>`;
           F = null; await showLast(); if (done) done(); }
         catch (er) { btn.disabled = false; btn.lastElementChild.textContent = `確定する（${nf(pv.placed)}件を配る）`; alert("配れませんでした：" + er.message); }
@@ -240,10 +281,10 @@
 
   // ===== グループを今日かけるリストに入れる（管理者・2026-12-01 福井さん「特定のリード（グループ）を指定して、今日かけるリストに配る」） =====
   //   2026-12-02 福井さん「配られるリードが少なすぎる。すでに設定されている今日かけるリストを上書きする形ですべて配って」：
-  //   所有者が選んだ人の会社はその人へ。それ以外（所有者なし・所有者が選んだ人にいない）は全部、選んだ人に同じ件数ずつ（持ちの300件の空きは見ない）。
+  //   所有者が選んだ人の会社はその人へ。それ以外（所有者なし・所有者が選んだ人にいない）は全部、選んだ人に同じ件数ずつ（持ちの件数の上限は無い）。
   //   今日の分はグループの会社で上書き（件数の上限なし）。同じグループを止めずに入れ直すと、前の分を止めて置きかえる（server/mcflow.js・db.js mcTodayHold）
   async function push(gid, done) {
-    const sh = sheet(`<h3 class="bl-sh-t">今日かけるリストに入れる（上書き）</h3><div data-body><div class="mc-note">下見しています…（グループの会社の所有者を数えています）</div></div>`);
+    const sh = sheet(`<h3 class="bl-sh-t">かけるリストに入れる（上書き）</h3><div data-body><div class="mc-note">下見しています…（グループの会社の所有者を数えています）</div></div>`);
     let pick = null, pv = null, tmr = null, busy = false;
     const body = sh.querySelector("[data-body]");
     async function preview() {
@@ -256,13 +297,13 @@
       const skipTxt = [sk.notCallable && `架けるリストの外（お断り・アポ獲得など）${nf(sk.notCallable)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
       const goTxt = `確定する（${nf(pv.placed)}件を入れる）`;
       body.innerHTML = `<p class="mc-note">入れるもの：<b>${esc(pv.name || pv.label)}</b>　候補 ${nf(pv.cand)}件のうち <b>${nf(pv.placed)}件</b>を入れます（所有者が選んだ人の会社 ${nf(pv.own)}件・配る会社 ${nf(pv.give)}件）</p>
-        ${pv.live ? `<div class="fl-last"><span>このグループはいま今日かけるリストに入れています（${esc(tm(pv.live.at))}・${nf(pv.live.n)}件）。確定すると、その分を止めてこちらで入れ直します。</span></div>` : ""}
+        ${pv.live ? `<div class="fl-last"><span>このグループはいまかけるリストに入れています（${esc(tm(pv.live.at))}・${nf(pv.live.n)}件）。確定すると、その分を止めてこちらで入れ直します。</span></div>` : ""}
         <div class="fl-rule">
-          <div><b>今日の分</b><span>グループの会社で上書きします（件数の上限なし・アポ確率の高い順）。グループが100件に満たない人だけ、残りをいつもの選び方で100件まで埋めます</span></div>
-          <div><b>配り方</b><span>所有者が選んだ人の会社はその人へ。それ以外（所有者がいない・所有者が選んだ人の中にいない）は全部、選んだ人に同じ件数ずつ配ります。持ちの300件の空きは見ません（グループの会社は300件の枠の外）</span></div>
+          <div><b>かけるリスト</b><span>グループの会社で上書きします（件数の上限なし・アポ確率の高い順）。グループが100件に満たない人だけ、残りをいつもの選び方で100件まで埋めます</span></div>
+          <div><b>配り方</b><span>所有者が選んだ人の会社はその人へ。それ以外（所有者がいない・所有者が選んだ人の中にいない）は全部、選んだ人に同じ件数ずつ配ります。持ちの件数の上限はありません</span></div>
           <div><b>いつまで</b><span>グループの会社をかけ終わるまで毎朝つづきます（1回かけた会社は終わり）。グループのカードの「止める」でいつでも止められます</span></div></div>
         ${pv.reown ? `<p class="mc-note">所有者がほかの人の会社 ${nf(pv.reown)}件も配ります（kinbot の担当を付け替え・BALES の所有者は変えません）：${esc((pv.others || []).map((o) => `${o.who} ${nf(o.n)}件`).join("・"))}</p>` : ""}
-        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>入れる</th><th>名前<br><small>チーム</small></th><th class="r">所有者の<br>会社</th><th class="r">配る</th><th class="r">今日の分に<br><small>入るグループの会社</small></th></tr></thead><tbody>
+        <div class="ct-tbl" style="margin-top:10px"><table class="fl-at"><thead><tr><th>入れる</th><th>名前<br><small>チーム</small></th><th class="r">所有者の<br>会社</th><th class="r">配る</th><th class="r">かけるリストに<br><small>入るグループの会社</small></th></tr></thead><tbody>
           ${pv.per.map((p) => p.ok ? `<tr class="${p.sel ? "" : "off"}"><td><input type="checkbox" data-pp="${esc(p.email)}" ${p.sel ? "checked" : ""} aria-label="${esc(p.name)}に入れる"></td>
               <td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td>
               <td class="r">${nf(p.own)}</td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td><td class="r"><b>${p.total ? `${nf(p.total)}件` : "-"}</b></td></tr>`
@@ -270,25 +311,25 @@
         ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">入れないもの：${esc(skipTxt.join("・"))}</p>` : ""}
         <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
           <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.today}<span style="margin-left:4px">${goTxt}</span></button></div>
-        <p class="mc-note">確定すると、今日の分をもう作ってある人はその場で作り直します（もうかけた会社は今日の分に残ります）。入れた人と、担当を付け替えた前の人には Google Chat で知らせます。</p>`;
+        <p class="mc-note">確定すると、かけるリストをもう作ってある人はその場で作り直します（もうかけた会社はかけるリストに残ります）。入れた人と、担当を付け替えた前の人には Google Chat で知らせます。</p>`;
       body.querySelectorAll("[data-pp]").forEach((x) => x.addEventListener("change", () => { const s = new Set(pick); if (x.checked) s.add(x.dataset.pp); else s.delete(x.dataset.pp); pick = [...s];
         clearTimeout(tmr); tmr = setTimeout(() => { if (!pick.length) { body.querySelector("[data-go]").disabled = true; return; } preview(); }, 400); }));
       body.querySelector("[data-re]").addEventListener("click", () => preview());
       body.querySelector("[data-go]").addEventListener("click", async (e) => {
         const btn = e.currentTarget; if (!pv || !pv.placed) return;
-        if (!confirm(`グループ「${pv.name}」の ${nf(pv.placed)}件を、今日かけるリストに上書きで入れますか？\n選んだ人の今日の分はグループの会社が先になります${pv.reown ? `（所有者がほかの人の会社 ${nf(pv.reown)}件も付け替えて配ります）` : ""}。かけ終わるまで毎朝つづきます（カードの「止める」で止められます）。`)) return;
+        if (!confirm(`グループ「${pv.name}」の ${nf(pv.placed)}件を、かけるリストに上書きで入れますか？\n選んだ人のかけるリストはグループの会社が先になります${pv.reown ? `（所有者がほかの人の会社 ${nf(pv.reown)}件も付け替えて配ります）` : ""}。かけ終わるまで毎朝つづきます（カードの「止める」で止められます）。`)) return;
         btn.disabled = true; btn.lastElementChild.textContent = "入れています…";
         try { const r = await send("POST", "/api/mccall/flow/push/run", { token: pv.token });
           //   今日の分の作り直しと Chat の知らせは裏で1人ずつ（1人15秒ほど）。途中で切れても、本人が「かける」を開くと作り直す（2026-12-02）
-          body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件を今日かけるリストに入れました（上書き）</b>${r.gone ? `<div class="mc-note">下見のあとにほかで担当が変わった ${nf(r.gone)}件は入れていません。</div>` : ""}
+          body.innerHTML = `<div class="fl-done"><b>${nf(r.n)}件をかけるリストに入れました（上書き）</b>${r.gone ? `<div class="mc-note">下見のあとにほかで担当が変わった ${nf(r.gone)}件は入れていません。</div>` : ""}
             <div class="mc-note">${(r.per || []).map((x) => `${esc(x.member)} ${nf(x.own + x.give)}件（配った ${nf(x.give)}件）`).join("<br>")}</div>
             ${(r.moved || []).length ? `<div class="mc-note">担当を付け替えた前の人：${esc(r.moved.map((m) => `${m.who} ${nf(m.n)}件`).join("・"))}</div>` : ""}
-            <div class="mc-note">各人の今日の分は、いま裏で1人ずつ作り直し、終わった人から Google Chat で知らせます（1人15秒ほど）。もう一度押す必要はありません。途中で止まっても、本人が「かける」を開いたときに作り直します。</div></div>`;
+            <div class="mc-note">各人のかけるリストは、いま裏で1人ずつ作り直し、終わった人から Google Chat で知らせます（1人15秒ほど）。もう一度押す必要はありません。途中で止まっても、本人が「かける」を開いたときに作り直します。</div></div>`;
           F = null; if (done) done(); }
         catch (er) { btn.disabled = false; btn.lastElementChild.textContent = goTxt; alert("入れられませんでした：" + er.message); }
       });
     }
     preview();
   }
-  window.mcFlow = { bar, assign, push, openCfg };
+  window.mcFlow = { bar, assign, push, openCfg, rules };
 })();

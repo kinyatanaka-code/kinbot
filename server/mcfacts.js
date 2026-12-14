@@ -17,6 +17,7 @@
 // お金：かからない。AI・有料の API は呼ばない（DB を読むだけ）。
 import { dbPool } from "./db.js";
 import { prefFromAddress, cityFromAddress, prefFromPhone, ckeyOf } from "./mcseg.js";
+import { rowOfLead } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 
 const P = () => dbPool();
 import { nk as nk } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
@@ -210,9 +211,10 @@ export function tallyFacts(rows) {
   for (const it of items) it.rate = all ? it.have / all : null;
   return { all, items };
 }
-let _memo = { at: 0, v: null };
+import { ttlBox } from "./mcttl.js";   // 期限つきの控えの部品（server/mcttl.js）。前の { at, v } の手書きと同じ動き
+const _memo = ttlBox(10 * 60e3);
 export async function factsStats({ fresh = false, scope = null } = {}) {
-  if (!fresh && _memo.v && Date.now() - _memo.at < 10 * 60e3) return _memo.v;
+  if (!fresh && _memo.get()) return _memo.get();
   const { cutsScope, BASE, callableSql, RL, RK, cutsEnsureFlow } = await import("./mccuts.js");   // mccuts.js は mccall.js を読むので、使うときに読む
   await cutsEnsureFlow();
   const ids = scope || (await cutsScope());
@@ -227,7 +229,7 @@ export async function factsStats({ fresh = false, scope = null } = {}) {
         FROM mc_call_leads c
           LEFT JOIN mc_cut_web w ON w.ckey = c.seg->>'ckey' LEFT JOIN mc_mynavi m ON m.ckey = c.seg->>'ckey'
           LEFT JOIN mc_intent_media im ON im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> ''
-          ${hasBales ? `LEFT JOIN mochica_bales_rows br ON c.src = 'bales' AND br.list_key = ${RL} AND br.row_key = ${RK}` : ""}
+          ${hasBales ? `LEFT JOIN mochica_bales_rows br ON ${rowOfLead("c", "br")}` : ""}
         WHERE ${[...BASE, callableSql()].join(" AND ")} GROUP BY ${Object.keys(S).map((_, i) => i + 1).join(", ")}`, [ids]);
       await cl.query("COMMIT"); return r.rows;
     } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
@@ -235,7 +237,7 @@ export async function factsStats({ fresh = false, scope = null } = {}) {
   let rows, partial = "";
   try { rows = await run(true); } catch (e) { partial = String(e.message).slice(0, 160); rows = await run(false); }   // リスト管理（BALES）の表が無い環境
   const v = { ok: true, at: new Date().toISOString(), partial, byLabel: FACT_BY, ...tallyFacts(rows) };
-  _memo = { at: Date.now(), v }; return v;
+  return _memo.set(v);
 }
 
 export function registerMcFacts(app, { adminOnly }) {

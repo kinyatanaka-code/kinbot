@@ -13,13 +13,13 @@ import { nextActionsOf } from "./mcbalessync.js";
 const P = () => dbPool();
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // +81 の国番号を 0 に直す（Zoom は +81… で返すため、リード側の 03… とそろえる）
-const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
+import { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 const SFID = /^[0-9A-Za-z]{15,18}$/;
 const LEAD_ID = /^00Q(?:[0-9A-Za-z]{12}|[0-9A-Za-z]{15})$/, ACC_ID = /^001(?:[0-9A-Za-z]{12}|[0-9A-Za-z]{15})$/;
 // SF のエラーは問い合わせ文を先に繰り返すので、理由の行（ERROR at Row の次の行）だけを画面に出す
 const sfErrText = (m) => { const s = String(m || ""); const i = s.search(/ERROR at Row/); return i >= 0 ? s.slice(i).split(/\\n|\n/).slice(1).join(" ").trim() || s.slice(i) : s; };
-const jstDay = (t = Date.now()) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 
 // ---- Zoom Phone の通話を DB に写しておく ----
 //   Zoom の API は番号で絞って引けないので、会社を開くたびに読むと遅い。全社の通話を日ごとに写しておき、番号で引く。

@@ -104,7 +104,7 @@ export function nextMissAt({ now = new Date(), streak = 1, gateHours = "", rates
 // なぜ：時刻を選ばないと「また話す」はすぐ「かける」に戻り（同じ日に二重で架ける）、時刻の無い資料送付は終わり扱い、
 //   「時期が合わない」「今は必要ない」の断りは二度と出なかった。担当者と話せたのに、次の約束が宙に浮いていた。
 //   入力は増やさず、既定の日時を自動で入れる（人が時刻を選んだとき・相手が日時を指定したときは、そちらが優先）。
-//   受付で断られた（受付ブロック）は、2026-11-26 の決まりどおり終わりのまま（ここでは扱わない）。
+//   受付で断られた（受付ブロック）は、ここでは扱わない（下の nextAfterBlock）。
 export const AFTER = { followDays: 2, docDays: 2, laterDays: 90 };
 // 終わりにせず、時期を変えて再開する断り理由（REJECT_REASONS と同じ書き方）
 export const PAUSE_REASONS = ["時期が合わない", "今は必要ない"];
@@ -135,6 +135,20 @@ export function nextAfterTalk({ now = new Date(), outcome = "", reason = "", whe
     return { at, parked: true, why: `「${reason}」と断られたので、${AFTER.laterDays}日後に再開（それまで休ませます）` };
   }
   return null;
+}
+// ---- 受付ブロックのあとの掛け直し（2026-12-09 福井さん「受付ブロックを定期的にアプローチするようにして」）----
+// なぜ：11/26 から受付ブロックは「もうかけない（お断りと同じ）」にしていたが、受付で止められただけで担当者には一度も届いていない。
+//   受付の人・時間帯・相手の採用の時期が変われば通ることがあるので、間をあけて回し直す。
+// 決めたこと（福井さん）：30日後に、前回と違う時間帯（午前に断られたら15時台・午後なら10時台）。何回続いても終わりにしない（上限なし）。
+//   人が掛け直しの時刻を選んだとき・BALES に次回アクションの予約があるときは、そちらが優先。
+export const BLOCK = { days: 30 };
+//   BALES の最終架電結果で受付ブロックと見なす書き方（mcbalessync.js・mctodayout.js と同じ式を使う）
+export const BLOCK_RE = /受付(?:ブロック|NG|ＮＧ|拒否)/;
+export function nextAfterBlock(now = new Date()) {
+  const hour = jstHour(now) < 12 ? 15 : 10;
+  let d = new Date(now.getTime() + BLOCK.days * 86400e3);
+  while ([0, 6].includes(new Date(d.getTime() + JST).getUTCDay())) d = new Date(d.getTime() + 86400e3);   // 土日なら次の平日
+  return { at: jstAt(d, hour, 0), why: `受付ブロック：${BLOCK.days}日後に、前回と違う時間帯（${hour}時台）で掛け直し` };
 }
 // 2つの検討時期（「4月」など）のうち、今から見て先に来るほう（mccall.js の HEARD_M と同じ考え方）
 export function nearerWhen(a, b, now = new Date()) {
@@ -178,6 +192,8 @@ export function priorityOf(l, now = new Date()) {
 //   理由（reasons）も確率の「何で上がった・下がったか」に替える（画面の『なぜこの順か』）
 export function rankQueue(rows, now = new Date()) {
   const ap = (r) => (r.apo_p == null ? -1 : Number(r.apo_p));
+  //   今日の分（かけるリスト）に入っている会社は、作ったときの並び（today_ord＝アポ確率→接続率）の順に出す（2026-12-09 福井さん「上から順にかける」）。並びの無い会社は、その後ろでいつもの並び
+  const od = (r) => (r.today_ord == null ? 1e9 : Number(r.today_ord));
   return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText); return q; }).sort((a, b) =>
-    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
+    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
 }

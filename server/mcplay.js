@@ -24,7 +24,7 @@ import { inNight, jstHourNow, regNightJob } from "./mcnight.js";   // 先回り�
 const P = () => dbPool();
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // +81 の番号は 0 から始まる形にそろえる（着信の番号と、リストの番号を同じ形で比べるため）
-const telKey = (v) => { let d = digits(v); if (/^81\d{9,10}$/.test(d)) d = "0" + d.slice(2); return d.length >= 9 ? d : ""; };
+import { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const clip = (v, n = 400) => String(v ?? "").trim().slice(0, n);
 export const TALK_LABELS = ["A", "B", "C"];
 
@@ -137,7 +137,7 @@ const R_DAY_KEEP = Math.max(0, parseInt(process.env.MCCALL_RESEARCH_DAY_KEEP || 
 const aheadCap = () => (jstHourNow() < 12 ? Math.max(0, R_DAILY - R_DAY_KEEP) : R_DAILY);
 // 先回り（人が待っていない調べ）をいま始めてよいか：夜の窓の中で、昼の分を残した上限の内側
 export const researchAheadOk = () => inNight() && _rCount < aheadCap();
-const jstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+import { jstDay } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 function siteOf(lead) {
   const I = lead.info || {}; if (I.web) return String(I.web);
   for (const [k, v] of Object.entries(lead.data || {})) if (typeof v === "string" && /url|web|hp$|homepage|site|ホームページ|サイト/i.test(k) && /\./.test(v) && !/@/.test(v)) return v.trim();
@@ -252,9 +252,10 @@ const recTextOf = (buf) => {
   } catch {}
   return text;
 };
-let _recRunning = false;
+import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
+const _recLock = busyFlag();
 async function recPump() {
-  if (_recRunning || !P() || !zoomPhoneConfigured()) return; _recRunning = true;
+  if (_recLock.busy || !P() || !zoomPhoneConfigured()) return; _recLock.enter();
   try {
     const logs = (await P().query(`SELECT g.id, g.lead_id, g.caller, g.phone, g.reach, g.talk_id, g.created_at FROM mc_call_logs g
       WHERE g.rec IS NULL AND NOT g.undone AND g.created_at < now() - interval '2 minutes' AND g.created_at > now() - interval '2 days'
@@ -292,7 +293,7 @@ async function recPump() {
       }
     }
   } catch (e) { console.error("[mcplay] 録音", e.message); }
-  finally { _recRunning = false; }
+  finally { _recLock.leave(); }
 }
 
 // ---- 折り返しの着信 ----
