@@ -14386,7 +14386,10 @@ export async function mcBalesOwnerIndex(listKey, col) {
   if (c && Date.now() - c.at < 10 * 60 * 1000) return c.v;
   //   300件の補充で自動に付いた担当（mochica_bales_hold の auto:）は持ち主に数えない（BALES の所有者を先にする）。管理者が手で割り振った担当だけを生かす
   await ensureMcHold();
-  const OWN = `CASE WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(r.data->>$3,'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
+  //   管理者が未割り振りに戻した行（assign_name＝BALES_NONE：担当を全部外す・没収）は持ち主なしにする（2026-12-14 福井さん）。
+  //   前は BALES の元の所有者（data の列）を読み直していたので、外したのに「ほかの人の会社」のままで、メンバーを選んで配れなかった。
+  //   画面や件数の数え方（colX）は前から BALES_NONE を空として扱っているので、それにそろえる
+  const OWN = `CASE WHEN r.assign_name = '${BALES_NONE}' THEN NULL WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(r.data->>$3,'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
       WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = r.assign_name AND h.src LIKE 'auto:%')) THEN r.assign_name ELSE r.data->>$3 END`;
   const rows = (await pool.query(`SELECT r.row_key, ${OWN} AS o, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
       WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${OWN},'')) <> ''`, [listKey, l.run_at, col])).rows;
@@ -14578,6 +14581,7 @@ async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
     FROM unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE r.list_key = x.lk AND r.row_key = x.rk AND (r.assign_name = $3 OR COALESCE(r.assign_name,'') = '')
     RETURNING r.list_key, r.row_key`, [L, K, val, listKey, why])).rows;
   if (!u.length) return 0;
+  _ownIdx.clear();   // 外した会社をすぐ「持ち主なし」として配れるように、覚えている持ち主の索引（10分）を捨てる
   const UL = u.map((x) => x.list_key), UK = u.map((x) => x.row_key);
   await pool.query(`DELETE FROM mochica_bales_handoff h USING unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE h.list_key = x.lk AND h.row_key = x.rk AND h.member = $3`, [UL, UK, val])
     .catch((e) => console.warn("[mcToday] 渡した印を消せませんでした", e.message));
