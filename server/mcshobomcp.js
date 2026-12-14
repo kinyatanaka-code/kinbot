@@ -1,11 +1,11 @@
 // SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん「SHOBO は SHOBO で MCP を作ってほしい。MOCHICALL も分析できるように」）
 //   Claude.ai から /shobo/mcp で読む。DOC の kinbot（/mcp）と混ざらないよう、MOCHICA の道具だけを出す。
 //   すべて読み取り。AI も有料の外のサービスも呼ばない（データベースと、すでにある SHOBO の読み取りを使うだけ）
-//   例外：mochica_industry_infer（業種の見立て）は AI を使い、SHOBO の表に書く（SF には書かない）。管理者だけ
+//   例外：mochica_industry_infer（業種の見立て）は AI を使い、SHOBO の表に書く（SF には書かない）。SHOBO の人ならだれでも（予算の残りで止まる）
 import { dbPool, listUsers, mcMiitelGet, getSettings, caseSharePrefillLocal } from "./db.js";
 import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
-import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
+import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -103,7 +103,7 @@ export function hideAll(v, nm, depth = 0) {
 }
 async function safe(v) { return hideAll(v, await nameMap()); }
 
-SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。管理者だけ
+SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。SHOBO の人ならだれでも
 
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};

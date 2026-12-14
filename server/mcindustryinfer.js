@@ -106,7 +106,8 @@ async function start(a, owner) {
   const opts = await globalThis.kbIndustry.options(owner);
   if (!opts.length) throw new Error("SF の業種（Industry）の選択肢を読めませんでした");
   const values = opts.map((o) => o.value);
-  const s = await seed(mode, owner, opts, { n: parseInt(a.n, 10) || 300, reset: !!a.reset });
+  // reset は eval だけ（お金をかけた run の結果は消せない。止まっても reset なしの start で続きから）
+  const s = await seed(mode, owner, opts, { n: parseInt(a.n, 10) || 300, reset: mode === "eval" && !!a.reset });
   // 前回サーバーが途中で落ちたときに「見立て中」のまま残った行を、やり直しに戻す
   await P().query(`UPDATE mc_industry_infer SET status = 'pending' WHERE mode = $1 AND status = 'working'`, [mode]);
   // 仕事は返事のあとに裏で回す（8,000 件は数時間かかる）。止まったら表の pending から再開できる
@@ -153,12 +154,12 @@ async function summary(a) {
 
 export const INDUSTRY_INFER_TOOL = {
   name: "mochica_industry_infer",
-  description: "SF の取引先で業種（Industry）が空の会社の業種を見立てて、SHOBO の表に残す（SF には書かない・管理者だけ）。action=start（mode=eval：業種の入っている取引先 n 件で正解率を測る／mode=run：商談のある取引先で業種が空のものを全部見立てる。裏で動き、止まっても続きから）・status（進み具合と SHOBO の Gemini の使用額）・stop・summary（eval は正解率と取り違えの多い組み合わせ、run は見立ての分布。会社名は出さない）。決め方は gBizINFO の業種を決まりで寄せる→決まらなければネット検索＋AI。SHOBO の月の上限の残りが reserve_jpy（既定 1500 円）を切ったら止まる。",
+  description: "SF の取引先で業種（Industry）が空の会社の業種を見立てて、SHOBO の表に残す（SF には書かない）。action=start（mode=eval：業種の入っている取引先 n 件で正解率を測る／mode=run：商談のある取引先で業種が空のものを全部見立てる。裏で動き、止まっても続きから）・status（進み具合と SHOBO の Gemini の使用額）・stop・summary（eval は正解率と取り違えの多い組み合わせ、run は見立ての分布。会社名は出さない）。決め方は gBizINFO の業種を決まりで寄せる→決まらなければネット検索＋AI。SHOBO の月の上限の残りが reserve_jpy（既定 1500 円）を切ったら止まる。",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["start", "status", "stop", "summary"] },
     mode: { type: "string", enum: ["eval", "run"], description: "start・summary のとき。既定 eval" },
     n: { type: "number", description: "eval の件数（既定 300・最大 1000）" },
-    reset: { type: "boolean", description: "start のとき、この mode の前の結果を消してからやり直す" },
+    reset: { type: "boolean", description: "mode=eval の start のときだけ。前の eval の結果を消してから測り直す（run の結果は消せない）" },
     max_jpy: { type: "number", description: "この見立てで使ってよい SHOBO の Gemini の額（円）。既定は上限なし（reserve_jpy だけ）" },
     reserve_jpy: { type: "number", description: "SHOBO の月の上限のうち、ほかの機能のために残す額（円）。既定 1500" },
     concurrency: { type: "number", description: "同時に見立てる数（既定 3・最大 5）" },
@@ -166,9 +167,9 @@ export const INDUSTRY_INFER_TOOL = {
 };
 
 export async function industryInferTool(a, req, owner) {
-  const u = String(req.user || "").toLowerCase();
-  const allow = String(process.env.SHOBO_INFER_USERS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-  if (!req.isAdmin && !allow.includes(u)) throw new Error("業種の見立ては管理者だけが使えます（Railway の SHOBO_INFER_USERS にメールを入れると使えます）");
+  // 使える人を絞らない（2026-12-14 福井さん「要らない」）：守りたかったのは①SHOBO の AI 予算 ②同時に何本も ③お金をかけた結果を消すこと。
+  //   ①は reserve_jpy で止まる・②は1本しか動かない・③は run の reset を無くした。結果は会社名なしの件数だけなので、SHOBO の人なら誰が見てもよい
+  if (!req.user) throw new Error("ログインが必要です（SHOBO のコネクタをつなぎ直してください）");
   if (!P()) throw new Error("データベースにつながっていません");
   const act = String(a.action || "status");
   if (act === "start") return start(a, owner);
