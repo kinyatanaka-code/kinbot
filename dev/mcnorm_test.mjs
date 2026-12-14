@@ -168,6 +168,22 @@ await t("組み立て：数字（法人番号の割合・事業所・前後の�
   assert.equal(s.noName, 1); assert.equal(s.own, 1);
 });
 
+await t("組み立て：同じ社名の別の県の法人へは、社名だけでまとめない（候補が複数・所在地や市外局番の県が違う行）／名前の無い行は同じ電話どうしで1つ", async () => {
+  const hj = [H("5000000000001", "株式会社山田工業", "東京都", "千代田区"), H("5000000000002", "株式会社山田工業", "大阪府", "大阪市北区"), H("5000000000003", "株式会社山田工業", "大阪府", "堺市堺区")];
+  const rs = [
+    { co: "株式会社山田工業", tel: "03-3201-2001", addr: "東京都千代田区丸の内1-1" },   // 東京の法人
+    { co: "株式会社山田工業", tel: "06-6201-2002", addr: "大阪府大阪市中央区" },       // 大阪に候補が2つ → 決まらない
+    { co: "株式会社山田工業", tel: "06-6201-2003" },                                  // 市外局番が大阪・兵庫 → 決まらない
+    { co: "株式会社山田工業", tel: "090-3456-7001" },                                 // 所在地なし → 決まらない
+    { co: "", tel: "045-201-3001" }, { co: "", tel: "045-201-3001" },                 // 名前の無い2行・同じ電話
+  ].map((r, i) => ({ id: String(i + 1), url: "", addr: "", neg: false, at: T0, ...r }));
+  const x = await buildEntities(rs, { houjin: hj });
+  const c0 = x.corps[x.corpOf[0]]; assert.equal(c0.no, "5000000000001");
+  for (const i of [1, 2, 3]) assert.notEqual(x.corpOf[i], x.corpOf[0], `行 ${i} は東京の山田工業にまとめない`);
+  assert.equal(x.stats.houjin.attachedByName, 0);
+  assert.equal(x.corpOf[4], x.corpOf[5]); assert.equal(x.open.length, 0);
+});
+
 // ---------------- 国税庁の CSV の1行 ----------------
 await t("国税庁の CSV の1行を読む（法人番号・名前・種別・所在地・閉鎖・承継先・ふりがな）", () => {
   const f = new Array(30).fill("");

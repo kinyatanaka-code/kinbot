@@ -105,7 +105,7 @@ export async function buildEntities(rows, opt = {}) {
   for (const h of opt.houjin || []) { byNo.set(h.no, h); push(byKey, h.nkey, h); if (h.kkey) push(byKana, h.kkey, h); }
   const idx = { byKey, byKana };
   const hs = { houjinRecords: byNo.size, rowsTried: 0, rowsMatched: 0, byHow: {}, many: 0, none: 0, far: 0, attachedByName: 0, closedMatched: 0 };
-  const SK = new Array(N), CORE = new Array(N), CLS = new Array(N), SITE = new Array(N), TEL = new Array(N), TK = new Array(N), DOM = new Array(N), APREF = new Array(N), ACITY = new Array(N), LOC = new Array(N), MNO = new Array(N), MHOW = new Array(N);
+  const SK = new Array(N), CORE = new Array(N), CLS = new Array(N), SITE = new Array(N), TEL = new Array(N), TK = new Array(N), DOM = new Array(N), APREF = new Array(N), ACITY = new Array(N), LOC = new Array(N), MNO = new Array(N), MHOW = new Array(N), MST = new Array(N);
   const key = new Array(N).fill(null), coreNos = new Map();
   const intern = new Map(); const K = (s) => { const v = intern.get(s); if (v !== undefined) return v; intern.set(s, s); return s; };   // 同じ会社の鍵の文字を1つにまとめる（行の数だけ文字を作らない）
   const manyNames = new Map(), noneNames = new Map(), farNames = new Map();
@@ -117,7 +117,7 @@ export async function buildEntities(rows, opt = {}) {
     const p = normPhone(r.tel), d = normDomain(r.url), a = normAddress(r.addr);
     const loc = a.pref || (p.kind === "fixed" && p.prefs.length === 1 ? p.prefs[0] : "");
     SK[i] = skip; CORE[i] = n ? n.core : ""; CLS[i] = n ? n.cls : ""; SITE[i] = n && n.site ? n.site : null;
-    TEL[i] = p.valid ? p.key : ""; TK[i] = p.kind; DOM[i] = d.usable ? d.domain : ""; APREF[i] = a.pref; ACITY[i] = a.city; LOC[i] = loc; MNO[i] = ""; MHOW[i] = "";
+    TEL[i] = p.valid ? p.key : ""; TK[i] = p.kind; DOM[i] = d.usable ? d.domain : ""; APREF[i] = a.pref; ACITY[i] = a.city; LOC[i] = loc; MNO[i] = ""; MHOW[i] = ""; MST[i] = "";
     if (skip === "noname") st.noName++; else st.named++;
     if (skip === "own") st.own++; if (skip === "test") st.test++;
     if (n) {
@@ -144,16 +144,24 @@ export async function buildEntities(rows, opt = {}) {
       MNO[i] = m.h.no; MHOW[i] = m.how; key[i] = K("h:" + m.h.no);
       let s = coreNos.get(n.core); if (!s) coreNos.set(n.core, s = new Set()); s.add(m.h.no);
     } else {
-      hs[m.st]++;
+      hs[m.st]++; MST[i] = m.st;
       const nm = m.st === "many" ? manyNames : m.st === "far" ? farNames : noneNames;
       const e = nm.get(n.core); if (e) e.rows++; else if (nm.size < 20000) nm.set(n.core, { company: String(r.co).slice(0, 60), rows: 1, candidates: m.n || 0, prefs: m.prefs || [], rowPref: loc || "" });
     }
   }
-  // 法人番号の付かなかった行：同じ社名の行が1つの法人番号にだけ付いていれば、その法人とみなす（所在地の書かれていない行など）。法人格が違えば付けない
+  // 法人番号の付かなかった行：同じ社名の行が1つの法人番号にだけ付いていれば、その法人とみなす（所在地の書かれていない行など）。
+  //   ただし、法人格が違う・候補が複数あった（many）・所在地が合わなかった（far）・行の所在地や市外局番の県がその法人の県と違う行は付けない
+  //   （大阪の「山田工業」の行が、東京の山田工業の法人番号にまとまってしまうため。2026-12-14 verifier の指摘）
+  //   支店・営業所などの名前が付いた行（「山田製作所 大阪支店」）は、住所が支店の県なので、所在地では外さない
   for (let i = 0; i < N; i++) {
     if (key[i] || SK[i] === "noname") continue;
     const s = coreNos.get(CORE[i]);
-    if (s && s.size === 1) { const no = [...s][0], h = byNo.get(no); if (!CLS[i] || !h.cls || CLS[i] === h.cls) { key[i] = K("h:" + no); hs.attachedByName++; continue; } }
+    if (s && s.size === 1) {
+      const no = [...s][0], h = byNo.get(no), branch = !!(SITE[i] && SITE[i].kind !== "本社");
+      const prefs = APREF[i] ? [APREF[i]] : TK[i] === "fixed" ? normPhone(TEL[i]).prefs : [];
+      const placeOk = branch || (MST[i] !== "many" && MST[i] !== "far" && (!prefs.length || prefs.includes(h.pref)));
+      if ((!CLS[i] || !h.cls || CLS[i] === h.cls) && placeOk) { key[i] = K("h:" + no); hs.attachedByName++; continue; }
+    }
     key[i] = K("n:" + CORE[i]);
   }
 
@@ -180,7 +188,8 @@ export async function buildEntities(rows, opt = {}) {
     if (key[i]) continue;
     const e = TEL[i] ? telKeys.get(TEL[i]) : null;
     const roots = e ? new Set(multiVals(e).filter((k) => !k.startsWith("x:")).map(find)) : null;
-    if (roots && roots.size === 1) { key[i] = [...roots][0]; nonameAttached++; } else { key[i] = "r:" + i; nonameAlone++; }
+    // 名前のある会社に決まらない行は、同じ電話の名前の無い行どうしで1つにまとめる（同じ番号で別々の会社にすると、決めきれない番号が増えるだけ）
+    if (roots && roots.size === 1) { key[i] = [...roots][0]; nonameAttached++; } else { key[i] = TEL[i] ? K("r:t" + TEL[i]) : "r:" + i; nonameAlone++; }
   }
 
   // ---- ④ 法人と事業所 ----
@@ -280,7 +289,8 @@ export async function buildEntities(rows, opt = {}) {
       const prefs = kind === "fixed" ? normPhone(tel).prefs : [];
       if (prefs.length) {
         const hit = ok.filter((c) => corps[c].pref && prefs.includes(corps[c].pref)), miss = ok.filter((c) => corps[c].pref && !prefs.includes(corps[c].pref));
-        if (hit.length === 1 && (miss.length === ok.length - 1 || corps[hit[0]].no)) { owner = hit[0]; how = "area"; }
+        //   所在地の分からない候補があるときは、合う方が法人番号の住所で、ほかに法人番号の付いた候補が無いときだけ決める（2026-12-14 verifier の指摘で絞った）
+        if (hit.length === 1 && (miss.length === ok.length - 1 || (corps[hit[0]].no && ok.every((c) => c === hit[0] || !corps[c].no)))) { owner = hit[0]; how = "area"; }
       }
       if (owner < 0) {
         // 行の数と新しさ：行の数がほかの2倍以上で、いちばん新しい行も持つ法人
