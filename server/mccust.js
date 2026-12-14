@@ -215,20 +215,24 @@ async function editsNow() {
 const sfIdIn = (v) => { const m = String(v || "").match(/001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?/); return m ? m[0].slice(0, 15) : ""; };
 export const custKeys = ({ sfid, names }) => [...new Set([sfIdIn(sfid), ...(names || []).map((n) => nameKey(n))].filter(Boolean))];
 
-// 取り込んだ CSV に、手で外した・足した会社を重ねる。CSV も手で足した会社も無ければ null（SF だけの一覧に戻る）
+// 取り込んだ CSV に、手で外した・足した会社を重ねる。
+//   CSV が無いとき（2026-12-14 福井さん「CSV が無いときも外せるように」）は、顧客リスト＝SF で有効な会社＋手で足した−手で外した。
+//   前は CSV が無いと手で外した印が効かず、表にも「外す」が出なかった。SF の会社はここでは持っていないので、
+//   印（sfBase）だけ立てて、mergeCsv で SF の有効な会社を元にする
 export function applyEdits(csv, edits) {
-  if (!edits || !edits.length) return csv;
-  const del = edits.filter((e) => e.op === "del"), add = edits.filter((e) => e.op === "add");
+  if (csv && (!edits || !edits.length)) return csv;
+  const del = (edits || []).filter((e) => e.op === "del"), add = (edits || []).filter((e) => e.op === "add");
   const delKeys = new Set(del.flatMap((e) => e.keys));
-  if (!csv && !add.length) return null;
-  const base = csv ? csv.rows : [];
+  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: true, rows: add.map(addRow), delKeys, removedN: 0, rawN: 0,
+    added: add.map(editOut), removed: del.map(editOut) };
+  const base = csv.rows;
   const rows = base.filter((c) => !((c.sfid && delKeys.has(c.sfid)) || delKeys.has(nameKey(c.name))));
   const removedN = base.length - rows.length;
-  for (const e of add) rows.push({ name: e.name, sfid: e.sfid, owner: "", industry: "", pref: "", since: "", renew: "", status: "", added: { id: e.id, by: e.by, at: e.at } });
-  return { ...(csv || { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null }), rows, delKeys, removedN, rawN: base.length,
-    added: add.map((e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at })),
-    removed: del.map((e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at })) };
+  for (const e of add) rows.push(addRow(e));
+  return { ...csv, rows, delKeys, removedN, rawN: base.length, added: add.map(editOut), removed: del.map(editOut) };
 }
+const addRow = (e) => ({ name: e.name, sfid: e.sfid, owner: "", industry: "", pref: "", since: "", renew: "", status: "", added: { id: e.id, by: e.by, at: e.at } });
+const editOut = (e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at });
 // 返すたびに作り直すと、顧客一覧の控え（同じものなら作り直さない）が毎回外れるので、CSV と手の直しが同じあいだは同じものを返す
 const effMem = { raw: undefined, edits: undefined, data: null };
 async function csvLatest() {
@@ -274,6 +278,14 @@ const JA = new Intl.Collator("ja");
 // SF の一覧に CSV を重ねる。SF の取引先 ID → 会社名の順で当てる。SF に無い会社は src:"csv" の行で足す
 export function mergeCsv(data, csv) {
   if (!csv) return { ...data, csv: null };
+  // CSV が無いときは、SF で有効な会社（手で外した会社を除く）を顧客リストの元にする（applyEdits の sfBase）
+  const sfBase = !!csv.sfBase;
+  if (sfBase) {
+    const dk = csv.delKeys || new Set();
+    const base = data.rows.filter((r) => r.active).map((r) => ({ name: r.name, sfid: id15(r.id), owner: "", industry: "", pref: "", since: "", renew: "", status: "" }));
+    const kept = base.filter((c) => !(dk.has(c.sfid) || dk.has(nameKey(c.name))));
+    csv = { ...csv, rows: kept.concat(csv.rows), rawN: base.length, removedN: base.length - kept.length };
+  }
   const rows = data.rows.map((r) => ({ ...r, inCsv: false, csvRow: null }));
   const byId = new Map(rows.map((r) => [id15(r.id), r]));
   const byName = new Map(); for (const r of rows) { const k = nameKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
@@ -301,7 +313,7 @@ export function mergeCsv(data, csv) {
     // 手で外した会社には印（SF で有効でも、外したと分かるように）
     if (delKeys && !r.inCsv && (delKeys.has(id15(r.id)) || delKeys.has(nameKey(r.name)))) r.removed = true;
   }
-  return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null,
+  return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, sfBase, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null,
     rawN: csv.rawN ?? csv.rows.length, removedN: csv.removedN || 0, added: csv.added || [], removed: csv.removed || [] } };
 }
 
@@ -527,8 +539,10 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
         // 手で足しただけの会社（CSV に無い）を外すときは、足した印を取り消すだけにする（外した印を残すと、戻しても一覧に出てこないため）
         if (b.op === "del" && hitE.some((e) => e.op === "add")) {
           const raw = await csvRaw().catch(() => null);
-          const inCsv = !!raw && raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)));
-          if (!inCsv) { editMem.loaded = false; return res.json({ ok: true }); }
+          // CSV が無いときの元は SF で有効な会社なので、そこに入っている会社なら外した印も残す（足した印を消すだけだと一覧に残る）
+          const inBase = raw ? raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)))
+            : !!(cache.data && cache.data.rows.some((r) => r.active && (ks.has(id15(r.id)) || ks.has(nameKey(r.name)))));
+          if (!inBase) { editMem.loaded = false; return res.json({ ok: true }); }
         }
         await pool.query(`INSERT INTO mc_cust_edit (by_user, op, keys, name, sfid) VALUES ($1, $2, $3, $4, $5)`, [who, b.op, JSON.stringify(keys), name || names[0] || "", sfid]);
       } else return res.status(400).json({ error: "直し方が分かりませんでした（足す・外す・戻すのどれか）。" });

@@ -32,8 +32,11 @@ const call = async (m, url, { user = "cs@example.com", body } = {}) => {
 const SF = [{ Id: "001000000000001AAA", Name: "株式会社あおば工業", RecordType: { Name: "Mochica" }, Owner: { Name: "営業A" } },
   { Id: "001000000000002AAA", Name: "株式会社SFだけ", RecordType: { Name: "Mochica" }, Owner: { Name: "営業B" } }];
 let sfCalls = 0;
+// あおば工業だけ今日受注した＝SF で有効（CSV が無いときの顧客リストの元になる）
+const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const WON = [{ AccountId: "001000000000001AAA", CloseDate: today, StageName: "受注", IsWon: true, IsClosed: true, Amount: 1, RecordType: { Name: "新規" } }];
 registerMcCust(app, {
-  sfQueryAll: async (_o, soql) => { sfCalls++; return /FROM Account/.test(soql) && !/Opportunity/.test(soql.split("FROM")[1] || "") ? SF : []; },
+  sfQueryAll: async (_o, soql) => { sfCalls++; const from = soql.split("FROM")[1] || ""; return /^\s*Account/.test(from) ? SF : /IsWon/.test(soql) ? WON : []; },
   sfOperator: async () => "op", sfActor: async () => "op", sfInfo: async () => ({ instanceUrl: "https://example.my.salesforce.com" }),
   mochicaSet: async () => new Set(["cs@example.com"]), isAdmin: () => false,
 });
@@ -89,4 +92,22 @@ assert.deepEqual(await names(), ["みなと物流株式会社", "株式会社SF�
 const log = (await pool.query(`SELECT op, off FROM mc_cust_edit ORDER BY id`)).rows;
 assert.equal(log.length, 4); assert.equal(log.filter((r) => !r.off).length, 2);
 console.log("ok CSV を取り込み直しても手の直しが残る・直しの記録は消さない");
+
+// CSV を使うのをやめても外せる（2026-12-14 福井さん「CSV が無いときも外せるように」）
+//   顧客リスト＝SF で有効な会社（あおば工業）＋手で足した会社（SFだけ）。ネオキャリアを外した印は SF に無いので効くところが無い
+j = await call("POST", "/api/mochica/customers/csv", { body: { off: true } }); assert.equal(j.ok, true);
+all = await call("GET", "/api/mochica/customers");
+assert.equal(all.csv.sfBase, true);
+assert.deepEqual(await names(), ["株式会社SFだけ", "株式会社あおば工業"].sort());
+j = await call("POST", "/api/mochica/customers/edit", { body: { op: "del", sfid: "001000000000001AAA", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
+assert.deepEqual(await names(), ["株式会社SFだけ"]);
+all = await call("GET", "/api/mochica/customers");
+assert.ok(all.csv.removed.some((e) => e.name === "株式会社あおば工業"));
+assert.equal(all.rows.find((r) => r.name === "株式会社あおば工業").removed, true);
+// 「会社を足す」で足し直してからまた外す → SF で有効な会社なので、外した印が残る（足した印を消すだけだと一覧に残ってしまう）
+j = await call("POST", "/api/mochica/customers/edit", { body: { op: "add", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
+assert.deepEqual(await names(), ["株式会社SFだけ", "株式会社あおば工業"].sort());
+j = await call("POST", "/api/mochica/customers/edit", { body: { op: "del", sfid: "001000000000001AAA", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
+assert.deepEqual(await names(), ["株式会社SFだけ"]);
+console.log("ok CSV が無いときも外せる（SF で有効な会社＋手で足した−手で外した）");
 console.log(`done（SF を読んだ回数 ${sfCalls}：一覧の控えで済んでいる）`);

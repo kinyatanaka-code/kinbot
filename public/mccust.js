@@ -290,6 +290,7 @@
     const cust = custMode ? rowsAll.filter((r) => r.inCsv) : all;
     if (!csv && (CSV_ONLY.includes(S.only) || S.only === "removed")) S.only = "all";
     if (csv && (S.only === "active" || S.only === "gone")) S.only = "all";
+    if (csv && csv.sfBase && CSV_ONLY.includes(S.only)) S.only = "all";   // 突き合わせのカードを出さないので、その絞り込みも外す
     const owners = [...new Set(rowsAll.map((r) => r.owner).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ja"));
     if (S.owner && !owners.includes(S.owner)) S.owner = "";
     const cnt = { all: all.length, this: 0, next: 0, over: 0, active: 0, gone: {} };
@@ -389,7 +390,7 @@
     };
     // 顧客リストの上のカード：顧客の数・更新の予定・手で外した会社
     const custCards = (c) => `<div class="mcu-cards">
-        ${cardEm("all", "顧客リスト", cust.length, "key", `${c.file ? `${esc(c.file)} の ${(c.rawN || 0).toLocaleString("ja-JP")}行から` : "CSV なし"}${c.dup ? `（同じ会社の2行目以降 ${c.dup}行はまとめた）` : ""}${c.added.length ? `・手で足した ${c.added.length}社` : ""}`)}
+        ${cardEm("all", "顧客リスト", cust.length, "key", c.sfBase ? `SF で有効な ${(c.rawN || 0).toLocaleString("ja-JP")}社から${c.added.length ? `・手で足した ${c.added.length}社` : ""}` : `${c.file ?`${esc(c.file)} の ${(c.rawN || 0).toLocaleString("ja-JP")}行から` : "CSV なし"}${c.dup ? `（同じ会社の2行目以降 ${c.dup}行はまとめた）` : ""}${c.added.length ? `・手で足した ${c.added.length}社` : ""}`)}
         ${card("soon", "60日以内に更新", cust.filter(isSoon).length, "")}
         <div class="mcu-card static"><small>更新の予定（SF）</small><span>今月</span><b>${cnt.this.toLocaleString("ja-JP")}</b><span>社</span><span class="sub">来月</span><b>${cnt.next.toLocaleString("ja-JP")}</b><span>社</span></div>
         ${cardEm("removed", "手で外した会社", c.removed.length, "", c.removed.length ? "押すと一覧が出て、戻せます" : "表の右端の「外す」で外せます")}
@@ -399,7 +400,8 @@
         ${c.removed.map((e) => `<tr><td class="mcu-co">${esc(e.name || "会社名なし")}</td><td>${esc(e.by)}</td><td>${esc(new Date(e.at).toLocaleString("ja-JP"))}</td>
           <td class="mcu-actc"><button type="button" class="mcu-act add" data-undo="${e.id}" data-name="${esc(e.name)}" title="外したのを取り消して、顧客リストに戻す">${icAdd}<span>戻す</span></button></td></tr>`).join("")}</tbody></table></div>`
       : '<p class="mca-empty">手で外した会社はありません。</p>');
-    box.innerHTML = custMode ? custCards(csv) + csvSection(csv) + bar() + (S.only === "removed" ? removedBox(csv) : tableOrEmpty()) + note() : `<div class="mcu-cards">
+    // CSV が無いとき（SF で有効な会社が元）は、SF との突き合わせ①〜⑤は同じものを比べるだけになるので出さない
+    box.innerHTML = custMode ? custCards(csv) + (csv.sfBase ? "" : csvSection(csv)) + bar() + (S.only === "removed" ? removedBox(csv) : tableOrEmpty()) + note() : `<div class="mcu-cards">
         ${card("all", "過去利用ユーザー（全件）", cnt.all, "")}
         ${card("active", "今の有効ユーザー", cnt.active, "key")}
         <button type="button" class="mcu-card${goneN ? " warn" : ""}" data-only="gone" aria-pressed="${S.only === "gone"}"><small>解約・更新を過ぎた会社</small><b>${goneN.toLocaleString("ja-JP")}</b><span>社</span>
@@ -428,6 +430,8 @@
     function note() {
       const sfRule = "SF の状態（有効など）＝SF の取引先（レコードタイプ Mochica・状態「ユーザー」）の商談から決めたもの。<b>有効</b>＝①完了予定日が今日以降の、閉じていない更新の商談（リピート用）がある、または ②12か月以内に受注（新規・更新〔07：更新〕・追加）がある会社。ただし、最後の受注より後に MOCHICA（キャンセル）が確定し、閉じていない更新の商談も無い会社は除きます。状態の札にマウスを乗せると、どの条件に当たったかが出ます。次の更新＝閉じていない更新の商談のうち、今日以降でいちばん近い完了予定日（今日以降が無ければ、過ぎたままのもの）、直近の受注＝新規・更新（07：更新）・追加の受注のうち3年以内でいちばん新しいもの。";
       const tail = `${(S.data.notes || []).map((n) => `<br>${esc(n)}`).join("")}${!all.length && other.length ? `<br>ほかの事業で「ユーザー」の取引先：${other.map(([k, n]) => `${esc(k)} ${n}社`).join("・")}` : ""}`;
+      if (custMode && csv.sfBase) return `<p class="mcu-note"><b>顧客リスト</b>＝CSV を取り込んでいないので、SF で有効な会社に、手で足した会社を加え、手で外した会社を除いたもの。表の右端の「外す」で外せます（「手で外した会社」から戻せます）。手で足した・外した会社は、あとで CSV を取り込んでもそのまま効きます。顧客リストの正解は MOCHICA の利用企業一覧の CSV です。「CSV を取り込む」で取り込むと、その会社が顧客リストの元になります。
+        ${sfRule}<br>SF を読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${tail}</p>`;
       if (custMode) return `<p class="mcu-note"><b>顧客リスト</b>＝取り込んだ CSV（MOCHICA の利用企業一覧）の会社に、手で足した会社を加え、手で外した会社を除いたもの。同じ会社のアカウントが2つ以上あるときは1社にまとめます。手で足した・外した会社は、CSV を取り込み直してもそのまま効きます（「手で外した会社」から戻せます）。SF とは、SF の取引先ID があればそれで、無ければ会社名（株式会社などを外して）で突き合わせ、担当・業種・次の更新・直近の受注を SF から出します。
         ${sfRule} ③の「SF で探す」は、SF の取引先（状態・事業を問わず）とコンバートしていないリードを会社名で探し、株式会社などを外した名前が同じものだけを当たりにします${csv.lookAt ? `（探した時刻：${esc(new Date(csv.lookAt).toLocaleString("ja-JP"))}）` : ""}。
         <br>SF を読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${csv.file ? `。取り込んだ CSV：${esc(csv.file)}（${esc(new Date(csv.at).toLocaleString("ja-JP"))}・${esc(csv.by)}） <button type="button" class="mcu-link" id="mcuCsvOff">CSV を使うのをやめる</button>` : ""}${tail}</p>`;

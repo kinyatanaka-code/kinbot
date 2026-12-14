@@ -116,8 +116,26 @@ t("手で外す・足す（CSV を取り込み直しても効く・SF で有効�
   assert.equal(by["株式会社A"].bucket, "both");
   assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.added.length, 1); assert.equal(out.csv.removedN, 2);
   const only = applyEdits(null, [add]);
-  assert.equal(only.id, 0); assert.equal(only.rows.length, 1);
-  assert.equal(applyEdits(null, [del]), null);
+  assert.equal(only.id, 0); assert.equal(only.rows.length, 1); assert.equal(only.sfBase, true);
+});
+
+t("CSV が無いとき：顧客リスト＝SF で有効な会社＋手で足した−手で外した（外す印が効く）", () => {
+  const data = { rows: [
+    { id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true },
+    { id: "001000000000002AAA", name: "解約した会社", active: false }] };
+  const del = { id: 1, op: "del", keys: custKeys({ sfid: "001000000000009AAA", names: ["株式会社ネオキャリア"] }), name: "株式会社ネオキャリア", sfid: "001000000000009" };
+  const add = { id: 2, op: "add", keys: custKeys({ names: ["SF に無い会社"] }), name: "SF に無い会社", sfid: "" };
+  // 直しが1つも無くても、SF で有効な会社が顧客リストになる（表に「外す」が出る）
+  const none = mergeCsv(data, applyEdits(null, []));
+  assert.equal(none.csv.sfBase, true);
+  assert.deepEqual(none.rows.filter((r) => r.inCsv).map((r) => r.name), ["株式会社ネオキャリア", "株式会社A"]);
+  // 外すと顧客リストから消え、手で外した会社に出る。足した会社は SF に無くても入る
+  const out = mergeCsv(data, applyEdits(null, [del, add]));
+  const by = Object.fromEntries(out.rows.map((r) => [r.name, r]));
+  assert.equal(by["株式会社ネオキャリア"].inCsv, false); assert.equal(by["株式会社ネオキャリア"].removed, true);
+  assert.equal(by["株式会社A"].inCsv, true); assert.equal(by["解約した会社"].inCsv, false);
+  assert.equal(by["SF に無い会社"].inCsv, true); assert.equal(by["SF に無い会社"].src, "csv");
+  assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.removedN, 1); assert.equal(out.csv.rawN, 2);
 });
 
 console.log(`${n}件 ok`);
