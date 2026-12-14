@@ -57,18 +57,87 @@ function readDirMd(root) {
   return files;
 }
 
+// ---------- 取り込めないときに、原因が分かるようにする（2026-12-14 福井さん「エラーハンドリング実装して原因追及」） ----------
+// なぜ：トークンを Railway に入れても「入っていません」と出続けたとき、外からは
+//   ①別のサービス・環境に入れた ②名前の綴り違い・値が空 ③入れたあとに再デプロイしていない のどれか見分けられなかった。
+//   そこで「いま答えているサーバーはどこか」と「トークンの状態・似た名前の変数」をエラー文に添える。
+//   出すのは名前・有無・長さ・形式の種類だけ。トークンの値は一文字も出さない（CLAUDE.md：環境変数の値はログに出さない）。
+const TOKEN_ENV = "SHOBO_KB_TOKEN";
+const KNOWN_ENV = ["SHOBO_KB_TOKEN", "SHOBO_KB_REPO", "SHOBO_KB_BRANCH", "SHOBO_KB_TTL_MIN", "SHOBO_KB_DIR"];
+
+// いま答えているサーバー（Railway のプロジェクト・サービス・環境と、動いている版）
+export function kbWhere(env = process.env) {
+  const v = (k) => String(env[k] || "").trim();
+  const at = [v("RAILWAY_PROJECT_NAME"), v("RAILWAY_SERVICE_NAME"), v("RAILWAY_ENVIRONMENT_NAME")].filter(Boolean).join(" / ");
+  const sha = v("RAILWAY_GIT_COMMIT_SHA").slice(0, 7);
+  return (at ? `Railway ${at}` : "Railway の情報なし（Railway の外で動いている？）") + (sha ? `・版 ${sha}` : "");
+}
+
+// 貼り付けで付きがちな前後の空白・引用符・「Bearer 」を外して、トークンだけにする
+export function kbCleanToken(raw) {
+  return String(raw == null ? "" : raw).trim().replace(/^["'`]+|["'`]+$/g, "").replace(/^Bearer\s+/i, "").trim();
+}
+
+export function kbTokenInfo(env = process.env) {
+  const raw = env[TOKEN_ENV];
+  const token = kbCleanToken(raw);
+  let state;
+  if (raw === undefined) state = "未設定（この名前の変数がサーバーに届いていない）";
+  else if (!token) state = raw === "" ? "名前はあるが値が空" : "空白や引用符だけ";
+  else state = `入っている（${token.length}文字${/^(github_pat_|gh[pousr]_)\w+$/.test(token) ? "" : "・GitHub のトークンの形式ではない"}）`;
+  // 名前の綴り違い・前後の空白・小文字などで「入れたつもり」になっていないか（名前だけ見る。値は見ない）
+  const squash = (s) => String(s).normalize("NFKC").replace(/[\s"'`]/g, "").toUpperCase();
+  const near = Object.keys(env).filter((k) => !KNOWN_ENV.includes(k) && (squash(k) === TOKEN_ENV || /SHOBO|(^|_)KB(_|$)/i.test(k)));
+  const set = KNOWN_ENV.filter((k) => k !== TOKEN_ENV && env[k] !== undefined);
+  return { token, state, near, set };
+}
+
+export function kbMissingTokenMessage(env = process.env) {
+  const { state, near, set } = kbTokenInfo(env);
+  const parts = [`${TOKEN_ENV}：${state}`, `答えているサーバー：${kbWhere(env)}`];
+  if (set.length) parts.push(`同じ系統で入っている変数：${set.join("、")}`);
+  if (near.length) parts.push(`似た名前の変数：${near.map((k) => JSON.stringify(k)).join("、")}`);
+  return `ナレッジの読み込み用トークン（${TOKEN_ENV}）が Railway に入っていません。管理者に設定してもらってください`
+    + `［診断］${parts.join("／")}。変数を足したあとは、上の「答えているサーバー」のサービスを再デプロイしてください`;
+}
+
+// GitHub が断ったとき、番号だけでなく GitHub が書いてきた理由（Bad credentials など）も添える。トークンはここでは使わない
+async function ghFailure(r) {
+  let why = "";
+  try { why = String((await r.json()).message || "").slice(0, 120); } catch { /* 本文が JSON でなくても、番号だけで続ける */ }
+  const sso = r.headers.get("x-github-sso") ? "／この組織は SSO の認可が要ります" : "";
+  const tail = `（${r.status}${why ? `：${why}` : ""}${sso}）`;
+  if (r.status === 401) return `GitHub がトークンを受け付けません${tail}。期限切れ・取り消し・貼り間違いの可能性があります`;
+  if (r.status === 403) return r.headers.get("x-ratelimit-remaining") === "0"
+    ? `GitHub の呼び出し回数の上限に達しています${tail}。しばらく待ってください`
+    : `GitHub がこのトークンの権限を認めません${tail}。Contents の読み取り（Read-only）と、${REPO()} が対象に入っているかを見てください`;
+  if (r.status === 404) return `GitHub に ${REPO()}（${BRANCH()}）が見えません${tail}。トークンがこのリポジトリに届いていないか、リポジトリ名・ブランチ名が違います`;
+  return `GitHub からの取り込みに失敗しました${tail}`;
+}
+
 async function fetchVault() {
-  const token = process.env.SHOBO_KB_TOKEN;
-  if (!token) throw new Error("ナレッジの読み込み用トークン（SHOBO_KB_TOKEN）が Railway に入っていません。管理者に設定してもらってください");
+  const { token } = kbTokenInfo();
+  if (!token) throw new Error(kbMissingTokenMessage());
   if (!/^[\w.-]+\/[\w.-]+$/.test(REPO())) throw new Error("SHOBO_KB_REPO は owner/repo の形で書いてください");
-  const r = await fetch(`https://api.github.com/repos/${REPO()}/tarball/${encodeURIComponent(BRANCH())}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "shobo-kb" },
-    signal: AbortSignal.timeout(45000),
-  });
-  if (r.status === 401 || r.status === 403) throw new Error(`GitHub がトークンを受け付けません（${r.status}）。期限切れか、権限（Contents の読み取り）が足りない可能性があります`);
-  if (r.status === 404) throw new Error(`GitHub に ${REPO()}（${BRANCH()}）が見えません（404）。トークンがこのリポジトリに届いていないか、名前が違います`);
-  if (!r.ok) throw new Error(`GitHub からの取り込みに失敗しました（${r.status}）`);
-  return untarMd(gunzipSync(Buffer.from(await r.arrayBuffer())));
+  let r;
+  try {
+    r = await fetch(`https://api.github.com/repos/${REPO()}/tarball/${encodeURIComponent(BRANCH())}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "shobo-kb" },
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (e) {
+    // GitHub に届かなかった（時間切れ・名前が引けない・つながらない）。トークンの問題とは別なので、分けて伝える
+    if (e && e.name === "TimeoutError") throw new Error("GitHub が45秒たっても答えませんでした。少し待ってからもう一度試してください");
+    const why = (e && e.cause && (e.cause.code || e.cause.message)) || (e && e.message) || String(e);
+    throw new Error(`GitHub につながりませんでした（${String(why).slice(0, 80)}）。Railway から外への通信か、GitHub 側の障害かもしれません`);
+  }
+  if (!r.ok) throw new Error(await ghFailure(r));
+  try {
+    return untarMd(gunzipSync(Buffer.from(await r.arrayBuffer())));
+  } catch (e) {
+    // 200 でも中身が tar.gz でない（途中で切れた・別のページが返った）ときの理由
+    throw new Error(`GitHub から受け取った中身を読めませんでした（${String((e && e.message) || e).slice(0, 80)}）`);
+  }
 }
 
 // ---------- 索引 ----------
@@ -221,7 +290,7 @@ export async function kbCall(name, args) {
   if (name === "kb_search") {
     if (!String(a.query || "").trim()) {
       const entry = ["README", "70_プロダクト知識/_取り込みルール", "00_定義/要確認_資料間の食い違い"].map((p) => idx.byPath.get(p + ".md")).filter(Boolean).map(brief);
-      return { index: info(c), folders: idx.folders, entry_points: entry, hint: "kb_search に query を入れて探す／kb_get で本文／kb_neighbors でつながり" };
+      return { index: info(c), served_by: kbWhere(), folders: idx.folders, entry_points: entry, hint: "kb_search に query を入れて探す／kb_get で本文／kb_neighbors でつながり" };
     }
     return { index: info(c), ...search(idx, a) };
   }
