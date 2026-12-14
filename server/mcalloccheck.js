@@ -5,7 +5,9 @@
 //   「コネクト情報を獲得したリードは入れ替えで外さない」。本番で守られているかを、ブラウザなしで（SHOBO の MCP から）数えられるようにする。
 //   画面の「かけるの状態」（/api/mccall/readiness）は1人ずつ重い数え方をするので、ここでは今日の分の表と行だけを1回ずつ読む。
 //   何も書かない。今日の分が無い人の分を作ったりもしない（mcBalesToday は呼ばない）。
-import { dbPool, BALES_PL, BALES_NONE } from "./db.js";
+import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople } from "./db.js";
+import { OwnerName } from "./mcmodel_owner.js";
+import { fairOrd, strideTakeBal, balKey, canonName } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
 
 const P = () => dbPool();
@@ -37,10 +39,56 @@ export function orderCheck(list) {
   return { pairs, apoUp: pBad, connUp: cBad, ok: pBad === 0 };
 }
 
-export async function allocCheck() {
+
+// 書き方違いで2つに分かれた持ち主の名前（DB なし・試験用）。空白・全角半角を除くと同じになる名前を1組にする
+//   2026-12-14：「岩浪大己」と「岩浪 大己」のように、同じ人の今日の分が2つ作られていた
+export function aliasGroups(names) {
+  const g = new Map();
+  for (const n of names) { const k = OwnerName.of(n).key; if (!k) continue; if (!g.has(k)) g.set(k, new Set()); g.get(k).add(n); }
+  return [...g.values()].filter((x) => x.size > 1).map((x) => [...x]);
+}
+
+// すでに持っている分を配り直したらどう動くか（DB なし・試験用。何も書かない）。
+//   own＝[{ who, rows: [{ id, s, pl, p, cn, fix }] }]。fix＝動かさない会社（コネクト情報・約束の日・ナーチャリング・アポ）。
+//   動かせる会社を全員分まとめてアポ確率→接続率で並べ、件数（動かさない分＋配った分）がそろう目標を決め、
+//   リードソース×過去失注の組ごとに、各人の取り分の割合で分ける（ソース・過去失注の割合もそろう）
+export function redealPlan(own) {
+  const people = own.map((o) => ({ who: o.who, fixed: o.rows.filter((x) => x.fix), got: [] }));
+  const pool = own.flatMap((o) => o.rows.filter((x) => !x.fix).map((x) => ({ ...x, from: o.who }))).sort(fairOrd);
+  const groups = new Map();
+  for (const x of pool) { const k = balKey(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  //   1人あたりの目標＝（動かさない分＋動かせる分）÷人数。動かさない分が目標を超える人は、その人を除いて目標を計り直す（水を注ぐように）
+  let act = people.slice(), T = 0;
+  for (;;) { const fx = act.reduce((t, p) => t + p.fixed.length, 0); T = (fx + pool.length) / Math.max(1, act.length);
+    const over = act.filter((p) => p.fixed.length > T); if (!over.length) break; act = act.filter((p) => p.fixed.length <= T); if (!act.length) break; }
+  const quota = new Map(people.map((p) => [p, act.includes(p) ? Math.max(0, T - p.fixed.length) : 0]));
+  const Q = [...quota.values()].reduce((t, v) => t + v, 0) || 1;
+  //   組ごとに、取り分（目標の残り）の割合で分ける（端数は大きい順）。組の中は、取り分に対して受け取りが少ない人へ順に渡す（上位の会社が1人に固まらない）
+  for (const arr of [...groups.values()].sort((a, b) => b.length - a.length)) {
+    const raw = people.map((p) => ({ p, w: (arr.length * quota.get(p)) / Q }));
+    const share = new Map(raw.map((x) => [x.p, Math.floor(x.w)]));
+    let left = arr.length - [...share.values()].reduce((t, v) => t + v, 0);
+    for (const x of [...raw].sort((a, b) => (b.w - Math.floor(b.w)) - (a.w - Math.floor(a.w)))) { if (left <= 0) break; if (quota.get(x.p) > 0) { share.set(x.p, share.get(x.p) + 1); left--; } }
+    const got = new Map(people.map((p) => [p, 0]));
+    for (const x of arr) {
+      let best = null, br = Infinity;
+      for (const p of people) { const sh = share.get(p); if (got.get(p) >= sh) continue; const r = got.get(p) / sh; if (r < br) { br = r; best = p; } }
+      if (!best) best = people.find((p) => act.includes(p)) || people[0];
+      best.got.push(x); got.set(best, got.get(best) + 1);
+    }
+  }
+  const moves = new Map();
+  for (const p of people) for (const x of p.got) if (x.from !== p.who) { const k = `${x.from}→${p.who}`; moves.set(k, (moves.get(k) || 0) + 1); }
+  const sum = (rows) => { const by = {}; let pl = 0; for (const x of rows) { by[x.s] = (by[x.s] || 0) + 1; if (x.pl) pl++; } return { n: rows.length, by, pl }; };
+  const before = own.map((o) => ({ who: o.who, ...sum(o.rows), fixed: o.rows.filter((x) => x.fix).length }));
+  const after = people.map((p) => ({ who: p.who, ...sum([...p.fixed, ...p.got]), fixed: p.fixed.length }));
+  return { before, after, moved: [...moves.values()].reduce((t, n) => t + n, 0), moves: [...moves].map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n) };
+}
+
+export async function allocCheck({ redeal = false } = {}) {
   const day = jstDay();
   const ts = (await P().query(`SELECT list_key, owner_key, keys, ext, info, made_at FROM mochica_bales_today WHERE day = $1 AND right(owner_key, 1) <> '|' ORDER BY made_at`, [day])).rows;
-  const members = [];
+  const members = [], own = [];
   for (const t of ts) {
     const who = String(t.owner_key).slice(String(t.owner_key).indexOf("|") + 1);
     const L = [], K = [];
@@ -49,7 +97,8 @@ export async function allocCheck() {
     const rows = L.length ? (await P().query(`SELECT r.list_key AS l, r.row_key AS k, COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(ls.lead_source,''), '-') AS s,
         (${BALES_PL}) AS pl, (COALESCE(r.data->>'lastLeadStageName','') ~ 'コネクト情報') AS cx, r.apo_p AS p,
         COALESCE((SELECT bool_or(left(e.value #>> '{}', 10) <= $3) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.reservedAt$'
-          AND COALESCE(r.data->>regexp_replace(e.key, 'reservedAt$', 'isDone'), '') <> 'true'), false) AS due
+          AND COALESCE(r.data->>regexp_replace(e.key, 'reservedAt$', 'isDone'), '') <> 'true'), false) AS due,
+        (${mcNurtureSql("r.")} OR COALESCE(r.data->>'callResult','') ~ 'アポ獲得') AS keep, r.hot AS h
       FROM unnest($1::text[], $2::text[]) AS u(a, b) JOIN mochica_bales_rows r ON r.list_key = u.a AND r.row_key = u.b
       JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at`, [L, K, day])).rows : [];
     const by = {}, m = new Map();
@@ -58,19 +107,84 @@ export async function allocCheck() {
     //   並びは今日の分を作ったときの順（info.order。「かける」の today_ord はこれを写す）
     const I = t.info || {}, ord = Array.isArray(I.order) ? I.order : [];
     const seq = ord.map((x) => { const sk = String(x).includes("|") ? String(x) : `${t.list_key}|${x}`; const r = m.get(sk); return { p: r && r.p != null ? Number(r.p) : null, pin: !!(r && r.due) }; });
+    own.push({ who, rows: rows.map((r) => ({ id: `${r.l}|${r.k}`, s: r.s, pl: !!r.pl, p: r.p != null ? Number(r.p) : 0, cn: null, fix: !!(r.cx || r.due || r.keep) })) });
     members.push({ who, made_at: t.made_at, v: I.v || null, n: rows.length, pl, cx, by, fairN: I.fair_n ?? null, refilled: I.refilled ?? null, order: orderCheck(seq) });
   }
-  // コネクト情報を獲得した会社が、だれの担当からも外れていないか（外した印 assign_prev が残ったまま担当が空＝はがされた）
+  // コネクト情報を獲得した会社が、だれの担当からも外れていないか（外した印 assign_prev が残ったまま担当が空＝はがされた）。
+  //   担当（assign_name）が空でも、主のリストの BALES の所有者がいれば、その人の会社（resolveOwner と同じ順）なので「外れた」には数えない（bo）
+  const mk = await mcBalesMainKey().catch(() => ""), mc = mk ? await mcBalesMainCol(mk).catch(() => "") : "";
+  const BO = mc ? `CASE WHEN r.list_key = $2 THEN COALESCE(r.data->>$3, '') ELSE '' END` : `''`;
+  const CXW = `COALESCE(r.data->>'lastLeadStageName','') ~ 'コネクト情報' AND COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'`;
+  const EMPTY = `COALESCE(NULLIF(r.assign_name, $1), '') = ''`;
+  const cxArgs = mc ? [BALES_NONE, mk, mc] : [BALES_NONE];
   const cxRows = (await P().query(`SELECT
-      count(*) FILTER (WHERE COALESCE(NULLIF(r.assign_name, $1), '') <> '')::int AS held,
-      count(*) FILTER (WHERE COALESCE(NULLIF(r.assign_name, $1), '') = '' AND r.assign_prev IS NOT NULL)::int AS peeled,
-      count(*) FILTER (WHERE COALESCE(NULLIF(r.assign_name, $1), '') = '' AND r.assign_prev IS NULL)::int AS never
-    FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
-    WHERE COALESCE(r.data->>'lastLeadStageName','') ~ 'コネクト情報' AND COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'`, [BALES_NONE])
+      count(*) FILTER (WHERE NOT ${EMPTY})::int AS held,
+      count(*) FILTER (WHERE ${EMPTY} AND ${BO} <> '')::int AS bales_owner,
+      count(*) FILTER (WHERE ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NOT NULL)::int AS peeled,
+      count(*) FILTER (WHERE ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NULL)::int AS never
+    FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at WHERE ${CXW}`, cxArgs)
     .catch((e) => ({ rows: [{ error: e.message }] }))).rows[0];
+  //   はがされた会社の内訳：外した処理（assign_prev の why。空＝11/23 の過去失注の未割り振りへの移動など why の無い控え）・外した日・元の担当・いまの担当の印
+  const peeledBy = (await P().query(`SELECT COALESCE(r.assign_prev->>'why', '（why なし）') AS why, left(COALESCE(r.assign_prev->>'at', ''), 10) AS at,
+      COALESCE(NULLIF(r.assign_prev->>'n', ''), NULLIF(r.assign_prev->>'m', ''), '（控えに名前なし）') AS prev, COALESCE(r.assign_name, 'NULL') AS now_mark,
+      (r.list_key = ${mc ? "$2" : "''"}) AS main, (${BALES_PL}) AS pl, count(*)::int AS n
+    FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
+    WHERE ${CXW} AND ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NOT NULL GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY n DESC LIMIT 60`, cxArgs)
+    .catch((e) => ({ rows: [{ error: e.message }] }))).rows;
+  //   はじめから担当なし（never）の会社が、補充で配る対象になるか：主のリストの行か・MOCHICALL のだれかが持っているか（mc_call_leads の担当）
+  const neverBy = (await P().query(`SELECT (r.list_key = ${mc ? "$2" : "''"}) AS main, COALESCE(ls.src, '') AS src, (${BALES_PL}) AS pl,
+      EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src = 'bales' AND c.src_key = r.list_key || '|' || r.row_key AND c.assigned_to IS NOT NULL) AS mc_held,
+      COALESCE(r.data->>'callResult', '') ~ 'アポ獲得' AS apo, count(*)::int AS n
+    FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
+    WHERE ${CXW} AND ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NULL GROUP BY 1, 2, 3, 4, 5 ORDER BY n DESC LIMIT 40`, cxArgs)
+    .catch((e) => ({ rows: [{ error: e.message }] }))).rows;
   const plPer = members.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
   return { day, people: members.length, members,
     spread: { source: spreadOf(members.filter((x) => x.n >= 20)).slice(0, 15), pastLost: spreadOf(plPer.filter((x) => x.n >= 20)) },
-    connect: cxRows,
+    connect: { ...cxRows, peeledBy, neverBy },
+    alias: aliasGroups(ts.map((t) => String(t.owner_key).slice(String(t.owner_key).indexOf("|") + 1))),
+    redeal: redeal ? (() => { const r = redealPlan(own.filter((o) => o.rows.length >= 20));
+      const pls = (a) => a.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
+      return { ...r, spread: { before: { source: spreadOf(r.before).slice(0, 8), pastLost: spreadOf(pls(r.before)) }, after: { source: spreadOf(r.after).slice(0, 8), pastLost: spreadOf(pls(r.after)) } },
+        before: r.before.map(({ by, ...x }) => x), after: r.after.map(({ by, ...x }) => x), note: "下見だけ。何も動かしていません。動かさない会社＝コネクト情報・約束の日・ナーチャリング・アポ" }; })() : undefined,
     note: "読み取りだけ。今日の分（mochica_bales_today）をまだ作っていない人は出ません。割合は今日の分が20件以上の人だけで比べます" };
+}
+
+// はがされたコネクト情報の会社を、元の担当へ戻す（2026-12-14 福井さん 12/8「コネクト情報を獲得したリードは入れ替えで外さない」）。
+//   対象：コネクト情報（アーカイブ・リサイクルでない）で、担当も主のリストの BALES の所有者も空で、外した控え（assign_prev）が残っている会社。
+//   戻し先：控えの名前（n、無ければ外した人 m）を名簿の正式な名前にそろえたもの。名簿の人でなければ戻さない（理由つきで数える）。
+//   管理者がその人の担当を全部外した（why=clear）会社は、決めた操作なので戻さない。
+//   dry（既定）は件数と理由だけ。confirm で書く。戻すとき控えは消す（没収の「戻す」mcBalesSeizeUndo と同じ）。担当が空のままの行だけ書く（ほかで配られていたら触らない）
+export function restorePick(rows, people) {
+  const out = { ok: [], skip: {} }, sk = (w) => { out.skip[w] = (out.skip[w] || 0) + 1; };
+  for (const r of rows) {
+    const p = r.prev || {};
+    if (p.why === "clear") { sk("管理者がその人の担当を全部外した（clear）"); continue; }
+    const raw = String(p.n || p.m || "").trim();
+    if (!raw || raw === BALES_NONE) { sk("控えに元の担当の名前が無い"); continue; }
+    const nm = people ? canonName(raw, people) : raw;
+    if (!people || !people.has(nm)) { sk("元の担当がいまの名簿にいない"); continue; }
+    out.ok.push({ l: r.l, k: r.k, n: nm, e: String(p.e || "") });
+  }
+  return out;
+}
+export async function restoreConnect({ confirm = false } = {}) {
+  const mk = await mcBalesMainKey().catch(() => ""), mc = mk ? await mcBalesMainCol(mk).catch(() => "") : "";
+  if (!mk || !mc) throw new Error("リスト管理の主のリストが読めません");
+  const rows = (await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_prev AS prev FROM mochica_bales_rows r
+      JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
+    WHERE COALESCE(r.data->>'lastLeadStageName','') ~ 'コネクト情報' AND COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'
+      AND COALESCE(NULLIF(r.assign_name, $1), '') = '' AND r.assign_prev IS NOT NULL
+      AND (CASE WHEN r.list_key = $2 THEN COALESCE(r.data->>$3, '') ELSE '' END) = ''`, [BALES_NONE, mk, mc])).rows;
+  const people = await mcFairPeople().catch(() => null);
+  const pick = restorePick(rows, people instanceof Set ? people : null);
+  const per = {}; for (const x of pick.ok) per[x.n] = (per[x.n] || 0) + 1;
+  const base = { target: rows.length, restorable: pick.ok.length, per, skip: pick.skip };
+  if (!confirm || !pick.ok.length) return { dry: true, ...base, note: "下見だけ。confirm=true で戻します" };
+  const u = await P().query(`UPDATE mochica_bales_rows r SET assign_name = x.n, assign_email = NULLIF(x.e, ''), assign_prev = NULL
+      FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS x(lk, rk, n, e)
+    WHERE r.list_key = x.lk AND r.row_key = x.rk AND COALESCE(NULLIF(r.assign_name, $5), '') = '' AND r.assign_prev IS NOT NULL`,
+    [pick.ok.map((x) => x.l), pick.ok.map((x) => x.k), pick.ok.map((x) => x.n), pick.ok.map((x) => x.e), BALES_NONE]);
+  console.log(`[mcalloc] はがされていたコネクト情報の会社 ${u.rowCount}件を元の担当へ戻しました（${Object.entries(per).map(([n, c]) => `${n} ${c}件`).join("・")}）`);
+  return { dry: false, ...base, restored: u.rowCount };
 }

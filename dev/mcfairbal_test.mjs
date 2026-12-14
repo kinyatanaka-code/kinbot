@@ -64,4 +64,43 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
   const sorted = [...big].sort(fairOrd);
   await perf(`1人分（${SCALE.users}人おき・組ごと）を取る（候補 ${SCALE.leads}件）`, () => strideTakeBal(sorted, Infinity, SCALE.users), { ms: 80 });
 }
+
+// ⑤ 書き方違いの名前の組・配り直しの下見（2026-12-14）
+{
+  const { aliasGroups, redealPlan } = await import("../server/mcalloccheck.js");
+  assert.deepEqual(aliasGroups(["岩浪大己", "岩浪 大己", "足立", "足立 瞬弥"]), [["岩浪大己", "岩浪 大己"]], "空白違いは同じ人・名字だけは別（ここでは決めない）");
+  const mk = (who, n, s, pl, fixN) => ({ who, rows: rowsOf(n, (i) => ({ id: `${who}${i}`, s, pl: i < pl, p: 0.01 - i * 1e-6, fix: i < fixN })) });
+  const r = redealPlan([mk("A", 1400, "ASUMO", 20, 10), mk("B", 100, "フロッグ", 50, 30), mk("C", 100, "メルマガ", 40, 0)]);
+  const nA = r.after.map((x) => x.n); assert.ok(Math.max(...nA) - Math.min(...nA) <= 3, `件数がそろう（組ごとの端数まで）（${nA.join("・")}）`);
+  assert.equal(r.after.find((x) => x.who === "B").fixed, 30, "動かさない会社は元の人に残る");
+  assert.equal(r.before.reduce((t, x) => t + x.n, 0), r.after.reduce((t, x) => t + x.n, 0), "合計は変わらない");
+  const gapPl = (arr) => { const v = arr.map((x) => x.pl / x.n); return Math.max(...v) - Math.min(...v); };
+  assert.ok(gapPl(r.after) < gapPl(r.before) / 2, `過去失注の割合の差が縮む（動かさない会社の分は残る。前 ${(gapPl(r.before) * 100).toFixed(1)}→後 ${(gapPl(r.after) * 100).toFixed(1)}）`);
+  console.log(`ok 配り直しの下見（動く ${r.moved}件・${r.moves.slice(0, 3).map((x) => `${x.k} ${x.n}`).join("・")}）`);
+}
+// ⑥ 書き方違いの名前を名簿の名前にそろえる（2026-12-14）
+{
+  const { canonName } = await import("../server/mcfair.js");
+  const R = new Set(["岩浪 大己", "足立 瞬弥", "内藤 賴郁亜", "小賀坂", "趙彩娟", "森康晴", "重永 浩汰"]);
+  assert.equal(canonName("岩浪大己", R), "岩浪 大己");
+  assert.equal(canonName("足立", R), "足立 瞬弥", "名字だけ");
+  assert.equal(canonName("内藤賴郁亜", R), "内藤 賴郁亜");
+  assert.equal(canonName("小賀坂和也", R), "小賀坂", "名字＋名前→名簿の名字だけ");
+  assert.equal(canonName("趙", R), "趙", "1文字は当てない");
+  assert.equal(canonName("福井", R), "福井", "名簿にない人は変えない");
+  assert.equal(canonName("足立", new Set(["足立 瞬弥", "足立 花子"])), "足立", "2人に当たれば変えない");
+  assert.equal(canonName("", R), "");
+  console.log("ok 書き方違いの名前");
+}
+// ⑦ はがされたコネクト情報の会社の戻し先（2026-12-14）
+{
+  const { restorePick } = await import("../server/mcalloccheck.js");
+  const R = new Set(["岩浪 大己", "小賀坂"]);
+  const r = restorePick([
+    { l: "a", k: "1", prev: { n: "岩浪大己", why: "cap" } }, { l: "a", k: "2", prev: { n: "", m: "小賀坂", why: "seize" } },
+    { l: "a", k: "3", prev: { n: "小賀坂", why: "clear" } }, { l: "a", k: "4", prev: { n: "退職した人" } }, { l: "a", k: "5", prev: {} }], R);
+  assert.deepEqual(r.ok.map((x) => `${x.k}:${x.n}`), ["1:岩浪 大己", "2:小賀坂"], "書き方違いは名簿の名前で戻す・控えに名前が無ければ外した人へ");
+  assert.equal(Object.values(r.skip).reduce((t, n) => t + n, 0), 3, "clear・名簿にいない・名前なしは戻さない");
+  console.log("ok コネクト情報の戻し先");
+}
 console.log("すべて ok");

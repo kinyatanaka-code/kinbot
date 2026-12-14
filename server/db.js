@@ -14434,7 +14434,7 @@ import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠�
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
-import { fairOrd, strideTakeBal, fairKOf, fairK } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
+import { fairOrd, strideTakeBal, fairKOf, fairK, canonName } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -14574,6 +14574,8 @@ async function mcOwnedAll(listKey, run_at, col, val) {
 async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
   if (!rows.length) return 0;
   const L = rows.map((x) => x.l), K = rows.map((x) => x.k);
+  //   コネクト情報を獲得した会社などナーチャリングの会社は、上限・没収（cap・seize）では外さない（2026-12-08 福井さん「コネクト情報を獲得したリードは入れ替えで外さない」。
+  //   12/14 に本番で、コネクト情報の会社が担当を外されたまま 229件残っていた）。管理者がその人の担当を全部外す clear だけは、決めた操作なので外す
   //   clear は控えを上書きする（前に cap で外して戻った会社でも、この人の分として戻せるように）
   //   seize（残りの架け先でない会社の没収：2026-12-07）も上書きし、元の担当の名前はそのまま（ほかのリストで担当が空なら空）と、
   //   渡した印（handoff）・配った印（hold）の中身も控える（下で印を消すので、戻すときに元どおりに入れ直せるように。mcBalesSeizeUndo）
@@ -14585,6 +14587,7 @@ async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
   const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = ${why === "clear" || why === "seize" ? prev : `COALESCE(r.assign_prev, ${prev})`},
       assign_email = NULL, assign_name = '${BALES_NONE}'
     FROM unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE r.list_key = x.lk AND r.row_key = x.rk AND (r.assign_name = $3 OR COALESCE(r.assign_name,'') = '')
+      ${why === "clear" ? "" : `AND NOT ${mcNurtureSql("r.")}`}
     RETURNING r.list_key, r.row_key`, [L, K, val, listKey, why])).rows;
   if (!u.length) return 0;
   _ownIdx.clear();   // 外した会社をすぐ「持ち主なし」として配れるように、覚えている持ち主の索引（10分）を捨てる
@@ -15387,6 +15390,7 @@ export function setFairPeople(fn) { _fairPeople = fn; _fairPeopleMemo = null; }
 //   名前は一字一句そのまま比べる（MOCHICALL の補充＝mochica_bales_hold。空白を除いて比べると「足立瞬弥」が本人の「足立 瞬弥」と同じになり、読み取りで作られた別の書き方にも配ってしまうため）
 const fairNameKey = (s) => String(s || "").trim();
 //   名簿の人の名前（空白を除いた形）の集まり。10分覚える。読めなければ null（呼ぶ側で「配らない」にする）
+export const mcFairPeople = () => fairPeopleNow();   // 名簿の人の正式な名前（mochica_bales_rows のコネクト情報の戻し・mcalloccheck.js で使う。2026-12-14）
 async function fairPeopleNow() {
   if (!_fairPeople) return undefined;
   if (_fairPeopleMemo && Date.now() - _fairPeopleMemo.at < 10 * 60e3) return _fairPeopleMemo.set;
@@ -15439,6 +15443,8 @@ export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
 export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, withLeft = false, fairK: fixK = null } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
+  //   書き方違いの名前（「岩浪大己」など）は名簿の正式な名前にそろえる（同じ人の今日の分を2つ作らない。2026-12-14 mcfair.js canonName）
+  if (val) { const ps = await fairPeopleNow().catch(() => null); if (ps instanceof Set) val = canonName(val, ps); }
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
   const load = async () => (await pool.query(`SELECT keys, ext, info, made_at FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day])).rows[0];

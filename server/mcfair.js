@@ -63,3 +63,17 @@ export function fairKOf(rows, self, { topup = false } = {}) {
   for (const r of rows || []) { const m = String(r.m || ""); if (!m) continue; if (topup || !r.today) s.add(m); }
   return fairK(s.size);
 }
+
+// 持ち主の名前の書き方違いを、名簿の名前（todayOwnerOf が返す正式な名前）1つにまとめる（2026-12-14 福井さん）。
+//   なぜ：リスト管理の表で BALES の所有者の別の書き方（「岩浪大己」「足立」「小賀坂和也」など）を開くと、その名前で今日の分がもう1つ作られ、
+//   同じ人の今日の分が2つになっていた（00:20台と05:55台）。名前を一字一句で比べる決まり（12/10）は、配りすぎを防ぐためのものなので、
+//   ここでは「名簿のだれか1人にだけ当たる別の書き方」だけを、その人の正式な名前に置き換える。2人以上に当たる・だれにも当たらないときは変えない。
+//   当たり：空白・全角半角を除いて同じ／片方がもう片方の頭と同じ（名字だけ・名字＋名前。短いほうが2文字以上）
+const foldName = (v) => String(v ?? "").normalize("NFKC").replace(/[\s　]+/g, "").toLowerCase();
+export function canonName(val, names) {
+  const v = String(val ?? "").trim(); if (!v || !names) return v;
+  const list = [...names]; if (list.includes(v)) return v;
+  const fv = foldName(v); if (fv.length < 2) return v;
+  const hit = list.filter((n) => { const fn = foldName(n); if (fn.length < 2) return false; return fn === fv || fn.startsWith(fv) || fv.startsWith(fn); });
+  return hit.length === 1 ? hit[0] : v;
+}
