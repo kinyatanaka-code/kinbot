@@ -14434,7 +14434,7 @@ import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠�
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
-import { fairOrd, strideTake, fairKOf, fairK } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
+import { fairOrd, strideTakeBal, fairKOf, fairK } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -14920,7 +14920,7 @@ function mcHoldToL(listKey, day, rate, flowOn) {
     if (String(na[`nextActions.${i}.isDone`]) === "true") continue; const x = Date.parse(na[`nextActions.${i}.reservedAt`]); if (Number.isFinite(x) && (t == null || x < t)) t = x; } return t == null ? "" : jstDay(t); };
   return (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
     const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
-    return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
+    return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, s: c.s || "-", nd, due: !!nd && nd <= day,
       cn: rate && rate.conn ? rate.conn(c.s, c.h) : null, lc: c.lc ? Date.parse(c.lc) || 0 : 0, la: c.la ? Date.parse(c.la) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur,
       tel: phoneTail10(c.tel) }; };   // tel＝電話の下10けた（同じ番号の会社を今日の分に2回入れないため。mcTelDedupe）
 }
@@ -15147,7 +15147,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const wait = new Set();
     if (w) for (const x of chk) { const sk = `${x.l}|${x.k}`, why = w.get(sk); if (!why) _fairOut.ok.add(sk); else if (why === "wait") wait.add(sk); else _fairOut.bad.add(sk); }
     const clean = sorted0.filter((x) => { const sk = `${x.l}|${x.k}`; return !_fairOut.bad.has(sk) && !wait.has(sk); });
-    const got = skipAgain ? [] : strideTake(clean, need, fairN);
+    //   リードソース×過去失注の組ごとに人数おきに取る（2026-12-14 福井さん 12/9「リードソースと過去失注が均等になるように」。mcfair.js strideTakeBal）
+    const got = skipAgain ? [] : strideTakeBal(clean, need, fairN);
     if (sorted0.length > clean.length) console.log(`[mcToday] ${val} の補充の候補のうち、今日の分に入れない会社を${sorted0.length - clean.length}件、配らずに除きました`);
     if (got.length) {
       // 配る直前にもう一度「担当が空」を確かめて付ける（ほかで割り振られていたら配らない）

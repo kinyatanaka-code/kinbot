@@ -34,6 +34,24 @@ export function strideTake(sorted, need, k, used = null) {
   return got;
 }
 
+// リードソースと過去失注をメンバー間でそろえて取る（2026-12-14 福井さん 12/9 の決まり「リードソースと過去失注が均等になるように配る」）。
+//   strideTake は1本の並びで k おきに取るだけなので、ソースの割合は並びのたまたまの位置で人ごとにぶれる
+//   （上位にあるソースが固まっていると、先に開いた人だけがそのソースを多く持つ）。
+//   ここでは「リードソース×過去失注かどうか」の組ごとに、その組の中で k おきに取る。どの人も、各組のおよそ k 分の1（差は1件まで）を受け取る。
+//   組の中は sorted の順のまま（アポ確率→接続率）なので、質の公平さも同じ。取ったあと元の並びに戻して返す
+export const balKey = (x) => `${x.s || "-"}|${x.pl ? 1 : 0}`;
+export function strideTakeBal(sorted, need, k, used = null, keyOf = balKey) {
+  const n = Math.max(0, Math.floor(Number(need)) || 0), K = fairK(k);
+  if (!n) return [];
+  const rest = used && used.size ? sorted.filter((x) => !used.has(x.id)) : sorted;
+  const pos = new Map(), groups = new Map();
+  rest.forEach((x, i) => { pos.set(x, i); const g = keyOf(x); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); });
+  const got = [];
+  for (const arr of groups.values()) for (let i = 0; i < arr.length; i += K) got.push(arr[i]);
+  got.sort((a, b) => pos.get(a) - pos.get(b));
+  return got.length > n ? got.slice(0, n) : got;
+}
+
 // 今日の分を作った記録（人ごと・日ごと）から、何人おきに取るかを決める。
 //   rows＝[{ m: 名前, today: 今日もう作ったか }]（直近7日に今日の分を作った人。管理者が担当を全部外した人は呼ぶ側で外す）
 //   朝（topup でない）：自分＋まだ今日の分を作っていない人。もう作った人は自分の分を取り終えているので数えない

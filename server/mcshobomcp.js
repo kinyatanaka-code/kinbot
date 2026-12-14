@@ -7,6 +7,7 @@ import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
+import { allocCheck } from "./mcalloccheck.js";   // かけるリストの配り方の確かめ（2026-12-14）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -76,6 +77,8 @@ export const SHOBO_TOOLS = [
     inputSchema: { type: "object", properties: { id: { type: "string", description: "MiiTel の会議の ID（mochica_list_meetings の id）" }, stage: { type: "string", description: "移るステージ（01〜06・08・99。SS02 や「02：有効商談」でもよい）" }, values: { type: "object", description: "入れる値 {API名: 値}。選択肢の項目は選択肢の文字そのまま、日付は YYYY-MM-DD、複数選択は ; でつなぐ" }, confirm: { type: "boolean", description: "true で SF に書く。省くと書かずに確かめるだけ" } }, required: ["id", "stage"] } },
   { name: "mochicall_rebuild_check", description: "【管理者だけ】リスト管理のデータの作り直し（段階0）の調べ（読み取り。何も書かない）。①今の統合（会社名の鍵か電話が同じなら同じ会社）と、新しい決まり（会社名・電話・会社URLのドメイン・SFのリードIDのどれか1つでも合えば同じ会社。3社以上で共有の鍵は使わない・1回でつながる社数に上限）の両方で数えた会社の数と差、新しくつながった上位20組（会社名と、つないだ鍵の種類）、分かれた会社、除外した鍵、上限で止めた数。②持ち越し（hold）と渡し（handoff）が別の人を指している会社の数（0なら「1社1人」で確定）。重い計算は裏で作り、夜の窓（21:00〜翌7:00）に自動で作る。窓の外では前回の結果を返す（今すぐ作り直すなら fresh=true と force=true）。shareMax（共有の上限社数・既定3）と cap（1回でつながる社数の上限・既定5）を変えて試せる（試すときは fresh と同じ扱い）。段階1：check=row_id で「行に番号を付ける作業」の進み具合と、新旧（文字 src_key／番号 row_id）の結合の件数が一致しているか（rows_no_id・key_not_id・id_not_key・lead_to_row_old/new・row_to_lead_old/new）を1本で返す（番号は夜の窓に自動で付く）。rowLink=id または src_key と confirm=true で、行とリードの読み先のフラグを切り替える（これだけは書き込み。id にできるのは check が ok のときだけ・src_key（旧）にはいつでも戻せる）。段階2（2026-12-14 オーナー決定で①の新しい決まりは 会社名・電話・会社URLのドメインの3つ。SFのリードIDは使わない。求人サイト・ホームページの貸し場所のドメインは除外。支店・親会社・子会社・グループは1社にまとめず関係として残す）：check=company_id で「会社に番号を付ける作業」（夜の窓で自動）の新旧の確かめ（会社の数の新旧と差・分かれた会社の上位・関係として残した数と上位・除外した鍵・hold と handoff が別の人の会社と、その担当の決め）と、いまの表の様子（番号の無い行・なくなった会社を指す行）を返す。companyRead=company または uni と confirm=true で、統合リードを会社の番号で作るかのフラグを切り替える（company にできるのは check=company_id が ok のときだけ・uni（旧）にはいつでも戻せる）。ownerPrefer=handoff または hold と confirm=true で、hold と handoff が別の人を指す会社の担当の決めを変える（既定は handoff・hold の人は履歴として残す）。",
     inputSchema: { type: "object", properties: { check: { type: "string", enum: ["row_id", "company_id"], description: "row_id：行に番号を付ける作業の進み具合と、新旧の結合の件数の一致／company_id：会社に番号を付ける作業の新旧の確かめ" }, rowLink: { type: "string", enum: ["id", "src_key"], description: "行とリードを結ぶ読み先のフラグ（id＝番号／src_key＝文字。既定は src_key）" }, companyRead: { type: "string", enum: ["company", "uni"], description: "統合リードのまとめ方のフラグ（company＝会社の番号／uni＝今の統合。既定は uni）" }, ownerPrefer: { type: "string", enum: ["handoff", "hold"], description: "hold と handoff が別の人を指す会社の担当（既定は handoff）" }, confirm: { type: "boolean", description: "rowLink・companyRead・ownerPrefer を変えるときに true" }, fresh: { type: "boolean", description: "新しく作り直す（重い。夜の窓の中だけ。窓の外では前回の結果を返す）" }, force: { type: "boolean", description: "夜の窓の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" }, shareMax: { type: "number", description: "この社数以上で共有されている鍵は使わない（既定3）" }, cap: { type: "number", description: "1回のまとめでつながる社数の上限（既定5）" } } } },
+  { name: "mochicall_alloc_check", description: "【管理者だけ】かけるリストの配り方の確かめ（読み取り。何も書かない・今日の分を作らない）。今日の分を作った人ごとに、件数・リードソース別・過去失注・コネクト情報獲得の件数、並び（上から順にアポ確率→同じきざみの中は接続率で下がっていくか。約束の日の会社は数えない）、何人おきに配ったか。spread に、リードソース・過去失注の割合のメンバー間の最小・最大・差（今日の分が20件以上の人）。connect に、コネクト情報を獲得した会社のうち担当あり・はがされた（担当を外した印があるのに担当が空）・はじめから担当なしの件数。",
+    inputSchema: { type: "object", properties: {} } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
@@ -233,6 +236,10 @@ export async function shoboMcpCall(name, args, req) {
     }
     const r = await mcApi("GET", "/api/mccall/sf-launch/run/preview", req, {});
     return safe({ ...r, note: "これは下見です。SF にも DB にも何も書いていません。実行は confirm=true（limit で件数）、止めるのは stop=true" });
+  }
+  if (name === "mochicall_alloc_check") {
+    await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
+    return safe(await allocCheck());
   }
   if (name === "mochicall_usage") {
     const q = {};
