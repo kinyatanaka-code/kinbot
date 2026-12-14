@@ -526,6 +526,14 @@ export async function sizeAiStats() {
       count(*) FILTER (WHERE ai->'search'->>'chunks' = '0')::int AS no_chunks
     FROM mc_size WHERE ai IS NOT NULL`, [nightSince()])).rows[0];
   const nf = (await P().query(`SELECT ai->'search'->>'why' AS w, count(*)::int AS n FROM mc_size WHERE ai->'search' IS NOT NULL AND COALESCE(ai->'search'->>'site','') = '' GROUP BY 1 ORDER BY 2 DESC`)).rows;
+  //   「答えの URL が根拠に無い」の中身（2026-12-15）：根拠のドメイン（hosts）が1つも無かった数・検索の問い（q）が1つも無かった数と、新しい順の見本5件。
+  //   hosts が空なら、検索の根拠が返っていない（どんな答えも「根拠に無い」になる）。q も空なら、AI が検索せずに答えている
+  const alen = (x) => `CASE WHEN jsonb_typeof(${x}) = 'array' THEN jsonb_array_length(${x}) ELSE 0 END`;
+  const ug = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE ${alen("ai->'search'->'hosts'")} = 0)::int AS no_hosts,
+      count(*) FILTER (WHERE ${alen("ai->'search'->'q'")} = 0)::int AS no_q
+    FROM mc_size WHERE ai->'search'->>'why' LIKE '%根拠に無い%'`)).rows[0];
+  const ugs = (await P().query(`SELECT company, ai->'search'->>'answer' AS answer, ai->'search'->'hosts' AS hosts, ai->'search'->'q' AS q, ai->'search'->>'model' AS model
+    FROM mc_size WHERE ai->'search'->>'why' LIKE '%根拠に無い%' ORDER BY ai->'search'->>'at' DESC LIMIT 5`)).rows;
   const unseen = await unseenCount().catch(() => null);
   const per = x.n ? x.yen / x.n : 2.2;   // 1社あたりの額（まだ探していなければ見込みの約2.2円）
   const leftEst = x.left_known + (unseen != null && s.seen ? Math.round((unseen * x.nosite_all) / s.seen) : 0);
@@ -536,6 +544,7 @@ export async function sizeAiStats() {
     //   根拠に無い URL をページの社名で確かめた分（2026-12-15）。tried＝確かめた会社・ok＝社名があって使った・filled＝そのサイトで入った・left＝まだ確かめていない（払い済みの答え）
     //   noChunks＝検索の根拠が1つも返らなかった答えの数（数え始めたのは 2026-12-15 から）
     ungrounded: { on: c.ungrounded, tried: x.ung_tried, ok: x.ung_ok, filled: x.ung_filled, left: x.ung_left }, noChunks: x.no_chunks,
+    notGrounded: { n: ug.n, noHosts: ug.no_hosts, noQueries: ug.no_q, samples: ugs.map((r) => ({ company: r.company, answer: r.answer || "", hosts: r.hosts || [], q: r.q || [], model: r.model || "" })) },
     shobo: sh ? { month: sh.month, spentJpy: sh.spentJpy, limitJpy: sh.limitJpy, keepJpy: c.shoboKeep } : null,
     note: "n＝Google 検索で探した会社・found＝公式サイトが見つかった・filled＝見つけたサイトで従業員数か採用人数が入った・yen＝検索に使った額（合計の yen に含む）・left.known＝見た会社のうち、公式サイトが分からずまだ探していない会社・left.unseen＝まだ見ていない会社・left.est＝探す必要がありそうな会社の見込み・left.estJpy＝その額の見込み" };
   return { on: c.on, capJpy: c.capJpy, max: c.max, nightCap: c.night, seen: s.seen, calls: s.calls, yen: Math.round((s.yen + x.yen) * 10) / 10, aiYen: Math.round(s.yen * 10) / 10, night: s.night,

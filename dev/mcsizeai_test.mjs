@@ -377,6 +377,10 @@ await t("C3 根拠に無い URL は使わず「検索でも見つからない」
   const n0 = searches.length;
   const r2 = await AI.aiSizeOne({ ...p[0], search: r.ai.search }, { get, ask, search, resolve, searchBudget: () => "" });
   assert.equal(searches.length, n0); assert.equal(r2.ai.why.emp, NS.NF); assert.equal(r2.ai.search.yen, r.ai.search.yen, "額の数えを持ち越す");
+  //   「根拠に無い」の中身が数えに出る（根拠のドメインが無かった数・問いが無かった数・見本）
+  const ng = (await AI.sizeAiStats()).search.notGrounded;
+  assert.equal(ng.n, 1); assert.equal(ng.noHosts, 0); assert.equal(ng.noQueries, 0);
+  assert.equal(ng.samples[0].company, "株式会社タウ"); assert.match(ng.samples[0].answer, /tau-fake/); assert.deepEqual(ng.samples[0].hosts, ["other.example.jp"]);
 });
 await t("C4 同じ段の中はアポ確率の高い順に選ぶ", async () => {
   const f = await lead(L1, "f1", "株式会社ファイ"), c = await lead(L1, "x1", "株式会社カイ");
