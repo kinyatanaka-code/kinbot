@@ -107,6 +107,7 @@
   const out = { site: "syukatsu", kind: "", company: {}, candidates: [], items: [], next: false, blocked: false };
   if (/^\/companies\/search/.test(path)) {
     out.kind = "search";
+    out.total = num((body.match(/該当件数：\s*([\d,]+)\s*件/) || [])[1]);   // 0 なら載っていない（{ none: true } で送る）
     const seen = new Set();
     for (const a of document.querySelectorAll('a[href*="/companies/"]')) {
       const m = pathOf(a.href).match(/^\/companies\/(\d+)$/); if (!m || seen.has(m[1])) continue; seen.add(m[1]);
@@ -117,7 +118,9 @@
   } else if (/^\/companies\/\d+\/(experiences\/interview|screening_experiences|intern_experiences)/.test(path)) {
     out.kind = "reviews";
     const cid = path.split("/")[2];
-    out.company = { ref: { cid }, name: (document.title.match(/^(.+?)の/) || [])[1] || "", score: num((body.match(/\n(\d\.\d)\n口コミ投稿数/) || [])[1]),
+    // 体験記が1件も無い会社は、URL はそのままでサイトの入口の中身が出る（題名が「【就活会議】…」）。そのときは noPage
+    out.noPage = /^【就活会議】/.test(document.title);
+    out.company = { ref: { cid }, name: out.noPage ? "" : (document.title.match(/^(.+?)の/) || [])[1] || "", score: num((body.match(/\n(\d\.\d)\n口コミ投稿数/) || [])[1]),
       count: num((body.match(/ES・体験記\((\d+)件\)/) || [])[1]), place: (body.match(/本社：\s*(\S+)/) || [])[1] || "", industry: (body.match(/業界：\s*(\S+)/) || [])[1] || "" };
     const seen = new Set();
     for (const a of document.querySelectorAll('a[href*="_experiences/"]')) {
