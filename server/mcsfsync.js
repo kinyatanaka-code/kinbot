@@ -279,7 +279,9 @@ export async function afterImport(owner, ids, why = "取り込み") {
 // SF の Mochica リードと取引先の索引（会社名・電話番号）。作るのは重い（数万件を読む）ので6時間持つ。
 //   持っている間は、前に作った時刻より後に直されたものだけ読み足す（その間に SF で人が作ったリードを取りこぼさないように）
 let _idx = null;
-const LEAD_SOQL = `SELECT Id, Company, Phone, MobilePhone, IsConverted, ConvertedAccountId, Ban_Type__c, LastModifiedDate FROM Lead WHERE RecordType.Name = 'Mochica（リード）'`;
+// いま持っている索引だけを返す（無ければ null。SF は呼ばない）。会社データの正規化（mcentity.js）が、電話の持ち主の根拠に使う（2026-12-14）
+export const sfIndexCached = () => _idx;
+const LEAD_SOQL =`SELECT Id, Company, Phone, MobilePhone, IsConverted, ConvertedAccountId, Ban_Type__c, LastModifiedDate FROM Lead WHERE RecordType.Name = 'Mochica（リード）'`;
 const ACCT_SOQL = `SELECT Id, Name, Phone, LastModifiedDate FROM Account`;
 const toRec = (type) => (r) => (type === "lead"
   ? { type, id: String(r.Id), company: r.Company || "", phones: [r.Phone, r.MobilePhone].filter(Boolean), conv: !!r.IsConverted, convAcct: r.ConvertedAccountId || "", ban: r.Ban_Type__c || "", mod: r.LastModifiedDate || "" }

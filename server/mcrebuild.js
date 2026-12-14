@@ -58,41 +58,10 @@ const ownDomain = (h) => OWN_DOMAINS.some((d) => h === d || h.endsWith("." + d))
 // 3社以上で共有して使わない鍵でも、支店・親子の関係だけは拾う（日本赤十字社と各県支部が同じ電話）。社数がこれより多い鍵は見ない（組み合わせが増えすぎるため）
 const REL_SHARE_MAX = 200;
 
-// 会社を見分ける鍵に使わないドメイン（2026-12-14 オーナー決定）：ホームページの貸し場所・求人サイト・SNS・地図・口コミ。
-//   ここに書いたドメインと、その下のドメイン（tenshoku.mynavi.jp など）は、2社だけの共有でも使わない（会社ではなく場所の名前のため）。
-//   job.mynavi.jp は段階0で「3社以上の共有」として外れていたが、求人サイトなので明示しておく。足すときはここだけに書く
-export const BLOCK_DOMAINS = [
-  // 求人・就活
-  "mynavi.jp", "rikunabi.com", "en-japan.com", "en-gage.net", "doda.jp", "indeed.com", "townwork.net", "baitoru.com", "hellowork.mhlw.go.jp",
-  "wantedly.com", "green-japan.com", "type.jp", "bizreach.jp", "i-note.jp", "gakujo.ne.jp", "onecareer.jp", "offerbox.jp", "labbase.jp",
-  "syukatsu-kaigi.jp", "unistyleinc.com", "career-tasu.jp", "hatarako.net", "airwork.net", "jobcan.jp", "jobcan.ne.jp", "hrmos.co", "herp.cloud",
-  "talentio.com", "kyujinbox.com", "stanby.com", "jobtalk.jp", "openwork.jp", "vorkers.com", "en-hyouban.com", "careerconnection.jp", "re-katsu.jp",
-  "jobmedley.com", "job-medley.com", "kaigojob.com", "shigoto-in.jp", "jobhouse.jp", "an-pro.jp", "froma.com", "mynavi-agent.jp",
-  // ホームページの貸し場所・ブログ
-  "jimdo.com", "jimdofree.com", "jimdosite.com", "wixsite.com", "wix.com", "wordpress.com", "fc2.com", "ameblo.jp", "ameba.jp", "amebaownd.com",
-  "blogspot.com", "goo.ne.jp", "livedoor.jp", "livedoor.blog", "hatenablog.com", "hatenablog.jp", "note.com", "studio.site", "peraichi.com",
-  "crayonsite.net", "crayonsite.com", "weebly.com", "strikingly.com", "google.com", "business.site", "square.site", "shopinfo.jp", "thebase.in",
-  "base.shop", "stores.jp", "coocan.jp", "sakura.ne.jp", "xsrv.jp", "lolipop.jp", "main.jp", "chicappa.jp", "heteml.jp", "ocn.ne.jp", "nifty.com",
-  "biglobe.ne.jp", "so-net.ne.jp", "plala.or.jp", "dion.ne.jp", "eonet.ne.jp", "yahoo.co.jp", "geocities.jp", "web.fc2.com",
-  // SNS・地図・口コミ・会社の名簿
-  "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "line.me", "tiktok.com", "linkedin.com", "goo.gl", "bit.ly",
-  "tabelog.com", "hotpepper.jp", "ekiten.jp", "itp.ne.jp", "mapion.co.jp", "navitime.co.jp", "baseconnect.in", "salesnow.jp", "houjin.info",
-];
-const BLOCK_SET = new Set(BLOCK_DOMAINS);
-/** 除外リストのドメインか（そのドメインそのものか、その下のドメイン） */
-export function blockedDomain(h) {
-  const s = String(h || ""); if (!s) return false;
-  for (let i = -1; ; ) { if (BLOCK_SET.has(s.slice(i + 1))) return true; i = s.indexOf(".", i + 1); if (i < 0) return false; }
-}
-
-/** 会社 URL からドメインだけを取り出す（www や http:// を落とす。読めなければ空） */
-export function urlHost(v) {
-  let s = String(v ?? "").trim().toLowerCase();
-  if (!s) return "";
-  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^www\d*\./, "");
-  const h = s.split(/[/?#\s]/)[0].replace(/:\d+$/, "");
-  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h) ? h : "";
-}
+// 会社を見分ける鍵に使わないドメイン（除外リスト BLOCK_DOMAINS）・その判定・会社 URL からドメインを取る urlHost は、
+//   正規化のルールの1か所（server/mcnorm.js）に移した（2026-12-14 会社データの正規化。中身・答えは前と同じ）。ここからも読めるように export を残す
+export { BLOCK_DOMAINS, blockedDomain, urlHost } from "./mcnorm.js";
+import { BLOCK_DOMAINS, blockedDomain, urlHost } from "./mcnorm.js";
 
 /**
  * 行を会社にまとめる。rows＝[{ co（会社名）, ck（会社名の鍵）, tel（下10けた）, dom（ドメイン） }]。残す行を先に並べておく（先の行が代表になる）。
