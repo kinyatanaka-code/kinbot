@@ -7,7 +7,7 @@
 //   何も書かない。今日の分が無い人の分を作ったりもしない（mcBalesToday は呼ばない）。
 import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople, getSettings, saveSettings } from "./db.js";
 import { OwnerName } from "./mcmodel_owner.js";
-import { fairOrd, strideTakeBal, balKey, canonName } from "./mcfair.js";
+import { fairOrd, strideTakeBal, balKey, canonName, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
 
 const P = () => dbPool();
@@ -54,10 +54,11 @@ export function aliasGroups(names) {
 // 配り直しの相手（2026-12-14）：今日の分の持ち主の名前を名簿の正式な名前にそろえて1人1つにまとめ、名簿の全員（今日の分が0件の人も）を入れる。
 //   名簿にいない名前の今日の分は配り直しに入れない（名簿が読めなければ、そろえるだけで今日の分の人で数える）
 export function redealPeople(own, roster) {
-  const R = roster instanceof Set ? roster : null, m = new Map();
-  for (const o of own) { const who = R ? canonName(o.who, R) : o.who; if (R && !R.has(who)) continue;
-    if (!m.has(who)) m.set(who, { who, rows: [] }); const seen = new Set(m.get(who).rows.map((x) => x.id)); for (const x of o.rows) if (!seen.has(x.id)) m.get(who).rows.push(x); }
-  if (R) for (const n of R) if (!m.has(n)) m.set(n, { who: n, rows: [] });
+  //   roster＝名簿の全員 [{ name, owner }]。名前は名簿の名前（フルネーム）で出し、担当の名前は owner（リスト管理の持ち主の名前）
+  const R = Array.isArray(roster) && roster.length ? roster : null, m = new Map();
+  for (const o of own) { const pe = R ? personOf(o.who, R) : null; if (R && !pe) continue; const who = pe ? pe.name : o.who;
+    if (!m.has(who)) m.set(who, { who, owner: pe ? pe.owner : o.who, rows: [] }); const seen = new Set(m.get(who).rows.map((x) => x.id)); for (const x of o.rows) if (!seen.has(x.id)) m.get(who).rows.push(x); }
+  if (R) for (const p of R) if (!m.has(p.name)) m.set(p.name, { who: p.name, owner: p.owner, rows: [] });
   return [...m.values()];
 }
 // すでに持っている分を配り直したらどう動くか（DB なし・試験用。何も書かない）。
@@ -150,11 +151,12 @@ export async function allocCheck({ redeal = true } = {}) {   // 既定で下見�
     FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
     WHERE ${CXW} AND ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NULL GROUP BY 1, 2, 3, 4, 5 ORDER BY n DESC LIMIT 40`, cxArgs)
     .catch((e) => ({ rows: [{ error: e.message }] }))).rows;
-  const roster = await mcFairPeople().catch(() => null);
+  const roster = await rosterAllNow().catch(() => null);
   const plPer = members.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
   return { day, people: members.length, members,
     spread: { source: spreadOf(members.filter((x) => x.n >= 20)).slice(0, 15), pastLost: spreadOf(plPer.filter((x) => x.n >= 20)) },
-    connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214b || null },
+    connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214c || null },
+    roster: Array.isArray(roster) ? roster.map((p) => ({ name: p.name, owner: p.owner })) : null,   // 下見・戻し・名前そろえに使う名簿（全員）。見分け用
     alias: aliasGroups(ts.map((t) => String(t.owner_key).slice(String(t.owner_key).indexOf("|") + 1))),
     redeal: redeal ? (() => { const r = redealPlan(redealPeople(own, roster));
       const pls = (a) => a.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
@@ -168,16 +170,17 @@ export async function allocCheck({ redeal = true } = {}) {   // 既定で下見�
 //   戻し先：控えの名前（n、無ければ外した人 m）を名簿の正式な名前にそろえたもの。名簿の人でなければ戻さない（理由つきで数える）。
 //   管理者がその人の担当を全部外した（why=clear）会社は、決めた操作なので戻さない。
 //   dry（既定）は件数と理由だけ。confirm で書く。戻すとき控えは消す（没収の「戻す」mcBalesSeizeUndo と同じ）。担当が空のままの行だけ書く（ほかで配られていたら触らない）
-export function restorePick(rows, people) {
+export function restorePick(rows, roster) {
+  //   roster＝名簿の全員 [{ name, owner }]。戻す名前は owner（担当や今日の分はこの名前で数える）
   const out = { ok: [], skip: {} }, sk = (w) => { out.skip[w] = (out.skip[w] || 0) + 1; };
   for (const r of rows) {
     const p = r.prev || {};
     if (p.why === "clear") { sk("管理者がその人の担当を全部外した（clear）"); continue; }
     const raw = String(p.n || p.m || "").trim();
     if (!raw || raw === BALES_NONE) { sk("控えに元の担当の名前が無い"); continue; }
-    const nm = people ? canonName(raw, people) : raw;
-    if (!people || !people.has(nm)) { sk("元の担当がいまの名簿にいない"); continue; }
-    out.ok.push({ l: r.l, k: r.k, n: nm, e: String(p.e || "") });
+    const pe = Array.isArray(roster) ? personOf(raw, roster) : null;
+    if (!pe || !pe.owner) { sk("元の担当がいまの名簿にいない"); continue; }
+    out.ok.push({ l: r.l, k: r.k, n: pe.owner, e: String(p.e || "") });
   }
   return out;
 }
@@ -189,8 +192,7 @@ export async function restoreConnect({ confirm = false } = {}) {
     WHERE COALESCE(r.data->>'lastLeadStageName','') ~ 'コネクト情報' AND COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'
       AND COALESCE(NULLIF(r.assign_name, $1), '') = '' AND r.assign_prev IS NOT NULL
       AND (CASE WHEN r.list_key = $2 THEN COALESCE(r.data->>$3, '') ELSE '' END) = ''`, [BALES_NONE, mk, mc])).rows;
-  const people = await mcFairPeople().catch(() => null);
-  const pick = restorePick(rows, people instanceof Set ? people : null);
+  const pick = restorePick(rows, await rosterAllNow().catch(() => null));
   const per = {}; for (const x of pick.ok) per[x.n] = (per[x.n] || 0) + 1;
   const base = { target: rows.length, restorable: pick.ok.length, per, skip: pick.skip };
   if (!confirm || !pick.ok.length) return { dry: true, ...base, note: "下見だけ。confirm=true で戻します" };
@@ -208,9 +210,9 @@ export function restoreConnectOnce() {
   setTimeout(async () => {
     try {
       const st = await getSettings().catch(() => ({}));
-      if (st.mcCxRestore1214b) return;   // b＝1文字の名字も当てる版（前の版は「趙」を名簿に当てられず0件だった）
+      if (st.mcCxRestore1214c) return;   // c＝名簿の全員で当てる版（前の版は新しく配る3人だけの名簿で当て、「趙」が名簿にいないとされた）
       const r = await restoreConnect({ confirm: true });
-      await saveSettings({ mcCxRestore1214b: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
+      await saveSettings({ mcCxRestore1214c: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
     } catch (e) { console.warn("[mcalloc] コネクト情報の会社を戻せませんでした（次に起動したときにやり直します）", e.message); }
   }, 120e3).unref?.();
 }

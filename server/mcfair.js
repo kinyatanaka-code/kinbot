@@ -77,3 +77,22 @@ export function canonName(val, names) {
   const hit = list.filter((n) => { const fn = foldName(n); if (!fn) return false; return fn === fv || fn.startsWith(fv) || fv.startsWith(fn); });
   return hit.length === 1 ? hit[0] : v;
 }
+
+// インターン生の名簿の全員（2026-12-14）。setFairPeople の名簿は「新しく配る人」（mcFairOnly で3人に絞ることがある）なので、
+//   書き方違いの名前をそろえる・はがされた会社を戻す・配り直しの下見の相手には使えない（12/14 に「趙」が名簿にいないとされ、重永さんも下見から消えた）。
+//   mccall.js が起動時に渡す（setRosterAll）。1人＝{ name：名簿の名前（フルネーム）, owner：リスト管理の持ち主の名前（todayOwnerOf。担当や今日の分はこの名前）, email }
+let _rosterAll = null, _rosterMemo = null;
+export function setRosterAll(fn) { _rosterAll = fn; _rosterMemo = null; }
+export async function rosterAllNow() {
+  if (!_rosterAll) return null;
+  if (_rosterMemo && Date.now() - _rosterMemo.at < 10 * 60e3) return _rosterMemo.v;
+  try { const v = (await _rosterAll()).filter((p) => p && (p.owner || p.name)); _rosterMemo = { at: Date.now(), v }; return v; }
+  catch (e) { console.warn("[mcfair] インターン生の名簿の全員を読めませんでした", e.message); return null; }
+}
+// 名前（どの書き方でも）から名簿の1人を引く。名簿の名前と持ち主の名前のどちらかに canonName と同じ当て方で当たる人が、ちょうど1人のときだけ返す
+export function personOf(val, roster) {
+  const v = String(val ?? "").trim(); if (!v || !Array.isArray(roster)) return null;
+  const exact = roster.filter((p) => p.owner === v || p.name === v); if (exact.length === 1) return exact[0];
+  const hit = roster.filter((p) => [p.owner, p.name].filter(Boolean).some((f) => canonName(v, new Set([f])) === f));
+  return hit.length === 1 ? hit[0] : null;
+}

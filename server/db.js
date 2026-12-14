@@ -14434,7 +14434,7 @@ import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠�
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
-import { fairOrd, strideTakeBal, fairKOf, fairK, canonName } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
+import { fairOrd, strideTakeBal, fairKOf, fairK, canonName, rosterAllNow, personOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
 import { empSmall99 } from "./mcicp.js";
 //   禁止名簿と同じ鍵を、MOCHICALL のほかの突き合わせでも使う（SF 立ち上げで「SF に同じ会社があるか」を見る・商談中の取引先を会社名で当てる）（2026-11-23）。
 //   禁止名簿の作り（banKeys・banLooseCo）はそのまま借りるだけで、変えない
@@ -15444,7 +15444,9 @@ export function setTodayOutRule(fn) { _mcTodayOut = fn; }
 export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, withLeft = false, fairK: fixK = null } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
   //   書き方違いの名前（「岩浪大己」など）は名簿の正式な名前にそろえる（同じ人の今日の分を2つ作らない。2026-12-14 mcfair.js canonName）
-  if (val) { const ps = await fairPeopleNow().catch(() => null); if (ps instanceof Set) val = canonName(val, ps); }
+  //   名簿は全員（mcfair.js rosterAllNow。新しく配る人だけに絞った名簿では、ほかの人の書き方違いをそろえられないため）。読めなければ配る人の名簿で
+  if (val) { const ra = await rosterAllNow().catch(() => null), pe = ra ? personOf(val, ra) : null;
+    if (pe && pe.owner) val = pe.owner; else if (!ra) { const ps = await fairPeopleNow().catch(() => null); if (ps instanceof Set) val = canonName(val, ps); } }
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
   const load = async () => (await pool.query(`SELECT keys, ext, info, made_at FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day])).rows[0];

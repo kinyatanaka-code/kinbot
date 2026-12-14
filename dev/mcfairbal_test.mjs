@@ -92,23 +92,24 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
   assert.equal(canonName("", R), "");
   console.log("ok 書き方違いの名前");
 }
-// ⑦ はがされたコネクト情報の会社の戻し先（2026-12-14）
+// ⑦ はがされたコネクト情報の会社の戻し先：名簿の全員から引き、持ち主の名前で戻す（2026-12-14）
 {
   const { restorePick } = await import("../server/mcalloccheck.js");
-  const R = new Set(["岩浪 大己", "小賀坂"]);
+  const R = [{ name: "岩浪 大己", owner: "岩浪 大己" }, { name: "小賀坂和也", owner: "小賀坂" }, { name: "趙彩娟", owner: "趙彩娟" }];
   const r = restorePick([
-    { l: "a", k: "1", prev: { n: "岩浪大己", why: "cap" } }, { l: "a", k: "2", prev: { n: "", m: "小賀坂", why: "seize" } },
-    { l: "a", k: "3", prev: { n: "小賀坂", why: "clear" } }, { l: "a", k: "4", prev: { n: "退職した人" } }, { l: "a", k: "5", prev: {} }], R);
-  assert.deepEqual(r.ok.map((x) => `${x.k}:${x.n}`), ["1:岩浪 大己", "2:小賀坂"], "書き方違いは名簿の名前で戻す・控えに名前が無ければ外した人へ");
+    { l: "a", k: "1", prev: { n: "岩浪大己", why: "cap" } }, { l: "a", k: "2", prev: { n: "", m: "小賀坂和也", why: "seize" } },
+    { l: "a", k: "3", prev: { n: "小賀坂", why: "clear" } }, { l: "a", k: "4", prev: { n: "退職した人" } }, { l: "a", k: "5", prev: {} },
+    { l: "a", k: "6", prev: { n: "趙", why: "cap" } }], R);
+  assert.deepEqual(r.ok.map((x) => `${x.k}:${x.n}`), ["1:岩浪 大己", "2:小賀坂", "6:趙彩娟"], "書き方違い・1文字の名字も持ち主の名前で戻す");
   assert.equal(Object.values(r.skip).reduce((t, n) => t + n, 0), 3, "clear・名簿にいない・名前なしは戻さない");
   console.log("ok コネクト情報の戻し先");
 }
-// ⑧ 配り直しの相手は名簿の正式な名前で1人1つ・名簿の全員（0件の人も）
+// ⑧ 配り直しの相手は名簿の全員（フルネームで1人1つ・0件の人も）
 {
   const { redealPeople } = await import("../server/mcalloccheck.js");
-  const R = new Set(["小賀坂", "重永 浩汰", "趙彩娟"]);
+  const R = [{ name: "小賀坂和也", owner: "小賀坂" }, { name: "重永浩汰", owner: "重永 浩汰" }, { name: "趙彩娟", owner: "趙彩娟" }];
   const ps = redealPeople([{ who: "小賀坂", rows: [{ id: "a" }] }, { who: "小賀坂和也", rows: [{ id: "a" }, { id: "b" }] }, { who: "趙", rows: [{ id: "c" }] }, { who: "福井", rows: [{ id: "d" }] }], R);
-  assert.deepEqual(ps.map((p) => `${p.who}:${p.rows.length}`).sort(), ["小賀坂:2", "趙彩娟:1", "重永 浩汰:0"].sort(), "別の書き方はまとめる・同じ会社は1回・名簿にいない人は外す・0件の人も入る");
+  assert.deepEqual(ps.map((p) => `${p.who}:${p.rows.length}`).sort(), ["小賀坂和也:2", "趙彩娟:1", "重永浩汰:0"].sort(), "別の書き方はまとめる・同じ会社は1回・名簿にいない人は外す・0件の人も入る");
   console.log("ok 配り直しの相手");
 }
 console.log("すべて ok");
