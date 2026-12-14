@@ -2721,6 +2721,7 @@ function kpWireTargets(box, me) {
 }
 // ───────── PS 管理（2026-11-30 田中さん「kinXs に PS 管理のタブを作ってほしい」）─────────
 //   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
+let _psStages = null;   // SF の商談のステージの選択肢（2026-12-14）
 let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "", _psFy = 0, _psHidden = [], _psHidOpen = false;
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
@@ -2783,7 +2784,8 @@ async function renderPs(force) {
       + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
       //   サーカス：SF のサーカスNo と、Sarcus のメールで拾った送付（2026-12-06 田中さん「サーカス送付済みはメールからピックアップして」）
       + `<td>${x.circusSent ? `<span class="ps-st won" title="Sarcus の「お見積り提示のお知らせ」メールから">送付済み ${md(x.circusSent)}</span>` : ""}${x.circus ? `<div class="ps-sub">${esc(x.circus)}</div>` : ""}${!x.circusSent && x.circusLast ? `<div class="ps-sub">${esc(x.circusLast)}</div>` : ""}${!x.circus && !x.circusSent && !x.circusLast ? '<span class="ps-sub">-</span>' : ""}</td>`
-      + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
+      //   SF の商談があればステージを選んで変える。無ければ「SFで立ち上げ」（2026-12-14 田中さん）
+      + `<td>${x.id ? `<select class="ps-stsel ps-st ${x.state}" data-stid="${esc(x.id)}" data-stco="${esc(x.display || x.account || x.name)}" title="選ぶと Salesforce の商談のステージを変えます">${[...new Set([x.stage, ...(_psStages || [])])].filter(Boolean).map((v) => `<option value="${esc(v)}"${v === x.stage ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<span class="ps-st ${x.state}">${esc(x.stage)}</span><button type="button" class="kx-btn ps-launch" data-launch="${esc(x.account || x.name)}" title="Salesforce に商談が無い会社です。リードをコンバートして商談を作ります（取り消せません）">SFで立ち上げ</button>`}</td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
@@ -2822,6 +2824,33 @@ async function renderPs(force) {
     const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
     renderPs();
   };
+  //   ステージの選択肢は1回だけ読む（読めたら描き直す）
+  if (_psStages === null) { _psStages = []; fetch("/api/kinxs/ps-stages").then((r) => r.json()).then((d) => { if (d.ok) { _psStages = d.stages || []; renderPs(); } }).catch(() => {}); }
+  box.querySelectorAll("[data-stid]").forEach((sel) => {
+    const prev = sel.value;
+    sel.addEventListener("change", async () => {
+      if (!confirm(`${sel.dataset.stco} の Salesforce の商談を「${sel.value}」にしますか？`)) { sel.value = prev; return; }
+      sel.disabled = true;
+      try {
+        const r = await fetch("/api/kinxs/ps-stage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sel.dataset.stid, stage: sel.value }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+        if (window.kbToast) window.kbToast(`${sel.dataset.stco} を「${sel.value}」にしました`);
+        renderPs(true);
+      } catch (e) { alert(e.message); sel.value = prev; sel.disabled = false; }
+    });
+  });
+  box.querySelectorAll("[data-launch]").forEach((b) => b.addEventListener("click", async () => {
+    const co = b.dataset.launch;
+    if (!confirm(`${co} の商談を Salesforce に立ち上げますか？\nリードをコンバートして商談を作ります（取り消せません）。主キャンペーンソースは「他部署案件共有」、種別は「社内代理店」です。`)) return;
+    b.disabled = true; b.textContent = "立ち上げ中…";
+    try {
+      const r = await fetch("/api/ps/sf-launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: co }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.reasonText || d.error || "立ち上げられませんでした");
+      if (window.kbToast) window.kbToast(`${co} を立ち上げました${d.oppName ? "（" + d.oppName + "）" : ""}`);
+      renderPs(true);
+    } catch (e) { alert(e.message); b.disabled = false; b.textContent = "SFで立ち上げ"; }
+  }));
   //   企業名を変える（2026-12-14 田中さん）。空にすると元の名前に戻る
   box.querySelectorAll("[data-ren]").forEach((b) => b.addEventListener("click", async () => {
     const to = prompt(`「${b.dataset.ren}」の、この一覧での企業名（空にすると元に戻ります）`, b.dataset.cur);
