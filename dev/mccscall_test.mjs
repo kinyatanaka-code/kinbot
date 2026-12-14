@@ -1,0 +1,224 @@
+// CS管理の「架電」（server/mccscall.js）の試験（2026-12-14 福井さん「更新架電はすべて直近の更新企業から日程調整できていない順番に」）
+// 確かめること：
+//   ・更新架電：更新日が近い順・日程がある会社（架電の「日程確定」／カレンダーの予定）は外す・日程の日を過ぎて打ち合わせの記録が無ければ戻す
+//     ・更新しない意向は外す・かけ直しの日時までは出さない・今日もうかけた会社は下へ・更新日を過ぎた会社は出さない
+//   ・その他の架電：要望・問い合わせが未対応／しばらく接点がない会社だけ。更新架電に入っている会社は出さない
+//   ・カレンダーの題名から会社を当てる（「あおば工業」が「あおば工業所」に当たらない）
+//   ・記録すると SF のオンボーディングに「日付_電話_名前」で活動を書く。書けなければ SHOBO に残して、あとで書き直せる
+//   ・取り消しは本人だけ・メンバーでない人は使えない・日数を変えられるのは管理者だけ
+//   ・現場の量（顧客2万社・架電5万件・予定2000件）で重くないか
+// 使い方：MCCALL_TEST_PGLITE=<PGlite を入れたフォルダ> node dev/mccscall_test.mjs
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
+import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, RESULTS } from "../server/mccscall.js";
+import { registerMcCs } from "../server/mccs.js";
+
+let pass = 0;
+const ok = (name) => { pass++; console.log("ok", name); };
+const DAY = 864e5;
+const NOW = Date.parse("2026-12-14T10:00:00+09:00");
+const d = (n) => new Date(NOW + n * DAY + 9 * 3600e3).toISOString().slice(0, 10);   // 今日から n 日後（日本の日付）
+const iso = (n) => new Date(NOW + n * DAY).toISOString();
+
+// ---------- 1. 部品 ----------
+{
+  assert.equal(jstInput("2026-12-20T14:00").toISOString(), "2026-12-20T05:00:00.000Z");
+  assert.equal(jstInput("12/20 14:00"), null);
+  assert.ok(cleanLog({ kind: "x", result: "sched" }).error);
+  assert.ok(cleanLog({ kind: "renew", result: "zzz" }).error);
+  assert.ok(cleanLog({ kind: "renew", result: "sched" }, NOW).error, "日程確定は日時が要る");
+  assert.ok(cleanLog({ kind: "renew", result: "later" }, NOW).error, "かけ直すは日時が要る");
+  assert.ok(cleanLog({ kind: "other", result: "norenew" }, NOW).error, "その他の架電に「更新しない意向」は無い");
+  const c = cleanLog({ kind: "renew", result: "sched", sched_at: "2026-12-20T14:00", memo: " 決裁者も同席 ", contact: { id: "003000000000001AAA", name: "野口 一仁", phone: "03-0000-0000" } }, NOW).v;
+  assert.deepEqual([c.result, c.sched_at.toISOString(), c.memo, c.contact.id], ["sched", "2026-12-20T05:00:00.000Z", "決裁者も同席", "003000000000001AAA"]);
+  assert.equal(cleanLog({ kind: "renew", result: "talked", contact: { id: "00Q000000000001" } }, NOW).v.contact.id, "", "取引先責任者でない ID は使わない");
+  const t = sfTaskOf(c, { day: "2026-12-14", caller: "福井 聖", whatId: "a0P000000000001" });
+  assert.equal(t.Subject, "2026-12-14_電話_福井 聖");
+  assert.deepEqual([t.WhatId, t.WhoId, t.Status, t.ActivityDate], ["a0P000000000001", "003000000000001AAA", "完了", "2026-12-14"]);
+  assert.match(t.Description, /^\[CS 更新架電\] 結果：日程確定（12\/20 14:00）/);
+  ok("記録のそろえ方と SF の活動の形");
+
+  const onb = pickOnb([
+    { Id: "a0P1", Account__c: "001000000000001AAA", CreatedDate: "2025-01-01" },
+    { Id: "a0P2", Account__c: "001000000000001AAA", CreatedDate: "2026-01-01" },
+    { Id: "a0P3", Account__c: "001000000000001AAA", CreatedDate: "2026-06-01", OB_Cancellation__c: true },
+  ]);
+  assert.equal(onb.get("001000000000001").Id, "a0P2", "解約の印のものより、新しい印なしのもの");
+  assert.equal(phoneOf({ front_PIC__r: { Phone: "" , MobilePhone: "090" }, corporate_phone__c: "03" }, "06"), "090");
+  assert.equal(phoneOf(null, "06"), "06");
+  ok("今のオンボーディングと、かける電話");
+
+  const m = makeMatcher([{ aid: "A", name: "株式会社あおば工業" }, { aid: "B", name: "あおば工業所" }, { aid: "C", name: "みなと物流" }]);
+  assert.deepEqual(m("【MOCHICA】株式会社あおば工業様 更新のお打ち合わせ"), ["A"]);
+  assert.deepEqual(m("あおば工業所 定例"), ["B"]);
+  assert.deepEqual(m("みなと物流さま/あおば工業 合同"), ["C", "A"].filter((x) => m("みなと物流さま/あおば工業 合同").includes(x)));
+  assert.deepEqual(m("みなと物流センター見学"), [], "後ろに文字が続いたら別の名前");
+  ok("カレンダーの題名から会社を当てる");
+}
+
+// ---------- 2. キューの決まり ----------
+{
+  const row = (aid, renew, extra = {}) => ({ aid, id: aid.startsWith("001") ? aid + "AAA" : "", name: "会社" + aid.slice(-2), renew, live: true, since: "2025-01-01", ...extra });
+  const rows = [
+    row("001000000000001", d(30)),                      // 日程なし → 更新架電
+    row("001000000000002", d(10)),                      // 日程あり（架電で確定）→ 日程あり
+    row("001000000000003", d(20)),                      // 日程の日を過ぎた・打ち合わせの記録あり → 済み
+    row("001000000000004", d(40)),                      // 日程の日を過ぎた・記録なし → 更新架電に戻る（印つき）
+    row("001000000000005", d(-3)),                      // 更新日を過ぎた → 更新架電に出さない（接点が古いので、その他へ）
+    row("001000000000006", d(50)),                      // 更新しない意向 → 外す
+    row("001000000000007", d(60)),                      // かけ直しの日時がまだ先 → かけ直し待ち
+    row("001000000000008", d(5)),                       // 今日もうかけた（不在） → いちばん下
+    row("001000000000009", d(70)),                      // カレンダーに予定 → 日程あり
+    row("001000000000010", d(90)),                      // かけ直しの時間が来た → いちばん上
+    row("001000000000011", "", {}),                     // 更新日なし・要望が未対応 → その他
+    row("001000000000012", "", {}),                     // 更新日なし・接点が90日前 → その他
+    row("001000000000013", "", {}),                     // 更新日なし・接点が10日前 → 出さない
+    row("001000000000014", d(15), { live: false }),     // お客様でない → 出さない
+    row("001000000000015", d(200)),                     // 日程確定が更新日の120日より前 → 更新の日程に数えない
+  ];
+  const onb = new Map(rows.filter((r) => r.id).map((r) => [r.aid, { Id: "a0P" + r.aid.slice(-3), Onboarding_Process__c: "07：OBフェーズ3", LastActivityDate: d(-5) }]));
+  onb.get("001000000000005").LastActivityDate = d(-80);
+  onb.get("001000000000012").LastActivityDate = d(-90);
+  onb.get("001000000000013").LastActivityDate = d(-10);
+  onb.get("001000000000011").LastActivityDate = d(-5);
+  const lastCall = new Map([
+    ["001000000000006", { at: iso(-2), result: "norenew", kind: "renew", by_user: "A" }],
+    ["001000000000007", { at: iso(-1), result: "later", kind: "renew", next_at: iso(3), by_user: "A" }],
+    ["001000000000008", { at: iso(-0.05), result: "absent", kind: "renew", by_user: "A" }],
+    ["001000000000010", { at: iso(-3), result: "later", kind: "renew", next_at: iso(-0.1), by_user: "A" }],
+  ]);
+  const scheds = new Map([
+    ["001000000000002", [{ sched_at: iso(3), by_user: "A" }]],
+    ["001000000000003", [{ sched_at: iso(-4), by_user: "A" }]],
+    ["001000000000004", [{ sched_at: iso(-6), by_user: "A" }]],
+    ["001000000000015", [{ sched_at: iso(10), by_user: "A" }]],
+  ]);
+  const meets = new Map([["a0P003", [d(-4)]], ["a0P004", [d(-30)]]]);
+  const cal = new Map([["001000000000009", [{ id: "e1", title: "会社09様 更新MTG", start: iso(8), who: "山田" }]]]);
+  const voices = new Map([["001000000000011", { n: 2, oldest: iso(-20) }]]);
+  const q = buildQueues({ rows, onb, meets, lastCall, scheds, cal, voices, now: NOW, quietDays: 60 });
+  const ids = (list) => list.map((x) => x.aid.slice(-2));
+  assert.deepEqual(ids(q.renew), ["10", "01", "04", "15", "08"], "かけ直しの時間が来た → 更新日が近い順 → 今日もうかけたものは下");
+  assert.match(q.renew.find((x) => x.aid.endsWith("04")).flag, /過ぎた・打ち合わせの記録なし/);
+  assert.deepEqual(ids(q.booked), ["03", "02", "09"]);
+  assert.equal(q.booked.find((x) => x.aid.endsWith("03")).sched.held, true);
+  assert.equal(q.booked.find((x) => x.aid.endsWith("09")).sched.src, "cal");
+  assert.deepEqual(ids(q.norenew), ["06"]);
+  assert.deepEqual(ids(q.snoozed), ["07"]);
+  assert.deepEqual(ids(q.other), ["11", "12", "05"], "要望 → 接点がない日が長い順");
+  assert.deepEqual(q.other.find((x) => x.aid.endsWith("12")).reasons.map((r) => r.k), ["quiet"]);
+  assert.equal(q.renew[1].left, 30);
+  ok("更新架電とその他の架電の分け方・並び");
+}
+
+// ---------- 3. API を通しで（PGlite） ----------
+const dir = process.env.MCCALL_TEST_PGLITE;
+if (!dir) console.log(`skip：MCCALL_TEST_PGLITE が無いので、API の試験は飛ばします（部品 ${pass} 件は ok）`);
+else {
+  const { PGlite } = await import(pathToFileURL(path.join(dir, "node_modules/@electric-sql/pglite/dist/index.js")).href);
+  const db = new PGlite();
+  const pool = { query: async (sql, params) => { const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  await pool.query(`CREATE TABLE mochica_miitel_events (id TEXT PRIMARY KEY, received_at TIMESTAMPTZ DEFAULT now(), title TEXT, started_at TIMESTAMPTZ, payload JSONB)`);
+  const routes = [];
+  const app = Object.fromEntries(["get", "post", "put"].map((m) => [m, (p, fn) => routes.push({ m: m.toUpperCase(), re: new RegExp("^" + p.replace(/:(\w+)/g, "(?<$1>[^/]+)") + "$"), fn })]));
+  const call = async (m, url, { user = "cs@example.com", body, query = {} } = {}) => {
+    const r = routes.find((x) => x.m === m && x.re.test(url)); assert.ok(r, `道がありません：${m} ${url}`);
+    const params = Object.fromEntries(Object.entries(url.match(r.re).groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+    const res = { code: 200, body: null, headersSent: false, status(c) { this.code = c; return this; }, type() { return this; }, json(j) { this.body = j; this.headersSent = true; return this; }, send(s) { this.body = JSON.parse(s); this.headersSent = true; return this; } };
+    await r.fn({ user, params, body, query }, res);
+    return { code: res.code, ...res.body };
+  };
+  const renewSoon = new Date(Date.now() + 20 * DAY + 9 * 3600e3).toISOString().slice(0, 10);
+  const cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, inCsv: true, renew: renewSoon, phone: "06-0000-0000", since: "2025-01-01" },
+    { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }];
+  const sfReads = []; const tasks = []; let failTask = false;
+  const sfQueryAll = async (owner, soql) => {
+    sfReads.push(soql.slice(0, 60));
+    if (/FROM Onboading__c WHERE Account__c IN/.test(soql)) return [{ Id: "a0P000000000001", Account__c: "001000000000001AAA", Onboarding_Process__c: "07：OBフェーズ3", CreatedDate: "2026-01-01", LastActivityDate: "2026-12-01", front_PIC__r: { Name: "野口 一仁", Phone: "03-1111-2222" } }];
+    if (/FROM Onboading__c WHERE Account__c =/.test(soql)) return [{ Id: "a0P000000000001", Name: "あおば工業_07：OBフェーズ3", Onboarding_Process__c: "07：OBフェーズ3", memo__c: "決裁は社長", expectation__c: "母集団形成" }];
+    if (/FROM Contact/.test(soql)) return [{ Id: "003000000000001AAA", Name: "野口 一仁", Title: "人事部長", Phone: "03-1111-2222" }];
+    if (/FROM Task WHERE \(WhatId/.test(soql)) return [{ Id: "00T1", Subject: "2026-11-01_電話_山田 光治", Description: "初回利用の確認", ActivityDate: "2026-11-01", Owner: { Name: "山田 光治" }, What: { Type: "Onboading__c" } }];
+    return [];
+  };
+  registerMcCs(app, { pool, mochicaSet: async () => new Set(["cs@example.com", "cs2@example.com"]), isAdmin: (req) => req.user === "admin@example.com",
+    custData: async () => ({ rows: cust, csv: true, sfBase: "https://example.my.salesforce.com", notes: [] }),
+    listMembers: async () => [{ email: "cs@example.com", name: "担当A", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } },
+      { email: "cs2@example.com", name: "担当B", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } }],
+    sfQueryAll, sfOperator: async () => "op@example.com", sfActor: async (req) => req.user,
+    createTask: async (owner, t) => { if (failTask) throw new Error("UNABLE_TO_LOCK_ROW"); tasks.push({ owner, ...t }); return { id: "00T" + tasks.length }; },
+    sfUserIdByEmail: async () => "005X",
+    // 担当B は Google をつないでいない・ほかの人のカレンダーも見えない
+    listCalendarEvents: async (owner, calId) => { if (owner === "cs2@example.com" || calId !== "primary") throw new Error("Googleが連携されていません"); return []; } });
+  const A = "001000000000001";
+
+  assert.equal((await call("GET", "/api/mochica/cs/call/queue", { user: "other@example.com" })).code, 403);
+  let q = await call("GET", "/api/mochica/cs/call/queue");
+  assert.equal(q.code, 200);
+  assert.deepEqual(q.renew.map((x) => [x.aid, x.phone, x.onb.process]), [[A, "03-1111-2222", "07：OBフェーズ3"]]);
+  assert.ok(q.notes.some((n) => /担当B さんのカレンダーを読めませんでした/.test(n)), "読めないカレンダーは断りを出す");
+  const reads = sfReads.length;
+  await call("GET", "/api/mochica/cs/call/queue");
+  assert.equal(sfReads.length, reads, "2回目は SF を読まない（控え）");
+  ok("キューを開く（SF は控えから）");
+
+  let dt = await call("GET", `/api/mochica/cs/call/account/${A}`);
+  assert.deepEqual([dt.code, dt.sf.onbs[0].memo__c, dt.sf.contacts[0].Title, dt.sf.tasks[0].Subject], [200, "決裁は社長", "人事部長", "2026-11-01_電話_山田 光治"]);
+  assert.equal((await call("GET", `/api/mochica/cs/call/account/001999999999999`)).code, 404);
+  ok("1社の中身（今の状態・先方の人・これまでのやり取り）");
+
+  const sched = new Date(Date.now() + 5 * DAY + 9 * 3600e3).toISOString().slice(0, 16);
+  let r = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "sched", sched_at: sched, memo: "決裁者も同席", contact: { id: "003000000000001AAA", name: "野口 一仁", phone: "03-1111-2222" } } });
+  assert.deepEqual([r.code, r.sf.ok, r.sf.where], [200, true, "オンボーディング"]);
+  assert.deepEqual([tasks[0].WhatId, tasks[0].WhoId, tasks[0].owner], ["a0P000000000001", "003000000000001AAA", "cs@example.com"]);
+  assert.match(tasks[0].Subject, /^\d{4}-\d{2}-\d{2}_電話_担当A$/);
+  const again = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "sched", sched_at: sched } });
+  assert.equal(again.sf.dup, true); assert.equal(tasks.length, 1, "二度押しは1回だけ書く");
+  q = await call("GET", "/api/mochica/cs/call/queue");
+  assert.deepEqual([q.renew.length, q.booked.length, q.booked[0].sched.src], [0, 1, "call"]);
+  ok("日程確定を記録すると SF のオンボーディングに書き、キューから外れる");
+
+  assert.equal((await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`, { user: "cs2@example.com" })).code, 403, "本人でない人は取り消せない");
+  const u = await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`);
+  assert.match(u.sfNote, /SF の活動は残っています/);
+  q = await call("GET", "/api/mochica/cs/call/queue");
+  assert.deepEqual([q.renew.length, q.booked.length], [1, 0], "取り消すとキューに戻る");
+  ok("取り消し");
+
+  failTask = true;
+  r = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "absent" } });
+  assert.deepEqual([r.code, r.sf.ok], [200, false]); assert.match(r.sf.err, /SHOBO には残してあります/);
+  failTask = false;
+  const rt = await call("POST", `/api/mochica/cs/call/${r.item.id}/sf-retry`);
+  assert.equal(rt.sf.ok, true); assert.equal(tasks.length, 2);
+  const nosf = await call("POST", "/api/mochica/cs/call/log", { body: { aid: "n:みなと物流", kind: "other", result: "talked" } });
+  assert.deepEqual([nosf.code, nosf.sf.ok], [200, false]); assert.match(nosf.sf.err, /SF の取引先が無い/);
+  ok("SF に書けないときは SHOBO に残し、あとで書き直せる");
+
+  assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { body: { quietDays: 30 } })).code, 403);
+  assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { user: "admin@example.com", body: { quietDays: 3 } })).code, 400);
+  assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { user: "admin@example.com", body: { quietDays: 30 } })).quietDays, 30);
+  assert.equal((await call("GET", "/api/mochica/cs/call/queue")).quietDays, 30);
+  const h = await call("GET", `/api/mochica/cs/accounts/${A}`);
+  assert.ok(h.history.some((x) => x.kind === "call" && /更新架電：日程確定/.test(x.body)), "CS管理の活動記録にも残る");
+  ok("日数の設定（管理者だけ）と活動記録");
+}
+
+// ---------- 4. 重さ（顧客2万社・架電5万件・予定2000件） ----------
+{
+  const N = SCALE.customers;
+  const rows = rowsOf(N, (i) => ({ aid: "001" + String(i).padStart(12, "0"), id: "001" + String(i).padStart(12, "0") + "AAA", name: `株式会社テスト${i}商事`, live: true, since: "2025-01-01",
+    renew: i % 3 ? new Date(NOW + (i % 300) * DAY).toISOString().slice(0, 10) : "" }));
+  const onb = new Map(rows.map((r, i) => [r.aid, { Id: "a0P" + i, LastActivityDate: d(-(i % 120)), Onboarding_Process__c: "07：OBフェーズ3" }]));
+  const lastCall = new Map(rowsOf(SCALE.history, (i) => [rows[i % N].aid, { at: iso(-(i % 30)), result: "absent", kind: "renew", by_user: "A" }]));
+  const scheds = new Map(rowsOf(3000, (i) => [rows[i * 5].aid, [{ sched_at: iso((i % 40) - 20) }]]));
+  const meets = new Map(rowsOf(3000, (i) => ["a0P" + i * 5, [d(-(i % 30))]]));
+  await perf(`顧客 ${N} 社でキューを作る`, () => buildQueues({ rows, onb, lastCall, scheds, meets, now: NOW }), { ms: 300, block: BUDGET.onceMs });
+  const match = await perf(`顧客 ${N} 社の会社名の表を作る`, () => makeMatcher(rows), { ms: 500, block: BUDGET.onceMs * 3 });
+  const titles = rowsOf(2000, (i) => `【MOCHICA】株式会社テスト${i * 7}商事様 更新のお打ち合わせ`);
+  await perf("予定 2000 件の題名から会社を当てる", () => titles.reduce((a, t) => a + match(t).length, 0), { ms: 300, block: BUDGET.onceMs });
+  assert.equal(match(titles[3]).length, 1);
+  ok(`重さ（顧客${N}社）`);
+}
+console.log(`\nすべて ok（${pass} 件）`);

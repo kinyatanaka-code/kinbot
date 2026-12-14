@@ -174,7 +174,48 @@
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#12303A;color:#fff;border-radius:11px;padding:9px 16px;font-size:12.5px;z-index:80;max-width:min(560px,90vw);box-shadow:0 10px 30px -10px rgba(0,0,0,.5);}
   .toast.bad{background:var(--bad);}
 
+  /* 架電（2026-12-14）：左にかける順の一覧、右にその会社の今の状態・先方の人・記録・これまでのやり取り */
+  .cl{display:grid;grid-template-columns:minmax(0,330px) minmax(0,1fr);gap:14px;align-items:start;}
+  .cl-q{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 170px);overflow-y:auto;padding-right:2px;position:sticky;top:12px;}
+  .cl-i{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:11px;padding:8px 10px;text-align:left;display:flex;flex-direction:column;gap:3px;}
+  .cl-i:hover{border-color:var(--acc);}
+  .cl-i.on{border-color:var(--acc);border-left-color:var(--acc);background:#F3FBFB;box-shadow:0 0 0 2px var(--acc-s);}
+  .cl-i.hot{border-left-color:var(--bad);}.cl-i.mid{border-left-color:var(--warn);}
+  .cl-i .nm{font-weight:700;overflow-wrap:anywhere;display:flex;gap:6px;align-items:baseline;}
+  .cl-i .nm small{margin-left:auto;font-weight:400;color:var(--mut);white-space:nowrap;}
+  .cl-i .mt{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11px;color:var(--mut);}
+  .cl-p{display:flex;flex-direction:column;gap:12px;min-width:0;}
+  .cl-h{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 15px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .cl-h h2{margin:0;font-size:18px;overflow-wrap:anywhere;flex:1 1 auto;}
+  .cl-days{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-width:64px;height:52px;border-radius:12px;background:var(--acc-s);color:var(--acc-d);line-height:1.15;}
+  .cl-days b{font-size:20px;font-variant-numeric:tabular-nums;}.cl-days span{font-size:10.5px;}
+  .cl-days.hot{background:#FCE4E1;color:#A5372E;}.cl-days.mid{background:#FFF1D6;color:#8A5A00;}
+  .g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;}
+  .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;font-size:12.5px;margin:0;}
+  .kv dt{color:var(--mut);white-space:nowrap;}.kv dd{margin:0;overflow-wrap:anywhere;}
+  .txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;max-height:9.5em;overflow:auto;}
+  .ppl{display:flex;flex-direction:column;gap:6px;}
+  .ppl .row{border-top:0;padding:4px 0;}
+  .tel{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:99px;background:var(--ok);color:#fff;text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap;}
+  .tel:hover{background:#13694E;}
+  .tel svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .rs{display:flex;flex-wrap:wrap;gap:6px;}
+  .rs button{border:1px solid var(--line);background:var(--card);border-radius:99px;height:30px;padding:0 12px;font-size:12px;color:var(--ink);}
+  .rs button:hover{border-color:var(--acc);}
+  .rs button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;}
+  .rs button[data-v="sched"].on{background:var(--ok);border-color:var(--ok);}
+  .rs button[data-v="norenew"].on{background:var(--bad);border-color:var(--bad);}
+  .tl{display:flex;flex-direction:column;}
+  .tl-i{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);}
+  .tl-i:first-child{border-top:0;}
+  .tl-i .w{font-size:11px;color:var(--mut);line-height:1.4;}
+  .tl-i .w b{display:block;color:var(--ink);font-size:12px;}
+  .tl-i .b{min-width:0;}
+  .tl-i .b .hd{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-weight:700;}
+
   @media (max-width:860px){
+    .cl{grid-template-columns:minmax(0,1fr);}
+    .cl-q{position:static;max-height:none;}
     .cs-app{grid-template-columns:minmax(0,1fr);}
     .cs-side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:8px 10px;}
     .cs-brand{padding:2px 8px;}.cs-gl{display:none;}.cs-foot{margin:0 0 0 auto;border:0;padding:0;flex-direction:row;align-items:center;}
@@ -194,6 +235,8 @@
     <a class="cs-nav" data-v="users" href="#users"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><circle cx="17" cy="10" r="2.4"/><path d="M16.2 14.6c2.2.1 3.8 1.5 4.3 4"/></svg><span>ユーザー</span></a>
     <div class="cs-gl">更新</div>
     <a class="cs-nav" data-v="renew" href="#renew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1"/><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6"/><path d="M6.2 20.4v-3.6h3.6"/></svg><span>更新管理</span></a>
+    <div class="cs-gl">架電</div>
+    <a class="cs-nav" data-v="call" href="#call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 4.5h2.6l1.4 3.6-1.8 1.2a10 10 0 0 0 5.9 5.9l1.2-1.8 3.6 1.4v2.6a2 2 0 0 1-2.1 2A14.5 14.5 0 0 1 4.6 6.6a2 2 0 0 1 2-2.1z"/></svg><span>更新架電・フォロー</span><span class="n" id="csNavCall" hidden></span></a>
     <div class="cs-gl">声</div>
     <a class="cs-nav" data-v="voice" href="#voice"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 18 16h-7l-4 3v-3H6a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 6 6z"/></svg><span>要望・問い合わせ</span><span class="n" id="csNavVoice" hidden></span></a>
     <div class="cs-gl">取り込み</div>
@@ -215,6 +258,6 @@
 </div>
 <div id="csModal" class="modal" hidden></div>
 <div id="csToast" class="toast" hidden role="status"></div>
-<script src="/mccs.js?v=20261214sheet"></script>
+<script src="/mccs.js?v=20261214cscall2"></script>
 </body>
 </html>

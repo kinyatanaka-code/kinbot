@@ -8,6 +8,7 @@
 //   既定では止めてある（MCCS_VOICE_AI=1 で動く）。AI を呼ぶ回数が増えるので、動かす前に田中さんの許可をもらう決まり。
 import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
 import { custData, custId15, likeWords, custCsvAccounts } from "./mccust.js";
+import { registerMcCsCall } from "./mccscall.js";
 
 export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
 export const RANKS = ["S", "A", "B", "C"];
@@ -272,8 +273,8 @@ export function meetingText(payload) {
 // 会議の題名が、その会社のものか。会社名が題名に「ひとかたまり」で入っているときだけ当たりにする
 //   （含むだけで当てると「あおば工業」が「あおば工業所」の会議にも当たり、別の会社の話を AI に読ませてしまう）。
 //   前後が文字（漢字・かな・英数字）で続いていたら別の名前とみなす。後ろの「様」「さま」「御中」は続きに数えない
-const HOJIN = /株式会社|（株）|\(株\)|㈱|有限会社|（有）|\(有\)|合同会社|合資会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|社会福祉法人|医療法人社団|医療法人|学校法人/g;
-const WORD_CH = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}A-Za-z0-9ー]/u;
+export const HOJIN = /株式会社|（株）|\(株\)|㈱|有限会社|（有）|\(有\)|合同会社|合資会社|一般社団法人|公益社団法人|一般財団法人|公益財団法人|社会福祉法人|医療法人社団|医療法人|学校法人/g;
+export const WORD_CH = /[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}A-Za-z0-9ー]/u;
 export function titleHasCompany(title, name) {
   const t = String(title || "").normalize("NFKC").replace(HOJIN, " ");
   for (const w of likeWords(name).map((x) => x.normalize("NFKC"))) {
@@ -632,4 +633,16 @@ export function registerMcCs(app, deps = {}) {
     console.log(`[mccs] CSV の取り込み：${plan.hit.length} 社（当たらなかった ${plan.miss.length} 行）`);
     res.json({ ...out, applied: true });
   }));
+
+  // ---- 架電（更新架電・その他の架電）。中身は server/mccscall.js（2026-12-14 福井さん）----
+  //   会社の一覧は CS管理と同じもの（顧客リスト＋CS が入れた担当）を使う。JSON にはせず、行のまま渡す
+  async function csRows(req) {
+    const data = await loadCust(req);
+    if (!data) throw new Error("顧客リストを読めませんでした");
+    const a = await P().query(ACCT_SEL);
+    return { rows: csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(), new Map(), !!data.csv), sfBase: data.sfBase || "" };
+  }
+  registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
+    sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
+    createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents });
 }

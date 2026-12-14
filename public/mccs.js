@@ -5,13 +5,15 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ls = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", renew: "更新管理", users: "ユーザー", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
+  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", renew: "更新管理", call: "更新架電・フォロー", users: "ユーザー", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
   const STATE = { active: ["契約中", "ok"], cancel: ["キャンセル", "bad"], churn: ["解約", "bad"], overdue: ["更新日を過ぎた", "warn"], none: ["動きなし", "grey"], csv: ["CSV のみ", "grey"] };
   const NONE = "__none";
   const S = { data: null, by: new Map(), me: { name: "", admin: false }, view: "home", tasks: null, voices: null, loading: false,
     q: "", live: ls.get("mccs_live") !== "0", owner: "", phase: "", sort: ls.get("mccs_sort") || "name", shown: 200,
     mine: false, phOwner: "", phEdit: false, vStatus: "open", vKind: "", vq: "", imp: null, d: null,
-    rnOwner: "", rnView: ls.get("mccs_rnview") || "tbl", rnFy: 0, rnMon: "", rnK: "", rnJ: "", rnSt: "", rnQ: "", rnSort: "end", rnDir: 1, users: null, uq: "" };
+    rnOwner: "", rnView: ls.get("mccs_rnview") || "tbl", rnFy: 0, rnMon: "", rnK: "", rnJ: "", rnSt: "", rnQ: "", rnSort: "end", rnDir: 1, users: null, uq: "",
+    // 架電：cq＝キュー・cqTab＝いま見ている箱・cd＝選んだ会社の中身・cf＝記録の途中（結果・相手）
+    cq: null, cqTab: "renew", cqMine: ls.get("mccs_cq_mine") === "1", cqQ: "", cSel: "", cd: null, cf: { result: "", contact: null } };
 
   const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const today = () => ymdOf(new Date());
@@ -71,7 +73,7 @@
   }
   function draw() {
     if (!S.data) return;
-    ({ home: drawHome, list: drawList, phase: drawPhase, renew: drawRenew, users: drawUsers, voice: drawVoice, import: drawImport })[S.view]();
+    ({ home: drawHome, list: drawList, phase: drawPhase, renew: drawRenew, call: drawCall, users: drawUsers, voice: drawVoice, import: drawImport })[S.view]();
   }
 
   // ---------- ホーム ----------
@@ -516,7 +518,7 @@
         ${d.tasks.length ? d.tasks.map((x) => `<div class="row" style="${x.status === "done" ? "opacity:.55" : ""}"><button type="button" class="chk ${x.status === "done" ? "on" : ""}" data-act="${x.status === "done" ? "task-open" : "task-done"}" data-id="${x.id}" title="${x.status === "done" ? "未完了に戻す" : "完了にする"}" aria-label="${x.status === "done" ? "未完了に戻す" : "完了にする"}">${x.status === "done" ? CHECK : ""}</button>
           <span class="g">${esc(x.title)}</span><small>${esc(x.assignee)}</small>${x.status === "done" ? `<small>${dt(x.done_at)} 完了</small>` : dueChip(x.due)}</div>`).join("") : `<p class="empty">タスクはまだありません。</p>`}`;
     } else if (S.d.tab === "hist") {
-      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" };
+      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み", call: "架電" };
       el.innerHTML = `<div class="f"><textarea class="in" id="csHBody" rows="3" maxlength="2000" placeholder="電話や打ち合わせで話したことを残す" aria-label="活動の記録"></textarea></div><div class="bar"><button type="button" class="btn pri" data-act="h-add">記録する</button></div>
         ${d.history.length ? d.history.map((h) => `<div class="row" style="align-items:flex-start"><span class="chip ${h.kind === "memo" ? "" : "grey"}">${KIND[h.kind] || "記録"}</span><span class="g hist">${esc(h.body)}</span><small style="white-space:nowrap">${esc(h.by_user)}<br>${dt(h.at)}</small></div>`).join("") : `<p class="empty">記録はまだありません。</p>`}`;
     } else {
@@ -554,6 +556,189 @@
     });
   }
 
+  // ---------- 架電（更新架電・その他の架電）（2026-12-14 福井さん） ----------
+  //   左＝かける順の一覧（サーバーが決める：更新日が近い順で、日程が決まっていない会社）。右＝その会社の今の状態・先方の人・記録・これまでのやり取り。
+  //   読むのは開いたとき・記録したとき・「読み直す」を押したときだけ（決まった間隔では読まない）
+  const CTABS = [["renew", "更新架電"], ["other", "その他の架電"], ["booked", "日程あり"], ["snoozed", "かけ直し待ち"], ["norenew", "更新しない意向"]];
+  const CTAB_NOTE = {
+    renew: "更新日が近い順です。日程が決まった会社（架電で「日程確定」を記録した・CS のカレンダーに会社名の入った予定がある）は「日程あり」へ移ります。",
+    other: "要望・問い合わせが未対応の会社と、しばらく接点がない会社です。更新架電に入っている会社は、ここには出しません。",
+    booked: "更新の日程が決まっている会社です。日程の日を過ぎて、SF に打ち合わせの記録（「日付_商談_名前」）が無ければ、更新架電に戻ります。",
+    snoozed: "「かけ直す」で決めた日時が来ると、一覧のいちばん上に戻ります。",
+    norenew: "架電で「更新しない意向」を記録した会社です。更新架電の一覧からは外しています。",
+  };
+  const kindOf = (tab, it) => (tab === "other" ? "other" : tab === "snoozed" ? (it && it.kind) || "renew" : "renew");
+  const nm = (s) => String(s || "").replace(/[\s　]/g, "");
+  const digits = (p) => String(p || "").replace(/[^\d+]/g, "");
+  const TEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 4.5h2.6l1.4 3.6-1.8 1.2a10 10 0 0 0 5.9 5.9l1.2-1.8 3.6 1.4v2.6a2 2 0 0 1-2.1 2A14.5 14.5 0 0 1 4.6 6.6a2 2 0 0 1 2-2.1z"/></svg>';
+  const telBtn = (phone, label, c) => (digits(phone) ? `<a class="tel" href="zoomphonecall://${esc(digits(phone))}" data-act="c-dial" data-cid="${esc(c.id || "")}" data-cname="${esc(c.name || "")}" data-cphone="${esc(phone)}" title="Zoom Phone でかける">${TEL}${esc(label || phone)}</a>` : "");
+  const dshort = (s) => { if (!s) return ""; const d = new Date(s); return Number.isNaN(+d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; };
+  const left = (n) => (n == null ? "" : n === 0 ? "今日" : `あと${n}日`);
+  const heat = (n) => (n == null ? "" : n <= 30 ? "hot" : n <= 60 ? "mid" : "");
+
+  async function loadQueue(fresh) {
+    try {
+      S.cq = await api("GET", "/api/mochica/cs/call/queue" + (fresh ? "?fresh=1" : ""));
+      const nav = $("csNavCall"); nav.hidden = !S.cq.renew.length; nav.textContent = S.cq.renew.length;
+    } catch (e) { if (!S.cq) { if (S.view === "call") $("csView").innerHTML = `<p class="empty">架電の一覧を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`; return; } toast("読み直せませんでした：" + e.message, true); }
+    if (S.view === "call") drawCall();
+  }
+  function cqList() {
+    const q = S.cqQ.trim().toLowerCase(), me = nm(S.me.name);
+    return (S.cq[S.cqTab] || []).filter((x) => (!S.cqMine || (me && nm(x.owner) === me)) && (!q || x.name.toLowerCase().includes(q)));
+  }
+  function drawCall() {
+    if (!S.cq) { $("csView").innerHTML = `<p class="empty">架電の一覧を作っています…（はじめは SF とカレンダーを読むので少しかかります）</p>`; loadQueue(); return; }
+    const c = S.cq;
+    $("csView").innerHTML = `
+      <div class="bar"><span class="seg">${CTABS.map(([k, l]) => `<button type="button" class="${S.cqTab === k ? "on" : ""}" data-act="c-tab" data-v="${k}">${l} ${(c[k] || []).length}</button>`).join("")}</span>
+        <span class="seg"><button type="button" class="${S.cqMine ? "" : "on"}" data-act="c-mine" data-v="0">全員</button><button type="button" class="${S.cqMine ? "on" : ""}" data-act="c-mine" data-v="1">自分の担当</button></span>
+        <input class="in q" id="csCQ" type="search" placeholder="会社名でさがす" value="${esc(S.cqQ)}" aria-label="会社名でさがす" />
+        ${S.cqTab === "other" && c.admin ? `<label class="cnt">接点なしの日数 <input class="in" id="csQuiet" type="number" min="7" max="365" value="${c.quietDays}" style="width:72px" /></label><button type="button" class="btn sm" data-act="c-quiet">変える</button>` : ""}</div>
+      ${(c.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}
+      <p class="cnt">${esc(CTAB_NOTE[S.cqTab])}${c.calAt ? `（カレンダー ${dt(c.calAt)}・SF ${dt(c.sfAt)} に読んだもの）` : ""}</p>
+      <div class="cl"><div class="cl-q" id="csCQList"></div><div class="cl-p" id="csCP"></div></div>`;
+    drawQueueList(); drawCallPanel();
+  }
+  function drawQueueList() {
+    const el = $("csCQList"); if (!el) return;
+    const list = cqList(); const RS = S.cq.results;
+    el.innerHTML = list.length ? list.slice(0, 300).map((x) => {
+      const chips = [];
+      if (x.recallDue) chips.push('<span class="chip bad">かけ直しの時間</span>');
+      if (x.flag) chips.push(`<span class="chip warn">${esc(x.flag)}</span>`);
+      (x.reasons || []).forEach((r) => chips.push(`<span class="chip ${r.k === "voice" ? "warn" : "grey"}">${esc(r.label)}</span>`));
+      if (x.sched) chips.push(`<span class="chip ok">${x.sched.held ? "実施済み " : ""}${dt(x.sched.at)}${x.sched.src === "cal" ? "（カレンダー）" : ""}</span>`);
+      if (x.nextAt) chips.push(`<span class="chip">${dt(x.nextAt)} にかけ直す</span>`);
+      if (x.onb && x.onb.process) chips.push(`<span class="chip grey">${esc(x.onb.process)}</span>`);
+      if (x.calledToday) chips.push('<span class="chip grey">今日かけた</span>');
+      return `<button type="button" class="cl-i ${S.cqTab === "renew" ? heat(x.left) : ""} ${x.aid === S.cSel ? "on" : ""}" data-act="c-pick" data-aid="${esc(x.aid)}">
+        <span class="nm">${esc(x.name)}<small>${x.renew ? `更新 ${md(x.renew)}${S.cqTab === "renew" || S.cqTab === "booked" ? `・${left(x.left)}` : ""}` : ""}</small></span>
+        <span class="mt">${chips.join("")}</span>
+        <span class="mt">${x.owner ? `<span>${esc(x.owner)}</span>` : ""}${x.last ? `<span>最後：${esc(RS[x.last.result] || x.last.result)} ${dshort(x.last.at)}（${esc(x.last.by)}）</span>` : ""}</span></button>`;
+    }).join("") + (list.length > 300 ? `<p class="cnt">ほか ${list.length - 300} 社（会社名でさがすと出ます）</p>` : "")
+      : `<p class="empty">${S.cqTab === "renew" ? "日程が決まっていない更新の会社はありません。" : "当てはまる会社はありません。"}${S.cqMine ? "「全員」にすると、ほかの人の担当も出ます。" : ""}</p>`;
+  }
+  async function pickCall(aid) {
+    const it = (S.cq[S.cqTab] || []).find((x) => x.aid === aid) || null;
+    S.cSel = aid; S.cKind = kindOf(S.cqTab, it); S.cItem = it; S.cd = null; S.cf = { result: "", contact: null };
+    drawQueueList(); drawCallPanel();
+    try { const d = await api("GET", `/api/mochica/cs/call/account/${encodeURIComponent(aid)}`); if (S.cSel === aid) { S.cd = d; drawCallPanel(); } }
+    catch (e) { if (S.cSel === aid) $("csCP").innerHTML = `<p class="empty">この会社を読めませんでした（${esc(e.message)}）。もう一度選び直してください。</p>`; }
+  }
+  // 右側：その会社の今の状態と、これまでのやり取り
+  function drawCallPanel() {
+    const el = $("csCP"); if (!el) return;
+    if (!S.cSel) { el.innerHTML = `<div class="card"><p class="empty">左の一覧から会社を選ぶと、ここに「今の状態」「先方の人」「これまでのやり取り」が出ます。かけたら、下の「記録する」で結果を残してください（SF のオンボーディングにも活動が残ります）。</p></div>`; return; }
+    const d = S.cd; const it = S.cItem || {};
+    if (!d) { el.innerHTML = `<div class="card"><p class="empty">${esc(it.name || "")} を読んでいます…（SF のオンボーディングと活動を読みます）</p></div>`; return; }
+    const r = d.row, o = d.sf.onbs[0] || null, cs = d.cs || {}, base = S.cq.sfBase;
+    const kv = (list) => { const l = list.filter(([, v]) => v != null && v !== ""); return l.length ? `<dl class="kv">${l.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : `<p class="cnt">SF に入っていません。</p>`; };
+    const txt = (t, v) => (v ? `<section class="card"><div class="card-t">${esc(t)}</div><div class="txt">${esc(v)}</div></section>` : "");
+    const n = (v) => (v == null || v === "" ? "" : String(v));
+    const csName = o ? ((o.after_onboarding_CS__r || {}).Name || (o.CS_representative__r || {}).Name || "") : "";
+    // 先方の人：窓口（フロント担当）を先に、そのあと取引先責任者。会社の電話も
+    const ppl = []; const seen = new Set();
+    for (const c of d.sf.contacts) { if (seen.has(c.Id)) continue; seen.add(c.Id); ppl.push(c); }
+    const frontId = o && o.front_PIC__c; ppl.sort((a, b) => (b.Id === frontId) - (a.Id === frontId));
+    const cf = S.cf; const keys = (d.resultKeys || {})[S.cKind] || [];
+    // これまでのやり取り：SF の活動・予定、SHOBO の架電と記録、カレンダーの予定をまとめて新しい順に
+    const mineTask = new Set(d.calls.map((x) => x.sf_task_id).filter(Boolean));
+    const tl = [
+      ...d.sf.tasks.filter((t) => !mineTask.has(t.Id)).map((t) => ({ at: t.ActivityDate || t.CreatedDate, who: (t.Owner || {}).Name || "", src: "SF 活動", title: t.Subject || "", body: t.Description || "" })),
+      ...d.sf.events.map((e) => ({ at: e.StartDateTime, who: (e.Owner || {}).Name || "", src: "SF 予定", title: e.Subject || "", body: "" })),
+      ...d.calls.map((x) => ({ at: x.at, who: x.by_user, src: "架電", call: x, title: `${S.cq.kinds[x.kind] || ""}：${S.cq.results[x.result] || x.result}${x.sched_at ? `（${dt(x.sched_at)}）` : ""}`, body: [x.contact && `相手：${x.contact}`, x.next_at && `次にかける：${dt(x.next_at)}`, x.memo].filter(Boolean).join("\n") })),
+      ...d.history.map((h) => ({ at: h.at, who: h.by_user, src: "CS管理", title: { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" }[h.kind] || "記録", body: h.body })),
+      ...d.cal.map((e) => ({ at: e.start, who: e.who, src: "カレンダー", title: e.title, body: "" })),
+    ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const today = ymdOf(new Date());
+    const tlRow = (x) => {
+      const c = x.call; const undone = c && c.undone;
+      const ctl = c && !undone ? `${c.sf_task_id ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">SF に書けていない</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}
+        ${(S.me.admin || nm(c.by_user) === nm(S.me.name)) && ymdOf(new Date(c.at)) === today ? `<button type="button" class="btn sm" data-act="c-undo" data-id="${c.id}">取り消す</button>` : ""}` : undone ? '<span class="chip grey">取り消し済み</span>' : "";
+      return `<div class="tl-i" style="${undone ? "opacity:.5" : ""}"><div class="w"><b>${String(x.at).length > 10 ? dt(x.at) : jd(x.at)}</b>${esc(x.who)}</div>
+        <div class="b"><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
+    };
+    const exp = n(o && o.expectation__c).replace(/;/g, "・");
+    el.innerHTML = `
+      <div class="cl-h">
+        ${r.renew ? `<span class="cl-days ${heat(it.left)}"><b>${it.left == null ? "—" : it.left}</b><span>更新まで（日）</span></span>` : ""}
+        <h2>${esc(d.name)}</h2>
+        ${r.renew ? `<span class="chip">更新 ${jd(r.renew)}${r.renewStage ? `・${esc(r.renewStage)}` : ""}</span>` : ""}
+        ${o ? `<span class="chip grey">${esc(o.Onboarding_Process__c || "オンボーディング")}</span>` : '<span class="chip warn">オンボーディングなし（活動は取引先に残します）</span>'}
+        ${o && o.healthscore__c ? `<span class="chip ok">ヘルススコア ${esc(o.healthscore__c)}</span>` : ""}
+        ${it.sched ? `<span class="chip ok">日程 ${dt(it.sched.at)}</span>` : ""}
+        ${r.id && base ? `<a class="btn sm" href="${esc(base)}/${esc(r.id)}" target="_blank" rel="noopener">取引先</a>` : ""}${o && base ? `<a class="btn sm" href="${esc(base)}/${esc(o.Id)}" target="_blank" rel="noopener">オンボーディング</a>` : ""}
+        <button type="button" class="btn sm" data-act="open" data-aid="${esc(d.aid)}">CS管理の詳細</button>
+      </div>
+      ${d.sf.err ? `<p class="note">SF を読めませんでした（${esc(d.sf.err)}）。SHOBO にある分だけ出しています。</p>` : ""}
+      <div class="g3">
+        <section class="card"><div class="card-t">契約</div>${kv([["プラン", n(o && (o.MOCHICA_plan__c || o.Plan__c))], ["課金開始", jd(o && o.fix_billing_start_date__c)], ["有料稼働", o && (o.Paid_operation_start_2__c || o.Paid_operation_end2__c) ? `${jd(o.Paid_operation_start_2__c)}〜${jd(o.Paid_operation_end2__c)}` : ""],
+          ["取引開始", jd(r.since)], ["直近の受注", r.won ? `${jd(r.won)}${r.wonType ? `（${r.wonType}）` : ""}` : ""], ["営業担当", n(o && (o.winopp_owner__c || o.RIsalesname__c)) || r.sfOwner]])}</section>
+        <section class="card"><div class="card-t">採用の状況<small>SF のオンボーディング</small></div>${kv([["目標採用人数", n(o && o.hiring_target2__c)], ["エントリー数", n(o && o.WEB_entry_num__c)], ["内定出し", n(o && o.num_job_offers_made__c)], ["内定承諾", n(o && o.num_offer_acceptances__c)], ["総接触数", n(o && o.total_num_contacts2__c)], ["採用手法", n(o && o.Recruitment_method__c)]])}</section>
+        <section class="card"><div class="card-t">関係</div>${kv([["CS担当", cs.cs_owner || csName], ["確度", cs.rank], ["フェーズ", cs.phase], ["期待すること", exp], ["新しい目標", n(o && o.new_goal__c)], ["最終フォロー", jd(o && o.Last_follow_date__c)], ["決算月", jd(o && o.Closing_month__c)], ["予算検討月", jd(o && o.Budget_month__c)], ["検討月", n(o && o.Field27__c)], ["予算決定時期", n(o && o.Field28__c)]])}</section>
+      </div>
+      <div class="g2">${txt("CS への引き継ぎ（営業から）", o && o.memo__c)}${txt("申し送り事項", o && o.message_sending__c)}${txt("顧客へのヒアリング内容", o && o.hearing_memo__c)}${txt("次のステップ", o && o.nextaction__c)}
+      ${txt("初回利用時の課題", o && o.used_memo__c)}${[1, 2, 3, 4].map((i) => txt(`OBフェーズ${i}での状況`, o && o[`ob${i}_memo__c`])).join("")}${txt("CS管理のメモ", cs.memo)}</div>
+      <section class="card"><div class="card-t">先方の人<small>押すと Zoom Phone でかかります</small></div><div class="ppl">
+        ${ppl.length ? ppl.map((c) => `<div class="row"><span class="g"><b>${esc(c.Name)}</b>${c.Id === frontId ? ' <span class="chip">窓口</span>' : ""} <small>${esc([c.Department, c.Title].filter(Boolean).join("・"))}</small>${c.Email ? ` <small>${esc(c.Email)}</small>` : ""}</span>
+          ${telBtn(c.Phone, c.Phone, { id: c.Id, name: c.Name })}${telBtn(c.MobilePhone, c.MobilePhone, { id: c.Id, name: c.Name })}</div>`).join("") : '<p class="cnt">SF に取引先責任者がいません。</p>'}
+        ${r.phone ? `<div class="row"><span class="g"><b>会社の電話</b></span>${telBtn(r.phone, r.phone, { name: "会社の電話" })}</div>` : ""}</div></section>
+      <section class="card" id="csCF"><div class="card-t">記録する<small>${esc(S.cq.kinds[S.cKind])}・SF の${o ? "オンボーディング" : "取引先"}に「日付_電話_名前」で残ります</small></div>
+        <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(S.cq.results[k])}</button>`).join("")}</div>
+        <div class="bar">
+          ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label><input class="in" id="csCSched" type="datetime-local" /></div>` : ""}
+          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" /></div>` : ""}
+          <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}</select></div></div>
+        <textarea class="in" id="csCMemo" rows="3" maxlength="2000" placeholder="話したこと（更新の意向・困りごと・次にやること）"></textarea>
+        <div class="bar"><button type="button" class="btn pri" data-act="c-save" data-v="next">記録して次の会社へ</button><button type="button" class="btn" data-act="c-save">記録する</button><span class="cnt" id="csCDialed">${cf.contact ? `かけた相手：${esc(cf.contact.name || "")} ${esc(cf.contact.phone || "")}` : ""}</span></div></section>
+      <section class="card"><div class="card-t">これまでのやり取り<small>SF の活動・予定、SHOBO の架電と記録、カレンダー</small></div>
+        <div class="tl">${tl.length ? tl.slice(0, S.cTlN || 40).map(tlRow).join("") : '<p class="empty">まだやり取りの記録がありません。</p>'}</div>
+        ${tl.length > (S.cTlN || 40) ? `<button type="button" class="btn sm" data-act="c-more">さらに出す（ほか ${tl.length - (S.cTlN || 40)} 件）</button>` : ""}</section>
+      ${d.voices.length || d.tasks.length ? `<section class="card"><div class="card-t">未対応の要望・タスク</div>
+        ${d.voices.map((v) => `<div class="row"><span class="chip ${v.kind === "要望" ? "" : "warn"}">${esc(v.kind)}</span><span class="g">${esc(v.title)}</span><small>${dshort(v.created_at)}</small></div>`).join("")}
+        ${d.tasks.map((t) => `<div class="row"><span class="chip grey">タスク</span><span class="g">${esc(t.title)}</span><small>${esc(t.assignee)}</small>${dueChip(t.due)}</div>`).join("")}</section>` : ""}
+      ${d.sf.opps.length ? `<section class="card"><div class="card-t">契約の流れ<small>SF の商談</small></div>${d.sf.opps.map((p) => `<div class="row"><span class="g">${esc(p.Name)}</span><span class="chip grey">${esc((p.RecordType || {}).Name || "")}</span><small>${esc(p.StageName)}</small><small>${jd(p.CloseDate)}</small>${p.Amount != null ? `<small>${Number(p.Amount).toLocaleString("ja-JP")}円</small>` : ""}</div>`).join("")}</section>` : ""}`;
+  }
+  async function saveCall(btn, goNext) {
+    const aid = S.cSel; if (!aid) return;
+    const cf = S.cf; if (!cf.result) return toast("架電の結果を選んでください。", true);
+    const d = S.cd; const wid = ($("csCWho") || {}).value || "";
+    const pc = wid ? (d.sf.contacts.find((c) => c.Id === wid) || null) : null;
+    const contact = pc ? { id: pc.Id, name: pc.Name, phone: cf.contact && cf.contact.id === pc.Id ? cf.contact.phone : pc.Phone || pc.MobilePhone || "" } : cf.contact || {};
+    const body = { aid, kind: S.cKind, result: cf.result, sched_at: ($("csCSched") || {}).value || "", next_at: ($("csCNext") || {}).value || "", memo: ($("csCMemo") || {}).value || "", contact };
+    const before = cqList().map((x) => x.aid); const i = before.indexOf(aid);
+    await busy(btn, async () => {
+      const j = await api("POST", "/api/mochica/cs/call/log", body);
+      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）`); else toast(`記録しました。${(j.sf && j.sf.err) || ""}`, !(j.sf && j.sf.dup));
+      await loadQueue();
+      const after = new Set(cqList().map((x) => x.aid));
+      // 次の会社：記録する前の一覧で、いま選んでいた会社の次にあって、まだ一覧に残っている会社
+      const nx = goNext ? before.slice(i + 1).find((a) => after.has(a) && a !== aid) : null;
+      if (nx) return pickCall(nx);
+      S.cd = null; drawCallPanel(); await pickCall(aid);
+    });
+  }
+  async function onCall(a, b, v, ev) {
+    if (a === "c-tab") { S.cqTab = v; return drawCall(); }
+    if (a === "c-mine") { S.cqMine = v === "1"; ls.set("mccs_cq_mine", v); return drawQueueList(); }
+    if (a === "c-pick") return pickCall(b.dataset.aid);
+    if (a === "c-more") { S.cTlN = (S.cTlN || 40) + 60; return drawCallPanel(); }
+    if (a === "c-dial") { S.cf.contact = { id: b.dataset.cid, name: b.dataset.cname, phone: b.dataset.cphone }; const w = $("csCWho"); if (w && b.dataset.cid) w.value = b.dataset.cid; const k = $("csCDialed"); if (k) k.textContent = `かけた相手：${b.dataset.cname} ${b.dataset.cphone}`; return; }   // リンクの動き（Zoom Phone を開く）は止めない
+    if (a === "c-res") {
+      // 書きかけのメモ・日時は残したまま、結果だけ変える
+      const keep = { memo: ($("csCMemo") || {}).value || "", sched: ($("csCSched") || {}).value || "", next: ($("csCNext") || {}).value || "", who: ($("csCWho") || {}).value || "" };
+      S.cf.result = S.cf.result === v ? "" : v; drawCallPanel();
+      if ($("csCMemo")) $("csCMemo").value = keep.memo; if ($("csCSched")) $("csCSched").value = keep.sched; if ($("csCNext")) $("csCNext").value = keep.next; if ($("csCWho") && keep.who) $("csCWho").value = keep.who;
+      const f = $("csCSched") || $("csCNext"); if (f && !f.value) f.focus();
+      return;
+    }
+    if (a === "c-save") return saveCall(b, v === "next");
+    if (a === "c-retry") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/sf-retry`); toast(j.sf && j.sf.ok ? "SF に書きました" : (j.sf && j.sf.err) || "書けませんでした", !(j.sf && j.sf.ok)); await pickCall(S.cSel); });
+    if (a === "c-undo") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/undo`); toast("取り消しました。" + (j.sfNote || "")); await loadQueue(); await pickCall(S.cSel); });
+    if (a === "c-quiet") return busy(b, async () => { await api("PUT", "/api/mochica/cs/call/conf", { quietDays: Number($("csQuiet").value) }); toast("日数を変えました"); await loadQueue(); });
+  }
+
   // ---------- 押す・書く ----------
   document.addEventListener("click", async (ev) => {
     if (ev.target.id === "csModal") return closeDetail();   // ポップアップの外を押したら閉じる
@@ -561,7 +746,8 @@
     // 表の行やカードの中のボタン・リンクを押したときは、行ごと開かない
     if (b.dataset.act === "open" && ev.target.closest("a, button, .chk") && ev.target.closest("a, button, .chk") !== b) return;
     const a = b.dataset.act, v = b.dataset.v;
-    if (a === "reload") return busy(b, () => load());
+    if (a === "reload") return busy(b, () => (S.view === "call" ? Promise.all([load(true), loadQueue(true)]) : load()));
+    if (a.startsWith("c-")) return onCall(a, b, v, ev);
     if (a === "open") return openDetail(b.dataset.aid);
     if (a === "close") return closeDetail();
     if (a === "tab") { S.d.tab = v; return drawDetailTab(); }
@@ -628,6 +814,7 @@
     else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
     else if (ev.target.id === "csUQ") { S.uq = ev.target.value; drawUserRows(); }
     else if (ev.target.id === "csRnQ") { S.rnQ = ev.target.value; const pos = ev.target.selectionStart; drawRenew(); const q = $("csRnQ"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } }
+    else if (ev.target.id === "csCQ") { S.cqQ = ev.target.value; drawQueueList(); }
   });
   document.addEventListener("change", (ev) => {
     const k = ev.target.dataset && ev.target.dataset.chg;
