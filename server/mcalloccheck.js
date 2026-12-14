@@ -5,7 +5,7 @@
 //   「コネクト情報を獲得したリードは入れ替えで外さない」。本番で守られているかを、ブラウザなしで（SHOBO の MCP から）数えられるようにする。
 //   画面の「かけるの状態」（/api/mccall/readiness）は1人ずつ重い数え方をするので、ここでは今日の分の表と行だけを1回ずつ読む。
 //   何も書かない。今日の分が無い人の分を作ったりもしない（mcBalesToday は呼ばない）。
-import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople } from "./db.js";
+import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople, getSettings, saveSettings } from "./db.js";
 import { OwnerName } from "./mcmodel_owner.js";
 import { fairOrd, strideTakeBal, balKey, canonName } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
@@ -43,9 +43,12 @@ export function orderCheck(list) {
 // 書き方違いで2つに分かれた持ち主の名前（DB なし・試験用）。空白・全角半角を除くと同じになる名前を1組にする
 //   2026-12-14：「岩浪大己」と「岩浪 大己」のように、同じ人の今日の分が2つ作られていた
 export function aliasGroups(names) {
-  const g = new Map();
-  for (const n of names) { const k = OwnerName.of(n).key; if (!k) continue; if (!g.has(k)) g.set(k, new Set()); g.get(k).add(n); }
-  return [...g.values()].filter((x) => x.size > 1).map((x) => [...x]);
+  //   空白・全角半角違いに加えて、名字だけ／名字＋名前（片方がもう片方の頭と同じ・短いほうが2文字以上）も同じ人の候補として組にする（mcfair.js canonName と同じ当て方）
+  const f = (n) => OwnerName.of(n).key, xs = [...new Set(names)].filter((n) => f(n));
+  const hit = (a, b) => { const fa = f(a), fb = f(b); return Math.min(fa.length, fb.length) >= 2 && (fa === fb || fa.startsWith(fb) || fb.startsWith(fa)); };
+  const out = [], used = new Set();
+  for (const a of xs) { if (used.has(a)) continue; const g = xs.filter((b) => !used.has(b) && (b === a || hit(a, b))); if (g.length > 1) { g.forEach((x) => used.add(x)); out.push(g); } }
+  return out;
 }
 
 // すでに持っている分を配り直したらどう動くか（DB なし・試験用。何も書かない）。
@@ -85,7 +88,7 @@ export function redealPlan(own) {
   return { before, after, moved: [...moves.values()].reduce((t, n) => t + n, 0), moves: [...moves].map(([k, n]) => ({ k, n })).sort((a, b) => b.n - a.n) };
 }
 
-export async function allocCheck({ redeal = false } = {}) {
+export async function allocCheck({ redeal = true } = {}) {   // 既定で下見も返す（claude.ai の道具の引数の一覧が古いと redeal を渡せないため。2026-12-14）
   const day = jstDay();
   const ts = (await P().query(`SELECT list_key, owner_key, keys, ext, info, made_at FROM mochica_bales_today WHERE day = $1 AND right(owner_key, 1) <> '|' ORDER BY made_at`, [day])).rows;
   const members = [], own = [];
@@ -141,7 +144,7 @@ export async function allocCheck({ redeal = false } = {}) {
   const plPer = members.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
   return { day, people: members.length, members,
     spread: { source: spreadOf(members.filter((x) => x.n >= 20)).slice(0, 15), pastLost: spreadOf(plPer.filter((x) => x.n >= 20)) },
-    connect: { ...cxRows, peeledBy, neverBy },
+    connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214 || null },
     alias: aliasGroups(ts.map((t) => String(t.owner_key).slice(String(t.owner_key).indexOf("|") + 1))),
     redeal: redeal ? (() => { const r = redealPlan(own.filter((o) => o.rows.length >= 20));
       const pls = (a) => a.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
@@ -187,4 +190,17 @@ export async function restoreConnect({ confirm = false } = {}) {
     [pick.ok.map((x) => x.l), pick.ok.map((x) => x.k), pick.ok.map((x) => x.n), pick.ok.map((x) => x.e), BALES_NONE]);
   console.log(`[mcalloc] はがされていたコネクト情報の会社 ${u.rowCount}件を元の担当へ戻しました（${Object.entries(per).map(([n, c]) => `${n} ${c}件`).join("・")}）`);
   return { dry: false, ...base, restored: u.rowCount };
+}
+
+// 1回だけの戻し（2026-12-14 福井さん 12/8 の決まりに沿う作業。コーディネーターが実行を指示）：起動して2分後に、はがされたコネクト情報の会社を元の担当へ戻す。
+//   claude.ai の道具の引数の一覧が古く confirm を渡せないため、起動時に1回だけ動かす。戻す決まりは restoreConnect と同じ。結果は設定 mcCxRestore1214 に残し、mochicall_alloc_check の connect.restoreLog で見える
+export function restoreConnectOnce() {
+  setTimeout(async () => {
+    try {
+      const st = await getSettings().catch(() => ({}));
+      if (st.mcCxRestore1214) return;
+      const r = await restoreConnect({ confirm: true });
+      await saveSettings({ mcCxRestore1214: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
+    } catch (e) { console.warn("[mcalloc] コネクト情報の会社を戻せませんでした（次に起動したときにやり直します）", e.message); }
+  }, 120e3).unref?.();
 }

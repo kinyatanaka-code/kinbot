@@ -68,7 +68,7 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
 // ⑤ 書き方違いの名前の組・配り直しの下見（2026-12-14）
 {
   const { aliasGroups, redealPlan } = await import("../server/mcalloccheck.js");
-  assert.deepEqual(aliasGroups(["岩浪大己", "岩浪 大己", "足立", "足立 瞬弥"]), [["岩浪大己", "岩浪 大己"]], "空白違いは同じ人・名字だけは別（ここでは決めない）");
+  assert.deepEqual(aliasGroups(["岩浪大己", "岩浪 大己", "足立", "足立 瞬弥", "趙", "趙彩娟"]), [["岩浪大己", "岩浪 大己"], ["足立", "足立 瞬弥"]], "空白違い・名字だけは組・1文字は組にしない");
   const mk = (who, n, s, pl, fixN) => ({ who, rows: rowsOf(n, (i) => ({ id: `${who}${i}`, s, pl: i < pl, p: 0.01 - i * 1e-6, fix: i < fixN })) });
   const r = redealPlan([mk("A", 1400, "ASUMO", 20, 10), mk("B", 100, "フロッグ", 50, 30), mk("C", 100, "メルマガ", 40, 0)]);
   const nA = r.after.map((x) => x.n); assert.ok(Math.max(...nA) - Math.min(...nA) <= 3, `件数がそろう（組ごとの端数まで）（${nA.join("・")}）`);

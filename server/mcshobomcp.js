@@ -7,7 +7,7 @@ import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
-import { allocCheck, restoreConnect } from "./mcalloccheck.js";   // かけるリストの配り方の確かめ（2026-12-14）
+import { allocCheck, restoreConnect, restoreConnectOnce } from "./mcalloccheck.js";   // かけるリストの配り方の確かめ（2026-12-14）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -20,6 +20,9 @@ async function nameMap() {
   for (const u of await listUsers().catch(() => [])) if (u && u.email) m.set(String(u.email).toLowerCase(), u.name || u.email);
   return m;
 }
+
+// はがされたコネクト情報の会社を1回だけ元の担当へ戻す（2026-12-14。本番の DB があるときだけ。mcalloccheck.js）
+if (process.env.DATABASE_URL) restoreConnectOnce();
 
 export const SHOBO_TOOLS = [
   // ---- 商談（MiiTel の会議）・Bales のリスト：kinbot のコネクタにあるものと同じ中身 ----
@@ -242,7 +245,7 @@ export async function shoboMcpCall(name, args, req) {
   if (name === "mochicall_alloc_check") {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
     if (a.restoreConnect) return safe(await restoreConnect({ confirm: a.confirm === true }));
-    return safe(await allocCheck({ redeal: !!a.redeal }));
+    return safe(await allocCheck({ redeal: a.redeal !== false }));
   }
   if (name === "mochicall_usage") {
     const q = {};
