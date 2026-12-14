@@ -25,13 +25,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <kinbot のフォルダ>\scr
 やること（worktree ごと）：
 
 1. `git worktree list` で全 worktree を数える。**未コミットの変更も未 push のコミットも無いものは飛ばす。**
-2. エージェントが動いている worktree は**触らない**（Orca が working／直近 15 分以内に会話が動いた）。結果一覧に「手動で /handoff を」と出す。
+2. エージェントが動いている worktree は**触らない**（Orca が working／その worktree の中で起動した会話が直近 15 分以内に動いた）。結果一覧に「手動で /handoff を」と出す。
    Codex など Claude 以外のエージェントがいる worktree も、同じく「手動で /handoff を」と出す（自動化できない）。
-3. 動いていない worktree では `claude --continue --fork-session -p /handoff` を走らせてメモを書かせる。
-   - `--fork-session`：元の会話は書き換えず、複製の会話でメモを書く（ユーザーが開いているセッションとぶつからない）。
+3. 動いていない worktree では、**その worktree の会話を探して**、新しい claude にメモを書かせる。
+   - 会話の探し方：直近 14 日の会話（`~/.claude/projects/*/*.jsonl`、Orca のプロファイルの projects も）のうち、
+     その worktree のパスがいちばん多く出てくるもの（その 2 割以上出てくる会話の中で、いちばん新しいもの）。
+     エージェントは本体フォルダ（`Desktop/kinbot/kinbot` など）で起動して、絶対パスで別の worktree を直すことが多いので、
+     「worktree のフォルダの会話」だけを見ると見つからない（12/9・12/11 の本番はそれで全部「会話履歴なし」になった）。
+   - 書かせ方：会話のうち、その worktree に関係するところ（パスが出てくる前後）と最初の依頼を抜き出し、
+     `.claude/skills/handoff/SKILL.md` の手順と、いまの git の状態と一緒に一時ファイルで渡す。
+     元の会話には触らない（`--resume` も `--continue` もしない）ので、動いている会話の横でも安全。メモを書く会話は残さない（`--no-session-persistence`）。
+   - 書かずに返事だけ返したときは、返事の中のメモ（`# 引き継ぎメモ` から）をスクリプトがファイルにする。
    - 権限は `dontAsk`：許可した操作（読む・調べる・`.handoff/` に書く・読み取りの git）以外は聞かずに拒否するので、無人でも止まらない。
    - MCP は読み込まない（起動を早く、余計な外部アクセスを避ける）。1回 300 秒・3 ドルまで。失敗しても次の worktree へ進む。
-   - 会話履歴が無い worktree では、git の状態だけから作る簡易メモ（`.handoff/HANDOFF.auto.md`）で保存する。
+   - 会話が見つからない worktree では、git の状態だけから作る簡易メモ（`.handoff/HANDOFF.auto.md`）で保存する。
 4. 作業状態を WIP コミットにして `origin` の **`handoff/<ブランチ名>`** に push する（下の「push 方式」）。
 
 ## push 方式と理由（決定済み）
@@ -76,9 +83,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\handoff\resume.ps1 -
 
 | 症状 | 見るところ |
 |---|---|
-| 結果が `NG: 時間切れ` | `-ClaudeTimeoutSec 600`。会話が長いと再開に時間がかかる |
+| 結果が `NG: 時間切れ` | `-ClaudeTimeoutSec 600` |
 | `NG: メモが書かれませんでした` | ログの末尾に claude の出力が出る。手動でそのエージェントに `/handoff` |
 | `claude` が見つからない | `Get-Command claude`。PATH に `~/.local/bin` が入っているか |
-| 会話履歴が見つからない | Orca は専用の設定フォルダ（`%APPDATA%\orca\claude-profiles\*\home`）を使う。自動で探すが、`-ConfigDir` で指定もできる |
+| 会話履歴が見つからない | 直近 `-SessionDays`（既定 14）日の会話だけ探す。古い作業なら `-SessionDays 30`。設定フォルダは `-ConfigDir` で指定もできる |
 | `リモートに接続できません` | `git ls-remote origin` が通るか（GitHub のログイン。無人実行では入力を求めず失敗する） |
 | 別の handoff が実行中 | `%LOCALAPPDATA%\kinbot-handoff\handoff.lock`（3 時間で無効） |

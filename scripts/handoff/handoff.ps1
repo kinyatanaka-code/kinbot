@@ -4,7 +4,9 @@
 
 .DESCRIPTION
   1. `git worktree list` で全 worktree を数え、変更（未コミット・未 push のコミット）の無いものは飛ばす
-  2. エージェントが動いていない worktree では `claude --continue --fork-session -p /handoff` を走らせて .handoff/HANDOFF.md を書かせる
+  2. エージェントが動いていない worktree では、その worktree のパスを含む直近の会話（.jsonl）を探して要点を抜き出し、
+     新しい claude に .claude/skills/handoff の手順と一緒に渡して .handoff/HANDOFF.md を書かせる
+     （書かずに返事だけ返したら、その返事をメモにする）
      （動いている最中の worktree は触らない：結果一覧に「手動で /handoff を」と出す）
   3. 作業状態を「WIP コミット」にして origin の handoff/<ブランチ名> へ push する
      - 一時的な索引（インデックス）で作るので、作業フォルダ・本物の索引・HEAD・元のブランチは1文字も変わらない
@@ -48,7 +50,15 @@ param(
     # claude の設定フォルダ（会話履歴の場所）を決め打ちする。省略すると自動で探す
     [string[]]$ConfigDir,
     # 1つのファイルがこれより大きいと、その worktree は保存しない（MB）
-    [int]$MaxFileMB = 20
+    [int]$MaxFileMB = 20,
+    # 会話を探すのは、直近この日数以内に更新された会話だけ（古い会話まで読むと遅くなるため）
+    [int]$SessionDays = 14,
+    # worktree のパスがこの回数より少ない会話は「その worktree の会話」とみなさない（一覧で名前が出ただけの会話を拾わないため）
+    [int]$MinMentions = 5,
+    # 会話を探さないフォルダ（projects の下のフォルダ名のワイルドカード）。全 worktree の名前を並べるボットの会話を拾わないため
+    [string[]]$ExcludeSessionDir = @('*orca-bots*'),
+    # エージェントに読ませる会話の抜粋の上限（文字数）
+    [int]$ExcerptChars = 60000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -165,26 +175,192 @@ function Get-ClaudeConfigDirs {
     return @($dirs)
 }
 $cfgDirs = Get-ClaudeConfigDirs
-$projNameCache = @{}
-function Get-SessionInfo {
-    # その worktree の claude の会話（.jsonl）のうち、いちばん新しいものを、設定フォルダの全候補から探す
-    param([string]$WtPath)
-    $enc = [regex]::Replace($WtPath, '[^A-Za-z0-9]', '-')
-    $best = $null
+
+# なぜ「パスを含む会話」を探すのか：
+#   エージェントは worktree の中で起動されるとは限らない。kinbot 本体のフォルダで起動した会話が、
+#   絶対パスで別の worktree（wt-xxx など）を直していることが多い（12/9・12/11 の本番で、そういう worktree は全部「会話履歴なし」になった）。
+#   そこで、直近の会話ファイルのうち、その worktree のパスがいちばん多く出てくるものを「その worktree の会話」とみなす。
+#   Orca のプロファイルの projects は ~/.claude/projects へのリンクのことがあるので、同じ中身を二度読まないよう実体で重複を外す。
+$script:SessionFiles = $null
+function Get-SessionFiles {
+    if ($null -ne $script:SessionFiles) { return $script:SessionFiles }
+    $since = (Get-Date).AddDays(-$SessionDays)
+    $list = New-Object System.Collections.ArrayList
+    $seen = @{}
     foreach ($c in $cfgDirs) {
-        if (-not $projNameCache.ContainsKey($c)) {
-            $projNameCache[$c] = @(Get-ChildItem -LiteralPath (Join-Path $c 'projects') -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-        }
-        foreach ($name in $projNameCache[$c]) {
-            if ($name -ine $enc) { continue }
-            $f = Get-ChildItem -LiteralPath (Join-Path (Join-Path $c 'projects') $name) -Filter '*.jsonl' -File -ErrorAction SilentlyContinue |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            if ($f -and ((-not $best) -or $f.LastWriteTime -gt $best.LastWrite)) {
-                $best = [pscustomobject]@{ ConfigDir = $c; LastWrite = $f.LastWriteTime; File = $f.FullName }
+        $proj = Join-Path $c 'projects'
+        $real = $proj
+        try { $it = Get-Item -LiteralPath $proj -Force; if ($it.Target) { $real = [string](@($it.Target)[0]) } } catch { }
+        $key = Get-NormPath $real
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        foreach ($d in Get-ChildItem -LiteralPath $proj -Directory -ErrorAction SilentlyContinue) {
+            if ($ExcludeSessionDir -and (Test-GlobAny -Patterns $ExcludeSessionDir -Values @($d.Name))) { continue }
+            # 直下の .jsonl だけ（subagents の下の会話は、親の会話に要点が戻っているので読まない）
+            foreach ($f in Get-ChildItem -LiteralPath $d.FullName -Filter '*.jsonl' -File -ErrorAction SilentlyContinue) {
+                if ($f.LastWriteTime -lt $since) { continue }
+                [void]$list.Add([pscustomobject]@{ ConfigDir = $c; Dir = $d.Name; File = $f.FullName; LastWrite = $f.LastWriteTime })
             }
         }
     }
-    return $best
+    $script:SessionFiles = @($list)
+    return $script:SessionFiles
+}
+
+function Read-SharedText {
+    # 動いているエージェントが書き込み中の会話ファイルも読めるよう、書き込みを許したまま開く
+    param([string]$Path)
+    $fs = $null
+    try {
+        $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        $sr = New-Object System.IO.StreamReader($fs, (New-Object System.Text.UTF8Encoding($false)))
+        return $sr.ReadToEnd()
+    } catch {
+        return $null
+    } finally {
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
+function Get-PathNeedles {
+    # 会話の中でのパスの書かれ方：C:/a/b、C:\\a\\b（JSON の中では \ が2つになる）、/c/a/b（Git Bash）
+    param([string]$WtPath)
+    $fw = $WtPath.Replace('\', '/').TrimEnd('/')
+    $n = @($fw, $fw.Replace('/', '\\'))
+    if ($fw -match '^([A-Za-z]):(/.*)$') { $n += ('/' + $matches[1].ToLowerInvariant() + $matches[2]) }
+    return $n
+}
+
+function Measure-Mentions {
+    # パスが何回出てくるか。kinbot と kinbot-apomail を取り違えないよう、直後が英数字・-・_ のものは数えない
+    param([string]$Text, [string[]]$Needles)
+    $count = 0
+    foreach ($nd in $Needles) {
+        $i = 0
+        while (($i = $Text.IndexOf($nd, $i, [System.StringComparison]::OrdinalIgnoreCase)) -ge 0) {
+            $e = $i + $nd.Length
+            if ($e -ge $Text.Length -or -not ([char]::IsLetterOrDigit($Text[$e]) -or $Text[$e] -eq '-' -or $Text[$e] -eq '_')) { $count++ }
+            $i = $e
+        }
+    }
+    return $count
+}
+
+$script:SessionIndex = @{}
+function Build-SessionIndex {
+    # 会話ファイルを1つずつ1回だけ読み、変更のある worktree それぞれのパスが何回出てくるかを数える
+    param([string[]]$WtPaths)
+    $hits = @{}
+    $needles = @{}
+    foreach ($p in $WtPaths) { $hits[$p] = @(); $needles[$p] = Get-PathNeedles $p }
+    foreach ($s in Get-SessionFiles) {
+        $t = Read-SharedText $s.File
+        if (-not $t) { continue }
+        foreach ($p in $WtPaths) {
+            $n = Measure-Mentions $t $needles[$p]
+            if ($n -lt $MinMentions) { continue }
+            $enc = [regex]::Replace($p, '[^A-Za-z0-9]', '-')
+            $hits[$p] += [pscustomobject]@{ ConfigDir = $s.ConfigDir; File = $s.File; LastWrite = $s.LastWrite; Mentions = $n; Exact = ($s.Dir -ieq $enc) }
+        }
+    }
+    # パスの出てくる回数が多いものの中から、いちばん新しいものを選ぶ
+    #  （いちばん多いものの 2 割以上出てくる会話は「その worktree を触った会話」とみなし、その中で新しい方が続きに近い）
+    foreach ($p in $WtPaths) {
+        $h = @($hits[$p])
+        if ($h.Count -eq 0) { continue }
+        $top = ($h | Measure-Object -Property Mentions -Maximum).Maximum
+        $script:SessionIndex[(Get-NormPath $p)] = ($h | Where-Object { $_.Mentions -ge [Math]::Max($MinMentions, $top * 0.2) } | Sort-Object LastWrite -Descending | Select-Object -First 1)
+    }
+}
+function Get-SessionInfo {
+    param([string]$WtPath)
+    return $script:SessionIndex[(Get-NormPath $WtPath)]
+}
+
+function Limit-Text {
+    param([string]$Text, [int]$Max)
+    if (-not $Text) { return '' }
+    $Text = $Text.Trim()
+    if ($Text.Length -le $Max) { return $Text }
+    return $Text.Substring(0, $Max) + ' …（略）'
+}
+
+function Format-SessionLine {
+    # 会話ファイルの1行（JSON）を、読みやすい1かたまりの文にする。考え中（thinking）や大きな結果は省く
+    param([string]$Line)
+    if ($Line.Length -gt 1500000) { return $null }
+    $o = $null
+    try { $o = Get-JsonObject $Line } catch { return $null }
+    $type = [string](Get-Field $o 'type')
+    if ($type -ne 'user' -and $type -ne 'assistant') { return $null }
+    if (Get-Field $o 'isMeta') { return $null }
+    $content = Get-Field (Get-Field $o 'message') 'content'
+    $who = $(if ($type -eq 'user') { '[人]' } else { '[AI]' })
+    $parts = @()
+    if ($content -is [string]) {
+        $parts += ($who + ' ' + (Limit-Text $content 2500))
+    } else {
+        foreach ($b in @($content)) {
+            if ($null -eq $b) { continue }
+            switch ([string](Get-Field $b 'type')) {
+                'text' { $parts += ($who + ' ' + (Limit-Text ([string](Get-Field $b 'text')) 2500)) }
+                'tool_use' {
+                    $inp = Get-Field $b 'input'
+                    $js = ''
+                    try { $js = ConvertTo-Json -InputObject $inp -Compress -Depth 4 } catch { }
+                    $parts += ('[操作] ' + [string](Get-Field $b 'name') + ' ' + (Limit-Text $js 400))
+                }
+                'tool_result' {
+                    $c = Get-Field $b 'content'
+                    $txt = ''
+                    if ($c -is [string]) { $txt = $c } else { $txt = (@($c) | ForEach-Object { [string](Get-Field $_ 'text') }) -join ' ' }
+                    $parts += ('[結果] ' + (Limit-Text $txt 400))
+                }
+            }
+        }
+    }
+    if ($parts.Count -eq 0) { return $null }
+    return ($parts -join "`n")
+}
+
+function New-ConversationExcerpt {
+    # 会話のうち、この worktree に関係するところ（パスが出てくる前後）と、最初の依頼を抜き出す。
+    # worktree の中で起動した会話なら、終わりのほうをそのまま使う。新しいほうを優先して上限の文字数におさめる
+    param($Session, [string]$WtPath)
+    $text = Read-SharedText $Session.File
+    if (-not $text) { return '' }
+    $lines = $text -split "`n"
+    $needles = Get-PathNeedles $WtPath
+    $keep = New-Object 'System.Collections.Generic.SortedSet[int]'
+    if ($Session.Exact) {
+        for ($i = [Math]::Max(0, $lines.Count - 800); $i -lt $lines.Count; $i++) { [void]$keep.Add($i) }
+    } else {
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            foreach ($nd in $needles) {
+                if ($lines[$i].IndexOf($nd, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    for ($k = [Math]::Max(0, $i - 6); $k -le [Math]::Min($lines.Count - 1, $i + 6); $k++) { [void]$keep.Add($k) }
+                    break
+                }
+            }
+        }
+    }
+    # 最初の依頼（人の最初の発言）は、目的が分かるように必ず入れる
+    $first = ''
+    for ($i = 0; $i -lt [Math]::Min($lines.Count, 50); $i++) {
+        if ($lines[$i] -notmatch '"type"\s*:\s*"user"') { continue }
+        $f = Format-SessionLine $lines[$i]
+        if ($f) { $first = Limit-Text $f 3000; break }
+    }
+    $chunks = New-Object System.Collections.ArrayList
+    $total = 0
+    foreach ($i in $keep.Reverse()) {
+        $f = Format-SessionLine $lines[$i]
+        if (-not $f) { continue }
+        $total += $f.Length
+        if ($total -gt $ExcerptChars) { break }
+        [void]$chunks.Insert(0, $f)
+    }
+    return ("## 最初の依頼`n`n" + $first + "`n`n## この worktree に関係するやりとり（古い順・新しいほうを優先して抜粋）`n`n" + ($chunks -join "`n`n"))
 }
 
 # ---------------------------------------------------------------- worktree の一覧
@@ -215,7 +391,9 @@ function Add-Result {
 }
 
 # ---------------------------------------------------------------- 1つの worktree を処理する
-$excludeSpecs = @(':(exclude).handoff') + $script:SecretPathspecs
+# .handoff は除外指定に入れない：.gitignore に .handoff/ がある（このしくみを入れた後の）ブランチでは、
+# 無視されているものを除外指定で名指しすると git add が「ignored」で失敗するため。add の後に索引から外す
+$excludeSpecs = $script:SecretPathspecs
 
 function Get-AutoMemo {
     # 会話の無い（または触れない）ときの簡易メモ。git の事実だけ。秘密の値は入れない
@@ -258,15 +436,67 @@ function Invoke-Memo {
     $before = $null
     if (Test-Path -LiteralPath $memoPath) { $before = (Get-Item -LiteralPath $memoPath).LastWriteTime }
 
-    $emptyMcp = Join-Path $script:TmpDir ('handoff-empty-mcp-' + [guid]::NewGuid().ToString('N') + '.json')
+    # なぜ「/handoff」を頼まず、手順と会話の抜粋をファイルで渡すのか：
+    #  - /handoff スキルはこのブランチにしか無く、ほかの worktree で「/handoff」と頼んでも通じない
+    #    （12/9・12/11 の deploy-forgotten は、それで要約を返すだけになった）
+    #  - 会話は worktree の外で起動されたものが多く、--continue では続きにならない
+    #  - 元の会話に触らない（続きを作らない）ので、動いている会話の横でも安全で、長い会話を丸ごと読み直すお金もかからない
+    $work = Join-Path $script:TmpDir ('handoff-in-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $emptyMcp = Join-Path $work 'empty-mcp.json'
     Set-Content -LiteralPath $emptyMcp -Value '{"mcpServers":{}}' -Encoding ASCII
+    $inFile = Join-Path $work 'handoff-input.md'
+    $skillFile = Join-Path $PSScriptRoot '..\..\.claude\skills\handoff\SKILL.md'
+    $skill = ''
+    if (Test-Path -LiteralPath $skillFile) { $skill = [System.IO.File]::ReadAllText($skillFile) -replace '(?s)^﻿?---.*?\r?\n---\r?\n', '' }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('# 引き継ぎメモを書く依頼（scripts/handoff/handoff.ps1 から）')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('いまの作業フォルダ（' + $Wt.Path + '）の引き継ぎメモ `.handoff/HANDOFF.md` を、下の「手順」どおりに **Write でファイルに書いてください**。')
+    [void]$sb.AppendLine('あなたはこの作業をしていたエージェントの代わりです。作業の中身は、下の「会話の抜粋」から読み取ってください（抜粋はこの worktree に関係する部分だけ）。')
+    [void]$sb.AppendLine('抜粋にほかの worktree の話が混ざっていたら、この worktree（ブランチ ' + $(if ($Wt.Branch) { $Wt.Branch } else { 'detached' }) + '）の分だけを書きます。')
+    [void]$sb.AppendLine('いまの実際の状態は、下の「いまの git の状態」を正として使います（手順にある git コマンドは、この表で代わりにしてよい。差分の中身を見たいときだけ `git diff` を単独で使う）。')
+    [void]$sb.AppendLine('返事で要約するだけでは足りません。必ず Write で `.handoff/HANDOFF.md` に書いてから、最後に `HANDOFF_WRITTEN: .handoff/HANDOFF.md` と1行出して終わります。')
+    [void]$sb.AppendLine('どうしてもファイルに書けなかったときだけ、メモの本文（`# 引き継ぎメモ` の行から最後まで、型のとおり）をそのまま返事に出してください（スクリプトがそれをファイルにします）。')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('---')
+    [void]$sb.AppendLine('# 手順')
+    [void]$sb.AppendLine($skill)
+    # git の状態は、ここで調べて渡す（無人の claude はシェルの許可が通らないことがあり、12/14 の試験で git を確かめられなかったため）
+    [void]$sb.AppendLine('---')
+    [void]$sb.AppendLine('# いまの git の状態（' + (Get-Date).ToString('yyyy-MM-dd HH:mm') + ' に handoff.ps1 が調べたもの。これを正として書く）')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('- ブランチ: ' + $(if ($Wt.Branch) { $Wt.Branch } else { 'detached @ ' + $Wt.Head.Substring(0, [Math]::Min(9, $Wt.Head.Length)) }))
+    [void]$sb.AppendLine('- 上げていないコミット（どのリモートにも無いもの）: ' + [int]$Wt.Unpushed + ' 件')
+    foreach ($g in @(
+            @{ T = 'git log --oneline -8'; A = @('log', '--oneline', '-8') },
+            @{ T = 'git status --short'; A = @('status', '--short', '--', '.', ':(exclude,glob).handoff/**') },
+            @{ T = 'git diff --stat HEAD'; A = @('diff', '--stat', 'HEAD') })) {
+        $gr = Invoke-Git -Dir $WtPathWin -GitArgs $g.A -TimeoutSec 120
+        $out = (($gr.Out -split "`r?`n" | Select-Object -Last 40) -join "`n").TrimEnd()
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('`' + $g.T + '`')
+        [void]$sb.AppendLine('```')
+        [void]$sb.AppendLine($out)
+        [void]$sb.AppendLine('```')
+    }
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('---')
+    [void]$sb.AppendLine('# 会話の抜粋（' + $Session.LastWrite.ToString('yyyy-MM-dd HH:mm') + ' 更新の会話から）')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine((New-ConversationExcerpt -Session $Session -WtPath $Wt.Path))
+    [System.IO.File]::WriteAllText($inFile, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
     try {
         # 「読む・調べる」と「.handoff の中に書く」だけ許す（Edit の許可は Write も含む）。それ以外は聞かずに拒否（dontAsk）＝無人でも止まらない
-        $allowed = 'Read,Glob,Grep,Edit(.handoff/**),Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git show:*),Bash(git remote:*),Bash(git config --get:*)'
-        $cargs = @('--continue', '--fork-session', '-p', '/handoff',
+        $allowed = 'Read,Glob,Grep,Edit(.handoff/**),Write(.handoff/**),PowerShell(git status:*),PowerShell(git log:*),PowerShell(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git show:*),Bash(git remote:*),Bash(git config --get:*)'
+        $prompt = 'Read the file ' + $inFile.Replace('\', '/') + ' and follow it: write .handoff/HANDOFF.md in this folder (in Japanese), then print HANDOFF_WRITTEN.'
+        $cargs = @('-p', $prompt,
+            '--add-dir', $work,
             '--permission-mode', 'dontAsk',
             '--allowedTools', $allowed,
             '--strict-mcp-config', '--mcp-config', $emptyMcp,
+            # メモを書くための会話は残さない（残すと、翌日この会話が「その worktree の会話」として選ばれてしまう）
+            '--no-session-persistence',
             '--max-budget-usd', [string]$MaxBudgetUsd)
         if ($Model) { $cargs += @('--model', $Model) }
         # 親のエージェント（Orca・Claude Code）の目印を引き継ぐと、子の claude が親の一部と誤解されるので外す
@@ -277,7 +507,8 @@ function Invoke-Memo {
         $envSet = @{ CLAUDE_CONFIG_DIR = $Session.ConfigDir }
         $r = Invoke-Native -File $claudeExe -ArgList $cargs -WorkDir $WtPathWin -EnvSet $envSet -EnvRemove $remove -TimeoutSec $ClaudeTimeoutSec
     } finally {
-        Remove-Item -LiteralPath $emptyMcp -Force -ErrorAction SilentlyContinue
+        # 抜粋には会話の中身が入っているので、終わったらすぐ消す
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
     $tail = ($r.Out + "`n" + $r.Err).Trim()
     if ($tail.Length -gt 400) { $tail = $tail.Substring($tail.Length - 400) }
@@ -288,6 +519,18 @@ function Invoke-Memo {
     $written = ($after -and ((-not $before) -or $after -gt $before))
     if ($r.Code -eq 0 -and $written) { return @{ State = 'OK'; Text = 'エージェントがメモを書きました（' + $after.ToString('HH:mm') + '）' } }
     if ($written) { return @{ State = 'OK'; Text = "メモは書かれました（終了コード $($r.Code)）" } }
+    # ファイルは書かず、返事にメモを書いて終わったとき（12/11 の deploy-forgotten）は、その返事をメモとして保存する
+    #  メモの型（# 引き継ぎメモ）で始まる部分があるときだけ。言い訳や質問の返事をメモとして保存しないため
+    $body = (($r.Out -replace '(?m)^\s*HANDOFF_WRITTEN:.*$', '')).Trim()
+    $mi = $body.IndexOf('# 引き継ぎメモ')
+    if ($mi -ge 0) { $body = $body.Substring($mi) } else { $body = '' }
+    if ($r.Code -eq 0 -and $body.Length -ge 200 -and $body -match '(?m)^## (目的|次の一手)') {
+        $dir = Split-Path -Parent $memoPath
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $head = "<!-- エージェントがファイルを書かず返事だけ返したので、handoff.ps1 がその返事をそのまま保存しました -->`n`n"
+        [System.IO.File]::WriteAllText($memoPath, $head + $body + "`n", (New-Object System.Text.UTF8Encoding($false)))
+        return @{ State = 'OK'; Text = 'エージェントの返事をメモとして保存しました（ファイルは書かれなかったため）' }
+    }
     return @{ State = 'NG'; Text = "メモが書かれませんでした（終了コード $($r.Code)）: $tail" }
 }
 
@@ -318,6 +561,9 @@ function Save-Snapshot {
         $addArgs = @('add', '-A', '--', '.') + $excludeSpecs
         $r = Invoke-Git -Dir $dir -GitArgs $addArgs -EnvSet $genv -TimeoutSec 600
         if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('git add に失敗: ' + $r.Err.Trim()) } }
+        # .gitignore に .handoff/ が無い古いブランチでは、上の add で .handoff の中身（下書きなど）まで入るので、いったん外す
+        $r = Invoke-Git -Dir $dir -GitArgs @('rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', '.handoff') -EnvSet $genv
+        if ($r.Code -ne 0) { return @{ State = 'NG'; Text = ('.handoff を外すのに失敗: ' + $r.Err.Trim()) } }
 
         # メモ（.handoff）は .gitignore に頼らず、明示で入れる。ただし鍵・トークンの値らしい文字列があれば、メモは保存しない
         $memoFile = Join-Path (Join-Path $dir '.handoff') 'HANDOFF.md'
@@ -421,6 +667,29 @@ function Test-GlobAny {
     return $false
 }
 
+# --- 下見：変更のある worktree を先に数える（会話ファイルを、変更のある worktree の分まとめて1回だけ読むため）
+$targetPaths = @()
+foreach ($wt in $worktrees) {
+    $pathWin = $wt.Path -replace '/', [System.IO.Path]::DirectorySeparatorChar
+    $wt.StatusLines = @(); $wt.Unpushed = 0; $wt.PreErr = ''
+    if ($wt.Bare -or $wt.Prunable -or -not (Test-Path -LiteralPath $pathWin)) { continue }
+    if ($Only -and -not (Test-GlobAny -Patterns $Only -Values @($wt.Path, $pathWin, $wt.Branch))) { continue }
+    try {
+        # .handoff は数えない
+        $st = Invoke-Git -Dir $pathWin -GitArgs (@('status', '--porcelain=v1', '--', '.', ':(exclude).handoff')) -TimeoutSec 180
+        if ($st.Code -ne 0) { $wt.PreErr = 'git status に失敗: ' + $st.Err.Trim(); continue }
+        $wt.StatusLines = @($st.Out -split "`r?`n" | Where-Object { $_ -ne '' })
+        $ur = Invoke-Git -Dir $pathWin -GitArgs @('rev-list', '--count', 'HEAD', '--not', '--exclude=refs/remotes/*/handoff/*', '--remotes') -TimeoutSec 60
+        $u = 0
+        if ($ur.Code -eq 0) { [void][int]::TryParse($ur.Out.Trim(), [ref]$u) }
+        $wt.Unpushed = $u
+        if ($wt.StatusLines.Count -gt 0 -or $u -gt 0) { $targetPaths += $wt.Path }
+    } catch {
+        $wt.PreErr = '例外: ' + $_.Exception.Message
+    }
+}
+if (-not $NoMemo -and $claudeExe -and $targetPaths.Count -gt 0) { Build-SessionIndex -WtPaths $targetPaths }
+
 foreach ($wt in $worktrees) {
     $pathWin = $wt.Path -replace '/', [System.IO.Path]::DirectorySeparatorChar
     try {
@@ -431,13 +700,10 @@ foreach ($wt in $worktrees) {
             continue
         }
 
-        # --- 変更があるか（.handoff は数えない）
-        $st = Invoke-Git -Dir $pathWin -GitArgs (@('status', '--porcelain=v1', '--', '.', ':(exclude).handoff')) -TimeoutSec 180
-        if ($st.Code -ne 0) { Add-Result $wt 'NG' '' '' '' ('git status に失敗: ' + $st.Err.Trim()); continue }
-        $statusLines = @($st.Out -split "`r?`n" | Where-Object { $_ -ne '' })
-        $ur = Invoke-Git -Dir $pathWin -GitArgs @('rev-list', '--count', 'HEAD', '--not', '--exclude=refs/remotes/*/handoff/*', '--remotes') -TimeoutSec 60
-        $unpushed = 0
-        if ($ur.Code -eq 0) { [void][int]::TryParse($ur.Out.Trim(), [ref]$unpushed) }
+        # --- 変更があるか（先に下見で数えたもの）
+        if ($wt.PreErr) { Add-Result $wt 'NG' '' '' '' $wt.PreErr; continue }
+        $statusLines = @($wt.StatusLines)
+        $unpushed = [int]$wt.Unpushed
 
         if ($statusLines.Count -eq 0 -and $unpushed -eq 0) {
             Add-Result $wt 'SKIP' '' '' '' '変更なし（未コミットも未 push のコミットも無い）'
@@ -458,7 +724,9 @@ foreach ($wt in $worktrees) {
         }
         $session = Get-SessionInfo -WtPath $wt.Path
         $recent = $false
-        if ($session -and ((Get-Date) - $session.LastWrite).TotalMinutes -lt $ActiveMinutes) { $recent = $true }
+        # 「直近に会話が動いている」で稼働中とみなすのは、その worktree の中で起動した会話だけ。
+        # 本体フォルダの会話はいろいろな worktree を触るので、それが動いているだけで全部を飛ばすと、メモが1つも書けなくなる
+        if ($session -and $session.Exact -and ((Get-Date) - $session.LastWrite).TotalMinutes -lt $ActiveMinutes) { $recent = $true }
         $active = (($orcaWorking -or $recent) -and -not $IgnoreActive)
         $activeWhy = ''
         if ($orcaWorking) { $activeWhy = 'Orca でエージェントが作業中' } elseif ($recent) { $activeWhy = "直近 $ActiveMinutes 分以内に会話が動いている" }
@@ -476,8 +744,8 @@ foreach ($wt in $worktrees) {
         if ($active) { $memoPlan = "飛ばす（$activeWhy）→ 簡易メモだけで保存" }
         elseif ($NoMemo) { $memoPlan = '飛ばす（-NoMemo）→ 簡易メモだけで保存' }
         elseif (-not $claudeExe) { $memoPlan = 'claude が無い → 簡易メモだけで保存' }
-        elseif (-not $session) { $memoPlan = '会話履歴が無い（--continue できない）→ 簡易メモだけで保存' }
-        else { $memoPlan = 'claude --continue --fork-session -p /handoff を実行（設定: ' + $session.ConfigDir + '）' }
+        elseif (-not $session) { $memoPlan = "この worktree のパスを含む会話が直近 $SessionDays 日に無い → 簡易メモだけで保存" }
+        else { $memoPlan = '会話の抜粋から claude にメモを書かせる（会話: ' + $session.File + '・パス ' + $session.Mentions + ' 回・' + $session.LastWrite.ToString('MM-dd HH:mm') + ' 更新）' }
 
         if ($DryRun) {
             $note = ''

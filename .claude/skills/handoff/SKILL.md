@@ -71,7 +71,7 @@ description: 退勤・PC切り替えの前に、いまの作業の引き継ぎ�
 
 ## 退勤の流れ全体（参考）
 
-1. 自動：`scripts/handoff/handoff.ps1`（毎日 20:00）が、変更のある worktree ごとに、このスキル（`claude --continue -p /handoff`）を走らせる。
+1. 自動：`scripts/handoff/handoff.ps1`（毎日 20:00）が、変更のある worktree ごとに、その worktree の会話の抜粋とこのスキルの手順を新しい claude に渡して、メモを書かせる。
    エージェントが作業中の worktree は避けて、結果一覧に「手動で /handoff を」と出す。
 2. 自動：メモ込みの作業状態を、別ブランチ `handoff/<ブランチ名>` に WIP コミットで push（作業フォルダ・main・元のブランチは触らない）。
 3. 家のPC：`scripts/handoff/resume.ps1` で worktree を作り、エージェントに `/resume` と言う。
