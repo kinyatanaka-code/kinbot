@@ -5698,6 +5698,50 @@ export async function moveCallTargets(ids = [], toListId) {
 
 // 指定リスト内の重複リードを削除する。同一キー（リードID、無ければ 会社＋担当＋電話）でまとめ、
 // 履歴（call_logs）が最も多いものを1件だけ残して、他を削除（call_logs は ON DELETE CASCADE で一緒に消える）。
+// 同じ会社の重複リードを1つにまとめる（2026-12-14 田中さん「重複を一つの履歴にまとめてほしい。最終架電日が直近の企業に」）
+//   残すのは最後にかけた日がいちばん新しいリード。ほかのリードの架電の記録（履歴）は残すリードへ付け替えてから、ほかのリードを消す。
+//   同じ会社（会社名か電話番号が同じ）とつながらないものは、まとめない（間違えて別の会社の履歴を混ぜないため）。dryRun で中身だけ。
+export async function mergeCallTargets(ids, { dryRun = false } = {}) {
+  const list = [...new Set((ids || []).map((x) => parseInt(x, 10)).filter(Number.isFinite))];
+  if (!pool || list.length < 2) throw new Error("まとめるリードを2件以上選んでください");
+  const { rows } = await pool.query(
+    `SELECT t.id, t.company, t.phone, t.lead_id, t.list_id, l.name AS list_name,
+            (SELECT max(cl.at) FROM call_logs cl WHERE cl.target_id = t.id) AS last_at,
+            (SELECT count(*) FROM call_logs cl WHERE cl.target_id = t.id)::int AS logs
+       FROM call_targets t LEFT JOIN call_lists l ON l.id = t.list_id WHERE t.id = ANY($1::int[])`, [list]);
+  if (rows.length < 2) throw new Error("リードが見つかりません");
+  const co = (r) => normCompanyKey(r.company || ""), tel = (r) => dedupeTel(r.phone);
+  const first = rows[0];
+  for (const r of rows.slice(1)) {
+    const same = (co(r) && co(r) === co(first)) || (tel(r) && tel(r) === tel(first));
+    if (!same) throw new Error(`同じ会社ではないのでまとめません：${first.company} と ${r.company}`);
+  }
+  const t = (r) => (r.last_at ? new Date(r.last_at).getTime() : 0);
+  const sorted = [...rows].sort((a, b) => (t(b) - t(a)) || (b.logs - a.logs) || (a.id - b.id));
+  const keep = sorted[0], losers = sorted.slice(1);
+  const out = { keep: { id: keep.id, list: keep.list_name, last_at: keep.last_at }, merged: losers.map((r) => ({ id: r.id, list: r.list_name, logs: r.logs })), logs: losers.reduce((n, r) => n + r.logs, 0) };
+  if (dryRun) return out;
+  const lids = losers.map((r) => r.id);
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(`UPDATE call_logs SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]);
+    await c.query(`UPDATE zoom_rec_summaries SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE smart_links SET origin_target_id = $1 WHERE origin_target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE mailmaga_sends SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    //   今日の箱：残すリードがもう入っている日の分は消し、そうでない日は付け替える
+    await c.query(`DELETE FROM call_boxes b WHERE b.target_id = ANY($2::int[]) AND EXISTS (SELECT 1 FROM call_boxes k WHERE k.day = b.day AND k.target_id = $1)`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE call_boxes SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    //   残すリードに SF のリードが無ければ、まとめた方のものを引き継ぐ
+    const lead = losers.map((r) => r.lead_id).find(Boolean);
+    if (!keep.lead_id && lead) await c.query(`UPDATE call_targets SET lead_id = $2 WHERE id = $1`, [keep.id, lead]);
+    await c.query(`DELETE FROM call_targets WHERE id = ANY($1::int[])`, [lids]);
+    await c.query("COMMIT");
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; }
+  finally { c.release(); }
+  return out;
+}
+
 export async function dedupeTargetsInLists(listIds) {
   if (!pool || !Array.isArray(listIds) || !listIds.length) return 0;
   const ids = [...new Set(listIds.map((x) => parseInt(x, 10)).filter(Number.isFinite))];

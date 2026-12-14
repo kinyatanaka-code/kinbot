@@ -1113,6 +1113,7 @@ async function findAcrossMembers() {
     } catch {}
     box.innerHTML =
       `<details class="kc-allhit-d" open><summary>全メンバー・全リストから <b>${items.length}</b> 件みつかりました（上の表に出ていないもの）</summary>` +
+      kcMergeBar(items) +
       `<div class="lst-wrap"><table class="lst-tbl"><thead><tr>
          <th>会社名</th><th>担当者</th><th>電話</th><th>ステージ・最終ステータス</th><th>リスト</th><th>リストの持ち主</th><th>担当（かける人）</th><th>最終架電</th><th>ステージ・リストを変える</th>
        </tr></thead><tbody>` +
@@ -1134,6 +1135,20 @@ async function findAcrossMembers() {
            <div class="kc-ah-st"></div>
          </td>
        </tr>`).join("") + `</tbody></table></div></details>`;
+    // 同じ会社の重複を1つにまとめる（2回押しで実行。最終架電が新しいリードに履歴を寄せる）
+    box.querySelectorAll("[data-merge]").forEach((b) => b.addEventListener("click", async () => {
+      const st = b.parentElement.querySelector(".kc-mg-st");
+      if (!b.classList.contains("armed")) { b.classList.add("armed"); b.textContent = "もう一度押すとまとめます（元に戻せません）"; return; }
+      b.disabled = true; st.textContent = "まとめています…";
+      try {
+        const r = await fetch("/api/calls/targets/merge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: b.dataset.merge.split(",") }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "まとめられませんでした");
+        st.textContent = `「${d.keep.list || ""}」のリードに1つにまとめました（履歴${d.logs}件を移しました）`;
+        b.remove();
+        try { await loadLists(); } catch {}
+        await loadTable();
+      } catch (err) { st.textContent = "失敗：" + (err.message || ""); b.disabled = false; }
+    }));
     // ① を選んだら、その人のリストをリスト管理の種類ごとにまとめて ② に出す
     box.querySelectorAll(".kc-ah-who").forEach((w) => w.addEventListener("change", () => {
       const sel = w.parentElement.querySelector(".kc-ah-list"); if (!sel) return;
@@ -2275,6 +2290,9 @@ function renderDock() {
     .kc-j-pen{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid #cfe0d8;background:#fff;color:#0d5b47;cursor:pointer;flex:0 0 auto;}
     .kc-j-pen:hover{background:#eef5f2;}
     .kc-j-pen.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
+    .kc-mg{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 12px;border-radius:10px;background:#eef8f3;border:1px solid #cfe0d8;font-size:12.5px;color:#0d5b47}
+    .kc-mg .kc-btn.armed{background:#fff4e5;border-color:#e0a24a;color:#9a5a00}
+    .kc-mg-st{font-size:12px;color:#1d9e75}
     .kc-ah-who,.kc-ah-list{display:block;width:100%;max-width:260px;margin-top:6px;font-size:12px;padding:4px 6px;border:1px solid #cfe0d8;border-radius:8px;background:#fff;}
     .sc-wrap{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start;margin-top:4px;}
     @media (max-width:760px){ .sc-wrap{grid-template-columns:1fr;} }
@@ -9945,6 +9963,21 @@ async function fillRejectTags(sel, current) {
 }
 
 // 選んだ架電先を、他の（既存の）リストへそのまま移す窓
+// 全メンバーから探した表で、同じ会社（会社名か電話が同じ）が2件以上あれば、1つにまとめるボタンを出す（2026-12-14 田中さん）
+//   残すのは最終架電がいちばん新しいリード
+function kcMergeBar(items) {
+  const key = (x) => String(x.company || "").normalize("NFKC").replace(/[\s　]/g, "").replace(/株式会社|（株）|\(株\)|㈱|有限会社|合同会社/g, "");
+  const groups = new Map();
+  for (const x of (items || [])) { const k = key(x); if (!k) continue; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  const dup = [...groups.values()].filter((a) => a.length > 1);
+  if (!dup.length) return "";
+  const t = (x) => (x["最終日時"] ? new Date(x["最終日時"]).getTime() : 0);
+  return dup.map((a) => {
+    const keep = [...a].sort((p, q) => t(q) - t(p))[0];
+    return `<div class="kc-mg"><span>${esc(keep.company || "")} が ${a.length}件あります。最終架電が新しい「${esc(keep.list_name || "")}」${keep["最終日時"] ? "（" + esc(lastCallLabel(keep["最終日時"])) + "）" : ""}のリードに履歴をまとめます。</span>
+      <button type="button" class="kc-btn" data-merge="${a.map((x) => x.id).join(",")}">1つにまとめる</button><span class="kc-mg-st"></span></div>`;
+  }).join("");
+}
 // 移し先のリストを、リスト管理の種類（新卒リスト・クロスリスト・過去失注リスト…）ごとにまとめた選択肢（2026-12-14 田中さん）
 var _ahByOwner = null;
 function kcListOptsByKind(ls, curId) {
