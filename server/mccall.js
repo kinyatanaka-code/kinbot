@@ -88,6 +88,7 @@ import { registerMcCompany, relatedOfLead } from "./mccompany.js";   // 会社�
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
 import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
+import { registerMcReviews } from "./mcreview.js";   // 口コミ（会社×職種。集めるのは Claude in Chrome。2026-12-14 福井さん）
 import { registerMcOwnAudit } from "./mcownaudit.js";   // 担当の印（BALES の所有者・割り振り・追加・配った記録）の食い違いを数える（読み取り専用・管理者だけ・2026-12-09 福井さん）
 import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
@@ -1907,6 +1908,7 @@ export function registerMcCall(app, deps) {
   registerMcListOpen(app, { guard, adminOnly, isAdmin, isMcIntern, nameMap, ownerOf: async (u) => { const bm = await balesMain(); return bm ? { listKey: bm.listKey, col: bm.col, name: await todayOwnerOf(u, bm) } : null; } });
   registerMcFocus(app, { guard, me, isAdmin, getSettings, saveSettings });   // 架電中に意識すること（真ん中の列の上の帯。GET/PUT /api/mccall/focus）
   registerMcPrefs(app, { guard, me, isAdmin });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
+  registerMcReviews(app, { guard, adminOnly, leadOk, BIZ });   // 口コミ（架電画面 GET /api/mccall/leads/:id/reviews・集める側 /api/mccall/reviews/queue・import）
   registerMcOwnAudit(app, { adminOnly });
   registerMcSeize(app, { guard, adminOnly, isAdmin, me });   // メンバー別の残りの架け先・残りの架け先でない会社の没収（2026-12-07 福井さん）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });

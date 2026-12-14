@@ -356,7 +356,7 @@
       if (!S.f.dialed) { S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; drawCenter(); }   // 発信ボタンを、読み終えた最新の番号で描き直す
       S.fresh = id;
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
-      loadAsk(id);
+      loadAsk(id); loadReviews(id);
     } catch (e) { if (seq !== S.openSeq) return; setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
@@ -910,6 +910,7 @@
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
+      ${reviewsHtml(d)}
       ${contactsHtml(L.info, d, g.name || L.person)}
       ${glanceHtml(d)}
       ${factsHtml(d.facts, up)}
@@ -928,6 +929,31 @@
     const bc = $("mccBalesBox"); if (bc) bc.addEventListener("toggle", () => ls.set("mcc_bales_open", bc.open ? "1" : "0"));
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
+    const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+  }
+  // 口コミ（2026-12-14 福井さん「テレアポ画面に口コミ表示を追加」）。OpenWork・転職会議・就活会議・Indeed の口コミの要点を、会社×職種で出す。
+  //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。口コミが無い会社では何も出さない（左の列を伸ばさない）。
+  //   たたんで出し、開いた・閉じたは覚える（会社の項目・BALES と同じ）。この会社の募集職種と同じ職種の口コミを先に並べる
+  async function loadReviews(id) {
+    try {
+      const j = await api(`/api/mccall/leads/${id}/reviews`);
+      if (S.d && S.d.lead.id === id) { S.rv = { leadId: id, ...j }; if ((j.items || []).length || Object.keys(j.sources || {}).length) drawLeft(); }
+    } catch { S.rv = { leadId: id, items: [] }; }   // 読めなくても架電は止めない（口コミは参考の情報）
+  }
+  function reviewsHtml(d) {
+    const R = S.rv && S.rv.leadId === d.lead.id ? S.rv : null;
+    const items = R && Array.isArray(R.items) ? R.items : [];
+    const srcs = R ? Object.values(R.sources || {}).filter((s) => s.score != null || s.count) : [];
+    if (!items.length && !srcs.length) return "";
+    const hits = items.filter((x) => x.match).length;
+    const http = (u) => /^https?:\/\//i.test(String(u || ""));
+    // サイトの総合評価：文言そのものをサイトの会社ページへのリンクにする（「出典」とは書かない。2026-12-07 現場の声）
+    const head = srcs.map((s) => { const t = `${esc(s.name)}${s.score != null ? ` ${(+s.score).toFixed(1)}` : ""}${s.count ? `（${+s.count}件）` : ""}`; return http(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${t}</a>` : `<span>${t}</span>`; }).join("");
+    const li = items.map((x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
+      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`).join("");
+    const sum = items.length ? `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}` : "総合評価だけ";
+    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") === "1" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small></summary>
+      ${head ? `<div class="mcc-rv-src">${head}</div>` : ""}${li ? `<ul class="mcc-rv-list">${li}</ul>` : ""}</details>`;
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
