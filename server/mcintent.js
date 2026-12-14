@@ -28,6 +28,7 @@
 // 表（追加）：mc_intent_media … 1社1行。最後に読めた媒体の控え（卒年面の履歴・今回の事実。本文は持たない）
 import { dbPool } from "./db.js";
 import { inNight, nightSince, nightKey, regNightJob } from "./mcnight.js";   // 見て回るのは夜の窓（21:00〜翌7:00）だけ。1日の上限も夜ごとに数える（2026-12-02 福井さん）
+import { empNum } from "./mcmodel_band.js";   // 従業員数の数の読み方（「2020年設立・従業員50名」の 2020 を使わない）
 import { ckeyOf } from "./mcseg.js";
 import { fetchRecruitSnapshot, politeStats } from "./mcintent_fetch.js";
 import { fetchMediaSnapshot, evidenceFromMedia, outlineFactsOf, mediaIntent, parseMediaState, mediaFingerprint, parseMediaUrl } from "./mcintent_media.js";
@@ -202,7 +203,7 @@ export function derivedInputOf(lead) {
   if (!ats && /^利用している(：|$)/.test(String(hr.ats || ""))) ats = "採用管理ツール（ヒアリングで利用中）";
   if (hr.ats === "利用していない") ats = "";
   const hire = num(hr.target) || num(sfx.Number_of_hires__c) || num(rs.headcount);
-  const employees = num(rs.employees);
+  const employees = empNum(rs.employees);
   return { atsName: ats, hire: hire && hire > 0 ? hire : null, employees: employees && employees > 0 ? employees : null, hasRivalAts: !!ats && !/無し|なし|未導入|none/i.test(ats) };
 }
 export function derivedHits(v, now) {

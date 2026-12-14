@@ -121,6 +121,43 @@ await t("A7 AI は既定で止まっている（MCCALL_FILL_AI=1 のときだけ
   assert.deepEqual(F.aiClean({ when: "4月", target: "10", segments: ["新卒", "?"], competitor: "x", line: "利用していない" }), { when: "4月", hires: 10, segments: ["新卒"], line: "利用していない" });
 });
 
+// 2026-12-14 福井さん：従業員数は文中の最初の数ではなく、「従業員」などの語・「名」「人」に付いた数だけで帯にする
+const BAND = await import(pathToFileURL(path.join(ROOT, "server", "mcmodel_band.js")).href);
+const EMP_CASES = [
+  ["2020年設立・従業員50名", 50, "30〜99人"], ["2020年設立", null, null], ["2020", 2020, "1000人以上"], ["120名", 120, "100〜299人"], ["約1,200名", 1200, "1000人以上"],
+  ["50～100人未満", 50, "30〜99人"], ["50-99名", 50, "30〜99人"], ["～50人未満", null, null], ["～20人未満", null, "1〜29人"], ["50人未満", null, null],
+  ["従業員数（2024年4月1日現在）120名", 120, "100〜299人"], ["〒100-0001 東京都 30名", 30, "30〜99人"], ["03-1234-5678", null, null],
+  ["資本金5,000万円 従業員数 単体1,234名 連結5,678名", 1234, "1000人以上"], ["役員5名 従業員100名", 100, "100〜299人"], ["設立1990年 資本金1000万円", null, null],
+  ["5020244名", null, null], ["１３人", 13, "1〜29人"], ["名古屋本社 30名", 30, "30〜99人"], ["不明", null, null], ["", null, null], ["100～300", 100, "100〜299人"],
+  // 「名」「人」が無くても「従業員数」などの語のすぐ後の数は読む・「約」の付いた幅（2026-12-14 本番で読めなくなった書き方）
+  ["約2,800～3,000名", 2800, "1000人以上"], ["従業員数：50", 50, "30〜99人"], ["従業員数 50（うちパート20名）", 50, "30〜99人"], ["社員数(2024年4月) 35", 35, "30〜99人"],
+  ["従業員数 50～100", 50, "30〜99人"], ["従業員数（2024年4月）：５０", 50, "30〜99人"], ["社員数：１２．５％", null, null], ["従業員の皆様へ3つの約束", null, null], ["従業員数2020年4月現在", null, null], ["従業員数 12.5%増", null, null],
+];
+await t("A8 従業員数の読み方：年・資本金・電話・郵便番号の数は使わず、語・「名」「人」に付いた数だけ（読めなければ分からない）", () => {
+  for (const [v, n, band] of EMP_CASES) { assert.equal(BAND.empNum(v), n, v); assert.equal(BAND.empBand(v), band, v); }
+  assert.equal(BAND.empSmall99("2020年設立・従業員50名"), true); assert.equal(BAND.empSmall99("50人未満"), true); assert.equal(BAND.empSmall99("2020年設立"), null);
+});
+await t("A9 マイナビの一覧：社名の分からない会社の数を残す（開いて分かった会社・ページが無い会社だけ減らす。読めなかった会社は残す）", async () => {
+  const { collect } = await import(pathToFileURL(path.join(ROOT, "server", "mcmediacollect.js")).href);
+  const { ADAPTERS } = await import(pathToFileURL(path.join(ROOT, "server", "mcmediaads.js")).href);
+  const B = "https://job.mynavi.jp";
+  const loc = (id) => `<url><loc>${B}/28/pc/search/corp${id}/outline.html</loc></url>`;
+  const pages = {
+    [`${B}/robots.txt`]: [404, ""], [`${B}/sitemap_2028_corp.xml`]: [200, `<urlset>${[999999901, 999999902, 999999903, 999999904].map(loc).join("")}</urlset>`], [`${B}/sitemap_2027_corp.xml`]: [200, "<urlset></urlset>"],
+    [`${B}/28/pc/search/corp999999901/outline.html`]: [200, "<h1>株式会社試験一</h1><p>本社 東京都千代田区</p>"],
+    [`${B}/28/pc/search/corp999999902/outline.html`]: [404, ""],
+    [`${B}/28/pc/search/corp999999903/outline.html`]: [403, ""],
+    [`${B}/28/pc/search/corp999999904/outline.html`]: [200, "<h1>ページが見つかりません</h1>"],
+  };
+  const fake = async (url) => { const [status, body] = pages[String(url)] || [404, ""]; return new Response(body, { status }); };
+  const got = [];
+  const r = await collect({ ...ADAPTERS["job-mynavi"], delayMs: 0 }, { fetchImpl: fake, onItem: async (it) => { got.push(it.name); } });
+  assert.deepEqual(got, ["株式会社試験一"]);
+  assert.equal(r.unknown, 1, "403 で読めなかった会社だけが社名の分からない会社として残る");
+  //   回ごとの記録（2026-12-14）：初めの社名の分からない会社の数・開いて社名が分かった数・ページが消えていた数
+  assert.deepEqual(r.names, { start: 4, named: 1, gone: 2 });
+});
+
 // ====================== B. 本物のサーバーと手元の DB ======================
 const pgDir = PGLITE_DIR || path.join(HERE, "demo");
 let PGlite, PGLiteSocketServer;
@@ -259,15 +296,16 @@ await t("B10 夜の処理（今すぐ回す）：充足率の控えが1日1行�
   assert.deepEqual(outside.filter((h) => /generativelanguage|salesforce|groq|anthropic|openai/.test(h)), [], `外へ：${outside.join(",")}`);
 });
 // 2026-12-14 福井さん「新卒媒体・マイナビ情報・従業員数・採用人数の充足を100%に」
-await t("B11 新卒媒体：突き合わせ済みで見つからない会社は確認済みで無し・まだの会社は自動で調べ中", async () => {
+await t("B11 新卒媒体：マイナビの一覧の社名がそろうまでは、突き合わせ済みで見つからない会社も確認済みで無しにしない（自動で調べ中）", async () => {
   const mn = { st: "有", basis: "社名が一致", media: [{ id: "job-mynavi", name: "マイナビ", grad: "28卒", url: "https://job.mynavi.jp/28/pc/search/corp1/outline.html" }] };
   await q(`UPDATE mc_call_leads SET newgrad = $2::jsonb WHERE id = $1`, [X1, JSON.stringify(mn)]);
   await q(`UPDATE mc_call_leads SET newgrad = '{"st":null}'::jsonb WHERE id = $1`, [X2]);
   await q(`UPDATE mc_call_leads SET newgrad = NULL WHERE id = $1`, [X3]);
   await q(`DELETE FROM mc_mynavi`).catch(() => {});
   const s = await stats();
-  assert.deepEqual(by(s, "newgrad"), [1, 1, 1, 0]);
-  assert.deepEqual(by(s, "newgradMedia"), [1, 1, 1, 0]);
+  //   2026-12-14：マイナビの一覧に社名の分からない会社が残っているか分からない（数を残した回が無い）ので、X2 は確認済みで無しにしない
+  assert.deepEqual(by(s, "newgrad"), [1, 0, 2, 0]);
+  assert.deepEqual(by(s, "newgradMedia"), [1, 0, 2, 0]);
   //   マイナビの一覧をまだ最後まで読めていなければ、載っていない会社も「掲載なし」にしない（自動で調べ中）
   assert.deepEqual(by(s, "mynavi"), [1, 0, 2, 0]);
   assert.ok(s.why && s.why.newgrad, "残りの理由が数えられている");
@@ -276,10 +314,35 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   //   読めた件数が少ない回は「読み終えた」に数えない
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n) VALUES ('job-mynavi', 'aborted', now(), 5000)`);
   assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "5000社しか読めていない回では決めない");
-  //   毎朝の「中断」で終わる回でも、3万社以上を読めていれば読み終えたとみなす
+  //   3万社以上を読めた回でも、社名の分からない会社の数を残していなければ（この直しの前の回）決めない
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n) VALUES ('job-mynavi', 'aborted', now(), 32086)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "社名の分からない会社の数が分からない回では決めない");
+  //   社名の分からない会社が残っている（1,600社）うちは、載っていない会社も掲載なしにしない（自動で調べ中）。新卒媒体も同じ
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 1600)`);
+  const sU = await stats();
+  assert.deepEqual(by(sU, "mynavi"), [1, 0, 2, 0], "社名の分からない会社が残っている");
+  assert.deepEqual(by(sU, "newgrad"), [1, 0, 2, 0]);
+  assert.ok(Object.keys(sU.why.mynavi).some((w) => /社名の分からない会社が残っている（1600社/.test(w)), JSON.stringify(sU.why.mynavi));
+  assert.ok(Object.keys(sU.why.newgrad).some((w) => /社名の分からない会社/.test(w)), JSON.stringify(sU.why.newgrad));
+  //   2026-12-14 の案：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切る（既定0。決めるのはオーナー）
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0.5";
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "1,600社（一覧の約4.7％）は 0.5％を超えるので言い切らない");
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 1, 1, 0], "100社（一覧の約0.3％）は 0.5％以下なので言い切る");
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "50";
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 1600)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "2％より上にはできない");
+  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "既定（0）では1社でも残れば言い切らない");
+  //   毎朝の「中断」で終わる回でも、3万社以上を読めていて社名の分からない会社が0なら、載っていない会社は掲載なし（確認済みで無し）
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 0)`);
+  //   そのあとサーバーの入れ替わりで切れた回（数が無い）は飛ばして、数を残した最後の回で見る
+  await q(`INSERT INTO mc_media_runs (media, status, finished_at, n) VALUES ('job-mynavi', 'aborted', now(), 33000)`);
   const s = await stats();
   assert.deepEqual(by(s, "mynavi"), [1, 1, 1, 0]);
+  assert.deepEqual(by(s, "newgrad"), [1, 1, 1, 0]);
+  assert.deepEqual(by(s, "newgradMedia"), [1, 1, 1, 0]);
   await q(`UPDATE mc_call_leads SET newgrad = '{"st":null,"note":"同じ名前の会社が複数の都道府県で載っている（東京都・大阪府）"}'::jsonb WHERE id = $1`, [X2]);
   const s2 = await stats();
   assert.deepEqual(by(s2, "mynavi"), [1, 0, 1, 1], "同名の別会社かもしれない会社は人が確かめる側");
@@ -319,6 +382,51 @@ await t("B15 充足率の道具はすぐ返す：前に数えた値を返しな�
   assert.equal(r.building, true);
   assert.ok(Date.now() - t0 < 5000);
   const snap = (await q(`SELECT count(*)::int AS n FROM mc_fill_snap`)).rows[0].n; assert.ok(snap >= 1, "前の値が DB に残っている");
+});
+await t("B16 従業員数の読み方は JS と SQL で同じ（切り口・充足率は DB で数えるため）", async () => {
+  for (const [v] of EMP_CASES) {
+    const r = (await q(`SELECT ${BAND.empNumSql("x.t")} AS n, ${BAND.empBandSql("x.t")} AS b FROM (SELECT ${BAND.empNormSql("$1::text")} AS t) x`, [v])).rows[0];
+    assert.equal(r.n == null ? null : Number(r.n), BAND.empNum(v), `数：${v}`);
+    assert.equal(r.b, BAND.empBand(v), `帯：${v}`);
+  }
+});
+await t("B17 従業員数：「2020年設立・従業員50名」は 30〜99人・人数の読めない値は分からない（調べに回る）・調べた値で置き換える", async () => {
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research, '{}'::jsonb) || '{"employees":"2020年設立・従業員50名"}'::jsonb WHERE id = $1`, [X1]);
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research, '{}'::jsonb) || '{"employees":"2020年設立"}'::jsonb WHERE id = $1`, [X2]);
+  const cut = await call(A, "POST", "/api/mccall/cuts", { filters: { q: "株式会社充足製作所" } });
+  assert.equal(cut.cuts.find((c) => c.k === "emp").items.find((x) => x.n > 0).v, "30〜99人", "前は 2020 を使って 1000人以上だった");
+  const S = await import(pathToFileURL(path.join(ROOT, "server", "mcsize.js")).href);
+  const ck2 = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X2])).rows[0].k;
+  //   値があっても人数として読めない会社は、調べる会社に選ばれる
+  await q(`DELETE FROM mc_size WHERE ckey = $1`, [ck2]);
+  const picked = await S.pickCompanies(50);
+  assert.ok(picked.some((x) => x.k === ck2), "「2020年設立」だけの会社も調べに回る");
+  //   調べて分かった値は、読めない research の値を置き換える（前の文は employeesWas に残す）
+  await S.saveSize(ck2, "株式会社住所あり", { emp: { n: 80, src: "gBizINFO（国の法人情報）", url: "https://info.gbiz.go.jp/" }, hires: null, tried: ["gBizINFO"] });
+  const r2 = (await q(`SELECT research->>'employees' AS e, research->>'employeesWas' AS w FROM mc_call_leads WHERE id = $1`, [X2])).rows[0];
+  assert.deepEqual([r2.e, r2.w], ["80名", "2020年設立"]);
+  //   読める値は置き換えない
+  const ck1 = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X1])).rows[0].k;
+  await S.saveSize(ck1, "株式会社充足製作所", { emp: { n: 999, src: "gBizINFO（国の法人情報）", url: "https://info.gbiz.go.jp/" }, hires: null, tried: ["gBizINFO"] });
+  assert.equal((await q(`SELECT research->>'employees' AS e FROM mc_call_leads WHERE id = $1`, [X1])).rows[0].e, "2020年設立・従業員50名");
+});
+await t("B18 入っている従業員数の読み直し：数字がつながった値（Web 調べ「50名（2024年4月現在）」→ 5020244）を直し、年に見える数を数える", async () => {
+  const S = await import(pathToFileURL(path.join(ROOT, "server", "mcsize.js")).href);
+  const ck3 = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X3])).rows[0].k;
+  await q(`INSERT INTO mc_cut_web (ckey, company, data) VALUES ($1, '株式会社三番目', '{"employees":"50名（2024年4月現在）"}'::jsonb) ON CONFLICT (ckey) DO UPDATE SET data = EXCLUDED.data`, [ck3]);
+  await q(`INSERT INTO mc_size (ckey, company, emp, emp_text, emp_src, v, at, next_at) VALUES ($1, '株式会社三番目', 5020244, '5020244名', 'Web 調べ（公式サイトの会社概要）', $2, now(), now() + interval '90 days')
+    ON CONFLICT (ckey) DO UPDATE SET emp = 5020244, emp_text = '5020244名', emp_src = 'Web 調べ（公式サイトの会社概要）'`, [ck3, S.SIZE_V]);
+  await q(`UPDATE mc_call_leads SET research = COALESCE(research, '{}'::jsonb) || '{"employees":"5020244名","empBy":"Web 調べ（公式サイトの会社概要）"}'::jsonb WHERE id = $1`, [X3]);
+  const v = await S.empRepair();
+  assert.equal(v.size.fixed, 1); assert.equal(v.size.leadsFixed, 1);
+  assert.equal((await q(`SELECT emp FROM mc_size WHERE ckey = $1`, [ck3])).rows[0].emp, 50);
+  assert.equal((await q(`SELECT research->>'employees' AS e FROM mc_call_leads WHERE id = $1`, [X3])).rows[0].e, "50名");
+  //   X1 の「2020年設立・従業員50名」は、前の読み方では年に見える数（2020）を使っていた
+  assert.ok(v.leads.all.old_year >= 1 && v.leads.all.band_fixed >= 1, JSON.stringify(v.leads));
+  //   もう一度回しても、直すものは無い
+  assert.equal((await S.empRepair()).size.fixed, 0);
+  const s = await stats();
+  assert.ok(s.empCheck && s.empCheck.size, "充足率の道具が読み直しの結果を返す");
 });
 
 console.log(`\n${n}件 ok・${failed}件 NG`);

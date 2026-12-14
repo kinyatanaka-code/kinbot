@@ -105,6 +105,8 @@ const ROWS = [
   ["r8", "乙川製作所", "03-4444-0002", "https://otokawa.i-note.jp/"],
   ["r9", "合併前商事", "03-5555-0001", ""],
   ["r10", "まるで別の運送", "03-5555-0002", ""],
+  ["r13", "株式会社一高", "03-6666-0001", ""],          // 電話だけが同じで会社名に共通点が無い2社（2026-12-14 オーナー決定：別の会社にして「電話が同じ」）
+  ["r14", "横田石油株式会社", "03-6666-0001", ""],
 ];
 await q(`INSERT INTO mochica_bales_lists (list_key, name, src, status, run_at, count, total, got) VALUES ($1,'会社の番号の試験','bales','done', now(), $2, $2, $2)`, [LK, ROWS.length]);
 for (const [k, co, tel, url] of ROWS) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,$2,$3::jsonb, (SELECT run_at FROM mochica_bales_lists WHERE list_key=$1))`, [LK, k, JSON.stringify({ companyName: co, companyTel1: tel, companyUrl: url })]);
@@ -128,8 +130,8 @@ const relOf = async (a, b) => (await q(`SELECT kind, via FROM mc_company_rel WHE
 const runAll = async (opt = {}) => { let r; for (let i = 0; i < 30; i++) { r = await C.companyStep({ force: true, maxMs: 20e3, ...opt }); if (r.done) return r; if (/いま動いています/.test(r.note)) await sleep(500); } return r; };
 
 await t("番号を付ける前でもリードの詳細は開け、関係は空。表もそのとき用意される／既定の読み先は旧・担当の決めは handoff", async () => {
-  const d = await call(A, "GET", `/api/mccall/leads/${ids.r3}`); assert.deepEqual(d.rel, { items: [], more: 0 });
-  assert.deepEqual(await C.relatedOfLead({ row_id: 999999, list_id: L1 }), { items: [], more: 0 });   // 行の番号があっても、会社の番号がまだ無ければ空
+  const d = await call(A, "GET", `/api/mccall/leads/${ids.r3}`); assert.deepEqual(d.rel, { items: [], more: 0, phone: [], phoneMore: 0 });
+  assert.deepEqual(await C.relatedOfLead({ row_id: 999999, list_id: L1 }), { items: [], more: 0, phone: [], phoneMore: 0 });   // 行の番号があっても、会社の番号がまだ無ければ空
   const t1 =(await q(`SELECT to_regclass('mc_company') AS a, to_regclass('mc_company_row') AS b, to_regclass('mc_company_rel') AS c`)).rows[0];
   assert.ok(t1.a && t1.b && t1.c);
   assert.equal(CL.companyReadMode(), "uni");
@@ -163,6 +165,14 @@ await t("同じ会社は1つの番号・支店と親子は別の番号で関係�
   const last = (await C.companyCheck()).last;
   assert.ok(last.relations.total >= 2); assert.ok(last.excludedKeys.byKind["除外リストのドメイン"] >= 1, JSON.stringify(last.excludedKeys));
 });
+await t("電話だけが同じで会社名に共通点の無い2社は別の番号で、「電話が同じ」（kind=phone）の関係で結ぶ", async () => {
+  const [c13, c14] = await Promise.all(["r13", "r14"].map(cidOf));
+  assert.ok(c13 && c14); assert.notEqual(c13, c14);
+  const r = await relOf(c13, c14); assert.ok(r, "一高と横田石油に関係がある"); assert.equal(r.kind, "phone"); assert.equal(r.via, "t");
+  const last = (await C.companyCheck()).last;
+  assert.equal(last.phoneSplit.count, 1); assert.equal(last.relations.byKind["電話が同じ（会社名に共通点なし）"], 1);
+  assert.equal((await C.companyCheck()).live.relations["電話が同じ（会社名に共通点なし）"], 1);
+});
 await t("除外リストのドメイン（i-note.jp）を共有する2社は、つながず関係も作らない", async () => {
   const [c7, c8] = await Promise.all(["r7", "r8"].map(cidOf));
   assert.notEqual(c7, c8); assert.equal(await relOf(c7, c8), null);
@@ -174,8 +184,9 @@ await t("hold と handoff が別の人：既定は handoff の人が担当・hol
 });
 await t("2回目の番号付け：番号は引き継がれ、まとまった会社の番号には移った先の印が付く（消さない）", async () => {
   const before = Object.fromEntries(await Promise.all(ROWS.map(async ([k]) => [k, await cidOf(k)])));
-  // 合併の試験：別の運送の電話を合併前商事と同じにする（名前は関係が無いので1社にまとまる）。新しい行も1つ足す
-  await q(`UPDATE mochica_bales_rows SET data = data || '{"companyTel1":"03-5555-0001"}'::jsonb WHERE list_key=$1 AND row_key='r10'`, [LK]);
+  // 合併の試験：別の運送を、合併前商事と電話が同じで名前の終わりの1字だけ違う「合併前商会」にする（書き方の揺れとみなして1社にまとまる）。新しい行も1つ足す
+  //   （2026-12-14 から、電話だけが同じで会社名に共通点の無い2社はまとめない。下の一高と横田石油）
+  await q(`UPDATE mochica_bales_rows SET data = data || '{"companyTel1":"03-5555-0001","companyName":"合併前商会"}'::jsonb WHERE list_key=$1 AND row_key='r10'`, [LK]);
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,'r11','{"companyName":"東京商事","companyTel1":"03-1111-1111"}'::jsonb, (SELECT run_at FROM mochica_bales_lists WHERE list_key=$1))`, [LK]);
   await RID.rowIdStep({ force: true });
   const c1 = await C.companyCheck(); assert.equal(c1.ok, false, "番号の無い行があるうちは ok にならない"); assert.match(c1.note, /番号の無い行/);
@@ -195,13 +206,13 @@ await t("リードの詳細に関係のある会社が出る（呼び名つき�
   const d5 = await call(A, "GET", `/api/mccall/leads/${ids.r5}`);
   assert.deepEqual(d5.rel.items.map((x) => [x.label, x.lead_id]), [["子会社", ids.r6]], "閉じたリストのリードではなく、いまのリストのリードへ");
   const d6 = await call(A, "GET", `/api/mccall/leads/${ids.r6}`); assert.equal(d6.rel.items[0].label, "親会社");
-  const d1 = await call(A, "GET", `/api/mccall/leads/${ids.r1}`); assert.deepEqual(d1.rel, { items: [], more: 0 });
-  assert.deepEqual(await C.relatedOfLead({ row_id: null, list_id: L1 }), { items: [], more: 0 });
-  // 「電話が同じ（会社名に共通点なし）」の関係は架電画面に出さない（2026-12-14 段階2の直し）
-  const [c1, c9] = await Promise.all(["r1", "r9"].map(cidOf));
-  await q(`INSERT INTO mc_company_rel (a, b, kind, via) VALUES ($1, $2, 'phone', 't')`, [c1, c9]);
-  assert.deepEqual((await call(A, "GET", `/api/mccall/leads/${ids.r1}`)).rel, { items: [], more: 0 });
-  await q(`DELETE FROM mc_company_rel WHERE a = $1 AND b = $2`, [c1, c9]);
+  const d1 = await call(A, "GET", `/api/mccall/leads/${ids.r1}`); assert.deepEqual(d1.rel, { items: [], more: 0, phone: [], phoneMore: 0 });
+  assert.deepEqual(await C.relatedOfLead({ row_id: null, list_id: L1 }), { items: [], more: 0, phone: [], phoneMore: 0 });
+  // 「電話が同じ」（会社名に共通点が無い別の会社）は、親子・支店とは分けて phone で返す（2026-12-14 オーナー決定。画面では電話の印の見出しで分けて出す）
+  const d13 = await call(A, "GET", `/api/mccall/leads/${ids.r13}`);
+  assert.deepEqual(d13.rel.items, []); assert.deepEqual(d13.rel.phone.map((x) => [x.label, x.lead_id, x.company]), [["電話が同じ", ids.r14, "横田石油株式会社"]]);
+  const d14 = await call(A, "GET", `/api/mccall/leads/${ids.r14}`);
+  assert.deepEqual(d14.rel.phone.map((x) => x.lead_id), [ids.r13]);
 });
 await t("フラグ：管理者だけ・確かめが通らないと新にできない・新にすると統合リードが会社の番号で分かれ、旧に戻せる", async () => {
   assert.equal((await soft(U, "PUT", "/api/mccall/company/mode", { mode: "company" })).status, 403);
@@ -214,8 +225,8 @@ await t("フラグ：管理者だけ・確かめが通らないと新にでき�
   await q(`DELETE FROM mochica_bales_rows WHERE list_key=$1 AND row_key='r12'`, [LK]);
   assert.equal((await call(A, "PUT", "/api/mccall/company/mode", { mode: "company" })).mode, "company"); assert.equal(CL.companyReadMode(), "company");
   const nu = await DB.mcBalesUniEnsure();
-  // 旧は積水ハウスとリフォームを電話で1社にしていた。新は親子で分ける（ほかは同じ）
-  assert.equal(nu.uni, old.uni + 1, `旧 ${old.uni}社 → 新 ${nu.uni}社`);
+  // 旧は積水ハウスとリフォーム、一高と横田石油を電話で1社にしていた。新は親子・「電話が同じ」で分ける（ほかは同じ）
+  assert.equal(nu.uni, old.uni + 2, `旧 ${old.uni}社 → 新 ${nu.uni}社`);
   assert.equal((await call(A, "PUT", "/api/mccall/company/mode", { mode: "uni" })).mode, "uni");
   assert.equal((await DB.mcBalesUniEnsure()).uni, old.uni, "旧に戻すと前の数に戻る");
 });

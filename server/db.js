@@ -5698,6 +5698,50 @@ export async function moveCallTargets(ids = [], toListId) {
 
 // 指定リスト内の重複リードを削除する。同一キー（リードID、無ければ 会社＋担当＋電話）でまとめ、
 // 履歴（call_logs）が最も多いものを1件だけ残して、他を削除（call_logs は ON DELETE CASCADE で一緒に消える）。
+// 同じ会社の重複リードを1つにまとめる（2026-12-14 田中さん「重複を一つの履歴にまとめてほしい。最終架電日が直近の企業に」）
+//   残すのは最後にかけた日がいちばん新しいリード。ほかのリードの架電の記録（履歴）は残すリードへ付け替えてから、ほかのリードを消す。
+//   同じ会社（会社名か電話番号が同じ）とつながらないものは、まとめない（間違えて別の会社の履歴を混ぜないため）。dryRun で中身だけ。
+export async function mergeCallTargets(ids, { dryRun = false } = {}) {
+  const list = [...new Set((ids || []).map((x) => parseInt(x, 10)).filter(Number.isFinite))];
+  if (!pool || list.length < 2) throw new Error("まとめるリードを2件以上選んでください");
+  const { rows } = await pool.query(
+    `SELECT t.id, t.company, t.phone, t.lead_id, t.list_id, l.name AS list_name,
+            (SELECT max(cl.at) FROM call_logs cl WHERE cl.target_id = t.id) AS last_at,
+            (SELECT count(*) FROM call_logs cl WHERE cl.target_id = t.id)::int AS logs
+       FROM call_targets t LEFT JOIN call_lists l ON l.id = t.list_id WHERE t.id = ANY($1::int[])`, [list]);
+  if (rows.length < 2) throw new Error("リードが見つかりません");
+  const co = (r) => normCompanyKey(r.company || ""), tel = (r) => dedupeTel(r.phone);
+  const first = rows[0];
+  for (const r of rows.slice(1)) {
+    const same = (co(r) && co(r) === co(first)) || (tel(r) && tel(r) === tel(first));
+    if (!same) throw new Error(`同じ会社ではないのでまとめません：${first.company} と ${r.company}`);
+  }
+  const t = (r) => (r.last_at ? new Date(r.last_at).getTime() : 0);
+  const sorted = [...rows].sort((a, b) => (t(b) - t(a)) || (b.logs - a.logs) || (a.id - b.id));
+  const keep = sorted[0], losers = sorted.slice(1);
+  const out = { keep: { id: keep.id, list: keep.list_name, last_at: keep.last_at }, merged: losers.map((r) => ({ id: r.id, list: r.list_name, logs: r.logs })), logs: losers.reduce((n, r) => n + r.logs, 0) };
+  if (dryRun) return out;
+  const lids = losers.map((r) => r.id);
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(`UPDATE call_logs SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]);
+    await c.query(`UPDATE zoom_rec_summaries SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE smart_links SET origin_target_id = $1 WHERE origin_target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE mailmaga_sends SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    //   今日の箱：残すリードがもう入っている日の分は消し、そうでない日は付け替える
+    await c.query(`DELETE FROM call_boxes b WHERE b.target_id = ANY($2::int[]) AND EXISTS (SELECT 1 FROM call_boxes k WHERE k.day = b.day AND k.target_id = $1)`, [keep.id, lids]).catch(() => {});
+    await c.query(`UPDATE call_boxes SET target_id = $1 WHERE target_id = ANY($2::int[])`, [keep.id, lids]).catch(() => {});
+    //   残すリードに SF のリードが無ければ、まとめた方のものを引き継ぐ
+    const lead = losers.map((r) => r.lead_id).find(Boolean);
+    if (!keep.lead_id && lead) await c.query(`UPDATE call_targets SET lead_id = $2 WHERE id = $1`, [keep.id, lead]);
+    await c.query(`DELETE FROM call_targets WHERE id = ANY($1::int[])`, [lids]);
+    await c.query("COMMIT");
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; }
+  finally { c.release(); }
+  return out;
+}
+
 export async function dedupeTargetsInLists(listIds) {
   if (!pool || !Array.isArray(listIds) || !listIds.length) return 0;
   const ids = [...new Set(listIds.map((x) => parseInt(x, 10)).filter(Number.isFinite))];
@@ -14228,7 +14272,7 @@ export const BALES_TODAY_N = 150, BALES_TODAY_MIN = 100;   // 多くて150件・
 export const BALES_TODAY_PL = 50;
 //   人に足したリストから1日に入れる件数（2026-11-25 福井さん）。足したリストだけで今日の分が埋まらないよう、過去失注の枠と同じ50件にする
 export const BALES_TODAY_EXT = 50;
-const BALES_TODAY_V = 23;   // 23＝新卒媒体の証拠を、MOCHICALL のリードになっていない会社（リスト管理の行）にもその場の照合で付ける（server/mcmust.js enrich。2026-12-11 福井さん）。22＝必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日のお断り。server/mcmust.js）がそろわない会社を補充で配らず、手持ちからも今日の分に入れない（2026-12-11 福井さん）。21＝今日の分は切り出さず、かけるリスト（今日かけられる会社の全部）にする。直近14日以内に動きがあった会社は入れない。今日の分の並び（info.order）を持つ（2026-12-09 福井さん）。20＝20＝SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も外す（2026-12-09 福井さん）。19＝SF でアポ獲得済み（商談が進行中・受注でアポ禁の名簿に入った会社）を、まだ MOCHICALL に入っていない BALES の行でも外す（2026-12-09 福井さん）。18＝商談も含めた直近7日の活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社を今日の分に入れない（2026-12-09 福井さん。server/mctodayout.js の recent）。17＝従業員99名以下・SF のリードがアーカイブの会社も、今日の分に入れない（「かける」の queueOut と同じ。2026-12-07 福井さん「今かけられる企業の数を精緻に」）。16＝「かける」に出ない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）・アポ禁・今日もうかけた会社を今日の分に入れない。作り直しても、かけ済みの会社は残す（2026-12-07 福井さん）。15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
+const BALES_TODAY_V = 24;   // 24＝同じ電話番号の会社を、同じ日の今日の分に2回入れない（自分の分の中・ほかの人の今日の分と。約束は残す。mcTelDedupe。2026-12-14 オーナー決定）。23＝新卒媒体の証拠を、MOCHICALL のリードになっていない会社（リスト管理の行）にもその場の照合で付ける（server/mcmust.js enrich。2026-12-11 福井さん）。22＝必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日のお断り。server/mcmust.js）がそろわない会社を補充で配らず、手持ちからも今日の分に入れない（2026-12-11 福井さん）。21＝今日の分は切り出さず、かけるリスト（今日かけられる会社の全部）にする。直近14日以内に動きがあった会社は入れない。今日の分の並び（info.order）を持つ（2026-12-09 福井さん）。20＝20＝SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も外す（2026-12-09 福井さん）。19＝SF でアポ獲得済み（商談が進行中・受注でアポ禁の名簿に入った会社）を、まだ MOCHICALL に入っていない BALES の行でも外す（2026-12-09 福井さん）。18＝商談も含めた直近7日の活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社を今日の分に入れない（2026-12-09 福井さん。server/mctodayout.js の recent）。17＝従業員99名以下・SF のリードがアーカイブの会社も、今日の分に入れない（「かける」の queueOut と同じ。2026-12-07 福井さん「今かけられる企業の数を精緻に」）。16＝「かける」に出ない会社（お客さまの引用・リサイクル待ち・MQL 外・要確認）・アポ禁・今日もうかけた会社を今日の分に入れない。作り直しても、かけ済みの会社は残す（2026-12-07 福井さん）。15＝今日かけられない会社（断られて90日以内・飛ばした・次にかける日が先など）は手持ち300件の枠に数えず、その分を補充で配る。今日の分に「今日かけられる数（usable）」を持つ（2026-12-07 福井さん）。14＝手持ちを300件までにする（超えた分は手持ちの外。担当は消さない）（2026-11-30 福井さん）。13＝流れの段5・段6（ICP B 以上・アポ獲得条件）で今日の100件の枠を決める（2026-11-29 福井さん）。12＝「かける」に出す条件（MQL）で外れる会社を、手持ち300件・今日の100件に入れない（2026-11-27）。11＝本人のコネクト情報獲得を毎日の選び直しで入れ替えず、今日の分に必ず入れる（2026-11-26 福井さん）。10＝BALES の所有者がほかの人の会社を手持ち・補充から外す（2026-11-26 福井さん）。作り方を変えたら上げる（その日の保存が古い作り方なら作り直す）。8＝優先度と人に足したリスト（2026-11-25）
 //   9＝手持ち300件から選び方で100件（2026-11-26）。上げ忘れて、朝に前の作り方（過去失注50件の枠＋アポ率の高い順）で作った分が
 //   その日ずっと使われ、コールド育成にしても過去失注の多いアポ率の高いリストのままだった（2026-11-26 福井さん）
 const jstDay = (t = Date.now()) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -14815,7 +14859,50 @@ const mcHoldPick0 = () => { const STG = `COALESCE(r.data->>'lastLeadStageName','
   return `r.list_key, r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS s, (${BALES_PL}) AS pl, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS h, r.apo_p AS ap,
       (${STG} ~ '(ジャッジ|コネクト情報)' OR COALESCE(r.data->>'callResult','') ~ '(営業フォロー|資料送付)') AS nur, (${STG} ~ 'コネクト情報') AS cx, r.data->>'lastCalledAt' AS lc, r.data->>'lastActivityAt' AS la, r.data->>'callResult' AS cr,
       (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.(reservedAt|isDone|id)$') AS na, ${MQ_COLS},
-      (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst, ${EMP_COLS}`; };
+      (SELECT f.st FROM mc_flow_rows f WHERE f.list_key = r.list_key AND f.row_key = r.row_key) AS fst, ${EMP_COLS}, ${MC_TEL_SQL("r.")} AS tel`; };
+// 会社の電話番号（会社の番号付け mcrebuild.js loadRows・統合の控えと同じ読み方）。今日の分で、同じ電話番号の会社を2回入れないために読む
+const MC_TEL_SQL = (p = "r.") => `COALESCE(NULLIF(${p}data->>'companyTel1',''), NULLIF(${p}data->>'company_tel1',''), ${p}data->>'personalTel', '')`;
+// 同じ電話番号の会社を、同じ日の今日の分に2回入れない（2026-12-14 オーナー決定「同じ受付に同じ日に2回かけない」）。
+//   電話だけが同じで会社名に共通点の無い2社は、段階2で別の会社にした（mcrebuild.js の groupCompanies。関係は「電話が同じ」）。
+//   別の会社のまま両方を今日の分に入れると、同じ受付に1日2回かけてしまうので、電話番号の下10けたが同じ会社は1日1社だけにする。
+//   ・約束（グループで配った・追いかけ・本人のコネクト情報）は必ず残す（時刻や管理者の指定があるため）。そのほかは、同じ番号のうち並び（ord）の上の1社だけ。
+//   ・ほかの人の今日の分（takenTel）にもう入っている番号の会社も入れない（同じ受付には、だれがかけても1日1回）。先に今日の分を作った人が持つ。
+//   ・外した会社は手持ちに残る（担当は変えない）。翌日以降、相手の会社をかけ終われば（直近にかけた会社は今日の分に入らない）こちらが入る。
+//   keep＝約束と同じく必ず残す会社（今日もうかけた会社）の集まり。
+//   返り値 { items, self＝自分の分の中で重なって外した数, other＝押さえた番号（takenTel：ほかの人の今日の分・今日もうかけた会社）と重なって外した数 }
+export function mcTelDedupe(items, ord, takenTel = null, keep0 = null) {
+  const must = (x) => !!(x.grp || x.ov || x.fu || x.pin || (keep0 && keep0.has(x)));
+  const used = new Set(), keep = new Set(); let self = 0, other = 0;
+  //   約束を先に（約束は必ず残し、その番号を押さえる）、そのあと並びの順
+  const sorted = [...items].sort((a, b) => (must(b) ? 1 : 0) - (must(a) ? 1 : 0) || ord(a, b));
+  for (const x of sorted) {
+    const t = x.tel || "";
+    if (must(x) || !t) { keep.add(x); if (t) used.add(t); continue; }
+    if (takenTel && takenTel.has(t)) { other++; continue; }
+    if (used.has(t)) { self++; continue; }
+    used.add(t); keep.add(x);
+  }
+  return { items: items.filter((x) => keep.has(x)), self, other };
+}
+// 今日の分に入れてはいけない電話番号（下10けた）：ほかの人の今日の分（同じリスト・同じ日・同じ所有者の列）に入っている会社と、
+//   自分の今日の分のうち今日もうかけた会社（作り直すとアポ獲得・お断りなどで候補から外れるが、同じ番号の別の会社をその日に入れないため）。
+//   未割り振りの分（名前が空）は人ではないので見ない
+async function mcTodayTelsTaken(listKey, col, val, day) {
+  const pre = `${String(col).slice(0, 80)}|`, me = `${pre}${String(val).slice(0, 200)}`;
+  const ts = (await pool.query(`SELECT owner_key, keys, ext FROM mochica_bales_today WHERE list_key = $1 AND day = $2 AND left(owner_key, $3) = $4 AND right(owner_key, 1) <> '|'`,
+    [listKey, day, pre.length, pre])).rows;
+  const L = [], K = [], mine = [];
+  for (const t of ts) {
+    const own = t.owner_key === me;
+    for (const k of Array.isArray(t.keys) ? t.keys : []) { if (own) mine.push([listKey, String(k)]); else { L.push(listKey); K.push(String(k)); } }
+    for (const x of Array.isArray(t.ext) ? t.ext : []) { if (own) mine.push([String(x[0]), String(x[1])]); else { L.push(String(x[0])); K.push(String(x[1])); } }
+  }
+  if (mine.length) for (const r of await mcCalledAmong(mine, day)) { L.push(r.list_key); K.push(r.row_key); }
+  if (!L.length) return new Set();
+  const rs = (await pool.query(`SELECT ${MC_TEL_SQL("r.")} AS tel FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+      WHERE (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b))`, [L, K])).rows;
+  return new Set(rs.map((r) => phoneTail10(r.tel)).filter(Boolean));
+}
 //   p＝アポ確率（夜に学んだもの。まだ無い行は、今までのかたまりごとのアポ率）。pv は前の優先度の名残で、全部同じ値（並びに効かない）（2026-11-27）
 //   fc＝アポ獲得条件（段6）に当てはまる、fb＝ICP スコア B 以上（段5まで来た）。当てはまるコールドはウォームの枠に入れる（2026-11-29 福井さん）
 function mcHoldToL(listKey, day, rate, flowOn) {
@@ -14824,7 +14911,8 @@ function mcHoldToL(listKey, day, rate, flowOn) {
   return (c) => { const nd = nextDay(c.na), h = Number(c.h) || 1, ext = c.list_key !== listKey;
     const fs = flowOn && c.fst != null ? Number(c.fst) : null, fc = fs != null && fs >= 6, fb = fs != null && fs >= 5;
     return { k: c.row_key, l: c.list_key, ext, id: ext ? `${c.list_key}\t${c.row_key}` : c.row_key, pv: 2, h, p: c.ap != null ? Number(c.ap) : rate(c.s, c.pl, c.h), ap: c.ap != null, pl: c.pl, nd, due: !!nd && nd <= day,
-      cn: rate && rate.conn ? rate.conn(c.s, c.h) : null, lc: c.lc ? Date.parse(c.lc) || 0 : 0, la: c.la ? Date.parse(c.la) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur }; };
+      cn: rate && rate.conn ? rate.conn(c.s, c.h) : null, lc: c.lc ? Date.parse(c.lc) || 0 : 0, la: c.la ? Date.parse(c.la) || 0 : 0, cat: c.nur || !!nd || h >= 3 ? 0 : h === 2 || fc ? 1 : 2, fc, fb, pin: false, cr: c.cr || "", nur: !!c.nur,
+      tel: phoneTail10(c.tel) }; };   // tel＝電話の下10けた（同じ番号の会社を今日の分に2回入れないため。mcTelDedupe）
 }
 //   補充で配れる会社の候補：主のリストで所有者も担当も無い会社と、SF リードでだれにも渡していない会社。ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は入れない。
 //   引数は $1＝主のリスト・$2＝その取り込み・$3＝所有者の列。own＝所有者の式・canCall＝かけてよい行の式
@@ -14957,9 +15045,17 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   let mustHold = 0, mustRefill = 0;
   const mustUse = await mustOn(pool).catch(() => null);
   if (mustUse && H.size) {
-    const mc0 = [...H.values()].filter((x) => !x.grp && !x.pin && !x.nur && !x.due && !x.fu);
+    //   2026-12-14 福井さん「抜け道も閉じて」：グループ・ナーチャリング・追いかけ・約束の日・人が決めた掛け直しの会社も、
+    //   従業員100名以上の証拠が無ければ今日の分に入れない（前はこれらを確かめずに入れていたので、99名以下の会社がかけるリストに出た）。
+    //   これらの会社で見るのは従業員数だけ（新卒媒体・お断りはいままでどおり見ない）。今日かけた会社は残す（記録が画面から消えないように）
+    const exempt = (x) => x.grp || x.pin || x.nur || x.due || x.fu;
+    const mc0 = [...H.values()];
     const mu = mc0.length ? await mustCheck(pool, mc0.map((x) => ({ l: x.l, k: x.k })), { humanWhy: MC_WHY_HUMAN }) : new Map();
-    if (mu) for (const x of mc0) { const v = mu.get(`${x.l}|${x.k}`); if (v && !v.ok && !v.keep) { H.delete(x.id); mustHold++; } }
+    if (mu) for (const x of mc0) {
+      const v = mu.get(`${x.l}|${x.k}`); if (!v || v.ok) continue;
+      const drop = exempt(x) ? v.flags.includes("evEmp") && !v.today : !v.keep;
+      if (drop) { H.delete(x.id); mustHold++; }
+    }
   }
   const hold0 = H.size;
   //   配る前の下見：足す会社も、手持ちと同じ決まり（かけられる・MQL）で数える
@@ -15030,7 +15126,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     //   今日もう自分の取り分を取った人の作り直しは、今日かけられる手持ちが少ない（TOPUP_LOW 件未満）ときだけ補充する。
     //   手持ちが十分あるのに作り直しのたびに取ると、まだ開いていない人の取り分を持っていくため（2026-12-10）。日中の足し（exclude あり）は今までどおり
     //   全員の分をまとめてそろえるとき（fixK あり）は、必ず人数おきに配る（そろえるのが目的なので）
-    const skipAgain = !fixK && again && !exclude && (H.size - grpIds.size - freeIds.size) >= TOPUP_LOW;
+    const skipAgain = !fixK && again && !exclude && (H.size - [...grpIds].filter((id) => H.has(id)).length - freeIds.size) >= TOPUP_LOW;
     //   配る会社も、今日の分に入れない会社（断られて90日以内・次にかける日が先・検討時期待ち・直近にかけた など）なら配らない（配っても持ちが増えるだけなので）。
     //   件数の目標が無くなり候補を全部見るので、判定は候補ぜんぶに1回だけかける。会社の判定は人によって変わらないので、その日のうちは覚えておく
     //   （人ごとに変わる「掛け直しの時刻待ち（wait）」だけは覚えない）。判定できなければ外さずに配る＝今までどおり
@@ -15077,7 +15173,20 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   const outN = emptyOutCount();
   let waitN = 0;   // wait は today_out に入れず別に数える（今日かけても仕方のない会社ではなく、あとで出る会社なので）
   for (const x of H.values()) { const w = outWhy.get(`${x.l}|${x.k}`); if (w && !skipKeys.has(`${x.l}|${x.k}`)) { if (w === "wait") { waitN++; continue; } outN.n++; if (outN[w] != null) outN[w]++; } }
-  const all = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`) && !(exclude && exclude.has(`${x.l}|${x.k}`))), taken = new Set(), out = [];
+  const all0 = [...H.values()].filter((x) => !skipKeys.has(`${x.l}|${x.k}`) && !outWhy.has(`${x.l}|${x.k}`) && !(exclude && exclude.has(`${x.l}|${x.k}`))), taken = new Set(), out = [];
+  //   同じ電話番号の会社は1日1社だけ（2026-12-14 オーナー決定「同じ受付に同じ日に2回かけない」。mcTelDedupe）。選ぶ前の候補で外すので、件数・割合の決め方はそのまま。
+  //   ほかの人の今日の分の番号・自分の今日の分で今日もうかけた会社の番号と、日中の足しでは自分の今日の分（exclude）の番号も押さえる。
+  //   読めなければ自分の分の中だけで外す（今日の分は止めない）
+  const takenTel = await mcTodayTelsTaken(listKey, col, val, day).catch((e) => { console.warn("[mcToday] ほかの人の今日の分の電話番号を読めませんでした（自分の分の中だけで重なりを外します）", e.message); return new Set(); });
+  if (exclude) for (const x of H.values()) if (x.tel && exclude.has(`${x.l}|${x.k}`)) takenTel.add(x.tel);
+  //   自分の手持ちで今日もうかけた会社（done・BALES の最終架電が今日）：候補に残っていれば約束と同じく必ず残し、候補から外れていれば番号だけ押さえる。
+  //   押さえないと、作り直したときに同じ番号の別の会社がその枠に入り、同じ受付に同じ日にもう1回かけてしまう
+  const inAll = new Set(all0), calledToday = new Set();
+  for (const x of H.values()) {
+    if (!x.tel || !(outWhy.get(`${x.l}|${x.k}`) === "done" || (x.lc && jstDay(x.lc) === day))) continue;
+    if (inAll.has(x)) calledToday.add(x); else takenTel.add(x.tel);
+  }
+  const telD = mcTelDedupe(all0, ord, takenTel, calledToday), all = telD.items;
   //   本人のコネクト情報獲得（pin）は先に全部入れる（2026-11-26 福井さん「自分の所持してるリードのコネクト情報獲得はナーチャリングとして、毎日のリサイクルで取り替えられないように」）。
   //   これまでは種類0（ナーチャリング・ホット）の枠を、次回アクション・ホットなどと取り合い、選ばれなかった日は「かける」から消えていた。
   //   pin はナーチャリングの枠に数え、枠を超えた分は、残りの件数をウォームとコールドに割合のまま分ける（pin が枠以内なら今までと同じ件数）
@@ -15112,13 +15221,15 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   残りは同じ並び（ord）で埋める。種類ごとの割合の枠は 2026-12-10 にやめた
   if (TODAY_CUT && !mixSel && out.length < TN) for (const x of all.sort(ord)) { if (out.length >= TN) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
-  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, fair_n: fairN,   // fair_n＝補充で何人おきに取ったか（補充しなかった日は null。2026-12-10）
+  const cnN = out.filter((x) => x.cn != null);   // 接続率が分かる会社だけで平均する（2026-12-14。全員そろえの結果に、見込みアポと並べて出す）
+  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, fair_n: fairN, conn: cnN.length ? cnN.reduce((t, x) => t + Number(x.cn), 0) / cnN.length : null,   // fair_n＝補充で何人おきに取ったか（補充しなかった日は null。2026-12-10）
     hold: H.size, hold_use: H.size - freeIds.size, hold_free: freeIds.size, usable: all.length, hold_over: 0,   // hold_use＝枠に数える手持ち（今日かけられない会社を除く）・usable＝今日の分に入れられる会社の数（2026-12-07）
  refilled, released: 0, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,
     pastlost: out.filter((x) => !x.due && x.pl).length, newlist: out.filter((x) => !x.due && !x.pl).length, pl_free: 0, pool: H.size,
     ext_n: out.filter((x) => x.ext).length, ext_pool: all.filter((x) => x.ext).length, cold_left: all.filter((x) => !taken.has(x.id) && x.cat === 2).length, pin: out.filter((x) => x.pin).length, v: BALES_TODAY_V,
     skip_out: skipKeys.size,   // 手持ちのうち、本人が飛ばしたので今日の分に入れなかった数（2026-12-02）
+    tel_dup: { self: telD.self, other: telD.other },   // 同じ電話番号の会社で今日の分に入れなかった数（self＝自分の分の中で重なった・other＝ほかの人の今日の分か、今日もうかけた会社と重なった。2026-12-14）
     order: out.map((x) => `${x.l}|${x.k}`),   // 今日の分の並び（主のリストと足したリストをまとめた1本。「かける」が上から順に出す。mccall.js syncToday が today_ord にする）（2026-12-09）
     mix: mixSel ? mixSel.info : mixCfg ? { off: G.length ? "grp" : "err" } : null,   // 配分で作ったときの内訳（グループごとの 欲しい件数・取れた件数・ほかから埋めた件数）。配分が無ければ null（2026-12-06）
     today_out: outN,   // 手持ちのうち、今日かけても仕方がないので今日の分に入れなかった数（reject＝担当者のお断り・gate＝受付での断り・later＝次にかける日が先・when＝検討時期待ち）（2026-12-06）

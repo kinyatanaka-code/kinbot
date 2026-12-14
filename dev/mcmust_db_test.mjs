@@ -120,9 +120,9 @@ dbm.setFairPeople(async () => PEOPLE);
 const RUN = (await q("SELECT run_at FROM mochica_bales_lists WHERE list_key=$1", [LK])).rows[0].run_at;
 const G = { st: "有", media: [{ id: "mynavi", name: "マイナビ2027", url: "https://job.mynavi.jp/27/pc/search/corp000/outline.html" }] };
 let tel = 1000;
-async function co(key, { emp = "", grad = false, owner = "", ap = 0.02, rej = false } = {}) {
+async function co(key, { emp = "", grad = false, owner = "", ap = 0.02, rej = false, nur = false } = {}) {
   tel++;
-  const d = { companyName: `株式会社 ${key}商事`, companyTel1: `03-5555-${String(tel).slice(-4)}`, operatorName: owner, ...(emp ? { numberOfEmployees: emp } : {}) };
+  const d = { companyName: `株式会社 ${key}商事`, companyTel1: `03-5555-${String(tel).slice(-4)}`, operatorName: owner, ...(emp ? { numberOfEmployees: emp } : {}), ...(nur ? { lastLeadStageName: "ジャッジ" } : {}) };
   await q("INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) VALUES ($1,$2,$3,$4,1,$5,$6)", [LK, key, JSON.stringify(d), RUN, ap, owner || null]);
   if (grad || rej) {
     const id = (await q("INSERT INTO mc_call_leads (src, src_key, company, phone, newgrad) VALUES ('bales', $1, $2, $3, $4) RETURNING id", [`${LK}|${key}`, d.companyName, d.companyTel1, grad ? JSON.stringify(G) : null])).rows[0].id;
@@ -137,6 +137,10 @@ for (let i = 1; i <= 5; i++) await co(`w${pad(i)}`, { emp: "80", grad: true, ap:
 for (let i = 1; i <= 5; i++) await co(`r${pad(i)}`, { emp: "200", grad: true, rej: true, ap: 0.09 });     // 5日前に断られた：配らない
 for (let i = 1; i <= 10; i++) await co(`m${pad(i)}`, { emp: "300", owner: P3[0], ap: 0.01 });             // 森さんの手持ち・新卒媒体の証拠が無い：今日の分に入れない
 for (let i = 1; i <= 5; i++) await co(`k${pad(i)}`, { emp: "300", grad: true, owner: P3[0], ap: 0.01 });  // 森さんの手持ち・証拠がそろう：残す
+//   2026-12-14 抜け道を閉じる：ナーチャリングでも従業員100名以上の証拠が無ければ今日の分に入れない（前は確かめずに入れていた）。
+//   （99名以下と読める会社は、その前の「従業員99名以下を外す」で外れる）
+await co("u001", { grad: true, owner: P3[0], ap: 0.01, nur: true });
+await co("u002", { emp: "300", grad: true, owner: P3[0], ap: 0.01, nur: true });
 const yday = new Date(Date.now() - 864e5).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 const tday = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 await q("CREATE TABLE IF NOT EXISTS mochica_bales_today (list_key TEXT, owner_key TEXT, day TEXT, keys JSONB, info JSONB, made_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, owner_key, day))");
@@ -150,7 +154,7 @@ await t("証拠がそろう会社だけを、3人に同じ件数ずつ配る（�
   for (const m of P3) await rebuild(m);
   const all = [];
   for (const m of P3) { const t0 = await todayOf(m); all.push(...t0.keys); }
-  const bad = all.filter((k) => !/^[ek]/.test(k));
+  const bad = all.filter((k) => !/^[ek]|^u002$/.test(k));
   assert.deepEqual(bad, [], `証拠の無い会社が今日の分に入っている：${bad.join(",")}`);
   const dealt = [];
   for (const m of P3) dealt.push((await held(m)).filter((k) => k.startsWith("e")).length);
@@ -168,7 +172,9 @@ await t("森さんの手持ちのうち、証拠が無い会社は今日の分�
   const t0 = await todayOf(P3[0]);
   assert.ok(!t0.keys.some((k) => k.startsWith("m")), "m の会社が入っている");
   assert.equal(t0.keys.filter((k) => k.startsWith("k")).length, 5);
-  assert.equal(t0.info.must.hold, 10);
+  assert.ok(!t0.keys.includes("u001"), "従業員数の証拠の無いナーチャリングが入っている");
+  assert.ok(t0.keys.includes("u002"), "従業員300名のナーチャリングは残す");
+  assert.equal(t0.info.must.hold, 11);
   assert.ok(t0.info.must.refill >= 45, `補充の候補から外した数 ${t0.info.must.refill}`);
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10, "担当は消さない");
 });
@@ -183,7 +189,7 @@ await t("証拠の一覧：人ごとの件数（全部 OK）・1社ずつの媒�
   const buf = Buffer.from(await c.arrayBuffer()), txt = buf.toString("utf8");
   assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "Excel 用の BOM");
   assert.match(txt, /マイナビ2027/); assert.match(txt, /BALES の従業員数/);
-  assert.equal(txt.trim().split("\r\n").length, 1 + 35, "見出し＋今日の分の35社");
+  assert.equal(txt.trim().split("\r\n").length, 1 + 36, "見出し＋今日の分の36社（ナーチャリングの u002 を含む）");
   await call(MORI, "POST", "/api/login", { email: MORI, password: PASS }).catch(() => {});
   assert.equal((await raw(MORI, "GET", "/api/mccall/must")).status, 403, "管理者だけ");
 });

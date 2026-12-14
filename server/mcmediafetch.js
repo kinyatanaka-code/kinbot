@@ -6,6 +6,7 @@
 //   - 失敗は 5xx・429 だけ間をあけて2回までやり直す
 //   AI も有料の検索も使わない（媒体のページを読むだけ）
 import zlib from "node:zlib";
+import { hostSlot } from "./mcintent_fetch.js";   // 同じサイトに当てる時刻の予約（インテント・従業員数の調べと1つの表で持つ）
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 MOCHICA-media-check/1.0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -87,13 +88,16 @@ export function makeFetcher({ delayMs = 2000, timeoutMs = 25000, maxBytes = 12e6
       else throw new Error(`robots.txt が読めません（${res.status}）`);
     } catch (e) { throw new Error(`${origin} の robots.txt を確かめられないので止めました：${e.message}`); }
     robotsCache.set(origin, r); lastAt.set(origin, Date.now());   // robots.txt を取ったのも1回と数え、次のページまで間隔をあける
+    hostSlot(new URL(origin).host, 0);   // ほかの処理（インテント・従業員数の調べ）にも、いま当てたことを知らせる
     return r;
   }
+  //   2026-12-14：当てる時刻は、ほかの処理（server/mcintent_fetch.js の politeGet。インテント・従業員数の調べ）と1つの予約の表で決める。
+  //   マイナビ（Crawl-delay 120秒）を、ここと politeGet がそれぞれ2分おきに読み、合わせると相手の求める間隔の半分になっていたため
   async function wait(origin, robots) {
     const gap = Math.max(delayMs, (robots.delay || 0) * 1000);
-    const since = Date.now() - (lastAt.get(origin) || 0);
-    if (since < gap) await sleep(gap - since);
-    lastAt.set(origin, Date.now());
+    const slot = hostSlot(new URL(origin).host, gap, (lastAt.get(origin) || 0) + gap);
+    lastAt.set(origin, slot);
+    if (slot > Date.now()) await sleep(slot - Date.now());
   }
   // 1ページ取る。返り値 { status, url（たどり着いた先）, text }。robots で禁止なら RobotsDenied を投げる
   async function get(url, { headers = {}, method = "GET", body, binary = false, accept } = {}) {

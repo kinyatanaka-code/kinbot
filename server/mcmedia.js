@@ -34,6 +34,10 @@ async function ensure() {
       status TEXT NOT NULL DEFAULT 'running', n INT NOT NULL DEFAULT 0, pages INT NOT NULL DEFAULT 0, error TEXT, by TEXT, resume TEXT)`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_media_runs_media ON mc_media_runs(media, started_at DESC)`);
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS newgrad JSONB`);
+    //   unknown＝その回の終わりに、一覧に載っているのに社名の分からない会社の数（2026-12-14。切り口のマイナビ掲載・新卒媒体が「無し」と言い切れるかに使う）
+    await q(`ALTER TABLE mc_media_runs ADD COLUMN IF NOT EXISTS unknown INT`);
+    //   names＝その回の初めの社名の分からない会社の数・開いて社名が分かった数・ページが消えていた数（{ start, named, gone }。マイナビだけ。2026-12-14）
+    await q(`ALTER TABLE mc_media_runs ADD COLUMN IF NOT EXISTS names JSONB`);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
@@ -208,7 +212,7 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     await flush();
     // 夜の窓が閉じて止めた：失敗でも「少ない」でもない。中断（aborted）として続きの印（resume）を残す。nextDue は中断をいちばん先に選ぶので、次の夜はこの媒体の続きから始まる
     if (r.stopped === "window") {
-      await P().query(`UPDATE mc_media_runs SET finished_at=now(), status='aborted', pages=$2, n=$3, error=$4 WHERE id=$1`, [run.id, r.pages, r.n, "夜の窓（21:00〜翌7:00）が終わったので止めました。続きは次の夜に読みます"]);
+      await P().query(`UPDATE mc_media_runs SET finished_at=now(), status='aborted', pages=$2, n=$3, error=$4, unknown=$5, names=$6 WHERE id=$1`, [run.id, r.pages, r.n, "夜の窓（21:00〜翌7:00）が終わったので止めました。続きは次の夜に読みます", r.unknown ?? null, r.names ? JSON.stringify(r.names) : null]);
       if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
       console.log(`[mcmedia] ${id} は夜の窓が終わったので途中で止めました（${r.n}社・${r.pages}ページまで。続きは次の夜）`);
       return { status: "aborted", n: r.n, pages: r.pages, error: null, stopped: "window" };
@@ -222,7 +226,8 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     const status = !r.ok || refused ? "error" : short ? "short" : "ok";
     const pendNote = r.ok && r.pending ? `新しい会社 ${r.pending}社は次の回に開きます` : null;
     const error = refused || (!r.ok ? r.error : short ? `読めた社数（${r.n}社）が見込み（${ad.expect}社）よりずっと少ない。媒体の作りが変わったかもしれません` : null);
-    await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote]);
+    //   読み切れなかった回（error）は社名の分からない会社の数を残さない（一覧を全部見ていないので、数が少なく出る）
+    await P().query(`UPDATE mc_media_runs SET finished_at=now(), status=$2, pages=$3, n=$4, error=$5, resume=CASE WHEN $2='error' THEN resume ELSE NULL END, unknown=$6, names=$7 WHERE id=$1`, [run.id, status, r.pages, r.n, error || pendNote, status === "error" ? null : r.unknown ?? null, r.names ? JSON.stringify(r.names) : null]);
     if (prev) await P().query(`UPDATE mc_media_runs SET resume=NULL WHERE id=$1`, [prev.id]);
     console.log(`[mcmedia] ${id} を読みました：${status}・${r.n}社・${r.pages}ページ${error ? `（${error}）` : ""}`);
     return { status, n: r.n, pages: r.pages, error };
@@ -286,6 +291,18 @@ export function startMediaJob() {
   };
   // 起動直後は他の準備と重ねない。そのあと10分ごとに、空いている列で「次に読む媒体」を1つ始める（同じ列は1つ読み終えるまで次を始めない）
   _timer = setTimeout(() => { tick(); _timer = setInterval(tick, 10 * 60e3); }, 3 * 60e3);   // 待つあいだも印を立てて、二重に始めない
+}
+
+// ---- マイナビの一覧の社名の分からない会社の進み（充足率の道具 mochicall_fill_stats の mynaviNames。2026-12-14 福井さん） ----
+//   回ごとに：初めの社名の分からない会社の数（start）・開いて社名が分かった数（named）・ページが消えていた数（gone）・終わりの残り（unknown）
+export async function mynaviNameStats() {
+  await ensure();
+  const runs = (await P().query(`SELECT id, started_at, finished_at, status, n, unknown, names FROM mc_media_runs WHERE media = 'job-mynavi' ORDER BY id DESC LIMIT 10`)).rows
+    .map((r) => ({ id: r.id, started: r.started_at, finished: r.finished_at, status: r.status, n: r.n, unknown: r.unknown, ...(r.names || {}) }));
+  const last = runs.find((r) => r.unknown != null && r.n >= 30000) || null;
+  const { myUnknownPct } = await import("./mccuts.js");
+  return { unknown: last ? last.unknown : null, n: last ? last.n : null, at: last ? last.finished : null, okPct: myUnknownPct(), runs,
+    note: "unknown＝最後に3万社以上を読めた回の終わりの、社名の分からない会社の数（0 になるか、一覧の okPct ％以下になると「無し」と言い切る）・runs の start＝その回の初めの数・named＝開いて社名が分かった数・gone＝ページが消えていた数・estWrong＝残りのせいで、かけるリストのリードを「無し」と誤るおそれのある件数の見込み（残り × かけるリストの掲載ありのリード ÷ 一覧の社数）" };
 }
 
 // ---- 画面（管理者）：媒体ごとの読み取りの様子 ----

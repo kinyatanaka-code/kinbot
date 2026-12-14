@@ -238,6 +238,13 @@ async function buildStats(key) {
   for (const x of [...v.lists, ...v.members]) x.rate = rateOf(x, C);
   //   残りの内訳（理由の式がある切り口だけ）：まだ埋まっていない会社を、理由ごとに数える
   try { v.why = await whyOf(key, C, ids); } catch (e) { v.whyError = String(e.message).slice(0, 160); }
+  //   入っている従業員数の読み直しの結果（夜に1回。server/mcsize.js の empRepair）。報告用に一緒に返す
+  v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
+  //   AI で従業員数・採用人数を読む列の進み（使った額・入れた件数・入れなかった理由）。2026-12-14 田中さんの決定（合計 2,700円まで）
+  v.sizeAi = await import("./mcsizeai.js").then((m) => m.sizeAiStats()).catch(() => null);
+  //   マイナビの一覧の社名の分からない会社の進み（毎晩いくつ分かり、いくつ残っているか）と、残りのせいで「無し」を誤るおそれの見込み（2026-12-14）
+  v.mynaviNames = await import("./mcmedia.js").then((m) => m.mynaviNameStats()).catch(() => null);
+  if (v.mynaviNames && v.mynaviNames.unknown != null && v.mynaviNames.n > 0 && v.total.by.mynavi) v.mynaviNames.estWrong = Math.round((v.mynaviNames.unknown * v.total.by.mynavi[0]) / v.mynaviNames.n);
   v.ms = Date.now() - t0;
   _memo.set(key, { at: Date.now(), v });
   await P().query(`INSERT INTO mc_fill_snap (scope, data, at) VALUES ($1, $2, now()) ON CONFLICT (scope) DO UPDATE SET data = EXCLUDED.data, at = now()`, [key, JSON.stringify(v)]).catch(() => {});

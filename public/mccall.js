@@ -356,7 +356,7 @@
       if (!S.f.dialed) { S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; drawCenter(); }   // 発信ボタンを、読み終えた最新の番号で描き直す
       S.fresh = id;
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
-      loadAsk(id);
+      loadAsk(id); loadReviews(id);
     } catch (e) { if (seq !== S.openSeq) return; setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
@@ -858,9 +858,17 @@
   }
   // 関係のある会社（親会社・子会社・本社・支店・グループ。段階2の会社の番号から。2026-12-14 福井さん）。
   //   会社名のすぐ下に、押すとその会社へ移れる小さなボタンを並べる。サーバーは移れる会社（MOCHICALL にリードがある会社）だけを返す。無ければ何も出さない
+  //   「電話が同じ」（会社名に共通点が無いので別の会社にした相手。2026-12-14 オーナー決定）は、親子・支店と取り違えないよう、
+  //   電話の印つきの見出しで分けて並べ、ボタンに関係の札を付けない（同じ受付にかかる会社、という意味だけを見せる）
   function relHtml(d) {
-    const r = d && d.rel; if (!r || !Array.isArray(r.items) || !r.items.length) return "";
-    return `<div class="mcc-rel"><span class="mcc-rel-h">関係のある会社</span>${r.items.map((x) => `<button type="button" class="mcc-btn mcc-rel-go" data-rel="${+x.lead_id}" data-rel-name="${esc(x.company)}" title="${esc(x.label)}：${esc(x.company)} に移る"><small>${esc(x.label)}</small><b>${esc(x.company)}</b>${ICO.next}</button>`).join("")}${r.more ? `<span class="mcc-rel-more">ほか ${+r.more}社</span>` : ""}</div>`;
+    const r = d && d.rel; if (!r) return "";
+    const fam = Array.isArray(r.items) ? r.items : [], ph = Array.isArray(r.phone) ? r.phone : [];
+    if (!fam.length && !ph.length) return "";
+    const go = (x, tag, title) => `<button type="button" class="mcc-btn mcc-rel-go" data-rel="${+x.lead_id}" data-rel-name="${esc(x.company)}" title="${esc(title)}">${tag}<b>${esc(x.company)}</b>${ICO.next}</button>`;
+    const more = (n) => (n ? `<span class="mcc-rel-more">ほか ${+n}社</span>` : "");
+    const a = fam.length ? `<span class="mcc-rel-h">関係のある会社</span>${fam.map((x) => go(x, `<small>${esc(x.label)}</small>`, `${x.label}：${x.company} に移る`)).join("")}${more(r.more)}` : "";
+    const b = ph.length ? `<span class="mcc-rel-h mcc-rel-ph">${ICO.phone}電話が同じ</span>${ph.map((x) => go(x, "", `電話番号が同じ別の会社：${x.company} に移る`)).join("")}${more(r.phoneMore)}` : "";
+    return `<div class="mcc-rel">${a}${b}</div>`;
   }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
@@ -902,6 +910,7 @@
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
+      ${reviewsHtml(d)}
       ${contactsHtml(L.info, d, g.name || L.person)}
       ${glanceHtml(d)}
       ${factsHtml(d.facts, up)}
@@ -920,6 +929,31 @@
     const bc = $("mccBalesBox"); if (bc) bc.addEventListener("toggle", () => ls.set("mcc_bales_open", bc.open ? "1" : "0"));
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
+    const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+  }
+  // 口コミ（2026-12-14 福井さん「テレアポ画面に口コミ表示を追加」）。OpenWork・転職会議・就活会議・Indeed の口コミの要点を、会社×職種で出す。
+  //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。口コミが無い会社では何も出さない（左の列を伸ばさない）。
+  //   たたんで出し、開いた・閉じたは覚える（会社の項目・BALES と同じ）。この会社の募集職種と同じ職種の口コミを先に並べる
+  async function loadReviews(id) {
+    try {
+      const j = await api(`/api/mccall/leads/${id}/reviews`);
+      if (S.d && S.d.lead.id === id) { S.rv = { leadId: id, ...j }; if ((j.items || []).length || Object.keys(j.sources || {}).length) drawLeft(); }
+    } catch { S.rv = { leadId: id, items: [] }; }   // 読めなくても架電は止めない（口コミは参考の情報）
+  }
+  function reviewsHtml(d) {
+    const R = S.rv && S.rv.leadId === d.lead.id ? S.rv : null;
+    const items = R && Array.isArray(R.items) ? R.items : [];
+    const srcs = R ? Object.values(R.sources || {}).filter((s) => s.score != null || s.count) : [];
+    if (!items.length && !srcs.length) return "";
+    const hits = items.filter((x) => x.match).length;
+    const http = (u) => /^https?:\/\//i.test(String(u || ""));
+    // サイトの総合評価：文言そのものをサイトの会社ページへのリンクにする（「出典」とは書かない。2026-12-07 現場の声）
+    const head = srcs.map((s) => { const t = `${esc(s.name)}${s.score != null ? ` ${(+s.score).toFixed(1)}` : ""}${s.count ? `（${+s.count}件）` : ""}`; return http(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${t}</a>` : `<span>${t}</span>`; }).join("");
+    const li = items.map((x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
+      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`).join("");
+    const sum = items.length ? `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}` : "総合評価だけ";
+    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") === "1" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small></summary>
+      ${head ? `<div class="mcc-rv-src">${head}</div>` : ""}${li ? `<ul class="mcc-rv-list">${li}</ul>` : ""}</details>`;
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
@@ -3171,13 +3205,14 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const lastTxt = j.running ? "全員のかけるリストをそろえています…（1人ずつ順に作るので、1〜2分かかります）"
       : !L ? "まだそろえていません（かけるリストは、本人が「かける」を開いたときに1人ずつ作られています）"
       : L.ok === false ? `${at(L.at)} にそろえられませんでした：${L.error}`
-      : `${at(L.at)} にそろえました（${L.by}）：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
-    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員のかけるリストを作り直し、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員のかけるリストをそろえる</button>
+      //   人ごとに件数・見込みアポ・接続率（2026-12-14 福井さん「出勤している人でアポ率・接続率が均一に」）。gets が false の人は出勤でない（新しくは配らず手持ちだけ）
+      : `${at(L.at)} にそろえました（${L.by}）${L.note ? `。${L.note}` : ""}：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件${p.n ? `（見込みアポ ${(p.exp * 100).toFixed(2)}%${p.conn != null ? `・接続率 ${Math.round(p.conn * 100)}%` : ""}）` : ""}${p.gets === false ? "［配らない：手持ちだけ］" : ""}`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
+    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員のかけるリストを作り直し、今日シフトに入っている人に、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員のかけるリストをそろえる</button>
       <label class="mcc-allauto" title="平日の毎朝${esc(j.autoAt)}に、全員のかけるリストを自動でそろえます。自動で回る処理が増えるので、田中さんの許可が出てからオンにしてください"><input type="checkbox" data-all-auto ${j.auto ? "checked" : ""}> 毎朝${esc(j.autoAt)}に自動でそろえる（平日）</label>
       <p class="mcc-note">${esc(lastTxt)}</p>`;
     if (j.running) { setTimeout(async () => { if (!el.isConnected) return; const r = await api("/api/mccall/today/all").catch(() => null); if (r && !r.running) drawReady(); else drawAllBar(el); }, 4000); return; }
     el.querySelector("[data-all-go]").addEventListener("click", () => dialog("全員のかけるリストをそろえる",
-      "インターン生全員のかけるリストを作り直し、未割り振りのリードを上（アポ確率の高い順）から1件ずつ交互に配って、全員の件数と中身をそろえます。今日もうかけた会社はかけるリストに残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
+      "インターン生全員のかけるリストを作り直し、今日シフトに入っている人に、未割り振りのリードを上（アポ確率・接続率の高い順）から1件ずつ交互に配って、件数と見込みアポ・接続率をそろえます。ナーチャリングは持っている人から動かしません。今日もうかけた会社はかけるリストに残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
       "そろえる", async () => { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast("全員のかけるリストをそろえ始めました"); drawAllBar(el); }));
     el.querySelector("[data-all-auto]").addEventListener("change", async (e) => {
       const on = e.target.checked;

@@ -116,8 +116,10 @@ const L1 = (await call(A, "POST", "/api/mccall/lists", { name: "試験リスト1
 // 会社 a：従業員300・担当者名あり・新卒媒体に掲載あり／b：従業員50・名前なし・掲載の確認なし／c：従業員数が分からない・未確認
 const lead = async (key, data, hearing, newgrad) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data, hearing, newgrad) VALUES ($1,'csv',$2,$3,'03-0000-0000',$4,$5,$6) RETURNING id`,
   [L1, key, "株式会社 " + key, JSON.stringify(data), hearing ? JSON.stringify(hearing) : null, newgrad ? JSON.stringify(newgrad) : null])).rows[0].id;
-const la = await lead("a", { numberOfEmployees: "300" }, { name: "山田" }, { st: "有", media: [{ name: "マイナビ", grad: "掲載あり" }] }),
-  lb = await lead("b", { numberOfEmployees: "50" }, null, {}),
+// 時期一致率：a は検討時期がかけた月（3日前の月）＝一致、b は5か月先＝時期は分かるが一致しない、c は分からない
+const CM = Number(new Intl.DateTimeFormat("en", { timeZone: "Asia/Tokyo", month: "numeric" }).format(new Date(Date.now() - 3 * 864e5)));
+const la = await lead("a", { numberOfEmployees: "300" }, { name: "山田", when: `${CM}月` }, { st: "有", media: [{ name: "マイナビ", grad: "掲載あり" }] }),
+  lb = await lead("b", { numberOfEmployees: "50" }, { when: `${(CM + 4) % 12 + 1}月` }, {}),
   lc = await lead("c", {});
 const log = (id, who, reach, outcome, reason, { days = 3, undone = false, biz = "MOCHICA" } = {}) =>
   q(`INSERT INTO mc_call_logs (lead_id, list_id, biz, caller, reach, outcome, reason, undone, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() - ($9 || ' days')::interval)`,
@@ -138,6 +140,11 @@ let j;
 await t("全体：コール50・接続9・アポ2・お断り2（90日より前・取り消し・DOC は数えない）", async () => {
   j = await ana(); assert.equal(j.state === "ready" || j.state === "refreshing", true, j.state + " " + (j.error || ""));
   assert.deepEqual([j.tot.calls, j.tot.conn, j.tot.apo, j.tot.rej], [50, 9, 2, 2]);
+});
+await t("時期一致率：時期が分かる20本・当月か翌月の10本（うちアポ2）。森は20本中10本・大沢は0", async () => {
+  assert.deepEqual([j.tot.tk, j.tot.tm, j.tot.tma], [20, 10, 2]);
+  const m = Object.fromEntries(j.members.map((x) => [x.who, x]));
+  assert.equal(m[MORI.email].tm, 10); assert.equal(m[OSAWA.email].tm, 0); assert.equal(m[OSAWA.email].tk, 0);
 });
 await t("メンバーごと：森 20本・接続7／大沢 30本・接続2・2日・1日15本。名前は名簿から", async () => {
   const m = Object.fromEntries(j.members.map((x) => [x.who, x]));

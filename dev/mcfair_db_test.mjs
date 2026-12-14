@@ -120,10 +120,10 @@ const POOL = Number(process.env.MCFAIR_POOL || 1800);
 const K = (i) => `u${String(i).padStart(4, "0")}`;
 const P = (i) => 0.06 - i * 0.00003;
 const AGO20 = new Date(Date.now() - 20 * 86400e3).toISOString();   // 20日前（直近14日より前・受付ブロックの30日以内）
-const insRows = async (lk, from, to, { owner = "", assign = null, extra = {}, key = K, pf = P } = {}) => {
+const insRows = async (lk, from, to, { owner = "", assign = null, extra = {}, key = K, pf = P, tel = (i) => `03-${String(2000 + (i % 7000)).padStart(4, "0")}-${String(i).padStart(4, "0").slice(-4)}` } = {}) => {
   for (let s = from; s <= to; s += 300) {
     const ks = [], ds = [], ps = [];
-    for (let i = s; i < s + 300 && i <= to; i++) { ks.push(key(i)); ds.push(JSON.stringify({ companyName: `株式会社 ${key(i)}商事`, companyTel1: `03-${String(2000 + (i % 7000)).padStart(4, "0")}-${String(i).padStart(4, "0").slice(-4)}`, operatorName: owner, ...extra })); ps.push(pf(i)); }
+    for (let i = s; i < s + 300 && i <= to; i++) { ks.push(key(i)); ds.push(JSON.stringify({ companyName: `株式会社 ${key(i)}商事`, companyTel1: tel(i), operatorName: owner, ...extra })); ps.push(pf(i)); }
     await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) SELECT $1, k, d::jsonb, $2, 1, p, $6 FROM unnest($3::text[], $4::text[], $5::real[]) AS t(k, d, p)`,
       [lk, (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [lk])).rows[0].run_at, ks, ds, ps, assign]);
   }
@@ -132,7 +132,8 @@ await insRows(LK, 1, POOL);
 // 受付で断られて30日以内の会社（アポ確率はいちばん高い）：配らない
 await insRows(LK, 1, 30, { key: (i) => `g${String(i).padStart(3, "0")}`, extra: { callResult: "受付ブロック：窓口", lastCalledAt: AGO20 }, pf: () => 0.09 });
 // 森さんはすでに自分の会社（BALES の所有者）を400件持っている：前は300件を超えているので補充されなかった
-await insRows(LK, 1, 400, { key: (i) => `m${String(i).padStart(4, "0")}`, owner: P3[0], assign: P3[0], pf: () => 0.001 });
+//   電話番号は配る会社（u…）と重ならないようにする（同じ番号の会社は1日1社だけにした 2026-12-14 の決まりで、森さんの今日の分と重なって数が変わらないように）
+await insRows(LK, 1, 400, { key: (i) => `m${String(i).padStart(4, "0")}`, owner: P3[0], assign: P3[0], pf: () => 0.001, tel: (i) => `06-${String(5000 + i).padStart(4, "0")}-${String(i).padStart(4, "0")}` });
 // 3人とも昨日は今日の分を作っていた（＝ふだん動いている人）
 const yday = new Date(Date.now() - 864e5).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
 const tday = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
@@ -280,6 +281,34 @@ await t("300件にそろえる API はやめた（410）・選び方の API も�
   assert.equal((await call(A, "GET", "/api/mccall/hold-cap")).off, true);
   assert.equal((await raw(A, "POST", "/api/mccall/today-mode", { member: P3[0], mode: "full" })).status, 410);
   const p = await call(A, "GET", "/api/mccall/alloc-prio"); assert.equal(p.modes, undefined); assert.equal(p.hold, undefined); assert.ok(p.handover);
+});
+await t("同じ電話番号の会社は、同じ日の今日の分に1社だけ（自分の分の中・ほかの人の今日の分と。約束〈コネクト情報〉は残す。2026-12-14 オーナー決定）", async () => {
+  const LK3 = "bales:電話の重なり";
+  await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'電話の重なり','done',$2,now())`, [LK3, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
+  const run3 = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [LK3])).rows[0].run_at;
+  //   [行, 会社名, 電話, 持ち主, アポ確率, ほか]
+  const R3 = [["a1", "株式会社一高", "03-7777-0001", P3[0], 0.05], ["a2", "横田石油株式会社", "03-7777-0001", P3[0], 0.08],   // 森さんの分の中で重なる→上の横田石油だけ
+    ["a3", "甲商事", "03-7777-0002", P3[0], 0.04], ["b1", "乙運送", "03-7777-0002", P3[1], 0.09],                         // 森さんが先に作る→内藤さんの乙運送は入れない
+    ["a4", "丁工業", "03-7777-0003", P3[0], 0.01, { lastLeadStageName: "コネクト情報獲得" }], ["b3", "戊建設", "03-7777-0003", P3[1], 0.09],   // 森さんのコネクト情報（約束）が番号を押さえる
+    ["b2", "丙製作所", "03-7777-0004", P3[1], 0.03]];
+  for (const [k, co, tel, m, p, ex] of R3) await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) VALUES ($1,$2,$3::jsonb,$4,1,$5,$6)`,
+    [LK3, k, JSON.stringify({ companyName: co, companyTel1: tel, operatorName: m, ...(ex || {}) }), run3, p, m]);
+  const ordOf = async (m) => { const r = (await q(`SELECT info FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [LK3, `operatorName|${m}`, tday])).rows[0]; return r ? r.info : null; };
+  await rebuild(P3[0], LK3); await rebuild(P3[1], LK3);
+  const mori = await ordOf(P3[0]), naito = await ordOf(P3[1]);
+  const ks = (info) => info.order.filter((s) => s.startsWith(LK3 + "|")).map((s) => s.split("|").pop()).sort();   // ほかのリストの手持ち（bales:試験）も今日の分に入るので、このリストの分だけ見る
+  const why = (i) => JSON.stringify({ order: i.order.filter((s) => s.startsWith(LK3)), tel_dup: i.tel_dup, out: i.today_out, wait: i.today_wait, hold: i.hold, usable: i.usable, pin: i.pin, mql: i.mql, emp: i.emp_out });
+  assert.deepEqual(ks(mori), ["a2", "a3", "a4"], why(mori));
+  assert.deepEqual(ks(naito), ["b2"], why(naito));
+  assert.deepEqual(mori.tel_dup, { self: 1, other: 0 }); assert.deepEqual(naito.tel_dup, { self: 0, other: 2 });
+  //   森さんがもう一度作り直しても変わらない（内藤さんの分に同じ番号は無いので）。外した会社の担当は変えない
+  await rebuild(P3[0], LK3); assert.deepEqual(ks(await ordOf(P3[0])), ["a2", "a3", "a4"]);
+  const an = (await q(`SELECT row_key, assign_name FROM mochica_bales_rows WHERE list_key=$1 AND row_key IN ('a1','b1','b3')`, [LK3])).rows;
+  assert.ok(an.every((x) => x.assign_name === (x.row_key === "a1" ? P3[0] : P3[1])), JSON.stringify(an));
+  //   今日もうかけた会社の番号は押さえる：横田石油（a2）を今日かけて「終わり」（アポ獲得）にして作り直しても、同じ番号の一高（a1）は入らない
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD"T"HH24:MI:SS') || '+09:00', 'callResult', '担当者接触：アポ獲得') WHERE list_key=$1 AND row_key='a2'`, [LK3]);
+  await rebuild(P3[0], LK3);
+  assert.ok(!ks(await ordOf(P3[0])).includes("a1"), JSON.stringify((await ordOf(P3[0])).order.filter((s) => s.startsWith(LK3))));
 });
 await t(`重さ：配れる会社 ${SCALE.leads.toLocaleString()}件を5人で分ける朝（1人ずつ順に作る）`, async () => {
   const LK2 = "bales:重さ";
