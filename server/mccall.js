@@ -3478,19 +3478,43 @@ export function registerMcCall(app, deps) {
   //   本人が開いたときに1人ずつ作る今までの作り方では、開いていない人に配られなかった。決まりは server/mctodayall.js
   // 補充を受け取れる人＝インターン生の名簿の人の、リスト管理の持ち主の名前（2026-12-10。db.js setFairPeople）。
   //   名簿にない名前（BALES の所有者の別の書き方・インターン生でない所有者）で今日の分が作られても、その名前には配らない
-  setFairPeople(async () => {
+  // 新しく配る（補充する）人を絞る（2026-12-14 福井さん「小賀坂・内藤・足立が最もアポが取れて接続できるように、ナーチャリング以外の割り振りを最適化」
+  //   →「3人だけに配る」を選んだ）。ここに入っていない人は、今の手持ちとナーチャリングの引き継ぎはそのままで、未割り振りからの補充だけ止まる。
+  //   毎朝の配り直し（手付かずを未割り振りへ戻す）でほかの人の手付かずも戻るので、良い会社が3人に回る。
+  //   設定 mcFairOnly（メールの並び）で変えられる。空の並び [] にすると、前と同じく名簿の全員に配る
+  const FAIR_ONLY_DEFAULT = ["kazuya.kogasaka@neo-career.co.jp", "r_naito@neo-career.co.jp", "shunya.adachi@neo-career.co.jp"];
+  const fairOnly = async () => {
+    const st = await getSettings().catch(() => ({}));
+    const a = Array.isArray(st.mcFairOnly) ? st.mcFairOnly : FAIR_ONLY_DEFAULT;
+    return a.length ? new Set(a.map((x) => String(x).trim().toLowerCase())) : null;   // null＝絞らない
+  };
+  app.get("/api/mccall/fair-only", adminOnly(async (req, res) => {
+    const s = await fairOnly(); res.json({ ok: true, emails: s ? [...s] : [], all: !s });
+  }));
+  //   変える（管理者）：{ emails: [...] }。[] で名簿の全員へ戻す
+  app.post("/api/mccall/fair-only", adminOnly(async (req, res) => {
+    const e = (req.body || {}).emails;
+    if (!Array.isArray(e)) return res.status(400).json({ error: "emails にメールの並びを入れてください（全員に戻すときは []）" });
+    const emails = [...new Set(e.map((x) => String(x || "").trim().toLowerCase()).filter((x) => x.includes("@")))];
+    await saveSettings({ mcFairOnly: emails });
+    setFairPeople(fairPeopleFn);   // 10分の覚えを捨てて、すぐ効かせる
+    res.json({ ok: true, emails, all: !emails.length });
+  }));
+  const fairPeopleFn = async () => {
     const bm = await balesMain(); if (!bm) return [];
     const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
+    const only = await fairOnly();
     const out = [];
-    for (const p of ro) { if (!p.email) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
+    for (const p of ro) { if (!p.email || (only && !only.has(String(p.email).toLowerCase()))) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
     if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
     return out;
-  });
+  };
+  setFairPeople(fairPeopleFn);
   //   12/10 に名簿にない名前へ配った分の後始末（起動の2分後に1回だけ。済んだら設定に印）
   setTimeout(() => { mcFairRepair1210().then((r) => r && !r.skipped && console.log("[mccall] 12/10 の後始末", JSON.stringify(r))).catch((e) => console.warn("[mccall] 12/10 の後始末ができませんでした", e.message)); }, 120e3).unref?.();
   registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
     roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
-    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays });
+    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly });
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。

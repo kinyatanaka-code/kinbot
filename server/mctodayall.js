@@ -35,7 +35,7 @@ export function autoDue(now, lastDay, off = () => false) {
 }
 
 export function registerMcTodayAll(app, d) {
-  const { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, roster, flight, syncMemo, todayDay, offDay } = d;
+  const { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, roster, flight, syncMemo, todayDay, offDay, fairOnly } = d;
   let run = null;          // いま動いている回（Promise）
   let last = null;         // 最後の回の結果（画面に出す）
 
@@ -55,17 +55,21 @@ export function registerMcTodayAll(app, d) {
       people.push({ name: p.name, email: p.email, owner });
     }
     const order = rotateByDay(people, day), done = [];
+    //   何人おきかは「配る人」（mccall.js の mcFairOnly。2026-12-14）だけで数える。配らない人まで数えると、配る人の取り分が減って会社が余るため
+    const only = fairOnly ? await fairOnly().catch(() => null) : null;
+    const gets = order.map((p) => !only || only.has(String(p.email).toLowerCase()));
+    const kAt = (i) => Math.max(1, gets.slice(i).filter(Boolean).length);
     for (let i = 0; i < order.length; i++) {
       const p = order[i];
       try {
         //   同じ人の「かける」の読み込みで今日の分を移している途中なら、それを待ってから作る（同じ人の分を2つ同時に書かないため）
         await (flight.get(p.email) || Promise.resolve()).catch(() => {});
-        const t = await mcBalesToday(bm.listKey, { col: bm.col, val: p.owner, rebuild: true, fairK: order.length - i });
+        const t = await mcBalesToday(bm.listKey, { col: bm.col, val: p.owner, rebuild: true, fairK: kAt(i) });
         syncMemo.delete(p.email);   // 作り直した中身を、すぐ「かける」に写す
         const s = syncToday(p.email, p.owner, bm, tid); flight.set(p.email, s.finally(() => flight.delete(p.email)));
         await s;
         const I = t || {};   // mcBalesToday は info の中身を上の段に広げて返す（refilled・hold_use・exp）
-        done.push({ name: p.name, n: Array.isArray(t && t.keys) ? t.keys.length + (Array.isArray(t.ext) ? t.ext.length : 0) : 0, refilled: Number(I.refilled || 0), hold: I.hold_use != null ? Number(I.hold_use) : null, exp: Number(I.exp || 0), k: order.length - i });
+        done.push({ name: p.name, n: Array.isArray(t && t.keys) ? t.keys.length + (Array.isArray(t.ext) ? t.ext.length : 0) : 0, refilled: Number(I.refilled || 0), hold: I.hold_use != null ? Number(I.hold_use) : null, exp: Number(I.exp || 0), k: kAt(i) });
       } catch (e) {
         console.warn(`[mcTodayAll] ${p.name} のかけるリストを作れませんでした`, e.message);
         done.push({ name: p.name, error: e.message });
