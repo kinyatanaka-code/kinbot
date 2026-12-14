@@ -15001,9 +15001,17 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   let mustHold = 0, mustRefill = 0;
   const mustUse = await mustOn(pool).catch(() => null);
   if (mustUse && H.size) {
-    const mc0 = [...H.values()].filter((x) => !x.grp && !x.pin && !x.nur && !x.due && !x.fu);
+    //   2026-12-14 福井さん「抜け道も閉じて」：グループ・ナーチャリング・追いかけ・約束の日・人が決めた掛け直しの会社も、
+    //   従業員100名以上の証拠が無ければ今日の分に入れない（前はこれらを確かめずに入れていたので、99名以下の会社がかけるリストに出た）。
+    //   これらの会社で見るのは従業員数だけ（新卒媒体・お断りはいままでどおり見ない）。今日かけた会社は残す（記録が画面から消えないように）
+    const exempt = (x) => x.grp || x.pin || x.nur || x.due || x.fu;
+    const mc0 = [...H.values()];
     const mu = mc0.length ? await mustCheck(pool, mc0.map((x) => ({ l: x.l, k: x.k })), { humanWhy: MC_WHY_HUMAN }) : new Map();
-    if (mu) for (const x of mc0) { const v = mu.get(`${x.l}|${x.k}`); if (v && !v.ok && !v.keep) { H.delete(x.id); mustHold++; } }
+    if (mu) for (const x of mc0) {
+      const v = mu.get(`${x.l}|${x.k}`); if (!v || v.ok) continue;
+      const drop = exempt(x) ? v.flags.includes("evEmp") && !v.today : !v.keep;
+      if (drop) { H.delete(x.id); mustHold++; }
+    }
   }
   const hold0 = H.size;
   //   配る前の下見：足す会社も、手持ちと同じ決まり（かけられる・MQL）で数える
@@ -15074,7 +15082,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     //   今日もう自分の取り分を取った人の作り直しは、今日かけられる手持ちが少ない（TOPUP_LOW 件未満）ときだけ補充する。
     //   手持ちが十分あるのに作り直しのたびに取ると、まだ開いていない人の取り分を持っていくため（2026-12-10）。日中の足し（exclude あり）は今までどおり
     //   全員の分をまとめてそろえるとき（fixK あり）は、必ず人数おきに配る（そろえるのが目的なので）
-    const skipAgain = !fixK && again && !exclude && (H.size - grpIds.size - freeIds.size) >= TOPUP_LOW;
+    const skipAgain = !fixK && again && !exclude && (H.size - [...grpIds].filter((id) => H.has(id)).length - freeIds.size) >= TOPUP_LOW;
     //   配る会社も、今日の分に入れない会社（断られて90日以内・次にかける日が先・検討時期待ち・直近にかけた など）なら配らない（配っても持ちが増えるだけなので）。
     //   件数の目標が無くなり候補を全部見るので、判定は候補ぜんぶに1回だけかける。会社の判定は人によって変わらないので、その日のうちは覚えておく
     //   （人ごとに変わる「掛け直しの時刻待ち（wait）」だけは覚えない）。判定できなければ外さずに配る＝今までどおり
