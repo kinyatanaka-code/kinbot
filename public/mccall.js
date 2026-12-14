@@ -3179,13 +3179,14 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     const lastTxt = j.running ? "全員のかけるリストをそろえています…（1人ずつ順に作るので、1〜2分かかります）"
       : !L ? "まだそろえていません（かけるリストは、本人が「かける」を開いたときに1人ずつ作られています）"
       : L.ok === false ? `${at(L.at)} にそろえられませんでした：${L.error}`
-      : `${at(L.at)} にそろえました（${L.by}）：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
-    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員のかけるリストを作り直し、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員のかけるリストをそろえる</button>
+      //   人ごとに件数・見込みアポ・接続率（2026-12-14 福井さん「出勤している人でアポ率・接続率が均一に」）。gets が false の人は出勤でない（新しくは配らず手持ちだけ）
+      : `${at(L.at)} にそろえました（${L.by}）${L.note ? `。${L.note}` : ""}：${(L.people || []).map((p) => p.error ? `${p.name} 失敗` : `${p.name} ${p.n}件${p.n ? `（見込みアポ ${(p.exp * 100).toFixed(2)}%${p.conn != null ? `・接続率 ${Math.round(p.conn * 100)}%` : ""}）` : ""}${p.gets === false ? "［配らない：手持ちだけ］" : ""}`).join("・")}${(L.skipped || []).length ? `。配らなかった人：${L.skipped.map((p) => `${p.name}（${p.why}）`).join("・")}` : ""}`;
+    el.innerHTML = `<button type="button" class="mcc-btn primary" data-all-go ${j.running ? "disabled" : ""} title="インターン生全員のかけるリストを作り直し、今日シフトに入っている人に、未割り振りのリードを上から1件ずつ交互に配ります">${ALL_ICO}全員のかけるリストをそろえる</button>
       <label class="mcc-allauto" title="平日の毎朝${esc(j.autoAt)}に、全員のかけるリストを自動でそろえます。自動で回る処理が増えるので、田中さんの許可が出てからオンにしてください"><input type="checkbox" data-all-auto ${j.auto ? "checked" : ""}> 毎朝${esc(j.autoAt)}に自動でそろえる（平日）</label>
       <p class="mcc-note">${esc(lastTxt)}</p>`;
     if (j.running) { setTimeout(async () => { if (!el.isConnected) return; const r = await api("/api/mccall/today/all").catch(() => null); if (r && !r.running) drawReady(); else drawAllBar(el); }, 4000); return; }
     el.querySelector("[data-all-go]").addEventListener("click", () => dialog("全員のかけるリストをそろえる",
-      "インターン生全員のかけるリストを作り直し、未割り振りのリードを上（アポ確率の高い順）から1件ずつ交互に配って、全員の件数と中身をそろえます。今日もうかけた会社はかけるリストに残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
+      "インターン生全員のかけるリストを作り直し、今日シフトに入っている人に、未割り振りのリードを上（アポ確率・接続率の高い順）から1件ずつ交互に配って、件数と見込みアポ・接続率をそろえます。ナーチャリングは持っている人から動かしません。今日もうかけた会社はかけるリストに残ります。かけている途中の人は、まだかけていない会社の並びが変わります。",
       "そろえる", async () => { await api("/api/mccall/today/all", { method: "POST", body: JSON.stringify({ confirm: true }) }); toast("全員のかけるリストをそろえ始めました"); drawAllBar(el); }));
     el.querySelector("[data-all-auto]").addEventListener("change", async (e) => {
       const on = e.target.checked;

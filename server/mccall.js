@@ -29,7 +29,7 @@ import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
-import { registerMcTodayAll } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
+import { registerMcTodayAll, shiftReceivers } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
@@ -74,7 +74,7 @@ import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
 import { registerMcLeadNew } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
-import { registerMcGoal, goalOf } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
+import { registerMcGoal, goalOf, planDay } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
@@ -3482,11 +3482,34 @@ export function registerMcCall(app, deps) {
   //   →「3人だけに配る」を選んだ）。ここに入っていない人は、今の手持ちとナーチャリングの引き継ぎはそのままで、未割り振りからの補充だけ止まる。
   //   毎朝の配り直し（手付かずを未割り振りへ戻す）でほかの人の手付かずも戻るので、良い会社が3人に回る。
   //   設定 mcFairOnly（メールの並び）で変えられる。空の並び [] にすると、前と同じく名簿の全員に配る
-  const FAIR_ONLY_DEFAULT = ["kazuya.kogasaka@neo-career.co.jp", "r_naito@neo-career.co.jp", "shunya.adachi@neo-career.co.jp"];
+  //   3人の既定は 2026-12-14 の1日だけ（福井さん「今日だけ小賀坂・内藤・足立の3人だけ」）。12/15 からは既定で絞らず、その日出勤の人に配る（下の fairGets）
+  const FAIR_ONLY_DEFAULT = ["kazuya.kogasaka@neo-career.co.jp", "r_naito@neo-career.co.jp", "shunya.adachi@neo-career.co.jp"], FAIR_ONLY_DAY = "2026-12-14";
   const fairOnly = async () => {
     const st = await getSettings().catch(() => ({}));
-    const a = Array.isArray(st.mcFairOnly) ? st.mcFairOnly : FAIR_ONLY_DEFAULT;
+    const a = Array.isArray(st.mcFairOnly) ? st.mcFairOnly : todayDay() === FAIR_ONLY_DAY ? FAIR_ONLY_DEFAULT : [];
     return a.length ? new Set(a.map((x) => String(x).trim().toLowerCase())) : null;   // null＝絞らない
+  };
+  // 新しく配る相手＝その日出勤の人（2026-12-14 福井さん「毎朝、その日出勤の人にアポ率・接続率が均一になるように配って」）。
+  //   シフト表（目標の Chat と同じ読み方・mcgoal.js planDay）で今日シフトに入っていて、インサイド画面で休み（inside_shifts の absent）にしていない人。
+  //   上の絞り（mcFairOnly）があれば、その中の出勤の人だけ。シフト表を読めない・今日の行が1人も無いときは出勤で絞らない（mctodayall.js shiftReceivers）。
+  //   シフト表は10分覚えるので（mcgoal.js）、ここも同じ日のうちは10分ごとに読み直すだけ。全員そろえる（mctodayall.js）と、本人が開いたときの補充（setFairPeople）の両方で使う
+  let _fairGetsMemo = null, _fairNote = "";
+  const fairGets = async () => {
+    const day = todayDay();
+    if (_fairGetsMemo && _fairGetsMemo.day === day && Date.now() - _fairGetsMemo.at < 10 * 60e3) return _fairGetsMemo.v;
+    const only = await fairOnly();
+    const ro = (await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true))).filter((p) => p.email);
+    let sh = null;
+    try {
+      const v = await planDay(day);
+      const ab = (await P().query(`SELECT DISTINCT lower(email) AS e FROM inside_shifts WHERE absent AND day = $1::date`, [day]).catch(() => ({ rows: [] }))).rows;
+      sh = { err: v.shErr || "", of: new Map(v.rows.map((r) => [String(r.email).toLowerCase(), r.shift])), absent: new Set(ab.map((r) => r.e)) };
+    } catch (e) { sh = { err: String(e.message).slice(0, 80) }; }
+    const w = shiftReceivers(ro, sh);
+    const v = w.set && only ? new Set([...w.set].filter((e) => only.has(e))) : (w.set || only);
+    _fairNote = only ? `${w.note}（配る人の絞り ${only.size}人の中だけ）` : w.note;
+    _fairGetsMemo = { day, at: Date.now(), v };
+    return v;
   };
   app.get("/api/mccall/fair-only", adminOnly(async (req, res) => {
     const s = await fairOnly(); res.json({ ok: true, emails: s ? [...s] : [], all: !s });
@@ -3497,13 +3520,14 @@ export function registerMcCall(app, deps) {
     if (!Array.isArray(e)) return res.status(400).json({ error: "emails にメールの並びを入れてください（全員に戻すときは []）" });
     const emails = [...new Set(e.map((x) => String(x || "").trim().toLowerCase()).filter((x) => x.includes("@")))];
     await saveSettings({ mcFairOnly: emails });
+    _fairGetsMemo = null;
     setFairPeople(fairPeopleFn);   // 10分の覚えを捨てて、すぐ効かせる
     res.json({ ok: true, emails, all: !emails.length });
   }));
   const fairPeopleFn = async () => {
     const bm = await balesMain(); if (!bm) return [];
     const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
-    const only = await fairOnly();
+    const only = await fairGets();
     const out = [];
     for (const p of ro) { if (!p.email || (only && !only.has(String(p.email).toLowerCase()))) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
     if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
@@ -3514,7 +3538,7 @@ export function registerMcCall(app, deps) {
   setTimeout(() => { mcFairRepair1210().then((r) => r && !r.skipped && console.log("[mccall] 12/10 の後始末", JSON.stringify(r))).catch((e) => console.warn("[mccall] 12/10 の後始末ができませんでした", e.message)); }, 120e3).unref?.();
   registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
     roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
-    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly });
+    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly: async () => { _fairGetsMemo = null; setFairPeople(fairPeopleFn); return fairGets(); }, fairNote: () => _fairNote });
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。

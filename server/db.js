@@ -15177,7 +15177,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   //   残りは同じ並び（ord）で埋める。種類ごとの割合の枠は 2026-12-10 にやめた
   if (TODAY_CUT && !mixSel && out.length < TN) for (const x of all.sort(ord)) { if (out.length >= TN) break; if (taken.has(x.id)) continue; taken.add(x.id); out.push(x); }
   const byCat = (arr) => [0, 1, 2].map((c) => arr.filter((x) => x.cat === c).length);
-  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, fair_n: fairN,   // fair_n＝補充で何人おきに取ったか（補充しなかった日は null。2026-12-10）
+  const cnN = out.filter((x) => x.cn != null);   // 接続率が分かる会社だけで平均する（2026-12-14。全員そろえの結果に、見込みアポと並べて出す）
+  const info = { n: out.length, exp: out.length ? out.reduce((t, x) => t + x.p, 0) / out.length : 0, fair_n: fairN, conn: cnN.length ? cnN.reduce((t, x) => t + Number(x.cn), 0) / cnN.length : null,   // fair_n＝補充で何人おきに取ったか（補充しなかった日は null。2026-12-10）
     hold: H.size, hold_use: H.size - freeIds.size, hold_free: freeIds.size, usable: all.length, hold_over: 0,   // hold_use＝枠に数える手持ち（今日かけられない会社を除く）・usable＝今日の分に入れられる会社の数（2026-12-07）
  refilled, released: 0, cats: byCat(out), hold_cats: byCat(all),
     prio_hi: out.filter((x) => x.pv >= 3).length, due_nurture: out.filter((x) => x.cat === 0 && x.due).length, due_other: out.filter((x) => x.cat !== 0 && x.due).length,

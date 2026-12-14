@@ -34,8 +34,20 @@ export function autoDue(now, lastDay, off = () => false) {
   return { day, due: hm >= AUTO_AT && lastDay !== day && !off(day, wd) };
 }
 
+// その日出勤の人（2026-12-14 福井さん「毎朝、その日出勤の人にアポ率・接続率が均一になるように配って」）。DB を使わないので試験から直接呼べる。
+//   people＝[{ email }]、sh＝{ err: シフト表を読めなかった理由, of: メール → その日のシフト（無ければ null。{ type: "off" } は休み）, absent: インサイド画面で休みにしたメール }
+//   返り値 { set: 配ってよい人のメール（null＝出勤で絞らない）, note: 画面とログに出す一言 }
+//   シフト表を読めない・今日の行が1人も無い（表がまだ入っていない）ときは絞らない。絞ると、出勤している人まで配られず架電が止まるため
+export function shiftReceivers(people, sh) {
+  if (!sh || sh.err) return { set: null, note: `シフト表を読めなかったので、出勤で絞らずに配りました（${sh && sh.err ? sh.err : "読めませんでした"}）` };
+  const em = (p) => String(p.email || "").toLowerCase();
+  if (!people.some((p) => sh.of.get(em(p)))) return { set: null, note: "シフト表に今日の行が1人もなかったので、出勤で絞らずに配りました" };
+  const set = new Set(people.filter((p) => { const s = sh.of.get(em(p)); return s && s.type !== "off" && !(sh.absent && sh.absent.has(em(p))); }).map(em));
+  return { set, note: `今日シフトに入っている ${set.size}人に配りました` };
+}
+
 export function registerMcTodayAll(app, d) {
-  const { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, roster, flight, syncMemo, todayDay, offDay, fairOnly } = d;
+  const { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, roster, flight, syncMemo, todayDay, offDay, fairOnly, fairNote } = d;
   let run = null;          // いま動いている回（Promise）
   let last = null;         // 最後の回の結果（画面に出す）
 
@@ -69,14 +81,16 @@ export function registerMcTodayAll(app, d) {
         const s = syncToday(p.email, p.owner, bm, tid); flight.set(p.email, s.finally(() => flight.delete(p.email)));
         await s;
         const I = t || {};   // mcBalesToday は info の中身を上の段に広げて返す（refilled・hold_use・exp）
-        done.push({ name: p.name, n: Array.isArray(t && t.keys) ? t.keys.length + (Array.isArray(t.ext) ? t.ext.length : 0) : 0, refilled: Number(I.refilled || 0), hold: I.hold_use != null ? Number(I.hold_use) : null, exp: Number(I.exp || 0), k: kAt(i) });
+        done.push({ name: p.name, n: Array.isArray(t && t.keys) ? t.keys.length + (Array.isArray(t.ext) ? t.ext.length : 0) : 0, refilled: Number(I.refilled || 0), hold: I.hold_use != null ? Number(I.hold_use) : null, exp: Number(I.exp || 0), conn: I.conn != null ? Number(I.conn) : null, gets: gets[i], k: kAt(i) });
       } catch (e) {
         console.warn(`[mcTodayAll] ${p.name} のかけるリストを作れませんでした`, e.message);
-        done.push({ name: p.name, error: e.message });
+        done.push({ name: p.name, error: e.message, gets: gets[i] });
       }
     }
-    const r = { ok: true, day, by, at: new Date().toISOString(), ms: Date.now() - t0, people: done, skipped };
-    console.log(`[mcTodayAll] 全員のかけるリストをそろえました（${by}）：${done.map((x) => `${x.name} ${x.error ? "失敗" : `${x.n}件（補充 ${x.refilled}）`}`).join("・")}（${r.ms}ms）`);
+    //   note＝だれに配ったか（出勤で絞ったか・絞れなかった理由）。gets が false の人は手持ちとナーチャリングだけで作った（新しくは配っていない）
+    const note = fairNote ? String(fairNote() || "") : "";
+    const r = { ok: true, day, by, at: new Date().toISOString(), ms: Date.now() - t0, people: done, skipped, note };
+    console.log(`[mcTodayAll] 全員のかけるリストをそろえました（${by}）：${done.map((x) => `${x.name} ${x.error ? "失敗" : `${x.n}件（補充 ${x.refilled}）`}`).join("・")}（${r.ms}ms）${note ? `。${note}` : ""}`);
     return r;
   }
   function start(by) {
