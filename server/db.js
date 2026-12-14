@@ -13315,6 +13315,8 @@ async function ensureMcBales() {
     seq BIGSERIAL, list_key TEXT, row_key TEXT, data JSONB, run_at TIMESTAMPTZ, PRIMARY KEY (list_key, row_key))`).catch(() => {});
   // 元の形のまま（raw）と、リード1件ずつの詳しい中身（架電履歴・カスタム情報など：detail）も持つ（2026-11-15 田中さん「全部取り込みたい」）
   await pool.query(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS raw JSONB`).catch(() => {});
+  //   かけるリストの式（bCanCall）が流れの判定の表を読むので、流れをまだ一度も数えていない DB でも表だけは先に作る（2026-12-14。無いと件数・今日の分がエラーで止まる）
+  await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, icp SMALLINT, band TEXT, drop TEXT, uni BOOLEAN, PRIMARY KEY (list_key, row_key))`).catch(() => {});
   // 重複のまとめ（kinbot の画面だけ・Bales は変えない）（2026-11-23 田中さん）：dup_of＝まとめた先（残すリード）の印。dup_note＝残すリードに足した古い架電の記録、dup_n＝まとめた件数
   await pool.query(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS dup_of TEXT`).catch(() => {});
   await pool.query(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS dup_note TEXT`).catch(() => {});
@@ -13791,7 +13793,7 @@ async function mcSkippedKeys(keys) {
   return new Set(r.rows.map((x) => x.src_key));
 }
 //   追いかけリスト＝BALES 側（今日かけるリストに入れてよい行だけ）か MOCHICALL 側のどちらか
-const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bCanCall().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
+const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bAlive().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
 // ナーチャリングの決まり（2026-12-10 福井さん「ナーチャリング定義に追いかけリストも追加」）：
 //   ステージ・結果のナーチャリング（T_NUR：ジャッジ・コネクト情報・営業フォロー・資料送付）か、追いかけリスト（followListSql）に入る会社。
 //   p は BALES の行の表の名前（"r." など）
@@ -14043,12 +14045,14 @@ export async function mcBalesStages(listKey, { col = "", val = null } = {}) {
     // 追いかけリスト（2026-11-27 福井さん）：メンバーの画面のカード。1人分を見るときだけ数える（全員分だと重いため）
     //   件数だけ（アポ率は出さない。同じ式を何度も数えると重くなるため）
     + (col && val != null ? `, count(*) FILTER (WHERE ${followListSql("r.", fx)}) AS followup` : "")
-    // かけるリストのうち、かけられない会社（2026-12-07 福井さん「かけるリストと残りの架け先の件数が合わない」）：
-    //   残りの架け先＝今日かけるリストに入れてよい会社（bCanCall）。かけるリスト＝残りの架け先＋かけられない会社、になるように
-    //   かけられない理由を重ならない3つ（アポ済み→お断り→SF の状態がアーカイブ／リサイクル）に分けて数える。アポ済みは call_apo と同じ数
+    // 持ち（リサイクル・アーカイブ以外）のうち、かけるリストに入らない会社（2026-12-07 福井さん「かけるリストと残りの架け先の件数が合わない」）：
+    //   2026-12-14 から、かけるリスト＝bCanCall（流れの判定を含む）。持ち＝かけるリスト＋かけるリストに入らない会社、になるように
+    //   入らない理由を重ならない4つ（アポ済み→お断り→SF の状態がアーカイブ／リサイクル→かけるリストの条件外）に分けて数える。アポ済みは call_apo と同じ数
     + (col && val != null ? (() => { const cl = BALES_STG.call.replace(/data->>/g, "r.data->>"), rej = `COALESCE(r.data->>'callResult','') ~ 'お断り'`;
       return `, count(*) FILTER (WHERE ${cl} AND NOT (${bCanCall()})) AS cant, count(*) FILTER (WHERE ${cl} AND NOT ${BAPO} AND ${rej}) AS cant_rej`
-        + `, count(*) FILTER (WHERE ${cl} AND NOT ${BAPO} AND NOT (${rej}) AND COALESCE(r.sf->'sum'->>'status','') ~ '(アーカイブ|リサイクル)') AS cant_sf`; })() : "");
+        + `, count(*) FILTER (WHERE ${cl} AND NOT ${BAPO} AND NOT (${rej}) AND COALESCE(r.sf->'sum'->>'status','') ~ '(アーカイブ|リサイクル)') AS cant_sf`
+        //   かけるリストの条件外（流れの判定。最近かけた90日・必須の証拠・採用人数など。2026-12-14）：上の3つに当たらず、流れで外れた会社
+        + `, count(*) FILTER (WHERE ${cl} AND ${bAlive()} AND NOT (${bCanCall()})) AS cant_flow`; })() : "");
   //   アーカイブの中のカードの分は別の集計なので、先に流し始めておく（順に流すと2本分待たせる）（2026-12-01）
   const hP = factsQ(fx, `SELECT count(*) AS n, ${BAPO_SEL} FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND ${BALES_HID}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey]).catch(() => ({ rows: [{}] }));
   const r = (await factsQ(fx, `SELECT ${sel}, count(*) AS total FROM ${T} r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.dup_of IS NULL AND NOT ${BALES_MCU} AND ng IS NOT TRUE AND NOT ${BALES_OUT}${col && val != null ? ` AND COALESCE(${colX(col, "$2", "r.")},'') = $3` : ""}`, col && val != null ? [listKey, String(col).slice(0, 80), String(val)] : [listKey])).rows[0] || {};
@@ -14493,7 +14497,8 @@ export const FLOW_KAKERU = 4;
 // 段の決まり（MQL の定義・段の作り）を変えたら上げる。表の印がこの数より古ければ、次に読んだときに数え直しを頼む（6時間を待たない）
 //   2＝MQL を8つの定義にし、段3の外す条件を管理者が選べるようにした（2026-11-30）
 //   3＝MQL・かけられる・ICP 該当を架けるリストにまとめた（2026-11-30）。前の mc_flow_rows の st 2・3 を残さないため
-export const FLOW_V = 3;
+//   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
+export const FLOW_V = 4;   // MOCHICALL の流れ（mc_flow_meta.v）の版
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
@@ -14547,10 +14552,11 @@ export async function mcHoldPeek(listKey, col, val, extra = []) {
 async function mcOwnedAll(listKey, run_at, col, val) {
   const A = `r.dup_of IS NULL AND NOT ${BALES_HID} AND ${BALES_STG.active.replace(/data->>/g, "r.data->>")}`;
   const own = `COALESCE(${colX(col, "$3", "r.")},'')`;
-  const m = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bCanCall()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} AND ${own} = $4`,
+  const m = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bAlive()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} AND ${own} = $4`,
     [listKey, run_at, String(col).slice(0, 80), val])).rows;
   //   ほかのリスト：担当の名前（索引）で引く分と、渡した印（handoff の索引）から引く分を別々に読む（OR でまとめると全部の行を読むため）
-  const sel = `SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bCanCall()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h`;
+  //   cc は没収（mcSeizePlan）だけが見る。没収の範囲を変えないよう、流れの判定を見ない前の式（bAlive）で数える（2026-12-14）
+  const sel = `SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bAlive()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h`;
   const lj = `JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.list_key <> $1 AND l.status IS DISTINCT FROM 'running'`;
   const o = (await pool.query(`${sel} FROM mochica_bales_rows r ${lj} WHERE r.assign_name = $2 AND ${A}
     UNION ALL
@@ -14706,7 +14712,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
   const inToday = new Set([...(t && Array.isArray(t.keys) ? t.keys : []).map((k) => `${listKey}\t${k}`), ...(t && Array.isArray(t.ext) ? t.ext : []).map((x) => `${x[0]}\t${x[1]}`)]);
   const R = (s) => s.replace(/(?<![.\w])data->>/g, "r.data->>");
   //   今日かけた＝BALES の最後の架電日が今日（頭の10文字。mcBalesToday と同じ見方）か、MOCHICALL で今日かけた
-  const det = (await pool.query(`SELECT r.list_key, r.row_key, r.data->>'companyName' AS co, ${BAPO} AS apo, (COALESCE(r.data->>'callResult','') ~ 'お断り') AS rej, (${bCanCall()}) AS cc,
+  const det = (await pool.query(`SELECT r.list_key, r.row_key, r.data->>'companyName' AS co, ${BAPO} AS apo, (COALESCE(r.data->>'callResult','') ~ 'お断り') AS rej, (${bAlive()}) AS cc,
       ${R(T_NUR)} AS nur, (${balesNextAt("r.")} IS NOT NULL OR ${mcFollowSql("r.")}) AS fol,
       (left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3 OR EXISTS (SELECT 1 ${mcLeadOfRow("r.")} AND k.last_at >= $4::timestamptz)) AS called
     FROM mochica_bales_rows r JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON r.list_key = x.lk AND r.row_key = x.rk`,
@@ -15350,10 +15356,22 @@ async function mcTodayBuild(listKey, run_at, col, val, day, ok = "", opt = {}) {
     mql: gate ? { hold_out: mqOut.size, why: mqlCount(mqOut.keys(), mqOut).why, refill_out: 0 } : null };   // 内訳は足すと件数になるよう、優先度：高と予定の分を除いて過去失注・新規に分ける。pl_free＝未割り振りから入れた過去失注。cold_left＝入れなかった本人のコールド。ext_n＝人に足したリストから入れた件数
   return { keys: out.filter((x) => !x.ext).map((x) => x.k), ext: out.filter((x) => x.ext).map((x) => [x.l, x.k]), info };
 }
-// かけるリストに入れてよい行（かけるリストの中・アポ獲得でない・SF でアーカイブ／リサイクルでない・お断りでない）。人に渡して今日の分へ足すときも同じ決まりで見る
+// かけるリストに入れてよい行（リサイクル・アーカイブでない・アポ獲得でない・SF でアーカイブ／リサイクルでない・お断りでない・流れでかけるリストの条件外と判定されていない）。
+//   人に渡して今日の分へ足すとき・配る候補・リスト管理の件数（かけるリスト）も同じ決まりで見る
 //   決まりの本体は mccallable.js（今日の分の判定・「かける」の並びと同じ場所）。ここは mochica_bales_rows の行（r）の式を渡すだけ
+//   2026-12-14 福井さん「かけるリストをすべて一つの定義で数字をそろえて」：流れの判定（mc_flow_rows.st が FLOW_KAKERU 以上＝架けるリスト）も見るようにした。
+//   前は流れの「かけるリスト」と、ここで数える「残りの架け先」が別の式で、同じ人でも数が合わなかった
+//   止めるスイッチ：MC_KAKE_ONE_OFF=1 で流れの判定を見ない前の式に戻す。MC_MUST_OFF=1（必須の証拠を全部止める）でも戻す
+//   （流れの判定の表には証拠で外した印が数え直すまで残るので、見たままだと証拠を止めても証拠の無い会社が入らない）
 function bCanCall() {
-  return balesCallableSql({ call: BALES_STG.call.replace(/data->>/g, "r.data->>"), apo: BAPO });   // 見る行は mochica_bales_rows（別名 r）
+  const off = process.env.MC_KAKE_ONE_OFF === "1" || process.env.MC_MUST_OFF === "1";
+  return balesCallableSql({ call: BALES_STG.call.replace(/data->>/g, "r.data->>"), apo: BAPO, kakeru: off ? null : FLOW_KAKERU });   // 見る行は mochica_bales_rows（別名 r）
+}
+// 流れの判定を見ない前の式（アポ済み・お断り・アーカイブ／リサイクルだけを外す）。没収（担当を外す）と追いかけ（約束の掛け直し）だけが使う。
+//   没収に流れの判定を入れると、条件外の会社まで黙って担当が外れる（条件外を抜くのは「条件外を抜く（全員）」で、管理者が件数を見てから押す）。
+//   追いかけに入れると、約束した会社に電話できなくなる
+function bAlive() {
+  return balesCallableSql({ call: BALES_STG.call.replace(/data->>/g, "r.data->>"), apo: BAPO });
 }
 let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };

@@ -15,7 +15,8 @@
 // 重みは SF のコンバート率の差から置いた仮の値（デモの報告 4章）。管理者が画面で直せる（mc_flow_cfg に保存）。
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（dev/mcicp_check.mjs）。
 
-import { normCode } from "./mcstage.js";   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
+import { normCode } from "./mcstage.js";
+import { RECENT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つだけ（2026-12-14 福井さん「かけるリストをすべて一つの定義で」。今日の分・配るも同じ数）   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
 
 import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
@@ -135,7 +136,8 @@ export const ICP_DEFAULT = Object.freeze({
   call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true, hiresMin: true, noShinsotsu: true },
   //   架けるリストの数の条件（2026-12-09）：recentDays＝最近かけたとみなす日数・whenM＝検討時期が今月〜何か月後なら外さない（-1＝例外なし）・hires＝採用目標の下限
-  kp: { recentDays: 180, whenM: 1, hires: 6 },
+  //   recentDays は RECENT_DAYS（server/mccallable.js）に固定（2026-12-14。前は180日で、今日の分の14日と別だった）
+  kp: { recentDays: RECENT_DAYS, whenM: 1, hires: 6 },
   base: 25,
   band: { A: 70, B: 50, C: 30 },
   w: [
@@ -167,7 +169,8 @@ export function cleanCfg(x = {}) {
     .filter((r) => ATTR_LABEL[r.k] && r.v);
   const cond = String(o.cond == null ? d.cond : o.cond).replace(/\r/g, "").slice(0, 4000);
   const ok = o.kp && typeof o.kp === "object" ? o.kp : {};
-  const kp = { recentDays: clampInt(ok.recentDays, 1, 365, d.kp.recentDays), whenM: clampInt(ok.whenM, -1, 6, d.kp.whenM), hires: clampInt(ok.hires, 1, 100, d.kp.hires) };
+  //   recentDays は保存した値を読まない（2026-12-14 かけるリストの定義を1つに。前に保存した180日が残っていても RECENT_DAYS を使う）
+  const kp = { recentDays: RECENT_DAYS, whenM: clampInt(ok.whenM, -1, 6, d.kp.whenM), hires: clampInt(ok.hires, 1, 100, d.kp.hires) };
   return { mql, call, out, kp, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
 }
 

@@ -166,7 +166,9 @@ await t("証拠がそろう会社だけを、3人に同じ件数ずつ配る（�
 await t("未割り振りのカードの見込み：残っているのは証拠の無い会社だけなので0件（補充と同じ決まりで数える）", async () => {
   const j = await call(A, "GET", `/api/mochica/bales/lists/${enc(LK)}/today?col=operatorName&blank=1`);
   assert.equal(j.n, 0, JSON.stringify(j.free_out));
-  assert.ok(j.free_out.must >= 40, `証拠がそろわないので数えなかった会社 ${JSON.stringify(j.free_out)}`);
+  //   2026-12-14 から、証拠の無い会社は流れの判定でかけるリストの外になり、補充の候補（must の判定の前）に入らない。流れの判定で外れていることを見る
+  const fo = +(await q("SELECT count(*) FROM mc_flow_rows WHERE list_key=$1 AND st < 4 AND row_key ~ '^[nswr]'", [LK])).rows[0].count;
+  assert.ok(j.free_out.must >= 40 || fo >= 40, `証拠がそろわないので数えなかった会社 ${JSON.stringify(j.free_out)}・流れで外れた ${fo}`);
 });
 await t("森さんの手持ちのうち、証拠が無い会社は今日の分に入れない（担当は付けたまま）・数を info.must に出す", async () => {
   const t0 = await todayOf(P3[0]);
@@ -175,7 +177,9 @@ await t("森さんの手持ちのうち、証拠が無い会社は今日の分�
   assert.ok(!t0.keys.includes("u001"), "従業員数の証拠の無いナーチャリングが入っている");
   assert.ok(t0.keys.includes("u002"), "従業員300名のナーチャリングは残す");
   assert.equal(t0.info.must.hold, 11);
-  assert.ok(t0.info.must.refill >= 45, `補充の候補から外した数 ${t0.info.must.refill}`);
+  //   補充の候補の証拠の無い会社は、2026-12-14 から流れの判定（かけるリストの外）で先に外れる。どちらかで外れていればよい
+  const fo = +(await q("SELECT count(*) FROM mc_flow_rows WHERE list_key=$1 AND st < 4 AND row_key ~ '^[nswr]'", [LK])).rows[0].count;
+  assert.ok(t0.info.must.refill >= 45 || fo >= 45, `補充の候補から外した数 ${t0.info.must.refill}・流れで外れた ${fo}`);
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10, "担当は消さない");
 });
 await t("証拠の一覧：人ごとの件数（全部 OK）・1社ずつの媒体の URL と従業員数の出どころ・CSV・管理者だけ", async () => {

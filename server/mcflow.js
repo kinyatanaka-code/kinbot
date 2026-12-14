@@ -13,6 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
+import { RECENT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -353,7 +354,8 @@ export function ownerOf(r, idx) {
 //   2026-12-09 福井さん（小賀坂さんから「直近1〜2か月で断られている会社が多い」）：7日 → 180日。
 //   「最後にかけてから半年以上あいた会社をどんどん回したい」。一度もかけていない会社は配る（福井さん決定）。
 //   ただし検討時期が今月・来月の会社は、取りこぼさないよう180日以内にかけていても配る（昨日かけていても配る＝福井さん決定）
-export const PICK_RECENT_DAYS = 180, PICK_RECENT_MAX = 365, PICK_WHEN_M = 1;
+//   2026-12-14 福井さん「かけるリストをすべて一つの定義で」：日数は RECENT_DAYS（server/mccallable.js・90日）1つにした。今日の分・流れと同じ数
+export const PICK_RECENT_DAYS = RECENT_DAYS, PICK_RECENT_MAX = 365, PICK_WHEN_M = 1;
 //   2026-12-09 同日 福井さん「配るリストの条件とかいらない。かけるリストの絞り込み条件と同じにして、配るリストの条件として統合」：
 //   配るときだけの条件（最終架電の日数・検討時期の例外・採用人数・新卒）は、架けるリストの外す条件（server/mcicp.js の recent・hiresMin・noShinsotsu と kp）に移した。
 //   配るのは「架けるリストに入っていて、だれの持ちでもない会社」。配る直前にも同じ条件を今のデータで見直す（流れの数え直しは最大で数時間前のため）
@@ -463,7 +465,8 @@ export function registerMcFlow(app, deps) {
     //   配る条件＝架けるリストの条件（2026-12-09 統合）。配る直前にも、最近かけた・採用人数・従業員・新卒を今のデータで見直す
     const FC = choose ? (await loadCfg()).cfg : null;
     const A = choose ? { whenM: FC.kp.whenM, hires: FC.out.hiresMin ? FC.kp.hires : 0, emp: FC.call.eout ? 100 : 0, newgrad: !!FC.out.noShinsotsu } : null;
-    const recentDays = choose ? Math.max(0, Math.min(PICK_RECENT_MAX, parseInt(b.recentDays ?? (FC.call.recent ? FC.kp.recentDays : 0), 10) || 0)) : 0;
+    //   画面から日数を送られても使わない（2026-12-14。かけるリストの条件と別の日数で配ると、配った会社がかけるリストの外になるため）
+    const recentDays = choose ? Math.max(0, Math.min(PICK_RECENT_MAX, parseInt(FC.call.recent ? FC.kp.recentDays : 0, 10) || 0)) : 0;
     //   メンバーを選んで配るときは、選んだ人だけ（だれも選んでいなければだれにも配らない。全員に配ってしまわないように）
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : choose ? new Set() : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
