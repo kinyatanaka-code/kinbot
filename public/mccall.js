@@ -2257,17 +2257,24 @@
   // ---- 日程調整メール（2026-11-27 福井さん「メール経由で空き日程がわかる URL を作って、メールアポを取れるように」）----
   //   MOCHICA の FS のカレンダーの空きを出す URL を、あなたの Gmail で送る。お客様が時間を選ぶと、あなたのアポとして記録し、
   //   電話のアポと同じく担当 FS を決めて予定を入れ、Chat で知らせる。ほかの方法で送りたいときは「URL だけ作ってコピー」
+  // 「いまお客様に出せる空き」の文。担当 FS を指定したときは、その人のカレンダーからと書く
+  function bookSlotsText(pv) {
+    const who = pv.fs ? "指定した FS のカレンダーから" : "MOCHICA の FS のカレンダーから";
+    return pv.slots ? `いまお客様に出せる空き：<b>${esc(pv.slots)}枠</b>（${who}。明日から2週間・平日10〜18時・お昼を除く・1時間）`
+      : `いまお客様に出せる空きがありません${pv.why ? `（${esc(pv.why)}）` : ""}。送っても、お客様は時間を選べません`;
+  }
   async function sendBook() {
     if (!S.d) return; const L = S.d.lead;
     let pv;
     try { pv = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, {}); } catch (e) { setNotice([{ kind: "danger", text: `日程調整のメールの準備ができませんでした：${e.message}` }]); return; }
     const w = dialog(`日程調整を送る：${pv.company}`, pv.google ? "中身を確かめてから「送る」を押してください。あなたの Gmail から送ります。" : "あなたの Google 連携がまだなので送れません。設定 → 外部連携 → Google でつないでください（URL だけ作ることはできます）。", "送る", async (w) => {
       const v = (id) => w.querySelector(id).value;
-      const r = await post(`/api/mccall/leads/${L.id}/book-mail/send`, { to: v("#mccBkTo").trim(), cc: v("#mccBkCc").trim(), subject: v("#mccBkSub").trim(), body: v("#mccBkBody") });
+      const r = await post(`/api/mccall/leads/${L.id}/book-mail/send`, { to: v("#mccBkTo").trim(), cc: v("#mccBkCc").trim(), subject: v("#mccBkSub").trim(), body: v("#mccBkBody"), fs: v("#mccBkFs") });
       toast(`日程調整のメールを ${r.to} に送りました${r.sf ? `（${r.sf}）` : ""}`);
       S.cache.delete(L.id); try { const d = await api(`/api/mccall/leads/${L.id}`); if (S.d && S.d.lead.id === L.id) { S.d = d; drawRight(); } } catch {}
     }, `<div style="display:grid;gap:8px;margin-top:12px">
-        <p class="mcc-note" style="${pv.slots ? "" : "color:var(--c-warn)"}">${pv.slots ? `いまお客様に出せる空き：<b>${esc(pv.slots)}枠</b>（MOCHICA の FS のカレンダーから。明日から2週間・平日10〜18時・お昼を除く・1時間）` : `いまお客様に出せる空きがありません${pv.why ? `（${esc(pv.why)}）` : ""}。送っても、お客様は時間を選べません`}</p>
+        <label class="mcc-field">担当 FS（指定すると、その人の空きだけをお客様に出し、予約もその人に入ります）<select id="mccBkFs"><option value="">指定しない（FS 全員の空きから決める）</option>${(pv.closers || []).map((c) => `<option value="${esc(c.email)}">${esc(c.name)}${c.team ? `（${esc(c.team)}）` : ""}</option>`).join("")}</select></label>
+        <p class="mcc-note" id="mccBkSlots" style="${pv.slots ? "" : "color:var(--c-warn)"}">${bookSlotsText(pv)}</p>
         ${pv.last ? `<p class="mcc-note" style="color:var(--c-warn)">この会社には ${esc(day(pv.last.sent_at))} に日程調整のメールを送っています（${pv.last.booked_at ? "予約済み" : pv.last.opened_at ? "開かれた・まだ予約なし" : "まだ開かれていません"}）。</p>` : ""}
         ${pv.warn ? `<p class="mcc-note" style="color:var(--c-warn)">${esc(pv.warn)}</p>` : ""}
         <label class="mcc-field">宛先<input id="mccBkTo" type="email" value="${esc(pv.to)}" autocomplete="off" /></label>
@@ -2278,6 +2285,14 @@
         <input id="mccBkUrl" readonly hidden style="font-size:12px" />
         <p class="mcc-note">本文の {URL} には、「送る」を押したときにこの会社用に作る URL が入ります。お客様が時間を選ぶと、あなたのアポとして記録し、電話のアポと同じく担当 FS に予定を入れて Chat で知らせます（必須のヒアリングは確かめません）。URL が開かれたときも1回だけ Chat で知らせます。</p></div>`);
     if (!pv.google) w.querySelector("[data-ok]").disabled = true;
+    // 担当 FS を選び直したら、その人の空きの数を読み直す（本文・宛先は書いたまま残す）
+    w.querySelector("#mccBkFs").addEventListener("change", async (e) => {
+      const sel = e.target; sel.disabled = true;
+      try { const n = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, { fs: sel.value });
+        const p = w.querySelector("#mccBkSlots"); p.innerHTML = bookSlotsText(n); p.style.color = n.slots ? "" : "var(--c-warn)";
+      } catch (err) { toast(`空きを読めませんでした：${err.message}`); sel.value = ""; }
+      finally { sel.disabled = false; }
+    });
     w.querySelector("#mccBkSig").addEventListener("click", () => senderDialog(async () => {
       const n = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, {}).catch(() => null); if (!n || !document.body.contains(w)) return;
       if (w.querySelector("#mccBkBody").value === pv.body) w.querySelector("#mccBkBody").value = n.body; pv = n;
@@ -2285,7 +2300,7 @@
     w.querySelector("#mccBkLink").addEventListener("click", async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {
-        const r = await post(`/api/mccall/leads/${L.id}/book-link`, {});
+        const r = await post(`/api/mccall/leads/${L.id}/book-link`, { fs: w.querySelector("#mccBkFs").value });
         const box = w.querySelector("#mccBkUrl"); box.hidden = false; box.value = r.url; box.select();
         try { await navigator.clipboard.writeText(r.url); toast("日程調整の URL をコピーしました"); } catch { toast("URL を作りました。下の欄からコピーしてください"); }
       } catch (err) { toast(`URL を作れませんでした：${err.message}`); }
