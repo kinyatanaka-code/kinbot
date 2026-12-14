@@ -639,10 +639,24 @@ export function registerMcCs(app, deps = {}) {
   async function csRows(req) {
     const data = await loadCust(req);
     if (!data) throw new Error("顧客リストを読めませんでした");
-    const a = await P().query(ACCT_SEL);
-    return { rows: csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(), new Map(), !!data.csv), sfBase: data.sfBase || "" };
+    // 更新管理の段階（会社×有料終了月）も重ねる：「日程調整済み」から先の会社は、更新架電の「日程あり」に入れるため
+    const [a, rn] = await Promise.all([P().query(ACCT_SEL), P().query(`SELECT aid, cycle, stage, updated_by, updated_at FROM mc_cs_renew`)]);
+    return { rows: csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(), new Map(), !!data.csv, new Map(rn.rows.map((r) => [r.aid + "|" + r.cycle, r]))), sfBase: data.sfBase || "" };
   }
-  registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
+  // 架電の記録から、更新管理の段階を前へだけ進める（2026-12-14）。かけたら「アプローチ中」、日程が決まったら「日程調整済み」。
+  //   手で先へ進めてある段階は戻さない。更新月は CSV の有料終了月（更新管理と同じ）。終了月が無い会社は何もしない
+  async function renewAdvance(acct, to, by) {
+    const cycle = String((acct.row.csvRow && acct.row.csvRow.end) || "");
+    if (!/^\d{4}-\d{2}$/.test(cycle) || !RENEW_STAGES.includes(to)) return null;
+    const prev = (await P().query(`SELECT stage FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0];
+    const from = (prev && prev.stage) || RENEW_STAGES[0];
+    if (RENEW_STAGES.indexOf(from) >= RENEW_STAGES.indexOf(to)) return null;
+    await P().query(`INSERT INTO mc_cs_renew (aid, cycle, stage, updated_by, updated_at) VALUES ($1,$2,$3,$4,now())
+      ON CONFLICT (aid, cycle) DO UPDATE SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=now()`, [acct.aid, cycle, to, by]);
+    await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${to}（架電の記録から）`);
+    return { from, to, cycle };
+  }
+  registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
     sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents });
 }

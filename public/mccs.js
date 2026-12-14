@@ -561,9 +561,9 @@
   //   読むのは開いたとき・記録したとき・「読み直す」を押したときだけ（決まった間隔では読まない）
   const CTABS = [["renew", "更新架電"], ["other", "その他の架電"], ["booked", "日程あり"], ["snoozed", "かけ直し待ち"], ["norenew", "更新しない意向"]];
   const CTAB_NOTE = {
-    renew: "更新日が近い順です。日程が決まった会社（架電で「日程確定」を記録した・CS のカレンダーに会社名の入った予定がある）は「日程あり」へ移ります。",
+    renew: "更新日（顧客リストの有料終了月。SF の更新の商談がその月なら、その日）が近い順です。架電を記録すると、更新管理の段階も前へ進みます（かけたら「アプローチ中」、日程確定なら「日程調整済み」）。日程が決まった会社（架電で「日程確定」を記録した・CS のカレンダーに会社名の入った予定がある）は「日程あり」へ移ります。",
     other: "要望・問い合わせが未対応の会社と、しばらく接点がない会社です。更新架電に入っている会社は、ここには出しません。",
-    booked: "更新の日程が決まっている会社です。日程の日を過ぎて、SF に打ち合わせの記録（「日付_商談_名前」）が無ければ、更新架電に戻ります。",
+    booked: "更新の日程が決まっている会社です（更新管理で「日程調整済み」から先に進めた会社も入ります）。日程の日を過ぎて、SF に打ち合わせの記録（「日付_商談_名前」）が無ければ、更新架電に戻ります。",
     snoozed: "「かけ直す」で決めた日時が来ると、一覧のいちばん上に戻ります。",
     norenew: "架電で「更新しない意向」を記録した会社です。更新架電の一覧からは外しています。",
   };
@@ -608,7 +608,8 @@
       if (x.recallDue) chips.push('<span class="chip bad">かけ直しの時間</span>');
       if (x.flag) chips.push(`<span class="chip warn">${esc(x.flag)}</span>`);
       (x.reasons || []).forEach((r) => chips.push(`<span class="chip ${r.k === "voice" ? "warn" : "grey"}">${esc(r.label)}</span>`));
-      if (x.sched) chips.push(`<span class="chip ok">${x.sched.held ? "実施済み " : ""}${dt(x.sched.at)}${x.sched.src === "cal" ? "（カレンダー）" : ""}</span>`);
+      if (x.sched) chips.push(x.sched.src === "stage" ? `<span class="chip ok">更新管理：${esc(x.sched.title)}</span>` : `<span class="chip ok">${x.sched.held ? "実施済み " : ""}${dt(x.sched.at)}${x.sched.src === "cal" ? "（カレンダー）" : ""}</span>`);
+      else if (x.stage && x.stage !== "未アプローチ") chips.push(`<span class="chip">${esc(x.stage)}</span>`);
       if (x.nextAt) chips.push(`<span class="chip">${dt(x.nextAt)} にかけ直す</span>`);
       if (x.onb && x.onb.process) chips.push(`<span class="chip grey">${esc(x.onb.process)}</span>`);
       if (x.calledToday) chips.push('<span class="chip grey">今日かけた</span>');
@@ -662,12 +663,12 @@
     const exp = n(o && o.expectation__c).replace(/;/g, "・");
     el.innerHTML = `
       <div class="cl-h">
-        ${r.renew ? `<span class="cl-days ${heat(it.left)}"><b>${it.left == null ? "—" : it.left}</b><span>更新まで（日）</span></span>` : ""}
+        ${it.renew || r.renew ? `<span class="cl-days ${heat(it.left)}"><b>${it.left == null ? "—" : it.left}</b><span>更新まで（日）</span></span>` : ""}
         <h2>${esc(d.name)}</h2>
-        ${r.renew ? `<span class="chip">更新 ${jd(r.renew)}${r.renewStage ? `・${esc(r.renewStage)}` : ""}</span>` : ""}
+        ${it.renew || r.renew ? `<span class="chip">更新 ${jd(it.renew || r.renew)}${it.end ? `（有料終了 ${esc(it.end.replace("-", "/"))}）` : ""}${r.renewStage ? `・SF ${esc(r.renewStage)}` : ""}</span>` : ""}
         ${o ? `<span class="chip grey">${esc(o.Onboarding_Process__c || "オンボーディング")}</span>` : '<span class="chip warn">オンボーディングなし（活動は取引先に残します）</span>'}
         ${o && o.healthscore__c ? `<span class="chip ok">ヘルススコア ${esc(o.healthscore__c)}</span>` : ""}
-        ${it.sched ? `<span class="chip ok">日程 ${dt(it.sched.at)}</span>` : ""}
+        ${it.sched ? `<span class="chip ok">${it.sched.src === "stage" ? `更新管理：${esc(it.sched.title)}` : `日程 ${dt(it.sched.at)}`}</span>` : it.stage ? `<span class="chip">更新管理：${esc(it.stage)}</span>` : ""}
         ${r.id && base ? `<a class="btn sm" href="${esc(base)}/${esc(r.id)}" target="_blank" rel="noopener">取引先</a>` : ""}${o && base ? `<a class="btn sm" href="${esc(base)}/${esc(o.Id)}" target="_blank" rel="noopener">オンボーディング</a>` : ""}
         <button type="button" class="btn sm" data-act="open" data-aid="${esc(d.aid)}">CS管理の詳細</button>
       </div>
@@ -710,7 +711,8 @@
     const before = cqList().map((x) => x.aid); const i = before.indexOf(aid);
     await busy(btn, async () => {
       const j = await api("POST", "/api/mochica/cs/call/log", body);
-      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）`); else toast(`記録しました。${(j.sf && j.sf.err) || ""}`, !(j.sf && j.sf.dup));
+      const st = j.stage ? `更新管理を「${j.stage.to}」に進めました。` : "";
+      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）。${st}`); else toast(`記録しました。${st}${(j.sf && j.sf.err) || ""}`, !(j.sf && j.sf.dup));
       await loadQueue();
       const after = new Set(cqList().map((x) => x.aid));
       // 次の会社：記録する前の一覧で、いま選んでいた会社の次にあって、まだ一覧に残っている会社

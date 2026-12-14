@@ -19,7 +19,7 @@
 import { createTask as sfCreateTask, sfUserIdByEmail } from "./salesforce.js";
 import { listCalendarEvents } from "./google.js";
 import { likeWords } from "./mccust.js";
-import { HOJIN, WORD_CH } from "./mccs.js";
+import { HOJIN, WORD_CH, RENEW_STAGES } from "./mccs.js";
 
 // 架電の結果。言葉は CS が電話のあとに選ぶもの。sched は日時が要る
 export const RESULTS = {
@@ -109,6 +109,18 @@ export function makeMatcher(companies) {
   };
 }
 
+// 更新日：CS管理の「更新管理」と同じく、顧客リスト（CSV）の有料終了月を正とする（2026-12-14 福井さん「ユーザー CSV の企業を正しいユーザーとして」）。
+//   SF の更新の商談の完了予定日がその月なら、その日を使う（日まで分かるので）。月が違えば、終了月の末日。CSV に終了月が無ければ SF の日
+export function renewOf(r) {
+  const end = /^\d{4}-\d{2}$/.test(String(r.end || "")) ? r.end : "";
+  if (!end) return r.renew || "";
+  if (r.renew && String(r.renew).slice(0, 7) === end) return r.renew;
+  const [y, m] = end.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+// 更新管理の段階が「日程調整済み」より先なら、日程は決まっている（関数の中で読む：mccs.js と読み合っているので、読み込みの途中では使えない）
+const stageBooked = (st) => !!st && RENEW_STAGES.indexOf(st) >= RENEW_STAGES.indexOf("日程調整済み");
+
 // ---- 架電のキュー（更新架電・その他の架電）を作る（DB・SF を読まない部品。試験で量を測る）----
 //   in: rows＝CS管理の会社（live のものだけ使う）／onb＝取引先15桁→今のオンボーディング／lastAct＝取引先15桁→SF の最終活動日
 //       meets＝オンボーディングID→打ち合わせの記録の日の一覧／lastCall＝aid→いちばん新しい架電／scheds＝aid→日程確定の一覧（架電の結果）
@@ -128,7 +140,8 @@ export function buildQueues({ rows, onb = new Map(), lastAct = new Map(), meets 
     const a15 = r.id ? id15(r.id) : "";
     const o = (a15 && onb.get(a15)) || null;
     const lc = lastCall.get(r.aid) || null;
-    const base = { aid: r.aid, id: r.id || "", name: r.name, renew: r.renew || "", left: r.renew ? Math.round((dayMs(r.renew) - dayMs(today)) / DAY) : null,
+    const rd = renewOf(r);
+    const base = { aid: r.aid, id: r.id || "", name: r.name, renew: rd, end: r.end || "", stage: r.rnStage || "", left: rd ? Math.round((dayMs(rd) - dayMs(today)) / DAY) : null,
       owner: r.owner || (o && ((o.after_onboarding_CS__r || {}).Name || (o.CS_representative__r || {}).Name)) || "",
       onb: o ? { id: o.Id, process: o.Onboarding_Process__c || "", health: o.healthscore__c || "" } : null,
       phone: phoneOf(o, r.phone), last: lc ? { at: lc.at, result: lc.result, by: lc.by_user, kind: lc.kind } : null };
@@ -138,8 +151,8 @@ export function buildQueues({ rows, onb = new Map(), lastAct = new Map(), meets 
     const calledToday = !!lc && !nextAt && dayOf(lc.at) === today;
 
     // 更新架電：更新日が今日以降の会社
-    if (r.renew && r.renew >= today) {
-      const from = dayMs(r.renew) - SCHED_WINDOW_DAYS * DAY;
+    if (rd && rd >= today) {
+      const from = dayMs(rd) - SCHED_WINDOW_DAYS * DAY;
       const cycle = (t) => t >= from;
       const lcCycle = lc && tOf(lc.at) >= from ? lc : null;
       if (lcCycle && lcCycle.result === "norenew") { norenew.push({ ...base }); inRenew.add(r.aid); continue; }
@@ -150,6 +163,8 @@ export function buildQueues({ rows, onb = new Map(), lastAct = new Map(), meets 
       ].filter((s) => !Number.isNaN(s.at) && cycle(s.at)).sort((x, y) => x.at - y.at);
       const fut = list.find((s) => s.at >= now);
       if (fut) { booked.push({ ...base, sched: { at: new Date(fut.at).toISOString(), src: fut.src, title: fut.title, by: fut.by } }); inRenew.add(r.aid); continue; }
+      // 更新管理で「日程調整済み」から先に進めてある会社も、日程は決まっている
+      if (stageBooked(r.rnStage)) { booked.push({ ...base, sched: { at: r.rnAt ? new Date(r.rnAt).toISOString() : null, src: "stage", title: r.rnStage, by: r.rnBy || "" } }); inRenew.add(r.aid); continue; }
       const past = list.length ? list[list.length - 1] : null;
       let flag = "";
       if (past) {
@@ -183,7 +198,7 @@ export function buildQueues({ rows, onb = new Map(), lastAct = new Map(), meets 
   // その他：かけ直しの時間が来たもの → 要望が未対応（古いものから）→ 接点がない日が長い順
   const vAt = (x) => (x.voiceAt ? tOf(x.voiceAt) : Infinity);
   other.sort((a, b) => (b.recallDue - a.recallDue) || (a.calledToday - b.calledToday) || (vAt(a) - vAt(b)) || ((b.quiet ?? 1e9) - (a.quiet ?? 1e9)) || byName(a, b));
-  booked.sort((a, b) => a.sched.at.localeCompare(b.sched.at));
+  booked.sort((a, b) => ((a.renew || far) < (b.renew || far) ? -1 : (a.renew || far) > (b.renew || far) ? 1 : 0));
   snoozed.sort((a, b) => String(a.nextAt).localeCompare(String(b.nextAt)));
   return { renew, booked, norenew, snoozed, other };
 }
@@ -223,7 +238,7 @@ const DDL = [
 
 // deps：CS管理（registerMcCs）から、入口の確かめ・名前・会社の確かめ・記録の足し方を受け取る
 export function registerMcCsCall(app, deps) {
-  const { P, guard, who, acctOf, hist, touch, csRows, members, isAdmin, sfQueryAll, sfOperator = async () => "", sfActor = async (req) => req.user } = deps;
+  const { P, guard, who, acctOf, hist, touch, csRows, renewAdvance = async () => null, members, isAdmin, sfQueryAll, sfOperator = async () => "", sfActor = async (req) => req.user } = deps;
   const createTask = deps.createTask || sfCreateTask;
   const userIdByEmail = deps.sfUserIdByEmail || sfUserIdByEmail;
   const calEvents = deps.listCalendarEvents || listCalendarEvents;
@@ -424,9 +439,11 @@ export function registerMcCsCall(app, deps) {
     const row = (await P().query(`INSERT INTO mc_cs_calls (aid, kind, result, sched_at, next_at, memo, contact, by_email, by_user) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
       [acct.aid, v.kind, v.result, v.sched_at, v.next_at, v.memo, [v.contact.name, v.contact.phone].filter(Boolean).join("・"), String(req.user).toLowerCase(), by])).rows[0];
     await hist(acct.aid, by, "call", `${KINDS[v.kind]}：${RESULTS[v.result]}${v.sched_at ? `（${jstText(v.sched_at)}）` : ""}${v.next_at ? `／次にかける ${jstText(v.next_at)}` : ""}${v.memo ? `\n${v.memo}` : ""}`);
+    // 更新架電なら、更新管理の段階も前へ進める（日程確定→日程調整済み／それ以外→アプローチ中。更新しない意向は段階を動かさない）
+    const adv = v.kind === "renew" && v.result !== "norenew" ? await renewAdvance(acct, v.result === "sched" ? "日程調整済み" : "アプローチ中", by).catch(() => null) : null;
     touch(); qv++;
     const sfr = await writeSf(req, row, acct, v);
-    res.json({ ok: true, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [row.id])).rows[0], sf: sfr });
+    res.json({ ok: true, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [row.id])).rows[0], sf: sfr, stage: adv });
   }));
   // SF に書けなかった記録を、もう一度書く
   app.post("/api/mochica/cs/call/:id/sf-retry", g(async (req, res) => {
@@ -450,7 +467,9 @@ export function registerMcCsCall(app, deps) {
     await P().query(`UPDATE mc_cs_calls SET undone=true WHERE id=$1`, [id]);
     await hist(row.aid, await who(req), "call", `架電の記録を取り消した：${RESULTS[row.result] || row.result}（${jstText(row.at)} の記録）`);
     touch(); qv++;
-    res.json({ ok: true, sfNote: row.sf_task_id ? "SF の活動は残っています。要らなければ SF で消してください。" : "" });
+    const notes = [row.sf_task_id ? "SF の活動は残っています。要らなければ SF で消してください。" : "",
+      row.kind === "renew" && row.result !== "norenew" ? "更新管理の段階は戻していません。違っていれば「更新管理」で戻してください。" : ""].filter(Boolean);
+    res.json({ ok: true, sfNote: notes.join("") });
   }));
   // 「しばらく接点がない」の日数（管理者）
   app.put("/api/mochica/cs/call/conf", g(async (req, res) => {

@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, RESULTS } from "../server/mccscall.js";
+import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, renewOf, RESULTS } from "../server/mccscall.js";
 import { registerMcCs } from "../server/mccs.js";
 
 let pass = 0;
@@ -56,6 +56,13 @@ const iso = (n) => new Date(NOW + n * DAY).toISOString();
   assert.deepEqual(m("みなと物流さま/あおば工業 合同"), ["C", "A"].filter((x) => m("みなと物流さま/あおば工業 合同").includes(x)));
   assert.deepEqual(m("みなと物流センター見学"), [], "後ろに文字が続いたら別の名前");
   ok("カレンダーの題名から会社を当てる");
+
+  // 更新日は CSV の有料終了月を正にする（SF の更新の商談がその月なら、その日）
+  assert.equal(renewOf({ end: "2027-03", renew: "2027-03-20" }), "2027-03-20");
+  assert.equal(renewOf({ end: "2027-03", renew: "2026-03-20" }), "2027-03-31", "SF の日が別の月なら、終了月の末日");
+  assert.equal(renewOf({ end: "2027-02" }), "2027-02-28");
+  assert.equal(renewOf({ renew: "2027-01-10" }), "2027-01-10", "CSV に終了月が無ければ SF の日");
+  ok("更新日の決め方");
 }
 
 // ---------- 2. キューの決まり ----------
@@ -77,6 +84,8 @@ const iso = (n) => new Date(NOW + n * DAY).toISOString();
     row("001000000000013", "", {}),                     // 更新日なし・接点が10日前 → 出さない
     row("001000000000014", d(15), { live: false }),     // お客様でない → 出さない
     row("001000000000015", d(200)),                     // 日程確定が更新日の120日より前 → 更新の日程に数えない
+    row("001000000000016", d(25), { rnStage: "見積もり送付済み", rnAt: iso(-1) }),   // 更新管理で日程調整済みより先 → 日程あり
+    row("001000000000017", d(26), { rnStage: "日程調整メール" }),                 // まだ日程調整済みの前 → 更新架電
   ];
   const onb = new Map(rows.filter((r) => r.id).map((r) => [r.aid, { Id: "a0P" + r.aid.slice(-3), Onboarding_Process__c: "07：OBフェーズ3", LastActivityDate: d(-5) }]));
   onb.get("001000000000005").LastActivityDate = d(-80);
@@ -100,16 +109,18 @@ const iso = (n) => new Date(NOW + n * DAY).toISOString();
   const voices = new Map([["001000000000011", { n: 2, oldest: iso(-20) }]]);
   const q = buildQueues({ rows, onb, meets, lastCall, scheds, cal, voices, now: NOW, quietDays: 60 });
   const ids = (list) => list.map((x) => x.aid.slice(-2));
-  assert.deepEqual(ids(q.renew), ["10", "01", "04", "15", "08"], "かけ直しの時間が来た → 更新日が近い順 → 今日もうかけたものは下");
+  assert.deepEqual(ids(q.renew), ["10", "17", "01", "04", "15", "08"], "かけ直しの時間が来た → 更新日が近い順 → 今日もうかけたものは下");
   assert.match(q.renew.find((x) => x.aid.endsWith("04")).flag, /過ぎた・打ち合わせの記録なし/);
-  assert.deepEqual(ids(q.booked), ["03", "02", "09"]);
+  assert.deepEqual(ids(q.booked), ["02", "03", "16", "09"], "日程ありは更新日の順");
+  assert.equal(q.booked.find((x) => x.aid.endsWith("16")).sched.src, "stage");
+  assert.equal(q.renew.find((x) => x.aid.endsWith("17")).stage, "日程調整メール");
   assert.equal(q.booked.find((x) => x.aid.endsWith("03")).sched.held, true);
   assert.equal(q.booked.find((x) => x.aid.endsWith("09")).sched.src, "cal");
   assert.deepEqual(ids(q.norenew), ["06"]);
   assert.deepEqual(ids(q.snoozed), ["07"]);
   assert.deepEqual(ids(q.other), ["11", "12", "05"], "要望 → 接点がない日が長い順");
   assert.deepEqual(q.other.find((x) => x.aid.endsWith("12")).reasons.map((r) => r.k), ["quiet"]);
-  assert.equal(q.renew[1].left, 30);
+  assert.equal(q.renew[2].left, 30);
   ok("更新架電とその他の架電の分け方・並び");
 }
 
@@ -131,7 +142,7 @@ else {
     return { code: res.code, ...res.body };
   };
   const renewSoon = new Date(Date.now() + 20 * DAY + 9 * 3600e3).toISOString().slice(0, 10);
-  const cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, inCsv: true, renew: renewSoon, phone: "06-0000-0000", since: "2025-01-01" },
+  const cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, inCsv: true, renew: renewSoon, phone: "06-0000-0000", since: "2025-01-01", csvRow: { end: renewSoon.slice(0, 7) } },
     { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }];
   const sfReads = []; const tasks = []; let failTask = false;
   const sfQueryAll = async (owner, soql) => {
@@ -177,13 +188,18 @@ else {
   assert.equal(again.sf.dup, true); assert.equal(tasks.length, 1, "二度押しは1回だけ書く");
   q = await call("GET", "/api/mochica/cs/call/queue");
   assert.deepEqual([q.renew.length, q.booked.length, q.booked[0].sched.src], [0, 1, "call"]);
-  ok("日程確定を記録すると SF のオンボーディングに書き、キューから外れる");
+  const st = (await pool.query(`SELECT stage FROM mc_cs_renew WHERE aid=$1`, [A])).rows[0];
+  assert.deepEqual([r.stage && r.stage.to, st && st.stage], ["日程調整済み", "日程調整済み"], "更新管理の段階も進む");
+  ok("日程確定を記録すると SF のオンボーディングに書き、キューから外れる・更新管理も進む");
 
   assert.equal((await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`, { user: "cs2@example.com" })).code, 403, "本人でない人は取り消せない");
   const u = await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`);
-  assert.match(u.sfNote, /SF の活動は残っています/);
+  assert.match(u.sfNote, /SF の活動は残っています.*更新管理の段階は戻していません/);
   q = await call("GET", "/api/mochica/cs/call/queue");
-  assert.deepEqual([q.renew.length, q.booked.length], [1, 0], "取り消すとキューに戻る");
+  assert.deepEqual([q.renew.length, q.booked.length, q.booked[0].sched.src], [0, 1, "stage"], "取り消しても、進めた段階は残る（画面で断る）");
+  await pool.query(`UPDATE mc_cs_renew SET stage='アプローチ中' WHERE aid=$1`, [A]);
+  q = await call("GET", "/api/mochica/cs/call/queue", { query: { fresh: "1" } });
+  assert.deepEqual([q.renew.length, q.booked.length], [1, 0], "段階を戻すとキューに戻る");
   ok("取り消し");
 
   failTask = true;
