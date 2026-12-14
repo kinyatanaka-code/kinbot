@@ -2755,7 +2755,7 @@ async function renderPs(force) {
   const cm = calc(inM), cf = calc(inFy);
   //   一覧：選んだ月に見積を送った企業（受注・進行中の数字を押したときは、その月の受注・その月に作った進行中）
   const base = _psState === "won" ? inRange.filter((x) => x.state === "won" && inM(x.won)) : _psState === "open" ? inRange.filter((x) => x.state === "open" && inM(x.created)) : inRange.filter((x) => inM(x.quote));
-  const rows = base.filter((x) => !q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
+  const rows = base.filter((x) => !q || `${x.display || ""} ${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
   const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
   const sub = (v) => `<div class="ps-sub" style="margin-top:2px">${_psFy}期累計 ${v}</div>`;
   const kpi = `<div class="ps-k${!_psState ? " on" : ""}" data-pst=""><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
@@ -2777,7 +2777,7 @@ async function renderPs(force) {
   const neoUrl = (x) => `https://neo-crm.net/corp_search#kbsf=${encodeURIComponent(x.accountId || "")}&kbq=${encodeURIComponent(x.account || "")}&kbname=${encodeURIComponent(x.account || "")}`;
   //   案件一覧：企業名・提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション（2026-11-30 田中さん）
   const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
-      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.account || x.name)}</span>`}<div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
+      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
       + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
@@ -2822,6 +2822,17 @@ async function renderPs(force) {
     const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
     renderPs();
   };
+  //   企業名を変える（2026-12-14 田中さん）。空にすると元の名前に戻る
+  box.querySelectorAll("[data-ren]").forEach((b) => b.addEventListener("click", async () => {
+    const to = prompt(`「${b.dataset.ren}」の、この一覧での企業名（空にすると元に戻ります）`, b.dataset.cur);
+    if (to === null) return;
+    try {
+      const r = await fetch("/api/kinxs/ps-name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: b.dataset.ren, to: to.trim() }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+      const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
+      if (window.kbToast) window.kbToast(to.trim() ? `企業名を「${to.trim()}」にしました` : "元の企業名に戻しました"); renderPs();
+    } catch (e) { alert(e.message); }
+  }));
   box.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm(`${b.dataset.qdel} の見積送付（${md(b.dataset.qd)}）を一覧から消しますか？\n見積送付の数・受注率からも外れます。「消した見積送付」から戻せます。`)) return;
     b.disabled = true;
