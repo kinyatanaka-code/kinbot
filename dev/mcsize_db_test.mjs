@@ -167,6 +167,56 @@ await t("B7 マイナビの番号を残し、企業ページを読んだ結果�
   assert.equal(s.emp, 260); assert.equal(s.hires, 12, "人が入れた 12 名は上書きしない"); assert.ok(s.mynavi_at);
 });
 
+// 2026-12-14 検索に止められる動きの直し・夜ごとの伸びの数え
+await t("B8 検索に止められた回は、前に当たった道を消さずに足し、休みが明けたら調べ直す（retryAt）", async () => {
+  const k = picked.find((x) => x.company === "株式会社ベータ").k;
+  const before = (await q(`SELECT tried FROM mc_size WHERE ckey=$1`, [k])).rows[0].tried.tried;
+  const at = Date.now() + 15 * 60e3;
+  await M.saveSize(k, "株式会社ベータ", { emp: null, hires: null, tried: ["gBizINFO", "検索に止められた（あとで調べ直す）"], wait: true, retryAt: at });
+  const s = (await q(`SELECT tried, next_at, emp, hires FROM mc_size WHERE ckey=$1`, [k])).rows[0];
+  for (const x of [...before, "gBizINFO", "検索に止められた（あとで調べ直す）"]) assert.ok(s.tried.tried.includes(x), JSON.stringify(s.tried));
+  assert.ok(Math.abs(new Date(s.next_at).getTime() - at) < 2000, String(s.next_at));
+  assert.equal(s.emp, 260); assert.equal(s.hires, 12, "前の値は消さない");
+  //   ふつうに調べ終えた回は、その回の道だけにする（止められた印が残り続けない）
+  await M.saveSize(k, "株式会社ベータ", { emp: null, hires: null, tried: ["Web検索（従業員数）"] });
+  assert.deepEqual((await q(`SELECT tried FROM mc_size WHERE ckey=$1`, [k])).rows[0].tried.tried, ["Web検索（従業員数）"]);
+});
+await t("B9 検索の休み中は、検索なしで進められる会社だけ選ぶ・skip の会社は選ばない・担当だけ（owned）", async () => {
+  await q(`DELETE FROM mc_size`);
+  await lead(L1, "d1", "株式会社デルタ");                 // 従業員数も採用人数も分からない
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  const all = (await M.pickCompanies(20)).map((x) => x.company).sort();
+  assert.deepEqual(all, ["株式会社アルファ", "株式会社ガンマ", "株式会社ベータ", "株式会社デルタ"].sort(), JSON.stringify(all));
+  //   アルファ・ガンマ・ベータは従業員数が分かっていて採用人数だけ足りない（マイナビも分からない）→ 検索が要るので休み中は選ばない
+  const ns = await M.pickCompanies(20, { noSearch: true });
+  assert.deepEqual(ns.map((x) => x.company), ["株式会社デルタ"], JSON.stringify(ns.map((x) => x.company)));
+  //   skip の会社は選ばない（かけるリストに残りが無いので全件＝保管のリストへ広がる）
+  const sk = await M.pickCompanies(20, { noSearch: true, skip: [ns[0].k] });
+  assert.deepEqual(sk.map((x) => x.company), ["株式会社保管だけ"]);
+  assert.deepEqual(await M.pickCompanies(20, { owned: true }), [], "担当がいる会社は無い");
+});
+await t("B10 夜ごとの伸び（emp_at・hires_at・mynavi_at を夜の窓で数える）・管理者だけ", async () => {
+  const k = picked.find((x) => x.company === "株式会社アルファ").k;
+  await M.saveSize(k, "株式会社アルファ", { emp: { n: 320, src: "gBizINFO（国の法人情報）", url: "https://info.gbiz.go.jp/" }, hires: null, tried: ["gBizINFO"] });
+  const r = await M.sizeNights(2);
+  assert.equal(r.nights.length, 2);
+  //   いまが夜の窓の中なら今夜、外なら次の夜には入らない（since〜until の外）。どちらかの数が合っていればよい
+  const now = Date.now(), n0 = r.nights[0], inWin = now >= Date.parse(n0.since) && now < Date.parse(n0.until);
+  assert.equal(inWin ? n0.emp : n0.emp + 0, inWin ? 1 : 0, JSON.stringify(n0));
+  if (inWin) assert.equal(n0.by.emp.gBizINFO, 1);
+  assert.equal((await call(U, "GET", "/api/mccall/size/nights", null, { ok: false })).status, 403);
+  assert.equal((await call(A, "GET", "/api/mccall/size/nights?n=1")).nights.length, 1);
+});
+await t("B11 重さ：mc_size 3万行で夜ごとの伸び（3夜分）を数える", async () => {
+  const { perf } = await import("./mcperf.mjs");
+  await q(`INSERT INTO mc_size (ckey, company, emp, emp_src, emp_at, hires, hires_src, hires_at, mynavi_at, at, tried)
+    SELECT 'p' || g, '会社' || g, CASE WHEN g % 2 = 0 THEN 120 END, CASE WHEN g % 4 = 0 THEN 'gBizINFO（国の法人情報）' ELSE 'マイナビ2027（会社概要）' END,
+      now() - (g % 72) * interval '1 hour', CASE WHEN g % 3 = 0 THEN 8 END, 'マイナビ2027', now() - (g % 72) * interval '1 hour', CASE WHEN g % 5 = 0 THEN now() END, now() - (g % 72) * interval '1 hour',
+      '{"tried":["gBizINFO"]}'::jsonb FROM generate_series(1, 30000) g ON CONFLICT DO NOTHING`);
+  //   PGlite は同じプロセスで動くので、DB の時間も「止まった時間」に入る（本番の PostgreSQL では入らない）。全体の時間で見る
+  await perf("夜ごとの伸び 3夜（mc_size 3万行）", () => M.sizeNights(3), { ms: 3000, block: 3000 });
+});
+
 console.log(`\n${n}件 ok / ${failed}件 NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

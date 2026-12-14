@@ -242,6 +242,15 @@ async function buildStats(key) {
   v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
   //   AI で従業員数・採用人数を読む列の進み（使った額・入れた件数・入れなかった理由）。2026-12-14 田中さんの決定（合計 2,700円まで）
   v.sizeAi = await import("./mcsizeai.js").then((m) => m.sizeAiStats()).catch(() => null);
+  //   従業員数・採用人数の夜ごとの伸び（server/mcsize.js の sizeNights）と、いまの伸びで残りが埋まるまでの日数の見込み（2026-12-14 福井さん）
+  v.sizeNights = await import("./mcsize.js").then((m) => m.sizeNights(3)).catch(() => null);
+  if (v.sizeNights && v.total.by.emp && v.total.by.hires) {
+    const last = v.sizeNights.nights.find((x) => x.touched > 0) || v.sizeNights.nights[0];
+    const left = { emp: v.total.n - v.total.by.emp[0] - v.total.by.emp[1], hires: v.total.n - v.total.by.hires[0] - v.total.by.hires[1] };
+    v.sizeNights.est = { night: last && last.night, left, perNight: { emp: last ? last.emp : 0, hires: last ? last.hires : 0 },
+      days: { emp: last && last.emp ? Math.ceil(left.emp / last.emp) : null, hires: last && last.hires ? Math.ceil(left.hires / last.hires) : null },
+      note: "left＝この範囲で分かっていない（確認済みで無しも除く）件数・perNight＝最後に動いた夜の伸び（mc_size 全体。この範囲の外も入るので見込みは甘め）・days＝その伸びが続いたときの夜の数" };
+  }
   //   マイナビの一覧の社名の分からない会社の進み（毎晩いくつ分かり、いくつ残っているか）と、残りのせいで「無し」を誤るおそれの見込み（2026-12-14）
   v.mynaviNames = await import("./mcmedia.js").then((m) => m.mynaviNameStats()).catch(() => null);
   if (v.mynaviNames && v.mynaviNames.unknown != null && v.mynaviNames.n > 0 && v.total.by.mynavi) v.mynaviNames.estWrong = Math.round((v.mynaviNames.unknown * v.total.by.mynavi[0]) / v.mynaviNames.n);
