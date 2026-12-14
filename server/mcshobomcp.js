@@ -5,6 +5,7 @@
 import { dbPool, listUsers, mcMiitelGet, getSettings, caseSharePrefillLocal } from "./db.js";
 import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
+import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
 
 const P = () => dbPool();
@@ -105,8 +106,11 @@ async function safe(v) { return hideAll(v, await nameMap()); }
 
 SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。管理者だけ
 
+SHOBO_TOOLS.push(...KB_TOOLS);   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
+
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};
+  if (name.startsWith("kb_")) return kbCall(name, a);   // MOCHICA ナレッジ（2026-12-14 福井さん）
   if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form", "sf_query"].includes(name)) return callTool(name, a, req);
   if (name === "mochicall_sf_launch") return sfLaunchTool(a, req);
   if (name === "mochicall_case_share") return caseShareTool(a, req);
