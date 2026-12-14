@@ -15,6 +15,25 @@ export const VOICE_KINDS = ["要望", "問い合わせ"];
 // 契約更新の段階（2026-12-14 福井さん。いまの更新管理の流れをそのまま）。順番に意味があるので並べかえない
 export const RENEW_STAGES = ["未アプローチ", "アプローチ中", "日程調整メール", "日程調整済み", "見積もり送付依頼", "見積もり送付済み", "サーカス未回収", "サーカス回収"];
 export const RENEW_AHEAD = 3;   // 有料終了月の何か月前から更新管理に出すか（福井さん「3か月前」）
+// CS管理シート「ユーザー更新進捗一覧」と同じ選択肢（2026-12-14 福井さん「今のシートとほとんど変わらない使用感で」）。シートの入力規則をそのまま写した
+export const RN_PLANS = ["スタンダード", "ミドルプラン", "ミニマムプラン", "データ利用プラン"];
+export const RN_KAKUDO = ["-", "〇", "△", "✕"];
+export const RN_JOUKYOU = ["稟議OK", "企画決定者OK", "担当者合意", "ー", "懸念点あり"];
+export const RN_WF = ["不要", "済み"];
+export const RN_LOST = ["母集団不足", "採用手法が合致しない", "工数懸念", "機能不足", "OB接触で効果不明", "効果が想定できない", "担当者変更", "ニーズ乖離", "競合負け", "先方都合",
+  "リプレイス（sonar）", "リプレイス（HERP Hire）", "リプレイス（HRMOS）", "リプレイス（スキマ時間系サービス）", "リプレイス（NEXT）", "リプレイス（i-web）", "リプレイス（らくるーと）", "リプレイス（AOL）",
+  "リプレイス（LINE WORKS）", "リプレイス（LINE公式）", "リプレイス（その他）", "リプレイス（かんりくん）", "リプレイス（キャリタスContact）", "リプレイス（ジョブカン）", "採用縮小・ストップ"];
+export const RN_WON = ["コミュニケーション・管理ともに未活用（レベル1）", "コミュニケーションのみ活用（レベル2）", "（リッチメッセージ、選考機能、自動アクション）の機能を1つ使っている（レベル3）",
+  "（リッチメッセージ、選考機能、自動アクション）の機能を2つ使っている（レベル4）", "（リッチメッセージ、選考機能、自動アクション）の機能を3つ使っている（レベル5）"];
+// 年間の売上（シートの「年間受注粗利」の式と同じ値・同じ順で当てる。「ライト」だけのときは最後の行）
+export function planPrice(name) {
+  const n = String(name || "");
+  const T = [[/スタンダード/, 720000], [/ライトプラン500/, 360000], [/ライトプラン700/, 480000], [/ライトプラン900/, 600000], [/ライト$/, 240000], [/ミニマム/, 360000], [/ミドル/, 540000], [/データ/, 60000]];
+  for (const [re, v] of T) if (re.test(n)) return v;
+  return 0;
+}
+// 年間受注粗利＝年間の売上×（1−内部取引率）。目標は更新前のプラン、着地は更新後のプラン（空なら更新前）で計算する（シートと同じ）
+export const rnGross = (plan, rate) => Math.round(planPrice(plan) * (rate == null || rate === "" ? 1 : 1 - Number(rate)));
 const IMP_MAX = 5000;          // 1回に取り込める行
 const VOICE_PER_PRESS = 2;     // 1回押して読む議事録の数（AI を呼ぶ回数をおさえる）
 const aiVoiceOn = () => process.env.MCCS_VOICE_AI === "1";
@@ -36,6 +55,11 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS mc_cs_conf (key TEXT PRIMARY KEY, val JSONB, updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   // 更新の段階は「会社×更新月（CSV の有料終了月）」で持つ。CSV を取り込み直して終了月が来年に進めば、新しい更新は未アプローチから始まり、前の年の記録は残る
   `CREATE TABLE IF NOT EXISTS mc_cs_renew (aid TEXT NOT NULL, cycle TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (aid, cycle))`,
+  // シートの手入力の列（プラン_更新後・内部取引率・確度・状況・Sarcus回収・計上・WF進捗・サーカスNo.・他社検討状況・受失注項目・メモ）
+  `ALTER TABLE mc_cs_renew ADD COLUMN IF NOT EXISTS plan_after TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rate NUMERIC, ADD COLUMN IF NOT EXISTS kakudo TEXT NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS joukyou TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sarcus BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS keijo BOOLEAN NOT NULL DEFAULT false,
+     ADD COLUMN IF NOT EXISTS wf TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sarcus_no TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rival TEXT NOT NULL DEFAULT '',
+     ADD COLUMN IF NOT EXISTS result TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS memo TEXT NOT NULL DEFAULT ''`,
 ];
 
 // ---- 文字のそろえ方（画面から届いたものは、長さと制御文字をそろえてから DB に入れる）----
@@ -66,9 +90,51 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
       since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: hasList ? !!r.inCsv : !!(r.active || r.inCsv),
       owner: a.cs_owner || "", phase: a.phase || "", rank: a.rank || "", next: a.next_action || "", due: a.next_due || "", memo: a.memo || "",
       tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0,
-      plan: c.plan || "", start: c.start || "", end, rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, users: users.get(aid) || 0 });
+      plan: c.plan || "", start: c.start || "", end, rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, users: users.get(aid) || 0,
+      mcid: c.mcid || "", made: c.since || "", rn: rnOut(rn, end ? renew.get(aid + "|*rate") : null) });
   }
   return out;
+}
+
+// 更新の手入力の列を画面の形にする。内部取引率がまだ無ければ、前の更新で入れた率を「前回」として出す（同じ会社で毎年同じことが多いので、打ち直さなくてよいように）
+function rnOut(rn, prevRate) {
+  const r = rn || {};
+  const rate = r.rate == null ? null : Number(r.rate);
+  return { planAfter: r.plan_after || "", rate, ratePrev: rate == null && prevRate != null ? Number(prevRate) : null, kakudo: r.kakudo || "", joukyou: r.joukyou || "",
+    sarcus: !!r.sarcus, keijo: !!r.keijo, wf: r.wf || "", sarcusNo: r.sarcus_no || "", rival: r.rival || "", result: r.result || "", memo: r.memo || "" };
+}
+// 「会社|更新月」→ 更新の行。あわせて「会社|*rate」に、いちばん新しい更新で入れた内部取引率を入れる（rnOut の前回）
+export function renewMap(rows) {
+  const m = new Map();
+  for (const r of rows || []) {
+    m.set(r.aid + "|" + r.cycle, r);
+    if (r.rate != null) { const k = r.aid + "|*rate", cur = m.get(r.aid + "|*rateAt"); if (!cur || r.cycle > cur) { m.set(k, r.rate); m.set(r.aid + "|*rateAt", r.cycle); } }
+  }
+  return m;
+}
+// 画面から届いた更新の直しを、決まった形にそろえる。知らない項目は捨て、選択肢にない値は断る
+const RN_FIELDS = { stage: "進捗", planAfter: "プラン_更新後", rate: "内部取引率", kakudo: "確度", joukyou: "状況", sarcus: "Sarcus回収", keijo: "計上", wf: "WF進捗", sarcusNo: "サーカスNo.", rival: "他社検討状況", result: "受失注項目", memo: "メモ" };
+const RN_COL = { stage: "stage", planAfter: "plan_after", rate: "rate", kakudo: "kakudo", joukyou: "joukyou", sarcus: "sarcus", keijo: "keijo", wf: "wf", sarcusNo: "sarcus_no", rival: "rival", result: "result", memo: "memo" };
+export function rnPatch(b) {
+  const p = {}; b = b || {};
+  const pick = (k, list, label) => { if (b[k] === undefined) return null; const v = line(b[k], 120); if (v && !list.includes(v)) return `${label}は一覧から選んでください。`; p[k] = v; return null; };
+  const err = pick("stage", RENEW_STAGES, "進捗") || pick("planAfter", RN_PLANS, "プラン_更新後") || pick("kakudo", RN_KAKUDO, "確度") || pick("joukyou", RN_JOUKYOU, "状況")
+    || pick("wf", RN_WF, "WF進捗") || pick("result", [...RN_LOST, ...RN_WON], "受失注項目");
+  if (err) return { error: err };
+  if (p.stage === "") return { error: "進捗は一覧から選んでください。" };
+  if (b.rate !== undefined) {
+    const t = String(b.rate ?? "").normalize("NFKC").trim().replace(/%$/, "");
+    if (t === "") p.rate = null;
+    else { let n = Number(t); if (!Number.isFinite(n)) return { error: "内部取引率は 0.3 や 30% のように入れてください。" }; if (n > 1) n = n / 100; if (n < 0 || n > 1) return { error: "内部取引率は 0〜1（0%〜100%）で入れてください。" }; p.rate = Math.round(n * 1000) / 1000; }
+  }
+  for (const k of ["sarcus", "keijo"]) if (b[k] !== undefined) p[k] = b[k] === true || b[k] === "true" || b[k] === 1;
+  if (b.sarcusNo !== undefined) { const v = line(b.sarcusNo, 300); if (v && !/^(https?:\/\/[^\s<>"]+|[\w-]{1,40})$/.test(v)) return { error: "サーカスNo. は番号か、サーカスの画面の URL を入れてください。" }; p.sarcusNo = v; }
+  if (b.rival !== undefined) p.rival = line(b.rival, 200);
+  if (b.memo !== undefined) p.memo = para(b.memo, 2000);
+  // Sarcus回収と進捗の最後の段はつながっている：回収にチェック→進捗も「サーカス回収」、進捗を「サーカス回収」に→回収にもチェック
+  if (p.sarcus === true && p.stage === undefined) p.stage = RENEW_STAGES[RENEW_STAGES.length - 1];
+  if (p.stage === RENEW_STAGES[RENEW_STAGES.length - 1] && p.sarcus === undefined) p.sarcus = true;
+  return { p };
 }
 
 // CSV のアカウント（1行＝1アカウント）を、顧客リストの会社（aid）に当てる。当て方は顧客リストの重ね方と同じ（SF の取引先ID → 会社名キー）
@@ -296,13 +362,13 @@ export function registerMcCs(app, deps = {}) {
       const [a, t, v, ph, m, rn, accs] = await Promise.all([
         P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
         P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
-        P().query(`SELECT aid, cycle, stage, updated_by, updated_at FROM mc_cs_renew`), csvAccounts(),
+        P().query(`SELECT * FROM mc_cs_renew`), csvAccounts(),
       ]);
       const ai = acctIndex(data.rows, accs);
       const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv,
-        new Map(rn.rows.map((r) => [r.aid + "|" + r.cycle, r])), ai.count);
+        renewMap(rn.rows), ai.count);
       await yieldNow();
-      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, noCsv: !!(data.csv && data.csv.noCsv), sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
+      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv), sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
       Object.assign(ov, { at: Date.now(), ver: v0, body });
       return body;
     })().finally(() => { ov.building = null; });
@@ -325,20 +391,26 @@ export function registerMcCs(app, deps = {}) {
     const acct = await acctOf(req, String(req.params.aid || ""));
     if (!acct || !acct.row.inCsv) return res.status(404).json({ error: "その会社は顧客リスト（CSV）に見つかりませんでした。画面を読み直してください。" });
     const b = req.body || {};
-    const stage = line(b.stage, 20);
-    if (!RENEW_STAGES.includes(stage)) return res.status(400).json({ error: "更新の段階が分かりませんでした。一覧から選び直してください。" });
     const cycle = String((acct.row.csvRow && acct.row.csvRow.end) || "");
     if (!/^\d{4}-\d{2}$/.test(cycle)) return res.status(400).json({ error: "この会社は CSV に有料終了月が無いので、更新を管理できません。MOCHICA の管理画面の有料終了月を確かめてください。" });
-    if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `有料終了月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度選んでください。` });
+    if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `有料終了月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度入れてください。` });
+    const { p, error } = rnPatch(b);
+    if (error) return res.status(400).json({ error });
+    const keys = Object.keys(p); if (!keys.length) return res.status(400).json({ error: "直す項目がありませんでした。" });
     const by = await who(req);
-    const prev = (await P().query(`SELECT stage FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0];
-    const from = (prev && prev.stage) || RENEW_STAGES[0];
-    if (from === stage && prev) return res.json({ ok: true, same: true });
-    await P().query(`INSERT INTO mc_cs_renew (aid, cycle, stage, updated_by, updated_at) VALUES ($1,$2,$3,$4,now())
-      ON CONFLICT (aid, cycle) DO UPDATE SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=now()`, [acct.aid, cycle, stage, by]);
-    await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${stage}`);
+    const prev = (await P().query(`SELECT * FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0] || {};
+    const before = rnOut(prev); before.stage = prev.stage || RENEW_STAGES[0];
+    const changed = keys.filter((k) => String(before[k] ?? "") !== String(p[k] ?? ""));
+    if (!changed.length && prev.aid) return res.json({ ok: true, same: true, cycle });
+    // 届いた項目だけを書く（ほかの人がほぼ同時に別の列を直しても、消し合わないように）
+    const cols = changed.map((k) => RN_COL[k]), vals = changed.map((k) => p[k]);
+    await P().query(`INSERT INTO mc_cs_renew (aid, cycle, updated_by, updated_at${cols.map((c) => ", " + c).join("")}) VALUES ($1,$2,$3,now()${cols.map((_, i) => `,$${i + 4}`).join("")})
+      ON CONFLICT (aid, cycle) DO UPDATE SET updated_by=EXCLUDED.updated_by, updated_at=now()${cols.map((c) => `, ${c}=EXCLUDED.${c}`).join("")}`, [acct.aid, cycle, by, ...vals]);
+    const show = (k, v) => (k === "sarcus" || k === "keijo" ? (v ? "済" : "未") : k === "rate" ? (v == null ? "空" : `${Math.round(v * 1000) / 10}%`) : k === "memo" ? "（直した）" : String(v || "空"));
+    if (changed.length) await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：` + changed.map((k) => `${RN_FIELDS[k]} ${show(k, before[k])} → ${show(k, p[k])}`).join("、"));
     touch();
-    res.json({ ok: true, from, stage, cycle });
+    const now = rnOut({ ...prev, ...Object.fromEntries(changed.map((k) => [RN_COL[k], p[k]])) });
+    res.json({ ok: true, cycle, stage: p.stage ?? before.stage, from: before.stage, rn: now, by });
   }));
 
   // ---- ユーザー（MOCHICA のアカウント一覧。CSV の1行＝1アカウント）----

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { registerMcCs, titleHasCompany, csMerge, acctIndex, RENEW_STAGES, cleanPatch, cleanPhases, impMap, impRows, impPlan, voiceParse, meetingText, aidOk, aidOf, PHASES_DEFAULT } from "../server/mccs.js";
+import { registerMcCs, titleHasCompany, csMerge, acctIndex, RENEW_STAGES, planPrice, rnGross, cleanPatch, cleanPhases, impMap, impRows, impPlan, voiceParse, meetingText, aidOk, aidOf, PHASES_DEFAULT } from "../server/mccs.js";
 
 let pass = 0;
 const ok = (name) => { pass++; console.log("ok", name); };
@@ -206,6 +206,30 @@ else {
   await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });   // 書き込みで一覧の控えを作り直させる
   ov = await call("GET", "/api/mochica/cs/overview");
   assert.equal(ov.rows.find((x) => x.aid === A).rnStage, "");
+  // シートの列（2026-12-14 福井さん「今のシートとほとんど変わらない使用感で」）：届いた項目だけ書く・選択肢の外は断る・Sarcus回収と進捗はつながる
+  const A2 = A; cust[0].csvRow = { ...cust[0].csvRow, end: "2027-02" };
+  await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { kakudo: "◎" } })).code, 400);
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { rate: "150%" } })).code, 400);
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { kakudo: "〇", joukyou: "稟議OK", rate: "30%", planAfter: "スタンダード" } });
+  assert.deepEqual([r.rn.kakudo, r.rn.joukyou, r.rn.rate, r.rn.planAfter, r.stage], ["〇", "稟議OK", 0.3, "スタンダード", "日程調整メール"]);
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { sarcus: true } });
+  assert.deepEqual([r.rn.sarcus, r.stage, r.rn.kakudo], [true, "サーカス回収", "〇"]);   // ほかの列は消えない
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { memo: "稟議は1/20", sarcusNo: "https://sarcus.example.com/x?id=1", result: "競合負け" } });
+  assert.equal(r.rn.memo, "稟議は1/20");
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { sarcusNo: "<script>" } })).code, 400);
+  ov = await call("GET", "/api/mochica/cs/overview");
+  const rA = ov.rows.find((x) => x.aid === A2);
+  assert.deepEqual([rA.rn.rate, rA.rn.sarcus, rA.rn.keijo, rA.rn.result, rA.rnStage], [0.3, true, false, "競合負け", "サーカス回収"]);
+  assert.ok(ov.rnOpts.kakudo.includes("✕") && ov.rnOpts.lost.length > 20);
+  // 次の年の更新では、率は「前回」として出る（打ち直さなくてよい）
+  cust[0].csvRow = { ...cust[0].csvRow, end: "2029-02" };
+  await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.find((x) => x.aid === A2).rn.rate, ov.rows.find((x) => x.aid === A2).rn.ratePrev, ov.rows.find((x) => x.aid === A2).rnStage], [null, 0.3, ""]);
+  d = await call("GET", `/api/mochica/cs/accounts/${A2}`);
+  assert.ok(d.history.some((h) => h.kind === "renew" && h.body.includes("確度 空 → 〇")));
+  assert.deepEqual([planPrice("ミニマムプラン"), planPrice("ライト"), planPrice("ライトプラン700"), rnGross("ミニマムプラン", 0.7), rnGross("スタンダード", null)], [360000, 240000, 480000, 108000, 720000]);
   const u = await call("GET", "/api/mochica/cs/users");
   assert.deepEqual(u.rows.map((x) => x.mcid), ["11", "12"]);
   ok("更新管理（段階・更新月ごと・活動記録）とユーザー（CSV のアカウント）・CSV に無い会社は入らない");

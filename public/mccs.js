@@ -11,7 +11,7 @@
   const S = { data: null, by: new Map(), me: { name: "", admin: false }, view: "home", tasks: null, voices: null, loading: false,
     q: "", live: ls.get("mccs_live") !== "0", owner: "", phase: "", sort: ls.get("mccs_sort") || "name", shown: 200,
     mine: false, phOwner: "", phEdit: false, vStatus: "open", vKind: "", vq: "", imp: null, d: null,
-    rnOwner: "", rnDone: ls.get("mccs_rndone") === "1", users: null, uq: "" };
+    rnOwner: "", rnView: ls.get("mccs_rnview") || "tbl", rnFy: 0, rnMon: "", rnK: "", rnJ: "", rnSt: "", rnQ: "", rnSort: "end", rnDir: 1, users: null, uq: "" };
 
   const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const today = () => ymdOf(new Date());
@@ -184,43 +184,150 @@
   }
 
   // ---------- 更新管理（2026-12-14 福井さん）----------
-  //   段階は 未アプローチ→…→サーカス回収 の8つ。CSV の有料終了月の3か月前（サーバーの renewAhead）から出す。
-  //   段階は「会社×有料終了月」で持つので、CSV を取り込み直して終了月が来年に進めば、また未アプローチから始まる
+  //   CS管理シート「ユーザー更新進捗一覧」と同じ列・同じ選択肢の表を基本にした（福井さん「今のシートとほとんど変わらない使用感で」）。
+  //   範囲はシートと同じく今期（3月〜翌2月）の更新月の会社全部で、月のタブで絞る。セルを直すとその場で保存する（保存ボタンは無い）。
+  //   進捗（未アプローチ→…→サーカス回収）はシートに無い列。表の列でも、かんばんでも動かせる
   const rnStages = () => S.data.renewStages || [];
   const rnOf = (r) => r.rnStage || rnStages()[0] || "";
-  const rnTargets = () => { const lim = monthKey(S.data.renewAhead || 3); return liveRows().filter((r) => r.end && r.end <= lim); };
-  const endChip = (end) => { const m0 = monthKey(0); return `<span class="chip ${end < m0 ? "bad" : end === m0 ? "warn" : ""}">${end.replace("-", "/")} 終了${end < m0 ? "・過ぎた" : end === m0 ? "・今月" : ""}</span>`; };
+  const O = () => S.data.rnOpts || { plans: [], kakudo: [], joukyou: [], wf: [], lost: [], won: [] };
+  const ym = (s) => (s ? s.replace("-", "/") : "");
+  const addMon = (k, n) => { const [y, m] = k.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  // 期は3月はじまり（シートの「FY27」＝2026年3月〜2027年2月）
+  const fyOf = (k) => { const [y, m] = k.split("-").map(Number); return m >= 3 ? y : y - 1; };
+  const fyMonths = (fy) => Array.from({ length: 12 }, (_, i) => addMon(`${fy}-03`, i));
+  const fyLabel = (fy) => `FY${String(fy + 1).slice(2)}（${fy}/3〜${fy + 1}/2）`;
+  const yen = (n) => (n == null ? "" : `${Math.round(n).toLocaleString("ja-JP")}`);
+  const PRICE = [[/スタンダード/, 720000], [/ライトプラン500/, 360000], [/ライトプラン700/, 480000], [/ライトプラン900/, 600000], [/ライト$/, 240000], [/ミニマム/, 360000], [/ミドル/, 540000], [/データ/, 60000]];
+  const price = (n) => { for (const [re, v] of PRICE) if (re.test(String(n || ""))) return v; return 0; };
+  // シートの式と同じ：年間の売上×（1−内部取引率）。率が空なら前の更新で入れた率を使う
+  const rateOf = (r) => (r.rn.rate != null ? r.rn.rate : r.rn.ratePrev);
+  const goal = (r) => price(r.plan) * (1 - (rateOf(r) || 0));
+  const land = (r) => price(r.rn.planAfter || r.plan) * (1 - (rateOf(r) || 0));
+  const years = (r) => { const s0 = (r.made || "").slice(0, 7); if (!s0 || !r.end) return ""; const [a1, a2] = s0.split("-").map(Number), [b1, b2] = r.end.split("-").map(Number); return Math.max(0, Math.floor(((b1 - a1) * 12 + (b2 - a2)) / 12)); };
+  const KK = { "〇": "ok", "△": "warn", "✕": "bad" };
+  function rnScope() {
+    const all = liveRows().filter((r) => r.end && r.rn);
+    if (!S.rnFy) S.rnFy = fyOf(monthKey(0));
+    const months = fyMonths(S.rnFy);
+    const inFy = all.filter((r) => months.includes(r.end));
+    const q = (S.rnQ || "").trim().toLowerCase();
+    const rows = inFy.filter((r) => (!S.rnMon || r.end === S.rnMon) && (!S.rnOwner || (S.rnOwner === NONE ? !r.owner : r.owner === S.rnOwner))
+      && (!S.rnK || (S.rnK === "空" ? !r.rn.kakudo || r.rn.kakudo === "-" : r.rn.kakudo === S.rnK)) && (!S.rnJ || r.rn.joukyou === S.rnJ) && (!S.rnSt || rnOf(r) === S.rnSt)
+      && (!q || [r.name, r.mcid, r.rn.memo, r.rn.rival, r.rn.sarcusNo].some((v) => String(v || "").toLowerCase().includes(q))));
+    return { all, months, inFy, rows };
+  }
   function drawRenew() {
-    const st = rnStages(), last = st[st.length - 1];
-    const all = rnTargets();
-    const owners = [...new Set(all.map((r) => r.owner).filter(Boolean))].sort();
-    const rows = all.filter((r) => (!S.rnOwner || (S.rnOwner === NONE ? !r.owner : r.owner === S.rnOwner)) && (S.rnDone || rnOf(r) !== last));
-    const m0 = monthKey(0), noEnd = liveRows().filter((r) => !r.end).length;
-    const opt = (v, l) => `<option value="${esc(v)}"${v === S.rnOwner ? " selected" : ""}>${esc(l)}</option>`;
-    const sum = (f) => all.filter(f).length;
+    const { all, months, inFy, rows } = rnScope();
+    const m0 = monthKey(0), st = rnStages(), last = st[st.length - 1];
+    const fys = [...new Set(all.map((r) => fyOf(r.end)).concat([fyOf(m0)]))].sort();
+    const owners = [...new Set(inFy.map((r) => r.owner).filter(Boolean))].sort();
+    const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
+    const sum = (list, f) => list.reduce((a, r) => a + f(r), 0);
+    const kk = (list, k) => list.filter((r) => (k === "-" ? !r.rn.kakudo || r.rn.kakudo === "-" : r.rn.kakudo === k)).length;
+    // 月のタブ：シートでフィルタをかけていた「更新月」をタブに。数字は社数と〇の数
+    const tab = (k, label, list) => `<button type="button" class="${(S.rnMon || "") === k ? "on" : ""}${k && k < m0 ? " past" : ""}${k === m0 ? " now" : ""}" data-act="rn-mon" data-v="${esc(k)}">${label}<small>${list.length}社${list.length ? `・〇${kk(list, "〇")}` : ""}</small></button>`;
+    const g = sum(rows, goal), l = sum(rows, land), done = sum(rows.filter((r) => r.rn.keijo), land);
     $("csView").innerHTML = `
-      <div class="kpis">
-        <div class="kpi"><span>更新の対象（${S.data.renewAhead || 3}か月先まで）</span><b>${all.length}<small>社</small></b></div>
-        <div class="kpi"><span>今月終了</span><b>${sum((r) => r.end === m0)}<small>社</small></b></div>
-        <div class="kpi"${sum((r) => r.end < m0 && rnOf(r) !== last) ? ' style="border-color:#e0a24a"' : ""}><span>終了月を過ぎてまだ回収していない</span><b>${sum((r) => r.end < m0 && rnOf(r) !== last)}<small>社</small></b></div>
-        <div class="kpi"><span>${esc(last)}</span><b>${sum((r) => rnOf(r) === last)}<small>社</small></b></div>
-      </div>
       <div class="bar">
-        <select class="in" data-chg="rnOwner" aria-label="担当で絞る">${opt("", "担当：すべて")}${opt(NONE, "担当なし")}${owners.map((o) => opt(o, o)).join("")}</select>
-        <span class="seg"><button type="button" class="${S.rnDone ? "" : "on"}" data-act="rn-done" data-v="0">回収済みを隠す</button><button type="button" class="${S.rnDone ? "on" : ""}" data-act="rn-done" data-v="1">すべて</button></span>
-        <span class="cnt">カードをつかんで別の列へ動かすと段階が変わります（会社を開いても変えられます）。${noEnd ? `CSV に有料終了月が無い会社 ${noEnd}社は出していません。` : ""}</span>
+        <select class="in" data-chg="rnFy" aria-label="期">${fys.map((f) => opt(String(f), fyLabel(f), String(S.rnFy))).join("")}</select>
+        <span class="seg"><button type="button" class="${S.rnView === "kan" ? "" : "on"}" data-act="rn-view" data-v="tbl">表</button><button type="button" class="${S.rnView === "kan" ? "on" : ""}" data-act="rn-view" data-v="kan">かんばん</button></span>
+        <input class="in" id="csRnQ" type="search" placeholder="企業名・ID・メモで探す" value="${esc(S.rnQ || "")}" style="flex:1 1 180px" aria-label="探す" />
+        <select class="in" data-chg="rnOwner" aria-label="担当">${opt("", "担当：すべて", S.rnOwner)}${opt(NONE, "担当なし", S.rnOwner)}${owners.map((o) => opt(o, o, S.rnOwner)).join("")}</select>
+        <select class="in" data-chg="rnK" aria-label="確度">${opt("", "確度：すべて", S.rnK)}${["〇", "△", "✕"].map((o) => opt(o, o, S.rnK)).join("")}${opt("空", "未入力（-）", S.rnK)}</select>
+        <select class="in" data-chg="rnJ" aria-label="状況">${opt("", "状況：すべて", S.rnJ)}${O().joukyou.map((o) => opt(o, o, S.rnJ)).join("")}</select>
+        <select class="in" data-chg="rnSt" aria-label="進捗">${opt("", "進捗：すべて", S.rnSt)}${st.map((o) => opt(o, o, S.rnSt)).join("")}</select>
+        <button type="button" class="btn" data-act="rn-out" style="margin-left:auto">CSV で書き出す</button>
+      </div>
+      <div class="rn-tabs">${tab("", "今期すべて", inFy)}${months.map((k) => tab(k, `${+k.slice(5)}月`, inFy.filter((r) => r.end === k))).join("")}</div>
+      <div class="rn-sum">
+        <div><span>社数${S.rnMon ? `（${+S.rnMon.slice(5)}月更新）` : ""}</span><b>${rows.length}<small>社</small></b></div>
+        <div><span>【目標】年間受注粗利</span><b>${yen(g)}<small>円</small></b></div>
+        <div><span>【着地】年間受注粗利</span><b>${yen(l)}<small>円</small></b><em>目標比 ${g ? Math.round((l / g) * 100) : 0}%・計上済み ${yen(done)}円</em></div>
+        <div><span>確度</span><b class="rn-kk"><i class="ok">〇 ${kk(rows, "〇")}</i><i class="warn">△ ${kk(rows, "△")}</i><i class="bad">✕ ${kk(rows, "✕")}</i><i class="dim">- ${kk(rows, "-")}</i></b></div>
+        <div><span>Sarcus回収</span><b>${rows.filter((r) => r.rn.sarcus).length}<small>/ ${rows.length}社</small></b><em>計上 ${rows.filter((r) => r.rn.keijo).length}社</em></div>
+        <div class="${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length ? "warn" : ""}"><span>更新月を過ぎて未回収</span><b>${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length}<small>社</small></b><em>確度✕の会社は数えない</em></div>
       </div>
       ${S.data.noCsv ? `<p class="empty">顧客リストの CSV がまだありません。顧客リストの画面で MOCHICA の利用企業一覧（CSV）を取り込むと、ここに出ます。</p>` : ""}
-      <div class="kan">${st.map((p) => { const list = rows.filter((r) => rnOf(r) === p).sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0)); return `<div class="ph-col" data-rn="${esc(p)}"><b>${esc(p)}<small>${list.length}社</small></b>
-        ${list.slice(0, 80).map((r) => `<div class="ph-card" draggable="true" data-act="open" data-aid="${esc(r.aid)}"><span class="nm">${esc(r.name)}</span><span class="mt">${endChip(r.end)}${r.plan ? `<span>${esc(r.plan)}</span>` : ""}${r.owner ? `<span>${esc(r.owner)}</span>` : ""}</span>${r.rnBy ? `<span class="mt"><span>${esc(r.rnBy)}・${esc(dt(r.rnAt))}</span></span>` : ""}</div>`).join("")}
-        ${list.length > 80 ? `<small class="cnt">ほか ${list.length - 80} 社（担当で絞ると見やすくなります）</small>` : ""}</div>`; }).join("")}</div>`;
+      <div id="csRnBody"></div>`;
+    drawRenewBody();
+  }
+  function drawRenewBody() {
+    const el = $("csRnBody"); if (!el) return;
+    const { rows } = rnScope();
+    if (S.rnView === "kan") return drawRenewKan(el, rows);
+    const o = O(), m0 = monthKey(0), st = rnStages();
+    const k = S.rnSort || "end", dir = S.rnDir || 1;
+    const val = (r) => (k === "goal" ? goal(r) : k === "land" ? land(r) : k === "name" ? r.name : k === "kakudo" ? o.kakudo.indexOf(r.rn.kakudo || "-") : k === "stage" ? st.indexOf(rnOf(r)) : k === "mcid" ? Number(r.mcid) || 0 : r.end + r.name);
+    const list = rows.slice().sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+    const sel = (f, cur, opts, blank) => `<select class="ce" data-f="${f}">${blank != null ? `<option value="">${blank}</option>` : ""}${[...new Set([...opts, cur].filter(Boolean))].map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    const resSel = (r) => { const cur = r.rn.result, kk = r.rn.kakudo;
+      const grp = (label, arr) => `<optgroup label="${label}">${arr.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("")}</optgroup>`;
+      return `<select class="ce wide" data-f="result"><option value=""></option>${kk === "✕" ? grp("失注項目", o.lost) + grp("受注項目", o.won) : grp("受注項目", o.won) + grp("失注項目", o.lost)}</select>`; };
+    const th = (key, label, cls) => `<th class="${cls || ""}">${key ? `<button type="button" data-act="rn-sort" data-v="${key}">${label}${k === key ? (dir > 0 ? " ▲" : " ▼") : ""}</button>` : label}</th>`;
+    const row = (r) => { const rn = r.rn, rate = rateOf(r), sar = rn.sarcusNo;
+      return `<tr data-aid="${esc(r.aid)}" class="${KK[rn.kakudo] ? "k-" + KK[rn.kakudo] : ""}">
+        <td class="num dim">${esc(r.mcid)}</td>
+        <td class="co"><button type="button" class="lk" data-act="open" data-aid="${esc(r.aid)}" title="${esc(r.name)}（押すと会社の画面）">${esc(r.name)}</button>${r.owner ? `<small>${esc(r.owner)}</small>` : ""}</td>
+        <td class="num">${ym(r.end)}${r.end < m0 && !rn.sarcus && rn.kakudo !== "✕" ? '<span class="chip bad">過ぎた</span>' : r.end === m0 ? '<span class="chip warn">今月</span>' : ""}</td>
+        <td class="num dim">${ym(addMon(r.end, 1))}</td>
+        <td>${esc(r.plan)}</td>
+        <td>${sel("planAfter", rn.planAfter, o.plans, r.plan ? `（同じ）` : "")}</td>
+        <td><input class="ce num" data-f="rate" inputmode="decimal" value="${rn.rate != null ? rn.rate : ""}" placeholder="${rn.ratePrev != null ? `前回 ${rn.ratePrev}` : ""}" title="0.3 や 30% のように入れる。空なら前回の率で計算" /></td>
+        <td class="num">${yen(goal(r))}</td>
+        <td class="num"><b>${yen(land(r))}</b>${rate ? `<small class="dim">${Math.round(rate * 100)}%引</small>` : ""}</td>
+        <td>${sel("kakudo", rn.kakudo || "-", o.kakudo)}</td>
+        <td>${sel("joukyou", rn.joukyou, o.joukyou, "")}</td>
+        <td>${sel("stage", rnOf(r), st)}</td>
+        <td class="cb"><input type="checkbox" class="ce" data-f="sarcus"${rn.sarcus ? " checked" : ""} aria-label="Sarcus回収" /></td>
+        <td class="cb"><input type="checkbox" class="ce" data-f="keijo"${rn.keijo ? " checked" : ""} aria-label="計上" /></td>
+        <td class="num dim">${years(r)}</td>
+        <td>${sel("wf", rn.wf, o.wf, "")}</td>
+        <td class="sar"><input class="ce" data-f="sarcusNo" value="${esc(sar)}" placeholder="No. か URL" />${/^https?:\/\//.test(sar) ? `<a href="${esc(sar)}" target="_blank" rel="noopener" title="サーカスを開く"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>` : ""}</td>
+        <td><input class="ce" data-f="rival" value="${esc(rn.rival)}" /></td>
+        <td>${resSel(r)}</td>
+        <td><input class="ce wide" data-f="memo" value="${esc(rn.memo)}" /></td></tr>`; };
+    el.innerHTML = list.length ? `<div class="tblw rn-wrap"><table class="t rn-t"><thead><tr>${th("mcid", "ID", "num")}${th("name", "企業名", "co")}${th("end", "更新月", "num")}${th("", "計上月")}${th("", "プラン_更新前")}${th("", "プラン_更新後")}${th("", "内部取引率")}
+      ${th("goal", "【目標】<br>年間受注粗利", "num")}${th("land", "【着地】<br>年間受注粗利", "num")}${th("kakudo", "確度")}${th("", "状況")}${th("stage", "進捗")}${th("", "Sarcus<br>回収")}${th("", "計上")}${th("", "利用<br>年数")}${th("", "WF<br>進捗")}${th("", "サーカスNo.")}${th("", "他社検討状況")}${th("", "受失注項目")}${th("", "メモ")}</tr></thead>
+      <tbody>${list.map(row).join("")}</tbody></table></div>
+      <p class="cnt">セルを直すとすぐ保存されます（だれが何を変えたかは会社の画面の活動記録に残ります）。Sarcus回収にチェックすると進捗も「サーカス回収」に進みます。更新月・プラン_更新前・ID は MOCHICA の利用企業一覧（CSV）から、利用年数はアカウント作成日から数えています。</p>`
+      : `<p class="empty">条件に合う会社はありません。月のタブや絞り込みを変えてください。</p>`;
+  }
+  function drawRenewKan(el, rows) {
+    const st = rnStages(), last = st[st.length - 1];
+    el.innerHTML = `<div class="kan">${st.map((p) => { const list = rows.filter((r) => rnOf(r) === p).sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0)); return `<div class="ph-col" data-rn="${esc(p)}"><b>${esc(p)}<small>${list.length}社</small></b>
+      ${list.slice(0, 80).map((r) => `<div class="ph-card" draggable="true" data-act="open" data-aid="${esc(r.aid)}"><span class="nm">${esc(r.name)}</span><span class="mt"><span class="chip ${r.end < monthKey(0) && p !== last ? "bad" : ""}">${ym(r.end)}</span>${r.rn.kakudo && r.rn.kakudo !== "-" ? `<span class="chip ${KK[r.rn.kakudo] || ""}">${esc(r.rn.kakudo)}</span>` : ""}${r.rn.joukyou && r.rn.joukyou !== "ー" ? `<span>${esc(r.rn.joukyou)}</span>` : ""}${r.owner ? `<span>${esc(r.owner)}</span>` : ""}</span></div>`).join("")}
+      ${list.length > 80 ? `<small class="cnt">ほか ${list.length - 80} 社（月のタブで絞ると全部見られます）</small>` : ""}</div>`; }).join("")}</div>`;
+  }
+  // 1つの項目を保存する。先に画面を変えて見せ、だめだったら元に戻す
+  async function saveRn(aid, f, v, ctl) {
+    const r = S.by.get(aid); if (!r || !r.end) return;
+    const prev = { ...r.rn }, prevSt = r.rnStage;
+    if (ctl) ctl.classList.add("saving");
+    try {
+      const j = await api("PUT", `/api/mochica/cs/renew/${encodeURIComponent(aid)}`, { [f]: v, cycle: r.end });
+      if (j.rn) r.rn = { ...j.rn, ratePrev: j.rn.rate == null ? prev.ratePrev : null };
+      if (j.stage) r.rnStage = j.stage; if (j.by) { r.rnBy = j.by; r.rnAt = new Date().toISOString(); }
+      if (ctl) { ctl.classList.remove("saving"); ctl.classList.add("saved"); setTimeout(() => ctl.isConnected && ctl.classList.remove("saved"), 1200); }
+      // 粗利・合計・行の色・進捗がつられて変わる項目だけ、表を書き直す（文字の欄は打っている途中の場所を動かさない）
+      if (["planAfter", "rate", "kakudo", "sarcus", "keijo", "stage"].includes(f) && S.view === "renew") drawRenew();
+    } catch (e) {
+      r.rn = prev; r.rnStage = prevSt; if (ctl) ctl.classList.remove("saving");
+      toast("保存できませんでした：" + e.message, true); if (S.view === "renew") drawRenew();
+    }
   }
   async function setRenew(aid, stage, after) {
     const r = S.by.get(aid); if (!r || !r.end || rnOf(r) === stage) return;
-    const old = [r.rnStage, r.rnBy, r.rnAt]; r.rnStage = stage; r.rnBy = S.me.name; r.rnAt = new Date().toISOString();
-    if (S.view === "renew") drawRenew();   // 先に動かして見せ、だめだったら戻す
-    try { await api("PUT", `/api/mochica/cs/renew/${encodeURIComponent(aid)}`, { stage, cycle: r.end }); toast(`${r.name} を「${stage}」にしました`); if (after) await after(); }
-    catch (e) { [r.rnStage, r.rnBy, r.rnAt] = old; if (S.view === "renew") drawRenew(); toast("変えられませんでした：" + e.message, true); }
+    await saveRn(aid, "stage", stage);
+    toast(`${r.name} を「${stage}」にしました`); if (after) await after();
+  }
+  function renewOut() {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["ID", "企業名", "更新月", "計上月", "プラン_更新前", "プラン_更新後", "内部取引率", "【目標】年間受注粗利", "【着地／実績】年間受注粗利", "確度", "状況", "進捗", "Sarcus回収", "計上", "利用年数", "WF進捗", "サーカスNo.", "他社検討状況", "受失注項目", "メモ", "CS担当"];
+    const lines = [head.map(q).join(","), ...rnScope().rows.sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0)).map((r) => [r.mcid, r.name, ym(r.end), ym(addMon(r.end, 1)), r.plan, r.rn.planAfter || r.plan, r.rn.rate ?? "", Math.round(goal(r)), Math.round(land(r)),
+      r.rn.kakudo || "-", r.rn.joukyou, rnOf(r), r.rn.sarcus ? "TRUE" : "FALSE", r.rn.keijo ? "TRUE" : "FALSE", years(r), r.rn.wf, r.rn.sarcusNo, r.rn.rival, r.rn.result, r.rn.memo, r.owner].map(q).join(","))];
+    const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" }));
+    const a = document.createElement("a"); a.href = url; a.download = `CS管理_ユーザー更新進捗_${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
   // ---------- ユーザー（MOCHICA のアカウント一覧）----------
@@ -469,7 +576,10 @@
     if (a === "more") { S.shown += 200; return drawListRows(); }
     if (a === "csv-out") return csvOut();
     if (a === "go-import") return go("import");
-    if (a === "rn-done") { S.rnDone = v === "1"; ls.set("mccs_rndone", v); return drawRenew(); }
+    if (a === "rn-view") { S.rnView = v; ls.set("mccs_rnview", v); return drawRenew(); }
+    if (a === "rn-mon") { S.rnMon = v; return drawRenew(); }
+    if (a === "rn-sort") { if (S.rnSort === v) S.rnDir = -S.rnDir; else { S.rnSort = v; S.rnDir = 1; } return drawRenewBody(); }
+    if (a === "rn-out") return renewOut();
     if (a === "u-out") return usersOut();
     if (a === "ph-edit") { S.phEdit = !S.phEdit; return drawPhase(); }
     if (a === "ph-save") return busy(b, async () => { const j = await api("PUT", "/api/mochica/cs/phases", { phases: $("csPhIn").value }); S.data.phases = j.phases; S.phEdit = false; toast("列を保存しました"); drawPhase(); });
@@ -517,13 +627,19 @@
     if (ev.target.id === "csQ") { S.q = ev.target.value; S.shown = 200; drawListRows(); }
     else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
     else if (ev.target.id === "csUQ") { S.uq = ev.target.value; drawUserRows(); }
+    else if (ev.target.id === "csRnQ") { S.rnQ = ev.target.value; const pos = ev.target.selectionStart; drawRenew(); const q = $("csRnQ"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } }
   });
   document.addEventListener("change", (ev) => {
     const k = ev.target.dataset && ev.target.dataset.chg;
     if (k === "owner" || k === "phase") { S[k] = ev.target.value; S.shown = 200; drawListRows(); }
     else if (k === "sort") { S.sort = ev.target.value; ls.set("mccs_sort", S.sort); drawListRows(); }
     else if (k === "phOwner") { S.phOwner = ev.target.value; drawPhase(); }
-    else if (k === "rnOwner") { S.rnOwner = ev.target.value; drawRenew(); }
+    else if (k === "rnOwner" || k === "rnK" || k === "rnJ" || k === "rnSt") { S[k] = ev.target.value; drawRenew(); }
+    else if (k === "rnFy") { S.rnFy = Number(ev.target.value); S.rnMon = ""; drawRenew(); }
+    else if (ev.target.classList.contains("ce") && ev.target.closest(".rn-t")) {
+      const t = ev.target, aid = t.closest("tr").dataset.aid;
+      saveRn(aid, t.dataset.f, t.type === "checkbox" ? t.checked : t.value, t);
+    }
     else if (k === "dRn" && S.d) setRenew(S.d.aid, ev.target.value, () => reloadDetail());
     else if (ev.target.id === "csImpFile") impPick(ev.target.files && ev.target.files[0]);
   });
