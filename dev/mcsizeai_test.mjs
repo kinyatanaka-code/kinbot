@@ -480,6 +480,23 @@ await t("C8 根拠に無い URL のページに社名が無ければ使わず、
   const st = await AI.sizeAiStats();
   assert.equal(st.search.ungrounded.tried, 2); assert.equal(st.search.ungrounded.ok, 1);
 });
+await t("C9 根拠に無いで捨てた会社でも、公式サイトがほかから分かったなら印を付けて、選び直し続けない", async () => {
+  await lead(L1, "l1", "株式会社ラムダ", "https://lambda.example.jp");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  PAGES["https://lambda.example.jp/"] = html("株式会社ラムダ", "<p>株式会社ラムダ</p>", [["/company/", "会社概要"]]);
+  PAGES["https://lambda.example.jp/company/"] = html("会社概要", "<p>事業内容 ソフトウェア</p>");   // 人数は書かれていない（AI を呼ばない）
+  let p = (await AI.pickAi(50)).filter((x) => x.company === "株式会社ラムダ");
+  assert.equal(p.length, 1);
+  await AI.saveAi(p[0], await AI.aiSizeOne(p[0], { get, ask, search, resolve, searchBudget: () => "" }));
+  //   前の決まりの夜に「根拠に無い」で捨てた形（cand なし）を作る
+  await q(`UPDATE mc_size SET ai = jsonb_set(ai, '{search}', $2::jsonb) WHERE ckey = $1`, [p[0].ckey, JSON.stringify({ site: "", why: "答えの URL が検索の根拠に無い（AI が作った URL かもしれない）", answer: "https://lambda-x.example.jp/", yen: 2.1 })]);
+  p = (await AI.pickAi(50)).filter((x) => x.company === "株式会社ラムダ");
+  assert.equal(p.length, 1, "確かめていない答えとして選び直す");
+  const r = await AI.aiSizeOne(p[0], { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(r.ai.siteBy, "元の行・企業調査"); assert.equal(r.ai.search.cand, "https://lambda-x.example.jp/"); assert.equal(r.ai.search.candOk, undefined);
+  await AI.saveAi(p[0], r);
+  assert.deepEqual((await AI.pickAi(50)).filter((x) => x.company === "株式会社ラムダ"), [], "印が付いたので選び直さない");
+});
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);
 await pool.end().catch(() => {});

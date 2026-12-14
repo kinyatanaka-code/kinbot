@@ -331,16 +331,19 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
   let site = t.site || "", siteBy = t.siteBy || "", noSite = NOSITE, sr = t.search || null;   // sr＝前に探した結果（持ち越す。2度は探さない・額の数えから消さない）
   let cand = "";   // 検索の答えの URL のうち、根拠に出ていなかったもの（ページの社名で確かめてから使う）
   if (!site && sr && sr.site) { site = sr.site; siteBy = sr.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
-  if (!site && (need.emp || (need.hires && !t.recruitUrl))) {
-    if (sr) {
-      //   2度は探さない。答えの URL が根拠に無かっただけの会社は、残してある答え（もう払った分）からその URL を取り出して確かめる（検索し直さないので、お金はかからない）。
-      //   確かめたかどうかは sr.cand（空の文＝取り出せなかった）に残し、1社に1回だけにする
-      if (ungrounded && sr.cand == null && !sr.site && /根拠に無い/.test(String(sr.why || ""))) {
-        let c = ""; try { c = siteFromAnswer(sr.answer, [], keys || (await siteKeys())).cand || ""; } catch {}
-        sr = { ...sr, cand: c }; cand = c;
-      }
-      if (cand) { site = cand; siteBy = UNGROUNDED_BY; } else noSite = NOSITE_NF;
-    } else {
+  const wantSite = need.emp || (need.hires && !t.recruitUrl);
+  //   2度は探さない。答えの URL が根拠に無かっただけの会社は、残してある答え（もう払った分）からその URL を取り出す（検索し直さないので、お金はかからない）。
+  //   取り出したかどうかは sr.cand（空の文＝取り出せなかった）に、確かめたかどうかは sr.candOk に残す。公式サイトがほかから分かった会社にも印は付ける
+  //   （印が無いまま保存すると、選ぶ式 pickAi の recheck が同じ会社を選び直し続けるため）
+  if (sr && !sr.site && ungrounded && sr.cand == null && /根拠に無い/.test(String(sr.why || ""))) {
+    let c = ""; try { c = siteFromAnswer(sr.answer, [], keys || (await siteKeys())).cand || ""; } catch {}
+    sr = { ...sr, cand: c };
+  }
+  //   まだ確かめていない候補を公式サイトとして読む（検索のあと AI の読みが止まって保存し直した会社もここに来る）
+  if (!site && sr && !sr.site && ungrounded && sr.cand && sr.candOk == null && wantSite) { cand = sr.cand; site = cand; siteBy = UNGROUNDED_BY; }
+  if (!site && wantSite) {
+    if (sr) noSite = NOSITE_NF;
+    else {
       const sb = await searchBudget();
       if (sb && sb.stop) return { skip: true, stop: sb.stop };
       if (sb) noSite = sb.why || NOSITE;
@@ -520,7 +523,7 @@ export async function sizeAiStats() {
       count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') <> '' AND ai->'hires' IS NOT NULL)::int AS filled_hires,
       count(*) FILTER (WHERE ai->'search' IS NULL AND (ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%'))::int AS left_known,
       count(*) FILTER (WHERE ai->'search' IS NOT NULL OR ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%')::int AS nosite_all,
-      count(*) FILTER (WHERE ai->'search' ? 'cand')::int AS ung_tried, count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true')::int AS ung_ok,
+      count(*) FILTER (WHERE ai->'search' ? 'candOk')::int AS ung_tried, count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true')::int AS ung_ok,
       count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true' AND (ai->'emp' IS NOT NULL OR ai->'hires' IS NOT NULL))::int AS ung_filled,
       count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') = '' AND ai->'search'->'cand' IS NULL AND ai->'search'->>'why' LIKE '%根拠に無い%')::int AS ung_left,
       count(*) FILTER (WHERE ai->'search'->>'chunks' = '0')::int AS no_chunks
