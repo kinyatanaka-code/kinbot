@@ -9981,11 +9981,18 @@ function kcMergeBar(items) {
 // 移し先のリストを、リスト管理の種類（新卒リスト・クロスリスト・過去失注リスト…）ごとにまとめた選択肢（2026-12-14 田中さん）
 var _ahByOwner = null;
 function kcListOptsByKind(ls, curId) {
+  //   一つひとつのリストは出さず、種類（新卒リスト・フロッグリスト…）を1つずつ出す（2026-12-14 田中さん「新卒リストは新卒リストで一つに」）
+  //   入れ先はその種類の代表のリスト：名前が種類の名前で始まるもの（例：新卒リスト - 阿部将輝）→ 無ければいちばん件数の多いもの
   const by = new Map(NM_LIST_KINDS.map((k) => [k[0], []]));
   for (const l of (ls || [])) { if (l.closed || l.hidden) continue; (by.get(nmKindOf(l)) || by.get("未分類リスト")).push(l); }
-  return [...by.entries()].filter(([, a]) => a.length).map(([k, a]) => `<optgroup label="${esc(k)}">` +
-    a.sort((x, y) => String(x.name).localeCompare(String(y.name), "ja"))
-      .map((l) => `<option value="${l.id}"${String(l.id) === String(curId || "") ? " disabled" : ""}>${esc(l.name)}${l["件数"] != null ? "（" + l["件数"] + "件）" : ""}${String(l.id) === String(curId || "") ? "・いまのリスト" : ""}</option>`).join("") + `</optgroup>`).join("");
+  const n = (l) => Number(l["件数"] || 0);
+  const nm = (l) => String(l.name || "").normalize("NFKC").replace(/[\s　]/g, "");
+  return [...by.entries()].filter(([, a]) => a.length).map(([k, a]) => {
+    const pool = a.filter((l) => String(l.id) !== String(curId || "")); if (!pool.length) return "";
+    const rep = pool.find((l) => nm(l).startsWith(k)) || [...pool].sort((x, y) => n(y) - n(x))[0];
+    const total = a.reduce((t, l) => t + n(l), 0);
+    return `<option value="${rep.id}">${esc(k)}（${a.length}リスト・${total.toLocaleString()}件）</option>`;
+  }).join("");
 }
 async function openMoveTargets(ids) {
   const idList = (ids || []).map(String).filter(Boolean);
