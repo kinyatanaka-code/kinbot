@@ -21,6 +21,8 @@ const WINDOW_DAYS = 21;     // 3週（読み直しは7日おき。2回失敗し�
 const PRUNE_DAYS = 120;     // これより前に見たきりの会社は消す（表を大きくしない）
 const RETRY_H = 24;         // 失敗した媒体は1日あけてやり直す
 const LOCK = 7300114;       // 同時に2台で読まないための鍵（pg_advisory_lock）
+//   読めた会社を DB に書くまでの最長の間（ミリ秒）。再起動で消える分を小さくするため（試験では MCMEDIA_FLUSH_MS で短くする）
+const FLUSH_MS = () => { const n = Number(process.env.MCMEDIA_FLUSH_MS); return Number.isFinite(n) && n >= 0 && process.env.MCMEDIA_FLUSH_MS !== "" && process.env.MCMEDIA_FLUSH_MS != null ? n : 60e3; };
 
 let _ready = null;
 async function ensure() {
@@ -185,8 +187,9 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     const prev = (await P().query(`SELECT id, resume FROM mc_media_runs WHERE media=$1 AND status IN ('running','aborted') AND COALESCE(resume,'') <> '' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
     const run = (await P().query(`INSERT INTO mc_media_runs (media, by, resume) VALUES ($1,$2,$3) RETURNING id, started_at`, [id, by, prev ? prev.resume : null])).rows[0];
     const R = { id, runId: run.id, n: 0, startedAt: run.started_at, lane }; _runningBy.set(lane, R);
-    let buf = [];
+    let buf = [], lastFlush = Date.now();
     const flush = async () => {
+      lastFlush = Date.now();
       if (!buf.length) return;
       // 同じ会社が別の卒年で出し直されると1回のまとめ書きに同じ key が2度入り、DB に断られる（ON CONFLICT は1行に1回だけ）。後のほう（卒年をまとめたほう）を残す
       const b = [...new Map(buf.map((x) => [x.key, x])).values()]; buf = [];
@@ -202,7 +205,10 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     const r = await collect(ad, { fetchImpl, shouldStop: allDay ? null : () => !inNight(), resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
       onItem: async (it) => {
         buf.push({ ...it, mkey: mediaKey(it.name) }); R.n++;
-        if (buf.length >= 500) {
+        //   500社たまるのを待つだけだと、マイナビのように2分に1社ずつ開く会社は一晩たまり切らず、途中で再起動（デプロイ）されると
+        //   その夜に開いて分かった社名が全部消えて、次の回にまた同じ会社を開いていた（2026-12-14 の夜、回 362〜365 がそうなった）。
+        //   前に書いてから FLUSH_MS（既定1分）たっていれば、たまった数にかかわらず書く
+        if (buf.length >= 500 || Date.now() - lastFlush >= FLUSH_MS()) {
           await flush();
           // 長くかかる読み取り（マイナビは新しい会社を開く分で12時間）でも、読めた会社は30分ごとに全リードへ書く（読み終わりを待たせない）
           if (Date.now() - _lastRefresh > 30 * 60e3) { _lastRefresh = Date.now(); refreshLeads().catch((e) => console.warn("[mcmedia] 途中の書き込みでつまずきました:", e.message)); }

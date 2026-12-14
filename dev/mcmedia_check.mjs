@@ -174,6 +174,20 @@ if (process.env.DATABASE_URL) {
     const r2 = await M.runMedia(id2); assert.equal(r2.status, "ok"); assert.equal(r2.n, 1);
     release(); const r1 = await slow; assert.equal(r1.status, "ok"); assert.equal(r1.n, 1);
   });
+  await ok("DB：1社ずつゆっくり開く媒体は、500社たまるのを待たずに書く（途中で再起動されても、開いて分かった社名が消えない）", async () => {
+    let release; const gate = new Promise((r) => { release = r; });
+    M._setAdapterForTest(id, { kind: "list", lane: "slow", expect: 1, async *list() { yield { name: "試験ひらいた株式会社", key: "O1" }; await gate; yield { name: "試験つぎ株式会社", key: "O2" }; } });
+    await P.query(`DELETE FROM mc_media_corpus WHERE media=$1`, [id]);
+    const before = process.env.MCMEDIA_FLUSH_MS; process.env.MCMEDIA_FLUSH_MS = "0";
+    try {
+      const run = M.runMedia(id);
+      await new Promise((r) => setTimeout(r, 300));
+      //   まだ読み終わっていない（2社目の手前で止まっている）のに、1社目はもう DB にある
+      assert.deepEqual((await P.query(`SELECT item FROM mc_media_corpus WHERE media=$1 ORDER BY item`, [id])).rows.map((x) => x.item), ["O1"]);
+      assert.equal((await P.query(`SELECT n FROM mc_media_runs WHERE media=$1 AND status='running' ORDER BY id DESC LIMIT 1`, [id])).rows[0].n, 1);
+      release(); const r = await run; assert.equal(r.status, "ok"); assert.equal(r.n, 2);
+    } finally { if (before == null) delete process.env.MCMEDIA_FLUSH_MS; else process.env.MCMEDIA_FLUSH_MS = before; }
+  });
   await ok("DB：1社も読めず 403 などが返ってきたら「断られている」と残す（少なすぎるではなく）", async () => {
     const id2 = MEDIA[1].id;
     M._setAdapterForTest(id2, { kind: "list", expect: 100, async *list(ctx) { const t = await ctx.getText("https://deny.example/list"); if (t) yield { name: "来ないはず株式会社" }; } });

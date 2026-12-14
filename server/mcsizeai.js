@@ -18,6 +18,8 @@
 //   ・SF には書かない（SF に書くのは、これまでどおり埋める作業で人が答えたときだけ）。
 //   ・公式サイトがどこにも無い会社は、Gemini の Google 検索つき（1回 約2円）で公式サイトを探してから同じように読む（2026-12-14 オーナーの予算の中で）。
 //     答えの URL は、検索の根拠（groundingChunks）に出たドメインと同じものだけ使う（AI が作った URL を使わない）。求人・就活サイト・会社の名簿・SNS は使わない。
+//     2026-12-15：根拠に出ていない URL も、そのサイト（同じドメイン）のページに社名があれば使う（MCCALL_SIZE_AI_UNGROUNDED=0 で前の決まりに戻す）。
+//     前の決まりで捨てた会社は、残してある答えの URL を検索し直さずに確かめる（お金はかからない）。
 //     見つけたサイトも、ページに社名が無ければ読まない（今までと同じ）。1社に1回だけ探す（結果は mc_size.ai.search に残し、額の数えに入れる）。
 //     検索に使えるのは合計の上限から AI の読みの分（MCCALL_SIZE_AI_SEARCH_KEEP_JPY、既定100円）を引いた額まで・1晩 MCCALL_SIZE_AI_SEARCH_NIGHT 社
 //     （既定800社）まで。SHOBO の月の上限の残りが MCCALL_SIZE_AI_SHOBO_KEEP_JPY（既定1,000円）を切ったら探さない（架電画面の AI を止めないため）。
@@ -40,6 +42,8 @@ export const aiSizeCfg = (env = process.env) => ({
   searchNight: num(env.MCCALL_SIZE_AI_SEARCH_NIGHT, 800, 0, 13000),
   searchKeep: num(env.MCCALL_SIZE_AI_SEARCH_KEEP_JPY, 100, 0, 2700),
   shoboKeep: num(env.MCCALL_SIZE_AI_SHOBO_KEEP_JPY, 1000, 0, 1e6),
+  //   検索の答えの URL が根拠（groundingChunks）に出ていなくても、そのサイトのページに社名があれば使う（2026-12-15。0 で前の決まりに戻す）
+  ungrounded: env.MCCALL_SIZE_AI_UNGROUNDED !== "0",
 });
 const MAX_MS = 150e3;          // 1社にかける時間の上限（ページの間あけ待ちも入る）
 const MARGIN_JPY = 1;          // 1回の AI でかかる額の多めの見込み（上限の手前で止めるため）
@@ -50,6 +54,10 @@ export const NOSITE = "公式サイトが分からない（読む材料が無い
 export const NOSITE_NEXT = "公式サイトが分からない（次の夜に Google 検索で探す";          // この夜は探せなかった。次の夜に選び直す（あとに理由が続く）
 export const NOSITE_CAP = "公式サイトが分からない（Google 検索に使える額〔合計の上限〕に達した）";   // 選び直さない（上限を上げたら版を上げて見直す）
 export const NOSITE_NF = "公式サイトが分からない（Google 検索でも見つからない）";          // 探した。2度は探さない
+//   検索の答えの URL が根拠に出ていなかったが、そのサイトのページに社名があったので使った（2026-12-15）
+//   なぜ：2026-12-14 の夜、検索した 800社のうち 672社が「答えの URL が根拠に無い」で捨てられ、見つかったのは 72社だけだった。
+//   答えの URL が本物かどうかは、根拠に出たかどうかより、そのサイトを開いて社名が書かれているかで確かめるほうが確か（作られた URL は開けないか、社名が無い）
+export const UNGROUNDED_BY = "Gemini の Google 検索（答えの URL。根拠には出ていないが、ページの社名で確かめた）";
 //   読み方の版。上げると、前の版で AI に聞かなかった会社（サイトが分からない など）を30日を待たずに見直す（AI に聞いた会社は聞き直さない）
 //   2：公式サイトを Bales の行の URL・会社のメールのドメインからも探す（2026-12-14）
 export const AI_V = 2;
@@ -110,15 +118,16 @@ export function siteFromAnswer(text, hosts, { webKey = (h) => h, ownSiteUrl = (u
   const s = String(text || "").normalize("NFKC");
   const cands = [...(s.match(/https?:\/\/[^\s"'<>()「」、。]+/gi) || []), ...(s.match(/(?:^|[^a-z0-9.@/-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?=$|[^a-z0-9.-])/gi) || []).map((x) => x.replace(/^[^a-z0-9]+/i, ""))];
   if (!cands.length) return { site: "", why: /なし|見つかりません|見つからない|ありません|不明/.test(s) ? "検索でも見つからないと答えた" : "答えに URL が無い" };
-  let seen = "";
+  let seen = "", cand = "";
   for (const raw of cands) {
     let u; try { u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { continue; }
     const h = hostKey(u.hostname); if (!h || !/\.[a-z]{2,}$/.test(h)) continue;
     if (NOT_SITE.test(h) || !webKey(h) || !ownSiteUrl(`${u.protocol}//${u.host}/`)) { seen = seen || "求人・就活サイト・名簿などで、公式サイトではない"; continue; }
-    if (!hosts.some((g) => sameSite(h, g))) { seen = seen || "答えの URL が検索の根拠に無い（AI が作った URL かもしれない）"; continue; }
+    //   根拠に無い URL は site にしない。ただし求人・名簿でない最初のものを cand（候補）として返す（呼んだ側がページの社名で確かめてから使う）
+    if (!hosts.some((g) => sameSite(h, g))) { seen = seen || "答えの URL が検索の根拠に無い（AI が作った URL かもしれない）"; cand = cand || `${u.protocol}//${u.host}/`; continue; }
     return { site: `${u.protocol}//${u.host}/`, why: "" };
   }
-  return { site: "", why: seen || "答えに URL が無い" };
+  return { site: "", why: seen || "答えに URL が無い", ...(cand ? { cand } : {}) };
 }
 //   使った額（円）：読んだ量（検索の結果を読んだ分 toolUsePromptTokenCount も入れる）＋ Google 検索1回あたり SHOBO_GEMINI_SEARCH_USD（既定 0.014 USD。SHOBO の数え方と同じ）
 //   × 検索した回数（1回の問いで2回検索することがある。少なくとも1回と数える）
@@ -169,7 +178,8 @@ export async function findSite(t, { search = askSearch, resolve = resolveGroundi
       r = siteFromAnswer(a.text, hosts, K);
     }
   } catch (e) { r = { site: "", why: `答えを確かめられなかった（${String(e && e.message || e).slice(0, 60)}）` }; }
-  return { status: 200, site: r.site, why: r.why, yen, queries: qs.map((q) => String(q).slice(0, 80)).slice(0, 3), hosts: hosts.slice(0, 5), model: a.model || "", answer: String(a.text || "").slice(0, 120) };
+  //   chunks＝根拠の数（0 なら、検索の根拠が1つも返らなかった＝どんな答えも「根拠に無い」になる。あとで原因を見分けるために残す）
+  return { status: 200, site: r.site, why: r.why, cand: r.cand || "", yen, queries: qs.map((q) => String(q).slice(0, 80)).slice(0, 3), hosts: hosts.slice(0, 5), chunks: Array.isArray(a.chunks) ? a.chunks.length : 0, model: a.model || "", answer: String(a.text || "").slice(0, 120) };
 }
 let _keys = null;
 async function siteKeys() {
@@ -313,15 +323,24 @@ export async function askGemini(prompt, { signal } = {}) {
 //   budget()：AI に聞いてよいか（上限の手前なら理由を返す）。spend(yen)：聞いた分を足す
 //   searchBudget()：Google 検索で公式サイトを探してよいか（"" ＝よい／{ why } ＝探さない理由／{ stop } ＝この夜は全部止める）。searchSpend(yen)：探した分（失敗は null）
 export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = () => "", spend = () => {}, signal,
-  search = askSearch, resolve = resolveGrounding, searchBudget = () => ({ why: NOSITE }), searchSpend = () => {}, onSearch = async () => {} } = {}) {
+  search = askSearch, resolve = resolveGrounding, searchBudget = () => ({ why: NOSITE }), searchSpend = () => {}, onSearch = async () => {},
+  ungrounded = aiSizeCfg().ungrounded, keys = null } = {}) {
   const need = { emp: !!t.needEmp, hires: !!t.needHires };
   const at = new Date().toISOString();
   const whyAll = (w) => Object.fromEntries(Object.keys(need).filter((k) => need[k]).map((k) => [k, w]));
   let site = t.site || "", siteBy = t.siteBy || "", noSite = NOSITE, sr = t.search || null;   // sr＝前に探した結果（持ち越す。2度は探さない・額の数えから消さない）
-  if (!site && sr && sr.site) { site = sr.site; siteBy = "Gemini の Google 検索"; }
+  let cand = "";   // 検索の答えの URL のうち、根拠に出ていなかったもの（ページの社名で確かめてから使う）
+  if (!site && sr && sr.site) { site = sr.site; siteBy = sr.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
   if (!site && (need.emp || (need.hires && !t.recruitUrl))) {
-    if (sr) noSite = NOSITE_NF;
-    else {
+    if (sr) {
+      //   2度は探さない。答えの URL が根拠に無かっただけの会社は、残してある答え（もう払った分）からその URL を取り出して確かめる（検索し直さないので、お金はかからない）。
+      //   確かめたかどうかは sr.cand（空の文＝取り出せなかった）に残し、1社に1回だけにする
+      if (ungrounded && sr.cand == null && !sr.site && /根拠に無い/.test(String(sr.why || ""))) {
+        let c = ""; try { c = siteFromAnswer(sr.answer, [], keys || (await siteKeys())).cand || ""; } catch {}
+        sr = { ...sr, cand: c }; cand = c;
+      }
+      if (cand) { site = cand; siteBy = UNGROUNDED_BY; } else noSite = NOSITE_NF;
+    } else {
       const sb = await searchBudget();
       if (sb && sb.stop) return { skip: true, stop: sb.stop };
       if (sb) noSite = sb.why || NOSITE;
@@ -336,10 +355,13 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
           return { skip: true, fail: `Google 検索つきの呼び出しに失敗（${f.status}）` };
         }
         searchSpend(f.yen);
-        sr = { at, site: f.site, why: f.why, yen: Math.round(f.yen * 1000) / 1000, q: f.queries, hosts: f.hosts, model: f.model, answer: f.answer };
+        //   cand は、根拠に無い URL を使う決まり（ungrounded）のときだけ残す（使わない決まりのときは残さず、あとで使うようにしたときに答えから確かめ直せるように）
+        sr = { at, site: f.site, why: f.why, yen: Math.round(f.yen * 1000) / 1000, q: f.queries, hosts: f.hosts, chunks: f.chunks, model: f.model, answer: f.answer, ...(ungrounded && !f.site && f.cand ? { cand: f.cand } : {}) };
         //   探した結果はすぐ残す（このあと AI の読みが上限・鍵・失敗で止まっても、額が数えに残り、次に選んだときも探し直さない）
         await onSearch(sr);
-        if (f.site) { site = f.site; siteBy = "Gemini の Google 検索"; } else noSite = NOSITE_NF;
+        if (f.site) { site = f.site; siteBy = "Gemini の Google 検索"; }
+        else if (sr.cand) { cand = sr.cand; site = cand; siteBy = UNGROUNDED_BY; }
+        else noSite = NOSITE_NF;
       }
     }
   }
@@ -347,9 +369,14 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
   if (!site && !(need.hires && t.recruitUrl)) return { ai: { at, v: AI_V, called: false, need, ...S, why: whyAll(noSite) } };
   const { pages } = await readPages({ ...t, site }, need, { get, signal });
   const ai = { at, v: AI_V, called: false, need, siteBy, ...S, pages: pages.map((p) => p.url).slice(0, 6), why: {} };
+  //   根拠に無い URL は、そのサイト（同じドメイン）のページに社名があるときだけ使う（採用ページなどほかのサイトの社名では確かめたことにしない）
+  if (cand) sr.candOk = false;
   if (!pages.length) return { ai: { ...ai, why: whyAll("公式サイトを読めなかった（つながらない・robots.txt で断られた）") } };
   const k = nameKey(t.company);
-  if (k.length < 2 || !pages.some((p) => nameKey(p.text.slice(0, 30000)).includes(k))) return { ai: { ...ai, why: whyAll("ページに社名が無い（別の会社のサイトかもしれない）") } };
+  const own = cand ? pages.filter((p) => sameSite(hostKey(hostOf(p.url)), hostKey(hostOf(cand)))) : pages;
+  if (k.length < 2 || !own.some((p) => nameKey(p.text.slice(0, 30000)).includes(k))) return { ai: { ...ai, why: whyAll("ページに社名が無い（別の会社のサイトかもしれない）") } };
+  //   社名で確かめられた：見つけた公式サイトとして残す（次に選んだときも、このサイトを使う。why は元の理由のまま残す）
+  if (cand) Object.assign(sr, { candOk: true, site: cand, ungrounded: true });
   const ex = excerpts(pages, need);
   const got = regexPass(ex, need);
   const left = { emp: need.emp && !got.emp, hires: need.hires && !got.hires };
@@ -435,6 +462,9 @@ export async function pickAi(n = 300) {
   const NS = (op) => `(COALESCE(s.ai->'why'->>'emp', '') ${op} OR COALESCE(s.ai->'why'->>'hires', '') ${op})`;
   //   $8＝検索を使うか（使わないときも $5〜$7 を式に残す。使わない引数があると DB に断られるため）
   const retry = `COALESCE($8::boolean AND s.ai->'search' IS NULL AND (${NS("= $6::text")} OR (${NS("LIKE $7::text")} AND (s.ai->>'at')::timestamptz < $5::timestamptz)), false)`;
+  //   $9＝根拠に無い URL を使うか。検索の答えの URL が根拠に無いだけで捨てた会社（まだ確かめていない＝cand が無い）を選び直す。
+  //   検索はし直さず、残してある答えの URL のページを社名で確かめる（aiSizeOne）。検索を止めていても選ぶ（お金がかからないため）
+  const recheck = `COALESCE($9::boolean AND COALESCE(s.ai->'search'->>'site', '') = '' AND s.ai->'search'->'cand' IS NULL AND s.ai->'search'->>'why' LIKE '%根拠に無い%', false)`;
   const soon = await callSoon();   // つなぎを持つ前に読む（持ったまま別のつなぎで読むと、つなぎを使い切ったときに止まる）
   const cl = await P().connect();
   try {
@@ -451,9 +481,9 @@ export async function pickAi(n = 300) {
         FROM mc_call_leads c
         WHERE ${[...BASE, callableSql()].join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
           AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND s.ai IS NOT NULL
-            AND (s.ai->>'called' = 'true' OR ((s.ai->>'at')::timestamptz > now() - interval '30 days' AND COALESCE((s.ai->>'v')::int, 0) >= ${AI_V} AND NOT ${retry})))) x
+            AND (s.ai->>'called' = 'true' OR ((s.ai->>'at')::timestamptz > now() - interval '30 days' AND COALESCE((s.ai->>'v')::int, 0) >= ${AI_V} AND NOT (${retry} OR ${recheck}))))) x
       WHERE need_emp OR need_hires ORDER BY k, pri, ap DESC NULLS LAST, id) y ORDER BY pri, ap DESC NULLS LAST, id LIMIT $2`,
-      [ids, n, soon.today, soon.hold, nightSince().toISOString(), NOSITE, NOSITE_NEXT + "%", !!cfg.search]);
+      [ids, n, soon.today, soon.hold, nightSince().toISOString(), NOSITE, NOSITE_NEXT + "%", !!cfg.search, !!cfg.ungrounded]);
     await cl.query("COMMIT");
     const { webKey } = await import("./mccall.js");
     const apo = (x) => (x.ap == null ? -1 : Number(x.ap));
@@ -464,7 +494,7 @@ export async function pickAi(n = 300) {
       if (!site) { site = mailSite([x.info && x.info.email, ...Object.values(x.data || {}), ...Object.values(x.bdata || {})], webKey); siteBy = site ? "会社のメールのドメイン" : ""; }
       //   前に Google 検索で見つけた公式サイト（探すのは1社に1回だけ）
       const search = x.search && typeof x.search === "object" ? x.search : null;
-      if (!site && search && search.site) { site = search.site; siteBy = "Gemini の Google 検索"; }
+      if (!site && search && search.site) { site = search.site; siteBy = search.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
       return { ckey: x.k, company: x.company, pref: x.pref || "", pri: x.pri, apo: x.ap == null ? null : Number(x.ap), needEmp: !!x.need_emp, needHires: !!x.need_hires, recruitUrl: x.rurl || "", site, siteBy, search };
     });
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
@@ -489,7 +519,11 @@ export async function sizeAiStats() {
       count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') <> '' AND ai->'emp' IS NOT NULL)::int AS filled_emp,
       count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') <> '' AND ai->'hires' IS NOT NULL)::int AS filled_hires,
       count(*) FILTER (WHERE ai->'search' IS NULL AND (ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%'))::int AS left_known,
-      count(*) FILTER (WHERE ai->'search' IS NOT NULL OR ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%')::int AS nosite_all
+      count(*) FILTER (WHERE ai->'search' IS NOT NULL OR ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%')::int AS nosite_all,
+      count(*) FILTER (WHERE ai->'search' ? 'cand')::int AS ung_tried, count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true')::int AS ung_ok,
+      count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true' AND (ai->'emp' IS NOT NULL OR ai->'hires' IS NOT NULL))::int AS ung_filled,
+      count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') = '' AND ai->'search'->'cand' IS NULL AND ai->'search'->>'why' LIKE '%根拠に無い%')::int AS ung_left,
+      count(*) FILTER (WHERE ai->'search'->>'chunks' = '0')::int AS no_chunks
     FROM mc_size WHERE ai IS NOT NULL`, [nightSince()])).rows[0];
   const nf = (await P().query(`SELECT ai->'search'->>'why' AS w, count(*)::int AS n FROM mc_size WHERE ai->'search' IS NOT NULL AND COALESCE(ai->'search'->>'site','') = '' GROUP BY 1 ORDER BY 2 DESC`)).rows;
   const unseen = await unseenCount().catch(() => null);
@@ -499,6 +533,9 @@ export async function sizeAiStats() {
   const search = { on: c.on && c.search, n: x.n, found: x.found, filled: { any: x.filled, emp: x.filled_emp, hires: x.filled_hires }, yen: Math.round(x.yen * 10) / 10, night: x.night,
     nightCap: c.searchNight, keepJpy: c.searchKeep, perJpy: Math.round(per * 100) / 100, notFound: Object.fromEntries(nf.map((r) => [r.w || "（理由なし）", r.n])),
     left: { known: x.left_known, unseen, est: leftEst, estJpy: Math.round(leftEst * per) },
+    //   根拠に無い URL をページの社名で確かめた分（2026-12-15）。tried＝確かめた会社・ok＝社名があって使った・filled＝そのサイトで入った・left＝まだ確かめていない（払い済みの答え）
+    //   noChunks＝検索の根拠が1つも返らなかった答えの数（数え始めたのは 2026-12-15 から）
+    ungrounded: { on: c.ungrounded, tried: x.ung_tried, ok: x.ung_ok, filled: x.ung_filled, left: x.ung_left }, noChunks: x.no_chunks,
     shobo: sh ? { month: sh.month, spentJpy: sh.spentJpy, limitJpy: sh.limitJpy, keepJpy: c.shoboKeep } : null,
     note: "n＝Google 検索で探した会社・found＝公式サイトが見つかった・filled＝見つけたサイトで従業員数か採用人数が入った・yen＝検索に使った額（合計の yen に含む）・left.known＝見た会社のうち、公式サイトが分からずまだ探していない会社・left.unseen＝まだ見ていない会社・left.est＝探す必要がありそうな会社の見込み・left.estJpy＝その額の見込み" };
   return { on: c.on, capJpy: c.capJpy, max: c.max, nightCap: c.night, seen: s.seen, calls: s.calls, yen: Math.round((s.yen + x.yen) * 10) / 10, aiYen: Math.round(s.yen * 10) / 10, night: s.night,

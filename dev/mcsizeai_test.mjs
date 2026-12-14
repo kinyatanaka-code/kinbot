@@ -288,7 +288,8 @@ await t("B6 数え（使った額・入れた件数・入れなかった理由�
   const night = (st.night && st.night.jobs || []).find((j) => j.key === "sizeai");
   assert.ok(!st.night || !st.night.jobs || night, "夜の様子に出る");
   assert.ok(st.sizeAi.search && st.sizeAi.search.n === 0, JSON.stringify(st.sizeAi.search || null).slice(0, 300));
-  assert.ok(st.mynaviNames && Array.isArray(st.mynaviNames.runs) && st.mynaviNames.okPct === 0, JSON.stringify(st.mynaviNames || null).slice(0, 300));
+  //   一覧の何％まで社名が分からなくても「掲載なし」と言い切るか（既定 0.5％。2026-12-14 オーナー決定・cdaea6516）
+  assert.ok(st.mynaviNames && Array.isArray(st.mynaviNames.runs) && st.mynaviNames.okPct === 0.5, JSON.stringify(st.mynaviNames || null).slice(0, 300));
 });
 
 // ====================== C. Google 検索で公式サイトを探す ======================
@@ -296,6 +297,8 @@ const NS = { NOSITE: AI.NOSITE, NEXT: AI.NOSITE_NEXT, CAP: AI.NOSITE_CAP, NF: AI
 const { webKey } = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
 const { ownSiteUrl } = await import(pathToFileURL(path.join(ROOT, "server", "mcintent.js")).href);
 const K = { webKey, ownSiteUrl };
+//   C1〜C6 は「根拠に無い URL は使わない」前の決まりで確かめる（根拠に無い URL をページの社名で確かめて使う決まりは C7・C8）
+process.env.MCCALL_SIZE_AI_UNGROUNDED = "0";
 await t("C1 答えの URL は検索の根拠に出たドメインのものだけ・求人サイト・名簿は使わない・額・探してよいかの決まり", () => {
   const G = AI.groundHosts([{ web: { title: "gamma.example.jp", uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc" } }, { web: { title: "マイナビ2028", uri: "https://vertexaisearch.cloud.google.com/x" } }]);
   assert.deepEqual(G, ["gamma.example.jp"]);
@@ -429,6 +432,49 @@ await t("C6 検索のあとで AI の読みが止まっても、探した結果�
   assert.equal(searches.length, n0, "探し直さない"); assert.equal(r2.ai.search.site, "https://omega.example.jp/"); assert.equal(r2.ai.called, true);
   await AI.saveAi(again[0], r2);
   assert.deepEqual((await AI.pickAi(50)).filter((x) => x.company === "株式会社オメガ"), [], "読み終わったら選び直さない");
+});
+await t("C7 根拠に無い URL でも、そのサイトのページに社名があれば使う・前に捨てた会社は検索し直さずに残してある答えの URL を確かめる", async () => {
+  delete process.env.MCCALL_SIZE_AI_UNGROUNDED;
+  assert.equal(AI.aiSizeCfg({}).ungrounded, true); assert.equal(AI.aiSizeCfg({ MCCALL_SIZE_AI_UNGROUNDED: "0" }).ungrounded, false);
+  //   根拠に無い URL は site にせず cand（候補）で返す。求人・名簿は候補にもしない
+  let r0 = AI.siteFromAnswer("https://tau-fake.example.jp/", ["other.example.jp"], K); assert.equal(r0.site, ""); assert.equal(r0.cand, "https://tau-fake.example.jp/");
+  r0 = AI.siteFromAnswer("https://www.houjin.info/x", [], K); assert.equal(r0.site, ""); assert.equal(r0.cand, undefined);
+  //   C3 で「根拠に無い」で捨てたタウ（前の決まりなので cand は残っていない）。答えの URL のページに社名と従業員数がある
+  PAGES["https://tau-fake.example.jp/"] = html("株式会社タウ", "<p>株式会社タウ</p>", [["/company/", "会社概要"]]);
+  PAGES["https://tau-fake.example.jp/company/"] = html("会社概要", "<p>従業員数 55名</p>");
+  const p = await AI.pickAi(50);
+  assert.deepEqual(p.map((x) => x.company), ["株式会社タウ"], "根拠に無いで捨てた会社を選び直す");
+  const n0 = searches.length;
+  const r = await AI.aiSizeOne(p[0], { get, ask, search, resolve, searchBudget: () => { throw new Error("検索は呼ばないはず"); } });
+  assert.equal(searches.length, n0, "検索し直さない（お金がかからない）");
+  assert.equal(r.emp && r.emp.n, 55, JSON.stringify(r.ai)); assert.equal(r.ai.siteBy, AI.UNGROUNDED_BY);
+  assert.equal(r.ai.search.site, "https://tau-fake.example.jp/"); assert.equal(r.ai.search.ungrounded, true); assert.equal(r.ai.search.candOk, true);
+  assert.match(r.ai.search.why, /根拠に無い/, "元の理由は残す"); assert.equal(r.ai.search.yen, p[0].search.yen, "額の数えを持ち越す");
+  await AI.saveAi(p[0], r);
+  assert.equal((await q(`SELECT emp FROM mc_size WHERE ckey=$1`, [p[0].ckey])).rows[0].emp, 55);
+  assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), [], "確かめた会社は選び直さない");
+  const st = await AI.sizeAiStats();
+  assert.deepEqual(st.search.ungrounded, { on: true, tried: 1, ok: 1, filled: 1, left: 0 }, JSON.stringify(st.search));
+  assert.equal(st.search.notFound["答えの URL が検索の根拠に無い（AI が作った URL かもしれない）"], undefined, "使えた会社は「見つからない」に数えない");
+});
+await t("C8 根拠に無い URL のページに社名が無ければ使わず、2度は確かめない（ほかのサイトのページの社名では確かめたことにしない）", async () => {
+  await lead(L1, "s1", "株式会社シグマ");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  SEARCH["株式会社シグマ"] = { text: "公式サイト: https://sigma-other.example.jp/", hosts: ["directory.example.jp"] };
+  PAGES["https://sigma-other.example.jp/"] = html("株式会社ベツ", "<p>株式会社ベツ</p>", [["/company/", "会社概要"]]);
+  PAGES["https://sigma-other.example.jp/company/"] = html("会社概要", "<p>従業員数 99名</p>");
+  PAGES["https://jobs.example.jp/sigma/"] = html("採用", "<p>株式会社シグマ 新卒 3名募集</p>");
+  const p = (await AI.pickAi(50)).filter((x) => x.company === "株式会社シグマ");
+  assert.equal(p.length, 1);
+  const n0 = searches.length;
+  const r = await AI.aiSizeOne({ ...p[0], recruitUrl: "https://jobs.example.jp/sigma/" }, { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(searches.length, n0 + 1);
+  assert.ok(!r.emp, JSON.stringify(r.ai)); assert.match(r.ai.why.emp, /社名が無い/);
+  assert.equal(r.ai.search.site, ""); assert.equal(r.ai.search.cand, "https://sigma-other.example.jp/"); assert.equal(r.ai.search.candOk, false);
+  await AI.saveAi(p[0], r);
+  assert.deepEqual((await AI.pickAi(50)).filter((x) => x.company === "株式会社シグマ"), [], "確かめた会社は選び直さない");
+  const st = await AI.sizeAiStats();
+  assert.equal(st.search.ungrounded.tried, 2); assert.equal(st.search.ungrounded.ok, 1);
 });
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);
