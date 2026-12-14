@@ -45,12 +45,21 @@ export function orderCheck(list) {
 export function aliasGroups(names) {
   //   空白・全角半角違いに加えて、名字だけ／名字＋名前（片方がもう片方の頭と同じ・短いほうが2文字以上）も同じ人の候補として組にする（mcfair.js canonName と同じ当て方）
   const f = (n) => OwnerName.of(n).key, xs = [...new Set(names)].filter((n) => f(n));
-  const hit = (a, b) => { const fa = f(a), fb = f(b); return Math.min(fa.length, fb.length) >= 2 && (fa === fb || fa.startsWith(fb) || fb.startsWith(fa)); };
+  const hit = (a, b) => { const fa = f(a), fb = f(b); return Math.min(fa.length, fb.length) >= 1 && (fa === fb || fa.startsWith(fb) || fb.startsWith(fa)); };
   const out = [], used = new Set();
   for (const a of xs) { if (used.has(a)) continue; const g = xs.filter((b) => !used.has(b) && (b === a || hit(a, b))); if (g.length > 1) { g.forEach((x) => used.add(x)); out.push(g); } }
   return out;
 }
 
+// 配り直しの相手（2026-12-14）：今日の分の持ち主の名前を名簿の正式な名前にそろえて1人1つにまとめ、名簿の全員（今日の分が0件の人も）を入れる。
+//   名簿にいない名前の今日の分は配り直しに入れない（名簿が読めなければ、そろえるだけで今日の分の人で数える）
+export function redealPeople(own, roster) {
+  const R = roster instanceof Set ? roster : null, m = new Map();
+  for (const o of own) { const who = R ? canonName(o.who, R) : o.who; if (R && !R.has(who)) continue;
+    if (!m.has(who)) m.set(who, { who, rows: [] }); const seen = new Set(m.get(who).rows.map((x) => x.id)); for (const x of o.rows) if (!seen.has(x.id)) m.get(who).rows.push(x); }
+  if (R) for (const n of R) if (!m.has(n)) m.set(n, { who: n, rows: [] });
+  return [...m.values()];
+}
 // すでに持っている分を配り直したらどう動くか（DB なし・試験用。何も書かない）。
 //   own＝[{ who, rows: [{ id, s, pl, p, cn, fix }] }]。fix＝動かさない会社（コネクト情報・約束の日・ナーチャリング・アポ）。
 //   動かせる会社を全員分まとめてアポ確率→接続率で並べ、件数（動かさない分＋配った分）がそろう目標を決め、
@@ -141,12 +150,13 @@ export async function allocCheck({ redeal = true } = {}) {   // 既定で下見�
     FROM mochica_bales_rows r JOIN mochica_bales_lists ls ON ls.list_key = r.list_key AND ls.run_at = r.run_at
     WHERE ${CXW} AND ${EMPTY} AND ${BO} = '' AND r.assign_prev IS NULL GROUP BY 1, 2, 3, 4, 5 ORDER BY n DESC LIMIT 40`, cxArgs)
     .catch((e) => ({ rows: [{ error: e.message }] }))).rows;
+  const roster = await mcFairPeople().catch(() => null);
   const plPer = members.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
   return { day, people: members.length, members,
     spread: { source: spreadOf(members.filter((x) => x.n >= 20)).slice(0, 15), pastLost: spreadOf(plPer.filter((x) => x.n >= 20)) },
-    connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214 || null },
+    connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214b || null },
     alias: aliasGroups(ts.map((t) => String(t.owner_key).slice(String(t.owner_key).indexOf("|") + 1))),
-    redeal: redeal ? (() => { const r = redealPlan(own.filter((o) => o.rows.length >= 20));
+    redeal: redeal ? (() => { const r = redealPlan(redealPeople(own, roster));
       const pls = (a) => a.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
       return { ...r, spread: { before: { source: spreadOf(r.before).slice(0, 8), pastLost: spreadOf(pls(r.before)) }, after: { source: spreadOf(r.after).slice(0, 8), pastLost: spreadOf(pls(r.after)) } },
         before: r.before.map(({ by, ...x }) => x), after: r.after.map(({ by, ...x }) => x), note: "下見だけ。何も動かしていません。動かさない会社＝コネクト情報・約束の日・ナーチャリング・アポ" }; })() : undefined,
@@ -198,9 +208,9 @@ export function restoreConnectOnce() {
   setTimeout(async () => {
     try {
       const st = await getSettings().catch(() => ({}));
-      if (st.mcCxRestore1214) return;
+      if (st.mcCxRestore1214b) return;   // b＝1文字の名字も当てる版（前の版は「趙」を名簿に当てられず0件だった）
       const r = await restoreConnect({ confirm: true });
-      await saveSettings({ mcCxRestore1214: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
+      await saveSettings({ mcCxRestore1214b: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
     } catch (e) { console.warn("[mcalloc] コネクト情報の会社を戻せませんでした（次に起動したときにやり直します）", e.message); }
   }, 120e3).unref?.();
 }

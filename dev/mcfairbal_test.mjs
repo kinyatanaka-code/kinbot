@@ -68,7 +68,7 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
 // ⑤ 書き方違いの名前の組・配り直しの下見（2026-12-14）
 {
   const { aliasGroups, redealPlan } = await import("../server/mcalloccheck.js");
-  assert.deepEqual(aliasGroups(["岩浪大己", "岩浪 大己", "足立", "足立 瞬弥", "趙", "趙彩娟"]), [["岩浪大己", "岩浪 大己"], ["足立", "足立 瞬弥"]], "空白違い・名字だけは組・1文字は組にしない");
+  assert.deepEqual(aliasGroups(["岩浪大己", "岩浪 大己", "足立", "足立 瞬弥", "趙", "趙彩娟"]), [["岩浪大己", "岩浪 大己"], ["足立", "足立 瞬弥"], ["趙", "趙彩娟"]], "空白違い・名字だけ（1文字も）は組");
   const mk = (who, n, s, pl, fixN) => ({ who, rows: rowsOf(n, (i) => ({ id: `${who}${i}`, s, pl: i < pl, p: 0.01 - i * 1e-6, fix: i < fixN })) });
   const r = redealPlan([mk("A", 1400, "ASUMO", 20, 10), mk("B", 100, "フロッグ", 50, 30), mk("C", 100, "メルマガ", 40, 0)]);
   const nA = r.after.map((x) => x.n); assert.ok(Math.max(...nA) - Math.min(...nA) <= 3, `件数がそろう（組ごとの端数まで）（${nA.join("・")}）`);
@@ -86,7 +86,7 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
   assert.equal(canonName("足立", R), "足立 瞬弥", "名字だけ");
   assert.equal(canonName("内藤賴郁亜", R), "内藤 賴郁亜");
   assert.equal(canonName("小賀坂和也", R), "小賀坂", "名字＋名前→名簿の名字だけ");
-  assert.equal(canonName("趙", R), "趙", "1文字は当てない");
+  assert.equal(canonName("趙", R), "趙彩娟", "1文字の名字も、名簿でその頭の人が1人だけなら当てる");
   assert.equal(canonName("福井", R), "福井", "名簿にない人は変えない");
   assert.equal(canonName("足立", new Set(["足立 瞬弥", "足立 花子"])), "足立", "2人に当たれば変えない");
   assert.equal(canonName("", R), "");
@@ -102,5 +102,13 @@ const shareOf = (got, f) => got.filter(f).length / Math.max(1, got.length);
   assert.deepEqual(r.ok.map((x) => `${x.k}:${x.n}`), ["1:岩浪 大己", "2:小賀坂"], "書き方違いは名簿の名前で戻す・控えに名前が無ければ外した人へ");
   assert.equal(Object.values(r.skip).reduce((t, n) => t + n, 0), 3, "clear・名簿にいない・名前なしは戻さない");
   console.log("ok コネクト情報の戻し先");
+}
+// ⑧ 配り直しの相手は名簿の正式な名前で1人1つ・名簿の全員（0件の人も）
+{
+  const { redealPeople } = await import("../server/mcalloccheck.js");
+  const R = new Set(["小賀坂", "重永 浩汰", "趙彩娟"]);
+  const ps = redealPeople([{ who: "小賀坂", rows: [{ id: "a" }] }, { who: "小賀坂和也", rows: [{ id: "a" }, { id: "b" }] }, { who: "趙", rows: [{ id: "c" }] }, { who: "福井", rows: [{ id: "d" }] }], R);
+  assert.deepEqual(ps.map((p) => `${p.who}:${p.rows.length}`).sort(), ["小賀坂:2", "趙彩娟:1", "重永 浩汰:0"].sort(), "別の書き方はまとめる・同じ会社は1回・名簿にいない人は外す・0件の人も入る");
+  console.log("ok 配り直しの相手");
 }
 console.log("すべて ok");
