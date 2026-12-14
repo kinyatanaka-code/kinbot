@@ -38,6 +38,7 @@
     next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
+    doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/><path d="M8.5 15.5s1.3-2.5 3.5-2.5 3.5 2.5 3.5 2.5-1.3 2.5-3.5 2.5-3.5-2.5-3.5-2.5z"/><circle cx="12" cy="15.5" r=".6" fill="currentColor"/></svg>',
     move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13"/><path d="M14 4.5L17.5 8 14 11.5"/><path d="M20 16H7"/><path d="M10 12.5L6.5 16 10 19.5"/></svg>',
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
   };
@@ -75,6 +76,7 @@
         <button type="button" class="mcc-rb" id="mccRebuild" hidden title="自分のかけるリストを、今のデータで作り直す" aria-label="自分のかけるリストを作り直す"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>
         <div class="mcc-find" id="mccFind"><input type="search" class="mcc-sel" id="mccFindQ" autocomplete="off" aria-label="会社を探してかける" placeholder="会社名・電話・担当者で探してかける" /><div class="mcc-find-list" id="mccFindList" role="listbox" hidden></div></div>
         <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
+        <div class="mcc-moves mcc-df" id="mccDfWrap"><button type="button" class="mcc-btn" id="mccDf" hidden aria-label="資料の追いかけ"></button><div class="mcc-moves-box" id="mccDfBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
         <div class="mcc-stats" id="mccStats" aria-label="今日の自分の数字"></div>
         <span class="mcc-sp"></span>
@@ -135,7 +137,7 @@
     const pane = document.querySelector('[data-pane="call"]');
     if (pane && window.MutationObserver) new MutationObserver(syncSide).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
     document.addEventListener("keydown", onKey);
-    findBox(); movesBox(); fuBox();
+    findBox(); movesBox(); fuBox(); dfBox();
     $("mccList").addEventListener("change", () => { S.listId = parseInt($("mccList").value, 10) || 0; ls.set("mcc_list", String(S.listId)); release(); S.d = null; loadQueue(true); });
     $("mccRebuild").addEventListener("click", rebuildMine);
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
@@ -167,7 +169,8 @@
       loadFocus();
       await loadLists(); loadStats();
       if (!S.d) await loadQueue(true);
-      if (!S.callbackTimer) { refreshCallbacks(); loadFollowups(); S.callbackTimer = setInterval(() => { refreshCallbacks(); if (!document.hidden) loadFollowups(); }, 60000); }
+      // 資料の追いかけも同じ60秒で読む（見えていないタブでは読まない。doc-room を読むのはサーバーが全員で2分に1回までにまとめる）
+      if (!S.callbackTimer) { refreshCallbacks(); loadFollowups(); loadDocFollow(); S.callbackTimer = setInterval(() => { refreshCallbacks(); if (!document.hidden) { loadFollowups(); loadDocFollow(); } }, 60000); }
       // 着信の確認は8秒ごと（4秒だと30人で毎秒7回以上サーバーへ届く。電話が鳴ってから取るまでの数秒で間に合う。2026-12-01）
       // perf-ok: 着信が無い人にはサーバーが DB を読まずに返す（inboundMaybe）。架電タブを見ているときだけ回る
       if (!S.inTimer) S.inTimer = setInterval(pollInbound, 8000);
@@ -613,6 +616,75 @@
     document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-fuhigh]"); if (b) { e.stopPropagation(); fuHighSet(Number(b.dataset.fuhigh), b.dataset.on !== "1"); } });
     btn.addEventListener("click", (e) => { e.stopPropagation(); box.hidden = !box.hidden; if (!box.hidden) drawFollowups(); });
     document.addEventListener("click", (e) => { if (!e.target.closest("#mccFuWrap")) box.hidden = true; });
+  }
+  // ---- 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができる機能・見られた／開封の通知を MOCHICALL で・
+  //   自分が資料送付した企業を追いかけられるように」）----
+  //   自分が doc-room で送った会社を、いま見ている → 見られた・まだかけていない → まだ見られていない → 見られた後にかけた、の順に出す。
+  //   新しく見られたら音とお知らせ（追いかけと同じ出し方）。行の「いまかける」でその会社をかける画面で開く
+  const DF_STAGE = { live: "いま資料を見ています", hot: "見られた・まだかけていない", wait: "まだ見られていない", done: "見られた後にかけた・終わった会社" };
+  const dfSec = (n) => { n = Number(n) || 0; return n >= 60 ? `${Math.floor(n / 60)}分${n % 60 ? `${n % 60}秒` : ""}` : `${n}秒`; };
+  function dfAgo(t) {
+    if (!t) return ""; const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60e3));
+    if (m < 60) return m <= 1 ? "たった今" : `${m}分前`;
+    const x = new Date(t), d0 = new Date(); d0.setHours(0, 0, 0, 0); const x0 = new Date(x); x0.setHours(0, 0, 0, 0);
+    const dd = Math.round((d0 - x0) / 86400e3), hm = `${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`;
+    return dd === 0 ? `今日 ${hm}` : dd === 1 ? `昨日 ${hm}` : `${x.getMonth() + 1}/${x.getDate()} ${hm}`;
+  }
+  async function loadDocFollow() {
+    const btn = $("mccDf"); if (!btn) return;
+    let j; try { j = await api("/api/mccall/doc-follow"); } catch { return; }
+    S.df = j; const items = j.items || [];
+    btn.hidden = !items.length;
+    btn.classList.toggle("live", j.live > 0); btn.classList.toggle("hot", !j.live && j.hot > 0);
+    btn.innerHTML = `${ICO.doc}資料の追いかけ${j.live ? `<b class="live">いま閲覧 ${j.live}</b>` : ""}${j.hot ? `<b>見られた ${j.hot}</b>` : ""}${j.wait ? `<small>未閲覧 ${j.wait}</small>` : ""}`;
+    btn.title = j.err || "自分が資料を送った会社の、見られた・まだ見られていないを出します";
+    if (!$("mccDfBox").hidden) drawDocFollow();
+    dfAlert(items);
+  }
+  // 鳴らすのは「新しく見られた」ときだけ（同じ閲覧で鳴らし直さない）。初めて開いたとき（覚えが無いとき）は鳴らさずに覚えるだけ
+  function dfAlert(items) {
+    let seen = null; try { seen = JSON.parse(ls.get("mcc_df_seen") || "null"); } catch {}
+    const next = {}; for (const x of items) next[x.leadId] = `${x.views}|${x.cta}|${x.shares}|${x.live ? 1 : 0}`;
+    ls.set("mcc_df_seen", JSON.stringify(next));
+    if (!seen || typeof seen !== "object") return;
+    const old = (x) => String(seen[x.leadId] || "0|0|0|0").split("|").map(Number);
+    const fresh = items.filter((x) => { const [v, c, sh, lv] = old(x); return x.views > v || x.cta > c || x.shares > sh || (x.live && !lv); });
+    if (!fresh.length) return;
+    fuBeep(fresh.some((x) => x.live || x.cta > old(x)[1]));
+    const one = (x) => { const [v, c, sh] = old(x);
+      const what = x.cta > c ? "予約画面を開きました" : x.shares > sh ? "社内に資料を共有しました" : x.live ? `いま資料を見ています${x.livePage ? `（${x.livePage}）` : ""}` : v ? `資料をもう一度見ました（${x.views}回目）` : "資料を開きました";
+      return `${x.company || "会社名なし"}${x.person ? `（${x.person}様）` : ""}が${what}`; };
+    toast(`【資料】${fresh.slice(0, 2).map(one).join("／")}${fresh.length > 2 ? ` ほか${fresh.length - 2}社` : ""}。熱いうちに、上の「資料の追いかけ」から開いてかけてください`);
+  }
+  function drawDocFollow() {
+    const box = $("mccDfBox"), j = S.df || {}, items = j.items || [];
+    const row = (x) => {
+      const seenTxt = x.live ? `いま見ています${x.livePage ? `：${x.livePage}` : ""}`
+        : x.viewed ? `${dfAgo(x.lastView)}に見られた・${x.views || 1}回${x.totalSec ? `・合計${dfSec(x.totalSec)}` : ""}` : `送って${x.daysSent ? `${x.daysSent}日` : "今日"}・まだ見られていない`;
+      const tags = [x.cta ? '<span class="mcc-df-tag hot">予約画面を開いた</span>' : "", x.shares ? `<span class="mcc-df-tag hot">社内に共有 ${x.shares}</span>` : "",
+        x.booked ? '<span class="mcc-df-tag">予約済み</span>' : "", x.viewers > 1 ? `<span class="mcc-df-tag">${x.viewers}人が見た</span>` : ""].join("");
+      return `<div class="mcc-mv-row mcc-df-row ${x.stage}">
+        <div><b>${esc(x.company || "会社名なし")}</b>${x.person ? `<small>${esc(x.person)}様</small>` : ""}
+          <span class="mcc-df-seen">${esc(seenTxt)}</span>${tags ? `<span class="mcc-df-tags">${tags}</span>` : ""}
+          ${x.topPage && !x.live ? `<small>いちばん見たところ：${esc(x.topPage)}</small>` : ""}
+          <small>${esc(day(x.sentAt))} 送付${x.sends > 1 ? `（${x.sends}回）` : ""}${x.docName ? `・${esc(x.docName)}` : ""}・${esc(fuFreq(x.attempts, x.lastAt))}</small></div>
+        <div class="mcc-move-btns"><button type="button" class="mcc-btn" data-dfoff="${x.leadId}" title="この会社を資料の追いかけから外します（送った記録は残ります）">外す</button><button type="button" class="mcc-btn primary" data-dfopen="${x.leadId}">${x.stage === "live" || x.stage === "hot" ? "いまかける" : "開く"}</button></div></div>`;
+    };
+    const sec = (st) => { const xs = items.filter((x) => x.stage === st); return xs.length || st === "hot" ? `<h4 class="${st}">${DF_STAGE[st]}（${xs.length}件）</h4>${xs.map(row).join("") || '<p class="mcc-note">ありません。</p>'}` : ""; };
+    box.innerHTML = `${j.err ? `<p class="mcc-note mcc-df-err">${esc(j.err)}</p>` : ""}${sec("live")}${sec("hot")}${sec("wait")}${sec("done")}
+      <p class="mcc-note">あなたが MOCHICALL から資料を送った会社（45日以内）です。見られた数字は doc-room から2分ごとに読みます${j.syncedAt ? `（最後に読めたのは ${esc(dfAgo(j.syncedAt))}）` : ""}。見られた後にかけると「見られた後にかけた」に移ります。</p>`;
+    box.querySelectorAll("[data-dfopen]").forEach((b) => b.addEventListener("click", async () => { box.hidden = true; setTab("call"); await open(Number(b.dataset.dfopen)); }));
+    box.querySelectorAll("[data-dfoff]").forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation(); b.disabled = true;
+      try { await post(`/api/mccall/doc-follow/${b.dataset.dfoff}/off`, { off: true }); toast("資料の追いかけから外しました（送った記録は残っています）"); }
+      catch (er) { b.disabled = false; toast(`外せませんでした：${er.message}`); return; }
+      S.df.items = (S.df.items || []).filter((x) => String(x.leadId) !== b.dataset.dfoff); drawDocFollow(); loadDocFollow();
+    }));
+  }
+  function dfBox() {
+    const btn = $("mccDf"), box = $("mccDfBox");
+    btn.addEventListener("click", (e) => { e.stopPropagation(); box.hidden = !box.hidden; if (!box.hidden) drawDocFollow(); });
+    document.addEventListener("click", (e) => { if (!e.target.closest("#mccDfWrap")) box.hidden = true; });
   }
   function movesBox() {
     const btn = $("mccMoves"), box = $("mccMovesBox");

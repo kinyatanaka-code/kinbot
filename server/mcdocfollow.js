@@ -1,0 +1,124 @@
+// 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができる機能を。見られた・開封の通知を MOCHICALL で。
+//   自分が資料送付した企業を追いかけられるようにしたい」）。
+//
+// MOCHICALL の資料送付は doc-room（会社ごとのルーム）の URL をメールで送っている（2026-11-17〜）。
+// doc-room は「だれが・何回・何秒・どのページを見たか」を数えているので、その一覧（/admin/summary?view=list）を kinbot が読み、
+// 送った記録（mc_doc_sends）に控えて、送った本人の画面に「見られた」を知らせる。
+//
+// メール自体の開封（画像を仕込む方式）は使わない：送信の共通部分（google.js）が文字だけのメールしか送れず、
+// 画像の開封は Apple のメールが勝手に開いたことにする・Outlook は画像を止める、で当てにならないため。
+// 「資料のルームを開いた」＝実際に中身を見た、を開封の合図にする。
+//
+// ここは DB にも doc-room にも触らない計算だけ（テストで本番の量を測れるように、mccall.js から分けた）。
+
+// ルームの URL を比べるための鍵。送ったときの URL と、doc-room の一覧の URL で ? や末尾の / が違っても同じにする
+export function roomKey(u) {
+  try { const x = new URL(String(u || "")); return (x.host + x.pathname).replace(/\/+$/, "").toLowerCase(); }
+  catch { return ""; }
+}
+
+const num = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+const when = (v) => { if (!v) return null; const t = new Date(v); return isNaN(t) ? null : t.toISOString(); };
+const clipT = (v, n) => String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, n);
+
+// いちばん長く見られたところ（「何に興味がありそうか」を電話の前に分かるように）。doc-room の画面と同じ選び方
+export function topPage(r) {
+  if (r && r.top && r.top.label) return clipT(r.top.label, 80);
+  let best = null;
+  for (const d of (r && r.documents) || []) {
+    const title = clipT(d.title || "資料", 40);
+    if (d.kind === "video") { if (num(d.watched_sec) && (!best || num(d.watched_sec) > best.sec)) best = { sec: num(d.watched_sec), label: `${title}（動画）` }; continue; }
+    for (const [p, sec] of Object.entries(d.page_sec || {})) if (num(sec) && (!best || num(sec) > best.sec)) best = { sec: num(sec), label: `${title} ${p}ページ` };
+  }
+  return best ? best.label : "";
+}
+
+// doc-room の一覧の1行 → 控えておく値（列の名前は mc_doc_sends の列と同じ）
+export function roomStats(r, nowIso) {
+  return {
+    view_count: num(r.view_count), viewer_count: num(r.viewer_count), total_sec: num(r.total_sec),
+    cta_clicks: num(r.cta_clicks), shares: num(r.shares),
+    first_view_at: when(r.first_view_at), last_view_at: when(r.last_view_at), booked_at: when(r.booked_at),
+    // いま見ている（live）は、見えた時刻だけ残す。見終わったら一覧に出てこないことがあるので、古くなった時刻で「もう見ていない」と分かる
+    live_at: r.live ? (when(r.live.at) || nowIso) : null,
+    live_page: r.live ? clipT(r.live.page_label, 80) : "",
+    top_page: topPage(r),
+  };
+}
+const STAT_COLS = ["view_count", "viewer_count", "total_sec", "cta_clicks", "shares", "first_view_at", "last_view_at", "booked_at", "top_page"];
+
+// 一覧の行を、控えてある送付の記録に当てて「変わったものだけ」返す（変わっていない行は書かない＝DB を無駄に書かない）。
+//   当て方：送ったときに控えたルームの番号 → URL。どちらにも当たらないルーム（doc-room の画面で作ったもの等）は無視する
+export function matchRooms(rooms, sends, nowIso) {
+  const byRoom = new Map(), byUrl = new Map();
+  for (const s of sends) { if (s.room_id) byRoom.set(String(s.room_id), s); const k = roomKey(s.url); if (k) byUrl.set(k, s); }
+  const out = [];
+  for (const r of rooms || []) {
+    if (!r) continue;
+    const s = (r.room_id != null && byRoom.get(String(r.room_id))) || byUrl.get(roomKey(r.url));
+    if (!s) continue;
+    const v = roomStats(r, nowIso);
+    const same = (k) => (k.endsWith("_at") ? (when(s[k]) || null) === v[k] : String(s[k] ?? (typeof v[k] === "number" ? 0 : "")) === String(v[k] ?? ""));
+    const changed = STAT_COLS.some((k) => !same(k)) || !!v.live_at || (!s.room_id && r.room_id != null);
+    if (!changed) continue;
+    out.push({ id: s.id, room_id: s.room_id || (r.room_id != null ? String(r.room_id).slice(0, 80) : null), ...v, live_at: v.live_at || when(s.live_at), live_page: v.live_at ? v.live_page : (s.live_page || "") });
+  }
+  return out;
+}
+
+// 「いま見ている」とみなす長さ。doc-room の一覧を読むのは2分に1回なので、それより少し長く
+export const LIVE_MS = 4 * 60e3;
+
+// 送付の記録（会社ごとに何回か送っていることもある）を、会社ごとの1行にまとめて、追いかけの順に並べる。
+//   段：live（いま見ている）→ hot（見られた・まだかけていない）→ wait（まだ見られていない）→ done（見られた後にかけた・終わった会社）
+export function groupFollow(rows, now = Date.now()) {
+  const by = new Map();
+  for (const r of rows) {
+    const k = r.lead_id; let g = by.get(k);
+    if (!g) {
+      g = { leadId: k, company: r.company || "", person: r.person || "", list: r.list_name || "", attempts: r.attempts || 0, lastAt: r.last_at || null,
+        leadDone: !!r.done || !!r.dup_of, lastOutcome: r.last_outcome || "", sends: 0, sentAt: null, firstSentAt: null, docName: "", to: "",
+        views: 0, viewers: 0, totalSec: 0, cta: 0, shares: 0, booked: false, firstView: null, lastView: null, liveAt: null, livePage: "", topPage: "", sendIds: [] };
+      by.set(k, g);
+    }
+    g.sends++; g.sendIds.push(r.id);
+    const sent = when(r.created_at);
+    if (!g.sentAt || sent > g.sentAt) { g.sentAt = sent; g.docName = r.doc_name || ""; g.to = r.to_addr || ""; if (r.top_page) g.topPage = r.top_page; }
+    if (!g.firstSentAt || sent < g.firstSentAt) g.firstSentAt = sent;
+    g.views += num(r.view_count); g.viewers += num(r.viewer_count); g.totalSec += num(r.total_sec); g.cta += num(r.cta_clicks); g.shares += num(r.shares);
+    if (r.booked_at) g.booked = true;
+    const fv = when(r.first_view_at), lv = when(r.last_view_at), la = when(r.live_at);
+    if (fv && (!g.firstView || fv < g.firstView)) g.firstView = fv;
+    if (lv && (!g.lastView || lv > g.lastView)) { g.lastView = lv; if (r.top_page) g.topPage = r.top_page; }
+    if (la && (!g.liveAt || la > g.liveAt)) { g.liveAt = la; g.livePage = r.live_page || ""; }
+  }
+  const items = [...by.values()].map((g) => {
+    const live = !!g.liveAt && now - Date.parse(g.liveAt) < LIVE_MS;
+    if (live && (!g.lastView || g.liveAt > g.lastView)) g.lastView = g.liveAt;
+    const viewed = !!g.firstView || g.views > 0 || live;
+    // 見られた後にかけたか：会社の最後の架電（だれがかけても）が最後に見られた時刻より後なら「追いかけ済み」
+    const calledAfter = viewed && g.lastAt && g.lastView && Date.parse(g.lastAt) >= Date.parse(g.lastView);
+    const stage = live ? "live" : g.leadDone || g.booked ? "done" : !viewed ? "wait" : calledAfter ? "done" : "hot";
+    const daysSent = g.sentAt ? Math.max(0, Math.floor((now - Date.parse(g.sentAt)) / 86400e3)) : 0;
+    return { ...g, live, viewed, stage, daysSent };
+  });
+  const rank = { live: 0, hot: 1, wait: 2, done: 3 };
+  const t = (v) => (v ? Date.parse(v) : 0);
+  // 同じ段の中：見られたものは最後に見られた順、まだのものは送った順（古い＝長く放っているものを先に）
+  items.sort((a, b) => rank[a.stage] - rank[b.stage] || (a.stage === "wait" ? t(a.sentAt) - t(b.sentAt) : t(b.lastView || b.sentAt) - t(a.lastView || a.sentAt)));
+  return items;
+}
+
+// 秒 → 「2分10秒」
+export function secText(sec) { const n = num(sec); return n >= 60 ? `${Math.floor(n / 60)}分${n % 60 ? `${n % 60}秒` : ""}` : `${n}秒`; }
+const jst = (v) => new Date(v).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+// 会社の履歴（タイムライン）の「資料送付」の行に足す1行。まだ doc-room を読めていない古い送付は何も足さない
+export function docViewLine(s) {
+  if (!s || !s.url) return "";
+  if (num(s.view_count) || s.first_view_at) {
+    return [`閲覧：${num(s.view_count) || 1}回`, s.first_view_at ? `初回 ${jst(s.first_view_at)}` : "", s.last_view_at ? `最後 ${jst(s.last_view_at)}` : "",
+      num(s.total_sec) ? `合計 ${secText(s.total_sec)}` : "", s.top_page ? `いちばん見たところ：${s.top_page}` : "",
+      num(s.cta_clicks) ? "予約画面を開いた" : "", num(s.shares) ? `社内に共有 ${num(s.shares)}回` : ""].filter(Boolean).join("・");
+  }
+  return s.view_synced_at || s.room_id ? "閲覧：まだ見られていません" : "";
+}

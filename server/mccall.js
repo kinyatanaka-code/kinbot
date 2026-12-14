@@ -31,6 +31,7 @@ import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isR
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { registerMcTodayAll, shiftReceivers } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
+import { matchRooms, groupFollow, docViewLine } from "./mcdocfollow.js";   // 資料の追いかけ（2026-12-14 福井さん。doc-room の閲覧を送った人に知らせる）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
 //   SF のアプローチ禁止の種類・手で入れた禁止など、ほかの理由はこれまでどおり止める
@@ -317,6 +318,13 @@ async function ensure() {
     await q(`CREATE TABLE IF NOT EXISTS mc_doc_sends (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, url TEXT, doc_name TEXT,
       sf_task_id TEXT, sf_err TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+    // 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができるように・見られたら MOCHICALL で知らせる」）。
+    //   doc-room の閲覧の数字を、送った記録の横に控えておく（doc-room が止まっていても、最後に読めた状態で一覧を出せるように）。
+    //   follow_off_at：本人が「追いかけ一覧から外す」を押した時刻（記録そのものは消さない）
+    for (const s of [`room_id TEXT`, `first_view_at TIMESTAMPTZ`, `last_view_at TIMESTAMPTZ`, `view_count INT`, `viewer_count INT`, `total_sec INT`,
+      `cta_clicks INT`, `shares INT`, `booked_at TIMESTAMPTZ`, `live_at TIMESTAMPTZ`, `live_page TEXT`, `top_page TEXT`, `view_synced_at TIMESTAMPTZ`, `follow_off_at TIMESTAMPTZ`])
+      await q(`ALTER TABLE mc_doc_sends ADD COLUMN IF NOT EXISTS ${s}`);
+    await q(`CREATE INDEX IF NOT EXISTS mc_doc_sends_sender_at ON mc_doc_sends (sender, created_at DESC)`);
     // ヒアリングのメールの送信の記録（2026-11-23）。資料送付と分けて、何を聞いたか（keys）を残す
     await q(`CREATE TABLE IF NOT EXISTS mc_hear_mails (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, keys JSONB,
@@ -4332,7 +4340,7 @@ export function registerMcCall(app, deps) {
     // 資料送付も同じ時系列に出す（SF に書いた活動は下の SF の読み込みで二重にならないよう外す）
     const sends = (await P().query(`SELECT * FROM mc_doc_sends WHERE lead_id=$1${blind ? " AND sender=$2" : ""} ORDER BY created_at DESC LIMIT 20`, blind ? [id, u] : [id]).catch(() => ({ rows: [] }))).rows;
     for (const s of sends) tl.push({ at: s.created_at, src: "kinbot", who: names.get(String(s.sender || "").toLowerCase()) || s.sender, title: "資料送付",
-      text: [`${s.to_addr} に送付${s.cc ? `（CC ${s.cc}）` : ""}`, s.doc_name ? `資料：${s.doc_name}` : "", s.sf_err ? "SF の活動には書けませんでした" : ""].filter(Boolean).join("\n") });
+      text: [`${s.to_addr} に送付${s.cc ? `（CC ${s.cc}）` : ""}`, s.doc_name ? `資料：${s.doc_name}` : "", docViewLine(s), s.sf_err ? "SF の活動には書けませんでした" : ""].filter(Boolean).join("\n") });
     // ヒアリングのメールも同じ時系列に（何を聞いたかが分かるように）
     const hmails = (await P().query(`SELECT * FROM mc_hear_mails WHERE lead_id=$1${blind ? " AND sender=$2" : ""} ORDER BY created_at DESC LIMIT 20`, blind ? [id, u] : [id]).catch(() => ({ rows: [] }))).rows;
     const hlabel = new Map(HEAR_ITEMS.map((x) => [x.k, x.label]));
@@ -5265,7 +5273,9 @@ export function registerMcCall(app, deps) {
     roomDocsCache = { at: Date.now(), docs };
     return docs;
   }
-  async function makeDocRoom(lead, sender, doc) {
+  // ルームの番号も返す（資料の追いかけで、閲覧の数字をどの送付に当てるかに使う。2026-12-14）。番号が返ってこなくても URL で当てられる
+  async function makeDocRoom(lead, sender, doc) { return (await makeDocRoomFull(lead, sender, doc)).url; }
+  async function makeDocRoomFull(lead, sender, doc) {
     const room = await docRoom("POST", "/admin/rooms", {
       company_name: String(lead.company || "").trim(), contact_name: lead.gate?.name || lead.person || null,
       owner: sender, message: null, cta_url: null, expires_days: 30, sf_opportunity_id: null, sf_account_id: null,
@@ -5273,8 +5283,75 @@ export function registerMcCall(app, deps) {
     });
     const url = URL.canParse(room?.url) && new URL(room.url);
     if (!url || !["https:", "http:"].includes(url.protocol)) throw new Error("DocRoomから有効なURLを取得できませんでした");
-    return url.href;
+    const rid = room.room_id ?? room.id ?? room.room?.id ?? room.room?.room_id;
+    return { url: url.href, roomId: rid != null ? String(rid).slice(0, 80) : null };
   }
+
+  // ---- 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができる機能・見られたら MOCHICALL で通知・自分が送った企業を追いかけたい」）----
+  //   doc-room の閲覧の一覧を読み、送った記録（mc_doc_sends）に控える。計算は server/mcdocfollow.js。
+  //   読むのは「だれかが MOCHICALL を開いていて、一覧を頼んだとき」だけ・全員で2分に1回まで（自動で回り続ける処理は足さない）。
+  //   AI・有料の API は使わない。doc-room に読めなくても、最後に控えた数字で一覧は出す（架電の邪魔をしない）
+  const DF_DAYS = 45;              // 一覧に出す期間（ルームは30日で閉じる。延ばしたルームの分も少し見る）
+  const DF_EVERY = 120e3;
+  const dfSync = { at: 0, fullAt: 0, gen: "", running: null, err: "", okAt: 0 };
+  function syncDocViews() {
+    if (!process.env.DOC_ROOM_KEY) { dfSync.err = "doc-room の管理キー（DOC_ROOM_KEY）がサーバーに無いので、閲覧の数字を読めません。管理者に設定を頼んでください"; return Promise.resolve(); }
+    if (dfSync.running) return dfSync.running;
+    if (Date.now() - dfSync.at < DF_EVERY) return Promise.resolve();
+    dfSync.at = Date.now();
+    dfSync.running = (async () => {
+      // 10分に1回は全部、あいだは「前に読んでから動いたルームだけ」（doc-room の画面と同じ読み方。数千ルームでも重くしない）
+      const full = !dfSync.gen || Date.now() - dfSync.fullAt > 10 * 60e3;
+      const since = full ? "" : `&since=${encodeURIComponent(new Date(Date.parse(dfSync.gen) - 90e3).toISOString())}`;
+      const j = await docRoom("GET", `/admin/summary?view=list&days=${DF_DAYS}${since}`);
+      const rooms = Array.isArray(j.rooms) ? j.rooms : [];
+      if (rooms.length) {
+        const sends = (await P().query(`SELECT id, url, room_id, view_count, viewer_count, total_sec, cta_clicks, shares, first_view_at, last_view_at, booked_at, live_at, live_page, top_page
+          FROM mc_doc_sends WHERE created_at > now() - ($1 || ' days')::interval AND url IS NOT NULL`, [String(DF_DAYS + 5)])).rows;
+        const ups = matchRooms(rooms, sends, new Date().toISOString());
+        // 変わった送付だけまとめて書く（1回の SQL。人数が増えても書く回数は増えない）
+        if (ups.length) await P().query(`UPDATE mc_doc_sends s SET room_id = x.room_id, view_count = x.view_count, viewer_count = x.viewer_count, total_sec = x.total_sec,
+            cta_clicks = x.cta_clicks, shares = x.shares, first_view_at = x.first_view_at, last_view_at = x.last_view_at, booked_at = x.booked_at,
+            live_at = x.live_at, live_page = x.live_page, top_page = x.top_page, view_synced_at = now()
+          FROM jsonb_to_recordset($1::jsonb) AS x(id int, room_id text, view_count int, viewer_count int, total_sec int, cta_clicks int, shares int,
+            first_view_at timestamptz, last_view_at timestamptz, booked_at timestamptz, live_at timestamptz, live_page text, top_page text)
+          WHERE s.id = x.id`, [JSON.stringify(ups)]);
+      }
+      if (full) dfSync.fullAt = Date.now();
+      dfSync.gen = j.generated_at || new Date(dfSync.at).toISOString();
+      dfSync.err = ""; dfSync.okAt = Date.now();
+    })().catch((e) => {
+      dfSync.err = `doc-room の閲覧の数字を読めませんでした（${String(e.message || e).slice(0, 160)}）。前に読めた数字で出しています`;
+      console.error("[mccall] 資料の追いかけ：doc-room を読めませんでした", e.message);
+    }).finally(() => { dfSync.running = null; });
+    return dfSync.running;
+  }
+  // 自分が送った会社の一覧（会社ごとに1行）。画面は「追いかけ」と同じ60秒ごとに読む（見えていないタブでは読まない）
+  app.get("/api/mccall/doc-follow", guard(async (req, res) => {
+    const u = me(req);
+    // doc-room を待つのは4秒まで。間に合わなければ控えの数字で返し、読み終わった分は次の読み込みで出る
+    await Promise.race([syncDocViews(), new Promise((r) => setTimeout(r, 4000))]);
+    const rows = (await P().query(`SELECT s.id, s.lead_id, s.to_addr, s.doc_name, s.created_at, s.view_count, s.viewer_count, s.total_sec, s.cta_clicks, s.shares,
+        s.first_view_at, s.last_view_at, s.booked_at, s.live_at, s.live_page, s.top_page,
+        c.company, c.person, c.last_at, c.attempts, c.done, c.dup_of, c.last_outcome, c.list_id, l.name AS list_name
+      FROM mc_doc_sends s LEFT JOIN mc_call_leads c ON c.id = s.lead_id LEFT JOIN mc_call_lists l ON l.id = c.list_id
+      WHERE s.sender = $1 AND s.follow_off_at IS NULL AND s.lead_id IS NOT NULL AND s.created_at > now() - ($2 || ' days')::interval
+      ORDER BY s.created_at DESC LIMIT 500`, [u, String(DF_DAYS)])).rows;
+    // 履歴を伏せるリストは、回数も自分がかけた分だけにそろえる（追いかけの一覧と同じ。blindAttempts はリードの番号を id で読む）
+    const bl = rows.map((r) => ({ id: r.lead_id, list_id: r.list_id, attempts: r.attempts }));
+    await blindAttempts(bl, u, req); bl.forEach((b, i) => { rows[i].attempts = b.attempts; });
+    const items = groupFollow(rows).map(({ sendIds, ...x }) => x);
+    const cnt = (st) => items.filter((x) => x.stage === st).length;
+    res.json({ ok: true, items, live: cnt("live"), hot: cnt("hot"), wait: cnt("wait"), done: cnt("done"),
+      syncedAt: dfSync.okAt ? new Date(dfSync.okAt).toISOString() : null, err: dfSync.err || "" });
+  }));
+  // 一覧から外す・戻す（本人の分だけ。送った記録は消さない）
+  app.post("/api/mccall/doc-follow/:leadId/off", guard(async (req, res) => {
+    const id = parseInt(req.params.leadId, 10); if (!(id > 0)) return res.status(400).json({ error: "会社の番号が正しくありません" });
+    const off = !(req.body && req.body.off === false);
+    const r = await P().query(`UPDATE mc_doc_sends SET follow_off_at = ${off ? "now()" : "NULL"} WHERE lead_id = $1 AND sender = $2`, [id, me(req)]);
+    res.json({ ok: true, n: r.rowCount, off });
+  }));
 
   registerSequences(app, {
     P, ensure, guard, me, publicUrl: (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/$/, ""),
@@ -5462,14 +5539,14 @@ export function registerMcCall(app, deps) {
       const doc = (await roomDocs()).find((d) => d.id === String(b.docId || ""));
       if (!doc) return res.status(400).json({ error: "選んだ資料が doc-room に見つかりません。画面を開き直して、資料を選び直してください" });
       const sender = (await nameMap()).get(u) || u;
-      const url = await makeDocRoom(lead, sender, doc);
+      const { url, roomId } = await makeDocRoomFull(lead, sender, doc);
       const docName = doc.name;
       // {URL} を消してしまっていても、URL の無いメールにならないよう末尾に足す
       body = /\{URL\}/.test(body) ? body.replace(/\{URL\}/g, url) : `${body}\n\n${url}`;
       try { await gmailSend(u, { to, subject, bodyText: body, cc }); }
       catch (e) { return res.status(500).json({ error: e.needScope ? "Gmail で送る許可がありません。設定 → 外部連携 → Google を一度外して、もう一度つなぎ、Gmail の項目を許可してください" : `送れませんでした：${String(e.message).slice(0, 120)}` }); }
-      const row = (await P().query(`INSERT INTO mc_doc_sends (lead_id, sender, to_addr, cc, subject, url, doc_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200)]).catch(() => ({ rows: [] }))).rows[0];
+      const row = (await P().query(`INSERT INTO mc_doc_sends (lead_id, sender, to_addr, cc, subject, url, doc_name, room_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200), roomId]).catch(() => ({ rows: [] }))).rows[0];
       if (!row) return res.json({ ok: true, to, sf: "送信は完了しました。送付履歴とSFへの記録に失敗したため、再送せず管理者に連絡してください" });
       // SF のリードに「資料送付」の活動を残す。書けなかったら sf_err に残し、画面にも返す（黙って失敗しない＝ルール5）
       let sfNote = "";

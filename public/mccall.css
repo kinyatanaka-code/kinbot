@@ -1240,3 +1240,21 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-allbar .mcc-note{flex-basis:100%;margin:0;}
 .mcc-allauto{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--c-deep);cursor:pointer;}
 .mcc-allauto input{accent-color:#1d9e75;}
+
+/* 資料の追いかけ（2026-12-14 福井さん）。見られた＝緑、いま見ている＝濃い緑で点滅、まだ＝灰色 */
+.mcc-df .mcc-btn svg{width:14px;height:14px;}
+.mcc-df .mcc-btn b.live{background:#0d5b47;}
+.mcc-df .mcc-btn.live{border-color:#0d5b47;color:#0d5b47;background:#e6f5ef;animation:mccDfPulse 1.6s ease-in-out infinite;}
+@keyframes mccDfPulse{0%,100%{box-shadow:0 0 0 0 rgba(29,158,117,.35);}50%{box-shadow:0 0 0 5px rgba(29,158,117,0);}}
+@media (prefers-reduced-motion:reduce){.mcc-df .mcc-btn.live{animation:none;}}
+.mcc-df .mcc-moves-box{width:min(480px,calc(100vw - 32px));}
+.mcc-df .mcc-moves-box h4.live,.mcc-df .mcc-moves-box h4.hot{color:#0d5b47;}
+.mcc-df .mcc-moves-box h4.wait,.mcc-df .mcc-moves-box h4.done{color:var(--c-muted);}
+.mcc-df-row .mcc-df-seen{display:block;margin:2px 0;font-size:12px;font-weight:700;color:var(--c-muted);}
+.mcc-df-row.live,.mcc-df-row.hot{background:#eef8f4;border-radius:8px;padding-left:6px;}
+.mcc-df-row.live .mcc-df-seen,.mcc-df-row.hot .mcc-df-seen{color:#0d5b47;}
+.mcc-df-row.done{opacity:.75;}
+.mcc-df-tags{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0;}
+.mcc-df-tag{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--c-line);font-size:10.5px;font-weight:700;color:var(--c-muted);background:#fff;}
+.mcc-df-tag.hot{border-color:#5DCAA5;color:#0d5b47;background:#e6f5ef;}
+.mcc-df-err{color:#a15c00;}
