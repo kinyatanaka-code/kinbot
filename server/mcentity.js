@@ -136,7 +136,7 @@ export async function buildEntities(rows, opt = {}) {
     // 法人番号
     if (skip === "noname") continue;
     if (skip === "own" || skip === "test") { key[i] = K("x:" + (n.core || foldText(r.co))); continue; }
-    if (!n.usable) { key[i] = K("n:" + n.core); continue; }
+    if (!n.usable) { key[i] = K("n:" + (n.full || n.core)); continue; }   // 社名の芯が1字以下の行は、付け足しまで含めた名前でまとめる（芯だけでまとめると、別々の会社が1つになる）
     hs.rowsTried++;
     const m = matchHoujin(n, a, p, idx);
     if (m.st === "ok") {

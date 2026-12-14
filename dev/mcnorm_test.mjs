@@ -33,6 +33,14 @@ await t("事業所・部署を切り出す（支店・営業所・県本部・�
   const d = nm("医療法人社団 青葉会 青葉病院"); assert.equal(d.core, "青葉会"); assert.equal(d.site.kind, "病院・診療所");
   const e = nm("株式会社マイナビ(ITコース)"); assert.equal(e.core, "マイナビ"); assert.equal(e.site.kind, "部署・コース");
 });
+await t("法人格の前の番号・飾り（「1株式会社 …」「祝株式会社…」）は前株とみなす・特定医療法人・社会医療法人社団", () => {
+  const a = nm("1株式会社 ホテルニューアワジ"); assert.equal(a.legalPos, "pre"); assert.equal(a.core, N.foldText("ホテルニューアワジ")); assert.equal(a.site, null);
+  assert.equal(nm("祝株式会社ミヤチク").core, N.foldText("ミヤチク"));
+  assert.equal(nm("2. 株式会社コスモス薬品").core, N.foldText("コスモス薬品"));
+  const b = nm("特定医療法人社団 三光会 誠愛リハビリテーション病院"); assert.equal(b.legal, "特定医療法人社団"); assert.equal(b.core, N.foldText("三光会"));
+  assert.equal(nm("社会医療法人社団埼玉巨樹の会").core, N.foldText("埼玉巨樹の会"));
+  assert.equal(nm("山田株式会社 東京支店").legalPos, "post"); assert.equal(nm("ABC株式会社").core, "abc");
+});
 await t("法人番号の名前の鍵（houjinKey）は付け足しまで含む・法人格の組を持つ", () => {
   const k = N.houjinKey("株式会社山田製作所"); assert.equal(k.full, "山田製作所"); assert.equal(k.cls, "kk");
 });

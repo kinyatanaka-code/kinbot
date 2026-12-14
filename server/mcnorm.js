@@ -53,8 +53,13 @@ export const LEGAL_FORMS = [
   ["一般財団法人", "399", "zai", ["一財"], []],
   ["公益財団法人", "399", "zai", ["公財"], []],
   ["社会福祉法人", "399", "wel", ["福", "社福"], []],
+  ["特定医療法人社団", "399", "med", [], []],   // 特定医療法人（租税特別措置法の承認を受けた医療法人）。「特定」を社名と読まない（2026-12-14 本番で「特定」1社に27の病院がまとまっていた）
+  ["特定医療法人財団", "399", "med", [], []],
+  ["特定医療法人", "399", "med", [], []],
   ["医療法人社団", "399", "med", ["医社"], []],
   ["医療法人財団", "399", "med", ["医財"], []],
+  ["社会医療法人社団", "399", "med", [], []],
+  ["社会医療法人財団", "399", "med", [], []],
   ["社会医療法人", "399", "med", [], []],
   ["国立大学法人", "399", "univ", [], []],
   ["公立大学法人", "399", "univ", [], []],
@@ -121,6 +126,8 @@ const NOTE_IN_BRACKET = /^(旧|旧社名|旧商号|元|前|グループ|.*グル
  * }
  * full と core の両方を返すのは、「株式会社山田本店」のように付け足しに見える言葉が登記名の一部のことがあるため（法人番号の突き合わせで full を先に見る）。
  */
+// 正規化ルールの版。ルールを変えたら上げる（国税庁のデータの比べる鍵はこのルールで作って DB に置くので、版が変わったら取り込み直す）
+export const NORM_VERSION = "2026-12-14b";
 export function normName(raw) {
   const display = nfkc(raw);
   let s = display.toLowerCase();
@@ -149,7 +156,10 @@ export function normName(raw) {
   if (lm) {
     if (!legal) legal = LEGAL_BY_WORD.get(lm[0]);
     const before = s.slice(0, lm.index).trim(), after = s.slice(lm.index + lm[0].length).trim();
-    if (!before) { legalPos = legalPos || "pre"; head = after; }
+    // 法人格の前が1字だけ・数字や記号だけ（「1株式会社 ホテル…」「祝株式会社ミヤチク」）なら、それは番号・飾りで、前株とみなす
+    //   （後株と読むと社名が「1」「祝」になり、別々の会社が1社にまとまっていた。2026-12-14 本番の数字で見つけた）
+    const junkBefore = before && after && (foldText(before).length <= 1 || /^[\d\s.．、,，・:：#＃\-]+$/.test(before));
+    if (!before || junkBefore) { legalPos = legalPos || "pre"; head = after; if (junkBefore) notes.push(before); }
     else { legalPos = legalPos || "post"; head = before; tail = after; }   // 後株：法人格のあとの文字は付け足し（「山田株式会社 東京支店」）
     head = head.replace(new RegExp(LEGAL_WORD_RE.source, "g"), " ").replace(/\s+/g, " ").trim();
   }

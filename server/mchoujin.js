@@ -19,7 +19,7 @@ import zlib from "node:zlib";
 import { StringDecoder } from "node:string_decoder";
 import { dbPool } from "./db.js";
 import { inNight, nightRefuse, onNightTick, regNightJob, nightKey } from "./mcnight.js";
-import { normName, houjinKey, foldText } from "./mcnorm.js";
+import { normName, houjinKey, foldText, NORM_VERSION } from "./mcnorm.js";
 
 const P = () => dbPool();
 const T = "mc_houjin", CHK = "mc_rebuild_check";
@@ -190,7 +190,7 @@ export async function importHoujin({ force = false, now, open = openZenkoku, max
           ON CONFLICT (no) DO NOTHING`,
           [col("no"), col("name"), col("kind"), col("pref"), col("city"), col("street"), col("post"), col("closeDate"), col("closeCause"), col("successor"), col("kana"), col("nkey"), col("cls"), col("kkey"), col("update")]);
       }
-      const meta = { file: src.file || info.name || "", fileNo: src.fileNo || "", entry: info.name || "", read, bad, kept: recs.length, wantedKeys: want.size, ms: Date.now() - t0, at: new Date().toISOString() };
+      const meta = { file: src.file || info.name || "", fileNo: src.fileNo || "", entry: info.name || "", read, bad, kept: recs.length, wantedKeys: want.size, normVersion: NORM_VERSION, ms: Date.now() - t0, at: new Date().toISOString() };
       await c.query(`INSERT INTO ${CHK} (id, result, made_at) VALUES (4, $1::jsonb, now()) ON CONFLICT (id) DO UPDATE SET result = EXCLUDED.result, made_at = EXCLUDED.made_at`, [JSON.stringify(meta)]);
       await c.query("COMMIT");
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
@@ -222,7 +222,8 @@ export function registerMcHoujin(app, { adminOnly }) {
   ensureHoujinTables().catch(() => {});
   app.get("/api/mccall/houjin", adminOnly(async (req, res) => {
     const last = await houjinMeta();
-    res.json({ ok: true, progress: houjinProgress(), last, needImport: !last || !last.madeAt || Date.now() - new Date(last.madeAt).getTime() >= EVERY_DAYS * 86400e3 });
+    // 正規化ルールの版が変わったら、置いてある比べる鍵が古いので取り込み直す
+    res.json({ ok: true, progress: houjinProgress(), last, needImport: !last || !last.madeAt || last.normVersion !== NORM_VERSION || Date.now() - new Date(last.madeAt).getTime() >= EVERY_DAYS * 86400e3 });
   }));
   // 今すぐ取り込む（夜の窓の外は断る。force=1 で通す）。数分かかるので裏で動かし、すぐ返す
   app.post("/api/mccall/houjin/import", adminOnly(async (req, res) => {
@@ -239,7 +240,7 @@ export function registerMcHoujin(app, { adminOnly }) {
   onNightTick(async () => {
     if (_st.running || _tried === nightKey() || !inNight()) return;
     const m = await houjinMeta().catch(() => null);
-    if (m && m.madeAt && Date.now() - new Date(m.madeAt).getTime() < EVERY_DAYS * 86400e3) { _tried = nightKey(); return; }
+    if (m && m.madeAt && m.normVersion === NORM_VERSION && Date.now() - new Date(m.madeAt).getTime() < EVERY_DAYS * 86400e3) { _tried = nightKey(); return; }
     _tried = nightKey();   // 1つの夜に1回だけ試す（失敗しても次の夜まで待つ）。importHoujin はすぐ running の印を立てるので、その間は settled にならない
     await importHoujin({});
   });
