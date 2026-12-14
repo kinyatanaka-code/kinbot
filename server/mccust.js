@@ -153,7 +153,7 @@ function mcExportRows(rows) {
     const status = g("status", 20);
     if (status && status !== "有効") { skipped++; continue; }
     out.push({ name, sfid: "", owner: "", industry: "", pref: "", since: csvDate(g("signed", 40)) || csvDate(g("made", 40)), renew: "", status,
-      mcid: g("mcid", 12), coid: g("coid", 12), account: g("account", 120), plan: g("plan", 40), pay: g("pay", 20), end: csvDate(g("end", 40)).slice(0, 7) });
+      mcid: g("mcid", 12), coid: g("coid", 12), account: g("account", 120), plan: g("plan", 40), pay: g("pay", 20), start: csvDate(g("start", 40)).slice(0, 7), end: csvDate(g("end", 40)).slice(0, 7) });
     if (out.length >= CSV_MAX) break;
   }
   return { map, labels, rows: out, skipped, kind: "mochica" };
@@ -219,19 +219,19 @@ export const custKeys = ({ sfid, names }) => [...new Set([sfIdIn(sfid), ...(name
 //   CSV が無いとき（2026-12-14 福井さん「CSV が無いときも外せるように」）は、顧客リスト＝SF で有効な会社＋手で足した−手で外した。
 //   前は CSV が無いと手で外した印が効かず、表にも「外す」が出なかった。SF の会社はここでは持っていないので、
 //   印（sfBase）だけ立てて、mergeCsv で SF の有効な会社を元にする
+//   2026-12-14（夕）福井さん「ユーザー CSV の企業を正しいユーザーとして、それ以外の企業は顧客リストに入れないで」「手で足すのもやめる」：
+//   顧客リスト＝CSV の会社−手で外した会社だけにした。手で足した印（op:add）は DB に残すが、もう効かせない。
+//   CSV が無いときは SF の有効な会社で埋めず、空の顧客リスト（noCsv）にする（CSV に無い会社が混ざらないように）
 export function applyEdits(csv, edits) {
-  if (csv && (!edits || !edits.length)) return csv;
-  const del = (edits || []).filter((e) => e.op === "del"), add = (edits || []).filter((e) => e.op === "add");
+  const del = (edits || []).filter((e) => e.op === "del");
   const delKeys = new Set(del.flatMap((e) => e.keys));
-  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: true, rows: add.map(addRow), delKeys, removedN: 0, rawN: 0,
-    added: add.map(editOut), removed: del.map(editOut) };
+  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: false, noCsv: true, rows: [], delKeys, removedN: 0, rawN: 0,
+    added: [], removed: del.map(editOut) };
+  if (!del.length) return csv;
   const base = csv.rows;
   const rows = base.filter((c) => !((c.sfid && delKeys.has(c.sfid)) || delKeys.has(nameKey(c.name))));
-  const removedN = base.length - rows.length;
-  for (const e of add) rows.push(addRow(e));
-  return { ...csv, rows, delKeys, removedN, rawN: base.length, added: add.map(editOut), removed: del.map(editOut) };
+  return { ...csv, rows, delKeys, removedN: base.length - rows.length, rawN: base.length, added: [], removed: del.map(editOut) };
 }
-const addRow = (e) => ({ name: e.name, sfid: e.sfid, owner: "", industry: "", pref: "", since: "", renew: "", status: "", added: { id: e.id, by: e.by, at: e.at } });
 const editOut = (e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at });
 // 返すたびに作り直すと、顧客一覧の控え（同じものなら作り直さない）が毎回外れるので、CSV と手の直しが同じあいだは同じものを返す
 const effMem = { raw: undefined, edits: undefined, data: null };
@@ -314,7 +314,7 @@ export function mergeCsv(data, csv) {
     if (delKeys && !r.inCsv && (delKeys.has(id15(r.id)) || delKeys.has(nameKey(r.name)))) r.removed = true;
   }
   return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, sfBase, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null,
-    rawN: csv.rawN ?? csv.rows.length, removedN: csv.removedN || 0, added: csv.added || [], removed: csv.removed || [] } };
+    rawN: csv.rawN ?? csv.rows.length, removedN: csv.removedN || 0, added: csv.added || [], removed: csv.removed || [], noCsv: !!csv.noCsv } };
 }
 
 // ── CSV にだけある会社を、SF の取引先（状態が「ユーザー」以外も）とリード（コンバートしていないもの）から探す
@@ -390,6 +390,10 @@ export async function lookupSf(sfQueryAll, owner, onlyRows) {
   }
   return { look, n: targets.length, more: Math.max(0, onlyRows.length - targets.length), failed };
 }
+
+// CS管理の「ユーザー」（アカウント一覧）用：CSV の行をアカウントごとのまま返す（顧客リストは同じ会社を1社にまとめるので、2つ目以降のアカウントが見えなくなるため）。
+//   手で外した会社の行は除く。CSV が無ければ空
+export async function custCsvAccounts() { const c = await csvLatest(); return c && !c.noCsv ? c.rows : []; }
 
 let custLoader = null;
 //   顧客リスト（SF＋CSV を重ねたもの）。顧客リストの画面がまだ用意されていない（registerMcCust の前）ときは null
@@ -523,7 +527,10 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       if (b.op === "undo") {
         const id = Number(b.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "取り消す直しが分かりませんでした。画面を開き直してください。" });
         await turnOff([id]);
-      } else if (b.op === "add" || b.op === "del") {
+      } else if (b.op === "add") {
+        // 顧客リストは CSV の会社だけ（2026-12-14 福井さん「手で足すのもやめる」）。足したいときは MOCHICA の管理画面の書き出しを取り込み直す
+        return res.status(400).json({ error: "顧客リストは MOCHICA の利用企業一覧（CSV）の会社だけです。足したい会社は、MOCHICA の管理画面で企業一覧を書き出して「CSV を取り込む」から入れ直してください。" });
+      } else if (b.op === "del") {
         const sfid = sfIdIn(b.sfid);
         let name = cell(b.name, 120);
         // ID だけ入れたときは、SF の一覧（控え）から会社名を引く
@@ -539,9 +546,8 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
         // 手で足しただけの会社（CSV に無い）を外すときは、足した印を取り消すだけにする（外した印を残すと、戻しても一覧に出てこないため）
         if (b.op === "del" && hitE.some((e) => e.op === "add")) {
           const raw = await csvRaw().catch(() => null);
-          // CSV が無いときの元は SF で有効な会社なので、そこに入っている会社なら外した印も残す（足した印を消すだけだと一覧に残る）
-          const inBase = raw ? raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)))
-            : !!(cache.data && cache.data.rows.some((r) => r.active && (ks.has(id15(r.id)) || ks.has(nameKey(r.name)))));
+          //   顧客リストの元は CSV だけなので、CSV に無ければ外した印は要らない
+          const inBase = !!raw && raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)));
           if (!inBase) { editMem.loaded = false; return res.json({ ok: true }); }
         }
         await pool.query(`INSERT INTO mc_cust_edit (by_user, op, keys, name, sfid) VALUES ($1, $2, $3, $4, $5)`, [who, b.op, JSON.stringify(keys), name || names[0] || "", sfid]);

@@ -63,12 +63,11 @@ assert.equal(all.csv.removed.length, 2); assert.equal(all.csv.removedN, 3);
 assert.equal(all.rows.find((r) => r.name === "株式会社あおば工業").removed, true);
 console.log("ok 外す（同じ会社のアカウントはまとめて外れる・SF の会社には外した印）");
 
-// 足す：SF の会社を ID だけで（会社名は SF の控えから引く）・SF に無い会社を名前で
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "add", sfid: "https://example.my.salesforce.com/lightning/r/Account/001000000000002AAA/view" } }); assert.equal(j.ok, true);
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "add", name: "手で足した会社" } }); assert.equal(j.ok, true);
-assert.equal((await call("POST", "/api/mochica/customers/edit", { body: { op: "add", name: "" } })).code, 400);
-assert.deepEqual(await names(), ["みなと物流株式会社", "株式会社SFだけ", "手で足した会社"].sort());
-console.log("ok 足す（SF の ID・URL だけでも・名前だけでも）");
+// 足す：顧客リストは CSV の会社だけなので断る（2026-12-14 福井さん「手で足すのもやめる」）
+assert.equal((await call("POST", "/api/mochica/customers/edit", { body: { op: "add", name: "手で足した会社" } })).code, 400);
+assert.equal((await call("POST", "/api/mochica/customers/edit", { body: { op: "add", sfid: "001000000000002AAA" } })).code, 400);
+assert.deepEqual(await names(), ["みなと物流株式会社"]);
+console.log("ok 足すは断る");
 
 // 戻す：あおば工業を外したのを取り消す
 all = await call("GET", "/api/mochica/customers");
@@ -77,37 +76,18 @@ j = await call("POST", "/api/mochica/customers/edit", { body: { op: "undo", id: 
 assert.ok((await names()).includes("株式会社あおば工業"));
 console.log("ok 戻す");
 
-// 手で足しただけの会社を外す → 足した印が消えるだけ（外した会社の一覧に残らない）
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "del", name: "手で足した会社" } }); assert.equal(j.ok, true);
-all = await call("GET", "/api/mochica/customers");
-assert.ok(!all.rows.some((r) => r.name === "手で足した会社"));
-assert.deepEqual(all.csv.removed.map((e) => e.name), ["株式会社ネオキャリア"]);
-console.log("ok 手で足した会社を外すと、足した印を取り消すだけ");
-
-// CSV を取り込み直しても、手の直しは残る
+// CSV を取り込み直しても、手で外した印は残る
 j = await call("POST", "/api/mochica/customers/csv", { body: { file: "list2.csv", head: rows[0], rows: [...rows.slice(1), mc("5", "株式会社あたらしい")] } });
-assert.equal(j.removed, 1); assert.equal(j.added, 1);
-assert.deepEqual(await names(), ["みなと物流株式会社", "株式会社SFだけ", "株式会社あおば工業", "株式会社あたらしい"].sort());
-// 行は消さずに off を立てている
+assert.equal(j.removed, 1);
+assert.deepEqual(await names(), ["みなと物流株式会社", "株式会社あおば工業", "株式会社あたらしい"].sort());
 const log = (await pool.query(`SELECT op, off FROM mc_cust_edit ORDER BY id`)).rows;
-assert.equal(log.length, 4); assert.equal(log.filter((r) => !r.off).length, 2);
-console.log("ok CSV を取り込み直しても手の直しが残る・直しの記録は消さない");
+assert.equal(log.length, 2); assert.equal(log.filter((r) => !r.off).length, 1);
+console.log("ok CSV を取り込み直しても外した印が残る・直しの記録は消さない");
 
-// CSV を使うのをやめても外せる（2026-12-14 福井さん「CSV が無いときも外せるように」）
-//   顧客リスト＝SF で有効な会社（あおば工業）＋手で足した会社（SFだけ）。ネオキャリアを外した印は SF に無いので効くところが無い
+// CSV を使うのをやめたら、顧客リストは空（SF で有効な会社でも入れない）
 j = await call("POST", "/api/mochica/customers/csv", { body: { off: true } }); assert.equal(j.ok, true);
 all = await call("GET", "/api/mochica/customers");
-assert.equal(all.csv.sfBase, true);
-assert.deepEqual(await names(), ["株式会社SFだけ", "株式会社あおば工業"].sort());
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "del", sfid: "001000000000001AAA", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
-assert.deepEqual(await names(), ["株式会社SFだけ"]);
-all = await call("GET", "/api/mochica/customers");
-assert.ok(all.csv.removed.some((e) => e.name === "株式会社あおば工業"));
-assert.equal(all.rows.find((r) => r.name === "株式会社あおば工業").removed, true);
-// 「会社を足す」で足し直してからまた外す → SF で有効な会社なので、外した印が残る（足した印を消すだけだと一覧に残ってしまう）
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "add", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
-assert.deepEqual(await names(), ["株式会社SFだけ", "株式会社あおば工業"].sort());
-j = await call("POST", "/api/mochica/customers/edit", { body: { op: "del", sfid: "001000000000001AAA", name: "株式会社あおば工業" } }); assert.equal(j.ok, true);
-assert.deepEqual(await names(), ["株式会社SFだけ"]);
-console.log("ok CSV が無いときも外せる（SF で有効な会社＋手で足した−手で外した）");
+assert.equal(all.csv.noCsv, true); assert.equal(all.csv.sfBase, false);
+assert.deepEqual(await names(), []);
+console.log("ok CSV が無ければ顧客リストは空");
 console.log(`done（SF を読んだ回数 ${sfCalls}：一覧の控えで済んでいる）`);

@@ -7,11 +7,14 @@
 //   AI を使うのは「議事録から要望を拾う」だけ。押したときにだけ動き、SHOBO 用の Gemini（月の上限つき・gemini_failover.js）で呼ぶ。
 //   既定では止めてある（MCCS_VOICE_AI=1 で動く）。AI を呼ぶ回数が増えるので、動かす前に田中さんの許可をもらう決まり。
 import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
-import { custData, custId15, likeWords } from "./mccust.js";
+import { custData, custId15, likeWords, custCsvAccounts } from "./mccust.js";
 
 export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
 export const RANKS = ["S", "A", "B", "C"];
 export const VOICE_KINDS = ["要望", "問い合わせ"];
+// 契約更新の段階（2026-12-14 福井さん。いまの更新管理の流れをそのまま）。順番に意味があるので並べかえない
+export const RENEW_STAGES = ["未アプローチ", "アプローチ中", "日程調整メール", "日程調整済み", "見積もり送付依頼", "見積もり送付済み", "サーカス未回収", "サーカス回収"];
+export const RENEW_AHEAD = 3;   // 有料終了月の何か月前から更新管理に出すか（福井さん「3か月前」）
 const IMP_MAX = 5000;          // 1回に取り込める行
 const VOICE_PER_PRESS = 2;     // 1回押して読む議事録の数（AI を呼ぶ回数をおさえる）
 const aiVoiceOn = () => process.env.MCCS_VOICE_AI === "1";
@@ -31,6 +34,8 @@ const DDL = [
   `CREATE INDEX IF NOT EXISTS mc_cs_voices_open ON mc_cs_voices (status, aid)`,
   `CREATE TABLE IF NOT EXISTS mc_cs_voice_scans (meeting_id TEXT PRIMARY KEY, aid TEXT NOT NULL, n INT NOT NULL DEFAULT 0, at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS mc_cs_conf (key TEXT PRIMARY KEY, val JSONB, updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  // 更新の段階は「会社×更新月（CSV の有料終了月）」で持つ。CSV を取り込み直して終了月が来年に進めば、新しい更新は未アプローチから始まり、前の年の記録は残る
+  `CREATE TABLE IF NOT EXISTS mc_cs_renew (aid TEXT NOT NULL, cycle TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (aid, cycle))`,
 ];
 
 // ---- 文字のそろえ方（画面から届いたものは、長さと制御文字をそろえてから DB に入れる）----
@@ -46,17 +51,45 @@ export const aidOf = (r) => (r && r.id ? custId15(r.id) : r && r.key ? ("n:" + S
 // 顧客リストの行に、CS が入れたもの（担当・フェーズ・確度・次回アクション）と、未完了のタスク・未対応の要望の数を重ねる
 //   live＝いまのお客様。顧客リスト（取り込んだ CSV＋手で足した−手で外した）があれば、その会社だけ（2026-12-10 福井さん「この CSV の企業が正しい顧客リスト」）。
 //   無いときは、SF で有効な会社。解約した会社も行は返し、画面で絞る
-export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN = new Map(), hasList = false) {
+//   2026-12-14 福井さん「ユーザー CSV の企業を正しいユーザーとして、それ以外の企業は入れないで」：顧客リストがあるときは、CSV に無い会社の行は返さない。
+//   renew＝「会社|更新月」→ 更新の段階、users＝会社 → CSV のアカウントの数
+export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN = new Map(), hasList = false, renew = new Map(), users = new Map()) {
   const out = [];
   for (const r of custRows || []) {
+    if (hasList && !r.inCsv) continue;
     const aid = aidOf(r); if (!aid) continue;
     const a = accts.get(aid) || {};
+    const c = r.csvRow || {};
+    const end = /^\d{4}-\d{2}$/.test(c.end || "") ? c.end : "";
+    const rn = end ? renew.get(aid + "|" + end) : null;
     out.push({ aid, id: r.id || "", name: r.name || "", sfOwner: r.owner || "", industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "",
       since: r.since || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", state: r.state || "", live: hasList ? !!r.inCsv : !!(r.active || r.inCsv),
       owner: a.cs_owner || "", phase: a.phase || "", rank: a.rank || "", next: a.next_action || "", due: a.next_due || "", memo: a.memo || "",
-      tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0 });
+      tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0,
+      plan: c.plan || "", start: c.start || "", end, rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, users: users.get(aid) || 0 });
   }
   return out;
+}
+
+// CSV のアカウント（1行＝1アカウント）を、顧客リストの会社（aid）に当てる。当て方は顧客リストの重ね方と同じ（SF の取引先ID → 会社名キー）
+export function acctIndex(custRows, accounts) {
+  const byKey = new Map();
+  for (const r of custRows || []) {
+    if (!r.inCsv) continue;
+    const aid = aidOf(r); if (!aid) continue;
+    const v = { aid, name: r.name || "" };
+    const c = r.csvRow || {};
+    for (const k of [c.sfid, r.id ? custId15(r.id) : "", normCompanyKey(c.name || ""), normCompanyKey(r.name || "")]) if (k && !byKey.has(k)) byKey.set(k, v);
+  }
+  const rows = [], count = new Map();
+  for (const a of accounts || []) {
+    const hit = (a.sfid && byKey.get(a.sfid)) || byKey.get(normCompanyKey(a.name || "")) || null;
+    if (!hit) continue;
+    count.set(hit.aid, (count.get(hit.aid) || 0) + 1);
+    rows.push({ aid: hit.aid, company: hit.name, corp: a.name || "", mcid: a.mcid || "", coid: a.coid || "", account: a.account || "", plan: a.plan || "", pay: a.pay || "",
+      start: a.start || "", end: a.end || "", since: a.since || "", status: a.status || "" });
+  }
+  return { rows, count };
 }
 
 // 会社の項目の直し。知らない項目は捨て、決まった形にそろえる
@@ -206,6 +239,7 @@ export function registerMcCs(app, deps = {}) {
   const { mochicaSet = async () => new Set(), isAdmin = () => false } = deps;
   const P = () => deps.pool || dbPool();
   const loadCust = deps.custData || custData;
+  const csvAccounts = deps.csvAccounts || (() => custCsvAccounts().catch(() => []));
   const members = deps.listMembers || listMembers;
   const getMeeting = deps.getMeeting || mcMiitelGet;
   // AI は analyzer.js の入口を使う（SHOBO の画面から来た頼みなので、SHOBO 用の Gemini と月の上限が自動で当たる）。使うときにだけ読みこむ
@@ -259,13 +293,16 @@ export function registerMcCs(app, deps = {}) {
       const v0 = ver;
       const data = await loadCust(req);
       if (!data) throw new Error("顧客リストを読めませんでした");
-      const [a, t, v, ph, m] = await Promise.all([
+      const [a, t, v, ph, m, rn, accs] = await Promise.all([
         P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
         P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
+        P().query(`SELECT aid, cycle, stage, updated_by, updated_at FROM mc_cs_renew`), csvAccounts(),
       ]);
-      const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv);
+      const ai = acctIndex(data.rows, accs);
+      const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv,
+        new Map(rn.rows.map((r) => [r.aid + "|" + r.cycle, r])), ai.count);
       await yieldNow();
-      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
+      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, noCsv: !!(data.csv && data.csv.noCsv), sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
       Object.assign(ov, { at: Date.now(), ver: v0, body });
       return body;
     })().finally(() => { ov.building = null; });
@@ -281,6 +318,37 @@ export function registerMcCs(app, deps = {}) {
     const r = ((data && data.rows) || []).find((x) => aidOf(x) === aid);
     return r ? { aid, name: r.name || "", row: r } : null;
   }
+
+  // ---- 更新管理：段階を進める・戻す（2026-12-14 福井さん）----
+  //   更新月は画面から受け取らず、いまの CSV の有料終了月を使う（古い画面から別の年の更新を書きかえないよう、画面の月と違えば断る）
+  app.put("/api/mochica/cs/renew/:aid", guard(async (req, res) => {
+    const acct = await acctOf(req, String(req.params.aid || ""));
+    if (!acct || !acct.row.inCsv) return res.status(404).json({ error: "その会社は顧客リスト（CSV）に見つかりませんでした。画面を読み直してください。" });
+    const b = req.body || {};
+    const stage = line(b.stage, 20);
+    if (!RENEW_STAGES.includes(stage)) return res.status(400).json({ error: "更新の段階が分かりませんでした。一覧から選び直してください。" });
+    const cycle = String((acct.row.csvRow && acct.row.csvRow.end) || "");
+    if (!/^\d{4}-\d{2}$/.test(cycle)) return res.status(400).json({ error: "この会社は CSV に有料終了月が無いので、更新を管理できません。MOCHICA の管理画面の有料終了月を確かめてください。" });
+    if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `有料終了月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度選んでください。` });
+    const by = await who(req);
+    const prev = (await P().query(`SELECT stage FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0];
+    const from = (prev && prev.stage) || RENEW_STAGES[0];
+    if (from === stage && prev) return res.json({ ok: true, same: true });
+    await P().query(`INSERT INTO mc_cs_renew (aid, cycle, stage, updated_by, updated_at) VALUES ($1,$2,$3,$4,now())
+      ON CONFLICT (aid, cycle) DO UPDATE SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=now()`, [acct.aid, cycle, stage, by]);
+    await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${stage}`);
+    touch();
+    res.json({ ok: true, from, stage, cycle });
+  }));
+
+  // ---- ユーザー（MOCHICA のアカウント一覧。CSV の1行＝1アカウント）----
+  //   正しい中身は MOCHICA の管理画面の書き出しなので、ここでは直さず見るだけ（直すと次の取り込みで食い違うため）
+  app.get("/api/mochica/cs/users", guard(async (req, res) => {
+    const data = await loadCust(req);
+    if (!data) throw new Error("顧客リストを読めませんでした");
+    const ai = acctIndex(data.rows, await csvAccounts());
+    res.json({ ok: true, rows: ai.rows, noCsv: !!(data.csv && data.csv.noCsv), file: (data.csv && data.csv.file) || "", at: (data.csv && data.csv.at) || null });
+  }));
 
   // ---- 会社の詳細（タスク・活動記録・要望）----
   app.get("/api/mochica/cs/accounts/:aid", guard(async (req, res) => {
@@ -467,7 +535,7 @@ export function registerMcCs(app, deps = {}) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const data = await loadCust(req);
     if (!data) return res.status(503).json({ error: "顧客リストを読めませんでした。少し待ってから、もう一度試してください。" });
-    const plan = await impPlan(parsed.rows, data.rows);
+    const plan = await impPlan(parsed.rows, data.csv ? data.rows.filter((r) => r.inCsv) : data.rows);
     const cols = Object.fromEntries(Object.entries(parsed.map).map(([k, i]) => [k, line(b.head[i], 60)]));
     const ph = await phases();
     const offPhase = [...new Set(plan.hit.map((h) => h.phase).filter((p) => p && !ph.includes(p)))].slice(0, 20);

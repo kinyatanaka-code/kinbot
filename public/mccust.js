@@ -71,7 +71,7 @@
       // MOCHICA の管理画面の書き出しは見出しの行が無いことがあるので、1行でも受け取る（見分けはサーバー）
       if (!table.length) throw new Error("CSV が空でした。1行目に見出し、2行目から下に会社を入れた CSV を選んでください。");
       const prev = S.data && S.data.csv;
-      if (!confirm(`「${file.name}」の ${table.length}行を顧客リストに取り込みます。${prev && prev.file ? `\nいまの CSV（${prev.file}・${prev.rawN ?? prev.n}行）と入れ替わります（前の CSV も記録には残ります）。` : ""}${prev && (prev.removed.length || prev.added.length) ? `\n手で外した ${prev.removed.length}社・手で足した ${prev.added.length}社は、取り込んだあともそのまま効きます。` : ""}`)) return;
+      if (!confirm(`「${file.name}」の ${table.length}行を顧客リストに取り込みます。${prev && prev.file ? `\nいまの CSV（${prev.file}・${prev.rawN ?? prev.n}行）と入れ替わります（前の CSV も記録には残ります）。` : ""}${prev && prev.removed.length ? `\n手で外した ${prev.removed.length}社は、取り込んだあとも外したままです。` : ""}`)) return;
       if (b) { b.disabled = true; b.textContent = "取り込んでいます…"; }
       const j = await sendCsv({ file: file.name, head: table[0], rows: table.slice(1) });
       const cols = Object.entries({ name: "会社名", sfid: "SF の取引先ID", mcid: "ログインID", account: "アカウント名", plan: "プラン", end: "有料終了月", owner: "担当", industry: "業種", pref: "所在地", since: "取引開始", renew: "次の更新", status: "状態" })
@@ -137,39 +137,10 @@
     try { await editCust({ op: "del", sfid: r.src === "csv" ? "" : r.id, name: r.name, names: [r.csvRow && r.csvRow.name].filter(Boolean) }); }
     catch (e) { alert("外せませんでした：" + e.message); }
   }
-  async function addRow(r) {
-    if (!confirm(`「${r.name}」を顧客リストに足します。`)) return;
-    try { await editCust({ op: "add", sfid: r.id, name: r.name }); } catch (e) { alert("足せませんでした：" + e.message); }
-  }
   async function undoEdit(id, name) {
     if (!confirm(`「${name}」を外したのを取り消して、顧客リストに戻します。`)) return;
     try { await editCust({ op: "undo", id }); } catch (e) { alert("戻せませんでした：" + e.message); }
   }
-  // 一覧に無い会社（SF のユーザーでない会社・SF に無い会社）を名前で足す
-  function addDialog() {
-    const bg = document.createElement("div"); bg.className = "bl-sheet-bg";
-    bg.innerHTML = `<div class="bl-sheet mcu-add" role="dialog" aria-modal="true" aria-labelledby="mcuAddH"><button type="button" class="bl-x" aria-label="閉じる">×</button><div class="bl-sheet-in">
-      <h3 id="mcuAddH">顧客リストに会社を足す</h3>
-      <p class="mcu-note" style="margin:6px 0 14px">SF で有効なのに顧客リストに無い会社は、表の「④ SF で有効なのに顧客リストに無い」から1社ずつ足せます。ここは、その中に無い会社を足すときに使います。</p>
-      <label class="mcu-f"><span>会社名<b>必須</b></span><input id="mcuAddName" type="text" maxlength="120" placeholder="例：株式会社ネオキャリア" autocomplete="off" /></label>
-      <label class="mcu-f"><span>SF の取引先ID か URL（分かれば）</span><input id="mcuAddSf" type="text" maxlength="200" placeholder="001… または SF の取引先の画面の URL" autocomplete="off" /></label>
-      <p class="mcu-note" style="margin:0 0 14px">SF の取引先が分かると、担当・次の更新・直近の受注が SF から入ります。会社名だけのときは、株式会社などを外した名前で SF の会社と突き合わせます。</p>
-      <div style="display:flex;gap:8px"><button type="button" class="mcc-btn primary" id="mcuAddGo">足す</button><button type="button" class="mcc-btn" id="mcuAddNo">やめる</button></div></div></div>`;
-    const close = () => bg.remove();
-    bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
-    bg.querySelector(".bl-x").addEventListener("click", close);
-    bg.querySelector("#mcuAddNo").addEventListener("click", close);
-    document.body.appendChild(bg);
-    const nm = bg.querySelector("#mcuAddName"), sf = bg.querySelector("#mcuAddSf"), go = bg.querySelector("#mcuAddGo");
-    nm.focus();
-    go.addEventListener("click", async () => {
-      if (!nm.value.trim()) { alert("会社名を入れてください。"); nm.focus(); return; }
-      go.disabled = true; go.textContent = "足しています…";
-      try { await editCust({ op: "add", name: nm.value.trim(), sfid: sf.value.trim() }); close(); }
-      catch (e) { alert("足せませんでした：" + e.message); go.disabled = false; go.textContent = "足す"; }
-    });
-  }
-
   async function stopCsv() {
     if (!confirm("取り込んだ CSV を顧客リストに使うのをやめます（CSV の記録は消えません。もう一度取り込めば戻ります）。")) return;
     try { await sendCsv({ off: true }); S.data = null; await view(false); } catch (e) { alert("やめられませんでした：" + e.message); }
@@ -344,9 +315,10 @@
     const icDel = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
     const icAdd = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>';
     const S_IDX = new Map(list.map((r, i) => [r, i]));
+    // 顧客リストは CSV の会社だけ（2026-12-14 福井さん「手で足すのもやめる」）。CSV に無い会社には操作を出さない
     const actCell = (r) => (r.inCsv
       ? `<button type="button" class="mcu-act del" data-del="${S_IDX.get(r)}" title="顧客リストから外す（あとで戻せます）" aria-label="${esc(r.name)}を顧客リストから外す">${icDel}<span>外す</span></button>`
-      : `<button type="button" class="mcu-act add" data-add="${S_IDX.get(r)}" title="顧客リストに足す" aria-label="${esc(r.name)}を顧客リストに足す">${icAdd}<span>足す</span></button>`);
+      : `<span class="mcu-dim" title="顧客リストは MOCHICA の利用企業一覧（CSV）の会社だけです">CSV に無い</span>`);
     const renewCell = (r) => {
       const s = renewState(r, t); if (!s) return `<span class="mcu-dim">—</span>`;
       const tag = s === "over" ? `<span class="mcu-tag over">期限切れ</span>` : s === "this" ? `<span class="mcu-tag this">今月</span>` : s === "next" ? `<span class="mcu-tag next">来月</span>` : "";
@@ -377,14 +349,14 @@
       const B = c.buckets || {}, L = c.looks || {};
       const sub = (k, label) => `<button type="button" class="mcu-sub" data-only="lk_${k}" aria-pressed="${S.only === "lk_" + k}">${label} <b>${(L[k] || 0).toLocaleString("ja-JP")}</b></button>`;
       return `<div class="mcu-sec">
-        <div class="mcu-sec-h"><b>顧客リストと SF の突き合わせ</b><span>カードを押すとその会社だけが表に出ます。④⑤の会社は表の右端の「足す」で顧客リストに入れられます。</span></div>
+        <div class="mcu-sec-h"><b>顧客リストと SF の突き合わせ</b><span>カードを押すとその会社だけが表に出ます。顧客リストは CSV の会社だけです（④⑤は SF の入力もれを見つけるための参考で、顧客リストには入りません）。</span></div>
         <div class="mcu-cards">
           ${cardEm("b_both", "① 顧客リスト・SF とも有効", B.both, "key", "そろっている会社")}
           ${cardEm("b_csvgone", "② 顧客リストにあるが SF では解約・更新切れ", B.csvgone, B.csvgone ? "warn" : "", "SF の更新・受注の入力もれか、解約した会社")}
           <div class="mcu-card${B.csvonly ? " warn" : ""}" data-only="csvonly" role="button" tabindex="0" aria-pressed="${S.only === "csvonly"}"><small>③ 顧客リストにあって SF のユーザーに無い</small><b>${(B.csvonly || 0).toLocaleString("ja-JP")}</b><span>社</span>
             <em class="mcu-subs">${sub("acct", "取引先あり")}${sub("lead", "リードだけ")}${sub("none", "SF に無い")}${L.unknown ? sub("unknown", "未確認") : ""}
               ${B.csvonly ? `<button type="button" class="mcu-sub look" id="mcuLook" title="CSV にだけある会社を、SF の取引先（状態が「ユーザー」以外も）とリードから会社名で探します">SF で探す</button>` : ""}</em></div>
-          ${cardEm("nocsv", "④ SF で有効なのに顧客リストに無い", B.nocsv, B.nocsv ? "warn" : "", "顧客なら「足す」。違えば SF の解約の入力もれ")}
+          ${cardEm("nocsv", "④ SF で有効なのに顧客リストに無い", B.nocsv, B.nocsv ? "warn" : "", "顧客リストには入れない。SF の解約の入力もれの目安")}
           ${cardEm("b_gone", "⑤ SF で解約済み・顧客リストにも無い", B.gone, "", "両方とも顧客ではない（そろっている）")}
         </div></div>`;
     };
@@ -415,8 +387,7 @@
         <select class="mcc-sel" id="mcuOwner" aria-label="担当で絞る"><option value="">担当：全員</option>${owners.map((o) => `<option value="${esc(o)}"${o === S.owner ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>
         <span class="mca-empty" style="padding:0">${S.only === "removed" && csv ? `${csv.removed.length.toLocaleString("ja-JP")}社を外しています` : `${list.length.toLocaleString("ja-JP")}社を表示`}</span>
         <button type="button" class="mcc-btn primary" id="mcuCs" style="margin-left:auto;height:32px" title="顧客リストから会社を選んで、CS がかける MOCHICALL のリストに入れます（管理者だけ）">CS のかけ先に入れる</button>
-        <button type="button" class="mcc-btn" id="mcuAdd" style="height:32px" title="顧客リストに会社を1社足します">会社を足す</button>
-        <button type="button" class="mcc-btn" id="mcuCsv" style="height:32px" title="MOCHICA の管理画面から書き出した企業一覧（見出しが無くても読めます）か、会社名の列がある CSV を取り込みます。手で足した・外した会社はそのまま効きます">CSV を取り込む</button>
+        <button type="button" class="mcc-btn" id="mcuCsv" style="height:32px" title="MOCHICA の管理画面から書き出した企業一覧（見出しが無くても読めます）か、会社名の列がある CSV を取り込みます。この CSV の会社だけが顧客リストになります。手で外した会社は外したままです">CSV を取り込む</button>
         <input type="file" id="mcuCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden />
         <button type="button" class="mcc-btn" id="mcuExport" style="height:32px" title="いま表に出ている会社（絞り込み・並びのまま）を CSV で書き出します">表示中を CSV で書き出す</button>
         <button type="button" class="mcc-btn" id="mcuReload" style="height:32px">SF から読み直す</button>
@@ -425,14 +396,14 @@
     function tableOrEmpty() {
       return list.length ? `<div class="mcu-wrap"><table class="mcu-tbl"><thead><tr>${cols.map(([c, l]) => `<th${c === "emp" ? ' class="num"' : ""}><button type="button" data-sort="${c}" aria-label="${l}で並べかえ">${l}${S.sort === c ? (S.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("")}${custMode ? "<th></th>" : ""}</tr></thead>
         <tbody>${list.map(row).join("")}</tbody></table></div>`
-        : `<p class="mca-empty">${(custMode ? cust.length : all.length) ? "条件に合う会社はありません。探す言葉や担当の絞り込みを変えてください。" : custMode ? "顧客リストに会社がありません。「CSV を取り込む」か「会社を足す」で入れてください。" : "SF に「ユーザー」の Mochica の取引先がありませんでした。"}</p>`;
+        : `<p class="mca-empty">${(custMode ? cust.length : all.length) ? "条件に合う会社はありません。探す言葉や担当の絞り込みを変えてください。" : custMode ? "顧客リストに会社がありません。MOCHICA の管理画面で企業一覧を書き出し、「CSV を取り込む」で入れてください。" : "SF に「ユーザー」の Mochica の取引先がありませんでした。"}</p>`;
     }
     function note() {
       const sfRule = "SF の状態（有効など）＝SF の取引先（レコードタイプ Mochica・状態「ユーザー」）の商談から決めたもの。<b>有効</b>＝①完了予定日が今日以降の、閉じていない更新の商談（リピート用）がある、または ②12か月以内に受注（新規・更新〔07：更新〕・追加）がある会社。ただし、最後の受注より後に MOCHICA（キャンセル）が確定し、閉じていない更新の商談も無い会社は除きます。状態の札にマウスを乗せると、どの条件に当たったかが出ます。次の更新＝閉じていない更新の商談のうち、今日以降でいちばん近い完了予定日（今日以降が無ければ、過ぎたままのもの）、直近の受注＝新規・更新（07：更新）・追加の受注のうち3年以内でいちばん新しいもの。";
       const tail = `${(S.data.notes || []).map((n) => `<br>${esc(n)}`).join("")}${!all.length && other.length ? `<br>ほかの事業で「ユーザー」の取引先：${other.map(([k, n]) => `${esc(k)} ${n}社`).join("・")}` : ""}`;
       if (custMode && csv.sfBase) return `<p class="mcu-note"><b>顧客リスト</b>＝CSV を取り込んでいないので、SF で有効な会社に、手で足した会社を加え、手で外した会社を除いたもの。表の右端の「外す」で外せます（「手で外した会社」から戻せます）。手で足した・外した会社は、あとで CSV を取り込んでもそのまま効きます。顧客リストの正解は MOCHICA の利用企業一覧の CSV です。「CSV を取り込む」で取り込むと、その会社が顧客リストの元になります。
         ${sfRule}<br>SF を読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${tail}</p>`;
-      if (custMode) return `<p class="mcu-note"><b>顧客リスト</b>＝取り込んだ CSV（MOCHICA の利用企業一覧）の会社に、手で足した会社を加え、手で外した会社を除いたもの。同じ会社のアカウントが2つ以上あるときは1社にまとめます。手で足した・外した会社は、CSV を取り込み直してもそのまま効きます（「手で外した会社」から戻せます）。SF とは、SF の取引先ID があればそれで、無ければ会社名（株式会社などを外して）で突き合わせ、担当・業種・次の更新・直近の受注を SF から出します。
+      if (custMode) return `<p class="mcu-note"><b>顧客リスト</b>＝取り込んだ CSV（MOCHICA の利用企業一覧）の会社から、手で外した会社を除いたもの。CSV に無い会社は入りません（SF で有効でも入れない）。同じ会社のアカウントが2つ以上あるときは1社にまとめます。手で外した会社は、CSV を取り込み直しても外したままです（「手で外した会社」から戻せます）。SF とは、SF の取引先ID があればそれで、無ければ会社名（株式会社などを外して）で突き合わせ、担当・業種・次の更新・直近の受注を SF から出します。
         ${sfRule} ③の「SF で探す」は、SF の取引先（状態・事業を問わず）とコンバートしていないリードを会社名で探し、株式会社などを外した名前が同じものだけを当たりにします${csv.lookAt ? `（探した時刻：${esc(new Date(csv.lookAt).toLocaleString("ja-JP"))}）` : ""}。
         <br>SF を読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${csv.file ? `。取り込んだ CSV：${esc(csv.file)}（${esc(new Date(csv.at).toLocaleString("ja-JP"))}・${esc(csv.by)}） <button type="button" class="mcu-link" id="mcuCsvOff">CSV を使うのをやめる</button>` : ""}${tail}</p>`;
       return `<p class="mcu-note">過去利用ユーザー＝SF の取引先（レコードタイプ Mochica）で、取引先の状態が「ユーザー」の会社（解約しても「ユーザー」のまま残ります）。今の有効ユーザー＝そのうち SF で有効の会社。${sfRule}完了予定日を過ぎても開いたままの更新の商談は閉じ忘れが多いので、有効かどうかには使いません。顧客リストの正解は MOCHICA の利用企業一覧の CSV です。「CSV を取り込む」で取り込むと、その会社が顧客リストになります。読んだ時刻：${esc(new Date(S.data.at).toLocaleString("ja-JP"))}${tail}</p>`;
@@ -447,9 +418,8 @@
     fi.addEventListener("change", () => { const f = fi.files && fi.files[0]; fi.value = ""; if (f) importCsv(f); });
     const off = $("mcuCsvOff"); if (off) off.addEventListener("click", stopCsv);
     $("mcuExport").addEventListener("click", exportCsv);
-    $("mcuAdd").addEventListener("click", addDialog);
+
     box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => delCust(list[+b.dataset.del])));
-    box.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => addRow(list[+b.dataset.add])));
     box.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => undoEdit(+b.dataset.undo, b.dataset.name)));
     const lb = $("mcuLook"); if (lb) lb.addEventListener("click", (e) => { e.stopPropagation(); lookupCsv(); });
     // ③のカードは中に小さなボタン（取引先あり・リードだけ…）があるので、押したところのものだけを効かせる
