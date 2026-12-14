@@ -849,19 +849,22 @@ export const WHEN_M = monthsAhead(WHEN_SRC);   // 切り口（server/mccuts.js�
 //   fillWhenSrc が埋める。履歴が無ければ最終活動日→作成日）。まだ調べていなければ seg の SF 最終活動日。どれも無ければ新しい情報とみなす。
 //   月だけ（「3月」）は、情報の日付から見て次に来るその月と読む（2月に聞いた「3月」は、11月にはもう過ぎている）
 export const WHEN_OPEN_M = 2, WHEN_STALE_DAYS = 365;
-function whenSql(t) {
+//   ref：何月から数えるか（年*12+月 の SQL）。無ければ今月。リスト分析の「時期一致」はかけた月から数える（server/mclistana.js）
+function whenSql(t, ref) {
   const src = WHEN_SRC.replace(/\bc\./g, `${t}.`);
   const heard = `(COALESCE(${t}.hearing->>'when','') ~ '^[0-9]{1,2}月$' OR COALESCE(${t}.hearing->>'budgetWhen','') ~ '^[0-9]{1,2}月$')`, hAt = `${t}.hearing->>'at'`;
   const at = `(CASE WHEN ${heard} THEN COALESCE(CASE WHEN ${hAt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (${hAt})::timestamptz END, ${t}.last_at)
     ELSE COALESCE(${t}.when_src_at, CASE WHEN COALESCE(${t}.seg->>'sfAct','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN (${t}.seg->>'sfAct')::timestamptz END) END)`;
-  const atJ = `(${at} AT TIME ZONE 'Asia/Tokyo')`, nowYm = `(EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)`;
+  const atJ = `(${at} AT TIME ZONE 'Asia/Tokyo')`, nowYm = ref || `(EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)`;
   const m = `(CASE WHEN ${src} ~ '^[0-9]{4}-[0-9]{2}$' THEN (substr(${src},1,4)::int*12 + substr(${src},6,2)::int) - ${nowYm}
     WHEN ${src} ~ '^[0-9]{1,2}$' AND ${at} IS NOT NULL THEN ((EXTRACT(YEAR FROM ${atJ})::int + CASE WHEN ${src}::int < EXTRACT(MONTH FROM ${atJ})::int THEN 1 ELSE 0 END)*12 + ${src}::int) - ${nowYm}
-    WHEN ${src} ~ '^[0-9]{1,2}$' THEN ((${src}::int - EXTRACT(MONTH FROM ${JST})::int + 12) % 12) END)`;
+    WHEN ${src} ~ '^[0-9]{1,2}$' THEN ((${src}::int - ${ref ? `((${ref} - 1) % 12 + 1)` : `EXTRACT(MONTH FROM ${JST})::int`} + 12) % 12) END)`;
   return { at, m };
 }
 // 検討時期まで何か月か（聞いた日から見た月で数える。過ぎていればマイナス）。切り口（mccuts.js）の「今月・来月・時期が過ぎた」に使う
 export const whenMonthsSql = (t = "c") => whenSql(t).m;
+// ある時刻（ts＝timestamptz の SQL）の月から見て、検討時期まで何か月か（2026-12-14 リスト分析の時期一致率）
+export const whenMonthsAtSql = (t, ts) => whenSql(t, `(EXTRACT(YEAR FROM (${ts}) AT TIME ZONE 'Asia/Tokyo')::int*12 + EXTRACT(MONTH FROM (${ts}) AT TIME ZONE 'Asia/Tokyo')::int)`).m;
 // hold＝時期待ち（かけない）／stale＝時期は先だが情報が1年以上前（かける）／ok＝時期が近い・過ぎた・分からない。
 //   架電で「未定」と聞けたら、SF の古い月より新しいので待たせない
 export function whenStateSql(t = "c") {

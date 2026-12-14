@@ -2,6 +2,7 @@
 //   「担当接続に差が出すぎている。その中身が知りたい」「各メンバーはこういうところにかけた、その結果○○だった」
 //   「セールスフォースのダッシュボードを参考に、円グラフや図解で直感的に」「説明文じゃなく図で」。
 //   数えるのはサーバー（server/mclistana.js・MOCHICALL の記録・管理者だけ）。期間は上のボタンか日付で選ぶ（はじめは直近90日・1年まで）。図は SVG と CSS だけで描く（ライブラリを足さない）。
+//   時期一致率（2026-12-14 福井さん）：かけた月から見て検討時期が当月か翌月だったコールの割合（数えるのは server/mclistana.js）。
 //   上から：数字のタイル → 担当接続率の差（メンバーの横棒）→ お断り理由（ドーナツ）→ 属性を選んで「どこにかけて・どうだったか」（属性ごとの率・メンバーごとのかけ先の割合・メンバー×属性の接続率の表）
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -63,7 +64,7 @@
       return `<div class="la-bar${few ? " few" : ""}" title="${esc(m.name)}：コール ${nf(m.calls)}・接続 ${nf(m.conn)}・アポ ${nf(m.apo)}・お断り ${nf(m.rej)}・${nf(m.days)}日（1日 ${m.perDay}本）${top ? `・いちばん多いお断り「${esc(top.k)}」` : ""}${few ? "\n30本未満なので率はぶれやすい" : ""}">
         <span class="nm">${esc(m.name)}</span>
         <span class="tr"><i style="width:${w(r)}" class="${r >= avg ? "up" : "dn"}"></i><em style="left:${w(avg)}"></em></span>
-        <b>${pc(m.conn, m.calls)}</b><small>${nf(m.calls)}本・アポ ${pc(m.apo, m.conn)}・1日${m.perDay}本</small></div>`; }).join("");
+        <b>${pc(m.conn, m.calls)}</b><small>${nf(m.calls)}本・アポ ${pc(m.apo, m.conn)}・時期一致 ${pc(m.tm, m.calls)}・1日${m.perDay}本</small></div>`; }).join("");
     const g = d.gap;
     return `<div class="la-gap">${g ? `<span>最大 <b>${(g.max * 100).toFixed(1)}%</b></span><span>最小 <b>${(g.min * 100).toFixed(1)}%</b></span><span class="dif">差 <b>${((g.max - g.min) * 100).toFixed(1)}</b> ポイント</span>` : ""}<span class="avg"><em></em>チーム平均 ${(avg * 100).toFixed(1)}%</span></div>${rows || '<div class="mc-note">まだ記録がありません</div>'}`;
   }
@@ -71,10 +72,10 @@
   // 属性ごとの結果：値ごとにコールの量（棒）と接続率・接続→アポ・アポ率
   function dimRates(dm, cm) {
     const mx = Math.max(1, ...dm.items.map((x) => x.calls)), sum = dm.items.reduce((a, x) => a + x.calls, 0);   // 割合＝この値にかけたコール ÷ 全コール（新卒媒体の掲載比率もここで見る）
-    return `<div class="la-dr"><div class="la-dr-h"><span></span><span title="かけた本数と、全コールに占める割合">コール</span><span title="担当者と話せた ÷ コール">接続率</span><span title="アポ ÷ 担当者と話せた">接続→アポ</span><span title="お断り ÷ 担当者と話せた">お断り</span></div>
+    return `<div class="la-dr"><div class="la-dr-h"><span></span><span title="かけた本数と、全コールに占める割合">コール</span><span title="担当者と話せた ÷ コール">接続率</span><span title="アポ ÷ 担当者と話せた">接続→アポ</span><span title="お断り ÷ 担当者と話せた">お断り</span><span title="かけた月から見て、検討時期が当月か翌月だったコール ÷ コール">時期一致</span></div>
       ${dm.items.map((x) => `<div class="la-dr-r"><span class="v"><i style="background:${cm.get(x.v)}"></i>${esc(x.v)}</span>
         <span class="c"><i style="width:${(x.calls / mx * 100).toFixed(1)}%"></i><small>${nf(x.calls)}・${pc(x.calls, sum)}</small></span>
-        <b class="cn">${pc(x.conn, x.calls)}</b><b class="ca">${pc(x.apo, x.conn)}</b><b class="rj">${pc(x.rej, x.conn)}</b></div>`).join("")}</div>`;
+        <b class="cn">${pc(x.conn, x.calls)}</b><b class="ca">${pc(x.apo, x.conn)}</b><b class="rj">${pc(x.rej, x.conn)}</b><b class="tm" title="時期が分かるコール ${nf(x.tk)}・一致 ${nf(x.tm)}（うちアポ ${nf(x.tma)}）">${pc(x.tm, x.calls)}</b></div>`).join("")}</div>`;
   }
 
   // メンバーごとのかけ先の割合（100% の積み上げ棒）：リストの種類の分配が均一かを見る
@@ -107,7 +108,8 @@
         <div class="la-k cn"><span>接続率</span><b>${pc(t.conn, t.calls)}</b><small>${nf(t.conn)}</small></div>
         <div class="la-k ca"><span>接続→アポ</span><b>${pc(t.apo, t.conn)}</b><small>${nf(t.apo)}</small></div>
         <div class="la-k"><span>アポ率</span><b>${pc(t.apo, t.calls)}</b></div>
-        <div class="la-k rj"><span>お断り</span><b>${nf(t.rej)}</b><small>接続の ${pc(t.rej, t.conn)}</small></div></div>
+        <div class="la-k rj"><span>お断り</span><b>${nf(t.rej)}</b><small>接続の ${pc(t.rej, t.conn)}</small></div>
+        <div class="la-k tm" title="かけた月から見て、検討時期（架電で聞いた④・㉖ → SF の検討開始時期）が当月か翌月だったコールの割合。&#10;その架電で初めて聞けた時期も入るので、アポの電話は一致側に寄りやすい"><span>時期一致率</span><b>${pc(t.tm, t.calls)}</b><small>時期が分かる ${pc(t.tk, t.calls)}・一致時のアポ率 ${pc(t.tma, t.tm)}</small></div></div>
       <div class="la-grid">
         <section class="la-card"><h4>担当接続率の差</h4>${connBars(d)}</section>
         <section class="la-card"><h4>お断り理由</h4>${donut(d.reasons, d.reasons.reduce((a, x) => a + x.n, 0))}</section>

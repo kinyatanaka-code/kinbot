@@ -12,6 +12,10 @@
 //   レポートの画面（/api/mccall/report/calls）と同じ決まりにして、画面ごとに数が食い違わないようにする。
 //   会社の属性は、切り口タブと同じ式（mccuts.js の cutDefs）。従業員数だけは切り口に無いので、調べの元（mcsize.js の EMP_SRC）を帯（empBand）にする。
 //   ハードデータ（会社の事実）だけを使う：温度・前回の結果・時期のような「かけた結果で変わる値」は混ぜない。
+//   時期一致率（2026-12-14 福井さん「アポ率などの数字のほかに時期一致度を定量的な数字で」・定義は福井さんの選択）：
+//     かけた月から見て、検討時期が当月か翌月だったコールの割合。検討時期は切り口・かけるリストと同じ（架電で聞いた④・㉖→ SF の検討開始時期）。
+//     属性の行には混ぜず、別の数（tk＝時期が分かるコール・tm＝一致したコール・tma＝一致したコールのアポ）として足す。
+//     検討時期は会社の今の値なので、その架電で初めて聞けた時期も入る（アポの電話は時期を聞くことが多く、一致側に寄りやすい）。
 //
 // 重さ（2026-12-01 福井さん「実運用でのバックグラウンド処理が重すぎる」）：
 //   属性の式（特に採用人数）は重いので、画面を開くたびには数えない。裏で1回だけ数えて30分覚え、呼んだ人にはすぐ返す。
@@ -20,6 +24,7 @@ import { dbPool } from "./db.js";
 import { cutDefsAll, cutsSlot } from "./mccuts.js";
 import { EMP_SRC } from "./mcsize.js";
 import { empBand, EMP_BANDS } from "./mcmodel_band.js";
+import { whenMonthsAtSql } from "./mccall.js";
 
 const P = () => dbPool();
 export const LISTANA_DAYS = 90;
@@ -57,16 +62,18 @@ const TOP = 10;   // 値が多い属性（リスト・業界など）は上位�
 const UNKNOWN = "不明";
 
 // ───── 純関数（DB を使わない。dev/mclistana_test.mjs で直接試す） ─────
-const z = () => ({ calls: 0, conn: 0, apo: 0, rej: 0, leads: 0 });
-const add = (a, r) => { a.calls += r.calls; a.conn += r.conn; a.apo += r.apo; a.rej += r.rej; a.leads += 1; };
+const NK = ["calls", "conn", "apo", "rej", "tk", "tm", "tma"];
+const z = () => ({ calls: 0, conn: 0, apo: 0, rej: 0, tk: 0, tm: 0, tma: 0, leads: 0 });
+//   1行ずつ何十回も呼ぶので、ループにせず並べて書く（重さの試験 dev/mclistana_test.mjs）
+const add = (a, r) => { a.calls += r.calls; a.conn += r.conn; a.apo += r.apo; a.rej += r.rej; a.tk += r.tk || 0; a.tm += r.tm || 0; a.tma += r.tma || 0; a.leads += 1; };
 //   rows：会社×人ごとの数 { lead, who, calls, conn, apo, rej }。attrs：会社 → { 属性: 値 }。days：人 → かけた日数。reasons：{ who, k, n }
-//   3か月分は数万組になるので、4000組ごとに手放して、ほかの人の頼みを止めない
+//   3か月分は数万組になるので、2000組ごとに手放して、ほかの人の頼みを止めない
 export async function summarize({ rows, attrs, days = new Map(), reasons = [], names = new Map(), orders = {} }) {
   const tot = z(), per = new Map(), dim = new Map(LISTANA_DIMS.map((d) => [d.k, new Map()]));
   const pOf = (w) => { let p = per.get(w); if (!p) per.set(w, (p = { who: w, ...z(), mix: {} })); return p; };
   let i = 0;
   for (const r of rows) {
-    if (++i % 4000 === 0) await new Promise((ok) => setImmediate(ok));
+    if (++i % 2000 === 0) await new Promise((ok) => setImmediate(ok));
     add(tot, r); const p = pOf(r.who); add(p, r);
     const a = attrs.get(r.lead) || {};
     for (const d of LISTANA_DIMS) {
@@ -89,8 +96,8 @@ export async function summarize({ rows, attrs, days = new Map(), reasons = [], n
     if (items.length > TOP + 1) {
       const keep = items.slice(0, TOP), rest = items.slice(TOP), o = { v: `そのほか ${rest.length}種類`, rest: true, ...z(), by: [] };
       const bm = new Map();
-      for (const it of rest) { for (const k of ["calls", "conn", "apo", "rej", "leads"]) o[k] += it[k];
-        for (const b of it.by) { let x = bm.get(b.who); if (!x) bm.set(b.who, (x = { who: b.who, ...z() })); for (const k of ["calls", "conn", "apo", "rej", "leads"]) x[k] += b[k]; } }
+      for (const it of rest) { for (const k of [...NK, "leads"]) o[k] += it[k];
+        for (const b of it.by) { let x = bm.get(b.who); if (!x) bm.set(b.who, (x = { who: b.who, ...z() })); for (const k of [...NK, "leads"]) x[k] += b[k]; } }
       o.by = [...bm.values()]; items = [...keep, o];
     }
     return { k: d.k, label: d.label, items };
@@ -110,6 +117,7 @@ async function compute(rg, nameMap = async () => new Map()) {
   const since = new Date(dayMs(rg.from)), until = new Date(dayMs(rg.to) + 864e5);
   const defs = new Map(cutDefsAll().map((c) => [c.k, c]));
   const cols = LISTANA_DIMS.filter((d) => d.k !== "emp" && defs.get(d.k) && !defs.get(d.k).multi).map((d) => `(${defs.get(d.k).sql}) AS "${d.k}"`);
+  const WM = whenMonthsAtSql("c", "g.created_at"), TM = `(${WM}) BETWEEN 0 AND 1`;
   const W = `NOT g.undone AND g.biz = 'MOCHICA' AND g.created_at >= $1 AND g.created_at < $2 AND g.lead_id IS NOT NULL`;
   await cutsSlot.wait();
   const cx = await P().connect();
@@ -118,8 +126,10 @@ async function compute(rg, nameMap = async () => new Map()) {
     await cx.query("BEGIN"); await cx.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cx.query("SET LOCAL statement_timeout = '600s'");
     rows = (await cx.query(`SELECT g.lead_id AS lead, lower(g.caller) AS who, count(*)::int AS calls,
         count(*) FILTER (WHERE g.reach = 'person')::int AS conn, count(*) FILTER (WHERE g.outcome = 'apo')::int AS apo,
-        count(*) FILTER (WHERE g.outcome = 'reject')::int AS rej
-      FROM mc_call_logs g WHERE ${W} GROUP BY 1, 2`, [since, until])).rows;
+        count(*) FILTER (WHERE g.outcome = 'reject')::int AS rej,
+        count(*) FILTER (WHERE (${WM}) IS NOT NULL)::int AS tk, count(*) FILTER (WHERE ${TM})::int AS tm,
+        count(*) FILTER (WHERE ${TM} AND g.outcome = 'apo')::int AS tma
+      FROM mc_call_logs g LEFT JOIN mc_call_leads c ON c.id = g.lead_id WHERE ${W} GROUP BY 1, 2`, [since, until])).rows;
     dz = (await cx.query(`SELECT lower(g.caller) AS who, count(DISTINCT (g.created_at AT TIME ZONE 'Asia/Tokyo')::date)::int AS d FROM mc_call_logs g WHERE ${W} GROUP BY 1`, [since, until])).rows;
     rz = (await cx.query(`SELECT lower(g.caller) AS who, NULLIF(g.reason, '') AS k, count(*)::int AS n FROM mc_call_logs g WHERE ${W} AND g.outcome = 'reject' GROUP BY 1, 2`, [since, until])).rows;
     const ids = [...new Set(rows.map((r) => r.lead))];
