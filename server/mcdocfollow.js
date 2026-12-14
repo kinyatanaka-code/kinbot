@@ -49,9 +49,13 @@ const STAT_COLS = ["view_count", "viewer_count", "total_sec", "cta_clicks", "sha
 
 // 一覧の行を、控えてある送付の記録に当てて「変わったものだけ」返す（変わっていない行は書かない＝DB を無駄に書かない）。
 //   当て方：送ったときに控えたルームの番号 → URL。どちらにも当たらないルーム（doc-room の画面で作ったもの等）は無視する
-export function matchRooms(rooms, sends, nowIso) {
+function sendIndex(sends) {
   const byRoom = new Map(), byUrl = new Map();
   for (const s of sends) { if (s.room_id) byRoom.set(String(s.room_id), s); const k = roomKey(s.url); if (k) byUrl.set(k, s); }
+  return { byRoom, byUrl };
+}
+export function matchRooms(rooms, sends, nowIso, idx = sendIndex(sends)) {
+  const { byRoom, byUrl } = idx;
   const out = [];
   for (const r of rooms || []) {
     if (!r) continue;
@@ -62,6 +66,23 @@ export function matchRooms(rooms, sends, nowIso) {
     const changed = STAT_COLS.some((k) => !same(k)) || !!v.live_at || (!s.room_id && r.room_id != null);
     if (!changed) continue;
     out.push({ id: s.id, room_id: s.room_id || (r.room_id != null ? String(r.room_id).slice(0, 80) : null), ...v, live_at: v.live_at || when(s.live_at), live_page: v.live_at ? v.live_page : (s.live_page || "") });
+  }
+  return out;
+}
+// サーバーで使うのはこちら：1,000 ルームごとにほかの人の頼みへ順番を譲る（10分に1回の全部読みで数千ルームあっても、架電の画面を待たせない）
+export async function matchRoomsAsync(rooms, sends, nowIso, size = 1000) {
+  const list = rooms || [], out = [];
+  // 送付の索引づくりも、1,000 件ごとに譲る（URL を読み解くのが数千件だと重い）
+  const idx = { byRoom: new Map(), byUrl: new Map() };
+  for (let i = 0; i < sends.length; i += size) {
+    const part = sendIndex(sends.slice(i, i + size));
+    for (const [k, v] of part.byRoom) idx.byRoom.set(k, v);
+    for (const [k, v] of part.byUrl) idx.byUrl.set(k, v);
+    await new Promise((r) => setImmediate(r));
+  }
+  for (let i = 0; i < list.length; i += size) {
+    out.push(...matchRooms(list.slice(i, i + size), null, nowIso, idx));
+    if (i + size < list.length) await new Promise((r) => setImmediate(r));
   }
   return out;
 }
@@ -76,8 +97,11 @@ export function groupFollow(rows, now = Date.now()) {
   for (const r of rows) {
     const k = r.lead_id; let g = by.get(k);
     if (!g) {
+      // 架電の結果を「資料送付」で記録すると、次の時刻を選ばなければ会社は終わり（done）になる（mccall.js の記録）。
+      //   それは「資料を送って、あとは向こう次第」という意味で、まさにここで追いかける会社なので、終わった会社に数えない
+      //   （2026-12-14 本番で確かめたら、送った4社が全部「終わった会社」に入っていた）
       g = { leadId: k, company: r.company || "", person: r.person || "", list: r.list_name || "", attempts: r.attempts || 0, lastAt: r.last_at || null,
-        leadDone: !!r.done || !!r.dup_of, lastOutcome: r.last_outcome || "", sends: 0, sentAt: null, firstSentAt: null, docName: "", to: "",
+        leadDone: (!!r.done && r.last_outcome !== "doc_send") || !!r.dup_of, lastOutcome: r.last_outcome || "", sends: 0, sentAt: null, firstSentAt: null, docName: "", to: "",
         views: 0, viewers: 0, totalSec: 0, cta: 0, shares: 0, booked: false, firstView: null, lastView: null, liveAt: null, livePage: "", topPage: "", sendIds: [] };
       by.set(k, g);
     }

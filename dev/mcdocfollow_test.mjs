@@ -1,7 +1,7 @@
 // 資料の追いかけ（server/mcdocfollow.js）の確かめ。node dev/mcdocfollow_test.mjs
 //   ①doc-room の一覧を送付の記録に当てる ②会社ごとにまとめて追いかけの順に並べる ③履歴の1行 ④本番の量での重さ
 import assert from "node:assert/strict";
-import { roomKey, matchRooms, groupFollow, docViewLine, topPage, LIVE_MS } from "../server/mcdocfollow.js";
+import { roomKey, matchRooms, matchRoomsAsync, groupFollow, docViewLine, topPage, LIVE_MS } from "../server/mcdocfollow.js";
 import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 
 const NOW = Date.parse("2026-12-14T05:00:00Z"), iso = (ms) => new Date(ms).toISOString();
@@ -54,6 +54,13 @@ assert.equal(by["前に見ていた社"].stage, "hot", "見ていた時刻が古
 assert.equal(by["かけた社"].stage, "done", "見られた後にかけたら済み");
 assert.equal(by["終わった社"].stage, "done");
 assert.equal(by["まだ社"].stage, "wait"); assert.equal(by["まだ社"].daysSent, 3);
+// 結果を「資料送付」で記録して終わり（done）になった会社は、追いかける会社のまま（本番で全部「終わった」に入っていた）
+const ds = groupFollow([
+  row({ id: 70, lead_id: 700, company: "送って未閲覧", created_at: iso(NOW - 86400e3), done: true, last_outcome: "doc_send", last_at: iso(NOW - 86400e3) }),
+  row({ id: 71, lead_id: 710, company: "送って閲覧", created_at: iso(NOW - 86400e3), done: true, last_outcome: "doc_send", last_at: iso(NOW - 86400e3), view_count: 1, first_view_at: iso(NOW - 600e3), last_view_at: iso(NOW - 600e3) }),
+  row({ id: 72, lead_id: 720, company: "お断り", created_at: iso(NOW - 86400e3), done: true, last_outcome: "reject", last_at: iso(NOW - 86400e3) }),
+], NOW);
+assert.deepEqual(ds.map((x) => [x.company, x.stage]), [["送って閲覧", "hot"], ["送って未閲覧", "wait"], ["お断り", "done"]]);
 
 // ③ 履歴の1行
 assert.match(docViewLine({ url: "u", view_count: 3, first_view_at: iso(NOW), last_view_at: iso(NOW), total_sec: 130, cta_clicks: 1 }), /閲覧：3回.*合計 2分10秒.*予約画面を開いた/);
@@ -65,7 +72,8 @@ const N = 8000;
 const bigSends = rowsOf(N, (i) => ({ id: i + 1, url: `https://doc-room.vercel.app/r/t${i}`, room_id: i % 2 ? `id${i}` : null, view_count: i % 3 }));
 const bigRooms = rowsOf(N, (i) => ({ room_id: `id${i}`, url: `https://doc-room.vercel.app/r/t${i}`, view_count: i % 5, last_view_at: iso(NOW - i * 1000),
   documents: [{ title: "資料", page_sec: { 1: i % 7, 2: i % 11 } }] }));
-await perf(`doc-room の一覧 ${N} ルームを送付 ${N} 件に当てる`, () => matchRooms(bigRooms, bigSends, iso(NOW)), { ms: 100 });
+const big = await perf(`doc-room の一覧 ${N} ルームを送付 ${N} 件に当てる（1,000 ルームごとに譲る）`, () => matchRoomsAsync(bigRooms, bigSends, iso(NOW)), { ms: 300 });
+assert.equal(big.length, matchRooms(bigRooms, bigSends, iso(NOW)).length, "分けて当てても結果は同じ");
 // 1人分の一覧（上限 500 行）をまとめる × 同時に開いている人数（1分に1回ずつ）
 const mine = rowsOf(500, (i) => row({ id: i, lead_id: i % 300, company: `社${i}`, created_at: iso(NOW - (i % 40) * 86400e3), view_count: i % 4,
   first_view_at: i % 4 ? iso(NOW - 86400e3) : null, last_view_at: i % 4 ? iso(NOW - 3600e3) : null }));
