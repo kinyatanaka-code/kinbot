@@ -332,9 +332,11 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "50";
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 1600)`);
   assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "2％より上にはできない");
-  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0";
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
-  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "既定（0）では1社でも残れば言い切らない");
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "0 を入れると1社でも残れば言い切らない");
+  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 1, 1, 0], "既定（0.5％）では100社（約0.3％）は言い切る");
   //   毎朝の「中断」で終わる回でも、3万社以上を読めていて社名の分からない会社が0なら、載っていない会社は掲載なし（確認済みで無し）
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 0)`);
   //   そのあとサーバーの入れ替わりで切れた回（数が無い）は飛ばして、数を残した最後の回で見る

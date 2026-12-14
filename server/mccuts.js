@@ -79,9 +79,14 @@ const arr = (xs) => `ARRAY[${xs.map(lit).join(",")}]::text[]`;
 export const NOSF = `(c.sf_lead_id IS NULL OR c.sf_lead_id !~ '^00Q' OR COALESCE(c.sfx ? '_missing', false))`;
 let _cuts = null;
 // マイナビの一覧に社名の分からない会社が少し残っていても「掲載なし」「確認済みで無し」と言ってよい残りの割合（一覧の％）。
-//   2026-12-14 福井さん「何社残れば『無し』と言ってよいかの基準を案として出す（決めるのはオーナー）」。既定0（1社でも残れば言わない）。
+//   2026-12-14 福井さん「何社残れば『無し』と言ってよいかの基準を案として出す（決めるのはオーナー）」。既定0.5（オーナー決定 2026-12-14。環境変数に 0 を入れると、1社でも残れば言わない形に戻せる）。
 //   上げすぎると、名前の分からない会社に入っているリードを「無し」と誤るので、2％より上にはできない
-export function myUnknownPct(env = process.env) { const n = Number(env.MCCALL_MYNAVI_UNKNOWN_PCT); return Number.isFinite(n) && n > 0 ? Math.min(2, n) : 0; }
+export function myUnknownPct(env = process.env) {
+  const raw = env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  if (raw === undefined || raw === null || String(raw).trim() === "") return 0.5;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(2, n) : 0;
+}
 // 同じ会社のほかの行を読めるか（会社の番号の表・リードの row_id・行の id がそろっているか）。そろうまでは読まない（式が表の無い列を読んで、切り口ごと数えられなくなるのを避ける）。
 //   本番は段階1・2で全部そろっている。試験の DB や、夜の窓で作り終わる前は false。変わったら切り口の式を作り直す
 let _sibOk = false, _mediaOk = false;
@@ -154,7 +159,7 @@ function cuts() {
   //   一覧の社名がそろっているか（2026-12-14 福井さん）：マイナビのサイトマップには企業番号しか無く、新しく載った会社は1社ずつ（2分に1社）開かないと社名が分からない。
   //   社名の分からない会社が残っているうちは、一覧に載っていないリードもその会社かもしれないので「掲載なし」と言い切れない。
   //   3万社以上を読めた回のうち、社名の分からない会社の数を残した最後の回（mc_media_runs.unknown。サーバーの入れ替わりで切れた回は数が無いので飛ばす）が0のときだけ言い切る
-  //   2026-12-14：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切ってよい（決めるのはオーナー。既定0＝1社でも残っていれば言い切らない）
+  //   2026-12-14：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切ってよい（決めるのはオーナー。既定0.5。0 を入れると1社でも残っていれば言い切らない）
   const MY_PCT = myUnknownPct();
   const MY_NAMED = !_mediaOk ? "false" : `COALESCE((SELECT r.unknown <= floor((r.n + r.unknown) * ${MY_PCT} / 100.0) FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.unknown IS NOT NULL AND r.n >= 30000
       AND r.started_at > now() - interval '21 days' ORDER BY r.id DESC LIMIT 1), false)`;
