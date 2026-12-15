@@ -511,6 +511,14 @@ const ensureCutTables = () => _cutTabs || (_cutTabs = Promise.all([import("./mcc
 const ensureFlowTable = () => Promise.all([ensureMcFlowRows().catch(() => {}), ensureCutTables()]).then(() => sibCheck().catch(() => {}));
 // 切り口の条件に合う会社を、リスト管理の行（[list_key, row_key]）で返す（割り振りの「いまの絞り込みを配る」で使う：server/mcflow.js）。
 //   MOCHICALL に CSV で直接入れたリードなど、リスト管理の行が無いものは配れないので含めない
+// 条件に当たる MOCHICALL のリード（会社名・SF のリード ID・会社名の鍵）。読むだけ。
+//   グループの会社が架けるリストのどの条件で落ちたかを調べるとき（server/mcflow.js flowWhyOf）に、流れの統合リードへ結びつけるために使う
+export async function cutsLeads(filters) {
+  const f = cleanFilters(filters), ids = await scope();
+  await ensureXd().catch(() => {}); if (f.flow || f.fillCall) await ensureFlowTable(); await syncImportLink(f.imp);
+  const p = [ids]; const w = [...BASE, ...where(f, p)];
+  return (await P().query(`SELECT c.id, c.company, c.sf_lead_id AS lid, c.seg->>'ckey' AS ck FROM mc_call_leads c WHERE ${w.join(" AND ")} LIMIT 20000`, p)).rows;
+}
 export async function cutsBalesKeys(filters) {
   const f = cleanFilters(filters), ids = await scope(); await ensureFlowTable(); await syncImportLink(f.imp);
   const p = [ids]; const w = [...BASE, "c.src = 'bales'", ...where(f, p)];
