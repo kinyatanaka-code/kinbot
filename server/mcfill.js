@@ -383,7 +383,11 @@ async function prefetch() {
 // ---- AI の候補（既定で止める。MCCALL_FILL_AI=1 で動く）----
 //   すでに読んだ通話の文字起こし（mc_call_logs.transcript。Zoom は呼び直さない）から、未確認の項目の答えを拾う。
 //   Gemini 2.5 Flash・思考なし・1件あたり入力およそ3,000トークン＋出力200トークン（約0.2円）。1日の上限 MCCALL_FILL_AI_DAILY（既定30件）
-export const aiOn = () => process.env.MCCALL_FILL_AI === "1" && !!process.env.GEMINI_API_KEY;
+//   この呼び出しは server/gemini_failover.js が MOCHICA 専用キー（SHOBO_GEMINI_API_KEY など）に差し替えて送る。
+//   共通のキー（GEMINI_API_KEY・DOC 側）だけを見てオン・オフを決めると、DOC 側のキーを外した日に、専用キーがあっても止まるので、
+//   どちらかのキーがあれば動かす（2026-12-15 福井さん「DOC 側の API は切る」）
+const MC_KEY_NAMES = ["SHOBO_GEMINI_API_KEY", "MOCHICA_GEMINI_API_KEY", "MOCHCA_GEMINI_API_KEY", "GEMINI_API_KEY"];
+export const aiOn = () => process.env.MCCALL_FILL_AI === "1" && MC_KEY_NAMES.some((k) => !!String(process.env[k] || "").trim());
 const AI_DAILY = () => Math.max(0, Math.min(500, parseInt(process.env.MCCALL_FILL_AI_DAILY || "30", 10) || 0));
 export function aiPrompt(text) {
   return `次は採用支援サービスの営業電話の文字起こしです。相手の会社について、話の中ではっきり分かることだけを JSON で返してください。分からない項目は null。
@@ -416,7 +420,7 @@ async function aiSuggest() {
     if (!r.text || r.text.length < 80) continue;
     let sug = {};
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY || "")}`, {   // 鍵は送る直前に MOCHICA 専用キーへ差し替わる（共通キーが無くても "undefined" を送らない）
         method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(30000),
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: aiPrompt(r.text) }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 1024, temperature: 0, thinkingConfig: { thinkingBudget: 0 } } }) });
       if (!res.ok) throw new Error(`Gemini ${res.status}`);
