@@ -56,7 +56,7 @@ function card(x) {
   // ロゴが読めないときは、会社名の1文字目を出す
   const logo = x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent=this.parentNode.dataset.ini" />` : ini;
   const meet = x.lastMeetAt ? `<span class="kc-meet" title="${esc(x.lastMeetTitle)}">${ICO.cal}打ち合わせ ${ymd(x.lastMeetAt)}</span>` : '<span class="kc-meet none">打ち合わせの記録なし</span>';
-  const docRow = (d) => `<div class="kc-row" data-doc="${d.id}">
+  const docRow = (d) => `<div class="kc-row" data-doc="${d.id}" data-drag="doc:${d.id}">
       <span class="t" title="${esc(d.filename || d.name)}">${esc(d.name)}</span><span class="m">${kb(d.size)}</span>
       <button class="kc-ic" data-pv="${d.id}" title="中身を見る">${ICO.eye}</button>
       <button class="kc-ic" data-issue="d:${d.id}" title="トラッキングのリンクを発行する">${ICO.link}</button>
@@ -66,7 +66,7 @@ function card(x) {
   const loose = x.docs.filter((d) => !d.folder || !x.folders.some((f) => f.id === d.folder));
   // フォルダ：開くと中の資料。フォルダごと（中の資料をまとめて1つのリンクで）発行できる
   const folders = x.folders.map((f) => { const ds = x.docs.filter((d) => d.folder === f.id); const op = openFolders.has(f.id);
-    return `<div class="kc-fold${op ? " open" : ""}" data-fold="${f.id}">
+    return `<div class="kc-fold${op ? " open" : ""}" data-fold="${f.id}" data-drop="${f.id}">
       <div class="kc-row kc-fhd"><button class="kc-ic" data-fopen="${f.id}" title="${op ? "閉じる" : "開く"}">${ICO.folder}</button><span class="t" data-fopen="${f.id}" style="cursor:pointer;font-weight:700">${esc(f.name)}</span><span class="m">${ds.length}件</span>
         <button class="kc-ic" data-add="${esc(x.id)}" data-addf="${f.id}" title="このフォルダに資料を入れる">${ICO.plus}</button>
         ${ds.length ? `<button class="kc-ic" data-issue="f:${f.id}" title="フォルダの資料をまとめて1つのリンクで発行する">${ICO.link}</button>` : ""}
@@ -77,7 +77,7 @@ function card(x) {
     </div>`; }).join("");
   const docs = (folders + loose.map(docRow).join("")) || '<div class="kc-empty">まだ資料がありません</div>';
   const ls = x.links;
-  const linkRow = (l) => `<div class="kc-row"><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
+  const linkRow = (l) => `<div class="kc-row"${(l.docIds || []).length ? ` data-drag="link:${esc((l.docIds || []).join(","))}"` : ""}><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
       <span class="t" title="${esc(l.doc)}${l.to ? ` → ${esc(l.to)}` : ""}">${esc(l.doc)}</span><span class="m">${md(l.at)}${l.views ? ` ・${l.views}回` : ""}</span>
       ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点のうち1つめ）` : "中身を見る"}">${ICO.eye}</button>` : ""}
       ${(l.docIds || []).length ? `<button class="kc-ic" data-lin="${esc((l.docIds || []).join(","))}" data-lname="${esc(l.doc)}" title="この資料をカード・フォルダに入れる">${ICO.move}</button>` : ""}
@@ -85,7 +85,7 @@ function card(x) {
   return `<div class="kc-card" data-id="${esc(x.id)}">
     <div class="kc-hd"><div class="kc-logo" data-ini="${ini}">${logo}</div><div style="min-width:0;flex:1"><div class="kc-name" title="${esc(x.name)}">${esc(x.name)}</div><div class="kc-sub">${x.cs ? `CS ${esc(x.cs)}` : "CS 未定"}${x.contact ? ` ・先方 ${esc(x.contact)}` : ""}</div></div></div>
     <div>${meet}</div>
-    <div class="kc-sec">資料</div>
+    <div class="kc-sec kc-drop" data-drop="0">資料<span class="kc-hint">（行をつかんでフォルダへ。スマホは長押し）</span></div>
     <div class="kc-list">${docs}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="kc-add" data-add="${esc(x.id)}">${ICO.plus}資料を入れる</button><button class="kc-add" data-fnew="${esc(x.id)}">${ICO.folder}フォルダを作る</button></div>
     <div class="kc-st" data-st></div>
@@ -291,6 +291,79 @@ $("kcFile").addEventListener("change", async (e) => {
   render();
   say("資料を入れました");
 });
+
+// ── つかんでフォルダに入れる（2026-12-15 田中さん「過去のリンクもしくは資料を掴んでファイルに入れることができるように」）
+//   パソコンはそのままドラッグ、スマホは行を長押し（0.35秒）してから動かす。長押しの前に指が動いたら、ふつうのスクロールにする。
+//   落とせる先は、同じ会社のカードのフォルダと「資料」の見出し（フォルダの外）。資料は移す、送ったリンクはその資料をカードに入れる
+let drag = null;   // { el, kind, ids, card, ghost, over, timer, sx, sy, started, pid }
+function dragStart() {
+  const d = drag; d.started = true;
+  const r = d.el.getBoundingClientRect();
+  d.ghost = d.el.cloneNode(true); d.ghost.className = "kc-row kc-ghost"; d.ghost.style.width = `${r.width}px`;
+  document.body.appendChild(d.ghost); d.el.classList.add("kc-dragging"); document.body.classList.add("kc-nosel");
+  if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
+}
+function dragMove(x, y) {
+  const d = drag; if (!d || !d.started) return;
+  d.ghost.style.left = `${x - 20}px`; d.ghost.style.top = `${y - 18}px`;
+  d.ghost.style.display = "none"; const t = document.elementFromPoint(x, y); d.ghost.style.display = "";
+  const zone = t && t.closest("[data-drop]");
+  const ok = zone && zone.closest(".kc-card") === d.card ? zone : null;
+  if (d.over && d.over !== ok) d.over.classList.remove("kc-over");
+  d.over = ok; if (ok) ok.classList.add("kc-over");
+  // 画面の上下の端に来たら、少しずつスクロールする
+  if (y < 60) window.scrollBy(0, -12); else if (y > window.innerHeight - 60) window.scrollBy(0, 12);
+}
+async function dragEnd() {
+  const d = drag; drag = null; if (!d) return;
+  clearTimeout(d.timer);
+  if (!d.started) return;
+  d.ghost.remove(); d.el.classList.remove("kc-dragging"); document.body.classList.remove("kc-nosel");
+  if (!d.over) return;
+  d.over.classList.remove("kc-over");
+  const fid = +d.over.dataset.drop || null;
+  const x = items.find((y) => y.id === d.card.dataset.id); if (!x) return;
+  const st = d.card.querySelector("[data-st]");
+  try {
+    if (d.kind === "doc") {
+      const doc = x.docs.find((y) => y.id === d.ids[0]); if (doc && (doc.folder || null) === fid) return;
+      await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/docs/${d.ids[0]}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: fid }) });
+      if (doc) doc.folder = fid; if (fid) openFolders.add(fid); render();
+    } else {
+      if (st) st.textContent = "入れています…";
+      for (const id of d.ids) await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/attach`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docId: id, folderId: fid }) });
+      if (fid) openFolders.add(fid);
+      await load();
+    }
+    const st2 = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"] [data-st]`);
+    if (st2) st2.textContent = fid ? `フォルダ「${(x.folders.find((f) => f.id === fid) || {}).name || ""}」に入れました` : "カードに入れました（フォルダの外）";
+  } catch (err) { if (st) st.textContent = `入れられませんでした：${err.message}`; }
+}
+document.addEventListener("pointerdown", (e) => {
+  const el = e.target.closest("[data-drag]"); if (!el || e.target.closest("button,a,input,select")) return;
+  if (e.button && e.button !== 0) return;
+  const [kind, v] = el.dataset.drag.split(":");
+  drag = { el, kind, ids: v.split(",").map(Number).filter(Boolean), card: el.closest(".kc-card"), sx: e.clientX, sy: e.clientY, started: false, pid: e.pointerId };
+  // マウスはすぐ動かせる。指は長押ししてから（そのまま動かしたらスクロール）
+  if (e.pointerType === "mouse") drag.mouse = true;
+  else drag.timer = setTimeout(() => { if (drag && !drag.started) { dragStart(); dragMove(drag.sx, drag.sy); } }, 350);
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (!drag.started) {
+    const moved = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy);
+    if (drag.mouse && moved > 6) dragStart();
+    else if (!drag.mouse && moved > 10) { clearTimeout(drag.timer); drag = null; return; }
+    else return;
+  }
+  dragMove(e.clientX, e.clientY);
+});
+// 指で動かしている間は、画面がスクロールしないようにする（長押しで掴んだあとだけ）
+document.addEventListener("touchmove", (e) => { if (drag && drag.started) e.preventDefault(); }, { passive: false });
+document.addEventListener("pointerup", () => { dragEnd(); });
+document.addEventListener("pointercancel", () => { if (drag && drag.started) dragEnd(); else if (drag) { clearTimeout(drag.timer); drag = null; } });
+// 長押しで出る文字選択・メニューを出さない（つかむ操作とぶつかるため）
+document.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-drag]")) e.preventDefault(); });
 
 let qT = 0;
 $("kcQ").addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => { shown = 40; render(); }, 150); });
