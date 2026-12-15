@@ -53,6 +53,13 @@ function filtered() {
   return items.filter((x) => [x.name, x.cs, ...x.docs.map((d) => d.name), ...x.links.map((l) => l.doc)].join(" ").normalize("NFKC").toLowerCase().includes(q));
 }
 
+// 送ったリンクが入っているフォルダ（中の資料がぜんぶ同じフォルダに入っていれば、そのフォルダ。違えば null）
+//   （2026-12-16 田中さん「送ったリンクはフォルダに移したらそこに移動するように」）
+function linkFolder(x, l) {
+  const ids = l.docIds || []; if (!ids.length) return null;
+  const fs = ids.map((id) => { const d = x.docs.find((y) => y.id === id); return d && d.folder && x.folders.some((f) => f.id === d.folder) ? d.folder : null; });
+  return fs.every((f) => f && f === fs[0]) ? fs[0] : null;
+}
 function card(x) {
   const ini = esc((x.name || "？").replace(/^(株式会社|有限会社|社会福祉法人|医療法人社団|医療法人|一般社団法人)\s*/, "").slice(0, 1));
   // ロゴが読めないときは、会社名の1文字目を出す
@@ -68,12 +75,12 @@ function card(x) {
   const loose = x.docs.filter((d) => !d.folder || !x.folders.some((f) => f.id === d.folder));
   // フォルダ：カードには名前と件数だけ。押すとフォルダの画面が開く（2026-12-15 田中さん「フォルダをクリックするとフォルダの中身が見れて、
   //   それぞれのリンクをコピーできたり、フォルダ全体をトラッキングのリンクにして、プレビューも見れたり」）。つかんだ資料はここに落とせる
-  const folders = x.folders.map((f) => { const ds = x.docs.filter((d) => d.folder === f.id);
+  const folders = x.folders.map((f) => { const ds = x.docs.filter((d) => d.folder === f.id); const nl = x.links.filter((l) => linkFolder(x, l) === f.id).length;
     return `<div class="kc-fold" data-fold="${f.id}" data-drop="${f.id}">
-      <div class="kc-row kc-fhd" data-fsheet="${f.id}" style="cursor:pointer"><span class="kc-ic" aria-hidden="true">${ICO.folder}</span><span class="t" style="font-weight:700">${esc(f.name)}</span><span class="m">${ds.length}件</span><span class="kc-ic" aria-hidden="true">${ICO.chev}</span></div>
+      <div class="kc-row kc-fhd" data-fsheet="${f.id}" style="cursor:pointer"><span class="kc-ic" aria-hidden="true">${ICO.folder}</span><span class="t" style="font-weight:700">${esc(f.name)}</span><span class="m">${ds.length}件${nl ? `・リンク${nl}` : ""}</span><span class="kc-ic" aria-hidden="true">${ICO.chev}</span></div>
     </div>`; }).join("");
   const docs = (folders + loose.map(docRow).join("")) || '<div class="kc-empty">まだ資料がありません</div>';
-  const ls = x.links;
+  const ls = x.links.filter((l) => !linkFolder(x, l));   // フォルダに入れたリンクは、フォルダの中に出す
   const linkRow = (l) => `<div class="kc-row"${(l.docIds || []).length ? ` data-drag="link:${esc((l.docIds || []).join(","))}"` : ""}><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
       <span class="t" title="${esc(l.doc)}${l.to ? ` → ${esc(l.to)}` : ""}">${esc(l.doc)}</span><span class="m">${md(l.at)}${l.views ? ` ・${l.views}回` : ""}</span>
       ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点のうち1つめ）` : "中身を見る"}">${ICO.eye}</button>` : ""}
@@ -180,6 +187,11 @@ function renderSheet() {
           <div class="kc-sbtns"><button class="kc-pill" data-spv="${d.id}">${ICO.eye}プレビュー</button><button class="kc-pill pri" data-scopy="${d.id}">${ICO.copy}${l ? "リンクをコピー" : "リンクを出してコピー"}</button>${l ? `<button class="kc-pill" data-snew="${d.id}" title="新しいリンクを出す（開かれた記録をこの送り先で分けたいとき）">${ICO.link}新しく出す</button>` : ""}<button class="kc-pill" data-sout="${d.id}" title="フォルダから出す（カードには残ります）">${ICO.out}出す</button></div>
         </div>`; }).join("") : '<div class="kc-empty" style="padding:8px 2px">まだ資料がありません。下の「資料を入れる」か、カードの資料・送ったリンクをつかんでこのフォルダに落としてください。</div>'}</div>
       <button class="kc-add" data-sadd>${ICO.plus}このフォルダに資料を入れる</button>
+      ${(() => { const fl = x.links.filter((l) => linkFolder(x, l) === fid); return fl.length ? `<div class="kc-sec" style="margin-top:6px">送ったリンク（${fl.length}）</div><div class="kc-slist">${fl.map((l) => `<div class="kc-sdoc">
+          <div class="kc-sname"><span class="kc-dot ${l.views ? "on" : ""}" style="display:inline-block;margin-right:6px"></span>${esc(l.doc)}</div>
+          <div class="kc-sub">${md(l.at)} に送った${l.to ? `（${esc(l.to)}）` : ""} ・ ${l.views ? `${l.views}回開かれた（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていない"}${l.bundle > 1 ? ` ・ ${l.bundle}点をまとめたリンク` : ""}</div>
+          <div class="kc-sbtns">${l.docId ? `<button class="kc-pill" data-slpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}">${ICO.eye}プレビュー</button>` : ""}<button class="kc-pill pri" data-slcopy="${esc(l.url)}">${ICO.copy}リンクをコピー</button></div>
+        </div>`).join("")}</div>` : ""; })()}
     </div>`;
 }
 function openFolderSheet(x, fid) {
@@ -193,6 +205,8 @@ function openFolderSheet(x, fid) {
     const b = e.target.closest("button"); if (!b || !sheet) return;
     const { x: xx, fid: ff } = sheet;
     if (b.hasAttribute("data-sclose")) { closeSheet(); return; }
+    if (b.dataset.slpv) { showPreview(b.dataset.slpv, { name: b.dataset.lname, mime: b.dataset.lmime, filename: b.dataset.lfile }); return; }
+    if (b.dataset.slcopy) { const ok = await copyText(b.dataset.slcopy); sheetSay(ok ? `コピーしました（${b.dataset.slcopy}）` : ""); return; }
     if (b.dataset.spv) { const d = xx.docs.find((y) => y.id === +b.dataset.spv); showPreview(d.id, d); return; }
     if (b.hasAttribute("data-sadd")) { addFor = xx.id; addFolder = ff; $("kcFile").click(); return; }
     try {
