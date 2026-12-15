@@ -11,7 +11,8 @@
 // 作り：
 //   ・リスト管理の生リード「手で作ったリード」（server/db.js mcBalesHandAdd）に1行足し、
 //     いつもの「かけるリストに追加」（mcBalesHandoff）で選んだ人に付ける。（手持ちの件数の上限は 2026-12-10 になくした）
-//     「かける」を開いたとき、今日の分の行から MOCHICALL のリードが作られる（mccall.js syncToday）ので、そこから先は今までと同じ
+//     作ったその場で MOCHICALL のリードにもする（mccall.js handToCall。2026-12-15 から。前は「かける」を開くまで無く、検索に出なかった）。
+//     「かける」を開いたときは、今日の分の行から同じリードを使う（mccall.js syncToday）ので、そこから先は今までと同じ
 //   ・はじくもの：会社名でない名前（テスト・ロープレ）、アプローチ禁止（SF の Ban_Type__c と手動の名簿・企業リストのシート）、
 //     MOCHICALL にもうある会社（会社名＋電話・メール・Web の鍵）、手で作ったリストにもうある会社（会社名の形か電話が同じ）
 //   ・はじけなかった（禁止のシートに当たった・手持ちがいっぱい）ときは、作った行を取り消す（だれにも渡っていない行だけ）
@@ -55,7 +56,7 @@ export function sameIn(rows, d, companyKey) {
 }
 
 // ctx：mccall.js の道具（adminOnly・me・dupHit・dupText・companyKey）。mccall.js を読み込むと輪になるので、受け取って使う
-export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, companyKey }) {
+export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, companyKey, toCall = null }) {
   app.post("/api/mccall/lead-new", adminOnly(async (req, res) => {
     const b = req.body || {};
     const member = one(b.member, 80), memberEmail = one(b.memberEmail, 200).toLowerCase();
@@ -103,11 +104,14 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
         return res.status(500).json({ error: "作ったリードを、かけるリストに入れられませんでした。もう一度押してください" });
       }
       ok = true;
+      //   その場で MOCHICALL のリードにもする（担当の人が「かける」を開く前でも、探してかける・検索に出るように。2026-12-15 福井さん）。
+      //   入れられなくても作ったことは取り消さない（開いたときの今日の分の移しで、あとから入る）
+      const leadId = toCall ? await toCall({ listKey: r.listKey, rowKey: r.rowKey, email: memberEmail }).catch((e) => { console.warn("[mcleadnew] MOCHICALL のリードにできませんでした（開いたときに入ります）", r.rowKey, e.message); return null; }) : null;
       balesMemoClear();   // 生リードの件数・メンバー別の数を数え直させる
       writeAudit({ actor: req.impersonatorFrom || by, asUser: by, source: "web", method: "POST", path: req.path, action: "リスト管理でリードを作った", target: d.companyName,
         params: { member, row: r.rowKey, today: h.today || 0, ...(d.banOk ? { banOk: { ban: d.banOk.ban, sheet: d.banOk.sheet } } : {}) }, status: 200, ok: true });
       console.log(`[mcleadnew] リードを作りました：${d.companyName}（${r.rowKey}）→ ${member} のかけるリスト（${h.today ? "すぐ足した" : "次に作るときから入る"}）by ${by}`);
-      res.json({ ok: true, listKey: r.listKey, rowKey: r.rowKey, member, today: Number(h.today || 0), company: d.companyName });
+      res.json({ ok: true, listKey: r.listKey, rowKey: r.rowKey, member, today: Number(h.today || 0), company: d.companyName, leadId: leadId || null });
     } finally {
       //   入れられなかった行は残さない（だれの担当でもない、手で作ったリストの行だけ消す）
       if (!ok) await mcBalesHandDrop(r.rowKey).catch((e) => console.error("[mcleadnew] 作りかけの行を消せませんでした", r.rowKey, e.message));

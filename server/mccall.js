@@ -74,7 +74,7 @@ import { queueOut } from "./mcicp.js";
 // 今日の分の枠の割合（選び方。mcprio.js）は 2026-12-10 にやめたので読み込まない   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
-import { registerMcLeadNew } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
+import { registerMcLeadNew, MC_HAND_KEY } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
 import { registerMcGoal, goalOf, planDay } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
@@ -1388,8 +1388,34 @@ export function registerMcCall(app, deps) {
   registerMcSfReport(app, { P, adminOnly, sfActor, me, addLeadUnique,
     dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
   // リスト管理からリードを1社ずつ作り、選んだ人のかけるリストに入れる（2026-12-08 福井さん。MOCHICALL だけ・SF には作らない）。中身は server/mcleadnew.js
-  registerMcLeadNew(app, { adminOnly, me, dupText, companyKey,
+  //   toCall：作った行を、その場で MOCHICALL のリード（かけるリスト）にする（2026-12-15 福井さん「架電画面の検索画面で出てこない」）。
+  //     前は担当の人が「かける」を開いて今日の分が移るまでリードが無く、探してかける・リスト管理の検索に出なかった。
+  //     入れ方は syncToday と同じ（同じ src_key なので、あとで開いたときはこのリードをそのまま使う）
+  const handToCall = async ({ listKey, rowKey, email = "" }) => {
+    const tid = await todayList().catch(() => null); if (!tid) return null;
+    const sk = `${listKey}|${rowKey}`;
+    const ex = (await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key=$1 ORDER BY (dup_of IS NULL) DESC, id LIMIT 1`, [sk])).rows[0];
+    if (ex) return ex.id;
+    const r = (await P().query(`SELECT r.data, r.hot, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+      WHERE r.list_key=$1 AND r.row_key=$2`, [listKey, rowKey])).rows[0];
+    if (!r) return null;
+    const f = fromBales(r.data || {});
+    const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: sk, lid: r.lid,
+      extra: { hot: r.hot, assigned_to: String(email || "").toLowerCase() || null }, ctxData: r.data }), tid);
+    return x.added ? x.id : null;
+  };
+  registerMcLeadNew(app, { adminOnly, me, dupText, companyKey, toCall: handToCall,
     dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
+  //   前に作って、まだ MOCHICALL のリードになっていない手作りの行（12/15 のイーゲートなど）を、起動のあとに1回だけ入れる。
+  //   手で作ったリストは数件なので軽い。もうあるものは handToCall が飛ばす
+  setTimeout(async () => {
+    try {
+      const rows = (await P().query(`SELECT h.list_key, h.row_key, h.email FROM mochica_bales_handoff h
+        WHERE h.list_key=$1 AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src='bales' AND c.src_key = h.list_key || '|' || h.row_key)`, [MC_HAND_KEY])).rows;
+      let n = 0; for (const h of rows) if (await handToCall({ listKey: h.list_key, rowKey: h.row_key, email: h.email }).catch((e) => { console.warn("[mcleadnew] 手作りのリードを入れられませんでした", h.row_key, e.message); return null; })) n++;
+      if (rows.length) console.log(`[mcleadnew] 手で作ったリードのうち、まだ MOCHICALL に無かった ${rows.length}件を見て ${n}件を入れました`);
+    } catch (e) { console.warn("[mcleadnew] 手作りのリードの入れ直しを見られませんでした", e.message); }
+  }, 90e3).unref?.();
 
   // 時間帯ごとのつながりやすさ（MOCHICA の直近90日の記録から。掛け直しの時刻の選び方と、画面の「いま」に使う）。
   //   記録のたびに数え直すと重いので10分だけ覚えておく。数えられなかったときは資料の目安だけで進める（架電は止めない）
