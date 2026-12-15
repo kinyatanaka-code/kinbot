@@ -164,8 +164,11 @@ export function rankToday(rows) {
   const n = (v) => (v == null || !Number.isFinite(+v) ? -1 : +v);
   return rows.slice().sort((a, b) => (HEAT_RANK[b.heat] || 0) - (HEAT_RANK[a.heat] || 0) || n(b.apo_p) - n(a.apo_p) || n(b.hot) - n(a.hot) || (a.id || 0) - (b.id || 0));
 }
-// 今日の分（全員の今日かけるリスト。未割り振りの入れ物は除く）の会社を読むSQL。$1＝今日の日付、$2＝商材。
+// 今日の分（全員の今日かけるリスト。未割り振りの入れ物は除く）の会社を読むSQL。$1＝日付、$2＝商材。
+//   今日の分は、各メンバーが「かける」を開いたときに作られる（毎朝の自動はオフ）。朝いちばんはまだ無いので、
+//   その日の分が無ければ、いちばん新しい日の分を使う（2026-12-15 朝、今日の分が0件で一覧が空になった）
 //   今日の分の表は「リストの鍵・行の鍵」で持っているので、リードは src_key で引く（重複の印が付いたものより元のリードを先に）
+export const TODAY_DAY_SQL = `SELECT max(day) AS day FROM mochica_bales_today WHERE day <= $1 AND right(owner_key, 1) <> '|'`;
 export const TODAY_SQL = `WITH td AS (
     SELECT t.list_key AS l, k.v AS k, substr(t.owner_key, strpos(t.owner_key, '|') + 1) AS who FROM mochica_bales_today t,
       jsonb_array_elements_text(CASE WHEN jsonb_typeof(t.keys) = 'array' THEN t.keys ELSE '[]'::jsonb END) AS k(v) WHERE t.day = $1 AND right(t.owner_key, 1) <> '|'
@@ -244,7 +247,7 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
           (SELECT count(DISTINCT ckey) FROM mc_reviews) AS companies`),
     ]);
     const picked = pickQueue(rows.rows, new Set(ck.rows.map((r) => r.ckey)), limit);
-    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, prio, sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
+    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, prio, ...(prio ? { day: rows.day || "" } : {}), sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
       stats: { checked: +st.rows[0].checked, reviews: +st.rows[0].reviews, companies: +st.rows[0].companies },
       items: picked.map((r) => ({ leadId: r.id, company: r.company, ckey: r.ckey, roles: r.roles || "", site: r.site || "", location: r.location || "", biz: (r.biz || "").slice(0, 80),
         q: searchName(r.company), ...(prio ? { heat: r.heat || "", apoP: r.apo_p == null ? null : +r.apo_p, who: r.who || "" } : {}) })) });
@@ -252,8 +255,10 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
   // 今日の分のリードに、架電画面と同じ熱さ（最後の記録・14日以内に開いた日程調整メールから）を付けて並べる。
   //   今日の分は全員で数百〜千数百社。記録とメールは1回ずつまとめて読む（会社ごとに聞かない）
   async function todayRows() {
-    const leads = (await P().query(TODAY_SQL, [jstDay(), BIZ])).rows;
-    if (!leads.length) return { rows: [] };
+    const day = (await P().query(TODAY_DAY_SQL, [jstDay()])).rows[0]?.day || "";
+    if (!day) return { rows: [], day };
+    const leads = (await P().query(TODAY_SQL, [day, BIZ])).rows;
+    if (!leads.length) return { rows: [], day };
     const ids = leads.map((r) => r.id);
     const [lg, bk] = await Promise.all([
       P().query(`SELECT DISTINCT ON (lead_id) lead_id, outcome, created_at FROM mc_call_logs WHERE lead_id = ANY($1::int[]) AND NOT undone ORDER BY lead_id, created_at DESC`, [ids]).catch(() => ({ rows: [] })),
@@ -262,7 +267,7 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
     const last = new Map(lg.rows.map((r) => [r.lead_id, r])), books = new Map();
     for (const b of bk.rows) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
     const withHeat = leads.map((r) => ({ ...r, heat: heatOf({ lead: r, logs: last.has(r.id) ? [last.get(r.id)] : [], books: books.get(r.id) || [] }).lv || "" }));
-    return { rows: rankToday(withHeat) };
+    return { rows: rankToday(withHeat), day };
   }
 
   // ---- 集める側：集めた口コミを入れる ----

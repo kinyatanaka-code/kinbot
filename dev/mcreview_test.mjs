@@ -226,6 +226,12 @@ if (PGlite) {
     assert.equal(jt.items[0].heat, "max"); assert.equal(jt.items[1].heat, "", "30日以内に断られた会社は熱さを出さない（架電画面と同じ）");
     assert.equal(jt.items[0].who, "岩浪"); assert.equal(jt.items[2].apoP, 0.09);
     assert.equal((await call("GET /api/mccall/reviews/queue")).j.items[0].heat, undefined, "ふだんの一覧には熱さを付けない");
+    assert.equal(jt.day, day);
+    // 朝いちばん（今日の分をまだだれも作っていない）は、いちばん新しい日の分を使う
+    await db.exec(`UPDATE mochica_bales_today SET day = '1999-01-01' WHERE day = '${day}'`);
+    const jy = (await call("GET /api/mccall/reviews/queue", { query: { prio: "today" } })).j;
+    assert.equal(jy.day, "2000-01-01"); assert.deepEqual(jy.items.map((x) => x.company), ["今日の分に無い会社"]);
+    await db.exec(`UPDATE mochica_bales_today SET day = '${day}' WHERE day = '1999-01-01'`);
     admin = false;
     assert.equal((await call("POST /api/mccall/reviews/import", { body: { companies: [] } })).code, 403);
     admin = true;
