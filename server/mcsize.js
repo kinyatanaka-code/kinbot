@@ -14,6 +14,8 @@
 //     ⑤ マイナビ（新卒）の企業ページ：従業員・募集人数・過去3年間の新卒採用者数
 //     ⑥ 「会社名 採用予定人数」の Web 検索（リクナビ・キャリタスなどの抜粋）
 //   どれでも見つからなかった会社は、当たった道を tried に残し、30日後に調べ直す（推測で埋めない）。
+//   2026-12-15 オーナー「Brave の有料検索の代わりに、無料のスクレイピングをコードで」：採用人数が要る会社は、検索の前に
+//   server/mchires.js の検索なしの道（新卒媒体の企業ページ（マイナビ以外）→ 公式サイト・メールのドメインのサイトの採用ページ）を当てる。
 //
 // お金：かからない。AI・有料の API（Brave など）は使わない。検索は鍵のいらない検索（mcresearch.js の freeWebSearch・1回ずつ間をあける）。
 // 重さ：夜の窓（21:00〜翌7:00）だけ動く。同時2社・1晩の上限 MCCALL_SIZE_DAILY（既定3000社）。DB は1社ごとに主キーで読み書きするだけ。
@@ -22,6 +24,7 @@ import { dbPool } from "./db.js";
 import { inNight, nightSince, nightUntil, nightDeny, regNightJob, onNightTick } from "./mcnight.js";
 import { searchOn, freeSearchStats, gbizFor, pickOfficial } from "./mcresearch.js";
 import { politeGet } from "./mcintent_fetch.js";
+import { readHiresFree, saveFree, ensureFree, hiresFreeStats, FREE_DAYS } from "./mchires.js";   // 採用人数を検索なしで読む道（新卒媒体のページ・公式サイトの採用ページ）
 import { ckeyOf } from "./mcseg.js";
 import { rowOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { empNum, empParse, empNormSql, empBandSql, EMP_MAX } from "./mcmodel_band.js";   // 従業員数の数の読み方（切り口と同じ決まり）
@@ -205,7 +208,7 @@ export function pickEmp(hits, sureHost = "") {
 }
 //   mynaviNow：マイナビの企業ページをこの場で読む（2分待つことがある）。夜の処理では false にして、見つけたマイナビの番号だけを返し、別の列（mynaviLane）で読む
 //   noSearch：検索を使わない（検索が休みのあいだ・昼の負荷の小さい調べ）。検索が要る分は「あとで検索で調べる」（wait）として返す
-export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, read = readMynavi, site = empFromSite, trace = null, mynaviNow = true, noSearch = false } = {}) {
+export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, read = readMynavi, site = empFromSite, free = readHiresFree, trace = null, mynaviNow = true, noSearch = false } = {}) {
   const name = nk(t.company).trim();
   const tried = [];
   let blocked = 0, asked = 0, skipped = 0;
@@ -224,13 +227,15 @@ export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, 
   //   sureHost＝元のデータ・gBizINFO で分かった公式サイト（出どころに「公式サイト」と書くのはこれだけ）。officialHost＝検索から当てたものも入る（並べ方と会社概要の読みに使う）
   let officialHost = hostOf(abs(t.site || "")), sureHost = officialHost;
   let mynavi = mynaviCorp(t.mynaviUrl);
-  // ② gBizINFO
-  if (!emp && gbiz) {
+  // ② gBizINFO（採用人数だけが要る会社でも、公式サイトが分からなければ gBizINFO のサイトの URL を使う。2026-12-15）
+  let freeOut = null;
+  const wantFree = needHires && free && !t.freeDone;
+  if ((!emp || (wantFree && !officialHost && !t.mailDomain && !(t.media || []).length)) && gbiz) {
     tried.push("gBizINFO");
     await gbizGap();
     const g = await gbiz(name).catch(() => null);
     const n = g && toInt(g.employee_number || String(g.employees || "").replace(/名$/, ""));
-    if (n) emp = { n, src: "gBizINFO（国の法人情報）", url: g.corporate_number ? `https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}` : "https://info.gbiz.go.jp/" };
+    if (n && !emp) emp = { n, src: "gBizINFO（国の法人情報）", url: g.corporate_number ? `https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}` : "https://info.gbiz.go.jp/" };
     if (!officialHost && g && g.company_url) sureHost = officialHost = hostOf(abs(g.company_url));
   }
   // ②' 公式サイトが分かっていれば、検索より先に会社概要を読む（2026-12-14 福井さん：検索は1晩に数百回しか使えないので、検索の要らない道を先に当てる）
@@ -239,6 +244,15 @@ export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, 
     tried.push("公式サイト"); siteDone = true;
     const r = await site(t.site || `https://${sureHost}`, name).catch(() => null);
     if (r) emp = r;
+  }
+  // ②'' 採用人数：検索なしの道（server/mchires.js）。マイナビの企業ページが分かっていても先に読む（マイナビの列は2分に1社で待ちが長いため）
+  //   見つからなかった会社は mc_hires_free に残し、FREE_DAYS 日は読み直さない（freeDone）
+  if (wantFree && !hires) {
+    freeOut = await free({ company: name, key: nameKey(name), site: t.site || (sureHost ? `https://${sureHost}` : ""), mailDomain: t.mailDomain || "", media: t.media || [] }).catch(() => null);
+    if (freeOut) {
+      tried.push(...freeOut.tried);
+      if (freeOut.hires) hires = freeOut.hires;
+    }
   }
   // ③ 「会社名 従業員数」の検索。抜粋から読む
   let hits = [];
@@ -302,7 +316,7 @@ export async function researchSize(t, { search: search0 = null, gbiz = gbizFor, 
   const missing = (needEmp && !empOut) || (needHires && !hiresOut);
   const wait = (blocked + skipped) > 0 && missing && !(mynavi && !mynaviNow);
   if (blocked || wait) tried.push("検索に止められた（あとで調べ直す）");
-  return { emp: needEmp ? empOut : null, hires: needHires ? hiresOut : null, tried, mynaviId: mynavi ? mynavi.id : "", wait, searched: asked - blocked,
+  return { emp: needEmp ? empOut : null, hires: needHires ? hiresOut : null, tried, mynaviId: mynavi ? mynavi.id : "", wait, searched: asked - blocked, free: freeOut,
     blocked: asked > 0 && blocked === asked && !empOut && !hiresOut, partial: blocked > 0 && missing };
 }
 
@@ -400,7 +414,7 @@ const hiresSrc = (est) => `COALESCE(NULLIF(c.hearing->>'target',''), NULLIF(c.xd
 //     検索が休みのあいだに、検索の要る会社を「止められた」として使い切らないため。
 //   ・skip＝この夜、検索なしではもう当たった会社（同じ会社に gBizINFO を何度も聞かない）。owned＝担当がいる会社だけ（昼の調べ）
 export async function pickCompanies(n = 40, { all = false, noSearch = false, skip = [], owned = false } = {}) {
-  await ensureSize();
+  await ensureSize(); await ensureFree();
   const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow, fillCuts } = await import("./mccuts.js");
   const { HIRE_EST } = await import("./mccall.js");
   await cutsEnsureFlow();
@@ -420,13 +434,15 @@ export async function pickCompanies(n = 40, { all = false, noSearch = false, ski
           (SELECT im.state->'evidence'->'会社データ'->>'従業員数' FROM mc_intent_media im WHERE im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> '') AS memp,
           (SELECT im.url FROM mc_intent_media im WHERE im.ckey = c.seg->>'ckey' AND COALESCE(im.fp,'') <> '') AS murl,
           (SELECT m.data->>'plannedHires' FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed') AS mplanned,
+          ${FREE_COLS},
           CASE WHEN (${WHO}) IS NOT NULL THEN 0 WHEN c.list_id = 7 THEN 1 ELSE ${all ? 3 : 2} END AS pri, c.id
         FROM mc_call_leads c
         WHERE ${(all ? BASE : [...BASE, callableSql()]).join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2
           ${owned ? `AND (${WHO}) IS NOT NULL` : ""}
           AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND s.next_at > now() AND COALESCE(s.v, 0) >= ${SIZE_V})) x
       WHERE (NOT emp_ok OR NOT (hires_now IS NOT NULL OR hires_ok))
-        ${noSearch ? `AND (NOT emp_ok OR COALESCE(ng_mynavi, mynavi_url, murl, mplanned) IS NOT NULL)
+        ${noSearch ? `AND (NOT emp_ok OR COALESCE(ng_mynavi, mynavi_url, murl, mplanned) IS NOT NULL
+          OR (hires_now IS NULL AND NOT hires_ok AND NOT free_done AND (ng_media IS NOT NULL OR COALESCE(web, rsite, wsite, bsite) IS NOT NULL OR ('.' || mail) !~* '${FREE_MAIL_RE.replace(/'/g, "''")}')))
         AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = x.k AND s.mynavi_id IS NOT NULL AND s.mynavi_at IS NULL)` : ""}
         ${skip.length ? `AND NOT (k = ANY($2::text[]))` : ""}
       ORDER BY k, pri, id`, skip.length ? [ids, skip] : [ids]);
@@ -436,6 +452,16 @@ export async function pickCompanies(n = 40, { all = false, noSearch = false, ski
     return out.length || all || owned ? out : pickCompanies(n, { all: true, noSearch, skip });
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
 }
+//   検索なしの採用人数の道（server/mchires.js）に渡すもの：新卒媒体の企業ページ（マイナビ以外）・BALES の会社 URL・メールのドメイン・前に読んだか
+//   メールは社名のドメインだけ使う（フリーメール・プロバイダ・自社と SF のドメインは外す。サイトのトップに社名が出るかは mchires.js で確かめる）
+const FREE_COLS = `(SELECT jsonb_agg(x->>'url') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' THEN c.newgrad->'media' ELSE '[]'::jsonb END) x
+      WHERE x->>'id' NOT IN ('job-mynavi') AND x->>'url' ~ '^https?://[^/]+/.') AS ng_media,
+    NULLIF(c.data->>'companyUrl', '') AS bsite,
+    lower(substring(translate(COALESCE(NULLIF(c.data->>'email',''), NULLIF(c.data->>'Email',''), NULLIF(c.data->>'メールアドレス',''), ''), '＠', '@') from '@([A-Za-z0-9.-]+[.][A-Za-z]{2,})')) AS mail,
+    EXISTS (SELECT 1 FROM mc_hires_free f WHERE f.ckey = c.seg->>'ckey' AND f.at > now() - interval '${FREE_DAYS} days') AS free_done`;
+const FREE_MAIL_RE = String.raw`(^|\.)(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|nifty|biglobe|so-net|plala|ocn|docomo|ezweb|softbank|i\.softbank|au|dion|odn|zaq|eonet|excite|infoweb|mopera|jcom|kcn|ttcn|vodafone|wakwak|mbr|neo-career|salesforce|mynavi|rikunabi|example)\.`;   // SQL（~*）と JS で同じ決まりを使う
+const FREE_MAIL = new RegExp(FREE_MAIL_RE, "i");
+export const mailSite = (d) => (d && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d) && !FREE_MAIL.test(`.${d}`) ? d.replace(/^(mail|mx|smtp)\./, "") : "");
 // 選んだ行 → researchSize に渡す形（DB にもうある値は「持っている値」として渡し、通信しないで済ませる）
 const EMP_SRC_MEDIA = "マイナビの企業ページ（会社データ）", EMP_SRC_WEB = "Web 調べ（公式サイトの会社概要）";
 export function targetOf(r) {
@@ -450,7 +476,8 @@ export function targetOf(r) {
   if (!r.emp_ok && !pre.emp && we) pre.emp = { n: we, src: EMP_SRC_WEB, url: r.wsite || "" };
   const mp = r.mplanned && plannedFromText(`募集人数 ${r.mplanned}`);
   if (!r.hires_now && mp) pre.hires = { n: mp.n, year: "", kind: "新卒・募集人数", src: "マイナビ（新卒）", url: r.mynavi_url || "" };
-  return { ckey: r.k, company: r.company, pri: r.pri, site: r.web || r.rsite || r.wsite || "", mynaviUrl: r.mynavi_url || r.murl || r.ng_mynavi || "", have: { emp: have.emp || pre.emp || null, hires: have.hires || pre.hires || null }, pre };
+  return { ckey: r.k, company: r.company, pri: r.pri, site: r.web || r.rsite || r.wsite || r.bsite || "", mynaviUrl: r.mynavi_url || r.murl || r.ng_mynavi || "", have: { emp: have.emp || pre.emp || null, hires: have.hires || pre.hires || null }, pre,
+    media: Array.isArray(r.ng_media) ? r.ng_media.slice(0, 6) : [], mailDomain: mailSite(r.mail || ""), freeDone: !!r.free_done };
 }
 
 // ───── 入っている従業員数の読み直し（2026-12-14 福井さん「誤っていそうな値を数え、直せるものは直す」） ─────
@@ -527,9 +554,9 @@ export function empRepair() {
 
 // ───── 夜の窓で回す ─────
 let _queueRest = false, _running = 0, _busy = new Set(), _queue = [], _last = null, _pumping = false, _pauseUntil = 0, _forceUntil = 0, _forceLeft = 0;
-const _night = { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, key: "" };
+const _night = { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, free: 0, freeHit: 0, few: 0, key: "" };
 //   昼の調べ（担当がいる会社だけ・検索なし。MCCALL_SIZE_DAY=1 のときだけ）の数え。日本時間の日付ごと
-const _day = { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, key: "" };
+const _day = { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, free: 0, freeHit: 0, few: 0, key: "" };
 async function nightCount() { return +(await P().query(`SELECT count(*)::int AS n FROM mc_size WHERE at >= $1 AND (tried->>'by') = 'auto'`, [nightSince()])).rows[0].n; }
 //   検索を使えずに何も分からなかった会社（この夜、検索なしではもう当たった）。検索が休みのあいだは選ばない。夜が変わったら空にする
 const _noSearchDone = new Set();
@@ -542,6 +569,8 @@ async function one(t, { noSearch = false, st = _night } = {}) {
   catch (e) { out = { emp: null, hires: null, tried: [`打ち切り（${String(e.message).slice(0, 60)}）`] }; }
   finally { clearTimeout(tm); }
   out.pri = t.pri;
+  //   検索なしの道を読んだ記録（見つからなくても残す。FREE_DAYS 日は同じ会社のサイトを読み直さない）
+  if (out.free && out.free.pages > 0) { await saveFree(t.ckey, t.company, out.free).catch((e) => console.error("[mcsize] 採用ページの記録を残せませんでした", e.message)); st.free = (st.free || 0) + 1; if (out.free.hires) st.freeHit = (st.freeHit || 0) + 1; if (!out.free.hires && out.free.few) st.few = (st.few || 0) + 1; }
   //   DB にもうあった値（マイナビの会社データ・Web 調べ）は、通信せずに見つかった値として残す
   if (!out.emp && t.pre && t.pre.emp) out.emp = { ...t.pre.emp, text: `${t.pre.emp.n}名` };
   if (!out.hires && t.pre && t.pre.hires) out.hires = { ...t.pre.hires, text: `${t.pre.hires.n}名（${t.pre.hires.kind}・${t.pre.hires.src}）` };
@@ -571,7 +600,7 @@ export async function sizePump() {
   if (_pumping || Date.now() < _pauseUntil || !P()) return;
   _pumping = true;
   try {
-    const nk_ = nightSince().toISOString(); if (_night.key !== nk_) { Object.assign(_night, { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, key: nk_ }); _noSearchDone.clear(); }
+    const nk_ = nightSince().toISOString(); if (_night.key !== nk_) { Object.assign(_night, { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, free: 0, freeHit: 0, few: 0, key: nk_ }); _noSearchDone.clear(); }
     if (!forced) { const n = await nightCount().catch(() => null); if (n == null || n >= DAILY) return; }
     //   検索が休みのあいだは、検索なしで進められる会社だけを選ぶ（2026-12-14）。休みに入った・明けたら、選び直す
     const rest = searchResting();
@@ -624,7 +653,7 @@ export async function sizeDayTick() {
   if (!dayOn() || inNight() || _dayBusy || Date.now() < _dayPause || !P()) return;
   _dayBusy = true;
   try {
-    const d = jstDay(); if (_day.key !== d) { Object.assign(_day, { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, key: d }); _dayDone.clear(); _dayQueue = []; }
+    const d = jstDay(); if (_day.key !== d) { Object.assign(_day, { done: 0, emp: 0, hires: 0, none: 0, blocked: 0, mynavi: 0, kept: 0, searches: 0, free: 0, freeHit: 0, few: 0, key: d }); _dayDone.clear(); _dayQueue = []; }
     mynaviLane().catch(() => {});
     if (_day.done + _day.kept >= DAY_CAP) return;
     if (!_dayQueue.length) {
@@ -643,7 +672,7 @@ export async function sizeDayTick() {
   finally { _dayBusy = false; }
 }
 regNightJob("size", "従業員数・採用人数の調べ（出どころ付き）", () => ({ running: _running > 0 || _mLock.busy,
-  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて値の一部だけ ${_night.blocked}社・検索なしで分からず列に戻した ${_night.kept}社・検索 ${_night.searches}回${searchResting() ? "・いま検索は休み中" : ""}）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}${dayOn() ? `・昼（担当がいる会社・検索なし）${_day.key} ${_day.done}社（従業員数 ${_day.emp}・採用人数 ${_day.hires}・マイナビ ${_day.mynavi}）／上限 ${DAY_CAP}社` : ""}` }));
+  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて値の一部だけ ${_night.blocked}社・検索なしで分からず列に戻した ${_night.kept}社・検索 ${_night.searches}回${searchResting() ? "・いま検索は休み中" : ""}）・検索なしの採用ページ ${_night.free}社（採用人数 ${_night.freeHit}・若干名 ${_night.few}・読んだページ ${hiresFreeStats.pages}枚）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}${dayOn() ? `・昼（担当がいる会社・検索なし）${_day.key} ${_day.done}社（従業員数 ${_day.emp}・採用人数 ${_day.hires}・マイナビ ${_day.mynavi}）／上限 ${DAY_CAP}社` : ""}` }));
 let _started = false;
 export function startSize() {
   if (_started || killed()) return; _started = true;
@@ -697,9 +726,13 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
   const prog = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE emp IS NOT NULL)::int AS emp, count(*) FILTER (WHERE hires IS NOT NULL)::int AS hires,
       count(*) FILTER (WHERE emp IS NULL AND hires IS NULL)::int AS none FROM mc_size`)).rows[0];
   const bySrc = (await P().query(`SELECT emp_src AS src, count(*)::int AS n FROM mc_size WHERE emp IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 20`)).rows;
+  //   検索なしの採用人数の道（server/mchires.js）：読んだ会社・数が分かった会社・「若干名」とだけ分かった会社（若干名は採用人数に入れていない）
+  await ensureFree();
+  const free = (await P().query(`SELECT count(*)::int AS tried, count(*) FILTER (WHERE n IS NOT NULL)::int AS found,
+      count(*) FILTER (WHERE n IS NULL AND few IS NOT NULL)::int AS few, COALESCE(sum(pages), 0)::int AS pages FROM mc_hires_free`)).rows[0];
   const v = { ok: true, at: new Date().toISOString(), rule: { emp, hires }, all: t, assigned: a,
-    rate: { emp: t.n ? t.emp / t.n : 0, hires: t.n ? t.hires / t.n : 0 }, size: prog, empBySrc: bySrc, search: freeSearchStats(),
-    note: "all＝かけるリストの会社（切り口・充足率と同じ範囲）。assigned＝そのうち担当がいる会社。emp＝ICP が読む従業員数がある（元の行の列か企業調査）。hires＝採用人数が分かる（聞いた数・SF・推定）。icpOut＝どちらかが条件を下回る、icpIn＝両方満たす、icpUnk＝外れはしないが分からない値がある" };
+    rate: { emp: t.n ? t.emp / t.n : 0, hires: t.n ? t.hires / t.n : 0 }, size: prog, empBySrc: bySrc, search: freeSearchStats(), hiresFree: { ...free, fetch: hiresFreeStats },
+    note: "all＝かけるリストの会社（切り口・充足率と同じ範囲）。assigned＝そのうち担当がいる会社。emp＝ICP が読む従業員数がある（元の行の列か企業調査）。hires＝採用人数が分かる（聞いた数・SF・推定）。icpOut＝どちらかが条件を下回る、icpIn＝両方満たす、icpUnk＝外れはしないが分からない値がある。hiresFree＝検索なしの採用人数の道（新卒媒体・公式サイトの採用ページ）で読んだ会社（tried）・数が分かった（found）・若干名だけ（few。採用人数には入れない）" };
   return _memo.set(v);
 }
 
@@ -726,7 +759,8 @@ export async function sizeNights(nights = 3) {
       FROM mc_size`, [since, until, daySince])).rows[0];
     const by = (await P().query(`SELECT 'emp' AS k, CASE WHEN emp_src LIKE 'AI%' THEN 'AI' WHEN emp_src LIKE 'マイナビ%' THEN 'マイナビ' WHEN emp_src LIKE 'gBiz%' THEN 'gBizINFO'
           WHEN emp_src LIKE '%検索結果%' THEN '検索の抜粋' ELSE 'サイト・そのほか' END AS src, count(*)::int AS n FROM mc_size WHERE emp_at >= $1 AND emp_at < $2 GROUP BY 1, 2
-        UNION ALL SELECT 'hires', CASE WHEN hires_src LIKE 'AI%' THEN 'AI' WHEN hires_src LIKE 'マイナビ%' THEN 'マイナビ' WHEN hires_src LIKE '%検索結果%' THEN '検索の抜粋' ELSE 'サイト・そのほか' END, count(*)::int
+        UNION ALL SELECT 'hires', CASE WHEN hires_src LIKE 'AI%' THEN 'AI' WHEN hires_src LIKE 'マイナビ%' THEN 'マイナビ' WHEN hires_src LIKE '%検索結果%' THEN '検索の抜粋'
+          WHEN hires_src LIKE '%新卒媒体%' THEN '新卒媒体（検索なし）' WHEN hires_src LIKE '%採用ページ%' THEN '採用ページ（検索なし）' ELSE 'サイト・そのほか' END, count(*)::int
           FROM mc_size WHERE hires_at >= $1 AND hires_at < $2 GROUP BY 1, 2`, [since, until])).rows;
     const bySrc = { emp: {}, hires: {} };
     for (const x of by) bySrc[x.k][x.src] = x.n;

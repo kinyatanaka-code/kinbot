@@ -6,6 +6,7 @@
 //   B3 見つかった採用人数は、切り口「採用人数」に出る（HIRE_EST が mc_size を読む）
 //   B4 一度調べた会社は次に選ばない・見つからなかった回で前の値を消さない
 //   B5 数えの API（管理者だけ）・人が調べた値の取り込みは出どころの URL が要る
+//   B12 検索なしの採用人数の道（server/mchires.js）に渡す新卒媒体・メールのドメイン・読んだ記録（mc_hires_free）
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の入ったフォルダ> node dev/mcsize_db_test.mjs
 import net from "node:net";
 import { register, createRequire } from "node:module";
@@ -194,6 +195,31 @@ await t("B9 検索の休み中は、検索なしで進められる会社だけ�
   const sk = await M.pickCompanies(20, { noSearch: true, skip: [ns[0].k] });
   assert.deepEqual(sk.map((x) => x.company), ["株式会社保管だけ"]);
   assert.deepEqual(await M.pickCompanies(20, { owned: true }), [], "担当がいる会社は無い");
+});
+await t("B12 検索なしの採用人数の道（2026-12-15）：新卒媒体・メールのドメインがある会社は検索の休み中も選ぶ・読んだ会社は30日選ばない", async () => {
+  //   ベータ：メールの社名ドメインがある（フリーメールでない）。ガンマ：新卒媒体（マイナビ以外）の企業ページがある。アルファ：どちらも無い
+  await q(`UPDATE mc_call_leads SET data = data || '{"email":"info@beta-corp.co.jp"}'::jsonb WHERE company = '株式会社ベータ'`);
+  await q(`UPDATE mc_call_leads SET newgrad = '{"media":[{"id":"onecareer","url":"https://www.onecareer.jp/companies/1/recruitment_courses"},{"id":"gakujo","url":"https://www.gakujo.ne.jp/"}]}'::jsonb WHERE company = '株式会社ガンマ'`);
+  await q(`UPDATE mc_call_leads SET data = data || '{"email":"someone@gmail.com"}'::jsonb WHERE company = '株式会社アルファ'`);
+  const ns = await M.pickCompanies(20, { noSearch: true });
+  assert.deepEqual(ns.map((x) => x.company).sort(), ["株式会社デルタ", "株式会社ベータ", "株式会社ガンマ"].sort(), JSON.stringify(ns.map((x) => x.company)));
+  const beta = M.targetOf(ns.find((x) => x.company === "株式会社ベータ"));
+  assert.equal(beta.mailDomain, "beta-corp.co.jp"); assert.equal(beta.freeDone, false);
+  const gamma = M.targetOf(ns.find((x) => x.company === "株式会社ガンマ"));
+  assert.deepEqual(gamma.media, ["https://www.onecareer.jp/companies/1/recruitment_courses"], "サイトの入口だけの URL は入れない");
+  //   読んだ記録を残すと、30日は検索なしの道で選ばない（同じサイトを毎晩読まない）
+  const { saveFree } = await import("../server/mchires.js");
+  await saveFree(gamma.ckey, "株式会社ガンマ", { hires: null, few: { few: true, text: "採用予定人数 若干名" }, pages: 2, tried: ["新卒媒体（www.onecareer.jp）"] });
+  const ns2 = await M.pickCompanies(20, { noSearch: true });
+  assert.ok(!ns2.some((x) => x.company === "株式会社ガンマ"), JSON.stringify(ns2.map((x) => x.company)));
+  const all = await M.pickCompanies(20);
+  assert.equal(M.targetOf(all.find((x) => x.company === "株式会社ガンマ")).freeDone, true, "検索が使える夜は選ぶが、検索なしの道はもう読まない");
+  //   若干名は採用人数に入れない・数えには few として出る
+  await saveFree(gamma.ckey, "株式会社ガンマ", { hires: null, few: null, pages: 1, tried: [] });
+  const f = (await q(`SELECT n, few FROM mc_hires_free WHERE ckey=$1`, [gamma.ckey])).rows[0];
+  assert.equal(f.n, null); assert.equal(f.few.few, true, "前の若干名は、次に見つからなかっただけでは消さない");
+  const st = await M.sizeStats({ fresh: true });
+  assert.equal(st.hiresFree.tried, 1); assert.equal(st.hiresFree.few, 1); assert.equal(st.hiresFree.found, 0);
 });
 await t("B10 夜ごとの伸び（emp_at・hires_at・mynavi_at を夜の窓で数える）・管理者だけ", async () => {
   const k = picked.find((x) => x.company === "株式会社アルファ").k;
