@@ -14498,14 +14498,11 @@ export const FLOW_KAKERU = 4;
 //   2＝MQL を8つの定義にし、段3の外す条件を管理者が選べるようにした（2026-11-30）
 //   3＝MQL・かけられる・ICP 該当を架けるリストにまとめた（2026-11-30）。前の mc_flow_rows の st 2・3 を残さないため
 //   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
-//   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
-export const FLOW_V = 5;   // MOCHICALL の流れ（mc_flow_meta.v）の版
+export const FLOW_V = 4;   // MOCHICALL の流れ（mc_flow_meta.v）の版
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, icp SMALLINT, band TEXT, drop TEXT, uni BOOLEAN, PRIMARY KEY (list_key, row_key))`);
-    //   pass＝お断り・アーカイブ／リサイクルの印があるが架けるリストに入れた会社（mcicp.js strongOk）。今日の分・「かける」がこの印で通す
-    await pool.query(`ALTER TABLE mc_flow_rows ADD COLUMN IF NOT EXISTS pass BOOLEAN`);
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_meta (id INT PRIMARY KEY, made_at TIMESTAMPTZ, n INT, ms INT, cfg_at TIMESTAMPTZ)`);
     await pool.query(`ALTER TABLE mc_flow_meta ADD COLUMN IF NOT EXISTS v INT`);
   })().catch((e) => { _flowInit = null; throw e; });
