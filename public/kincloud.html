@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>kincloud</title>
+    <link rel="icon" href="/kinxs.svg" type="image/svg+xml" />
+    <!-- kincloud：kinXs の資料置き場（2026-12-15 田中さん）。CS の会社のカードを打ち合わせの新しい順に並べ、
+         カードに資料を入れて、トラッキングのリンクを発行する。kinXs の中（?p=docs）に埋め込んで使う -->
+    <style>
+      :root { --g1: #0d5b47; --g2: #1d9e75; --g3: #5DCAA5; --bg: #F3F6F4; --ink: #1d2b26; --mut: #6b7a74; --line: #dfe8e3; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+      .kc-top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 12px 14px 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      .kc-top h1 { margin: 0; font-size: 18px; color: var(--g1); display: flex; align-items: center; gap: 8px; }
+      .kc-q { flex: 1 1 220px; min-width: 0; border: 1.5px solid var(--line); border-radius: 12px; padding: 9px 12px; font: inherit; background: #fff; }
+      .kc-q:focus { outline: none; border-color: var(--g2); }
+      .kc-note { color: var(--mut); font-size: 12px; padding: 0 14px 8px; }
+      .kc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; padding: 0 14px 24px; }
+      .kc-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .kc-hd { display: flex; gap: 10px; align-items: center; min-width: 0; }
+      .kc-logo { width: 40px; height: 40px; border-radius: 10px; background: #E1F5EE; flex: 0 0 auto; display: grid; place-items: center; overflow: hidden; color: var(--g1); font-weight: 700; }
+      .kc-logo img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+      .kc-name { font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kc-sub { color: var(--mut); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kc-meet { display: inline-flex; align-items: center; gap: 4px; background: #E1F5EE; color: var(--g1); border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600; }
+      .kc-meet.none { background: #eef1ef; color: var(--mut); font-weight: 500; }
+      .kc-sec { font-size: 12px; color: var(--mut); font-weight: 700; margin-top: 2px; }
+      .kc-list { display: flex; flex-direction: column; gap: 6px; }
+      .kc-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 7px 9px; min-width: 0; }
+      .kc-row .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kc-row .m { color: var(--mut); font-size: 11.5px; white-space: nowrap; }
+      .kc-dot { width: 9px; height: 9px; border-radius: 50%; background: #c9d2ce; flex: 0 0 auto; }
+      .kc-dot.on { background: var(--g2); }
+      .kc-ic { border: 0; background: transparent; padding: 4px; border-radius: 8px; cursor: pointer; color: var(--g1); display: inline-grid; place-items: center; flex: 0 0 auto; }
+      .kc-ic:hover { background: #E1F5EE; }
+      .kc-ic.red { color: #b3473b; }
+      .kc-ic.red:hover { background: #fbe9e6; }
+      .kc-empty { color: var(--mut); font-size: 12.5px; }
+      .kc-add { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; border: 1.5px dashed var(--g3); color: var(--g1); background: #f6fbf9; border-radius: 12px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .kc-add:hover { background: #E1F5EE; }
+      .kc-issue { border: 1px solid var(--g3); background: #f6fbf9; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+      .kc-issue input { border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; font: inherit; min-width: 0; width: 100%; }
+      .kc-issue .r { display: flex; gap: 6px; }
+      .kc-btn { border: 0; border-radius: 10px; padding: 7px 12px; font: inherit; font-weight: 700; cursor: pointer; background: var(--g1); color: #fff; white-space: nowrap; }
+      .kc-btn.ghost { background: #fff; color: var(--g1); border: 1px solid var(--line); }
+      .kc-st { font-size: 12px; color: var(--mut); min-height: 1em; }
+      .kc-more { border: 0; background: none; color: var(--g1); font: inherit; font-size: 12px; cursor: pointer; padding: 0; align-self: flex-start; }
+      .kc-load { padding: 30px 14px; color: var(--mut); }
+      .kc-pv { position: fixed; inset: 0; background: rgba(10, 30, 24, .55); z-index: 20; display: flex; flex-direction: column; padding: 14px; }
+      .kc-pv .bar { display: flex; align-items: center; gap: 10px; color: #fff; margin-bottom: 8px; }
+      .kc-pv .bar b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kc-pv iframe { flex: 1; border: 0; border-radius: 12px; background: #fff; }
+    </style>
+  </head>
+  <body>
+    <div class="kc-top">
+      <h1>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></svg>
+        kincloud
+      </h1>
+      <input class="kc-q" id="kcQ" type="search" placeholder="会社名・資料名で探す" />
+    </div>
+    <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料を入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。</div>
+    <div id="kcGrid" class="kc-grid"><div class="kc-load">読み込み中…</div></div>
+    <input type="file" id="kcFile" hidden multiple accept=".pdf,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
+    <script src="kincloud.js?v=20261215d"></script>
+  </body>
+</html>

@@ -1352,6 +1352,9 @@ export async function initDb() {
   // 大きい資料（25MB超）は中身をアップロードした人の Google ドライブに置き、ここにはファイルの ID と持ち主だけを残す（2026-12-09）
   await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS drive_file_id TEXT;`);
   await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS drive_owner TEXT;`);
+  // kincloud（kinXs の資料置き場）：この資料をどの会社（kinXs の会社 ID）のカードに入れたか（2026-12-15 田中さん）。空ならどの会社にも入れていない
+  await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS kc_account TEXT;`);
+  await sq(`CREATE INDEX IF NOT EXISTS ix_doc_files_kc ON doc_files(kc_account) WHERE kc_account IS NOT NULL;`);
 
   // リサイクル復活ルール（断り理由タグごとの設定マスタ）。まだロジックは動かさず、設定を貯める箱。
   await sq(`
@@ -16965,4 +16968,34 @@ export async function ccReadKeyStatus(owner) {
 export async function ccReadKeyDelete(owner) {
   if (!pool) return 0;
   const r = await pool.query(`DELETE FROM cc_read_keys WHERE owner = $1`, [owner]); return r.rowCount;
+}
+
+// ── kincloud（kinXs の資料置き場）（2026-12-15 田中さん「打ち合わせをした順に企業カードが出てきて、資料を格納させることができる」）
+// 会社のカードに入れた資料（使わないにした資料は出さない）。中身（bytes）は読まない
+export async function kcCloudDocs() {
+  if (!pool) return [];
+  const { rows } = await pool.query(
+    `SELECT id, name, filename, mime, size, created_at, uploaded_by, kc_account, (drive_file_id IS NOT NULL) AS big
+       FROM doc_files WHERE kc_account IS NOT NULL AND active ORDER BY created_at DESC LIMIT 5000`);
+  return rows;
+}
+// 資料を会社のカードに入れる・外す（外しても資料そのものは消さない。送ったリンクと閲覧の記録もそのまま）
+export async function kcCloudAttach(docId, accountId) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`UPDATE doc_files SET kc_account = $2 WHERE id = $1 RETURNING id, name, kc_account`, [docId, accountId || null]);
+  return rows[0] || null;
+}
+// 送ったリンク（会社名つき）と閲覧のまとめ。会社への振り分けは呼ぶ側で会社名を正規化して行う
+export async function kcCloudLinks() {
+  if (!pool) return [];
+  const { rows } = await pool.query(
+    `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at, l.owner,
+            f.name AS doc_name,
+            COALESCE(v.cnt,0)::int AS view_count, COALESCE(v.secs,0)::int AS total_seconds, v.last_at AS viewed_at
+       FROM doc_links l
+       JOIN doc_files f ON f.id = l.doc_id
+       LEFT JOIN (SELECT link_id, count(*) cnt, sum(seconds) secs, max(last_at) last_at FROM doc_views GROUP BY link_id) v ON v.link_id = l.id
+      WHERE NOT l.revoked AND l.bundle_parent IS NULL AND COALESCE(l.company,'') <> ''
+      ORDER BY l.created_at DESC LIMIT 8000`);
+  return rows;
 }

@@ -338,7 +338,7 @@ if (VIEW === "rec") {
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
 if (VIEW === "docs") {
-  $("kxDocsFrame").src = "/docs.html?embed=1&from=kinxs";
+  $("kxDocsFrame").src = "/kincloud.html";   // kincloud は CS 用の別の画面（2026-12-15 田中さん「打ち合わせをした順に企業カード」）。kinbot の資料トラッキングはそのまま
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
 if (VIEW === "cs") {
