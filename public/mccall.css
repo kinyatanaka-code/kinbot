@@ -987,6 +987,20 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-facts summary b{font-weight:800;}
 .mcc-facts summary small{font-size:11px;font-weight:700;color:var(--c-muted);}
 .mcc-facts summary:hover b{color:var(--c-deep);}
+/* 口コミ（2026-12-14 福井さん）：会社の項目と同じたたむ欄。募集職種と同じ職種の口コミは左に緑の線を引いて先に並べる。
+   要点そのものがサイトへのリンク（押すと元の文が読める） */
+.mcc-rv-src{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;font-weight:700;color:#0d5b47;margin:0 0 6px;}
+.mcc-rv-src a{color:#0d5b47;text-decoration:underline;text-decoration-color:#5DCAA5;text-underline-offset:2px;}
+.mcc-rv-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;}
+.mcc-rv-list li{border:1px solid var(--c-line);border-radius:10px;padding:5px 8px;font-size:12px;line-height:1.5;background:#fff;}
+.mcc-rv-list li.hit{border-left:4px solid #1d9e75;background:#f2fbf7;}
+.mcc-rv-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;margin-bottom:1px;}
+.mcc-rv-h b{font-size:11.5px;font-weight:800;color:#0d5b47;}
+.mcc-rv-h small{font-size:10.5px;color:var(--c-muted);font-weight:600;}
+.mcc-rv-s{font-size:10px;font-weight:800;color:#fff;background:#1d9e75;border-radius:999px;padding:0 7px;}
+.mcc-rv-r{font-size:10.5px;font-weight:800;color:#0d5b47;}
+.mcc-rv-list a{color:inherit;text-decoration:underline;text-decoration-color:#5DCAA5;text-underline-offset:2px;}
+.mcc-rv-list a:hover{color:#0d5b47;text-decoration-color:#0d5b47;}
 .mcc-facts summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;border-radius:6px;}
 /* BALES（DOC）の欄もたたむ（2026-12-06 オーナー決定）。電話番号が複数ある会社でも左の列を 1440×900 でスクロールなしにするため、
    左の列の中の見出しとたたんだ欄の上下の余白を少しだけ詰める（4 の倍数にそろえる） */
@@ -1226,3 +1240,40 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-allbar .mcc-note{flex-basis:100%;margin:0;}
 .mcc-allauto{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--c-deep);cursor:pointer;}
 .mcc-allauto input{accent-color:#1d9e75;}
+
+/* 資料の追いかけ（2026-12-14 福井さん）。見られた＝緑、いま見ている＝濃い緑で点滅、まだ＝灰色 */
+.mcc-df .mcc-btn svg{width:14px;height:14px;}
+.mcc-df .mcc-btn b.live{background:#0d5b47;}
+.mcc-df .mcc-btn.live{border-color:#0d5b47;color:#0d5b47;background:#e6f5ef;animation:mccDfPulse 1.6s ease-in-out infinite;}
+@keyframes mccDfPulse{0%,100%{box-shadow:0 0 0 0 rgba(29,158,117,.35);}50%{box-shadow:0 0 0 5px rgba(29,158,117,0);}}
+@media (prefers-reduced-motion:reduce){.mcc-df .mcc-btn.live{animation:none;}}
+/* ボタンが画面の右端にあるので、一覧は右にそろえて開く（左にそろえると画面の外にはみ出していた。2026-12-14 本番で確認） */
+.mcc-df .mcc-moves-box{width:min(480px,calc(100vw - 32px));left:auto;right:0;}
+.mcc-df .mcc-moves-box h4.live,.mcc-df .mcc-moves-box h4.hot{color:#0d5b47;}
+.mcc-df .mcc-moves-box h4.wait,.mcc-df .mcc-moves-box h4.done{color:var(--c-muted);}
+.mcc-df-row .mcc-df-seen{display:block;margin:2px 0;font-size:12px;font-weight:700;color:var(--c-muted);}
+.mcc-df-row.live,.mcc-df-row.hot{background:#eef8f4;border-radius:8px;padding-left:6px;}
+.mcc-df-row.live .mcc-df-seen,.mcc-df-row.hot .mcc-df-seen{color:#0d5b47;}
+.mcc-df-row.done{opacity:.75;}
+.mcc-df-tags{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0;}
+.mcc-df-tag{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--c-line);font-size:10.5px;font-weight:700;color:var(--c-muted);background:#fff;}
+.mcc-df-tag.hot{border-color:#5DCAA5;color:#0d5b47;background:#e6f5ef;}
+.mcc-df-err{color:#a15c00;}
+/* 資料のどこを見たか（2026-12-15）：送った資料のページごとの見た秒数。履歴の上にカードで出す */
+.mcc-dp{display:flex;flex-direction:column;gap:8px;margin:0 0 10px;}
+.mcc-dp-one{border:1px solid #cfe9df;background:#f4fbf8;border-radius:12px;padding:10px 12px;}
+.mcc-dp-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.mcc-dp-h b{color:#0d5b47;font-size:13px;}
+.mcc-dp-h small{color:#5f6f69;font-size:11px;}
+.mcc-dp-sum{font-size:12px;color:#33443e;margin:4px 0 6px;}
+.mcc-dp-live{display:inline-block;font-size:12px;font-weight:700;color:#fff;background:#1d9e75;border-radius:999px;padding:2px 10px;margin:0 0 6px;}
+.mcc-dp-doc{font-size:12px;font-weight:700;color:#0d5b47;margin:6px 0 2px;display:flex;gap:6px;align-items:baseline;}
+.mcc-dp-doc small{font-weight:400;color:#5f6f69;}
+.mcc-dp-row{display:grid;grid-template-columns:minmax(0,1fr) 38% 52px;align-items:center;gap:6px;font-size:12px;padding:1px 0;}
+.mcc-dp-row .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33443e;}
+.mcc-dp-row .b{height:8px;background:#e3f2ec;border-radius:999px;overflow:hidden;}
+.mcc-dp-row .b i{display:block;height:100%;background:#5DCAA5;border-radius:999px;}
+.mcc-dp-row .s{text-align:right;color:#5f6f69;font-variant-numeric:tabular-nums;}
+.mcc-dp-row.top .l{font-weight:700;color:#0d5b47;}
+.mcc-dp-row.top .b i{background:#1d9e75;}
+.mcc-dp-who{display:block;color:#5f6f69;font-size:11px;margin-top:4px;}

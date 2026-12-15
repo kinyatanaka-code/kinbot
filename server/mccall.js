@@ -19,18 +19,20 @@ import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
 import { Lead } from "./mcmodel_lead.js";
 import { LeadRepository } from "./mcmodel_leadrepo.js";
 import { phoneKeyOf } from "./mcmodel_phone.js";
-import { setFairPeople, mcFairRepair1210 } from "./db.js";   // 補充は名簿の人だけ（2026-12-10）
+import { setFairPeople, mcFairRepair1210 } from "./db.js";
+import { setRosterAll } from "./mcfair.js";   // 名簿の全員（2026-12-14）   // 補充は名簿の人だけ（2026-12-10）
 import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // リードと行の結び方を1か所に寄せた式（前は SQL に直書き）
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
-import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
+import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
-import { registerMcTodayAll } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
+import { registerMcTodayAll, shiftReceivers } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
+import { matchRoomsAsync, groupFollow, docViewLine, docBookRows, pageDetail } from "./mcdocfollow.js";   // 資料の追いかけ（2026-12-14 福井さん。doc-room の閲覧を送った人に知らせる）
 // 顧客リスト（CS）の会社は、新規営業のための「SF商談あり（進行中の商談がある会社にはかけない）」では止めない（2026-12-01 福井さん）。
 //   今のお客様には必ず更新の商談が開いているので、これを禁止に数えると1社もかけられない（有効ユーザー344社がすべて当たった）。
 //   SF のアプローチ禁止の種類・手で入れた禁止など、ほかの理由はこれまでどおり止める
@@ -72,9 +74,9 @@ import { queueOut } from "./mcicp.js";
 // 今日の分の枠の割合（選び方。mcprio.js）は 2026-12-10 にやめたので読み込まない   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
-import { registerMcLeadNew } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
+import { registerMcLeadNew, MC_HAND_KEY } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
-import { registerMcGoal, goalOf } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
+import { registerMcGoal, goalOf, planDay } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
@@ -85,9 +87,12 @@ import { registerMcSkipAna } from "./mcskipana.js";
 import { registerMcRowId } from "./mcrowid.js";   // 行の番号とリードの row_id（段階1。2026-12-13）
 import { registerMcRebuild } from "./mcrebuild.js";   // リスト管理のデータの作り直しの調べ（管理者だけ・読むだけ。2026-12-13）
 import { registerMcCompany, relatedOfLead } from "./mccompany.js";   // 会社の番号と関係（段階2。2026-12-14）
+import { registerMcHoujin } from "./mchoujin.js";   // 国税庁の法人番号の全件データの取り込み（夜の窓・週1回。2026-12-14）
+import { registerMcEntity } from "./mcentity.js";   // 会社データの正規化（法人・事業所・電話の持ち主・関係。新旧を比べるまで。2026-12-14）
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
 import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
+import { registerMcReviews } from "./mcreview.js";   // 口コミ（会社×職種。集めるのは Claude in Chrome。2026-12-14 福井さん）
 import { registerMcOwnAudit } from "./mcownaudit.js";   // 担当の印（BALES の所有者・割り振り・追加・配った記録）の食い違いを数える（読み取り専用・管理者だけ・2026-12-09 福井さん）
 import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
@@ -110,12 +115,12 @@ import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO �
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
 import { registerMcTodayMix } from "./mctodaymix.js";   // 今日の100件の配分（メンバーごとに、どのグループから何件）（2026-12-06 福井さん）
-import { calledTodaySql, SLOT_REASONS } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
+import { calledTodaySql, SLOT_REASONS, leadPassSql } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
 import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリストに入れない会社（90日以内に断られた・次にかける日が先・検討時期待ち）（2026-12-06 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
-import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
+import { planFromBales, MAX_AGE_H, balesSyncOff } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
 import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName, leadNameUpd } from "./mcsffill.js";
 import { isJunkCompany } from "./mcjunk.js";   // 「テスト山田」「ロープレ練習」など会社名ではないリードを見分ける（2026-11-26 福井さん）
 import { formRun } from "./mcform.js";   // 問い合わせフォームの自動送信（2026-11-20）
@@ -187,6 +192,24 @@ const P = () => dbPool();
 //   なぜ：前は String(null) の "null" が、そのままメンバーとして保存されていたため
 const cleanEmails = (a, max = 200) => [...new Set((Array.isArray(a) ? a : []).map((x) => (x == null ? "" : String(x).toLowerCase().trim())).filter(Boolean))].slice(0, max);
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
+// インターン生が MOCHICALL から送るメールは、すべて福井さんを CC に入れる（2026-12-15 福井さん「インターン生のすべてのメールのCCに福井を入れる」）。
+//   なぜ：インターン生がお客様に何を送ったかを、福井さんがその場で見て、まちがいに早く気づけるようにするため。
+//   送る・下書きを作る入口（gmailSend / gmailCreateDraft）をここで包むので、この先にメールの種類が増えても漏れない。
+//   CC 先は環境変数 MC_INTERN_CC（カンマ区切り）で変えられる。空文字にすると止まる。
+const INTERN_CC = (process.env.MC_INTERN_CC ?? "sho.fukui@neo-career.co.jp").split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+let _ccIsIntern = async () => false;   // registerMcCall で index.js のインターン判定に差し替える
+async function withInternCc(owner, o = {}) {
+  const from = String(owner || "").toLowerCase();
+  if (!INTERN_CC.length || !from || INTERN_CC.includes(from)) return o;
+  if (!(await _ccIsIntern(from).catch(() => false))) return o;
+  // 宛先（To・CC・BCC）にもう入っている人は足さない（同じ人に2通届かないように）
+  const have = new Set(`${o.to || ""},${o.cc || ""},${o.bcc || ""}`.toLowerCase().match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || []);
+  const add = INTERN_CC.filter((x) => !have.has(x));
+  if (!add.length) return o;
+  return { ...o, cc: [o.cc, ...add].map((x) => String(x || "").trim()).filter(Boolean).join(", ") };
+}
+const gmailSend = async (owner, o) => gmailSendRaw(owner, await withInternCc(owner, o));
+const gmailCreateDraft = async (owner, o) => gmailCreateDraftRaw(owner, await withInternCc(owner, o));
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 // リストの名前を、前の名前と一字一句同じときだけ付け替える（2026-12-11「今日かけるリスト（リスト管理）」→「かけるリスト」）。
 //   管理者が画面で付けた別の名前は変えない。id・印（today_src）は触らないので、記録・集計はそのままつながる。戻すときは from と to を入れ替えて呼ぶ。
@@ -316,6 +339,16 @@ async function ensure() {
     await q(`CREATE TABLE IF NOT EXISTS mc_doc_sends (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, url TEXT, doc_name TEXT,
       sf_task_id TEXT, sf_err TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+    // 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができるように・見られたら MOCHICALL で知らせる」）。
+    //   doc-room の閲覧の数字を、送った記録の横に控えておく（doc-room が止まっていても、最後に読めた状態で一覧を出せるように）。
+    //   follow_off_at：本人が「追いかけ一覧から外す」を押した時刻（記録そのものは消さない）
+    for (const s of [`room_id TEXT`, `first_view_at TIMESTAMPTZ`, `last_view_at TIMESTAMPTZ`, `view_count INT`, `viewer_count INT`, `total_sec INT`,
+      `cta_clicks INT`, `shares INT`, `booked_at TIMESTAMPTZ`, `live_at TIMESTAMPTZ`, `live_page TEXT`, `top_page TEXT`, `view_synced_at TIMESTAMPTZ`, `follow_off_at TIMESTAMPTZ`,
+      `last_cta_at TIMESTAMPTZ`])   // last_cta_at：資料の中の「予約する」を最後に押した時刻（2026-12-15 日程調整の検知に doc-room も入れる）
+      await q(`ALTER TABLE mc_doc_sends ADD COLUMN IF NOT EXISTS ${s}`);
+    await q(`CREATE INDEX IF NOT EXISTS mc_doc_sends_sender_at ON mc_doc_sends (sender, created_at DESC)`);
+    // 会社ごとに読む（熱さの日程調整・資料のどこを見たか）ので、会社の番号でも引けるようにする（小さい表なので作るのは一瞬）
+    await q(`CREATE INDEX IF NOT EXISTS mc_doc_sends_lead ON mc_doc_sends (lead_id)`);
     // ヒアリングのメールの送信の記録（2026-11-23）。資料送付と分けて、何を聞いたか（keys）を残す
     await q(`CREATE TABLE IF NOT EXISTS mc_hear_mails (
       id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT, keys JSONB,
@@ -678,6 +711,9 @@ export async function mynaviEnqueue(companies, { wait = false } = {}) {
 //   今だれかが開いているリードは動かさない（その人がかけているところなので）。次に見張りの行が届いたときに入れ直す
 let _balesRates = null, _balesRun = null;
 export function applyBalesCalls() {
+  // BALES からの書き込みを止めているあいだは何もしない（2026-12-15 福井さん「BALES のデータで MOCHICALL を上書きしない」。mcbalessync.js の balesSyncOff）。
+  //   続けて動くナーチャリングの引き継ぎ（BALES の所有者で担当を付け替える）も、ここで一緒に止まる
+  if (balesSyncOff()) return Promise.resolve({ off: true });
   if (_balesRun) return _balesRun;
   _balesRun = (async () => {
     await ensure();
@@ -849,19 +885,22 @@ export const WHEN_M = monthsAhead(WHEN_SRC);   // 切り口（server/mccuts.js�
 //   fillWhenSrc が埋める。履歴が無ければ最終活動日→作成日）。まだ調べていなければ seg の SF 最終活動日。どれも無ければ新しい情報とみなす。
 //   月だけ（「3月」）は、情報の日付から見て次に来るその月と読む（2月に聞いた「3月」は、11月にはもう過ぎている）
 export const WHEN_OPEN_M = 2, WHEN_STALE_DAYS = 365;
-function whenSql(t) {
+//   ref：何月から数えるか（年*12+月 の SQL）。無ければ今月。リスト分析の「時期一致」はかけた月から数える（server/mclistana.js）
+function whenSql(t, ref) {
   const src = WHEN_SRC.replace(/\bc\./g, `${t}.`);
   const heard = `(COALESCE(${t}.hearing->>'when','') ~ '^[0-9]{1,2}月$' OR COALESCE(${t}.hearing->>'budgetWhen','') ~ '^[0-9]{1,2}月$')`, hAt = `${t}.hearing->>'at'`;
   const at = `(CASE WHEN ${heard} THEN COALESCE(CASE WHEN ${hAt} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (${hAt})::timestamptz END, ${t}.last_at)
     ELSE COALESCE(${t}.when_src_at, CASE WHEN COALESCE(${t}.seg->>'sfAct','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN (${t}.seg->>'sfAct')::timestamptz END) END)`;
-  const atJ = `(${at} AT TIME ZONE 'Asia/Tokyo')`, nowYm = `(EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)`;
+  const atJ = `(${at} AT TIME ZONE 'Asia/Tokyo')`, nowYm = ref || `(EXTRACT(YEAR FROM ${JST})::int*12 + EXTRACT(MONTH FROM ${JST})::int)`;
   const m = `(CASE WHEN ${src} ~ '^[0-9]{4}-[0-9]{2}$' THEN (substr(${src},1,4)::int*12 + substr(${src},6,2)::int) - ${nowYm}
     WHEN ${src} ~ '^[0-9]{1,2}$' AND ${at} IS NOT NULL THEN ((EXTRACT(YEAR FROM ${atJ})::int + CASE WHEN ${src}::int < EXTRACT(MONTH FROM ${atJ})::int THEN 1 ELSE 0 END)*12 + ${src}::int) - ${nowYm}
-    WHEN ${src} ~ '^[0-9]{1,2}$' THEN ((${src}::int - EXTRACT(MONTH FROM ${JST})::int + 12) % 12) END)`;
+    WHEN ${src} ~ '^[0-9]{1,2}$' THEN ((${src}::int - ${ref ? `((${ref} - 1) % 12 + 1)` : `EXTRACT(MONTH FROM ${JST})::int`} + 12) % 12) END)`;
   return { at, m };
 }
 // 検討時期まで何か月か（聞いた日から見た月で数える。過ぎていればマイナス）。切り口（mccuts.js）の「今月・来月・時期が過ぎた」に使う
 export const whenMonthsSql = (t = "c") => whenSql(t).m;
+// ある時刻（ts＝timestamptz の SQL）の月から見て、検討時期まで何か月か（2026-12-14 リスト分析の時期一致率）
+export const whenMonthsAtSql = (t, ts) => whenSql(t, `(EXTRACT(YEAR FROM (${ts}) AT TIME ZONE 'Asia/Tokyo')::int*12 + EXTRACT(MONTH FROM (${ts}) AT TIME ZONE 'Asia/Tokyo')::int)`).m;
 // hold＝時期待ち（かけない）／stale＝時期は先だが情報が1年以上前（かける）／ok＝時期が近い・過ぎた・分からない。
 //   架電で「未定」と聞けたら、SF の古い月より新しいので待たせない
 export function whenStateSql(t = "c") {
@@ -1044,6 +1083,7 @@ export function registerMcCall(app, deps) {
   startMql({ getOwner: sfOwner, refreshSeg, ensure,
     listIds: async () => (await P().query(`SELECT id FROM mc_call_lists WHERE biz=$1 AND NOT closed`, [BIZ])).rows.map((r) => r.id) });
   const isMcIntern = deps.isMcIntern || (async () => false);
+  _ccIsIntern = isMcIntern;   // インターン生のメールに福井さんを CC で入れる判定（上の withInternCc）
   const me = (req) => String(req.user || "").toLowerCase();
   const guard = (fn) => async (req, res) => {
     try { if (!req.user) return res.status(401).json({ error: "ログインしてください" }); await ensure(); await fn(req, res); }
@@ -1348,8 +1388,34 @@ export function registerMcCall(app, deps) {
   registerMcSfReport(app, { P, adminOnly, sfActor, me, addLeadUnique,
     dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
   // リスト管理からリードを1社ずつ作り、選んだ人のかけるリストに入れる（2026-12-08 福井さん。MOCHICALL だけ・SF には作らない）。中身は server/mcleadnew.js
-  registerMcLeadNew(app, { adminOnly, me, dupText, companyKey,
+  //   toCall：作った行を、その場で MOCHICALL のリード（かけるリスト）にする（2026-12-15 福井さん「架電画面の検索画面で出てこない」）。
+  //     前は担当の人が「かける」を開いて今日の分が移るまでリードが無く、探してかける・リスト管理の検索に出なかった。
+  //     入れ方は syncToday と同じ（同じ src_key なので、あとで開いたときはこのリードをそのまま使う）
+  const handToCall = async ({ listKey, rowKey, email = "" }) => {
+    const tid = await todayList().catch(() => null); if (!tid) return null;
+    const sk = `${listKey}|${rowKey}`;
+    const ex = (await P().query(`SELECT COALESCE(dup_of, id) AS id FROM mc_call_leads WHERE src='bales' AND src_key=$1 ORDER BY (dup_of IS NULL) DESC, id LIMIT 1`, [sk])).rows[0];
+    if (ex) return ex.id;
+    const r = (await P().query(`SELECT r.data, r.hot, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at
+      WHERE r.list_key=$1 AND r.row_key=$2`, [listKey, rowKey])).rows[0];
+    if (!r) return null;
+    const f = fromBales(r.data || {});
+    const x = await leadRepo.insertUnique(Lead.fromBalesParts({ company: f.company, phone: f.phone, person: f.person, srcKey: sk, lid: r.lid,
+      extra: { hot: r.hot, assigned_to: String(email || "").toLowerCase() || null }, ctxData: r.data }), tid);
+    return x.added ? x.id : null;
+  };
+  registerMcLeadNew(app, { adminOnly, me, dupText, companyKey, toCall: handToCall,
     dupHit: async (cols, data) => { const keys = await dropIgnored(P(), leadKeys({ company: cols.company, phone: cols.phone, data })); return keyHit(P(), keys); } });
+  //   前に作って、まだ MOCHICALL のリードになっていない手作りの行（12/15 のイーゲートなど）を、起動のあとに1回だけ入れる。
+  //   手で作ったリストは数件なので軽い。もうあるものは handToCall が飛ばす
+  setTimeout(async () => {
+    try {
+      const rows = (await P().query(`SELECT h.list_key, h.row_key, h.email FROM mochica_bales_handoff h
+        WHERE h.list_key=$1 AND NOT EXISTS (SELECT 1 FROM mc_call_leads c WHERE c.src='bales' AND c.src_key = h.list_key || '|' || h.row_key)`, [MC_HAND_KEY])).rows;
+      let n = 0; for (const h of rows) if (await handToCall({ listKey: h.list_key, rowKey: h.row_key, email: h.email }).catch((e) => { console.warn("[mcleadnew] 手作りのリードを入れられませんでした", h.row_key, e.message); return null; })) n++;
+      if (rows.length) console.log(`[mcleadnew] 手で作ったリードのうち、まだ MOCHICALL に無かった ${rows.length}件を見て ${n}件を入れました`);
+    } catch (e) { console.warn("[mcleadnew] 手作りのリードの入れ直しを見られませんでした", e.message); }
+  }, 90e3).unref?.();
 
   // 時間帯ごとのつながりやすさ（MOCHICA の直近90日の記録から。掛け直しの時刻の選び方と、画面の「いま」に使う）。
   //   記録のたびに数え直すと重いので10分だけ覚えておく。数えられなかったときは資料の目安だけで進める（架電は止めない）
@@ -1898,12 +1964,15 @@ export function registerMcCall(app, deps) {
   registerMcRowId(app, { adminOnly });
   //   会社に番号を付ける作業・関係・読み先のフラグ（段階2）。夜の窓だけ進む。GET /api/mccall/company
   registerMcCompany(app, { adminOnly });
+  registerMcHoujin(app, { adminOnly });
+  registerMcEntity(app, { adminOnly });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   //   自分のリスト（2026-12-09 福井さん）：本人の担当の会社を、今日かけるリストと同じ所有者の名前（todayOwnerOf）で絞る
   registerMcListOpen(app, { guard, adminOnly, isAdmin, isMcIntern, nameMap, ownerOf: async (u) => { const bm = await balesMain(); return bm ? { listKey: bm.listKey, col: bm.col, name: await todayOwnerOf(u, bm) } : null; } });
   registerMcFocus(app, { guard, me, isAdmin, getSettings, saveSettings });   // 架電中に意識すること（真ん中の列の上の帯。GET/PUT /api/mccall/focus）
   registerMcPrefs(app, { guard, me, isAdmin });   // リスト管理の表示項目（その人ごと。GET/PUT /api/mccall/ui-prefs/bales-cols）
+  registerMcReviews(app, { guard, adminOnly, leadOk, BIZ });   // 口コミ（架電画面 GET /api/mccall/leads/:id/reviews・集める側 /api/mccall/reviews/queue・import）
   registerMcOwnAudit(app, { adminOnly });
   registerMcSeize(app, { guard, adminOnly, isAdmin, me });   // メンバー別の残りの架け先・残りの架け先でない会社の没収（2026-12-07 福井さん）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
@@ -3027,6 +3096,8 @@ export function registerMcCall(app, deps) {
   // dry＝数えるだけ（管理者の下見）。戻り値は所有者ごとの件数と、どう扱ったかの内訳
   let _handoverAt = 0, _handoverRun = null;
   async function nurtureHandover({ dry = false, force = false } = {}) {
+    // BALES からの書き込みを止めているあいだは、管理者が押しても引き継がない（BALES の所有者・予約で MOCHICALL の担当・掛け直しを書き換えるため）。下見（dry）は数えるだけなので出す
+    if (!dry && balesSyncOff()) return { skipped: "BALES はもう使っていないので、BALES からの引き継ぎは止めています（MOCHICALL のデータを上書きしないため）" };
     if (!dry && _handoverRun) return _handoverRun;
     if (!dry && !force && Date.now() - _handoverAt < 5 * 60e3) return { skipped: "5分以内に動かしたばかり" };   // 見張りは10分ごとに何度も届くので、間を空ける
     // 自動で動くのは、管理者が下見を見て1回目を動かしたあとだけ（mcHandoverOn）。いきなり2千件の担当を書き換えないため
@@ -3167,7 +3238,7 @@ export function registerMcCall(app, deps) {
   app.get("/api/mccall/nurture-handover", adminOnly(async (req, res) => { res.json({ ok: true, on: !!(await getSettings().catch(() => ({}))).mcHandoverOn, ...(await nurtureHandover({ dry: true })) }); }));
   app.post("/api/mccall/nurture-handover", adminOnly(async (req, res) => {
     const r = await nurtureHandover({ force: true });
-    if (!r.error) await saveSettings({ mcHandoverOn: true });
+    if (!r.error && !r.skipped) await saveSettings({ mcHandoverOn: true });
     console.log(`[mccall] ナーチャリングの引き継ぎを動かしました by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));
@@ -3475,19 +3546,77 @@ export function registerMcCall(app, deps) {
   //   本人が開いたときに1人ずつ作る今までの作り方では、開いていない人に配られなかった。決まりは server/mctodayall.js
   // 補充を受け取れる人＝インターン生の名簿の人の、リスト管理の持ち主の名前（2026-12-10。db.js setFairPeople）。
   //   名簿にない名前（BALES の所有者の別の書き方・インターン生でない所有者）で今日の分が作られても、その名前には配らない
-  setFairPeople(async () => {
+  // 新しく配る（補充する）人を絞る（2026-12-14 福井さん「小賀坂・内藤・足立が最もアポが取れて接続できるように、ナーチャリング以外の割り振りを最適化」
+  //   →「3人だけに配る」を選んだ）。ここに入っていない人は、今の手持ちとナーチャリングの引き継ぎはそのままで、未割り振りからの補充だけ止まる。
+  //   毎朝の配り直し（手付かずを未割り振りへ戻す）でほかの人の手付かずも戻るので、良い会社が3人に回る。
+  //   設定 mcFairOnly（メールの並び）で変えられる。空の並び [] にすると、前と同じく名簿の全員に配る
+  //   3人の既定は 2026-12-14 の1日だけ（福井さん「今日だけ小賀坂・内藤・足立の3人だけ」）。12/15 からは既定で絞らず、その日出勤の人に配る（下の fairGets）
+  const FAIR_ONLY_DEFAULT = ["kazuya.kogasaka@neo-career.co.jp", "r_naito@neo-career.co.jp", "shunya.adachi@neo-career.co.jp"], FAIR_ONLY_DAY = "2026-12-14";
+  const fairOnly = async () => {
+    const st = await getSettings().catch(() => ({}));
+    const a = Array.isArray(st.mcFairOnly) ? st.mcFairOnly : todayDay() === FAIR_ONLY_DAY ? FAIR_ONLY_DEFAULT : [];
+    return a.length ? new Set(a.map((x) => String(x).trim().toLowerCase())) : null;   // null＝絞らない
+  };
+  // 新しく配る相手＝その日出勤の人（2026-12-14 福井さん「毎朝、その日出勤の人にアポ率・接続率が均一になるように配って」）。
+  //   シフト表（目標の Chat と同じ読み方・mcgoal.js planDay）で今日シフトに入っていて、インサイド画面で休み（inside_shifts の absent）にしていない人。
+  //   上の絞り（mcFairOnly）があれば、その中の出勤の人だけ。シフト表を読めない・今日の行が1人も無いときは出勤で絞らない（mctodayall.js shiftReceivers）。
+  //   シフト表は10分覚えるので（mcgoal.js）、ここも同じ日のうちは10分ごとに読み直すだけ。全員そろえる（mctodayall.js）と、本人が開いたときの補充（setFairPeople）の両方で使う
+  let _fairGetsMemo = null, _fairNote = "";
+  const fairGets = async () => {
+    const day = todayDay();
+    if (_fairGetsMemo && _fairGetsMemo.day === day && Date.now() - _fairGetsMemo.at < 10 * 60e3) return _fairGetsMemo.v;
+    const only = await fairOnly();
+    const ro = (await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true))).filter((p) => p.email);
+    let sh = null;
+    try {
+      const v = await planDay(day);
+      const ab = (await P().query(`SELECT DISTINCT lower(email) AS e FROM inside_shifts WHERE absent AND day = $1::date`, [day]).catch(() => ({ rows: [] }))).rows;
+      sh = { err: v.shErr || "", of: new Map(v.rows.map((r) => [String(r.email).toLowerCase(), r.shift])), absent: new Set(ab.map((r) => r.e)) };
+    } catch (e) { sh = { err: String(e.message).slice(0, 80) }; }
+    const w = shiftReceivers(ro, sh);
+    const v = w.set && only ? new Set([...w.set].filter((e) => only.has(e))) : (w.set || only);
+    _fairNote = only ? `${w.note}（配る人の絞り ${only.size}人の中だけ）` : w.note;
+    _fairGetsMemo = { day, at: Date.now(), v };
+    return v;
+  };
+  app.get("/api/mccall/fair-only", adminOnly(async (req, res) => {
+    const s = await fairOnly(); res.json({ ok: true, emails: s ? [...s] : [], all: !s });
+  }));
+  //   変える（管理者）：{ emails: [...] }。[] で名簿の全員へ戻す
+  app.post("/api/mccall/fair-only", adminOnly(async (req, res) => {
+    const e = (req.body || {}).emails;
+    if (!Array.isArray(e)) return res.status(400).json({ error: "emails にメールの並びを入れてください（全員に戻すときは []）" });
+    const emails = [...new Set(e.map((x) => String(x || "").trim().toLowerCase()).filter((x) => x.includes("@")))];
+    await saveSettings({ mcFairOnly: emails });
+    _fairGetsMemo = null;
+    setFairPeople(fairPeopleFn);   // 10分の覚えを捨てて、すぐ効かせる
+    res.json({ ok: true, emails, all: !emails.length });
+  }));
+  const fairPeopleFn = async () => {
+    const bm = await balesMain(); if (!bm) return [];
+    const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
+    //   2026-12-15 朝：シフト表の読み込み（fairGets）は、ここ（今日の分を1人ずつ作る順番待ちの中）では使わない。
+    //   Google への問い合わせが返ってこないと全員の今日の分づくりが止まり、朝のかけるリストが配られなかったため。出勤で絞るのは止め、配る人の絞り（mcFairOnly）だけにした
+    const only = await fairOnly();
+    const out = [];
+    for (const p of ro) { if (!p.email || (only && !only.has(String(p.email).toLowerCase()))) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
+    if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
+    return out;
+  };
+  setFairPeople(fairPeopleFn);
+  //   インターン生の名簿の全員（新しく配る人に絞らない）。書き方違いの名前をそろえる・コネクト情報の戻し・配り直しの下見で使う（2026-12-14 mcfair.js setRosterAll）
+  setRosterAll(async () => {
     const bm = await balesMain(); if (!bm) return [];
     const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
     const out = [];
-    for (const p of ro) { if (!p.email) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
-    if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
+    for (const p of ro) { if (!p.email) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); out.push({ name: String(p.name || "").trim() || o, owner: o, email: String(p.email).toLowerCase() }); }
     return out;
   });
   //   12/10 に名簿にない名前へ配った分の後始末（起動の2分後に1回だけ。済んだら設定に印）
   setTimeout(() => { mcFairRepair1210().then((r) => r && !r.skipped && console.log("[mccall] 12/10 の後始末", JSON.stringify(r))).catch((e) => console.warn("[mccall] 12/10 の後始末ができませんでした", e.message)); }, 120e3).unref?.();
   registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
     roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
-    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays });
+    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly, fairNote: () => "" });   // 出勤で絞るのは 2026-12-15 に止めた（上の fairPeopleFn と同じ理由）
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。
@@ -3775,8 +3904,10 @@ export function registerMcCall(app, deps) {
       ${t}.research->>'employees' AS emp_r,
       CASE WHEN ${t}.sfx IS NOT NULL AND NOT (${t}.sfx ? '_missing') THEN NULLIF(${t}.sfx->>'Status', '') END AS st_sf,
       CASE WHEN ${t}.src = 'bales' THEN (SELECT NULLIF(b.sf->'sum'->>'status', '') FROM mochica_bales_rows b
-        WHERE ${rowOfLead(t, "b")} LIMIT 1) END AS st_b`;
-  const QUEUE_OUT_COLS = queueOutColsOf("mc_call_leads");
+        WHERE ${rowOfLead(t, "b")} LIMIT 1) END AS st_b,
+      ${leadPassSql(t)} AS fpass`;   // 売れる形がはっきりしていて、アーカイブでもかける会社（2026-12-15。mcicp.js queueOut が見る）
+  //   頼みのたびに作る（mc_flow_pass ができたかどうかで、アーカイブでも出す印 fpass の式が変わるため。2026-12-15）
+  const queueOutColsNow = () => queueOutColsOf("mc_call_leads");
   // 今日、本人が同じ会社名の別の行でかけていたら出さない（「かける」と「かけるの状態」で同じ決まり。2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現」）。
   //   読めないときは外さず今までどおり出す。本人が決めた掛け直しの約束（WHY_HUMAN）は外さない
   async function calledSameCoOf(u) {
@@ -3799,7 +3930,7 @@ export function registerMcCall(app, deps) {
     if (!tid) return out;
     const HOLD = whenHoldSql("mc_call_leads"), dayStart = jstDayStart(new Date());
     const rows = (await P().query(`SELECT id, company, phone, sf_lead_id, src, src_key, next_at, next_why, last_at, locked_by, locked_at,
-        jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${QUEUE_OUT_COLS},
+        jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${queueOutColsNow()},
         (${HOLD}) AS f_when, (${mcSkippedSql("mc_call_leads.id", "$2")}) AS f_skip, (NOT (TRUE${queueShownSql("mc_call_leads")})) AS f_hide
       FROM mc_call_leads WHERE list_id = $1 AND assigned_to = $2 AND today_day = $3 AND NOT done AND dup_of IS NULL`, [tid, email, day])).rows;
     const same = await calledSameCoOf(email);
@@ -3907,7 +4038,7 @@ export function registerMcCall(app, deps) {
     //   today_ord は今日の分の並び（今日の分に入っている会社だけ。前の日の並びは使わない）
     const cols = `id, list_id, company, person, hot, attempts, next_at, next_why, last_outcome, cross_from, miss_streak, hearing, gate, phone, info, sf_lead_id, apo_p, apo_why, src, src_key, mql, (research_at IS NOT NULL) AS researched, revived_at, revive_why,
       ${tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? `CASE WHEN today_day = '${tm.day}' THEN today_ord END AS today_ord,` : ""}
-      ${QUEUE_OUT_COLS}`;
+      ${queueOutColsNow()}`;
     // 企業調査が終わった会社を先に出す（架電者が調べなくてよいように）。
     //   調べ終わった会社が足りないときは、まだの会社も後ろに足して出す（「調査中」と出すだけで、かけてよい）。
     //   以前は調べ終わるまで出さなかったので、8人が同時にかけると調べが追いつかず「かける」が空になって待つことがあった（2026-11-23）
@@ -4073,7 +4204,7 @@ export function registerMcCall(app, deps) {
       // 今かけられる会社：queue と同じ条件の候補から、アプローチ禁止と BALES の所有者がほかの人の会社を外した数（多すぎるときは3,000件で止める）
       //   「かける」と同じ外し方（アポ禁・BALES の所有者・今日同じ会社名をかけた・従業員99名以下／SF アーカイブ）まで当てて数える（2026-12-07）
       const cand = use.length ? (await P().query(`SELECT id, company, phone, sf_lead_id, src, src_key, next_at, next_why, (research_at IS NULL) AS unr,
-          jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${QUEUE_OUT_COLS}
+          jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${queueOutColsNow()}
         FROM mc_call_leads WHERE ${queueBaseSql(tm)} LIMIT 3000`, [use, p.email])).rows : [];
       const useOwn = !!ownIdx && (!!owner || !admins.has(p.email));
       const sameCo = use.length ? await calledSameCoOf(p.email) : () => false;
@@ -4279,7 +4410,7 @@ export function registerMcCall(app, deps) {
     // 資料送付も同じ時系列に出す（SF に書いた活動は下の SF の読み込みで二重にならないよう外す）
     const sends = (await P().query(`SELECT * FROM mc_doc_sends WHERE lead_id=$1${blind ? " AND sender=$2" : ""} ORDER BY created_at DESC LIMIT 20`, blind ? [id, u] : [id]).catch(() => ({ rows: [] }))).rows;
     for (const s of sends) tl.push({ at: s.created_at, src: "kinbot", who: names.get(String(s.sender || "").toLowerCase()) || s.sender, title: "資料送付",
-      text: [`${s.to_addr} に送付${s.cc ? `（CC ${s.cc}）` : ""}`, s.doc_name ? `資料：${s.doc_name}` : "", s.sf_err ? "SF の活動には書けませんでした" : ""].filter(Boolean).join("\n") });
+      text: [`${s.to_addr} に送付${s.cc ? `（CC ${s.cc}）` : ""}`, s.doc_name ? `資料：${s.doc_name}` : "", docViewLine(s), s.sf_err ? "SF の活動には書けませんでした" : ""].filter(Boolean).join("\n") });
     // ヒアリングのメールも同じ時系列に（何を聞いたかが分かるように）
     const hmails = (await P().query(`SELECT * FROM mc_hear_mails WHERE lead_id=$1${blind ? " AND sender=$2" : ""} ORDER BY created_at DESC LIMIT 20`, blind ? [id, u] : [id]).catch(() => ({ rows: [] }))).rows;
     const hlabel = new Map(HEAR_ITEMS.map((x) => [x.k, x.label]));
@@ -4360,14 +4491,16 @@ export function registerMcCall(app, deps) {
       sfOut.opps = sfOut.opps.map(({ id, ...o }) => ({ ...o, contacts: cm[id] || cm[Object.keys(cm).find((k) => id && k.slice(0, 15) === id.slice(0, 15))] || [] }));
     }
     // 熱さ（激アツ・アツい）。手元の値を足すだけなので、AI もお金も使わない（mcheat.js）
-    let heat = null; try { heat = heatOf({ lead, glance, logs, books: bmails, ban }); } catch (e) { console.error("[mcheat]", e.message); }
+    //   日程調整は MOCHICALL の URL と資料（doc-room）の予約画面の両方を見る（2026-12-15）
+    let heat = null; try { heat = heatOf({ lead, glance, logs, books: [...bmails, ...docBookRows(sends)], ban }); } catch (e) { console.error("[mcheat]", e.message); }
     // 会社の項目（従業員数・業種・所在地・採用人数・採用区分・電話の種類。どこで分かった値かも付ける。mcfacts.js）と、担当者の印象（mcimp.js）
     const facts = await factsForLead(lead, { data, sfLead: sf && sf.lead, research: showableResearch(lead.research) }).catch((e) => { console.error("[mcfacts]", e.message); return null; });
     const imp = await latestImp(id, { onlyBy: blind ? u : "" }).catch(() => null);
     if (imp) imp.who = names.get(imp.by) || imp.by;
     // 関係のある会社（親会社・子会社・支店・グループと、電話が同じ別の会社。段階2の会社の番号から。押すと移れる会社だけ。無ければ空＝画面に何も出さない）
     const rel = await relatedOfLead(lead).catch(() => ({ items: [], more: 0, phone: [], phoneMore: 0 }));
-    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
+    // docRooms：資料のルームがある送付の数。あれば画面が「資料のどこを見たか」を別に読みに行く（doc-room を待って会社を開くのを遅くしない）
+    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, docRooms: sends.filter((s) => s.room_id).length, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
       timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, blindMe: blind && !blindList.hide_history, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
@@ -4827,7 +4960,9 @@ export function registerMcCall(app, deps) {
     if (!(await inboundAllows(u, id, b.inbound).catch(() => false)) && !(await leadOk(req, lead.list_id, id)) && !(await callbackAllows(req,id))) return res.status(403).json({ error: "このリストはあなたの担当ではありません" });
     if (lead.dup_of) return res.status(403).json({ error: "重複で止めたリードなので記録できません（ほかのリードと会社名が同じで、電話・メール・Web ページ・法人番号のどれかも同じ）。管理者に知らせてください" });
     const ban = await approachBanHitLead(lead).catch(() => ({ reason: "アプローチ禁止の名簿を確認できなかったため、念のため止めています" }));
-    if (ban) return res.status(403).json({ error: `「${lead.company}」はアプローチ禁止のため記録できません（理由：${ban.reason || "アプローチ禁止"}）` });
+    // ban を付けて返すのは、画面がその場で「禁止ではないと確認を頼む」を出せるようにするため（2026-12-15 福井さん
+    //   「管理者の OK が出たら突破できるように」。許可されると mc_ban_ok に入り、approachBanHitLead が通すので記録できる）
+    if (ban) return res.status(403).json({ error: `「${lead.company}」はアプローチ禁止のため記録できません（理由：${ban.reason || "アプローチ禁止"}）`, ban: { reason: ban.reason || "" } });
     const reach = String(b.reach || ""); const outcome = String(b.outcome || "");
     if (!REACH[reach] || !REACH[reach].outcomes[outcome]) return res.status(400).json({ error: "結果を選んでください" });
     // 断られた理由（担当者）・断り文句（受付）。受付の文句は前の画面からは来ないので、無くても記録する
@@ -5079,6 +5214,10 @@ export function registerMcCall(app, deps) {
     return { lead, data, sf, mails: leadMails({ lead, data: lead.src === "csv" ? lead.data || {} : data, sf, sfEmail: sm.email }), mailErr: sm.err };
   }
   async function requiredDocCc(req) {
+    // 管理者が送るときは、チームのクローザーを CC に入れなくてよい（2026-12-15 福井さん「管理者はいらない」）。
+    //   管理者はチームに入っていないことが多く、前は「チーム社員のCCを確認できません」で資料も送れなかったため。
+    //   CC に入れたい人がいれば、画面の「追加CC」で足せる
+    if (isAdmin(req)) return [];
     const email = me(req);
     const [members, users] = await Promise.all([listMembers(), listUsers()]);
     const sender = users.find((u) => String(u.email).toLowerCase() === email);
@@ -5212,7 +5351,9 @@ export function registerMcCall(app, deps) {
     roomDocsCache = { at: Date.now(), docs };
     return docs;
   }
-  async function makeDocRoom(lead, sender, doc) {
+  // ルームの番号も返す（資料の追いかけで、閲覧の数字をどの送付に当てるかに使う。2026-12-14）。番号が返ってこなくても URL で当てられる
+  async function makeDocRoom(lead, sender, doc) { return (await makeDocRoomFull(lead, sender, doc)).url; }
+  async function makeDocRoomFull(lead, sender, doc) {
     const room = await docRoom("POST", "/admin/rooms", {
       company_name: String(lead.company || "").trim(), contact_name: lead.gate?.name || lead.person || null,
       owner: sender, message: null, cta_url: null, expires_days: 30, sf_opportunity_id: null, sf_account_id: null,
@@ -5220,10 +5361,120 @@ export function registerMcCall(app, deps) {
     });
     const url = URL.canParse(room?.url) && new URL(room.url);
     if (!url || !["https:", "http:"].includes(url.protocol)) throw new Error("DocRoomから有効なURLを取得できませんでした");
-    return url.href;
+    const rid = room.room_id ?? room.id ?? room.room?.id ?? room.room?.room_id;
+    return { url: url.href, roomId: rid != null ? String(rid).slice(0, 80) : null };
   }
 
+  // ---- 資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけができる機能・見られたら MOCHICALL で通知・自分が送った企業を追いかけたい」）----
+  //   doc-room の閲覧の一覧を読み、送った記録（mc_doc_sends）に控える。計算は server/mcdocfollow.js。
+  //   読むのは「だれかが MOCHICALL を開いていて、一覧を頼んだとき」だけ・全員で2分に1回まで（自動で回り続ける処理は足さない）。
+  //   AI・有料の API は使わない。doc-room に読めなくても、最後に控えた数字で一覧は出す（架電の邪魔をしない）
+  const DF_DAYS = 45;              // 一覧に出す期間（ルームは30日で閉じる。延ばしたルームの分も少し見る）
+  const DF_EVERY = 120e3;
+  const dfSync = { at: 0, fullAt: 0, gen: "", running: null, err: "", okAt: 0 };
+  function syncDocViews() {
+    if (!process.env.DOC_ROOM_KEY) { dfSync.err = "doc-room の管理キー（DOC_ROOM_KEY）がサーバーに無いので、閲覧の数字を読めません。管理者に設定を頼んでください"; return Promise.resolve(); }
+    if (dfSync.running) return dfSync.running;
+    if (Date.now() - dfSync.at < DF_EVERY) return Promise.resolve();
+    dfSync.at = Date.now();
+    dfSync.running = (async () => {
+      // 10分に1回は全部、あいだは「前に読んでから動いたルームだけ」（doc-room の画面と同じ読み方。数千ルームでも重くしない）
+      const full = !dfSync.gen || Date.now() - dfSync.fullAt > 10 * 60e3;
+      const since = full ? "" : `&since=${encodeURIComponent(new Date(Date.parse(dfSync.gen) - 90e3).toISOString())}`;
+      const j = await docRoom("GET", `/admin/summary?view=list&days=${DF_DAYS}${since}`);
+      const rooms = Array.isArray(j.rooms) ? j.rooms : [];
+      if (rooms.length) {
+        const sends = (await P().query(`SELECT id, url, room_id, view_count, viewer_count, total_sec, cta_clicks, shares, first_view_at, last_view_at, booked_at, last_cta_at, live_at, live_page, top_page
+          FROM mc_doc_sends WHERE created_at > now() - ($1 || ' days')::interval AND url IS NOT NULL`, [String(DF_DAYS + 5)])).rows;
+        const ups = await matchRoomsAsync(rooms, sends, new Date().toISOString());
+        // 変わった送付だけまとめて書く（1回の SQL。人数が増えても書く回数は増えない）
+        if (ups.length) await P().query(`UPDATE mc_doc_sends s SET room_id = x.room_id, view_count = x.view_count, viewer_count = x.viewer_count, total_sec = x.total_sec,
+            cta_clicks = x.cta_clicks, shares = x.shares, first_view_at = x.first_view_at, last_view_at = x.last_view_at, booked_at = x.booked_at, last_cta_at = x.last_cta_at,
+            live_at = x.live_at, live_page = x.live_page, top_page = x.top_page, view_synced_at = now()
+          FROM jsonb_to_recordset($1::jsonb) AS x(id int, room_id text, view_count int, viewer_count int, total_sec int, cta_clicks int, shares int,
+            first_view_at timestamptz, last_view_at timestamptz, booked_at timestamptz, last_cta_at timestamptz, live_at timestamptz, live_page text, top_page text)
+          WHERE s.id = x.id`, [JSON.stringify(ups)]);
+      }
+      if (full) dfSync.fullAt = Date.now();
+      dfSync.gen = j.generated_at || new Date(dfSync.at).toISOString();
+      dfSync.err = ""; dfSync.okAt = Date.now();
+    })().catch((e) => {
+      dfSync.err = `doc-room の閲覧の数字を読めませんでした（${String(e.message || e).slice(0, 160)}）。前に読めた数字で出しています`;
+      console.error("[mccall] 資料の追いかけ：doc-room を読めませんでした", e.message);
+    }).finally(() => { dfSync.running = null; });
+    return dfSync.running;
+  }
+  // 自分が送った会社の一覧（会社ごとに1行）。画面は「追いかけ」と同じ60秒ごとに読む（見えていないタブでは読まない）
+  app.get("/api/mccall/doc-follow", guard(async (req, res) => {
+    const u = me(req);
+    // doc-room を待つのは4秒まで。間に合わなければ控えの数字で返し、読み終わった分は次の読み込みで出る
+    await Promise.race([syncDocViews(), new Promise((r) => setTimeout(r, 4000))]);
+    const rows = (await P().query(`SELECT s.id, s.lead_id, s.to_addr, s.doc_name, s.created_at, s.view_count, s.viewer_count, s.total_sec, s.cta_clicks, s.shares,
+        s.first_view_at, s.last_view_at, s.booked_at, s.live_at, s.live_page, s.top_page,
+        c.company, c.person, c.last_at, c.attempts, c.done, c.dup_of, c.last_outcome, c.list_id, l.name AS list_name
+      FROM mc_doc_sends s LEFT JOIN mc_call_leads c ON c.id = s.lead_id LEFT JOIN mc_call_lists l ON l.id = c.list_id
+      WHERE s.sender = $1 AND s.follow_off_at IS NULL AND s.lead_id IS NOT NULL AND s.created_at > now() - ($2 || ' days')::interval
+      ORDER BY s.created_at DESC LIMIT 500`, [u, String(DF_DAYS)])).rows;
+    // 履歴を伏せるリストは、回数も自分がかけた分だけにそろえる（追いかけの一覧と同じ。blindAttempts はリードの番号を id で読む）
+    const bl = rows.map((r) => ({ id: r.lead_id, list_id: r.list_id, attempts: r.attempts }));
+    await blindAttempts(bl, u, req); bl.forEach((b, i) => { rows[i].attempts = b.attempts; });
+    const items = groupFollow(rows).map(({ sendIds, ...x }) => x);
+    const cnt = (st) => items.filter((x) => x.stage === st).length;
+    res.json({ ok: true, items, live: cnt("live"), hot: cnt("hot"), wait: cnt("wait"), done: cnt("done"),
+      syncedAt: dfSync.okAt ? new Date(dfSync.okAt).toISOString() : null, err: dfSync.err || "" });
+  }));
+  // ---- 資料のどこを見たか（2026-12-15 福井さん「調布白雲福祉会でどのページを見たのかを取得できてなかった。MOCHICALL 上でも資料のどこを見ているか分かるように」）----
+  //   一覧（summary?view=list）は「いちばん長く見た1ページ」しか返さないので、会社を開いたときだけルームの詳細を読んでページごとの秒数を出す。
+  //   読むのは画面がその会社を開いたときだけ・ルームごとに2分は控えを使う（自動で回る処理は足さない。AI・有料の API は使わない）
+  const DP_EVERY = 120e3;
+  const dpCache = new Map();   // room_id → { at, v }
+  async function roomDetail(roomId) {
+    const c = dpCache.get(roomId);
+    if (c && Date.now() - c.at < DP_EVERY) return c.v;
+    const v = pageDetail(await docRoom("GET", `/admin/rooms/${encodeURIComponent(roomId)}`));
+    dpCache.set(roomId, { at: Date.now(), v });
+    // 控えが増え続けないよう、古いものから捨てる（1ルームは数 KB。500 で止める）
+    if (dpCache.size > 500) for (const k of [...dpCache.keys()].slice(0, 100)) dpCache.delete(k);
+    return v;
+  }
+  app.get("/api/mccall/leads/:id/doc-pages", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10); const u = me(req);
+    const lead = (await P().query(`SELECT list_id FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+    if (!lead) return res.status(404).json({ error: "このリードは見つかりません" });
+    // 見られる人は会社の中身と同じ（担当のリスト・折り返し・指定再架電）。資料を送った本人も見られる
+    const mine = (await P().query(`SELECT 1 FROM mc_doc_sends WHERE lead_id=$1 AND sender=$2 LIMIT 1`, [id, u])).rows.length > 0;
+    if (!mine && !(await leadOk(req, lead.list_id, id)) && !(await callbackAllows(req, id)) && !(await inboundAllows(u, id, req.query.inbound).catch(() => false)))
+      return res.status(403).json({ error: "このリストはあなたの担当ではありません" });
+    // 履歴を伏せるリストは、自分が送った資料だけ（会社の履歴と同じ）
+    const blindList = (await P().query(`SELECT hide_history, hide_scope FROM mc_call_lists WHERE id=$1`, [lead.list_id])).rows[0] || {};
+    const blind = blindOn(blindList, await viewerOf(req));
+    const names = await nameMap();
+    const sends = (await P().query(`SELECT id, room_id, doc_name, sender, created_at, top_page FROM mc_doc_sends WHERE lead_id=$1 AND room_id IS NOT NULL${blind ? " AND sender=$2" : ""}
+      ORDER BY created_at DESC LIMIT 3`, blind ? [id, u] : [id])).rows.filter((s) => /^[A-Za-z0-9_-]{1,80}$/.test(String(s.room_id)));
+    if (!sends.length) return res.json({ ok: true, items: [] });
+    if (!process.env.DOC_ROOM_KEY) return res.json({ ok: true, items: [], err: "doc-room の管理キー（DOC_ROOM_KEY）がサーバーに無いので、資料のどこを見たかを読めません。管理者に設定を頼んでください" });
+    let err = "";
+    const items = await Promise.all(sends.map(async (s) => {
+      // 1ルームを待つのは6秒まで（doc-room が遅くても、架電の画面を待たせない）
+      const v = await Promise.race([roomDetail(String(s.room_id)), new Promise((_, rej) => setTimeout(() => rej(new Error("doc-room の返事が遅いです")), 6000))])
+        .catch((e) => { err = `doc-room から読めませんでした（${String(e.message || e).slice(0, 120)}）。少しおいて開き直してください`; return null; });
+      if (!v) return null;
+      // 一覧から「いちばん見たところ」が取れていなかった送付は、ここで分かった分を控えておく（追いかけの一覧・履歴にも出るように）
+      if (!s.top_page && v.top) await P().query(`UPDATE mc_doc_sends SET top_page=$2 WHERE id=$1 AND COALESCE(top_page,'')=''`, [s.id, v.top.slice(0, 120)]).catch(() => {});
+      return { sendId: s.id, docName: s.doc_name || "", sentAt: s.created_at, who: names.get(String(s.sender || "").toLowerCase()) || s.sender, ...v };
+    }));
+    res.json({ ok: true, items: items.filter(Boolean), err });
+  }));
+  // 一覧から外す・戻す（本人の分だけ。送った記録は消さない）
+  app.post("/api/mccall/doc-follow/:leadId/off", guard(async (req, res) => {
+    const id = parseInt(req.params.leadId, 10); if (!(id > 0)) return res.status(400).json({ error: "会社の番号が正しくありません" });
+    const off = !(req.body && req.body.off === false);
+    const r = await P().query(`UPDATE mc_doc_sends SET follow_off_at = ${off ? "now()" : "NULL"} WHERE lead_id = $1 AND sender = $2`, [id, me(req)]);
+    res.json({ ok: true, n: r.rowCount, off });
+  }));
+
   registerSequences(app, {
+    send: gmailSend,   // 追いメールもインターン生のときは福井さんを CC に入れる（withInternCc）
     P, ensure, guard, me, publicUrl: (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/$/, ""),
     async recipientFor(req, id) {
       const {lead, mails} = await leadFor(req, id, {withMails:true});
@@ -5409,14 +5660,14 @@ export function registerMcCall(app, deps) {
       const doc = (await roomDocs()).find((d) => d.id === String(b.docId || ""));
       if (!doc) return res.status(400).json({ error: "選んだ資料が doc-room に見つかりません。画面を開き直して、資料を選び直してください" });
       const sender = (await nameMap()).get(u) || u;
-      const url = await makeDocRoom(lead, sender, doc);
+      const { url, roomId } = await makeDocRoomFull(lead, sender, doc);
       const docName = doc.name;
       // {URL} を消してしまっていても、URL の無いメールにならないよう末尾に足す
       body = /\{URL\}/.test(body) ? body.replace(/\{URL\}/g, url) : `${body}\n\n${url}`;
       try { await gmailSend(u, { to, subject, bodyText: body, cc }); }
       catch (e) { return res.status(500).json({ error: e.needScope ? "Gmail で送る許可がありません。設定 → 外部連携 → Google を一度外して、もう一度つなぎ、Gmail の項目を許可してください" : `送れませんでした：${String(e.message).slice(0, 120)}` }); }
-      const row = (await P().query(`INSERT INTO mc_doc_sends (lead_id, sender, to_addr, cc, subject, url, doc_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200)]).catch(() => ({ rows: [] }))).rows[0];
+      const row = (await P().query(`INSERT INTO mc_doc_sends (lead_id, sender, to_addr, cc, subject, url, doc_name, room_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [id, u, to, cc || null, subject, clip(url, 300), clip(docName, 200), roomId]).catch(() => ({ rows: [] }))).rows[0];
       if (!row) return res.json({ ok: true, to, sf: "送信は完了しました。送付履歴とSFへの記録に失敗したため、再送せず管理者に連絡してください" });
       // SF のリードに「資料送付」の活動を残す。書けなかったら sf_err に残し、画面にも返す（黙って失敗しない＝ルール5）
       let sfNote = "";
@@ -5869,7 +6120,8 @@ export function registerMcCall(app, deps) {
     const q = (w) => gmailSearchThreads(fsEmail, `${w} to:${to} newer_than:14d`, 1).then((r) => r.length > 0).catch(() => false);
     return (await q("in:sent")) ? "sent" : (await q("in:drafts")) ? "draft" : "";
   }
-  async function afterApo(req, logId, { fix = false } = {}) {
+  //   fsEmail：管理者の代理記録（/api/mccall/leads/:id/apo-proxy）で、担当 FS が先に決まっているときに使う。空いている人を選び直さない
+  async function afterApo(req, logId, { fix = false, fsEmail = "" } = {}) {
     const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src, l.name AS list_name
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || !g.apo_at || g.outcome !== "apo" || (fix && (g.undone || g.apo_flow))) return null;
@@ -5890,6 +6142,7 @@ export function registerMcCall(app, deps) {
       const io = String(st.apoInviteOwner || st.apoScanOwner || "").trim().toLowerCase();
       if (!fixFs && io) { const e = await findApoEv(io, String(st.apoInviteCalendarId || "").trim() || "primary", g, start); const c = e && closers.find((x) => e.attendees.includes(x.email)); if (c) { fixFs = c; fixFsEv = e; } }
     }
+    if (!fixFs && fsEmail) fixFs = closers.find((c) => c.email === String(fsEmail).toLowerCase()) || null;
     // 1) 担当の FS
     let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
     const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
@@ -6160,6 +6413,45 @@ export function registerMcCall(app, deps) {
       res.json({ ok: true, to, url, sf: sfNote });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
+  // 管理者だけ：ほかの人が取ったアポを代わりに記録する（2026-12-15 福井さん「管理者に限り代理を許可する」）。
+  //   架電画面の記録は「自分のアポ」「1時間より前の日時は不可」なので、URL や別の道で入ったアポを、取った人のアポとして数えられなかった。
+  //   取った人（caller）・担当 FS・日時（過去7日まで）を指定して、あとは電話のアポと同じ流れ（予定・FS への知らせ・案内メール・30分後の SF 立ち上げ）に乗せる。
+  //   via='proxy' で代理の記録だと分かるようにし、メモにだれが代理で記録したかを残す
+  app.post("/api/mccall/leads/:id/apo-proxy", guard(async (req, res) => {
+    try {
+      if (!isAdmin(req)) return res.status(403).json({ error: "代理でアポを記録できるのは管理者だけです" });
+      const id = parseInt(req.params.id, 10); const b = req.body || {};
+      const lead = (await P().query(`SELECT * FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+      if (!lead) return res.status(404).json({ error: "このリードは見つかりません" });
+      if (await bookBanned(lead)) return res.status(403).json({ error: `「${lead.company}」はアプローチ禁止のため記録できません` });
+      const names = await nameMap();
+      const setter = String(b.setter || "").trim().toLowerCase();
+      if (!names.has(setter)) return res.status(400).json({ error: "アポを取った人（kinbot のアカウントのメール）を指定してください" });
+      const fs = (await mcClosers()).find((c) => c.email === String(b.fsEmail || "").trim().toLowerCase());
+      if (!fs) return res.status(400).json({ error: "担当 FS を MOCHICA の FS の中から指定してください" });
+      const at = new Date(String(b.apoAt || ""));
+      if (isNaN(at) || at.getTime() < Date.now() - 7 * 86400e3 || at.getTime() > Date.now() + 120 * 86400e3) return res.status(400).json({ error: "アポの日時を入れてください（7日前から120日後まで）" });
+      // 同じ会社に取り消していないアポがすでにあれば二重にしない（電話と URL の両方で入った、など）
+      const dup = (await P().query(`SELECT id, apo_at FROM mc_call_logs WHERE lead_id=$1 AND outcome='apo' AND NOT undone AND apo_at >= now() - interval '7 days' LIMIT 1`, [id])).rows[0];
+      if (dup && !b.force) return res.status(409).json({ error: `この会社には ${dayText(dup.apo_at)} のアポの記録（${dup.id}）がもうあります`, dupId: dup.id });
+      const hearing = { ...(lead.hearing || {}), ...(clip(b.person, 40) ? { name: clip(b.person, 40) } : {}), ...(isMail(String(b.email || "").trim()) ? { mail: String(b.email).trim().toLowerCase() } : {}), at: new Date().toISOString(), by: me(req) };
+      const memo = [`管理者（${names.get(me(req)) || me(req)}）が代理で記録しました（${names.get(setter) || setter}さんのアポ）`, clip(b.memo, 1000)].filter(Boolean).join("\n");
+      const prev = { next_at: lead.next_at, next_why: lead.next_why, last_at: lead.last_at, last_outcome: lead.last_outcome, attempts: lead.attempts, done: lead.done, gate: lead.gate, hearing: lead.hearing, miss_streak: lead.miss_streak || 0, parked_at: lead.parked_at || null };
+      const log = (await P().query(`INSERT INTO mc_call_logs (lead_id, list_id, caller, phone, reach, outcome, memo, apo_at, cross_from, prev, product, via, hearing)
+        VALUES ($1,$2,$3,$4,'person','apo',$5,$6,$7,$8,(SELECT COALESCE(product,'mochica') FROM mc_call_lists WHERE id=$2),'proxy',$9) RETURNING id`,
+        [lead.id, lead.list_id, setter, clip(lead.phone, 40), memo, at.toISOString(), lead.cross_from, prev, hearing])).rows[0];
+      await P().query(`UPDATE mc_call_leads SET last_at=now(), last_outcome='apo', attempts=attempts+1, next_at=NULL, next_why=NULL, done=true, locked_by=NULL, hearing=$2 WHERE id=$1`, [lead.id, hearing]);
+      console.log(`[mccall] 代理のアポ：${lead.company} ${dayText(at)} 獲得 ${setter} FS ${fs.email}（記録 ${log.id}・${me(req)}）`);
+      // 案内メール・予定・知らせは取った人の名前で動かす（電話のアポと同じ）。SF の立ち上げは30分後（すぐ要るときはアポイントの「立ち上げる」）
+      const fake = { user: setter, headers: {} };
+      let apo = null;
+      try { apo = await afterApo(fake, log.id, { fsEmail: fs.email }); } catch (e) { console.error("[mccall] 代理のアポのあとの流れ", log.id, e.message); apo = { warn: [`担当 FS・予定・知らせの途中で止まりました（${String(e.message).slice(0, 120)}）`] }; }
+      launchLater(log.id);
+      sfWrite(fake, log.id).catch(() => {});
+      res.json({ ok: true, logId: log.id, apo });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  }));
+
   // 架電者が使う：URL だけ作る（ほかのメールやチャットに貼って送るとき）。予約されたときの扱いは送ったときと同じ
   app.post("/api/mccall/leads/:id/book-link", guard(async (req, res) => {
     try {

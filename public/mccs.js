@@ -5,12 +5,15 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ls = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
+  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", renew: "更新管理", call: "更新架電・フォロー", users: "ユーザー", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
   const STATE = { active: ["契約中", "ok"], cancel: ["キャンセル", "bad"], churn: ["解約", "bad"], overdue: ["更新日を過ぎた", "warn"], none: ["動きなし", "grey"], csv: ["CSV のみ", "grey"] };
   const NONE = "__none";
   const S = { data: null, by: new Map(), me: { name: "", admin: false }, view: "home", tasks: null, voices: null, loading: false,
     q: "", live: ls.get("mccs_live") !== "0", owner: "", phase: "", sort: ls.get("mccs_sort") || "name", shown: 200,
-    mine: false, phOwner: "", phEdit: false, vStatus: "open", vKind: "", vq: "", imp: null, d: null };
+    mine: false, phOwner: "", phEdit: false, vStatus: "open", vKind: "", vq: "", imp: null, d: null,
+    rnOwner: "", rnView: ls.get("mccs_rnview") || "tbl", rnFy: 0, rnMon: "", rnK: "", rnJ: "", rnSt: "", rnQ: "", rnSort: "end", rnDir: 1, users: null, uq: "",
+    // 架電：cq＝キュー・cqTab＝いま見ている箱・cd＝選んだ会社の中身・cf＝記録の途中（結果・相手）
+    cq: null, cqTab: "renew", cqMine: ls.get("mccs_cq_mine") === "1", cqQ: "", cSel: "", cd: null, cf: { result: "", contact: null } };
 
   const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const today = () => ymdOf(new Date());
@@ -38,6 +41,38 @@
     if (!r.ok) throw new Error(j.error || `通信に失敗しました（${r.status}）`);
     return j;
   }
+  // 顧客リストの CSV が無いと、CS管理のどの画面にも会社が出ない（顧客リストは CSV の企業だけ）。
+  //   空の画面だけ見せると理由が分からないので、どの画面でもいちばん上に理由と直し方を出す（2026-12-14 福井さん「本番で確認できない」）
+  //   2026-12-14（夜）福井さん「CSV は必須にしなくていい」：CSV が無いときは SF で有効な会社を出す。止めずに、何が足りないかだけ知らせる
+  function csvAlert(o) {
+    const c = o.csv || {}; if (!(c.noCsv || o.noCsv)) return "";
+    const pv = c.prev;
+    return `<div class="cs-alert" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.2"/></svg>
+      <div><b>顧客リストの CSV が入っていないので、SF で有効な会社を出しています</b>
+        <p>MOCHICA の利用企業一覧（管理画面から書き出した CSV）を入れると、ID・プラン・有料終了月・アカウントが出て、更新管理の更新月も有料終了月になります（いまは SF の更新の商談の完了予定日の前の月）。</p>
+        <div class="bar">${pv ? `<button type="button" class="btn pri" data-act="csv-restore">前に取り込んだ CSV に戻す（${esc(pv.file || "名前なし")}・${Number(pv.n).toLocaleString("ja-JP")}行・${esc(dt(pv.at))}）</button>` : ""}
+          <label class="btn${pv ? "" : " pri"}">${pv ? "新しい CSV を取り込む" : "CSV を取り込む"}<input type="file" id="csCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden /></label></div></div></div>`;
+  }
+  async function csvRestore(btn) {
+    await busy(btn, async () => {
+      const j = await api("POST", "/api/mochica/customers/csv", { restore: true });
+      toast(`CSV を戻しました（${j.file || "名前なし"}・${j.n}行）`); await load(true);
+    });
+  }
+  async function csvPick(file) {
+    if (!file) return;
+    try {
+      if (!/\.(csv|tsv|txt)$/i.test(file.name)) throw new Error("CSV ファイル（.csv）を選んでください。Excel の場合は「名前を付けて保存」で CSV にしてください。");
+      if (file.size > 15 * 1024 * 1024) throw new Error("ファイルが大きすぎます（15MB まで）。");
+      const table = parseCsv(await readCsvFile(file));
+      if (!table.length) throw new Error("CSV が空でした。MOCHICA の管理画面から書き出した企業一覧を選んでください。");
+      if (!confirm(`「${file.name}」の ${table.length}行を顧客リストに取り込みます。`)) return;
+      toast("取り込んでいます…");
+      const j = await api("POST", "/api/mochica/customers/csv", { file: file.name, head: table[0], rows: table.slice(1) });
+      toast(`${j.n}行を取り込みました${j.kind === "mochica" ? "（MOCHICA の企業一覧として読みました）" : ""}${j.skipped ? `。有効でないアカウント ${j.skipped}行は入れていません` : ""}${j.cols && !j.cols.end ? "。有料終了月の列が見つからなかったので、更新管理には出ません" : ""}`);
+      await load(true);
+    } catch (e) { toast("CSV を取り込めませんでした：" + e.message, true); }
+  }
   // 押してから終わるまで、同じボタンを二度押せないようにする
   async function busy(btn, fn) {
     if (btn) btn.disabled = true;
@@ -49,10 +84,10 @@
     if (S.loading) return; S.loading = true;
     try {
       const [o, t, me] = await Promise.all([api("GET", "/api/mochica/cs/overview"), api("GET", "/api/mochica/cs/tasks"), S.me.name ? S.me : api("GET", "/api/mochica/cs/me")]);
-      S.data = o; S.by = new Map(o.rows.map((r) => [r.aid, r])); S.tasks = t.items || []; S.me = me; S.voices = null;
+      S.data = o; S.by = new Map(o.rows.map((r) => [r.aid, r])); S.tasks = t.items || []; S.me = me; S.voices = null; S.users = null;
       $("csWho").textContent = me.name ? me.name + (me.admin ? "（管理者）" : "") : "";
       $("csAt").textContent = o.at ? `読んだ時刻 ${dt(o.at)}` : "";
-      $("csNotes").innerHTML = (o.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("");
+      $("csNotes").innerHTML = csvAlert(o) + (o.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("");
       const nv = o.rows.reduce((a, r) => a + (r.live ? r.voices : 0), 0); const nav = $("csNavVoice"); nav.hidden = !nv; nav.textContent = nv;
     } catch (e) {
       if (!S.data) $("csView").innerHTML = `<p class="empty">顧客を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`;
@@ -70,7 +105,7 @@
   }
   function draw() {
     if (!S.data) return;
-    ({ home: drawHome, list: drawList, phase: drawPhase, voice: drawVoice, import: drawImport })[S.view]();
+    ({ home: drawHome, list: drawList, phase: drawPhase, renew: drawRenew, call: drawCall, users: drawUsers, voice: drawVoice, import: drawImport })[S.view]();
   }
 
   // ---------- ホーム ----------
@@ -83,12 +118,13 @@
     const miss = rows.map((r) => ({ r, m: missOf(r) })).filter((x) => x.m.length).sort((a, b) => b.m.length - a.m.length);
     const tasks = (S.tasks || []).filter((x) => !S.mine || x.assignee === S.me.name);
     const noOwner = rows.filter((r) => !r.owner).length, noPhase = rows.filter((r) => !r.phase).length;
-    const months = [0, 1, 2].map((i) => monthKey(i)).map((mk) => ({ mk, list: rows.filter((r) => r.renew && r.renew.slice(0, 7) === mk).sort((a, b) => a.renew.localeCompare(b.renew)) }));
+    // 更新月はシートと同じ「有料の最後の月」（r.end）で数える。SF の完了予定日（r.renew）は計上月なので、その月で数えると1か月ずれる
+    const months = [0, 1, 2].map((i) => monthKey(i)).map((mk) => ({ mk, list: rows.filter((r) => r.end === mk).sort((a, b) => (a.renew || "").localeCompare(b.renew || "")) }));
     const kpi = (label, n, unit, act) => `<button type="button" class="kpi" data-act="${act}"><span>${label}</span><b>${n.toLocaleString("ja-JP")}<small>${unit}</small></b></button>`;
     $("csView").innerHTML = `
       <div class="kpis">
         ${kpi("契約中の会社", rows.length, "社", "kpi-list")}
-        ${kpi("今月の更新", rows.filter((r) => r.renew && r.renew.slice(0, 7) === m0).length, "社", "kpi-renew")}
+        ${kpi("今月の更新", rows.filter((r) => r.end === m0).length, "社", "kpi-renew")}
         ${kpi("要アクション（7日以内）", acts.length, "件", "kpi-due")}
         ${kpi("終わっていないタスク", (S.tasks || []).length, "件", "kpi-none")}
         ${kpi("情報不足の会社", miss.length, "社", "kpi-none")}
@@ -180,6 +216,196 @@
     const old = r.phase; r.phase = phase; drawPhase();   // 先に動かして見せ、だめだったら戻す
     try { await api("PUT", `/api/mochica/cs/accounts/${encodeURIComponent(aid)}`, { phase }); toast(`${r.name} を「${phase || "未設定"}」に動かしました`); }
     catch (e) { r.phase = old; drawPhase(); toast("動かせませんでした：" + e.message, true); }
+  }
+
+  // ---------- 更新管理（2026-12-14 福井さん）----------
+  //   CS管理シート「ユーザー更新進捗一覧」と同じ列・同じ選択肢の表を基本にした（福井さん「今のシートとほとんど変わらない使用感で」）。
+  //   範囲はシートと同じく今期（3月〜翌2月）の更新月の会社全部で、月のタブで絞る。セルを直すとその場で保存する（保存ボタンは無い）。
+  //   進捗（未アプローチ→…→サーカス回収）はシートに無い列。表の列でも、かんばんでも動かせる
+  const rnStages = () => S.data.renewStages || [];
+  const rnOf = (r) => r.rnStage || rnStages()[0] || "";
+  const O = () => S.data.rnOpts || { plans: [], kakudo: [], joukyou: [], wf: [], lost: [], won: [] };
+  const ym = (s) => (s ? s.replace("-", "/") : "");
+  const addMon = (k, n) => { const [y, m] = k.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  // 期は3月はじまり（シートの「FY27」＝2026年3月〜2027年2月）
+  const fyOf = (k) => { const [y, m] = k.split("-").map(Number); return m >= 3 ? y : y - 1; };
+  const fyMonths = (fy) => Array.from({ length: 12 }, (_, i) => addMon(`${fy}-03`, i));
+  const fyLabel = (fy) => `FY${String(fy + 1).slice(2)}（${fy}/3〜${fy + 1}/2）`;
+  const yen = (n) => (n == null ? "" : `${Math.round(n).toLocaleString("ja-JP")}`);
+  const PRICE = [[/スタンダード/, 720000], [/ライトプラン500/, 360000], [/ライトプラン700/, 480000], [/ライトプラン900/, 600000], [/ライト$/, 240000], [/ミニマム/, 360000], [/ミドル/, 540000], [/データ/, 60000]];
+  const price = (n) => { for (const [re, v] of PRICE) if (re.test(String(n || ""))) return v; return 0; };
+  // シートの式と同じ：年間の売上×（1−内部取引率）。率が空なら前の更新で入れた率を使う
+  const rateOf = (r) => (r.rn.rate != null ? r.rn.rate : r.rn.ratePrev);
+  const goal = (r) => price(r.plan) * (1 - (rateOf(r) || 0));
+  const land = (r) => price(r.rn.planAfter || r.plan) * (1 - (rateOf(r) || 0));
+  const years = (r) => { const s0 = (r.made || "").slice(0, 7); if (!s0 || !r.end) return ""; const [a1, a2] = s0.split("-").map(Number), [b1, b2] = r.end.split("-").map(Number); return Math.max(0, Math.floor(((b1 - a1) * 12 + (b2 - a2)) / 12)); };
+  const KK = { "〇": "ok", "△": "warn", "✕": "bad" };
+  function rnScope() {
+    const all = liveRows().filter((r) => r.end && r.rn);
+    if (!S.rnFy) S.rnFy = fyOf(monthKey(0));
+    const months = fyMonths(S.rnFy);
+    const inFy = all.filter((r) => months.includes(r.end));
+    const q = (S.rnQ || "").trim().toLowerCase();
+    const rows = inFy.filter((r) => (!S.rnMon || r.end === S.rnMon) && (!S.rnOwner || (S.rnOwner === NONE ? !r.owner : r.owner === S.rnOwner))
+      && (!S.rnK || (S.rnK === "空" ? !r.rn.kakudo || r.rn.kakudo === "-" : r.rn.kakudo === S.rnK)) && (!S.rnJ || r.rn.joukyou === S.rnJ) && (!S.rnSt || rnOf(r) === S.rnSt)
+      && (!q || [r.name, r.mcid, r.rn.memo, r.rn.rival, r.rn.sarcusNo].some((v) => String(v || "").toLowerCase().includes(q))));
+    return { all, months, inFy, rows };
+  }
+  function drawRenew() {
+    const { all, months, inFy, rows } = rnScope();
+    const m0 = monthKey(0), st = rnStages(), last = st[st.length - 1];
+    // 今期と来期はいつも出す（有料終了月が進んだ＝今期に更新が済んだ会社は来期に入る）。ほかの期は、その期に会社があるときだけ
+    const fy0 = fyOf(m0);
+    const fys = [...new Set(all.map((r) => fyOf(r.end)).filter((f) => f >= fy0 - 1).concat([fy0, fy0 + 1]))].sort();
+    const inFyN = (f) => { const ms = fyMonths(f); return all.filter((r) => ms.includes(r.end)).length; };
+    const owners = [...new Set(inFy.map((r) => r.owner).filter(Boolean))].sort();
+    const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
+    const sum = (list, f) => list.reduce((a, r) => a + f(r), 0);
+    const kk = (list, k) => list.filter((r) => (k === "-" ? !r.rn.kakudo || r.rn.kakudo === "-" : r.rn.kakudo === k)).length;
+    // 月のタブ：シートでフィルタをかけていた「更新月」をタブに。数字は社数と〇の数
+    const fyName = S.rnFy === fy0 ? "今期" : S.rnFy === fy0 + 1 ? "来期" : S.rnFy === fy0 - 1 ? "前期" : "FY" + String(S.rnFy + 1).slice(2);
+    const tab = (k, label, list) => `<button type="button" class="${(S.rnMon || "") === k ? "on" : ""}${k && k < m0 ? " past" : ""}${k === m0 ? " now" : ""}" data-act="rn-mon" data-v="${esc(k)}">${label}<small>${list.length}社${list.length ? `・〇${kk(list, "〇")}` : ""}</small></button>`;
+    const g = sum(rows, goal), l = sum(rows, land), done = sum(rows.filter((r) => r.rn.keijo), land);
+    $("csView").innerHTML = `
+      <div class="bar">
+        <span class="seg" aria-label="期">${fys.map((f) => `<button type="button" class="${f === S.rnFy ? "on" : ""}" data-act="rn-fy" data-v="${f}" title="${esc(fyLabel(f))}">${f === fy0 ? "今期" : f === fy0 + 1 ? "来期" : f === fy0 - 1 ? "前期" : "FY" + String(f + 1).slice(2)}<small style="margin-left:4px;opacity:.75">${inFyN(f)}社</small></button>`).join("")}</span>
+        <span class="seg"><button type="button" class="${S.rnView === "kan" ? "" : "on"}" data-act="rn-view" data-v="tbl">表</button><button type="button" class="${S.rnView === "kan" ? "on" : ""}" data-act="rn-view" data-v="kan">かんばん</button></span>
+        <input class="in" id="csRnQ" type="search" placeholder="企業名・ID・メモで探す" value="${esc(S.rnQ || "")}" style="flex:1 1 180px" aria-label="探す" />
+        <select class="in" data-chg="rnOwner" aria-label="担当">${opt("", "担当：すべて", S.rnOwner)}${opt(NONE, "担当なし", S.rnOwner)}${owners.map((o) => opt(o, o, S.rnOwner)).join("")}</select>
+        <select class="in" data-chg="rnK" aria-label="確度">${opt("", "確度：すべて", S.rnK)}${["〇", "△", "✕"].map((o) => opt(o, o, S.rnK)).join("")}${opt("空", "未入力（-）", S.rnK)}</select>
+        <select class="in" data-chg="rnJ" aria-label="状況">${opt("", "状況：すべて", S.rnJ)}${O().joukyou.map((o) => opt(o, o, S.rnJ)).join("")}</select>
+        <select class="in" data-chg="rnSt" aria-label="進捗">${opt("", "進捗：すべて", S.rnSt)}${st.map((o) => opt(o, o, S.rnSt)).join("")}</select>
+        <button type="button" class="btn" data-act="rn-out" style="margin-left:auto">CSV で書き出す</button>
+      </div>
+      <div class="rn-tabs">${tab("", `${fyName}すべて`, inFy)}${months.map((k) => tab(k, `${+k.slice(5)}月`, inFy.filter((r) => r.end === k))).join("")}</div>
+      <div class="rn-sum">
+        <div><span>社数${S.rnMon ? `（${+S.rnMon.slice(5)}月更新）` : ""}</span><b>${rows.length}<small>社</small></b></div>
+        <div><span>【目標】年間受注粗利</span><b>${yen(g)}<small>円</small></b></div>
+        <div><span>【着地】年間受注粗利</span><b>${yen(l)}<small>円</small></b><em>目標比 ${g ? Math.round((l / g) * 100) : 0}%・計上済み ${yen(done)}円</em></div>
+        <div><span>確度</span><b class="rn-kk"><i class="ok">〇 ${kk(rows, "〇")}</i><i class="warn">△ ${kk(rows, "△")}</i><i class="bad">✕ ${kk(rows, "✕")}</i><i class="dim">- ${kk(rows, "-")}</i></b></div>
+        <div><span>Sarcus回収</span><b>${rows.filter((r) => r.rn.sarcus).length}<small>/ ${rows.length}社</small></b><em>計上 ${rows.filter((r) => r.rn.keijo).length}社</em></div>
+        <div class="${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length ? "warn" : ""}"><span>更新月を過ぎて未回収</span><b>${rows.filter((r) => r.end < m0 && !r.rn.sarcus && r.rn.kakudo !== "✕").length}<small>社</small></b><em>確度✕の会社は数えない</em></div>
+      </div>
+      ${!S.data.noCsv && liveRows().length && !all.length ? `<p class="note">顧客リストの CSV に有料終了月が入っていないので、更新管理に出せる会社がありません。MOCHICA の管理画面から書き出した企業一覧（ログインID・法人名・有料終了月の列があるもの）を、顧客リストの画面で取り込み直してください。</p>` : ""}
+      <div id="csRnBody"></div>`;
+    drawRenewBody();
+  }
+  function drawRenewBody() {
+    const el = $("csRnBody"); if (!el) return;
+    const { rows } = rnScope();
+    if (S.rnView === "kan") return drawRenewKan(el, rows);
+    const o = O(), m0 = monthKey(0), st = rnStages();
+    const k = S.rnSort || "end", dir = S.rnDir || 1;
+    const val = (r) => (k === "goal" ? goal(r) : k === "land" ? land(r) : k === "name" ? r.name : k === "kakudo" ? o.kakudo.indexOf(r.rn.kakudo || "-") : k === "stage" ? st.indexOf(rnOf(r)) : k === "mcid" ? Number(r.mcid) || 0 : r.end + r.name);
+    const list = rows.slice().sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+    const sel = (f, cur, opts, blank) => `<select class="ce" data-f="${f}">${blank != null ? `<option value="">${blank}</option>` : ""}${[...new Set([...opts, cur].filter(Boolean))].map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    const resSel = (r) => { const cur = r.rn.result, kk = r.rn.kakudo;
+      const grp = (label, arr) => `<optgroup label="${label}">${arr.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("")}</optgroup>`;
+      return `<select class="ce wide" data-f="result"><option value=""></option>${kk === "✕" ? grp("失注項目", o.lost) + grp("受注項目", o.won) : grp("受注項目", o.won) + grp("失注項目", o.lost)}</select>`; };
+    const th = (key, label, cls) => `<th class="${cls || ""}">${key ? `<button type="button" data-act="rn-sort" data-v="${key}">${label}${k === key ? (dir > 0 ? " ▲" : " ▼") : ""}</button>` : label}</th>`;
+    const row = (r) => { const rn = r.rn, rate = rateOf(r), sar = rn.sarcusNo;
+      return `<tr data-aid="${esc(r.aid)}" class="${KK[rn.kakudo] ? "k-" + KK[rn.kakudo] : ""}">
+        <td class="num dim">${esc(r.mcid)}</td>
+        <td class="co"><button type="button" class="lk" data-act="open" data-aid="${esc(r.aid)}" title="${esc(r.name)}（押すと会社の画面）">${esc(r.name)}</button>${r.owner ? `<small>${esc(r.owner)}</small>` : ""}</td>
+        <td class="num">${ym(r.end)}${r.end < m0 && !rn.sarcus && rn.kakudo !== "✕" ? '<span class="chip bad">過ぎた</span>' : r.end === m0 ? '<span class="chip warn">今月</span>' : ""}</td>
+        <td class="num dim">${ym(addMon(r.end, 1))}</td>
+        <td>${esc(r.plan)}</td>
+        <td>${sel("planAfter", rn.planAfter, o.plans, r.plan ? `（同じ）` : "")}</td>
+        <td><input class="ce num" data-f="rate" inputmode="decimal" value="${rn.rate != null ? rn.rate : ""}" placeholder="${rn.ratePrev != null ? `前回 ${rn.ratePrev}` : ""}" title="0.3 や 30% のように入れる。空なら前回の率で計算" /></td>
+        <td class="num">${yen(goal(r))}</td>
+        <td class="num"><b>${yen(land(r))}</b>${rate ? `<small class="dim">${Math.round(rate * 100)}%引</small>` : ""}</td>
+        <td>${sel("kakudo", rn.kakudo || "-", o.kakudo)}</td>
+        <td>${sel("joukyou", rn.joukyou, o.joukyou, "")}</td>
+        <td>${sel("stage", rnOf(r), st)}</td>
+        <td class="cb"><input type="checkbox" class="ce" data-f="sarcus"${rn.sarcus ? " checked" : ""} aria-label="Sarcus回収" /></td>
+        <td class="cb"><input type="checkbox" class="ce" data-f="keijo"${rn.keijo ? " checked" : ""} aria-label="計上" /></td>
+        <td class="num dim">${years(r)}</td>
+        <td>${sel("wf", rn.wf, o.wf, "")}</td>
+        <td class="sar"><input class="ce" data-f="sarcusNo" value="${esc(sar)}" placeholder="No. か URL" />${/^https?:\/\//.test(sar) ? `<a href="${esc(sar)}" target="_blank" rel="noopener" title="サーカスを開く"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>` : ""}</td>
+        <td><input class="ce" data-f="rival" value="${esc(rn.rival)}" /></td>
+        <td>${resSel(r)}</td>
+        <td><input class="ce wide" data-f="memo" value="${esc(rn.memo)}" /></td></tr>`; };
+    el.innerHTML = list.length ? `<div class="tblw rn-wrap"><table class="t rn-t"><thead><tr>${th("mcid", "ID", "num")}${th("name", "企業名", "co")}${th("end", "更新月", "num")}${th("", "計上月")}${th("", "プラン_更新前")}${th("", "プラン_更新後")}${th("", "内部取引率")}
+      ${th("goal", "【目標】<br>年間受注粗利", "num")}${th("land", "【着地】<br>年間受注粗利", "num")}${th("kakudo", "確度")}${th("", "状況")}${th("stage", "進捗")}${th("", "Sarcus<br>回収")}${th("", "計上")}${th("", "利用<br>年数")}${th("", "WF<br>進捗")}${th("", "サーカスNo.")}${th("", "他社検討状況")}${th("", "受失注項目")}${th("", "メモ")}</tr></thead>
+      <tbody>${list.map(row).join("")}</tbody></table></div>
+      <p class="cnt">セルを直すとすぐ保存されます（だれが何を変えたかは会社の画面の活動記録に残ります）。Sarcus回収にチェックすると進捗も「サーカス回収」に進みます。更新月・プラン_更新前・ID は MOCHICA の利用企業一覧（CSV）から、利用年数はアカウント作成日から数えています。</p>`
+      : `<p class="empty">条件に合う会社はありません。月のタブや絞り込みを変えてください。</p>`;
+  }
+  function drawRenewKan(el, rows) {
+    const st = rnStages(), last = st[st.length - 1];
+    el.innerHTML = `<div class="kan">${st.map((p) => { const list = rows.filter((r) => rnOf(r) === p).sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0)); return `<div class="ph-col" data-rn="${esc(p)}"><b>${esc(p)}<small>${list.length}社</small></b>
+      ${list.slice(0, 80).map((r) => `<div class="ph-card" draggable="true" data-act="open" data-aid="${esc(r.aid)}"><span class="nm">${esc(r.name)}</span><span class="mt"><span class="chip ${r.end < monthKey(0) && p !== last ? "bad" : ""}">${ym(r.end)}</span>${r.rn.kakudo && r.rn.kakudo !== "-" ? `<span class="chip ${KK[r.rn.kakudo] || ""}">${esc(r.rn.kakudo)}</span>` : ""}${r.rn.joukyou && r.rn.joukyou !== "ー" ? `<span>${esc(r.rn.joukyou)}</span>` : ""}${r.owner ? `<span>${esc(r.owner)}</span>` : ""}</span></div>`).join("")}
+      ${list.length > 80 ? `<small class="cnt">ほか ${list.length - 80} 社（月のタブで絞ると全部見られます）</small>` : ""}</div>`; }).join("")}</div>`;
+  }
+  // 1つの項目を保存する。先に画面を変えて見せ、だめだったら元に戻す
+  async function saveRn(aid, f, v, ctl) {
+    const r = S.by.get(aid); if (!r || !r.end) return;
+    const prev = { ...r.rn }, prevSt = r.rnStage;
+    if (ctl) ctl.classList.add("saving");
+    try {
+      const j = await api("PUT", `/api/mochica/cs/renew/${encodeURIComponent(aid)}`, { [f]: v, cycle: r.end });
+      if (j.rn) r.rn = { ...j.rn, ratePrev: j.rn.rate == null ? prev.ratePrev : null };
+      if (j.stage) r.rnStage = j.stage; if (j.by) { r.rnBy = j.by; r.rnAt = new Date().toISOString(); }
+      if (ctl) { ctl.classList.remove("saving"); ctl.classList.add("saved"); setTimeout(() => ctl.isConnected && ctl.classList.remove("saved"), 1200); }
+      // 粗利・合計・行の色・進捗がつられて変わる項目だけ、表を書き直す（文字の欄は打っている途中の場所を動かさない）
+      if (["planAfter", "rate", "kakudo", "sarcus", "keijo", "stage"].includes(f) && S.view === "renew") drawRenew();
+    } catch (e) {
+      r.rn = prev; r.rnStage = prevSt; if (ctl) ctl.classList.remove("saving");
+      toast("保存できませんでした：" + e.message, true); if (S.view === "renew") drawRenew();
+    }
+  }
+  async function setRenew(aid, stage, after) {
+    const r = S.by.get(aid); if (!r || !r.end || rnOf(r) === stage) return;
+    await saveRn(aid, "stage", stage);
+    toast(`${r.name} を「${stage}」にしました`); if (after) await after();
+  }
+  function renewOut() {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["ID", "企業名", "更新月", "計上月", "プラン_更新前", "プラン_更新後", "内部取引率", "【目標】年間受注粗利", "【着地／実績】年間受注粗利", "確度", "状況", "進捗", "Sarcus回収", "計上", "利用年数", "WF進捗", "サーカスNo.", "他社検討状況", "受失注項目", "メモ", "CS担当"];
+    const lines = [head.map(q).join(","), ...rnScope().rows.sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0)).map((r) => [r.mcid, r.name, ym(r.end), ym(addMon(r.end, 1)), r.plan, r.rn.planAfter || r.plan, r.rn.rate ?? "", Math.round(goal(r)), Math.round(land(r)),
+      r.rn.kakudo || "-", r.rn.joukyou, rnOf(r), r.rn.sarcus ? "TRUE" : "FALSE", r.rn.keijo ? "TRUE" : "FALSE", years(r), r.rn.wf, r.rn.sarcusNo, r.rn.rival, r.rn.result, r.rn.memo, r.owner].map(q).join(","))];
+    const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" }));
+    const a = document.createElement("a"); a.href = url; a.download = `CS管理_ユーザー更新進捗_${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  // ---------- ユーザー（MOCHICA のアカウント一覧）----------
+  //   中身は取り込んだ CSV（MOCHICA の管理画面の書き出し）。直すのは MOCHICA の管理画面で、ここは見る・探す・書き出すだけ
+  const U_COLS = [["company", "会社"], ["mcid", "ログインID"], ["coid", "会社ID"], ["account", "LINE アカウント登録企業名"], ["plan", "現在利用プラン"], ["pay", "アカウント納品"], ["start", "有料開始月"], ["end", "有料終了月"], ["since", "作成日"]];
+  async function drawUsers() {
+    if (!S.users) {
+      $("csView").innerHTML = `<p class="empty">アカウントを読んでいます…</p>`;
+      try { S.users = await api("GET", "/api/mochica/cs/users"); } catch (e) { $("csView").innerHTML = `<p class="empty">読めませんでした（${esc(e.message)}）。「読み直す」を押してください。</p>`; return; }
+      if (S.view !== "users") return;
+    }
+    const u = S.users, rows = u.rows || [];
+    const cos = new Set(rows.map((x) => x.aid)), multi = [...rows.reduce((m, x) => m.set(x.aid, (m.get(x.aid) || 0) + 1), new Map()).values()].filter((n) => n > 1).length;
+    $("csView").innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><span>アカウント</span><b>${rows.length}<small>件</small></b></div>
+        <div class="kpi"><span>会社</span><b>${cos.size}<small>社</small></b></div>
+        <div class="kpi"><span>アカウントが2つ以上の会社</span><b>${multi}<small>社</small></b></div>
+      </div>
+      <div class="bar"><input class="in" id="csUQ" type="search" placeholder="会社・ログインID・会社ID・LINE アカウント名・プランで探す" value="${esc(S.uq)}" style="flex:1 1 260px" aria-label="探す" />
+        <span class="cnt" id="csUCnt"></span><button type="button" class="btn" data-act="u-out" style="margin-left:auto">CSV で書き出す</button></div>
+      <p class="cnt">${u.noCsv ? "顧客リストの CSV がまだありません。顧客リストの画面で MOCHICA の利用企業一覧を取り込むと、ここに出ます。" : `元：${esc(u.file || "取り込んだ CSV")}${u.at ? `（${esc(dt(u.at))} 取り込み）` : ""}。有効なアカウントだけ。直すときは MOCHICA の管理画面で直し、書き出した CSV を顧客リストの画面で取り込み直してください。`}</p>
+      <div class="tblw"><table class="t" style="min-width:900px"><thead><tr>${U_COLS.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody id="csUBody"></tbody></table></div>`;
+    drawUserRows();
+  }
+  const uHit = () => { const q = S.uq.trim().toLowerCase(); return (S.users.rows || []).filter((x) => !q || [x.company, x.corp, x.mcid, x.coid, x.account, x.plan].some((v) => String(v || "").toLowerCase().includes(q))); };
+  function drawUserRows() {
+    const el = $("csUBody"); if (!el) return;
+    const rows = uHit();
+    $("csUCnt").textContent = `${rows.length}件`;
+    el.innerHTML = rows.slice(0, 1000).map((x) => `<tr data-act="open" data-aid="${esc(x.aid)}" style="cursor:pointer">${U_COLS.map(([k]) => `<td>${k === "since" ? esc(jd(x[k])) : k === "start" || k === "end" ? esc(String(x[k] || "").replace("-", "/")) : esc(x[k])}${k === "company" && x.corp && x.corp !== x.company ? `<small class="cnt" style="display:block">${esc(x.corp)}</small>` : ""}</td>`).join("")}</tr>`).join("")
+      + (rows.length > 1000 ? `<tr><td colspan="${U_COLS.length}" class="cnt">ほか ${rows.length - 1000} 件（探す言葉で絞ってください）</td></tr>` : "");
+  }
+  function usersOut() {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [U_COLS.map(([, l]) => q(l)).join(","), ...uHit().map((x) => U_COLS.map(([k]) => q(x[k])).join(","))];
+    const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" }));
+    const a = document.createElement("a"); a.href = url; a.download = `CS管理_ユーザー_${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
   // ---------- 要望・問い合わせ ----------
@@ -298,6 +524,7 @@
           <div class="f"><label for="csDOwner">担当</label>${sel("csDOwner", S.data.members, r.owner, "（決めていない）")}</div>
           <div class="f"><label for="csDPhase">フェーズ</label>${sel("csDPhase", S.data.phases, r.phase, "（未設定）")}</div>
           <div class="f"><label for="csDRank">確度</label>${sel("csDRank", S.data.ranks, r.rank, "（未設定）")}</div>
+          ${r.end ? `<div class="f"><label for="csDRn">更新の段階（有料終了 ${esc(r.end.replace("-", "/"))}・選ぶとすぐ保存）</label><select class="in" id="csDRn" data-chg="dRn">${rnStages().map((v) => `<option${v === rnOf(r) ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></div>` : ""}
           <div class="f"><label for="csDNext">次回アクション</label><input class="in" id="csDNext" maxlength="200" value="${esc(r.next)}" /></div>
           <div class="f"><label for="csDDue">期限</label><input class="in" id="csDDue" type="date" value="${esc(r.due)}" /></div>
           <div class="f"><label for="csDMemo">メモ</label><textarea class="in" id="csDMemo" rows="4" maxlength="2000">${esc(r.memo)}</textarea></div>
@@ -315,7 +542,7 @@
     if (S.d.tab === "info") {
       const st = STATE[r.state] || ["—"];
       el.innerHTML = `<dl class="info">${[["営業担当", r.sfOwner], ["業種", r.industry], ["従業員数", r.emp == null ? "" : `${Number(r.emp).toLocaleString("ja-JP")} 人`], ["所在地", r.pref], ["電話", r.phone], ["Web", r.web], ["取引開始", jd(r.since)],
-        ["次の更新", r.renew ? `${jd(r.renew)}${r.renewStage ? `（${r.renewStage}）` : ""}` : ""], ["直近の受注", r.won ? `${jd(r.won)}${r.wonType ? `（${r.wonType}）` : ""}` : ""], ["状態", st[0]]]
+        ["次の更新", r.renew ? `${jd(r.renew)}${r.renewStage ? `（${r.renewStage}）` : ""}` : ""], ["MOCHICA のプラン", r.plan], ["有料期間（CSV）", r.start || r.end ? `${(r.start || "").replace("-", "/")}〜${(r.end || "").replace("-", "/")}` : ""], ["アカウント", r.users ? `${r.users} 件` : ""], ["直近の受注", r.won ? `${jd(r.won)}${r.wonType ? `（${r.wonType}）` : ""}` : ""], ["状態", st[0]]]
         .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v) || '<span style="color:var(--mut)">—</span>'}</dd>`).join("")}</dl>
         <p class="cnt">この欄は SF の取引先と商談から読んでいます。直すときは SF で直してください（次に読み直すと反映されます）。</p>`;
       return;
@@ -328,7 +555,7 @@
         ${d.tasks.length ? d.tasks.map((x) => `<div class="row" style="${x.status === "done" ? "opacity:.55" : ""}"><button type="button" class="chk ${x.status === "done" ? "on" : ""}" data-act="${x.status === "done" ? "task-open" : "task-done"}" data-id="${x.id}" title="${x.status === "done" ? "未完了に戻す" : "完了にする"}" aria-label="${x.status === "done" ? "未完了に戻す" : "完了にする"}">${x.status === "done" ? CHECK : ""}</button>
           <span class="g">${esc(x.title)}</span><small>${esc(x.assignee)}</small>${x.status === "done" ? `<small>${dt(x.done_at)} 完了</small>` : dueChip(x.due)}</div>`).join("") : `<p class="empty">タスクはまだありません。</p>`}`;
     } else if (S.d.tab === "hist") {
-      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" };
+      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み", call: "架電" };
       el.innerHTML = `<div class="f"><textarea class="in" id="csHBody" rows="3" maxlength="2000" placeholder="電話や打ち合わせで話したことを残す" aria-label="活動の記録"></textarea></div><div class="bar"><button type="button" class="btn pri" data-act="h-add">記録する</button></div>
         ${d.history.length ? d.history.map((h) => `<div class="row" style="align-items:flex-start"><span class="chip ${h.kind === "memo" ? "" : "grey"}">${KIND[h.kind] || "記録"}</span><span class="g hist">${esc(h.body)}</span><small style="white-space:nowrap">${esc(h.by_user)}<br>${dt(h.at)}</small></div>`).join("") : `<p class="empty">記録はまだありません。</p>`}`;
     } else {
@@ -366,6 +593,191 @@
     });
   }
 
+  // ---------- 架電（更新架電・その他の架電）（2026-12-14 福井さん） ----------
+  //   左＝かける順の一覧（サーバーが決める：更新日が近い順で、日程が決まっていない会社）。右＝その会社の今の状態・先方の人・記録・これまでのやり取り。
+  //   読むのは開いたとき・記録したとき・「読み直す」を押したときだけ（決まった間隔では読まない）
+  const CTABS = [["renew", "更新架電"], ["other", "その他の架電"], ["booked", "日程あり"], ["snoozed", "かけ直し待ち"], ["norenew", "更新しない意向"]];
+  const CTAB_NOTE = {
+    renew: "更新日（顧客リストの有料終了月。SF の更新の商談がその月なら、その日）が近い順です。架電を記録すると、更新管理の段階も前へ進みます（かけたら「アプローチ中」、日程確定なら「日程調整済み」）。日程が決まった会社（架電で「日程確定」を記録した・CS のカレンダーに会社名の入った予定がある）は「日程あり」へ移ります。",
+    other: "要望・問い合わせが未対応の会社と、しばらく接点がない会社です。更新架電に入っている会社は、ここには出しません。",
+    booked: "更新の日程が決まっている会社です（更新管理で「日程調整済み」から先に進めた会社も入ります）。日程の日を過ぎて、SF に打ち合わせの記録（「日付_商談_名前」）が無ければ、更新架電に戻ります。",
+    snoozed: "「かけ直す」で決めた日時が来ると、一覧のいちばん上に戻ります。",
+    norenew: "架電で「更新しない意向」を記録した会社です。更新架電の一覧からは外しています。",
+  };
+  const kindOf = (tab, it) => (tab === "other" ? "other" : tab === "snoozed" ? (it && it.kind) || "renew" : "renew");
+  const nm = (s) => String(s || "").replace(/[\s　]/g, "");
+  const digits = (p) => String(p || "").replace(/[^\d+]/g, "");
+  const TEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 4.5h2.6l1.4 3.6-1.8 1.2a10 10 0 0 0 5.9 5.9l1.2-1.8 3.6 1.4v2.6a2 2 0 0 1-2.1 2A14.5 14.5 0 0 1 4.6 6.6a2 2 0 0 1 2-2.1z"/></svg>';
+  const telBtn = (phone, label, c) => (digits(phone) ? `<a class="tel" href="zoomphonecall://${esc(digits(phone))}" data-act="c-dial" data-cid="${esc(c.id || "")}" data-cname="${esc(c.name || "")}" data-cphone="${esc(phone)}" title="Zoom Phone でかける">${TEL}${esc(label || phone)}</a>` : "");
+  const dshort = (s) => { if (!s) return ""; const d = new Date(s); return Number.isNaN(+d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; };
+  const left = (n) => (n == null ? "" : n === 0 ? "今日" : `あと${n}日`);
+  const heat = (n) => (n == null ? "" : n <= 30 ? "hot" : n <= 60 ? "mid" : "");
+
+  async function loadQueue(fresh) {
+    try {
+      S.cq = await api("GET", "/api/mochica/cs/call/queue" + (fresh ? "?fresh=1" : ""));
+      const nav = $("csNavCall"); nav.hidden = !S.cq.renew.length; nav.textContent = S.cq.renew.length;
+    } catch (e) { if (!S.cq) { if (S.view === "call") $("csView").innerHTML = `<p class="empty">架電の一覧を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`; return; } toast("読み直せませんでした：" + e.message, true); }
+    if (S.view === "call") drawCall();
+  }
+  function cqList() {
+    const q = S.cqQ.trim().toLowerCase(), me = nm(S.me.name);
+    return (S.cq[S.cqTab] || []).filter((x) => (!S.cqMine || (me && nm(x.owner) === me)) && (!q || x.name.toLowerCase().includes(q)));
+  }
+  function drawCall() {
+    if (!S.cq) { $("csView").innerHTML = `<p class="empty">架電の一覧を作っています…（はじめは SF とカレンダーを読むので少しかかります）</p>`; loadQueue(); return; }
+    const c = S.cq;
+    $("csView").innerHTML = `
+      <div class="bar"><span class="seg">${CTABS.map(([k, l]) => `<button type="button" class="${S.cqTab === k ? "on" : ""}" data-act="c-tab" data-v="${k}">${l} ${(c[k] || []).length}</button>`).join("")}</span>
+        <span class="seg"><button type="button" class="${S.cqMine ? "" : "on"}" data-act="c-mine" data-v="0">全員</button><button type="button" class="${S.cqMine ? "on" : ""}" data-act="c-mine" data-v="1">自分の担当</button></span>
+        <input class="in q" id="csCQ" type="search" placeholder="会社名でさがす" value="${esc(S.cqQ)}" aria-label="会社名でさがす" />
+        ${S.cqTab === "other" && c.admin ? `<label class="cnt">接点なしの日数 <input class="in" id="csQuiet" type="number" min="7" max="365" value="${c.quietDays}" style="width:72px" /></label><button type="button" class="btn sm" data-act="c-quiet">変える</button>` : ""}</div>
+      ${(c.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}
+      <p class="cnt">${esc(CTAB_NOTE[S.cqTab])}${c.calAt ? `（カレンダー ${dt(c.calAt)}・SF ${dt(c.sfAt)} に読んだもの）` : ""}</p>
+      <div class="cl"><div class="cl-q" id="csCQList"></div><div class="cl-p" id="csCP"></div></div>`;
+    drawQueueList(); drawCallPanel();
+  }
+  function drawQueueList() {
+    const el = $("csCQList"); if (!el) return;
+    const list = cqList(); const RS = S.cq.results;
+    el.innerHTML = list.length ? list.slice(0, 300).map((x) => {
+      const chips = [];
+      if (x.recallDue) chips.push('<span class="chip bad">かけ直しの時間</span>');
+      if (x.flag) chips.push(`<span class="chip warn">${esc(x.flag)}</span>`);
+      (x.reasons || []).forEach((r) => chips.push(`<span class="chip ${r.k === "voice" ? "warn" : "grey"}">${esc(r.label)}</span>`));
+      if (x.sched) chips.push(x.sched.src === "stage" ? `<span class="chip ok">更新管理：${esc(x.sched.title)}</span>` : `<span class="chip ok">${x.sched.held ? "実施済み " : ""}${dt(x.sched.at)}${x.sched.src === "cal" ? "（カレンダー）" : ""}</span>`);
+      else if (x.stage && x.stage !== "未アプローチ") chips.push(`<span class="chip">${esc(x.stage)}</span>`);
+      if (x.nextAt) chips.push(`<span class="chip">${dt(x.nextAt)} にかけ直す</span>`);
+      if (x.onb && x.onb.process) chips.push(`<span class="chip grey">${esc(x.onb.process)}</span>`);
+      if (x.calledToday) chips.push('<span class="chip grey">今日かけた</span>');
+      return `<button type="button" class="cl-i ${S.cqTab === "renew" ? heat(x.left) : ""} ${x.aid === S.cSel ? "on" : ""}" data-act="c-pick" data-aid="${esc(x.aid)}">
+        <span class="nm">${esc(x.name)}<small>${x.renew ? `更新 ${md(x.renew)}${S.cqTab === "renew" || S.cqTab === "booked" ? `・${left(x.left)}` : ""}` : ""}</small></span>
+        <span class="mt">${chips.join("")}</span>
+        <span class="mt">${x.owner ? `<span>${esc(x.owner)}</span>` : ""}${x.last ? `<span>最後：${esc(RS[x.last.result] || x.last.result)} ${dshort(x.last.at)}（${esc(x.last.by)}）</span>` : ""}</span></button>`;
+    }).join("") + (list.length > 300 ? `<p class="cnt">ほか ${list.length - 300} 社（会社名でさがすと出ます）</p>` : "")
+      : `<p class="empty">${S.cqTab === "renew" ? "日程が決まっていない更新の会社はありません。" : "当てはまる会社はありません。"}${S.cqMine ? "「全員」にすると、ほかの人の担当も出ます。" : ""}</p>`;
+  }
+  async function pickCall(aid) {
+    const it = (S.cq[S.cqTab] || []).find((x) => x.aid === aid) || null;
+    S.cSel = aid; S.cKind = kindOf(S.cqTab, it); S.cItem = it; S.cd = null; S.cf = { result: "", contact: null };
+    drawQueueList(); drawCallPanel();
+    try { const d = await api("GET", `/api/mochica/cs/call/account/${encodeURIComponent(aid)}`); if (S.cSel === aid) { S.cd = d; drawCallPanel(); } }
+    catch (e) { if (S.cSel === aid) $("csCP").innerHTML = `<p class="empty">この会社を読めませんでした（${esc(e.message)}）。もう一度選び直してください。</p>`; }
+  }
+  // 右側：その会社の今の状態と、これまでのやり取り
+  function drawCallPanel() {
+    const el = $("csCP"); if (!el) return;
+    if (!S.cSel) { el.innerHTML = `<div class="card"><p class="empty">左の一覧から会社を選ぶと、ここに「今の状態」「先方の人」「これまでのやり取り」が出ます。かけたら、下の「記録する」で結果を残してください（SF のオンボーディングにも活動が残ります）。</p></div>`; return; }
+    const d = S.cd; const it = S.cItem || {};
+    if (!d) { el.innerHTML = `<div class="card"><p class="empty">${esc(it.name || "")} を読んでいます…（SF のオンボーディングと活動を読みます）</p></div>`; return; }
+    const r = d.row, o = d.sf.onbs[0] || null, cs = d.cs || {}, base = S.cq.sfBase;
+    const kv = (list) => { const l = list.filter(([, v]) => v != null && v !== ""); return l.length ? `<dl class="kv">${l.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : `<p class="cnt">SF に入っていません。</p>`; };
+    const txt = (t, v) => (v ? `<section class="card"><div class="card-t">${esc(t)}</div><div class="txt">${esc(v)}</div></section>` : "");
+    const n = (v) => (v == null || v === "" ? "" : String(v));
+    const csName = o ? ((o.after_onboarding_CS__r || {}).Name || (o.CS_representative__r || {}).Name || "") : "";
+    // 先方の人：窓口（フロント担当）を先に、そのあと取引先責任者。会社の電話も
+    const ppl = []; const seen = new Set();
+    for (const c of d.sf.contacts) { if (seen.has(c.Id)) continue; seen.add(c.Id); ppl.push(c); }
+    const frontId = o && o.front_PIC__c; ppl.sort((a, b) => (b.Id === frontId) - (a.Id === frontId));
+    const cf = S.cf; const keys = (d.resultKeys || {})[S.cKind] || [];
+    // これまでのやり取り：SF の活動・予定、SHOBO の架電と記録、カレンダーの予定をまとめて新しい順に
+    const mineTask = new Set(d.calls.map((x) => x.sf_task_id).filter(Boolean));
+    const tl = [
+      ...d.sf.tasks.filter((t) => !mineTask.has(t.Id)).map((t) => ({ at: t.ActivityDate || t.CreatedDate, who: (t.Owner || {}).Name || "", src: "SF 活動", title: t.Subject || "", body: t.Description || "" })),
+      ...d.sf.events.map((e) => ({ at: e.StartDateTime, who: (e.Owner || {}).Name || "", src: "SF 予定", title: e.Subject || "", body: "" })),
+      ...d.calls.map((x) => ({ at: x.at, who: x.by_user, src: "架電", call: x, title: `${S.cq.kinds[x.kind] || ""}：${S.cq.results[x.result] || x.result}${x.sched_at ? `（${dt(x.sched_at)}）` : ""}`, body: [x.contact && `相手：${x.contact}`, x.next_at && `次にかける：${dt(x.next_at)}`, x.memo].filter(Boolean).join("\n") })),
+      ...d.history.map((h) => ({ at: h.at, who: h.by_user, src: "CS管理", title: { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" }[h.kind] || "記録", body: h.body })),
+      ...d.cal.map((e) => ({ at: e.start, who: e.who, src: "カレンダー", title: e.title, body: "" })),
+    ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const today = ymdOf(new Date());
+    const tlRow = (x) => {
+      const c = x.call; const undone = c && c.undone;
+      const ctl = c && !undone ? `${c.sf_task_id ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">SF に書けていない</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}
+        ${(S.me.admin || nm(c.by_user) === nm(S.me.name)) && ymdOf(new Date(c.at)) === today ? `<button type="button" class="btn sm" data-act="c-undo" data-id="${c.id}">取り消す</button>` : ""}` : undone ? '<span class="chip grey">取り消し済み</span>' : "";
+      return `<div class="tl-i" style="${undone ? "opacity:.5" : ""}"><div class="w"><b>${String(x.at).length > 10 ? dt(x.at) : jd(x.at)}</b>${esc(x.who)}</div>
+        <div class="b"><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
+    };
+    const exp = n(o && o.expectation__c).replace(/;/g, "・");
+    el.innerHTML = `
+      <div class="cl-h">
+        ${it.renew || r.renew ? `<span class="cl-days ${heat(it.left)}"><b>${it.left == null ? "—" : it.left}</b><span>更新まで（日）</span></span>` : ""}
+        <h2>${esc(d.name)}</h2>
+        ${it.renew || r.renew ? `<span class="chip">更新 ${jd(it.renew || r.renew)}${it.end ? `（有料終了 ${esc(it.end.replace("-", "/"))}）` : ""}${r.renewStage ? `・SF ${esc(r.renewStage)}` : ""}</span>` : ""}
+        ${o ? `<span class="chip grey">${esc(o.Onboarding_Process__c || "オンボーディング")}</span>` : '<span class="chip warn">オンボーディングなし（活動は取引先に残します）</span>'}
+        ${o && o.healthscore__c ? `<span class="chip ok">ヘルススコア ${esc(o.healthscore__c)}</span>` : ""}
+        ${it.sched ? `<span class="chip ok">${it.sched.src === "stage" ? `更新管理：${esc(it.sched.title)}` : `日程 ${dt(it.sched.at)}`}</span>` : it.stage ? `<span class="chip">更新管理：${esc(it.stage)}</span>` : ""}
+        ${r.id && base ? `<a class="btn sm" href="${esc(base)}/${esc(r.id)}" target="_blank" rel="noopener">取引先</a>` : ""}${o && base ? `<a class="btn sm" href="${esc(base)}/${esc(o.Id)}" target="_blank" rel="noopener">オンボーディング</a>` : ""}
+        <button type="button" class="btn sm" data-act="open" data-aid="${esc(d.aid)}">CS管理の詳細</button>
+      </div>
+      ${d.sf.err ? `<p class="note">SF を読めませんでした（${esc(d.sf.err)}）。SHOBO にある分だけ出しています。</p>` : ""}
+      <div class="g3">
+        <section class="card"><div class="card-t">契約</div>${kv([["プラン", n(o && (o.MOCHICA_plan__c || o.Plan__c))], ["課金開始", jd(o && o.fix_billing_start_date__c)], ["有料稼働", o && (o.Paid_operation_start_2__c || o.Paid_operation_end2__c) ? `${jd(o.Paid_operation_start_2__c)}〜${jd(o.Paid_operation_end2__c)}` : ""],
+          ["取引開始", jd(r.since)], ["直近の受注", r.won ? `${jd(r.won)}${r.wonType ? `（${r.wonType}）` : ""}` : ""], ["営業担当", n(o && (o.winopp_owner__c || o.RIsalesname__c)) || r.sfOwner]])}</section>
+        <section class="card"><div class="card-t">採用の状況<small>SF のオンボーディング</small></div>${kv([["目標採用人数", n(o && o.hiring_target2__c)], ["エントリー数", n(o && o.WEB_entry_num__c)], ["内定出し", n(o && o.num_job_offers_made__c)], ["内定承諾", n(o && o.num_offer_acceptances__c)], ["総接触数", n(o && o.total_num_contacts2__c)], ["採用手法", n(o && o.Recruitment_method__c)]])}</section>
+        <section class="card"><div class="card-t">関係</div>${kv([["CS担当", cs.cs_owner || csName], ["確度", cs.rank], ["フェーズ", cs.phase], ["期待すること", exp], ["新しい目標", n(o && o.new_goal__c)], ["最終フォロー", jd(o && o.Last_follow_date__c)], ["決算月", jd(o && o.Closing_month__c)], ["予算検討月", jd(o && o.Budget_month__c)], ["検討月", n(o && o.Field27__c)], ["予算決定時期", n(o && o.Field28__c)]])}</section>
+      </div>
+      <div class="g2">${txt("CS への引き継ぎ（営業から）", o && o.memo__c)}${txt("申し送り事項", o && o.message_sending__c)}${txt("顧客へのヒアリング内容", o && o.hearing_memo__c)}${txt("次のステップ", o && o.nextaction__c)}
+      ${txt("初回利用時の課題", o && o.used_memo__c)}${[1, 2, 3, 4].map((i) => txt(`OBフェーズ${i}での状況`, o && o[`ob${i}_memo__c`])).join("")}${txt("CS管理のメモ", cs.memo)}</div>
+      <section class="card"><div class="card-t">先方の人<small>押すと Zoom Phone でかかります</small></div><div class="ppl">
+        ${ppl.length ? ppl.map((c) => `<div class="row"><span class="g"><b>${esc(c.Name)}</b>${c.Id === frontId ? ' <span class="chip">窓口</span>' : ""} <small>${esc([c.Department, c.Title].filter(Boolean).join("・"))}</small>${c.Email ? ` <small>${esc(c.Email)}</small>` : ""}</span>
+          ${telBtn(c.Phone, c.Phone, { id: c.Id, name: c.Name })}${telBtn(c.MobilePhone, c.MobilePhone, { id: c.Id, name: c.Name })}</div>`).join("") : '<p class="cnt">SF に取引先責任者がいません。</p>'}
+        ${r.phone ? `<div class="row"><span class="g"><b>会社の電話</b></span>${telBtn(r.phone, r.phone, { name: "会社の電話" })}</div>` : ""}</div></section>
+      <section class="card" id="csCF"><div class="card-t">記録する<small>${esc(S.cq.kinds[S.cKind])}・SF の${o ? "オンボーディング" : "取引先"}に「日付_電話_名前」で残ります</small></div>
+        <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(S.cq.results[k])}</button>`).join("")}</div>
+        <div class="bar">
+          ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label><input class="in" id="csCSched" type="datetime-local" /></div>` : ""}
+          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" /></div>` : ""}
+          <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}</select></div></div>
+        <textarea class="in" id="csCMemo" rows="3" maxlength="2000" placeholder="話したこと（更新の意向・困りごと・次にやること）"></textarea>
+        <div class="bar"><button type="button" class="btn pri" data-act="c-save" data-v="next">記録して次の会社へ</button><button type="button" class="btn" data-act="c-save">記録する</button><span class="cnt" id="csCDialed">${cf.contact ? `かけた相手：${esc(cf.contact.name || "")} ${esc(cf.contact.phone || "")}` : ""}</span></div></section>
+      <section class="card"><div class="card-t">これまでのやり取り<small>SF の活動・予定、SHOBO の架電と記録、カレンダー</small></div>
+        <div class="tl">${tl.length ? tl.slice(0, S.cTlN || 40).map(tlRow).join("") : '<p class="empty">まだやり取りの記録がありません。</p>'}</div>
+        ${tl.length > (S.cTlN || 40) ? `<button type="button" class="btn sm" data-act="c-more">さらに出す（ほか ${tl.length - (S.cTlN || 40)} 件）</button>` : ""}</section>
+      ${d.voices.length || d.tasks.length ? `<section class="card"><div class="card-t">未対応の要望・タスク</div>
+        ${d.voices.map((v) => `<div class="row"><span class="chip ${v.kind === "要望" ? "" : "warn"}">${esc(v.kind)}</span><span class="g">${esc(v.title)}</span><small>${dshort(v.created_at)}</small></div>`).join("")}
+        ${d.tasks.map((t) => `<div class="row"><span class="chip grey">タスク</span><span class="g">${esc(t.title)}</span><small>${esc(t.assignee)}</small>${dueChip(t.due)}</div>`).join("")}</section>` : ""}
+      ${d.sf.opps.length ? `<section class="card"><div class="card-t">契約の流れ<small>SF の商談</small></div>${d.sf.opps.map((p) => `<div class="row"><span class="g">${esc(p.Name)}</span><span class="chip grey">${esc((p.RecordType || {}).Name || "")}</span><small>${esc(p.StageName)}</small><small>${jd(p.CloseDate)}</small>${p.Amount != null ? `<small>${Number(p.Amount).toLocaleString("ja-JP")}円</small>` : ""}</div>`).join("")}</section>` : ""}`;
+  }
+  async function saveCall(btn, goNext) {
+    const aid = S.cSel; if (!aid) return;
+    const cf = S.cf; if (!cf.result) return toast("架電の結果を選んでください。", true);
+    const d = S.cd; const wid = ($("csCWho") || {}).value || "";
+    const pc = wid ? (d.sf.contacts.find((c) => c.Id === wid) || null) : null;
+    const contact = pc ? { id: pc.Id, name: pc.Name, phone: cf.contact && cf.contact.id === pc.Id ? cf.contact.phone : pc.Phone || pc.MobilePhone || "" } : cf.contact || {};
+    const body = { aid, kind: S.cKind, result: cf.result, sched_at: ($("csCSched") || {}).value || "", next_at: ($("csCNext") || {}).value || "", memo: ($("csCMemo") || {}).value || "", contact };
+    const before = cqList().map((x) => x.aid); const i = before.indexOf(aid);
+    await busy(btn, async () => {
+      const j = await api("POST", "/api/mochica/cs/call/log", body);
+      const st = j.stage ? `更新管理を「${j.stage.to}」に進めました。` : "";
+      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）。${st}`); else toast(`記録しました。${st}${(j.sf && j.sf.err) || ""}`, !(j.sf && j.sf.dup));
+      await loadQueue();
+      const after = new Set(cqList().map((x) => x.aid));
+      // 次の会社：記録する前の一覧で、いま選んでいた会社の次にあって、まだ一覧に残っている会社
+      const nx = goNext ? before.slice(i + 1).find((a) => after.has(a) && a !== aid) : null;
+      if (nx) return pickCall(nx);
+      S.cd = null; drawCallPanel(); await pickCall(aid);
+    });
+  }
+  async function onCall(a, b, v, ev) {
+    if (a === "c-tab") { S.cqTab = v; return drawCall(); }
+    if (a === "c-mine") { S.cqMine = v === "1"; ls.set("mccs_cq_mine", v); return drawQueueList(); }
+    if (a === "c-pick") return pickCall(b.dataset.aid);
+    if (a === "c-more") { S.cTlN = (S.cTlN || 40) + 60; return drawCallPanel(); }
+    if (a === "c-dial") { S.cf.contact = { id: b.dataset.cid, name: b.dataset.cname, phone: b.dataset.cphone }; const w = $("csCWho"); if (w && b.dataset.cid) w.value = b.dataset.cid; const k = $("csCDialed"); if (k) k.textContent = `かけた相手：${b.dataset.cname} ${b.dataset.cphone}`; return; }   // リンクの動き（Zoom Phone を開く）は止めない
+    if (a === "c-res") {
+      // 書きかけのメモ・日時は残したまま、結果だけ変える
+      const keep = { memo: ($("csCMemo") || {}).value || "", sched: ($("csCSched") || {}).value || "", next: ($("csCNext") || {}).value || "", who: ($("csCWho") || {}).value || "" };
+      S.cf.result = S.cf.result === v ? "" : v; drawCallPanel();
+      if ($("csCMemo")) $("csCMemo").value = keep.memo; if ($("csCSched")) $("csCSched").value = keep.sched; if ($("csCNext")) $("csCNext").value = keep.next; if ($("csCWho") && keep.who) $("csCWho").value = keep.who;
+      const f = $("csCSched") || $("csCNext"); if (f && !f.value) f.focus();
+      return;
+    }
+    if (a === "c-save") return saveCall(b, v === "next");
+    if (a === "c-retry") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/sf-retry`); toast(j.sf && j.sf.ok ? "SF に書きました" : (j.sf && j.sf.err) || "書けませんでした", !(j.sf && j.sf.ok)); await pickCall(S.cSel); });
+    if (a === "c-undo") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/undo`); toast("取り消しました。" + (j.sfNote || "")); await loadQueue(); await pickCall(S.cSel); });
+    if (a === "c-quiet") return busy(b, async () => { await api("PUT", "/api/mochica/cs/call/conf", { quietDays: Number($("csQuiet").value) }); toast("日数を変えました"); await loadQueue(); });
+  }
+
   // ---------- 押す・書く ----------
   document.addEventListener("click", async (ev) => {
     if (ev.target.id === "csModal") return closeDetail();   // ポップアップの外を押したら閉じる
@@ -373,7 +785,8 @@
     // 表の行やカードの中のボタン・リンクを押したときは、行ごと開かない
     if (b.dataset.act === "open" && ev.target.closest("a, button, .chk") && ev.target.closest("a, button, .chk") !== b) return;
     const a = b.dataset.act, v = b.dataset.v;
-    if (a === "reload") return busy(b, () => load());
+    if (a === "reload") return busy(b, () => (S.view === "call" ? Promise.all([load(true), loadQueue(true)]) : load()));
+    if (a.startsWith("c-")) return onCall(a, b, v, ev);
     if (a === "open") return openDetail(b.dataset.aid);
     if (a === "close") return closeDetail();
     if (a === "tab") { S.d.tab = v; return drawDetailTab(); }
@@ -388,6 +801,13 @@
     if (a === "more") { S.shown += 200; return drawListRows(); }
     if (a === "csv-out") return csvOut();
     if (a === "go-import") return go("import");
+    if (a === "rn-view") { S.rnView = v; ls.set("mccs_rnview", v); return drawRenew(); }
+    if (a === "rn-mon") { S.rnMon = v; return drawRenew(); }
+    if (a === "rn-fy") { S.rnFy = Number(v); S.rnMon = ""; return drawRenew(); }
+    if (a === "rn-sort") { if (S.rnSort === v) S.rnDir = -S.rnDir; else { S.rnSort = v; S.rnDir = 1; } return drawRenewBody(); }
+    if (a === "rn-out") return renewOut();
+    if (a === "csv-restore") return csvRestore(b);
+    if (a === "u-out") return usersOut();
     if (a === "ph-edit") { S.phEdit = !S.phEdit; return drawPhase(); }
     if (a === "ph-save") return busy(b, async () => { const j = await api("PUT", "/api/mochica/cs/phases", { phases: $("csPhIn").value }); S.data.phases = j.phases; S.phEdit = false; toast("列を保存しました"); drawPhase(); });
     if (a === "task-done" || a === "task-open") return setTask(Number(b.dataset.id), a === "task-done" ? "done" : "open", b);
@@ -433,20 +853,31 @@
   document.addEventListener("input", (ev) => {
     if (ev.target.id === "csQ") { S.q = ev.target.value; S.shown = 200; drawListRows(); }
     else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
+    else if (ev.target.id === "csUQ") { S.uq = ev.target.value; drawUserRows(); }
+    else if (ev.target.id === "csRnQ") { S.rnQ = ev.target.value; const pos = ev.target.selectionStart; drawRenew(); const q = $("csRnQ"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } }
+    else if (ev.target.id === "csCQ") { S.cqQ = ev.target.value; drawQueueList(); }
   });
   document.addEventListener("change", (ev) => {
     const k = ev.target.dataset && ev.target.dataset.chg;
     if (k === "owner" || k === "phase") { S[k] = ev.target.value; S.shown = 200; drawListRows(); }
     else if (k === "sort") { S.sort = ev.target.value; ls.set("mccs_sort", S.sort); drawListRows(); }
     else if (k === "phOwner") { S.phOwner = ev.target.value; drawPhase(); }
+    else if (k === "rnOwner" || k === "rnK" || k === "rnJ" || k === "rnSt") { S[k] = ev.target.value; drawRenew(); }
+    else if (k === "rnFy") { S.rnFy = Number(ev.target.value); S.rnMon = ""; drawRenew(); }
+    else if (ev.target.classList.contains("ce") && ev.target.closest(".rn-t")) {
+      const t = ev.target, aid = t.closest("tr").dataset.aid;
+      saveRn(aid, t.dataset.f, t.type === "checkbox" ? t.checked : t.value, t);
+    }
+    else if (k === "dRn" && S.d) setRenew(S.d.aid, ev.target.value, () => reloadDetail());
     else if (ev.target.id === "csImpFile") impPick(ev.target.files && ev.target.files[0]);
+    else if (ev.target.id === "csCsvFile") csvPick(ev.target.files && ev.target.files[0]);
   });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && S.d) closeDetail(); });
   // フェーズ別：カードをつかんで列へ落とす
   document.addEventListener("dragstart", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-card"); if (c) { ev.dataTransfer.setData("text/plain", c.dataset.aid); ev.dataTransfer.effectAllowed = "move"; } });
   document.addEventListener("dragover", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-col"); if (c) { ev.preventDefault(); document.querySelectorAll(".ph-col.over").forEach((x) => x !== c && x.classList.remove("over")); c.classList.add("over"); } });
   document.addEventListener("dragend", () => document.querySelectorAll(".ph-col.over").forEach((x) => x.classList.remove("over")));
-  document.addEventListener("drop", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-col"); if (!c) return; ev.preventDefault(); c.classList.remove("over"); const aid = ev.dataTransfer.getData("text/plain"); if (aid) setPhase(aid, c.dataset.ph || ""); });
+  document.addEventListener("drop", (ev) => { const c = ev.target.closest && ev.target.closest(".ph-col"); if (!c) return; ev.preventDefault(); c.classList.remove("over"); const aid = ev.dataTransfer.getData("text/plain"); if (!aid) return; if (c.dataset.rn != null) setRenew(aid, c.dataset.rn); else setPhase(aid, c.dataset.ph || ""); });
   document.querySelectorAll(".cs-nav").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); go(a.dataset.v); }));
   window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (v !== S.view) go(v); });
 

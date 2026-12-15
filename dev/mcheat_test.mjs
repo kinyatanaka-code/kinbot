@@ -55,6 +55,17 @@ t("聞いた時期が「来月」なら2点、SF の時期が近いときは重�
   assert.equal(heatOf({ lead: { hearing: { when: "来月から動く" } }, now: NOW }).pts, 2);
   assert.equal(heatOf({ lead: { hearing: { when: "来月から" }, seg: { whenYm: "2027-01" } }, now: NOW }).pts, 3);
 });
+// 日程調整は MOCHICALL の URL と資料（doc-room）の予約画面の両方で検知する（2026-12-15）
+t("資料の予約画面を開いた（doc）だけでも日程調整の合図になる", () => {
+  const h = heatOf({ lead: {}, books: [{ src: "doc", opened_at: ago(1), open_n: 2 }], now: NOW });
+  assert.equal(h.why[0].k, "book"); assert.match(h.why[0].label, /資料から予約画面を開いている（2回/); assert.equal(h.pts, 4);
+});
+t("両方開いていたら両方と出す（点は同じ4点）", () => {
+  const h = heatOf({ lead: {}, books: [{ opened_at: ago(2), open_n: 1 }, { src: "doc", opened_at: ago(1), open_n: 1 }], now: NOW });
+  assert.match(h.why[0].label, /日程調整の URL と資料の予約画面の両方/); assert.equal(h.pts, 4);
+});
+t("資料で予約まで済んだものは合図にしない", () => assert.equal(heatOf({ lead: {}, books: [{ src: "doc", opened_at: ago(1), booked_at: ago(0) }], now: NOW }).why.length, 0));
+t("15日前の予約画面は数えない", () => assert.equal(heatOf({ lead: {}, books: [{ src: "doc", opened_at: ago(15) }], now: NOW }).why.length, 0));
 // 重さ：今日のミックス（mctodaymix.js）は Bales のリードまとめて heatOf を回すので、リード3万件で測る
 const { perf, rowsOf, SCALE } = await import("./mcperf.mjs");
 const many = rowsOf(SCALE.leads || 30000, (i) => ({ hot: i % 4, apo_p: (i % 20) / 100, seg: { whenYm: i % 3 ? "2027-01" : "", source: i % 5 ? "" : "HP問い合わせ" }, xd: { intent: i % 7 ? "" : "窓が開いている" }, hearing: { when: i % 11 ? "" : "来月" } }));

@@ -390,7 +390,8 @@ export function registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, r
   // 顧客リスト（MOCHICA を使っている会社）も同じ見られる人・同じ SF の読み手なので、ここで一緒に登録する（2026-11-30 福井さん）
   registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, mochicaSet, isAdmin });
   // CS管理（顧客リストの会社に、担当・フェーズ・タスク・要望を重ねる）も、見られる人が同じなのでここで登録する（2026-12-10 福井さん）
-  registerMcCs(app, { mochicaSet, isAdmin });
+  //   架電（2026-12-14）は SF のオンボーディングを読み書きするので、SF の読み手も渡す
+  registerMcCs(app, { mochicaSet, isAdmin, sfQueryAll, sfOperator, sfActor });
   const deps = { sfQueryAll, readSheet, sfInfo, roster: MCDASH_ROSTER };
   const zoomCache = {};
   const allowed = async (req) => !!req.user && (isAdmin(req) || (await mochicaSet().catch(() => new Set())).has(String(req.user).toLowerCase()));

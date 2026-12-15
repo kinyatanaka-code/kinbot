@@ -99,25 +99,33 @@ t("MOCHICA の書き出し：見出しが1行目でも、更新前プランを�
   assert.equal(csvRows(["会社名"], [["株式会社B"]]).rows[0].name, "株式会社B");
 });
 
-t("手で外す・足す（CSV を取り込み直しても効く・SF で有効な会社を外すと④に印・CSV が無くても足した会社で一覧になる）", () => {
+t("手で外す（CSV を取り込み直しても効く・SF で有効な会社を外すと④に印）・手で足した印は効かせない（2026-12-14 CSV の企業だけ）", () => {
   const csv = { id: 3, rows: [{ name: "株式会社ネオキャリア", sfid: "" }, { name: "（株）ネオキャリア", sfid: "" }, { name: "株式会社A", sfid: "" }] };
   const del = { id: 1, op: "del", keys: custKeys({ sfid: "001000000000009AAA", names: ["株式会社ネオキャリア"] }), name: "株式会社ネオキャリア", sfid: "001000000000009" };
   const add = { id: 2, op: "add", keys: custKeys({ sfid: "https://x.my.salesforce.com/lightning/r/Account/001000000000008AAA/view", names: ["株式会社C"] }), name: "株式会社C", sfid: "001000000000008" };
   assert.ok(del.keys.includes("001000000000009")); assert.ok(add.keys.includes("001000000000008"));
   const eff = applyEdits(csv, [del, add]);
-  assert.deepEqual(eff.rows.map((r) => r.name), ["株式会社A", "株式会社C"]);   // ネオキャリアは2行とも外れる
+  assert.deepEqual(eff.rows.map((r) => r.name), ["株式会社A"]);   // ネオキャリアは2行とも外れる。足した C は入らない
   assert.equal(eff.removedN, 2); assert.equal(eff.rawN, 3);
   assert.equal(applyEdits(csv, []), csv);
+  assert.equal(applyEdits(csv, [add]), csv);   // 足した印だけなら CSV のまま
   const data = { rows: [{ id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000008AAA", name: "シー", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true }] };
   const out = mergeCsv(data, eff);
   const by = Object.fromEntries(out.rows.map((r) => [r.name, r]));
   assert.equal(by["株式会社ネオキャリア"].bucket, "nocsv"); assert.equal(by["株式会社ネオキャリア"].removed, true);
-  assert.equal(by["シー"].inCsv, true);   // 足した会社は SF の取引先ID で当たる
+  assert.equal(by["シー"].inCsv, false);
   assert.equal(by["株式会社A"].bucket, "both");
-  assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.added.length, 1); assert.equal(out.csv.removedN, 2);
-  const only = applyEdits(null, [add]);
-  assert.equal(only.id, 0); assert.equal(only.rows.length, 1);
-  assert.equal(applyEdits(null, [del]), null);
+  assert.equal(out.csv.removed.length, 1); assert.equal(out.csv.added.length, 0); assert.equal(out.csv.removedN, 2);
+});
+
+t("CSV が無いとき：顧客リスト＝SF で有効な会社−手で外した会社（2026-12-14 夜「CSV は必須にしなくていい」）。足した印は効かない", () => {
+  const data = { rows: [{ id: "001000000000009AAA", name: "株式会社ネオキャリア", active: true }, { id: "001000000000001AAA", name: "株式会社A", active: true }, { id: "001000000000002AAA", name: "解約した会社", active: false }] };
+  const del = { id: 1, op: "del", keys: custKeys({ sfid: "001000000000009AAA", names: ["株式会社ネオキャリア"] }), name: "株式会社ネオキャリア", sfid: "001000000000009" };
+  const add = { id: 2, op: "add", keys: custKeys({ names: ["SF に無い会社"] }), name: "SF に無い会社", sfid: "" };
+  const out = mergeCsv(data, applyEdits(null, [del, add]));
+  assert.equal(out.csv.noCsv, true); assert.equal(out.csv.sfBase, true);
+  assert.deepEqual(out.rows.filter((r) => r.inCsv).map((r) => r.name), ["株式会社A"]);
+  assert.equal(out.rows.find((r) => r.name === "株式会社ネオキャリア").removed, true);
 });
 
 console.log(`${n}件 ok`);

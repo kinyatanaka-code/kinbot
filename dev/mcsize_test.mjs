@@ -46,6 +46,20 @@ assert.equal(zero.blocked, false);
 const mn = await researchSize({ company: "ルノン株式会社", have: {} }, { gbiz: null, mynaviNow: false, site: async () => null, read: async () => { throw new Error("読まない"); },
   search: async () => [{ url: "https://job.mynavi.jp/27/pc/search/corp38445/outline.html", title: "ルノン(株)の会社概要", desc: "従業員: 130名" }] });
 assert.equal(mn.mynaviId, "38445"); assert.equal(mn.emp.n, 130);
+// 2026-12-14 検索を使わない調べ（検索の休み中・昼）：検索は聞かず、足りない値は wait（見つからないとは決めない）
+let asked = 0;
+const ns = await researchSize({ company: "株式会社テスト", have: {} }, { search: async () => { asked++; return []; }, gbiz: async () => ({ employee_number: "231", corporate_number: "1" }), mynaviNow: false, site: async () => null, noSearch: true });
+assert.equal(asked, 0); assert.equal(ns.emp.n, 231); assert.equal(ns.wait, true); assert.ok(ns.tried.includes("検索に止められた（あとで調べ直す）"));
+const ns0 = await researchSize({ company: "株式会社テスト", have: {} }, { gbiz: null, mynaviNow: false, site: async () => null, noSearch: true });
+assert.equal(ns0.emp, null); assert.equal(ns0.wait, true); assert.equal(ns0.blocked, false);
+// 公式サイトが分かっていれば検索より先に読み、従業員数が取れたら従業員数の検索はしない
+const qs = [];
+const sf = await researchSize({ company: "株式会社テスト", site: "https://test.example.jp", have: { hires: { n: -1 } } }, { search: async (q) => { qs.push(q); return []; }, gbiz: null, mynaviNow: false,
+  site: async () => ({ n: 320, src: "公式サイト（会社概要）", url: "https://test.example.jp/company/" }) });
+assert.equal(sf.emp.n, 320); assert.equal(qs.filter((q) => /従業員数/.test(q)).length, 0); assert.equal(sf.wait, false);
+// マイナビの企業ページが分かっている会社は、検索なしでも待たない（別の列で読む）
+const nm = await researchSize({ company: "株式会社テスト", mynaviUrl: "https://job.mynavi.jp/27/pc/search/corp38445/outline.html", have: { emp: { n: -1 } } }, { gbiz: null, mynaviNow: false, site: async () => null, noSearch: true });
+assert.equal(nm.mynaviId, "38445"); assert.equal(nm.wait, false);
 console.log("OK 読み取り");
 // 重さ：読むページは最大 800KB。1ページの読み取り（3つの式）でサーバーを 50ms 以上止めない
 const big = "会社概要 事業内容 ".repeat(50000) + " 従業員 844名 過去3年間の新卒採用者数（男女別） 2026年 13 名 9 名 22 名 採用予定人数 10名";

@@ -20,8 +20,26 @@ await t("1a 従業員数の読み方（幅は下の数・上だけ分かる書�
   assert.deepEqual(empRead("100〜299人"), { lo: 100 });
   assert.deepEqual(empRead("1,200名"), { lo: 1200 });
   assert.deepEqual(empRead("～99人"), { hi: 99 });
-  assert.deepEqual(empRead("50人未満"), { lo: 50 });   // 頭の数を下の数として読む（100 未満なので外れる）
+  assert.deepEqual(empRead("50人未満"), { hi: 50 });   // 上だけ分かる書き方（2026-12-14 から empParse と同じ読み方）
   assert.equal(empRead("不明"), null); assert.equal(empRead("-"), null); assert.equal(empRead(""), null); assert.equal(empRead(null), null);
+});
+await t("1a2 読み違いを証拠にしない（2026-12-14 重永さんの「従業員不足」8件）", () => {
+  assert.deepEqual(empRead("2020年設立・従業員50名"), { lo: 50 });   // 前は頭の 2020 を人数にしていた
+  assert.equal(empRead("5020244"), null);                           // 数がつながった値（50名（2024年4月現在））は人数ではない
+  assert.equal(empRead("1985"), null);                              // 単位の無い年に見える数は分からない
+  assert.equal(empRead("3,000円"), null);
+  assert.deepEqual(empRead("約30名"), { lo: 30 });
+  const g = { st: "有", media: [{ name: "マイナビ" }] };
+  assert.equal(mustJudge({ ng: g, emp_b: "2020年設立・従業員50名" }, ALL, NOW).ok, false);
+  assert.equal(mustJudge({ ng: g, emp_s: 5020244 }, ALL, NOW).ok, false);
+});
+await t("1a3 出どころが食い違えば小さい方で外す（行は300名・夜の調べは45名）", () => {
+  const g = { st: "有", media: [{ name: "マイナビ" }] };
+  const v = mustJudge({ ng: g, emp_b: "300", emp_s: 45, emp_src: "SF" }, ALL, NOW);
+  assert.equal(v.ok, false); assert.equal(v.ev.emp.n, 45); assert.deepEqual(v.flags, ["evEmp"]);
+  assert.equal(mustJudge({ ng: g, emp_b: "～99人", emp_r: "150名" }, ALL, NOW).ok, false);
+  assert.equal(mustJudge({ ng: g, emp_b: "～300人", emp_r: "150名" }, ALL, NOW).ok, true);   // 上だけ300は小さいとは言えない
+  assert.equal(mustJudge({ ng: g, emp_b: "", emp_s: 120, emp_r: "100〜299人" }, ALL, NOW).ok, true);
 });
 await t("1b 証拠がそろった会社は通る（媒体の URL・従業員数の出どころ）", () => {
   const v = mustJudge({ ng: { st: "有", media: [{ id: "mynavi", name: "マイナビ2027", url: "https://job.mynavi.jp/27/pc/search/corp1/outline.html" }] }, emp_b: "120", lsrc: "bales" }, ALL, NOW);

@@ -153,7 +153,7 @@ function mcExportRows(rows) {
     const status = g("status", 20);
     if (status && status !== "有効") { skipped++; continue; }
     out.push({ name, sfid: "", owner: "", industry: "", pref: "", since: csvDate(g("signed", 40)) || csvDate(g("made", 40)), renew: "", status,
-      mcid: g("mcid", 12), coid: g("coid", 12), account: g("account", 120), plan: g("plan", 40), pay: g("pay", 20), end: csvDate(g("end", 40)).slice(0, 7) });
+      mcid: g("mcid", 12), coid: g("coid", 12), account: g("account", 120), plan: g("plan", 40), pay: g("pay", 20), start: csvDate(g("start", 40)).slice(0, 7), end: csvDate(g("end", 40)).slice(0, 7) });
     if (out.length >= CSV_MAX) break;
   }
   return { map, labels, rows: out, skipped, kind: "mochica" };
@@ -188,7 +188,10 @@ const csvTable = () => {
     .then(() => pool).catch((e) => { _csvTable = null; throw e; });
   return _csvTable;
 };
-const csvMem = { loaded: false, data: null };
+const csvMem = { loaded: false, data: null, prev: null };
+// 顧客リストの中身（CSV・手の直し）が変わった回数。CS管理の一覧の控えが、変わったことにすぐ気づけるように（2026-12-14 CSV を入れても1分は空のままに見えた）
+let custVerN = 0;
+export const custVer = () => custVerN;
 
 // ── 顧客リストに1社ずつ足す・外す（2026-12-10 福井さん「削除追加できるようにして」）
 //   CSV とは別の表に残す：CSV を取り込み直しても、手で外した会社（社内の試験用アカウントなど）と手で足した会社がそのまま効くように。
@@ -215,25 +218,34 @@ async function editsNow() {
 const sfIdIn = (v) => { const m = String(v || "").match(/001[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?/); return m ? m[0].slice(0, 15) : ""; };
 export const custKeys = ({ sfid, names }) => [...new Set([sfIdIn(sfid), ...(names || []).map((n) => nameKey(n))].filter(Boolean))];
 
-// 取り込んだ CSV に、手で外した・足した会社を重ねる。CSV も手で足した会社も無ければ null（SF だけの一覧に戻る）
+// 取り込んだ CSV に、手で外した・足した会社を重ねる。
+//   CSV が無いとき（2026-12-14 福井さん「CSV が無いときも外せるように」）は、顧客リスト＝SF で有効な会社＋手で足した−手で外した。
+//   前は CSV が無いと手で外した印が効かず、表にも「外す」が出なかった。SF の会社はここでは持っていないので、
+//   印（sfBase）だけ立てて、mergeCsv で SF の有効な会社を元にする
+//   2026-12-14（夕）福井さん「ユーザー CSV の企業を正しいユーザーとして、それ以外の企業は顧客リストに入れないで」「手で足すのもやめる」：
+//   CSV があるときの顧客リスト＝CSV の会社−手で外した会社だけ。手で足した印（op:add）は DB に残すが、もう効かせない。
+//   2026-12-14（夜）福井さん「CSV は必須にしなくていい」：CSV が無いときは空にせず、SF で有効な会社−手で外した会社を出す
+//   （印 sfBase を立て、mergeCsv で SF の有効な会社を元にする。noCsv は「CSV が入っていない」と画面で知らせるための印）
 export function applyEdits(csv, edits) {
-  if (!edits || !edits.length) return csv;
-  const del = edits.filter((e) => e.op === "del"), add = edits.filter((e) => e.op === "add");
+  const del = (edits || []).filter((e) => e.op === "del");
   const delKeys = new Set(del.flatMap((e) => e.keys));
-  if (!csv && !add.length) return null;
-  const base = csv ? csv.rows : [];
+  if (!csv) return { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null, sfBase: true, noCsv: true, rows: [], delKeys, removedN: 0, rawN: 0,
+    added: [], removed: del.map(editOut) };
+  if (!del.length) return csv;
+  const base = csv.rows;
   const rows = base.filter((c) => !((c.sfid && delKeys.has(c.sfid)) || delKeys.has(nameKey(c.name))));
-  const removedN = base.length - rows.length;
-  for (const e of add) rows.push({ name: e.name, sfid: e.sfid, owner: "", industry: "", pref: "", since: "", renew: "", status: "", added: { id: e.id, by: e.by, at: e.at } });
-  return { ...(csv || { id: 0, at: null, by: "", file: "", cols: {}, look: null, lookAt: null }), rows, delKeys, removedN, rawN: base.length,
-    added: add.map((e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at })),
-    removed: del.map((e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at })) };
+  return { ...csv, rows, delKeys, removedN: base.length - rows.length, rawN: base.length, added: [], removed: del.map(editOut) };
 }
+const editOut = (e) => ({ id: e.id, name: e.name, sfid: e.sfid, by: e.by, at: e.at });
 // 返すたびに作り直すと、顧客一覧の控え（同じものなら作り直さない）が毎回外れるので、CSV と手の直しが同じあいだは同じものを返す
-const effMem = { raw: undefined, edits: undefined, data: null };
+const effMem = { raw: undefined, edits: undefined, prev: undefined, data: null };
 async function csvLatest() {
   const [raw, edits] = await Promise.all([csvRaw(), editsNow()]);
-  if (effMem.raw !== raw || effMem.edits !== edits) Object.assign(effMem, { raw, edits, data: applyEdits(raw, edits) });
+  if (effMem.raw !== raw || effMem.edits !== edits || effMem.prev !== csvMem.prev) {
+    const data = applyEdits(raw, edits);
+    if (data && data.noCsv) data.prev = csvMem.prev;   // noCsv のときは applyEdits が新しく作ったものなので、書き足してよい
+    Object.assign(effMem, { raw, edits, prev: csvMem.prev, data });
+  }
   return effMem.data;
 }
 
@@ -245,6 +257,15 @@ async function csvRaw() {
   // rows が空の行は「CSV を使うのをやめた」印
   csvMem.data = r && Array.isArray(r.rows) && r.rows.length ? { id: r.id, at: r.at, by: r.by_user || "", file: r.file || "", cols: r.cols || {}, rows: r.rows,
     look: r.look && typeof r.look === "object" ? r.look : null, lookAt: r.look_at || null } : null;
+  // いまの CSV が無い（取り込んでいない・「やめる」を押した）とき、前に取り込んだ CSV が DB に残っていれば知らせる（2026-12-14 福井さん「本番で確認できない」）。
+  //   顧客リストを CSV の企業だけにしてから、CSV が無いと顧客リストも CS管理も空になる。空の理由と、1回押せば戻せる道を画面に出すため
+  csvMem.prev = null;
+  if (!csvMem.data) {
+    const pv = (await pool.query(`SELECT id, at, by_user, file, jsonb_array_length(rows)::int AS n,
+        (SELECT count(*)::int FROM jsonb_array_elements(rows) e WHERE coalesce(e->>'end','') <> '') AS ends
+      FROM mc_cust_csv WHERE jsonb_typeof(rows) = 'array' AND jsonb_array_length(rows) > 0 ORDER BY id DESC LIMIT 1`)).rows[0];
+    if (pv) csvMem.prev = { id: pv.id, at: pv.at, by: pv.by_user || "", file: pv.file || "", n: pv.n, ends: pv.ends };
+  }
   csvMem.loaded = true;
   if (csvMem.data) await warmNameKeys(csvMem.data.rows.map((c) => c.name));
   return csvMem.data;
@@ -274,6 +295,14 @@ const JA = new Intl.Collator("ja");
 // SF の一覧に CSV を重ねる。SF の取引先 ID → 会社名の順で当てる。SF に無い会社は src:"csv" の行で足す
 export function mergeCsv(data, csv) {
   if (!csv) return { ...data, csv: null };
+  // CSV が無いときは、SF で有効な会社（手で外した会社を除く）を顧客リストの元にする（applyEdits の sfBase）
+  const sfBase = !!csv.sfBase;
+  if (sfBase) {
+    const dk = csv.delKeys || new Set();
+    const base = data.rows.filter((r) => r.active).map((r) => ({ name: r.name, sfid: id15(r.id), owner: "", industry: "", pref: "", since: "", renew: "", status: "" }));
+    const kept = base.filter((c) => !(dk.has(c.sfid) || dk.has(nameKey(c.name))));
+    csv = { ...csv, rows: kept.concat(csv.rows), rawN: base.length, removedN: base.length - kept.length };
+  }
   const rows = data.rows.map((r) => ({ ...r, inCsv: false, csvRow: null }));
   const byId = new Map(rows.map((r) => [id15(r.id), r]));
   const byName = new Map(); for (const r of rows) { const k = nameKey(r.name); if (k && !byName.has(k)) byName.set(k, r); }
@@ -301,8 +330,8 @@ export function mergeCsv(data, csv) {
     // 手で外した会社には印（SF で有効でも、外したと分かるように）
     if (delKeys && !r.inCsv && (delKeys.has(id15(r.id)) || delKeys.has(nameKey(r.name)))) r.removed = true;
   }
-  return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null,
-    rawN: csv.rawN ?? csv.rows.length, removedN: csv.removedN || 0, added: csv.added || [], removed: csv.removed || [] } };
+  return { ...data, rows: all, csv: { id: csv.id, at: csv.at, by: csv.by, file: csv.file, sfBase, n: csv.rows.length, matched, only: only.length, dup, buckets, looks, lookAt: csv.lookAt || null,
+    rawN: csv.rawN ?? csv.rows.length, removedN: csv.removedN || 0, added: csv.added || [], removed: csv.removed || [], noCsv: !!csv.noCsv, prev: csv.prev || null } };
 }
 
 // ── CSV にだけある会社を、SF の取引先（状態が「ユーザー」以外も）とリード（コンバートしていないもの）から探す
@@ -379,6 +408,10 @@ export async function lookupSf(sfQueryAll, owner, onlyRows) {
   return { look, n: targets.length, more: Math.max(0, onlyRows.length - targets.length), failed };
 }
 
+// CS管理の「ユーザー」（アカウント一覧）用：CSV の行をアカウントごとのまま返す（顧客リストは同じ会社を1社にまとめるので、2つ目以降のアカウントが見えなくなるため）。
+//   手で外した会社の行は除く。CSV が無ければ空
+export async function custCsvAccounts() { const c = await csvLatest(); return c && !c.noCsv ? c.rows : []; }
+
 let custLoader = null;
 //   顧客リスト（SF＋CSV を重ねたもの）。顧客リストの画面がまだ用意されていない（registerMcCust の前）ときは null
 export async function custData(req) { return custLoader ? custLoader(req) : null; }
@@ -453,6 +486,17 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       const t = csvTable(); if (!t) return res.status(503).json({ error: "データベースにつながっていないので取り込めません。少し待ってからもう一度試してください。" });
       const b = req.body || {};
       const file = cell(b.file, 120);
+      // 前に取り込んだ CSV に戻す：いちばん新しい中身のある CSV を、新しい取り込みとして1行足す（前の行は消さない・「やめた」印も残る）
+      if (b.restore) {
+        if (await csvRaw()) return res.status(400).json({ error: "いまも CSV が使われています。画面を読み直してください。" });
+        const pool = await t;
+        const r = (await pool.query(`INSERT INTO mc_cust_csv (by_user, file, cols, rows, look, look_at)
+          SELECT $1, file, cols, rows, look, look_at FROM mc_cust_csv WHERE jsonb_typeof(rows) = 'array' AND jsonb_array_length(rows) > 0 ORDER BY id DESC LIMIT 1
+          RETURNING file, jsonb_array_length(rows)::int AS n`, [String(req.user).toLowerCase()])).rows[0];
+        if (!r) return res.status(404).json({ error: "前に取り込んだ CSV が残っていませんでした。「CSV を取り込む」で、MOCHICA の管理画面から書き出した企業一覧を入れてください。" });
+        csvMem.loaded = false; custVerN++;
+        return res.json({ ok: true, restored: true, n: r.n, file: r.file || "" });
+      }
       let parsed = { map: {}, rows: [] };
       if (!b.off) {
         if (!Array.isArray(b.head) || !Array.isArray(b.rows)) return res.status(400).json({ error: "CSV の中身が届きませんでした。ファイルを選び直してください。" });
@@ -464,7 +508,7 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       const pool = await t;
       await pool.query(`INSERT INTO mc_cust_csv (by_user, file, cols, rows) VALUES ($1, $2, $3, $4)`,
         [String(req.user).toLowerCase(), b.off ? "（CSV を使うのをやめた）" : file, JSON.stringify(parsed.map), JSON.stringify(parsed.rows)]);
-      csvMem.loaded = false;
+      csvMem.loaded = false; custVerN++;
       // 見出しの無い MOCHICA の書き出しは、1行目が会社なので列の場所の名前を返す
       const cols = parsed.labels ? { ...parsed.labels } : Object.fromEntries(Object.entries(parsed.map).map(([k, i]) => [k, cell(b.head[i], 60)]));
       const edits = await editsNow().catch(() => []);
@@ -511,7 +555,10 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
       if (b.op === "undo") {
         const id = Number(b.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "取り消す直しが分かりませんでした。画面を開き直してください。" });
         await turnOff([id]);
-      } else if (b.op === "add" || b.op === "del") {
+      } else if (b.op === "add") {
+        // 顧客リストは CSV の会社だけ（2026-12-14 福井さん「手で足すのもやめる」）。足したいときは MOCHICA の管理画面の書き出しを取り込み直す
+        return res.status(400).json({ error: "顧客リストは MOCHICA の利用企業一覧（CSV）の会社だけです。足したい会社は、MOCHICA の管理画面で企業一覧を書き出して「CSV を取り込む」から入れ直してください。" });
+      } else if (b.op === "del") {
         const sfid = sfIdIn(b.sfid);
         let name = cell(b.name, 120);
         // ID だけ入れたときは、SF の一覧（控え）から会社名を引く
@@ -527,12 +574,14 @@ export function registerMcCust(app, { sfQueryAll, sfOperator, sfActor, sfInfo, m
         // 手で足しただけの会社（CSV に無い）を外すときは、足した印を取り消すだけにする（外した印を残すと、戻しても一覧に出てこないため）
         if (b.op === "del" && hitE.some((e) => e.op === "add")) {
           const raw = await csvRaw().catch(() => null);
-          const inCsv = !!raw && raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)));
-          if (!inCsv) { editMem.loaded = false; return res.json({ ok: true }); }
+          //   CSV が無いときの元は SF で有効な会社なので、そこに入っている会社なら外した印も残す
+          const inBase = raw ? raw.rows.some((c) => (c.sfid && ks.has(c.sfid)) || ks.has(nameKey(c.name)))
+            : !!(cache.data && cache.data.rows.some((r) => r.active && (ks.has(id15(r.id)) || ks.has(nameKey(r.name)))));
+          if (!inBase) { editMem.loaded = false; custVerN++; return res.json({ ok: true }); }
         }
         await pool.query(`INSERT INTO mc_cust_edit (by_user, op, keys, name, sfid) VALUES ($1, $2, $3, $4, $5)`, [who, b.op, JSON.stringify(keys), name || names[0] || "", sfid]);
       } else return res.status(400).json({ error: "直し方が分かりませんでした（足す・外す・戻すのどれか）。" });
-      editMem.loaded = false;
+      editMem.loaded = false; custVerN++;
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: "顧客リストを直せませんでした：" + String(e.message || e).slice(0, 200) }); }
   });

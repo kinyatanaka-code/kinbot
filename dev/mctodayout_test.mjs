@@ -102,15 +102,20 @@ const { todayOutWhy } = await import(pathToFileURL(path.join(ROOT, "server", "mc
 const DAY = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" }), NOW = Date.now(), ago = (d) => new Date(NOW - d * 86400e3), day0 = Date.parse(`${DAY}T00:00:00+09:00`);
 await t("決まり：90日以内の担当者のお断り・30日以内の受付での断りは入れない。過ぎたら入れる。あとで前向きに話せていれば入れる（受付は 2026-12-09 に90日→30日）", () => {
   assert.equal(todayOutWhy({}, { rej: ago(10) }, DAY, NOW), "reject");
-  assert.equal(todayOutWhy({}, { blk: ago(29) }, DAY, NOW), "gate");
-  assert.equal(todayOutWhy({}, { blk: ago(31) }, DAY, NOW), "", "受付ブロックから30日たったら入れる（30日後の掛け直しと同じ間）");
+  //   2026-12-14 福井さん「受付ブロックも90日にそろえる」：受付での断りも90日（受付ブロックの掛け直しの間 BLOCK.days＝RECENT_DAYS）
+  assert.equal(todayOutWhy({}, { blk: ago(89) }, DAY, NOW), "gate");
+  assert.equal(todayOutWhy({}, { blk: ago(91) }, DAY, NOW), "", "受付ブロックから90日たったら入れる（90日後の掛け直しと同じ間）");
   assert.equal(todayOutWhy({}, { rej: ago(91) }, DAY, NOW), "");
-  assert.equal(todayOutWhy({}, { rej: ago(30), pos: ago(5) }, DAY, NOW), "");
+  //   2026-12-14：前向きに話せた記録（5日前）も「最後にかけた日」に入るので、お断りでは外さないが直近90日の recent で外す
+  assert.equal(todayOutWhy({}, { rej: ago(30), pos: ago(5) }, DAY, NOW), "recent");
+  assert.equal(todayOutWhy({}, { rej: ago(95), pos: ago(91) }, DAY, NOW), "");
   assert.equal(todayOutWhy({}, { blk: ago(40), rej: ago(10) }, DAY, NOW), "reject", "新しいほうの断りを理由にする");
   assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 10 * 86400e3 }, null, DAY, NOW), "gate", "BALES の受付ブロック");
   assert.equal(todayOutWhy({ cr: "受付NG", lc: NOW - 10 * 86400e3 }, null, DAY, NOW), "gate", "BALES の受付NG も同じ");
-  assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 31 * 86400e3 }, null, DAY, NOW), "");
-  assert.equal(todayOutWhy({ cr: "不在" , lc: NOW - 20 * 86400e3 }, null, DAY, NOW), "");
+  //   2026-12-14 福井さん「90日にそろえる」：BALES の受付ブロックも90日は gate
+  assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 31 * 86400e3 }, null, DAY, NOW), "gate");
+  assert.equal(todayOutWhy({ cr: "受付ブロック", lc: NOW - 91 * 86400e3 }, null, DAY, NOW), "");
+  assert.equal(todayOutWhy({ cr: "不在" , lc: NOW - 100 * 86400e3 }, null, DAY, NOW), "");
 });
 await t("決まり：MOCHICALL で終わりにした会社（アポ・番号違い・90日より前のお断りなど）は fin で入れない。お断り・受付ブロックは reject・gate を先に見る（2026-12-09）", () => {
   assert.equal(todayOutWhy({}, { fin: true }, DAY, NOW), "fin");
@@ -118,10 +123,10 @@ await t("決まり：MOCHICALL で終わりにした会社（アポ・番号違�
   assert.equal(todayOutWhy({}, { fin: true, rej: ago(100) }, DAY, NOW), "fin", "90日より前のお断りで終わった会社も入れない");
   assert.equal(todayOutWhy({}, { fin: false }, DAY, NOW), "");
 });
-await t("決まり：直近14日（今日より前）に、商談も含めた活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社は入れない（2026-12-09）", () => {
+await t("決まり：直近90日（今日より前。2026-12-14 に14日→90日）に、商談も含めた活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社は入れない（2026-12-09）", () => {
   assert.equal(todayOutWhy({ la: day0 - 3600e3 }, null, DAY, NOW), "recent", "昨日の最終活動");
-  assert.equal(todayOutWhy({ la: day0 - 14 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど14日前の0時は入る");
-  assert.equal(todayOutWhy({ la: day0 - 14 * 86400e3 - 1 }, null, DAY, NOW), "", "14日より前は入れる");
+  assert.equal(todayOutWhy({ la: day0 - 90 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど90日前の0時は入る（2026-12-14 14日→90日）");
+  assert.equal(todayOutWhy({ la: day0 - 90 * 86400e3 - 1 }, null, DAY, NOW), "", "90日より前は入れる");
   assert.equal(todayOutWhy({ lc: day0 - 2 * 86400e3 }, null, DAY, NOW), "recent", "BALES の最終架電");
   assert.equal(todayOutWhy({}, { last_at: ago(0.0001 + (NOW - day0) / 86400e3 + 1) }, DAY, NOW), "recent", "MOCHICALL の最終架電（昨日）");
   assert.equal(todayOutWhy({ la: day0 + 60e3 }, null, DAY, NOW), "", "今日の活動は数えない（今日かけた会社は done が見る）");
@@ -142,7 +147,7 @@ await t("決まり：次にかける日が明日以降なら入れない。今�
   assert.equal(todayOutWhy({}, { next_at: new Date(day0 + 86400e3 - 60e3) }, DAY, NOW), "", "今日の23:59は入れる");
   assert.equal(todayOutWhy({}, { next_at: ago(3) }, DAY, NOW), "");
   assert.equal(todayOutWhy({ nd: "2999-01-01" }, null, DAY, NOW), "later", "BALES の次回アクション日が先");
-  assert.equal(todayOutWhy({ nd: "2999-01-01" }, { last_at: ago(20) }, DAY, NOW), "", "MOCHICALL でかけたあとは BALES の予定日で外さない");
+  assert.equal(todayOutWhy({ nd: "2999-01-01" }, { last_at: ago(100) }, DAY, NOW), "", "MOCHICALL でかけたあとは BALES の予定日で外さない（100日前＝直近90日の外）");
   assert.equal(todayOutWhy({ nd: DAY }, null, DAY, NOW), "");
   assert.equal(todayOutWhy({}, { whold: true }, DAY, NOW), "when");
   assert.equal(todayOutWhy({}, null, DAY, NOW), "");
@@ -186,11 +191,15 @@ await t("MOCHICALL の記録で外れる：お断り（10日前）・受付ブ�
   await rebuild();
   const { keys, info } = await todayKeys();
   for (const k of ["m001", "m002", "m005", "m006", "m007", "m008", "m009"]) assert.ok(!keys.has(k), `${k} は入らない`);
-  for (const k of ["m003", "m004", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
-  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 2, later: 2, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 }); assert.equal(keys.size, 100);
+  for (const k of ["m003", "m010"]) assert.ok(keys.has(k), `${k} は入る`);
+  //   m004：30日前にお断り→20日前に営業フォロー。前向きに話せたのでお断りでは外さないが、直近90日にかけているので recent（2026-12-14 14日→90日）
+  assert.ok(!keys.has("m004"), "m004 は直近90日にかけたので入らない");
+  //   m007（BALES で10日前に受付ブロック）は、流れを数えたあとはかけるリストの条件外（最近かけた90日）で手持ちに入らないので、ここには数えない（2026-12-14）
+  assert.deepEqual(info.today_out, { n: 6, reject: 1, gate: 1, later: 2, when: 1, recent: 1, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 }, JSON.stringify(info.today_out)); assert.equal(keys.size, 100);
   assert.equal(info.today_wait, 1, "m006 は today_out ではなく today_wait に数える");
   // 手持ち・担当は変えない（消さない）
-  assert.equal(info.hold, 110);
+  //   手持ち（hold）はかけるリストの会社だけなので、条件外の m007 を除いた109件。担当は110件のまま（下の数）
+  assert.equal(info.hold, 109);
   assert.equal(+(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND assign_name=$2`, [LK, OWN])).rows[0].count, 110);
   // 「かける」からも今日の印が外れる
   await call(MORI, "GET", "/api/mccall/queue");
@@ -202,12 +211,12 @@ await t("戻る：お断りから90日を過ぎる・掛け直しの日が来る
   await rebuild();
   const { keys, info } = await todayKeys();
   assert.ok(keys.has("m001") && keys.has("m005")); assert.ok(!keys.has("m002"));
-  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 });
+  assert.deepEqual(info.today_out, { n: 4, reject: 0, gate: 1, later: 1, when: 1, recent: 1, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 }, JSON.stringify(info.today_out));
 });
 await t("管理者は外れる件数を数えられる（下見）。インターン生は見られない", async () => {
   const j = await call(A, "GET", "/api/mccall/today-out");
   const m = j.members.find((x) => x.name === OWN); assert.ok(m, JSON.stringify(j).slice(0, 300));
-  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 2, later: 1, when: 1, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 }); assert.equal(j.total.gate, 2); assert.equal(j.days, 90);
+  assert.deepEqual(m.out, { n: 4, reject: 0, gate: 1, later: 1, when: 1, recent: 1, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 }, JSON.stringify(m.out)); assert.equal(j.total.gate, 1); assert.equal(j.days, 90);
   assert.equal((await raw(MORI, "GET", "/api/mccall/today-out")).status, 403);
 });
 
@@ -230,18 +239,18 @@ await t("「かける」が出さない会社（お客さまの引用・リサ�
   assert.ok(left >= 100 - 7, `かけられる会社が100件近く入っている：${left}`);
 });
 
-await t("直近14日に活動（商談など）がある会社は、作り直した今日の分に入らない。20日前の活動・活動なしは入る（2026-12-09）", async () => {
+await t("直近90日に活動（商談など）がある会社は、作り直した今日の分に入らない。100日前の活動・活動なしは入る（2026-12-09・12-14 に14日→90日）", async () => {
   const before = (await todayKeys()).keys;
   assert.ok(["m030", "m031", "m032", "m033"].every((k) => before.has(k)), "前の今日の分には入っている");
   const setData = (k, o) => q(`UPDATE mochica_bales_rows SET data = data || $3::jsonb WHERE list_key = $1 AND row_key = $2`, [LK, k, JSON.stringify(o)]);
   await setData("m030", { lastActivityAt: ago(1).toISOString(), lastActivityTypeText: "商談" });   // 商談（BALES の最終活動）
   await setData("m031", { lastCalledAt: ago(3).toISOString() });                                  // BALES の最終架電
   await q(`UPDATE mc_call_leads SET last_at = $2, next_at = NULL WHERE src_key = $1`, [sk("m032"), ago(2)]);   // MOCHICALL の最終架電
-  await setData("m033", { lastActivityAt: ago(20).toISOString() });                               // 20日前は入る
+  await setData("m033", { lastActivityAt: ago(100).toISOString() });                              // 100日前は入る
   await rebuild();
   const { keys, info } = await todayKeys();
   for (const k of ["m030", "m031", "m032"]) assert.ok(!keys.has(k), `${k} は直近の活動があるので入らない`);
-  assert.ok(keys.has("m033"), "20日前の活動は入る");
+  assert.ok(keys.has("m033"), "100日前の活動は入る");
   assert.ok(info.today_out.recent >= 3, JSON.stringify(info.today_out));
 });
 
@@ -285,7 +294,7 @@ await t("SF のリードの前回の結果がアポ獲得（コンバート前�
   setSfPrevApoForTest([]);
 });
 
-await t("受付ブロックで終わりにした会社を一度だけ戻す：30日たっていなければ30日後に掛け直し・たっていればふつうの会社に。終わった会社は今日の分の枠を取らない（2026-12-09）", async () => {
+await t("受付ブロックで終わりにした会社を一度だけ戻す：90日（2026-12-14 に30日→90日）たっていなければ90日後に掛け直し・たっていればふつうの会社に。終わった会社は今日の分の枠を取らない（2026-12-09）", async () => {
   const { reviveBlocked } = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
   const seen = (r, a) => JSON.stringify({ at: a.toISOString(), kind: "final", result: r });
   const set = (k, v) => q(`UPDATE mc_call_leads SET done = true, next_at = NULL, next_why = NULL, last_outcome = $2, last_at = $3, bales_seen = $4 WHERE src_key = $1`, [sk(k), v.o || null, v.at, v.bs || null]);
@@ -298,31 +307,55 @@ await t("受付ブロックで終わりにした会社を一度だけ戻す：30
   // 起動のときに済んだ印が付いているので、外してから（本番では初回の起動で1回だけ動く）
   await q(`DELETE FROM mc_lead_keys WHERE kind='_v' AND k='blk1'`);
   const r = await reviveBlocked();
-  assert.ok(r && r.revived === 3 && r.later === 1, JSON.stringify(r));
+  assert.ok(r && r.revived === 3 && r.later === 3, JSON.stringify(r));   // 2026-12-14 から間は90日：10日前・45日前・50日前のどれもまだ90日たっていない
   assert.equal(await reviveBlocked(), null, "2回目は何もしない");
   const L = Object.fromEntries((await q(`SELECT src_key, done, next_at, next_why FROM mc_call_leads WHERE src_key = ANY($1)`, [["m070", "m071", "m072", "m073", "m074", "m075"].map(sk)])).rows.map((x) => [x.src_key.split("|")[1], x]));
-  assert.equal(L.m070.done, false); const d70 = (new Date(L.m070.next_at) - ago(10)) / 86400e3; assert.ok(d70 >= 29.5 && d70 < 33, `30日後（時間帯を変えるので少し前後・土日なら次の平日） ${d70}`); assert.match(L.m070.next_why, /受付ブロック：30日後/);
-  assert.equal(L.m071.done, false); assert.equal(L.m071.next_at, null);
-  assert.equal(L.m073.done, false); assert.equal(L.m073.next_at, null);
+  assert.equal(L.m070.done, false); const d70 = (new Date(L.m070.next_at) - ago(10)) / 86400e3; assert.ok(d70 >= 89.5 && d70 < 93, `90日後（時間帯を変えるので少し前後・土日なら次の平日） ${d70}`); assert.match(L.m070.next_why, /受付ブロック：90日後/);
+  assert.equal(L.m071.done, false); assert.ok(L.m071.next_at, "45日前は90日後に掛け直し");
+  assert.equal(L.m073.done, false); assert.ok(L.m073.next_at, "50日前は90日後に掛け直し");
   for (const k of ["m072", "m074", "m075"]) assert.equal(L[k].done, true, `${k} は終わりのまま`);
   await rebuild();
   const { keys, info } = await todayKeys();
-  for (const k of ["m071", "m073"]) assert.ok(keys.has(k), `${k} は今日の分に戻る`);
-  for (const k of ["m070", "m072", "m074", "m075"]) assert.ok(!keys.has(k), `${k} は入らない`);
-  assert.ok(info.today_out.fin >= 3 && info.today_out.later >= 1, JSON.stringify(info.today_out));
+  for (const k of ["m070", "m071", "m072", "m073", "m074", "m075"]) assert.ok(!keys.has(k), `${k} は入らない（90日後の掛け直し待ち・終わり）`);
+  assert.ok(info.today_out.fin >= 3 && info.today_out.later >= 3, JSON.stringify(info.today_out));
 });
 
-await t("受付ブロックを記録すると、終わりにせず30日後に掛け直し。それまで「かける」にも今日の分にも出ない（2026-12-09）", async () => {
+await t("受付ブロックを記録すると、終わりにせず90日後（2026-12-14 に30日→90日）に掛け直し。それまで「かける」にも今日の分にも出ない（2026-12-09）", async () => {
   const meta = await call(MORI, "GET", "/api/mccall/meta");
   const it = (await call(MORI, "GET", "/api/mccall/queue")).items[0]; assert.ok(it, "かける会社がある");
   await call(MORI, "GET", `/api/mccall/leads/${it.id}?lock=1`);
   const r = await call(MORI, "POST", `/api/mccall/leads/${it.id}/log`, { reach: "gate", outcome: "blocked", reason: meta.gateReasons[0], sfPick: {} });
   assert.equal(r.done, false, "終わりにしない"); assert.ok(r.nextAt, "掛け直しが入る");
-  const dd = (new Date(r.nextAt) - Date.now()) / 86400e3; assert.ok(dd >= 29.5 && dd < 33, `30日後 ${dd}`);
+  const dd = (new Date(r.nextAt) - Date.now()) / 86400e3; assert.ok(dd >= 89.5 && dd < 93, `90日後 ${dd}`);
   const L = (await q(`SELECT done, next_why, src_key FROM mc_call_leads WHERE id=$1`, [it.id])).rows[0];
-  assert.equal(L.done, false); assert.match(L.next_why, /受付ブロック：30日後/);
-  assert.ok(!(await call(MORI, "GET", "/api/mccall/queue")).items.some((x) => x.id === it.id), "30日たつまで「かける」に出ない");
+  assert.equal(L.done, false); assert.match(L.next_why, /受付ブロック：90日後/);
+  assert.ok(!(await call(MORI, "GET", "/api/mccall/queue")).items.some((x) => x.id === it.id), "90日たつまで「かける」に出ない");
   //   今日の分からは翌日の作り直しで外れる（今日かけた会社は今日の分に残す決まり＝2026-12-07。外れる決まり gate・later は上の「決まり」の試験で見ている）
+});
+
+await t("同じ会社の別のリード（電話が違うので重複の印なし）で断られた会社は、今日の分に入らない。売れる形（pass）でも30日以内なら入れない（2026-12-15 熊平製作所）", async () => {
+  const { coKeyOk } = await import(pathToFileURL(path.join(ROOT, "server", "mctodayout.js")).href);
+  assert.equal(coKeyOk("株式会社熊平製作所"), coKeyOk("株式会社 熊平製作所")); assert.ok(coKeyOk("株式会社熊平製作所"));
+  assert.equal(coKeyOk("株式会社AB"), "", "3文字に満たない名前は使わない（同じ名前の別の会社をまちがえて外さない）");
+  await rebuild();
+  const before = (await todayKeys()).keys;
+  //   今日の分に入っている会社から、ほかの試験で触っていない2社を選ぶ
+  const [A1, A2] = [...before].filter((k) => /^m\d{3}$/.test(k) && +k.slice(1) >= 80).sort().slice(-2); assert.ok(A1 && A2, [...before].join(","));
+  //   別のリスト・別の電話で、同じ会社のリードを作る（取り込み口の重複の鍵は「会社名＋電話など」なので、電話が違えば別のリードになる）
+  const other = async (k, phone) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'csv',$2,$3,$4) RETURNING id`, [L1, `other-${k}`, `株式会社${k}商事`, phone])).rows[0].id;
+  const o40 = await other(A1, "082-251-2111"), o41 = await other(A2, "082-251-2112");
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) VALUES ($1,$2,'person','reject',$3)`, [o40, MORI, ago(1)]);
+  //   A2 は売れる形の印（pass）付き。別のリードで5日前に断られた → 30日以内なので入れない
+  await q(`CREATE TABLE IF NOT EXISTS mc_flow_pass (list_key TEXT, row_key TEXT)`).catch(() => {});
+  await q(`INSERT INTO mc_flow_pass (list_key, row_key) VALUES ($1, $2)`, [LK, A2]).catch(() => {});
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) VALUES ($1,$2,'person','reject',$3)`, [o41, MORI, ago(5)]);
+  await new Promise((ok) => setTimeout(ok, 31e3));   // 会社ごとの記録は30秒だけ覚えるので、覚えた分が切れるのを待つ
+  await rebuild();
+  const { keys, info } = await todayKeys();
+  assert.ok(!keys.has(A1), "同じ会社の別のリードで昨日断られた会社は入らない");
+  assert.ok(!keys.has(A2), "pass でも、同じ会社で5日前に断られた会社は入らない");
+  assert.ok(info.today_out.reject >= 2, JSON.stringify(info.today_out));
+  await q(`DELETE FROM mc_flow_pass WHERE list_key = $1 AND row_key = $2`, [LK, A2]).catch(() => {});
 });
 
 await t("重さ：受付ブロックを戻す処理（起動のとき1回だけ）は、リード3万件・うち受付ブロックで終わり1万件でも数秒", async () => {
@@ -343,6 +376,13 @@ await t("重さ：判定は3000社でも一瞬。手持ち110件の今日の分�
   const its = rowsOf(3000, (i) => ({ sk: `${LK}|x${i}`, cr: "", lc: 0, nd: "" }));
   await perf("今日の分の判定 3000社", async () => { let c = 0; for (const it of its) if (todayOutWhy(it, mcs, day0 ? new Date(day0 + 9 * 3600e3).toISOString().slice(0, 10) : "", NOW)) c++; assert.equal(c, 3000); }, { ms: 50 });
   await perf("今日の分の作り直し（手持ち110件・判定にリードの行を読む）", () => rebuild(), { ms: 5000, block: 5000, runs: 1 });
+  //   同じ会社の記録を会社名ごとにまとめて読む（2026-12-15）。直近90日の架電記録が3万件あっても数秒以内
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company) SELECT $1, 'perf2', 'q' || g, '株式会社 重さ二' || g FROM generate_series(1, 3000) g`, [L1]);
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) SELECT l.id, $1, 'person', CASE WHEN g % 4 = 0 THEN 'reject' ELSE 'absent' END, now() - (g % 89) * interval '1 day'
+    FROM generate_series(1, 30000) g JOIN mc_call_leads l ON l.src = 'perf2' AND l.src_key = 'q' || (1 + g % 3000)`, [MORI]);
+  await new Promise((ok) => setTimeout(ok, 31e3));
+  await perf("今日の分の作り直し（直近90日の架電記録3万件を会社名でまとめる）", () => rebuild(), { ms: 5000, block: 5000, runs: 1 });
+  await q(`DELETE FROM mc_call_logs WHERE lead_id IN (SELECT id FROM mc_call_leads WHERE src = 'perf2')`); await q(`DELETE FROM mc_call_leads WHERE src = 'perf2'`);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

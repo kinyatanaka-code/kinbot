@@ -2721,6 +2721,7 @@ function kpWireTargets(box, me) {
 }
 // ───────── PS 管理（2026-11-30 田中さん「kinXs に PS 管理のタブを作ってほしい」）─────────
 //   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
+let _psStages = null;   // SF の商談のステージの選択肢（2026-12-14）
 let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "", _psFy = 0, _psHidden = [], _psHidOpen = false;
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
@@ -2755,7 +2756,7 @@ async function renderPs(force) {
   const cm = calc(inM), cf = calc(inFy);
   //   一覧：選んだ月に見積を送った企業（受注・進行中の数字を押したときは、その月の受注・その月に作った進行中）
   const base = _psState === "won" ? inRange.filter((x) => x.state === "won" && inM(x.won)) : _psState === "open" ? inRange.filter((x) => x.state === "open" && inM(x.created)) : inRange.filter((x) => inM(x.quote));
-  const rows = base.filter((x) => !q || `${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
+  const rows = base.filter((x) => !q || `${x.display || ""} ${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
   const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
   const sub = (v) => `<div class="ps-sub" style="margin-top:2px">${_psFy}期累計 ${v}</div>`;
   const kpi = `<div class="ps-k${!_psState ? " on" : ""}" data-pst=""><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
@@ -2777,13 +2778,14 @@ async function renderPs(force) {
   const neoUrl = (x) => `https://neo-crm.net/corp_search#kbsf=${encodeURIComponent(x.accountId || "")}&kbq=${encodeURIComponent(x.account || "")}&kbname=${encodeURIComponent(x.account || "")}`;
   //   案件一覧：企業名・提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション（2026-11-30 田中さん）
   const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
-      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.account || x.name)}</span>`}<div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
+      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
       + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
       //   サーカス：SF のサーカスNo と、Sarcus のメールで拾った送付（2026-12-06 田中さん「サーカス送付済みはメールからピックアップして」）
       + `<td>${x.circusSent ? `<span class="ps-st won" title="Sarcus の「お見積り提示のお知らせ」メールから">送付済み ${md(x.circusSent)}</span>` : ""}${x.circus ? `<div class="ps-sub">${esc(x.circus)}</div>` : ""}${!x.circusSent && x.circusLast ? `<div class="ps-sub">${esc(x.circusLast)}</div>` : ""}${!x.circus && !x.circusSent && !x.circusLast ? '<span class="ps-sub">-</span>' : ""}</td>`
-      + `<td><span class="ps-st ${x.state}">${esc(x.stage)}</span></td>`
+      //   SF の商談があればステージを選んで変える。無ければ「SFで立ち上げ」（2026-12-14 田中さん）
+      + `<td>${x.id ? `<select class="ps-stsel ps-st ${x.state}" data-stid="${esc(x.id)}" data-stco="${esc(x.display || x.account || x.name)}" title="選ぶと Salesforce の商談のステージを変えます">${[...new Set([x.stage, ...(_psStages || [])])].filter(Boolean).map((v) => `<option value="${esc(v)}"${v === x.stage ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<span class="ps-st ${x.state}">${esc(x.stage)}</span><button type="button" class="kx-btn ps-launch" data-launch="${esc(x.account || x.name)}" title="Salesforce に商談が無い会社です。リードをコンバートして商談を作ります（取り消せません）">SFで立ち上げ</button>`}</td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
@@ -2822,6 +2824,44 @@ async function renderPs(force) {
     const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
     renderPs();
   };
+  //   ステージの選択肢は1回だけ読む（読めたら描き直す）
+  if (_psStages === null) { _psStages = []; fetch("/api/kinxs/ps-stages").then((r) => r.json()).then((d) => { if (d.ok) { _psStages = d.stages || []; renderPs(); } }).catch(() => {}); }
+  box.querySelectorAll("[data-stid]").forEach((sel) => {
+    const prev = sel.value;
+    sel.addEventListener("change", async () => {
+      if (!confirm(`${sel.dataset.stco} の Salesforce の商談を「${sel.value}」にしますか？`)) { sel.value = prev; return; }
+      sel.disabled = true;
+      try {
+        const r = await fetch("/api/kinxs/ps-stage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sel.dataset.stid, stage: sel.value }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+        if (window.kbToast) window.kbToast(`${sel.dataset.stco} を「${sel.value}」にしました`);
+        renderPs(true);
+      } catch (e) { alert(e.message); sel.value = prev; sel.disabled = false; }
+    });
+  });
+  box.querySelectorAll("[data-launch]").forEach((b) => b.addEventListener("click", async () => {
+    const co = b.dataset.launch;
+    if (!confirm(`${co} の商談を Salesforce に立ち上げますか？\nリードをコンバートして商談を作ります（取り消せません）。主キャンペーンソースは「他部署案件共有」、種別は「社内代理店」です。`)) return;
+    b.disabled = true; b.textContent = "立ち上げ中…";
+    try {
+      const r = await fetch("/api/ps/sf-launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: co }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.reasonText || d.error || "立ち上げられませんでした");
+      if (window.kbToast) window.kbToast(`${co} を立ち上げました${d.oppName ? "（" + d.oppName + "）" : ""}`);
+      renderPs(true);
+    } catch (e) { alert(e.message); b.disabled = false; b.textContent = "SFで立ち上げ"; }
+  }));
+  //   企業名を変える（2026-12-14 田中さん）。空にすると元の名前に戻る
+  box.querySelectorAll("[data-ren]").forEach((b) => b.addEventListener("click", async () => {
+    const to = prompt(`「${b.dataset.ren}」の、この一覧での企業名（空にすると元に戻ります）`, b.dataset.cur);
+    if (to === null) return;
+    try {
+      const r = await fetch("/api/kinxs/ps-name", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: b.dataset.ren, to: to.trim() }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+      const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
+      if (window.kbToast) window.kbToast(to.trim() ? `企業名を「${to.trim()}」にしました` : "元の企業名に戻しました"); renderPs();
+    } catch (e) { alert(e.message); }
+  }));
   box.querySelectorAll("[data-qdel]").forEach((b) => b.addEventListener("click", async () => {
     if (!confirm(`${b.dataset.qdel} の見積送付（${md(b.dataset.qd)}）を一覧から消しますか？\n見積送付の数・受注率からも外れます。「消した見積送付」から戻せます。`)) return;
     b.disabled = true;

@@ -148,7 +148,7 @@
     const sh = sheet(`<h3 class="bl-sh-t">流れの条件を直す<small>架けるリスト・ICP スコア・アポ獲得条件</small></h3>
       <p class="mc-note">保存すると、全員の流れの件数と、次に作る今日の100件の枠（アポ獲得条件に当てはまる会社はウォームの枠・ICP B 以上で今かける理由が無い会社はコールド育成の枠の先頭）に効きます。並び順はアポ確率のままです。${d.cfgBy ? `<br>最後に直した人：${esc(String(d.cfgBy).split("@")[0])}（${esc(tm(d.cfgAt))}）` : ""}</p>
       <div class="fl-sec"><h4><span class="no">2</span>架けるリスト（統合リードから外す条件）</h4><div data-kake></div>
-        <div class="fl-row fl-kp"><span>「最近かけた」：最終架電から <input class="ct-inp fl-num" type="number" min="1" max="365" data-kp="recentDays"> 日以内は外す（一度もかけていない会社は外さない）。検討時期が <select class="ct-inp" data-kp="whenM"><option value="-1">例外なし</option><option value="0">今月</option><option value="1">今月・来月</option><option value="2">今月〜2か月後</option><option value="3">今月〜3か月後</option></select> の会社は外さない</span>
+        <div class="fl-row fl-kp"><span>「最近かけた」：最終架電から <input class="ct-inp fl-num" type="number" min="1" max="365" data-kp="recentDays" readonly title="今日の分・配る・リスト管理の件数と同じ日数に固定しています（変えると数字がずれるため）"> 日以内は外す（一度もかけていない会社は外さない・日数は固定）。検討時期が <select class="ct-inp" data-kp="whenM"><option value="-1">例外なし</option><option value="0">今月</option><option value="1">今月・来月</option><option value="2">今月〜2か月後</option><option value="3">今月〜3か月後</option></select> の会社は外さない</span>
           <span>「採用目標が少ない」：採用目標 <input class="ct-inp fl-num" type="number" min="1" max="100" data-kp="hires"> 名未満を外す（分からない会社は外さない）</span></div><p class="mc-note">チェックした条件に1つでも当たる会社を外します。配る（メンバーを選んで配る）のも、この架けるリストのうち、だれの持ちでもない会社です。チェックを外した条件では外しません。アプローチ禁止の2つは外せません。売れる形かどうかが分からない会社は外しません。</p></div>
       <div class="fl-sec"><h4><span class="no">3</span>ICP スコア（静的な属性の点。時期とインテントは混ぜない）</h4>
         <div class="fl-row">土台 <input class="ct-inp fl-num" type="number" data-base> 点　A <input class="ct-inp fl-num" type="number" data-ba> 点〜　B <input class="ct-inp fl-num" type="number" data-bb> 点〜　C <input class="ct-inp fl-num" type="number" data-bc> 点〜</div>
@@ -166,7 +166,7 @@
       const KR = d.kakeRules || [], KG = d.kakeGroups || {};
       sh.querySelector("[data-kake]").innerHTML = Object.keys(KG).map((g) => `<div class="fl-kg"><div class="mc-note">${esc(KG[g])}</div>${KR.filter((r) => r.g === g).map((r) =>
         `<label class="fl-chk"><input type="checkbox" data-kg="${esc(g)}" data-kk="${esc(r.k)}" ${r.lock || (cfg[g] || {})[r.k] ? "checked" : ""} ${r.lock ? "disabled title=\"アプローチ禁止は外せません\"" : ""}>${esc(r.label)}</label>`).join("")}</div>`).join("");
-      const kp = cfg.kp || { recentDays: 180, whenM: 1, hires: 6 }; sh.querySelectorAll("[data-kp]").forEach((x) => { x.value = kp[x.dataset.kp]; });
+      const kp = cfg.kp || { recentDays: 90, whenM: 1, hires: 6 }; sh.querySelectorAll("[data-kp]").forEach((x) => { x.value = kp[x.dataset.kp]; });
       sh.querySelector("[data-base]").value = cfg.base; sh.querySelector("[data-ba]").value = cfg.band.A; sh.querySelector("[data-bb]").value = cfg.band.B; sh.querySelector("[data-bc]").value = cfg.band.C;
       sh.querySelector("[data-w]").innerHTML = cfg.w.map((r, i) => { const free = r.k === "source" || r.k === "industry";
         return `<tr><td>${esc(AL[r.k] || r.k)}</td><td>${free ? `<input class="ct-inp" data-wv="${i}" value="${esc(r.v)}" maxlength="40" style="width:160px">` : esc(r.v)}</td>
@@ -212,7 +212,7 @@
   async function assign(src, done, opt = {}) {
     const choose = !!opt.choose;
     const sh = sheet(`<h3 class="bl-sh-t">${choose ? "メンバーを選んで配る" : "インサイドに配る"}</h3><div data-last></div><div data-body><div class="mc-note">下見しています…（各人の持ちとかけるリストを数えています）</div></div>`);
-    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = null;   // null＝サーバーの既定（180日・2026-12-09）
+    let how = choose ? "even" : "fill", pick = null, pv = null, tmr = null, busy = false, recentDays = null;   // null＝サーバーの既定（90日・2026-12-14。かけるリストの日数と同じで、画面からは変えない）
     const lastBox = sh.querySelector("[data-last]");
     const showLast = async () => {
       try { const { last } = await api("/api/mccall/flow/assign/last");

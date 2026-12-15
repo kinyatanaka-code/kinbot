@@ -11,9 +11,30 @@
 //   決まりを足す・変えるときは、このファイルだけを直す。
 //
 // このファイルは何も読み込まない（db.js・mccall.js・mctodayout.js のどれからも借りられるように）。
+//
+// 2026-12-14 福井さん「かけるリストをすべて一つの定義で数字をそろえて」：
+//   「かけるリスト」の定義は、流れの条件（server/mcicp.js KAKE_RULES・管理者が「条件を直す」で変えるもの）だけにした。
+//   流れが1社ずつ判定した結果（mc_flow_rows.st）が FLOW_KAKERU 以上の会社＝かけるリスト。
+//   リスト管理の件数（db.js bCanCall）・今日の分・配る候補は、この結果で「かけるリストの条件外」と判定された会社を入れない（flowInSql）。
+//   それまでは「直近」の日数が今日の分14日・流れと配る180日で別だったので、RECENT_DAYS 1つ（90日）にそろえた（福井さんが90日を選んだ）。
+//   流れの「最近かけた」（mcicp.js recentOut）もこの数を使う。管理者が画面で日数を変えることはできない（変えると数字がまたずれるため）。
 
-// 直近かけた会社は、この日数のあいだは「かけるリスト」に入れない（2026-12-08 福井さん「直近かけていないは14日」）
-export const RECENT_DAYS = 14;
+// 直近かけた会社は、この日数のあいだは「かけるリスト」に入れない（2026-12-14 福井さん「90日にする」。前は今日の分14日・流れと配る180日で別だった）
+export const RECENT_DAYS = 90;
+
+// かけるリストに入っているか（SQL）。流れがまだ判定していない行（取り込んだばかりの行）は外さない（次の数え直しで判定される。6時間ごと）。
+//   判定済みで条件外（st が kakeru より小さい）の行だけを外す。切り口の callableSql（mccuts.js）と同じ形。
+//   p＝行の表の別名（"r." など）、kakeru＝かけるリストの段の番号（db.js FLOW_KAKERU。このファイルは何も読み込まないので渡してもらう）
+export const flowInSql = (p, kakeru) => `NOT EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = ${p}list_key AND fx.row_key = ${p}row_key AND fx.st < ${Number(kakeru)})`;
+// 流れが「お断り・アーカイブ／リサイクルの印はあるが、売れる形がはっきりしているので架けるリストに入れた」と判定した行か（2026-12-15 福井さん。mcicp.js strongOk）。
+//   印は mc_flow_pass（db.js ensureMcFlowRows が作る）。表を作れたと分かるまでは「偽」にして、表の無い DB で問い合わせが落ちないようにする
+let _passReady = false;
+export const setFlowPassReady = (v) => { _passReady = !!v; };
+export const flowPassReady = () => _passReady && process.env.MC_STRONG_OFF !== "1";
+export const flowPassSql = (p) => (flowPassReady() ? `EXISTS (SELECT 1 FROM mc_flow_pass fp WHERE fp.list_key = ${p}list_key AND fp.row_key = ${p}row_key)` : "FALSE");
+// MOCHICALL のリード（別名 t）が、pass の付いた行から入ったものか。BALES から入ったリード（src_key＝「リストの鍵|行の鍵」）だけ見る
+export const leadPassSql = (t) => (flowPassReady() ? `(${t}.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_pass fp WHERE fp.list_key = split_part(${t}.src_key, '|', 1)
+      AND fp.row_key = substr(${t}.src_key, length(split_part(${t}.src_key, '|', 1)) + 2)))` : "FALSE");
 // 断られた会社を、この日数のあいだは入れない（受付ブロックも同じ）
 export const OUT_DAYS = 90;
 
@@ -47,11 +68,15 @@ export const SLOT_REASONS = pick("callable", "done", "wait", "later", "skip", "w
 export const emptyOutCount = () => ({ n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 });
 
 // ---- ① BALES の行で見る決まり（SQL）----
-//   リスト管理の「かけるリスト」の中で、アポ獲得でなく、SF のリードがアーカイブ／リサイクルでなく、最終架電結果がお断りでない行。
-//   call＝かけるリストにあたるステージの式（r.data->>… の形）、apo＝アポ獲得の式。どちらも db.js が持っているので渡してもらう
-export function balesCallableSql({ call, apo }) {
-  return `${call} AND NOT ${apo}
-      AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'`;
+//   リサイクル・アーカイブのステージでなく、アポ獲得でなく、SF のリードがアーカイブ／リサイクルでなく、最終架電結果がお断りでない行。
+//   call＝ステージの式（r.data->>… の形）、apo＝アポ獲得の式。どちらも db.js が持っているので渡してもらう。
+//   kakeru を渡すと、流れでかけるリストの条件外と判定された行も外す（＝かけるリスト。2026-12-14）。
+//   渡さないのは、没収（担当を外す）と追いかけ（約束の掛け直し）だけ。定義を広げると、没収で外す会社が黙って増える・約束した会社に電話できなくなるため
+export function balesCallableSql({ call, apo, kakeru = null }) {
+  const alive = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'`;
+  if (kakeru == null) return `${alive} AND NOT ${apo}`;
+  //   かけるリスト：流れが pass を付けた行（売れる形がはっきりした会社）は、ステージ・SF のアーカイブ／リサイクル・お断りで外さない（2026-12-15）。アポ獲得はいつも外す
+  return `NOT ${apo} AND (${flowPassSql("r.")} OR (${alive})) AND ${flowInSql("r.", kakeru)}`;
 }
 
 // ---- ③ MOCHICALL のリードで見る決まり（SQL）----
@@ -63,7 +88,9 @@ export const calledTodaySql = (t, from) => `(${t}next_at IS NULL AND ${t}last_at
 // ---- ② 1社の判定（JS。DB を使わない。試験で決まりだけを確かめられるように）----
 const ms = (v) => { if (v == null || v === "") return 0; const t = typeof v === "number" ? v : v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };   // 数（ミリ秒）・Date・日時の文字列のどれでも
 // 「最後に動きがあった日時」は4か所に控えがある（BALES の最終活動＝商談・メールなども入る・BALES の最終架電日・MOCHICALL のリードの last_at・MOCHICALL の架電記録）。いちばん新しいものを使う
-export const lastTouchMs = (it = {}, m = {}) => Math.max(ms(it.la), ms(it.lc), ms(m.last_at), ms(m.lg));
+//   2026-12-14：MOCHICALL の記録のうち、今日の分の判定ですでに読んでいる日時（お断り rej・受付ブロック blk・前向きな結果 pos）も「最後に動きがあった日時」に入れる。
+//   直近が90日になり、リードの last_at が入っていない古い会社でも、記録があれば直近として見るため（読み込みは増えない）
+export const lastTouchMs = (it = {}, m = {}) => Math.max(ms(it.la), ms(it.lc), ms(m.last_at), ms(m.lg), ms(m.rej), ms(m.blk), ms(m.pos));
 // 日本時間のその日の0時（ミリ秒）
 const dayStartMs = (day, now) => (day ? Date.parse(`${day}T00:00:00+09:00`) : Math.floor((now + 9 * 3600e3) / 86400e3) * 86400e3 - 9 * 3600e3);
 
@@ -87,8 +114,10 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   if (m.sfprev || it.sfprev) return "sfapo";
   if (m.hide) return "hide";
   if (m.done) return "done";
-  if (m.qout) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
-  if (rej >= since && rej > pos && rej >= blk) return "reject";
+  //   it.pass＝流れが「売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける」と判定した会社（2026-12-15 福井さん）。
+  //   SF のアーカイブと、90日以内のお断りでは外さない（30日以内の断りは流れの側で外している。従業員99名以下は外す）
+  if (m.qout && !(it.pass && m.qout === "arch")) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
+  if (!it.pass && rej >= since && rej > pos && rej >= blk) return "reject";
   if (blk >= gsince && blk > pos) return "gate";
   //   BALES で受付ブロックのまま、MOCHICALL ではまだ前向きに話せていない会社
   if (blockRe.test(String(it.cr || "")) && Number(it.lc || 0) >= gsince && Number(it.lc || 0) > pos) return "gate";
@@ -102,8 +131,8 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   if (m.whold) return "when";
   //   自動の掛け直しで時刻がまだ（本人の担当で今日かけるリストにある会社だけ。人の約束・BALES の追いかけは入れる）（2026-12-07）
   if (m.mine && ms(m.next_at) > now && m.next_why !== humanWhy && !it.fu) return "wait";
-  //   直近かけた・動きがあった会社（2026-12-09 福井さん「直近かけていないは14日」）。今日の動きは数えない（今日かけた会社は今日の分に残す＝かけた数が消えない）。
-  //   約束の掛け直し（MOCHICALL の次の時刻・BALES の次回アクションが今日以前・追いかけ）がある会社は、14日以内でも出す（約束の日にかけるため）
+  //   直近かけた・動きがあった会社（2026-12-09 福井さん「直近かけていないは14日」→ 2026-12-14 90日）。今日の動きは数えない（今日かけた会社は今日の分に残す＝かけた数が消えない）。
+  //   約束の掛け直し（MOCHICALL の次の時刻・BALES の次回アクションが今日以前・追いかけ）がある会社は、RECENT_DAYS 日以内でも出す（約束の日にかけるため）
   if (isRecent(lastTouchMs(it, m), { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at })) return "recent";
   return "";
 }
@@ -111,5 +140,5 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
 //   今日かけた会社・約束の掛け直しがある会社は直近とみなさない（上の callableWhy の説明のとおり）。補充の候補を先に絞るときにも同じ式を使う
 export function isRecent(last, { day = "", now = Date.now(), nd = "", fu = false, nextAt = null } = {}) {
   const d0 = dayStartMs(day, now);
-  return !!last && last < d0 && last >= d0 - RECENT_DAYS * 86400e3 && !ms(nextAt) && !fu && !(nd && day && String(nd) <= day);   // 今日の0時から数えて14日前の0時から、昨日の終わりまで（今日の動きは数えない）
+  return !!last && last < d0 && last >= d0 - RECENT_DAYS * 86400e3 && !ms(nextAt) && !fu && !(nd && day && String(nd) <= day);   // 今日の0時から数えて RECENT_DAYS 日前の0時から、昨日の終わりまで（今日の動きは数えない）
 }

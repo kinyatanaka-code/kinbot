@@ -17,7 +17,10 @@
 const nz = (v) => String(v || "").replace(/[\s　]/g, "");
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // mchist.js と同じ番号の鍵（+81… を 0… に直す）。Zoom の相手番号とリードの番号をそろえる
-export { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
+// 「export { … } from」は外へ渡すだけで、このファイルの中では telKey が使えない。
+// 12/10 の書き換えでそうなり、インサイドの数が「telKey is not defined」で全部 0 になった（2026-12-15）ので、import してから export する
+import { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
+export { telKey };
 const rx = (...a) => new RegExp(a.join("|"));
 
 // ───────── メモの読み方 ─────────
@@ -130,7 +133,11 @@ export function classifyLog(log) {
   const sc = log.rec && log.rec.sched;
   const byCall = !!sc && typeof sc.asked === "boolean";
   const schedule = log.outcome === "apo" || !!log.apo_at || (byCall ? sc.asked : c.schedule);
-  return { status, reached, dims: [...dims], reasons, schedule, schedSrc: byCall ? "call" : "memo", hot };
+  // 断りから切り返した（2026-12-15 福井さん）：同じ AI の判定（rec.sched の refused・rebut）だけで数える。メモの言葉では分からないので数えない。
+  //   判定に refused が無い記録（12/15 より前に判定した・アポで AI を呼ばない・録音なし）は、分母にも入れない
+  const rebJudged = byCall && typeof sc.refused === "boolean";
+  return { status, reached, dims: [...dims], reasons, schedule, schedSrc: byCall ? "call" : "memo", hot,
+    rebJudged, refCall: rebJudged && sc.refused === true, rebut: rebJudged && sc.refused === true && sc.rebut === true };
 }
 
 // ───────── Zoom の発信とメモの突き合わせ ─────────
@@ -178,7 +185,7 @@ export function recordRows(matched, memos) {
 const MIN2 = 120;
 function blank() {
   // calls＝記録したコール（画面の「コール数」）・zoom＝Zoom の発信（記録率の分母）・matched＝記録と Zoom が結び付いた数
-  return { calls: 0, zoom: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0, rSchedCall: 0,
+  return { calls: 0, zoom: 0, ok: 0, min2All: 0, matched: 0, reached: 0, rHot: 0, r2min: 0, rHear: 0, rDeep: 0, rSched: 0, r2Hear: 0, r2Sched: 0, rU2: 0, rU2Hear: 0, rU2Sched: 0, rHearSched: 0, rSchedCall: 0, rRebJudged: 0, rRefCall: 0, rRebut: 0, sfFill: 0, sfLeads: 0,
     talkSec: 0, status: {}, dims: {}, reasons: {}, refusals: 0, durBins: [0, 0, 0, 0, 0], src: { bales: 0, mochicall: 0 } };
 }
 const DUR_BINS = [60, 120, 180, 300];   // 〜1分・1〜2分・2〜3分・3〜5分・5分〜
@@ -199,6 +206,7 @@ function add(a, r) {
   if (short && hear) a.rU2Hear++; if (short && c.schedule) a.rU2Sched++;
   if (hear && c.schedule) a.rHearSched++;
   if (c.schedSrc === "call") a.rSchedCall++;   // 日程打診を通話の中身で判定できた数（残りはメモの言葉）
+  if (c.rebJudged) { a.rRebJudged++; if (c.refCall) a.rRefCall++; if (c.rebut) a.rRebut++; }   // 断り・切り返しを通話で判定できた数・断られた数・切り返した数
   for (const d of c.dims) a.dims[d] = (a.dims[d] || 0) + 1;
   if (c.status === "断り") { a.refusals++; for (const k of c.reasons) a.reasons[k] = (a.reasons[k] || 0) + 1; }
 }
@@ -292,6 +300,21 @@ export async function loadCallAna(deps, { from, to }) {
   const rows = recordRows(matchCalls(calls, memos), memos).map((c) => ({ ...c, day: jstDay(c.t),
     person: c.noCall ? personOfMemo(c.memo) || "（だれか分からない記録）" : zoomName.get(nz(c.ownerName)) || nz(c.ownerName) || c.owner }));
   const sum = summarize(rows);
+  // SF を埋めた件数（2026-12-15 福井さん「インサイドに SF を埋めた件数を」）：MOCHICALL の記録で SF のリードの項目を埋めた・直した数（mc_sf_fills。
+  //   MOCHICALL のレポートの「リストへの貢献」と同じ数え方：1項目＝1件・SF と同じ値は行を作らない・取り消した記録は数えない）。会社＝1項目でも埋めた会社の数
+  try {
+    const fr = (await P.query(`SELECT lower(g.caller) AS caller, count(f.id) AS n, count(DISTINCT f.lead_id) AS leads
+      FROM mc_sf_fills f JOIN mc_call_logs g ON g.id=f.log_id
+      WHERE NOT f.undone AND NOT g.undone AND g.biz='MOCHICA' AND g.created_at >= $1 AND g.created_at < $2 GROUP BY 1`, [new Date(fromMs), new Date(toMs)])).rows;
+    const personOf = deps.callerPerson || (async () => "");
+    let n = 0;
+    for (const r of fr) {
+      const who = (await personOf(r.caller).catch(() => "")) || r.caller || "（だれか分からない記録）";
+      const a = (sum.byPerson[who] = sum.byPerson[who] || blank());
+      a.sfFill += +r.n; a.sfLeads += +r.leads; sum.total.sfFill += +r.n; sum.total.sfLeads += +r.leads; n += +r.n;
+    }
+    sources["SF を埋めた記録"] = { status: "ok", note: `MOCHICALL の記録で SF のリードの項目を埋めた・直した ${n}件` };
+  } catch (e) { sources["SF を埋めた記録"] = { status: "ng", note: "SF を埋めた記録（mc_sf_fills）を読めませんでした：" + e.message }; }
   return { from, to, builtAt: new Date().toISOString(), buildMs: Date.now() - t0, sources, memoCount: memos.length, ...sum,
     notes: [
       "コール数＝MOCHICALL・Bales に記録したコール（1記録＝1コール）。Zoom Phone の発信は記録率（記録÷発信）を出すためだけに使い、記録の無い発信は数えません。",
@@ -299,6 +322,8 @@ export async function loadCallAna(deps, { from, to }) {
       "ホットリスト化＝担当者と話せて、検討時期と採用ニーズ（採用の対象・人数・課題のどれか）を聞けた（MOCHICALL は聞いたことの「検討時期」「採用ニーズ」も見る）。",
       "ヒアリング＝採用の中身（卒年・人数・時期・課題・媒体・ATS・予算・決裁・競合・採用状況）を1つでも書けた。深い＝3つ以上。日程打診＝架電者が商談・打ち合わせの日程を持ちかけた（取れたかは問わない。かけ直しの時間を聞いただけは含めない）。MOCHICALL は通話の文字起こしを AI が読んで判定し、録音の無い記録と Bales のメモだけ、打診・候補日・ご都合などの言葉で数えます。アポ獲得は打診に数えます。",
       "2分以上トーク＝担当者と話せたコールのうち、Zoom の通話が2分以上。記録と Zoom は同じ番号への「発信の2分前〜通話終了の30分後」で結び付けます（結び付かない記録は長さが分からないので数えません）。",
+      "SF を埋めた＝MOCHICALL の記録で SF のリードの項目を埋めた・直した数（1項目＝1件。SF と同じ値は数えない）。小さい字は埋めた会社の数。",
+      "断りから切り返した＝担当者と話せた通話の文字起こしを AI が読み、相手が断ったあと架電者が引き下がらずに言葉を返して会話が続いた数（日程打診と同じ1回の判定。2026-12-15 以降に判定した通話から。アポの記録・録音の無い記録・Bales のメモは数えない）。小さい字は断られた数に対する割合。",
       "判定は言葉の一覧によるもので、人の確認はしていません。",
     ] };
 }

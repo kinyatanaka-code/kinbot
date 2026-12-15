@@ -22,7 +22,8 @@
 // このファイルは db.js を読み込まない（db.js からも借りるので、読み込み合いにしないため）。DB のつなぎは呼ぶ側が渡す。
 // AI・有料の API は使わない（もう入っている調べの結果を読むだけ）。
 
-import { leadOfKeys } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js。mcrowlink.js は何も読み込まないので輪にならない）
+import { leadOfKeys } from "./mcrowlink.js";
+import { empParse, empNorm } from "./mcmodel_band.js";   // 従業員数の読み方（切り口・充足率と同じ。2026-12-14）   // リード⇄行の結び方（server/mcrowlink.js。mcrowlink.js は何も読み込まないので輪にならない）
 
 export const MUST_EMP = 100;        // 従業員数の下限
 export const MUST_REJ_DAYS = 30;    // 断られてからこの日数のあいだは外す
@@ -35,12 +36,17 @@ export const MUST_WHY = {
 export const MUST_KEYS = Object.keys(MUST_WHY);
 
 // 従業員数の文字から「少なくとも何人か」を読む。lo＝下の数（「100〜299人」なら100）、hi＝「〜99人」「100人未満」のように上だけ分かる数。
-//   読めなければ null（分からない）。mccuts.js icpVerdict の empOk と同じ読み方
+//   読めなければ null（分からない）。
+//   2026-12-14 福井さん（重永さんの困ったボタン「従業員不足」8件）：前は文の頭の数をそのまま人数にしていたので、
+//   「2020年設立・従業員50名」を 2020名、数がつながった「5020244」を 502万名と読み、99名以下の会社を「100名以上の証拠あり」で配っていた。
+//   読み方は切り口・充足率と同じ mcmodel_band.js の empParse 1か所にそろえる（片方だけ直して食い違うのを防ぐ）。
+//   単位の無い4桁の年に見える数（1900〜2100）は、人数か年か分からないので読めないことにする（夜の調べに回る）
 export function empRead(v) {
-  const t = String(v == null ? "" : v).normalize("NFKC").replace(/[〜~]/g, "～").replace(/[,，]/g, "").trim();
+  const t = empNorm(v);
   if (!t || /不明|^-+$/.test(t)) return null;
-  const lo = t.match(/^(\d{1,7})/); if (lo) return { lo: Number(lo[1]) };
-  const up = t.match(/～\s*(\d{1,7})\s*人?/) || t.match(/(\d{1,7})\s*人?\s*未満/); if (up) return { hi: Number(up[1]) };
+  const p = empParse(t);
+  if (p.n != null) return /^(19|20)\d{2}$/.test(t) && p.n >= 1900 && p.n <= 2100 ? null : { lo: p.n };
+  if (p.up != null) return { hi: p.up };
   return null;
 }
 
@@ -79,13 +85,19 @@ export function mustJudge(r = {}, on = { rej30: true, evGrad: true, evEmp: true 
     { v: r.emp_s != null ? String(r.emp_s) : r.emp_st, src: r.emp_src ? `夜の調べ（${String(r.emp_src).slice(0, 40)}）` : "夜の調べ", url: r.emp_url || "" },
     { v: r.emp_r, src: r.emp_rby ? `企業調査（${String(r.emp_rby).slice(0, 40)}）` : "企業調査", url: r.emp_rurl || "" },
   ];
+  //   2026-12-14：前は「はじめに読めた1つ」だけで決めていたので、行の値が古く大きいと、SF や夜の調べが 45名と言っていても通していた。
+  //   いまは読めた出どころを全部見て、どれか1つでも 99名以下（「～99人」「100人未満」も）なら外す（証拠はその小さい方を出す）。
+  //   100名以上と言えるのは、少なくとも1つが 100以上と読め、ほかに小さいと言うものが無いときだけ
+  const emp1 = (c, e) => ({ text: String(c.v).slice(0, 40), n: e.lo != null ? e.lo : null, src: c.src, url: /^https?:\/\//.test(String(c.url)) ? String(c.url).slice(0, 400) : "", ok: e.lo != null && e.lo >= MUST_EMP });
+  let big = null, small = null;
   for (const c of cand) {
     const e = empRead(c.v); if (!e) continue;
-    ev.emp = { text: String(c.v).slice(0, 40), n: e.lo != null ? e.lo : null, src: c.src, url: /^https?:\/\//.test(String(c.url)) ? String(c.url).slice(0, 400) : "", ok: e.lo != null && e.lo >= MUST_EMP };
-    break;
+    if (e.lo != null ? e.lo < MUST_EMP : e.hi <= MUST_EMP) { if (!small) small = emp1(c, e); }
+    else if (e.lo != null && !big) big = emp1(c, e);
   }
+  ev.emp = small || big;
   if (on.evEmp && !(ev.emp && ev.emp.ok)) flags.push("evEmp");
-  return { ok: !flags.length, flags, why: flags.length ? MUST_WHY[flags[0]] : "", ev, keep: !!(r.today || r.promise), cn: String(r.cn || "").slice(0, 80) };
+  return { ok: !flags.length, flags, why: flags.length ? MUST_WHY[flags[0]] : "", ev, keep: !!(r.today || r.promise), today: !!r.today, cn: String(r.cn || "").slice(0, 80) };
 }
 
 // どの条件を見るか（「条件を直す」の設定から。読めなければ全部オン＝決まりを守る側に倒す）。1分覚える

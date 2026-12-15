@@ -31,6 +31,7 @@ import { PREFS, GYOKAI_NAMES, prefFromAddress } from "./mcseg.js";
 import { Industry } from "./mcmodel_industry.js";
 import { readInputs, planFills, pickedFields, FILL_SOQL_FIELDS } from "./mcsffill.js";
 import { sfQuery, sfUpdateRecord } from "./salesforce.js";
+import { transcriptLinesOf } from "./mcrec.js";
 
 const P = () => dbPool();
 const MONTHS = [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"];
@@ -242,6 +243,15 @@ async function buildStats(key) {
   v.empCheck = (await P().query(`SELECT data FROM mc_fill_snap WHERE scope = 'empcheck'`).catch(() => ({ rows: [] }))).rows.map((r) => r.data)[0] || null;
   //   AI で従業員数・採用人数を読む列の進み（使った額・入れた件数・入れなかった理由）。2026-12-14 田中さんの決定（合計 2,700円まで）
   v.sizeAi = await import("./mcsizeai.js").then((m) => m.sizeAiStats()).catch(() => null);
+  //   従業員数・採用人数の夜ごとの伸び（server/mcsize.js の sizeNights）と、いまの伸びで残りが埋まるまでの日数の見込み（2026-12-14 福井さん）
+  v.sizeNights = await import("./mcsize.js").then((m) => m.sizeNights(3)).catch(() => null);
+  if (v.sizeNights && v.total.by.emp && v.total.by.hires) {
+    const last = v.sizeNights.nights.find((x) => x.touched > 0) || v.sizeNights.nights[0];
+    const left = { emp: v.total.n - v.total.by.emp[0] - v.total.by.emp[1], hires: v.total.n - v.total.by.hires[0] - v.total.by.hires[1] };
+    v.sizeNights.est = { night: last && last.night, left, perNight: { emp: last ? last.emp : 0, hires: last ? last.hires : 0 },
+      days: { emp: last && last.emp ? Math.ceil(left.emp / last.emp) : null, hires: last && last.hires ? Math.ceil(left.hires / last.hires) : null },
+      note: "left＝この範囲で分かっていない（確認済みで無しも除く）件数・perNight＝最後に動いた夜の伸び（mc_size 全体。この範囲の外も入るので見込みは甘め）・days＝その伸びが続いたときの夜の数" };
+  }
   //   マイナビの一覧の社名の分からない会社の進み（毎晩いくつ分かり、いくつ残っているか）と、残りのせいで「無し」を誤るおそれの見込み（2026-12-14）
   v.mynaviNames = await import("./mcmedia.js").then((m) => m.mynaviNameStats()).catch(() => null);
   if (v.mynaviNames && v.mynaviNames.unknown != null && v.mynaviNames.n > 0 && v.total.by.mynavi) v.mynaviNames.estWrong = Math.round((v.mynaviNames.unknown * v.total.by.mynavi[0]) / v.mynaviNames.n);
@@ -419,6 +429,95 @@ async function aiSuggest() {
   return { n };
 }
 
+// ---- 通話の文字起こしから埋める（2026-12-15 福井さん「トークの文字起こしから SF を自動で埋める。夕方に自動で」）----
+//   読むのは SHOBO のコネクタの Claude（mochicall_transcript_fill）。kinbot のサーバーは AI を呼ばない（Gemini の費用は増えない）。
+//   流れ：list で「その日つながった通話の文字起こし＋まだ分かっていない項目」を渡す → Claude が読んで値を決める → apply で書く。
+//   書くのは、まだ分かっていない項目（切り口の印が u・a）だけ。人が入れた値・SF にある値は書き換えない（SF の決まりは sfWriteAnswer＝mcsffill.js と同じ）。
+//   前の作り（aiSuggest）は「人が押すまで値にしない」だったが、空いている項目だけなので確認なしで書く（2026-12-15 福井さん了承）。
+//   読んだ通話は mc_tr_fill に印を付け、二度読まない（大きな mc_call_logs には列を足さない）。
+export const TR_KEYS = ["when", "hires", "segments", "competitor", "line", "person"];
+const TR_WHO = "SHOBO AI";   // だれが埋めたか。インサイドの「SF を埋めた件数」に混ざらないよう、人の名前にしない
+const TR_MIN_SEC = 40;       // これより短い通話は話が無い（受付で切られた等）ので読まない
+let _trReady = null;
+function ensureTr() {
+  if (_trReady) return _trReady;
+  _trReady = (async () => {
+    await ensureFill();
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_tr_fill (log_id INT PRIMARY KEY, lead_id INT, n INT NOT NULL DEFAULT 0, res JSONB, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`);
+  })().catch((e) => { _trReady = null; throw e; });
+  return _trReady;
+}
+const trOpen = (st) => TR_KEYS.filter((k) => st && (st[k] === "u" || st[k] === "a"));
+const trAsk = (k) => { const a = ASK[k]; return { k, label: a.label, type: a.type, ...(a.opts ? { opts: a.opts } : {}), ...(a.none ? { none: a.none } : {}) }; };
+export function trText(lines, max = 6000) {
+  return (lines || []).map((x) => `${x.who ? `${x.who}：` : ""}${x.text || ""}`).join("\n").slice(0, max);
+}
+// 読む通話の一覧。days 日前から今までの、録音のある通話で、まだ読んでいないもの（新しい順）
+export async function trFillList({ days = 3, limit = 10, readLines } = {}) {
+  await ensureTr();
+  const d = Math.max(1, Math.min(14, parseInt(days, 10) || 3)); const lim = Math.max(1, Math.min(20, parseInt(limit, 10) || 10));
+  const cand = (await P().query(`SELECT g.id, g.lead_id, g.caller, g.created_at, g.rec, g.transcript, g.reach, g.outcome, c.company
+      FROM mc_call_logs g JOIN mc_call_leads c ON c.id = g.lead_id
+      WHERE NOT g.undone AND g.created_at > now() - make_interval(days => $1::int) AND g.rec ? 'recId'
+        AND COALESCE((g.rec->>'duration')::numeric, 0) >= $2
+        AND NOT EXISTS (SELECT 1 FROM mc_tr_fill t WHERE t.log_id = g.id)
+      ORDER BY g.created_at DESC LIMIT 200`, [d, TR_MIN_SEC])).rows;
+  //   項目の印は、候補の会社の分をまとめて1回で数える（1社ずつだと 20件で5秒ほどかかったため）
+  const marks = new Map();
+  const ids = [...new Set(cand.map((g) => g.lead_id))];
+  if (ids.length) {
+    const C = fillCuts().filter((c) => TR_KEYS.includes(c.k));
+    const rs = (await P().query(`SELECT c.id, ${C.map((c, i) => `${c.st} AS s${i}`).join(", ")} FROM mc_call_leads c WHERE c.id = ANY($1::int[])`, [ids])).rows;
+    for (const r of rs) { const st = {}; C.forEach((c, i) => { st[c.k] = r[`s${i}`]; }); marks.set(r.id, st); }
+  }
+  const items = []; let noOpen = 0, noText = 0, rest = 0;
+  for (const g of cand) {
+    if (items.length >= lim) { rest++; continue; }
+    const open = trOpen(marks.get(g.lead_id));
+    //   もう埋める項目が無い会社は、読まずに印だけ付ける（次から候補に出さない）
+    if (!open.length) { await P().query(`INSERT INTO mc_tr_fill (log_id, lead_id, n, res, by_user) VALUES ($1,$2,0,'{"why":"埋める項目なし"}',$3) ON CONFLICT DO NOTHING`, [g.id, g.lead_id, TR_WHO]); noOpen++; continue; }
+    const { lines, missing } = await (readLines || transcriptLinesOf)(g).catch(() => ({ lines: [], missing: true }));
+    const text = trText(lines);
+    if (missing || text.length < 80) {
+      //   Zoom の文字起こしは遅れて届くことがあるので、2日たっても無いときだけ印を付ける
+      if (Date.now() - new Date(g.created_at).getTime() > 2 * 86400e3) await P().query(`INSERT INTO mc_tr_fill (log_id, lead_id, n, res, by_user) VALUES ($1,$2,0,'{"why":"文字起こしなし"}',$3) ON CONFLICT DO NOTHING`, [g.id, g.lead_id, TR_WHO]);
+      noText++; continue;
+    }
+    items.push({ log: g.id, lead: g.lead_id, company: g.company || "", caller: g.caller || "", at: g.created_at, reach: g.reach || "", outcome: g.outcome || "",
+      ask: open.map(trAsk), transcript: text });
+  }
+  return { items, skipped: { noOpen, noText }, more: rest > 0 };
+}
+// 1通話分を書く。values＝{項目: 値}。confirm でないときは下見（何も書かない）。値が無くても confirm で「読んだ」印を付ける
+export async function trFillApply({ log, values = {}, evidence = {}, confirm = false, by = "", sfOwner = null } = {}) {
+  await ensureTr();
+  const id = parseInt(log, 10); if (!id) throw new Error("log（架電の記録の id）を渡してください");
+  const g = (await P().query(`SELECT g.id, g.lead_id, c.sf_lead_id FROM mc_call_logs g JOIN mc_call_leads c ON c.id = g.lead_id WHERE g.id=$1 AND NOT g.undone`, [id])).rows[0];
+  if (!g) throw new Error("この架電の記録は見つかりません（取り消された記録かもしれません）");
+  if ((await P().query(`SELECT 1 FROM mc_tr_fill WHERE log_id=$1`, [id])).rows.length) return { log: id, already: true, n: 0 };
+  const m = await leadMarks(g.lead_id); const open = new Set(trOpen(m && m.st));
+  const plan = [], skipped = [];
+  for (const [k, raw] of Object.entries(values && typeof values === "object" ? values : {})) {
+    if (raw == null || raw === "") continue;
+    if (!TR_KEYS.includes(k)) { skipped.push({ k, why: "この道具では入れられない項目です" }); continue; }
+    if (!open.has(k)) { skipped.push({ k, why: "すでに分かっている項目なので書き換えません" }); continue; }
+    const v = cleanAnswer(k, raw);
+    if (v == null) { skipped.push({ k, why: "選べる値ではありません", got: raw }); continue; }
+    plan.push({ k, label: ASK[k].label, v, ev: clip((evidence || {})[k], 200) });
+  }
+  if (!confirm) return { log: id, lead: g.lead_id, dry: true, plan, skipped };
+  let sfH = {};
+  for (const p of plan) { const r = await applyAnswer(g.lead_id, p.k, p.v, { who: TR_WHO, via: "transcript" }); sfH = { ...sfH, ...r.sfHearing }; }
+  let sf = { n: 0 };
+  if (Object.keys(sfH).length && sfOwner) {
+    try { sf = await sfWriteAnswer(await sfOwner(), { leadId: g.lead_id, sfLeadId: g.sf_lead_id, hearing: sfH, who: TR_WHO }); }
+    catch (e) { sf = { n: 0, error: String(e.message).slice(0, 160) }; console.error("[mcfill] 文字起こしの値を SF に書けませんでした", g.lead_id, sf.error); }
+  }
+  await P().query(`INSERT INTO mc_tr_fill (log_id, lead_id, n, res, by_user) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+    [id, g.lead_id, plan.length, JSON.stringify({ plan, skipped, sf }), clip(by, 80)]);
+  return { log: id, lead: g.lead_id, n: plan.length, plan, skipped, sf };
+}
+
 export function registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor }) {
   ensureFill().catch((e) => console.error("[mcfill] 表を作れませんでした（あとで作り直します）", e.message));
   // 充足率（管理者：全員分。ほかの人も見られる＝切り口タブと同じくログインしていれば読める）
@@ -465,4 +564,13 @@ export function registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myL
   // 夜の処理を今すぐ回す（管理者だけ。外の有料サービスは呼ばない）
   //   全リードを読むので、業務時間中は始めない（force=1 で今すぐ。2026-12-02 福井さん「重い処理は夜の9時から朝の7時まで」）
   app.post("/api/mccall/fill/run", adminOnly(async (req, res) => { if (nightDeny(req, res, "充足率の夜の処理")) return; res.json({ ok: true, ...(await fillNight()) }); }));
+  // 通話の文字起こしから埋める（管理者だけ。SHOBO のコネクタの mochicall_transcript_fill が呼ぶ）
+  app.get("/api/mccall/fill/transcript", adminOnly(async (req, res) => {
+    res.json({ ok: true, ...(await trFillList({ days: req.query.days, limit: req.query.limit })) });
+  }));
+  app.post("/api/mccall/fill/transcript", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    try { res.json({ ok: true, ...(await trFillApply({ log: b.log, values: b.values, evidence: b.evidence, confirm: b.confirm === true, by: me(req), sfOwner: () => sfActor(req) })) }); }
+    catch (e) { res.status(400).json({ error: e.message }); }
+  }));
 }

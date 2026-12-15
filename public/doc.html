@@ -134,7 +134,7 @@
     if (cur && total) $("pageno").textContent = `${cur} / ${total}`;
   }, { threshold: [0, 0.35, 0.7] });
 
-  // PDF 以外（画像・動画・音声・テキスト・zip）も見られるように（2026-11-27）。1枚のページとして、映っている間の秒数を記録する
+  // PDF 以外（画像・動画・音声・テキスト・Excel・zip）も見られるように（2026-11-27・Excel は 2026-12-14）。1枚のページとして、映っている間の秒数を記録する
   let curKind = "pdf", curFile = "";
   async function renderOther() {
     total = 1; body.innerHTML = "";
@@ -149,6 +149,24 @@
       const t = await (await fetch(fileUrl)).text();
       wrap.style.display = "block";
       wrap.innerHTML = `<pre style="white-space:pre-wrap;word-break:break-word;margin:0;font-size:13px;line-height:1.7;text-align:left">${esc0(t)}</pre>`;
+    } else if (curKind === "excel") {
+      //   Excel は表として見せる（シートごとのタブ・先頭500行まで）。下にダウンロード（2026-12-14）
+      const dl = `<a href="${fileUrl}?dl=1" download="${esc0(curFile)}" style="display:inline-block;background:#1d9e75;color:#fff;border-radius:999px;padding:7px 18px;font-weight:700;text-decoration:none;font-size:13px">ダウンロードする</a>`;
+      let sh = [];
+      try { const d = await (await fetch(fileUrl.replace(/\/file$/, "/sheet"))).json(); sh = (d && d.sheets) || []; } catch {}
+      wrap.style.display = "block";
+      if (!sh.length) {
+        wrap.innerHTML = `<div style="text-align:center;line-height:1.8"><div style="font-weight:700;font-size:15px">${esc0(curFile || "Excel")}</div><div style="color:#6b857b;font-size:12.5px;margin-bottom:12px">このファイルは、ダウンロードしてからお開きください。</div>${dl}</div>`;
+      } else {
+        const tbl = (s) => `<div style="overflow:auto;max-height:72vh;border:1px solid #dfe9e4;border-radius:8px"><table style="border-collapse:collapse;font-size:12.5px;min-width:100%">${s.rows.map((r, i) => `<tr>${r.map((c) => `<${i ? "td" : "th"} style="border:1px solid #e6eeea;padding:5px 8px;white-space:pre-wrap;text-align:left;vertical-align:top;${i ? "" : "background:#f1f8f4;position:sticky;top:0"}">${esc0(c)}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</table></div>${s.more ? `<div style="color:#6b857b;font-size:12px;margin-top:6px">先頭の500行だけを出しています。全部はダウンロードしてご覧ください。</div>` : ""}`;
+        const tabs = sh.length > 1 ? `<div class="xl-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${sh.map((s, i) => `<button type="button" data-i="${i}" style="border:1px solid #cfe0d8;background:${i ? "#fff" : "#e8f5ef"};color:#0d5b47;border-radius:999px;padding:4px 12px;font-size:12.5px;cursor:pointer">${esc0(s.name)}</button>`).join("")}</div>` : "";
+        wrap.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div style="font-weight:700">${esc0(curFile || "Excel")}</div>${dl}</div>${tabs}<div class="xl-body">${tbl(sh[0])}</div>`;
+        wrap.querySelectorAll(".xl-tabs button").forEach((b) => b.addEventListener("click", () => {
+          wrap.querySelectorAll(".xl-tabs button").forEach((x) => { x.style.background = "#fff"; });
+          b.style.background = "#e8f5ef";
+          wrap.querySelector(".xl-body").innerHTML = tbl(sh[Number(b.dataset.i)]);
+        }));
+      }
     } else {
       // zip など、その場で開けないもの：ダウンロードしてもらう
       wrap.innerHTML = `<div style="text-align:center;line-height:1.8"><div style="font-weight:700;font-size:15px">${esc0(curFile || "ファイル")}</div><div style="color:#6b857b;font-size:12.5px;margin-bottom:12px">このファイルは、ダウンロードしてからお開きください。</div><a href="${fileUrl}?dl=1" download="${esc0(curFile)}" style="display:inline-block;background:#1d9e75;color:#fff;border-radius:999px;padding:9px 22px;font-weight:700;text-decoration:none">ダウンロードする</a></div>`;
