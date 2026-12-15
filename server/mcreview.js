@@ -5,6 +5,9 @@
 //   サーバーは「次に集める会社」を渡し、集めた要点を受け取って会社（会社名の鍵）×職種で持ち、架電画面に出すだけ。
 //   AI も外のサービスも呼ばない（お金が増えない）。
 import { dbPool, normCompanyKey } from "./db.js";
+import { heatOf } from "./mcheat.js";          // 架電画面の「激アツ・アツい」の帯と同じ決め方
+import { leadOfKeys } from "./mcrowlink.js";   // 今日かけるリストの行 → MOCHICALL のリード
+import { jstDay } from "./mcnormalize.js";
 
 // 要点の上限。これより長いものは断る（切って残すと、本文の頭をそのまま写したものが残るため）
 export const GIST_MAX = 120;
@@ -152,6 +155,29 @@ export function pickQueue(rows, checked, limit) {
   return out;
 }
 
+// 今日かけるリストを優先して集める順（2026-12-15 福井さん「今日かけるリストの中で推定アポ率が高い企業、アツい・激熱の企業を優先的に口コミ調査」）。
+//   架電の前に口コミが入っていないと、かける人がトークに使えない。いちばん効くのは「今日かける・アポになりそうな会社」なので、
+//   激アツ → アツい（架電画面の帯と同じ heatOf）→ 推定アポ率（apo_p）の高い順 → ホット度の高い順に並べる。
+//   rows：今日の分のリード（heat に heatOf の lv を入れたもの）。並べ替えるだけの純粋な関数（試験で直接呼ぶ）
+const HEAT_RANK = { max: 2, hot: 1 };
+export function rankToday(rows) {
+  const n = (v) => (v == null || !Number.isFinite(+v) ? -1 : +v);
+  return rows.slice().sort((a, b) => (HEAT_RANK[b.heat] || 0) - (HEAT_RANK[a.heat] || 0) || n(b.apo_p) - n(a.apo_p) || n(b.hot) - n(a.hot) || (a.id || 0) - (b.id || 0));
+}
+// 今日の分（全員の今日かけるリスト。未割り振りの入れ物は除く）の会社を読むSQL。$1＝今日の日付、$2＝商材。
+//   今日の分の表は「リストの鍵・行の鍵」で持っているので、リードは src_key で引く（重複の印が付いたものより元のリードを先に）
+export const TODAY_SQL = `WITH td AS (
+    SELECT t.list_key AS l, k.v AS k, substr(t.owner_key, strpos(t.owner_key, '|') + 1) AS who FROM mochica_bales_today t,
+      jsonb_array_elements_text(CASE WHEN jsonb_typeof(t.keys) = 'array' THEN t.keys ELSE '[]'::jsonb END) AS k(v) WHERE t.day = $1 AND right(t.owner_key, 1) <> '|'
+    UNION SELECT e->>0, e->>1, substr(t.owner_key, strpos(t.owner_key, '|') + 1) FROM mochica_bales_today t,
+      jsonb_array_elements(CASE WHEN jsonb_typeof(t.ext) = 'array' THEN t.ext ELSE '[]'::jsonb END) AS e WHERE t.day = $1 AND right(t.owner_key, 1) <> '|')
+  SELECT DISTINCT ON (c.id) c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
+      c.research->>'location' AS location, c.research->>'biz' AS biz, c.hot, c.apo_p, c.seg, c.xd, c.hearing, c.done, c.dup_of, td.who
+    FROM td JOIN LATERAL (SELECT c1.* FROM mc_call_leads c1 WHERE ${leadOfKeys("c1", "td.l", "td.k")} ORDER BY (c1.dup_of IS NULL) DESC, c1.id DESC LIMIT 1) c ON true
+    JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE l.biz = $2 AND NOT l.closed AND NOT c.done AND c.dup_of IS NULL AND COALESCE(btrim(c.company), '') <> ''
+    ORDER BY c.id`;
+
 export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHICA", pool = null }) {
   const P = () => pool || dbPool();
   let _ready = null;
@@ -205,8 +231,10 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 10));
     // source を付けると、そのサイトをまだ見ていない会社を返す（Indeed が人の確認で止まって飛ばした会社を、あとから Indeed だけ集め直すため）
     const only = REVIEW_SOURCES[req.query.source] ? String(req.query.source) : "";
+    // prio=today：今日かけるリストの会社だけを、激アツ → アツい → 推定アポ率の高い順に返す（rankToday）
+    const prio = req.query.prio === "today" ? "today" : "";
     const [rows, ck, st] = await Promise.all([
-      P().query(`SELECT c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
+      prio ? todayRows() : P().query(`SELECT c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
           c.research->>'location' AS location, c.research->>'biz' AS biz
         FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
         WHERE l.biz=$1 AND NOT l.closed AND NOT c.done AND c.dup_of IS NULL AND COALESCE(btrim(c.company),'') <> ''
@@ -216,11 +244,26 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
           (SELECT count(DISTINCT ckey) FROM mc_reviews) AS companies`),
     ]);
     const picked = pickQueue(rows.rows, new Set(ck.rows.map((r) => r.ckey)), limit);
-    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
+    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, prio, sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
       stats: { checked: +st.rows[0].checked, reviews: +st.rows[0].reviews, companies: +st.rows[0].companies },
       items: picked.map((r) => ({ leadId: r.id, company: r.company, ckey: r.ckey, roles: r.roles || "", site: r.site || "", location: r.location || "", biz: (r.biz || "").slice(0, 80),
-        q: searchName(r.company) })) });
+        q: searchName(r.company), ...(prio ? { heat: r.heat || "", apoP: r.apo_p == null ? null : +r.apo_p, who: r.who || "" } : {}) })) });
   }));
+  // 今日の分のリードに、架電画面と同じ熱さ（最後の記録・14日以内に開いた日程調整メールから）を付けて並べる。
+  //   今日の分は全員で数百〜千数百社。記録とメールは1回ずつまとめて読む（会社ごとに聞かない）
+  async function todayRows() {
+    const leads = (await P().query(TODAY_SQL, [jstDay(), BIZ])).rows;
+    if (!leads.length) return { rows: [] };
+    const ids = leads.map((r) => r.id);
+    const [lg, bk] = await Promise.all([
+      P().query(`SELECT DISTINCT ON (lead_id) lead_id, outcome, created_at FROM mc_call_logs WHERE lead_id = ANY($1::int[]) AND NOT undone ORDER BY lead_id, created_at DESC`, [ids]).catch(() => ({ rows: [] })),
+      P().query(`SELECT lead_id, opened_at, booked_at, open_n FROM mc_book_links WHERE lead_id = ANY($1::int[]) AND opened_at >= now() - interval '14 days'`, [ids]).catch(() => ({ rows: [] })),
+    ]);
+    const last = new Map(lg.rows.map((r) => [r.lead_id, r])), books = new Map();
+    for (const b of bk.rows) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
+    const withHeat = leads.map((r) => ({ ...r, heat: heatOf({ lead: r, logs: last.has(r.id) ? [last.get(r.id)] : [], books: books.get(r.id) || [] }).lv || "" }));
+    return { rows: rankToday(withHeat) };
+  }
 
   // ---- 集める側：集めた口コミを入れる ----
   //   { companies: [{ leadId, company, sources: { openwork: { score, count, url, none } … }, items: [{ source, extId, role, rating, topic, posted, gist, url }] }] }

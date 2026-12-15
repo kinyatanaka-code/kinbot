@@ -28,6 +28,7 @@ await fetch('/api/mccall/reviews/queue?limit=10', { credentials: 'include' }).th
 返るもの：`items[]` に `leadId`・`company`・`q`（サイトで探す名前）・`roles`（募集職種）・`location`・`biz`・`site`。
 `stats` に、これまで見た会社の数・口コミの数。配られた会社 → 次にかける時刻が早い会社の順。90日以内に見た会社は出ない。
 Indeed だけ集め直すときは `?source=indeed`（Indeed をまだ見ていない会社が出る）。
+**今日かけるリストを先に集めるときは `?prio=today`**（2026-12-15 福井さん）：全員の今日の分の会社だけを、激アツ → アツい（架電画面の帯と同じ決め方）→ 推定アポ率の高い順に返す。items に `heat`（max／hot／空）・`apoP`・`who`（だれの今日の分か）が付く。`source` と一緒に使える。
 
 ### 2. 1社ずつ、サイトごとに見る
 
