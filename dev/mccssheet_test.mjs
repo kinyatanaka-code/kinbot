@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
 import { registerMcCs, RENEW_STAGES, aidOf, sheetOverlay, renewMap } from "../server/mccs.js";
 import { sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore, offAid } from "../server/mccssheet.js";
-import { deliverRows, deliverPatch, STEPS } from "../server/mccsdeliver.js";
+import { deliverRows, deliverPatch, STEPS, EDIT, onbSoql } from "../server/mccsdeliver.js";
 
 let pass = 0;
 const ok = (name) => { pass++; console.log("ok", name); };
@@ -102,7 +102,11 @@ const SHEET = [HEAD1, HEAD2,
   assert.ok(deliverPatch("delivery_date__c", "12/21").error);
   assert.deepEqual(deliverPatch("delivery_date__c", "").f, { delivery_date__c: null });
   assert.deepEqual(deliverPatch("finish_onboarding__c", "true").f, { finish_onboarding__c: true });
-  ok("納品管理：受注にオンボーディングを当てる・直せる項目と値を絞る");
+  // 読み手に見えない項目は SOQL に入れない（関係の項目は元の参照の項目で見る）
+  const q = onbSoql(new Set(["Id", "Account__c", "CS_representative__c", "finish_onboarding__c"]));
+  assert.ok(q.includes("CS_representative__r.Name") && q.includes("finish_onboarding__c") && !q.includes("Onboarding_finishdate__c") && !q.includes("Plan__c"));
+  assert.ok(onbSoql(null).includes("Onboarding_finishdate__c"));
+  ok("納品管理：受注にオンボーディングを当てる・直せる項目と値を絞る・見えない項目は読まない");
 }
 
 // ---------- 2. 重さ（現場の量） ----------
@@ -147,9 +151,13 @@ else {
   registerMcCs(app, { pool, mochicaSet: async () => new Set(["cs@example.com", "admin@example.com"]), isAdmin: (req) => req.user === "admin@example.com",
     custData: async () => ({ rows: cust, sfBase: "", notes: [], csv: { file: "x.csv", n: 3 } }), csvAccounts: async () => [], custVer: () => 0, listMembers: async () => [],
     readSheet: async (owner, id, range) => { sheetCalls++; assert.match(range, /ユーザー更新進捗一覧/); return SHEET; },
-    sfQueryAll: async (owner, soql) => (/FROM Onboading__c/.test(soql) ? onbs : opps), sfOperator: async () => "op@example.com", sfActor: async (req) => req.user,
+    sfQueryAll: async (owner, soql) => (/FROM Onboading__c/.test(soql) ? (assert.ok(!soql.includes("Onboarding_finishdate__c")), onbs) : opps), sfOperator: async () => "op@example.com", sfActor: async (req) => req.user,
     sfUpdate: async (owner, so, id, f) => { sfWrites.push({ owner, so, id, f }); return { ok: true }; },
-    sfDescribe: async () => ({ fields: [{ name: "Onboarding_Process__c", type: "picklist", picklistValues: [{ value: "00：受注/契約", active: true }, { value: "01：事前打ち合わせ実施", active: true }] }] }) });
+    // 読み手に見えない項目（Onboarding_finishdate__c）と、直せない項目（nextaction__c）を混ぜておく
+    sfDescribe: async () => ({ fields: [{ name: "Onboarding_Process__c", type: "picklist", updateable: true, picklistValues: [{ value: "00：受注/契約", active: true }, { value: "01：事前打ち合わせ実施", active: true }] },
+      ...["Id", "Name", "Account__c", "Opptunity__c", "CreatedDate", "LastModifiedDate", "CS_representative__c", ...Object.keys(EDIT)].filter((n) => n !== "Onboarding_Process__c" && n !== "Onboarding_finishdate__c")
+        .map((name) => ({ name, type: "string", updateable: !["Id", "Name", "CreatedDate", "LastModifiedDate", "nextaction__c"].includes(name) }))] }),
+  });
 
   assert.equal((await call("POST", "/api/mochica/cs/sheet-import", { body: { dry: true } })).code, 403);
   let r = await call("POST", "/api/mochica/cs/sheet-import", { user: "admin@example.com", body: { dry: true } });
@@ -201,6 +209,8 @@ else {
   // 納品管理
   let d = await call("GET", "/api/mochica/cs/deliver");
   assert.deepEqual([d.code, d.rows.length, d.rows[0].onb.id, d.picks.Onboarding_Process__c.length, d.steps.length], [200, 1, "a0P000000000001AAA", 2, STEPS.length]);
+  assert.ok(!d.canEdit.includes("nextaction__c") && d.canEdit.includes("delivery_date__c"));
+  assert.equal((await call("PUT", "/api/mochica/cs/deliver/a0P000000000001AAA", { body: { field: "nextaction__c", value: "x" } })).code, 403);
   r = await call("PUT", "/api/mochica/cs/deliver/a0P000000000001AAA", { body: { field: "Onboarding_Process__c", value: "勝手な段階" } });
   assert.equal(r.code, 400);
   r = await call("PUT", "/api/mochica/cs/deliver/a0P000000000009AAA", { body: { field: "Onboarding_Process__c", value: "01：事前打ち合わせ実施" } });

@@ -428,8 +428,10 @@
     const q = S.dlQ.trim().toLowerCase(), steps = S.dl.steps, picks = (S.dl.picks || {}).Onboarding_Process__c || [];
     const list = S.dl.rows.filter((r) => (S.dlTab === "all" || (S.dlTab === "none" ? !r.onb : S.dlTab === "done" ? dlDone(r) : r.onb && !dlDone(r)))
       && (!S.dlCs || (r.onb && r.onb.cs === S.dlCs)) && (!q || [r.name, r.opp, r.owner, r.onb && r.onb.cs, r.onb && r.onb.seller].some((x) => String(x || "").toLowerCase().includes(q))));
-    const date = (r, f) => `<input type="date" class="ce dt" data-f="${f}" value="${esc(String(r.onb.v[f] || "").slice(0, 10))}" />`;
-    const stage = (r) => { const cur = r.onb.v.Onboarding_Process__c || ""; return `<select class="ce" data-f="Onboarding_Process__c">${cur ? "" : `<option value=""></option>`}${[...new Set([...picks, cur].filter(Boolean))].map((x) => `<option${x === cur ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>`; };
+    // SF で直せない項目（読み手の権限が無い）は、押せないようにする
+    const ro = (f) => (S.dl.canEdit && !S.dl.canEdit.includes(f) ? " disabled title=\"SF で直せない項目です\"" : "");
+    const date = (r, f) => `<input type="date" class="ce dt" data-f="${f}" value="${esc(String(r.onb.v[f] || "").slice(0, 10))}"${ro(f)} />`;
+    const stage = (r) => { const cur = r.onb.v.Onboarding_Process__c || ""; return `<select class="ce" data-f="Onboarding_Process__c"${ro("Onboarding_Process__c")}>${cur ? "" : `<option value=""></option>`}${[...new Set([...picks, cur].filter(Boolean))].map((x) => `<option${x === cur ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>`; };
     const row = (r) => {
       const o = r.onb, head = `<td class="num dim">${jd(r.close)}</td>
         <td class="co"><span class="lk" title="${esc(r.name)}（商談：${esc(r.opp)}）">${esc(r.name)}</span>${o ? `<a class="ext" href="${esc(sfUrl("Onboading__c", o.id))}" target="_blank" rel="noopener" title="SF のオンボーディングを開く">${EXT}</a>` : ""}</td>
@@ -438,8 +440,8 @@
       return `<tr data-id="${esc(o.id)}" class="${dlDone(r) ? "k-ok" : ""}">${head}
         <td>${esc(o.cs)}</td><td title="${esc(o.plan)}">${esc(String(o.plan).replace(/【ＭＯＣＨＩＣＡ】/, "").slice(0, 16))}</td>
         <td>${stage(r)}</td><td>${date(r, "delivery_date__c")}</td>
-        ${steps.map((s) => `<td class="dl-st"><input type="checkbox" class="ce" data-f="${s.chk}"${o.v[s.chk] ? " checked" : ""} aria-label="${esc(s.l)}" />${date(r, s.d)}</td>`).join("")}
-        <td><input class="ce" data-f="nextaction__c" value="${esc(o.v.nextaction__c || "")}" /></td><td>${date(r, "nextactiondate__c")}</td>
+        ${steps.map((s) => `<td class="dl-st"><input type="checkbox" class="ce" data-f="${s.chk}"${o.v[s.chk] ? " checked" : ""}${ro(s.chk)} aria-label="${esc(s.l)}" />${date(r, s.d)}</td>`).join("")}
+        <td><input class="ce" data-f="nextaction__c" value="${esc(o.v.nextaction__c || "")}"${ro("nextaction__c")} /></td><td>${date(r, "nextactiondate__c")}</td>
         <td class="num dim">${jd(o.paidStart)}</td></tr>`;
     };
     el.innerHTML = list.length ? `<div class="tblw rn-wrap"><table class="t rn-t dl-t"><thead><tr><th class="num">受注日</th><th class="co">会社</th><th>受注担当</th><th>CS担当</th><th>プラン</th><th>段階</th><th>納品日</th>

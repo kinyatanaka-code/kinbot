@@ -29,7 +29,12 @@ export const EDIT = {
 const READ = ["Id", "Name", "Account__c", "Opptunity__c", "CreatedDate", "LastModifiedDate", "CS_representative__r.Name", "winopp_owner__c", "Plan__c", "MOCHICA_plan__c",
   "Paid_operation_start__c", "Paid_operation_end__c", "Accountsheet_Deadline__c", "Accountsheet_collectiondate__c", "initial_setting__c", "option__c", ...Object.keys(EDIT)];
 const OPP_SOQL = `SELECT Id, Name, AccountId, Account.Name, CloseDate, Amount, Owner.Name FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS} ORDER BY CloseDate DESC`;
-const ONB_SOQL = `SELECT ${[...new Set(READ)].join(", ")} FROM Onboading__c WHERE Account__c IN (SELECT AccountId FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS})`;
+// 読む項目は、SF の項目定義（describe）で読み手に見えるものだけにする。
+//   SF は見えない項目が1つでも入ると全体を断る（本番で 2026-12-15 に「No such column」で納品管理が開けなかった）
+export function onbSoql(have) {
+  const ok = (f) => !have || have.has(f.split(".")[0].replace(/__r$/, "__c"));
+  return `SELECT ${[...new Set(READ)].filter(ok).join(", ")} FROM Onboading__c WHERE Account__c IN (SELECT AccountId FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS})`;
+}
 
 const line = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const ymd = (v) => { const s = String(v ?? "").trim().slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) ? s : ""; };
@@ -78,7 +83,7 @@ export function registerMcCsDeliver(app, deps) {
   const sfUpdate = deps.sfUpdate || sfUpdateRecord;
   const sfDescribe = deps.sfDescribe || describeObject;
   const sfOwner = async (req) => (await sfOperator().catch(() => "")) || (await sfActor(req));
-  const cache = { at: 0, rows: null, loading: null, picks: null, pickAt: 0, base: "" };
+  const cache = { at: 0, rows: null, loading: null, picks: null, pickAt: 0, have: null };
 
   // 段階の選択肢は SF の項目の定義から取る（1時間は覚えておく）。取れなければ、いま使われている値だけを出す
   async function picks(owner) {
@@ -87,6 +92,9 @@ export function registerMcCsDeliver(app, deps) {
       const d = await sfDescribe(owner, "Onboading__c");
       const p = {}; for (const f of d.fields || []) if (EDIT[f.name] && f.type === "picklist") p[f.name] = (f.picklistValues || []).filter((x) => x.active !== false).map((x) => x.value);
       cache.picks = p; cache.pickAt = Date.now();
+      // 見える項目の一覧（読む SOQL と、直せる項目を絞るのに使う）。直せない項目（updateable=false）は画面から書かない
+      cache.have = new Set((d.fields || []).map((f) => f.name));
+      cache.canEdit = new Set((d.fields || []).filter((f) => f.updateable).map((f) => f.name));
     } catch (e) { console.warn("[mccs-deliver] オンボーディングの項目定義を読めませんでした:", String(e.message || e).slice(0, 160)); }
     return cache.picks || {};
   }
@@ -96,7 +104,8 @@ export function registerMcCsDeliver(app, deps) {
       if (typeof sfQueryAll !== "function") throw new Error("SF を読む道具がありません");
       const owner = await sfOwner(req);
       if (!owner) throw new Error("SF につながっている人がいません。SF 連携をしてから開き直してください。");
-      const [opps, onbs] = await Promise.all([sfQueryAll(owner, OPP_SOQL, 5000), sfQueryAll(owner, ONB_SOQL, 10000), picks(owner)]);
+      await picks(owner);
+      const [opps, onbs] = await Promise.all([sfQueryAll(owner, OPP_SOQL, 5000), sfQueryAll(owner, onbSoql(cache.have), 10000)]);
       Object.assign(cache, { rows: deliverRows(opps, onbs), at: Date.now() });
       return cache;
     })().finally(() => { cache.loading = null; });
@@ -106,8 +115,9 @@ export function registerMcCsDeliver(app, deps) {
   app.get("/api/mochica/cs/deliver", guard(async (req, res) => {
     let c;
     try { c = await load(req, req.query.refresh === "1"); }
-    catch (e) { return res.status(502).json({ error: "SF の受注を読めませんでした（" + String(e.message || e).slice(0, 160) + "）。少し待ってから「読み直す」を押してください。" }); }
-    res.json({ ok: true, rows: c.rows, picks: c.picks || {}, steps: STEPS.map(([k, l, chk, d]) => ({ k, l, chk, d })), edit: Object.fromEntries(Object.entries(EDIT).map(([k, [l, t]]) => [k, { l, t }])),
+    // SF の断りの理由は文の後ろ（「No such column …」など）にあるので、後ろを残して見せる
+    catch (e) { const m = String(e.message || e).replace(/\n|\s+/g, " "); return res.status(502).json({ error: "SF の受注を読めませんでした（" + (m.length > 220 ? "…" + m.slice(-220) : m) + "）。少し待ってから「読み直す」を押してください。" }); }
+    res.json({ ok: true, rows: c.rows, picks: c.picks || {}, canEdit: c.canEdit ? [...c.canEdit].filter((k) => EDIT[k]) : null, steps: STEPS.map(([k, l, chk, d]) => ({ k, l, chk, d })), edit: Object.fromEntries(Object.entries(EDIT).map(([k, [l, t]]) => [k, { l, t }])),
       at: new Date(c.at).toISOString(), days: DAYS });
   }));
 
@@ -122,8 +132,9 @@ export function registerMcCsDeliver(app, deps) {
     const pk = await picks(await sfOwner(req));
     const { f, label, error } = deliverPatch(String(b.field || ""), b.value, pk);
     if (error) return res.status(400).json({ error });
+    if (cache.canEdit && !cache.canEdit.has(String(b.field))) return res.status(403).json({ error: `${label}は SF で直せない項目になっています。SF の画面で直すか、管理者に伝えてください。` });
     const step = STEPS.find((s) => s[2] === b.field);
-    if (step && f[b.field] === true && !row.onb.v[step[3]]) f[step[3]] = todayJst();
+    if (step && f[b.field] === true && !row.onb.v[step[3]] && (!cache.canEdit || cache.canEdit.has(step[3]))) f[step[3]] = todayJst();
     const before = { ...row.onb.v };
     const changed = Object.keys(f).filter((k) => String(before[k] ?? "") !== String(f[k] ?? ""));
     if (!changed.length) return res.json({ ok: true, same: true, onb: row.onb });
