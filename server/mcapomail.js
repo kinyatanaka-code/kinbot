@@ -176,6 +176,57 @@ export function apoMailText({ company = "", person = "", sender = {}, who = "set
   };
   return { subject: fillApoMail(APO_MAIL_SUBJECT, vars), bodyText: fillApoBody(vars) };
 }
+// ---- 前日リマインド（2026-12-15 福井さん「前日リマインドメールを送れるようにして」）----
+//   案内メールと同じ人（アポを取った人の Gmail・担当 FS を CC）から、商談の前の日の朝8時に送る。
+//   案内メールのスレッドが見つかれば、その返信（件名「Re: 【ご案内】…」）として送る。先方は前のメールと並んで見られ、
+//   返信も同じスレッドに来るので、アポイントのタブの「先方の返信」（server/mcaporeply.js）でそのまま拾える。
+//   スレッドが見つからないときは、下の件名で新しく送る。本文の書き方・署名は案内メールの型（MOCHICA の名前は書かない）にそろえる。
+export const APO_REMIND_SUBJECT = "【リマインド】{いつ}のお打ち合わせについて（{自社名}）";
+export const APO_REMIND_PARAS = [
+  ["{会社名}", "{お客様名}様"],
+  ["いつも大変お世話になっております。", "{名乗り}でございます。"],
+  ["{いつ}のお打ち合わせにつきまして、", "あらためてご案内いたします。"],
+  ["【日時】{商談日時}", "【形式】Web会議（Zoom）", "{ZoomURL}", "{ミーティングID}", "{パスコード}", "{FSの携帯}"],
+  ["お時間になりましたら、上記URLよりご入室ください。", "ご都合が変わられた場合は、お手数ですが本メールにご返信ください。"],
+  ["{担当の紹介}"],
+  ["{お客様名}様とお話出来ることを楽しみにしております。", "当日はどうぞよろしくお願いいたします。"],
+  ["{署名}"],
+].map((lines) => lines.join("\n"));
+// 「明日」か「12月21日(月)」か。送る日（today＝日本時間の YYYY-MM-DD）の次の日なら「明日」。金曜に月曜の分を送るときは日付で書く
+export function apoRemindWhen(start, today) {
+  const j = new Date(new Date(start).getTime() + 9 * 3600e3);
+  const day = j.toISOString().slice(0, 10);
+  const [y, m, d] = String(today || "").split("-").map(Number);
+  const next = y ? new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10) : "";
+  return day === next ? "明日" : `${j.getUTCMonth() + 1}月${j.getUTCDate()}日(${"日月火水木金土"[j.getUTCDay()]})`;
+}
+// 件名と本文。引数は apoMailText と同じ（送るのはいつも取った人なので who は無い）。today は送る日（日本時間）。
+//   replyTo＝案内メールの件名（スレッドの返信にするとき。「Re: 」を付けて同じ件名にしないと、Gmail が同じスレッドにまとめない）
+export function apoRemindText({ company = "", person = "", sender = {}, fsSei = "", sameAsFs = false, when = "", start = null, today = "", room = "", fsMobile = "", zoomPass = "", replyTo = "" }) {
+  const itsu = apoRemindWhen(start, today);
+  const vars = {
+    "会社名": company, "お客様名": person || "ご担当者", "名乗り": sender.sei ? `${OUR_COMPANY}の${sender.sei}` : OUR_COMPANY, "自社名": OUR_COMPANY,
+    "いつ": itsu, "商談日時": when, "ZoomURL": room, "FSの携帯": telText(fsMobile),
+    "ミーティングID": zoomIdLine(room), "パスコード": zoomPassLine(zoomPass),
+    "担当の紹介": sameAsFs || !fsSei ? "" : `当日は、弊社の${fsSei}が担当させていただきます。`,
+    "署名": apoMailSig({ name: sender.name, sei: sender.sei, romaji: sender.romaji, email: sender.email, mobile: sender.mobile }),
+  };
+  const re = String(replyTo || "").trim();
+  return { subject: re ? (/^re:/i.test(re) ? re : `Re: ${re}`) : fillApoMail(APO_REMIND_SUBJECT, vars), bodyText: fillApoBody(vars, APO_REMIND_PARAS) };
+}
+// 前日リマインドを送る日と、その日に送る商談の範囲（日本時間）。now は Date。
+//   平日は次の日の商談。金曜は土・日・月の商談をまとめて送る（土日は送らない。土日の朝に先方へメールを出さないため）。
+//   返す from・to は UTC の Date（to は含まない）。土日は null
+export function apoRemindRange(now) {
+  const j = new Date(now.getTime() + 9 * 3600e3);
+  const wd = j.getUTCDay();
+  if (wd === 0 || wd === 6) return null;
+  const y = j.getUTCFullYear(), m = j.getUTCMonth(), d = j.getUTCDate();
+  const days = wd === 5 ? 3 : 1;
+  return { today: new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10),
+    from: new Date(Date.UTC(y, m, d + 1) - 9 * 3600e3), to: new Date(Date.UTC(y, m, d + 1 + days) - 9 * 3600e3) };
+}
+
 // ---- Zoom のミーティングID・パスコード（2026-12-10 福井さん「アポ取ったときのメール zoom の ID とパスワードをデフォルトで」）----
 //   URL を開けない・アプリから番号で入りたい先方のために、URL の下に書く。
 //   ID は会議室 URL の /j/数字 から作る（URL が無い・形が違うときは行ごと出さない）。

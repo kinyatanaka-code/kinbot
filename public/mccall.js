@@ -4900,6 +4900,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
           <div class="mca-meta">${a.lost ? `<span class="lost" title="${esc(`${a.lost.by} が ${dayHead(a.lost.at)} にリスケ失注${a.lost.sf ? "（SF の商談も失注）" : ""}`)}">${esc(a.lost.why)}</span>` : ""}<span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
           ${mailLine(a)}
+          ${remindLine(a)}
           <div class="mca-rps" data-rps="${a.id}">${replyHtml(a)}</div>
           ${a.imp ? `<div class="mca-imp">担当者の印象：${esc(a.imp)}</div>` : ""}
           ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}
@@ -4925,6 +4926,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.querySelectorAll("[data-sfl]").forEach((b) => b.addEventListener("click", () => launchApo(b.dataset.sfl)));
     box.querySelectorAll("[data-amsend]").forEach((b) => b.addEventListener("click", () => sendApoMail(b.dataset.amsend)));
     box.querySelectorAll("[data-amdone]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amdone, true, b)));
+    box.querySelectorAll("[data-amremind]").forEach((b) => b.addEventListener("click", () => sendApoRemind(b.dataset.amremind)));
     box.querySelectorAll("[data-amundo]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amundo, false, b)));
     box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
     box.querySelectorAll("[data-arec]").forEach((b) => b.addEventListener("click", () => { const a = APO.items.find((x) => String(x.id) === b.dataset.arec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
@@ -5048,6 +5050,27 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       toast(`${r.to} に案内メールを送りました`); apoView();
     }, `<dl class="mca-sfplan">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || "")}</dd>`).join("")}</dl>${stop ? `<p class="mcc-note" style="color:#B4441F">${esc(stop)}</p>` : ""}
       <pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:280px;overflow:auto;font-family:inherit;font-size:12.5px">${esc(p.bodyText || "")}</pre>`);
+  }
+  // 前日リマインド（2026-12-15 福井さん）：商談の前の日の朝8時に、アポを取った人の Gmail から先方へ自動で送る（担当 FS は CC）。
+  //   カードには、送った・送れなかった（理由）・いつ送る予定か・送らない理由を出す。送れなかったものは、これからの商談ならカードから送り直せる
+  function remindLine(a) {
+    const r = a.remind; if (!r) return "";
+    if (r.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>前日リマインド 送信済み（${esc(dayHead(r.at))} ${esc(hhmm(r.at))}）</span>${r.to ? `<small>宛先 ${esc(r.to)}</small>` : ""}</div>`;
+    if (r.state === "ng") {
+      const b = a.canLaunch && new Date(a.at).getTime() > Date.now() ? `<span class="mca-mlb"><button type="button" class="mca-sfb" data-amremind="${a.id}">${mailIco}送り直す</button></span>` : "";
+      return `<div class="mca-sf ng mca-ml">${mailIco}<span>前日リマインドを送れませんでした</span><small>${esc(r.why || "理由が記録に残っていません")}</small>${b}</div>`;
+    }
+    if (r.state === "plan") return new Date(a.at).getTime() > Date.now() ? `<div class="mca-sf mca-ml">${mailIco}<span>前日リマインド ${esc(dayHead(r.at))} ${esc(hhmm(r.at))} に自動で送ります</span></div>` : "";
+    // 送らないもの：商談が終わったアポには出さない（終わったアポで「送りません」と並ぶと紛らわしいため）
+    return new Date(a.at).getTime() > Date.now() ? `<div class="mca-sf mca-ml">${mailIco}<span>前日リマインドは送りません</span><small>${esc(r.why || "")}</small></div>` : "";
+  }
+  function sendApoRemind(id) {
+    const a = (APO.items || []).find((x) => String(x.id) === String(id));
+    dialog("前日リマインドを送り直す", `${a ? `${a.company} の商談（${dayHead(a.at)} ${hhmm(a.at)}）について、` : ""}アポを取った人の Gmail から、先方へ前日リマインドを送ります（担当 FS は CC）。先方に届くメールなので、取り消せません。`, "送る", async () => {
+      // 送れなかったときは窓に理由を出す（dialog が受け取って表示する）
+      await post(`/api/mccall/logs/${id}/apo-remind/send`, {});
+      toast("前日リマインドを送りました"); apoView();
+    });
   }
   async function doneApoMail(id, done, b) {
     b.disabled = true;

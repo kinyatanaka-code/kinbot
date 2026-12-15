@@ -101,7 +101,8 @@ import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRe
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
 import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請を、チームの社員に出して承認してもらう（2026-12-07 福井さん）
-import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
+import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";
+import { registerMcApoRemind } from "./mcaporemind.js";   // 前日リマインド（2026-12-15 福井さん）   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
 import { registerMcSize, startSize } from "./mcsize.js";   // 従業員数・採用人数を出どころ付きで調べる（2026-12-08 福井さん「全件埋める」）
@@ -134,7 +135,7 @@ import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1�
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
-import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile, mcInternSig, zoomMeetingId } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
+import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile, mcInternSig, zoomMeetingId, apoRemindText, apoRemindRange } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
 
 const BIZ = "MOCHICA";
@@ -6148,9 +6149,10 @@ export function registerMcCall(app, deps) {
     if (missing && missing.length) return { ok: false, err: `型どおりに作るための情報が足りないので送りませんでした：${missing.join("・")}（MOCHICA の「アポの案内メール」の画面で管理者が入れられます）` };
     const cc = fs.email !== setter ? fs.email : "";
     try {
-      await gmailSend(setter, { to, subject, bodyText, cc });
+      const sr = await gmailSend(setter, { to, subject, bodyText, cc });
       console.log(`[mccall] アポの案内メールを送信：${g.company || ""} → ${to}（${setter} の Gmail${cc ? `・CC ${cc}` : ""}）`);
-      return { ok: true, sent: true, from: setter, to, cc, subject, at: new Date().toISOString() };
+      // threadId は前日リマインドをこのメールへの返信として送るために残す（2026-12-15）
+      return { ok: true, sent: true, from: setter, to, cc, subject, at: new Date().toISOString(), ...(sr && sr.threadId ? { threadId: sr.threadId } : {}) };
     } catch (e) {
       return { ok: false, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
     }
@@ -7160,7 +7162,9 @@ export function registerMcCall(app, deps) {
         lost: f.lost ? { at: f.lost.at, by: names.get(f.lost.by) || f.lost.by || "", why: f.lost.why || "リスケ失注", sf: !!(f.lost.sf && f.lost.sf.ok) } : null,
         canLose: !f.lost && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
         // 「立ち上げる」を押せるのは、アポを取った本人・担当の FS・管理者だけ（/api/mccall/logs/:id/sf-launch と同じ決まり）
-        sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req), mail: mails[i] };
+        sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req), mail: mails[i],
+        // 前日リマインド（2026-12-15）：送った・送れなかった・いつ送る予定か
+        remind: apoRemindView(g) };
     }) });
   }));
   // ---- 案内メールを、あとから送る・手で対応済みにする（2026-12-03 福井さん「一宮高知県自動車学校・日本企画株式会社は案内メールを送って。
@@ -7227,6 +7231,9 @@ export function registerMcCall(app, deps) {
     console.log(`[mccall] アポの案内メールを${done ? "手で対応済みに" : "対応済みから戻す"}：${r.g.company || ""}（${me(req)}）`);
     res.json({ ok: true, done });
   }));
+  // ---- 前日リマインド（2026-12-15 福井さん）：中身は server/mcaporemind.js ----
+  const { apoRemindView } = registerMcApoRemind(app, { guard, isAdmin, me, nameMap, dayText, apoMailLoad, apoContact, apoMailTo, roomOf, senderOf, zoomPassOf, mailErrText, fsApoMin,
+    gmailSend, getSettings, saveSettings, closersOf: (g) => (g.lead_src === "cust" ? csClosers() : mcClosers()) });
   app.get("/api/mccall/logs/:id/apo-event", guard(async (req, res) => {
     const r = await apoEvLoad(req, parseInt(req.params.id, 10)); if (r.error) return res.status(r.status).json({ error: r.error });
     // 今の中身は、読めた予定から取る（だれかがカレンダーで直していれば、その中身から直せるように）
