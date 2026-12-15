@@ -243,13 +243,14 @@ export function restoreConnectOnce() {
 //   （12/8「コネクト情報を獲得したリードは入れ替えで外さない」とぶつかるので、外すかは福井さんが決める）。
 //   確定は架電中（9:00〜19:30）は断る（配り直しが現場の画面を変えるため）。外した会社は元の担当を控え、gateUndo で戻せる（没収の「戻す」と同じ）
 export const sweepHourOk = (d = new Date()) => { const j = new Date(d.getTime() + 9 * 3600e3); const m = j.getUTCHours() * 60 + j.getUTCMinutes(); return m >= 19 * 60 + 30 || m < 9 * 60; };
-export async function gateSweep({ confirm = false, expect = null, by = "" } = {}) {
-  const dry = await mcBalesSeize({ all: true, gate: true, dry: true });
+//   hard＝追いかけ・ナーチャリングも抜く（アポ済み・今日かけた会社は残す）。anytime＝架電中でも外す（2026-12-15 福井さん「いますぐ・全件抜いて」。既定はどちらもオフ）
+export async function gateSweep({ confirm = false, expect = null, by = "", hard = false, anytime = false } = {}) {
+  const dry = await mcBalesSeize({ all: true, gate: true, hard, dry: true });
   const pub = { dry: true, n: dry.n, call: dry.call, gateWhy: dry.gateWhy, keep: dry.keep, keepWhy: dry.keepWhy,
     people: (dry.people || []).map((x) => ({ name: x.name, call: x.call, out: x.n, gateWhy: x.gateWhy, keep: x.keep, keepWhy: x.keepWhy, sample: x.sample })) };
   if (!confirm) return { ...pub, note: "下見だけ。何も動かしていません。外すのは gate=true・confirm=true・expect=下見の n（19:30〜翌9:00 だけ）。keep の会社は外しません" };
-  if (!sweepHourOk()) return { ...pub, refused: "架電中（9:00〜19:30）は外しません。19:30 以降にもう一度" };
-  const r = await mcBalesSeize({ all: true, gate: true, expect: expect == null ? dry.n : Number(expect), by: by || "alloc_check" });
+  if (!anytime && !sweepHourOk()) return { ...pub, refused: "架電中（9:00〜19:30）は外しません。19:30 以降にもう一度" };
+  const r = await mcBalesSeize({ all: true, gate: true, hard, expect: expect == null ? dry.n : Number(expect), by: by || "alloc_check" });
   if (r.changed) return { ...pub, changed: true, note: "下見のあとに件数が変わりました。もう一度下見してから" };
   return { dry: false, released: r.released, people: (r.people || []).map((x) => ({ name: x.name, released: x.released })), undo: "gateUndo=true・confirm=true で、没収で外した会社をまとめて元の担当へ戻せます" };
 }

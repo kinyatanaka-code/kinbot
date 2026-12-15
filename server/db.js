@@ -14719,7 +14719,7 @@ export async function mcBalesCallSplitAll() {
 //     従業員数が分からないだけの会社（証拠なし）は抜かない（大きい会社も混じるため）。件数は unknown に出す。「条件を直す」の設定に関係なく従業員数だけを見る
 //   gate（2026-12-15 福井さん「いま混ざっている分」）：関所（mcGateRows）と同じ判定で、かけてはいけない会社だけを対象にする。
 //     残すのは must と同じ（アポ・今日かけた・追いかけ・ナーチャリング＝コネクト情報など）。残した数は keep に理由ごとに出す（福井さんが決めるため）
-async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false, gate = false } = {}) {
+async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false, gate = false, hard = false } = {}) {   // hard＝gate で、追いかけ・ナーチャリングも残さず抜く（2026-12-15 福井さん「すでに入っているものも含めて全件抜いて」。アポ済み・今日かけた会社は残す）
   const owned = await mcOwnedAll(listKey, run_at, col, val, { withOut: small });
   let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0, gw = null;
   if (gate) {
@@ -14761,7 +14761,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
     const why = gate ? "gate" : small ? "small" : must ? "must" : d.cc ? "can" : d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
     //   wide・must・gate では今日の分に入っているだけの会社は抜く（今日かけた会社は残す）。must は人が決めた掛け直し（mustCheck の keep）も残す
     const mv = must ? mu.get(`${x.l}|${x.k}`) : null;
-    const kp = d.apo ? "apo" : small ? "" : (!wide && !must && !gate && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
+    const kp = d.apo ? "apo" : small ? "" : (!wide && !must && !gate && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : gate && hard ? "" : d.fol ? "follow" : d.nur ? "nurture" : "";
     const gwy = gw ? gw.get(id) : "";
     if (kp) { out.keep[kp]++; if (gw) out.keepWhy[`${kp}:${gwy}`] = (out.keepWhy[`${kp}:${gwy}`] || 0) + 1; continue; }
     if (gw) out.gateWhy[gwy] = (out.gateWhy[gwy] || 0) + 1;
@@ -14777,7 +14777,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
 const SEIZE_SAMPLE = 5;   // 1人の下見で見せる、外す会社の例の数（mcSeizePlan が使う）
 //   name＝1人、all＝全員（メンバー別に出している人。選んでいなければ担当のいる全員）。dry＝下見だけ。
 //   expect＝下見の件数。確定のときに数え直した件数と違えば、何も変えずに changed を返す（下見のあとに変わった分まで黙って外さないため）
-export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false, small = false, gate = false } = {}) {   // small＝従業員99名以下と読めた会社を追いかけ・ナーチャリングでも抜く（2026-12-15）   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）   // gate＝関所の条件外の会社だけ抜く（2026-12-15）
+export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false, small = false, gate = false, hard = false } = {}) {   // small＝従業員99名以下と読めた会社を追いかけ・ナーチャリングでも抜く（2026-12-15）   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）   // gate＝関所の条件外の会社だけ抜く（2026-12-15）
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday(); await ensureMcHold();
   const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : "";
   if (!listKey || !col) throw new Error("BALES の主のリストがありません");
@@ -14790,7 +14790,7 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
   } else { const v = String(name || "").trim(); if (!v) throw new Error("名前を指定してください"); names = [v]; }
   const go = async () => {
     const people = [];
-    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small, gate }));
+    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small, gate, hard }));
     const sum = (f) => people.reduce((s, x) => s + f(x), 0), keys = (o) => Object.keys(o);
     const add = (f) => people.reduce((o, x) => { for (const [k, v] of Object.entries(f(x) || {})) o[k] = (o[k] || 0) + v; return o; }, {});
     const head = { wide: !!wide, must: !!must, small: !!small, gate: !!gate, ...(gate ? { gateWhy: add((x) => x.gateWhy), keepWhy: add((x) => x.keepWhy) } : {}), all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
@@ -14804,7 +14804,7 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
     if (dry) return { dry: true, ...head, people: people.map(pub) };
     if (expect != null && Number(expect) !== head.n) return { changed: true, expect: Number(expect), ...head, people: people.map(pub) };
     let released = 0;
-    for (const x of people) { x.released = x.rows.length ? await mcHoldRelease(listKey, col, x.name, x.rows, "seize", { nur: !!small }) : 0; released += x.released; }
+    for (const x of people) { x.released = x.rows.length ? await mcHoldRelease(listKey, col, x.name, x.rows, "seize", { nur: !!small || (!!gate && !!hard) }) : 0; released += x.released; }
     if (released) console.log(`[mcBales] 残りの架け先でない会社の担当を外して未割り振りに戻しました（没収）：${people.filter((x) => x.released).map((x) => `${x.name} ${x.released}件`).join("・")}${by ? ` by ${by}` : ""}`);
     return { ...head, released, people: people.map(pub) };
   };
