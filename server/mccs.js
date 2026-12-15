@@ -9,6 +9,9 @@
 import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
 import { custData, custId15, likeWords, custCsvAccounts, custVer } from "./mccust.js";
 import { registerMcCsCall } from "./mccscall.js";
+import { registerMcCsDeliver } from "./mccsdeliver.js";
+import { SHEET_ID, SHEET_RANGE, sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore } from "./mccssheet.js";
+import { readSheet } from "./google.js";
 
 export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
 export const RANKS = ["S", "A", "B", "C"];
@@ -63,6 +66,10 @@ const DDL = [
      ADD COLUMN IF NOT EXISTS joukyou TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sarcus BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS keijo BOOLEAN NOT NULL DEFAULT false,
      ADD COLUMN IF NOT EXISTS wf TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sarcus_no TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rival TEXT NOT NULL DEFAULT '',
      ADD COLUMN IF NOT EXISTS result TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS memo TEXT NOT NULL DEFAULT ''`,
+  // 更新進捗シートから取り込んだ「会社×更新月」（2026-12-15 福井さん「今期の分をこのシートをもとにすべて埋めて」）。
+  //   今期の更新管理に出す会社の元。顧客リストに無い会社（in_list=false）も、ここにある名前・プランで出す。中身の列は mc_cs_renew に入る
+  `CREATE TABLE IF NOT EXISTS mc_cs_sheet (aid TEXT NOT NULL, cycle TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', coid TEXT NOT NULL DEFAULT '', plan_before TEXT NOT NULL DEFAULT '',
+     in_list BOOLEAN NOT NULL DEFAULT false, src TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (aid, cycle))`,
 ];
 
 // ---- 文字のそろえ方（画面から届いたものは、長さと制御文字をそろえてから DB に入れる）----
@@ -97,6 +104,32 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
       mcid: c.mcid || "", made: c.since || "", rn: rnOut(rn, end ? renew.get(aid + "|*rate") : null) });
   }
   return out;
+}
+
+// 更新進捗シートの「会社×更新月」を、更新管理の行に重ねる（2026-12-15 福井さん）
+//   ・会社のいまの更新月と同じ月の行：その行に sheet の印を付け、プラン_更新前はシートの値にする（目標の粗利をシートと合わせるため）
+//   ・ちがう月の行（今期にもう更新を済ませて有料終了月が進んだ会社・顧客リストに無い会社）：その月の行を別に作って返す（rnExtra）。
+//     rnExtra は更新管理の表にだけ出す（live=false にして、顧客一覧・ホームの数には入れない）
+//   ・どの行にも lostPrev（前の更新で確度✕だった月）を付ける。画面は lostPrev のある行を来期の表に出さない
+export function sheetOverlay(rows, sheetRows, rnM, lost) {
+  const byAid = new Map(rows.map((r) => [r.aid, r]));
+  const sk = new Map((sheetRows || []).map((s) => [s.aid + "|" + s.cycle, s]));
+  for (const r of rows) {
+    const s = r.end ? sk.get(r.aid + "|" + r.end) : null;
+    if (s) { r.sheet = true; if (s.plan_before) r.plan = s.plan_before; }
+    r.lostPrev = lostBefore(lost, r.aid, r.end);
+  }
+  const extra = [];
+  for (const s of sheetRows || []) {
+    const base = byAid.get(s.aid);
+    if (base && base.end === s.cycle) continue;
+    const rn = rnM.get(s.aid + "|" + s.cycle);
+    extra.push({ ...(base || { aid: s.aid, id: "", name: s.name, owner: "", users: 0, made: "", mcid: "", tasks: 0, voices: 0 }),
+      live: false, sheet: true, off: !base, end: s.cycle, plan: s.plan_before || (base && base.plan) || "", mcid: (base && base.mcid) || s.coid || "",
+      rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, rn: rnOut(rn, rnM.get(s.aid + "|*rate")),
+      lostPrev: lostBefore(lost, s.aid, s.cycle) });
+  }
+  return extra;
 }
 
 const YM = /^\d{4}-\d{2}$/;
@@ -393,16 +426,18 @@ export function registerMcCs(app, deps = {}) {
       await loadFix();
       const data = await loadCust(req);
       if (!data) throw new Error("顧客リストを読めませんでした");
-      const [a, t, v, ph, m, rn, accs] = await Promise.all([
+      const [a, t, v, ph, m, rn, accs, sh] = await Promise.all([
         P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
         P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
-        P().query(`SELECT * FROM mc_cs_renew`), csvAccounts(),
+        P().query(`SELECT * FROM mc_cs_renew`), csvAccounts(), P().query(`SELECT aid, cycle, name, coid, plan_before FROM mc_cs_sheet`),
       ]);
       const ai = acctIndex(data.rows, accs);
+      const rnM = renewMap(rn.rows);
       const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv,
-        renewMap(rn.rows), ai.count);
+        rnM, ai.count);
+      const rnExtra = sheetOverlay(rows, sh.rows, rnM, lostIndex(rn.rows));
       await yieldNow();
-      const body = JSON.stringify({ ok: true, rows, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv),
+      const body = JSON.stringify({ ok: true, rows, rnExtra, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv),
         csv: data.csv ? { noCsv: !!data.csv.noCsv, file: data.csv.file || "", at: data.csv.at || null, n: data.csv.n || 0, prev: data.csv.prev || null } : null, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
       Object.assign(ov, { at: Date.now(), ver: v0, cv: c0, body });
       return body;
@@ -478,13 +513,64 @@ export function registerMcCs(app, deps = {}) {
     res.json({ ok: true, n, rows: out, sfBase: data.sfBase || "" });
   }));
 
+  // ---- 更新進捗シートの取り込み（2026-12-15 福井さん「今期の分をこのシートをもとにすべて埋めて」。管理者だけ・押したときだけ）----
+  //   シートを読む（Google の権限は押した管理者のもの）→ 会社に当てる → dry なら当たり方だけ返す。dry でなければ mc_cs_sheet と mc_cs_renew に入れる
+  //   mode：fill（既定）＝SHOBO で空いている項目だけ埋める／over＝シートに値がある項目は上書き。どちらも、だれが入れたかを活動記録に1行残す
+  const sheetRead = deps.readSheet || readSheet;
+  app.post("/api/mochica/cs/sheet-import", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "シートを取り込めるのは管理者だけです。" });
+    const b = req.body || {}, mode = b.mode === "over" ? "over" : "fill";
+    const sid = /^[\w-]{20,80}$/.test(String(b.sheetId || "")) ? String(b.sheetId) : SHEET_ID;
+    let values;
+    try { values = await sheetRead(req.user, sid, SHEET_RANGE); }
+    catch (e) { return res.status(502).json({ error: "シートを読めませんでした（" + String(e.message || e).slice(0, 160) + "）。シートを見られる Google アカウントで kinbot に入っているか確かめてください。" }); }
+    const parsed = sheetParse(values);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const data = await loadCust(req);
+    if (!data) throw new Error("顧客リストを読めませんでした");
+    const cust = data.csv ? (data.rows || []).filter((r) => r.inCsv) : (data.rows || []);
+    const ai = acctIndex(data.rows, await csvAccounts());
+    const m = await sheetMatch(parsed.rows, cust, ai.rows, aidOf);
+    const cur = new Map((await P().query(`SELECT * FROM mc_cs_renew WHERE (aid, cycle) IN (SELECT unnest($1::text[]), unnest($2::text[]))`, [m.rows.map((x) => x.aid), m.rows.map((x) => x.cycle)])).rows.map((r) => [r.aid + "|" + r.cycle, r]));
+    const plan = m.rows.map((s) => ({ s, p: sheetPatch(cur.get(s.aid + "|" + s.cycle), s, mode) }));
+    const fyN = {}; for (const s of m.rows) fyN[s.cycle] = (fyN[s.cycle] || 0) + 1;
+    const out = { ok: true, dry: !!b.dry, mode, n: m.rows.length, match: m.n, months: fyN, odd: parsed.odd.slice(0, 40), oddN: parsed.odd.length,
+      change: plan.filter((x) => Object.keys(x.p).length).length, cols: plan.reduce((a, x) => { for (const k of Object.keys(x.p)) a[k] = (a[k] || 0) + 1; return a; }, {}),
+      off: m.rows.filter((x) => !x.inList).slice(0, 80).map((x) => x.name), byName: m.rows.filter((x) => x.how === "name").slice(0, 40).map((x) => `${x.name} → ${x.listName}`) };
+    if (b.dry) return res.json(out);
+    const by = await who(req), src = "更新進捗シート";
+    for (let i = 0; i < plan.length; i++) {
+      const { s, p } = plan[i];
+      await P().query(`INSERT INTO mc_cs_sheet (aid, cycle, name, coid, plan_before, in_list, src, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+        ON CONFLICT (aid, cycle) DO UPDATE SET name=EXCLUDED.name, coid=EXCLUDED.coid, plan_before=EXCLUDED.plan_before, in_list=EXCLUDED.in_list, src=EXCLUDED.src, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+        [s.aid, s.cycle, s.inList ? s.listName : s.name, s.coid, s.planBefore, s.inList, src, by]);
+      const cols = Object.keys(p);
+      if (cols.length) {
+        await P().query(`INSERT INTO mc_cs_renew (aid, cycle, updated_by, updated_at${cols.map((c) => ", " + c).join("")}) VALUES ($1,$2,$3,now()${cols.map((_, j) => `,$${j + 4}`).join("")})
+          ON CONFLICT (aid, cycle) DO UPDATE SET updated_by=EXCLUDED.updated_by, updated_at=now()${cols.map((c) => `, ${c}=EXCLUDED.${c}`).join("")}`, [s.aid, s.cycle, by, ...cols.map((c) => p[c])]);
+        await hist(s.aid, by, "renew", `更新（${s.cycle.replace("-", "/")} 終了分）：更新進捗シートから ${cols.length} 項目を入れた（${mode === "over" ? "シートの値で上書き" : "空いている項目だけ"}）`);
+      }
+      if (i % 50 === 49) await yieldNow();
+    }
+    await hist("*", by, "import", `更新進捗シートから ${m.rows.length} 社を取り込んだ（顧客リスト外 ${m.n.off} 社・項目を入れた ${out.change} 社）`);
+    touch();
+    console.log(`[mccs] 更新進捗シートの取り込み：${m.rows.length} 社（ID で当てた ${m.n.byId}・社名 ${m.n.byName}・リスト外 ${m.n.off}）・入れた ${out.change} 社`);
+    res.json({ ...out, applied: true });
+  }));
+  app.get("/api/mochica/cs/sheet-import", guard(async (req, res) => {
+    const r = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE NOT in_list)::int AS off, max(updated_at) AS at, min(cycle) AS c0, max(cycle) AS c1 FROM mc_cs_sheet`)).rows[0];
+    res.json({ ok: true, sheetId: SHEET_ID, ...r });
+  }));
+
   // ---- 更新管理：段階を進める・戻す（2026-12-14 福井さん）----
   //   更新月は画面から受け取らず、いまの CSV の有料終了月を使う（古い画面から別の年の更新を書きかえないよう、画面の月と違えば断る）
+  //   更新進捗シートから取り込んだ「会社×更新月」は、その月を直せる（今期にもう更新を済ませた会社・顧客リストに無い会社の今期の行）
   app.put("/api/mochica/cs/renew/:aid", guard(async (req, res) => {
-    const acct = await acctOf(req, String(req.params.aid || ""));
-    if (!acct || !acct.row.inCsv) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
-    const b = req.body || {};
-    const end = rowEnd(acct.row);
+    const aid = String(req.params.aid || ""), b = req.body || {};
+    const sheetRow = aidOk(aid) && /^\d{4}-\d{2}$/.test(String(b.cycle || "")) ? (await P().query(`SELECT name FROM mc_cs_sheet WHERE aid=$1 AND cycle=$2`, [aid, String(b.cycle)])).rows[0] : null;
+    const acct = sheetRow ? { aid, name: sheetRow.name } : await acctOf(req, aid);
+    if (!acct || (!sheetRow && !acct.row.inCsv)) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    const end = sheetRow ? String(b.cycle) : rowEnd(acct.row);
     if (!end) return res.status(400).json({ error: "この会社は更新月が分からないので、更新を管理できません（CSV の有料終了月か、SF の更新の商談を確かめてください）。" });
     const cycle = end;
     if (b.cycle && String(b.cycle) !== cycle) return res.status(409).json({ error: `更新月が ${cycle.replace("-", "/")} に変わっています。画面を読み直してから、もう一度入れてください。` });
@@ -753,4 +839,7 @@ export function registerMcCs(app, deps = {}) {
   registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
     sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents });
+  // ---- 納品管理（SF の新規受注とオンボーディング）。中身は server/mccsdeliver.js（2026-12-15 福井さん）----
+  registerMcCsDeliver(app, { P, guard, who, hist, isAdmin, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
+    sfUpdate: deps.sfUpdate, sfDescribe: deps.sfDescribe });
 }
