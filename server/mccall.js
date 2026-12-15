@@ -30,6 +30,7 @@ import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql, mcGateRows, mcGateNote } from "./db.js";
 import { gateOff as mcGateOff } from "./mccallable.js";   // 関所（2026-12-15 福井さん「絶対に混ざらない」）
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
+import { makeMailFail } from "./mcmailfail.js";   // メールが送れなかったらチームの FS に知らせる（2026-12-15）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { registerMcTodayAll, shiftReceivers } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
 import { loadBanOk, banLeft } from "./mcbanok.js";   // 禁止の「確認してOK」（2026-12-08）
@@ -211,7 +212,20 @@ async function withInternCc(owner, o = {}) {
   if (!add.length) return o;
   return { ...o, cc: [o.cc, ...add].map((x) => String(x || "").trim()).filter(Boolean).join(", ") };
 }
-const gmailSend = async (owner, o) => gmailSendRaw(owner, await withInternCc(owner, o));
+// メールが送れなかったとき、送った人のチームの FS（社員）にメールで知らせる（2026-12-15 福井さん。決まりは server/mcmailfail.js）。
+//   届け先は資料送付のチーム CC と同じ docTeamCc。知らせ自体は包む前の gmailSendRaw で送る（インターン生の CC を足さない・自分を呼び返さない）
+const notifyMailFail = makeMailFail({ listMembers, listUsers, teamFs: docTeamCc, send: (o, x) => gmailSendRaw(o, x), isConnected: (u) => googleConnected(u) });
+// Gmail で送れなかったら、上の知らせを出してから、いつもどおりエラーを返す（呼んだ側の動きは変えない）。
+//   知らせは待たない（画面の返事を遅らせないため）。e.mcFailNotified で「もう知らせた」を呼んだ側に伝える（二重に知らせないため）
+const gmailSend = async (owner, o = {}) => {
+  try { return await gmailSendRaw(owner, await withInternCc(owner, o)); }
+  catch (e) {
+    const err = e.needScope ? "Gmail で送る許可がありません（設定 → 外部連携 → Google のつなぎ直しが必要）" : String(e.message || e).slice(0, 200);
+    try { e.mcFailNotified = true; } catch {}
+    notifyMailFail(owner, { to: o.to, subject: o.subject, err }).catch((x) => console.warn("[mccall] メールを送れなかった知らせ", x.message));
+    throw e;
+  }
+};
 const gmailCreateDraft = async (owner, o) => gmailCreateDraftRaw(owner, await withInternCc(owner, o));
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 // リストの名前を、前の名前と一字一句同じときだけ付け替える（2026-12-11「今日かけるリスト（リスト管理）」→「かけるリスト」）。
@@ -6154,7 +6168,7 @@ export function registerMcCall(app, deps) {
       // threadId は前日リマインドをこのメールへの返信として送るために残す（2026-12-15）
       return { ok: true, sent: true, from: setter, to, cc, subject, at: new Date().toISOString(), ...(sr && sr.threadId ? { threadId: sr.threadId } : {}) };
     } catch (e) {
-      return { ok: false, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
+      return { ok: false, notified: !!e.mcFailNotified, err: e.needScope ? "あなたの Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
     }
   }
   // アポの先方の担当者とメール（2026-11-30 福井さん「アポとるときに担当者とメールアドレスが SF と違う場合があるので修正して」）。
@@ -6270,6 +6284,9 @@ export function registerMcCall(app, deps) {
         if (r.ok) flow.mail = r; else sendErr = mailErrText(r.err);
         // 送れなかった理由を Railway のログにも残す（画面の表示だけでは、あとから管理者が追えないため）
         if (sendErr) console.warn(`[mccall] アポの案内メールを自動で送れず下書きへ：${g.company || ""} → ${email || "（宛先なし）"}（${setter}）：${sendErr}`);
+        // Gmail に届く前に止まった（会議室 URL が無い・連携が無いなど）ときも、チームの FS にメールで知らせる（2026-12-15 福井さん）。
+        //   Gmail で落ちたときは gmailSend の包みがもう知らせているので、二重にしない（r.notified）
+        if (sendErr && !r.notified) notifyMailFail(setter, { kind: "アポの当日の案内メール（自動）", to: email || "（お客様のメールが分からない）", subject: `${g.company || ""} 様への当日のご案内`, err: `${sendErr}（${setterName}さんの Gmail に下書きを作ります）` }).catch(() => {});
       }
       if (!flow.mail) flow.mail = ms ? { ok: true, to: email, [ms]: true, found: true, owner: msOwner, at: new Date().toISOString() }
         : await apoGuideDraft(g, fs, { person, email, start, end, setter }).catch(err);
@@ -7233,7 +7250,7 @@ export function registerMcCall(app, deps) {
   }));
   // ---- 前日リマインド（2026-12-15 福井さん）：中身は server/mcaporemind.js ----
   const { apoRemindView } = registerMcApoRemind(app, { guard, isAdmin, me, nameMap, dayText, apoMailLoad, apoContact, apoMailTo, roomOf, senderOf, zoomPassOf, mailErrText, fsApoMin,
-    gmailSend, getSettings, saveSettings, closersOf: (g) => (g.lead_src === "cust" ? csClosers() : mcClosers()) });
+    gmailSend, notifyMailFail, getSettings, saveSettings, closersOf: (g) => (g.lead_src === "cust" ? csClosers() : mcClosers()) });
   app.get("/api/mccall/logs/:id/apo-event", guard(async (req, res) => {
     const r = await apoEvLoad(req, parseInt(req.params.id, 10)); if (r.error) return res.status(r.status).json({ error: r.error });
     // 今の中身は、読めた予定から取る（だれかがカレンダーで直していれば、その中身から直せるように）

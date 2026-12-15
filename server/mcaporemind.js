@@ -13,7 +13,7 @@ import { apoRemindText, apoRemindRange, apoWhenText } from "./mcapomail.js";
 
 // d は server/mccall.js の中の道具（アポの読み込み・宛先・会議室 URL・名乗り・送る Gmail など。案内メールと同じものを使うため渡してもらう）
 export function registerMcApoRemind(app, d) {
-  const { guard, isAdmin, me, nameMap, dayText, apoMailLoad, apoContact, apoMailTo, roomOf, senderOf, zoomPassOf, mailErrText, fsApoMin, gmailSend, getSettings, saveSettings, closersOf } = d;
+  const { guard, isAdmin, me, nameMap, dayText, apoMailLoad, apoContact, apoMailTo, roomOf, senderOf, zoomPassOf, mailErrText, fsApoMin, gmailSend, notifyMailFail, getSettings, saveSettings, closersOf } = d;
   //   送るのは「案内メールが先方へ送れたアポ」だけ（宛先・会議室 URL が確かなものだけ。下書きのまま・手で対応したアポは宛先が確かでないので送らない）。
   //   リスケ失注・取り消したアポ・アポを取ってから12時間たっていないアポ（案内メールを送ったばかり）には送らない。
   //   送ったら apo_flow.remind に「どの日時の商談の分か（for）」を残す。日時を変えたアポは、新しい日時の前の日にもう一度送る。
@@ -66,7 +66,7 @@ export function registerMcApoRemind(app, d) {
       console.log(`[mccall] 前日リマインドを送信：${g.company || ""} → ${to}（${setter} の Gmail${cc ? `・CC ${cc}` : ""}${th ? "・案内メールへの返信" : ""}）`);
       return { ok: true, to, cc, subject: t.subject, thread: !!th };
     } catch (e) {
-      return { ok: false, to, err: e.needScope ? "アポを取った人の Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
+      return { ok: false, to, notified: !!e.mcFailNotified, err: e.needScope ? "アポを取った人の Gmail で送る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）" : mailErrText(String(e.message || e).slice(0, 160)) };
     }
   }
   const remindRows = (range, ids = null) => dbPool().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src
@@ -95,6 +95,8 @@ export function registerMcApoRemind(app, d) {
           ng++;
           console.warn(`[mccall] 前日リマインドを送れませんでした：${g.company || ""}（${caller}）：${r.err}`);
           // 送れなかったことは取った人に知らせる（黙って送られないままにしない）。先方には何も出ていない
+          // チームの FS（社員）にもメールで知らせる（2026-12-15 福井さん）。Gmail で落ちたときは gmailSend の包みがもう知らせているので二重にしない
+          if (!r.notified && notifyMailFail) await notifyMailFail(caller, { kind: "前日リマインド（自動）", to: r.to || (f.mail && f.mail.to) || "（お客様のメールが分からない）", subject: `${g.company || ""} 様 ${dayText(g.apo_at)} のお打ち合わせ前日のご連絡`, err: r.err }).catch(() => {});
           await notifyPerson(caller, `⚠️ *前日リマインドを送れませんでした（MOCHICALL）*\n　${g.company || ""}　${dayText(g.apo_at)}\n理由：${r.err}\nアポイントのタブのカードから送り直すか、あなたの Gmail から手で送ってください。`).catch(() => {});
         }
         items.push({ ...item, state: r.ok ? "sent" : "ng", why: r.ok ? "" : r.err });

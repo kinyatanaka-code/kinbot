@@ -19,7 +19,7 @@ const db = new PGlite();
 const pool = { query: async (sql, params) => { const r = await db.query(sql, params); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
 
 const IN = "intern@neo-career.co.jp", IN2 = "intern2@neo-career.co.jp", NOG = "nogoogle@neo-career.co.jp", FS = "fs@neo-career.co.jp", FS2 = "fs2@neo-career.co.jp", ADM = "boss@neo-career.co.jp";
-const sent = [], notes = [], searches = [];
+const sent = [], notes = [], searches = [], fails = [];
 let gmailFail = "";
 const S = (p) => pathToFileURL(path.resolve(import.meta.dirname, "../server", p)).href;
 mock.module(S("db.js"), { namedExports: { dbPool: () => pool } });
@@ -76,6 +76,8 @@ const { apoRemindView, apoRemindRun } = registerMcApoRemind(app, {
   senderOf: async (req) => ({ name: names.get(req.user) || "", sei: String(names.get(req.user) || "").split(" ")[0], romaji: "", email: req.user, mobile: "" }),
   zoomPassOf: async () => "", mailErrText: (s) => s, fsApoMin: () => 45,
   gmailSend: async (owner, o) => { if (gmailFail) throw new Error(gmailFail); sent.push({ owner, ...o }); return { id: "m", threadId: o.threadId || "new" }; },
+  // 送れなかったらチームの FS にメールで知らせる（2026-12-15）。本物は mcmailfail.js。Gmail で落ちたときは mccall.js の包みが知らせるので、ここには来ない（e.mcFailNotified）
+  notifyMailFail: async (owner, o) => { fails.push({ owner, ...o }); return { ok: true }; },
   getSettings: async () => settings, saveSettings: async (o) => Object.assign(settings, o),
   closersOf: async () => [{ email: FS, name: "FS 太郎" }, { email: FS2, name: "FS 次郎" }],
 });
@@ -118,6 +120,9 @@ assert.equal(s10.owner, FS); assert.equal(s10.cc, "", "FS が自分で取った�
 assert.equal((await remindOf(id1)).ok, true); assert.equal((await remindOf(id1)).for, iso(T));
 const r7 = await remindOf(id7); assert.equal(r7.ok, false); assert.match(r7.err, /FS 次郎さんの会議室 URL/);
 assert.match((await remindOf(id8)).err, /Google 連携がありません/);
+assert.deepEqual(fails.map((f) => [f.owner, f.to]).sort(), [[IN2, "noroom@x.jp"], [NOG, "nog@x.jp"]], "送れなかった2件はチームの FS に知らせる");
+assert.ok(fails.every((f) => /前日リマインド/.test(f.kind) && f.err), "種類と理由を渡す");
+console.log("ok 送れなかったら、チームの FS に知らせる（会議室 URL なし・Google 連携なし）");
 assert.deepEqual(notes.map((n) => n.to).sort(), [IN2, NOG].sort(), "送れなかったら取った人に知らせる");
 assert.match(notes.find((n) => n.to === IN2).text, /前日リマインドを送れませんでした/);
 assert.equal(await remindOf(id3), undefined, "送らないものは記録しない");
