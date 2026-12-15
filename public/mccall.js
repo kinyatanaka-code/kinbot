@@ -2771,6 +2771,47 @@
     });
   }
   const REC_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>';
+  // ---- 資料のどこを見たか（2026-12-15 福井さん「調布白雲福祉会でどのページを見たのか取れていなかった。MOCHICALL 上でも資料のどこを見ているか分かるように」）----
+  //   送った資料（doc-room）のページごとの見た秒数を、履歴の上に棒で出す。電話の前に「どこに興味がありそうか」が分かるように。
+  //   会社を開いた後に別に読む（doc-room を待って会社を開くのを遅くしない）。同じ会社は2分は読み直さない（サーバーも2分控える）
+  const DP = new Map();   // リードの番号 → { at, j }
+  const DP_ICO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/><path d="M9 17v-2M12 17v-4M15 17v-6"/></svg>';
+  function loadDocPages(d) {
+    if (!d || !d.docRooms) return;
+    const id = d.lead.id, c = DP.get(id);
+    if (c && (c.busy || Date.now() - c.at < 120e3)) return;
+    DP.set(id, { ...(c || {}), busy: true });
+    api(`/api/mccall/leads/${id}/doc-pages`).catch((e) => ({ items: [], err: `資料のどこを見たかを読めませんでした（${e.message}）` }))
+      .then((j) => { DP.set(id, { at: Date.now(), j }); if (S.d && S.d.lead.id === id) { const el = $("mccTl") && $("mccTl").querySelector("[data-dp]"); if (el) el.outerHTML = docPagesBox(S.d); } });
+  }
+  function docPagesBox(d) {
+    if (!d || !d.docRooms) return "";
+    const c = DP.get(d.lead.id), j = c && c.j;
+    if (!j) return '<div class="mcc-dp" data-dp><p class="mcc-note">送った資料のどこを見たかを読み込んでいます…</p></div>';
+    if (!(j.items || []).length) return j.err ? `<div class="mcc-dp" data-dp><p class="mcc-note">${esc(j.err)}</p></div>` : '<div data-dp hidden></div>';
+    return `<div class="mcc-dp" data-dp>${j.items.map(dpItem).join("")}${j.err ? `<p class="mcc-note">${esc(j.err)}</p>` : ""}</div>`;
+  }
+  function dpItem(x) {
+    const head = `<div class="mcc-dp-h">${DP_ICO}<b>資料のどこを見たか</b><small>${esc(x.docName || "資料")}・${esc(x.who || "")} ${esc(day(x.sentAt))} 送付</small></div>`;
+    if (!x.views) return `<div class="mcc-dp-one">${head}<p class="mcc-note">まだ見られていません。</p></div>`;
+    const sum = [`${x.views}回`, x.totalSec ? `合計 ${dfSec(x.totalSec)}` : "", x.lastView ? `最後 ${dfAgo(x.lastView)}` : "",
+      x.cta ? `予約画面を開いた${x.lastCta ? `（${dfAgo(x.lastCta)}）` : ""}` : "", x.booked ? "予約済み" : ""].filter(Boolean).join("・");
+    const live = x.live && x.live.at && Date.now() - Date.parse(x.live.at) < 4 * 60e3 ? `<div class="mcc-dp-live">いま見ています${x.live.label ? `：${esc(x.live.label)}` : ""}</div>` : "";
+    // 棒の長さは、その資料でいちばん長く見たページを 100 にする（どこが長いかを見比べやすいように）
+    const bar = (label, sec, max, top) => `<div class="mcc-dp-row${top ? " top" : ""}"><span class="l" title="${esc(label)}">${esc(label)}</span><span class="b"><i style="width:${Math.max(4, Math.round((sec / (max || 1)) * 100))}%"></i></span><span class="s">${esc(dfSec(sec))}</span></div>`;
+    const rows = [];
+    if (x.pvSec) rows.push(bar("最初の紹介動画", x.pvSec, x.pvSec, false));
+    for (const doc of x.docs || []) {
+      if (doc.kind === "video") { if (doc.sec) rows.push(bar(`${doc.title}（動画${doc.reach != null ? `・${doc.reach}%まで` : ""}）`, doc.sec, doc.sec, false)); continue; }
+      if (!(doc.pages || []).length) continue;
+      const max = Math.max(...doc.pages.map((p) => p.sec));
+      rows.push(`<div class="mcc-dp-doc">${esc(doc.title)}<small>${doc.pageCount ? `${doc.maxPage || 0}／${doc.pageCount}ページまで` : ""}</small></div>`);
+      for (const p of doc.pages) rows.push(bar(p.label, p.sec, max, p.sec === max));
+    }
+    const who = (x.people || []).length > 1 ? `<small class="mcc-dp-who">見た人：${x.people.map((p) => `${esc(p.who)} ${p.views}回`).join("・")}</small>` : "";
+    const none = rows.length ? "" : '<p class="mcc-note">ページごとの記録がありません（開いてすぐ閉じた・画面を見ていなかった、などのときは数えられません）。</p>';
+    return `<div class="mcc-dp-one">${head}<div class="mcc-dp-sum">${esc(sum)}</div>${live}${rows.join("")}${none}${who}</div>`;
+  }
   function drawTl(box = $("mccTl"), closeHistory) {
     const d = S.d; if (!d || !box) return;
     // 「メモのあるものだけ」で、メモの無い記録（応答なしなど）をたためる（選んだ状態は覚えておく）
@@ -2788,9 +2829,10 @@
         ${t.text && n === 1 ? `<div class="t${t.text.length > 160 || t.text.split("\n").length > 6 ? " long" : ""}" data-ti="${i}"${t.text.length > 160 || t.text.split("\n").length > 6 ? ' title="押すと全部見られます（もう一度押すとたたみます）"' : ""}>${esc(t.text)}</div>` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
-    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
+    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}${closeHistory ? "" : docPagesBox(d)}
       ${rows ? `<div class="mcc-tl">${rows}</div>` : `<p class="mcc-note">${d.timeline.length ? "メモのある記録はまだありません。" : "まだやりとりの記録はありません。"}</p>`}`;
     const mo = box.querySelector("#mccTlMemo"); if (mo) mo.addEventListener("click", () => { ls.set("mcc_tl_memo", memoOnly ? "0" : "1"); drawTl(box, closeHistory); });
+    if (!closeHistory) loadDocPages(d);
     // 「全部見る」のボタンは外した（2026-12-06 オーナー決定。約50か所に出て一度も押されなかった）。長いメモは、メモそのものを押すと開く・たたむ（文字を選んでいるときは動かさない）
     box.querySelectorAll(".t.long").forEach((t) => t.addEventListener("click", () => { if (!String(window.getSelection?.() || "")) t.classList.toggle("open"); }));
     box.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => {

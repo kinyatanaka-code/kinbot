@@ -6,6 +6,7 @@
 //   AI も外のサービスも呼ばない（お金が増えない）。
 import { dbPool, normCompanyKey } from "./db.js";
 import { heatOf } from "./mcheat.js";          // 架電画面の「激アツ・アツい」の帯と同じ決め方
+import { DOC_BOOK_SQL } from "./mcdocfollow.js";   // 資料（doc-room）の予約画面も日程調整の動きに数える（2026-12-15）
 import { leadOfKeys } from "./mcrowlink.js";   // 今日かけるリストの行 → MOCHICALL のリード
 import { jstDay } from "./mcnormalize.js";
 
@@ -260,12 +261,13 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
     const leads = (await P().query(TODAY_SQL, [day, BIZ])).rows;
     if (!leads.length) return { rows: [], day };
     const ids = leads.map((r) => r.id);
-    const [lg, bk] = await Promise.all([
+    const [lg, bk, dk] = await Promise.all([
       P().query(`SELECT DISTINCT ON (lead_id) lead_id, outcome, created_at FROM mc_call_logs WHERE lead_id = ANY($1::int[]) AND NOT undone ORDER BY lead_id, created_at DESC`, [ids]).catch(() => ({ rows: [] })),
       P().query(`SELECT lead_id, opened_at, booked_at, open_n FROM mc_book_links WHERE lead_id = ANY($1::int[]) AND opened_at >= now() - interval '14 days'`, [ids]).catch(() => ({ rows: [] })),
+      P().query(DOC_BOOK_SQL, [ids]).catch(() => ({ rows: [] })),
     ]);
     const last = new Map(lg.rows.map((r) => [r.lead_id, r])), books = new Map();
-    for (const b of bk.rows) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
+    for (const b of [...bk.rows, ...dk.rows]) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
     const withHeat = leads.map((r) => ({ ...r, heat: heatOf({ lead: r, logs: last.has(r.id) ? [last.get(r.id)] : [], books: books.get(r.id) || [] }).lv || "" }));
     return { rows: rankToday(withHeat), day };
   }

@@ -39,13 +39,16 @@ export function roomStats(r, nowIso) {
     view_count: num(r.view_count), viewer_count: num(r.viewer_count), total_sec: num(r.total_sec),
     cta_clicks: num(r.cta_clicks), shares: num(r.shares),
     first_view_at: when(r.first_view_at), last_view_at: when(r.last_view_at), booked_at: when(r.booked_at),
+    // 資料の中の「予約する」を最後に押した時刻。日程調整の動きとして熱さ（mcheat.js）に入れる（2026-12-15 福井さん
+    //   「日程調整検知は doc-room と MOCHICALL からの日程調整 URL の両方で」）
+    last_cta_at: when(r.last_cta_at),
     // いま見ている（live）は、見えた時刻だけ残す。見終わったら一覧に出てこないことがあるので、古くなった時刻で「もう見ていない」と分かる
     live_at: r.live ? (when(r.live.at) || nowIso) : null,
     live_page: r.live ? clipT(r.live.page_label, 80) : "",
     top_page: topPage(r),
   };
 }
-const STAT_COLS = ["view_count", "viewer_count", "total_sec", "cta_clicks", "shares", "first_view_at", "last_view_at", "booked_at", "top_page"];
+const STAT_COLS = ["view_count", "viewer_count", "total_sec", "cta_clicks", "shares", "first_view_at", "last_view_at", "booked_at", "last_cta_at", "top_page"];
 
 // 一覧の行を、控えてある送付の記録に当てて「変わったものだけ」返す（変わっていない行は書かない＝DB を無駄に書かない）。
 //   当て方：送ったときに控えたルームの番号 → URL。どちらにも当たらないルーム（doc-room の画面で作ったもの等）は無視する
@@ -142,7 +145,70 @@ export function docViewLine(s) {
   if (num(s.view_count) || s.first_view_at) {
     return [`閲覧：${num(s.view_count) || 1}回`, s.first_view_at ? `初回 ${jst(s.first_view_at)}` : "", s.last_view_at ? `最後 ${jst(s.last_view_at)}` : "",
       num(s.total_sec) ? `合計 ${secText(s.total_sec)}` : "", s.top_page ? `いちばん見たところ：${s.top_page}` : "",
-      num(s.cta_clicks) ? "予約画面を開いた" : "", num(s.shares) ? `社内に共有 ${num(s.shares)}回` : ""].filter(Boolean).join("・");
+      num(s.cta_clicks) ? `予約画面を開いた${s.last_cta_at ? `（${jst(s.last_cta_at)}）` : ""}` : "", s.booked_at ? "予約されました" : "",
+      num(s.shares) ? `社内に共有 ${num(s.shares)}回` : ""].filter(Boolean).join("・");
   }
   return s.view_synced_at || s.room_id ? "閲覧：まだ見られていません" : "";
+}
+
+// ---- 日程調整の動き（2026-12-15 福井さん「日程調整検知は doc-room と MOCHICALL からの日程調整 URL の両方で検知できるように」）----
+// 熱さ（mcheat.js）は MOCHICALL の日程調整 URL（mc_book_links の opened_at / booked_at / open_n）だけを見ていた。
+// 資料（doc-room）の中の「予約する」を押したのも同じ「日程を決めようとしている」合図なので、同じ形の行にして一緒に渡す。
+//   opened_at：最後に予約画面を開いた時刻（古い控えで時刻が無いときは最後に見た時刻）／booked_at：doc-room で予約まで済んだ時刻
+// 会社をまとめて見るところ（今日の分の並び・口コミの並び）で使う SQL。$1＝会社の番号の配列。mc_book_links の読み方（14日）にそろえる
+export const DOC_BOOK_SQL = `SELECT lead_id, COALESCE(last_cta_at, last_view_at) AS opened_at, booked_at, cta_clicks AS open_n, 'doc' AS src FROM mc_doc_sends
+  WHERE lead_id = ANY($1::int[]) AND (cta_clicks > 0 OR booked_at IS NOT NULL) AND COALESCE(last_cta_at, last_view_at, booked_at) >= now() - interval '14 days'`;
+export function docBookRows(sends) {
+  const out = [];
+  for (const s of sends || []) {
+    if (!s || !(num(s.cta_clicks) || s.booked_at)) continue;
+    out.push({ src: "doc", opened_at: when(s.last_cta_at) || when(s.last_view_at), booked_at: when(s.booked_at), open_n: num(s.cta_clicks) || 1, lead_id: s.lead_id });
+  }
+  return out;
+}
+
+// ---- 資料のどこを見たか（2026-12-15 福井さん「調布白雲福祉会でどのページを見たのかを取得できてなかった。MOCHICALL 上でも資料のどこを見ているか分かるように」）----
+// doc-room の一覧（/admin/summary?view=list）は軽くするため「いちばん長く見た1ページ」しか返さず、
+// 冒頭の動画だけ見た・ページの名前が無い、などのときは空になる。ページごとの秒数はルームの詳細（GET /admin/rooms/:id）にあるので、
+// 会社を開いたときだけそれを読み、画面で棒にできる形にする（ここは計算だけ。読むのは mccall.js）。
+const tagObj = (v) => { if (v && typeof v === "object") return v; try { const o = JSON.parse(v || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } };
+// doc-room の画面と同じ名前の付け方（p.3 料金（料金））。名前もタグも無いページは「3ページ」
+function pageName(titles, tags, p) {
+  const t = clipT(titles[String(p)], 40), g = clipT(tags[String(p)], 20);
+  return t ? `p.${p} ${t}${g && !t.includes(g) ? `（${g}）` : ""}` : g ? `p.${p}（${g}）` : `${p}ページ`;
+}
+export function pageDetail(r) {
+  if (!r || typeof r !== "object") return null;
+  const docs = [];
+  let best = null;
+  for (const d of (r.documents || []).slice(0, 20)) {
+    const title = clipT(d.title || "資料", 60);
+    if (d.kind === "video") {
+      const sec = num(d.watched_sec);
+      docs.push({ title, kind: "video", sec, reach: d.reach_pct == null ? null : Math.min(100, num(d.reach_pct)), pages: [] });
+      if (sec && (!best || sec > best.sec)) best = { sec, label: `${title}（動画）` };
+      continue;
+    }
+    const titles = tagObj(d.page_titles), tags = tagObj(d.page_tags);
+    const pages = Object.entries(d.page_sec || {}).map(([p, sec]) => ({ page: num(p), sec: num(sec) }))
+      .filter((x) => x.page && x.sec).sort((a, b) => a.page - b.page).slice(0, 300)
+      .map((x) => ({ ...x, label: pageName(titles, tags, x.page) }));
+    for (const x of pages) if (!best || x.sec > best.sec) best = { sec: x.sec, label: `${title} ${x.label}` };
+    docs.push({ title, kind: d.kind || "pdf", sec: num(d.total_sec) || pages.reduce((a, x) => a + x.sec, 0), pageCount: num(d.page_count), maxPage: num(d.max_page),
+      reach: d.reach_pct == null ? null : Math.min(100, num(d.reach_pct)), pages });
+  }
+  // 資料のページではなく、ルームの冒頭の紹介動画（資料に入っていない動画＝pv）を見ていた秒数。
+  //   ページの秒数が 0 なのに合計の秒数だけある、という会社（＝調布白雲福祉会のような）の理由がここで分かる
+  const pvSec = (r.links || []).reduce((a, l) => a + num(l && l.pv_sec), 0);
+  // だれが見たか（送った相手・社内に共有された先）。見ていないリンクは出さない
+  const people = (r.links || []).filter((l) => l && num(l.views)).slice(0, 10).map((l) => ({
+    who: l.parent_token || l.kind === "shared" ? `共有先${l.label ? `（${clipT(l.label, 30)}）` : ""}` : "送った相手",
+    views: num(l.views), sec: num(l.total_sec), last: when(l.last_view_at) }));
+  const lv = r.live || r.viewing_now || null;
+  return {
+    views: num(r.view_count), totalSec: num(r.total_sec), firstView: when(r.first_view_at), lastView: when(r.last_view_at),
+    cta: num(r.cta_clicks), lastCta: when(r.last_cta_at), booked: when(r.booked_at), pvSec, docs, people,
+    top: best ? best.label : "",
+    live: lv ? { at: when(lv.at || lv.since), label: clipT(lv.page_label || "", 80), title: clipT(lv.document_title || "", 60) } : null,
+  };
 }
