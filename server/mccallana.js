@@ -17,7 +17,10 @@
 const nz = (v) => String(v || "").replace(/[\s　]/g, "");
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
 // mchist.js と同じ番号の鍵（+81… を 0… に直す）。Zoom の相手番号とリードの番号をそろえる
-export { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
+// 「export { … } from」は外へ渡すだけで、このファイルの中では telKey が使えない。
+// 12/10 の書き換えでそうなり、インサイドの数が「telKey is not defined」で全部 0 になった（2026-12-15）ので、import してから export する
+import { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
+export { telKey };
 const rx = (...a) => new RegExp(a.join("|"));
 
 // ───────── メモの読み方 ─────────
