@@ -120,7 +120,7 @@ import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリス
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
 import { registerMcTransfer } from "./mctransfer.js";   // リードの移行申請・渡す（2026-11-27 福井さん）   // 18の切り口で全件をつかむ（2026-11-27 福井さん）
-import { planFromBales, MAX_AGE_H } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
+import { planFromBales, MAX_AGE_H, balesSyncOff } from "./mcbalessync.js";   // BALES でかけた結果で「かける」の順番を変える（2026-11-25）
 import { FILL_APIS, FILL_SOQL_FIELDS, readMemo, readInputs, planFills, pickedFields, hiresBucket, isPlaceholderName, splitName, leadNameUpd } from "./mcsffill.js";
 import { isJunkCompany } from "./mcjunk.js";   // 「テスト山田」「ロープレ練習」など会社名ではないリードを見分ける（2026-11-26 福井さん）
 import { formRun } from "./mcform.js";   // 問い合わせフォームの自動送信（2026-11-20）
@@ -690,6 +690,9 @@ export async function mynaviEnqueue(companies, { wait = false } = {}) {
 //   今だれかが開いているリードは動かさない（その人がかけているところなので）。次に見張りの行が届いたときに入れ直す
 let _balesRates = null, _balesRun = null;
 export function applyBalesCalls() {
+  // BALES からの書き込みを止めているあいだは何もしない（2026-12-15 福井さん「BALES のデータで MOCHICALL を上書きしない」。mcbalessync.js の balesSyncOff）。
+  //   続けて動くナーチャリングの引き継ぎ（BALES の所有者で担当を付け替える）も、ここで一緒に止まる
+  if (balesSyncOff()) return Promise.resolve({ off: true });
   if (_balesRun) return _balesRun;
   _balesRun = (async () => {
     await ensure();
@@ -3045,6 +3048,8 @@ export function registerMcCall(app, deps) {
   // dry＝数えるだけ（管理者の下見）。戻り値は所有者ごとの件数と、どう扱ったかの内訳
   let _handoverAt = 0, _handoverRun = null;
   async function nurtureHandover({ dry = false, force = false } = {}) {
+    // BALES からの書き込みを止めているあいだは、管理者が押しても引き継がない（BALES の所有者・予約で MOCHICALL の担当・掛け直しを書き換えるため）。下見（dry）は数えるだけなので出す
+    if (!dry && balesSyncOff()) return { skipped: "BALES はもう使っていないので、BALES からの引き継ぎは止めています（MOCHICALL のデータを上書きしないため）" };
     if (!dry && _handoverRun) return _handoverRun;
     if (!dry && !force && Date.now() - _handoverAt < 5 * 60e3) return { skipped: "5分以内に動かしたばかり" };   // 見張りは10分ごとに何度も届くので、間を空ける
     // 自動で動くのは、管理者が下見を見て1回目を動かしたあとだけ（mcHandoverOn）。いきなり2千件の担当を書き換えないため
@@ -3185,7 +3190,7 @@ export function registerMcCall(app, deps) {
   app.get("/api/mccall/nurture-handover", adminOnly(async (req, res) => { res.json({ ok: true, on: !!(await getSettings().catch(() => ({}))).mcHandoverOn, ...(await nurtureHandover({ dry: true })) }); }));
   app.post("/api/mccall/nurture-handover", adminOnly(async (req, res) => {
     const r = await nurtureHandover({ force: true });
-    if (!r.error) await saveSettings({ mcHandoverOn: true });
+    if (!r.error && !r.skipped) await saveSettings({ mcHandoverOn: true });
     console.log(`[mccall] ナーチャリングの引き継ぎを動かしました by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));

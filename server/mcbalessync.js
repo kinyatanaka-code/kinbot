@@ -16,6 +16,14 @@
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mccadence.js と同じ作り）。
 import { CADENCE, WHY_HUMAN, jstAt, jstHour, nextWeekday, nextMissAt, BLOCK_RE, nextAfterBlock } from "./mccadence.js";
 
+// BALES からの書き込みを止める切り替え（2026-12-15 福井さん「もうすでに BALES では架電していないので、BALES のデータの影響で MOCHICALL のデータが上書きされないように」）。
+//   BALES でかけなくなったので、BALES から届く行（見張り・取り込み・詳しい中身）はもう新しくならない。古い BALES の結果・所有者・予約で、
+//   MOCHICALL の「終わり・次にかける時刻・担当」や、架電画面が読む行の中身を書き換えないよう、既定で止める。
+//   止めるのは「書き込む」ところだけ。すでに入っている BALES の行（架電の履歴・タイムライン）はそのまま読める。
+//   また BALES を使うときだけ、Railway の環境変数 MC_BALES_SYNC_ON=1 で元に戻す
+export const balesSyncOff = () => process.env.MC_BALES_SYNC_ON !== "1";
+export const BALES_OFF_MSG = "BALES はもう使っていないので、BALES からの取り込みは止めています（MOCHICALL のデータを古い BALES の中身で上書きしないため）";
+
 // 見張りの行（BALES のリード一覧の1行）から MOCHICALL の行に写す項目（架電で変わるものだけ。所有者などは写さない）
 export const CALL_KEYS = ["lastCalledAt", "lastCalledComment", "callResult", "lastActivityAt", "lastActivityTypeText", "lastActivityComment", "lastLeadStageName"];
 export const NEXT_RE = /^nextActions\.\d+\.(?:reservedAt|isDone|id|[A-Za-z]+(?:\.[A-Za-z]+)?)$/;
