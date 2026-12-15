@@ -85,10 +85,11 @@ export async function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROL
     put(to, x);
   }
   await tick();
-  //   1) 役割の人：足立さん（過去失注）→ 小賀坂さん（担当者名なし）→ 重永さん（アポ確率の上から・片寄らない）
-  if (held.has(roles.pl)) pick(roles.pl, (x) => !!x.pl);
+  //   1) 役割の人：重永さん（アポ確率の上から・片寄らない）→ 足立さん（過去失注）→ 小賀坂さん（担当者名なし）
+  //   重永さんを先に（12/15 の下見で、足立さん・小賀坂さんが先に取ると重永さんの見込みが3位だった）。役割の会社は人によって重ならないので、先に取っても役割は崩れない
+  if (held.has(roles.top)) pick(roles.top, () => true, { top: true });
+  await tick(); if (held.has(roles.pl)) pick(roles.pl, (x) => !!x.pl);
   await tick(); if (held.has(roles.noName)) pick(roles.noName, (x) => !!x.noName);
-  await tick(); if (held.has(roles.top)) pick(roles.top, () => true, { top: true });
   await tick();
   //   2) みんな：自分の持ちを空きまで残す（動かさない）。多い人は、全体の割合より多く持っている組から手放す
   const gAll = new Map(); for (const x of rows) gAll.set(balKey(x), (gAll.get(balKey(x)) || 0) + 1);
