@@ -2634,6 +2634,8 @@
         const memo = w.querySelector("[data-bom]").value.trim();
         if (!memo) throw new Error("なぜ禁止ではないと思うかを書いてください");
         const j = await post("/api/mccall/ban-ok-requests", { leadId: L.id, memo });
+        // 管理者は自分で許可できるので、Chat の URL を待たずに、そのまま許可・却下の窓を開く（2026-12-15 福井さん「管理者の OK が出たら突破できるように」）
+        if (S.admin && j.id) { setTimeout(() => window.mcBanOkOpen(j.id), 0); return; }
         toast(`「${L.company || ""}」の確認を頼みました。${j.told || j.warn || ""}`);
       }, `<label class="mcc-field" style="margin-top:12px">なぜ禁止ではないと思うか <b style="color:#b42318">*</b>（200字まで）<textarea data-bom maxlength="200" placeholder="例：禁止になっているのはグループの別の会社（ライクキッズ）で、この会社（ライク株式会社）ではない"></textarea></label>`);
   }
@@ -2691,7 +2693,13 @@
       if (f.outcome === "redial") { S.cache.delete(L.id); await open(L.id); loadQueue(false); return; }
       const n = nextItem(); if (n) { await open(n.id); loadQueue(false); } else { S.d = null; await loadQueue(true); }
       cm("next", n ? n.id : 0, oneTap === true);   // コールモード中なら、開いた会社へ自動で発信（オフなら何もしない）
-    } catch (e) { S.busy = false; setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}` }]); }
+    } catch (e) {
+      S.busy = false;
+      // アプローチ禁止で止まったときは、その場で確認を頼めるようにする（開いたときは禁止に当たっていなかった会社でも、記録の時に当たることがある）。
+      //   社員か管理者が許可すると例外に入り、もう一度「記録」を押せば通る（2026-12-15 福井さん）
+      const banAct = e.data && e.data.ban && S.d ? { label: S.admin ? "禁止ではないと確認して許可する" : "禁止ではないと確認を頼む", fn: async () => { banOkRequestDialog(); } } : null;
+      setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}${banAct ? "。禁止ではないときは、確認を頼んで許可されたら、もう一度記録してください" : ""}`, ...(banAct ? { act: banAct } : {}) }]);
+    }
   }
   async function skip() {
     // 飛ばしたことをサーバーにも残す（レポートの「飛ばした」に数えるため。開いていた印もここで外れる）
