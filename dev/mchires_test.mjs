@@ -3,11 +3,13 @@
 //   確かめること：
 //     ① hiresRead：架電で聞いた数があればそれ。無ければほかの出どころのいちばん小さい数
 //     ② 夜の調べ（mc_size）や SF の採用人数だけが少ないと言っている会社も、流れの段4で外れる
+//     ④ 本番の量（30万行）で重くない（流れは1回の数え直しで全部の行に1回ずつ呼ぶ）
 //     ③ 流れ（mcflow.js）が、画面の採用人数の出どころ（mccall.js HIRE_EST・mccuts.js の hires）を全部読んでいる
 //        （新しい出どころを画面にだけ足して、判定に足し忘れると落ちる）
 //   使い方：node dev/mchires_test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { perf } from "./mcperf.mjs";
 import { hiresRead, icpAttrs, icpOut, cleanCfg, ICP_DEFAULT } from "../server/mcicp.js";
 
 let ok = 0, ng = 0;
@@ -54,6 +56,9 @@ await t("③ 流れが画面と同じ出どころを読んでいる", () => {
   //   画面の出どころが増えたら、ここと mcflow.js の両方を直す（数が変わったら落とす）
   const n = (est.match(/COALESCE\(|\$\{/g) || []).length;
   assert.equal((est.match(/mc_size|plannedHires|WBR\(|RX\(/g) || []).length, 4, `HIRE_EST の出どころの数が変わった（${n}）。mcflow.js の採用人数の読み方にも足して、この試験を直す`);
+});
+await t("④ 重さ：30万行の採用人数を読む", async () => {
+  await perf("採用人数を読む 30万行", () => { let x = 0; for (let i = 0; i < 300000; i++) x += hiresRead(i % 7 ? null : 8, i % 3, null, i % 11, "", 5) || 0; return x; }, { ms: 300 });
 });
 console.log(`\n${ok} ok / ${ng} NG`);
 process.exit(ng ? 1 : 0);
