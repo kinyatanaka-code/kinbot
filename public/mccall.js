@@ -2803,7 +2803,8 @@
     if (x.pvSec) rows.push(bar("最初の紹介動画", x.pvSec, x.pvSec, false));
     for (const doc of x.docs || []) {
       if (doc.kind === "video") { if (doc.sec) rows.push(bar(`${doc.title}（動画${doc.reach != null ? `・${doc.reach}%まで` : ""}）`, doc.sec, doc.sec, false)); continue; }
-      if (!(doc.pages || []).length) continue;
+      // 紹介動画だけ見て、資料のページは開いていない（調布白雲福祉会の形）と分かるように、何も見ていない資料も1行出す
+      if (!(doc.pages || []).length) { rows.push(`<div class="mcc-dp-doc">${esc(doc.title)}<small>ページは見られていません${doc.pageCount ? `（全${doc.pageCount}ページ）` : ""}</small></div>`); continue; }
       const max = Math.max(...doc.pages.map((p) => p.sec));
       rows.push(`<div class="mcc-dp-doc">${esc(doc.title)}<small>${doc.pageCount ? `${doc.maxPage || 0}／${doc.pageCount}ページまで` : ""}</small></div>`);
       for (const p of doc.pages) rows.push(bar(p.label, p.sec, max, p.sec === max));
