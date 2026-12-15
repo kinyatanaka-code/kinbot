@@ -209,12 +209,13 @@ function shoboKey(env) {
   for (const name of SHOBO_KEY_NAMES) { const v = String(env[name] || "").trim(); if (v) return { key: v, keyName: name }; }
   return { key: "", keyName: "" };
 }
-// SHOBO の Gemini は、ふだんは止めておく（2026-12-15 田中さん「shobo の全部の GEMINI API はきって！
-//   MOCHICA は MOCHICA で API 契約してつなぎなおす」）。いまのキーの請求をこちらで持たないため、
-//   SHOBO から Gemini へは何も送らない。MOCHICA の契約でつなぎ直したら、新しいキーを SHOBO_GEMINI_API_KEY に入れ、
-//   SHOBO_GEMINI_ENABLED=1 にすると元どおり動く（コードを戻さなくてよいように、環境変数で戻せる形にした）。
-function shoboOff() { return String(process.env.SHOBO_GEMINI_ENABLED || "").trim() !== "1"; }
-const SHOBO_OFF_MSG = "SHOBO の AI（Gemini）は止めています（2026-12-15 田中さんの指示：MOCHICA で API の契約をしてつなぎ直すまで）。つなぎ直したら SHOBO_GEMINI_API_KEY に新しいキーを入れ、SHOBO_GEMINI_ENABLED=1 にしてください。";
+// SHOBO の Gemini を止めるスイッチ（2026-12-15）。
+//   はじめ田中さん「shobo の全部の GEMINI API はきって」で止めたが、同じ日に
+//   「MOCHCA_GEMINI_API_KEY はつなげていいよ」（MOCHICA の契約のキー）となったので、ふだんは動かす。
+//   DOC の共通キー（GEMINI_API_KEY）には SHOBO から流れない（専用キーが無いときは 503 で止まり、共通キーに戻さない）。
+//   また止めたいときは SHOBO_GEMINI_ENABLED=0 にすると、コードを直さずに止められる。
+function shoboOff() { return String(process.env.SHOBO_GEMINI_ENABLED || "").trim() === "0"; }
+const SHOBO_OFF_MSG = "SHOBO の AI（Gemini）は止めています（SHOBO_GEMINI_ENABLED=0）。動かすときは管理者が SHOBO_GEMINI_ENABLED を外してください。";
 let shoboOffWarned = false;
 function shoboCfg() {
   const env = process.env;
@@ -285,7 +286,7 @@ async function shoboFetch(input, init) {
   // 429 を「止まった」と受け取って、同じ会社を何度も試さずに休むようにできているため
   if (shoboOff()) {
     shoboSpend.blocked++; shoboDirty = true;
-    if (!shoboOffWarned) { shoboOffWarned = true; console.warn("[SHOBO Gemini] SHOBO_GEMINI_ENABLED=1 でないため、SHOBO から Gemini には送りません"); }
+    if (!shoboOffWarned) { shoboOffWarned = true; console.warn("[SHOBO Gemini] SHOBO_GEMINI_ENABLED=0 のため、SHOBO から Gemini には送りません"); }
     return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: SHOBO_OFF_MSG } }), { status: 429, headers: { "content-type": "application/json" } });
   }
   if (!c.key) { console.error("[SHOBO Gemini] SHOBO_GEMINI_API_KEY が未設定のため送れません"); return new Response(JSON.stringify({ error: { code: 503, message: "SHOBO 用の Gemini キー（SHOBO_GEMINI_API_KEY）が未設定です。管理者に連絡してください。" } }), { status: 503, headers: { "content-type": "application/json" } }); }

@@ -97,8 +97,8 @@ async function inferOne(row, opts, values) {
   }
   // ② AI（ネット検索＋公式サイトの本文＋gBizINFO の事業内容）。SHOBO の上限の残りを先に確かめる
   const st = shoboGeminiStatus();
-  // SHOBO の Gemini を止めているときは、AI の段に進まず見立てごと止める（2026-12-15 田中さん：SHOBO の Gemini は全部止める）
-  if (st.off) { job.stopReq = true; job.stopReason = "SHOBO の Gemini を止めている（MOCHICA の契約でつなぎ直すまで）"; return null; }
+  // SHOBO の Gemini を止めているとき（SHOBO_GEMINI_ENABLED=0）は、AI の段に進まず見立てごと止める
+  if (st.off) { job.stopReq = true; job.stopReason = "SHOBO の Gemini を止めている（SHOBO_GEMINI_ENABLED=0）"; return null; }
   if (!st.configured) { job.stopReq = true; job.stopReason = "SHOBO の Gemini のキーが設定されていない"; return null; }
   if (st.limitJpy - st.spentJpy < job.reserveJpy) { job.stopReq = true; job.stopReason = `SHOBO の月の上限の残りが ${job.reserveJpy} 円を切った（使用 ${st.spentJpy}/${st.limitJpy} 円）`; return null; }
   if (job.maxJpy && st.spentJpy - job.startJpy >= job.maxJpy) { job.stopReq = true; job.stopReason = `この見立てで使える額 ${job.maxJpy} 円に達した`; return null; }
