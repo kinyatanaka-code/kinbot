@@ -330,6 +330,8 @@ async function ensure() {
       id SERIAL PRIMARY KEY, slug TEXT UNIQUE, lead_id INT, sender TEXT, to_addr TEXT, cc TEXT, subject TEXT,
       sent_at TIMESTAMPTZ, opened_at TIMESTAMPTZ, open_n INT DEFAULT 0, booked_at TIMESTAMPTZ, apo_at TIMESTAMPTZ, log_id INT,
       guest JSONB, sf_task_id TEXT, sf_err TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+    // 担当 FS を1人に決めた URL（2026-12-14 福井さん「特定個人で作成できるように」）。空なら今までどおり FS 全員の空きから決める
+    await q(`ALTER TABLE mc_book_links ADD COLUMN IF NOT EXISTS fs TEXT`);
     // どこから入った記録か（'mail'＝日程調整メールからお客様が予約）。電話の記録は空のまま
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS via TEXT`);
     // BALES CLOUD でできたことをMOCHICALL でも（2026-11-18 福井さん）：
@@ -5881,7 +5883,10 @@ export function registerMcCall(app, deps) {
     const start = new Date(g.apo_at), end60 = new Date(start.getTime() + 60 * 60e3);
     //   顧客リスト（CS）のアポは FS ではなく山田・山下のどちらか（空いているほう）へ（2026-12-01 福井さん）
     const cs = g.lead_src === "cust";
-    const [names, closers, mySetter, st] = await Promise.all([nameMap(), cs ? csClosers() : mcClosers(), cs ? { team: "", random: false } : mySetterOf(req), getSettings().catch(() => ({}))]);
+    let [names, closers, mySetter, st] = await Promise.all([nameMap(), cs ? csClosers() : mcClosers(), cs ? { team: "", random: false } : mySetterOf(req), getSettings().catch(() => ({}))]);
+    // 日程調整メールの URL が担当 FS を1人に決めていたら、その人だけを候補にする（やり直しでも同じ人。空いていなくても予定が重なる印つきでその人に入れる）
+    const bookFs = cs ? "" : String(((await P().query(`SELECT fs FROM mc_book_links WHERE log_id=$1 LIMIT 1`, [logId]).catch(() => ({ rows: [] }))).rows[0] || {}).fs || "");
+    if (bookFs) closers = closers.filter((c) => c.email === bookFs);
     const myTeam = mySetter.team;
     const setterName = names.get(setter) || setter;
     const flow = { at: new Date().toISOString(), team: cs ? "顧客リスト（CS）" : teamLabel(myTeam), warn: [], ...(cs ? { cs: true } : {}), ...(fix ? { fixed: true } : {}) };
@@ -5896,7 +5901,7 @@ export function registerMcCall(app, deps) {
     // 1) 担当の FS
     let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
     const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
-    const fs = fixFs || (cs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam));
+    const fs = fixFs || (cs || bookFs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam));
     const end = new Date(start.getTime() + (fs ? fsApoMin(fs) : 60) * 60e3);   // 予定・知らせ・案内メールは担当 FS の長さで
     if (fs) flow.fs = { email: fs.email, name: fs.name, team: teamLabel(fs.team), other: !!fs.other, conflict: !!fs.conflict, random: !!fs.random };
     if (fs && fs.random) flow.team = `ランダム→${teamLabel(fs.team) || "チームなし"}`;   // 予定の【アポ獲得】に、くじで決めたチームを出す
@@ -6074,10 +6079,13 @@ export function registerMcCall(app, deps) {
   const bookLunch = (m) => m < 780 && m + BOOK_MIN > 720;
   // お客様に出す枠：明日から2週間の平日 10〜18時（お昼を除く）、30分きざみで始まる1時間。MOCHICA の FS がだれか1人でも空いていれば出す
   //   （どの FS になるかは予約のあと afterApo が決める。同じチームの FS → 他チームの FS の順）
-  async function bookDays(sender) {
-    const closers = await mcClosers();
-    if (!closers.length) return { days: [], why: "MOCHICA の FS（クローザー）が決まっていません" };
-    const busy = await bookBusy(sender, closers);
+  //   only＝担当 FS を1人に決めた URL のとき、その人のメール。空きの読み取りは全員分を覚えたまま、数えるのだけその人にする
+  async function bookDays(sender, only = "") {
+    const all = await mcClosers();
+    if (!all.length) return { days: [], why: "MOCHICA の FS（クローザー）が決まっていません" };
+    const busy = await bookBusy(sender, all);
+    const closers = only ? all.filter((c) => c.email === only) : all;
+    if (!closers.length) return { days: [], why: "指定された担当 FS が、MOCHICA の FS（クローザー）に見つかりません" };
     if (!busy) return { days: [], why: "FS のカレンダーを読めませんでした" };
     const off = await bookOffDays(); const today = jstDayStart(new Date()).getTime(); const days = [];
     for (let d = 1; d <= BOOK_DAYS; d++) {
@@ -6103,6 +6111,13 @@ export function registerMcCall(app, deps) {
     if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
     return (await P().query(`SELECT b.*, c.company AS lead_company, c.person AS lead_person FROM mc_book_links b JOIN mc_call_leads c ON c.id=b.lead_id WHERE b.slug=$1`, [slug])).rows[0] || null;
   }
+  // 画面から来た「担当 FS の指定」を確かめる。空なら指定なし。MOCHICA の FS にいない人は断る（空きを読めない人の URL を作らないため）
+  async function bookFsOf(v) {
+    const e = String(v || "").trim().toLowerCase(); if (!e) return "";
+    const c = (await mcClosers()).find((x) => x.email === e);
+    if (!c) { const err = new Error("指定された担当 FS が、MOCHICA の FS（クローザー）に見つかりません。メンバー管理で、事業 MOCHICA・役割 クローザーを確かめてください"); err.status = 400; throw err; }
+    return c.email;
+  }
   async function bookBanned(lead) {
     return await approachBanHitLead(lead).catch(() => ({ reason: "アプローチ禁止の名簿を確認できなかったため、念のため止めています" }));
   }
@@ -6120,9 +6135,10 @@ export function registerMcCall(app, deps) {
       const fill = (t) => t.replace(/\{担当者\}/g, person || "ご担当者").replace(/\{会社名\}/g, company).replace(/\{名乗り\}/g, s.nanori);
       const last = (await P().query(`SELECT sent_at, opened_at, booked_at FROM mc_book_links WHERE lead_id=$1 AND sent_at IS NOT NULL ORDER BY sent_at DESC LIMIT 1`, [id])).rows[0] || null;
       let n = null, why = "";
-      try { const r = await bookDays(me(req)); n = r.days.reduce((a, d) => a + d.slots.length, 0); why = r.why; } catch (e) { why = `空きを読めませんでした（${String(e.message).slice(0, 80)}）`; }
+      const only = await bookFsOf((req.body || {}).fs);
+      try { const r = await bookDays(me(req), only); n = r.days.reduce((a, d) => a + d.slots.length, 0); why = r.why; } catch (e) { why = `空きを読めませんでした（${String(e.message).slice(0, 80)}）`; }
       res.json({ ok: true, to, company, person, subject: fill(BOOK_SUBJECT), body: withSig(fill(BOOK_BODY), { company, sig: await mailSig(req) }),
-        google: await googleConnected(me(req)).catch(() => false), last, slots: n, why,
+        google: await googleConnected(me(req)).catch(() => false), last, slots: n, why, fs: only, closers: (await mcClosers()).map((c) => ({ email: c.email, name: c.name, team: teamLabel(c.team) })),
         warn: to ? "" : `この会社のメールアドレスが見つかりませんでした。宛先を入れてください${mailErr ? `（${mailErr}）` : ""}` });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
@@ -6137,10 +6153,11 @@ export function registerMcCall(app, deps) {
       if (!pubBase()) return res.status(500).json({ error: "サーバーの公開 URL（PUBLIC_URL）が設定されていないので、URL を作れません。管理者に伝えてください" });
       if (!(await googleConnected(u).catch(() => false))) return res.status(400).json({ error: "あなたの Google 連携がまだです。設定 → 外部連携 → Google でつないでから、もう一度送ってください" });
       const cc = [...new Set(String(b.cc || "").split(/[,\s、]+/).filter(isMail).map((x) => x.toLowerCase()))].filter((x) => x !== to.toLowerCase() && x !== u).join(", ");
+      const only = await bookFsOf(b.fs);
       const slug = newBookSlug(); const url = bookUrl(slug);
       // {URL} を消してしまっていても、URL の無いメールにならないよう末尾に足す
       body = /\{URL\}/.test(body) ? body.replace(/\{URL\}/g, url) : `${body}\n\n${url}`;
-      const row = (await P().query(`INSERT INTO mc_book_links (slug, lead_id, sender, to_addr, cc, subject) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [slug, id, u, to, cc || null, subject])).rows[0];
+      const row = (await P().query(`INSERT INTO mc_book_links (slug, lead_id, sender, to_addr, cc, subject, fs) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [slug, id, u, to, cc || null, subject, only || null])).rows[0];
       try { await gmailSend(u, { to, subject, bodyText: body, cc }); }
       catch (e) {
         await P().query(`DELETE FROM mc_book_links WHERE id=$1`, [row.id]).catch(() => {});   // 送れなかった URL は残さない
@@ -6169,8 +6186,9 @@ export function registerMcCall(app, deps) {
       const id = parseInt(req.params.id, 10); const { lead } = await leadFor(req, id);
       if (await bookBanned(lead)) return res.status(403).json({ error: `「${lead.company}」はアプローチ禁止のため、日程調整の URL は作れません` });
       if (!pubBase()) return res.status(500).json({ error: "サーバーの公開 URL（PUBLIC_URL）が設定されていないので、URL を作れません。管理者に伝えてください" });
+      const only = await bookFsOf((req.body || {}).fs);
       const slug = newBookSlug();
-      await P().query(`INSERT INTO mc_book_links (slug, lead_id, sender) VALUES ($1,$2,$3)`, [slug, id, me(req)]);
+      await P().query(`INSERT INTO mc_book_links (slug, lead_id, sender, fs) VALUES ($1,$2,$3,$4)`, [slug, id, me(req), only || null]);
       res.json({ ok: true, url: bookUrl(slug) });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
@@ -6190,7 +6208,7 @@ export function registerMcCall(app, deps) {
       // 開いた記録。最初に開かれたときだけ送った人に知らせる（電話をかけ直すきっかけにする。何度も鳴らさない）
       const first = (await P().query(`UPDATE mc_book_links SET open_n=open_n+1, opened_at=COALESCE(opened_at, now()) WHERE id=$1 RETURNING (open_n=1) AS first`, [b.id])).rows[0];
       if (first && first.first) notifyPerson(b.sender, `👀 *日程調整の URL が開かれました（MOCHICALL）*\n　${b.lead_company || ""}\n予約が入ったら、またお知らせします。`).catch(() => {});
-      const r = await bookDays(b.sender);
+      const r = await bookDays(b.sender, b.fs || "");
       if (!r.days.length) console.warn(`[mccall] 日程調整のページに出せる枠がありません（${b.lead_company}）：${r.why}`);
       res.json({ ...base, days: r.days });
     } catch (e) {
@@ -6216,7 +6234,7 @@ export function registerMcCall(app, deps) {
       held = !!(await P().query(`UPDATE mc_book_links SET booked_at=now(), apo_at=$2, guest=$3 WHERE id=$1 AND booked_at IS NULL RETURNING id`, [b.id, at.toISOString(), { name, email, note }])).rows[0];
       if (!held) return res.status(409).json({ error: "この URL からは、すでにご予約をいただいています" });
       // その時間に空いている FS がいるか、カレンダーを読み直して確かめる（ページを開いてから埋まることがあるため）
-      const closers = await mcClosers(); const end = new Date(at.getTime() + BOOK_MIN * 60e3);
+      const closers = (await mcClosers()).filter((c) => !b.fs || c.email === b.fs); const end = new Date(at.getTime() + BOOK_MIN * 60e3);
       const busy = closers.length ? await busyOf({ user: b.sender }, closers, at.toISOString(), end.toISOString()).catch(() => null) : null;
       if (!busy || !freeAt(busy, closers, at.getTime(), BOOK_MIN).length) {
         await release(); bookBusyMemo.at = 0;

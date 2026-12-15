@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>配分の見本 — 誰の手元に何が何件</title>
+<style>
+  :root {
+    --ink: #143230;
+    --muted: #3e5552;
+    --paper: #e4eeea;
+    --line: #143230;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  button { font: inherit; color: inherit; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .wrap { max-width: 1180px; padding: 28px 36px 48px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+  h1 { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 700; text-wrap: balance; }
+  #lead { margin: 10px 0 0; max-width: 68ch; font-size: 16px; line-height: 1.65; }
+  .stamp {
+    flex: none;
+    margin: 4px 0 0;
+    border: 2px solid #a82e3e;
+    color: #a82e3e;
+    font-weight: 700;
+    font-size: 14px;
+    padding: 2px 8px;
+  }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 18px 0 6px; }
+  .modes, .legend { display: flex; flex-wrap: wrap; gap: 4px; }
+  .modes button, .legend button {
+    border: 0;
+    background: transparent;
+    min-height: 36px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .modes button[aria-pressed="true"],
+  .legend button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--ink); }
+  .sw { width: 12px; height: 12px; flex: none; }
+  #how { margin: 0 0 12px; color: var(--muted); font-size: 13px; max-width: 72ch; line-height: 1.55; }
+  .board { display: flex; align-items: flex-end; gap: 28px; }
+  .group { min-width: 0; }
+  .group.pool { width: 132px; flex: none; }
+  .group.people { flex: 1; position: relative; }
+  .kicker { height: 22px; margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .cols { display: flex; align-items: stretch; gap: 8px; height: 440px; position: relative; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column-reverse; justify-content: flex-start; }
+  .pile {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 2px;
+    width: 100%;
+  }
+  .band {
+    flex: var(--n) 1 0;
+    min-height: 0;
+    min-width: 0;
+    border: 0;
+    padding: 3px 7px;
+    background-color: var(--c);
+    color: #fff;
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    overflow: hidden;
+    line-height: 1.15;
+    font-weight: 700;
+  }
+  .band b { font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .band span { font-size: 11px; font-weight: 700; }
+  .band.hatch {
+    background-image: repeating-linear-gradient(-45deg, transparent 0 5px, rgba(255,255,255,.4) 5px 7px);
+  }
+  .band[aria-pressed="true"] { outline: 2px solid #fff; outline-offset: -4px; }
+  .band:hover { filter: brightness(1.12); }
+  .nameplate {
+    height: 48px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    padding: 6px 2px 0;
+    cursor: pointer;
+  }
+  .nameplate .nm { display: block; font-size: 14px; font-weight: 700; }
+  .nameplate b { display: block; font-size: 13px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .nameplate[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--ink); }
+  .nameplate[aria-pressed="true"] b { color: var(--ink); }
+  .col:has(.nameplate[aria-pressed="true"]) .pile,
+  .col:has(.band[aria-pressed="true"]) .pile { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .fair {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1.5px dashed var(--ink);
+    box-shadow: 0 -2px 0 rgba(255,255,255,.9);
+    z-index: 2;
+    pointer-events: none;
+  }
+  .fair span {
+    position: absolute;
+    right: 0;
+    top: -11px;
+    background: var(--paper);
+    padding-left: 6px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .rise .pile { transform-origin: bottom center; animation: rise .45s ease both; }
+  @keyframes rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @media (prefers-reduced-motion: reduce) { .rise .pile { animation: none; } }
+
+  .lists { display: flex; flex-direction: column; gap: 8px; }
+  .lrow { display: grid; grid-template-columns: 168px minmax(0,1fr) 92px; gap: 12px; align-items: center; }
+  .lname {
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font-weight: 700;
+    cursor: pointer;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+  }
+  .lname[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--ink); padding-left: 8px; }
+  .lname i { width: 12px; height: 12px; flex: none; background: var(--c); }
+  .track { display: flex; height: 44px; gap: 2px; }
+  .seg {
+    flex: var(--n) 1 0;
+    min-width: 0;
+    border: 0;
+    background: var(--c);
+    color: #fff;
+    font-weight: 700;
+    font-size: 12px;
+    text-align: left;
+    padding: 0 8px;
+    overflow: hidden;
+    white-space: nowrap;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .seg.pool {
+    background-color: #d5e0dc;
+    color: var(--ink);
+    background-image: repeating-linear-gradient(-45deg, transparent 0 5px, rgba(20,50,48,.16) 5px 6px);
+  }
+  .seg[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: -3px; }
+  .seg:hover { filter: brightness(1.12); }
+  .ltot { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .readout { margin-top: 28px; padding-top: 18px; border-top: 1px solid #b7c9c4; display: grid; grid-template-columns: minmax(260px, 340px) minmax(0,1fr); gap: 12px 32px; }
+  .readout h2 { margin: 0; font-size: 22px; line-height: 1.3; }
+  .readout .sum { margin: 6px 0 0; font-size: 15px; }
+  .readout .sum b { font-variant-numeric: tabular-nums; font-size: 22px; }
+  .rows { display: flex; flex-direction: column; }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(48px, 1.3fr) 64px;
+    gap: 10px;
+    align-items: center;
+    min-height: 32px;
+    background: transparent;
+    border: 0;
+    text-align: left;
+    padding: 2px 0;
+    cursor: pointer;
+    font-weight: 700;
+  }
+  .rn { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  .rn em { font-style: normal; color: var(--muted); font-weight: 700; font-size: 12px; white-space: nowrap; }
+  .row .bar { height: 16px; background: var(--c); }
+  .row.hatch .bar {
+    background-color: var(--c);
+    background-image: repeating-linear-gradient(-45deg, transparent 0 4px, rgba(255,255,255,.45) 4px 6px);
+  }
+  .row.on { background: #d3e2dc; }
+  .row b { font-variant-numeric: tabular-nums; text-align: right; }
+  .foot { margin: 22px 0 0; color: var(--muted); font-size: 12px; }
+
+  @media (max-width: 800px) {
+    .wrap { padding: 20px 16px 36px; }
+    h1 { font-size: 22px; }
+    .board { flex-direction: column; align-items: stretch; gap: 18px; }
+    .group.pool { width: auto; }
+    .cols { height: auto; flex-direction: column; gap: 6px; }
+    .col { flex-direction: row; align-items: center; gap: 8px; }
+    .nameplate { width: 76px; height: auto; flex: none; padding: 4px 2px; }
+    .pile { flex: 1; height: 40px !important; flex-direction: row; }
+    .band { flex-direction: row; align-items: center; gap: 4px; width: auto; padding: 0 6px; }
+    .fair { display: none; }
+    .lrow { grid-template-columns: 1fr auto; }
+    .track { grid-column: 1 / -1; height: 36px; }
+    .readout { grid-template-columns: 1fr; }
+    .row { grid-template-columns: minmax(0,1fr) minmax(40px, 1fr) auto; }
+    .rn em { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header>
+    <div>
+      <h1>誰の手元に、何が、何件残っているか</h1>
+      <p id="lead" aria-live="polite"></p>
+    </div>
+    <p class="stamp">見本</p>
+  </header>
+  <div class="toolbar">
+    <div class="modes" role="group" aria-label="見方">
+      <button type="button" data-act="mode" data-mode="people" data-key="mode:people">人で見る</button>
+      <button type="button" data-act="mode" data-mode="lists" data-key="mode:lists">リストで見る</button>
+    </div>
+    <div class="legend" id="legend" role="group" aria-label="色の意味"></div>
+  </div>
+  <p id="how"></p>
+  <div id="board"></div>
+  <section class="readout" id="readout" aria-label="内訳"></section>
+  <p class="foot">見本のデータです。MOCHICALL の本番とはつながっていません。インターン 8人に配った残りと、まだ担当のない分を並べています。</p>
+</div>
+<script>
+const kinds = {
+  new: { name: "新規", mark: "新", color: "#155E73" },
+  past: { name: "過去失注", mark: "失", color: "#A34F22" },
+  recycle: { name: "リサイクル", mark: "再", color: "#246B49" },
+  promise: { name: "約束・掛け直し", mark: "約", color: "#A82E3E" },
+};
+const lists = [
+  { id: "mynavi", name: "マイナビ新規", kind: "new" },
+  { id: "rikunabi", name: "リクナビ新規", kind: "new" },
+  { id: "frog", name: "フロッグ新規", kind: "new" },
+  { id: "food", name: "過去失注・飲食", kind: "past" },
+  { id: "estate", name: "過去失注・不動産", kind: "past" },
+  { id: "doc", name: "DOC過去失注", kind: "past" },
+  { id: "reA", name: "リサイクルA", kind: "recycle" },
+  { id: "reB", name: "リサイクルB", kind: "recycle" },
+  { id: "today", name: "今日の約束", kind: "promise" },
+  { id: "absent", name: "担当者不在", kind: "promise" },
+];
+const people = [
+  { id: "sato", name: "佐藤 蓮", short: "佐藤", color: "#0F5C68" },
+  { id: "suzuki", name: "鈴木 陽菜", short: "鈴木", color: "#8E4508" },
+  { id: "takahashi", name: "高橋 湊", short: "高橋", color: "#1E5C3C" },
+  { id: "ito", name: "伊藤 碧", short: "伊藤", color: "#8E2434" },
+  { id: "watanabe", name: "渡辺 颯", short: "渡辺", color: "#243E78" },
+  { id: "yamamoto", name: "山本 結衣", short: "山本", color: "#5C3278" },
+  { id: "nakamura", name: "中村 大輝", short: "中村", color: "#6E4520" },
+  { id: "kobayashi", name: "小林 凛", short: "小林", color: "#2C5550" },
+];
+const data = {
+  sato: { mynavi: 180, rikunabi: 60, food: 40, today: 12, absent: 28 },
+  suzuki: { mynavi: 90, frog: 40, reA: 70, absent: 15 },
+  takahashi: { estate: 160, doc: 90, food: 50, mynavi: 40, today: 8 },
+  ito: { doc: 140, food: 80, estate: 40, reB: 30, absent: 10 },
+  watanabe: { mynavi: 30, today: 6, absent: 8 },
+  yamamoto: { mynavi: 420, rikunabi: 160, frog: 90, reA: 40, today: 10, absent: 22 },
+  nakamura: { rikunabi: 100, frog: 70, reA: 80, reB: 40, food: 20, absent: 18 },
+  kobayashi: { mynavi: 20, today: 4, absent: 6 },
+  pool: { mynavi: 480, rikunabi: 140, frog: 60, reB: 220, estate: 40 },
+};
+
+const COL_H = 440;
+const NAME_H = 48;
+const PLOT_H = COL_H - NAME_H;
+const state = { mode: "people", kind: null, person: "yamamoto", list: null, focus: "person", booted: false };
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("ja-JP");
+const narrow = () => matchMedia("(max-width: 800px)").matches;
+const listById = (id) => lists.find((l) => l.id === id);
+const personById = (id) => people.find((p) => p.id === id);
+const amount = (who, listId) => (data[who] && data[who][listId]) || 0;
+const rowsOf = (who, kind) => lists
+  .map((l) => ({ ...l, n: amount(who, l.id) }))
+  .filter((l) => l.n > 0 && (!kind || l.kind === kind));
+const totalOf = (who, kind) => rowsOf(who, kind).reduce((s, l) => s + l.n, 0);
+
+function joinNames(arr) {
+  return arr.map((p) => p.short + "さん").join("、");
+}
+
+function leadText() {
+  const kind = state.kind;
+  const assigned = people.reduce((s, p) => s + totalOf(p.id, kind), 0);
+  const pool = totalOf("pool", kind);
+  const fair = people.length ? Math.round(assigned / people.length) : 0;
+  const ranked = people.map((p) => ({ p, n: totalOf(p.id, kind) })).sort((a, b) => b.n - a.n);
+  const top = ranked[0];
+  const bottom = ranked[ranked.length - 1];
+  const scope = kind ? kinds[kind].name + "だけ" : "配った残り";
+  const ratio = fair ? Math.round(top.n / fair * 10) / 10 : 0;
+  const zeros = ranked.filter((r) => r.n === 0);
+  let line = kind
+    ? `${kinds[kind].name}だけ見ると、手元は ${fmt(assigned)}件、まだ配っていないのは ${fmt(pool)}件。`
+    : `配った残りは ${fmt(assigned)}件。まだ配っていないのは ${fmt(pool)}件。`;
+  if (top && top.n > 0) {
+    line += `${top.p.name}さんは ${fmt(top.n)}件で、${people.length}人で割った ${fmt(fair)}件の ${ratio}倍。`;
+  }
+  if (zeros.length) line += `${joinNames(zeros.map((r) => r.p))}は 0件。`;
+  else if (bottom && bottom.n < fair) line += `${bottom.p.name}さんは ${fmt(bottom.n)}件。`;
+  if (kind) line = line.replace("配った残りは", scope + "は");
+  return line;
+}
+
+function howText() {
+  if (state.mode === "lists") return "1本が1つのリストです。色は人、長さは件数。斜線はまだ配っていない分です。";
+  const base = "柱の高さが件数、色が種類です。斜線の柱はまだだれの担当でもありません。";
+  return narrow() ? base : base + " 横線は、配った分を人数で割った高さです。";
+}
+
+function bandFace(n, total, pilePx, list) {
+  const share = total ? n / total : 0;
+  const px = narrow() ? share * 220 : pilePx * share;
+  const k = kinds[list.kind];
+  if (px >= 52) return `<b>${fmt(n)}</b><span>${esc(list.name)}</span>`;
+  if (px >= 30) return `<b>${fmt(n)}</b>`;
+  if (px >= 16) return `<span class="mark">${esc(k.mark)}</span>`;
+  return "";
+}
+
+function ariaBand(whoName, list, n) {
+  return `${whoName}の${list.name}、${fmt(n)}件、${kinds[list.kind].name}`;
+}
+
+function pileHtml(who, whoName, pressedPerson) {
+  const kind = state.kind;
+  const items = rowsOf(who, kind);
+  const total = items.reduce((s, l) => s + l.n, 0);
+  const scale = scaleOf();
+  const pilePx = scale ? Math.round(total / scale * PLOT_H) : 0;
+  const bands = items.map((l) => {
+    const on = pressedPerson && state.list === l.id;
+    return `<button type="button" class="band${who === "pool" ? " hatch" : ""}" style="--n:${l.n};--c:${kinds[l.kind].color}" data-act="band" data-who="${who}" data-list="${l.id}" data-key="band:${who}:${l.id}" aria-pressed="${on ? "true" : "false"}" title="${esc(ariaBand(whoName, l, l.n))}">${bandFace(l.n, total, pilePx, l)}</button>`;
+  }).join("");
+  const plateOn = state.focus === "person" && state.person === who && !state.list;
+  return `<div class="col">
+    <button type="button" class="nameplate" data-act="person" data-who="${who}" data-key="person:${who}" aria-pressed="${plateOn ? "true" : "false"}" aria-label="${esc(whoName)}、${fmt(total)}件">
+      <span class="nm">${esc(who === "pool" ? "未配分" : personById(who).short)}</span><b>${fmt(total)}件</b>
+    </button>
+    <div class="pile" style="height:${pilePx}px">${bands}</div>
+  </div>`;
+}
+
+function scaleOf() {
+  const kind = state.kind;
+  const nums = [totalOf("pool", kind), ...people.map((p) => totalOf(p.id, kind))];
+  return Math.max(1, ...nums);
+}
+
+function fairOf() {
+  const sum = people.reduce((s, p) => s + totalOf(p.id, state.kind), 0);
+  return sum / people.length;
+}
+
+function peopleBoard() {
+  const fair = fairOf();
+  const scale = scaleOf();
+  const fairPx = Math.round(fair / scale * PLOT_H);
+  const bottom = NAME_H + fairPx;
+  const cols = people.map((p) => pileHtml(p.id, p.name, state.person === p.id)).join("");
+  return `<div class="board">
+    <div class="group pool">
+      <p class="kicker">まだ配っていない</p>
+      <div class="cols">${pileHtml("pool", "未配分", state.person === "pool")}</div>
+    </div>
+    <div class="group people">
+      <p class="kicker">誰かの手元にある</p>
+      <div class="cols">
+        <div class="fair" style="bottom:${bottom}px"><span>均等 ${fmt(Math.round(fair))}件</span></div>
+        ${cols}
+      </div>
+    </div>
+  </div>`;
+}
+
+function segLabel(name, n, total) {
+  const share = total ? n / total : 0;
+  if (share >= 0.14) return `${esc(name)} ${fmt(n)}`;
+  if (share >= 0.07) return fmt(n);
+  return "";
+}
+
+function listsBoard() {
+  const ordered = lists
+    .map((l) => ({ ...l, n: totalOf("pool", null) && amount("pool", l.id), total: people.reduce((s, p) => s + amount(p.id, l.id), 0) + amount("pool", l.id) }))
+    .map((l) => ({ ...l, total: people.reduce((s, p) => s + amount(p.id, l.id), 0) + amount("pool", l.id) }))
+    .filter((l) => l.total > 0 && (!state.kind || l.kind === state.kind))
+    .sort((a, b) => b.total - a.total);
+  const isolate = state.focus === "person" && state.person !== "pool" ? state.person : null;
+  const rows = ordered.map((l) => {
+    const parts = [
+      ...people.map((p) => ({ id: p.id, name: p.short, n: amount(p.id, l.id), color: p.color, pool: false })),
+      { id: "pool", name: "未配分", n: amount("pool", l.id), color: "#d5e0dc", pool: true },
+    ].filter((p) => p.n > 0);
+    const segs = parts.map((p) => {
+      const on = state.list === l.id && state.person === p.id;
+      const dim = isolate && p.id !== isolate;
+      return `<button type="button" class="seg${p.pool ? " pool" : ""}${dim ? " dim" : ""}" style="--n:${p.n};--c:${p.color}" data-act="seg" data-who="${p.id}" data-list="${l.id}" data-key="seg:${l.id}:${p.id}" aria-pressed="${on ? "true" : "false"}" title="${esc(p.name)} ${fmt(p.n)}件">${segLabel(p.name, p.n, l.total)}</button>`;
+    }).join("");
+    const onList = state.focus === "list" && state.list === l.id;
+    return `<div class="lrow">
+      <button type="button" class="lname" style="--c:${kinds[l.kind].color}" data-act="list" data-list="${l.id}" data-key="list:${l.id}" aria-pressed="${onList ? "true" : "false"}"><i></i>${esc(l.name)}</button>
+      <div class="track">${segs}</div>
+      <div class="ltot">${fmt(l.total)}件</div>
+    </div>`;
+  }).join("");
+  return `<div class="lists">${rows}</div>`;
+}
+
+function readoutPerson(who) {
+  const pool = who === "pool";
+  const name = pool ? "まだ配っていない" : personById(who).name;
+  const items = rowsOf(who, state.kind).sort((a, b) => b.n - a.n);
+  const total = items.reduce((s, l) => s + l.n, 0);
+  const fair = Math.round(fairOf());
+  const diff = total - fair;
+  let cmp = "";
+  if (!pool && !state.kind) {
+    cmp = diff === 0
+      ? `人数で割った ${fmt(fair)}件と同じです。`
+      : diff > 0
+        ? `人数で割った ${fmt(fair)}件より ${fmt(diff)}件多いです。`
+        : `人数で割った ${fmt(fair)}件より ${fmt(-diff)}件少ないです。`;
+  } else if (!pool && state.kind) {
+    cmp = `${kinds[state.kind].name}だけです。人数で割ると ${fmt(fair)}件。`;
+  } else {
+    cmp = "この分は、だれの今日の件数にも入っていません。";
+  }
+  const max = Math.max(1, ...items.map((l) => l.n));
+  const rows = items.map((l) => {
+    const on = state.list === l.id;
+    return `<button type="button" class="row${pool ? " hatch" : ""}${on ? " on" : ""}" style="--c:${kinds[l.kind].color}" data-act="band" data-who="${who}" data-list="${l.id}" data-key="row:${who}:${l.id}">
+      <span>${esc(l.name)}</span><em>${esc(kinds[l.kind].name)}</em>
+      <span class="bar" style="width:${Math.round(l.n / max * 100)}%"></span><b>${fmt(l.n)}件</b>
+    </button>`;
+  }).join("");
+  return `<div><h2>${esc(name)}</h2><p class="sum"><b>${fmt(total)}件</b><br>${esc(cmp)}</p></div><div class="rows">${rows}</div>`;
+}
+
+function readoutList(listId) {
+  const l = listById(listId);
+  const parts = [
+    ...people.map((p) => ({ id: p.id, name: p.name, short: p.short, n: amount(p.id, l.id), color: p.color })),
+    { id: "pool", name: "未配分", short: "未配分", n: amount("pool", l.id), color: "#8aa39a" },
+  ].filter((p) => p.n > 0).sort((a, b) => b.n - a.n);
+  const total = parts.reduce((s, p) => s + p.n, 0);
+  const max = Math.max(1, ...parts.map((p) => p.n));
+  const rows = parts.map((p) => {
+    const on = state.person === p.id;
+    return `<button type="button" class="row${p.id === "pool" ? " hatch" : ""}${on ? " on" : ""}" style="--c:${p.color}" data-act="seg" data-who="${p.id}" data-list="${l.id}" data-key="lrow:${l.id}:${p.id}">
+      <span>${esc(p.short === "未配分" ? "未配分" : p.name)}</span><em></em>
+      <span class="bar" style="width:${Math.round(p.n / max * 100)}%"></span><b>${fmt(p.n)}件</b>
+    </button>`;
+  }).join("");
+  return `<div><h2>${esc(l.name)}</h2><p class="sum"><b>${fmt(total)}件</b><br>${esc(kinds[l.kind].name)}。色の長さが、だれの手元にあるかです。</p></div><div class="rows">${rows}</div>`;
+}
+
+function legendHtml() {
+  if (state.mode === "people") {
+    return Object.entries(kinds).map(([id, k]) => {
+      const on = state.kind === id;
+      return `<button type="button" data-act="kind" data-kind="${id}" data-key="kind:${id}" aria-pressed="${on ? "true" : "false"}"><i class="sw" style="background:${k.color}"></i>${esc(k.name)}</button>`;
+    }).join("");
+  }
+  return people.map((p) => {
+    const on = state.focus === "person" && state.person === p.id;
+    return `<button type="button" data-act="person" data-who="${p.id}" data-key="leg:${p.id}" aria-pressed="${on ? "true" : "false"}"><i class="sw" style="background:${p.color}"></i>${esc(p.short)}</button>`;
+  }).join("");
+}
+
+function render() {
+  const active = document.activeElement;
+  const key = active && active.dataset ? active.dataset.key : "";
+  document.querySelectorAll(".modes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === state.mode ? "true" : "false"));
+  document.getElementById("legend").innerHTML = legendHtml();
+  document.getElementById("lead").textContent = leadText();
+  document.getElementById("how").textContent = howText();
+  const board = document.getElementById("board");
+  board.classList.toggle("rise", !state.booted);
+  board.innerHTML = state.mode === "people" ? peopleBoard() : listsBoard();
+  const who = state.person;
+  document.getElementById("readout").innerHTML = state.focus === "list" && state.list
+    ? readoutList(state.list)
+    : readoutPerson(who);
+  state.booted = true;
+  if (key) {
+    const next = document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (next) next.focus({ preventScroll: true });
+  }
+}
+
+document.getElementById("app").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const act = b.dataset.act;
+  if (act === "mode") {
+    state.mode = b.dataset.mode;
+    if (state.mode === "people" && state.focus === "list") state.focus = "person";
+  } else if (act === "kind") {
+    state.kind = state.kind === b.dataset.kind ? null : b.dataset.kind;
+    if (state.list && state.kind && listById(state.list).kind !== state.kind) state.list = null;
+  } else if (act === "person") {
+    state.person = b.dataset.who;
+    state.list = null;
+    state.focus = "person";
+  } else if (act === "band") {
+    state.person = b.dataset.who;
+    state.list = b.dataset.list;
+    state.focus = "person";
+  } else if (act === "list") {
+    state.list = b.dataset.list;
+    state.focus = "list";
+  } else if (act === "seg") {
+    state.person = b.dataset.who;
+    state.list = b.dataset.list;
+    state.focus = "person";
+  }
+  render();
+});
+
+matchMedia("(max-width: 800px)").addEventListener("change", () => render());
+render();
+</script>
+</body>
+</html>
