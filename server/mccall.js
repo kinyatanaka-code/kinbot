@@ -6021,7 +6021,8 @@ export function registerMcCall(app, deps) {
     const q = (w) => gmailSearchThreads(fsEmail, `${w} to:${to} newer_than:14d`, 1).then((r) => r.length > 0).catch(() => false);
     return (await q("in:sent")) ? "sent" : (await q("in:drafts")) ? "draft" : "";
   }
-  async function afterApo(req, logId, { fix = false } = {}) {
+  //   fsEmail：管理者の代理記録（/api/mccall/leads/:id/apo-proxy）で、担当 FS が先に決まっているときに使う。空いている人を選び直さない
+  async function afterApo(req, logId, { fix = false, fsEmail = "" } = {}) {
     const g = (await P().query(`SELECT g.*, c.company, c.person, c.phone AS lead_phone, c.sf_lead_id, c.data, c.gate AS lead_gate, c.hearing AS lead_hearing, c.src AS lead_src, l.name AS list_name
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || !g.apo_at || g.outcome !== "apo" || (fix && (g.undone || g.apo_flow))) return null;
@@ -6042,6 +6043,7 @@ export function registerMcCall(app, deps) {
       const io = String(st.apoInviteOwner || st.apoScanOwner || "").trim().toLowerCase();
       if (!fixFs && io) { const e = await findApoEv(io, String(st.apoInviteCalendarId || "").trim() || "primary", g, start); const c = e && closers.find((x) => e.attendees.includes(x.email)); if (c) { fixFs = c; fixFsEv = e; } }
     }
+    if (!fixFs && fsEmail) fixFs = closers.find((c) => c.email === String(fsEmail).toLowerCase()) || null;
     // 1) 担当の FS
     let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
     const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
@@ -6312,6 +6314,45 @@ export function registerMcCall(app, deps) {
       res.json({ ok: true, to, url, sf: sfNote });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
+  // 管理者だけ：ほかの人が取ったアポを代わりに記録する（2026-12-15 福井さん「管理者に限り代理を許可する」）。
+  //   架電画面の記録は「自分のアポ」「1時間より前の日時は不可」なので、URL や別の道で入ったアポを、取った人のアポとして数えられなかった。
+  //   取った人（caller）・担当 FS・日時（過去7日まで）を指定して、あとは電話のアポと同じ流れ（予定・FS への知らせ・案内メール・30分後の SF 立ち上げ）に乗せる。
+  //   via='proxy' で代理の記録だと分かるようにし、メモにだれが代理で記録したかを残す
+  app.post("/api/mccall/leads/:id/apo-proxy", guard(async (req, res) => {
+    try {
+      if (!isAdmin(req)) return res.status(403).json({ error: "代理でアポを記録できるのは管理者だけです" });
+      const id = parseInt(req.params.id, 10); const b = req.body || {};
+      const lead = (await P().query(`SELECT * FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+      if (!lead) return res.status(404).json({ error: "このリードは見つかりません" });
+      if (await bookBanned(lead)) return res.status(403).json({ error: `「${lead.company}」はアプローチ禁止のため記録できません` });
+      const names = await nameMap();
+      const setter = String(b.setter || "").trim().toLowerCase();
+      if (!names.has(setter)) return res.status(400).json({ error: "アポを取った人（kinbot のアカウントのメール）を指定してください" });
+      const fs = (await mcClosers()).find((c) => c.email === String(b.fsEmail || "").trim().toLowerCase());
+      if (!fs) return res.status(400).json({ error: "担当 FS を MOCHICA の FS の中から指定してください" });
+      const at = new Date(String(b.apoAt || ""));
+      if (isNaN(at) || at.getTime() < Date.now() - 7 * 86400e3 || at.getTime() > Date.now() + 120 * 86400e3) return res.status(400).json({ error: "アポの日時を入れてください（7日前から120日後まで）" });
+      // 同じ会社に取り消していないアポがすでにあれば二重にしない（電話と URL の両方で入った、など）
+      const dup = (await P().query(`SELECT id, apo_at FROM mc_call_logs WHERE lead_id=$1 AND outcome='apo' AND NOT undone AND apo_at >= now() - interval '7 days' LIMIT 1`, [id])).rows[0];
+      if (dup && !b.force) return res.status(409).json({ error: `この会社には ${dayText(dup.apo_at)} のアポの記録（${dup.id}）がもうあります`, dupId: dup.id });
+      const hearing = { ...(lead.hearing || {}), ...(clip(b.person, 40) ? { name: clip(b.person, 40) } : {}), ...(isMail(String(b.email || "").trim()) ? { mail: String(b.email).trim().toLowerCase() } : {}), at: new Date().toISOString(), by: me(req) };
+      const memo = [`管理者（${names.get(me(req)) || me(req)}）が代理で記録しました（${names.get(setter) || setter}さんのアポ）`, clip(b.memo, 1000)].filter(Boolean).join("\n");
+      const prev = { next_at: lead.next_at, next_why: lead.next_why, last_at: lead.last_at, last_outcome: lead.last_outcome, attempts: lead.attempts, done: lead.done, gate: lead.gate, hearing: lead.hearing, miss_streak: lead.miss_streak || 0, parked_at: lead.parked_at || null };
+      const log = (await P().query(`INSERT INTO mc_call_logs (lead_id, list_id, caller, phone, reach, outcome, memo, apo_at, cross_from, prev, product, via, hearing)
+        VALUES ($1,$2,$3,$4,'person','apo',$5,$6,$7,$8,(SELECT COALESCE(product,'mochica') FROM mc_call_lists WHERE id=$2),'proxy',$9) RETURNING id`,
+        [lead.id, lead.list_id, setter, clip(lead.phone, 40), memo, at.toISOString(), lead.cross_from, prev, hearing])).rows[0];
+      await P().query(`UPDATE mc_call_leads SET last_at=now(), last_outcome='apo', attempts=attempts+1, next_at=NULL, next_why=NULL, done=true, locked_by=NULL, hearing=$2 WHERE id=$1`, [lead.id, hearing]);
+      console.log(`[mccall] 代理のアポ：${lead.company} ${dayText(at)} 獲得 ${setter} FS ${fs.email}（記録 ${log.id}・${me(req)}）`);
+      // 案内メール・予定・知らせは取った人の名前で動かす（電話のアポと同じ）。SF の立ち上げは30分後（すぐ要るときはアポイントの「立ち上げる」）
+      const fake = { user: setter, headers: {} };
+      let apo = null;
+      try { apo = await afterApo(fake, log.id, { fsEmail: fs.email }); } catch (e) { console.error("[mccall] 代理のアポのあとの流れ", log.id, e.message); apo = { warn: [`担当 FS・予定・知らせの途中で止まりました（${String(e.message).slice(0, 120)}）`] }; }
+      launchLater(log.id);
+      sfWrite(fake, log.id).catch(() => {});
+      res.json({ ok: true, logId: log.id, apo });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  }));
+
   // 架電者が使う：URL だけ作る（ほかのメールやチャットに貼って送るとき）。予約されたときの扱いは送ったときと同じ
   app.post("/api/mccall/leads/:id/book-link", guard(async (req, res) => {
     try {
