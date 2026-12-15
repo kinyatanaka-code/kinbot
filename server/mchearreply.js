@@ -66,13 +66,13 @@ async function applyOne(m, hit, msg, choices) {
     // リードのヒアリング欄（空いている項目だけ）
     const lead = (await P().query(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [m.lead_id])).rows[0];
     const lf = fillEmptyHearing(lead && lead.hearing, h);
-    if (lf.put.length) await P().query(`UPDATE mc_call_leads SET hearing=$2 WHERE id=$1`, [m.lead_id, JSON.stringify(lf.h)]);
+    if (lf.put.length || (lead && lead.hearing && lead.hearing.byMail && !lf.h.byMail)) await P().query(`UPDATE mc_call_leads SET hearing=$2 WHERE id=$1`, [m.lead_id, JSON.stringify(lf.h)]);
     // これからの商談（前の日まで）のアポ。予定はアポの記録の hearing が先に使われるので、そちらも空いている項目だけ足す
     const g = (await P().query(`SELECT id, apo_flow, hearing, created_at FROM mc_call_logs
       WHERE lead_id=$1 AND outcome='apo' AND NOT undone AND apo_at >= now() - interval '1 day' ORDER BY apo_at DESC LIMIT 1`, [m.lead_id])).rows[0];
     let cal = [];
     if (g) {
-      if (g.hearing && typeof g.hearing === "object") { const gf = fillEmptyHearing(g.hearing, h); if (gf.put.length) await P().query(`UPDATE mc_call_logs SET hearing=$2 WHERE id=$1`, [g.id, JSON.stringify(gf.h)]); }
+      if (g.hearing && typeof g.hearing === "object") { const gf = fillEmptyHearing(g.hearing, h); if (gf.put.length || (g.hearing.byMail && !gf.h.byMail)) await P().query(`UPDATE mc_call_logs SET hearing=$2 WHERE id=$1`, [g.id, JSON.stringify(gf.h)]); }
       cal = await fillEvents(g.apo_flow || {}, { raw, h, at: g.created_at, got: jstMd(hit.at), body }, choices);
     }
     await P().query(`UPDATE mc_hear_replies SET log_id=$2, put=$3, cal=$4 WHERE id=$1`, [rid, g ? g.id : null, JSON.stringify(lf.put), JSON.stringify(cal)]);

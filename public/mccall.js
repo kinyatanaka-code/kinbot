@@ -130,6 +130,13 @@
     $("mccCenter").addEventListener("click", (e) => {
       const link = e.target.closest("[data-hearing-jump]");
       if (link) focusHearing(link.dataset.hearingJump);
+      if (e.target.closest("[data-hearmail]")) sendHearMail();
+    });
+    // 「ヒアリングできなかった（メールで聞く）」の切り替え（2026-12-15）。判定と記録のボタンを描き直す
+    $("mccCenter").addEventListener("change", (e) => {
+      if (e.target.id !== "mccHearByMail" || !S.f) return;
+      S.f.hearByMail = e.target.checked; hRefresh();
+      $("mccHearByMail")?.focus({ preventScroll: true });
     });
     // テレアポ中は SHOBO の左のサイドバーを細くたたむ（2026-11-23 福井さん）。かける画面を開いている間だけ。
     //   たたんだ間は文字を隠すので、項目の名前は指を置くと出るようにする
@@ -1868,7 +1875,8 @@
     if (!name || !KANJI.test(name)) block.push({ key: "name", label: name ? "担当者名（漢字で）" : "担当者名" });
     if (!MAILRE.test(hv("mail").trim())) block.push({ key: "mail", label: "メールアドレス" });
     if (hv("tel").normalize("NFKC").replace(/[^0-9]/g, "").length < 9) block.push({ key: "tel", label: "電話番号" });
-    for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: it.label });
+    // 「ヒアリングできなかった（メールで聞く）」を選んだアポは、必須の7項目を問わない（2026-12-15 福井さん。サーバーの apoCheck の byMail と同じ）
+    if (!(S.f && S.f.hearByMail)) for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: it.label });
     // 予算が無いときに止める決まり・優先課題の知らせは、2026-12-01 の型で聞かなくなったのでやめた（サーバーの apoCheck と同じ）
     const budgetBlocked = "";
     return { block, warn, budgetBlocked };
@@ -1956,11 +1964,20 @@
     const an = $("mccApoNeed"); if (an) an.innerHTML = apoNeedHtml();
     refreshFoot();
   }
+  // 電話でヒアリングできなかったときの選択（2026-12-15 福井さん「アポとるときにヒヤリングできずメールでヒヤリングの選択肢を選べるように」）。
+  //   必須の7項目がまだ空いているとき（か、もう選んでいるとき）だけ出す。選ぶと必須の7項目を空のまま記録でき、予定には「メールで確認中」と出る
+  function byMailHtml() {
+    const miss = HI().some((it) => it.group === "req" && hShown(it) && !hFilled(it));
+    if (S.f.reach !== "person" || !(miss || S.f.hearByMail)) return "";
+    return `<label class="mch-bymail"><input type="checkbox" id="mccHearByMail" ${S.f.hearByMail ? "checked" : ""}> ヒアリングできなかった（メールで聞く）</label>
+      ${S.f.hearByMail ? `<p class="mcc-note">必須のヒアリングが空でもアポにできます。記録の前に、先方へヒアリングのメールを送ってください。返信が来たら、アポの予定に自動で入ります。</p>
+      <button type="button" class="mcc-btn" data-hearmail>${ICO.mail}ヒアリングのメールを送る</button>` : ""}`;
+  }
   function apoNeedHtml() {
     if (!S.f || S.f.outcome !== "apo") return "";
-    const ck = apoCheckC();
-    if (!ck.block.length && !ck.budgetBlocked) return "";
-    return `<div class="mch-stat ng">
+    const ck = apoCheckC(); const bm = byMailHtml();
+    if (!ck.block.length && !ck.budgetBlocked) return bm ? `<div class="mch-stat ok">${bm}</div>` : "";
+    return `<div class="mch-stat ng">${bm}
       <button type="button" id="mccGoHearing" class="mcc-btn" data-hearing-jump="${esc(ck.block[0]?.key || "budget3m")}">アポに必要なヒアリングを入力</button>
       ${ck.budgetBlocked ? `<small>${esc(ck.budgetBlocked)}</small>` : ""}
       <div class="mch-missing">${ck.block.map(({ key, label }) => `<button type="button" class="mcc-btn" data-hearing-jump="${esc(key)}">${esc(label)}</button>`).join("")}</div>
@@ -2664,7 +2681,7 @@
     if (!S.d || !ready() || S.busy) return; S.busy = true;
     const f = S.f; const L = S.d.lead; const company = L.company;
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
-    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null,
+    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null, hearByMail: f.outcome === "apo" && f.reach === "person" && !!f.hearByMail,
       callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",

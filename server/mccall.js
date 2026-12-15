@@ -5050,7 +5050,11 @@ export function registerMcCall(app, deps) {
     if (outcome === "callback_req" && !nextAt) return res.status(400).json({ error: "掛け直す時刻を選んでください" });
     // ヒアリングは担当者と話せたときだけ記録に付ける（受付・不在で前の値が SF に二重に書かれないように）
     const hNew = reach === "person" ? cleanHearing(b.hearing || {}) : null;
-    const hearing = hNew ? { ...mergeHearing(lead.hearing, hNew), at: now.toISOString(), by: u } : null;
+    // 電話でヒアリングできず、メールで聞くことにしたアポ（2026-12-15 福井さん）。必須の7項目は問わず、予定に「メールで確認中」と出す印（byMail）を付ける。
+    //   返信を読んだら mchearreply.js が答えを入れて、印を外す
+    const byMail = outcome === "apo" && reach === "person" && b.hearByMail === true;
+    const hearing = hNew || byMail ? { ...mergeHearing(lead.hearing, hNew), at: now.toISOString(), by: u, ...(byMail ? { byMail: true } : {}) } : null;
+    if (hearing && !byMail && outcome === "apo") delete hearing.byMail;   // 前のアポの印を、電話で聞けた次のアポに持ち越さない
     // 担当者と話せたのに時刻を選んでいないときは、既定の日時を入れる（アポ施策③。すぐ「かける」に戻さない・宙に浮かせない）。
     //   また話す・資料を送る＝2営業日後の話せた時間帯／「時期が合わない」「今は必要ない」＝検討時期の前月か90日後に休ませて再開
     const pause = outcome === "reject" && PAUSE_REASONS.includes(reason);
@@ -5071,8 +5075,8 @@ export function registerMcCall(app, deps) {
     // アポは必須のヒアリング（担当者の基本3・必須7）がそろうまで記録しない（2026-11-23 福井さん）。
     //   画面でも記録のボタンを止めているが、古い画面や直接の呼び出しでも抜けないよう、ここで必ず確かめる
     if (outcome === "apo") {
-      const ck = apoCheck(hearing || lead.hearing, apoContact(lead, gate, b.phone), NEED_CHOICES);
-      if (ck.block.length) return res.status(400).json({ error: `アポにするには、ヒアリングの必須項目を埋めてください：${ck.block.join("、")}`, missing: ck.block });
+      const ck = apoCheck(hearing || lead.hearing, apoContact(lead, gate, b.phone), NEED_CHOICES, { byMail });
+      if (ck.block.length) return res.status(400).json({ error: `アポにするには、ヒアリングの${byMail ? "担当者の基本（メールを送る先）" : "必須項目"}を埋めてください：${ck.block.join("、")}`, missing: ck.block });
     }
     // 担当者不在のときは相手の言葉を入れない（2026-12-01 福井さん「不在の時の架電履歴の、日時を指定した相手の言葉の入力を削除」）。
     //   「相手が日時を指定した約束」の印は customer_quote が空でないことなので、決まった文を入れて約束の一覧・達成の数え方はそのまま効かせる

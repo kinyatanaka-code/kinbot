@@ -604,6 +604,9 @@
 .mch-missing button:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px;}
 .mch-from-memo{display:block;color:var(--c-deep);font-size:10px;line-height:1.2;}
 .mch-stat.ng{background:var(--c-danger-soft);color:var(--c-danger);}
+.mch-bymail{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#0d5b47;cursor:pointer;margin:2px 0 6px;}
+.mch-bymail input{accent-color:#1d9e75;width:16px;height:16px;}
+.mch-stat .mch-bymail + .mcc-note{color:var(--c-muted);margin:0 0 6px;}
 .mch-stat.ok{background:var(--c-doc-soft);color:#0d5b47;}
 .mch-warn{margin:4px 0 0;padding:4px 10px;border-radius:8px;background:var(--c-warn-soft);color:var(--c-warn);font-size:12px;}
 .mch #mccHMail{margin-top:8px;height:30px;font-size:12.5px;}

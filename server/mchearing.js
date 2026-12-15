@@ -147,7 +147,9 @@ export function valueText(it, h, choices) {
 // アポにしてよいか（2026-11-23 福井さん「必須ヒアリングを埋めないとアポが取れないように」）。
 //   contact：担当者の名前・メール・電話の、ヒアリング欄が空のときに使う値（受付で聞いた名前・会社の情報・かけた番号）。
 //   block＝これが残っているとアポにできない／warn＝記録はできるが、知らせること
-export function apoCheck(h0, contact = {}, choices) {
+//   opt.byMail：電話でヒアリングできず、メールで聞くことにしたアポ（2026-12-15 福井さん「メールでヒヤリングの選択肢を選べるように・
+//   その選択の時はヒヤリングを埋めなくてもアポ記録を残せるように」）。担当者の基本（名前・メール・電話）だけ確かめる（メールを送る先が要るため）
+export function apoCheck(h0, contact = {}, choices, opt = {}) {
   const h = { ...(h0 || {}) };
   const name = realName(h.name) || realName(contact.name); const mail = h.mail || contact.mail || ""; const tel = h.tel || contact.tel || "";
   const block = [], warn = [];
@@ -155,7 +157,7 @@ export function apoCheck(h0, contact = {}, choices) {
   if (!isMail(mail)) block.push("担当者メール");
   if (digits(tel).length < 9) block.push("担当者電話");
   for (const it of HEAR_ITEMS) {
-    if (it.group !== "req" || !shown(it, h)) continue;
+    if (it.group !== "req" || !shown(it, h) || opt.byMail) continue;
     if (!valueText(it, h, choices)) block.push(it.label);
   }
   // 予算が無いときに止める決まりと、優先課題の知らせは、2026-12-01 の型で予算・優先課題を聞かなくなったのでやめた。
@@ -211,6 +213,8 @@ function gradYears(at) {
 }
 const yearText = (t, y) => String(t).replace(/(27|28)卒/g, (_, n) => `${n === "27" ? y.cur : y.next}卒`);   // 1回で置きかえる（2回に分けると27→28→29と二重にずれる）
 
+// メールで聞くことにしたアポの予定に出す印（返信を読んだら「メールで回答あり」に書きかえる）
+export const BYMAIL_NOTE = "※ ヒアリングはメールで確認中（先方から返信が来たら、ここに自動で入ります）";
 // アポのカレンダーの本文と、SF の商談の「顧客の現状」に書くヒアリングの型（2026-12-01 福井さん）。
 //   ■基本情報〜■担当者情報 の決まった形で、聞けていない行も空けて全部出す（どこを聞けていないかが FS に分かり、
 //   商談の前後に同じ型で書き足せるように）。basic：担当者名・メール・電話がヒアリング欄に無いときに使う値
@@ -224,6 +228,7 @@ export function hearingCalText(h0, choices, basic = {}, apo = "", at = null) {
       return it.cal ? `${yearText(it.cal, y)}：${v}` : v;
     });
     if (s.k === "basic") rows.push(`商談日程：${one(apo)}`);
+    if (s.k === "y27" && h.byMail) rows.unshift(BYMAIL_NOTE);
     return [`■${yearText(s.title, y)}`, ...rows].join("\n");
   }).join("\n\n");
 }
@@ -325,41 +330,50 @@ export function parseHearReply(text, keys) {
   for (const [k, v] of Object.entries(raw)) { const it = BY_K.get(k); const x = hearValueOf(it, v); if (x === undefined) continue; if (it.type === "need") h.need = x; else h[k] = x; }
   return { raw, h };
 }
-// 返信で聞けた値を、ヒアリング欄の空いている項目にだけ足す（電話で聞いた値を、メールの読み違いで上書きしないため）
+// 返信で聞けた値をヒアリング欄に入れる。メールで聞いた項目は先方の答えで置きかえる（2026-12-15 福井さん。前は空いている項目だけだった）。
+//   形にできなかった答え（「まだ決めていません」など）は入れないので、そのときは電話で聞いた値が残る。「メールで確認中」の印も外す
 export function fillEmptyHearing(old, add) {
   const o = { ...(old || {}) }; const put = [];
-  for (const [k, v] of Object.entries(add || {})) { if (v === "" || v == null) continue; if (o[k] !== "" && o[k] != null) continue; o[k] = v; put.push(k); }
+  for (const [k, v] of Object.entries(add || {})) { if (v === "" || v == null || o[k] === v) continue; o[k] = v; put.push(k); }
+  if (o.byMail && Object.keys(add || {}).length) delete o.byMail;
   return { h: o, put };
 }
 
-// アポの予定の本文（hearingCalText の型）の、空いている行にだけ答えを書く（2026-12-15）。
-//   FS が予定に書き足していても消さないよう、本文を作り直さず、空いている「・項目名：」の行と、空の「■検討時期」の下だけを埋める。
-//   型に行が無い・もう別の値が入っている答えは、末尾の「■メールでの回答」にまとめる（せっかくの答えを落とさないため）。
+// アポの予定の本文（hearingCalText の型）に、先方の答えを書く（2026-12-15）。
+//   FS が予定に書き足していても消さないよう、本文を作り直さず、型の「・項目名：」の行と「■検討時期」の下の行だけを書きかえる。
+//   型に行が無い答えは、末尾の「■メールでの回答」にまとめる（せっかくの答えを落とさないため）。
 //   答えが1つも読めなかった返信は、返信の本文をそのまま「■メールでの回答」に付ける。
 //   raw：parseHearReply の raw、h：そろえた値（あれば型の見せ方で書く）、at：アポを取った日（卒年）、got：受信日の文字、body：返信の本文
 export function fillCalHearing(desc, { raw = {}, h = {}, at = null, got = "", body = "" } = {}, choices) {
   const y = gradYears(at);
   const ls = String(desc || "").replace(/\r\n?/g, "\n").split("\n");
   const rest = [];
+  // 型の行を探すのは、前に付けた「■メールでの回答」より上だけ（その塊の中の行を型の行と取り違えると、塊ごと消すときに答えも消えるため）
+  const endAt = ls.findIndex((l) => l.trim().startsWith("■メールでの回答")); const lim = endAt < 0 ? ls.length : endAt;
+  const findLine = (fn) => { const i = ls.findIndex(fn); return i >= 0 && i < lim ? i : -1; };
   for (const [k, ans] of Object.entries(raw)) {
     const it = BY_K.get(k); if (!it || !ans) continue;
     // 予定には先方の書いた文をそのまま出す（「本社10名、地方10名」の内訳を落とさない）。選択肢と月だけは型の書き方にそろえる
     const shownV = ((it.type === "choice" || it.type === "month") && h[k] != null && h[k] !== "" ? valueText(it, h, choices) : "") || ans;
     if (it.cal) {
       const lab = `${yearText(it.cal, y)}：`;
-      const i = ls.findIndex((l) => l.trim().startsWith(lab));
-      if (i >= 0 && !ls[i].trim().slice(lab.length).trim()) { ls[i] = `${lab}${shownV}`; continue; }
-      if (i >= 0 && ls[i].trim().slice(lab.length).trim() === shownV) continue;
+      const i = findLine((l) => l.trim().startsWith(lab));
+      // 型の行は先方の答えで書く（入っている値も置きかえる。メールで聞いた項目は、先方が書いた答えがいちばん確かなため。
+      //   2026-12-15 福井さん「メール返信の内容でアポとったときに作成されるフォーマットを埋めて」）
+      if (i >= 0) { ls[i] = `${lab}${shownV}`; continue; }
     } else {
       const sec = HEAR_SECS.find((s) => s.k === it.sec);
-      const i = sec ? ls.findIndex((l) => l.trim() === `■${yearText(sec.title, y).split("\n")[0]}`) : -1;
+      const i = sec ? findLine((l) => l.trim() === `■${yearText(sec.title, y).split("\n")[0]}`) : -1;
       if (i >= 0 && (i + 1 >= ls.length || !ls[i + 1].trim() || ls[i + 1].trim().startsWith("■"))) { ls.splice(i + 1, 0, shownV); continue; }
-      if (i >= 0 && ls[i + 1].trim() === shownV) continue;
+      if (i >= 0) { ls[i + 1] = shownV; continue; }
     }
     rest.push(`・${it.label}：${shownV}`);
   }
   const head = `■メールでの回答${got ? `（${got} 受信）` : ""}`;
   if (!Object.keys(raw).length && String(body).trim()) rest.push(String(body).trim().slice(0, 1500));
+  // 「メールで確認中」の印は、返信を読んだら書きかえる
+  const ni = ls.findIndex((l) => l.trim() === BYMAIL_NOTE);
+  if (ni >= 0) ls[ni] = `※ ヒアリングはメールで回答あり${got ? `（${got} 受信）` : ""}`;
   let out = ls.join("\n");
   // やり直し（同じ日の返信をもう一度書く）で「■メールでの回答」が2つにならないよう、同じ見出しの塊は置きかえる
   const at0 = out.indexOf(`\n\n${head}\n`);
