@@ -405,7 +405,8 @@
     catch (e) { if (S.view === "deliver") $("csView").innerHTML = `<p class="empty">納品管理を読めませんでした（${esc(e.message)}）。少し待ってから「読み直す」を押してください。</p>`; return; }
     if (S.view === "deliver") drawDeliver();
   }
-  const dlDone = (r) => !!(r.onb && r.onb.v.finish_onboarding__c);
+  // 完了＝SF の「オンボーディング完了」にチェック、または段階が「09：クローズ」（本番では完了のチェックを付ける運用が無く、0件だった）
+  const dlDone = (r) => !!(r.onb && (r.onb.v.finish_onboarding__c || /^09/.test(r.onb.v.Onboarding_Process__c || "")));
   const sfUrl = (obj, id) => `${(S.data && S.data.sfBase) || "https://ap10.lightning.force.com"}/lightning/r/${obj}/${encodeURIComponent(id)}/view`;
   const EXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
   function drawDeliver() {
