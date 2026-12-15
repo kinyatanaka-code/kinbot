@@ -61,8 +61,10 @@ export async function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROL
       //   重永さん：自分の持ちと、取ってよい会社をまとめてアポ確率の上から、ソース×過去失注の組を全体の割合どおりに取る（片寄らないように）。
       //   自分の持ちを先に残すと、持ちのアポ確率が低いときに見込みがいちばん低くなる（12/15 の下見で7人中7位だった）。選ばなかった自分の持ちは手放す
       const cand = [...own, ...supply(me).filter((x) => !taken.has(x.id))].sort(byRank);
-      const all = rows.length || 1, gk = new Map(); for (const x of rows) gk.set(balKey(x), (gk.get(balKey(x)) || 0) + 1);
-      const n = room(me), quota = new Map([...gk].map(([k, c]) => [k, Math.round((c / all) * n)]));
+      //   組の割合は「アポ確率の上位（空きの2倍）」の中の割合で決める。全体の割合（ASUMO全リストが約8割・アポ確率が低い）にそろえると、
+      //   見込みがほかの人より低くなった（12/15 の下見で2位）。上位の中で、ソース×過去失注が片寄らないように取る
+      const n = room(me), topK = cand.slice(0, Math.max(n * 2, n)), gk = new Map(); for (const x of topK) gk.set(balKey(x), (gk.get(balKey(x)) || 0) + 1);
+      const quota = new Map([...gk].map(([k, c]) => [k, Math.round((c / (topK.length || 1)) * n)]));
       for (const x of cand) { if (room(me) <= 0) break; const k = balKey(x); if ((quota.get(k) || 0) <= 0) continue; quota.set(k, quota.get(k) - 1); put(me, x); }
       for (const x of cand) { if (room(me) <= 0) break; if (!taken.has(x.id)) put(me, x); }
       return;
