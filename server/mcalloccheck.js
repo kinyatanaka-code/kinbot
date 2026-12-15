@@ -254,9 +254,11 @@ export async function gateSweep({ confirm = false, expect = null, by = "", hard 
   if (r.changed) return { ...pub, changed: true, note: "下見のあとに件数が変わりました。もう一度下見してから" };
   return { dry: false, released: r.released, people: (r.people || []).map((x) => ({ name: x.name, released: x.released })), undo: "gateUndo=true・confirm=true で、没収で外した会社をまとめて元の担当へ戻せます" };
 }
-export async function gateUndo({ confirm = false } = {}) {
-  if (!confirm) return mcBalesSeizeUndo({ all: true, dry: true });
-  return mcBalesSeizeUndo({ all: true });
+//   since・until・keep：その時刻の間に外した会社だけ・追いかけとナーチャリングだけを戻す（2026-12-15。指定しなければ前と同じく没収すべて）
+export async function gateUndo({ confirm = false, since = null, until = null, keep = false, expect = null } = {}) {
+  const o = { all: true, since: since || null, until: until || null, keep: !!keep };
+  if (!confirm) return mcBalesSeizeUndo({ ...o, dry: true });
+  return mcBalesSeizeUndo({ ...o, expect: expect == null ? null : Number(expect) });
 }
 
 // 「かける」の関所で、いま止まる会社の数（2026-12-15）。人ごとに、いま「かける」に出うるリード（今日の分の印・時刻の来た掛け直し）を

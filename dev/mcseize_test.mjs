@@ -325,6 +325,11 @@ await t(`5. 重さ：リード ${SCALE.leads}件・${SCALE.users}人（1人280�
   assert.equal(done.released, all.n, "下見と外れた件数が違う");
   const u0 = await perf(`戻す下見 全員`, () => db.mcBalesSeizeUndo({ all: true, dry: true }), { ms: 15000 });
   assert.equal(u0.n, all.n);
+  //   時刻と追いかけ・ナーチャリングで絞って戻す（2026-12-15）：先の時刻なら0件・前からなら全部・keep は追いかけ・ナーチャリングの分だけ
+  assert.equal((await db.mcBalesSeizeUndo({ all: true, dry: true, since: Date.now() + 3600e3 })).n, 0, "先の時刻から外した会社は無い");
+  assert.equal((await db.mcBalesSeizeUndo({ all: true, dry: true, since: Date.now() - 3600e3, until: Date.now() + 3600e3 })).n, all.n);
+  const uk = await perf(`戻す下見 追いかけ・ナーチャリングだけ`, () => db.mcBalesSeizeUndo({ all: true, dry: true, keep: true, since: Date.now() - 3600e3 }), { ms: 15000 });
+  assert.ok(uk.n <= all.n, "keep は外した分より多くならない");
   const u = await perf(`戻す 全員（${u0.n}件）`, () => db.mcBalesSeizeUndo({ all: true, expect: u0.n }), { ms: 30000, runs: 1 });
   assert.equal(u.n, all.n);
   //   全部抜く（wide・2026-12-08）：1人280件のほぼ全部を見るので、没収より重い。全員分の下見→確定→戻す

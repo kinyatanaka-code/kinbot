@@ -14849,20 +14849,26 @@ export async function mcMustReport({ member = "", all = false, limit = 3000 } = 
   people.sort((a, b) => b.n - a.n);
   return { day, on, people, rows, limited: rows.length >= limit };
 }
-export async function mcBalesSeizeUndo({ name = "", all = false, dry = false, expect = null } = {}) {
+//   since・until・keep（2026-12-15 福井さん「追いかけとナーチャリングは戻して」）：外した時刻（assign_prev.at）がこの間の没収だけを戻す。
+//   keep＝その中でも追いかけ・ナーチャリングの会社だけ（mcSeizePlan が残す決まりの follow・nurture と同じ式）。指定しなければ前と同じ
+export async function mcBalesSeizeUndo({ name = "", all = false, dry = false, expect = null, since = null, until = null, keep = false } = {}) {
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcHold();
   const v = String(name || "").trim(); if (!all && !v) throw new Error("名前を指定してください");
-  const w = `assign_prev->>'why' = 'seize'${all ? "" : ` AND assign_prev->>'m' = $1`}`, args = all ? [] : [v];
+  const args = all ? [] : [v];
+  let w = `assign_prev->>'why' = 'seize'${all ? "" : ` AND assign_prev->>'m' = $1`}`;
+  if (since) { args.push(new Date(since).toISOString()); w += ` AND (assign_prev->>'at')::timestamptz >= $${args.length}::timestamptz`; }
+  if (until) { args.push(new Date(until).toISOString()); w += ` AND (assign_prev->>'at')::timestamptz <= $${args.length}::timestamptz`; }
+  if (keep) w += ` AND (${T_NUR.replace(/(?<![.\w])data->>/g, "r.data->>")} OR ${balesNextAt("r.")} IS NOT NULL OR ${mcFollowSql("r.")})`;
   if (dry) {
     const c = (await pool.query(`SELECT assign_prev->>'m' AS m, count(*) FILTER (WHERE assign_name = '${BALES_NONE}')::int AS n, count(*) FILTER (WHERE assign_name <> '${BALES_NONE}')::int AS gone,
-        max(assign_prev->>'at') AS at FROM mochica_bales_rows WHERE assign_name IS NOT NULL AND ${w} GROUP BY 1 ORDER BY 2 DESC`, args)).rows;
+        max(assign_prev->>'at') AS at FROM mochica_bales_rows r WHERE assign_name IS NOT NULL AND ${w} GROUP BY 1 ORDER BY 2 DESC`, args)).rows;
     return { dry: true, undo: true, all: !!all, name: all ? "" : v, n: c.reduce((s, x) => s + x.n, 0), gone: c.reduce((s, x) => s + x.gone, 0), people: c.map((x) => ({ name: x.m, n: x.n, gone: x.gone, at: x.at })) };
   }
   return mcTodayLocked(async () => {
     const cl = await pool.connect();
     try {
       await cl.query("BEGIN");
-      const u = (await cl.query(`WITH t AS (SELECT list_key, row_key, assign_prev AS p FROM mochica_bales_rows WHERE assign_name = '${BALES_NONE}' AND ${w} FOR UPDATE)
+      const u = (await cl.query(`WITH t AS (SELECT r.list_key, r.row_key, r.assign_prev AS p FROM mochica_bales_rows r WHERE r.assign_name = '${BALES_NONE}' AND ${w} FOR UPDATE)
         UPDATE mochica_bales_rows r SET assign_email = NULLIF(t.p->>'e',''), assign_name = NULLIF(t.p->>'n',''), assign_prev = NULL
         FROM t WHERE r.list_key = t.list_key AND r.row_key = t.row_key RETURNING r.list_key, r.row_key, t.p`, args)).rows;
       if (expect != null && Number(expect) !== u.length) { await cl.query("ROLLBACK"); return { changed: true, undo: true, expect: Number(expect), n: u.length }; }
