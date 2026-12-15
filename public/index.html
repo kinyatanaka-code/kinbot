@@ -2,6 +2,13 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <script>{ const q = new URLSearchParams(location.search); if (q.get("embed")) document.documentElement.classList.add("kb-embed"); if (q.get("from") === "kinxs") document.documentElement.classList.add("kb-kinxs"); }</script>
+    <!-- kinXs などに埋め込んで開いたとき（?embed=1）は、kinbot のメニューを出さない。kb-kinxs は kinXs から開いたときの印（CS 向けに変える用） -->
+    <style>
+      html.kb-embed .sidebar, html.kb-embed .side-backdrop, html.kb-embed .kb-menu-btn, html.kb-embed .kb-menu, html.kb-embed .kb-sheet-back, html.kb-embed .kb-ver, html.kb-embed .live-banner { display: none !important; }
+      html.kb-embed .main { margin-left: 0 !important; padding-left: 0 !important; }
+      html.kb-embed body { background: transparent; }
+    </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>kinbot</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -10,7 +17,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261214g" />
+    <link rel="stylesheet" href="style.css?v=20261215a" />
   </head>
   <body>
     <div class="app">
@@ -292,7 +299,7 @@
       </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-    <script src="app.js?v=20261214g"></script>
+    <script src="app.js?v=20261215a"></script>
     <script>
       (function () {
         const tabs = document.getElementById("recTabs");
@@ -314,7 +321,7 @@
         }
       })();
     </script>
-    <script src="nav.js?v=20261214g"></script>
+    <script src="nav.js?v=20261215a"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
