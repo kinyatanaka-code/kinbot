@@ -1355,6 +1355,9 @@ export async function initDb() {
   // kincloud（kinXs の資料置き場）：この資料をどの会社（kinXs の会社 ID）のカードに入れたか（2026-12-15 田中さん）。空ならどの会社にも入れていない
   await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS kc_account TEXT;`);
   await sq(`CREATE INDEX IF NOT EXISTS ix_doc_files_kc ON doc_files(kc_account) WHERE kc_account IS NOT NULL;`);
+  // kincloud のフォルダ（会社のカードの中に作る）（2026-12-15 田中さん「フォルダも作れるようにして」）。資料は kc_folder でどのフォルダに入っているかを持つ（空ならフォルダの外）
+  await sq(`CREATE TABLE IF NOT EXISTS kc_folders (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
+  await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS kc_folder INT;`);
 
   // リサイクル復活ルール（断り理由タグごとの設定マスタ）。まだロジックは動かさず、設定を貯める箱。
   await sq(`
@@ -16975,14 +16978,48 @@ export async function ccReadKeyDelete(owner) {
 export async function kcCloudDocs() {
   if (!pool) return [];
   const { rows } = await pool.query(
-    `SELECT id, name, filename, mime, size, created_at, uploaded_by, kc_account, (drive_file_id IS NOT NULL) AS big
+    `SELECT id, name, filename, mime, size, created_at, uploaded_by, kc_account, kc_folder, (drive_file_id IS NOT NULL) AS big
        FROM doc_files WHERE kc_account IS NOT NULL AND active ORDER BY created_at DESC LIMIT 5000`);
   return rows;
 }
 // 資料を会社のカードに入れる・外す（外しても資料そのものは消さない。送ったリンクと閲覧の記録もそのまま）
-export async function kcCloudAttach(docId, accountId) {
+export async function kcCloudAttach(docId, accountId, folderId = null) {
   if (!pool) return null;
-  const { rows } = await pool.query(`UPDATE doc_files SET kc_account = $2 WHERE id = $1 RETURNING id, name, kc_account`, [docId, accountId || null]);
+  const { rows } = await pool.query(`UPDATE doc_files SET kc_account = $2, kc_folder = $3 WHERE id = $1 RETURNING id, name, kc_account, kc_folder`, [docId, accountId || null, accountId ? (folderId || null) : null]);
+  return rows[0] || null;
+}
+// フォルダ（会社ごと）
+export async function kcFolders() {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, account_id, name, created_by, created_at FROM kc_folders ORDER BY created_at`);
+  return rows;
+}
+export async function kcFolderAdd(accountId, name, by) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`INSERT INTO kc_folders (account_id, name, created_by) VALUES ($1, $2, $3) RETURNING id, account_id, name`, [accountId, name, by || null]);
+  return rows[0] || null;
+}
+export async function kcFolderGet(id) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT id, account_id, name FROM kc_folders WHERE id = $1`, [id]);
+  return rows[0] || null;
+}
+export async function kcFolderRename(id, name) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`UPDATE kc_folders SET name = $2 WHERE id = $1 RETURNING id, name`, [id, name]);
+  return rows[0] || null;
+}
+// フォルダを消しても、中の資料は消さない（フォルダの外＝カードの直下に戻す）
+export async function kcFolderDelete(id) {
+  if (!pool) return null;
+  await pool.query(`UPDATE doc_files SET kc_folder = NULL WHERE kc_folder = $1`, [id]);
+  const { rows } = await pool.query(`DELETE FROM kc_folders WHERE id = $1 RETURNING id, name`, [id]);
+  return rows[0] || null;
+}
+// 資料をフォルダに移す（null でフォルダの外へ）
+export async function kcDocMove(docId, folderId) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`UPDATE doc_files SET kc_folder = $2 WHERE id = $1 AND kc_account IS NOT NULL RETURNING id, name, kc_account, kc_folder`, [docId, folderId || null]);
   return rows[0] || null;
 }
 // 送ったリンク（会社名つき）と閲覧のまとめ。会社への振り分けは呼ぶ側で会社名を正規化して行う
@@ -16990,7 +17027,7 @@ export async function kcCloudLinks() {
   if (!pool) return [];
   const { rows } = await pool.query(
     `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at, l.owner,
-            f.name AS doc_name,
+            f.name AS doc_name, f.mime AS doc_mime, f.filename AS doc_filename, l.bundle_slugs,
             COALESCE(v.cnt,0)::int AS view_count, COALESCE(v.secs,0)::int AS total_seconds, v.last_at AS viewed_at
        FROM doc_links l
        JOIN doc_files f ON f.id = l.doc_id

@@ -628,7 +628,7 @@ import {
   getDealBrief,
   saveDealBrief,
   normCompanyKey,
-  kcCloudDocs, kcCloudAttach, kcCloudLinks,
+  kcCloudDocs, kcCloudAttach, kcCloudLinks, kcFolders, kcFolderAdd, kcFolderGet, kcFolderRename, kcFolderDelete, kcDocMove,
   findCallTargetPhone,
   migrateCompanyKeysNfkc,
   makeCompanyMatcher,
@@ -7427,6 +7427,9 @@ const DOC_KINDS = [
   //   Excel（2026-12-14 田中さん「エクセルも格納できるように」）。マクロ入り（.xlsm）は動くものなので預からない
   { kind: "excel", ext: /\.xlsx$/i, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sig: (b) => b[0] === 0x50 && b[1] === 0x4b },
   { kind: "excel", ext: /\.xls$/i, mime: "application/vnd.ms-excel", sig: (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 },
+  //   PowerPoint（2026-12-15 田中さん「パワーポイントを入れれるようにして」）。マクロ入り（.pptm）は動くものなので預からない
+  { kind: "ppt", ext: /\.pptx$/i, mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", sig: (b) => b[0] === 0x50 && b[1] === 0x4b },
+  { kind: "ppt", ext: /\.ppt$/i, mime: "application/vnd.ms-powerpoint", sig: (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 },
   //   テキスト：中に「\0」が無く、HTML・スクリプトの書き出しでないもの。表示は text/plain に固定する
   { kind: "text", ext: /\.(txt|csv|tsv|md|log)$/i, mime: "text/plain; charset=utf-8", sig: (b) => b.subarray(0, 8192).indexOf(0) === -1 && !/^\s*(<!doctype|<html|<script|<svg|<\?xml)/i.test(b.subarray(0, 512).toString("utf8")) },
 ];
@@ -7441,6 +7444,7 @@ function docKindOf(filename, buf) {
 function docKindFromMime(mime) {
   const m = String(mime || "").toLowerCase();
   if (/spreadsheetml|ms-excel/.test(m)) return "excel";
+  if (/presentationml|ms-powerpoint/.test(m)) return "ppt";
   if (/pdf/.test(m)) return "pdf"; if (/zip/.test(m)) return "zip"; if (m.startsWith("image/")) return "image";
   if (m.startsWith("video/")) return "video"; if (m.startsWith("audio/")) return "audio"; if (m.startsWith("text/")) return "text";
   return "file";
@@ -7454,7 +7458,7 @@ app.post("/api/docs", docUpload.single("file"), async (req, res) => {
     // 種類の名前（mime）は送る側が好きに書けるので、拡張子と中身の先頭が本当にその種類かも確かめる（2026-11-22 福井さん・2026-11-27 PDF 以外も）
     const fname0 = fixMojibake(req.file.originalname);
     const kd = docKindOf(fname0, req.file.buffer);
-    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・zip・画像（png/jpg/gif/webp）・テキスト（txt/csv/md）・動画（mp4/mov/webm）・音声（mp3/m4a/wav/ogg/aac）を選んでください。" });
+    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・PowerPoint・Excel・zip・画像（png/jpg/gif/webp）・テキスト（txt/csv/md）・動画（mp4/mov/webm）・音声（mp3/m4a/wav/ogg/aac）を選んでください。" });
     if (kd.bad) return res.status(400).json({ error: `「${fname0}」は、拡張子と中身が合いませんでした。保存し直してからお試しください。` });
     const mime = kd.mime;
     const row = await addDocFile({
@@ -7485,7 +7489,7 @@ app.post("/api/docs/big/start", async (req, res) => {
     if (!filename || !size) return res.status(400).json({ error: "ファイルを選んでください" });
     if (size > DOC_BIG_MAX) return res.status(400).json({ error: "1GBを超えています。動画は短くするか画質を下げて、1GB以下にしてからお試しください。" });
     const kd = DOC_KINDS.find((d) => d.ext.test(filename));
-    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・zip・画像・テキスト・動画・音声を選んでください。" });
+    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・PowerPoint・Excel・zip・画像・テキスト・動画・音声を選んでください。" });
     for (const [k, v] of _docBigUps) if (Date.now() - v.at > 24 * 3600 * 1000) _docBigUps.delete(k);
     const { session } = await driveStartResumable(req.user, { name: filename, mimeType: kd.mime.split(";")[0], size });
     const id = crypto.randomBytes(12).toString("hex");
@@ -18868,16 +18872,17 @@ setInterval(() => { kxSheetSyncTick(); }, 2 * 60 * 1000).unref?.();
 app.get("/api/kincloud/companies", async (req, res) => {
   try {
     if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが見られます" });
-    const [{ items }, rows, docs, links] = await Promise.all([kinxsBuildMemo(), kinxsList(), kcCloudDocs(), kcCloudLinks()]);
+    const [{ items }, rows, docs, links, folders] = await Promise.all([kinxsBuildMemo(), kinxsList(), kcCloudDocs(), kcCloudLinks(), kcFolders()]);
+    const foldersBy = new Map(); for (const f of folders) { if (!foldersBy.has(f.account_id)) foldersBy.set(f.account_id, []); foldersBy.get(f.account_id).push({ id: f.id, name: f.name }); }
     const infoOf = new Map(rows.map((r) => [r.account_id, r.info || {}]));
-    const docsBy = new Map(); for (const d of docs) { const k = d.kc_account; if (!docsBy.has(k)) docsBy.set(k, []); docsBy.get(k).push({ id: d.id, name: d.name, filename: d.filename, mime: d.mime, size: d.size, big: d.big, at: d.created_at, by: d.uploaded_by }); }
+    const docsBy = new Map(); for (const d of docs) { const k = d.kc_account; if (!docsBy.has(k)) docsBy.set(k, []); docsBy.get(k).push({ id: d.id, name: d.name, filename: d.filename, mime: d.mime, size: d.size, big: d.big, at: d.created_at, by: d.uploaded_by, folder: d.kc_folder || null }); }
     const linksBy = new Map(); for (const l of links) { const k = normCompanyKey(l.company); if (!k) continue; if (!linksBy.has(k)) linksBy.set(k, []); linksBy.get(k).push(l); }
     const out = (items || []).filter((x) => !x.archived && !x.test).map((x) => {
       const inf = infoOf.get(x.id) || {}; const ct = (Array.isArray(inf.contacts) ? inf.contacts : []).find((c) => c && (c.name || c.email)) || {};
       // 送ったリンクは、今の名前と前の名前（社名変更）のどちらで出したものでも拾う
       const keys = [...new Set([x.name, ...(x.formerNames || [])].map(normCompanyKey).filter(Boolean))];
-      const ls = keys.flatMap((k) => linksBy.get(k) || []).slice(0, 30).map((l) => ({ slug: l.slug, url: docUrl(PUBLIC_URL, l.slug), doc: l.doc_name, docId: l.doc_id, to: l.contact || "", email: l.email || "", at: l.created_at, views: l.view_count, secs: l.total_seconds, viewedAt: l.viewed_at }));
-      return { id: x.id, name: x.name, logo: x.logo || "", cs: x.cs || "", lastMeetAt: x.lastMeetAt || "", lastMeetTitle: x.lastMeetTitle || "", contact: ct.name || "", email: ct.email || "", docs: docsBy.get(x.id) || [], links: ls };
+      const ls = keys.flatMap((k) => linksBy.get(k) || []).slice(0, 30).map((l) => ({ slug: l.slug, url: docUrl(PUBLIC_URL, l.slug), doc: l.doc_name, docId: l.doc_id, mime: l.doc_mime || "", filename: l.doc_filename || "", bundle: Array.isArray(l.bundle_slugs) ? l.bundle_slugs.length : 0, to: l.contact || "", email: l.email || "", at: l.created_at, views: l.view_count, secs: l.total_seconds, viewedAt: l.viewed_at }));
+      return { id: x.id, name: x.name, logo: x.logo || "", cs: x.cs || "", lastMeetAt: x.lastMeetAt || "", lastMeetTitle: x.lastMeetTitle || "", contact: ct.name || "", email: ct.email || "", folders: foldersBy.get(x.id) || [], docs: docsBy.get(x.id) || [], links: ls };
     });
     out.sort((a, b) => (b.lastMeetAt || "").localeCompare(a.lastMeetAt || "") || a.name.localeCompare(b.name, "ja"));
     res.json({ items: out });
@@ -18889,10 +18894,73 @@ app.post("/api/kincloud/companies/:id/attach", async (req, res) => {
     if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
     const docId = parseInt(req.body?.docId, 10); if (!docId) return res.status(400).json({ error: "資料がありません" });
     const ok = (await kinxsList()).some((r) => r.account_id === req.params.id); if (!ok) return res.status(404).json({ error: "その会社が kinXs にありません" });
-    const r = await kcCloudAttach(docId, req.params.id); if (!r) return res.status(404).json({ error: "資料が見つかりません" });
+    // フォルダの中に入れるときは、そのフォルダが同じ会社のものか確かめる
+    let fid = parseInt(req.body?.folderId, 10) || null;
+    if (fid) { const f = await kcFolderGet(fid); if (!f || f.account_id !== req.params.id) fid = null; }
+    const r = await kcCloudAttach(docId, req.params.id, fid); if (!r) return res.status(404).json({ error: "資料が見つかりません" });
     console.log(`[kincloud] ${req.params.id} に資料「${r.name}」を入れました by ${req.user}`);
     res.json({ ok: true, doc: r });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// フォルダを作る・名前を変える・消す（消しても中の資料は消さず、カードの直下に戻す）。資料をフォルダに移す（2026-12-15 田中さん「フォルダも作れるようにして」）
+app.post("/api/kincloud/companies/:id/folders", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const name = String(req.body?.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60); if (!name) return res.status(400).json({ error: "フォルダの名前を入れてください" });
+    const ok = (await kinxsList()).some((r) => r.account_id === req.params.id); if (!ok) return res.status(404).json({ error: "その会社が kinXs にありません" });
+    const f = await kcFolderAdd(req.params.id, name, req.user);
+    res.json({ ok: true, folder: f });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put("/api/kincloud/folders/:fid", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const name = String(req.body?.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60); if (!name) return res.status(400).json({ error: "フォルダの名前を入れてください" });
+    const f = await kcFolderRename(parseInt(req.params.fid, 10), name); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" });
+    res.json({ ok: true, folder: f });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete("/api/kincloud/folders/:fid", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const f = await kcFolderDelete(parseInt(req.params.fid, 10)); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" });
+    console.log(`[kincloud] フォルダ「${f.name}」を消しました（中の資料はカードに戻した）by ${req.user}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/kincloud/docs/:docId/move", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    let fid = parseInt(req.body?.folderId, 10) || null;
+    const docId = parseInt(req.params.docId, 10);
+    if (fid) { const f = await kcFolderGet(fid); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" });
+      const d0 = (await kcCloudDocs()).find((d) => d.id === docId); if (!d0 || d0.kc_account !== f.account_id) return res.status(400).json({ error: "ほかの会社のフォルダには移せません" }); }
+    const r = await kcDocMove(docId, fid); if (!r) return res.status(404).json({ error: "資料が見つかりません" });
+    res.json({ ok: true, doc: r });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// kincloud で資料の中身を見る（2026-12-15 田中さん「過去に送ったやつもプレビュー見れるように」）。
+//   資料トラッキングのプレビューは「共有の資料と自分の資料」だけだが、CS の会社に送った資料はチームで見られないと困るため、
+//   kincloud のカードに入れた資料か、CS の会社（kinXs の会社）に送ったリンクの資料だけは、CS・FS・管理者なら見られるようにする
+app.get("/api/kincloud/docs/:docId/preview", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).send("CS・FS・管理者だけが見られます");
+    const id = parseInt(req.params.docId, 10);
+    let ok = (await kcCloudDocs()).some((d) => d.id === id);
+    if (!ok) {
+      const ls = (await kcCloudLinks()).filter((l) => l.doc_id === id);
+      if (ls.length) { const { items } = await kinxsBuildMemo(); const keys = new Set((items || []).flatMap((x) => [x.name, ...(x.formerNames || [])]).map(normCompanyKey).filter(Boolean)); ok = ls.some((l) => keys.has(normCompanyKey(l.company))); }
+    }
+    if (!ok) return res.status(404).send("見つかりません");
+    const f = await docBytesCached(id);
+    if (!f || (!f.bytes && !f.drive_file_id)) return res.status(404).send("資料がありません");
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("content-type", /html|svg|xml|javascript/i.test(String(f.mime || "")) ? "application/octet-stream" : /^text\//i.test(String(f.mime || "")) ? "text/plain; charset=utf-8" : (f.mime || "application/pdf"));
+    res.setHeader("cache-control", "private, max-age=300");
+    res.setHeader("content-disposition", `inline; filename*=UTF-8''${encodeURIComponent(fixMojibake(f.filename) || "document.pdf")}`);
+    if (f.drive_file_id) return await sendDocFromDrive(req, res, f);
+    sendBytesRange(req, res, Buffer.from(f.bytes));
+  } catch (e) { if (!res.headersSent) res.status(500).send("読み込めませんでした"); }
 });
 app.post("/api/kincloud/docs/:docId/detach", async (req, res) => {
   try {
@@ -37992,7 +38060,8 @@ app.get("/api/gmail/actions", async (req, res) => {
 // このコードがどのビルドかを示す印。ログと画面の両方で確認できる。
 // 新機能を足したらここを更新する。
 const START_TIME = new Date().toISOString();
-const BUILD_TAG = "2026-12-15kincloud1 kincloud：CS の会社カードを打ち合わせの新しい順に・カードに資料を入れてトラッキングのリンクを発行／2026-12-15kincloud kinXs の資料トラッキングを「kincloud」に（上の名前も）・スマホで検索の欄が大きな箱になるのを直す／2026-12-15kxmobile スマホで kinXs だけ使える（ログインのあと kinXs に戻る・ログイン画面からホーム画面に足しても kinXs のアイコンと開き先になる）／2026-12-15hfree MOCHICALL：採用人数を検索なしで読む道（新卒媒体の企業ページ・公式サイトの採用ページ。Brave の有料検索の代わり）／2026-12-15histwrap MOCHICALL の架電履歴・過去の商談：長いメモと失注理由を「…全文を読む」で全部読めるように（履歴は600字→3000字、失注理由の詳細は改行を残して200字→2000字）、1行に詰まったメモは「。」や【】・※・箇条書きの前で改行して読みやすく／2026-12-15mailfail MOCHICALL のメールが送れなかったら、送った人のチームの FS（資料送付のチーム CC と同じ）にメールで知らせる（Gmail のエラーは全種類・Gmail の前で止まった案内メールと前日リマインドも。同じ宛先と件名は30分に1回）／2026-12-15remind MOCHICALL の前日リマインド：商談の前の日の朝8時（平日・金曜は土日月の分）に、案内メールを送れたアポへ、取った人の Gmail から案内メールの返信として送る（FS を CC）。送れなければ取った人に知らせ、アポイントのカードから送り直せる（server/mcaporemind.js・止めるのは MC_APO_REMIND_OFF=1）／2026-12-15kxrecdocs kinXs のメニューにレコーディング・資料トラッキング（kinXs の中に埋め込んで開く・from=kinxs の印つき）／2026-12-15shoboon SHOBO の Gemini を MOCHICA のキー（MOCHCA_GEMINI_API_KEY）で動かし直す（止めるのは SHOBO_GEMINI_ENABLED=0 のときだけ）／2026-12-15bymail アポを取るときに「ヒアリングできなかった（メールで聞く）」を選べば必須のヒアリングが空でも記録できる・メールの答えで予定の型の行を書きかえる／2026-12-15hrep2ヒアリングの返信：予定には先方の文をそのまま出す・場所ごとの人数は足す・管理者のやり直し（redo）／2026-12-15gateundoMOCHICALL：関所で外した会社を、時刻と追いかけ・ナーチャリングで絞って戻せるように（alloc_check gateUndo の undoSince・undoUntil・undoKeep）／2026-12-15hrep ヒアリングのメールへの返信をヒアリング欄とアポの予定に書く（10分ごとの自動は既定オフ・管理者は手で回せる）／2026-12-15csdeliver3CS管理の納品管理：SF で見える項目だけを読み、直せない項目は押せなくする（本番で「No such column」で開けなかった）・段階が09クローズのものも完了に数える／2026-12-15csdeliver CS管理：更新進捗シートで今期の更新を埋める（リスト外の会社も出す・前の更新で✕の会社は次の期に出さない）＋納品管理（SF の新規受注とオンボーディング・SF に書き戻す）／2026-12-15shobooff SHOBO の Gemini を全部止める（SHOBO_GEMINI_ENABLED=1 で戻す・MOCHICA の契約でつなぎ直すまで）＋kinbot のコネクタ（mcp.js）を SHOBO と取り違えないように／2026-12-15gatehard MOCHICALL：関所の外しで追いかけ・ナーチャリングも抜けるように・架電中でも外せる指定（alloc_check gateHard・gateAnytime）／2026-12-15hiresMOCHICALL：かけるリストの採用人数を画面と同じ出どころすべてで見る（夜の調べ・SF・Web 調べで1〜2名と分かる会社が「分からない」で通っていた）＋かけるリストの関所（かけてよい会社の判定を1か所に。担当を渡す・今日の分・リードへ移す・「かける」の次の1件で条件外を止める）／2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
+const BUILD_TAG = "2026-12-15kincloud2 kincloud：雲のアイコン・フォルダ（作る・名前・消す・移す・まとめて1つのリンク）・25MB超（1GBまで）・PowerPoint・送ったリンクのプレビュー／2026-12-15kincloud1 kincloud：CS の会社カードを打ち合わせの新しい順に・カードに資料を入れてトラッキングのリンクを発行／2026-12-15kincloud kinXs の資料トラッキングを「kincloud」に（上の名前も）・スマホで検索の欄が大きな箱になるのを直す／2026-12-15kxmobile スマホで kinXs だけ使える（ログインのあと kinXs に戻る・ログイン画面からホーム画面に足しても kinXs のアイコンと開き先になる）／2026-12-15hfree MOCHICALL：採用人数を検索なしで読む道（新卒媒体の企業ページ・公式サイトの採用ページ。Brave の有料検索の代わり）／2026-12-15histwrap MOCHICALL の架電履歴・過去の商談：長いメモと失注理由を「…全文を読む」で全部読めるように（履歴は600字→3000字、失注理由の詳細は改行を残して200字→2000字）、1行に詰まったメモは「。」や【】・※・箇条書きの前で改行して読みやすく／2026-12-15mailfail MOCHICALL のメールが送れなかったら、送った人のチームの FS（資料送付のチーム CC と同じ）にメールで知らせる（Gmail のエラーは全種類・Gmail の前で止まった案内メールと前日リマインドも。同じ宛先と件名は30分に1回）／2026-12-15remind MOCHICALL の前日リマインド：商談の前の日の朝8時（平日・金曜は土日月の分）に、案内メールを送れたアポへ、取った人の Gmail から案内メールの返信として送る（FS を CC）。送れなければ取った人に知らせ、アポイントのカードから送り直せる（server/mcaporemind.js・止めるのは MC_APO_REMIND_OFF=1）／2026-12-15kxrecdocs kinXs のメニューにレコーディング・資料トラッキング（kinXs の中に埋め込んで開く・from=kinxs の印つき）／2026-12-15shoboon SHOBO の Gemini を MOCHICA のキー（MOCHCA_GEMINI_API_KEY）で動かし直す（止めるのは SHOBO_GEMINI_ENABLED=0 のときだけ）／2026-12-15bymail アポを取るときに「ヒアリングできなかった（メールで聞く）」を選べば必須のヒアリングが空でも記録できる・メールの答えで予定の型の行を書きかえる／2026-12-15hrep2ヒアリングの返信：予定には先方の文をそのまま出す・場所ごとの人数は足す・管理者のやり直し（redo）／2026-12-15gateundoMOCHICALL：関所で外した会社を、時刻と追いかけ・ナーチャリングで絞って戻せるように（alloc_check gateUndo の undoSince・undoUntil・undoKeep）／2026-12-15hrep ヒアリングのメールへの返信をヒアリング欄とアポの予定に書く（10分ごとの自動は既定オフ・管理者は手で回せる）／2026-12-15csdeliver3CS管理の納品管理：SF で見える項目だけを読み、直せない項目は押せなくする（本番で「No such column」で開けなかった）・段階が09クローズのものも完了に数える／2026-12-15csdeliver CS管理：更新進捗シートで今期の更新を埋める（リスト外の会社も出す・前の更新で✕の会社は次の期に出さない）＋納品管理（SF の新規受注とオンボーディング・SF に書き戻す）／2026-12-15shobooff SHOBO の Gemini を全部止める（SHOBO_GEMINI_ENABLED=1 で戻す・MOCHICA の契約でつなぎ直すまで）＋kinbot のコネクタ（mcp.js）を SHOBO と取り違えないように／2026-12-15gatehard MOCHICALL：関所の外しで追いかけ・ナーチャリングも抜けるように・架電中でも外せる指定（alloc_check gateHard・gateAnytime）／2026-12-15hiresMOCHICALL：かけるリストの採用人数を画面と同じ出どころすべてで見る（夜の調べ・SF・Web 調べで1〜2名と分かる会社が「分からない」で通っていた）＋かけるリストの関所（かけてよい会社の判定を1か所に。担当を渡す・今日の分・リードへ移す・「かける」の次の1件で条件外を止める）／2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
+  "kincloud にフォルダ：会社のカードの中にフォルダを作り、資料を入れる・移す・名前を変える・消す（中の資料は消えない）。フォルダの資料をまとめて1つのトラッキングのリンクで発行できる。25MB を超える資料（1GB まで・入れた人の Google ドライブに置く）と PowerPoint も入れられる。PowerPoint はお客様の画面でスライドとして見られる（Microsoft の表示）。送ったリンクの資料も中身を見られる（2026-12-15 田中さん）。",
   "kincloud（kinXs の資料置き場）を作った：CS の会社（kinXs の会社）のカードを、打ち合わせの新しい順に並べる。カードに資料を入れて、見る・トラッキングのリンクを発行する・外すができ、送ったリンクと開かれたか（緑の点）も出る（2026-12-15 田中さん）。",
   "kinXs の資料トラッキングを「kincloud」という名前に。スマホで上に「DOC更新管理」と出ていたのも、レコーディング・kincloud の名前が出るように直した（2026-12-15 田中さん）。",
   "スマホで kinXs だけを開けるように：kinXs を開いてログインを求められたら、ログインのあと kinbot ではなく kinXs に戻る。ログイン画面でホーム画面に追加しても、kinXs のアイコン・名前で kinXs が開く（2026-12-15 田中さん）。",

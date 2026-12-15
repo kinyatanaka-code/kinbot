@@ -46,6 +46,11 @@
       .kc-btn.ghost { background: #fff; color: var(--g1); border: 1px solid var(--line); }
       .kc-st { font-size: 12px; color: var(--mut); min-height: 1em; }
       .kc-more { border: 0; background: none; color: var(--g1); font: inherit; font-size: 12px; cursor: pointer; padding: 0; align-self: flex-start; }
+      .kc-fold { border: 1px solid var(--line); border-radius: 12px; background: #fafcfb; }
+      .kc-fold .kc-fhd { border: 0; background: transparent; }
+      .kc-fold.open .kc-fhd { border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; }
+      .kc-fbody { padding: 8px; }
+      .kc-fbody .kc-row { background: #fff; }
       .kc-load { padding: 30px 14px; color: var(--mut); }
       .kc-pv { position: fixed; inset: 0; background: rgba(10, 30, 24, .55); z-index: 20; display: flex; flex-direction: column; padding: 14px; }
       .kc-pv .bar { display: flex; align-items: center; gap: 10px; color: #fff; margin-bottom: 8px; }
@@ -61,9 +66,9 @@
       </h1>
       <input class="kc-q" id="kcQ" type="search" placeholder="会社名・資料名で探す" />
     </div>
-    <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料を入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。</div>
+    <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料やフォルダを入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。フォルダは、中の資料をまとめて1つのリンクで送れます。</div>
     <div id="kcGrid" class="kc-grid"><div class="kc-load">読み込み中…</div></div>
-    <input type="file" id="kcFile" hidden multiple accept=".pdf,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
-    <script src="kincloud.js?v=20261215d"></script>
+    <input type="file" id="kcFile" hidden multiple accept=".pdf,.pptx,.ppt,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
+    <script src="kincloud.js?v=20261215f"></script>
   </body>
 </html>

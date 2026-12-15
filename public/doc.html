@@ -167,6 +167,12 @@
           wrap.querySelector(".xl-body").innerHTML = tbl(sh[Number(b.dataset.i)]);
         }));
       }
+    } else if (curKind === "ppt") {
+      //   PowerPoint は、Microsoft の表示（Office のビューア）で、スライドとして見せる（2026-12-15 田中さん「パワーポイントを入れれるようにして」）。
+      //   ブラウザだけでは PowerPoint を開けないため。表示できないとき（大きすぎるなど）に備えて、上にダウンロードも置く
+      const abs = new URL(fileUrl, location.href).href;
+      wrap.style.display = "block"; wrap.style.padding = "8px";
+      wrap.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><div style="font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc0(curFile || "PowerPoint")}</div><a href="${fileUrl}?dl=1" download="${esc0(curFile)}" style="flex:0 0 auto;display:inline-block;background:#1d9e75;color:#fff;border-radius:999px;padding:7px 18px;font-weight:700;text-decoration:none;font-size:13px">ダウンロードする</a></div><iframe src="https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(abs)}" style="width:100%;height:min(78vh,720px);border:0;border-radius:8px;background:#f3f6f4" allowfullscreen></iframe><div style="color:#6b857b;font-size:12px;margin-top:6px">うまく表示されないときは「ダウンロードする」から開いてください。</div>`;
     } else {
       // zip など、その場で開けないもの：ダウンロードしてもらう
       wrap.innerHTML = `<div style="text-align:center;line-height:1.8"><div style="font-weight:700;font-size:15px">${esc0(curFile || "ファイル")}</div><div style="color:#6b857b;font-size:12.5px;margin-bottom:12px">このファイルは、ダウンロードしてからお開きください。</div><a href="${fileUrl}?dl=1" download="${esc0(curFile)}" style="display:inline-block;background:#1d9e75;color:#fff;border-radius:999px;padding:9px 22px;font-weight:700;text-decoration:none">ダウンロードする</a></div>`;

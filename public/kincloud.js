@@ -4,11 +4,13 @@
 //   閲覧の記録や「開かれました」の通知も、資料トラッキングと同じものが動く
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const MAX = 25 * 1024 * 1024;
-const OK_EXT = /\.(pdf|xlsx|xls|zip|png|jpe?g|gif|webp|txt|csv|tsv|md|mp4|mov|webm|mp3|m4a|wav|ogg|aac)$/i;
+const OK_EXT = /\.(pdf|pptx|ppt|xlsx|xls|zip|png|jpe?g|gif|webp|txt|csv|tsv|md|mp4|mov|webm|mp3|m4a|wav|ogg|aac)$/i;
 let items = [];
 let shown = 40;          // 一度に描くカードの数（240社を一度に描くとスマホで重いため、下まで見たら足す）
 let addFor = "";         // いま資料を入れようとしている会社の ID
+let addFolder = null;    // いま資料を入れようとしているフォルダ（null はフォルダの外）
+const openFolders = new Set();   // 開いているフォルダ（描き直しても開いたままにする）
+const SMALL = 25 * 1024 * 1024, BIG_MAX = 1024 * 1024 * 1024;
 
 const ICO = {
   eye: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
@@ -16,6 +18,10 @@ const ICO = {
   copy: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
   out: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/></svg>',
   plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  folder: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.6l2 2.2H18a2.5 2.5 0 0 1 2.5 2.5v7.8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/></svg>',
+  move: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.6l2 2.2H18a2.5 2.5 0 0 1 2.5 2.5v7.8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5z"/><path d="M10 13.5h5M13 11.3l2.2 2.2-2.2 2.2"/></svg>',
+  pen: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 5.5l3 3L9 18H6v-3z"/></svg>',
+  trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7"/></svg>',
   cal: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>',
 };
 
@@ -50,22 +56,37 @@ function card(x) {
   // ロゴが読めないときは、会社名の1文字目を出す
   const logo = x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent=this.parentNode.dataset.ini" />` : ini;
   const meet = x.lastMeetAt ? `<span class="kc-meet" title="${esc(x.lastMeetTitle)}">${ICO.cal}打ち合わせ ${ymd(x.lastMeetAt)}</span>` : '<span class="kc-meet none">打ち合わせの記録なし</span>';
-  const docs = x.docs.length ? x.docs.map((d) => `<div class="kc-row" data-doc="${d.id}">
+  const docRow = (d) => `<div class="kc-row" data-doc="${d.id}">
       <span class="t" title="${esc(d.filename || d.name)}">${esc(d.name)}</span><span class="m">${kb(d.size)}</span>
       <button class="kc-ic" data-pv="${d.id}" title="中身を見る">${ICO.eye}</button>
-      <button class="kc-ic" data-issue="${d.id}" title="トラッキングのリンクを発行する">${ICO.link}</button>
+      <button class="kc-ic" data-issue="d:${d.id}" title="トラッキングのリンクを発行する">${ICO.link}</button>
+      ${x.folders.length ? `<button class="kc-ic" data-mv="${d.id}" title="フォルダに移す">${ICO.move}</button>` : ""}
       <button class="kc-ic red" data-detach="${d.id}" title="このカードから外す（資料そのものと、送ったリンク・閲覧の記録は残ります）">${ICO.out}</button>
-    </div><div class="kc-issue" data-issuebox="${d.id}" hidden></div>`).join("") : '<div class="kc-empty">まだ資料がありません</div>';
+    </div><div class="kc-issue" data-issuebox="d:${d.id}" hidden></div>`;
+  const loose = x.docs.filter((d) => !d.folder || !x.folders.some((f) => f.id === d.folder));
+  // フォルダ：開くと中の資料。フォルダごと（中の資料をまとめて1つのリンクで）発行できる
+  const folders = x.folders.map((f) => { const ds = x.docs.filter((d) => d.folder === f.id); const op = openFolders.has(f.id);
+    return `<div class="kc-fold${op ? " open" : ""}" data-fold="${f.id}">
+      <div class="kc-row kc-fhd"><button class="kc-ic" data-fopen="${f.id}" title="${op ? "閉じる" : "開く"}">${ICO.folder}</button><span class="t" data-fopen="${f.id}" style="cursor:pointer;font-weight:700">${esc(f.name)}</span><span class="m">${ds.length}件</span>
+        <button class="kc-ic" data-add="${esc(x.id)}" data-addf="${f.id}" title="このフォルダに資料を入れる">${ICO.plus}</button>
+        ${ds.length ? `<button class="kc-ic" data-issue="f:${f.id}" title="フォルダの資料をまとめて1つのリンクで発行する">${ICO.link}</button>` : ""}
+        <button class="kc-ic" data-fren="${f.id}" title="名前を変える">${ICO.pen}</button>
+        <button class="kc-ic red" data-fdel="${f.id}" title="フォルダを消す（中の資料は消さず、カードに戻します）">${ICO.trash}</button></div>
+      <div class="kc-issue" data-issuebox="f:${f.id}" hidden></div>
+      ${op ? `<div class="kc-list kc-fbody">${ds.length ? ds.map(docRow).join("") : '<div class="kc-empty">まだ資料がありません（＋で入れられます）</div>'}</div>` : ""}
+    </div>`; }).join("");
+  const docs = (folders + loose.map(docRow).join("")) || '<div class="kc-empty">まだ資料がありません</div>';
   const ls = x.links;
   const linkRow = (l) => `<div class="kc-row"><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
       <span class="t" title="${esc(l.doc)}${l.to ? ` → ${esc(l.to)}` : ""}">${esc(l.doc)}</span><span class="m">${md(l.at)}${l.views ? ` ・${l.views}回` : ""}</span>
+      ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点のうち1つめ）` : "中身を見る"}">${ICO.eye}</button>` : ""}
       <button class="kc-ic" data-copy="${esc(l.url)}" title="リンクをコピー">${ICO.copy}</button></div>`;
   return `<div class="kc-card" data-id="${esc(x.id)}">
     <div class="kc-hd"><div class="kc-logo" data-ini="${ini}">${logo}</div><div style="min-width:0;flex:1"><div class="kc-name" title="${esc(x.name)}">${esc(x.name)}</div><div class="kc-sub">${x.cs ? `CS ${esc(x.cs)}` : "CS 未定"}${x.contact ? ` ・先方 ${esc(x.contact)}` : ""}</div></div></div>
     <div>${meet}</div>
     <div class="kc-sec">資料</div>
     <div class="kc-list">${docs}</div>
-    <button class="kc-add" data-add="${esc(x.id)}">${ICO.plus}資料を入れる</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="kc-add" data-add="${esc(x.id)}">${ICO.plus}資料を入れる</button><button class="kc-add" data-fnew="${esc(x.id)}">${ICO.folder}フォルダを作る</button></div>
     <div class="kc-st" data-st></div>
     ${ls.length ? `<div class="kc-sec">送ったリンク</div><div class="kc-list">${ls.slice(0, 3).map(linkRow).join("")}${ls.length > 3 ? `<div data-morebox hidden class="kc-list">${ls.slice(3).map(linkRow).join("")}</div><button class="kc-more" data-more>ほか ${ls.length - 3} 件を見る</button>` : ""}</div>` : ""}
   </div>`;
@@ -81,18 +102,63 @@ function render() {
 const itemOf = (el) => items.find((x) => x.id === el.closest("[data-id]").dataset.id);
 const stOf = (el) => el.closest(".kc-card").querySelector("[data-st]");
 
+const isPpt = (d) => /presentationml|ms-powerpoint/i.test(String((d && d.mime) || "")) || /\.pptx?$/i.test(String((d && d.filename) || ""));
+// 発行する資料の id（d:資料 → その1つ、f:フォルダ → 中の資料ぜんぶを1つのリンクに）
+const idsOf = (x, key) => { const [k, v] = String(key).split(":"); return k === "f" ? x.docs.filter((d) => d.folder === +v).map((d) => d.id) : [+v]; };
+const nameOf = (x, key) => { const [k, v] = String(key).split(":"); if (k === "f") { const f = x.folders.find((y) => y.id === +v); return f ? `フォルダ「${f.name}」` : "フォルダ"; } const d = x.docs.find((y) => y.id === +v); return d ? d.name : "資料"; };
+
+// 資料の中身を見る（カードの資料・送ったリンクの資料のどちらからも）。PowerPoint はブラウザだけでは開けないので、ダウンロードして見てもらう
+//   （お客様に送ったリンクでは、スライドとして見られます）
+function showPreview(docId, d) {
+  const pv = document.createElement("div"); pv.className = "kc-pv";
+  const src = `/api/kincloud/docs/${encodeURIComponent(docId)}/preview`;
+  const bar = `<div class="bar"><b>${esc((d && d.name) || "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div>`;
+  pv.innerHTML = isPpt(d)
+    ? `${bar}<div style="background:#fff;border-radius:12px;padding:24px;text-align:center;line-height:1.8">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div>`
+    : `${bar}<iframe src="${src}"></iframe>`;
+  pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
+  document.body.appendChild(pv);
+}
+
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.add) { addFor = b.dataset.add; $("kcFile").click(); return; }
+  const b = e.target.closest("button,[data-fopen]"); if (!b || !b.closest(".kc-card")) return;
+  if (b.dataset.add) { addFor = b.dataset.add; addFolder = b.dataset.addf ? +b.dataset.addf : null; $("kcFile").click(); return; }
+  if (b.dataset.fopen) { const id = +b.dataset.fopen; if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id); render(); return; }
+  if (b.dataset.fnew) {
+    const x = itemOf(b); const name = (prompt("フォルダの名前（例：提案資料・マニュアル）") || "").trim(); if (!name) return;
+    try { const r = await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/folders`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+      x.folders.push({ id: r.folder.id, name: r.folder.name }); openFolders.add(r.folder.id); render(); } catch (err) { stOf(b).textContent = `フォルダを作れませんでした：${err.message}`; }
+    return;
+  }
+  if (b.dataset.fren) {
+    const x = itemOf(b); const f = x.folders.find((y) => y.id === +b.dataset.fren); const name = (prompt("フォルダの新しい名前", f ? f.name : "") || "").trim(); if (!name || !f) return;
+    try { await api(`/api/kincloud/folders/${f.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }); f.name = name; render(); } catch (err) { stOf(b).textContent = `名前を変えられませんでした：${err.message}`; }
+    return;
+  }
+  if (b.dataset.fdel) {
+    const x = itemOf(b); const f = x.folders.find((y) => y.id === +b.dataset.fdel); if (!f) return;
+    if (!confirm(`フォルダ「${f.name}」を消しますか？\n中の資料は消えず、カードに戻ります。`)) return;
+    try { await api(`/api/kincloud/folders/${f.id}`, { method: "DELETE" }); x.folders = x.folders.filter((y) => y.id !== f.id); x.docs.forEach((d) => { if (d.folder === f.id) d.folder = null; }); render(); } catch (err) { stOf(b).textContent = `消せませんでした：${err.message}`; }
+    return;
+  }
+  if (b.dataset.mv) {
+    // フォルダに移す：その資料の下に、行き先を選ぶ欄を出す
+    const x = itemOf(b); const d = x.docs.find((y) => y.id === +b.dataset.mv); const box = b.closest(".kc-card").querySelector(`[data-issuebox="d:${b.dataset.mv}"]`);
+    if (!box.hidden && box.dataset.mode === "mv") { box.hidden = true; return; }
+    box.hidden = false; box.dataset.mode = "mv";
+    box.innerHTML = `<div class="r" style="align-items:center"><select data-mvto style="flex:1;border:1px solid #dfe8e3;border-radius:10px;padding:7px 9px;font:inherit"><option value="">フォルダの外（カードの直下）</option>${x.folders.map((f) => `<option value="${f.id}" ${d && d.folder === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select><button class="kc-btn" data-mvgo="${b.dataset.mv}">移す</button></div>`;
+    return;
+  }
+  if (b.dataset.mvgo) {
+    const x = itemOf(b); const box = b.closest(".kc-issue"); const fid = box.querySelector("[data-mvto]").value ? +box.querySelector("[data-mvto]").value : null;
+    try { await api(`/api/kincloud/docs/${encodeURIComponent(b.dataset.mvgo)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: fid }) });
+      const d = x.docs.find((y) => y.id === +b.dataset.mvgo); if (d) d.folder = fid; if (fid) openFolders.add(fid); render(); } catch (err) { stOf(b).textContent = `移せませんでした：${err.message}`; }
+    return;
+  }
   if (b.hasAttribute("data-more")) { b.previousElementSibling.hidden = false; b.remove(); return; }
   if (b.dataset.copy) { try { await navigator.clipboard.writeText(b.dataset.copy); stOf(b).textContent = "リンクをコピーしました"; } catch { prompt("コピーしてください", b.dataset.copy); } return; }
-  if (b.dataset.pv) {
-    const x = itemOf(b); const d = x.docs.find((y) => String(y.id) === b.dataset.pv);
-    const pv = document.createElement("div"); pv.className = "kc-pv";
-    pv.innerHTML = `<div class="bar"><b>${esc(d ? d.name : "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div><iframe src="/api/docs/${encodeURIComponent(b.dataset.pv)}/preview"></iframe>`;
-    pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
-    document.body.appendChild(pv); return;
-  }
+  if (b.dataset.lpv) { showPreview(b.dataset.lpv, { name: b.dataset.lname, mime: b.dataset.lmime, filename: b.dataset.lfile }); return; }
+  if (b.dataset.pv) { const x = itemOf(b); showPreview(b.dataset.pv, x.docs.find((y) => String(y.id) === b.dataset.pv)); return; }
   if (b.dataset.detach) {
     const x = itemOf(b); const d = x.docs.find((y) => String(y.id) === b.dataset.detach);
     if (!confirm(`「${d ? d.name : "この資料"}」をこのカードから外しますか？\n資料そのものと、送ったリンク・閲覧の記録は残ります。`)) return;
@@ -101,52 +167,78 @@ document.addEventListener("click", async (e) => {
   }
   if (b.dataset.issue) {
     // 宛先（先方の担当者）は kinXs の企業情報から入れておく。変えてもよい
-    const x = itemOf(b); const box = b.closest(".kc-list").querySelector(`[data-issuebox="${b.dataset.issue}"]`);
-    if (!box.hidden) { box.hidden = true; return; }
-    box.hidden = false;
-    box.innerHTML = `<div class="r"><input data-to placeholder="先方の担当者（任意）" value="${esc(x.contact)}" /><input data-mail placeholder="メール（任意）" value="${esc(x.email)}" /></div>
+    const x = itemOf(b); const box = b.closest(".kc-card").querySelector(`[data-issuebox="${b.dataset.issue}"]`);
+    if (!box.hidden && box.dataset.mode === "issue") { box.hidden = true; return; }
+    box.hidden = false; box.dataset.mode = "issue";
+    const n = idsOf(x, b.dataset.issue).length;
+    box.innerHTML = `${b.dataset.issue.startsWith("f:") ? `<div class="kc-st">${esc(nameOf(x, b.dataset.issue))}の資料 ${n} 件を、1つのリンクにまとめて発行します</div>` : ""}<div class="r"><input data-to placeholder="先方の担当者（任意）" value="${esc(x.contact)}" /><input data-mail placeholder="メール（任意）" value="${esc(x.email)}" /></div>
       <div class="r" style="align-items:center"><button class="kc-btn" data-go="${b.dataset.issue}">リンクを発行</button><span class="kc-st" data-ist></span></div>`;
     return;
   }
   if (b.dataset.go) {
     const x = itemOf(b); const box = b.closest(".kc-issue"); const st = box.querySelector("[data-ist]");
+    const ids = idsOf(x, b.dataset.go); if (!ids.length) { st.textContent = "フォルダに資料がありません"; return; }
     b.disabled = true; st.textContent = "発行中…";
     const to = box.querySelector("[data-to]").value.trim(), mail = box.querySelector("[data-mail]").value.trim();
     try {
       const d = await api("/api/doc-links", { method: "POST", headers: { "content-type": "application/json" },
-        // 期限は付けない（資料トラッキングと同じ。25MB を超える資料だけ、サーバー側で1週間になる）
-        body: JSON.stringify({ docId: +b.dataset.go, docIds: [+b.dataset.go], rows: [{ company: x.name, contact: to, email: mail }], expiry: "0" }) });
+        // 期限は付けない（資料トラッキングと同じ。25MB を超える資料だけ、サーバー側で1週間になる）。フォルダは中の資料を1つのリンクにまとめる
+        body: JSON.stringify({ docId: ids[0], docIds: ids, rows: [{ company: x.name, contact: to, email: mail }], expiry: "0" }) });
       const url = (d.links && d.links[0] && d.links[0].url) || "";
       box.innerHTML = `<div class="r"><input readonly value="${esc(url)}" /><button class="kc-btn" data-copy="${esc(url)}">コピー</button></div><div class="kc-st">発行しました。このリンクを先方に送ってください。開かれると記録されます。</div>`;
       const inp = box.querySelector("input"); inp.focus(); inp.select();
       try { await navigator.clipboard.writeText(url); box.querySelector(".kc-st").textContent = "発行して、リンクをコピーしました。先方に送ってください。開かれると記録されます。"; } catch {}
-      // 送ったリンクの一覧にも足す（読み直さずに）
-      const doc = x.docs.find((y) => y.id === +b.dataset.go);
-      x.links.unshift({ slug: "", url, doc: doc ? doc.name : "資料", to, at: new Date().toISOString(), views: 0 });
+      x.links.unshift({ slug: "", url, doc: nameOf(x, b.dataset.go), to, at: new Date().toISOString(), views: 0 });
     } catch (err) { b.disabled = false; st.textContent = `発行できませんでした：${err.message}`; }
   }
 });
 
+// 資料を登録する。25MB までは kinbot に、それより大きいもの（1GB まで）は入れた人の Google ドライブに置く（資料トラッキングと同じ仕組み）
+async function uploadOne(f, onProg) {
+  const name = f.name.replace(/\.[a-z0-9]{1,5}$/i, "");
+  if (f.size <= SMALL) {
+    const fd = new FormData(); fd.append("file", f); fd.append("name", name); fd.append("template", "false");
+    return (await api("/api/docs", { method: "POST", body: fd })).doc;
+  }
+  if (f.size > BIG_MAX) throw new Error("1GB を超えています");
+  const sd = await api("/api/docs/big/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ filename: f.name, size: f.size, name, template: "false" }) });
+  let off = 0;
+  while (off < f.size) {
+    let d = null, tries = 0;
+    for (;;) {   // 電波が一瞬切れても、同じところから3回まで送り直す
+      try {
+        const r = await fetch(`/api/docs/big/${sd.id}?offset=${off}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: f.slice(off, off + sd.chunk) });
+        d = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(d.error || "送れませんでした"), { stop: r.status < 500 });
+        break;
+      } catch (err) { if (err.stop || ++tries >= 3) throw err; await new Promise((ok) => setTimeout(ok, 1500 * tries)); }
+    }
+    if (d.doc) return d.doc;
+    off = Number(d.next) || 0; onProg(off / f.size);
+  }
+  throw new Error("最後まで送れませんでした。もう一度お試しください");
+}
+
 $("kcFile").addEventListener("change", async (e) => {
   const files = [...(e.target.files || [])]; e.target.value = "";
   const x = items.find((y) => y.id === addFor); if (!x || !files.length) return;
-  const cardEl = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"]`); const st = cardEl && cardEl.querySelector("[data-st]");
-  const say = (m) => { if (st) st.textContent = m; };
+  const folder = addFolder;
+  const say = (m) => { const st = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"] [data-st]`); if (st) st.textContent = m; };
   for (const f of files) {
-    if (!OK_EXT.test(f.name)) { say(`「${f.name}」は入れられない種類です（PDF・Excel・画像・zip・テキスト・動画・音声が使えます）`); continue; }
-    if (f.size > MAX) { say(`「${f.name}」は 25MB を超えています。軽くするか、kinbot の資料トラッキングから入れてください`); continue; }
+    if (!OK_EXT.test(f.name)) { say(`「${f.name}」は入れられない種類です（PDF・PowerPoint・Excel・画像・zip・テキスト・動画・音声が使えます）`); continue; }
     try {
-      say(`「${f.name}」を入れています…`);
-      const fd = new FormData(); fd.append("file", f); fd.append("name", f.name.replace(/\.[a-z0-9]{1,5}$/i, "")); fd.append("template", "false");
-      const r = await api("/api/docs", { method: "POST", body: fd });
-      await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/attach`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docId: r.doc.id }) });
-      x.docs.unshift({ id: r.doc.id, name: r.doc.name, filename: f.name, size: f.size, at: new Date().toISOString() });
+      say(`「${f.name}」を入れています…${f.size > SMALL ? "（大きい資料なので少し時間がかかります。このページを閉じないでください）" : ""}`);
+      const doc = await uploadOne(f, (p) => say(`「${f.name}」を送っています… ${Math.floor(p * 100)}%（このページを閉じないでください）`));
+      await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/attach`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docId: doc.id, folderId: folder }) });
+      x.docs.unshift({ id: doc.id, name: doc.name, filename: f.name, mime: doc.mime || "", size: f.size, at: new Date().toISOString(), folder });
+      if (folder) openFolders.add(folder);
     } catch (err) { say(`「${f.name}」を入れられませんでした：${err.message}`); return; }
   }
   render();
-  const st2 = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"] [data-st]`); if (st2) st2.textContent = "資料を入れました";
+  say("資料を入れました");
 });
 
 let qT = 0;
 $("kcQ").addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => { shown = 40; render(); }, 150); });
+if (window.top !== window) document.querySelector(".kc-top h1").style.display = "none";   // kinXs の中では上に「kincloud」と出ているので、二重に出さない
 load();
