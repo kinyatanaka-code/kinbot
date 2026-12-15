@@ -55,6 +55,8 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS mc_cs_voice_scans (meeting_id TEXT PRIMARY KEY, aid TEXT NOT NULL, n INT NOT NULL DEFAULT 0, at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS mc_cs_conf (key TEXT PRIMARY KEY, val JSONB, updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   // 更新の段階は「会社×更新月（CSV の有料終了月）」で持つ。CSV を取り込み直して終了月が来年に進めば、新しい更新は未アプローチから始まり、前の年の記録は残る
+  // CS管理シートの更新月（会社 → YYYY-MM）。SF の更新の商談の日付がずれている・無い会社も、シートの月で正しく出すため（2026-12-15 福井さん）
+  `CREATE TABLE IF NOT EXISTS mc_cs_endfix (aid TEXT PRIMARY KEY, ym TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', src TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS mc_cs_renew (aid TEXT NOT NULL, cycle TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (aid, cycle))`,
   // シートの手入力の列（プラン_更新後・内部取引率・確度・状況・Sarcus回収・計上・WF進捗・サーカスNo.・他社検討状況・受失注項目・メモ）
   `ALTER TABLE mc_cs_renew ADD COLUMN IF NOT EXISTS plan_after TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rate NUMERIC, ADD COLUMN IF NOT EXISTS kakudo TEXT NOT NULL DEFAULT '',
@@ -98,8 +100,33 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
 }
 
 const YM = /^\d{4}-\d{2}$/;
-// 会社の有料終了月。CSV が無いとき（SF で有効な会社を出しているとき）は、SF の次の更新（更新の商談の完了予定日）の月を使う
-export const rowEnd = (r) => { const c = (r && r.csvRow) || {}; return YM.test(c.end || "") ? c.end : !c.mcid && r && r.renew ? String(r.renew).slice(0, 7) : ""; };
+// 会社の有料終了月。CSV が無いとき（SF で有効な会社を出しているとき）は、SF の次の更新（更新の商談の完了予定日）の「前の月」を使う。
+//   SF の完了予定日は新しい契約の始まる日（＝CS管理シートの「計上月」）なので、月をそのまま使うと更新月が1か月後ろにずれる
+//   （2026-12-15 福井さん「更新月がひと月づつずれている」。シートと46社比べて42社がちょうど1か月後ろだった）
+//   CS管理シートの更新月が入っている会社は、シートの月を正とする（SF の日付は閉じ忘れ・入れ違いがあるので）。
+//   年は SF の次の更新に合わせ（シートは今期の分なので、次の更新の年とは限らない）、SF の更新が無い・過ぎているときはシートの年月そのまま
+export const rowEnd = (r) => {
+  const c = (r && r.csvRow) || {};
+  if (YM.test(c.end || "")) return c.end;
+  if (c.mcid) return "";
+  const sf = r && r.renew ? prevMon(String(r.renew).slice(0, 7)) : "";
+  const fix = END_FIX.get(aidOf(r));
+  if (!fix) return sf;
+  return fitEnd(fix, String(r.renew || "").slice(0, 10) >= todayJst() ? sf : "");
+};
+export function prevMon(ym) { if (!YM.test(ym || "")) return ""; const [y, m] = ym.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; }
+const todayJst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const ymN = (ym) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1;
+// シートの月を、SF から出した更新月にいちばん近い年に置く（SF が無ければシートの年月そのまま）
+export function fitEnd(sheet, sf) {
+  if (!YM.test(sheet || "")) return sf || "";
+  if (!YM.test(sf || "")) return sheet;
+  const mm = sheet.slice(5), y = Number(sf.slice(0, 4)), s = ymN(sf);
+  return [y - 1, y, y + 1].map((yy) => `${yy}-${mm}`).sort((a, b) => Math.abs(ymN(a) - s) - Math.abs(ymN(b) - s) || (a < b ? 1 : -1))[0];
+}
+// 会社 → シートの更新月。表は小さい（数百社）ので、1分ごとに読み直してここに置く
+const END_FIX = new Map();
+export function setEndFix(rows) { END_FIX.clear(); for (const x of rows || []) if (x && x.aid && YM.test(x.ym || "")) END_FIX.set(x.aid, x.ym); }
 
 // 更新の手入力の列を画面の形にする。内部取引率がまだ無ければ、前の更新で入れた率を「前回」として出す（同じ会社で毎年同じことが多いので、打ち直さなくてよいように）
 function rnOut(rn, prevRate) {
@@ -363,6 +390,7 @@ export function registerMcCs(app, deps = {}) {
     if (ov.body && ov.ver === ver && ov.cv === cver() && Date.now() - ov.at < 60e3) return ov.body;
     if (!ov.building) ov.building = (async () => {
       const v0 = ver, c0 = cver();
+      await loadFix();
       const data = await loadCust(req);
       if (!data) throw new Error("顧客リストを読めませんでした");
       const [a, t, v, ph, m, rn, accs] = await Promise.all([
@@ -387,10 +415,68 @@ export function registerMcCs(app, deps = {}) {
   // 顧客リストにいる会社かを確かめる（画面から届いた鍵・名前をそのまま使わない）
   async function acctOf(req, aid) {
     if (!aidOk(aid)) return null;
+    await loadFix();
     const data = await loadCust(req);
     const r = ((data && data.rows) || []).find((x) => aidOf(x) === aid);
     return r ? { aid, name: r.name || "", row: r } : null;
   }
+
+  // ---- CS管理シートの更新月（2026-12-15 福井さん「SHOBO の CS管理側だけでもきれいな状態に」）----
+  //   SF の更新の商談の日付は、ずれ・閉じ忘れ・入れ忘れがある。直るまでは、シートの更新月を SHOBO の正にする（rowEnd が使う）
+  let fixAt = 0;
+  async function loadFix(force) {
+    if (!force && Date.now() - fixAt < 60e3) return;
+    setEndFix((await P().query(`SELECT aid, ym FROM mc_cs_endfix`)).rows); fixAt = Date.now();
+  }
+  const sheetYm = (v) => { const m = String(v || "").normalize("NFKC").trim().match(/^(\d{4})[\/\-.年](\d{1,2})/); return m && +m[2] >= 1 && +m[2] <= 12 ? `${m[1]}-${m[2].padStart(2, "0")}` : ""; };
+  // シートの行（社名・更新月）を顧客リストの会社に当てて入れる。社名は「株式会社」などを外して比べる。dry なら入れずに当たり方だけ返す
+  //   入れるだけで消さない（シートから消えた会社の月は残る。外したいときは ym を空で送る）
+  app.post("/api/mochica/cs/endfix", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "シートの更新月を入れられるのは管理者だけです。" });
+    const b = req.body || {}, items = Array.isArray(b.items) ? b.items.slice(0, 5000) : [];
+    if (!items.length) return res.status(400).json({ error: "入れる行がありません（items に 社名 と 更新月 を入れてください）。" });
+    const data = await loadCust(req);
+    if (!data) throw new Error("顧客リストを読めませんでした");
+    const byKey = new Map();
+    for (const r of data.rows || []) { if (data.csv && !r.inCsv) continue; const k = normCompanyKey(r.name); const aid = aidOf(r); if (!k || !aid) continue; (byKey.get(k) || byKey.set(k, []).get(k)).push({ aid, name: r.name }); }
+    const hit = [], miss = [], bad = [];
+    for (const it of items) {
+      const name = line(it && it.name, 120), raw = String((it && it.ym) || "").trim(), ym = sheetYm(raw);
+      if (!name) continue;
+      if (raw && !ym) { bad.push(name); continue; }
+      const to = byKey.get(normCompanyKey(name)) || [];
+      if (!to.length) { miss.push(name); continue; }
+      for (const t of to) hit.push({ aid: t.aid, name: t.name, ym });
+    }
+    if (!b.dry && hit.length) {
+      const by = await who(req), src = line(b.src, 80) || "CS管理シート";
+      for (const h of hit) {
+        if (h.ym) await P().query(`INSERT INTO mc_cs_endfix (aid, ym, name, src, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,now())
+          ON CONFLICT (aid) DO UPDATE SET ym=EXCLUDED.ym, name=EXCLUDED.name, src=EXCLUDED.src, updated_by=EXCLUDED.updated_by, updated_at=now()`, [h.aid, h.ym, h.name, src, by]);
+        else await P().query(`DELETE FROM mc_cs_endfix WHERE aid=$1`, [h.aid]);
+      }
+      await loadFix(true); touch();
+    }
+    res.json({ ok: true, dry: !!b.dry, n: hit.length, miss, bad });
+  }));
+  // SF の更新の商談とシートの更新月の食い違いを1社1行で返す（SF を直すタスクの元。管理者だけ）
+  //   kind：ok＝合っている／month＝SF の完了予定日の月がずれている／stale＝SF の更新の商談が過ぎたまま（閉じ忘れか次の更新が無い）／nosf＝SF に更新の商談が無い／nosheet＝シートに無い
+  app.get("/api/mochica/cs/endfix", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが見られます。" });
+    await loadFix(true);
+    const data = await loadCust(req);
+    if (!data) throw new Error("顧客リストを読めませんでした");
+    const t = todayJst(), out = [];
+    for (const r of data.rows || []) {
+      if (data.csv ? !r.inCsv : !r.active) continue;
+      const aid = aidOf(r); if (!aid) continue;
+      const sheet = END_FIX.get(aid) || "", renew = String(r.renew || "").slice(0, 10), sfEnd = renew ? prevMon(renew.slice(0, 7)) : "";
+      const kind = !sheet ? "nosheet" : !renew ? "nosf" : renew < t ? "stale" : sfEnd === fitEnd(sheet, sfEnd) ? "ok" : "month";
+      out.push({ aid, sfid: r.id || "", name: r.name || "", sheet, renew, renewStage: r.renewStage || "", sfEnd, end: rowEnd(r), kind });
+    }
+    const n = {}; for (const x of out) n[x.kind] = (n[x.kind] || 0) + 1;
+    res.json({ ok: true, n, rows: out, sfBase: data.sfBase || "" });
+  }));
 
   // ---- 更新管理：段階を進める・戻す（2026-12-14 福井さん）----
   //   更新月は画面から受け取らず、いまの CSV の有料終了月を使う（古い画面から別の年の更新を書きかえないよう、画面の月と違えば断る）
@@ -644,6 +730,7 @@ export function registerMcCs(app, deps = {}) {
   // ---- 架電（更新架電・その他の架電）。中身は server/mccscall.js（2026-12-14 福井さん）----
   //   会社の一覧は CS管理と同じもの（顧客リスト＋CS が入れた担当）を使う。JSON にはせず、行のまま渡す
   async function csRows(req) {
+    await loadFix();
     const data = await loadCust(req);
     if (!data) throw new Error("顧客リストを読めませんでした");
     // 更新管理の段階（会社×有料終了月）も重ねる：「日程調整済み」から先の会社は、更新架電の「日程あり」に入れるため

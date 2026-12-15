@@ -49,7 +49,7 @@
     const pv = c.prev;
     return `<div class="cs-alert" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.2"/></svg>
       <div><b>顧客リストの CSV が入っていないので、SF で有効な会社を出しています</b>
-        <p>MOCHICA の利用企業一覧（管理画面から書き出した CSV）を入れると、ID・プラン・有料終了月・アカウントが出て、更新管理の更新月も有料終了月になります（いまは SF の更新の商談の完了予定日の月）。</p>
+        <p>MOCHICA の利用企業一覧（管理画面から書き出した CSV）を入れると、ID・プラン・有料終了月・アカウントが出て、更新管理の更新月も有料終了月になります（いまは SF の更新の商談の完了予定日の前の月）。</p>
         <div class="bar">${pv ? `<button type="button" class="btn pri" data-act="csv-restore">前に取り込んだ CSV に戻す（${esc(pv.file || "名前なし")}・${Number(pv.n).toLocaleString("ja-JP")}行・${esc(dt(pv.at))}）</button>` : ""}
           <label class="btn${pv ? "" : " pri"}">${pv ? "新しい CSV を取り込む" : "CSV を取り込む"}<input type="file" id="csCsvFile" accept=".csv,.tsv,.txt,text/csv" hidden /></label></div></div></div>`;
   }
@@ -118,12 +118,13 @@
     const miss = rows.map((r) => ({ r, m: missOf(r) })).filter((x) => x.m.length).sort((a, b) => b.m.length - a.m.length);
     const tasks = (S.tasks || []).filter((x) => !S.mine || x.assignee === S.me.name);
     const noOwner = rows.filter((r) => !r.owner).length, noPhase = rows.filter((r) => !r.phase).length;
-    const months = [0, 1, 2].map((i) => monthKey(i)).map((mk) => ({ mk, list: rows.filter((r) => r.renew && r.renew.slice(0, 7) === mk).sort((a, b) => a.renew.localeCompare(b.renew)) }));
+    // 更新月はシートと同じ「有料の最後の月」（r.end）で数える。SF の完了予定日（r.renew）は計上月なので、その月で数えると1か月ずれる
+    const months = [0, 1, 2].map((i) => monthKey(i)).map((mk) => ({ mk, list: rows.filter((r) => r.end === mk).sort((a, b) => (a.renew || "").localeCompare(b.renew || "")) }));
     const kpi = (label, n, unit, act) => `<button type="button" class="kpi" data-act="${act}"><span>${label}</span><b>${n.toLocaleString("ja-JP")}<small>${unit}</small></b></button>`;
     $("csView").innerHTML = `
       <div class="kpis">
         ${kpi("契約中の会社", rows.length, "社", "kpi-list")}
-        ${kpi("今月の更新", rows.filter((r) => r.renew && r.renew.slice(0, 7) === m0).length, "社", "kpi-renew")}
+        ${kpi("今月の更新", rows.filter((r) => r.end === m0).length, "社", "kpi-renew")}
         ${kpi("要アクション（7日以内）", acts.length, "件", "kpi-due")}
         ${kpi("終わっていないタスク", (S.tasks || []).length, "件", "kpi-none")}
         ${kpi("情報不足の会社", miss.length, "社", "kpi-none")}
