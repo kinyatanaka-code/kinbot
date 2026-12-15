@@ -194,6 +194,69 @@ if (process.env.DATABASE_URL) {
     const fake = async (url) => ({ status: /robots/.test(url) ? 404 : 403, url, headers: new Map(), body: null, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" });
     const r = await M.runMedia(id2, { fetchImpl: fake }); assert.equal(r.status, "error"); assert.match(r.error, /断っています（HTTP 403 を 1回）/);
   });
+  await ok("DB：マイナビの社名読みが動いている間は、従業員数の調べとインテントのマイナビ読みを控え、残りが一覧の0.5％以下になったら戻す（2026-12-15 オーナーの決定3）", async () => {
+    const S = await import("../server/mcsize.js"), I = await import("../server/mcintent.js");
+    await S.ensureSize(); await I.ensureIntent();
+    delete process.env.MCCALL_MYNAVI_NAMES_FIRST; delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+    assert.equal((await M.mynaviNamesFirst()).on, false, "社名読みの回が動いていなければ控えない");
+    //   前の夜の回（3万社以上を読めた回）の残り。いまの回が数え終わる前はこれを使う
+    await P.query(`INSERT INTO mc_media_runs (media, by, status, n, unknown, started_at, finished_at) VALUES ('job-mynavi', 'auto', 'aborted', 32000, 1500, now() - interval '1 day', now() - interval '20 hours')`);
+    //   偽のマイナビ：前に読んだ 995社を出す → 残り 10社と数える → 5社を開いて社名が分かる（残り 5社＝一覧 1,005社の0.5％ の 5社）。門で止めて途中の様子を見る
+    const gates = [0, 1, 2].map(() => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; });
+    M._setAdapterForTest("job-mynavi", { kind: "list", lane: "slow", expect: 1, async *list(ctx) {
+      await gates[0].p;
+      for (let i = 0; i < 995; i++) yield { name: `試験マイナビ既知${i}株式会社`, key: `K${i}` };
+      ctx.unknown = 10; ctx.names = { start: 10, named: 0, gone: 0 };
+      await gates[1].p;
+      for (let i = 0; i < 5; i++) { yield { name: `試験マイナビ新${i}株式会社`, key: `N${i}` }; ctx.unknown--; ctx.names.named++; }
+      await gates[2].p;
+    } });
+    //   従業員数の調べのマイナビの列が読む会社（マイナビの番号が分かっていて、まだ読んでいない）
+    await P.query(`INSERT INTO mc_size (ckey, company, mynavi_id, at) VALUES ('試験マイナビ控え', '試験マイナビ控え株式会社', '999999', now()) ON CONFLICT (ckey) DO UPDATE SET mynavi_id = EXCLUDED.mynavi_id, mynavi_at = NULL`);
+    const tick = () => new Promise((r) => setTimeout(r, 200));
+    const run = M.runMedia("job-mynavi");
+    try {
+      await tick();
+      let f = await M.mynaviNamesFirst();
+      assert.equal(f.on, true, JSON.stringify(f)); assert.equal(f.by, "前の回"); assert.equal(f.unknown, 1500); assert.equal(f.limit, Math.floor(33500 * 0.5 / 100));
+      gates[0].open(); await tick();
+      f = await M.mynaviNamesFirst();
+      assert.equal(f.on, true, JSON.stringify(f)); assert.equal(f.by, "いまの回"); assert.equal(f.unknown, 10); assert.equal(f.total, 1005); assert.equal(f.limit, 5);
+      //   控える：従業員数の調べのマイナビの列は会社を選ばない（読まない・「分からない」にもしない）
+      await S._testMynavi.lane();
+      assert.equal(S._testMynavi.held(), true);
+      assert.equal((await P.query(`SELECT mynavi_at FROM mc_size WHERE ckey = '試験マイナビ控え'`)).rows[0].mynavi_at, null);
+      //   控える：インテントのマイナビ読みは列から取り出さず、この夜の数も増やさない
+      I._testMedia.push({ ckey: "試験マイナビ控え", name: "試験マイナビ控え株式会社", mediaUrl: "" });
+      await I._testMedia.step();   // 1回目でこの夜の数を DB から読み込む（前の試験の残りがある DB でも比べられるように、比べるのは2回目の前後）
+      const c0 = I._testMedia.state().count;
+      await I._testMedia.step();
+      assert.deepEqual([I._testMedia.state().held, I._testMedia.state().queue, I._testMedia.state().running], [true, 1, false]);
+      assert.equal(I._testMedia.state().count, c0);
+      //   充足率の道具（mynaviNames.first）と夜の様子に出る
+      assert.equal((await M.mynaviNameStats()).first.on, true);
+      const { nightState } = await import("../server/mcnight.js");
+      const jobs = Object.fromEntries(nightState().jobs.map((j) => [j.key, j.note]));
+      assert.match(jobs.size, /社名読みを先にするため控えています/); assert.match(jobs.intent, /社名読みを先にするため控えています/); assert.match(jobs.media, /控えています/);
+      //   環境変数で優先を外せる
+      process.env.MCCALL_MYNAVI_NAMES_FIRST = "0";
+      assert.equal((await M.mynaviNamesFirst()).on, false);
+      delete process.env.MCCALL_MYNAVI_NAMES_FIRST;
+      //   5社の社名が分かって残り 5社＝基準以下：元の分け合いに戻る
+      gates[1].open(); await tick();
+      f = await M.mynaviNamesFirst();
+      assert.equal(f.on, false, JSON.stringify(f)); assert.equal(f.unknown, 5); assert.equal(f.limit, 5); assert.match(f.why, /以下になったので/);
+      await P.query(`UPDATE mc_size SET mynavi_id = NULL WHERE ckey = '試験マイナビ控え'`);   // 戻ったら読む（外につながないよう、読む会社は外しておく）
+      await S._testMynavi.lane();
+      assert.equal(S._testMynavi.held(), false);
+      await I._testMedia.step();
+      process.env.MCCALL_INTENT_SWEEP = "0";   // 読み終わりのあとの見回り（intentPump）が、試験の DB でほかの列を回し始めないように
+      assert.equal(I._testMedia.state().held, false); assert.equal(I._testMedia.state().queue, 0, "戻ったら列から読む");
+    } finally { gates.forEach((g) => g.open()); }
+    const r = await run; assert.equal(r.status, "ok"); assert.equal(r.n, 1000);
+    assert.equal((await M.mynaviNamesFirst()).on, false, "回が終われば控えない");
+    await P.query(`DELETE FROM mc_size WHERE ckey = '試験マイナビ控え'`);
+  });
   await ok("DB：管理画面の一覧が出せる", async () => { const s = await M.mediaStatus(); assert.equal(s.media.length, 106); assert.ok(s.leads.total >= 4); });
   await P.end();
 }

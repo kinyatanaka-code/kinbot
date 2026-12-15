@@ -202,7 +202,9 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     };
     // 前に読んだ会社（1社ずつ開かないと社名が分からない媒体が、開かずに済ませるため）
     const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
+    //   onCtx：読んでいる途中の残り（ctx.unknown）を mynaviNamesFirst が見られるように、いまの回の印 R に持たせる
     const r = await collect(ad, { fetchImpl, shouldStop: allDay ? null : () => !inNight(), resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
+      onCtx: (ctx) => { Object.defineProperty(R, "ctx", { value: ctx, enumerable: false }); },
       onItem: async (it) => {
         buf.push({ ...it, mkey: mediaKey(it.name) }); R.n++;
         //   500社たまるのを待つだけだと、マイナビのように2分に1社ずつ開く会社は一晩たまり切らず、途中で再起動（デプロイ）されると
@@ -263,7 +265,7 @@ async function nextDue(lane) {
 }
 
 regNightJob("media", "新卒媒体の掲載調べ（106媒体）と全リードへの書き込み", () => { const r = mediaRunning();
-  return { running: !!r || !!_refreshing, note: `${r ? `いま読んでいる：${r.all.map((x) => `${(MEDIA.find((m) => m.id === x.id) || {}).name || x.id}（${x.n}社）`).join("・")}` : "いま読んでいる媒体はありません"}${_refreshOwed ? "・全リードへの書き込みの続きが次の夜に残っています" : ""}${process.env.MC_MEDIA_OFF === "1" ? "・環境変数 MC_MEDIA_OFF=1 で止めています" : ""}` }; });
+  return { running: !!r || !!_refreshing, note: `${r ? `いま読んでいる：${r.all.map((x) => `${(MEDIA.find((m) => m.id === x.id) || {}).name || x.id}（${x.n}社）`).join("・")}` : "いま読んでいる媒体はありません"}${_refreshOwed ? "・全リードへの書き込みの続きが次の夜に残っています" : ""}${_nfLast && _nfLast.on && r && r.all.some((x) => x.id === "job-mynavi") ? `・${_nfLast.why}（従業員数の調べとインテントのマイナビ読みは控えています）` : ""}${process.env.MC_MEDIA_OFF === "1" ? "・環境変数 MC_MEDIA_OFF=1 で止めています" : ""}` }; });
 let _timer = null;
 export function startMediaJob() {
   if (process.env.MC_MEDIA_OFF === "1" || _timer) return;
@@ -307,9 +309,47 @@ export async function mynaviNameStats() {
     .map((r) => ({ id: r.id, started: r.started_at, finished: r.finished_at, status: r.status, n: r.n, unknown: r.unknown, ...(r.names || {}) }));
   const last = runs.find((r) => r.unknown != null && r.n >= 30000) || null;
   const { myUnknownPct } = await import("./mccuts.js");
-  return { unknown: last ? last.unknown : null, n: last ? last.n : null, at: last ? last.finished : null, okPct: myUnknownPct(), runs,
-    note: "unknown＝最後に3万社以上を読めた回の終わりの、社名の分からない会社の数（0 になるか、一覧の okPct ％以下になると「無し」と言い切る）・runs の start＝その回の初めの数・named＝開いて社名が分かった数・gone＝ページが消えていた数・estWrong＝残りのせいで、かけるリストのリードを「無し」と誤るおそれのある件数の見込み（残り × かけるリストの掲載ありのリード ÷ 一覧の社数）" };
+  const first = await mynaviNamesFirst().catch((e) => ({ on: false, why: `決められませんでした（${String(e.message || e).slice(0, 80)}）` }));
+  return { unknown: last ? last.unknown : null, n: last ? last.n : null, at: last ? last.finished : null, okPct: myUnknownPct(), first, runs,
+    note: "unknown＝最後に3万社以上を読めた回の終わりの、社名の分からない会社の数（0 になるか、一覧の okPct ％以下になると「無し」と言い切る）・runs の start＝その回の初めの数・named＝開いて社名が分かった数・gone＝ページが消えていた数・estWrong＝残りのせいで、かけるリストのリードを「無し」と誤るおそれのある件数の見込み（残り × かけるリストの掲載ありのリード ÷ 一覧の社数）・first＝社名読みを優先しているか（on＝従業員数の調べとインテントのマイナビ読みを控えている・limit＝戻す基準の社数）" };
 }
+
+// ---- マイナビの社名読みを優先する（2026-12-15 オーナーの決定3） ----
+//   マイナビは robots.txt で2分に1回しか開けない。その枠を、社名読み（ここの job-mynavi の回）・従業員数の調べのマイナビの列
+//   （mcsize.js mynaviLane）・インテントのマイナビ読み（mcintent.js mediaStep）の3つで分け合っていたので、社名読みは1晩70〜90社しか
+//   進まなかった（約1,500社が残っていて、0.5％まで減らすのに約15晩）。社名の分からない会社が残っていると、一覧に載っていないリードも
+//   「掲載なし」と言い切れないので、社名読みの回が動いている間はほかの2つを控える（1晩 約250〜290社の見込み）。
+//   残りが一覧の myUnknownPct()％（既定0.5％。切り口が「無し」と言い切るのと同じ基準）以下になったら、元の分け合いに自動で戻す。
+//   MCCALL_MYNAVI_NAMES_FIRST=0 で優先を外す。新しい自動の処理は足さず、2つの列が次の会社を選ぶ前にこれを見るだけ
+//   返す値：on（控えるか）・why（理由の文）・unknown（残り）・total（一覧の社数）・limit（戻す基準の社数）・by（残りをどこから数えたか）
+let _nfDb = null;   // いまの回が残りを数える前に使う、最後の回の数（10分覚える）
+let _nfLast = null; // 最後に決めた結果（夜の様子の文に DB を読まずに出すため）
+export async function mynaviNamesFirst() {
+  const done = (x) => { _nfLast = { ...x, at: new Date().toISOString() }; return _nfLast; };
+  if (process.env.MCCALL_MYNAVI_NAMES_FIRST === "0") return done({ on: false, why: "環境変数 MCCALL_MYNAVI_NAMES_FIRST=0 で優先を外しています（今までどおり分け合う）" });
+  const R = [..._runningBy.values()].find((x) => x.id === "job-mynavi");
+  if (!R) return done({ on: false, why: "マイナビの社名読みの回が動いていないので、今までどおり分け合う" });
+  const { myUnknownPct } = await import("./mccuts.js");
+  const pct = myUnknownPct();
+  let unknown = null, total = null, by = "";
+  //   いまの回が残りを数え終わっていれば、それを使う（読めた会社 R.n＋残り＝一覧の社数。開いて社名が分かるたびに残りが減る）
+  if (R.ctx && R.ctx.unknown != null) { unknown = R.ctx.unknown; total = R.n + R.ctx.unknown; by = "いまの回"; }
+  else {
+    //   まだ数えていない（サイトマップと前に読んだ会社を読んでいる最初の数分）：最後に3万社以上を読めた回の数を使う
+    if (!_nfDb || Date.now() - _nfDb.at > 10 * 60e3) {
+      const x = (await P().query(`SELECT n, unknown FROM mc_media_runs WHERE media = 'job-mynavi' AND unknown IS NOT NULL AND n >= 30000 ORDER BY id DESC LIMIT 1`)).rows[0];
+      _nfDb = { at: Date.now(), x: x || null };
+    }
+    if (_nfDb.x) { unknown = _nfDb.x.unknown; total = _nfDb.x.n + _nfDb.x.unknown; by = "前の回"; }
+  }
+  //   数が無い（初めての回）：社名読みを先にする（残りが分からないうちは戻さない）
+  if (unknown == null) return done({ on: true, why: "マイナビの社名読みを先にしています（残りはまだ数えていない）", unknown: null, total: null, limit: null, pct, by: "" });
+  const limit = Math.floor((total * pct) / 100);
+  if (unknown <= limit) return done({ on: false, why: `社名の分からない会社が ${unknown}社で、一覧の ${pct}％（${limit}社）以下になったので、今までどおり分け合う`, unknown, total, limit, pct, by });
+  return done({ on: true, why: `マイナビの社名読みを先にしています（社名の分からない会社 ${unknown}社。一覧の ${pct}％＝${limit}社以下になったら戻す）`, unknown, total, limit, pct, by });
+}
+//   夜の様子の文に出す（DB を読まない。最後に決めた結果）
+export function mynaviNamesFirstLast() { return _nfLast; }
 
 // ---- 画面（管理者）：媒体ごとの読み取りの様子 ----
 export async function mediaStatus() {

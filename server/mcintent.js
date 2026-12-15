@@ -299,7 +299,7 @@ export async function buildQueue(now = new Date(), prio = null) {
 /* ---- 求人媒体（マイナビ）の列：マイナビの調べ（mc_mynavi）で企業ページが分かっている会社だけ ---- */
 const MEDIA_DAILY = Math.max(0, parseInt(process.env.MCCALL_INTENT_MEDIA_DAILY || "150", 10) || 0);
 export const mediaOn = () => sweepOn() && process.env.MCCALL_INTENT_MEDIA !== "0" && MEDIA_DAILY > 0;
-let _mq = [], _mDay = "", _mCount = 0, _mRunning = false, _mLast = null;
+let _mq = [], _mDay = "", _mCount = 0, _mRunning = false, _mLast = null, _mHeld = false;   // _mHeld：マイナビの社名読みを先にするため控えている
 export async function buildMediaQueue(now = new Date(), prio = null) {
   await ensureIntent();
   if (!prio) prio = await priorityCkeys();
@@ -354,7 +354,7 @@ export async function intentPump() {
   if (!P() || !sweepOn()) return;
   // 夜の窓の外では新しい会社を読み始めない（読みかけの1社は読み切る）。列は捨て、次の夜に作り直す（どこまで読んだかは DB の checked_at に残っている）
   if (!inNight()) {
-    _q = []; _mq = []; _qAt = 0;
+    _q = []; _mq = []; _qAt = 0; _mHeld = false;
     //   読みかけが終わったら、この夜に読めた会社の印（xd）だけ作り直して締める（読んだ会社のリードだけ・DB だけ。切り口に朝から出るように）
     if (_touched.size && _running === 0 && !_mRunning) afterBatch().catch(() => {});
     return;
@@ -393,7 +393,14 @@ async function mediaStep() {
     try { _mCount = Number((await P().query(`SELECT count(*)::int AS n FROM mc_intent_media WHERE checked_at >= $1`, [nightSince()])).rows[0].n) || 0; }
     catch { _mDay = ""; return; }
   }
-  if (_mRunning || _mCount >= MEDIA_DAILY || !_mq.length) return;
+  if (_mRunning) return;
+  if (_mCount >= MEDIA_DAILY || !_mq.length) { _mHeld = false; return; }
+  //   マイナビの社名読みが動いている間は控える（2026-12-15 オーナーの決定3。2分に1回の枠を社名読みに回す）。列は残し、数も増やさない。
+  //   intentPump が夜の間くり返し呼ぶので、社名読みが終わるか残りが基準以下になれば、すぐ続きを読む
+  const nf = await import("./mcmedia.js").then((m) => m.mynaviNamesFirst()).catch(() => null);
+  _mHeld = !!(nf && nf.on);
+  if (_mHeld) return;
+  if (_mRunning || _mCount >= MEDIA_DAILY || !_mq.length) return;   // 待っている間に、ほかの呼び出しが先に始めていないか
   const t = _mq.shift();
   _mRunning = true; _mCount++;
   observeMedia(t).then((r) => { _mLast = { at: new Date().toISOString(), ckey: t.ckey, ok: r.ok, signals: r.signals || 0, reason: r.reason || "" }; if (r.ok) _touched.add(t.ckey); })
@@ -412,12 +419,12 @@ export async function intentState() {
       (SELECT count(*)::int FROM mc_intent_hits) AS hits FROM mc_intent_snap`)).rows[0];
   const m = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE COALESCE(fp,'') <> '')::int AS read, count(*) FILTER (WHERE checked_at >= ${JST_TODAY})::int AS today FROM mc_intent_media`)).rows[0];
   return { on: sweepOn(), daily: DAILY, conc: CONC, queue: _q.length, queuePriority: _q.filter((t) => t.prio > 0).length, running: _running, companies: r.n, read: r.read, gaveUp: r.gaveup, today: r.today, hits: r.hits, last: _last,
-    media: { on: mediaOn(), daily: MEDIA_DAILY, queue: _mq.length, queuePriority: _mq.filter((t) => t.prio > 0).length, running: _mRunning, companies: m.n, read: m.read, today: m.today, last: _mLast },
+    media: { on: mediaOn(), daily: MEDIA_DAILY, queue: _mq.length, queuePriority: _mq.filter((t) => t.prio > 0).length, running: _mRunning, held: _mHeld, companies: m.n, read: m.read, today: m.today, last: _mLast },
     find: { on: findOn(), daily: FIND_DAILY, last: _fLast }, fetch: { ...politeStats } };
 }
 
 regNightJob("intent", "インテント（採用ページ・マイナビの企業ページを見て回る）", () => ({ running: _running > 0 || _mRunning,
-  note: `採用ページ：この夜 ${_count}/${DAILY}社・列 ${_q.length}社／マイナビ：この夜 ${_mCount}/${MEDIA_DAILY}社・列 ${_mq.length}社${sweepOn() ? "" : "・止めています"}` }));
+  note: `採用ページ：この夜 ${_count}/${DAILY}社・列 ${_q.length}社／マイナビ：この夜 ${_mCount}/${MEDIA_DAILY}社・列 ${_mq.length}社${_mHeld ? "（いまはマイナビの社名読みを先にするため控えています）" : ""}${sweepOn() ? "" : "・止めています"}` }));
 let _started = false;
 export function startIntentSweep() {
   if (_started) return; _started = true;
@@ -425,3 +432,5 @@ export function startIntentSweep() {
   const t1 = setTimeout(() => intentPump().catch(() => {}), 90e3); if (t1.unref) t1.unref();
   const t2 = setInterval(() => intentPump().catch(() => {}), 5 * 60e3); if (t2.unref) t2.unref();
 }
+// 試験だけで使う（インテントのマイナビ読みが、社名読みを先にするため控えるかを確かめる。dev/mcmedia_check.mjs）
+export const _testMedia = { push: (t) => { _mq.push(t); }, step: () => mediaStep(), state: () => ({ held: _mHeld, queue: _mq.length, running: _mRunning, count: _mCount }) };

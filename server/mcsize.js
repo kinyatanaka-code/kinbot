@@ -621,7 +621,7 @@ export async function sizePump() {
 }
 // マイナビの企業ページの列：robots.txt の Crawl-delay 120秒を守り、1社ずつ順に読む（1晩で多くて300社）。担当がいる会社から
 import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
-const _mLock = busyFlag(); let _mLast = null;
+const _mLock = busyFlag(); let _mLast = null, _mHeld = false;   // _mHeld：マイナビの社名読みを先にするため控えている
 //   昼（MCCALL_SIZE_DAY=1）は担当がいる会社（pri=0）だけを読む
 async function mynaviLane() {
   if (_mLock.busy || killed()) return;
@@ -631,6 +631,11 @@ async function mynaviLane() {
       const forced = Date.now() < _forceUntil;
       const day = !inNight() && !forced;
       if (day && !dayOn()) return;
+      //   マイナビの社名読みが動いている間は控える（2026-12-15 オーナーの決定3。2分に1回の枠を社名読みに回す。会社は選ばないので「分からない」にもならない）。
+      //   sizePump が夜の間くり返し呼ぶので、社名読みが終わるか残りが基準以下になれば、すぐ続きを読む
+      const nf = await import("./mcmedia.js").then((m) => m.mynaviNamesFirst()).catch(() => null);
+      if (nf && nf.on) { _mHeld = true; return; }
+      _mHeld = false;
       const r = (await P().query(`SELECT ckey, company, mynavi_id FROM mc_size WHERE mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)
         ${day ? "AND pri = 0" : ""} ORDER BY pri NULLS LAST, at LIMIT 1`)).rows[0];
       if (!r) return;
@@ -672,7 +677,7 @@ export async function sizeDayTick() {
   finally { _dayBusy = false; }
 }
 regNightJob("size", "従業員数・採用人数の調べ（出どころ付き）", () => ({ running: _running > 0 || _mLock.busy,
-  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて値の一部だけ ${_night.blocked}社・検索なしで分からず列に戻した ${_night.kept}社・検索 ${_night.searches}回${searchResting() ? "・いま検索は休み中" : ""}）・検索なしの採用ページ ${_night.free}社（採用人数 ${_night.freeHit}・若干名 ${_night.few}・読んだページ ${hiresFreeStats.pages}枚）・マイナビの企業ページ ${_night.mynavi}社（2分に1社）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}${dayOn() ? `・昼（担当がいる会社・検索なし）${_day.key} ${_day.done}社（従業員数 ${_day.emp}・採用人数 ${_day.hires}・マイナビ ${_day.mynavi}）／上限 ${DAY_CAP}社` : ""}` }));
+  note: `この夜 ${_night.done}社（従業員数 ${_night.emp}・採用人数 ${_night.hires}・見つからない ${_night.none}・検索に止められて値の一部だけ ${_night.blocked}社・検索なしで分からず列に戻した ${_night.kept}社・検索 ${_night.searches}回${searchResting() ? "・いま検索は休み中" : ""}）・検索なしの採用ページ ${_night.free}社（採用人数 ${_night.freeHit}・若干名 ${_night.few}・読んだページ ${hiresFreeStats.pages}枚）・マイナビの企業ページ ${_night.mynavi}社（2分に1社${_mHeld ? "。いまはマイナビの社名読みを先にするため控えています" : ""}）・同時 ${CONC}社・1晩の上限 ${DAILY}社${_last ? `・最後 ${_last.company}` : ""}${killed() ? "・MCCALL_SIZE=0 で止めています" : ""}${dayOn() ? `・昼（担当がいる会社・検索なし）${_day.key} ${_day.done}社（従業員数 ${_day.emp}・採用人数 ${_day.hires}・マイナビ ${_day.mynavi}）／上限 ${DAY_CAP}社` : ""}` }));
 let _started = false;
 export function startSize() {
   if (_started || killed()) return; _started = true;
@@ -824,3 +829,5 @@ export function registerMcSize(app, { adminOnly }) {
     res.json({ ok: true, saved: ok, ng });
   }));
 }
+// 試験だけで使う（マイナビの列が、社名読みを先にするため控えるかを確かめる。dev/mcmedia_check.mjs）
+export const _testMynavi = { lane: () => mynaviLane(), held: () => _mHeld };
