@@ -8,9 +8,19 @@
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <script>
+      // kinXs から来たログイン（next が /kinxs）のときは、ホーム画面に足すときのアイコン・名前・開き先を kinXs にする。
+      //   スマホでログイン画面のまま「ホーム画面に追加」すると、kinbot のアイコンで kinbot が開いていたため（2026-12-15 田中さん「スマホで kinxs だけ見れるようにしたい」）
+      (() => { let nx = ""; try { nx = decodeURIComponent(new URLSearchParams(location.search).get("next") || ""); } catch {}
+        if (!/^\/kinxs(?:[?.#]|$)/.test(nx)) return;
+        document.querySelector('link[rel="manifest"]').href = "/kinxs.webmanifest";
+        document.querySelector('link[rel="apple-touch-icon"]').href = "/apple-touch-icon-kinxs.png";
+        const m = document.createElement("meta"); m.name = "apple-mobile-web-app-title"; m.content = "kinXs"; document.head.appendChild(m);
+        document.title = "kinXs ログイン"; })();
+    </script>
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261215a" />
+    <link rel="stylesheet" href="style.css?v=20261215b" />
   </head>
   <body>
     <div class="login-wrap">
