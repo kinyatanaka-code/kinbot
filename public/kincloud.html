@@ -59,6 +59,25 @@
       .kc-over { background: #E1F5EE !important; box-shadow: 0 0 0 2px var(--g2) inset; }
       .kc-hint { font-weight: 500; color: #9aa7a1; margin-left: 4px; }
       body.kc-nosel { -webkit-user-select: none; user-select: none; cursor: grabbing; }
+      /* フォルダの画面：画面いっぱいに開く（スマホで指で押しやすい大きさ） */
+      .kc-sheet { position: fixed; inset: 0; z-index: 15; background: var(--bg); display: flex; flex-direction: column; }
+      body.kc-lock { overflow: hidden; }
+      .kc-shd { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px; background: #fff; border-bottom: 1px solid var(--line); }
+      .kc-stitle { font-weight: 800; font-size: 16px; color: var(--g1); display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .kc-sbody { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+      .kc-sto { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--mut); }
+      .kc-sto input { flex: 1 1 140px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; font: inherit; font-size: 13px; background: #fff; color: var(--ink); }
+      .kc-big { display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 14px; padding: 13px 14px; background: var(--g1); color: #fff; font: inherit; font-weight: 800; font-size: 14px; cursor: pointer; }
+      .kc-big:disabled, .kc-pill:disabled { opacity: .6; }
+      .kc-slist { display: flex; flex-direction: column; gap: 8px; }
+      .kc-sdoc { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; }
+      .kc-sname { font-weight: 700; word-break: break-word; line-height: 1.45; }
+      .kc-sbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+      .kc-pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); background: #fff; color: var(--g1); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+      .kc-pill.pri { background: var(--g1); border-color: var(--g1); color: #fff; }
+      .kc-pill svg { width: 15px; height: 15px; }
+      .kc-sheet .kc-st { word-break: break-all; }
+      .kc-pv { z-index: 25; }
       .kc-load { padding: 30px 14px; color: var(--mut); }
       .kc-pv { position: fixed; inset: 0; background: rgba(10, 30, 24, .55); z-index: 20; display: flex; flex-direction: column; padding: 14px; }
       .kc-pv .bar { display: flex; align-items: center; gap: 10px; color: #fff; margin-bottom: 8px; }
@@ -81,6 +100,6 @@
     <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料やフォルダを入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。フォルダは、中の資料をまとめて1つのリンクで送れます。</div>
     <div id="kcGrid" class="kc-grid"><div class="kc-load">読み込み中…</div></div>
     <input type="file" id="kcFile" hidden multiple accept=".pdf,.pptx,.ppt,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
-    <script src="kincloud.js?v=20261215i"></script>
+    <script src="kincloud.js?v=20261216a"></script>
   </body>
 </html>
