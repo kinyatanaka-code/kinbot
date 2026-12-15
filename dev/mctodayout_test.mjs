@@ -333,6 +333,31 @@ await t("受付ブロックを記録すると、終わりにせず90日後（202
   //   今日の分からは翌日の作り直しで外れる（今日かけた会社は今日の分に残す決まり＝2026-12-07。外れる決まり gate・later は上の「決まり」の試験で見ている）
 });
 
+await t("同じ会社の別のリード（電話が違うので重複の印なし）で断られた会社は、今日の分に入らない。売れる形（pass）でも30日以内なら入れない（2026-12-15 熊平製作所）", async () => {
+  const { coKeyOk } = await import(pathToFileURL(path.join(ROOT, "server", "mctodayout.js")).href);
+  assert.equal(coKeyOk("株式会社熊平製作所"), coKeyOk("株式会社 熊平製作所")); assert.ok(coKeyOk("株式会社熊平製作所"));
+  assert.equal(coKeyOk("株式会社AB"), "", "3文字に満たない名前は使わない（同じ名前の別の会社をまちがえて外さない）");
+  await rebuild();
+  const before = (await todayKeys()).keys;
+  //   今日の分に入っている会社から、ほかの試験で触っていない2社を選ぶ
+  const [A1, A2] = [...before].filter((k) => /^m\d{3}$/.test(k) && +k.slice(1) >= 80).sort().slice(-2); assert.ok(A1 && A2, [...before].join(","));
+  //   別のリスト・別の電話で、同じ会社のリードを作る（取り込み口の重複の鍵は「会社名＋電話など」なので、電話が違えば別のリードになる）
+  const other = async (k, phone) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'csv',$2,$3,$4) RETURNING id`, [L1, `other-${k}`, `株式会社${k}商事`, phone])).rows[0].id;
+  const o40 = await other(A1, "082-251-2111"), o41 = await other(A2, "082-251-2112");
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) VALUES ($1,$2,'person','reject',$3)`, [o40, MORI, ago(1)]);
+  //   A2 は売れる形の印（pass）付き。別のリードで5日前に断られた → 30日以内なので入れない
+  await q(`CREATE TABLE IF NOT EXISTS mc_flow_pass (list_key TEXT, row_key TEXT)`).catch(() => {});
+  await q(`INSERT INTO mc_flow_pass (list_key, row_key) VALUES ($1, $2)`, [LK, A2]).catch(() => {});
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) VALUES ($1,$2,'person','reject',$3)`, [o41, MORI, ago(5)]);
+  await new Promise((ok) => setTimeout(ok, 31e3));   // 会社ごとの記録は30秒だけ覚えるので、覚えた分が切れるのを待つ
+  await rebuild();
+  const { keys, info } = await todayKeys();
+  assert.ok(!keys.has(A1), "同じ会社の別のリードで昨日断られた会社は入らない");
+  assert.ok(!keys.has(A2), "pass でも、同じ会社で5日前に断られた会社は入らない");
+  assert.ok(info.today_out.reject >= 2, JSON.stringify(info.today_out));
+  await q(`DELETE FROM mc_flow_pass WHERE list_key = $1 AND row_key = $2`, [LK, A2]).catch(() => {});
+});
+
 await t("重さ：受付ブロックを戻す処理（起動のとき1回だけ）は、リード3万件・うち受付ブロックで終わり1万件でも数秒", async () => {
   const { perf, SCALE } = await import("./mcperf.mjs");
   const { reviveBlocked } = await import(pathToFileURL(path.join(ROOT, "server", "mccall.js")).href);
@@ -351,6 +376,13 @@ await t("重さ：判定は3000社でも一瞬。手持ち110件の今日の分�
   const its = rowsOf(3000, (i) => ({ sk: `${LK}|x${i}`, cr: "", lc: 0, nd: "" }));
   await perf("今日の分の判定 3000社", async () => { let c = 0; for (const it of its) if (todayOutWhy(it, mcs, day0 ? new Date(day0 + 9 * 3600e3).toISOString().slice(0, 10) : "", NOW)) c++; assert.equal(c, 3000); }, { ms: 50 });
   await perf("今日の分の作り直し（手持ち110件・判定にリードの行を読む）", () => rebuild(), { ms: 5000, block: 5000, runs: 1 });
+  //   同じ会社の記録を会社名ごとにまとめて読む（2026-12-15）。直近90日の架電記録が3万件あっても数秒以内
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company) SELECT $1, 'perf2', 'q' || g, '株式会社 重さ二' || g FROM generate_series(1, 3000) g`, [L1]);
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, created_at) SELECT l.id, $1, 'person', CASE WHEN g % 4 = 0 THEN 'reject' ELSE 'absent' END, now() - (g % 89) * interval '1 day'
+    FROM generate_series(1, 30000) g JOIN mc_call_leads l ON l.src = 'perf2' AND l.src_key = 'q' || (1 + g % 3000)`, [MORI]);
+  await new Promise((ok) => setTimeout(ok, 31e3));
+  await perf("今日の分の作り直し（直近90日の架電記録3万件を会社名でまとめる）", () => rebuild(), { ms: 5000, block: 5000, runs: 1 });
+  await q(`DELETE FROM mc_call_logs WHERE lead_id IN (SELECT id FROM mc_call_leads WHERE src = 'perf2')`); await q(`DELETE FROM mc_call_leads WHERE src = 'perf2'`);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

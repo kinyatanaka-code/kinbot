@@ -3781,3 +3781,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-15 田中さん：CS連携で MOCHICA のキックオフを自動で取り込まない・CS を自動で割り振らない（csIsMochica：FS が kxMochicaPeople か予定名に MOCHICA）。手で取り込むのはこれまでどおり
 - 2026-12-15 田中さん：CS連携の CS担当の候補を DOC の CS だけに（memberHasRole(m,'cs','DOC')・kxMochicaPeople は設定に入っていても外す）。MOCHICA の CS（福井さん・山田さん・山下さんなど）に割り振られていたため
 - 2026-12-15 BUILD_TAG=2026-12-15interncc 福井さん「インターン生のすべてのメールのCCに福井を入れる」→ mccall.js の gmailSend/gmailCreateDraft を包み（withInternCc）、送る人が MOCHICA のインターン（isMcIntern）なら CC に福井さんを足す。追いメール（mcmailsequence）も send で渡す。宛先に既にいれば足さない・MC_INTERN_CC で変更（空で停止）。kincall・kinXs・apomail は MOCHICA の外なので対象外
+- 2026-12-15 BUILD_TAG=2026-12-15sameco 福井さん「熊平製作所が小賀坂で直近断られたのに割り振られていた・企業名で2件ヒット」→ 原因：同じ会社のリードが2件（主のリスト=直通 082-252-7002 で12/14お断り／mynavi_bales_20261210=代表 082-251-2111）。重複の鍵は会社名＋電話などなので別リードのまま、今日の分の判定（mctodayout.js）はリードごとの記録しか見ず、断られていないほうを配っていた。直し：架電記録を会社名（companyKeyOf・3文字以上）ごとにまとめて読み、同じ会社の別リードのお断り・受付ブロック・前向き・最後にかけた日も見る。30日以内の断りは pass でも外す。リードの統合（dup_of）は会社名だけでは決めない決まりのまま（触らない）
