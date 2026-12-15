@@ -15418,6 +15418,7 @@ export function setFairPeople(fn) { _fairPeople = fn; _fairPeopleMemo = null; }
 //   名前は一字一句そのまま比べる（MOCHICALL の補充＝mochica_bales_hold。空白を除いて比べると「足立瞬弥」が本人の「足立 瞬弥」と同じになり、読み取りで作られた別の書き方にも配ってしまうため）
 const fairNameKey = (s) => String(s || "").trim();
 //   名簿の人の名前（空白を除いた形）の集まり。10分覚える。読めなければ null（呼ぶ側で「配らない」にする）
+export const mcRoleSql = () => ({ vis: VIS, canCall: bCanCall(), nurture: mcNurtureSql("r."), apo: BAPO });   // mochica_bales_rows の見える行・かけられる行・ナーチャリング・アポの式（役割で配り直す mcroledeal.js が使う。2026-12-15）
 export const mcFairPeople = () => fairPeopleNow();   // 名簿の人の正式な名前（mochica_bales_rows のコネクト情報の戻し・mcalloccheck.js で使う。2026-12-14）
 async function fairPeopleNow() {
   if (!_fairPeople) return undefined;

@@ -7,7 +7,8 @@ import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
-import { allocCheck, restoreConnect, restoreConnectOnce } from "./mcalloccheck.js";   // かけるリストの配り方の確かめ（2026-12-14）
+import { allocCheck, restoreConnect, restoreConnectOnce } from "./mcalloccheck.js";
+import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -83,7 +84,9 @@ export const SHOBO_TOOLS = [
   { name: "mochicall_alloc_check", description: "【管理者だけ】かけるリストの配り方の確かめ（読み取り。何も書かない・今日の分を作らない）。今日の分を作った人ごとに、件数・リードソース別・過去失注・コネクト情報獲得の件数、並び（上から順にアポ確率→同じきざみの中は接続率で下がっていくか。約束の日の会社は数えない）、何人おきに配ったか。spread に、リードソース・過去失注の割合のメンバー間の最小・最大・差（今日の分が20件以上の人）。connect に、コネクト情報を獲得した会社のうち担当あり・BALES の所有者あり・はがされた（担当を外した印があるのに担当も所有者も空）・はじめから担当なしの件数と、はがされた会社の内訳（外した処理 why・日・元の担当）・担当なしの内訳。alias に、書き方違いで2つに分かれた持ち主の名前。redeal=true で配り直しの下見。",
     inputSchema: { type: "object", properties: { redeal: { type: "boolean", description: "すでに持っている分を配り直したらどう動くかの下見（何も動かさない）。人ごとの前後の件数・だれからだれへ何件・ソースと過去失注の差の前後" },
       restoreConnect: { type: "boolean", description: "はがされたコネクト情報の会社を元の担当へ戻す。既定は下見（件数・人ごと・戻せない理由）。confirm=true のときだけ書く（これだけは書き込み）" },
-      confirm: { type: "boolean", description: "restoreConnect で本当に戻す" } } } },
+      confirm: { type: "boolean", description: "restoreConnect で本当に戻す／roleDeal で本当に配り直す" },
+      roleDeal: { type: "boolean", description: "役割で配り直す（足立＝過去失注・小賀坂＝担当者名なし・重永＝アポ確率の上から片寄らず・ほか＝均等・約500件）。既定は下見。confirm=true で実行（担当の付け替え。前の担当は控えて undo で戻せる）" },
+      roleUndo: { type: "string", description: "役割の配り直しを戻す：実行のときに返った runId" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
@@ -254,7 +257,10 @@ export async function shoboMcpCall(name, args, req) {
   }
   if (name === "mochicall_alloc_check") {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
+    if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
+    if (a.roleDeal) return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || "") }) : await roleDealPreview());
     if (a.restoreConnect) return safe(await restoreConnect({ confirm: a.confirm === true }));
+    if (a.redeal === true) return safe({ ...(await allocCheck({ redeal: true })), roleDeal: await roleDealPreview().catch((e) => ({ error: e.message })) });   // 道具の引数の一覧が古くても役割の下見を読めるように
     return safe(await allocCheck({ redeal: a.redeal !== false }));
   }
   if (name === "mochicall_usage") {
