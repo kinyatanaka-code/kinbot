@@ -13769,7 +13769,7 @@ const balesNextAt = (p) => `(SELECT min(z.t) FROM (SELECT CASE WHEN ${p}data->>(
     THEN (${p}data->>('nextActions.' || i || '.reservedAt'))::timestamptz END AS t FROM generate_series(0, 29) i
     WHERE COALESCE(${p}data->>('nextActions.' || i || '.isDone'), 'false') <> 'true') z WHERE z.t > now() - interval '90 days')`;
 //   その行の MOCHICALL のリード（重複でまとめたものは、まとめ先）。src_key の索引は mccall.js で作る
-import { leadOfKeys, leadOfRow } from "./mcrowlink.js";   // MOCHICALL のリードと行の結び方（新旧の切り替えは mcrowlink.js）
+import { leadOfKeys, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // MOCHICALL のリードと行の結び方（新旧の切り替えは mcrowlink.js）
 const mcLeadOfRow = (p) => `FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE ${leadOfKeys("c", `${p}list_key`, `${p}row_key`)}`;
 //   BALES 側の追いかけ：次回アクションがあり、MOCHICALL でまだ終わっていない・予定日のあとにかけていない（かけたら MOCHICALL の掛け直しに任せる）
 //   集計用の写し（mochica_bales_facts）で数えるときは、写しに持っている日時の並び（nxa）から同じ答えを出す（nx に balesNextAtF を渡す）
@@ -14932,11 +14932,29 @@ function mcHoldToL(listKey, day, rate, flowOn) {
 }
 //   補充で配れる会社の候補：主のリストで所有者も担当も無い会社と、SF リードでだれにも渡していない会社。ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は入れない。
 //   引数は $1＝主のリスト・$2＝その取り込み・$3＝所有者の列。own＝所有者の式・canCall＝かけてよい行の式
-const mcFairPoolSql = (pick0, own, canCall) => `SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+const mcFairPoolSql = (pick0, own, canCall, nurHeld = true) => `SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
           (r.list_key = $1 AND ${own} = '')
           OR (l.src = 'sf' AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key)))
-        AND ${mcNurHeldSql("r.")} IS NULL`;
+        ${nurHeld ? `AND ${mcNurHeldSql("r.")} IS NULL` : ""}`;
+// 補充の候補のうち、ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社（2026-12-15 朝の直し）。
+//   前は候補の1社ずつに mcNurHeldSql をかけていたが、未割り振りが増えた朝に問い合わせが返らなくなり、全員の今日の分が作られなかった。
+//   担当のいるリード（担当あり・人の約束あり）だけを先に絞り、その会社だけナーチャリングかを確かめる。答えは同じ（mcNurHeldSql と同じ決まり）
+async function mcFairNurHeld(keys) {
+  if (!keys.length) return new Set();
+  const r = await mcQueryCapped(`SELECT c.src_key FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
+      JOIN mochica_bales_rows r ON r.list_key = ${listKeyOfLead("c")} AND r.row_key = ${rowKeyOfLead("c")}
+      WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) AND NOT k.done AND (k.assigned_to IS NOT NULL OR ${MC_CHASE_SQL("k")})
+        AND ${mcHolderSql("k")} IS NOT NULL AND (${MC_CHASE_SQL("k")} OR ${mcNurtureSql("r.")})`, [keys], 60e3);
+  return new Set(r.rows.map((x) => x.src_key));
+}
+// 時間切れ付きの問い合わせ（2026-12-15）。今日の分は1人ずつ順番に作るので、1つの問い合わせが返らないと全員が止まる。
+//   ms を超えたら DB 側で打ち切り（statement_timeout）、呼ぶ側の catch で「補充なし」にして今日の分は手持ちで作る
+async function mcQueryCapped(sql, params, ms) {
+  const c = await pool.connect();
+  try { await c.query(`SET statement_timeout = ${Math.round(ms)}`); return await c.query(sql, params); }
+  finally { await c.query("RESET statement_timeout").catch(() => {}); c.release(); }
+}
 // 未割り振りのカードの「今日かける見込みアポ率」（2026-12-11 福井さん「未割り振りの見込みアポが、配っているメンバーより大きいのはなぜ」→「メンバーと同じ決まりで数える」）。
 //   前は統合前の作り方のまま（未割り振り全体から、ナーチャリング → ホット・ウォームをアポ確率の高い順に、上位150件だけ選ぶ）で、
 //   直近14日に動きがあった・断られた・次にかける日が先・検討時期待ちの会社も外していなかった。配れない会社も入った上澄みの平均なので、
@@ -15110,8 +15128,13 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   if (need > 0 && others && !dry && !stopped && !notPerson) {
     //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社も補充に入れない（2026-12-10 福井さん「ナーチャリングのものははがさない」。mcNurHeldSql）
     //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
-    const raw0 = (await pool.query(mcFairPoolSql(pick0, own, canCall),
-      [listKey, run_at, col]).catch((e) => { console.warn("[mcToday] 補充の候補を読めませんでした", e.message); return { rows: [] }; })).rows.filter((x) => !others(x));
+    //   2026-12-15：候補は時間切れ付き（60秒）で集め、ナーチャリングの持ち主の確かめは担当のいる会社だけ別に1回（mcFairNurHeld）。返らないと全員の今日の分が止まるため
+    const t0p = Date.now();
+    const raw1 = (await mcQueryCapped(mcFairPoolSql(pick0, own, canCall, false),
+      [listKey, run_at, col], 60e3).catch((e) => { console.warn("[mcToday] 補充の候補を読めませんでした（今回は補充しません）", e.message); return { rows: [] }; })).rows.filter((x) => !others(x));
+    const nh = await mcFairNurHeld(raw1.map((x) => `${x.list_key}|${x.row_key}`)).catch((e) => { console.warn("[mcToday] 補充の候補のナーチャリングを確かめられませんでした（今回は補充しません）", e.message); return null; });
+    const raw0 = nh ? raw1.filter((x) => !nh.has(`${x.list_key}|${x.row_key}`)) : [];
+    console.log(`[mcToday] ${val} の補充の候補 ${raw0.length}件（ナーチャリングで外した ${nh ? nh.size : "-"}件・${Date.now() - t0p}ms）`);
     //   補充の候補からも MQL で外れる会社を外す（配らない＝担当も付けない）（2026-11-27）
     const out0 = gate && raw0.length ? await mcBalesMqlOut(raw0).catch((e) => { console.warn("[mcToday] 補充の候補の MQL を判定できませんでした（外さずに配ります）", e.message); return new Map(); }) : new Map();
     mqRefill = out0.size;
