@@ -271,6 +271,22 @@ await t(`5. 重さ：主のリスト2万件・手で作ったリスト5千件・
   }, { ms: 3000, block: 3000 });
 });
 
+// ---------- 6. 電話なし・メールだけでも作れる（2026-12-15 福井さん「電話なしでもメールがあればリードを作れるように」）----------
+await t("6. 電話が空でもメールがあれば作れて、MOCHICALL のリードになる。電話もメールも空なら 400", async () => {
+  await fails(call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 連絡なし", phone: "", email: "", member: NM }), 400, /電話番号かメールアドレス/);
+  const r = await call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ商会", phone: "", email: "Saiyo@MailOnly.example.co.jp", person: "佐藤", member: NM });
+  assert.equal(r.ok, true); assert.ok(r.leadId > 0, "MOCHICALL のリードの番号が返らない");
+  const d = (await q(`SELECT data FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [HK, r.rowKey])).rows[0].data;
+  assert.equal(d.email, "saiyo@mailonly.example.co.jp"); assert.equal(d.companyTel1, undefined, "空の電話が入った");
+  const c = (await q(`SELECT company, phone FROM mc_call_leads WHERE id=$1`, [r.leadId])).rows[0];
+  assert.equal(c.company, "株式会社 メールだけ商会"); assert.ok(!String(c.phone || "").replace(/\D/g, ""), "電話の無いリードに番号が付いた");
+  //   電話なしの2社目（別の会社）も作れる（空の電話どうしを同じ会社とみなさない）
+  const r2 = await call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ工業", email: "jinji@mailonly2.example.co.jp", member: NM });
+  assert.equal(r2.ok, true);
+  //   同じ会社名はこれまでどおり止まる
+  await fails(call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ商会", email: "x@mailonly.example.co.jp", member: NM }), 409, /前に手で作っています|もうある会社/);
+});
+
 say(`\n${failed ? "NG" : "OK"}  ${n}件 ok / ${failed}件 NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);

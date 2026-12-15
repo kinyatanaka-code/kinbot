@@ -5214,6 +5214,10 @@ export function registerMcCall(app, deps) {
     return { lead, data, sf, mails: leadMails({ lead, data: lead.src === "csv" ? lead.data || {} : data, sf, sfEmail: sm.email }), mailErr: sm.err };
   }
   async function requiredDocCc(req) {
+    // 管理者が送るときは、チームのクローザーを CC に入れなくてよい（2026-12-15 福井さん「管理者はいらない」）。
+    //   管理者はチームに入っていないことが多く、前は「チーム社員のCCを確認できません」で資料も送れなかったため。
+    //   CC に入れたい人がいれば、画面の「追加CC」で足せる
+    if (isAdmin(req)) return [];
     const email = me(req);
     const [members, users] = await Promise.all([listMembers(), listUsers()]);
     const sender = users.find((u) => String(u.email).toLowerCase() === email);

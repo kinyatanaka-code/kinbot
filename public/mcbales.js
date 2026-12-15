@@ -988,7 +988,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const names = (Array.isArray(members) ? members : []).filter((v) => v && v !== "-");
     if (!names.length) { alert("入れる先のメンバーがいません。メンバー管理でメンバーを足してから、もう一度押してください。"); return; }
-    const F = [["company", "会社名", true, "株式会社〇〇"], ["phone", "電話番号", true, "03-1234-5678"], ["person", "担当者名"], ["title", "役職"], ["dept", "部署"], ["personalTel", "担当者の電話"],
+    const F = [["company", "会社名", true, "株式会社〇〇"], ["phone", "電話番号", false, "03-1234-5678（メールがあれば空でも可）"], ["person", "担当者名"], ["title", "役職"], ["dept", "部署"], ["personalTel", "担当者の電話"],
       ["email", "メール", false, "taro@example.co.jp"], ["url", "会社 URL", false, "https://example.co.jp"], ["industry", "業種"], ["address", "住所", false, "", true], ["leadSource", "リードソース", false, "手入力"]];
     const sh = sheet(`<h3 class="bl-sh-t">リードを作る</h3>
       <p class="mc-note" style="line-height:1.8;margin-top:0">1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ。SF にはリードを作りません）。<br>もうある会社（会社名と電話などが同じ）は作れません。アプローチ禁止に当たったときは当たった相手を出すので、確かめてから作ってください。作ったリードは、生リードの「手で作ったリード」に入ります。</p>
@@ -1021,7 +1021,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       e.preventDefault(); err.textContent = ""; banBox.hidden = true;
       const v = Object.fromEntries([...new FormData(form).entries()].map(([k, x]) => [k, String(x).trim()]));
       if (!v.company) { err.textContent = "会社名を入れてください"; form.company.focus(); return; }
-      if (String(v.phone || "").replace(/[^0-9０-９]/g, "").length < 9) { err.textContent = "電話番号を入れてください（市外局番から、9けた以上）"; form.phone.focus(); return; }
+      //   メールがあれば電話は空でもよい（server/mcleadnew.js と同じ決まり）。入れた電話は9けた以上か確かめる
+      const pd = String(v.phone || "").replace(/[^0-9０-９]/g, "").length;
+      if (pd ? pd < 9 : !v.email) { err.textContent = pd ? "電話番号を入れてください（市外局番から、9けた以上）" : "電話番号かメールアドレスのどちらかを入れてください"; form.phone.focus(); return; }
       const pi = (sh.querySelector('input[name="blnl"]:checked') || {}).value;
       if (pi == null) { err.textContent = "だれのかけるリストに入れるかを選んでください"; return; }
       const nm = names[Number(pi)];

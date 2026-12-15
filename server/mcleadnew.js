@@ -38,7 +38,11 @@ import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけに�
 export function leadRowOf(b = {}, { by = "", now = new Date() } = {}) {
   const company = one(b.company, 200), phone = one(b.phone, 40), email = one(b.email, 200).toLowerCase(), url = one(b.url, 300);
   if (!company) return { error: "会社名を入れてください" };
-  if (digits(phone).length < 9 || digits(phone).length > 13) return { error: "電話番号を入れてください（市外局番から、9〜13けたの数字。ハイフンはあってもなくても大丈夫です）" };
+  //   電話番号が分からず、メールアドレスだけ分かっている会社もある（2026-12-15 福井さん「電話なしでもメールがあればリードを作れるように」）。
+  //   メールがあれば電話は空でもよい。入れた電話はこれまでどおり桁数を確かめる（書き間違いのまま作らないため）
+  const pd = digits(phone).length;
+  if (pd ? pd < 9 || pd > 13 : !email) return { error: pd ? "電話番号を入れてください（市外局番から、9〜13けたの数字。ハイフンはあってもなくても大丈夫です）"
+    : "電話番号かメールアドレスのどちらかを入れてください（電話番号は市外局番から、9〜13けたの数字）" };
   if (email && !MAIL_RE.test(email)) return { error: "メールアドレスの形が正しくありません（例：taro@example.co.jp）。分からなければ空のままにしてください" };
   if (url && !/^(https?:\/\/)?[^\s/]+\.[^\s]+$/i.test(url)) return { error: "会社 URL の形が正しくありません（例：https://example.co.jp）。分からなければ空のままにしてください" };
   const src = one(b.leadSource, 80) || "手入力";
