@@ -14557,8 +14557,12 @@ export async function mcHoldPeek(listKey, col, val, extra = []) {
 }
 // その人が担当している会社の総数（SHOWIN のメンバー別「残りの架け先」と同じ数え方＋ほかのリストの担当）。
 //   rows の id は手持ち（H）と同じ形（主のリストは row_key、ほかのリストは list_key\trow_key）。apo＝アポを取った会社の数
-async function mcOwnedAll(listKey, run_at, col, val) {
-  const A = `r.dup_of IS NULL AND NOT ${BALES_HID} AND ${BALES_STG.active.replace(/data->>/g, "r.data->>")}`;
+//   withOut（2026-12-15 従業員99名以下を抜く small だけ）：BALES の従業員数が数字だけで 99以下などの「対象外」（BALES_OUT）の行も入れる。
+//     対象外の行はかけるリストには出ないが担当は付いたままなので、「全件抜く」ときはこれも抜く（段は問わない）
+async function mcOwnedAll(listKey, run_at, col, val, { withOut = false } = {}) {
+  const act = BALES_STG.active.replace(/data->>/g, "r.data->>");
+  const A = withOut ? `r.dup_of IS NULL AND NOT (${BALES_MCU} OR ng IS TRUE) AND (${act} OR ${BALES_OUT})`
+    : `r.dup_of IS NULL AND NOT ${BALES_HID} AND ${act}`;
   const own = `COALESCE(${colX(col, "$3", "r.")},'')`;
   const m = (await pool.query(`SELECT r.list_key, r.row_key, ${BAPO} AS apo, ${bAlive()} AS cc, r.apo_p AS ap, COALESCE(r.hot,0) AS h FROM mochica_bales_rows r WHERE r.list_key=$1 AND r.run_at=$2 AND ${A} AND ${own} = $4`,
     [listKey, run_at, String(col).slice(0, 80), val])).rows;
@@ -14579,7 +14583,8 @@ async function mcOwnedAll(listKey, run_at, col, val) {
 //   外した会社が MOCHICALL の「かける」に今日の分として出ていたら外す（掛け直しの予定・架電の記録は消さない）。
 //   保存してある今日の分に外した会社が入っていたら、その人の今日の分を作り直す（外した会社をかけないように）
 //   why＝控えに残す理由（cap＝300件の上限、clear＝管理者がその人の担当を全部外した）。m＝外した人（clear を戻すときに使う）
-async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
+//   nur＝ナーチャリングの会社も外す（2026-12-15 従業員99名以下を抜く small だけ。福井さん「全件抜いて」）
+async function mcHoldRelease(listKey, col, val, rows, why = "cap", { nur = false } = {}) {
   if (!rows.length) return 0;
   const L = rows.map((x) => x.l), K = rows.map((x) => x.k);
   //   コネクト情報を獲得した会社などナーチャリングの会社は、上限・没収（cap・seize）では外さない（2026-12-08 福井さん「コネクト情報を獲得したリードは入れ替えで外さない」。
@@ -14595,7 +14600,7 @@ async function mcHoldRelease(listKey, col, val, rows, why = "cap") {
   const u = (await pool.query(`UPDATE mochica_bales_rows r SET assign_prev = ${why === "clear" || why === "seize" ? prev : `COALESCE(r.assign_prev, ${prev})`},
       assign_email = NULL, assign_name = '${BALES_NONE}'
     FROM unnest($1::text[], $2::text[]) AS x(lk, rk) WHERE r.list_key = x.lk AND r.row_key = x.rk AND (r.assign_name = $3 OR COALESCE(r.assign_name,'') = '')
-      ${why === "clear" ? "" : `AND NOT ${mcNurtureSql("r.")}`}
+      ${why === "clear" || nur ? "" : `AND NOT ${mcNurtureSql("r.")}`}
     RETURNING r.list_key, r.row_key`, [L, K, val, listKey, why])).rows;
   if (!u.length) return 0;
   _ownIdx.clear();   // 外した会社をすぐ「持ち主なし」として配れるように、覚えている持ち主の索引（10分）を捨てる
@@ -14704,10 +14709,18 @@ export async function mcBalesCallSplitAll() {
 //   must（2026-12-11 福井さん「条件に合わない会社を抜いて配り直す」）：必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日のお断り。server/mcmust.js）が
 //     そろわない会社だけを対象にする（かけられる会社でも抜く）。残すのは wide と同じ（アポ・今日かけた・追いかけ・ナーチャリング）。今日の分に入っているだけの会社は抜く。
 //     証拠を読めなかったときは何も抜かない（止めて知らせる）
-async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false } = {}) {
-  const owned = await mcOwnedAll(listKey, run_at, col, val);
-  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null;
-  if (must) {
+//   small（2026-12-15 福井さん「従業員数100名以下を全件、小賀坂から条件を見直して抜いて」）：従業員数が 99名以下と読めた会社（server/mcmust.js の
+//     従業員数の判定。どれか1つの出どころでも 99名以下なら）を、追いかけ・ナーチャリング・今日の分・今日かけた会社でも抜く。
+//     must は「追いかけ・ナーチャリングは残す」ので、小さい会社が持ちに残り続けていた。残すのはアポを取った会社だけ（商談の担当を外さないため）。
+//     従業員数が分からないだけの会社（証拠なし）は抜かない（大きい会社も混じるため）。件数は unknown に出す。「条件を直す」の設定に関係なく従業員数だけを見る
+async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false } = {}) {
+  const owned = await mcOwnedAll(listKey, run_at, col, val, { withOut: small });
+  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0;
+  if (small) {
+    mu = await mustCheck(pool, owned.rows.map((x) => ({ l: x.l, k: x.k })), { on: { rej30: false, evGrad: false, evEmp: true }, humanWhy: MC_WHY_HUMAN });
+    if (!mu) throw new Error("従業員数を確かめられませんでした。少し待ってから、もう一度下見してください");
+    cant = owned.rows.filter((x) => { const v = mu.get(`${x.l}|${x.k}`); if (v && !v.ev.emp) unknown++; return v && v.ev.emp && !v.ev.emp.ok; });
+  } else if (must) {
     const on = await mustOn(pool, { force: true });
     mu = on ? await mustCheck(pool, owned.rows.map((x) => ({ l: x.l, k: x.k })), { on, humanWhy: MC_WHY_HUMAN }) : new Map();
     if (!mu) throw new Error("必須の証拠（新卒媒体・従業員数・お断り）を確かめられませんでした。少し待ってから、もう一度下見してください");
@@ -14715,7 +14728,8 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
   }
   const out = { name: val, call: owned.rows.length, can: owned.rows.length - cant.length, cant: cant.length,
     why: { apo: 0, rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}) }, keep: { apo: 0, today: 0, follow: 0, nurture: 0, other: 0 }, n: 0, by: { rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}) }, rows: [], sample: [],
-    ...(must ? { mustWhy: {} } : {}) };
+    ...(must ? { mustWhy: {} } : {}), ...(small ? { small: 0, unknown, hit: { today: 0, follow: 0, nurture: 0 } } : {}) };
+  if (small) { out.why.small = 0; out.by.small = 0; }
   if (!cant.length) return out;
   //   その人の今日の分（今日かけるリスト）に入っている会社
   const t = (await pool.query(`SELECT keys, ext FROM mochica_bales_today WHERE list_key=$1 AND owner_key=$2 AND day=$3`,
@@ -14731,12 +14745,15 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
   const D = new Map(det.map((r) => [`${r.list_key}\t${r.row_key}`, r]));
   for (const x of cant) {
     const id = `${x.l}\t${x.k}`, d = D.get(id);
-    if (!d || (d.cc && !wide && !must)) { out.keep.other++; continue; }   // 数えている間に消えた・かけられる会社に戻った行（外さない）
-    const why = must ? "must" : d.cc ? "can" : d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
+    if (!d || (d.cc && !wide && !must && !small)) { out.keep.other++; continue; }   // 数えている間に消えた・かけられる会社に戻った行（外さない）
+    const why = small ? "small" : must ? "must" : d.cc ? "can" : d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
     //   wide・must では今日の分に入っているだけの会社は抜く（今日かけた会社は残す）。must は人が決めた掛け直し（mustCheck の keep）も残す
     const mv = must ? mu.get(`${x.l}|${x.k}`) : null;
-    const kp = d.apo ? "apo" : (!wide && !must && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
+    const kp = d.apo ? "apo" : small ? "" : (!wide && !must && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
     if (kp) { out.keep[kp]++; continue; }
+    if (small) {   // must なら残していた会社（今日かけた・追いかけ・ナーチャリング）がいくつ入るかも数える
+      const sv = mu.get(`${x.l}|${x.k}`), h = d.called ? "today" : d.fol ? "follow" : d.nur ? "nurture" : ""; if (h) out.hit[h]++;
+      out.small++; out.n++; out.by.small++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, mw: sv && sv.ev.emp ? `従業員 ${sv.ev.emp.text}（${sv.ev.emp.src}）` : "" }); continue; }
     if (mv) for (const f of mv.flags) out.mustWhy[f] = (out.mustWhy[f] || 0) + 1;   // どの証拠が足りなかったか（1社で2つ以上のこともある）
     out.n++; out.by[why]++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, ...(mv ? { mw: mv.why } : {}) });
   }
@@ -14746,7 +14763,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
 const SEIZE_SAMPLE = 5;   // 1人の下見で見せる、外す会社の例の数（mcSeizePlan が使う）
 //   name＝1人、all＝全員（メンバー別に出している人。選んでいなければ担当のいる全員）。dry＝下見だけ。
 //   expect＝下見の件数。確定のときに数え直した件数と違えば、何も変えずに changed を返す（下見のあとに変わった分まで黙って外さないため）
-export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false } = {}) {   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）
+export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false, small = false } = {}) {   // small＝従業員99名以下と読めた会社を追いかけ・ナーチャリングでも抜く（2026-12-15）   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday(); await ensureMcHold();
   const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : "";
   if (!listKey || !col) throw new Error("BALES の主のリストがありません");
@@ -14755,14 +14772,15 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
   if (all) {
     const st = await getSettings().catch(() => ({}));
     names = Array.isArray(st.mcBalesMembers) && st.mcBalesMembers.length ? st.mcBalesMembers.map(String)
-      : (await mcBalesCallSplitAll()).items.filter((x) => x.v && (wide || must ? x.call > 0 : x.cant > 0)).map((x) => x.v);
+      : (await mcBalesCallSplitAll()).items.filter((x) => x.v && (wide || must || small ? x.call > 0 : x.cant > 0)).map((x) => x.v);
   } else { const v = String(name || "").trim(); if (!v) throw new Error("名前を指定してください"); names = [v]; }
   const go = async () => {
     const people = [];
-    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must }));
+    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small }));
     const sum = (f) => people.reduce((s, x) => s + f(x), 0), keys = (o) => Object.keys(o);
-    const head = { wide: !!wide, must: !!must, all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
+    const head = { wide: !!wide, must: !!must, small: !!small, all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
       ...(must ? { mustWhy: people.reduce((o, x) => { for (const [k, v] of Object.entries(x.mustWhy || {})) o[k] = (o[k] || 0) + v; return o; }, {}) } : {}),
+      ...(small ? { unknown: sum((x) => x.unknown || 0), hit: ["today", "follow", "nurture"].reduce((o, k) => ({ ...o, [k]: sum((x) => (x.hit ? x.hit[k] : 0)) }), {}) } : {}),
       why: Object.fromEntries(keys(people[0] ? people[0].why : {}).map((k) => [k, sum((x) => x.why[k])])),
       keep: Object.fromEntries(keys(people[0] ? people[0].keep : {}).map((k) => [k, sum((x) => x.keep[k])])),
       by: Object.fromEntries(keys(people[0] ? people[0].by : {}).map((k) => [k, sum((x) => x.by[k])])),
@@ -14771,7 +14789,7 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
     if (dry) return { dry: true, ...head, people: people.map(pub) };
     if (expect != null && Number(expect) !== head.n) return { changed: true, expect: Number(expect), ...head, people: people.map(pub) };
     let released = 0;
-    for (const x of people) { x.released = x.rows.length ? await mcHoldRelease(listKey, col, x.name, x.rows, "seize") : 0; released += x.released; }
+    for (const x of people) { x.released = x.rows.length ? await mcHoldRelease(listKey, col, x.name, x.rows, "seize", { nur: !!small }) : 0; released += x.released; }
     if (released) console.log(`[mcBales] 残りの架け先でない会社の担当を外して未割り振りに戻しました（没収）：${people.filter((x) => x.released).map((x) => `${x.name} ${x.released}件`).join("・")}${by ? ` by ${by}` : ""}`);
     return { ...head, released, people: people.map(pub) };
   };

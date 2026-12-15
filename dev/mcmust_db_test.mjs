@@ -212,6 +212,36 @@ await t("抜いたのは「戻す」で元の担当に戻せる", async () => {
   await call(A, "POST", "/api/mccall/seize", { undo: true, member: P3[0], confirm: true, expect: u.n });
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10);
 });
+//   2026-12-15 福井さん「従業員数100名以下を全件、小賀坂から条件を見直して抜いて」：small は 99名以下と読めた会社を、ナーチャリングでも抜く。
+//   従業員数が分からないだけの会社（u001・x003）は抜かない。must のままならナーチャリングは残す
+await t("従業員99名以下を抜く（small）：ナーチャリングでも抜く・分からないだけの会社と100名以上は残す・戻せる", async () => {
+  await co("x001", { emp: "50", grad: true, owner: P3[0], nur: true });
+  await co("x002", { emp: "10～50人", owner: P3[0], nur: true });
+  await co("x003", { grad: true, owner: P3[0], nur: true });
+  await co("x004", { emp: "300", grad: true, owner: P3[0], nur: true });
+  const mp = await call(A, "GET", `/api/mccall/seize?member=${enc(P3[0])}&must=1`);
+  assert.equal(mp.n, 10, "must ではナーチャリングの x は抜かない（m の10件だけ）");
+  const pv = await call(A, "GET", `/api/mccall/seize?member=${enc(P3[0])}&small=1`);
+  assert.equal(pv.small, true); assert.equal(pv.n, 2, "x001・x002 の2件 " + JSON.stringify(pv));
+  assert.equal(pv.unknown, 2, "分からないのは u001・x003"); assert.equal(pv.hit.nurture, 2);
+  assert.ok(pv.sample.every((s) => /^従業員 /.test(s.mw)), "見本に従業員数の証拠を出す");
+  const r = await call(A, "POST", "/api/mccall/seize", { member: P3[0], small: true, confirm: true, expect: pv.n });
+  assert.equal(r.released, 2);
+  const h = await held(P3[0]);
+  assert.ok(!h.includes("x001") && !h.includes("x002"), "99名以下が抜けていない");
+  assert.ok(h.includes("x003") && h.includes("x004") && h.includes("u001"), "分からない・100名以上は残す");
+  const u = await call(A, "GET", `/api/mccall/seize?undo=1&member=${enc(P3[0])}`);
+  assert.equal(u.n, 2);
+  await call(A, "POST", "/api/mccall/seize", { undo: true, member: P3[0], confirm: true, expect: u.n });
+  assert.ok((await held(P3[0])).includes("x001"), "戻すで元の担当に戻る");
+});
+await t("重さ：1人 1,000社の持ち（本番の小賀坂さん 992社）で、small の下見が Node を長く止めない", async () => {
+  const { perf } = await import("./mcperf.mjs");
+  for (let i = 1; i <= 1000; i++) await q("INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) VALUES ($1,$2,$3,$4,1,0.01,$5)",
+    [LK, `p${String(i).padStart(4, "0")}`, JSON.stringify({ companyName: `株式会社 p${i}`, companyTel1: `06-4444-${String(i).padStart(4, "0")}`, operatorName: P3[2], numberOfEmployees: i % 3 ? "300" : "40" }), RUN, P3[2]]);
+  const pv = await perf(`従業員99名以下を抜くの下見 1人（1,000社）`, () => dbm.mcBalesSeize({ name: P3[2], small: true, dry: true }), { ms: 15000 });
+  assert.equal(pv.n, 333, JSON.stringify({ ...pv, people: 0 }));
+});
 await t("条件を切る（MC_MUST_OFF=1）と、前と同じく証拠の無い会社も配る", async () => {
   process.env.MC_MUST_OFF = "1";
   try {
