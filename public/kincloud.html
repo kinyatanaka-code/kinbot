@@ -40,6 +40,7 @@
       .kc-add { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; border: 1.5px dashed var(--g3); color: var(--g1); background: #f6fbf9; border-radius: 12px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
       .kc-add:hover { background: #E1F5EE; }
       .kc-issue { border: 1px solid var(--g3); background: #f6fbf9; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+      .kc-issue[hidden], [hidden] { display: none !important; }
       .kc-issue input { border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; font: inherit; min-width: 0; width: 100%; }
       .kc-issue .r { display: flex; gap: 6px; }
       .kc-btn { border: 0; border-radius: 10px; padding: 7px 12px; font: inherit; font-weight: 700; cursor: pointer; background: var(--g1); color: #fff; white-space: nowrap; }
@@ -73,6 +74,6 @@
     <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料やフォルダを入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。フォルダは、中の資料をまとめて1つのリンクで送れます。</div>
     <div id="kcGrid" class="kc-grid"><div class="kc-load">読み込み中…</div></div>
     <input type="file" id="kcFile" hidden multiple accept=".pdf,.pptx,.ppt,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
-    <script src="kincloud.js?v=20261215g"></script>
+    <script src="kincloud.js?v=20261215h"></script>
   </body>
 </html>

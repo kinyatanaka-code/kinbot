@@ -80,7 +80,8 @@ function card(x) {
   const linkRow = (l) => `<div class="kc-row"><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
       <span class="t" title="${esc(l.doc)}${l.to ? ` → ${esc(l.to)}` : ""}">${esc(l.doc)}</span><span class="m">${md(l.at)}${l.views ? ` ・${l.views}回` : ""}</span>
       ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点のうち1つめ）` : "中身を見る"}">${ICO.eye}</button>` : ""}
-      <button class="kc-ic" data-copy="${esc(l.url)}" title="リンクをコピー">${ICO.copy}</button></div>`;
+      ${(l.docIds || []).length ? `<button class="kc-ic" data-lin="${esc((l.docIds || []).join(","))}" data-lname="${esc(l.doc)}" title="この資料をカード・フォルダに入れる">${ICO.move}</button>` : ""}
+      <button class="kc-ic" data-copy="${esc(l.url)}" title="リンクをコピー">${ICO.copy}</button></div><div class="kc-issue" data-linbox hidden></div>`;
   return `<div class="kc-card" data-id="${esc(x.id)}">
     <div class="kc-hd"><div class="kc-logo" data-ini="${ini}">${logo}</div><div style="min-width:0;flex:1"><div class="kc-name" title="${esc(x.name)}">${esc(x.name)}</div><div class="kc-sub">${x.cs ? `CS ${esc(x.cs)}` : "CS 未定"}${x.contact ? ` ・先方 ${esc(x.contact)}` : ""}</div></div></div>
     <div>${meet}</div>
@@ -181,8 +182,31 @@ document.addEventListener("click", async (e) => {
   }
   if (b.dataset.mvgo) {
     const x = itemOf(b); const box = b.closest(".kc-issue"); const fid = box.querySelector("[data-mvto]").value ? +box.querySelector("[data-mvto]").value : null;
-    try { await api(`/api/kincloud/docs/${encodeURIComponent(b.dataset.mvgo)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: fid }) });
+    try { await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/docs/${encodeURIComponent(b.dataset.mvgo)}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: fid }) });
       const d = x.docs.find((y) => y.id === +b.dataset.mvgo); if (d) d.folder = fid; if (fid) openFolders.add(fid); render(); } catch (err) { stOf(b).textContent = `移せませんでした：${err.message}`; }
+    return;
+  }
+  if (b.dataset.lin) {
+    // 前に送ったリンクの資料を、このカード（またはフォルダ）に入れる（2026-12-15 田中さん「フォルダは過去に送ったリンクに格納されている資料も入れれるように」）
+    const x = itemOf(b); const box = b.closest(".kc-row").nextElementSibling;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    const n = b.dataset.lin.split(",").length;
+    box.innerHTML = `${n > 1 ? `<div class="kc-st">このリンクの資料 ${n} 件をまとめて入れます</div>` : ""}<div class="r" style="align-items:center"><select data-linto style="flex:1;min-width:0;border:1px solid #dfe8e3;border-radius:10px;padding:7px 9px;font:inherit"><option value="">カード（フォルダの外）</option>${x.folders.map((f) => `<option value="${f.id}" ${openFolders.has(f.id) ? "selected" : ""}>フォルダ「${esc(f.name)}」</option>`).join("")}</select><button class="kc-btn" data-lingo="${esc(b.dataset.lin)}">入れる</button></div>`;
+    return;
+  }
+  if (b.dataset.lingo) {
+    const x = itemOf(b); const box = b.closest(".kc-issue"); const fid = box.querySelector("[data-linto]").value ? +box.querySelector("[data-linto]").value : null;
+    const ids = b.dataset.lingo.split(",").map(Number).filter(Boolean); b.disabled = true;
+    try {
+      for (const id of ids) {
+        await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/attach`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docId: id, folderId: fid }) });
+      }
+      if (fid) openFolders.add(fid);
+      // 名前・大きさ・種類を正しく出すため、読み直す（開いていたフォルダはそのまま）
+      const keepId = x.id; await load();
+      const st = document.querySelector(`.kc-card[data-id="${CSS.escape(keepId)}"] [data-st]`); if (st) st.textContent = "入れました";
+    } catch (err) { b.disabled = false; stOf(b).textContent = `入れられませんでした：${err.message}`; }
     return;
   }
   if (b.hasAttribute("data-more")) { b.previousElementSibling.hidden = false; b.remove(); return; }
@@ -192,7 +216,7 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.detach) {
     const x = itemOf(b); const d = x.docs.find((y) => String(y.id) === b.dataset.detach);
     if (!confirm(`「${d ? d.name : "この資料"}」をこのカードから外しますか？\n資料そのものと、送ったリンク・閲覧の記録は残ります。`)) return;
-    try { await api(`/api/kincloud/docs/${encodeURIComponent(b.dataset.detach)}/detach`, { method: "POST" }); x.docs = x.docs.filter((y) => String(y.id) !== b.dataset.detach); render(); } catch (err) { stOf(b).textContent = `外せませんでした：${err.message}`; }
+    try { await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/docs/${encodeURIComponent(b.dataset.detach)}/detach`, { method: "POST" }); x.docs = x.docs.filter((y) => String(y.id) !== b.dataset.detach); render(); } catch (err) { stOf(b).textContent = `外せませんでした：${err.message}`; }
     return;
   }
   if (b.dataset.issue) {

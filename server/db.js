@@ -1358,6 +1358,11 @@ export async function initDb() {
   // kincloud のフォルダ（会社のカードの中に作る）（2026-12-15 田中さん「フォルダも作れるようにして」）。資料は kc_folder でどのフォルダに入っているかを持つ（空ならフォルダの外）
   await sq(`CREATE TABLE IF NOT EXISTS kc_folders (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
   await sq(`ALTER TABLE doc_files ADD COLUMN IF NOT EXISTS kc_folder INT;`);
+  // kincloud のカードに入れた資料は、別の表（会社×資料）で持つ（2026-12-15 田中さん「フォルダは過去に送ったリンクに格納されている資料も入れれるように」）。
+  //   送った資料はテンプレ（何社にも送るもの）のことがあり、資料1つに会社1つ（doc_files.kc_account）では、ほかの会社のカードから消えてしまうため。
+  //   はじめの kc_account・kc_folder に入っていた分は、こちらに写す（列は消さない）
+  await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
+  await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
   // リサイクル復活ルール（断り理由タグごとの設定マスタ）。まだロジックは動かさず、設定を貯める箱。
   await sq(`
@@ -16977,18 +16982,27 @@ export async function ccReadKeyDelete(owner) {
 // 会社のカードに入れた資料（使わないにした資料は出さない）。中身（bytes）は読まない
 export async function kcCloudDocs() {
   if (!pool) return [];
+  //   「使わない」にした資料でも、カードに入れたものは出す（送った資料をあとから入れることがあるため）
   const { rows } = await pool.query(
-    `SELECT id, name, filename, mime, size, created_at, uploaded_by, kc_account, kc_folder, (drive_file_id IS NOT NULL) AS big
-       FROM doc_files WHERE kc_account IS NOT NULL AND active ORDER BY created_at DESC LIMIT 5000`);
+    `SELECT f.id, f.name, f.filename, f.mime, f.size, i.created_at, f.uploaded_by, i.account_id AS kc_account, i.folder_id AS kc_folder, (f.drive_file_id IS NOT NULL) AS big
+       FROM kc_items i JOIN doc_files f ON f.id = i.doc_id ORDER BY i.created_at DESC LIMIT 8000`);
   return rows;
 }
-// 資料を会社のカードに入れる・外す（外しても資料そのものは消さない。送ったリンクと閲覧の記録もそのまま）
-export async function kcCloudAttach(docId, accountId, folderId = null) {
-  if (!pool) return null;
-  const { rows } = await pool.query(`UPDATE doc_files SET kc_account = $2, kc_folder = $3 WHERE id = $1 RETURNING id, name, kc_account, kc_folder`, [docId, accountId || null, accountId ? (folderId || null) : null]);
+// 資料を会社のカードに入れる（入っていればフォルダだけ変える）
+export async function kcCloudAttach(docId, accountId, folderId = null, by = null) {
+  if (!pool || !accountId) return null;
+  const { rows } = await pool.query(
+    `INSERT INTO kc_items (account_id, doc_id, folder_id, created_by) SELECT $2, id, $3, $4 FROM doc_files WHERE id = $1
+     ON CONFLICT (account_id, doc_id) DO UPDATE SET folder_id = EXCLUDED.folder_id RETURNING doc_id AS id, account_id AS kc_account, folder_id AS kc_folder`, [docId, accountId, folderId || null, by]);
   return rows[0] || null;
 }
-// フォルダ（会社ごと）
+// カードから外す（資料そのもの・送ったリンク・閲覧の記録は消さない）
+export async function kcCloudDetach(docId, accountId) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`DELETE FROM kc_items WHERE account_id = $1 AND doc_id = $2 RETURNING doc_id AS id`, [accountId, docId]);
+  if (rows[0]) await pool.query(`UPDATE doc_files SET kc_account = NULL, kc_folder = NULL WHERE id = $1 AND kc_account = $2`, [docId, accountId]).catch(() => {});
+  return rows[0] || null;
+}
 export async function kcFolders() {
   if (!pool) return [];
   const { rows } = await pool.query(`SELECT id, account_id, name, created_by, created_at FROM kc_folders ORDER BY created_at`);
@@ -17012,14 +17026,14 @@ export async function kcFolderRename(id, name) {
 // フォルダを消しても、中の資料は消さない（フォルダの外＝カードの直下に戻す）
 export async function kcFolderDelete(id) {
   if (!pool) return null;
-  await pool.query(`UPDATE doc_files SET kc_folder = NULL WHERE kc_folder = $1`, [id]);
+  await pool.query(`UPDATE kc_items SET folder_id = NULL WHERE folder_id = $1`, [id]);
   const { rows } = await pool.query(`DELETE FROM kc_folders WHERE id = $1 RETURNING id, name`, [id]);
   return rows[0] || null;
 }
 // 資料をフォルダに移す（null でフォルダの外へ）
-export async function kcDocMove(docId, folderId) {
+export async function kcDocMove(docId, folderId, accountId) {
   if (!pool) return null;
-  const { rows } = await pool.query(`UPDATE doc_files SET kc_folder = $2 WHERE id = $1 AND kc_account IS NOT NULL RETURNING id, name, kc_account, kc_folder`, [docId, folderId || null]);
+  const { rows } = await pool.query(`UPDATE kc_items SET folder_id = $2 WHERE doc_id = $1 AND account_id = $3 RETURNING doc_id AS id, account_id AS kc_account, folder_id AS kc_folder`, [docId, folderId || null, accountId]);
   return rows[0] || null;
 }
 // 送ったリンク（会社名つき）と閲覧のまとめ。会社への振り分けは呼ぶ側で会社名を正規化して行う
@@ -17028,6 +17042,7 @@ export async function kcCloudLinks() {
   const { rows } = await pool.query(
     `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at, l.owner,
             f.name AS doc_name, f.mime AS doc_mime, f.filename AS doc_filename, l.bundle_slugs,
+            (SELECT array_agg(c.doc_id) FROM doc_links c WHERE l.bundle_slugs IS NOT NULL AND c.slug IN (SELECT jsonb_array_elements_text(l.bundle_slugs))) AS bundle_doc_ids,
             COALESCE(v.cnt,0)::int AS view_count, COALESCE(v.secs,0)::int AS total_seconds, v.last_at AS viewed_at
        FROM doc_links l
        JOIN doc_files f ON f.id = l.doc_id
