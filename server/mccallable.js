@@ -26,6 +26,12 @@ export const RECENT_DAYS = 90;
 //   判定済みで条件外（st が kakeru より小さい）の行だけを外す。切り口の callableSql（mccuts.js）と同じ形。
 //   p＝行の表の別名（"r." など）、kakeru＝かけるリストの段の番号（db.js FLOW_KAKERU。このファイルは何も読み込まないので渡してもらう）
 export const flowInSql = (p, kakeru) => `NOT EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = ${p}list_key AND fx.row_key = ${p}row_key AND fx.st < ${Number(kakeru)})`;
+// 流れが「お断り・アーカイブ／リサイクルの印はあるが、売れる形がはっきりしているので架けるリストに入れた」と判定した行か（2026-12-15 福井さん。mcicp.js strongOk）。
+//   pass の列は db.js ensureMcFlowRows が足す。列がまだ無い DB でも問い合わせが落ちないよう、行を JSON にして読む（無ければ偽）
+export const flowPassSql = (p) => `EXISTS (SELECT 1 FROM mc_flow_rows fp WHERE fp.list_key = ${p}list_key AND fp.row_key = ${p}row_key AND (to_jsonb(fp)->>'pass') = 'true')`;
+// MOCHICALL のリード（別名 t）が、pass の付いた行から入ったものか。BALES から入ったリード（src_key＝「リストの鍵|行の鍵」）だけ見る
+export const leadPassSql = (t) => `(${t}.src = 'bales' AND EXISTS (SELECT 1 FROM mc_flow_rows fp WHERE fp.list_key = split_part(${t}.src_key, '|', 1)
+      AND fp.row_key = substr(${t}.src_key, length(split_part(${t}.src_key, '|', 1)) + 2) AND (to_jsonb(fp)->>'pass') = 'true'))`;
 // 断られた会社を、この日数のあいだは入れない（受付ブロックも同じ）
 export const OUT_DAYS = 90;
 
@@ -64,8 +70,10 @@ export const emptyOutCount = () => ({ n: 0, reject: 0, gate: 0, later: 0, when: 
 //   kakeru を渡すと、流れでかけるリストの条件外と判定された行も外す（＝かけるリスト。2026-12-14）。
 //   渡さないのは、没収（担当を外す）と追いかけ（約束の掛け直し）だけ。定義を広げると、没収で外す会社が黙って増える・約束した会社に電話できなくなるため
 export function balesCallableSql({ call, apo, kakeru = null }) {
-  return `${call} AND NOT ${apo}
-      AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'${kakeru != null ? ` AND ${flowInSql("r.", kakeru)}` : ""}`;
+  const alive = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'`;
+  if (kakeru == null) return `${alive} AND NOT ${apo}`;
+  //   かけるリスト：流れが pass を付けた行（売れる形がはっきりした会社）は、ステージ・SF のアーカイブ／リサイクル・お断りで外さない（2026-12-15）。アポ獲得はいつも外す
+  return `NOT ${apo} AND (${flowPassSql("r.")} OR (${alive})) AND ${flowInSql("r.", kakeru)}`;
 }
 
 // ---- ③ MOCHICALL のリードで見る決まり（SQL）----
@@ -103,8 +111,10 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   if (m.sfprev || it.sfprev) return "sfapo";
   if (m.hide) return "hide";
   if (m.done) return "done";
-  if (m.qout) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
-  if (rej >= since && rej > pos && rej >= blk) return "reject";
+  //   it.pass＝流れが「売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける」と判定した会社（2026-12-15 福井さん）。
+  //   SF のアーカイブと、90日以内のお断りでは外さない（30日以内の断りは流れの側で外している。従業員99名以下は外す）
+  if (m.qout && !(it.pass && m.qout === "arch")) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
+  if (!it.pass && rej >= since && rej > pos && rej >= blk) return "reject";
   if (blk >= gsince && blk > pos) return "gate";
   //   BALES で受付ブロックのまま、MOCHICALL ではまだ前向きに話せていない会社
   if (blockRe.test(String(it.cr || "")) && Number(it.lc || 0) >= gsince && Number(it.lc || 0) > pos) return "gate";

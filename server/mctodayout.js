@@ -109,6 +109,16 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   setTodayOutRule(async (items = [], day = "", who = null) => {
     const out = new Map(); if (!P() || !items.length) return out;
     const sks = [...new Set(items.map((x) => x.sk))], mc = new Map();
+    //   流れが pass を付けた行（売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける会社。2026-12-15 福井さん）。
+    //   読めなければ空（前と同じく、お断り・アーカイブで外す）
+    const pass = new Set();
+    for (let i = 0; i < sks.length; i += 5000) {
+      const ch = sks.slice(i, i + 5000);
+      const pr = await P().query(`SELECT fp.list_key || '|' || fp.row_key AS sk FROM mc_flow_rows fp
+        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)
+        WHERE (to_jsonb(fp)->>'pass') = 'true'`, [ch]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
+      for (const r of pr.rows) pass.add(r.sk);
+    }
     const one = (o) => `(SELECT max(g.created_at) FROM mc_call_logs g WHERE g.lead_id IN (k.id, c.id) AND NOT g.undone AND g.outcome ${o})`;
     for (let i = 0; i < sks.length; i += 2000) {
       //   tl＝今日かけるリストにあるリード（時刻が来たときに「かける」の本人の掛け直しで出る場所）
@@ -126,7 +136,8 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
         WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) ORDER BY (c.dup_of IS NULL), c.id DESC`, [sks.slice(i, i + 2000)])).rows;
       //   アポ禁（名簿が読めないときは判定しない）
       const banned = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.kid, company: r.company, phone: r.phone, sf_lead_id: r.sf_lead_id, src: r.src, src_key: r.src_key, info: r.info }))).catch(() => new Map()) : new Map();
-      for (const r of rows) { r.ban = banned.get(r.kid) || false; r.qout = !!queueOut(r, { today: true, human: WHY_HUMAN }); mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
+      //   qout は外す理由の名前（"arch"・"emp"。外さなければ ""）。pass の行はアーカイブで外さない
+      for (const r of rows) { r.ban = banned.get(r.kid) || false; if (pass.has(r.src_key)) r.fpass = true; r.qout = queueOut(r, { today: true, human: WHY_HUMAN }) || ""; mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
     }
     //   まだ MOCHICALL に入っていない BALES の行も、会社名・電話で名簿に当てる（2026-12-09 福井さん「SF でアポを取った企業が今日のかけさきに入っていた」）。
     //   前は MOCHICALL のリードがある行だけを名簿に当てていたので、BALES から今日の分に初めて入る会社は、SF で商談が立っていても（名簿に入っていても）通っていた
@@ -136,7 +147,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     const bban = await balesBan(sks.filter((sk) => !mc.has(sk)), P0).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿・SF の一覧に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社もかけるリストに入れます）", e.message));
-    for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
+    for (const it0 of items) { const b = bban.get(it0.sk), it = pass.has(it0.sk) ? { ...it0, pass: true } : it0; const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });
   //   BALES の行（sk＝「リストの印|行の印」）→ { ban: アポ禁の名簿の理由, sfprev: SF の前回の結果がアポ獲得のリードに当たった }。

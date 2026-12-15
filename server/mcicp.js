@@ -38,7 +38,8 @@ export const sfArchived = (v) => normCode(v) === "99";
 //     本人が時刻を決めた掛け直し（相手と約束したもの＝next_why が human）は外さない
 export function queueOut(r, { careermixer = false, today = false, human = "" } = {}) {
   if (careermixer || r.src === "cust") return "";
-  if (today && sfArchived(r.st_sf || r.st_b)) return "arch";
+  //   fpass＝流れが「売れる形がはっきりしているので、アーカイブでもかける」と判定した会社（2026-12-15 福井さん。strongOk）は出す
+  if (today && !r.fpass && sfArchived(r.st_sf || r.st_b)) return "arch";
   if (r.next_at && human && r.next_why === human) return "";
   const b = empSmall99(r.emp_t);
   return (b != null ? b : empSmall99(r.emp_r) === true) ? "emp" : "";
@@ -321,9 +322,26 @@ export function condVars(base = {}, a = {}, sc = { s: null, band: null }) {
 //   当たる印は全部付けておき、どれで外すかはここで決める（管理者が条件を変えても DB を読み直さずに数え直せる）。
 //   戻り値は stageOf に渡す形（{ st: 1, drop } か null）
 const isOn = (r, cfg) => r.lock || !!((cfg[r.g] || ICP_DEFAULT[r.g] || {})[r.k]);
-export function preApply(pre, cfg = ICP_DEFAULT) {
-  if (!pre) return null;
+// 売れる形がはっきりした会社（2026-12-15 福井さん「新卒証拠あり、従業員100名以上、採用人数6名以上であるなら、お断りとアーカイブ・リサイクル条件は無視。
+//   アプローチ禁止は全件はじく」）：新卒媒体の掲載の証拠と従業員100名以上の証拠がそろい（必須の証拠を読めた会社だけ＝pre.mu）、
+//   採用目標が kp.hires 名以上と分かっている会社。昔のお断り・SF のアーカイブ／リサイクルは、もう一度かける理由があるので外さない。
+//   禁止（lock）・商談中・アポ済み・MOCHICALL で終わった・30日以内の断り・最近かけた は今までどおり外す。
+//   戻すときは環境変数 MC_STRONG_OFF=1（前と同じく、お断り・アーカイブはいつも外す）
+export const STRONG_SKIP = ["rej", "arch"];
+const HIRE_LO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21〜50名": 21, "51名以上": 51 };
+export function strongOk(pre, a, cfg = ICP_DEFAULT) {
+  if (process.env.MC_STRONG_OFF === "1" || !pre || !pre.mu || !a) return false;
   const f = Array.isArray(pre.flags) ? pre.flags : [];
+  if (f.includes("evGrad") || f.includes("evEmp")) return false;
+  const min = Number((cfg.kp || ICP_DEFAULT.kp).hires) || ICP_DEFAULT.kp.hires;
+  const n = a.hiresN != null ? Number(a.hiresN) : HIRE_LO[a.hires] != null ? HIRE_LO[a.hires] : null;
+  return n != null && n >= min;
+}
+//   a を渡すと、売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（上の strongOk）
+export function preApply(pre, cfg = ICP_DEFAULT, a = null) {
+  if (!pre) return null;
+  const f0 = Array.isArray(pre.flags) ? pre.flags : [];
+  const f = a && strongOk(pre, a, cfg) ? f0.filter((k) => !STRONG_SKIP.includes(k)) : f0;
   const r = KAKE_RULES.find((x) => x.g !== "out" && f.includes(x.k) && isOn(x, cfg));
   if (r) return { st: 1, drop: r.label };
   return pre.other ? { st: 1, drop: pre.other } : null;
