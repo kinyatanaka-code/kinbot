@@ -27,7 +27,8 @@ import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証�
 import { leadOfRow } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 //   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
 const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
-import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf, companyCap } from "./mcicp.js";
+import { phoneTail10 } from "./mcmodel_phone.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
@@ -146,7 +147,7 @@ export function flowRun(why = "", deps = {}) {
     const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
     await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
     const { whenHoldSql } = await import("./mccall.js");
-    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [];
+    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [], outC = [], outT = [];   // outC・outT＝会社名の鍵・電話の下10けた（同じ会社の行をそろえる companyCap）
     let after = ["", ""], total = 0;
     for (let round = 0; round < 400; round++) {
       const rows = await mcFlowBaseRows(after, 2000, { mainKey: bm ? bm.listKey : "", col: bm ? bm.col : "" });
@@ -177,12 +178,16 @@ export function flowRun(why = "", deps = {}) {
         //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）
         const pass = s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg);
         outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni); outP.push(pass);
+        outC.push(seg.ckey || ""); outT.push(phoneTail10(d.companyTel1 || d.company_tel1 || d.personalTel || d["電話"] || "") || "");
         if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
           cn: d.companyName || d["会社名"] || "", lid: r.sl && r.sl.id ? String(r.sl.id) : "", ck: seg.ckey || "", ap: base.apo_rate });
       });
       total += rows.length;
       if (rows.length < 2000) break;
     }
+    //   同じ会社の別の行も、代表の行（統合リード）が条件外なら条件外にする（mcicp.js companyCap。2026-12-15 足立さんのかけるリスト）
+    const capped = companyCap({ st: outS, drop: outD, uni: outU, ck: outC, tel: outT, pass: outP }, FLOW_KAKERU);
+    if (capped) console.log(`[mc-flow] 代表の行が条件外の会社の、別のリストの行 ${capped}件も条件外にしました`);
     // 表は丸ごと入れ替える（数え直すたびに作る印で、手入力ではない）
     const c = await P().connect();
     try {

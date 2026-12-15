@@ -14499,7 +14499,8 @@ export const FLOW_KAKERU = 4;
 //   3＝MQL・かけられる・ICP 該当を架けるリストにまとめた（2026-11-30）。前の mc_flow_rows の st 2・3 を残さないため
 //   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
 //   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
-export const FLOW_V = 5;   // MOCHICALL の流れ（mc_flow_meta.v）の版
+//   6＝同じ会社の別の行も、代表の行が条件外なら条件外にする（2026-12-15 足立さんのかけるリスト。mcicp.js companyCap）
+export const FLOW_V = 6;   // MOCHICALL の流れ（mc_flow_meta.v）の版
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
@@ -14815,6 +14816,14 @@ export async function mcMustReport({ member = "", all = false, limit = 3000 } = 
     const mu = on ? await mustCheck(pool, pairs, { on, humanWhy: MC_WHY_HUMAN }) : new Map();
     if (!mu) throw new Error("必須の証拠を確かめられませんでした。少し待ってからもう一度開いてください");
     const p = { name: t.m, n: pairs.length, ok: 0, ng: 0, keep: 0, why: {} };
+    //   架けるリストの条件（流れの判定 mc_flow_rows）で条件外の行・まだ判定していない行の数（2026-12-15 足立さんのかけるリストの確かめ）。
+    //   今日の分は作ったときの判定なので、そのあと流れを数え直すと条件外が出る（次に今日の分を作り直すと外れる）
+    if (pairs.length) {
+      const f = (await pool.query(`SELECT count(*) FILTER (WHERE f.st < ${FLOW_KAKERU})::int AS out, count(*) FILTER (WHERE f.st IS NULL)::int AS none
+          FROM unnest($1::text[], $2::text[]) AS u(a, b) LEFT JOIN mc_flow_rows f ON f.list_key = u.a AND f.row_key = u.b`,
+        [pairs.map((x) => String(x.l)), pairs.map((x) => String(x.k))]).catch(() => ({ rows: [] }))).rows[0];
+      if (f) { p.flowOut = f.out; p.flowNone = f.none; }
+    }
     for (const x of pairs) {
       const v = mu.get(`${x.l}|${x.k}`); if (!v) continue;
       if (v.ok) p.ok++; else if (v.keep) p.keep++; else p.ng++;

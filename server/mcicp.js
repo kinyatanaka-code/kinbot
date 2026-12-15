@@ -402,3 +402,32 @@ export function funnelOf(items) {
   return STEPS.map((s, i) => ({ ...s, n: reach[i], drop: i ? reach[i - 1] - reach[i] : 0,
     top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([w, n]) => ({ why: w, n })) }));
 }
+
+// 同じ会社の別の行も、代表の行（統合リード）と同じく条件外にする（2026-12-15 福井さん「足立のかけるリストがかける条件に満たさないものが多い」）。
+//   なぜ：架けるリストの条件は1行ずつ判定していた。BALES の主の行が「お断り」「最近かけた」「アーカイブ」などで外れていても、
+//   同じ会社の ASUMO や CSV の行にはその印が無いので通ってしまい、今日の分・メンバー別の「かけるリスト」に条件外の会社が入っていた
+//   （会社ごとに数えた架けるリストは1,493社なのに、メンバーの今日の分は合計約2,600件あった）。
+//   電話番号とリード元の理由は、行ごとに中身が違う（別の行には使える番号がある・リード元が違う）ので、代表の行の理由を当てはめない。
+//   会社は会社名の鍵で結ぶ。電話だけで結ぶのは、どちらかの行に会社名が無いときだけ（電話が同じでも別の会社がある：2026-12-14 段階2）。
+//   a＝{ st, drop, uni, ck, tel, pass } の配列（同じ並び）。条件外にした行は st・drop を書き換え、pass を外す。返すのは書き換えた行の数
+const ROW_ONLY_DROPS = new Set([MQL_WHY.phone_sf, MQL_WHY.phone_free, MQL_WHY.phone_none, MQL_WHY.source]);
+export function companyCap(a, kakeru = FLOW_KAKERU) {
+  const ckOk = (v) => (v && String(v).length >= 2 ? String(v) : "");
+  const byCk = new Map(), byTel = new Map();
+  for (let i = 0; i < a.st.length; i++) {
+    if (!a.uni[i] || a.st[i] >= kakeru || ROW_ONLY_DROPS.has(a.drop[i])) continue;
+    const ck = ckOk(a.ck[i]);
+    if (ck && !byCk.has(ck)) byCk.set(ck, i);
+    if (a.tel[i] && !byTel.has(a.tel[i])) byTel.set(a.tel[i], i);
+  }
+  let n = 0;
+  for (let i = 0; i < a.st.length; i++) {
+    if (a.uni[i] || a.st[i] < kakeru) continue;
+    const ck = ckOk(a.ck[i]);
+    let j = ck ? byCk.get(ck) : undefined;
+    if (j == null && a.tel[i]) { const t = byTel.get(a.tel[i]); if (t != null && (!ck || !ckOk(a.ck[t]))) j = t; }
+    if (j == null) continue;
+    a.st[i] = 1; a.drop[i] = a.drop[j]; if (a.pass) a.pass[i] = false; n++;
+  }
+  return n;
+}
