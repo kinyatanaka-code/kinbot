@@ -10,6 +10,12 @@
 //   アポ獲得の記録は打診したに決まっているので AI を呼ばない。
 //
 // 費用：担当者と話せた電話だけ（1日 40件ほど）・文字起こしの文字だけを送る（音声は送らない）。
+//
+// 断り・切り返し（2026-12-15 福井さん「ダッシュボードのインサイドに断りから切り返した回数を」）：
+//   同じ1回の判定で「相手が断ったか（refused）」「そのあと架電者が切り返して会話を続けたか（rebut）」も返させる。
+//   AI を呼ぶ回数は増やさない（返事が少し長くなるだけ）。SCHED_V は上げない＝これまでに判定した通話は読み直さず、
+//   2026-12-15 以降に判定した通話から数える（過去分の読み直しは AI の費用が増えるので、許可をもらってから）。
+//   アポの記録は AI を呼ばないので断り・切り返しは分からない（数えない）。
 import { dbPool } from "./db.js";
 import { transcriptLinesOf } from "./mcrec.js";
 import { callLLMPublic } from "./analyzer.js";
@@ -35,7 +41,13 @@ const SYS = `あなたはテレアポの通話を確認する係です。架電�
 - 受付・自動音声だけで担当者と話していない
 
 文字起こしは音声認識なので誤字が多い。言い回しより中身で判断する。
-JSON だけを返す：{"asked": true または false, "quote": "根拠にした架電者の発言（40字以内。false なら空）"}`;
+あわせて「断り」と「切り返し」も判定します。
+refused＝相手（採用担当者）が、提案・話の続き・打ち合わせを断る言葉を言った（「今は必要ない」「他社を使っている」「予算がない」「結構です」「営業はお断り」など）。
+rebut＝refused が true のとき、そのあと架電者が引き下がらずに言葉を返し（質問・言い換え・事例や利点の説明など）、相手との会話が続いた。
+  架電者が「承知しました、失礼します」とすぐ切った・相手が一方的に切った・同じ断りを繰り返されてすぐ終わった、は false。
+  refused が false なら rebut も false。
+
+JSON だけを返す：{"asked": true または false, "quote": "根拠にした架電者の発言（40字以内。false なら空）", "refused": true または false, "rebut": true または false, "rebutQuote": "切り返した架電者の発言（40字以内。rebut が false なら空）"}`;
 
 // 文字起こしの行 → AI に渡す文（長すぎる通話は頭と終わりを残す。打診はふつう後半に出るので、終わりを多めに）
 export function transcriptText(lines) {
@@ -51,13 +63,16 @@ export function parseSchedAnswer(out) {
   const v = o.asked;
   const asked = v === true || v === "true" ? true : v === false || v === "false" ? false : null;
   if (asked === null) return null;
-  return { asked, quote: asked ? String(o.quote || "").trim().slice(0, 80) : "" };
+  // 断り・切り返し（2026-12-15 足した）。読めなければ null のまま残し、数えない（打診の判定は生かす）
+  const tf = (x) => x === true || x === "true" ? true : x === false || x === "false" ? false : null;
+  const refused = tf(o.refused), rebut = refused === false ? false : tf(o.rebut);
+  return { asked, quote: asked ? String(o.quote || "").trim().slice(0, 80) : "", refused, rebut, rebutQuote: rebut ? String(o.rebutQuote || "").trim().slice(0, 80) : "" };
 }
 
 export async function judgeSchedule(lines) {
   const text = transcriptText(lines);
   // ほとんど話していない通話（数十字）は打診のしようがない
-  if (text.replace(/^[^：]*：/gm, "").replace(/\s/g, "").length < 40) return { asked: false, quote: "", short: true };
+  if (text.replace(/^[^：]*：/gm, "").replace(/\s/g, "").length < 40) return { asked: false, quote: "", refused: false, rebut: false, short: true };
   const out = await callLLMPublic(SYS, `文字起こし：\n"""\n${text}\n"""`, 300, { provider: "gemini", model: "gemini-2.5-flash-lite" });
   return parseSchedAnswer(out);
 }
@@ -88,7 +103,7 @@ export async function schedPump({ limit = 15 } = {}) {
       let r = null;
       try { r = await judgeSchedule(lines); } catch (e) { schedState.lastErr = e.message; }
       if (!r) { await later(g, "判定に失敗"); continue; }
-      await save(g.id, { asked: r.asked, quote: r.quote, by: "transcript" });
+      await save(g.id, { asked: r.asked, quote: r.quote, refused: r.refused, rebut: r.rebut, rebutQuote: r.rebutQuote, by: "transcript" });
       schedState.judged++; schedState.at = new Date().toISOString();
     }
   } catch (e) { schedState.lastErr = e.message; console.error("[mcsched]", e.message); }
