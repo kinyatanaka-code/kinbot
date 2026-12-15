@@ -116,6 +116,21 @@ export function hideAll(v, nm, depth = 0) {
 }
 async function safe(v) { return hideAll(v, await nameMap()); }
 
+// 通話の文字起こしから、まだ分かっていない項目を埋める（2026-12-15 福井さん「トークの文字起こしから SF を自動で埋める。夕方に自動で」）。
+//   読むのはこの道具を呼んだ Claude。kinbot のサーバーは AI を呼ばない。中身は server/mcfill.js（trFillList・trFillApply）
+SHOBO_TOOLS.push({ name: "mochicall_transcript_fill", description: "【管理者だけ】MOCHICALL の通話の文字起こしから、リードのまだ分かっていない項目（選考開始時期・採用目標人数・採用区分・採用管理ツール・採用での LINE・採用担当者名）を埋め、SF のリードにも書く。"
+  + "log を省くと一覧（読み取り）：days 日前から今までの、録音のある通話でまだ読んでいないもの。1件ずつ log・会社名・かけた人・ask（埋めてよい項目と、選べる値 opts／無いときの値 none）・transcript（文字起こし）。"
+  + "log と values を渡すと書く：values は {項目の k: 値}。ask にある項目だけ・opts の文字そのまま（hires は数字、segments は配列）。文字起こしで相手がはっきり言ったことだけを入れ、推測はしない。分からない項目は入れない。"
+  + "evidence に {k: 根拠になった発言の短い引用} を添える。既定は下見で何も書かない。confirm=true で書く。何も分からなかった通話も values={}・confirm=true で呼ぶと「読んだ」印が付き、次から一覧に出ない。"
+  + "すでに分かっている項目・SF にすでに値がある項目は書き換えない。",
+  inputSchema: { type: "object", properties: {
+    days: { type: "number", description: "一覧：何日前からの通話を見るか（既定3・最大14）" },
+    limit: { type: "number", description: "一覧：何件返すか（既定10・最大20）" },
+    log: { type: "number", description: "書く：架電の記録の id（一覧の log）" },
+    values: { type: "object", description: "書く：{k: 値}。例 {\"when\":\"6月\",\"hires\":3,\"segments\":[\"新卒\"],\"competitor\":\"利用している\"}" },
+    evidence: { type: "object", description: "書く：{k: 根拠の発言の引用（200字まで）}" },
+    confirm: { type: "boolean", description: "true のときだけ書く（既定は下見）" } } } });
+
 SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。管理者だけ
 
 SHOBO_TOOLS.push(...KB_TOOLS);   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
@@ -164,6 +179,10 @@ export async function shoboMcpCall(name, args, req) {
       FROM mc_call_lists c LEFT JOIN mc_call_leads l ON l.list_id = c.id
       ${a.closed ? "" : "WHERE NOT c.closed"} GROUP BY c.id ORDER BY c.id`);
     return { count: rows.length, items: rows };
+  }
+  if (name === "mochicall_transcript_fill") {
+    if (a.log != null) return safe(await mcApi("POST", "/api/mccall/fill/transcript", req, { body: { log: a.log, values: a.values || {}, evidence: a.evidence || {}, confirm: a.confirm === true } }));
+    return safe(await mcApi("GET", "/api/mccall/fill/transcript", req, { query: { days: String(a.days || 3), limit: String(a.limit || 10) } }));
   }
   if (name === "mochicall_fill_stats") {
     return safe(await mcApi("GET", "/api/mccall/fill/stats", req, { query: { scope: a.scope === "all" ? "all" : "call", ...(a.fresh ? { fresh: "1" } : {}) } }));

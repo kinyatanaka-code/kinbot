@@ -37939,7 +37939,7 @@ app.get("/api/gmail/actions", async (req, res) => {
 // このコードがどのビルドかを示す印。ログと画面の両方で確認できる。
 // 新機能を足したらここを更新する。
 const START_TIME = new Date().toISOString();
-const BUILD_TAG = "2026-12-15isrebut インサイド：SF を埋めた件数・断りから切り返した回数を人別に";const BUILD_FEATURES = [
+const BUILD_TAG = "2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
   "MOCHICALL：ダッシュボードのインサイドの人別の表に「SFを埋めた」（MOCHICALL の記録で SF のリードの項目を埋めた・直した数＝mc_sf_fills・小さい字は会社の数）と「断りから切り返し」（担当者と話せた通話の文字起こしを日程打診と同じ1回の AI 判定で読み、相手が断ったあと架電者が引き下がらずに言葉を返して会話が続いた数・小さい字は断られた数に対する割合）を足した（2026-12-15 福井さん）。AI を呼ぶ回数は増やしていない。SCHED_V は上げず、12/15 以降に判定した通話から数える。GET /api/mcdash/callana の byPerson に sfFill・sfLeads・rRebut・rRefCall・rRebJudged。試験 dev/mccallana_sffill_test.mjs",
   "MOCHICALL：かけるリストの条件を会社ごとにそろえた（2026-12-15 福井さん「足立のかけるリストがかける条件に満たさないものが多い」）。流れの判定は1行ずつで、BALES の主の行がお断り・最近かけた・アーカイブ・必須の証拠などで外れても、同じ会社の ASUMO・CSV の行は印が無いので通り、今日の分・メンバー別のかけるリストに入っていた（会社ごとの架けるリスト1,493社に対し、メンバーの今日の分は合計約2,600件）。流れの数え直しで、代表の行が条件外の会社は別の行も条件外にする（server/mcicp.js companyCap・FLOW_V 6）。電話番号とリード元の理由は行ごとに違うので当てはめない。会社は会社名の鍵で結び、電話だけで結ぶのは会社名が無い行だけ。GET /api/mccall/must の人ごとに flowOut（条件外の行）・flowNone（まだ判定していない行）を足した。試験 dev/mcflowcomp_test.mjs",
   "MOCHICALL：同じ会社の別のリード（電話が違って重複の印が付いていないもの）で断られた・最近かけた会社を、今日の分・配り直しに入れない（2026-12-15 福井さん「熊平製作所が小賀坂で直近断られたのに割り振られていた・企業名で2件ヒット」）。mctodayout.js が架電記録を会社名ごとにまとめて読む。30日以内の断りは売れる形（pass）でも外す",

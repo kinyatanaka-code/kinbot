@@ -431,6 +431,57 @@ await t("B18 入っている従業員数の読み直し：数字がつながっ�
   assert.ok(s.empCheck && s.empCheck.size, "充足率の道具が読み直しの結果を返す");
 });
 
+// ---- 通話の文字起こしから埋める（2026-12-15 福井さん。読むのは SHOBO の Claude・サーバーは AI を呼ばない）----
+const TR = (lines) => JSON.stringify({ v: 2, lines: lines.map((text, i) => ({ who: i % 2 ? "先方" : "インサイド", text, t: i * 5 })) });
+const trLog = async (leadId, { dur = 120, undone = false, lines = null } = {}) => (await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, rec, transcript, undone)
+  VALUES ($1,$2,$3,'person','other',$4,$5,$6) RETURNING id`, [leadId, L1, U, JSON.stringify({ recId: `rec-${leadId}-${dur}-${undone}`, duration: dur }), lines ? TR(lines) : null, undone])).rows[0].id;
+const TALK = ["お世話になっております、MOCHICA の件でお電話しました", "はい、人事の山田です。新卒の採用は毎年やっています",
+  "来年の選考はいつ頃からですか", "6月から始めます。今年は3名くらい採りたいですね", "採用管理ツールは", "それはまだ使っていないです"];
+let X4, G1;
+await t("B19 文字起こしから埋める：一覧は管理者だけ・録音のある通話だけ（短い・取り消しは出さない）・埋めてよい項目と文字起こしを返す", async () => {
+  X4 = await lead(L1, "f4", "株式会社文字起こし", "045-111-2222");
+  G1 = await trLog(X4, { lines: TALK });
+  await trLog(X4, { dur: 10, lines: TALK }); await trLog(X4, { undone: true, lines: TALK });
+  assert.equal((await call(U, "GET", "/api/mccall/fill/transcript", null, { ok: false })).status, 403);
+  const r = await call(A, "GET", "/api/mccall/fill/transcript?days=3");
+  const mine = r.items.filter((x) => x.lead === X4);
+  assert.equal(mine.length, 1, "短い通話・取り消した通話は出さない"); assert.equal(mine[0].log, G1);
+  assert.ok(mine[0].transcript.includes("6月から始めます"));
+  const ks = mine[0].ask.map((x) => x.k); assert.ok(ks.includes("when") && ks.includes("hires"), ks.join(","));
+  assert.ok(mine[0].ask.find((x) => x.k === "when").opts.includes("6月"));
+});
+await t("B20 文字起こしから埋める：既定は下見で何も書かない・confirm で空いている項目だけ書く・合わない値と対象外の項目は書かない・二度読まない", async () => {
+  const vals = { when: "6月", hires: "3名", segments: ["新卒"], competitor: "利用していない", line: "たぶん", mynavi: "掲載あり" };
+  const d = await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals });
+  assert.equal(d.dry, true); assert.equal(d.plan.length, 4);
+  assert.equal((await q(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].hearing, null, "下見では書かない");
+  const w = await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals, evidence: { when: "6月から始めます" }, confirm: true });
+  assert.equal(w.n, 4); assert.deepEqual(w.skipped.map((x) => x.k).sort(), ["line", "mynavi"]);
+  const h = (await q(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].hearing;
+  assert.equal(h.when, "6月"); assert.equal(h.target, 3); assert.equal(h.ats, "利用していない"); assert.match(h.need, /新卒/);
+  const lg = (await q(`SELECT DISTINCT via, by_user FROM mc_fill_log WHERE lead_id=$1`, [X4])).rows;
+  assert.deepEqual(lg, [{ via: "transcript", by_user: "SHOBO AI" }], "だれが埋めたかは SHOBO AI（インサイドの件数に混ぜない）");
+  assert.equal((await call(A, "GET", "/api/mccall/fill/transcript")).items.some((x) => x.log === G1), false, "読んだ通話は一覧に出ない");
+  assert.equal((await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals, confirm: true })).already, true);
+  //   同じ会社の次の通話：すでに分かっている項目は書き換えない
+  const G2 = await trLog(X4, { dur: 90, lines: TALK });
+  const w2 = await call(A, "POST", "/api/mccall/fill/transcript", { log: G2, values: { when: "8月" }, confirm: true });
+  assert.equal(w2.n, 0); assert.equal(w2.skipped[0].k, "when");
+  assert.equal((await q(`SELECT hearing->>'when' AS w FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].w, "6月");
+  //   何も分からなかった通話も、confirm で印が付く
+  assert.equal((await q(`SELECT n FROM mc_tr_fill WHERE log_id=$1`, [G2])).rows[0].n, 0);
+  //   AI・Zoom・SF にはつながない（裏で動くほかの処理のマイナビ・スプレッドシートの読みは、この試験の外）
+  const bad = outside.filter((h) => /generativelanguage|groq|anthropic|openai|zoom\.us|salesforce/.test(h));
+  assert.equal(bad.length, 0, `AI・Zoom・SF につながった：${bad.join(",")}`);
+});
+await t("B21 重さ：録音のある通話 300件（3日分）から一覧を作る", async () => {
+  const { perf } = await import(pathToFileURL(path.join(HERE, "mcperf.mjs")).href);
+  const ids = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) SELECT $1, 'csv', 'p' || g, '株式会社重さ' || g, '06-0000-' || lpad(g::text, 4, '0') FROM generate_series(1, 300) g RETURNING id`, [L1])).rows.map((r) => r.id);
+  await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, rec, transcript, created_at)
+    SELECT id, $1, $2, 'person', 'other', jsonb_build_object('recId', 'perf-' || id, 'duration', 120), $3::jsonb, now() - (random() * interval '3 days') FROM unnest($4::int[]) AS id`, [L1, U, TR(TALK), ids]);
+  await perf("文字起こしの一覧（20件・候補200件）", () => call(A, "GET", "/api/mccall/fill/transcript?limit=20"), { ms: 5000, block: 5000 });
+});
+
 console.log(`\n${n}件 ok・${failed}件 NG`);
 await pool.end().catch(() => {});
 process.exit(failed ? 1 : 0);
