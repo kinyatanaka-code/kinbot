@@ -1248,6 +1248,9 @@ export function registerMcCall(app, deps) {
   //   そこで SF のリードがもつ失注商談（LostOppID__c）かコンバート先の取引先から、商談を新しい順に5件まで読み、BALES と同じ形で返す。
   //   画面を開くたびに SF を読まないよう10分覚える。読めない・遅いときは null を返すだけで、画面は今までどおり開く
   const _pastOpps = new Map();
+  // 失注理由の詳しい中身（2026-12-15 福井さん「全文読めるように・改行が無くて読みにくい」）。
+  //   前は改行を空白につぶして 200 字で切っていた。改行は残し（読みやすく並べ直すのは画面の側）、長さは 2000 字までにする
+  const lostDetail = (v) => { const s = String(v || "").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim(); return s.length > 2000 ? s.slice(0, 2000) + "…（以下略）" : s; };
   const looksSfId = (v) => /^[0-9a-zA-Z]{15}([0-9a-zA-Z]{3})?$/.test(String(v || "").trim()) && /\d/.test(v) && /[a-zA-Z]/.test(v);
   async function sfPastOppsOf(req, lead) {
     const sfId = sfLeadIdOf(lead, null); if (!sfId) return null;
@@ -1269,7 +1272,7 @@ export function registerMcCall(app, deps) {
           // 所有者は、商談に書かれた名前（owner_text__c）が人の名前ならそれ、SF の ID のようなら SF の所有者の名前にする（ID は人が読めない）
           const who = !looksSfId(o.owner_text__c) && o.owner_text__c ? String(o.owner_text__c) : (o.Owner && o.Owner.Name) || "";
           return { id: o.Id || "", name: o.Name || "", stage: o.StageName || "", date: d10(o.appointment__c || o.CreatedDate), close: d10(o.order_date__c || o.CloseDate),
-            lost: [o.Loss_Reason__c, o.Loss_Reason1__c].filter(Boolean).join("／"), detail: String(o.order_reason_detail__c || "").replace(/\s+/g, " ").slice(0, 200), owner: who, biz: biz(who) };
+            lost: [o.Loss_Reason__c, o.Loss_Reason1__c].filter(Boolean).join("／"), detail: lostDetail(o.order_reason_detail__c), owner: who, biz: biz(who) };
         });
         return { leadOwner: (L.Owner && L.Owner.Name) || "", opps };
       };

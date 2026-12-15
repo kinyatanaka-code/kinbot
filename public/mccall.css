@@ -108,6 +108,9 @@
 .mcc-ti .t.long{cursor:pointer;}
 .mcc-ti .t.long:not(.open):hover{color:var(--c-deep);}
 .mcc-ti button{border:0;background:none;font:inherit;font-size:11.5px;font-weight:800;color:var(--c-deep);cursor:pointer;padding:0;text-decoration:underline;}
+/* 「…全文を読む」（2026-12-15 福井さん）。はみ出した長い文のすぐ下に、押す先と分かる緑の文字で出す */
+button.mcc-tmore{display:block;border:0;background:none;font:inherit;font-size:11.5px;font-weight:800;color:#1d9e75;cursor:pointer;padding:0;margin-top:2px;text-decoration:none;}
+button.mcc-tmore:hover{color:#0d5b47;text-decoration:underline;}
 .mcc-nextco{border:1px dashed var(--c-line);border-radius:12px;padding:12px;margin-top:16px;font-size:12.5px;line-height:1.6;}
 .mcc-nextco small{display:block;font-weight:800;color:var(--c-muted);font-size:11.5px;}
 .mcc-empty{padding:32px 16px;text-align:center;color:var(--c-muted);font-size:13.5px;line-height:1.9;}
@@ -1114,7 +1117,8 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-opp-c small{display:inline-block;margin-right:6px;color:#1d9e75;font-size:11px;font-weight:700;}
 .mcc-opp-c .mcc-opp-t{margin-left:4px;color:var(--c-muted);font-size:11px;font-weight:400;}
 .mcc-opp-c.none{background:var(--c-line);color:var(--c-muted);font-weight:400;}
-.mcc-opp-d{margin:3px 0 0;font-size:12px;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.mcc-opp-d{margin:3px 0 0;font-size:12px;line-height:1.65;color:var(--c-ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
+.mcc-opp-d.open{display:block;} .mcc-opp-d.long{cursor:pointer;}
 
 /* ---- コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まる」）。中身は public/mccm.js ----
    上の帯：いまの状態の札（オンのときだけ「休憩」のチップ）。中央：発信ボタンのすぐ下に、カウントダウン・止まった理由の1行。

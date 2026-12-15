@@ -1009,6 +1009,36 @@
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
     const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+    clampMore($("mccLeft"));   // 過去の商談の長い失注理由に「…全文を読む」を付ける
+  }
+  // 長いメモを読みやすくする（2026-12-15 福井さん「改行が無くて読みにくい」）。
+  //   SF や BALES のメモは1行に詰めて書かれていることが多いので、表示するときだけ区切りで改行する（元の記録は変えない）。
+  //   区切るのは、文の終わりの「。」、見出しの記号（【 ■ ● ※ ① など）の前、空白のあとの「・」「1.」（箇条書き）、2つ以上続く空白。
+  //   「福井・田中」のような名前の中の「・」は、前に空白が無いので区切らない
+  function readable(s) {
+    let x = String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "");
+    x = x.replace(/[ 　]{2,}/g, "\n");
+    x = x.replace(/。(?![」』）)。\n]|$)/g, "。\n");
+    x = x.replace(/([^\n])[ 　]*(?=[【■□●◆◇★☆▼▽※]|[①-⑳])/g, "$1\n");
+    x = x.replace(/([^\n])[ 　]+(?=(?:・|\d{1,2}[.)．）])\s*\S)/g, "$1\n");
+    return x.replace(/\n{3,}/g, "\n\n").trim();
+  }
+  // 決まった行数で切った長い文に「…全文を読む」を付ける（2026-12-15 福井さん「文字数がオーバーしているものを…で全文読めるように」）。
+  //   data-clamp を付けた要素のうち、実際にはみ出しているものだけに付ける（短い文に付けて迷わせない）。
+  //   画面に出ていない（高さが0の）ときは、文字数と行数で見積もる。文そのものを押しても開く・たたむ（文字を選んでいるときは動かさない）
+  function clampMore(root) {
+    if (!root) return;
+    requestAnimationFrame(() => root.querySelectorAll("[data-clamp]:not([data-more])").forEach((el) => {
+      const tx = el.textContent || "", lines = Number(el.dataset.clamp) || 6;
+      const over = el.clientHeight ? el.scrollHeight > el.clientHeight + 2 : tx.length > lines * 22 || tx.split("\n").length > lines;
+      if (!over) return;
+      el.dataset.more = "1"; el.classList.add("long"); el.title = "押すと全部読めます（もう一度押すとたたみます）";
+      const b = document.createElement("button"); b.type = "button"; b.className = "mcc-tmore"; b.textContent = "…全文を読む";
+      const tg = () => { const o = el.classList.toggle("open"); b.textContent = o ? "たたむ" : "…全文を読む"; };
+      el.addEventListener("click", () => { if (!String(window.getSelection?.() || "")) tg(); });
+      b.addEventListener("click", (e) => { e.stopPropagation(); tg(); });
+      el.after(b);
+    }));
   }
   // 口コミ（2026-12-14 福井さん「テレアポ画面に口コミ表示を追加」）。OpenWork・転職会議・就活会議・Indeed の口コミの要点を、会社×職種で出す。
   //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。口コミが無い会社では何も出さない（左の列を伸ばさない）。
@@ -1068,7 +1098,7 @@
           return lost ? '<div class="mcc-opp-c none"><small>先方の担当者</small>SF に書かれていません</div>' : "";
         })()}
         ${o.lost ? `<div class="mcc-gl-lost"><small>失注理由</small>${esc(o.lost)}</div>` : lost ? '<div class="mcc-gl-lost"><small>失注理由</small>SF に書かれていません</div>' : ""}
-        ${o.detail ? `<p class="mcc-opp-d">${esc(o.detail)}</p>` : ""}</div>`;
+        ${o.detail ? `<p class="mcc-opp-d" data-clamp="3">${esc(readable(o.detail))}</p>` : ""}</div>`;
     }).join("");
     const lostN = os.filter((o) => /失注/.test(o.stage)).length;
     return `<div class="mcc-opps"><h3>過去の商談${lostN ? `<small>過去失注：前の失注理由をふまえて話す</small>` : ""}</h3>${rows}</div>`;
@@ -2852,15 +2882,16 @@
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
       return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b>${t.biz ? `<span class="mcc-biz ${t.biz === "DOC" ? "doc" : "mo"}" title="${t.biz === "DOC" ? "DOC 事業部（kincall）の架電・活動" : "MO 事業部（MOCHICA）の架電・活動"}">${t.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}<span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
-        ${t.text && n === 1 ? `<div class="t${t.text.length > 160 || t.text.split("\n").length > 6 ? " long" : ""}" data-ti="${i}"${t.text.length > 160 || t.text.split("\n").length > 6 ? ' title="押すと全部見られます（もう一度押すとたたみます）"' : ""}>${esc(t.text)}</div>` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
+        ${t.text && n === 1 ? `<div class="t" data-ti="${i}" data-clamp="6">${esc(readable(t.text))}</div>` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
     box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}${closeHistory ? "" : docPagesBox(d)}
       ${rows ? `<div class="mcc-tl">${rows}</div>` : `<p class="mcc-note">${d.timeline.length ? "メモのある記録はまだありません。" : "まだやりとりの記録はありません。"}</p>`}`;
     const mo = box.querySelector("#mccTlMemo"); if (mo) mo.addEventListener("click", () => { ls.set("mcc_tl_memo", memoOnly ? "0" : "1"); drawTl(box, closeHistory); });
     if (!closeHistory) loadDocPages(d);
-    // 「全部見る」のボタンは外した（2026-12-06 オーナー決定。約50か所に出て一度も押されなかった）。長いメモは、メモそのものを押すと開く・たたむ（文字を選んでいるときは動かさない）
-    box.querySelectorAll(".t.long").forEach((t) => t.addEventListener("click", () => { if (!String(window.getSelection?.() || "")) t.classList.toggle("open"); }));
+    // 長いメモは、メモそのものを押すと開く・たたむ。はみ出しているものだけに「…全文を読む」も付ける
+    //   （2026-12-06 に「全部見る」を外したが、押せると気づかれなかったため、2026-12-15 福井さんの依頼で、はみ出したものだけに戻した）
+    clampMore(box);
     box.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => {
       closeHistory?.();
       dialog("この記録を取り消しますか", "SF に書いた活動も消します。取り消すと、この会社は記録する前の状態に戻ります。", "取り消す", () => undo(b.dataset.undo));
