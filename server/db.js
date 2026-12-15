@@ -14428,7 +14428,7 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 //   まだ入っていない会社は、BALES の行にある値でその場で判定する（mcmql.js mqlOfBales）。
 //   外した会社は消さない・担当も変えない。理由は /api/mccall/mql/out で見られる。MCCALL_MQL_GATE=0 で外すのをやめられる（「かける」と同じ切り替え）
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
-import { balesCallableSql, emptyOutCount, isRecent } from "./mccallable.js";   // 「かけられる」の決まり（2026-12-09 福井さん。bCanCall・今日の分の判定・「かける」の並びを1か所に）
+import { balesCallableSql, emptyOutCount, isRecent, setFlowPassReady } from "./mccallable.js";   // 「かけられる」の決まり（2026-12-09 福井さん。bCanCall・今日の分の判定・「かける」の並びを1か所に）
 import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠（2026-12-11。どれを見るかは mc_flow_cfg の設定。mcmust.js は db.js を読み込まないので輪にならない）
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
@@ -14498,11 +14498,19 @@ export const FLOW_KAKERU = 4;
 //   2＝MQL を8つの定義にし、段3の外す条件を管理者が選べるようにした（2026-11-30）
 //   3＝MQL・かけられる・ICP 該当を架けるリストにまとめた（2026-11-30）。前の mc_flow_rows の st 2・3 を残さないため
 //   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
-export const FLOW_V = 4;   // MOCHICALL の流れ（mc_flow_meta.v）の版
+//   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
+export const FLOW_V = 5;   // MOCHICALL の流れ（mc_flow_meta.v）の版
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, icp SMALLINT, band TEXT, drop TEXT, uni BOOLEAN, PRIMARY KEY (list_key, row_key))`);
+    //   mc_flow_pass＝お断り・アーカイブ／リサイクルの印があるが架けるリストに入れた行（mcicp.js strongOk）。今日の分・「かける」がこの印で通す。
+    //   mc_flow_rows に列を足すと、表を読んでいる処理と鍵を取り合って失敗した（2026-12-15）ので、別の表にする。
+    //   作れなかったときは印を見ない（前と同じく、お断り・アーカイブで外す）だけで、ほかは止めない
+    try {
+      await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_pass (list_key TEXT, row_key TEXT, PRIMARY KEY (list_key, row_key))`);
+      setFlowPassReady(true);
+    } catch (e) { console.warn("[mc-flow] mc_flow_pass を作れませんでした（お断り・アーカイブの見直しは効かせません）", e.message); }
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_meta (id INT PRIMARY KEY, made_at TIMESTAMPTZ, n INT, ms INT, cfg_at TIMESTAMPTZ)`);
     await pool.query(`ALTER TABLE mc_flow_meta ADD COLUMN IF NOT EXISTS v INT`);
   })().catch((e) => { _flowInit = null; throw e; });

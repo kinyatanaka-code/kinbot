@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { RECENT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
+import { RECENT_DAYS, flowPassReady } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -27,7 +27,7 @@ import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証�
 import { leadOfRow } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 //   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
 const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
-import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf } from "./mcicp.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
@@ -85,7 +85,8 @@ function preOf(r, mq, mc, mu = null) {
   if (r.eout) flags.push("eout");
   if (mc && mc.whold) flags.push("whold");
   if (mu && Array.isArray(mu.flags)) flags.push(...mu.flags);
-  return flags.length || other ? { flags, other } : null;
+  //   mu＝必須の証拠を読めた（読めなかった会社は「証拠あり」とみなさない。mcicp.js strongOk）
+  return flags.length || other ? { flags, other, mu: !!mu } : null;
 }
 // 段の定義の表（2026-11-30 福井さん：デモの「段の定義」を本番に）。落ちる理由は判定の順。段の中身はいまの設定から作る（管理者が直すと変わる）
 //   no は mc_flow_rows.st の番号（画面では STEPS の idx を見せる）
@@ -145,7 +146,7 @@ export function flowRun(why = "", deps = {}) {
     const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
     await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
     const { whenHoldSql } = await import("./mccall.js");
-    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [];
+    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [];
     let after = ["", ""], total = 0;
     for (let round = 0; round < 400; round++) {
       const rows = await mcFlowBaseRows(after, 2000, { mainKey: bm ? bm.listKey : "", col: bm ? bm.col : "" });
@@ -172,8 +173,10 @@ export function flowRun(why = "", deps = {}) {
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: tg > 0 ? tg : firstNum(m && m.rhc) || firstNum(y && y.ph) || firstNum(d["採用人数"]),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
         const base = baseOf(r, seg, m, now);
-        const s = stageOf(preApply(pre, cfg), a, cfg, cond.fn, base);
-        outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni);
+        const s = stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base);
+        //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）
+        const pass = s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg);
+        outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni); outP.push(pass);
         if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
           cn: d.companyName || d["会社名"] || "", lid: r.sl && r.sl.id ? String(r.sl.id) : "", ck: seg.ckey || "", ap: base.apo_rate });
       });
@@ -189,6 +192,17 @@ export function flowRun(why = "", deps = {}) {
         const sl = (a) => a.slice(i, i + 5000);
         await c.query(`INSERT INTO mc_flow_rows (list_key, row_key, st, icp, band, drop, uni) SELECT * FROM unnest($1::text[], $2::text[], $3::smallint[], $4::smallint[], $5::text[], $6::text[], $7::boolean[])
           ON CONFLICT (list_key, row_key) DO NOTHING`, [sl(outL), sl(outK), sl(outS), sl(outI), sl(outB), sl(outD), sl(outU)]);
+      }
+      //   pass の印（売れる形がはっきりしているので、お断り・アーカイブでも架けるリストに入れた行）も同じときに入れ替える。
+      //   入れられなくても流れの数は残す（印が無いだけ＝前と同じくお断り・アーカイブで外す）
+      if (flowPassReady()) {
+        await c.query("SAVEPOINT fpass");
+        try {
+          const pl = [], pk = []; outP.forEach((v, i) => { if (v) { pl.push(outL[i]); pk.push(outK[i]); } });
+          await c.query(`DELETE FROM mc_flow_pass`);
+          if (pl.length) await c.query(`INSERT INTO mc_flow_pass (list_key, row_key) SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT DO NOTHING`, [pl, pk]);
+          await c.query("RELEASE SAVEPOINT fpass");
+        } catch (e) { await c.query("ROLLBACK TO SAVEPOINT fpass"); console.warn("[mc-flow] pass の印を入れられませんでした（流れの数は入れます）", e.message); }
       }
       await c.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms, v) VALUES (1, now(), $1, $2, $3) ON CONFLICT (id) DO UPDATE SET made_at = EXCLUDED.made_at, n = EXCLUDED.n, ms = EXCLUDED.ms, v = EXCLUDED.v`, [total, Date.now() - t0, FLOW_V]);
       await c.query("COMMIT");
@@ -208,7 +222,7 @@ async function snap(deps, fresh = false) {
 }
 // 段4〜6だけを、覚えている行で数え直す（条件を書き直している途中の「その場の件数」）
 function restage(items, cfg, fn) {
-  return items.map((x) => { const s = stageOf(preApply(x.pre, cfg), x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
+  return items.map((x) => { const s = stageOf(preApply(x.pre, cfg, x.a), x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
 }
 const stepsOf = (items) => funnelOf(items.map((x) => ({ st: x.st, drop: x.drop, asg: !!x.asg })));
 
@@ -219,7 +233,8 @@ const stepsOf = (items) => funnelOf(items.map((x) => ({ st: x.st, drop: x.drop, 
 //   条件を外すかどうかを決めるための目安で、設定は変えない
 const ruleOn = (cfg, r) => r.lock || !!((cfg[r.g] || {})[r.k]);
 const cfgOff = (cfg, rules) => { const c = { ...cfg }; for (const r of rules) c[r.g] = { ...(c[r.g] || {}), [r.k]: false }; return c; };
-export async function flowWhyOf(leads, items, cfg, fn) {
+//   MOCHICALL のリードを流れの統合リードに結びつける（SF のリード ID 15けた → 会社名の鍵）。hit＝統合リード（同じ会社は1件）
+export async function flowMatch(leads, items) {
   //   13万件の統合リードを1回で回すとサーバーが止まるので、2万件ごとに手放す
   const byLid = new Map(), byCk = new Map();
   for (let i = 0; i < items.length; i++) {
@@ -236,6 +251,10 @@ export async function flowWhyOf(leads, items, cfg, fn) {
     if (!x) { miss.push(c.company || ""); continue; }
     how[h]++; hit.set(`${x.l}\t${x.k}`, x);   // 同じ会社のリードが何件あっても1社で数える
   }
+  return { hit, how, miss };
+}
+export async function flowWhyOf(leads, items, cfg, fn) {
+  const { hit, how, miss } = await flowMatch(leads, items);
   const now = restage([...hit.values()], cfg, fn);
   const out = now.filter((x) => x.st < FLOW_KAKERU);
   const tally = (arr) => [...arr.reduce((m, v) => m.set(v, (m.get(v) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).map(([why, n]) => ({ why, n }));
@@ -301,6 +320,16 @@ async function candidatesOf(src, deps) {
     pairs = pairs ? pairs.filter(([l, k]) => set.has(`${l}\t${k}`)) : ck;
     const what = grp ? `グループ「${grp.name}」` : "切り口の絞り込み";
     label = label ? `${label}・${what}` : `${what}（MOCHICALL に入っている会社 ${ck.length}件）`;
+    //   uni（2026-12-15 福井さん「過去失注 A・B を足立に」）：SF・CSV から入ったリードは BALES の行に直接つながらないので、上の ck に出ない。
+    //   頼まれたときだけ、グループのリードを SF のリード ID・会社名の鍵で流れの統合リードに結びつけ、その行も足す（既定は前と同じ）
+    if (grp && src.uni === true && !(Array.isArray(src.items) && src.items.length)) {
+      const { cutsLeads } = await import("./mccuts.js");
+      const S = await snap(deps);
+      const { hit } = await flowMatch(await cutsLeads(cutsF), S.items);
+      const add = [...hit.values()].map((x) => [x.l, x.k]).filter(([l, k]) => !set.has(`${l}\t${k}`));
+      pairs = pairs.concat(add);
+      label += `・SF から入った会社を統合リードで ${add.length}件足した`;
+    }
   }
   if (st >= 1 && st <= 7) {
     const S = await snap(deps);
@@ -670,7 +699,7 @@ export function registerMcFlow(app, deps) {
     if (!bm) throw Object.assign(new Error("リスト管理の主のリストがありません。BALES から取り込んでから入れてください"), { code: 400 });
     const pick = Array.isArray(b.people) && b.people.length ? new Set(b.people.map((x) => String(x).toLowerCase())) : null;
     const people = all.filter((p) => p.ok && (!pick || pick.has(p.email)));
-    const { pairs, label } = await candidatesOf({ group: gid }, deps);
+    const { pairs, label } = await candidatesOf({ group: gid, uni: b.uni === true }, deps);
     const { groupRepo } = await import("./mccuts.js");
     const grp = await groupRepo.find(gid);
     const rows = await rowsNow(pairs);
@@ -806,7 +835,8 @@ export function registerMcFlow(app, deps) {
     const S = await snap(deps);
     const { cfg } = await loadCfg();
     const leads = await cutsLeads(g.filters);
-    res.json({ ok: true, group: { id: g.id, name: g.name }, at: S.at, ...(await flowWhyOf(leads, S.items, cfg, condOf(cfg).fn)) });
+    const r = await flowWhyOf(leads, S.items, cfg, condOf(cfg).fn);
+    res.json({ ...r, callable: r.ok, ok: true, group: { id: g.id, name: g.name }, at: S.at });   // r.ok は入る社数（返事の ok と名前がぶつかるので callable にも入れる）
   }));
   // 配る条件（だれでも読める：インターン生も自分のリストの上で「どういう会社が配られているか」を見られるように。2026-12-09 福井さん）。
   //   次に「メンバーを選んで配る」ときの条件と、いちばん新しい「メンバーを選んで配る」（取り消していないもの）の日時・件数・そのとき外した日数

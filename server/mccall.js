@@ -115,7 +115,7 @@ import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO �
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
 import { registerMcTodayMix } from "./mctodaymix.js";   // 今日の100件の配分（メンバーごとに、どのグループから何件）（2026-12-06 福井さん）
-import { calledTodaySql, SLOT_REASONS } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
+import { calledTodaySql, SLOT_REASONS, leadPassSql } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
 import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリストに入れない会社（90日以内に断られた・次にかける日が先・検討時期待ち）（2026-12-06 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
@@ -3856,8 +3856,10 @@ export function registerMcCall(app, deps) {
       ${t}.research->>'employees' AS emp_r,
       CASE WHEN ${t}.sfx IS NOT NULL AND NOT (${t}.sfx ? '_missing') THEN NULLIF(${t}.sfx->>'Status', '') END AS st_sf,
       CASE WHEN ${t}.src = 'bales' THEN (SELECT NULLIF(b.sf->'sum'->>'status', '') FROM mochica_bales_rows b
-        WHERE ${rowOfLead(t, "b")} LIMIT 1) END AS st_b`;
-  const QUEUE_OUT_COLS = queueOutColsOf("mc_call_leads");
+        WHERE ${rowOfLead(t, "b")} LIMIT 1) END AS st_b,
+      ${leadPassSql(t)} AS fpass`;   // 売れる形がはっきりしていて、アーカイブでもかける会社（2026-12-15。mcicp.js queueOut が見る）
+  //   頼みのたびに作る（mc_flow_pass ができたかどうかで、アーカイブでも出す印 fpass の式が変わるため。2026-12-15）
+  const queueOutColsNow = () => queueOutColsOf("mc_call_leads");
   // 今日、本人が同じ会社名の別の行でかけていたら出さない（「かける」と「かけるの状態」で同じ決まり。2026-12-07 福井さん「午前中かけた企業が午後かけるリストに出現」）。
   //   読めないときは外さず今までどおり出す。本人が決めた掛け直しの約束（WHY_HUMAN）は外さない
   async function calledSameCoOf(u) {
@@ -3880,7 +3882,7 @@ export function registerMcCall(app, deps) {
     if (!tid) return out;
     const HOLD = whenHoldSql("mc_call_leads"), dayStart = jstDayStart(new Date());
     const rows = (await P().query(`SELECT id, company, phone, sf_lead_id, src, src_key, next_at, next_why, last_at, locked_by, locked_at,
-        jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${QUEUE_OUT_COLS},
+        jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${queueOutColsNow()},
         (${HOLD}) AS f_when, (${mcSkippedSql("mc_call_leads.id", "$2")}) AS f_skip, (NOT (TRUE${queueShownSql("mc_call_leads")})) AS f_hide
       FROM mc_call_leads WHERE list_id = $1 AND assigned_to = $2 AND today_day = $3 AND NOT done AND dup_of IS NULL`, [tid, email, day])).rows;
     const same = await calledSameCoOf(email);
@@ -3988,7 +3990,7 @@ export function registerMcCall(app, deps) {
     //   today_ord は今日の分の並び（今日の分に入っている会社だけ。前の日の並びは使わない）
     const cols = `id, list_id, company, person, hot, attempts, next_at, next_why, last_outcome, cross_from, miss_streak, hearing, gate, phone, info, sf_lead_id, apo_p, apo_why, src, src_key, mql, (research_at IS NOT NULL) AS researched, revived_at, revive_why,
       ${tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? `CASE WHEN today_day = '${tm.day}' THEN today_ord END AS today_ord,` : ""}
-      ${QUEUE_OUT_COLS}`;
+      ${queueOutColsNow()}`;
     // 企業調査が終わった会社を先に出す（架電者が調べなくてよいように）。
     //   調べ終わった会社が足りないときは、まだの会社も後ろに足して出す（「調査中」と出すだけで、かけてよい）。
     //   以前は調べ終わるまで出さなかったので、8人が同時にかけると調べが追いつかず「かける」が空になって待つことがあった（2026-11-23）
@@ -4154,7 +4156,7 @@ export function registerMcCall(app, deps) {
       // 今かけられる会社：queue と同じ条件の候補から、アプローチ禁止と BALES の所有者がほかの人の会社を外した数（多すぎるときは3,000件で止める）
       //   「かける」と同じ外し方（アポ禁・BALES の所有者・今日同じ会社名をかけた・従業員99名以下／SF アーカイブ）まで当てて数える（2026-12-07）
       const cand = use.length ? (await P().query(`SELECT id, company, phone, sf_lead_id, src, src_key, next_at, next_why, (research_at IS NULL) AS unr,
-          jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${QUEUE_OUT_COLS}
+          jsonb_build_object('phones', info->'phones', 'contacts', info->'contacts') AS info, ${queueOutColsNow()}
         FROM mc_call_leads WHERE ${queueBaseSql(tm)} LIMIT 3000`, [use, p.email])).rows : [];
       const useOwn = !!ownIdx && (!!owner || !admins.has(p.email));
       const sameCo = use.length ? await calledSameCoOf(p.email) : () => false;
