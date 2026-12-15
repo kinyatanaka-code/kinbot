@@ -7,7 +7,7 @@ import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
-import { allocCheck, restoreConnect, restoreConnectOnce } from "./mcalloccheck.js";
+import { allocCheck, restoreConnect, restoreConnectOnce, gateSweep, gateUndo } from "./mcalloccheck.js";
 import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
 
 const P = () => dbPool();
@@ -87,7 +87,10 @@ export const SHOBO_TOOLS = [
       confirm: { type: "boolean", description: "restoreConnect で本当に戻す／roleDeal で本当に配り直す" },
       roleDeal: { type: "boolean", description: "役割で配り直す（足立＝過去失注・小賀坂＝担当者名なし・重永＝アポ確率の上から片寄らず・ほか＝均等・約500件）。既定は下見。confirm=true で実行（担当の付け替え。前の担当は控えて undo で戻せる）" },
       roleMode: { type: "string", description: "roleDeal と一緒に。top＝重永さんの分だけ、ソース×過去失注を母集団の割合に近づけ、その中でアポ確率の高い会社に入れ替える（ほかの人は触らない）" },
-      roleUndo: { type: "string", description: "役割の配り直しを戻す：実行のときに返った runId" } } } },
+      roleUndo: { type: "string", description: "役割の配り直しを戻す：実行のときに返った runId" },
+      gate: { type: "boolean", description: "関所（2026-12-15）：いま持ちに混ざっている条件外の会社を、関所と同じ判定で数える下見（人ごと・理由ごと・外さない会社＝keep）。confirm=true と expect（下見の n）で外す（19:30〜翌9:00 だけ。元の担当は控える）" },
+      gateUndo: { type: "boolean", description: "関所で外した会社（没収の控え）を元の担当へ戻す。既定は下見・confirm=true で戻す" },
+      expect: { type: "number", description: "gate を確定するときの下見の件数（n）" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
 ];
@@ -278,6 +281,8 @@ export async function shoboMcpCall(name, args, req) {
   if (name === "mochicall_alloc_check") {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
     if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
+    if (a.gateUndo) return safe(await gateUndo({ confirm: a.confirm === true }));
+    if (a.gate) return safe(await gateSweep({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || "") }));
     if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
       return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }
     if (a.restoreConnect) return safe(await restoreConnect({ confirm: a.confirm === true }));

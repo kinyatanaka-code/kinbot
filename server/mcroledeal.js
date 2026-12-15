@@ -279,7 +279,7 @@ export async function roleDealRun({ by = "", opt = {} } = {}) {
   for (let i = 0; i < r.plan.length; i++) { const t = TO[i] || ""; if (!per.has(t)) per.set(t, []); per.get(t).push({ l: L[i], k: K[i] }); }
   let moved = 0;
   for (const [to, items] of per) {
-    if (to) { const p = roster.find((x) => x.owner === to); const res = await mcBalesHandoff(items, to, { email: p ? p.email : "", by: `役割の配り直し ${by}`, cap: false }); moved += res.n; }
+    if (to) { const p = roster.find((x) => x.owner === to); const res = await mcBalesHandoff(items, to, { email: p ? p.email : "", stage: "role-deal", by: `役割の配り直し ${by}`, cap: false }); moved += res.n; }
     else {
       const u = await P().query(`UPDATE mochica_bales_rows r SET assign_name = '${BALES_NONE}', assign_email = NULL FROM unnest($1::text[], $2::text[]) AS x(l, k) WHERE r.list_key = x.l AND r.row_key = x.k`,
         [items.map((x) => x.l), items.map((x) => x.k)]);

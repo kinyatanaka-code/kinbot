@@ -364,7 +364,7 @@ export function registerMcBulkFix(app, d) {
                 after.owner = { assigned_to: null, name: BALES_NONE };
               } else {
                 // 上限は下見で数えてあるので、ここでは数え直さない（リスト管理と MOCHICALL の担当がずれないように）
-                if (items.length) await mcBalesHandoff(items, c.val.bales || c.val.name, { email: c.val.v, by: u, cap: false });
+                if (items.length) await mcBalesHandoff(items, c.val.bales || c.val.name, { email: c.val.v, by: u, cap: false, stage: "bulkfix" });
                 await P().query(`UPDATE mc_call_leads SET assigned_to=$2, locked_by=NULL, locked_at=NULL WHERE id=$1`, [lead.id, c.val.v]);
                 after.owner = { assigned_to: c.val.v, name: c.val.bales || c.val.name };
               }

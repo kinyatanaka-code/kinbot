@@ -3,6 +3,15 @@
 //   左：リストのカード（名前・件数・取り込んだ日時・取り込み中の進み具合）／右：選んだリストの会社の表（検索・絞り込み・CSV）
 // 「見張り（架電の記録）」のカードは一旦出さない（2026-11-23 田中さん「一旦非表示で」）。取り込み自体は止めていない。また出すときは true に
 const SHOW_FEEDS = false;
+// 関所で弾いた会社の知らせ（2026-12-15 福井さん「絶対に混ざらない仕組み」）。サーバーが条件外の会社を担当にせず refused で返すので、
+//   何社が・なぜ入らなかったかと、どうすればよいかを出す。弾いた会社が無ければ空
+const gateMsg = (r) => {
+  const rf = Array.isArray(r && r.refused) ? r.refused : []; if (!rf.length) return "";
+  const per = new Map(); for (const x of rf) per.set(x.text || x.why, (per.get(x.text || x.why) || 0) + 1);
+  const eg = rf.slice(0, 5).map((x) => `・${x.co || "（会社名なし）"}：${x.text || x.why}${x.drop ? `（${x.drop}）` : ""}`).join("\n");
+  return [`条件外のため追加できません：${rf.length.toLocaleString()}社`, [...per].map(([w, n]) => `${w} ${n.toLocaleString()}社`).join("・"), eg,
+    rf.length > 5 ? `ほか ${(rf.length - 5).toLocaleString()}社` : "", "（かけるリストの条件に合う会社だけが入ります。条件はリスト管理の「条件を直す」で確かめられます）"].filter(Boolean).join("\n");
+};
 const ASG_ICO = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><circle cx="5" cy="5" r="2.4" fill="currentColor"/><circle cx="11.5" cy="5.5" r="2" fill="currentColor" opacity=".7"/><path d="M1.2 13c.4-2.4 2-3.8 3.8-3.8s3.4 1.4 3.8 3.8z" fill="currentColor"/><path d="M8.6 13c.3-1.8 1.4-3 2.9-3s2.6 1.2 2.9 3z" fill="currentColor" opacity=".7"/></svg>';
 // リストアポ率の小さな表示（アポ ÷ 架電したリード）（2026-11-23 田中さん「それぞれのリストのアポ率も」→「リストアポ率に名前変えて」）
 const apoTxt = (apo, called) => { apo = Number(apo || 0); called = Number(called || 0); return `<span class="bl-apo" title="アポ（最終架電結果がアポ獲得）${apo.toLocaleString()}件 ÷ 架電したリード ${called.toLocaleString()}件">リストアポ率 <b>${called ? (apo / called * 100).toFixed(1) : "0.0"}%</b><small>${apo.toLocaleString()}/${called.toLocaleString()}</small></span>`; };
@@ -967,9 +976,13 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
         const r = await api("/api/mochica/bales/handoff", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ member: nm, email, items }) });
         // 手持ちの上限は 2026-12-10 になくした（サーバーは全部足す）。古いサーバーが over を返したときだけ知らせる
         const ov = Number(r.over || 0), cap = Number(r.cap || 300), miss = n - Number(r.n || 0) - ov;
+        const gm = gateMsg(r);
+        if (gm && !Number(r.n || 0)) { alert(gm); btn.disabled = false; btn.textContent = "追加する"; return; }
         if (ov && !Number(r.n || 0)) { alert(`${nm} の手持ちは ${Number(r.hold || 0).toLocaleString()}件で、上限 ${cap}件に届いているため追加できませんでした。\n先に手持ちを減らすか、ほかの人に追加してください。`); btn.disabled = false; btn.textContent = "追加する"; return; }
         closeSheet(); selRows.clear();
-        alert(`${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\nかけるリストにも ${r.today}件を足しました。` : "\nかけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${ov ? `\n手持ちの上限 ${cap}件に届くため、${ov.toLocaleString()}社は追加しませんでした（見込みアポの高い順に、空きの分だけ足しています）。` : ""}${miss > 0 ? `\n${miss.toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
+        alert(`${gm ? `${gm}
+
+` : ""}${nm} のかけるリストに ${Number(r.n || 0).toLocaleString()}社を追加しました。${r.today ? `\nかけるリストにも ${r.today}件を足しました。` : "\nかけるリストには、次に作るとき（明日、または作り直しの印を押したとき）から入ります。"}${ov ? `\n手持ちの上限 ${cap}件に届くため、${ov.toLocaleString()}社は追加しませんでした（見込みアポの高い順に、空きの分だけ足しています）。` : ""}${miss > 0 ? `\n${miss.toLocaleString()}社は、いまの取り込みに無かったので追加できませんでした。` : ""}`);
         detail(); }
       catch (er) { alert("追加できませんでした：" + er.message); btn.disabled = false; btn.textContent = "追加する"; }
     });
@@ -1573,7 +1586,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
         const listId = Number((sh.querySelector("[data-al]") || {}).value || 0); let mc = { added: 0, moved: 0, banned: 0, dup: 0 };
         if (listId) for (const [email, ks] of Object.entries(r.plan || {})) { const x = await api("/api/mccall/from-bales-assign", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ listKey: l.list_key, rowKeys: ks, listId, members: [email] }) }); for (const k of Object.keys(mc)) mc[k] += x[k] || 0; }
         closeSheet(); selRows.clear();
-        alert(`割り振りました：${r.per.map((p) => `${p.name} ${p.n}件`).join("・")}${listId ? `\nMOCHICALL：新しく入れた ${mc.added}件・付け替え ${mc.moved}件${mc.banned ? `・アプローチ禁止で入れなかった ${mc.banned}件` : ""}${mc.dup ? `・ほかと重なって入れなかった ${mc.dup}件` : ""}` : ""}`);
+        alert(`${gateMsg(r) ? `${gateMsg(r)}
+
+` : ""}割り振りました：${r.per.map((p) => `${p.name} ${p.n}件`).join("・")}${listId ? `\nMOCHICALL：新しく入れた ${mc.added}件・付け替え ${mc.moved}件${mc.banned ? `・アプローチ禁止で入れなかった ${mc.banned}件` : ""}${mc.dup ? `・ほかと重なって入れなかった ${mc.dup}件` : ""}` : ""}`);
         detail();
       } catch (er) { alert(`割り振れませんでした：${er.message}`); btn.disabled = false; btn.textContent = "割り振る"; }
     });

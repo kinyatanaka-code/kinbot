@@ -27,7 +27,8 @@ import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDra
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
-import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql } from "./db.js";
+import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql, mcGateRows, mcGateNote } from "./db.js";
+import { gateOff as mcGateOff } from "./mccallable.js";   // 関所（2026-12-15 福井さん「絶対に混ざらない」）
 import { teamKey, teamOf, teamLabel, teamShow, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom, docTeamCc } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
 import { custData, custId15 } from "./mccust.js";   // 顧客リストを CS のかけ先に入れる（2026-12-01）
 import { registerMcTodayAll, shiftReceivers } from "./mctodayall.js";   // インターン生全員の今日の分をまとめて作る（2026-12-10）
@@ -1073,6 +1074,37 @@ export async function withBans(filters, listIds) {
 }
 
 let _whenBg = null, _whenBgAt = 0;
+// 「かける」の受け口の関所（2026-12-15）。かけてはいけないリードの id の Set を返す。
+//   BALES から入ったリードは src_key の行を mcGateRows で見る（リスト管理・今日の分・担当を渡すときと同じ判定）。
+//   リスト管理の行につながらないリード（SF・CSV のリスト・古い鍵）は判定できないので出さない（nolink）。
+//   出すもの（keep）：顧客リスト（CS）・人が約束した掛け直し・ナーチャリング（コネクト情報・ジャッジ・営業フォロー・資料送付）。
+//   読めなかったときは全部止める（確かめられない会社にはかけない側。アプローチ禁止の名簿と同じ）
+export async function queueGate(rows, u, { note = true } = {}) {
+  const bad = new Set(); if (mcGateOff() || !rows.length) return bad;
+  const keepOn = process.env.MC_GATE_KEEP_OFF !== "1";
+  const tgt = rows.filter((r) => r.src !== "cust"), pk = new Map();
+  for (const r of tgt) { const sk = String(r.src_key || ""), i = sk.indexOf("|"); if (r.src === "bales" && i > 0) pk.set(r.id, { l: sk.slice(0, i), k: sk.slice(i + 1) }); }
+  const g = pk.size ? await mcGateRows([...pk.values()], { stage: "queue", member: u, log: false }) : { ok: [], ng: [] };
+  const okSet = new Set(g.ok.map((x) => `${x.l}	${x.k}`)), ngBy = new Map(g.ng.map((x) => [`${x.l}	${x.k}`, x]));
+  //   ナーチャリングの行（出す例外）を、弾いた行の中から探す
+  const ngp = g.ng.filter((x) => x.why !== "none");
+  const nur = keepOn && ngp.length ? new Set((await P().query(`SELECT r.list_key, r.row_key FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+      JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON r.list_key = x.lk AND r.row_key = x.rk WHERE ${mcNurtureSql("r.")}`, [ngp.map((x) => x.l), ngp.map((x) => x.k)])
+    .catch((e) => { console.warn("[mccall] 関所：ナーチャリングの行を読めませんでした（例外にせず止めます）", e.message); return { rows: [] }; })).rows.map((x) => `${x.list_key}	${x.row_key}`)) : new Set();
+  const ng = [], keep = [];
+  for (const r of tgt) {
+    const p = pk.get(r.id), id = p ? `${p.l}	${p.k}` : "";
+    if (p && okSet.has(id)) continue;
+    const x = p ? ngBy.get(id) || { l: p.l, k: p.k, why: "none" } : { l: "", k: String(r.id), why: "nolink" };
+    const one = { l: x.l, k: x.k, co: r.company || "", why: x.why, drop: x.drop || "" };
+    if (keepOn && (r.next_why === WHY_HUMAN || (p && nur.has(id)))) { keep.push({ ...one, why: `keep:${x.why}` }); continue; }
+    bad.add(r.id); ng.push(one);
+  }
+  if (note) mcGateNote([...ng, ...keep], { stage: "queue", member: u, rows: false }).catch(() => {});
+  bad.ng = ng; bad.keep = keep;   // 数えるだけの呼び出し（alloc_check）が理由ごとに数えられるように
+  return bad;
+}
+
 export function registerMcCall(app, deps) {
   const { isAdmin, sfActor, mochicaSet } = deps;
   startPlayPumps();
@@ -3414,7 +3446,20 @@ export function registerMcCall(app, deps) {
     const ck = `${day}|${bm.listKey}|${owner}|${tid}|${t.made_at ? new Date(t.made_at).getTime() : ""}`, prev = _todaySync.get(u);
     if (prev && prev.ck === ck && Date.now() - prev.at < 10 * 60 * 1000) return prev.res;
     //   主のリストの分（keys）と、人に足したリストの分（ext＝[[list_key, row_key]]・2026-11-25）を同じ形（[list_key, row_key]）にそろえて入れる
-    const pairs = [...(t.keys || []).map((k) => [bm.listKey, k]), ...(Array.isArray(t.ext) ? t.ext : []).map((x) => [String(x[0]), String(x[1])])];
+    const pairs0 = [...(t.keys || []).map((k) => [bm.listKey, k]), ...(Array.isArray(t.ext) ? t.ext : []).map((x) => [String(x[0]), String(x[1])])];
+    //   受け口の関所（2026-12-15）：今日の分は保存のときに関所を通しているが、前に作った分・そのあと条件外になった会社もここで止める（MOCHICALL に移さない）
+    const gk = pairs0.length && !mcGateOff() ? await mcGateRows(pairs0.map(([l, k]) => ({ l, k })), { stage: "sync", member: owner, log: "tally" }) : null;
+    const gBad = new Set(gk ? gk.ng.map((x) => `${x.l}	${x.k}`) : []);
+    //   今日もうかけた会社は外さない（「かける」にはもう出ないが、外すと今日かけた数・かけ先分析の数が消えるため。今日の分の保存と同じ決まり）
+    if (gBad.size) {
+      const ngk = gk.ng.map((x) => `${x.l}|${x.k}`);
+      const done = await P().query(`SELECT src_key AS sk FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[]) AND last_at >= $2
+          UNION SELECT r.list_key || '|' || r.row_key FROM mochica_bales_rows r JOIN unnest($3::text[], $4::text[]) AS x(lk, rk) ON r.list_key = x.lk AND r.row_key = x.rk
+          WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $5`, [ngk, jstDayStart(), gk.ng.map((x) => x.l), gk.ng.map((x) => x.k), day])
+        .catch((e) => { console.warn("[mccall] 関所：今日かけた会社を読めませんでした（条件外は移しません）", e.message); return { rows: [] }; });
+      for (const r of done.rows) { const i = String(r.sk).indexOf("|"); gBad.delete(`${String(r.sk).slice(0, i)}\t${String(r.sk).slice(i + 1)}`); }
+    }
+    const pairs = pairs0.filter(([l, k]) => !gBad.has(`${l}	${k}`));
     const sks = pairs.map(([l, k]) => `${l}|${k}`);
     // 今日の分が0件で作られたときは、今日かけるリストの出し方をやめて今までの出し方（担当のリストすべて）に戻す（2026-11-25 福井さん「今かける企業はありません」で架電が止まった）。
     //   0件のまま今日かけるリストの出し方を続けると「かける」が空になり、インターンが1社もかけられず止まる。
@@ -4079,7 +4124,12 @@ export function registerMcCall(app, deps) {
     //   会社名は companyKey（株式会社・空白・全角半角をならす）で比べる。本人が決めた掛け直しの約束（WHY_HUMAN）は、約束の時刻にかけるので外さない。
     //   読むのは今日の自分の記録だけ（SF・AI は呼ばない）。読めないときは外さず今までどおり出す（「かける」を止めないため）
     const calledSameCo = await calledSameCoOf(u);
-    const cand = cand0.filter((r) => !calledSameCo(r) && !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
+    //   関所（2026-12-15 福井さん「絶対に混ざらない。各メンバーの受け口でも」）：「かける」に出す前に、かけるリストの条件（流れの判定・アポ・お断り・アーカイブ）を
+    //   リスト管理と同じ1か所（db.js mcGateRows）で見る。今日の分の外の掛け直し・リストを選んだとき・今日の分が0件で「担当のリストすべて」に戻ったときも同じ。
+    //   キャリミキ・顧客リスト（CS）は別の商材なので見ない。人が約束した掛け直し・ナーチャリング（コネクト情報など）は 12/8 の決め
+    //   「コネクト情報を獲得したリードは入れ替えで外さない」があるので出す（件数は keep として残す。MC_GATE_KEEP_OFF=1 で止める＝福井さんの判断待ち）
+    const gateBad = await queueGate(cand0.filter((r) => prod.get(r.list_id) !== "careermixer"), u);
+    const cand = cand0.filter((r) => !gateBad.has(r.id) && !calledSameCo(r) && !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
       && !queueOut(r, { careermixer: prod.get(r.list_id) === "careermixer", today: !!tm, human: WHY_HUMAN }));
     // 掛け直しの約束・時刻が来た掛け直し（tier 0・1）と調べ終わった会社を前に、まだ調べていない会社を後ろに
     //   掛け直し（tier 0・1）より後ろは、アポ確率の高い順（rankQueue の中で並べる。2026-11-27 オーナー「優先度を外し、並びはアポ確率で」）

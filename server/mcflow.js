@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { RECENT_DAYS, flowPassReady } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
+import { RECENT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -218,6 +218,7 @@ export function flowRun(why = "", deps = {}) {
       await c.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms, v) VALUES (1, now(), $1, $2, $3) ON CONFLICT (id) DO UPDATE SET made_at = EXCLUDED.made_at, n = EXCLUDED.n, ms = EXCLUDED.ms, v = EXCLUDED.v`, [total, Date.now() - t0, FLOW_V]);
       await c.query("COMMIT");
     } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+    setFlowJudged(true);   // 数え終わった＝関所を厳しくしてよい（判定の無い行は通さない。2026-12-15）
     _snap = { at: Date.now(), items: keep, total, cfgErr: cond.err };
     console.log(`[mc-flow] 流れを数えました：${total}件（統合リード ${keep.length}件・${Date.now() - t0}ms・${why || "画面から"}）`);
     return _snap;
@@ -652,8 +653,8 @@ export function registerMcFlow(app, deps) {
     const byTo = new Map(); for (const x of items) { const a = byTo.get(x.to) || { email: x.email, items: [] }; a.items.push(x); byTo.set(x.to, a); }
     const per = [], notified = {};
     for (const [to, a] of byTo) {
-      const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req), cap: false });   // 配る前に1人300件で割っているので、ここでは数え直さない
-      per.push({ to, email: a.email, n: r.n, today: r.today });
+      const r = await mcBalesHandoff(a.items.map((x) => ({ l: x.l, k: x.k })), to, { email: a.email, by: me(req), cap: false, stage: "flow-assign" });   // 関所で弾いた会社は refused（2026-12-15）   // 配る前に1人300件で割っているので、ここでは数え直さない
+      per.push({ to, email: a.email, n: r.n, today: r.today, refused: (r.refused || []).length });
     }
     mcOwnerIndexReset(); peekForget(); import("./mccuts.js").then((m) => m.cutGroupsReset()).catch(() => {});
     //   メンバーを選んで配ったときは、その人たちの今日の分を作り直す（今日かけるリストも均等にする。もうかけた会社は残す。まだ作っていない人は開いたときに作られる）
@@ -788,8 +789,9 @@ export function registerMcFlow(app, deps) {
     const items = [...pl.plan.filter((x) => x.owned), ...gv.filter(same)];
     const byTo = new Map();
     for (const x of items) { const a = byTo.get(x.member) || { email: x.email, own: 0, give: [] }; if (x.owned) a.own++; else a.give.push({ l: x.l, k: x.k }); byTo.set(x.member, a); }
-    for (const [to, a] of byTo) if (a.give.length) await mcBalesHandoff(a.give, to, { email: a.email, by: me(req), cap: false });   // すべて配る（300件の空きは見ない）
-    const per = [...byTo].map(([to, a]) => ({ member: to, email: a.email, own: a.own, give: a.give.length }));
+    const refusedBy = {};   // 関所で弾いた会社の数（人ごと。2026-12-15）
+    for (const [to, a] of byTo) if (a.give.length) { const h = await mcBalesHandoff(a.give, to, { email: a.email, by: me(req), cap: false, stage: "group-push" }); if ((h.refused || []).length) refusedBy[to] = h.refused.length; }   // すべて配る（300件の空きは見ない）
+    const per = [...byTo].map(([to, a]) => ({ member: to, email: a.email, own: a.own, give: a.give.length, refused: refusedBy[to] || 0 }));
     //   同じグループで止めていない分は止める（入れ直し）。その人たちの今日の分も作り直す
     const prevMem = new Set();
     for (const p of (await mcGrpPushList().catch(() => [])).filter((x) => x.group_id === pl.gid && !x.stop_at)) {

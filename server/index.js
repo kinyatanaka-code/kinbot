@@ -32626,15 +32626,19 @@ app.post("/api/mochica/bales/lists/:key/assign-plan", async (req, res) => {
     if (!people.length || !keys.length) return res.status(400).json({ error: "リードと割り振る人を選んでください" });
     const rows = await mcBalesHotOrder(key, keys);
     const items = rows.map((r, i) => { const p = people[i % people.length]; return { k: r.row_key, email: p.email || `name:${p.name}`, name: p.name }; });
-    await mcBalesAssignSet(key, items);
-    const plan = {}; for (const it of items) if (!it.email.startsWith("name:")) (plan[it.email] ||= []).push(it.k);
-    res.json({ ok: true, n: items.length, per: people.map((p) => ({ name: p.name, email: p.email, n: items.filter((x) => x.name === p.name).length })), plan });
+    const nSet = await mcBalesAssignSet(key, items);
+    //   関所（2026-12-15）：条件外の会社は担当にしない。弾いた会社と理由を返し、画面に「条件外のため追加できません：理由」と出す
+    const { refused = [], why: refusedWhy = {} } = (await import("./db.js")).mcBalesAssignSetLast();
+    const bad = new Set(refused.map((x) => x.k)), given = items.filter((x) => !bad.has(x.k));
+    const plan = {}; for (const it of given) if (!it.email.startsWith("name:")) (plan[it.email] ||= []).push(it.k);
+    res.json({ ok: true, n: nSet, refused, refusedWhy, per: people.map((p) => ({ name: p.name, email: p.email, n: given.filter((x) => x.name === p.name).length })), plan });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post("/api/mochica/bales/lists/:key/assign-local", async (req, res) => {
   try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
     const items = (Array.isArray(req.body && req.body.items) ? req.body.items : []).slice(0, 5000).map((x) => ({ k: String(x.k || "").slice(0, 120), email: String(x.who || x.email || "").toLowerCase().slice(0, 200), name: String(x.name || "").slice(0, 80) })).filter((x) => x.k && x.email);
-    res.json({ ok: true, n: await mcBalesAssignSet(String(req.params.key), items) }); }
+    const n = await mcBalesAssignSet(String(req.params.key), items);
+    res.json({ ok: true, n, ...(await import("./db.js")).mcBalesAssignSetLast() }); }   // refused＝関所で弾いた会社と理由（2026-12-15）
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 // その人のかけるリストに会社を追加する（2026-11-25 福井さん「個人が持っているリストに特定の企業・リードを追加できるイメージ」）：一覧・追加・外す
@@ -37939,7 +37943,8 @@ app.get("/api/gmail/actions", async (req, res) => {
 // このコードがどのビルドかを示す印。ログと画面の両方で確認できる。
 // 新機能を足したらここを更新する。
 const START_TIME = new Date().toISOString();
-const BUILD_TAG = "2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
+const BUILD_TAG = "2026-12-15hires MOCHICALL：かけるリストの採用人数を画面と同じ出どころすべてで見る（夜の調べ・SF・Web 調べで1〜2名と分かる会社が「分からない」で通っていた）＋かけるリストの関所（かけてよい会社の判定を1か所に。担当を渡す・今日の分・リードへ移す・「かける」の次の1件で条件外を止める）／2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
+  "MOCHICALL：かけるリストの採用人数（採用目標が少ない）を、画面の採用人数と同じ出どころすべてで見る（2026-12-15 福井さん「小賀坂さんのかけるリストに採用人数1〜2名が混じっていた」）。流れの判定は企業調査・マイナビ・BALES の列の最初の1つしか見ず、夜の従業員数と採用人数の調べ（mc_size）・SF の採用人数・Web 調べで少ないと分かっている会社を「分からない」で通していた。架電で聞いた数があればそれ、無ければいちばん小さい数で見る（server/mcicp.js hiresRead・FLOW_V 7）。あわせて、かけるリストの関所（db.js mcGateRows・mcGiveRows・mcTodaySave）を出し、流れが条件外とした会社は今日の分・担当・「かける」に入らない。試験 dev/mchires_test.mjs・dev/mcgate_test.mjs",
   "MOCHICALL：ダッシュボードのインサイドの人別の表に「SFを埋めた」（MOCHICALL の記録で SF のリードの項目を埋めた・直した数＝mc_sf_fills・小さい字は会社の数）と「断りから切り返し」（担当者と話せた通話の文字起こしを日程打診と同じ1回の AI 判定で読み、相手が断ったあと架電者が引き下がらずに言葉を返して会話が続いた数・小さい字は断られた数に対する割合）を足した（2026-12-15 福井さん）。AI を呼ぶ回数は増やしていない。SCHED_V は上げず、12/15 以降に判定した通話から数える。GET /api/mcdash/callana の byPerson に sfFill・sfLeads・rRebut・rRefCall・rRebJudged。試験 dev/mccallana_sffill_test.mjs",
   "MOCHICALL：かけるリストの条件を会社ごとにそろえた（2026-12-15 福井さん「足立のかけるリストがかける条件に満たさないものが多い」）。流れの判定は1行ずつで、BALES の主の行がお断り・最近かけた・アーカイブ・必須の証拠などで外れても、同じ会社の ASUMO・CSV の行は印が無いので通り、今日の分・メンバー別のかけるリストに入っていた（会社ごとの架けるリスト1,493社に対し、メンバーの今日の分は合計約2,600件）。流れの数え直しで、代表の行が条件外の会社は別の行も条件外にする（server/mcicp.js companyCap・FLOW_V 6）。電話番号とリード元の理由は行ごとに違うので当てはめない。会社は会社名の鍵で結び、電話だけで結ぶのは会社名が無い行だけ。GET /api/mccall/must の人ごとに flowOut（条件外の行）・flowNone（まだ判定していない行）を足した。試験 dev/mcflowcomp_test.mjs",
   "MOCHICALL：同じ会社の別のリード（電話が違って重複の印が付いていないもの）で断られた・最近かけた会社を、今日の分・配り直しに入れない（2026-12-15 福井さん「熊平製作所が小賀坂で直近断られたのに割り振られていた・企業名で2件ヒット」）。mctodayout.js が架電記録を会社名ごとにまとめて読む。30日以内の断りは売れる形（pass）でも外す",

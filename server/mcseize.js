@@ -17,7 +17,8 @@ import { writeAudit } from "./mcaudit.js";
 //   small（2026-12-15 福井さん「従業員数100名以下を全件、小賀坂から抜いて」）：従業員数が 99名以下と読めた会社を、追いかけ・ナーチャリングでも抜く
 //     （残すのはアポを取った会社だけ。従業員数が分からないだけの会社は抜かない）。戻すのも同じ「戻す」
 const flag = (v) => v === true || v === 1 || v === "1";
-const who = (x = {}) => ({ name: String(x.member || "").trim().slice(0, 200), all: flag(x.all), wide: flag(x.wide), must: flag(x.must), small: flag(x.small) });
+//   gate（2026-12-15 福井さん「絶対に混ざらない」）：関所（db.js mcGateRows）と同じ判定で、かけてはいけない会社だけ抜く。残す会社は must と同じ
+const who = (x = {}) => ({ name: String(x.member || "").trim().slice(0, 200), all: flag(x.all), wide: flag(x.wide), must: flag(x.must), small: flag(x.small), gate: flag(x.gate) });
 
 export function registerMcSeize(app, { guard, adminOnly, isAdmin, me }) {
   // メンバー別のカードの数（全員分を1回で。リスト管理の控えに入れ、割り振り・取り込み・没収のあとは数え直す）
@@ -60,8 +61,8 @@ export function registerMcSeize(app, { guard, adminOnly, isAdmin, me }) {
     if (n) balesMemoClear();   // メンバー別・人の画面の件数を数え直させる
     // 監査ログ：だれが・いつ・何件（送った内容は監査の middleware も残すが、件数は結果を見ないと分からないのでここで残す）
     writeAudit({ actor: req.impersonatorFrom || me(req), asUser: me(req), source: "web", method: "POST", path: req.path,
-      action: undo ? "没収した会社を元の担当に戻した（結果）" : w.small ? "従業員99名以下の会社を抜いた（結果）" : w.must ? "必須の証拠がそろわない会社を抜いた（結果）" : w.wide ?"ナーチャリング・追いかけ以外の会社を抜いた（結果）" : "残りの架け先でない会社を没収した（結果）", target: w.all ? "全員" : w.name,
-      params: { member: w.name || null, all: w.all, wide: w.wide, must: w.must, small: w.small, expect, n, people: (r.people || []).map((x) => ({ name: x.name, n: undo ? x.n : x.released })) }, status: 200, ok: true });
+      action: undo ? "没収した会社を元の担当に戻した（結果）" : w.gate ? "関所の条件外の会社を抜いた（結果）" : w.small ? "従業員99名以下の会社を抜いた（結果）" : w.must ? "必須の証拠がそろわない会社を抜いた（結果）" : w.wide ?"ナーチャリング・追いかけ以外の会社を抜いた（結果）" : "残りの架け先でない会社を没収した（結果）", target: w.all ? "全員" : w.name,
+      params: { member: w.name || null, all: w.all, wide: w.wide, must: w.must, small: w.small, gate: w.gate, expect, n, people: (r.people || []).map((x) => ({ name: x.name, n: undo ? x.n : x.released })) }, status: 200, ok: true });
     console.log(`[mcseize] ${undo ? "没収を戻しました" : w.small ? "従業員99名以下の会社を抜きました" : w.must ? "必須の証拠がそろわない会社を抜きました" : w.wide ?"ナーチャリング・追いかけ以外を抜きました" : "没収しました"}：${w.all ? "全員" : w.name} ${n}件 by ${me(req)}`);
     res.json({ ok: true, ...r });
   }));

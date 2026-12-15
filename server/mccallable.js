@@ -25,7 +25,28 @@ export const RECENT_DAYS = 90;
 // かけるリストに入っているか（SQL）。流れがまだ判定していない行（取り込んだばかりの行）は外さない（次の数え直しで判定される。6時間ごと）。
 //   判定済みで条件外（st が kakeru より小さい）の行だけを外す。切り口の callableSql（mccuts.js）と同じ形。
 //   p＝行の表の別名（"r." など）、kakeru＝かけるリストの段の番号（db.js FLOW_KAKERU。このファイルは何も読み込まないので渡してもらう）
-export const flowInSql = (p, kakeru) => `NOT EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = ${p}list_key AND fx.row_key = ${p}row_key AND fx.st < ${Number(kakeru)})`;
+//   2026-12-15 福井さん「絶対に混ざらない仕組み」：判定の無い行も通さない（関所。gateStrict）。
+//   前は「判定前は外さない」だったので、取り込んだばかりの会社・手で作ったリード・数え直しの間に入った会社が、条件を見られないまま
+//   持ち・今日の分に入っていた。いまは流れが「かけるリストに入る（st が kakeru 以上）」と判定した行だけを通す。
+//   ただし流れを一度も数えていない DB（立ち上げたばかり・試験）では、全部が止まらないように前の式のまま（数えたと分かったら厳しくする）。
+//   止めるスイッチ：MC_GATE_OFF=1 で前の式（判定前は通す）に戻す
+export const flowInSql = (p, kakeru) => (gateStrict()
+  ? `EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = ${p}list_key AND fx.row_key = ${p}row_key AND fx.st >= ${Number(kakeru)})`
+  : `NOT EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = ${p}list_key AND fx.row_key = ${p}row_key AND fx.st < ${Number(kakeru)})`);
+// 流れを一度でも数えた DB か（db.js ensureMcFlowRows が mc_flow_meta を見て、mcflow.js flowRun が数え終わったときに立てる）
+let _flowJudged = false;
+export const setFlowJudged = (v) => { _flowJudged = !!v; };
+export const gateOff = () => process.env.MC_GATE_OFF === "1";
+export const gateStrict = () => _flowJudged && !gateOff();
+// 関所（server/mcgate.js・db.js mcGateRows）で受け取らなかった理由。画面には「条件外のため追加できません：理由」と出す
+export const GATE_WHY = {
+  none: "リスト管理に行が見つからない",
+  hidden: "重複・NG・取り込み中で見えない行",
+  unjudged: "かけるリストの判定がまだ（取り込んだばかり。次の数え直しのあとで入れられます）",
+  flow: "かけるリストの条件外",
+  dead: "アポ獲得・お断り・SF のアーカイブ／リサイクル",
+  nolink: "MOCHICALL のリードがリスト管理の行とつながらない",
+};
 // 流れが「お断り・アーカイブ／リサイクルの印はあるが、売れる形がはっきりしているので架けるリストに入れた」と判定した行か（2026-12-15 福井さん。mcicp.js strongOk）。
 //   印は mc_flow_pass（db.js ensureMcFlowRows が作る）。表を作れたと分かるまでは「偽」にして、表の無い DB で問い合わせが落ちないようにする
 let _passReady = false;

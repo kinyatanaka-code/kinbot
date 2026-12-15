@@ -5,7 +5,7 @@
 //   「コネクト情報を獲得したリードは入れ替えで外さない」。本番で守られているかを、ブラウザなしで（SHOBO の MCP から）数えられるようにする。
 //   画面の「かけるの状態」（/api/mccall/readiness）は1人ずつ重い数え方をするので、ここでは今日の分の表と行だけを1回ずつ読む。
 //   何も書かない。今日の分が無い人の分を作ったりもしない（mcBalesToday は呼ばない）。
-import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople, getSettings, saveSettings } from "./db.js";
+import { dbPool, BALES_PL, BALES_NONE, mcNurtureSql, mcBalesMainKey, mcBalesMainCol, mcFairPeople, getSettings, saveSettings, mcGateRows, mcGateToday, mcBalesSeize, mcBalesSeizeUndo } from "./db.js";
 import { OwnerName } from "./mcmodel_owner.js";
 import { fairOrd, strideTakeBal, balKey, canonName, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
@@ -139,7 +139,10 @@ export async function allocCheck({ redeal = true } = {}) {   // 既定で下見�
     const I = t.info || {}, ord = Array.isArray(I.order) ? I.order : [];
     const seq = ord.map((x) => { const sk = String(x).includes("|") ? String(x) : `${t.list_key}|${x}`; const r = m.get(sk); return { p: r && r.p != null ? Number(r.p) : null, pin: !!(r && r.due) }; });
     own.push({ who, rows: rows.map((r) => ({ id: `${r.l}|${r.k}`, s: r.s, pl: !!r.pl, p: r.p != null ? Number(r.p) : 0, cn: null, fix: !!(r.cx || r.due || r.keep) })) });
-    members.push({ who, made_at: t.made_at, v: I.v || null, n: rows.length, pl, cx, by, fairN: I.fair_n ?? null, refilled: I.refilled ?? null, order: orderCheck(seq) });
+    //   関所（2026-12-15）：いま今日の分に入っている会社のうち、関所の判定でかけてはいけない会社の数と理由（記録は残さない・読むだけ）
+    const gt = L.length ? await mcGateRows(L.map((l, i) => ({ l, k: K[i] })), { stage: "check", member: who, log: false }).catch((e) => ({ error: e.message, ng: [], why: {} })) : { ng: [], why: {} };
+    members.push({ who, made_at: t.made_at, v: I.v || null, n: rows.length, pl, cx, by, fairN: I.fair_n ?? null, refilled: I.refilled ?? null, order: orderCheck(seq),
+      gate: { out: gt.ng.length, why: gt.why, ...(gt.error ? { error: gt.error } : {}), gateOut: I.gate_out || 0 } });
   }
   // コネクト情報を獲得した会社が、だれの担当からも外れていないか（外した印 assign_prev が残ったまま担当が空＝はがされた）。
   //   担当（assign_name）が空でも、主のリストの BALES の所有者がいれば、その人の会社（resolveOwner と同じ順）なので「外れた」には数えない（bo）
@@ -171,7 +174,7 @@ export async function allocCheck({ redeal = true } = {}) {   // 既定で下見�
     .catch((e) => ({ rows: [{ error: e.message }] }))).rows;
   const roster = await rosterAllNow().catch(() => null);
   const plPer = members.map((x) => ({ who: x.who, n: x.n, by: { 過去失注: x.pl } }));
-  return { day, people: members.length, members,
+  return { day, people: members.length, members, gate: await mcGateToday().catch((e) => ({ error: e.message })), queueGate: await queueGateCheck(day).catch((e) => ({ error: e.message })),
     spread: { source: spreadOf(members.filter((x) => x.n >= 20)).slice(0, 15), pastLost: spreadOf(plPer.filter((x) => x.n >= 20)) },
     connect: { ...cxRows, peeledBy, neverBy, restore: await restoreConnect({ confirm: false }).catch((e) => ({ error: e.message })), restoreLog: (await getSettings().catch(() => ({}))).mcCxRestore1214c || null },
     roster: Array.isArray(roster) ? roster.map((p) => ({ name: p.name, owner: p.owner })) : null,   // 下見・戻し・名前そろえに使う名簿（全員）。見分け用
@@ -233,4 +236,43 @@ export function restoreConnectOnce() {
       await saveSettings({ mcCxRestore1214c: { at: new Date().toISOString(), target: r.target, restored: r.restored || 0, per: r.per, skip: r.skip } });
     } catch (e) { console.warn("[mcalloc] コネクト情報の会社を戻せませんでした（次に起動したときにやり直します）", e.message); }
   }, 120e3).unref?.();
+}
+
+// いま持ちに混ざっている条件外の会社（2026-12-15 福井さん「関所と同じ判定で数え、外す下見を出す」）。
+//   下見：人ごと・理由ごと・件数。外さずに残す会社（アポ・今日かけた・追いかけ・ナーチャリング＝コネクト情報など）は keep に分けて出す
+//   （12/8「コネクト情報を獲得したリードは入れ替えで外さない」とぶつかるので、外すかは福井さんが決める）。
+//   確定は架電中（9:00〜19:30）は断る（配り直しが現場の画面を変えるため）。外した会社は元の担当を控え、gateUndo で戻せる（没収の「戻す」と同じ）
+export const sweepHourOk = (d = new Date()) => { const j = new Date(d.getTime() + 9 * 3600e3); const m = j.getUTCHours() * 60 + j.getUTCMinutes(); return m >= 19 * 60 + 30 || m < 9 * 60; };
+export async function gateSweep({ confirm = false, expect = null, by = "" } = {}) {
+  const dry = await mcBalesSeize({ all: true, gate: true, dry: true });
+  const pub = { dry: true, n: dry.n, call: dry.call, gateWhy: dry.gateWhy, keep: dry.keep, keepWhy: dry.keepWhy,
+    people: (dry.people || []).map((x) => ({ name: x.name, call: x.call, out: x.n, gateWhy: x.gateWhy, keep: x.keep, keepWhy: x.keepWhy, sample: x.sample })) };
+  if (!confirm) return { ...pub, note: "下見だけ。何も動かしていません。外すのは gate=true・confirm=true・expect=下見の n（19:30〜翌9:00 だけ）。keep の会社は外しません" };
+  if (!sweepHourOk()) return { ...pub, refused: "架電中（9:00〜19:30）は外しません。19:30 以降にもう一度" };
+  const r = await mcBalesSeize({ all: true, gate: true, expect: expect == null ? dry.n : Number(expect), by: by || "alloc_check" });
+  if (r.changed) return { ...pub, changed: true, note: "下見のあとに件数が変わりました。もう一度下見してから" };
+  return { dry: false, released: r.released, people: (r.people || []).map((x) => ({ name: x.name, released: x.released })), undo: "gateUndo=true・confirm=true で、没収で外した会社をまとめて元の担当へ戻せます" };
+}
+export async function gateUndo({ confirm = false } = {}) {
+  if (!confirm) return mcBalesSeizeUndo({ all: true, dry: true });
+  return mcBalesSeizeUndo({ all: true });
+}
+
+// 「かける」の関所で、いま止まる会社の数（2026-12-15）。人ごとに、いま「かける」に出うるリード（今日の分の印・時刻の来た掛け直し）を
+//   「かける」と同じ関所（mccall.js queueGate）に通して、出る・止まる（理由ごと）・例外で出す（keep：人の約束・ナーチャリング）を数える。記録は残さない・読むだけ
+async function queueGateCheck(day) {
+  const { queueGate } = await import("./mccall.js");
+  const rows = (await P().query(`SELECT c.id, c.list_id, c.src, c.src_key, c.next_why, c.company, c.assigned_to AS u FROM mc_call_leads c
+      JOIN mc_call_lists l ON l.id = c.list_id AND NOT l.closed AND NOT l.stock AND COALESCE(l.product, 'mochica') <> 'careermixer'
+    WHERE NOT c.done AND c.dup_of IS NULL AND c.assigned_to IS NOT NULL AND (c.today_day = $1 OR (c.next_at IS NOT NULL AND c.next_at <= now()))`, [day])).rows;
+  const by = new Map(); for (const r of rows) { const a = by.get(r.u) || []; a.push(r); by.set(r.u, a); }
+  const out = [];
+  for (const [u, rs] of by) {
+    const bad = await queueGate(rs, u, { note: false });
+    const why = {}; for (const x of bad.ng || []) why[x.why] = (why[x.why] || 0) + 1;
+    const kw = {}; for (const x of bad.keep || []) kw[x.why] = (kw[x.why] || 0) + 1;
+    out.push({ u, n: rs.length, stop: bad.size, why, keep: (bad.keep || []).length, keepWhy: kw, sample: (bad.ng || []).slice(0, 5).map((x) => `${x.co}：${x.why}`) });
+  }
+  out.sort((a, b) => b.n - a.n);
+  return { people: out, note: "いま「かける」に出うるリード（今日の分の印・時刻の来た掛け直し）を関所に通した数。stop＝止まる・keep＝例外で出す（12/8 の決め。MC_GATE_KEEP_OFF=1 で止める）" };
 }

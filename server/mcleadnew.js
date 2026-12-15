@@ -102,7 +102,7 @@ export function registerMcLeadNew(app, { adminOnly, me, dupHit, dupText, company
       }
       //   人に渡す前に例外を残す（残せなかったら作らない。残さずに渡すと、かける画面で止まって電話できないため）
       if (bans.length && !(await addBanOk({ company: d.companyName, phones, bans, by, note: `リスト管理でリードを作るときに確認（${r.rowKey}）` }))) throw new Error("禁止の例外を残せませんでした");
-      const h = await mcBalesHandoff([row], member, { email: memberEmail, by });
+      const h = await mcBalesHandoff([row], member, { email: memberEmail, by, stage: "lead-new" });   // 作ったばかりの会社は流れの判定がまだなので、関所で弾かれることがある（refused。2026-12-15）
       if (!Number(h.n || 0)) {
         if (h.over) return res.status(409).json({ error: `${member} さんの手持ちは ${Number(h.hold || 0).toLocaleString()}件で、上限 ${h.cap || 300}件に届いているため作っていません。先に手持ちを減らすか、ほかの人を選んでください`, full: true });
         return res.status(500).json({ error: "作ったリードを、かけるリストに入れられませんでした。もう一度押してください" });

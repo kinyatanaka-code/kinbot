@@ -14428,7 +14428,7 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
 //   まだ入っていない会社は、BALES の行にある値でその場で判定する（mcmql.js mqlOfBales）。
 //   外した会社は消さない・担当も変えない。理由は /api/mccall/mql/out で見られる。MCCALL_MQL_GATE=0 で外すのをやめられる（「かける」と同じ切り替え）
 export const mcMqlGateOn = () => process.env.MCCALL_MQL_GATE !== "0";
-import { balesCallableSql, emptyOutCount, isRecent, setFlowPassReady } from "./mccallable.js";   // 「かけられる」の決まり（2026-12-09 福井さん。bCanCall・今日の分の判定・「かける」の並びを1か所に）
+import { balesCallableSql, emptyOutCount, isRecent, setFlowPassReady, setFlowJudged, GATE_WHY, gateStrict, gateOff } from "./mccallable.js";   // 「かけられる」の決まり（2026-12-09 福井さん。bCanCall・今日の分の判定・「かける」の並びを1か所に）
 import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠（2026-12-11。どれを見るかは mc_flow_cfg の設定。mcmust.js は db.js を読み込まないので輪にならない）
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
@@ -14514,6 +14514,9 @@ export function ensureMcFlowRows() {
     } catch (e) { console.warn("[mc-flow] mc_flow_pass を作れませんでした（お断り・アーカイブの見直しは効かせません）", e.message); }
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_meta (id INT PRIMARY KEY, made_at TIMESTAMPTZ, n INT, ms INT, cfg_at TIMESTAMPTZ)`);
     await pool.query(`ALTER TABLE mc_flow_meta ADD COLUMN IF NOT EXISTS v INT`);
+    //   流れを一度でも数えた DB なら、関所を厳しくする（判定の無い行は通さない。mccallable.js gateStrict・2026-12-15 福井さん「絶対に混ざらない」）
+    const fm = (await pool.query(`SELECT 1 FROM mc_flow_meta WHERE id=1 AND made_at IS NOT NULL`).catch(() => ({ rows: [] }))).rows[0];
+    if (fm) setFlowJudged(true);
   })().catch((e) => { _flowInit = null; throw e; });
   return _flowInit;
 }
@@ -14714,9 +14717,17 @@ export async function mcBalesCallSplitAll() {
 //     従業員数の判定。どれか1つの出どころでも 99名以下なら）を、追いかけ・ナーチャリング・今日の分・今日かけた会社でも抜く。
 //     must は「追いかけ・ナーチャリングは残す」ので、小さい会社が持ちに残り続けていた。残すのはアポを取った会社だけ（商談の担当を外さないため）。
 //     従業員数が分からないだけの会社（証拠なし）は抜かない（大きい会社も混じるため）。件数は unknown に出す。「条件を直す」の設定に関係なく従業員数だけを見る
-async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false } = {}) {
+//   gate（2026-12-15 福井さん「いま混ざっている分」）：関所（mcGateRows）と同じ判定で、かけてはいけない会社だけを対象にする。
+//     残すのは must と同じ（アポ・今日かけた・追いかけ・ナーチャリング＝コネクト情報など）。残した数は keep に理由ごとに出す（福井さんが決めるため）
+async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false, gate = false } = {}) {
   const owned = await mcOwnedAll(listKey, run_at, col, val, { withOut: small });
-  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0;
+  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0, gw = null;
+  if (gate) {
+    const g = await mcGateRows(owned.rows.map((x) => ({ l: x.l, k: x.k })), { stage: "sweep", member: val, log: false });
+    gw = new Map(g.ng.map((x) => [`${x.l}	${x.k}`, x.why]));
+    cant = owned.rows.filter((x) => gw.has(`${x.l}	${x.k}`));
+    must = false; small = false;
+  }
   if (small) {
     mu = await mustCheck(pool, owned.rows.map((x) => ({ l: x.l, k: x.k })), { on: { rej30: false, evGrad: false, evEmp: true }, humanWhy: MC_WHY_HUMAN });
     if (!mu) throw new Error("従業員数を確かめられませんでした。少し待ってから、もう一度下見してください");
@@ -14728,8 +14739,8 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
     cant = owned.rows.filter((x) => { const v = mu.get(`${x.l}|${x.k}`); return v && !v.ok; });
   }
   const out = { name: val, call: owned.rows.length, can: owned.rows.length - cant.length, cant: cant.length,
-    why: { apo: 0, rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}) }, keep: { apo: 0, today: 0, follow: 0, nurture: 0, other: 0 }, n: 0, by: { rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}) }, rows: [], sample: [],
-    ...(must ? { mustWhy: {} } : {}), ...(small ? { small: 0, unknown, hit: { today: 0, follow: 0, nurture: 0 } } : {}) };
+    why: { apo: 0, rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}), ...(gate ? { gate: 0 } : {}) }, keep: { apo: 0, today: 0, follow: 0, nurture: 0, other: 0 }, n: 0, by: { rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}), ...(gate ? { gate: 0 } : {}) }, rows: [], sample: [],
+    ...(must ? { mustWhy: {} } : {}), ...(small ? { small: 0, unknown, hit: { today: 0, follow: 0, nurture: 0 } } : {}), ...(gate ? { gateWhy: {}, keepWhy: {} } : {}) };
   if (small) { out.why.small = 0; out.by.small = 0; }
   if (!cant.length) return out;
   //   その人の今日の分（今日かけるリスト）に入っている会社
@@ -14746,17 +14757,19 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
   const D = new Map(det.map((r) => [`${r.list_key}\t${r.row_key}`, r]));
   for (const x of cant) {
     const id = `${x.l}\t${x.k}`, d = D.get(id);
-    if (!d || (d.cc && !wide && !must && !small)) { out.keep.other++; continue; }   // 数えている間に消えた・かけられる会社に戻った行（外さない）
-    const why = small ? "small" : must ? "must" : d.cc ? "can" : d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
-    //   wide・must では今日の分に入っているだけの会社は抜く（今日かけた会社は残す）。must は人が決めた掛け直し（mustCheck の keep）も残す
+    if (!d || (d.cc && !wide && !must && !small && !gate)) { out.keep.other++; continue; }   // 数えている間に消えた・かけられる会社に戻った行（外さない）
+    const why = gate ? "gate" : small ? "small" : must ? "must" : d.cc ? "can" : d.apo ? "apo" : d.rej ? "rej" : "sf"; out.why[why]++;
+    //   wide・must・gate では今日の分に入っているだけの会社は抜く（今日かけた会社は残す）。must は人が決めた掛け直し（mustCheck の keep）も残す
     const mv = must ? mu.get(`${x.l}|${x.k}`) : null;
-    const kp = d.apo ? "apo" : small ? "" : (!wide && !must && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
-    if (kp) { out.keep[kp]++; continue; }
+    const kp = d.apo ? "apo" : small ? "" : (!wide && !must && !gate && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : d.fol ? "follow" : d.nur ? "nurture" : "";
+    const gwy = gw ? gw.get(id) : "";
+    if (kp) { out.keep[kp]++; if (gw) out.keepWhy[`${kp}:${gwy}`] = (out.keepWhy[`${kp}:${gwy}`] || 0) + 1; continue; }
+    if (gw) out.gateWhy[gwy] = (out.gateWhy[gwy] || 0) + 1;
     if (small) {   // must なら残していた会社（今日かけた・追いかけ・ナーチャリング）がいくつ入るかも数える
       const sv = mu.get(`${x.l}|${x.k}`), h = d.called ? "today" : d.fol ? "follow" : d.nur ? "nurture" : ""; if (h) out.hit[h]++;
       out.small++; out.n++; out.by.small++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, mw: sv && sv.ev.emp ? `従業員 ${sv.ev.emp.text}（${sv.ev.emp.src}）` : "" }); continue; }
     if (mv) for (const f of mv.flags) out.mustWhy[f] = (out.mustWhy[f] || 0) + 1;   // どの証拠が足りなかったか（1社で2つ以上のこともある）
-    out.n++; out.by[why]++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, ...(mv ? { mw: mv.why } : {}) });
+    out.n++; out.by[why]++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, ...(mv ? { mw: mv.why } : {}), ...(gwy ? { mw: GATE_WHY[gwy] || gwy } : {}) });
   }
   out.sample = [...out.rows].sort((a, b) => a.co.localeCompare(b.co, "ja")).slice(0, SEIZE_SAMPLE).map((r) => ({ co: r.co, why: r.why, other: r.l !== listKey, ...(r.mw ? { mw: r.mw } : {}) }));
   return out;
@@ -14764,7 +14777,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
 const SEIZE_SAMPLE = 5;   // 1人の下見で見せる、外す会社の例の数（mcSeizePlan が使う）
 //   name＝1人、all＝全員（メンバー別に出している人。選んでいなければ担当のいる全員）。dry＝下見だけ。
 //   expect＝下見の件数。確定のときに数え直した件数と違えば、何も変えずに changed を返す（下見のあとに変わった分まで黙って外さないため）
-export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false, small = false } = {}) {   // small＝従業員99名以下と読めた会社を追いかけ・ナーチャリングでも抜く（2026-12-15）   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）
+export async function mcBalesSeize({ name = "", all = false, dry = false, expect = null, by = "", wide = false, must = false, small = false, gate = false } = {}) {   // small＝従業員99名以下と読めた会社を追いかけ・ナーチャリングでも抜く（2026-12-15）   // must＝必須の証拠がそろわない会社だけ抜く（どれを見るかは mc_flow_cfg の設定。2026-12-11）   // gate＝関所の条件外の会社だけ抜く（2026-12-15）
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday(); await ensureMcHold();
   const listKey = await mcBalesMainKey(); const col = listKey ? await mcBalesMainCol(listKey) : "";
   if (!listKey || !col) throw new Error("BALES の主のリストがありません");
@@ -14773,13 +14786,14 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
   if (all) {
     const st = await getSettings().catch(() => ({}));
     names = Array.isArray(st.mcBalesMembers) && st.mcBalesMembers.length ? st.mcBalesMembers.map(String)
-      : (await mcBalesCallSplitAll()).items.filter((x) => x.v && (wide || must || small ? x.call > 0 : x.cant > 0)).map((x) => x.v);
+      : (await mcBalesCallSplitAll()).items.filter((x) => x.v && (wide || must || small || gate ? x.call > 0 : x.cant > 0)).map((x) => x.v);
   } else { const v = String(name || "").trim(); if (!v) throw new Error("名前を指定してください"); names = [v]; }
   const go = async () => {
     const people = [];
-    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small }));
+    for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small, gate }));
     const sum = (f) => people.reduce((s, x) => s + f(x), 0), keys = (o) => Object.keys(o);
-    const head = { wide: !!wide, must: !!must, small: !!small, all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
+    const add = (f) => people.reduce((o, x) => { for (const [k, v] of Object.entries(f(x) || {})) o[k] = (o[k] || 0) + v; return o; }, {});
+    const head = { wide: !!wide, must: !!must, small: !!small, gate: !!gate, ...(gate ? { gateWhy: add((x) => x.gateWhy), keepWhy: add((x) => x.keepWhy) } : {}), all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
       ...(must ? { mustWhy: people.reduce((o, x) => { for (const [k, v] of Object.entries(x.mustWhy || {})) o[k] = (o[k] || 0) + v; return o; }, {}) } : {}),
       ...(small ? { unknown: sum((x) => x.unknown || 0), hit: ["today", "follow", "nurture"].reduce((o, k) => ({ ...o, [k]: sum((x) => (x.hit ? x.hit[k] : 0)) }), {}) } : {}),
       why: Object.fromEntries(keys(people[0] ? people[0].why : {}).map((k) => [k, sum((x) => x.why[k])])),
@@ -15215,9 +15229,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     if (sorted0.length > clean.length) console.log(`[mcToday] ${val} の補充の候補のうち、今日の分に入れない会社を${sorted0.length - clean.length}件、配らずに除きました`);
     if (got.length) {
       // 配る直前にもう一度「担当が空」を確かめて付ける（ほかで割り振られていたら配らない）
-      const u = await pool.query(`UPDATE mochica_bales_rows r SET assign_name = $1 FROM unnest($2::text[], $3::text[]) AS x(lk, rk)
-          WHERE r.list_key = x.lk AND r.row_key = x.rk AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' RETURNING r.list_key, r.row_key`,
-        [val, got.map((x) => x.l), got.map((x) => x.k)]);
+      //   担当を書くのは関所を通す mcGiveRows だけ（2026-12-15）。条件外の会社は配らない
+      const u = await mcGiveRows(got.map((x) => ({ l: x.l, k: x.k, n: val })), { stage: "refill", onlyFree: true, setEmail: false });
       const ok = new Set(u.rows.map((r) => `${r.list_key}\t${r.row_key}`));
       await pool.query(`INSERT INTO mochica_bales_hold (list_key, row_key, member, src) SELECT a, b, $3, $4 FROM unnest($1::text[], $2::text[]) AS t(a, b)
           ON CONFLICT (list_key, row_key) DO UPDATE SET member = EXCLUDED.member, src = EXCLUDED.src, added_at = now()`,
@@ -15538,6 +15551,7 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   if (rebuild || stale(t)) t = await (free ? (fn) => fn() : mcTodayLocked)(async () => {
     const prev0 = await load();   // 作り直す前の今日の分（もうかけた会社を残すため）
     if (!rebuild && !stale(prev0)) return prev0;
+    const keepC = new Set();   // 今日もうかけたので関所に関係なく残す会社
     const b = await mcTodayBuild(listKey, l.run_at, col, val, day, ok, fixK ? { fairK: fixK } : {});   // fixK＝全員の分をまとめて作るときの「何人おき」（mctodayall.js。2026-12-10）
     //   作り直しても、今日もうかけた会社は今日の分に残す（2026-12-07 福井さん「リセットしてもすぐになくなる」）。
     //   かけ済みの会社は「かける」に出ないので、選び直しの100件には入れていない（mctodayout.js の done）。残さないと、かけた件数が今日の分から消えて分析の数がずれる。
@@ -15552,9 +15566,10 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
         else if (!he.has(`${r.list_key}	${r.row_key}`)) { he.add(`${r.list_key}	${r.row_key}`); b.ext.push([r.list_key, r.row_key]); kept++; }
       }
       if (kept) b.info = { ...b.info, kept_called: kept };
+      for (const r of called) keepC.add(`${r.list_key}	${r.row_key}`);
     }
-    return (await pool.query(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, ext, info) VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (list_key, owner_key, day) DO UPDATE SET keys=EXCLUDED.keys, ext=EXCLUDED.ext, info=EXCLUDED.info, made_at=now() RETURNING keys, ext, info, made_at`, [listKey, ok, day, JSON.stringify(b.keys), JSON.stringify(b.ext), JSON.stringify(b.info)])).rows[0];
+    //   保存は関所（mcTodaySave）を通す：条件外の会社は今日の分に入れない（今日もうかけた会社だけは残す。2026-12-15）
+    return (await mcTodaySave({ listKey, ownerKey: ok, day, keys: b.keys, ext: b.ext, info: b.info, upsert: true, stage: free ? "today-free" : "today", member: String(val), keep: keepC })).row;
   });
   const keys = Array.isArray(t.keys) ? t.keys : [], ext = Array.isArray(t.ext) ? t.ext : [];
   // 今日もうかけた件数（取り込み直すと Bales の最後の架電日時が入る）・その中のアポ
@@ -15600,7 +15615,8 @@ export async function mcBalesTodayTopUp(listKey, { col = "", val = "", want = TO
     const info = { ...info0, order: [...(Array.isArray(info0.order) ? info0.order : []), ...(Array.isArray(bi.order) ? bi.order : []).filter((o) => addSet.has(o))], n: keys.length + ext.length, hold: bi.hold, hold_use: bi.hold_use, hold_free: bi.hold_free, usable: bi.usable, refilled: Number(info0.refilled || 0) + Number(bi.refilled || 0),
       today_out: bi.today_out, today_wait: bi.today_wait, skip_out: bi.skip_out, topups: added ? n0 + 1 : n0, topup_at: new Date().toISOString(), topup_added: Number(info0.topup_added || 0) + added };
     // made_at を更新する＝「かける」へ移す側（syncToday）が、足した分を拾い直す合図にする
-    await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5, info=$6, made_at=now() WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day, JSON.stringify(keys), JSON.stringify(ext), JSON.stringify(info)]);
+    //   保存は関所（mcTodaySave）を通す。前から入っていた会社も、そのあと条件外になっていれば外れる（2026-12-15）
+    await mcTodaySave({ listKey, ownerKey: ok, day, keys, ext, info, stage: "topup", member: String(val) });
     console.log(`[mcToday] ${val} の今日の分に日中の補充：${added}件を足しました（${added ? n0 + 1 : n0}回目・今日の分 ${keys.length + ext.length}件・手持ち ${bi.hold}件）`);
     return { added, topups: added ? n0 + 1 : n0, n: keys.length + ext.length };
   });
@@ -15628,10 +15644,19 @@ export async function mcBalesHotOrder(listKey, keys = []) {
   return (await pool.query(`SELECT r.row_key FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key=r.list_key AND l.run_at=r.run_at WHERE r.list_key=$1 AND r.row_key = ANY($2::text[]) ORDER BY COALESCE(r.hot,0) DESC, r.seq`, [listKey, keys])).rows;
 }
 // kinbot の中の担当を付ける（items＝[{ k, email, name }]）
+//   2026-12-15 関所：人に付ける行は mcGiveRows（かけてよい会社か確かめてから書く）。名前が空の行（担当を外す）はそのまま外す。
+//   弾いた会社は mcBalesAssignSetLast() で読める（画面の返事に入れるため。数を返す前の形を変えないため別にした）
+let _assignLast = { refused: [], why: {} };
+export const mcBalesAssignSetLast = () => _assignLast;
 export async function mcBalesAssignSet(listKey, items = []) {
   if (!pool || !items.length) return 0; await ensureMcBales();
-  const r = await pool.query(`UPDATE mochica_bales_rows r SET assign_email=x.e, assign_name=x.n FROM jsonb_to_recordset($2::jsonb) AS x(k text, e text, n text) WHERE r.list_key=$1 AND r.row_key=x.k`, [listKey, JSON.stringify(items.map((x) => ({ k: x.k, e: x.email, n: x.name })))]);
-  return r.rowCount;
+  const who = (x) => String(x.name || "").trim() || String(x.email || "").trim();   // 名前が無ければメールで渡す（前の書き方と同じく人に付く）
+  const clr = items.filter((x) => !who(x)), give = items.filter((x) => who(x));
+  let n = 0;
+  if (clr.length) n += (await pool.query(`UPDATE mochica_bales_rows r SET assign_email=NULL, assign_name=NULL FROM unnest($2::text[]) AS x(k) WHERE r.list_key=$1 AND r.row_key=x.k`, [listKey, clr.map((x) => String(x.k))])).rowCount;
+  const g = give.length ? await mcGiveRows(give.map((x) => ({ l: listKey, k: x.k, n: String(x.name || "").trim() || String(x.email || "").trim(), e: x.email })), { stage: "assign" }) : { rows: [], refused: [], why: {} };
+  _assignLast = { refused: g.refused, why: g.why };
+  return n + g.rows.length;
 }
 // 主のリストの所有者の列（mccall.js の balesMain と同じ決め方）
 export async function mcBalesMainCol(listKey) {
@@ -15646,6 +15671,138 @@ export async function mcBalesMainKey() {
   if (!pool) return ""; await ensureMcBales();
   const ls = (await pool.query(`SELECT list_key, src, status FROM mochica_bales_lists ORDER BY run_at DESC NULLS LAST`)).rows;
   return ((ls.find((l) => l.src !== "csv" && l.src !== "sf" && l.status !== "running") || ls.find((l) => l.status !== "running") || ls[0] || {}).list_key) || "";
+}
+// ===== 関所（2026-12-15 福井さん「条件に合わない会社が割り振られる。絶対に混ざらない仕組みを。手動追加もあらゆる例外なく、絞り込みの時点と各メンバーの受け口の時点で」）=====
+//   なぜ：担当を書く道が12以上（毎朝の補充・かけるリストに追加・表で担当・付け替え申請・役割の配り直し・グループ・リードを作る など）、
+//   今日の分を保存する所が6か所あり、それぞれが違う決まりで（または何も見ずに）書いていた。どれか1つでも見落とすと条件外の会社が混ざる。
+//   いまは「かけてよい会社か」を mcGateRows の1か所で判定し、担当を渡すのは mcGiveRows、今日の分を保存するのは mcTodaySave だけにした。
+//   どちらも書く前に必ず mcGateRows を通す（dev/mcgate_test.mjs が、ほかの場所で直接書いていないかをソースで確かめる）。
+//   かけてよい＝流れが「かけるリストに入る」と判定した行（mc_flow_rows.st が FLOW_KAKERU 以上。判定の無い行は通さない）で、
+//   いまもアポ獲得・お断り・アーカイブ／リサイクルでない行（bCanCall。条件は mc_flow_cfg のまま管理者が「条件を直す」で変えられる）。
+//   弾いた会社は書かずに、理由を返す（画面は「条件外のため追加できません：理由」）。弾いた件数と理由は mc_gate_log・mc_gate_tally に残す（alloc_check で見える）
+let _gateInit = null;
+function ensureMcGate() {
+  if (!pool) return Promise.resolve();
+  if (!_gateInit) _gateInit = (async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_gate_log (id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT now(), day TEXT, stage TEXT, member TEXT, by_user TEXT, list_key TEXT, row_key TEXT, co TEXT, why TEXT, fdrop TEXT)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS mc_gate_log_day ON mc_gate_log (day, stage)`);
+    //   「かける」・リードへ移すときは開くたびに見るので、1件ずつは残さず、その日のいちばん多かった件数だけ残す
+    await pool.query(`CREATE TABLE IF NOT EXISTS mc_gate_tally (day TEXT, stage TEXT, member TEXT, why TEXT, n INT, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (day, stage, member, why))`);
+  })().catch((e) => { _gateInit = null; throw e; });
+  return _gateInit;
+}
+//   1件の理由（mccallable.js GATE_WHY のキー）。strict＝判定の無い行を通さない（流れを一度でも数えた DB）
+export function mcGateWhy(r, strict = gateStrict()) {
+  if (!r || !r.has) return "none";
+  if (!r.vis) return "hidden";
+  if (r.st == null) { if (strict) return "unjudged"; }
+  else if (Number(r.st) < FLOW_KAKERU) return "flow";
+  if (!r.cc) return "dead";
+  return "";
+}
+//   pairs＝[{ l: list_key, k: row_key }]。返す：ok（通した行）・ng（弾いた行と理由）・why（理由ごとの件数）。
+//   log＝"rows"（1件ずつ残す：担当を書く・今日の分を保存する）／"tally"（件数だけ：「かける」・リードへ移す）／false（下見・数えるだけ）
+//   読めなかったときは全部弾く（確かめられない会社は渡さない側に倒す）
+export async function mcGateRows(pairs = [], { stage = "", member = "", by = "", log = "rows" } = {}) {
+  const out = { ok: [], ng: [], why: {} };
+  if (!pool || !pairs.length) return out;
+  //   止めるスイッチ（MC_GATE_OFF=1）：関所を通さず全部通す（前の動き。何か起きたときにすぐ戻せるように）
+  if (gateOff()) { out.ok = pairs.map((x) => ({ l: String(x.l), k: String(x.k) })); return out; }
+  await ensureMcBales(); await ensureMcFlowRows();
+  const L = pairs.map((x) => String(x.l)), K = pairs.map((x) => String(x.k));
+  let rows;
+  try {
+    rows = (await pool.query(`SELECT x.lk, x.rk, (r.row_key IS NOT NULL) AS has, r.data->>'companyName' AS co,
+        COALESCE((${VIS}), false) AS vis, COALESCE((${bCanCall()}), false) AS cc,
+        (SELECT fx.st FROM mc_flow_rows fx WHERE fx.list_key = x.lk AND fx.row_key = x.rk) AS st,
+        (SELECT fx.drop FROM mc_flow_rows fx WHERE fx.list_key = x.lk AND fx.row_key = x.rk) AS fdrop
+      FROM unnest($1::text[], $2::text[]) AS x(lk, rk)
+        LEFT JOIN mochica_bales_lists l ON l.list_key = x.lk
+        LEFT JOIN mochica_bales_rows r ON r.list_key = x.lk AND r.row_key = x.rk AND r.run_at = l.run_at`, [L, K])).rows;
+  } catch (e) {
+    console.warn(`[mc-gate] ${stage}：かけてよい会社か確かめられませんでした（${pairs.length}件を渡しません）`, e.message);
+    rows = pairs.map((x) => ({ lk: String(x.l), rk: String(x.k), has: false, err: true }));
+  }
+  //   流れの判定を見ない設定（MC_KAKE_ONE_OFF=1・MC_MUST_OFF=1。bCanCall と同じスイッチ）のときは、関所も流れを見ない（前の式＝アポ・お断り・アーカイブだけ）
+  const useFlow = process.env.MC_KAKE_ONE_OFF !== "1" && process.env.MC_MUST_OFF !== "1";
+  const strict = useFlow && gateStrict(), seen = new Set();
+  for (const r of rows) {
+    const id = `${r.lk}\t${r.rk}`; if (seen.has(id)) continue; seen.add(id);
+    const w = r.err ? "none" : mcGateWhy(useFlow ? r : { ...r, st: null }, strict);
+    if (!w) { out.ok.push({ l: r.lk, k: r.rk }); continue; }
+    out.ng.push({ l: r.lk, k: r.rk, co: r.co || "", why: w, text: GATE_WHY[w] || w, drop: r.fdrop || "" });
+    out.why[w] = (out.why[w] || 0) + 1;
+  }
+  if (out.ng.length && log) await mcGateNote(out.ng, { stage, member, by, rows: log === "rows" }).catch((e) => console.warn("[mc-gate] 弾いた記録を残せませんでした", e.message));
+  return out;
+}
+//   弾いた記録。rows＝1件ずつ（最大2000件）、そうでなければ理由ごとの件数だけ（その日のいちばん多かった数）
+export async function mcGateNote(ng, { stage = "", member = "", by = "", rows = true } = {}) {
+  if (!pool || !ng.length) return; await ensureMcGate();
+  const day = jstDay(), by_ = String(by || "").slice(0, 200), m = String(member || "").slice(0, 200), st = String(stage || "").slice(0, 60);
+  if (rows) {
+    const a = ng.slice(0, 2000);
+    await pool.query(`INSERT INTO mc_gate_log (day, stage, member, by_user, list_key, row_key, co, why, fdrop) SELECT $1, $2, $3, $4, u.l, u.k, u.c, u.w, u.d
+        FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS u(l, k, c, w, d)`,
+      [day, st, m, by_, a.map((x) => x.l), a.map((x) => x.k), a.map((x) => String(x.co || "").slice(0, 200)), a.map((x) => x.why), a.map((x) => String(x.drop || "").slice(0, 200))]);
+  }
+  const per = new Map(); for (const x of ng) per.set(x.why, (per.get(x.why) || 0) + 1);
+  for (const [w, n] of per) await pool.query(`INSERT INTO mc_gate_tally (day, stage, member, why, n) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (day, stage, member, why) DO UPDATE SET n = ${rows ? "mc_gate_tally.n + EXCLUDED.n" : "GREATEST(mc_gate_tally.n, EXCLUDED.n)"}, at = now()`, [day, st, m, w, n]);
+}
+//   今日弾いた件数（道・人・理由ごと）。alloc_check（mcalloccheck.js）が見せる。読むだけ
+export async function mcGateToday({ day = jstDay(), limit = 30 } = {}) {
+  if (!pool) return null; await ensureMcGate();
+  const t = (await pool.query(`SELECT stage, member, why, n FROM mc_gate_tally WHERE day = $1 ORDER BY n DESC`, [day])).rows;
+  const s = (await pool.query(`SELECT stage, member, co, why, fdrop, at FROM mc_gate_log WHERE day = $1 ORDER BY id DESC LIMIT $2`, [day, limit])).rows;
+  return { day, strict: gateStrict(), tally: t, recent: s, why: GATE_WHY };
+}
+// 担当を渡す（書く）のはこの1つだけ（2026-12-15 関所）。items＝[{ l, k, n: 渡す人の名前, e: メール }]。
+//   onlyFree＝担当が空（または未割り振り）の行だけに書く（毎朝の補充）。setEmail＝メールも書く（補充は名前だけ）。
+//   外す（空・未割り振りに戻す）・前の担当へ戻す処理は、渡すのではないのでここを通らない（mcgate_test.mjs の決まりの一覧にある）
+export async function mcGiveRows(items = [], { stage = "", by = "", onlyFree = false, setEmail = true } = {}) {
+  if (!pool) throw new Error("データベースに接続できません");
+  const give = items.filter((x) => x && String(x.n || "").trim() && x.n !== BALES_NONE);
+  if (!give.length) return { rows: [], refused: [], why: {} };
+  const member = [...new Set(give.map((x) => x.n))].join("・").slice(0, 200);
+  const g = await mcGateRows(give, { stage, member, by });
+  const okSet = new Set(g.ok.map((x) => `${x.l}\t${x.k}`)), ok = give.filter((x) => okSet.has(`${x.l}\t${x.k}`));
+  if (!ok.length) return { rows: [], refused: g.ng, why: g.why };
+  const u = await pool.query(`UPDATE mochica_bales_rows r SET assign_name = x.n${setEmail ? ", assign_email = NULLIF(x.e, '')" : ""}
+      FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS x(lk, rk, n, e), mochica_bales_lists l
+      WHERE r.list_key = x.lk AND r.row_key = x.rk AND l.list_key = r.list_key AND r.run_at = l.run_at
+        ${onlyFree ? `AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = ''` : ""} RETURNING r.list_key, r.row_key`,
+    [ok.map((x) => String(x.l)), ok.map((x) => String(x.k)), ok.map((x) => String(x.n)), ok.map((x) => String(x.e || ""))]);
+  return { rows: u.rows, refused: g.ng, why: g.why };
+}
+// 今日の分（mochica_bales_today）を書くのはこの1つだけ（2026-12-15 関所）。書く前に全部の会社を mcGateRows に通し、通らない会社は入れない。
+//   keep＝関所に関係なく残す会社（「list_key\trow_key」の Set）：今日もうかけた会社（かけた件数が今日の分から消えないように。「かける」にはもう出ない）。
+//   upsert＝無ければ作る（info・made_at も入れる）。そうでなければ今ある行の keys・ext（info を渡せば info・made_at も）を書きかえる。
+//   返す：書いた行（upsert のとき）と、弾いた件数
+export async function mcTodaySave({ listKey, ownerKey, day, keys = [], ext = [], info = null, upsert = false, stage = "today", member = "", keep = null } = {}) {
+  await ensureMcToday();
+  const pairs = [...keys.map((k) => ({ l: listKey, k: String(k) })), ...ext.map((x) => ({ l: String(x[0]), k: String(x[1]) }))];
+  const kp = keep instanceof Set ? keep : new Set();
+  const chk = pairs.filter((x) => !kp.has(`${x.l}\t${x.k}`));
+  const g = chk.length ? await mcGateRows(chk, { stage, member: member || String(ownerKey || "").split("|").slice(1).join("|") }) : { ng: [] };
+  const bad = new Set(g.ng.map((x) => `${x.l}\t${x.k}`));
+  //   今日もうかけた会社は、だれが書き直しても残す（日中の補充・追加・グループの作り直しで、かけた数が消えないように）。読めなければ外す側
+  if (bad.size) for (const r of await mcCalledAmong(g.ng.map((x) => [x.l, x.k]), day).catch(() => [])) bad.delete(`${r.list_key}\t${r.row_key}`);
+  const k2 = keys.filter((k) => !bad.has(`${listKey}\t${k}`)), e2 = ext.filter((x) => !bad.has(`${x[0]}\t${x[1]}`));
+  let inf = info;
+  if (inf && bad.size) {
+    //   並びの印は、主のリストの行なら行の鍵だけ、ほかのリストなら「リストの鍵|行の鍵」（alloc_check と同じ読み方）
+    const ord = Array.isArray(inf.order) ? inf.order.filter((o) => { const s = String(o), i = s.indexOf("|"); return !bad.has(i < 0 ? `${listKey}\t${s}` : `${s.slice(0, i)}\t${s.slice(i + 1)}`); }) : inf.order;
+    inf = { ...inf, order: ord, n: k2.length + e2.length, gate_out: Number(inf.gate_out || 0) + bad.size };
+  }
+  let row = null;
+  if (upsert) row = (await pool.query(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, ext, info) VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT (list_key, owner_key, day) DO UPDATE SET keys=EXCLUDED.keys, ext=EXCLUDED.ext, info=EXCLUDED.info, made_at=now() RETURNING keys, ext, info, made_at`,
+    [listKey, ownerKey, day, JSON.stringify(k2), JSON.stringify(e2), JSON.stringify(inf || {})])).rows[0];
+  else if (inf) await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5, info=$6, made_at=now() WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ownerKey, day, JSON.stringify(k2), JSON.stringify(e2), JSON.stringify(inf)]);
+  else await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ownerKey, day, JSON.stringify(k2), JSON.stringify(e2)]);
+  if (bad.size) console.log(`[mc-gate] ${stage}：${member || ownerKey} の今日の分に条件外の会社を${bad.size}件入れませんでした（${Object.entries(g.why).map(([w, n]) => `${GATE_WHY[w] || w} ${n}`).join("・")}）`);
+  return { row, keys: k2, ext: e2, info: inf, out: bad.size, why: g.why || {} };
 }
 // ===== その人のかけるリストに追加した会社（2026-11-25 福井さん「個人が持っているリストに特定の企業・リードを追加できるイメージ」）=====
 //   追加＝表で選んだ会社（どのリストでも）をその人の担当にする（kinbot の中だけ・Bales の所有者は変えない）＋追加した印を残す。
@@ -15664,18 +15821,23 @@ export async function mcBalesHandoffList(member = "") {
 //   items＝[{ l: list_key, k: row_key }]。
 //   今日かけるリストがもう作ってあれば、その日の分にも足す（追加した会社を今日かけられるように。件数の上限なし）
 //   件数の上限は無い（2026-12-10 上限の撤廃。前は手持ち300件まで・今日の分へは1日50件までだった）。cap は前の呼び方の名残で、見ない
-export async function mcBalesHandoff(items = [], member, { email = "", by = "", cap = true } = {}) {
+export async function mcBalesHandoff(items = [], member, { email = "", by = "", cap = true, stage = "" } = {}) {
   if (!pool) throw new Error("データベースに接続できません"); await ensureMcBales(); await ensureMcToday();
   member = String(member || "").trim(); if (!member || !items.length) return { n: 0, today: 0, over: 0 };
   let ls = items.map((x) => String(x.l)), ks = items.map((x) => String(x.k));
   const run = (await pool.query(`SELECT list_key FROM mochica_bales_lists WHERE list_key = ANY($1::text[]) AND status = 'running'`, [[...new Set(ls)]])).rows;
   if (run.length) throw new Error("取り込み中のリストの会社は追加できません。取り込みが終わってから追加してください");
   const over = 0, hold = null;
-  // 1件の追加先は1人：前にほかの人へ追加していたら付け替える
+  //   関所（2026-12-15 福井さん「手動追加もあらゆる例外なく」）：かけてよい会社だけ渡す。条件外の会社は渡さず、理由を返す（refused）。
+  //   だれが呼んでも（かけるリストに追加・流れの配る・グループ・役割の配り直し・付け替え申請・一括の直し・リードを作る）ここを通る
+  const g = await mcGiveRows(items.map((x) => ({ l: String(x.l), k: String(x.k), n: member, e: email || `name:${member}` })), { stage: stage || "handoff", by });
+  const refused = g.refused.map((x) => ({ l: x.l, k: x.k, co: x.co, why: x.why, text: x.text, drop: x.drop }));
+  ls = g.rows.map((x) => x.list_key); ks = g.rows.map((x) => x.row_key);
+  if (!ls.length) return { n: 0, today: 0, over, hold, refused, refusedWhy: g.why };
+  // 1件の追加先は1人：前にほかの人へ追加していたら付け替える（印を付けるのも渡せた会社だけ）
   await pool.query(`INSERT INTO mochica_bales_handoff (list_key, row_key, member, email, added_by) SELECT u.a, u.b, $3, $4, $5 FROM unnest($1::text[], $2::text[]) AS u(a, b)
     ON CONFLICT (list_key, row_key) DO UPDATE SET member=EXCLUDED.member, email=EXCLUDED.email, added_by=EXCLUDED.added_by, added_at=now()`, [ls, ks, member, email || null, by || null]);
-  const r = await pool.query(`UPDATE mochica_bales_rows r SET assign_email=$3, assign_name=$4 FROM mochica_bales_lists l
-    WHERE l.list_key = r.list_key AND r.run_at = l.run_at AND (r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($1::text[], $2::text[]) AS u(a, b))`, [ls, ks, email || `name:${member}`, member]);
+  const r = { rowCount: g.rows.length };
   // 今日の分へ：その人の今日のリスト（担当の名前で作ったもの）に、まだ入っていない会社を足す。
   //   すべてのリードの会社は keys に、ほかのリストの会社は ext に（作るときと同じ分け方）
   let today = 0;
@@ -15692,10 +15854,10 @@ export async function mcBalesHandoff(items = [], member, { email = "", by = "", 
       if (x.l === main) { if (!hk.has(x.k)) { hk.add(x.k); addK.push(x.k); } }
       else if (!he.has(`${x.l}	${x.k}`)) { he.add(`${x.l}	${x.k}`); addE.push([x.l, x.k]); } }
     if (!addK.length && !addE.length) continue;
-    await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [t.list_key, t.owner_key, day, JSON.stringify([...keys, ...addK]), JSON.stringify([...ext, ...addE])]);
-    today = Math.max(today, addK.length + addE.length);
+    const sv = await mcTodaySave({ listKey: t.list_key, ownerKey: t.owner_key, day, keys: [...keys, ...addK], ext: [...ext, ...addE], stage: `${stage || "handoff"}-today`, member });
+    today = Math.max(today, addK.length + addE.length - sv.out);
   }
-  return { n: r.rowCount, today, over, hold };
+  return { n: r.rowCount, today, over, hold, refused, refusedWhy: g.why };
 }
 // かけるリストから外す：追加した印を消し、その人の担当にしていた行の担当を外す（Bales の所有者に戻る）。
 //   items なら選んだ会社（member が空ならだれに追加したものでも）、listKey ならそのリストからその人に追加した分を全部
@@ -15875,7 +16037,7 @@ export async function mcGrpPushRebuild(listKey, col, member) {
     if (r.list_key === listKey) { if (!hk.has(r.row_key)) { hk.add(r.row_key); keys.push(r.row_key); kept++; } }
     else if (!he.has(`${r.list_key}\t${r.row_key}`)) { he.add(`${r.list_key}\t${r.row_key}`); ext.push([r.list_key, r.row_key]); kept++; }
   }
-  if (kept) await pool.query(`UPDATE mochica_bales_today SET keys=$4, ext=$5 WHERE list_key=$1 AND owner_key=$2 AND day=$3`, [listKey, ok, day, JSON.stringify(keys), JSON.stringify(ext)]);
+  if (kept) await mcTodaySave({ listKey, ownerKey: ok, day, keys, ext, stage: "group", member: String(member), keep: new Set(called.map((r) => `${r.list_key}	${r.row_key}`)) });   // 足すのは今日もうかけた会社だけ（関所に関係なく残す）
   return { ...t, keys, ext, kept };
 }
 //   グループのカードに出す様子：止めていないものと、ここ14日に止めた・かけ終わったもの。人ごとの件数と残り（まだかけていない・今日かけてよい会社）。

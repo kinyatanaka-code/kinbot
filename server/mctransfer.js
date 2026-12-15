@@ -291,8 +291,8 @@ export function registerMcTransfer(app, d) {
       const uniq = [...new Map(items.map((x) => [`${x.l}\t${x.k}`, x])).values()];
       if (uniq.length) {
         const name = (await todayOwnerOf(to, bm).catch(() => "")) || (await nameMap()).get(to) || to;
-        const h = await mcBalesHandoff(uniq, name, { email: to, by, cap: false });   // 1社の付け替えは上限で止めない（MOCHICALL の担当だけ移り、リスト管理が残るずれを防ぐ）
-        out.bales = h.n; out.today = h.today;
+        const h = await mcBalesHandoff(uniq, name, { email: to, by, cap: false, stage: "move" });   // 関所：条件外の行は付け替えない（2026-12-15）   // 1社の付け替えは上限で止めない（MOCHICALL の担当だけ移り、リスト管理が残るずれを防ぐ）
+        out.bales = h.n; out.today = h.today; out.refused = h.refused || [];
         mcOwnerIndexReset();
       }
     }
