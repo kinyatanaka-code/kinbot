@@ -9,7 +9,7 @@
 //   ・動かすのは必要な分だけ。行き来（A→B と B→A）は作らない。
 // 架電中に動かすので、本人が今日かけた会社・掛け直しの約束がある会社・いまの今日の分の上から20件（画面に出ている・すぐ出る会社）は動かさない。
 // 付け替えは mc_role_deal に1件ずつ前の担当を控えるので、undo で元に戻せる。読むだけの下見（plan）と、書く run を分けている。
-import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol, mcBalesHandoff } from "./db.js";
+import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol, mcBalesHandoff, mcBalesToday, getSettings, saveSettings } from "./db.js";
 import { fairOrd, balKey, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
 import { resolveOwner } from "./mcmodel_owner.js";
@@ -35,11 +35,14 @@ const spread = (arr, n) => { if (n >= arr.length) return arr.slice(); const out 
  *   fix＝動かさない（持っている人の会社のまま）。must＝担当のいないコネクト情報の会社（必ず配る・配ったあとは動かさない）
  * 戻り値：plan＝[{ id, from, to }]（to が null＝未割り振りへ戻す）、before/after（人ごとの件数・役割の数）
  */
-export function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, excess = "free" } = {}) {
+const tick = () => new Promise((ok) => setImmediate(ok));   // 段の間でサーバーを手放す（1万件で約90ms かかるため。重さの決まり 50ms）
+export async function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, excess = "free" } = {}) {
+  rows = rows.slice().sort(fairOrd);   // はじめに1回だけ並べる（以下の filter は並びを保つので、並べ直さない）
+  const rank = new Map(rows.map((x, i) => [x.id, i])), byRank = (a, b) => rank.get(a.id) - rank.get(b.id);
   const names = people.map((p) => p.name), N = names.length || 1;
   const held = new Map(names.map((n) => [n, rows.filter((x) => x.who === n)]));
   const free = rows.filter((x) => !x.who || !held.has(x.who));
-  const F = (n) => held.get(n).filter((x) => x.fix);
+  const fixedOf = new Map(names.map((n) => [n, held.get(n).filter((x) => x.fix)])), F = (n) => fixedOf.get(n);   // 何度も呼ぶので先に作る
   const total = rows.filter((x) => x.who && held.has(x.who)).length + free.length;
   const T = Math.min(target, Math.floor(total / N));
   const slots = new Map(names.map((n) => [n, Math.max(0, T - F(n).length)]));
@@ -47,14 +50,26 @@ export function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, ex
   const final = new Map(names.map((n) => [n, F(n).slice()]));
   const taken = new Set(rows.filter((x) => x.fix && x.who && held.has(x.who)).map((x) => x.id));
   const room = (n) => slots.get(n) - (final.get(n).length - F(n).length);
-  const put = (n, x) => { final.get(n).push(x); taken.add(x.id); };
+  const gcnt = new Map(names.map((n) => [n, new Map()]));   // 人ごと・組ごとの件数（足りない組を探すたびに数え直さないため）
+  const put = (n, x) => { final.get(n).push(x); taken.add(x.id); const m = gcnt.get(n), k = balKey(x); m.set(k, (m.get(k) || 0) + 1); };
+  for (const n of names) for (const x of final.get(n)) { const m = gcnt.get(n), k = balKey(x); m.set(k, (m.get(k) || 0) + 1); }
   //   役割の人が、ほかから取ってよい会社：目標より多い人の会社と、未割り振り（目標より少ない人からは取らない＝行き来を作らない）
   const supply = (me) => [...free, ...[...over].filter((n) => n !== me).flatMap((n) => held.get(n))].filter((x) => !x.fix || x.must);
   const pick = (me, want, { top = false } = {}) => {
-    const own = held.get(me).filter((x) => !x.fix && !taken.has(x.id) && want(x)).sort(fairOrd);
+    const own = held.get(me).filter((x) => !x.fix && !taken.has(x.id) && want(x));
+    if (top) {
+      //   重永さん：自分の持ちと、取ってよい会社をまとめてアポ確率の上から、ソース×過去失注の組を全体の割合どおりに取る（片寄らないように）。
+      //   自分の持ちを先に残すと、持ちのアポ確率が低いときに見込みがいちばん低くなる（12/15 の下見で7人中7位だった）。選ばなかった自分の持ちは手放す
+      const cand = [...own, ...supply(me).filter((x) => !taken.has(x.id))].sort(byRank);
+      const all = rows.length || 1, gk = new Map(); for (const x of rows) gk.set(balKey(x), (gk.get(balKey(x)) || 0) + 1);
+      const n = room(me), quota = new Map([...gk].map(([k, c]) => [k, Math.round((c / all) * n)]));
+      for (const x of cand) { if (room(me) <= 0) break; const k = balKey(x); if ((quota.get(k) || 0) <= 0) continue; quota.set(k, quota.get(k) - 1); put(me, x); }
+      for (const x of cand) { if (room(me) <= 0) break; if (!taken.has(x.id)) put(me, x); }
+      return;
+    }
     for (const x of spread(own, Math.min(own.length, room(me)))) put(me, x);
     if (room(me) <= 0) return;
-    const out = supply(me).filter((x) => !taken.has(x.id) && want(x)).sort(fairOrd);
+    const out = supply(me).filter((x) => !taken.has(x.id) && want(x)).sort(byRank);
     if (!top) { for (const x of spread(out, Math.min(out.length, room(me)))) put(me, x); return; }
     //   重永さん：アポ確率の上から、ソース×過去失注の組を全体の割合どおりに取る（片寄らないように）
     const all = rows.length || 1, gk = new Map(); for (const x of rows) gk.set(balKey(x), (gk.get(balKey(x)) || 0) + 1);
@@ -62,16 +77,19 @@ export function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, ex
     for (const x of out) { if (room(me) <= 0) break; const k = balKey(x); if ((quota.get(k) || 0) <= 0) continue; quota.set(k, quota.get(k) - 1); put(me, x); }
     for (const x of out) { if (room(me) <= 0) break; if (!taken.has(x.id)) put(me, x); }   // 組の割り当てで余った枠は上から
   };
+  await tick();
   //   0) 担当のいないコネクト情報の会社は先に、役割に合う人→いちばん空きの多い人へ（必ず配る）
   for (const x of free.filter((y) => y.must)) {
     const r = x.pl && names.includes(roles.pl) ? roles.pl : x.noName && names.includes(roles.noName) ? roles.noName : null;
     const to = r && room(r) > 0 ? r : [...names].sort((a, b) => room(b) - room(a))[0];
     put(to, x);
   }
+  await tick();
   //   1) 役割の人：足立さん（過去失注）→ 小賀坂さん（担当者名なし）→ 重永さん（アポ確率の上から・片寄らない）
   if (held.has(roles.pl)) pick(roles.pl, (x) => !!x.pl);
-  if (held.has(roles.noName)) pick(roles.noName, (x) => !!x.noName);
-  if (held.has(roles.top)) pick(roles.top, () => true, { top: true });
+  await tick(); if (held.has(roles.noName)) pick(roles.noName, (x) => !!x.noName);
+  await tick(); if (held.has(roles.top)) pick(roles.top, () => true, { top: true });
+  await tick();
   //   2) みんな：自分の持ちを空きまで残す（動かさない）。多い人は、全体の割合より多く持っている組から手放す
   const gAll = new Map(); for (const x of rows) gAll.set(balKey(x), (gAll.get(balKey(x)) || 0) + 1);
   for (const n of names) {
@@ -79,8 +97,7 @@ export function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, ex
     const r = room(n); if (r <= 0) continue;
     if (mine.length <= r) { for (const x of mine) put(n, x); continue; }
     const by = new Map(); for (const x of mine) { const k = balKey(x); if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
-    for (const a of by.values()) a.sort(fairOrd);
-    const keepN = new Map([...by.keys()].map((k) => [k, 0]));
+        const keepN = new Map([...by.keys()].map((k) => [k, 0]));
     for (let i = 0; i < r; i++) {   // 全体の割合に足りない組から1件ずつ残す
       let bk = null, bd = -Infinity;
       for (const [k, a] of by) { if (keepN.get(k) >= a.length) continue; const d = (gAll.get(k) / rows.length) * r - keepN.get(k); if (d > bd) { bd = d; bk = k; } }
@@ -88,18 +105,20 @@ export function rolePlan(people, rows, { target = ROLE_TARGET, roles = ROLES, ex
     }
     for (const [k, c] of keepN) for (const x of spread(by.get(k), c)) put(n, x);
   }
+  await tick();
   //   3) 足りない人へ：残った会社（多い人が手放した分・役割の人が手放した分・未割り振り）を、組が足りない人へアポ確率→接続率の順に
   const short = () => names.filter((n) => room(n) > 0);
-  const left = rows.filter((x) => !taken.has(x.id) && (!x.fix || x.must)).sort(fairOrd);
+  const left = rows.filter((x) => !taken.has(x.id) && (!x.fix || x.must));
   const gives = new Set();   // 手放した人（受け取らない）
   for (const n of names) if (held.get(n).some((x) => !taken.has(x.id))) gives.add(n);
   for (const x of left) {
     const cand = short().filter((n) => !gives.has(n) && n !== x.who); if (!cand.length) break;
     const k = balKey(x); let best = null, bd = -Infinity, br = Infinity;
-    for (const n of cand) { const have = final.get(n).filter((y) => balKey(y) === k).length, d = (gAll.get(k) / rows.length) * T - have, r = room(n) / Math.max(1, slots.get(n));
+    for (const n of cand) { const have = gcnt.get(n).get(k) || 0, d = (gAll.get(k) / rows.length) * T - have, r = room(n) / Math.max(1, slots.get(n));
       if (d > bd + 1e-9 || (Math.abs(d - bd) <= 1e-9 && r > br)) { bd = d; br = r; best = n; } }
     put(best, x);
   }
+  await tick();
   //   4) 計画：持ち主が変わる会社。残った持ちの会社は excess＝free なら未割り振りへ、keep ならその人のまま
   const plan = [];
   for (const n of names) for (const x of final.get(n)) if (x.who !== n) plan.push({ id: x.id, from: x.who || null, to: n });
@@ -168,14 +187,14 @@ const shape = (r, why, roster) => {
 
 export async function roleDealPreview(opt = {}) {
   const { roster, rows, why } = await loadRows();
-  return { dry: true, ...shape(rolePlan(roster, rows, opt), why, roster), note: "下見だけ。何も動かしていません" };
+  return { dry: true, ...shape(await rolePlan(roster, rows, opt), why, roster), note: "下見だけ。何も動かしていません" };
 }
 
 // 実行：付け替える会社の前の担当（assign_name・assign_email・渡した印）を mc_role_deal に控えてから付け替える
 export async function roleDealRun({ by = "", opt = {} } = {}) {
   await P().query(`CREATE TABLE IF NOT EXISTS mc_role_deal (run_id TEXT, list_key TEXT, row_key TEXT, to_name TEXT, prev_name TEXT, prev_email TEXT, prev_ho TEXT, prev_ho_email TEXT, at TIMESTAMPTZ DEFAULT now(), by_user TEXT, undone_at TIMESTAMPTZ)`);
   const { roster, rows, why } = await loadRows();
-  const r = rolePlan(roster, rows, opt), byId = new Map(rows.map((x) => [x.id, x])), own = new Map(roster.map((p) => [p.name, p]));
+  const r = await rolePlan(roster, rows, opt), byId = new Map(rows.map((x) => [x.id, x])), own = new Map(roster.map((p) => [p.name, p]));
   const runId = `rd${Date.now()}`;
   const L = r.plan.map((m) => byId.get(m.id).l), K = r.plan.map((m) => byId.get(m.id).k), TO = r.plan.map((m) => (m.to ? own.get(m.to).owner : ""));
   await P().query(`INSERT INTO mc_role_deal (run_id, list_key, row_key, to_name, prev_name, prev_email, prev_ho, prev_ho_email, by_user)
@@ -193,6 +212,12 @@ export async function roleDealRun({ by = "", opt = {} } = {}) {
       moved += u.rowCount;
     }
   }
+  //   今日はもう補充しない（db.js mcTodayHold が mcRoleDealDay を見る）。そのうえで全員の今日の分を作り直す（並びをアポ確率→接続率に・外した会社を抜く）。
+  //   作り直しは裏で1人ずつ（7人で数分かかるため）。動かさなかった会社（今日かけた・上から20件）はそのまま残る
+  await saveSettings({ mcRoleDealDay: jstDay(), mcRoleDealLast: { runId, at: new Date().toISOString(), moved } });
+  const mk2 = await mcBalesMainKey(), mc2 = await mcBalesMainCol(mk2);
+  (async () => { for (const p of roster) if (p.owner) await mcBalesToday(mk2, { col: mc2, val: p.owner, rebuild: true }).catch((e) => console.warn(`[mcroledeal] ${p.owner} のかけるリストを作り直せませんでした`, e.message));
+    console.log(`[mcroledeal] ${runId} の全員のかけるリストの作り直しが終わりました`); })().catch(() => {});
   console.log(`[mcroledeal] 役割で配り直しました ${runId}：${moved}件（${r.moves.slice(0, 12).map((x) => `${x.k} ${x.n}`).join("・")}）`);
   return { dry: false, runId, written: moved, ...shape(r, why, roster) };
 }
@@ -209,5 +234,6 @@ export async function roleDealUndo(runId) {
     else await P().query(`DELETE FROM mochica_bales_handoff WHERE list_key = $1 AND row_key = $2`, [x.list_key, x.row_key]);
   }
   await P().query(`UPDATE mc_role_deal SET undone_at = now() WHERE run_id = $1 AND undone_at IS NULL`, [runId]);
+  await saveSettings({ mcRoleDealDay: null }).catch(() => {});   // 補充を止めた日も戻す
   return { runId, undone: n, of: rs.length };
 }

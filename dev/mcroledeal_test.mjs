@@ -12,7 +12,7 @@ const rows = [...mk("小賀坂和也", 2800, { noName: true }), ...mk("内藤賴
 
 // ① 件数がそろう・役割の割合が高い・動かさない会社は動かない・行き来がない
 {
-  const r = rolePlan(R, rows, { target: 500 });
+  const r = await rolePlan(R, rows, { target: 500 });
   const a = Object.fromEntries(r.after.map((x) => [x.who, x]));
   for (const x of r.after) assert.ok(Math.abs(x.n - r.target) <= Math.max(5, x.fixed - r.target), `${x.who} の件数がおおむね目標（${x.n}）`);
   assert.ok(a["足立 瞬弥"].pl / a["足立 瞬弥"].n > 0.8, `足立さんは過去失注が中心（${a["足立 瞬弥"].pl}/${a["足立 瞬弥"].n}）`);
@@ -24,6 +24,15 @@ const rows = [...mk("小賀坂和也", 2800, { noName: true }), ...mk("内藤賴
   for (const k of pairs) { const [f, t] = k.split("→"); assert.ok(!pairs.has(`${t}→${f}`), `行き来がない（${k}）`); }
   assert.equal(r.plan.filter((m) => rows.find((x) => x.id === m.id).must).length, 20, "担当のいないコネクト情報の会社は全部配る");
   console.log(`ok 役割で配る（動く ${r.moved}件・${r.moves.slice(0, 4).map((x) => `${x.k} ${x.n}`).join("・")}）`);
+}
+// ①-2 重永さんの持ちのアポ確率が低くても、見込みはいちばん高くなる（12/15 の下見で7人中7位だった）
+{
+  const r = await rolePlan(R, [...rows, ...mk("重永浩汰", 600, { p: 0.0005 })], { target: 500 });
+  const ps = r.after.map((x) => x.p).sort((x, y) => y - x), me = r.after.find((x) => x.who === "重永浩汰");
+  assert.equal(me.p, ps[0], `重永さんがいちばん高い（${me.p}）`);
+  const pairs = new Set(r.plan.filter((m) => m.from && m.to).map((m) => `${m.from}→${m.to}`));
+  for (const k of pairs) { const [f, t] = k.split("→"); assert.ok(!pairs.has(`${t}→${f}`), `行き来がない（${k}）`); }
+  console.log("ok 重永さんの持ちが低いとき");
 }
 // ② 担当者名の判定
 {

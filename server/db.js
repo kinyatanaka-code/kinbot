@@ -15117,7 +15117,9 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   let refilled = 0, fairN = null;
   const need = Infinity;
   //   管理者が担当を全部外した人（mcHoldStop）には補充しない（2026-12-01）
-  const stopped = Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val);
+  //   役割で配り直した日（mcroledeal.js が設定 mcRoleDealDay に入れる）は、補充しない（2026-12-15 福井さん「1人約500件・役割どおり」。
+  //   補充は未割り振りの会社を全部、人数おきに配るので、配り直したあとに開いた人へ数千件が足されて役割と件数が崩れるため。翌日からはいつもどおり）
+  const stopped = (Array.isArray(st.mcHoldStop) && st.mcHoldStop.includes(val)) || st.mcRoleDealDay === day;
   //   名簿の人だけに配る（上の setFairPeople）。名簿を読めないときも配らない（配りすぎるより、配らないほうがよい）
   const fairSet = !dry && need > 0 ? await fairPeopleNow() : undefined;
   const notPerson = fairSet === null || (fairSet instanceof Set && !fairSet.has(fairNameKey(val)));
