@@ -259,3 +259,101 @@ export function hearMailBody({ company, person, sender, nanori, keys }) {
   const list = qs.map((it, i) => `${i + 1}. ${it.ask || it.label}\n　→ `).join("\n\n");
   return `${company ? `${company}\n` : ""}${person || "ご担当者"}様\n\nお世話になっております。${nanori || `MOCHICA の${sender || ""}`}です。\n先ほどはお電話にてお時間をいただき、ありがとうございました。\n\nより貴社に合ったご提案をご用意するため、差し支えのない範囲で\n下記についてご返信いただけますと幸いです。\n（分かる項目だけで構いません。「→」の後ろにご記入ください）\n\n${list}\n\nお忙しいところ恐縮ですが、何卒よろしくお願いいたします。`;
 }
+
+// ---- ヒアリングのメールへの返信を読む（2026-12-15 福井さん「ヒヤリングメール返信来た時にアポカレンダーにヒヤリング内容を自動で埋める」） ----
+//   AI は使わない。送ったメールは「1. 質問\n　→ 」の形なので、先方が「→」の後ろに書いた答えを、質問の文で項目に結びつける。
+//   先方が「採用目標人数：30名」のように自分の形で書いたときも、項目の名前で拾う。
+//   返す値：raw＝項目ごとの答えの文（そのまま）、h＝ヒアリング欄に入れられる形にそろえた値（形にできない答えは入れない）
+const sq = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "");
+const ANS_MAX = 300;
+function firstNum(s) { const m = /\d+/.exec(String(s).normalize("NFKC").replace(/,/g, "")); if (!m) return null; const n = parseInt(m[0], 10); return n < 1e6 ? n : null; }
+function monthOf(s) {
+  const t = String(s).normalize("NFKC");
+  const m = /(?<!\d)(\d{1,2})\s*月/.exec(t); if (m && +m[1] >= 1 && +m[1] <= 12) return `${+m[1]}月`;
+  return /未定|わから|分から|決まって(い)?ない|検討中/.test(t) ? "未定" : "";
+}
+const NO_RE = /(利用|使用|使っ|導入|活用)(し)?(て)?(おり|い)?(ない|ません)|未(利用|使用|導入)|なし|無し|ありません|いいえ|特に(ない|無い|なし)/;
+const YES_RE = /利用|使用|使って|導入|活用|あり|有り|はい/;
+function yesNo(s) { const t = String(s).normalize("NFKC"); return NO_RE.test(t) ? "利用していない" : YES_RE.test(t) ? "利用している" : ""; }
+// 答えの文 → ヒアリング欄の値（形にできなければ undefined）
+export function hearValueOf(it, ans) {
+  const s = String(ans ?? "").trim(); if (!s) return undefined;
+  if (it.type === "num") { const n = firstNum(s); return n == null ? undefined : n; }
+  if (it.type === "month") return monthOf(s) || undefined;
+  if (it.type === "tel") return digits(s).length >= 9 ? clip(s, 40) : undefined;
+  if (it.type === "choice") {
+    const st = yesNo(s); if (!st) return undefined;
+    if (it.names && st === "利用している") { const low = s.normalize("NFKC").toLowerCase(); const nm = it.names.find((x) => low.includes(x.toLowerCase())); return atsJoin({ state: st, name: nm || "" }); }
+    return st;
+  }
+  if (it.type === "need") return clip(s, 400);
+  return clip(s, 200);
+}
+export function parseHearReply(text, keys) {
+  const items = (Array.isArray(keys) && keys.length ? keys : MAIL_ITEMS.map((x) => x.k)).map((k) => BY_K.get(k)).filter((it) => it && it.mail !== false);
+  const qs = items.map((it) => ({ it, a: sq(it.ask || it.label).slice(0, 14) }));
+  // 引用の「>」を外して1行ずつ見る（先方が引用の中に書き込む返し方も多いため）
+  const lines = String(text || "").normalize("NFKC").replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/^(\s*>)+\s?/, "").trim());
+  const raw = {};
+  const isQ = (l) => qs.find((q) => q.a && sq(l).includes(q.a));
+  let cur = null, buf = null;
+  const flush = () => { if (cur && buf != null) { const v = buf.join(" ").replace(/\s+/g, " ").trim().slice(0, ANS_MAX); if (v && !raw[cur.k]) raw[cur.k] = v; } buf = null; };
+  for (const l of lines) {
+    const q = isQ(l);
+    if (q) { flush(); cur = q.it; const i = l.indexOf("→"); buf = i >= 0 ? [l.slice(i + 1)] : null; continue; }
+    if (!cur) continue;
+    if (/^→/.test(l)) { flush(); buf = [l.slice(1)]; continue; }
+    if (buf == null) continue;
+    // 答えは空の行・次の番号（「2.」）・署名の線までにする
+    if (!l || /^\d+[.．、)]/.test(l) || /^[-=_─━*]{3,}/.test(l)) { flush(); if (!l || /^[-=_─━*]{3,}/.test(l)) cur = null; continue; }
+    buf.push(l);
+  }
+  flush();
+  // 自分の形で書いた答え（「項目名：答え」）
+  for (const it of items) {
+    if (raw[it.k]) continue;
+    const lab = it.label.replace(/[（(][^）)]*[）)]/g, "").trim(); if (!lab) continue;
+    for (const l of lines) { const i = l.indexOf(lab); if (i < 0) continue; const m = /^\s*[:：]\s*(.+)$/.exec(l.slice(i + lab.length)); if (m && m[1].trim()) { raw[it.k] = m[1].trim().slice(0, ANS_MAX); break; } }
+  }
+  const h = {};
+  for (const [k, v] of Object.entries(raw)) { const it = BY_K.get(k); const x = hearValueOf(it, v); if (x === undefined) continue; if (it.type === "need") h.need = x; else h[k] = x; }
+  return { raw, h };
+}
+// 返信で聞けた値を、ヒアリング欄の空いている項目にだけ足す（電話で聞いた値を、メールの読み違いで上書きしないため）
+export function fillEmptyHearing(old, add) {
+  const o = { ...(old || {}) }; const put = [];
+  for (const [k, v] of Object.entries(add || {})) { if (v === "" || v == null) continue; if (o[k] !== "" && o[k] != null) continue; o[k] = v; put.push(k); }
+  return { h: o, put };
+}
+
+// アポの予定の本文（hearingCalText の型）の、空いている行にだけ答えを書く（2026-12-15）。
+//   FS が予定に書き足していても消さないよう、本文を作り直さず、空いている「・項目名：」の行と、空の「■検討時期」の下だけを埋める。
+//   型に行が無い・もう別の値が入っている答えは、末尾の「■メールでの回答」にまとめる（せっかくの答えを落とさないため）。
+//   答えが1つも読めなかった返信は、返信の本文をそのまま「■メールでの回答」に付ける。
+//   raw：parseHearReply の raw、h：そろえた値（あれば型の見せ方で書く）、at：アポを取った日（卒年）、got：受信日の文字、body：返信の本文
+export function fillCalHearing(desc, { raw = {}, h = {}, at = null, got = "", body = "" } = {}, choices) {
+  const y = gradYears(at);
+  const ls = String(desc || "").replace(/\r\n?/g, "\n").split("\n");
+  const rest = [];
+  for (const [k, ans] of Object.entries(raw)) {
+    const it = BY_K.get(k); if (!it || !ans) continue;
+    const shownV = (it.type === "need" ? (h.need ? valueText(it, { need: h.need }, choices) : "") : (h[k] != null && h[k] !== "" ? valueText(it, h, choices) : "")) || ans;
+    if (it.cal) {
+      const lab = `${yearText(it.cal, y)}：`;
+      const i = ls.findIndex((l) => l.trim().startsWith(lab));
+      if (i >= 0 && !ls[i].trim().slice(lab.length).trim()) { ls[i] = `${lab}${shownV}`; continue; }
+      if (i >= 0 && ls[i].trim().slice(lab.length).trim() === shownV) continue;
+    } else {
+      const sec = HEAR_SECS.find((s) => s.k === it.sec);
+      const i = sec ? ls.findIndex((l) => l.trim() === `■${yearText(sec.title, y).split("\n")[0]}`) : -1;
+      if (i >= 0 && (i + 1 >= ls.length || !ls[i + 1].trim() || ls[i + 1].trim().startsWith("■"))) { ls.splice(i + 1, 0, shownV); continue; }
+      if (i >= 0 && ls[i + 1].trim() === shownV) continue;
+    }
+    rest.push(`・${it.label}：${shownV}`);
+  }
+  const head = `■メールでの回答${got ? `（${got} 受信）` : ""}`;
+  if (!Object.keys(raw).length && String(body).trim()) rest.push(String(body).trim().slice(0, 1500));
+  let out = ls.join("\n");
+  if (rest.length) out = `${out.replace(/\s+$/, "")}\n\n${head}\n${rest.join("\n")}`;
+  return out;
+}

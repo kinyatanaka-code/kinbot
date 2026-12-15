@@ -96,6 +96,7 @@ import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管
 import { registerMcReviews } from "./mcreview.js";   // 口コミ（会社×職種。集めるのは Claude in Chrome。2026-12-14 福井さん）
 import { registerMcOwnAudit } from "./mcownaudit.js";   // 担当の印（BALES の所有者・割り振り・追加・配った記録）の食い違いを数える（読み取り専用・管理者だけ・2026-12-09 福井さん）
 import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
+import { ensureMcHearReply, registerMcHearReply } from "./mchearreply.js";   // ヒアリングのメールへの返信をヒアリング欄・アポの予定に書く（2026-12-15 福井さん）
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
@@ -435,6 +436,7 @@ async function ensure() {
     await ensurePlay(q);
     await ensureMcRec(q);
     await ensureMcApoReply(q);   // アポの案内メールへの先方の返信（2026-12-03）
+    await ensureMcHearReply(q);   // ヒアリングのメールへの先方の返信（2026-12-15）
     await ensureMcBan(q);   // アポ禁の申請（2026-12-07）
     // 受付ブロックで終わりにした会社を、一度だけ掛け直しに戻す（2026-12-09 福井さん「受付ブロックを定期的にアプローチ」「間隔が過ぎた分を戻す」）。
     //   11/26〜12/9 は受付ブロックを「もうかけない」にして、起動のたびに残った会社を終わりにしていた（その処理はここで置きかえた）。
@@ -7386,6 +7388,7 @@ export function registerMcCall(app, deps) {
     afterApo, undoApo, launchLater, sfWrite, sfLeadFill, taskFields, undoFills, undoStage, nextDefault, dayText, hhmm });
   // アポの案内メールへの先方の返信をアポイントのタブに出す・リスケ失注（2026-12-03 福井さん）。中身は server/mcaporeply.js
   registerMcApoReply(app, { guard, isAdmin, me, sfActor, sfLaunch, nameMap, dayText });
+  registerMcHearReply(app, { guard, isAdmin, me, choices: NEED_CHOICES });
   // アポ禁の申請（2026-12-07 福井さん「アポ禁申請依頼を社員に出せるように」）。承認したときだけ、いまあるアポ禁の名簿の登録（設定のアプローチ禁止と同じ）を呼ぶ。中身は server/mcban.js
   registerMcBan(app, { guard, isAdmin, me, nameMap, listMembers, teamOf, watchTo: watchRecipients, publicUrl: pubBase,
     banHit: (lead) => approachBanHitLead({ company: lead.company, phone: lead.phone, sf_lead_id: lead.sf_lead_id }),
