@@ -9,7 +9,7 @@
 //   ・動かすのは必要な分だけ。行き来（A→B と B→A）は作らない。
 // 架電中に動かすので、本人が今日かけた会社・掛け直しの約束がある会社・いまの今日の分の上から20件（画面に出ている・すぐ出る会社）は動かさない。
 // 付け替えは mc_role_deal に1件ずつ前の担当を控えるので、undo で元に戻せる。読むだけの下見（plan）と、書く run を分けている。
-import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol, mcBalesHandoff, mcBalesToday, getSettings, saveSettings } from "./db.js";
+import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol, mcBalesHandoff, mcBalesToday, getSettings, saveSettings, mcTodayOutCheck } from "./db.js";
 import { fairOrd, balKey, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
 import { resolveOwner } from "./mcmodel_owner.js";
@@ -145,7 +145,10 @@ async function loadRows() {
       COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(l.lead_source,''), '-') AS s, (${BALES_PL.replace(/\bsf->/g, "r.sf->")}) AS pl, r.apo_p AS p,
       (${STG} ~ 'コネクト情報' AND ${STG} !~ '(アーカイブ|リサイクル)') AS cx, ${S.nurture} AS nur, ${S.apo} AS apo,
       COALESCE((SELECT bool_or(left(e.value #>> '{}', 10) <= $3) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.reservedAt$'
-        AND COALESCE(r.data->>regexp_replace(e.key, 'reservedAt$', 'isDone'), '') <> 'true'), false) AS due
+        AND COALESCE(r.data->>regexp_replace(e.key, 'reservedAt$', 'isDone'), '') <> 'true'), false) AS due,
+      (SELECT min(left(e.value #>> '{}', 10)) FROM jsonb_each(r.data) e WHERE e.key ~ '^nextActions\\.[0-9]+\\.reservedAt$'
+        AND COALESCE(r.data->>regexp_replace(e.key, 'reservedAt$', 'isDone'), '') <> 'true') AS nd,
+      r.data->>'callResult' AS cr, r.data->>'lastCalledAt' AS lc, r.data->>'lastActivityAt' AS la
     FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
     WHERE ${S.vis} AND (${S.canCall} OR (${STG} ~ 'コネクト情報' AND ${STG} !~ '(アーカイブ|リサイクル)' AND NOT ${S.apo}))`, [mk, mc, day])).rows;
   //   MOCHICALL のリード：担当者名・今日かけた・掛け直しの約束（別に読む。src_key に索引がある）
@@ -160,6 +163,15 @@ async function loadRows() {
     const ord = Array.isArray((t.info || {}).order) ? t.info.order : [];
     for (const x of ord.slice(0, 20)) onScreen.add(String(x).includes("|") ? String(x) : `${t.list_key}|${x}`);
   }
+  //   今日の分に入れない会社（断られて間もない・最近かけた・SF でアポ済みなど。mctodayout.js の判定）は数えも動かしもしない。
+  //   かけるリストの条件（流れ）を通っても今日の分に出ない会社を500件に数えると、今日の分が目標より大きく少なくなる（12/15 の1回目：足立さん 500件の持ちで今日の分 146件）。
+  //   人ごとに変わる「掛け直しの時刻待ち（wait）」は数える
+  const outWhy = new Map(), ms = (v) => { const t = Date.parse(String(v || "")); return Number.isFinite(t) ? t : 0; };
+  for (let i = 0; i < rs.length; i += 3000) {
+    const part = rs.slice(i, i + 3000).map((r) => ({ sk: `${r.l}|${r.k}`, cr: r.cr || "", lc: ms(r.lc), la: ms(r.la), nd: r.nd || "", fu: false }));
+    const w = await mcTodayOutCheck(part, day, { listKey: mk, col: mc, val: "" }).catch(() => null);
+    if (w) for (const [k, v] of w) if (v && v !== "wait") outWhy.set(k, v);
+  }
   const dayStart = Date.parse(`${day}T00:00:00+09:00`);
   const rows = [], why = { fix: { cx: 0, due: 0, nur: 0, apo: 0, promise: 0, calledToday: 0, onScreen: 0 }, others: 0 };
   for (const r of rs) {
@@ -172,6 +184,7 @@ async function loadRows() {
     const fix = Object.values(f).some(Boolean);
     if (pe) for (const [k, v] of Object.entries(f)) if (v) { why.fix[k]++; break; }
     const must = !pe && !!r.cx && !r.apo && r.l === mk;
+    if (outWhy.has(sk) && !must) { why.out = (why.out || 0) + 1; continue; }   // 今日の分に出ない会社（担当はそのまま・数えない）
     if (!pe && !must && (r.nur || r.apo || !!c.next_at)) continue;   // 担当なしのナーチャリング・約束・アポは配らない（前と同じ）
     rows.push({ id: sk, l: r.l, k: r.k, who: pe ? pe.name : null, s: r.s, pl: !!r.pl, p: r.p != null ? Number(r.p) : 0, cn: null, fix: pe ? fix : false, must,
       noName: isNoName({ named: !!c.named, person: c.person }), hasLead: !!c.src_key });

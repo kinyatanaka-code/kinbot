@@ -15428,6 +15428,7 @@ export function setFairPeople(fn) { _fairPeople = fn; _fairPeopleMemo = null; }
 //   名前は一字一句そのまま比べる（MOCHICALL の補充＝mochica_bales_hold。空白を除いて比べると「足立瞬弥」が本人の「足立 瞬弥」と同じになり、読み取りで作られた別の書き方にも配ってしまうため）
 const fairNameKey = (s) => String(s || "").trim();
 //   名簿の人の名前（空白を除いた形）の集まり。10分覚える。読めなければ null（呼ぶ側で「配らない」にする）
+export const mcTodayOutCheck = (items, day, opt) => (_mcTodayOut ? _mcTodayOut(items, day, opt) : Promise.resolve(null));   // 今日の分に入れない会社の判定（mctodayout.js）を mochica_bales_rows の行に当てる（役割の配り直しで、今日かけられる会社だけを数えるため。2026-12-15）
 export const mcRoleSql = () => ({ vis: VIS, canCall: bCanCall(), nurture: mcNurtureSql("r."), apo: BAPO });   // mochica_bales_rows の見える行・かけられる行・ナーチャリング・アポの式（役割で配り直す mcroledeal.js が使う。2026-12-15）
 export const mcFairPeople = () => fairPeopleNow();   // 名簿の人の正式な名前（mochica_bales_rows のコネクト情報の戻し・mcalloccheck.js で使う。2026-12-14）
 async function fairPeopleNow() {
@@ -15777,7 +15778,10 @@ async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
     //   BALES の日時は形がそろわないことがあるので、SQL で日時に直さずここで読む（読めない値は「かけていない」とみなす）
     const lc = c.lc ? Date.parse(c.lc) : NaN;
     if (Number.isFinite(lc) && lc >= at) return false;
-    const an = c.an && c.an !== BALES_NONE ? c.an : "";
+    //   管理者・配り直しで「未割り振り」に戻した会社（BALES_NONE）は、だれのものでもない。グループを入れた人へ戻さない
+    //   （2026-12-15 役割の配り直し mcroledeal.js で小賀坂さんから戻した会社が、グループ経由で小賀坂さんのかけるリストに残っていた）
+    if (c.an === BALES_NONE) return false;
+    const an = c.an ? c.an : "";
     if (an) return ownSame(an, val);
     if (c.hof) return ownSame(c.hof, val);
     return c.list_key !== listKey || !String(c.bo || "").trim() || ownSame(c.bo, val);
