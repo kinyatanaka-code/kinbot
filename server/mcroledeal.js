@@ -13,6 +13,7 @@ import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol
 import { fairOrd, balKey, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
 import { resolveOwner } from "./mcmodel_owner.js";
+import { mustCheck, mustOn } from "./mcmust.js";
 
 const P = () => dbPool();
 export const ROLE_TARGET = 500;
@@ -217,6 +218,18 @@ async function loadRows() {
     const w = await mcTodayOutCheck(part, day, { listKey: mk, col: mc, val: "" }).catch(() => null);
     if (w) for (const [k, v] of w) if (v && v !== "wait") outWhy.set(k, v);
   }
+  //   必須の証拠（新卒媒体の掲載・従業員100名以上など。mcmust.js）がそろわない会社も、今日の分には出ない（db.js mcTodayHold が外す）。
+  //   これを見ないと、入れ替えで入れた会社が今日の分に出ない（12/15：重永さんへ入れたマイナビ掲載21件のうち今日の分に出たのは1件）
+  const mustOff = new Set();
+  if (await mustOn(P()).catch(() => null)) {
+    const cand = rs.filter((r) => !outWhy.has(`${r.l}|${r.k}`));
+    for (let i = 0; i < cand.length; i += 3000) {
+      const mu = await mustCheck(P(), cand.slice(i, i + 3000).map((r) => ({ l: r.l, k: r.k }))).catch(() => null);
+      if (!mu) continue;
+      for (const r of cand.slice(i, i + 3000)) { const v = mu.get(`${r.l}|${r.k}`); if (v && !v.ok) mustOff.add(`${r.l}|${r.k}`); }
+    }
+  }
+  for (const k of mustOff) outWhy.set(k, "must");
   const dayStart = Date.parse(`${day}T00:00:00+09:00`);
   const rows = [], why = { fix: { cx: 0, due: 0, nur: 0, apo: 0, promise: 0, calledToday: 0, onScreen: 0 }, others: 0 };
   for (const r of rs) {
