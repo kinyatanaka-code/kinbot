@@ -166,7 +166,12 @@ function cuts() {
   const MY_UNK_N = !_mediaOk ? "NULL::int" : `(SELECT r.unknown FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.unknown IS NOT NULL ORDER BY r.id DESC LIMIT 1)`;
   //   媒体の読み直しを止めている（MC_MEDIA_OFF=1）ときは、待っても社名がそろわないので「自動で調べ中」にしない
   const MY_WAIT = process.env.MC_MEDIA_OFF === "1" ? "false" : `NOT ${MY_NAMED}`;
-  const MY_UNK_WHY = `'マイナビの一覧に社名の分からない会社が残っている（' || COALESCE(${MY_UNK_N}::text || '社', '数を数える前') || '。毎晩約300社ずつ開いて社名を確かめる）'`;
+  //   1晩に開ける社数（2026-12-16 オーナーの決定3）：マイナビは2分に1回しか開けず、夜の窓（10時間）を全部使っても約300社が上限。
+  //   12-14・15 の夜は、その枠を従業員数の調べ・インテントと分け合い、夜中の入れ替えでも止まったので、社名が分かったのは1晩60〜70社だった。
+  //   社名読みを先にしている間（server/mcmedia.js の mynaviNamesFirst）は2つが控えるので、始めの数分（サイトマップを読む）を除いて1晩およそ250〜290社。
+  //   この理由が出ているのは残りが MCCALL_MYNAVI_UNKNOWN_PCT ％を超えている間＝優先が効いている間なので、優先を外したとき（=0）だけ分け合う数を書く
+  const MY_PACE = process.env.MCCALL_MYNAVI_NAMES_FIRST === "0" ? "夜の窓に、ほかの調べと2分に1回の枠を分け合って開くので1晩およそ60〜90社" : "夜の窓に、社名読みを先にして2分に1社ずつ開くので1晩およそ250〜290社";
+  const MY_UNK_WHY = `'マイナビの一覧に社名の分からない会社が残っている（' || COALESCE(${MY_UNK_N}::text || '社', '数を数える前') || '。${MY_PACE}の社名を確かめる）'`;
   const MYNAVI = `CASE WHEN ${MN}->>'status' = 'listed' OR ${NG_MY("c")} THEN '掲載あり' WHEN ${MN}->>'status' IN ('none','notfound') THEN '掲載なし'
     WHEN ${SIB("1", `(${NG_MY("s2")} OR EXISTS (SELECT 1 FROM mc_mynavi m2 WHERE m2.ckey = s2.seg->>'ckey' AND m2.data->>'status' = 'listed'))`)} IS NOT NULL THEN '掲載あり'
     WHEN ${NG_CHECKED} AND ${MY_READ} AND ${MY_NAMED} THEN '掲載なし' ELSE '未確認' END`;

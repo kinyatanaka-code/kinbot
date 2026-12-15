@@ -323,6 +323,8 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   assert.deepEqual(by(sU, "mynavi"), [1, 0, 2, 0], "社名の分からない会社が残っている");
   assert.deepEqual(by(sU, "newgrad"), [1, 0, 2, 0]);
   assert.ok(Object.keys(sU.why.mynavi).some((w) => /社名の分からない会社が残っている（1600社/.test(w)), JSON.stringify(sU.why.mynavi));
+  //   2026-12-16（決定3）：1晩の社数は、社名読みを先にしている間の見込み（250〜290社）。前の「毎晩約300社」は分け合っていた実際（60〜70社）と合わなかった
+  assert.ok(Object.keys(sU.why.mynavi).some((w) => /1晩およそ250〜290社/.test(w) && !/300社/.test(w)), JSON.stringify(sU.why.mynavi));
   assert.ok(Object.keys(sU.why.newgrad).some((w) => /社名の分からない会社/.test(w)), JSON.stringify(sU.why.newgrad));
   //   2026-12-14 の案：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切る（既定0。決めるのはオーナー）
   process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0.5";
