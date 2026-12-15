@@ -3542,7 +3542,9 @@ export function registerMcCall(app, deps) {
   const fairPeopleFn = async () => {
     const bm = await balesMain(); if (!bm) return [];
     const ro = await internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true));
-    const only = await fairGets();
+    //   2026-12-15 朝：シフト表の読み込み（fairGets）は、ここ（今日の分を1人ずつ作る順番待ちの中）では使わない。
+    //   Google への問い合わせが返ってこないと全員の今日の分づくりが止まり、朝のかけるリストが配られなかったため。出勤で絞るのは止め、配る人の絞り（mcFairOnly）だけにした
+    const only = await fairOnly();
     const out = [];
     for (const p of ro) { if (!p.email || (only && !only.has(String(p.email).toLowerCase()))) continue; const o = await todayOwnerOf(p.email, bm).catch(() => ""); if (o) out.push(o); }
     if (!out.length) throw new Error("名簿の人の持ち主の名前が1人も見つかりません");
@@ -3561,7 +3563,7 @@ export function registerMcCall(app, deps) {
   setTimeout(() => { mcFairRepair1210().then((r) => r && !r.skipped && console.log("[mccall] 12/10 の後始末", JSON.stringify(r))).catch((e) => console.warn("[mccall] 12/10 の後始末ができませんでした", e.message)); }, 120e3).unref?.();
   registerMcTodayAll(app, { adminOnly, me, getSettings, saveSettings, mcBalesToday, balesMain, todayList, todayOwnerOf, syncToday, todayDay,
     roster: async () => internRoster((await listUsers().catch(() => [])).filter((x) => x && x.email), await loadPeople(true)),
-    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly: async () => { _fairGetsMemo = null; setFairPeople(fairPeopleFn); return fairGets(); }, fairNote: () => _fairNote });
+    flight: _todayFlight, syncMemo: _todaySync, offDay: bookOffDays, fairOnly, fairNote: () => "" });   // 出勤で絞るのは 2026-12-15 に止めた（上の fairPeopleFn と同じ理由）
 
   // Bales の追いかけ中のリードを、Bales の今の所有者のまま MOCHICALL の本人へ引き継ぐ（2026-11-24 福井さん
   //   「リードステージがコネクト情報やジャッジでリサイクルではない、かつ最終架電が営業フォローのリストを、そのまま MOCHICALL のインターン生個人リードに追加して引き継ぐ」）。

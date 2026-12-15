@@ -15378,7 +15378,12 @@ function bAlive() {
   return balesCallableSql({ call: BALES_STG.call.replace(/data->>/g, "r.data->>"), apo: BAPO });
 }
 let _mcTodayQ = Promise.resolve();
-const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
+//   1人の作成が MC_TODAY_LOCK_MS（3分）を超えたら、順番待ちだけは次の人へ進める（2026-12-15 朝：1か所の問い合わせが返ってこず、
+//   全員の今日の分づくりが後ろで止まって、かけるリストが配られなかったため）。止まった作成そのものは続き、終われば結果を返す
+const MC_TODAY_LOCK_MS = 180e3;
+const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn);
+  let tm; const cap = new Promise((ok) => { tm = setTimeout(() => { console.warn(`[mcToday] 今日の分づくりが${MC_TODAY_LOCK_MS / 1000}秒を超えたので、順番待ちを次の人へ進めます`); ok(); }, MC_TODAY_LOCK_MS); tm.unref?.(); });
+  _mcTodayQ = Promise.race([r.catch(() => {}), cap]).finally(() => clearTimeout(tm)); return r; };
 // 今日かけるリストに入れない会社の決まり（server/mctodayout.js が起動時に渡す。渡されていなければ今までどおり＝何も外さない）（2026-12-06 福井さん）
 let _mcTodayOut = null;
 // 補充を受け取れる人＝インターン生の名簿の人の、リスト管理の持ち主の名前（2026-12-10）。mccall.js が起動時に渡す（setFairPeople）。
