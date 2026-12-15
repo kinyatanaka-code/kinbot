@@ -209,6 +209,13 @@ function shoboKey(env) {
   for (const name of SHOBO_KEY_NAMES) { const v = String(env[name] || "").trim(); if (v) return { key: v, keyName: name }; }
   return { key: "", keyName: "" };
 }
+// SHOBO の Gemini は、ふだんは止めておく（2026-12-15 田中さん「shobo の全部の GEMINI API はきって！
+//   MOCHICA は MOCHICA で API 契約してつなぎなおす」）。いまのキーの請求をこちらで持たないため、
+//   SHOBO から Gemini へは何も送らない。MOCHICA の契約でつなぎ直したら、新しいキーを SHOBO_GEMINI_API_KEY に入れ、
+//   SHOBO_GEMINI_ENABLED=1 にすると元どおり動く（コードを戻さなくてよいように、環境変数で戻せる形にした）。
+function shoboOff() { return String(process.env.SHOBO_GEMINI_ENABLED || "").trim() !== "1"; }
+const SHOBO_OFF_MSG = "SHOBO の AI（Gemini）は止めています（2026-12-15 田中さんの指示：MOCHICA で API の契約をしてつなぎ直すまで）。つなぎ直したら SHOBO_GEMINI_API_KEY に新しいキーを入れ、SHOBO_GEMINI_ENABLED=1 にしてください。";
+let shoboOffWarned = false;
 function shoboCfg() {
   const env = process.env;
   const price = String(env.SHOBO_GEMINI_PRICE || "0.50,1.00,3.00").split(",").map(Number);   // 1M トークンあたり USD [入力, 音声入力, 出力(思考込み)]
@@ -224,7 +231,9 @@ function shoboCfg() {
 function isShoboCall() {
   if (shoboAls.getStore()?.shobo) return true;
   const lim = Error.stackTraceLimit; Error.stackTraceLimit = 40; const st = String(new Error().stack || ""); Error.stackTraceLimit = lim;
-  return /\/server\/mc[a-z]+\.js:\d+/.test(st);
+  // mcp.js（kinbot のコネクタ）は名前が mc で始まるだけで SHOBO ではない。SHOBO を止めたときに
+  //   コネクタの AI まで止まらないよう外す（2026-12-15）。MOCHICALL の道具は mc*.js を通るので、そちらで SHOBO と分かる
+  return /\/server\/mc(?!p\.js)[a-z]+\.js:\d+/.test(st);
 }
 const jstMonth = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
 let shoboSpend = { month: jstMonth(), jpy: 0, calls: 0, blocked: 0 };
@@ -235,7 +244,8 @@ export function shoboSpendLoad(s) { shoboRoll(); if (s && s.month === shoboSpend
 export function shoboSpendSnapshot() { shoboRoll(); const d = shoboDirty; shoboDirty = false; return d ? { ...shoboSpend } : null; }
 export function shoboGeminiStatus() {
   shoboRoll(); const c = shoboCfg();
-  return { configured: !!c.key, keyName: c.keyName, keyLast4: c.key ? c.key.slice(-4) : "", model: c.model, month: shoboSpend.month, spentJpy: Math.round(shoboSpend.jpy), limitJpy: c.limitJpy, calls: shoboSpend.calls, blocked: shoboSpend.blocked, stopped: shoboSpend.jpy >= c.limitJpy };
+  const off = shoboOff();
+  return { off, configured: !!c.key, keyName: c.keyName, keyLast4: c.key ? c.key.slice(-4) : "", model: c.model, month: shoboSpend.month, spentJpy: Math.round(shoboSpend.jpy), limitJpy: c.limitJpy, calls: shoboSpend.calls, blocked: shoboSpend.blocked, stopped: off || shoboSpend.jpy >= c.limitJpy };
 }
 function shoboAddCost(um, search) {
   const c = shoboCfg(); shoboRoll();
@@ -271,6 +281,13 @@ function shoboStoppedResponse(c) {
 async function shoboFetch(input, init) {
   const c = shoboCfg();
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  // 止めているときは送らずに返す。月の上限と同じ 429 にしたのは、裏の見回り（従業員数の読み取りなど）が
+  // 429 を「止まった」と受け取って、同じ会社を何度も試さずに休むようにできているため
+  if (shoboOff()) {
+    shoboSpend.blocked++; shoboDirty = true;
+    if (!shoboOffWarned) { shoboOffWarned = true; console.warn("[SHOBO Gemini] SHOBO_GEMINI_ENABLED=1 でないため、SHOBO から Gemini には送りません"); }
+    return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: SHOBO_OFF_MSG } }), { status: 429, headers: { "content-type": "application/json" } });
+  }
   if (!c.key) { console.error("[SHOBO Gemini] SHOBO_GEMINI_API_KEY が未設定のため送れません"); return new Response(JSON.stringify({ error: { code: 503, message: "SHOBO 用の Gemini キー（SHOBO_GEMINI_API_KEY）が未設定です。管理者に連絡してください。" } }), { status: 503, headers: { "content-type": "application/json" } }); }
   shoboRoll();
   const counted = /:(generateContent|streamGenerateContent|embedContent|batchEmbedContents)\b/.test(url);
