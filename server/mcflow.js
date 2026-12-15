@@ -261,7 +261,8 @@ export async function flowWhyOf(leads, items, cfg, fn) {
   const liftOf = (rules) => restage(out, cfgOff(cfg, rules), fn).filter((x) => x.st >= FLOW_KAKERU).length;
   const can = KAKE_RULES.filter((r) => !r.lock && ruleOn(cfg, r));
   const lift = [];
-  for (const r of can) { const n = liftOf([r]); if (n) lift.push({ why: r.label, n }); }
+  //   条件ごとに数え直すので、1つ数えるたびに手放す（サーバーを長く止めない）
+  for (const r of can) { const n = liftOf([r]); if (n) lift.push({ why: r.label, n }); await new Promise((ok) => setImmediate(ok)); }
   lift.sort((a, b) => b.n - a.n);
   const ev = can.filter((r) => r.k === "evGrad" || r.k === "evEmp");
   //   かけてはいけない・かけても意味がない会社（前の MQL の条件・アポ済み・終わった・お断り・30日の断り）は、まとめて外すときも残す
@@ -272,7 +273,23 @@ export async function flowWhyOf(leads, items, cfg, fn) {
     { why: "「売れる形でない」を全部外す", n: liftOf(can.filter((r) => r.g === "out")) },
     { why: "かけてはいけない会社（禁止・MOCHICA ユーザー・番号なし・商談中など）とアポ済み・終わった・お断り・30日の断りだけ残し、ほかを全部外す", n: liftOf(soft) },
   ];
-  return { leads: leads.length, companies: now.length, how, miss: miss.length, missSample: miss.slice(0, 10),
+  //   お断り・アーカイブ／リサイクルの印で外れている会社が、売れる形の3つの条件（mcicp.js strongOk）のどれを満たしていないか（2026-12-15）。
+  //   1社で複数に当たれば、それぞれに数える。ほかの外す理由（禁止・商談中など）が先に当たる会社も含む
+  const strongMiss = { n: 0, ok: 0, noRead: 0, noGrad: 0, noEmp: 0, hiresUnknown: 0, hiresLow: 0 };
+  const hmin = Number((cfg.kp || {}).hires) || 6;
+  for (const x of out) {
+    const f = (x.pre && Array.isArray(x.pre.flags)) ? x.pre.flags : [];
+    if (!f.some((k) => STRONG_SKIP.includes(k))) continue;
+    strongMiss.n++;
+    if (strongOk(x.pre, x.a, cfg)) { strongMiss.ok++; continue; }
+    if (!x.pre.mu) strongMiss.noRead++;
+    if (f.includes("evGrad")) strongMiss.noGrad++;
+    if (f.includes("evEmp")) strongMiss.noEmp++;
+    const hn = x.a && x.a.hiresN != null ? x.a.hiresN : null, hb = x.a ? x.a.hires : null;
+    if (hn == null && !hb) strongMiss.hiresUnknown++;
+    else if ((hn != null ? hn : { "1〜2名": 1, "3〜5名": 3 }[hb] || 99) < hmin) strongMiss.hiresLow++;
+  }
+  return { leads: leads.length, companies: now.length, how, miss: miss.length, missSample: miss.slice(0, 10), strongMiss,
     ok: now.length - out.length, out: out.length, drop: tally(out.map((x) => x.drop || "（理由なし）")), lift, combo };
 }
 

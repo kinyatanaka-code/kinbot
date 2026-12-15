@@ -330,18 +330,20 @@ const isOn = (r, cfg) => r.lock || !!((cfg[r.g] || ICP_DEFAULT[r.g] || {})[r.k])
 export const STRONG_SKIP = ["rej", "arch"];
 const HIRE_LO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21〜50名": 21, "51名以上": 51 };
 export function strongOk(pre, a, cfg = ICP_DEFAULT) {
-  if (process.env.MC_STRONG_OFF === "1" || !pre || !pre.mu || !a) return false;
+  if (!pre || !pre.mu || !a) return false;
   const f = Array.isArray(pre.flags) ? pre.flags : [];
   if (f.includes("evGrad") || f.includes("evEmp")) return false;
   const min = Number((cfg.kp || ICP_DEFAULT.kp).hires) || ICP_DEFAULT.kp.hires;
   const n = a.hiresN != null ? Number(a.hiresN) : HIRE_LO[a.hires] != null ? HIRE_LO[a.hires] : null;
-  return n != null && n >= min;
+  //   環境変数を読むのは遅いので、ほかの条件を満たした会社だけで読む（13万件を数え直すときに重くしないため）
+  return n != null && n >= min && process.env.MC_STRONG_OFF !== "1";
 }
 //   a を渡すと、売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（上の strongOk）
 export function preApply(pre, cfg = ICP_DEFAULT, a = null) {
   if (!pre) return null;
   const f0 = Array.isArray(pre.flags) ? pre.flags : [];
-  const f = a && strongOk(pre, a, cfg) ? f0.filter((k) => !STRONG_SKIP.includes(k)) : f0;
+  //   お断り・アーカイブの印がある会社だけ判定する（印の無い会社に strongOk を回さない）
+  const f = a && f0.some((k) => STRONG_SKIP.includes(k)) && strongOk(pre, a, cfg) ? f0.filter((k) => !STRONG_SKIP.includes(k)) : f0;
   const r = KAKE_RULES.find((x) => x.g !== "out" && f.includes(x.k) && isOn(x, cfg));
   if (r) return { st: 1, drop: r.label };
   return pre.other ? { st: 1, drop: pre.other } : null;
