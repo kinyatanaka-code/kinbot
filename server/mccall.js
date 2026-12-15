@@ -23,7 +23,7 @@ import { setFairPeople, mcFairRepair1210 } from "./db.js";
 import { setRosterAll } from "./mcfair.js";   // 名簿の全員（2026-12-14）   // 補充は名簿の人だけ（2026-12-10）
 import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // リードと行の結び方を1か所に寄せた式（前は SQL に直書き）
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
-import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
+import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson } from "./chat.js";
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
@@ -192,6 +192,24 @@ const P = () => dbPool();
 //   なぜ：前は String(null) の "null" が、そのままメンバーとして保存されていたため
 const cleanEmails = (a, max = 200) => [...new Set((Array.isArray(a) ? a : []).map((x) => (x == null ? "" : String(x).toLowerCase().trim())).filter(Boolean))].slice(0, max);
 import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけにする入口は mcmodel_text.js
+// インターン生が MOCHICALL から送るメールは、すべて福井さんを CC に入れる（2026-12-15 福井さん「インターン生のすべてのメールのCCに福井を入れる」）。
+//   なぜ：インターン生がお客様に何を送ったかを、福井さんがその場で見て、まちがいに早く気づけるようにするため。
+//   送る・下書きを作る入口（gmailSend / gmailCreateDraft）をここで包むので、この先にメールの種類が増えても漏れない。
+//   CC 先は環境変数 MC_INTERN_CC（カンマ区切り）で変えられる。空文字にすると止まる。
+const INTERN_CC = (process.env.MC_INTERN_CC ?? "sho.fukui@neo-career.co.jp").split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+let _ccIsIntern = async () => false;   // registerMcCall で index.js のインターン判定に差し替える
+async function withInternCc(owner, o = {}) {
+  const from = String(owner || "").toLowerCase();
+  if (!INTERN_CC.length || !from || INTERN_CC.includes(from)) return o;
+  if (!(await _ccIsIntern(from).catch(() => false))) return o;
+  // 宛先（To・CC・BCC）にもう入っている人は足さない（同じ人に2通届かないように）
+  const have = new Set(`${o.to || ""},${o.cc || ""},${o.bcc || ""}`.toLowerCase().match(/[^\s<>,;"']+@[^\s<>,;"']+/g) || []);
+  const add = INTERN_CC.filter((x) => !have.has(x));
+  if (!add.length) return o;
+  return { ...o, cc: [o.cc, ...add].map((x) => String(x || "").trim()).filter(Boolean).join(", ") };
+}
+const gmailSend = async (owner, o) => gmailSendRaw(owner, await withInternCc(owner, o));
+const gmailCreateDraft = async (owner, o) => gmailCreateDraftRaw(owner, await withInternCc(owner, o));
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 // リストの名前を、前の名前と一字一句同じときだけ付け替える（2026-12-11「今日かけるリスト（リスト管理）」→「かけるリスト」）。
 //   管理者が画面で付けた別の名前は変えない。id・印（today_src）は触らないので、記録・集計はそのままつながる。戻すときは from と to を入れ替えて呼ぶ。
@@ -1065,6 +1083,7 @@ export function registerMcCall(app, deps) {
   startMql({ getOwner: sfOwner, refreshSeg, ensure,
     listIds: async () => (await P().query(`SELECT id FROM mc_call_lists WHERE biz=$1 AND NOT closed`, [BIZ])).rows.map((r) => r.id) });
   const isMcIntern = deps.isMcIntern || (async () => false);
+  _ccIsIntern = isMcIntern;   // インターン生のメールに福井さんを CC で入れる判定（上の withInternCc）
   const me = (req) => String(req.user || "").toLowerCase();
   const guard = (fn) => async (req, res) => {
     try { if (!req.user) return res.status(401).json({ error: "ログインしてください" }); await ensure(); await fn(req, res); }
@@ -5423,6 +5442,7 @@ export function registerMcCall(app, deps) {
   }));
 
   registerSequences(app, {
+    send: gmailSend,   // 追いメールもインターン生のときは福井さんを CC に入れる（withInternCc）
     P, ensure, guard, me, publicUrl: (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "")).replace(/\/$/, ""),
     async recipientFor(req, id) {
       const {lead, mails} = await leadFor(req, id, {withMails:true});
