@@ -353,16 +353,28 @@ async function uploadOne(f, onProg) {
   throw new Error("最後まで送れませんでした。もう一度お試しください");
 }
 
+// 画面の下に出すお知らせ（スマホでも、入れているところ・入れられなかった理由が必ず見えるように）（2026-12-16 田中さん「開くってやっても格納されない」）
+function toast(m, keep) {
+  let t = document.querySelector(".kc-toast"); if (!t) { t = document.createElement("div"); t.className = "kc-toast"; document.body.appendChild(t); }
+  t.textContent = m; t.hidden = false; clearTimeout(toast._t); if (!keep) toast._t = setTimeout(() => { t.hidden = true; }, 5000);
+}
+// 種類（mime）から拡張子を出す。iPhone では名前に拡張子が付かないことがあるため
+const EXT_OF = { "application/pdf": "pdf", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx", "application/vnd.ms-powerpoint": "ppt", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx", "application/vnd.ms-excel": "xls", "image/png": "png", "image/jpeg": "jpg", "application/zip": "zip", "video/mp4": "mp4", "video/quicktime": "mov" };
 $("kcFile").addEventListener("change", async (e) => {
-  const files = [...(e.target.files || [])]; e.target.value = "";
-  const x = items.find((y) => y.id === addFor); if (!x || !files.length) return;
+  let files = [...(e.target.files || [])]; e.target.value = "";
+  const x = items.find((y) => y.id === addFor);
+  if (!files.length) { toast("ファイルが届きませんでした。もう一度選んでください（Google ドライブ・iCloud のファイルは、先に端末に読み込まれるまで少し待ってください）"); return; }
+  if (!x) { toast("どの会社に入れるかが分からなくなりました。ページを開き直して、もう一度お試しください"); return; }
   const folder = addFolder;
-  const say = (m) => { const st = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"] [data-st]`); if (st) st.textContent = m; if (sheet && sheet.x === x) sheetSay(m); };
+  const say = (m, keep) => { const st = document.querySelector(`.kc-card[data-id="${CSS.escape(x.id)}"] [data-st]`); if (st) st.textContent = m; if (sheet && sheet.x === x) sheetSay(m); toast(m, keep); };
+  files = files.map((f) => { if (OK_EXT.test(f.name) || !EXT_OF[f.type]) return f; try { return new File([f], `${f.name}.${EXT_OF[f.type]}`, { type: f.type }); } catch { return f; } });
   for (const f of files) {
+    if (/\.(gslides|gdoc|gsheet)$/i.test(f.name)) { say(`「${f.name}」は Google スライド・ドキュメントのままなので入れられません。Google ドライブで PowerPoint か PDF としてダウンロードしてから入れてください`); continue; }
     if (!OK_EXT.test(f.name)) { say(`「${f.name}」は入れられない種類です（PDF・PowerPoint・Excel・画像・zip・テキスト・動画・音声が使えます）`); continue; }
+    if (!f.size) { say(`「${f.name}」の中身が空でした。iCloud・Google ドライブのファイルは、端末に読み込まれてからもう一度選んでください`); continue; }
     try {
-      say(`「${f.name}」を入れています…${f.size > SMALL ? "（大きい資料なので少し時間がかかります。このページを閉じないでください）" : ""}`);
-      const doc = await uploadOne(f, (p) => say(`「${f.name}」を送っています… ${Math.floor(p * 100)}%（このページを閉じないでください）`));
+      say(`「${f.name}」を入れています…${f.size > SMALL ? "（大きい資料なので少し時間がかかります。このページを閉じないでください）" : ""}`, true);
+      const doc = await uploadOne(f, (p) => say(`「${f.name}」を送っています… ${Math.floor(p * 100)}%（このページを閉じないでください）`, true));
       await api(`/api/kincloud/companies/${encodeURIComponent(x.id)}/attach`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ docId: doc.id, folderId: folder }) });
       x.docs.unshift({ id: doc.id, name: doc.name, filename: f.name, mime: doc.mime || "", size: f.size, at: new Date().toISOString(), folder });
       if (folder) openFolders.add(folder);
