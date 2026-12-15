@@ -2756,6 +2756,8 @@ button.pipe-cell { background: none; border: none; cursor: pointer; color: #0F6E
 .ap-cfg-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
 @media (max-width: 720px) {
   .ap-cfg-row { flex-direction: column; align-items: flex-start; gap: 10px; }
+  /* 縦に並べると「flex:1 1 220px」の 220px が高さになり、検索の欄がスマホで大きな箱になっていた（2026-12-15）。高さは中身に合わせ、横いっぱいに */
+  .ap-cfg-row > [style*="flex:"] { flex: 0 0 auto !important; width: 100%; box-sizing: border-box; }
 }
 
 /* 実績：商談種別・日次確認・パイプラインをfn4トンマナに統一 */
