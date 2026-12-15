@@ -151,6 +151,10 @@ const digits = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
 
 let _ready = null;
+// 索引を後ろで作る（待たない）。CONCURRENTLY なので作る間も表の読み書きを止めない。もうあれば DB がすぐ返す
+function bgIndex(ix) {
+  P().query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${ix}`).catch((e) => console.warn("[mccall] 索引を作れませんでした（次の起動でやり直します）", ix.split(" ")[0], e.message));
+}
 async function ensure() {
   if (!P()) throw new Error("データベースにつながっていません");
   if (_ready) return _ready;
@@ -308,6 +312,12 @@ async function ensure() {
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_attempt ON mc_call_logs(callback_for) WHERE callback_for IS NOT NULL AND NOT undone`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_slot ON mc_call_logs(lead_id,next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_customer_due ON mc_call_logs(next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
+    // 会社を開くたびに、電話番号（数字だけ）・会社名・SF のリードで、ほかの記録を探す（過去の履歴・番号ごとのつながった実績）。
+    //   索引が無く、開くたびに架電の記録をすべて（本番で数万件）たどっていた（2026-12-02 福井さん「MOCHICALL が重くて架電リストが表示されない」）。
+    //   作る間も書き込みを止めないよう CONCURRENTLY で、待たずに後ろで作る（できるまでは今までどおり全部たどる）
+    for (const ix of [`ix_mc_call_logs_phd ON mc_call_logs ((regexp_replace(COALESCE(phone,''),'[^0-9]','','g')))`,
+      `ix_mc_call_leads_phd ON mc_call_leads ((regexp_replace(COALESCE(phone,''),'[^0-9]','','g')))`,
+      `ix_mc_call_leads_co ON mc_call_leads (company)`, `ix_mc_call_leads_sf ON mc_call_leads (sf_lead_id) WHERE sf_lead_id IS NOT NULL`]) bgIndex(ix);
     // リスト管理の「今日かけるリスト」から「かける」を出す（2026-11-23 福井さん）。today_src＝その入れ先のリスト（1本だけ。閉じると今までの出し方に戻る）、
     //   today_day＝そのリードがだれかの今日かけるリストに入った日（日本時間の YYYY-MM-DD）
     await q(`ALTER TABLE mc_call_lists ADD COLUMN IF NOT EXISTS today_src BOOLEAN NOT NULL DEFAULT false`);
@@ -318,6 +328,8 @@ async function ensure() {
     await ensureImp(q);     // 担当者の印象（mc_call_logs.imp。2026-12-01 第6段）
     await ensureHours().catch((e) => console.warn("[mchours] 営業時間の表を作れませんでした（あとで作り直します）", e.message));   // 営業時間の控え（mc_biz_hours。架電画面が読む）
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS today_day TEXT`);
+    //   今日かけるリストの人の「かける」と残りの数え：その人・その日の分だけを引く（今日かけるリストには前の日までの分もたまっていくため。2026-12-02）
+    bgIndex(`ix_mc_call_leads_today ON mc_call_leads (assigned_to, today_day) WHERE NOT done AND today_day IS NOT NULL`);
     // 企業の優先度（リスト管理で付けたもの。3＝高・2＝中・1＝低・空＝未設定）（2026-11-25 福井さん）。
     //   2026-11-27 から読まない（並びはアポ確率で決める。オーナー「優先度という概念を削除」）。付けた値は消さずに残す
     await q(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS prio SMALLINT`);
@@ -3050,7 +3062,8 @@ export function registerMcCall(app, deps) {
   const _todaySync = new Map();
   async function syncToday(u, owner, bm, tid) {
     const day = todayDay();
-    const t = await mcBalesToday(bm.listKey, { col: bm.col, val: owner }); if (!t) return null;
+    //   今日かけた件数・ホット度の内訳はここでは使わないので数えない（1件かけるたびに全員分を数えていた。2026-12-02）
+    const t = await mcBalesToday(bm.listKey, { col: bm.col, val: owner, counts: false }); if (!t) return null;
     const ck = `${day}|${bm.listKey}|${owner}|${tid}|${t.made_at ? new Date(t.made_at).getTime() : ""}`, prev = _todaySync.get(u);
     if (prev && prev.ck === ck && Date.now() - prev.at < 10 * 60 * 1000) return prev.res;
     //   主のリストの分（keys）と、人に足したリストの分（ext＝[[list_key, row_key]]・2026-11-25）を同じ形（[list_key, row_key]）にそろえて入れる
