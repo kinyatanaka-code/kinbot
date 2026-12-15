@@ -109,15 +109,45 @@ const nameOf = (x, key) => { const [k, v] = String(key).split(":"); if (k === "f
 
 // 資料の中身を見る（カードの資料・送ったリンクの資料のどちらからも）。PowerPoint はブラウザだけでは開けないので、ダウンロードして見てもらう
 //   （お客様に送ったリンクでは、スライドとして見られます）
+// PDF はページを画面の幅に合わせて描く（2026-12-15 田中さん「スマホからでもみやすくして」）。
+//   iPhone はページの中に PDF をそのまま埋めると、原寸のまま横にはみ出して読めないため。お客様の画面（doc.html）と同じ PDF.js を使う
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+let _pdfjsP = null;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!_pdfjsP) _pdfjsP = new Promise((ok, ng) => { const sc = document.createElement("script"); sc.src = PDFJS; sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS.replace("pdf.min.js", "pdf.worker.min.js"); ok(window.pdfjsLib); }; sc.onerror = () => { _pdfjsP = null; ng(new Error("PDF の表示の部品を読めませんでした")); }; document.head.appendChild(sc); });
+  return _pdfjsP;
+}
+const isPdf = (d) => /pdf/i.test(String((d && d.mime) || "")) || /\.pdf$/i.test(String((d && d.filename) || ""));
+const isImg = (d) => /^image\//i.test(String((d && d.mime) || "")) || /\.(png|jpe?g|gif|webp)$/i.test(String((d && d.filename) || ""));
+async function drawPdf(box, src) {
+  box.innerHTML = '<div class="kc-pvmsg">読み込み中…</div>';
+  try {
+    const lib = await loadPdfJs();
+    const pdf = await lib.getDocument(src).promise;
+    box.innerHTML = "";
+    const w = Math.max(200, box.clientWidth - 2), dpr = Math.min(2, window.devicePixelRatio || 1);
+    for (let n = 1; n <= pdf.numPages; n++) {
+      if (!box.isConnected) return;   // 途中で閉じた
+      const page = await pdf.getPage(n);
+      const vp = page.getViewport({ scale: (w / page.getViewport({ scale: 1 }).width) * dpr });
+      const cv = document.createElement("canvas"); cv.width = vp.width; cv.height = vp.height; cv.className = "kc-pvpage";
+      box.appendChild(cv);
+      await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+    }
+  } catch (err) { box.innerHTML = `<div class="kc-pvmsg">うまく表示できませんでした（${esc(err.message)}）。<br><a class="kc-btn" style="text-decoration:none;display:inline-block;margin-top:10px" href="${src}" target="_blank" rel="noopener">別の画面で開く</a></div>`; }
+}
 function showPreview(docId, d) {
   const pv = document.createElement("div"); pv.className = "kc-pv";
   const src = `/api/kincloud/docs/${encodeURIComponent(docId)}/preview`;
   const bar = `<div class="bar"><b>${esc((d && d.name) || "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div>`;
-  pv.innerHTML = isPpt(d)
-    ? `${bar}<div style="background:#fff;border-radius:12px;padding:24px;text-align:center;line-height:1.8">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div>`
-    : `${bar}<iframe src="${src}"></iframe>`;
+  if (isPpt(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><div class="kc-pvmsg">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div></div>`;
+  else if (isImg(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><img src="${src}" alt="" class="kc-pvpage" /></div>`;
+  else if (isPdf(d) || !d || !d.mime) pv.innerHTML = `${bar}<div class="kc-pvbody" data-pdf></div>`;
+  else pv.innerHTML = `${bar}<iframe src="${src}"></iframe>`;
   pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
   document.body.appendChild(pv);
+  const pb = pv.querySelector("[data-pdf]"); if (pb) drawPdf(pb, src);
 }
 
 document.addEventListener("click", async (e) => {
