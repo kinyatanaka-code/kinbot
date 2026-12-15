@@ -14,7 +14,7 @@
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、1〜2営業日あけて前回と違う時間帯に自動で掛け直しに回し、8回続いたら一度休ませる（mccadence.js。解除できる）。記録の取り消しは「元に戻す」で行う。
 import { dbPool, listUsers, approachBanHit, approachBanHitSync, approachBanHitLead, approachBanHitLeadSync, loadApproachBans, listMembers, getSettings, saveSettings, mcBalesToday, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, TODAY_MODES, HOLD_N, mcBalesUniEnsure, ensureMcFlowRows, FLOW_CALLABLE } from "./db.js";
-import { freeBusy, gmailSend, gmailCreateDraft, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
+import { freeBusy, gmailSend, gmailCreateDraft, gmailDraftExists, gmailSearchThreads, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent } from "./google.js";
 import { getUserSettings } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）
 import { notifyPerson } from "./chat.js";
 import { teamOf, teamLabel, splitFree, slotScore, pickFs, isRandomSetter, pickFsRandom } from "./mcteam.js";   // IS と FS のチーム（2026-11-23）
@@ -4372,7 +4372,8 @@ export function registerMcCall(app, deps) {
     try {
       const r = await gmailCreateDraft(fs.email, { to, subject, bodyText });
       console.log(`[mccall] アポの案内メールを下書き：${g.company || ""} → ${to}（${fs.email} の Gmail）${room ? "" : " ※会議室 URL なし"}`);
-      return { ok: true, draft: true, to, subject, id: (r && r.id) || null, noRoom: !room, at: new Date().toISOString() };
+      // owner＝下書きを作った Gmail（担当 FS を変えても、下書きは前の FS の Gmail に残るので、送ったかはそこで確かめる）
+      return { ok: true, draft: true, to, subject, id: (r && r.id) || null, owner: fs.email, noRoom: !room, at: new Date().toISOString() };
     } catch (e) {
       return { ok: false, err: e.needScope ? `${fs.name}さんの Gmail に下書きを作る許可がありません（設定 → 外部連携 → Google をつなぎ直して Gmail を許可）` : String(e.message || e).slice(0, 160) };
     }
@@ -5041,6 +5042,42 @@ export function registerMcCall(app, deps) {
   // MOCHICALL で取ったアポの一覧（サイドバーの「アポイント」）（2026-11-26 福井さん「MOCHICALL でアポとった企業をアポイントに表示」）。
   //   取り消した記録は出さない。管理者は全員分、ほかの人は自分が取ったアポと、自分が担当 FS のアポだけ（架電の数字の見え方＝/api/mccall/report と同じ考え方）。
   //   商談の日が「今日より前の days 日」から先のものを出す（古いものまで全部読むと重くなるため。上限 1年）
+  // 先方への案内メールを送ったか（2026-11-30 福井さん「案内メールの送信有無をアポイントのサイドバーから見れるように」）。
+  //   kinbot が作るのは下書きまでで、送るのは FS。Gmail は下書きを送るとその下書きが消えるので、
+  //   下書きが残っていれば「まだ送っていない」。消えていたら、送ったメールに先方あての物があるかで「送った」「送らずに消した」を分ける。
+  //   送った・消したと分かったら apo_flow.mail に残して、次からは Gmail を見に行かない（見に行くのは下書きが残っているものだけ）。
+  //   終わってから 7 日を過ぎたアポは、もう送らないので見に行かない。同じ画面を何度開いても見に行きすぎないよう、結果は 3 分だけ覚える
+  const apoMailMemo = new Map();
+  async function apoMailState(g) {
+    const f = g.apo_flow || {}, m = f.mail;
+    if (!m) return null; // 案内メールの下書きを作るようになる前のアポ
+    if (!m.ok) return { state: "ng", reason: m.err || "" };
+    if (m.sentAt) return { state: "sent", at: m.sentAt, to: m.to || "" };
+    if (m.gone) return { state: "gone", to: m.to || "" };
+    const owner = m.owner || (Array.isArray(f.fsHist) && f.fsHist[0] && f.fsHist[0].from) || (f.fs && f.fs.email) || "";
+    const draft = { state: "draft", to: m.to || "" };
+    if (!m.id || !owner || new Date(g.apo_at).getTime() < Date.now() - 7 * 86400e3) return draft;
+    const hit = apoMailMemo.get(g.id); if (hit && Date.now() - hit.t < 3 * 60e3) return hit.v;
+    let v = draft;
+    const has = await gmailDraftExists(owner, m.id);
+    if (has === null) v = { state: "unknown", to: m.to || "" }; // Google 連携が切れているなど
+    else if (has === false) {
+      // 下書きが無い：作ったあとに先方あてに送ったメールを探す（件名は FS が直すことがあるので、宛先と時刻で見る）
+      const after = Math.floor((new Date(m.at || g.created_at).getTime() - 60e3) / 1000);
+      let sent = null;
+      try { const t = await gmailSearchThreads(owner, `in:sent to:${m.to} after:${after}`, 1); if (t && t[0]) sent = t[0]; } catch { sent = undefined; }
+      if (sent) {
+        const d = new Date(sent.date); const at = isNaN(d) ? new Date().toISOString() : d.toISOString();
+        v = { state: "sent", at, to: m.to || "" };
+        await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{mail,sentAt}', to_jsonb($2::text)) WHERE id=$1 AND apo_flow ? 'mail'`, [g.id, at]).catch(() => {});
+      } else if (sent === null) {
+        v = { state: "gone", to: m.to || "" };
+        await P().query(`UPDATE mc_call_logs SET apo_flow = jsonb_set(apo_flow, '{mail,gone}', 'true'::jsonb) WHERE id=$1 AND apo_flow ? 'mail'`, [g.id]).catch(() => {});
+      } else v = { state: "unknown", to: m.to || "" }; // 送ったメールを読む許可が無い
+    }
+    apoMailMemo.set(g.id, { t: Date.now(), v });
+    return v;
+  }
   app.get("/api/mccall/apos", guard(async (req, res) => {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30));
     const p = [jstDayStart(new Date(Date.now() - days * 86400e3))]; let w = "NOT g.undone AND g.outcome='apo' AND g.apo_at >= $1";
@@ -5065,7 +5102,8 @@ export function registerMcCall(app, deps) {
       const at = new Date(g.created_at).getTime();
       return at >= from ? { state: "wait", at: new Date(at + LAUNCH_WAIT).toISOString() } : { state: "manual" };
     };
-    res.json({ ok: true, days, fsList, items: rows.map((g) => {
+    const mails = await Promise.all(rows.map((g) => apoMailState(g).catch(() => null)));
+    res.json({ ok: true, days, fsList, items: rows.map((g, i) => {
       const f = g.apo_flow || {}; const caller = String(g.caller || "").toLowerCase();
       // 担当者・メールは、アポのヒアリングで確かめた値を先に出す（予定・FS への知らせと同じ apoContact）
       const ct = apoContact(g);
@@ -5076,7 +5114,7 @@ export function registerMcCall(app, deps) {
         // 予定を直せるのは、kinbot が予定を作れたアポで、アポを取った本人・担当の FS・管理者だけ（apoEvLoad と同じ決まり）
         canEdit: !!((f.isEv && f.isEv.ok) || (f.fsEv && f.fsEv.ok)) && (caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req)),
         // 「立ち上げる」を押せるのは、アポを取った本人・担当の FS・管理者だけ（/api/mccall/logs/:id/sf-launch と同じ決まり）
-        sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req) };
+        sf: sfOf(g), canLaunch: caller === u || !!(f.fs && f.fs.email === u) || isAdmin(req), mail: mails[i] };
     }) });
   }));
   app.get("/api/mccall/logs/:id/apo-event", guard(async (req, res) => {
