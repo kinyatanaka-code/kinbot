@@ -1,7 +1,7 @@
 // 役割で配り直す計画（server/mcroledeal.js rolePlan）の確かめ（2026-12-15 福井さん）
 //   node dev/mcroledeal_test.mjs
 import assert from "node:assert/strict";
-import { rolePlan, isNoName } from "../server/mcroledeal.js";
+import { rolePlan, isNoName, topBalancePlan } from "../server/mcroledeal.js";
 import { perf, rowsOf } from "./mcperf.mjs";
 
 const R = [{ name: "足立 瞬弥", owner: "足立" }, { name: "小賀坂和也", owner: "小賀坂" }, { name: "重永浩汰", owner: "重永 浩汰" }, { name: "内藤賴郁亜", owner: "内藤 賴郁亜" }, { name: "森康晴", owner: "森康晴" }];
@@ -33,6 +33,20 @@ const rows = [...mk("小賀坂和也", 2800, { noName: true }), ...mk("内藤賴
   const pairs = new Set(r.plan.filter((m) => m.from && m.to).map((m) => `${m.from}→${m.to}`));
   for (const k of pairs) { const [f, t] = k.split("→"); assert.ok(!pairs.has(`${t}→${f}`), `行き来がない（${k}）`); }
   console.log("ok 重永さんの持ちが低いとき");
+}
+// ①-3 重永さんの分だけ、母集団の割合に近づける（ほかの人は触らない・件数は同じ・動かさない会社は手放さない）
+{
+  const pop = [...mk("重永浩汰", 400, { s: "ASUMO全リスト", pl: false, p: 0.01 }), ...mk("重永浩汰", 20, { s: "ASUMO全リスト", fix: true }), ...mk("足立 瞬弥", 300, { pl: true }),
+    ...mk(null, 3000, {}), ...mk(null, 300, { s: "失注リサイクル", pl: true, p: 0.015 })];
+  const r = await topBalancePlan(R, pop);
+  const me = r.after.find((x) => x.who === "重永浩汰"), was = r.before.find((x) => x.who === "重永浩汰");
+  assert.equal(me.n, was.n, "件数は同じ");
+  assert.ok(r.compare.pastLost.after > r.compare.pastLost.before, "過去失注の割合が母集団へ近づく");
+  const asumo = r.compare.sources.find((x) => x.s === "ASUMO全リスト");
+  assert.ok(Math.abs(asumo.after - asumo.pop) < Math.abs(asumo.before - asumo.pop), "ASUMO の割合が母集団へ近づく");
+  assert.ok(!r.plan.some((m) => m.from && m.from !== "重永浩汰") && !r.plan.some((m) => m.to && m.to !== "重永浩汰"), "ほかの人は触らない");
+  const fixIds = new Set(pop.filter((x) => x.fix && x.who).map((x) => x.id)); assert.ok(!r.plan.some((m) => fixIds.has(m.id)), "動かさない会社は手放さない");
+  console.log(`ok 重永さんの分だけ入れ替える（ASUMO ${asumo.before}→${asumo.after}%（母集団 ${asumo.pop}）・過去失注 ${r.compare.pastLost.before}→${r.compare.pastLost.after}%）`);
 }
 // ② 担当者名の判定
 {

@@ -86,6 +86,7 @@ export const SHOBO_TOOLS = [
       restoreConnect: { type: "boolean", description: "はがされたコネクト情報の会社を元の担当へ戻す。既定は下見（件数・人ごと・戻せない理由）。confirm=true のときだけ書く（これだけは書き込み）" },
       confirm: { type: "boolean", description: "restoreConnect で本当に戻す／roleDeal で本当に配り直す" },
       roleDeal: { type: "boolean", description: "役割で配り直す（足立＝過去失注・小賀坂＝担当者名なし・重永＝アポ確率の上から片寄らず・ほか＝均等・約500件）。既定は下見。confirm=true で実行（担当の付け替え。前の担当は控えて undo で戻せる）" },
+      roleMode: { type: "string", description: "roleDeal と一緒に。top＝重永さんの分だけ、ソース×過去失注を母集団の割合に近づけ、その中でアポ確率の高い会社に入れ替える（ほかの人は触らない）" },
       roleUndo: { type: "string", description: "役割の配り直しを戻す：実行のときに返った runId" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
@@ -258,7 +259,8 @@ export async function shoboMcpCall(name, args, req) {
   if (name === "mochicall_alloc_check") {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
     if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
-    if (a.roleDeal) return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || "") }) : await roleDealPreview());
+    if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
+      return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }
     if (a.restoreConnect) return safe(await restoreConnect({ confirm: a.confirm === true }));
     if (a.redeal === true) return safe({ ...(await allocCheck({ redeal: true })), roleDeal: await roleDealPreview().catch((e) => ({ error: e.message })) });   // 道具の引数の一覧が古くても役割の下見を読めるように
     return safe(await allocCheck({ redeal: a.redeal !== false }));
