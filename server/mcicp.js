@@ -71,6 +71,20 @@ export function icpAttrs(r = {}) {
   };
 }
 
+// 採用人数をどの数で見るか（かけるリストの「採用目標が少ない」）。
+//   架電で聞いた採用目標（heard）があれば、それがいちばん確か（本人の言葉）なのでそれだけを見る。
+//   無ければ、ほかの出どころ（SF の採用人数・企業調査・マイナビの採用予定人数・Web 調べ・夜の従業員数と採用人数の調べ・BALES の列）の
+//   いちばん小さい数で見る。2026-12-15 福井さん「小賀坂さんのかけるリストに採用人数1〜2名が混じっていた」：
+//   前は企業調査・マイナビ・BALES の列の「最初に見つかった1つ」しか見ておらず、夜の調べ（mc_size）や SF の採用人数で
+//   1〜2名と分かっている会社が「分からない」として通っていた（画面の採用人数は全部の出どころを見るので、1〜2名と出ていた）。
+//   どれか1つでも少ないと言っていれば外す（従業員数の 2026-12-14 の決めと同じ向き）
+export function hiresRead(heard, ...others) {
+  const h = Number(heard);
+  if (Number.isFinite(h) && h > 0) return h;
+  const ns = others.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return ns.length ? Math.min(...ns) : null;
+}
+
 import { MQL_WHY } from "./mcmql.js";
 
 // ---- 管理者が直せる設定（既定値） ----

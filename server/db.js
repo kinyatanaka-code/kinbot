@@ -14500,7 +14500,7 @@ export const FLOW_KAKERU = 4;
 //   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
 //   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
 //   6＝同じ会社の別の行も、代表の行が条件外なら条件外にする（2026-12-15 足立さんのかけるリスト。mcicp.js companyCap）
-export const FLOW_V = 6;   // MOCHICALL の流れ（mc_flow_meta.v）の版
+export const FLOW_V = 7;   // MOCHICALL の流れ（mc_flow_meta.v）の版（7＝採用人数をすべての出どころで見る 2026-12-15）
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {

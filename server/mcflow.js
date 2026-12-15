@@ -27,7 +27,7 @@ import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証�
 import { leadOfRow } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 //   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
 const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
-import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf, companyCap } from "./mcicp.js";
+import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, hiresRead, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf, companyCap } from "./mcicp.js";
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
@@ -155,7 +155,7 @@ export function flowRun(why = "", deps = {}) {
       after = [rows[rows.length - 1].list_key, rows[rows.length - 1].row_key];
       const keys = rows.map((r) => `${r.list_key}|${r.row_key}`);
       const mc = new Map((await P().query(`SELECT c.src_key, k.done, k.hearing, k.last_at, k.last_outcome, k.next_at, k.next_why, k.apo_p,
-          k.research->>'employees' AS remp, k.xd->>'intent' AS xint, k.xd->>'intentScore' AS xints, k.research->>'headcount' AS rhc, concat_ws(' ', k.research->>'hiring', k.research->>'roles', k.research->>'media') AS rtxt,
+          k.research->>'employees' AS remp, k.xd->>'intent' AS xint, k.xd->>'intentScore' AS xints, k.research->>'headcount' AS rhc, k.xd->>'hiresSf' AS hsf, concat_ws(' ', k.research->>'hiring', k.research->>'roles', k.research->>'media') AS rtxt,
           (${whenHoldSql("k")}) AS whold
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id) WHERE c.src = 'bales' AND c.src_key = ANY($1::text[])`, [keys])
         .catch((e) => { console.warn("[mc-flow] MOCHICALL のリードを読めませんでした（BALES の値だけで数えます）", e.message); return { rows: [] }; })).rows.map((x) => [x.src_key, x]));
@@ -167,11 +167,17 @@ export function flowRun(why = "", deps = {}) {
       //   読めなければ印を付けない（流れの数は目安。配るところ＝今日の分・選んで配るでは、読めなければ配らない）
       const mu = (await mustCheck(P(), rows.map((r, i) => ({ l: r.list_key, k: r.row_key, ck: segs[i].ckey || "", pref: segs[i].pref || "" })), { on: MUST_ALL, now, humanWhy: WHY_HUMAN })) || new Map();
       const mn = new Map(ck.length ? (await P().query(`SELECT ckey, data->>'status' AS st, data->>'plannedHires' AS ph FROM mc_mynavi WHERE ckey = ANY($1::text[])`, [ck]).catch(() => ({ rows: [] }))).rows.map((x) => [x.ckey, x]) : []);
+      //   採用人数のほかの出どころ（会社ごと）：夜の従業員数と採用人数の調べ（mc_size）・足りない情報の Web 調べ（mc_cut_web。今の募集と確かめて60日以内だけ＝画面と同じ）。
+      //   2026-12-15 前は読んでおらず、ここで1〜2名と分かっている会社が「分からない」でかけるリストに入っていた（mcicp.js hiresRead）
+      const hx = new Map(ck.length ? (await P().query(`SELECT k.ckey, s.hires AS sz, w.data->>'headcount' AS wh FROM unnest($1::text[]) AS k(ckey)
+          LEFT JOIN mc_size s ON s.ckey = k.ckey LEFT JOIN mc_cut_web w ON w.ckey = k.ckey AND (w.data->>'recruitAt')::timestamptz > now() - interval '60 days'
+          WHERE COALESCE(s.hires, 0) > 0 OR w.data->>'headcount' IS NOT NULL`, [ck])
+        .catch((e) => { console.warn("[mc-flow] 採用人数の調べを読めませんでした（ほかの出どころで数えます）", e.message); return { rows: [] }; })).rows.map((x) => [x.ckey, x]) : []);
       rows.forEach((r, i) => {
-        const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {};
+        const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {}, hz = seg.ckey ? hx.get(seg.ckey) : null;
         const pre = preOf(r, mq.get(k), m, mu.get(k));
         const tg = parseInt(String(h.target || "").replace(/[^0-9]/g, ""), 10);
-        const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: tg > 0 ? tg : firstNum(m && m.rhc) || firstNum(y && y.ph) || firstNum(d["採用人数"]),
+        const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: hiresRead(tg, firstNum(m && m.hsf), firstNum(m && m.rhc), firstNum(y && y.ph), firstNum(hz && hz.wh), hz && hz.sz, firstNum(d["採用人数"])),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
         const base = baseOf(r, seg, m, now);
         const s = stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base);
