@@ -23,7 +23,7 @@
 //     見つけたサイトも、ページに社名が無ければ読まない（今までと同じ）。1社に1回だけ探す（結果は mc_size.ai.search に残し、額の数えに入れる）。
 //     検索に使えるのは合計の上限から AI の読みの分（MCCALL_SIZE_AI_SEARCH_KEEP_JPY、既定100円）を引いた額まで・1晩 MCCALL_SIZE_AI_SEARCH_NIGHT 社
 //     （既定800社）まで。SHOBO の月の上限の残りが MCCALL_SIZE_AI_SHOBO_KEEP_JPY（既定1,000円）を切ったら探さない（架電画面の AI を止めないため）。
-//     MCCALL_SIZE_AI_SEARCH=0 で探さない。今日かける分・手持ち・担当のいる会社・アポ確率の高い会社から先に回す。
+//     MCCALL_SIZE_AI_SEARCH=0 で探さない。2026-12-15 からはオーナーの決定で止めていて、MCCALL_SIZE_AI_SEARCH_RESUME=1 を入れたときだけ探す。今日かける分・手持ち・担当のいる会社・アポ確率の高い会社から先に回す。
 import { dbPool } from "./db.js";
 import { inNight, nightSince, regNightJob, onNightTick } from "./mcnight.js";
 import { politeGet, pickDeepLink } from "./mcintent_fetch.js";
@@ -38,7 +38,11 @@ export const aiSizeCfg = (env = process.env) => ({
   max: num(env.MCCALL_SIZE_AI_MAX, 13000, 0, 13000),
   night: num(env.MCCALL_SIZE_AI_NIGHT, 3000, 0, 13000),
   conc: num(env.MCCALL_SIZE_AI_CONC, 3, 1, 4),
-  search: env.MCCALL_SIZE_AI_SEARCH !== "0",
+  //   Google 検索で公式サイトを探すか。2026-12-15 オーナー「今夜の Gemini 検索は止める」：払い済みの答え（672社）の確かめ直しの結果を見て、
+  //   残りの予算の使い道をオーナーが決めるまで止めたままにする。前からある MCCALL_SIZE_AI_SEARCH は本番で 1 や未設定のことがあり、それでは動かないように、
+  //   戻すときは新しい MCCALL_SIZE_AI_SEARCH_RESUME=1 を入れる（MCCALL_SIZE_AI_SEARCH=0 なら、こちらがあっても止まる）。AI の読み・確かめ直しは止めない
+  search: env.MCCALL_SIZE_AI_SEARCH_RESUME === "1" && env.MCCALL_SIZE_AI_SEARCH !== "0",
+  searchHeld: env.MCCALL_SIZE_AI_SEARCH_RESUME !== "1",
   searchNight: num(env.MCCALL_SIZE_AI_SEARCH_NIGHT, 800, 0, 13000),
   searchKeep: num(env.MCCALL_SIZE_AI_SEARCH_KEEP_JPY, 100, 0, 2700),
   shoboKeep: num(env.MCCALL_SIZE_AI_SHOBO_KEEP_JPY, 1000, 0, 1e6),
@@ -57,7 +61,9 @@ export const NOSITE_NF = "公式サイトが分からない（Google 検索で�
 //   検索の答えの URL が根拠に出ていなかったが、そのサイトのページに社名があったので使った（2026-12-15）
 //   なぜ：2026-12-14 の夜、検索した 800社のうち 672社が「答えの URL が根拠に無い」で捨てられ、見つかったのは 72社だけだった。
 //   答えの URL が本物かどうかは、根拠に出たかどうかより、そのサイトを開いて社名が書かれているかで確かめるほうが確か（作られた URL は開けないか、社名が無い）
-export const UNGROUNDED_BY = "Gemini の Google 検索（答えの URL。根拠には出ていないが、ページの社名で確かめた）";
+//   検索を止めている間に、充足率の道具と夜の様子に出す文（2026-12-15 オーナーの決定）
+export const SEARCH_HELD = "Google 検索はオーナーの決定で止めています（2026-12-15。払い済みの答えの確かめ直しの結果を見て決める。戻すのは MCCALL_SIZE_AI_SEARCH_RESUME=1）";
+export const UNGROUNDED_BY ="Gemini の Google 検索（答えの URL。根拠には出ていないが、ページの社名で確かめた）";
 //   読み方の版。上げると、前の版で AI に聞かなかった会社（サイトが分からない など）を30日を待たずに見直す（AI に聞いた会社は聞き直さない）
 //   2：公式サイトを Bales の行の URL・会社のメールのドメインからも探す（2026-12-14）
 export const AI_V = 2;
@@ -541,7 +547,8 @@ export async function sizeAiStats() {
   const per = x.n ? x.yen / x.n : 2.2;   // 1社あたりの額（まだ探していなければ見込みの約2.2円）
   const leftEst = x.left_known + (unseen != null && s.seen ? Math.round((unseen * x.nosite_all) / s.seen) : 0);
   const sh = await shoboNow();
-  const search = { on: c.on && c.search, n: x.n, found: x.found, filled: { any: x.filled, emp: x.filled_emp, hires: x.filled_hires }, yen: Math.round(x.yen * 10) / 10, night: x.night,
+  //   held＝オーナーの決定で止めている理由（2026-12-15。戻したら空）
+  const search = { on: c.on && c.search, held: c.searchHeld ? SEARCH_HELD : "", n: x.n, found: x.found, filled: { any: x.filled, emp: x.filled_emp, hires: x.filled_hires }, yen: Math.round(x.yen * 10) / 10, night: x.night,
     nightCap: c.searchNight, keepJpy: c.searchKeep, perJpy: Math.round(per * 100) / 100, notFound: Object.fromEntries(nf.map((r) => [r.w || "（理由なし）", r.n])),
     left: { known: x.left_known, unseen, est: leftEst, estJpy: Math.round(leftEst * per) },
     //   根拠に無い URL をページの社名で確かめた分（2026-12-15）。tried＝確かめた会社・ok＝社名があって使った・filled＝そのサイトで入った・left＝まだ確かめていない（払い済みの答え）
@@ -660,7 +667,7 @@ export async function sizeAiPump() {
 regNightJob("sizeai", "AI で従業員数・採用人数を読む（かけるリストだけ・合計 2,700円まで）", () => {
   const c = aiSizeCfg();
   if (!c.on) return { running: false, note: "止めています（MCCALL_SIZE_AI=0）" };
-  const L = _led ? `合計 AI に聞いた ${_led.calls}社・${Math.round(_led.yen)}円（Google 検索の分を含む）／上限 ${c.capJpy.toLocaleString()}円・この夜 ${_led.night}/${c.night}社${c.search ? `・Google 検索 この夜 ${_led.snight || 0}/${c.searchNight}社` : "・Google 検索は使わない"}` : "この夜はまだ数えていない";
+  const L = _led ? `合計 AI に聞いた ${_led.calls}社・${Math.round(_led.yen)}円（Google 検索の分を含む）／上限 ${c.capJpy.toLocaleString()}円・この夜 ${_led.night}/${c.night}社${c.search ? `・Google 検索 この夜 ${_led.snight || 0}/${c.searchNight}社` : c.searchHeld ? `・${SEARCH_HELD}` : "・Google 検索は使わない"}` : "この夜はまだ数えていない";
   return { running: _run > 0, note: `${L}${_stop ? `・止めた理由：${_stop}` : ""}${_last ? `・最後 ${_last.company}` : ""}` };
 });
 let _started = false;
