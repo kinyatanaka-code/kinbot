@@ -22,11 +22,17 @@ assert.equal(hearValueOf(by.get("target"), "30〜40名"), 30);
 const desc = "kinbotが自動作成した商談予定です\n\n" + hearingCalText({ target: 8 }, C, { name: "中川", mail: "a@b.jp", tel: "0312345678" }, "12/18（金）10:00〜11:00", "2026-12-15") + "\n\n【メモ】\nFSのメモ";
 const out = fillCalHearing(desc, { ...r1, at: "2026-12-15", got: "12/15" }, C);
 assert.match(out, /^・採用目標人数：8名$/m);
-assert.match(out, /^・内定承諾人数：2名$/m);
+assert.match(out, /^・内定承諾人数：2名$/m);   // 先方の文（全角は NFKC でそろう）
 assert.match(out, /^■検討時期\n3月$/m);
 assert.match(out, /^・LINEを使っているか：利用していない$/m);
 assert.match(out, /FSのメモ/);
-assert.match(out, /■メールでの回答（12\/15 受信）\n・採用目標人数：5名$/);
+assert.match(out, /■メールでの回答（12\/15 受信）\n・採用目標人数：5名程度$/);
+// やり直しても「■メールでの回答」は1つ
+assert.equal(fillCalHearing(out, { ...r1, at: "2026-12-15", got: "12/15" }, C).split("■メールでの回答").length, 2);
+// 場所ごとの人数は足す・幅は小さいほう（12/15 木村化工機）。予定には内訳の文をそのまま出す
+assert.equal(hearValueOf(by.get("target"), "本社10名、地方10名"), 20);
+assert.equal(hearValueOf(by.get("hired"), "本社10名、地方3名"), 13);
+assert.match(fillCalHearing(desc, { raw: { target: "本社10名、地方10名" }, h: { target: 20 }, at: "2026-12-15", got: "12/15" }, C), /・採用目標人数：本社10名、地方10名$/m);
 // 同じ返信を2回書いても増えない（埋めた行は同じ値なので飛ばす。末尾の回答だけは呼ぶ側が msg_id で1回にする）
 assert.equal(fillCalHearing(out, { raw: { hired: "2名" }, h: { hired: 2 }, at: "2026-12-15" }, C), out);
 // 5) 1つも読めない返信は本文をそのまま付ける

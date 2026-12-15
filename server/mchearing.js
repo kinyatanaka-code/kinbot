@@ -266,7 +266,13 @@ export function hearMailBody({ company, person, sender, nanori, keys }) {
 //   返す値：raw＝項目ごとの答えの文（そのまま）、h＝ヒアリング欄に入れられる形にそろえた値（形にできない答えは入れない）
 const sq = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/g, "");
 const ANS_MAX = 300;
-function firstNum(s) { const m = /\d+/.exec(String(s).normalize("NFKC").replace(/,/g, "")); if (!m) return null; const n = parseInt(m[0], 10); return n < 1e6 ? n : null; }
+// 「本社10名、地方3名」のように場所ごとに書かれたら足す（12/15 木村化工機の返信で10名と読んでいた）。「30〜40名」の幅は小さいほう
+function firstNum(s) {
+  const t = String(s).normalize("NFKC").replace(/,/g, "");
+  const ns = [...t.matchAll(/(\d+)\s*(名|人)/g)].map((m) => parseInt(m[1], 10));
+  if (ns.length >= 2 && !/\d\s*(名|人)?\s*[〜~～\-ー]\s*\d/.test(t)) { const n = ns.reduce((a, b) => a + b, 0); return n < 1e6 ? n : null; }
+  const m = /\d+/.exec(t); if (!m) return null; const n = parseInt(m[0], 10); return n < 1e6 ? n : null;
+}
 function monthOf(s) {
   const t = String(s).normalize("NFKC");
   const m = /(?<!\d)(\d{1,2})\s*月/.exec(t); if (m && +m[1] >= 1 && +m[1] <= 12) return `${+m[1]}月`;
@@ -337,7 +343,8 @@ export function fillCalHearing(desc, { raw = {}, h = {}, at = null, got = "", bo
   const rest = [];
   for (const [k, ans] of Object.entries(raw)) {
     const it = BY_K.get(k); if (!it || !ans) continue;
-    const shownV = (it.type === "need" ? (h.need ? valueText(it, { need: h.need }, choices) : "") : (h[k] != null && h[k] !== "" ? valueText(it, h, choices) : "")) || ans;
+    // 予定には先方の書いた文をそのまま出す（「本社10名、地方10名」の内訳を落とさない）。選択肢と月だけは型の書き方にそろえる
+    const shownV = ((it.type === "choice" || it.type === "month") && h[k] != null && h[k] !== "" ? valueText(it, h, choices) : "") || ans;
     if (it.cal) {
       const lab = `${yearText(it.cal, y)}：`;
       const i = ls.findIndex((l) => l.trim().startsWith(lab));
@@ -354,6 +361,9 @@ export function fillCalHearing(desc, { raw = {}, h = {}, at = null, got = "", bo
   const head = `■メールでの回答${got ? `（${got} 受信）` : ""}`;
   if (!Object.keys(raw).length && String(body).trim()) rest.push(String(body).trim().slice(0, 1500));
   let out = ls.join("\n");
+  // やり直し（同じ日の返信をもう一度書く）で「■メールでの回答」が2つにならないよう、同じ見出しの塊は置きかえる
+  const at0 = out.indexOf(`\n\n${head}\n`);
+  if (at0 >= 0) { const nx = out.indexOf("\n\n", at0 + 2 + head.length); out = out.slice(0, at0) + (nx >= 0 ? out.slice(nx) : ""); }
   if (rest.length) out = `${out.replace(/\s+$/, "")}\n\n${head}\n${rest.join("\n")}`;
   return out;
 }

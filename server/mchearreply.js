@@ -140,6 +140,8 @@ export function registerMcHearReply(app, { guard, isAdmin, me, choices }) {
   app.post("/api/mccall/hear-replies/run", guard(async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが動かせます" });
     const leadId = parseInt((req.body || {}).leadId, 10) || null;
+    // redo：1社に絞ったときだけ、読んだ印を消して書き直す（読み方を直したあと、予定の「■メールでの回答」を置きかえるため）
+    if (leadId && (req.body || {}).redo) await P().query(`DELETE FROM mc_hear_replies WHERE lead_id=$1`, [leadId]);
     res.json({ ok: true, ...(await scanHearReplies({ leadId, choices })) });
   }));
   // 自動のスイッチ（田中さんの許可が出てから入れる）と、最近読んだ返信
