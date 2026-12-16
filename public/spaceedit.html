@@ -2,9 +2,16 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <script>{ const q = new URLSearchParams(location.search); if (q.get("embed")) document.documentElement.classList.add("kb-embed"); }</script>
+    <!-- kinXs に埋め込んで開いたとき（?embed=1）は、kinbot のメニューと上の帯を出さない（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」） -->
+    <style>
+      html.kb-embed .sidebar, html.kb-embed .side-backdrop, html.kb-embed .kb-menu-btn, html.kb-embed .kb-menu, html.kb-embed .kb-sheet-back, html.kb-embed .kb-ver, html.kb-embed .live-banner, html.kb-embed .topbar { display: none !important; }
+      html.kb-embed .main { margin-left: 0 !important; padding-left: 0 !important; }
+      html.kb-embed body { background: transparent; }
+    </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>kinbot エディタ</title>
-    <link rel="stylesheet" href="style.css?v=20261217b" />
+    <link rel="stylesheet" href="style.css?v=20261217c" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -95,7 +102,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217b"></script>
-    <script src="spaceedit.js?v=20261217b"></script>
+    <script src="nav.js?v=20261217c"></script>
+    <script src="spaceedit.js?v=20261217c"></script>
   </body>
 </html>

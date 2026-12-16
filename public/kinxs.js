@@ -263,7 +263,7 @@ const kxUsersUrl = () => `/api/kinxs/users${KX_TEST ? "?test=1" : ""}`;
 //   会社の一覧（700KB ほどある）を、開いたときに2回読んでいたので、30秒以内は同じ読み込みを使い回す（2026-11-30 重い対策）
 let _kxUsersP = null, _kxUsersAt = 0;
 function kxUsersOnce() { if (!_kxUsersP || Date.now() - _kxUsersAt > 30000) { _kxUsersAt = Date.now(); _kxUsersP = api(kxUsersUrl()).catch((e) => { _kxUsersP = null; throw e; }); } return _kxUsersP; }
-const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps", rec: "rec", docs: "docs" })[new URLSearchParams(location.search).get("p")] || "home";
+const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps", rec: "rec", docs: "docs", space: "space" })[new URLSearchParams(location.search).get("p")] || "home";
 document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
 // メニューの親子（2026-11-23 田中さん「kinbot みたいにサブメニューはカーソルを合わせたら横に出てくる感じに」）：
 //   パソコンでは、親にカーソルを合わせると子が右に出る（左メニューは巻き取れるので、出す場所は親の高さに合わせてここで決める）。
@@ -290,11 +290,11 @@ document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach
   // 左メニューを巻き取ったら、出ている子は閉じる（置いた場所がずれるため）
   if (side) side.addEventListener("scroll", () => document.querySelectorAll(".kx-grp.fly").forEach((o) => o.classList.remove("fly")), { passive: true });
 })();
-if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice"; if ($("vPs")) $("vPs").hidden = VIEW !== "ps"; if ($("vRec")) $("vRec").hidden = VIEW !== "rec"; if ($("vDocs")) $("vDocs").hidden = VIEW !== "docs";
+if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice"; if ($("vPs")) $("vPs").hidden = VIEW !== "ps"; if ($("vRec")) $("vRec").hidden = VIEW !== "rec"; if ($("vDocs")) $("vDocs").hidden = VIEW !== "docs"; if ($("vSpace")) $("vSpace").hidden = VIEW !== "space";
 // ブラウザのタブは、どの画面でも「kinXs」だけ
 document.title = window.KX_COPY ? "kincs" : "kinXs";   // コピー（kincs）ではタブの題名も kincs（2026-11-07）
 // ヘッダー：今の画面の名前、画面に合わせたボタン、ログインしている人
-$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud" })[VIEW] || "DOC更新管理";
+$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud", space: "エディタ" })[VIEW] || "DOC更新管理";
 document.querySelectorAll("[data-top-act]").forEach((b) => { b.hidden = !["renew", "list", "board"].includes(VIEW); });
 if ($("kxSyncTop")) $("kxSyncTop").hidden = !["renew", "list"].includes(VIEW);
 if ($("kxSyncTop")) $("kxSyncTop").addEventListener("click", () => $("kxSync").click());
@@ -339,6 +339,11 @@ if (VIEW === "rec") {
 }
 if (VIEW === "docs") {
   $("kxDocsFrame").src = "/kincloud.html";   // kincloud は CS 用の別の画面（2026-12-15 田中さん「打ち合わせをした順に企業カード」）。kinbot の資料トラッキングはそのまま
+  document.querySelector(".kx-main").style.padding = "14px 16px 0";
+}
+if (VIEW === "space") {
+  // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
+  $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
 if (VIEW === "cs") {
