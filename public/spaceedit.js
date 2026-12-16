@@ -1,7 +1,7 @@
 // 空間エディタ（2026-12-16 田中さん「ホットスポットでいちいち HTML コードを入れなきゃいけないし、全然感覚的に修正できない。
 //   空間のプレビューからコンテンツを追加したり移動させたり編集できるようにしたい」）。
 // 1回目：空間を、お客様が見るのと同じ表示（A-Frame 1.5.0・空は y を -90 度・カメラは真ん中）で開き、
-//   ホットスポットをつかんで動かす・大きさを変える。保存は管理者だけ・国内の中継の準備ができてから（server/spaceedit.js）。
+//   ホットスポットをつかんで動かす・大きさを変える。保存は国内の中継の準備ができてから（server/spaceedit.js）。
 // 動かすときは「カメラ（真ん中）を中心に回す」ので、ホットスポットはこちらを向いたまま、同じ距離のところを動く。
 // A-Frame は kinbot に置いたものを使う（2026-12-17）。外のサイトから読むと、Safari が失敗の中身を「Script error.」としか見せず原因が分からないため。読み込みも速くなる
 const AFRAME_SRC = "/vendor/aframe-1.5.0.min.js";
@@ -71,7 +71,7 @@ async function init() {
     $("seSite").innerHTML = `<option value="">会社（空間）を選ぶ…（${st.sites.length}社）</option>` + st.sites.map((x) => `<option value="${esc(x.site)}">${esc(x.name)}</option>`).join("");
     $("seSiteQ").placeholder = `会社（空間）を探す…（${st.sites.length}社）`;
     const q = new URLSearchParams(location.search).get("site"); if (q && st.sites.some((x) => x.site === q)) { $("seSite").value = q; syncPick(); openSite(q); }
-    if (!st.canSave) $("seSave").title = "保存は管理者だけ・国内の中継の準備ができてからできます";
+    if (!st.canSave) $("seSave").title = "保存は国内の中継の準備ができてからできます";
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
 async function openSite(site, fresh) {
@@ -320,7 +320,7 @@ function renderList() {
   $("seList").innerHTML = hs.length ? hs.map((h) => `<button type="button" class="se-item${st.sel === h.id ? " on" : ""}" data-hid="${h.id}"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${st.dirty.has(h.id) || st.fields.has(h.id) ? '<span class="se-dirty" title="直した（まだ保存していない）"></span>' : ""}</button>`).join("") : '<div class="se-empty">この場面にはホットスポットがありません</div>';
 }
 // 右の中身：名前・ボタンの文字・移動先・向き・リンク・埋め込み・画像をフォームで直す（2026-12-17 田中さん「エディタを作って」）
-//   直したものは「保存」でまとめてお客様の空間に書く（管理者だけ・国内の中継の準備ができてから）
+//   直したものは「保存」でまとめてお客様の空間に書く（国内の中継の準備ができてから）
 const FIELD_LABEL = { "btn-text": "ボタンの文字", "move-rotate": "移動したときに向く角度（度）", click_link: "押したときに開くリンク", iframe_url: "埋め込むページの URL" };
 function curVal(h, k) { const f = st.fields.get(h.id); return f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, k) ? f.acf[k] : (h.acf?.[k] ?? ""); }
 function renderDet() {
@@ -342,7 +342,7 @@ function renderDet() {
     <div><div class="k">置く場面</div><select class="se-in" data-f="put-scene-id">${sceneOpts(curVal(h, "put-scene-id"))}</select></div>
     <div><div class="k">大きさ・位置</div><div class="row"><button class="se-btn ghost" data-sc="0.9" type="button">小さく</button><button class="se-btn ghost" data-sc="1.1" type="button">大きく</button><button class="se-btn ghost" data-undo type="button" title="このホットスポットで直したこと（位置・大きさ・中身）を、ぜんぶ取り消します">直す前に戻す</button></div></div>
     ${d ? `<div><div class="k">保存される位置（部品ごと）</div>${ed.map((e) => `<div class="se-num">位置 ${esc(e.position)}<br>向き ${esc(e.rotation)}${e.scale ? `<br>大きさ ${esc(e.scale)}` : ""}</div>`).join("")}</div>` : '<div class="k">空間の中でつかんで動かせます</div>'}
-    <div class="row"><button class="se-btn ghost" data-dup type="button" ${st.canSave ? "" : "disabled title=\"管理者だけ・国内の中継の準備ができてから\""}>複製して足す</button><button class="se-btn ghost" data-trash type="button" style="color:#b3473b" ${st.canSave ? "" : "disabled title=\"管理者だけ・国内の中継の準備ができてから\""}>ゴミ箱へ</button></div>
+    <div class="row"><button class="se-btn ghost" data-dup type="button" ${st.canSave ? "" : "disabled title=\"国内の中継の準備ができてから\""}>複製して足す</button><button class="se-btn ghost" data-trash type="button" style="color:#b3473b" ${st.canSave ? "" : "disabled title=\"国内の中継の準備ができてから\""}>ゴミ箱へ</button></div>
     <div><div class="k">前の形（保存の前に控えたもの）</div><div id="seBk" class="se-empty">読み込み中…</div></div>`;
   loadBackups(h.id);
 }
@@ -371,7 +371,7 @@ async function loadBackups(id) {
 function updSave() {
   const ids = new Set([...st.dirty.keys(), ...st.fields.keys()]); const n = ids.size; const b = $("seSave");
   b.textContent = n ? `保存（${n}件）` : "保存"; b.disabled = !n || !st.canSave;
-  if (n && !st.canSave) say("保存は管理者だけ・国内の中継の準備ができてからできます（いまは直して確かめるだけ）");
+  if (n && !st.canSave) say("保存は国内の中継の準備ができてからできます（いまは直して確かめるだけ）");
 }
 async function saveAll() {
   const ids = [...new Set([...st.fields.keys(), ...st.dirty.keys()])]; if (!ids.length) return;

@@ -299,13 +299,7 @@ document.querySelectorAll("[data-top-act]").forEach((b) => { b.hidden = !["renew
 if ($("kxSyncTop")) $("kxSyncTop").hidden = !["renew", "list"].includes(VIEW);
 if ($("kxSyncTop")) $("kxSyncTop").addEventListener("click", () => $("kxSync").click());
 api("/api/me").then((me) => {
-  // Editor は準備中（2026-12-17 田中さん「エディターは準備中にしておいて」）。管理者・オーナーだけ開ける。ほかの人には「準備中」とだけ出す
-  const eb = $("kxEditorBtn");
-  if (eb && !(me && (me.admin || me.owner))) eb.addEventListener("click", (e) => {
-    e.preventDefault();
-    let el = document.querySelector(".kh-toast"); if (!el) { el = document.createElement("div"); el.className = "kh-toast"; document.body.appendChild(el); }
-    el.textContent = "Editor は準備中です。もうしばらくお待ちください"; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), 2200);
-  });
+  // Editor は kinbot のアカウント全員が使える（2026-12-17 田中さん）。ボタンの「準備中」の印は残す
   const n = (me && (me.name || me.email)) || "";
   $("kxMeName").textContent = n; $("kxMeAv").textContent = n ? n.slice(0, 1) : "・"; $("kxMe").title = (me && me.email) || "";
   if ($("kxSideName")) { $("kxSideName").textContent = n; $("kxSideAv").textContent = n ? n.slice(0, 1) : "・"; }

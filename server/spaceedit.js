@@ -117,14 +117,17 @@ const IMG_CACHE = new Map(); let imgCacheBytes = 0;
 export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, driveAccessToken, ownerEmail }) {
   const dep = { driveAccessToken, ownerEmail };
   // 書きかえてよい人：管理者か、オーナー（田中さん）。田中さんは「管理者」ではなく「オーナー」として入っているため、両方を見る（2026-12-17）
-  const canEdit = (req) => !!req.isAdmin || (!!req.user && String(req.user).toLowerCase() === String(ownerEmail() || "").toLowerCase());
+  // Editor は kinbot のアカウントなら全員が使える（見る・直す・保存・元に戻す）（2026-12-17 田中さん「kinbotのアカウント全員、Editorは使えるようにしていいよ」）。
+  //   前は管理者・オーナーだけだった。保存の前の形はいつも控えるので、まちがえても「元に戻す」で戻せる
+  const canEdit = (req) => !!req.user;
+  canKinxs = async (req) => !!req.user;
   const wpGetE = async (site, path) => ({ j: await wpCall(dep, site, path) });
   const cache = new Map();   // 空間の中身を 1分だけ覚える（場面を切りかえるたびに読み直さない）
 
   // 会社の一覧：kinXs の会社のうち、空間の URL（aticoti）が入っているもの
   app.get("/api/space/sites", async (req, res) => {
     try {
-      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
       const rows = (await kinxsList()).filter((r) => !r.merged_into && !r.archived);
       const seen = new Set(); const items = [];
       for (const r of rows) {
@@ -141,7 +144,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 空間の中身：場面と、ホットスポット（公開の窓口から読む）
   app.get("/api/space/data", async (req, res) => {
     try {
-      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間の URL（〇〇.aticoti.com）がありません" });
       const c = cache.get(site);
       if (c && Date.now() - c.at < 60000 && req.query.fresh !== "1") return res.json(c.d);
@@ -164,7 +167,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   const ASSET_CACHE = new Map();
   app.get("/api/space/assets", async (req, res) => {
     try {
-      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間のアドレスが正しくありません" });
       let page; try { page = new URL(String(req.query.url || site)); } catch { page = new URL(site); }
       if (page.origin !== site) page = new URL(site);
@@ -211,7 +214,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // ホットスポットの位置・向き・大きさを保存する（管理者だけ）。書く前の中身を控えてから書く
   app.post("/api/space/hotspot/:id/move", async (req, res) => {
     try {
-      if (!canEdit(req)) return res.status(403).json({ error: "空間の書きかえは、いまは管理者・オーナーだけができます" });
+      if (!canEdit(req)) return res.status(403).json({ error: "空間の書きかえは、kinbot にログインしてからできます" });
       if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" });
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10);
       const edits = (Array.isArray(req.body?.edits) ? req.body.edits : []).filter((e) => Number.isInteger(e?.idx)).slice(0, 50);
@@ -231,7 +234,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 中身（名前・ボタンの文字・移動先・リンク・画像など）を書きかえる（管理者だけ）（2026-12-17 田中さん「エディタを作って」）
   //   画像を替えたときは、本文の中の同じ画像の URL も新しいものに替える（見えている画像は本文の src のため）
   const need = (req, res) => {
-    if (!canEdit(req)) { res.status(403).json({ error: "空間の書きかえは、いまは管理者・オーナーだけができます" }); return null; }
+    if (!canEdit(req)) { res.status(403).json({ error: "空間の書きかえは、kinbot にログインしてからできます" }); return null; }
     if (!relayReady()) { res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" }); return null; }
     return true;
   };
@@ -305,7 +308,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 元に戻す：控えの一覧と、控えの中身に戻す（管理者だけ）
   app.get("/api/space/hotspot/:id/backups", async (req, res) => {
     try {
-      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
       res.json({ items: await spaceBackupList(site, parseInt(req.params.id, 10)) });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -313,7 +316,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 準備ができているかを確かめる（管理者だけ）：中継から空間に入れるか・シートに ID があるか・ログインできるか。パスワードは返さない
   app.get("/api/space/check", async (req, res) => {
     try {
-      if (!canEdit(req)) return res.status(403).json({ error: "管理者・オーナーだけです" });
+      if (!canEdit(req)) return res.status(403).json({ error: "kinbot にログインしてください" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
       const out = { relay: relayReady() };
       if (out.relay) { try { const c = relayCfg(); const r = await fetch(`${c.url.replace(/\/$/, "")}/check?site=${encodeURIComponent(site)}`, { headers: { "x-relay-key": c.key }, signal: AbortSignal.timeout(30000) }); out.relayCheck = await r.json().catch(() => ({ status: r.status })); } catch (e) { out.relayCheck = { error: e.message }; } }
@@ -325,14 +328,14 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // その空間の最近の変更（ゴミ箱に入れたもの・作ったものも、ここから戻せる）
   app.get("/api/space/backups", async (req, res) => {
     try {
-      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
       res.json({ items: await spaceBackupRecent(site) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
   app.post("/api/space/backups/:bid/restore", async (req, res) => {
     try {
-      if (!canEdit(req)) return res.status(403).json({ error: "元に戻すのは、いまは管理者・オーナーだけができます" });
+      if (!canEdit(req)) return res.status(403).json({ error: "元に戻すのは、kinbot にログインしてからできます" });
       if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません" });
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
       const { j: cur } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`);
