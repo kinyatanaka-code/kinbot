@@ -17073,3 +17073,8 @@ export async function spaceBackupGet(id) {
   const { rows } = await pool.query(`SELECT * FROM space_backups WHERE id = $1`, [id]);
   return rows[0] || null;
 }
+export async function spaceBackupRecent(site) {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, post_id, title, created_at, by_user FROM space_backups WHERE site = $1 ORDER BY created_at DESC LIMIT 30`, [site]);
+  return rows;
+}

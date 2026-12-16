@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>kinbot エディタ</title>
-    <link rel="stylesheet" href="style.css?v=20261216g" />
+    <link rel="stylesheet" href="style.css?v=20261217a" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -35,6 +35,8 @@
       .se-det .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
       .se-det img { max-width: 100%; border-radius: 8px; border: 1px solid #e3ece7; }
       .se-num { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #33443d; background: #f4f7f5; border-radius: 8px; padding: 4px 6px; word-break: break-all; }
+      .se-in { width: 100%; box-sizing: border-box; border: 1px solid #d7e0db; border-radius: 9px; padding: 6px 9px; font: inherit; font-size: 12.5px; background: #fff; color: #173a30; }
+      .se-in:focus { outline: none; border-color: #1d9e75; }
       .se-empty { color: #8a9a93; font-size: 12.5px; padding: 6px 4px; }
       @media (max-width: 900px) { .se-body { grid-template-columns: 1fr; } .se-view { min-height: 360px; } }
     </style>
@@ -93,7 +95,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261216g"></script>
-    <script src="spaceedit.js?v=20261216g"></script>
+    <script src="nav.js?v=20261217a"></script>
+    <script src="spaceedit.js?v=20261217a"></script>
   </body>
 </html>

@@ -8,7 +8,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const TYPE_JA = { panel: "パネル", modal: "モーダル", video: "動画", glb: "3D", move: "移動" };
 
-const st = { sites: [], canSave: false, site: "", data: null, scene: null, sel: null, wraps: new Map(), dirty: new Map() };
+const st = { sites: [], canSave: false, site: "", data: null, scene: null, sel: null, wraps: new Map(), dirty: new Map(), fields: new Map() };
+// fields: hotspotId → { title?, acf: {…}, img?: File（替える画像）, imgUrl?: 画面で見せる仮の画像 }（中身の書きかえ・まだ保存していない）
 // dirty: hotspotId → { q: THREE.Quaternion（回した分）, s: 大きさの倍率 }
 
 async function api(url, opts) {
@@ -38,8 +39,8 @@ async function init() {
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
 async function openSite(site, fresh) {
-  if (st.dirty.size && !confirm("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; return; }
-  st.site = site; st.dirty.clear(); st.sel = null; updSave();
+  if ((st.dirty.size || st.fields.size) && !confirm("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; return; }
+  st.site = site; st.dirty.clear(); st.fields.clear(); st.sel = null; updSave();
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
@@ -194,24 +195,48 @@ function select(id) { st.sel = id; renderList(); renderDet(); }
 function renderList() {
   const hs = st.scene ? hotsOf(st.scene.sceneId) : [];
   $("seListH").textContent = `ホットスポット（${hs.length}）`;
-  $("seList").innerHTML = hs.length ? hs.map((h) => `<button type="button" class="se-item${st.sel === h.id ? " on" : ""}" data-hid="${h.id}"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${st.dirty.has(h.id) ? '<span class="se-dirty" title="動かした（まだ保存していない）"></span>' : ""}</button>`).join("") : '<div class="se-empty">この場面にはホットスポットがありません</div>';
+  $("seList").innerHTML = hs.length ? hs.map((h) => `<button type="button" class="se-item${st.sel === h.id ? " on" : ""}" data-hid="${h.id}"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${st.dirty.has(h.id) || st.fields.has(h.id) ? '<span class="se-dirty" title="直した（まだ保存していない）"></span>' : ""}</button>`).join("") : '<div class="se-empty">この場面にはホットスポットがありません</div>';
 }
+// 右の中身：名前・ボタンの文字・移動先・向き・リンク・埋め込み・画像をフォームで直す（2026-12-17 田中さん「エディタを作って」）
+//   直したものは「保存」でまとめてお客様の空間に書く（管理者だけ・WordPress の鍵が入ってから）
+const FIELD_LABEL = { "btn-text": "ボタンの文字", "move-rotate": "移動したときに向く角度（度）", click_link: "押したときに開くリンク", iframe_url: "埋め込むページの URL" };
+function curVal(h, k) { const f = st.fields.get(h.id); return f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, k) ? f.acf[k] : (h.acf?.[k] ?? ""); }
 function renderDet() {
   const h = st.sel && st.data?.hotspots.find((x) => x.id === st.sel);
-  if (!h) { $("seDet").innerHTML = '<div class="se-empty">ホットスポットを押すか、空間の中でつかむと、中身と位置が出ます</div>'; return; }
-  const a = h.acf || {}; const d = st.dirty.get(h.id);
+  if (!h) { $("seDet").innerHTML = '<div class="se-empty">ホットスポットを押すか、空間の中でつかむと、中身と位置が出ます</div><div><div class="k">この空間の最近の変更</div><div id="seRecent" class="se-empty">読み込み中…</div></div>'; loadRecent(); return; }
+  const a = h.acf || {}; const d = st.dirty.get(h.id); const fd = st.fields.get(h.id) || {};
   const ed = d ? editsFor(h.id) : [];
-  const move = a["move-secne-id"] ? (st.data.scenes.find((s) => s.sceneId === a["move-secne-id"])?.title || a["move-secne-id"]) : "";
-  $("seDet").innerHTML = `<div><div class="k">名前</div><b>${esc(h.title)}</b></div>
-    <div class="row"><span class="se-type">${esc(TYPE_JA[a.type] || a.type || "-")}</span>${a["hotspot-id"] ? `<span class="k">ID ${esc(a["hotspot-id"])}</span>` : ""}</div>
-    ${a["panel-img"] ? `<div><div class="k">画像</div><img src="${esc(proxied(a["panel-img"]))}" alt="" /></div>` : ""}
-    ${a["btn-text"] ? `<div><div class="k">ボタンの文字</div>${esc(a["btn-text"])}</div>` : ""}
-    ${move ? `<div><div class="k">移動先の場面</div>${esc(move)}</div>` : ""}
-    ${a.click_link ? `<div><div class="k">押したときのリンク</div><span class="se-num">${esc(a.click_link)}</span></div>` : ""}
-    <div><div class="k">大きさ</div><div class="row"><button class="se-btn ghost" data-sc="0.9" type="button">小さく</button><button class="se-btn ghost" data-sc="1.1" type="button">大きく</button>${d ? '<button class="se-btn ghost" data-undo type="button">動かす前に戻す</button>' : ""}</div></div>
+  const t = a.type || "";
+  const img = fd.imgUrl || (a["panel-img"] ? proxied(a["panel-img"]) : "");
+  const inp = (k, ph) => `<input class="se-in" data-f="${k}" value="${esc(curVal(h, k))}" placeholder="${esc(ph || "")}" />`;
+  const sceneOpts = (v) => `<option value="">（なし）</option>` + st.data.scenes.map((s) => `<option value="${esc(s.sceneId)}"${s.sceneId === v ? " selected" : ""}>${esc(s.title)}</option>`).join("");
+  $("seDet").innerHTML = `<div><div class="k">名前</div><input class="se-in" data-title value="${esc(fd.title ?? h.title)}" /></div>
+    <div class="row"><span class="se-type">${esc(TYPE_JA[t] || t || "-")}</span>${a["hotspot-id"] ? `<span class="k">ID ${esc(a["hotspot-id"])}</span>` : ""}${st.fields.has(h.id) ? '<span class="se-dirty" title="直した（まだ保存していない）"></span>' : ""}</div>
+    ${t === "panel" || t === "modal" || a["panel-img"] ? `<div><div class="k">画像</div>${img ? `<img src="${esc(img)}" alt="" />` : '<div class="se-empty">画像なし</div>'}<label class="se-btn ghost" style="margin-top:6px;cursor:pointer">画像を替える<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-img hidden /></label></div>` : ""}
+    ${t === "move" || a["move-secne-id"] ? `<div><div class="k">移動先の場面</div><select class="se-in" data-f="move-secne-id">${sceneOpts(curVal(h, "move-secne-id"))}</select></div><div><div class="k">${FIELD_LABEL["move-rotate"]}</div>${inp("move-rotate", "0")}</div>` : ""}
+    <div><div class="k">${FIELD_LABEL["btn-text"]}</div>${inp("btn-text", "（なし）")}</div>
+    <div><div class="k">${FIELD_LABEL.click_link}</div>${inp("click_link", "https://…（なし）")}</div>
+    ${t === "modal" || a.iframe_url ? `<div><div class="k">${FIELD_LABEL.iframe_url}</div>${inp("iframe_url", "https://…（なし）")}</div>` : ""}
+    <div><div class="k">置く場面</div><select class="se-in" data-f="put-scene-id">${sceneOpts(curVal(h, "put-scene-id"))}</select></div>
+    <div><div class="k">大きさ・位置</div><div class="row"><button class="se-btn ghost" data-sc="0.9" type="button">小さく</button><button class="se-btn ghost" data-sc="1.1" type="button">大きく</button>${d || st.fields.has(h.id) ? '<button class="se-btn ghost" data-undo type="button">直す前に戻す</button>' : ""}</div></div>
     ${d ? `<div><div class="k">保存される位置（部品ごと）</div>${ed.map((e) => `<div class="se-num">位置 ${esc(e.position)}<br>向き ${esc(e.rotation)}${e.scale ? `<br>大きさ ${esc(e.scale)}` : ""}</div>`).join("")}</div>` : '<div class="k">空間の中でつかんで動かせます</div>'}
+    <div class="row"><button class="se-btn ghost" data-dup type="button" ${st.canSave ? "" : "disabled title=\"管理者だけ・WordPress の鍵が入ってから\""}>複製して足す</button><button class="se-btn ghost" data-trash type="button" style="color:#b3473b" ${st.canSave ? "" : "disabled title=\"管理者だけ・WordPress の鍵が入ってから\""}>ゴミ箱へ</button></div>
     <div><div class="k">前の形（保存の前に控えたもの）</div><div id="seBk" class="se-empty">読み込み中…</div></div>`;
   loadBackups(h.id);
+}
+// 入力を「直したもの」に覚える（保存するまで、お客様の空間は変わらない）
+function setField(id, key, val) {
+  const h = st.data.hotspots.find((x) => x.id === id); const f = st.fields.get(id) || { acf: {} };
+  if (key === "title") { if (val === h.title) delete f.title; else f.title = val; }
+  else { if (String(val) === String(h.acf?.[key] ?? "")) delete f.acf[key]; else f.acf[key] = val; }
+  if (f.title === undefined && !Object.keys(f.acf).length && !f.img) st.fields.delete(id); else st.fields.set(id, f);
+  renderList(); updSave();
+}
+async function loadRecent() {
+  try {
+    const d = await api(`/api/space/backups?site=${encodeURIComponent(st.site)}`); const box = $("seRecent"); if (!box) return;
+    box.className = ""; box.innerHTML = (d.items || []).length ? d.items.map((b) => `<div class="row" style="justify-content:space-between"><span class="k">${esc(new Date(b.created_at).toLocaleString("ja-JP"))}・${esc(b.title || `#${b.post_id}`)}（${esc(b.by_user || "")}）</span>${st.canSave ? `<button class="se-btn ghost" data-restore="${b.id}" type="button">${b.title === "（作った）" ? "作ったのを消す" : "この形に戻す"}</button>` : ""}</div>`).join("") : '<div class="se-empty">まだありません</div>';
+  } catch { const box = $("seRecent"); if (box) box.textContent = "読めませんでした"; }
 }
 async function loadBackups(id) {
   try {
@@ -222,31 +247,71 @@ async function loadBackups(id) {
 }
 
 function updSave() {
-  const n = st.dirty.size; const b = $("seSave");
+  const ids = new Set([...st.dirty.keys(), ...st.fields.keys()]); const n = ids.size; const b = $("seSave");
   b.textContent = n ? `保存（${n}件）` : "保存"; b.disabled = !n || !st.canSave;
-  if (n && !st.canSave) say("保存は管理者だけ・WordPress の鍵が入ってからできます（いまは動かして確かめるだけ）");
+  if (n && !st.canSave) say("保存は管理者だけ・WordPress の鍵が入ってからできます（いまは直して確かめるだけ）");
 }
 async function saveAll() {
-  if (!st.dirty.size) return;
-  if (!confirm(`${st.dirty.size}件のホットスポットの位置を、お客様の空間に保存しますか？\n保存の前の形は kinbot に残るので、あとで戻せます。`)) return;
+  const ids = [...new Set([...st.fields.keys(), ...st.dirty.keys()])]; if (!ids.length) return;
+  if (!confirm(`${ids.length}件のホットスポットを、お客様の空間に保存しますか？\n保存の前の形は kinbot に残るので、あとで戻せます。`)) return;
   $("seSave").disabled = true; let ok = 0;
-  for (const id of [...st.dirty.keys()]) {
-    try { say(`保存しています…（${ok + 1}/${st.dirty.size}）`); await api(`/api/space/hotspot/${id}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, edits: editsFor(id) }) }); ok++; }
-    catch (e) { say(`保存できませんでした：${e.message}`); updSave(); return; }
+  for (const id of ids) {
+    try {
+      say(`保存しています…（${ok + 1}/${ids.length}）`);
+      const f = st.fields.get(id);
+      if (f) {
+        const h = st.data.hotspots.find((x) => x.id === id); const body = { site: st.site, ...(f.title !== undefined ? { title: f.title } : {}), acf: { ...f.acf } };
+        if (f.img) {   // 画像は先に空間の WordPress に上げて、その URL に替える
+          const fd = new FormData(); fd.append("site", st.site); fd.append("file", f.img);
+          const up = await api("/api/space/media", { method: "POST", body: fd });
+          body.acf["panel-img"] = up.url; body.imgFrom = h.acf?.["panel-img"] || ""; body.imgTo = up.url;
+        }
+        await api(`/api/space/hotspot/${id}/fields`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      }
+      if (st.dirty.has(id)) await api(`/api/space/hotspot/${id}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, edits: editsFor(id) }) });
+      ok++;
+    } catch (e) { say(`保存できませんでした：${e.message}`); updSave(); return; }
   }
   say(`${ok}件を保存しました。お客様の空間にも出ています`);
-  st.dirty.clear(); await openSite(st.site, true);
+  st.dirty.clear(); st.fields.clear(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
 document.addEventListener("click", async (e) => {
   const it = e.target.closest("[data-hid].se-item"); if (it) { select(Number(it.dataset.hid)); return; }
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.sc && st.sel) { const cur = st.dirty.get(st.sel) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(st.sel, { q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(b.dataset.sc))) }); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
-  if (b.hasAttribute("data-undo") && st.sel) { st.dirty.delete(st.sel); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
+  if (b.hasAttribute("data-undo") && st.sel) { st.dirty.delete(st.sel); st.fields.delete(st.sel); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
+  if (b.hasAttribute("data-dup") && st.sel) {
+    if (st.dirty.size || st.fields.size) { say("まだ保存していない変更があります。先に「保存」するか、「直す前に戻す」をしてから使ってください"); return; }
+    const h = st.data.hotspots.find((x) => x.id === st.sel);
+    if (!confirm(`「${h.title}」を複製して、この場面に足しますか？\nお客様の空間にすぐ出ます。足したあと、つかんで置き場所を決めて保存してください。`)) return;
+    try { say("複製しています…"); const r = await api(`/api/space/hotspot/${st.sel}/duplicate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId }) });
+      const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep); select(r.id); say("複製して足しました。つかんで動かしてから保存してください"); } catch (err) { say(`足せませんでした：${err.message}`); }
+  }
+  if (b.hasAttribute("data-trash") && st.sel) {
+    if (st.dirty.size || st.fields.size) { say("まだ保存していない変更があります。先に「保存」するか、「直す前に戻す」をしてから使ってください"); return; }
+    const h = st.data.hotspots.find((x) => x.id === st.sel);
+    if (!confirm(`「${h.title}」をゴミ箱に入れますか？\nお客様の空間から消えます（WordPress のゴミ箱と、このエディタの「最近の変更」から戻せます）。`)) return;
+    try { say("ゴミ箱に入れています…"); await api(`/api/space/hotspot/${st.sel}/trash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site }) });
+      const keep = st.scene.sceneId; st.dirty.delete(st.sel); st.fields.delete(st.sel); await openSite(st.site, true); await openScene(keep); say("ゴミ箱に入れました"); } catch (err) { say(`できませんでした：${err.message}`); }
+  }
   if (b.dataset.restore) {
     if (!confirm("この形に戻しますか？（いまの形も控えてから戻します）")) return;
     try { await api(`/api/space/backups/${b.dataset.restore}/restore`, { method: "POST" }); say("戻しました"); await openSite(st.site, true); } catch (err) { say(`戻せませんでした：${err.message}`); }
   }
+});
+// 右のフォームの入力：直したものとして覚える。画像は選んだ時点では上げず、保存のときに上げる
+$("seDet").addEventListener("input", (e) => {
+  if (!st.sel) return;
+  if (e.target.matches("[data-title]")) setField(st.sel, "title", e.target.value);
+  else if (e.target.matches("[data-f]")) setField(st.sel, e.target.dataset.f, e.target.value);
+});
+$("seDet").addEventListener("change", (e) => {
+  if (!st.sel || !e.target.matches("[data-img]")) return;
+  const file = e.target.files && e.target.files[0]; if (!file) return;
+  if (file.size > 20 * 1024 * 1024) { say("画像が 20MB を超えています。軽くしてから選んでください"); return; }
+  const f = st.fields.get(st.sel) || { acf: {} }; f.img = file; f.imgUrl = URL.createObjectURL(file); st.fields.set(st.sel, f);
+  renderList(); renderDet(); updSave(); say("画像を替えました（保存すると、お客様の空間の画像も替わります）");
 });
 $("seSite").addEventListener("change", () => openSite($("seSite").value));
 $("seScene").addEventListener("change", () => openScene($("seScene").value));
@@ -257,5 +322,5 @@ const view = $("seView");
 view.addEventListener("mousedown", onDown, true); view.addEventListener("touchstart", onDown, { capture: true, passive: false });
 window.addEventListener("mousemove", onMove); window.addEventListener("touchmove", onMove, { passive: false });
 window.addEventListener("mouseup", onUp); window.addEventListener("touchend", onUp);
-window.addEventListener("beforeunload", (e) => { if (st.dirty.size) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", (e) => { if (st.dirty.size || st.fields.size) { e.preventDefault(); e.returnValue = ""; } });
 init();
