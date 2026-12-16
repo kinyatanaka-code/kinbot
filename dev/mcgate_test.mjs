@@ -85,8 +85,11 @@ await t("② かけるリストに追加（mcBalesHandoff）は mcGiveRows で�
   assert.doesNotMatch(h.slice(0, h.indexOf("mcGiveRows(")), /INSERT INTO mochica_bales_handoff/, "関所の前に追加の印を付けている");
 });
 await t("② 「かける」の次の1件・リードへ移す（syncToday）が関所を通る", () => {
-  assert.match(mc0, /const gateBad = await queueGate\(/);
-  assert.match(mc0, /const cand = cand0\.filter\(\(r\) => !gateBad\.has\(r\.id\)/);
+  //   2026-12-16：候補を読み足す形（queueFill）。どのページも filt の中で queueGate を通してから出す
+  assert.match(mc0, /const gb = await queueGate\(rows\.filter/);
+  assert.match(mc0, /return rows\.filter\(\(r\) => !gb\.has\(r\.id\)/);
+  assert.match(mc0, /cand = \(await queueFill\(cand0, more, filt/);
+  assert.match(mc0, /catch \(e\) \{[^\n]*cand = await filt\(cand0\)/, "読み足せなかったときも関所を通す");
   const sy = body(mc0, "syncToday"); assert.match(sy, /mcGateRows\(pairs0/);
 });
 await t("② 渡す道はどれも mcBalesHandoff（関所）を通る：流れの配る・グループ・役割・付け替え申請・一括の直し・リードを作る", () => {
@@ -112,6 +115,42 @@ if (PGlite) {
 }
 //   db.js は読み込んだときに DATABASE_URL を読むので、PGlite を立ててから読み込む
 const D0 = await import("../server/db.js");
+
+//   mccall.js は db.js を読むので、PGlite を立てたあとで読む
+// ---------- ⑥ 「かける」を止めない（2026-12-16）：弾かれる会社が並びの上に固まっても、読み足して出す ----------
+{
+  const { queueFill } = await import("../server/mccall.js");
+  //   1200件のうち、上の700件は関所で全部弾かれる（古い鍵の掛け直し）。後ろの500件は通る
+  const all = Array.from({ length: 1200 }, (_, i) => ({ id: i + 1, bad: i < 700 }));
+  const filt = async (rs) => rs.filter((r) => !r.bad);
+  const more = async (seen) => { const S = new Set(seen); return all.filter((r) => !S.has(r.id)).slice(0, 300); };
+  await t("⑥ 候補の上300件が全部弾かれても、次の300件を読んで「かける」に60件以上出す", async () => {
+    const r = await queueFill(all.slice(0, 300), more, filt, { want: 60, page: 300 });
+    assert.ok(r.cand.length >= 60, `出せたのは ${r.cand.length}件`); assert.equal(r.pages, 3);
+    assert.ok(r.cand.every((x) => !x.bad), "弾いた会社が混ざった");
+    assert.equal(new Set(r.cand.map((x) => x.id)).size, r.cand.length, "同じ会社が2回出た");
+  });
+  await t("⑦ 重さ：古いリード2,000件を、いまの行6万件の索引でつなぎ直す相手探しが2秒以内", async () => {
+    const { noneMatch } = await import("../server/mcalloccheck.js");
+    const N = 60000, idx = { sid: new Map(), tel: new Map(), co: new Map() };
+    const t0 = Date.now();
+    for (let i = 0; i < N; i++) { idx.sid.set(`00Q${String(i).padStart(12, "0")}`, [String(i)]); idx.tel.set(`03${String(i).padStart(8, "0")}`, [String(i)]); idx.co.set(`会社${i}`, [String(i)]); }
+    let hit = 0;
+    for (let i = 0; i < 2000; i++) if (noneMatch({ sf_lead_id: "", phone: `03${String(i * 7).padStart(8, "0")}`, company: `会社${i}` }, idx, (v) => v).k) hit++;
+    const ms = Date.now() - t0; console.log(`      つなぎ直しの相手探し ${ms}ms（${hit}件つながる）`);
+    assert.equal(hit, 2000); assert.ok(ms < 2000, `${ms}ms`);
+  });
+  await t("⑥ 足りていれば読み足さない（重くしない）・最後まで読んでも足りなければそこで止まる・読む回数は max まで", async () => {
+    const ok = all.slice(700, 1000);
+    assert.equal((await queueFill(ok, more, filt)).pages, 1);
+    assert.equal((await queueFill(all.slice(0, 120), more, filt)).pages, 1, "300件に満たない＝これで全部なので読み足さない");
+    const allBad = Array.from({ length: 5000 }, (_, i) => ({ id: i + 1, bad: true }));
+    const mb = async (seen) => { const S = new Set(seen); return allBad.filter((r) => !S.has(r.id)).slice(0, 300); };
+    const r = await queueFill(allBad.slice(0, 300), mb, filt, { max: 5 });
+    assert.equal(r.pages, 5); assert.equal(r.cand.length, 0); assert.equal(r.read, 1500);
+  });
+}
+
 
 // ---------- ③ 判定と絞り込みの式 ----------
 const { mcGateWhy } = D0;
@@ -179,6 +218,30 @@ else {
     assert.deepEqual(r.keys, ["ok", "apo"]); assert.equal(r.out, 2); assert.deepEqual(r.info.order, ["ok", "apo"]);
     const sv = (await P.query(`SELECT keys FROM mochica_bales_today WHERE list_key=$1 AND day=$2`, [LK, day])).rows[0];
     assert.deepEqual(sv.keys, ["ok", "apo"]);
+  });
+  await t("⑦ 古いリード（none）の調べ：sha1 の鍵を見分け、電話でいまの行につなぎ直せる・約束の日は守る・何も書かない", async () => {
+    //   MOCHICALL の表（試験では mccall.js の準備を走らせないので、調べが読む列だけ作る）
+    await P.query(`CREATE TABLE IF NOT EXISTS mc_call_lists (id SERIAL PRIMARY KEY, name TEXT, closed BOOLEAN DEFAULT false, stock BOOLEAN DEFAULT false, product TEXT)`);
+    await P.query(`CREATE TABLE IF NOT EXISTS mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT, src_key TEXT, company TEXT, phone TEXT, sf_lead_id TEXT, next_at TIMESTAMPTZ, next_why TEXT,
+      last_at TIMESTAMPTZ, last_outcome TEXT, attempts INT DEFAULT 0, done BOOLEAN DEFAULT false, dup_of INT, assigned_to TEXT, today_day TEXT, sfx JSONB, created_at TIMESTAMPTZ DEFAULT now())`);
+    await P.query(`CREATE TABLE IF NOT EXISTS mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, outcome TEXT, apo_at TIMESTAMPTZ, undone BOOLEAN DEFAULT false)`);
+    await P.query(`UPDATE mochica_bales_rows SET data = data || '{"companyTel1":"03-1111-2222"}'::jsonb WHERE list_key=$1 AND row_key='ok'`, [LK]);
+    const lid = (await P.query(`INSERT INTO mc_call_lists (name) VALUES ('今日かけるリスト') RETURNING id`)).rows[0].id;
+    const sha = "a".repeat(40);
+    await P.query(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at) VALUES ($1,'bales',$2,'条件内の会社','0311112222','mori@test.local', now() - interval '1 day')`, [lid, `${LK}|${sha}`]);
+    await P.query(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at, next_why) VALUES ($1,'bales',$2,'どこにも無い会社','0900000000','mori@test.local', now() - interval '1 hour', '記録した人が決めた時刻')`, [lid, `${LK}|${"b".repeat(40)}`]);
+    await P.query(`INSERT INTO mc_call_leads (list_id, src, src_key, company, assigned_to) VALUES ($1,'bales',$2,'条件内の会社','mori@test.local')`, [lid, `${LK}|ok`]);   // いまの行につながっている＝none ではない
+    const before = (await P.query(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE assign_name IS NOT NULL`)).rows[0].n;
+    const { noneAudit, noneKeyShape } = await import("../server/mcalloccheck.js");
+    assert.equal(noneKeyShape(sha), "sha1"); assert.equal(noneKeyShape("6967949"), "number");
+    const r = await noneAudit({ rows: true });
+    assert.equal(r.sum.n, 2, JSON.stringify(r.sum));
+    const a = r.rows.find((x) => x.co === "条件内の会社"), b = r.rows.find((x) => x.co === "どこにも無い会社");
+    assert.equal(a.why, "初期の取り込み（中身の sha1 の鍵）"); assert.equal(a.match, "電話"); assert.equal(a.mk, "ok"); assert.equal(a.mGate, "通る");
+    assert.equal(a.opt, "(c)通るが別のリードが既にある", "同じ行にはもう別のリードがある");
+    assert.deepEqual(b.protect, ["約束の日"]); assert.equal(b.opt, "守る（(a)に入れない）"); assert.equal(b.match, "見つからない");
+    assert.equal(r.sum.options.a.n, 1); assert.equal(r.sum.inQueue, 2);
+    assert.equal((await P.query(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE assign_name IS NOT NULL`)).rows[0].n, before, "調べで担当が変わった");
   });
   await t("④ MC_GATE_OFF=1 なら前の動き（判定前の行も渡す）", async () => {
     process.env.MC_GATE_OFF = "1";

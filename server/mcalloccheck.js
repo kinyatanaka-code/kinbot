@@ -246,8 +246,8 @@ export const sweepHourOk = (d = new Date()) => { const j = new Date(d.getTime() 
 //   hard＝追いかけ・ナーチャリングも抜く（アポ済み・今日かけた会社は残す）。anytime＝架電中でも外す（2026-12-15 福井さん「いますぐ・全件抜いて」。既定はどちらもオフ）
 export async function gateSweep({ confirm = false, expect = null, by = "", hard = false, anytime = false } = {}) {
   const dry = await mcBalesSeize({ all: true, gate: true, hard, dry: true });
-  const pub = { dry: true, n: dry.n, call: dry.call, gateWhy: dry.gateWhy, keep: dry.keep, keepWhy: dry.keepWhy,
-    people: (dry.people || []).map((x) => ({ name: x.name, call: x.call, out: x.n, gateWhy: x.gateWhy, keep: x.keep, keepWhy: x.keepWhy, sample: x.sample })) };
+  const pub = { dry: true, n: dry.n, call: dry.call, gateWhy: dry.gateWhy, gateDrop: dry.gateDrop, keep: dry.keep, keepWhy: dry.keepWhy, keepDrop: dry.keepDrop,
+    people: (dry.people || []).map((x) => ({ name: x.name, call: x.call, out: x.n, gateWhy: x.gateWhy, gateDrop: x.gateDrop, keep: x.keep, keepWhy: x.keepWhy, keepDrop: x.keepDrop, sample: x.sample })) };
   if (!confirm) return { ...pub, note: "下見だけ。何も動かしていません。外すのは gate=true・confirm=true・expect=下見の n（19:30〜翌9:00 だけ）。keep の会社は外しません" };
   if (!anytime && !sweepHourOk()) return { ...pub, refused: "架電中（9:00〜19:30）は外しません。19:30 以降にもう一度" };
   const r = await mcBalesSeize({ all: true, gate: true, hard, expect: expect == null ? dry.n : Number(expect), by: by || "alloc_check" });
@@ -278,4 +278,83 @@ async function queueGateCheck(day) {
   }
   out.sort((a, b) => b.n - a.n);
   return { people: out, note: "いま「かける」に出うるリード（今日の分の印・時刻の来た掛け直し）を関所に通した数。stop＝止まる・keep＝例外で出す（12/8 の決め。MC_GATE_KEEP_OFF=1 で止める）" };
+}
+
+// 「かける」で関所に止まる古いリード（none）の調べ（2026-12-16 福井さん「まず調べて見せる。まだ外さない」）。読むだけ・何も書かない。
+//   none＝MOCHICALL のリード（src='bales'）の src_key「リストの鍵|行の鍵」に当たる行が、リスト管理のいまの取り込み（mochica_bales_lists.run_at の回）に無い。
+//   初期の BALES 取り込みは行の鍵を中身の sha1 で作っていて、いまの取り込みは BALES のリード番号（callTargetId）で作るので、同じ会社でも鍵が合わない。
+//   ここでは1件ずつ、なぜ行が無いか（鍵の形・リストがあるか・前の回にはあったか）、守る印（コネクト情報・約束の日・アポ・追いかけ/ナーチャリング）、
+//   いまの主のリストの行につなぎ直せるか（SF のリード ID → 電話 → 会社名。1行に決まるときだけ）と、つなぎ直したら関所を通るかを返す
+const WHY_HUMAN_A = "記録した人が決めた時刻";   // mccadence.js WHY_HUMAN と同じ文字（読み込みの輪を作らないため写す）
+const dig = (v) => String(v || "").normalize("NFKC").replace(/[^0-9]/g, "");
+export function noneKeyShape(rk) { const k = String(rk || ""); return /^[0-9a-f]{40}$/i.test(k) ? "sha1" : /^[0-9]+$/.test(k) ? "number" : k ? "other" : "empty"; }
+export function noneTouch(at, now = Date.now()) { if (!at) return "なし"; const d = (now - new Date(at).getTime()) / 86400e3;
+  return d < 1 ? "今日" : d <= 7 ? "7日以内" : d <= 30 ? "30日以内" : d <= 90 ? "90日以内" : d <= 180 ? "180日以内" : "180日より前"; }
+//   守る印（(a) 外すの対象に入れない）の名前。どれか1つでもあれば守る
+export function noneProtect(x) { const p = []; if (x.apo) p.push("アポ"); if (x.cx) p.push("コネクト情報"); if (x.promise) p.push("約束の日"); if (x.nur) p.push("追いかけ/ナーチャリング"); return p; }
+//   つなぎ直しの相手を決める（1行に決まるときだけ）。idx＝{ sid, tel, co }：値→行の鍵の配列
+export function noneMatch(c, idx, coKey) {
+  const one = (m, v) => { const a = v ? m.get(v) : null; return a && a.length === 1 ? a[0] : a && a.length > 1 ? "many" : null; };
+  for (const [how, m, v] of [["SFのリードID", idx.sid, String(c.sf_lead_id || "").slice(0, 15)], ["電話", idx.tel, dig(c.phone).length >= 9 ? dig(c.phone) : ""], ["会社名", idx.co, coKey(c.company)]]) {
+    const r = one(m, v); if (r && r !== "many") return { how, k: r }; if (r === "many") return { how: `${how}が複数`, k: "" };
+  }
+  return { how: "見つからない", k: "" };
+}
+export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 400 } = {}) {
+  const { companyKeyOf } = await import("./mcmodel_company.js");
+  const day = jstDay(), dayStart = `${day}T00:00:00+09:00`;
+  const leads = (await P().query(`SELECT c.id, c.assigned_to AS u, c.company, c.phone, c.sf_lead_id, c.src_key, c.next_at, c.next_why, c.last_at, c.last_outcome, c.attempts, c.created_at, c.today_day,
+      l.name AS list_name, split_part(c.src_key, '|', 1) AS lk, substr(c.src_key, length(split_part(c.src_key, '|', 1)) + 2) AS rk,
+      bl.list_key IS NOT NULL AS list_has, bl.name AS blist, bl.run_at AS brun,
+      EXISTS (SELECT 1 FROM mochica_bales_rows o WHERE o.list_key = split_part(c.src_key, '|', 1) AND o.row_key = substr(c.src_key, length(split_part(c.src_key, '|', 1)) + 2)) AS row_old,
+      CASE WHEN c.sfx IS NOT NULL AND NOT (c.sfx ? '_missing') THEN c.sfx->>'Status' END AS sf_st, c.sfx->>'LeadSource' AS sf_src,
+      EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone AND (g.outcome = 'apo' OR g.apo_at IS NOT NULL)) AS log_apo,
+      EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone AND g.outcome IN ('follow', 'doc_send')) AS log_nur,
+      (c.today_day = $1 OR (c.next_at IS NOT NULL AND c.next_at <= now())) AS in_q
+    FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id AND NOT l.closed AND NOT l.stock AND COALESCE(l.product, 'mochica') <> 'careermixer'
+      LEFT JOIN mochica_bales_lists bl ON bl.list_key = split_part(c.src_key, '|', 1)
+    WHERE NOT c.done AND c.dup_of IS NULL AND c.assigned_to IS NOT NULL AND c.src = 'bales' AND position('|' in c.src_key) > 1
+      AND NOT EXISTS (SELECT 1 FROM mochica_bales_rows r WHERE r.list_key = bl.list_key AND r.row_key = substr(c.src_key, length(split_part(c.src_key, '|', 1)) + 2) AND r.run_at = bl.run_at)`, [day])).rows;
+  //   いまの主のリストの行（つなぎ直しの相手）
+  const mk = await mcBalesMainKey().catch(() => ""), ml = mk ? (await P().query(`SELECT run_at FROM mochica_bales_lists WHERE list_key = $1`, [mk])).rows[0] : null;
+  const main = ml ? (await P().query(`SELECT row_key, left(COALESCE(r.sf->'lead'->>'id', ''), 15) AS sid, COALESCE(r.data->>'companyTel1', '') AS t1, COALESCE(r.data->>'personalTel', '') AS t2, r.data->>'companyName' AS co
+      FROM mochica_bales_rows r WHERE r.list_key = $1 AND r.run_at = $2 AND r.dup_of IS NULL`, [mk, ml.run_at])).rows : [];
+  const idx = { sid: new Map(), tel: new Map(), co: new Map() }; const push = (m, v, k) => { if (!v) return; const a = m.get(v) || []; if (!a.includes(k)) a.push(k); m.set(v, a); };
+  for (const r of main) { push(idx.sid, r.sid, r.row_key); for (const t of [dig(r.t1), dig(r.t2)]) if (t.length >= 9) push(idx.tel, t, r.row_key); push(idx.co, companyKeyOf(r.co || ""), r.row_key); }
+  const coOf = new Map(main.map((r) => [r.row_key, r.co || ""]));
+  for (const c of leads) c.m = noneMatch(c, idx, (v) => companyKeyOf(v || ""));
+  //   つなぎ直したら関所を通るか・つなぐ相手の行の中身（守る印・ソース・いまの担当）
+  const mk2 = [...new Set(leads.filter((c) => c.m.k).map((c) => c.m.k))];
+  const g = mk2.length ? await mcGateRows(mk2.map((k) => ({ l: mk, k })), { stage: "none-audit", log: false }) : { ok: [], ng: [] };
+  const gOk = new Set(g.ok.map((x) => x.k)), gNg = new Map(g.ng.map((x) => [x.k, x]));
+  const det = mk2.length ? new Map((await P().query(`SELECT r.row_key, COALESCE(NULLIF(r.data->>'leadSources.0.name', ''), '') AS src, COALESCE(r.data->>'lastLeadStageName', '') AS stg,
+      (COALESCE(r.data->>'callResult', '') ~ 'アポ獲得') AS apo, (${mcNurtureSql("r.")}) AS nur, COALESCE(NULLIF(r.assign_name, $3), '') AS asg, left(COALESCE(r.data->>'lastCalledAt', ''), 10) AS lc,
+      EXISTS (SELECT 1 FROM mc_call_leads k WHERE k.src = 'bales' AND k.src_key = r.list_key || '|' || r.row_key AND NOT k.done) AS has_lead
+    FROM mochica_bales_rows r WHERE r.list_key = $1 AND r.run_at = $2 AND r.row_key = ANY($4::text[])`, [mk, ml.run_at, BALES_NONE, mk2])).rows.map((x) => [x.row_key, x])) : new Map();
+  const out = [];
+  for (const c of leads) {
+    const d = c.m.k ? det.get(c.m.k) || {} : {};
+    const cx = /コネクト情報/.test(`${d.stg || ""} ${c.sf_st || ""}`) && !/(アーカイブ|リサイクル)/.test(d.stg || "");
+    const x = { id: c.id, u: c.u, co: c.company || "", list: c.list_name || "", key: noneKeyShape(c.rk), listHas: !!c.list_has, rowOld: !!c.row_old,
+      created: c.created_at ? new Date(c.created_at).toISOString().slice(0, 10) : "", last: c.last_at ? new Date(c.last_at).toISOString().slice(0, 10) : "", touch: noneTouch(c.last_at), attempts: c.attempts || 0,
+      src: d.src || c.sf_src || "不明", sfSt: c.sf_st || "", promise: c.next_why === WHY_HUMAN_A, nextAt: c.next_at ? new Date(c.next_at).toISOString().slice(0, 16) : "",
+      apo: !!(c.log_apo || d.apo), cx, nur: !!(c.log_nur || d.nur), inQ: !!c.in_q,
+      match: c.m.how, mk: c.m.k || "", mco: coOf.get(c.m.k) || "",
+      mGate: !c.m.k ? "" : gOk.has(c.m.k) ? "通る" : (gNg.get(c.m.k) || {}).why || "", mDrop: (gNg.get(c.m.k) || {}).drop || "", mOwner: d.asg || "", mLead: !!d.has_lead };
+    x.protect = noneProtect(x);
+    x.why = !x.listHas ? "リストごと無い" : x.key === "sha1" ? "初期の取り込み（中身の sha1 の鍵）" : x.rowOld ? "前の取り込みにはあった（いまの回で落ちた）" : "行が無い（鍵はいまの形）";
+    x.opt = x.protect.length ? "守る（(a)に入れない）" : x.mGate === "通る" && !x.mLead ? "(c)つなぎ直すとかけられる" : x.mGate === "通る" ? "(c)通るが別のリードが既にある" : x.mk ? "(c)つないでも条件外" : "(a)の対象（つなぎ先なし）";
+    out.push(x);
+  }
+  const cnt = (f, rs = out) => rs.reduce((o, x) => { const k = f(x); o[k] = (o[k] || 0) + 1; return o; }, {});
+  const sum = { n: out.length, inQueue: out.filter((x) => x.inQ).length, mainRows: main.length,
+    why: cnt((x) => x.why), key: cnt((x) => x.key), created: cnt((x) => x.created.slice(0, 7)), person: cnt((x) => x.u), src: cnt((x) => x.src), touch: cnt((x) => x.touch),
+    protect: { アポ: out.filter((x) => x.apo).length, コネクト情報: out.filter((x) => x.cx).length, 約束の日: out.filter((x) => x.promise).length, "追いかけ/ナーチャリング": out.filter((x) => x.nur).length, どれか: out.filter((x) => x.protect.length).length },
+    match: cnt((x) => x.match), mGate: cnt((x) => x.mGate || "（つなぎ先なし）"), mDrop: cnt((x) => x.mDrop), opt: cnt((x) => x.opt), optInQueue: cnt((x) => x.opt, out.filter((x) => x.inQ)),
+    byPerson: Object.fromEntries([...new Set(out.map((x) => x.u))].map((u) => { const rs = out.filter((x) => x.u === u); return [u, { n: rs.length, inQ: rs.filter((x) => x.inQ).length, opt: cnt((x) => x.opt, rs) }]; })),
+    options: {
+      a: { n: out.filter((x) => !x.protect.length).length, inQueue: out.filter((x) => !x.protect.length && x.inQ).length, note: "持ちから外して未割り振りへ（守る印のある会社は入れない）。控え（元の担当）を残して戻せる形" },
+      b: { n: out.length, note: "そのまま残す（「かける」では関所で止まり続ける。守る印の会社も出ない）" },
+      c: { matched: out.filter((x) => x.mk).length, pass: out.filter((x) => x.mGate === "通る").length, passNoOther: out.filter((x) => x.mGate === "通る" && !x.mLead).length, note: "いまの主のリストの行（1行に決まる）へ src_key をつなぎ直す。pass＝つなぎ直すと関所を通る" } } };
+  return { day, sum, ...(wantRows ? { rows: out.slice(Number(offset) || 0, (Number(offset) || 0) + Math.min(Number(limit) || 400, 1000)), total: out.length } : {}), note: "読むだけ。何も動かしていません" };
 }

@@ -1122,6 +1122,23 @@ export async function queueGate(rows, u, { note = true } = {}) {
   return bad;
 }
 
+// 「かける」の候補を、足りるまで読み足す（2026-12-16 福井さん「かけるが止まって架電が詰まるなら、止まらず次の1件へ」）。
+//   候補は並びの上から page 件ずつ読む。並びの上には時刻の来た掛け直しが来るが、古い取り込みの鍵のリード（関所の none）などは
+//   関所で全部弾かれる。前は最初の300件だけを読んでいたので、弾かれる会社で300件が埋まると、かけてよい会社が枠の外に落ちて
+//   「かける」が空（または数件）になった。ここでは弾いたあとに want 件に満たなければ、次の page 件を読んで足す（最大 max 回。重くしないため）。
+//   first＝最初に読んだ行、more(seenIds)＝次の行を読む、filt(rows)＝出してよい行だけ返す。DB を持たないので試験で確かめられる
+export async function queueFill(first, more, filt, { want = 60, max = 5, page = 300 } = {}) {
+  const seen = first.map((r) => r.id), cand = await filt(first);
+  let full = first.length >= page, pages = 1;
+  while (full && cand.length < want && pages < max) {
+    const nx = await more(seen); pages++;
+    full = nx.length >= page; for (const r of nx) seen.push(r.id);
+    if (!nx.length) break;
+    cand.push(...(await filt(nx)));
+  }
+  return { cand, pages, read: seen.length };
+}
+
 export function registerMcCall(app, deps) {
   const { isAdmin, sfActor, mochicaSet } = deps;
   startPlayPumps();
@@ -4120,12 +4137,13 @@ export function registerMcCall(app, deps) {
       }
     }
     // まだ MQL の印の無い（取り込んだばかり・計算のしかたが新しくなった）リードは、出す前にその場で判定する（2026-11-23）
-    const stale = cand0.filter((r) => !r.mql || (r.mql.v || 0) < MQL_V).map((r) => r.id);
-    if (stale.length) {
-      try { const { map } = await computeMql({ leadIds: stale }); cand0 = cand0.map((r) => (map.has(r.id) ? { ...r, mql: map.get(r.id) } : r)); }
+    const mqlFix = async (rs) => {
+      const stale = rs.filter((r) => !r.mql || (r.mql.v || 0) < MQL_V).map((r) => r.id);
+      if (!stale.length) return rs;
+      try { const { map } = await computeMql({ leadIds: stale }); rs = rs.map((r) => (map.has(r.id) ? { ...r, mql: map.get(r.id) } : r)); }
       catch (e) { console.error("[mccall] MQL をその場で判定できませんでした（夜に付け直します）", e.message); }
-      if (mqlGate) cand0 = cand0.filter((r) => mqlPass(r.mql));
-    }
+      return mqlGate ? rs.filter((r) => mqlPass(r.mql)) : rs;
+    };
     // アプローチ禁止の会社は順番に出さない（取り込んだあとで禁止になった会社も、ここで毎回はじく）
     // BALES の所有者（kinbot で割り振った担当があればそちら）がほかの人の会社は出さない（2026-11-26 福井さん「所有者が大沢 瑛太の 親和電機株式会社 が
     //   福井の架電リストに出てきた。BALES の所有者をそのまま MOCHICALL に」）。掛け直し・リストを選んだときの担当なしのリードも、ここで毎回はじく。
@@ -4148,9 +4166,22 @@ export function registerMcCall(app, deps) {
     //   リスト管理と同じ1か所（db.js mcGateRows）で見る。今日の分の外の掛け直し・リストを選んだとき・今日の分が0件で「担当のリストすべて」に戻ったときも同じ。
     //   キャリミキ・顧客リスト（CS）は別の商材なので見ない。人が約束した掛け直し・ナーチャリング（コネクト情報など）は 12/8 の決め
     //   「コネクト情報を獲得したリードは入れ替えで外さない」があるので出す（件数は keep として残す。MC_GATE_KEEP_OFF=1 で止める＝福井さんの判断待ち）
-    const gateBad = await queueGate(cand0.filter((r) => prod.get(r.list_id) !== "careermixer"), u);
-    const cand = cand0.filter((r) => !gateBad.has(r.id) && !calledSameCo(r) && !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
-      && !queueOut(r, { careermixer: prod.get(r.list_id) === "careermixer", today: !!tm, human: WHY_HUMAN }));
+    //   弾いた会社で候補が足りなくなったら、次の300件を読んで足す（queueFill。弾かれる会社が並びの上に固まっても「かける」を空にしない）。
+    //   関所の記録（件数）は、読み足した分も合わせて最後に1回だけ残す
+    const gNg = [], gKeep = [];
+    const filt = async (rows0) => {
+      const rows = await mqlFix(rows0);
+      const gb = await queueGate(rows.filter((r) => prod.get(r.list_id) !== "careermixer"), u, { note: false });
+      gNg.push(...(gb.ng || [])); gKeep.push(...(gb.keep || []));
+      return rows.filter((r) => !gb.has(r.id) && !calledSameCo(r) && !approachBanHitLeadSync(r) && (r.src === "cust" || !mcOwnedByOther(ownIdx, ownMe, r))
+        && !queueOut(r, { careermixer: prod.get(r.list_id) === "careermixer", today: !!tm, human: WHY_HUMAN }));
+    };
+    const more = async (seen) => (await P().query(`SELECT ${cols} FROM mc_call_leads
+      WHERE ${base}${gate ? " AND research_at IS NOT NULL" : ""} AND NOT (id = ANY($4::bigint[])) ORDER BY ${rankOrder} LIMIT 300`, [use, u, WHY_HUMAN, seen])).rows;
+    let cand;
+    try { cand = (await queueFill(cand0, more, filt, { page: 300 })).cand; }
+    catch (e) { console.error("[mccall] 候補を読み足せませんでした（最初の300件だけで出します）", e.message); gNg.length = 0; gKeep.length = 0; cand = await filt(cand0); }
+    if (gNg.length || gKeep.length) mcGateNote([...gNg, ...gKeep], { stage: "queue", member: u, rows: false }).catch(() => {});
     // 掛け直しの約束・時刻が来た掛け直し（tier 0・1）と調べ終わった会社を前に、まだ調べていない会社を後ろに
     //   掛け直し（tier 0・1）より後ろは、アポ確率の高い順（rankQueue の中で並べる。2026-11-27 オーナー「優先度を外し、並びはアポ確率で」）
     const ranked = rankQueue(cand);

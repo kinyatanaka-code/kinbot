@@ -14732,10 +14732,10 @@ export async function mcBalesCallSplitAll() {
 //     残すのは must と同じ（アポ・今日かけた・追いかけ・ナーチャリング＝コネクト情報など）。残した数は keep に理由ごとに出す（福井さんが決めるため）
 async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false, gate = false, hard = false } = {}) {   // hard＝gate で、追いかけ・ナーチャリングも残さず抜く（2026-12-15 福井さん「すでに入っているものも含めて全件抜いて」。アポ済み・今日かけた会社は残す）
   const owned = await mcOwnedAll(listKey, run_at, col, val, { withOut: small });
-  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0, gw = null;
+  let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0, gw = null, gd = null;
   if (gate) {
     const g = await mcGateRows(owned.rows.map((x) => ({ l: x.l, k: x.k })), { stage: "sweep", member: val, log: false });
-    gw = new Map(g.ng.map((x) => [`${x.l}	${x.k}`, x.why]));
+    gw = new Map(g.ng.map((x) => [`${x.l}	${x.k}`, x.why])); gd = new Map(g.ng.map((x) => [`${x.l}	${x.k}`, x.drop || ""]));
     cant = owned.rows.filter((x) => gw.has(`${x.l}	${x.k}`));
     must = false; small = false;
   }
@@ -14751,7 +14751,7 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
   }
   const out = { name: val, call: owned.rows.length, can: owned.rows.length - cant.length, cant: cant.length,
     why: { apo: 0, rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}), ...(gate ? { gate: 0 } : {}) }, keep: { apo: 0, today: 0, follow: 0, nurture: 0, other: 0 }, n: 0, by: { rej: 0, sf: 0, can: 0, ...(must ? { must: 0 } : {}), ...(gate ? { gate: 0 } : {}) }, rows: [], sample: [],
-    ...(must ? { mustWhy: {} } : {}), ...(small ? { small: 0, unknown, hit: { today: 0, follow: 0, nurture: 0 } } : {}), ...(gate ? { gateWhy: {}, keepWhy: {} } : {}) };
+    ...(must ? { mustWhy: {} } : {}), ...(small ? { small: 0, unknown, hit: { today: 0, follow: 0, nurture: 0 } } : {}), ...(gate ? { gateWhy: {}, keepWhy: {}, keepDrop: {}, gateDrop: {} } : {}) };
   if (small) { out.why.small = 0; out.by.small = 0; }
   if (!cant.length) return out;
   //   その人の今日の分（今日かけるリスト）に入っている会社
@@ -14774,8 +14774,10 @@ async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = fal
     const mv = must ? mu.get(`${x.l}|${x.k}`) : null;
     const kp = d.apo ? "apo" : small ? "" : (!wide && !must && !gate && inToday.has(id)) || d.called || (mv && mv.keep) ? "today" : gate && hard ? "" : d.fol ? "follow" : d.nur ? "nurture" : "";
     const gwy = gw ? gw.get(id) : "";
-    if (kp) { out.keep[kp]++; if (gw) out.keepWhy[`${kp}:${gwy}`] = (out.keepWhy[`${kp}:${gwy}`] || 0) + 1; continue; }
-    if (gw) out.gateWhy[gwy] = (out.gateWhy[gwy] || 0) + 1;
+    //   keepDrop・gateDrop（2026-12-16 福井さん「外さない会社の条件外の理由を見えるように」）：flow のときは流れのどの条件で落ちたか（mc_flow_rows.drop）まで分ける
+    const gdr = gw ? (gwy === "flow" ? (gd.get(id) || "（理由なし）") : (GATE_WHY[gwy] || gwy)) : "";
+    if (kp) { out.keep[kp]++; if (gw) { out.keepWhy[`${kp}:${gwy}`] = (out.keepWhy[`${kp}:${gwy}`] || 0) + 1; out.keepDrop[`${kp}:${gdr}`] = (out.keepDrop[`${kp}:${gdr}`] || 0) + 1; } continue; }
+    if (gw) { out.gateWhy[gwy] = (out.gateWhy[gwy] || 0) + 1; out.gateDrop[gdr] = (out.gateDrop[gdr] || 0) + 1; }
     if (small) {   // must なら残していた会社（今日かけた・追いかけ・ナーチャリング）がいくつ入るかも数える
       const sv = mu.get(`${x.l}|${x.k}`), h = d.called ? "today" : d.fol ? "follow" : d.nur ? "nurture" : ""; if (h) out.hit[h]++;
       out.small++; out.n++; out.by.small++; out.rows.push({ l: x.l, k: x.k, co: d.co || "", why, mw: sv && sv.ev.emp ? `従業員 ${sv.ev.emp.text}（${sv.ev.emp.src}）` : "" }); continue; }
@@ -14804,7 +14806,7 @@ export async function mcBalesSeize({ name = "", all = false, dry = false, expect
     for (const v of [...new Set(names)]) people.push(await mcSeizePlan(listKey, l.run_at, col, v, { wide, must, small, gate, hard }));
     const sum = (f) => people.reduce((s, x) => s + f(x), 0), keys = (o) => Object.keys(o);
     const add = (f) => people.reduce((o, x) => { for (const [k, v] of Object.entries(f(x) || {})) o[k] = (o[k] || 0) + v; return o; }, {});
-    const head = { wide: !!wide, must: !!must, small: !!small, gate: !!gate, ...(gate ? { gateWhy: add((x) => x.gateWhy), keepWhy: add((x) => x.keepWhy) } : {}), all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
+    const head = { wide: !!wide, must: !!must, small: !!small, gate: !!gate, ...(gate ? { gateWhy: add((x) => x.gateWhy), keepWhy: add((x) => x.keepWhy), keepDrop: add((x) => x.keepDrop), gateDrop: add((x) => x.gateDrop) } : {}), all: !!all, name: all ? "" : names[0], n: sum((x) => x.n), call: sum((x) => x.call), can: sum((x) => x.can), cant: sum((x) => x.cant),
       ...(must ? { mustWhy: people.reduce((o, x) => { for (const [k, v] of Object.entries(x.mustWhy || {})) o[k] = (o[k] || 0) + v; return o; }, {}) } : {}),
       ...(small ? { unknown: sum((x) => x.unknown || 0), hit: ["today", "follow", "nurture"].reduce((o, k) => ({ ...o, [k]: sum((x) => (x.hit ? x.hit[k] : 0)) }), {}) } : {}),
       why: Object.fromEntries(keys(people[0] ? people[0].why : {}).map((k) => [k, sum((x) => x.why[k])])),
