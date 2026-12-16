@@ -2733,6 +2733,15 @@ function kpWireTargets(box, me) {
 //   SF の DOC の商談のうち「社内代理店_」の商談を、段・DOC の担当・PS の担当（社内代理店営業担当）・月ごとに数え、一覧で追う
 let _psStages = null;   // SF の商談のステージの選択肢（2026-12-14）
 let _psItems = null, _psState = "", _psFrom = "", _psTo = "", _psQ = "", _psMonth = "", _psFy = 0, _psHidden = [], _psHidOpen = false;
+// PS 管理を1画面に収める：一覧の高さを画面の残りに合わせ、一覧の中だけスクロールする（見出しは上に残る）（2026-12-16 田中さん）
+//   スマホ・狭い画面は、今までどおりページごとスクロール
+function psFitList() {
+  const l = document.querySelector("#vPsBody .ps-list"); if (!l) return;
+  if (window.innerWidth < 900) { l.style.maxHeight = ""; return; }
+  const top = l.getBoundingClientRect().top + window.scrollY;
+  l.style.maxHeight = `${Math.max(240, window.innerHeight - top - 14)}px`;
+}
+window.addEventListener("resize", () => { if (document.querySelector("#vPsBody .ps-list")) psFitList(); });
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
   if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
@@ -2776,9 +2785,9 @@ async function renderPs(force) {
     + `<div class="ps-k${_psState === "open" ? " on" : ""}" data-pst="open"><div class="l">進行中</div><div class="v">${cm.open}</div>${sub(cf.open)}</div>`;
   const fys = [...new Set([fyOf(nowYm) - 1, fyOf(nowYm), fyOf(nowYm) + 1, _psFy])].filter((n) => n >= 27).sort((a, b) => a - b);
   const tabs = fyMonths.map((ym) => { const c = calc(inYm(ym)); const fut = ym > nowYm;
-    return `<button type="button" class="ps-mt${ym === _psMonth ? " on" : ""}${fut ? " fut" : ""}" data-psm="${ym}"><b>${Number(ym.slice(5, 7))}月</b><span>見積 ${c.quoted}</span><span>受注 ${c.won}</span></button>`; }).join("");
-  const monthSel = `<div class="ps-bar" style="margin-bottom:6px"><select id="psFy" class="kx-input" style="min-width:110px">${fys.map((n) => `<option value="${n}"${n === _psFy ? " selected" : ""}>${n}期</option>`).join("")}</select><span class="kx-sub" style="margin:0">${_psFy}期＝${ymLabel(fy0)}〜${ymLabel(fyMonths[11])}</span></div>`
-    + `<div class="ps-mtabs">${tabs}</div>`;
+    return `<button type="button" class="ps-mt${ym === _psMonth ? " on" : ""}${fut ? " fut" : ""}" data-psm="${ym}"><b>${Number(ym.slice(5, 7))}月</b><span>見積${c.quoted}・受注${c.won}</span></button>`; }).join("");
+  //   1画面に収める（2026-12-16 田中さん「1画面にまとめてほしい。スクロールしないように」）：期の選択を月の並びの左に入れる
+  const monthSel = `<div class="ps-mtabs ps-mtabs2"><select id="psFy" class="kx-input" title="${_psFy}期＝${ymLabel(fy0)}〜${ymLabel(fyMonths[11])}">${fys.map((n) => `<option value="${n}"${n === _psFy ? " selected" : ""}>${n}期</option>`).join("")}</select>${tabs}</div>`;
   const group = (keyOf, label) => {
     const m = new Map();
     for (const x of inRange) { const k = keyOf(x) || "（なし）"; const o = m.get(k) || { k, n: 0, qn: 0, w: 0, a: 0 }; o.n++; if (x.quote) o.qn++; if (x.state === "won") { o.w++; o.a += x.amount; } m.set(k, o); }
@@ -2801,11 +2810,12 @@ async function renderPs(force) {
       + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
   box.innerHTML = monthSel + `<div class="ps-kpi">${kpi}</div>`
-    + `<div class="ps-bar"><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button><button type="button" class="kx-btn" id="psAddQ" title="シート・カレンダー・サーカスのメールで拾えなかった見積送付を手で足します">見積送付を足す</button>${_psHidden.length ? `<button type="button" class="kx-btn" id="psHid">消した見積送付 ${_psHidden.length}件</button>` : ""}</div>`
+    + `<div class="ps-bar"><b class="ps-cnt">${ymLabel(_psMonth)}に${_psState === "won" ? "受注した" : _psState === "open" ? "作った進行中の" : "見積を送った"}企業 ${rows.length}件</b><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button><button type="button" class="kx-btn" id="psAddQ" title="シート・カレンダー・サーカスのメールで拾えなかった見積送付を手で足します">見積送付を足す</button>${_psHidden.length ? `<button type="button" class="kx-btn" id="psHid">消した見積送付 ${_psHidden.length}件</button>` : ""}</div>`
     //   消した見積送付の一覧（戻せる）（2026-12-06 田中さん「PS管理で見積もり送付一覧を消せるように」）
     + (_psHidOpen && _psHidden.length ? `<div class="ps-hid">${_psHidden.map((h) => `<span class="ps-hidi">${esc(h.name || h.k)}・${md(h.d)}<button type="button" class="kx-btn" data-qundo="${esc(h.name || h.k)}" data-qd="${esc(h.d)}">戻す</button></span>`).join("")}</div>` : "")
     // 「DOC の担当ごと」「作成した月ごと」の表は外す（2026-12-01 田中さん「DOCの担当ごともいらない」「作成した月毎のやつはいらない」）
-    + `<div class="kx-sub" style="margin:4px 0 6px">${ymLabel(_psMonth)}に${_psState === "won" ? "受注した" : _psState === "open" ? "作った進行中の" : "見積を送った"}企業 ${rows.length}件</div>` + list;
+ + list;
+  psFitList();
   box.querySelectorAll("[data-pst]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.pst; _psState = _psState === k ? "" : k; renderPs(); }));   // 見積送付（既定）・受注・進行中で一覧を切りかえる
   if ($("psFy")) $("psFy").addEventListener("change", () => { _psFy = Number($("psFy").value); _psMonth = ""; renderPs(); });
   box.querySelectorAll("[data-psm]").forEach((b) => b.addEventListener("click", () => { _psMonth = b.dataset.psm; renderPs(); }));
