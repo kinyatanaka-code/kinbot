@@ -1,0 +1,8 @@
+{
+  "name": "kinbot-relay-jp",
+  "version": "1.0.0",
+  "description": "空間エディタの国内中継（aticoti.com だけに中継する）",
+  "main": "index.js",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js" }
+}

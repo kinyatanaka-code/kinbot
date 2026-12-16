@@ -11,6 +11,7 @@
 // 360°の写真は、ブラウザの 3D 表示（WebGL）で別のサイトの画像を使うと読めないことがあるため、kinbot を通して渡す（/api/space/img）。
 
 import multer from "multer";
+import * as XLSX from "xlsx";
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 // 書きかえてよい ACF の項目（種類・置く場面・ボタンの文字・移動先・向き・リンク・埋め込み・画像）
 const ACF_EDIT = ["btn-text", "move-secne-id", "move-rotate", "click_link", "iframe_url", "panel-img", "put-scene-id"];
@@ -22,9 +23,58 @@ const TAG_RE = /<(a-[a-z-]+)\b([^>]*)>/gi;   // 本文の中の A-Frame の部�
 export function siteOrigin(u) {
   try { const x = new URL(String(u || "").trim()); const o = `${x.protocol}//${x.host}`.toLowerCase(); return SITE_RE.test(o) ? o : ""; } catch { return ""; }
 }
-function wpAuth() {
-  const u = process.env.ATICOTI_WP_USER || "", p = process.env.ATICOTI_WP_APP_PASSWORD || "";
-  return u && p ? "Basic " + Buffer.from(`${u}:${p.replace(/\s+/g, "")}`).toString("base64") : "";
+// ── 書くときの入り方（2026-12-17 田中さん）：
+//   空間のサーバーは海外からのログイン・管理の窓口を断るので、日本に置いた中継（relay-jp）を通す（SPACE_RELAY_URL・SPACE_RELAY_KEY）。
+//   ログインの ID・パスワードは、空間の一覧シート（I列＝ID・J列＝パスワード）から、その空間の行を探して使う
+//   （田中さん「I列J列に顧客ごとにIDとパスワードがあるからそれでログインする感じだ」）。
+//   パスワードは kinbot の DB に残さず、ログにも出さない。シートは10分だけ覚え、ログインした状態は20分だけ覚える
+const relayCfg = () => ({ url: String(process.env.SPACE_RELAY_URL || "").trim(), key: String(process.env.SPACE_RELAY_KEY || "").trim() });
+export const relayReady = () => { const c = relayCfg(); return !!(c.url && c.key); };
+async function relayFetch(url, { method = "GET", headers = {}, body } = {}) {
+  const c = relayCfg(); if (!c.url || !c.key) throw new Error("国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）");
+  const r = await fetch(c.url, { method: "POST", headers: { "content-type": "application/json", "x-relay-key": c.key }, body: JSON.stringify({ url, method, headers: { "user-agent": UA, ...headers }, bodyB64: body ? Buffer.from(body).toString("base64") : undefined }), signal: AbortSignal.timeout(90000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`国内の中継に断られました：${j.error || r.status}`);
+  const buf = Buffer.from(j.bodyB64 || "", "base64");
+  return { status: j.status, headers: j.headers || {}, setCookies: j.setCookies || [], text: buf.toString("utf8") };
+}
+let _cred = { at: 0, rows: null };
+async function credRows(dep) {
+  if (_cred.rows && Date.now() - _cred.at < 10 * 60000) return _cred.rows;
+  const id = String(process.env.SPACE_CRED_SHEET_ID || "1cexYQQi3DzgzwSGLbzwnjMhNsCd7PSoY");
+  const token = await dep.driveAccessToken(dep.ownerEmail()); if (!token) throw new Error("シートを読む Google が連携されていません");
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`空間の一覧シートを読めませんでした（${r.status}）`);
+  const wb = XLSX.read(Buffer.from(await r.arrayBuffer()), { type: "buffer" });
+  const rows = []; for (const n of wb.SheetNames) for (const row of XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: "" })) rows.push(row.map((c) => String(c ?? "")));
+  _cred = { at: Date.now(), rows }; return rows;
+}
+function credFor(rows, site) {
+  const host = new URL(site).host.toLowerCase();
+  const row = rows.find((r) => r.some((c) => c.toLowerCase().includes(host)));
+  return row ? { user: String(row[8] || "").trim(), pass: String(row[9] || "").trim() } : null;   // I列・J列
+}
+const sessions = new Map();   // 空間 → { cookie, nonce, at }
+async function wpSession(dep, site) {
+  const s0 = sessions.get(site); if (s0 && Date.now() - s0.at < 20 * 60000) return s0;
+  const c = credFor(await credRows(dep), site);
+  if (!c || !c.user || !c.pass) throw new Error("空間の一覧シートに、この空間の ID・パスワード（I列・J列）が見つかりません");
+  const form = new URLSearchParams({ log: c.user, pwd: c.pass, "wp-submit": "Log In", redirect_to: `${site}/wp-admin/`, testcookie: "1" }).toString();
+  const r = await relayFetch(`${site}/wp-login.php`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", cookie: "wordpress_test_cookie=WP%20Cookie%20check" }, body: form });
+  const cookies = r.setCookies.map((x) => x.split(";")[0]).filter((x) => /^wordpress_/i.test(x));
+  if (!cookies.some((x) => /^wordpress_logged_in_/i.test(x))) throw new Error(`その空間の WordPress にログインできませんでした（${r.status}）。シートの ID・パスワードを確かめてください`);
+  const cookie = ["wordpress_test_cookie=WP%20Cookie%20check", ...cookies].join("; ");
+  const n = await relayFetch(`${site}/wp-admin/admin-ajax.php?action=rest-nonce`, { headers: { cookie } });
+  const nonce = n.text.trim(); if (!/^[a-f0-9]{6,20}$/i.test(nonce)) throw new Error("WordPress の書き込み用の合言葉を取れませんでした");
+  const ss = { cookie, nonce, at: Date.now() }; sessions.set(site, ss); return ss;
+}
+async function wpCall(dep, site, path, method = "GET", body, extra = {}) {
+  const s = await wpSession(dep, site);
+  const isBuf = Buffer.isBuffer(body);
+  const r = await relayFetch(`${site}/wp-json${path}`, { method, headers: { cookie: s.cookie, "x-wp-nonce": s.nonce, accept: "application/json", ...(body && !isBuf ? { "content-type": "application/json" } : {}), ...extra }, body: body ? (isBuf ? body : JSON.stringify(body)) : undefined });
+  let j = null; try { j = JSON.parse(r.text); } catch {}
+  if (r.status >= 400) { if (r.status === 401 || r.status === 403) sessions.delete(site); const e = new Error(`WordPress に断られました：${(j && j.message) || r.status}`); e.status = 502; throw e; }
+  return j;
 }
 async function wpGet(site, path, auth) {
   const r = await fetch(`${site}/wp-json${path}`, { headers: { accept: "application/json", "user-agent": UA, ...(auth ? { authorization: auth } : {}) }, signal: AbortSignal.timeout(20000) });
@@ -36,7 +86,7 @@ async function wpGet(site, path, auth) {
 async function wpAll(site, path, auth) {
   const out = [];
   for (let page = 1; page <= 20; page++) {   // 100件ずつ。多くても 2000件まで
-    const { j, total } = await wpGet(site, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, auth);
+    const { j, total } = await wpGetE(site, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
     out.push(...(Array.isArray(j) ? j : []));
     if (page >= total) break;
   }
@@ -60,15 +110,11 @@ export function patchContent(raw, edits) {
   });
 }
 
-async function wpWrite(site, path, method, body, auth) {
-  const r = await fetch(`${site}/wp-json${path}`, { method, headers: { authorization: auth, "content-type": "application/json", "user-agent": UA }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(`WordPress に保存できませんでした：${j.message || r.status}`); e.status = 502; throw e; }
-  return j;
-}
 const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent }) {
+export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, driveAccessToken, ownerEmail }) {
+  const dep = { driveAccessToken, ownerEmail };
+  const wpGetE = async (site, path) => ({ j: await wpCall(dep, site, path) });
   const cache = new Map();   // 空間の中身を 1分だけ覚える（場面を切りかえるたびに読み直さない）
 
   // 会社の一覧：kinXs の会社のうち、空間の URL（aticoti）が入っているもの
@@ -84,7 +130,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         items.push({ id: r.account_id, name: r.name_override || r.name || o, site: o });
       }
       items.sort((a, b) => a.name.localeCompare(b.name, "ja"));
-      res.json({ items, canSave: !!wpAuth() && !!req.isAdmin });
+      res.json({ items, canSave: relayReady() && !!req.isAdmin });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -125,18 +171,16 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   app.post("/api/space/hotspot/:id/move", async (req, res) => {
     try {
       if (!req.isAdmin) return res.status(403).json({ error: "空間の書きかえは、いまは管理者だけができます" });
-      const auth = wpAuth(); if (!auth) return res.status(400).json({ error: "WordPress の鍵（アプリケーションパスワード）がまだ入っていません。Railway に ATICOTI_WP_USER と ATICOTI_WP_APP_PASSWORD を入れてください" });
+      if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" });
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10);
       const edits = (Array.isArray(req.body?.edits) ? req.body.edits : []).filter((e) => Number.isInteger(e?.idx)).slice(0, 50);
       if (!site || !id || !edits.length) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
-      const { j: cur } = await wpGet(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`, auth);
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       const raw = cur?.content?.raw; if (typeof raw !== "string") return res.status(500).json({ error: "ホットスポットの中身（本文）を読めませんでした" });
       await spaceBackupAdd(site, id, cur.title?.raw || "", raw, cur.acf || null, req.user);
       const next = patchContent(raw, edits);
       if (next === raw) return res.json({ ok: true, same: true });
-      const r = await fetch(`${site}/wp-json/wp/v2/hotspot/${id}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "user-agent": UA }, body: JSON.stringify({ content: next }), signal: AbortSignal.timeout(20000) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return res.status(502).json({ error: `WordPress に保存できませんでした：${j.message || r.status}` });
+      await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content: next });
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} の位置を保存しました by ${req.user}`);
       res.json({ ok: true });
@@ -147,14 +191,14 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   画像を替えたときは、本文の中の同じ画像の URL も新しいものに替える（見えている画像は本文の src のため）
   const need = (req, res) => {
     if (!req.isAdmin) { res.status(403).json({ error: "空間の書きかえは、いまは管理者だけができます" }); return null; }
-    const auth = wpAuth(); if (!auth) { res.status(400).json({ error: "WordPress の鍵（アプリケーションパスワード）がまだ入っていません。Railway に ATICOTI_WP_USER と ATICOTI_WP_APP_PASSWORD を入れてください" }); return null; }
-    return auth;
+    if (!relayReady()) { res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" }); return null; }
+    return true;
   };
   app.post("/api/space/hotspot/:id/fields", async (req, res) => {
     try {
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
-      const { j: cur } = await wpGet(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`, auth);
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
       const body = {};
       if (typeof req.body?.title === "string" && req.body.title.trim()) body.title = req.body.title.trim().slice(0, 200);
@@ -163,7 +207,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true });
-      await wpWrite(site, `/wp/v2/hotspot/${id}`, "POST", body, auth);
+      await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} の中身を書きかえました（${Object.keys(body).join("・")}）by ${req.user}`);
       res.json({ ok: true });
@@ -174,7 +218,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     try {
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
-      const { j: cur } = await wpGet(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf,status`, auth);
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf,status`);
       const acf0 = cur?.acf || {}; const oldHid = String(acf0["hotspot-id"] || "");
       const stamp = Date.now().toString(36).slice(-5); const newHid = `${(oldHid || "hotspot").slice(0, 60)}-${stamp}`;
       let content = String(cur?.content?.raw || "");
@@ -183,7 +227,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const acf = {}; for (const [k, v] of Object.entries(acf0)) if (typeof v === "string" || typeof v === "number") acf[k] = v;
       acf["hotspot-id"] = newHid;
       const scene = String(req.body?.scene || "").trim(); if (scene) acf["put-scene-id"] = scene;
-      const j = await wpWrite(site, `/wp/v2/hotspot`, "POST", { title: `${cur?.title?.raw || "ホットスポット"}（複製）`, status: cur?.status === "draft" ? "draft" : "publish", content, acf }, auth);
+      const j = await wpCall(dep, site, `/wp/v2/hotspot`, "POST", { title: `${cur?.title?.raw || "ホットスポット"}（複製）`, status: cur?.status === "draft" ? "draft" : "publish", content, acf });
       await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       cache.delete(site);
       console.log(`[space] ${site} にホットスポット ${j.id} を複製で足しました（元 ${id}）by ${req.user}`);
@@ -195,9 +239,9 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     try {
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
-      const { j: cur } = await wpGet(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`, auth);
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
-      await wpWrite(site, `/wp/v2/hotspot/${id}`, "DELETE", null, auth);
+      await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "DELETE", null);
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} をゴミ箱に入れました by ${req.user}`);
       res.json({ ok: true });
@@ -211,9 +255,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (!site || !f) return res.status(400).json({ error: "空間か画像がありません" });
       if (!/^image\/(png|jpe?g|webp|gif)$/i.test(f.mimetype)) return res.status(400).json({ error: "画像（png・jpg・webp・gif）を選んでください" });
       const name = String(f.originalname || "image").replace(/[^\w.\-]+/g, "_").slice(-80) || "image.png";
-      const r = await fetch(`${site}/wp-json/wp/v2/media`, { method: "POST", headers: { authorization: auth, "content-type": f.mimetype, "content-disposition": `attachment; filename="${name}"`, "user-agent": UA }, body: f.buffer, signal: AbortSignal.timeout(60000) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return res.status(502).json({ error: `画像を上げられませんでした：${j.message || r.status}` });
+      const j = await wpCall(dep, site, "/wp/v2/media", "POST", f.buffer, { "content-type": f.mimetype, "content-disposition": `attachment; filename="${name}"` });
       console.log(`[space] ${site} に画像を上げました（${name}）by ${req.user}`);
       res.json({ ok: true, url: j.source_url || "" });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -227,6 +269,18 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ items: await spaceBackupList(site, parseInt(req.params.id, 10)) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
+  // 準備ができているかを確かめる（管理者だけ）：中継から空間に入れるか・シートに ID があるか・ログインできるか。パスワードは返さない
+  app.get("/api/space/check", async (req, res) => {
+    try {
+      if (!req.isAdmin) return res.status(403).json({ error: "管理者だけです" });
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      const out = { relay: relayReady() };
+      if (out.relay) { try { const c = relayCfg(); const r = await fetch(`${c.url.replace(/\/$/, "")}/check?site=${encodeURIComponent(site)}`, { headers: { "x-relay-key": c.key }, signal: AbortSignal.timeout(30000) }); out.relayCheck = await r.json().catch(() => ({ status: r.status })); } catch (e) { out.relayCheck = { error: e.message }; } }
+      try { const c = credFor(await credRows(dep), site); out.cred = c ? { user: c.user ? `${c.user.slice(0, 4)}…` : "", pass: !!c.pass } : null; } catch (e) { out.cred = { error: e.message }; }
+      if (out.relay && req.query.login === "1") { try { await wpSession(dep, site); out.login = true; } catch (e) { out.login = e.message; } }
+      res.json(out);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   // その空間の最近の変更（ゴミ箱に入れたもの・作ったものも、ここから戻せる）
   app.get("/api/space/backups", async (req, res) => {
     try {
@@ -238,15 +292,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   app.post("/api/space/backups/:bid/restore", async (req, res) => {
     try {
       if (!req.isAdmin) return res.status(403).json({ error: "元に戻すのは、いまは管理者だけができます" });
-      const auth = wpAuth(); if (!auth) return res.status(400).json({ error: "WordPress の鍵がまだ入っていません" });
+      if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません" });
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
-      const { j: cur } = await wpGet(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`, auth);
+      const { j: cur } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`);
       await spaceBackupAdd(b.site, b.post_id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);   // 戻す前の中身も控える
       // 複製で作ったもの（控えが「（作った）」）を戻す＝ゴミ箱に入れる。それ以外は、名前・本文・書きかえた ACF を控えの形に戻す
-      if (b.title === "（作った）" && !b.content) await wpWrite(b.site, `/wp/v2/hotspot/${b.post_id}`, "DELETE", null, auth);
+      if (b.title === "（作った）" && !b.content) await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "DELETE", null);
       else {
         const acf = {}; const a0 = b.acf || {}; for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number")) acf[k] = a0[k];
-        await wpWrite(b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content, ...(Object.keys(acf).length ? { acf } : {}) }, auth);
+        await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content, ...(Object.keys(acf).length ? { acf } : {}) });
       }
       cache.delete(b.site);
       res.json({ ok: true });
