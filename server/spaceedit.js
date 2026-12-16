@@ -28,8 +28,9 @@ function wpAuth() {
 }
 async function wpGet(site, path, auth) {
   const r = await fetch(`${site}/wp-json${path}`, { headers: { accept: "application/json", "user-agent": UA, ...(auth ? { authorization: auth } : {}) }, signal: AbortSignal.timeout(20000) });
-  const j = await r.json().catch(() => null);
-  if (!r.ok) { const e = new Error((j && j.message) || `WordPress が ${r.status} を返しました`); e.status = r.status; throw e; }
+  const raw = await r.text(); let j = null; try { j = JSON.parse(raw); } catch {}
+  //   断られたときは、どこに断られたかが分かるように、返事の名乗り（server）と頭の部分を添える（2026-12-17：kinbot のサーバーからは 403 になるため調べる）
+  if (!r.ok) { const e = new Error((j && j.message) || `WordPress が ${r.status} を返しました（${r.headers.get("server") || "?"}：${raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120)}）`); e.status = r.status; throw e; }
   return { j, total: Number(r.headers.get("x-wp-totalpages") || 1) };
 }
 async function wpAll(site, path, auth) {
