@@ -4,5 +4,6 @@
   "description": "空間エディタの国内中継（aticoti.com だけに中継する）",
   "main": "index.js",
   "engines": { "node": ">=20" },
-  "scripts": { "start": "node index.js" }
+  "scripts": { "start": "functions-framework --target=relay" },
+  "dependencies": { "@google-cloud/functions-framework": "^3.4.0" }
 }
