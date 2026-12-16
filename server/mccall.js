@@ -4065,6 +4065,12 @@ export function registerMcCall(app, deps) {
     });
     res.json({ items, overdue: items.filter((x) => x.overdue).length, week: items.filter((x) => !x.overdue).length });
   }));
+  // 「かける」の関所で止まる古いリード（none）の一覧（2026-12-16 福井さん「会社名の一覧を人ごと・分類つきで」）。管理者だけ・読むだけ（mcalloccheck.js noneAudit）
+  app.get("/api/mccall/gate/none-audit", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが見られます" });
+    const { noneAudit } = await import("./mcalloccheck.js");
+    res.json(await noneAudit({ rows: req.query.rows === "1", offset: Number(req.query.offset) || 0, limit: Number(req.query.limit) || 10000, cap: 10000 }));
+  }));
   app.get("/api/mccall/queue", guard(async (req, res) => {
     let ids = await myListIds(req); const listId = parseInt(req.query.list, 10);
     const u = me(req);

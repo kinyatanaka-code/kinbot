@@ -300,7 +300,7 @@ export function noneMatch(c, idx, coKey) {
   }
   return { how: "見つからない", k: "" };
 }
-export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 400 } = {}) {
+export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 400, cap = 1000 } = {}) {
   const { companyKeyOf } = await import("./mcmodel_company.js");
   const day = jstDay(), dayStart = `${day}T00:00:00+09:00`;
   const leads = (await P().query(`SELECT c.id, c.assigned_to AS u, c.company, c.phone, c.sf_lead_id, c.src_key, c.next_at, c.next_why, c.last_at, c.last_outcome, c.attempts, c.created_at, c.today_day,
@@ -354,7 +354,7 @@ export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 40
     byPerson: Object.fromEntries([...new Set(out.map((x) => x.u))].map((u) => { const rs = out.filter((x) => x.u === u); return [u, { n: rs.length, inQ: rs.filter((x) => x.inQ).length, opt: cnt((x) => x.opt, rs) }]; })),
     options: {
       a: { n: out.filter((x) => !x.protect.length).length, inQueue: out.filter((x) => !x.protect.length && x.inQ).length, note: "持ちから外して未割り振りへ（守る印のある会社は入れない）。控え（元の担当）を残して戻せる形" },
-      b: { n: out.length, note: "そのまま残す（「かける」では関所で止まり続ける。守る印の会社も出ない）" },
+      b: { n: out.length, note: "そのまま残す（「かける」では関所で止まり続ける。出るのは約束の日の会社だけ。コネクト情報・ナーチャリングの例外は行が無いので効かない）" },
       c: { matched: out.filter((x) => x.mk).length, pass: out.filter((x) => x.mGate === "通る").length, passNoOther: out.filter((x) => x.mGate === "通る" && !x.mLead).length, note: "いまの主のリストの行（1行に決まる）へ src_key をつなぎ直す。pass＝つなぎ直すと関所を通る" } } };
-  return { day, sum, ...(wantRows ? { rows: out.slice(Number(offset) || 0, (Number(offset) || 0) + Math.min(Number(limit) || 400, 1000)), total: out.length } : {}), note: "読むだけ。何も動かしていません" };
+  return { day, sum, ...(wantRows ? { rows: out.slice(Number(offset) || 0, (Number(offset) || 0) + Math.min(Number(limit) || 400, cap)), total: out.length } : {}), note: "読むだけ。何も動かしていません" };
 }
