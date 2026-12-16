@@ -1361,6 +1361,9 @@ export async function initDb() {
   // kincloud のカードに入れた資料は、別の表（会社×資料）で持つ（2026-12-15 田中さん「フォルダは過去に送ったリンクに格納されている資料も入れれるように」）。
   //   送った資料はテンプレ（何社にも送るもの）のことがあり、資料1つに会社1つ（doc_files.kc_account）では、ほかの会社のカードから消えてしまうため。
   //   はじめの kc_account・kc_folder に入っていた分は、こちらに写す（列は消さない）
+  // 空間エディタ：ホットスポットを書きかえる前の中身を残す（元に戻すため）（2026-12-16 田中さん「空間のプレビューからコンテンツを追加したり移動させたり編集できるようにしたい」）
+  await sq(`CREATE TABLE IF NOT EXISTS space_backups (id SERIAL PRIMARY KEY, site TEXT NOT NULL, post_id INT NOT NULL, title TEXT, content TEXT, acf JSONB, by_user TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
+  await sq(`CREATE INDEX IF NOT EXISTS ix_space_backups ON space_backups(site, post_id, created_at DESC);`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17052,4 +17055,21 @@ export async function kcCloudLinks() {
       WHERE NOT l.revoked AND l.bundle_parent IS NULL AND COALESCE(l.company,'') <> ''
       ORDER BY l.created_at DESC LIMIT 8000`);
   return rows;
+}
+
+// ── 空間エディタの「書きかえる前」の控え（2026-12-16）
+export async function spaceBackupAdd(site, postId, title, content, acf, by) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`INSERT INTO space_backups (site, post_id, title, content, acf, by_user) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`, [site, postId, title || "", content || "", acf ? JSON.stringify(acf) : null, by || null]);
+  return rows[0] || null;
+}
+export async function spaceBackupList(site, postId) {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, title, created_at, by_user FROM space_backups WHERE site = $1 AND post_id = $2 ORDER BY created_at DESC LIMIT 20`, [site, postId]);
+  return rows;
+}
+export async function spaceBackupGet(id) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT * FROM space_backups WHERE id = $1`, [id]);
+  return rows[0] || null;
 }

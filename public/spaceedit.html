@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>kinbot エディタ</title>
+    <link rel="stylesheet" href="style.css?v=20261216f" />
+    <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
+         ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
+    <style>
+      .se-wrap { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 92px); min-height: 520px; }
+      .se-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .se-bar select, .se-bar input { border: 1px solid #d7e0db; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13.5px; background: #fff; color: #173a30; }
+      .se-bar .grow { flex: 1; }
+      .se-btn { border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; background: #0d5b47; color: #fff; display: inline-flex; align-items: center; gap: 6px; }
+      .se-btn.ghost { background: #fff; color: #0d5b47; border: 1px solid #d7e0db; }
+      .se-btn:disabled { opacity: .45; cursor: default; }
+      .se-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 10px; min-height: 0; }
+      .se-view { position: relative; border-radius: 16px; overflow: hidden; background: #1c2b26; min-height: 0; }
+      .se-view a-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .se-hint { position: absolute; left: 12px; bottom: 12px; z-index: 5; background: rgba(13, 43, 35, .78); color: #fff; font-size: 12px; border-radius: 10px; padding: 6px 10px; pointer-events: none; }
+      .se-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #cfe3da; font-size: 14px; text-align: center; padding: 20px; z-index: 4; }
+      .se-side { background: #fff; border: 1px solid #e3ece7; border-radius: 16px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+      .se-side h3 { margin: 0; padding: 12px 14px 8px; font-size: 13px; color: #0d5b47; }
+      .se-list { overflow-y: auto; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; max-height: 40%; }
+      .se-item { display: flex; align-items: center; gap: 8px; border: 1px solid #e3ece7; border-radius: 10px; padding: 6px 9px; cursor: pointer; font-size: 12.5px; background: #fff; text-align: left; font-family: inherit; }
+      .se-item:hover { background: #f4fbf8; }
+      .se-item.on { border-color: #1d9e75; box-shadow: 0 0 0 2px #E1F5EE; }
+      .se-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .se-type { font-size: 10.5px; border-radius: 999px; padding: 1px 7px; background: #eef5f1; color: #0d5b47; white-space: nowrap; }
+      .se-dirty { width: 8px; height: 8px; border-radius: 50%; background: #e0a23b; flex: 0 0 auto; }
+      .se-det { border-top: 1px solid #e3ece7; padding: 10px 14px 14px; overflow-y: auto; flex: 1; font-size: 12.5px; display: flex; flex-direction: column; gap: 8px; }
+      .se-det .k { color: #6b857b; font-size: 11.5px; }
+      .se-det .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      .se-det img { max-width: 100%; border-radius: 8px; border: 1px solid #e3ece7; }
+      .se-num { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #33443d; background: #f4f7f5; border-radius: 8px; padding: 4px 6px; word-break: break-all; }
+      .se-empty { color: #8a9a93; font-size: 12.5px; padding: 6px 4px; }
+      @media (max-width: 900px) { .se-body { grid-template-columns: 1fr; } .se-view { min-height: 360px; } }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <nav class="sidebar">
+        <div class="side-brand"><span class="brand-mark"></span><span>kinbot</span></div>
+        <a class="side-item" href="home.html"><span class="side-ico ico-home"></span><span class="side-label">ホーム</span></a>
+        <a class="side-item" href="index.html"><span class="side-ico ico-rec"></span><span class="side-label">レコーディング</span></a>
+        <a class="side-item" href="history.html"><span class="side-ico ico-hist"></span><span class="side-label">商談履歴</span></a>
+        <div class="side-wrap"><a class="side-item" href="apo.html"><span class="side-ico ico-apo"></span><span class="side-label">アポ履歴</span><span class="side-arrow">›</span></a>
+          <div class="side-sub">
+            <div class="side-sub-head">アポ履歴</div>
+            <a class="side-sub-item" href="apo.html?tab=list">アポ一覧</a>
+            <a class="side-sub-item" href="report.html?panel=interns">インターンアポ</a>
+            <a class="side-sub-item" href="apo.html?tab=rot">割り振り設定</a>
+            <a class="side-sub-item" href="apo.html?tab=team">チーム実績</a>
+            <a class="side-sub-item" href="apo.html?tab=mail">メール設定</a>
+          </div></div>
+        <a class="side-item" href="docs.html"><span class="side-ico ico-doc"></span><span class="side-label">資料トラッキング</span></a>
+        <div class="side-sep"></div>
+        <div class="side-wrap"><a class="side-item side-app" href="/kincall">
+          <img class="side-app-ico" src="/kincall.svg" alt="" /><span class="side-label">kincall</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="sf-launch.html">
+          <span class="side-ico ico-deal"></span><span class="side-label">Salesforce</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="ai.html">
+          <span class="side-ico ico-rec"></span><span class="side-label">AI社員</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="report.html">
+          <span class="side-ico ico-ana"></span><span class="side-label">その他ツール</span></a></div>
+        <div class="side-foot"><a href="settings.html" class="side-set" title="設定">設定</a><span id="who" class="who"></span><a href="#" id="logout" class="side-logout">ログアウト</a></div>
+      </nav>
+
+      <div class="main">
+        <header class="topbar"><div class="brand"><img class="topbar-bot" src="kinbot.svg" alt="" /><span class="brand-name">エディタ（空間）</span></div></header>
+        <main class="report-page">
+          <div class="se-wrap">
+            <div class="se-bar">
+              <select id="seSite"><option value="">会社（空間）を選ぶ…</option></select>
+              <select id="seScene" disabled><option value="">場面</option></select>
+              <label style="font-size:12.5px;color:#33443d;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
+              <span class="grow"></span>
+              <span id="seSt" style="font-size:12.5px;color:#6b857b"></span>
+              <button class="se-btn ghost" id="seReload" type="button" disabled>読み直す</button>
+              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
+            </div>
+            <div class="se-body">
+              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます</div></div>
+              <div class="se-side">
+                <h3 id="seListH">ホットスポット</h3>
+                <div class="se-list" id="seList"><div class="se-empty">場面を選ぶと出ます</div></div>
+                <div class="se-det" id="seDet"><div class="se-empty">ホットスポットを選ぶと、中身と位置が出ます</div></div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+    <script src="nav.js?v=20261216f"></script>
+    <script src="spaceedit.js?v=20261216f"></script>
+  </body>
+</html>
