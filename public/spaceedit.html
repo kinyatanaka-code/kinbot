@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <script>{ const q = new URLSearchParams(location.search); if (q.get("embed")) document.documentElement.classList.add("kb-embed"); }</script>
+    <script>{ const q = new URLSearchParams(location.search); if (q.get("embed")) document.documentElement.classList.add("kb-embed"); if (q.get("tab")) document.documentElement.classList.add("kb-tab"); }</script>
     <!-- kinXs に埋め込んで開いたとき（?embed=1）は、kinbot のメニューと上の帯を出さない（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」） -->
     <style>
       html.kb-embed .sidebar, html.kb-embed .side-backdrop, html.kb-embed .kb-menu-btn, html.kb-embed .kb-menu, html.kb-embed .kb-sheet-back, html.kb-embed .kb-ver, html.kb-embed .live-banner, html.kb-embed .topbar { display: none !important; }
@@ -10,8 +10,8 @@
       html.kb-embed body { background: transparent; overflow: hidden; }
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>kinbot Editor</title>
-    <link rel="stylesheet" href="style.css?v=20261217o" />
+    <title>Editor｜kinXs</title>
+    <link rel="stylesheet" href="style.css?v=20261217p" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -63,6 +63,13 @@
       /* kinXs に埋め込んだときは、上の帯がないぶん 3D を縦いっぱいに */
       html.kb-embed main.report-page { padding: 0 !important; margin: 0 !important; }
       html.kb-embed .se-wrap { height: calc(100vh - 8px); }
+      /* 別のタブで開いたとき（kinXs の Editor のボタン）は、画面いっぱいに空間を出す（2026-12-17 田中さん「別タブで、画面に大きくVRが出るように」） */
+      html.kb-tab body { background: #0f2a22; }
+      html.kb-tab .se-wrap { height: 100vh; gap: 0; position: relative; }
+      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 100px; }
+      html.kb-tab .se-view { border-radius: 0; }
+      html.kb-tab .se-tools { top: 10px; }
+      html.kb-tab .se-view .se-side { top: 56px; }
     </style>
   </head>
   <body>
@@ -127,7 +134,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217o"></script>
-    <script src="spaceedit.js?v=20261217o"></script>
+    <script src="nav.js?v=20261217p"></script>
+    <script src="spaceedit.js?v=20261217p"></script>
   </body>
 </html>

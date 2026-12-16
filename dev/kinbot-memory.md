@@ -3847,3 +3847,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-17 田中さん「実際の空間とエディタでボタンの中身が違う」：複製で作ったボタンは中身の src が全部同じ（#img-button-1-asuwa-entrance_src など）。空間のページは hotspot-id＋"_src"（＝そのホットスポットの panel-img）に差しかえて出しているので、エディタも「…_src」は自分の hotspot-id_src → panel-img の順で引くようにした
 - 2026-12-17 田中さん「エディタは英語にしたい Editorかな？」：kinXs・kinbot のメニューと画面の名前を「Editor」にした
 - 2026-12-17 田中さん「kinbotのメニューには入らない／kinXsのkincloudとEditorはSalesforceみたいなボタンに、Editorは虹色のネオン、kincloudは緑のネオンのグラデーション」：kinbot の nav.js から Editor を外し、kinXs の下のアプリのボタン（kinbot・kincall の並び）に kincloud・Editor を入れて枠を流れるネオンにした（.kx-neo）
+- 2026-12-17 田中さん「エディターは準備中にしておいて／押したら別タブで画面に大きくVRが出るように」：kinXs の Editor のボタンに「準備中」を付け、押すと /spaceedit.html?embed=1&tab=1 を別タブで開く（画面いっぱい・上の操作は空間の上に重ねる）。管理者・オーナー以外が押すと「準備中です」とだけ出す
