@@ -86,7 +86,10 @@ async function openScene(sceneId) {
   scn.innerHTML = `<a-entity id="seRig"><a-camera id="seCam" position="0 0 0" look-controls="reverseMouseDrag: true" wasd-controls="enabled: false"></a-camera></a-entity>
     <a-sky src="${esc(proxied(st.scene.image))}" rotation="0 -90 0"></a-sky><a-entity id="seGroup"></a-entity>`;
   view.appendChild(scn);
-  await new Promise((ok) => (scn.hasLoaded ? ok() : scn.addEventListener("loaded", ok, { once: true })));
+  renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
+  // 3D の表示（WebGL）が使えないパソコンでは、いつまでも読み込みが終わらないので、8秒で知らせる
+  const loaded = await Promise.race([new Promise((ok) => (scn.hasLoaded ? ok(true) : scn.addEventListener("loaded", () => ok(true), { once: true }))), new Promise((ok) => setTimeout(() => ok(false), 8000))]);
+  if (!loaded) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして、開き直してください"; return; }
   // 最初に向く方向（場面の default-rotate）
   const cam = $("seCam"); if (st.scene.rotate) { const lc = cam.components["look-controls"]; if (lc) lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate); }
   const group = $("seGroup");
