@@ -47,6 +47,7 @@ async function openSite(site, fresh) {
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
+    prepScene();
     st.data = await loadSpace(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
     $("seScene").disabled = false; $("seReload").disabled = false;
@@ -79,38 +80,66 @@ async function loadSpace(site) {
 const hotsOf = (sceneId) => (st.data?.hotspots || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(sceneId));
 
 // ── 場面を描く
+// 3D の部品（A-Frame）と 3D の画面は、ページで1つだけ作り、場面を切りかえるときは写真とホットスポットだけ入れかえる（2026-12-17 田中さん「早く読み取るようにしてほしい」）。
+//   前は場面ごとに 3D の画面を作り直していて、毎回の立ち上げ待ちがあり、作り直すたびに 3D の描画の枠（WebGL）がたまって Safari で止まる原因にもなった
+function glAvailable() {
+  if (glAvailable.v !== undefined) return glAvailable.v;
+  try { const c = document.createElement("canvas"); const g = c.getContext("webgl2") || c.getContext("webgl"); glAvailable.v = !!g; if (g) { const x = g.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } } catch { glAvailable.v = false; }
+  return glAvailable.v;
+}
+let _scnReady = null;
+function ensureScene() {
+  let scn = $("seView").querySelector("a-scene");
+  if (scn && _scnReady) return { scn, ready: _scnReady };
+  scn = document.createElement("a-scene");
+  scn.setAttribute("embedded", ""); scn.setAttribute("vr-mode-ui", "enabled: false"); scn.setAttribute("loading-screen", "enabled: false"); scn.setAttribute("renderer", "colorManagement: true");
+  // 土台（a-scene）を先にページに入れて立ち上げてから、中の部品（カメラ・空・ホットスポットの入れ物）を入れる。
+  //   Safari では、部品を入れた土台をまとめて入れると、部品が先に動き出して土台の準備（カメラ・材質の仕組み）を見つけられず、止まった（2026-12-17 田中さんの Safari）
+  $("seView").appendChild(scn);
+  const inner = `<a-entity id="seRig"><a-camera id="seCam" position="0 0 0" look-controls="reverseMouseDrag: true" wasd-controls="enabled: false"></a-camera></a-entity>
+    <a-sky id="seSky" color="#1c2b26" rotation="0 -90 0"></a-sky><a-entity id="seGroup"></a-entity>`;
+  _scnReady = new Promise((ok) => {
+    let n = 0;
+    const fill = () => {
+      if (!(scn.systems && scn.systems.material && scn.systems.camera) && n++ < 300) return requestAnimationFrame(fill);
+      scn.insertAdjacentHTML("beforeend", inner);
+      if (scn.hasLoaded) ok(); else scn.addEventListener("loaded", ok, { once: true });
+    };
+    fill();
+  });
+  // 遅いときは、どこで止まっているかも小さく出す（田中さんの Safari で読み込みが終わらず、こちらでは同じことが起きないため、原因を画面から読めるようにする）
+  setTimeout(() => {
+    if (scn.hasLoaded) return;
+    const wait = [...scn.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && el.hasLoaded === false).map((el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")).slice(0, 6);
+    const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
+    $("seMsg").hidden = false; $("seMsg").innerHTML = `3D の画面の立ち上げが終わりません。お手数ですが、この画面を撮って送ってください<br><small style="opacity:.7">${esc(info.join(" / "))}</small>`;
+  }, 8000);
+  return { scn, ready: _scnReady };
+}
+// 会社を選んだら、空間の中身を読むのと同時に 3D の画面の用意を始める（待ち時間を重ねる）
+function prepScene() { return loadAframe().then(() => { if (glAvailable()) ensureScene(); }).catch(() => {}); }
+// ほかの場面の写真を、手が空いたときに先に読んでおく（ブラウザに残るので、切りかえがすぐ出る）
+const _pre = new Set();
+function prefetchScenes() {
+  const list = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order).map((s) => proxied(s.image)).filter((u) => u && !_pre.has(u));
+  let i = 0; const next = () => { const u = list[i++]; if (!u || !st.data) return; _pre.add(u); const im = new Image(); im.onload = im.onerror = () => setTimeout(next, 50); im.src = u; };
+  next(); next();   // 2枚ずつ
+}
 async function openScene(sceneId) {
+  const turn = (st.turn = (st.turn || 0) + 1);
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = null; st.wraps.clear();
   $("seScene").value = sceneId;
-  try { await loadAframe(); } catch (e) { $("seMsg").textContent = e.message; return; }
-  const view = $("seView");
-  view.querySelector("a-scene")?.remove();
-  const scn = document.createElement("a-scene");
-  scn.setAttribute("embedded", ""); scn.setAttribute("vr-mode-ui", "enabled: false"); scn.setAttribute("loading-screen", "enabled: false"); scn.setAttribute("renderer", "colorManagement: true");
-  scn.innerHTML = `<a-entity id="seRig"><a-camera id="seCam" position="0 0 0" look-controls="reverseMouseDrag: true" wasd-controls="enabled: false"></a-camera></a-entity>
-    <a-sky src="${esc(proxied(st.scene.image))}" rotation="0 -90 0"></a-sky><a-entity id="seGroup"></a-entity>`;
-  view.appendChild(scn);
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
-  // 3D の表示（WebGL）が本当に使えないかは、先にじかに確かめる。前は「8秒で読み込みが終わらない＝WebGL が使えない」としていたが、
-  //   360度の写真が大きくて時間がかかるだけのときも同じ文が出てしまった（2026-12-17 田中さんの画面）。いまは使えるなら待ち続け、遅いときは「読み込み中」と出す
-  const glOk = (() => { try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; } })();
-  if (!glOk) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして、開き直してください"; return; }
-  if (!scn.hasLoaded) {
-    $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…";
-    // 遅いときは、どこで止まっているかも小さく出す（田中さんの Safari で読み込みが終わらず、こちらでは同じことが起きないため、原因を画面から読めるようにする）
-    const slow = setTimeout(() => {
-      if (scn.hasLoaded || !st.scene || st.scene.sceneId !== sceneId) return;
-      const wait = [...scn.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && el.hasLoaded === false).map((el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")).slice(0, 6);
-      const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
-      $("seMsg").innerHTML = `空間の読み込みに時間がかかっています。そのままお待ちください<br><small style="opacity:.7">${esc(info.join(" / "))}</small>`;
-    }, 8000);
-    await new Promise((ok) => scn.addEventListener("loaded", ok, { once: true }));
-    clearTimeout(slow);
-    if (!st.scene || st.scene.sceneId !== sceneId || !scn.isConnected) return;   // 待っている間にほかの場面に切りかえたとき
-  }
+  try { await loadAframe(); } catch (e) { $("seMsg").hidden = false; $("seMsg").textContent = e.message; return; }
+  if (!glAvailable()) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして開き直すか、Safari で開いてください"; return; }
+  const { scn, ready } = ensureScene();
+  if (!scn.hasLoaded) { $("seMsg").hidden = false; $("seMsg").textContent = "3D の画面を用意しています…"; await ready; }
+  if (turn !== st.turn) return;   // 待っている間にほかの場面に切りかえたとき
   $("seMsg").hidden = true;
-  // 最初に向く方向（場面の default-rotate）
-  const cam = $("seCam"); if (st.scene.rotate) { const lc = cam.components["look-controls"]; if (lc) lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate); }
+  $("seSky").setAttribute("src", proxied(st.scene.image));
+  // 最初に向く方向（場面の default-rotate）。場面ごとに向きを戻す
+  const lc = $("seCam").components["look-controls"]; if (lc) { lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate || 0); lc.pitchObject.rotation.x = 0; }
+  const grp0 = $("seGroup"); while (grp0.firstChild) grp0.removeChild(grp0.firstChild);
   const group = $("seGroup");
   for (const h of hotsOf(sceneId)) {
     const tpl = document.createElement("template"); tpl.innerHTML = h.html;
@@ -131,6 +160,7 @@ async function openScene(sceneId) {
   }
   $("seMsg").hidden = true; $("seHint").hidden = false;
   renderList(); renderDet();
+  setTimeout(prefetchScenes, 300);
 }
 
 // ── つかんで動かす（カメラの真ん中を中心に回す）

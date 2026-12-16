@@ -112,6 +112,8 @@ export function patchContent(raw, edits) {
 
 const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
+// 空間の写真・動画の控え（古いものから捨てる。合計 150MB まで）
+const IMG_CACHE = new Map(); let imgCacheBytes = 0;
 export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, driveAccessToken, ownerEmail }) {
   const dep = { driveAccessToken, ownerEmail };
   // 書きかえてよい人：管理者か、オーナー（田中さん）。田中さんは「管理者」ではなく「オーナー」として入っているため、両方を見る（2026-12-17）
@@ -161,11 +163,20 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (!(await canKinxs(req))) return res.status(403).end();
       let u; try { u = new URL(String(req.query.u || "")); } catch { return res.status(400).end(); }
       if (u.protocol !== "https:" || !/\.aticoti\.com$/i.test(u.hostname)) return res.status(400).end();
+      // 一度取った写真はサーバーの手元に残し、2回目からは空間のサーバーまで取りに行かない（日本→海外→日本の往復をはぶいて速くする・2026-12-17）
+      const hit = IMG_CACHE.get(u.href);
+      if (hit) { IMG_CACHE.delete(u.href); IMG_CACHE.set(u.href, hit); res.setHeader("content-type", hit.ct); res.setHeader("cache-control", "private, max-age=86400"); return res.send(hit.buf); }
       const r = await fetch(u.href, { signal: AbortSignal.timeout(30000) });
       const ct = r.headers.get("content-type") || "";
       if (!r.ok || !(/^(image|video|model)\//i.test(ct) || (/octet-stream/i.test(ct) && /\.(glb|gltf)$/i.test(u.pathname)))) return res.status(r.ok ? 415 : r.status).end();
-      res.setHeader("content-type", ct); res.setHeader("cache-control", "private, max-age=3600");
-      res.send(Buffer.from(await r.arrayBuffer()));
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length <= 15 * 1024 * 1024) {
+        IMG_CACHE.set(u.href, { ct, buf }); imgCacheBytes += buf.length;
+        while (imgCacheBytes > 150 * 1024 * 1024 && IMG_CACHE.size) { const [k, v] = IMG_CACHE.entries().next().value; IMG_CACHE.delete(k); imgCacheBytes -= v.buf.length; }
+      }
+      // ブラウザにも1日残す（同じ場面を開き直したとき、すぐ出る）
+      res.setHeader("content-type", ct); res.setHeader("cache-control", "private, max-age=86400");
+      res.send(buf);
     } catch { if (!res.headersSent) res.status(502).end(); }
   });
 
