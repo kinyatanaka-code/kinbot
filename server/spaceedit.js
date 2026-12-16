@@ -340,14 +340,25 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
       const { j: cur } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`);
       const bk = await spaceBackupAdd(b.site, b.post_id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);   // 戻す前の中身も控える（「やり直す」で使う）
+      let partial = "";
       // 複製で作ったもの（控えが「（作った）」）を戻す＝ゴミ箱に入れる。それ以外は、名前・本文・書きかえた ACF を控えの形に戻す
       if (b.title === "（作った）" && !b.content) await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "DELETE", null);
       else {
-        const acf = {}; const a0 = b.acf || {}; for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number")) acf[k] = a0[k];
-        await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content, ...(Object.keys(acf).length ? { acf } : {}) });
+        // ACF は「いまと違う欄」だけ戻す。位置だけ直したときは ACF は同じなので送らない。
+        //   前は控えの ACF をまとめて送っていて、空の数字欄などを WordPress に「無効なパラメータ: acf」と断られ、位置も戻せなかった（2026-12-17 田中さん「元に戻せなかった」）
+        const acf = {}; const a0 = b.acf || {}; const a1 = cur?.acf || {};
+        for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number") && String(a0[k]) !== String(a1[k] ?? "")) acf[k] = a0[k];
+        const base = { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content };
+        try { await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...base, ...(Object.keys(acf).length ? { acf } : {}) }); }
+        catch (e) {
+          // ACF だけ断られたときは、名前と中身（位置など）だけでも戻す
+          if (!Object.keys(acf).length || !/acf/i.test(String(e.message))) throw e;
+          await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", base);
+          partial = `位置と名前は戻しましたが、${Object.keys(acf).join("・")} は WordPress に断られて戻せませんでした`;
+        }
       }
       cache.delete(b.site);
-      res.json({ ok: true, backupId: bk?.id || null, postId: b.post_id });
+      res.json({ ok: true, backupId: bk?.id || null, postId: b.post_id, ...(partial ? { warn: partial } : {}) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 }

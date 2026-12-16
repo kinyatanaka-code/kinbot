@@ -422,13 +422,13 @@ async function undoLast() {
   if (st.dirty.size || st.fields.size) { if (!confirm("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); }
   const word = L.kind === "undo" ? "保存の前の形に戻し" : "元に戻す前の形（保存した形）にし";
   if (!confirm(`${L.items.length}件のホットスポットを、${word}ますか？\nお客様の空間にも、すぐ出ます。`)) return;
-  const next = new Map(); let n = 0;
+  const next = new Map(); let n = 0; const warns = [];
   for (const it of L.items) {
-    try { say(`${L.kind === "undo" ? "元に戻しています" : "やり直しています"}…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.backupId) next.set(it.id, r.backupId); n++; }
+    try { say(`${L.kind === "undo" ? "元に戻しています" : "やり直しています"}…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.backupId) next.set(it.id, r.backupId); if (r && r.warn) warns.push(r.warn); n++; }
     catch (e) { say(`できませんでした：${e.message}`); break; }
   }
   if (next.size) setLast(L.kind === "undo" ? "redo" : "undo", next);
-  say(L.kind === "undo" ? `${n}件を保存の前の形に戻しました。もう一度同じにしたいときは「やり直す」` : `${n}件を保存した形に戻しました`);
+  say((L.kind === "undo" ? `${n}件を保存の前の形に戻しました。もう一度同じにしたいときは「やり直す」` : `${n}件を保存した形に戻しました`) + (warns.length ? `（${warns[0]}）` : ""));
   const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
@@ -453,7 +453,7 @@ document.addEventListener("click", async (e) => {
   }
   if (b.dataset.restore) {
     if (!confirm("この形に戻しますか？（いまの形も控えてから戻します）")) return;
-    try { await api(`/api/space/backups/${b.dataset.restore}/restore`, { method: "POST" }); say("戻しました"); await openSite(st.site, true); } catch (err) { say(`戻せませんでした：${err.message}`); }
+    try { const r = await api(`/api/space/backups/${b.dataset.restore}/restore`, { method: "POST" }); say(r && r.warn ? `戻しました（${r.warn}）` : "戻しました"); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep); } catch (err) { say(`戻せませんでした：${err.message}`); }
   }
 });
 // 右のフォームの入力：直したものとして覚える。画像は選んだ時点では上げず、保存のときに上げる
