@@ -37,6 +37,14 @@ let _af = null;
       return ok;
     } catch { return false; }
   };
+  // このパソコンで WebGL がちゃんと使えるか（使えなければ「軽い表示」にする）
+  window.__seGlUsable = () => {
+    if (window.__seGlUsable.v !== undefined) return window.__seGlUsable.v;
+    const base = { alpha: true, antialias: true, powerPreference: "high-performance" };
+    const tries = [base, { ...base, powerPreference: "default" }, { ...base, powerPreference: "default", antialias: false }, { ...base, powerPreference: "low-power", antialias: false }];
+    window.__seGlUsable.v = ["webgl2", "webgl"].some((t) => tries.some((a) => healthy(t, a)));
+    return window.__seGlUsable.v;
+  };
   HTMLCanvasElement.prototype.getContext = function (type, attrs) {
     if (!/webgl/i.test(String(type)) || !attrs || typeof attrs !== "object" || !attrs.powerPreference) return orig.call(this, type, attrs);
     for (const [name, a] of [["そのまま", attrs], ["ふつう", { ...attrs, powerPreference: "default" }], ["なめらか無し", { ...attrs, powerPreference: "default", antialias: false }], ["省電力", { ...attrs, powerPreference: "low-power", antialias: false }]]) {
@@ -142,7 +150,7 @@ function ensureScene() {
   return { scn, ready: _scnReady };
 }
 // 会社を選んだら、空間の中身を読むのと同時に 3D の画面の用意を始める（待ち時間を重ねる）
-function prepScene() { return loadAframe().then(() => { if (glAvailable()) ensureScene(); }).catch(() => {}); }
+function prepScene() { return loadAframe().then(() => { if (!/[?&]soft=1/.test(location.search) && glAvailable() && window.__seGlUsable && window.__seGlUsable()) ensureScene(); }).catch(() => {}); }
 // ほかの場面の写真を、手が空いたときに先に読んでおく（ブラウザに残るので、切りかえがすぐ出る）
 const _pre = new Set();
 function prefetchScenes() {
@@ -156,12 +164,14 @@ async function openScene(sceneId) {
   $("seScene").value = sceneId;
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
   try { await loadAframe(); } catch (e) { $("seMsg").hidden = false; $("seMsg").textContent = e.message; return; }
-  if (!glAvailable()) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして開き直すか、Safari で開いてください"; return; }
+  st.soft = /[?&]soft=1/.test(location.search) || !glAvailable() || !(window.__seGlUsable && window.__seGlUsable());   // ?soft=1 で軽い表示を試せる
+  if (st.soft) { if (turn === st.turn) softOpen(sceneId); return; }
   const { scn, ready } = ensureScene();
   if (!scn.hasLoaded) { $("seMsg").hidden = false; $("seMsg").textContent = "3D の画面を用意しています…"; await ready; }
   if (turn !== st.turn) return;   // 待っている間にほかの場面に切りかえたとき
   $("seMsg").hidden = true;
-  $("seSky").setAttribute("src", proxied(st.scene.image));
+  // 写真を貼るときは、空の色を白（＝写真の色そのまま）に戻す。待っている間の暗い緑が写真に掛け合わさって、暗く見えていた（2026-12-17 田中さんの会社のパソコン）
+  $("seSky").setAttribute("color", "#ffffff"); $("seSky").setAttribute("src", proxied(st.scene.image));
   // 最初に向く方向（場面の default-rotate）。場面ごとに向きを戻す
   const lc = $("seCam").components["look-controls"]; if (lc) { lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate || 0); lc.pitchObject.rotation.x = 0; }
   const grp0 = $("seGroup"); while (grp0.firstChild) grp0.removeChild(grp0.firstChild);
@@ -191,10 +201,12 @@ async function openScene(sceneId) {
 // ── つかんで動かす（カメラの真ん中を中心に回す）
 const ray = () => new THREE.Raycaster();
 function dirFromEvent(ev) {
-  const scn = document.querySelector("#seView a-scene"); const cv = scn.canvas; const r = cv.getBoundingClientRect();
+  const scn = document.querySelector("#seView a-scene");
+  const cv = st.soft ? soft.cv : scn.canvas; const cam = st.soft ? soft.cam : scn.camera; const r = cv.getBoundingClientRect();
+  if (st.soft) { cam.updateMatrixWorld(); soft.root.updateMatrixWorld(true); }
   const p = ev.touches ? ev.touches[0] : ev;
   const v = new THREE.Vector2(((p.clientX - r.left) / r.width) * 2 - 1, -((p.clientY - r.top) / r.height) * 2 + 1);
-  const rc = ray(); rc.setFromCamera(v, scn.camera); return rc;
+  const rc = ray(); rc.setFromCamera(v, cam); return rc;
 }
 function hitWrap(ev) {
   const rc = dirFromEvent(ev);
@@ -222,7 +234,7 @@ function onDown(ev) {
   select(h.id);
   const w = st.wraps.get(h.id); const cur = st.dirty.get(h.id) || { q: new THREE.Quaternion(), s: 1 };
   drag = { id: h.id, d0: h.dir, q0: cur.q.clone(), s: cur.s, w };
-  const lc = $("seCam").components["look-controls"]; if (lc) lc.pause();
+  const lc = lookCtl(); if (lc) lc.pause();
 }
 function onMove(ev) {
   if (!drag) return;
@@ -233,11 +245,13 @@ function onMove(ev) {
 }
 function onUp() {
   if (!drag) return;
-  const lc = $("seCam").components["look-controls"]; if (lc) lc.play();
+  const lc = lookCtl(); if (lc) lc.play();
   drag = null; renderList(); renderDet(); updSave();
 }
+const lookCtl = () => { if (st.soft) return null; const c = $("seCam"); return c && c.components ? c.components["look-controls"] : null; };
 function applyDirty(id) {
   const w = st.wraps.get(id); const d = st.dirty.get(id); if (!w) return;
+  if (st.soft) soft.redraw();
   w.object3D.quaternion.copy(d ? d.q : new THREE.Quaternion());
   // 大きさは、真ん中からの距離を変えずに、それぞれの部品の大きさだけ変える（元の大きさを覚えておいて、それに倍率をかける）
   for (const c of w.children) { const o = c.object3D; if (!o.userData.s0) o.userData.s0 = o.scale.clone(); o.scale.copy(o.userData.s0).multiplyScalar(d ? d.s : 1); }
@@ -265,7 +279,7 @@ function editsFor(id) {
 }
 
 // ── 右の一覧と中身
-function select(id) { st.sel = id; renderList(); renderDet(); }
+function select(id) { st.sel = id; renderList(); renderDet(); if (st.soft) soft.redraw(); }
 function renderList() {
   const hs = st.scene ? hotsOf(st.scene.sceneId) : [];
   $("seListH").textContent = `ホットスポット（${hs.length}）`;
@@ -439,3 +453,186 @@ $("seFull").addEventListener("click", () => {
   else (v.requestFullscreen || v.webkitRequestFullscreen).call(v);
 });
 for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => setTimeout(() => window.dispatchEvent(new Event("resize")), 60));
+
+// ── 軽い表示（WebGL を使わない）（2026-12-17 田中さん「なんとかツールを使って表示させられないか」）
+//   3D の描画（WebGL）がどのブラウザでも使えないパソコン（田中さんの Mac）でも直せるように、360 度の写真を 2D の絵の機能で1点ずつ計算して描き、
+//   ホットスポットもその上に描く。位置の計算・つかむ判定・保存の数字は、3D のときと同じ three.js の計算（WebGL は使わない部分）をそのまま使う
+const soft = {
+  cv: null, ctx: null, pc: null, pctx: null, cam: null, root: null, yaw: 0, pitch: 0, fov: 80,
+  pano: null, panoW: 0, panoH: 0, dirs: null, dirsKey: "", imgs: new Map(), q: 1, busy: false, pending: false, idleT: 0, look: null,
+  setup() {
+    if (this.cv) return;
+    this.cv = document.createElement("canvas"); this.cv.className = "se-soft"; this.cv.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none";
+    $("seView").prepend(this.cv); this.ctx = this.cv.getContext("2d");
+    this.pc = document.createElement("canvas"); this.pctx = this.pc.getContext("2d", { willReadFrequently: true });
+    this.cam = new THREE.PerspectiveCamera(this.fov, 1, 0.05, 2000); this.cam.rotation.order = "YXZ";
+    this.root = new THREE.Object3D();
+    // 見回す：空いているところをドラッグ（つかむ処理が先に動いて、ホットスポットの上ならそちらが優先）
+    const pt = (e) => (e.touches ? e.touches[0] : e);
+    const down = (e) => { if (drag) return; const p = pt(e); this.look = { x: p.clientX, y: p.clientY, yaw: this.yaw, pitch: this.pitch }; this.cv.style.cursor = "grabbing"; };
+    const move = (e) => {
+      if (!this.look || drag) return; const p = pt(e);
+      this.yaw = this.look.yaw + (p.clientX - this.look.x) * 0.0042 * (this.fov / 80);
+      this.pitch = Math.max(-1.5, Math.min(1.5, this.look.pitch + (p.clientY - this.look.y) * 0.0042 * (this.fov / 80)));
+      this.redraw(true); if (e.cancelable) e.preventDefault();
+    };
+    const up = () => { if (!this.look) return; this.look = null; this.cv.style.cursor = "grab"; this.redraw(); };
+    this.cv.addEventListener("mousedown", down); this.cv.addEventListener("touchstart", down, { passive: true });
+    window.addEventListener("mousemove", move); window.addEventListener("touchmove", move, { passive: false });
+    window.addEventListener("mouseup", up); window.addEventListener("touchend", up);
+    // ホイールで寄る・引く
+    this.cv.addEventListener("wheel", (e) => { e.preventDefault(); this.fov = Math.max(30, Math.min(110, this.fov + Math.sign(e.deltaY) * 4)); this.redraw(true); }, { passive: false });
+    window.addEventListener("resize", () => this.redraw());
+  },
+  // 360 度の写真を読み、1点ずつ色を取り出せるようにする（大きすぎる写真は横 4096 まで縮める）
+  async loadPano(url) {
+    this.pano = null; this.redraw();
+    const im = new Image(); im.decoding = "async";
+    await new Promise((ok, ng) => { im.onload = ok; im.onerror = () => ng(new Error("360 度の写真を読めませんでした")); im.src = url; });
+    const w = Math.min(4096, im.naturalWidth), h = Math.round(w * im.naturalHeight / im.naturalWidth);
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+    this.pano = x.getImageData(0, 0, w, h).data; this.panoW = w; this.panoH = h;
+  },
+  // ホットスポットを three.js の形にする（描くのと、つかむ判定に使う）。WebGL は使わない
+  build(sceneId) {
+    while (this.root.children.length) this.root.remove(this.root.children[0]);
+    const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+    const v3 = (v, d) => { if (v && typeof v === "object") return [v.x, v.y, v.z].map(Number); const a = String(v || "").trim().split(/\s+/).map(Number); return a.length >= 3 && a.every(Number.isFinite) ? a : d; };
+    const sty = (v) => { const o = {}; String(v || "").split(";").forEach((kv) => { const i = kv.indexOf(":"); if (i > 0) o[kv.slice(0, i).trim()] = kv.slice(i + 1).trim(); }); return o; };
+    const showHidden = $("seHidden").checked;
+    const mk = (el) => {
+      const tag = el.tagName.toLowerCase(); const o = new THREE.Object3D();
+      const p = v3(el.getAttribute("position"), [0, 0, 0]); o.position.set(p[0], p[1], p[2]);
+      const r = v3(el.getAttribute("rotation"), [0, 0, 0]); o.rotation.order = "YXZ"; o.rotation.set(THREE.MathUtils.degToRad(r[0]), THREE.MathUtils.degToRad(r[1]), THREE.MathUtils.degToRad(r[2]));
+      const sc = v3(el.getAttribute("scale"), [1, 1, 1]); o.scale.set(sc[0], sc[1], sc[2]);
+      if (!showHidden && String(el.getAttribute("visible")) === "false") o.visible = false;
+      const g = sty(el.getAttribute("geometry")); const m = sty(el.getAttribute("material"));
+      const prim = g.primitive || { "a-plane": "plane", "a-image": "plane", "a-video": "plane", "a-circle": "circle", "a-cylinder": "cylinder", "a-gltf-model": "model", "a-box": "plane", "a-text": "" }[tag] || "";
+      const src = proxied(el.getAttribute("src") || m.src || ""); const color = el.getAttribute("color") || m.color || "#5DCAA5";
+      const opacity = num(el.getAttribute("opacity") ?? m.opacity, 1);
+      let geo = null, kind = "";
+      if (prim === "plane") { geo = new THREE.PlaneGeometry(num(el.getAttribute("width") ?? g.width, 1), num(el.getAttribute("height") ?? g.height, 1)); kind = "rect"; }
+      else if (prim === "circle") { const rr = num(el.getAttribute("radius") ?? g.radius, 1); geo = new THREE.PlaneGeometry(rr * 2, rr * 2); kind = "circle"; }
+      else if (prim === "cylinder") { const rr = num(el.getAttribute("radius") ?? g.radius, 1); geo = new THREE.PlaneGeometry(rr * 2, num(el.getAttribute("height") ?? g.height, 1)); kind = "rect"; }
+      else if (prim === "model") { geo = new THREE.PlaneGeometry(0.6, 0.6); kind = "model"; }
+      if (geo) {
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+        mesh.userData = { kind, src: /^#/.test(src) ? "" : src, color, opacity: Math.max(0.15, Math.min(1, opacity)), video: tag === "a-video" || /\.(mp4|webm|mov)(\?|$)/i.test(src) };
+        o.add(mesh);
+      }
+      for (const c of el.children) if (/^A-/.test(c.tagName)) o.add(mk(c));
+      return o;
+    };
+    st.wraps.clear();
+    for (const h of hotsOf(sceneId)) {
+      const tpl = document.createElement("template"); tpl.innerHTML = h.html;
+      const tops = [...tpl.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && !(el.parentElement && /^A-/.test(el.parentElement.tagName)));
+      if (!tops.length) continue;
+      const wo = new THREE.Object3D(); wo.el = { dataset: { hid: String(h.id) } };
+      // テンプレートの中の部品をそのまま読む（ページに取り込むと A-Frame の部品になり、位置などが文字でなく形で返ってきて読めないため）
+      const children = tops.map((el) => { const o = mk(el); wo.add(o); return { object3D: o }; });
+      this.root.add(wo);
+      st.wraps.set(h.id, { object3D: wo, children, dataset: { hid: String(h.id) } });
+      if (st.dirty.has(h.id)) applyDirty(h.id);
+    }
+  },
+  img(src) {
+    if (!src) return null; let e = this.imgs.get(src);
+    if (!e) { e = { im: new Image(), ok: false }; e.im.onload = () => { e.ok = true; this.redraw(); }; e.im.src = src; this.imgs.set(src, e); }
+    return e.ok ? e.im : null;
+  },
+  // 描き直し（動かしている間は荒く速く、止まったらきれいに描く）
+  redraw(fast) {
+    if (!this.cv) return;
+    if (fast) { this.q = 0.45; clearTimeout(this.idleT); this.idleT = setTimeout(() => { this.q = 1; this.redraw(); }, 180); }
+    if (this.busy) { this.pending = true; return; }
+    this.busy = true;
+    requestAnimationFrame(() => { try { this.draw(); } finally { this.busy = false; if (this.pending) { this.pending = false; this.redraw(); } } });
+  },
+  draw() {
+    const cv = this.cv, ctx = this.ctx; const W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    this.cam.fov = this.fov; this.cam.aspect = W / H; this.cam.updateProjectionMatrix();
+    this.cam.rotation.set(this.pitch, this.yaw, 0); this.cam.updateMatrixWorld();
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#1c2b26"; ctx.fillRect(0, 0, cv.width, cv.height);
+    // 360 度の写真：画面の1点ごとに、見ている向きを出し、写真のどこかを計算して色を置く
+    if (this.pano) {
+      const rw = Math.max(160, Math.round(Math.min(W, 1280) * this.q)), rh = Math.max(90, Math.round(rw * H / W));
+      if (this.pc.width !== rw || this.pc.height !== rh) { this.pc.width = rw; this.pc.height = rh; }
+      const key = `${rw}x${rh}x${this.fov}`;
+      if (this.dirsKey !== key) {
+        const t = Math.tan(THREE.MathUtils.degToRad(this.fov) / 2), a = rw / rh; const d = new Float32Array(rw * rh * 3);
+        for (let y = 0, i = 0; y < rh; y++) for (let x = 0; x < rw; x++, i += 3) { const px = ((x + 0.5) / rw * 2 - 1) * t * a, py = (1 - (y + 0.5) / rh * 2) * t, n = 1 / Math.hypot(px, py, 1); d[i] = px * n; d[i + 1] = py * n; d[i + 2] = -n; }
+        this.dirs = d; this.dirsKey = key;
+      }
+      const e = this.cam.matrixWorld.elements; const d = this.dirs; const out = this.pctx.createImageData(rw, rh); const o = out.data;
+      const P = this.pano, PW = this.panoW, PH = this.panoH, TWO = Math.PI * 2;
+      for (let i = 0, j = 0, n = rw * rh; i < n; i++, j += 3) {
+        const x = d[j], y = d[j + 1], z = d[j + 2];
+        const wx = e[0] * x + e[4] * y + e[8] * z, wy = e[1] * x + e[5] * y + e[9] * z, wz = e[2] * x + e[6] * y + e[10] * z;
+        // A-Frame の空（a-sky・rotation "0 -90 0"）と同じ写真の貼り方
+        let u = Math.atan2(-wx, wz) / TWO; if (u < 0) u += 1;
+        const v = Math.acos(Math.max(-1, Math.min(1, wy))) / Math.PI;
+        const px = Math.min(PW - 1, (u * PW) | 0), py = Math.min(PH - 1, (v * PH) | 0); const k = (py * PW + px) * 4, m = i * 4;
+        o[m] = P[k]; o[m + 1] = P[k + 1]; o[m + 2] = P[k + 2]; o[m + 3] = 255;
+      }
+      this.pctx.putImageData(out, 0, 0);
+      ctx.imageSmoothingEnabled = true; ctx.drawImage(this.pc, 0, 0, cv.width, cv.height);
+    }
+    // ホットスポット：四すみを画面に写して、遠いものから描く
+    const items = []; const v = new THREE.Vector3();
+    this.root.updateMatrixWorld(true);
+    this.root.traverse((ob) => {
+      if (!ob.isMesh) return; let vis = true; for (let p = ob; p; p = p.parent) if (p.visible === false) { vis = false; break; }
+      if (!vis) return;
+      const gp = ob.geometry.parameters; const hw = gp.width / 2, hh = gp.height / 2;
+      const pts = []; let behind = false; let dist = 0;
+      for (const [lx, ly] of [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]]) {
+        v.set(lx, ly, 0).applyMatrix4(ob.matrixWorld); dist += v.length();
+        const vv = v.clone().applyMatrix4(this.cam.matrixWorldInverse); if (vv.z > -0.05) { behind = true; break; }
+        v.project(this.cam); pts.push([(v.x + 1) / 2 * cv.width, (1 - v.y) / 2 * cv.height]);
+      }
+      if (behind) return;
+      let hid = null; for (let p = ob; p; p = p.parent) if (p.el && p.el.dataset) { hid = Number(p.el.dataset.hid); break; }
+      items.push({ ob, pts, dist, hid });
+    });
+    items.sort((a, b) => b.dist - a.dist);
+    for (const it of items) {
+      const u = it.ob.userData; const [a, b, c, d] = it.pts; const im = u.video ? null : this.img(u.src);
+      ctx.save(); ctx.globalAlpha = u.opacity;
+      ctx.beginPath();
+      if (u.kind === "circle") { const cx = (a[0] + c[0]) / 2, cy = (a[1] + c[1]) / 2; for (let k = 0; k <= 32; k++) { const t = k / 32 * Math.PI * 2, s = (Math.cos(t) + 1) / 2, r = (Math.sin(t) + 1) / 2; const x = a[0] + (b[0] - a[0]) * s + (d[0] - a[0]) * r, y = a[1] + (b[1] - a[1]) * s + (d[1] - a[1]) * r; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } void cx; void cy; }
+      else { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); }
+      ctx.closePath();
+      if (im) { ctx.save(); ctx.clip(); const iw = im.naturalWidth, ih = im.naturalHeight; drawTri(ctx, im, a, b, d, [0, 0], [iw, 0], [0, ih]); drawTri(ctx, im, b, c, d, [iw, 0], [iw, ih], [0, ih]); ctx.restore(); }
+      else { ctx.fillStyle = u.video ? "rgba(13,91,71,.75)" : u.kind === "model" ? "rgba(29,158,117,.7)" : u.color; ctx.fill(); }
+      ctx.globalAlpha = 1;
+      if (it.hid === st.sel) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = "#5DCAA5"; ctx.stroke(); }
+      else if (!im) { ctx.lineWidth = 1 * dpr; ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.stroke(); }
+      if (u.video || u.kind === "model") { ctx.fillStyle = "#fff"; ctx.font = `${12 * dpr}px sans-serif`; ctx.textAlign = "center"; ctx.fillText(u.video ? "動画" : "3Dモデル", (a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + 4 * dpr); }
+      ctx.restore();
+    }
+  },
+};
+// 写真を三角形に貼る（2D の絵の機能で、ゆがんだ四角に写真を貼るための昔ながらのやり方）
+function drawTri(ctx, im, p0, p1, p2, t0, t1, t2) {
+  ctx.save(); ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath(); ctx.clip();
+  const [u0, v0] = t0, [u1, v1] = t1, [u2, v2] = t2; const det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0); if (!det) { ctx.restore(); return; }
+  const a = ((p1[0] - p0[0]) * (v2 - v0) - (p2[0] - p0[0]) * (v1 - v0)) / det, b = ((p1[1] - p0[1]) * (v2 - v0) - (p2[1] - p0[1]) * (v1 - v0)) / det;
+  const c = ((p2[0] - p0[0]) * (u1 - u0) - (p1[0] - p0[0]) * (u2 - u0)) / det, d = ((p2[1] - p0[1]) * (u1 - u0) - (p1[1] - p0[1]) * (u2 - u0)) / det;
+  ctx.transform(a, b, c, d, p0[0] - a * u0 - c * v0, p0[1] - b * u0 - d * v0);
+  ctx.drawImage(im, 0, 0); ctx.restore();
+}
+async function softOpen(sceneId) {
+  soft.setup();
+  const old3d = $("seView").querySelector("a-scene"); if (old3d) old3d.style.display = "none";   // 3D の画面があれば隠すだけ（立ち上げ途中で消すと A-Frame がエラーを出すため）
+  soft.yaw = THREE.MathUtils.degToRad(st.scene.rotate || 0); soft.pitch = 0;
+  soft.build(sceneId);
+  $("seMsg").hidden = false; $("seMsg").textContent = "空間の写真を読んでいます…";
+  const turn = st.turn;
+  try { await soft.loadPano(proxied(st.scene.image)); } catch (e) { if (turn === st.turn) $("seMsg").textContent = e.message; return; }
+  if (turn !== st.turn) return;
+  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る・ホットスポットをつかむと動かせます";
+  soft.redraw(); renderList(); renderDet(); setTimeout(prefetchScenes, 300);
+}
