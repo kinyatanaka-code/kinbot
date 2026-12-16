@@ -38,7 +38,7 @@ window.addEventListener("error", (e) => {
 (function () {
   if (!document.querySelector('script[src$="kbchat.js"]')) {
     const sc = document.createElement("script");
-    sc.src = "kbchat.js?v=20261217m";
+    sc.src = "kbchat.js?v=20261217n";
     sc.defer = true;
     document.head.appendChild(sc);
   }
@@ -51,7 +51,7 @@ window.addEventListener("error", (e) => {
 const KB_MENU = [
   { href: "home.html", label: "ホーム", ico: "ico-home" },
   // 空間エディタ（2026-12-16 田中さん「kinbot の上にエディタというボタンを設置してほしい」）
-  { href: "spaceedit.html", label: "エディタ", ico: "ico-edit" },
+  { href: "spaceedit.html", label: "Editor", ico: "ico-edit" },
   { href: "index.html", label: "レコーディング", ico: "ico-rec" },
   {
     href: "history.html", label: "商談履歴", ico: "ico-hist",
