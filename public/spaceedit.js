@@ -126,8 +126,15 @@ async function loadAssets(site) {
 }
 function assetRef(v, h) {
   const m = String(v || "").trim().match(/^#([\w\-:.]+)$/); if (!m) return v;
-  let u = st.assets?.[m[1]];
-  if (!u && /_src$/.test(m[1])) { const pi = h?.acf?.["panel-img"]; u = typeof pi === "string" ? pi : (pi && pi.url) || ""; }   // パネルの画像は、そのホットスポットの「画像」欄
+  // 「…_src」の画像は、お客様の空間と同じく「そのホットスポット自身の画像」を出す。
+  //   中身に書いてある名前は、複製したときの元のまま（5つのボタンが全部「#img-button-1-asuwa-entrance_src」など）のことが多く、
+  //   空間のページはホットスポットの ID（hotspot-id）＋「_src」の画像（＝「画像」欄）に差しかえて出しているため（2026-12-17 田中さん「ボタンの中身が違う」）
+  let u = "";
+  if (/_src$/.test(m[1]) && h) {
+    const own = h.acf?.["hotspot-id"] ? st.assets?.[`${h.acf["hotspot-id"]}_src`] : "";
+    const pi = h.acf?.["panel-img"]; u = own || (typeof pi === "string" ? pi : (pi && pi.url) || "");
+  }
+  if (!u) u = st.assets?.[m[1]] || "";
   return u ? proxied(u) : v;
 }
 function fixAttr(name, v, h) {
