@@ -264,7 +264,7 @@ const kxUsersUrl = () => `/api/kinxs/users${KX_TEST ? "?test=1" : ""}`;
 let _kxUsersP = null, _kxUsersAt = 0;
 function kxUsersOnce() { if (!_kxUsersP || Date.now() - _kxUsersAt > 30000) { _kxUsersAt = Date.now(); _kxUsersP = api(kxUsersUrl()).catch((e) => { _kxUsersP = null; throw e; }); } return _kxUsersP; }
 const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps", rec: "rec", docs: "docs", space: "space" })[new URLSearchParams(location.search).get("p")] || "home";
-document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
+document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view], .kx-stool[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
 // メニューの親子（2026-11-23 田中さん「kinbot みたいにサブメニューはカーソルを合わせたら横に出てくる感じに」）：
 //   パソコンでは、親にカーソルを合わせると子が右に出る（左メニューは巻き取れるので、出す場所は親の高さに合わせてここで決める）。
 //   スマホ（幅860px以下）は今まで通り全部並べる。いまのページがある組は親を点灯する

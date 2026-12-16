@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217n" />
+    <link rel="stylesheet" href="style.css?v=20261217o" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -841,6 +841,17 @@
   .ml-grid input,.ml-grid select,.ml-grid textarea{width:100%;box-sizing:border-box;}
   .ml-res-ok{color:#0d5b47;font-weight:700;} .ml-res-ng{color:#B4441F;font-weight:700;}
   button.kx-stool{font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-align:left;}
+  /* ネオンのアプリボタン（2026-12-17 田中さん）：枠だけを光らせる。枠は背景のグラデーションを「枠の部分だけ」見せて作る */
+  .kx-neo{position:relative;border:1.6px solid transparent !important;background:linear-gradient(#0b3a2e,#0b3a2e) padding-box, var(--neo) border-box !important;background-size:100% 100%, 300% 300% !important;animation:kxNeoFlow 6s linear infinite;}
+  .kx-neo::after{content:"";position:absolute;inset:-3px;border-radius:14px;background:var(--neo);background-size:300% 300%;filter:blur(9px);opacity:.55;z-index:-1;animation:kxNeoFlow 6s linear infinite;pointer-events:none;}
+  .kx-neo:hover::after,.kx-neo.on::after{opacity:.9;}
+  .kx-neo.on{background:linear-gradient(#11513f,#11513f) padding-box, var(--neo) border-box !important;background-size:100% 100%, 300% 300% !important;}
+  .kx-neo-rainbow{--neo:linear-gradient(90deg,#ff4d6d,#ffb84d,#f9f871,#5DCAA5,#4dc3ff,#9d7bff,#ff4dd8,#ff4d6d);}
+  .kx-neo-green{--neo:linear-gradient(90deg,#1d9e75,#5DCAA5,#2ff5b0,#c8ffe9,#2ff5b0,#5DCAA5,#1d9e75);}
+  .kx-neo svg{color:#EAF6F0;}
+  @keyframes kxNeoFlow{0%{background-position:0% 50%, 0% 50%}100%{background-position:0% 50%, 300% 50%}}
+  .kx-neo::after{animation-name:kxNeoGlow} @keyframes kxNeoGlow{0%{background-position:0% 50%}100%{background-position:300% 50%}}
+  @media (prefers-reduced-motion:reduce){.kx-neo,.kx-neo::after{animation:none;}}
   .kx-stsub{display:flex;flex-direction:column;gap:4px;margin:-3px 0 0 14px;padding-left:10px;border-left:2px solid rgba(111,232,198,.28);}
   .kx-stsub[hidden]{display:none;}
   .kx-stsub-i{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;color:#DCEFE6;text-decoration:none;font-size:12.5px;font-weight:700;}
@@ -1835,12 +1846,12 @@
         <a class="kx-nav" data-view="ps" href="/kinxs?p=ps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3 2.7-4.8 5-4.8s4.4 1.8 5 4.8"/><path d="M13.5 15.2c.9-.8 1.9-1.2 3-1.2 2 0 3.7 1.5 4.2 4"/></svg>PS管理</a>
         <a class="kx-nav" data-view="cs" href="/kinxs?p=cs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8M8 13h5"/></svg>CS連携</a>
         <a class="kx-nav" data-view="rec" href="/kinxs?p=rec"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>レコーディング</a>
-        <a class="kx-nav" data-view="docs" href="/kinxs?p=docs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></svg>kincloud</a>
-        <!-- 空間エディタ（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）：アチコチバースの空間を見ながら直す -->
-        <a class="kx-nav" data-view="space" href="/kinxs?p=space"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 7.2v9.6L12 21.2 4 16.8V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/></svg>Editor</a>
         <a class="kx-nav" data-view="mail" href="/kinxs?p=mail" hidden style="display:none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5l8.5 6 8.5-6"/></svg>メール配信</a>
         <a class="kx-nav kx-back" href="/home.html"><img src="/kinbot.svg" alt="" width="18" height="18" style="border-radius:5px" />kinbot<span class="kx-back-tag">戻る</span></a>
         <div class="kx-stools" aria-label="ほかのツール">
+          <!-- kincloud と Editor は、kinbot・kincall と同じ「アプリのボタン」に（2026-12-17 田中さん：Editor は虹色のネオン、kincloud は緑のネオンのグラデーション） -->
+          <a class="kx-stool kx-neo kx-neo-green" data-view="docs" href="/kinxs?p=docs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></svg><span>kincloud</span></a>
+          <a class="kx-stool kx-neo kx-neo-rainbow" data-view="space" href="/kinxs?p=space"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 7.2v9.6L12 21.2 4 16.8V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/></svg><span>Editor</span></a>
           <a class="kx-stool" href="/home.html" title="kinbotに戻る"><img src="/kinbot.svg" alt="" width="22" height="22" /><span>kinbot</span><em>戻る</em></a>
           <a class="kx-stool" href="/kincall"><img src="/kincall.svg" alt="" width="22" height="22" /><span>kincall</span></a>
         </div>
@@ -1959,8 +1970,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217n" defer></script>
-    <script src="kinxs.js?v=20261217n"></script>
+    <script src="kbchat.js?v=20261217o" defer></script>
+    <script src="kinxs.js?v=20261217o"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

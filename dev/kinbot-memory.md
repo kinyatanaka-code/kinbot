@@ -3846,3 +3846,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-17 田中さん「ボタンとかが白いままだ」：ホットスポットの src は "#button_icon" のような名前だけで、本物は空間のページの <a-assets> にある→ /api/space/assets（国内の中継でページを読み、名前→アドレスの表を返す・30分控え）を足し、3D・軽い表示の両方で引く。パネルの "…_src" は表に無ければそのホットスポットの panel-img
 - 2026-12-17 田中さん「実際の空間とエディタでボタンの中身が違う」：複製で作ったボタンは中身の src が全部同じ（#img-button-1-asuwa-entrance_src など）。空間のページは hotspot-id＋"_src"（＝そのホットスポットの panel-img）に差しかえて出しているので、エディタも「…_src」は自分の hotspot-id_src → panel-img の順で引くようにした
 - 2026-12-17 田中さん「エディタは英語にしたい Editorかな？」：kinXs・kinbot のメニューと画面の名前を「Editor」にした
+- 2026-12-17 田中さん「kinbotのメニューには入らない／kinXsのkincloudとEditorはSalesforceみたいなボタンに、Editorは虹色のネオン、kincloudは緑のネオンのグラデーション」：kinbot の nav.js から Editor を外し、kinXs の下のアプリのボタン（kinbot・kincall の並び）に kincloud・Editor を入れて枠を流れるネオンにした（.kx-neo）
