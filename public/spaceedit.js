@@ -218,7 +218,7 @@ function renderDet() {
     <div><div class="k">${FIELD_LABEL.click_link}</div>${inp("click_link", "https://…（なし）")}</div>
     ${t === "modal" || a.iframe_url ? `<div><div class="k">${FIELD_LABEL.iframe_url}</div>${inp("iframe_url", "https://…（なし）")}</div>` : ""}
     <div><div class="k">置く場面</div><select class="se-in" data-f="put-scene-id">${sceneOpts(curVal(h, "put-scene-id"))}</select></div>
-    <div><div class="k">大きさ・位置</div><div class="row"><button class="se-btn ghost" data-sc="0.9" type="button">小さく</button><button class="se-btn ghost" data-sc="1.1" type="button">大きく</button>${d || st.fields.has(h.id) ? '<button class="se-btn ghost" data-undo type="button">直す前に戻す</button>' : ""}</div></div>
+    <div><div class="k">大きさ・位置</div><div class="row"><button class="se-btn ghost" data-sc="0.9" type="button">小さく</button><button class="se-btn ghost" data-sc="1.1" type="button">大きく</button><button class="se-btn ghost" data-undo type="button" title="このホットスポットで直したこと（位置・大きさ・中身）を、ぜんぶ取り消します">直す前に戻す</button></div></div>
     ${d ? `<div><div class="k">保存される位置（部品ごと）</div>${ed.map((e) => `<div class="se-num">位置 ${esc(e.position)}<br>向き ${esc(e.rotation)}${e.scale ? `<br>大きさ ${esc(e.scale)}` : ""}</div>`).join("")}</div>` : '<div class="k">空間の中でつかんで動かせます</div>'}
     <div class="row"><button class="se-btn ghost" data-dup type="button" ${st.canSave ? "" : "disabled title=\"管理者だけ・WordPress の鍵が入ってから\""}>複製して足す</button><button class="se-btn ghost" data-trash type="button" style="color:#b3473b" ${st.canSave ? "" : "disabled title=\"管理者だけ・WordPress の鍵が入ってから\""}>ゴミ箱へ</button></div>
     <div><div class="k">前の形（保存の前に控えたもの）</div><div id="seBk" class="se-empty">読み込み中…</div></div>`;
