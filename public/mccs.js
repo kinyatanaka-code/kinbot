@@ -328,7 +328,7 @@
         <td><input class="ce num" data-f="rate" inputmode="decimal" value="${rn.rate != null ? rn.rate : ""}" placeholder="${rn.ratePrev != null ? `前回 ${rn.ratePrev}` : ""}" title="0.3 や 30% のように入れる。空なら前回の率で計算" /></td>
         <td class="num">${yen(goal(r))}</td>
         <td class="num"><b>${yen(land(r))}</b>${rate ? `<small class="dim">${Math.round(rate * 100)}%引</small>` : ""}</td>
-        <td>${sel("kakudo", rn.kakudo || "-", o.kakudo)}</td>
+        <td${rn.kakudoDef ? ' title="来期以降は、確度が未入力なら △ にしています（手で選べば変わります）"' : ""}>${sel("kakudo", rn.kakudo || "-", o.kakudo)}</td>
         <td>${sel("joukyou", rn.joukyou, o.joukyou, "")}</td>
         <td>${sel("stage", rnOf(r), st)}</td>
         <td class="cb"><input type="checkbox" class="ce" data-f="sarcus"${rn.sarcus ? " checked" : ""} aria-label="Sarcus回収" /></td>

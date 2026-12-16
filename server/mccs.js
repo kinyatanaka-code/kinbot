@@ -101,7 +101,7 @@ export function csMerge(custRows, accts = new Map(), taskN = new Map(), voiceN =
       owner: a.cs_owner || "", phase: a.phase || "", rank: a.rank || "", next: a.next_action || "", due: a.next_due || "", memo: a.memo || "",
       tasks: taskN.get(aid) || 0, voices: voiceN.get(aid) || 0,
       plan: c.plan || "", start: c.start || "", end, rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, users: users.get(aid) || 0,
-      mcid: c.mcid || "", made: c.since || "", rn: rnOut(rn, end ? renew.get(aid + "|*rate") : null) });
+      mcid: c.mcid || "", made: c.since || "", rn: rnOut(rn, end ? renew.get(aid + "|*rate") : null, end) });
   }
   return out;
 }
@@ -126,7 +126,7 @@ export function sheetOverlay(rows, sheetRows, rnM, lost) {
     const rn = rnM.get(s.aid + "|" + s.cycle);
     extra.push({ ...(base || { aid: s.aid, id: "", name: s.name, owner: "", users: 0, made: "", mcid: "", tasks: 0, voices: 0 }),
       live: false, sheet: true, off: !base, end: s.cycle, plan: s.plan_before || (base && base.plan) || "", mcid: (base && base.mcid) || s.coid || "",
-      rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, rn: rnOut(rn, rnM.get(s.aid + "|*rate")),
+      rnStage: (rn && rn.stage) || "", rnBy: (rn && rn.updated_by) || "", rnAt: (rn && rn.updated_at) || null, rn: rnOut(rn, rnM.get(s.aid + "|*rate"), s.cycle),
       lostPrev: lostBefore(lost, s.aid, s.cycle) });
   }
   return extra;
@@ -161,11 +161,20 @@ export function fitEnd(sheet, sf) {
 const END_FIX = new Map();
 export function setEndFix(rows) { END_FIX.clear(); for (const x of rows || []) if (x && x.aid && YM.test(x.ym || "")) END_FIX.set(x.aid, x.ym); }
 
+// 期は3月はじまり（画面の fyOf と同じ。シートの「FY27」＝2026年3月〜2027年2月）
+export const fyOfYm = (ym) => { const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)); return m >= 3 ? y : y - 1; };
+// 来期以降（今の期の次の期から先）の更新か
+export const isNextTerm = (cycle, today = todayJst()) => YM.test(cycle || "") && fyOfYm(cycle) > fyOfYm(today.slice(0, 7));
+// 来期以降の更新は、確度が空なら △ とみなす（2026-12-16 福井さん「来期以降の企業はすべて確度△をデフォルトに」）。
+//   DB には書かない（空のまま）。手で「-」など別の値を選んだ行は、その値を出す。kakudoDef は「既定の △」の印
+export const KAKUDO_NEXT = "△";
 // 更新の手入力の列を画面の形にする。内部取引率がまだ無ければ、前の更新で入れた率を「前回」として出す（同じ会社で毎年同じことが多いので、打ち直さなくてよいように）
-function rnOut(rn, prevRate) {
+//   cycle（更新月）を渡したときだけ、来期以降の確度の既定を当てる
+export function rnOut(rn, prevRate, cycle) {
   const r = rn || {};
   const rate = r.rate == null ? null : Number(r.rate);
-  return { planAfter: r.plan_after || "", rate, ratePrev: rate == null && prevRate != null ? Number(prevRate) : null, kakudo: r.kakudo || "", joukyou: r.joukyou || "",
+  const kakudoDef = !r.kakudo && !!cycle && isNextTerm(cycle);
+  return { planAfter: r.plan_after || "", rate, ratePrev: rate == null && prevRate != null ? Number(prevRate) : null, kakudo: kakudoDef ? KAKUDO_NEXT : r.kakudo || "", kakudoDef, joukyou: r.joukyou || "",
     sarcus: !!r.sarcus, keijo: !!r.keijo, wf: r.wf || "", sarcusNo: r.sarcus_no || "", rival: r.rival || "", result: r.result || "", memo: r.memo || "" };
 }
 // 「会社|更新月」→ 更新の行。あわせて「会社|*rate」に、いちばん新しい更新で入れた内部取引率を入れる（rnOut の前回）
@@ -417,6 +426,7 @@ export function registerMcCs(app, deps = {}) {
   //   会社を重ねて JSON にするのは社数に比例して重いので、1回作った文字列を覚えておく。
   //   だれかが書いたら（ver が進んだら）作り直す。何も変わらなくても1分たったら作り直す（顧客リストの読み直しを拾うため）
   const ov = { at: 0, ver: -1, cv: -1, body: "", building: null };
+  let callApi = null;   // 架電（server/mccscall.js）が返す道具。下で registerMcCsCall を呼んだあとに入る
   const cver = deps.custVer || custVer;   // 顧客リスト（CSV・手の直し）が変わったら、1分待たずに作り直す
   let ver = 0; const touch = () => { ver++; };
   async function overviewBody(req) {
@@ -444,7 +454,8 @@ export function registerMcCs(app, deps = {}) {
     })().finally(() => { ov.building = null; });
     return ov.building;
   }
-  app.get("/api/mochica/cs/overview", guard(async (req, res) => { res.type("json").send(await overviewBody(req)); }));
+  // 開かれたついでに、来期の打ち合わせ予定から更新の段階を進める（カレンダーの控えと同じ30分おき・裏で動かし、待たせない）
+  app.get("/api/mochica/cs/overview", guard(async (req, res) => { if (callApi) callApi.kickBook(req); res.type("json").send(await overviewBody(req)); }));
   app.get("/api/mochica/cs/me", guard(async (req, res) => { res.json({ ok: true, name: await who(req), admin: !!isAdmin(req) }); }));
 
   // 顧客リストにいる会社かを確かめる（画面から届いた鍵・名前をそのまま使わない）
@@ -589,7 +600,7 @@ export function registerMcCs(app, deps = {}) {
     const show = (k, v) => (k === "sarcus" || k === "keijo" ? (v ? "済" : "未") : k === "rate" ? (v == null ? "空" : `${Math.round(v * 1000) / 10}%`) : k === "memo" ? "（直した）" : String(v || "空"));
     if (changed.length) await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：` + changed.map((k) => `${RN_FIELDS[k]} ${show(k, before[k])} → ${show(k, p[k])}`).join("、"));
     touch();
-    const now = rnOut({ ...prev, ...Object.fromEntries(changed.map((k) => [RN_COL[k], p[k]])) });
+    const now = rnOut({ ...prev, ...Object.fromEntries(changed.map((k) => [RN_COL[k], p[k]])) }, null, cycle);
     res.json({ ok: true, cycle, stage: p.stage ?? before.stage, from: before.stage, rn: now, by });
   }));
 
@@ -825,18 +836,19 @@ export function registerMcCs(app, deps = {}) {
   }
   // 架電の記録から、更新管理の段階を前へだけ進める（2026-12-14）。かけたら「アプローチ中」、日程が決まったら「日程調整済み」。
   //   手で先へ進めてある段階は戻さない。更新月は CSV の有料終了月（更新管理と同じ）。終了月が無い会社は何もしない
-  async function renewAdvance(acct, to, by) {
-    const cycle = rowEnd(acct.row);
+  //   opt.cycle で更新月を決めて進められる（来期の打ち合わせ予定から進めるとき。2026-12-16）。opt.why は活動記録に残す理由
+  async function renewAdvance(acct, to, by, opt = {}) {
+    const cycle = opt.cycle || rowEnd(acct.row);
     if (!/^\d{4}-\d{2}$/.test(cycle) || !RENEW_STAGES.includes(to)) return null;
     const prev = (await P().query(`SELECT stage FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [acct.aid, cycle])).rows[0];
     const from = (prev && prev.stage) || RENEW_STAGES[0];
     if (RENEW_STAGES.indexOf(from) >= RENEW_STAGES.indexOf(to)) return null;
     await P().query(`INSERT INTO mc_cs_renew (aid, cycle, stage, updated_by, updated_at) VALUES ($1,$2,$3,$4,now())
       ON CONFLICT (aid, cycle) DO UPDATE SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=now()`, [acct.aid, cycle, to, by]);
-    await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${to}（架電の記録から）`);
+    await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${to}（${opt.why || "架電の記録から"}）`);
     return { from, to, cycle };
   }
-  registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
+  callApi = registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
     sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents });
   // ---- 納品管理（SF の新規受注とオンボーディング）。中身は server/mccsdeliver.js（2026-12-15 福井さん）----

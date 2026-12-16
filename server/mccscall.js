@@ -19,7 +19,8 @@
 import { createTask as sfCreateTask, sfUserIdByEmail } from "./salesforce.js";
 import { listCalendarEvents } from "./google.js";
 import { likeWords } from "./mccust.js";
-import { HOJIN, WORD_CH, RENEW_STAGES } from "./mccs.js";
+import { HOJIN, WORD_CH, RENEW_STAGES, fyOfYm } from "./mccs.js";
+import { lostIndex, lostBefore } from "./mccssheet.js";
 
 // 架電の結果。言葉は CS が電話のあとに選ぶもの。sched は日時が要る
 export const RESULTS = {
@@ -120,6 +121,45 @@ export function renewOf(r) {
 }
 // 更新管理の段階が「日程調整済み」より先なら、日程は決まっている（関数の中で読む：mccs.js と読み合っているので、読み込みの途中では使えない）
 const stageBooked = (st) => !!st && RENEW_STAGES.indexOf(st) >= RENEW_STAGES.indexOf("日程調整済み");
+
+// ---- 来期以降の更新で、もう打ち合わせの予定がある会社（2026-12-16 福井さん「来期の更新管理画面で、すでに打ち合わせ予定があるものは進捗変更」）----
+//   items＝更新管理の来期以降の行 [{ aid, cycle, stage, name }]／scheds＝aid→架電の「日程確定」／cal＝aid→CS のカレンダーの会社名の入った予定
+//   今より先の予定がある行のうち、段階が「日程調整済み」より前のものを、いちばん近い予定つきで返す。
+//   更新架電の「日程あり」とちがい、更新日の120日前より前の予定も数える（来期の会社は更新日が遠く、120日で切ると今ある予定がほぼ数えられないため）
+export function nextTermBooked({ items, scheds = new Map(), cal = new Map(), now = Date.now() }) {
+  const to = RENEW_STAGES.indexOf("日程調整済み");
+  const tOf = (x) => (x instanceof Date ? x.getTime() : typeof x === "number" ? x : Date.parse(x));
+  const out = [];
+  for (const it of items || []) {
+    if (it.stage && RENEW_STAGES.indexOf(it.stage) >= to) continue;
+    let best = null;
+    for (const s of scheds.get(it.aid) || []) { const at = tOf(s.sched_at); if (at >= now && (!best || at < best.at)) best = { at, src: "call", title: "", by: s.by_user || "" }; }
+    for (const e of cal.get(it.aid) || []) { const at = tOf(e.start); if (at >= now && (!best || at < best.at)) best = { at, src: "cal", title: e.title || "", by: e.who || "" }; }
+    if (best) out.push({ aid: it.aid, cycle: it.cycle, name: it.name || "", from: it.stage || RENEW_STAGES[0], sched: { ...best, at: new Date(best.at).toISOString() } });
+  }
+  return out;
+}
+// 更新管理の来期以降の行を、画面（public/mccs.js の rnAll）と同じ決まりでそろえる
+//   rows＝CS管理の会社（live のものだけ使う）／sheet＝更新進捗シートの「会社×更新月」／renew＝mc_cs_renew の行（段階・確度）
+//   ・同じ期にシートの行がある会社は、シートの行だけ　・前の更新で確度✕の会社（lostPrev）は来期に出さないので除く
+export function nextTermItems({ rows, sheet = [], renew = [], today }) {
+  // 今日の期は1回だけ出す（2万社で行ごとに日付を作ると重いため）
+  const fyNext = fyOfYm((today || new Date(Date.now() + 9 * 3600e3).toISOString()).slice(0, 7)) + 1;
+  const isNext = (ym) => /^\d{4}-\d{2}$/.test(ym || "") && fyOfYm(ym) >= fyNext;
+  const st = new Map(renew.map((r) => [r.aid + "|" + r.cycle, r.stage || ""]));
+  const lost = lostIndex(renew);
+  const live = new Map((rows || []).filter((r) => r.live).map((r) => [r.aid, r]));
+  const sheetFy = new Set(sheet.filter((s) => /^\d{4}-\d{2}$/.test(s.cycle || "")).map((s) => s.aid + "|" + fyOfYm(s.cycle)));
+  const seen = new Set(), out = [];
+  const add = (aid, cycle, name) => {
+    const k = aid + "|" + cycle; if (seen.has(k)) return; seen.add(k);
+    if (lostBefore(lost, aid, cycle)) return;
+    out.push({ aid, cycle, name, stage: st.get(k) || "" });
+  };
+  for (const r of live.values()) if (isNext(r.end) && !sheetFy.has(r.aid + "|" + fyOfYm(r.end))) add(r.aid, r.end, r.name);
+  for (const s of sheet) if (isNext(s.cycle)) add(s.aid, s.cycle, (live.get(s.aid) || {}).name || s.name);
+  return out;
+}
 
 // ---- 架電のキュー（更新架電・その他の架電）を作る（DB・SF を読まない部品。試験で量を測る）----
 //   in: rows＝CS管理の会社（live のものだけ使う）／onb＝取引先15桁→今のオンボーディング／lastAct＝取引先15桁→SF の最終活動日
@@ -480,4 +520,50 @@ export function registerMcCsCall(app, deps) {
     qv++;
     res.json({ ok: true, quietDays: n });
   }));
+
+  // ---- 来期以降の更新：打ち合わせの予定がある会社は「日程調整済み」へ進める（2026-12-16 福井さん）----
+  //   予定はカレンダーの控え（30分）と架電の「日程確定」。前へだけ進め、活動記録に「打ち合わせの予定から」と残す。
+  //   CS管理を開いたついでに裏で動かす（30分に1回）。管理者は /api/mochica/cs/renew/book-next で、下見（dry）と今すぐの実行ができる
+  const BOOK_BY = "自動（打ち合わせの予定）";
+  const book = { at: 0, running: null, last: null };
+  const ymdHm = (iso) => { const d = new Date(Date.parse(iso) + 9 * 3600e3); return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  async function bookSweep(req, dry) {
+    await ready();
+    const { rows } = await csRows(req);
+    const live = rows.filter((r) => r.live);
+    const [c, sc, sh, rn] = await Promise.all([calLoad(req, live.map((r) => ({ aid: r.aid, name: r.name }))),
+      P().query(`SELECT aid, sched_at, by_user FROM mc_cs_calls WHERE NOT undone AND result='sched' AND sched_at > now()`),
+      P().query(`SELECT aid, cycle, name FROM mc_cs_sheet`), P().query(`SELECT aid, cycle, stage, kakudo FROM mc_cs_renew`)]);
+    await yieldNow();
+    const scheds = new Map();
+    for (const x of sc.rows) { if (!scheds.has(x.aid)) scheds.set(x.aid, []); scheds.get(x.aid).push(x); }
+    const items = nextTermItems({ rows, sheet: sh.rows, renew: rn.rows });
+    const hits = nextTermBooked({ items, scheds, cal: c.byAid });
+    const done = [];
+    if (!dry) {
+      for (const h of hits) {
+        const why = `打ち合わせの予定 ${ymdHm(h.sched.at)}${h.sched.title ? `「${line(h.sched.title, 60)}」` : "（架電の日程確定）"}から`;
+        const r = await renewAdvance({ aid: h.aid, name: h.name }, "日程調整済み", BOOK_BY, { cycle: h.cycle, why }).catch((e) => { console.warn("[mccscall] 来期の段階を進められませんでした:", h.aid, String(e.message || e).slice(0, 120)); return null; });
+        if (r) done.push({ ...h, from: r.from });
+      }
+      if (done.length) { qv++; touch(); console.log(`[mccscall] 来期の打ち合わせ予定から ${done.length} 社を「日程調整済み」へ進めた`); }
+    }
+    return { at: new Date().toISOString(), items: items.length, hits, done, calAt: c.at ? new Date(c.at).toISOString() : null, calNotes: c.notes || [] };
+  }
+  function kickBook(req) {
+    if (book.running || Date.now() - book.at < CAL_TTL) return;
+    book.at = Date.now();
+    book.running = bookSweep(req, false).then((r) => { book.last = r; })
+      .catch((e) => console.warn("[mccscall] 来期の打ち合わせ予定を見られませんでした:", String(e.message || e).slice(0, 160)))
+      .finally(() => { book.running = null; });
+  }
+  app.post("/api/mochica/cs/renew/book-next", g(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "まとめて進められるのは管理者だけです。" });
+    if (book.running) await book.running.catch(() => null);
+    const dry = !!(req.body || {}).dry;
+    const r = await bookSweep(req, dry);
+    if (!dry) { book.at = Date.now(); book.last = r; }
+    res.json({ ok: true, dry, ...r });
+  }));
+  return { kickBook };
 }
