@@ -3,7 +3,8 @@
 // 1回目：空間を、お客様が見るのと同じ表示（A-Frame 1.5.0・空は y を -90 度・カメラは真ん中）で開き、
 //   ホットスポットをつかんで動かす・大きさを変える。保存は管理者だけ・国内の中継の準備ができてから（server/spaceedit.js）。
 // 動かすときは「カメラ（真ん中）を中心に回す」ので、ホットスポットはこちらを向いたまま、同じ距離のところを動く。
-const AFRAME_SRC = "https://aframe.io/releases/1.5.0/aframe.min.js";
+// A-Frame は kinbot に置いたものを使う（2026-12-17）。外のサイトから読むと、Safari が失敗の中身を「Script error.」としか見せず原因が分からないため。読み込みも速くなる
+const AFRAME_SRC = "/vendor/aframe-1.5.0.min.js";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const TYPE_JA = { panel: "パネル", modal: "モーダル", video: "動画", glb: "3D", move: "移動" };
@@ -22,7 +23,7 @@ const say = (m) => { $("seSt").textContent = m || ""; };
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
 
 let _af = null;
-window.__seErr = []; window.addEventListener("error", (e) => { window.__seErr.push(`エラー:${String(e.message || (e.target && e.target.src) || "").slice(0, 120)}`); }, true);
+window.__seErr = []; window.addEventListener("error", (e) => { const st0 = e.error && e.error.stack ? String(e.error.stack).split("\n").slice(0, 2).join(" ← ") : ""; window.__seErr.push(`エラー:${String(e.message || (e.target && e.target.src) || "").slice(0, 160)}${st0 ? "（" + st0.slice(0, 200) + "）" : ""}`); }, true);
 window.addEventListener("unhandledrejection", (e) => { window.__seErr.push(`エラー:${String((e.reason && e.reason.message) || e.reason || "").slice(0, 120)}`); });
 function loadAframe() {
   if (window.AFRAME) return Promise.resolve();
@@ -111,7 +112,7 @@ function ensureScene() {
   setTimeout(() => {
     if (scn.hasLoaded) return;
     const wait = [...scn.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && el.hasLoaded === false).map((el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")).slice(0, 6);
-    const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
+    const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `土台:${customElements.get("a-scene") ? "登録あり" : "登録なし"}/${scn.isScene ? "動作" : "未動作"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
     $("seMsg").hidden = false; $("seMsg").innerHTML = `3D の画面の立ち上げが終わりません。お手数ですが、この画面を撮って送ってください<br><small style="opacity:.7">${esc(info.join(" / "))}</small>`;
   }, 8000);
   return { scn, ready: _scnReady };
