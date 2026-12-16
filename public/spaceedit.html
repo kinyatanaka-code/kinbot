@@ -8,6 +8,7 @@
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
+      main.report-page { max-width: none !important; width: auto; }
       .se-wrap { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 92px); min-height: 520px; }
       .se-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .se-bar select, .se-bar input { border: 1px solid #d7e0db; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13.5px; background: #fff; color: #173a30; }

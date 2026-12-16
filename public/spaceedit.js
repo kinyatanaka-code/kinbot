@@ -43,13 +43,34 @@ async function openSite(site, fresh) {
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
-    st.data = await api(`/api/space/data?site=${encodeURIComponent(site)}${fresh ? "&fresh=1" : ""}`);
+    st.data = await loadSpace(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
     $("seScene").disabled = false; $("seReload").disabled = false;
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
     await openScene(sc[0].sceneId);
   } catch (e) { $("seMsg").textContent = e.message; }
+}
+// 空間の中身は、このブラウザから WordPress の公開の窓口を直接読む（2026-12-16）。
+//   kinbot のサーバーから読むと、空間のサーバーに 403 で断られたため。公開の中身なので、ログインは要らない
+async function wpAll(site, path) {
+  const out = [];
+  for (let page = 1; page <= 20; page++) {
+    const r = await fetch(`${site}/wp-json${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, { credentials: "omit" });
+    if (!r.ok) throw new Error(`空間を読めませんでした（WordPress が ${r.status} を返しました）`);
+    const j = await r.json(); out.push(...(Array.isArray(j) ? j : []));
+    if (page >= Number(r.headers.get("x-wp-totalpages") || 1)) break;
+  }
+  return out;
+}
+async function loadSpace(site) {
+  const [pages, hots] = await Promise.all([wpAll(site, "/wp/v2/pages?_fields=id,slug,title,acf,menu_order"), wpAll(site, "/wp/v2/hotspot?_fields=id,title,content,acf,modified")]);
+  const txt = (v) => String(v || "").replace(/<[^>]+>/g, "").replace(/&#8211;/g, "–").replace(/&amp;/g, "&");
+  const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360).map((p) => ({
+    id: p.id, slug: p.slug, title: txt(p.title?.rendered || p.slug), sceneId: p.acf["scene-id"] || p.slug,
+    image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0 }));
+  const hotspots = hots.map((h) => ({ id: h.id, title: txt(h.title?.rendered), html: String(h.content?.rendered || ""), acf: h.acf || {}, modified: h.modified }));
+  return { site, scenes, hotspots };
 }
 const hotsOf = (sceneId) => (st.data?.hotspots || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(sceneId));
 

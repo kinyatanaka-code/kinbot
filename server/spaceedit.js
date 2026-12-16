@@ -11,6 +11,8 @@
 // 360°の写真は、ブラウザの 3D 表示（WebGL）で別のサイトの画像を使うと読めないことがあるため、kinbot を通して渡す（/api/space/img）。
 
 const SITE_RE = /^https:\/\/[a-z0-9-]+\.aticoti\.com$/i;
+// 空間のサーバーは、ふつうのブラウザでない呼び出しを断ることがあるので、ブラウザと同じ名乗りで呼ぶ
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 kinbot-space-editor";
 const TAG_RE = /<(a-[a-z-]+)\b([^>]*)>/gi;   // 本文の中の A-Frame の部品（開きタグ）
 
 export function siteOrigin(u) {
@@ -21,7 +23,7 @@ function wpAuth() {
   return u && p ? "Basic " + Buffer.from(`${u}:${p.replace(/\s+/g, "")}`).toString("base64") : "";
 }
 async function wpGet(site, path, auth) {
-  const r = await fetch(`${site}/wp-json${path}`, { headers: { accept: "application/json", ...(auth ? { authorization: auth } : {}) }, signal: AbortSignal.timeout(20000) });
+  const r = await fetch(`${site}/wp-json${path}`, { headers: { accept: "application/json", "user-agent": UA, ...(auth ? { authorization: auth } : {}) }, signal: AbortSignal.timeout(20000) });
   const j = await r.json().catch(() => null);
   if (!r.ok) { const e = new Error((j && j.message) || `WordPress が ${r.status} を返しました`); e.status = r.status; throw e; }
   return { j, total: Number(r.headers.get("x-wp-totalpages") || 1) };
@@ -119,7 +121,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       await spaceBackupAdd(site, id, cur.title?.raw || "", raw, cur.acf || null, req.user);
       const next = patchContent(raw, edits);
       if (next === raw) return res.json({ ok: true, same: true });
-      const r = await fetch(`${site}/wp-json/wp/v2/hotspot/${id}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ content: next }), signal: AbortSignal.timeout(20000) });
+      const r = await fetch(`${site}/wp-json/wp/v2/hotspot/${id}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "user-agent": UA }, body: JSON.stringify({ content: next }), signal: AbortSignal.timeout(20000) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return res.status(502).json({ error: `WordPress に保存できませんでした：${j.message || r.status}` });
       cache.delete(site);
@@ -143,7 +145,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
       const { j: cur } = await wpGet(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf`, auth);
       await spaceBackupAdd(b.site, b.post_id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);   // 戻す前の中身も控える
-      const r = await fetch(`${b.site}/wp-json/wp/v2/hotspot/${b.post_id}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ content: b.content }), signal: AbortSignal.timeout(20000) });
+      const r = await fetch(`${b.site}/wp-json/wp/v2/hotspot/${b.post_id}`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "user-agent": UA }, body: JSON.stringify({ content: b.content }), signal: AbortSignal.timeout(20000) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); return res.status(502).json({ error: `戻せませんでした：${j.message || r.status}` }); }
       cache.delete(b.site);
       res.json({ ok: true });
