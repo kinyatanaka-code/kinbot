@@ -300,7 +300,7 @@ export function noneMatch(c, idx, coKey) {
   }
   return { how: "見つからない", k: "" };
 }
-export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 400, cap = 1000 } = {}) {
+export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 400, cap = 1000, tsv = false, onlyQ = false } = {}) {
   const { companyKeyOf } = await import("./mcmodel_company.js");
   const day = jstDay(), dayStart = `${day}T00:00:00+09:00`;
   const leads = (await P().query(`SELECT c.id, c.assigned_to AS u, c.company, c.phone, c.sf_lead_id, c.src_key, c.next_at, c.next_why, c.last_at, c.last_outcome, c.attempts, c.created_at, c.today_day,
@@ -356,5 +356,15 @@ export async function noneAudit({ rows: wantRows = false, offset = 0, limit = 40
       a: { n: out.filter((x) => !x.protect.length).length, inQueue: out.filter((x) => !x.protect.length && x.inQ).length, note: "持ちから外して未割り振りへ（守る印のある会社は入れない）。控え（元の担当）を残して戻せる形" },
       b: { n: out.length, note: "そのまま残す（「かける」では関所で止まり続ける。出るのは約束の日の会社だけ。コネクト情報・ナーチャリングの例外は行が無いので効かない）" },
       c: { matched: out.filter((x) => x.mk).length, pass: out.filter((x) => x.mGate === "通る").length, passNoOther: out.filter((x) => x.mGate === "通る" && !x.mLead).length, note: "いまの主のリストの行（1行に決まる）へ src_key をつなぎ直す。pass＝つなぎ直すと関所を通る" } } };
+  //   tsv（2026-12-16）：1件ずつの一覧を短い形で返す（道具の返事が大きくなりすぎないように、くり返す文字は番号にして dict で引く）。
+  //   列＝id・人・会社名・選択肢・なぜ行が無いか・リードソース・最後にかけた日・守る印（A=アポ C=コネクト情報 P=約束の日 N=追いかけ/ナーチャリング Q=いま「かける」に出うる）・約束の日時・つなぎ方・つないだら関所・落ちた条件・つなぐ行のいまの担当
+  if (tsv) {
+    const dict = {}; const code = (f, v) => { const a = dict[f] || (dict[f] = []); let i = a.indexOf(v); if (i < 0) { a.push(v); i = a.length - 1; } return i; };
+    const rs = (onlyQ ? out.filter((x) => x.inQ) : out).sort((a, b) => a.u.localeCompare(b.u) || a.opt.localeCompare(b.opt) || a.co.localeCompare(b.co, "ja"));
+    const o0 = Number(offset) || 0, part = rs.slice(o0, o0 + Math.min(Number(limit) || 700, 1500));
+    const lines = part.map((x) => [x.id, code("u", x.u), String(x.co).replace(/[\t\n]/g, " "), code("opt", x.opt), code("why", x.why), code("src", x.src), x.last,
+      `${x.apo ? "A" : ""}${x.cx ? "C" : ""}${x.promise ? "P" : ""}${x.nur ? "N" : ""}${x.inQ ? "Q" : ""}`, x.promise ? x.nextAt : "", code("match", x.match), code("mGate", x.mGate), code("drop", x.mDrop), code("owner", x.mOwner)].join("\t"));
+    return { total: rs.length, offset: o0, n: part.length, dict, tsv: lines.join("\n") };
+  }
   return { day, sum, ...(wantRows ? { rows: out.slice(Number(offset) || 0, (Number(offset) || 0) + Math.min(Number(limit) || 400, cap)), total: out.length } : {}), note: "読むだけ。何も動かしていません" };
 }

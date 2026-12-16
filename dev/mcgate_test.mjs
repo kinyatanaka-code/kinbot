@@ -241,6 +241,10 @@ else {
     assert.equal(a.opt, "(c)通るが別のリードが既にある", "同じ行にはもう別のリードがある");
     assert.deepEqual(b.protect, ["約束の日"]); assert.equal(b.opt, "守る（(a)に入れない）"); assert.equal(b.match, "見つからない");
     assert.equal(r.sum.options.a.n, 1); assert.equal(r.sum.inQueue, 2);
+    const tv = await noneAudit({ tsv: true, onlyQ: true });
+    assert.equal(tv.total, 2); const ln = tv.tsv.split("\n").map((l) => l.split("\t"));
+    assert.equal(ln.length, 2); assert.equal(ln[0].length, 13);
+    assert.ok(ln.some((c) => c[2] === "どこにも無い会社" && /P/.test(c[7]) && tv.dict.opt[Number(c[3])] === "守る（(a)に入れない）"));
     assert.equal((await P.query(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE assign_name IS NOT NULL`)).rows[0].n, before, "調べで担当が変わった");
   });
   await t("④ MC_GATE_OFF=1 なら前の動き（判定前の行も渡す）", async () => {

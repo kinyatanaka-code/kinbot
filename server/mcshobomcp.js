@@ -98,6 +98,8 @@ export const SHOBO_TOOLS = [
       expect: { type: "number", description: "gate を確定するときの下見の件数（n）" },
       gateNone: { type: "boolean", description: "「かける」の関所で止まる古いリード（none＝リスト管理のいまの取り込みに行が無い）の調べ（読むだけ）。なぜ行が無いか・人ごと・リードソース・最後に触った日・守る印・いまの行につなぎ直せるか・選択肢ごとの件数" },
       noneRows: { type: "boolean", description: "gateNone と一緒に。1件ずつの一覧も返す（offset・limit で分けて読む）" },
+      noneTsv: { type: "boolean", description: "gateNone と一緒に。一覧を短い形（タブ区切り・くり返す文字は dict の番号）で返す。offset・limit（最大1500）で分けて読む" },
+      noneOnlyQ: { type: "boolean", description: "noneTsv と一緒に。いま「かける」に出うるリードだけ" },
       offset: { type: "number", description: "noneRows の読み始め" }, limit: { type: "number", description: "noneRows の件数（最大1000）" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
     inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
@@ -290,7 +292,7 @@ export async function shoboMcpCall(name, args, req) {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
     if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
     if (a.gateUndo) return safe(await gateUndo({ confirm: a.confirm === true, since: a.undoSince || null, until: a.undoUntil || null, keep: a.undoKeep === true, expect: a.expect }));
-    if (a.gateNone) return safe(await noneAudit({ rows: a.noneRows === true, offset: a.offset, limit: a.limit }));
+    if (a.gateNone) return safe(await noneAudit({ rows: a.noneRows === true, offset: a.offset, limit: a.limit, tsv: a.noneTsv === true, onlyQ: a.noneOnlyQ === true }));
     if (a.gate) return safe(await gateSweep({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || ""), hard: a.gateHard === true, anytime: a.gateAnytime === true }));
     if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
       return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }
