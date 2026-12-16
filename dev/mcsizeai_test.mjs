@@ -544,6 +544,26 @@ await t("C10 検索を止めている間（本番の MCCALL_SIZE_AI_SEARCH=1 の
     assert.equal((await AI.sizeAiStats()).search.held, "");
   } finally { N._test.setNow(null); AI._test.deps(null); process.env.MCCALL_SIZE = "0"; delete process.env.MCCALL_SIZE_AI_SEARCH_RESUME; }
 });
+await t("C11 マイナビの問合せ先のメールのドメインを公式サイトにし、検索で見つけた別のドメインのサイト（同じ名前の別の会社）は使わない（2026-12-15）", async () => {
+  await lead(L1, "mu1", "株式会社ミュー");
+  await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  const ck = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE company = '株式会社ミュー'`)).rows[0].k;
+  await q(`INSERT INTO mc_mynavi (ckey, company, data, at) VALUES ($1, '株式会社ミュー', $2, now()) ON CONFLICT (ckey) DO UPDATE SET data = $2`,
+    [ck, { status: "listed", url: "https://job.mynavi.jp/27/pc/search/corp1/outline.html", mail: "saiyo@mu.example.jp", mailDomains: ["mu.example.jp"] }]);
+  const p = (await AI.pickAi(50)).filter((x) => x.company === "株式会社ミュー");
+  assert.equal(p.length, 1); assert.equal(p[0].site, "https://mu.example.jp/", JSON.stringify({ p: p[0], mn: (await q(`SELECT * FROM mc_mynavi WHERE ckey=$1`, [ck])).rows })); assert.equal(p[0].siteBy, "マイナビの問合せ先のメールのドメイン");
+  //   マイナビのドメインのサイトが読めず、Google 検索が同じ名前の別の会社のサイトを返したとき：使わない
+  SEARCH["株式会社ミュー"] = { text: "https://mu-kensetsu.example.jp/", hosts: ["mu-kensetsu.example.jp"] };
+  PAGES["https://mu-kensetsu.example.jp/"] = html("株式会社ミュー", "<p>株式会社ミュー</p>", [["/company/", "会社概要"]]);
+  PAGES["https://mu-kensetsu.example.jp/company/"] = html("会社概要", "<p>従業員数 999名</p>");
+  const before = gets.length;
+  const r = await AI.aiSizeOne({ ...p[0], site: "", siteBy: "" }, { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(r.ai.search.site, "https://mu-kensetsu.example.jp/"); assert.match(r.ai.why.emp, /マイナビの問合せ先のメールと違う/);
+  assert.equal(r.emp || null, null); assert.equal(gets.length, before, "別の会社のサイトは読まない");
+  //   持ち越した検索の結果も、ドメインが違えば使わない
+  const r2 = await AI.aiSizeOne({ ...p[0], site: "", siteBy: "", search: r.ai.search }, { get, ask, search, resolve, searchBudget: () => "" });
+  assert.equal(r2.emp || null, null);
+});
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);
 await pool.end().catch(() => {});

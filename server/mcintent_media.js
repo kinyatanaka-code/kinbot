@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { extractAnchors } from "./mcintent_html.js";
 import { hitFromFinding, findShortfallVoice } from "./mcintent_detect.js";
 import { politeGet } from "./mcintent_fetch.js";
+import { mailsIn } from "./mcmnid.js";   // 問合せ先のメール（同じ名前の別の会社を見分ける印。2026-12-15）
 
 // ICP の「年6名以上」ライン（ASUMO lib/icp の ICP.HIRE_MIN の既定値。卒年面の募集人数の増加の強さを決める）
 const HIRE_MIN = 6;
@@ -772,6 +773,14 @@ export function extractMediaRecruit(html, ref, baseUrl = "") {
         briefing: pick(lvs, "会社説明会") || pick(lvs, "採用情報提供方法の特徴"),
         entryRoute: classifyEntryRoute([...hosts], bodyText),
         quotes: lvs.filter((x) => QUOTE_LABELS.includes(x.label)),
+        // 媒体に載っている社名（h1。末尾の「NEW」の札や【】の飾りは外す。mcmediaads.js の一覧と同じ読み方）。60字まで
+        corpName: (/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/i.exec(html)?.[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s*NEW\s*$/i, "").replace(/[【\[].*?[】\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 60),
+        // 問合せ先のメール（マイナビは採用データの面にだけ載る）。社名と組にして、同じ名前の別の会社と見分ける（server/mcmnid.js）。
+        //   ページのほかの所（媒体の窓口など）を拾わないよう、問合せ先・連絡先の欄と mailto のリンクだけを見る
+        contactMails: mailsIn([...lvs.filter((x) => /問合せ|問い合わせ|問合わせ|連絡先/.test(x.label)).map((x) => x.value),
+            ...extractAnchors(html).map((x) => String(x.href || "")).filter((h) => /^mailto:/i.test(h)),
+            //   欄が長すぎて表として読めなかったとき（住所・電話・担当が並ぶ）のための受け皿：「問合せ先」の後ろ600字
+            ...[...bodyText.matchAll(/(?:問合せ先|問い合わせ先|問合わせ先)([\s\S]{0,600})/g)].slice(0, 3).map((m) => m[1])].join(" ")),
     };
 }
 /**
@@ -1634,6 +1643,8 @@ function mergeMedia(a, b) {
         contactChannels: [...new Set([...a.contactChannels, ...b.contactChannels])],
         entryRoute: b.entryRoute.opsScore > a.entryRoute.opsScore ? b.entryRoute : a.entryRoute,
         quotes: [...a.quotes, ...b.quotes.filter((q) => !a.quotes.some((x) => x.label === q.label))],
+        contactMails: [...new Set([...(a.contactMails || []), ...(b.contactMails || [])])].slice(0, 5),
+        corpName: a.corpName || b.corpName || "",
     };
 }
 // マイナビは Crawl-delay 120秒。これより長いサイトは読まない（待ち時間がほかの会社を止めるため）

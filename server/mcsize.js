@@ -26,6 +26,7 @@ import { searchOn, freeSearchStats, gbizFor, pickOfficial } from "./mcresearch.j
 import { politeGet } from "./mcintent_fetch.js";
 import { readHiresFree, saveFree, ensureFree, hiresFreeStats, FREE_DAYS } from "./mchires.js";   // 採用人数を検索なしで読む道（新卒媒体のページ・公式サイトの採用ページ）
 import { ckeyOf } from "./mcseg.js";
+import { mailsIn, mnJudge, leadDomains, saveMnMail } from "./mcmnid.js";   // マイナビの社名＋問合せ先のメールで同じ名前の別の会社を見分ける（2026-12-15）
 import { rowOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { empNum, empParse, empNormSql, empBandSql, EMP_MAX } from "./mcmodel_band.js";   // 従業員数の数の読み方（切り口と同じ決まり）
 
@@ -149,12 +150,19 @@ async function empFromSite(site, name) {
 const MYNAVI_RE = /job\.mynavi\.jp\/(\d\d)\/pc\/(?:search\/corp(\d+)|corpinfo\/[^?]*\?corpId=(\d+))/;
 export function mynaviCorp(url) { const m = String(url || "").match(MYNAVI_RE); return m ? { year: m[1], id: m[2] || m[3] } : null; }
 //   マイナビは robots.txt で Crawl-delay 120秒なので、1ページ読むのに最大2分待つ（夜の別の列 mynaviLane で1社ずつ読む）
-export async function readMynavi(corpId, name) {
+//   domains＝そのリードの会社のメール・Web のドメインを返す関数（ページにメールがあったときだけ呼ぶ）。
+//   メールのドメインが違えば同じ名前の別の会社なので読まない（{ other } を返す。2026-12-15 福井さん・server/mcmnid.js）
+export async function readMynavi(corpId, name, { domains = null } = {}) {
   const k = nameKey(name);
   for (const y of ["27", "28"]) {
     const url = `https://job.mynavi.jp/${y}/pc/search/corp${corpId}/outline.html`;
     const pg = await getText(url, { slow: true });
     if (!pg.text || !nameKey(pg.text.slice(0, 6000)).includes(k)) continue;
+    const mails = mailsIn((pg.text.match(/(?:問合せ先|問い合わせ先|問合わせ先|連絡先)[\s\S]{0,600}/g) || []).join(" "));
+    if (mails.length && domains) {
+      const j = mnJudge({ mails }, { name, domains: await domains().catch(() => []) });
+      if (j.v === "other") return { other: j.why, url, mails, judge: j };
+    }
     const emp = (() => { const m = nk(near(pg.text, /従業員/)).match(/従業員\s*([0-9][0-9,]{0,8})\s*名/); return m ? toInt(m[1]) : null; })() || empFromText(pg.text);
     const planned = plannedFromText(pg.text);
     const hired = hiredFromMynavi(pg.text);
@@ -639,7 +647,9 @@ async function mynaviLane() {
       const r = (await P().query(`SELECT ckey, company, mynavi_id FROM mc_size WHERE mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)
         ${day ? "AND pri = 0" : ""} ORDER BY pri NULLS LAST, at LIMIT 1`)).rows[0];
       if (!r) return;
-      const m = await readMynavi(r.mynavi_id, r.company).catch(() => null);
+      let m = await readMynavi(r.mynavi_id, r.company, { domains: () => leadDomains(r.ckey) }).catch(() => null);
+      //   同じ名前の別の会社のページだった → 数は入れず、マイナビの調べも「見つからない」にする（読んだ時刻は入れて、読み直し続けない）
+      if (m && m.other) { await saveMnMail(r.ckey, { mails: m.mails, judge: m.judge, url: m.url }).catch(() => {}); m = null; }
       await saveMynavi(r.ckey, m);
       (day ? _day : _night).mynavi++; _mLast = { company: r.company, at: new Date().toISOString(), found: !!m };
     }

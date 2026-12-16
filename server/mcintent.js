@@ -31,6 +31,7 @@ import { inNight, nightSince, nightKey, regNightJob } from "./mcnight.js";   // 
 import { empNum } from "./mcmodel_band.js";   // 従業員数の数の読み方（「2020年設立・従業員50名」の 2020 を使わない）
 import { ckeyOf } from "./mcseg.js";
 import { fetchRecruitSnapshot, politeStats } from "./mcintent_fetch.js";
+import { mnJudge, leadDomains, saveMnMail } from "./mcmnid.js";   // マイナビの社名＋問合せ先のメールで同じ名前の別の会社を見分ける（2026-12-15）
 import { fetchMediaSnapshot, evidenceFromMedia, outlineFactsOf, mediaIntent, parseMediaState, mediaFingerprint, parseMediaUrl } from "./mcintent_media.js";
 import { diffRecruit, extractFingerprint, hasV2Fields, SIGNAL_DEFS, atsRenewalSignal, hrThinSignal, applyPreemptive } from "./mcintent_detect.js";
 import { summarizeIntent, TRIGGERS } from "./mcintent_triggers.js";
@@ -153,6 +154,21 @@ export async function observeMedia({ ckey, name = "", mediaUrl, industry = "" },
       ON CONFLICT (ckey) DO UPDATE SET checked_at=$4, fail_count=mc_intent_media.fail_count+1, last_error=$5, url=$3, name=COALESCE(NULLIF($2,''), mc_intent_media.name)`,
       [ckey, name, mediaUrl, at, String(err).slice(0, 200)]);
     return { ok: false, signals: 0, reason: err };
+  }
+  //   マイナビの問合せ先のメールで、同じ名前の別の会社でないかを確かめる（2026-12-15 福井さん。server/mcmnid.js）。
+  //   別の会社なら、その面の数（従業員数・募集人数など）を残さず、マイナビの調べも「見つからない」にする
+  if (got.kind === "マイナビ" && (got.media.contactMails || []).length) {
+    const mails = got.media.contactMails;
+    const judge = mnJudge({ name: got.media.corpName || "", mails }, { name, domains: await leadDomains(ckey) });
+    await saveMnMail(ckey, { mails, judge, url: got.url || mediaUrl });
+    if (judge.v === "other") {
+      //   前に読めた控え（state）は消さず、印（fp）だけ外す（読む側はみな fp が空の行を使わない）
+      const err = `同じ名前の別の会社でした（${judge.why}）`.slice(0, 200);
+      await P().query(`INSERT INTO mc_intent_media (ckey, name, url, fp, state, checked_at, fail_count, last_error) VALUES ($1,$2,$3,'','{}'::jsonb,$4,1,$5)
+        ON CONFLICT (ckey) DO UPDATE SET checked_at=$4, fail_count=mc_intent_media.fail_count+1, last_error=$5, url=$3, fp='', name=COALESCE(NULLIF($2,''), mc_intent_media.name)`,
+        [ckey, name, mediaUrl, at, err]);
+      return { ok: false, signals: 0, reason: err, other: true };
+    }
   }
   const evidence = evidenceFromMedia(got.media, { url: got.url, industry: industry || null, outline: outlineFactsOf(got.outline) });
   const r = mediaIntent({ evidence, prev: parseMediaState(cur && cur.state), now: new Date(at), observedAt: at, url: got.url });

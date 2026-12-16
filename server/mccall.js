@@ -690,8 +690,16 @@ const _mnQueue = new Map(); let _mnRunning = 0;
 const _mnHot = new Map(); const MN_HOLD_MAX = 20000;
 async function mynaviCheck(ckey, company) {
   try {
-    const d = await lookupMynaviFree(company);
+    //   リードの会社のメール・Web は、マイナビのページにメールがあったときだけ読む（同じ名前の別の会社を見分ける。server/mcmnid.js）
+    let d = await lookupMynaviFree(company, { domains: () => import("./mcmnid.js").then((m) => m.leadDomains(ckey)) });
     if (d.status === "error") throw new Error(d.error || "Web 検索が使えませんでした");
+    //   調べ直し（30日ごと）で、前に読んだ問合せ先のメールを消さない。前に「同じ名前の別の会社」と分かったページがまた見つかったら、掲載ありにしない
+    //   （会社概要の面にはメールが無いことが多く、ここだけでは見分けられないため）
+    const prev = (await P().query(`SELECT data FROM mc_mynavi WHERE ckey=$1`, [ckey]).catch(() => ({ rows: [] }))).rows[0];
+    const pd = (prev && prev.data) || {};
+    const corpOf = (u) => (String(u || "").match(/corp(?:Id=)?(\d+)/) || [])[1] || "";
+    if (d.status === "listed" && pd.other && corpOf(pd.otherUrl) && corpOf(pd.otherUrl) === corpOf(d.url)) d = { ...pd, checkedAt: new Date().toISOString() };
+    else if (d.status === "listed" && !d.mail && pd.mail && corpOf(pd.url) === corpOf(d.url)) d = { ...d, mail: pd.mail, mailDomains: pd.mailDomains, mailMatch: pd.mailMatch };
     await P().query(`INSERT INTO mc_mynavi (ckey, company, data, at) VALUES ($1,$2,$3,now()) ON CONFLICT (ckey) DO UPDATE SET company=$2, data=$3, at=now()`, [ckey, company, d]);
   } catch (e) {
     console.error("[mccall] マイナビを調べられませんでした", company, e.message);

@@ -29,6 +29,7 @@ import { inNight, nightSince, regNightJob, onNightTick } from "./mcnight.js";
 import { politeGet, pickDeepLink } from "./mcintent_fetch.js";
 import { ensureSize, applySize, empFromText, plannedFromText, nameKey } from "./mcsize.js";
 import { empParse, empNorm } from "./mcmodel_band.js";
+import { siteFitsMn, mnSite } from "./mcmnid.js";   // マイナビの問合せ先のメールのドメイン（同じ名前の別の会社のサイトを使わない。2026-12-15）
 
 const P = () => dbPool();
 const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) && v !== "" && v != null ? Math.max(lo, Math.min(hi, n)) : d; };
@@ -336,7 +337,10 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
   const whyAll = (w) => Object.fromEntries(Object.keys(need).filter((k) => need[k]).map((k) => [k, w]));
   let site = t.site || "", siteBy = t.siteBy || "", noSite = NOSITE, sr = t.search || null;   // sr＝前に探した結果（持ち越す。2度は探さない・額の数えから消さない）
   let cand = "";   // 検索の答えの URL のうち、根拠に出ていなかったもの（ページの社名で確かめてから使う）
-  if (!site && sr && sr.site) { site = sr.site; siteBy = sr.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
+  //   マイナビの問合せ先のメールのドメインと合うか（分からなければ合う）。合わない検索の結果は、同じ名前の別の会社のサイトかもしれないので使わない（2026-12-15）
+  const mnFit = (u) => siteFitsMn(u, t.mnDomains || []);
+  const MN_OTHER = "Google 検索で見つけたサイトのドメインがマイナビの問合せ先のメールと違う（同じ名前の別の会社かもしれない）";
+  if (!site && sr && sr.site && mnFit(sr.site)) { site = sr.site; siteBy = sr.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
   const wantSite = need.emp || (need.hires && !t.recruitUrl);
   //   2度は探さない。答えの URL が根拠に無かっただけの会社は、残してある答え（もう払った分）からその URL を取り出す（検索し直さないので、お金はかからない）。
   //   取り出したかどうかは sr.cand（空の文＝取り出せなかった）に、確かめたかどうかは sr.candOk に残す。公式サイトがほかから分かった会社にも印は付ける
@@ -345,10 +349,12 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
     let c = ""; try { c = siteFromAnswer(sr.answer, [], keys || (await siteKeys())).cand || ""; } catch {}
     sr = { ...sr, cand: c };
   }
+  //   候補がマイナビのドメインと合わなければ、確かめた（使えない）印を付ける（付けないと選び直し続ける）
+  if (sr && !sr.site && sr.cand && sr.candOk == null && !mnFit(sr.cand)) { sr = { ...sr, candOk: false }; noSite = MN_OTHER; }
   //   まだ確かめていない候補を公式サイトとして読む（検索のあと AI の読みが止まって保存し直した会社もここに来る）
   if (!site && sr && !sr.site && ungrounded && sr.cand && sr.candOk == null && wantSite) { cand = sr.cand; site = cand; siteBy = UNGROUNDED_BY; }
   if (!site && wantSite) {
-    if (sr) noSite = NOSITE_NF;
+    if (sr) noSite = (sr.site && !mnFit(sr.site)) || noSite === MN_OTHER ? MN_OTHER : NOSITE_NF;
     else {
       const sb = await searchBudget();
       if (sb && sb.stop) return { skip: true, stop: sb.stop };
@@ -368,8 +374,10 @@ export async function aiSizeOne(t, { get = politeGet, ask = askGemini, budget = 
         sr = { at, site: f.site, why: f.why, yen: Math.round(f.yen * 1000) / 1000, q: f.queries, hosts: f.hosts, chunks: f.chunks, model: f.model, answer: f.answer, ...(ungrounded && !f.site && f.cand ? { cand: f.cand } : {}) };
         //   探した結果はすぐ残す（このあと AI の読みが上限・鍵・失敗で止まっても、額が数えに残り、次に選んだときも探し直さない）
         await onSearch(sr);
-        if (f.site) { site = f.site; siteBy = "Gemini の Google 検索"; }
-        else if (sr.cand) { cand = sr.cand; site = cand; siteBy = UNGROUNDED_BY; }
+        if (f.site && mnFit(f.site)) { site = f.site; siteBy = "Gemini の Google 検索"; }
+        else if (f.site) noSite = MN_OTHER;
+        else if (sr.cand && mnFit(sr.cand)) { cand = sr.cand; site = cand; siteBy = UNGROUNDED_BY; }
+        else if (sr.cand) { sr.candOk = false; noSite = MN_OTHER; }
         else noSite = NOSITE_NF;
       }
     }
@@ -483,6 +491,7 @@ export async function pickAi(n = 300) {
     const r = await cl.query(`SELECT * FROM (SELECT DISTINCT ON (k) * FROM (
         SELECT c.seg->>'ckey' AS k, c.company, c.info, ${urlish("c.data")} AS data, NULLIF(c.seg->>'pref','') AS pref, c.apo_p AS ap,
           (SELECT s4.ai->'search' FROM mc_size s4 WHERE s4.ckey = c.seg->>'ckey') AS search,
+          (SELECT m.data->'mailDomains' FROM mc_mynavi m WHERE m.ckey = c.seg->>'ckey' AND m.data->>'status' = 'listed') AS mn_doms,
           CASE WHEN c.src = 'bales' THEN (SELECT ${urlish("b.data")} FROM mochica_bales_rows b WHERE ${rowOfLead("c", "b")} LIMIT 1) END AS bdata, c.research->>'site' AS rsite, c.research->'sources' AS sources, ${wsite} AS wsite, ${rurl} AS rurl,
           ((${C.get("emp")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s2 WHERE s2.ckey = c.seg->>'ckey' AND s2.emp IS NOT NULL)) AS need_emp,
           ((${C.get("hires")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s3 WHERE s3.ckey = c.seg->>'ckey' AND s3.hires IS NOT NULL)) AS need_hires,
@@ -497,14 +506,20 @@ export async function pickAi(n = 300) {
     const { webKey } = await import("./mccall.js");
     const apo = (x) => (x.ap == null ? -1 : Number(x.ap));
     return r.rows.sort((a, b) => a.pri - b.pri || apo(b) - apo(a) || a.id - b.id).slice(0, n).map((x) => {
-      const sources = [...(Array.isArray(x.sources) ? x.sources : []), x.wsite].filter(Boolean);
-      let site = siteOfLead({ info: x.info || {}, rsite: x.rsite, data: x.data || {}, sources }), siteBy = site ? "元の行・企業調査" : "";
+      //   マイナビの問合せ先のメールのドメイン（分かっている会社だけ）。企業調査・Web 調べ・Google 検索が見つけたサイト（検索で見つけたもの）は、
+      //   このドメインと違えば同じ名前の別の会社のサイトかもしれないので使わない。リードの元の行の Web・メールは、そのリード自身の手がかりなのでそのまま使う
+      const mnd = Array.isArray(x.mn_doms) ? x.mn_doms : [];
+      const fit = (u) => siteFitsMn(u, mnd);
+      const sources = [...(Array.isArray(x.sources) ? x.sources : []), x.wsite].filter((u) => u && fit(u));
+      let site = siteOfLead({ info: x.info || {}, rsite: fit(x.rsite) ? x.rsite : "", data: x.data || {}, sources }), siteBy = site ? "元の行・企業調査" : "";
       if (!site && x.bdata) { site = siteOfLead({ info: {}, data: x.bdata }); siteBy = site ? "Bales の行" : ""; }
       if (!site) { site = mailSite([x.info && x.info.email, ...Object.values(x.data || {}), ...Object.values(x.bdata || {})], webKey); siteBy = site ? "会社のメールのドメイン" : ""; }
+      //   マイナビの問合せ先のメールのドメイン（Google 検索で探す前に。探す額もかからない）
+      if (!site && mnSite(mnd)) { site = mnSite(mnd); siteBy = "マイナビの問合せ先のメールのドメイン"; }
       //   前に Google 検索で見つけた公式サイト（探すのは1社に1回だけ）
       const search = x.search && typeof x.search === "object" ? x.search : null;
-      if (!site && search && search.site) { site = search.site; siteBy = search.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
-      return { ckey: x.k, company: x.company, pref: x.pref || "", pri: x.pri, apo: x.ap == null ? null : Number(x.ap), needEmp: !!x.need_emp, needHires: !!x.need_hires, recruitUrl: x.rurl || "", site, siteBy, search };
+      if (!site && search && search.site && fit(search.site)) { site = search.site; siteBy = search.ungrounded ? UNGROUNDED_BY : "Gemini の Google 検索"; }
+      return { mnDomains: mnd, ckey: x.k, company: x.company, pref: x.pref || "", pri: x.pri, apo: x.ap == null ? null : Number(x.ap), needEmp: !!x.need_emp, needHires: !!x.need_hires, recruitUrl: x.rurl || "", site, siteBy, search };
     });
   } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
 }

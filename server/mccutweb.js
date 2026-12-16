@@ -452,7 +452,7 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
       GROUP BY 1)
     SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn,
       -- 従業員数は、前の Web 調べ・マイナビの企業ページ（ASUMO の移植＝mc_intent_media）で分かっていれば、もう調べない
-      (COALESCE(w.data->>'employees','') <> '' OR EXISTS (SELECT 1 FROM mc_intent_media im WHERE im.ckey = g.k AND (im.state->'evidence'->'会社データ'->>'従業員数') IS NOT NULL)) AS emp_known
+      (COALESCE(w.data->>'employees','') <> '' OR EXISTS (SELECT 1 FROM mc_intent_media im WHERE im.ckey = g.k AND COALESCE(im.fp,'') <> '' AND (im.state->'evidence'->'会社データ'->>'従業員数') IS NOT NULL)) AS emp_known
     FROM g LEFT JOIN mc_cut_web w ON w.ckey = g.k
     WHERE ${ckey ? "true" : "(w.ckey IS NULL OR w.next_at IS NULL OR w.next_at <= now() OR COALESCE((w.data->>'v')::int,0) < " + WEB_V + ")"}
     ORDER BY g.open DESC, g.today DESC, g.held DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
