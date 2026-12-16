@@ -218,13 +218,13 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (!site || !id || !edits.length) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
       const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       const raw = cur?.content?.raw; if (typeof raw !== "string") return res.status(500).json({ error: "ホットスポットの中身（本文）を読めませんでした" });
-      await spaceBackupAdd(site, id, cur.title?.raw || "", raw, cur.acf || null, req.user);
+      const bk = await spaceBackupAdd(site, id, cur.title?.raw || "", raw, cur.acf || null, req.user);
       const next = patchContent(raw, edits);
-      if (next === raw) return res.json({ ok: true, same: true });
+      if (next === raw) return res.json({ ok: true, same: true, backupId: bk?.id || null });
       await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content: next });
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} の位置を保存しました by ${req.user}`);
-      res.json({ ok: true });
+      res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -240,18 +240,18 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
       const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
-      await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
+      const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
       const body = {};
       if (typeof req.body?.title === "string" && req.body.title.trim()) body.title = req.body.title.trim().slice(0, 200);
       const acf = {}; for (const k of ACF_EDIT) if (req.body?.acf && Object.prototype.hasOwnProperty.call(req.body.acf, k)) acf[k] = String(req.body.acf[k] ?? "").slice(0, 2000);
       if (Object.keys(acf).length) body.acf = acf;
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
-      if (!Object.keys(body).length) return res.json({ ok: true, same: true });
+      if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
       await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} の中身を書きかえました（${Object.keys(body).join("・")}）by ${req.user}`);
-      res.json({ ok: true });
+      res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   // 複製して足す：同じ種類の形をそのまま写し、名前と ID を新しくする。置く場面は選べる（新しいホットスポットを、似たものから作る）
@@ -336,7 +336,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません" });
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
       const { j: cur } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`);
-      await spaceBackupAdd(b.site, b.post_id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);   // 戻す前の中身も控える
+      const bk = await spaceBackupAdd(b.site, b.post_id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);   // 戻す前の中身も控える（「やり直す」で使う）
       // 複製で作ったもの（控えが「（作った）」）を戻す＝ゴミ箱に入れる。それ以外は、名前・本文・書きかえた ACF を控えの形に戻す
       if (b.title === "（作った）" && !b.content) await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "DELETE", null);
       else {
@@ -344,7 +344,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content, ...(Object.keys(acf).length ? { acf } : {}) });
       }
       cache.delete(b.site);
-      res.json({ ok: true });
+      res.json({ ok: true, backupId: bk?.id || null, postId: b.post_id });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 }

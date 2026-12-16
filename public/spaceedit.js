@@ -84,7 +84,7 @@ async function openSite(site, fresh) {
     st.data = await loadSpace(site); st.assets = {};
     loadAssets(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
-    $("seScene").disabled = false; $("seReload").disabled = false;
+    $("seScene").disabled = false; $("seReload").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
     await openScene(sc[0].sceneId);
@@ -377,6 +377,7 @@ async function saveAll() {
   const ids = [...new Set([...st.fields.keys(), ...st.dirty.keys()])]; if (!ids.length) return;
   if (!confirm(`${ids.length}件のホットスポットを、お客様の空間に保存しますか？\n保存の前の形は kinbot に残るので、あとで戻せます。`)) return;
   $("seSave").disabled = true; let ok = 0;
+  const undo = new Map();   // ホットスポットごとに、この保存の前の控え（いちばん最初のもの）
   for (const id of ids) {
     try {
       say(`保存しています…（${ok + 1}/${ids.length}）`);
@@ -388,14 +389,47 @@ async function saveAll() {
           const up = await api("/api/space/media", { method: "POST", body: fd });
           body.acf["panel-img"] = up.url; body.imgFrom = h.acf?.["panel-img"] || ""; body.imgTo = up.url;
         }
-        await api(`/api/space/hotspot/${id}/fields`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        const r1 = await api(`/api/space/hotspot/${id}/fields`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (r1 && r1.backupId && !undo.has(id)) undo.set(id, r1.backupId);
       }
-      if (st.dirty.has(id)) await api(`/api/space/hotspot/${id}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, edits: editsFor(id) }) });
+      if (st.dirty.has(id)) { const r2 = await api(`/api/space/hotspot/${id}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, edits: editsFor(id) }) }); if (r2 && r2.backupId && !undo.has(id)) undo.set(id, r2.backupId); }
       ok++;
-    } catch (e) { say(`保存できませんでした：${e.message}`); updSave(); return; }
+    } catch (e) { say(`保存できませんでした：${e.message}`); setLast("undo", undo); updSave(); return; }
   }
-  say(`${ok}件を保存しました。お客様の空間にも出ています`);
+  setLast("undo", undo);
+  say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは「元に戻す」で保存の前に戻せます`);
   st.dirty.clear(); st.fields.clear(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
+}
+
+// ── 保存したあとでも「元に戻す」「やり直す」（2026-12-17 田中さん「編集して保存しても、元に戻すができるようにしたい」）
+//   保存の前に kinbot が控えた形に、まとめて戻す。戻す前の形も控えるので「やり直す」で保存した形に戻せる。
+//   ブラウザを閉じても、同じ空間を開けば直前の1回分は残る（それより前は、右の「この空間の最近の変更」から1件ずつ戻せる）
+const LAST_KEY = (site) => `seLast:${site}`;
+function setLast(kind, map) {
+  if (!map || !map.size) return;
+  st.last = { kind, site: st.site, at: Date.now(), items: [...map].map(([id, bid]) => ({ id, bid })) };
+  try { localStorage.setItem(LAST_KEY(st.site), JSON.stringify(st.last)); } catch {}
+  showLast();
+}
+function showLast() {
+  const b = $("seUndo"); if (!b) return;
+  if (!st.last || st.last.site !== st.site) { try { const v = JSON.parse(localStorage.getItem(LAST_KEY(st.site)) || "null"); st.last = v && v.site === st.site ? v : null; } catch { st.last = null; } }
+  const L = st.last; b.hidden = !(L && L.items && L.items.length && st.canSave);
+  if (!b.hidden) { b.textContent = L.kind === "undo" ? `元に戻す（${L.items.length}件）` : `やり直す（${L.items.length}件）`; b.title = L.kind === "undo" ? `${new Date(L.at).toLocaleString("ja-JP")} に保存したものを、保存の前の形に戻します` : "元に戻す前の形（保存した形）に、もう一度します"; }
+}
+async function undoLast() {
+  const L = st.last; if (!L || !L.items.length) return;
+  if (st.dirty.size || st.fields.size) { if (!confirm("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); }
+  const word = L.kind === "undo" ? "保存の前の形に戻し" : "元に戻す前の形（保存した形）にし";
+  if (!confirm(`${L.items.length}件のホットスポットを、${word}ますか？\nお客様の空間にも、すぐ出ます。`)) return;
+  const next = new Map(); let n = 0;
+  for (const it of L.items) {
+    try { say(`${L.kind === "undo" ? "元に戻しています" : "やり直しています"}…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.backupId) next.set(it.id, r.backupId); n++; }
+    catch (e) { say(`できませんでした：${e.message}`); break; }
+  }
+  if (next.size) setLast(L.kind === "undo" ? "redo" : "undo", next);
+  say(L.kind === "undo" ? `${n}件を保存の前の形に戻しました。もう一度同じにしたいときは「やり直す」` : `${n}件を保存した形に戻しました`);
+  const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
 document.addEventListener("click", async (e) => {
@@ -470,6 +504,7 @@ $("seSiteQ").addEventListener("blur", () => setTimeout(() => { pickClose(); sync
 $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));
+$("seUndo").addEventListener("click", undoLast);
 $("seSave").addEventListener("click", saveAll);
 const view = $("seView");
 view.addEventListener("mousedown", onDown, true); view.addEventListener("touchstart", onDown, { capture: true, passive: false });
