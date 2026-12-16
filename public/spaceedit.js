@@ -23,17 +23,27 @@ const say = (m) => { $("seSt").textContent = m || ""; };
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
 
 let _af = null;
-// 3D の描画（WebGL）を「高性能モード」で作れないパソコンがある（田中さんの Mac の Safari：A-Frame が高性能モードで作ろうとして断られ、3D が立ち上がらなかった・2026-12-17）。
-//   断られたときだけ、ふつうのモード → なめらか表示なし の順で作り直す。うまくいった作り方は window.__seGl に残す（止まったときの表示に出す）
+// 3D の描画（WebGL）がうまく作れないパソコンがある（田中さんの Mac の Safari・2026-12-17）。
+//   作れたように見えても中身が壊れていて（すぐ「失われた」状態になり、精度の問い合わせに null が返る）、A-Frame が立ち上がらなかった。
+//   そこで、本物の画面に作る前に、使い捨ての画面で「ちゃんと使えるか」を試し、だめなら作り方を変える（ふつうのモード → なめらか無し → 省電力）。
+//   WebGL2 がどれもだめなら null を返し、three.js に古い WebGL（1）で作り直してもらう。うまくいった作り方は window.__seGl に残す
 (() => {
   const orig = HTMLCanvasElement.prototype.getContext;
+  const healthy = (type, a) => {
+    try {
+      const t = document.createElement("canvas"); const g = orig.call(t, type, a);
+      const ok = !!(g && !(g.isContextLost && g.isContextLost()) && g.getShaderPrecisionFormat(g.VERTEX_SHADER, g.HIGH_FLOAT));
+      if (g) { const x = g.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); }
+      return ok;
+    } catch { return false; }
+  };
   HTMLCanvasElement.prototype.getContext = function (type, attrs) {
-    let c = orig.call(this, type, attrs);
-    if (c || !/webgl/i.test(String(type)) || !attrs || typeof attrs !== "object") { if (c && /webgl/i.test(String(type))) window.__seGl = window.__seGl || `${type}:そのまま`; return c; }
-    for (const [name, a] of [["ふつう", { ...attrs, powerPreference: "default" }], ["なめらか無し", { ...attrs, powerPreference: "default", antialias: false }], ["省電力", { ...attrs, powerPreference: "low-power", antialias: false }]]) {
-      c = orig.call(this, type, a); if (c) { window.__seGl = `${type}:${name}`; return c; }
+    if (!/webgl/i.test(String(type)) || !attrs || typeof attrs !== "object" || !attrs.powerPreference) return orig.call(this, type, attrs);
+    for (const [name, a] of [["そのまま", attrs], ["ふつう", { ...attrs, powerPreference: "default" }], ["なめらか無し", { ...attrs, powerPreference: "default", antialias: false }], ["省電力", { ...attrs, powerPreference: "low-power", antialias: false }]]) {
+      if (!healthy(type, a)) continue;
+      const c = orig.call(this, type, a); if (c && !(c.isContextLost && c.isContextLost())) { window.__seGl = `${type}:${name}`; return c; }
     }
-    window.__seGl = `${type}:作れない`;
+    window.__seGl = (window.__seGl ? window.__seGl + "→" : "") + `${type}:使えない`;
     return null;
   };
 })();
@@ -99,7 +109,7 @@ const hotsOf = (sceneId) => (st.data?.hotspots || []).filter((h) => String(h.acf
 //   前は場面ごとに 3D の画面を作り直していて、毎回の立ち上げ待ちがあり、作り直すたびに 3D の描画の枠（WebGL）がたまって Safari で止まる原因にもなった
 function glAvailable() {
   if (glAvailable.v !== undefined) return glAvailable.v;
-  try { const c = document.createElement("canvas"); const g = c.getContext("webgl2") || c.getContext("webgl"); glAvailable.v = !!g; if (g) { const x = g.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } } catch { glAvailable.v = false; }
+  try { const c = document.createElement("canvas"); const g = c.getContext("webgl2") || c.getContext("webgl"); glAvailable.v = !!g; } catch { glAvailable.v = false; }
   return glAvailable.v;
 }
 let _scnReady = null;
