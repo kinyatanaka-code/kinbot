@@ -292,7 +292,9 @@ export async function shoboMcpCall(name, args, req) {
     await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
     if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
     if (a.gateUndo) return safe(await gateUndo({ confirm: a.confirm === true, since: a.undoSince || null, until: a.undoUntil || null, keep: a.undoKeep === true, expect: a.expect }));
-    if (a.gateNone) return safe(await noneAudit({ rows: a.noneRows === true, offset: a.offset, limit: a.limit, tsv: a.noneTsv === true, onlyQ: a.noneOnlyQ === true }));
+    //   道具の引数の一覧が古いと、一覧に無い引数は文字（"true"・"700"）で届くので、文字でも受ける（2026-12-16）
+    const on = (v) => v === true || v === "true";
+    if (on(a.gateNone)) return safe(await noneAudit({ rows: on(a.noneRows), offset: Number(a.offset) || 0, limit: Number(a.limit) || undefined, tsv: on(a.noneTsv), onlyQ: on(a.noneOnlyQ) }));
     if (a.gate) return safe(await gateSweep({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || ""), hard: a.gateHard === true, anytime: a.gateAnytime === true }));
     if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
       return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }
