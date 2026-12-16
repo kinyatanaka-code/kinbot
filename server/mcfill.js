@@ -252,6 +252,9 @@ async function buildStats(key) {
       days: { emp: last && last.emp ? Math.ceil(left.emp / last.emp) : null, hires: last && last.hires ? Math.ceil(left.hires / last.hires) : null },
       note: "left＝この範囲で分かっていない（確認済みで無しも除く）件数・perNight＝最後に動いた夜の伸び（mc_size 全体。この範囲の外も入るので見込みは甘め）・days＝その伸びが続いたときの夜の数" };
   }
+  //   ICP の内・外・不明と、採用人数の検索なしの道・読んだページの使い回しの進み（2026-12-16。管理者の GET /api/mccall/size/stats と同じ数え。
+  //   コネクタからも読めるように。10分は前の数を使う）
+  v.sizeIcp = await import("./mcsize.js").then((m) => m.sizeStats()).then((s) => ({ at: s.at, rule: s.rule, all: s.all, assigned: s.assigned, rate: s.rate, hiresFree: s.hiresFree, reuse: s.reuse })).catch(() => null);
   //   マイナビの一覧の社名の分からない会社の進み（毎晩いくつ分かり、いくつ残っているか）と、残りのせいで「無し」を誤るおそれの見込み（2026-12-14）
   v.mynaviNames = await import("./mcmedia.js").then((m) => m.mynaviNameStats()).catch(() => null);
   if (v.mynaviNames && v.mynaviNames.unknown != null && v.mynaviNames.n > 0 && v.total.by.mynavi) v.mynaviNames.estWrong = Math.round((v.mynaviNames.unknown * v.total.by.mynavi[0]) / v.mynaviNames.n);

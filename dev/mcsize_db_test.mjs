@@ -221,6 +221,31 @@ await t("B12 検索なしの採用人数の道（2026-12-15）：新卒媒体・
   const st = await M.sizeStats({ fresh: true });
   assert.equal(st.hiresFree.tried, 1); assert.equal(st.hiresFree.few, 1); assert.equal(st.hiresFree.found, 0);
 });
+await t("B13 ほかの処理が読んだページの使い回し（2026-12-16）：掲載調べの控え・インテントの記録で埋め、足りたらマイナビを読まない", async () => {
+  const H = await import("../server/mchires.js");
+  //   掲載調べが開いたマイナビの会社概要から控える（通信なし）
+  const html = `<html><h1>株式会社オメガ</h1><table><tr><th>従業員</th><td>300名</td></tr></table> 過去3年間の新卒採用者数（男女別） 2026年 8 名 4 名 12 名 2025年 5 名 5 名 10 名</html>`;
+  assert.equal(await H.stashFromHtml("https://job.mynavi.jp/28/pc/search/corp777/outline.html", html, { corp: "777", src: "試験", facts: M.mynaviFacts }), true);
+  const pg = (await q(`SELECT n, emp, year, kind FROM mc_hires_page WHERE corp = '777'`)).rows[0];
+  assert.deepEqual(pg, { n: 12, emp: 300, year: "2026年", kind: "新卒・採用実績" });
+  //   マイナビの列の順番待ちの2社：オメガ（控えあり）・シグマ（インテントの記録で採用人数だけ分かる）
+  await q(`INSERT INTO mc_size (ckey, company, mynavi_id, tried, at, next_at) VALUES ('zz-omega', '株式会社オメガ', '777', '{"tried":[]}', now(), now() + interval '90 days'),
+    ('zz-sigma', '株式会社シグマ', '888', '{"tried":[]}', now(), now() + interval '90 days') ON CONFLICT DO NOTHING`);
+  await q(`INSERT INTO mc_intent_media (ckey, name, url, fp, state) VALUES ('zz-sigma', '株式会社シグマ', 'https://job.mynavi.jp/27/pc/search/corp888/outline.html', 'x',
+    '{"v":1,"faces":{},"evidence":{"卒年面":{"27卒":{"募集人数":{"下限":7,"上限":9,"表記":"7〜9名"}}}}}'::jsonb) ON CONFLICT (ckey) DO NOTHING`);
+  const r = await M.reuseDrain();
+  assert.ok(r.hires >= 2, JSON.stringify(r));
+  const rows = Object.fromEntries((await q(`SELECT ckey, hires, emp, hires_src, mynavi_at IS NOT NULL AS read FROM mc_size WHERE ckey IN ('zz-omega','zz-sigma')`)).rows.map((x) => [x.ckey, x]));
+  assert.equal(rows["zz-omega"].hires, 12); assert.equal(rows["zz-omega"].emp, 300); assert.equal(rows["zz-omega"].read, true, "足りたのでマイナビは読まない");
+  assert.equal(rows["zz-sigma"].hires, 7); assert.equal(rows["zz-sigma"].emp, null); assert.equal(rows["zz-sigma"].read, false, "従業員数がまだなのでマイナビの列に残す");
+  assert.match(rows["zz-sigma"].hires_src, /インテントの読み取り/);
+  //   もう一度回しても、入っている値は変えない
+  await M.reuseDrain();
+  assert.equal((await q(`SELECT hires FROM mc_size WHERE ckey='zz-omega'`)).rows[0].hires, 12);
+  //   数えに出る
+  const st = await M.sizeStats({ fresh: true });
+  assert.ok(st.reuse.pages.mynavi >= 1 && st.reuse.hires >= 2, JSON.stringify(st.reuse));
+});
 await t("B10 夜ごとの伸び（emp_at・hires_at・mynavi_at を夜の窓で数える）・管理者だけ", async () => {
   const k = picked.find((x) => x.company === "株式会社アルファ").k;
   await M.saveSize(k, "株式会社アルファ", { emp: { n: 320, src: "gBizINFO（国の法人情報）", url: "https://info.gbiz.go.jp/" }, hires: null, tried: ["gBizINFO"] });
@@ -241,6 +266,8 @@ await t("B11 重さ：mc_size 3万行で夜ごとの伸び（3夜分）を数え
       '{"tried":["gBizINFO"]}'::jsonb FROM generate_series(1, 30000) g ON CONFLICT DO NOTHING`);
   //   PGlite は同じプロセスで動くので、DB の時間も「止まった時間」に入る（本番の PostgreSQL では入らない）。全体の時間で見る
   await perf("夜ごとの伸び 3夜（mc_size 3万行）", () => M.sizeNights(3), { ms: 3000, block: 3000 });
+  //   読んだページの使い回し（夜ごとに1回）：3万行のうち控えのある行だけを見る
+  await perf("読んだページの使い回し（mc_size 3万行）", () => M.reuseDrain(), { ms: 5000, block: 5000 });
 });
 
 console.log(`\n${n}件 ok / ${failed}件 NG`);

@@ -191,7 +191,7 @@ const MEDIA_GOOD = /(onecareer\.jp|jobcafe|gakujo\.ne\.jp|internshipguide\.jp|jo
 // 1社ぶん：新卒媒体のページ → 公式サイトの採用ページ の順に読み、最初に数が分かったところで止める。
 //   t = { company, site, media: [url...] }。返り値 { hires: {n,year,kind,src,url,text}|null, few: {...}|null, pages, tried: [...] }
 //   get を渡すと通信を差し替えられる（試験用）
-export async function readHiresFree(t, { get = politeGet, maxPages = MAX_PAGES } = {}) {
+export async function readHiresFree(t, { get = politeGet, maxPages = MAX_PAGES, cache = pageFor } = {}) {
   let pages = 0, few = null;
   const tried = [];
   const read = async (url) => { if (pages >= maxPages) return null; pages++; return getPage(url, { get }); };
@@ -207,6 +207,15 @@ export async function readHiresFree(t, { get = politeGet, maxPages = MAX_PAGES }
     if (pages >= maxPages) break;
     tried.push(`新卒媒体（${hostOf(mu)}）`);
     for (const url of mediaPages(mu)) {
+      //   新卒媒体の掲載調べ（mcmediaads.js）がこのページを読んだときの控え（mc_hires_page）があれば、読みに行かない（2026-12-16）
+      const c = cache ? await cache(url).catch(() => null) : null;
+      if (c && (c.n != null || c.few)) {
+        const src = `${hostOf(url)}（新卒媒体の企業ページ）`;
+        const h = take(c.n != null ? { n: c.n, year: c.year || "", kind: c.kind || "新卒・募集人数", text: c.text || "" } : { few: true, year: c.year || "", kind: c.kind || "", text: c.text || "" }, { url }, src);
+        tried.push("新卒媒体の掲載調べの控え");
+        if (h) return { hires: h, few, pages, tried };
+        continue;
+      }
       const pg = await read(url); if (!pg) continue;
       const src = `${hostOf(pg.url)}（新卒媒体の企業ページ）`;
       const h = take(hiresFromPage(pg.text, { newgrad: true }), pg, src); if (h) return { hires: h, few, pages, tried };
@@ -268,4 +277,66 @@ export async function saveFree(ckey, company, r) {
       url=COALESCE($5, mc_hires_free.url), src=COALESCE($6, mc_hires_free.src), pages=$7, tried=$8`,
   [ckey, String(company || "").slice(0, 120), h ? h.n : null, r && r.few ? JSON.stringify(r.few) : null, h ? String(h.url || "").slice(0, 400) : null,
     h ? String(h.src || "").slice(0, 80) : null, (r && r.pages) || 0, JSON.stringify((r && r.tried) || [])]);
+}
+
+// ───── ほかの処理が読んだページの控え（表 mc_hires_page。2026-12-16） ─────
+//   新卒媒体の掲載調べ（server/mcmediaads.js）は、社名を知るためにマイナビの会社概要・ワンキャリアの募集コースのページを毎晩・毎週開いている。
+//   そのページに載っている採用人数（と、マイナビなら従業員数）をここに残し、夜の調べはページを読みに行かずにこれを使う。
+//   マイナビは robots.txt の Crawl-delay 120秒を、掲載調べ・インテント・従業員数の調べが1つの予約表で分け合っている（夜の10時間で約300ページ）。
+//   同じページを二度読まないことで、決まりを破らずに読める社数を増やす。corp＝マイナビの企業番号（URL の年が違っても同じ会社）
+export const PAGE_DAYS = 60;
+let _pe = false;
+export async function ensurePage() {
+  if (_pe) return;
+  await dbPool().query(`CREATE TABLE IF NOT EXISTS mc_hires_page (url TEXT PRIMARY KEY, corp TEXT, n INT, few BOOLEAN, year TEXT, kind TEXT, text TEXT,
+    emp INT, src TEXT, at TIMESTAMPTZ DEFAULT now())`);
+  await dbPool().query(`CREATE INDEX IF NOT EXISTS mc_hires_page_corp ON mc_hires_page (corp)`);
+  _pe = true;
+}
+//   r = { n, few, year, kind, text, emp }。数も若干名も従業員数も無ければ残さない
+export async function stashPage(url, r, { corp = "", src = "" } = {}) {
+  if (!url || !r || (r.n == null && !r.few && !(r.emp > 0))) return false;
+  if (!dbPool()) return false;
+  await ensurePage();
+  await dbPool().query(`INSERT INTO mc_hires_page (url, corp, n, few, year, kind, text, emp, src, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+    ON CONFLICT (url) DO UPDATE SET corp=$2, n=$3, few=$4, year=$5, kind=$6, text=$7, emp=$8, src=$9, at=now()`,
+  [String(url).slice(0, 400), corp || null, r.n ?? null, !!r.few, r.year || null, r.kind || null, String(r.text || "").slice(0, 80), r.emp > 0 ? r.emp : null, String(src || "").slice(0, 80)]);
+  return true;
+}
+export async function pageFor(url) {
+  if (!dbPool()) return null;
+  await ensurePage();
+  return (await dbPool().query(`SELECT * FROM mc_hires_page WHERE url = $1 AND at > now() - interval '${PAGE_DAYS} days'`, [String(url)])).rows[0] || null;
+}
+// 掲載調べがページを読んだときに呼ぶ（失敗しても掲載調べは止めない）。html → 採用人数を読んで控える
+export async function stashFromHtml(url, html, { corp = "", src = "", facts = null } = {}) {
+  try {
+    const text = htmlToText(String(html || "").slice(0, 800000));
+    let r = hiresFromPage(text, { newgrad: true });
+    if (facts) {   // マイナビの会社概要：mcsize.js の mynaviFacts（募集人数 → 過去3年間の新卒採用者数・従業員数）
+      const f = facts(text);
+      const y = (String(url).match(/job\.mynavi\.jp\/(\d\d)\//) || [])[1];
+      if (f.planned) r = { n: f.planned.n, few: false, year: y ? `20${y}年卒` : "", kind: "新卒・募集人数", text: f.planned.text };
+      else if (f.hired && f.hired.n > 0) r = { n: f.hired.n, few: false, year: `${f.hired.year}年`, kind: "新卒・採用実績", text: `過去3年間の新卒採用者数 ${f.hired.year}年 ${f.hired.n}名` };
+      else if (!r) r = { n: null, few: false };
+      r = { ...r, emp: f.emp || null };
+    }
+    return await stashPage(url, r || {}, { corp, src });
+  } catch { return false; }
+}
+
+// インテント（server/mcintent.js）がマイナビの企業ページから読んで mc_intent_media.state に残した採用人数（2026-12-16）
+//   faces＝卒年ごとの募集人数（{"27卒": {募集人数: {下限, 上限, 表記}}}）・hired＝採用実績系列（[{年, 人数}]）。
+//   新しい卒年の募集人数（下の数）→ 新しい年の採用実績（0名は使わない）の順。若干名は募集人数が空で入っているので使わない
+export function hiresFromIntent({ faces = null, faces2 = null, hired = null } = {}) {
+  const all = { ...(faces2 && typeof faces2 === "object" ? faces2 : {}), ...(faces && typeof faces === "object" ? faces : {}) };
+  const keys = Object.keys(all).filter((k) => /^\d\d卒$/.test(k)).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
+  for (const k of keys) {
+    const m = all[k] && all[k].募集人数;
+    const n = m && Number(m.下限);
+    if (n > 0 && n < 5000) return { n, year: `20${k.slice(0, 2)}年卒`, kind: "新卒・募集人数", text: String(m.表記 || `${n}名`).slice(0, 40) };
+  }
+  const hs = (Array.isArray(hired) ? hired : []).filter((h) => Number(h.人数) > 0 && Number(h.人数) < 5000).sort((a, b) => Number(b.年) - Number(a.年));
+  if (hs.length) return { n: Number(hs[0].人数), year: `${hs[0].年}年`, kind: "新卒・採用実績", text: `${hs[0].年}年 新卒採用 ${hs[0].人数}名` };
+  return null;
 }

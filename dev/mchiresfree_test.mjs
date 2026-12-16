@@ -118,6 +118,33 @@ const T = "<html><body>";
   assert.equal(called, 1); assert.equal(r.free.pages, 2); assert.equal(r.wait, true);
 }
 
+// ---- ほかの処理が読んだページの使い回し（2026-12-16） ----
+{
+  const { hiresFromIntent } = await import("../server/mchires.js");
+  const { reuseOf } = await import("../server/mcsize.js");
+  //   インテントの卒年面：新しい卒年の募集人数（下の数）。faces（前の観測）より evidence（今回）が勝つ
+  assert.deepEqual(hiresFromIntent({ faces: { "27卒": { 募集人数: { 下限: 8, 上限: 10, 表記: "8〜10名" } } }, faces2: { "26卒": { 募集人数: { 下限: 5, 表記: "5名" } } } }),
+    { n: 8, year: "2027年卒", kind: "新卒・募集人数", text: "8〜10名" });
+  //   募集人数が無ければ、新しい年の採用実績（0名は使わない）
+  assert.deepEqual(hiresFromIntent({ hired: [{ 年: 2024, 人数: 3 }, { 年: 2025, 人数: 0 }, { 年: 2023, 人数: 9 }] }).n, 3);
+  assert.equal(hiresFromIntent({ faces: { "27卒": { 募集人数: null } } }), null);   // 若干名は募集人数が空で入る
+  //   控えの1行：掲載調べのページ（数）→ インテント の順・足りない値がそろったときだけ done
+  const row = { need_hires: true, need_emp: true, pn: 12, pyear: "2028年卒", pkind: "新卒・募集人数", purl: "https://job.mynavi.jp/28/pc/search/corp1/outline.html", pemp: null,
+    iface: { "27卒": { 募集人数: { 下限: 3 } } }, iemp: null };
+  const u1 = reuseOf(row);
+  assert.equal(u1.hires.n, 12); assert.equal(u1.emp, null); assert.equal(u1.done, false, "従業員数がまだなので、マイナビの列は会社概要を読む");
+  const u2 = reuseOf({ ...row, pn: null, iemp: "230" });
+  assert.equal(u2.hires.n, 3); assert.equal(u2.emp.n, 230); assert.equal(u2.done, true);
+  assert.equal(reuseOf({ need_hires: false, need_emp: true, pemp: 45, purl: "u" }).done, true);
+}
+//   掲載調べの控えがあるページは読みに行かない
+{
+  let fetched = 0;
+  const r = await readHiresFree({ company: "株式会社テスト", key: keyOf("株式会社テスト"), media: ["https://www.onecareer.jp/companies/1/recruitment_courses"] },
+    { get: async () => { fetched++; return { error: "http-404" }; }, cache: async () => ({ n: 21, year: "", kind: "新卒・募集人数", text: "募集人数 21〜25名" }) });
+  assert.equal(r.hires.n, 21); assert.equal(fetched, 0); assert.equal(r.pages, 0);
+}
+
 // ---- 重さ：800KB のページを読んでも止まらない ----
 const big = ("会社のお知らせ ".repeat(20000) + GAKUJO).slice(0, 800000);
 await perf("800KB のページから採用人数を読む", () => { const r = hiresFromPage(big, { newgrad: true }); assert.equal(r.n, 10); }, { ms: 300 });

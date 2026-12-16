@@ -7,6 +7,14 @@ import { MYNAVI_SEED_B64 } from "./mcmediaseed.js";
 import zlib from "node:zlib";
 
 export const ADAPTERS = {};
+// 採用人数の控え（server/mchires.js の mc_hires_page。2026-12-16 オーナー「お金を使わず採用人数を100%に」）。
+//   ここで開いた企業ページ（マイナビの会社概要・ワンキャリアの募集コース）に載っている採用人数を残し、夜の従業員数・採用人数の調べ（mcsize.js）が
+//   同じページを読み直さないようにする。通信は増えない（読んだ HTML を使うだけ）。待たずに書く（掲載調べを遅らせない）・失敗しても掲載調べは止めない
+function stashHires(url, html, { corp = "", src = "", mynavi = false } = {}) {
+  Promise.all([import("./mchires.js"), mynavi ? import("./mcsize.js") : null])
+    .then(([h, z]) => h.stashFromHtml(url, html, { corp, src, facts: z ? z.mynaviFacts : null }))
+    .catch(() => {});
+}
 
 // ==== job-mynavi ====
 ADAPTERS["job-mynavi"] = (() => {
@@ -70,6 +78,7 @@ ADAPTERS["job-mynavi"] = (() => {
         //   （外さないと、消えた企業番号のせいで数がいつまでも0にならず、「掲載なし」が決まらないため。読めなかっただけの会社は外さない）
         if (res.status === 404 || res.status === 410) { ctx.unknown--; ctx.names.gone++; continue; }
         const html = res.status === 200 ? res.text : ""; if (!html) continue;
+        stashHires(url, html, { corp: id, src: "マイナビ（新卒媒体の掲載調べで読んだ会社概要）", mynavi: true });
         // h1 の末尾に「NEW」の札や【】の飾りが付くことがあるので外す
         const name = stripTags((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/) || [])[1] || "").replace(/\s*NEW\s*$/i, "").replace(/[【\[].*?[】\]]/g, "").trim();
         if (/ページが見つかりません/.test(name)) { ctx.unknown--; ctx.names.gone++; continue; }
@@ -211,6 +220,7 @@ ADAPTERS["onecareer"] = (() => {
         const url = `${B}/companies/${id}/recruitment_courses`;
         const html = await ctx.getText(url);
         if (html) {
+          stashHires(url, html, { src: "ワンキャリア（新卒媒体の掲載調べで読んだ募集コース）" });
           let org = null;
           for (const m of html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
             try { const j = JSON.parse(m[1]); if (j && j.about && j.about["@type"] === "Organization") org = j.about; } catch {}
