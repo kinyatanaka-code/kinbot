@@ -89,9 +89,18 @@ async function openScene(sceneId) {
     <a-sky src="${esc(proxied(st.scene.image))}" rotation="0 -90 0"></a-sky><a-entity id="seGroup"></a-entity>`;
   view.appendChild(scn);
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
-  // 3D の表示（WebGL）が使えないパソコンでは、いつまでも読み込みが終わらないので、8秒で知らせる
-  const loaded = await Promise.race([new Promise((ok) => (scn.hasLoaded ? ok(true) : scn.addEventListener("loaded", () => ok(true), { once: true }))), new Promise((ok) => setTimeout(() => ok(false), 8000))]);
-  if (!loaded) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして、開き直してください"; return; }
+  // 3D の表示（WebGL）が本当に使えないかは、先にじかに確かめる。前は「8秒で読み込みが終わらない＝WebGL が使えない」としていたが、
+  //   360度の写真が大きくて時間がかかるだけのときも同じ文が出てしまった（2026-12-17 田中さんの画面）。いまは使えるなら待ち続け、遅いときは「読み込み中」と出す
+  const glOk = (() => { try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; } })();
+  if (!glOk) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして、開き直してください"; return; }
+  if (!scn.hasLoaded) {
+    $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…";
+    const slow = setTimeout(() => { if (!scn.hasLoaded && st.scene && st.scene.sceneId === sceneId) $("seMsg").textContent = "空間の写真が大きいため、読み込みに時間がかかっています。そのままお待ちください"; }, 8000);
+    await new Promise((ok) => scn.addEventListener("loaded", ok, { once: true }));
+    clearTimeout(slow);
+    if (!st.scene || st.scene.sceneId !== sceneId || !scn.isConnected) return;   // 待っている間にほかの場面に切りかえたとき
+  }
+  $("seMsg").hidden = true;
   // 最初に向く方向（場面の default-rotate）
   const cam = $("seCam"); if (st.scene.rotate) { const lc = cam.components["look-controls"]; if (lc) lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate); }
   const group = $("seGroup");
