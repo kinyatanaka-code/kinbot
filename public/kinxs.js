@@ -2791,7 +2791,8 @@ async function renderPs(force) {
       + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
-      + `<td><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:14px"></a></td>`
+      //   ネオステ：済・未を選ぶ（2026-12-16 田中さん）。横の小さなマークで NeoSTAGE を開ける
+      + `<td><div style="display:flex;align-items:center;gap:6px"><select class="ps-stsel ps-st ${x.neoDone ? "won" : ""}" data-neo="${esc(x.account || x.name)}" title="ネオステ（NeoSTAGE）が済んだかを選びます"><option value=""${x.neoDone ? "" : " selected"}>未</option><option value="1"${x.neoDone ? " selected" : ""}>済</option></select><a class="kx-go" href="${esc(neoUrl(x))}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" style="height:12px"></a></div></td>`
       //   サーカス：SF のサーカスNo と、Sarcus のメールで拾った送付（2026-12-06 田中さん「サーカス送付済みはメールからピックアップして」）
       + `<td>${x.circusSent ? `<span class="ps-st won" title="Sarcus の「お見積り提示のお知らせ」メールから">送付済み ${md(x.circusSent)}</span>` : ""}${x.circus ? `<div class="ps-sub">${esc(x.circus)}</div>` : ""}${!x.circusSent && x.circusLast ? `<div class="ps-sub">${esc(x.circusLast)}</div>` : ""}${!x.circus && !x.circusSent && !x.circusLast ? '<span class="ps-sub">-</span>' : ""}</td>`
       //   SF の商談があればステージを選んで変える。無ければ「SFで立ち上げ」（2026-12-14 田中さん）
@@ -2862,6 +2863,18 @@ async function renderPs(force) {
     } catch (e) { alert(e.message); b.disabled = false; b.textContent = "SFで立ち上げ"; }
   }));
   //   企業名を変える（2026-12-14 田中さん）。空にすると元の名前に戻る
+  box.querySelectorAll("[data-neo]").forEach((sel) => sel.addEventListener("change", async () => {
+    const done = !!sel.value; sel.disabled = true;
+    try {
+      const r = await fetch("/api/kinxs/ps-neo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ co: sel.dataset.neo, done }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+      _psItems.forEach((x) => { if ((x.account || x.name) === sel.dataset.neo) x.neoDone = done; });
+      try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {}
+      sel.classList.toggle("won", done);
+      if (window.kbToast) window.kbToast(`${sel.dataset.neo} のネオステを「${done ? "済" : "未"}」にしました`);
+    } catch (e) { alert(e.message); sel.value = done ? "" : "1"; }
+    sel.disabled = false;
+  }));
   box.querySelectorAll("[data-ren]").forEach((b) => b.addEventListener("click", async () => {
     const to = prompt(`「${b.dataset.ren}」の、この一覧での企業名（空にすると元に戻ります）`, b.dataset.cur);
     if (to === null) return;
