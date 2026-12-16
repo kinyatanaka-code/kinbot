@@ -114,6 +114,8 @@ const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<":
 
 export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, driveAccessToken, ownerEmail }) {
   const dep = { driveAccessToken, ownerEmail };
+  // 書きかえてよい人：管理者か、オーナー（田中さん）。田中さんは「管理者」ではなく「オーナー」として入っているため、両方を見る（2026-12-17）
+  const canEdit = (req) => !!req.isAdmin || (!!req.user && String(req.user).toLowerCase() === String(ownerEmail() || "").toLowerCase());
   const wpGetE = async (site, path) => ({ j: await wpCall(dep, site, path) });
   const cache = new Map();   // 空間の中身を 1分だけ覚える（場面を切りかえるたびに読み直さない）
 
@@ -130,7 +132,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         items.push({ id: r.account_id, name: r.name_override || r.name || o, site: o });
       }
       items.sort((a, b) => a.name.localeCompare(b.name, "ja"));
-      res.json({ items, canSave: relayReady() && !!req.isAdmin });
+      res.json({ items, canSave: relayReady() && !!canEdit(req) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -170,7 +172,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // ホットスポットの位置・向き・大きさを保存する（管理者だけ）。書く前の中身を控えてから書く
   app.post("/api/space/hotspot/:id/move", async (req, res) => {
     try {
-      if (!req.isAdmin) return res.status(403).json({ error: "空間の書きかえは、いまは管理者だけができます" });
+      if (!canEdit(req)) return res.status(403).json({ error: "空間の書きかえは、いまは管理者・オーナーだけができます" });
       if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" });
       const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10);
       const edits = (Array.isArray(req.body?.edits) ? req.body.edits : []).filter((e) => Number.isInteger(e?.idx)).slice(0, 50);
@@ -190,7 +192,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 中身（名前・ボタンの文字・移動先・リンク・画像など）を書きかえる（管理者だけ）（2026-12-17 田中さん「エディタを作って」）
   //   画像を替えたときは、本文の中の同じ画像の URL も新しいものに替える（見えている画像は本文の src のため）
   const need = (req, res) => {
-    if (!req.isAdmin) { res.status(403).json({ error: "空間の書きかえは、いまは管理者だけができます" }); return null; }
+    if (!canEdit(req)) { res.status(403).json({ error: "空間の書きかえは、いまは管理者・オーナーだけができます" }); return null; }
     if (!relayReady()) { res.status(400).json({ error: "国内の中継がまだ設定されていません（SPACE_RELAY_URL・SPACE_RELAY_KEY）" }); return null; }
     return true;
   };
@@ -272,7 +274,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 準備ができているかを確かめる（管理者だけ）：中継から空間に入れるか・シートに ID があるか・ログインできるか。パスワードは返さない
   app.get("/api/space/check", async (req, res) => {
     try {
-      if (!req.isAdmin) return res.status(403).json({ error: "管理者だけです" });
+      if (!canEdit(req)) return res.status(403).json({ error: "管理者・オーナーだけです" });
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
       const out = { relay: relayReady() };
       if (out.relay) { try { const c = relayCfg(); const r = await fetch(`${c.url.replace(/\/$/, "")}/check?site=${encodeURIComponent(site)}`, { headers: { "x-relay-key": c.key }, signal: AbortSignal.timeout(30000) }); out.relayCheck = await r.json().catch(() => ({ status: r.status })); } catch (e) { out.relayCheck = { error: e.message }; } }
@@ -291,7 +293,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   });
   app.post("/api/space/backups/:bid/restore", async (req, res) => {
     try {
-      if (!req.isAdmin) return res.status(403).json({ error: "元に戻すのは、いまは管理者だけができます" });
+      if (!canEdit(req)) return res.status(403).json({ error: "元に戻すのは、いまは管理者・オーナーだけができます" });
       if (!relayReady()) return res.status(400).json({ error: "国内の中継がまだ設定されていません" });
       const b = await spaceBackupGet(parseInt(req.params.bid, 10)); if (!b) return res.status(404).json({ error: "控えが見つかりません" });
       const { j: cur } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,title,content,acf,status`);
