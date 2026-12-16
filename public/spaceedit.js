@@ -23,6 +23,20 @@ const say = (m) => { $("seSt").textContent = m || ""; };
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
 
 let _af = null;
+// 3D の描画（WebGL）を「高性能モード」で作れないパソコンがある（田中さんの Mac の Safari：A-Frame が高性能モードで作ろうとして断られ、3D が立ち上がらなかった・2026-12-17）。
+//   断られたときだけ、ふつうのモード → なめらか表示なし の順で作り直す。うまくいった作り方は window.__seGl に残す（止まったときの表示に出す）
+(() => {
+  const orig = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+    let c = orig.call(this, type, attrs);
+    if (c || !/webgl/i.test(String(type)) || !attrs || typeof attrs !== "object") { if (c && /webgl/i.test(String(type))) window.__seGl = window.__seGl || `${type}:そのまま`; return c; }
+    for (const [name, a] of [["ふつう", { ...attrs, powerPreference: "default" }], ["なめらか無し", { ...attrs, powerPreference: "default", antialias: false }], ["省電力", { ...attrs, powerPreference: "low-power", antialias: false }]]) {
+      c = orig.call(this, type, a); if (c) { window.__seGl = `${type}:${name}`; return c; }
+    }
+    window.__seGl = `${type}:作れない`;
+    return null;
+  };
+})();
 window.__seErr = []; window.addEventListener("error", (e) => { const st0 = e.error && e.error.stack ? String(e.error.stack).split("\n").slice(0, 2).join(" ← ") : ""; window.__seErr.push(`エラー:${String(e.message || (e.target && e.target.src) || "").slice(0, 160)}${st0 ? "（" + st0.slice(0, 200) + "）" : ""}`); }, true);
 window.addEventListener("unhandledrejection", (e) => { window.__seErr.push(`エラー:${String((e.reason && e.reason.message) || e.reason || "").slice(0, 120)}`); });
 function loadAframe() {
@@ -93,7 +107,7 @@ function ensureScene() {
   let scn = $("seView").querySelector("a-scene");
   if (scn && _scnReady) return { scn, ready: _scnReady };
   scn = document.createElement("a-scene");
-  scn.setAttribute("embedded", ""); scn.setAttribute("vr-mode-ui", "enabled: false"); scn.setAttribute("loading-screen", "enabled: false"); scn.setAttribute("renderer", "colorManagement: true");
+  scn.setAttribute("embedded", ""); scn.setAttribute("vr-mode-ui", "enabled: false"); scn.setAttribute("xr-mode-ui", "enabled: false"); scn.setAttribute("loading-screen", "enabled: false"); scn.setAttribute("renderer", "colorManagement: true");
   // 土台（a-scene）を先にページに入れて立ち上げてから、中の部品（カメラ・空・ホットスポットの入れ物）を入れる。
   //   Safari では、部品を入れた土台をまとめて入れると、部品が先に動き出して土台の準備（カメラ・材質の仕組み）を見つけられず、止まった（2026-12-17 田中さんの Safari）
   $("seView").appendChild(scn);
@@ -112,7 +126,7 @@ function ensureScene() {
   setTimeout(() => {
     if (scn.hasLoaded) return;
     const wait = [...scn.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && el.hasLoaded === false).map((el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")).slice(0, 6);
-    const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `土台:${customElements.get("a-scene") ? "登録あり" : "登録なし"}/${scn.isScene ? "動作" : "未動作"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
+    const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `土台:${customElements.get("a-scene") ? "登録あり" : "登録なし"}/${scn.isScene ? "動作" : "未動作"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, `WebGL:${window.__seGl || "?"}`, ...(window.__seErr || []).slice(0, 2), ...(window.__seErr || []).slice(2).slice(-1)];
     $("seMsg").hidden = false; $("seMsg").innerHTML = `3D の画面の立ち上げが終わりません。お手数ですが、この画面を撮って送ってください<br><small style="opacity:.7">${esc(info.join(" / "))}</small>`;
   }, 8000);
   return { scn, ready: _scnReady };
@@ -192,6 +206,7 @@ function rotBetween(d0, d1) {
 let drag = null;
 function onDown(ev) {
   if (!st.scene || (ev.button && ev.button !== 0)) return;
+  if (ev.target && ev.target.closest && ev.target.closest(".se-ov")) return;   // 3D の上に重ねた一覧やボタンを押したときは、つかまない
   const h = hitWrap(ev); if (!h) return;
   ev.stopPropagation(); ev.preventDefault();
   select(h.id);
@@ -404,3 +419,13 @@ window.addEventListener("mousemove", onMove); window.addEventListener("touchmove
 window.addEventListener("mouseup", onUp); window.addEventListener("touchend", onUp);
 window.addEventListener("beforeunload", (e) => { if (st.dirty.size || st.fields.size) { e.preventDefault(); e.returnValue = ""; } });
 init();
+
+// ── 3D の上に重ねた一覧をたたむ・全画面（2026-12-17 田中さん「3Dはできるだけ大きく」）
+try { if (localStorage.getItem("seFold") === "1") $("seView").classList.add("fold"); } catch {}
+$("sePanelBtn").addEventListener("click", () => { const f = $("seView").classList.toggle("fold"); try { localStorage.setItem("seFold", f ? "1" : "0"); } catch {} setTimeout(() => window.dispatchEvent(new Event("resize")), 30); });
+$("seFull").addEventListener("click", () => {
+  const v = $("seView"); const fs = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (v.requestFullscreen || v.webkitRequestFullscreen).call(v);
+});
+for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, () => setTimeout(() => window.dispatchEvent(new Event("resize")), 60));

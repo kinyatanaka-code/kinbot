@@ -344,7 +344,7 @@ if (VIEW === "docs") {
 if (VIEW === "space") {
   // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
   $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
-  document.querySelector(".kx-main").style.padding = "14px 16px 0";
+  document.querySelector(".kx-main").style.padding = "8px 10px 0";   // 3D をできるだけ大きく
 }
 if (VIEW === "cs") {
   // CS連携は、kinXsの中に埋め込んで開く（kinbotのメニューは出さない）。企業カードを指定されたらそのまま開く
