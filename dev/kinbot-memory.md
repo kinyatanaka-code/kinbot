@@ -3835,3 +3835,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-17 空間エディタの保存の入り方を決めた：kinbot のサーバー（Railway・海外）から aticoti の REST・ログインは nginx の 403（レンタルサーバーの海外からの制限とみられる）。田中さん「国内の中継サーバーを置く、これかな」「シートの I列・J列に顧客ごとに ID とパスワードがあるからそれでログイン」→ relay-jp/（日本に置く中継・aticoti.com だけ・合言葉 RELAY_KEY・Cloud Run 関数の入口 relay）を作り、kinbot は SPACE_RELAY_URL・SPACE_RELAY_KEY で中継を通して wp-login.php にログイン（シートは Drive の xlsx を田中さんの Google で読む・SPACE_CRED_SHEET_ID・I=ID・J=パスワード・空間の URL がある行）→ rest-nonce → REST で書く。パスワードは保存しない・ログに出さない。/api/space/check で中継・シート・ログインを確かめる（パスワードは返さない）。中継の置き場所はまだ（Cloud Run 東京で試し、日本と見られなければ VPS）。
 - 2026-12-17 田中さん：空間エディタの書きかえ・/api/space/check が「管理者だけ」で、オーナー（田中さん、admin:false・owner:true）が使えなかった。canEdit＝管理者またはオーナーに直した
 - 2026-12-17 田中さん「kinXsにエディタを設置して欲しい」：kinXs の左メニュー（kincloud の下）に「エディタ」を足し、/spaceedit.html?embed=1 を埋め込んだ（埋め込み時は kinbot のメニューと上の帯を出さない）
+- 2026-12-17 田中さん「会社を選ぶは検索できるように」：空間エディタの会社選びを、文字を打って探せる欄に変えた（名前・アドレスで探す、ひらがな／カタカナ・株式会社のちがいは無視、↑↓Enterで選べる）

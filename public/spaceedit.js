@@ -34,12 +34,13 @@ async function init() {
     const d = await api("/api/space/sites");
     st.sites = d.items || []; st.canSave = !!d.canSave;
     $("seSite").innerHTML = `<option value="">会社（空間）を選ぶ…（${st.sites.length}社）</option>` + st.sites.map((x) => `<option value="${esc(x.site)}">${esc(x.name)}</option>`).join("");
-    const q = new URLSearchParams(location.search).get("site"); if (q && st.sites.some((x) => x.site === q)) { $("seSite").value = q; openSite(q); }
+    $("seSiteQ").placeholder = `会社（空間）を探す…（${st.sites.length}社）`;
+    const q = new URLSearchParams(location.search).get("site"); if (q && st.sites.some((x) => x.site === q)) { $("seSite").value = q; syncPick(); openSite(q); }
     if (!st.canSave) $("seSave").title = "保存は管理者だけ・国内の中継の準備ができてからできます";
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
 async function openSite(site, fresh) {
-  if ((st.dirty.size || st.fields.size) && !confirm("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; return; }
+  if ((st.dirty.size || st.fields.size) && !confirm("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
   st.site = site; st.dirty.clear(); st.fields.clear(); st.sel = null; updSave();
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
@@ -314,6 +315,37 @@ $("seDet").addEventListener("change", (e) => {
   renderList(); renderDet(); updSave(); say("画像を替えました（保存すると、お客様の空間の画像も替わります）");
 });
 $("seSite").addEventListener("change", () => openSite($("seSite").value));
+// ── 会社を文字で探す（ひらがな・カタカナ・大文字小文字・空白のちがいは気にせず、名前とアドレスの両方で探す）
+const normQ = (t) => String(t || "").toLowerCase().replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/株式会社|\(株\)|（株）/g, "").replace(/[\s　・（）()]/g, "");
+let pickIdx = 0;
+function syncPick() { const x = st.sites.find((v) => v.site === $("seSite").value); $("seSiteQ").value = x ? x.name : ""; }
+function pickList() {
+  const q = normQ($("seSiteQ").value);
+  const hit = st.sites.filter((x) => !q || normQ(x.name).includes(q) || normQ(x.site.replace(/^https:\/\//, "")).includes(q));
+  pickIdx = Math.min(pickIdx, Math.max(0, hit.length - 1));
+  const dd = $("seSiteDd");
+  dd.innerHTML = hit.length ? hit.map((x, i) => `<button type="button" role="option" data-site="${esc(x.site)}" class="${i === pickIdx ? "on" : ""}">${esc(x.name)}<small>${esc(x.site.replace(/^https:\/\//, "").replace(/\.aticoti\.com$/, ""))}</small></button>`).join("") : `<div class="se-dd-none">見つかりません。ほかの言葉で探してください</div>`;
+  dd.hidden = false; $("seSiteQ").setAttribute("aria-expanded", "true");
+  const on = dd.querySelector("button.on"); if (on) on.scrollIntoView({ block: "nearest" });
+}
+function pickClose() { $("seSiteDd").hidden = true; $("seSiteQ").setAttribute("aria-expanded", "false"); }
+function pickChoose(site) {
+  pickClose(); if (!site) return;
+  $("seSite").value = site; syncPick();
+  if (site !== st.site) openSite(site);
+}
+$("seSiteQ").addEventListener("focus", () => { $("seSiteQ").select(); pickIdx = 0; pickList(); });
+$("seSiteQ").addEventListener("input", () => { pickIdx = 0; pickList(); });
+$("seSiteQ").addEventListener("keydown", (e) => {
+  const bs = [...$("seSiteDd").querySelectorAll("button")];
+  if (e.key === "ArrowDown") { e.preventDefault(); if ($("seSiteDd").hidden) pickList(); pickIdx = Math.min(pickIdx + 1, bs.length - 1); pickList(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); pickIdx = Math.max(pickIdx - 1, 0); pickList(); }
+  else if (e.key === "Enter") { e.preventDefault(); const b = bs[pickIdx]; if (b) pickChoose(b.dataset.site); $("seSiteQ").blur(); }
+  else if (e.key === "Escape") { pickClose(); syncPick(); $("seSiteQ").blur(); }
+});
+// mousedown で選ぶ（click だと先に入力欄の blur が走って一覧が消えるため）
+$("seSiteDd").addEventListener("mousedown", (e) => { const b = e.target.closest("button[data-site]"); if (!b) return; e.preventDefault(); pickChoose(b.dataset.site); $("seSiteQ").blur(); });
+$("seSiteQ").addEventListener("blur", () => setTimeout(() => { pickClose(); syncPick(); }, 120));
 $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));

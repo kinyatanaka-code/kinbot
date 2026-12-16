@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>kinbot エディタ</title>
-    <link rel="stylesheet" href="style.css?v=20261217c" />
+    <link rel="stylesheet" href="style.css?v=20261217d" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -20,6 +20,13 @@
       .se-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .se-bar select, .se-bar input { border: 1px solid #d7e0db; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13.5px; background: #fff; color: #173a30; }
       .se-bar .grow { flex: 1; }
+      .se-pick { position: relative; }
+      .se-pick input { width: 270px; }
+      .se-dd { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 320px; max-height: 340px; overflow: auto; background: #fff; border: 1px solid #d7e0db; border-radius: 12px; box-shadow: 0 8px 24px rgba(13,91,71,.14); padding: 4px; }
+      .se-dd button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 8px; font: inherit; font-size: 13px; color: #173a30; cursor: pointer; }
+      .se-dd button small { color: #8a9a93; margin-left: 6px; font-size: 11px; }
+      .se-dd button.on, .se-dd button:hover { background: #e6f4ee; }
+      .se-dd .se-dd-none { padding: 8px 10px; font-size: 12.5px; color: #8a9a93; }
       .se-btn { border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; background: #0d5b47; color: #fff; display: inline-flex; align-items: center; gap: 6px; }
       .se-btn.ghost { background: #fff; color: #0d5b47; border: 1px solid #d7e0db; }
       .se-btn:disabled { opacity: .45; cursor: default; }
@@ -82,7 +89,9 @@
         <main class="report-page">
           <div class="se-wrap">
             <div class="se-bar">
-              <select id="seSite"><option value="">会社（空間）を選ぶ…</option></select>
+              <!-- 会社は文字を打って探せるようにする（63社あると一覧から探しにくい・2026-12-17 田中さん「会社を選ぶは検索できるように」）。選んだ値は隠した select に入れて、ほかの処理はそのまま使う -->
+              <div class="se-pick"><input id="seSiteQ" type="search" placeholder="会社（空間）を探す…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="seSiteDd" /><div id="seSiteDd" class="se-dd" role="listbox" hidden></div></div>
+              <select id="seSite" hidden><option value="">会社（空間）を選ぶ…</option></select>
               <select id="seScene" disabled><option value="">場面</option></select>
               <label style="font-size:12.5px;color:#33443d;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
@@ -102,7 +111,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217c"></script>
-    <script src="spaceedit.js?v=20261217c"></script>
+    <script src="nav.js?v=20261217d"></script>
+    <script src="spaceedit.js?v=20261217d"></script>
   </body>
 </html>
