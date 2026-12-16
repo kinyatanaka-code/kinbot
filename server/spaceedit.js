@@ -158,6 +158,34 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   });
 
   // 360°の写真・画像を kinbot を通して渡す（aticoti.com の画像だけ）
+  // 空間のページにまとめて置いてある画像・3Dモデルの「名前 → アドレス」の表（2026-12-17 田中さん「ボタンとかが白いままだ」）。
+  //   ホットスポットの中身は src="#button_icon" のように名前だけで、本物は空間のページの <a-assets> にあるため、エディタで引けるように読む。
+  //   ページは海外のサーバーからだと断られるので、国内の中継を通して読む（だめなら直接）。30分は控えを使う
+  const ASSET_CACHE = new Map();
+  app.get("/api/space/assets", async (req, res) => {
+    try {
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間のアドレスが正しくありません" });
+      let page; try { page = new URL(String(req.query.url || site)); } catch { page = new URL(site); }
+      if (page.origin !== site) page = new URL(site);
+      const hit = ASSET_CACHE.get(page.href); if (hit && Date.now() - hit.at < 30 * 60000) return res.json({ items: hit.items, cached: true });
+      let html = "";
+      if (relayReady()) { try { const r = await relayFetch(page.href); if (r.status === 200) html = r.text; } catch {} }
+      if (!html) { const r = await fetch(page.href, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(20000) }).catch(() => null); if (r && r.ok) html = await r.text(); }
+      if (!html) return res.status(502).json({ error: "空間のページを読めませんでした" });
+      const items = {};
+      const blocks = html.match(/<a-assets\b[\s\S]*?<\/a-assets>/gi) || [];
+      for (const b of blocks) {
+        for (const tag of b.match(/<(img|video|audio|a-asset-item)\b[^>]*>/gi) || []) {
+          const id = (tag.match(/\sid=["']([^"']+)["']/i) || [])[1]; const src = (tag.match(/\ssrc=["']([^"']+)["']/i) || [])[1];
+          if (id && src && id.length < 120) items[id] = new URL(src.replace(/&amp;/g, "&"), page.href).href;
+        }
+      }
+      ASSET_CACHE.set(page.href, { at: Date.now(), items });
+      res.json({ items });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.get("/api/space/img", async (req, res) => {
     try {
       if (!(await canKinxs(req))) return res.status(403).end();

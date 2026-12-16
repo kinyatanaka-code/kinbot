@@ -81,7 +81,8 @@ async function openSite(site, fresh) {
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
     prepScene();
-    st.data = await loadSpace(site);
+    st.data = await loadSpace(site); st.assets = {};
+    loadAssets(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
     $("seScene").disabled = false; $("seReload").disabled = false;
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
@@ -102,15 +103,39 @@ async function wpAll(site, path) {
   return out;
 }
 async function loadSpace(site) {
-  const [pages, hots] = await Promise.all([wpAll(site, "/wp/v2/pages?_fields=id,slug,title,acf,menu_order"), wpAll(site, "/wp/v2/hotspot?_fields=id,title,content,acf,modified")]);
+  const [pages, hots] = await Promise.all([wpAll(site, "/wp/v2/pages?_fields=id,slug,link,title,acf,menu_order"), wpAll(site, "/wp/v2/hotspot?_fields=id,title,content,acf,modified")]);
   const txt = (v) => String(v || "").replace(/<[^>]+>/g, "").replace(/&#8211;/g, "–").replace(/&amp;/g, "&");
   const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360).map((p) => ({
-    id: p.id, slug: p.slug, title: txt(p.title?.rendered || p.slug), sceneId: p.acf["scene-id"] || p.slug,
+    id: p.id, slug: p.slug, link: p.link || "", title: txt(p.title?.rendered || p.slug), sceneId: p.acf["scene-id"] || p.slug,
     image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0 }));
   const hotspots = hots.map((h) => ({ id: h.id, title: txt(h.title?.rendered), html: String(h.content?.rendered || ""), acf: h.acf || {}, modified: h.modified }));
   return { site, scenes, hotspots };
 }
 const hotsOf = (sceneId) => (st.data?.hotspots || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(sceneId));
+
+// ── 空間のページにまとめて置いてある画像（<a-assets>）の名前を、本物のアドレスに引く（2026-12-17 田中さん「ボタンとかが白いままだ」）
+//   ホットスポットの中身は src="#button_icon" のように名前だけなので、引けないと白い板のままになる
+async function loadAssets(site) {
+  try {
+    const first = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order)[0];
+    const d = await api(`/api/space/assets?site=${encodeURIComponent(site)}${first && first.link ? `&url=${encodeURIComponent(first.link)}` : ""}`);
+    if (st.site !== site) return;
+    st.assets = d.items || {};
+    if (st.scene && Object.keys(st.assets).length) openScene(st.scene.sceneId, { keepView: true });   // 白かった画像を描き直す（直した位置はそのまま残る）
+  } catch {}
+}
+function assetRef(v, h) {
+  const m = String(v || "").trim().match(/^#([\w\-:.]+)$/); if (!m) return v;
+  let u = st.assets?.[m[1]];
+  if (!u && /_src$/.test(m[1])) { const pi = h?.acf?.["panel-img"]; u = typeof pi === "string" ? pi : (pi && pi.url) || ""; }   // パネルの画像は、そのホットスポットの「画像」欄
+  return u ? proxied(u) : v;
+}
+function fixAttr(name, v, h) {
+  const n = String(name).toLowerCase(); let x = String(v ?? "");
+  if (n === "src" || n === "gltf-model" || n === "obj-model") x = assetRef(x, h);
+  else if (/^(material|sound|geometry)$/.test(n)) x = x.replace(/(src\s*:\s*)(#[\w\-:.]+)/gi, (a, p, r) => p + assetRef(r, h));
+  return /aticoti\.com/i.test(x) ? proxied(x) : x;
+}
 
 // ── 場面を描く
 // 3D の部品（A-Frame）と 3D の画面は、ページで1つだけ作り、場面を切りかえるときは写真とホットスポットだけ入れかえる（2026-12-17 田中さん「早く読み取るようにしてほしい」）。
@@ -158,14 +183,15 @@ function prefetchScenes() {
   let i = 0; const next = () => { const u = list[i++]; if (!u || !st.data) return; _pre.add(u); const im = new Image(); im.onload = im.onerror = () => setTimeout(next, 50); im.src = u; };
   next(); next();   // 2枚ずつ
 }
-async function openScene(sceneId) {
+async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
-  st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = null; st.wraps.clear();
+  const keepSel = opt.keepView ? st.sel : null;
+  st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
   $("seScene").value = sceneId;
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
   try { await loadAframe(); } catch (e) { $("seMsg").hidden = false; $("seMsg").textContent = e.message; return; }
   st.soft = /[?&]soft=1/.test(location.search) || !glAvailable() || !(window.__seGlUsable && window.__seGlUsable());   // ?soft=1 で軽い表示を試せる
-  if (st.soft) { if (turn === st.turn) softOpen(sceneId); return; }
+  if (st.soft) { if (turn === st.turn) softOpen(sceneId, opt); return; }
   const { scn, ready } = ensureScene();
   if (!scn.hasLoaded) { $("seMsg").hidden = false; $("seMsg").textContent = "3D の画面を用意しています…"; await ready; }
   if (turn !== st.turn) return;   // 待っている間にほかの場面に切りかえたとき
@@ -173,7 +199,8 @@ async function openScene(sceneId) {
   // 写真を貼るときは、空の色を白（＝写真の色そのまま）に戻す。待っている間の暗い緑が写真に掛け合わさって、暗く見えていた（2026-12-17 田中さんの会社のパソコン）
   $("seSky").setAttribute("color", "#ffffff"); $("seSky").setAttribute("src", proxied(st.scene.image));
   // 最初に向く方向（場面の default-rotate）。場面ごとに向きを戻す
-  const lc = $("seCam").components["look-controls"]; if (lc) { lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate || 0); lc.pitchObject.rotation.x = 0; }
+  // 向きは、この場面でまだ合わせていないときだけ最初の向きにする（画像の表が届いて描き直すときは、いま見ている向きのまま）
+  const lc = opt.keepView && st.viewScene === sceneId ? null : $("seCam").components["look-controls"]; if (lc) { lc.yawObject.rotation.y = THREE.MathUtils.degToRad(st.scene.rotate || 0); lc.pitchObject.rotation.x = 0; st.viewScene = sceneId; }
   const grp0 = $("seGroup"); while (grp0.firstChild) grp0.removeChild(grp0.firstChild);
   const group = $("seGroup");
   for (const h of hotsOf(sceneId)) {
@@ -184,7 +211,7 @@ async function openScene(sceneId) {
     for (const el of tops) {
       const n = document.importNode(el, true);
       for (const e of [n, ...n.querySelectorAll("*")]) {
-        for (const at of [...e.attributes]) { if (/^on/i.test(at.name)) e.removeAttribute(at.name); else if (/aticoti\.com/i.test(at.value)) e.setAttribute(at.name, proxied(at.value)); }
+        for (const at of [...e.attributes]) { if (/^on/i.test(at.name)) e.removeAttribute(at.name); else { const nv = fixAttr(at.name, at.value, h); if (nv !== at.value) e.setAttribute(at.name, nv); } }
         e.classList.add("se-hit");
         if ($("seHidden").checked) e.setAttribute("visible", "true");
       }
@@ -508,7 +535,7 @@ const soft = {
       if (!showHidden && String(el.getAttribute("visible")) === "false") o.visible = false;
       const g = sty(el.getAttribute("geometry")); const m = sty(el.getAttribute("material"));
       const prim = g.primitive || { "a-plane": "plane", "a-image": "plane", "a-video": "plane", "a-circle": "circle", "a-cylinder": "cylinder", "a-gltf-model": "model", "a-box": "plane", "a-text": "" }[tag] || "";
-      const src = proxied(el.getAttribute("src") || m.src || ""); const color = el.getAttribute("color") || m.color || "#5DCAA5";
+      const src = fixAttr("src", el.getAttribute("src") || m.src || "", soft.curH); const color = el.getAttribute("color") || m.color || "#5DCAA5";
       const opacity = num(el.getAttribute("opacity") ?? m.opacity, 1);
       let geo = null, kind = "";
       if (prim === "plane") { geo = new THREE.PlaneGeometry(num(el.getAttribute("width") ?? g.width, 1), num(el.getAttribute("height") ?? g.height, 1)); kind = "rect"; }
@@ -528,7 +555,7 @@ const soft = {
       const tpl = document.createElement("template"); tpl.innerHTML = h.html;
       const tops = [...tpl.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && !(el.parentElement && /^A-/.test(el.parentElement.tagName)));
       if (!tops.length) continue;
-      const wo = new THREE.Object3D(); wo.el = { dataset: { hid: String(h.id) } };
+      const wo = new THREE.Object3D(); wo.el = { dataset: { hid: String(h.id) } }; soft.curH = h;
       // テンプレートの中の部品をそのまま読む（ページに取り込むと A-Frame の部品になり、位置などが文字でなく形で返ってきて読めないため）
       const children = tops.map((el) => { const o = mk(el); wo.add(o); return { object3D: o }; });
       this.root.add(wo);
@@ -624,8 +651,9 @@ function drawTri(ctx, im, p0, p1, p2, t0, t1, t2) {
   ctx.transform(a, b, c, d, p0[0] - a * u0 - c * v0, p0[1] - b * u0 - d * v0);
   ctx.drawImage(im, 0, 0); ctx.restore();
 }
-async function softOpen(sceneId) {
+async function softOpen(sceneId, opt = {}) {
   soft.setup();
+  if (opt.keepView && soft.pano) { soft.build(sceneId); soft.redraw(); renderList(); renderDet(); return; }   // 画像の表が届いたときは、ホットスポットだけ作り直す
   const old3d = $("seView").querySelector("a-scene"); if (old3d) old3d.style.display = "none";   // 3D の画面があれば隠すだけ（立ち上げ途中で消すと A-Frame がエラーを出すため）
   soft.yaw = THREE.MathUtils.degToRad(st.scene.rotate || 0); soft.pitch = 0;
   soft.build(sceneId);
