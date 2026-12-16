@@ -22,6 +22,8 @@ const say = (m) => { $("seSt").textContent = m || ""; };
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
 
 let _af = null;
+window.__seErr = []; window.addEventListener("error", (e) => { window.__seErr.push(`エラー:${String(e.message || (e.target && e.target.src) || "").slice(0, 120)}`); }, true);
+window.addEventListener("unhandledrejection", (e) => { window.__seErr.push(`エラー:${String((e.reason && e.reason.message) || e.reason || "").slice(0, 120)}`); });
 function loadAframe() {
   if (window.AFRAME) return Promise.resolve();
   if (!_af) _af = new Promise((ok, ng) => { const s = document.createElement("script"); s.src = AFRAME_SRC; s.onload = ok; s.onerror = () => { _af = null; ng(new Error("3D 表示の部品（A-Frame）を読めませんでした")); }; document.head.appendChild(s); });
@@ -95,7 +97,13 @@ async function openScene(sceneId) {
   if (!glOk) { $("seMsg").hidden = false; $("seMsg").textContent = "このパソコンのブラウザでは 3D の表示（WebGL）が使えないようです。Chrome の設定で「ハードウェア アクセラレーション」をオンにして、開き直してください"; return; }
   if (!scn.hasLoaded) {
     $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…";
-    const slow = setTimeout(() => { if (!scn.hasLoaded && st.scene && st.scene.sceneId === sceneId) $("seMsg").textContent = "空間の写真が大きいため、読み込みに時間がかかっています。そのままお待ちください"; }, 8000);
+    // 遅いときは、どこで止まっているかも小さく出す（田中さんの Safari で読み込みが終わらず、こちらでは同じことが起きないため、原因を画面から読めるようにする）
+    const slow = setTimeout(() => {
+      if (scn.hasLoaded || !st.scene || st.scene.sceneId !== sceneId) return;
+      const wait = [...scn.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && el.hasLoaded === false).map((el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")).slice(0, 6);
+      const cv = scn.canvas; const info = [`A-Frame:${window.AFRAME ? AFRAME.version : "なし"}`, `描画:${scn.renderer ? "あり" : "なし"}`, `画面:${cv ? cv.width + "x" + cv.height : "なし"}`, `待ち:${wait.join(",") || "なし"}`, ...(window.__seErr || []).slice(-3)];
+      $("seMsg").innerHTML = `空間の読み込みに時間がかかっています。そのままお待ちください<br><small style="opacity:.7">${esc(info.join(" / "))}</small>`;
+    }, 8000);
     await new Promise((ok) => scn.addEventListener("loaded", ok, { once: true }));
     clearTimeout(slow);
     if (!st.scene || st.scene.sceneId !== sceneId || !scn.isConnected) return;   // 待っている間にほかの場面に切りかえたとき
