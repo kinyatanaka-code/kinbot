@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zi" />
+    <link rel="stylesheet" href="style.css?v=20261217zj" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -180,7 +180,9 @@
       /* 別のタブで開いたとき（kinXs の Editor のボタン）は、画面いっぱいに空間を出す（2026-12-17 田中さん「別タブで、画面に大きくVRが出るように」） */
       html.kb-tab body { background: #0f2a22; }
       html.kb-tab .se-wrap { height: 100vh; gap: 0; position: relative; }
-      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 100px; }
+      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 190px; pointer-events: none; }
+      /* 上の帯は透明な部分まで押せないものにして、右上の ← → ⟳ 全画面 を隠さない（2026-12-17 田中さん「ここクリックしても戻らない」：帯が右上のボタンにかぶっていた） */
+      html.kb-tab .se-bar > * { pointer-events: auto; }
       html.kb-tab .se-view { border-radius: 0; }
       html.kb-tab .se-tools { top: 10px; }
       html.kb-tab .se-view .se-side { top: 56px; }
@@ -304,7 +306,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zi"></script>
-    <script src="spaceedit.js?v=20261217zi"></script>
+    <script src="nav.js?v=20261217zj"></script>
+    <script src="spaceedit.js?v=20261217zj"></script>
   </body>
 </html>
