@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217zt" />
+    <link rel="stylesheet" href="style.css?v=20261217zu" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -865,7 +865,7 @@
   .tb-gh b{color:var(--gc);font-size:15px;font-weight:800;} .tb-gh small{color:#8FA39A;font-size:12px;}
   .tb-gh svg{color:var(--gc);transition:transform .15s;} .tb-g.fold .tb-gh svg{transform:rotate(-90deg);} .tb-g.fold .tb-t{display:none;}
   .tb-t{border-left:5px solid var(--gc);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:auto;}
-  .tb-r{display:grid;grid-template-columns:50px minmax(0,1.1fr) minmax(0,1.9fr) 80px minmax(0,.9fr) 108px minmax(0,1.3fr) 100px 104px 122px 104px 88px minmax(0,1.3fr) 36px;align-items:stretch;border-bottom:1px solid #EEF2F0;min-width:1180px;}
+  .tb-r{display:grid;grid-template-columns:50px minmax(0,1.25fr) minmax(0,2.8fr) 80px 116px 112px 126px 108px 104px minmax(0,1.4fr) 36px;align-items:stretch;border-bottom:1px solid #EEF2F0;min-width:1100px;}
   .tb-r:last-child{border-bottom:0;}
   .tb-r>div{display:flex;align-items:center;padding:0 8px;min-height:38px;font-size:13px;color:#14302A;border-right:1px solid #EEF2F0;min-width:0;}
   .tb-r>div:last-child{border-right:0;justify-content:center;}
@@ -884,9 +884,21 @@
   .tb-r input.ed,.tb-r select.ed{width:100%;border:1px solid transparent;background:transparent;font:inherit;font-size:13px;color:#14302A;padding:6px 4px;border-radius:6px;min-width:0;}
   .tb-r input.ed:hover,.tb-r select.ed:hover{border-color:#D7E5DE;background:#fff;} .tb-r input.ed:focus,.tb-r select.ed:focus{outline:2px solid #5DCAA5;background:#fff;}
   .tb-no{font-size:12px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:6px;padding:2px 6px;}
-  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-DOC空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
+  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
   .tb-ball{font-size:11px;font-weight:800;border-radius:99px;padding:2px 8px;white-space:nowrap;} .tb-ball.us{background:#E6F4EE;color:#0d5b47;} .tb-ball.them{background:#F3E8FD;color:#8A3FC8;} .tb-ball.bv{background:#E6E8F7;color:#333F9E;}
   .tb-sub{font-size:11.5px;color:#6A7A72;}
+  /* 企業名・依頼内容は折り返して全部見せる（2026-12-17 田中さん「企業名とタイトルは全部みれるように」） */
+  .tb-r .tb-cocell{padding:6px 10px;} .tb-coname{color:#0d5b47;font-weight:700;line-height:1.45;word-break:break-word;cursor:text;}
+  .tb-r .tb-ttl{flex-wrap:wrap;gap:4px 6px;padding:7px 10px;cursor:pointer;line-height:1.45;} .tb-r .tb-ttl:hover{background:#EFF8F4;}
+  .tb-ttx{font-weight:700;color:#14302A;word-break:break-word;flex:1 1 60%;min-width:0;} .tb-ph{color:#9AABA3;font-weight:600;}
+  .tb-hint{flex-basis:100%;font-size:11.5px;color:#6A7A72;}
+  .tb-chev{flex:none;color:#9AABA3;transition:transform .15s;margin-left:auto;} .tb-ttl.open .tb-chev{transform:rotate(180deg);color:#1d9e75;}
+  .tb-det{display:flex;flex-wrap:wrap;gap:10px 14px;padding:12px 16px 14px 60px;background:#F6FAF8;border-bottom:1px solid #E3EEE9;min-width:1100px;box-sizing:border-box;}
+  .tb-det label{display:flex;flex-direction:column;gap:4px;width:170px;} .tb-det label.w{width:100%;} .tb-det label.w2{width:280px;}
+  .tb-det label>span,.tb-detsrc>span{font-size:11px;font-weight:800;color:#6A7A72;}
+  .tb-det .ed{border:1px solid #D7E5DE !important;border-radius:8px;background:#fff !important;padding:6px 8px;font:inherit;font-size:13px;width:100%;box-sizing:border-box;}
+  .tb-det textarea.ed{resize:vertical;line-height:1.5;min-height:40px;}
+  .tb-detsrc{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#33463E;align-self:flex-end;padding-bottom:6px;}
   .tb-pen{display:inline-grid;place-items:center;width:20px;height:20px;margin-left:5px;border:0;border-radius:6px;background:#E6F4EE;color:#0d5b47;cursor:pointer;padding:0;} .tb-pen:hover{background:#5DCAA5;color:#fff;}
   .tb-whopop{z-index:900;width:220px;background:#fff;border:1px solid #D7E5DE;border-radius:12px;box-shadow:0 10px 28px rgba(11,59,46,.18);padding:10px;font-size:13px;color:#14302A;}
   .tb-whopop b{display:block;font-size:12px;color:#6A7A72;margin:0 0 6px;}
@@ -1985,7 +1997,7 @@
           <div id="vDocs" hidden style="height:calc(100vh - 66px)"><iframe id="kxDocsFrame" title="kincloud" allow="clipboard-read; clipboard-write; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vTask" hidden><div class="tb-bar">
             <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button><button type="button" data-ball="ブレインバース">ブレインバースボール</button></div>
-            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="DOC空間">DOC空間</button></div>
+            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button></div>
             <select id="tbWho" class="tb-sel"><option value="">対応者すべて</option></select>
             <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
             <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span>
@@ -2054,8 +2066,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217zt" defer></script>
-    <script src="kinxs.js?v=20261217zt"></script>
+    <script src="kbchat.js?v=20261217zu" defer></script>
+    <script src="kinxs.js?v=20261217zu"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

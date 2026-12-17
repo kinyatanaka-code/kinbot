@@ -4988,7 +4988,7 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 
 
 // ── 制作タスク（2026-12-17 田中さん「タスクのメニューバーを monday みたいに」＋「タスク管理で頼まれた内容」）
-//   AI・DOC空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
+//   AI・空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
 //   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
 //   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
 const TB = { items: [], ball: "", kind: "", who: "", q: "", done: false, people: [] };
@@ -4998,7 +4998,7 @@ const TB_BV = "ブレインバース";   // 対応者に選べる外の会社（
 const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
 function tbToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
 async function tbInit() {
-  if (tbInit.done) return; tbInit.done = true;
+  if (tbInit.done) return; tbInit.done = true; TB.open = TB.open || new Set();
   const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
   seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
   $("tbWho").addEventListener("change", () => { TB.whoF = $("tbWho").value; tbRender(); });
@@ -5027,6 +5027,19 @@ async function tbLoad() {
 // 対応者は名前（名字）で持つ。前に入れたメールアドレスのものは、名字に直して出す
 function tbName(email) { if (!email) return ""; if (email === TB_BV || !/@/.test(email)) return email;
   const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
+// 依頼内容の下に、詰めて出す小さな印（シーン名・作業・置く場所）。開かなくても中身が少し分かるように
+function tbDetailHint(t) { const a = [t.scene, t.work_type, t.place_spec === "あり" ? `場所：${t.place_note || "指定あり"}` : ""].filter(Boolean); return a.length ? `<span class="tb-hint">${a.map((x) => esc(x)).join(" ・ ")}</span>` : ""; }
+// 詳細：依頼内容（全文を直せる）・シーン名・作業・置く場所・出どころ
+function tbDetail(t) {
+  return `<div class="tb-det" data-id="${t.id}">
+    <label class="w"><span>依頼内容</span><textarea class="ed" data-f="request" rows="2" placeholder="何をどうするか">${esc(t.request || "")}</textarea></label>
+    <label><span>シーン名</span><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="例：受付" /></label>
+    <label><span>作業</span><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></label>
+    <label><span>置く場所</span><select class="ed" data-f="place_spec" title="お客さまから置く場所の指定があるか"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>
+    ${t.place_spec === "あり" ? `<label class="w2"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
+    ${t.src ? `<div class="tb-detsrc"><span>出どころ</span>${esc(t.src)}${t.src_note ? `　${esc(t.src_note)}` : ""}</div>` : ""}
+  </div>`;
+}
 function tbWhoEditor(btn) {
   document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
   const pop = document.createElement("div"); pop.className = "tb-pop tb-whopop"; const r = btn.getBoundingClientRect();
@@ -5059,12 +5072,9 @@ function tbRender() {
     const ballAt = t.ball_at ? md(new Date(new Date(t.ball_at).getTime() + 9 * 3600000).toISOString().slice(0, 10)) : "";
     return `<div class="tb-r" data-id="${t.id}">
       <div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
-      <div><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" /></div>
-      <div style="gap:4px">${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<input class="ed" data-f="request" value="${esc(t.request || "")}" placeholder="依頼内容" title="${esc(t.request || "")}" /></div>
+      <div class="tb-cocell">${t.co_name ? `<span class="tb-coname" data-coedit title="押すと企業名を直せます">${esc(t.co_name)}</span>` : `<input class="ed" data-f="co_name" list="tbCos" value="" placeholder="企業名" />`}</div>
+      <div class="tb-ttl ${TB.open.has(String(t.id)) ? "open" : ""}" data-open>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span>${tbDetailHint(t)}<svg class="tb-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
-      <div><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="シーン名" title="${esc(t.scene || "")}" /></div>
-      <div><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></div>
-      <div style="gap:4px"><select class="ed" data-f="place_spec" style="width:88px;flex:none" title="お客さまから置く場所の指定があるか"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select>${t.place_spec === "あり" ? `<input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="どの辺（例：受付の右・壁の上）" title="${esc(t.place_note || "")}" />` : ""}</div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
       <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
@@ -5072,16 +5082,22 @@ function tbRender() {
       <div><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" title="依頼日" /></div>
       <div><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" placeholder="次にやること（ひとこと）" title="${esc(t.next_note || "")}" /></div>
       <div><button type="button" class="tb-del" data-del title="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></div>
-    </div>`;
+    </div>${TB.open.has(String(t.id)) ? tbDetail(t) : ""}`;
   };
-  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>シーン名</div><div>作業</div><div>置く場所</div><div>期日</div><div>対応者<button type="button" class="tb-pen" id="tbWhoEdit" title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容（押すと詳細）</div><div>種別</div><div>期日</div><div>対応者<button type="button" class="tb-pen" id="tbWhoEdit" title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
   $("tbBody").innerHTML = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("") || `<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div>`}</div></div>`;
   const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
   // 文字の欄：変えて離れたら（Enter でも）保存
   $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
   $("tbBody").querySelectorAll("input.ed[type=date], select.ed").forEach((inp) => inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })));
   { const pen = $("tbWhoEdit"); if (pen) pen.addEventListener("click", (e) => { e.stopPropagation(); tbWhoEditor(pen); }); }
-  $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "DOC空間" : t.kind === "DOC空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
+  $("tbBody").querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("input,select,textarea,button")) return; const id = el.closest("[data-id]").dataset.id; TB.open.has(id) ? TB.open.delete(id) : TB.open.add(id); tbRender(); }));
+  $("tbBody").querySelectorAll("[data-coedit]").forEach((el) => el.addEventListener("click", () => { const t = tOf(el); const box = el.parentElement;
+    box.innerHTML = `<input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" />`; const inp = box.querySelector("input"); inp.focus(); inp.select();
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); if (e.key === "Escape") tbRender(); });
+    inp.addEventListener("blur", () => { if (inp.value.trim() !== (t.co_name || "")) tbPatch(t, { co_name: inp.value }); else tbRender(); }); }));
+  $("tbBody").querySelectorAll("textarea.ed").forEach((ta) => { const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; }; fit(); ta.addEventListener("input", fit); ta.addEventListener("change", () => tbPatch(tOf(ta), { [ta.dataset.f]: ta.value })); });
+  $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "空間" : t.kind === "空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
   $("tbBody").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); if (confirm(`「${t.co_name || ""} ${t.request || ""}」を消しますか？`)) tbPatch(t, { deleted: true }); }));
   $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation(); document.querySelectorAll(".tb-pop").forEach((x) => x.remove());

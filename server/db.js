@@ -1379,6 +1379,8 @@ export async function initDb() {
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_key TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_note TEXT;`);
+  // 種別の呼び名を「DOC空間」から「空間」に（2026-12-17 田中さん「DOC空間というよりは空間でいい」）
+  await sq(`UPDATE kx_prod_tasks SET kind = '空間' WHERE kind = 'DOC空間';`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
