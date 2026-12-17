@@ -434,6 +434,40 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // メディアの画像・動画を、空間に新しく置く（2026-12-17 田中さん「メディアからつかんで、空間にドロップできるようにしたい」）
+  //   画像は「パネル」、動画は「動画」のホットスポットとして作る。本文はほかのホットスポットと同じ形（id＝ホットスポットID、画像は #ID_src）
+  //   ACF は空の欄まで全部入れる（空のままの欄があると、空間の作りが部品の扱いを変えることがあったため）。新しく作ったものは REST では ACF が入らないので、管理画面の形で入れる
+  app.post("/api/space/hotspot/new", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const scene = String(req.body?.scene || "").trim().slice(0, 120);
+      const kind = req.body?.kind === "video" ? "video" : req.body?.kind === "image" ? "image" : "";
+      const mediaId = parseInt(req.body?.mediaId, 10);
+      if (!site || !scene || !kind || !mediaId) return res.status(400).json({ error: "空間・場面・置くもの（画像か動画）が分かりません" });
+      const num = (v, d) => { const a = String(v || "").trim().split(/\s+/).map(Number); return a.length === 3 && a.every(Number.isFinite) ? a.map((x) => Number(x.toFixed(5))).join(" ") : d; };
+      const pos = num(req.body?.position, "0 0 -3"), rot = num(req.body?.rotation, "0 0 0");
+      const stamp = Date.now().toString(36).slice(-5);
+      const slug = scene.replace(/[^\w-]+/g, "-").slice(0, 40);
+      const hid = `${kind === "image" ? "img" : "movie"}-drop-${slug}-${stamp}`;
+      let content;
+      if (kind === "image") {
+        const w0 = Number(req.body?.w) || 16, h0 = Number(req.body?.h) || 9; const W = 1.6, H = Math.max(0.3, Math.min(3, Number((W * h0 / w0).toFixed(3))));
+        content = `<a-plane id="${hid}" position="${pos}" rotation="${rot}" src="#${hid}_src" material="transparent: true" geometry="width: ${W}; height: ${H}" class="" scale="1 1 1" visible=""></a-plane>`;
+      } else content = `<a-entity id="${hid}" position="${pos}" rotation="${rot}" scale="3 3 3" data-mute="on"></a-entity>`;
+      const name = String(req.body?.name || "").replace(/[\r\n<>]/g, "").slice(0, 60) || (kind === "image" ? "画像" : "動画");
+      const sceneTitle = String(req.body?.sceneTitle || scene).replace(/[\r\n<>]/g, "").slice(0, 60);
+      const title = `[${kind === "image" ? "画像" : "動画"}]${name}_${sceneTitle}`;
+      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title, status: "publish", content: htmlBlock(content) });
+      const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
+      const acf = { type: kind === "image" ? "panel" : "video", "hotspot-id": hid, "put-scene-id": scene, "btn-text": "", "move-secne-id": "", "move-rotate": "0", click_link: "", "hotspot-edit": "", "panel-img": kind === "image" ? mediaId : "", video_file: kind === "video" ? mediaId : "", "file-glb": "", iframe_url: "" };
+      let ok = false, why = "";
+      try { await adminAcfSave(site, j.id, acf); const { j: c } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,acf`); ok = !!(c && c.acf && c.acf.type); if (!ok) why = "設定が空のままでした"; } catch (e) { why = e.message; }
+      cache.delete(site);
+      if (!ok) return res.status(502).json({ error: `置きましたが、設定（ACF）が入りませんでした：${why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null });
+      console.log(`[space] ${site} の ${scene} にメディア ${mediaId} を${kind === "image" ? "パネル" : "動画"}として置きました（${j.id}）by ${req.user}`);
+      res.json({ ok: true, id: j.id, backupId: bk?.id || null });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 公開・非公開を切りかえる（非公開＝お客様の空間には出さない。消さないので、いつでも公開に戻せる）（2026-12-17）
   app.post("/api/space/hotspot/:id/status", async (req, res) => {
     try {

@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zf" />
+    <link rel="stylesheet" href="style.css?v=20261217zg" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -181,7 +181,10 @@
       html.kb-tab .se-view { border-radius: 0; }
       html.kb-tab .se-tools { top: 10px; }
       html.kb-tab .se-view .se-side { top: 56px; }
-    </style>
+      /* メディアから空間へ落とせるとき：3D の画面のふちを光らせる */
+  #seView.se-dropok{outline:3px dashed #5DCAA5;outline-offset:-6px;}
+  .sm-media[draggable=true]{cursor:grab;} .sm-media[draggable=true]:active{cursor:grabbing;}
+</style>
   </head>
   <body>
     <div class="app">
@@ -278,7 +281,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zf"></script>
-    <script src="spaceedit.js?v=20261217zf"></script>
+    <script src="nav.js?v=20261217zg"></script>
+    <script src="spaceedit.js?v=20261217zg"></script>
   </body>
 </html>

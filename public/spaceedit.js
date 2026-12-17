@@ -929,7 +929,8 @@ async function renderMenuMedia(force) {
     if (!items.length) { box.innerHTML = `<div class="sm-empty">まだメディアがありません。上から足してください</div>`; return; }
     box.innerHTML = items.map((m) => {
       const th = m.media_type === "image" ? (m.media_details?.sizes?.medium?.source_url || m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : "";
-      return `<div class="sm-media" data-url="${esc(m.source_url)}" data-kind="${esc(m.media_type)}">
+      const vid = m.media_type !== "image" && /^video\//.test(m.mime_type || "");
+      return `<div class="sm-media" draggable="${m.media_type === "image" || vid ? "true" : "false"}" data-id="${m.id}" data-url="${esc(m.source_url)}" data-kind="${esc(m.media_type === "image" ? "image" : vid ? "video" : "file")}" data-w="${Number(m.media_details?.width) || ""}" data-h="${Number(m.media_details?.height) || ""}" data-name="${esc(((m.title && m.title.rendered) || "").replace(/&amp;/g, "&").slice(0, 40))}" title="${m.media_type === "image" || vid ? "つかんで空間に落とすと置けます（パネルの上に落とすと、そのパネルの画像を替えます）" : ""}">
         <div class="sm-th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></svg>`}</div>
         <div class="sm-mt">${esc((m.title && m.title.rendered) || "").replace(/&amp;/g, "&").slice(0, 40)}</div>
         <div class="sm-ma"><button type="button" data-mcopy title="アドレスをコピー">コピー</button>${m.media_type === "image" ? `<button type="button" data-muse title="選んでいるパネルの画像にする">パネルに使う</button>` : ""}</div></div>`;
@@ -1050,6 +1051,42 @@ document.addEventListener("input", (e) => {
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])]; const v = Number(e.target.value) / 100;
   for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { ...cur, q: cur.q, s: v }); applyDirty(id); }
   $("seMenuPct").textContent = `${e.target.value}%`; updSave(); updMenuBadge(); updMenuFoot();
+});
+// メディアから空間へ：つかんで、3D の画面に落とす（2026-12-17 田中さん「メディアからつかんで、空間にドロップできるようにしたい」）
+//   パネルの上に落とした画像 → そのパネルの画像を替える（保存で出る）。何もないところ → 落とした場所に新しく置く（画像はパネル、動画は動画）
+const SE_DRAG = "text/x-se-media";
+document.addEventListener("dragstart", (e) => {
+  const m = e.target.closest && e.target.closest(".sm-media[draggable=true]"); if (!m) return;
+  e.dataTransfer.setData(SE_DRAG, JSON.stringify({ id: Number(m.dataset.id), url: m.dataset.url, kind: m.dataset.kind, w: Number(m.dataset.w) || 0, h: Number(m.dataset.h) || 0, name: m.dataset.name || "" }));
+  e.dataTransfer.effectAllowed = "copy"; $("seView").classList.add("se-dropok");
+});
+document.addEventListener("dragend", () => $("seView").classList.remove("se-dropok"));
+$("seView").addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes(SE_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+$("seView").addEventListener("drop", async (e) => {
+  if (![...e.dataTransfer.types].includes(SE_DRAG)) return; e.preventDefault(); $("seView").classList.remove("se-dropok");
+  let d; try { d = JSON.parse(e.dataTransfer.getData(SE_DRAG)); } catch { return; }
+  if (!st.scene || !d || !d.id) return;
+  const msg = $("seMediaMsg");
+  // パネルの上に画像を落としたら、そのパネルの画像を替える
+  const hit = (hitAll(e) || []).map((x) => st.data.hotspots.find((h) => h.id === x.id)).find((h) => h && h.acf?.type === "panel");
+  if (hit && d.kind === "image") {
+    const f = st.fields.get(hit.id) || { acf: {} }; f.imgPick = d.url; st.fields.set(hit.id, f); st.imgOver.set(hit.id, d.url);
+    msg.textContent = `「${hit.title}」の画像を替えました（まだ保存していません。保存で、お客様の空間に出ます）`;
+    updSave(); updMenuBadge(); openScene(st.scene.sceneId, { keepView: true }); select(hit.id); return;
+  }
+  if (!st.canSave) { msg.textContent = "国内の中継の準備ができてから置けます"; return; }
+  // 落とした場所の向きに、3m 先へ。こちらを向くように回す
+  const dir = dirFromEvent(e).ray.direction.clone().normalize(); const p = dir.multiplyScalar(3);
+  const f5 = (n) => Number(n.toFixed(5));
+  const rot = `${f5(THREE.MathUtils.radToDeg(Math.atan2(p.y, Math.hypot(p.x, p.z))))} ${f5(THREE.MathUtils.radToDeg(Math.atan2(-p.x, -p.z)))} 0`;
+  if (!confirm(`「${d.name || (d.kind === "image" ? "画像" : "動画")}」を、この場面の落とした場所に${d.kind === "image" ? "パネル" : "動画"}として新しく置きますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  msg.textContent = "置いています…";
+  try {
+    const r = await api("/api/space/hotspot/new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, sceneTitle: st.scene.title, kind: d.kind, mediaId: d.id, w: d.w, h: d.h, name: d.name, position: `${f5(p.x)} ${f5(p.y)} ${f5(p.z)}`, rotation: rot }) });
+    if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
+    msg.textContent = `置きました。矢印と枠で、位置・向き・大きさを合わせてください`;
+    const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); st.multi = new Set([r.id]); select(r.id);
+  } catch (err) { msg.textContent = `置けませんでした：${err.message}`; }
 });
 // メディアの欄にファイルを落としても上げられる
 for (const ev of ["dragover", "drop"]) $("seMenuMedia").addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" && e.dataTransfer.files.length) uploadMedia(e.dataTransfer.files); });
