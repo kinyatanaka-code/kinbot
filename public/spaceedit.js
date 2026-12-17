@@ -283,7 +283,10 @@ function rotBetween(d0, d1) {
   return qp.multiply(qy);
 }
 let drag = null;
+// いまは見るだけ（保存のボタンをしまっているので、ホットスポットはつかめないようにする。作り直すときに false にする）
+const VIEW_ONLY = true;
 function onDown(ev) {
+  if (VIEW_ONLY) return;
   if (!st.scene || (ev.button && ev.button !== 0)) return;
   if (ev.target && ev.target.closest && ev.target.closest(".se-ov")) return;   // 3D の上に重ねた一覧やボタンを押したときは、つかまない
   const h = hitWrap(ev); if (!h) return;
@@ -738,6 +741,6 @@ async function softOpen(sceneId, opt = {}) {
   const turn = st.turn;
   try { await soft.loadPano(proxied(st.scene.image)); } catch (e) { if (turn === st.turn) $("seMsg").textContent = e.message; return; }
   if (turn !== st.turn) return;
-  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る・ホットスポットをつかむと動かせます";
+  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る";
   soft.redraw(); renderList(); renderDet(); setTimeout(prefetchScenes, 300);
 }
