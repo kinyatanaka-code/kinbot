@@ -1552,6 +1552,16 @@ function decorate(h, tops, add, doc = document) {
     if (pos.length < 3 || pos.some((n) => !Number.isFinite(n))) return;
     const L = labelImg(t); const H = 0.32 * Math.max(1, t.split("\n").length * 0.75), W = H * L.aspect;
     const d = Math.hypot(pos[0], pos[2]) || 1; const k = Math.max(0, (d - 0.15) / d);   // 少しだけ手前（真ん中寄り）に出して、ボタンに埋もれないように
+    // 本番の空間は、文字の帯をボタン（丸い板・移動の丸）の「子ども」にして、ボタンから見て 0 0 -0.35・向き 90 0 0 に置く。
+    //   だからボタンを傾けると帯もいっしょに動き、向きによっては裏返る。エディタも同じ置き方にして、本番と同じ見え方にする
+    //   （2026-12-17 田中さん「本番とエディタがちがう」。前は帯をボタンと別に、いつもボタンの下にまっすぐ立てて出していた）
+    const btn = tops[0]; const bt = String(btn.tagName || "").toUpperCase();
+    if (bt === "A-CYLINDER" || bt === "A-CIRCLE") {
+      const el = doc.createElement("a-plane"); el.setAttribute("data-se-helper", "label");
+      el.setAttribute("position", "0 0 -0.35"); el.setAttribute("rotation", "90 0 0");
+      el.setAttribute("width", String(W)); el.setAttribute("height", String(H)); el.setAttribute("material", "shader: flat; transparent: true; side: double"); el.setAttribute("src", L.url);
+      btn.appendChild(el); return;
+    }
     const yaw = THREE.MathUtils.radToDeg(Math.atan2(-pos[0], -pos[2]));               // 空間の真ん中を向く
     const el = doc.createElement("a-plane"); el.setAttribute("data-se-helper", "label");
     el.setAttribute("position", `${pos[0] * k} ${pos[1] - 0.14 - H / 2} ${pos[2] * k}`); el.setAttribute("rotation", `0 ${yaw} 0`);
