@@ -368,6 +368,19 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // 調べもの：管理画面の編集ページの作り（フォームの種類・ACF の欄の名前とキー）を見る。中身（値）は返さない
+  app.get("/api/space/admin-form", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); const id = parseInt(req.query.id, 10); if (!site || !id) return res.status(400).json({ error: "空間とホットスポットを指定してください" });
+      const ss = await wpSession(dep, site); const r = await relayFetch(`${site}/wp-admin/post.php?post=${id}&action=edit`, { headers: { cookie: ss.cookie } });
+      const html = r.text || "";
+      const fields = [...html.matchAll(/class="acf-field[^"]*"[^>]*data-name="([^"]+)"[^>]*data-type="([^"]+)"[^>]*data-key="([^"]+)"/g)].map((m) => ({ name: m[1], type: m[2], key: m[3] }));
+      const fields2 = fields.length ? [] : [...html.matchAll(/data-key="(field_[^"]+)"[^>]*data-name="([^"]+)"/g)].map((m) => ({ key: m[1], name: m[2] }));
+      const hidden = [...html.matchAll(/<input[^>]*type=["']hidden["'][^>]*name=["']([^"']+)["']/g)].map((m) => m[1]);
+      res.json({ status: r.status, len: html.length, block: /block-editor|wp-block-editor|metabox-base-form/.test(html), classicForm: /<form[^>]+name=["']post["']/.test(html), fields: fields.length ? fields : fields2, hidden: [...new Set(hidden)].slice(0, 60), title: (html.match(/<title>([^<]*)/) || [])[1] || "" });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   // 設定（ACF）が空のホットスポットに、種類・名前・場面・ファイルを入れ直す（足したのに出てこなかったものを直す）
   app.post("/api/space/hotspot/:id/acf-fix", async (req, res) => {
     try {
