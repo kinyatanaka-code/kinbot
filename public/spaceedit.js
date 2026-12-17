@@ -1021,6 +1021,7 @@ function renderMenuSel() {
     ${(st.drafts || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(st.scene ? st.scene.sceneId : "")).map((h) => `<label class="off" title="非表示（お客様の空間に出ていない）"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(txtS(h.title) || h.acf?.["hotspot-id"] || h.id)}</span><small class="sm-off">非表示</small><button type="button" class="sm-ib" data-show="${h.id}" title="お客様の空間に出す（表示に戻す）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" data-draft="1" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("")}</div>
     ${ids.length === 1 && ["modal", "move"].includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div>
       <textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(st.data.hotspots.find((x) => x.id === ids[0])))}</textarea>` : ""}
+    ${ids.length === 1 && LINKABLE.includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? linkBox(st.data.hotspots.find((x) => x.id === ids[0])) : ""}
     ${ids.length ? `<div class="sm-h">大きさ</div>
       <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
         <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
@@ -1174,6 +1175,30 @@ $("seMenu").addEventListener("change", (e) => {
   const c = e.target.closest("[data-pick]"); if (!c) return;
   const id = Number(c.dataset.pick); if (st.sel && !st.multi.size) st.multi.add(st.sel);
   if (c.checked) { st.multi.add(id); select(id); } else { st.multi.delete(id); select(st.sel === id ? [...st.multi][0] || null : st.sel); }
+});
+// 押したときに開くリンク（2026-12-18 田中さん「画像をクリックしたらリンクに飛ばすことができるけど、それもエディタから簡単にできるようにしたい」）。
+//   本番の空間は、ホットスポットの「click_link」にアドレスが入っていると、その画像を押せるようにして、押すとそのページを開く。
+//   選んだメニューにアドレスの欄を出し、入れて保存するだけでリンクになるようにした（空にして保存するとリンクを外せる）
+const LINKABLE = ["panel", "link", "glb"];
+const linkOk = (v) => !v || /^(https?:\/\/|mailto:|tel:)/i.test(v);
+function linkBox(h) {
+  const v = String(curVal(h, "click_link") || "");
+  return `<div class="sm-h">押したときに開くリンク</div>
+      <div class="sm-link"><input id="seLinkUrl" class="sm-text" type="url" inputmode="url" placeholder="https://…（入れると、押したときにこのページが開きます）" value="${esc(v)}" />
+        <button type="button" class="sm-lk" id="seLinkOpen" title="このリンクを別のタブで開いて確かめる" ${v && linkOk(v) ? "" : "disabled"}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8.5 8.5"/><path d="M17.5 13.5v4a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5V9A2.5 2.5 0 0 1 7 6.5h4"/></svg></button>
+        <button type="button" class="sm-lk del" id="seLinkClear" title="リンクを外す（保存すると、押しても何も開かなくなります）" ${v ? "" : "disabled"}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button></div>
+      <div class="sm-hint" id="seLinkHint">${v && !linkOk(v) ? '<span style="color:#b3473b">https:// から入れてください</span>' : v ? "保存すると、本番の空間でこの画像を押すとリンクが開きます" : "アドレスを入れて保存すると、押したときにそのページが開きます"}</div>`;
+}
+function linkSet(val) {
+  const id = st.sel; if (!id) return; const v = String(val || "").trim();
+  setField(id, "click_link", v); updMenuBadge(); updMenuFoot();
+  const ok = linkOk(v); const hint = $("seLinkHint"); if (hint) hint.innerHTML = v && !ok ? '<span style="color:#b3473b">https:// から入れてください</span>' : v ? "保存すると、本番の空間でこの画像を押すとリンクが開きます" : "アドレスを入れて保存すると、押したときにそのページが開きます";
+  if ($("seLinkOpen")) $("seLinkOpen").disabled = !(v && ok); if ($("seLinkClear")) $("seLinkClear").disabled = !v;
+}
+document.addEventListener("input", (e) => { if (e.target.id === "seLinkUrl") linkSet(e.target.value); });
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#seLinkOpen")) { const v = String($("seLinkUrl")?.value || "").trim(); if (v && linkOk(v)) window.open(v, "_blank", "noopener"); }
+  else if (e.target.closest("#seLinkClear")) { if ($("seLinkUrl")) $("seLinkUrl").value = ""; linkSet(""); }
 });
 // ボタンの文字を直す（2026-12-17 田中さん「テキストもエディタから編集できるように」）。打つたびに帯を描き直し、保存で空間に出る
 let _btT = 0;

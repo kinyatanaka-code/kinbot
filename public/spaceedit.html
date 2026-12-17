@@ -13,10 +13,16 @@
       .se-ask-box { background: #fff; border-radius: 14px; box-shadow: 0 10px 34px rgba(0,0,0,.22); padding: 18px 18px 14px; width: min(420px, calc(100vw - 32px)); border-top: 4px solid #1d9e75; }
       .se-ask-msg { white-space: pre-wrap; font-size: 14px; line-height: 1.6; color: #1f2d28; }
       .se-ask-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+      /* 押したときに開くリンクの欄（2026-12-18） */
+      .sm-link { display: flex; gap: 6px; align-items: center; }
+      .sm-link .sm-text { min-height: 0; resize: none; flex: 1 1 auto; }
+      .sm-lk { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 10px; border: 1px solid #d7e0db; background: #fff; color: #1d9e75; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+      .sm-lk.del { color: #b3473b; }
+      .sm-lk:disabled { opacity: .4; cursor: default; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217za" />
+    <link rel="stylesheet" href="style.css?v=20261218a" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -319,7 +325,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217za"></script>
-    <script src="spaceedit.js?v=20261217za"></script>
+    <script src="nav.js?v=20261218a"></script>
+    <script src="spaceedit.js?v=20261218a"></script>
   </body>
 </html>
