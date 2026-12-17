@@ -10,6 +10,7 @@
 //
 // 360°の写真は、ブラウザの 3D 表示（WebGL）で別のサイトの画像を使うと読めないことがあるため、kinbot を通して渡す（/api/space/img）。
 
+import { Readable } from "node:stream";
 import multer from "multer";
 import * as XLSX from "xlsx";
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -195,6 +196,17 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       let u; try { u = new URL(String(req.query.u || "")); } catch { return res.status(400).end(); }
       if (u.protocol !== "https:" || !/\.aticoti\.com$/i.test(u.hostname)) return res.status(400).end();
       // 一度取った写真はサーバーの手元に残し、2回目からは空間のサーバーまで取りに行かない（日本→海外→日本の往復をはぶいて速くする・2026-12-17）
+      // 動画は「頭の少しだけ」を取りに行けるようにする（ブラウザが Range で頼む）。Editor では最初の1コマ（サムネ）だけ要るので、全部は運ばない（2026-12-17）
+      if (req.headers.range && /\.(mp4|webm|mov|m4v)$/i.test(u.pathname)) {
+        const r = await fetch(u.href, { headers: { range: String(req.headers.range).slice(0, 60) }, signal: AbortSignal.timeout(30000) });
+        const ct = r.headers.get("content-type") || "video/mp4";
+        if (!(r.status === 206 || r.ok) || !/^video\//i.test(ct)) return res.status(r.ok ? 415 : r.status).end();
+        res.status(r.status); res.setHeader("content-type", ct); res.setHeader("accept-ranges", "bytes"); res.setHeader("cache-control", "private, max-age=86400");
+        for (const h of ["content-range", "content-length"]) { const v = r.headers.get(h); if (v) res.setHeader(h, v); }
+        // 流しながら渡す（ブラウザが最初の1コマを見たら途中で切るので、そこで空間からの取り寄せも止める）
+        const src = Readable.fromWeb(r.body); req.on("close", () => src.destroy()); src.on("error", () => res.end());
+        return src.pipe(res);
+      }
       const hit = IMG_CACHE.get(u.href);
       if (hit) { IMG_CACHE.delete(u.href); IMG_CACHE.set(u.href, hit); res.setHeader("content-type", hit.ct); res.setHeader("cache-control", "private, max-age=86400"); return res.send(hit.buf); }
       const r = await fetch(u.href, { signal: AbortSignal.timeout(30000) });

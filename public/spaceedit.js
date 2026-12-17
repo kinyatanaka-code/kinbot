@@ -249,6 +249,7 @@ async function openScene(sceneId, opt = {}) {
       }
       w.appendChild(n);
     }
+    decorate(h, [...w.children], (el) => w.appendChild(el));
     group.appendChild(w); st.wraps.set(h.id, w);
     const dq = st.dirty.get(h.id); if (dq) w.addEventListener("loaded", () => applyDirty(h.id), { once: true });
   }
@@ -699,14 +700,19 @@ const soft = {
       const prim = g.primitive || { "a-plane": "plane", "a-image": "plane", "a-video": "plane", "a-circle": "circle", "a-cylinder": "cylinder", "a-gltf-model": "model", "a-box": "plane", "a-text": "" }[tag] || "";
       const src = fixAttr("src", el.getAttribute("src") || m.src || "", soft.curH); const color = el.getAttribute("color") || m.color || "#5DCAA5";
       const opacity = num(el.getAttribute("opacity") ?? m.opacity, 1);
-      let geo = null, kind = "";
+      let geo = null, kind = "", flat = false;
       if (prim === "plane") { geo = new THREE.PlaneGeometry(num(el.getAttribute("width") ?? g.width, 1), num(el.getAttribute("height") ?? g.height, 1)); kind = "rect"; }
       else if (prim === "circle") { const rr = num(el.getAttribute("radius") ?? g.radius, 1); geo = new THREE.PlaneGeometry(rr * 2, rr * 2); kind = "circle"; }
-      else if (prim === "cylinder") { const rr = num(el.getAttribute("radius") ?? g.radius, 1); geo = new THREE.PlaneGeometry(rr * 2, num(el.getAttribute("height") ?? g.height, 1)); kind = "rect"; }
+      else if (prim === "cylinder") {
+        // 円柱：うすいもの（ボタンの丸など）は、上から見た円として描く。高さのあるものは、横から見た四角
+        const rr = num(el.getAttribute("radius") ?? g.radius, 1), hh = num(el.getAttribute("height") ?? g.height, 1);
+        if (hh < rr) { geo = new THREE.PlaneGeometry(rr * 2, rr * 2); kind = "circle"; flat = true; } else { geo = new THREE.PlaneGeometry(rr * 2, hh); kind = "rect"; }
+      }
       else if (prim === "model") { geo = new THREE.PlaneGeometry(0.6, 0.6); kind = "model"; }
       if (geo) {
         const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-        mesh.userData = { kind, src: /^#/.test(src) ? "" : src, color, opacity: Math.max(0.15, Math.min(1, opacity)), video: tag === "a-video" || /\.(mp4|webm|mov)(\?|$)/i.test(src) };
+        if (flat) mesh.rotation.x = -Math.PI / 2;   // 円柱の上の面（円）は、部品の y の向きを向く
+        mesh.userData = { kind, vid: el.getAttribute("data-se-vid") || "", src: /^#/.test(src) ? "" : src, color, opacity: Math.max(0.15, Math.min(1, opacity)), video: tag === "a-video" || /\.(mp4|webm|mov)(\?|$)/i.test(src) };
         o.add(mesh);
       }
       for (const c of el.children) if (/^A-/.test(c.tagName)) o.add(mk(c));
@@ -719,7 +725,8 @@ const soft = {
       if (!tops.length) continue;
       const wo = new THREE.Object3D(); wo.el = { dataset: { hid: String(h.id) } }; soft.curH = h;
       // テンプレートの中の部品をそのまま読む（ページに取り込むと A-Frame の部品になり、位置などが文字でなく形で返ってきて読めないため）
-      const children = tops.map((el) => { const o = mk(el); wo.add(o); return { object3D: o }; });
+      const extra = []; decorate(h, tops, (el) => extra.push(el), tpl.content.ownerDocument);
+      const children = [...tops, ...extra].map((el) => { const o = mk(el); wo.add(o); return { object3D: o }; });
       this.root.add(wo);
       st.wraps.set(h.id, { object3D: wo, children, dataset: { hid: String(h.id) } });
       if (st.dirty.has(h.id)) applyDirty(h.id);
@@ -873,6 +880,8 @@ function renderMenuSel() {
     ${ids.length ? `<div class="sm-chips">${ids.slice(0, 8).map((id) => `<span>${esc(nameOf(id))}</span>`).join("")}${ids.length > 8 ? `<span>ほか${ids.length - 8}件</span>` : ""}</div>` : `<div class="sm-empty">空間の中でホットスポットを押すと選べます。Shift を押しながら押すと、いくつも選べます</div>`}
     <div class="sm-h">この場面のホットスポット（チェックで選ぶ）</div>
     <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}</label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}</div>
+    ${ids.length === 1 && ["modal", "move"].includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div>
+      <textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(st.data.hotspots.find((x) => x.id === ids[0])))}</textarea>` : ""}
     ${ids.length ? `<div class="sm-h">大きさ</div>
       <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
         <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
@@ -1025,6 +1034,13 @@ $("seMenu").addEventListener("change", (e) => {
   const id = Number(c.dataset.pick); if (st.sel && !st.multi.size) st.multi.add(st.sel);
   if (c.checked) { st.multi.add(id); select(id); } else { st.multi.delete(id); select(st.sel === id ? [...st.multi][0] || null : st.sel); }
 });
+// ボタンの文字を直す（2026-12-17 田中さん「テキストもエディタから編集できるように」）。打つたびに帯を描き直し、保存で空間に出る
+let _btT = 0;
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "seBtnText" || !st.sel) return;
+  const id = st.sel; const f = st.fields.get(id) || { acf: {} }; f.acf = { ...(f.acf || {}), "btn-text": e.target.value }; st.fields.set(id, f);
+  updSave(); updMenuBadge(); clearTimeout(_btT); _btT = setTimeout(() => { if (st.scene) openScene(st.scene.sceneId, { keepView: true }); }, 350);
+});
 document.addEventListener("input", (e) => {
   if (e.target.id !== "seMenuRange") return;
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])]; const v = Number(e.target.value) / 100;
@@ -1139,3 +1155,78 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "w" || e.key === "W") setGMode("move"); else if (e.key === "e" || e.key === "E") setGMode("rotate");
 });
 function setGMode(m) { try { localStorage.setItem("seGMode", m); } catch {} renderMenu(); }
+
+
+// ── 本番と同じに見せる飾り（2026-12-17 田中さん「本番ではテキストも表示されているのに、エディタではされていない／動画も最初のサムネと動画と分かるものを」）
+//   空間のページは、ボタンの文字（btn-text）を青い帯で、動画（video_file）を板で出している。中身（本文）には書かれていないので、Editor でも同じものを足して見せる。
+//   足したものは保存の数字には入らない（保存は本文に書いてある部品だけ）。帯の色・大きさは本番に近づけた目安
+const _lab = new Map(), _thumb = new Map();
+function btnText(h) { const f = st.fields.get(h.id); const v = f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, "btn-text") ? f.acf["btn-text"] : h.acf?.["btn-text"]; return String(v || "").replace(/\\n/g, "\n").trim(); }
+// 文字の帯の絵（青い角丸・白い太字）。行が多いときは縦に伸ばす
+function labelImg(text) {
+  if (_lab.has(text)) return _lab.get(text);
+  const lines = text.split("\n").slice(0, 4); const fs = 64, pad = 34, lh = fs * 1.25;
+  const c = document.createElement("canvas"); const x = c.getContext("2d"); x.font = `bold ${fs}px "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif`;
+  const w = Math.min(1600, Math.max(260, Math.ceil(Math.max(...lines.map((l) => x.measureText(l).width))) + pad * 2)); const h = Math.round(lines.length * lh + pad * 1.4);
+  c.width = w; c.height = h; x.font = `bold ${fs}px "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif`;
+  x.fillStyle = "rgba(74,168,224,0.92)"; const r = 14; x.beginPath(); x.moveTo(r, 0); x.arcTo(w, 0, w, h, r); x.arcTo(w, h, 0, h, r); x.arcTo(0, h, 0, 0, r); x.arcTo(0, 0, w, 0, r); x.fill();
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; lines.forEach((l, i) => x.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * lh));
+  const v = { url: c.toDataURL("image/png"), aspect: w / h }; _lab.set(text, v); return v;
+}
+// 動画の板の絵：はじめは「動画」の印だけ。最初の1コマが取れたら、それに再生の印を重ねたものに替える
+function videoPlaceholder(frame) {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 360; const x = c.getContext("2d");
+  if (frame) x.drawImage(frame, 0, 0, 640, 360); else { x.fillStyle = "#101816"; x.fillRect(0, 0, 640, 360); }
+  x.fillStyle = "rgba(0,0,0,.35)"; x.fillRect(0, 0, 640, 360);
+  x.fillStyle = "rgba(255,255,255,.92)"; x.beginPath(); x.arc(320, 180, 58, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#0d5b47"; x.beginPath(); x.moveTo(302, 150); x.lineTo(302, 210); x.lineTo(352, 180); x.closePath(); x.fill();
+  x.fillStyle = "#fff"; x.font = 'bold 30px "Hiragino Sans","Noto Sans JP",sans-serif'; x.textAlign = "left"; x.fillText("動画", 22, 46);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+let _vph = "";
+function videoThumb(url) {
+  if (!_vph) _vph = videoPlaceholder(null);
+  const e = _thumb.get(url); if (e) return e.url || _vph;
+  const ent = { url: "" }; _thumb.set(url, ent);
+  // 最初の少しだけ読んで、0.5秒あたりの1コマを取る（kinbot を通すと、頭の部分だけ運ぶ）
+  const v = document.createElement("video"); v.muted = true; v.preload = "metadata"; v.playsInline = true; v.crossOrigin = "anonymous";
+  const done = () => { try { ent.url = videoPlaceholder(v); refreshVideoThumbs(url, ent.url); } catch {} v.removeAttribute("src"); v.load(); };
+  v.addEventListener("loadedmetadata", () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); } catch { done(); } }, { once: true });
+  v.addEventListener("seeked", done, { once: true });
+  v.addEventListener("error", () => {}, { once: true });
+  v.src = proxied(url);
+  return _vph;
+}
+function refreshVideoThumbs(url, img) {
+  for (const el of document.querySelectorAll("[data-se-vid]")) if (el.getAttribute("data-se-vid") === url) el.setAttribute("src", img);
+  if (st.soft && soft.root) { soft.root.traverse((o) => { if (o.isMesh && o.userData.vid === url) o.userData.src = img; }); soft.redraw(); }
+}
+// ホットスポットに、動画の板・文字の帯を足す（add で足す。3D は部品、軽い表示はテンプレートの要素）
+function decorate(h, tops, add, doc = document) {
+  const type = h.acf?.type;
+  if (type === "video" && h.acf?.video_file && tops[0]) {
+    const url = String(typeof h.acf.video_file === "object" ? h.acf.video_file.url || "" : h.acf.video_file);
+    if (url) {
+      // 本番は「コンテンツ枠」（3.61×2.025 の枠の画像）の中に動画を出しているので、同じ大きさの板にする
+      const p = doc.createElement("a-plane"); p.setAttribute("data-se-helper", "video"); p.setAttribute("data-se-vid", url);
+      p.setAttribute("width", "3.61"); p.setAttribute("height", "2.03"); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", videoThumb(url));
+      tops[0].appendChild(p);
+    }
+  }
+  const t = (type === "modal" || type === "move") ? btnText(h) : "";
+  if (t && tops[0]) {
+    // 3D のときは A-Frame の部品なので、位置が文字でなく {x,y,z} で返ってくることがある
+    //   （立ち上げ前は 0 0 0 が返ることもあるので、本文のテンプレートの文字から読む）
+    const t0 = document.createElement("template"); t0.innerHTML = h.html;
+    const top0 = [...t0.content.querySelectorAll("*")].find((el) => /^A-/.test(el.tagName));
+    const pos = String((top0 && top0.getAttribute("position")) || "0 0 -3").trim().split(/\s+/).map(Number);
+    if (pos.length < 3 || pos.some((n) => !Number.isFinite(n))) return;
+    const L = labelImg(t); const H = 0.32 * Math.max(1, t.split("\n").length * 0.75), W = H * L.aspect;
+    const d = Math.hypot(pos[0], pos[2]) || 1; const k = Math.max(0, (d - 0.15) / d);   // 少しだけ手前（真ん中寄り）に出して、ボタンに埋もれないように
+    const yaw = THREE.MathUtils.radToDeg(Math.atan2(-pos[0], -pos[2]));               // 空間の真ん中を向く
+    const el = doc.createElement("a-plane"); el.setAttribute("data-se-helper", "label");
+    el.setAttribute("position", `${pos[0] * k} ${pos[1] - 0.14 - H / 2} ${pos[2] * k}`); el.setAttribute("rotation", `0 ${yaw} 0`);
+    el.setAttribute("width", String(W)); el.setAttribute("height", String(H)); el.setAttribute("material", "shader: flat; transparent: true; side: double"); el.setAttribute("src", L.url);
+    add(el);
+  }
+}
