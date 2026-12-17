@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217z" />
+    <link rel="stylesheet" href="style.css?v=20261217za" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -35,6 +35,7 @@
       .se-tools { position: absolute; top: 12px; right: 12px; z-index: 7; display: flex; gap: 6px; }
       .se-ic { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.5); background: rgba(255,255,255,.92); color: #0d5b47; display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
       .se-ic:hover { background: #fff; color: #1d9e75; }
+      .se-ic:disabled { color: #9fb3ab; cursor: default; background: rgba(255,255,255,.82); }
       .se-view .se-side { position: absolute; top: 54px; right: 12px; bottom: 12px; width: 300px; z-index: 6; background: rgba(255,255,255,.93); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.22); }
       .se-view.fold .se-side { display: none; }
       /* ホットスポットの一覧はいったんしまう（あとで作り直す）。たたむボタンも一緒に */
@@ -134,13 +135,16 @@
               <span class="grow"></span>
               <span id="seSt" style="font-size:12.5px;color:#6b857b"></span>
               <button class="se-btn ghost" id="seUndo" type="button" hidden style="color:#b3473b">元に戻す</button>
-              <button class="se-btn ghost" id="seReload" type="button" disabled>読み直す</button>
               <button class="se-btn" id="seSave" type="button" disabled>保存</button>
             </div>
             <div class="se-body">
               <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
               <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す</div>
                 <div class="se-tools se-ov">
+                  <!-- ブラウザと同じ形のボタン（2026-12-17 田中さん）：← 直したのを戻す・→ やり直す・回転 読み直す、その右に全画面 -->
+                  <button type="button" class="se-ic" id="seBack" title="元に戻す（直前に保存したものを、保存の前の形に）" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seFwd" title="やり直す（元に戻したものを、もう一度保存した形に）" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seReload" title="読み直す" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg></button>
                   <button type="button" class="se-ic" id="seFull" title="全画面で見る"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg></button>
                   <button type="button" class="se-ic" id="sePanelBtn" title="ホットスポットの一覧をたたむ・出す"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M14.5 4v16"/></svg></button>
                 </div>
@@ -155,7 +159,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217z"></script>
-    <script src="spaceedit.js?v=20261217z"></script>
+    <script src="nav.js?v=20261217za"></script>
+    <script src="spaceedit.js?v=20261217za"></script>
   </body>
 </html>

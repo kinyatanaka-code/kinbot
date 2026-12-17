@@ -441,6 +441,9 @@ function showLast() {
   const b = $("seUndo"); if (!b) return;
   if (!st.last || st.last.site !== st.site) { try { const v = JSON.parse(localStorage.getItem(LAST_KEY(st.site)) || "null"); st.last = v && v.site === st.site ? v : null; } catch { st.last = null; } }
   const L = st.last; b.hidden = !(L && L.items && L.items.length && st.canSave);
+  // 上の ← → ボタン：← は「元に戻す」ができるとき、→ は「やり直す」ができるとき押せる
+  const can = !!(L && L.items && L.items.length && st.canSave);
+  $("seBack").disabled = !(can && L.kind === "undo"); $("seFwd").disabled = !(can && L.kind === "redo");
   if (!b.hidden) { b.textContent = L.kind === "undo" ? `元に戻す（${L.items.length}件）` : `やり直す（${L.items.length}件）`; b.title = L.kind === "undo" ? `${new Date(L.at).toLocaleString("ja-JP")} に保存したものを、保存の前の形に戻します` : "元に戻す前の形（保存した形）に、もう一度します"; }
 }
 async function undoLast() {
@@ -531,6 +534,8 @@ $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));
 $("seUndo").addEventListener("click", undoLast);
+$("seBack").addEventListener("click", () => { if (st.last && st.last.kind === "undo") undoLast(); });
+$("seFwd").addEventListener("click", () => { if (st.last && st.last.kind === "redo") undoLast(); });
 // いま表示している場面（シーン）のシーンIDだけをコピー（2026-12-17 田中さん「表示しているシーンのシーンIDだけをコピーできるように」。前は全場面の一覧を出していた）
 $("seCopyScenes").addEventListener("click", async () => {
   // 頭に「/」を付けてコピーする（そのままアドレスの後ろに付けて使えるように・2026-12-17 田中さん「コピーするときに/を頭にいれてほしい」）
