@@ -1095,7 +1095,7 @@ function gGeom() {
     if (!bb.isEmpty()) {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = 0;
       for (let i = 0; i < 8; i++) { const v = new THREE.Vector3(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z); const q = gProj(v, cam, R); if (!q) continue; ok++; x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-      if (ok >= 4 && x1 - x0 < R.width * 3 && y1 - y0 < R.height * 3) { const pad = 6; box = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; box.rot = [(box.x0 + box.x1) / 2, box.y0 - 28]; }
+      if (ok >= 4 && x1 - x0 < R.width * 3 && y1 - y0 < R.height * 3) { const pad = 6; box = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; box.rot = [(box.x0 + box.x1) / 2, box.y0 - 28]; box.pitch = [box.x1 + 28, (box.y0 + box.y1) / 2]; box.yaw = [(box.x0 + box.x1) / 2, box.y1 + 28]; }
     }
   } catch {}
   return { ids, cam, R, c, c2, L, camPos, parts, box };
@@ -1127,6 +1127,16 @@ function gDraw() {
     x.fillStyle = hb === "spin" ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.beginPath(); x.arc(b.rot[0], b.rot[1], 9, 0, Math.PI * 2); x.fill(); x.stroke();
     x.strokeStyle = hb === "spin" ? "#fff" : "#1d9e75"; x.lineWidth = 1.8; x.beginPath(); x.arc(b.rot[0], b.rot[1], 4.5, -Math.PI * 0.9, Math.PI * 0.5); x.stroke();
     if (gdrag && gdrag.kind === "spin") { x.fillStyle = "rgba(13,91,71,.9)"; x.font = "bold 12px sans-serif"; x.textAlign = "center"; const t = `${Math.round(gdrag.total)}°`; const w = x.measureText(t).width + 14; x.beginPath(); x.roundRect ? x.roundRect(b.rot[0] - w / 2, b.rot[1] - 34, w, 20, 10) : x.rect(b.rot[0] - w / 2, b.rot[1] - 34, w, 20); x.fill(); x.fillStyle = "#fff"; x.fillText(t, b.rot[0], b.rot[1] - 20); }
+    // 縦に倒す丸（右）と、横に向きを変える丸（下）（2026-12-17 田中さん「360度で横回転はできるけど縦回転ができない」）
+    for (const [k, pt, a0, a1, vert] of [["pitch", b.pitch, [b.x1, (b.y0 + b.y1) / 2], null, true], ["yaw", b.yaw, [(b.x0 + b.x1) / 2, b.y1], null, false]]) {
+      x.strokeStyle = "rgba(93,202,165,.95)"; x.lineWidth = 1.5; x.beginPath(); x.moveTo(a0[0], a0[1]); x.lineTo(vert ? pt[0] - 9 : pt[0], vert ? pt[1] : pt[1] - 9); x.stroke();
+      x.fillStyle = hb === k ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.beginPath(); x.arc(pt[0], pt[1], 9, 0, Math.PI * 2); x.fill(); x.stroke();
+      // 中の印：縦の丸は上下の矢印、横の丸は左右の矢印
+      x.strokeStyle = hb === k ? "#fff" : "#1d9e75"; x.fillStyle = x.strokeStyle; x.lineWidth = 1.8; x.beginPath();
+      if (vert) { x.moveTo(pt[0], pt[1] - 4.5); x.lineTo(pt[0], pt[1] + 4.5); x.stroke(); for (const sg of [-1, 1]) { x.beginPath(); x.moveTo(pt[0], pt[1] + sg * 6); x.lineTo(pt[0] - 3, pt[1] + sg * 2.5); x.lineTo(pt[0] + 3, pt[1] + sg * 2.5); x.closePath(); x.fill(); } }
+      else { x.moveTo(pt[0] - 4.5, pt[1]); x.lineTo(pt[0] + 4.5, pt[1]); x.stroke(); for (const sg of [-1, 1]) { x.beginPath(); x.moveTo(pt[0] + sg * 6, pt[1]); x.lineTo(pt[0] + sg * 2.5, pt[1] - 3); x.lineTo(pt[0] + sg * 2.5, pt[1] + 3); x.closePath(); x.fill(); } }
+      if (gdrag && gdrag.kind === k) { x.fillStyle = "rgba(13,91,71,.9)"; x.font = "bold 12px sans-serif"; x.textAlign = "center"; const t = `${vert ? "縦" : "横"} ${Math.round(gdrag.total)}°`; const w = x.measureText(t).width + 14; const lx = vert ? pt[0] + 34 : pt[0], ly = vert ? pt[1] - 10 : pt[1] + 16; x.beginPath(); x.roundRect ? x.roundRect(lx - w / 2, ly, w, 20, 10) : x.rect(lx - w / 2, ly, w, 20); x.fill(); x.fillStyle = "#fff"; x.fillText(t, lx, ly + 14); }
+    }
     // 大きさのかど（4つ）
     for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) { x.fillStyle = hb === k ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.fillRect(px - 6, py - 6, 12, 12); x.strokeRect(px - 6, py - 6, 12, 12); }
   }
@@ -1139,6 +1149,8 @@ function gPick(ev) {
   if (g.box) {
     const b = g.box, rr = ev.touches ? 16 : 10;
     if (Math.hypot(q[0] - b.rot[0], q[1] - b.rot[1]) < rr + 2) return { g, p: { k: "spin", kind: "spin" }, q };
+    if (b.pitch && Math.hypot(q[0] - b.pitch[0], q[1] - b.pitch[1]) < rr + 2) return { g, p: { k: "pitch", kind: "pitch" }, q };
+    if (b.yaw && Math.hypot(q[0] - b.yaw[0], q[1] - b.yaw[1]) < rr + 2) return { g, p: { k: "yaw", kind: "yaw" }, q };
     for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) if (Math.abs(q[0] - px) < rr && Math.abs(q[1] - py) < rr) return { g, p: { k, kind: "corner" }, q };
   }
   let best = null, bd = ev.touches ? 18 : 10;
@@ -1159,6 +1171,10 @@ function gizmoDown(ev) {
   if (p.kind === "corner") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: p.k, kind: "corner", ids: g.ids, cen: [cx, cy], d0: Math.max(8, Math.hypot(q[0] - cx, q[1] - cy)), s0: new Map(g.ids.map((id) => [id, (st.dirty.get(id) || {}).s || 1])) }; return true; }
   // 回す丸：画面の上でぐるっと回す（360度）。軸は「見ている向き」なので、見たまま回る
   if (p.kind === "spin") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: "spin", kind: "spin", ids: g.ids, cen: [cx, cy], c: g.c.clone(), axis: g.c.clone().sub(g.camPos).normalize(), a0: Math.atan2(q[1] - cy, q[0] - cx), total: 0 }; return true; }
+  // 縦の丸：上下に引くと、見ている横向きの軸で前後に倒す。横の丸：左右に引くと、真上の軸で向きを変える（どちらも 360度）
+  if (p.kind === "pitch" || p.kind === "yaw") { const d = g.c.clone().sub(g.camPos).normalize(); const up = new THREE.Vector3(0, 1, 0);
+    const axis = p.kind === "pitch" ? new THREE.Vector3().crossVectors(d, up).normalize() : up; if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0);
+    gdrag = { k: p.kind, kind: p.kind, ids: g.ids, c: g.c.clone(), axis, q0: q.slice(), total: 0, raw: 0 }; return true; }
   if (p.kind === "arrow") { const [a, b] = p.pts; const sx = b[0] - a[0], sy = b[1] - a[1]; gdrag = { k: p.k, kind: "arrow", ids: g.ids, axis: p.v.clone(), q0: q, s2: [sx, sy], L: g.L, done: 0 }; }
   else { const toCam = g.camPos.clone().sub(g.c); gdrag = { k: p.k, kind: "ring", ids: g.ids, axis: p.v.clone(), c: g.c.clone(), c2: g.c2, a0: Math.atan2(q[1] - g.c2[1], q[0] - g.c2[0]), sign: p.v.dot(toCam) > 0 ? -1 : 1 }; }
   return true;
@@ -1177,6 +1193,11 @@ function gizmoMove(ev) {
     if (ev.shiftKey) { const snap = Math.round(gdrag.total / 15) * 15; deg += snap - gdrag.total; gdrag.total = snap; }   // Shift で 15度ずつ
     tiltIds(gdrag.ids, gdrag.axis, deg, gdrag.c); updMenuBadge(); updMenuFoot(); return;
   }
+  if (gdrag.kind === "pitch" || gdrag.kind === "yaw") {
+    // 引いた長さ 1px ＝ 0.6度。Shift で 15度ずつ
+    const raw = (gdrag.kind === "pitch" ? q[1] - gdrag.q0[1] : q[0] - gdrag.q0[0]) * 0.6; let tgt = raw; if (ev.shiftKey) tgt = Math.round(raw / 15) * 15;
+    const deg = tgt - gdrag.total; gdrag.total = tgt; if (deg) tiltIds(gdrag.ids, gdrag.axis, deg, gdrag.c); updMenuBadge(); updMenuFoot(); return;
+  }
   if (gdrag.kind === "arrow") {
     // 矢印の向きに、マウスが進んだ分だけ動かす（画面の上の矢印の長さ ＝ 空間の中の L）
     const [sx, sy] = gdrag.s2; const len2 = sx * sx + sy * sy || 1;
@@ -1189,7 +1210,7 @@ function gizmoMove(ev) {
   updMenuBadge(); updMenuFoot();
 }
 // 矢印・輪に乗ったら太くする（どれをつかめるか分かるように）
-$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k === "nw" || k === "se" ? "nwse-resize" : k === "ne" || k === "sw" ? "nesw-resize" : k === "spin" ? "grab" : k ? "pointer" : ""; });
+$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k === "nw" || k === "se" ? "nwse-resize" : k === "ne" || k === "sw" ? "nesw-resize" : k === "spin" ? "grab" : k === "pitch" ? "ns-resize" : k === "yaw" ? "ew-resize" : k ? "pointer" : ""; });
 (function gLoop() { try { gDraw(); } catch {} requestAnimationFrame(gLoop); })();
 // W：矢印（動かす）、E：輪（回す）。A-Frame の編集画面と同じキー
 document.addEventListener("keydown", (e) => {
