@@ -839,8 +839,51 @@ async function uploadMedia(files) {
   msg.textContent = `${list.length}件を空間のメディアに入れました`;
   renderMenuMedia(true);
 }
+// メニューの窓の位置と大きさ（3D の枠の中での左上・幅・高さ）。動かした・変えたものはこのブラウザに覚える
+function menuRect(r) {
+  const box = $("seMenu"), V = $("seView").getBoundingClientRect(); const M = 4;
+  const w = Math.max(280, Math.min(r.w, V.width - M * 2)), h = Math.max(220, Math.min(r.h, V.height - M * 2));
+  const x = Math.max(M, Math.min(r.x, V.width - w - M)), y = Math.max(M, Math.min(r.y, V.height - h - M));
+  Object.assign(box.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px", bottom: "auto", right: "auto" });
+  return { x, y, w, h };
+}
+function menuPlace() {
+  const V = $("seView").getBoundingClientRect(); let r = null;
+  try { r = JSON.parse(localStorage.getItem("seMenuRect") || "null"); } catch {}
+  if (!r) r = { w: 380, h: 420, x: 12, y: V.height - 420 - 66 };
+  menuRect(r);
+}
+(() => {
+  // つかむ：上の帯で動かす、4つのかどで大きさを変える（マウスでも指でも）
+  let g = null;
+  const box = $("seMenu");
+  const start = (e, mode) => {
+    const p = e.touches ? e.touches[0] : e; const V = $("seView").getBoundingClientRect(); const b = box.getBoundingClientRect();
+    g = { mode, sx: p.clientX, sy: p.clientY, r: { x: b.left - V.left, y: b.top - V.top, w: b.width, h: b.height } };
+    box.classList.add("moving"); e.preventDefault(); e.stopPropagation();
+  };
+  $("seMenuTop").addEventListener("mousedown", (e) => { if (!e.target.closest("button")) start(e, "move"); });
+  $("seMenuTop").addEventListener("touchstart", (e) => { if (!e.target.closest("button")) start(e, "move"); }, { passive: false });
+  for (const h of box.querySelectorAll(".sm-rz")) { h.addEventListener("mousedown", (e) => start(e, h.dataset.c)); h.addEventListener("touchstart", (e) => start(e, h.dataset.c), { passive: false }); }
+  const move = (e) => {
+    if (!g) return; const p = e.touches ? e.touches[0] : e; const dx = p.clientX - g.sx, dy = p.clientY - g.sy; const r = { ...g.r };
+    if (g.mode === "move") { r.x += dx; r.y += dy; }
+    else {
+      if (g.mode.includes("e")) r.w = g.r.w + dx;
+      if (g.mode.includes("s")) r.h = g.r.h + dy;
+      if (g.mode.includes("w")) { r.w = Math.max(280, g.r.w - dx); r.x = g.r.x + (g.r.w - r.w); }
+      if (g.mode.includes("n")) { r.h = Math.max(220, g.r.h - dy); r.y = g.r.y + (g.r.h - r.h); }
+    }
+    g.last = menuRect(r); if (e.cancelable) e.preventDefault();
+  };
+  const end = () => { if (!g) return; box.classList.remove("moving"); if (g.last) try { localStorage.setItem("seMenuRect", JSON.stringify(g.last)); } catch {} g = null; };
+  window.addEventListener("mousemove", move); window.addEventListener("touchmove", move, { passive: false });
+  window.addEventListener("mouseup", end); window.addEventListener("touchend", end);
+  window.addEventListener("resize", () => { if (!box.hidden) { const b = box.getBoundingClientRect(), V = $("seView").getBoundingClientRect(); menuRect({ x: b.left - V.left, y: b.top - V.top, w: b.width, h: b.height }); } });
+})();
 function toggleMenu(open) {
   const box = $("seMenu"); box.hidden = open === undefined ? !box.hidden : !open;
+  if (!box.hidden) menuPlace();
   $("seMenuBtn").classList.toggle("on", !box.hidden);
   if (!box.hidden) { renderMenu(); if (mtab() === "media") renderMenuMedia(); }
 }

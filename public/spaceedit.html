@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zb" />
+    <link rel="stylesheet" href="style.css?v=20261217zc" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -48,9 +48,22 @@
       .se-menu-badge { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; border-radius: 9px; background: #e0742c; color: #fff; font-size: 11px; line-height: 18px; padding: 0 5px; }
       .se-menu-badge[hidden] { display: none; }
       .se-view .se-hint { left: 66px; }
-      .se-menu { position: absolute; z-index: 8; left: 12px; bottom: 66px; width: 380px; height: 420px; min-width: 280px; min-height: 220px; max-width: calc(100% - 24px); max-height: calc(100% - 90px); resize: both; overflow: hidden; display: flex; flex-direction: column; background: rgba(255,255,255,.96); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-radius: 16px; box-shadow: 0 12px 36px rgba(0,0,0,.3); }
+      .se-menu { position: absolute; z-index: 8; left: 12px; bottom: 66px; width: 380px; height: 420px; min-width: 280px; min-height: 220px; max-width: calc(100% - 8px); max-height: calc(100% - 8px); overflow: visible; display: flex; flex-direction: column; background: rgba(255,255,255,.96); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-radius: 16px; box-shadow: 0 12px 36px rgba(0,0,0,.3); }
       .se-menu[hidden] { display: none; }
-      .sm-top { display: flex; align-items: center; gap: 4px; padding: 8px 8px 6px; border-bottom: 1px solid #e3ebe7; }
+      .sm-top { display: flex; align-items: center; gap: 4px; padding: 8px 8px 6px; border-bottom: 1px solid #e3ebe7; cursor: grab; user-select: none; border-radius: 16px 16px 0 0; }
+      .se-menu.moving .sm-top { cursor: grabbing; }
+      .se-menu .sm-body { border-radius: 0 0 16px 16px; }
+      .sm-rz { position: absolute; z-index: 3; width: 18px; height: 18px; }
+      .sm-rz[data-c="nw"] { left: -5px; top: -5px; cursor: nwse-resize; }
+      .sm-rz[data-c="ne"] { right: -5px; top: -5px; cursor: nesw-resize; }
+      .sm-rz[data-c="sw"] { left: -5px; bottom: -5px; cursor: nesw-resize; }
+      .sm-rz[data-c="se"] { right: -5px; bottom: -5px; cursor: nwse-resize; }
+      .sm-rz::after { content: ""; position: absolute; inset: 5px; border-radius: 3px; border: 2px solid transparent; }
+      .sm-rz[data-c="nw"]::after { border-left-color: #1d9e75; border-top-color: #1d9e75; }
+      .sm-rz[data-c="ne"]::after { border-right-color: #1d9e75; border-top-color: #1d9e75; }
+      .sm-rz[data-c="sw"]::after { border-left-color: #1d9e75; border-bottom-color: #1d9e75; }
+      .sm-rz[data-c="se"]::after { border-right-color: #1d9e75; border-bottom-color: #1d9e75; }
+      .se-menu:not(:hover) .sm-rz::after { opacity: .35; }
       .sm-top .grow { flex: 1; }
       .sm-tab { border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 700; color: #5b746a; padding: 6px 12px; border-radius: 10px; cursor: pointer; }
       .sm-tab.on { background: #e6f4ee; color: #0d5b47; }
@@ -72,7 +85,8 @@
       .sm-groups { display: flex; flex-wrap: wrap; gap: 6px; }
       .sm-groups button { border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 12.5px; font-weight: 700; color: #0d5b47; cursor: pointer; }
       .sm-groups small { margin-left: 6px; color: #8a9a93; font-weight: 600; }
-      .sm-foot { position: sticky; bottom: -12px; margin: 14px -12px -12px; padding: 10px 12px; background: #f4f8f6; border-top: 1px solid #e3ebe7; display: flex; align-items: center; gap: 8px; }
+      #seMenuSel:not([hidden]) { display: flex; flex-direction: column; }
+      .sm-foot { position: sticky; bottom: -12px; margin: auto -12px -12px; margin-top: auto; padding: 10px 12px; background: #f4f8f6; border-top: 1px solid #e3ebe7; display: flex; align-items: center; gap: 8px; }
       .sm-foot span { flex: 1; font-size: 12px; color: #5b746a; }
       .se-btn:disabled { opacity: .5; cursor: default; }
       .sm-drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1.5px dashed #b9d6c9; border-radius: 12px; padding: 10px; background: #f6fbf8; }
@@ -186,7 +200,9 @@
                 <!-- 左下のメニュー（2026-12-17 田中さん）：押すと、大きさを変えられる窓が出る。「選んだもの」（大きさ・グループ・保存）と「メディア」 -->
                 <button type="button" class="se-menu-btn se-ov" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
                 <div class="se-menu se-ov" id="seMenu" hidden>
-                  <div class="sm-top"><button type="button" class="sm-tab" data-mtab="sel">選んだもの</button><button type="button" class="sm-tab" data-mtab="media">メディア</button><span class="grow"></span><button type="button" class="sm-x" id="seMenuClose" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+                  <!-- 4つのかど、どこをつかんでも大きさを変えられる。上の帯をつかむと動かせる（2026-12-17 田中さん） -->
+                  <i class="sm-rz" data-c="nw"></i><i class="sm-rz" data-c="ne"></i><i class="sm-rz" data-c="sw"></i><i class="sm-rz" data-c="se"></i>
+                  <div class="sm-top" id="seMenuTop" title="つかんで動かせます"><button type="button" class="sm-tab" data-mtab="sel">選んだもの</button><button type="button" class="sm-tab" data-mtab="media">メディア</button><span class="grow"></span><button type="button" class="sm-x" id="seMenuClose" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
                   <div class="sm-body" id="seMenuSel"></div>
                   <div class="sm-body" id="seMenuMedia" hidden>
                     <div class="sm-drop"><button type="button" class="se-btn" id="seMediaPick">画像・動画を足す</button><span>ここにファイルを落としても足せます（20MB まで・お客様の空間の WordPress に入ります）</span><input type="file" id="seMediaFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden /></div>
@@ -213,7 +229,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zb"></script>
-    <script src="spaceedit.js?v=20261217zb"></script>
+    <script src="nav.js?v=20261217zc"></script>
+    <script src="spaceedit.js?v=20261217zc"></script>
   </body>
 </html>
