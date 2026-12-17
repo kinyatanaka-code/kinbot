@@ -5050,7 +5050,9 @@ function tbWhoEditor(btn) {
   draw(); document.body.appendChild(pop);
 }
 // 制作タスクの画面を窓の高さにぴったり合わせる（上は止まり、タスクだけが中で送られる）
-function tbFit() { const v = $("vTask"); if (!v || v.hidden) return; const top = v.getBoundingClientRect().top + scrollY; v.style.height = Math.max(320, innerHeight - top - 10) + "px"; }
+function tbFit() { const v = $("vTask"); if (!v || v.hidden) return; const top = v.getBoundingClientRect().top + scrollY; let h = Math.max(320, innerHeight - top - 10); v.style.height = h + "px";
+  // 下の余白などで、まだ画面全体が送られるなら、その分だけ縮める（画面は止まったまま）
+  const over = document.scrollingElement.scrollHeight - innerHeight; if (over > 0) v.style.height = Math.max(320, h - over) + "px"; }
 function tbRender() {
   const today = tbToday(); const q = TB.q;
   const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF || tbName(t.assignee) === TB.whoF) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
