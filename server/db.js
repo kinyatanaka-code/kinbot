@@ -1370,6 +1370,11 @@ export async function initDb() {
   // 制作タスク（2026-12-17 田中さん：AI・DOC空間の制作の依頼を、企業番号つきで一覧にする）。営業の資料作成・請求書は入れない
   await sq(`CREATE TABLE IF NOT EXISTS kx_prod_cos (no SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, account_id TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
   await sq(`CREATE TABLE IF NOT EXISTS kx_prod_tasks (id SERIAL PRIMARY KEY, co_no INT, co_name TEXT, account_id TEXT, request TEXT, kind TEXT, due DATE, assignee TEXT, status TEXT DEFAULT '対応前', requested_on DATE DEFAULT (now() AT TIME ZONE 'Asia/Tokyo')::date, ball_at TIMESTAMPTZ, next_note TEXT, done_on DATE, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(), deleted BOOLEAN DEFAULT false);`);
+  // 空間の修正の依頼で要るもの（2026-12-17 田中さん・声で）：シーン名・作業（設置/入れ替え/削除/移動/遷移先の変更）・置く場所の指定があるか・どの辺か
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS scene TEXT;`);
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS work_type TEXT;`);
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_spec TEXT;`);
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_note TEXT;`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17072,7 +17077,7 @@ export async function kxProdCoNo(name, accountId) {
 }
 export async function kxProdList() {
   if (!pool) return [];
-  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
+  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
   return rows;
 }
 export async function kxProdGet(id) {

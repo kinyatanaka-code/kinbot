@@ -4992,7 +4992,9 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 //   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
 //   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
 const TB = { items: [], ball: "", kind: "", who: "", q: "", done: false, people: [] };
-const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"]];
+const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"], ["ブレインバース待ち", "s6", "ブレインバース"]];
+const TB_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
+const TB_BV = "ブレインバース";   // 対応者に選べる外の会社（空間を作っている会社）
 const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
 function tbToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
 async function tbInit() {
@@ -5022,13 +5024,14 @@ async function tbLoad() {
   $("tbWho").innerHTML = `<option value="">対応者すべて</option>` + [...ws].map((w) => `<option value="${esc(w)}">${esc(tbName(w))}</option>`).join(""); $("tbWho").value = cur;
   tbRender();
 }
-function tbName(email) { const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
+function tbName(email) { if (email === TB_BV) return "ブレインバース";
+  const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
 function tbRender() {
   const today = tbToday(); const q = TB.q;
-  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.who || t.assignee === TB.who) && (!q || [t.co_name, t.request, t.next_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
+  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.who || t.assignee === TB.who) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
   $("tbN").textContent = `${list.length}件`;
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
-  const peopleOpts = (cur) => `<option value="">—</option>` + [...new Map([...(TB.people || []).map((p) => [String(p.email || "").toLowerCase(), p]), ...(cur ? [[String(cur).toLowerCase(), { email: cur, name: tbName(cur) }]] : [])]).values()].map((p) => `<option value="${esc(p.email)}" ${String(p.email).toLowerCase() === String(cur || "").toLowerCase() ? "selected" : ""}>${esc(typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name)}</option>`).join("");
+  const peopleOpts = (cur) => `<option value="">—</option><option value="${TB_BV}" ${cur === TB_BV ? "selected" : ""}>ブレインバース</option>` + [...new Map([...(TB.people || []).map((p) => [String(p.email || "").toLowerCase(), p]), ...(cur ? [[String(cur).toLowerCase(), { email: cur, name: tbName(cur) }]] : [])]).values()].map((p) => `<option value="${esc(p.email)}" ${String(p.email).toLowerCase() === String(cur || "").toLowerCase() ? "selected" : ""}>${esc(typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name)}</option>`).join("");
   const row = (t) => {
     const st = t.status || "対応前"; const sc = (TB_ST.find((x) => x[0] === st) || TB_ST[0])[1]; const ball = tbBall(st);
     const n = t.due ? Math.round((new Date(t.due) - new Date(today)) / 86400000) : null;
@@ -5040,16 +5043,19 @@ function tbRender() {
       <div><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" /></div>
       <div><input class="ed" data-f="request" value="${esc(t.request || "")}" placeholder="依頼内容" title="${esc(t.request || "")}" /></div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
+      <div><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="シーン名" title="${esc(t.scene || "")}" /></div>
+      <div><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></div>
+      <div style="gap:4px"><select class="ed" data-f="place_spec" style="width:88px;flex:none" title="お客さまから置く場所の指定があるか"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select>${t.place_spec === "あり" ? `<input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="どの辺（例：受付の右・壁の上）" title="${esc(t.place_note || "")}" />` : ""}</div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
       <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
-      <div style="justify-content:center;flex-direction:column;gap:2px"><span class="tb-ball ${ball === "お客さん" ? "them" : "us"}">${ball}</span>${ballAt ? `<span class="tb-sub" title="ボールが移った日">${ballAt}〜</span>` : ""}</div>
+      <div style="justify-content:center;flex-direction:column;gap:2px"><span class="tb-ball ${ball === "お客さん" ? "them" : ball === "ブレインバース" ? "bv" : "us"}">${ball}</span>${ballAt ? `<span class="tb-sub" title="ボールが移った日">${ballAt}〜</span>` : ""}</div>
       <div><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" title="依頼日" /></div>
       <div><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" placeholder="次にやること（ひとこと）" title="${esc(t.next_note || "")}" /></div>
       <div><button type="button" class="tb-del" data-del title="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></div>
     </div>`;
   };
-  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>期日</div><div>対応者</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>シーン名</div><div>作業</div><div>置く場所</div><div>期日</div><div>対応者</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
   $("tbBody").innerHTML = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("") || `<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div>`}</div></div>`;
   const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
   // 文字の欄：変えて離れたら（Enter でも）保存
@@ -5060,9 +5066,9 @@ function tbRender() {
   $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation(); document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
     const t = tOf(b); const pop = document.createElement("div"); pop.className = "tb-pop";
-    pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
+    pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("") + `<small>ブレインバースボール</small>` + TB_ST.filter((x) => x[2] === "ブレインバース").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
     const rc = b.getBoundingClientRect(); Object.assign(pop.style, { left: `${rc.left + rc.width / 2}px`, top: `${rc.bottom + 4}px` }); document.body.appendChild(pop);
-    pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); tbPatch(t, { status: x.dataset.set }); }));
+    pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); tbPatch(t, { status: x.dataset.set, ...(x.dataset.set === "ブレインバース待ち" && !t.assignee ? { assignee: TB_BV } : {}) }); }));
   }));
 }
 async function tbPatch(t, patch) {
