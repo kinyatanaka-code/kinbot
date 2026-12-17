@@ -174,7 +174,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     if (!got) { try { await adminAcfSave(site, id, { ...acf, ...Object.fromEntries(Object.entries(urls).filter(([k]) => typeof acf[k] !== "number")) }); tries.push("管理画面から"); } catch (e) { errs.push(`管理画面から：${e.message}`); } got = await check(); if (got) return { ok: true, tries, errs }; }
     if (!got) return { ok: false, tries, errs, why: errs.slice(-1)[0] || "WordPress は受け付けましたが、設定が空のままでした" };
     const skipped = [];
-    for (const [k, v] of Object.entries(acf)) { if (k in base) continue; try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] && typeof v === "number" ? v : v } }); } catch (e) { if (urls[k]) { try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] } }); continue; } catch {} } skipped.push(k); errs.push(`${k}：${e.message}`); } }
+    for (const [k, v] of Object.entries(acf)) { if (k in base) continue; try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { ...base, [k]: v } }); } catch (e) { if (urls[k]) { try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { ...base, [k]: urls[k] } }); continue; } catch {} } skipped.push(k); errs.push(`${k}：${e.message}`); } }
     return { ok: true, tries, errs, skipped };
   }
 
@@ -315,7 +315,9 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const body = {};
       if (typeof req.body?.title === "string" && req.body.title.trim()) body.title = req.body.title.trim().slice(0, 200);
       const acf = {}; for (const k of ACF_EDIT) if (req.body?.acf && Object.prototype.hasOwnProperty.call(req.body.acf, k)) acf[k] = String(req.body.acf[k] ?? "").slice(0, 2000);
-      if (Object.keys(acf).length) { if (cur?.acf?.type) acf.type = cur.acf.type; body.acf = acf; }   // この空間の ACF は type が必須（無いと「無効なパラメータ: acf」で断られる）
+      // この空間の ACF は type・hotspot-id などが必須（無いと「無効なパラメータ: acf」「hotspot-id は acf の必須プロパティです」で断られる）。
+      //   いまの値をそのまま添えて送る（2026-12-17 田中さん「パネルの入れ替え断られた」）
+      if (Object.keys(acf).length) { for (const k of ["type", "hotspot-id", "put-scene-id"]) if (acf[k] === undefined && cur?.acf?.[k]) acf[k] = cur.acf[k]; body.acf = acf; }
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
@@ -635,7 +637,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const acf = {}; const a0 = b.acf || {}; const a1 = cur?.acf || {};
         for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number") && String(a0[k]) !== String(a1[k] ?? "")) acf[k] = a0[k];
         const base = { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content };
-        if (Object.keys(acf).length && (a1.type || a0.type)) acf.type = a1.type || a0.type;   // type は必須
+        if (Object.keys(acf).length) for (const k of ["type", "hotspot-id", "put-scene-id"]) if (acf[k] === undefined && (a1[k] || a0[k])) acf[k] = a1[k] || a0[k];   // type・hotspot-id などは必須
         try { await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...base, ...(Object.keys(acf).length ? { acf } : {}) }); }
         catch (e) {
           // ACF だけ断られたときは、名前と中身（位置など）だけでも戻す
