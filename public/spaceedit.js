@@ -1319,13 +1319,14 @@ function modelBadge(url) {
 // ── ほかの空間から写して足す（2026-12-17 田中さん「ネオキャリアのロボットをエディタに設置したい」）
 //   元の空間のホットスポットを（ブラウザから）読み、いま見ている向きの正面に来るよう、空間の真ん中を中心に回してから送る。
 //   ファイル（3Dモデル・画像・動画）はサーバーが元の空間から取り寄せ、この空間の WordPress に入れ直す。足したものは右上の ← で消せる（ゴミ箱へ）
-const ADD = { site: "", items: [], loading: false };
+const ADD = { site: "", items: [], loading: false, links: new Map(), assets: new Map() };
 const FILE_FIELDS = ["file-glb", "panel-img", "video_file"];
 async function loadAddSource() {
   let src = String($("seAddSrc").value || "").trim().replace(/\/+$/, ""); if (!/^https:\/\/[a-z0-9-]+\.aticoti\.com$/i.test(src)) { $("seAddMsg").textContent = "https://〇〇.aticoti.com の形で入れてください"; return; }
   ADD.site = src; ADD.items = []; ADD.loading = true; $("seAddMsg").textContent = "読んでいます…"; renderAddList();
   try {
-    const [hots, pages] = await Promise.all([wpAll(src, "/wp/v2/hotspot?_fields=id,title,content,acf"), wpAll(src, "/wp/v2/pages?_fields=id,title,acf")]);
+    const [hots, pages] = await Promise.all([wpAll(src, "/wp/v2/hotspot?_fields=id,title,content,acf"), wpAll(src, "/wp/v2/pages?_fields=id,title,acf,link")]);
+    ADD.links = new Map(pages.filter((p) => p.acf && p.acf["scene-id"] && p.link).map((p) => [String(p.acf["scene-id"]), p.link])); ADD.assets = new Map();
     const sceneName = new Map(pages.filter((p) => p.acf && p.acf["scene-id"]).map((p) => [String(p.acf["scene-id"]), txtS(p.title?.rendered)]));
     ADD.items = hots.map((h) => ({ id: h.id, title: txtS(h.title?.rendered), html: String(h.content?.rendered || ""), acf: h.acf || {}, scene: sceneName.get(String(h.acf?.["put-scene-id"] || "")) || String(h.acf?.["put-scene-id"] || "") }));
     $("seAddMsg").textContent = `${ADD.items.length}件のホットスポットがあります。「この場面に足す」を押すと、いま見ている向きの正面に置きます`;
@@ -1362,9 +1363,17 @@ async function addFromSource(hid) {
     if (typeof v === "string" || typeof v === "number") acf[k] = v;
   }
   if (!confirm(`「${h.title}」を、この空間の「${st.scene.title}」に足しますか？\n${files.length ? "ファイル（" + files.map((x) => x.url.split("/").pop()).join("・") + "）を、この空間の WordPress に入れ直します。\n" : ""}足したあとは右上の ← で消せます。`)) return;
-  $("seAddMsg").textContent = files.length ? "ファイルを写しています…（大きいと少しかかります）" : "足しています…";
+  // 中身が元の空間の「場面の素材（#名前）」を使っていたら、そのファイルのアドレスも一緒に送る（こちらの空間には無いので、写して直接指す）
+  //   （2026-12-17 田中さん「ロボットを置きたいけど、エディタの画面から現れない」：#ent-model-walk-robot がこちらに無く、出てこなかった）
+  const assets = [];
+  const refs = [...new Set([...tpl.innerHTML.matchAll(/"#([\w\-:.]+)"/g)].map((m) => m[1]))].filter((id) => !(st.assets && st.assets[id]) && !/_src$/.test(id));
+  if (refs.length) {
+    try { const link = (ADD.links && ADD.links.get(String(h.acf["put-scene-id"] || ""))) || ADD.site; if (!ADD.assets.has(link)) ADD.assets.set(link, (await api(`/api/space/assets?site=${encodeURIComponent(ADD.site)}&url=${encodeURIComponent(link)}`)).items || {});
+      const am = ADD.assets.get(link) || {}; for (const id of refs) if (am[id]) assets.push({ id, url: am[id] }); } catch {}
+  }
+  $("seAddMsg").textContent = files.length || assets.length ? "ファイルを写しています…（大きいと少しかかります）" : "足しています…";
   try {
-    const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: h.title, content: tpl.innerHTML, acf, files }) });
+    const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: h.title, content: tpl.innerHTML, acf, files, assets }) });
     if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
     $("seAddMsg").textContent = `「${h.title}」を足しました。お客様の空間にも出ています。矢印と輪で、位置と向きを合わせてください`;
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });

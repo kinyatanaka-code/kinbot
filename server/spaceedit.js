@@ -129,6 +129,23 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   canKinxs = async (req) => !!req.user;
   const wpGetE = async (site, path) => ({ j: await wpCall(dep, site, path) });
   const cache = new Map();   // 空間の中身を 1分だけ覚える（場面を切りかえるたびに読み直さない）
+  // ACF を入れて、本当に入ったかを読み直して確かめる。まとめて断られたら、ファイルはアドレスで・種類を先に・あとは1つずつ（2026-12-17）
+  async function acfPut(site, id, acf, urls = {}) {
+    const tries = []; const errs = [];
+    const check = async () => { try { const { j } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,acf`); return j && j.acf && j.acf.type ? j.acf : null; } catch { return null; } };
+    try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf }); tries.push("まとめて"); } catch (e) { errs.push(`まとめて：${e.message}`); }
+    let got = await check(); if (got) return { ok: true, tries, errs };
+    // ファイルの欄を、番号でなくアドレスで
+    if (Object.keys(urls).length) { const a2 = { ...acf }; for (const [k, v] of Object.entries(urls)) a2[k] = v; try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: a2 }); tries.push("アドレスで"); } catch (e) { errs.push(`アドレスで：${e.message}`); } got = await check(); if (got) return { ok: true, tries, errs }; }
+    // 種類と名前だけ先に入れて、残りは1つずつ（断られた欄は飛ばす）
+    const base = { type: acf.type, "hotspot-id": acf["hotspot-id"], "put-scene-id": acf["put-scene-id"] };
+    try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: base }); tries.push("種類だけ"); } catch (e) { errs.push(`種類だけ：${e.message}`); }
+    got = await check(); if (!got) return { ok: false, tries, errs, why: errs.slice(-1)[0] || "WordPress は受け付けましたが、設定が空のままでした" };
+    const skipped = [];
+    for (const [k, v] of Object.entries(acf)) { if (k in base) continue; try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] && typeof v === "number" ? v : v } }); } catch (e) { if (urls[k]) { try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] } }); continue; } catch {} } skipped.push(k); errs.push(`${k}：${e.message}`); } }
+    return { ok: true, tries, errs, skipped };
+  }
+
 
   // 会社の一覧：kinXs の会社のうち、空間の URL（aticoti）が入っているもの
   app.get("/api/space/sites", async (req, res) => {
@@ -306,7 +323,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const scene = String(req.body?.scene || "").trim().slice(0, 120);
       if (!site || !scene) return res.status(400).json({ error: "どの空間の、どの場面に足すかが分かりません" });
-      const content = String(req.body?.content || "").slice(0, 20000); if (!content.trim()) return res.status(400).json({ error: "足すホットスポットの中身がありません" });
+      const content0 = String(req.body?.content || "").slice(0, 20000); if (!content0.trim()) return res.status(400).json({ error: "足すホットスポットの中身がありません" });
       const acf = {}; for (const [k, v] of Object.entries(req.body?.acf || {})) if (/^[\w-]{1,40}$/.test(k) && (typeof v === "string" || typeof v === "number")) acf[k] = typeof v === "string" ? v.slice(0, 2000) : v;
       acf["put-scene-id"] = scene;
       const urls = {};
@@ -324,22 +341,46 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         catch (e) { return res.status(502).json({ error: `この空間の WordPress がファイルを受け付けませんでした（${name}）：${e.message}` }); }
         acf[field] = m.id; urls[field] = m.source_url || "";
       }
+      // 本文が元の空間の「場面の素材（#名前）」を使っているときは、その素材もこの空間に写して、本文はアドレスで指す
+      //   （2026-12-17 田中さん「ロボットを置きたいけど、エディタの画面から現れない」：#ent-model-walk-robot はこちらの空間に無いので、出てこなかった）
+      let content2 = content0;
+      for (const a of (Array.isArray(req.body?.assets) ? req.body.assets : []).slice(0, 4)) {
+        const aid = String(a?.id || ""); let u; try { u = new URL(String(a?.url || "")); } catch { continue; }
+        if (!/^[\w-]{1,80}$/.test(aid) || u.protocol !== "https:" || !/\.aticoti\.com$/i.test(u.hostname) || !content2.includes(`#${aid}`)) continue;
+        const ext = (u.pathname.split(".").pop() || "").toLowerCase(); const mime = MIME[ext]; if (!mime) continue;
+        const name = decodeURIComponent(u.pathname.split("/").pop() || `file.${ext}`).replace(/[^\w.\-]+/g, "_").slice(-80);
+        let m; try { const ex = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=20`); m = (Array.isArray(ex) ? ex : []).find((x) => String(x.source_url || "").split("/").pop() === name); } catch {}
+        if (!m) { const r = await fetch(u.href, { signal: AbortSignal.timeout(60000) }); if (!r.ok) continue; const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 22 * 1024 * 1024) continue;
+          m = await wpCall(dep, site, "/wp/v2/media", "POST", buf, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` }); }
+        if (m && m.source_url) content2 = content2.split(`"#${aid}"`).join(`"url(${m.source_url})"`);
+      }
+      const content = content2;
       const stamp = Date.now().toString(36).slice(-5);
       acf["hotspot-id"] = `${String(acf["hotspot-id"] || "hotspot").replace(/[^\w-]+/g, "-").slice(0, 60)}-${stamp}`;
       if (!acf.type) return res.status(400).json({ error: "ホットスポットの種類（type）が分かりません" });
       // 作るときに ACF を一緒に送ると、この空間では ACF が入らず空になった（2026-12-17 試したとき）。なので、先に本体を作ってから ACF を入れる
-      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => ` id="${v}-${stamp}"`) });
+      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => (v ? ` id="${v}-${stamp}"` : mm)) });
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
-      try { await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf }); }
-      catch (e) {
-        // ファイルの欄が「番号」でなく「アドレス」を受け付ける作りのときは、アドレスで入れ直す
-        if (!Object.keys(urls).length || !/acf/i.test(String(e.message))) { cache.delete(site); return res.status(502).json({ error: `ホットスポットは作りましたが、設定（ACF）を入れられませんでした：${e.message}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null }); }
-        for (const [k, v] of Object.entries(urls)) acf[k] = v;
-        await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf });
-      }
+      const put = await acfPut(site, j.id, acf, urls);
       cache.delete(site);
+      if (!put.ok) return res.status(502).json({ error: `ホットスポットは作りましたが、設定（ACF）が入りませんでした：${put.why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null, detail: put });
       console.log(`[space] ${site} にほかの空間からホットスポット ${j.id} を写して足しました by ${req.user}`);
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  // 設定（ACF）が空のホットスポットに、種類・名前・場面・ファイルを入れ直す（足したのに出てこなかったものを直す）
+  app.post("/api/space/hotspot/:id/acf-fix", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
+      const acf = {}; for (const [k, v] of Object.entries(req.body?.acf || {})) if (/^[\w-]{1,40}$/.test(k) && (typeof v === "string" || typeof v === "number")) acf[k] = typeof v === "string" ? v.slice(0, 2000) : v;
+      if (!acf.type) return res.status(400).json({ error: "種類（type）を入れてください" });
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
+      const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
+      const body = {}; if (typeof req.body?.content === "string" && req.body.content.trim()) body.content = req.body.content.slice(0, 20000);
+      if (Object.keys(body).length) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
+      const put = await acfPut(site, id, acf, req.body?.urls || {}); cache.delete(site);
+      res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   // ゴミ箱に入れる（WordPress のゴミ箱なので、管理画面から戻せる。完全には消さない）
