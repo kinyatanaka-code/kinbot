@@ -5001,11 +5001,11 @@ async function tbInit() {
   if (tbInit.done) return; tbInit.done = true;
   const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
   seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
-  $("tbWho").addEventListener("change", () => { TB.who = $("tbWho").value; tbRender(); });
+  $("tbWho").addEventListener("change", () => { TB.whoF = $("tbWho").value; tbRender(); });
   $("tbDone").addEventListener("change", () => { TB.done = $("tbDone").checked; tbRender(); });
   $("tbQ").addEventListener("input", () => { TB.q = $("tbQ").value.trim(); tbRender(); });
   $("tbAddBtn").addEventListener("click", async () => {
-    try { const r = await api("/api/kinxs/prod-tasks", { method: "POST", body: JSON.stringify({ status: "対応前", requested_on: tbToday(), assignee: (window.__kxMe && window.__kxMe.username) || "" }) }); await tbLoad(); const inp = document.querySelector(`[data-id="${r.id}"] [data-f="co_name"]`); if (inp) inp.focus(); }
+    try { const r = await api("/api/kinxs/prod-tasks", { method: "POST", body: JSON.stringify({ status: "対応前", requested_on: tbToday(), assignee: (() => { const me = window.__kxMe || ""; const sur = String(typeof me === "string" ? me : me.name || "").trim().split(/[\s　]+/)[0]; return sur && (TB.who || []).includes(sur) ? sur : ""; })() }) }); await tbLoad(); const inp = document.querySelector(`[data-id="${r.id}"] [data-f="co_name"]`); if (inp) inp.focus(); }
     catch (e) { alert("足せませんでした：" + e.message); }
   });
   document.addEventListener("click", (e) => { if (!e.target.closest(".stc, .tb-pop")) document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); });
@@ -5015,23 +5015,42 @@ async function tbInit() {
   tbLoad();
 }
 async function tbLoad() {
-  try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; }
+  try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; TB.who = d.who || TB.who || []; }
   catch (e) { $("tbBody").innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; return; }
   // 企業の候補（kinXs の会社）と対応者の候補
   const cos = ((typeof lsData !== "undefined" && lsData && lsData.items) || []).map((x) => x.name || x.company || "").filter(Boolean);
   $("tbCos").innerHTML = [...new Set([...TB.items.map((t) => t.co_name).filter(Boolean), ...cos])].slice(0, 800).map((n) => `<option value="${esc(n)}"></option>`).join("");
-  const ws = new Set(TB.items.map((t) => t.assignee).filter(Boolean)); const cur = $("tbWho").value;
-  $("tbWho").innerHTML = `<option value="">対応者すべて</option>` + [...ws].map((w) => `<option value="${esc(w)}">${esc(tbName(w))}</option>`).join(""); $("tbWho").value = cur;
+  const ws = new Set([...(TB.who || []), ...TB.items.map((t) => tbName(t.assignee)).filter(Boolean)]); const cur = $("tbWho").value;
+  $("tbWho").innerHTML = `<option value="">対応者すべて</option>` + [...ws].map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join(""); $("tbWho").value = cur;
   tbRender();
 }
-function tbName(email) { if (email === TB_BV) return "ブレインバース";
+// 対応者は名前（名字）で持つ。前に入れたメールアドレスのものは、名字に直して出す
+function tbName(email) { if (!email) return ""; if (email === TB_BV || !/@/.test(email)) return email;
   const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
+function tbWhoEditor(btn) {
+  document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
+  const pop = document.createElement("div"); pop.className = "tb-pop tb-whopop"; const r = btn.getBoundingClientRect();
+  pop.style.cssText = `position:fixed;top:${r.bottom + 6}px;left:${Math.max(8, r.left - 120)}px;`;
+  let list = [...(TB.who || [])];
+  const draw = () => { pop.innerHTML = `<b>対応者の名前</b>${list.map((w, i) => `<div class="tb-whorow"><span>${esc(w)}</span><button type="button" data-del="${i}" title="外す">×</button></div>`).join("")}
+    <div class="tb-whoadd"><input placeholder="名前を足す（例：山田）" maxlength="30" /><button type="button" data-add>足す</button></div><div class="tb-whomsg"></div>`;
+    const inp = pop.querySelector("input"); const add = () => { const v = inp.value.trim(); if (!v || list.includes(v)) return; list.push(v); save(); };
+    pop.querySelector("[data-add]").addEventListener("click", (e) => { e.stopPropagation(); add(); });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) add(); });
+    pop.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (list.length <= 1) return; list.splice(Number(b.dataset.del), 1); save(); }));
+    setTimeout(() => inp.focus(), 0); };
+  const save = async () => { try { const d = await api("/api/kinxs/prod-who", { method: "PUT", body: JSON.stringify({ list }) }); TB.who = d.list; list = [...d.list]; draw(); tbRender(); document.body.appendChild(pop); } catch (e) { pop.querySelector(".tb-whomsg").textContent = "保存できませんでした：" + e.message; } };
+  pop.addEventListener("click", (e) => e.stopPropagation());
+  draw(); document.body.appendChild(pop);
+}
 function tbRender() {
   const today = tbToday(); const q = TB.q;
-  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.who || t.assignee === TB.who) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
+  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF || tbName(t.assignee) === TB.whoF) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
   $("tbN").textContent = `${list.length}件`;
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
-  const peopleOpts = (cur) => `<option value="">—</option><option value="${TB_BV}" ${cur === TB_BV ? "selected" : ""}>ブレインバース</option>` + [...new Map([...(TB.people || []).map((p) => [String(p.email || "").toLowerCase(), p]), ...(cur ? [[String(cur).toLowerCase(), { email: cur, name: tbName(cur) }]] : [])]).values()].map((p) => `<option value="${esc(p.email)}" ${String(p.email).toLowerCase() === String(cur || "").toLowerCase() ? "selected" : ""}>${esc(typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name)}</option>`).join("");
+  // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す
+  const peopleOpts = (cur) => { const nm = tbName(cur); const l = [...(TB.who || [])]; if (nm && !l.includes(nm)) l.push(nm);
+    return `<option value="">—</option>` + l.map((w) => `<option value="${esc(w)}" ${w === nm ? "selected" : ""}>${esc(w)}</option>`).join(""); };
   const row = (t) => {
     const st = t.status || "対応前"; const sc = (TB_ST.find((x) => x[0] === st) || TB_ST[0])[1]; const ball = tbBall(st);
     const n = t.due ? Math.round((new Date(t.due) - new Date(today)) / 86400000) : null;
@@ -5055,12 +5074,13 @@ function tbRender() {
       <div><button type="button" class="tb-del" data-del title="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></div>
     </div>`;
   };
-  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>シーン名</div><div>作業</div><div>置く場所</div><div>期日</div><div>対応者</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>シーン名</div><div>作業</div><div>置く場所</div><div>期日</div><div>対応者<button type="button" class="tb-pen" id="tbWhoEdit" title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
   $("tbBody").innerHTML = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("") || `<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div>`}</div></div>`;
   const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
   // 文字の欄：変えて離れたら（Enter でも）保存
   $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
   $("tbBody").querySelectorAll("input.ed[type=date], select.ed").forEach((inp) => inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })));
+  { const pen = $("tbWhoEdit"); if (pen) pen.addEventListener("click", (e) => { e.stopPropagation(); tbWhoEditor(pen); }); }
   $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "DOC空間" : t.kind === "DOC空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
   $("tbBody").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); if (confirm(`「${t.co_name || ""} ${t.request || ""}」を消しますか？`)) tbPatch(t, { deleted: true }); }));
   $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {

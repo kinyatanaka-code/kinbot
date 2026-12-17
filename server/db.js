@@ -17091,6 +17091,9 @@ export async function kxProdKeyExists(key) {
 export async function kxProdRecent(accountId, days = 60) {
   if (!pool || !accountId) return []; const { rows } = await pool.query(`SELECT request FROM kx_prod_tasks WHERE account_id = $1 AND created_at > now() - ($2 || ' days')::interval`, [accountId, String(days)]); return rows;
 }
+export async function kxProdAutoMailAssignees() {
+  if (!pool) return []; const { rows } = await pool.query(`SELECT id, assignee FROM kx_prod_tasks WHERE created_by LIKE 'kinXs（%' AND assignee LIKE '%@%'`); return rows;
+}
 export async function kxProdGet(id) {
   if (!pool) return null;
   const { rows } = await pool.query(`SELECT * FROM kx_prod_tasks WHERE id = $1`, [id]); return rows[0] || null;
