@@ -4991,7 +4991,7 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 //   AI・空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
 //   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
 //   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
-const TB = { items: [], ball: "", kind: "", who: [], whoF: "", q: "", done: false, people: [], group: true, fold: new Set(), panel: null };
+const TB = { items: [], ball: "", kind: "", who: [], whoF: new Set(), q: "", done: false, people: [], group: true, fold: new Set(), panel: null };
 const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"], ["ブレインバース待ち", "s6", "ブレインバース"]];
 const TB_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
 const TB_BV = "ブレインバース";   // 対応者に選べる外の会社（空間を作っている会社）
@@ -4999,13 +4999,14 @@ const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
 function tbToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
 async function tbInit() {
   if (tbInit.done) return; tbInit.done = true;
+  try { TB.whoF = new Set(JSON.parse(localStorage.getItem("tbWhoF") || "[]")); } catch { TB.whoF = new Set(); }
   try { TB.group = localStorage.getItem("tbGroup") !== "0"; TB.fold = new Set(JSON.parse(localStorage.getItem("tbFold") || "[]")); } catch { TB.group = true; TB.fold = new Set(); }
   const gb = $("tbGroupSeg"); if (gb) { gb.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", (b.dataset.g === "1") === TB.group); b.addEventListener("click", () => { TB.group = b.dataset.g === "1"; try { localStorage.setItem("tbGroup", TB.group ? "1" : "0"); } catch {} gb.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); }); }); }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && TB.panel && !document.querySelector(".tb-pop")) tbPanelClose(); });
   addEventListener("resize", tbFit); setTimeout(tbFit, 0);
   const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
   seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
-  $("tbWho").addEventListener("change", () => { TB.whoF = $("tbWho").value; tbRender(); });
+  $("tbWho").addEventListener("click", (e) => { e.stopPropagation(); tbWhoFilter($("tbWho")); });
   $("tbDone").addEventListener("change", () => { TB.done = $("tbDone").checked; tbRender(); });
   $("tbQ").addEventListener("input", () => { TB.q = $("tbQ").value.trim(); tbRender(); });
   $("tbAddBtn").addEventListener("click", async () => {
@@ -5013,6 +5014,7 @@ async function tbInit() {
     catch (e) { alert("足せませんでした：" + e.message); }
   });
   document.addEventListener("click", (e) => { if (!e.target.closest(".stc, .tb-pop")) document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".tb-whof, #tbWho")) document.querySelectorAll(".tb-whof").forEach((x) => x.remove()); });
   window.addEventListener("scroll", () => document.querySelectorAll(".tb-pop").forEach((x) => x.remove()), true);
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
@@ -5024,8 +5026,7 @@ async function tbLoad() {
   // 企業の候補（kinXs の会社）と対応者の候補
   const cos = ((typeof lsData !== "undefined" && lsData && lsData.items) || []).map((x) => x.name || x.company || "").filter(Boolean);
   $("tbCos").innerHTML = [...new Set([...TB.items.map((t) => t.co_name).filter(Boolean), ...cos])].slice(0, 800).map((n) => `<option value="${esc(n)}"></option>`).join("");
-  const ws = new Set([...(TB.who || []), ...TB.items.map((t) => tbName(t.assignee)).filter(Boolean)]); const cur = $("tbWho").value;
-  $("tbWho").innerHTML = `<option value="">対応者すべて</option>` + [...ws].map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join(""); $("tbWho").value = cur;
+  tbWhoLabel();
   tbRender();
 }
 // 対応者は名前（名字）で持つ。前に入れたメールアドレスのものは、名字に直して出す
@@ -5033,6 +5034,19 @@ function tbName(email) { if (!email) return ""; if (email === TB_BV || !/@/.test
   const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
 // 依頼内容の下に、詰めて出す小さな印（シーン名・作業・置く場所）。開かなくても中身が少し分かるように
 function tbDetailHint(t) { const a = [t.scene, t.work_type, t.place_spec === "あり" ? `場所：${t.place_note || "指定あり"}` : ""].filter(Boolean); return a.length ? `<span class="tb-hint">${a.map((x) => esc(x)).join(" ・ ")}</span>` : ""; }
+// 対応者の絞り込み（いくつでも選べる）。選んだものは覚えておく
+function tbWhoLabel() { const b = $("tbWho"); if (!b) return; const n = TB.whoF.size; b.textContent = !n ? "対応者すべて" : n <= 2 ? [...TB.whoF].join("・") : `対応者 ${n}人`; b.classList.toggle("on", !!n); }
+function tbWhoFilter(btn) {
+  if (document.querySelector(".tb-whof")) { document.querySelector(".tb-whof").remove(); return; }
+  document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
+  const ws = [...new Set([...(TB.who || []), ...TB.items.map((t) => tbName(t.assignee)).filter(Boolean)])]; if (TB.items.some((t) => !t.assignee)) ws.push("（未設定）");
+  const pop = document.createElement("div"); pop.className = "tb-whof"; const r = btn.getBoundingClientRect(); pop.style.left = `${r.left}px`; pop.style.top = `${r.bottom + 6}px`;
+  const draw = () => { pop.innerHTML = ws.map((w) => `<label><input type="checkbox" value="${esc(w)}" ${TB.whoF.has(w) ? "checked" : ""} />${esc(w)}<span class="tb-sub" style="margin-left:auto">${TB.items.filter((t) => (tbName(t.assignee) || "（未設定）") === w && (TB.done || t.status !== "完了")).length}</span></label>`).join("") + `<div class="ft"><button type="button" data-all>すべて外す</button><button type="button" data-close>閉じる</button></div>`;
+    pop.querySelectorAll("input").forEach((c) => c.addEventListener("change", () => { c.checked ? TB.whoF.add(c.value) : TB.whoF.delete(c.value); try { localStorage.setItem("tbWhoF", JSON.stringify([...TB.whoF])); } catch {} tbWhoLabel(); tbRender(); }));
+    pop.querySelector("[data-all]").addEventListener("click", () => { TB.whoF.clear(); try { localStorage.setItem("tbWhoF", "[]"); } catch {} tbWhoLabel(); tbRender(); draw(); });
+    pop.querySelector("[data-close]").addEventListener("click", () => pop.remove()); };
+  pop.addEventListener("click", (e) => e.stopPropagation()); draw(); document.body.appendChild(pop);
+}
 function tbWhoEditor(btn) {
   document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
   const pop = document.createElement("div"); pop.className = "tb-pop tb-whopop"; const r = btn.getBoundingClientRect();
@@ -5055,7 +5069,7 @@ function tbFit() { const v = $("vTask"); if (!v || v.hidden) return; const top =
   const over = document.scrollingElement.scrollHeight - innerHeight; if (over > 0) v.style.height = Math.max(320, h - over) + "px"; }
 function tbRender() {
   const today = tbToday(); const q = TB.q;
-  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF || tbName(t.assignee) === TB.whoF) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
+  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF.size || TB.whoF.has(tbName(t.assignee) || "（未設定）")) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
   $("tbN").textContent = `${list.length}件`;
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
   // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す

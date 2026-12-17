@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217zz" />
+    <link rel="stylesheet" href="style.css?v=20261217za" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1930,6 +1930,14 @@
   #vTask:not([hidden]){display:flex;flex-direction:column;min-height:0;}
   #vTask > .tb-bar, #vTask > .tb-legend{flex:none;}
   #vTask > #tbBody{flex:1;min-height:0;overflow:auto;padding-right:4px;padding-bottom:20px;}
+  /* 対応者の絞り込み：いくつでも選べる（2026-12-17 田中さん「複数選択できるようにしたい」） */
+  .tb-whobtn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-align:left;min-width:150px;justify-content:space-between;}
+  .tb-whobtn::after{content:"";width:7px;height:7px;border-right:2px solid #14302A;border-bottom:2px solid #14302A;transform:rotate(45deg) translateY(-2px);}
+  .tb-whobtn.on{border-color:#1d9e75 !important;color:#0d5b47;font-weight:700;}
+  .tb-whof{position:fixed;z-index:800;background:#fff;border:1px solid #D7E5DE;border-radius:12px;box-shadow:0 10px 28px rgba(11,59,46,.18);padding:6px;min-width:190px;font-size:13px;}
+  .tb-whof label{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;cursor:pointer;} .tb-whof label:hover{background:#F2F8F5;}
+  .tb-whof input{accent-color:#1d9e75;width:15px;height:15px;} .tb-whof .ft{display:flex;justify-content:space-between;border-top:1px solid #EEF2F0;margin-top:4px;padding:6px 8px 2px;}
+  .tb-whof .ft button{border:0;background:transparent;color:#1d9e75;font:inherit;font-size:12px;font-weight:700;cursor:pointer;}
 </style>
 </head>
   <body>
@@ -2048,7 +2056,7 @@
             <div class="tb-seg" id="tbGroupSeg"><button type="button" data-g="0">一覧</button><button type="button" data-g="1" class="on">企業ごと</button></div>
             <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button><button type="button" data-ball="ブレインバース">ブレインバースボール</button></div>
             <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button></div>
-            <select id="tbWho" class="tb-sel"><option value="">対応者すべて</option></select>
+            <button type="button" id="tbWho" class="tb-sel tb-whobtn">対応者すべて</button>
             <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
             <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span>
             <button type="button" class="tb-add" id="tbAddBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>依頼を足す</button></div>
@@ -2116,8 +2124,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217zz" defer></script>
-    <script src="kinxs.js?v=20261217zz"></script>
+    <script src="kbchat.js?v=20261217za" defer></script>
+    <script src="kinxs.js?v=20261217za"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
