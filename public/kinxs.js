@@ -5041,7 +5041,7 @@ function tbRender() {
     return `<div class="tb-r" data-id="${t.id}">
       <div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
       <div><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" /></div>
-      <div><input class="ed" data-f="request" value="${esc(t.request || "")}" placeholder="依頼内容" title="${esc(t.request || "")}" /></div>
+      <div style="gap:4px">${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<input class="ed" data-f="request" value="${esc(t.request || "")}" placeholder="依頼内容" title="${esc(t.request || "")}" /></div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
       <div><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="シーン名" title="${esc(t.scene || "")}" /></div>
       <div><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></div>

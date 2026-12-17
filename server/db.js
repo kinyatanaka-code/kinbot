@@ -1375,6 +1375,10 @@ export async function initDb() {
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS work_type TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_spec TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_note TEXT;`);
+  // 議事録・メール・メールワイズから自動で作ったときの出どころ（同じものを二重に作らないための印も）
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src TEXT;`);
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_key TEXT;`);
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_note TEXT;`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17077,8 +17081,15 @@ export async function kxProdCoNo(name, accountId) {
 }
 export async function kxProdList() {
   if (!pool) return [];
-  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
+  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, src, src_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
   return rows;
+}
+// 自動で作るときの重なりの確かめ：同じ印（src_key）があるか／その会社の最近の制作タスクの依頼内容
+export async function kxProdKeyExists(key) {
+  if (!pool || !key) return false; const { rows } = await pool.query(`SELECT 1 FROM kx_prod_tasks WHERE src_key = $1 LIMIT 1`, [key]); return rows.length > 0;
+}
+export async function kxProdRecent(accountId, days = 60) {
+  if (!pool || !accountId) return []; const { rows } = await pool.query(`SELECT request FROM kx_prod_tasks WHERE account_id = $1 AND created_at > now() - ($2 || ' days')::interval`, [accountId, String(days)]); return rows;
 }
 export async function kxProdGet(id) {
   if (!pool) return null;
@@ -17086,7 +17097,7 @@ export async function kxProdGet(id) {
 }
 export async function kxProdAdd(t) {
   if (!pool) return null;
-  const { rows } = await pool.query(`INSERT INTO kx_prod_tasks (co_no, co_name, account_id, request, kind, due, assignee, status, requested_on, ball_at, next_note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date, (now() AT TIME ZONE 'Asia/Tokyo')::date),now(),$10,$11) RETURNING id`, [t.co_no, t.co_name, t.account_id, t.request, t.kind, t.due, t.assignee, t.status || "対応前", t.requested_on || null, t.next_note, t.created_by]);
+  const { rows } = await pool.query(`INSERT INTO kx_prod_tasks (co_no, co_name, account_id, request, kind, due, assignee, status, requested_on, ball_at, next_note, created_by, scene, work_type, place_spec, place_note, src, src_key, src_note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date, (now() AT TIME ZONE 'Asia/Tokyo')::date),now(),$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`, [t.co_no, t.co_name, t.account_id, t.request, t.kind, t.due, t.assignee, t.status || "対応前", t.requested_on || null, t.next_note, t.created_by, t.scene || null, t.work_type || null, t.place_spec || null, t.place_note || null, t.src || null, t.src_key || null, t.src_note || null]);
   return rows[0] ? rows[0].id : null;
 }
 export async function kxProdUpdate(id, patch) {
