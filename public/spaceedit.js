@@ -419,6 +419,28 @@ function tiltIds(ids, axis, deg, c) {
     applyDirty(id);
   }
 }
+// 選んだものの部品を、それぞれ自分の場所のまま、見ている人（カメラ）の方へ向ける（2026-12-17 田中さん「まるいボタンの向きも変えたい」）
+//   丸いボタン（a-cylinder）は丸い面（上下の向き＝Y）を、画像・移動の丸・3D などは前（Z）を、こちらに向ける。文字の帯（エディタの目印）は動かさない
+function faceIds(ids) {
+  if (!ids.length) return;
+  const scn = document.querySelector("#seView a-scene"); const cam = st.soft ? soft.cam : scn && scn.camera; if (!cam) return;
+  const cpos = new THREE.Vector3(); cam.getWorldPosition(cpos); const up = new THREE.Vector3(0, 1, 0);
+  for (const id of ids) {
+    const w = st.wraps.get(id); if (!w) continue; const d = dirtyOf(id); const kids = [...w.children];
+    kids.forEach((el, k) => {
+      if (el.dataset && el.dataset.seHelper) return;
+      const pw = d.cp[k].clone().applyQuaternion(d.q); const t = cpos.clone().sub(pw); if (t.lengthSq() < 1e-6) return; t.normalize();
+      const tag = String(el.tagName || "").toUpperCase(); const m = new THREE.Matrix4();
+      let x = new THREE.Vector3().crossVectors(up, t); if (x.lengthSq() < 1e-6) x.set(1, 0, 0); x.normalize();
+      if (tag === "A-CYLINDER") { const y = t, z = new THREE.Vector3().crossVectors(x, y).normalize(); m.makeBasis(x, y, z); }
+      else { const z = t, y = new THREE.Vector3().crossVectors(z, x).normalize(); m.makeBasis(x, y, z); }
+      const qw = new THREE.Quaternion().setFromRotationMatrix(m);
+      d.cq[k] = d.q.clone().invert().multiply(qw);
+    });
+    applyDirty(id);
+  }
+  afterEdit(); say("自分の方に向けました（まだ保存していません）");
+}
 // 選んだものを、見えている空間でまっすぐ dw だけずらす
 function moveIds(ids, dw) {
   for (const id of ids) { const d = dirtyOf(id); const dp = dw.clone().applyQuaternion(d.q.clone().invert()); d.cp = d.cp.map((p) => p.clone().add(dp)); applyDirty(id); }
@@ -591,6 +613,7 @@ document.addEventListener("click", async (e) => {
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); renderMenu();
   } catch (err) { say(`できませんでした：${err.message}`); }
 }, true);
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-face]"); if (!b) return; e.preventDefault(); faceIds(selIds()); });
 document.addEventListener("click", async (e) => {
   const it = e.target.closest("[data-hid].se-item"); if (it) { select(Number(it.dataset.hid)); return; }
   const b = e.target.closest("button"); if (!b) return;
@@ -994,6 +1017,7 @@ function renderMenuSel() {
         <span class="sm-lab">上下</span><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="5" title="上に傾ける">${IC.ru}</button><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="-5" title="下に傾ける">${IC.rd}</button>
         <span class="sm-lab">回す</span><button type="button" data-nudge="tilt" data-ax="roll" data-amt="5" title="左に回す">${IC.ccw}</button><button type="button" data-nudge="tilt" data-ax="roll" data-amt="-5" title="右に回す">${IC.cw}</button>
       </div>
+      <div class="sm-pad"><button type="button" class="sm-face" data-face title="丸いボタン・画像などを、いま見ている自分の方に向ける（場所はそのまま）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>こちらに向ける</button></div>
       <div class="sm-hint">押したままにすると続けて動きます</div>
       <div class="sm-h">グループ</div>
       ${g ? `<div class="sm-row"><span>「${esc(g.name || "グループ")}」（${g.ids.length}件）。どれかをつかむと、全部が一緒に動きます</span><button type="button" class="se-btn ghost" data-ungroup="${g.id}">グループを外す</button></div>`
