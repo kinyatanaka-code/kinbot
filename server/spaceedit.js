@@ -469,7 +469,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const { j: m } = await wpGetE(site, `/wp/v2/media/${mediaId}?_fields=id,source_url`);
         const base = String(m?.source_url || "").split("/").pop().replace(/\.[^.]+$/, "");
         if (!/\.(glb|gltf)$/i.test(String(m?.source_url || ""))) return res.status(400).json({ error: "3D には .glb のファイルを選んでください" });
-        content = `<a-entity id="${hid}" position="${pos}" rotation="0 ${yaw} 0" scale="0.3 0.3 0.3" visible=""><a-gltf-model src="#ent-model-${escA(base)}" gltf-model=""></a-gltf-model></a-entity>`;
+        content = `<a-entity id="${hid}" position="${pos}" rotation="0 ${yaw} 0" scale="0.3 0.3 0.3" visible=""><a-gltf-model src="#ent-model-${escA(base)}" gltf-model="" animation-mixer=""></a-gltf-model></a-entity>`;   // 動きの入った 3D はそのまま動く（2026-12-17 田中さん「ロボットがうごかない」）
         acf["file-glb"] = mediaId;
       } else if (kind === "modal") {
         // 押すと窓が開く丸いボタン（ほかのモーダルと同じ形）。窓の中身は文・画像・動画・YouTube
