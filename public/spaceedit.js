@@ -934,7 +934,8 @@ function renderMenu() {
   const box = $("seMenu"); if (!box || box.hidden) { updMenuBadge(); return; }
   for (const b of box.querySelectorAll("[data-mtab]")) b.classList.toggle("on", b.dataset.mtab === mtab());
   $("seMenuSel").hidden = mtab() !== "sel"; $("seMenuMedia").hidden = mtab() !== "media"; $("seMenuAdd").hidden = mtab() !== "add";
-  if (mtab() === "add") renderAddList();
+  // 新しく足すの欄は、場面が変わったときだけ描き直す（打ちかけの文字を消さないように）
+  if (mtab() === "add") { renderAddList(); if (st.scene && SA.drawnFor !== `${st.site}|${st.scene.sceneId}`) saOpen(); }
   if (mtab() === "sel") renderMenuSel();
   updMenuBadge();
 }
@@ -1138,13 +1139,13 @@ const saIsVideo = (m) => /^video\//.test(m.mime_type || "") || /\.(mp4|webm|mov|
 const saIsGlb = (m) => /\.(glb|gltf)$/i.test(m.source_url || "");
 async function saOpen() {
   if (!st.site || !st.scene) { alert("先に会社（空間）と場面を選んでください"); return; }
-  $("seAdd").hidden = false; $("seAddWhere").textContent = `「${st.scene.title}」の、いま見ている正面に足します`;
+  $("seAddWhere").textContent = `「${st.scene.title}」の、いま見ている正面に`;
   $("seAddKinds").innerHTML = SA_KINDS.map(([k, n]) => `<button type="button" data-sak="${k}" class="${SA.kind === k ? "on" : ""}">${n}</button>`).join("");
   if (SA.loaded !== st.site) { SA.media = []; SA.loaded = st.site; try { const r = await fetch(`${st.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url,media_type,mime_type,title,media_details`); SA.media = r.ok ? await r.json() : []; } catch {} }
   saDraw();
 }
 function saDraw() {
-  const k = SA.kind; const b = $("seAddBody");
+  const k = SA.kind; const b = $("seAddBody"); SA.drawnFor = st.scene ? `${st.site}|${st.scene.sceneId}` : "";
   const list = SA.media.filter((m) => (k === "image" ? m.media_type === "image" : k === "video" ? saIsVideo(m) : k === "glb" ? saIsGlb(m) : k === "modal" ? m.media_type === "image" || saIsVideo(m) : false));
   const grid = (opt) => `<div class="sa-hint">${opt ? "窓の中に出す画像・動画（なくてもよい）" : "置くファイルを選ぶ"}　<a href="#" data-saup>新しく上げる</a><input type="file" id="seAddFile" hidden accept="${k === "glb" ? ".glb,.gltf" : k === "video" ? "video/*" : k === "image" ? "image/*" : "image/*,video/*"}" /></div>
     <div class="sa-grid">${list.length ? list.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<div class="sa-m ${SA.pick && SA.pick.id === m.id ? "on" : ""}" data-sam="${m.id}"><div class="th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${saIsGlb(m) ? '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' : '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>'}</svg>`}</div><span title="${esc(txtS(m.title?.rendered))}">${esc(txtS(m.title?.rendered) || String(m.source_url).split("/").pop())}</span></div>`; }).join("") : `<div class="sa-hint">選べるファイルがまだありません。「新しく上げる」から入れてください</div>`}</div>`;
@@ -1175,8 +1176,8 @@ function saCheck() {
   $("seAddGo").disabled = !ok || !st.canSave; if (!st.canSave) why = "国内の中継の準備ができてから足せます";
   if (!$("seAddMsg2").textContent.startsWith("上げ")) $("seAddMsg2").textContent = why;
 }
-$("seAddBtn").addEventListener("click", () => { if ($("seAdd").hidden) saOpen(); else $("seAdd").hidden = true; });
-$("seAddClose").addEventListener("click", () => ($("seAdd").hidden = true));
+// ＋は、右のメニューの「足す」を開く
+$("seAddBtn").addEventListener("click", () => { try { localStorage.setItem("seMenuTab", "add"); } catch {} toggleMenu(true); });
 $("seAddKinds").addEventListener("click", (e) => { const b = e.target.closest("[data-sak]"); if (!b) return; SA.kind = b.dataset.sak; SA.pick = null; $("seAddMsg2").textContent = ""; saOpen(); });
 $("seAddGo").addEventListener("click", async () => {
   const k = SA.kind; const yaw = camYawRad();
@@ -1194,7 +1195,7 @@ $("seAddGo").addEventListener("click", async () => {
   try {
     const r = await api("/api/space/hotspot/new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
-    $("seAdd").hidden = true; $("seAddMsg2").textContent = ""; SA.pick = null;
+    $("seAddMsg2").textContent = ""; SA.pick = null; saDraw();
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); st.multi = new Set([r.id]); select(r.id);
   } catch (e) { $("seAddMsg2").textContent = `足せませんでした：${e.message}`; $("seAddGo").disabled = false; }
 });
