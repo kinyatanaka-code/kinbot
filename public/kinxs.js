@@ -4991,14 +4991,17 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 //   AI・空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
 //   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
 //   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
-const TB = { items: [], ball: "", kind: "", who: "", q: "", done: false, people: [] };
+const TB = { items: [], ball: "", kind: "", who: [], whoF: "", q: "", done: false, people: [], group: true, fold: new Set(), panel: null };
 const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"], ["ブレインバース待ち", "s6", "ブレインバース"]];
 const TB_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
 const TB_BV = "ブレインバース";   // 対応者に選べる外の会社（空間を作っている会社）
 const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
 function tbToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
 async function tbInit() {
-  if (tbInit.done) return; tbInit.done = true; TB.open = TB.open || new Set();
+  if (tbInit.done) return; tbInit.done = true;
+  try { TB.group = localStorage.getItem("tbGroup") !== "0"; TB.fold = new Set(JSON.parse(localStorage.getItem("tbFold") || "[]")); } catch { TB.group = true; TB.fold = new Set(); }
+  const gb = $("tbGroupSeg"); if (gb) { gb.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", (b.dataset.g === "1") === TB.group); b.addEventListener("click", () => { TB.group = b.dataset.g === "1"; try { localStorage.setItem("tbGroup", TB.group ? "1" : "0"); } catch {} gb.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); }); }); }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && TB.panel && !document.querySelector(".tb-pop")) tbPanelClose(); });
   const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
   seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
   $("tbWho").addEventListener("change", () => { TB.whoF = $("tbWho").value; tbRender(); });
@@ -5029,17 +5032,6 @@ function tbName(email) { if (!email) return ""; if (email === TB_BV || !/@/.test
   const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
 // 依頼内容の下に、詰めて出す小さな印（シーン名・作業・置く場所）。開かなくても中身が少し分かるように
 function tbDetailHint(t) { const a = [t.scene, t.work_type, t.place_spec === "あり" ? `場所：${t.place_note || "指定あり"}` : ""].filter(Boolean); return a.length ? `<span class="tb-hint">${a.map((x) => esc(x)).join(" ・ ")}</span>` : ""; }
-// 詳細：依頼内容（全文を直せる）・シーン名・作業・置く場所・出どころ
-function tbDetail(t) {
-  return `<div class="tb-det" data-id="${t.id}">
-    <label class="w"><span>依頼内容</span><textarea class="ed" data-f="request" rows="2" placeholder="何をどうするか">${esc(t.request || "")}</textarea></label>
-    <label><span>シーン名</span><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="例：受付" /></label>
-    <label><span>作業</span><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></label>
-    <label><span>置く場所</span><select class="ed" data-f="place_spec" title="お客さまから置く場所の指定があるか"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>
-    ${t.place_spec === "あり" ? `<label class="w2"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
-    ${t.src ? `<div class="tb-detsrc"><span>出どころ</span>${esc(t.src)}${t.src_note ? `　${esc(t.src_note)}` : ""}</div>` : ""}
-  </div>`;
-}
 function tbWhoEditor(btn) {
   document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
   const pop = document.createElement("div"); pop.className = "tb-pop tb-whopop"; const r = btn.getBoundingClientRect();
@@ -5064,16 +5056,19 @@ function tbRender() {
   // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す
   const peopleOpts = (cur) => { const nm = tbName(cur); const l = [...(TB.who || [])]; if (nm && !l.includes(nm)) l.push(nm);
     return `<option value="">—</option>` + l.map((w) => `<option value="${esc(w)}" ${w === nm ? "selected" : ""}>${esc(w)}</option>`).join(""); };
+  const G = TB.group;   // 企業ごと（monday のように会社のまとまりで並べる）か、1行ずつの一覧か
+  const bubble = (t) => `<button type="button" class="tb-bub ${t.n_updates ? "has" : ""}" data-panel title="更新・ファイル・アクティビティログ"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a8 8 0 0 1-11.6 7.1L4 20l1.4-4.2A8 8 0 1 1 20 11.5z"/>${t.n_updates ? "" : '<path d="M12 8.5v6M9 11.5h6"/>'}</svg>${t.n_updates ? `<i>${t.n_updates}</i>` : ""}</button>`;
   const row = (t) => {
     const st = t.status || "対応前"; const sc = (TB_ST.find((x) => x[0] === st) || TB_ST[0])[1]; const ball = tbBall(st);
     const n = t.due ? Math.round((new Date(t.due) - new Date(today)) / 86400000) : null;
     // 期日：完了したものは「完了日」と並べて、間に合ったかを出す（完了は期日と連動）
     const dueNote = st === "完了" ? (t.done_on ? (t.due && t.done_on > t.due ? `<span class="tb-sub" style="color:#E2445C">${md(t.done_on)} 完了（遅れ）</span>` : `<span class="tb-sub" style="color:#00A862">${md(t.done_on)} 完了</span>`) : "") : n == null ? "" : n < 0 ? `<span class="tb-sub" style="color:#E2445C;font-weight:800">${-n}日過ぎ</span>` : n === 0 ? `<span class="tb-sub" style="color:#D97706;font-weight:800">今日</span>` : n <= 3 ? `<span class="tb-sub" style="color:#D97706">あと${n}日</span>` : "";
     const ballAt = t.ball_at ? md(new Date(new Date(t.ball_at).getTime() + 9 * 3600000).toISOString().slice(0, 10)) : "";
-    return `<div class="tb-r" data-id="${t.id}">
-      <div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
-      <div class="tb-cocell">${t.co_name ? `<span class="tb-coname" data-coedit title="押すと企業名を直せます">${esc(t.co_name)}</span>` : `<input class="ed" data-f="co_name" list="tbCos" value="" placeholder="企業名" />`}</div>
-      <div class="tb-ttl ${TB.open.has(String(t.id)) ? "open" : ""}" data-open>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span>${tbDetailHint(t)}<svg class="tb-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div>
+    return `<div class="tb-r ${TB.panel && String(TB.panel.id) === String(t.id) ? "sel" : ""}" data-id="${t.id}">
+      ${G ? "" : `<div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
+      <div class="tb-cocell">${t.co_name ? `<span class="tb-coname" data-coedit title="押すと企業名を直せます">${esc(t.co_name)}</span>` : `<input class="ed" data-f="co_name" list="tbCos" value="" placeholder="企業名" />`}</div>`}
+      <div class="tb-ttl" data-panel>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span>${tbDetailHint(t)}</div>
+      <div class="tb-bubc">${bubble(t)}</div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
@@ -5082,30 +5077,181 @@ function tbRender() {
       <div><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" title="依頼日" /></div>
       <div><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" placeholder="次にやること（ひとこと）" title="${esc(t.next_note || "")}" /></div>
       <div><button type="button" class="tb-del" data-del title="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></div>
-    </div>${TB.open.has(String(t.id)) ? tbDetail(t) : ""}`;
+    </div>`;
   };
-  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容（押すと詳細）</div><div>種別</div><div>期日</div><div>対応者<button type="button" class="tb-pen" id="tbWhoEdit" title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
-  $("tbBody").innerHTML = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("") || `<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div>`}</div></div>`;
+  const pen = `<button type="button" class="tb-pen" data-whoedit title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>`;
+  const hd = `<div class="tb-r hd">${G ? "" : "<div>No.</div><div>企業名</div>"}<div>${G ? "タスク" : "依頼内容"}</div><div></div><div>種別</div><div>期日</div><div>対応者${pen}</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  const plus = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+  const chev = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
+  let html = "";
+  if (!list.length) html = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t ${G ? "grp" : ""}">${hd}<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div></div></div>`;
+  else if (!G) html = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("")}</div></div>`;
+  else {
+    // 企業ごと：期日のいちばん近いタスクがある会社から並べる。会社の色は番号で決める（毎回同じ色）
+    const gm = new Map(); for (const t of list) { const k = t.co_name || "（企業名なし）"; if (!gm.has(k)) gm.set(k, []); gm.get(k).push(t); }
+    const COL = ["#1d9e75", "#579BFC", "#A25DDC", "#FDAB3D", "#E2445C", "#00A7A7", "#7E8FE0", "#D97706", "#4E9A06", "#C2185B"];
+    const gs = [...gm.entries()].sort((a, b) => String(a[1][0].due || "9999") < String(b[1][0].due || "9999") ? -1 : String(a[1][0].due || "9999") > String(b[1][0].due || "9999") ? 1 : a[0].localeCompare(b[0], "ja"));
+    html = gs.map(([co, ts]) => {
+      const no = ts.find((t) => t.co_no) ? ts.find((t) => t.co_no).co_no : null; const gc = COL[(no || co.length) % COL.length]; const fold = TB.fold.has(co);
+      // たたんだときは、ステータスの色の割合を細い帯で見せる（monday のたたんだ見た目）
+      const bar = TB_ST.map(([s0, c0]) => { const k = ts.filter((t) => (t.status || "対応前") === s0).length; return k ? `<i class="tb-st ${c0}" style="flex:${k}" title="${esc(s0)} ${k}件"></i>` : ""; }).join("");
+      return `<div class="tb-g ${fold ? "fold" : ""}" style="--gc:${gc}" data-co="${esc(co)}">
+        <div class="tb-gh" data-fold>${chev}<b>${esc(co)}</b>${no ? `<span class="tb-no">${String(no).padStart(3, "0")}</span>` : ""}<small>${ts.length}個のタスク</small>${fold ? `<span class="tb-gbar">${bar}</span>` : ""}</div>
+        <div class="tb-t grp">${hd}${ts.map(row).join("")}${co !== "（企業名なし）" ? `<div class="tb-addin" data-addin>${plus}タスクを足す</div>` : ""}</div></div>`;
+    }).join("");
+  }
+  $("tbBody").innerHTML = html;
   const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
   // 文字の欄：変えて離れたら（Enter でも）保存
   $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
   $("tbBody").querySelectorAll("input.ed[type=date], select.ed").forEach((inp) => inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })));
-  { const pen = $("tbWhoEdit"); if (pen) pen.addEventListener("click", (e) => { e.stopPropagation(); tbWhoEditor(pen); }); }
-  $("tbBody").querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("input,select,textarea,button")) return; const id = el.closest("[data-id]").dataset.id; TB.open.has(id) ? TB.open.delete(id) : TB.open.add(id); tbRender(); }));
+  $("tbBody").querySelectorAll("[data-whoedit]").forEach((pen0) => pen0.addEventListener("click", (e) => { e.stopPropagation(); tbWhoEditor(pen0); }));
+  $("tbBody").querySelectorAll("[data-panel]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("input,select,textarea")) return; e.stopPropagation(); tbPanelOpen(tOf(el).id, el.classList.contains("tb-bub") ? "upd" : null); }));
+  $("tbBody").querySelectorAll("[data-fold]").forEach((el) => el.addEventListener("click", () => { const co = el.closest("[data-co]").dataset.co; TB.fold.has(co) ? TB.fold.delete(co) : TB.fold.add(co); try { localStorage.setItem("tbFold", JSON.stringify([...TB.fold])); } catch {} tbRender(); }));
+  $("tbBody").querySelectorAll("[data-addin]").forEach((el) => el.addEventListener("click", async () => {
+    const co = el.closest("[data-co]").dataset.co; const any = TB.items.find((t) => t.co_name === co);
+    try { const r = await api("/api/kinxs/prod-tasks", { method: "POST", body: JSON.stringify({ co_name: co, account_id: any && any.account_id, status: "対応前", requested_on: tbToday() }) }); await tbLoad(); tbPanelOpen(r.id, "det"); }
+    catch (e) { alert("足せませんでした：" + e.message); }
+  }));
   $("tbBody").querySelectorAll("[data-coedit]").forEach((el) => el.addEventListener("click", () => { const t = tOf(el); const box = el.parentElement;
     box.innerHTML = `<input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" />`; const inp = box.querySelector("input"); inp.focus(); inp.select();
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); if (e.key === "Escape") tbRender(); });
     inp.addEventListener("blur", () => { if (inp.value.trim() !== (t.co_name || "")) tbPatch(t, { co_name: inp.value }); else tbRender(); }); }));
-  $("tbBody").querySelectorAll("textarea.ed").forEach((ta) => { const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; }; fit(); ta.addEventListener("input", fit); ta.addEventListener("change", () => tbPatch(tOf(ta), { [ta.dataset.f]: ta.value })); });
   $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "空間" : t.kind === "空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
   $("tbBody").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); if (confirm(`「${t.co_name || ""} ${t.request || ""}」を消しますか？`)) tbPatch(t, { deleted: true }); }));
   $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation(); document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
-    const t = tOf(b); const pop = document.createElement("div"); pop.className = "tb-pop";
-    pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("") + `<small>ブレインバースボール</small>` + TB_ST.filter((x) => x[2] === "ブレインバース").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
-    const rc = b.getBoundingClientRect(); Object.assign(pop.style, { left: `${rc.left + rc.width / 2}px`, top: `${rc.bottom + 4}px` }); document.body.appendChild(pop);
-    pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); tbPatch(t, { status: x.dataset.set, ...(x.dataset.set === "ブレインバース待ち" && !t.assignee ? { assignee: TB_BV } : {}) }); }));
+    const t = tOf(b); tbStatusPop(b, (v) => tbPatch(t, { status: v, ...(v === "ブレインバース待ち" && !t.assignee ? { assignee: TB_BV } : {}) }));
   }));
+  if (TB.panel) tbPanelHead();
+}
+// ステータスを選ぶ小さな窓（表と右の窓で同じもの）
+function tbStatusPop(b, onPick) {
+  document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
+  const pop = document.createElement("div"); pop.className = "tb-pop";
+  pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("") + `<small>ブレインバースボール</small>` + TB_ST.filter((x) => x[2] === "ブレインバース").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
+  const rc = b.getBoundingClientRect(); Object.assign(pop.style, { left: `${Math.min(innerWidth - 120, rc.left + rc.width / 2)}px`, top: `${rc.bottom + 4}px` }); document.body.appendChild(pop);
+  pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); onPick(x.dataset.set); }));
+}
+
+// ===== 右の窓：タスクを開くと「更新／詳細／ファイル／アクティビティログ」（2026-12-17 田中さん：monday のように） =====
+function tbPanelOpen(id, tab) {
+  TB.panel = { id: String(id), tab: tab || (TB.panel && TB.panel.tab) || "upd", th: null, draft: TB.panel && String(TB.panel.id) === String(id) ? TB.panel.draft : "", files: [] };
+  let el = $("tbPanel"); if (!el) { el = document.createElement("aside"); el.id = "tbPanel"; el.className = "tb-panel"; document.body.appendChild(el); }
+  el.innerHTML = `<div class="tbp-head"></div><div class="tbp-tabs"></div><div class="tbp-body"><div class="kx-empty">読んでいます…</div></div>`;
+  el.classList.add("on"); document.querySelectorAll("#tbBody .tb-r.sel").forEach((r) => r.classList.remove("sel")); document.querySelector(`#tbBody .tb-r[data-id="${id}"]`)?.classList.add("sel");
+  tbPanelHead(); tbPanelTabs(); tbPanelLoad();
+}
+function tbPanelClose() { TB.panel = null; $("tbPanel")?.classList.remove("on"); document.querySelectorAll("#tbBody .tb-r.sel").forEach((r) => r.classList.remove("sel")); }
+const tbPT = () => TB.items.find((x) => String(x.id) === String(TB.panel && TB.panel.id));
+function tbPanelHead() {
+  const el = $("tbPanel"); const t = tbPT(); if (!el || !TB.panel) return; if (!t) { tbPanelClose(); return; }
+  const st = t.status || "対応前"; const sc = (TB_ST.find((x) => x[0] === st) || TB_ST[0])[1];
+  const h = el.querySelector(".tbp-head"); if (h.contains(document.activeElement)) return;   // 題名を打っている途中は描き直さない
+  h.innerHTML = `<button type="button" class="tbp-x" data-close title="閉じる"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="tbp-ttl"><small>${t.co_no ? `<span class="tb-no">${String(t.co_no).padStart(3, "0")}</span>` : ""}${esc(t.co_name || "企業名なし")}</small><textarea class="tbp-title" rows="1" placeholder="依頼内容（タイトル）">${esc(t.request || "")}</textarea></div>
+    <button type="button" class="tb-st ${sc} tbp-st" data-pst>${esc(st)}</button>`;
+  const ta = h.querySelector(".tbp-title"); const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; setTimeout(fit, 0);
+  ta.addEventListener("input", fit); ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && !e.shiftKey) { e.preventDefault(); ta.blur(); } });
+  ta.addEventListener("blur", () => { if (ta.value.trim() !== (t.request || "")) tbPatch(t, { request: ta.value.trim() }).then(() => TB.panel && TB.panel.tab === "log" && tbPanelLoad()); });
+  h.querySelector("[data-close]").addEventListener("click", tbPanelClose);
+  h.querySelector("[data-pst]").addEventListener("click", (e) => { e.stopPropagation(); tbStatusPop(e.currentTarget, (v) => tbPatch(t, { status: v }).then(() => TB.panel && TB.panel.tab === "log" && tbPanelLoad())); });
+}
+function tbPanelTabs() {
+  const el = $("tbPanel"); const th = TB.panel.th; const nU = th ? th.updates.length : tbPT()?.n_updates || 0; const nF = th ? th.files.length : tbPT()?.n_files || 0;
+  const tabs = [["upd", "更新", nU], ["det", "詳細", 0], ["file", "ファイル", nF], ["log", "アクティビティログ", 0]];
+  el.querySelector(".tbp-tabs").innerHTML = tabs.map(([k, n, c]) => `<button type="button" class="${TB.panel.tab === k ? "on" : ""}" data-tab="${k}">${n}${c ? `<i>${c}</i>` : ""}</button>`).join("");
+  el.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { TB.panel.tab = b.dataset.tab; tbPanelTabs(); tbPanelBody(); }));
+}
+async function tbPanelLoad() {
+  const id = TB.panel.id;
+  try { const th = await api(`/api/kinxs/prod-tasks/${id}/thread`); if (!TB.panel || TB.panel.id !== id) return; TB.panel.th = th; tbPanelTabs(); tbPanelBody(); }
+  catch (e) { const b = $("tbPanel")?.querySelector(".tbp-body"); if (b) b.innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; }
+}
+const tbWhen = (d) => { const x = new Date(d); const j = new Date(x.getTime() + 9 * 3600000); const now = Date.now(); const m = Math.round((now - x.getTime()) / 60000);
+  return m < 1 ? "いま" : m < 60 ? `${m}分前` : m < 60 * 24 ? `${Math.round(m / 60)}時間前` : `${j.getUTCMonth() + 1}/${j.getUTCDate()} ${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`; };
+const tbAv = (n) => `<span class="tbp-av">${esc(String(n || "?").slice(0, 1))}</span>`;
+const tbFileIcon = (f) => /^image\//.test(f.mime || "") ? `<img src="/api/kinxs/prod-files/${f.id}" alt="" loading="lazy" />` : `<span class="tbp-fic">${esc(((String(f.name || "").split(".").pop() || "file").slice(0, 4)).toUpperCase())}</span>`;
+const tbSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+function tbBodyText(s0, people) {
+  // 書き込みの文：@名前 を色付きに、URL はリンクに
+  let h = esc(s0 || "").replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  for (const p of [...(people || [])].sort((a, b) => b.length - a.length)) h = h.split("@" + esc(p)).join(`<b class="tbp-men">@${esc(p)}</b>`);
+  return h.replace(/\n/g, "<br>");
+}
+function tbPanelBody() {
+  const el = $("tbPanel"); if (!el || !TB.panel) return; const b = el.querySelector(".tbp-body"); const t = tbPT(); const th = TB.panel.th;
+  if (!t) return; if (!th && TB.panel.tab !== "det") { b.innerHTML = `<div class="kx-empty">読んでいます…</div>`; return; }
+  const tab = TB.panel.tab;
+  if (tab === "upd") {
+    b.innerHTML = `<div class="tbp-comp"><textarea placeholder="更新を書き込み、@ で他のユーザーをメンション" rows="3">${esc(TB.panel.draft || "")}</textarea>
+      <div class="tbp-chips"></div>
+      <div class="tbp-tool"><button type="button" data-at title="メンション">@</button><label title="ファイルを付ける"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg><input type="file" multiple hidden /></label><span style="flex:1"></span><button type="button" class="tbp-send" data-send>書き込む</button></div>
+      <div class="tbp-mlist" hidden></div></div>
+      <div class="tbp-list">${th.updates.length ? th.updates.map((u) => `<div class="tbp-u">${tbAv(u.name)}<div class="tbp-ub"><div class="tbp-uh"><b>${esc(u.name)}</b><span>${tbWhen(u.created_at)}</span>${u.mine ? `<button type="button" data-udel="${u.id}" title="消す">×</button>` : ""}</div>
+        ${u.body ? `<div class="tbp-ut">${tbBodyText(u.body, th.people)}</div>` : ""}${u.files.length ? `<div class="tbp-ufs">${u.files.map((f) => `<a class="tbp-f" href="/api/kinxs/prod-files/${f.id}" target="_blank" rel="noopener" title="${esc(f.name)}">${tbFileIcon(f)}<span>${esc(f.name)}</span></a>`).join("")}</div>` : ""}</div></div>`).join("")
+        : `<div class="tbp-none"><svg width="64" height="54" viewBox="0 0 64 54" fill="none"><rect x="14" y="2" width="44" height="28" rx="6" fill="#CFEDE2"/><path d="M22 12h14M22 19h22" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round"/><rect x="4" y="20" width="36" height="28" rx="6" fill="#5DCAA5"/><path d="M11 30h20M11 37h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><b>更新はありません</b><span>進み具合を書き込み、@ でメンバーを呼び、ファイルを付けて進めましょう</span></div>`}</div>`;
+    const ta = b.querySelector("textarea"); const ml = b.querySelector(".tbp-mlist"); const chips = b.querySelector(".tbp-chips");
+    const drawChips = () => { chips.innerHTML = TB.panel.files.map((f, i) => `<span class="tbp-chip">${esc(f.name)} <small>${tbSize(f.size)}</small><button type="button" data-fx="${i}">×</button></span>`).join("");
+      chips.querySelectorAll("[data-fx]").forEach((x) => x.addEventListener("click", () => { TB.panel.files.splice(Number(x.dataset.fx), 1); drawChips(); })); };
+    drawChips();
+    // @ のあとの文字でメンバーを絞って出す
+    const showM = () => { const pos = ta.selectionStart; const m = ta.value.slice(0, pos).match(/@([^\s@]{0,12})$/); if (!m) { ml.hidden = true; return; }
+      const c = (th.people || []).filter((p) => p.includes(m[1])).slice(0, 8); if (!c.length) { ml.hidden = true; return; }
+      ml.innerHTML = c.map((p) => `<button type="button" data-m="${esc(p)}">${tbAv(p)}${esc(p)}</button>`).join(""); ml.hidden = false;
+      ml.querySelectorAll("[data-m]").forEach((x) => x.addEventListener("mousedown", (e) => { e.preventDefault(); const a = ta.value.slice(0, pos).replace(/@([^\s@]{0,12})$/, "@" + x.dataset.m + " "); ta.value = a + ta.value.slice(pos); ta.selectionStart = ta.selectionEnd = a.length; TB.panel.draft = ta.value; ml.hidden = true; ta.focus(); })); };
+    ta.addEventListener("input", () => { TB.panel.draft = ta.value; showM(); }); ta.addEventListener("click", showM); ta.addEventListener("blur", () => setTimeout(() => (ml.hidden = true), 150));
+    b.querySelector("[data-at]").addEventListener("click", () => { const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + "@" + ta.value.slice(p); ta.selectionStart = ta.selectionEnd = p + 1; ta.focus(); TB.panel.draft = ta.value; showM(); });
+    b.querySelector("input[type=file]").addEventListener("change", async (e) => { for (const f of e.target.files) { if (f.size > 15 * 1024 * 1024) { alert(`「${f.name}」は15MBを超えています`); continue; } TB.panel.files.push(f); } e.target.value = ""; drawChips(); });
+    const send = async () => {
+      const body = ta.value.trim(); if (!body && !TB.panel.files.length) return; const btn = b.querySelector("[data-send]"); btn.disabled = true; btn.textContent = "送っています…";
+      try { const files = await Promise.all(TB.panel.files.map((f) => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok({ name: f.name, mime: f.type || "application/octet-stream", data: String(r.result).split(",")[1] || "" }); r.onerror = ng; r.readAsDataURL(f); })));
+        await api(`/api/kinxs/prod-tasks/${TB.panel.id}/updates`, { method: "POST", body: JSON.stringify({ body, files }) });
+        TB.panel.draft = ""; TB.panel.files = []; const t0 = tbPT(); if (t0) { t0.n_updates = (t0.n_updates || 0) + 1; t0.n_files = (t0.n_files || 0) + files.length; } tbRender(); await tbPanelLoad(); }
+      catch (e) { alert("書き込めませんでした：" + e.message); btn.disabled = false; btn.textContent = "書き込む"; } };
+    b.querySelector("[data-send]").addEventListener("click", send);
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); });
+    b.querySelectorAll("[data-udel]").forEach((x) => x.addEventListener("click", async () => { if (!confirm("この書き込みを消しますか？（付けたファイルも消えます）")) return; try { await api(`/api/kinxs/prod-updates/${x.dataset.udel}`, { method: "DELETE" }); const t0 = tbPT(); if (t0) t0.n_updates = Math.max(0, (t0.n_updates || 1) - 1); tbRender(); tbPanelLoad(); } catch (e) { alert(e.message); } }));
+    return;
+  }
+  if (tab === "det") {
+    const peopleOpts = (cur) => { const nm = tbName(cur); const l = [...(TB.who || [])]; if (nm && !l.includes(nm)) l.push(nm); return `<option value="">—</option>` + l.map((w) => `<option value="${esc(w)}" ${w === nm ? "selected" : ""}>${esc(w)}</option>`).join(""); };
+    b.innerHTML = `<div class="tbp-det">
+      <label class="w"><span>依頼内容</span><textarea class="ed" data-f="request" rows="3">${esc(t.request || "")}</textarea></label>
+      <label class="w"><span>企業名</span><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" /></label>
+      <label><span>種別</span><select class="ed" data-f="kind"><option value="">—</option>${["AI", "空間"].map((k) => `<option ${t.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label><span>作業</span><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></label>
+      <label><span>シーン名</span><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="例：受付" /></label>
+      <label><span>置く場所</span><select class="ed" data-f="place_spec"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>
+      ${t.place_spec === "あり" ? `<label class="w"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
+      <label><span>期日</span><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" /></label>
+      <label><span>対応者</span><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></label>
+      <label><span>依頼日</span><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" /></label>
+      <label class="w"><span>次にやること</span><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" /></label>
+      ${t.src ? `<div class="w tbp-src"><span>出どころ</span>${esc(t.src)}${t.src_note ? `　${esc(t.src_note)}` : ""}</div>` : ""}</div>`;
+    b.querySelectorAll(".ed").forEach((inp) => {
+      if (inp.tagName === "TEXTAREA") { const fit = () => { inp.style.height = "auto"; inp.style.height = inp.scrollHeight + 2 + "px"; }; setTimeout(fit, 0); inp.addEventListener("input", fit); }
+      else if (inp.tagName === "INPUT" && inp.type !== "date") inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); });
+      inp.addEventListener("change", async () => { await tbPatch(t, { [inp.dataset.f]: inp.value }); if (inp.dataset.f === "place_spec" || inp.dataset.f === "co_name") tbPanelBody(); });
+    });
+    return;
+  }
+  if (tab === "file") {
+    b.innerHTML = `<div class="tbp-fbar"><label class="tb-add"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>ファイルを足す<input type="file" multiple hidden /></label><span class="tb-sub">1つ15MBまで</span></div>
+      ${th.files.length ? `<div class="tbp-fgrid">${th.files.map((f) => `<div class="tbp-fc"><a href="/api/kinxs/prod-files/${f.id}" target="_blank" rel="noopener" class="tbp-fth">${tbFileIcon(f)}</a><div class="tbp-fn" title="${esc(f.name)}">${esc(f.name)}</div><div class="tb-sub">${esc(f.name_by)}・${tbWhen(f.created_at)}・${tbSize(f.size || 0)}</div>
+        <div class="tbp-fa"><a href="/api/kinxs/prod-files/${f.id}?dl=1">落とす</a>${String(f.by_user || "").toLowerCase() === String((window.__kxMeEmail || "")).toLowerCase() ? "" : ""}<button type="button" data-fdel="${f.id}">消す</button></div></div>`).join("")}</div>`
+        : `<div class="tbp-none"><b>ファイルはまだありません</b><span>画像・動画・資料を付けておくと、あとで探さずにすみます</span></div>`}`;
+    b.querySelector("input[type=file]").addEventListener("change", async (e) => {
+      const fs = [...e.target.files].filter((f) => f.size <= 15 * 1024 * 1024); if (fs.length < e.target.files.length) alert("15MBを超えるファイルは外しました"); if (!fs.length) return;
+      try { const files = await Promise.all(fs.map((f) => new Promise((ok, ng) => { const r = new FileReader(); r.onload = () => ok({ name: f.name, mime: f.type || "application/octet-stream", data: String(r.result).split(",")[1] || "" }); r.onerror = ng; r.readAsDataURL(f); })));
+        await api(`/api/kinxs/prod-tasks/${TB.panel.id}/updates`, { method: "POST", body: JSON.stringify({ body: "", files }) }); const t0 = tbPT(); if (t0) { t0.n_files = (t0.n_files || 0) + files.length; t0.n_updates = (t0.n_updates || 0) + 1; } tbRender(); tbPanelLoad(); }
+      catch (er) { alert("付けられませんでした：" + er.message); } });
+    b.querySelectorAll("[data-fdel]").forEach((x) => x.addEventListener("click", async () => { if (!confirm("このファイルを消しますか？")) return; try { await api(`/api/kinxs/prod-files/${x.dataset.fdel}`, { method: "DELETE" }); const t0 = tbPT(); if (t0) t0.n_files = Math.max(0, (t0.n_files || 1) - 1); tbPanelLoad(); } catch (e) { alert(e.message); } }));
+    return;
+  }
+  // アクティビティログ
+  b.innerHTML = th.log.length ? `<div class="tbp-log">${th.log.map((l) => `<div class="tbp-l"><span class="tbp-lw">${tbWhen(l.created_at)}</span>${tbAv(l.name)}<b>${esc(l.name)}</b><span class="tbp-lf">${esc(l.field)}</span>${l.field === "作成" ? `<span class="tbp-lv">${esc(l.new_val || "")}</span>` : `<span class="tbp-lv old">${esc(l.old_val || "—")}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AABA3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="tbp-lv">${esc(l.new_val || "—")}</span>`}</div>`).join("")}</div>`
+    : `<div class="tbp-none"><b>まだ動きはありません</b><span>ステータス・期日・対応者などを変えると、ここに残ります</span></div>`;
 }
 async function tbPatch(t, patch) {
   if (!t) return;

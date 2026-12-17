@@ -1381,6 +1381,13 @@ export async function initDb() {
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_note TEXT;`);
   // 種別の呼び名を「DOC空間」から「空間」に（2026-12-17 田中さん「DOC空間というよりは空間でいい」）
   await sq(`UPDATE kx_prod_tasks SET kind = '空間' WHERE kind = 'DOC空間';`);
+  // 制作タスクの「更新」（書き込み・@で呼ぶ）・付けたファイル・動きの記録（2026-12-17 田中さん：monday の「更新／ファイル／アクティビティログ」のように）
+  await sq(`CREATE TABLE IF NOT EXISTS kx_prod_updates (id SERIAL PRIMARY KEY, task_id INT NOT NULL, body TEXT, by_user TEXT, mentions TEXT[], created_at TIMESTAMPTZ DEFAULT now(), deleted BOOLEAN DEFAULT false);`);
+  await sq(`CREATE INDEX IF NOT EXISTS kx_prod_updates_task ON kx_prod_updates (task_id);`);
+  await sq(`CREATE TABLE IF NOT EXISTS kx_prod_files (id SERIAL PRIMARY KEY, task_id INT NOT NULL, update_id INT, name TEXT, mime TEXT, size INT, data BYTEA, by_user TEXT, created_at TIMESTAMPTZ DEFAULT now(), deleted BOOLEAN DEFAULT false);`);
+  await sq(`CREATE INDEX IF NOT EXISTS kx_prod_files_task ON kx_prod_files (task_id);`);
+  await sq(`CREATE TABLE IF NOT EXISTS kx_prod_log (id SERIAL PRIMARY KEY, task_id INT NOT NULL, by_user TEXT, field TEXT, old_val TEXT, new_val TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
+  await sq(`CREATE INDEX IF NOT EXISTS kx_prod_log_task ON kx_prod_log (task_id);`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17083,7 +17090,10 @@ export async function kxProdCoNo(name, accountId) {
 }
 export async function kxProdList() {
   if (!pool) return [];
-  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, src, src_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
+  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, src, src_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at,
+    (SELECT count(*)::int FROM kx_prod_updates u WHERE u.task_id = kx_prod_tasks.id AND NOT u.deleted) AS n_updates,
+    (SELECT count(*)::int FROM kx_prod_files f WHERE f.task_id = kx_prod_tasks.id AND NOT f.deleted) AS n_files
+    FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
   return rows;
 }
 // 自動で作るときの重なりの確かめ：同じ印（src_key）があるか／その会社の最近の制作タスクの依頼内容
@@ -17095,6 +17105,27 @@ export async function kxProdRecent(accountId, days = 60) {
 }
 export async function kxProdAutoMailAssignees() {
   if (!pool) return []; const { rows } = await pool.query(`SELECT id, assignee FROM kx_prod_tasks WHERE created_by LIKE 'kinXs（%' AND assignee LIKE '%@%'`); return rows;
+}
+export async function kxProdThread(taskId) {
+  if (!pool) return { updates: [], files: [], log: [] };
+  const u = (await pool.query(`SELECT id, body, by_user, mentions, created_at FROM kx_prod_updates WHERE task_id = $1 AND NOT deleted ORDER BY created_at DESC`, [taskId])).rows;
+  const f = (await pool.query(`SELECT id, update_id, name, mime, size, by_user, created_at FROM kx_prod_files WHERE task_id = $1 AND NOT deleted ORDER BY created_at DESC`, [taskId])).rows;
+  const l = (await pool.query(`SELECT id, by_user, field, old_val, new_val, created_at FROM kx_prod_log WHERE task_id = $1 ORDER BY created_at DESC LIMIT 300`, [taskId])).rows;
+  return { updates: u, files: f, log: l };
+}
+export async function kxProdUpdateAdd(taskId, body, byUser, mentions) {
+  const { rows } = await pool.query(`INSERT INTO kx_prod_updates (task_id, body, by_user, mentions) VALUES ($1,$2,$3,$4) RETURNING id`, [taskId, body, byUser, mentions || []]); return rows[0].id;
+}
+export async function kxProdUpdateGet(id) { const { rows } = await pool.query(`SELECT * FROM kx_prod_updates WHERE id = $1`, [id]); return rows[0] || null; }
+export async function kxProdUpdateDel(id) { await pool.query(`UPDATE kx_prod_updates SET deleted = true WHERE id = $1`, [id]); await pool.query(`UPDATE kx_prod_files SET deleted = true WHERE update_id = $1`, [id]); }
+export async function kxProdFileAdd(taskId, updateId, f, byUser) {
+  const { rows } = await pool.query(`INSERT INTO kx_prod_files (task_id, update_id, name, mime, size, data, by_user) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [taskId, updateId || null, f.name, f.mime, f.data.length, f.data, byUser]); return rows[0].id;
+}
+export async function kxProdFileGet(id) { const { rows } = await pool.query(`SELECT * FROM kx_prod_files WHERE id = $1 AND NOT deleted`, [id]); return rows[0] || null; }
+export async function kxProdFileDel(id) { await pool.query(`UPDATE kx_prod_files SET deleted = true WHERE id = $1`, [id]); }
+export async function kxProdLogAdd(taskId, byUser, rows) {
+  if (!pool || !rows.length) return;
+  for (const r of rows) await pool.query(`INSERT INTO kx_prod_log (task_id, by_user, field, old_val, new_val) VALUES ($1,$2,$3,$4,$5)`, [taskId, byUser, r.field, r.old == null ? null : String(r.old).slice(0, 500), r.new == null ? null : String(r.new).slice(0, 500)]);
 }
 export async function kxProdGet(id) {
   if (!pool) return null;
