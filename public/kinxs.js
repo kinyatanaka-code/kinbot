@@ -263,7 +263,7 @@ const kxUsersUrl = () => `/api/kinxs/users${KX_TEST ? "?test=1" : ""}`;
 //   会社の一覧（700KB ほどある）を、開いたときに2回読んでいたので、30秒以内は同じ読み込みを使い回す（2026-11-30 重い対策）
 let _kxUsersP = null, _kxUsersAt = 0;
 function kxUsersOnce() { if (!_kxUsersP || Date.now() - _kxUsersAt > 30000) { _kxUsersAt = Date.now(); _kxUsersP = api(kxUsersUrl()).catch((e) => { _kxUsersP = null; throw e; }); } return _kxUsersP; }
-const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps", rec: "rec", docs: "docs", space: "space" })[new URLSearchParams(location.search).get("p")] || "home";
+const VIEW = ({ mail: "mail", ar: "ar", missing: "missing", home: "home", renew: "renew", list: "list", import: "import", cs: "cs", board: "board", settings: "settings", plan: "plan", trend: "trend", call: "call", pub: "pub", mine: "mine", voice: "voice", access: "access", docai: "docai", ps: "ps", rec: "rec", docs: "docs", space: "space", task: "task" })[new URLSearchParams(location.search).get("p")] || "home";
 document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view], .kx-stool[data-view]").forEach((a) => a.classList.toggle("on", a.dataset.view === VIEW));
 // メニューの親子（2026-11-23 田中さん「kinbot みたいにサブメニューはカーソルを合わせたら横に出てくる感じに」）：
 //   パソコンでは、親にカーソルを合わせると子が右に出る（左メニューは巻き取れるので、出す場所は親の高さに合わせてここで決める）。
@@ -290,11 +290,11 @@ document.querySelectorAll(".kx-nav[data-view], .kx-side-set[data-view], .kx-stoo
   // 左メニューを巻き取ったら、出ている子は閉じる（置いた場所がずれるため）
   if (side) side.addEventListener("scroll", () => document.querySelectorAll(".kx-grp.fly").forEach((o) => o.classList.remove("fly")), { passive: true });
 })();
-if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice"; if ($("vPs")) $("vPs").hidden = VIEW !== "ps"; if ($("vRec")) $("vRec").hidden = VIEW !== "rec"; if ($("vDocs")) $("vDocs").hidden = VIEW !== "docs"; if ($("vSpace")) $("vSpace").hidden = VIEW !== "space";
+if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden = VIEW !== "mail"; $("vList").hidden = VIEW !== "list"; if ($("vHome")) $("vHome").hidden = VIEW !== "home"; if ($("vMissing")) $("vMissing").hidden = VIEW !== "missing"; $("vRenew").hidden = VIEW !== "renew"; $("vImport").hidden = VIEW !== "import"; $("vCs").hidden = VIEW !== "cs"; $("vBoard").hidden = VIEW !== "board"; $("vSet").hidden = VIEW !== "settings"; if ($("vPlan")) $("vPlan").hidden = VIEW !== "plan"; if ($("vTrend")) $("vTrend").hidden = VIEW !== "trend"; if ($("vAccess")) $("vAccess").hidden = VIEW !== "access"; if ($("vDocAi")) $("vDocAi").hidden = VIEW !== "docai"; if ($("vCall")) $("vCall").hidden = VIEW !== "call"; if ($("vPub")) $("vPub").hidden = VIEW !== "pub"; if ($("vMine")) $("vMine").hidden = VIEW !== "mine"; if ($("vVoice")) $("vVoice").hidden = VIEW !== "voice"; if ($("vPs")) $("vPs").hidden = VIEW !== "ps"; if ($("vRec")) $("vRec").hidden = VIEW !== "rec"; if ($("vDocs")) $("vDocs").hidden = VIEW !== "docs"; if ($("vSpace")) $("vSpace").hidden = VIEW !== "space"; if ($("vTask")) $("vTask").hidden = VIEW !== "task";
 // ブラウザのタブは、どの画面でも「kinXs」だけ
 document.title = window.KX_COPY ? "kincs" : "kinXs";   // コピー（kincs）ではタブの題名も kincs（2026-11-07）
 // ヘッダー：今の画面の名前、画面に合わせたボタン、ログインしている人
-$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud", space: "Editor" })[VIEW] || "DOC更新管理";
+$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud", space: "Editor", task: "制作タスク" })[VIEW] || "DOC更新管理";
 document.querySelectorAll("[data-top-act]").forEach((b) => { b.hidden = !["renew", "list", "board"].includes(VIEW); });
 if ($("kxSyncTop")) $("kxSyncTop").hidden = !["renew", "list"].includes(VIEW);
 if ($("kxSyncTop")) $("kxSyncTop").addEventListener("click", () => $("kxSync").click());
@@ -342,6 +342,7 @@ if (VIEW === "docs") {
   $("kxDocsFrame").src = "/kincloud.html";   // kincloud は CS 用の別の画面（2026-12-15 田中さん「打ち合わせをした順に企業カード」）。kinbot の資料トラッキングはそのまま
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
+if (VIEW === "task") setTimeout(() => tbInit(), 0);
 if (VIEW === "space") {
   // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
   $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
@@ -4984,3 +4985,92 @@ async function bvDraw(el) {
 }
 function bvWait(el) { clearTimeout(el._bvT); el._bvT = setTimeout(async () => { if (!el.isConnected) return; await bvDraw(el); }, 3000); }
 function alertBox(el, m) { const n = document.createElement("div"); n.className = "kx-note"; n.style.color = "#b42318"; n.textContent = m; el.appendChild(n); }
+
+
+// ── 制作タスク（2026-12-17 田中さん「タスクのメニューバーを monday みたいに」＋「タスク管理で頼まれた内容」）
+//   AI・DOC空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
+//   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
+//   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
+const TB = { items: [], ball: "", kind: "", who: "", q: "", done: false, people: [] };
+const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"]];
+const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
+function tbToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
+async function tbInit() {
+  if (tbInit.done) return; tbInit.done = true;
+  const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
+  seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
+  $("tbWho").addEventListener("change", () => { TB.who = $("tbWho").value; tbRender(); });
+  $("tbDone").addEventListener("change", () => { TB.done = $("tbDone").checked; tbRender(); });
+  $("tbQ").addEventListener("input", () => { TB.q = $("tbQ").value.trim(); tbRender(); });
+  $("tbAddBtn").addEventListener("click", async () => {
+    try { const r = await api("/api/kinxs/prod-tasks", { method: "POST", body: JSON.stringify({ status: "対応前", requested_on: tbToday(), assignee: (window.__kxMe && window.__kxMe.username) || "" }) }); await tbLoad(); const inp = document.querySelector(`[data-id="${r.id}"] [data-f="co_name"]`); if (inp) inp.focus(); }
+    catch (e) { alert("足せませんでした：" + e.message); }
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".stc, .tb-pop")) document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); });
+  window.addEventListener("scroll", () => document.querySelectorAll(".tb-pop").forEach((x) => x.remove()), true);
+  try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
+  try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
+  tbLoad();
+}
+async function tbLoad() {
+  try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; }
+  catch (e) { $("tbBody").innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; return; }
+  // 企業の候補（kinXs の会社）と対応者の候補
+  const cos = ((typeof lsData !== "undefined" && lsData && lsData.items) || []).map((x) => x.name || x.company || "").filter(Boolean);
+  $("tbCos").innerHTML = [...new Set([...TB.items.map((t) => t.co_name).filter(Boolean), ...cos])].slice(0, 800).map((n) => `<option value="${esc(n)}"></option>`).join("");
+  const ws = new Set(TB.items.map((t) => t.assignee).filter(Boolean)); const cur = $("tbWho").value;
+  $("tbWho").innerHTML = `<option value="">対応者すべて</option>` + [...ws].map((w) => `<option value="${esc(w)}">${esc(tbName(w))}</option>`).join(""); $("tbWho").value = cur;
+  tbRender();
+}
+function tbName(email) { const p = (TB.people || []).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase()); return p ? (typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name) : String(email || "").split("@")[0]; }
+function tbRender() {
+  const today = tbToday(); const q = TB.q;
+  const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.who || t.assignee === TB.who) && (!q || [t.co_name, t.request, t.next_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
+  $("tbN").textContent = `${list.length}件`;
+  const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
+  const peopleOpts = (cur) => `<option value="">—</option>` + [...new Map([...(TB.people || []).map((p) => [String(p.email || "").toLowerCase(), p]), ...(cur ? [[String(cur).toLowerCase(), { email: cur, name: tbName(cur) }]] : [])]).values()].map((p) => `<option value="${esc(p.email)}" ${String(p.email).toLowerCase() === String(cur || "").toLowerCase() ? "selected" : ""}>${esc(typeof kxSurname === "function" ? kxSurname(p.name) || p.name : p.name)}</option>`).join("");
+  const row = (t) => {
+    const st = t.status || "対応前"; const sc = (TB_ST.find((x) => x[0] === st) || TB_ST[0])[1]; const ball = tbBall(st);
+    const n = t.due ? Math.round((new Date(t.due) - new Date(today)) / 86400000) : null;
+    // 期日：完了したものは「完了日」と並べて、間に合ったかを出す（完了は期日と連動）
+    const dueNote = st === "完了" ? (t.done_on ? (t.due && t.done_on > t.due ? `<span class="tb-sub" style="color:#E2445C">${md(t.done_on)} 完了（遅れ）</span>` : `<span class="tb-sub" style="color:#00A862">${md(t.done_on)} 完了</span>`) : "") : n == null ? "" : n < 0 ? `<span class="tb-sub" style="color:#E2445C;font-weight:800">${-n}日過ぎ</span>` : n === 0 ? `<span class="tb-sub" style="color:#D97706;font-weight:800">今日</span>` : n <= 3 ? `<span class="tb-sub" style="color:#D97706">あと${n}日</span>` : "";
+    const ballAt = t.ball_at ? md(new Date(new Date(t.ball_at).getTime() + 9 * 3600000).toISOString().slice(0, 10)) : "";
+    return `<div class="tb-r" data-id="${t.id}">
+      <div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
+      <div><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" /></div>
+      <div><input class="ed" data-f="request" value="${esc(t.request || "")}" placeholder="依頼内容" title="${esc(t.request || "")}" /></div>
+      <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
+      <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
+      <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
+      <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
+      <div style="justify-content:center;flex-direction:column;gap:2px"><span class="tb-ball ${ball === "お客さん" ? "them" : "us"}">${ball}</span>${ballAt ? `<span class="tb-sub" title="ボールが移った日">${ballAt}〜</span>` : ""}</div>
+      <div><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" title="依頼日" /></div>
+      <div><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" placeholder="次にやること（ひとこと）" title="${esc(t.next_note || "")}" /></div>
+      <div><button type="button" class="tb-del" data-del title="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></div>
+    </div>`;
+  };
+  const hd = `<div class="tb-r hd"><div>No.</div><div>企業名</div><div>依頼内容</div><div>種別</div><div>期日</div><div>対応者</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  $("tbBody").innerHTML = `<div class="tb-g" style="--gc:#1d9e75"><div class="tb-t">${hd}${list.map(row).join("") || `<div class="kx-empty" style="padding:18px">依頼はまだありません。右上の「依頼を足す」から入れてください</div>`}</div></div>`;
+  const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
+  // 文字の欄：変えて離れたら（Enter でも）保存
+  $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
+  $("tbBody").querySelectorAll("input.ed[type=date], select.ed").forEach((inp) => inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })));
+  $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "DOC空間" : t.kind === "DOC空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
+  $("tbBody").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); if (confirm(`「${t.co_name || ""} ${t.request || ""}」を消しますか？`)) tbPatch(t, { deleted: true }); }));
+  $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation(); document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
+    const t = tOf(b); const pop = document.createElement("div"); pop.className = "tb-pop";
+    pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
+    const rc = b.getBoundingClientRect(); Object.assign(pop.style, { left: `${rc.left + rc.width / 2}px`, top: `${rc.bottom + 4}px` }); document.body.appendChild(pop);
+    pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); tbPatch(t, { status: x.dataset.set }); }));
+  }));
+}
+async function tbPatch(t, patch) {
+  if (!t) return;
+  if (patch.co_name !== undefined) { const co = ((typeof lsData !== "undefined" && lsData && lsData.items) || []).find((x) => (x.name || x.company) === patch.co_name); if (co) patch.account_id = co.id; }
+  try {
+    await api(`/api/kinxs/prod-tasks/${t.id}`, { method: "PUT", body: JSON.stringify(patch) });
+    if (typeof kxDoneToast === "function") kxDoneToast(patch.deleted ? "消しました" : patch.status ? `「${patch.status}」にしました` : "保存しました");
+    await tbLoad();
+  } catch (e) { alert("保存できませんでした：" + e.message); tbLoad(); }
+}

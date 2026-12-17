@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217zn" />
+    <link rel="stylesheet" href="style.css?v=20261217zo" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -849,6 +849,54 @@
   .kx-neo-rainbow{--neo:linear-gradient(90deg,#ff4d6d,#ffb84d,#f9f871,#5DCAA5,#4dc3ff,#9d7bff,#ff4dd8,#ff4d6d);}
   .kx-neo-green{--neo:linear-gradient(90deg,#1d9e75,#5DCAA5,#2ff5b0,#c8ffe9,#2ff5b0,#5DCAA5,#1d9e75);}
   .kx-neo svg{color:#EAF6F0;}
+  /* タスク（monday のような表）2026-12-17 */
+  .tb-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
+  .tb-seg{display:inline-flex;border:1px solid #D7E5DE;border-radius:10px;overflow:hidden;background:#fff;}
+  .tb-seg button{border:0;background:#fff;font:inherit;font-size:12.5px;font-weight:700;color:#3E5A50;padding:7px 12px;cursor:pointer;}
+  .tb-seg button+button{border-left:1px solid #D7E5DE;}
+  .tb-seg button.on{background:#0d5b47;color:#fff;}
+  .tb-q{border:1px solid #D7E5DE;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;min-width:240px;background:#fff;}
+  .tb-n{font-size:12px;color:#6A7A72;}
+  .tb-add{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:10px;background:#1d9e75;color:#fff;font:inherit;font-size:13px;font-weight:700;padding:8px 14px;cursor:pointer;}
+  .tb-addrow{display:flex;gap:8px;margin:0 0 12px;} .tb-addrow input{border:1px solid #D7E5DE;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;} .tb-addrow input:first-child{flex:1;}
+  .tb-body{display:flex;flex-direction:column;gap:18px;padding-bottom:30px;}
+  .tb-g{--gc:#579bfc;}
+  .tb-gh{display:flex;align-items:center;gap:8px;margin:0 0 6px;cursor:pointer;user-select:none;}
+  .tb-gh b{color:var(--gc);font-size:15px;font-weight:800;} .tb-gh small{color:#8FA39A;font-size:12px;}
+  .tb-gh svg{color:var(--gc);transition:transform .15s;} .tb-g.fold .tb-gh svg{transform:rotate(-90deg);} .tb-g.fold .tb-t{display:none;}
+  .tb-t{border-left:5px solid var(--gc);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:auto;}
+  .tb-r{display:grid;grid-template-columns:62px minmax(140px,1.2fr) minmax(220px,2.2fr) 92px 118px 118px 126px 96px 96px minmax(170px,1.6fr) 40px;align-items:stretch;border-bottom:1px solid #EEF2F0;min-width:1340px;}
+  .tb-r:last-child{border-bottom:0;}
+  .tb-r>div{display:flex;align-items:center;padding:0 10px;min-height:38px;font-size:13px;color:#14302A;border-right:1px solid #EEF2F0;min-width:0;}
+  .tb-r>div:last-child{border-right:0;justify-content:center;}
+  .tb-r.hd>div{font-size:11.5px;font-weight:800;color:#6A7A72;min-height:32px;background:#FAFCFB;justify-content:center;}
+  .tb-r.hd>div:nth-child(2){justify-content:flex-start;}
+  .tb-r:not(.hd):hover{background:#F6FAF8;}
+  .tb-r .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tb-r .co{color:#0d5b47;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .tb-r .co:hover{text-decoration:underline;}
+  .tb-r .ow{justify-content:center;} .tb-av{width:26px;height:26px;border-radius:50%;background:#5DCAA5;color:#0b3a2e;font-size:11.5px;font-weight:800;display:grid;place-items:center;flex:none;} .tb-ow{margin-left:6px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tb-r .stc{padding:0;position:relative;}
+  .tb-st{width:100%;height:100%;min-height:38px;border:0;color:#fff;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .tb-st.s0,.tb-legend i.s0{background:#A9B4AF;} .tb-st.s1,.tb-legend i.s1{background:#FDAB3D;} .tb-st.s2,.tb-legend i.s2{background:#579BFC;} .tb-st.s3,.tb-legend i.s3{background:#00C875;} .tb-st.s4,.tb-legend i.s4{background:#A25DDC;} .tb-st.s5,.tb-legend i.s5{background:#E2445C;}
+  .tb-legend{font-size:11.5px;color:#6A7A72;margin:-4px 0 12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;} .tb-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:6px;}
+  .tb-sel{border:1px solid #D7E5DE;border-radius:10px;padding:7px 10px;font:inherit;font-size:12.5px;background:#fff;}
+  .tb-chk{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#3E5A50;}
+  .tb-r input.ed,.tb-r select.ed{width:100%;border:1px solid transparent;background:transparent;font:inherit;font-size:13px;color:#14302A;padding:6px 4px;border-radius:6px;min-width:0;}
+  .tb-r input.ed:hover,.tb-r select.ed:hover{border-color:#D7E5DE;background:#fff;} .tb-r input.ed:focus,.tb-r select.ed:focus{outline:2px solid #5DCAA5;background:#fff;}
+  .tb-no{font-size:12px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:6px;padding:2px 6px;}
+  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-DOC空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
+  .tb-ball{font-size:11px;font-weight:800;border-radius:99px;padding:2px 8px;} .tb-ball.us{background:#E6F4EE;color:#0d5b47;} .tb-ball.them{background:#F3E8FD;color:#8A3FC8;}
+  .tb-sub{font-size:11.5px;color:#6A7A72;}
+  .tb-pop{position:fixed;z-index:200;transform:translateX(-50%);background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;display:flex;flex-direction:column;gap:4px;width:170px;}
+  .tb-pop small{font-size:10.5px;color:#8FA39A;font-weight:800;padding:2px 4px 0;}
+  .tb-pop button{border:0;border-radius:6px;color:#fff;font:inherit;font-size:12.5px;font-weight:700;padding:7px;cursor:pointer;}
+  .tb-r .du{justify-content:center;position:relative;cursor:pointer;} .tb-r .du.over{color:#E2445C;font-weight:800;} .tb-r .du.soon{color:#D97706;font-weight:700;}
+  .tb-r .du input{position:absolute;inset:0;opacity:0;cursor:pointer;}
+  .tb-r .src{font-size:11.5px;color:#6A7A72;justify-content:center;} .tb-r .src span{background:#EEF5F1;border-radius:99px;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tb-ck{width:20px;height:20px;border-radius:6px;border:1.5px solid #B8CCC3;background:#fff;cursor:pointer;display:grid;place-items:center;color:transparent;}
+  .tb-ck:hover{border-color:#00C875;color:#00C875;}
+  .tb-r.gone{opacity:.35;}
+  .tb-del{border:0;background:transparent;color:#B8CCC3;cursor:pointer;width:28px;height:28px;border-radius:6px;display:grid;place-items:center;} .tb-del:hover{background:#FDECEF;color:#E2445C;}
   .kx-stool-gap{height:1px;margin:10px 6px 6px;background:rgba(255,255,255,.16);flex:none;}
   .kx-stool .kx-soon{display:inline-block !important;margin-left:auto;font-size:10px;font-weight:800;border-radius:99px;padding:1px 8px;background:rgba(255,255,255,.14);color:#fff;letter-spacing:.02em;}
   @keyframes kxNeoFlow{0%{background-position:0% 50%, 0% 50%}100%{background-position:0% 50%, 300% 50%}}
@@ -1811,6 +1859,8 @@
         <!-- メニューは親子でまとめる（2026-11-17 田中さん「メニューの項目が多くなってきたからまとめたい」。2026-11-18：ユーザー・フォローを親にして、ユーザー一覧・年間施策も子に）。
              子は、親か子のページにいるときと、右の矢印で開いたときだけ出す -->
         <a class="kx-nav" data-view="home" href="/kinxs?p=home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>ホーム</a>
+        <!-- タスク（2026-12-17 田中さん「タスクのメニューバーをいれてほしい、monday みたいな」）：みんなのタスクを表で見て、状況・期日をその場で変える -->
+        <a class="kx-nav" data-view="task" href="/kinxs?p=task"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M7.5 9h2M12 9h4.5M7.5 13h2M12 13h4.5M7.5 17h2M12 17h4.5"/></svg>タスク</a>
         <div class="kx-grp" data-grp="list">
           <div class="kx-grp-h"><a class="kx-nav kx-grp-only" href="/kinxs?p=list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5.5A1.5 1.5 0 0 1 5.5 4h7A1.5 1.5 0 0 1 14 5.5V21"/><path d="M14 10h4.5a1.5 1.5 0 0 1 1.5 1.5V21"/><path d="M2.5 21h19"/><path d="M7.5 8h3M7.5 11.5h3M7.5 15h3M16.5 14h1M16.5 17h1"/></svg>ユーザー</a><button type="button" class="kx-grp-tg" aria-label="下の項目を開く・閉じる" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
           <div class="kx-sub">
@@ -1913,6 +1963,16 @@
           <div id="vSet" hidden style="height:calc(100vh - 66px)"><iframe id="kxSetFrame" title="設定" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vRec" hidden style="height:calc(100vh - 66px)"><iframe id="kxRecFrame" title="レコーディング" allow="clipboard-read; clipboard-write; autoplay; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vDocs" hidden style="height:calc(100vh - 66px)"><iframe id="kxDocsFrame" title="kincloud" allow="clipboard-read; clipboard-write; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
+          <div id="vTask" hidden><div class="tb-bar">
+            <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button></div>
+            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="DOC空間">DOC空間</button></div>
+            <select id="tbWho" class="tb-sel"><option value="">対応者すべて</option></select>
+            <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
+            <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span>
+            <button type="button" class="tb-add" id="tbAddBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>依頼を足す</button></div>
+            <div class="tb-legend">自分たちボール：<i class="s0"></i>対応前 <i class="s1"></i>対応中 <i class="s2"></i>提出中（社内チェック中） <i class="s3"></i>完了　／　お客さんボール：<i class="s4"></i>素材待ち <i class="s5"></i>確認待ち（お客さまの確認待ち）</div>
+            <datalist id="tbCos"></datalist>
+            <div id="tbBody" class="tb-body"><div class="kx-empty">読んでいます…</div></div></div>
           <div id="vSpace" hidden style="height:calc(100vh - 66px)"><iframe id="kxSpaceFrame" title="Editor" allow="fullscreen; xr-spatial-tracking" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vCs" hidden style="height:calc(100vh - 66px)"><iframe id="kxCsFrame" title="CS連携" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div class="kx-wrap" id="vImport" hidden>
@@ -1974,8 +2034,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217zn" defer></script>
-    <script src="kinxs.js?v=20261217zn"></script>
+    <script src="kbchat.js?v=20261217zo" defer></script>
+    <script src="kinxs.js?v=20261217zo"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

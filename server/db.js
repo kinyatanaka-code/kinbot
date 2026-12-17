@@ -1367,6 +1367,9 @@ export async function initDb() {
   // 空間の Editor：ホットスポットのグループ（画像・動画・ボタンを一緒に動かす）。お客様の WordPress には書かず、kinbot 側だけに持つ（2026-12-17 田中さん）
   await sq(`CREATE TABLE IF NOT EXISTS space_groups (id SERIAL PRIMARY KEY, site TEXT NOT NULL, scene_id TEXT, name TEXT, ids INT[] NOT NULL, by_user TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
   await sq(`CREATE INDEX IF NOT EXISTS ix_space_groups ON space_groups(site);`);
+  // 制作タスク（2026-12-17 田中さん：AI・DOC空間の制作の依頼を、企業番号つきで一覧にする）。営業の資料作成・請求書は入れない
+  await sq(`CREATE TABLE IF NOT EXISTS kx_prod_cos (no SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, account_id TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
+  await sq(`CREATE TABLE IF NOT EXISTS kx_prod_tasks (id SERIAL PRIMARY KEY, co_no INT, co_name TEXT, account_id TEXT, request TEXT, kind TEXT, due DATE, assignee TEXT, status TEXT DEFAULT '対応前', requested_on DATE DEFAULT (now() AT TIME ZONE 'Asia/Tokyo')::date, ball_at TIMESTAMPTZ, next_note TEXT, done_on DATE, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now(), deleted BOOLEAN DEFAULT false);`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17061,6 +17064,32 @@ export async function kcCloudLinks() {
 }
 
 // ── 空間エディタの「書きかえる前」の控え（2026-12-16）
+// ── 制作タスク
+export async function kxProdCoNo(name, accountId) {
+  if (!pool || !name) return null;
+  const { rows } = await pool.query(`INSERT INTO kx_prod_cos (name, account_id) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET account_id = COALESCE(kx_prod_cos.account_id, EXCLUDED.account_id) RETURNING no`, [name, accountId || null]);
+  return rows[0] ? rows[0].no : null;
+}
+export async function kxProdList() {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);
+  return rows;
+}
+export async function kxProdGet(id) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT * FROM kx_prod_tasks WHERE id = $1`, [id]); return rows[0] || null;
+}
+export async function kxProdAdd(t) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`INSERT INTO kx_prod_tasks (co_no, co_name, account_id, request, kind, due, assignee, status, requested_on, ball_at, next_note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date, (now() AT TIME ZONE 'Asia/Tokyo')::date),now(),$10,$11) RETURNING id`, [t.co_no, t.co_name, t.account_id, t.request, t.kind, t.due, t.assignee, t.status || "対応前", t.requested_on || null, t.next_note, t.created_by]);
+  return rows[0] ? rows[0].id : null;
+}
+export async function kxProdUpdate(id, patch) {
+  if (!pool) return false; const keys = Object.keys(patch); if (!keys.length) return true;
+  const sets = keys.map((k, i) => `${k} = $${i + 2}`).join(", ");
+  const r = await pool.query(`UPDATE kx_prod_tasks SET ${sets}, updated_at = now() WHERE id = $1`, [id, ...keys.map((k) => patch[k])]);
+  return r.rowCount > 0;
+}
 export async function spaceGroupList(site) {
   if (!pool) return [];
   const { rows } = await pool.query(`SELECT id, scene_id, name, ids, by_user, created_at FROM space_groups WHERE site = $1 ORDER BY id`, [site]);
