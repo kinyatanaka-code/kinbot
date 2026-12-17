@@ -1533,11 +1533,20 @@ function videoThumb(url) {
   // 最初の少しだけ読んで、0.5秒あたりの1コマを取る（kinbot を通すと、頭の部分だけ運ぶ）
   const v = document.createElement("video"); v.muted = true; v.preload = "metadata"; v.playsInline = true; v.crossOrigin = "anonymous";
   const done = () => { try { ent.url = videoPlaceholder(v); refreshVideoThumbs(url, ent.url); } catch {} v.removeAttribute("src"); v.load(); };
-  v.addEventListener("loadedmetadata", () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); } catch { done(); } }, { once: true });
+  v.addEventListener("loadedmetadata", () => { try { if (v.videoWidth && v.videoHeight) { ent.w = v.videoWidth; ent.h = v.videoHeight; resizeVideoBoards(url, ent); } } catch {} try { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); } catch { done(); } }, { once: true });
   v.addEventListener("seeked", done, { once: true });
   v.addEventListener("error", () => {}, { once: true });
   v.src = proxied(url);
   return _vph;
+}
+// 動画の板の大きさ：本番の空間は、動画の「横・縦の画素数 ÷ 1000」の大きさで出している（640×320 の動画は 0.64×0.32、1920×1080 は 1.92×1.08）。
+//   前はいつも 0.64×0.36 にしていて、1920×1080 の動画だけ本番より3倍ほど小さく見えた（2026-12-17 田中さん「動画の大きさがあわない」グループホーム-リビングの世話人）。
+//   動画の頭を読んで大きさが分かったら、エディタの板もその大きさに直す
+const videoSize = (url) => { const e = _thumb.get(url); return e && e.w && e.h ? [e.w / 1000, e.h / 1000] : [0.64, 0.36]; };
+function resizeVideoBoards(url, ent) {
+  const W = ent.w / 1000, H = ent.h / 1000;
+  for (const el of document.querySelectorAll("[data-se-vid]")) if (el.getAttribute("data-se-vid") === url) { el.setAttribute("width", String(W)); el.setAttribute("height", String(H)); }
+  if (st.soft && soft.root) { soft.root.traverse((o) => { if (o.isMesh && o.userData.vid === url) { o.geometry.dispose(); o.geometry = new THREE.PlaneGeometry(W, H); } }); soft.redraw(); }
 }
 function refreshVideoThumbs(url, img) {
   for (const el of document.querySelectorAll("[data-se-vid]")) if (el.getAttribute("data-se-vid") === url) el.setAttribute("src", img);
@@ -1550,10 +1559,11 @@ function decorate(h, tops, add, doc = document) {
     const url = String(typeof h.acf.video_file === "object" ? h.acf.video_file.url || "" : h.acf.video_file);
     if (url) {
       // 本番は「コンテンツ枠」（3.61×2.025 の枠の画像）の中に動画を出しているので、同じ大きさの板にする
-      // 動画の板の大きさ：本番の動画の部品には大きな倍率（例 4.5×5）が付いていて、部品の中の動画は 0.64×0.36 くらい（16:9）。
-      //   前は 3.61×2.03 にしていて、倍率がかかって画面をふさいだ（2026-12-17 田中さんの画面）。足羽福祉会の更生園-外観の枠と動画の位置・倍率から逆算した値
+      // 動画の板の大きさ：本番の動画の部品には大きな倍率（例 4.5×5）が付いていて、部品の中の動画は「画素数 ÷ 1000」（下の videoSize）。
+      //   前は 3.61×2.03 にしていて、倍率がかかって画面をふさいだ（2026-12-17 田中さんの画面）
       const p = doc.createElement("a-plane"); p.setAttribute("data-se-helper", "video"); p.setAttribute("data-se-vid", url);
-      p.setAttribute("width", "0.64"); p.setAttribute("height", "0.36"); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", videoThumb(url));
+      const thumb = videoThumb(url); const [vw, vh] = videoSize(url);   // 大きさは動画の画素数 ÷ 1000（分かるまでは 0.64×0.36）
+      p.setAttribute("width", String(vw)); p.setAttribute("height", String(vh)); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", thumb);
       tops[0].appendChild(p);
     }
   }
