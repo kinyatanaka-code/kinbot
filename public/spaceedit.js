@@ -267,13 +267,19 @@ function dirFromEvent(ev) {
   const v = new THREE.Vector2(((p.clientX - r.left) / r.width) * 2 - 1, -((p.clientY - r.top) / r.height) * 2 + 1);
   const rc = ray(); rc.setFromCamera(v, cam); return rc;
 }
-function hitWrap(ev) {
+function hitWrap(ev) { const a = hitAll(ev); return a.length ? a[0] : null; }
+// 押したところに重なっているホットスポットを、手前から順に全部（同じものは1回だけ）
+function hitAll(ev) {
   const rc = dirFromEvent(ev);
   const objs = []; for (const w of st.wraps.values()) if (w.object3D.visible) objs.push(w.object3D);
-  const hit = rc.intersectObjects(objs, true).find((h) => h.object.visible !== false);
-  if (!hit) return null;
-  let o = hit.object; while (o && !(o.el && o.el.dataset && o.el.dataset.hid)) o = o.parent;
-  return o ? { id: Number(o.el.dataset.hid), dir: rc.ray.direction.clone() } : null;
+  const out = []; const seen = new Set();
+  for (const hit of rc.intersectObjects(objs, true)) {
+    if (hit.object.visible === false) continue;
+    let o = hit.object; while (o && !(o.el && o.el.dataset && o.el.dataset.hid)) o = o.parent;
+    if (!o) continue; const id = Number(o.el.dataset.hid); if (seen.has(id)) continue; seen.add(id);
+    out.push({ id, dir: rc.ray.direction.clone() });
+  }
+  return out;
 }
 function yawPitch(d) { return { yaw: Math.atan2(d.x, d.z), pitch: Math.asin(Math.max(-1, Math.min(1, d.y))) }; }
 function rotBetween(d0, d1) {
@@ -296,7 +302,13 @@ function onDown(ev) {
   const h = hitWrap(ev); if (!h) { if (!ev.shiftKey && st.multi.size) { st.multi.clear(); select(null); } return; }
   ev.stopPropagation(); ev.preventDefault();
   // Shift を押しながら押すと、選ぶものを足す・外す（グループにするときに使う）
-  if (ev.shiftKey) { if (st.sel && !st.multi.size) st.multi.add(st.sel); st.multi.has(h.id) ? st.multi.delete(h.id) : st.multi.add(h.id); select(st.multi.has(h.id) ? h.id : [...st.multi][0] || null); return; }
+  //   重なっているときは、まだ選んでいない一番手前のものを足す。重なりを全部選んでいたら、一番手前を外す（2026-12-17 田中さん「複数選択しづらい」）
+  if (ev.shiftKey) {
+    if (st.sel && !st.multi.size) st.multi.add(st.sel);
+    const all = hitAll(ev); const add = all.find((x) => !st.multi.has(x.id));
+    if (add) { st.multi.add(add.id); select(add.id); } else { st.multi.delete(h.id); select([...st.multi][0] || null); }
+    return;
+  }
   // ふつうに押したとき：いっしょに選んでいる中の1つなら、そのまま全部を動かす。グループの1つなら、グループ全部を選んで動かす
   if (!(st.multi.size > 1 && st.multi.has(h.id))) { const g = groupOf(h.id); st.multi = new Set(g ? g.ids.filter((x) => st.wraps.has(x)) : [h.id]); }
   select(h.id);
@@ -609,7 +621,7 @@ $("seCopyScenes").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(text); ok = true; }
   catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { ok = document.execCommand("copy"); } catch {} t.remove(); }
   // コピーしたのが目で分かるように、ボタンをチェックの印に変え、画面の上にも「コピーしました」を出す（2026-12-17 田中さん「コピーされている感ない」）
-  const cp = $("seCopied"); cp.textContent = ok ? `コピーしました：${text}` : "コピーできませんでした。もう一度押してください";
+  const cp = $("seCopied"); { const b = $("seCopyScenes").getBoundingClientRect(), r = cp.parentElement.getBoundingClientRect(); cp.style.setProperty("--cpx", `${b.right - r.left + 6}px`); } cp.textContent = ok ? `コピーしました：${text}` : "コピーできませんでした。もう一度押してください";
   cp.className = ok ? "se-copied on" : "se-copied bad on"; clearTimeout(cp._t); cp._t = setTimeout(() => { cp.className = ok ? "se-copied" : "se-copied bad"; }, 2200);
   if (ok) { const b = $("seCopyScenes"); const old = b.innerHTML; b.classList.add("done"); b.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; setTimeout(() => { b.innerHTML = old; b.classList.remove("done"); }, 1600); }
 });
@@ -859,6 +871,8 @@ function renderMenuSel() {
   $("seMenuSel").innerHTML = `
     <div class="sm-h">選んでいるもの</div>
     ${ids.length ? `<div class="sm-chips">${ids.slice(0, 8).map((id) => `<span>${esc(nameOf(id))}</span>`).join("")}${ids.length > 8 ? `<span>ほか${ids.length - 8}件</span>` : ""}</div>` : `<div class="sm-empty">空間の中でホットスポットを押すと選べます。Shift を押しながら押すと、いくつも選べます</div>`}
+    <div class="sm-h">この場面のホットスポット（チェックで選ぶ）</div>
+    <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}</label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}</div>
     ${ids.length ? `<div class="sm-h">大きさ</div>
       <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
         <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
@@ -883,11 +897,11 @@ function renderMenuSel() {
         : `<div class="sm-empty">Shift を押しながら、画像・動画・ボタンを選ぶと、グループにできます</div>`}
       <div class="sm-row"><button type="button" class="se-btn ghost" id="seMenuUndoSel">選んだものの直しをやめる</button></div>` : ""}
     ${sceneGroups.length ? `<div class="sm-h">この場面のグループ</div><div class="sm-groups">${sceneGroups.map((x) => `<button type="button" data-pickgroup="${x.id}">${esc(x.name || "グループ")}<small>${x.ids.length}件</small></button>`).join("")}</div>` : ""}
-    <div class="sm-foot"></div>`;
-  updMenuFoot();
+`;
 }
 // 下の保存の帯だけを書き直す（位置や角度のボタンを押している間も、件数がすぐ変わるように）
 function updMenuFoot() {
+  updSave();   // 保存は左上のボタン（2026-12-17 田中さん「保存は左上に移設してほしい」）
   const f = $("seMenuSel") && $("seMenuSel").querySelector(".sm-foot"); if (!f) return;
   const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size;
   f.innerHTML = `<span>${n ? `保存していない直し：${n}件` : "保存していない直しはありません"}</span><button type="button" class="se-btn" id="seMenuSave" ${n && st.canSave ? "" : "disabled"}>保存${n ? `（${n}件）` : ""}</button>`;
@@ -1005,6 +1019,12 @@ $("seMenu").addEventListener("click", async (e) => {
   for (const ev of ["pointerup", "pointerleave", "pointercancel", "blur"]) window.addEventListener(ev, stop);
 })();
 $("seMediaFile").addEventListener("change", (e) => { uploadMedia(e.target.files); e.target.value = ""; });
+// 一覧のチェック：選ぶものを足す・外す
+$("seMenu").addEventListener("change", (e) => {
+  const c = e.target.closest("[data-pick]"); if (!c) return;
+  const id = Number(c.dataset.pick); if (st.sel && !st.multi.size) st.multi.add(st.sel);
+  if (c.checked) { st.multi.add(id); select(id); } else { st.multi.delete(id); select(st.sel === id ? [...st.multi][0] || null : st.sel); }
+});
 document.addEventListener("input", (e) => {
   if (e.target.id !== "seMenuRange") return;
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])]; const v = Number(e.target.value) / 100;
@@ -1081,14 +1101,15 @@ function gPick(ev) {
   let best = null, bd = ev.touches ? 18 : 10;
   for (const p of g.parts) {
     let d = Infinity;
-    if (p.kind === "arrow") d = segDist(q, p.pts[0], p.pts[1]);
+    // 矢印の根もと（真ん中の近く）は、ホットスポットそのものをつかめるように空けておく
+    if (p.kind === "arrow") d = Math.hypot(q[0] - p.pts[0][0], q[1] - p.pts[0][1]) < 16 ? Infinity : segDist(q, p.pts[0], p.pts[1]);
     else for (let i = 1; i < p.pts.length; i++) d = Math.min(d, segDist(q, p.pts[i - 1], p.pts[i]));
     if (d < bd) { bd = d; best = p; }
   }
   return best ? { g, p: best, q } : null;
 }
 function gizmoDown(ev) {
-  if (VIEW_ONLY) return false;
+  if (VIEW_ONLY || ev.shiftKey) return false;   // Shift のときは選ぶのが先（矢印より、ホットスポットを足すほう）
   const hit = gPick(ev); if (!hit) return false;
   const { g, p, q } = hit;
   if (p.kind === "arrow") { const [a, b] = p.pts; const sx = b[0] - a[0], sy = b[1] - a[1]; gdrag = { k: p.k, kind: "arrow", ids: g.ids, axis: p.v.clone(), q0: q, s2: [sx, sy], L: g.L, done: 0 }; }

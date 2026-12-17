@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zf" />
+    <link rel="stylesheet" href="style.css?v=20261217zg" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -41,7 +41,12 @@
       /* ホットスポットの一覧はいったんしまう（あとで作り直す）。たたむボタンも一緒に */
       .se-view .se-side, #sePanelBtn { display: none !important; }
       /* 右上は「読み直す」と「全画面」だけにする。保存・元に戻す・状態の文字は、ホットスポットの画面を作り直すまでしまう（2026-12-17 田中さん「右上は読み直すと全画面のやつ」） */
-      #seSave, #seUndo, #seSt { display: none !important; }
+      #seUndo, #seSt { display: none !important; }
+      #seSave { height: 34px; padding: 0 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      #seSave:disabled { background: rgba(255,255,255,.9); color: #9fb3ab; border: 1px solid #d7e0db; opacity: 1; box-shadow: none; }
+      /* 「コピーしました」はコピーのボタンの右に重ねて出す（保存のボタンを押しのけない） */
+      .se-bar { position: relative; }
+      .se-copied { position: absolute; z-index: 9; top: 50%; margin-top: -15px; left: var(--cpx, 0px); }
       /* 左下のメニュー */
       .se-menu-btn { position: absolute; z-index: 7; left: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 14px; border: 0; background: rgba(255,255,255,.94); color: #0d5b47; display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
       .se-menu-btn.on, .se-menu-btn:hover { background: #0d5b47; color: #fff; }
@@ -85,6 +90,14 @@
       .sm-seg button + button { border-left: 1px solid #cfe3d9; }
       .sm-seg button.on { background: #0d5b47; color: #fff; }
       .sm-seg small { margin-left: 6px; font-size: 10.5px; opacity: .7; }
+      .sm-list { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; border: 1px solid #e3ebe7; border-radius: 10px; padding: 4px; }
+      .sm-list label { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
+      .sm-list label:hover { background: #f1f7f4; }
+      .sm-list label.on { background: #e6f4ee; }
+      .sm-list input { accent-color: #1d9e75; margin: 0; }
+      .sm-list .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sm-list small { font-size: 10.5px; color: #1d9e75; background: #e6f4ee; border-radius: 99px; padding: 1px 6px; }
+      .sm-list .se-dirty { width: 7px; height: 7px; border-radius: 50%; background: #e0742c; flex: none; }
       .sm-pad { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .sm-pad button { min-width: 36px; height: 34px; border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; color: #0d5b47; display: inline-grid; place-items: center; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700; touch-action: none; user-select: none; }
       .sm-pad button.wide { padding: 0 12px; }
@@ -101,6 +114,8 @@
       .sm-groups button { border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 12.5px; font-weight: 700; color: #0d5b47; cursor: pointer; }
       .sm-groups small { margin-left: 6px; color: #8a9a93; font-weight: 600; }
       #seMenuSel:not([hidden]) { display: flex; flex-direction: column; }
+      #seMenuSel > * { flex: none; }   /* 縦に並べるとき、一覧などがつぶれないように */
+      #seMenuSel > .sm-seg { align-self: flex-start; }
       .sm-foot { position: sticky; bottom: -12px; margin: auto -12px -12px; margin-top: auto; padding: 10px 12px; background: #f4f8f6; border-top: 1px solid #e3ebe7; display: flex; align-items: center; gap: 8px; }
       .sm-foot span { flex: 1; font-size: 12px; color: #5b746a; }
       .se-btn:disabled { opacity: .5; cursor: default; }
@@ -202,12 +217,13 @@
               <!-- 表示しているシーンのシーンIDをコピー（2026-12-17 田中さん） -->
               <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンのシーンIDをコピー" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="3"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg></button>
               <span class="se-copied" id="seCopied" aria-live="polite"></span>
+              <!-- 保存は左上（2026-12-17 田中さん）。直したものがあると件数が出て押せる -->
+              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
               <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
               <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
               <span id="seSt" style="font-size:12.5px;color:#6b857b"></span>
               <button class="se-btn ghost" id="seUndo" type="button" hidden style="color:#b3473b">元に戻す</button>
-              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
             </div>
             <div class="se-body">
               <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
@@ -245,7 +261,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zf"></script>
-    <script src="spaceedit.js?v=20261217zf"></script>
+    <script src="nav.js?v=20261217zg"></script>
+    <script src="spaceedit.js?v=20261217zg"></script>
   </body>
 </html>
