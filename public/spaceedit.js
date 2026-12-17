@@ -1208,8 +1208,10 @@ function decorate(h, tops, add, doc = document) {
     const url = String(typeof h.acf.video_file === "object" ? h.acf.video_file.url || "" : h.acf.video_file);
     if (url) {
       // 本番は「コンテンツ枠」（3.61×2.025 の枠の画像）の中に動画を出しているので、同じ大きさの板にする
+      // 動画の板の大きさ：本番の動画の部品には大きな倍率（例 4.5×5）が付いていて、部品の中の動画は 0.64×0.36 くらい（16:9）。
+      //   前は 3.61×2.03 にしていて、倍率がかかって画面をふさいだ（2026-12-17 田中さんの画面）。足羽福祉会の更生園-外観で、枠と同じ大きさに見えるのを確かめた値
       const p = doc.createElement("a-plane"); p.setAttribute("data-se-helper", "video"); p.setAttribute("data-se-vid", url);
-      p.setAttribute("width", "3.61"); p.setAttribute("height", "2.03"); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", videoThumb(url));
+      p.setAttribute("width", "0.64"); p.setAttribute("height", "0.36"); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", videoThumb(url));
       tops[0].appendChild(p);
     }
   }
