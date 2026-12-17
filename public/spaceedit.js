@@ -957,7 +957,7 @@ function menuRect(r) {
 function menuPlace() {
   const V = $("seView").getBoundingClientRect(); let r = null;
   try { r = JSON.parse(localStorage.getItem("seMenuRect") || "null"); } catch {}
-  if (!r) r = { w: 380, h: 420, x: 12, y: V.height - 420 - 66 };
+  if (!r) r = { w: 380, h: 460, x: 12, y: 56 };   // メニューのボタンが左上になったので、窓も左上に出す
   menuRect(r);
 }
 (() => {
