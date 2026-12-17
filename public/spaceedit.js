@@ -84,7 +84,7 @@ async function openSite(site, fresh) {
     st.data = await loadSpace(site); st.assets = {};
     loadAssets(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
-    $("seScene").disabled = false; $("seReload").disabled = false; st.last = null; showLast();
+    $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
     await openScene(sc[0].sceneId);
@@ -505,6 +505,13 @@ $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));
 $("seUndo").addEventListener("click", undoLast);
+// 場面（シーン）の一覧をコピー：名前・シーンID・ページのアドレス（タブ区切り・1行に1場面。表に貼ると列に分かれる）
+$("seCopyScenes").addEventListener("click", async () => {
+  const sc = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order); if (!sc.length) return;
+  const text = sc.map((x) => [x.title, x.sceneId, x.link || ""].join("\t")).join("\n");
+  try { await navigator.clipboard.writeText(text); say(`${sc.length}件の場面をコピーしました（名前・シーンID・アドレス）`); }
+  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); say(`${sc.length}件の場面をコピーしました`); } catch { say("コピーできませんでした"); } t.remove(); }
+});
 $("seSave").addEventListener("click", saveAll);
 const view = $("seView");
 view.addEventListener("mousedown", onDown, true); view.addEventListener("touchstart", onDown, { capture: true, passive: false });
