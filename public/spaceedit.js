@@ -97,7 +97,7 @@ async function init() {
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
 async function openSite(site, fresh) {
-  if ((st.dirty.size || st.fields.size) && !confirm("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
+  if ((st.dirty.size || st.fields.size) && !await seAsk("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
   st.site = site; st.dirty.clear(); st.fields.clear(); st.sel = null; updSave();
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
@@ -527,16 +527,39 @@ async function loadBackups(id) {
   } catch { const box = $("seBk"); if (box) box.textContent = "読めませんでした"; }
 }
 
+// 確かめの小窓（ブラウザの confirm の代わり）。
+//   ブラウザの確かめの窓は、続けて何度も出すと「このページでこれ以上ダイアログを表示しない」が出て、
+//   それに印を付けると、そのあとは窓が出ずに「いいえ」になり、保存などが何も起きなくなる（2026-12-17 田中さん「連続で編集保存がうまくいかない。保存ボタンが押せなくなる」）。
+//   ページの中に自分で出す小窓なら、何度出しても止められない
+function seAsk(msg, okText = "はい") {
+  return new Promise((resolve) => {
+    const old = document.getElementById("seAsk"); if (old) old.remove();
+    const bg = document.createElement("div"); bg.id = "seAsk"; bg.className = "se-ask";
+    bg.innerHTML = `<div class="se-ask-box" role="dialog" aria-modal="true"><div class="se-ask-msg"></div><div class="se-ask-btns"><button type="button" class="se-btn ghost" data-ask="0">やめる</button><button type="button" class="se-btn" data-ask="1"></button></div></div>`;
+    bg.querySelector(".se-ask-msg").textContent = String(msg || ""); bg.querySelector('[data-ask="1"]').textContent = okText;
+    const done = (v) => { document.removeEventListener("keydown", key, true); bg.remove(); resolve(v); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); } else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(true); } };
+    bg.addEventListener("click", (e) => { const b = e.target.closest("[data-ask]"); if (b) done(b.dataset.ask === "1"); else if (e.target === bg) done(false); });
+    document.addEventListener("keydown", key, true);
+    document.body.appendChild(bg); bg.querySelector('[data-ask="1"]').focus();
+  });
+}
+
 function updSave() {
   if (typeof histTouch === "function") histTouch();
   const ids = new Set([...st.dirty.keys(), ...st.fields.keys()]); const n = ids.size; const b = $("seSave");
+  if (st.saving) { b.disabled = true; return; }   // 保存している間は二度押しさせない（終わったら押せるように戻す）
   b.textContent = n ? `保存（${n}件）` : "保存"; b.disabled = !n || !st.canSave;
   if (n && !st.canSave) say("保存は国内の中継の準備ができてからできます（いまは直して確かめるだけ）");
 }
 async function saveAll() {
   const ids = [...new Set([...st.fields.keys(), ...st.dirty.keys()])]; if (!ids.length) return;
-  if (!confirm(`${ids.length}件のホットスポットを、お客様の空間に保存しますか？\n保存の前の形は kinbot に残るので、あとで戻せます。`)) return;
-  $("seSave").disabled = true; let ok = 0;
+  if (!await seAsk(`${ids.length}件のホットスポットを、お客様の空間に保存しますか？\n保存の前の形は kinbot に残るので、あとで戻せます。`)) return;
+  st.saving = true; $("seSave").disabled = true; $("seSave").textContent = "保存中…";
+  try { await saveRun(ids); } finally { st.saving = false; updSave(); }   // 途中で何が起きても、保存のボタンは必ず押せる状態に戻す
+}
+async function saveRun(ids) {
+  let ok = 0;
   const undo = new Map();   // ホットスポットごとに、この保存の前の控え（いちばん最初のもの）
   for (const id of ids) {
     try {
@@ -583,9 +606,9 @@ function showLast() {
 }
 async function undoLast() {
   const L = st.last; if (!L || !L.items.length) return;
-  if (st.dirty.size || st.fields.size) { if (!confirm("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); }
+  if (st.dirty.size || st.fields.size) { if (!await seAsk("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); }
   const word = L.kind === "undo" ? "保存の前の形に戻し" : "元に戻す前の形（保存した形）にし";
-  if (!confirm(`${L.items.length}件のホットスポットを、${word}ますか？\nお客様の空間にも、すぐ出ます。`)) return;
+  if (!await seAsk(`${L.items.length}件のホットスポットを、${word}ますか？\nお客様の空間にも、すぐ出ます。`)) return;
   const next = new Map(); let n = 0; const warns = [];
   for (const it of L.items) {
     try { say(`${L.kind === "undo" ? "元に戻しています" : "やり直しています"}…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.backupId) next.set(it.id, r.backupId); if (r && r.warn) warns.push(r.warn); n++; }
@@ -604,12 +627,12 @@ document.addEventListener("click", async (e) => {
   const id = Number(b.dataset.hide || b.dataset.show || b.dataset.del);
   const h = (st.data.hotspots || []).find((x) => x.id === id) || (st.drafts || []).find((x) => x.id === id); const name = txtS(h ? h.title : "") || `#${id}`;
   if (!st.canSave) { say("国内の中継の準備ができてから使えます"); return; }
-  if ((b.dataset.hide || b.dataset.del) && (st.dirty.has(id) || st.fields.has(id))) { if (!confirm(`「${name}」には、まだ保存していない直しがあります。捨ててから進めますか？`)) return; st.dirty.delete(id); st.fields.delete(id); st.imgOver.delete(id); }
+  if ((b.dataset.hide || b.dataset.del) && (st.dirty.has(id) || st.fields.has(id))) { if (!await seAsk(`「${name}」には、まだ保存していない直しがあります。捨ててから進めますか？`)) return; st.dirty.delete(id); st.fields.delete(id); st.imgOver.delete(id); }
   try {
-    if (b.dataset.hide) { if (!confirm(`「${name}」を非表示にしますか？\nお客様の空間から見えなくなります（消さないので、一覧の「非表示」から戻せます）`)) return;
+    if (b.dataset.hide) { if (!await seAsk(`「${name}」を非表示にしますか？\nお客様の空間から見えなくなります（消さないので、一覧の「非表示」から戻せます）`)) return;
       say("非表示にしています…"); await api(`/api/space/hotspot/${id}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, status: "draft" }) }); say(`「${name}」を非表示にしました`); }
     else if (b.dataset.show) { say("表示に戻しています…"); await api(`/api/space/hotspot/${id}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, status: "publish" }) }); say(`「${name}」を表示に戻しました`); }
-    else { if (!confirm(`「${name}」を削除しますか？\nお客様の空間から消えます（WordPress の管理画面のゴミ箱から戻せます）`)) return;
+    else { if (!await seAsk(`「${name}」を削除しますか？\nお客様の空間から消えます（WordPress の管理画面のゴミ箱から戻せます）`)) return;
       say("削除しています…"); await api(`/api/space/hotspot/${id}/trash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site }) }); say(`「${name}」を削除しました（ゴミ箱に入れました）`); }
     st.multi.delete(id); if (st.sel === id) st.sel = null;
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); renderMenu();
@@ -624,19 +647,19 @@ document.addEventListener("click", async (e) => {
   if (b.hasAttribute("data-dup") && st.sel) {
     if (st.dirty.size || st.fields.size) { say("まだ保存していない変更があります。先に「保存」するか、「直す前に戻す」をしてから使ってください"); return; }
     const h = st.data.hotspots.find((x) => x.id === st.sel);
-    if (!confirm(`「${h.title}」を複製して、この場面に足しますか？\nお客様の空間にすぐ出ます。足したあと、つかんで置き場所を決めて保存してください。`)) return;
+    if (!await seAsk(`「${h.title}」を複製して、この場面に足しますか？\nお客様の空間にすぐ出ます。足したあと、つかんで置き場所を決めて保存してください。`)) return;
     try { say("複製しています…"); const r = await api(`/api/space/hotspot/${st.sel}/duplicate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId }) });
       const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep); select(r.id); say("複製して足しました。つかんで動かしてから保存してください"); } catch (err) { say(`足せませんでした：${err.message}`); }
   }
   if (b.hasAttribute("data-trash") && st.sel) {
     if (st.dirty.size || st.fields.size) { say("まだ保存していない変更があります。先に「保存」するか、「直す前に戻す」をしてから使ってください"); return; }
     const h = st.data.hotspots.find((x) => x.id === st.sel);
-    if (!confirm(`「${h.title}」をゴミ箱に入れますか？\nお客様の空間から消えます（WordPress のゴミ箱と、このエディタの「最近の変更」から戻せます）。`)) return;
+    if (!await seAsk(`「${h.title}」をゴミ箱に入れますか？\nお客様の空間から消えます（WordPress のゴミ箱と、このエディタの「最近の変更」から戻せます）。`)) return;
     try { say("ゴミ箱に入れています…"); await api(`/api/space/hotspot/${st.sel}/trash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site }) });
       const keep = st.scene.sceneId; st.dirty.delete(st.sel); st.fields.delete(st.sel); await openSite(st.site, true); await openScene(keep); say("ゴミ箱に入れました"); } catch (err) { say(`できませんでした：${err.message}`); }
   }
   if (b.dataset.restore) {
-    if (!confirm("この形に戻しますか？（いまの形も控えてから戻します）")) return;
+    if (!await seAsk("この形に戻しますか？（いまの形も控えてから戻します）")) return;
     try { const r = await api(`/api/space/backups/${b.dataset.restore}/restore`, { method: "POST" }); say(r && r.warn ? `戻しました（${r.warn}）` : "戻しました"); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep); } catch (err) { say(`戻せませんでした：${err.message}`); }
   }
 });
@@ -1246,7 +1269,7 @@ $("seAddGo").addEventListener("click", async () => {
     name: SA.pick ? txtS(SA.pick.title?.rendered) : "", btnText: ($("saBtn")?.value || "").trim(), modalText: $("saText")?.value || "", youtube: $("saYt")?.value || "", moveTo: $("saTo")?.value || "", moveRotate: Number($("saRot")?.value) || 0,
     position: `${f5(p.x)} ${f5(p.y)} ${f5(p.z)}`, rotation: rot };
   const kn = (SA_KINDS.find((x) => x[0] === k) || [])[1];
-  if (!confirm(`「${st.scene.title}」に${kn}を足しますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  if (!await seAsk(`「${st.scene.title}」に${kn}を足しますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
   $("seAddGo").disabled = true; $("seAddMsg2").textContent = "足しています…";
   try {
     const r = await api("/api/space/hotspot/new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -1282,7 +1305,7 @@ $("seView").addEventListener("drop", async (e) => {
   const dir = dirFromEvent(e).ray.direction.clone().normalize(); const p = dir.multiplyScalar(3);
   const f5 = (n) => Number(n.toFixed(5));
   const rot = `${f5(THREE.MathUtils.radToDeg(Math.atan2(p.y, Math.hypot(p.x, p.z))))} ${f5(THREE.MathUtils.radToDeg(Math.atan2(-p.x, -p.z)))} 0`;
-  if (!confirm(`「${d.name || (d.kind === "image" ? "画像" : "動画")}」を、この場面の落とした場所に${d.kind === "image" ? "パネル" : "動画"}として新しく置きますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  if (!await seAsk(`「${d.name || (d.kind === "image" ? "画像" : "動画")}」を、この場面の落とした場所に${d.kind === "image" ? "パネル" : "動画"}として新しく置きますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
   msg.textContent = "置いています…";
   try {
     const r = await api("/api/space/hotspot/new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, sceneTitle: st.scene.title, kind: d.kind, mediaId: d.id, w: d.w, h: d.h, name: d.name, position: `${f5(p.x)} ${f5(p.y)} ${f5(p.z)}`, rotation: rot }) });
@@ -1628,7 +1651,7 @@ async function addFromSource(hid) {
     if (FILE_FIELDS.includes(k)) { const u = typeof v === "object" && v ? v.url : v; if (u && /^https:\/\//.test(String(u))) files.push({ field: k, url: String(u) }); continue; }
     if (typeof v === "string" || typeof v === "number") acf[k] = v;
   }
-  if (!confirm(`「${h.title}」を、この空間の「${st.scene.title}」に足しますか？\n${files.length ? "ファイル（" + files.map((x) => x.url.split("/").pop()).join("・") + "）を、この空間の WordPress に入れ直します。\n" : ""}足したあとは右上の ← で消せます。`)) return;
+  if (!await seAsk(`「${h.title}」を、この空間の「${st.scene.title}」に足しますか？\n${files.length ? "ファイル（" + files.map((x) => x.url.split("/").pop()).join("・") + "）を、この空間の WordPress に入れ直します。\n" : ""}足したあとは右上の ← で消せます。`)) return;
   // 中身が元の空間の「場面の素材（#名前）」を使っていたら、そのファイルのアドレスも一緒に送る（こちらの空間には無いので、写して直接指す）
   //   （2026-12-17 田中さん「ロボットを置きたいけど、エディタの画面から現れない」：#ent-model-walk-robot がこちらに無く、出てこなかった）
   const assets = [];
@@ -1671,7 +1694,7 @@ async function clipPaste() {
   let c = null; try { c = JSON.parse(localStorage.getItem(CLIP_KEY) || "null"); } catch {}
   if (!c || !c.items || !c.items.length) { seToast("コピーしたものがありません。ホットスポットを選んで Ctrl+C を押してください"); return; }
   if (!st.scene) return; if (!st.canSave) { seToast("国内の中継の準備ができてから貼り付けられます", true); return; }
-  if (!confirm(`コピーした${c.items.length}件を、「${st.scene.title}」に貼り付けますか？\n${c.site !== st.site ? "ほかの空間からのコピーなので、ファイルもこの空間の WordPress に入れ直します。\n" : ""}お客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  if (!await seAsk(`コピーした${c.items.length}件を、「${st.scene.title}」に貼り付けますか？\n${c.site !== st.site ? "ほかの空間からのコピーなので、ファイルもこの空間の WordPress に入れ直します。\n" : ""}お客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
   // 並びはそのまま、1つ目の向きを、いま見ている正面に合わせて、全部を同じだけ回す
   const v3 = (s0, d) => { const a = String(s0 || "").trim().split(/\s+/).map(Number); return a.length >= 3 && a.every(Number.isFinite) ? a : d; };
   const parse = (html) => { const t = document.createElement("template"); t.innerHTML = html; return [...t.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && !(el.parentElement && /^A-/.test(el.parentElement.tagName))); };
