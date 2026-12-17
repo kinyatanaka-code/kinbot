@@ -1088,7 +1088,17 @@ function gGeom() {
     const pts = []; for (let i = 0; i <= 64; i++) { const t = i / 64 * Math.PI * 2; const p = gProj(c.clone().addScaledVector(u2, Math.cos(t) * L * 0.9).addScaledVector(w, Math.sin(t) * L * 0.9), cam, R); if (p) pts.push(p); }
     return pts.length > 8 ? { ...a, kind: "ring", pts } : null;
   }).filter(Boolean);
-  return { ids, cam, R, c, c2, L, camPos, parts };
+  // 選んだもの全体を囲む四角（画面の上）。4つのかどで大きさ、上の丸で回す
+  let box = null;
+  try {
+    const bb = new THREE.Box3(); for (const id of ids) { const w = st.wraps.get(id); if (w) { w.object3D.updateMatrixWorld(true); bb.expandByObject(w.object3D); } }
+    if (!bb.isEmpty()) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = 0;
+      for (let i = 0; i < 8; i++) { const v = new THREE.Vector3(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z); const q = gProj(v, cam, R); if (!q) continue; ok++; x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+      if (ok >= 4 && x1 - x0 < R.width * 3 && y1 - y0 < R.height * 3) { const pad = 6; box = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; box.rot = [(box.x0 + box.x1) / 2, box.y0 - 28]; }
+    }
+  } catch {}
+  return { ids, cam, R, c, c2, L, camPos, parts, box };
 }
 function gDraw() {
   const cv = $("seGizmo"); if (!cv) return;
@@ -1109,12 +1119,28 @@ function gDraw() {
     }
   }
   x.fillStyle = "#fff"; x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 1.5; x.beginPath(); x.arc(g.c2[0], g.c2[1], 4.5, 0, Math.PI * 2); x.fill(); x.stroke();
+  if (g.box) {
+    const b = g.box; const hb = gdrag ? gdrag.k : gHover;
+    x.setLineDash([6, 4]); x.strokeStyle = "rgba(93,202,165,.95)"; x.lineWidth = 1.5; x.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); x.setLineDash([]);
+    // 回す丸（上）
+    x.strokeStyle = "rgba(93,202,165,.95)"; x.beginPath(); x.moveTo((b.x0 + b.x1) / 2, b.y0); x.lineTo(b.rot[0], b.rot[1] + 9); x.stroke();
+    x.fillStyle = hb === "spin" ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.beginPath(); x.arc(b.rot[0], b.rot[1], 9, 0, Math.PI * 2); x.fill(); x.stroke();
+    x.strokeStyle = hb === "spin" ? "#fff" : "#1d9e75"; x.lineWidth = 1.8; x.beginPath(); x.arc(b.rot[0], b.rot[1], 4.5, -Math.PI * 0.9, Math.PI * 0.5); x.stroke();
+    if (gdrag && gdrag.kind === "spin") { x.fillStyle = "rgba(13,91,71,.9)"; x.font = "bold 12px sans-serif"; x.textAlign = "center"; const t = `${Math.round(gdrag.total)}°`; const w = x.measureText(t).width + 14; x.beginPath(); x.roundRect ? x.roundRect(b.rot[0] - w / 2, b.rot[1] - 34, w, 20, 10) : x.rect(b.rot[0] - w / 2, b.rot[1] - 34, w, 20); x.fill(); x.fillStyle = "#fff"; x.fillText(t, b.rot[0], b.rot[1] - 20); }
+    // 大きさのかど（4つ）
+    for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) { x.fillStyle = hb === k ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.fillRect(px - 6, py - 6, 12, 12); x.strokeRect(px - 6, py - 6, 12, 12); }
+  }
 }
 let gHover = "";
 // 点 q と線分 a-b の、画面の上の近さ
 const segDist = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
 function gPick(ev) {
   const g = gGeom(); if (!g) return null; const p0 = ev.touches ? ev.touches[0] : ev; const q = [p0.clientX - g.R.left, p0.clientY - g.R.top];
+  if (g.box) {
+    const b = g.box, rr = ev.touches ? 16 : 10;
+    if (Math.hypot(q[0] - b.rot[0], q[1] - b.rot[1]) < rr + 2) return { g, p: { k: "spin", kind: "spin" }, q };
+    for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) if (Math.abs(q[0] - px) < rr && Math.abs(q[1] - py) < rr) return { g, p: { k, kind: "corner" }, q };
+  }
   let best = null, bd = ev.touches ? 18 : 10;
   for (const p of g.parts) {
     let d = Infinity;
@@ -1129,6 +1155,10 @@ function gizmoDown(ev) {
   if (VIEW_ONLY || ev.shiftKey) return false;   // Shift のときは選ぶのが先（矢印より、ホットスポットを足すほう）
   const hit = gPick(ev); if (!hit) return false;
   const { g, p, q } = hit;
+  // かど：真ん中からの距離の比で、大きさを変える（メニューの窓と同じ感じで、かどを引くと大きく、寄せると小さく）
+  if (p.kind === "corner") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: p.k, kind: "corner", ids: g.ids, cen: [cx, cy], d0: Math.max(8, Math.hypot(q[0] - cx, q[1] - cy)), s0: new Map(g.ids.map((id) => [id, (st.dirty.get(id) || {}).s || 1])) }; return true; }
+  // 回す丸：画面の上でぐるっと回す（360度）。軸は「見ている向き」なので、見たまま回る
+  if (p.kind === "spin") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: "spin", kind: "spin", ids: g.ids, cen: [cx, cy], c: g.c.clone(), axis: g.c.clone().sub(g.camPos).normalize(), a0: Math.atan2(q[1] - cy, q[0] - cx), total: 0 }; return true; }
   if (p.kind === "arrow") { const [a, b] = p.pts; const sx = b[0] - a[0], sy = b[1] - a[1]; gdrag = { k: p.k, kind: "arrow", ids: g.ids, axis: p.v.clone(), q0: q, s2: [sx, sy], L: g.L, done: 0 }; }
   else { const toCam = g.camPos.clone().sub(g.c); gdrag = { k: p.k, kind: "ring", ids: g.ids, axis: p.v.clone(), c: g.c.clone(), c2: g.c2, a0: Math.atan2(q[1] - g.c2[1], q[0] - g.c2[0]), sign: p.v.dot(toCam) > 0 ? -1 : 1 }; }
   return true;
@@ -1136,6 +1166,17 @@ function gizmoDown(ev) {
 function gizmoMove(ev) {
   if (ev.cancelable) ev.preventDefault();
   const p0 = ev.touches ? ev.touches[0] : ev; const R = $("seView").getBoundingClientRect(); const q = [p0.clientX - R.left, p0.clientY - R.top];
+  if (gdrag.kind === "corner") {
+    const f = Math.max(0.05, Math.hypot(q[0] - gdrag.cen[0], q[1] - gdrag.cen[1]) / gdrag.d0);
+    for (const id of gdrag.ids) { const d = dirtyOf(id); d.s = Math.max(0.1, Math.min(8, gdrag.s0.get(id) * f)); applyDirty(id); }
+    updMenuBadge(); updMenuFoot(); return;
+  }
+  if (gdrag.kind === "spin") {
+    const a = Math.atan2(q[1] - gdrag.cen[1], q[0] - gdrag.cen[0]); let da = a - gdrag.a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+    gdrag.a0 = a; let deg = THREE.MathUtils.radToDeg(da); gdrag.total += deg;
+    if (ev.shiftKey) { const snap = Math.round(gdrag.total / 15) * 15; deg += snap - gdrag.total; gdrag.total = snap; }   // Shift で 15度ずつ
+    tiltIds(gdrag.ids, gdrag.axis, deg, gdrag.c); updMenuBadge(); updMenuFoot(); return;
+  }
   if (gdrag.kind === "arrow") {
     // 矢印の向きに、マウスが進んだ分だけ動かす（画面の上の矢印の長さ ＝ 空間の中の L）
     const [sx, sy] = gdrag.s2; const len2 = sx * sx + sy * sy || 1;
@@ -1148,7 +1189,7 @@ function gizmoMove(ev) {
   updMenuBadge(); updMenuFoot();
 }
 // 矢印・輪に乗ったら太くする（どれをつかめるか分かるように）
-$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k ? "pointer" : ""; });
+$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k === "nw" || k === "se" ? "nwse-resize" : k === "ne" || k === "sw" ? "nesw-resize" : k === "spin" ? "grab" : k ? "pointer" : ""; });
 (function gLoop() { try { gDraw(); } catch {} requestAnimationFrame(gLoop); })();
 // W：矢印（動かす）、E：輪（回す）。A-Frame の編集画面と同じキー
 document.addEventListener("keydown", (e) => {
