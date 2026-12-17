@@ -1052,6 +1052,74 @@ document.addEventListener("input", (e) => {
   for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { ...cur, q: cur.q, s: v }); applyDirty(id); }
   $("seMenuPct").textContent = `${e.target.value}%`; updSave(); updMenuBadge(); updMenuFoot();
 });
+// ＋ホットスポットを足す（2026-12-17 田中さん「＋ボタンをつけて、パネル・モーダル・動画・3D・移動などを選択して、メディアもえらんで追加できるように」）
+//   置く場所は「いま見ている画面の真ん中」の 3m 先（移動の丸は足もと）。足したあとは選ばれた状態になるので、矢印と枠で合わせる
+const SA = { kind: "image", media: [], pick: null, loaded: "" };
+const SA_KINDS = [["image", "パネル（画像）"], ["modal", "モーダル"], ["video", "動画"], ["glb", "3D"], ["move", "移動"]];
+const saIsVideo = (m) => /^video\//.test(m.mime_type || "") || /\.(mp4|webm|mov|m4v)$/i.test(m.source_url || "");
+const saIsGlb = (m) => /\.(glb|gltf)$/i.test(m.source_url || "");
+async function saOpen() {
+  if (!st.site || !st.scene) { alert("先に会社（空間）と場面を選んでください"); return; }
+  $("seAdd").hidden = false; $("seAddWhere").textContent = `「${st.scene.title}」の、いま見ている正面に足します`;
+  $("seAddKinds").innerHTML = SA_KINDS.map(([k, n]) => `<button type="button" data-sak="${k}" class="${SA.kind === k ? "on" : ""}">${n}</button>`).join("");
+  if (SA.loaded !== st.site) { SA.media = []; SA.loaded = st.site; try { const r = await fetch(`${st.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url,media_type,mime_type,title,media_details`); SA.media = r.ok ? await r.json() : []; } catch {} }
+  saDraw();
+}
+function saDraw() {
+  const k = SA.kind; const b = $("seAddBody");
+  const list = SA.media.filter((m) => (k === "image" ? m.media_type === "image" : k === "video" ? saIsVideo(m) : k === "glb" ? saIsGlb(m) : k === "modal" ? m.media_type === "image" || saIsVideo(m) : false));
+  const grid = (opt) => `<div class="sa-hint">${opt ? "窓の中に出す画像・動画（なくてもよい）" : "置くファイルを選ぶ"}　<a href="#" data-saup>新しく上げる</a><input type="file" id="seAddFile" hidden accept="${k === "glb" ? ".glb,.gltf" : k === "video" ? "video/*" : k === "image" ? "image/*" : "image/*,video/*"}" /></div>
+    <div class="sa-grid">${list.length ? list.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<div class="sa-m ${SA.pick && SA.pick.id === m.id ? "on" : ""}" data-sam="${m.id}"><div class="th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${saIsGlb(m) ? '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' : '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>'}</svg>`}</div><span title="${esc(txtS(m.title?.rendered))}">${esc(txtS(m.title?.rendered) || String(m.source_url).split("/").pop())}</span></div>`; }).join("") : `<div class="sa-hint">選べるファイルがまだありません。「新しく上げる」から入れてください</div>`}</div>`;
+  const sceneOpts = st.data.scenes.filter((x) => x.sceneId !== st.scene.sceneId).sort((a, c) => a.order - c.order).map((x) => `<option value="${esc(x.sceneId)}">${esc(x.title)}</option>`).join("");
+  let h = "";
+  if (k === "image") h = grid(false);
+  else if (k === "video") h = grid(false);
+  else if (k === "glb") h = `<div class="sa-note">3D のファイルは、この空間のどの場面を開いても最初に読み込まれます。大きいファイルや動くモデルは、開くのが遅くなることがあります</div>` + grid(false);
+  else if (k === "modal") h = `<label>ボタンの文字（2行にするときは改行）<textarea id="saBtn" rows="2" placeholder="例：リクルートムービー&#10;総合職"></textarea></label><label>窓の中の文（なくてもよい）<textarea id="saText" rows="3"></textarea></label><label>YouTube のアドレス（なくてもよい）<input id="saYt" placeholder="https://www.youtube.com/watch?v=…" /></label>` + grid(true);
+  else h = `<div class="sa-row"><label>移る先の場面<select id="saTo"><option value="">選んでください</option>${sceneOpts}</select></label><label>着いたときの向き（度）<input id="saRot" type="number" value="0" step="15" /></label></div><label>ボタンの文字<input id="saBtn" placeholder="例：リビングへ" maxlength="40" /></label><div class="sa-hint">移動の丸は、いま見ている向きの足もとに置きます</div>`;
+  b.innerHTML = h; saCheck();
+  b.querySelectorAll("[data-sam]").forEach((el) => el.addEventListener("click", () => { const m = SA.media.find((x) => x.id === Number(el.dataset.sam)); SA.pick = SA.pick && SA.pick.id === m.id && k === "modal" ? null : m; saDraw(); }));
+  b.querySelectorAll("input, select, textarea").forEach((el) => el.addEventListener("input", saCheck));
+  const up = b.querySelector("[data-saup]"); if (up) up.addEventListener("click", (e) => { e.preventDefault(); $("seAddFile").click(); });
+  const fi = $("seAddFile"); if (fi) fi.addEventListener("change", async () => {
+    const f = fi.files[0]; if (!f) return; if (f.size > 20 * 1024 * 1024) { $("seAddMsg2").textContent = "20MB を超えるファイルは上げられません"; return; }
+    $("seAddMsg2").textContent = "上げています…";
+    try { const fd = new FormData(); fd.append("site", st.site); fd.append("file", f); const r = await api("/api/space/media", { method: "POST", body: fd });
+      SA.loaded = ""; await saOpen(); SA.pick = SA.media.find((x) => x.id === r.id) || null; saDraw(); $("seAddMsg2").textContent = "上げました"; renderMenuMedia(true); }
+    catch (e) { $("seAddMsg2").textContent = `上げられませんでした：${e.message}`; }
+  });
+}
+function saCheck() {
+  const k = SA.kind; let ok = false, why = "";
+  if (k === "image" || k === "video" || k === "glb") { ok = !!SA.pick && (k !== "image" || SA.pick.media_type === "image") && (k !== "video" || saIsVideo(SA.pick)) && (k !== "glb" || saIsGlb(SA.pick)); why = ok ? "" : "ファイルを1つ選んでください"; }
+  else if (k === "modal") { ok = !!($("saBtn")?.value.trim()); why = ok ? "" : "ボタンの文字を入れてください"; }
+  else { ok = !!($("saTo")?.value); why = ok ? "" : "移る先の場面を選んでください"; }
+  $("seAddGo").disabled = !ok || !st.canSave; if (!st.canSave) why = "国内の中継の準備ができてから足せます";
+  if (!$("seAddMsg2").textContent.startsWith("上げ")) $("seAddMsg2").textContent = why;
+}
+$("seAddBtn").addEventListener("click", () => { if ($("seAdd").hidden) saOpen(); else $("seAdd").hidden = true; });
+$("seAddClose").addEventListener("click", () => ($("seAdd").hidden = true));
+$("seAddKinds").addEventListener("click", (e) => { const b = e.target.closest("[data-sak]"); if (!b) return; SA.kind = b.dataset.sak; SA.pick = null; $("seAddMsg2").textContent = ""; saOpen(); });
+$("seAddGo").addEventListener("click", async () => {
+  const k = SA.kind; const yaw = camYawRad();
+  // いま見ている真ん中の向き（移動は足もと：少し下・2.5m 先の床）
+  let p; if (k === "move") p = new THREE.Vector3(-Math.sin(yaw) * 2.5, -1.2, -Math.cos(yaw) * 2.5);
+  else { const R = $("seView").getBoundingClientRect(); p = dirFromEvent({ clientX: R.left + R.width / 2, clientY: R.top + R.height / 2 }).ray.direction.clone().normalize().multiplyScalar(3); }
+  const f5 = (n) => Number(n.toFixed(5));
+  const rot = `${k === "move" ? 0 : f5(THREE.MathUtils.radToDeg(Math.atan2(p.y, Math.hypot(p.x, p.z))))} ${f5(THREE.MathUtils.radToDeg(Math.atan2(-p.x, -p.z)))} 0`;
+  const body = { site: st.site, scene: st.scene.sceneId, sceneTitle: st.scene.title, kind: k, mediaId: SA.pick ? SA.pick.id : 0, mediaUrl: SA.pick ? SA.pick.source_url : "", w: SA.pick ? Number(SA.pick.media_details?.width) || 0 : 0, h: SA.pick ? Number(SA.pick.media_details?.height) || 0 : 0,
+    name: SA.pick ? txtS(SA.pick.title?.rendered) : "", btnText: ($("saBtn")?.value || "").trim(), modalText: $("saText")?.value || "", youtube: $("saYt")?.value || "", moveTo: $("saTo")?.value || "", moveRotate: Number($("saRot")?.value) || 0,
+    position: `${f5(p.x)} ${f5(p.y)} ${f5(p.z)}`, rotation: rot };
+  const kn = (SA_KINDS.find((x) => x[0] === k) || [])[1];
+  if (!confirm(`「${st.scene.title}」に${kn}を足しますか？\nお客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  $("seAddGo").disabled = true; $("seAddMsg2").textContent = "足しています…";
+  try {
+    const r = await api("/api/space/hotspot/new", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
+    $("seAdd").hidden = true; $("seAddMsg2").textContent = ""; SA.pick = null;
+    const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); st.multi = new Set([r.id]); select(r.id);
+  } catch (e) { $("seAddMsg2").textContent = `足せませんでした：${e.message}`; $("seAddGo").disabled = false; }
+});
 // メディアから空間へ：つかんで、3D の画面に落とす（2026-12-17 田中さん「メディアからつかんで、空間にドロップできるようにしたい」）
 //   パネルの上に落とした画像 → そのパネルの画像を替える（保存で出る）。何もないところ → 落とした場所に新しく置く（画像はパネル、動画は動画）
 const SE_DRAG = "text/x-se-media";

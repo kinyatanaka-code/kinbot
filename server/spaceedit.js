@@ -441,30 +441,64 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     try {
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const scene = String(req.body?.scene || "").trim().slice(0, 120);
-      const kind = req.body?.kind === "video" ? "video" : req.body?.kind === "image" ? "image" : "";
-      const mediaId = parseInt(req.body?.mediaId, 10);
-      if (!site || !scene || !kind || !mediaId) return res.status(400).json({ error: "空間・場面・置くもの（画像か動画）が分かりません" });
+      // 種類：image（パネル）・video（動画）・glb（3D）・modal（押すと窓が開くボタン）・move（ほかの場面へ移るボタン）
+      //   （2026-12-17 田中さん「＋ボタンで、パネル・モーダル・動画・3D・移動を選んで、メディアも選んで追加できるように」）
+      const kind = ["image", "video", "glb", "modal", "move"].includes(req.body?.kind) ? req.body.kind : "";
+      const mediaId = parseInt(req.body?.mediaId, 10) || 0;
+      if (!site || !scene || !kind) return res.status(400).json({ error: "空間・場面・種類が分かりません" });
+      if ((kind === "image" || kind === "video" || kind === "glb") && !mediaId) return res.status(400).json({ error: "置く画像・動画・3Dのファイルを選んでください" });
       const num = (v, d) => { const a = String(v || "").trim().split(/\s+/).map(Number); return a.length === 3 && a.every(Number.isFinite) ? a.map((x) => Number(x.toFixed(5))).join(" ") : d; };
       const pos = num(req.body?.position, "0 0 -3"), rot = num(req.body?.rotation, "0 0 0");
+      const yaw = Number(String(rot).split(" ")[1]) || 0;
       const stamp = Date.now().toString(36).slice(-5);
       const slug = scene.replace(/[^\w-]+/g, "-").slice(0, 40);
-      const hid = `${kind === "image" ? "img" : "movie"}-drop-${slug}-${stamp}`;
+      const pre = { image: "img", video: "movie", glb: "d3", modal: "modal", move: "move" }[kind];
+      const hid = `${pre}-add-${slug}-${stamp}`;
+      const escA = (t) => String(t || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const btnText = String(req.body?.btnText || "").replace(/\r/g, "").slice(0, 60);
+      const acf = { type: { image: "panel", video: "video", glb: "glb", modal: "modal", move: "move" }[kind], "hotspot-id": hid, "put-scene-id": scene, "btn-text": "", "move-secne-id": "", "move-rotate": "0", click_link: "", "hotspot-edit": "", "panel-img": "", video_file: "", "file-glb": "", iframe_url: "" };
       let content;
       if (kind === "image") {
         const w0 = Number(req.body?.w) || 16, h0 = Number(req.body?.h) || 9; const W = 1.6, H = Math.max(0.3, Math.min(3, Number((W * h0 / w0).toFixed(3))));
         content = `<a-plane id="${hid}" position="${pos}" rotation="${rot}" src="#${hid}_src" material="transparent: true" geometry="width: ${W}; height: ${H}" class="" scale="1 1 1" visible=""></a-plane>`;
-      } else content = `<a-entity id="${hid}" position="${pos}" rotation="${rot}" scale="3 3 3" data-mute="on"></a-entity>`;
-      const name = String(req.body?.name || "").replace(/[\r\n<>]/g, "").slice(0, 60) || (kind === "image" ? "画像" : "動画");
+        acf["panel-img"] = mediaId;
+      } else if (kind === "video") {
+        content = `<a-entity id="${hid}" position="${pos}" rotation="${rot}" scale="3 3 3" data-mute="on"></a-entity>`; acf.video_file = mediaId;
+      } else if (kind === "glb") {
+        // 3D：空間はファイル名から「ent-model-名前」の素材を作るので、それを指す（ネオキャリアの空間のロボットと同じ形）
+        const { j: m } = await wpGetE(site, `/wp/v2/media/${mediaId}?_fields=id,source_url`);
+        const base = String(m?.source_url || "").split("/").pop().replace(/\.[^.]+$/, "");
+        if (!/\.(glb|gltf)$/i.test(String(m?.source_url || ""))) return res.status(400).json({ error: "3D には .glb のファイルを選んでください" });
+        content = `<a-entity id="${hid}" position="${pos}" rotation="0 ${yaw} 0" scale="0.3 0.3 0.3" visible=""><a-gltf-model src="#ent-model-${escA(base)}" gltf-model=""></a-gltf-model></a-entity>`;
+        acf["file-glb"] = mediaId;
+      } else if (kind === "modal") {
+        // 押すと窓が開く丸いボタン（ほかのモーダルと同じ形）。窓の中身は文・画像・動画・YouTube
+        content = `<a-cylinder id="" position="${pos}" rotation="-90 ${yaw} 0" radius="0.08" height="0.01" src="#button_icon" data-text="" class="raycastable js_modal_open_btn clickable" material="" geometry="" animation="property: scale; to: 1.1 1.1 1.1; loop: true; dir: alternate"></a-cylinder>`;
+        acf["btn-text"] = btnText;
+        const parts = [];
+        const body = String(req.body?.modalText || "").replace(/\r/g, "").slice(0, 4000).trim();
+        if (body) parts.push(body.split(/\n{2,}/).map((p) => `<p>${escA(p).replace(/\n/g, "<br>")}</p>`).join("\n"));
+        const mu = String(req.body?.mediaUrl || "");
+        if (mediaId && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(mu)) parts.push(/\.(mp4|webm|mov|m4v)$/i.test(mu) ? `<video src="${escA(mu)}" controls playsinline style="width:100%"></video>` : `<p><img src="${escA(mu)}" alt="" style="max-width:100%;height:auto" /></p>`);
+        const yt = String(req.body?.youtube || "").match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{6,20})/);
+        if (yt) parts.push(`<p><iframe width="500" height="281" src="https://www.youtube.com/embed/${yt[1]}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></p>`);
+        acf["hotspot-edit"] = parts.join("\n") || "\n";
+      } else {
+        // ほかの場面へ移る丸（床に置く）。ボタンの文字・行き先・着いたときの向き
+        const to = String(req.body?.moveTo || "").trim().slice(0, 120); if (!to) return res.status(400).json({ error: "移る先の場面を選んでください" });
+        content = `<a-circle id="" radius="0.25" position="${pos}" class="clickable raycastable" rotation="-90 ${yaw} 0" src="#moving" material="transparent: true" geometry="" data-text="" data-go="" data-rotate="0" animation="property: scale; to: 1.2 1.2 1.2; loop: true; dir: alternate" visible=""></a-circle>`;
+        acf["btn-text"] = btnText; acf["move-secne-id"] = to; acf["move-rotate"] = String(Number(req.body?.moveRotate) || 0);
+      }
+      const name = String(req.body?.name || "").replace(/[\r\n<>]/g, "").slice(0, 60) || btnText.replace(/\n/g, "") || { image: "画像", video: "動画", glb: "3D", modal: "モーダル", move: "移動" }[kind];
       const sceneTitle = String(req.body?.sceneTitle || scene).replace(/[\r\n<>]/g, "").slice(0, 60);
-      const title = `[${kind === "image" ? "画像" : "動画"}]${name}_${sceneTitle}`;
+      const title = `[${{ image: "画像", video: "動画", glb: "3D", modal: "モーダル", move: "移動" }[kind]}]${name}_${sceneTitle}`;
       const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title, status: "publish", content: htmlBlock(content) });
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
-      const acf = { type: kind === "image" ? "panel" : "video", "hotspot-id": hid, "put-scene-id": scene, "btn-text": "", "move-secne-id": "", "move-rotate": "0", click_link: "", "hotspot-edit": "", "panel-img": kind === "image" ? mediaId : "", video_file: kind === "video" ? mediaId : "", "file-glb": "", iframe_url: "" };
       let ok = false, why = "";
       try { await adminAcfSave(site, j.id, acf); const { j: c } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,acf`); ok = !!(c && c.acf && c.acf.type); if (!ok) why = "設定が空のままでした"; } catch (e) { why = e.message; }
       cache.delete(site);
       if (!ok) return res.status(502).json({ error: `置きましたが、設定（ACF）が入りませんでした：${why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null });
-      console.log(`[space] ${site} の ${scene} にメディア ${mediaId} を${kind === "image" ? "パネル" : "動画"}として置きました（${j.id}）by ${req.user}`);
+      console.log(`[space] ${site} の ${scene} に ${kind} のホットスポットを足しました（${j.id}）by ${req.user}`);
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
