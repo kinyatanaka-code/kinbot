@@ -264,7 +264,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const body = {};
       if (typeof req.body?.title === "string" && req.body.title.trim()) body.title = req.body.title.trim().slice(0, 200);
       const acf = {}; for (const k of ACF_EDIT) if (req.body?.acf && Object.prototype.hasOwnProperty.call(req.body.acf, k)) acf[k] = String(req.body.acf[k] ?? "").slice(0, 2000);
-      if (Object.keys(acf).length) body.acf = acf;
+      if (Object.keys(acf).length) { if (cur?.acf?.type) acf.type = cur.acf.type; body.acf = acf; }   // この空間の ACF は type が必須（無いと「無効なパラメータ: acf」で断られる）
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
@@ -288,8 +288,10 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const acf = {}; for (const [k, v] of Object.entries(acf0)) if (typeof v === "string" || typeof v === "number") acf[k] = v;
       acf["hotspot-id"] = newHid;
       const scene = String(req.body?.scene || "").trim(); if (scene) acf["put-scene-id"] = scene;
-      const j = await wpCall(dep, site, `/wp/v2/hotspot`, "POST", { title: `${cur?.title?.raw || "ホットスポット"}（複製）`, status: cur?.status === "draft" ? "draft" : "publish", content, acf });
+      // 作ってから ACF を入れる（作るときに一緒に送ると ACF が空になるため・2026-12-17）
+      const j = await wpCall(dep, site, `/wp/v2/hotspot`, "POST", { title: `${cur?.title?.raw || "ホットスポット"}（複製）`, status: cur?.status === "draft" ? "draft" : "publish", content });
       await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
+      await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf });
       cache.delete(site);
       console.log(`[space] ${site} にホットスポット ${j.id} を複製で足しました（元 ${id}）by ${req.user}`);
       res.json({ ok: true, id: j.id });
@@ -316,22 +318,25 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 22 * 1024 * 1024) return res.status(400).json({ error: "ファイルが大きすぎて写せません（22MB まで）" });
         const name = decodeURIComponent(u.pathname.split("/").pop() || `file.${ext}`).replace(/[^\w.\-]+/g, "_").slice(-80);
         let m;
-        try { m = await wpCall(dep, site, "/wp/v2/media", "POST", buf, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` }); }
+        // 同じ名前のファイルがもうこの空間にあれば、それを使う（同じロボットを何度も足してもファイルが増えないように）
+        try { const ex = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=20`); m = (Array.isArray(ex) ? ex : []).find((x) => String(x.source_url || "").split("/").pop() === name); } catch {}
+        if (!m) try { m = await wpCall(dep, site, "/wp/v2/media", "POST", buf, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` }); }
         catch (e) { return res.status(502).json({ error: `この空間の WordPress がファイルを受け付けませんでした（${name}）：${e.message}` }); }
         acf[field] = m.id; urls[field] = m.source_url || "";
       }
       const stamp = Date.now().toString(36).slice(-5);
       acf["hotspot-id"] = `${String(acf["hotspot-id"] || "hotspot").replace(/[^\w-]+/g, "-").slice(0, 60)}-${stamp}`;
-      const body = { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => ` id="${v}-${stamp}"`), acf };
-      let j;
-      try { j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", body); }
+      if (!acf.type) return res.status(400).json({ error: "ホットスポットの種類（type）が分かりません" });
+      // 作るときに ACF を一緒に送ると、この空間では ACF が入らず空になった（2026-12-17 試したとき）。なので、先に本体を作ってから ACF を入れる
+      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => ` id="${v}-${stamp}"`) });
+      const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
+      try { await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf }); }
       catch (e) {
         // ファイルの欄が「番号」でなく「アドレス」を受け付ける作りのときは、アドレスで入れ直す
-        if (!Object.keys(urls).length || !/acf/i.test(String(e.message))) throw e;
-        for (const [k, v] of Object.entries(urls)) body.acf[k] = v;
-        j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", body);
+        if (!Object.keys(urls).length || !/acf/i.test(String(e.message))) { cache.delete(site); return res.status(502).json({ error: `ホットスポットは作りましたが、設定（ACF）を入れられませんでした：${e.message}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null }); }
+        for (const [k, v] of Object.entries(urls)) acf[k] = v;
+        await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf });
       }
-      const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       cache.delete(site);
       console.log(`[space] ${site} にほかの空間からホットスポット ${j.id} を写して足しました by ${req.user}`);
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
@@ -434,6 +439,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const acf = {}; const a0 = b.acf || {}; const a1 = cur?.acf || {};
         for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number") && String(a0[k]) !== String(a1[k] ?? "")) acf[k] = a0[k];
         const base = { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content };
+        if (Object.keys(acf).length && (a1.type || a0.type)) acf.type = a1.type || a0.type;   // type は必須
         try { await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...base, ...(Object.keys(acf).length ? { acf } : {}) }); }
         catch (e) {
           // ACF だけ断られたときは、名前と中身（位置など）だけでも戻す

@@ -1258,7 +1258,7 @@ function decorate(h, tops, add, doc = document) {
     }
   }
   // 3D モデル（glb）：本番は「file-glb」のファイルを部品に読み込んで出している。3D の表示では同じく読み込み、軽い表示では「3Dモデル」の札を出す
-  if (type === "glb" && h.acf?.["file-glb"] && tops[0]) {
+  if (type === "glb" && h.acf?.["file-glb"] && tops[0] && !tops[0].querySelector("a-gltf-model, [gltf-model]")) {   // 本文にもうモデルの部品があるときは足さない
     const url = String(typeof h.acf["file-glb"] === "object" ? h.acf["file-glb"].url || "" : h.acf["file-glb"]);
     if (url) {
       if (doc === document && !st.soft) { const m = doc.createElement("a-entity"); m.setAttribute("data-se-helper", "glb"); m.setAttribute("gltf-model", `url(${proxied(url)})`); tops[0].appendChild(m); }
