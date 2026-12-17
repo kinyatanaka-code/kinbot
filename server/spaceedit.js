@@ -434,6 +434,17 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // 公開・非公開を切りかえる（非公開＝お客様の空間には出さない。消さないので、いつでも公開に戻せる）（2026-12-17）
+  app.post("/api/space/hotspot/:id/status", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); const status = req.body?.status === "publish" ? "publish" : req.body?.status === "draft" ? "draft" : "";
+      if (!site || !id || !status) return res.status(400).json({ error: "どの空間の、どのホットスポットを、公開か非公開か（publish / draft）を指定してください" });
+      await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { status }); cache.delete(site);
+      console.log(`[space] ${site} のホットスポット ${id} を ${status === "publish" ? "公開" : "非公開"}にしました by ${req.user}`);
+      res.json({ ok: true, status });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // ゴミ箱に入れる（WordPress のゴミ箱なので、管理画面から戻せる。完全には消さない）
   app.post("/api/space/hotspot/:id/trash", async (req, res) => {
     try {
