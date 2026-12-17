@@ -63,9 +63,22 @@ let _af = null;
 })();
 window.__seErr = []; window.addEventListener("error", (e) => { const st0 = e.error && e.error.stack ? String(e.error.stack).split("\n").slice(0, 2).join(" ← ") : ""; window.__seErr.push(`エラー:${String(e.message || (e.target && e.target.src) || "").slice(0, 160)}${st0 ? "（" + st0.slice(0, 200) + "）" : ""}`); }, true);
 window.addEventListener("unhandledrejection", (e) => { window.__seErr.push(`エラー:${String((e.reason && e.reason.message) || e.reason || "").slice(0, 120)}`); });
+// 3D の動き（animation-mixer）を、エディタでもお客様の空間と同じに再生する（2026-12-17 田中さん「エディターでは正面なのに本番では横向き」）。
+//   動きの入ったロボットは、動きの中で体の向きが変わる。エディタで止まった形のまま向きを合わせると、本番では横を向いてしまうため。
+//   空間で使っている aframe-extras の animation-mixer と同じく、入っている動きを全部くり返す（設定の細かいところは使わない）
+function seRegisterMixer() {
+  if (!window.AFRAME || AFRAME.components["animation-mixer"]) return;
+  AFRAME.registerComponent("animation-mixer", {
+    schema: { clip: { default: "*" } },
+    init() { this.mixer = null; this.onLoaded = () => this.start(); this.el.addEventListener("model-loaded", this.onLoaded); if (this.el.getObject3D("mesh")) this.start(); },
+    start() { const m = this.el.getObject3D("mesh"); if (!m || !m.animations || !m.animations.length) return; this.mixer = new THREE.AnimationMixer(m); for (const c of m.animations) if (this.data.clip === "*" || c.name === this.data.clip) this.mixer.clipAction(c).play(); this.mixer.update(0); },
+    tick(t, dt) { if (this.mixer && dt) this.mixer.update(Math.min(dt, 100) / 1000); },
+    remove() { this.el.removeEventListener("model-loaded", this.onLoaded); if (this.mixer) this.mixer.stopAllAction(); },
+  });
+}
 function loadAframe() {
-  if (window.AFRAME) return Promise.resolve();
-  if (!_af) _af = new Promise((ok, ng) => { const s = document.createElement("script"); s.src = AFRAME_SRC; s.onload = ok; s.onerror = () => { _af = null; ng(new Error("3D 表示の部品（A-Frame）を読めませんでした")); }; document.head.appendChild(s); });
+  if (window.AFRAME) { seRegisterMixer(); return Promise.resolve(); }
+  if (!_af) _af = new Promise((ok, ng) => { const s = document.createElement("script"); s.src = AFRAME_SRC; s.onload = () => { seRegisterMixer(); ok(); }; s.onerror = () => { _af = null; ng(new Error("3D 表示の部品（A-Frame）を読めませんでした")); }; document.head.appendChild(s); });
   return _af;
 }
 
