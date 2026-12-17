@@ -503,6 +503,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // 非公開（下書き）のホットスポットの一覧。お客様の空間には出ないが、エディタの一覧に「非表示」として出して、表示に戻せるようにする
+  app.get("/api/space/drafts", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      const j = await wpCall(dep, site, "/wp/v2/hotspot?status=draft&per_page=100&_fields=id,title,acf");
+      res.json({ items: (Array.isArray(j) ? j : []).map((h) => ({ id: h.id, title: h.title?.rendered || "", acf: h.acf || {} })) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 公開・非公開を切りかえる（非公開＝お客様の空間には出さない。消さないので、いつでも公開に戻せる）（2026-12-17）
   app.post("/api/space/hotspot/:id/status", async (req, res) => {
     try {

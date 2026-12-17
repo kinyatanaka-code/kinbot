@@ -104,6 +104,7 @@ async function openSite(site, fresh) {
   try {
     prepScene();
     st.data = await loadSpace(site); st.assets = {}; st.multi.clear(); st.imgOver.clear();
+    st.drafts = []; api(`/api/space/drafts?site=${encodeURIComponent(site)}`).then((d) => { if (st.site === site) { st.drafts = d.items || []; try { renderMenu(); } catch {} } }).catch(() => {});
     loadAssets(site); loadGroups(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
     $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
@@ -560,6 +561,25 @@ async function undoLast() {
   const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
+// 一覧から「非表示」「表示に戻す」「削除」（2026-12-17 田中さん「ここで削除、非表示ができるようにしたい」）
+//   非表示＝WordPress の下書き（お客様の空間に出ない・消さない）。削除＝WordPress のゴミ箱（管理画面のゴミ箱から戻せる）
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-hide],[data-show],[data-del]"); if (!b || !b.closest("#seMenu")) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = Number(b.dataset.hide || b.dataset.show || b.dataset.del);
+  const h = (st.data.hotspots || []).find((x) => x.id === id) || (st.drafts || []).find((x) => x.id === id); const name = txtS(h ? h.title : "") || `#${id}`;
+  if (!st.canSave) { say("国内の中継の準備ができてから使えます"); return; }
+  if ((b.dataset.hide || b.dataset.del) && (st.dirty.has(id) || st.fields.has(id))) { if (!confirm(`「${name}」には、まだ保存していない直しがあります。捨ててから進めますか？`)) return; st.dirty.delete(id); st.fields.delete(id); st.imgOver.delete(id); }
+  try {
+    if (b.dataset.hide) { if (!confirm(`「${name}」を非表示にしますか？\nお客様の空間から見えなくなります（消さないので、一覧の「非表示」から戻せます）`)) return;
+      say("非表示にしています…"); await api(`/api/space/hotspot/${id}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, status: "draft" }) }); say(`「${name}」を非表示にしました`); }
+    else if (b.dataset.show) { say("表示に戻しています…"); await api(`/api/space/hotspot/${id}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, status: "publish" }) }); say(`「${name}」を表示に戻しました`); }
+    else { if (!confirm(`「${name}」を削除しますか？\nお客様の空間から消えます（WordPress の管理画面のゴミ箱から戻せます）`)) return;
+      say("削除しています…"); await api(`/api/space/hotspot/${id}/trash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site }) }); say(`「${name}」を削除しました（ゴミ箱に入れました）`); }
+    st.multi.delete(id); if (st.sel === id) st.sel = null;
+    const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true }); renderMenu();
+  } catch (err) { say(`できませんでした：${err.message}`); }
+}, true);
 document.addEventListener("click", async (e) => {
   const it = e.target.closest("[data-hid].se-item"); if (it) { select(Number(it.dataset.hid)); return; }
   const b = e.target.closest("button"); if (!b) return;
@@ -940,7 +960,8 @@ function renderMenuSel() {
     <div class="sm-h">選んでいるもの</div>
     ${ids.length ? `<div class="sm-chips">${ids.slice(0, 8).map((id) => `<span>${esc(nameOf(id))}</span>`).join("")}${ids.length > 8 ? `<span>ほか${ids.length - 8}件</span>` : ""}</div>` : `<div class="sm-empty">空間の中でホットスポットを押すと選べます。Shift を押しながら押すと、いくつも選べます</div>`}
     <div class="sm-h">この場面のホットスポット（チェックで選ぶ）</div>
-    <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}</label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}</div>
+    <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}<button type="button" class="sm-ib" data-hide="${h.id}" title="お客様の空間に出さない（非表示。消さないので、いつでも戻せる）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}
+    ${(st.drafts || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(st.scene ? st.scene.sceneId : "")).map((h) => `<label class="off" title="非表示（お客様の空間に出ていない）"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(txtS(h.title) || h.acf?.["hotspot-id"] || h.id)}</span><small class="sm-off">非表示</small><button type="button" class="sm-ib" data-show="${h.id}" title="お客様の空間に出す（表示に戻す）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" data-draft="1" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("")}</div>
     ${ids.length === 1 && ["modal", "move"].includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div>
       <textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(st.data.hotspots.find((x) => x.id === ids[0])))}</textarea>` : ""}
     ${ids.length ? `<div class="sm-h">大きさ</div>
