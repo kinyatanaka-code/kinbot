@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217w" />
+    <link rel="stylesheet" href="style.css?v=20261217x" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -42,6 +42,10 @@
       .se-copy { width: 34px; height: 34px; box-shadow: none; border: 1px solid #d7e0db; }
       .se-copy:disabled { opacity: .45; cursor: default; }
       .se-copy.done { background: #1d9e75; color: #fff; border-color: #1d9e75; }
+      /* 「コピーしました」はコピーのボタンのすぐ右に出す（2026-12-17 田中さん「コピーボタンのとなりに表示させて」） */
+      .se-copied { font-size: 12.5px; font-weight: 700; color: #fff; background: #0d5b47; border-radius: 999px; padding: 6px 12px; white-space: nowrap; opacity: 0; transform: translateX(-6px); transition: opacity .15s, transform .15s; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+      .se-copied.on { opacity: 1; transform: none; }
+      .se-copied.bad { background: #b3473b; }
       #seToast { position: fixed; z-index: 50; left: 50%; top: 18px; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; background: #0d5b47; color: #fff; font-size: 13.5px; font-weight: 700; padding: 10px 18px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25); transition: opacity .18s, transform .18s; }
       #seToast.on { opacity: 1; transform: translate(-50%, 0); }
       #seToast.bad { background: #b3473b; }
@@ -122,6 +126,7 @@
               <select id="seScene" disabled><option value="">場面</option></select>
               <!-- 表示しているシーンのシーンIDをコピー（2026-12-17 田中さん） -->
               <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンのシーンIDをコピー" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="3"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg></button>
+              <span class="se-copied" id="seCopied" aria-live="polite"></span>
               <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
               <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
@@ -148,7 +153,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217w"></script>
-    <script src="spaceedit.js?v=20261217w"></script>
+    <script src="nav.js?v=20261217x"></script>
+    <script src="spaceedit.js?v=20261217x"></script>
   </body>
 </html>
