@@ -1213,6 +1213,14 @@ function decorate(h, tops, add, doc = document) {
       tops[0].appendChild(p);
     }
   }
+  // 3D モデル（glb）：本番は「file-glb」のファイルを部品に読み込んで出している。3D の表示では同じく読み込み、軽い表示では「3Dモデル」の札を出す
+  if (type === "glb" && h.acf?.["file-glb"] && tops[0]) {
+    const url = String(typeof h.acf["file-glb"] === "object" ? h.acf["file-glb"].url || "" : h.acf["file-glb"]);
+    if (url) {
+      if (doc === document && !st.soft) { const m = doc.createElement("a-entity"); m.setAttribute("data-se-helper", "glb"); m.setAttribute("gltf-model", `url(${proxied(url)})`); tops[0].appendChild(m); }
+      else { const p = doc.createElement("a-plane"); p.setAttribute("data-se-helper", "glb"); p.setAttribute("width", "0.9"); p.setAttribute("height", "0.9"); p.setAttribute("position", "0 0.45 0"); p.setAttribute("src", modelBadge(url)); tops[0].appendChild(p); }
+    }
+  }
   const t = (type === "modal" || type === "move") ? btnText(h) : "";
   if (t && tops[0]) {
     // 3D のときは A-Frame の部品なので、位置が文字でなく {x,y,z} で返ってくることがある
@@ -1229,4 +1237,15 @@ function decorate(h, tops, add, doc = document) {
     el.setAttribute("width", String(W)); el.setAttribute("height", String(H)); el.setAttribute("material", "shader: flat; transparent: true; side: double"); el.setAttribute("src", L.url);
     add(el);
   }
+}
+
+// 軽い表示で 3D モデルの場所を見せる札（ファイル名つき）
+const _mb = new Map();
+function modelBadge(url) {
+  if (_mb.has(url)) return _mb.get(url);
+  const c = document.createElement("canvas"); c.width = 320; c.height = 320; const x = c.getContext("2d");
+  x.fillStyle = "rgba(13,91,71,.88)"; x.beginPath(); x.arc(160, 160, 156, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "#5DCAA5"; x.lineWidth = 10; x.lineJoin = "round"; x.beginPath(); x.moveTo(160, 70); x.lineTo(240, 115); x.lineTo(240, 205); x.lineTo(160, 250); x.lineTo(80, 205); x.lineTo(80, 115); x.closePath(); x.moveTo(80, 115); x.lineTo(160, 160); x.lineTo(240, 115); x.moveTo(160, 160); x.lineTo(160, 250); x.stroke();
+  x.fillStyle = "#fff"; x.font = 'bold 30px "Hiragino Sans","Noto Sans JP",sans-serif'; x.textAlign = "center"; x.fillText("3Dモデル", 160, 290);
+  const v = c.toDataURL("image/png"); _mb.set(url, v); return v;
 }
