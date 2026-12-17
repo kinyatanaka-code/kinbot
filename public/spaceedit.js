@@ -367,6 +367,7 @@ function applyDirty(id) {
   [...w.children].forEach((c, k) => {   // 3D のときは部品の要素の並び、軽い表示のときはふつうの並び
     const o = c.object3D; baseOf(o);
     o.scale.copy(o.userData.s0).multiplyScalar(d ? d.s : 1);
+    if (d && (d.sx || d.sy)) { o.scale.x *= d.sx || 1; o.scale.y *= d.sy || 1; }   // 横幅だけ・高さだけ（2026-12-17 田中さん「横幅のサイズも調整できるように」）
     o.position.copy(d && d.cp ? d.cp[k] : o.userData.p0); o.quaternion.copy(d && d.cq ? d.cq[k] : o.userData.q0);
   });
 }
@@ -438,8 +439,8 @@ function editsFor(id) {
     const p = new THREE.Vector3().copy(o.position).applyQuaternion(d.q);
     const qq = d.q.clone().multiply(o.quaternion);
     const e = new THREE.Euler().setFromQuaternion(qq, "YXZ");
-    const sc = (o.userData.s0 || o.scale).clone().multiplyScalar(d.s);
-    edits.push({ idx, position: `${f(p.x, 5)} ${f(p.y, 5)} ${f(p.z, 5)}`, rotation: `${f(THREE.MathUtils.radToDeg(e.x), 2)} ${f(THREE.MathUtils.radToDeg(e.y), 2)} ${f(THREE.MathUtils.radToDeg(e.z), 2)}`, ...(d.s !== 1 ? { scale: `${f(sc.x, 4)} ${f(sc.y, 4)} ${f(sc.z, 4)}` } : {}) });
+    const sc = (o.userData.s0 || o.scale).clone().multiplyScalar(d.s); sc.x *= d.sx || 1; sc.y *= d.sy || 1;
+    edits.push({ idx, position: `${f(p.x, 5)} ${f(p.y, 5)} ${f(p.z, 5)}`, rotation: `${f(THREE.MathUtils.radToDeg(e.x), 2)} ${f(THREE.MathUtils.radToDeg(e.y), 2)} ${f(THREE.MathUtils.radToDeg(e.z), 2)}`, ...(d.s !== 1 || (d.sx || 1) !== 1 || (d.sy || 1) !== 1 ? { scale: `${f(sc.x, 4)} ${f(sc.y, 4)} ${f(sc.z, 4)}` } : {}) });
   });
   return edits;
 }
@@ -668,13 +669,13 @@ $("seUndo").addEventListener("click", undoLast);
 //   直すたびに、少し落ち着いたところ（0.35秒）で形を控える。保存したら・場面を変えたら、控えはそこから始め直す
 var HIST = { stack: [], idx: -1, scene: "", t: 0 };
 function histTake() {
-  const d = new Map(); for (const [id, v] of st.dirty) d.set(id, { q: v.q ? v.q.clone() : new THREE.Quaternion(), s: v.s ?? 1, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
+  const d = new Map(); for (const [id, v] of st.dirty) d.set(id, { q: v.q ? v.q.clone() : new THREE.Quaternion(), s: v.s ?? 1, sx: v.sx, sy: v.sy, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
   const f = new Map(); for (const [id, v] of st.fields) f.set(id, { ...v, acf: { ...(v.acf || {}) } });
   return { scene: st.scene ? st.scene.sceneId : "", dirty: d, fields: f, imgOver: new Map(st.imgOver) };
 }
 function histKey(sn) {
   const r = (n) => Math.round(n * 1e4);
-  return JSON.stringify([[...sn.dirty].map(([id, v]) => [id, [v.q.x, v.q.y, v.q.z, v.q.w, v.s].map(r), (v.cp || []).map((p) => [p.x, p.y, p.z].map(r)), (v.cq || []).map((q) => [q.x, q.y, q.z, q.w].map(r))]), [...sn.fields].map(([id, v]) => [id, v.acf, v.imgPick || "", v.title || "", v.imgUrl || ""]), [...sn.imgOver]]);
+  return JSON.stringify([[...sn.dirty].map(([id, v]) => [id, [v.q.x, v.q.y, v.q.z, v.q.w, v.s, v.sx || 1, v.sy || 1].map(r), (v.cp || []).map((p) => [p.x, p.y, p.z].map(r)), (v.cq || []).map((q) => [q.x, q.y, q.z, q.w].map(r))]), [...sn.fields].map(([id, v]) => [id, v.acf, v.imgPick || "", v.title || "", v.imgUrl || ""]), [...sn.imgOver]]);
 }
 function histReset() { const sn = histTake(); HIST.stack = [sn]; HIST.idx = 0; HIST.scene = sn.scene; histBtns(); }
 function histCommit() {
@@ -689,7 +690,7 @@ function histGo(step) {
   const to = HIST.idx + step; if (to < 0 || to >= HIST.stack.length) return;
   const sn = HIST.stack[to]; HIST.idx = to; HIST.busy = true;
   const before = new Set([...st.dirty.keys()]); const imgBefore = histKey({ dirty: new Map(), fields: st.fields, imgOver: st.imgOver });
-  st.dirty = new Map(); for (const [id, v] of sn.dirty) st.dirty.set(id, { q: v.q.clone(), s: v.s, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
+  st.dirty = new Map(); for (const [id, v] of sn.dirty) st.dirty.set(id, { q: v.q.clone(), s: v.s, sx: v.sx, sy: v.sy, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
   st.fields = new Map(); for (const [id, v] of sn.fields) st.fields.set(id, { ...v, acf: { ...(v.acf || {}) } });
   st.imgOver = new Map(sn.imgOver);
   for (const id of new Set([...before, ...st.dirty.keys()])) applyDirty(id);
@@ -1358,10 +1359,14 @@ function gDraw() {
       if (gdrag && gdrag.kind === k) { x.fillStyle = "rgba(13,91,71,.9)"; x.font = "bold 12px sans-serif"; x.textAlign = "center"; const t = `${vert ? "縦" : "横"} ${Math.round(gdrag.total)}°`; const w = x.measureText(t).width + 14; const lx = vert ? pt[0] + 34 : pt[0], ly = vert ? pt[1] - 10 : pt[1] + 16; x.beginPath(); x.roundRect ? x.roundRect(lx - w / 2, ly, w, 20, 10) : x.rect(lx - w / 2, ly, w, 20); x.fill(); x.fillStyle = "#fff"; x.fillText(t, lx, ly + 14); }
     }
     // 大きさのかど（4つ）
+    // 横幅・高さだけを変える（左右の辺の真ん中＝横幅、上下の辺の真ん中＝高さ）
+    for (const [k, px, py] of gEdges(b)) { x.fillStyle = hb === k ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; const w0 = k === "w" || k === "e" ? 6 : 14, h0 = k === "w" || k === "e" ? 14 : 6; x.beginPath(); x.roundRect ? x.roundRect(px - w0 / 2, py - h0 / 2, w0, h0, 3) : x.rect(px - w0 / 2, py - h0 / 2, w0, h0); x.fill(); x.stroke(); }
+    if (gdrag && gdrag.kind === "edge") { const v = Math.round((gdrag.axis === "x" ? gdrag.cur : gdrag.cur) * 100); const [, px, py] = gEdges(b).find((e0) => e0[0] === gdrag.k) || [0, 0, 0]; x.fillStyle = "rgba(13,91,71,.9)"; x.font = "bold 12px sans-serif"; x.textAlign = "center"; const t = `${gdrag.axis === "x" ? "横幅" : "高さ"} ${v}%`; const tw = x.measureText(t).width + 14; x.beginPath(); x.roundRect ? x.roundRect(px - tw / 2, py + 12, tw, 20, 10) : x.rect(px - tw / 2, py + 12, tw, 20); x.fill(); x.fillStyle = "#fff"; x.fillText(t, px, py + 26); }
     for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) { x.fillStyle = hb === k ? "#1d9e75" : "#fff"; x.strokeStyle = "#1d9e75"; x.lineWidth = 2; x.fillRect(px - 6, py - 6, 12, 12); x.strokeRect(px - 6, py - 6, 12, 12); }
   }
 }
 let gHover = "";
+const gEdges = (b) => [["w", b.x0, (b.y0 + b.y1) / 2], ["e", b.x1, (b.y0 + b.y1) / 2], ["n", (b.x0 + b.x1) / 2 - 22, b.y0], ["s", (b.x0 + b.x1) / 2 - 22, b.y1]];
 // 点 q と線分 a-b の、画面の上の近さ
 const segDist = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
 function gPick(ev) {
@@ -1371,6 +1376,7 @@ function gPick(ev) {
     if (Math.hypot(q[0] - b.rot[0], q[1] - b.rot[1]) < rr + 2) return { g, p: { k: "spin", kind: "spin" }, q };
     if (b.pitch && Math.hypot(q[0] - b.pitch[0], q[1] - b.pitch[1]) < rr + 2) return { g, p: { k: "pitch", kind: "pitch" }, q };
     if (b.yaw && Math.hypot(q[0] - b.yaw[0], q[1] - b.yaw[1]) < rr + 2) return { g, p: { k: "yaw", kind: "yaw" }, q };
+    for (const [k, px, py] of gEdges(b)) if (Math.abs(q[0] - px) < rr && Math.abs(q[1] - py) < rr) return { g, p: { k, kind: "edge" }, q };
     for (const [k, px, py] of [["nw", b.x0, b.y0], ["ne", b.x1, b.y0], ["sw", b.x0, b.y1], ["se", b.x1, b.y1]]) if (Math.abs(q[0] - px) < rr && Math.abs(q[1] - py) < rr) return { g, p: { k, kind: "corner" }, q };
   }
   let best = null, bd = ev.touches ? 18 : 10;
@@ -1388,6 +1394,9 @@ function gizmoDown(ev) {
   const hit = gPick(ev); if (!hit) return false;
   const { g, p, q } = hit;
   // かど：真ん中からの距離の比で、大きさを変える（メニューの窓と同じ感じで、かどを引くと大きく、寄せると小さく）
+  // 辺の真ん中：真ん中からの距離の比で、横幅（左右）か高さ（上下）だけを変える
+  if (p.kind === "edge") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; const axis = p.k === "w" || p.k === "e" ? "x" : "y";
+    gdrag = { k: p.k, kind: "edge", axis, ids: g.ids, cen: [cx, cy], d0: Math.max(8, Math.abs(axis === "x" ? q[0] - cx : q[1] - cy)), v0: new Map(g.ids.map((id) => [id, (st.dirty.get(id) || {})[axis === "x" ? "sx" : "sy"] || 1])), cur: 1 }; return true; }
   if (p.kind === "corner") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: p.k, kind: "corner", ids: g.ids, cen: [cx, cy], d0: Math.max(8, Math.hypot(q[0] - cx, q[1] - cy)), s0: new Map(g.ids.map((id) => [id, (st.dirty.get(id) || {}).s || 1])) }; return true; }
   // 回す丸：画面の上でぐるっと回す（360度）。軸は「見ている向き」なので、見たまま回る
   if (p.kind === "spin") { const cx = (g.box.x0 + g.box.x1) / 2, cy = (g.box.y0 + g.box.y1) / 2; gdrag = { k: "spin", kind: "spin", ids: g.ids, cen: [cx, cy], c: g.c.clone(), axis: g.c.clone().sub(g.camPos).normalize(), a0: Math.atan2(q[1] - cy, q[0] - cx), total: 0 }; return true; }
@@ -1402,6 +1411,11 @@ function gizmoDown(ev) {
 function gizmoMove(ev) {
   if (ev.cancelable) ev.preventDefault();
   const p0 = ev.touches ? ev.touches[0] : ev; const R = $("seView").getBoundingClientRect(); const q = [p0.clientX - R.left, p0.clientY - R.top];
+  if (gdrag.kind === "edge") {
+    const f = Math.max(0.05, Math.abs(gdrag.axis === "x" ? q[0] - gdrag.cen[0] : q[1] - gdrag.cen[1]) / gdrag.d0); const key = gdrag.axis === "x" ? "sx" : "sy";
+    for (const id of gdrag.ids) { const d = dirtyOf(id); d[key] = Math.max(0.1, Math.min(10, gdrag.v0.get(id) * f)); applyDirty(id); gdrag.cur = d[key]; }
+    updMenuBadge(); updMenuFoot(); return;
+  }
   if (gdrag.kind === "corner") {
     const f = Math.max(0.05, Math.hypot(q[0] - gdrag.cen[0], q[1] - gdrag.cen[1]) / gdrag.d0);
     for (const id of gdrag.ids) { const d = dirtyOf(id); d.s = Math.max(0.1, Math.min(8, gdrag.s0.get(id) * f)); applyDirty(id); }
@@ -1430,7 +1444,7 @@ function gizmoMove(ev) {
   updMenuBadge(); updMenuFoot();
 }
 // 矢印・輪に乗ったら太くする（どれをつかめるか分かるように）
-$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k === "nw" || k === "se" ? "nwse-resize" : k === "ne" || k === "sw" ? "nesw-resize" : k === "spin" ? "grab" : k === "pitch" ? "ns-resize" : k === "yaw" ? "ew-resize" : k ? "pointer" : ""; });
+$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k === "w" || k === "e" ? "ew-resize" : k === "n" || k === "s" ? "ns-resize" : k === "nw" || k === "se" ? "nwse-resize" : k === "ne" || k === "sw" ? "nesw-resize" : k === "spin" ? "grab" : k === "pitch" ? "ns-resize" : k === "yaw" ? "ew-resize" : k ? "pointer" : ""; });
 (function gLoop() { try { gDraw(); } catch {} requestAnimationFrame(gLoop); })();
 // W：矢印（動かす）、E：輪（回す）。A-Frame の編集画面と同じキー
 document.addEventListener("keydown", (e) => {
