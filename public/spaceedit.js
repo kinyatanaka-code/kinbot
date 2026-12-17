@@ -1614,6 +1614,58 @@ async function addFromSource(hid) {
     st.multi = new Set([r.id]); select(r.id);
   } catch (e) { $("seAddMsg").textContent = `足せませんでした：${e.message}`; }
 }
+// ── コピーと貼り付け（2026-12-17 田中さん「コピーしてほかのシーンで貼り付けできるように。Ctrl+C でコピー、Ctrl+V で貼り付け」）
+//   選んでいるもの（いくつでも）を控え、ほかの場面（ほかの空間でもよい）で貼ると、並びはそのまま、いま見ている正面に置く。
+//   まだ保存していない直し（位置・向き・大きさ）も、控えるときに入れる。控えはこのブラウザに残る（タブを閉じても次の貼り付けに使える）
+const CLIP_KEY = "seClip";
+function clipCopy() {
+  const ids = selIds(); if (!ids.length) { seToast("コピーするホットスポットを、先に押して選んでください"); return; }
+  const items = [];
+  for (const id of ids) {
+    const h = st.data.hotspots.find((x) => x.id === id); if (!h) continue;
+    const tpl = document.createElement("template"); tpl.innerHTML = h.html;
+    const all = [...tpl.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName));
+    for (const e of editsFor(id)) { const el = all[e.idx]; if (!el) continue; for (const k of ["position", "rotation", "scale"]) if (e[k]) el.setAttribute(k, e[k]); }
+    const tops = all.filter((x) => !(x.parentElement && /^A-/.test(x.parentElement.tagName)));
+    const html = tops.map((el) => el.outerHTML).join("\n");
+    const refs = [...new Set([...html.matchAll(/"#([\w\-:.]+)"/g)].map((m) => m[1]))];
+    const assets = {}; for (const r of refs) if (st.assets && st.assets[r]) assets[r] = st.assets[r];
+    items.push({ title: h.title, html, acf: h.acf || {}, assets });
+  }
+  try { localStorage.setItem(CLIP_KEY, JSON.stringify({ site: st.site, at: Date.now(), items })); } catch {}
+  seToast(`${items.length}件をコピーしました。貼りたい場面を開いて Ctrl+V で貼り付けられます`);
+}
+async function clipPaste() {
+  let c = null; try { c = JSON.parse(localStorage.getItem(CLIP_KEY) || "null"); } catch {}
+  if (!c || !c.items || !c.items.length) { seToast("コピーしたものがありません。ホットスポットを選んで Ctrl+C を押してください"); return; }
+  if (!st.scene) return; if (!st.canSave) { seToast("国内の中継の準備ができてから貼り付けられます", true); return; }
+  if (!confirm(`コピーした${c.items.length}件を、「${st.scene.title}」に貼り付けますか？\n${c.site !== st.site ? "ほかの空間からのコピーなので、ファイルもこの空間の WordPress に入れ直します。\n" : ""}お客様の空間にもすぐ出ます（右上の ← で消せます）`)) return;
+  // 並びはそのまま、1つ目の向きを、いま見ている正面に合わせて、全部を同じだけ回す
+  const v3 = (s0, d) => { const a = String(s0 || "").trim().split(/\s+/).map(Number); return a.length >= 3 && a.every(Number.isFinite) ? a : d; };
+  const parse = (html) => { const t = document.createElement("template"); t.innerHTML = html; return [...t.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && !(el.parentElement && /^A-/.test(el.parentElement.tagName))); };
+  const first = parse(c.items[0].html)[0]; const p0 = v3(first && first.getAttribute("position"), [0, 0, -3]);
+  const delta = camYawRad() - Math.atan2(-p0[0], -p0[2]); const cs = Math.cos(delta), sn = Math.sin(delta); const f = (n) => Number(n.toFixed(5)).toString();
+  const made = new Map(); let n = 0;
+  for (const it of c.items) {
+    const tops = parse(it.html);
+    for (const el of tops) { const p = v3(el.getAttribute("position"), [0, 0, 0]); el.setAttribute("position", `${f(p[0] * cs + p[2] * sn)} ${f(p[1])} ${f(-p[0] * sn + p[2] * cs)}`); const r = v3(el.getAttribute("rotation"), [0, 0, 0]); el.setAttribute("rotation", `${f(r[0])} ${f(r[1] + THREE.MathUtils.radToDeg(delta))} ${f(r[2])}`); }
+    const acf = {}; const files = [];
+    for (const [k, v] of Object.entries(it.acf || {})) { if (k === "put-scene-id") continue; if (FILE_FIELDS.includes(k)) { const u = typeof v === "object" && v ? v.url : v; if (u && /^https:\/\//.test(String(u))) files.push({ field: k, url: String(u) }); continue; } if (typeof v === "string" || typeof v === "number") acf[k] = v; }
+    const assets = c.site !== st.site ? Object.entries(it.assets || {}).filter(([id]) => !/_src$/.test(id) && !(st.assets && st.assets[id])).map(([id, url]) => ({ id, url })) : [];
+    say(`貼り付けています…（${n + 1}/${c.items.length}）`);
+    try { const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: String(it.title || "").replace(/_[^_]*$/, "") + "_" + st.scene.title, content: tops.map((el) => el.outerHTML).join("\n"), acf, files, assets }) });
+      if (r.backupId) made.set(r.id, r.backupId); n++; }
+    catch (e) { seToast(`貼り付けられませんでした：${e.message}`, true); break; }
+  }
+  if (made.size) setLast("undo", made);
+  if (n) seToast(`${n}件を貼り付けました。矢印や枠で位置を合わせてください`);
+  const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
+  if (made.size) { st.multi = new Set(made.keys()); select([...made.keys()][0]); }
+}
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  const k = e.key.toLowerCase(); if (k === "c" && !String(getSelection && getSelection()).trim()) { e.preventDefault(); clipCopy(); } else if (k === "v") { e.preventDefault(); clipPaste(); }
+});
 $("seAddLoad").addEventListener("click", loadAddSource);
 $("seAddSrc").addEventListener("keydown", (e) => { if (e.key === "Enter") loadAddSource(); });
 $("seAddFilter").addEventListener("input", renderAddList);
