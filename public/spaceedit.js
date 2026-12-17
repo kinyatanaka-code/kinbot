@@ -281,7 +281,8 @@ function rotBetween(d0, d1) {
   const a = yawPitch(d0), b = yawPitch(d1);
   const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.yaw - a.yaw);
   const h = d0.clone().applyQuaternion(qy); const axis = new THREE.Vector3().crossVectors(h, new THREE.Vector3(0, 1, 0)).normalize();
-  const qp = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis, -(b.pitch - a.pitch)) : new THREE.Quaternion();
+  // 軸（h × 上）のまわりに「＋」で回すと上へ行く。前は符号が逆で、カーソルを上げるとホットスポットが下がった（2026-12-17 田中さん「上下が逆」）
+  const qp = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis, b.pitch - a.pitch) : new THREE.Quaternion();
   return qp.multiply(qy);
 }
 let drag = null;
@@ -350,7 +351,8 @@ function selCenter(ids) {
 function nudge(kind, axis, amt) {
   const ids = selIds(); if (!ids.length) return;
   const c = selCenter(ids); const dir = c.lengthSq() ? c.clone().normalize() : new THREE.Vector3(0, 0, -1);
-  const up = new THREE.Vector3(0, 1, 0); let side = new THREE.Vector3().crossVectors(up, dir); if (side.lengthSq() < 1e-6) side.set(1, 0, 0); side.normalize();
+  // 横の線は「見ている向き × 上」（前を向いて右）。これのまわりに＋で回すと上へ行く（前は逆で、上のボタンで下がった）
+  const up = new THREE.Vector3(0, 1, 0); let side = new THREE.Vector3().crossVectors(dir, up); if (side.lengthSq() < 1e-6) side.set(1, 0, 0); side.normalize();
   if (kind === "depth") { for (const id of ids) { const d = dirtyOf(id); d.cp = d.cp.map((p) => p.clone().multiplyScalar(amt)); applyDirty(id); } }
   else {
     // 軸：左右は上下の線（y）、上下は横の線、回すは見ている向き
