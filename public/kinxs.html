@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217zr" />
+    <link rel="stylesheet" href="style.css?v=20261217zs" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1850,6 +1850,17 @@
   .pl-b .plb-who{font-size:11.5px;color:#5f736c;margin:0 2px}
   .plb-dates{display:flex;gap:6px;flex-wrap:wrap}.plb-dates span{display:inline-flex;align-items:baseline;gap:5px;font-size:12px;font-weight:600;color:#1f2d29;background:#f4f8f6;border-radius:8px;padding:3px 9px}
   .plb-dates small{font-size:10.5px;font-weight:400;color:#5f736c}
+  /* 左のメニューを、巻き取らずに1画面に収める（2026-12-17 田中さん「メニューボタン、スクロールしなくてもいいようにサイズ調整して」）。
+     画面の高さ（vh）に合わせてボタンの上下の余白と間を縮める。高い画面では今までどおり、低い画面ほど詰める */
+  @media (min-width:861px){
+    .kx-side{padding:clamp(8px,1.4vh,16px) 12px clamp(6px,1vh,12px) !important;overflow-y:auto;}
+    .kx-side .kx-brand{padding:0 8px clamp(4px,1vh,12px) !important;}
+    .kx-side > .kx-nav, .kx-side .kx-grp-h > .kx-nav{padding:clamp(5px,0.95vh,12px) 14px !important;margin:0 0 clamp(0px,0.25vh,3px) !important;font-size:clamp(13.5px,1.6vh,15px) !important;}
+    .kx-side .kx-stools{gap:clamp(4px,0.7vh,9px) !important;margin-top:clamp(4px,0.9vh,14px) !important;padding:clamp(6px,1vh,16px) 0 clamp(2px,0.5vh,6px) !important;}
+    .kx-side .kx-stool{padding:clamp(5px,0.85vh,10px) 14px !important;}
+    .kx-side .kx-stool-gap{margin:clamp(4px,0.8vh,10px) 6px clamp(3px,0.6vh,6px) !important;}
+    .kx-side .kx-side-foot{padding:clamp(4px,0.9vh,10px) 6px 0 !important;}
+  }
 </style>
 </head>
   <body>
@@ -2035,8 +2046,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217zr" defer></script>
-    <script src="kinxs.js?v=20261217zr"></script>
+    <script src="kbchat.js?v=20261217zs" defer></script>
+    <script src="kinxs.js?v=20261217zs"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
