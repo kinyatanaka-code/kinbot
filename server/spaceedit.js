@@ -290,6 +290,48 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, id: j.id });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // ほかの空間のホットスポットを、この空間に写して足す（2026-12-17 田中さん「ネオキャリアのロボットをエディタに設置したい」）
+  //   画面（Editor）が元のホットスポットを読み、置く場所を決めた本文と ACF を送ってくる。ファイル（3Dモデル・画像・動画）は
+  //   元の空間から取り寄せて、この空間の WordPress のメディアに入れ直し、そのファイルを指すようにしてから、新しいホットスポットを作る
+  const MIME = { glb: "model/gltf-binary", gltf: "model/gltf+json", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime" };
+  app.post("/api/space/hotspot/import", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const scene = String(req.body?.scene || "").trim().slice(0, 120);
+      if (!site || !scene) return res.status(400).json({ error: "どの空間の、どの場面に足すかが分かりません" });
+      const content = String(req.body?.content || "").slice(0, 20000); if (!content.trim()) return res.status(400).json({ error: "足すホットスポットの中身がありません" });
+      const acf = {}; for (const [k, v] of Object.entries(req.body?.acf || {})) if (/^[\w-]{1,40}$/.test(k) && (typeof v === "string" || typeof v === "number")) acf[k] = typeof v === "string" ? v.slice(0, 2000) : v;
+      acf["put-scene-id"] = scene;
+      const urls = {};
+      for (const f of (Array.isArray(req.body?.files) ? req.body.files : []).slice(0, 4)) {
+        const field = String(f?.field || ""); let u; try { u = new URL(String(f?.url || "")); } catch { continue; }
+        if (!/^[\w-]{1,40}$/.test(field) || u.protocol !== "https:" || !/\.aticoti\.com$/i.test(u.hostname)) continue;
+        const ext = (u.pathname.split(".").pop() || "").toLowerCase(); const mime = MIME[ext]; if (!mime) return res.status(400).json({ error: `この種類のファイルは写せません（.${ext}）` });
+        const r = await fetch(u.href, { signal: AbortSignal.timeout(60000) }); if (!r.ok) return res.status(502).json({ error: `元のファイルを読めませんでした（${r.status}）` });
+        const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 22 * 1024 * 1024) return res.status(400).json({ error: "ファイルが大きすぎて写せません（22MB まで）" });
+        const name = decodeURIComponent(u.pathname.split("/").pop() || `file.${ext}`).replace(/[^\w.\-]+/g, "_").slice(-80);
+        let m;
+        try { m = await wpCall(dep, site, "/wp/v2/media", "POST", buf, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` }); }
+        catch (e) { return res.status(502).json({ error: `この空間の WordPress がファイルを受け付けませんでした（${name}）：${e.message}` }); }
+        acf[field] = m.id; urls[field] = m.source_url || "";
+      }
+      const stamp = Date.now().toString(36).slice(-5);
+      acf["hotspot-id"] = `${String(acf["hotspot-id"] || "hotspot").replace(/[^\w-]+/g, "-").slice(0, 60)}-${stamp}`;
+      const body = { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => ` id="${v}-${stamp}"`), acf };
+      let j;
+      try { j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", body); }
+      catch (e) {
+        // ファイルの欄が「番号」でなく「アドレス」を受け付ける作りのときは、アドレスで入れ直す
+        if (!Object.keys(urls).length || !/acf/i.test(String(e.message))) throw e;
+        for (const [k, v] of Object.entries(urls)) body.acf[k] = v;
+        j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", body);
+      }
+      const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
+      cache.delete(site);
+      console.log(`[space] ${site} にほかの空間からホットスポット ${j.id} を写して足しました by ${req.user}`);
+      res.json({ ok: true, id: j.id, backupId: bk?.id || null });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // ゴミ箱に入れる（WordPress のゴミ箱なので、管理画面から戻せる。完全には消さない）
   app.post("/api/space/hotspot/:id/trash", async (req, res) => {
     try {

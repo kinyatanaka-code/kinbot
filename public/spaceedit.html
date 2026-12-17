@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zj" />
+    <link rel="stylesheet" href="style.css?v=20261217zk" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -92,6 +92,12 @@
       .sm-seg small { margin-left: 6px; font-size: 10.5px; opacity: .7; }
       .sm-text { width: 100%; box-sizing: border-box; border: 1px solid #d7e0db; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical; min-height: 54px; }
       .sm-text:focus { outline: 2px solid #5DCAA5; border-color: #5DCAA5; }
+      .sm-alist { display: flex; flex-direction: column; gap: 4px; }
+      .sm-alist .it { display: flex; align-items: center; gap: 6px; border: 1px solid #e3ebe7; border-radius: 10px; padding: 6px 8px; font-size: 12.5px; }
+      .sm-alist .it .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sm-alist .it small { color: #8a9a93; font-size: 11px; white-space: nowrap; }
+      .sm-alist .it button { border: 1px solid #1d9e75; background: #fff; color: #0d5b47; font: inherit; font-size: 11.5px; font-weight: 700; border-radius: 8px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+      .sm-alist .it button:hover { background: #1d9e75; color: #fff; }
       .sm-list { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; border: 1px solid #e3ebe7; border-radius: 10px; padding: 4px; }
       .sm-list label { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
       .sm-list label:hover { background: #f1f7f4; }
@@ -236,8 +242,17 @@
                 <div class="se-menu se-ov" id="seMenu" hidden>
                   <!-- 4つのかど、どこをつかんでも大きさを変えられる。上の帯をつかむと動かせる（2026-12-17 田中さん） -->
                   <i class="sm-rz" data-c="nw"></i><i class="sm-rz" data-c="ne"></i><i class="sm-rz" data-c="sw"></i><i class="sm-rz" data-c="se"></i>
-                  <div class="sm-top" id="seMenuTop" title="つかんで動かせます"><button type="button" class="sm-tab" data-mtab="sel">選んだもの</button><button type="button" class="sm-tab" data-mtab="media">メディア</button><span class="grow"></span><button type="button" class="sm-x" id="seMenuClose" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+                  <div class="sm-top" id="seMenuTop" title="つかんで動かせます"><button type="button" class="sm-tab" data-mtab="sel">選んだもの</button><button type="button" class="sm-tab" data-mtab="media">メディア</button><button type="button" class="sm-tab" data-mtab="add">足す</button><span class="grow"></span><button type="button" class="sm-x" id="seMenuClose" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
                   <div class="sm-body" id="seMenuSel"></div>
+                  <!-- ほかの空間のホットスポットを写して足す（2026-12-17 田中さん「ネオキャリアのロボットを設置したい」） -->
+                  <div class="sm-body" id="seMenuAdd" hidden>
+                    <div class="sm-h">どの空間から写しますか</div>
+                    <div class="sm-row" style="margin-top:0"><input id="seAddSrc" list="seAddSrcList" placeholder="例：https://neo-career.aticoti.com" value="https://neo-career.aticoti.com" /><button type="button" class="se-btn" id="seAddLoad">読む</button></div>
+                    <datalist id="seAddSrcList"></datalist>
+                    <div class="sm-row"><input id="seAddFilter" placeholder="名前で絞る（例：ロボット）" /></div>
+                    <div class="sm-msg" id="seAddMsg">写したいものの「この場面に足す」を押すと、いま見ている向きの正面に置きます。ファイル（3Dモデル・画像・動画）は、この空間の WordPress に入れ直します</div>
+                    <div class="sm-alist" id="seAddList"></div>
+                  </div>
                   <div class="sm-body" id="seMenuMedia" hidden>
                     <div class="sm-drop"><button type="button" class="se-btn" id="seMediaPick">画像・動画を足す</button><span>ここにファイルを落としても足せます（20MB まで・お客様の空間の WordPress に入ります）</span><input type="file" id="seMediaFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden /></div>
                     <div class="sm-msg" id="seMediaMsg"></div>
@@ -263,7 +278,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zj"></script>
-    <script src="spaceedit.js?v=20261217zj"></script>
+    <script src="nav.js?v=20261217zk"></script>
+    <script src="spaceedit.js?v=20261217zk"></script>
   </body>
 </html>

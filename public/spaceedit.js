@@ -853,7 +853,8 @@ const mtab = () => (localStorage.getItem("seMenuTab") || "sel");
 function renderMenu() {
   const box = $("seMenu"); if (!box || box.hidden) { updMenuBadge(); return; }
   for (const b of box.querySelectorAll("[data-mtab]")) b.classList.toggle("on", b.dataset.mtab === mtab());
-  $("seMenuSel").hidden = mtab() !== "sel"; $("seMenuMedia").hidden = mtab() !== "media";
+  $("seMenuSel").hidden = mtab() !== "sel"; $("seMenuMedia").hidden = mtab() !== "media"; $("seMenuAdd").hidden = mtab() !== "add";
+  if (mtab() === "add") renderAddList();
   if (mtab() === "sel") renderMenuSel();
   updMenuBadge();
 }
@@ -1209,7 +1210,7 @@ function decorate(h, tops, add, doc = document) {
     if (url) {
       // 本番は「コンテンツ枠」（3.61×2.025 の枠の画像）の中に動画を出しているので、同じ大きさの板にする
       // 動画の板の大きさ：本番の動画の部品には大きな倍率（例 4.5×5）が付いていて、部品の中の動画は 0.64×0.36 くらい（16:9）。
-      //   前は 3.61×2.03 にしていて、倍率がかかって画面をふさいだ（2026-12-17 田中さんの画面）。足羽福祉会の更生園-外観で、枠と同じ大きさに見えるのを確かめた値
+      //   前は 3.61×2.03 にしていて、倍率がかかって画面をふさいだ（2026-12-17 田中さんの画面）。足羽福祉会の更生園-外観の枠と動画の位置・倍率から逆算した値
       const p = doc.createElement("a-plane"); p.setAttribute("data-se-helper", "video"); p.setAttribute("data-se-vid", url);
       p.setAttribute("width", "0.64"); p.setAttribute("height", "0.36"); p.setAttribute("material", "shader: flat; side: double"); p.setAttribute("src", videoThumb(url));
       tops[0].appendChild(p);
@@ -1251,3 +1252,65 @@ function modelBadge(url) {
   x.fillStyle = "#fff"; x.font = 'bold 30px "Hiragino Sans","Noto Sans JP",sans-serif'; x.textAlign = "center"; x.fillText("3Dモデル", 160, 290);
   const v = c.toDataURL("image/png"); _mb.set(url, v); return v;
 }
+
+
+// ── ほかの空間から写して足す（2026-12-17 田中さん「ネオキャリアのロボットをエディタに設置したい」）
+//   元の空間のホットスポットを（ブラウザから）読み、いま見ている向きの正面に来るよう、空間の真ん中を中心に回してから送る。
+//   ファイル（3Dモデル・画像・動画）はサーバーが元の空間から取り寄せ、この空間の WordPress に入れ直す。足したものは右上の ← で消せる（ゴミ箱へ）
+const ADD = { site: "", items: [], loading: false };
+const FILE_FIELDS = ["file-glb", "panel-img", "video_file"];
+async function loadAddSource() {
+  let src = String($("seAddSrc").value || "").trim().replace(/\/+$/, ""); if (!/^https:\/\/[a-z0-9-]+\.aticoti\.com$/i.test(src)) { $("seAddMsg").textContent = "https://〇〇.aticoti.com の形で入れてください"; return; }
+  ADD.site = src; ADD.items = []; ADD.loading = true; $("seAddMsg").textContent = "読んでいます…"; renderAddList();
+  try {
+    const [hots, pages] = await Promise.all([wpAll(src, "/wp/v2/hotspot?_fields=id,title,content,acf"), wpAll(src, "/wp/v2/pages?_fields=id,title,acf")]);
+    const sceneName = new Map(pages.filter((p) => p.acf && p.acf["scene-id"]).map((p) => [String(p.acf["scene-id"]), txtS(p.title?.rendered)]));
+    ADD.items = hots.map((h) => ({ id: h.id, title: txtS(h.title?.rendered), html: String(h.content?.rendered || ""), acf: h.acf || {}, scene: sceneName.get(String(h.acf?.["put-scene-id"] || "")) || String(h.acf?.["put-scene-id"] || "") }));
+    $("seAddMsg").textContent = `${ADD.items.length}件のホットスポットがあります。「この場面に足す」を押すと、いま見ている向きの正面に置きます`;
+  } catch (e) { $("seAddMsg").textContent = `読めませんでした：${e.message}`; }
+  ADD.loading = false; renderAddList();
+}
+function renderAddList() {
+  const dl = $("seAddSrcList"); if (dl && !dl.childElementCount) dl.innerHTML = st.sites.map((x) => `<option value="${esc(x.site)}">${esc(x.name)}</option>`).join("");
+  const q = String($("seAddFilter").value || "").trim();
+  const list = ADD.items.filter((h) => !q || (h.title + h.scene + (TYPE_JA[h.acf.type] || "")).includes(q)).slice(0, 120);
+  $("seAddList").innerHTML = ADD.loading ? "" : list.map((h) => `<div class="it"><span class="se-type">${esc(TYPE_JA[h.acf.type] || h.acf.type || "-")}</span><span class="t" title="${esc(h.title)}">${esc(h.title)}</span><small>${esc(h.scene)}</small><button type="button" data-addhot="${h.id}">この場面に足す</button></div>`).join("") || (ADD.site ? `<div class="sm-empty">見つかりません</div>` : "");
+}
+function camYawRad() { if (st.soft) return soft.yaw; const lc = lookCtl(); return lc ? lc.yawObject.rotation.y : 0; }
+async function addFromSource(hid) {
+  const h = ADD.items.find((x) => x.id === hid); if (!h || !st.scene) return;
+  if (!st.canSave) { $("seAddMsg").textContent = "国内の中継の準備ができてから足せます"; return; }
+  // 置き場所：元の部品を、空間の真ん中を中心に横に回して、いま見ている向きの正面へ（距離と高さ、部品どうしの並びはそのまま）
+  const tpl = document.createElement("template"); tpl.innerHTML = h.html;
+  const tops = [...tpl.content.querySelectorAll("*")].filter((el) => /^A-/.test(el.tagName) && !(el.parentElement && /^A-/.test(el.parentElement.tagName)));
+  if (!tops.length) { $("seAddMsg").textContent = "このホットスポットには中身（部品）がありません"; return; }
+  const v3 = (s, d) => { const a = String(s || "").trim().split(/\s+/).map(Number); return a.length >= 3 && a.every(Number.isFinite) ? a : d; };
+  const p0 = v3(tops[0].getAttribute("position"), [0, 0, -3]);
+  const delta = camYawRad() - Math.atan2(-p0[0], -p0[2]);
+  const f = (n) => Number(n.toFixed(5)).toString();
+  for (const el of tops) {
+    const p = v3(el.getAttribute("position"), [0, 0, 0]); const c = Math.cos(delta), sn = Math.sin(delta);
+    el.setAttribute("position", `${f(p[0] * c + p[2] * sn)} ${f(p[1])} ${f(-p[0] * sn + p[2] * c)}`);
+    const r = v3(el.getAttribute("rotation"), [0, 0, 0]); el.setAttribute("rotation", `${f(r[0])} ${f(r[1] + THREE.MathUtils.radToDeg(delta))} ${f(r[2])}`);
+  }
+  const acf = {}; const files = [];
+  for (const [k, v] of Object.entries(h.acf)) {
+    if (k === "put-scene-id") continue;
+    if (FILE_FIELDS.includes(k)) { const u = typeof v === "object" && v ? v.url : v; if (u && /^https:\/\//.test(String(u))) files.push({ field: k, url: String(u) }); continue; }
+    if (typeof v === "string" || typeof v === "number") acf[k] = v;
+  }
+  if (!confirm(`「${h.title}」を、この空間の「${st.scene.title}」に足しますか？\n${files.length ? "ファイル（" + files.map((x) => x.url.split("/").pop()).join("・") + "）を、この空間の WordPress に入れ直します。\n" : ""}足したあとは右上の ← で消せます。`)) return;
+  $("seAddMsg").textContent = files.length ? "ファイルを写しています…（大きいと少しかかります）" : "足しています…";
+  try {
+    const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: h.title, content: tpl.innerHTML, acf, files }) });
+    if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
+    $("seAddMsg").textContent = `「${h.title}」を足しました。お客様の空間にも出ています。矢印と輪で、位置と向きを合わせてください`;
+    const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
+    st.multi = new Set([r.id]); select(r.id);
+  } catch (e) { $("seAddMsg").textContent = `足せませんでした：${e.message}`; }
+}
+$("seAddLoad").addEventListener("click", loadAddSource);
+$("seAddSrc").addEventListener("keydown", (e) => { if (e.key === "Enter") loadAddSource(); });
+$("seAddFilter").addEventListener("input", renderAddList);
+$("seAddList").addEventListener("click", (e) => { const b = e.target.closest("[data-addhot]"); if (b) addFromSource(Number(b.dataset.addhot)); });
+const txtS = (v) => String(v || "").replace(/<[^>]+>/g, "").replace(/&#8211;/g, "–").replace(/&amp;/g, "&").replace(/&#038;/g, "&");
