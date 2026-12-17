@@ -432,7 +432,9 @@ function faceIds(ids) {
       const pw = d.cp[k].clone().applyQuaternion(d.q); const t = cpos.clone().sub(pw); if (t.lengthSq() < 1e-6) return; t.normalize();
       const tag = String(el.tagName || "").toUpperCase(); const m = new THREE.Matrix4();
       let x = new THREE.Vector3().crossVectors(up, t); if (x.lengthSq() < 1e-6) x.set(1, 0, 0); x.normalize();
-      if (tag === "A-CYLINDER") { const y = t, z = new THREE.Vector3().crossVectors(x, y).normalize(); m.makeBasis(x, y, z); }
+      // 丸いボタンは、空間のほかのボタンと同じく「横に -90 度」の向き（Y を奥へ・Z を上へ）にする。
+      //   Y をこちらへ向けると、空間がボタンの向きに合わせて出す青い文字の帯が、裏返し・逆さまになった（2026-12-17 田中さん「こうなっちゃった（笑）」）
+      if (tag === "A-CYLINDER") { const y = t.clone().negate(), z = new THREE.Vector3().crossVectors(x, y).normalize(); m.makeBasis(x, y, z); }
       else { const z = t, y = new THREE.Vector3().crossVectors(z, x).normalize(); m.makeBasis(x, y, z); }
       const qw = new THREE.Quaternion().setFromRotationMatrix(m);
       d.cq[k] = d.q.clone().invert().multiply(qw);
