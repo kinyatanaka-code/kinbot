@@ -152,6 +152,9 @@ function fixAttr(name, v, h) {
   const n = String(name).toLowerCase(); let x = String(v ?? "");
   if (n === "src" || n === "gltf-model" || n === "obj-model") x = assetRef(x, h);
   else if (/^(material|sound|geometry)$/.test(n)) x = x.replace(/(src\s*:\s*)(#[\w\-:.]+)/gi, (a, p, r) => p + assetRef(r, h));
+  // url(…) で包んだアドレス（ほかの空間から足したロボットなど）は、中のアドレスだけを中継にかける
+  //   （2026-12-17 田中さん「ロボット映らない」：包みごと中継のアドレスにしていて、読み込めていなかった）
+  const w = x.trim().match(/^url\((['"]?)(.+?)\1\)$/i); if (w) return /aticoti\.com/i.test(w[2]) ? `url(${proxied(w[2])})` : x;
   return /aticoti\.com/i.test(x) ? proxied(x) : x;
 }
 
