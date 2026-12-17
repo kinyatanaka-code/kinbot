@@ -20,6 +20,11 @@ async function api(url, opts) {
   return d;
 }
 const say = (m) => { $("seSt").textContent = m || ""; };
+// 画面の上に少しだけ出すお知らせ（すぐ消える）
+function seToast(m, bad) {
+  let el = document.getElementById("seToast"); if (!el) { el = document.createElement("div"); el.id = "seToast"; document.body.appendChild(el); }
+  el.textContent = m; el.className = bad ? "bad on" : "on"; clearTimeout(el._t); el._t = setTimeout(() => { el.className = bad ? "bad" : ""; }, 2200);
+}
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
 
 let _af = null;
@@ -523,12 +528,15 @@ $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));
 $("seUndo").addEventListener("click", undoLast);
-// 場面（シーン）の一覧をコピー：名前・シーンID・ページのアドレス（タブ区切り・1行に1場面。表に貼ると列に分かれる）
+// いま表示している場面（シーン）のシーンIDだけをコピー（2026-12-17 田中さん「表示しているシーンのシーンIDだけをコピーできるように」。前は全場面の一覧を出していた）
 $("seCopyScenes").addEventListener("click", async () => {
-  const sc = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order); if (!sc.length) return;
-  const text = sc.map((x) => [x.title, x.sceneId, x.link || ""].join("\t")).join("\n");
-  try { await navigator.clipboard.writeText(text); say(`${sc.length}件の場面をコピーしました（名前・シーンID・アドレス）`); }
-  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); say(`${sc.length}件の場面をコピーしました`); } catch { say("コピーできませんでした"); } t.remove(); }
+  const text = st.scene && st.scene.sceneId; if (!text) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; }
+  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { ok = document.execCommand("copy"); } catch {} t.remove(); }
+  // コピーしたのが目で分かるように、ボタンをチェックの印に変え、画面の上にも「コピーしました」を出す（2026-12-17 田中さん「コピーされている感ない」）
+  seToast(ok ? `コピーしました：${text}` : "コピーできませんでした。もう一度押してください", !ok);
+  if (ok) { const b = $("seCopyScenes"); const old = b.innerHTML; b.classList.add("done"); b.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; setTimeout(() => { b.innerHTML = old; b.classList.remove("done"); }, 1600); }
 });
 $("seSave").addEventListener("click", saveAll);
 const view = $("seView");
