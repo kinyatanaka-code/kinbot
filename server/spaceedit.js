@@ -319,7 +319,22 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
+      // 画像の欄は、アドレスで来る（メディアから選んだもの）。この空間の画像の欄は「番号」なので、同じファイルのメディア番号に引き直す
+      if (acf["panel-img"] && /^https?:\/\//.test(acf["panel-img"])) {
+        const fname = acf["panel-img"].split("?")[0].split("/").pop();
+        try { const ex = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(decodeURIComponent(fname).replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=30`); const m = (Array.isArray(ex) ? ex : []).find((x) => String(x.source_url || "").split("/").pop() === fname); if (m) acf.__imgId = m.id; } catch {}
+      }
+      const imgId = acf.__imgId; delete acf.__imgId;
+      if (body.acf && imgId) body.acf["panel-img"] = imgId;
       await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
+      // REST で入れた ACF が本当に入ったか読み直す。新しく作ったホットスポットは REST の ACF が保存されないので、管理画面の形で入れ直す
+      //   （2026-12-17 田中さん「保存ボタン押したのに保存されない」：ドロップで置いたパネルの画像の替えが、保存しても空間に出なかった）
+      if (body.acf) {
+        const { j: aft } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,acf`);
+        const val = (v) => (v && typeof v === "object" ? String(v.id || v.ID || v.url || "") : String(v ?? ""));
+        const miss = Object.entries(body.acf).filter(([k, v]) => k !== "type" && val(aft?.acf?.[k]) !== String(v) && !(k === "panel-img" && String(aft?.acf?.[k] || "").split("/").pop() === String(req.body.acf["panel-img"] || "").split("/").pop()));
+        if (miss.length) await adminAcfSave(site, id, Object.fromEntries([["type", cur?.acf?.type || body.acf.type], ...miss]));
+      }
       cache.delete(site);
       console.log(`[space] ${site} のホットスポット ${id} の中身を書きかえました（${Object.keys(body).join("・")}）by ${req.user}`);
       res.json({ ok: true, backupId: bk?.id || null });

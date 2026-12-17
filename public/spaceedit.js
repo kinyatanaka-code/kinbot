@@ -20,7 +20,7 @@ async function api(url, opts) {
   if (!r.ok) throw new Error(d.error || `エラー（${r.status}）`);
   return d;
 }
-const say = (m) => { $("seSt").textContent = m || ""; };
+const say = (m) => { $("seSt").textContent = m || ""; if (m && /保存|できませんでした|断られ|消し|非表示|表示に戻し|戻しました|やり直し|足し|置き/.test(m) && !/しています…|ています…/.test(m) && typeof seToast === "function") seToast(m, /できませんでした|断られ/.test(m)); };
 // 画面の上に少しだけ出すお知らせ（すぐ消える）
 function seToast(m, bad) {
   let el = document.getElementById("seToast"); if (!el) { el = document.createElement("div"); el.id = "seToast"; document.body.appendChild(el); }
