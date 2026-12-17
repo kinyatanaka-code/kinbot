@@ -372,6 +372,12 @@ function applyDirty(id) {
 }
 function baseOf(o) { if (!o.userData.s0) o.userData.s0 = o.scale.clone(); if (!o.userData.p0) { o.userData.p0 = o.position.clone(); o.userData.q0 = o.quaternion.clone(); } }
 // 直しの入れ物（位置・角度を細かく直すときは、部品ごとの位置と向きを持つ）
+// 見るだけ（直しの入れ物を作らない）。選んだものの真ん中を毎コマ出すときに使う
+function dirtyPeek(id) {
+  const w = st.wraps.get(id); const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 };
+  if (cur.cp) return cur;
+  const ch = [...w.children]; ch.forEach((c) => baseOf(c.object3D)); return { ...cur, cp: ch.map((c) => c.object3D.userData.p0.clone()), cq: ch.map((c) => c.object3D.userData.q0.clone()) };
+}
 function dirtyOf(id) {
   const w = st.wraps.get(id); const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 };
   if (!cur.cp) { const ch = [...w.children]; ch.forEach((c) => baseOf(c.object3D)); cur.cp = ch.map((c) => c.object3D.userData.p0.clone()); cur.cq = ch.map((c) => c.object3D.userData.q0.clone()); }
@@ -381,7 +387,7 @@ const selIds = () => [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])].fi
 // 選んでいるもの全体の真ん中（見えている位置）
 function selCenter(ids) {
   const c = new THREE.Vector3(); let n = 0;
-  for (const id of ids) { const d = dirtyOf(id); for (const p of d.cp) { c.add(p.clone().applyQuaternion(d.q)); n++; } }
+  for (const id of ids) { const d = dirtyPeek(id); for (const p of d.cp) { c.add(p.clone().applyQuaternion(d.q)); n++; } }
   return n ? c.multiplyScalar(1 / n) : c;
 }
 // 位置・角度・手前奥を少しずつ動かす（左下のメニューのボタン）。グループは、まとまりのまま動く
