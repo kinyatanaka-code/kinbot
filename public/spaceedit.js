@@ -1662,10 +1662,19 @@ async function clipPaste() {
   const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
   if (made.size) { st.multi = new Set(made.keys()); select([...made.keys()][0]); }
 }
+// 3D の画面を押したら、上の検索・場面の欄から「入力中」を外す（3D の画面は押しても入力の欄から離れないので、Ctrl+C が欄の文字のコピーになっていた）
+//   （2026-12-17 田中さん「Ctrl+C しても何もおきない」）
+$("seView").addEventListener("pointerdown", () => { const a = document.activeElement; if (a && a !== document.body && a.closest && !a.closest("#seMenu") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) a.blur(); }, true);
 document.addEventListener("keydown", (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.target.closest("input, textarea, select, [contenteditable]")) return;
-  const k = e.key.toLowerCase(); if (k === "c" && !String(getSelection && getSelection()).trim()) { e.preventDefault(); clipCopy(); } else if (k === "v") { e.preventDefault(); clipPaste(); }
-});
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = (e.key || "").toLowerCase(); const code = e.code || "";
+  const isC = k === "c" || code === "KeyC", isV = k === "v" || code === "KeyV"; if (!isC && !isV) return;
+  // 文字を打つ欄の中では、ふつうの文字のコピー・貼り付けのまま（場面のプルダウンやチェックは除く）
+  const t = e.target; if (t && t.closest && t.closest("textarea, [contenteditable], input:not([type=checkbox]):not([type=range]):not([type=radio])")) return;
+  // ページの文字を選んでいるときの Ctrl+C は、その文字のコピーのまま
+  if (isC && String(window.getSelection ? getSelection() : "").trim() && !selIds().length) return;
+  e.preventDefault(); if (isC) clipCopy(); else clipPaste();
+}, true);
 $("seAddLoad").addEventListener("click", loadAddSource);
 $("seAddSrc").addEventListener("keydown", (e) => { if (e.key === "Enter") loadAddSource(); });
 $("seAddFilter").addEventListener("input", renderAddList);
