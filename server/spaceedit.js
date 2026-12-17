@@ -257,8 +257,10 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const hit = IMG_CACHE.get(u.href);
       if (hit) { IMG_CACHE.delete(u.href); IMG_CACHE.set(u.href, hit); res.setHeader("content-type", hit.ct); res.setHeader("cache-control", "private, max-age=86400"); return res.send(hit.buf); }
       const r = await fetch(u.href, { signal: AbortSignal.timeout(30000) });
-      const ct = r.headers.get("content-type") || "";
-      if (!r.ok || !(/^(image|video|model)\//i.test(ct) || (/octet-stream/i.test(ct) && /\.(glb|gltf)$/i.test(u.pathname)))) return res.status(r.ok ? 415 : r.status).end();
+      // 3D モデル（.glb・.gltf）は、空間のサーバーがどんな種類名で返しても通す（足羽の空間は model/ でも octet-stream でもない名前で返し、ロボットが出なかった・2026-12-17）
+      const isModel = /\.(glb|gltf)$/i.test(u.pathname);
+      const ct = isModel ? (/\.gltf$/i.test(u.pathname) ? "model/gltf+json" : "model/gltf-binary") : (r.headers.get("content-type") || "");
+      if (!r.ok || !(/^(image|video|model)\//i.test(ct))) return res.status(r.ok ? 415 : r.status).end();
       const buf = Buffer.from(await r.arrayBuffer());
       if (buf.length <= 15 * 1024 * 1024) {
         IMG_CACHE.set(u.href, { ct, buf }); imgCacheBytes += buf.length;
