@@ -308,7 +308,7 @@ function onMove(ev) {
   const d1 = dirFromEvent(ev).ray.direction.clone();
   const dq = rotBetween(drag.d0, d1);
   // グループは、同じだけ回す（空間の真ん中を中心に、並びをくずさずに一緒に動く）
-  for (const m of drag.members) { st.dirty.set(m.id, { q: dq.clone().multiply(m.q0), s: m.s }); applyDirty(m.id); }
+  for (const m of drag.members) { st.dirty.set(m.id, { ...(st.dirty.get(m.id) || {}), q: dq.clone().multiply(m.q0), s: m.s }); applyDirty(m.id); }
 }
 function onUp() {
   if (!drag) return;
@@ -321,7 +321,49 @@ function applyDirty(id) {
   if (st.soft) soft.redraw();
   w.object3D.quaternion.copy(d ? d.q : new THREE.Quaternion());
   // 大きさは、真ん中からの距離を変えずに、それぞれの部品の大きさだけ変える（元の大きさを覚えておいて、それに倍率をかける）
-  for (const c of w.children) { const o = c.object3D; if (!o.userData.s0) o.userData.s0 = o.scale.clone(); o.scale.copy(o.userData.s0).multiplyScalar(d ? d.s : 1); }
+  // 手前・奥と角度（2026-12-17）：部品ごとの「回す前の位置（cp）と向き（cq）」を持っていれば、それを使う。なければ元のまま
+  [...w.children].forEach((c, k) => {   // 3D のときは部品の要素の並び、軽い表示のときはふつうの並び
+    const o = c.object3D; baseOf(o);
+    o.scale.copy(o.userData.s0).multiplyScalar(d ? d.s : 1);
+    o.position.copy(d && d.cp ? d.cp[k] : o.userData.p0); o.quaternion.copy(d && d.cq ? d.cq[k] : o.userData.q0);
+  });
+}
+function baseOf(o) { if (!o.userData.s0) o.userData.s0 = o.scale.clone(); if (!o.userData.p0) { o.userData.p0 = o.position.clone(); o.userData.q0 = o.quaternion.clone(); } }
+// 直しの入れ物（位置・角度を細かく直すときは、部品ごとの位置と向きを持つ）
+function dirtyOf(id) {
+  const w = st.wraps.get(id); const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 };
+  if (!cur.cp) { const ch = [...w.children]; ch.forEach((c) => baseOf(c.object3D)); cur.cp = ch.map((c) => c.object3D.userData.p0.clone()); cur.cq = ch.map((c) => c.object3D.userData.q0.clone()); }
+  st.dirty.set(id, cur); return cur;
+}
+const selIds = () => [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])].filter((id) => st.wraps.has(id));
+// 選んでいるもの全体の真ん中（見えている位置）
+function selCenter(ids) {
+  const c = new THREE.Vector3(); let n = 0;
+  for (const id of ids) { const d = dirtyOf(id); for (const p of d.cp) { c.add(p.clone().applyQuaternion(d.q)); n++; } }
+  return n ? c.multiplyScalar(1 / n) : c;
+}
+// 位置・角度・手前奥を少しずつ動かす（左下のメニューのボタン）。グループは、まとまりのまま動く
+//   move：空間の真ん中を中心に回す（左右・上下）／tilt：選んだものの真ん中を中心に向きを変える／depth：真ん中からの距離を変える
+function nudge(kind, axis, amt) {
+  const ids = selIds(); if (!ids.length) return;
+  const c = selCenter(ids); const dir = c.lengthSq() ? c.clone().normalize() : new THREE.Vector3(0, 0, -1);
+  const up = new THREE.Vector3(0, 1, 0); let side = new THREE.Vector3().crossVectors(up, dir); if (side.lengthSq() < 1e-6) side.set(1, 0, 0); side.normalize();
+  if (kind === "depth") { for (const id of ids) { const d = dirtyOf(id); d.cp = d.cp.map((p) => p.clone().multiplyScalar(amt)); applyDirty(id); } }
+  else {
+    // 軸：左右は上下の線（y）、上下は横の線、回すは見ている向き
+    const ax = axis === "yaw" ? up : axis === "pitch" ? side : dir;
+    const dq = new THREE.Quaternion().setFromAxisAngle(ax, THREE.MathUtils.degToRad(amt));
+    for (const id of ids) {
+      const d = dirtyOf(id);
+      if (kind === "move") d.q = dq.clone().multiply(d.q);
+      else {
+        const qi = d.q.clone().invert(); const dm = qi.clone().multiply(dq).multiply(d.q); const cm = c.clone().applyQuaternion(qi);
+        d.cp = d.cp.map((p) => p.clone().sub(cm).applyQuaternion(dm).add(cm)); d.cq = d.cq.map((q) => dm.clone().multiply(q));
+      }
+      applyDirty(id);
+    }
+  }
+  updSave(); updMenuBadge(); updMenuFoot(); renderList();
 }
 
 // 保存する数字：部品ごとに、回した分と大きさをかけた「位置・向き・大きさ」
@@ -474,7 +516,7 @@ async function undoLast() {
 document.addEventListener("click", async (e) => {
   const it = e.target.closest("[data-hid].se-item"); if (it) { select(Number(it.dataset.hid)); return; }
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.sc && st.sel) { const cur = st.dirty.get(st.sel) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(st.sel, { q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(b.dataset.sc))) }); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
+  if (b.dataset.sc && st.sel) { const cur = st.dirty.get(st.sel) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(st.sel, { ...cur, q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(b.dataset.sc))) }); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
   if (b.hasAttribute("data-undo") && st.sel) { st.dirty.delete(st.sel); st.fields.delete(st.sel); applyDirty(st.sel); renderList(); renderDet(); updSave(); }
   if (b.hasAttribute("data-dup") && st.sel) {
     if (st.dirty.size || st.fields.size) { say("まだ保存していない変更があります。先に「保存」するか、「直す前に戻す」をしてから使ってください"); return; }
@@ -788,6 +830,13 @@ function updMenuBadge() {
   if (b) { b.hidden = !n; b.textContent = n; }
 }
 function nameOf(id) { const h = st.data?.hotspots.find((x) => x.id === id); return h ? h.title : `#${id}`; }
+const _ic = (d) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const IC = {
+  left: _ic('<path d="M15 5l-7 7 7 7"/>'), right: _ic('<path d="M9 5l7 7-7 7"/>'), up: _ic('<path d="M5 15l7-7 7 7"/>'), down: _ic('<path d="M5 9l7 7 7-7"/>'),
+  rl: _ic('<path d="M8 7l-4 5 4 5"/><path d="M4 12h9a7 7 0 0 1 7 7"/>'), rr: _ic('<path d="M16 7l4 5-4 5"/><path d="M20 12h-9a7 7 0 0 0-7 7"/>'),
+  ru: _ic('<path d="M7 8l5-4 5 4"/><path d="M12 4v9a7 7 0 0 0 7 7"/>'), rd: _ic('<path d="M7 16l5 4 5-4"/><path d="M12 20v-9a7 7 0 0 1 7-7"/>'),
+  ccw: _ic('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4.2h4.2"/>'), cw: _ic('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/>'),
+};
 function renderMenuSel() {
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])];
   const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size;
@@ -801,13 +850,32 @@ function renderMenuSel() {
       <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
         <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
         <button type="button" class="se-btn ghost" data-msc="1.1">大きく</button></div>
+      <div class="sm-h">位置（空間の中で動かす）</div>
+      <div class="sm-pad">
+        <button type="button" data-nudge="move" data-ax="yaw" data-amt="2" title="左へ">${IC.left}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="2" title="上へ">${IC.up}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="-2" title="下へ">${IC.down}</button><button type="button" data-nudge="move" data-ax="yaw" data-amt="-2" title="右へ">${IC.right}</button>
+        <span class="sm-sep"></span><button type="button" class="wide" data-nudge="depth" data-amt="0.93" title="手前へ（近づける）">手前</button><button type="button" class="wide" data-nudge="depth" data-amt="1.075" title="奥へ（遠ざける）">奥</button>
+      </div>
+      <div class="sm-h">角度（その場で向きを変える）</div>
+      <div class="sm-pad">
+        <span class="sm-lab">左右</span><button type="button" data-nudge="tilt" data-ax="yaw" data-amt="5" title="左に向ける">${IC.rl}</button><button type="button" data-nudge="tilt" data-ax="yaw" data-amt="-5" title="右に向ける">${IC.rr}</button>
+        <span class="sm-lab">上下</span><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="5" title="上に傾ける">${IC.ru}</button><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="-5" title="下に傾ける">${IC.rd}</button>
+        <span class="sm-lab">回す</span><button type="button" data-nudge="tilt" data-ax="roll" data-amt="5" title="左に回す">${IC.ccw}</button><button type="button" data-nudge="tilt" data-ax="roll" data-amt="-5" title="右に回す">${IC.cw}</button>
+      </div>
+      <div class="sm-hint">押したままにすると続けて動きます</div>
       <div class="sm-h">グループ</div>
       ${g ? `<div class="sm-row"><span>「${esc(g.name || "グループ")}」（${g.ids.length}件）。どれかをつかむと、全部が一緒に動きます</span><button type="button" class="se-btn ghost" data-ungroup="${g.id}">グループを外す</button></div>`
         : ids.length >= 2 ? `<div class="sm-row"><input id="seGroupName" placeholder="グループの名前（なくてもよい）" /><button type="button" class="se-btn" id="seMakeGroup">グループにする</button></div>`
         : `<div class="sm-empty">Shift を押しながら、画像・動画・ボタンを選ぶと、グループにできます</div>`}
       <div class="sm-row"><button type="button" class="se-btn ghost" id="seMenuUndoSel">選んだものの直しをやめる</button></div>` : ""}
     ${sceneGroups.length ? `<div class="sm-h">この場面のグループ</div><div class="sm-groups">${sceneGroups.map((x) => `<button type="button" data-pickgroup="${x.id}">${esc(x.name || "グループ")}<small>${x.ids.length}件</small></button>`).join("")}</div>` : ""}
-    <div class="sm-foot"><span>${n ? `保存していない直し：${n}件` : "保存していない直しはありません"}</span><button type="button" class="se-btn" id="seMenuSave" ${n && st.canSave ? "" : "disabled"}>保存${n ? `（${n}件）` : ""}</button></div>`;
+    <div class="sm-foot"></div>`;
+  updMenuFoot();
+}
+// 下の保存の帯だけを書き直す（位置や角度のボタンを押している間も、件数がすぐ変わるように）
+function updMenuFoot() {
+  const f = $("seMenuSel") && $("seMenuSel").querySelector(".sm-foot"); if (!f) return;
+  const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size;
+  f.innerHTML = `<span>${n ? `保存していない直し：${n}件` : "保存していない直しはありません"}</span><button type="button" class="se-btn" id="seMenuSave" ${n && st.canSave ? "" : "disabled"}>保存${n ? `（${n}件）` : ""}</button>`;
 }
 async function renderMenuMedia(force) {
   const box = $("seMenuMediaList"); if (!st.site) { box.innerHTML = `<div class="sm-empty">上で会社（空間）を選んでください</div>`; return; }
@@ -893,7 +961,7 @@ $("seMenu").addEventListener("click", async (e) => {
   if (t.dataset.mtab) { try { localStorage.setItem("seMenuTab", t.dataset.mtab); } catch {} renderMenu(); if (t.dataset.mtab === "media") renderMenuMedia(); return; }
   if (t.id === "seMenuClose") return toggleMenu(false);
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])];
-  if (t.dataset.msc) { for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(t.dataset.msc))) }); applyDirty(id); } updSave(); renderMenu(); return; }
+  if (t.dataset.msc) { for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { ...cur, q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(t.dataset.msc))) }); applyDirty(id); } updSave(); renderMenu(); return; }
   if (t.id === "seMakeGroup") {
     try { const d = await api("/api/space/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene && st.scene.sceneId, name: ($("seGroupName").value || "").trim(), ids }) }); if (d.item) st.groups.push(d.item); renderMenu(); }
     catch (err) { alert(err.message); }
@@ -913,12 +981,19 @@ $("seMenu").addEventListener("click", async (e) => {
     updSave(); updMenuBadge(); openScene(st.scene.sceneId, { keepView: true });
   }
 });
+(() => {
+  let t1 = 0, t2 = 0;
+  const stop = () => { clearTimeout(t1); clearInterval(t2); };
+  const go = (b) => nudge(b.dataset.nudge, b.dataset.ax || "", Number(b.dataset.amt));
+  $("seMenu").addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-nudge]"); if (!b) return; e.preventDefault(); go(b); stop(); t1 = setTimeout(() => { t2 = setInterval(() => go(b), 70); }, 350); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel", "blur"]) window.addEventListener(ev, stop);
+})();
 $("seMediaFile").addEventListener("change", (e) => { uploadMedia(e.target.files); e.target.value = ""; });
 document.addEventListener("input", (e) => {
   if (e.target.id !== "seMenuRange") return;
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])]; const v = Number(e.target.value) / 100;
-  for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { q: cur.q, s: v }); applyDirty(id); }
-  $("seMenuPct").textContent = `${e.target.value}%`; updSave(); updMenuBadge();
+  for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { ...cur, q: cur.q, s: v }); applyDirty(id); }
+  $("seMenuPct").textContent = `${e.target.value}%`; updSave(); updMenuBadge(); updMenuFoot();
 });
 // メディアの欄にファイルを落としても上げられる
 for (const ev of ["dragover", "drop"]) $("seMenuMedia").addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" && e.dataTransfer.files.length) uploadMedia(e.dataTransfer.files); });
