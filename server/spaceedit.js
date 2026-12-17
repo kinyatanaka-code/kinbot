@@ -74,7 +74,12 @@ async function wpCall(dep, site, path, method = "GET", body, extra = {}) {
   const isBuf = Buffer.isBuffer(body);
   const r = await relayFetch(`${site}/wp-json${path}`, { method, headers: { cookie: s.cookie, "x-wp-nonce": s.nonce, accept: "application/json", ...(body && !isBuf ? { "content-type": "application/json" } : {}), ...extra }, body: body ? (isBuf ? body : JSON.stringify(body)) : undefined });
   let j = null; try { j = JSON.parse(r.text); } catch {}
-  if (r.status >= 400) { if (r.status === 401 || r.status === 403) sessions.delete(site); const e = new Error(`WordPress に断られました：${(j && j.message) || r.status}`); e.status = 502; throw e; }
+  if (r.status >= 400) {
+    if (r.status === 401 || r.status === 403) sessions.delete(site);
+    // 「無効なパラメータ」のときは、どの欄がなぜ断られたかも添える（WordPress が data.params / data.details に書いてくる）
+    let why = ""; try { const p = j && j.data && (j.data.details || j.data.params); if (p) why = "（" + JSON.stringify(p).replace(/https?:\/\/\S+/g, "").slice(0, 400) + "）"; } catch {}
+    const e = new Error(`WordPress に断られました：${(j && j.message) || r.status}${why}`); e.status = 502; throw e;
+  }
   return j;
 }
 async function wpGet(site, path, auth) {
