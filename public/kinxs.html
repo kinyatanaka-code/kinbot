@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261217zv" />
+    <link rel="stylesheet" href="style.css?v=20261217zw" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1926,6 +1926,10 @@
   .tbp-log{display:flex;flex-direction:column;} .tbp-l{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #EEF2F0;font-size:12.5px;flex-wrap:wrap;}
   .tbp-lw{color:#8FA39A;width:74px;flex:none;} .tbp-lf{color:#6A7A72;background:#F2F8F5;border-radius:6px;padding:2px 7px;} .tbp-lv{font-weight:700;color:#14302A;word-break:break-word;} .tbp-lv.old{color:#8FA39A;font-weight:600;text-decoration:line-through;}
   .tb-pop{z-index:800 !important;}   /* 右の窓の上にも出す */
+  /* 制作タスク：上（題・絞り込み）は止めて、タスクだけ中で送る（2026-12-17 田中さん「この画面は固定でタスクはスクロールできるように」）。高さは kinxs.js の tbFit が合わせる */
+  #vTask:not([hidden]){display:flex;flex-direction:column;min-height:0;}
+  #vTask > .tb-bar, #vTask > .tb-legend{flex:none;}
+  #vTask > #tbBody{flex:1;min-height:0;overflow:auto;padding-right:4px;padding-bottom:20px;}
 </style>
 </head>
   <body>
@@ -2041,7 +2045,7 @@
           <div id="vRec" hidden style="height:calc(100vh - 66px)"><iframe id="kxRecFrame" title="レコーディング" allow="clipboard-read; clipboard-write; autoplay; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vDocs" hidden style="height:calc(100vh - 66px)"><iframe id="kxDocsFrame" title="kincloud" allow="clipboard-read; clipboard-write; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vTask" hidden><div class="tb-bar">
-            <div class="tb-seg" id="tbGroupSeg"><button type="button" data-g="1" class="on">企業ごと</button><button type="button" data-g="0">一覧</button></div>
+            <div class="tb-seg" id="tbGroupSeg"><button type="button" data-g="0">一覧</button><button type="button" data-g="1" class="on">企業ごと</button></div>
             <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button><button type="button" data-ball="ブレインバース">ブレインバースボール</button></div>
             <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button></div>
             <select id="tbWho" class="tb-sel"><option value="">対応者すべて</option></select>
@@ -2112,8 +2116,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261217zv" defer></script>
-    <script src="kinxs.js?v=20261217zv"></script>
+    <script src="kbchat.js?v=20261217zw" defer></script>
+    <script src="kinxs.js?v=20261217zw"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

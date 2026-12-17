@@ -5002,6 +5002,7 @@ async function tbInit() {
   try { TB.group = localStorage.getItem("tbGroup") !== "0"; TB.fold = new Set(JSON.parse(localStorage.getItem("tbFold") || "[]")); } catch { TB.group = true; TB.fold = new Set(); }
   const gb = $("tbGroupSeg"); if (gb) { gb.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", (b.dataset.g === "1") === TB.group); b.addEventListener("click", () => { TB.group = b.dataset.g === "1"; try { localStorage.setItem("tbGroup", TB.group ? "1" : "0"); } catch {} gb.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); }); }); }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && TB.panel && !document.querySelector(".tb-pop")) tbPanelClose(); });
+  addEventListener("resize", tbFit); setTimeout(tbFit, 0);
   const seg = (id, key, attr) => { const box = $(id); box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { TB[key] = b.dataset[attr]; box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); tbRender(); })); };
   seg("tbBall", "ball", "ball"); seg("tbKind", "kind", "kind");
   $("tbWho").addEventListener("change", () => { TB.whoF = $("tbWho").value; tbRender(); });
@@ -5048,6 +5049,8 @@ function tbWhoEditor(btn) {
   pop.addEventListener("click", (e) => e.stopPropagation());
   draw(); document.body.appendChild(pop);
 }
+// 制作タスクの画面を窓の高さにぴったり合わせる（上は止まり、タスクだけが中で送られる）
+function tbFit() { const v = $("vTask"); if (!v || v.hidden) return; const top = v.getBoundingClientRect().top + scrollY; v.style.height = Math.max(320, innerHeight - top - 10) + "px"; }
 function tbRender() {
   const today = tbToday(); const q = TB.q;
   const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF || tbName(t.assignee) === TB.whoF) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
@@ -5100,7 +5103,7 @@ function tbRender() {
         <div class="tb-t grp">${hd}${ts.map(row).join("")}${co !== "（企業名なし）" ? `<div class="tb-addin" data-addin>${plus}タスクを足す</div>` : ""}</div></div>`;
     }).join("");
   }
-  $("tbBody").innerHTML = html;
+  $("tbBody").innerHTML = html; tbFit();
   const tOf = (el) => TB.items.find((x) => String(x.id) === el.closest("[data-id]").dataset.id);
   // 文字の欄：変えて離れたら（Enter でも）保存
   $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
