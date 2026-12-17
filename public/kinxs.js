@@ -5076,6 +5076,7 @@ function tbRender() {
       <div class="tb-bubc">${bubble(t)}</div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
+      <div class="tb-cs">${t.cs ? `<span class="tb-av">${esc(t.cs.slice(0, 1))}</span><span class="tb-ow">${esc(t.cs)}</span>` : '<span class="tb-sub">—</span>'}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
       <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
       <div style="justify-content:center;flex-direction:column;gap:2px"><span class="tb-ball ${ball === "お客さん" ? "them" : ball === "ブレインバース" ? "bv" : "us"}">${ball}</span>${ballAt ? `<span class="tb-sub" title="ボールが移った日">${ballAt}〜</span>` : ""}</div>
@@ -5085,7 +5086,7 @@ function tbRender() {
     </div>`;
   };
   const pen = `<button type="button" class="tb-pen" data-whoedit title="対応者の名前を足す・外す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>`;
-  const hd = `<div class="tb-r hd">${G ? "" : "<div>No.</div><div>企業名</div>"}<div>${G ? "タスク" : "依頼内容"}</div><div></div><div>種別</div><div>期日</div><div>対応者${pen}</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
+  const hd = `<div class="tb-r hd">${G ? "" : "<div>No.</div><div>企業名</div>"}<div>${G ? "タスク" : "依頼内容"}</div><div></div><div>種別</div><div>期日</div><div>CS担当</div><div>対応者${pen}</div><div>ステータス</div><div>ボール</div><div>依頼日</div><div>次にやること</div><div></div></div>`;
   const plus = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
   const chev = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
   let html = "";
@@ -5230,6 +5231,7 @@ function tbPanelBody() {
       <label><span>置く場所</span><select class="ed" data-f="place_spec"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>
       ${t.place_spec === "あり" ? `<label class="w"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
       <label><span>期日</span><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" /></label>
+      <div class="tbp-src"><span>CS担当</span>${esc(t.cs || "—")}</div>
       <label><span>対応者</span><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></label>
       <label><span>依頼日</span><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" /></label>
       <label class="w"><span>次にやること</span><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" /></label>
