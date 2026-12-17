@@ -566,9 +566,12 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const f = req.file;
       if (!site || !f) return res.status(400).json({ error: "空間か画像がありません" });
-      if (!/^(image\/(png|jpe?g|webp|gif)|video\/(mp4|webm|quicktime))$/i.test(f.mimetype)) return res.status(400).json({ error: "画像（png・jpg・webp・gif）か動画（mp4・webm・mov）を選んでください" });
+      // 3D（.glb・.gltf）も上げられる（ブラウザは種類名を空や octet-stream で送ってくるので、名前で見る）（2026-12-17）
+      const isModel = /\.(glb|gltf)$/i.test(String(f.originalname || ""));
+      const mime = isModel ? (/\.gltf$/i.test(f.originalname) ? "model/gltf+json" : "model/gltf-binary") : f.mimetype;
+      if (!isModel && !/^(image\/(png|jpe?g|webp|gif)|video\/(mp4|webm|quicktime))$/i.test(f.mimetype)) return res.status(400).json({ error: "画像（png・jpg・webp・gif）・動画（mp4・webm・mov）・3D（glb）を選んでください" });
       const name = String(f.originalname || "image").replace(/[^\w.\-]+/g, "_").slice(-80) || "image.png";
-      const j = await wpCall(dep, site, "/wp/v2/media", "POST", f.buffer, { "content-type": f.mimetype, "content-disposition": `attachment; filename="${name}"` });
+      const j = await wpCall(dep, site, "/wp/v2/media", "POST", f.buffer, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` });
       console.log(`[space] ${site} にメディアを上げました（${name}）by ${req.user}`);
       res.json({ ok: true, url: j.source_url || "", id: j.id || null });
     } catch (e) { res.status(500).json({ error: e.message }); }

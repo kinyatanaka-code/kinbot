@@ -1158,7 +1158,7 @@ async function saOpen() {
 function saDraw() {
   const k = SA.kind; const b = $("seAddBody"); SA.drawnFor = st.scene ? `${st.site}|${st.scene.sceneId}` : "";
   const list = SA.media.filter((m) => (k === "image" ? m.media_type === "image" : k === "video" ? saIsVideo(m) : k === "glb" ? saIsGlb(m) : k === "modal" ? m.media_type === "image" || saIsVideo(m) : false));
-  const grid = (opt) => `<div class="sa-hint">${opt ? "窓の中に出す画像・動画（なくてもよい）" : "置くファイルを選ぶ"}　<a href="#" data-saup>新しく上げる</a><input type="file" id="seAddFile" hidden accept="${k === "glb" ? ".glb,.gltf" : k === "video" ? "video/*" : k === "image" ? "image/*" : "image/*,video/*"}" /></div>
+  const grid = (opt) => `<div class="sa-hint">${opt ? "窓の中に出す画像・動画（なくてもよい）" : "置くファイルを選ぶ（ここにファイルを落としても上げられます）"}　<a href="#" data-saup>新しく上げる</a><input type="file" id="seAddFile" hidden accept="${k === "glb" ? ".glb,.gltf" : k === "video" ? "video/*" : k === "image" ? "image/*" : "image/*,video/*"}" /></div>
     <div class="sa-grid">${list.length ? list.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<div class="sa-m ${SA.pick && SA.pick.id === m.id ? "on" : ""}" data-sam="${m.id}"><div class="th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${saIsGlb(m) ? '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' : '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>'}</svg>`}</div><span title="${esc(txtS(m.title?.rendered))}">${esc(txtS(m.title?.rendered) || String(m.source_url).split("/").pop())}</span></div>`; }).join("") : `<div class="sa-hint">選べるファイルがまだありません。「新しく上げる」から入れてください</div>`}</div>`;
   const sceneOpts = st.data.scenes.filter((x) => x.sceneId !== st.scene.sceneId).sort((a, c) => a.order - c.order).map((x) => `<option value="${esc(x.sceneId)}">${esc(x.title)}</option>`).join("");
   let h = "";
@@ -1181,14 +1181,23 @@ function saDraw() {
   const ol = $("saOLoad"); if (ol) ol.addEventListener("click", async () => { $("seAddSrc").value = $("saOSite").value; SA.other = null; const p = loadAddSource(); saDraw(); await p; saDraw(); });
   b.querySelectorAll("input, select, textarea").forEach((el) => el.addEventListener("input", saCheck));
   const up = b.querySelector("[data-saup]"); if (up) up.addEventListener("click", (e) => { e.preventDefault(); $("seAddFile").click(); });
-  const fi = $("seAddFile"); if (fi) fi.addEventListener("change", async () => {
-    const f = fi.files[0]; if (!f) return; if (f.size > 20 * 1024 * 1024) { $("seAddMsg2").textContent = "20MB を超えるファイルは上げられません"; return; }
+  const fi = $("seAddFile"); if (fi) fi.addEventListener("change", () => { if (fi.files[0]) saUpload(fi.files[0]); });
+}
+// 「新しく足す」の欄にファイルを落としたら、空間のメディアに上げて、そのまま選ぶ（2026-12-17 田中さん「ここにもってきたらアップロードされるように」）
+async function saUpload(f) {
+  { if (!f) return; if (f.size > 20 * 1024 * 1024) { $("seAddMsg2").textContent = "20MB を超えるファイルは上げられません"; return; }
     $("seAddMsg2").textContent = "上げています…";
     try { const fd = new FormData(); fd.append("site", st.site); fd.append("file", f); const r = await api("/api/space/media", { method: "POST", body: fd });
       SA.loaded = ""; await saOpen(); SA.pick = SA.media.find((x) => x.id === r.id) || null; saDraw(); $("seAddMsg2").textContent = "上げました"; renderMenuMedia(true); }
     catch (e) { $("seAddMsg2").textContent = `上げられませんでした：${e.message}`; }
-  });
+  }
 }
+for (const ev of ["dragenter", "dragover"]) $("seMenuAdd").addEventListener(ev, (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; $("seAddBody").classList.add("sa-drop"); } });
+$("seMenuAdd").addEventListener("dragleave", (e) => { if (!e.currentTarget.contains(e.relatedTarget)) $("seAddBody").classList.remove("sa-drop"); });
+$("seMenuAdd").addEventListener("drop", async (e) => {
+  if (!e.dataTransfer.files.length) return; e.preventDefault(); $("seAddBody").classList.remove("sa-drop");
+  const fs = [...e.dataTransfer.files]; for (const f of fs) await saUpload(f);
+});
 function saCheck() {
   const k = SA.kind; let ok = false, why = "";
   if (k === "glb" && SA.other) { ok = true; why = ""; }
