@@ -340,6 +340,9 @@ function onDown(ev) {
   const lc = lookCtl(); if (lc) lc.pause();
 }
 function onMove(ev) {
+  // ボタンを離したのに「つかんだまま」になっていたら離す（確かめの窓が出た・画面の外で離したなどで、離したことが届かなかったとき）
+  //   （2026-12-17 田中さん「なんかクリックできなくなった」）
+  if ((drag || gdrag) && ev.type === "mousemove" && ev.buttons === 0) { onUp(); return; }
   if (gdrag) { gizmoMove(ev); return; }
   if (!drag) return;
   ev.preventDefault();
@@ -712,6 +715,7 @@ const view = $("seView");
 view.addEventListener("mousedown", onDown, true); view.addEventListener("touchstart", onDown, { capture: true, passive: false });
 window.addEventListener("mousemove", onMove); window.addEventListener("touchmove", onMove, { passive: false });
 window.addEventListener("mouseup", onUp); window.addEventListener("touchend", onUp);
+window.addEventListener("blur", () => { if (drag || gdrag) onUp(); });   // ほかの窓に移ったら、つかんでいるのを離す
 window.addEventListener("beforeunload", (e) => { if (st.dirty.size || st.fields.size) { e.preventDefault(); e.returnValue = ""; } });
 init();
 
@@ -1154,11 +1158,21 @@ function saDraw() {
   let h = "";
   if (k === "image") h = grid(false);
   else if (k === "video") h = grid(false);
-  else if (k === "glb") h = `<div class="sa-note">3D のファイルは、この空間のどの場面を開いても最初に読み込まれます。大きいファイルや動くモデルは、開くのが遅くなることがあります</div>` + grid(false);
+  else if (k === "glb") {
+    // ほかの空間で入れた 3D を、そのまま写せる（大きさ・動き・中の置き方も元のまま）（2026-12-17 田中さん「3D は他の空間で入れたものはそのままコピーできるように」）
+    const others = (ADD.items || []).filter((x) => x.acf?.type === "glb");
+    h = `<div class="sa-note">3D のファイルは、この空間のどの場面を開いても最初に読み込まれます。大きいファイルや動くモデルは、開くのが遅くなることがあります</div>
+      <div class="sa-hint"><b>ほかの空間の 3D をそのまま写す</b></div>
+      <div class="sa-row"><input id="saOSite" list="seAddSrcList" value="${esc(ADD.site || "https://neo-career.aticoti.com")}" placeholder="https://〇〇.aticoti.com" /><button type="button" class="se-btn" id="saOLoad" style="flex:none">読む</button></div>
+      <div class="sa-grid">${ADD.loading ? `<div class="sa-hint">読んでいます…</div>` : others.length ? others.map((x) => `<div class="sa-m ${SA.other === x.id ? "on" : ""}" data-sao="${x.id}"><div class="th"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></div><span title="${esc(x.title)}">${esc(x.title)}</span><span style="color:#8aa39a">${esc(x.scene || "")}</span></div>`).join("") : `<div class="sa-hint">${ADD.site ? "この空間には 3D がありません" : "「読む」を押すと、その空間の 3D が並びます"}</div>`}</div>
+      <div class="sa-hint" style="margin-top:6px"><b>この空間のファイルから新しく置く</b></div>` + grid(false);
+  }
   else if (k === "modal") h = `<label>ボタンの文字（2行にするときは改行）<textarea id="saBtn" rows="2" placeholder="例：リクルートムービー&#10;総合職"></textarea></label><label>窓の中の文（なくてもよい）<textarea id="saText" rows="3"></textarea></label><label>YouTube のアドレス（なくてもよい）<input id="saYt" placeholder="https://www.youtube.com/watch?v=…" /></label>` + grid(true);
   else h = `<div class="sa-row"><label>移る先の場面<select id="saTo"><option value="">選んでください</option>${sceneOpts}</select></label><label>着いたときの向き（度）<input id="saRot" type="number" value="0" step="15" /></label></div><label>ボタンの文字<input id="saBtn" placeholder="例：リビングへ" maxlength="40" /></label><div class="sa-hint">移動の丸は、いま見ている向きの足もとに置きます</div>`;
   b.innerHTML = h; saCheck();
-  b.querySelectorAll("[data-sam]").forEach((el) => el.addEventListener("click", () => { const m = SA.media.find((x) => x.id === Number(el.dataset.sam)); SA.pick = SA.pick && SA.pick.id === m.id && k === "modal" ? null : m; saDraw(); }));
+  b.querySelectorAll("[data-sam]").forEach((el) => el.addEventListener("click", () => { const m = SA.media.find((x) => x.id === Number(el.dataset.sam)); SA.pick = SA.pick && SA.pick.id === m.id && k === "modal" ? null : m; SA.other = null; saDraw(); }));
+  b.querySelectorAll("[data-sao]").forEach((el) => el.addEventListener("click", () => { SA.other = Number(el.dataset.sao); SA.pick = null; saDraw(); }));
+  const ol = $("saOLoad"); if (ol) ol.addEventListener("click", async () => { $("seAddSrc").value = $("saOSite").value; SA.other = null; const p = loadAddSource(); saDraw(); await p; saDraw(); });
   b.querySelectorAll("input, select, textarea").forEach((el) => el.addEventListener("input", saCheck));
   const up = b.querySelector("[data-saup]"); if (up) up.addEventListener("click", (e) => { e.preventDefault(); $("seAddFile").click(); });
   const fi = $("seAddFile"); if (fi) fi.addEventListener("change", async () => {
@@ -1171,7 +1185,8 @@ function saDraw() {
 }
 function saCheck() {
   const k = SA.kind; let ok = false, why = "";
-  if (k === "image" || k === "video" || k === "glb") { ok = !!SA.pick && (k !== "image" || SA.pick.media_type === "image") && (k !== "video" || saIsVideo(SA.pick)) && (k !== "glb" || saIsGlb(SA.pick)); why = ok ? "" : "ファイルを1つ選んでください"; }
+  if (k === "glb" && SA.other) { ok = true; why = ""; }
+  else if (k === "image" || k === "video" || k === "glb") { ok = !!SA.pick && (k !== "image" || SA.pick.media_type === "image") && (k !== "video" || saIsVideo(SA.pick)) && (k !== "glb" || saIsGlb(SA.pick)); why = ok ? "" : "ファイルを1つ選んでください"; }
   else if (k === "modal") { ok = !!($("saBtn")?.value.trim()); why = ok ? "" : "ボタンの文字を入れてください"; }
   else { ok = !!($("saTo")?.value); why = ok ? "" : "移る先の場面を選んでください"; }
   $("seAddGo").disabled = !ok || !st.canSave; if (!st.canSave) why = "国内の中継の準備ができてから足せます";
@@ -1181,6 +1196,8 @@ function saCheck() {
 $("seAddBtn").addEventListener("click", () => { try { localStorage.setItem("seMenuTab", "add"); } catch {} toggleMenu(true); });
 $("seAddKinds").addEventListener("click", (e) => { const b = e.target.closest("[data-sak]"); if (!b) return; SA.kind = b.dataset.sak; SA.pick = null; $("seAddMsg2").textContent = ""; saOpen(); });
 $("seAddGo").addEventListener("click", async () => {
+  // ほかの空間の 3D を選んでいるときは、そのまま写す（ほかの空間から写すのと同じ道）
+  if (SA.kind === "glb" && SA.other) { await addFromSource(SA.other); SA.other = null; saDraw(); return; }
   const k = SA.kind; const yaw = camYawRad();
   // いま見ている真ん中の向き（移動は足もと：少し下・2.5m 先の床）
   let p; if (k === "move") p = new THREE.Vector3(-Math.sin(yaw) * 2.5, -1.2, -Math.cos(yaw) * 2.5);

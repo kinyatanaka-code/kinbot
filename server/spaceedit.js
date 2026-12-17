@@ -403,12 +403,19 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         let m; try { const ex = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(name.replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=20`); m = (Array.isArray(ex) ? ex : []).find((x) => String(x.source_url || "").split("/").pop() === name); } catch {}
         if (!m) { const r = await fetch(u.href, { signal: AbortSignal.timeout(60000) }); if (!r.ok) continue; const buf = Buffer.from(await r.arrayBuffer()); if (buf.length > 22 * 1024 * 1024) continue;
           m = await wpCall(dep, site, "/wp/v2/media", "POST", buf, { "content-type": mime, "content-disposition": `attachment; filename="${name}"` }); }
-        if (m && m.source_url) content2 = content2.split(`"#${aid}"`).join(`"url(${m.source_url})"`);
+        if (m && m.source_url) {
+          // 3D（ent-model-名前）は、この空間でも同じ形（#ent-model-新しいファイル名）で指し、3D の欄（file-glb）にそのファイルを入れる。
+          //   空間はこの欄のファイルから「ent-model-名前」の素材を作るので、元の空間と同じ動き・見た目のまま出る（2026-12-17 田中さん「3D は他の空間で入れたものはそのままコピーできるように」）
+          if (/^ent-model-/.test(aid) && /\.(glb|gltf)$/i.test(m.source_url)) { const base = String(m.source_url).split("/").pop().replace(/\.[^.]+$/, ""); content2 = content2.split(`"#${aid}"`).join(`"#ent-model-${base}"`); acf["file-glb"] = m.id; }
+          else content2 = content2.split(`"#${aid}"`).join(`"url(${m.source_url})"`);
+        }
       }
       const content = content2;
       const stamp = Date.now().toString(36).slice(-5);
       acf["hotspot-id"] = `${String(acf["hotspot-id"] || "hotspot").replace(/[^\w-]+/g, "-").slice(0, 60)}-${stamp}`;
       if (!acf.type) return res.status(400).json({ error: "ホットスポットの種類（type）が分かりません" });
+      // 空の欄も「空」として入れる（入れずに空のままだと、空間が 3D を押せるものとして扱い、とても重くなった・2026-12-17）
+      for (const [k, v] of Object.entries({ "btn-text": "", "move-secne-id": "", "move-rotate": "0", click_link: "", "hotspot-edit": "", "panel-img": "", video_file: "", "file-glb": "", iframe_url: "" })) if (acf[k] === undefined) acf[k] = v;
       // 作るときに ACF を一緒に送ると、この空間では ACF が入らず空になった（2026-12-17 試したとき）。なので、先に本体を作ってから ACF を入れる
       const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: htmlBlock(content.replace(/\sid="([^"]*)"/g, (mm, v) => (v ? ` id="${v}-${stamp}"` : mm))) });
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
