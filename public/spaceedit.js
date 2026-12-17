@@ -157,7 +157,8 @@ function assetRef(v, h) {
   if (/_src$/.test(m[1]) && h && st.imgOver.has(h.id)) return proxied(st.imgOver.get(h.id));   // メディアから替えた画像（まだ保存していない）
   if (/_src$/.test(m[1]) && h) {
     const own = h.acf?.["hotspot-id"] ? st.assets?.[`${h.acf["hotspot-id"]}_src`] : "";
-    const pi = h.acf?.["panel-img"]; u = own || (typeof pi === "string" ? pi : (pi && pi.url) || "");
+    // 「画像」欄（いまの値）を先に見る。空間のページの素材の一覧は 30分とっておくので、替えた直後は古い画像のままのことがある（2026-12-17 田中さん「入替して保存はできたけど、なんか元に戻った」）
+    const pi = h.acf?.["panel-img"]; u = (typeof pi === "string" ? pi : (pi && pi.url) || "") || own;
   }
   if (!u) u = st.assets?.[m[1]] || "";
   // 3D の「ent-model-ファイル名」：足したばかりで空間のページの素材の一覧にまだ無いときは、そのホットスポットの 3D ファイルを直接使う

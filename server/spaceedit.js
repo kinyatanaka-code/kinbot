@@ -293,7 +293,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const next = patchContent(raw, edits);
       if (next === raw) return res.json({ ok: true, same: true, backupId: bk?.id || null });
       await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content: next });
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} のホットスポット ${id} の位置を保存しました by ${req.user}`);
       res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -337,7 +337,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const miss = Object.entries(body.acf).filter(([k, v]) => k !== "type" && val(aft?.acf?.[k]) !== String(v) && !(k === "panel-img" && String(aft?.acf?.[k] || "").split("/").pop() === String(req.body.acf["panel-img"] || "").split("/").pop()));
         if (miss.length) await adminAcfSave(site, id, Object.fromEntries([["type", cur?.acf?.type || body.acf.type], ...miss]));
       }
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} のホットスポット ${id} の中身を書きかえました（${Object.keys(body).join("・")}）by ${req.user}`);
       res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -360,7 +360,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const j = await wpCall(dep, site, `/wp/v2/hotspot`, "POST", { title: `${cur?.title?.raw || "ホットスポット"}（複製）`, status: cur?.status === "draft" ? "draft" : "publish", content });
       await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       await wpCall(dep, site, `/wp/v2/hotspot/${j.id}`, "POST", { acf });
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} にホットスポット ${j.id} を複製で足しました（元 ${id}）by ${req.user}`);
       res.json({ ok: true, id: j.id });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -413,7 +413,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: htmlBlock(content.replace(/\sid="([^"]*)"/g, (mm, v) => (v ? ` id="${v}-${stamp}"` : mm))) });
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       const put = await acfPut(site, j.id, acf, urls);
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       if (!put.ok) return res.status(502).json({ error: `ホットスポットは作りましたが、設定（ACF）が入りませんでした：${put.why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null, detail: put });
       console.log(`[space] ${site} にほかの空間からホットスポット ${j.id} を写して足しました by ${req.user}`);
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
@@ -447,7 +447,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       let put;
       if (req.body?.admin === true) { try { await adminAcfSave(site, id, acf); put = { ok: true, tries: ["管理画面から"], errs: [] }; } catch (e) { put = { ok: false, tries: ["管理画面から"], errs: [e.message], why: e.message }; } }
       else put = await acfPut(site, id, acf, req.body?.urls || {});
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
@@ -513,7 +513,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       let ok = false, why = "";
       try { await adminAcfSave(site, j.id, acf); const { j: c } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,acf`); ok = !!(c && c.acf && c.acf.type); if (!ok) why = "設定が空のままでした"; } catch (e) { why = e.message; }
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       if (!ok) return res.status(502).json({ error: `置きましたが、設定（ACF）が入りませんでした：${why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null });
       for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} の ${scene} に ${kind} のホットスポットを足しました（${j.id}）by ${req.user}`);
@@ -548,7 +548,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
       await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "DELETE", null);
-      cache.delete(site);
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} のホットスポット ${id} をゴミ箱に入れました by ${req.user}`);
       res.json({ ok: true });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
