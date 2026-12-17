@@ -5086,7 +5086,7 @@ function tbRender() {
     return `<div class="tb-r ${TB.panel && String(TB.panel.id) === String(t.id) ? "sel" : ""}" data-id="${t.id}">
       ${G ? "" : `<div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
       <div class="tb-cocell">${t.co_name ? `<span class="tb-coname" data-coedit title="押すと企業名を直せます">${esc(t.co_name)}</span>` : `<input class="ed" data-f="co_name" list="tbCos" value="" placeholder="企業名" />`}</div>`}
-      <div class="tb-ttl" data-panel>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span>${tbDetailHint(t)}</div>
+      <div class="tb-ttl" data-panel>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span><button type="button" class="tb-tedit" data-tedit title="依頼内容を直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>${tbDetailHint(t)}</div>
       <div class="tb-bubc">${bubble(t)}</div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
@@ -5126,7 +5126,17 @@ function tbRender() {
   $("tbBody").querySelectorAll("input.ed:not([type=date])").forEach((inp) => { inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); }); inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })); });
   $("tbBody").querySelectorAll("input.ed[type=date], select.ed").forEach((inp) => inp.addEventListener("change", () => tbPatch(tOf(inp), { [inp.dataset.f]: inp.value })));
   $("tbBody").querySelectorAll("[data-whoedit]").forEach((pen0) => pen0.addEventListener("click", (e) => { e.stopPropagation(); tbWhoEditor(pen0); }));
-  $("tbBody").querySelectorAll("[data-panel]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("input,select,textarea")) return; e.stopPropagation(); tbPanelOpen(tOf(el).id, el.classList.contains("tb-bub") ? "upd" : null); }));
+  // 依頼内容をその場で直す（2026-12-17 田中さん「ここの依頼内容も変更できるようにしたい」）：鉛筆を押すか、題名をダブルクリック。Enter で保存・Esc でやめる
+  const tEdit = (cell) => { const t = tOf(cell); const tx = cell.querySelector(".tb-ttx"); if (!tx || cell.querySelector("textarea")) return;
+    const ta = document.createElement("textarea"); ta.className = "tb-tinp"; ta.value = t.request || ""; ta.rows = 1; tx.replaceWith(ta); cell.querySelector(".tb-tedit")?.remove();
+    const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    let done = false; const fin = (save) => { if (done) return; done = true; if (save && ta.value.trim() !== (t.request || "")) tbPatch(t, { request: ta.value.trim() }); else tbRender(); };
+    ta.addEventListener("input", fit); ta.addEventListener("click", (e) => e.stopPropagation());
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && !e.shiftKey) { e.preventDefault(); fin(true); } if (e.key === "Escape") fin(false); });
+    ta.addEventListener("blur", () => fin(true)); };
+  $("tbBody").querySelectorAll("[data-tedit]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); tEdit(b.closest(".tb-ttl")); }));
+  $("tbBody").querySelectorAll(".tb-ttl").forEach((c) => c.addEventListener("dblclick", (e) => { e.stopPropagation(); clearTimeout(c._pt); tEdit(c); }));
+  $("tbBody").querySelectorAll("[data-panel]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("input,select,textarea")) return; e.stopPropagation(); const id0 = tOf(el).id; const bub = el.classList.contains("tb-bub"); if (bub) { tbPanelOpen(id0, "upd"); return; } clearTimeout(el._pt); el._pt = setTimeout(() => { if (!el.querySelector("textarea")) tbPanelOpen(id0, null); }, 230); }));
   $("tbBody").querySelectorAll("[data-fold]").forEach((el) => el.addEventListener("click", () => { const co = el.closest("[data-co]").dataset.co; TB.fold.has(co) ? TB.fold.delete(co) : TB.fold.add(co); try { localStorage.setItem("tbFold", JSON.stringify([...TB.fold])); } catch {} tbRender(); }));
   $("tbBody").querySelectorAll("[data-addin]").forEach((el) => el.addEventListener("click", async () => {
     const co = el.closest("[data-co]").dataset.co; const any = TB.items.find((t) => t.co_name === co);
