@@ -70,7 +70,10 @@ async function init() {
     st.sites = d.items || []; st.canSave = !!d.canSave;
     $("seSite").innerHTML = `<option value="">会社（空間）を選ぶ…（${st.sites.length}社）</option>` + st.sites.map((x) => `<option value="${esc(x.site)}">${esc(x.name)}</option>`).join("");
     $("seSiteQ").placeholder = `会社（空間）を探す…（${st.sites.length}社）`;
-    const q = new URLSearchParams(location.search).get("site"); if (q && st.sites.some((x) => x.site === q)) { $("seSite").value = q; syncPick(); openSite(q); }
+    // ページを読み直しても、見ていた会社と場面をそのまま出す（2026-12-17 田中さん）。アドレスの ?site= を先に、なければこのブラウザで最後に見たもの
+    let q = new URLSearchParams(location.search).get("site");
+    if (!q) { try { q = (JSON.parse(localStorage.getItem("seLastPlace") || "null") || {}).site || ""; } catch {} }
+    if (q && st.sites.some((x) => x.site === q)) { $("seSite").value = q; syncPick(); openSite(q); }
     if (!st.canSave) $("seSave").title = "保存は国内の中継の準備ができてからできます";
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
@@ -87,7 +90,8 @@ async function openSite(site, fresh) {
     $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
-    await openScene(sc[0].sceneId);
+    const want = placeScene(site);
+    await openScene(sc.some((x) => x.sceneId === want) ? want : sc[0].sceneId);
   } catch (e) { $("seMsg").textContent = e.message; }
 }
 // 空間の中身は、このブラウザから WordPress の公開の窓口を直接読む（2026-12-16）。
@@ -144,6 +148,19 @@ function fixAttr(name, v, h) {
   return /aticoti\.com/i.test(x) ? proxied(x) : x;
 }
 
+// ── 見ている会社と場面を覚える（アドレスの ?site=&scene= と、このブラウザ）。読み直しても同じところから始める（2026-12-17 田中さん）
+function placeScene(site) {
+  const u = new URLSearchParams(location.search);
+  if (u.get("site") === site && u.get("scene")) return u.get("scene");
+  try { const v = JSON.parse(localStorage.getItem("seLastPlace") || "null"); if (v && v.site === site) return v.scene || ""; } catch {}
+  return "";
+}
+function rememberPlace(site, scene) {
+  if (!site) return;
+  try { const u = new URL(location.href); u.searchParams.set("site", site); if (scene) u.searchParams.set("scene", scene); else u.searchParams.delete("scene"); history.replaceState(null, "", u.pathname + u.search); } catch {}
+  try { localStorage.setItem("seLastPlace", JSON.stringify({ site, scene: scene || "" })); } catch {}
+}
+
 // ── 場面を描く
 // 3D の部品（A-Frame）と 3D の画面は、ページで1つだけ作り、場面を切りかえるときは写真とホットスポットだけ入れかえる（2026-12-17 田中さん「早く読み取るようにしてほしい」）。
 //   前は場面ごとに 3D の画面を作り直していて、毎回の立ち上げ待ちがあり、作り直すたびに 3D の描画の枠（WebGL）がたまって Safari で止まる原因にもなった
@@ -194,6 +211,7 @@ async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
   const keepSel = opt.keepView ? st.sel : null;
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
+  rememberPlace(st.site, sceneId);
   $("seScene").value = sceneId;
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
   try { await loadAframe(); } catch (e) { $("seMsg").hidden = false; $("seMsg").textContent = e.message; return; }
