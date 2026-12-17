@@ -82,6 +82,13 @@ async function wpCall(dep, site, path, method = "GET", body, extra = {}) {
   }
   return j;
 }
+// ホットスポットの本文は「カスタム HTML」のブロックで包んで送る（2026-12-17 田中さん「エディタにはあらわれた、本番にあらわれない」）。
+//   そのまま送ると WordPress が <p> で包み、3D の部品が <p> の中に入って空間に出なくなった（ほかのホットスポットは <p> 無し）
+function htmlBlock(c) {
+  let t = String(c || "").trim(); if (/<!--\s*wp:html/.test(t)) return t;
+  t = t.replace(/^<p>\s*/i, "").replace(/\s*<\/p>\s*$/i, "").replace(/<br\s*\/?>\s*/gi, "\n").trim();
+  return `<!-- wp:html -->\n${t}\n<!-- /wp:html -->`;
+}
 async function wpGet(site, path, auth) {
   const r = await fetch(`${site}/wp-json${path}`, { headers: { accept: "application/json", "user-agent": UA, ...(auth ? { authorization: auth } : {}) }, signal: AbortSignal.timeout(20000) });
   const raw = await r.text(); let j = null; try { j = JSON.parse(raw); } catch {}
@@ -386,7 +393,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       acf["hotspot-id"] = `${String(acf["hotspot-id"] || "hotspot").replace(/[^\w-]+/g, "-").slice(0, 60)}-${stamp}`;
       if (!acf.type) return res.status(400).json({ error: "ホットスポットの種類（type）が分かりません" });
       // 作るときに ACF を一緒に送ると、この空間では ACF が入らず空になった（2026-12-17 試したとき）。なので、先に本体を作ってから ACF を入れる
-      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: content.replace(/\sid="([^"]*)"/g, (mm, v) => (v ? ` id="${v}-${stamp}"` : mm)) });
+      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: String(req.body?.title || "ホットスポット").slice(0, 200), status: "publish", content: htmlBlock(content.replace(/\sid="([^"]*)"/g, (mm, v) => (v ? ` id="${v}-${stamp}"` : mm))) });
       const bk = await spaceBackupAdd(site, j.id, "（作った）", "", null, req.user);
       const put = await acfPut(site, j.id, acf, urls);
       cache.delete(site);
@@ -417,7 +424,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (!acf.type) return res.status(400).json({ error: "種類（type）を入れてください" });
       const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf`);
       const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
-      const body = {}; if (typeof req.body?.content === "string" && req.body.content.trim()) body.content = req.body.content.slice(0, 20000);
+      const body = {}; if (typeof req.body?.content === "string" && req.body.content.trim()) body.content = htmlBlock(req.body.content.slice(0, 20000));
       if (Object.keys(body).length) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
       const put = await acfPut(site, id, acf, req.body?.urls || {}); cache.delete(site);
       res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });

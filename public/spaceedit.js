@@ -1369,14 +1369,14 @@ async function addFromSource(hid) {
   // 中身が元の空間の「場面の素材（#名前）」を使っていたら、そのファイルのアドレスも一緒に送る（こちらの空間には無いので、写して直接指す）
   //   （2026-12-17 田中さん「ロボットを置きたいけど、エディタの画面から現れない」：#ent-model-walk-robot がこちらに無く、出てこなかった）
   const assets = [];
-  const refs = [...new Set([...tpl.innerHTML.matchAll(/"#([\w\-:.]+)"/g)].map((m) => m[1]))].filter((id) => !(st.assets && st.assets[id]) && !/_src$/.test(id));
+  const refs = [...new Set([...tops.map((el) => el.outerHTML).join("").matchAll(/"#([\w\-:.]+)"/g)].map((m) => m[1]))].filter((id) => !(st.assets && st.assets[id]) && !/_src$/.test(id));
   if (refs.length) {
     try { const link = (ADD.links && ADD.links.get(String(h.acf["put-scene-id"] || ""))) || ADD.site; if (!ADD.assets.has(link)) ADD.assets.set(link, (await api(`/api/space/assets?site=${encodeURIComponent(ADD.site)}&url=${encodeURIComponent(link)}`)).items || {});
       const am = ADD.assets.get(link) || {}; for (const id of refs) if (am[id]) assets.push({ id, url: am[id] }); } catch {}
   }
   $("seAddMsg").textContent = files.length || assets.length ? "ファイルを写しています…（大きいと少しかかります）" : "足しています…";
   try {
-    const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: h.title, content: tpl.innerHTML, acf, files, assets }) });
+    const r = await api("/api/space/hotspot/import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene.sceneId, title: h.title, content: tops.map((el) => el.outerHTML).join("\n"), acf, files, assets }) });
     if (r.backupId) setLast("undo", new Map([[r.id, r.backupId]]));
     $("seAddMsg").textContent = `「${h.title}」を足しました。お客様の空間にも出ています。矢印と輪で、位置と向きを合わせてください`;
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
