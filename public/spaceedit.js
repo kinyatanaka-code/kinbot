@@ -530,7 +530,8 @@ $("seReload").addEventListener("click", () => openSite(st.site, true));
 $("seUndo").addEventListener("click", undoLast);
 // いま表示している場面（シーン）のシーンIDだけをコピー（2026-12-17 田中さん「表示しているシーンのシーンIDだけをコピーできるように」。前は全場面の一覧を出していた）
 $("seCopyScenes").addEventListener("click", async () => {
-  const text = st.scene && st.scene.sceneId; if (!text) return;
+  // 頭に「/」を付けてコピーする（そのままアドレスの後ろに付けて使えるように・2026-12-17 田中さん「コピーするときに/を頭にいれてほしい」）
+  const text = st.scene && st.scene.sceneId ? `/${st.scene.sceneId}` : ""; if (!text) return;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; }
   catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { ok = document.execCommand("copy"); } catch {} t.remove(); }
