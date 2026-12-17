@@ -114,7 +114,7 @@ const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<":
 
 // 空間の写真・動画の控え（古いものから捨てる。合計 150MB まで）
 const IMG_CACHE = new Map(); let imgCacheBytes = 0;
-export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, driveAccessToken, ownerEmail }) {
+export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, spaceGroupList, spaceGroupAdd, spaceGroupDel, driveAccessToken, ownerEmail }) {
   const dep = { driveAccessToken, ownerEmail };
   // 書きかえてよい人：管理者か、オーナー（田中さん）。田中さんは「管理者」ではなく「オーナー」として入っているため、両方を見る（2026-12-17）
   // Editor は kinbot のアカウントなら全員が使える（見る・直す・保存・元に戻す）（2026-12-17 田中さん「kinbotのアカウント全員、Editorは使えるようにしていいよ」）。
@@ -297,11 +297,37 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); const f = req.file;
       if (!site || !f) return res.status(400).json({ error: "空間か画像がありません" });
-      if (!/^image\/(png|jpe?g|webp|gif)$/i.test(f.mimetype)) return res.status(400).json({ error: "画像（png・jpg・webp・gif）を選んでください" });
+      if (!/^(image\/(png|jpe?g|webp|gif)|video\/(mp4|webm|quicktime))$/i.test(f.mimetype)) return res.status(400).json({ error: "画像（png・jpg・webp・gif）か動画（mp4・webm・mov）を選んでください" });
       const name = String(f.originalname || "image").replace(/[^\w.\-]+/g, "_").slice(-80) || "image.png";
       const j = await wpCall(dep, site, "/wp/v2/media", "POST", f.buffer, { "content-type": f.mimetype, "content-disposition": `attachment; filename="${name}"` });
-      console.log(`[space] ${site} に画像を上げました（${name}）by ${req.user}`);
-      res.json({ ok: true, url: j.source_url || "" });
+      console.log(`[space] ${site} にメディアを上げました（${name}）by ${req.user}`);
+      res.json({ ok: true, url: j.source_url || "", id: j.id || null });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ホットスポットのグループ（画像・動画・ボタンを一緒に動かす）。kinbot 側だけに持つ（2026-12-17 田中さん「ホットスポットをグループ化させて、一緒に移動させれるように」）
+  app.get("/api/space/groups", async (req, res) => {
+    try {
+      if (!req.user) return res.status(403).json({ error: "kinbot にログインしてください" });
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      res.json({ items: await spaceGroupList(site) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post("/api/space/groups", async (req, res) => {
+    try {
+      if (!req.user) return res.status(403).json({ error: "kinbot にログインしてください" });
+      const site = siteOrigin(req.body?.site); const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((x) => parseInt(x, 10)).filter((x) => x > 0))].slice(0, 50);
+      if (!site || ids.length < 2) return res.status(400).json({ error: "2つ以上のホットスポットを選んでください" });
+      const g = await spaceGroupAdd(site, String(req.body?.scene || "").slice(0, 120), String(req.body?.name || "").slice(0, 80), ids, req.user);
+      res.json({ ok: true, item: g });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.delete("/api/space/groups/:id", async (req, res) => {
+    try {
+      if (!req.user) return res.status(403).json({ error: "kinbot にログインしてください" });
+      const site = siteOrigin(req.query.site); const id = parseInt(req.params.id, 10);
+      if (!site || !id) return res.status(400).json({ error: "どのグループかが分かりません" });
+      res.json({ ok: await spaceGroupDel(site, id) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 

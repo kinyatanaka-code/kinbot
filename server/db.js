@@ -1364,6 +1364,9 @@ export async function initDb() {
   // 空間エディタ：ホットスポットを書きかえる前の中身を残す（元に戻すため）（2026-12-16 田中さん「空間のプレビューからコンテンツを追加したり移動させたり編集できるようにしたい」）
   await sq(`CREATE TABLE IF NOT EXISTS space_backups (id SERIAL PRIMARY KEY, site TEXT NOT NULL, post_id INT NOT NULL, title TEXT, content TEXT, acf JSONB, by_user TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
   await sq(`CREATE INDEX IF NOT EXISTS ix_space_backups ON space_backups(site, post_id, created_at DESC);`);
+  // 空間の Editor：ホットスポットのグループ（画像・動画・ボタンを一緒に動かす）。お客様の WordPress には書かず、kinbot 側だけに持つ（2026-12-17 田中さん）
+  await sq(`CREATE TABLE IF NOT EXISTS space_groups (id SERIAL PRIMARY KEY, site TEXT NOT NULL, scene_id TEXT, name TEXT, ids INT[] NOT NULL, by_user TEXT, created_at TIMESTAMPTZ DEFAULT now());`);
+  await sq(`CREATE INDEX IF NOT EXISTS ix_space_groups ON space_groups(site);`);
   await sq(`CREATE TABLE IF NOT EXISTS kc_items (id SERIAL PRIMARY KEY, account_id TEXT NOT NULL, doc_id INT NOT NULL REFERENCES doc_files(id) ON DELETE CASCADE, folder_id INT, created_by TEXT, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (account_id, doc_id));`);
   await sq(`INSERT INTO kc_items (account_id, doc_id, folder_id) SELECT kc_account, id, kc_folder FROM doc_files WHERE kc_account IS NOT NULL ON CONFLICT (account_id, doc_id) DO NOTHING;`);
 
@@ -17058,6 +17061,21 @@ export async function kcCloudLinks() {
 }
 
 // ── 空間エディタの「書きかえる前」の控え（2026-12-16）
+export async function spaceGroupList(site) {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, scene_id, name, ids, by_user, created_at FROM space_groups WHERE site = $1 ORDER BY id`, [site]);
+  return rows;
+}
+export async function spaceGroupAdd(site, sceneId, name, ids, by) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`INSERT INTO space_groups (site, scene_id, name, ids, by_user) VALUES ($1,$2,$3,$4,$5) RETURNING id, scene_id, name, ids`, [site, sceneId || null, name || null, ids, by || null]);
+  return rows[0] || null;
+}
+export async function spaceGroupDel(site, id) {
+  if (!pool) return false;
+  const r = await pool.query(`DELETE FROM space_groups WHERE site = $1 AND id = $2`, [site, id]);
+  return r.rowCount > 0;
+}
 export async function spaceBackupAdd(site, postId, title, content, acf, by) {
   if (!pool) return null;
   const { rows } = await pool.query(`INSERT INTO space_backups (site, post_id, title, content, acf, by_user) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`, [site, postId, title || "", content || "", acf ? JSON.stringify(acf) : null, by || null]);

@@ -9,7 +9,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const TYPE_JA = { panel: "パネル", modal: "モーダル", video: "動画", glb: "3D", move: "移動" };
 
-const st = { sites: [], canSave: false, site: "", data: null, scene: null, sel: null, wraps: new Map(), dirty: new Map(), fields: new Map() };
+const st = { sites: [], canSave: false, site: "", data: null, scene: null, sel: null, multi: new Set(), groups: [], imgOver: new Map(), wraps: new Map(), dirty: new Map(), fields: new Map() };
+// multi: いっしょに選んでいるホットスポット（グループ・Shift で選んだもの）／groups: この空間のグループ（kinbot 側）／imgOver: メディアから替えた画像（保存前の見た目）
 // fields: hotspotId → { title?, acf: {…}, img?: File（替える画像）, imgUrl?: 画面で見せる仮の画像 }（中身の書きかえ・まだ保存していない）
 // dirty: hotspotId → { q: THREE.Quaternion（回した分）, s: 大きさの倍率 }
 
@@ -89,8 +90,8 @@ async function openSite(site, fresh) {
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
     prepScene();
-    st.data = await loadSpace(site); st.assets = {};
-    loadAssets(site);
+    st.data = await loadSpace(site); st.assets = {}; st.multi.clear(); st.imgOver.clear();
+    loadAssets(site); loadGroups(site);
     const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
     $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
@@ -139,6 +140,7 @@ function assetRef(v, h) {
   //   中身に書いてある名前は、複製したときの元のまま（5つのボタンが全部「#img-button-1-asuwa-entrance_src」など）のことが多く、
   //   空間のページはホットスポットの ID（hotspot-id）＋「_src」の画像（＝「画像」欄）に差しかえて出しているため（2026-12-17 田中さん「ボタンの中身が違う」）
   let u = "";
+  if (/_src$/.test(m[1]) && h && st.imgOver.has(h.id)) return proxied(st.imgOver.get(h.id));   // メディアから替えた画像（まだ保存していない）
   if (/_src$/.test(m[1]) && h) {
     const own = h.acf?.["hotspot-id"] ? st.assets?.[`${h.acf["hotspot-id"]}_src`] : "";
     const pi = h.acf?.["panel-img"]; u = own || (typeof pi === "string" ? pi : (pi && pi.url) || "");
@@ -284,29 +286,34 @@ function rotBetween(d0, d1) {
 }
 let drag = null;
 // いまは見るだけ（保存のボタンをしまっているので、ホットスポットはつかめないようにする。作り直すときに false にする）
-const VIEW_ONLY = true;
+const VIEW_ONLY = false;   // 左下のメニューに保存を置いたので、つかめるように戻した（2026-12-17）
 function onDown(ev) {
   if (VIEW_ONLY) return;
   if (!st.scene || (ev.button && ev.button !== 0)) return;
   if (ev.target && ev.target.closest && ev.target.closest(".se-ov")) return;   // 3D の上に重ねた一覧やボタンを押したときは、つかまない
-  const h = hitWrap(ev); if (!h) return;
+  const h = hitWrap(ev); if (!h) { if (!ev.shiftKey && st.multi.size) { st.multi.clear(); select(null); } return; }
   ev.stopPropagation(); ev.preventDefault();
+  // Shift を押しながら押すと、選ぶものを足す・外す（グループにするときに使う）
+  if (ev.shiftKey) { if (st.sel && !st.multi.size) st.multi.add(st.sel); st.multi.has(h.id) ? st.multi.delete(h.id) : st.multi.add(h.id); select(st.multi.has(h.id) ? h.id : [...st.multi][0] || null); return; }
+  // ふつうに押したとき：いっしょに選んでいる中の1つなら、そのまま全部を動かす。グループの1つなら、グループ全部を選んで動かす
+  if (!(st.multi.size > 1 && st.multi.has(h.id))) { const g = groupOf(h.id); st.multi = new Set(g ? g.ids.filter((x) => st.wraps.has(x)) : [h.id]); }
   select(h.id);
-  const w = st.wraps.get(h.id); const cur = st.dirty.get(h.id) || { q: new THREE.Quaternion(), s: 1 };
-  drag = { id: h.id, d0: h.dir, q0: cur.q.clone(), s: cur.s, w };
+  const members = [...st.multi].filter((id) => st.wraps.has(id)).map((id) => { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; return { id, q0: cur.q.clone(), s: cur.s }; });
+  drag = { id: h.id, d0: h.dir, members };
   const lc = lookCtl(); if (lc) lc.pause();
 }
 function onMove(ev) {
   if (!drag) return;
   ev.preventDefault();
   const d1 = dirFromEvent(ev).ray.direction.clone();
-  const q = rotBetween(drag.d0, d1).multiply(drag.q0);
-  st.dirty.set(drag.id, { q, s: drag.s }); applyDirty(drag.id);
+  const dq = rotBetween(drag.d0, d1);
+  // グループは、同じだけ回す（空間の真ん中を中心に、並びをくずさずに一緒に動く）
+  for (const m of drag.members) { st.dirty.set(m.id, { q: dq.clone().multiply(m.q0), s: m.s }); applyDirty(m.id); }
 }
 function onUp() {
   if (!drag) return;
   const lc = lookCtl(); if (lc) lc.play();
-  drag = null; renderList(); renderDet(); updSave();
+  drag = null; renderList(); renderDet(); updSave(); renderMenu();
 }
 const lookCtl = () => { if (st.soft) return null; const c = $("seCam"); return c && c.components ? c.components["look-controls"] : null; };
 function applyDirty(id) {
@@ -339,8 +346,10 @@ function editsFor(id) {
 }
 
 // ── 右の一覧と中身
-function select(id) { st.sel = id; renderList(); renderDet(); if (st.soft) soft.redraw(); }
+function select(id) { st.sel = id; if (id && !st.multi.size) st.multi.add(id); if (!id) st.multi.clear(); renderList(); renderDet(); if (st.soft) soft.redraw(); markSel(); renderMenu(); }
+const groupOf = (id) => (st.groups || []).find((g) => g.ids.includes(id) && (!g.scene_id || !st.scene || g.scene_id === st.scene.sceneId));
 function renderList() {
+  try { markSel(); } catch {}
   const hs = st.scene ? hotsOf(st.scene.sceneId) : [];
   $("seListH").textContent = `ホットスポット（${hs.length}）`;
   $("seList").innerHTML = hs.length ? hs.map((h) => `<button type="button" class="se-item${st.sel === h.id ? " on" : ""}" data-hid="${h.id}"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${st.dirty.has(h.id) || st.fields.has(h.id) ? '<span class="se-dirty" title="直した（まだ保存していない）"></span>' : ""}</button>`).join("") : '<div class="se-empty">この場面にはホットスポットがありません</div>';
@@ -410,6 +419,7 @@ async function saveAll() {
       const f = st.fields.get(id);
       if (f) {
         const h = st.data.hotspots.find((x) => x.id === id); const body = { site: st.site, ...(f.title !== undefined ? { title: f.title } : {}), acf: { ...f.acf } };
+        if (f.imgPick) { body.acf["panel-img"] = f.imgPick; body.imgFrom = h.acf?.["panel-img"] || ""; body.imgTo = f.imgPick; }   // メディアから選んだ画像（もう空間の WordPress にある）
         if (f.img) {   // 画像は先に空間の WordPress に上げて、その URL に替える
           const fd = new FormData(); fd.append("site", st.site); fd.append("file", f.img);
           const up = await api("/api/space/media", { method: "POST", body: fd });
@@ -424,7 +434,7 @@ async function saveAll() {
   }
   setLast("undo", undo);
   say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは「元に戻す」で保存の前に戻せます`);
-  st.dirty.clear(); st.fields.clear(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
+  st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
 // ── 保存したあとでも「元に戻す」「やり直す」（2026-12-17 田中さん「編集して保存しても、元に戻すができるようにしたい」）
@@ -720,7 +730,7 @@ const soft = {
       if (im) { ctx.save(); ctx.clip(); const iw = im.naturalWidth, ih = im.naturalHeight; drawTri(ctx, im, a, b, d, [0, 0], [iw, 0], [0, ih]); drawTri(ctx, im, b, c, d, [iw, 0], [iw, ih], [0, ih]); ctx.restore(); }
       else { ctx.fillStyle = u.video ? "rgba(13,91,71,.75)" : u.kind === "model" ? "rgba(29,158,117,.7)" : u.color; ctx.fill(); }
       ctx.globalAlpha = 1;
-      if (it.hid === st.sel) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = "#5DCAA5"; ctx.stroke(); }
+      if (it.hid === st.sel || st.multi.has(it.hid)) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = "#5DCAA5"; ctx.stroke(); }
       else if (!im) { ctx.lineWidth = 1 * dpr; ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.stroke(); }
       if (u.video || u.kind === "model") { ctx.fillStyle = "#fff"; ctx.font = `${12 * dpr}px sans-serif`; ctx.textAlign = "center"; ctx.fillText(u.video ? "動画" : "3Dモデル", (a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + 4 * dpr); }
       ctx.restore();
@@ -746,6 +756,127 @@ async function softOpen(sceneId, opt = {}) {
   const turn = st.turn;
   try { await soft.loadPano(proxied(st.scene.image)); } catch (e) { if (turn === st.turn) $("seMsg").textContent = e.message; return; }
   if (turn !== st.turn) return;
-  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る";
+  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る・ホットスポットをつかむと動かせます（Shift で複数選ぶ）";
   soft.redraw(); renderList(); renderDet(); setTimeout(prefetchScenes, 300);
 }
+
+
+// ── 左下のメニュー（2026-12-17 田中さん「左下にメニューボタン、サイズ調整できるモーダル、メディアの格納、ホットスポットのグループ化」）
+//   窓は右下のかどで大きさを変えられる。中は「選んだもの」（大きさ・グループ・保存）と「メディア」（空間の WordPress の画像・動画）
+async function loadGroups(site) {
+  try { const d = await api(`/api/space/groups?site=${encodeURIComponent(site)}`); if (st.site === site) { st.groups = d.items || []; renderMenu(); } } catch { st.groups = []; }
+}
+// 3D の表示で、選んでいるものに枠を出す（軽い表示は描くときに枠を付けている）
+const _boxes = [];
+function markSel() {
+  if (st.soft) return;
+  const scn = document.querySelector("#seView a-scene"); if (!scn || !scn.object3D) return;
+  while (_boxes.length) { const b = _boxes.pop(); scn.object3D.remove(b); b.geometry && b.geometry.dispose(); }
+  for (const id of st.multi.size ? st.multi : st.sel ? [st.sel] : []) { const w = st.wraps.get(id); if (!w) continue; const b = new THREE.BoxHelper(w.object3D, 0x5dcaa5); b.userData.id = id; scn.object3D.add(b); _boxes.push(b); }
+}
+setInterval(() => { for (const b of _boxes) b.update(); }, 120);   // 動かしている間も枠がついてくる
+const mtab = () => (localStorage.getItem("seMenuTab") || "sel");
+function renderMenu() {
+  const box = $("seMenu"); if (!box || box.hidden) { updMenuBadge(); return; }
+  for (const b of box.querySelectorAll("[data-mtab]")) b.classList.toggle("on", b.dataset.mtab === mtab());
+  $("seMenuSel").hidden = mtab() !== "sel"; $("seMenuMedia").hidden = mtab() !== "media";
+  if (mtab() === "sel") renderMenuSel();
+  updMenuBadge();
+}
+function updMenuBadge() {
+  const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size; const b = $("seMenuBadge");
+  if (b) { b.hidden = !n; b.textContent = n; }
+}
+function nameOf(id) { const h = st.data?.hotspots.find((x) => x.id === id); return h ? h.title : `#${id}`; }
+function renderMenuSel() {
+  const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])];
+  const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size;
+  const sceneGroups = (st.groups || []).filter((g) => !g.scene_id || !st.scene || g.scene_id === st.scene.sceneId);
+  const g = ids.length ? groupOf(ids[0]) : null;
+  const sc = ids.length ? Math.round((st.dirty.get(ids[0])?.s || 1) * 100) : 100;
+  $("seMenuSel").innerHTML = `
+    <div class="sm-h">選んでいるもの</div>
+    ${ids.length ? `<div class="sm-chips">${ids.slice(0, 8).map((id) => `<span>${esc(nameOf(id))}</span>`).join("")}${ids.length > 8 ? `<span>ほか${ids.length - 8}件</span>` : ""}</div>` : `<div class="sm-empty">空間の中でホットスポットを押すと選べます。Shift を押しながら押すと、いくつも選べます</div>`}
+    ${ids.length ? `<div class="sm-h">大きさ</div>
+      <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
+        <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
+        <button type="button" class="se-btn ghost" data-msc="1.1">大きく</button></div>
+      <div class="sm-h">グループ</div>
+      ${g ? `<div class="sm-row"><span>「${esc(g.name || "グループ")}」（${g.ids.length}件）。どれかをつかむと、全部が一緒に動きます</span><button type="button" class="se-btn ghost" data-ungroup="${g.id}">グループを外す</button></div>`
+        : ids.length >= 2 ? `<div class="sm-row"><input id="seGroupName" placeholder="グループの名前（なくてもよい）" /><button type="button" class="se-btn" id="seMakeGroup">グループにする</button></div>`
+        : `<div class="sm-empty">Shift を押しながら、画像・動画・ボタンを選ぶと、グループにできます</div>`}
+      <div class="sm-row"><button type="button" class="se-btn ghost" id="seMenuUndoSel">選んだものの直しをやめる</button></div>` : ""}
+    ${sceneGroups.length ? `<div class="sm-h">この場面のグループ</div><div class="sm-groups">${sceneGroups.map((x) => `<button type="button" data-pickgroup="${x.id}">${esc(x.name || "グループ")}<small>${x.ids.length}件</small></button>`).join("")}</div>` : ""}
+    <div class="sm-foot"><span>${n ? `保存していない直し：${n}件` : "保存していない直しはありません"}</span><button type="button" class="se-btn" id="seMenuSave" ${n && st.canSave ? "" : "disabled"}>保存${n ? `（${n}件）` : ""}</button></div>`;
+}
+async function renderMenuMedia(force) {
+  const box = $("seMenuMediaList"); if (!st.site) { box.innerHTML = `<div class="sm-empty">上で会社（空間）を選んでください</div>`; return; }
+  if (!force && box.dataset.site === st.site) return;
+  box.dataset.site = st.site; box.innerHTML = `<div class="sm-empty">読んでいます…</div>`;
+  try {
+    const r = await fetch(`${st.site}/wp-json/wp/v2/media?per_page=60&_fields=id,source_url,media_type,mime_type,title,media_details`);
+    const items = r.ok ? await r.json() : [];
+    if (!items.length) { box.innerHTML = `<div class="sm-empty">まだメディアがありません。上から足してください</div>`; return; }
+    box.innerHTML = items.map((m) => {
+      const th = m.media_type === "image" ? (m.media_details?.sizes?.medium?.source_url || m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : "";
+      return `<div class="sm-media" data-url="${esc(m.source_url)}" data-kind="${esc(m.media_type)}">
+        <div class="sm-th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></svg>`}</div>
+        <div class="sm-mt">${esc((m.title && m.title.rendered) || "").replace(/&amp;/g, "&").slice(0, 40)}</div>
+        <div class="sm-ma"><button type="button" data-mcopy title="アドレスをコピー">コピー</button>${m.media_type === "image" ? `<button type="button" data-muse title="選んでいるパネルの画像にする">パネルに使う</button>` : ""}</div></div>`;
+    }).join("");
+  } catch { box.innerHTML = `<div class="sm-empty">メディアを読めませんでした</div>`; }
+}
+async function uploadMedia(files) {
+  if (!st.site) return; const list = [...files]; if (!list.length) return;
+  const msg = $("seMediaMsg");
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (f.size > 20 * 1024 * 1024) { msg.textContent = `${f.name} は 20MB を超えているので上げられません`; continue; }
+    msg.textContent = `上げています…（${i + 1}/${list.length}）${f.name}`;
+    try { const fd = new FormData(); fd.append("site", st.site); fd.append("file", f); await api("/api/space/media", { method: "POST", body: fd }); }
+    catch (e) { msg.textContent = `上げられませんでした：${e.message}`; return; }
+  }
+  msg.textContent = `${list.length}件を空間のメディアに入れました`;
+  renderMenuMedia(true);
+}
+function toggleMenu(open) {
+  const box = $("seMenu"); box.hidden = open === undefined ? !box.hidden : !open;
+  $("seMenuBtn").classList.toggle("on", !box.hidden);
+  if (!box.hidden) { renderMenu(); if (mtab() === "media") renderMenuMedia(); }
+}
+$("seMenuBtn").addEventListener("click", () => toggleMenu());
+$("seMenu").addEventListener("click", async (e) => {
+  const t = e.target.closest("button, [data-mtab]"); if (!t) return;
+  if (t.dataset.mtab) { try { localStorage.setItem("seMenuTab", t.dataset.mtab); } catch {} renderMenu(); if (t.dataset.mtab === "media") renderMenuMedia(); return; }
+  if (t.id === "seMenuClose") return toggleMenu(false);
+  const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])];
+  if (t.dataset.msc) { for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(t.dataset.msc))) }); applyDirty(id); } updSave(); renderMenu(); return; }
+  if (t.id === "seMakeGroup") {
+    try { const d = await api("/api/space/groups", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, scene: st.scene && st.scene.sceneId, name: ($("seGroupName").value || "").trim(), ids }) }); if (d.item) st.groups.push(d.item); renderMenu(); }
+    catch (err) { alert(err.message); }
+    return;
+  }
+  if (t.dataset.ungroup) { try { await api(`/api/space/groups/${t.dataset.ungroup}?site=${encodeURIComponent(st.site)}`, { method: "DELETE" }); st.groups = st.groups.filter((g) => String(g.id) !== t.dataset.ungroup); renderMenu(); } catch (err) { alert(err.message); } return; }
+  if (t.dataset.pickgroup) { const g = st.groups.find((x) => String(x.id) === t.dataset.pickgroup); if (g) { st.multi = new Set(g.ids.filter((x) => st.wraps.has(x))); select([...st.multi][0] || null); } return; }
+  if (t.id === "seMenuUndoSel") { for (const id of ids) { st.dirty.delete(id); st.fields.delete(id); st.imgOver.delete(id); applyDirty(id); } updSave(); renderMenu(); if (st.scene) openScene(st.scene.sceneId, { keepView: true }); return; }
+  if (t.id === "seMenuSave") { await saveAll(); renderMenu(); return; }
+  if (t.id === "seMediaPick") { $("seMediaFile").click(); return; }
+  if (t.hasAttribute("data-mcopy")) { const u = t.closest(".sm-media").dataset.url; try { await navigator.clipboard.writeText(u); t.textContent = "コピーしました"; setTimeout(() => (t.textContent = "コピー"), 1500); } catch {} return; }
+  if (t.hasAttribute("data-muse")) {
+    const u = t.closest(".sm-media").dataset.url; const id = st.sel; const h = id && st.data.hotspots.find((x) => x.id === id);
+    if (!h || h.acf?.type !== "panel") { $("seMediaMsg").textContent = "先に、空間の中で画像を替えたいパネルを1つ押して選んでください"; return; }
+    const f = st.fields.get(id) || { acf: {} }; f.imgPick = u; st.fields.set(id, f); st.imgOver.set(id, u);
+    $("seMediaMsg").textContent = `「${h.title}」の画像を替えました（まだ保存していません。「選んだもの」の保存で、お客様の空間に出ます）`;
+    updSave(); updMenuBadge(); openScene(st.scene.sceneId, { keepView: true });
+  }
+});
+$("seMediaFile").addEventListener("change", (e) => { uploadMedia(e.target.files); e.target.value = ""; });
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "seMenuRange") return;
+  const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])]; const v = Number(e.target.value) / 100;
+  for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { q: cur.q, s: v }); applyDirty(id); }
+  $("seMenuPct").textContent = `${e.target.value}%`; updSave(); updMenuBadge();
+});
+// メディアの欄にファイルを落としても上げられる
+for (const ev of ["dragover", "drop"]) $("seMenuMedia").addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" && e.dataTransfer.files.length) uploadMedia(e.dataTransfer.files); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.target.closest("input, textarea")) { st.multi.clear(); select(null); } });
