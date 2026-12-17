@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zd" />
+    <link rel="stylesheet" href="style.css?v=20261217ze" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -79,6 +79,12 @@
       .sm-size { display: flex; align-items: center; gap: 8px; }
       .sm-size input { flex: 1; accent-color: #1d9e75; }
       .sm-size b { width: 44px; text-align: right; font-size: 12.5px; }
+      .se-gizmo { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+      .sm-seg { display: inline-flex; border: 1px solid #cfe3d9; border-radius: 10px; overflow: hidden; }
+      .sm-seg button { border: 0; background: #fff; font: inherit; font-size: 12.5px; font-weight: 700; color: #0d5b47; padding: 7px 12px; cursor: pointer; }
+      .sm-seg button + button { border-left: 1px solid #cfe3d9; }
+      .sm-seg button.on { background: #0d5b47; color: #fff; }
+      .sm-seg small { margin-left: 6px; font-size: 10.5px; opacity: .7; }
       .sm-pad { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .sm-pad button { min-width: 36px; height: 34px; border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; color: #0d5b47; display: inline-grid; place-items: center; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700; touch-action: none; user-select: none; }
       .sm-pad button.wide { padding: 0 12px; }
@@ -206,6 +212,7 @@
             <div class="se-body">
               <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
               <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
+                <canvas class="se-gizmo" id="seGizmo"></canvas>
                 <!-- 左下のメニュー（2026-12-17 田中さん）：押すと、大きさを変えられる窓が出る。「選んだもの」（大きさ・グループ・保存）と「メディア」 -->
                 <button type="button" class="se-menu-btn se-ov" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
                 <div class="se-menu se-ov" id="seMenu" hidden>
@@ -238,7 +245,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zd"></script>
-    <script src="spaceedit.js?v=20261217zd"></script>
+    <script src="nav.js?v=20261217ze"></script>
+    <script src="spaceedit.js?v=20261217ze"></script>
   </body>
 </html>

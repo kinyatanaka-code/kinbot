@@ -291,6 +291,7 @@ function onDown(ev) {
   if (VIEW_ONLY) return;
   if (!st.scene || (ev.button && ev.button !== 0)) return;
   if (ev.target && ev.target.closest && ev.target.closest(".se-ov")) return;   // 3D の上に重ねた一覧やボタンを押したときは、つかまない
+  if (gizmoDown(ev)) { ev.stopPropagation(); ev.preventDefault(); const lc = lookCtl(); if (lc) lc.pause(); return; }   // 矢印・輪をつかんだ
   const h = hitWrap(ev); if (!h) { if (!ev.shiftKey && st.multi.size) { st.multi.clear(); select(null); } return; }
   ev.stopPropagation(); ev.preventDefault();
   // Shift を押しながら押すと、選ぶものを足す・外す（グループにするときに使う）
@@ -303,6 +304,7 @@ function onDown(ev) {
   const lc = lookCtl(); if (lc) lc.pause();
 }
 function onMove(ev) {
+  if (gdrag) { gizmoMove(ev); return; }
   if (!drag) return;
   ev.preventDefault();
   const d1 = dirFromEvent(ev).ray.direction.clone();
@@ -311,6 +313,7 @@ function onMove(ev) {
   for (const m of drag.members) { st.dirty.set(m.id, { ...(st.dirty.get(m.id) || {}), q: dq.clone().multiply(m.q0), s: m.s }); applyDirty(m.id); }
 }
 function onUp() {
+  if (gdrag) { gdrag = null; const lc = lookCtl(); if (lc) lc.play(); afterEdit(); renderMenu(); return; }
   if (!drag) return;
   const lc = lookCtl(); if (lc) lc.play();
   drag = null; renderList(); renderDet(); updSave(); renderMenu();
@@ -353,17 +356,25 @@ function nudge(kind, axis, amt) {
     // 軸：左右は上下の線（y）、上下は横の線、回すは見ている向き
     const ax = axis === "yaw" ? up : axis === "pitch" ? side : dir;
     const dq = new THREE.Quaternion().setFromAxisAngle(ax, THREE.MathUtils.degToRad(amt));
-    for (const id of ids) {
-      const d = dirtyOf(id);
-      if (kind === "move") d.q = dq.clone().multiply(d.q);
-      else {
-        const qi = d.q.clone().invert(); const dm = qi.clone().multiply(dq).multiply(d.q); const cm = c.clone().applyQuaternion(qi);
-        d.cp = d.cp.map((p) => p.clone().sub(cm).applyQuaternion(dm).add(cm)); d.cq = d.cq.map((q) => dm.clone().multiply(q));
-      }
-      applyDirty(id);
-    }
+    if (kind === "move") { for (const id of ids) { const d = dirtyOf(id); d.q = dq.clone().multiply(d.q); applyDirty(id); } }
+    else tiltIds(ids, ax, amt, c);
   }
-  updSave(); updMenuBadge(); updMenuFoot(); renderList();
+  afterEdit();
+}
+function afterEdit() { updSave(); updMenuBadge(); updMenuFoot(); renderList(); }
+// 選んだものを、見えている空間の軸（axis）のまわりに deg 度回す。中心 c（見えている位置）を軸が通る
+function tiltIds(ids, axis, deg, c) {
+  const dq = new THREE.Quaternion().setFromAxisAngle(axis, THREE.MathUtils.degToRad(deg));
+  for (const id of ids) {
+    const d = dirtyOf(id);
+    const qi = d.q.clone().invert(); const dm = qi.clone().multiply(dq).multiply(d.q); const cm = c.clone().applyQuaternion(qi);
+    d.cp = d.cp.map((p) => p.clone().sub(cm).applyQuaternion(dm).add(cm)); d.cq = d.cq.map((q) => dm.clone().multiply(q));
+    applyDirty(id);
+  }
+}
+// 選んだものを、見えている空間でまっすぐ dw だけずらす
+function moveIds(ids, dw) {
+  for (const id of ids) { const d = dirtyOf(id); const dp = dw.clone().applyQuaternion(d.q.clone().invert()); d.cp = d.cp.map((p) => p.clone().add(dp)); applyDirty(id); }
 }
 
 // 保存する数字：部品ごとに、回した分と大きさをかけた「位置・向き・大きさ」
@@ -850,6 +861,8 @@ function renderMenuSel() {
       <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
         <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
         <button type="button" class="se-btn ghost" data-msc="1.1">大きく</button></div>
+      <div class="sm-h">3D の画面で</div>
+      <div class="sm-seg"><button type="button" data-gmode="move" class="${gmode() === "move" ? "on" : ""}">矢印で動かす<small>W</small></button><button type="button" data-gmode="rotate" class="${gmode() === "rotate" ? "on" : ""}">輪で回す<small>E</small></button></div>
       <div class="sm-h">位置（空間の中で動かす）</div>
       <div class="sm-pad">
         <button type="button" data-nudge="move" data-ax="yaw" data-amt="2" title="左へ">${IC.left}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="2" title="上へ">${IC.up}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="-2" title="下へ">${IC.down}</button><button type="button" data-nudge="move" data-ax="yaw" data-amt="-2" title="右へ">${IC.right}</button>
@@ -960,6 +973,7 @@ $("seMenu").addEventListener("click", async (e) => {
   const t = e.target.closest("button, [data-mtab]"); if (!t) return;
   if (t.dataset.mtab) { try { localStorage.setItem("seMenuTab", t.dataset.mtab); } catch {} renderMenu(); if (t.dataset.mtab === "media") renderMenuMedia(); return; }
   if (t.id === "seMenuClose") return toggleMenu(false);
+  if (t.dataset.gmode) { setGMode(t.dataset.gmode); return; }
   const ids = [...(st.multi.size ? st.multi : st.sel ? [st.sel] : [])];
   if (t.dataset.msc) { for (const id of ids) { const cur = st.dirty.get(id) || { q: new THREE.Quaternion(), s: 1 }; st.dirty.set(id, { ...cur, q: cur.q, s: Math.max(0.2, Math.min(5, cur.s * Number(t.dataset.msc))) }); applyDirty(id); } updSave(); renderMenu(); return; }
   if (t.id === "seMakeGroup") {
@@ -998,3 +1012,107 @@ document.addEventListener("input", (e) => {
 // メディアの欄にファイルを落としても上げられる
 for (const ev of ["dragover", "drop"]) $("seMenuMedia").addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" && e.dataTransfer.files.length) uploadMedia(e.dataTransfer.files); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.target.closest("input, textarea")) { st.multi.clear(); select(null); } });
+
+
+// ── 3D の画面の中の「矢印」と「輪」（2026-12-17 田中さん：A-Frame の編集画面のように、3D の画面からも動かす・回す）
+//   選んでいるものの真ん中に、赤（左右＝X）・緑（上下＝Y）・青（前後＝Z）の矢印、または同じ色の輪を出す。
+//   描くのは 3D の上に重ねた透明な絵（3D の表示でも軽い表示でも同じ）。どれをつかんだかも、画面の上の距離で決める
+let gdrag = null;
+// 3D の部品（A-Frame）はあとから読むので、軸は使うときに作る
+let _gax = null;
+const GAX_ = () => _gax || (_gax = [
+  { k: "x", v: new THREE.Vector3(1, 0, 0), col: "#e5484d" },
+  { k: "y", v: new THREE.Vector3(0, 1, 0), col: "#2fbf5b" },
+  { k: "z", v: new THREE.Vector3(0, 0, 1), col: "#3e7bfa" },
+]);
+const gmode = () => localStorage.getItem("seGMode") || "move";
+function gCam() {
+  if (!window.THREE) return null;
+  if (st.soft) { soft.cam.updateMatrixWorld(); return soft.cam; }
+  const scn = document.querySelector("#seView a-scene"); return scn && scn.camera ? scn.camera : null;
+}
+// 見えている位置 → 重ねた絵の上の位置（px）。後ろにあれば null
+function gProj(v, cam, R) {
+  const vv = v.clone().applyMatrix4(cam.matrixWorldInverse); if (vv.z > -0.05) return null;
+  const p = v.clone().project(cam); return [(p.x + 1) / 2 * R.width, (1 - p.y) / 2 * R.height];
+}
+function gGeom() {
+  const ids = selIds(); const cam = gCam(); if (!ids.length || !cam || !st.scene) return null;
+  const R = $("seView").getBoundingClientRect(); const c = selCenter(ids);
+  const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const L = Math.max(0.15, c.distanceTo(camPos) * 0.16);   // 画面の上でだいたい同じ大きさに見える長さ
+  const c2 = gProj(c, cam, R); if (!c2) return null;
+  const mode = gmode();
+  const parts = GAX_().map((a) => {
+    if (mode === "move") { const t = gProj(c.clone().addScaledVector(a.v, L), cam, R); return t ? { ...a, kind: "arrow", pts: [c2, t] } : null; }
+    const u = Math.abs(a.v.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0); const w = new THREE.Vector3().crossVectors(a.v, u).normalize(); const u2 = new THREE.Vector3().crossVectors(w, a.v).normalize();
+    const pts = []; for (let i = 0; i <= 64; i++) { const t = i / 64 * Math.PI * 2; const p = gProj(c.clone().addScaledVector(u2, Math.cos(t) * L * 0.9).addScaledVector(w, Math.sin(t) * L * 0.9), cam, R); if (p) pts.push(p); }
+    return pts.length > 8 ? { ...a, kind: "ring", pts } : null;
+  }).filter(Boolean);
+  return { ids, cam, R, c, c2, L, camPos, parts };
+}
+function gDraw() {
+  const cv = $("seGizmo"); if (!cv) return;
+  const R = $("seView").getBoundingClientRect(); const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (cv.width !== Math.round(R.width * dpr) || cv.height !== Math.round(R.height * dpr)) { cv.width = Math.round(R.width * dpr); cv.height = Math.round(R.height * dpr); }
+  const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, R.width, R.height);
+  if (VIEW_ONLY) return;
+  const g = gGeom(); if (!g) return;
+  const hot = gdrag ? gdrag.k : (gHover || "");
+  for (const p of g.parts) {
+    const on = p.k === hot; x.strokeStyle = p.col; x.fillStyle = p.col; x.lineCap = "round";
+    if (p.kind === "arrow") {
+      const [a, b] = p.pts; const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1; const ux = dx / len, uy = dy / len;
+      x.lineWidth = on ? 5 : 3; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0] - ux * 10, b[1] - uy * 10); x.stroke();
+      const s = on ? 9 : 7; x.beginPath(); x.moveTo(b[0] + ux * 4, b[1] + uy * 4); x.lineTo(b[0] - ux * 12 - uy * s, b[1] - uy * 12 + ux * s); x.lineTo(b[0] - ux * 12 + uy * s, b[1] - uy * 12 - ux * s); x.closePath(); x.fill();
+    } else {
+      x.lineWidth = on ? 4.5 : 2.5; x.beginPath(); p.pts.forEach((q, i) => (i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]))); x.stroke();
+    }
+  }
+  x.fillStyle = "#fff"; x.strokeStyle = "rgba(0,0,0,.35)"; x.lineWidth = 1.5; x.beginPath(); x.arc(g.c2[0], g.c2[1], 4.5, 0, Math.PI * 2); x.fill(); x.stroke();
+}
+let gHover = "";
+// 点 q と線分 a-b の、画面の上の近さ
+const segDist = (q, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); };
+function gPick(ev) {
+  const g = gGeom(); if (!g) return null; const p0 = ev.touches ? ev.touches[0] : ev; const q = [p0.clientX - g.R.left, p0.clientY - g.R.top];
+  let best = null, bd = ev.touches ? 18 : 10;
+  for (const p of g.parts) {
+    let d = Infinity;
+    if (p.kind === "arrow") d = segDist(q, p.pts[0], p.pts[1]);
+    else for (let i = 1; i < p.pts.length; i++) d = Math.min(d, segDist(q, p.pts[i - 1], p.pts[i]));
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best ? { g, p: best, q } : null;
+}
+function gizmoDown(ev) {
+  if (VIEW_ONLY) return false;
+  const hit = gPick(ev); if (!hit) return false;
+  const { g, p, q } = hit;
+  if (p.kind === "arrow") { const [a, b] = p.pts; const sx = b[0] - a[0], sy = b[1] - a[1]; gdrag = { k: p.k, kind: "arrow", ids: g.ids, axis: p.v.clone(), q0: q, s2: [sx, sy], L: g.L, done: 0 }; }
+  else { const toCam = g.camPos.clone().sub(g.c); gdrag = { k: p.k, kind: "ring", ids: g.ids, axis: p.v.clone(), c: g.c.clone(), c2: g.c2, a0: Math.atan2(q[1] - g.c2[1], q[0] - g.c2[0]), sign: p.v.dot(toCam) > 0 ? -1 : 1 }; }
+  return true;
+}
+function gizmoMove(ev) {
+  if (ev.cancelable) ev.preventDefault();
+  const p0 = ev.touches ? ev.touches[0] : ev; const R = $("seView").getBoundingClientRect(); const q = [p0.clientX - R.left, p0.clientY - R.top];
+  if (gdrag.kind === "arrow") {
+    // 矢印の向きに、マウスが進んだ分だけ動かす（画面の上の矢印の長さ ＝ 空間の中の L）
+    const [sx, sy] = gdrag.s2; const len2 = sx * sx + sy * sy || 1;
+    const t = ((q[0] - gdrag.q0[0]) * sx + (q[1] - gdrag.q0[1]) * sy) / len2 * gdrag.L;
+    moveIds(gdrag.ids, gdrag.axis.clone().multiplyScalar(t - gdrag.done)); gdrag.done = t;
+  } else {
+    const a = Math.atan2(q[1] - gdrag.c2[1], q[0] - gdrag.c2[0]); let da = a - gdrag.a0; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+    gdrag.a0 = a; tiltIds(gdrag.ids, gdrag.axis, THREE.MathUtils.radToDeg(da) * gdrag.sign, gdrag.c);
+  }
+  updMenuBadge(); updMenuFoot();
+}
+// 矢印・輪に乗ったら太くする（どれをつかめるか分かるように）
+$("seView").addEventListener("mousemove", (ev) => { if (gdrag || drag) return; const h = !VIEW_ONLY && st.sel ? gPick(ev) : null; const k = h ? h.p.k : ""; if (k !== gHover) gHover = k; $("seView").style.cursor = k ? "pointer" : ""; });
+(function gLoop() { try { gDraw(); } catch {} requestAnimationFrame(gLoop); })();
+// W：矢印（動かす）、E：輪（回す）。A-Frame の編集画面と同じキー
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input, textarea, select")) return;
+  if (e.key === "w" || e.key === "W") setGMode("move"); else if (e.key === "e" || e.key === "E") setGMode("rotate");
+});
+function setGMode(m) { try { localStorage.setItem("seGMode", m); } catch {} renderMenu(); }
