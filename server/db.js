@@ -13116,9 +13116,9 @@ export async function kxTaskKeyExists(owner, key) {
   return (await pool.query(`SELECT 1 FROM kinxs_tasks WHERE owner = $1 AND key = $2 LIMIT 1`, [String(owner).toLowerCase(), key])).rowCount > 0;
 }
 // 直近に要約ができた商談（議事録）
-export async function listRecentSummarizedMeetings(hours = 2) {
+export async function listRecentSummarizedMeetings(hours = 2, limit = 60) {
   if (!pool) return [];
-  try { return (await pool.query(`SELECT bot_id, title, owner, summary, created_at FROM meetings WHERE summary IS NOT NULL AND updated_at > now() - ($1 || ' hours')::interval ORDER BY updated_at DESC LIMIT 60`, [String(hours)])).rows; }
+  try { return (await pool.query(`SELECT bot_id, title, owner, summary, created_at FROM meetings WHERE summary IS NOT NULL AND updated_at > now() - ($1 || ' hours')::interval ORDER BY updated_at DESC LIMIT $2`, [String(hours), Math.max(1, Math.min(2000, Number(limit) || 60))])).rows; }
   catch { return []; }
 }
 
@@ -13131,9 +13131,9 @@ export async function kxMwAdd(m) {
     [m.id, m.url, m.space || "", m.owner || null, m.subject || "", m.body || "", JSON.stringify(m.emails || []), m.from || "", m.accountId || null, m.accountName || "", m.sentBy || ""]).catch(() => ({ rowCount: 0 }));
   return r.rowCount > 0;
 }
-export async function kxMwRecent(hours = 2) {
+export async function kxMwRecent(hours = 2, limit = 300) {
   if (!pool) return []; await ensureKxMw();
-  return (await pool.query(`SELECT * FROM kinxs_mw_mails WHERE at > now() - ($1 || ' hours')::interval AND account_id IS NOT NULL ORDER BY at DESC LIMIT 300`, [String(hours)])).rows;
+  return (await pool.query(`SELECT * FROM kinxs_mw_mails WHERE at > now() - ($1 || ' hours')::interval AND account_id IS NOT NULL ORDER BY at DESC LIMIT $2`, [String(hours), Math.max(1, Math.min(3000, Number(limit) || 300))])).rows;
 }
 
 // メールワイズの読み取り状況（設定の「拡張機能」で確かめる）（2026-11-11）
