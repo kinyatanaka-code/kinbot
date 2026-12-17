@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zh" />
+    <link rel="stylesheet" href="style.css?v=20261217zi" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -122,6 +122,9 @@
       .sm-groups small { margin-left: 6px; color: #8a9a93; font-weight: 600; }
       #seMenuSel:not([hidden]) { display: flex; flex-direction: column; }
       #seMenuSel > * { flex: none; }   /* 縦に並べるとき、一覧などがつぶれないように */
+      /* ホットスポットの一覧は、窓の残りいっぱいまで伸ばして中で送る（2026-12-17 田中さん「ここもモーダルいっぱいにスクロールできるように」）。
+         選んで下に操作が並ぶときは、一覧は少し縮み（最低 170px）、窓ごと送る */
+      #seMenuSel > .sm-list { flex: 1 1 170px; min-height: 170px; max-height: none; }
       #seMenuSel > .sm-seg { align-self: flex-start; }
       .sm-foot { position: sticky; bottom: -12px; margin: auto -12px -12px; margin-top: auto; padding: 10px 12px; background: #f4f8f6; border-top: 1px solid #e3ebe7; display: flex; align-items: center; gap: 8px; }
       .sm-foot span { flex: 1; font-size: 12px; color: #5b746a; }
@@ -284,8 +287,8 @@
                 </div>
                 <div class="se-tools se-ov">
                   <!-- ブラウザと同じ形のボタン（2026-12-17 田中さん）：← 直したのを戻す・→ やり直す・回転 読み直す、その右に全画面 -->
-                  <button type="button" class="se-ic" id="seBack" title="元に戻す（直前に保存したものを、保存の前の形に）" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
-                  <button type="button" class="se-ic" id="seFwd" title="やり直す（元に戻したものを、もう一度保存した形に）" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seBack" title="ひとつ前に戻す（まだ保存していない直しの中で。お客様の空間には触りません）Ctrl+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seFwd" title="やり直す（戻した直しを、もう一度）Ctrl+Shift+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
                   <button type="button" class="se-ic" id="seReload" title="読み直す" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg></button>
                   <button type="button" class="se-ic" id="seFull" title="全画面で見る"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg></button>
                   <button type="button" class="se-ic" id="sePanelBtn" title="ホットスポットの一覧をたたむ・出す"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M14.5 4v16"/></svg></button>
@@ -301,7 +304,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zh"></script>
-    <script src="spaceedit.js?v=20261217zh"></script>
+    <script src="nav.js?v=20261217zi"></script>
+    <script src="spaceedit.js?v=20261217zi"></script>
   </body>
 </html>

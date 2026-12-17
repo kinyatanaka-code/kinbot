@@ -146,6 +146,9 @@ function assetRef(v, h) {
     const pi = h.acf?.["panel-img"]; u = own || (typeof pi === "string" ? pi : (pi && pi.url) || "");
   }
   if (!u) u = st.assets?.[m[1]] || "";
+  // 3D の「ent-model-ファイル名」：足したばかりで空間のページの素材の一覧にまだ無いときは、そのホットスポットの 3D ファイルを直接使う
+  //   （2026-12-17 田中さん「やっぱりロボットは表示されない」：＋で足した stop-robot が、エディタの素材の一覧に無くて出なかった）
+  if (!u && /^ent-model-/.test(m[1]) && h) { const g = h.acf?.["file-glb"]; u = typeof g === "string" ? g : (g && g.url) || ""; }
   return u ? proxied(u) : v;
 }
 function fixAttr(name, v, h) {
@@ -221,6 +224,7 @@ async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
   const keepSel = opt.keepView ? st.sel : null;
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
+  try { if (HIST && HIST.scene !== sceneId) histReset(); } catch {}   // 場面を変えたら、戻る・進むの控えをここから始める
   rememberPlace(st.site, sceneId);
   $("seScene").value = sceneId;
   renderList(); renderDet();   // 右の一覧は、3D の表示を待たずに出す
@@ -475,6 +479,7 @@ async function loadBackups(id) {
 }
 
 function updSave() {
+  if (typeof histTouch === "function") histTouch();
   const ids = new Set([...st.dirty.keys(), ...st.fields.keys()]); const n = ids.size; const b = $("seSave");
   b.textContent = n ? `保存（${n}件）` : "保存"; b.disabled = !n || !st.canSave;
   if (n && !st.canSave) say("保存は国内の中継の準備ができてからできます（いまは直して確かめるだけ）");
@@ -505,7 +510,7 @@ async function saveAll() {
   }
   setLast("undo", undo);
   say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは「元に戻す」で保存の前に戻せます`);
-  st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
+  st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); histReset(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
 // ── 保存したあとでも「元に戻す」「やり直す」（2026-12-17 田中さん「編集して保存しても、元に戻すができるようにしたい」）
@@ -524,7 +529,7 @@ function showLast() {
   const L = st.last; b.hidden = !(L && L.items && L.items.length && st.canSave);
   // 上の ← → ボタン：← は「元に戻す」ができるとき、→ は「やり直す」ができるとき押せる
   const can = !!(L && L.items && L.items.length && st.canSave);
-  $("seBack").disabled = !(can && L.kind === "undo"); $("seFwd").disabled = !(can && L.kind === "redo");
+  // 上の ← → は、エディタの中の直しの「戻る・進む」に変えた（下の HIST）。保存したものを戻すのは「元に戻す（n件）」のボタンだけ
   if (!b.hidden) { b.textContent = L.kind === "undo" ? `元に戻す（${L.items.length}件）` : `やり直す（${L.items.length}件）`; b.title = L.kind === "undo" ? `${new Date(L.at).toLocaleString("ja-JP")} に保存したものを、保存の前の形に戻します` : "元に戻す前の形（保存した形）に、もう一度します"; }
 }
 async function undoLast() {
@@ -615,8 +620,47 @@ $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
 $("seReload").addEventListener("click", () => openSite(st.site, true));
 $("seUndo").addEventListener("click", undoLast);
-$("seBack").addEventListener("click", () => { if (st.last && st.last.kind === "undo") undoLast(); });
-$("seFwd").addEventListener("click", () => { if (st.last && st.last.kind === "redo") undoLast(); });
+// ── 上の ← → ：エディタの中での「戻る・進む」（2026-12-17 田中さん「ここの矢印は kinbot 内での戻るボタンにしよう。まちがえて触って動かしちゃうとかあるから」）
+//   保存していない直し（位置・向き・大きさ・画像・文字）を、ひとつずつ前に戻す・進める。お客様の空間（WordPress）には触らない。
+//   直すたびに、少し落ち着いたところ（0.35秒）で形を控える。保存したら・場面を変えたら、控えはそこから始め直す
+var HIST = { stack: [], idx: -1, scene: "", t: 0 };
+function histTake() {
+  const d = new Map(); for (const [id, v] of st.dirty) d.set(id, { q: v.q ? v.q.clone() : new THREE.Quaternion(), s: v.s ?? 1, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
+  const f = new Map(); for (const [id, v] of st.fields) f.set(id, { ...v, acf: { ...(v.acf || {}) } });
+  return { scene: st.scene ? st.scene.sceneId : "", dirty: d, fields: f, imgOver: new Map(st.imgOver) };
+}
+function histKey(sn) {
+  const r = (n) => Math.round(n * 1e4);
+  return JSON.stringify([[...sn.dirty].map(([id, v]) => [id, [v.q.x, v.q.y, v.q.z, v.q.w, v.s].map(r), (v.cp || []).map((p) => [p.x, p.y, p.z].map(r)), (v.cq || []).map((q) => [q.x, q.y, q.z, q.w].map(r))]), [...sn.fields].map(([id, v]) => [id, v.acf, v.imgPick || "", v.title || "", v.imgUrl || ""]), [...sn.imgOver]]);
+}
+function histReset() { const sn = histTake(); HIST.stack = [sn]; HIST.idx = 0; HIST.scene = sn.scene; histBtns(); }
+function histCommit() {
+  const sn = histTake(); if (sn.scene !== HIST.scene || HIST.idx < 0) { HIST.stack = []; HIST.idx = -1; HIST.scene = sn.scene; }
+  if (HIST.idx >= 0 && histKey(HIST.stack[HIST.idx]) === histKey(sn)) { histBtns(); return; }
+  HIST.stack = HIST.stack.slice(0, HIST.idx + 1); HIST.stack.push(sn); if (HIST.stack.length > 80) HIST.stack.shift(); HIST.idx = HIST.stack.length - 1; histBtns();
+}
+function histTouch() { if (!HIST || HIST.busy) return; clearTimeout(HIST.t); HIST.t = setTimeout(histCommit, 350); }
+function histBtns() { $("seBack").disabled = !(HIST.idx > 0); $("seFwd").disabled = !(HIST.idx >= 0 && HIST.idx < HIST.stack.length - 1); }
+function histGo(step) {
+  clearTimeout(HIST.t); histCommit();   // 動かしている途中の形も、先に控えてから戻る
+  const to = HIST.idx + step; if (to < 0 || to >= HIST.stack.length) return;
+  const sn = HIST.stack[to]; HIST.idx = to; HIST.busy = true;
+  const before = new Set([...st.dirty.keys()]); const imgBefore = histKey({ dirty: new Map(), fields: st.fields, imgOver: st.imgOver });
+  st.dirty = new Map(); for (const [id, v] of sn.dirty) st.dirty.set(id, { q: v.q.clone(), s: v.s, cp: v.cp ? v.cp.map((p) => p.clone()) : undefined, cq: v.cq ? v.cq.map((q) => q.clone()) : undefined });
+  st.fields = new Map(); for (const [id, v] of sn.fields) st.fields.set(id, { ...v, acf: { ...(v.acf || {}) } });
+  st.imgOver = new Map(sn.imgOver);
+  for (const id of new Set([...before, ...st.dirty.keys()])) applyDirty(id);
+  // 画像・ボタンの文字が変わったときは、描き直す（位置の直しはそのまま残る）
+  if (imgBefore !== histKey({ dirty: new Map(), fields: st.fields, imgOver: st.imgOver }) && st.scene) openScene(st.scene.sceneId, { keepView: true });
+  updSave(); updMenuBadge(); updMenuFoot(); renderList(); renderMenu(); HIST.busy = false; histBtns();
+  say(step < 0 ? "ひとつ前に戻しました（まだ保存していません）" : "やり直しました（まだ保存していません）");
+}
+$("seBack").addEventListener("click", () => histGo(-1));
+$("seFwd").addEventListener("click", () => histGo(1));
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.target.closest("input, textarea, [contenteditable]")) return;
+  e.preventDefault(); histGo(e.shiftKey ? 1 : -1);
+});
 // いま表示している場面（シーン）のシーンIDだけをコピー（2026-12-17 田中さん「表示しているシーンのシーンIDだけをコピーできるように」。前は全場面の一覧を出していた）
 $("seCopyScenes").addEventListener("click", async () => {
   // 頭に「/」を付けてコピーする（そのままアドレスの後ろに付けて使えるように・2026-12-17 田中さん「コピーするときに/を頭にいれてほしい」）

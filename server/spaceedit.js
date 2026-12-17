@@ -498,6 +498,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       try { await adminAcfSave(site, j.id, acf); const { j: c } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,acf`); ok = !!(c && c.acf && c.acf.type); if (!ok) why = "設定が空のままでした"; } catch (e) { why = e.message; }
       cache.delete(site);
       if (!ok) return res.status(502).json({ error: `置きましたが、設定（ACF）が入りませんでした：${why}（右上の ← で消せます）`, id: j.id, backupId: bk?.id || null });
+      for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
       console.log(`[space] ${site} の ${scene} に ${kind} のホットスポットを足しました（${j.id}）by ${req.user}`);
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
