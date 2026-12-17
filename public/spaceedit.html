@@ -11,7 +11,7 @@
     </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261217zw" />
+    <link rel="stylesheet" href="style.css?v=20261217zx" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -250,8 +250,8 @@
               <div class="se-pick"><input id="seSiteQ" type="search" placeholder="会社（空間）を探す…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="seSiteDd" /><div id="seSiteDd" class="se-dd" role="listbox" hidden></div></div>
               <select id="seSite" hidden><option value="">会社（空間）を選ぶ…</option></select>
               <select id="seScene" disabled><option value="">場面</option></select>
-              <!-- 表示しているシーンのシーンIDをコピー（2026-12-17 田中さん） -->
-              <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンのシーンIDをコピー" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="3"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg></button>
+              <!-- 表示しているシーンを、本番の空間で別のタブに開く（2026-12-17 田中さん。前はシーンIDのコピー） -->
+              <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンを本番の空間で開く（別のタブ）" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8.5 8.5"/><path d="M17.5 13.5v4a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5V9A2.5 2.5 0 0 1 7 6.5h4"/></svg></button>
               <span class="se-copied" id="seCopied" aria-live="polite"></span>
               <!-- 保存は左上（2026-12-17 田中さん）。直したものがあると件数が出て押せる -->
               <button class="se-btn" id="seSave" type="button" disabled>保存</button>
@@ -314,7 +314,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261217zw"></script>
-    <script src="spaceedit.js?v=20261217zw"></script>
+    <script src="nav.js?v=20261217zx"></script>
+    <script src="spaceedit.js?v=20261217zx"></script>
   </body>
 </html>

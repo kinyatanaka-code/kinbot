@@ -730,17 +730,13 @@ document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "z" || e.target.closest("input, textarea, [contenteditable]")) return;
   e.preventDefault(); histGo(e.shiftKey ? 1 : -1);
 });
-// いま表示している場面（シーン）のシーンIDだけをコピー（2026-12-17 田中さん「表示しているシーンのシーンIDだけをコピーできるように」。前は全場面の一覧を出していた）
-$("seCopyScenes").addEventListener("click", async () => {
-  // 頭に「/」を付けてコピーする（そのままアドレスの後ろに付けて使えるように・2026-12-17 田中さん「コピーするときに/を頭にいれてほしい」）
-  const text = st.scene && st.scene.sceneId ? `/${st.scene.sceneId}` : ""; if (!text) return;
-  let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; }
-  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); try { ok = document.execCommand("copy"); } catch {} t.remove(); }
-  // コピーしたのが目で分かるように、ボタンをチェックの印に変え、画面の上にも「コピーしました」を出す（2026-12-17 田中さん「コピーされている感ない」）
-  const cp = $("seCopied"); { const b = $("seCopyScenes").getBoundingClientRect(), r = cp.parentElement.getBoundingClientRect(); cp.style.setProperty("--cpx", `${b.right - r.left + 6}px`); } cp.textContent = ok ? `コピーしました：${text}` : "コピーできませんでした。もう一度押してください";
-  cp.className = ok ? "se-copied on" : "se-copied bad on"; clearTimeout(cp._t); cp._t = setTimeout(() => { cp.className = ok ? "se-copied" : "se-copied bad"; }, 2200);
-  if (ok) { const b = $("seCopyScenes"); const old = b.innerHTML; b.classList.add("done"); b.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; setTimeout(() => { b.innerHTML = old; b.classList.remove("done"); }, 1600); }
+// いま表示している場面（シーン）を、本番の空間で別のタブに開く（2026-12-17 田中さん「idのコピーではなくそのシーンのIDを含めたURLを別タブで開かれる感じにしたい」。前はシーンIDを「/ID」でコピーしていた）
+$("seCopyScenes").addEventListener("click", () => {
+  if (!st.site || !st.scene || !st.scene.sceneId) return;
+  const url = `${String(st.site).replace(/\/+$/, "")}/${encodeURIComponent(st.scene.sceneId)}`;
+  // 編集中の画面はそのまま残したいので、新しいタブで開く（noopener で、開いた先からこの画面をさわれないようにする）
+  const w = window.open(url, "_blank", "noopener");
+  if (!w) { const cp = $("seCopied"); { const b = $("seCopyScenes").getBoundingClientRect(), r = cp.parentElement.getBoundingClientRect(); cp.style.setProperty("--cpx", `${b.right - r.left + 6}px`); } cp.textContent = "タブを開けませんでした。ブラウザのポップアップを許可してください"; cp.className = "se-copied bad on"; clearTimeout(cp._t); cp._t = setTimeout(() => { cp.className = "se-copied bad"; }, 3000); }
 });
 $("seSave").addEventListener("click", saveAll);
 const view = $("seView");
