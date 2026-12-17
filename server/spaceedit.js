@@ -129,6 +129,28 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   canKinxs = async (req) => !!req.user;
   const wpGetE = async (site, path) => ({ j: await wpCall(dep, site, path) });
   const cache = new Map();   // 空間の中身を 1分だけ覚える（場面を切りかえるたびに読み直さない）
+  // 管理画面の編集ページを開いて、そのフォームの合言葉（隠し欄）と ACF の欄のキーを使い、「更新」を押したのと同じ形で ACF を入れる
+  //   （2026-12-17：REST で新しく作ったホットスポットは、REST の acf を受け付けても保存されず空のままだった。管理画面から作ったものは REST でも直せる）
+  async function adminAcfSave(site, id, acfByName) {
+    const ss = await wpSession(dep, site);
+    const r = await relayFetch(`${site}/wp-admin/post.php?post=${id}&action=edit`, { headers: { cookie: ss.cookie } });
+    const html = r.text || ""; if (r.status !== 200 || !/_acf_nonce/.test(html)) throw new Error(`管理画面の編集ページを開けませんでした（${r.status}）`);
+    const dec = (v) => String(v || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    const keyOf = new Map([...html.matchAll(/class="acf-field[^"]*"[^>]*data-name="([^"]+)"[^>]*data-type="[^"]+"[^>]*data-key="([^"]+)"/g)].map((m) => [m[1], m[2]]));
+    const form = new URLSearchParams();
+    for (const m of html.matchAll(/<input\b[^>]*>/g)) {
+      const tag = m[0]; if (!/type=["']hidden["']/i.test(tag)) continue;
+      const name = (tag.match(/\sname=["']([^"']+)["']/) || [])[1]; if (!name || /^acf\[/.test(name) || form.has(name)) continue;
+      form.set(name, dec((tag.match(/\svalue=["']([^"']*)["']/) || [])[1]));
+    }
+    if (!form.get("_wpnonce") || !form.get("_acf_nonce")) throw new Error("管理画面の合言葉が見つかりませんでした");
+    form.set("action", "editpost"); form.set("post_ID", String(id)); form.set("_acf_changed", "1");
+    let n = 0; for (const [name, v] of Object.entries(acfByName)) { const k = keyOf.get(name); if (k) { form.set(`acf[${k}]`, String(v ?? "")); n++; } }
+    if (!n) throw new Error("ACF の欄が見つかりませんでした");
+    const p = await relayFetch(`${site}/wp-admin/post.php`, { method: "POST", headers: { cookie: ss.cookie, "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
+    if (p.status >= 400) throw new Error(`管理画面に断られました（${p.status}）`);
+    return true;
+  }
   // ACF を入れて、本当に入ったかを読み直して確かめる。まとめて断られたら、ファイルはアドレスで・種類を先に・あとは1つずつ（2026-12-17）
   async function acfPut(site, id, acf, urls = {}) {
     const tries = []; const errs = [];
@@ -140,7 +162,10 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     // 種類と名前だけ先に入れて、残りは1つずつ（断られた欄は飛ばす）
     const base = { type: acf.type, "hotspot-id": acf["hotspot-id"], "put-scene-id": acf["put-scene-id"] };
     try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: base }); tries.push("種類だけ"); } catch (e) { errs.push(`種類だけ：${e.message}`); }
-    got = await check(); if (!got) return { ok: false, tries, errs, why: errs.slice(-1)[0] || "WordPress は受け付けましたが、設定が空のままでした" };
+    got = await check();
+    // REST では受け付けたのに空のまま（新しく作ったものは、この空間の ACF が名前で入れられない）→ 管理画面の「更新」と同じ形で入れる
+    if (!got) { try { await adminAcfSave(site, id, { ...acf, ...Object.fromEntries(Object.entries(urls).filter(([k]) => typeof acf[k] !== "number")) }); tries.push("管理画面から"); } catch (e) { errs.push(`管理画面から：${e.message}`); } got = await check(); if (got) return { ok: true, tries, errs }; }
+    if (!got) return { ok: false, tries, errs, why: errs.slice(-1)[0] || "WordPress は受け付けましたが、設定が空のままでした" };
     const skipped = [];
     for (const [k, v] of Object.entries(acf)) { if (k in base) continue; try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] && typeof v === "number" ? v : v } }); } catch (e) { if (urls[k]) { try { await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { acf: { type: acf.type, [k]: urls[k] } }); continue; } catch {} } skipped.push(k); errs.push(`${k}：${e.message}`); } }
     return { ok: true, tries, errs, skipped };
