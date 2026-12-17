@@ -426,7 +426,11 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
       const body = {}; if (typeof req.body?.content === "string" && req.body.content.trim()) body.content = htmlBlock(req.body.content.slice(0, 20000));
       if (Object.keys(body).length) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", body);
-      const put = await acfPut(site, id, acf, req.body?.urls || {}); cache.delete(site);
+      // admin: true のときは、管理画面の「更新」と同じ形で入れる（REST では空の欄（""）が入らず、空のままの欄があると空間の作りが変わることがあるため）
+      let put;
+      if (req.body?.admin === true) { try { await adminAcfSave(site, id, acf); put = { ok: true, tries: ["管理画面から"], errs: [] }; } catch (e) { put = { ok: false, tries: ["管理画面から"], errs: [e.message], why: e.message }; } }
+      else put = await acfPut(site, id, acf, req.body?.urls || {});
+      cache.delete(site);
       res.status(put.ok ? 200 : 502).json({ ...put, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
