@@ -336,7 +336,8 @@ export async function stashFromHtml(url, html, { corp = "", src = "", facts = nu
 //   新しい卒年の募集人数（下の数）→ 新しい年の採用実績（0名は使わない）の順。若干名は募集人数が空で入っているので使わない
 export function hiresFromIntent({ faces = null, faces2 = null, hired = null } = {}) {
   const all = { ...(faces2 && typeof faces2 === "object" ? faces2 : {}), ...(faces && typeof faces === "object" ? faces : {}) };
-  const keys = Object.keys(all).filter((k) => /^\d\d卒$/.test(k)).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
+  //   本番のインテントの卒年面の鍵は「27」の形（mcintent_media.js gradKeyOf）。「27卒」の形も受ける（2026-12-18 出す前の確かめで、「27卒」だけを見ていて募集人数を1件も拾えないと分かった）
+  const keys = Object.keys(all).filter((k) => /^\d\d(卒)?$/.test(k)).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
   for (const k of keys) {
     const m = all[k] && all[k].募集人数;
     const n = m && Number(m.下限);

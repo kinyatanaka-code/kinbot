@@ -128,6 +128,9 @@ const T = "<html><body>";
   //   募集人数が無ければ、新しい年の採用実績（0名は使わない）
   assert.deepEqual(hiresFromIntent({ hired: [{ 年: 2024, 人数: 3 }, { 年: 2025, 人数: 0 }, { 年: 2023, 人数: 9 }] }).n, 3);
   assert.equal(hiresFromIntent({ faces: { "27卒": { 募集人数: null } } }), null);   // 若干名は募集人数が空で入る
+  //   本番のインテントの鍵は「27」の形（mcintent_media.js gradKeyOf）。evidence の卒年面と state.faces の両方
+  assert.deepEqual(hiresFromIntent({ faces: { "27": { 卒年: "27", 募集人数: { 下限: 12, 上限: 15, 表記: "12〜15名" } } } }), { n: 12, year: "2027年卒", kind: "新卒・募集人数", text: "12〜15名" });
+  assert.equal(hiresFromIntent({ faces2: { "27": { 募集人数: { 下限: 4, 表記: "4名" } }, "28": { 募集人数: { 下限: 6, 表記: "6名" } } } }).n, 6);
   //   控えの1行：掲載調べのページ（数）→ インテント の順・足りない値がそろったときだけ done
   const row = { need_hires: true, need_emp: true, pn: 12, pyear: "2028年卒", pkind: "新卒・募集人数", purl: "https://job.mynavi.jp/28/pc/search/corp1/outline.html", pemp: null,
     iface: { "27卒": { 募集人数: { 下限: 3 } } }, iemp: null };

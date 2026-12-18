@@ -320,6 +320,11 @@ export async function buildMediaQueue(now = new Date(), prio = null) {
   await ensureIntent();
   if (!prio) prio = await priorityCkeys();
   const done = new Map((await P().query(`SELECT ckey, checked_at, fail_count FROM mc_intent_media`)).rows.map((r) => [r.ckey, r]));
+  //   従業員数・採用人数がまだ分からず、マイナビの企業ページを読む順番待ちの会社（server/mcsize.js の mc_size）。2026-12-18 オーナー「お金を使わず採用人数を100%に」：
+  //   マイナビは robots の2分に1回をこの列・従業員数の調べ・掲載調べで分け合う。同じ順位の中ではこの会社たちを先に読み、
+  //   読んだ募集人数・採用実績・従業員数を夜の調べが使い回す（mcsize.js reuseDrain）。読む数は増えない（1晩の上限はそのまま）
+  const need = new Set(await P().query(`SELECT ckey FROM mc_size WHERE mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)`)
+    .then((x) => x.rows.map((r) => r.ckey)).catch(() => []));
   const rs = (await P().query(`SELECT m.ckey, max(m.company) AS name, max(m.data->>'url') AS url, max(m.data->>'industry') AS industry, max(COALESCE(c.hot,0)) AS hot
     FROM mc_mynavi m JOIN mc_call_leads c ON c.seg->>'ckey' = m.ckey JOIN mc_call_lists l ON l.id = c.list_id
     WHERE m.data->>'status' = 'listed' AND m.data->>'url' ~ '^https?://job\.mynavi\.jp/' AND NOT l.closed AND NOT COALESCE(l.stock,false) AND NOT c.done AND c.dup_of IS NULL
@@ -329,9 +334,9 @@ export async function buildMediaQueue(now = new Date(), prio = null) {
     if (!parseMediaUrl(r.url)) continue;   // 企業ページの形でない URL（検索結果・特集など）は読まない
     const s = done.get(r.ckey) || null;
     if (s && !isDue({ checked_at: s.checked_at, fail_count: s.fail_count }, now)) continue;   // 月1回・続けて読めなければ間をのばす（採用ページと同じ決まり）
-    out.push({ ckey: r.ckey, name: r.name || "", mediaUrl: r.url, industry: r.industry || "", hot: Number(r.hot) || 0, prio: prio.get(r.ckey) || 0, order: s && s.checked_at ? new Date(s.checked_at).toISOString() : "" });
+    out.push({ ckey: r.ckey, name: r.name || "", mediaUrl: r.url, industry: r.industry || "", hot: Number(r.hot) || 0, prio: prio.get(r.ckey) || 0, need: need.has(r.ckey) ? 1 : 0, order: s && s.checked_at ? new Date(s.checked_at).toISOString() : "" });
   }
-  out.sort(byPrio);
+  out.sort((a, b) => b.prio - a.prio || b.need - a.need || byPrio(a, b));
   return out;
 }
 
