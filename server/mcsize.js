@@ -821,7 +821,8 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
     await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '180s'");
     //   従業員数は ICP と同じ読み方（元の行の列 → 企業調査）。採用人数は切り口の採用人数と同じ（聞いた数 → SF → 推定）
     rows = (await cl.query(`SELECT (${EMP_SRC}) AS e, ${hiresSrc(HIRE_EST)} AS h, ((${WHO}) IS NOT NULL) AS asg,
-        EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey') AS tried
+        EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey') AS tried,
+        (SELECT jsonb_agg(DISTINCT x->>'id') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' THEN c.newgrad->'media' ELSE '[]'::jsonb END) x) AS ng
       FROM mc_call_leads c
       WHERE ${[...BASE, callableSql()].join(" AND ")}`, [ids])).rows;
     await cl.query("COMMIT");
@@ -833,8 +834,16 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
   const hNum = (v) => { if (v == null || v === "") return null; if (hLo[v] != null) return hLo[v]; const m = nk(v).match(/(\d+)/); return m ? Number(m[1]) : null; };
   const t = { n: 0, emp: 0, hires: 0, both: 0, tried: 0, icpIn: 0, icpOut: 0, icpUnk: 0, empOut: 0, hiresOut: 0 };
   const a = { n: 0, emp: 0, hires: 0, icpIn: 0, icpOut: 0, icpUnk: 0 };
+  //   採用人数が分からない会社が、どの新卒媒体に載っているか（2026-12-18 オーナー「当たりのよい媒体の掲載調べを、当たり率を測ってから増やす」）。
+  //   none＝マイナビ以外の媒体が1つも無い（検索なしの媒体の道では読めない会社）・mynaviOnly＝そのうちマイナビには載っている
+  const ngLeft = { n: 0, none: 0, mynaviOnly: 0, by: {} };
   for (const r of rows) {
     const en = r.e ? eNum(r.e) : null, hn = hNum(r.h);
+    if (hn == null) {
+      const ids = Array.isArray(r.ng) ? r.ng.filter(Boolean) : [];
+      ngLeft.n++; if (!ids.some((x) => x !== "job-mynavi")) { ngLeft.none++; if (ids.length) ngLeft.mynaviOnly++; }
+      for (const x of ids) ngLeft.by[x] = (ngLeft.by[x] || 0) + 1;
+    }
     const eOk = en == null ? (empSmall99(r.e) === true ? false : null) : en >= emp;
     const hOk = hn == null ? null : hn >= hires;
     const out = eOk === false || hOk === false, inn = eOk === true && hOk === true;
@@ -854,8 +863,14 @@ export async function sizeStats({ fresh = false, emp = 100, hires = 6 } = {}) {
   //   ほかの処理が読んだページの控え（mc_hires_page）：控えた数・採用人数のある数・マイナビの分
   await ensurePage();
   const page = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE n IS NOT NULL)::int AS hires, count(*) FILTER (WHERE corp IS NOT NULL)::int AS mynavi FROM mc_hires_page`)).rows[0];
+  //   検索なしの道の媒体ごとの当たり率：読みに行った媒体（tried の「新卒媒体（host）」）と、そこで数が分かった会社（src が同じ host で始まる）
+  const freeBy = (await P().query(`SELECT h AS host, count(*)::int AS tried, count(*) FILTER (WHERE f.n IS NOT NULL AND f.src LIKE h || '%')::int AS hit,
+      count(*) FILTER (WHERE f.n IS NULL AND f.few IS NOT NULL)::int AS few
+    FROM mc_hires_free f, jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.tried) = 'array' THEN f.tried ELSE '[]'::jsonb END) t, substring(t from '^新卒媒体（(.+)）$') h
+    WHERE h IS NOT NULL GROUP BY h ORDER BY 2 DESC LIMIT 40`).catch(() => ({ rows: [] }))).rows;
+  ngLeft.by = Object.fromEntries(Object.entries(ngLeft.by).sort((x, y) => y[1] - x[1]).slice(0, 40));
   const v = { ok: true, at: new Date().toISOString(), rule: { emp, hires }, all: t, assigned: a,
-    rate: { emp: t.n ? t.emp / t.n : 0, hires: t.n ? t.hires / t.n : 0 }, size: prog, empBySrc: bySrc, search: freeSearchStats(), hiresFree: { ...free, fetch: hiresFreeStats }, reuse: { ..._reuse, pages: page },
+    rate: { emp: t.n ? t.emp / t.n : 0, hires: t.n ? t.hires / t.n : 0 }, size: prog, empBySrc: bySrc, search: freeSearchStats(), hiresFree: { ...free, fetch: hiresFreeStats, byMedia: freeBy, left: ngLeft }, reuse: { ..._reuse, pages: page },
     note: "all＝かけるリストの会社（切り口・充足率と同じ範囲）。assigned＝そのうち担当がいる会社。emp＝ICP が読む従業員数がある（元の行の列か企業調査）。hires＝採用人数が分かる（聞いた数・SF・推定）。icpOut＝どちらかが条件を下回る、icpIn＝両方満たす、icpUnk＝外れはしないが分からない値がある。hiresFree＝検索なしの採用人数の道（新卒媒体・公式サイトの採用ページ）で読んだ会社（tried）・数が分かった（found）・若干名だけ（few。採用人数には入れない）" };
   return _memo.set(v);
 }

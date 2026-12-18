@@ -265,6 +265,13 @@ await t("B13b 控えたマイナビのページが同じ名前の別の会社な
   await M.reuseDrain();
   const r2 = (await q(`SELECT hires, emp FROM mc_size WHERE ckey = 'zz-delta'`)).rows[0];
   assert.equal(r2.hires, 30); assert.equal(r2.emp, 900);
+  //   数え：媒体ごとの当たり率と、採用人数が分からない会社の媒体（2026-12-18）
+  await q(`INSERT INTO mc_hires_free (ckey, company, n, src, pages, tried) VALUES ('zz-oc1','株式会社オーシー', 15, 'www.onecareer.jp（新卒媒体の企業ページ）', 1, '["新卒媒体（www.onecareer.jp）"]'),
+    ('zz-oc2','株式会社オーシー2', NULL, NULL, 2, '["新卒媒体（www.onecareer.jp）","採用ページ（公式サイト）"]') ON CONFLICT (ckey) DO NOTHING`);
+  const st = await M.sizeStats({ fresh: true });
+  const oc = st.hiresFree.byMedia.find((x) => x.host === "www.onecareer.jp");
+  assert.deepEqual({ tried: oc.tried, hit: oc.hit }, { tried: 2, hit: 1 }, JSON.stringify(st.hiresFree.byMedia));
+  assert.ok(st.hiresFree.left.n >= 1 && st.hiresFree.left.none <= st.hiresFree.left.n, JSON.stringify(st.hiresFree.left));
 });
 await t("B10 夜ごとの伸び（emp_at・hires_at・mynavi_at を夜の窓で数える）・管理者だけ", async () => {
   const k = picked.find((x) => x.company === "株式会社アルファ").k;
