@@ -3,6 +3,7 @@
 //   ①組織全体 ②組織全体（週ごと）③個人ごと ④個人ごと（週ごと）を、コール数・接続数・アポ数・コール→接続率・接続→アポ率・コール→アポ率で並べる。
 //   「期間は月単位で選べるように」：開始月と終了月を選ぶ（はじめは今月。よく使う区切りはボタン）。選んだ期間はこのブラウザに覚える。
 //   数えるのはサーバー（server/mccallstats.js・管理者だけ）。数え方は隣のリスト分析と同じ（同じ期間なら数がそろう）。
+//   日付の下に「定量面」（上の①〜④）と「定性面」（Zoom Phone の文字起こしを AI が読み、アポにならない行動を文章に。中身は server/mccallqual.js）のタブ（2026-12-18 餌取さん）。
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf = (n) => Number(n || 0).toLocaleString();
@@ -34,16 +35,16 @@
     if (go) go.onclick = () => { const f = el.querySelector("[data-cf]").value, t = el.querySelector("[data-ct]").value;
       if (!f || !t) return; setPer({ k: "custom", from: f <= t ? f : t, to: f <= t ? t : f }, el); };
   }
+  // 右上のボタンは「更新」（2026-12-18 餌取さん「数え直すを、更新としてください」）。リスト分析の「数え直す」とは別の画面なので、こちらだけ変える
   // 6つの数（コール・接続・アポ・3つの率）を表の1行の右側にする
   const nums = (x) => `<td>${nf(x.calls)}</td><td>${nf(x.conn)}</td><td>${nf(x.apo)}</td><td class="cn">${pc(x.conn, x.calls)}</td><td class="ca">${pc(x.apo, x.conn)}</td><td class="ap">${pc(x.apo, x.calls)}</td>`;
   const HEAD = '<th>コール</th><th>接続</th><th>アポ</th><th title="接続 ÷ コール">コール→接続率</th><th title="アポ ÷ 接続">接続→アポ率</th><th title="アポ ÷ コール">コール→アポ率</th>';
-  function draw(el) {
-    const d = data, t = d.tot;
-    const active = d.members.filter((m) => m.calls > 0);
-    el.innerHTML = `<div class="la cs">
-      ${perBar()}
-      <div class="la-head"><span class="mc-note">${esc(d.fromM === d.toM ? monthTx(d.fromM) : `${monthTx(d.fromM)}〜${monthTx(d.toM)}`)}（${esc(md(d.from))}〜${esc(md(d.to))}）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-crel title="いまの記録で数え直します（5分ごとに自動で数え直しています）">${RELOAD}数え直す</button></div>
-      <section><h4 class="cs-h">① 組織全体</h4>
+  // 日付の下のタブ（2026-12-18 餌取さん「日付の下に 定量面・定性面 のタブを」）。定量面＝①〜④の数字、定性面＝文字起こしから AI が書いた文章
+  let view = "quant";
+  try { if (localStorage.getItem("kb_cana_view") === "qual") view = "qual"; } catch {}
+  function quantHtml(d) {
+    const t = d.tot, active = d.members.filter((m) => m.calls > 0);
+    return `<section><h4 class="cs-h">① 組織全体</h4>
         <div class="la-kpis cs-kpis">
           <div class="la-k"><span>コール数</span><b>${nf(t.calls)}</b></div>
           <div class="la-k"><span>接続数</span><b>${nf(t.conn)}</b></div>
@@ -60,11 +61,66 @@
           <tbody>${d.members.map((m) => `<tr${m.calls ? "" : ' class="zero"'}><th>${esc(m.name)}</th>${nums(m)}</tr>`).join("") || '<tr><td colspan="7" class="e">この期間の記録はまだありません</td></tr>'}</tbody></table></div></section>
       <section><h4 class="cs-h">④ 個人ごと（週ごと）</h4><small class="cs-sub">期間中に実績のある人のみ</small>
         <div class="cs-tw"><table class="cs-tbl cs-pw"><thead><tr><th>名前</th><th class="w">週</th>${HEAD}</tr></thead>
-          <tbody>${active.map((m) => m.weeks.map((w, i) => `<tr${i === 0 ? ' class="top"' : ""}>${i === 0 ? `<th rowspan="${m.weeks.length}">${esc(m.name)}</th>` : ""}<td class="w">${esc(w.label)}</td>${nums(w)}</tr>`).join("")).join("") || '<tr><td colspan="8" class="e">この期間の記録はまだありません</td></tr>'}</tbody></table></div></section>
-    </div>`;
-    el.querySelector("[data-crel]").onclick = () => load(el, true);
-    bindPer(el);
+          <tbody>${active.map((m) => m.weeks.map((w, i) => `<tr${i === 0 ? ' class="top"' : ""}>${i === 0 ? `<th rowspan="${m.weeks.length}">${esc(m.name)}</th>` : ""}<td class="w">${esc(w.label)}</td>${nums(w)}</tr>`).join("")).join("") || '<tr><td colspan="8" class="e">この期間の記録はまだありません</td></tr>'}</tbody></table></div></section>`;
   }
+  function draw(el) {
+    const d = data;
+    el.innerHTML = `<div class="la cs">
+      ${perBar()}
+      <div class="la-head"><span class="mc-note">${esc(d.fromM === d.toM ? monthTx(d.fromM) : `${monthTx(d.fromM)}〜${monthTx(d.toM)}`)}（${esc(md(d.from))}〜${esc(md(d.to))}）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-crel title="いまの記録で表を新しくします（5分ごとに自動でも新しくしています）。定性面は、残っている分析を読み直すだけです（AI は呼びません）">${RELOAD}更新</button></div>
+      <div class="cs-vt" role="tablist" aria-label="見方"><button type="button" role="tab" data-cview="quant" class="${view === "quant" ? "on" : ""}">定量面</button><button type="button" role="tab" data-cview="qual" class="${view === "qual" ? "on" : ""}">定性面</button></div>
+      <div data-cbody>${view === "quant" ? quantHtml(d) : '<div class="mc-note">読み込んでいます…</div>'}</div>
+    </div>`;
+    el.querySelector("[data-crel]").onclick = () => (view === "qual" ? loadQual(el.querySelector("[data-cbody]")) : load(el, true));
+    el.querySelectorAll("[data-cview]").forEach((b) => b.addEventListener("click", () => { view = b.dataset.cview; try { localStorage.setItem("kb_cana_view", view); } catch {} draw(el); }));
+    bindPer(el);
+    if (view === "qual") loadQual(el.querySelector("[data-cbody]"));
+  }
+
+  // ───── 定性面（2026-12-18 餌取さん「各人のトークの文字起こしを元に、アポに繋がっていない行動を分析して文章で。①担当者につながるまで ②担当者に繋がったあと」）
+  //   中身は server/mccallqual.js。Zoom Phone の文字起こしを MOCHICA の Gemini が読む。
+  //   開くだけでは AI を呼ばない（残っている分析を読むだけ）。「分析する」を押したときだけ作る（費用を抑えるため）
+  const PH = [{ k: "gate", label: "① 担当者につながるまで" }, { k: "person", label: "② 担当者につながったあと" }];
+  function phaseHtml(x) {
+    if (!x) return '<p class="mc-note">まだありません</p>';
+    if (x.error) return `<p class="cs-qerr">分析できませんでした：${esc(x.error)}</p>`;
+    if (x.note) return `<p class="mc-note">${esc(x.note)}</p>`;
+    return `${x.overview ? `<p class="cs-qov">${esc(x.overview)}</p>` : ""}
+      <ol class="cs-qli">${(x.items || []).map((it) => `<li><b>${esc(it.act)}</b>${it.n ? `<small>（約${nf(it.n)}本）</small>` : ""}<span>${esc(it.why)}</span>${it.fix ? `<em>次は：${esc(it.fix)}</em>` : ""}</li>`).join("")}</ol>
+      <small class="cs-qn">読んだ通話 ${nf(x.n)}本</small>`;
+  }
+  let qseq = 0, qtimer = 0;
+  async function loadQual(box) {
+    if (!box) return;
+    clearTimeout(qtimer);
+    const my = ++qseq, [f, t] = range();
+    const q = `from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
+    let j;
+    try { j = await api(`/api/mccall/callqual?${q}`); }
+    catch (e) { if (my === qseq && box.isConnected) box.innerHTML = `<div class="mc-note">${e.status === 403 ? "定性面は管理者だけが見られます。" : `読み込めませんでした：${esc(e.message)}`}</div>`; return; }
+    if (my !== qseq || !box.isConnected) return;
+    const run = j.running;
+    const has = Array.isArray(j.members);
+    const lead = `<div class="cs-qhead"><span class="mc-note">${run ? `分析しています…（${nf(run.done)}/${nf(run.total || 0)}人${run.now ? `・${esc(run.now)}さん` : ""}）。数分かかります。この画面は閉じても大丈夫です`
+        : has ? `${esc(tm(j.at))} に作った分析です。アポにならなかった通話の Zoom Phone の文字起こしを、1人・1段あたり新しい順に最大${nf(j.max || 30)}本、AI（MOCHICA の Gemini）が読んでいます`
+        : "この期間の分析はまだありません。「分析する」を押すと、アポにならなかった通話の Zoom Phone の文字起こしを AI が読んで、人ごとに文章でまとめます"}</span>
+      ${run ? "" : `<button type="button" class="mt-btn" data-qrun title="AI（MOCHICA の Gemini）を呼ぶので、押したときだけ作ります">${has ? "作り直す" : "分析する"}</button>`}</div>
+      ${j.lastError ? `<p class="cs-qerr">${esc(j.lastError)}</p>` : ""}`;
+    box.innerHTML = lead + (has ? (j.members.length ? j.members.map((m) => `<section class="cs-qc"><h4>${esc(m.name)}<small>コール ${nf(m.calls)}本</small></h4>
+        <div class="cs-q2">${PH.map((p) => `<div><h5>${p.label}</h5>${phaseHtml(m[p.k])}</div>`).join("")}</div></section>`).join("")
+      : '<div class="mc-note">この期間にかけた人がいませんでした。</div>') : "");
+    const b = box.querySelector("[data-qrun]");
+    if (b) b.onclick = async () => {
+      if (has && !confirm("この期間の分析を作り直します。AI（MOCHICA の Gemini）を呼ぶので費用がかかります。よろしいですか？")) return;
+      b.disabled = true;
+      try { await api2("/api/mccall/callqual/run", { from: f, to: t }); }
+      catch (e) { alert(e.message); b.disabled = false; return; }
+      loadQual(box);
+    };
+    // 作っている途中は、5秒ごとに様子を見る（終わったら止める）
+    if (run) qtimer = setTimeout(() => { if (box.isConnected && view === "qual") loadQual(box); }, 5000);
+  }
+  const api2 = async (u, body) => { const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
   // 期間を続けて切り替えたとき、前の期間の答えがあとから届いて上書きしないように、いちばん新しい頼みだけを描く
   let seq = 0;
   async function load(el, fresh) {

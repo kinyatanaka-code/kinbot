@@ -408,6 +408,18 @@
   .cs-tbl td.cn{color:#0B6E78;font-weight:700;} .cs-tbl td.ca{color:#1d9e75;font-weight:700;} .cs-tbl td.ap{color:#0d5b47;font-weight:700;}
   .cs-tbl tr.zero{color:#9AAEB1;} .cs-tbl tr.zero td{color:#9AAEB1;font-weight:400;} .cs-tbl td.e{text-align:center;color:#9AAEB1;}
   .cs-pw tbody tr:not(.top) th,.cs-pw tbody tr:not(.top) td{border-top-color:#F6F9F9;}
+  /* コール分析の「定量面・定性面」のタブと、定性面（AI が文字起こしから書いた文章）のカード（2026-12-18 餌取さん） */
+  .cs-vt{display:flex;gap:2px;border-bottom:1px solid #DDEFF2;} .cs-vt button{border:0;background:none;font:inherit;font-size:13px;font-weight:800;color:#5C7377;padding:7px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px;}
+  .cs-vt button.on{color:#0d5b47;border-bottom-color:#1d9e75;} .cs-vt button:hover{color:#0d5b47;}
+  [data-cbody]{display:flex;flex-direction:column;gap:10px;}
+  .cs-qhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;} .cs-qhead .mc-note{flex:1;min-width:240px;}
+  .cs-qc{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:12px 14px;} .cs-qc h4{margin:0 0 8px;font-size:15px;color:#0F3D44;display:flex;align-items:baseline;gap:10px;} .cs-qc h4 small{font-size:11px;font-weight:700;color:#5C7377;}
+  .cs-q2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;} @media (max-width:900px){ .cs-q2{grid-template-columns:1fr;} }
+  .cs-q2 h5{margin:0 0 6px;font-size:12.5px;color:#0d5b47;padding:3px 8px;background:#F1FAF6;border-radius:8px;display:inline-block;}
+  .cs-qov{margin:0 0 6px;font-size:12.5px;line-height:1.7;color:#0F3D44;}
+  .cs-qli{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;line-height:1.6;color:#0F3D44;} .cs-qli b{font-weight:800;} .cs-qli small{font-size:10.5px;color:#5C7377;margin-left:4px;}
+  .cs-qli span{display:block;color:#3F5559;} .cs-qli em{display:block;font-style:normal;color:#1d9e75;font-weight:700;}
+  .cs-qn{display:block;margin-top:6px;font-size:10.5px;color:#9AAEB1;} .cs-qerr{margin:0;font-size:12px;font-weight:700;color:#C43D3D;}
   /* かけ先分析（public/mctodayana.js・2026-12-01 福井さん）：今日かけるリストに割り振った会社と、その中でかけた会社 */
   .ta-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;}
   .ta-k{border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0;} .ta-k span{font-size:11px;font-weight:700;color:#5C7377;} .ta-k small{font-size:11px;color:#6B7C80;} .ta-k b{font-size:20px;font-weight:800;color:#0F3D44;} .ta-k b small{font-size:11px;margin-left:2px;color:#5C7377;}
@@ -660,7 +672,7 @@
   <script src="/mctodayana.js?v=20261211kakeru"></script>
   <script src="/mclistana.js?v=20261214when"></script>
   <!-- リスト管理の「コール分析」タブ（2026-12-18 餌取さん）。mcbales.js が呼ぶ -->
-  <script src="/mccallstats.js?v=20261218cana3"></script>
+  <script src="/mccallstats.js?v=20261218qual"></script>
   <script src="/mcmylist.js?v=20261211kakeru"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
