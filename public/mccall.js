@@ -871,6 +871,13 @@
   function apoBadge(L) { if (L.apo_p == null) return ""; const p = Number(L.apo_p); const m = apoListMean();
     const tag = m == null ? "" : p >= 2 * m ? '<span class="mcc-badge" style="background:rgba(29,158,117,.16);color:#0d5b47;font-weight:700">今日優先</span>' : p < m / 2 ? '<span class="mcc-badge" style="background:#eef0f2;color:#6b7280">後回しでよい</span>' : "";
     return `<span class="mcc-badge apo${p >= 0.1 ? " hi" : ""}" title="同じリストの会社と比べた、アポになりやすさ。高い会社から先にかけると、同じ時間でアポが増えます">アポ確率 ${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%</span>${tag}`; }
+  // 取り込んだリスト（展示会の出展企業リストなど）から来た会社の印（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。
+  //   話し始めに「12/22 の東京会場にご出展の件で」と切り出せるよう、会社名のすぐ下の先頭に濃い緑で出す
+  function fromListBadges(ls) {
+    if (!Array.isArray(ls) || !ls.length) return "";
+    const ico = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
+    return ls.map((x) => `<span class="mcc-badge" style="background:#0d5b47;color:#fff;font-weight:700" title="取り込んだリスト：${esc(x.name)}（このリストから来た会社です）">${ico}${esc(x.name)}</span>`).join("");
+  }
   function hotBadge(h) { const t = window.MCM.hot(h); return `<span class="mcc-badge ${t.cls}">${t.label}</span>`; }
   // BALES の未完了次回アクションのうち最も早い予約（予約日時がなければコメント付き先頭）を返す
   function balesNext(data = {}) {
@@ -984,7 +991,7 @@
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
-      <div class="mcc-badges">${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
+      <div class="mcc-badges">${fromListBadges(d.fromLists)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
       ${pastOppsHtml(d)}
       ${freqHtml(d)}
       ${statusHtml()}

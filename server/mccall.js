@@ -192,6 +192,22 @@ function fitNext(r, hours, now = new Date()) {
 }
 
 const P = () => dbPool();
+// 架電画面に出す「取り込んだリスト」の名前（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。
+//   CSV で取り込んだリスト（展示会の出展企業リストなど）のうち、次のどれかに当たるもの：①リードの元の行がそのリストにある
+//   ②そのリストの行がこのリードに結びついている（グループの mc_import_link）③管理者の例外でそのリストから入れた（mc_flow_force・会社名の鍵）。
+//   同じ会社がもう MOCHICALL にあると、取り込んだ行とは別のリードでかけるので、②③も見ないと印が出ない。新しい取り込みから最大3つ
+export async function importedListsOfLead(lead) {
+  if (!lead) return [];
+  const ids = [lead.id, lead.dup_of].map((x) => parseInt(x, 10)).filter((x) => x > 0);
+  const ck = (lead.seg && lead.seg.ckey) || companyKeyOf(lead.company || "") || "";
+  const lk = lead.src === "bales" ? String(lead.src_key || "").split("|")[0] : "";
+  const r = await P().query(`SELECT l.list_key, l.name FROM mochica_bales_lists l
+    WHERE l.src = 'csv' AND (l.list_key = $1
+      OR EXISTS (SELECT 1 FROM mc_import_link k WHERE k.list_key = l.list_key AND k.lead_id = ANY($2::int[]))
+      OR ($3 <> '' AND EXISTS (SELECT 1 FROM mc_flow_force f WHERE f.list_key = l.list_key AND f.ckey = $3)))
+    ORDER BY l.run_at DESC NULLS LAST LIMIT 3`, [lk, ids, ck.length >= 2 ? ck : ""]);
+  return r.rows.map((x) => ({ key: x.list_key, name: String(x.name || "").slice(0, 80) }));
+}
 // メンバー（メールの一覧）をそろえる：空・null を落とし、小文字・前後の空白なし・重複なし。
 //   なぜ：前は String(null) の "null" が、そのままメンバーとして保存されていたため
 const cleanEmails = (a, max = 200) => [...new Set((Array.isArray(a) ? a : []).map((x) => (x == null ? "" : String(x).toLowerCase().trim())).filter(Boolean))].slice(0, max);
@@ -4616,8 +4632,10 @@ export function registerMcCall(app, deps) {
     if (imp) imp.who = names.get(imp.by) || imp.by;
     // 関係のある会社（親会社・子会社・支店・グループと、電話が同じ別の会社。段階2の会社の番号から。押すと移れる会社だけ。無ければ空＝画面に何も出さない）
     const rel = await relatedOfLead(lead).catch(() => ({ items: [], more: 0, phone: [], phoneMore: 0 }));
+    // 取り込んだリスト（展示会の出展企業など）から来た会社の印（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。読めなくても会社は開く
+    const fromLists = await importedListsOfLead(lead).catch((e) => { console.warn("[mccall] 取り込んだリストの印を読めませんでした", e.message); return []; });
     // docRooms：資料のルームがある送付の数。あれば画面が「資料のどこを見たか」を別に読みに行く（doc-room を待って会社を開くのを遅くしない）
-    res.json({ ok: true, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, docRooms: sends.filter((s) => s.room_id).length, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
+    res.json({ ok: true, fromLists, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, docRooms: sends.filter((s) => s.room_id).length, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
       timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, blindMe: blind && !blindList.hide_history, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
