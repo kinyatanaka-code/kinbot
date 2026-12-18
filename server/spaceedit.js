@@ -607,6 +607,17 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   });
 
   // 元に戻す：控えの一覧と、控えの中身に戻す（管理者だけ）
+  // 窓の中身（hotspot-edit）を、WordPress に入っているそのままの形で読む（2026-12-18）。
+  //   公開の読み出しは表示用に整えた形（loading・srcset などが足された HTML）で返るので、直すときはこちらを元にする
+  app.get("/api/space/hotspot/:id/modal-raw", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
+      const { j } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,acf`);
+      const v = j && j.acf ? j.acf["hotspot-edit"] : null;
+      res.json({ ok: true, html: typeof v === "string" ? v : "" , found: typeof v === "string" });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   app.get("/api/space/hotspot/:id/backups", async (req, res) => {
     try {
       if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });

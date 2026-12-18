@@ -1228,9 +1228,13 @@ function mdBox(h) {
       <div class="sm-mdsum"><div class="sm-mdk">${esc(sum)}</div>${txt ? `<div class="sm-mdt">${esc(txt)}${txt.length >= 60 ? "…" : ""}</div>` : ""}</div>
       <button type="button" class="se-btn" id="seMdOpen" style="width:100%;margin-top:6px">窓の中身を直す</button>`;
 }
-function mdOpen() {
+async function mdOpen() {
   const id = st.sel; const h = id && st.data.hotspots.find((x) => x.id === id); if (!h) return;
-  MD.id = id; MD.htmlMode = false; MD.blocks = mdParse(String(curVal(h, "hotspot-edit") || ""));
+  MD.id = id; MD.htmlMode = false; MD.touched = false;
+  // まだこの画面で直していなければ、WordPress に入っているそのままの中身を読んでから出す（公開の読み出しは表示用に整えた形のため）
+  const f = st.fields.get(id); let src = String(curVal(h, "hotspot-edit") || "");
+  if (!(f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, "hotspot-edit"))) { try { const r = await api(`/api/space/hotspot/${id}/modal-raw?site=${encodeURIComponent(st.site)}`); if (r && r.found) src = r.html; } catch {} }
+  MD.src = src; MD.blocks = mdParse(src);
   const old = document.getElementById("seMd"); if (old) old.remove();
   const bg = document.createElement("div"); bg.id = "seMd"; bg.className = "se-md";
   bg.innerHTML = `<div class="se-md-box" role="dialog" aria-modal="true">
@@ -1269,14 +1273,14 @@ async function mdPickOpen(i, kind) {
     <div class="md-pkg">${items.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.medium?.source_url || m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<button type="button" class="md-pki" data-mdurl="${esc(m.source_url)}" title="${esc(decodeURIComponent(String(m.source_url).split("/").pop()))}">${th ? `<img src="${esc(th)}" alt="" loading="lazy">` : `<span>${esc(decodeURIComponent(String(m.source_url).split("/").pop()).slice(0, 40))}</span>`}</button>`; }).join("") || '<div class="md-empty">まだありません。「パソコンから上げる」で上げてください</div>'}</div></div>`;
   P.dataset.i = String(i); P.dataset.kind = kind;
 }
-function mdSet(i, k, v, redraw) { const b = MD.blocks[i]; if (!b) return; b[k] = v; b.dirty = true; if (redraw) mdDraw(); else mdPreview(); }
+function mdSet(i, k, v, redraw) { const b = MD.blocks[i]; if (!b) return; b[k] = v; b.dirty = true; MD.touched = true; if (redraw) mdDraw(); else mdPreview(); }
 document.addEventListener("click", async (e) => {
-  if (e.target.closest("#seMdOpen")) { mdOpen(); return; }
+  if (e.target.closest("#seMdOpen")) { await mdOpen(); return; }
   const md = document.getElementById("seMd"); if (!md || !md.contains(e.target)) return;
   const bI = () => Number(e.target.closest(".md-b")?.dataset.i);
-  const add = e.target.closest("[data-mdadd]"); if (add) { if (MD.htmlMode) return; MD.blocks.push({ t: add.dataset.mdadd, text: "", url: "", href: "", html: "", dirty: true }); mdDraw(); const L = $("seMdList"); L.lastElementChild?.scrollIntoView({ block: "nearest" }); if (add.dataset.mdadd === "img" || add.dataset.mdadd === "video") mdPickOpen(MD.blocks.length - 1, add.dataset.mdadd === "img" ? "image" : "video"); return; }
-  const mv = e.target.closest("[data-mdmv]"); if (mv) { const i = bI(), j = i + Number(mv.dataset.mdmv); if (j < 0 || j >= MD.blocks.length) return; [MD.blocks[i], MD.blocks[j]] = [MD.blocks[j], MD.blocks[i]]; mdDraw(); return; }
-  if (e.target.closest("[data-mddel]")) { MD.blocks.splice(bI(), 1); mdDraw(); return; }
+  const add = e.target.closest("[data-mdadd]"); if (add) { if (MD.htmlMode) return; MD.blocks.push({ t: add.dataset.mdadd, text: "", url: "", href: "", html: "", dirty: true }); MD.touched = true; mdDraw(); const L = $("seMdList"); L.lastElementChild?.scrollIntoView({ block: "nearest" }); if (add.dataset.mdadd === "img" || add.dataset.mdadd === "video") mdPickOpen(MD.blocks.length - 1, add.dataset.mdadd === "img" ? "image" : "video"); return; }
+  const mv = e.target.closest("[data-mdmv]"); if (mv) { const i = bI(), j = i + Number(mv.dataset.mdmv); if (j < 0 || j >= MD.blocks.length) return; [MD.blocks[i], MD.blocks[j]] = [MD.blocks[j], MD.blocks[i]]; MD.touched = true; mdDraw(); return; }
+  if (e.target.closest("[data-mddel]")) { MD.blocks.splice(bI(), 1); MD.touched = true; mdDraw(); return; }
   const pk = e.target.closest("[data-mdpick]"); if (pk) { mdPickOpen(bI(), pk.dataset.mdpick); return; }
   if (e.target.closest("[data-mdpk=close]")) { $("seMdPick").style.display = "none"; return; }
   const it = e.target.closest("[data-mdurl]"); if (it) { const P = $("seMdPick"); mdSet(Number(P.dataset.i), "url", it.dataset.mdurl, true); P.style.display = "none"; return; }
@@ -1289,14 +1293,15 @@ document.addEventListener("click", async (e) => {
   if (act.dataset.md === "cancel") { md.remove(); return; }
   if (act.dataset.md === "ok") {
     const html = (MD.htmlMode ? $("seMdHtml").value : mdHtml()).trim();
-    const h = st.data.hotspots.find((x) => x.id === MD.id); const before = String(h ? curVal(h, "hotspot-edit") || "" : "").trim();
-    if (html !== before) { const keep = st.sel; st.sel = MD.id; setField(MD.id, "hotspot-edit", html || "\n"); st.sel = keep; updMenuBadge(); updMenuFoot(); renderMenuSel(); say("窓の中身を直しました。上の「保存」で本番に入ります"); }
+    const before = String(MD.src || "").trim();
+    // 何もさわっていなければ、直しとして数えない
+    if (MD.touched && html !== before) { const keep = st.sel; st.sel = MD.id; setField(MD.id, "hotspot-edit", html || "\n"); st.sel = keep; updMenuBadge(); updMenuFoot(); renderMenuSel(); say("窓の中身を直しました。上の「保存」で本番に入ります"); }
     md.remove();
   }
 });
 document.addEventListener("input", (e) => {
   const md = document.getElementById("seMd"); if (!md || !md.contains(e.target)) return;
-  if (e.target.id === "seMdHtml") { mdPreview(); return; }
+  if (e.target.id === "seMdHtml") { MD.touched = true; mdPreview(); return; }
   const f = e.target.dataset.mdf; if (!f) return; const i = Number(e.target.closest(".md-b")?.dataset.i);
   mdSet(i, f, e.target.value, false);
 });
