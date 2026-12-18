@@ -6,8 +6,8 @@
 //     ④ 本番の量（統合リード13万件・グループ2,000件）で重くない
 //   使い方：node dev/mcflowwhy_test.mjs
 import assert from "node:assert/strict";
-import { flowWhyOf, flowRowsOf } from "../server/mcflow.js";
-import { ICP_DEFAULT, cleanCfg, compileCond } from "../server/mcicp.js";
+import { flowWhyOf, flowRowsOf, forceStage, FORCE_DROP } from "../server/mcflow.js";
+import { ICP_DEFAULT, cleanCfg, compileCond, FLOW_KAKERU } from "../server/mcicp.js";
 import { perf } from "./mcperf.mjs";
 
 let ok = 0, ng = 0;
@@ -89,6 +89,27 @@ await t("⑥ 1社ずつの一覧も統合リード13万件・5,000行で重く�
   const gl = Array.from({ length: 5000 }, (_, i) => ({ company: `会社${i}`, lid: "", ck: `c${i * 20}` }));
   const r = await perf("取り込んだリスト5,000行 × 統合リード13万件の1社ずつの一覧", () => flowRowsOf(gl, big, cfg, fn), { ms: 2000 });
   assert.equal(r.length, 5000);
+});
+await t("⑦ 管理者の例外：禁止・アポ済み・商談中は入れず、ほかの条件外は架けるリストに上げて pass にする", async () => {
+  const fx = [
+    item(71, ["arch", "evEmp"], { ck: "れいがい1" }),   // 条件外 → 例外で入る
+    item(72, ["ng"], { ck: "れいがい2" }),              // kinbot の禁止 → 入れない
+    item(73, ["ban"], { ck: "れいがい3" }),             // SF の禁止 → 入れない
+    item(74, ["apo"], { ck: "れいがい4" }),             // アポ済み → 入れない
+    item(75, ["account", "evEmp"], { ck: "れいがい5" }),// 商談中 → 入れない
+    item(76, ["arch"], { ck: "れいがい6" }),            // 例外の表に無い → 前と同じく外す
+  ].map((x) => ({ ...x, fc: x.ck !== "れいがい6" }));
+  const lz = fx.map((x) => ({ company: x.ck, lid: "", ck: x.ck }));
+  const rows = await flowRowsOf(lz, fx, cfg, fn);
+  const by = Object.fromEntries(rows.map((r) => [r.company, r]));
+  assert.equal(by["れいがい1"].callable, true, "例外の会社は入る");
+  assert.equal(by["れいがい1"].st, FLOW_KAKERU);
+  for (const k of ["れいがい2", "れいがい3", "れいがい4", "れいがい5"]) { assert.equal(by[k].callable, false, `${k} は入れない`); assert.ok(by[k].never.length, `${k} に外す理由`); }
+  assert.equal(by["れいがい6"].callable, false, "表に無い会社は前と同じ");
+  const s = forceStage({ st: 1, drop: "お断り" }, { flags: ["rej"] }, true);
+  assert.equal(s.forced, true); assert.equal(s.drop, FORCE_DROP);
+  assert.equal(forceStage({ st: 1, drop: "x" }, { flags: ["rej"] }, false).st, 1, "表に無ければ変えない");
+  assert.equal(forceStage({ st: 6, drop: "" }, null, true).forced, undefined, "もう入っている会社は触らない");
 });
 
 console.log(`\n${ok} OK / ${ng} NG`);

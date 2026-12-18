@@ -53,6 +53,9 @@ function ensure() {
     // 割り振りの記録（取り消しに使う）。items＝[{ l, k, to: BALES での名前, email, pn: 前の担当, pe: 前の担当のメール }]
     await P().query(`CREATE TABLE IF NOT EXISTS mc_flow_batches (id SERIAL PRIMARY KEY, by_user TEXT, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, per JSONB,
       notified JSONB, undone_at TIMESTAMPTZ, undone_by TEXT, undo JSONB)`);
+    // 管理者の例外（2026-12-18 福井さん「マイナビ 12/22東京会場の出展企業を、アプ禁以外全件 小賀坂に」）。会社名の鍵ごとに1行。
+    //   ここにある会社は、禁止・アポ済みなど外せない条件に当たらなければ、流れの数え直しで架けるリストに入れる。消せば次の数え直しで元に戻る
+    await P().query(`CREATE TABLE IF NOT EXISTS mc_flow_force (ckey TEXT PRIMARY KEY, company TEXT, list_key TEXT, why TEXT, by_user TEXT, at TIMESTAMPTZ DEFAULT now())`);
   })().catch((e) => { _init = null; throw e; });
   return _init;
 }
@@ -148,6 +151,7 @@ export function flowRun(why = "", deps = {}) {
     const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
     await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
     const { whenHoldSql } = await import("./mccall.js");
+    const fk = await forceKeys();
     const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [], outC = [], outT = [];   // outC・outT＝会社名の鍵・電話の下10けた（同じ会社の行をそろえる companyCap）
     let after = ["", ""], total = 0;
     for (let round = 0; round < 400; round++) {
@@ -181,12 +185,14 @@ export function flowRun(why = "", deps = {}) {
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: hiresRead(tg, firstNum(m && m.hsf), firstNum(m && m.rhc), firstNum(y && y.ph), firstNum(hz && hz.wh), hz && hz.sz, firstNum(d["採用人数"])),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
         const base = baseOf(r, seg, m, now);
-        const s = stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base);
-        //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）
-        const pass = s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg);
+        const fc = !!seg.ckey && fk.has(seg.ckey);
+        const s = forceStage(stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base), pre, fc);
+        //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）。
+        //   管理者の例外で入れた会社も pass にする（お断り・アーカイブ／リサイクルのステージで今日の分・「かける」から落とさないため）
+        const pass = !!s.forced || (s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg));
         outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni); outP.push(pass);
         outC.push(seg.ckey || ""); outT.push(phoneTail10(d.companyTel1 || d.company_tel1 || d.personalTel || d["電話"] || "") || "");
-        if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
+        if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, fc, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
           cn: d.companyName || d["会社名"] || "", lid: r.sl && r.sl.id ? String(r.sl.id) : "", ck: seg.ckey || "", ap: base.apo_rate });
       });
       total += rows.length;
@@ -235,7 +241,22 @@ async function snap(deps, fresh = false) {
 }
 // 段4〜6だけを、覚えている行で数え直す（条件を書き直している途中の「その場の件数」）
 function restage(items, cfg, fn) {
-  return items.map((x) => { const s = stageOf(preApply(x.pre, cfg, x.a), x.a, cfg, fn, x.base); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
+  return items.map((x) => { const s = forceStage(stageOf(preApply(x.pre, cfg, x.a), x.a, cfg, fn, x.base), x.pre, x.fc); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
+}
+// 管理者の例外（mc_flow_force）でも外す印：禁止（kinbot の名簿・SF）・MOCHICA ユーザー・アポ獲得済み・商談中／利用中・かけられる番号が無い。
+//   かけてはいけない会社・かけても意味のない会社は、管理者が選んでも入れない（2026-12-18 福井さん「アプ禁以外全件」「商談中・アポ済みの4社は外す」）
+export const FORCE_NEVER = ["ng", "ban", "mcu", "apo", "account", "phone_none", "phone_free", "phone_sf"];
+export const FORCE_DROP = "管理者の例外で架けるリストに入れた";
+//   s＝stageOf の結果。fc＝例外の表にある会社。架けるリストの外（st < 4）なら、外せない印が無いときだけ架けるリストに上げる
+export function forceStage(s, pre, fc) {
+  if (!fc || s.st >= FLOW_KAKERU) return s;
+  const f = pre && Array.isArray(pre.flags) ? pre.flags : [];
+  if (f.some((k) => FORCE_NEVER.includes(k))) return s;
+  return { ...s, st: FLOW_KAKERU, drop: FORCE_DROP, forced: true };
+}
+//   例外の表の会社名の鍵（数え直しの最初に1回読む）。読めなければ空（例外なし＝前と同じ）
+async function forceKeys() {
+  return new Set((await P().query(`SELECT ckey FROM mc_flow_force`).catch((e) => { console.warn("[mc-flow] 管理者の例外を読めませんでした（例外なしで数えます）", e.message); return { rows: [] }; })).rows.map((x) => x.ckey));
 }
 const stepsOf = (items) => funnelOf(items.map((x) => ({ st: x.st, drop: x.drop, asg: !!x.asg })));
 
@@ -335,8 +356,21 @@ export async function flowRowsOf(leads, items, cfg, fn) {
     const x = (lid && byLid.get(lid)) || (c.ck && byCk.get(c.ck)) || null;
     if (!x) return { ...c, found: false, callable: false, st: null, drop: "流れの統合リードに見つからない（会社名で結びつかない）", all: [] };
     const [s] = restage([x], cfg, fn);
-    return { ...c, found: true, cn: x.cn, l: x.l, k: x.k, st: s.st, callable: s.st >= FLOW_KAKERU, drop: s.st >= FLOW_KAKERU ? "" : s.drop || "", all: flowAllWhy(x, cfg) };
+    const fl = x.pre && Array.isArray(x.pre.flags) ? x.pre.flags : [];
+    //   never＝管理者の例外でも外す印に当たったもの（FORCE_NEVER）。fc＝いま例外の表にある
+    const never = KAKE_RULES.filter((r) => FORCE_NEVER.includes(r.k) && fl.includes(r.k)).map((r) => r.label);
+    return { ...c, found: true, cn: x.cn, l: x.l, k: x.k, st: s.st, callable: s.st >= FLOW_KAKERU, drop: s.st >= FLOW_KAKERU ? "" : s.drop || "", all: flowAllWhy(x, cfg), never, fc: !!x.fc };
   });
+}
+
+//   リスト管理に取り込んだリストの行（いまの取り込み分）を、flowRowsOf に渡す形で読む。無ければ null
+async function listLeads(listKey) {
+  const q = await P().query(`SELECT r.row_key, r.seq, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社情報：会社名', '') AS company,
+      COALESCE(NULLIF(r.data->>'companyTel1',''), r.data->>'会社情報：電話', '') AS tel,
+      COALESCE(NULLIF(r.sf->'lead'->>'id',''), NULLIF(r.data->>'sfLeadId',''), '') AS lid, l.name
+    FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at WHERE r.list_key = $1 ORDER BY r.seq`, [listKey]);
+  if (!q.rows.length) return null;
+  return { name: q.rows[0].name, leads: q.rows.map((x) => ({ row: x.row_key, company: x.company, tel: x.tel, lid: x.lid, ck: ckeyOf(x.company) })) };
 }
 
 // ---- 割り振りの相手：ダッシュボードの名簿のインサイド（8名） ----
@@ -898,13 +932,9 @@ export function registerMcFlow(app, deps) {
     const listKey = String(req.query.list || "").slice(0, 200), wantRows = req.query.rows === "1";
     let leads, head;
     if (listKey) {
-      const q = await P().query(`SELECT r.row_key, r.seq, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社情報：会社名', '') AS company,
-          COALESCE(NULLIF(r.data->>'companyTel1',''), r.data->>'会社情報：電話', '') AS tel,
-          COALESCE(NULLIF(r.sf->'lead'->>'id',''), NULLIF(r.data->>'sfLeadId',''), '') AS lid, l.name
-        FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at WHERE r.list_key = $1 ORDER BY r.seq`, [listKey]);
-      if (!q.rows.length) return res.status(404).json({ error: "リストが見つかりません。リスト管理の鍵を確かめてください" });
-      leads = q.rows.map((x) => ({ row: x.row_key, company: x.company, tel: x.tel, lid: x.lid, ck: ckeyOf(x.company) }));
-      head = { list: { key: listKey, name: q.rows[0].name } };
+      const L = await listLeads(listKey);
+      if (!L) return res.status(404).json({ error: "リストが見つかりません。リスト管理の鍵を確かめてください" });
+      leads = L.leads; head = { list: { key: listKey, name: L.name } };
     } else {
       const { groupRepo, cutsLeads } = await import("./mccuts.js");
       const g = await groupRepo.find(req.query.group);
@@ -918,6 +948,54 @@ export function registerMcFlow(app, deps) {
     const r = await flowWhyOf(leads, S.items, cfg, fn);
     const rows = wantRows ? await flowRowsOf(leads.slice(0, 5000), S.items, cfg, fn) : undefined;
     res.json({ ...r, callable: r.ok, ok: true, ...head, rows, at: S.at });   // r.ok は入る社数（返事の ok と名前がぶつかるので callable にも入れる）
+  }));
+  // ---- 管理者の例外（2026-12-18 福井さん「マイナビ 12/22東京会場の出展企業を、アプ禁以外全件 小賀坂に」）----
+  //   取り込んだリストの会社を、架けるリストの条件に関係なく架けるリストに入れる（禁止・アポ済み・商談中など FORCE_NEVER は入れない）。
+  //   表に入れたあと流れを数え直すと、関所・今日の分・「かける」・配る（push）がすべて同じ判定（mc_flow_rows・mc_flow_pass）で通す。
+  //   GET：表の中身。POST { list, exclude: [外す理由の文字], run }：run が無ければ下見（入れる会社・外す会社）。DELETE { list } か { ckeys }：表から消す
+  app.get("/api/mccall/flow/force", adminOnly(async (req, res) => {
+    await ensure();
+    const r = (await P().query(`SELECT ckey, company, list_key, why, by_user, at FROM mc_flow_force ORDER BY at DESC LIMIT 5000`)).rows;
+    res.json({ ok: true, n: r.length, items: r });
+  }));
+  app.post("/api/mccall/flow/force", adminOnly(async (req, res) => {
+    await ensure();
+    const b = req.body || {}, listKey = String(b.list || "").slice(0, 200);
+    const exclude = (Array.isArray(b.exclude) ? b.exclude : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 30);
+    const L = listKey ? await listLeads(listKey) : null;
+    if (!L) return res.status(404).json({ error: "リストが見つかりません。リスト管理の鍵（list）を確かめてください" });
+    const S = await snap(deps);
+    const { cfg } = await loadCfg();
+    const rows = await flowRowsOf(L.leads.slice(0, 5000), S.items, cfg, condOf(cfg).fn);
+    const add = [], skip = [], seen = new Set();
+    for (const r of rows) {
+      const ck = r.ck || "";
+      const hit = (r.all || []).filter((w) => exclude.includes(w));
+      const why = !ck || ck.length < 2 ? "会社名が読めない" : (r.never || []).length ? r.never.join("／") : hit.length ? hit.join("／") : r.callable && !r.fc ? "もう架けるリストに入っている" : "";
+      if (why) { skip.push({ company: r.company, why }); continue; }
+      if (seen.has(ck)) continue; seen.add(ck);
+      add.push({ ck, company: r.company, found: r.found });
+    }
+    const out = { ok: true, list: { key: listKey, name: L.name }, rows: rows.length, add: add.length, already: skip.filter((x) => x.why === "もう架けるリストに入っている").length,
+      skip: skip.filter((x) => x.why !== "もう架けるリストに入っている"), companies: add.map((x) => x.company), notFound: add.filter((x) => !x.found).map((x) => x.company) };
+    if (!b.run) return res.json({ ...out, preview: true });
+    const why = `管理者の例外：${L.name}`.slice(0, 200);
+    await P().query(`INSERT INTO mc_flow_force (ckey, company, list_key, why, by_user) SELECT u.c, u.n, $3, $4, $5 FROM unnest($1::text[], $2::text[]) AS u(c, n)
+      ON CONFLICT (ckey) DO UPDATE SET company = EXCLUDED.company, list_key = EXCLUDED.list_key, why = EXCLUDED.why, by_user = EXCLUDED.by_user, at = now()`,
+      [add.map((x) => x.ck), add.map((x) => String(x.company).slice(0, 200)), listKey, why, me(req)]);
+    console.log(`[mc-flow] 管理者の例外を足しました：${L.name} の ${add.length}社（外した ${out.skip.length}社） by ${me(req)}`);
+    //   数え直しは裏で（本番で数分）。終わると関所・今日の分がこの会社を通す
+    flowRun("管理者の例外を足したとき", deps).catch((e) => console.warn("[mc-flow] 例外のあとの数え直しに失敗しました", e.message));
+    res.json({ ...out, saved: add.length, recount: true });
+  }));
+  app.delete("/api/mccall/flow/force", adminOnly(async (req, res) => {
+    await ensure();
+    const b = req.body || {}, listKey = String(b.list || "").slice(0, 200), ckeys = (Array.isArray(b.ckeys) ? b.ckeys : []).map(String).slice(0, 5000);
+    if (!listKey && !ckeys.length) return res.status(400).json({ error: "消す対象（list か ckeys）を指定してください" });
+    const r = listKey ? await P().query(`DELETE FROM mc_flow_force WHERE list_key = $1`, [listKey]) : await P().query(`DELETE FROM mc_flow_force WHERE ckey = ANY($1::text[])`, [ckeys]);
+    console.log(`[mc-flow] 管理者の例外を ${r.rowCount}社 消しました by ${me(req)}`);
+    flowRun("管理者の例外を消したとき", deps).catch((e) => console.warn("[mc-flow] 例外のあとの数え直しに失敗しました", e.message));
+    res.json({ ok: true, removed: r.rowCount, recount: true });
   }));
   // 配る条件（だれでも読める：インターン生も自分のリストの上で「どういう会社が配られているか」を見られるように。2026-12-09 福井さん）。
   //   次に「メンバーを選んで配る」ときの条件と、いちばん新しい「メンバーを選んで配る」（取り消していないもの）の日時・件数・そのとき外した日数
