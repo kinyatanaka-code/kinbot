@@ -17,7 +17,7 @@ import { RECENT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   /
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
-import { segOf } from "./mcseg.js";
+import { segOf, ckeyOf } from "./mcseg.js";
 import { hotLabel } from "./mcmodel_temperature.js";
 import { assignedName, resolveOwner } from "./mcmodel_owner.js";
 import { prevBucket } from "./mcapo.js";
@@ -27,6 +27,7 @@ import { mustCheck, mustOn, mustOnReset } from "./mcmust.js";   // 必須の証�
 import { leadOfRow } from "./mcrowlink.js";   // リード⇄行の結び方（server/mcrowlink.js）
 //   流れでは条件のオン・オフに関係なく全部の印を付ける（どれで外すかは preApply が設定で決める）
 const MUST_ALL = { rej30: true, evGrad: true, evEmp: true };
+import { icpOut, recentOut } from "./mcicp.js";
 import { cleanCfg, ICP_DEFAULT, icpAttrs, stageOf, preApply, compileCond, funnelOf, FIELDS, KAKE_RULES, KAKE_GROUPS, strongOk, STRONG_SKIP, hiresRead, ATTR_LABEL, ATTR_VALUES, FLOW_KAKERU, stepNo, stepOf, companyCap } from "./mcicp.js";
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { teamOf, teamLabel } from "./mcteam.js";
@@ -303,6 +304,39 @@ export async function flowWhyOf(leads, items, cfg, fn) {
   }
   return { leads: leads.length, companies: now.length, how, miss: miss.length, missSample: miss.slice(0, 10), strongMiss,
     ok: now.length - out.length, out: out.length, drop: tally(out.map((x) => x.drop || "（理由なし）")), lift, combo };
+}
+
+// 1社ごとに、架けるリストのどの条件に当たっているかを全部出す（2026-12-18 福井さん「それぞれどの条件でどれだけどの企業が落ちるのか CSV で出して」）。
+//   落ちた理由（drop）は最初に当たった1つだけなので、1つ外しても別の条件で落ちる会社が分からない。オンの条件を全部見て、当たったものを並べる。
+//   売れる形の会社（strongOk）はお断り・アーカイブで外さないので、ここでも数えない。読むだけで、設定は変えない
+export function flowAllWhy(x, cfg) {
+  const out = [], pre = x.pre, f0 = pre && Array.isArray(pre.flags) ? pre.flags : [];
+  const strong = f0.some((k) => STRONG_SKIP.includes(k)) && strongOk(pre, x.a, cfg);
+  for (const r of KAKE_RULES) {
+    if (!ruleOn(cfg, r) || r.k === "recent") continue;   // 最近かけたは recentOut で見る（日数と検討時期の例外があるため）
+    if (r.g !== "out") { if (f0.includes(r.k) && !(strong && STRONG_SKIP.includes(r.k))) out.push(r.label); continue; }
+    if (x.a) { const w = icpOut(x.a, { ...cfg, out: { [r.k]: true } }); if (w) out.push(w); }
+  }
+  if (pre && pre.other) out.push(pre.other);
+  const rc = recentOut(x.base, cfg); if (rc) out.push(rc);
+  return out;
+}
+//   leads（{ company, lid, ck, src }）を1件ずつ流れの統合リードに結びつけ、段・最初の理由・当たった条件を全部返す
+export async function flowRowsOf(leads, items, cfg, fn) {
+  const byLid = new Map(), byCk = new Map();
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    if (x.lid) byLid.set(String(x.lid).slice(0, 15), x);
+    if (x.ck && !byCk.has(x.ck)) byCk.set(x.ck, x);
+    if (i % 20000 === 19999) await new Promise((r) => setImmediate(r));
+  }
+  return leads.map((c) => {
+    const lid = c.lid ? String(c.lid).slice(0, 15) : "";
+    const x = (lid && byLid.get(lid)) || (c.ck && byCk.get(c.ck)) || null;
+    if (!x) return { ...c, found: false, callable: false, st: null, drop: "流れの統合リードに見つからない（会社名で結びつかない）", all: [] };
+    const [s] = restage([x], cfg, fn);
+    return { ...c, found: true, cn: x.cn, l: x.l, k: x.k, st: s.st, callable: s.st >= FLOW_KAKERU, drop: s.st >= FLOW_KAKERU ? "" : s.drop || "", all: flowAllWhy(x, cfg) };
+  });
 }
 
 // ---- 割り振りの相手：ダッシュボードの名簿のインサイド（8名） ----
@@ -859,14 +893,31 @@ export function registerMcFlow(app, deps) {
   }));
   // グループの会社が架けるリストのどの条件で落ちているか（読むだけ。2026-12-15 福井さん）。?group=保存したグループの番号
   app.get("/api/mccall/flow/why", adminOnly(async (req, res) => {
-    const { groupRepo, cutsLeads } = await import("./mccuts.js");
-    const g = await groupRepo.find(req.query.group);
-    if (!g) return res.status(404).json({ error: "グループが見つかりません。グループの番号を確かめてください" });
+    //   list＝リスト管理に取り込んだリストの鍵（2026-12-18）：MOCHICALL にまだ入っていない行も含めて、取り込んだ行1件ずつを見る。
+    //   rows=1 で1件ずつの一覧（rows）も返す（CSV にして、どの会社がどの条件で落ちたかを見るため）
+    const listKey = String(req.query.list || "").slice(0, 200), wantRows = req.query.rows === "1";
+    let leads, head;
+    if (listKey) {
+      const q = await P().query(`SELECT r.row_key, r.seq, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社情報：会社名', '') AS company,
+          COALESCE(NULLIF(r.data->>'companyTel1',''), r.data->>'会社情報：電話', '') AS tel,
+          COALESCE(NULLIF(r.sf->'lead'->>'id',''), NULLIF(r.data->>'sfLeadId',''), '') AS lid, l.name
+        FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at WHERE r.list_key = $1 ORDER BY r.seq`, [listKey]);
+      if (!q.rows.length) return res.status(404).json({ error: "リストが見つかりません。リスト管理の鍵を確かめてください" });
+      leads = q.rows.map((x) => ({ row: x.row_key, company: x.company, tel: x.tel, lid: x.lid, ck: ckeyOf(x.company) }));
+      head = { list: { key: listKey, name: q.rows[0].name } };
+    } else {
+      const { groupRepo, cutsLeads } = await import("./mccuts.js");
+      const g = await groupRepo.find(req.query.group);
+      if (!g) return res.status(404).json({ error: "グループが見つかりません。グループの番号を確かめてください" });
+      leads = await cutsLeads(g.filters);
+      head = { group: { id: g.id, name: g.name } };
+    }
     const S = await snap(deps);
     const { cfg } = await loadCfg();
-    const leads = await cutsLeads(g.filters);
-    const r = await flowWhyOf(leads, S.items, cfg, condOf(cfg).fn);
-    res.json({ ...r, callable: r.ok, ok: true, group: { id: g.id, name: g.name }, at: S.at });   // r.ok は入る社数（返事の ok と名前がぶつかるので callable にも入れる）
+    const fn = condOf(cfg).fn;
+    const r = await flowWhyOf(leads, S.items, cfg, fn);
+    const rows = wantRows ? await flowRowsOf(leads.slice(0, 5000), S.items, cfg, fn) : undefined;
+    res.json({ ...r, callable: r.ok, ok: true, ...head, rows, at: S.at });   // r.ok は入る社数（返事の ok と名前がぶつかるので callable にも入れる）
   }));
   // 配る条件（だれでも読める：インターン生も自分のリストの上で「どういう会社が配られているか」を見られるように。2026-12-09 福井さん）。
   //   次に「メンバーを選んで配る」ときの条件と、いちばん新しい「メンバーを選んで配る」（取り消していないもの）の日時・件数・そのとき外した日数

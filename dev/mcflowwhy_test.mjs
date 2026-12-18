@@ -6,7 +6,7 @@
 //     ④ 本番の量（統合リード13万件・グループ2,000件）で重くない
 //   使い方：node dev/mcflowwhy_test.mjs
 import assert from "node:assert/strict";
-import { flowWhyOf } from "../server/mcflow.js";
+import { flowWhyOf, flowRowsOf } from "../server/mcflow.js";
 import { ICP_DEFAULT, cleanCfg, compileCond } from "../server/mcicp.js";
 import { perf } from "./mcperf.mjs";
 
@@ -73,6 +73,22 @@ await t("④ 統合リード13万件・グループ2,000件で重くない", asy
   const gl = Array.from({ length: 2000 }, (_, i) => ({ company: `会社${i}`, lid: `00Q${String(i * 50).padStart(12, "0")}`, ck: `c${i * 50}` }));
   const r = await perf("過去失注のグループ2,000件 × 統合リード13万件の精査", () => flowWhyOf(gl, big, cfg, fn), { ms: 2000 });
   assert.equal(r.companies, 2000);
+});
+await t("⑤ 1社ずつの一覧（rows=1）：当たった条件を全部出す・結びつかない会社も行に残す", async () => {
+  const rows = await flowRowsOf(leads, items, cfg, fn);
+  assert.equal(rows.length, leads.length, "リードの数だけ行がある（重複リードも1行ずつ）");
+  const by = Object.fromEntries(rows.map((r) => [r.company, r]));
+  assert.equal(by["一"].callable, true); assert.deepEqual(by["一"].all, []);
+  assert.deepEqual(by["三"].all, ["アーカイブ・リサイクル", "新卒媒体の掲載の証拠が無い（必須）"], "2つの条件を両方出す");
+  assert.equal(by["三"].callable, false);
+  assert.ok(by["六"].all.some((w) => w.startsWith("最終架電から")), "最近かけたも出す");
+  assert.equal(by["どこにもない会社"].found, false);
+});
+await t("⑥ 1社ずつの一覧も統合リード13万件・5,000行で重くない", async () => {
+  const big = Array.from({ length: 134000 }, (_, i) => item(i, i % 3 ? ["arch"] : null, { lid: `00Q${String(i).padStart(12, "0")}`, ck: `c${i}` }));
+  const gl = Array.from({ length: 5000 }, (_, i) => ({ company: `会社${i}`, lid: "", ck: `c${i * 20}` }));
+  const r = await perf("取り込んだリスト5,000行 × 統合リード13万件の1社ずつの一覧", () => flowRowsOf(gl, big, cfg, fn), { ms: 2000 });
+  assert.equal(r.length, 5000);
 });
 
 console.log(`\n${ok} OK / ${ng} NG`);
