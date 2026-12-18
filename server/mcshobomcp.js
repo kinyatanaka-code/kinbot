@@ -144,6 +144,24 @@ SHOBO_TOOLS.push({ name: "mochicall_transcript_fill", description: "【管理者
     evidence: { type: "object", description: "書く：{k: 根拠の発言の引用（200字まで）}" },
     confirm: { type: "boolean", description: "true のときだけ書く（既定は下見）" } } } });
 
+// コール分析の「定性面」（2026-12-18 餌取さん「定性面の分析は自分の Claude で、Zoom Phone の分析内容のクオリティで出したい」）。
+//   読むのはこの道具を呼んだ Claude。kinbot のサーバーは AI を呼ばない。中身は server/mccallqual.js（書いた分析は画面のコール分析→定性面に出る）
+SHOBO_TOOLS.push({ name: "mochicall_callqual", description: "【管理者だけ】MOCHICALL のコール分析の「定性面」を作る道具。アポにならなかった通話の Zoom Phone の文字起こしを読み、人ごとに「①担当者につながるまで（phase=gate）」「②担当者につながったあと（phase=person）」で、アポにつながっていない行動を分析して書く。"
+  + "期間は月（from・to は YYYY-MM。省くと今月）。使い方：(1) who を省くと一覧＝期間にかけた人（name・calls・段ごとの録音のある通話の数 recorded）。"
+  + "(2) who（一覧の name）と phase を渡すと、その人・その段の、アポにならなかった通話の文字起こしを新しい順に返す（limit 既定15・最大30、chars は1通話の字数の上限 既定2500）。guide に見るところと書き方があるので、それに従って読む。"
+  + "(3) who・phase・analysis を渡し confirm=true で書く。analysis は {overview: 全体のまとめ2〜3文, items: [{act: アポにつながっていない行動, why: なぜアポにつながらないか, fix: 次はこうする（言い方の例は「」で）, n: 当てはまった通話のおよその本数}]}（items は多いものから最大5つ）。n には読んだ通話の本数を入れる。"
+  + "文字起こしに書かれていることだけを根拠にし、相手の会社名・人名は書かない。同じ人・段を書き直すと上書きされ、ほかの人・段はそのまま残る。全員分を作るときは、一覧の人ごとに gate と person の両方を読んで書く。",
+  inputSchema: { type: "object", properties: {
+    from: { type: "string", description: "開始月 YYYY-MM（省くと今月）" },
+    to: { type: "string", description: "終了月 YYYY-MM（省くと開始月と同じ。12か月まで）" },
+    who: { type: "string", description: "かけた人（一覧の name。メールでもよい）。省くと一覧" },
+    phase: { type: "string", enum: ["gate", "person"], description: "gate＝①担当者につながるまで、person＝②担当者につながったあと" },
+    limit: { type: "number", description: "読む：返す通話の数（既定15・最大30）" },
+    chars: { type: "number", description: "読む：1通話の文字起こしの字数の上限（既定2500・500〜4000）" },
+    analysis: { type: "object", description: "書く：{overview, items:[{act, why, fix, n}]}" },
+    n: { type: "number", description: "書く：読んだ通話の本数" },
+    confirm: { type: "boolean", description: "true のときだけ書く（既定は下見で何も書かない）" } } } });
+
 SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。管理者だけ
 
 SHOBO_TOOLS.push(...KB_TOOLS);   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
@@ -196,6 +214,16 @@ export async function shoboMcpCall(name, args, req) {
   if (name === "mochicall_transcript_fill") {
     if (a.log != null) return safe(await mcApi("POST", "/api/mccall/fill/transcript", req, { body: { log: a.log, values: a.values || {}, evidence: a.evidence || {}, confirm: a.confirm === true } }));
     return safe(await mcApi("GET", "/api/mccall/fill/transcript", req, { query: { days: String(a.days || 3), limit: String(a.limit || 10) } }));
+  }
+  if (name === "mochicall_callqual") {
+    const from = String(a.from || "").trim(), to = String(a.to || a.from || "").trim();
+    if (a.analysis != null) {
+      if (a.confirm !== true) return { note: "下見です。まだ書いていません。confirm=true を付けて呼ぶと、画面のコール分析→定性面に出ます", who: a.who, phase: a.phase, analysis: a.analysis };
+      return safe(await mcApi("PUT", "/api/mccall/callqual/member", req, { body: { from, to, who: a.who, phase: a.phase, analysis: a.analysis, n: a.n } }));
+    }
+    const q = { from, to };
+    if (a.who) Object.assign(q, { who: String(a.who), phase: String(a.phase || ""), limit: String(a.limit || 15), chars: String(a.chars || 2500) });
+    return safe(await mcApi("GET", "/api/mccall/callqual/source", req, { query: q }));
   }
   if (name === "mochicall_fill_stats") {
     return safe(await mcApi("GET", "/api/mccall/fill/stats", req, { query: { scope: a.scope === "all" ? "all" : "call", ...(a.fresh ? { fresh: "1" } : {}) } }));
