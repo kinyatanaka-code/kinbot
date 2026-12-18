@@ -4,34 +4,27 @@
 //   「各人のトークの文字起こしを元に、アポに繋がっていない行動を分析して文章で出して。①担当者につながるまで ②担当者に繋がったあと」
 //   「Zoom Phone の文字起こしから直接分析したい」。数字（定量面）だけでは、なぜアポにならないのかが分からないため。
 //
-// 何をするか：
-//   選んだ月の範囲で、人ごとに「アポにならなかった通話」の Zoom Phone の文字起こしを読み、Gemini に分析させて文章にする。
+// だれが分析するか（2026-12-18 餌取さん「定性面の分析は自分の Claude で、Zoom Phone の分析内容のクオリティで出したい」）：
+//   はじめはサーバーが MOCHICA の Gemini を呼んでいたが、やめた。いまは kinbot のコネクタの道具 mochicall_callqual（server/mcshobomcp.js）を使い、
+//   管理者の Claude が文字起こしを読んで書く。kinbot のサーバーは AI を呼ばない（Gemini の費用はかからない）。
+//   流れ：①一覧（期間にかけた人）→ ②1人・1段ぶんの文字起こしを読む → ③分析を書く（この表 mc_call_qual に残り、画面の定性面に出る）。
 //     ①担当者につながるまで   ：担当者と話せなかった通話（reach が person 以外）
 //     ②担当者につながったあと：担当者と話せたが、アポにならなかった通話（reach='person' かつ outcome が apo 以外）
 //   数え方の決まりは定量面（server/mccallstats.js）と同じ（取り消し以外・biz=MOCHICA・会社のある記録）。
-//
-// お金（2026-12-18 餌取さん「MOCHICALL の AI 課金は kinbot と切り離されている。田中さんの許可も得た。MOCHICALL の Gemini API から」）：
-//   Gemini はこのファイル（server/mc*.js）から呼ぶので、server/gemini_failover.js が MOCHICA 専用キーに差し替え、
-//   MOCHICA の月の上限（SHOBO_GEMINI_MONTHLY_LIMIT_JPY）の中で動く。DOC 側の共通キーには流れない。
-//   使いすぎないように：
-//     ・画面を開くだけでは AI を呼ばない。管理者が「分析する」を押したときだけ作り、答えは表 mc_call_qual に残す（次からは読むだけ）
-//     ・1人・1段あたり、新しい順に最大 QUAL_MAX 通話（1通話は QUAL_CHARS 字まで）。AI を呼ぶのは 1人・1段につき1回
-//     ・同じ期間の作り直しは QUAL_COOLDOWN_MS あける
 //   文字起こしは server/mcrec.js の transcriptLinesOf で読む（一度読んだ通話は mc_call_logs.transcript に控えがあり、Zoom を呼び直さない）。
 import { dbPool } from "./db.js";
 import { transcriptLinesOf } from "./mcrec.js";
 import { callstatsRange } from "./mccallstats.js";
 
 const P = () => dbPool();
-export const QUAL_MAX = 30;        // 1人・1段で読む通話の上限
-export const QUAL_CHARS = 1500;    // 1通話から AI に渡す字数の上限（長い通話は頭から）
-const QUAL_MIN_CHARS = 40;         // これより短い文字起こし（すぐ切られた・無音）は読まない
-const SCAN_MAX = QUAL_MAX * 3;     // 文字起こしの無い通話が続いても、Zoom を呼びすぎないよう探す本数の上限
-const QUAL_COOLDOWN_MS = 10 * 60 * 1000;
-const PHASES = [
+export const QUAL_MAX = 30;        // 1回に返す通話の上限（Claude が読み切れる量）
+export const QUAL_CHARS = 2500;    // 1通話の文字起こしの字数の上限（長い通話は頭から）
+const QUAL_MIN_CHARS = 40;         // これより短い文字起こし（すぐ切られた・無音）は返さない
+export const PHASES = [
   { k: "gate", label: "①担当者につながるまで", where: "COALESCE(g.reach, '') <> 'person'" },
   { k: "person", label: "②担当者につながったあと", where: "g.reach = 'person' AND COALESCE(g.outcome, '') <> 'apo'" },
 ];
+const phaseOf = (k) => PHASES.find((p) => p.k === k) || null;
 
 let _ready = null;
 function ensure() {
@@ -45,123 +38,119 @@ export function transcriptText(lines, max = QUAL_CHARS) {
   const s = (Array.isArray(lines) ? lines : []).map((x) => `${String((x && x.who) || "").trim() || "（話し手不明）"}：${String((x && x.text) || "").replace(/\s+/g, " ").trim()}`).filter((l) => !/：$/.test(l)).join("\n");
   return s.length > max ? `${s.slice(0, max)}…（以下略）` : s;
 }
-export function qualPrompt(phase, name, calls) {
-  const focus = phase === "gate"
-    ? `「担当者（採用の担当者・決める人）につながるまで」の行動を見てください。受付・代表・自動音声とのやりとりで、名乗り方・用件の伝え方・担当者名や部署の確かめ方・不在のときの聞き方（戻る時間・直通・折り返し）・断られたときの返し方など、担当者につながらなかった原因になっている営業側の行動を挙げてください。`
-    : `「担当者につながったあと」の行動を見てください。担当者と話せたのにアポにならなかった原因として、切り出し方・ヒアリング（採用の状況・時期・人数・困りごと）・相手の反応への返し方・断り文句への切り返し・アポの打診の有無と打診の仕方など、営業側の行動を挙げてください。`;
-  return `あなたは採用支援サービス（新卒採用）のテレアポを指導するマネージャーです。
-次は、インサイドセールスの「${name}」さんがかけて、アポにならなかった通話 ${calls.length} 本の文字起こしです（話し手の名前が分からないときは、「ネオキャリア」と名乗っている側が${name}さんです）。
-${focus}
-
-決まり：
-- 文字起こしに書かれていることだけを根拠にする。想像で足さない。相手の会社名・人名は書かない。
-- 何度も出てくる行動を優先し、多いものから最大5つ。1本だけの出来事は、目立つものだけ。
-- やさしい日本語で、本人が読んで次の電話で直せる書き方にする。
-- 次の JSON だけを返す：
-{"overview": "全体のまとめ（2〜3文）", "items": [{"act": "アポにつながっていない行動（1文）", "why": "なぜアポにつながらないか（1文）", "fix": "次はこうする（1文・言い方の例があれば「」で）", "n": 当てはまった通話のおよその本数}]}
-
-文字起こし：
-${calls.map((c, i) => `――― 通話${i + 1} ―――\n${c}`).join("\n")}`;
+// Claude に「何を見て、どう書くか」を渡す（毎回同じ物差しで書けるように）
+export function qualGuide(k) {
+  const focus = k === "gate"
+    ? "「担当者（採用の担当者・決める人）につながるまで」の行動を見る。受付・代表・自動音声とのやりとりで、名乗り方・用件の伝え方・担当者名や部署の確かめ方・不在のときの聞き方（戻る時間・直通・折り返し）・断られたときの返し方など、担当者につながらなかった原因になっている営業側の行動。"
+    : "「担当者につながったあと」の行動を見る。担当者と話せたのにアポにならなかった原因として、切り出し方・ヒアリング（採用の状況・時期・人数・困りごと）・相手の反応への返し方・断り文句への切り返し・アポの打診の有無と打診の仕方など、営業側の行動。";
+  return `${focus}
+決まり：文字起こしに書かれていることだけを根拠にする（想像で足さない）。相手の会社名・人名は書かない。何度も出てくる行動を優先し、多いものから最大5つ。やさしい日本語で、本人が読んで次の電話で直せる書き方にする。
+書く形：overview＝全体のまとめ（2〜3文）。items＝[{act: アポにつながっていない行動（1文）, why: なぜアポにつながらないか（1文）, fix: 次はこうする（1文・言い方の例があれば「」で）, n: 当てはまった通話のおよその本数}]`;
 }
-// AI の答えを決まった形にそろえる（長すぎる文・変な値は切る）
+// 書かれた分析を決まった形にそろえる（長すぎる文・変な値は切る）。形が違えば null
 export function qualClean(j) {
   const s = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
   if (!j || typeof j !== "object") return null;
   const items = (Array.isArray(j.items) ? j.items : []).map((x) => ({ act: s(x && x.act, 200), why: s(x && x.why, 200), fix: s(x && x.fix, 240), n: Math.max(0, Math.min(999, parseInt(x && x.n, 10) || 0)) }))
     .filter((x) => x.act).slice(0, 5);
-  const overview = s(j.overview, 400);
+  const overview = s(j.overview, 600);
   return overview || items.length ? { overview, items } : null;
 }
-
-// ───── Gemini（MOCHICA 専用キーに差し替わる） ─────
-async function askGemini(prompt) {
-  // 鍵とモデルは送る直前に server/gemini_failover.js が MOCHICA 専用のものへ差し替える（共通キーには流れない）
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY || "")}`, {
-    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120000),
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096, temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } } }) });
-  if (!res.ok) {
-    const b = await res.text().catch(() => "");
-    throw new Error(res.status === 429 ? "MOCHICA の AI の今月の上限に達したか、混み合っています。時間をおいてください" : `Gemini ${res.status} ${b.slice(0, 120)}`);
-  }
-  const j = await res.json();
-  const t = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || "").join("") || "";
-  const o = qualClean(JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, "")));
-  if (!o) throw new Error("AI の答えが読めませんでした");
-  return o;
+// 期間の答え（res）に、1人・1段の分析を入れる。前の答えの、ほかの人・ほかの段はそのまま残す
+export function mergeQual(res, { rg, who, name, calls, k, analysis, n, by, at }) {
+  const r = res && Array.isArray(res.members) ? { ...res, members: res.members.map((m) => ({ ...m })) } : { members: [] };
+  Object.assign(r, { from: rg.from, to: rg.to, fromM: rg.fromM, toM: rg.toM, max: QUAL_MAX, src: "claude" });
+  let m = r.members.find((x) => x.who === who);
+  if (!m) r.members.push((m = { who }));
+  if (name) m.name = name; if (calls != null) m.calls = calls;
+  m[k] = { n: Math.max(0, parseInt(n, 10) || 0), ...analysis, by: by || "", at: at || new Date().toISOString() };
+  r.members.sort((a, b) => (b.calls || 0) - (a.calls || 0));
+  return r;
 }
 
-// ───── 作る ─────
-async function readCalls(who, rg, phase) {
-  const since = new Date(Date.parse(`${rg.from}T00:00:00+09:00`)), until = new Date(Date.parse(`${rg.to}T00:00:00+09:00`) + 864e5);
-  const rows = (await P().query(`SELECT g.id, g.rec, g.transcript FROM mc_call_logs g
-    WHERE NOT g.undone AND g.biz = 'MOCHICA' AND g.lead_id IS NOT NULL AND g.created_at >= $1 AND g.created_at < $2 AND lower(g.caller) = $3
-      AND COALESCE(g.outcome, '') <> 'apo' AND ${phase.where} AND (g.transcript IS NOT NULL OR g.rec->>'recId' IS NOT NULL)
-    ORDER BY g.created_at DESC LIMIT ${SCAN_MAX}`, [since, until, who])).rows;
+// ───── DB から読む ─────
+const rangeTimes = (rg) => [new Date(Date.parse(`${rg.from}T00:00:00+09:00`)), new Date(Date.parse(`${rg.to}T00:00:00+09:00`) + 864e5)];
+const BASE = `NOT g.undone AND g.biz = 'MOCHICA' AND g.lead_id IS NOT NULL AND g.created_at >= $1 AND g.created_at < $2`;
+// 期間にかけた人と、段ごとの「読める見込みのある通話」（録音か文字起こしのある、アポ以外）の数
+async function membersOf(rg, nameMap) {
+  const [since, until] = rangeTimes(rg);
+  const rows = (await P().query(`SELECT lower(g.caller) AS who, count(*)::int AS calls,
+      count(*) FILTER (WHERE COALESCE(g.outcome, '') <> 'apo' AND ${PHASES[0].where} AND (g.transcript IS NOT NULL OR g.rec->>'recId' IS NOT NULL))::int AS gate,
+      count(*) FILTER (WHERE COALESCE(g.outcome, '') <> 'apo' AND ${PHASES[1].where} AND (g.transcript IS NOT NULL OR g.rec->>'recId' IS NOT NULL))::int AS person
+    FROM mc_call_logs g WHERE ${BASE} AND COALESCE(g.caller, '') <> '' GROUP BY 1 ORDER BY 2 DESC`, [since, until])).rows;
+  const names = await nameMap().catch(() => new Map());
+  return rows.map((r) => ({ who: r.who, name: names.get(r.who) || r.who.split("@")[0], calls: r.calls, recorded: { gate: r.gate, person: r.person } }));
+}
+// 1人・1段の、アポにならなかった通話の文字起こし（新しい順）
+async function sourceOf(rg, who, ph, limit, chars) {
+  const [since, until] = rangeTimes(rg);
+  const rows = (await P().query(`SELECT g.id, g.created_at, g.reach, g.outcome, g.reason, g.rec, g.transcript FROM mc_call_logs g
+    WHERE ${BASE} AND lower(g.caller) = $3 AND COALESCE(g.outcome, '') <> 'apo' AND ${ph.where} AND (g.transcript IS NOT NULL OR g.rec->>'recId' IS NOT NULL)
+    ORDER BY g.created_at DESC LIMIT ${limit * 3}`, [since, until, who])).rows;   // 文字起こしの無い通話が続いても Zoom を呼びすぎないよう、探すのは3倍まで
   const out = [];
   for (const g of rows) {
-    if (out.length >= QUAL_MAX) break;
+    if (out.length >= limit) break;
     const { lines } = await transcriptLinesOf(g).catch(() => ({ lines: [] }));
-    const t = transcriptText(lines);
-    if (t.replace(/\s/g, "").length >= QUAL_MIN_CHARS) out.push(t);
+    const text = transcriptText(lines, chars);
+    if (text.replace(/\s/g, "").length < QUAL_MIN_CHARS) continue;
+    out.push({ log: g.id, at: new Date(g.created_at).toISOString(), reach: g.reach || "", outcome: g.outcome || "", reason: g.reason || "", transcript: text });
   }
   return out;
 }
 
-const _runs = new Map();   // 期間の鍵 → 作っている途中の様子（同じ期間を2人が押しても、作るのは1回）
-async function build(key, rg, nameMap, by) {
-  const st = _runs.get(key);
-  const since = new Date(Date.parse(`${rg.from}T00:00:00+09:00`)), until = new Date(Date.parse(`${rg.to}T00:00:00+09:00`) + 864e5);
-  const whos = (await P().query(`SELECT lower(g.caller) AS who, count(*)::int AS n FROM mc_call_logs g
-    WHERE NOT g.undone AND g.biz = 'MOCHICA' AND g.lead_id IS NOT NULL AND g.created_at >= $1 AND g.created_at < $2 AND COALESCE(g.caller, '') <> ''
-    GROUP BY 1 ORDER BY 2 DESC`, [since, until])).rows;
-  const names = await nameMap().catch(() => new Map());
-  st.total = whos.length;
-  const members = [];
-  for (const w of whos) {
-    const name = names.get(w.who) || w.who.split("@")[0];
-    st.now = name;
-    const m = { who: w.who, name, calls: w.n };
-    for (const ph of PHASES) {
-      const calls = await readCalls(w.who, rg, ph);
-      if (!calls.length) { m[ph.k] = { n: 0, note: "読める文字起こしがありませんでした（Zoom Phone の録音・文字起こしが無い通話だけでした）" }; continue; }
-      try { m[ph.k] = { n: calls.length, ...(await askGemini(qualPrompt(ph.k, name, calls))) }; }
-      catch (e) { console.error("[mccallqual] 分析できませんでした", w.who, ph.k, e.message); m[ph.k] = { n: calls.length, error: e.message.slice(0, 200) }; }
-    }
-    members.push(m); st.done = members.length;
-  }
-  const res = { from: rg.from, to: rg.to, fromM: rg.fromM, toM: rg.toM, members, max: QUAL_MAX };
-  await P().query(`INSERT INTO mc_call_qual (pkey, res, at, by_user) VALUES ($1, $2, now(), $3) ON CONFLICT (pkey) DO UPDATE SET res = $2, at = now(), by_user = $3`, [key, JSON.stringify(res), by || null]);
-  console.log(`[mccallqual] 定性面を作りました ${key}（${members.length}人）`);
+// 人の指定は、メールでも名前でもよい（コネクタは社員のメールを名前に置き換えて返すので、Claude は名前で指すことが多い）。
+//   名前は空白を無視して、そろっているものか、頭が合う1人だけ（2人以上に当たるときは選べない）
+export function pickMember(members, q) {
+  const k = String(q || "").trim().toLowerCase(); if (!k) return null;
+  const nz = (v) => String(v || "").replace(/[\s　]/g, "").toLowerCase();
+  const byMail = members.find((m) => m.who === k); if (byMail) return byMail;
+  const same = members.filter((m) => nz(m.name) === nz(k)); if (same.length === 1) return same[0];
+  const head = members.filter((m) => nz(m.name).startsWith(nz(k)) || nz(k).startsWith(nz(m.name))); return head.length === 1 ? head[0] : null;
 }
 
 export function registerMcCallQual(app, { adminOnly, nameMap, me }) {
-  // 見る：残っている答えと、作っている途中の様子を返す（AI は呼ばない）。管理者だけ（メンバー全員の分析が並ぶため）
+  // 画面が見る：残っている分析（AI は呼ばない）。管理者だけ（メンバー全員の分析が並ぶため）
   app.get("/api/mccall/callqual", adminOnly(async (req, res) => {
     const rg = callstatsRange(String(req.query.from || ""), String(req.query.to || ""));
     if (rg.error) return res.status(400).json({ ok: false, error: rg.error });
     await ensure();
-    const key = `${rg.fromM}_${rg.toM}`;
-    const r = (await P().query(`SELECT res, at, by_user FROM mc_call_qual WHERE pkey = $1`, [key])).rows[0];
-    const st = _runs.get(key);
-    res.json({ ok: true, fromM: rg.fromM, toM: rg.toM, running: st && !st.end ? { done: st.done, total: st.total, now: st.now } : null, lastError: st && st.err ? st.err : "",
-      at: r ? r.at : null, by: r ? r.by_user : null, ...(r ? r.res : { members: null }) });
+    const r = (await P().query(`SELECT res, at, by_user FROM mc_call_qual WHERE pkey = $1`, [`${rg.fromM}_${rg.toM}`])).rows[0];
+    res.json({ ok: true, fromM: rg.fromM, toM: rg.toM, at: r ? r.at : null, by: r ? r.by_user : null, max: QUAL_MAX, ...(r ? r.res : { members: null }) });
   }));
-  // 作る（AI を呼ぶ）：押したときだけ。裏で作り、画面は GET で様子を見る
-  app.post("/api/mccall/callqual/run", adminOnly(async (req, res) => {
-    const b = req.body || {};
-    const rg = callstatsRange(String(b.from || req.query.from || ""), String(b.to || req.query.to || ""));
+  // Claude（コネクタ）が読む：who が無ければ人の一覧、who と phase があれば、その人・その段の文字起こし
+  app.get("/api/mccall/callqual/source", adminOnly(async (req, res) => {
+    const rg = callstatsRange(String(req.query.from || ""), String(req.query.to || ""));
     if (rg.error) return res.status(400).json({ ok: false, error: rg.error });
+    const members = await membersOf(rg, nameMap);
+    if (!String(req.query.who || "").trim()) return res.json({ ok: true, from: rg.from, to: rg.to, fromM: rg.fromM, toM: rg.toM, phases: PHASES.map((p) => ({ k: p.k, label: p.label })), members });
+    const mem = pickMember(members, req.query.who);
+    if (!mem) return res.status(400).json({ ok: false, error: "その人はこの期間に MOCHICALL でかけていないか、名前で1人に決められません。一覧の名前をそのまま入れてください" });
+    const who = mem.who;
+    const ph = phaseOf(String(req.query.phase || ""));
+    if (!ph) return res.status(400).json({ ok: false, error: "phase は gate（①担当者につながるまで）か person（②担当者につながったあと）にしてください" });
+    const limit = Math.max(1, Math.min(QUAL_MAX, parseInt(req.query.limit, 10) || 15));
+    const chars = Math.max(500, Math.min(4000, parseInt(req.query.chars, 10) || QUAL_CHARS));
+    const calls = await sourceOf(rg, who, ph, limit, chars);
+    res.json({ ok: true, from: rg.from, to: rg.to, who, name: mem.name, phase: ph.k, label: ph.label, guide: qualGuide(ph.k), count: calls.length, calls,
+      note: calls.length ? "" : "この人・この段で読める文字起こしがありませんでした（Zoom Phone の録音・文字起こしが無い通話だけでした）" });
+  }));
+  // Claude（コネクタ）が書く：1人・1段の分析を、期間の答えに入れる（ほかの人・段はそのまま）
+  app.put("/api/mccall/callqual/member", adminOnly(async (req, res) => {
+    const b = req.body || {};
+    const rg = callstatsRange(String(b.from || ""), String(b.to || ""));
+    if (rg.error) return res.status(400).json({ ok: false, error: rg.error });
+    const ph = phaseOf(String(b.phase || ""));
+    if (!String(b.who || "").trim() || !ph) return res.status(400).json({ ok: false, error: "who（かけた人の名前かメール）と phase（gate か person）を入れてください" });
+    const analysis = qualClean(b.analysis);
+    if (!analysis) return res.status(400).json({ ok: false, error: "analysis に overview（まとめ）か items（行動・なぜ・次は）を入れてください" });
     await ensure();
     const key = `${rg.fromM}_${rg.toM}`;
-    const cur = _runs.get(key);
-    if (cur && !cur.end) return res.json({ ok: true, running: true });
-    const last = (await P().query(`SELECT at FROM mc_call_qual WHERE pkey = $1`, [key])).rows[0];
-    const wait = last ? QUAL_COOLDOWN_MS - (Date.now() - new Date(last.at).getTime()) : 0;
-    if (wait > 0) return res.status(429).json({ ok: false, error: `さっき作ったばかりです。AI の費用を抑えるため、あと${Math.ceil(wait / 60000)}分おいてから押してください。` });
-    const st = { done: 0, total: 0, now: "", end: false, err: "" };
-    _runs.set(key, st);
-    build(key, rg, nameMap, me(req)).catch((e) => { st.err = `作れませんでした：${e.message}`; console.error("[mccallqual]", e.message); }).finally(() => { st.end = true; });
-    res.json({ ok: true, running: true });
+    const mem = pickMember(await membersOf(rg, nameMap), b.who);
+    if (!mem) return res.status(400).json({ ok: false, error: "その人はこの期間に MOCHICALL でかけていないか、名前で1人に決められません。一覧の名前をそのまま入れてください" });
+    const who = mem.who;
+    const cur = (await P().query(`SELECT res FROM mc_call_qual WHERE pkey = $1`, [key])).rows[0];
+    const next = mergeQual(cur && cur.res, { rg, who, name: mem.name, calls: mem.calls, k: ph.k, analysis, n: b.n, by: me(req) });
+    await P().query(`INSERT INTO mc_call_qual (pkey, res, at, by_user) VALUES ($1, $2, now(), $3) ON CONFLICT (pkey) DO UPDATE SET res = $2, at = now(), by_user = $3`, [key, JSON.stringify(next), me(req) || null]);
+    res.json({ ok: true, saved: { period: key, who, name: mem.name, phase: ph.k, items: analysis.items.length } });
   }));
 }

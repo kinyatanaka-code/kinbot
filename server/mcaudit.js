@@ -73,7 +73,9 @@ const MCP操作名 = { mochica_miitel_import: "MCPでMiiTelの会議を取り込
   // 案件共有（2026-12-09 福井さん）：先方の連絡先を読む道具なので、だれがいつ呼んだかを残す
   mochicall_case_share: "MCPで案件共有の下書き",
   // 文字起こしから埋める（2026-12-15 福井さん）：SF のリードに書くので、だれがいつ呼んだかを残す
-  mochicall_transcript_fill: "MCPで文字起こしからSFを埋める" };
+  mochicall_transcript_fill: "MCPで文字起こしからSFを埋める",
+  // コール分析の定性面（2026-12-18 餌取さん）：文字起こしを読み、分析を書くので、だれがいつ呼んだかを残す
+  mochicall_callqual: "MCPでコール分析の定性面を作る" };
 export const MCP監査対象 = new Set(Object.keys(MCP操作名));
 
 function 名前を付ける(method, path) {
