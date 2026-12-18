@@ -417,7 +417,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       <div class="bl-home-h"><h2>リスト管理</h2><span class="bl-acts"><span data-fix4></span><button type="button" class="bl-add" data-newlead hidden title="会社を1社ずつ手で入れて、選んだ人のかけるリストに入れます（MOCHICALL の中だけ・SF には作りません。管理者だけ）">${PLUS}リードを作る</button><button type="button" class="bl-add" data-listopen hidden title="ふだんリスト管理を開けない人（インターン生など）に、自分が担当の会社だけを全件見せます（読むだけ。管理者だけ）">${PLUS}リストを見せる人</button><button type="button" class="bl-add" data-addlist>${PLUS}リスト追加</button></span></div>
       <div data-arules></div>
       ${tabs}
-      ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "ana" ? '<div data-tana><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "lana" ? '<div data-lana><div class="mc-note">読み込んでいます…</div></div></div>' : `
+      ${homeTab === "cuts" ? '<div data-cuts><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "ana" ? '<div data-tana><div class="mc-note">読み込んでいます…</div></div></div>' : homeTab === "lana" ? '<div data-lana><div class="mc-note">読み込んでいます…</div></div><div data-cana><div class="mc-note">読み込んでいます…</div></div></div>' : `
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
       ${fig}
       ${tierH(1, "かけるリスト", "")}
@@ -512,7 +512,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     if (homeTab === "cuts") { const el = root.querySelector("[data-cuts]"); if (window.mcCuts && el) window.mcCuts.render(el); else if (el) el.innerHTML = '<div class="mc-note">切り口の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     if (homeTab === "ana") { const el = root.querySelector("[data-tana]"); if (window.mcTodayAna && el) window.mcTodayAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">かけ先分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     // リスト分析（2026-12-09 福井さん「担当接続の差の中身」「リスト要因」・中身は public/mclistana.js）
-    if (homeTab === "lana") { const el = root.querySelector("[data-lana]"); if (window.mcListAna && el) window.mcListAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">リスト分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
+    //   コール分析（2026-12-18 餌取さん「リスト分析のタブで見れるように。新しくタブを作る必要はない」）：リスト分析の下に、月で選ぶ①〜④の表を出す（中身は public/mccallstats.js）
+    if (homeTab === "lana") { const el = root.querySelector("[data-lana]"); if (window.mcListAna && el) window.mcListAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">リスト分析の画面を読み込めませんでした。ページを読み直してください。</div>';
+      const ce = root.querySelector("[data-cana]"); if (window.mcCallStats && ce) window.mcCallStats.render(ce); else if (ce) ce.innerHTML = '<div class="mc-note">コール分析を読み込めませんでした。ページを読み直してください。</div>'; return; }
     // 統合リード・温度・ステージの件数（5段）。押すと、その条件の統合リードの表
     const openUni = (o) => { if (!m0) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = o.uni || "1"; tierF = o.tier || ""; hotF = o.hot || ""; page = 0; openList(); };
     // かけられるリストのうち MOCHICALL に無い行を入れる（2026-11-30 福井さん「約3万件を MOCHICALL に入れて」）。管理者だけに出す（ほかの人は 403 で出さない）
