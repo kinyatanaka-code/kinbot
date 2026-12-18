@@ -4,7 +4,7 @@
 //   ・月の範囲：今月は今日まで・終了月の最後の日・12か月まで・逆順や先の月はわけを返す
 //   ・週は月曜はじまり、見出しは実際にかけた最初の日〜最後の日（W1（12/1〜12/4）の形）
 //   ・個人はアポの多い順（同じならコールの多い順）、名簿の0本の人も③に並ぶ
-//   ・リスト分析のタブの下に出す（新しいタブは作らない。mcbales.js が mcCallStats を呼ぶ）
+//   ・リスト分析の右の「コール分析」タブに出す（mcbales.js が mcCallStats を呼ぶ）
 // 使い方：node dev/mccallstats_test.mjs
 import path from "node:path";
 import fs from "node:fs";
@@ -59,11 +59,12 @@ t("④ 個人×週：週の見出しは組織全体の週とそろう", () => {
 t("記録が無いとき：空の表になる", () => {
   const e = summarizeCalls({ rows: [] }); assert.deepEqual(e.tot, { calls: 0, conn: 0, apo: 0 }); assert.equal(e.weeks.length, 0); assert.equal(e.members.length, 0);
 });
-t("画面：新しいタブは作らず、リスト分析のタブの下で mcCallStats を呼ぶ", () => {
+t("画面：リスト分析の右にコール分析のタブがあり、そのタブで mcCallStats を呼ぶ（リスト分析の下には出さない）", () => {
   const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");
-  assert.ok(!b.includes('data-tab="cana"'), "コール分析のタブは無い");
-  assert.ok(b.includes('<div data-lana><div class="mc-note">読み込んでいます…</div></div><div data-cana>'), "リスト分析の下にコール分析の場所");
-  assert.ok(b.includes("window.mcCallStats.render(ce)"));
+  assert.ok(/リスト分析<\/button><button type="button" role="tab" data-tab="cana"[^>]*>コール分析<\/button>/.test(b), "リスト分析の右にタブ");
+  assert.ok(b.includes(`homeTab === "cana" ? '<div data-cana>`), "コール分析のタブの中に出す");
+  assert.ok(!b.includes('</div><div data-cana>'), "リスト分析の下には出さない");
+  assert.ok(b.includes("window.mcCallStats.render(el)"));
   const h = fs.readFileSync(path.join(ROOT, "public/mochica.html"), "utf8");
   assert.ok(/<script src="\/mccallstats\.js\?v=/.test(h));
   const m = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
