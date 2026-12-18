@@ -246,6 +246,26 @@ await t("B13 ほかの処理が読んだページの使い回し（2026-12-16）
   const st = await M.sizeStats({ fresh: true });
   assert.ok(st.reuse.pages.mynavi >= 1 && st.reuse.hires >= 2, JSON.stringify(st.reuse));
 });
+await t("B13b 控えたマイナビのページが同じ名前の別の会社なら使わない（2026-12-18・問合せ先のメール）", async () => {
+  const H = await import("../server/mchires.js");
+  const html = `<html><h1>株式会社デルタ</h1><table><tr><th>従業員</th><td>900名</td></tr></table> 募集人数 30名 問合せ先 採用担当 recruit@delta-other.co.jp</html>`;
+  assert.equal(await H.stashFromHtml("https://job.mynavi.jp/28/pc/search/corp999/outline.html", html, { corp: "999", src: "試験", facts: M.mynaviFacts }), true);
+  assert.match((await q(`SELECT mails FROM mc_hires_page WHERE corp = '999'`)).rows[0].mails || "", /delta-other\.co\.jp/);
+  //   リードの会社のメールは別のドメイン
+  const id = await lead(L1, "d9", "株式会社デルタ");
+  await q(`UPDATE mc_call_leads SET seg = '{"ckey":"zz-delta"}'::jsonb, info = '{"email":"info@delta-real.co.jp"}'::jsonb WHERE id = $1`, [id]);
+  await q(`INSERT INTO mc_size (ckey, company, mynavi_id, tried, at, next_at) VALUES ('zz-delta', '株式会社デルタ', '999', '{"tried":[]}', now(), now() + interval '90 days') ON CONFLICT DO NOTHING`);
+  await M.reuseDrain();
+  const r = (await q(`SELECT hires, emp, mynavi_id FROM mc_size WHERE ckey = 'zz-delta'`)).rows[0];
+  assert.equal(r.hires, null, "別の会社の募集人数は入れない"); assert.equal(r.emp, null, "別の会社の従業員数は入れない");
+  assert.equal(r.mynavi_id, null, "マイナビの列も読みに行かない");
+  //   同じドメインなら使う
+  await q(`UPDATE mc_call_leads SET info = '{"email":"info@delta-other.co.jp"}'::jsonb WHERE id = $1`, [id]);
+  await q(`UPDATE mc_size SET mynavi_id = '999' WHERE ckey = 'zz-delta'`);
+  await M.reuseDrain();
+  const r2 = (await q(`SELECT hires, emp FROM mc_size WHERE ckey = 'zz-delta'`)).rows[0];
+  assert.equal(r2.hires, 30); assert.equal(r2.emp, 900);
+});
 await t("B10 夜ごとの伸び（emp_at・hires_at・mynavi_at を夜の窓で数える）・管理者だけ", async () => {
   const k = picked.find((x) => x.company === "株式会社アルファ").k;
   await M.saveSize(k, "株式会社アルファ", { emp: { n: 320, src: "gBizINFO（国の法人情報）", url: "https://info.gbiz.go.jp/" }, hires: null, tried: ["gBizINFO"] });

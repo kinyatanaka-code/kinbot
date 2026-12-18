@@ -20,6 +20,7 @@
 //     公式サイトでは、近くに新卒の言葉（新卒・○年卒・学生・大卒）があるときだけ使う。新卒媒体のページは新卒とみなす。
 import { politeGet } from "./mcintent_fetch.js";
 import { extractAnchors, findRecruitLinks, htmlToText } from "./mcintent_html.js";
+import { mailsIn } from "./mcmnid.js";   // マイナビの問合せ先のメール（同じ名前の別の会社の数を使わないため。2026-12-18）
 
 const nk = (s) => String(s ?? "").normalize("NFKC");
 const MAX_PAGES = 4;
@@ -291,6 +292,8 @@ export async function ensurePage() {
   await dbPool().query(`CREATE TABLE IF NOT EXISTS mc_hires_page (url TEXT PRIMARY KEY, corp TEXT, n INT, few BOOLEAN, year TEXT, kind TEXT, text TEXT,
     emp INT, src TEXT, at TIMESTAMPTZ DEFAULT now())`);
   await dbPool().query(`CREATE INDEX IF NOT EXISTS mc_hires_page_corp ON mc_hires_page (corp)`);
+  //   マイナビの問合せ先のメール（夜の調べが使う前に、リードの会社のメールと見比べる。まだ小さい新しい表なので列を足してよい）
+  await dbPool().query(`ALTER TABLE mc_hires_page ADD COLUMN IF NOT EXISTS mails TEXT`);
   _pe = true;
 }
 //   r = { n, few, year, kind, text, emp }。数も若干名も従業員数も無ければ残さない
@@ -298,9 +301,10 @@ export async function stashPage(url, r, { corp = "", src = "" } = {}) {
   if (!url || !r || (r.n == null && !r.few && !(r.emp > 0))) return false;
   if (!dbPool()) return false;
   await ensurePage();
-  await dbPool().query(`INSERT INTO mc_hires_page (url, corp, n, few, year, kind, text, emp, src, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
-    ON CONFLICT (url) DO UPDATE SET corp=$2, n=$3, few=$4, year=$5, kind=$6, text=$7, emp=$8, src=$9, at=now()`,
-  [String(url).slice(0, 400), corp || null, r.n ?? null, !!r.few, r.year || null, r.kind || null, String(r.text || "").slice(0, 80), r.emp > 0 ? r.emp : null, String(src || "").slice(0, 80)]);
+  await dbPool().query(`INSERT INTO mc_hires_page (url, corp, n, few, year, kind, text, emp, src, mails, at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+    ON CONFLICT (url) DO UPDATE SET corp=$2, n=$3, few=$4, year=$5, kind=$6, text=$7, emp=$8, src=$9, mails=$10, at=now()`,
+  [String(url).slice(0, 400), corp || null, r.n ?? null, !!r.few, r.year || null, r.kind || null, String(r.text || "").slice(0, 80), r.emp > 0 ? r.emp : null, String(src || "").slice(0, 80),
+    (Array.isArray(r.mails) && r.mails.length) ? r.mails.slice(0, 5).join(",").slice(0, 300) : null]);
   return true;
 }
 export async function pageFor(url) {
@@ -319,7 +323,9 @@ export async function stashFromHtml(url, html, { corp = "", src = "", facts = nu
       if (f.planned) r = { n: f.planned.n, few: false, year: y ? `20${y}年卒` : "", kind: "新卒・募集人数", text: f.planned.text };
       else if (f.hired && f.hired.n > 0) r = { n: f.hired.n, few: false, year: `${f.hired.year}年`, kind: "新卒・採用実績", text: `過去3年間の新卒採用者数 ${f.hired.year}年 ${f.hired.n}名` };
       else if (!r) r = { n: null, few: false };
-      r = { ...r, emp: f.emp || null };
+      //   問合せ先のメールも残す（mcsize.js の readMynavi と同じ取り方。同じ名前の別の会社の数を使わないため）
+      const mails = mailsIn((text.match(/(?:問合せ先|問い合わせ先|問合わせ先|連絡先)[\s\S]{0,600}/g) || []).join(" "));
+      r = { ...r, emp: f.emp || null, mails };
     }
     return await stashPage(url, r || {}, { corp, src });
   } catch { return false; }

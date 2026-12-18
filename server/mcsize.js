@@ -579,7 +579,7 @@ export const REUSE_INTENT = "新卒媒体の企業ページ（インテントの
 const REUSE_SQL = (where, lim = "") => `SELECT s.ckey, s.company, s.mynavi_id, (s.emp IS NULL) AS need_emp, (s.hires IS NULL) AS need_hires,
     im.url AS iurl, im.state->'evidence'->'卒年面' AS iface, im.state->'faces' AS ifaces, im.state->'evidence'->'採用実績系列' AS ihired,
     im.state->'evidence'->'会社データ'->>'従業員数' AS iemp,
-    p.url AS purl, p.n AS pn, p.few AS pfew, p.year AS pyear, p.kind AS pkind, p.text AS ptext, p.emp AS pemp
+    p.url AS purl, p.n AS pn, p.few AS pfew, p.year AS pyear, p.kind AS pkind, p.text AS ptext, p.emp AS pemp, p.mails AS pmails
   FROM mc_size s
   LEFT JOIN mc_intent_media im ON im.ckey = s.ckey AND COALESCE(im.fp,'') <> ''
   LEFT JOIN LATERAL (SELECT * FROM mc_hires_page p WHERE s.mynavi_id IS NOT NULL AND p.corp = s.mynavi_id AND p.at > now() - interval '${PAGE_DAYS} days' ORDER BY p.at DESC LIMIT 1) p ON true
@@ -599,6 +599,20 @@ export function reuseOf(r) {
   const done = (!r.need_hires || !!hires) && (!r.need_emp || !!emp);
   return { hires, emp, done };
 }
+//   控えたマイナビの会社概要に問合せ先のメールがあれば、リードの会社のメールと見比べる（readMynavi と同じ確かめ。2026-12-18）。
+//   同じ名前の別の会社なら、その数は使わず、マイナビの調べも「見つからない」にする（saveMnMail が mc_size の企業番号も外す）
+async function pageGuard(r) {
+  if (!r || !r.purl || !r.pmails) return r;
+  //   リードのメールを読むのは重い（mc_call_leads の ckey に索引が無い）ので、控えの数を本当に使うときだけ見比べる。
+  //   使えば値が入って次から選ばれず、別の会社なら企業番号が外れて選ばれないので、1社につき1回で済む
+  if (!((r.need_hires && r.pn > 0) || (r.need_emp && r.pemp > 0))) return r;
+  const mails = String(r.pmails).split(",").filter(Boolean);
+  const j = mnJudge({ mails }, { name: r.company, domains: await leadDomains(r.ckey).catch(() => []) });
+  if (j.v !== "other") return r;
+  await saveMnMail(r.ckey, { mails, judge: j, url: r.purl }).catch(() => {});
+  _reuse.other++;
+  return { ...r, purl: null, pn: null, pfew: null, pyear: null, pkind: null, ptext: null, pemp: null, pmails: null };
+}
 async function reuseWrite(r, u) {
   const e = u.emp, h = u.hires;
   if (!e && !h) return false;
@@ -616,13 +630,14 @@ async function reuseWrite(r, u) {
   return true;
 }
 //   夜の窓で1時間に1回：mc_size の空いた値をまとめて埋める（ページは読まない）
-const _reuse = { key: "", hires: 0, emp: 0, rows: 0, lane: 0, at: null, ms: 0 };
+const _reuse = { key: "", hires: 0, emp: 0, rows: 0, lane: 0, other: 0, at: null, ms: 0 };
 export async function reuseDrain({ limit = 50000 } = {}) {
   await ensureSize(); await ensurePage();
   const t0 = Date.now();
   const rows = (await P().query(REUSE_SQL("TRUE", `LIMIT ${Math.max(1, limit | 0)}`))).rows;
   let hires = 0, emp = 0; const ck = [];
-  for (const r of rows) {
+  for (const r0 of rows) {
+    const r = await pageGuard(r0);
     const u = reuseOf(r);
     if (await reuseWrite(r, u)) { ck.push(r.ckey); if (u.hires) hires++; if (u.emp) emp++; }
   }
@@ -633,8 +648,14 @@ export async function reuseDrain({ limit = 50000 } = {}) {
 }
 //   マイナビの列の1社：読みに行く前に控えを見る。足りていれば true（読まない）
 async function reuseLane(ckey) {
-  const r = (await P().query(REUSE_SQL("s.ckey = $1"), [ckey]).catch(() => ({ rows: [] }))).rows[0];
-  if (!r) return false;
+  const r0 = (await P().query(REUSE_SQL("s.ckey = $1"), [ckey]).catch(() => ({ rows: [] }))).rows[0];
+  if (!r0) return false;
+  const r = await pageGuard(r0);
+  //   別の会社と分かったら、マイナビの企業番号が外れたのを確かめてから読みに行かない（外れていなければ列が読んで確かめ直す。同じ会社をくり返し選ばないため）
+  if (r0.purl && !r.purl) {
+    const left = (await P().query(`SELECT 1 FROM mc_size WHERE ckey = $1 AND mynavi_id IS NOT NULL AND mynavi_at IS NULL`, [ckey]).catch(() => ({ rows: [1] }))).rows.length;
+    return !left;
+  }
   const u = reuseOf(r);
   if (await reuseWrite(r, u)) { await applySize({ ckeys: [ckey] }); _reuse.lane++; if (u.hires) _reuse.hires++; if (u.emp) _reuse.emp++; }
   return u.done;
