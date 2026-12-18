@@ -36,13 +36,14 @@
   }
   // 6つの数（コール・接続・アポ・3つの率）を表の1行の右側にする
   const nums = (x) => `<td>${nf(x.calls)}</td><td>${nf(x.conn)}</td><td>${nf(x.apo)}</td><td class="cn">${pc(x.conn, x.calls)}</td><td class="ca">${pc(x.apo, x.conn)}</td><td class="ap">${pc(x.apo, x.calls)}</td>`;
+  // 右上のボタンは「更新」（2026-12-18 餌取さん「数え直すを、更新としてください」）。リスト分析の「数え直す」とは別の画面なので、こちらだけ変える
   const HEAD = '<th>コール</th><th>接続</th><th>アポ</th><th title="接続 ÷ コール">コール→接続率</th><th title="アポ ÷ 接続">接続→アポ率</th><th title="アポ ÷ コール">コール→アポ率</th>';
   function draw(el) {
     const d = data, t = d.tot;
     const active = d.members.filter((m) => m.calls > 0);
     el.innerHTML = `<div class="la cs">
       ${perBar()}
-      <div class="la-head"><span class="mc-note">${esc(d.fromM === d.toM ? monthTx(d.fromM) : `${monthTx(d.fromM)}〜${monthTx(d.toM)}`)}（${esc(md(d.from))}〜${esc(md(d.to))}）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-crel title="いまの記録で数え直します（5分ごとに自動で数え直しています）">${RELOAD}数え直す</button></div>
+      <div class="la-head"><span class="mc-note">${esc(d.fromM === d.toM ? monthTx(d.fromM) : `${monthTx(d.fromM)}〜${monthTx(d.toM)}`)}（${esc(md(d.from))}〜${esc(md(d.to))}）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-crel title="いまの記録で表を新しくします（5分ごとに自動でも新しくしています）">${RELOAD}更新</button></div>
       <section><h4 class="cs-h">① 組織全体</h4>
         <div class="la-kpis cs-kpis">
           <div class="la-k"><span>コール数</span><b>${nf(t.calls)}</b></div>
