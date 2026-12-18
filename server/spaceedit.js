@@ -322,6 +322,13 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (Object.keys(acf).length) { for (const k of ["type", "hotspot-id", "put-scene-id"]) if (acf[k] === undefined && cur?.acf?.[k]) acf[k] = cur.acf[k]; body.acf = acf; }
       const from = String(req.body?.imgFrom || ""), to = String(req.body?.imgTo || "");
       if (from && to && /^https:\/\/[a-z0-9-]+\.aticoti\.com\//i.test(to)) { const raw = String(cur?.content?.raw || ""); if (raw.includes(from)) body.content = raw.split(from).join(escAttr(to)); }
+      // ボタンの文字を直したら、本文のボタンの data-text も同じにする。本番は btn-text が空だと data-text を出すので、
+      //   こちらも合わせないと、文字を消しても本番に残る（2026-12-18 田中さん「エディタで編集したのに本番に反映されていない」）
+      if (acf["btn-text"] !== undefined) {
+        const raw0 = body.content !== undefined ? body.content : String(cur?.content?.raw || "");
+        const m = raw0.match(/<a-(?:cylinder|circle)\b[^>]*>/i);
+        if (m && /\sdata-text="[^"]*"/.test(m[0])) { const tag2 = m[0].replace(/(\sdata-text=")[^"]*(")/, `$1${escAttr(acf["btn-text"])}$2`); if (tag2 !== m[0]) body.content = raw0.replace(m[0], tag2); }
+      }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
       // 画像の欄は、アドレスで来る（メディアから選んだもの）。この空間の画像の欄は「番号」なので、同じファイルのメディア番号に引き直す
       if (acf["panel-img"] && /^https?:\/\//.test(acf["panel-img"])) {

@@ -1342,7 +1342,7 @@ document.addEventListener("click", (e) => {
 let _btT = 0;
 document.addEventListener("input", (e) => {
   if (e.target.id !== "seBtnText" || !st.sel) return;
-  const id = st.sel; const f = st.fields.get(id) || { acf: {} }; f.acf = { ...(f.acf || {}), "btn-text": e.target.value }; st.fields.set(id, f);
+  const id = st.sel; const f = st.fields.get(id) || { acf: {} }; f.acf = { ...(f.acf || {}), "btn-text": e.target.value.replace(/\r/g, "").replace(/\n/g, "\\n") }; st.fields.set(id, f);   // 改行は、ほかのボタンと同じ「\n」の形で入れる
   updSave(); updMenuBadge(); clearTimeout(_btT); _btT = setTimeout(() => { if (st.scene) openScene(st.scene.sceneId, { keepView: true }); }, 350);
 });
 document.addEventListener("input", (e) => {
@@ -1666,7 +1666,14 @@ function setGMode(m) { try { localStorage.setItem("seGMode", m); } catch {} rend
 //   空間のページは、ボタンの文字（btn-text）を青い帯で、動画（video_file）を板で出している。中身（本文）には書かれていないので、Editor でも同じものを足して見せる。
 //   足したものは保存の数字には入らない（保存は本文に書いてある部品だけ）。帯の色・大きさは本番に近づけた目安
 const _lab = new Map(), _thumb = new Map();
-function btnText(h) { const f = st.fields.get(h.id); const v = f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, "btn-text") ? f.acf["btn-text"] : h.acf?.["btn-text"]; return String(v || "").replace(/\\n/g, "\n").trim(); }
+// 本番の空間の決まり：ボタンの文字（btn-text）が入っていればそれを、空なら本文のボタンの data-text を帯に出す（2026-12-18 確かめた。
+//   田中さん「エディタで編集したのに本番に反映されていない」：btn-text を空にしても、本番は data-text の文字を出し続けていた）
+function btnText(h) {
+  const f = st.fields.get(h.id); const own = f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, "btn-text");
+  let v = own ? f.acf["btn-text"] : h.acf?.["btn-text"];
+  if (!String(v || "").trim() && !own) { const m = String(h.html || "").match(/<a-(?:cylinder|circle)\b[^>]*\sdata-text="([^"]*)"/i); if (m) v = m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"); }
+  return String(v || "").replace(/\\n/g, "\n").trim();
+}
 // 文字の帯の絵（青い角丸・白い太字）。行が多いときは縦に伸ばす
 function labelImg(text) {
   if (_lab.has(text)) return _lab.get(text);
