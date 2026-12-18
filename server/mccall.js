@@ -84,7 +84,7 @@ import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
-import { registerMcCallStats } from "./mccallstats.js";   // リスト管理の「コール分析」（月で選ぶ・組織／週／個人／個人×週のコール・接続・アポ。2026-12-18 餌取さん）
+import { registerMcCallStats } from "./mccallstats.js";   // リスト管理の「リスト分析」タブの下の「コール分析」（月で選ぶ・組織／週／個人／個人×週のコール・接続・アポ。2026-12-18 餌取さん）
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcSkipAna } from "./mcskipana.js";
 import { registerMcRowId } from "./mcrowid.js";   // 行の番号とリードの row_id（段階1。2026-12-13）
