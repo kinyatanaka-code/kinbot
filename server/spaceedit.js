@@ -15,7 +15,9 @@ import multer from "multer";
 import * as XLSX from "xlsx";
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 // 書きかえてよい ACF の項目（種類・置く場面・ボタンの文字・移動先・向き・リンク・埋め込み・画像）
-const ACF_EDIT = ["btn-text", "move-secne-id", "move-rotate", "click_link", "iframe_url", "panel-img", "put-scene-id"];
+const ACF_EDIT = ["btn-text", "move-secne-id", "move-rotate", "click_link", "iframe_url", "panel-img", "put-scene-id", "hotspot-edit"];   // hotspot-edit：モーダルの窓の中身（HTML）2026-12-18
+// 窓の中身（HTML）から、動くもの（script・on〜・javascript:）を外す。中身は WordPress にそのまま入り、空間を見る人の画面で開くため
+const cleanModalHtml = (h) => String(h || "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "").replace(/<\/?(script|object|embed|form)\b[^>]*>/gi, "").replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, "$1=$2#$2");
 const SITE_RE = /^https:\/\/[a-z0-9-]+\.aticoti\.com$/i;
 // 空間のサーバーは、ふつうのブラウザでない呼び出しを断ることがあるので、ブラウザと同じ名乗りで呼ぶ
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 kinbot-space-editor";
@@ -314,7 +316,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", cur?.content?.raw || "", cur?.acf || null, req.user);
       const body = {};
       if (typeof req.body?.title === "string" && req.body.title.trim()) body.title = req.body.title.trim().slice(0, 200);
-      const acf = {}; for (const k of ACF_EDIT) if (req.body?.acf && Object.prototype.hasOwnProperty.call(req.body.acf, k)) acf[k] = String(req.body.acf[k] ?? "").slice(0, 2000);
+      const acf = {}; for (const k of ACF_EDIT) if (req.body?.acf && Object.prototype.hasOwnProperty.call(req.body.acf, k)) acf[k] = k === "hotspot-edit" ? cleanModalHtml(String(req.body.acf[k] ?? "").slice(0, 30000)) : String(req.body.acf[k] ?? "").slice(0, 2000);
       // この空間の ACF は type・hotspot-id などが必須（無いと「無効なパラメータ: acf」「hotspot-id は acf の必須プロパティです」で断られる）。
       //   いまの値をそのまま添えて送る（2026-12-17 田中さん「パネルの入れ替え断られた」）
       if (Object.keys(acf).length) { for (const k of ["type", "hotspot-id", "put-scene-id"]) if (acf[k] === undefined && cur?.acf?.[k]) acf[k] = cur.acf[k]; body.acf = acf; }
@@ -334,7 +336,8 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (body.acf) {
         const { j: aft } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,acf`);
         const val = (v) => (v && typeof v === "object" ? String(v.id || v.ID || v.url || "") : String(v ?? ""));
-        const miss = Object.entries(body.acf).filter(([k, v]) => k !== "type" && val(aft?.acf?.[k]) !== String(v) && !(k === "panel-img" && String(aft?.acf?.[k] || "").split("/").pop() === String(req.body.acf["panel-img"] || "").split("/").pop()));
+        const sq = (t) => String(t ?? "").replace(/\s+/g, "");   // 窓の中身は、WordPress が改行やすき間を整えて返すことがあるので、すき間を除いて比べる
+        const miss = Object.entries(body.acf).filter(([k, v]) => k !== "type" && (k === "hotspot-edit" ? sq(val(aft?.acf?.[k])).replace(/<\/?p>/g, "") !== sq(v).replace(/<\/?p>/g, "") : val(aft?.acf?.[k]) !== String(v)) && !(k === "panel-img" && String(aft?.acf?.[k] || "").split("/").pop() === String(req.body.acf["panel-img"] || "").split("/").pop()));
         if (miss.length) await adminAcfSave(site, id, Object.fromEntries([["type", cur?.acf?.type || body.acf.type], ...miss]));
       }
       cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
