@@ -6530,6 +6530,32 @@ export async function deleteDevNote(id) {
   } catch { return 0; }
 }
 
+// ===== 会社の調べの控え（2026-12-18 田中さん「一度調べた会社の情報は覚えておいて、同じ会社は調べ直さないようにする」） =====
+// SF の立ち上げで会社の情報（公式サイト・所在地・従業員数）を Google 検索つきの AI で調べた答えを、会社ごとに控えておく。
+//   立ち上げられないアポは数分ごとにやり直していて、そのたびに同じ会社を調べ直し、1週間で約7,200回・1日約1,000円かかっていた
+let _ccP = null;
+function ensureCompanyCache() {
+  if (!pool) return Promise.resolve();
+  if (!_ccP) _ccP = pool.query(`CREATE TABLE IF NOT EXISTS company_lookup_cache (key TEXT NOT NULL, kind TEXT NOT NULL, data JSONB, at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (key, kind))`).catch((e) => { _ccP = null; throw e; });
+  return _ccP;
+}
+// maxDays より新しい控えがあれば { data } を返す（見つからなかった答えも控えるので、data が null のこともある）。無ければ null
+export async function companyCacheGet(key, kind, maxDays = 30) {
+  if (!pool || !key || !kind) return null;
+  try {
+    await ensureCompanyCache();
+    const { rows } = await pool.query(`SELECT data FROM company_lookup_cache WHERE key = $1 AND kind = $2 AND at > now() - ($3::int * interval '1 day')`, [String(key), String(kind), Math.max(1, Math.round(maxDays))]);
+    return rows.length ? { data: rows[0].data } : null;
+  } catch (e) { console.warn("[db] companyCacheGet", e.message); return null; }
+}
+export async function companyCacheSet(key, kind, data) {
+  if (!pool || !key || !kind) return;
+  try {
+    await ensureCompanyCache();
+    await pool.query(`INSERT INTO company_lookup_cache (key, kind, data, at) VALUES ($1,$2,$3,now()) ON CONFLICT (key, kind) DO UPDATE SET data = EXCLUDED.data, at = now()`, [String(key), String(kind), data == null ? null : JSON.stringify(data)]);
+  } catch (e) { console.warn("[db] companyCacheSet", e.message); }
+}
+
 // ===== カレンダーで気づいたこと =====
 // 同じ予定で何度も通知しないよう、1回目だけ true を返す
 export async function noticeOnce(eventId, kind, title = "") {
