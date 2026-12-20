@@ -375,7 +375,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   const INTRO_DBG = {};   // 見つからなかったときに、どこまで読めたかを返す（設定の場所を調べるため）
   const decH = (v) => String(v || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
   async function introCurrent(site) {
-    const r = await relayFetch(`${site}/?kinbot_intro=${Date.now()}`, {}); INTRO_DBG.root = [r.status, String(r.text || "").length, /js__intro/.test(r.text || "")];
+    const r = await relayFetch(`${site}/?kinbot_intro=${Date.now()}`, {}); INTRO_DBG.root = [r.status, String(r.text || "").length, (String(r.text || "").match(/[\s\S]{0,80}js__intro[\s\S]{0,260}/) || [""])[0].replace(/https?:\/\/[^/"']+/g, "")];
     const box = (String(r.text || "").match(/<div id="js__intro">([\s\S]*?)<\/div>/) || [])[1] || "";
     const src = (box.replace(/<!--[\s\S]*?-->/g, "").match(/<img\b[^>]*\ssrc="([^"]+)"/) || [])[1] || "";
     return decH(src);
@@ -387,6 +387,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     let curId = "";
     if (curUrl) { try { const fname = curUrl.split("?")[0].split("/").pop(); const ms = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(decodeURIComponent(fname).replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=50`); const m = (Array.isArray(ms) ? ms : []).find((x) => String(x.source_url || "").split("?")[0] === curUrl.split("?")[0]); if (m) curId = String(m.id); } catch {} }
     const dash = await relayFetch(`${site}/wp-admin/`, { headers: { cookie: ss.cookie } });
+    try { const cz = await relayFetch(`${site}/wp-admin/customize.php`, { headers: { cookie: ss.cookie } }); const t = String(cz.text || ""); INTRO_DBG.cz = [cz.status, t.length, [...t.matchAll(/[\s\S]{0,140}intro[\s\S]{0,100}/gi)].slice(0, 6).map((m) => m[0].replace(/https?:\\?\/\\?\/[^/"']+/g, "").replace(/\s+/g, " "))]; } catch (e) { INTRO_DBG.cz = String(e.message); }
     INTRO_DBG.dash = [dash.status, String(dash.text || "").length, [...new Set([...String(dash.text || "").matchAll(/href="([^"]*\.php\?[^"]*)"/g)].map((m) => decH(m[1]).replace(/^https?:\/\/[^/]+/, "")))].slice(0, 60)]; INTRO_DBG.curId = curId;
     const pages = [...new Set([...String(dash.text || "").matchAll(/href="((?:admin|themes|options-general|tools)\.php\?page=[^"#]+)"/g)].map((m) => decH(m[1])))]
       .filter((u) => !/aioseo|googlesitekit|acf-|site-health|wp-mail|export|import|privacy|updraft|wordfence/i.test(u)).slice(0, 30);
