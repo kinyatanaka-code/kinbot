@@ -1588,7 +1588,11 @@ function flDraw() {
   // 通り道（つながっている場面どうし）を薄い線で
   { const done = new Set(); for (const s of here) for (const to of new Set(flMoves(s.sceneId))) { const q = pins[to], a = pins[s.sceneId]; const key = [s.sceneId, to].sort().join("|"); if (!q || q.floor !== fl.id || done.has(key)) continue; done.add(key); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#c9dbd3" stroke-width="6" stroke-linecap="round"/>`; } }
   if (sp && sp.floor === fl.id) for (const to of new Set(flMoves(FL.sel))) { const q = pins[to]; if (!q || q.floor !== fl.id) continue; svg += `<line x1="${(sp.x * W).toFixed(1)}" y1="${(sp.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#1d9e75" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>`; }
-  P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + `<svg aria-hidden="true">${svg}</svg>`
+  // 部屋のブロック（画像が無い階は、はじめから出す）
+  const showBlocks = FL.data.blocks !== undefined ? !!FL.data.blocks : !fl.image;
+  const blocks = showBlocks && here.length ? flBlocks(here.map((s) => ({ id: s.sceneId, x: pins[s.sceneId].x, y: pins[s.sceneId].y, t: s.title }))) : [];
+  const bhtml = blocks.map((b) => { const r = b.r; const nm = b.ids.length > 1 ? b.base : flTitle(b.ids[0]); return `<div class="fl-room" style="left:${(r.x1 * 100).toFixed(2)}%;top:${(r.y1 * 100).toFixed(2)}%;width:${((r.x2 - r.x1) * 100).toFixed(2)}%;height:${((r.y2 - r.y1) * 100).toFixed(2)}%;background:${flColor(nm)}"><span>${esc(nm)}</span></div>`; }).join("");
+  P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + bhtml + `<svg aria-hidden="true">${svg}</svg>`
     + (sp && sp.floor === fl.id ? `<div class="fl-cone" id="flCone" style="left:${sp.x * 100}%;top:${sp.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>` : "")
     + here.map((s) => { const q = pins[s.sceneId]; const on = s.sceneId === FL.sel; const cls = [on ? "on" : "", st.scene && s.sceneId === st.scene.sceneId ? "cur" : "", dup.has(s.sceneId) ? "warn" : ""].join(" ");
       return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選ぶ・ダブルクリックで3Dで開く・ドラッグで動かす" aria-label="${esc(s.title)}"></button><div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`; }).join("")
@@ -1604,6 +1608,7 @@ function flDraw() {
       <div class="fl-row"><button type="button" class="se-btn" id="flOpen3d">3Dで開いて直す</button>${sp ? '<button type="button" class="se-btn ghost" id="flUnpin">ピンを外す</button>' : ""}</div>
       ${sp ? `<label class="fl-note">間取り図の上での向き：<b id="flHeadV">${sp.h || 0}°</b><input type="range" id="flHead" min="-180" max="180" step="5" value="${((sp.h || 0) + 540) % 360 - 180}" style="width:100%;accent-color:#1d9e75"></label>` : '<div class="fl-note">この場面はまだ置いていません。下の一覧から間取り図へドラッグして置けます</div>'}</div>` : '<div class="fl-note">ピンを押すと、その場面の中身と移動先が出ます</div>'}
     <button type="button" class="se-btn ghost" id="flAuto" title="移動のボタンの向きから、ピンの置き方を作り直します">間取りを自動で作り直す</button>
+    <label class="fl-note" style="display:flex;gap:8px;align-items:center;color:#22332d"><input type="checkbox" id="flBlk" ${(FL.data.blocks !== undefined ? FL.data.blocks : !fl.image) ? "checked" : ""} style="accent-color:#1d9e75">部屋のブロックを自動で出す（ピンを動かすと作り直します）</label>
     ${FL.data.auto ? '<div class="fl-note" style="margin-top:-6px">いまの置き方は、移動のボタンの向きから自動で作った目安です。ピンはドラッグで直せます</div>' : ""}
     <h4>階（${esc(fl.name)}）</h4>
     <input class="sm-text" id="flFloorName" value="${esc(fl.name)}" aria-label="階の名前">
@@ -1670,6 +1675,39 @@ function flAuto() {
   }
   return pins;
 }
+// ===== 部屋のブロックを自動で作る（2026-12-21 田中さん「自動に四角いブロックに分けて」）
+//   ピンのある紙を、ピンどうしのいちばん広いすき間で縦か横に切ることをくり返し、1つのブロックに1つの場面が入るように四角く分ける。
+//   名前が同じ場面（通路-1・通路-2、浴場-1・浴場-2 など）のブロックがとなり合ったら、1つの部屋にまとめる。ピンを動かすと作り直す
+const flBase = (t) => String(t || "").replace(/[\s\-ー－_]*[0-9０-９]+$/, "").trim() || String(t || "");
+function flBlocks(items) {
+  const out = [];
+  const cut = (list, r) => {
+    if (list.length <= 1) { out.push({ r, ids: list.map((i) => i.id), base: list[0] ? flBase(list[0].t) : "" }); return; }
+    const xs = list.map((i) => i.x), ys = list.map((i) => i.y);
+    const spX = Math.max(...xs) - Math.min(...xs), spY = (Math.max(...ys) - Math.min(...ys)) / 1.6;   // 縦は紙の 1/1.6 の長さ
+    const ax = spX >= spY ? "x" : "y";
+    const sorted = [...list].sort((a, b) => a[ax] - b[ax]);
+    let k = Math.floor(sorted.length / 2), best = -1;
+    for (let i = 1; i < sorted.length; i++) { const g = sorted[i][ax] - sorted[i - 1][ax]; const bal = Math.min(i, sorted.length - i) / sorted.length; const sc = g * (0.6 + bal); if (sc > best) { best = sc; k = i; } }
+    const at = (sorted[k - 1][ax] + sorted[k][ax]) / 2;
+    if (ax === "x") { cut(sorted.slice(0, k), { ...r, x2: at }); cut(sorted.slice(k), { ...r, x1: at }); }
+    else { cut(sorted.slice(0, k), { ...r, y2: at }); cut(sorted.slice(k), { ...r, y1: at }); }
+  };
+  cut(items, { x1: 0.02, y1: 0.03, x2: 0.98, y2: 0.97 });
+  // 同じ名前でとなり合うブロックを1つにまとめる（くっつけても四角になるときだけ）
+  const eq = (a, b) => Math.abs(a - b) < 1e-6;
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < out.length && !again; i++) for (let j = i + 1; j < out.length && !again; j++) {
+      const A = out[i], B = out[j]; if (!A.base || A.base !== B.base) continue; const a = A.r, b = B.r; let m = null;
+      if (eq(a.x1, b.x1) && eq(a.x2, b.x2) && (eq(a.y2, b.y1) || eq(b.y2, a.y1))) m = { x1: a.x1, x2: a.x2, y1: Math.min(a.y1, b.y1), y2: Math.max(a.y2, b.y2) };
+      else if (eq(a.y1, b.y1) && eq(a.y2, b.y2) && (eq(a.x2, b.x1) || eq(b.x2, a.x1))) m = { y1: a.y1, y2: a.y2, x1: Math.min(a.x1, b.x1), x2: Math.max(a.x2, b.x2) };
+      if (m) { A.r = m; A.ids.push(...B.ids); out.splice(j, 1); again = true; }
+    }
+  }
+  return out;
+}
+const flColor = (name) => /通路|廊下|ホール/.test(name) ? "#f1f4f3" : /中庭|庭|外|駐車|景色|テラス/.test(name) ? "#eaf5e8" : /浴|脱衣|トイレ|洗/.test(name) ? "#eaf3f8" : /リハビリ|機能訓練/.test(name) ? "#f3eef8" : /部屋|個室|居室|寝/.test(name) ? "#ffffff" : /入口|エントランス|玄関|受付/.test(name) ? "#eef8f4" : "#f8f5ec";
 async function flAutoRun(ask) {
   if (!FL.data || !st.data) return;
   const has = Object.keys(FL.data.pins).length;
@@ -1711,6 +1749,7 @@ document.addEventListener("change", async (e) => {
   if (!FL.on) return;
   if (e.target.id === "flFloorName") { const fl = FL.data.floors.find((x) => x.id === FL.floor); if (fl) { fl.name = e.target.value.trim().slice(0, 30) || fl.name; flSave(); flDraw(); } }
   else if (e.target.id === "flHead") flSave();
+  else if (e.target.id === "flBlk") { FL.data.blocks = e.target.checked; flSave(); flDraw(); }
   else if (e.target.id === "flImg") {
     const file = e.target.files && e.target.files[0]; if (!file) return; const fl = FL.data.floors.find((x) => x.id === FL.floor);
     try { flStatus("画像を入れています…"); const dataUrl = await flImgData(file); const r = await api("/api/space/map-image", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: FL.site, dataUrl }) }); if (fl && r.id) { fl.image = r.id; flSave("画像を入れました"); flDraw(); } }

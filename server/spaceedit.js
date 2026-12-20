@@ -381,7 +381,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const x = Number(v?.x), y = Number(v?.y); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
       pins[String(k).slice(0, 80)] = { floor: ids.has(String(v?.floor)) ? String(v.floor) : floors[0].id, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), h: Math.round(Number(v?.h) || 0) % 360 };
     }
-    return { floors, pins, auto: !!d?.auto };
+    return { floors, pins, auto: !!d?.auto, ...(typeof d?.blocks === "boolean" ? { blocks: d.blocks } : {}) };
   };
   app.get("/api/space/map", async (req, res) => {
     try {
