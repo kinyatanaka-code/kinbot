@@ -1007,6 +1007,25 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-rv-r{font-size:10.5px;font-weight:800;color:#0d5b47;}
 .mcc-rv-list a{color:inherit;text-decoration:underline;text-decoration-color:#5DCAA5;text-underline-offset:2px;}
 .mcc-rv-list a:hover{color:#0d5b47;text-decoration-color:#0d5b47;}
+/* 口コミの要点（2026-12-15 福井さん「めちゃくちゃ見にくい。テレアポで使えるものに絞って一目で」）。
+   テーマの札＋代表の1件（2行まで）を1行ずつ。採用の困りごとは赤み、話のきっかけは青緑、良い点は緑。札を押すとそのテーマの口コミだけ開く */
+.mcc-rv summary .mcc-rv-sc{margin-left:auto;font-size:11px;font-weight:700;color:#0d5b47;white-space:nowrap;}
+.mcc-rv-hook{margin:0 0 6px;padding:6px 8px;border-radius:8px;background:#f2fbf7;border:1px solid #B7E2CF;font-size:12px;line-height:1.5;color:#0d5b47;font-weight:700;}
+.mcc-rv-dig{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;}
+.mcc-rv-dig>li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:start;}
+.mcc-rv-t{display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:999px;padding:0 8px;font:inherit;font-size:11px;font-weight:800;cursor:pointer;border:1px solid var(--c-line);background:var(--c-soft);color:var(--c-deep);white-space:nowrap;}
+.mcc-rv-t b{font-size:10.5px;opacity:.8;}
+.mcc-rv-t[aria-expanded="true"]{outline:2px solid currentColor;outline-offset:-1px;}
+.mcc-rv-ts{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.mcc-rv-t.pain{background:#FFF1E6;border-color:#F6D7BC;color:#A2480C;}
+.mcc-rv-t.good{background:#E3F4EC;border-color:#B7E2CF;color:#0d5b47;}
+.mcc-rv-g{font-size:12px;line-height:1.5;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-top:2px;}
+a.mcc-rv-g{text-decoration:none;} a.mcc-rv-g:hover{color:#0d5b47;text-decoration:underline;text-decoration-color:#5DCAA5;}
+.mcc-rv-dig .mcc-rv-list{grid-column:1/-1;margin:2px 0 4px;max-height:220px;}
+.mcc-rv-all{margin-top:6px;}
+.mcc-rv-all>summary{cursor:pointer;font-size:11.5px;font-weight:700;color:var(--c-muted);padding:2px 0;}
+.mcc-rv-all>summary:hover{color:var(--c-deep);}
+.mcc-rv-all[open]>summary{margin-bottom:4px;}
 .mcc-facts summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;border-radius:6px;}
 /* BALES（DOC）の欄もたたむ（2026-12-06 オーナー決定）。電話番号が複数ある会社でも左の列を 1440×900 でスクロールなしにするため、
    左の列の中の見出しとたたんだ欄の上下の余白を少しだけ詰める（4 の倍数にそろえる） */
