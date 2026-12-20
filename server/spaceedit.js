@@ -133,7 +133,7 @@ const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<":
 
 // 空間の写真・動画の控え（古いものから捨てる。合計 150MB まで）
 const IMG_CACHE = new Map(); let imgCacheBytes = 0;
-export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, spaceGroupList, spaceGroupAdd, spaceGroupDel, driveAccessToken, ownerEmail }) {
+export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, spaceGroupList, spaceGroupAdd, spaceGroupDel, spaceMapGet, spaceMapSet, spaceMapImageAdd, spaceMapImageGet, driveAccessToken, ownerEmail }) {
   const dep = { driveAccessToken, ownerEmail };
   // 書きかえてよい人：管理者か、オーナー（田中さん）。田中さんは「管理者」ではなく「オーナー」として入っているため、両方を見る（2026-12-17）
   // Editor は kinbot のアカウントなら全員が使える（見る・直す・保存・元に戻す）（2026-12-17 田中さん「kinbotのアカウント全員、Editorは使えるようにしていいよ」）。
@@ -371,6 +371,54 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   画像の場所は WordPress の設定ではなく、テーマのファイル（VR-Theme/env.js の CONFIG.intro）に書いてある。
   //   kinbot がログインしている空間のアカウントは「編集者」で、テーマのファイルの編集・カスタマイズの画面は 403 で断られる。
   //   替えるには、空間を作った側（アチコチ）にテーマのファイルを直してもらうか、管理者のアカウントが要る
+  // ===== 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン」）。kinbot だけに持つ（お客様の空間には書かない）
+  //   data = { floors: [{ id, name, image }], pins: { 場面ID: { floor, x, y, h } } }（x・y は間取り図の幅・高さに対する 0〜1、h は向きの度）
+  const mapClean = (d) => {
+    const floors = (Array.isArray(d?.floors) ? d.floors : []).slice(0, 20).map((f, i) => ({ id: String(f?.id || `f${i + 1}`).replace(/[^\w-]/g, "").slice(0, 20) || `f${i + 1}`, name: String(f?.name || `${i + 1}階`).slice(0, 30), image: Number.isInteger(f?.image) ? f.image : (f?.image ? parseInt(f.image, 10) || null : null) }));
+    if (!floors.length) floors.push({ id: "f1", name: "1階", image: null });
+    const ids = new Set(floors.map((f) => f.id)); const pins = {};
+    for (const [k, v] of Object.entries(d?.pins || {}).slice(0, 400)) {
+      const x = Number(v?.x), y = Number(v?.y); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      pins[String(k).slice(0, 80)] = { floor: ids.has(String(v?.floor)) ? String(v.floor) : floors[0].id, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), h: Math.round(Number(v?.h) || 0) % 360 };
+    }
+    return { floors, pins };
+  };
+  app.get("/api/space/map", async (req, res) => {
+    try {
+      if (!canEdit(req)) return res.status(403).json({ error: "kinbot にログインしてから使えます" });
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "どの空間かが分かりません" });
+      const r = await spaceMapGet(site);
+      res.json({ data: mapClean(r?.data || {}), by: r?.by_user || "", at: r?.updated_at || null });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post("/api/space/map", async (req, res) => {
+    try {
+      if (!canEdit(req)) return res.status(403).json({ error: "kinbot にログインしてから使えます" });
+      const site = siteOrigin(req.body?.site); if (!site) return res.status(400).json({ error: "どの空間かが分かりません" });
+      const data = mapClean(req.body?.data || {});
+      await spaceMapSet(site, data, req.user);
+      res.json({ ok: true, data });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  // 間取り図の画像：画面で長い辺 2400px までの JPEG・PNG にしてから送ってくる（8MB まで）
+  app.post("/api/space/map-image", async (req, res) => {
+    try {
+      if (!canEdit(req)) return res.status(403).json({ error: "kinbot にログインしてから使えます" });
+      const site = siteOrigin(req.body?.site); if (!site) return res.status(400).json({ error: "どの空間かが分かりません" });
+      const m = String(req.body?.dataUrl || "").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) return res.status(400).json({ error: "画像（JPEG・PNG）を選んでください" });
+      const buf = Buffer.from(m[2], "base64"); if (buf.length > 8 * 1024 * 1024) return res.status(400).json({ error: "画像が大きすぎます（8MB まで）" });
+      const id = await spaceMapImageAdd(site, m[1], buf, req.user);
+      res.json({ ok: true, id });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.get("/api/space/map-image/:id", async (req, res) => {
+    try {
+      if (!canEdit(req)) return res.status(403).end();
+      const r = await spaceMapImageGet(parseInt(req.params.id, 10)); if (!r) return res.status(404).end();
+      res.setHeader("content-type", r.mime); res.setHeader("cache-control", "private, max-age=31536000, immutable"); res.send(r.data);
+    } catch (e) { res.status(500).end(); }
+  });
   // 場面の最初に向く方向（固定ページの ACF「default-rotate」）を書きかえる（2026-12-21 田中さん「そのシーンの最初の画角も編集できるようにしたい」）
   //   場面の ACF は scene-id・is-scene・image360 なども要るので、いまの値を添えて送る。REST で入らない空間は、管理画面の形で入れ直す
   app.post("/api/space/scene/:id/rotate", async (req, res) => {

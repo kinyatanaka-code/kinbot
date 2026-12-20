@@ -17168,6 +17168,37 @@ export async function kxProdUpdate(id, patch) {
   const r = await pool.query(`UPDATE kx_prod_tasks SET ${sets}, updated_at = now() WHERE id = $1`, [id, ...keys.map((k) => patch[k])]);
   return r.rowCount > 0;
 }
+// ===== 空間の間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン」）
+//   間取り図の画像と、場面のピンの位置は kinbot だけに持つ（お客様の空間には書かない）。site ごとに1行（data は JSON）
+let _smP = null;
+function ensureSpaceMap() {
+  if (!pool) return Promise.resolve();
+  if (!_smP) _smP = (async () => {
+    await pool.query(`CREATE TABLE IF NOT EXISTS space_maps (site TEXT PRIMARY KEY, data JSONB NOT NULL, by_user TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS space_map_images (id SERIAL PRIMARY KEY, site TEXT NOT NULL, mime TEXT NOT NULL, data BYTEA NOT NULL, by_user TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  })().catch((e) => { _smP = null; throw e; });
+  return _smP;
+}
+export async function spaceMapGet(site) {
+  if (!pool) return null; await ensureSpaceMap();
+  const { rows } = await pool.query(`SELECT data, by_user, updated_at FROM space_maps WHERE site = $1`, [site]);
+  return rows[0] || null;
+}
+export async function spaceMapSet(site, data, by) {
+  if (!pool) return false; await ensureSpaceMap();
+  await pool.query(`INSERT INTO space_maps (site, data, by_user, updated_at) VALUES ($1,$2,$3,now()) ON CONFLICT (site) DO UPDATE SET data = EXCLUDED.data, by_user = EXCLUDED.by_user, updated_at = now()`, [site, data, by || null]);
+  return true;
+}
+export async function spaceMapImageAdd(site, mime, buf, by) {
+  if (!pool) return null; await ensureSpaceMap();
+  const { rows } = await pool.query(`INSERT INTO space_map_images (site, mime, data, by_user) VALUES ($1,$2,$3,$4) RETURNING id`, [site, mime, buf, by || null]);
+  return rows[0]?.id || null;
+}
+export async function spaceMapImageGet(id) {
+  if (!pool) return null; await ensureSpaceMap();
+  const { rows } = await pool.query(`SELECT site, mime, data FROM space_map_images WHERE id = $1`, [id]);
+  return rows[0] || null;
+}
 export async function spaceGroupList(site) {
   if (!pool) return [];
   const { rows } = await pool.query(`SELECT id, scene_id, name, ids, by_user, created_at FROM space_groups WHERE site = $1 ORDER BY id`, [site]);
