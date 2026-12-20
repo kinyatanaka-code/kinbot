@@ -79,10 +79,33 @@
       .sm-seg button { flex: 1; border: 0; background: transparent; color: #0d5b47; font-weight: 700; font-size: 12px; padding: 7px 0; border-radius: 8px; cursor: pointer; }
       .sm-seg button.on { background: #fff; box-shadow: 0 1px 3px rgba(13,91,71,.18); }
       .sm-h small { font-weight: 400; color: #7c8f87; margin-left: 4px; }
+      /* メニューの中で窓の中身を直す（2026-12-20） */
+      .mi-win { background: #fff; border: 1px solid #dfe9e4; border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+      .mi-b { border: 1px solid #edf2ef; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+      .mi-b:hover { border-color: #cfe3da; }
+      .mi-bh { display: flex; align-items: center; gap: 4px; }
+      .mi-bh button { width: 26px; height: 26px; border: 1px solid #d7e0db; background: #fff; border-radius: 8px; color: #0d5b47; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+      .mi-bh button:disabled { opacity: .35; cursor: default; }
+      .mi-bh button.md-del { color: #b3473b; }
+      .mi-text { width: 100%; box-sizing: border-box; border: 1px dashed #cfe3da; border-radius: 8px; padding: 6px 8px; font: inherit; line-height: 1.6; color: #22332d; resize: vertical; background: #fbfdfc; }
+      .mi-text:focus { outline: none; border-style: solid; border-color: #5DCAA5; background: #fff; }
+      .mi-media { overflow-x: auto; text-align: center; background: #f7faf8; border-radius: 8px; }
+      .mi-media > img, .mi-media > video, .mi-media > div { max-width: none; height: auto; display: inline-block; vertical-align: top; }
+      .mi-sz, .mi-all { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #33463f; }
+      .mi-sz input, .mi-all input { flex: 1; accent-color: #1d9e75; }
+      .mi-wv { min-width: 40px; text-align: right; color: #0d5b47; }
+      .mi-all { background: #eef4f1; border-radius: 10px; padding: 6px 10px; margin-bottom: 6px; font-weight: 700; }
+      .mi-row { display: flex; gap: 6px; }
+      .mi-row .se-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+      .mi-html { font-size: 12px; max-height: 160px; overflow: auto; }
+      .mi-html img { max-width: 100%; height: auto; }
+      .mi-add { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: #5b6f67; }
+      .mi-add button { border: 1px solid #cfe3da; background: #fff; color: #0d5b47; border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 12px; cursor: pointer; }
+      .mi-add button:hover { background: #e6f4ee; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220f" />
+    <link rel="stylesheet" href="style.css?v=20261220g" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -385,7 +408,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220f"></script>
-    <script src="spaceedit.js?v=20261220f"></script>
+    <script src="nav.js?v=20261220g"></script>
+    <script src="spaceedit.js?v=20261220g"></script>
   </body>
 </html>
