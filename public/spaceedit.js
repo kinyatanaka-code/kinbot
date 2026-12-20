@@ -96,6 +96,9 @@ async function init() {
     if (!st.canSave) $("seSave").title = "保存は国内の中継の準備ができてからできます";
   } catch (e) { $("seMsg").textContent = `会社の一覧を読めませんでした：${e.message}`; }
 }
+// シーンの並び：本番の空間と同じく「並び順（menu_order）→ 作った順（ページの番号）」（2026-12-20 田中さん「エディタが本番とシーンの順番が違うから本番に合わせたい」）。
+//   前は並び順が同じとき名前の順にしていて、敬仁会では「入口・外観・エントランス…」が「4人部屋」から始まっていた
+const sceneCmp = (a, b) => (a.order - b.order) || ((a.id || 0) - (b.id || 0));
 async function openSite(site, fresh) {
   if ((st.dirty.size || st.fields.size) && !await seAsk("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
   st.site = site; st.dirty.clear(); st.fields.clear(); st.sel = null; updSave();
@@ -106,7 +109,7 @@ async function openSite(site, fresh) {
     st.data = await loadSpace(site); st.assets = {}; st.multi.clear(); st.imgOver.clear();
     st.drafts = []; api(`/api/space/drafts?site=${encodeURIComponent(site)}`).then((d) => { if (st.site === site) { st.drafts = d.items || []; try { renderMenu(); } catch {} } }).catch(() => {});
     loadAssets(site); loadGroups(site);
-    const sc = [...st.data.scenes].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "ja"));
+    const sc = [...st.data.scenes].sort(sceneCmp);
     $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
@@ -141,7 +144,7 @@ const hotsOf = (sceneId) => (st.data?.hotspots || []).filter((h) => String(h.acf
 //   ホットスポットの中身は src="#button_icon" のように名前だけなので、引けないと白い板のままになる
 async function loadAssets(site) {
   try {
-    const first = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order)[0];
+    const first = [...(st.data?.scenes || [])].sort(sceneCmp)[0];
     const d = await api(`/api/space/assets?site=${encodeURIComponent(site)}${first && first.link ? `&url=${encodeURIComponent(first.link)}` : ""}`);
     if (st.site !== site) return;
     st.assets = d.items || {};
@@ -231,7 +234,7 @@ function prepScene() { return loadAframe().then(() => { if (!/[?&]soft=1/.test(l
 // ほかの場面の写真を、手が空いたときに先に読んでおく（ブラウザに残るので、切りかえがすぐ出る）
 const _pre = new Set();
 function prefetchScenes() {
-  const list = [...(st.data?.scenes || [])].sort((a, b) => a.order - b.order).map((s) => proxied(s.image)).filter((u) => u && !_pre.has(u));
+  const list = [...(st.data?.scenes || [])].sort(sceneCmp).map((s) => proxied(s.image)).filter((u) => u && !_pre.has(u));
   let i = 0; const next = () => { const u = list[i++]; if (!u || !st.data) return; _pre.add(u); const im = new Image(); im.onload = im.onerror = () => setTimeout(next, 50); im.src = u; };
   next(); next();   // 2枚ずつ
 }
@@ -1369,7 +1372,7 @@ function saDraw() {
   const list = SA.media.filter((m) => (k === "image" ? m.media_type === "image" : k === "video" ? saIsVideo(m) : k === "glb" ? saIsGlb(m) : k === "modal" ? m.media_type === "image" || saIsVideo(m) : false));
   const grid = (opt) => `<div class="sa-hint">${opt ? "窓の中に出す画像・動画（なくてもよい）" : "置くファイルを選ぶ（ここにファイルを落としても上げられます）"}　<a href="#" data-saup>新しく上げる</a><input type="file" id="seAddFile" hidden accept="${k === "glb" ? ".glb,.gltf" : k === "video" ? "video/*" : k === "image" ? "image/*" : "image/*,video/*"}" /></div>
     <div class="sa-grid">${list.length ? list.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<div class="sa-m ${SA.pick && SA.pick.id === m.id ? "on" : ""}" data-sam="${m.id}"><div class="th">${th ? `<img loading="lazy" src="${esc(proxied(th))}" alt="" />` : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${saIsGlb(m) ? '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' : '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>'}</svg>`}</div><span title="${esc(txtS(m.title?.rendered))}">${esc(txtS(m.title?.rendered) || String(m.source_url).split("/").pop())}</span></div>`; }).join("") : `<div class="sa-hint">選べるファイルがまだありません。「新しく上げる」から入れてください</div>`}</div>`;
-  const sceneOpts = st.data.scenes.filter((x) => x.sceneId !== st.scene.sceneId).sort((a, c) => a.order - c.order).map((x) => `<option value="${esc(x.sceneId)}">${esc(x.title)}</option>`).join("");
+  const sceneOpts = st.data.scenes.filter((x) => x.sceneId !== st.scene.sceneId).sort(sceneCmp).map((x) => `<option value="${esc(x.sceneId)}">${esc(x.title)}</option>`).join("");
   let h = "";
   if (k === "image") h = grid(false);
   else if (k === "video") h = grid(false);
@@ -1520,11 +1523,21 @@ function gGeom() {
   // 選んだもの全体を囲む四角（画面の上）。4つのかどで大きさ、上の丸で回す
   let box = null;
   try {
-    const bb = new THREE.Box3(); for (const id of ids) { const w = st.wraps.get(id); if (w) { w.object3D.updateMatrixWorld(true); bb.expandByObject(w.object3D); } }
-    if (!bb.isEmpty()) {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = 0;
+    // 1つずつの箱を画面に映して、その合わせた範囲を囲む（2026-12-20 田中さん「複数選択した時に範囲が大きくなりすぎて回転させたりできなくなる」）。
+    //   前は全部をまとめた立体の箱を映していたので、はなれたものを選ぶと四角が画面の何倍にもなり、つまみが画面の外に出て消えていた。
+    //   四角は画面の内側におさめ、回す丸・倒す丸がいつも押せる位置に出るようにする
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = 0;
+    for (const id of ids) {
+      const w = st.wraps.get(id); if (!w) continue; w.object3D.updateMatrixWorld(true);
+      const bb = new THREE.Box3().expandByObject(w.object3D); if (bb.isEmpty()) continue;
       for (let i = 0; i < 8; i++) { const v = new THREE.Vector3(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z); const q = gProj(v, cam, R); if (!q) continue; ok++; x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-      if (ok >= 4 && x1 - x0 < R.width * 3 && y1 - y0 < R.height * 3) { const pad = 6; box = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad }; box.rot = [(box.x0 + box.x1) / 2, box.y0 - 28]; box.pitch = [box.x1 + 28, (box.y0 + box.y1) / 2]; box.yaw = [(box.x0 + box.x1) / 2, box.y1 + 28]; }
+    }
+    if (ok) {
+      const pad = 6; x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+      const mL = 16, mT = 46, mR = 46, mB = 46;   // 上の回す丸・右の倒す丸・下の向きの丸が、画面からはみ出さない分だけ内側にとる
+      x0 = Math.max(mL, Math.min(x0, R.width - mR - 40)); y0 = Math.max(mT, Math.min(y0, R.height - mB - 40));
+      x1 = Math.min(R.width - mR, Math.max(x1, x0 + 40)); y1 = Math.min(R.height - mB, Math.max(y1, y0 + 40));
+      box = { x0, y0, x1, y1 }; box.rot = [(box.x0 + box.x1) / 2, box.y0 - 28]; box.pitch = [box.x1 + 28, (box.y0 + box.y1) / 2]; box.yaw = [(box.x0 + box.x1) / 2, box.y1 + 28];
     }
   } catch {}
   return { ids, cam, R, c, c2, L, camPos, parts, box };
