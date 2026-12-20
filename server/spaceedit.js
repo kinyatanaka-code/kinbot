@@ -15,7 +15,7 @@ import multer from "multer";
 import * as XLSX from "xlsx";
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 // 書きかえてよい ACF の項目（種類・置く場面・ボタンの文字・移動先・向き・リンク・埋め込み・画像）
-const ACF_EDIT = ["btn-text", "move-secne-id", "move-rotate", "click_link", "iframe_url", "panel-img", "put-scene-id", "hotspot-edit"];   // hotspot-edit：モーダルの窓の中身（HTML）2026-12-18
+const ACF_EDIT = ["btn-text", "move-secne-id", "move-rotate", "click_link", "iframe_url", "panel-img", "put-scene-id", "hotspot-edit", "video_file", "file-glb"];   // video_file・file-glb：動画・3Dの差し替え（メディアの番号）2026-12-20   // hotspot-edit：モーダルの窓の中身（HTML）2026-12-18
 // 窓の中身（HTML）から、動くもの（script・on〜・javascript:）を外す。中身は WordPress にそのまま入り、空間を見る人の画面で開くため
 const cleanModalHtml = (h) => String(h || "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "").replace(/<\/?(script|object|embed|form)\b[^>]*>/gi, "").replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, "$1=$2#$2");
 const SITE_RE = /^https:\/\/[a-z0-9-]+\.aticoti\.com$/i;
@@ -332,6 +332,17 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         const raw0 = body.content !== undefined ? body.content : String(cur?.content?.raw || "");
         const m = raw0.match(/<a-(?:cylinder|circle)\b[^>]*>/i);
         if (m && /\sdata-text="[^"]*"/.test(m[0])) { const tag2 = m[0].replace(/(\sdata-text=")[^"]*(")/, `$1${escAttr(acf["btn-text"])}$2`); if (tag2 !== m[0]) body.content = raw0.replace(m[0], tag2); }
+      }
+      // 動画・3Dの差し替えは、メディアの番号で来る（2026-12-20 田中さん「動画も差し替えられたり、3Dも差し替えられたり」）。
+      //   3Dは、空間がファイル名から「ent-model-名前」の素材を作り、本文はその名前を指しているので、本文の指す先も新しいファイル名に替える
+      for (const k of ["video_file", "file-glb"]) if (acf[k] !== undefined && !/^\d+$/.test(String(acf[k]))) return res.status(400).json({ error: "差し替えるファイルは、空間のメディアから選んでください" });
+      if (acf["file-glb"]) {
+        const m = await wpCall(dep, site, `/wp/v2/media/${acf["file-glb"]}?_fields=id,source_url`);
+        if (!m || !/\.(glb|gltf)$/i.test(String(m.source_url || ""))) return res.status(400).json({ error: "3D（glb）のファイルを選んでください" });
+        const base = String(m.source_url).split("/").pop().replace(/\.[^.]+$/, "");
+        const raw0 = body.content !== undefined ? body.content : String(cur?.content?.raw || "");
+        const raw1 = raw0.replace(/(["'])#ent-model-[^"']+\1/g, `$1#ent-model-${escAttr(base)}$1`);
+        if (raw1 !== raw0) body.content = raw1;
       }
       if (!Object.keys(body).length) return res.json({ ok: true, same: true, backupId: bk?.id || null });
       // 画像の欄は、アドレスで来る（メディアから選んだもの）。この空間の画像の欄は「番号」なので、同じファイルのメディア番号に引き直す

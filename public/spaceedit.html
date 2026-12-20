@@ -54,10 +54,18 @@
       .md-pkg { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; align-content: start; }
       .md-pki { border: 1px solid #dfe9e4; border-radius: 10px; background: #f4f8f6; height: 96px; padding: 4px; cursor: pointer; overflow: hidden; font-size: 11px; color: #33463f; word-break: break-all; }
       .md-pki img { width: 100%; height: 100%; object-fit: contain; } .md-pki:hover { border-color: #1d9e75; }
+      /* 選んだものの中身を直す（2026-12-20） */
+      .sm-ch { display: flex; align-items: center; gap: 8px; color: #0d5b47; font-weight: 700; }
+      .sm-ch .se-type { margin-left: auto; }
+      .sm-file { display: flex; gap: 10px; align-items: center; background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 10px; padding: 8px; }
+      .sm-file img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: #fff; flex: 0 0 auto; }
+      .sm-fic { width: 64px; height: 64px; border-radius: 8px; background: #e6f4ee; color: #0d5b47; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+      .sm-fnm { font-size: 12px; color: #33463f; word-break: break-all; line-height: 1.5; }
+      .md-sz { height: 26px; border: 1px solid #d7e0db; border-radius: 8px; background: #fff; color: #0d5b47; font-size: 12px; padding: 0 6px; margin-right: 4px; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220a" />
+    <link rel="stylesheet" href="style.css?v=20261220b" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -360,7 +368,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220a"></script>
-    <script src="spaceedit.js?v=20261220a"></script>
+    <script src="nav.js?v=20261220b"></script>
+    <script src="spaceedit.js?v=20261220b"></script>
   </body>
 </html>

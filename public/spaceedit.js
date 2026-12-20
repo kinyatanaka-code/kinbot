@@ -7,7 +7,7 @@
 const AFRAME_SRC = "/vendor/aframe-1.5.0.min.js";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const TYPE_JA = { panel: "パネル", modal: "モーダル", video: "動画", glb: "3D", move: "移動" };
+const TYPE_JA = { panel: "画像", modal: "モーダル", video: "動画", glb: "3D", move: "移動", link: "リンク" };   // 「パネル」は「画像」と呼ぶ（2026-12-20 田中さん「パネルではなく、画像で」）
 
 const st = { sites: [], canSave: false, site: "", data: null, scene: null, sel: null, multi: new Set(), groups: [], imgOver: new Map(), wraps: new Map(), dirty: new Map(), fields: new Map() };
 // multi: いっしょに選んでいるホットスポット（グループ・Shift で選んだもの）／groups: この空間のグループ（kinbot 側）／imgOver: メディアから替えた画像（保存前の見た目）
@@ -1019,32 +1019,11 @@ function renderMenuSel() {
   $("seMenuSel").innerHTML = `
     <div class="sm-h">選んでいるもの</div>
     ${ids.length ? `<div class="sm-chips">${ids.slice(0, 8).map((id) => `<span>${esc(nameOf(id))}</span>`).join("")}${ids.length > 8 ? `<span>ほか${ids.length - 8}件</span>` : ""}</div>` : `<div class="sm-empty">空間の中でホットスポットを押すと選べます。Shift を押しながら押すと、いくつも選べます</div>`}
+    ${ids.length === 1 ? contentBox(st.data.hotspots.find((x) => x.id === ids[0])) : ""}
     <div class="sm-h">この場面のホットスポット（チェックで選ぶ）</div>
     <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}<button type="button" class="sm-ib" data-hide="${h.id}" title="お客様の空間に出さない（非表示。消さないので、いつでも戻せる）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}
     ${(st.drafts || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(st.scene ? st.scene.sceneId : "")).map((h) => `<label class="off" title="非表示（お客様の空間に出ていない）"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(txtS(h.title) || h.acf?.["hotspot-id"] || h.id)}</span><small class="sm-off">非表示</small><button type="button" class="sm-ib" data-show="${h.id}" title="お客様の空間に出す（表示に戻す）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" data-draft="1" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("")}</div>
-    ${ids.length === 1 && ["modal", "move"].includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div>
-      <textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(st.data.hotspots.find((x) => x.id === ids[0])))}</textarea>` : ""}
-    ${ids.length === 1 && st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type === "modal" ? mdBox(st.data.hotspots.find((x) => x.id === ids[0])) : ""}
-    ${ids.length === 1 && LINKABLE.includes(st.data.hotspots.find((x) => x.id === ids[0])?.acf?.type) ? linkBox(st.data.hotspots.find((x) => x.id === ids[0])) : ""}
-    ${ids.length ? `<div class="sm-h">大きさ</div>
-      <div class="sm-size"><button type="button" class="se-btn ghost" data-msc="0.9">小さく</button>
-        <input type="range" id="seMenuRange" min="20" max="300" step="5" value="${sc}" /><b id="seMenuPct">${sc}%</b>
-        <button type="button" class="se-btn ghost" data-msc="1.1">大きく</button></div>
-      <div class="sm-h">3D の画面で</div>
-      <div class="sm-seg"><button type="button" data-gmode="move" class="${gmode() === "move" ? "on" : ""}">矢印で動かす<small>W</small></button><button type="button" data-gmode="rotate" class="${gmode() === "rotate" ? "on" : ""}">輪で回す<small>E</small></button></div>
-      <div class="sm-h">位置（空間の中で動かす）</div>
-      <div class="sm-pad">
-        <button type="button" data-nudge="move" data-ax="yaw" data-amt="2" title="左へ">${IC.left}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="2" title="上へ">${IC.up}</button><button type="button" data-nudge="move" data-ax="pitch" data-amt="-2" title="下へ">${IC.down}</button><button type="button" data-nudge="move" data-ax="yaw" data-amt="-2" title="右へ">${IC.right}</button>
-        <span class="sm-sep"></span><button type="button" class="wide" data-nudge="depth" data-amt="0.93" title="手前へ（近づける）">手前</button><button type="button" class="wide" data-nudge="depth" data-amt="1.075" title="奥へ（遠ざける）">奥</button>
-      </div>
-      <div class="sm-h">角度（その場で向きを変える）</div>
-      <div class="sm-pad">
-        <span class="sm-lab">左右</span><button type="button" data-nudge="tilt" data-ax="yaw" data-amt="5" title="左に向ける">${IC.rl}</button><button type="button" data-nudge="tilt" data-ax="yaw" data-amt="-5" title="右に向ける">${IC.rr}</button>
-        <span class="sm-lab">上下</span><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="5" title="上に傾ける">${IC.ru}</button><button type="button" data-nudge="tilt" data-ax="pitch" data-amt="-5" title="下に傾ける">${IC.rd}</button>
-        <span class="sm-lab">回す</span><button type="button" data-nudge="tilt" data-ax="roll" data-amt="5" title="左に回す">${IC.ccw}</button><button type="button" data-nudge="tilt" data-ax="roll" data-amt="-5" title="右に回す">${IC.cw}</button>
-      </div>
-      <div class="sm-pad"><button type="button" class="sm-face" data-face title="丸いボタン・画像などを、いま見ている自分の方に向ける（場所はそのまま）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>こちらに向ける</button></div>
-      <div class="sm-hint">押したままにすると続けて動きます</div>
+    ${ids.length ? `<div class="sm-hint">位置・向き・大きさは、空間の中のつまみで直せます</div>
       <div class="sm-h">グループ</div>
       ${g ? `<div class="sm-row"><span>「${esc(g.name || "グループ")}」（${g.ids.length}件）。どれかをつかむと、全部が一緒に動きます</span><button type="button" class="se-btn ghost" data-ungroup="${g.id}">グループを外す</button></div>`
         : ids.length >= 2 ? `<div class="sm-row"><input id="seGroupName" placeholder="グループの名前（なくてもよい）" /><button type="button" class="se-btn" id="seMakeGroup">グループにする</button></div>`
@@ -1180,6 +1159,68 @@ $("seMenu").addEventListener("change", (e) => {
   const id = Number(c.dataset.pick); if (st.sel && !st.multi.size) st.multi.add(st.sel);
   if (c.checked) { st.multi.add(id); select(id); } else { st.multi.delete(id); select(st.sel === id ? [...st.multi][0] || null : st.sel); }
 });
+// ===== 選んだホットスポットの「中身」を直す（2026-12-20 田中さん「ホットスポットをクリックしてメニューを押したら、その内容を変更できるように。
+//   移動的なことは全て画面上でできるからいらない。画像は差し替え・リンク、モーダルはテキスト・リンク・中身・中のサイズ、動画も3Dも差し替え」）。
+//   位置・向き・大きさのボタンはメニューから外し、種類ごとに直せる中身だけを出す
+const fileName = (u) => { try { return decodeURIComponent(String(u || "").split("?")[0].split("/").pop()); } catch { return String(u || "").split("/").pop(); } };
+const acfUrl = (v) => (v && typeof v === "object" ? v.url || "" : typeof v === "string" ? v : "");
+function contentBox(h) {
+  if (!h) return "";
+  const t = h.acf?.type || ""; const f = st.fields.get(h.id) || {};
+  const head = `<div class="sm-h sm-ch">中身を直す<span class="se-type">${esc(TYPE_JA[t] || t || "-")}</span></div>`;
+  const btnT = `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div><textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(h))}</textarea>`;
+  const rep = (kind, label, cur, thumb) => `<div class="sm-file">${thumb ? `<img src="${esc(thumb)}" alt="">` : `<div class="sm-fic">${{ image: "画像", video: "動画", glb: "3D" }[kind]}</div>`}<div class="sm-fnm">${esc(cur || "（まだありません）")}</div></div>
+      <button type="button" class="se-btn" data-mrep="${kind}" style="width:100%;margin-top:6px">${label}</button>`;
+  if (t === "panel") {
+    const u = st.imgOver.get(h.id) || acfUrl(h.acf?.["panel-img"]);
+    return head + `<div class="sm-h">画像</div>` + rep("image", "画像を差し替える", fileName(u), u ? proxied(u) : "") + linkBox(h);
+  }
+  if (t === "modal") return head + btnT + mdBox(h);
+  if (t === "link") return head + btnT + linkBox(h);
+  if (t === "move") return head + btnT;
+  if (t === "video") { const u = f.vidPick || acfUrl(h.acf?.video_file); return head + `<div class="sm-h">動画</div>` + rep("video", "動画を差し替える", fileName(u), u ? videoThumb(u) : ""); }
+  if (t === "glb") { const u = f.glbPick || acfUrl(h.acf?.["file-glb"]); return head + `<div class="sm-h">3D</div>` + rep("glb", "3Dを差し替える", fileName(u), "") + (f.glbPick ? `<div class="sm-hint">保存すると、空間の3Dが替わります</div>` : ""); }
+  return head + `<div class="sm-empty">この種類は、ここでは直せません</div>`;
+}
+// メディアを選ぶ小窓（画像・動画・3D）。空間のメディアから選ぶか、パソコンから上げる
+const MP = { media: null };
+function mpOpen(kind) {
+  return new Promise(async (resolve) => {
+    const old = document.getElementById("seMp"); if (old) old.remove();
+    const bg = document.createElement("div"); bg.id = "seMp"; bg.className = "se-md";
+    const nm = { image: "画像", video: "動画", glb: "3D" }[kind];
+    bg.innerHTML = `<div class="se-md-box" style="height:min(640px,calc(100vh - 24px))"><div class="se-md-hd"><div class="se-md-ttl">${nm}を選ぶ<span>空間のメディアから選ぶか、パソコンから上げます</span></div>
+      <label class="se-btn ghost" style="cursor:pointer">パソコンから上げる<input type="file" id="seMpUp" accept="${kind === "image" ? "image/*" : kind === "video" ? "video/*" : ".glb,.gltf"}" style="display:none"></label>
+      <button type="button" class="se-md-x" data-mp="x" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="md-pkmsg" id="seMpMsg" style="padding:0 14px"></div><div class="md-pkg" id="seMpList" style="padding:0 14px 14px">読んでいます…</div></div>`;
+    document.body.appendChild(bg);
+    const done = (v) => { bg.remove(); resolve(v); };
+    bg.addEventListener("click", (e) => { if (e.target.closest("[data-mp=x]") || e.target === bg) return done(null); const it = e.target.closest("[data-mpid]"); if (it) done({ id: Number(it.dataset.mpid), url: it.dataset.mpurl }); });
+    bg.querySelector("#seMpUp").addEventListener("change", async (e) => {
+      const fi = e.target.files && e.target.files[0]; if (!fi) return; const msg = bg.querySelector("#seMpMsg");
+      if (fi.size > 20 * 1024 * 1024) { msg.textContent = "20MB を超えるファイルは上げられません"; return; }
+      msg.textContent = "上げています…";
+      try { const fd = new FormData(); fd.append("site", st.site); fd.append("file", fi); const r = await api("/api/space/media", { method: "POST", body: fd }); MP.media = null; MD.media = null; if (r.id && r.url) done({ id: r.id, url: r.url }); else msg.textContent = "上げましたが、ファイルの番号が分かりませんでした"; }
+      catch (err) { msg.textContent = `上げられませんでした：${err.message}`; }
+    });
+    if (!MP.media || MP.media.site !== st.site) { try { const r = await fetch(`${st.site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url,media_type,mime_type,media_details`); MP.media = { site: st.site, items: r.ok ? await r.json() : [] }; } catch { MP.media = { site: st.site, items: [] }; } }
+    const items = MP.media.items.filter((m) => kind === "image" ? m.media_type === "image" : kind === "video" ? /^video\//.test(m.mime_type || "") : /\.(glb|gltf)$/i.test(m.source_url || ""));
+    const L = bg.querySelector("#seMpList"); if (!L) return;
+    L.innerHTML = items.map((m) => { const th = m.media_type === "image" ? (m.media_details?.sizes?.medium?.source_url || m.media_details?.sizes?.thumbnail?.source_url || m.source_url) : ""; return `<button type="button" class="md-pki" data-mpid="${m.id}" data-mpurl="${esc(m.source_url)}" title="${esc(fileName(m.source_url))}">${th ? `<img src="${esc(th)}" alt="" loading="lazy">` : `<span>${esc(fileName(m.source_url).slice(0, 40))}</span>`}</button>`; }).join("") || `<div class="md-empty">まだありません。「パソコンから上げる」で上げてください</div>`;
+  });
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-mrep]"); if (!b || !st.sel) return;
+  const id = st.sel; const kind = b.dataset.mrep; const pick = await mpOpen(kind); if (!pick) return;
+  const f = st.fields.get(id) || { acf: {} }; f.acf = f.acf || {};
+  if (kind === "image") { f.imgPick = pick.url; st.imgOver.set(id, pick.url); }
+  else if (kind === "video") { f.acf.video_file = String(pick.id); f.vidPick = pick.url; }
+  else if (kind === "glb") { f.acf["file-glb"] = String(pick.id); f.glbPick = pick.url; }
+  st.fields.set(id, f); updSave(); updMenuBadge(); renderMenuSel(); renderList();
+  if (st.scene && kind !== "glb") openScene(st.scene.sceneId, { keepView: true });
+  say(`${{ image: "画像", video: "動画", glb: "3D" }[kind]}を差し替えました。上の「保存」で本番に入ります`);
+});
+
 // ===== モーダル（押すと開く窓）の中身を直す（2026-12-18 田中さん「エディタからモーダルの中身を変えれるようにしたい」） =====
 //   窓の中身は ACF の「hotspot-edit」に HTML で入っている（足羽では 文・画像・YouTube がほとんど）。
 //   HTML を知らなくても直せるよう、中身を「文・画像・YouTube・動画・HTML」の段に分けて、段ごとに直す・足す・並べ替える・消す。
@@ -1201,12 +1242,14 @@ function mdParse(html) {
     const raw = n.outerHTML; const tag = n.tagName.toLowerCase();
     const only = (sel) => { const c = [...n.querySelectorAll("*")]; return c.length && c.every((e) => e.matches(sel)) && !n.textContent.trim(); };
     const ifr = tag === "iframe" ? n : n.querySelector("iframe");
-    if (ifr && ytId(ifr.getAttribute("src")) && (tag === "iframe" || only("iframe,br"))) { out.push({ t: "yt", url: `https://youtu.be/${ytId(ifr.getAttribute("src"))}`, raw }); continue; }
+    if (ifr && ytId(ifr.getAttribute("src")) && (tag === "iframe" || only("iframe,br"))) { const m = String(ifr.getAttribute("style") || "").match(/width:\s*(\d+)%/); out.push({ t: "yt", url: `https://youtu.be/${ytId(ifr.getAttribute("src"))}`, w: m ? Number(m[1]) : 100, raw }); continue; }
     const vid = tag === "video" ? n : null;
-    if (vid) { out.push({ t: "video", url: vid.getAttribute("src") || vid.querySelector("source")?.getAttribute("src") || "", raw }); continue; }
+    if (vid) { const m = String(vid.getAttribute("style") || "").match(/width:\s*(\d+)%/); out.push({ t: "video", url: vid.getAttribute("src") || vid.querySelector("source")?.getAttribute("src") || "", w: m ? Number(m[1]) : 100, raw }); continue; }
     const img = tag === "img" ? n : n.querySelector("img");
-    if (img && (tag === "img" || only("img,a,br"))) { const a = img.closest("a"); out.push({ t: "img", url: img.getAttribute("src") || "", href: a ? a.getAttribute("href") || "" : "", raw }); continue; }
-    if (tag === "p" && [...n.querySelectorAll("*")].every((e) => e.tagName === "BR")) { const t = n.innerHTML.replace(/<br\s*\/?>/gi, "\n").replace(/&nbsp;/g, " "); const tx = new DOMParser().parseFromString(t, "text/html").body.textContent; if (tx.trim()) out.push({ t: "text", text: tx.replace(/^\n+|\n+$/g, ""), raw }); continue; }
+    const pw = (el) => { const m = String(el.getAttribute("style") || "").match(/width:\s*(\d+)%/); return m ? Number(m[1]) : 100; };   // 窓の中での大きさ（横幅の％）
+    if (img && (tag === "img" || only("img,a,br"))) { const a = img.closest("a"); out.push({ t: "img", url: img.getAttribute("src") || "", href: a ? a.getAttribute("href") || "" : "", w: pw(img), raw }); continue; }
+    const lk = n.querySelectorAll("a"); if (tag === "p" && lk.length === 1 && [...n.querySelectorAll("*")].every((e) => e.tagName === "A" || e.tagName === "BR") && lk[0].textContent.trim() === n.textContent.trim()) { out.push({ t: "link", text: lk[0].textContent.trim(), url: lk[0].getAttribute("href") || "", raw }); continue; }
+    if (tag === "p" && [...n.querySelectorAll("*")].every((e) => e.tagName === "BR")) { const t = n.innerHTML.replace(/<br\s*\/?>/gi, "\n").replace(/&nbsp;/g, " "); const tx = new DOMParser().parseFromString(t, "text/html").body.textContent; if (tx.trim()) { const fm = String(n.getAttribute("style") || "").match(/font-size:\s*([\d.]+)em/); out.push({ t: "text", text: tx.replace(/^\n+|\n+$/g, ""), fs: fm ? Number(fm[1]) : 1, raw }); } continue; }
     if (!n.textContent.trim() && !n.querySelector("img,iframe,video")) continue;   // 中身の無い段（<p>&nbsp;</p> など）は落とす
     out.push({ t: "html", html: raw, raw });
   }
@@ -1215,10 +1258,12 @@ function mdParse(html) {
 function mdBlockHtml(b) {
   if (b.raw && !b.dirty) return b.raw;   // さわっていない段は、元の HTML のまま返す（属性などを変えない）
   const e = (v) => esc(v);
-  if (b.t === "text") return String(b.text || "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${e(p).replace(/\n/g, "<br>")}</p>`).join("\n");
-  if (b.t === "img") { if (!b.url) return ""; const im = `<img class="alignnone" src="${e(b.url)}" alt="" />`; return `<p>${b.href ? `<a href="${e(b.href)}" target="_blank" rel="noopener">${im}</a>` : im}</p>`; }
-  if (b.t === "yt") { const id = ytId(b.url); return id ? `<p><iframe width="500" height="281" src="https://www.youtube.com/embed/${id}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></p>` : ""; }
-  if (b.t === "video") return b.url ? `<video src="${e(b.url)}" controls playsinline style="width:100%"></video>` : "";
+  const W = Number(b.w) || 100; const ws = W < 100 ? ` style="width:${W}%;height:auto"` : "";   // 窓の中での大きさ（横幅の％。100％は付けない）
+  if (b.t === "text") { const fs = Number(b.fs) || 1; const st0 = fs !== 1 ? ` style="font-size:${fs}em"` : ""; return String(b.text || "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `<p${st0}>${e(p).replace(/\n/g, "<br>")}</p>`).join("\n"); }
+  if (b.t === "img") { if (!b.url) return ""; const im = `<img class="alignnone" src="${e(b.url)}" alt=""${ws} />`; return `<p${W < 100 ? ' style="text-align:center"' : ""}>${b.href ? `<a href="${e(b.href)}" target="_blank" rel="noopener">${im}</a>` : im}</p>`; }
+  if (b.t === "yt") { const id = ytId(b.url); return id ? `<p${W < 100 ? ' style="text-align:center"' : ""}><iframe width="500" height="281" src="https://www.youtube.com/embed/${id}"${W < 100 ? ` style="width:${W}%;aspect-ratio:16/9;height:auto"` : ""} frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></p>` : ""; }
+  if (b.t === "video") return b.url ? `<video src="${e(b.url)}" controls playsinline style="width:${W}%"></video>` : "";
+  if (b.t === "link") return b.url ? `<p><a href="${e(b.url)}" target="_blank" rel="noopener">${e(b.text || b.url)}</a></p>` : "";
   return String(b.html || "");
 }
 const mdHtml = () => MD.blocks.map(mdBlockHtml).filter(Boolean).join("\n");
@@ -1226,7 +1271,7 @@ function mdBox(h) {
   const v = String(curVal(h, "hotspot-edit") || ""); const bl = mdParse(v);
   const cnt = (t) => bl.filter((b) => b.t === t).length;
   const txt = bl.filter((b) => b.t === "text").map((b) => b.text).join(" ").replace(/\s+/g, " ").slice(0, 60);
-  const sum = [cnt("text") ? `文${cnt("text")}` : "", cnt("img") ? `画像${cnt("img")}` : "", cnt("yt") ? `YouTube${cnt("yt")}` : "", cnt("video") ? `動画${cnt("video")}` : "", cnt("html") ? `HTML${cnt("html")}` : ""].filter(Boolean).join("・") || "まだ空です";
+  const sum = [cnt("text") ? `文${cnt("text")}` : "", cnt("img") ? `画像${cnt("img")}` : "", cnt("yt") ? `YouTube${cnt("yt")}` : "", cnt("video") ? `動画${cnt("video")}` : "", cnt("link") ? `リンク${cnt("link")}` : "", cnt("html") ? `HTML${cnt("html")}` : ""].filter(Boolean).join("・") || "まだ空です";
   return `<div class="sm-h">押したときに開く窓の中身</div>
       <div class="sm-mdsum"><div class="sm-mdk">${esc(sum)}</div>${txt ? `<div class="sm-mdt">${esc(txt)}${txt.length >= 60 ? "…" : ""}</div>` : ""}</div>
       <button type="button" class="se-btn" id="seMdOpen" style="width:100%;margin-top:6px">窓の中身を直す</button>`;
@@ -1244,7 +1289,7 @@ async function mdOpen() {
     <div class="se-md-hd"><div class="se-md-ttl">窓の中身<span>${esc(curVal(h, "btn-text") || h.title || "")}</span></div>
       <button type="button" class="se-md-x" data-md="cancel" title="閉じる（直したものは捨てる）"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="se-md-body"><div class="se-md-ed"><div id="seMdList"></div>
-      <div class="se-md-add"><span>足す：</span><button type="button" data-mdadd="text">文</button><button type="button" data-mdadd="img">画像</button><button type="button" data-mdadd="yt">YouTube</button><button type="button" data-mdadd="video">動画</button><button type="button" data-mdadd="html">HTML</button></div>
+      <div class="se-md-add"><span>足す：</span><button type="button" data-mdadd="text">文</button><button type="button" data-mdadd="img">画像</button><button type="button" data-mdadd="yt">YouTube</button><button type="button" data-mdadd="video">動画</button><button type="button" data-mdadd="link">リンク</button><button type="button" data-mdadd="html">HTML</button></div>
       <textarea id="seMdHtml" class="sm-text se-md-raw" spellcheck="false" style="display:none"></textarea></div>
       <div class="se-md-pv"><div class="se-md-pvh">見え方（だいたい）</div><div class="se-md-card" id="seMdPv"></div></div></div>
     <div class="se-md-ft"><button type="button" class="se-btn ghost" data-md="html" id="seMdMode">HTMLで直す</button><span class="se-md-note">決めたら、上の「保存」で本番に入ります</span><button type="button" class="se-btn ghost" data-md="cancel">やめる</button><button type="button" class="se-btn" data-md="ok">決める</button></div></div>
@@ -1255,12 +1300,14 @@ function mdDraw() {
   const L = $("seMdList"); if (!L) return;
   const ic = { up: '<path d="M12 18V6M6 12l6-6 6 6"/>', down: '<path d="M12 6v12M6 12l6 6 6-6"/>', del: '<path d="M6 6l12 12M18 6L6 18"/>' };
   const svg = (k) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ic[k]}</svg>`;
-  const nm = { text: "文", img: "画像", yt: "YouTube", video: "動画", html: "HTML" };
+  const nm = { text: "文", img: "画像", yt: "YouTube", video: "動画", link: "リンク", html: "HTML" };
   L.innerHTML = MD.blocks.length ? MD.blocks.map((b, i) => `<div class="md-b" data-i="${i}"><div class="md-bh"><span class="md-bk md-${b.t}">${nm[b.t]}</span><span style="flex:1"></span>
+      ${["img", "yt", "video"].includes(b.t) ? `<select class="md-sz" data-mdf="w" title="窓の中での大きさ">${[100, 75, 50, 33].map((v) => `<option value="${v}" ${Number(b.w || 100) === v ? "selected" : ""}>大きさ ${v}%</option>`).join("")}</select>` : b.t === "text" ? `<select class="md-sz" data-mdf="fs" title="文字の大きさ">${[[1, "文字 ふつう"], [1.25, "文字 大きく"], [1.5, "文字 もっと大きく"], [0.85, "文字 小さく"]].map(([v, l]) => `<option value="${v}" ${Number(b.fs || 1) === v ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
       <button type="button" data-mdmv="-1" title="上へ" ${i ? "" : "disabled"}>${svg("up")}</button><button type="button" data-mdmv="1" title="下へ" ${i < MD.blocks.length - 1 ? "" : "disabled"}>${svg("down")}</button><button type="button" class="md-del" data-mddel title="この段を消す">${svg("del")}</button></div>
       ${b.t === "text" ? `<textarea class="sm-text" data-mdf="text" rows="${Math.min(10, Math.max(3, String(b.text || "").split("\n").length + 1))}" placeholder="文を入れる（空いた行で段落を分けます）">${esc(b.text || "")}</textarea>`
       : b.t === "img" ? `<div class="md-img">${b.url ? `<img src="${esc(b.url)}" alt="">` : `<div class="md-none">画像を選んでください</div>`}<div class="md-imgb"><button type="button" class="se-btn ghost" data-mdpick="image">画像を選ぶ・上げる</button><input class="sm-text" data-mdf="href" type="url" placeholder="押したら開くリンク（なくてよい）" value="${esc(b.href || "")}"></div></div>`
       : b.t === "yt" ? `<input class="sm-text" data-mdf="url" type="url" placeholder="YouTube のアドレス（https://youtu.be/… など）" value="${esc(b.url || "")}">${b.url && !ytId(b.url) ? '<div class="md-warn">YouTube のアドレスとして読めません</div>' : ""}`
+      : b.t === "link" ? `<input class="sm-text" data-mdf="text" placeholder="見せる文字（例：採用サイトを見る）" value="${esc(b.text || "")}"><input class="sm-text" data-mdf="url" type="url" placeholder="https://…" value="${esc(b.url || "")}">${b.url && !/^(https?:\/\/|mailto:|tel:)/i.test(b.url) ? '<div class="md-warn">https:// から入れてください</div>' : ""}`
       : b.t === "video" ? `<div class="md-img"><div class="md-none">${b.url ? esc(decodeURIComponent(String(b.url).split("/").pop())) : "動画を選んでください"}</div><div class="md-imgb"><button type="button" class="se-btn ghost" data-mdpick="video">動画を選ぶ・上げる</button></div></div>`
       : `<textarea class="sm-text" data-mdf="html" rows="4" spellcheck="false" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">${esc(b.html || "")}</textarea>`}</div>`).join("")
     : '<div class="md-empty">まだ何もありません。下の「足す」から入れてください</div>';
@@ -1305,8 +1352,12 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("input", (e) => {
   const md = document.getElementById("seMd"); if (!md || !md.contains(e.target)) return;
   if (e.target.id === "seMdHtml") { MD.touched = true; mdPreview(); return; }
-  const f = e.target.dataset.mdf; if (!f) return; const i = Number(e.target.closest(".md-b")?.dataset.i);
+  const f = e.target.dataset.mdf; if (!f || e.target.tagName === "SELECT") return; const i = Number(e.target.closest(".md-b")?.dataset.i);
   mdSet(i, f, e.target.value, false);
+});
+document.addEventListener("change", (e) => {
+  const md = document.getElementById("seMd"); if (!md || !md.contains(e.target) || !e.target.matches("select[data-mdf]")) return;
+  const i = Number(e.target.closest(".md-b")?.dataset.i); mdSet(i, e.target.dataset.mdf, Number(e.target.value), false);
 });
 document.addEventListener("change", async (e) => {
   if (e.target.id !== "seMdUp") return; const f = e.target.files && e.target.files[0]; if (!f) return; const P = $("seMdPick"); const msg = $("seMdPkMsg");
@@ -1357,7 +1408,7 @@ document.addEventListener("input", (e) => {
 // ＋ホットスポットを足す（2026-12-17 田中さん「＋ボタンをつけて、パネル・モーダル・動画・3D・移動などを選択して、メディアもえらんで追加できるように」）
 //   置く場所は「いま見ている画面の真ん中」の 3m 先（移動の丸は足もと）。足したあとは選ばれた状態になるので、矢印と枠で合わせる
 const SA = { kind: "image", media: [], pick: null, loaded: "" };
-const SA_KINDS = [["image", "パネル（画像）"], ["modal", "モーダル"], ["video", "動画"], ["glb", "3D"], ["move", "移動"]];
+const SA_KINDS = [["image", "画像"], ["modal", "モーダル"], ["video", "動画"], ["glb", "3D"], ["move", "移動"]];
 const saIsVideo = (m) => /^video\//.test(m.mime_type || "") || /\.(mp4|webm|mov|m4v)$/i.test(m.source_url || "");
 const saIsGlb = (m) => /\.(glb|gltf)$/i.test(m.source_url || "");
 async function saOpen() {
@@ -1738,8 +1789,9 @@ function refreshVideoThumbs(url, img) {
 // ホットスポットに、動画の板・文字の帯を足す（add で足す。3D は部品、軽い表示はテンプレートの要素）
 function decorate(h, tops, add, doc = document) {
   const type = h.acf?.type;
-  if (type === "video" && h.acf?.video_file && tops[0]) {
-    const url = String(typeof h.acf.video_file === "object" ? h.acf.video_file.url || "" : h.acf.video_file);
+  const vPick = st.fields.get(h.id)?.vidPick;   // メニューで差し替えた動画（保存の前でも、エディタでは新しい動画を見せる）
+  if (type === "video" && (h.acf?.video_file || vPick) && tops[0]) {
+    const url = vPick || String(typeof h.acf.video_file === "object" ? h.acf.video_file.url || "" : h.acf.video_file);
     if (url) {
       // 本番は「コンテンツ枠」（3.61×2.025 の枠の画像）の中に動画を出しているので、同じ大きさの板にする
       // 動画の板の大きさ：本番の動画の部品には大きな倍率（例 4.5×5）が付いていて、部品の中の動画は「画素数 ÷ 1000」（下の videoSize）。
