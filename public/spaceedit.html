@@ -62,10 +62,23 @@
       .sm-fic { width: 64px; height: 64px; border-radius: 8px; background: #e6f4ee; color: #0d5b47; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
       .sm-fnm { font-size: 12px; color: #33463f; word-break: break-all; line-height: 1.5; }
       .md-sz { height: 26px; border: 1px solid #d7e0db; border-radius: 8px; background: #fff; color: #0d5b47; font-size: 12px; padding: 0 6px; margin-right: 4px; }
+      /* 選んだものを大きく見せる（2026-12-20 作り替え） */
+      .sm-pv { background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 120px; }
+      .sm-pv > img, .sm-pv > video { display: block; width: 100%; max-height: 240px; object-fit: contain; background: #fff; }
+      .sm-pvnone { color: #7c8f87; font-size: 12px; padding: 30px 0; }
+      .sm-pvnm { font-size: 11px; color: #5b6f67; margin: 4px 2px 0; word-break: break-all; }
+      .sm-acts { display: flex; gap: 6px; margin-top: 8px; }
+      .sm-acts .se-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+      .sm-pvmd { flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 0; }
+      .sm-pvband { background: #1f4e8c; color: #fff; font-weight: 700; font-size: 13px; text-align: center; padding: 8px 10px; white-space: pre-wrap; }
+      .sm-pvbody { background: #fff; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.6; color: #22332d; }
+      .sm-pvbody img, .sm-pvbody video { max-width: 100%; height: auto; }
+      .sm-pvbody p { margin: 0 0 6px; }
+      .sm-pvyt { background: #222; color: #fff; border-radius: 8px; text-align: center; padding: 18px 0; font-weight: 700; margin: 4px 0; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220d" />
+    <link rel="stylesheet" href="style.css?v=20261220e" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -368,7 +381,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220d"></script>
-    <script src="spaceedit.js?v=20261220d"></script>
+    <script src="nav.js?v=20261220e"></script>
+    <script src="spaceedit.js?v=20261220e"></script>
   </body>
 </html>

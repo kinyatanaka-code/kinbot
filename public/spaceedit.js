@@ -1169,19 +1169,78 @@ function contentBox(h) {
   const t = h.acf?.type || ""; const f = st.fields.get(h.id) || {};
   const head = `<div class="sm-h sm-ch">中身を直す<span class="se-type">${esc(TYPE_JA[t] || t || "-")}</span></div>`;
   const btnT = `<div class="sm-h">ボタンの文字（空間に出る青い帯）</div><textarea id="seBtnText" rows="2" class="sm-text" placeholder="例：イベント開催！！">${esc(btnText(h))}</textarea>`;
-  const rep = (kind, label, cur, thumb) => `<div class="sm-file">${thumb ? `<img src="${esc(thumb)}" alt="">` : `<div class="sm-fic">${{ image: "画像", video: "動画", glb: "3D" }[kind]}</div>`}<div class="sm-fnm">${esc(cur || "（まだありません）")}</div></div>
-      <button type="button" class="se-btn" data-mrep="${kind}" style="width:100%;margin-top:6px">${label}</button>`;
+  const svg = (d) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const IC_REP = svg('<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>');
+  const IC_VID = svg('<rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10l5-3v10l-5-3z"/>');
+  const IC_IMG = svg('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>');
+  const acts = (btns) => `<div class="sm-acts">${btns.join("")}</div>`;
+  const repBtn = (kind, label) => `<button type="button" class="se-btn" data-mrep="${kind}">${IC_REP}${label}</button>`;
+  const cvBtn = (to, label) => `<button type="button" class="se-btn ghost" data-mconv="${to}" title="${to === "video" ? "この枠を、同じ場所・同じ大きさのまま動画に変えます" : "この枠を、同じ場所・同じ大きさのまま画像に変えます"}">${to === "video" ? IC_VID : IC_IMG}${label}</button>`;
+  const name = (u) => `<div class="sm-pvnm">${esc(fileName(u) || "（まだありません）")}</div>`;
+  // 選んだものを、そのまま上に大きく見せる（2026-12-20 田中さん「選択したものがプレビュー表示される感じで」）
   if (t === "panel") {
     const u = st.imgOver.get(h.id) || acfUrl(h.acf?.["panel-img"]);
-    return head + `<div class="sm-h">画像</div>` + rep("image", "画像を差し替える", fileName(u), u ? proxied(u) : "") + linkBox(h);
+    return head + `<div class="sm-pv">${u ? `<img src="${esc(proxied(u))}" alt="">` : `<div class="sm-pvnone">画像がありません</div>`}</div>` + name(u)
+      + acts([repBtn("image", "画像を差し替える"), cvBtn("video", "動画に変える")]) + linkBox(h);
   }
-  if (t === "modal") return head + btnT + mdBox(h);
-  if (t === "link") return head + btnT + linkBox(h);
-  if (t === "move") return head + btnT;
-  if (t === "video") { const u = f.vidPick || acfUrl(h.acf?.video_file); return head + `<div class="sm-h">動画</div>` + rep("video", "動画を差し替える", fileName(u), u ? videoThumb(u) : ""); }
-  if (t === "glb") { const u = f.glbPick || acfUrl(h.acf?.["file-glb"]); return head + `<div class="sm-h">3D</div>` + rep("glb", "3Dを差し替える", fileName(u), "") + (f.glbPick ? `<div class="sm-hint">保存すると、空間の3Dが替わります</div>` : ""); }
+  if (t === "video") {
+    const u = f.vidPick || acfUrl(h.acf?.video_file);
+    return head + `<div class="sm-pv">${u ? `<video src="${esc(proxied(u))}" poster="${esc(videoThumb(u))}" controls muted playsinline preload="metadata"></video>` : `<div class="sm-pvnone">動画がありません</div>`}</div>` + name(u)
+      + acts([repBtn("video", "動画を差し替える"), cvBtn("image", "画像に変える")]);
+  }
+  if (t === "modal") {
+    const html = mdClean(String(curVal(h, "hotspot-edit") || "")).replace(/<iframe\b[^>]*>\s*<\/iframe>/gi, '<div class="sm-pvyt">YouTube</div>');
+    return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div><div class="sm-pvbody">${proxied(html) || '<div class="sm-pvnone">窓の中身がありません</div>'}</div></div>`
+      + `<button type="button" class="se-btn" id="seMdOpen" style="width:100%;margin-top:6px">窓の中身を直す</button>` + btnT;
+  }
+  if (t === "link") return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div></div>` + btnT + linkBox(h);
+  if (t === "move") { const to = st.data.scenes?.find?.((x) => x.sceneId === h.acf?.["move-secne-id"]); return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div><div class="sm-pvbody">移動先：${esc(to?.title || h.acf?.["move-secne-id"] || "-")}</div></div>` + btnT; }
+  if (t === "glb") { const u = f.glbPick || acfUrl(h.acf?.["file-glb"]); return head + `<div class="sm-pv">${u ? `<img src="${esc(modelBadge(u))}" alt="">` : `<div class="sm-pvnone">3Dがありません</div>`}</div>` + name(u) + acts([repBtn("glb", "3Dを差し替える")]) + (f.glbPick ? `<div class="sm-hint">保存すると、空間の3Dが替わります</div>` : ""); }
   return head + `<div class="sm-empty">この種類は、ここでは直せません</div>`;
 }
+// 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も」）。
+//   同じ場所・同じ向きのまま、見えている横幅をそろえて、種類と中身を入れかえる。形が変わるので、保存を待たずにすぐ空間に入れる
+//   （入れる前の形は控えに残すので、「元に戻す」で戻せる）
+const mediaMeta = (url, kind) => new Promise((res) => {
+  if (kind === "image") { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res(null); im.src = proxied(url); return; }
+  const e = _thumb.get(url); if (e && e.w) return res({ w: e.w, h: e.h });
+  const v = document.createElement("video"); v.muted = true; v.preload = "metadata"; v.playsInline = true;
+  const tm = setTimeout(() => res(null), 15000);
+  v.addEventListener("loadedmetadata", () => { clearTimeout(tm); res(v.videoWidth ? { w: v.videoWidth, h: v.videoHeight } : null); v.removeAttribute("src"); v.load(); }, { once: true });
+  v.addEventListener("error", () => { clearTimeout(tm); res(null); }, { once: true });
+  v.src = proxied(url);
+});
+// いま見えている横幅（空間の中の大きさ）。画像は板の幅×倍率、動画は「画素数÷1000」×倍率
+async function visWidth(h) {
+  const tpl = document.createElement("template"); tpl.innerHTML = h.html || ""; const el = [...tpl.content.querySelectorAll("*")].find((x) => /^A-/.test(x.tagName)); if (!el) return 1.6;
+  const sx = Number(String(el.getAttribute("scale") || "1").trim().split(/\s+/)[0]) || 1;
+  if (h.acf?.type === "video") { const u = acfUrl(h.acf?.video_file); const m = u ? await mediaMeta(u, "video") : null; return (m ? m.w / 1000 : 0.64) * sx; }
+  const g = String(el.getAttribute("geometry") || ""); const gw = (g.match(/width:\s*([\d.]+)/) || [])[1];
+  return (Number(el.getAttribute("width")) || Number(gw) || 1) * sx;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-mconv]"); if (!b || !st.sel) return;
+  const id = st.sel; const to = b.dataset.mconv; const h = st.data.hotspots.find((x) => x.id === id); if (!h) return;
+  if (!st.canSave) { say("この空間は書きかえられません"); return; }
+  if (st.dirty.has(id) || st.fields.has(id)) {
+    if (!(await seAsk("このホットスポットに、保存していない直しがあります。先に保存してから変えますか？", "保存して続ける"))) return;
+    await saveAll(); if (st.dirty.has(id) || st.fields.has(id)) return;
+  }
+  const pick = await mpOpen(to); if (!pick) return;
+  const nm = to === "video" ? "動画" : "画像";
+  if (!(await seAsk(`この枠を${nm}に変えて、すぐ本番の空間に入れます。同じ場所・同じ横幅のまま入れかえます（「元に戻す」で戻せます）`, `${nm}に変える`))) return;
+  try {
+    say(`${nm}に変えています…`);
+    const W = await visWidth(st.data.hotspots.find((x) => x.id === id) || h); const m = await mediaMeta(pick.url, to);
+    const body = { site: st.site, to, mediaId: pick.id };
+    if (to === "video") body.scale = Number((W / ((m ? m.w : 640) / 1000)).toFixed(3));
+    else { body.w = Number(W.toFixed(3)); body.h = Number((W * (m && m.w ? m.h / m.w : 9 / 16)).toFixed(3)); }
+    await api(`/api/space/hotspot/${id}/convert`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
+    if (st.wraps.has(id)) select(id);
+    say(`${nm}に変えました。本番の空間にも入っています`);
+  } catch (err) { say(""); alert(`${nm}に変えられませんでした：${err.message}`); }
+});
 // メディアを選ぶ小窓（画像・動画・3D）。空間のメディアから選ぶか、パソコンから上げる
 const MP = { media: null };
 function mpOpen(kind) {

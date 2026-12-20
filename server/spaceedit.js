@@ -367,6 +367,48 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も可能にしたい」）。
+  //   同じ場所・同じ向きのまま、種類（type）と中身のファイル（panel-img / video_file）と本文の部品を入れかえる。
+  //   部品の形は「足す」で作るものと同じ（画像＝板に #ID_src を貼る／動画＝空の部品に倍率。空間が video_file から動画を出す）。
+  //   大きさは画面側で、いま見えている横幅に合うように計算して送ってくる（画像は幅・高さ、動画は倍率）。入れる前の形は控えに残す
+  app.post("/api/space/hotspot/:id/convert", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どのホットスポットかが分かりません" });
+      const to = req.body?.to === "video" ? "video" : req.body?.to === "image" ? "image" : ""; if (!to) return res.status(400).json({ error: "画像か動画のどちらに変えるかが分かりません" });
+      const mediaId = parseInt(req.body?.mediaId, 10); if (!mediaId) return res.status(400).json({ error: "入れる画像・動画を選んでください" });
+      const { j: cur } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,title,content,acf,status`);
+      if (!cur || !cur.id) return res.status(404).json({ error: "ホットスポットが見つかりません" });
+      const type = cur.acf?.type || "";
+      if ((to === "video" && type !== "panel") || (to === "image" && type !== "video")) return res.status(400).json({ error: "画像と動画のあいだでだけ変えられます" });
+      const m = await wpCall(dep, site, `/wp/v2/media/${mediaId}?_fields=id,source_url,mime_type,media_type`);
+      const su = String(m?.source_url || "");
+      if (to === "video" && !(/^video\//i.test(String(m?.mime_type || "")) || /\.(mp4|webm|mov|m4v)$/i.test(su))) return res.status(400).json({ error: "動画のファイルを選んでください" });
+      if (to === "image" && m?.media_type !== "image") return res.status(400).json({ error: "画像のファイルを選んでください" });
+      const hid = String(cur.acf?.["hotspot-id"] || ""); if (!/^[\w-]+$/.test(hid)) return res.status(400).json({ error: "このホットスポットの ID が読めないため、変えられません" });
+      const raw = String(cur.content?.raw || "");
+      const tag = (raw.match(/<a-[a-z-]+\b[^>]*>/i) || [""])[0];
+      const attr = (k, d) => { const v = (tag.match(new RegExp(`\\s${k}="([^"]*)"`, "i")) || [])[1]; return v && /^[-\d.\s]+$/.test(v) ? v.trim() : d; };
+      const pos = attr("position", "0 0 -3"), rot = attr("rotation", "0 0 0");
+      const num = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Number(n.toFixed(3)))) : d; };
+      let content;
+      if (to === "video") { const sc = num(req.body?.scale, 0.05, 60, 3); content = `<a-entity id="${hid}" position="${pos}" rotation="${rot}" scale="${sc} ${sc} ${sc}" data-mute="on"></a-entity>`; }
+      else { const W = num(req.body?.w, 0.05, 40, 1.6), H = num(req.body?.h, 0.05, 40, 0.9); content = `<a-plane id="${hid}" position="${pos}" rotation="${rot}" src="#${hid}_src" material="transparent: true" geometry="width: ${W}; height: ${H}" class="" scale="1 1 1" visible=""></a-plane>`; }
+      const bk = await spaceBackupAdd(site, id, cur?.title?.raw || "", raw, cur?.acf || null, req.user);
+      const acf = { type: to === "video" ? "video" : "panel", "hotspot-id": hid, "put-scene-id": cur.acf?.["put-scene-id"] || "", "panel-img": to === "image" ? String(mediaId) : "", video_file: to === "video" ? String(mediaId) : "" };
+      const t0 = String(cur.title?.raw || ""); const nm = to === "video" ? "動画" : "画像";
+      const title = /^\[(画像|動画)\]/.test(t0) ? t0.replace(/^\[(画像|動画)\]/, `[${nm}]`) : t0;
+      await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { title, content, acf });
+      // 入ったか読み直す（REST の ACF が入らない空間があるので、そのときは管理画面の形で入れ直す。「中身を書きかえる」と同じ）
+      const { j: aft } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,acf`);
+      const val = (v) => (v && typeof v === "object" ? String(v.id || v.ID || "") : String(v ?? ""));
+      const miss = Object.entries(acf).filter(([k, v]) => k !== "hotspot-id" && k !== "put-scene-id" && val(aft?.acf?.[k]) !== String(v));
+      if (miss.length) await adminAcfSave(site, id, Object.fromEntries([["type", acf.type], ...miss]));
+      cache.delete(site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(site)) ASSET_CACHE.delete(k);
+      console.log(`[space] ${site} のホットスポット ${id} を${nm}の枠に変えました by ${req.user}`);
+      res.json({ ok: true, backupId: bk?.id || null });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 複製して足す：同じ種類の形をそのまま写し、名前と ID を新しくする。置く場面は選べる（新しいホットスポットを、似たものから作る）
   app.post("/api/space/hotspot/:id/duplicate", async (req, res) => {
     try {
@@ -694,6 +736,11 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         //   前は控えの ACF をまとめて送っていて、空の数字欄などを WordPress に「無効なパラメータ: acf」と断られ、位置も戻せなかった（2026-12-17 田中さん「元に戻せなかった」）
         const acf = {}; const a0 = b.acf || {}; const a1 = cur?.acf || {};
         for (const k of ACF_EDIT) if (Object.prototype.hasOwnProperty.call(a0, k) && (typeof a0[k] === "string" || typeof a0[k] === "number") && String(a0[k]) !== String(a1[k] ?? "")) acf[k] = a0[k];
+        // 画像⇔動画に変えたものを戻すときは、種類（type）も戻す。ファイルの欄が「番号つきの形」で控えてあれば番号にする（2026-12-20 画像・動画の入れかえ）
+        if (a0.type && String(a0.type) !== String(a1.type ?? "")) {
+          acf.type = a0.type;
+          for (const k of ["panel-img", "video_file", "file-glb"]) { const v = a0[k]; const n = v && typeof v === "object" ? v.id || v.ID : v; if (n !== undefined && String(n ?? "") !== String((a1[k] && typeof a1[k] === "object" ? a1[k].id || a1[k].ID : a1[k]) ?? "")) acf[k] = String(n ?? ""); }
+        }
         const base = { ...(b.title ? { title: b.title } : {}), ...(cur?.status === "trash" ? { status: "publish" } : {}), content: b.content };
         if (Object.keys(acf).length) for (const k of ["type", "hotspot-id", "put-scene-id"]) if (acf[k] === undefined && (a1[k] || a0[k])) acf[k] = a1[k] || a0[k];   // type・hotspot-id などは必須
         try { await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", { ...base, ...(Object.keys(acf).length ? { acf } : {}) }); }
@@ -703,8 +750,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
           await wpCall(dep, b.site, `/wp/v2/hotspot/${b.post_id}`, "POST", base);
           partial = `位置と名前は戻しましたが、${Object.keys(acf).join("・")} は WordPress に断られて戻せませんでした`;
         }
+        // 種類を戻したときは、入ったか読み直し、入っていない欄は管理画面の形で入れ直す（REST の ACF が入らない空間があるため）
+        if (acf.type && !partial) {
+          const { j: aft } = await wpGetE(b.site, `/wp/v2/hotspot/${b.post_id}?context=edit&_fields=id,acf`);
+          const val = (v) => (v && typeof v === "object" ? String(v.id || v.ID || "") : String(v ?? ""));
+          const miss = Object.entries(acf).filter(([k, v]) => !["hotspot-id", "put-scene-id", "hotspot-edit"].includes(k) && val(aft?.acf?.[k]) !== String(v));
+          if (miss.length) await adminAcfSave(b.site, b.post_id, Object.fromEntries([["type", acf.type], ...miss]));
+        }
       }
-      cache.delete(b.site);
+      cache.delete(b.site); for (const k of [...ASSET_CACHE.keys()]) if (k.startsWith(b.site)) ASSET_CACHE.delete(k);
       res.json({ ok: true, backupId: bk?.id || null, postId: b.post_id, ...(partial ? { warn: partial } : {}) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
