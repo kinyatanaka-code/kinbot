@@ -1191,6 +1191,7 @@ function contentBox(h) {
   if (t === "modal") {
     const html = mdClean(String(curVal(h, "hotspot-edit") || "")).replace(/<iframe\b[^>]*>\s*<\/iframe>/gi, '<div class="sm-pvyt">YouTube</div>');
     return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div><div class="sm-pvbody">${proxied(html) || '<div class="sm-pvnone">窓の中身がありません</div>'}</div></div>`
+      + mdSizeBar(String(curVal(h, "hotspot-edit") || ""))
       + `<button type="button" class="se-btn" id="seMdOpen" style="width:100%;margin-top:6px">窓の中身を直す</button>` + btnT;
   }
   if (t === "link") return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div></div>` + btnT + linkBox(h);
@@ -1198,6 +1199,44 @@ function contentBox(h) {
   if (t === "glb") { const u = f.glbPick || acfUrl(h.acf?.["file-glb"]); return head + `<div class="sm-pv">${u ? `<img src="${esc(modelBadge(u))}" alt="">` : `<div class="sm-pvnone">3Dがありません</div>`}</div>` + name(u) + acts([repBtn("glb", "3Dを差し替える")]) + (f.glbPick ? `<div class="sm-hint">保存すると、空間の3Dが替わります</div>` : ""); }
   return head + `<div class="sm-empty">この種類は、ここでは直せません</div>`;
 }
+// 窓（モーダル）の中の画像・動画の大きさを、まとめて変える（2026-12-20 田中さん「モーダルの中の表示サイズを変更できるようにしたい」）。
+//   窓の中の画像・動画・YouTube の横幅を、窓の幅の％でそろえる（100％＝窓いっぱい）。元の HTML の中身や属性はそのままにして、
+//   大きさ（style の width）だけを書きかえる。保存で本番に入る。1つずつ変えたいときは「窓の中身を直す」の中で選べる
+const MD_SIZES = [100, 75, 50, 33];
+function mdMediaEls(doc) { return [...doc.body.firstChild.querySelectorAll("img, video, iframe")].filter((el) => el.tagName !== "IFRAME" || ytId(el.getAttribute("src"))); }
+function mdCurWidth(html) {
+  const d = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html"); const els = mdMediaEls(d); if (!els.length) return null;
+  const ws = els.map((el) => { const m = String(el.getAttribute("style") || "").match(/(?:^|;)\s*width:\s*(\d+)%/); return m ? Number(m[1]) : 100; });
+  return ws.every((w) => w === ws[0]) ? ws[0] : 0;   // 0＝ばらばら
+}
+function mdSetWidth(html, W) {
+  const d = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  for (const el of mdMediaEls(d)) {
+    let st0 = String(el.getAttribute("style") || "").replace(/(^|;)\s*(width|height|aspect-ratio)\s*:[^;]*/gi, "").replace(/^;+|;+$/g, "").trim();
+    if (W < 100) st0 = `width:${W}%;` + (el.tagName === "IFRAME" ? "aspect-ratio:16/9;height:auto" : "height:auto") + (st0 ? ";" + st0 : "");
+    else if (el.tagName === "VIDEO") st0 = "width:100%" + (st0 ? ";" + st0 : "");
+    if (st0) el.setAttribute("style", st0); else el.removeAttribute("style");
+    // 小さくしたときは真ん中に寄せる（画像・YouTube は段落の中にあるので、段落を真ん中寄せにする）
+    const p = el.closest("p"); if (p && p.parentElement === d.body.firstChild) { let ps = String(p.getAttribute("style") || "").replace(/(^|;)\s*text-align\s*:[^;]*/gi, "").replace(/^;+|;+$/g, "").trim(); if (W < 100) ps = "text-align:center" + (ps ? ";" + ps : ""); if (ps) p.setAttribute("style", ps); else p.removeAttribute("style"); }
+  }
+  return d.body.firstChild.innerHTML;
+}
+function mdSizeBar(html) {
+  const cur = mdCurWidth(html); if (cur === null) return "";
+  return `<div class="sm-h">窓の中の画像・動画の大きさ${cur === 0 ? "<small>（いまはばらばら）</small>" : ""}</div>
+    <div class="sm-seg">${MD_SIZES.map((w) => `<button type="button" data-mdw="${w}" class="${cur === w ? "on" : ""}">${w === 100 ? "窓いっぱい" : `${w}%`}</button>`).join("")}</div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-mdw]"); if (!b || !st.sel) return;
+  const id = st.sel; const h = st.data.hotspots.find((x) => x.id === id); if (!h) return;
+  const f = st.fields.get(id); let src = String(curVal(h, "hotspot-edit") || "");
+  // まだ直していなければ、WordPress に入っているそのままの中身から変える（公開の読み出しは表示用に整えた形のため）
+  if (!(f && f.acf && Object.prototype.hasOwnProperty.call(f.acf, "hotspot-edit"))) { try { const r = await api(`/api/space/hotspot/${id}/modal-raw?site=${encodeURIComponent(st.site)}`); if (r && r.found) src = r.html; } catch {} }
+  const out = mdSetWidth(src, Number(b.dataset.mdw));
+  if (out !== src) setField(id, "hotspot-edit", out);
+  updSave(); updMenuBadge(); updMenuFoot(); renderMenuSel(); renderList();
+  say(`窓の中の画像・動画を${Number(b.dataset.mdw) === 100 ? "窓いっぱい" : `${b.dataset.mdw}%`}にしました。上の「保存」で本番に入ります`);
+});
 // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も」）。
 //   同じ場所・同じ向きのまま、見えている横幅をそろえて、種類と中身を入れかえる。形が変わるので、保存を待たずにすぐ空間に入れる
 //   （入れる前の形は控えに残すので、「元に戻す」で戻せる）
