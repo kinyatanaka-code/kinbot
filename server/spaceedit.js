@@ -379,7 +379,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const ids = new Set(floors.map((f) => f.id)); const pins = {};
     for (const [k, v] of Object.entries(d?.pins || {}).slice(0, 400)) {
       const x = Number(v?.x), y = Number(v?.y); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      pins[String(k).slice(0, 80)] = { floor: ids.has(String(v?.floor)) ? String(v.floor) : floors[0].id, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), h: Math.round(Number(v?.h) || 0) % 360 };
+      pins[String(k).slice(0, 80)] = { floor: ids.has(String(v?.floor)) ? String(v.floor) : floors[0].id, x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), h: Math.round(Number(v?.h) || 0) % 360, ...(v?.r !== undefined && Number.isFinite(Number(v.r)) ? { r: Math.round(Number(v.r)) % 360 } : {}) };
     }
     return { floors, pins, auto: !!d?.auto, ...(typeof d?.blocks === "boolean" ? { blocks: d.blocks } : {}) };
   };

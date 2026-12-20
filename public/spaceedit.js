@@ -1552,6 +1552,8 @@ async function flLoad() {
   if (!FL.data.floors.some((f) => f.id === FL.floor)) FL.floor = (FL.data.pins[FL.sel]?.floor) || FL.data.floors[0].id;
   // まだ1つもピンがなければ、自動で作る（2026-12-21 田中さん「間取り図は自動で生成をしてほしい」）
   if (!Object.keys(FL.data.pins).length && st.data) { flAutoRun(false); return; }
+  // 前の版で自動で作った置き方（写真の回り具合 r が無い）は、コンテンツのピンを向きどおりに置けるよう作り直す
+  if (FL.data.auto && st.data && !Object.values(FL.data.pins).some((p) => p.r !== undefined)) { flAutoRun(false); return; }
   flDraw();
 }
 function flSave(msg) {
@@ -1584,19 +1586,30 @@ function flDraw() {
   const here = scenes.filter((s) => pins[s.sceneId] && pins[s.sceneId].floor === fl.id);
   const dup = new Set(scenes.filter((s) => { const m = flMoves(s.sceneId); return new Set(m).size !== m.length; }).map((s) => s.sceneId));
   const sp = pins[FL.sel]; const W = parseFloat(P.style.width) || P.clientWidth, H = parseFloat(P.style.height) || P.clientHeight;
+  // 部屋のブロック（画像が無い階は、はじめから出す）。ブロックは同じ大きさのマス目にし、場面のピンはマスの真ん中に置く
+  //   （2026-12-21 田中さん「ブロックの大きさは同じにしてもらって、それぞれのコンテンツもピンで設置して欲しい」）
+  const showBlocks = FL.data.blocks !== undefined ? !!FL.data.blocks : !fl.image;
+  const grid = showBlocks && here.length ? flGrid(here.map((s) => ({ id: s.sceneId, x: pins[s.sceneId].x, y: pins[s.sceneId].y }))) : null;
+  const dp = (id) => grid && grid.cell[id] ? { x: grid.cell[id].cx, y: grid.cell[id].cy } : { x: pins[id].x, y: pins[id].y };
   let svg = "";
   // 通り道（つながっている場面どうし）を薄い線で
-  { const done = new Set(); for (const s of here) for (const to of new Set(flMoves(s.sceneId))) { const q = pins[to], a = pins[s.sceneId]; const key = [s.sceneId, to].sort().join("|"); if (!q || q.floor !== fl.id || done.has(key)) continue; done.add(key); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#c9dbd3" stroke-width="6" stroke-linecap="round"/>`; } }
-  if (sp && sp.floor === fl.id) for (const to of new Set(flMoves(FL.sel))) { const q = pins[to]; if (!q || q.floor !== fl.id) continue; svg += `<line x1="${(sp.x * W).toFixed(1)}" y1="${(sp.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#1d9e75" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>`; }
-  // 部屋のブロック（画像が無い階は、はじめから出す）
-  const showBlocks = FL.data.blocks !== undefined ? !!FL.data.blocks : !fl.image;
-  const blocks = showBlocks && here.length ? flBlocks(here.map((s) => ({ id: s.sceneId, x: pins[s.sceneId].x, y: pins[s.sceneId].y, t: s.title }))) : [];
-  const bhtml = blocks.map((b) => { const r = b.r; const nm = b.ids.length > 1 ? b.base : flTitle(b.ids[0]); return `<div class="fl-room" style="left:${(r.x1 * 100).toFixed(2)}%;top:${(r.y1 * 100).toFixed(2)}%;width:${((r.x2 - r.x1) * 100).toFixed(2)}%;height:${((r.y2 - r.y1) * 100).toFixed(2)}%;background:${flColor(nm)}"><span>${esc(nm)}</span></div>`; }).join("");
+  { const done = new Set(); for (const s of here) for (const to of new Set(flMoves(s.sceneId))) { const q = pins[to]; const key = [s.sceneId, to].sort().join("|"); if (!q || q.floor !== fl.id || done.has(key)) continue; done.add(key); const a = dp(s.sceneId), b = dp(to); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(b.x * W).toFixed(1)}" y2="${(b.y * H).toFixed(1)}" stroke="#c9dbd3" stroke-width="6" stroke-linecap="round"/>`; } }
+  if (sp && sp.floor === fl.id) { const a = dp(FL.sel); for (const to of new Set(flMoves(FL.sel))) { const q = pins[to]; if (!q || q.floor !== fl.id) continue; const b = dp(to); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(b.x * W).toFixed(1)}" y2="${(b.y * H).toFixed(1)}" stroke="#1d9e75" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>`; } }
+  const bhtml = grid ? here.map((s) => { const c = grid.cell[s.sceneId]; if (!c) return ""; const on = s.sceneId === FL.sel; return `<div class="fl-room${on ? " on" : ""}" style="left:${((c.cx - c.w / 2) * 100).toFixed(2)}%;top:${((c.cy - c.h / 2) * 100).toFixed(2)}%;width:${(c.w * 100).toFixed(2)}%;height:${(c.h * 100).toFixed(2)}%;background:${flColor(s.title)}"><span>${esc(s.title)}</span></div>`; }).join("") : "";
+  // それぞれのコンテンツ（画像・モーダル・動画・リンク・3D）を、場面の中の向きのとおりにピンの周りへ置く
+  const cR = grid ? Math.min(grid.cw * W, grid.ch * H) * 0.34 : 34;   // 真ん中から何 px 離すか
+  const dots = here.map((s) => { const c = dp(s.sceneId); const rr = THREE.MathUtils.degToRad(pins[s.sceneId].r || 0);
+    return hotsOf(s.sceneId).filter((h) => h.acf?.type && h.acf.type !== "move").map((h, i) => { const v = flMoveVec(h); if (!v) return "";
+      const k = Math.cos(rr), n = Math.sin(rr); const vx = v.x * k - v.y * n, vy = v.x * n + v.y * k; const ring = 1 - (i % 2) * 0.22;
+      const x = c.x + (vx * cR * ring) / W, y = c.y + (vy * cR * ring) / H; const t = h.acf.type; const sty = FL_DOT[t] || FL_DOT.other;
+      return `<button type="button" class="fl-dot" data-fldot="${h.id}" data-flsc="${esc(s.sceneId)}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%;background:${sty[1]}" title="${esc(`${TYPE_JA[t] || t}「${String(h.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "")}」：押すと3Dで開いて選ぶ`)}" aria-label="${esc(`${TYPE_JA[t] || t} ${h.title || ""}`)}">${sty[0]}</button>`; }).join(""); }).join("");
   P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + bhtml + `<svg aria-hidden="true">${svg}</svg>`
-    + (sp && sp.floor === fl.id ? `<div class="fl-cone" id="flCone" style="left:${sp.x * 100}%;top:${sp.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>` : "")
-    + here.map((s) => { const q = pins[s.sceneId]; const on = s.sceneId === FL.sel; const cls = [on ? "on" : "", st.scene && s.sceneId === st.scene.sceneId ? "cur" : "", dup.has(s.sceneId) ? "warn" : ""].join(" ");
-      return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選ぶ・ダブルクリックで3Dで開く・ドラッグで動かす" aria-label="${esc(s.title)}"></button><div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`; }).join("")
+    + (sp && sp.floor === fl.id ? (() => { const c = dp(FL.sel); return `<div class="fl-cone" id="flCone" style="left:${c.x * 100}%;top:${c.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>`; })() : "")
+    + dots
+    + here.map((s) => { const q = dp(s.sceneId); const on = s.sceneId === FL.sel; const cls = [on ? "on" : "", st.scene && s.sceneId === st.scene.sceneId ? "cur" : "", dup.has(s.sceneId) ? "warn" : ""].join(" ");
+      return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選ぶ・2回押すと3Dで開く・ドラッグで動かす" aria-label="${esc(s.title)}"></button>${grid ? "" : `<div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`}`; }).join("")
     + (!here.length ? `<div class="fl-empty">${fl.image ? "" : "間取り図の画像を入れると、その上にピンを置けます（右の「画像を入れる」）<br>"}右の「まだ置いていない場面」を、ここへドラッグして置きます</div>` : "");
+  FL.grid = grid;
   // 右の欄
   const un = scenes.filter((s) => !pins[s.sceneId]);
   const empty = scenes.filter((s) => !Object.keys(flCounts(s.sceneId)).some((k) => k !== "move"));
@@ -1671,7 +1684,7 @@ function flAuto() {
     const k = s.sceneId; if (!pos[k]) continue;
     // 開いたときに見る方向：カメラは -z を向き、最初の向き（度）だけ左へ回る。それを場面の回り具合で間取り図にそろえる
     const r = THREE.MathUtils.degToRad(s.rotate || 0); const f = rot({ x: -Math.sin(r), y: -Math.cos(r) }, phi[k]);
-    pins[k] = { floor: FL.floor || FL.data.floors[0].id, x: (1 - W) / 2 + (pos[k].x - minX) * sc, y: (1 - Hh) / 2 + (pos[k].y - minY) * sc * 1.6, h: Math.round(THREE.MathUtils.radToDeg(Math.atan2(f.x, -f.y))) };
+    pins[k] = { floor: FL.floor || FL.data.floors[0].id, x: (1 - W) / 2 + (pos[k].x - minX) * sc, y: (1 - Hh) / 2 + (pos[k].y - minY) * sc * 1.6, h: Math.round(THREE.MathUtils.radToDeg(Math.atan2(f.x, -f.y))), r: Math.round(THREE.MathUtils.radToDeg(phi[k])) % 360 };   // r：写真の回り具合（コンテンツのピンの向きに使う）
   }
   return pins;
 }
@@ -1708,6 +1721,17 @@ function flBlocks(items) {
   return out;
 }
 const flColor = (name) => /通路|廊下|ホール/.test(name) ? "#f1f4f3" : /中庭|庭|外|駐車|景色|テラス/.test(name) ? "#eaf5e8" : /浴|脱衣|トイレ|洗/.test(name) ? "#eaf3f8" : /リハビリ|機能訓練/.test(name) ? "#f3eef8" : /部屋|個室|居室|寝/.test(name) ? "#ffffff" : /入口|エントランス|玄関|受付/.test(name) ? "#eef8f4" : "#f8f5ec";
+// 同じ大きさのマス目に場面を入れる：紙を「横:縦＝1.6:1」に近いマス目に分け、置いた位置にいちばん近いあいたマスへ入れる
+function flGrid(items) {
+  const N = items.length; let cols = Math.max(1, Math.ceil(Math.sqrt(N * 1.6 * 1.3))); let rows = Math.max(1, Math.ceil((N * 1.3) / cols)); while (cols * rows < N) rows++;
+  const cw = 1 / cols, ch = 1 / rows; const pairs = [];
+  for (const it of items) for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const cx = (c + 0.5) * cw, cy = (r + 0.5) * ch; pairs.push({ id: it.id, key: `${c},${r}`, cx, cy, d: Math.hypot((it.x - cx) * 1.6, it.y - cy) }); }
+  pairs.sort((a, b) => a.d - b.d);
+  const cell = {}, used = new Set();
+  for (const p of pairs) { if (cell[p.id] || used.has(p.key)) continue; used.add(p.key); const pad = 0.006; cell[p.id] = { cx: p.cx, cy: p.cy, w: cw - pad * 2, h: ch - pad * 2 * 1.6, key: p.key }; }
+  return { cell, cols, rows, cw, ch };
+}
+const FL_DOT = { panel: ["画", "#1d9e75"], modal: ["窓", "#1f4e8c"], video: ["動", "#c2681f"], link: ["外", "#7a4a9c"], glb: ["3D", "#3b6f86"], other: ["・", "#6b857b"] };
 async function flAutoRun(ask) {
   if (!FL.data || !st.data) return;
   const has = Object.keys(FL.data.pins).length;
@@ -1735,6 +1759,7 @@ document.addEventListener("click", async (e) => {
   const go = e.target.closest("[data-flgo]"); if (go) { e.preventDefault(); FL.sel = go.dataset.flgo; if (FL.data.pins[FL.sel]) FL.floor = FL.data.pins[FL.sel].floor; flDraw(); return; }
   if (e.target.id === "flOpen3d" && FL.sel) { const id = FL.sel; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
   if (e.target.id === "flAuto") { flAutoRun(true); return; }
+  const dot = e.target.closest("[data-fldot]"); if (dot) { const sc = dot.dataset.flsc, hid = Number(dot.dataset.fldot); setView("3d"); if ($("seScene")) $("seScene").value = sc; await openScene(sc); if (st.wraps.has(hid)) { st.multi = new Set([hid]); select(hid); } return; }
   if (e.target.id === "flUnpin" && FL.sel) { delete FL.data.pins[FL.sel]; flSave(); flDraw(); return; }
   if (e.target.id === "flImgDel") { const fl = FL.data.floors.find((x) => x.id === FL.floor); if (fl) fl.image = null; flSave(); flDraw(); return; }
   if (e.target.id === "flFloorDel") {
@@ -1766,7 +1791,7 @@ document.addEventListener("pointerdown", (e) => {
   const at = (ev) => { const r = P.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, inside: ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom }; };
   const mv = (ev) => {
     if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return; moved = true;
-    if (pin) { const q = at(ev); const p = FL.data.pins[id]; p.x = Math.max(0, Math.min(1, q.x)); p.y = Math.max(0, Math.min(1, q.y)); pin.style.left = `${p.x * 100}%`; pin.style.top = `${p.y * 100}%`; const lab = pin.nextElementSibling; if (lab) { lab.style.left = pin.style.left; lab.style.top = pin.style.top; } }
+    if (pin) { const q = at(ev); const p = FL.data.pins[id]; p.x = Math.max(0, Math.min(1, q.x)); p.y = Math.max(0, Math.min(1, q.y)); pin.style.left = `${p.x * 100}%`; pin.style.top = `${p.y * 100}%`; const lab = pin.nextElementSibling; if (lab && lab.classList.contains("fl-lab")) { lab.style.left = pin.style.left; lab.style.top = pin.style.top; } }
     else { if (!ghost) { ghost = document.createElement("div"); ghost.className = "fl-ghost"; ghost.textContent = flTitle(id); ovRoot().appendChild(ghost); } ghost.style.left = `${ev.clientX}px`; ghost.style.top = `${ev.clientY}px`; }
   };
   const up = (ev) => {
@@ -1776,7 +1801,14 @@ document.addEventListener("pointerdown", (e) => {
       const now = Date.now(); if (pin && FL.last && FL.last.id === id && now - FL.last.t < 420) { FL.last = null; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
       FL.last = { id, t: now }; FL.sel = id; flDraw(); return;
     }
-    if (pin) { FL.sel = id; flSave(); flDraw(); return; }
+    if (pin) {
+      // マス目のときは、離したマスへ入れる（そこに別の場面があれば入れかえる）。いまの並びをそのまま覚えさせてから動かす
+      if (FL.grid) { const g = FL.grid; const q = at(ev); const c = Math.max(0, Math.min(g.cols - 1, Math.floor(q.x / g.cw))), r = Math.max(0, Math.min(g.rows - 1, Math.floor(q.y / g.ch))); const key = `${c},${r}`;
+        const from = g.cell[id]; for (const [k, cc] of Object.entries(g.cell)) { const p = FL.data.pins[k]; if (p) { p.x = cc.cx; p.y = cc.cy; } }
+        const other = Object.keys(g.cell).find((k) => g.cell[k].key === key && k !== id); const me = FL.data.pins[id];
+        me.x = (c + 0.5) * g.cw; me.y = (r + 0.5) * g.ch; if (other && from) { FL.data.pins[other].x = from.cx; FL.data.pins[other].y = from.cy; } }
+      FL.sel = id; flSave(); flDraw(); return;
+    }
     const q = at(ev); if (!q.inside) return;
     FL.data.pins[id] = { floor: FL.floor, x: Math.max(0, Math.min(1, q.x)), y: Math.max(0, Math.min(1, q.y)), h: 0 }; FL.sel = id; flSave(`「${flTitle(id)}」を置きました`); flDraw();
   };
