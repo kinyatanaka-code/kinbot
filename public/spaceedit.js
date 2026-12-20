@@ -20,10 +20,12 @@ async function api(url, opts) {
   if (!r.ok) throw new Error(d.error || `エラー（${r.status}）`);
   return d;
 }
+// 重ねて出す窓（確かめる・メディアを選ぶ・窓の中身・お知らせ）を置く場所。全画面のときは全画面の中に置かないと見えない
+const ovRoot = () => document.fullscreenElement || document.webkitFullscreenElement || document.body;
 const say = (m) => { $("seSt").textContent = m || ""; if (m && /保存|できませんでした|断られ|消し|非表示|表示に戻し|戻しました|やり直し|足し|置き/.test(m) && !/しています…|ています…/.test(m) && typeof seToast === "function") seToast(m, /できませんでした|断られ/.test(m)); };
 // 画面の上に少しだけ出すお知らせ（すぐ消える）
 function seToast(m, bad) {
-  let el = document.getElementById("seToast"); if (!el) { el = document.createElement("div"); el.id = "seToast"; document.body.appendChild(el); }
+  let el = document.getElementById("seToast"); if (!el) { el = document.createElement("div"); el.id = "seToast"; ovRoot().appendChild(el); } else if (el.parentElement !== ovRoot()) ovRoot().appendChild(el);
   el.textContent = m; el.className = bad ? "bad on" : "on"; clearTimeout(el._t); el._t = setTimeout(() => { el.className = bad ? "bad" : ""; }, 2200);
 }
 const proxied = (v) => String(v || "").replace(/https:\/\/[a-z0-9-]+\.aticoti\.com\/[^\s"')]+/gi, (u) => `/api/space/img?u=${encodeURIComponent(u)}`);
@@ -544,7 +546,7 @@ function seAsk(msg, okText = "はい") {
     const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); } else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(true); } };
     bg.addEventListener("click", (e) => { const b = e.target.closest("[data-ask]"); if (b) done(b.dataset.ask === "1"); else if (e.target === bg) done(false); });
     document.addEventListener("keydown", key, true);
-    document.body.appendChild(bg); bg.querySelector('[data-ask="1"]').focus();
+    ovRoot().appendChild(bg); bg.querySelector('[data-ask="1"]').focus();
   });
 }
 
@@ -786,7 +788,8 @@ init();
 try { if (localStorage.getItem("seFold") === "1") $("seView").classList.add("fold"); } catch {}
 $("sePanelBtn").addEventListener("click", () => { const f = $("seView").classList.toggle("fold"); try { localStorage.setItem("seFold", f ? "1" : "0"); } catch {} setTimeout(() => window.dispatchEvent(new Event("resize")), 30); });
 $("seFull").addEventListener("click", () => {
-  const v = $("seView"); const fs = document.fullscreenElement || document.webkitFullscreenElement;
+  // 全画面は、上の帯（会社・場面・保存・メニュー・＋）ごと出す（2026-12-20 田中さん「全画面にしても、会社選ぶところとかメニューボタンとかは表示されるようにしたい」。前は 3D だけを全画面にしていた）
+  const v = document.querySelector(".se-wrap") || $("seView"); const fs = document.fullscreenElement || document.webkitFullscreenElement;
   if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
   else (v.requestFullscreen || v.webkitRequestFullscreen).call(v);
 });
@@ -1471,7 +1474,7 @@ function mpOpen(kind) {
       <label class="se-btn ghost" style="cursor:pointer">パソコンから上げる<input type="file" id="seMpUp" accept="${kind === "image" ? "image/*" : kind === "video" ? "video/*" : ".glb,.gltf"}" style="display:none"></label>
       <button type="button" class="se-md-x" data-mp="x" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div class="md-pkmsg" id="seMpMsg" style="padding:0 14px"></div><div class="md-pkg" id="seMpList" style="padding:0 14px 14px">読んでいます…</div></div>`;
-    document.body.appendChild(bg);
+    ovRoot().appendChild(bg);
     const done = (v) => { bg.remove(); resolve(v); };
     bg.addEventListener("click", (e) => { if (e.target.closest("[data-mp=x]") || e.target === bg) return done(null); const it = e.target.closest("[data-mpid]"); if (it) done({ id: Number(it.dataset.mpid), url: it.dataset.mpurl }); });
     bg.querySelector("#seMpUp").addEventListener("change", async (e) => {
@@ -1573,7 +1576,7 @@ async function mdOpen() {
       <div class="se-md-pv"><div class="se-md-pvh">見え方（だいたい）</div><div class="se-md-card" id="seMdPv"></div></div></div>
     <div class="se-md-ft"><button type="button" class="se-btn ghost" data-md="html" id="seMdMode">HTMLで直す</button><span class="se-md-note">決めたら、上の「保存」で本番に入ります</span><button type="button" class="se-btn ghost" data-md="cancel">やめる</button><button type="button" class="se-btn" data-md="ok">決める</button></div></div>
     <div class="se-md-pick" id="seMdPick" style="display:none"></div>`;
-  document.body.appendChild(bg); mdDraw();
+  ovRoot().appendChild(bg); mdDraw();
 }
 function mdDraw() {
   const L = $("seMdList"); if (!L) return;

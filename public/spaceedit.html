@@ -128,10 +128,17 @@
       .w-sel b { position: absolute; right: 4px; bottom: 4px; background: #0d5b47; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 6px; }
       .w-ibar { position: absolute; z-index: 4; display: flex; align-items: center; gap: 3px; background: #fff; border: 1px solid #cfe3da; border-radius: 10px; padding: 3px; box-shadow: 0 4px 14px rgba(13,91,71,.15); }
       .w-ibar button.del { color: #b3473b; }
+      /* 全画面（上の帯ごと）：別のタブで開いたときと同じく、帯を 3D の上に重ねる（2026-12-20） */
+      .se-wrap:fullscreen { height: 100vh; gap: 0; position: relative; background: #0f2a22; }
+      .se-wrap:fullscreen .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 190px; pointer-events: none; }
+      .se-wrap:fullscreen .se-bar > * { pointer-events: auto; }
+      .se-wrap:fullscreen .se-view { border-radius: 0; }
+      .se-wrap:fullscreen .se-tools { top: 10px; }
+      .se-wrap:fullscreen .se-view .se-side { top: 56px; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220i" />
+    <link rel="stylesheet" href="style.css?v=20261220j" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -434,7 +441,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220i"></script>
-    <script src="spaceedit.js?v=20261220i"></script>
+    <script src="nav.js?v=20261220j"></script>
+    <script src="spaceedit.js?v=20261220j"></script>
   </body>
 </html>
