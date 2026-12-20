@@ -187,10 +187,16 @@
       .fl-room.on { border-color: #1d9e75; box-shadow: inset 0 0 0 2px rgba(29,158,117,.25); }
       .fl-dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid #fff; box-sizing: border-box; color: #fff; font-size: 9px; font-weight: 800; line-height: 14px; text-align: center; padding: 0; cursor: pointer; box-shadow: 0 1px 3px rgba(13,43,35,.3); z-index: 2; }
       .fl-dot:hover { transform: scale(1.25); z-index: 4; }
+      .fl-tagbar { display: inline-flex; gap: 4px; align-items: center; margin-left: 12px; flex-wrap: wrap; }
+      .fl-taglab { font-size: 12px; color: #5b6f67; font-weight: 700; }
+      .fl-tabs .fl-tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 5px; border-radius: 999px; font-size: 12px; }
+      .fl-tabs .fl-tag[data-fltag=""] { padding: 4px 12px; }
+      .fl-tabs .fl-tag.on { background: #0d5b47; color: #fff; border-color: #0d5b47; }
+      .fl-tag i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261221j" />
+    <link rel="stylesheet" href="style.css?v=20261221k" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -514,7 +520,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261221j"></script>
-    <script src="spaceedit.js?v=20261221j"></script>
+    <script src="nav.js?v=20261221k"></script>
+    <script src="spaceedit.js?v=20261221k"></script>
   </body>
 </html>

@@ -1538,7 +1538,7 @@ document.addEventListener("input", (e) => { if (e.target.id !== "seGearRng") ret
 // ===== 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン作るか」・デザイン案 B）
 //   場面のピンを間取り図（画像があればその上、なければ方眼）に置き、選んだ場面の移動先を点線、向きを扇で見せる。
 //   ピンの位置と画像は kinbot だけに持つ（お客様の空間には書かない）ので、動かしたらすぐ保存する
-const FL = { on: false, site: "", data: null, floor: "", sel: "", t: 0, ar: {} };
+const FL = { on: false, site: "", data: null, floor: "", sel: "", t: 0, ar: {}, only: (() => { try { return localStorage.getItem("seFlOnly") || ""; } catch { return ""; } })() };
 const flCounts = (sid) => { const c = {}; for (const h of hotsOf(sid)) { const t = h.acf?.type || "?"; c[t] = (c[t] || 0) + 1; } return c; };
 const flMoves = (sid) => hotsOf(sid).filter((h) => h.acf?.type === "move").map((h) => String(h.acf?.["move-secne-id"] || "")).filter(Boolean);
 const flTitle = (sid) => st.data?.scenes.find((x) => x.sceneId === sid)?.title || sid;
@@ -1580,7 +1580,10 @@ function flDraw() {
   const P = $("flPaper"), side = $("flSide"), tabs = $("flTabs");
   if (!FL.data || !st.data) { P.innerHTML = '<div class="fl-empty">読み込んでいます…</div>'; side.innerHTML = ""; tabs.innerHTML = ""; return; }
   const fl = FL.data.floors.find((f) => f.id === FL.floor) || FL.data.floors[0]; FL.floor = fl.id;
-  tabs.innerHTML = FL.data.floors.map((f) => `<button type="button" data-flf="${esc(f.id)}" class="${f.id === fl.id ? "on" : ""}">${esc(f.name)}</button>`).join("") + '<button type="button" class="add" data-fladd="1">＋ 階を足す</button>';
+  // ピンのタグ：押すとその種類のピンだけを出す（もう一度押すと全部）（2026-12-21 田中さん「ピンのタグを作って、それを押したらそれだけ表示されるみたいな感じにしたい」）
+  const tagN = {}; for (const s0 of st.data.scenes) for (const h of hotsOf(s0.sceneId)) { const t = h.acf?.type; if (t) tagN[t] = (tagN[t] || 0) + 1; }
+  tabs.innerHTML = FL.data.floors.map((f) => `<button type="button" data-flf="${esc(f.id)}" class="${f.id === fl.id ? "on" : ""}">${esc(f.name)}</button>`).join("") + '<button type="button" class="add" data-fladd="1">＋ 階を足す</button>'
+    + `<span class="fl-tagbar"><span class="fl-taglab">ピン：</span><button type="button" class="fl-tag${!FL.only ? " on" : ""}" data-fltag="">すべて</button>${FL_TAGS.filter((t) => tagN[t]).map((t) => `<button type="button" class="fl-tag${FL.only === t ? " on" : ""}" data-fltag="${t}" title="${esc(TYPE_JA[t] || t)}だけを出す（もう一度押すと全部）"><i style="background:${FL_DOT[t][1]}">${FL_DOT[t][0]}</i>${esc(TYPE_JA[t] || t)} ${tagN[t]}</button>`).join("")}</span>`;
   flFit(fl);
   const scenes = [...st.data.scenes].sort(sceneCmp); const pins = FL.data.pins;
   const here = scenes.filter((s) => pins[s.sceneId] && pins[s.sceneId].floor === fl.id);
@@ -1601,7 +1604,7 @@ function flDraw() {
   const dots = here.map((s) => { const c = dp(s.sceneId); const rr = THREE.MathUtils.degToRad(pins[s.sceneId].r || 0);   // 写真の回り具合
     // 同じ向きに重なる丸（モーダルのボタンとその画像など）は、少しずつ横へずらして重ならないようにする
     const placed = [];
-    return hotsOf(s.sceneId).filter((h) => h.acf?.type && h.acf.type !== "move").map((h) => { const v = flMoveVec(h); if (!v) return "";
+    return hotsOf(s.sceneId).filter((h) => h.acf?.type && (!FL.only || h.acf.type === FL.only)).map((h) => { const v = flMoveVec(h); if (!v) return "";
       let a = Math.atan2(v.y, v.x) + rr; const step = Math.max(0.3, 20 / Math.max(10, cR));
       for (let t = 0, dir = 1; t < 16 && placed.some((p) => Math.abs(Math.atan2(Math.sin(p - a), Math.cos(p - a))) < step * 0.95); t++, dir = -dir) a += step * (t + 1) * dir;
       placed.push(a);
@@ -1735,7 +1738,9 @@ function flGrid(items) {
   for (const p of pairs) { if (cell[p.id] || used.has(p.key)) continue; used.add(p.key); const pad = 0.006; cell[p.id] = { cx: p.cx, cy: p.cy, w: cw - pad * 2, h: ch - pad * 2 * 1.6, key: p.key }; }
   return { cell, cols, rows, cw, ch };
 }
-const FL_DOT = { panel: ["画", "#1d9e75"], modal: ["窓", "#1f4e8c"], video: ["動", "#c2681f"], link: ["外", "#7a4a9c"], glb: ["3D", "#3b6f86"], other: ["・", "#6b857b"] };
+// コンテンツの丸の文字と色（2026-12-21 田中さん「タグの名前も変えたい 画像→画・動画→動・移動→移・リンク→リ・モーダル→モ」）
+const FL_DOT = { panel: ["画", "#1d9e75"], modal: ["モ", "#1f4e8c"], video: ["動", "#c2681f"], link: ["リ", "#7a4a9c"], move: ["移", "#56706a"], glb: ["3D", "#3b6f86"], other: ["・", "#6b857b"] };
+const FL_TAGS = ["panel", "modal", "video", "link", "move", "glb"];
 async function flAutoRun(ask) {
   if (!FL.data || !st.data) return;
   const has = Object.keys(FL.data.pins).length;
@@ -1759,6 +1764,7 @@ document.addEventListener("click", async (e) => {
   const vw = e.target.closest("#seViewSw [data-vw]"); if (vw) { setView(vw.dataset.vw); return; }
   if (!FL.on || !e.target.closest("#seFloor")) return;
   const f = e.target.closest("[data-flf]"); if (f) { FL.floor = f.dataset.flf; flDraw(); return; }
+  const tg = e.target.closest("[data-fltag]"); if (tg) { const t = tg.dataset.fltag; FL.only = !t || FL.only === t ? "" : t; try { localStorage.setItem("seFlOnly", FL.only); } catch {} flDraw(); return; }
   if (e.target.closest("[data-fladd]")) { const n = FL.data.floors.length + 1; let id = `f${n}`; while (FL.data.floors.some((x) => x.id === id)) id += "b"; FL.data.floors.push({ id, name: `${n}階`, image: null }); FL.floor = id; flSave(); flDraw(); return; }
   const go = e.target.closest("[data-flgo]"); if (go) { e.preventDefault(); FL.sel = go.dataset.flgo; if (FL.data.pins[FL.sel]) FL.floor = FL.data.pins[FL.sel].floor; flDraw(); return; }
   if (e.target.id === "flOpen3d" && FL.sel) { const id = FL.sel; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
