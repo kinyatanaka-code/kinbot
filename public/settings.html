@@ -46,7 +46,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0d5b47" />
     <meta name="apple-mobile-web-app-title" content="kinbot" />
-    <link rel="stylesheet" href="style.css?v=20261221n" />
+    <link rel="stylesheet" href="style.css?v=20261221o" />
   </head>
   <body>
     <div class="app">
@@ -411,6 +411,12 @@
                 <span class="integ-name">ChatGPTで会話</span>
                 <span class="integ-state integ-state-ok">利用可能</span>
               </button>
+              <!-- Musu（2026-12-21 田中さん「外部連携に musu を追加して」） -->
+              <button class="integ-card" data-integ="musu">
+                <span class="integ-icon" style="background:#1a73f0;border-color:#1a73f0;color:#fff;font-weight:800;font-size:20px;font-family:system-ui,sans-serif">M</span>
+                <span class="integ-name">Musuで会話</span>
+                <span class="integ-state" id="integState-musu">未設定</span>
+              </button>
               <button class="integ-card" data-integ="zoomphone">
                 <span class="integ-icon" style="background:#0B5CFF">
                   <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#fff" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2z"/></svg>
@@ -619,6 +625,23 @@
               <p class="note">作り直すと、前の URL は使えなくなります（Gemini に入れ直してください）。期限は180日です。会社の Google アカウントでは、管理者がカスタムアプリを止めていることがあります。</p>
             </div>
 
+              </div>
+
+              <div class="set-pane-inner" data-integ="musu" hidden>
+            <div class="set-card" id="musuCard">
+              <h3>Musu でつなぐ（MCP の URL ＋ ベアラーキー）</h3>
+              <p class="note">Musu から kinbot・kincall・kinXs を読んだり更新したりできます。<b>MCP の URL</b> と、<b>あなた専用のベアラーキー</b>を Musu に入れるだけです。あなたの権限で動きます。</p>
+              <div class="apidoc-h">入れ方</div>
+              <ol class="cc-steps">
+                <li>下の「Musu 用のキーを作る」を押す（<b>あなた専用のキー</b>なので、人に渡さない）</li>
+                <li>Musu で MCP サーバー（外部ツール）を追加する画面を開く</li>
+                <li>「URL」に下の URL を、「認証」は Bearer（ベアラートークン）を選んで、キーを貼る。kincall・kinXs も使うときは、同じキーでそれぞれ追加する</li>
+                <li>Musu のチャットで「kinbot で今月の受注を教えて」のように話しかける</li>
+              </ol>
+              <div class="skill-row"><button class="btn primary" id="musuMake" type="button">Musu 用のキーを作る</button><button class="btn" id="musuOff" type="button" hidden>キーを無効にする</button><span class="note" id="musuSt"></span></div>
+              <div id="musuOut" hidden></div>
+              <p class="note">作り直すと、前のキーは使えなくなります（Musu に入れ直してください）。期限は180日です。ヘッダーを入れられないときは、URL の後ろに <code>?token=キー</code> を付けてもつながります。</p>
+            </div>
               </div>
 
               <div class="set-pane-inner" data-integ="claudecode" hidden>
@@ -1136,8 +1159,8 @@ curl -H "Authorization: Bearer <span class="cc-tok">&lt;トークン&gt;</span>"
         </main>
       </div>
     </div>
-    <script src="settings.js?v=20261221n"></script>
-      <script src="nav.js?v=20261221n"></script>
+    <script src="settings.js?v=20261221o"></script>
+      <script src="nav.js?v=20261221o"></script>
     <script src="/cmdk.js?v=20260827a"></script>
 </body>
 </html>
