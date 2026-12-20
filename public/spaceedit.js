@@ -1538,7 +1538,7 @@ document.addEventListener("input", (e) => { if (e.target.id !== "seGearRng") ret
 // ===== 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン作るか」・デザイン案 B）
 //   場面のピンを間取り図（画像があればその上、なければ方眼）に置き、選んだ場面の移動先を点線、向きを扇で見せる。
 //   ピンの位置と画像は kinbot だけに持つ（お客様の空間には書かない）ので、動かしたらすぐ保存する
-const FL = { on: false, site: "", data: null, floor: "", sel: "", t: 0, ar: {}, only: (() => { try { return localStorage.getItem("seFlOnly") || ""; } catch { return ""; } })() };
+const FL = { on: false, site: "", data: null, floor: "", sel: "", t: 0, ar: {}, dotPos: {}, only: (() => { try { return localStorage.getItem("seFlOnly") || ""; } catch { return ""; } })() };
 const flCounts = (sid) => { const c = {}; for (const h of hotsOf(sid)) { const t = h.acf?.type || "?"; c[t] = (c[t] || 0) + 1; } return c; };
 const flMoves = (sid) => hotsOf(sid).filter((h) => h.acf?.type === "move").map((h) => String(curVal(h, "move-secne-id") || "")).filter(Boolean);   // まだ保存していない行き先の直しも入れる
 const flTitle = (sid) => st.data?.scenes.find((x) => x.sceneId === sid)?.title || sid;
@@ -1592,7 +1592,9 @@ function flDotCard() {
   else if (t === "video") { const u = st.fields.get(h.id)?.vidPick || acfUrl(h.acf?.video_file); pv = u ? `<video class="fl-pv" src="${esc(proxied(u))}" poster="${esc(videoThumb(u))}" controls muted playsinline preload="metadata"></video>` : ""; }
   else if (t === "modal") { const html = mdClean(String(curVal(h, "hotspot-edit") || "")).replace(/<iframe\b[^>]*>\s*<\/iframe>/gi, '<div class="sm-pvyt">YouTube</div>'); pv = `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ") || "（ボタンの文字なし）")}</div><div class="sm-pvbody">${proxied(html) || "（窓の中身なし）"}</div></div>`; }
   else if (t === "link") { const u = String(curVal(h, "click_link") || ""); pv = `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ") || "（ボタンの文字なし）")}</div><div class="sm-pvbody">${u ? `開くページ：<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>` : "リンクがまだありません"}</div></div>`; }
-  else if (t === "move") { pv = `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ") || "（ボタンの文字なし）")}</div><div class="sm-pvbody">行き先：${esc(flTitle(String(curVal(h, "move-secne-id") || "")))}</div></div>`; }
+  else if (t === "move") { const to = String(curVal(h, "move-secne-id") || ""); const from = String(h.acf?.["put-scene-id"] || "");
+    pv = `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ") || "（ボタンの文字なし）")}</div><div class="sm-pvbody">行き先：<b>${esc(flTitle(to))}</b>（地図にオレンジの線）</div></div>
+      <div class="fl-row"><select class="sm-text" data-flto="${h.id}" aria-label="行き先を変える" style="height:34px">${[...st.data.scenes].sort(sceneCmp).map((x) => `<option value="${esc(x.sceneId)}"${x.sceneId === to ? " selected" : ""}${x.sceneId === from ? " disabled" : ""}>${esc(x.title)}</option>`).join("")}</select><button type="button" class="se-btn ghost${FL.pick === h.id ? " on" : ""}" data-flpick="${h.id}" style="flex:none">${FL.pick === h.id ? "ピンを押して…" : "地図で選ぶ"}</button></div>`; }
   else if (t === "glb") { const u = acfUrl(h.acf?.["file-glb"]); pv = u ? `<img class="fl-pv" src="${esc(modelBadge(u))}" alt="">` : ""; }
   return `<div class="fl-card" style="border-color:${(FL_DOT[t] || FL_DOT.other)[1]}"><div style="display:flex;align-items:center;gap:8px"><i class="fl-dotk" style="background:${(FL_DOT[t] || FL_DOT.other)[1]}">${(FL_DOT[t] || FL_DOT.other)[0]}</i><b class="t" style="flex:1">${esc(nm || TYPE_JA[t] || t)}</b></div>
     <div class="fl-note">${esc(TYPE_JA[t] || t)}・場面「${esc(flTitle(String(h.acf?.["put-scene-id"] || "")))}」</div>${pv}
@@ -1601,7 +1603,7 @@ function flDotCard() {
 // 移動のボタンの行き先を変える（ほかの直しと同じく、上の「保存」で本番に入る）
 function flSetTo(hid, to) {
   const h = st.data.hotspots.find((x) => x.id === hid); if (!h || !to) return; const from = String(h.acf?.["put-scene-id"] || "");
-  setField(hid, "move-secne-id", to); updMenuBadge(); updMenuFoot(); FL.edge = [from, to]; FL.pick = null; flDraw();
+  setField(hid, "move-secne-id", to); updMenuBadge(); updMenuFoot(); if (FL.dot !== hid) FL.edge = [from, to]; FL.pick = null; flDraw();
   say(`「${flTitle(from)}」のボタンの行き先を「${flTitle(to)}」にしました。上の「保存」で本番に入ります（ボタンの文字は変わりません）`);
 }
 async function flOpenDot(sc, hid) { setView("3d"); if ($("seScene")) $("seScene").value = sc; await openScene(sc); if (st.wraps.has(hid)) { st.multi = new Set([hid]); select(hid); } }
@@ -1644,13 +1646,16 @@ function flDraw() {
       let a = Math.atan2(v.y, v.x) + rr; const step = Math.max(0.3, 20 / Math.max(10, cR));
       for (let t = 0, dir = 1; t < 16 && placed.some((p) => Math.abs(Math.atan2(Math.sin(p - a), Math.cos(p - a))) < step * 0.95); t++, dir = -dir) a += step * (t + 1) * dir;
       placed.push(a);
-      const x = c.x + (Math.cos(a) * cR) / W, y = c.y + (Math.sin(a) * cR) / H; const t = h.acf.type; const sty = FL_DOT[t] || FL_DOT.other;
-      return `<button type="button" class="fl-dot${FL.dot === h.id ? " on" : ""}" data-fldot="${h.id}" data-flsc="${esc(s.sceneId)}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%;background:${sty[1]}" title="${esc(`${TYPE_JA[t] || t}「${String(h.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "")}」：押すと右に中身が出ます・2回押すと3Dで開く`)}" aria-label="${esc(`${TYPE_JA[t] || t} ${h.title || ""}`)}">${sty[0]}</button>`; }).join(""); }).join("");
+      const x = c.x + (Math.cos(a) * cR) / W, y = c.y + (Math.sin(a) * cR) / H; FL.dotPos[h.id] = { x, y }; const t = h.acf.type; const sty = FL_DOT[t] || FL_DOT.other;
+      return `<button type="button" class="fl-dot${FL.dot === h.id ? " on" : ""}" data-fldot="${h.id}" data-flsc="${esc(s.sceneId)}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%;background:${sty[1]}" title="${esc(`${TYPE_JA[t] || t}「${String(h.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "")}」：押すと右に中身が出ます`)}" aria-label="${esc(`${TYPE_JA[t] || t} ${h.title || ""}`)}">${sty[0]}</button>`; }).join(""); }).join("");
+  // 移動のボタンを選んだら、そのボタンから行き先の場面のピンまでを線で結ぶ（2026-12-21 田中さん「移動の場合はクリックしたら、その移動先と線で結んで欲しい」）
+  { const h = FL.dot && st.data.hotspots.find((x) => x.id === FL.dot); const from = h && FL.dotPos[h.id]; const to = h && h.acf?.type === "move" ? String(curVal(h, "move-secne-id") || "") : "";
+    if (from && to && pins[to] && pins[to].floor === fl.id) { const b = dp(to); svg += `<line x1="${(from.x * W).toFixed(1)}" y1="${(from.y * H).toFixed(1)}" x2="${(b.x * W).toFixed(1)}" y2="${(b.y * H).toFixed(1)}" stroke="#e8913f" stroke-width="4" stroke-linecap="round"/><circle cx="${(b.x * W).toFixed(1)}" cy="${(b.y * H).toFixed(1)}" r="20" fill="none" stroke="#e8913f" stroke-width="3"/>`; } }
   P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + bhtml + `<svg>${svg}${hits}</svg>`
     + (sp && sp.floor === fl.id ? (() => { const c = dp(FL.sel); return `<div class="fl-cone" id="flCone" style="left:${c.x * 100}%;top:${c.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>`; })() : "")
     + dots
     + here.map((s) => { const q = dp(s.sceneId); const on = s.sceneId === FL.sel; const cls = [on ? "on" : "", st.scene && s.sceneId === st.scene.sceneId ? "cur" : "", dup.has(s.sceneId) ? "warn" : ""].join(" ");
-      return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選ぶ・2回押すと3Dで開く・ドラッグで動かす" aria-label="${esc(s.title)}"></button>${grid ? "" : `<div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`}`; }).join("")
+      return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選んで右にプレビュー・ドラッグで動かす" aria-label="${esc(s.title)}"></button>${grid ? "" : `<div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`}`; }).join("")
     + (!here.length ? `<div class="fl-empty">${fl.image ? "" : "間取り図の画像を入れると、その上にピンを置けます（右の「画像を入れる」）<br>"}右の「まだ置いていない場面」を、ここへドラッグして置きます</div>` : "");
   FL.grid = grid;
   // 右の欄
@@ -1805,9 +1810,9 @@ document.addEventListener("click", async (e) => {
   const go = e.target.closest("[data-flgo]"); if (go) { e.preventDefault(); FL.sel = go.dataset.flgo; if (FL.data.pins[FL.sel]) FL.floor = FL.data.pins[FL.sel].floor; flDraw(); return; }
   if (e.target.id === "flOpen3d" && FL.sel) { const id = FL.sel; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
   if (e.target.id === "flAuto") { flAutoRun(true); return; }
-  const dot = e.target.closest("[data-fldot]"); if (dot) { const sc = dot.dataset.flsc, hid = Number(dot.dataset.fldot); const now = Date.now();
-    if (FL.lastDot && FL.lastDot.id === hid && now - FL.lastDot.t < 420) { FL.lastDot = null; flOpenDot(sc, hid); return; }
-    FL.lastDot = { id: hid, t: now }; FL.dot = hid; FL.sel = sc; FL.edge = null; flDraw(); return; }
+  const dot = e.target.closest("[data-fldot]"); if (dot) { const sc = dot.dataset.flsc, hid = Number(dot.dataset.fldot);
+    // 押したら3Dへは行かず、右にプレビューを出す（2026-12-21 田中さん「ピンをクリックしたら3Dに行くのではなく、プレビューが出るように」）。3Dはプレビューのボタンから
+    FL.dot = hid; FL.sel = sc; FL.edge = null; flDraw(); return; }
   const d3 = e.target.closest("[data-fldot3d]"); if (d3) { const h = st.data.hotspots.find((x) => x.id === Number(d3.dataset.fldot3d)); if (h) flOpenDot(String(h.acf?.["put-scene-id"] || ""), h.id); return; }
   if (e.target.closest("[data-fldotx]")) { FL.dot = null; flDraw(); return; }
   if (e.target.closest("[data-fledge-x]")) { FL.edge = null; FL.pick = null; flDraw(); return; }
@@ -1852,7 +1857,7 @@ document.addEventListener("pointerdown", (e) => {
     document.removeEventListener("pointermove", mv, true); document.removeEventListener("pointerup", up, true); if (ghost) ghost.remove();
     if (!moved) {
       // 続けて2回押したら 3D で開く（1回目で描き直すので、ブラウザのダブルクリックは届かない）
-      const now = Date.now(); if (pin && FL.last && FL.last.id === id && now - FL.last.t < 420) { FL.last = null; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
+      const now = Date.now();
       if (pin && FL.pick) { const h = st.data.hotspots.find((x) => x.id === FL.pick); if (h && String(h.acf?.["put-scene-id"] || "") !== id) { flSetTo(FL.pick, id); return; } }
       FL.last = { id, t: now }; FL.sel = id; FL.dot = null; flDraw(); return;
     }
