@@ -1221,7 +1221,17 @@ function contentBox(h) {
       + `<div class="sm-h">押したときに開く窓の中身</div><div id="seMenuMd" class="mi" data-id="${h.id}"><div class="sm-empty">読み込んでいます…</div></div>`;
   }
   if (t === "link") return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div></div>` + btnT + linkBox(h);
-  if (t === "move") { const to = st.data.scenes?.find?.((x) => x.sceneId === h.acf?.["move-secne-id"]); return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div><div class="sm-pvbody">移動先：${esc(to?.title || h.acf?.["move-secne-id"] || "-")}</div></div>` + btnT; }
+  if (t === "move") {
+    // 移動先の場面と、着いたときの向きも直せるようにする（2026-12-20 田中さん「移動先もエディタで変えられるようにして」）
+    const toId = String(curVal(h, "move-secne-id") || ""); const to = st.data.scenes?.find?.((x) => x.sceneId === toId);
+    const rot = Number(curVal(h, "move-rotate")) || 0;
+    const opts = [...st.data.scenes].sort(sceneCmp).map((x) => `<option value="${esc(x.sceneId)}"${x.sceneId === toId ? " selected" : ""}>${esc(x.title)}${st.scene && x.sceneId === st.scene.sceneId ? "（いまの場面）" : ""}</option>`).join("");
+    return head + `<div class="sm-pv sm-pvmd"><div class="sm-pvband">${esc(btnText(h).replace(/\\n/g, " ")) || "（ボタンの文字なし）"}</div><div class="sm-pvbody">移動先：${esc(to?.title || toId || "（まだ決まっていません）")}</div></div>` + btnT
+      + `<div class="sm-h">移動先の場面</div><div class="sm-mvto"><select id="seMoveTo" class="sm-text">${toId && !to ? `<option value="${esc(toId)}" selected>${esc(toId)}（見つからない場面）</option>` : ""}${!toId ? '<option value="" selected>選んでください</option>' : ""}${opts}</select>
+        <button type="button" class="sm-lk" id="seMoveGo" title="移動先の場面をエディタで開く" ${to ? "" : "disabled"}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
+      <div class="sm-h">着いたときに向く角度</div><div class="mi-sz"><input type="range" min="-180" max="180" step="5" value="${Math.max(-180, Math.min(180, rot))}" id="seMoveRot"><b class="mi-wv" id="seMoveRotV">${rot}°</b></div>
+      <div class="sm-hint">保存すると、本番の空間でこのボタンを押したときに、選んだ場面へ移ります</div>`;
+  }
   if (t === "glb") { const u = f.glbPick || acfUrl(h.acf?.["file-glb"]); return head + `<div class="sm-pv">${u ? `<img src="${esc(modelBadge(u))}" alt="">` : `<div class="sm-pvnone">3Dがありません</div>`}</div>` + name(u) + acts([repBtn("glb", "3Dを差し替える")]) + (f.glbPick ? `<div class="sm-hint">保存すると、空間の3Dが替わります</div>` : ""); }
   return head + `<div class="sm-empty">この種類は、ここでは直せません</div>`;
 }
@@ -1433,6 +1443,14 @@ document.addEventListener("pointerdown", (e) => {
   for (const [t, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up], ["mouseup", up]]) document.addEventListener(t, f, true);
 });
 document.addEventListener("scroll", (e) => { if (W.img && e.target && e.target.contains && e.target.contains(wDoc())) wPlace(); }, true);
+// 移動先の場面・着いたときの向き（メニューの「中身を直す」）
+document.addEventListener("change", (e) => {
+  if (!st.sel) return;
+  if (e.target.id === "seMoveTo") { setField(st.sel, "move-secne-id", e.target.value); updMenuBadge(); updMenuFoot(); renderMenuSel(); const to = st.data.scenes.find((x) => x.sceneId === e.target.value); say(`移動先を「${to ? to.title : e.target.value}」にしました。上の「保存」で本番に入ります`); }
+  else if (e.target.id === "seMoveRot") { setField(st.sel, "move-rotate", String(e.target.value)); updMenuBadge(); updMenuFoot(); }
+});
+document.addEventListener("input", (e) => { if (e.target.id === "seMoveRot" && $("seMoveRotV")) $("seMoveRotV").textContent = `${e.target.value}°`; });
+document.addEventListener("click", (e) => { if (!e.target.closest("#seMoveGo") || !st.sel) return; const v = $("seMoveTo")?.value; if (v && st.data.scenes.some((x) => x.sceneId === v)) { $("seScene").value = v; openScene(v); } });
 // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も」）。
 //   同じ場所・同じ向きのまま、見えている横幅をそろえて、種類と中身を入れかえる。形が変わるので、保存を待たずにすぐ空間に入れる
 //   （入れる前の形は控えに残すので、「元に戻す」で戻せる）
