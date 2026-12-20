@@ -1581,7 +1581,7 @@ function flEdgeCard() {
       <div class="fl-row"><select class="sm-text" data-flto="${h.id}" aria-label="行き先">${scenes.map((s) => `<option value="${esc(s.sceneId)}"${s.sceneId === y ? " selected" : ""}${s.sceneId === x ? " disabled" : ""}>${esc(s.title)}</option>`).join("")}</select><button type="button" class="se-btn ghost${FL.pick === h.id ? " on" : ""}" data-flpick="${h.id}" style="flex:none">${FL.pick === h.id ? "ピンを押して…" : "地図で選ぶ"}</button></div></div>`).join("");
   const rows = row(a, b) + row(b, a);
   return `<div class="fl-card" style="border-color:#e8913f;background:#fffaf4"><b class="t">${esc(flTitle(a))} ↔ ${esc(flTitle(b))}</b>${rows || '<div class="fl-note">この2つをつなぐボタンが見つかりません</div>'}
-    <div class="fl-note">行き先を選ぶか、「地図で選ぶ」を押してからつなぎたい場面のピンを押します。上の「保存」で本番に入ります</div>
+    <div class="fl-note">線の両はしの丸を、つなぎたい場面のピンへドラッグしてもつなぎ直せます（その丸の場面へ向かうボタンの行き先が変わります）。上の「保存」で本番に入ります</div>
     <button type="button" class="se-btn ghost" data-fledge-x="1">閉じる</button></div>`;
 }
 // 選んだコンテンツの丸のプレビュー（2026-12-21 田中さん「選択したピンのプレビューを右のメニュー画面から見れるようにしたい」）
@@ -1651,13 +1651,25 @@ function flDraw() {
   // 移動のボタンを選んだら、そのボタンから行き先の場面のピンまでを線で結ぶ（2026-12-21 田中さん「移動の場合はクリックしたら、その移動先と線で結んで欲しい」）
   { const h = FL.dot && st.data.hotspots.find((x) => x.id === FL.dot); const from = h && FL.dotPos[h.id]; const to = h && h.acf?.type === "move" ? String(curVal(h, "move-secne-id") || "") : "";
     if (from && to && pins[to] && pins[to].floor === fl.id) { const b = dp(to); svg += `<line x1="${(from.x * W).toFixed(1)}" y1="${(from.y * H).toFixed(1)}" x2="${(b.x * W).toFixed(1)}" y2="${(b.y * H).toFixed(1)}" stroke="#e8913f" stroke-width="4" stroke-linecap="round"/><circle cx="${(b.x * W).toFixed(1)}" cy="${(b.y * H).toFixed(1)}" r="20" fill="none" stroke="#e8913f" stroke-width="3"/>`; } }
+  // 選んだ線の両はしに丸いつまみ。つまみを別の場面のピンへドラッグすると、そちらへつなぎ直す（2026-12-21 田中さん「点線をクリックしたら線の両脇に丸いぽちがついて、
+  //   そのポチを他のシーンにドラッグさせるとそのシーンに遷移されるようになる」）。はしのつまみ＝そのはしの場面へ向かうボタン
+  let ehs = "";
+  if (FL.edge && pins[FL.edge[0]] && pins[FL.edge[1]] && pins[FL.edge[0]].floor === fl.id && pins[FL.edge[1]].floor === fl.id) {
+    for (const [from, to] of [[FL.edge[0], FL.edge[1]], [FL.edge[1], FL.edge[0]]]) {
+      const h = hotsOf(from).find((x) => x.acf?.type === "move" && String(curVal(x, "move-secne-id") || "") === to); if (!h) continue;
+      const a = dp(from), b = dp(to); const dx = (a.x - b.x) * W, dy = (a.y - b.y) * H; const L = Math.hypot(dx, dy) || 1; const off = Math.min(30, L / 3);
+      const x = b.x + (dx / L) * off / W, y = b.y + (dy / L) * off / H;
+      ehs += `<button type="button" class="fl-eh" data-fleh="${h.id}" data-flfrom="${esc(from)}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%" title="${esc(`${flTitle(from)}の「${btnText(h).replace(/\\n/g, " ") || "移動"}」ボタンの行き先（${flTitle(to)}）。ほかの場面のピンへドラッグするとつなぎ直します`)}" aria-label="${esc(`${flTitle(from)}から${flTitle(to)}へのボタンの行き先を変える`)}"></button>`;
+    }
+  }
   P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + bhtml + `<svg>${svg}${hits}</svg>`
     + (sp && sp.floor === fl.id ? (() => { const c = dp(FL.sel); return `<div class="fl-cone" id="flCone" style="left:${c.x * 100}%;top:${c.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>`; })() : "")
     + dots
     + here.map((s) => { const q = dp(s.sceneId); const on = s.sceneId === FL.sel; const cls = [on ? "on" : "", st.scene && s.sceneId === st.scene.sceneId ? "cur" : "", dup.has(s.sceneId) ? "warn" : ""].join(" ");
       return `<button type="button" class="fl-pin ${cls}" data-flpin="${esc(s.sceneId)}" style="left:${q.x * 100}%;top:${q.y * 100}%" title="${esc(s.title)}：押すと選んで右にプレビュー・ドラッグで動かす" aria-label="${esc(s.title)}"></button>${grid ? "" : `<div class="fl-lab ${on ? "on" : ""}" style="left:${q.x * 100}%;top:${q.y * 100}%">${esc(s.title)}</div>`}`; }).join("")
+    + ehs
     + (!here.length ? `<div class="fl-empty">${fl.image ? "" : "間取り図の画像を入れると、その上にピンを置けます（右の「画像を入れる」）<br>"}右の「まだ置いていない場面」を、ここへドラッグして置きます</div>` : "");
-  FL.grid = grid;
+  FL.grid = grid; FL.dpos = Object.fromEntries(here.map((s) => [s.sceneId, dp(s.sceneId)]));
   // 右の欄
   const un = scenes.filter((s) => !pins[s.sceneId]);
   const empty = scenes.filter((s) => !Object.keys(flCounts(s.sceneId)).some((k) => k !== "move"));
@@ -1841,6 +1853,17 @@ document.addEventListener("change", async (e) => {
   }
 });
 document.addEventListener("input", (e) => { if (e.target.id !== "flHead" || !FL.on) return; const p = FL.data.pins[FL.sel]; if (!p) return; p.h = Number(e.target.value); $("flHeadV").textContent = `${p.h}°`; const c = $("flCone"); if (c) c.style.transform = `rotate(${p.h}deg)`; });
+// 線のつまみをドラッグして、ほかの場面のピンの上で離すと、そのボタンの行き先をその場面にする
+document.addEventListener("pointerdown", (e) => {
+  const eh = FL.on && e.target.closest(".fl-eh"); if (!eh) return; e.preventDefault(); e.stopPropagation();
+  const hid = Number(eh.dataset.fleh), from = eh.dataset.flfrom; const P = $("flPaper"); const r0 = P.getBoundingClientRect();
+  const a = FL.dpos[from]; if (!a) return; const svg = P.querySelector("svg");
+  const ln = document.createElementNS("http://www.w3.org/2000/svg", "line"); ln.setAttribute("x1", a.x * r0.width); ln.setAttribute("y1", a.y * r0.height); ln.setAttribute("stroke", "#e8913f"); ln.setAttribute("stroke-width", "4"); ln.setAttribute("stroke-dasharray", "8 6"); ln.setAttribute("stroke-linecap", "round"); svg.appendChild(ln);
+  const near = (ev) => { const r = P.getBoundingClientRect(); let best = null, bd = 28; for (const [id, q] of Object.entries(FL.dpos)) { if (id === from) continue; const d = Math.hypot(q.x * r.width - (ev.clientX - r.left), q.y * r.height - (ev.clientY - r.top)); if (d < bd) { bd = d; best = id; } } return best; };
+  const mv = (ev) => { const r = P.getBoundingClientRect(); ln.setAttribute("x2", ev.clientX - r.left); ln.setAttribute("y2", ev.clientY - r.top); eh.style.left = `${((ev.clientX - r.left) / r.width) * 100}%`; eh.style.top = `${((ev.clientY - r.top) / r.height) * 100}%`; const t = near(ev); P.querySelectorAll(".fl-pin.drop").forEach((x) => x.classList.remove("drop")); if (t) P.querySelector(`.fl-pin[data-flpin="${CSS.escape(t)}"]`)?.classList.add("drop"); };
+  const up = (ev) => { document.removeEventListener("pointermove", mv, true); document.removeEventListener("pointerup", up, true); const t = near(ev); if (t) flSetTo(hid, t); else flDraw(); };
+  mv(e); document.addEventListener("pointermove", mv, true); document.addEventListener("pointerup", up, true);
+}, true);
 // ピンを動かす・押す・ダブルクリック／まだ置いていない場面をドラッグして置く
 document.addEventListener("pointerdown", (e) => {
   if (!FL.on) return;
