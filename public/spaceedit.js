@@ -490,22 +490,34 @@ function updHint() {
   if (!ids.length) { title = "見回す"; lines = ["ドラッグで見回す・ホイールで寄る", "ホットスポットを押すと選べます（Shift を押しながらで、いくつも）", "＋：ホットスポットを足す／右上の時計の矢印：保存したものを1つ前に戻す"]; }
   else if (ids.length > 1) { title = `${ids.length}件を選んでいます`; lines = [`${MOVE}（まとめて）`, KEYS, "メニュー（≡）：グループにする／Ctrl+C・Ctrl+V：写して貼る／Esc：選ぶのをやめる"]; }
   else { title = `${TYPE_JA[t] || "ホットスポット"}「${String(h?.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "").slice(0, 24)}」`; lines = [MOVE, KEYS, `${MENU[t] || "メニュー（≡）：中身を直す"}／Ctrl+Z：直しを戻す／Esc：選ぶのをやめる`]; }
-  el.innerHTML = `${st.soft ? '<span class="se-hint-soft">軽い表示（このパソコンは 3D が使えないため）</span>' : ""}<b>${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join("")}`;
+  el.innerHTML = `<button type="button" class="se-hint-x" id="seHintX" title="使い方の案内をしまう（上の「使い方を出す」でまた出せます）"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${st.soft ? '<span class="se-hint-soft">軽い表示（このパソコンは 3D が使えないため）</span>' : ""}<b>${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join("")}`;
   HINT.kind = !ids.length ? "none" : ids.length > 1 ? "multi" : `one:${t}`; hintShow();
 }
 // 同じ説明を5分くらい見たら、その説明はもう出さない（2026-12-20 田中さん「緑のやつは5分くらい同じ説明が出ていたら、出てこないように」）。
 //   説明の種類（何も選んでいない・種類ごと・いくつも）ごとに、見えていた時間をこのブラウザに貯める。？ボタンを押すと、また全部出す
 const HINT = { kind: "", seen: (() => { try { return JSON.parse(localStorage.getItem("seHintSeen") || "{}") || {}; } catch { return {}; } })() };
 const HINT_MAX = 300;   // 秒
-function hintShow() { const el = $("seHint"); if (el) el.classList.toggle("gone", (HINT.seen[HINT.kind] || 0) >= HINT_MAX); }
+// しまう・出すは自分で選べる（2026-12-20 田中さん「この辺も非表示にできるようにしたい。でも表示もさせれるようにもしたい」）。
+//   ×でしまうと、このブラウザでは出さないままにし、代わりに小さな「使い方を出す」を置く。押すとまた出す
+HINT.off = (() => { try { return localStorage.getItem("seHintOff") === "1"; } catch { return false; } })();
+function hintShow() {
+  const el = $("seHint"), chip = $("seHintChip"); if (!el) return;
+  const gone = HINT.off || (HINT.seen[HINT.kind] || 0) >= HINT_MAX;
+  el.classList.toggle("gone", gone);
+  if (chip) chip.hidden = !gone || el.hidden;
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#seHintX")) { HINT.off = true; try { localStorage.setItem("seHintOff", "1"); } catch {} hintShow(); return; }
+  if (e.target.closest("#seHintChip")) { HINT.off = false; HINT.seen[HINT.kind] = 0; try { localStorage.removeItem("seHintOff"); localStorage.setItem("seHintSeen", JSON.stringify(HINT.seen)); } catch {} hintShow(); }
+});
 setInterval(() => {
   const el = $("seHint"); if (!el || el.hidden || el.classList.contains("gone") || !HINT.kind || document.visibilityState !== "visible") return;
   HINT.seen[HINT.kind] = (HINT.seen[HINT.kind] || 0) + 5; try { localStorage.setItem("seHintSeen", JSON.stringify(HINT.seen)); } catch {}
-  if (HINT.seen[HINT.kind] >= HINT_MAX) el.classList.add("gone");
+  if (HINT.seen[HINT.kind] >= HINT_MAX) hintShow();
 }, 5000);
 // ？：使い方をロボに聞く。押したら、しまった使い方の案内もまた出す
 $("seHelpBtn").addEventListener("click", () => {
-  HINT.seen = {}; try { localStorage.removeItem("seHintSeen"); } catch {} hintShow();
+  HINT.seen = {}; HINT.off = false; try { localStorage.removeItem("seHintSeen"); localStorage.removeItem("seHintOff"); } catch {} hintShow();
   if (typeof window.kbChatOpen === "function") window.kbChatOpen(); else say("ロボの窓を開けませんでした。画面を読み直してください");
 });
 // ロボに、いま見ている空間・場面・選んでいるものを伝える（答えをこの画面に合わせるため）

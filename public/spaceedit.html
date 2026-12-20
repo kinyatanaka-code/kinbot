@@ -136,10 +136,17 @@
       .se-wrap:fullscreen .se-tools { top: 10px; }
       .se-wrap:fullscreen .se-view .se-side { top: 56px; }
       .sm-mvto { display: flex; gap: 6px; align-items: center; } .sm-mvto select { flex: 1; height: 36px; }
+      /* 使い方の案内をしまう・出す（2026-12-20） */
+      .se-hint-x { position: absolute; top: 4px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: #cfeee2; cursor: pointer; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; }
+      .se-hint-x:hover { background: rgba(255,255,255,.14); color: #fff; }
+      .se-hint { padding-right: 32px; padding-left: 32px; }
+      .se-hint-chip { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 5; border: 0; border-radius: 999px; background: rgba(13, 43, 35, .72); color: #cfeee2; font-size: 11.5px; padding: 4px 12px; cursor: pointer; }
+      .se-hint-chip:hover { background: rgba(13, 43, 35, .9); color: #fff; }
+      html.kb-tab .se-hint-chip, .se-wrap:fullscreen .se-hint-chip { top: 56px; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261221a" />
+    <link rel="stylesheet" href="style.css?v=20261221b" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -402,7 +409,7 @@
             </div>
             <div class="se-body">
               <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
-              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
+              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><button type="button" class="se-hint-chip" id="seHintChip" hidden title="使い方の案内を出す">使い方を出す</button><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
                 <canvas class="se-gizmo" id="seGizmo"></canvas>
                 <!-- 左下のメニュー（2026-12-17 田中さん）：押すと、大きさを変えられる窓が出る。「選んだもの」（大きさ・グループ・保存）と「メディア」 -->
                 <div class="se-menu se-ov" id="seMenu" hidden>
@@ -449,7 +456,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261221a"></script>
-    <script src="spaceedit.js?v=20261221a"></script>
+    <script src="nav.js?v=20261221b"></script>
+    <script src="spaceedit.js?v=20261221b"></script>
   </body>
 </html>
