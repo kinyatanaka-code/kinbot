@@ -1023,7 +1023,7 @@ function renderMenuSel() {
     <div class="sm-h">この場面のホットスポット（チェックで選ぶ）</div>
     <div class="sm-list">${hotsOf(st.scene ? st.scene.sceneId : "").map((h) => `<label class="${ids.includes(h.id) ? "on" : ""}"><input type="checkbox" data-pick="${h.id}" ${ids.includes(h.id) ? "checked" : ""} /><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(h.title || h.acf?.["hotspot-id"] || h.id)}</span>${groupOf(h.id) ? `<small>${esc(groupOf(h.id).name || "グループ")}</small>` : ""}${st.dirty.has(h.id) || st.fields.has(h.id) ? '<i class="se-dirty" title="直した（まだ保存していない）"></i>' : ""}<button type="button" class="sm-ib" data-hide="${h.id}" title="お客様の空間に出さない（非表示。消さないので、いつでも戻せる）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("") || '<div class="sm-empty">この場面にはホットスポットがありません</div>'}
     ${(st.drafts || []).filter((h) => String(h.acf?.["put-scene-id"] || "") === String(st.scene ? st.scene.sceneId : "")).map((h) => `<label class="off" title="非表示（お客様の空間に出ていない）"><span class="se-type">${esc(TYPE_JA[h.acf?.type] || h.acf?.type || "-")}</span><span class="t">${esc(txtS(h.title) || h.acf?.["hotspot-id"] || h.id)}</span><small class="sm-off">非表示</small><button type="button" class="sm-ib" data-show="${h.id}" title="お客様の空間に出す（表示に戻す）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6"/></svg></button><button type="button" class="sm-ib del" data-del="${h.id}" data-draft="1" title="削除（WordPress のゴミ箱へ）"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3"/></svg></button></label>`).join("")}</div>
-    ${ids.length ? `<div class="sm-hint">位置・向き・大きさは、空間の中のつまみで直せます。キーボードなら、矢印で動かす／Shift＋矢印で左右にまわす・前後／Shift＋Z＋矢印で向きを変える</div>
+    ${ids.length ? `<div class="sm-hint">位置・向き・大きさは、空間の中のつまみで直せます。キーボードなら、矢印で動かす／Shift＋←→でその場で回す・↑↓で前後／Shift＋Z＋矢印で向きを変える</div>
       <div class="sm-h">グループ</div>
       ${g ? `<div class="sm-row"><span>「${esc(g.name || "グループ")}」（${g.ids.length}件）。どれかをつかむと、全部が一緒に動きます</span><button type="button" class="se-btn ghost" data-ungroup="${g.id}">グループを外す</button></div>`
         : ids.length >= 2 ? `<div class="sm-row"><input id="seGroupName" placeholder="グループの名前（なくてもよい）" /><button type="button" class="se-btn" id="seMakeGroup">グループにする</button></div>`
@@ -1725,7 +1725,7 @@ document.addEventListener("keydown", (e) => {
 });
 // キーボードで動かす（2026-12-20 田中さん「キーボードで移動をさせれるようにしたい」）
 //   矢印だけ：見ている面のまま、上下左右にまっすぐずらす
-//   Shift＋←→：見ている人のまわりを横にまわる（距離はそのまま）／Shift＋↑↓：前後（↑で奥へ、↓で手前へ）
+//   Shift＋←→：平面のまま、その場で360度くるっと回す／Shift＋↑↓：前後（↑で奥へ、↓で手前へ）
 //   Shift＋Z＋←→：選んだものを縦の線を軸に横に回す／Shift＋Z＋↑↓：横の線を軸に前後に倒す
 //   押し続けるとキーの連打で動き続ける。戻る（Ctrl+Z）は、押し終わった形を1回分として控える
 const KEYMV = { z: false };
@@ -1747,7 +1747,8 @@ document.addEventListener("keydown", (e) => {
     if (dx) tiltIds(ids, up, -dx * 2 * fast, c); else tiltIds(ids, side, -dy * 2 * fast, c);   // ↑で上側が奥へ倒れる
     afterEdit();
   } else if (e.shiftKey) {
-    if (dx) nudge("move", "yaw", -dx * 1 * fast);   // 右を押したら右へまわる（上の線のまわりは、＋で左へ行く）
+    // 平面のまま、その場でくるっと回す（見ている向きの線を軸に。右で時計回り）（2026-12-20 田中さん「選択したものが平面で360度まわるやつ」）
+    if (dx) { const c = selCenter(ids); const dir = c.lengthSq() ? c.clone().normalize() : new THREE.Vector3(0, 0, -1); tiltIds(ids, dir, dx * 3 * fast, c); afterEdit(); }
     else nudge("depth", "", dy > 0 ? 1.02 : 1 / 1.02);
   } else {
     // 見ている面のまま、まっすぐずらす。遠いものほど大きく動かして、見た目の動きをそろえる
