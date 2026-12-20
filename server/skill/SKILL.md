@@ -1,6 +1,6 @@
 ---
 name: kinbot
-description: ネオキャリアの営業支援 kinbot・kincall・kinXs・SHOBO（MOCHICA）と Salesforce のデータを読み書きする。商談・議事録・アポ・架電・受注・導入企業（kinXs）・MOCHICA の商談（MiiTel）や MOCHICALL の架電の分析・Salesforce の取引先や商談の確認や更新を頼まれたら使う。
+description: ネオキャリアの営業支援 kinbot・kincall・kinXs・SHOBO（MOCHICA）と Salesforce のデータを読み書きする。商談・議事録・アポ・架電・受注・導入企業（kinXs）・MOCHICA の商談（MiiTel）や MOCHICALL の架電の分析・Salesforce の取引先や商談の確認や更新を頼まれたら使う。どこでもオープンカンパニーの VR 空間（aticoti）に画像などを置く・直すこともできる
 ---
 
 # kinbot につなぐ
@@ -47,6 +47,15 @@ description: ネオキャリアの営業支援 kinbot・kincall・kinXs・SHOBO�
 | MOCHICA の商談（MiiTel の会議）の一覧・1件の文字起こしや要約 | `shobo mochica_list_meetings`・`shobo mochica_get_meeting` |
 | Bales のリスト（リード） | `shobo mochica_bales_leads` |
 
+| 空間（どこでもオープンカンパニーの VR 空間）のシーンと、置いてあるもの | `kinxs space_list_sites` → `kinxs space_get_scene` |
+| 空間に画像・動画を置く・差し替える・帯の文字やリンク・窓の中身を直す | 素材を `upload`（下）で上げて media_id を受け取り、`kinxs space_add_hotspot`・`kinxs space_update_hotspot` |
+| 空間に置いたものを隠す・直す前に戻す | `kinxs space_set_visible`・`kinxs space_history` → `kinxs space_restore` |
+
+**空間を直すとき**（2026-12-20）：画像は先に空間のメディアに上げる。チャットに貼られた画像やスライドの素材は、手元のファイルのパスを渡して
+`python3 scripts/kinbot.py upload https://〇〇.aticoti.com /mnt/user-data/uploads/画像.png` で上げる（返ってきた media_id を使う）。
+位置は「正面（そのシーンを開いたときの向き）から右へ何度（yaw_right、左はマイナス）・上へ何度（pitch_up）・何m先（distance）」で決める。
+置く・直す前に、どのシーンの、どこに、何を置くかを見せて「はい」をもらう。直す前の形はいつも控えるので、まちがえても `space_restore` で戻せる。
+
 MOCHICA（SHOBO・MOCHICALL）のことは `shobo`、DOC のことは `kinbot`・`kincall`・`kinxs` を使う。【管理者だけ】と書かれた SHOBO の道具は、MOCHICALL の管理者でないと使えない。
 
 例：`python3 scripts/kinbot.py call kincall list_work_hours '{"from": "2026-11-01", "to": "2026-11-30"}'`
@@ -55,7 +64,7 @@ MOCHICA（SHOBO・MOCHICALL）のことは `shobo`、DOC のことは `kinbot`�
 
 ## 守ること
 
-- **書きかえる道具（Salesforce の更新・作成 `sf_update` `sf_create`、kinXs の `update_user` `update_task` `add_task`、SHOBO の `mochicall_sf_launch` `mochica_sf_stage_fill` `mochicall_sf_launch_run`（confirm 付き）、議事録の題の変更など）は、呼ぶ前に必ず中身をユーザーに見せて「この内容で更新してよいか」を聞き、はっきり「はい」と言われてから呼ぶ。**
+- **書きかえる道具（Salesforce の更新・作成 `sf_update` `sf_create`、kinXs の `update_user` `update_task` `add_task`、空間の `space_add_hotspot` `space_update_hotspot` `space_set_visible` `space_restore` `space_upload_media`、SHOBO の `mochicall_sf_launch` `mochica_sf_stage_fill` `mochicall_sf_launch_run`（confirm 付き）、議事録の題の変更など）は、呼ぶ前に必ず中身をユーザーに見せて「この内容で更新してよいか」を聞き、はっきり「はい」と言われてから呼ぶ。**
 - 消す道具や、一度に多くのレコードを書きかえることはしない。必要なら1件ずつ確認する。
 - Salesforce の SOQL は SELECT だけ。件数が多くなりそうなときは LIMIT を付ける。
 - 返ってきた数字や名前は、そのまま正確に伝える。足りないところを推測で埋めない。

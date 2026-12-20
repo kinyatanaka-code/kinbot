@@ -3,6 +3,7 @@
 #   使い方：
 #     python3 kinbot.py tools <kinbot|kincall|kinxs|shobo>
 #     python3 kinbot.py call  <kinbot|kincall|kinxs|shobo> <ツール名> '<JSON>'
+#     python3 kinbot.py upload <空間のURL> <ファイルのパス>   … 画像・動画・3Dを空間のメディアに上げる（2026-12-20）
 #   合言葉（token）と kinbot の場所（base）は、スキルのフォルダの config.json にある。
 import json, os, sys, urllib.request, urllib.error
 
@@ -64,6 +65,27 @@ def main():
                 print(c.get("text", ""))
             else:
                 print(json.dumps(c, ensure_ascii=False))
+        if res.get("isError"):
+            sys.exit(1)
+        return
+    if len(a) >= 3 and a[0] == "upload":
+        # チャットに貼られた画像など、手元のファイルを空間（aticoti）のメディアに上げる。中身は kinXs のコネクタの space_upload_media と同じ
+        import base64
+        site, path = a[1], a[2]
+        if not os.path.isfile(path):
+            sys.exit(f"ファイルが見つかりません：{path}")
+        if os.path.getsize(path) > 20 * 1024 * 1024:
+            sys.exit("20MB を超えるファイルは上げられません")
+        name = os.path.basename(path)
+        ascii_name = "".join(ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_" for ch in name).strip("_") or "file"
+        if "." not in ascii_name and "." in name:
+            ascii_name += "." + name.rsplit(".", 1)[-1]
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        res = rpc("kinxs", "tools/call", {"name": "space_upload_media", "arguments": {"site": site, "data_base64": b64, "file_name": ascii_name}})
+        for c in res.get("content", []):
+            if c.get("type") == "text":
+                print(c.get("text", ""))
         if res.get("isError"):
             sys.exit(1)
         return
