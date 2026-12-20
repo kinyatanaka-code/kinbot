@@ -1597,11 +1597,15 @@ function flDraw() {
   if (sp && sp.floor === fl.id) { const a = dp(FL.sel); for (const to of new Set(flMoves(FL.sel))) { const q = pins[to]; if (!q || q.floor !== fl.id) continue; const b = dp(to); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(b.x * W).toFixed(1)}" y2="${(b.y * H).toFixed(1)}" stroke="#1d9e75" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>`; } }
   const bhtml = grid ? here.map((s) => { const c = grid.cell[s.sceneId]; if (!c) return ""; const on = s.sceneId === FL.sel; return `<div class="fl-room${on ? " on" : ""}" style="left:${((c.cx - c.w / 2) * 100).toFixed(2)}%;top:${((c.cy - c.h / 2) * 100).toFixed(2)}%;width:${(c.w * 100).toFixed(2)}%;height:${(c.h * 100).toFixed(2)}%;background:${flColor(s.title)}"><span>${esc(s.title)}</span></div>`; }).join("") : "";
   // それぞれのコンテンツ（画像・モーダル・動画・リンク・3D）を、場面の中の向きのとおりにピンの周りへ置く
-  const cR = grid ? Math.min(grid.cw * W, grid.ch * H) * 0.34 : 34;   // 真ん中から何 px 離すか
-  const dots = here.map((s) => { const c = dp(s.sceneId); const rr = THREE.MathUtils.degToRad(pins[s.sceneId].r || 0);
-    return hotsOf(s.sceneId).filter((h) => h.acf?.type && h.acf.type !== "move").map((h, i) => { const v = flMoveVec(h); if (!v) return "";
-      const k = Math.cos(rr), n = Math.sin(rr); const vx = v.x * k - v.y * n, vy = v.x * n + v.y * k; const ring = 1 - (i % 2) * 0.22;
-      const x = c.x + (vx * cR * ring) / W, y = c.y + (vy * cR * ring) / H; const t = h.acf.type; const sty = FL_DOT[t] || FL_DOT.other;
+  const cR = grid ? Math.min(grid.cw * W, grid.ch * H) * 0.3 : 34;   // 真ん中から何 px 離すか
+  const dots = here.map((s) => { const c = dp(s.sceneId); const rr = THREE.MathUtils.degToRad(pins[s.sceneId].r || 0);   // 写真の回り具合
+    // 同じ向きに重なる丸（モーダルのボタンとその画像など）は、少しずつ横へずらして重ならないようにする
+    const placed = [];
+    return hotsOf(s.sceneId).filter((h) => h.acf?.type && h.acf.type !== "move").map((h) => { const v = flMoveVec(h); if (!v) return "";
+      let a = Math.atan2(v.y, v.x) + rr; const step = Math.max(0.3, 20 / Math.max(10, cR));
+      for (let t = 0, dir = 1; t < 16 && placed.some((p) => Math.abs(Math.atan2(Math.sin(p - a), Math.cos(p - a))) < step * 0.95); t++, dir = -dir) a += step * (t + 1) * dir;
+      placed.push(a);
+      const x = c.x + (Math.cos(a) * cR) / W, y = c.y + (Math.sin(a) * cR) / H; const t = h.acf.type; const sty = FL_DOT[t] || FL_DOT.other;
       return `<button type="button" class="fl-dot" data-fldot="${h.id}" data-flsc="${esc(s.sceneId)}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%;background:${sty[1]}" title="${esc(`${TYPE_JA[t] || t}「${String(h.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "")}」：押すと3Dで開いて選ぶ`)}" aria-label="${esc(`${TYPE_JA[t] || t} ${h.title || ""}`)}">${sty[0]}</button>`; }).join(""); }).join("");
   P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + bhtml + `<svg aria-hidden="true">${svg}</svg>`
     + (sp && sp.floor === fl.id ? (() => { const c = dp(FL.sel); return `<div class="fl-cone" id="flCone" style="left:${c.x * 100}%;top:${c.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>`; })() : "")
