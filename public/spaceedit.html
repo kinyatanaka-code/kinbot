@@ -130,7 +130,7 @@
       .w-ibar button.del { color: #b3473b; }
       /* 全画面（上の帯ごと）：別のタブで開いたときと同じく、帯を 3D の上に重ねる（2026-12-20） */
       .se-wrap:fullscreen { height: 100vh; gap: 0; position: relative; background: #0f2a22; }
-      .se-wrap:fullscreen .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 190px; pointer-events: none; }
+      .se-wrap:fullscreen .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 470px; pointer-events: none; }
       .se-wrap:fullscreen .se-bar > * { pointer-events: auto; }
       .se-wrap:fullscreen .se-view { border-radius: 0; }
       .se-wrap:fullscreen .se-tools { top: 10px; }
@@ -153,7 +153,7 @@
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261221c" />
+    <link rel="stylesheet" href="style.css?v=20261221d" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -174,7 +174,9 @@
       .se-btn[hidden] { display: none; }
       .se-btn:disabled { opacity: .45; cursor: default; }
       .se-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
-      .se-tools { position: absolute; top: 12px; right: 12px; z-index: 7; display: flex; gap: 6px; }
+      .se-tools { position: absolute; top: 12px; right: 12px; z-index: 7; display: flex; gap: 6px; align-items: center; }
+      .se-tools .se-btn { height: 34px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .se-tools .se-sep { width: 1px; height: 22px; background: rgba(255,255,255,.7); margin: 0 2px; }
       .se-ic { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.5); background: rgba(255,255,255,.92); color: #0d5b47; display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
       .se-ic:hover { background: #fff; color: #1d9e75; }
       .se-ic:disabled { color: #9fb3ab; cursor: default; background: rgba(255,255,255,.82); }
@@ -327,7 +329,7 @@
       /* 別のタブで開いたとき（kinXs の Editor のボタン）は、画面いっぱいに空間を出す（2026-12-17 田中さん「別タブで、画面に大きくVRが出るように」） */
       html.kb-tab body { background: #0f2a22; }
       html.kb-tab .se-wrap { height: 100vh; gap: 0; position: relative; }
-      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 190px; pointer-events: none; }
+      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 470px; pointer-events: none; }
       /* 上の帯は透明な部分まで押せないものにして、右上の ← → ⟳ 全画面 を隠さない（2026-12-17 田中さん「ここクリックしても戻らない」：帯が右上のボタンにかぶっていた） */
       html.kb-tab .se-bar > * { pointer-events: auto; }
       html.kb-tab .se-view { border-radius: 0; }
@@ -400,19 +402,14 @@
               <!-- 表示しているシーンを、本番の空間で別のタブに開く（2026-12-17 田中さん。前はシーンIDのコピー） -->
               <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンを本番の空間で開く（別のタブ）" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8.5 8.5"/><path d="M17.5 13.5v4a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5V9A2.5 2.5 0 0 1 7 6.5h4"/></svg></button>
               <span class="se-copied" id="seCopied" aria-live="polite"></span>
-              <!-- 保存は左上（2026-12-17 田中さん）。直したものがあると件数が出て押せる -->
-              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
-              <!-- メニューは保存のとなり（2026-12-17 田中さん「メニューボタンは左上、保存のとなりに」） -->
-              <button type="button" class="se-menu-btn" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
-              <!-- ホットスポットを足す（＋）（2026-12-17 田中さん「＋ボタンで、パネル・モーダル・動画・3D・移動を選んで、メディアも選んで追加」） -->
-              <button type="button" class="se-menu-btn" id="seAddBtn" title="ホットスポットを足す"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+              <!-- 並び（2026-12-21 田中さん）：左上は 会社・場面・その場面を本番で開く・設定・ヘルプ・使い方。右上は 保存・メニュー・足す・←・→・戻す・全画面 -->
+              <!-- 場面の設定（2026-12-21 田中さん「設定ギアのアイコンを出して、そのシーンの最初の画角も編集できるようにしたい」） -->
+              <span class="se-gear-wrap"><button type="button" class="se-menu-btn" id="seGearBtn" title="場面の設定（最初に向く方向）" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+                <div class="se-pop" id="seGearPop" hidden></div></span>
               <!-- 使い方をロボに聞く（2026-12-20 田中さん「＋の隣に？ボタンをつけ、kinbotロボみたいに、使い方をチャットでも聞けるように」） -->
               <button type="button" class="se-menu-btn" id="seHelpBtn" title="使い方をロボに聞く（上の使い方の案内も、もう一度出します）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg></button>
               <!-- 使い方を出す（しまったときだけ出る）は、上の帯のボタンと同じ列に並べる（2026-12-21 田中さん） -->
               <button type="button" class="se-hint-chip" id="seHintChip" hidden title="しまった使い方の案内を、また出す">使い方を出す</button>
-              <!-- 場面の設定（2026-12-21 田中さん「設定ギアのアイコンを出して、そのシーンの最初の画角も編集できるようにしたい」） -->
-              <span class="se-gear-wrap"><button type="button" class="se-menu-btn" id="seGearBtn" title="場面の設定（最初に向く方向）" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-                <div class="se-pop" id="seGearPop" hidden></div></span>
               <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
               <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
@@ -450,6 +447,12 @@
                   </div>
                 </div>
                 <div class="se-tools se-ov">
+              <!-- 保存は左上（2026-12-17 田中さん）。直したものがあると件数が出て押せる -->
+              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
+              <!-- メニューは保存のとなり（2026-12-17 田中さん「メニューボタンは左上、保存のとなりに」） -->
+              <button type="button" class="se-menu-btn" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
+              <!-- ホットスポットを足す（＋）（2026-12-17 田中さん「＋ボタンで、パネル・モーダル・動画・3D・移動を選んで、メディアも選んで追加」） -->
+              <button type="button" class="se-menu-btn" id="seAddBtn" title="ホットスポットを足す"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
                   <!-- ← 直したのを戻す・→ やり直す（保存前）・時計の矢印＝保存したものを1つ前に戻す（2026-12-20 田中さん。前は読み直す）、その右に全画面 -->
                   <button type="button" class="se-ic" id="seBack" title="ひとつ前に戻す（まだ保存していない直しの中で。お客様の空間には触りません）Ctrl+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
                   <button type="button" class="se-ic" id="seFwd" title="やり直す（戻した直しを、もう一度）Ctrl+Shift+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
@@ -468,7 +471,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261221c"></script>
-    <script src="spaceedit.js?v=20261221c"></script>
+    <script src="nav.js?v=20261221d"></script>
+    <script src="spaceedit.js?v=20261221d"></script>
   </body>
 </html>
