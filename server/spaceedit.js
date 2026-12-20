@@ -367,6 +367,81 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // ===== 最初の画面（「ようこそ ○○へ／入室」）の画像を替える（2026-12-20 田中さん「ようこそに出てくる画像」を変えれるようにしたい）
+  //   空間のページは、最初の画面に #js__intro の画像を出している。その画像は WordPress の管理画面の設定（ACF の画像の欄）で選ばれている。
+  //   どの設定ページのどの欄かは空間ごとに分からないので、管理画面のメニューの設定ページを順に開き、いまの画像（番号）が入っている画像の欄を探す。
+  //   見つけた場所は覚えておき、替えるときはその設定ページの「更新」を押したのと同じ形で送る
+  const INTRO_AT = new Map();   // 空間 → { page, key, name, at }
+  const decH = (v) => String(v || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  async function introCurrent(site) {
+    const r = await relayFetch(`${site}/?kinbot_intro=${Date.now()}`, {});
+    const box = (String(r.text || "").match(/<div id="js__intro">([\s\S]*?)<\/div>/) || [])[1] || "";
+    const src = (box.replace(/<!--[\s\S]*?-->/g, "").match(/<img\b[^>]*\ssrc="([^"]+)"/) || [])[1] || "";
+    return decH(src);
+  }
+  async function introFind(site, curUrl) {
+    const hit = INTRO_AT.get(site); if (hit && Date.now() - hit.at < 6 * 3600e3) return { ...hit, tried: [] };
+    const ss = await wpSession(dep, site);
+    // いまの画像のメディアの番号（設定の欄には番号で入っている）
+    let curId = "";
+    if (curUrl) { try { const fname = curUrl.split("?")[0].split("/").pop(); const ms = await wpCall(dep, site, `/wp/v2/media?search=${encodeURIComponent(decodeURIComponent(fname).replace(/\.[^.]+$/, ""))}&_fields=id,source_url&per_page=50`); const m = (Array.isArray(ms) ? ms : []).find((x) => String(x.source_url || "").split("?")[0] === curUrl.split("?")[0]); if (m) curId = String(m.id); } catch {} }
+    const dash = await relayFetch(`${site}/wp-admin/`, { headers: { cookie: ss.cookie } });
+    const pages = [...new Set([...String(dash.text || "").matchAll(/href="((?:admin|themes|options-general|tools)\.php\?page=[^"#]+)"/g)].map((m) => decH(m[1])))]
+      .filter((u) => !/aioseo|googlesitekit|acf-|site-health|wp-mail|export|import|privacy|updraft|wordfence/i.test(u)).slice(0, 30);
+    const tried = [];
+    for (const pg of pages) {
+      const r = await relayFetch(`${site}/wp-admin/${pg}`, { headers: { cookie: ss.cookie } }); const html = String(r.text || "");
+      const fields = [...html.matchAll(/class="acf-field acf-field-image[^"]*"[^>]*data-name="([^"]+)"[^>]*data-key="([^"]+)"/g)].map((m) => ({ name: m[1], key: m[2] }));
+      tried.push({ page: pg, images: fields.map((f) => f.name) });
+      for (const f of fields) {
+        const v = (html.match(new RegExp(`name="acf\\[${f.key}\\]"[^>]*value="([^"]*)"`)) || html.match(new RegExp(`value="([^"]*)"[^>]*name="acf\\[${f.key}\\]"`)) || [])[1] || "";
+        const looks = /intro|ようこそ|イントロ|入室|オープニング|opening|top/i.test(f.name + " " + (html.split(`data-key="${f.key}"`)[1] || "").slice(0, 400));
+        if ((curId && v === curId) || (!curId && looks)) { const at = { page: pg, key: f.key, name: f.name, at: Date.now() }; INTRO_AT.set(site, at); return { ...at, tried }; }
+      }
+    }
+    return { page: "", key: "", name: "", tried, curId };
+  }
+  app.get("/api/space/intro", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "どの空間かが分かりません" });
+      const url = await introCurrent(site);
+      const at = await introFind(site, url);
+      res.json({ url, editable: !!at.key, field: at.name || "", page: at.page || "", tried: at.key ? undefined : at.tried });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.post("/api/space/intro", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const mediaId = parseInt(req.body?.mediaId, 10); if (!site || !mediaId) return res.status(400).json({ error: "どの空間に、どの画像を入れるかが分かりません" });
+      const m = await wpCall(dep, site, `/wp/v2/media/${mediaId}?_fields=id,source_url,media_type`); if (!m || m.media_type !== "image") return res.status(400).json({ error: "画像のファイルを選んでください" });
+      const before = await introCurrent(site);
+      const at = await introFind(site, before); if (!at.key) return res.status(400).json({ error: "この空間では、最初の画面の画像の設定の場所が見つかりませんでした" });
+      const ss = await wpSession(dep, site);
+      const r = await relayFetch(`${site}/wp-admin/${at.page}`, { headers: { cookie: ss.cookie } }); const html = String(r.text || "");
+      const fm = html.match(/<form\b[^>]*id="post"[^>]*>|<form\b[^>]*method="post"[^>]*>/i); if (!fm) return res.status(502).json({ error: "設定ページのフォームが見つかりませんでした" });
+      const formStart = html.indexOf(fm[0]); const formHtml = html.slice(formStart, html.indexOf("</form>", formStart) + 7);
+      const action = decH((fm[0].match(/\saction="([^"]*)"/) || [])[1] || "") || `${site}/wp-admin/${at.page}`;
+      const form = new URLSearchParams();
+      // 設定ページのほかの欄は、いまの値のまま送る（入れかえるのは画像の欄だけ）
+      for (const mm of formHtml.matchAll(/<input\b[^>]*>/g)) {
+        const tag = mm[0]; const name = (tag.match(/\sname="([^"]+)"/) || [])[1]; if (!name) continue;
+        const type = ((tag.match(/\stype="([^"]+)"/) || [])[1] || "text").toLowerCase(); if (["submit", "button", "file", "image"].includes(type)) continue;
+        if ((type === "checkbox" || type === "radio") && !/\schecked/.test(tag)) continue;
+        form.append(name, decH((tag.match(/\svalue="([^"]*)"/) || [])[1] || ""));
+      }
+      for (const mm of formHtml.matchAll(/<textarea\b[^>]*\sname="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g)) form.append(mm[1], decH(mm[2]));
+      for (const mm of formHtml.matchAll(/<select\b[^>]*\sname="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) { const o = (mm[2].match(/<option\b[^>]*\sselected[^>]*\svalue="([^"]*)"|<option\b[^>]*\svalue="([^"]*)"[^>]*\sselected/) || []); const v = o[1] ?? o[2]; if (v !== undefined) form.append(mm[1], decH(v)); }
+      form.set(`acf[${at.key}]`, String(mediaId)); form.set("_acf_changed", "1");
+      const abs = /^https?:/.test(action) ? action : `${site}/wp-admin/${action.replace(/^\/?(wp-admin\/)?/, "")}`;
+      const p = await relayFetch(abs, { method: "POST", headers: { cookie: ss.cookie, "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
+      if (p.status >= 400) return res.status(502).json({ error: `管理画面に断られました（${p.status}）` });
+      const after = await introCurrent(site);
+      const ok = after.split("?")[0] === String(m.source_url || "").split("?")[0];
+      console.log(`[space] ${site} の最初の画面の画像を替えました（${ok ? "確認できた" : "まだ反映を確認できない"}）by ${req.user}`);
+      res.json({ ok, url: after, before });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も可能にしたい」）。
   //   同じ場所・同じ向きのまま、種類（type）と中身のファイル（panel-img / video_file）と本文の部品を入れかえる。
   //   部品の形は「足す」で作るものと同じ（画像＝板に #ID_src を貼る／動画＝空の部品に倍率。空間が video_file から動画を出す）。
