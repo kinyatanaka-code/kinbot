@@ -98,12 +98,16 @@ async function wpGet(site, path, auth) {
   if (!r.ok) { const e = new Error((j && j.message) || `WordPress が ${r.status} を返しました（${r.headers.get("server") || "?"}：${raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120)}）`); e.status = r.status; throw e; }
   return { j, total: Number(r.headers.get("x-wp-totalpages") || 1) };
 }
-async function wpAll(site, path, auth) {
+// 一覧をまとめて読む（100件ずつ）。get は1ページを読む関数（{ j, total? }）。
+//   前は登録の中でしか作られない wpGetE を、外から呼んでいて「wpGetE is not defined」で /api/space/data が必ず失敗していた
+//   （エディタの画面はブラウザから直接読むので気づかなかった。2026-12-20 コネクタから読むときに分かった）。
+//   中継ごしではページ数が分からないので、100件そろわなかったら終わりにする
+async function wpAll(site, path, get) {
   const out = [];
   for (let page = 1; page <= 20; page++) {   // 100件ずつ。多くても 2000件まで
-    const { j, total } = await wpGetE(site, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
-    out.push(...(Array.isArray(j) ? j : []));
-    if (page >= total) break;
+    let r; try { r = await get(site, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`); } catch (e) { if (page > 1) break; throw e; }
+    const arr = Array.isArray(r.j) ? r.j : []; out.push(...arr);
+    if ((r.total && page >= r.total) || arr.length < 100) break;
   }
   return out;
 }
@@ -205,7 +209,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間の URL（〇〇.aticoti.com）がありません" });
       const c = cache.get(site);
       if (c && Date.now() - c.at < 60000 && req.query.fresh !== "1") return res.json(c.d);
-      const [pages, hots] = await Promise.all([wpAll(site, "/wp/v2/pages?_fields=id,slug,title,acf,menu_order"), wpAll(site, "/wp/v2/hotspot?_fields=id,title,content,acf,modified")]);
+      const [pages, hots] = await Promise.all([wpAll(site, "/wp/v2/pages?_fields=id,slug,title,acf,menu_order", wpGetE), wpAll(site, "/wp/v2/hotspot?_fields=id,title,content,acf,modified", wpGetE)]);
       const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360).map((p) => ({
         id: p.id, slug: p.slug, title: String(p.title?.rendered || p.slug).replace(/<[^>]+>/g, ""), sceneId: p.acf["scene-id"] || p.slug,
         image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0,
@@ -616,6 +620,18 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 元に戻す：控えの一覧と、控えの中身に戻す（管理者だけ）
   // 窓の中身（hotspot-edit）を、WordPress に入っているそのままの形で読む（2026-12-18）。
   //   公開の読み出しは表示用に整えた形（loading・srcset などが足された HTML）で返るので、直すときはこちらを元にする
+  // 空間のメディアの一覧・1件（2026-12-20 コネクタの道具 space_list_media などから使う）。kinbot のサーバーから直接は断られるので、中継を通して読む
+  app.get("/api/space/media-list", async (req, res) => {
+    try {
+      if (!(await canKinxs(req))) return res.status(403).json({ error: "kinbot にログインしてください" });
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間の URL（〇〇.aticoti.com）がありません" });
+      const f = "_fields=id,date,source_url,media_type,mime_type,media_details";
+      const id = parseInt(req.query.id, 10);
+      if (id) { const { j } = await wpGetE(site, `/wp/v2/media/${id}?${f}`); return res.json({ items: j && j.id ? [j] : [] }); }
+      const { j } = await wpGetE(site, `/wp/v2/media?per_page=100&${f}`);
+      res.json({ items: Array.isArray(j) ? j : [] });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   app.get("/api/space/hotspot/:id/modal-raw", async (req, res) => {
     try {
       const auth = need(req, res); if (!auth) return;

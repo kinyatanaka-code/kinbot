@@ -98,6 +98,7 @@ export const SPACE_TOOLS = [
 // self(method, path, req, body)：同じサーバーの API を、つないでいる人として呼ぶ。upload(req, site, buf, name, mime)：メディアを上げる
 export function makeSpaceMcpCall({ self, upload, baseUrl }) {
   const siteOf = (s) => { try { const u = new URL(/^https?:\/\//.test(String(s || "")) ? s : `https://${s}`); if (!/\.aticoti\.com$/i.test(u.hostname)) throw 0; return u.origin; } catch { throw new Error("site には空間の URL（〇〇.aticoti.com）を入れてください（space_list_sites で分かります）"); } };
+  const media = async (req, site, id) => (await self("GET", `/api/space/media-list?site=${encodeURIComponent(site)}${id ? `&id=${Number(id)}` : ""}`, req)).items || [];   // 中継ごしに読む（kinbot のサーバーから直接は断られる）
   const data = (req, site, fresh) => self("GET", `/api/space/data?site=${encodeURIComponent(site)}${fresh ? "&fresh=1" : ""}`, req);
   const findScene = (d, q) => { const k = String(q || "").trim(); const s = d.scenes.find((x) => x.sceneId === k) || d.scenes.find((x) => x.title === k) || d.scenes.find((x) => x.title.includes(k) || x.sceneId.includes(k)); if (!s) throw new Error(`場面「${k}」が見つかりません。space_get_scene で場面の一覧を見てください`); return s; };
   const findHot = (d, id) => { const h = d.hotspots.find((x) => x.id === Number(id)); if (!h) throw new Error(`ホットスポット ${id} が見つかりません（隠しているものは space_set_visible で見せてから直してください）`); return h; };
@@ -128,7 +129,7 @@ export function makeSpaceMcpCall({ self, upload, baseUrl }) {
     }
     if (name === "space_list_media") {
       const lim = Math.max(1, Math.min(100, Number(args.limit) || 20)); const q = String(args.q || "").trim();
-      const r = await fetch(`${site}/wp-json/wp/v2/media?per_page=100&_fields=id,date,source_url,media_type,mime_type,media_details`).then((x) => x.json()).catch(() => []);
+      const r = await media(req, site);
       const ty = args.type || "all";
       const items = (Array.isArray(r) ? r : []).map((m) => ({ media_id: m.id, url: m.source_url, file: decodeURIComponent(String(m.source_url || "").split("/").pop()), date: String(m.date || "").slice(0, 16), kind: /\.(glb|gltf)$/i.test(m.source_url || "") ? "glb" : m.media_type === "image" ? "image" : /^video\//.test(m.mime_type || "") ? "video" : "file", width: m.media_details?.width, height: m.media_details?.height }))
         .filter((m) => (ty === "all" || m.kind === ty) && (!q || m.file.includes(q))).slice(0, lim);
@@ -168,9 +169,9 @@ export function makeSpaceMcpCall({ self, upload, baseUrl }) {
       let wh = null;
       if (kind === "image" || kind === "video" || kind === "glb") {
         if (!args.media_id) throw new Error("media_id（space_list_media・space_upload_media で分かる）を入れてください"); body.mediaId = Number(args.media_id);
-        if (kind === "image") { const m = await fetch(`${site}/wp-json/wp/v2/media/${body.mediaId}?_fields=media_details`).then((x) => x.json()).catch(() => ({})); const w = m?.media_details?.width, h = m?.media_details?.height; if (w && h) { body.w = w; body.h = h; wh = [w, h]; } }
+        if (kind === "image") { const m = (await media(req, site, body.mediaId).catch(() => []))[0] || {}; const w = m?.media_details?.width, h = m?.media_details?.height; if (w && h) { body.w = w; body.h = h; wh = [w, h]; } }
       }
-      if (kind === "modal") { body.modalText = String(args.modal_text || ""); body.youtube = String(args.youtube || ""); if (args.modal_media_id) { body.mediaId = Number(args.modal_media_id); const m = await fetch(`${site}/wp-json/wp/v2/media/${body.mediaId}?_fields=source_url`).then((x) => x.json()).catch(() => ({})); body.mediaUrl = m?.source_url || ""; } }
+      if (kind === "modal") { body.modalText = String(args.modal_text || ""); body.youtube = String(args.youtube || ""); if (args.modal_media_id) { body.mediaId = Number(args.modal_media_id); const m = (await media(req, site, body.mediaId).catch(() => []))[0] || {}; body.mediaUrl = m?.source_url || ""; } }
       if (kind === "move") { if (!args.move_to) throw new Error("move_to（行き先の場面ID）を入れてください"); body.moveTo = findScene(d, args.move_to).sceneId; body.moveRotate = Number(args.move_rotate) || 0; }
       const r = await self("POST", "/api/space/hotspot/new", req, body);
       // 横幅を決めたとき・リンクを付けたときは、置いたあとに直す
@@ -204,7 +205,7 @@ export function makeSpaceMcpCall({ self, upload, baseUrl }) {
       if (args.modal_html != null) acf["hotspot-edit"] = String(args.modal_html);
       if (args.move_to) acf["move-secne-id"] = findScene(d, args.move_to).sceneId;
       if (args.image_media_id) {
-        const m = await fetch(`${site}/wp-json/wp/v2/media/${Number(args.image_media_id)}?_fields=source_url`).then((x) => x.json()).catch(() => ({}));
+        const m = (await media(req, site, args.image_media_id).catch(() => []))[0] || {};
         if (!m?.source_url) throw new Error(`メディア ${args.image_media_id} が見つかりません`);
         acf["panel-img"] = m.source_url; fb.imgFrom = mediaUrlOf(h.acf?.["panel-img"]); fb.imgTo = m.source_url;
       }
