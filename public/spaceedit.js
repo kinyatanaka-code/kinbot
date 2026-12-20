@@ -110,7 +110,7 @@ async function openSite(site, fresh) {
     st.drafts = []; api(`/api/space/drafts?site=${encodeURIComponent(site)}`).then((d) => { if (st.site === site) { st.drafts = d.items || []; try { renderMenu(); } catch {} } }).catch(() => {});
     loadAssets(site); loadGroups(site);
     const sc = [...st.data.scenes].sort(sceneCmp);
-    $("seScene").disabled = false; $("seReload").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
+    $("seScene").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
     $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
     const want = placeScene(site);
@@ -585,42 +585,50 @@ async function saveRun(ids) {
     } catch (e) { say(`保存できませんでした：${e.message}`); setLast("undo", undo); updSave(); return; }
   }
   setLast("undo", undo);
-  say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは「元に戻す」で保存の前に戻せます`);
+  say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは、右上の時計の矢印のボタンで1つ前に戻せます`);
   st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); histReset(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
 }
 
 // ── 保存したあとでも「元に戻す」「やり直す」（2026-12-17 田中さん「編集して保存しても、元に戻すができるようにしたい」）
 //   保存の前に kinbot が控えた形に、まとめて戻す。戻す前の形も控えるので「やり直す」で保存した形に戻せる。
 //   ブラウザを閉じても、同じ空間を開けば直前の1回分は残る（それより前は、右の「この空間の最近の変更」から1件ずつ戻せる）
-const LAST_KEY = (site) => `seLast:${site}`;
+// 右上の回るボタン＝「保存したものを1つ前に戻す」（2026-12-20 田中さん「これは読み直すではなく、保存してしまったものを一個前に戻す」）。
+//   保存・画像⇔動画の入れかえ・足す・複製のたびに、kinbot が控えた番号を「回数ごと」に積み、押すたびに新しい方から1回分ずつ戻す。
+//   ブラウザを閉じても、同じ空間を開けば積んだ分は残る（このブラウザの中だけ。30回分まで）
+const SAVES_KEY = (site) => `seSaves:${site}`;
+function savesOf(site) {
+  try { const v = JSON.parse(localStorage.getItem(SAVES_KEY(site)) || "null"); if (Array.isArray(v)) return v; } catch {}
+  // 前の形（直前の1回分だけ）が残っていれば、それを1回分として引きつぐ
+  try { const o = JSON.parse(localStorage.getItem(`seLast:${site}`) || "null"); if (o && o.kind === "undo" && o.items?.length) return [{ at: o.at, items: o.items }]; } catch {}
+  return [];
+}
+function savesPut(site, list) { try { localStorage.setItem(SAVES_KEY(site), JSON.stringify(list.slice(-30))); localStorage.removeItem(`seLast:${site}`); } catch {} }
 function setLast(kind, map) {
-  if (!map || !map.size) return;
-  st.last = { kind, site: st.site, at: Date.now(), items: [...map].map(([id, bid]) => ({ id, bid })) };
-  try { localStorage.setItem(LAST_KEY(st.site), JSON.stringify(st.last)); } catch {}
+  if (!map || !map.size || kind !== "undo") return;
+  const list = savesOf(st.site); list.push({ at: Date.now(), items: [...map].map(([id, bid]) => ({ id, bid })) }); savesPut(st.site, list);
   showLast();
 }
 function showLast() {
-  const b = $("seUndo"); if (!b) return;
-  if (!st.last || st.last.site !== st.site) { try { const v = JSON.parse(localStorage.getItem(LAST_KEY(st.site)) || "null"); st.last = v && v.site === st.site ? v : null; } catch { st.last = null; } }
-  const L = st.last; b.hidden = !(L && L.items && L.items.length && st.canSave);
-  // 上の ← → ボタン：← は「元に戻す」ができるとき、→ は「やり直す」ができるとき押せる
-  const can = !!(L && L.items && L.items.length && st.canSave);
-  // 上の ← → は、エディタの中の直しの「戻る・進む」に変えた（下の HIST）。保存したものを戻すのは「元に戻す（n件）」のボタンだけ
-  if (!b.hidden) { b.textContent = L.kind === "undo" ? `元に戻す（${L.items.length}件）` : `やり直す（${L.items.length}件）`; b.title = L.kind === "undo" ? `${new Date(L.at).toLocaleString("ja-JP")} に保存したものを、保存の前の形に戻します` : "元に戻す前の形（保存した形）に、もう一度します"; }
+  const b = $("seReload"); if (!b) return;
+  const list = st.site ? savesOf(st.site) : []; const L = list[list.length - 1];
+  b.disabled = !(L && st.canSave);
+  b.title = L ? `保存したものを1つ前に戻す（${new Date(L.at).toLocaleString("ja-JP")} の保存・${L.items.length}件。戻せるのはあと${list.length}回分）` : "保存したものを1つ前に戻す（まだ戻せる保存はありません）";
+  b.dataset.n = L ? String(list.length) : "";
 }
 async function undoLast() {
-  const L = st.last; if (!L || !L.items.length) return;
-  if (st.dirty.size || st.fields.size) { if (!await seAsk("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); }
-  const word = L.kind === "undo" ? "保存の前の形に戻し" : "元に戻す前の形（保存した形）にし";
-  if (!await seAsk(`${L.items.length}件のホットスポットを、${word}ますか？\nお客様の空間にも、すぐ出ます。`)) return;
-  const next = new Map(); let n = 0; const warns = [];
+  const list = savesOf(st.site); const L = list[list.length - 1]; if (!L || !L.items.length) return;
+  if (st.dirty.size || st.fields.size) { if (!await seAsk("まだ保存していない直しがあります。捨ててから進めますか？")) return; st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); }
+  const names = L.items.map((it) => txtS((st.data.hotspots.find((x) => x.id === it.id) || (st.drafts || []).find((x) => x.id === it.id) || {}).title || "") || `#${it.id}`);
+  if (!await seAsk(`${new Date(L.at).toLocaleString("ja-JP")} に保存した${L.items.length}件（${names.slice(0, 3).join("・")}${names.length > 3 ? " ほか" : ""}）を、保存の前の形に戻しますか？\nお客様の空間にも、すぐ出ます。`, "1つ前に戻す")) return;
+  let n = 0; const warns = []; const left = [];
   for (const it of L.items) {
-    try { say(`${L.kind === "undo" ? "元に戻しています" : "やり直しています"}…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.backupId) next.set(it.id, r.backupId); if (r && r.warn) warns.push(r.warn); n++; }
-    catch (e) { say(`できませんでした：${e.message}`); break; }
+    try { say(`元に戻しています…（${n + 1}/${L.items.length}）`); const r = await api(`/api/space/backups/${it.bid}/restore`, { method: "POST" }); if (r && r.warn) warns.push(r.warn); n++; }
+    catch (e) { left.push(it); warns.push(e.message); }
   }
-  if (next.size) setLast(L.kind === "undo" ? "redo" : "undo", next);
-  say((L.kind === "undo" ? `${n}件を保存の前の形に戻しました。もう一度同じにしたいときは「やり直す」` : `${n}件を保存した形に戻しました`) + (warns.length ? `（${warns[0]}）` : ""));
-  const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
+  list.pop(); if (left.length) list.push({ at: L.at, items: left }); savesPut(st.site, list);
+  say(left.length ? `${n}件を戻しました。${left.length}件は戻せませんでした（${warns[warns.length - 1]}）` : `${n}件を保存の前の形に戻しました` + (warns.length ? `（${warns[0]}）` : ""));
+  const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep, { keepView: true });
+  showLast();
 }
 
 // 一覧から「非表示」「表示に戻す」「削除」（2026-12-17 田中さん「ここで削除、非表示ができるようにしたい」）
@@ -714,7 +722,7 @@ $("seSiteDd").addEventListener("mousedown", (e) => { const b = e.target.closest(
 $("seSiteQ").addEventListener("blur", () => setTimeout(() => { pickClose(); syncPick(); }, 120));
 $("seScene").addEventListener("change", () => openScene($("seScene").value));
 $("seHidden").addEventListener("change", () => st.scene && openScene(st.scene.sceneId));
-$("seReload").addEventListener("click", () => openSite(st.site, true));
+$("seReload").addEventListener("click", undoLast);
 $("seUndo").addEventListener("click", undoLast);
 // ── 上の ← → ：エディタの中での「戻る・進む」（2026-12-17 田中さん「ここの矢印は kinbot 内での戻るボタンにしよう。まちがえて触って動かしちゃうとかあるから」）
 //   保存していない直し（位置・向き・大きさ・画像・文字）を、ひとつずつ前に戻す・進める。お客様の空間（WordPress）には触らない。
@@ -1337,7 +1345,8 @@ document.addEventListener("click", async (e) => {
     const body = { site: st.site, to, mediaId: pick.id };
     if (to === "video") body.scale = Number((W / ((m ? m.w : 640) / 1000)).toFixed(3));
     else { body.w = Number(W.toFixed(3)); body.h = Number((W * (m && m.w ? m.h / m.w : 9 / 16)).toFixed(3)); }
-    await api(`/api/space/hotspot/${id}/convert`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const cr = await api(`/api/space/hotspot/${id}/convert`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (cr && cr.backupId) setLast("undo", new Map([[id, cr.backupId]]));   // 右上の「1つ前に戻す」で戻せるように
     const keep = st.scene.sceneId; await openSite(st.site, true); await openScene(keep, { keepView: true });
     if (st.wraps.has(id)) select(id);
     say(`${nm}に変えました。本番の空間にも入っています`);

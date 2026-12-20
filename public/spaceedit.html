@@ -102,10 +102,12 @@
       .mi-add { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: #5b6f67; }
       .mi-add button { border: 1px solid #cfe3da; background: #fff; color: #0d5b47; border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 12px; cursor: pointer; }
       .mi-add button:hover { background: #e6f4ee; }
+      #seReload { position: relative; color: #0d5b47; }
+      #seReload:not(:disabled)[data-n]:not([data-n=""])::after { content: attr(data-n); position: absolute; top: -4px; right: -4px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; background: #1d9e75; color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220g" />
+    <link rel="stylesheet" href="style.css?v=20261220h" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -390,10 +392,10 @@
                   </div>
                 </div>
                 <div class="se-tools se-ov">
-                  <!-- ブラウザと同じ形のボタン（2026-12-17 田中さん）：← 直したのを戻す・→ やり直す・回転 読み直す、その右に全画面 -->
+                  <!-- ← 直したのを戻す・→ やり直す（保存前）・時計の矢印＝保存したものを1つ前に戻す（2026-12-20 田中さん。前は読み直す）、その右に全画面 -->
                   <button type="button" class="se-ic" id="seBack" title="ひとつ前に戻す（まだ保存していない直しの中で。お客様の空間には触りません）Ctrl+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
                   <button type="button" class="se-ic" id="seFwd" title="やり直す（戻した直しを、もう一度）Ctrl+Shift+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
-                  <button type="button" class="se-ic" id="seReload" title="読み直す" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg></button>
+                  <button type="button" class="se-ic" id="seReload" title="保存したものを1つ前に戻す" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4.2h4.2"/><path d="M12 8.5V12l2.5 1.5"/></svg></button>
                   <button type="button" class="se-ic" id="seFull" title="全画面で見る"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg></button>
                   <button type="button" class="se-ic" id="sePanelBtn" title="ホットスポットの一覧をたたむ・出す"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M14.5 4v16"/></svg></button>
                 </div>
@@ -408,7 +410,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220g"></script>
-    <script src="spaceedit.js?v=20261220g"></script>
+    <script src="nav.js?v=20261220h"></script>
+    <script src="spaceedit.js?v=20261220h"></script>
   </body>
 </html>
