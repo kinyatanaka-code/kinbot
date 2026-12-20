@@ -1550,6 +1550,8 @@ async function flLoad() {
   if (FL.site !== st.site) return;
   FL.data = d || { floors: [{ id: "f1", name: "1階", image: null }], pins: {} };
   if (!FL.data.floors.some((f) => f.id === FL.floor)) FL.floor = (FL.data.pins[FL.sel]?.floor) || FL.data.floors[0].id;
+  // まだ1つもピンがなければ、自動で作る（2026-12-21 田中さん「間取り図は自動で生成をしてほしい」）
+  if (!Object.keys(FL.data.pins).length && st.data) { flAutoRun(false); return; }
   flDraw();
 }
 function flSave(msg) {
@@ -1583,6 +1585,8 @@ function flDraw() {
   const dup = new Set(scenes.filter((s) => { const m = flMoves(s.sceneId); return new Set(m).size !== m.length; }).map((s) => s.sceneId));
   const sp = pins[FL.sel]; const W = parseFloat(P.style.width) || P.clientWidth, H = parseFloat(P.style.height) || P.clientHeight;
   let svg = "";
+  // 通り道（つながっている場面どうし）を薄い線で
+  { const done = new Set(); for (const s of here) for (const to of new Set(flMoves(s.sceneId))) { const q = pins[to], a = pins[s.sceneId]; const key = [s.sceneId, to].sort().join("|"); if (!q || q.floor !== fl.id || done.has(key)) continue; done.add(key); svg += `<line x1="${(a.x * W).toFixed(1)}" y1="${(a.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#c9dbd3" stroke-width="6" stroke-linecap="round"/>`; } }
   if (sp && sp.floor === fl.id) for (const to of new Set(flMoves(FL.sel))) { const q = pins[to]; if (!q || q.floor !== fl.id) continue; svg += `<line x1="${(sp.x * W).toFixed(1)}" y1="${(sp.y * H).toFixed(1)}" x2="${(q.x * W).toFixed(1)}" y2="${(q.y * H).toFixed(1)}" stroke="#1d9e75" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>`; }
   P.innerHTML = (fl.image ? `<img src="/api/space/map-image/${fl.image}" alt="">` : "") + `<svg aria-hidden="true">${svg}</svg>`
     + (sp && sp.floor === fl.id ? `<div class="fl-cone" id="flCone" style="left:${sp.x * 100}%;top:${sp.y * 100}%;transform:rotate(${sp.h || 0}deg)"></div>` : "")
@@ -1599,6 +1603,8 @@ function flDraw() {
       ${dup.has(sel.sceneId) ? '<div style="color:#9a4a0e">同じ行き先のボタンが2つあります</div>' : ""}
       <div class="fl-row"><button type="button" class="se-btn" id="flOpen3d">3Dで開いて直す</button>${sp ? '<button type="button" class="se-btn ghost" id="flUnpin">ピンを外す</button>' : ""}</div>
       ${sp ? `<label class="fl-note">間取り図の上での向き：<b id="flHeadV">${sp.h || 0}°</b><input type="range" id="flHead" min="-180" max="180" step="5" value="${((sp.h || 0) + 540) % 360 - 180}" style="width:100%;accent-color:#1d9e75"></label>` : '<div class="fl-note">この場面はまだ置いていません。下の一覧から間取り図へドラッグして置けます</div>'}</div>` : '<div class="fl-note">ピンを押すと、その場面の中身と移動先が出ます</div>'}
+    <button type="button" class="se-btn ghost" id="flAuto" title="移動のボタンの向きから、ピンの置き方を作り直します">間取りを自動で作り直す</button>
+    ${FL.data.auto ? '<div class="fl-note" style="margin-top:-6px">いまの置き方は、移動のボタンの向きから自動で作った目安です。ピンはドラッグで直せます</div>' : ""}
     <h4>階（${esc(fl.name)}）</h4>
     <input class="sm-text" id="flFloorName" value="${esc(fl.name)}" aria-label="階の名前">
     <div class="fl-row"><label class="se-btn ghost" style="text-align:center;cursor:pointer">${fl.image ? "画像を差し替える" : "画像を入れる"}<input type="file" id="flImg" accept="image/png,image/jpeg,image/webp" hidden></label>${fl.image ? '<button type="button" class="se-btn ghost" id="flImgDel">画像を外す</button>' : ""}</div>
@@ -1608,6 +1614,69 @@ function flDraw() {
     <h4>気づいたこと</h4>
     <div class="fl-note" style="line-height:1.7">${dup.size ? [...dup].map((d) => `・${esc(flTitle(d))} に同じ行き先のボタンが2つあります`).join("<br>") + "<br>" : ""}${empty.length ? `・中身のない場面が${empty.length}つあります（${empty.slice(0, 6).map((s) => esc(s.title)).join("・")}${empty.length > 6 ? " ほか" : ""}）` : "・中身のない場面はありません"}</div>
     <div class="fl-note" id="flMsg"></div>`;
+}
+// ===== 間取りを自動で作る（2026-12-21 田中さん「間取り図は自動で生成をしてほしい」）
+//   どの場面にも「ほかの場面へ移るボタン」があり、そのボタンが場面の中のどちらの方向に置いてあるかが分かる。
+//   A→B のボタンの方向と、B→A のボタンの方向は、上から見ると正反対のはず。これを使って、場面ごとの写真の回り具合をそろえ、
+//   入口から順に「ボタンの方向へ1歩」ずつ置いていく。行き止まり・輪になった道は、重ならないように少しずつ押し広げる。
+//   部屋の形までは分からないので、ピンの位置と向き、通り道の線を目安として作る
+function flMoveVec(h) {
+  const tpl = document.createElement("template"); tpl.innerHTML = h.html || "";
+  const el = [...tpl.content.querySelectorAll("[position]")][0]; if (!el) return null;
+  const p = String(el.getAttribute("position") || "").trim().split(/\s+/).map(Number); if (p.length < 3 || !p.every(Number.isFinite)) return null;
+  const x = p[0], z = p[2]; const L = Math.hypot(x, z); return L > 0.05 ? { x: x / L, y: z / L } : null;   // 上から見た向き（右が＋x、手前が＋y）
+}
+function flAuto() {
+  const scenes = [...st.data.scenes].sort(sceneCmp); const ids = new Set(scenes.map((s) => s.sceneId));
+  const E = new Map();   // A → Map(B → 向き)
+  for (const s of scenes) { const m = new Map(); for (const h of hotsOf(s.sceneId)) { if (h.acf?.type !== "move") continue; const to = String(h.acf?.["move-secne-id"] || ""); if (!ids.has(to) || to === s.sceneId || m.has(to)) continue; const v = flMoveVec(h); if (v) m.set(to, v); } E.set(s.sceneId, m); }
+  const ang = (v) => Math.atan2(v.y, v.x); const rot = (v, a) => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
+  const phi = {}, pos = {}; const order = [];
+  const root = scenes.find((s) => s.sceneId === "gate" || /入口|エントランス|start/i.test(s.title))?.sceneId || scenes[0]?.sceneId;
+  let col = 0;
+  for (const start of [root, ...scenes.map((s) => s.sceneId)]) {
+    if (!start || pos[start]) continue;
+    phi[start] = 0; pos[start] = { x: col * 4, y: 0 }; col++; const q = [start];
+    while (q.length) {
+      const a = q.shift(); order.push(a);
+      for (const [b, v] of E.get(a) || []) {
+        if (pos[b]) continue; const back = E.get(b)?.get(a);
+        phi[b] = back ? phi[a] + ang(v) - ang(back) + Math.PI : phi[a];
+        const d = rot(v, phi[a]); pos[b] = { x: pos[a].x + d.x, y: pos[a].y + d.y }; q.push(b);
+      }
+    }
+  }
+  // ずれをならす：つながりは「向きのとおり1歩」に近づけ、近すぎるピンは押し広げる
+  const keys = Object.keys(pos);
+  for (let it = 0; it < 300; it++) {
+    const mv = Object.fromEntries(keys.map((k) => [k, { x: 0, y: 0 }]));
+    for (const [a, m] of E) for (const [b, v] of m) { if (!pos[a] || !pos[b]) continue; const d = rot(v, phi[a]); const ex = pos[a].x + d.x - pos[b].x, ey = pos[a].y + d.y - pos[b].y; mv[b].x += ex * 0.1; mv[b].y += ey * 0.1; mv[a].x -= ex * 0.1; mv[a].y -= ey * 0.1; }
+    for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) { const A = pos[keys[i]], B = pos[keys[j]]; const dx = B.x - A.x, dy = B.y - A.y; const dd = Math.hypot(dx, dy) || 0.01; if (dd < 0.75) { const f = (0.75 - dd) * 0.25 / dd; mv[keys[j]].x += dx * f; mv[keys[j]].y += dy * f; mv[keys[i]].x -= dx * f; mv[keys[i]].y -= dy * f; } }
+    for (const k of keys) { pos[k].x += mv[k].x; pos[k].y += mv[k].y; }
+  }
+  // 紙（横:縦＝1.6:1）に収める。縦長になったら90度回して横長にする
+  let xs = keys.map((k) => pos[k].x), ys = keys.map((k) => pos[k].y); let turn = 0;
+  if ((Math.max(...ys) - Math.min(...ys)) > (Math.max(...xs) - Math.min(...xs)) * 1.15) { turn = Math.PI / 2; for (const k of keys) { const p = pos[k]; pos[k] = { x: -p.y, y: p.x }; phi[k] += turn; } xs = keys.map((k) => pos[k].x); ys = keys.map((k) => pos[k].y); }
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  // 紙は横:縦＝1.6:1。縦の 0〜1 は横の 1/1.6 の長さなので、同じ縮尺にするため縦は 1.6 倍する
+  const sc = Math.min(0.86 / Math.max(0.01, maxX - minX), 0.86 / (1.6 * Math.max(0.01, maxY - minY)));
+  const W = (maxX - minX) * sc, Hh = (maxY - minY) * sc * 1.6;
+  const pins = {};
+  for (const s of scenes) {
+    const k = s.sceneId; if (!pos[k]) continue;
+    // 開いたときに見る方向：カメラは -z を向き、最初の向き（度）だけ左へ回る。それを場面の回り具合で間取り図にそろえる
+    const r = THREE.MathUtils.degToRad(s.rotate || 0); const f = rot({ x: -Math.sin(r), y: -Math.cos(r) }, phi[k]);
+    pins[k] = { floor: FL.floor || FL.data.floors[0].id, x: (1 - W) / 2 + (pos[k].x - minX) * sc, y: (1 - Hh) / 2 + (pos[k].y - minY) * sc * 1.6, h: Math.round(THREE.MathUtils.radToDeg(Math.atan2(f.x, -f.y))) };
+  }
+  return pins;
+}
+async function flAutoRun(ask) {
+  if (!FL.data || !st.data) return;
+  const has = Object.keys(FL.data.pins).length;
+  if (ask && has && !(await seAsk(`いま置いてある${has}個のピンを、自動で作った置き方に置きかえますか？`, "自動で作る"))) return;
+  const pins = flAuto(); if (!Object.keys(pins).length) { say("移動のボタンが見つからず、自動では作れませんでした"); return; }
+  FL.data.pins = pins; FL.data.auto = true; FL.floor = Object.values(pins)[0].floor;
+  flSave("間取りを自動で作りました（移動のボタンの向きから作った目安です。ピンはドラッグで直せます）"); flDraw();
 }
 async function flImgData(file) {
   if (/pdf/i.test(file.type)) throw new Error("PDF は、画像（PNG・JPEG）にしてから入れてください");
@@ -1627,6 +1696,7 @@ document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-fladd]")) { const n = FL.data.floors.length + 1; let id = `f${n}`; while (FL.data.floors.some((x) => x.id === id)) id += "b"; FL.data.floors.push({ id, name: `${n}階`, image: null }); FL.floor = id; flSave(); flDraw(); return; }
   const go = e.target.closest("[data-flgo]"); if (go) { e.preventDefault(); FL.sel = go.dataset.flgo; if (FL.data.pins[FL.sel]) FL.floor = FL.data.pins[FL.sel].floor; flDraw(); return; }
   if (e.target.id === "flOpen3d" && FL.sel) { const id = FL.sel; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
+  if (e.target.id === "flAuto") { flAutoRun(true); return; }
   if (e.target.id === "flUnpin" && FL.sel) { delete FL.data.pins[FL.sel]; flSave(); flDraw(); return; }
   if (e.target.id === "flImgDel") { const fl = FL.data.floors.find((x) => x.id === FL.floor); if (fl) fl.image = null; flSave(); flDraw(); return; }
   if (e.target.id === "flFloorDel") {
