@@ -140,13 +140,20 @@
       .se-hint-x { position: absolute; top: 4px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: #cfeee2; cursor: pointer; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; }
       .se-hint-x:hover { background: rgba(255,255,255,.14); color: #fff; }
       .se-hint { padding-right: 32px; padding-left: 32px; }
-      .se-hint-chip { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 5; border: 0; border-radius: 999px; background: rgba(13, 43, 35, .72); color: #cfeee2; font-size: 11.5px; padding: 4px 12px; cursor: pointer; }
-      .se-hint-chip:hover { background: rgba(13, 43, 35, .9); color: #fff; }
-      html.kb-tab .se-hint-chip, .se-wrap:fullscreen .se-hint-chip { top: 56px; }
+      .se-hint-chip { height: 34px; flex: none; border-radius: 10px; border: 1px solid #d7e0db; background: rgba(255,255,255,.96); color: #0d5b47; font-size: 12px; font-weight: 700; padding: 0 10px; cursor: pointer; }
+      .se-hint-chip:hover { background: #e6f4ee; }
+      .se-gear-wrap { position: relative; display: inline-flex; }
+      .se-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: 300px; background: #fff; border: 1px solid #d7e0db; border-radius: 14px; box-shadow: 0 10px 30px rgba(13,43,35,.18); padding: 12px; font-size: 12.5px; color: #22332d; }
+      .se-pop h4 { margin: 0 0 8px; font-size: 13px; color: #0d5b47; }
+      .se-pop .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+      .se-pop input[type=range] { flex: 1; accent-color: #1d9e75; }
+      .se-pop .val { min-width: 46px; text-align: right; font-weight: 700; color: #0d5b47; }
+      .se-pop .se-btn { flex: 1; }
+      .se-pop .note { color: #6b857b; font-size: 11.5px; line-height: 1.5; margin-top: 6px; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261221b" />
+    <link rel="stylesheet" href="style.css?v=20261221c" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -401,6 +408,11 @@
               <button type="button" class="se-menu-btn" id="seAddBtn" title="ホットスポットを足す"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
               <!-- 使い方をロボに聞く（2026-12-20 田中さん「＋の隣に？ボタンをつけ、kinbotロボみたいに、使い方をチャットでも聞けるように」） -->
               <button type="button" class="se-menu-btn" id="seHelpBtn" title="使い方をロボに聞く（上の使い方の案内も、もう一度出します）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg></button>
+              <!-- 使い方を出す（しまったときだけ出る）は、上の帯のボタンと同じ列に並べる（2026-12-21 田中さん） -->
+              <button type="button" class="se-hint-chip" id="seHintChip" hidden title="しまった使い方の案内を、また出す">使い方を出す</button>
+              <!-- 場面の設定（2026-12-21 田中さん「設定ギアのアイコンを出して、そのシーンの最初の画角も編集できるようにしたい」） -->
+              <span class="se-gear-wrap"><button type="button" class="se-menu-btn" id="seGearBtn" title="場面の設定（最初に向く方向）" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+                <div class="se-pop" id="seGearPop" hidden></div></span>
               <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
               <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
@@ -409,7 +421,7 @@
             </div>
             <div class="se-body">
               <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
-              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><button type="button" class="se-hint-chip" id="seHintChip" hidden title="使い方の案内を出す">使い方を出す</button><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
+              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
                 <canvas class="se-gizmo" id="seGizmo"></canvas>
                 <!-- 左下のメニュー（2026-12-17 田中さん）：押すと、大きさを変えられる窓が出る。「選んだもの」（大きさ・グループ・保存）と「メディア」 -->
                 <div class="se-menu se-ov" id="seMenu" hidden>
@@ -456,7 +468,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261221b"></script>
-    <script src="spaceedit.js?v=20261221b"></script>
+    <script src="nav.js?v=20261221c"></script>
+    <script src="spaceedit.js?v=20261221c"></script>
   </body>
 </html>

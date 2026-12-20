@@ -371,6 +371,29 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   画像の場所は WordPress の設定ではなく、テーマのファイル（VR-Theme/env.js の CONFIG.intro）に書いてある。
   //   kinbot がログインしている空間のアカウントは「編集者」で、テーマのファイルの編集・カスタマイズの画面は 403 で断られる。
   //   替えるには、空間を作った側（アチコチ）にテーマのファイルを直してもらうか、管理者のアカウントが要る
+  // 場面の最初に向く方向（固定ページの ACF「default-rotate」）を書きかえる（2026-12-21 田中さん「そのシーンの最初の画角も編集できるようにしたい」）
+  //   場面の ACF は scene-id・is-scene・image360 なども要るので、いまの値を添えて送る。REST で入らない空間は、管理画面の形で入れ直す
+  app.post("/api/space/scene/:id/rotate", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どの場面かが分かりません" });
+      const v = Number(req.body?.rotate); if (!Number.isFinite(v) || v < -360 || v > 360) return res.status(400).json({ error: "向きは -180〜180 の数で入れてください" });
+      const rot = String(Math.round(v));
+      const { j: cur } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,acf`);
+      if (!cur || !cur.acf || !(cur.acf["is-scene"] || cur.acf["scene-id"])) return res.status(404).json({ error: "場面のページが見つかりません" });
+      const val = (x) => (x && typeof x === "object" ? String(x.id || x.ID || "") : String(x ?? ""));
+      const acf = { "default-rotate": rot };
+      for (const k of ["scene-id", "is-scene", "image360"]) if (cur.acf[k] !== undefined && cur.acf[k] !== null && cur.acf[k] !== "") acf[k] = typeof cur.acf[k] === "object" ? val(cur.acf[k]) : cur.acf[k];
+      try { await wpCall(dep, site, `/wp/v2/pages/${id}`, "POST", { acf }); } catch (e) { console.log(`[space] 場面の向き REST：${e.message}`); }
+      const { j: aft } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,acf`);
+      if (String(aft?.acf?.["default-rotate"] ?? "") !== rot) await adminAcfSave(site, id, { "default-rotate": rot });
+      const { j: aft2 } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,acf`);
+      if (String(aft2?.acf?.["default-rotate"] ?? "") !== rot) return res.status(502).json({ error: "WordPress に入りませんでした（場面のページの設定を書きかえられませんでした）" });
+      cache.delete(site);
+      console.log(`[space] ${site} の場面 ${id} の最初の向きを ${rot}° にしました（前は ${cur.acf["default-rotate"]}）by ${req.user}`);
+      res.json({ ok: true, rotate: Number(rot), before: Number(cur.acf["default-rotate"] || 0) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も可能にしたい」）。
   //   同じ場所・同じ向きのまま、種類（type）と中身のファイル（panel-img / video_file）と本文の部品を入れかえる。
   //   部品の形は「足す」で作るものと同じ（画像＝板に #ID_src を貼る／動画＝空の部品に倍率。空間が video_file から動画を出す）。

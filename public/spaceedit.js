@@ -246,6 +246,7 @@ async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
   const keepSel = opt.keepView ? st.sel : null;
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
+  try { $("seGearBtn").disabled = !st.scene; if (!$("seGearPop").hidden) { GEAR.val = norm180(st.scene?.rotate || 0); GEAR.prev = null; gearDraw(); } } catch {}
   try { if (HIST && HIST.scene !== sceneId) histReset(); } catch {}   // 場面を変えたら、戻る・進むの控えをここから始める
   rememberPlace(st.site, sceneId);
   $("seScene").value = sceneId;
@@ -1496,6 +1497,43 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("input", (e) => { if (e.target.id === "seMoveRot" && $("seMoveRotV")) $("seMoveRotV").textContent = `${e.target.value}°`; });
 document.addEventListener("click", (e) => { if (!e.target.closest("#seMoveGo") || !st.sel) return; const v = $("seMoveTo")?.value; if (v && st.data.scenes.some((x) => x.sceneId === v)) { $("seScene").value = v; openScene(v); } });
+// ===== 場面の設定：最初に向く方向（2026-12-21 田中さん「設定ギアのアイコンを出して、そのシーンの最初の画角も編集できるようにしたい」）
+//   場面（固定ページ）の default-rotate（度）。本番の空間は、場面を開いたときにこの向きを向く。
+//   いま見ている向きをそのまま「最初の向き」にできる。保存はこの窓の「保存」で、すぐ本番に入る（前の値に戻すこともできる）
+const camYawDeg = () => { if (st.soft) return THREE.MathUtils.radToDeg(soft.yaw || 0); const lc = lookCtl(); return lc ? THREE.MathUtils.radToDeg(lc.yawObject.rotation.y) : 0; };
+const setCamYaw = (deg) => { const r = THREE.MathUtils.degToRad(deg); if (st.soft) { soft.yaw = r; soft.redraw(); return; } const lc = lookCtl(); if (lc) { lc.yawObject.rotation.y = r; lc.pitchObject.rotation.x = 0; } };
+const norm180 = (d) => { let x = ((Math.round(d) % 360) + 360) % 360; if (x > 180) x -= 360; return x; };
+const GEAR = { val: 0, prev: null };
+function gearDraw() {
+  const P = $("seGearPop"); if (!P || P.hidden || !st.scene) return;
+  const cur = norm180(st.scene.rotate || 0);
+  P.innerHTML = `<h4>場面の設定：${esc(st.scene.title)}</h4>
+    <div>最初に向く方向（いま：<b>${cur}°</b>）</div>
+    <div class="row"><input type="range" min="-180" max="180" step="1" id="seGearRng" value="${GEAR.val}"><span class="val" id="seGearVal">${GEAR.val}°</span></div>
+    <div class="row"><button type="button" class="se-btn ghost" id="seGearHere">いま見ている向きにする</button></div>
+    <div class="row"><button type="button" class="se-btn ghost" id="seGearCancel">やめる</button><button type="button" class="se-btn" id="seGearSave" ${GEAR.val === cur || !st.canSave ? "disabled" : ""}>保存</button></div>
+    ${GEAR.prev !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearUndo">前の向き（${GEAR.prev}°）に戻す</button></div>` : ""}
+    <div class="note">見回してちょうどいい向きにしてから「いま見ている向きにする」を押すと楽です。保存すると、すぐ本番の空間に入ります。</div>`;
+}
+function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.prev = null; gearDraw(); } }
+async function gearSave(v) {
+  if (!st.scene || !st.canSave) return; const sc = st.scene; const before = norm180(sc.rotate || 0);
+  try {
+    say("最初の向きを保存しています…");
+    await api(`/api/space/scene/${sc.id}/rotate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, rotate: v }) });
+    sc.rotate = v; GEAR.prev = before; GEAR.val = v; say(`「${sc.title}」の最初の向きを ${v}° にしました。本番の空間にも入っています`); gearDraw();
+  } catch (err) { say(`保存できませんでした：${err.message}`); }
+}
+$("seGearBtn").addEventListener("click", (e) => { e.stopPropagation(); gearOpen(); });
+document.addEventListener("click", (e) => {
+  const P = $("seGearPop"); if (!P || P.hidden) return;
+  if (!e.target.closest(".se-gear-wrap")) { P.hidden = true; return; }
+  if (e.target.id === "seGearHere") { GEAR.val = norm180(camYawDeg()); gearDraw(); }
+  else if (e.target.id === "seGearCancel") { P.hidden = true; }
+  else if (e.target.id === "seGearSave") gearSave(GEAR.val);
+  else if (e.target.id === "seGearUndo") { if (GEAR.prev !== null) gearSave(GEAR.prev).then(() => { GEAR.prev = null; gearDraw(); }); }
+});
+document.addEventListener("input", (e) => { if (e.target.id !== "seGearRng") return; GEAR.val = Number(e.target.value); $("seGearVal").textContent = `${GEAR.val}°`; setCamYaw(GEAR.val); const b = $("seGearSave"); if (b) b.disabled = GEAR.val === norm180(st.scene?.rotate || 0) || !st.canSave; });
 // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も」）。
 //   同じ場所・同じ向きのまま、見えている横幅をそろえて、種類と中身を入れかえる。形が変わるので、保存を待たずにすぐ空間に入れる
 //   （入れる前の形は控えに残すので、「元に戻す」で戻せる）
