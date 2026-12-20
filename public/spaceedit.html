@@ -139,7 +139,7 @@
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261220l" />
+    <link rel="stylesheet" href="style.css?v=20261220m" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -285,6 +285,7 @@
       /* 使い方は上の真ん中に出す（2026-12-20 田中さん「これは上に出して欲しい」）。選んだものに合わせて中身が変わる */
       .se-hint { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 5; max-width: min(760px, calc(100% - 24px)); background: rgba(13, 43, 35, .8); color: #fff; font-size: 12px; line-height: 1.55; border-radius: 12px; padding: 7px 12px; pointer-events: none; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; }
       .se-hint b { font-size: 12.5px; color: #9ff0cf; }
+      .se-hint { transition: opacity .6s; } .se-hint.gone { opacity: 0; visibility: hidden; }
       .se-hint-soft { color: #ffd98a; }
       html.kb-tab .se-hint, .se-wrap:fullscreen .se-hint { top: 56px; }
       .se-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #cfe3da; font-size: 14px; text-align: center; padding: 20px; z-index: 4; }
@@ -391,6 +392,8 @@
               <button type="button" class="se-menu-btn" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
               <!-- ホットスポットを足す（＋）（2026-12-17 田中さん「＋ボタンで、パネル・モーダル・動画・3D・移動を選んで、メディアも選んで追加」） -->
               <button type="button" class="se-menu-btn" id="seAddBtn" title="ホットスポットを足す"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+              <!-- 使い方をロボに聞く（2026-12-20 田中さん「＋の隣に？ボタンをつけ、kinbotロボみたいに、使い方をチャットでも聞けるように」） -->
+              <button type="button" class="se-menu-btn" id="seHelpBtn" title="使い方をロボに聞く（上の使い方の案内も、もう一度出します）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg></button>
               <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
               <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
               <span class="grow"></span>
@@ -446,7 +449,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261220l"></script>
-    <script src="spaceedit.js?v=20261220l"></script>
+    <script src="nav.js?v=20261220m"></script>
+    <script src="spaceedit.js?v=20261220m"></script>
   </body>
 </html>

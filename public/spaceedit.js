@@ -489,7 +489,29 @@ function updHint() {
   else if (ids.length > 1) { title = `${ids.length}件を選んでいます`; lines = [`${MOVE}（まとめて）`, KEYS, "メニュー（≡）：グループにする／Ctrl+C・Ctrl+V：写して貼る／Esc：選ぶのをやめる"]; }
   else { title = `${TYPE_JA[t] || "ホットスポット"}「${String(h?.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "").slice(0, 24)}」`; lines = [MOVE, KEYS, `${MENU[t] || "メニュー（≡）：中身を直す"}／Ctrl+Z：直しを戻す／Esc：選ぶのをやめる`]; }
   el.innerHTML = `${st.soft ? '<span class="se-hint-soft">軽い表示（このパソコンは 3D が使えないため）</span>' : ""}<b>${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join("")}`;
+  HINT.kind = !ids.length ? "none" : ids.length > 1 ? "multi" : `one:${t}`; hintShow();
 }
+// 同じ説明を5分くらい見たら、その説明はもう出さない（2026-12-20 田中さん「緑のやつは5分くらい同じ説明が出ていたら、出てこないように」）。
+//   説明の種類（何も選んでいない・種類ごと・いくつも）ごとに、見えていた時間をこのブラウザに貯める。？ボタンを押すと、また全部出す
+const HINT = { kind: "", seen: (() => { try { return JSON.parse(localStorage.getItem("seHintSeen") || "{}") || {}; } catch { return {}; } })() };
+const HINT_MAX = 300;   // 秒
+function hintShow() { const el = $("seHint"); if (el) el.classList.toggle("gone", (HINT.seen[HINT.kind] || 0) >= HINT_MAX); }
+setInterval(() => {
+  const el = $("seHint"); if (!el || el.hidden || el.classList.contains("gone") || !HINT.kind || document.visibilityState !== "visible") return;
+  HINT.seen[HINT.kind] = (HINT.seen[HINT.kind] || 0) + 5; try { localStorage.setItem("seHintSeen", JSON.stringify(HINT.seen)); } catch {}
+  if (HINT.seen[HINT.kind] >= HINT_MAX) el.classList.add("gone");
+}, 5000);
+// ？：使い方をロボに聞く。押したら、しまった使い方の案内もまた出す
+$("seHelpBtn").addEventListener("click", () => {
+  HINT.seen = {}; try { localStorage.removeItem("seHintSeen"); } catch {} hintShow();
+  if (typeof window.kbChatOpen === "function") window.kbChatOpen(); else say("ロボの窓を開けませんでした。画面を読み直してください");
+});
+// ロボに、いま見ている空間・場面・選んでいるものを伝える（答えをこの画面に合わせるため）
+window.kbChatCtx = () => {
+  const ids = selIds(); const names = ids.slice(0, 5).map((id) => { const h = st.data?.hotspots.find((x) => x.id === id); return h ? `${TYPE_JA[h.acf?.type] || h.acf?.type || ""}「${String(h.title || "").replace(/<[^>]+>/g, "")}」` : `#${id}`; });
+  const n = new Set([...st.dirty.keys(), ...st.fields.keys()]).size;
+  return [`空間：${$("seSiteQ")?.value || "（まだ選んでいない）"}`, `場面：${st.scene ? st.scene.title : "-"}`, `選んでいるもの：${names.length ? names.join("・") + (ids.length > 5 ? ` ほか${ids.length - 5}件` : "") : "なし"}`, `保存していない直し：${n}件`, `表示：${st.soft ? "軽い表示（3Dが使えないパソコン）" : "3D"}${document.fullscreenElement ? "・全画面" : ""}`].join("\n");
+};
 const groupOf = (id) => (st.groups || []).find((g) => g.ids.includes(id) && (!g.scene_id || !st.scene || g.scene_id === st.scene.sceneId));
 function renderList() {
   try { markSel(); } catch {}

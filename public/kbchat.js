@@ -8,6 +8,8 @@
 
   // MOCHICA の画面から開いたときは、MOCHICA のロボの顔にして、サーバーにも「MOCHICA の画面から」と伝える（2026-11-16 田中さん「MOCHICAにもkinbotロボをつけて」）
   const IS_MC = /^\/mochica/.test(location.pathname);
+  // 空間エディタの画面から開いたときは、エディタの使い方を答える（2026-12-20 田中さん「？ボタンで、kinbotロボみたいに使い方をチャットでも聞けるように」）
+  const IS_SE = /^\/spaceedit/.test(location.pathname);
   let panel = null;
   let history = [];
   let busy = false;
@@ -129,10 +131,16 @@
   // はじめに出す案内と、よく聞かれること
   function greet() {
     if (history.length) return;
-    say("bot", IS_MC ? "SHOBO の使い方をお答えします。\n直してほしいことや、うまくいかないことも教えてください（開発メモに残します）。" : "kinbotの使い方をお答えします。\n直してほしいことや、うまくいかないことも教えてください（開発メモに残します）。");
+    if (IS_SE) say("bot", "空間エディタの使い方をお答えします。\nいま選んでいるものに合わせて答えます。うまくいかないことや、直してほしいことも教えてください（開発メモに残します）。");
+    else say("bot", IS_MC ? "SHOBO の使い方をお答えします。\n直してほしいことや、うまくいかないことも教えてください（開発メモに残します）。" : "kinbotの使い方をお答えします。\n直してほしいことや、うまくいかないことも教えてください（開発メモに残します）。");
     const tips = panel.querySelector("#kbChatTips");
     // MOCHICA の画面では、MOCHICA でよく聞かれそうなことを出す（DOC の話を出しても使えないので）
-    const samples = IS_MC ? [
+    const samples = IS_SE ? [
+      "画像を差し替えるには？",
+      "動画を画像の枠に変えたい",
+      "モーダルの中の文字を大きくしたい",
+      "保存したものを戻したい",
+    ] : IS_MC ? [
       "MiiTel の商談が入ってこないのはなぜ？",
       "議事録が読めないときはどうする？",
       "拡張機能はどう入れる？",
@@ -197,7 +205,7 @@
     try {
       const r = await fetch("/api/ask-bot", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: text, page: location.pathname, history: history.slice(-6), files: files.map((f) => ({ name: f.name, type: f.type, data: f.data })) }),
+        body: JSON.stringify({ message: text, page: location.pathname, ctx: typeof window.kbChatCtx === "function" ? String(window.kbChatCtx() || "").slice(0, 1500) : "", history: history.slice(-6), files: files.map((f) => ({ name: f.name, type: f.type, data: f.data })) }),
       });
       const d = await r.json();
       waiting.remove();
@@ -247,6 +255,8 @@
   window.addEventListener("resize", () => { if (panel && !panel.hidden && panel.style.left) { const r = panel.getBoundingClientRect(); placeAt(r.left, r.top); } });
   function open() {
     build();
+    // 全画面のときは、全画面の中に窓を置く（外に置くと見えない）
+    { const fs = document.fullscreenElement || document.webkitFullscreenElement; const root = fs || document.body; if (panel.parentElement !== root) root.appendChild(panel); }
     markUsed();
     panel.hidden = false;
     setMini(false);
