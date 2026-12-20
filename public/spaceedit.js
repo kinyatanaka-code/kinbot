@@ -1245,69 +1245,177 @@ async function miLoad(id) {
     if (src === undefined) { src = String(curVal(h, "hotspot-edit") || ""); try { const r = await api(`/api/space/hotspot/${id}/modal-raw?site=${encodeURIComponent(st.site)}`); if (r && r.found) src = r.html; } catch {} MI.raw.set(id, src); }
   }
   if (st.sel !== id || !document.getElementById("seMenuMd")) return;
-  MD.id = id; MD.htmlMode = false; MD.src = MI.raw.get(id) ?? src; MD.blocks = mdParse(src);
-  miDraw();
+  MD.id = id; MD.htmlMode = false; MD.src = MI.raw.get(id) ?? src;
+  wDraw(src);
 }
-const miW = (b) => Number(b.w) || 100;
-function miDraw() {
+// ===== 窓の中身を、ワードのように直す（2026-12-20 田中さん「モーダルの編集画面はワードみたいな感じ。テキスト・画像・テキストのようにも。
+//   画像の大きさは四角を引っ張って大きく小さく。テキストのフォントも変えられるとめちゃいい」）。
+//   見たままの形で打てる紙（contenteditable）に窓の中身を出し、文はその場で打つ・飾る、画像は押して四隅をつまんで大きさを変える。
+//   直すたびに「保存していない直し」に入り、上の「保存」で本番に入る。HTML で直したいときは「大きな画面で直す」
+const W_FONTS = [["", "フォント（標準）"], ['"Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif', "ゴシック"], ['"Hiragino Mincho ProN","Noto Serif JP","Yu Mincho",serif', "明朝"], ['"Hiragino Maru Gothic ProN","M PLUS Rounded 1c","Kosugi Maru",sans-serif', "丸ゴシック"]];
+const W_SIZES = [["0.85", "小さく"], ["1", "ふつう"], ["1.25", "大きく"], ["1.5", "もっと大きく"], ["2", "とても大きく"]];
+const W = { range: null, img: null, t: 0 };
+const wIc = (d, sw = 2.2) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const W_IC = {
+  al: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>', ac: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>', ar: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
+  ul: '<circle cx="5" cy="7" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="5" cy="17" r="1.2"/><path d="M9 7h11M9 12h11M9 17h11"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  img: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>', vid: '<rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10l5-3v10l-5-3z"/>',
+  rep: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>', del: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+  clr: '<path d="M6 18L18 6M8 6h10M10 18H6"/>',
+};
+// 窓の中身 → 紙に出す形（画像・動画は kinbot を通して見せる。本番の HTML のアドレスはそのまま）
+function wToDoc(html) {
+  const d = new DOMParser().parseFromString(`<div>${mdClean(html)}</div>`, "text/html"); const root = d.body.firstChild;
+  root.querySelectorAll("img, video, source").forEach((el) => { for (const a of ["src", "poster"]) { const v = el.getAttribute(a); if (v && /aticoti\.com\//i.test(v)) el.setAttribute(a, proxied(v)); } });
+  root.querySelectorAll("video, iframe").forEach((el) => el.setAttribute("contenteditable", "false"));
+  return root.innerHTML;
+}
+// 紙 → 窓の中身（見せるためのアドレス・印を外して、本番の形に戻す）
+function wFromDoc(doc) {
+  const c = doc.cloneNode(true);
+  c.querySelectorAll("[contenteditable]").forEach((el) => el.removeAttribute("contenteditable"));
+  c.querySelectorAll(".w-on").forEach((el) => el.classList.remove("w-on"));
+  c.querySelectorAll("[class='']").forEach((el) => el.removeAttribute("class"));
+  c.querySelectorAll("img, video, source").forEach((el) => { for (const a of ["src", "poster"]) { const v = el.getAttribute(a); if (v && v.startsWith("/api/space/img?")) el.setAttribute(a, new URLSearchParams(v.split("?")[1]).get("u") || v); } });
+  c.querySelectorAll("a").forEach((a) => { if (!a.getAttribute("target")) a.setAttribute("target", "_blank"); a.setAttribute("rel", "noopener"); });
+  c.querySelectorAll("div").forEach((el) => { if (!el.attributes.length) { const p = document.createElement("p"); p.innerHTML = el.innerHTML; el.replaceWith(p); } });   // 改行で出来た div は p にそろえる
+  return mdClean(c.innerHTML).replace(/<p>\s*<\/p>/g, "<p>&nbsp;</p>").trim();
+}
+function wDraw(src) {
   const box = document.getElementById("seMenuMd"); if (!box) return;
-  const ic = { up: '<path d="M12 18V6M6 12l6-6 6 6"/>', down: '<path d="M12 6v12M6 12l6 6 6-6"/>', del: '<path d="M6 6l12 12M18 6L6 18"/>', rep: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>' };
-  const svg = (k) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ic[k]}</svg>`;
-  const nm = { text: "文", img: "画像", yt: "YouTube", video: "動画", link: "リンク", html: "HTML" };
-  const rng = (b) => `<div class="mi-sz"><span>大きさ</span><input type="range" min="25" max="200" step="5" value="${miW(b)}" data-mif="w"><b class="mi-wv">${miW(b)}%</b></div>`;
-  const media = mdMediaCount();
-  box.innerHTML = `${media > 1 ? `<div class="mi-all"><span>画像・動画を全部</span><input type="range" min="25" max="200" step="5" value="${mdCurWidth(mdHtml()) || 100}" id="seMiAll"><b class="mi-wv" id="seMiAllV">${mdCurWidth(mdHtml()) || 100}%</b></div>` : ""}
-    <div class="mi-win">${MD.blocks.length ? MD.blocks.map((b, i) => `<div class="mi-b" data-i="${i}">
-      <div class="mi-bh"><span class="md-bk md-${b.t}">${nm[b.t]}</span><span style="flex:1"></span>
-        <button type="button" data-mimv="-1" title="上へ" ${i ? "" : "disabled"}>${svg("up")}</button><button type="button" data-mimv="1" title="下へ" ${i < MD.blocks.length - 1 ? "" : "disabled"}>${svg("down")}</button><button type="button" class="md-del" data-midel title="この段を消す">${svg("del")}</button></div>
-      ${b.t === "text" ? `<textarea class="mi-text" data-mif="text" rows="${Math.min(12, Math.max(2, String(b.text || "").split("\n").length + 1))}" style="font-size:${13 * (Number(b.fs) || 1)}px" placeholder="文を入れる（空いた行で段落を分けます）">${esc(b.text || "")}</textarea>
-          <select class="md-sz" data-mif="fs">${[[0.85, "文字 小さく"], [1, "文字 ふつう"], [1.25, "文字 大きく"], [1.5, "文字 もっと大きく"]].map(([v, l]) => `<option value="${v}" ${Number(b.fs || 1) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`
-      : b.t === "img" ? `<div class="mi-media"><img src="${esc(proxied(b.url))}" alt="" style="width:${miW(b)}%"></div>${rng(b)}
-          <div class="mi-row"><button type="button" class="se-btn ghost" data-mirep="image">${svg("rep")}画像を差し替える</button></div>
-          <input class="sm-text" data-mif="href" type="url" placeholder="押したら開くリンク（なくてもよい）" value="${esc(b.href || "")}">`
-      : b.t === "video" ? `<div class="mi-media"><video src="${esc(proxied(b.url))}" poster="${esc(b.url ? videoThumb(b.url) : "")}" controls muted playsinline preload="metadata" style="width:${miW(b)}%"></video></div>${rng(b)}
-          <div class="mi-row"><button type="button" class="se-btn ghost" data-mirep="video">${svg("rep")}動画を差し替える</button></div>`
-      : b.t === "yt" ? `<div class="mi-media"><div class="sm-pvyt" style="width:${miW(b)}%">YouTube</div></div>${rng(b)}<input class="sm-text" data-mif="url" type="url" placeholder="YouTube のアドレス（https://youtu.be/… など）" value="${esc(b.url || "")}">`
-      : b.t === "link" ? `<input class="sm-text" data-mif="text" placeholder="見せる文字（例：採用サイトを見る）" value="${esc(b.text || "")}"><input class="sm-text" data-mif="url" type="url" placeholder="https://…" value="${esc(b.url || "")}">`
-      : `<div class="mi-html">${proxied(mdClean(b.html || b.raw || "")) || "（空）"}</div><div class="sm-hint">この段は、下の「大きな画面で直す」の HTML で直せます</div>`}
-    </div>`).join("") : '<div class="sm-empty" style="padding:14px">まだ何もありません。下の「足す」から入れてください</div>'}</div>
-    <div class="mi-add"><span>足す</span><button type="button" data-miadd="text">文</button><button type="button" data-miadd="img">画像</button><button type="button" data-miadd="video">動画</button><button type="button" data-miadd="yt">YouTube</button><button type="button" data-miadd="link">リンク</button></div>
+  box.innerHTML = `<div class="w-bar" id="seWBar">
+      <select id="seWFont" title="フォント">${W_FONTS.map(([v, l]) => `<option value='${v}'>${l}</option>`).join("")}</select>
+      <select id="seWSize" title="文字の大きさ"><option value="">文字の大きさ</option>${W_SIZES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <span class="w-sep"></span>
+      <button type="button" data-wc="bold" title="太字"><b>B</b></button><button type="button" data-wc="italic" title="斜め"><i>I</i></button><button type="button" data-wc="underline" title="下線"><u>U</u></button>
+      <label class="w-color" title="文字の色"><span>A</span><input type="color" id="seWColor" value="#22332d"></label>
+      <span class="w-sep"></span>
+      <button type="button" data-wc="justifyLeft" title="左寄せ">${wIc(W_IC.al)}</button><button type="button" data-wc="justifyCenter" title="真ん中">${wIc(W_IC.ac)}</button><button type="button" data-wc="justifyRight" title="右寄せ">${wIc(W_IC.ar)}</button>
+      <button type="button" data-wc="insertUnorderedList" title="箇条書き">${wIc(W_IC.ul)}</button>
+      <button type="button" data-wl="1" title="選んだ文字にリンクを付ける">${wIc(W_IC.link)}</button>
+      <button type="button" data-wc="removeFormat" title="飾りを外す">${wIc(W_IC.clr)}</button>
+      <span class="w-sep"></span>
+      <button type="button" class="w-ins" data-wi="image" title="カーソルの場所に画像を入れる">${wIc(W_IC.img)}画像</button><button type="button" class="w-ins" data-wi="video" title="カーソルの場所に動画を入れる">${wIc(W_IC.vid)}動画</button>
+    </div>
+    <div class="w-linkrow" id="seWLink" hidden><input class="sm-text" id="seWLinkUrl" type="url" placeholder="https://…（選んだ文字・画像を押したときに開くページ）"><button type="button" class="se-btn" id="seWLinkOk">付ける</button><button type="button" class="se-btn ghost" id="seWLinkDel">外す</button></div>
+    <div class="w-wrap" id="seWWrap">
+      <div class="w-doc" id="seWDoc" contenteditable="true" spellcheck="false">${wToDoc(src) || "<p><br></p>"}</div>
+      <div class="w-sel" id="seWSel" hidden><i data-wh="nw"></i><i data-wh="ne"></i><i data-wh="sw"></i><i data-wh="se"></i><b id="seWPct"></b></div>
+      <div class="w-ibar" id="seWIBar" hidden>
+        <button type="button" data-wia="left" title="左に寄せる">${wIc(W_IC.al)}</button><button type="button" data-wia="center" title="真ん中">${wIc(W_IC.ac)}</button><button type="button" data-wia="right" title="右に寄せる">${wIc(W_IC.ar)}</button>
+        <span class="w-sep"></span><button type="button" data-wis="50">50%</button><button type="button" data-wis="100">100%</button>
+        <span class="w-sep"></span><button type="button" data-wia="link" title="この画像を押したときに開くリンク">${wIc(W_IC.link)}</button><button type="button" data-wia="rep" title="差し替える">${wIc(W_IC.rep)}</button><button type="button" data-wia="del" class="del" title="この画像を消す">${wIc(W_IC.del)}</button>
+      </div>
+    </div>
+    <div class="sm-hint">画像は押すと四隅のつまみで大きさを変えられます。文はそのまま打って、上のボタンで飾れます</div>
     <button type="button" class="se-btn ghost" id="seMdOpen" style="width:100%;margin-top:6px">大きな画面で直す（HTMLも）</button>`;
+  try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch {}
 }
-function mdMediaCount() { return MD.blocks.filter((b) => ["img", "video", "yt"].includes(b.t)).length; }
-function miCommit(now) {
-  clearTimeout(MI.t);
-  const go = () => { const id = MD.id; if (!id || st.sel !== id) return; setField(id, "hotspot-edit", mdHtml() || "\n"); updMenuBadge(); updMenuFoot(); };
-  if (now) go(); else MI.t = setTimeout(go, 300);
+function wDoc() { return document.getElementById("seWDoc"); }
+function wCommit(now) {
+  clearTimeout(W.t);
+  const go = () => { const d = wDoc(); const id = MD.id; if (!d || !id || st.sel !== id) return; setField(id, "hotspot-edit", wFromDoc(d) || "\n"); updMenuBadge(); updMenuFoot(); };
+  if (now) go(); else W.t = setTimeout(go, 350);
 }
-document.addEventListener("input", (e) => {
-  const box = document.getElementById("seMenuMd"); if (!box || !box.contains(e.target)) return;
-  if (e.target.id === "seMiAll") { $("seMiAllV").textContent = `${e.target.value}%`; box.querySelectorAll(".mi-media > *").forEach((el) => (el.style.width = `${e.target.value}%`)); return; }
-  const k = e.target.dataset.mif; if (!k || e.target.tagName === "SELECT") return; const bEl = e.target.closest(".mi-b"); const b = MD.blocks[Number(bEl?.dataset.i)]; if (!b) return;
-  if (k === "w") { b.w = Number(e.target.value); const m = bEl.querySelector(".mi-media > *"); if (m) m.style.width = `${b.w}%`; bEl.querySelector(".mi-wv").textContent = `${b.w}%`; }
-  else b[k] = e.target.value;
-  b.dirty = true; miCommit();
-});
-document.addEventListener("change", (e) => {
-  const box = document.getElementById("seMenuMd"); if (!box || !box.contains(e.target)) return;
-  if (e.target.id === "seMiAll") { const html = mdSetWidth(mdHtml(), Number(e.target.value)); MD.blocks = mdParse(html); miCommit(true); miDraw(); say(`窓の中の画像・動画を ${e.target.value}% にしました。上の「保存」で本番に入ります`); return; }
-  if (e.target.matches("select[data-mif]")) { const bEl = e.target.closest(".mi-b"); const b = MD.blocks[Number(bEl?.dataset.i)]; if (!b) return; b[e.target.dataset.mif] = Number(e.target.value); b.dirty = true; const ta = bEl.querySelector(".mi-text"); if (ta) ta.style.fontSize = `${13 * b.fs}px`; miCommit(true); }
+function wSaveRange() { const d = wDoc(); const sel = getSelection(); if (d && sel.rangeCount && d.contains(sel.getRangeAt(0).commonAncestorContainer)) W.range = sel.getRangeAt(0).cloneRange(); }
+function wRestore() { const d = wDoc(); if (!d) return; d.focus(); const sel = getSelection(); sel.removeAllRanges(); if (W.range && d.contains(W.range.commonAncestorContainer)) sel.addRange(W.range); else { const r = document.createRange(); r.selectNodeContents(d); r.collapse(false); sel.addRange(r); } }
+function wExec(cmd, val) { wRestore(); try { document.execCommand("styleWithCSS", false, true); } catch {} document.execCommand(cmd, false, val); wSaveRange(); wCommit(); wPlace(); }
+// 選んだ画像の四角（つまみ）を画像に重ねる
+function wPlace() {
+  const S = $("seWSel"), B = $("seWIBar"), wrap = $("seWWrap"); if (!S || !wrap) return;
+  const img = W.img; if (!img || !wDoc()?.contains(img)) { S.hidden = true; B.hidden = true; W.img = null; return; }
+  const r = img.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+  Object.assign(S.style, { left: `${r.left - w.left + wrap.scrollLeft}px`, top: `${r.top - w.top + wrap.scrollTop}px`, width: `${r.width}px`, height: `${r.height}px` }); S.hidden = false;
+  $("seWPct").textContent = `${wPct(img)}%`;
+  // 画像の上に場所が無いときは、画像の下に出す（上の飾りのボタンと重ならないように）
+  const top = r.top - w.top + wrap.scrollTop; const above = r.top - w.top >= 40;
+  Object.assign(B.style, { left: `${Math.max(0, r.left - w.left + wrap.scrollLeft)}px`, top: `${above ? top - 36 : top + r.height + 6}px` }); B.hidden = false;
+}
+function wPct(img) { const m = String(img.getAttribute("style") || "").match(/(?:^|;)\s*width:\s*(\d+)%/); if (m) return Number(m[1]); const d = wDoc(); return d ? Math.round(img.getBoundingClientRect().width / (d.clientWidth - 24) * 100) : 100; }
+function wSetPct(img, pct) {
+  pct = Math.max(10, Math.min(200, Math.round(pct)));
+  let st0 = String(img.getAttribute("style") || "").replace(/(^|;)\s*(width|max-width|height)\s*:[^;]*/gi, "").replace(/^;+|;+$/g, "").trim();
+  st0 = `width:${pct}%;${pct > 100 ? "max-width:none;" : ""}height:auto` + (st0 ? ";" + st0 : ""); img.setAttribute("style", st0);
+  img.removeAttribute("width"); img.removeAttribute("height");
+}
+function wAlignImg(img, how) {
+  const p = img.closest("p, div, figure") && wDoc().contains(img.closest("p, div, figure")) && img.closest("p, div, figure") !== wDoc() ? img.closest("p, div, figure") : null;
+  if (p) { p.style.textAlign = how; } else { const np = document.createElement("p"); np.style.textAlign = how; (img.closest("a") || img).replaceWith(np); np.appendChild(img.closest("a") || img); }
+}
+document.addEventListener("selectionchange", () => { if (document.activeElement === wDoc()) wSaveRange(); });
+document.addEventListener("input", (e) => { if (e.target === wDoc()) { wCommit(); wPlace(); } });
+document.addEventListener("paste", (e) => {
+  if (!wDoc() || !wDoc().contains(e.target)) return;
+  // よそからの貼り付けは、文字だけにする（ほかのページの飾りや大きさが混ざらないように）
+  const t = e.clipboardData && e.clipboardData.getData("text/plain"); if (t == null) return; e.preventDefault();
+  document.execCommand("insertText", false, t);
 });
 document.addEventListener("click", async (e) => {
   const box = document.getElementById("seMenuMd"); if (!box || !box.contains(e.target)) return;
-  const bI = () => Number(e.target.closest(".mi-b")?.dataset.i);
-  const add = e.target.closest("[data-miadd]");
-  if (add) {
-    const t = add.dataset.miadd; const nb = { t, text: "", url: "", href: "", html: "", w: 100, dirty: true };
-    if (t === "img" || t === "video") { const pick = await mpOpen(t === "img" ? "image" : "video"); if (!pick) return; nb.url = pick.url; }
-    MD.blocks.push(nb); miCommit(true); miDraw();
-    const last = document.querySelector("#seMenuMd .mi-b:last-child"); if (last) { last.scrollIntoView({ block: "nearest" }); last.querySelector("textarea, input[type=url], input:not([type=range])")?.focus(); }
+  const d = wDoc();
+  // 紙の中の画像を押した → 選ぶ（四隅のつまみを出す）
+  if (d && d.contains(e.target)) { const im = e.target.closest("img"); if (im) { e.preventDefault(); W.img = im; wPlace(); return; } if (W.img) { W.img = null; wPlace(); } return; }
+  const c = e.target.closest("[data-wc]"); if (c) { wExec(c.dataset.wc); return; }
+  if (e.target.closest("[data-wl]")) { wSaveRange(); const L = $("seWLink"); L.hidden = !L.hidden; const a = W.range && (W.range.startContainer.parentElement || {}).closest?.("a"); $("seWLinkUrl").value = a ? a.getAttribute("href") || "" : ""; if (!L.hidden) $("seWLinkUrl").focus(); return; }
+  if (e.target.id === "seWLinkOk" || e.target.id === "seWLinkDel") {
+    const url = String($("seWLinkUrl").value || "").trim(); $("seWLink").hidden = true;
+    if (W.linkImg && d.contains(W.linkImg)) {   // 画像のリンク
+      const im = W.linkImg; W.linkImg = null; const a0 = im.closest("a");
+      if (e.target.id === "seWLinkDel" || !url) { if (a0) a0.replaceWith(im); }
+      else if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) { say("リンクは https:// から入れてください"); return; }
+      else if (a0) a0.setAttribute("href", url); else { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; im.replaceWith(a); a.appendChild(im); }
+      wCommit(true); W.img = im; wPlace(); return;
+    }
+    if (e.target.id === "seWLinkDel" || !url) wExec("unlink");
+    else if (!/^(https?:\/\/|mailto:|tel:)/i.test(url)) say("リンクは https:// から入れてください");
+    else wExec("createLink", url);
     return;
   }
-  const mv = e.target.closest("[data-mimv]"); if (mv) { const i = bI(), j = i + Number(mv.dataset.mimv); if (j < 0 || j >= MD.blocks.length) return; [MD.blocks[i], MD.blocks[j]] = [MD.blocks[j], MD.blocks[i]]; miCommit(true); miDraw(); return; }
-  if (e.target.closest("[data-midel]")) { const i = bI(); const b = MD.blocks[i]; if (b && (b.text || b.url || b.html || b.raw) && !(await seAsk(`この「${{ text: "文", img: "画像", yt: "YouTube", video: "動画", link: "リンク", html: "HTML" }[b.t]}」の段を消しますか？（保存するまでは本番に入りません）`, "消す"))) return; MD.blocks.splice(i, 1); miCommit(true); miDraw(); return; }
-  const rep = e.target.closest("[data-mirep]"); if (rep) { const i = bI(); const pick = await mpOpen(rep.dataset.mirep); if (!pick || !MD.blocks[i]) return; MD.blocks[i].url = pick.url; MD.blocks[i].dirty = true; miCommit(true); miDraw(); }
+  const ins = e.target.closest("[data-wi]");
+  if (ins) {
+    wSaveRange(); const kind = ins.dataset.wi; const pick = await mpOpen(kind); if (!pick) return;
+    const html = kind === "image" ? `<p><img class="alignnone" src="${esc(proxied(pick.url))}" alt="" style="width:100%;height:auto"></p>` : `<video src="${esc(proxied(pick.url))}" controls playsinline style="width:100%" contenteditable="false"></video><p><br></p>`;
+    wRestore(); document.execCommand("insertHTML", false, html); wCommit(true); return;
+  }
+  const ia = e.target.closest("[data-wia],[data-wis]"); const im = W.img;
+  if (ia && im && d.contains(im)) {
+    if (ia.dataset.wis) { wSetPct(im, Number(ia.dataset.wis)); }
+    else if (ia.dataset.wia === "del") { const p = im.closest("p"); (im.closest("a") || im).remove(); if (p && !p.textContent.trim() && !p.querySelector("img,video,iframe")) p.remove(); W.img = null; }
+    else if (ia.dataset.wia === "rep") { const pick = await mpOpen("image"); if (!pick || !d.contains(im)) return; im.setAttribute("src", proxied(pick.url)); }
+    else if (ia.dataset.wia === "link") { W.linkImg = im; $("seWLink").hidden = false; $("seWLinkUrl").value = im.closest("a")?.getAttribute("href") || ""; $("seWLinkUrl").focus(); return; }
+    else wAlignImg(im, ia.dataset.wia);
+    wCommit(true); setTimeout(wPlace, 30);
+  }
 });
+document.addEventListener("change", (e) => {
+  if (e.target.id === "seWFont") { const v = e.target.value; if (v) wExec("fontName", v); else wExec("removeFormat"); e.target.selectedIndex = 0; }
+  else if (e.target.id === "seWSize") {
+    const em = e.target.value; e.target.selectedIndex = 0; if (!em) return;
+    // 大きさは「7」の印で包んでから、その印を em の大きさに置きかえる（ブラウザの文字の大きさの命令は 1〜7 の段階しかないため）
+    wRestore(); try { document.execCommand("styleWithCSS", false, false); } catch {} document.execCommand("fontSize", false, "7");
+    const d = wDoc(); const made = [];
+    d.querySelectorAll('font[size="7"]').forEach((f) => { const sp = document.createElement("span"); sp.style.fontSize = `${em}em`; sp.innerHTML = f.innerHTML; f.replaceWith(sp); made.push(sp); });
+    // 包みなおした文字を選んだままにする（続けてフォントや色を変えられるように）
+    if (made.length) { const r = document.createRange(); r.setStartBefore(made[0]); r.setEndAfter(made[made.length - 1]); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    if (em === "1") made.forEach((sp) => sp.style.removeProperty("font-size"));
+    wSaveRange(); wCommit();
+  }
+  else if (e.target.id === "seWColor") wExec("foreColor", e.target.value);
+});
+// 画像の四隅をつまんで、大きさを変える（横幅を、窓の幅の何％かで持つ。縦は横に合わせる）
+document.addEventListener("pointerdown", (e) => {
+  const h = e.target.closest("#seWSel [data-wh]"); if (!h || !W.img) return; e.preventDefault();
+  const im = W.img, d = wDoc(); const x0 = e.clientX, w0 = im.getBoundingClientRect().width, full = Math.max(50, d.clientWidth - 24); const east = /e$/.test(h.dataset.wh);
+  const mv = (ev) => { const w = w0 + (ev.clientX - x0) * (east ? 1 : -1); wSetPct(im, w / full * 100); wPlace(); };
+  // 離したことを確実に受け取る（エディタのほかの部分が指を離す知らせを止めることがあるので、つまみに指を捕まえておき、先に受ける形で聞く）
+  let done = false;
+  const up = () => { if (done) return; done = true; for (const [t, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up], ["mouseup", up]]) document.removeEventListener(t, f, true); h.removeEventListener("lostpointercapture", up); wCommit(true); };
+  try { h.setPointerCapture(e.pointerId); } catch {}
+  h.addEventListener("lostpointercapture", up);
+  for (const [t, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up], ["mouseup", up]]) document.addEventListener(t, f, true);
+});
+document.addEventListener("scroll", (e) => { if (W.img && e.target && e.target.contains && e.target.contains(wDoc())) wPlace(); }, true);
 // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も」）。
 //   同じ場所・同じ向きのまま、見えている横幅をそろえて、種類と中身を入れかえる。形が変わるので、保存を待たずにすぐ空間に入れる
 //   （入れる前の形は控えに残すので、「元に戻す」で戻せる）
