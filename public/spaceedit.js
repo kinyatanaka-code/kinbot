@@ -280,7 +280,7 @@ async function openScene(sceneId, opt = {}) {
     group.appendChild(w); st.wraps.set(h.id, w);
     const dq = st.dirty.get(h.id); if (dq) w.addEventListener("loaded", () => applyDirty(h.id), { once: true });
   }
-  $("seMsg").hidden = true; $("seHint").hidden = false;
+  $("seMsg").hidden = true; $("seHint").hidden = false; updHint();
   renderList(); renderDet();
   setTimeout(prefetchScenes, 300);
 }
@@ -475,7 +475,21 @@ function editsFor(id) {
 }
 
 // ── 右の一覧と中身
-function select(id) { st.sel = id; if (id && !st.multi.size) st.multi.add(id); if (!id) st.multi.clear(); renderList(); renderDet(); if (st.soft) soft.redraw(); markSel(); renderMenu(); }
+function select(id) { st.sel = id; if (id && !st.multi.size) st.multi.add(id); if (!id) st.multi.clear(); renderList(); renderDet(); if (st.soft) soft.redraw(); markSel(); renderMenu(); updHint(); }
+// 上に出す「使い方」（2026-12-20 田中さん「これは上に出して欲しい。選択したものに応じてこのエディタの操作の仕方を教えて欲しい」）。
+//   何も選んでいない・1つ選んだ（種類ごと）・いくつも選んだ、で出す内容を変える
+function updHint() {
+  const el = $("seHint"); if (!el) return;
+  const ids = selIds(); const h = ids.length === 1 ? st.data?.hotspots.find((x) => x.id === ids[0]) : null; const t = h?.acf?.type || "";
+  const KEYS = "キーボード：矢印＝ずらす／Shift＋←→＝その場で回す／Shift＋↑↓＝前後／Shift＋Z＋矢印＝向きを変える";
+  const MOVE = "つまみ：矢印をつかむ＝動かす・輪＝回す・四隅＝大きさ";
+  const MENU = { panel: "メニュー（≡）：画像の差し替え・押したら開くリンク・動画に変える", video: "メニュー（≡）：動画の差し替え・画像に変える", modal: "メニュー（≡）：帯の文字・窓の中身（ワードのように直せる）", link: "メニュー（≡）：帯の文字・押したら開くリンク", move: "メニュー（≡）：帯の文字", glb: "メニュー（≡）：3Dの差し替え" };
+  let title, lines;
+  if (!ids.length) { title = "見回す"; lines = ["ドラッグで見回す・ホイールで寄る", "ホットスポットを押すと選べます（Shift を押しながらで、いくつも）", "＋：ホットスポットを足す／右上の時計の矢印：保存したものを1つ前に戻す"]; }
+  else if (ids.length > 1) { title = `${ids.length}件を選んでいます`; lines = [`${MOVE}（まとめて）`, KEYS, "メニュー（≡）：グループにする／Ctrl+C・Ctrl+V：写して貼る／Esc：選ぶのをやめる"]; }
+  else { title = `${TYPE_JA[t] || "ホットスポット"}「${String(h?.title || "").replace(/<[^>]+>/g, "").replace(/^\[[^\]]+\]/, "").slice(0, 24)}」`; lines = [MOVE, KEYS, `${MENU[t] || "メニュー（≡）：中身を直す"}／Ctrl+Z：直しを戻す／Esc：選ぶのをやめる`]; }
+  el.innerHTML = `${st.soft ? '<span class="se-hint-soft">軽い表示（このパソコンは 3D が使えないため）</span>' : ""}<b>${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join("")}`;
+}
 const groupOf = (id) => (st.groups || []).find((g) => g.ids.includes(id) && (!g.scene_id || !st.scene || g.scene_id === st.scene.sceneId));
 function renderList() {
   try { markSel(); } catch {}
@@ -981,7 +995,7 @@ async function softOpen(sceneId, opt = {}) {
   const turn = st.turn;
   try { await soft.loadPano(proxied(st.scene.image)); } catch (e) { if (turn === st.turn) $("seMsg").textContent = e.message; return; }
   if (turn !== st.turn) return;
-  $("seMsg").hidden = true; $("seHint").hidden = false; $("seHint").textContent = "軽い表示（このパソコンは 3D が使えないため）・ドラッグで見回す・ホイールで寄る・ホットスポットをつかむと動かせます（Shift で複数選ぶ）";
+  $("seMsg").hidden = true; $("seHint").hidden = false; updHint();
   soft.redraw(); renderList(); renderDet(); setTimeout(prefetchScenes, 300);
 }
 
