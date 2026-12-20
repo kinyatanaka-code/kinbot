@@ -50,8 +50,8 @@ export const SPACE_TOOLS = [
   },
   {
     name: "space_upload_media",
-    description: "画像・動画・3D（glb）を空間の WordPress のメディアに上げる（書き込み）。url（https の画像のアドレス。Google ドライブの共有リンクも可）か、data_base64（ファイルの中身を base64 で。file_name も入れる）のどちらかを渡す。チャットに貼られた画像そのものは渡せないので、その場合は space_upload_link で人に上げてもらう。上げた media_id と url を返す。",
-    inputSchema: { type: "object", properties: { site: { type: "string" }, url: { type: "string", description: "ファイルのアドレス（https）" }, data_base64: { type: "string", description: "ファイルの中身（base64）" }, file_name: { type: "string", description: "ファイル名（例 banner.png。data_base64 のときは必須）" } }, required: ["site"] },
+    description: "画像・動画・3D（glb）を空間の WordPress のメディアに上げる（書き込み）。url（https の画像のアドレス。Google ドライブのアドレスも可）、drive_file_id（Google ドライブのファイルID。kinbot に Google をつないだ本人なら共有しなくてよい）か、data_base64（ファイルの中身を base64 で。file_name も入れる）のどちらかを渡す。チャットに貼られた画像そのものは渡せないので、その場合は space_upload_link で人に上げてもらう。上げた media_id と url を返す。",
+    inputSchema: { type: "object", properties: { site: { type: "string" }, url: { type: "string", description: "ファイルのアドレス（https）" }, drive_file_id: { type: "string", description: "Google ドライブのファイルID（kinbot に Google をつないだ本人なら、共有しなくても読める）" }, data_base64: { type: "string", description: "ファイルの中身（base64）" }, file_name: { type: "string", description: "ファイル名（例 banner.png。data_base64 のときは必須）" } }, required: ["site"] },
   },
   {
     name: "space_upload_link",
@@ -96,7 +96,7 @@ export const SPACE_TOOLS = [
 ];
 
 // self(method, path, req, body)：同じサーバーの API を、つないでいる人として呼ぶ。upload(req, site, buf, name, mime)：メディアを上げる
-export function makeSpaceMcpCall({ self, upload, baseUrl }) {
+export function makeSpaceMcpCall({ self, upload, drive, baseUrl }) {
   const siteOf = (s) => { try { const u = new URL(/^https?:\/\//.test(String(s || "")) ? s : `https://${s}`); if (!/\.aticoti\.com$/i.test(u.hostname)) throw 0; return u.origin; } catch { throw new Error("site には空間の URL（〇〇.aticoti.com）を入れてください（space_list_sites で分かります）"); } };
   const media = async (req, site, id) => (await self("GET", `/api/space/media-list?site=${encodeURIComponent(site)}${id ? `&id=${Number(id)}` : ""}`, req)).items || [];   // 中継ごしに読む（kinbot のサーバーから直接は断られる）
   const data = (req, site, fresh) => self("GET", `/api/space/data?site=${encodeURIComponent(site)}${fresh ? "&fresh=1" : ""}`, req);
@@ -140,7 +140,12 @@ export function makeSpaceMcpCall({ self, upload, baseUrl }) {
     }
     if (name === "space_upload_media") {
       let buf, fname = String(args.file_name || "").replace(/[^\w.\-]+/g, "_").slice(-80), mime = "";
-      if (args.data_base64) {
+      // Google ドライブのファイル（ID か、ドライブのアドレス）。つないでいる人が kinbot に Google をつないだ本人なら、共有しなくても読める
+      const dId = args.drive_file_id || ((String(args.url || "").match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=download&)?id=)([\w-]{10,})/) || [])[1]);
+      if (dId && drive) {
+        const f = await drive(req, dId); buf = f.buf; mime = f.mime || "";
+        if (!fname) { const ext = (String(f.name || "").match(/\.([a-z0-9]{2,5})$/i) || [])[1] || ""; const base = String(f.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, ""); fname = `${base && base.length >= 3 ? base.slice(0, 60) : `drive-${dId.slice(0, 8)}`}${ext ? `.${ext}` : ""}`; }   // 日本語の名前は上げるときに崩れるので、英数字だけにする
+      } else if (args.data_base64) {
         buf = Buffer.from(String(args.data_base64).replace(/^data:[^,]+,/, ""), "base64"); if (!fname) throw new Error("data_base64 のときは file_name（例 banner.png）も入れてください");
       } else if (args.url) {
         let u; try { u = new URL(String(args.url)); } catch { throw new Error("url の形が違います"); }
