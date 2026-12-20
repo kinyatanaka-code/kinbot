@@ -193,10 +193,17 @@
       .fl-tabs .fl-tag[data-fltag=""] { padding: 4px 12px; }
       .fl-tabs .fl-tag.on { background: #0d5b47; color: #fff; border-color: #0d5b47; }
       .fl-tag i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+      .fl-dot.on { transform: scale(1.35); box-shadow: 0 0 0 3px rgba(232,145,63,.6); z-index: 5; }
+      .fl-photo { width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: 8px; background: #e6efeb; }
+      .fl-pv { width: 100%; max-height: 220px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid #e3ece8; }
+      .fl-dotk { font-style: normal; width: 22px; height: 22px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+      .fl-eb { border-top: 1px solid #f1e2d2; padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+      .fl-eb select { height: 34px; }
+      .fl-eb .se-btn.on { background: #e8913f; color: #fff; border-color: #e8913f; }
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261221k" />
+    <link rel="stylesheet" href="style.css?v=20261221l" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -520,7 +527,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261221k"></script>
-    <script src="spaceedit.js?v=20261221k"></script>
+    <script src="nav.js?v=20261221l"></script>
+    <script src="spaceedit.js?v=20261221l"></script>
   </body>
 </html>
