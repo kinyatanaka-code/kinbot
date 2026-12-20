@@ -101,14 +101,16 @@ async function init() {
 // シーンの並び：本番の空間と同じく「並び順（menu_order）→ 作った順（ページの番号）」（2026-12-20 田中さん「エディタが本番とシーンの順番が違うから本番に合わせたい」）。
 //   前は並び順が同じとき名前の順にしていて、敬仁会では「入口・外観・エントランス…」が「4人部屋」から始まっていた
 const sceneCmp = (a, b) => (a.order - b.order) || ((a.id || 0) - (b.id || 0));
-async function openSite(site, fresh) {
-  if ((st.dirty.size || st.fields.size) && !await seAsk("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
-  st.site = site; st.dirty.clear(); st.fields.clear(); st.sel = null; updSave();
+async function openSite(site, fresh, opt = {}) {
+  // keep：同じ空間を読み直すだけで、まだ保存していない直しは残す（保存のあと、保存中に直したものを消さないため）
+  const keep = !!opt.keep && site === st.site;
+  if (!keep && (st.dirty.size || st.fields.size) && !await seAsk("保存していない変更があります。捨てて、ほかの空間を開きますか？")) { $("seSite").value = st.site; syncPick(); return; }
+  st.site = site; if (!keep) { st.dirty.clear(); st.fields.clear(); } st.sel = null; updSave();
   if (!site) return;
   $("seMsg").hidden = false; $("seMsg").textContent = "空間を読み込んでいます…"; say("");
   try {
     prepScene();
-    st.data = await loadSpace(site); st.assets = {}; st.multi.clear(); st.imgOver.clear();
+    st.data = await loadSpace(site); st.assets = {}; st.multi.clear(); if (!keep) st.imgOver.clear();
     st.drafts = []; api(`/api/space/drafts?site=${encodeURIComponent(site)}`).then((d) => { if (st.site === site) { st.drafts = d.items || []; try { renderMenu(); } catch {} } }).catch(() => {});
     loadAssets(site); loadGroups(site);
     const sc = [...st.data.scenes].sort(sceneCmp);
@@ -600,8 +602,11 @@ async function saveAll() {
   st.saving = true; $("seSave").disabled = true; $("seSave").textContent = "保存中…";
   try { await saveRun(ids); } finally { st.saving = false; updSave(); }   // 途中で何が起きても、保存のボタンは必ず押せる状態に戻す
 }
+// 保存を始めたときの直しの中身（あとで、保存中にさらに直したものかどうかを見分ける）
+const editSig = (id) => { try { return JSON.stringify([st.dirty.get(id) || null, st.fields.get(id) || null, st.imgOver.get(id) || null]); } catch { return String(Math.random()); } };
 async function saveRun(ids) {
   let ok = 0;
+  const sig = new Map(ids.map((id) => [id, editSig(id)]));
   const undo = new Map();   // ホットスポットごとに、この保存の前の控え（いちばん最初のもの）
   for (const id of ids) {
     try {
@@ -624,7 +629,13 @@ async function saveRun(ids) {
   }
   setLast("undo", undo);
   say(`${ok}件を保存しました。お客様の空間にも出ています。まちがえたときは、右上の時計の矢印のボタンで1つ前に戻せます`);
-  st.dirty.clear(); st.fields.clear(); st.imgOver.clear(); histReset(); const keep = st.scene && st.scene.sceneId; await openSite(st.site, true); if (keep) openScene(keep);
+  // 保存したものだけを「直し」から外す。保存している間にさらに直したもの・新しく直したものは残す
+  //   （2026-12-20 田中さん「保存がたまに押せない時が来る」：保存中に直したものまで消していて、直したのに保存が押せない形になっていた）
+  for (const id of ids) if (sig.get(id) === editSig(id)) { st.dirty.delete(id); st.fields.delete(id); st.imgOver.delete(id); }
+  histReset();
+  // 読み直しの間も保存を押せるようにする（前は、空間を読み直し終わるまで「保存中」のままで押せなかった）
+  st.saving = false; updSave();
+  const keep = st.scene && st.scene.sceneId; await openSite(st.site, true, { keep: true }); if (keep) openScene(keep, { keepView: true });
 }
 
 // ── 保存したあとでも「元に戻す」「やり直す」（2026-12-17 田中さん「編集して保存しても、元に戻すができるようにしたい」）
