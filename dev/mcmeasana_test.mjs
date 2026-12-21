@@ -85,6 +85,25 @@ await t("measGroups：そのほか＝全体からこのグループを引く・�
   assert.equal(v.off[0].few, true);
 });
 
+await t("前の期間：同じ日数のすぐ前・率の差・前の期間だけかけたリストは idle の先頭", async () => {
+  assert.deepEqual(M.measPrevRange({ from: "2026-12-01", to: "2026-12-21", days: 21 }), { from: "2026-11-10", to: "2026-11-30", days: 21 });
+  assert.deepEqual(M.measPrevRange({ from: "2026-03-01", to: "2026-03-31", days: 31 }), { from: "2026-01-29", to: "2026-02-28", days: 31 });
+  const rows = [
+    ...rowsOf(40, (i) => ({ lead: i + 1, calls: 1, conn: i < 10 ? 1 : 0, apo: i < 4 ? 1 : 0, rej: 0, pcalls: 1, pconn: i < 20 ? 1 : 0, papo: i < 2 ? 1 : 0, prej: 0 })),
+    { lead: 500, calls: 0, conn: 0, apo: 0, rej: 0, pcalls: 50, pconn: 5, papo: 0, prej: 1 },   // 前の期間だけ
+  ];
+  const listOf = new Map(rows.map((r) => [r.lead, r.lead < 100 ? "A" : "B"]));
+  const v = await M.measSummarize({ rows, listOf, stats: new Map([["A", { today: 3 }], ["C", { left: 9 }]]) });
+  const A = v.on[0];
+  assert.equal(A.calls, 40); assert.equal(A.leads, 40); assert.equal(A.prev.calls, 40); assert.equal(A.prev.leads, 40);
+  assert.ok(Math.abs(A.dp.conn - (10 / 40 - 20 / 40)) < 1e-9); assert.ok(Math.abs(A.dp.apo - (4 / 40 - 2 / 40)) < 1e-9);
+  assert.equal(A.prev.few, false);
+  assert.deepEqual(v.idle.map((x) => x.v), ["B", "C"], "前の期間にかけていた B が先");
+  assert.equal(v.idle[0].prev.calls, 50); assert.equal(v.idle[0].leads, 0);
+  assert.equal(v.tot.calls, 40); assert.equal(v.tot.p.calls, 90);
+  assert.equal(v.onSum.prev.calls, 40); assert.ok(Math.abs(v.onSum.dp.apo - 0.05) < 1e-9);
+});
+
 // ---------- 重さ ----------
 await t(`重さ：記録のある会社 ${SCALE.leads.toLocaleString()}社・リスト200本`, async () => {
   const rows = rowsOf(SCALE.leads, (i) => ({ lead: i, calls: 1 + (i % 4), conn: i % 3 === 0 ? 1 : 0, apo: i % 50 === 0 ? 1 : 0, rej: i % 7 === 0 ? 1 : 0 }));
@@ -102,9 +121,9 @@ else {
     CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT, src_key TEXT, done BOOLEAN DEFAULT false, dup_of INT, today_day TEXT, assigned_to TEXT, last_at TIMESTAMPTZ);
     CREATE TABLE mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, biz TEXT DEFAULT 'MOCHICA', caller TEXT, reach TEXT, outcome TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now());
     CREATE TABLE mc_flow_batches (id SERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, undone_at TIMESTAMPTZ);
-    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ);
+    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ, n INT DEFAULT 0);
     CREATE TABLE mc_grp_push_rows (push_id INT, list_key TEXT, row_key TEXT);
-    CREATE TABLE mc_cut_saved (id SERIAL PRIMARY KEY, name TEXT);
+    CREATE TABLE mc_cut_saved (id SERIAL PRIMARY KEY, name TEXT, created_at TIMESTAMPTZ DEFAULT now());
     INSERT INTO mc_cut_saved (id, name) VALUES (5, 'マイナビ全件'), (6, 'KIJI 押し'), (8, '取り消した割り振り'), (9, '止めた push');
     -- 5：10日前に1・2を配った／6：1.5日前に push で4／7：いま5を配った（5の架電は1日前なので数えない・消したグループ）／8：取り消し／9：止めた push
     INSERT INTO mc_flow_batches (at, src, items, undone_at) VALUES
@@ -123,14 +142,15 @@ else {
   await db.query(`INSERT INTO mc_call_leads (id, list_id, src, src_key, today_day, assigned_to, last_at, done) VALUES
     (1, 1, 'bales', 'mn1222|r1', $1, 'a@t', now(), false), (2, 1, 'bales', 'mn1222|r2', $1, 'b@t', NULL, false), (3, 1, 'bales', 'mn1222|r3', NULL, NULL, NULL, true),
     (4, 1, 'bales', 'kiji|r1', $2, 'a@t', NULL, false), (5, 1, 'bales', 'kiji|r2', NULL, NULL, NULL, false),
-    (6, 2, 'csv', 'x1', NULL, NULL, NULL, false), (7, 2, 'csv', 'x2', $1, NULL, NULL, false)`, [today, yest]);
+    (6, 2, 'csv', 'x1', NULL, NULL, NULL, false), (7, 2, 'csv', 'x2', $1, NULL, NULL, false), (8, 2, 'csv', 'x3', NULL, NULL, NULL, true)`, [today, yest]);
   await db.query(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, undone, biz, created_at) VALUES
     (1, 'a@t', 'person', 'apo', false, 'MOCHICA', now()), (1, 'a@t', 'gate', 'no_answer', false, 'MOCHICA', now() - interval '2 days'),
     (3, 'a@t', 'person', 'reject', false, 'MOCHICA', now() - interval '3 days'),
     (4, 'a@t', 'person', 'reject', false, 'MOCHICA', now() - interval '1 day'), (5, 'a@t', 'gate', 'no_answer', false, 'MOCHICA', now() - interval '1 day'),
     (5, 'a@t', 'person', 'apo', true, 'MOCHICA', now()),
     (5, 'a@t', 'person', 'apo', false, 'CC', now()),
-    (4, 'a@t', 'person', 'apo', false, 'MOCHICA', now() - interval '200 days')`);
+    (4, 'a@t', 'person', 'apo', false, 'MOCHICA', now() - interval '200 days'),
+    (2, 'b@t', 'person', 'reject', false, 'MOCHICA', now() - interval '100 days'), (8, 'b@t', 'gate', 'no_answer', false, 'MOCHICA', now() - interval '100 days')`);
   const rg = M.measRange("", "");
   let res = null;
   const app = { get: (p, h) => { app.h = h; } };
@@ -153,6 +173,12 @@ else {
     assert.ok(Math.abs(kj.d.conn - (0.5 - 2 / 3)) < 1e-9);
     assert.ok(!on.has("MOCHICALL 直入れ"), "担当なしの today_day は今日の分に数えない");
     assert.deepEqual(j.idle.map((x) => [x.v, x.left]), [["MOCHICALL 直入れ", 2]]);
+    // 前の期間（既定の90日のすぐ前の90日）：マイナビは100日前の1本だけ、直入れも1本
+    assert.deepEqual(j.prev, M.measPrevRange(rg) && { from: M.measPrevRange(rg).from, to: M.measPrevRange(rg).to });
+    assert.equal(mn.prev.calls, 1); assert.equal(mn.prev.rej, 1); assert.equal(mn.prev.few, true);
+    assert.ok(Math.abs(mn.dp.conn - (2 / 3 - 1)) < 1e-9);
+    assert.equal(j.idle[0].prev.calls, 1);
+    assert.equal(kj.prev.calls, 0, "200日前の記録は前の期間の外");
   });
   await t("DB：グループは配った記録の会社・配った日以降の架電だけ・取り消し／止めた分は除く", async () => {
     const j = await call({});
@@ -167,6 +193,10 @@ else {
     assert.ok(G.off.includes(g6)); assert.equal(g6.calls, 1); assert.equal(g6.rej, 1);
     const g7 = by.get(7);
     assert.ok(G.idle.includes(g7), "配る前の架電は数えないので、かけていない組"); assert.equal(g7.calls, 0); assert.equal(g7.v, "グループ 7（消したグループ）");
+    assert.equal(g5.prev.calls, 0, "配る前（100日前）の架電は前の期間にも数えない");
+    // 施策を動かすための一覧：保存したグループ全部（配ったことのないものも）と、止めていない push
+    assert.deepEqual(j.allGroups.map((g) => g.id).sort(), [5, 6, 8, 9]);
+    assert.deepEqual(j.pushes.map((p) => [p.id, p.group]), [[1, 6]]);
   });
   await t("DB：期間の日付がおかしいときは 400 と理由", async () => {
     let code = 0; res = null;
@@ -179,6 +209,9 @@ else {
 await t("画面：リスト／グループの切り替え", () => {
   const js = fs.readFileSync(path.join(ROOT, "public/mcmeasana.js"), "utf8");
   assert.ok(js.includes('data-munit="grp"') && js.includes("d0.groups"));
+  assert.ok(js.includes('data-mcmp="prev"'), "比べる相手の切り替え");
+  assert.ok(js.includes("window.mcFlow.push(Number(gid), after)"), "今日に入れるは全体像と同じ入れる画面");
+  assert.ok(js.includes('"/api/mccall/flow/push/stop"'), "止める");
 });
 await t("画面：コール分析の右に施策分析のタブ・mcMeasAna を呼ぶ・HTML で読み込む・API を登録", () => {
   const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");

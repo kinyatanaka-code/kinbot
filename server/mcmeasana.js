@@ -35,71 +35,92 @@ const rate = (a, b) => (b ? a / b : null);
 export const measRates = (x) => ({ conn: rate(x.conn, x.calls), apo: rate(x.apo, x.calls), ca: rate(x.apo, x.conn), rej: rate(x.rej, x.conn) });
 //   差（ポイント）。どちらかの率が出ないときは null
 const diffOf = (a, b) => { const o = {}; for (const k of Object.keys(a)) o[k] = a[k] == null || b[k] == null ? null : a[k] - b[k]; return o; };
-//   rows：会社ごとの数 { lead, calls, conn, apo, rej }。listOf：会社 → リスト名。stats：リスト名 → { today, todayLeft, left, who:[] }
+// 前の期間（2026-12-21 福井さん「前の期間とも比べられるようにして」）：選んだ期間のすぐ前の、同じ日数の期間。
+//   例：12/1〜12/21（21日）なら 11/10〜11/30。同じ1回の集計で両方を数え、p に前の期間の数を持つ
+export function measPrevRange(rg) {
+  const f = dayMs(rg.from);
+  return { from: ymdJst(f - rg.days * 864e5), to: ymdJst(f - 864e5), days: rg.days };
+}
+//   r の数を a に足す。pre＝"p" なら前の期間の数（pcalls など）。leads はその期間に1本でもかけた会社の数
+const addTo = (a, r, pre = "") => { const c = +r[pre + "calls"] || 0; if (!c) return;
+  a.calls += c; a.conn += +r[pre + "conn"] || 0; a.apo += +r[pre + "apo"] || 0; a.rej += +r[pre + "rej"] || 0; a.leads += r[pre + "leads"] != null ? +r[pre + "leads"] || 0 : 1; };
+//   rows：会社ごとの数 { lead, calls, conn, apo, rej, pcalls, pconn, papo, prej }（p…＝前の期間）。listOf：会社 → リスト名。
+//   stats：リスト名 → { today, todayLeft, left, who:[] }
 //   数万社になるので、2000社ごとに手放して、ほかの人の頼みを止めない
 export async function measSummarize({ rows, listOf, stats = new Map(), names = new Map(), minCalls = MEAS_MIN_CALLS }) {
-  const tot = z(), per = new Map();
-  const get = (v) => { let it = per.get(v); if (!it) per.set(v, (it = { v, ...z() })); return it; };
+  const tot = { ...z(), p: z() }, per = new Map();
+  const get = (v) => { let it = per.get(v); if (!it) per.set(v, (it = { v, ...z(), p: z() })); return it; };
   let i = 0;
   for (const r of rows) {
     if (++i % 2000 === 0) await new Promise((ok) => setImmediate(ok));
     const it = get(listOf.get(r.lead) || "不明");
-    it.calls += r.calls; it.conn += r.conn; it.apo += r.apo; it.rej += r.rej; it.leads += 1;
-    tot.calls += r.calls; tot.conn += r.conn; tot.apo += r.apo; tot.rej += r.rej; tot.leads += 1;
+    addTo(it, r); addTo(tot, r); addTo(it.p, r, "p"); addTo(tot.p, r, "p");
   }
   for (const v of stats.keys()) get(v);   // 期間中にかけていないリストも、今日の分・残りがあれば並べる
   const nameOf = (w) => names.get(w) || String(w || "").split("@")[0] || "（不明）";
   const items = [...per.values()].map((it) => shape(it, stats.get(it.v), tot, nameOf, minCalls));
-  return { tot: { ...tot, r: measRates(tot) }, ...split(items) };
+  return { tot: { ...tot, r: measRates(tot), rp: measRates(tot.p) }, ...split(items, minCalls) };
 }
-//   1つのまとまり（リスト・グループ）を画面の形にする。そのほか＝全体（tot）からこのまとまりを引いたもの
+//   1つのまとまり（リスト・グループ）を画面の形にする。そのほか＝全体（tot）からこのまとまりを引いたもの。
+//   prev＝前の期間のこのまとまり、dp＝いまの率 − 前の期間の率（前の期間が30本未満なら prev.few で「参考」）
 function shape(it, s = {}, tot, nameOf, minCalls) {
   const o = { calls: tot.calls - it.calls, conn: tot.conn - it.conn, apo: tot.apo - it.apo, rej: tot.rej - it.rej, leads: tot.leads - it.leads };
-  const r = measRates(it), ro = measRates(o);
-  return { ...it, today: +s.today || 0, todayLeft: +s.todayLeft || 0, left: +s.left || 0, n: +s.n || 0,
+  const pp = it.p || z();
+  const r = measRates(it), ro = measRates(o), rp = measRates(pp);
+  const { p: _p, ...rest } = it;
+  return { ...rest, today: +s.today || 0, todayLeft: +s.todayLeft || 0, left: +s.left || 0, n: +s.n || 0,
     who: (s.who || []).filter(Boolean).map(nameOf), on: (+s.today || 0) > 0, few: it.calls < minCalls,
-    r, other: { calls: o.calls, r: ro }, d: diffOf(r, ro) };
+    r, other: { calls: o.calls, r: ro }, d: diffOf(r, ro),
+    prev: { calls: pp.calls, conn: pp.conn, apo: pp.apo, rej: pp.rej, leads: pp.leads, r: rp, few: pp.calls < minCalls }, dp: diffOf(r, rp) };
 }
-//   今かけさせている／かけさせていない（期間中にかけた分）／期間中にかけていない、に分け、上のカード用に2つの組をまとめる
-function split(items) {
+//   今かけさせている／かけさせていない（期間中にかけた分）／期間中にかけていない、に分け、上のカード用に2つの組をまとめる。
+//   期間中にかけていない組には、前の期間にかけていて今は止まっているもの（前の期間のコールの多い順）と、残りのあるものを入れる
+function split(items, minCalls = MEAS_MIN_CALLS) {
   const on = items.filter((x) => x.on).sort((a, b) => b.today - a.today || b.calls - a.calls);
   const off = items.filter((x) => !x.on && x.calls > 0).sort((a, b) => b.calls - a.calls);
-  const idle = items.filter((x) => !x.on && !x.calls && x.left > 0).sort((a, b) => b.left - a.left);
-  const sum = (xs) => { const a = z(); for (const x of xs) { a.calls += x.calls; a.conn += x.conn; a.apo += x.apo; a.rej += x.rej; a.leads += x.leads; } return { ...a, r: measRates(a), n: xs.length }; };
+  const idle = items.filter((x) => !x.on && !x.calls && (x.left > 0 || x.prev.calls > 0)).sort((a, b) => b.prev.calls - a.prev.calls || b.left - a.left);
+  const sum = (xs) => { const a = z(), p = z();
+    for (const x of xs) { addTo(a, x); addTo(p, { pcalls: x.prev.calls, pconn: x.prev.conn, papo: x.prev.apo, prej: x.prev.rej, pleads: x.prev.leads }, "p"); }
+    const r = measRates(a), rp = measRates(p);
+    return { ...a, r, n: xs.length, prev: { ...p, r: rp, few: p.calls < minCalls }, dp: diffOf(r, rp) }; };
   return { onSum: sum(on), offSum: sum(off), on, off, idle };
 }
 // グループ単位（2026-12-21 福井さん「グループ単位でも比べられるように」）。
 //   グループは保存した絞り込みで中身が日々入れ替わる（かけるリスト条件のグループは、かけた会社が条件から外れて抜けていく）ので、
 //   「そのグループから配った会社」（割り振り・push の記録。取り消し・止めた分は除く）をグループの会社とみなす（福井さんの選択）。
 //   配った日より前の架電はそのグループの施策の結果ではないので、配った日以降の記録だけを数える（agg は SQL で絞った数）。
+//   前の期間も同じ決まり（配った日が前の期間の途中なら、配った日以降の分だけ）。
 //   1社が2つのグループに入ることがあるので、グループの数を足しても全体にはならない。そのほか＝全体の架電 − このグループ
-//   agg：{ g, calls, conn, apo, rej, leads }。stats：g → { n, today, todayLeft, left, who }。gnames：g → グループ名
+//   agg：{ g, calls, conn, apo, rej, leads, pcalls, pconn, papo, prej, pleads }。stats：g → { n, today, todayLeft, left, who }。gnames：g → グループ名
 export function measGroups({ agg = [], stats = new Map(), gnames = new Map(), tot, names = new Map(), minCalls = MEAS_MIN_CALLS }) {
   const nameOf = (w) => names.get(w) || String(w || "").split("@")[0] || "（不明）";
   const per = new Map();
-  for (const a of agg) per.set(String(a.g), { calls: +a.calls || 0, conn: +a.conn || 0, apo: +a.apo || 0, rej: +a.rej || 0, leads: +a.leads || 0 });
-  for (const g of stats.keys()) if (!per.has(String(g))) per.set(String(g), z());
+  for (const a of agg) { const it = { ...z(), p: z() }; addTo(it, a); addTo(it.p, a, "p"); per.set(String(a.g), it); }
+  for (const g of stats.keys()) if (!per.has(String(g))) per.set(String(g), { ...z(), p: z() });
   const items = [...per].map(([g, it]) => shape({ id: +g, v: gnames.get(String(g)) || `グループ ${g}（消したグループ）`, ...it }, stats.get(String(g)), tot, nameOf, minCalls));
-  return split(items);
+  return split(items, minCalls);
 }
 
 // ───── DB から読む ─────
 async function compute(rg, nameMap = async () => new Map(), now = Date.now()) {
   const since = new Date(dayMs(rg.from)), until = new Date(dayMs(rg.to) + 864e5);
+  const prg = measPrevRange(rg), psince = new Date(dayMs(prg.from));
   const today = ymdJst(now), today0 = new Date(dayMs(today));
   const def = cutDefsAll().find((c) => c.k === "list");
   if (!def) throw new Error("取り込んだリストの式が見つかりません");
+  //   $1＝前の期間のはじめ・$2＝いまの期間の終わり・$3＝いまの期間のはじめ。C＝いまの期間・PV＝前の期間の記録だけを数える
   const W = `NOT g.undone AND g.biz = 'MOCHICA' AND g.created_at >= $1 AND g.created_at < $2 AND g.lead_id IS NOT NULL`;
+  const C = `g.created_at >= $3`, PV = `g.created_at < $3`;
+  const CNT = (x, pre) => `count(*) FILTER (WHERE ${x})::int AS ${pre}calls, count(*) FILTER (WHERE ${x} AND g.reach = 'person')::int AS ${pre}conn,
+        count(*) FILTER (WHERE ${x} AND g.outcome = 'apo')::int AS ${pre}apo, count(*) FILTER (WHERE ${x} AND g.outcome = 'reject')::int AS ${pre}rej`;
   const scope = await cutsScope();
   await cutsSlot.wait();
   const cx = await P().connect();
-  let rows, at, st, gagg = [], gst = [], gnm = [];
+  let rows, at, st, gagg = [], gst = [], gnm = [], pushes = [];
   try {
     await cx.query("BEGIN"); await cx.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cx.query("SET LOCAL statement_timeout = '600s'");
-    rows = (await cx.query(`SELECT g.lead_id AS lead, count(*)::int AS calls,
-        count(*) FILTER (WHERE g.reach = 'person')::int AS conn, count(*) FILTER (WHERE g.outcome = 'apo')::int AS apo,
-        count(*) FILTER (WHERE g.outcome = 'reject')::int AS rej
-      FROM mc_call_logs g WHERE ${W} GROUP BY 1`, [since, until])).rows;
+    rows = (await cx.query(`SELECT g.lead_id AS lead, ${CNT(C, "")}, ${CNT(PV, "p")}
+      FROM mc_call_logs g WHERE ${W} GROUP BY 1`, [psince, until, since])).rows;
     const ids = rows.map((r) => r.lead);
     at = ids.length ? (await cx.query(`SELECT c.id, (${def.sql}) AS v FROM mc_call_leads c WHERE c.id = ANY($1::int[])`, [ids])).rows : [];
     //   リストごとの「いま」：今日の分（担当あり）・そのうちまだ今日かけていない会社・残り（数える範囲の終わっていない会社）・今日の分を持っている人
@@ -122,24 +143,27 @@ async function compute(rg, nameMap = async () => new Map(), now = Date.now()) {
     if (parts.length) {
       const MEM = `WITH u AS (${parts.join(" UNION ALL ")}),
         mem AS (SELECT u.g, c.id AS lead, min(u.at) AS since FROM u JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = u.l || '|' || u.k GROUP BY 1, 2)`;
-      gagg = (await cx.query(`${MEM} SELECT m.g, count(*)::int AS calls,
-          count(*) FILTER (WHERE g.reach = 'person')::int AS conn, count(*) FILTER (WHERE g.outcome = 'apo')::int AS apo,
-          count(*) FILTER (WHERE g.outcome = 'reject')::int AS rej, count(DISTINCT m.lead)::int AS leads
-        FROM mem m JOIN mc_call_logs g ON g.lead_id = m.lead AND g.created_at >= m.since WHERE ${W} GROUP BY 1`, [since, until])).rows;
+      gagg = (await cx.query(`${MEM} SELECT m.g, ${CNT(C, "")}, ${CNT(PV, "p")},
+          count(DISTINCT m.lead) FILTER (WHERE ${C})::int AS leads, count(DISTINCT m.lead) FILTER (WHERE ${PV})::int AS pleads
+        FROM mem m JOIN mc_call_logs g ON g.lead_id = m.lead AND g.created_at >= m.since WHERE ${W} GROUP BY 1`, [psince, until, since])).rows;
       gst = (await cx.query(`${MEM} SELECT m.g, count(*)::int AS n,
           count(*) FILTER (WHERE c.today_day = $1 AND c.assigned_to IS NOT NULL)::int AS today,
           count(*) FILTER (WHERE c.today_day = $1 AND c.assigned_to IS NOT NULL AND NOT c.done AND (c.last_at IS NULL OR c.last_at < $2))::int AS "todayLeft",
           count(*) FILTER (WHERE NOT c.done AND c.dup_of IS NULL)::int AS "left",
           (array_agg(DISTINCT lower(c.assigned_to)) FILTER (WHERE c.today_day = $1 AND c.assigned_to IS NOT NULL))[1:12] AS who
         FROM mem m JOIN mc_call_leads c ON c.id = m.lead GROUP BY 1`, [today, today0])).rows;
-      if (has.s) gnm = (await cx.query(`SELECT id, name FROM mc_cut_saved`)).rows;
     }
+    //   施策を動かす（2026-12-21 福井さん「特定のグループを今日かける企業に入れる」）ための、グループの一覧（配ったことのないものも）と、
+    //   いま今日の分に入れているグループ（push の止めていない分。止めるボタンに使う）
+    if (has.s) gnm = (await cx.query(`SELECT id, name FROM mc_cut_saved ORDER BY created_at DESC`)).rows;
+    if (has.p) pushes = (await cx.query(`SELECT id, group_id, n, at FROM mc_grp_push WHERE stop_at IS NULL AND group_id IS NOT NULL ORDER BY id DESC`)).rows;
     await cx.query("COMMIT");
   } catch (e) { await cx.query("ROLLBACK").catch(() => {}); throw e; } finally { cx.release(); cutsSlot.done(); }
   const names = await nameMap().catch(() => new Map());
   const v = await measSummarize({ rows, listOf: new Map(at.map((r) => [r.id, r.v])), stats: new Map(st.map((r) => [r.v || "不明", r])), names });
   const groups = measGroups({ agg: gagg, stats: new Map(gst.map((r) => [String(r.g), r])), gnames: new Map(gnm.map((r) => [String(r.id), r.name])), tot: v.tot, names });
-  return { days: rg.days, from: rg.from, to: rg.to, today, minCalls: MEAS_MIN_CALLS, ...v, groups };
+  return { days: rg.days, from: rg.from, to: rg.to, prev: { from: prg.from, to: prg.to }, today, minCalls: MEAS_MIN_CALLS, ...v, groups,
+    allGroups: gnm.map((r) => ({ id: r.id, name: r.name })), pushes: pushes.map((r) => ({ id: r.id, group: r.group_id, n: +r.n || 0, at: r.at })) };
 }
 
 // 期間（from_to）ごとに覚える。同じ期間を何人が開いても数えるのは1回

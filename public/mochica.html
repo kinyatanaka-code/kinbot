@@ -414,6 +414,14 @@
   .ms-sum h5{margin:0 0 6px;font-size:13px;color:#0F3D44;display:flex;align-items:center;gap:6px;} .ms-sum h5 small{font-size:11px;color:#5C7377;font-weight:700;}
   .ms-sn{display:flex;flex-wrap:wrap;gap:4px 14px;} .ms-sn span{display:flex;flex-direction:column;font-size:10.5px;font-weight:800;color:#5C7377;} .ms-sn b{font-size:17px;color:#0F3D44;font-variant-numeric:tabular-nums;}
   .ms .cs-h small{margin-left:8px;font-weight:400;} .ms-unit{align-self:flex-start;}
+  .ms-opts{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;} .ms-lb{font-size:11px;font-weight:800;color:#5C7377;align-self:center;margin-right:2px;}
+  .ms-sn small{font-size:10.5px;font-weight:800;} .ms-sn small.up{color:#1d9e75;} .ms-sn small.dn{color:#B45309;} .ms-sn small.n{color:#9AAEB1;font-weight:400;}
+  .ms-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid #CDE9E0;background:#fff;color:#0d5b47;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;}
+  .ms-btn.go{background:#E8F6F0;border-color:#5DCAA5;} .ms-btn.go:hover{background:#d4efe4;} .ms-btn.stop{color:#B45309;border-color:#F1D3B5;} .ms-btn.stop:hover{background:#FDF3EA;} .ms-btn:disabled{opacity:.5;cursor:default;}
+  .ms-tbl td.ms-act{text-align:left;} .ms-tbl td.ms-act .ms-btn+.ms-btn{margin-left:4px;}
+  .ms-push{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:#fff;border:1px solid #CDE9E0;border-radius:12px;padding:8px 12px;font-size:12.5px;}
+  .ms-push b{display:inline-flex;align-items:center;gap:5px;color:#0d5b47;} .ms-push select{height:30px;border:1px solid #CFE6E9;border-radius:8px;padding:0 8px;font:inherit;font-size:12.5px;max-width:320px;} .ms-push small{flex-basis:100%;color:#5C7377;font-size:11px;}
+  .ms-idle li{align-items:center;} .ms-idle li span{flex:1 1 auto;min-width:80px;} .ms-idle li b,.ms-idle li .ms-btn{flex:none;} .ms-idle li .ms-btn{margin-left:4px;}
   .ms-tbl tbody th{max-width:280px;} .ms-nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .ms-sub{display:block;font-size:10.5px;font-weight:400;color:#5C7377;white-space:normal;}
   .ms-tbl td small{display:block;font-size:10.5px;font-weight:800;} .ms-tbl td.ms-r b{font-weight:700;} .ms-tbl small.up{color:#1d9e75;} .ms-tbl small.dn{color:#B45309;} .ms-tbl small.n{color:#9AAEB1;font-weight:400;}
   .ms-tbl small.ms-tl{display:inline;color:#5C7377;font-weight:400;} .ms-tbl tr.few td,.ms-tbl tr.few th .ms-nm{color:#7A9093;}
@@ -421,7 +429,7 @@
   .ms-bar .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:#1d9e75;} .ms-bar .tr i.dn{background:#E8A867;} .ms-bar .tr i.n{background:#C9D6D8;}
   .ms-bar .tr em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #0d5b47;}
   .ms-idle{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;font-size:12.5px;} .ms-idle summary{cursor:pointer;font-weight:800;color:#0B6E78;}
-  .ms-idle ul{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:2px 16px;} .ms-idle li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-top:1px solid #F0F5F4;}
+  .ms-idle ul{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:2px 16px;} .ms-idle li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-top:1px solid #F0F5F4;}
   .ms-idle li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#0F3D44;} .ms-idle li b{color:#5C7377;font-weight:700;white-space:nowrap;}
   /* コール分析の「定量面・定性面」のタブと、定性面（AI が文字起こしから書いた文章）のカード（2026-12-18 餌取さん） */
   .cs-vt{display:flex;gap:2px;border-bottom:1px solid #DDEFF2;} .cs-vt button{border:0;background:none;font:inherit;font-size:13px;font-weight:800;color:#5C7377;padding:7px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px;}
@@ -690,7 +698,7 @@
   <!-- リスト管理の「コール分析」タブ（2026-12-18 餌取さん）。mcbales.js が呼ぶ -->
   <script src="/mccallstats.js?v=20261218qclaude"></script>
   <!-- リスト管理の「施策分析」タブ（2026-12-21 福井さん）。mcbales.js が呼ぶ -->
-  <script src="/mcmeasana.js?v=20261221measg"></script>
+  <script src="/mcmeasana.js?v=20261221meas2"></script>
   <script src="/mcmylist.js?v=20261211kakeru"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
