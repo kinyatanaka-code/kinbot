@@ -435,7 +435,7 @@ export function registerMcCsCall(app, deps) {
     res.json({ ok: true, aid, name: acct.name, row: { id: r.id || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", since: r.since || "",
       industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "", sfOwner: r.owner || "", state: r.state || "" },
       cs: a.rows[0] || null, sf: sfPart, calls: calls.rows, history: hs.rows, voices: vs.rows, tasks: ts.rows, cal: cal.byAid.get(aid) || [],
-      results: RESULTS, resultKeys: RESULT_KEYS });
+      results: RESULTS, resultKeys: RESULT_KEYS, kinds: KINDS });
   }));
 
   // ---- 記録する（DB に残し、SF のオンボーディングに活動を書く）----
@@ -480,7 +480,9 @@ export function registerMcCsCall(app, deps) {
       [acct.aid, v.kind, v.result, v.sched_at, v.next_at, v.memo, [v.contact.name, v.contact.phone].filter(Boolean).join("・"), String(req.user).toLowerCase(), by])).rows[0];
     await hist(acct.aid, by, "call", `${KINDS[v.kind]}：${RESULTS[v.result]}${v.sched_at ? `（${jstText(v.sched_at)}）` : ""}${v.next_at ? `／次にかける ${jstText(v.next_at)}` : ""}${v.memo ? `\n${v.memo}` : ""}`);
     // 更新架電なら、更新管理の段階も前へ進める（日程確定→日程調整済み／それ以外→アプローチ中。更新しない意向は段階を動かさない）
-    const adv = v.kind === "renew" && v.result !== "norenew" ? await renewAdvance(acct, v.result === "sched" ? "日程調整済み" : "アプローチ中", by).catch(() => null) : null;
+    //   更新管理の行から開いたときは、その行の更新月（来期の行なら来期）を進める（2026-12-21 福井さん「更新管理の企業から架電画面へ」）
+    const cycle = /^\d{4}-\d{2}$/.test(String(b.cycle || "")) ? String(b.cycle) : undefined;
+    const adv = v.kind === "renew" && v.result !== "norenew" ? await renewAdvance(acct, v.result === "sched" ? "日程調整済み" : "アプローチ中", by, { cycle }).catch(() => null) : null;
     touch(); qv++;
     const sfr = await writeSf(req, row, acct, v);
     res.json({ ok: true, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [row.id])).rows[0], sf: sfr, stage: adv });

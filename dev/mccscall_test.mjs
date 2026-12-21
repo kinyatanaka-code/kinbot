@@ -212,6 +212,18 @@ else {
   assert.deepEqual([nosf.code, nosf.sf.ok], [200, false]); assert.match(nosf.sf.err, /SF の取引先が無い/);
   ok("SF に書けないときは SHOBO に残し、あとで書き直せる");
 
+  // 2026-12-21：更新管理の来期の行から開いて記録したら、来期の段階を進める（今の更新月の段階は動かさない）。1社の読み込みに架電の種類も返す
+  assert.equal(dt.kinds.renew, "更新架電");
+  const cur = (await pool.query(`SELECT cycle, stage FROM mc_cs_renew WHERE aid=$1`, [A])).rows;
+  const nx = (() => { const [y, m] = cur[0].cycle.split("-").map(Number); return `${y + 1}-${String(m).padStart(2, "0")}`; })();
+  const nr = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "callback", cycle: nx } });
+  assert.deepEqual([nr.code, nr.stage && nr.stage.cycle, nr.stage && nr.stage.to], [200, nx, "アプローチ中"]);
+  const after = new Map((await pool.query(`SELECT cycle, stage FROM mc_cs_renew WHERE aid=$1`, [A])).rows.map((x) => [x.cycle, x.stage]));
+  assert.equal(after.get(cur[0].cycle), cur[0].stage, "今の更新月の段階はそのまま");
+  const bad = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "talked", cycle: "来期" } });
+  assert.equal(bad.code, 200, "形の違う更新月は無視して、今の更新月で進める");
+  ok("更新管理の行（更新月）から開いた記録は、その更新月の段階を進める");
+
   assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { body: { quietDays: 30 } })).code, 403);
   assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { user: "admin@example.com", body: { quietDays: 3 } })).code, 400);
   assert.equal((await call("PUT", "/api/mochica/cs/call/conf", { user: "admin@example.com", body: { quietDays: 30 } })).quietDays, 30);
