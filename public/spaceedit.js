@@ -246,7 +246,7 @@ async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
   const keepSel = opt.keepView ? st.sel : null;
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
-  try { $("seGearBtn").disabled = !st.scene; if (!$("seGearPop").hidden) { GEAR.val = norm180(st.scene?.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); } } catch {}
+  try { $("seGearBtn").disabled = !st.scene; if (!$("seGearPop").hidden) { GEAR.val = norm180(st.scene?.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); gearHideLoad(); } } catch {}
   try { if (FL.on) { FL.sel = sceneId; flDraw(); } } catch {}
   try { if (HIST && HIST.scene !== sceneId) histReset(); } catch {}   // 場面を変えたら、戻る・進むの控えをここから始める
   rememberPlace(st.site, sceneId);
@@ -1504,7 +1504,7 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#seMoveGo") |
 const camYawDeg = () => { if (st.soft) return THREE.MathUtils.radToDeg(soft.yaw || 0); const lc = lookCtl(); return lc ? THREE.MathUtils.radToDeg(lc.yawObject.rotation.y) : 0; };
 const setCamYaw = (deg) => { const r = THREE.MathUtils.degToRad(deg); if (st.soft) { soft.yaw = r; soft.redraw(); return; } const lc = lookCtl(); if (lc) { lc.yawObject.rotation.y = r; lc.pitchObject.rotation.x = 0; } };
 const norm180 = (d) => { let x = ((Math.round(d) % 360) + 360) % 360; if (x > 180) x -= 360; return x; };
-const GEAR = { val: 0, prev: null, prevName: null };
+const GEAR = { val: 0, prev: null, prevName: null, mapHide: null, hideList: null, hideSite: "" };
 function gearDraw() {
   const P = $("seGearPop"); if (!P || P.hidden || !st.scene) return;
   const cur = norm180(st.scene.rotate || 0);
@@ -1512,6 +1512,7 @@ function gearDraw() {
     <div>場面の名前</div>
     <div class="row"><input type="text" class="se-in" id="seGearName" maxlength="100" value="${esc(st.scene.title)}" style="flex:1;min-width:0"><button type="button" class="se-btn" id="seGearNameSave" disabled>名前を保存</button></div>
     ${GEAR.prevName !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearNameUndo">前の名前（${esc(GEAR.prevName)}）に戻す</button></div>` : ""}
+    <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="seGearMapHide" ${GEAR.mapHide ? "checked" : ""} ${GEAR.mapHide === null || !st.canSave ? "disabled" : ""} />サイトマップの一覧に出さない${GEAR.mapHide === null ? "（読み込み中…）" : ""}</label>
     <div>最初に向く方向（いま：<b>${cur}°</b>）</div>
     <div class="row"><input type="range" min="-180" max="180" step="1" id="seGearRng" value="${GEAR.val}"><span class="val" id="seGearVal">${GEAR.val}°</span></div>
     <div class="row"><button type="button" class="se-btn ghost" id="seGearHere">いま見ている向きにする</button></div>
@@ -1519,9 +1520,28 @@ function gearDraw() {
     ${GEAR.prev !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearUndo">前の向き（${GEAR.prev}°）に戻す</button></div>` : ""}
     <div class="note">見回してちょうどいい向きにしてから「いま見ている向きにする」を押すと楽です。保存すると、すぐ本番の空間に入ります。</div>`;
 }
-function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); } }
+function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); gearHideLoad(); } }
 // 場面の名前を変える（2026-12-21 田中さん「エディターでシーンの名称変更はできるか？」）。
 //   WordPress のページのタイトルだけを変える。場面の ID と URL は変わらないので、つながりはそのまま。上の場面の選択と間取り図の名前もすぐ直す
+// サイトマップの一覧に出す・出さない（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）。
+//   本番の空間の仕掛け（場面の名前の差し替え）に、出さない場面を書いておく。押すとすぐ本番に入る
+async function gearHideLoad() {
+  if (!st.scene) return;
+  if (GEAR.hideSite !== st.site || !GEAR.hideList) {
+    GEAR.mapHide = null; gearDraw();
+    try { const r = await api(`/api/space/sitemap-hide?site=${encodeURIComponent(st.site)}`); GEAR.hideList = r.hide || []; GEAR.hideSite = st.site; } catch { GEAR.hideList = []; }
+  }
+  GEAR.mapHide = GEAR.hideList.includes(st.scene.sceneId); gearDraw();
+}
+async function gearHideSet(on) {
+  if (!st.scene || !st.canSave) return;
+  try {
+    say(on ? "サイトマップの一覧から外しています…" : "サイトマップの一覧に戻しています…");
+    const r = await api("/api/space/sitemap-hide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, sceneId: st.scene.sceneId, hide: on }) });
+    GEAR.hideList = r.hide || []; GEAR.mapHide = GEAR.hideList.includes(st.scene.sceneId);
+    say(on ? `「${st.scene.title}」をサイトマップの一覧に出さないようにしました。本番の空間にも入っています` : `「${st.scene.title}」をサイトマップの一覧に戻しました`); gearDraw();
+  } catch (err) { say(`切り替えられませんでした：${err.message}`); gearDraw(); }
+}
 async function gearNameSave(name) {
   if (!st.scene || !st.canSave) return; const sc = st.scene; const nm = String(name || "").trim(); const before = sc.title;
   if (!nm || nm === before) return;
@@ -1553,6 +1573,7 @@ document.addEventListener("click", (e) => {
   else if (e.target.id === "seGearNameUndo") { if (GEAR.prevName !== null) { const pv = GEAR.prevName; gearNameSave(pv).then(() => { GEAR.prevName = null; gearDraw(); }); } }
   else if (e.target.id === "seGearUndo") { if (GEAR.prev !== null) gearSave(GEAR.prev).then(() => { GEAR.prev = null; gearDraw(); }); }
 });
+document.addEventListener("change", (e) => { if (e.target.id === "seGearMapHide") gearHideSet(e.target.checked); });
 document.addEventListener("input", (e) => { if (e.target.id !== "seGearName") return; const b = $("seGearNameSave"); if (b) b.disabled = !st.canSave || !e.target.value.trim() || e.target.value.trim() === st.scene?.title; });
 //   名前の欄で Enter を押したら保存する（キーボードの移動など、エディタのほかの操作に渡さない）
 document.addEventListener("keydown", (e) => { if (e.target.id !== "seGearName") return; e.stopPropagation(); if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); gearNameSave(e.target.value); } }, true);

@@ -700,19 +700,24 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   テーマのホットスポットの読み込みは全部の場面に対して行われるので、1つ置けばどの場面のページでも効く。
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
   //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
-  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "" } = {}) {
+  //   hide：サイトマップの一覧に出さない場面（scene-id の配列）。渡さなければ、いま仕掛けに入っている分をそのまま残す（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide } = {}) {
     const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
     const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
     if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
-    const list = await wpCall(dep, site, "/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&_fields=id,status,acf");
+    //   ホットスポットが100を超える空間もあるので、仕掛けの名前で絞って探す（見つからずに2つ作らないため）
+    const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
     const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
     if (!cur && onlyIfExists) return { skipped: true };
     const names = {}; for (const p of scenes) { const t = String(p.title?.raw || "").trim(); if (t) names[p.acf["scene-id"] || p.slug] = t.slice(0, 100); }
-    const json = JSON.stringify(names).replace(/[&<>']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;" })[c]);
+    const enc = (v) => JSON.stringify(v).replace(/[&<>']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;" })[c]);
+    const json = enc(names);
+    const hideNow = Array.isArray(hide) ? hide : sceneHideOf(cur);
+    const hideJson = enc([...new Set(hideNow.map(String))].slice(0, 300));
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var t=m[e.getAttribute('data-link')];if(t&&e.textContent!==t)e.textContent=t})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
-    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' onerror="${js}">`);
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)>=0)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
+    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
     //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）
@@ -725,8 +730,39 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const ok = /onerror=/.test(String(aft?.content?.raw || "")) && (aft?.acf || {})["hotspot-id"] === KB_LABEL_HID;
     cache.delete(site);
     console.log(`[space] ${site} の場面の名前の差し替え（${id}・${aft?.status}）を${created ? "作りました" : "更新しました"} by ${by}`);
-    return { ok, id, created, status: aft?.status || status, count: Object.keys(names).length, put };
+    return { ok, id, created, status: aft?.status || status, count: Object.keys(names).length, put, hide: JSON.parse(hideJson.replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")) };
   }
+  //   仕掛けの本文から、サイトマップに出さない場面の一覧を読む
+  function sceneHideOf(h) {
+    const m = String(h?.content?.raw || "").match(/data-kb-hide='([^']*)'/); if (!m) return [];
+    try { const a = JSON.parse(m[1].replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+  }
+  async function sceneHideGet(site) {
+    const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
+    const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
+    return sceneHideOf(cur);
+  }
+  // サイトマップの一覧に出す・出さない（場面ごと）（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）。
+  //   GET：いま出さない場面の一覧／POST { site, sceneId, hide }：切り替えて、すぐ本番に入れる（仕掛けがまだ無ければ公開で置く）
+  app.get("/api/space/sitemap-hide", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      res.json({ hide: await sceneHideGet(site) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.post("/api/space/sitemap-hide", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const sid = String(req.body?.sceneId || "").trim();
+      if (!site || !sid) return res.status(400).json({ error: "どの空間の、どの場面かが分かりません" });
+      const cur = new Set(await sceneHideGet(site));
+      if (req.body?.hide) cur.add(sid); else cur.delete(sid);
+      const r = await sceneLabelsSync(site, { createPublish: true, hide: [...cur], by: req.user });
+      console.log(`[space] ${site} の場面 ${sid} をサイトマップに${req.body?.hide ? "出さない" : "出す"}ようにしました by ${req.user}`);
+      res.json({ ok: r.ok, hide: r.hide });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   app.post("/api/space/scene-labels", async (req, res) => {
     try {
       const auth = need(req, res); if (!auth) return;
