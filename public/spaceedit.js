@@ -1513,7 +1513,6 @@ function gearDraw() {
     <div class="row"><input type="text" class="se-in" id="seGearName" maxlength="100" value="${esc(st.scene.title)}" style="flex:1;min-width:0"><button type="button" class="se-btn" id="seGearNameSave" disabled>名前を保存</button></div>
     ${GEAR.prevName !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearNameUndo">前の名前（${esc(GEAR.prevName)}）に戻す</button></div>` : ""}
     <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="seGearSceneHide" ${st.scene.hidden ? "checked" : ""} ${!st.canSave ? "disabled" : ""} />この場面を非表示にする（お客様は開けなくなります）</label>
-    <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="seGearMapHide" ${GEAR.mapHide ? "checked" : ""} ${GEAR.mapHide === null || !st.canSave ? "disabled" : ""} />サイトマップの一覧に出さない${GEAR.mapHide === null ? "（読み込み中…）" : ""}</label>
     <div>最初に向く方向（いま：<b>${cur}°</b>）</div>
     <div class="row"><input type="range" min="-180" max="180" step="1" id="seGearRng" value="${GEAR.val}"><span class="val" id="seGearVal">${GEAR.val}°</span></div>
     <div class="row"><button type="button" class="se-btn ghost" id="seGearHere">いま見ている向きにする</button></div>
