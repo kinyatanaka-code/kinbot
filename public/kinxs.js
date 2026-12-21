@@ -663,7 +663,8 @@ function kxCoPane(d) {
   const tag = (k) => (src[k] ? `<span class="kx-src">${esc(src[k])}</span>` : "");
   const href = (u) => (/^https?:/.test(u) ? u : `https://${u}`);
   const val = (v, kind) => !v ? '<span class="kx-none">未登録</span>' : kind === "url" ? `<a href="${esc(href(v))}" target="_blank" rel="noopener">${esc(String(v).replace(/^https?:\/\//, "").replace(/\/$/, ""))} ↗</a>` : kind === "tel" ? kxTelLink(v) : kind === "mail" ? `<a href="mailto:${esc(v)}">${esc(v)}</a>` : esc(v);
-  const contacts = f.contacts || [];
+  //   主担当（main）をいちばん上に出す（2026-12-21 田中さん「主担当を必ず選択して上に表示させれるようにしたい」）。印が無い会社は、今の1人めを主担当とみなす
+  const contacts = (() => { const a = (f.contacts || []).slice(); const i = a.findIndex((c) => c && c.main); if (i > 0) a.unshift(a.splice(i, 1)[0]); return a; })();
   const pw = (v) => `<span class="kx-pw" data-pw="${esc(v || "")}">••••••••</span><button type="button" class="hp-b" data-pw-show>見る</button><button type="button" class="hp-b" data-copy="${esc(v || "")}">コピー</button>`;
   const head = (t, edit) => `<div class="kx-c2h"><b>${t}</b>${edit ? '<button type="button" class="kx-ed" data-edit>編集</button>' : ""}</div>`;
   return `${kxLinkBox(d)}<div class="kx-co-grid">
@@ -684,9 +685,9 @@ function kxCoPane(d) {
       </section>
       <section class="kx-c2" data-sec>
         ${head(`先方の担当者 ${tag("contacts")}`, true)}
-        <div class="kx-view">${contacts.length ? contacts.map((c) => `<div class="kx-person"><div class="av">${esc((c.name || "？").slice(0, 1))}</div><div style="min-width:0"><div class="nm">${esc(c.name || "（お名前なし）")}${c.title ? `<span>${esc(c.title)}</span>` : ""}</div><div class="ct">${c.phone ? val(c.phone, "tel") : ""}${c.email ? `　✉ ${val(c.email, "mail")}` : ""}</div></div></div>`).join("") : '<span class="kx-none">未登録</span>'}</div>
+        <div class="kx-view">${contacts.length ? contacts.map((c, ci) => `<div class="kx-person"><div class="av">${esc((c.name || "？").slice(0, 1))}</div><div style="min-width:0"><div class="nm">${ci === 0 ? '<em class="kx-main">主担当</em>' : ""}${esc(c.name || "（お名前なし）")}${c.title ? `<span>${esc(c.title)}</span>` : ""}</div><div class="ct">${c.phone ? val(c.phone, "tel") : ""}${c.email ? `　✉ ${val(c.email, "mail")}` : ""}</div></div></div>`).join("") : '<span class="kx-none">未登録</span>'}</div>
         <div class="kx-editbox">
-          <div data-ct-rows>${(contacts.length ? contacts : [{}]).map((c) => `<div class="kx-ct" data-sfid="${esc(c.sf_id || "")}"><input class="kx-in" data-ct="last" value="${esc(kxNameParts(c.name)[0])}" placeholder="苗字" /><input class="kx-in" data-ct="first" value="${esc(kxNameParts(c.name)[1])}" placeholder="名前" /><input class="kx-in" data-ct="title" value="${esc(c.title || "")}" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" value="${esc(c.phone || "")}" placeholder="電話番号" /><input class="kx-in" data-ct="email" value="${esc(c.email || "")}" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`).join("")}</div>
+          <div data-ct-rows>${(contacts.length ? contacts : [{}]).map((c, ci) => `<div class="kx-ct" data-sfid="${esc(c.sf_id || "")}"><label class="kx-ctmain" title="主担当（いちばん上に出ます）"><input type="radio" name="kxCtMain" data-ct="main" ${ci === 0 ? "checked" : ""} />主</label><input class="kx-in" data-ct="last" value="${esc(kxNameParts(c.name)[0])}" placeholder="苗字" /><input class="kx-in" data-ct="first" value="${esc(kxNameParts(c.name)[1])}" placeholder="名前" /><input class="kx-in" data-ct="title" value="${esc(c.title || "")}" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" value="${esc(c.phone || "")}" placeholder="電話番号" /><input class="kx-in" data-ct="email" value="${esc(c.email || "")}" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`).join("")}</div>
           <div class="kx-edact"><button type="button" class="hp-b" data-ct-add style="margin-right:auto">＋ 担当者を追加</button><button type="button" class="hp-b" data-cancel>やめる</button><button type="button" class="kx-btn kx-pri" data-save-info>保存</button></div>
         </div>
       </section>
@@ -1038,8 +1039,10 @@ async function openDetail(id, reuse) {
   bg.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => b.closest("[data-sec]").classList.remove("editing")));
   // 企業情報：担当者の行・保存・パスワード
   const ctBox = bg.querySelector("[data-ct-rows]");
-  const ctRow = () => `<div class="kx-ct"><input class="kx-in" data-ct="last" placeholder="苗字" /><input class="kx-in" data-ct="first" placeholder="名前" /><input class="kx-in" data-ct="title" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" placeholder="電話番号" /><input class="kx-in" data-ct="email" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`;
-  const wireCt = () => bg.querySelectorAll("[data-ct-del]").forEach((b) => { b.onclick = () => { b.closest(".kx-ct").remove(); if (!ctBox.querySelector(".kx-ct")) { ctBox.insertAdjacentHTML("beforeend", ctRow()); wireCt(); } }; });
+  const ctRow = () => `<div class="kx-ct"><label class="kx-ctmain" title="主担当（いちばん上に出ます）"><input type="radio" name="kxCtMain" data-ct="main" />主</label><input class="kx-in" data-ct="last" placeholder="苗字" /><input class="kx-in" data-ct="first" placeholder="名前" /><input class="kx-in" data-ct="title" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" placeholder="電話番号" /><input class="kx-in" data-ct="email" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`;
+  const wireCt = () => bg.querySelectorAll("[data-ct-del]").forEach((b) => { b.onclick = () => { b.closest(".kx-ct").remove(); if (!ctBox.querySelector(".kx-ct")) { ctBox.insertAdjacentHTML("beforeend", ctRow()); wireCt(); } ctMainFix(); }; });
+  //   主担当は必ず1人。選ばれていなければ、いちばん上の人を主担当にする
+  const ctMainFix = () => { if (ctBox && !ctBox.querySelector('[data-ct="main"]:checked')) { const r0 = ctBox.querySelector('[data-ct="main"]'); if (r0) r0.checked = true; } };
   if (ctBox) { wireCt(); bg.querySelector("[data-ct-add]").addEventListener("click", () => { ctBox.insertAdjacentHTML("beforeend", ctRow()); wireCt(); }); }
   kxVoiceMount(bg);
   // 掲載先の行（2026-11-17 久野さん）
@@ -1051,7 +1054,7 @@ async function openDetail(id, reuse) {
     // 直した欄に加えて、SF にも手入力にも無い値（メールのドメイン・CS連携などから出していた値）も、そのまま保存して SF に書く（2026-11-12 田中さん）
     const info = {}; bg.querySelectorAll("[data-info]").forEach((el) => { const sk = String(el.dataset.src || ""); if (el.value !== el.defaultValue || (el.value.trim() && sk && !/^(SF|手入力)/.test(sk))) info[el.dataset.info] = el.value; });
     const ctSec = bg.querySelector("[data-ct-rows]") && bg.querySelector("[data-ct-rows]").closest("[data-sec]");
-    if (ctSec && ctSec.classList.contains("editing")) info.contacts = [...bg.querySelectorAll(".kx-ct")].map((r) => ({ name: [r.querySelector('[data-ct="last"]').value.trim(), r.querySelector('[data-ct="first"]').value.trim()].filter(Boolean).join(" "), title: r.querySelector('[data-ct="title"]').value, phone: r.querySelector('[data-ct="phone"]').value, email: r.querySelector('[data-ct="email"]').value, sf_id: r.dataset.sfid || "" }));
+    if (ctSec && ctSec.classList.contains("editing")) { const rows0 = [...bg.querySelectorAll(".kx-ct")]; let mi = rows0.findIndex((r) => r.querySelector('[data-ct="main"]')?.checked); if (mi < 0) mi = 0; if (mi > 0) rows0.unshift(rows0.splice(mi, 1)[0]); info.contacts = rows0.map((r, ri) => ({ main: ri === 0, name: [r.querySelector('[data-ct="last"]').value.trim(), r.querySelector('[data-ct="first"]').value.trim()].filter(Boolean).join(" "), title: r.querySelector('[data-ct="title"]').value, phone: r.querySelector('[data-ct="phone"]').value, email: r.querySelector('[data-ct="email"]').value, sf_id: r.dataset.sfid || "" })); }
     const plSec = plBox && plBox.closest("[data-sec]");
     if (plSec && plSec.classList.contains("editing")) {
       const rows = [...plBox.querySelectorAll(".pl-row")].map((r) => ({ where: r.querySelector('[data-plc="where"]').value.trim(), url: r.querySelector('[data-plc="url"]').value.trim(), memo: r.querySelector('[data-plc="memo"]').value.trim() })).filter((p) => p.where || p.url);
