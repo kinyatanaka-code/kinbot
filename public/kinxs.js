@@ -2729,7 +2729,7 @@ function kpWireTargets(box, me) {
     catch (e) { el.style.borderColor = "#C43D3D"; alert(e.message); }
   }));
   const sel = () => kp.tg.rows.filter((r) => kp.chk.size ? kp.chk.has(r.id) : (!kp.jf || r.j === kp.jf));
-  const table = () => [["プラン", "取引先名", "担当者", "メール", "電話", "郵便番号", "住所", "商談所有者", "判定", "理由"], ...sel().map((r) => [(r.products || []).join("・"), r.name, r.contact || "", r.email || "", r.phone || "", r.postal || "", r.address || "", r.owner || "", r.j, r.why || ""])];
+  const table = () => [["プラン", "取引先名", "担当者の苗字", "担当者の名前", "メール", "電話", "郵便番号", "住所", "商談所有者", "判定", "理由"], ...sel().map((r) => [(r.products || []).join("・"), r.name, ...kxNameParts(r.contact), r.email || "", r.phone || "", r.postal || "", r.address || "", r.owner || "", r.j, r.why || ""])];
   const csvB = box.querySelector("[data-dl-csv]"); if (csvB) csvB.addEventListener("click", () => { const t = table(); kpCsv(`${kp.ym}_${me.name}対象.csv`, t[0], t.slice(1)); });
   const shB = box.querySelector("[data-dl-sheet]"); if (shB) shB.addEventListener("click", async () => {
     const st = box.querySelector("[data-dl-st]"); st.textContent = "　書き出しています…";
