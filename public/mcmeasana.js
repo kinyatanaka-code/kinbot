@@ -1,0 +1,115 @@
+// リスト管理の「施策分析」タブ（2026-12-21 福井さん「今かけさせていないリスト・今かけさせているリストを整理して表示。
+//   架電結果がこれまでと比べてどう数字が変わったかを見えるように」）。
+//   取り込んだリストを「今かけさせている（だれかの今日の分に1社でも入っている）」「今かけさせていない」に分け、
+//   リストごとのコール・接続率・接続→アポ率・コール→アポ率・お断り率を、同じ期間の「そのほかのリスト全部」と比べた差（ポイント）で出す。
+//   数えるのはサーバー（server/mcmeasana.js・管理者だけ）。数え方は隣のリスト分析と同じ（同じ期間なら数がそろう）。
+(function () {
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const nf = (n) => Number(n || 0).toLocaleString();
+  const pct = (r) => (r == null ? "-" : `${(r * 100).toFixed(1)}%`);
+  const api = async (u) => { const r = await fetch(u, { credentials: "include" }); const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || r.status); e.status = r.status; throw e; } return j; };
+  const tm = (s) => { const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const md = (s) => { const [, m, d] = String(s).split("-"); return `${Number(m)}/${Number(d)}`; };
+  const RELOAD = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>';
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  // 期間（リスト分析と同じ区切り）。はじめは直近30日（今かけているリストの最近の手ごたえを見るため。90日だと前の配り方が混ざる）
+  const PRESETS = [
+    { k: "d7", label: "直近7日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 6)), ymd(t)] },
+    { k: "d30", label: "直近30日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 29)), ymd(t)] },
+    { k: "d90", label: "直近90日", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 89)), ymd(t)] },
+    { k: "tm", label: "今月", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)] },
+    { k: "lm", label: "先月", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))] },
+  ];
+  let per = { k: "d30" }, data = null;
+  try { const s = JSON.parse(localStorage.getItem("kb_meas_per") || "null"); if (s && (PRESETS.some((p) => p.k === s.k) || (s.k === "custom" && s.from && s.to))) per = s; } catch {}
+  const range = () => { if (per.k === "custom") return [per.from, per.to]; return (PRESETS.find((p) => p.k === per.k) || PRESETS[1]).r(new Date()); };
+  const setPer = (p, el) => { per = p; try { localStorage.setItem("kb_meas_per", JSON.stringify(per)); } catch {} data = null; load(el, false); };
+  function perBar() {
+    const [f, t] = range();
+    return `<div class="la-per"><div class="la-chips" role="tablist" aria-label="期間">${PRESETS.map((p) => `<button type="button" role="tab" data-mper="${p.k}" class="${per.k === p.k ? "on" : ""}">${p.label}</button>`).join("")}</div>
+      <span class="la-pd${per.k === "custom" ? " on" : ""}"><input type="date" data-mf value="${esc(f)}" max="${ymd(new Date())}" aria-label="開始日"><span>〜</span><input type="date" data-mt value="${esc(t)}" max="${ymd(new Date())}" aria-label="終了日"><button type="button" class="mt-btn ghost" data-mgo title="選んだ日付の期間で数えます（1年まで）">この期間で見る</button></span></div>`;
+  }
+  function bindPer(el) {
+    el.querySelectorAll("[data-mper]").forEach((b) => b.addEventListener("click", () => setPer({ k: b.dataset.mper }, el)));
+    const go = el.querySelector("[data-mgo]");
+    if (go) go.onclick = () => { const f = el.querySelector("[data-mf]").value, t = el.querySelector("[data-mt]").value;
+      if (!f || !t) return; setPer({ k: "custom", from: f <= t ? f : t, to: f <= t ? t : f }, el); };
+  }
+  // 率の欄：このリストの率と、そのほかのリストとの差（ポイント）。お断り率は下がるほうが良いので色を逆にする。
+  //   本数が少ないリスト（few）は率がぶれるので色を付けず「参考」にする
+  const RATES = [
+    { k: "conn", label: "接続率", tip: "担当者と話せた ÷ コール" },
+    { k: "ca", label: "接続→アポ率", tip: "アポ ÷ 担当者と話せた" },
+    { k: "apo", label: "コール→アポ率", tip: "アポ ÷ コール" },
+    { k: "rej", label: "お断り率", tip: "お断り ÷ 担当者と話せた（低いほど良い）", low: true },
+  ];
+  function rateCell(x, R) {
+    const v = x.r[R.k], d = x.d[R.k];
+    if (v == null) return '<td class="ms-r"><b>-</b></td>';
+    let cls = "", tx = "";
+    if (d != null) {
+      const pt = d * 100, good = R.low ? pt < 0 : pt > 0;
+      tx = `${pt > 0 ? "+" : pt < 0 ? "−" : "±"}${Math.abs(pt).toFixed(1)}pt`;
+      cls = x.few || Math.abs(pt) < 0.05 ? "n" : good ? "up" : "dn";
+    }
+    return `<td class="ms-r"><b>${pct(v)}</b>${tx ? `<small class="${cls}" title="そのほかのリスト ${pct(x.other.r[R.k])} との差">${tx}</small>` : ""}</td>`;
+  }
+  // コール→アポ率の横棒：緑＝このリスト、点線＝そのほかのリスト。いちばん高い率を右端にそろえる
+  function apoBar(x, max) {
+    const w = (r) => (r == null || !max ? 0 : Math.min(100, (r / max) * 100));
+    const a = x.r.apo, o = x.other.r.apo;
+    return `<td class="ms-bar"><span class="tr"><i class="${x.few ? "n" : a != null && o != null && a >= o ? "up" : "dn"}" style="width:${w(a).toFixed(1)}%"></i>${o != null ? `<em style="left:${w(o).toFixed(1)}%"></em>` : ""}</span></td>`;
+  }
+  const HEAD = (first) => `<tr><th>${first}</th><th title="今日の分に入っている会社（まだ今日かけていない会社）">今日の分</th><th>コール</th>${RATES.map((R) => `<th title="${esc(R.tip)}。小さな数字はそのほかのリストとの差">${R.label}</th>`).join("")}<th class="w" title="緑＝このリスト／点線＝そのほかのリスト全部">アポ率の比べ</th></tr>`;
+  function row(x, max) {
+    const sub = [x.who.length ? `かけている人 ${x.who.map(esc).join("・")}` : "", x.left ? `残り ${nf(x.left)}社` : "", x.leads ? `かけた会社 ${nf(x.leads)}社` : "", x.few && x.calls ? `${data.minCalls}本未満は参考` : ""].filter(Boolean).join("・");
+    return `<tr class="${x.few ? "few" : ""}"><th><span class="ms-nm" title="${esc(x.v)}">${esc(x.v)}</span>${sub ? `<small class="ms-sub">${sub}</small>` : ""}</th>
+      <td>${x.today ? `${nf(x.today)}社${x.todayLeft ? `<small class="ms-tl">（残り ${nf(x.todayLeft)}）</small>` : ""}` : "-"}</td><td>${nf(x.calls)}</td>${RATES.map((R) => rateCell(x, R)).join("")}${apoBar(x, max)}</tr>`;
+  }
+  function table(items, first, empty) {
+    const max = Math.max(0, ...items.flatMap((x) => [x.r.apo, x.other.r.apo]).filter((v) => v != null));
+    return `<div class="cs-tw"><table class="cs-tbl ms-tbl"><thead>${HEAD(first)}</thead><tbody>${items.map((x) => row(x, max)).join("") || `<tr><td colspan="9" class="e">${empty}</td></tr>`}</tbody></table></div>`;
+  }
+  // 上のカード：今かけさせている組とかけさせていない組をまとめて比べる
+  function sumCard(s, title, cls) {
+    return `<div class="ms-sum ${cls}"><h5>${title}<small>${nf(s.n)}本</small></h5>
+      <div class="ms-sn"><span>コール<b>${nf(s.calls)}</b></span>${RATES.map((R) => `<span>${R.label}<b>${pct(s.r[R.k])}</b></span>`).join("")}</div></div>`;
+  }
+  function draw(el) {
+    const d = data;
+    el.innerHTML = `<div class="la ms">
+      ${perBar()}
+      <div class="la-head"><span class="mc-note">${esc(md(d.from))}〜${esc(md(d.to))}（${nf(d.days)}日）の MOCHICALL の記録・今日の分は ${esc(md(d.today))} 時点・${esc(tm(d.at))} に数えました${d.state === "refreshing" ? "（数え直しています）" : ""}</span><button type="button" class="mt-btn ghost" data-mrel title="いまの記録と今日の分で数え直します">${RELOAD}数え直す</button></div>
+      <div class="ms-sums">${sumCard(d.onSum, "今かけさせているリスト", "on")}${sumCard(d.offSum, "今かけさせていないリスト", "off")}</div>
+      <small class="cs-sub">小さな数字は、同じ期間の「そのほかのリスト全部」と比べた差（ポイント）。緑は良い・橙は悪い（お断り率は低いほど良い）。リストは会社のいまの取り込んだリストで数えます</small>
+      <section><h4 class="cs-h">今かけさせているリスト<small class="cs-sub">だれかの今日の分に1社でも入っているリスト・今日の分の多い順</small></h4>
+        ${table(d.on, "リスト", "今日の分に入っているリストはありません")}</section>
+      <section><h4 class="cs-h">今かけさせていないリスト<small class="cs-sub">この期間にかけたが、今日の分には入っていないリスト・コールの多い順</small></h4>
+        ${table(d.off, "リスト", "この期間にかけて、いまは止めているリストはありません")}</section>
+      ${d.idle.length ? `<details class="ms-idle"><summary>この期間にかけていないリスト ${nf(d.idle.length)}本（残りのある会社の多い順）</summary>
+        <ul>${d.idle.map((x) => `<li><span title="${esc(x.v)}">${esc(x.v)}</span><b>残り ${nf(x.left)}社</b></li>`).join("")}</ul></details>` : ""}
+    </div>`;
+    el.querySelector("[data-mrel]").onclick = () => load(el, true);
+    bindPer(el);
+  }
+  // 期間を続けて切り替えたとき、前の期間の答えがあとから届いて上書きしないように、いちばん新しい頼みだけを描く
+  let seq = 0;
+  async function load(el, fresh) {
+    const my = ++seq, [f, t] = range();
+    const msg = (h) => { el.innerHTML = `<div class="la ms">${perBar()}${h}</div>`; bindPer(el); };
+    if (!data || fresh) msg('<div class="mc-note">数えています…（はじめは数十秒かかることがあります）</div>');
+    try {
+      const q = `from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
+      let j = await api(`/api/mccall/measana?${q}${fresh ? "&fresh=1" : ""}`);
+      if (j.state === "counting") j = await api(`/api/mccall/measana?${q}&wait=1`);   // まだ数えていないときは、数え終わるまで1回だけ待つ（何度も聞き直さない）
+      if (!el.isConnected || my !== seq) return;
+      if (j.state === "error" || !j.on) { msg(`<div class="mc-note">数えられませんでした：${esc(j.error || "もう一度開いてください")}</div>`); return; }
+      data = j; draw(el);
+    } catch (e) {
+      if (my !== seq) return;
+      if (e.status === 403) { el.innerHTML = '<div class="mc-note">施策分析は、メンバーの今日の分とリストごとの数字が並ぶので管理者だけが見られます。</div>'; return; }
+      msg(e.status === 400 ? `<div class="mc-note">${esc(e.message)}</div>` : `<div class="mc-note">読み込めませんでした：${esc(e.message)}。ページを読み直してください。</div>`);
+    }
+  }
+  window.mcMeasAna = { render: (el) => { if (data) draw(el); load(el, false); } };
+})();

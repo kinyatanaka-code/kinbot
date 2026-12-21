@@ -1,0 +1,151 @@
+// リスト管理の「施策分析」の試験（2026-12-21 福井さん「今かけさせている／いないリストを整理し、ほかと比べた数字の変化を見えるように」）
+//
+// 確かめること：
+//   ・リストは切り口「取り込んだリスト」と同じ式（リスト管理のリスト名 → 無ければ MOCHICALL のリスト名）
+//   ・「今かけさせている」＝今日の分（today_day＝今日・担当あり）に1社でも入っている。昨日の分・担当なしは数えない
+//   ・数えるのは取り消し以外・biz=MOCHICA・期間の中の記録。接続＝reach='person'・アポ＝apo・お断り＝reject
+//   ・差＝このリストの率 − そのほかのリスト全部の率。30本未満は few（参考）
+//   ・期間中にかけていないリストは、残りがあれば idle に出す
+//   ・重さ：記録のある会社3万社・リスト200本で、1回の集計で止めるのは 50ms まで
+// 使い方：MCCALL_TEST_PGLITE=<PGlite の場所> node --experimental-test-module-mocks dev/mcmeasana_test.mjs
+//   （PGlite が無いときは、DB を使う試験を飛ばして純関数と重さだけ確かめる）
+import { mock } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import { perf, rowsOf, SCALE } from "./mcperf.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const S = (p) => pathToFileURL(path.join(ROOT, p)).href;
+let ok = 0, ng = 0;
+const t = async (name, fn) => { try { await fn(); ok++; console.log("OK ", name); } catch (e) { ng++; console.log("NG ", name, "\n   ", e && e.stack ? e.stack.split("\n").slice(0, 4).join("\n    ") : e); } };
+
+// ---------- DB（PGlite を pg の Pool の形で包む） ----------
+const PGL = process.env.MCCALL_TEST_PGLITE || "";
+let db = null;
+if (PGL && fs.existsSync(path.join(PGL, "node_modules/@electric-sql/pglite"))) {
+  const req = createRequire(path.join(PGL, "package.json"));
+  const { PGlite } = await import(pathToFileURL(req.resolve("@electric-sql/pglite")).href);
+  db = new PGlite();
+}
+const pool = { query: (s, p) => db.query(s, p), connect: async () => ({ query: (s, p) => db.query(s, p), release() {} }) };
+//   db.js のほかの名前（google.js などが読む）は本物のまま、dbPool だけ PGlite にする
+const realDb = await import(S("server/db.js") + "?real=1");
+mock.module(S("server/db.js"), { namedExports: { ...realDb, dbPool: () => (db ? pool : null) } });
+// 切り口の表の準備（ensureCutTables）は本番の表を何十も作るので、ここでは「数える範囲」だけを差し替える。式（cutDefsAll）は本物を使う
+//   本物の mccuts.js・mclistana.js（とその先の mccall.js）は先に読んでおく（差し替えのあとに読むと、ほかの名前が足りずに読めない）
+const real = await import(S("server/mccuts.js"));
+await import(S("server/mclistana.js"));
+let scopeIds = [];
+mock.module(S("server/mccuts.js"), { namedExports: { cutDefsAll: real.cutDefsAll, cutsSlot: { wait: async () => {}, done: () => {} }, cutsScope: async () => scopeIds } });
+const M = await import(S("server/mcmeasana.js"));
+const { jstDay } = await import(S("server/mcnormalize.js"));
+
+// ---------- 純関数 ----------
+await t("measSummarize：差はそのほかのリスト全部と比べる・今日の分で on/off/idle に分ける・30本未満は few", async () => {
+  const rows = [
+    ...rowsOf(40, (i) => ({ lead: i + 1, calls: 1, conn: i < 20 ? 1 : 0, apo: i < 4 ? 1 : 0, rej: i >= 4 && i < 10 ? 1 : 0 })),   // A：40本・接続20・アポ4・断り6
+    ...rowsOf(60, (i) => ({ lead: 100 + i, calls: 1, conn: i < 12 ? 1 : 0, apo: i < 1 ? 1 : 0, rej: 0 })),                        // B：60本・接続12・アポ1
+    ...rowsOf(5, (i) => ({ lead: 200 + i, calls: 2, conn: 1, apo: 0, rej: 0 })),                                                    // C：10本（few）
+  ];
+  const listOf = new Map(rows.map((r) => [r.lead, r.lead < 100 ? "A" : r.lead < 200 ? "B" : "C"]));
+  const stats = new Map([["A", { today: 30, todayLeft: 12, left: 80, who: ["x@t"] }], ["B", { today: 0, left: 5 }], ["D", { today: 0, left: 9 }]]);
+  const v = await M.measSummarize({ rows, listOf, stats, names: new Map([["x@t", "エックス"]]) });
+  assert.deepEqual(v.on.map((x) => x.v), ["A"]);
+  assert.deepEqual(v.off.map((x) => x.v), ["B", "C"]);   // コールの多い順
+  assert.deepEqual(v.idle.map((x) => x.v), ["D"]);
+  const A = v.on[0];
+  assert.equal(A.calls, 40); assert.equal(A.today, 30); assert.equal(A.todayLeft, 12); assert.deepEqual(A.who, ["エックス"]);
+  assert.equal(A.r.conn, 0.5); assert.equal(A.r.apo, 0.1); assert.equal(A.r.ca, 0.2); assert.equal(A.r.rej, 0.3);
+  // そのほか＝B＋C：70本・接続17・アポ1
+  assert.equal(A.other.calls, 70);
+  assert.ok(Math.abs(A.d.conn - (0.5 - 17 / 70)) < 1e-9);
+  assert.ok(Math.abs(A.d.apo - (0.1 - 1 / 70)) < 1e-9);
+  assert.equal(A.few, false); assert.equal(v.off[1].few, true);
+  assert.equal(v.tot.calls, 110); assert.equal(v.onSum.n, 1); assert.equal(v.offSum.calls, 70);
+});
+await t("measSummarize：記録が無いときも壊れない（率は null）", async () => {
+  const v = await M.measSummarize({ rows: [], listOf: new Map(), stats: new Map([["A", { today: 3, left: 3 }]]) });
+  assert.equal(v.on.length, 1); assert.equal(v.on[0].r.apo, null); assert.equal(v.on[0].d.apo, null);
+});
+
+// ---------- 重さ ----------
+await t(`重さ：記録のある会社 ${SCALE.leads.toLocaleString()}社・リスト200本`, async () => {
+  const rows = rowsOf(SCALE.leads, (i) => ({ lead: i, calls: 1 + (i % 4), conn: i % 3 === 0 ? 1 : 0, apo: i % 50 === 0 ? 1 : 0, rej: i % 7 === 0 ? 1 : 0 }));
+  const listOf = new Map(rows.map((r) => [r.lead, `リスト${r.lead % 200}`]));
+  const stats = new Map(rowsOf(260, (i) => [`リスト${i}`, { today: i % 3 ? 0 : 20, todayLeft: 5, left: 100, who: ["a@t", "b@t"] }]));
+  await perf("measSummarize", () => M.measSummarize({ rows, listOf, stats }), { ms: 1000, block: 50 });
+});
+
+// ---------- DB を通す ----------
+if (!db) console.log("-- MCCALL_TEST_PGLITE が無いので、DB を使う試験は飛ばします");
+else {
+  await db.exec(`
+    CREATE TABLE mc_call_lists (id SERIAL PRIMARY KEY, name TEXT, biz TEXT DEFAULT 'MOCHICA', closed BOOLEAN DEFAULT false, product TEXT);
+    CREATE TABLE mochica_bales_lists (list_key TEXT PRIMARY KEY, name TEXT);
+    CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT, src_key TEXT, done BOOLEAN DEFAULT false, dup_of INT, today_day TEXT, assigned_to TEXT, last_at TIMESTAMPTZ);
+    CREATE TABLE mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, biz TEXT DEFAULT 'MOCHICA', caller TEXT, reach TEXT, outcome TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now());
+    INSERT INTO mc_call_lists (id, name) VALUES (1, '保管・マイナビ'), (2, 'MOCHICALL 直入れ');
+    INSERT INTO mochica_bales_lists VALUES ('mn1222', 'マイナビ 12/22東京'), ('kiji', 'KIJI 12/1');
+  `);
+  scopeIds = [1, 2];
+  const today = jstDay(), yest = jstDay(Date.now() - 864e5);
+  // 1〜3：マイナビ（今日の分2社・1社は今日かけ済み）、4〜5：KIJI（昨日の分だけ＝今は止めている）、6：直入れ（期間中かけていない・残り）、7：担当なしで today_day だけある
+  await db.query(`INSERT INTO mc_call_leads (id, list_id, src, src_key, today_day, assigned_to, last_at, done) VALUES
+    (1, 1, 'bales', 'mn1222|r1', $1, 'a@t', now(), false), (2, 1, 'bales', 'mn1222|r2', $1, 'b@t', NULL, false), (3, 1, 'bales', 'mn1222|r3', NULL, NULL, NULL, true),
+    (4, 1, 'bales', 'kiji|r1', $2, 'a@t', NULL, false), (5, 1, 'bales', 'kiji|r2', NULL, NULL, NULL, false),
+    (6, 2, 'csv', 'x1', NULL, NULL, NULL, false), (7, 2, 'csv', 'x2', $1, NULL, NULL, false)`, [today, yest]);
+  await db.query(`INSERT INTO mc_call_logs (lead_id, caller, reach, outcome, undone, biz, created_at) VALUES
+    (1, 'a@t', 'person', 'apo', false, 'MOCHICA', now()), (1, 'a@t', 'gate', 'no_answer', false, 'MOCHICA', now() - interval '2 days'),
+    (3, 'a@t', 'person', 'reject', false, 'MOCHICA', now() - interval '3 days'),
+    (4, 'a@t', 'person', 'reject', false, 'MOCHICA', now() - interval '1 day'), (5, 'a@t', 'gate', 'no_answer', false, 'MOCHICA', now() - interval '1 day'),
+    (5, 'a@t', 'person', 'apo', true, 'MOCHICA', now()),
+    (5, 'a@t', 'person', 'apo', false, 'CC', now()),
+    (4, 'a@t', 'person', 'apo', false, 'MOCHICA', now() - interval '200 days')`);
+  const rg = M.measRange("", "");
+  let res = null;
+  const app = { get: (p, h) => { app.h = h; } };
+  M.registerMcMeasAna(app, { adminOnly: (f) => f, nameMap: async () => new Map([["a@t", "エー"], ["b@t", "ビー"]]) });
+  const call = async (q) => { res = null; await app.h({ query: q }, { json: (j) => { res = j; }, status() { return this; } }); return res; };
+  await t("DB：リストごとに分け、今日の分で on/off、取り消し・ほかの事業・期間外の記録は数えない", async () => {
+    const j = await call({ wait: "1" });
+    assert.equal(j.state, "ready", JSON.stringify(j).slice(0, 300));
+    assert.equal(j.from, rg.from);
+    const on = new Map(j.on.map((x) => [x.v, x])), off = new Map(j.off.map((x) => [x.v, x]));
+    const mn = on.get("マイナビ 12/22東京");
+    assert.ok(mn, "マイナビは今日の分があるので on");
+    assert.equal(mn.calls, 3); assert.equal(mn.conn, 2); assert.equal(mn.apo, 1); assert.equal(mn.rej, 1);
+    assert.equal(mn.today, 2); assert.equal(mn.todayLeft, 1, "今日かけ済みの1社を除く"); assert.equal(mn.left, 2, "終わった会社は残りに入れない");
+    assert.deepEqual([...mn.who].sort(), ["エー", "ビー"]);
+    const kj = off.get("KIJI 12/1");
+    assert.ok(kj, "KIJI は昨日の分だけなので off");
+    assert.equal(kj.calls, 2, "取り消し・CC・期間外を除く"); assert.equal(kj.apo, 0); assert.equal(kj.rej, 1);
+    // KIJI の差：自分 接続1/2、そのほか（マイナビ）接続 2/3
+    assert.ok(Math.abs(kj.d.conn - (0.5 - 2 / 3)) < 1e-9);
+    assert.ok(!on.has("MOCHICALL 直入れ"), "担当なしの today_day は今日の分に数えない");
+    assert.deepEqual(j.idle.map((x) => [x.v, x.left]), [["MOCHICALL 直入れ", 2]]);
+  });
+  await t("DB：期間の日付がおかしいときは 400 と理由", async () => {
+    let code = 0; res = null;
+    await app.h({ query: { from: "2026-13-01", to: "2026-12-01" } }, { json: (j) => { res = j; }, status(c) { code = c; return this; } });
+    assert.equal(code, 400); assert.ok(/日付/.test(res.error));
+  });
+}
+
+// ---------- 画面のつなぎ ----------
+await t("画面：コール分析の右に施策分析のタブ・mcMeasAna を呼ぶ・HTML で読み込む・API を登録", () => {
+  const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");
+  assert.ok(/コール分析<\/button><button type="button" role="tab" data-tab="meas"[^>]*>施策分析<\/button>/.test(b));
+  assert.ok(b.includes(`homeTab === "meas" ? '<div data-meas>`));
+  assert.ok(b.includes("window.mcMeasAna.render(el)"));
+  assert.ok(b.includes(`t === "meas" ? t`), "選んだタブを覚える");
+  const h = fs.readFileSync(path.join(ROOT, "public/mochica.html"), "utf8");
+  assert.ok(/<script src="\/mcmeasana\.js\?v=/.test(h));
+  const m = fs.readFileSync(path.join(ROOT, "server/mccall.js"), "utf8");
+  assert.ok(m.includes("registerMcMeasAna(app, { adminOnly, nameMap })"));
+});
+console.log(`\n${ok} OK / ${ng} NG`);
+process.exit(ng ? 1 : 0);

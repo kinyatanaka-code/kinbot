@@ -85,6 +85,7 @@ import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ�
 import { registerMcCuts } from "./mccuts.js";
 import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
 import { registerMcCallStats } from "./mccallstats.js";   // リスト管理の「リスト分析」タブの下の「コール分析」（月で選ぶ・組織／週／個人／個人×週のコール・接続・アポ。2026-12-18 餌取さん）
+import { registerMcMeasAna } from "./mcmeasana.js";   // リスト管理の「施策分析」（取り込んだリストを今かけさせている／いないに分け、そのほかのリストと比べる。2026-12-21）
 import { registerMcCallQual } from "./mccallqual.js";   // コール分析の「定性面」（Zoom Phone の文字起こしを MOCHICA の Gemini で読み、アポにならない行動を文章に。2026-12-18 餌取さん）
 import { registerMcTodayAna } from "./mctodayana.js";
 import { registerMcSkipAna } from "./mcskipana.js";
@@ -2055,6 +2056,7 @@ export function registerMcCall(app, deps) {
   registerMcListAna(app, { adminOnly, nameMap });
   //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM&to=YYYY-MM
   registerMcCallStats(app, { adminOnly, nameMap });
+  registerMcMeasAna(app, { adminOnly, nameMap });
   //   コール分析の定性面（2026-12-18 餌取さん。管理者だけ。GET は読むだけ・POST /api/mccall/callqual/run を押したときだけ AI）
   registerMcCallQual(app, { adminOnly, nameMap, me });
   //   飛ばした会社の切り口ごとの傾向（2026-12-10 福井さん。管理者だけ・読むだけ）。GET /api/mccall/skip-ana
