@@ -716,7 +716,9 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const hideJson = enc([...new Set(hideNow.map(String))].slice(0, 300));
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)>=0)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
+    //   onerror の中に「<」「>」を書かない（WordPress の表示の整形が、そこでタグが終わったと読み、後ろの引用符を飾り文字に変えて壊すため。2026-12-21 足羽で一度止まった）
+    if (/[<>]/.test(js)) throw new Error("仕掛けの中に < > が入っています");
     const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
