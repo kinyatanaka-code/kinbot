@@ -13896,7 +13896,7 @@ export const BALES_HID = `(${BALES_MCU} OR ng IS TRUE OR ${BALES_OUT})`;
 const stgVis = (stg) => (stg === "archive" ? `(${BALES_HID} OR ${BALES_STG.archive.replace(/data->>/g, "r.data->>")})` : `NOT ${BALES_HID}${Object.hasOwn(BALES_STG, stg) ? ` AND ${BALES_STG[stg].replace(/data->>/g, "r.data->>")}` : ""}`);
 export const BALES_SRC_COLS = [0, 1, 2, 3, 4].map((i) => `data->>'leadSources.${i}.name'`).join(",");
 export function balesCr(v) { const t = String(v || ""); for (const [k, re] of BALES_CR) if (new RegExp(re).test(t)) return k; return "-"; }
-export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "" } = {}) {
+export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "", mco = "" } = {}) {
   if (!pool) return { total: 0, rows: [] }; await ensureMcBales(); await mcBalesFactsCheck();
   // 絞り込み・件数・並べ替えは集計用の細い写しで行い、表に出す中身（1ページ分）だけ元の表から読む（2026-12-01 福井さん「根本から軽く」）。
   //   全部の項目の中身から探す検索（q）と、写しに無い項目での絞り込みは、今までどおり元の表で行う。
@@ -13984,6 +13984,15 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     return "";
   };
   const crW = many(cr).map(crCond).filter(Boolean); if (crW.length) w.push(`(${crW.join(" OR ")})`);
+  // MOCHICALL の最後の架電結果で絞る（2026-12-18 福井さん「リストを見せる人の表に絞り込みを」）。mco＝結果の key を「|」でつなぐ。「-」は MOCHICALL でまだかけていない会社。
+  //   SF から取り込んだリストの行は BALES の架電結果（callResult）が空なので、MOCHICALL の記録で絞る。行とリードは src_key（リストの鍵|行の鍵）か SF のリード ID（行の鍵）で結ぶ。
+  //   相手の表を行ごとに探さない形（相関の無い IN）にして、1回読むだけにする（sf_lead_id には索引が無いため）。渡さなければ今までどおり
+  const mcos = many(mco); if (mcos.length) { const link = (cond) => `(${T}.row_key IN (SELECT c.sf_lead_id FROM mc_call_leads c WHERE c.sf_lead_id IS NOT NULL AND ${cond})
+      OR (${T}.list_key || '|' || ${T}.row_key) IN (SELECT c.src_key FROM mc_call_leads c WHERE ${cond}))`;
+    const mw = []; const ks = mcos.filter((x) => x !== "-");
+    if (ks.length) { p.push(ks); mw.push(link(`c.last_outcome = ANY($${p.length}::text[])`)); }
+    if (mcos.includes("-")) mw.push(`NOT ${link("c.last_at IS NOT NULL")}`);
+    w.push(`(${mw.join(" OR ")})`); }
   //   件数と、そのページの行は別々に読めるので、同時に流す（2026-12-01）
   const totalP = factsQ(fx, `SELECT count(*) FROM ${T} WHERE ${w.join(" AND ")}`, [...p]); totalP.catch(() => {});
   p.push(Math.min(Math.max(Number(limit) || 100, 1), 5000)); p.push(Math.max(Number(offset) || 0, 0));
