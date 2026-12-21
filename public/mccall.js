@@ -2791,7 +2791,11 @@
       // アプローチ禁止で止まったときは、その場で確認を頼めるようにする（開いたときは禁止に当たっていなかった会社でも、記録の時に当たることがある）。
       //   社員か管理者が許可すると例外に入り、もう一度「記録」を押せば通る（2026-12-15 福井さん）
       const banAct = e.data && e.data.ban && S.d ? { label: S.admin ? "禁止ではないと確認して許可する" : "禁止ではないと確認を頼む", fn: async () => { banOkRequestDialog(); } } : null;
-      setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}${banAct ? "。禁止ではないときは、確認を頼んで許可されたら、もう一度記録してください" : ""}`, ...(banAct ? { act: banAct } : {}) }]);
+      // 記録できない会社（アーカイブ・禁止など）にかけてしまったときに、先へ進めなくならないようにする（2026-12-21 福井さん「松尾建築のようなアーカイブ企業」）。
+      //   発信したあとは「飛ばす」ボタンを出さない作りなので、記録に失敗したときだけ、知らせの帯と S キーから飛ばせるようにする
+      const skipAct = S.d ? { label: "飛ばして次へ（S）", fn: skip } : null; S.recFail = S.d ? S.d.lead.id : null;
+      const acts = banAct ? { act: banAct, ...(skipAct ? { act2: skipAct } : {}) } : skipAct ? { act: skipAct } : {};
+      setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}${banAct ? "。禁止ではないときは、確認を頼んで許可されたら、もう一度記録してください" : ""}${skipAct ? "。記録できない会社は「飛ばして次へ」で次の会社へ進めます" : ""}`, ...acts }]);
     }
   }
   async function skip() {
@@ -3181,8 +3185,10 @@
     el.hidden = !n || S.tab !== "call";
     if (!n) { el.className = "mcc-notice"; el.innerHTML = ""; return; }
     el.className = `mcc-notice ${n.kind}`;
-    el.innerHTML = `${n.go ? `<span class="tx go" role="button" tabindex="0" title="押すと直す画面を開きます：${esc(n.text)}">${esc(n.text)}</span>` : `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>`}${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
+    el.innerHTML = `${n.go ? `<span class="tx go" role="button" tabindex="0" title="押すと直す画面を開きます：${esc(n.text)}">${esc(n.text)}</span>` : `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>`}${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${n.act2 ? `<button data-na2>${esc(n.act2.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
     const a = el.querySelector("[data-na]"); if (a) a.addEventListener("click", () => n.act.fn().catch((e) => toast(e.message)));
+    //   2つ目のボタン（禁止の確認を頼む＋飛ばして次へ のように、選べる道が2つあるとき）
+    const a2 = el.querySelector("[data-na2]"); if (a2) a2.addEventListener("click", () => n.act2.fn().catch((e) => toast(e.message)));
     const nn = el.querySelector("[data-nn]"); if (nn) nn.addEventListener("click", () => { S.ni = (S.ni + 1) % S.notices.length; showNotice(); });
     const g = el.querySelector(".tx.go"); if (g) { const run = () => Promise.resolve(n.go()).catch((e) => toast(e.message)); g.addEventListener("click", run); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } }); }
   }
@@ -3296,7 +3302,7 @@
     const k = e.key.toLowerCase();
     if (k === "c") { const a = $("mccDial"); if (a) { e.preventDefault(); a.click(); } }
     else if (k === "t" && $("mccConnect")) { e.preventDefault(); connect(true); }
-    else if (k === "s" && $("mccSkip")) { e.preventDefault(); skip(); }
+    else if (k === "s" && ($("mccSkip") || (S.recFail && S.d && S.recFail === S.d.lead.id))) { e.preventDefault(); skip(); }   // 記録に失敗した会社は発信後でも S で飛ばせる（2026-12-21）
     else if (k === "z" && S.toastUndo) { e.preventDefault(); const id = S.toastUndo; if (S.toast) S.toast.remove(); S.toast = null; S.toastUndo = null; undo(id); }
     else if (e.key === "?") { e.preventDefault(); help(); }
   }
