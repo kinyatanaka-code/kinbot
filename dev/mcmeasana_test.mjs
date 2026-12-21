@@ -72,6 +72,19 @@ await t("measSummarize：記録が無いときも壊れない（率は null）",
   assert.equal(v.on.length, 1); assert.equal(v.on[0].r.apo, null); assert.equal(v.on[0].d.apo, null);
 });
 
+await t("measGroups：そのほか＝全体からこのグループを引く・今日の分で分ける・消したグループは名前を補う", async () => {
+  const tot = { calls: 100, conn: 20, apo: 2, rej: 5, leads: 80 };
+  const v = M.measGroups({ tot, agg: [{ g: 1, calls: 40, conn: 10, apo: 2, rej: 1, leads: 30 }, { g: 2, calls: 10, conn: 1, apo: 0, rej: 1, leads: 9 }],
+    stats: new Map([["1", { n: 50, today: 5, left: 20 }], ["2", { n: 12, today: 0, left: 3 }], ["3", { n: 4, today: 0, left: 4 }]]), gnames: new Map([["1", "高アポ率A"]]) });
+  assert.deepEqual(v.on.map((x) => [x.id, x.v]), [[1, "高アポ率A"]]);
+  assert.deepEqual(v.off.map((x) => x.v), ["グループ 2（消したグループ）"]);
+  assert.deepEqual(v.idle.map((x) => x.id), [3]);
+  const g = v.on[0];
+  assert.equal(g.n, 50); assert.equal(g.other.calls, 60);
+  assert.ok(Math.abs(g.d.apo - (2 / 40 - 0 / 60)) < 1e-9); assert.ok(Math.abs(g.d.conn - (10 / 40 - 10 / 60)) < 1e-9);
+  assert.equal(v.off[0].few, true);
+});
+
 // ---------- 重さ ----------
 await t(`重さ：記録のある会社 ${SCALE.leads.toLocaleString()}社・リスト200本`, async () => {
   const rows = rowsOf(SCALE.leads, (i) => ({ lead: i, calls: 1 + (i % 4), conn: i % 3 === 0 ? 1 : 0, apo: i % 50 === 0 ? 1 : 0, rej: i % 7 === 0 ? 1 : 0 }));
@@ -88,6 +101,19 @@ else {
     CREATE TABLE mochica_bales_lists (list_key TEXT PRIMARY KEY, name TEXT);
     CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT, src_key TEXT, done BOOLEAN DEFAULT false, dup_of INT, today_day TEXT, assigned_to TEXT, last_at TIMESTAMPTZ);
     CREATE TABLE mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, biz TEXT DEFAULT 'MOCHICA', caller TEXT, reach TEXT, outcome TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now());
+    CREATE TABLE mc_flow_batches (id SERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, undone_at TIMESTAMPTZ);
+    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ);
+    CREATE TABLE mc_grp_push_rows (push_id INT, list_key TEXT, row_key TEXT);
+    CREATE TABLE mc_cut_saved (id SERIAL PRIMARY KEY, name TEXT);
+    INSERT INTO mc_cut_saved (id, name) VALUES (5, 'マイナビ全件'), (6, 'KIJI 押し'), (8, '取り消した割り振り'), (9, '止めた push');
+    -- 5：10日前に1・2を配った／6：1.5日前に push で4／7：いま5を配った（5の架電は1日前なので数えない・消したグループ）／8：取り消し／9：止めた push
+    INSERT INTO mc_flow_batches (at, src, items, undone_at) VALUES
+      (now() - interval '10 days', '{"group":"5"}', '[{"l":"mn1222","k":"r1"},{"l":"mn1222","k":"r2"}]', NULL),
+      (now(), '{"group":"7"}', '[{"l":"kiji","k":"r2"}]', NULL),
+      (now() - interval '10 days', '{"group":"8"}', '[{"l":"mn1222","k":"r3"}]', now()),
+      (now() - interval '10 days', '{"label":"グループなし"}', '[{"l":"mn1222","k":"r3"}]', NULL);
+    INSERT INTO mc_grp_push (id, group_id, at, stop_at) VALUES (1, 6, now() - interval '36 hours', NULL), (2, 9, now() - interval '10 days', now());
+    INSERT INTO mc_grp_push_rows VALUES (1, 'kiji', 'r1'), (2, 'mn1222', 'r3');
     INSERT INTO mc_call_lists (id, name) VALUES (1, '保管・マイナビ'), (2, 'MOCHICALL 直入れ');
     INSERT INTO mochica_bales_lists VALUES ('mn1222', 'マイナビ 12/22東京'), ('kiji', 'KIJI 12/1');
   `);
@@ -128,6 +154,20 @@ else {
     assert.ok(!on.has("MOCHICALL 直入れ"), "担当なしの today_day は今日の分に数えない");
     assert.deepEqual(j.idle.map((x) => [x.v, x.left]), [["MOCHICALL 直入れ", 2]]);
   });
+  await t("DB：グループは配った記録の会社・配った日以降の架電だけ・取り消し／止めた分は除く", async () => {
+    const j = await call({});
+    const G = j.groups, all = [...G.on, ...G.off, ...G.idle], by = new Map(all.map((x) => [x.id, x]));
+    assert.deepEqual([...by.keys()].sort(), [5, 6, 7], "8（取り消し）・9（止めた push）・グループなしの割り振りは出さない");
+    const g5 = by.get(5);
+    assert.ok(G.on.includes(g5), "今日の分があるので on");
+    assert.equal(g5.v, "マイナビ全件"); assert.equal(g5.n, 2); assert.equal(g5.today, 2);
+    assert.equal(g5.calls, 2); assert.equal(g5.conn, 1); assert.equal(g5.apo, 1); assert.equal(g5.leads, 1);
+    assert.equal(g5.other.calls, 3); assert.ok(Math.abs(g5.d.apo - 0.5) < 1e-9, "そのほか（全体5本−2本）のアポは0");
+    const g6 = by.get(6);
+    assert.ok(G.off.includes(g6)); assert.equal(g6.calls, 1); assert.equal(g6.rej, 1);
+    const g7 = by.get(7);
+    assert.ok(G.idle.includes(g7), "配る前の架電は数えないので、かけていない組"); assert.equal(g7.calls, 0); assert.equal(g7.v, "グループ 7（消したグループ）");
+  });
   await t("DB：期間の日付がおかしいときは 400 と理由", async () => {
     let code = 0; res = null;
     await app.h({ query: { from: "2026-13-01", to: "2026-12-01" } }, { json: (j) => { res = j; }, status(c) { code = c; return this; } });
@@ -136,6 +176,10 @@ else {
 }
 
 // ---------- 画面のつなぎ ----------
+await t("画面：リスト／グループの切り替え", () => {
+  const js = fs.readFileSync(path.join(ROOT, "public/mcmeasana.js"), "utf8");
+  assert.ok(js.includes('data-munit="grp"') && js.includes("d0.groups"));
+});
 await t("画面：コール分析の右に施策分析のタブ・mcMeasAna を呼ぶ・HTML で読み込む・API を登録", () => {
   const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");
   assert.ok(/コール分析<\/button><button type="button" role="tab" data-tab="meas"[^>]*>施策分析<\/button>/.test(b));

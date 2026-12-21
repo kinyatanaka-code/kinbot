@@ -21,6 +21,12 @@
     { k: "lm", label: "先月", r: (t) => [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))] },
   ];
   let per = { k: "d30" }, data = null;
+  // 単位（2026-12-21 福井さん「グループ単位でも比べられるように」）：list＝取り込んだリスト／grp＝グループ（そのグループから配った会社）
+  let unit = "list";
+  try { if (localStorage.getItem("kb_meas_unit") === "grp") unit = "grp"; } catch {}
+  const U = () => (unit === "grp"
+    ? { nm: "グループ", tx: "そのグループから配った会社（割り振り・push。取り消し・止めた分は除く）の、配った日以降の架電で数えます。そのほか＝このグループ以外の架電全部（1社が2つのグループに入ることがあります）" }
+    : { nm: "リスト", tx: "リストは会社のいまの取り込んだリストで数えます。そのほか＝ほかのリスト全部" });
   try { const s = JSON.parse(localStorage.getItem("kb_meas_per") || "null"); if (s && (PRESETS.some((p) => p.k === s.k) || (s.k === "custom" && s.from && s.to))) per = s; } catch {}
   const range = () => { if (per.k === "custom") return [per.from, per.to]; return (PRESETS.find((p) => p.k === per.k) || PRESETS[1]).r(new Date()); };
   const setPer = (p, el) => { per = p; try { localStorage.setItem("kb_meas_per", JSON.stringify(per)); } catch {} data = null; load(el, false); };
@@ -62,7 +68,7 @@
   }
   const HEAD = (first) => `<tr><th>${first}</th><th title="今日の分に入っている会社（まだ今日かけていない会社）">今日の分</th><th>コール</th>${RATES.map((R) => `<th title="${esc(R.tip)}。小さな数字はそのほかのリストとの差">${R.label}</th>`).join("")}<th class="w" title="緑＝このリスト／点線＝そのほかのリスト全部">アポ率の比べ</th></tr>`;
   function row(x, max) {
-    const sub = [x.who.length ? `かけている人 ${x.who.map(esc).join("・")}` : "", x.left ? `残り ${nf(x.left)}社` : "", x.leads ? `かけた会社 ${nf(x.leads)}社` : "", x.few && x.calls ? `${data.minCalls}本未満は参考` : ""].filter(Boolean).join("・");
+    const sub = [x.n ? `配った会社 ${nf(x.n)}社` : "", x.who.length ? `かけている人 ${x.who.map(esc).join("・")}` : "", x.left ? `残り ${nf(x.left)}社` : "", x.leads ? `かけた会社 ${nf(x.leads)}社` : "", x.few && x.calls ? `${data.minCalls}本未満は参考` : ""].filter(Boolean).join("・");
     return `<tr class="${x.few ? "few" : ""}"><th><span class="ms-nm" title="${esc(x.v)}">${esc(x.v)}</span>${sub ? `<small class="ms-sub">${sub}</small>` : ""}</th>
       <td>${x.today ? `${nf(x.today)}社${x.todayLeft ? `<small class="ms-tl">（残り ${nf(x.todayLeft)}）</small>` : ""}` : "-"}</td><td>${nf(x.calls)}</td>${RATES.map((R) => rateCell(x, R)).join("")}${apoBar(x, max)}</tr>`;
   }
@@ -72,24 +78,26 @@
   }
   // 上のカード：今かけさせている組とかけさせていない組をまとめて比べる
   function sumCard(s, title, cls) {
-    return `<div class="ms-sum ${cls}"><h5>${title}<small>${nf(s.n)}本</small></h5>
+    return `<div class="ms-sum ${cls}"><h5>${title}<small>${nf(s.n)}${unit === "grp" ? "個" : "本"}</small></h5>
       <div class="ms-sn"><span>コール<b>${nf(s.calls)}</b></span>${RATES.map((R) => `<span>${R.label}<b>${pct(s.r[R.k])}</b></span>`).join("")}</div></div>`;
   }
   function draw(el) {
-    const d = data;
+    const d0 = data, u = U(), d = unit === "grp" ? { ...d0, ...(d0.groups || { on: [], off: [], idle: [], onSum: { n: 0, r: {} }, offSum: { n: 0, r: {} } }) } : d0;
     el.innerHTML = `<div class="la ms">
       ${perBar()}
       <div class="la-head"><span class="mc-note">${esc(md(d.from))}〜${esc(md(d.to))}（${nf(d.days)}日）の MOCHICALL の記録・今日の分は ${esc(md(d.today))} 時点・${esc(tm(d.at))} に数えました${d.state === "refreshing" ? "（数え直しています）" : ""}</span><button type="button" class="mt-btn ghost" data-mrel title="いまの記録と今日の分で数え直します">${RELOAD}数え直す</button></div>
-      <div class="ms-sums">${sumCard(d.onSum, "今かけさせているリスト", "on")}${sumCard(d.offSum, "今かけさせていないリスト", "off")}</div>
-      <small class="cs-sub">小さな数字は、同じ期間の「そのほかのリスト全部」と比べた差（ポイント）。緑は良い・橙は悪い（お断り率は低いほど良い）。リストは会社のいまの取り込んだリストで数えます</small>
-      <section><h4 class="cs-h">今かけさせているリスト<small class="cs-sub">だれかの今日の分に1社でも入っているリスト・今日の分の多い順</small></h4>
-        ${table(d.on, "リスト", "今日の分に入っているリストはありません")}</section>
-      <section><h4 class="cs-h">今かけさせていないリスト<small class="cs-sub">この期間にかけたが、今日の分には入っていないリスト・コールの多い順</small></h4>
-        ${table(d.off, "リスト", "この期間にかけて、いまは止めているリストはありません")}</section>
-      ${d.idle.length ? `<details class="ms-idle"><summary>この期間にかけていないリスト ${nf(d.idle.length)}本（残りのある会社の多い順）</summary>
+      <div class="la-chips ms-unit" role="tablist" aria-label="単位"><button type="button" role="tab" data-munit="list" class="${unit === "list" ? "on" : ""}">リストで見る</button><button type="button" role="tab" data-munit="grp" class="${unit === "grp" ? "on" : ""}">グループで見る</button></div>
+      <div class="ms-sums">${sumCard(d.onSum, `今かけさせている${u.nm}`, "on")}${sumCard(d.offSum, `今かけさせていない${u.nm}`, "off")}</div>
+      <small class="cs-sub">小さな数字は、同じ期間の「そのほか」と比べた差（ポイント）。緑は良い・橙は悪い（お断り率は低いほど良い）。${u.tx}</small>
+      <section><h4 class="cs-h">今かけさせている${u.nm}<small class="cs-sub">だれかの今日の分に1社でも入っている${u.nm}・今日の分の多い順</small></h4>
+        ${table(d.on, u.nm, `今日の分に入っている${u.nm}はありません`)}</section>
+      <section><h4 class="cs-h">今かけさせていない${u.nm}<small class="cs-sub">この期間にかけたが、今日の分には入っていない${u.nm}・コールの多い順</small></h4>
+        ${table(d.off, u.nm, `この期間にかけて、いまは止めている${u.nm}はありません`)}</section>
+      ${d.idle.length ? `<details class="ms-idle"><summary>この期間にかけていない${u.nm} ${nf(d.idle.length)}${unit === "grp" ? "個" : "本"}（残りのある会社の多い順）</summary>
         <ul>${d.idle.map((x) => `<li><span title="${esc(x.v)}">${esc(x.v)}</span><b>残り ${nf(x.left)}社</b></li>`).join("")}</ul></details>` : ""}
     </div>`;
     el.querySelector("[data-mrel]").onclick = () => load(el, true);
+    el.querySelectorAll("[data-munit]").forEach((b) => b.addEventListener("click", () => { unit = b.dataset.munit; try { localStorage.setItem("kb_meas_unit", unit); } catch {} draw(el); }));
     bindPer(el);
   }
   // 期間を続けて切り替えたとき、前の期間の答えがあとから届いて上書きしないように、いちばん新しい頼みだけを描く
