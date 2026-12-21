@@ -708,7 +708,9 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     if (!cur && onlyIfExists) return { skipped: true };
     const names = {}; for (const p of scenes) { const t = String(p.title?.raw || "").trim(); if (t) names[p.acf["scene-id"] || p.slug] = t.slice(0, 100); }
     const json = JSON.stringify(names).replace(/[&<>']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;" })[c]);
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];}catch(e){}";
+    //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
+    //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var t=m[e.getAttribute('data-link')];if(t&&e.textContent!==t)e.textContent=t})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
     const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
