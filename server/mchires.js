@@ -185,9 +185,17 @@ export function mediaPages(url) {
 }
 // 読まない媒体：マイナビ（別の列が robots の 120秒を守って読む）・ログインが要るもの・企業ページに人数が載っていないもの
 //   （2026-12-15 の試し：リクナビ 11社・キャリアチケット 2社で 0社。いまの企業ページ・求人ページに採用予定人数の欄が無い）
-const MEDIA_SKIP = /(job\.mynavi\.jp|tenshoku\.mynavi\.jp|offerbox\.jp|wantedly\.com|openwork\.jp|indeed\.com|job\.rikunabi\.com|careerticket\.jp)/;
-// 先に読む媒体（試しで人数が読めたもの）：ワンキャリア 5/5・地域の就職サイト（ジョブカフェ）2/2・あさがくナビ 1/2・インターンシップガイド 1/2
-const MEDIA_GOOD = /(onecareer\.jp|jobcafe|gakujo\.ne\.jp|internshipguide\.jp|jobpark|shushoku)/;
+//   2026-12-18 本番の記録（採用人数が空の会社で読んだ媒体）：ジョブドラフト 1/22・TECH OFFER 0/15・LabBase 0/14・CheerCareer 0/8 は
+//   スカウト型で企業ページに人数が無い。読むと1社の上限（MAX_PAGES）を使い、公式サイトの採用ページを読む枠が減るので読まない
+const MEDIA_SKIP = /(job\.mynavi\.jp|tenshoku\.mynavi\.jp|offerbox\.jp|wantedly\.com|openwork\.jp|indeed\.com|job\.rikunabi\.com|careerticket\.jp|job-draft\.com|techoffer\.jp|labbase\.jp|cheercareer\.jp)/;
+// こちらから読みに行かない媒体：ワンキャリアはサイトポリシー（2026-07-15 更新）の禁止事項(14)で「明示の許可なくクローリング・
+//   スクレイピング・ボットで情報を取得・蓄積すること」を断っている（2026-12-21 確かめた。robots では断っていない）。
+//   規約を守るため、検索なしの道からは開かない。掲載調べの控え（mc_hires_page）にすでにある分だけ使う（通信しない）
+const MEDIA_NOFETCH = /(^|[/.])onecareer\.jp/;
+// 先に読む媒体（試しで人数が読めたもの）：地域の就職サイト（ジョブカフェ）2/2・あさがくナビ 1/2・インターンシップガイド 1/2
+//   2026-12-18 本番の記録で足した：paiza 7/8・りゅうナビ 3/3・ふくい就職ナビ 2/2・ジョブカフェしまね 3/3（jobcafe に入る）。
+//   どれも robots で企業ページを断っておらず、規約に自動取得の禁止が無い（2026-12-21 確かめた）
+const MEDIA_GOOD = /(jobcafe|gakujo\.ne\.jp|internshipguide\.jp|jobpark|shushoku|paiza\.jp|ryunavi\.com|291jobs\.pref\.fukui)/;
 
 // 1社ぶん：新卒媒体のページ → 公式サイトの採用ページ の順に読み、最初に数が分かったところで止める。
 //   t = { company, site, media: [url...] }。返り値 { hires: {n,year,kind,src,url,text}|null, few: {...}|null, pages, tried: [...] }
@@ -195,18 +203,22 @@ const MEDIA_GOOD = /(onecareer\.jp|jobcafe|gakujo\.ne\.jp|internshipguide\.jp|jo
 export async function readHiresFree(t, { get = politeGet, maxPages = MAX_PAGES, cache = pageFor } = {}) {
   let pages = 0, few = null;
   const tried = [];
-  const read = async (url) => { if (pages >= maxPages) return null; pages++; return getPage(url, { get }); };
+  //   読まない媒体（ワンキャリア）へは、公式サイトのリンクからたどった先でも開かない
+  const read = async (url) => { if (pages >= maxPages || MEDIA_NOFETCH.test(hostOf(url))) return null; pages++; return getPage(url, { get }); };
   const take = (r, pg, src) => {
     if (!r) return null;
     if (r.few) { if (!few) few = { few: true, year: r.year, kind: r.kind, src, url: pg.url, text: r.text }; return null; }
     return { n: r.n, year: r.year, kind: r.kind, src, url: pg.url, text: `${r.n}名（${[r.year, r.kind].filter(Boolean).join(" ")}・${src}）`, raw: r.text };
   };
   // ① 新卒媒体（マイナビ以外）。1媒体につき最大2枚（企業ページ → 募集要項）
-  const media = [...new Set((t.media || []).filter((u) => /^https?:\/\/[^/]+\/./.test(u) && !MEDIA_SKIP.test(u)))]
-    .sort((a, b) => MEDIA_GOOD.test(b) - MEDIA_GOOD.test(a)).slice(0, 2);   // サイトの入口だけの URL（会社のページでない）は読まない
+  //   読む媒体は2つまで。控えしか使わない媒体（ワンキャリア）は通信しないので、その2つの枠に数えず後ろに足す
+  const ok = [...new Set((t.media || []).filter((u) => /^https?:\/\/[^/]+\/./.test(u) && !MEDIA_SKIP.test(u)))];   // サイトの入口だけの URL（会社のページでない）は読まない
+  const media = [...ok.filter((u) => !MEDIA_NOFETCH.test(hostOf(u))).sort((a, b) => MEDIA_GOOD.test(b) - MEDIA_GOOD.test(a)).slice(0, 2),
+    ...ok.filter((u) => MEDIA_NOFETCH.test(hostOf(u)))];
   for (const mu of media) {
     if (pages >= maxPages) break;
-    tried.push(`新卒媒体（${hostOf(mu)}）`);
+    //   控えしか使わない媒体は、控えが無ければ何もしない（読んでいないので「試した」にも入れない＝媒体ごとの当たり率を汚さない）
+    if (!MEDIA_NOFETCH.test(hostOf(mu))) tried.push(`新卒媒体（${hostOf(mu)}）`);
     for (const url of mediaPages(mu)) {
       //   新卒媒体の掲載調べ（mcmediaads.js）がこのページを読んだときの控え（mc_hires_page）があれば、読みに行かない（2026-12-16）
       const c = cache ? await cache(url).catch(() => null) : null;

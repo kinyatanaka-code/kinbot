@@ -147,6 +147,24 @@ const T = "<html><body>";
     { get: async () => { fetched++; return { error: "http-404" }; }, cache: async () => ({ n: 21, year: "", kind: "新卒・募集人数", text: "募集人数 21〜25名" }) });
   assert.equal(r.hires.n, 21); assert.equal(fetched, 0); assert.equal(r.pages, 0);
 }
+//   ワンキャリアはサイトポリシーで自動取得を断っているので開かない（控えが無ければ何もしない・2026-12-21）。
+//   スカウト型（人数欄が無い）は読まず、当たりのよい地域の就職サイト・paiza を先に読む
+{
+  const seen = [];
+  const pg = pagesOf({ "https://paiza.jp/recruiters/c/1": `${T}2027年卒 採用予定人数 8名` });
+  const r = await readHiresFree({ company: "株式会社テスト", key: keyOf("株式会社テスト"), site: "https://www.test-corp.example/",
+    media: ["https://www.onecareer.jp/companies/1/recruitment_courses", "https://job-draft.com/companies/1", "https://labbase.jp/c/1", "https://paiza.jp/recruiters/c/1"] },
+    { get: async (u) => { seen.push(u); return pg(u); }, cache: async () => null });
+  assert.equal(r.hires && r.hires.n, 8, JSON.stringify(r));
+  assert.ok(!seen.some((u) => /onecareer|job-draft|labbase/.test(u)), JSON.stringify(seen));
+  assert.ok(!r.tried.some((x) => /onecareer/.test(x)), JSON.stringify(r.tried));
+  //   公式サイトのリンクの先がワンキャリアでも開かない
+  const seen2 = [];
+  const pg2 = pagesOf({ "https://www.test-corp.example/": `${T}<a href="https://www.onecareer.jp/companies/1/recruitment_courses/9">新卒採用</a>` });
+  await readHiresFree({ company: "株式会社テスト", key: keyOf("株式会社テスト"), site: "https://www.test-corp.example/", media: [] },
+    { get: async (u) => { seen2.push(u); return pg2(u); }, cache: async () => null });
+  assert.ok(!seen2.some((u) => /onecareer/.test(u)), JSON.stringify(seen2));
+}
 
 // ---- 重さ：800KB のページを読んでも止まらない ----
 const big = ("会社のお知らせ ".repeat(20000) + GAKUJO).slice(0, 800000);
