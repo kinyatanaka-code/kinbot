@@ -44,7 +44,7 @@ const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) ? String(s) : ""
 export const DEAL_TOOLS = [
   { name: "mochicall_groups", description: "【管理者だけ】MOCHICALL のグループ（保存した絞り込み）を見る・足す、グループから配った会社と実績を読む。"
     + "action=list：グループの一覧（件数・アポ率・担当あり／なし・だれに何件・今日の分に入れているか）。"
-    + "action=add：グループを足す。name と filters（{inc:{切り口:[値]}, exc:{切り口:[値]}, q:キーワード, flow:4＝かけるリストの条件に合うものだけ, mode:\"any\"＝どれかを満たす}）。既定は下見（条件に合う件数・切り口ごとの値と件数）で保存しない。confirm=true で保存。切り口の名前（k）と値は下見の cuts に出る。"
+    + "action=add：グループを足す。name と filters（{inc:{切り口:[値]}, exc:{切り口:[値]}, q:キーワード, flow:4＝かけるリストの条件に合うものだけ, mode:\"any\"＝どれかを満たす}）。既定は下見（条件に合う件数・切り口ごとの値と件数）で保存しない。confirm=true で保存。切り口の名前（k）と値は下見の cuts に出る。取り込んだ元リードのリスト（mochicall_leads_import）なら {imp:{l:listKey, w:[[取り込んだ行の項目名,[値]]]}, flow:4} で、そのリストの行（すでに MOCHICALL にある会社も含む）を項目の値で絞れる。"
     + "action=members：グループの会社がだれに何件あるか。"
     + "action=companies：グループから配った会社（割り振り・今日の分に入れた分。取り消し・止めた分は除く）を1社ずつ：リード id・会社名・担当・配った日・最後の結果と日時・配った後の記録（記録 id・日時・かけた人・結果）。実績を直す・足すときはここの id を mochicall_log_write に渡す。"
     + "action=results：施策分析のグループの実績（from〜to の期間のコール・接続・アポ・お断りと率、そのほか全部・前の期間との差、今日の分・残り）。数え直しは裏で行うので、state=counting のときは少し待ってもう一度呼ぶ。",

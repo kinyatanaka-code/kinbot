@@ -10,6 +10,7 @@ import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";  
 import { allocCheck, restoreConnect, restoreConnectOnce, gateSweep, gateUndo, noneAudit } from "./mcalloccheck.js";
 import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
 import { DEAL_TOOLS, dealMcpCall } from "./mcdealmcp.js";   // 配る・グループ・記録（実績）を動かす（2026-12-21 福井さん。管理者だけ・既定は下見）
+import { LEAD_IMPORT_TOOL, leadImportCall } from "./mcleadimpmcp.js";   // 元リードを取り込み、グループにして配れるところまで（2026-12-21 福井さん）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -167,12 +168,14 @@ SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月
 
 SHOBO_TOOLS.push(...KB_TOOLS);
 SHOBO_TOOLS.push(...DEAL_TOOLS);   // リスト分配の変更・グループの追加・グループから配った会社の実績を読む／直す／足す（server/mcdealmcp.js）   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
+SHOBO_TOOLS.push(LEAD_IMPORT_TOOL);
 
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};
   if (name.startsWith("kb_")) return kbCall(name, a);   // MOCHICA ナレッジ（2026-12-14 福井さん）
   if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form", "sf_query"].includes(name)) return callTool(name, a, req);
-  if (DEAL_TOOLS.some((t) => t.name === name)) return safe(await dealMcpCall(name, a, req));   // 電話・メールは伏せて返す
+  if (DEAL_TOOLS.some((t) => t.name === name)) return safe(await dealMcpCall(name, a, req));
+  if (name === LEAD_IMPORT_TOOL.name) return safe(await leadImportCall(a, req));   // 電話・メールは伏せて返す
   if (name === "mochicall_sf_launch") return sfLaunchTool(a, req);
   if (name === "mochicall_case_share") return caseShareTool(a, req);
   if (name === "mochica_sf_stage_fill") return stageFillTool(a, req);
