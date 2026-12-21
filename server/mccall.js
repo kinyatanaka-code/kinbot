@@ -2014,7 +2014,7 @@ export function registerMcCall(app, deps) {
   //   道具ごとに数え方を作り直すと画面とずれるので、登録済みの API（ルート）の処理に、呼んだ人のままの要求を渡す。
   //   管理者かどうかは画面と同じ決まり（isAdmin＝kinbot の管理者・オーナー・架電の管理者）で、呼んだ人の権限で見る
   //   params：「/api/mccall/logs/:id/sf-launch」のような :id 付きの API に渡す値（2026-12-06 SHOBO のコネクタから立ち上げを呼ぶため）
-  globalThis.__mcCallApi = async (method, path, from, { query = {}, body = {}, params = {} } = {}) => {
+  globalThis.__mcCallApi = async (method, path, from, { query = {}, body = {}, params = {}, as = "" } = {}) => {
     const user = String((from && from.user) || "").trim().toLowerCase();
     if (!user) throw new Error("ログインしてから使ってください");
     const admins = (deps.adminEmails ? await deps.adminEmails().catch(() => []) : []).map((x) => String(x).toLowerCase());
@@ -2022,6 +2022,9 @@ export function registerMcCall(app, deps) {
     const rq = { user, isAdmin: !!(from && from.isAdmin), mcCallAdmin: admins.includes(user), viaMcp: true, method: m.toUpperCase(), path, url: path, originalUrl: path,
       query, body, params: { ...params }, headers: {}, ip: String((from && from.ip) || ""), get: () => "" };
     if (!isAdmin(rq)) throw new Error("この道具は MOCHICALL の管理者だけが使えます。管理者の方のアカウントでつないでください");
+    //   管理者が MCP でほかの人の記録を代わりに足すとき（2026-12-21 福井さん「グループから配った会社の実績を追加」）：
+    //   権限は呼んだ管理者のまま（上で確かめた）、記録する人（req.user）だけをその人にする。使うのは server/mcdealmcp.js の記録だけ
+    if (as) rq.user = String(as).trim().toLowerCase();
     const layer = (((app._router || app.router) || {}).stack || []).find((l) => l.route && l.route.path === path && l.route.methods[m]);
     if (!layer) throw new Error(`API が見つかりません：${method} ${path}`);
     const hs = layer.route.stack.filter((x) => !x.method || x.method === m);
