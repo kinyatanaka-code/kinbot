@@ -31,12 +31,14 @@ import { sfIndex, refreshSfx, computeMql } from "./mcsfsync.js";
 import { matchLead, phoneCands } from "./mcmql.js";
 import { rowOfLead, lazySql } from "./mcrowlink.js";   // リードと行の結び方の入口（前は SQL に直書き）
 import { refreshXd } from "./mcxdata.js";
+import { resolveConverted } from "./mcsfconv.js";   // コンバート済みのリードの付け替え先を決める（無ければ作る）。架電の記録と同じ決まり（2026-12-21）
 
 const P = () => dbPool();
 const SF_ID = /^00Q[0-9A-Za-z]{12,15}$/;
 const ACCT_ID = /^001[0-9A-Za-z]{12,15}$/;
 const k15 = (v) => String(v || "").slice(0, 15);
 const STRONG = "電話と会社名が同じ SF のリード";
+const RECREATE_MAX = 200;
 
 export const LINK_KIND = {
   bad_id: "ID の形がおかしい",
@@ -46,6 +48,7 @@ export const LINK_KIND = {
   dup: "2社以上が同じ SF のリードに結びついている",
   unlinked: "結びついていないが、SF に同じ会社のリードがある",
   acct_only: "取引先だけに結びついているが、SF に同じ会社のリードがある",
+  converted: "コンバート済みの SF のリードに結びついている（商談は終わっている）",
 };
 
 let _ready = null;
@@ -79,6 +82,16 @@ export function judgeLink(t, idx, byId) {
       return { kind: "bad_id", auto: true, action: "fixid", why: `SF のリードの ID ではない値「${cur.slice(0, 30)}」（外す）`, cur };
     }
     const rec = byId.get(k15(cur));
+    // コンバート済みのリード（2026-12-21 福井さん「SF に紐づくリードは SF のリードにだけ」）。SF はコンバート済みのリードに活動を付けさせないので、
+    //   前は架電の活動がコンバート先の商談に付いていた。商談が終わっている（受注・失注）ものだけ直す（進行中の商談は商談に付けたままにする）。
+    //   電話と会社名が同じコンバートしていないリードがあれば付け替え、無ければ作る（recreate：直すときに SF で探し直し、無ければ作る）。
+    //   架電が終わったリード（done）は、新しくリードを作らない（かけないリードのために SF のリードを増やさない）。付け替え先があるときだけ直す
+    if (rec && rec.type === "lead" && rec.conv) {
+      if (t.convOpen !== false) return null;   // 商談が進行中か、まだ商談の状態を読めていない
+      if (t.banned) return { kind: "converted", auto: false, action: "", why: "コンバート済みのリード。アプローチ禁止の会社なので付け替え先を作らない（SF で確かめてください）", cur };
+      if (strong && k15(strong.id) !== k15(cur)) return { kind: "converted", auto: true, action: "relink", to: strong.id, why: `コンバート済みのリード。電話と会社名が同じコンバートしていない「${strong.company}」へ付け替える`, cur, hit: hit(strong) };
+      return { kind: "converted", auto: !t.done, action: "recreate", why: t.done ? "コンバート済みのリード（架電は終わっている）。直すなら SF で同じ会社のリードを探し、無ければ作る" : "コンバート済みのリード。SF で同じ会社のコンバートしていないリードを探して付け替え、無ければ新しく作る", cur, hit: cand ? hit(cand) : null };
+    }
     if (rec && rec.type === "lead") {
       if (sameCompany({ phones: t.phones, company: t.company }, rec)) return null;
       if (strong && k15(strong.id) !== k15(cur)) return { kind: "mismatch", auto: true, action: "relink", to: strong.id, why: `結びついている SF のリードは「${rec.company}」。電話と会社名が同じ「${strong.company}」へ付け替える`, cur, hit: hit(strong), now: hit(rec) };
@@ -108,7 +121,21 @@ async function leadRows(leadIds) {
   try { return (await P().query(`${sel}, b.data AS b_data ${from} ${BJOIN} WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }
   catch (e) { if (!/mochica_bales_rows/.test(String(e.message))) throw e; return (await P().query(`${sel}, NULL::jsonb AS b_data ${from} WHERE ${w.join(" AND ")} ORDER BY c.id`, p)).rows; }
 }
-let _idxFn = sfIndex, _q = sfQuery;
+let _idxFn = sfIndex, _q = sfQuery, _resolve = resolveConverted;
+// コンバート済みのリードに結びついたものだけ、コンバート先の商談が進行中かを SF で読む（200件ずつ）。
+//   返すのは Id（15けた）→ true（進行中）/ false（終わった・商談なし）。読めなかったものは入れない（＝直さない）
+async function convOpenMap(owner, rows, byId) {
+  const ids = [...new Set(rows.map((r) => String(r.sf_lead_id || "")).filter((v) => SF_ID.test(v) && (byId.get(k15(v)) || {}).conv).map((v) => v.slice(0, 18)))];
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    try {
+      for (const x of (await _q(owner, `SELECT Id, ConvertedOpportunityId, ConvertedOpportunity.IsClosed FROM Lead WHERE Id IN (${part.map((v) => `'${v}'`).join(",")})`)).records || [])
+        out.set(k15(x.Id), !!x.ConvertedOpportunityId && !(x.ConvertedOpportunity && x.ConvertedOpportunity.IsClosed));
+    } catch (e) { console.warn("[mc-linkfix] コンバート先の商談の状態を読めませんでした（その分は直しません）", e.message); }
+  }
+  return out;
+}
 export async function scanLinks(owner, { fresh = false, leadIds = null } = {}) {
   await ensureLinkFix();
   const t0 = Date.now();
@@ -117,13 +144,15 @@ export async function scanLinks(owner, { fresh = false, leadIds = null } = {}) {
   await loadApproachBans().catch(() => {});
   await loadBanOk().catch(() => {});
   const rows = await leadRows(leadIds);
+  const convOpen = await convOpenMap(owner, rows, byId);
   const items = []; const groups = new Map();
   for (const r of rows) {
     const data = r.src === "bales" ? (r.b_data || r.data || {}) : (r.data || {});
     const phones = phoneCands({ phone: r.phone, data, gate: r.gate, info: r.info });
     const bh = approachBanHitLeadSync({ company: r.company, phone: r.phone, info: r.info }, phones);
     const banned = !!banLeft({ company: r.company, phone: r.phone }, bh, phones);
-    const x = judgeLink({ company: r.company, phones, banned, sf_lead_id: r.sf_lead_id, sf_acct_id: r.sf_acct_id, missing: !!r.missing, sfxRead: !!r.sfx_read }, idx, byId);
+    const x = judgeLink({ company: r.company, phones, banned, sf_lead_id: r.sf_lead_id, sf_acct_id: r.sf_acct_id, missing: !!r.missing, sfxRead: !!r.sfx_read,
+      done: !!r.done, convOpen: convOpen.get(k15(r.sf_lead_id)) }, idx, byId);
     if (SF_ID.test(String(r.sf_lead_id || ""))) { const k = k15(r.sf_lead_id); if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ r, phones, bad: !!x }); }
     if (!x) continue;
     if (!x.auto && r.ok_sig != null && r.ok_sig === String(r.sf_lead_id || "")) continue;   // 「このままでよい」にしたもの（結びつきが変わるまで出さない）
@@ -148,7 +177,7 @@ export async function scanLinks(owner, { fresh = false, leadIds = null } = {}) {
 export async function applyFixes(items, { by = "", how = "manual", owner = null, verify = null } = {}) {
   await ensureLinkFix();
   const run = (await P().query(`INSERT INTO mc_sf_link_runs (by_user, how) VALUES ($1,$2) RETURNING id`, [by, how])).rows[0].id;
-  const out = { run, done: 0, skipped: 0, errors: [], changed: [] };
+  const out = { run, done: 0, skipped: 0, errors: [], changed: [] }; let recFail = 0, recN = 0;
   for (const it of items) {
     const id = parseInt(it.id, 10); if (!(id > 0)) { out.skipped++; continue; }
     const cur = (await P().query(`SELECT sf_lead_id, sf_acct_id, dup_of FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
@@ -166,6 +195,19 @@ export async function applyFixes(items, { by = "", how = "manual", owner = null,
       if (!SF_ID.test(to)) { out.skipped++; out.errors.push(`#${id}：付け替え先が SF のリードの ID ではありません`); continue; }
       if (verify) { const v = await verify(to); if (v) { out.skipped++; if (out.errors.length < 30) out.errors.push(`#${id}：${v}`); continue; } }
       nl = to.slice(0, 18);
+    } else if (it.action === "recreate") {
+      // コンバート済みのリード：SF で同じ会社のコンバートしていないリードを探し、無ければ作る（架電の記録と同じ決まり・server/mcsfconv.js）
+      if (!owner) { out.skipped++; continue; }
+      if (recFail >= 5) { out.skipped++; continue; }   // 同じように続けて断られたら、残りも同じなので SF を呼ばない
+      //   1回で SF を呼ぶのは 200件まで（押した画面が返事を待ちきれなくならないように）。残りは次に押したときに直す
+      if (recN >= RECREATE_MAX) { out.skipped++; out.left = (out.left || 0) + 1; continue; }
+      recN++;
+      let r;
+      try { r = await _resolve(owner, cur.sf_lead_id, { by }); }
+      catch (e) { recFail++; out.skipped++; if (out.errors.length < 30) out.errors.push(`#${id}：${String(e.message).slice(0, 200)}`); continue; }
+      recFail = 0;
+      if (r.how === "open" || r.how === "same") { out.skipped++; if (out.errors.length < 30) out.errors.push(`#${id}：${r.how === "open" ? "商談が進行中なので直しませんでした" : "SF ではコンバートしていませんでした"}`); continue; }
+      nl = String(r.id).slice(0, 18); it.why = `${it.why}（${r.how === "created" ? `新しく作った ${nl}` : `既存の ${nl} へ`}）`; if (r.how === "created") out.created = (out.created || 0) + 1;
     } else if (it.action === "unlink") nl = null;
     else if (it.action === "fixid") { if (ACCT_ID.test(String(cur.sf_lead_id || "")) && !cur.sf_acct_id) na = cur.sf_lead_id; nl = null; }
     else if (it.action === "dup") {
@@ -237,7 +279,7 @@ export function registerMcLinkFix(app, { adminOnly, sfActor, me }) {
     else {
       const v = memo ? memo.v : null; if (!v) return res.status(400).json({ error: "先に「調べる」を押してください" });
       const pick = new Map((Array.isArray(b.items) ? b.items : []).slice(0, 500).map((x) => [parseInt(x.id, 10), x]));
-      items = v.items.filter((x) => pick.has(x.id)).map((x) => { const p = pick.get(x.id); return { ...x, action: ["relink", "link", "unlink", "ok", "dup", "fixid"].includes(p.action) ? p.action : x.action, to: p.to || x.to }; });
+      items = v.items.filter((x) => pick.has(x.id)).map((x) => { const p = pick.get(x.id); return { ...x, action: ["relink", "link", "unlink", "ok", "dup", "fixid", "recreate"].includes(p.action) ? p.action : x.action, to: p.to || x.to }; });
     }
     if (!items.length) return res.json({ ok: true, done: 0, skipped: 0, errors: [] });
     // 管理者が選んだ付け替え先は SF で確かめる（コンバート済み・禁止・Mochica 以外には付けない。1件 SF 1回）
@@ -261,4 +303,4 @@ export function registerMcLinkFix(app, { adminOnly, sfActor, me }) {
   }));
 }
 
-export const _test = { setIndex(fn) { _idxFn = fn || sfIndex; }, setQuery(fn) { _q = fn || sfQuery; } };
+export const _test = { setIndex(fn) { _idxFn = fn || sfIndex; }, setQuery(fn) { _q = fn || sfQuery; }, setResolve(fn) { _resolve = fn || resolveConverted; } };

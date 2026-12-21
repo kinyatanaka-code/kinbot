@@ -139,6 +139,7 @@ import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KIN
 import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1か所で集める（SF・BALES・DOC のメールが画面に出なかったため。2026-11-24）
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
+import { swapConverted } from "./mcsfconv.js";   // コンバート済みの SF リードを、コンバートしていないリードへ付け替える（2026-12-21）
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
 import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile, mcInternSig, zoomMeetingId, apoRemindText, apoRemindRange } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
@@ -1192,10 +1193,20 @@ export function registerMcCall(app, deps) {
   // リードに活動（Task）を書く。コンバート済みのリードには SF が活動を付けさせない（CANNOT_UPDATE_CONVERTED_LEAD）。
   //   断られたときだけコンバート先（取引先責任者＋商談か取引先）に付け替えて書き直す。
   //   毎回先に調べると SF の呼び出しが増えるので、断られたときだけ調べる（2026-11-20）
-  async function leadTask(owner, data) {
+  //   2026-12-21 福井さん（生活協同組合くまもと：5月に失注で終わった商談に 12月の架電が付いていた）：
+  //   コンバート先の商談が終わっている（受注・失注）か商談が無いときは、商談・取引先には付けず、同じ会社のコンバートしていない
+  //   Mochica のリードへ MOCHICALL のリードを付け替えて、そこへ書く（無ければ作る。server/mcsfconv.js）。
+  //   商談が進んでいるとき（アポ直後の日程調整メールなど）だけ、今までどおりコンバート先の商談に付ける。
+  //   返す活動には whoId（実際に書いた SF のリード）を足す。呼ぶ側はそれでリードの項目を書く
+  async function leadTask(owner, data, by = "") {
     try { return await createTask(owner, data); }
     catch (e) {
       if (!/CANNOT_UPDATE_CONVERTED_LEAD/.test(String(e.message)) || !/^00Q/.test(String(data.WhoId || ""))) throw e;
+      const sw = await swapConverted(owner, data.WhoId, { by });
+      if (sw.how !== "open" && sw.how !== "same") {
+        const t = await createTask(owner, { ...data, WhoId: sw.id });
+        return t && { ...t, whoId: sw.id, swapped: sw.how };
+      }
       const l = ((await sfQuery(owner, `SELECT ConvertedContactId, ConvertedAccountId, ConvertedOpportunityId FROM Lead WHERE Id='${data.WhoId}'`)).records || [])[0];
       if (!l || (!l.ConvertedContactId && !l.ConvertedAccountId)) throw new Error("コンバート済みのリードで、コンバート先が SF で見つかりません。SF で取引先を確かめてください");
       const next = { ...data, WhoId: l.ConvertedContactId || undefined };
@@ -1258,9 +1269,11 @@ export function registerMcCall(app, deps) {
     const d = new Date(new Date(g.created_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
     // 活動（Task）を先に書く。書き終えていれば（リードの項目だけ書き直すとき）飛ばす
     if (!g.sf_task_id) try {
-      const t = await leadTask(owner, { WhoId: g.sf_lead_id, Type: "Call", Status: "完了", ActivityDate: d, ...taskFields(g, await nameMap()) });
+      const t = await leadTask(owner, { WhoId: g.sf_lead_id, Type: "Call", Status: "完了", ActivityDate: d, ...taskFields(g, await nameMap()) }, String(g.caller || "").toLowerCase());
       if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
       await P().query(`UPDATE mc_call_logs SET sf_task_id=$2, sf_err=NULL WHERE id=$1`, [logId, t.id]);
+      //   コンバート済みのリードから付け替えたときは、聞いたことの項目も付け替え先のリードへ書く
+      if (t.whoId) g.sf_lead_id = t.whoId;
     } catch (e) {
       console.error("[mccall] SF の活動を書けませんでした", logId, e.message);
       await P().query(`UPDATE mc_call_logs SET sf_err=$2 WHERE id=$1`, [logId, String(e.message).slice(0, 300)]).catch(() => {});
@@ -4741,8 +4754,15 @@ export function registerMcCall(app, deps) {
     if (r.error) return res.status(r.code).json({ error: r.error }); if (r.none) return res.status(400).json({ error: r.none });
     const owner = await sfActor(req); const st = String((req.body || {}).status || "");
     if (!(await statusPicklist(owner)).some((x) => x.value === st)) return res.status(400).json({ error: "SF のリードの状況にない値です。選び直してください" });
-    const cur = await sfCurrent(owner, r.lead.sf_lead_id, true);
-    if (cur.IsConverted) return res.status(400).json({ error: "このリードは SF でコンバート済みなので、リードの状況は変えられません" });
+    let cur = await sfCurrent(owner, r.lead.sf_lead_id, true);
+    //   コンバート済みなら、商談が終わっていれば同じ会社のコンバートしていないリードへ付け替えて、そちらの状況を変える（2026-12-21 福井さん）
+    if (cur.IsConverted) {
+      let sw;
+      try { sw = await swapConverted(owner, r.lead.sf_lead_id, { by: me(req) }); }
+      catch (e) { return res.status(400).json({ error: e.message }); }
+      if (sw.how === "open") return res.status(400).json({ error: `このリードは SF でコンバート済みで、商談が進行中${sw.stage ? `（${sw.stage}）` : ""}なので、リードの状況は変えられません。商談の側で進めてください` });
+      r.lead.sf_lead_id = sw.id; cur = await sfCurrent(owner, sw.id, true);
+    }
     // 05：コンバートが SF で「取引の開始で付く値」になっていると、直接は書けずに断られる。そのときは理由が分かる言い方で返す
     //   入力規則で断られたときは、空の項目を埋めて書き直す。埋められない項目が残れば何も書かずに need を返し、画面が入力欄を出す（2026-12-01 福井さん）
     const leadId = parseInt(req.params.id, 10);
@@ -5827,7 +5847,7 @@ export function registerMcCall(app, deps) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 資料送付", Type: "Email", Status: "完了",
             ActivityDate: jstDay(),
-            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `資料：${docName}（doc-room）${url}`].filter(Boolean).join("\n") });
+            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `資料：${docName}（doc-room）${url}`].filter(Boolean).join("\n") }, u);
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_doc_sends SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
         } catch (e) { sfNote = "メールは送りましたが、SF の活動には書けませんでした"; await P().query(`UPDATE mc_doc_sends SET sf_err=$2 WHERE id=$1`, [row.id, String(e.message).slice(0, 300)]).catch(() => {}); }
@@ -5886,7 +5906,7 @@ export function registerMcCall(app, deps) {
           const lab = new Map(HEAR_ITEMS.map((x) => [x.k, x.label]));
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] ヒアリングのメール", Type: "Email", Status: "完了",
             ActivityDate: jstDay(),
-            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `聞いたこと：${keys.map((k) => lab.get(k) || k).join("・")}`].filter(Boolean).join("\n") });
+            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `聞いたこと：${keys.map((k) => lab.get(k) || k).join("・")}`].filter(Boolean).join("\n") }, u);
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_hear_mails SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
         } catch (e) { sfNote = "メールは送りましたが、SF の活動には書けませんでした"; await P().query(`UPDATE mc_hear_mails SET sf_err=$2 WHERE id=$1`, [row.id, String(e.message).slice(0, 300)]).catch(() => {}); }
@@ -5974,7 +5994,7 @@ export function registerMcCall(app, deps) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 問い合わせフォーム送信", Status: "完了",
             ActivityDate: jstDay(),
-            Description: [`送った人：${sender || u}（SHOBO）`, `フォーム：${r.url || url}`, FORM_ST[status], r.note || "", `件名：${prof.subject}`, "", prof.body].filter((x) => x != null).join("\n").slice(0, 30000) });
+            Description: [`送った人：${sender || u}（SHOBO）`, `フォーム：${r.url || url}`, FORM_ST[status], r.note || "", `件名：${prof.subject}`, "", prof.body].filter((x) => x != null).join("\n").slice(0, 30000) }, u);
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_form_sends SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
         } catch (e) { sfNote = "SF の活動には書けませんでした"; await P().query(`UPDATE mc_form_sends SET sf_err=$2 WHERE id=$1`, [row.id, String(e.message).slice(0, 300)]).catch(() => {}); }
@@ -6575,7 +6595,7 @@ export function registerMcCall(app, deps) {
         try {
           const t = await leadTask(await sfActor(req), { WhoId: lead.sf_lead_id, Subject: "[MOCHICA] 日程調整メール", Type: "Email", Status: "完了",
             ActivityDate: jstDay(),
-            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `日程調整の URL：${url}`].filter(Boolean).join("\n") });
+            Description: [`送った人：${(await nameMap()).get(u) || u}（SHOBO）`, `宛先：${to}`, cc ? `CC：${cc}` : "", `件名：${subject}`, `日程調整の URL：${url}`].filter(Boolean).join("\n") }, u);
           if (!t || !t.id) throw new Error("SF から活動の番号が返ってきませんでした");
           await P().query(`UPDATE mc_book_links SET sf_task_id=$2 WHERE id=$1`, [row.id, t.id]);
         } catch (e) { sfNote = "メールは送りましたが、SF の活動には書けませんでした"; await P().query(`UPDATE mc_book_links SET sf_err=$2 WHERE id=$1`, [row.id, String(e.message).slice(0, 300)]).catch(() => {}); }
