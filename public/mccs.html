@@ -209,6 +209,9 @@
   .txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;max-height:9.5em;overflow:auto;}
   .ppl{display:flex;flex-direction:column;gap:6px;}
   .ppl .row{border-top:0;padding:4px 0;}
+  /* 採用担当者の顔（MiiTel の録画から切り抜いた丸い絵）。顔が無い人は名前の頭の字を丸に入れる */
+  .ppl .face{width:40px;height:40px;flex:0 0 40px;border-radius:50%;object-fit:cover;border:2px solid #5DCAA5;background:#E8F5F0;}
+  .ppl .face.none{display:inline-flex;align-items:center;justify-content:center;border-color:#CFE9DF;color:#0d5b47;font-weight:700;font-size:15px;box-sizing:border-box;}
   .tel{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:99px;background:var(--ok);color:#fff;text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap;}
   .tel:hover{background:#13694E;}
   .tel svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
@@ -272,6 +275,6 @@
 </div>
 <div id="csModal" class="modal" hidden></div>
 <div id="csToast" class="toast" hidden role="status"></div>
-<script src="/mccs.js?v=20261221renew"></script>
+<script src="/mccs.js?v=20261221face"></script>
 </body>
 </html>

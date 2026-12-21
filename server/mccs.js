@@ -10,6 +10,7 @@ import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from
 import { custData, custId15, likeWords, custCsvAccounts, custVer } from "./mccust.js";
 import { registerMcCsCall } from "./mccscall.js";
 import { registerMcCsDeliver } from "./mccsdeliver.js";
+import { registerMcCsFace } from "./mccsface.js";
 import { SHEET_ID, SHEET_RANGE, sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore } from "./mccssheet.js";
 import { readSheet } from "./google.js";
 
@@ -854,4 +855,8 @@ export function registerMcCs(app, deps = {}) {
   // ---- 納品管理（SF の新規受注とオンボーディング）。中身は server/mccsdeliver.js（2026-12-15 福井さん）----
   registerMcCsDeliver(app, { P, guard, who, hist, isAdmin, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     sfUpdate: deps.sfUpdate, sfDescribe: deps.sfDescribe });
+  // ---- 採用担当者の顔（MiiTel の録画から切り抜く）。中身は server/mccsface.js（2026-12-21 福井さん）----
+  //   AI に「当社の人」の名前を渡して、先方の人の顔だけを選ばせる
+  registerMcCsFace(app, { P, guard, who, acctOf, isAdmin, titleHasCompany, likeWords, askVision: deps.askVision,
+    staffNames: async () => [...new Set((await members().catch(() => [])).filter((m) => m.name && m.active !== false && (m.businesses || []).includes("MOCHICA")).map((m) => m.name))] });
 }

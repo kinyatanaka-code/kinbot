@@ -716,8 +716,150 @@
     S.cSel = aid; S.cCy = cy || ""; S.cd = null; S.cf = { result: "", contact: null }; S.cKind = "renew";
     if (S.view !== "call") go("call"); else drawCall();
     window.scrollTo(0, 0);
+    if (!S.face.has(aid)) faceLoad(aid);   // 顔とアカウントは会社の読み込みを待たずに並べて読む
+    usersLoad();
     try { const d = await api("GET", `/api/mochica/cs/call/account/${encodeURIComponent(aid)}${fresh ? "?fresh=1" : ""}`); if (S.cSel === aid) { S.cd = d; drawCallPanel(); } }
     catch (e) { if (S.cSel === aid && $("csCP")) $("csCP").innerHTML = `<div class="card"><p class="empty">この会社を読めませんでした（${esc(e.message)}）。「読み直す」を押してください。</p></div>`; }
+  }
+
+  // ---------- 採用担当者の顔（MiiTel の録画から切り抜いた顔）と、その会社の MOCHICA のアカウント（2026-12-21 福井さん）----------
+  //   顔は会社を開いたときに読む。AI が動いていて（管理者の設定）、顔がまだ無く、AI がまだ見ていない録画があれば、
+  //   この画面で録画から絵を3枚取り → サーバーの AI に先方の人の顔の位置を聞き → ここで切り抜いて保存する。
+  //   サーバーには動画から絵を取り出す道具が無いので、絵を取るのと切り抜くのはブラウザでやる。勝手に動くのは、1つの会社につき開いた最初の1回だけ
+  S.face = new Map(); S.faceRun = new Set(); S.pplCtx = null;
+  const fKey = (s) => String(s || "").normalize("NFKC").replace(/[\s　・.,，、()（）]/g, "").replace(/(さん|様|さま|殿)$/, "").toLowerCase();
+  const fDate = (s) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s).toLocaleDateString("ja-JP") : "");
+  // Zoom の名前の札と SF の取引先責任者の名前を合わせる。札は「山田 太郎」「山田」「株式会社〇〇 山田太郎」などいろいろなので、どちらかがどちらかを含めば同じ人とみる
+  function faceFor(name, faces, used) {
+    const k = fKey(name); if (k.length < 2) return null;
+    const f = faces.find((x) => { const fk = fKey(x.name); return !used.has(x.id) && fk.length >= 2 && (fk.includes(k) || k.includes(fk)); });
+    if (f) used.add(f.id);
+    return f || null;
+  }
+  function faceStatus(fd) {
+    if (!fd) return "顔を読んでいます…";
+    if (fd.err) return `顔を読めませんでした（${esc(fd.err)}）。`;
+    if (fd.busy) return "MiiTel の録画から顔を探しています…（1分ほどかかります。ほかの操作はそのままできます）";
+    const rest = (fd.videos || []).filter((v) => !v.scanned).length;
+    const parts = [];
+    if (fd.msg) parts.push(esc(fd.msg));
+    if (!fd.ai && !(fd.faces || []).length) parts.push((fd.videos || []).length ? `この会社の MiiTel の録画が ${fd.videos.length} 本あります。録画から顔を探す AI は、まだ止めてあります（管理者の設定 MCCS_FACE_AI）。` : "");
+    if (fd.ai && !(fd.videos || []).length && !(fd.faces || []).length) parts.push("この会社の MiiTel の録画（題名に会社名が入っていて、録画が SHOBO に届いているもの）が、まだありません。");
+    if (fd.ai && rest && fd.left > 0) parts.push(`<button type="button" class="btn sm" data-act="c-frun">ほかの録画からも顔を探す（残り ${rest} 本）</button>`);
+    if (fd.ai && rest && fd.left <= 0) parts.push("今日 AI が見られる録画の上限に達しました。明日また開いてください。");
+    return parts.filter(Boolean).join(" ");
+  }
+  const faceAv = (f, name) => (f ? `<img class="face" src="${esc(f.img)}" alt="${esc(name || f.name || "")}の顔" title="${esc(`${f.name || name || ""}（${fDate(f.meeting_at)} の録画から）`)}" />`
+    : `<span class="face none" aria-hidden="true">${esc(String(name || "").trim().slice(0, 1) || "?")}</span>`);
+  const faceHide = (f) => (f ? `<button type="button" class="btn sm" data-act="c-fhide" data-id="${Number(f.id)}" title="違う人の顔・顔でないときに外します">顔を外す</button>` : "");
+  function pplCard() {
+    const x = S.pplCtx; if (!x) return "";
+    const fd = S.face.get(x.aid); const faces = (fd && fd.faces) || []; const used = new Set();
+    const rows = x.ppl.map((c) => ({ c, f: faceFor(c.Name, faces, used) }));
+    const rest = faces.filter((f) => !used.has(f.id));
+    const st = faceStatus(fd);
+    return `<section class="card" id="csPpl"><div class="card-t">採用担当者<small>顔は MiiTel の録画（Zoom）から・番号を押すと Zoom Phone でかかります</small></div><div class="ppl">
+      ${rows.length ? rows.map(({ c, f }) => `<div class="row">${faceAv(f, c.Name)}<span class="g"><b>${esc(c.Name)}</b>${c.Id === x.frontId ? ' <span class="chip">窓口</span>' : ""} <small>${esc([c.Department, c.Title].filter(Boolean).join("・"))}</small>${c.Email ? ` <small>${esc(c.Email)}</small>` : ""}</span>
+        ${telBtn(c.Phone, c.Phone, { id: c.Id, name: c.Name })}${telBtn(c.MobilePhone, c.MobilePhone, { id: c.Id, name: c.Name })}${faceHide(f)}</div>`).join("") : '<p class="cnt">SF に取引先責任者がいません。</p>'}
+      ${rest.length ? `<p class="cnt" style="margin:6px 0 0">録画で見た人（SF の取引先責任者に同じ名前がいない人）</p>${rest.map((f) => `<div class="row">${faceAv(f, f.name)}<span class="g"><b>${esc(f.name || "名前の札なし")}</b> <small>${esc(fDate(f.meeting_at))} の録画</small></span>${faceHide(f)}</div>`).join("")}` : ""}
+      ${x.phone ? `<div class="row"><span class="g"><b>会社の電話</b></span>${telBtn(x.phone, x.phone, { name: "会社の電話" })}</div>` : ""}
+      ${st ? `<p class="cnt" style="margin:6px 0 0">${st}</p>` : ""}</div></section>`;
+  }
+  // その会社の MOCHICA のアカウント（「ユーザー」の画面と同じ、取り込んだ CSV）
+  const A_COLS = [["mcid", "ログインID"], ["coid", "会社ID"], ["account", "LINE アカウント登録企業名"], ["plan", "現在利用プラン"], ["pay", "アカウント納品"], ["start", "有料開始月"], ["end", "有料終了月"], ["since", "作成日"]];
+  function mcAcctCard() {
+    const x = S.pplCtx; if (!x) return "";
+    const u = S.users;
+    const head = (cnt) => `<div class="card-t">MOCHICA のアカウント<small>CS管理の「ユーザー」（MOCHICA の管理画面の書き出し）から${cnt}</small></div>`;
+    if (!u) return `<section class="card" id="csMcA">${head("")}<p class="cnt">${S.usersErr ? `読めませんでした（${esc(S.usersErr)}）。開き直してください。` : "読んでいます…"}</p></section>`;
+    const rows = (u.rows || []).filter((r) => r.aid === x.aid);
+    const cell = (r, k) => (k === "since" ? esc(jd(r[k])) : k === "start" || k === "end" ? esc(String(r[k] || "").replace("-", "/")) : esc(r[k]));
+    return `<section class="card" id="csMcA">${head(`・${rows.length}件`)}
+      ${rows.length ? `<div class="tblw"><table class="t"><thead><tr>${A_COLS.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${A_COLS.map(([k]) => `<td>${cell(r, k)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+        : `<p class="cnt">${u.noCsv ? "顧客リストの CSV がまだありません。顧客リストの画面で MOCHICA の利用企業一覧を取り込むと、ここに出ます。" : "この会社のアカウントは、取り込んだ CSV にありません。"}</p>`}</section>`;
+  }
+  // カードだけ描き直す（記録の欄に書きかけの文字を消さない）
+  function cardRedraw(id, html) { const el = $(id); if (el && S.pplCtx && S.pplCtx.aid === S.cSel) el.outerHTML = html; }
+  let usersP = null;
+  function usersLoad() {
+    if (S.users || usersP) return;
+    S.usersErr = "";
+    usersP = api("GET", "/api/mochica/cs/users").then((j) => { S.users = j; }).catch((e) => { S.usersErr = e.message; })
+      .finally(() => { usersP = null; cardRedraw("csMcA", mcAcctCard()); });
+  }
+  async function faceLoad(aid, msg) {
+    try { const j = await api("GET", `/api/mochica/cs/faces/${encodeURIComponent(aid)}`); S.face.set(aid, { ...j, msg: msg || "" }); }
+    catch (e) { S.face.set(aid, { faces: [], videos: [], err: e.message }); }
+    if (S.cSel === aid) cardRedraw("csPpl", pplCard());
+    const fd = S.face.get(aid);
+    if (fd.ai && !(fd.faces || []).length && fd.left > 0 && !S.faceRun.has(aid) && (fd.videos || []).some((v) => !v.scanned)) faceRun(aid);
+  }
+  async function faceRun(aid) {
+    const fd = S.face.get(aid); if (!fd || fd.busy) return;
+    S.faceRun.add(aid);
+    const v = (fd.videos || []).find((x) => !x.scanned); if (!v) return;
+    fd.busy = true; fd.msg = ""; if (S.cSel === aid) cardRedraw("csPpl", pplCard());
+    let msg = "";
+    try {
+      const frames = await grabFrames(v.id);
+      const hint = S.pplCtx && S.pplCtx.aid === aid ? S.pplCtx.ppl.map((c) => c.Name) : [];
+      const j = await api("POST", `/api/mochica/cs/faces/${encodeURIComponent(aid)}/find`, { meeting: v.id, frames: frames.map((f) => f.url), hint });
+      const items = [];
+      for (const f of j.faces || []) { const img = cropFace(frames[f.frame], f.box); if (img) items.push({ name: f.name, img }); }
+      if (items.length) await api("POST", `/api/mochica/cs/faces/${encodeURIComponent(aid)}`, { meeting: v.id, meetingAt: j.meetingAt || v.at, items });
+      msg = j.already ? "" : items.length ? `${fDate(v.at)} の録画から ${items.length} 人の顔を取りました。` : `${fDate(v.at)} の録画には、先方の人の顔がはっきり写っていませんでした。`;
+    } catch (e) { msg = `${fDate(v.at)} の録画から顔を取れませんでした（${e.message}）。`; }
+    fd.busy = false;
+    await faceLoad(aid, msg);
+  }
+  // 録画の再生の部品（hls.js）は、顔を探すときにだけ読む（ほかの画面と同じ置き場）
+  let hlsP = null;
+  const loadHls = () => (window.Hls ? Promise.resolve() : (hlsP ||= new Promise((ok, ng) => {
+    const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/hls.js@1"; s.onload = ok;
+    s.onerror = () => { hlsP = null; ng(new Error("録画を読む部品を読めませんでした")); }; document.head.appendChild(s);
+  })));
+  const once = (el, ev, ms) => new Promise((ok, ng) => {
+    const h = () => { clearTimeout(t); ok(); };
+    const t = setTimeout(() => { el.removeEventListener(ev, h); ng(new Error("録画の読み込みが止まりました")); }, ms);
+    el.addEventListener(ev, h, { once: true });
+  });
+  // 録画の 20%・45%・70% のところの絵を取る（会議の始めと終わりは、まだ顔が出ていない・画面共有のことが多いので外す）
+  async function grabFrames(vid) {
+    await loadHls();
+    if (!window.Hls || !window.Hls.isSupported()) throw new Error("このブラウザでは録画を読めません");
+    const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.style.cssText = "position:fixed;left:-9999px;top:0;width:4px;height:4px;opacity:0;pointer-events:none"; document.body.appendChild(v);
+    const hls = new window.Hls({ maxBufferLength: 8, maxMaxBufferLength: 16 });
+    let fatal = ""; hls.on(window.Hls.Events.ERROR, (_, d) => { if (d && d.fatal) fatal = d.details || "error"; });
+    try {
+      hls.loadSource(`/api/mochica/miitel/video/${encodeURIComponent(vid)}.m3u8`); hls.attachMedia(v);
+      await once(v, "loadedmetadata", 45000);
+      const dur = v.duration; if (!(dur > 5)) throw new Error("録画の長さが分かりません");
+      const out = [];
+      for (const p of [0.2, 0.45, 0.7]) {
+        if (fatal) throw new Error(`録画を読めませんでした（${fatal}）`);
+        v.currentTime = dur * p; await once(v, "seeked", 45000);
+        if (v.readyState < 2) await once(v, "loadeddata", 15000).catch(() => {});
+        await new Promise((r) => setTimeout(r, 200));
+        const w = v.videoWidth, h = v.videoHeight; if (!w || !h) continue;
+        const k = Math.min(1, 1280 / w); const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        out.push({ c, url: c.toDataURL("image/jpeg", 0.72) });
+      }
+      if (!out.length) throw new Error("録画から絵を取れませんでした");
+      return out;
+    } finally { try { hls.destroy(); } catch {} v.remove(); }
+  }
+  // AI が返した顔の箱（0〜1000 の [上, 左, 下, 右]）を、少し広げた正方形で切り抜き、160×160 の小さな絵にする
+  function cropFace(fr, b) {
+    if (!fr || !Array.isArray(b)) return null;
+    const W = fr.c.width, H = fr.c.height; const [y0, x0, y1, x1] = b.map((n) => n / 1000);
+    const side = Math.min(Math.max((x1 - x0) * W, (y1 - y0) * H) * 1.5, W, H);
+    if (side < 24) return null;
+    const sx = Math.max(0, Math.min(W - side, (x0 + x1) / 2 * W - side / 2)), sy = Math.max(0, Math.min(H - side, (y0 + y1) / 2 * H - side / 2));
+    const c = document.createElement("canvas"); c.width = c.height = 160;
+    c.getContext("2d").drawImage(fr.c, sx, sy, side, side, 0, 0, 160, 160);
+    return c.toDataURL("image/jpeg", 0.8);
   }
   function drawCall() {
     // 会社を選ばずに開いた（#call を直に開いた・読み直した）ときは、更新管理へ
@@ -746,6 +888,8 @@
     const ppl = []; const seen = new Set();
     for (const c of d.sf.contacts) { if (seen.has(c.Id)) continue; seen.add(c.Id); ppl.push(c); }
     const frontId = o && o.front_PIC__c; ppl.sort((a, b) => (b.Id === frontId) - (a.Id === frontId));
+    // 採用担当者のカードと MOCHICA のアカウントのカードは、顔やアカウントが後から届いたときにそこだけ描き直す（記録の入力中の文字を消さないため）
+    S.pplCtx = { aid: d.aid, ppl, frontId, phone: r.phone };
     const cf = S.cf; const keys = (d.resultKeys || {})[S.cKind] || [];
     // これまでのやり取り：SF の活動・予定、SHOBO の架電と記録、カレンダーの予定をまとめて新しい順に
     const mineTask = new Set(d.calls.map((x) => x.sf_task_id).filter(Boolean));
@@ -785,10 +929,7 @@
       </div>
       <div class="g2">${txt("CS への引き継ぎ（営業から）", o && o.memo__c)}${txt("申し送り事項", o && o.message_sending__c)}${txt("顧客へのヒアリング内容", o && o.hearing_memo__c)}${txt("次のステップ", o && o.nextaction__c)}
       ${txt("初回利用時の課題", o && o.used_memo__c)}${[1, 2, 3, 4].map((i) => txt(`OBフェーズ${i}での状況`, o && o[`ob${i}_memo__c`])).join("")}${txt("CS管理のメモ", cs.memo)}</div>
-      <section class="card"><div class="card-t">先方の人<small>押すと Zoom Phone でかかります</small></div><div class="ppl">
-        ${ppl.length ? ppl.map((c) => `<div class="row"><span class="g"><b>${esc(c.Name)}</b>${c.Id === frontId ? ' <span class="chip">窓口</span>' : ""} <small>${esc([c.Department, c.Title].filter(Boolean).join("・"))}</small>${c.Email ? ` <small>${esc(c.Email)}</small>` : ""}</span>
-          ${telBtn(c.Phone, c.Phone, { id: c.Id, name: c.Name })}${telBtn(c.MobilePhone, c.MobilePhone, { id: c.Id, name: c.Name })}</div>`).join("") : '<p class="cnt">SF に取引先責任者がいません。</p>'}
-        ${r.phone ? `<div class="row"><span class="g"><b>会社の電話</b></span>${telBtn(r.phone, r.phone, { name: "会社の電話" })}</div>` : ""}</div></section>
+      ${pplCard()}${mcAcctCard()}
       <section class="card" id="csCF"><div class="card-t">記録する<small>${esc(KD[S.cKind] || "更新架電")}・SF の${o ? "オンボーディング" : "取引先"}に「日付_電話_名前」で残ります</small></div>
         <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(RS[k])}</button>`).join("")}</div>
         <div class="bar">
@@ -842,6 +983,12 @@
     if (a === "c-save") return saveCall(b, v === "next");
     if (a === "c-retry") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/sf-retry`); toast(j.sf && j.sf.ok ? "SF に書きました" : (j.sf && j.sf.err) || "書けませんでした", !(j.sf && j.sf.ok)); await pickCall(S.cSel, S.cCy); });
     if (a === "c-undo") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/undo`); toast("取り消しました。" + (j.sfNote || "")); await pickCall(S.cSel, S.cCy); });
+    // 違う人の顔を外す：まちがって押しても外れないよう、2回押して外す
+    if (a === "c-fhide") {
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "もう一度押すと外す"; return; }
+      return busy(b, async () => { const aid = S.cSel; await api("POST", `/api/mochica/cs/faces/${encodeURIComponent(aid)}/${b.dataset.id}/hide`); toast("顔を外しました。"); await faceLoad(aid); });
+    }
+    if (a === "c-frun") return faceRun(S.cSel);
   }
 
   // ---------- 押す・書く ----------
