@@ -3108,6 +3108,38 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       e.currentTarget.disabled = false;
     });
   }
+  // 今日の分の内訳の帯の部品（管理者の「かけるの状態」と、SHOWIN のメンバー別の画面で同じ色・同じ見た目にするため、ここにまとめた）
+  function srcKit(items) {
+  // 今日の分の内訳の帯（2026-12-07 福井さん「各メンバーの今日の200が、どこからのリードが何件か、帯で比率が一目で分かるように」）。
+  //   色は人をまたいで同じ（全員の合計が多い順に色を割り当てる）ので、人どうしを見比べられる。色が尽きた分は灰色の「そのほか」にまとめる
+  const SRC_PAL = ["#0B6E78", "#E0A526", "#4C8BD6", "#1d9e75", "#D9663B", "#8A6FD1", "#C75B9B"], SRC_REST = "#B8C4C7";
+  const srcTot = new Map(); for (const x of items) for (const s of ((x.today && x.today.srcs) || [])) if (s.v !== "そのほか") srcTot.set(s.v, (srcTot.get(s.v) || 0) + s.n);
+  const srcRank = [...srcTot.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), "ja")).map((e) => e[0]);
+  const colorOf = (v) => { const i = srcRank.indexOf(v); return i >= 0 && i < SRC_PAL.length ? SRC_PAL[i] : SRC_REST; };
+  const srcCell = (x) => {
+    const t = x.today; if (!x.email || !t || !t.inCall || !(t.srcs || []).length) return '<span class="mcc-note">-</span>';
+    const tot = t.srcs.reduce((s, y) => s + y.n, 0) || 1;
+    // 色が同じ（灰色）の小さな塊は1つの帯にまとめ、マウスを乗せると中身が出る
+    const segs = []; for (const s of t.srcs) { const c = s.v === "そのほか" ? SRC_REST : colorOf(s.v); const last = segs[segs.length - 1];
+      if (c === SRC_REST && last && last.c === SRC_REST) { last.n += s.n; last.names.push(s); } else segs.push({ c, n: s.n, names: [s] }); }
+    const label = (g) => g.c === SRC_REST ? `そのほか：${g.names.map((s) => `${s.v === "そのほか" ? "ほか" : s.v} ${s.n}件`).join("・")}` : g.names[0].v;
+    const pct = (n) => Math.round((n / tot) * 100);
+    return `<div class="mcc-srcband" role="img" aria-label="今日の分 ${tot}件の内訳：${esc(segs.map((g) => `${label(g)} ${g.n}件`).join("、"))}">${segs.map((g) =>
+      `<span style="flex:${g.n} 1 0;background:${g.c}" title="${esc(label(g))}：${g.n}件（${pct(g.n)}％）">${g.n / tot >= 0.12 ? `<b>${g.n}</b>` : ""}</span>`).join("")}</div>`;
+  };
+  const srcRestN = srcRank.slice(SRC_PAL.length).reduce((s, v) => s + srcTot.get(v), 0) + items.reduce((s, x) => s + (((x.today && x.today.srcs) || []).find((y) => y.v === "そのほか") || { n: 0 }).n, 0);
+  const srcLegend = srcRank.length ? `<div class="mcc-srcleg">${srcRank.slice(0, SRC_PAL.length).map((v, i) => `<span><i style="background:${SRC_PAL[i]}"></i>${esc(v)}<small>${srcTot.get(v)}件</small></span>`).join("")}${srcRestN ? `<span><i style="background:${SRC_REST}"></i>そのほか<small>${srcRestN}件</small></span>` : ""}</div>` : "";
+    return { srcCell, srcLegend, colorOf, SRC_REST };
+  }
+  // メンバー別の画面から：その人（BALES の所有者名 owner）の今日の分の帯と、ソースごとの件数・％。色は readiness の全員の合計順で決める（管理者の表と同じ色）
+  window.mcTodaySrcBand = (j, owner) => {
+    const items = (j && j.items) || [], norm = (s) => String(s || "").replace(/[\s　]+/g, "");
+    const x = items.find((y) => y.owner && norm(y.owner) === norm(owner)); if (!x) return "";
+    const t = x.today; if (!t || !t.inCall || !(t.srcs || []).length) return "";
+    const { srcCell, colorOf } = srcKit(items), tot = t.srcs.reduce((s, y) => s + y.n, 0) || 1;
+    return `<div class="bl-lc mcc-srcmem"><b>今日の分の内訳（リードソース別）</b><small>${Number(t.inCall)}件</small>${srcCell({ ...x, email: x.email || "-" })}
+      <div class="mcc-srcleg">${t.srcs.map((s) => `<span><i style="background:${s.v === "そのほか" ? "#B8C4C7" : colorOf(s.v)}"></i>${esc(s.v)}<small>${s.n}件・${Math.round(s.n / tot * 100)}％</small></span>`).join("")}</div></div>`;
+  };
   let readyBox = null;
   async function drawReady(el, pre) {
     const box = el || (readyBox && readyBox.isConnected ? readyBox : $("mccReady")); if (!box || !box.isConnected) return null; readyBox = box;
@@ -3120,25 +3152,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       //   押さなくても、理由別の内訳が title で見える（「残りが多いのに出ない」を数で説明するため。2026-12-07）
       const au = t.audit && t.audit.why ? Object.entries(t.audit.why).filter(([k, v]) => v > 0 && k !== "callable").map(([k, v]) => `${({ done: "今日もうかけた", wait: "掛け直し待ち", later: "次にかける日が先", skip: "本人が飛ばした", when: "検討時期待ち", hide: "出さない会社", locked: "ほかの人が開いている", ban: "アポ禁", owner: "所有者がほかの人", same: "同じ会社名をかけた", out: "対象外" })[k] || k} ${v}`).join("・") : "";
       return `<span title="${esc(au ? `いまかけられる ${Number(t.left)}件。出ない内訳：${au}` : "")}">${t.inCall ? `${Number(t.left)}／${Number(t.inCall)}` : `${Number(t.n)}<small>（未）</small>`}</span>${t.hold != null ? `<br><small>手持ち ${Number(t.hold)}／${Number(t.holdTarget || 300)}</small>` : ""}`; };
-    // 今日の分の内訳の帯（2026-12-07 福井さん「各メンバーの今日の200が、どこからのリードが何件か、帯で比率が一目で分かるように」）。
-    //   色は人をまたいで同じ（全員の合計が多い順に色を割り当てる）ので、人どうしを見比べられる。色が尽きた分は灰色の「そのほか」にまとめる
-    const SRC_PAL = ["#0B6E78", "#E0A526", "#4C8BD6", "#1d9e75", "#D9663B", "#8A6FD1", "#C75B9B"], SRC_REST = "#B8C4C7";
-    const srcTot = new Map(); for (const x of items) for (const s of ((x.today && x.today.srcs) || [])) if (s.v !== "そのほか") srcTot.set(s.v, (srcTot.get(s.v) || 0) + s.n);
-    const srcRank = [...srcTot.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), "ja")).map((e) => e[0]);
-    const colorOf = (v) => { const i = srcRank.indexOf(v); return i >= 0 && i < SRC_PAL.length ? SRC_PAL[i] : SRC_REST; };
-    const srcCell = (x) => {
-      const t = x.today; if (!x.email || !t || !t.inCall || !(t.srcs || []).length) return '<span class="mcc-note">-</span>';
-      const tot = t.srcs.reduce((s, y) => s + y.n, 0) || 1;
-      // 色が同じ（灰色）の小さな塊は1つの帯にまとめ、マウスを乗せると中身が出る
-      const segs = []; for (const s of t.srcs) { const c = s.v === "そのほか" ? SRC_REST : colorOf(s.v); const last = segs[segs.length - 1];
-        if (c === SRC_REST && last && last.c === SRC_REST) { last.n += s.n; last.names.push(s); } else segs.push({ c, n: s.n, names: [s] }); }
-      const label = (g) => g.c === SRC_REST ? `そのほか：${g.names.map((s) => `${s.v === "そのほか" ? "ほか" : s.v} ${s.n}件`).join("・")}` : g.names[0].v;
-      const pct = (n) => Math.round((n / tot) * 100);
-      return `<div class="mcc-srcband" role="img" aria-label="今日の分 ${tot}件の内訳：${esc(segs.map((g) => `${label(g)} ${g.n}件`).join("、"))}">${segs.map((g) =>
-        `<span style="flex:${g.n} 1 0;background:${g.c}" title="${esc(label(g))}：${g.n}件（${pct(g.n)}％）">${g.n / tot >= 0.12 ? `<b>${g.n}</b>` : ""}</span>`).join("")}</div>`;
-    };
-    const srcRestN = srcRank.slice(SRC_PAL.length).reduce((s, v) => s + srcTot.get(v), 0) + items.reduce((s, x) => s + (((x.today && x.today.srcs) || []).find((y) => y.v === "そのほか") || { n: 0 }).n, 0);
-    const srcLegend = srcRank.length ? `<div class="mcc-srcleg">${srcRank.slice(0, SRC_PAL.length).map((v, i) => `<span><i style="background:${SRC_PAL[i]}"></i>${esc(v)}<small>${srcTot.get(v)}件</small></span>`).join("")}${srcRestN ? `<span><i style="background:${SRC_REST}"></i>そのほか<small>${srcRestN}件</small></span>` : ""}</div>` : "";
+    const { srcCell, srcLegend } = srcKit(items);
     box.innerHTML = `<h2>インサイドの「かける」の状態${bad ? `<span class="mcc-badge danger" style="margin-left:8px">止まっている人 ${bad}人</span>` : '<span class="mcc-badge" style="margin-left:8px">全員かけられます</span>'}</h2>
       ${j.banOk ? "" : '<p class="mcc-note" style="color:#B4441F;font-weight:700">アプローチ禁止の名簿が読めないため、全員の「かける」が止まっています。</p>'}
       ${(j.orphans || []).length ? `<p class="mcc-note">BALES の所有者のうち、kinbot のだれとも名前が合わない人：${(j.orphans || []).map((o) => `${esc(o.name)}（${Number(o.n || 0)}件）`).join("・")}。この人たちの今日かけるリストは、だれの「かける」にも出ません（インターンでない人はそのままで大丈夫です）。</p>` : ""}
