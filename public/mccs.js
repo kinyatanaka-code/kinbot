@@ -744,7 +744,7 @@
     const parts = [];
     if (fd.msg) parts.push(esc(fd.msg));
     if (!fd.ai && !(fd.faces || []).length) parts.push((fd.videos || []).length ? `この会社の MiiTel の録画が ${fd.videos.length} 本あります。録画から顔を探す AI は、まだ止めてあります（管理者の設定 MCCS_FACE_AI）。` : "");
-    if (fd.ai && !(fd.videos || []).length && !(fd.faces || []).length) parts.push("この会社の MiiTel の録画（題名に会社名が入っていて、録画が SHOBO に届いているもの）が、まだありません。");
+    if (fd.ai && !(fd.videos || []).length && !(fd.faces || []).length) parts.push("この会社の MiiTel の録画（題名に会社名が入っているか、SF の取引先がこの会社の会議で、録画が SHOBO に届いているもの）が、まだありません。");
     if (fd.ai && rest && fd.left > 0) parts.push(`<button type="button" class="btn sm" data-act="c-frun">ほかの録画からも顔を探す（残り ${rest} 本）</button>`);
     if (fd.ai && rest && fd.left <= 0) parts.push("今日 AI が見られる録画の上限に達しました。明日また開いてください。");
     return parts.filter(Boolean).join(" ");

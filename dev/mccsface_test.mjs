@@ -63,6 +63,7 @@ else {
     custData: async () => ({ rows: cust, csv: true, sfBase: "", notes: [] }), csvAccounts: async () => [], custVer: () => 0,
     listMembers: async () => [{ email: "cs@example.com", name: "担当A", active: true, businesses: ["MOCHICA"], biz_roles: { MOCHICA: ["cs"] } },
       { email: "doc@example.com", name: "DOCの人", active: true, businesses: ["DOC"] }],
+    faceAccTtl: 0,   // 試験では SF の取引先の一覧を毎回読み直す
     askVision: async (prompt, frames) => { asked.push({ prompt, n: frames.length }); return { status: 200, json: answer }; } });
   const A = "001000000000001", B = "001000000000002";
   const jpg = (n) => "data:image/jpeg;base64," + "A".repeat(n);
@@ -129,6 +130,19 @@ else {
   assert.equal((await call("POST", `/api/mochica/cs/faces/${A}/find`, { body: { meeting: "v5", frames: [jpg(100)] } })).code, 429, "1日の上限");
   assert.equal((await call("GET", `/api/mochica/cs/faces/${A}`)).left, 0);
   ok("1日の上限");
+
+  // SF の取引先 ID でも当てる（題名に会社名が無い会議）
+  await pool.query(`INSERT INTO mochica_miitel_events (id, title, started_at, payload) VALUES
+    ('s1', '定例（担当：山田）', now() - interval '1 hours', '{"mt_video":{"fileId":"s1"},"mt_cal":{"sf":{"accountId":"001000000000001AAA"}}}'),
+    ('s2', '定例', now() - interval '2 hours', '{"mt_video":{"fileId":"s2"},"mt_cal":{"sf":{"accountId":"001000000000002AAA"}}}'),
+    ('s3', '録画なし', now() - interval '3 hours', '{"mt_cal":{"sf":{"accountId":"001000000000001AAA"}}}'),
+    ('v1x', '株式会社あおば工業 再掲', now() - interval '4 hours', '{"mt_video":{"fileId":"x"},"mt_cal":{"sf":{"accountId":"001000000000001AAA"}}}')`);
+  g = await call("GET", `/api/mochica/cs/faces/${A}`);
+  assert.deepEqual(g.videos.map((v) => v.id).slice(0, 2), ["s1", "v1x"], "取引先で当たる録画も新しい順に入る・同じ会議は1つ");
+  assert.ok(!g.videos.some((v) => ["s2", "s3"].includes(v.id)), "よその取引先・録画の無い会議は入らない");
+  assert.equal(new Set(g.videos.map((v) => v.id)).size, g.videos.length);
+  assert.deepEqual((await call("GET", `/api/mochica/cs/faces/${B}`)).videos.map((v) => v.id), ["s2", "v4"]);
+  ok("SF の取引先 ID でも録画を当てる");
 
   // ---------- 3. 重さ（会議3万件・顔2000枚） ----------
   await pool.query(`INSERT INTO mochica_miitel_events (id, title, started_at, payload)

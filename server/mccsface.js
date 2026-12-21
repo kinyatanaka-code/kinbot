@@ -68,16 +68,42 @@ export function registerMcCsFace(app, deps) {
   const ready = () => (_ready ||= (async () => { for (const q of DDL) await P().query(q); })().catch((e) => { _ready = null; throw e; }));
   const used = async () => (await P().query(`SELECT count(*)::int AS n FROM mc_cs_face_scans WHERE n >= 0 AND at >= date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'`)).rows[0].n;
 
-  // その会社の録画（題名に会社名が入っていて、録画がドライブにあるもの）。文字起こしの入った大きな列は、題名で絞ったあとの数件だけ読む
+  // SF の取引先 ID → その会社の録画（会議に結びつけた SF の取引先。2026-12-21 福井さん「SF の取引先 ID でも当てるようにして」）。
+  //   題名に会社名が無い会議（「〇〇様」だけ・担当の名前だけ）も拾うため。取引先 ID は文字起こしと同じ大きな列（payload）の中にあるので、
+  //   会社を開くたびに表全体を読むと重い。表全体は30分に1回だけ読み、取引先ごとの一覧にして覚えておく（新しい録画は最大30分おくれて出る）
+  const accTtl = deps.faceAccTtl ?? 30 * 60e3;
+  const acc = { at: 0, map: new Map(), p: null };
+  async function accBuild() {
+    const rows = (await P().query(`SELECT id, title, participants, COALESCE(started_at, received_at) AS at, left(payload->'mt_cal'->'sf'->>'accountId', 15) AS a
+      FROM mochica_miitel_events WHERE COALESCE(started_at, received_at) > now() - interval '730 days' AND payload ? 'mt_video'`)).rows;
+    const m = new Map();
+    for (const r of rows) { if (!r.a) continue; const l = m.get(r.a); if (l) l.push(r); else m.set(r.a, [r]); }
+    acc.map = m; acc.at = Date.now();
+  }
+  async function byAccount(aid) {
+    if (!/^001[0-9A-Za-z]{12}$/.test(aid)) return [];   // CSV にだけある会社（n:…）は SF の取引先が無い
+    if (Date.now() - acc.at >= accTtl) {
+      // 読み直しは1本だけ。失敗したら5分は前の一覧のまま（開くたびに重い読み直しをくり返さないため）
+      acc.p ||= accBuild().catch((e) => { console.error("[mccsface]", String(e && e.message || e).slice(0, 200)); acc.at = Date.now() - accTtl + 5 * 60e3; }).finally(() => { acc.p = null; });
+      // 待つのは数秒まで。間に合わなければ前の一覧（初めてなら題名で当てた分だけ）で返す
+      await Promise.race([acc.p, new Promise((r) => setTimeout(r, 4000))]);
+    }
+    return acc.map.get(aid) || [];
+  }
+
+  // その会社の録画（録画がドライブにあるもの）。①題名に会社名が入っている会議（文字起こしの入った大きな列は、題名で絞ったあとの数件だけ読む）
+  //   ②SF の取引先がその会社の会議。両方を合わせて新しい順
   async function videosOf(acct) {
     const words = likeWords(acct.name);
-    if (!words.length) return [];
-    const cand = (await P().query(`SELECT id, title, participants, COALESCE(started_at, received_at) AS at FROM mochica_miitel_events
+    const cand = !words.length ? [] : (await P().query(`SELECT id, title, participants, COALESCE(started_at, received_at) AS at FROM mochica_miitel_events
       WHERE COALESCE(started_at, received_at) > now() - interval '730 days' AND (${words.map((_, i) => `title ILIKE $${i + 1}`).join(" OR ")}) ORDER BY COALESCE(started_at, received_at) DESC LIMIT 30`,
       words.map((w) => `%${w.replace(/[\\%_]/g, "\\$&")}%`)).catch(() => ({ rows: [] }))).rows.filter((m) => titleHasCompany(m.title, acct.name));
-    if (!cand.length) return [];
-    const hv = new Set((await P().query(`SELECT id FROM mochica_miitel_events WHERE id = ANY($1::text[]) AND payload ? 'mt_video'`, [cand.map((m) => String(m.id))]).catch(() => ({ rows: [] }))).rows.map((r) => String(r.id)));
-    const vids = cand.filter((m) => hv.has(String(m.id)));
+    const hv = !cand.length ? new Set() : new Set((await P().query(`SELECT id FROM mochica_miitel_events WHERE id = ANY($1::text[]) AND payload ? 'mt_video'`, [cand.map((m) => String(m.id))]).catch(() => ({ rows: [] }))).rows.map((r) => String(r.id)));
+    const seen = new Set();
+    const vids = [...cand.filter((m) => hv.has(String(m.id))), ...(await byAccount(acct.aid))]
+      .filter((m) => { const k = String(m.id); if (seen.has(k)) return false; seen.add(k); return true; })
+      .sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 30);
+    if (!vids.length) return [];
     const done = new Map((await P().query(`SELECT meeting_id, n FROM mc_cs_face_scans WHERE meeting_id = ANY($1::text[])`, [vids.map((m) => String(m.id))])).rows.map((r) => [r.meeting_id, r.n]));
     return vids.map((m) => ({ id: String(m.id), title: m.title || "", who: line(m.participants, 300), at: m.at, scanned: done.has(String(m.id)), n: done.get(String(m.id)) ?? null }));
   }
