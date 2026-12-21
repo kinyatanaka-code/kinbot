@@ -91,6 +91,10 @@
       .kc-pvtbl table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
       .kc-pvtbl th { position: sticky; top: 0; background: #E1F5EE; color: #0d5b47; text-align: left; font-weight: 700; padding: 8px 10px; border-bottom: 1px solid #cfe3da; white-space: nowrap; }
       .kc-pvtbl td { padding: 8px 10px; border-bottom: 1px solid #eef2f0; vertical-align: top; line-height: 1.6; min-width: 120px; max-width: 420px; white-space: pre-wrap; word-break: break-word; }
+      .kc-pvzip { background: #fff; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+      .kc-pvziph { font-size: 12px; color: #5a6b63; padding: 2px 6px 4px; }
+      .kc-pvzipi { display: flex; justify-content: space-between; gap: 10px; text-align: left; border: 1px solid #e3ebe7; background: #f7faf8; border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px; color: #14231d; cursor: pointer; }
+      .kc-pvzipi small { color: #7a8c84; white-space: nowrap; } .kc-pvzipi.on { border-color: #1d9e75; background: #E1F5EE; color: #0d5b47; font-weight: 700; }
       .kc-pvtext { background: #fff; border-radius: 10px; padding: 14px; margin: 0; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
       @media (max-width: 600px) { .kc-pv { padding: 8px; } .kc-pvbody { padding: 4px; } }
     </style>
@@ -106,6 +110,6 @@
     <div class="kc-note">CS の会社を、打ち合わせの新しい順に並べています。カードに資料やフォルダを入れて、トラッキングのリンクを発行できます（開かれたら緑の点）。フォルダは、中の資料をまとめて1つのリンクで送れます。</div>
     <div id="kcGrid" class="kc-grid"><div class="kc-load">読み込み中…</div></div>
     <input type="file" id="kcFile" hidden multiple accept=".pdf,.pptx,.ppt,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" />
-    <script src="kincloud.js?v=20261221u"></script>
+    <script src="kincloud.js?v=20261221v"></script>
   </body>
 </html>

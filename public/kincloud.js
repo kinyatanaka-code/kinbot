@@ -145,6 +145,52 @@ async function drawPdf(box, src) {
 // 種類がはっきりしない資料（種類の印が空・テキスト・CSV）は、中身を読んでから見せ方を決める（2026-12-21 田中さん「フォルダにしたらこうなってしまった」）。
 //   前は種類の印が空だと PDF と決めつけていたので、CSV などが「Invalid PDF structure」になっていた。
 //   PDF（先頭が %PDF）→ ページを描く／画像 → そのまま／文字（CSV は表にする）→ そのまま読める形／それ以外 → 別の画面で開く
+const isZip = (d) => /zip/i.test(String((d && d.mime) || "")) || /\.zip$/i.test(String((d && d.filename) || ""));
+// zip の中身を読む（新しい道具を足さず、ブラウザの解凍だけで）。中のファイルの一覧を出し、押すとその場で中身を見せる（2026-12-21 田中さん「フォルダにしたらこうなってしまった」）。
+//   Windows で作った zip の日本語の名前（Shift_JIS）にも対応する
+function zipEntries(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength); let e = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("zip の目次が見つかりません");
+  const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const out = [];
+  for (let k = 0; k < n && p + 46 <= buf.length; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const flag = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), size = dv.getUint32(p + 24, true);
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const raw = buf.subarray(p + 46, p + 46 + nl);
+    let name; try { name = new TextDecoder(flag & 0x800 ? "utf-8" : "shift_jis").decode(raw); } catch { name = new TextDecoder("utf-8").decode(raw); }
+    if (!/\/$/.test(name) && !/(^|\/)(__MACOSX|\.DS_Store)/.test(name)) out.push({ name, method, csize, size, off });
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function zipRead(buf, en) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const st = en.off + 30 + dv.getUint16(en.off + 26, true) + dv.getUint16(en.off + 28, true);
+  const part = buf.subarray(st, st + en.csize);
+  if (en.method === 0) return part;
+  if (en.method !== 8 || typeof DecompressionStream === "undefined") throw new Error("この zip の形は、ここでは開けません");
+  return new Uint8Array(await new Response(new Blob([part]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+}
+async function drawZip(box, buf, src) {
+  const list = zipEntries(buf);
+  if (!list.length) { box.innerHTML = '<div class="kc-pvmsg">zip の中にファイルがありません。</div>'; return; }
+  const kb = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
+  box.innerHTML = `<div class="kc-pvzip"><div class="kc-pvziph">zip の中身（${list.length}件）。押すと下に出ます</div>${list.map((en, i) => `<button type="button" class="kc-pvzipi" data-zi="${i}"><span>${esc(en.name)}</span><small>${kb(en.size)}</small></button>`).join("")}</div><div data-zbody></div>`;
+  const body = box.querySelector("[data-zbody]");
+  const open = async (i) => {
+    box.querySelectorAll("[data-zi]").forEach((b) => b.classList.toggle("on", +b.dataset.zi === i));
+    const en = list[i]; body.innerHTML = '<div class="kc-pvmsg">読み込み中…</div>';
+    try {
+      const bytes = await zipRead(buf, en);
+      const ext = (en.name.match(/\.([a-z0-9]+)$/i) || [])[1] || "";
+      const mime = /^(png|jpe?g|gif|webp)$/i.test(ext) ? `image/${ext.toLowerCase().replace("jpg", "jpeg")}` : /^pdf$/i.test(ext) ? "application/pdf" : "";
+      await drawBytes(body, bytes, mime, { filename: en.name }, src);
+    } catch (err) { body.innerHTML = `<div class="kc-pvmsg">うまく開けませんでした（${esc(err.message)}）。</div>`; }
+  };
+  box.querySelectorAll("[data-zi]").forEach((b) => b.addEventListener("click", () => open(+b.dataset.zi)));
+  open(0);
+}
 const isText = (d) => /^text\//i.test(String((d && d.mime) || "")) || /\.(csv|tsv|txt|md|log)$/i.test(String((d && d.filename) || ""));
 function csvRows(t) {
   const rows = []; let row = [], cell = "", q = false;
@@ -164,7 +210,15 @@ async function drawSniffed(box, src, d) {
   try {
     const r = await fetch(src, { credentials: "same-origin" }); if (!r.ok) return fail("資料を読み込めませんでした。");
     const ct = String(r.headers.get("content-type") || ""); const buf = new Uint8Array(await r.arrayBuffer());
+    await drawBytes(box, buf, ct, d, src);
+  } catch (err) { fail(`うまく表示できませんでした（${err.message}）。`); }
+}
+async function drawBytes(box, buf, ct, d, src) {
+  const fail = (m) => { box.innerHTML = `<div class="kc-pvmsg">${esc(m)}<br><a class="kc-btn" style="text-decoration:none;display:inline-block;margin-top:10px" href="${src}" target="_blank" rel="noopener">別の画面で開く</a></div>`; };
+  {
     const head = String.fromCharCode(...buf.subarray(0, 5));
+    if (head.startsWith("PK\x03\x04") && /\.(pptx|xlsx|docx)$/i.test(String((d && d.filename) || ""))) return fail("この資料は、ここではそのまま開けません。別の画面で開くか、ダウンロードして開いてください。");
+    if (head.startsWith("PK\x03\x04")) return drawZip(box, buf, src);
     if (head === "%PDF-") return drawPdf(box, { data: buf });
     if (/^image\//i.test(ct)) { const u = URL.createObjectURL(new Blob([buf], { type: ct })); box.innerHTML = `<img src="${u}" alt="" class="kc-pvpage" />`; return; }
     const looksText = /^text\//i.test(ct) || isText(d) || buf.subarray(0, 4096).indexOf(0) === -1;
@@ -181,7 +235,7 @@ async function drawSniffed(box, src, d) {
       }
     }
     box.innerHTML = `<pre class="kc-pvtext">${esc(t.slice(0, 300000))}</pre>`;
-  } catch (err) { fail(`うまく表示できませんでした（${err.message}）。`); }
+  }
 }
 function showPreview(docId, d) {
   const pv = document.createElement("div"); pv.className = "kc-pv";
@@ -189,7 +243,7 @@ function showPreview(docId, d) {
   const bar = `<div class="bar"><b>${esc((d && d.name) || "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div>`;
   if (isPpt(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><div class="kc-pvmsg">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div></div>`;
   else if (isImg(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><img src="${src}" alt="" class="kc-pvpage" /></div>`;
-  else if (isText(d)) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
+  else if (isText(d) || isZip(d)) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
   else if (isPdf(d) || !d || !d.mime) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
   else pv.innerHTML = `${bar}<iframe src="${src}"></iframe>`;
   pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
