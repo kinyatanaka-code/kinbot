@@ -143,6 +143,44 @@ export function sortForLead(items, cats) {
     .sort((a, b) => hit(b) - hit(a) || String(b.posted || "").localeCompare(String(a.posted || "")) || (b.id || 0) - (a.id || 0));
 }
 
+// 口コミの要点（2026-12-15 福井さん「口コミがめちゃくちゃ見にくい。テレアポで活用できそうなものに絞り、一目でわかるようにまとめて表示」）。
+//   口コミを「テーマ」に分け、テレアポで使える順（採用の困りごと → 選考の進め方 → 働き方 → 良い点）に、テーマごとに代表の1件を出す。
+//   分け方は言葉の決まりだけ（AI を呼ばない＝お金は増えない・開くたびに同じ結果になる）。1件が複数のテーマに入ることもある。
+//   kind：pain＝採用の困りごと（人材サービスの話につながる）、info＝話のきっかけ、good＝求人で打ち出せる良い点
+export const REVIEW_THEMES = [
+  { k: "teichaku", label: "定着・離職", kind: "pain", re: /辞め|離職|定着|退職|退社|続かな|入れ替わ|若手が(少|い)な|中堅が育|人の出入り/ },
+  { k: "ikusei", label: "教育・育成", kind: "pain", re: /教育|研修|OJT|育成|育た|育ち|教わ|教えて|指導|マニュアル|丸投げ|手探り/ },
+  { k: "hitode", label: "人手不足", kind: "pain", re: /人手不足|人が足り|人手が足り|人員|少ない人数|欠員|人材不足|穴埋め|人材を?確保/ },
+  { k: "senko", label: "選考の進め方", kind: "info", re: /面接|選考/, topic: /面接|選考/ },
+  { k: "hataraki", label: "残業・休み", kind: "info", re: /残業|休日出勤|連勤|有給|有休|年休|休暇|夜勤|交代|拘束|代休|年間休日|土曜も|土日/ },
+  { k: "kyuyo", label: "給与・評価", kind: "info", re: /給与|給料|年収|昇給|昇格|評価|賞与|ボーナス|基本給|等級|待遇/ },
+  { k: "good", label: "良い点", kind: "good" },   // 評価4以上の口コミ（サイトの5段階）
+];
+export function themesOf(x) {
+  const txt = String(x.gist || ""), tp = String(x.topic || "");
+  return REVIEW_THEMES.filter((t) => (t.k === "good" ? x.rating != null && +x.rating >= 4
+    : t.k === "senko" ? x.kind === "student" || t.topic.test(tp) || t.re.test(txt) : t.re.test(txt))).map((t) => t.k);
+}
+//   items は sortForLead のあと（募集職種と同じ → 新しい順）。テーマごとの代表は ids の先頭。
+//   困りごとのテーマは評価の低い口コミ（不満がはっきりしたもの）を先に、良い点は評価の高いものを先に。同じ評価なら元の並び
+//   （「キャリアのために前向きに辞めた」のような口コミが「定着・離職」の代表に出ないように。2026-12-15 デモで見つけた）
+export function digestReviews(items) {
+  const by = new Map(REVIEW_THEMES.map((t) => [t.k, []]));
+  items.forEach((x, i) => { for (const k of (x.themes || themesOf(x))) by.get(k).push({ id: x.id, i, r: x.rating == null ? 3 : +x.rating }); });
+  const order = (kind) => (a, b) => (kind === "pain" ? a.r - b.r : kind === "good" ? b.r - a.r : 0) || a.i - b.i;
+  const themes = REVIEW_THEMES.map((t) => ({ k: t.k, label: t.label, kind: t.kind, n: by.get(t.k).length, ids: by.get(t.k).sort(order(t.kind)).map((x) => x.id) })).filter((t) => t.n);
+  // 代表（pick）は、ほかのテーマの代表と同じ口コミにしない（1件が「定着」と「教育」の両方に入ると、同じ文が2行並んで見にくいため）。
+  //   代わりが無ければ同じものを使う
+  const used = new Set();
+  for (const t of themes) { t.pick = t.ids.find((id) => !used.has(id)) ?? t.ids[0]; used.add(t.pick); }
+  const pains = themes.filter((t) => t.kind === "pain").sort((a, b) => b.n - a.n);
+  // トークのきっかけ：困りごとの声が2件以上ある会社だけ、多いテーマ（2つまで）を1文で
+  const hook = pains.length && pains.reduce((s, t) => s + t.n, 0) >= 2
+    ? `多い困りごと：${pains.slice(0, 2).map((t) => `「${t.label}」`).join("")}。決めつけず「〜でお困りでは？」と聞く形で`
+    : "";
+  return { themes, hook, used: new Set(themes.flatMap((t) => t.ids)).size };
+}
+
 // 次に集める会社を選ぶ（rows はかける順に並んだリード）。会社名の鍵が同じものは1社にまとめ、最近見た会社は飛ばす
 export function pickQueue(rows, checked, limit) {
   const out = [], seen = new Set();
@@ -222,7 +260,8 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
       if (!REVIEW_SOURCES[k] || !v || v.none) continue;
       sources[k] = { name: REVIEW_SOURCES[k].name, score: v.score == null ? null : +v.score, count: v.count == null ? null : +v.count, url: urlOk(k, v.url) ? v.url : "" };
     }
-    res.json({ ok: true, items, total: rs.rows.length, matchCats: [...cats], roles, sources, checkedAt: c ? c.checked_at : null });
+    for (const x of items) x.themes = themesOf(x);
+    res.json({ ok: true, items, digest: digestReviews(items), total: rs.rows.length, matchCats: [...cats], roles, sources, checkedAt: c ? c.checked_at : null });
   }));
 
   // ---- 集める側（Claude in Chrome）：次に集める会社 ----
