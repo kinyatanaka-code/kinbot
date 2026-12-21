@@ -442,6 +442,25 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, rotate: Number(rot), before: Number(cur.acf["default-rotate"] || 0) });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
+  // 場面の名前（固定ページのタイトル）を書きかえる（2026-12-21 田中さん「エディターでシーンの名称変更はできるか？」→「いいよ」）
+  //   変えるのはタイトルだけ。場面の ID（scene-id）とページの URL（slug）は変えないので、移動ボタンのつながりは切れない
+  app.post("/api/space/scene/:id/title", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); if (!site || !id) return res.status(400).json({ error: "どの空間の、どの場面かが分かりません" });
+      const title = String(req.body?.title || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 100);
+      if (!title) return res.status(400).json({ error: "場面の名前を入れてください" });
+      const { j: cur } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,title,acf`);
+      if (!cur || !cur.acf || !(cur.acf["is-scene"] || cur.acf["scene-id"])) return res.status(404).json({ error: "場面のページが見つかりません" });
+      const before = String(cur.title?.raw || "");
+      if (before !== title) await wpCall(dep, site, `/wp/v2/pages/${id}`, "POST", { title });
+      const { j: aft } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,title`);
+      if (String(aft?.title?.raw || "") !== title) return res.status(502).json({ error: "WordPress に入りませんでした（場面のページの名前を書きかえられませんでした）" });
+      cache.delete(site);
+      console.log(`[space] ${site} の場面 ${id} の名前を「${before}」→「${title}」にしました by ${req.user}`);
+      res.json({ ok: true, title, before });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も可能にしたい」）。
   //   同じ場所・同じ向きのまま、種類（type）と中身のファイル（panel-img / video_file）と本文の部品を入れかえる。
   //   部品の形は「足す」で作るものと同じ（画像＝板に #ID_src を貼る／動画＝空の部品に倍率。空間が video_file から動画を出す）。

@@ -246,7 +246,7 @@ async function openScene(sceneId, opt = {}) {
   const turn = (st.turn = (st.turn || 0) + 1);
   const keepSel = opt.keepView ? st.sel : null;
   st.scene = st.data.scenes.find((s) => s.sceneId === sceneId); st.sel = keepSel; st.wraps.clear();
-  try { $("seGearBtn").disabled = !st.scene; if (!$("seGearPop").hidden) { GEAR.val = norm180(st.scene?.rotate || 0); GEAR.prev = null; gearDraw(); } } catch {}
+  try { $("seGearBtn").disabled = !st.scene; if (!$("seGearPop").hidden) { GEAR.val = norm180(st.scene?.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); } } catch {}
   try { if (FL.on) { FL.sel = sceneId; flDraw(); } } catch {}
   try { if (HIST && HIST.scene !== sceneId) histReset(); } catch {}   // 場面を変えたら、戻る・進むの控えをここから始める
   rememberPlace(st.site, sceneId);
@@ -1504,11 +1504,14 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#seMoveGo") |
 const camYawDeg = () => { if (st.soft) return THREE.MathUtils.radToDeg(soft.yaw || 0); const lc = lookCtl(); return lc ? THREE.MathUtils.radToDeg(lc.yawObject.rotation.y) : 0; };
 const setCamYaw = (deg) => { const r = THREE.MathUtils.degToRad(deg); if (st.soft) { soft.yaw = r; soft.redraw(); return; } const lc = lookCtl(); if (lc) { lc.yawObject.rotation.y = r; lc.pitchObject.rotation.x = 0; } };
 const norm180 = (d) => { let x = ((Math.round(d) % 360) + 360) % 360; if (x > 180) x -= 360; return x; };
-const GEAR = { val: 0, prev: null };
+const GEAR = { val: 0, prev: null, prevName: null };
 function gearDraw() {
   const P = $("seGearPop"); if (!P || P.hidden || !st.scene) return;
   const cur = norm180(st.scene.rotate || 0);
   P.innerHTML = `<h4>場面の設定：${esc(st.scene.title)}</h4>
+    <div>場面の名前</div>
+    <div class="row"><input type="text" class="se-in" id="seGearName" maxlength="100" value="${esc(st.scene.title)}" style="flex:1;min-width:0"><button type="button" class="se-btn" id="seGearNameSave" disabled>名前を保存</button></div>
+    ${GEAR.prevName !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearNameUndo">前の名前（${esc(GEAR.prevName)}）に戻す</button></div>` : ""}
     <div>最初に向く方向（いま：<b>${cur}°</b>）</div>
     <div class="row"><input type="range" min="-180" max="180" step="1" id="seGearRng" value="${GEAR.val}"><span class="val" id="seGearVal">${GEAR.val}°</span></div>
     <div class="row"><button type="button" class="se-btn ghost" id="seGearHere">いま見ている向きにする</button></div>
@@ -1516,7 +1519,21 @@ function gearDraw() {
     ${GEAR.prev !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearUndo">前の向き（${GEAR.prev}°）に戻す</button></div>` : ""}
     <div class="note">見回してちょうどいい向きにしてから「いま見ている向きにする」を押すと楽です。保存すると、すぐ本番の空間に入ります。</div>`;
 }
-function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.prev = null; gearDraw(); } }
+function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.prev = null; GEAR.prevName = null; gearDraw(); } }
+// 場面の名前を変える（2026-12-21 田中さん「エディターでシーンの名称変更はできるか？」）。
+//   WordPress のページのタイトルだけを変える。場面の ID と URL は変わらないので、つながりはそのまま。上の場面の選択と間取り図の名前もすぐ直す
+async function gearNameSave(name) {
+  if (!st.scene || !st.canSave) return; const sc = st.scene; const nm = String(name || "").trim(); const before = sc.title;
+  if (!nm || nm === before) return;
+  try {
+    say("場面の名前を保存しています…");
+    await api(`/api/space/scene/${sc.id}/title`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, title: nm }) });
+    sc.title = nm; GEAR.prevName = before;
+    const o = [...($("seScene")?.options || [])].find((x) => x.value === sc.sceneId); if (o) o.textContent = `${nm}（${hotsOf(sc.sceneId).length}）`;
+    try { if (typeof FL !== "undefined" && FL.on) flDraw(); } catch {}
+    say(`場面の名前を「${nm}」にしました。本番の空間にも入っています`); gearDraw();
+  } catch (err) { say(`名前を保存できませんでした：${err.message}`); }
+}
 async function gearSave(v) {
   if (!st.scene || !st.canSave) return; const sc = st.scene; const before = norm180(sc.rotate || 0);
   try {
@@ -1532,8 +1549,13 @@ document.addEventListener("click", (e) => {
   if (e.target.id === "seGearHere") { GEAR.val = norm180(camYawDeg()); gearDraw(); }
   else if (e.target.id === "seGearCancel") { P.hidden = true; }
   else if (e.target.id === "seGearSave") gearSave(GEAR.val);
+  else if (e.target.id === "seGearNameSave") gearNameSave($("seGearName")?.value);
+  else if (e.target.id === "seGearNameUndo") { if (GEAR.prevName !== null) { const pv = GEAR.prevName; gearNameSave(pv).then(() => { GEAR.prevName = null; gearDraw(); }); } }
   else if (e.target.id === "seGearUndo") { if (GEAR.prev !== null) gearSave(GEAR.prev).then(() => { GEAR.prev = null; gearDraw(); }); }
 });
+document.addEventListener("input", (e) => { if (e.target.id !== "seGearName") return; const b = $("seGearNameSave"); if (b) b.disabled = !st.canSave || !e.target.value.trim() || e.target.value.trim() === st.scene?.title; });
+//   名前の欄で Enter を押したら保存する（キーボードの移動など、エディタのほかの操作に渡さない）
+document.addEventListener("keydown", (e) => { if (e.target.id !== "seGearName") return; e.stopPropagation(); if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); gearNameSave(e.target.value); } }, true);
 document.addEventListener("input", (e) => { if (e.target.id !== "seGearRng") return; GEAR.val = Number(e.target.value); $("seGearVal").textContent = `${GEAR.val}°`; setCamYaw(GEAR.val); const b = $("seGearSave"); if (b) b.disabled = GEAR.val === norm180(st.scene?.rotate || 0) || !st.canSave; });
 // ===== 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン作るか」・デザイン案 B）
 //   場面のピンを間取り図（画像があればその上、なければ方眼）に置き、選んだ場面の移動先を点線、向きを扇で見せる。
