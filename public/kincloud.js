@@ -129,7 +129,7 @@ async function drawPdf(box, src) {
   box.innerHTML = '<div class="kc-pvmsg">読み込み中…</div>';
   try {
     const lib = await loadPdfJs();
-    const pdf = await lib.getDocument(src).promise;
+    const pdf = await lib.getDocument(src).promise;   // src は URL か { data }（先に読んだ中身）
     box.innerHTML = "";
     const w = Math.max(200, box.clientWidth - 2), dpr = Math.min(2, window.devicePixelRatio || 1);
     for (let n = 1; n <= pdf.numPages; n++) {
@@ -140,7 +140,48 @@ async function drawPdf(box, src) {
       box.appendChild(cv);
       await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
     }
-  } catch (err) { box.innerHTML = `<div class="kc-pvmsg">うまく表示できませんでした（${esc(err.message)}）。<br><a class="kc-btn" style="text-decoration:none;display:inline-block;margin-top:10px" href="${src}" target="_blank" rel="noopener">別の画面で開く</a></div>`; }
+  } catch (err) { box.innerHTML = `<div class="kc-pvmsg">うまく表示できませんでした（${esc(err.message)}）。<br><a class="kc-btn" style="text-decoration:none;display:inline-block;margin-top:10px" href="${typeof src === "string" ? src : "#"}" target="_blank" rel="noopener">別の画面で開く</a></div>`; }
+}
+// 種類がはっきりしない資料（種類の印が空・テキスト・CSV）は、中身を読んでから見せ方を決める（2026-12-21 田中さん「フォルダにしたらこうなってしまった」）。
+//   前は種類の印が空だと PDF と決めつけていたので、CSV などが「Invalid PDF structure」になっていた。
+//   PDF（先頭が %PDF）→ ページを描く／画像 → そのまま／文字（CSV は表にする）→ そのまま読める形／それ以外 → 別の画面で開く
+const isText = (d) => /^text\//i.test(String((d && d.mime) || "")) || /\.(csv|tsv|txt|md|log)$/i.test(String((d && d.filename) || ""));
+function csvRows(t) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((v) => v !== ""));
+}
+async function drawSniffed(box, src, d) {
+  box.innerHTML = '<div class="kc-pvmsg">読み込み中…</div>';
+  const fail = (m) => { box.innerHTML = `<div class="kc-pvmsg">${esc(m)}<br><a class="kc-btn" style="text-decoration:none;display:inline-block;margin-top:10px" href="${src}" target="_blank" rel="noopener">別の画面で開く</a></div>`; };
+  try {
+    const r = await fetch(src, { credentials: "same-origin" }); if (!r.ok) return fail("資料を読み込めませんでした。");
+    const ct = String(r.headers.get("content-type") || ""); const buf = new Uint8Array(await r.arrayBuffer());
+    const head = String.fromCharCode(...buf.subarray(0, 5));
+    if (head === "%PDF-") return drawPdf(box, { data: buf });
+    if (/^image\//i.test(ct)) { const u = URL.createObjectURL(new Blob([buf], { type: ct })); box.innerHTML = `<img src="${u}" alt="" class="kc-pvpage" />`; return; }
+    const looksText = /^text\//i.test(ct) || isText(d) || buf.subarray(0, 4096).indexOf(0) === -1;
+    if (!looksText) return fail("この資料は、ここでは表示できません。");
+    let t = new TextDecoder("utf-8").decode(buf).replace(/^\uFEFF/, "");
+    if (/\uFFFD/.test(t.slice(0, 2000))) { try { t = new TextDecoder("shift_jis").decode(buf); } catch {} }   // Excel で作った CSV（Shift_JIS）にも対応
+    const isCsv = /\.(csv|tsv)$/i.test(String((d && d.filename) || "")) || /csv/i.test(String((d && d.mime) || "")) || (/^[^\n]*,[^\n]*,/.test(t) && t.split("\n").length > 1);
+    if (isCsv) {
+      const rows = csvRows(/\.tsv$/i.test(String((d && d.filename) || "")) ? t.replace(/\t/g, ",") : t).slice(0, 2000);
+      if (rows.length) {
+        const [h, ...rs] = rows;
+        box.innerHTML = `<div class="kc-pvtbl"><table><thead><tr>${h.map((v) => `<th>${esc(v)}</th>`).join("")}</tr></thead><tbody>${rs.map((r0) => `<tr>${h.map((_, i) => `<td>${esc(r0[i] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        return;
+      }
+    }
+    box.innerHTML = `<pre class="kc-pvtext">${esc(t.slice(0, 300000))}</pre>`;
+  } catch (err) { fail(`うまく表示できませんでした（${err.message}）。`); }
 }
 function showPreview(docId, d) {
   const pv = document.createElement("div"); pv.className = "kc-pv";
@@ -148,11 +189,12 @@ function showPreview(docId, d) {
   const bar = `<div class="bar"><b>${esc((d && d.name) || "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div>`;
   if (isPpt(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><div class="kc-pvmsg">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div></div>`;
   else if (isImg(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><img src="${src}" alt="" class="kc-pvpage" /></div>`;
-  else if (isPdf(d) || !d || !d.mime) pv.innerHTML = `${bar}<div class="kc-pvbody" data-pdf></div>`;
+  else if (isText(d)) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
+  else if (isPdf(d) || !d || !d.mime) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
   else pv.innerHTML = `${bar}<iframe src="${src}"></iframe>`;
   pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
   document.body.appendChild(pv);
-  const pb = pv.querySelector("[data-pdf]"); if (pb) drawPdf(pb, src);
+  const pb = pv.querySelector("[data-sniff]"); if (pb) drawSniffed(pb, src, d);
 }
 
 // ── フォルダの画面（2026-12-15 田中さん）。中の資料ごとに、プレビュー・リンクのコピー（まだなら発行してコピー）・フォルダから出す。

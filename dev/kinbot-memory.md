@@ -3991,3 +3991,4 @@ kincall（架電リスト）という別ツールも同じ画面群の中にあ�
 - 2026-12-21 田中さん「kinXsの担当者かえるやつは苗字と名前を分けてほしい」：先方の担当者の編集欄を「苗字」「名前」の2つに分けた（kxNameParts でスペースで分けて出し、保存は「苗字 名前」でつなぐ。SF の取引先責任者の LastName/FirstName は今までどおりスペースで分かれる）
 - 2026-12-21 田中さん「シートにだすときに苗字と名前を分けてほしい」：kinXs ユーザー一覧のスプレッドシート書き出し（kxSheetCsv）と、一斉配信の対象の書き出し（シート・CSV）で、担当者を「担当者の苗字」「担当者の名前」の2列に分けた
 - 2026-12-21 福井さん「MOCHICALLの架電画面にNEOENの弊社接触情報を表示」：server/mcneoen.js（GET /api/mccall/leads/:id/neoen）が kincall と同じ neoen_contacts を読み、架電画面の左の列（過去の商談の下）にたたむ欄「ネオキャリアとの接点」を出す。インターン生は /api/neoen/ を開けないので /api/mccall/ の下に置いた。未取得の会社は neoenRequest で読み込み待ちに回す（読むのは NEOEN を開いている Chrome）。履歴を伏せる人（blind）でも出す
+- 2026-12-21 田中さん「フォルダにしたらこうなってしまった」（kincloud のプレビューで CSV が Invalid PDF structure）：種類の印（mime）が空だと PDF と決めつけていた。drawSniffed で中身を読んで決める（%PDF→PDF.js、画像、CSV→表、文字→そのまま、ほかは別の画面で開く）
