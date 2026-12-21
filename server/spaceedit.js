@@ -460,7 +460,8 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       if (String(aft?.title?.raw || "") !== title) return res.status(502).json({ error: "WordPress に入りませんでした（場面のページの名前を書きかえられませんでした）" });
       cache.delete(site);
       //   左上の名前の差し替え（仕掛け）が置いてある空間は、仕掛けの中の名前もそろえる（2026-12-21 田中さん「公開していけた」）
-      let labels = null; try { labels = await sceneLabelsSync(site, { onlyIfExists: true, by: req.user }); } catch (e) { labels = { error: e.message }; }
+      //   仕掛けがまだ無い空間（あとから増えた会社）は、名前を変えたときに公開で置く（2026-12-21 田中さん「他の会社も同じだから設置してほしい」）
+      let labels = null; try { labels = await sceneLabelsSync(site, { createPublish: true, by: req.user }); } catch (e) { labels = { error: e.message }; }
       console.log(`[space] ${site} の場面 ${id} の名前を「${before}」→「${title}」にしました by ${req.user}`);
       res.json({ ok: true, title, before, labels });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
@@ -699,7 +700,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   テーマのホットスポットの読み込みは全部の場面に対して行われるので、1つ置けばどの場面のページでも効く。
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
   //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
-  async function sceneLabelsSync(site, { publish, onlyIfExists = false, by = "" } = {}) {
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "" } = {}) {
     const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
     const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
     if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
@@ -715,7 +716,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
     //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）
-    const status = publish === true ? "publish" : publish === false ? "draft" : (cur?.status === "publish" ? "publish" : "draft");
+    const status = publish === true ? "publish" : publish === false ? "draft" : cur ? (cur.status === "publish" ? "publish" : "draft") : (createPublish ? "publish" : "draft");
     let id = cur?.id, created = false;
     if (id) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content, status });
     else { const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: "[設定]場面の名前の差し替え（kinbot）", status, content }); id = j.id; created = true; await spaceBackupAdd(site, id, "（作った）", "", null, by).catch(() => null); }
