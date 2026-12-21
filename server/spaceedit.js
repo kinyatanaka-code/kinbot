@@ -688,24 +688,6 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, id: j.id, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
-  // 【一時的な確認用】ホットスポットの本文に、名前を差し替える小さな仕掛けを入れても WordPress が消さずに残すかを、公開しない下書きで確かめる（2026-12-21 田中さん「公開されない下書き試してみて」）。
-  //   下書きを1つ作る → 保存された本文と、表に出る形の本文を読む → すぐ完全に消す。お客様の空間には出ない。確かめたらこの入口は消す
-  app.post("/api/space/probe-html", async (req, res) => {
-    try {
-      const auth = need(req, res); if (!auth) return;
-      const site = siteOrigin(req.body?.site); if (!site) return res.status(400).json({ error: "空間がありません" });
-      const probe = `<a-entity id="kb-probe"></a-entity><img src="data:," alt="" style="display:none" onerror="window.__kbProbe=1"><script>window.__kbProbeS=1</script>`;
-      let me = null; try { const { j } = await wpGetE(site, "/wp/v2/users/me?context=edit&_fields=roles,capabilities"); me = j; } catch {}
-      const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: "[確認用]kinbot（すぐ消します）", status: "draft", content: htmlBlock(probe) });
-      let raw = "", rendered = "";
-      try { const { j: c } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,content,status`); raw = String(c?.content?.raw || ""); rendered = String(c?.content?.rendered || ""); }
-      finally { await wpCall(dep, site, `/wp/v2/hotspot/${j.id}?force=true`, "DELETE", null).catch(() => {}); }
-      const { j: gone } = await wpGetE(site, `/wp/v2/hotspot/${j.id}?context=edit&_fields=id,status`).catch(() => ({ j: null }));
-      res.json({ id: j.id, status: j.status, roles: me?.roles || null, unfiltered: me?.capabilities ? !!me.capabilities.unfiltered_html : null,
-        raw: { onerror: /onerror=/.test(raw), script: /<script>/.test(raw), aentity: /<a-entity/.test(raw) },
-        rendered: { onerror: /onerror=/.test(rendered), script: /<script>/.test(rendered), aentity: /<a-entity/.test(rendered) }, deleted: !gone || !gone.id || gone.status === "trash" ? true : gone.status });
-    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
-  });
   // 非公開（下書き）のホットスポットの一覧。お客様の空間には出ないが、エディタの一覧に「非表示」として出して、表示に戻せるようにする
   app.get("/api/space/drafts", async (req, res) => {
     try {
