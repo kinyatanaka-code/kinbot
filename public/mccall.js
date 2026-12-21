@@ -366,7 +366,7 @@
       if (!S.f.dialed) { S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; drawCenter(); }   // 発信ボタンを、読み終えた最新の番号で描き直す
       S.fresh = id;
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
-      loadAsk(id); loadReviews(id);
+      loadAsk(id); loadReviews(id); loadNeoen(id);
     } catch (e) { if (seq !== S.openSeq) return; setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
@@ -993,6 +993,7 @@
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
       <div class="mcc-badges">${fromListBadges(d.fromLists)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
       ${pastOppsHtml(d)}
+      ${neoenHtml(d)}
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
@@ -1016,6 +1017,7 @@
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
     const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+    const nb = $("mccNeoBox"); if (nb) nb.addEventListener("toggle", () => ls.set("mcc_neo_open", nb.open ? "1" : "0"));
     // 口コミのテーマの札：そのテーマの口コミだけを開く・閉じる（描き直さずにその場で）
     if (rb) rb.querySelectorAll("[data-rvt]").forEach((b) => b.addEventListener("click", () => {
       const l = rb.querySelector(`[data-rvl="${b.dataset.rvt}"]`); if (!l) return;
@@ -1094,6 +1096,43 @@
     // 開いた・閉じたは覚える。要点にしてから短くなったので、はじめは開いて出す
     return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") !== "0" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small>${scores ? `<span class="mcc-rv-sc" title="サイトの総合評価（5段階）">${scores}</span>` : ""}</summary>
       ${dg && dg.hook ? `<p class="mcc-rv-hook">${esc(dg.hook)}</p>` : ""}${dig ? `<ul class="mcc-rv-dig">${dig}</ul>` : ""}${all}</details>`;
+  }
+  // ネオキャリアとの接点（NEOEN。2026-12-21 福井さん「架電画面に NEOEN の弊社接触情報を表示」）。
+  //   kincall のかけるの会社情報と同じ中身（全社で何回・どの事業部が・いつ会ったか、先方のだれと、社内のだれに聞けるか、取引履歴）を、口コミと同じたたむ欄で出す。
+  //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。まだ読めていない会社は、NEOEN を開いている Chrome が読みにいくので、15秒おきに6回まで見直す
+  async function loadNeoen(id, again = 0) {
+    try {
+      const j = await api(`/api/mccall/leads/${id}/neoen`);
+      if (!S.d || S.d.lead.id !== id) return;
+      S.neo = { leadId: id, item: j.item || null, queued: !!j.queued }; drawLeft();
+      if (!j.item && j.queued && again < 6) setTimeout(() => { if (S.d && S.d.lead.id === id) loadNeoen(id, again + 1); }, 15000);
+    } catch { if (S.d && S.d.lead.id === id) S.neo = { leadId: id, item: null }; }   // 読めなくても架電は止めない（接点は参考の情報）
+  }
+  function neoenHtml(d) {
+    const N = S.neo && S.neo.leadId === d.lead.id ? S.neo : null;
+    if (!N || (!N.item && !N.queued)) return "";
+    const it = N.item;
+    const box = (sub, body, open) => `<details class="mcc-facts mcc-neo" id="mccNeoBox" ${open ? "open" : ""}><summary><svg class="mcc-neo-i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5M11 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5"/></svg><b>ネオキャリアとの接点</b><small title="NEOEN（全社の接点ナビ）から読んだ、ネオキャリアの各事業部とこの会社の接点です">${sub}</small></summary>${body}</details>`;
+    if (!it) return box("NEOEN から読み込み待ち", `<div class="mcc-neo-note">NEOEN を開いている Chrome が読みにいきます。少しすると出ます。</div>`, false);
+    const at = it.fetchedAt ? `${esc(String(it.fetchedAt).slice(5, 10).replace("-", "/"))} 時点` : "";
+    const tags = (xs, cls = "") => `<div class="mcc-neo-tags">${xs.map((x) => `<span class="${cls}"${x.t ? ` title="${esc(x.t)}"` : ""}>${esc(x.v)}</span>`).join("")}</div>`;
+    const dealHtml = (it.deals || []).length ? `<div class="mcc-neo-l">取引履歴</div>${tags(it.deals.map((v) => ({ v })), "deal")}` : "";
+    if (it.status === "none") return box(`接点なし${at ? `・${at}` : ""}`, `<div class="mcc-neo-note">NEOEN にこの会社との接点はありません。</div>${dealHtml}`, !!dealHtml && ls.get("mcc_neo_open") !== "0");
+    if (it.status === "many") return box("似た名前の会社あり", `<div class="mcc-neo-note">NEOEN に似た名前の会社が ${(it.cands || []).length}社 あり、決めきれませんでした。</div>${(it.cands || []).map((c) => `<div class="mcc-neo-p"><b>${esc(c.name)}</b><span>${esc([c.total != null ? `${c.total}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}`, ls.get("mcc_neo_open") !== "0");
+    const stat = (l, v) => `<div class="mcc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
+    const row = (name, sub) => `<div class="mcc-neo-p"><b>${esc(name)}</b><span>${esc(sub)}</span></div>`;
+    const sum = [it.total != null ? `${it.total}回` : "", it.last ? `最終 ${it.last}` : "", it.rank ? `優先度 ${it.rank}` : ""].filter(Boolean).join("・") || at;
+    const body =
+      `<div class="mcc-neo-stats">${stat("接点", it.total != null ? `${it.total}回` : "")}${stat("事業部", it.units)}${stat("最後に会った日", it.last)}</div>` +
+      (it.rank ? `<div class="mcc-neo-sub">優先度 <b>${esc(it.rank)}</b>${it.rankText ? `（${esc(it.rankText)}）` : ""}</div>` : "") +
+      ((it.first || it.industry) ? `<div class="mcc-neo-sub">${esc([it.first ? `初めて会った日 ${it.first}` : "", it.industry].filter(Boolean).join("・"))}</div>` : "") +
+      ((it.contacts || []).length ? `<div class="mcc-neo-l">先方で会っていた人</div>${it.contacts.map((c) => row(c.name, [c.guess ? "件名からの推定" : c.n ? `${c.n}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))).join("")}` : "") +
+      ((it.unitTags || []).length ? `<div class="mcc-neo-l">会っている事業部</div>${tags([...it.unitTags.map((u) => ({ v: `${u.k}${u.n ? ` ${u.n}回` : ""}`, t: u.full })), ...(it.unitMore ? [{ v: `+${it.unitMore}` }] : [])])}` : "") +
+      ((it.people || []).length ? `<div class="mcc-neo-l">社内で聞ける人</div>${it.people.map((x) => row(x.name, x.top ? "一番よく会っている人" : [x.unit, `${x.n}回`, x.last ? `最終 ${x.last}` : ""].filter(Boolean).join("・"))).join("")}` : "") +
+      ((it.history || []).length ? `<div class="mcc-neo-l">最近の接点</div>${it.history.map((h) => row(h.date, [h.unit, h.name].filter(Boolean).join("・"))).join("")}` : "") +
+      dealHtml + (at ? `<div class="mcc-neo-at">NEOEN・${at}</div>` : "");
+    // 開いた・閉じたは覚える。接点がある会社は話のきっかけになるので、はじめは開いて出す
+    return box(esc(sum), body, ls.get("mcc_neo_open") !== "0");
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく

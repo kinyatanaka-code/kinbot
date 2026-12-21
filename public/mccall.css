@@ -1303,3 +1303,21 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-dp-row.top .l{font-weight:700;color:#0d5b47;}
 .mcc-dp-row.top .b i{background:#1d9e75;}
 .mcc-dp-who{display:block;color:#5f6f69;font-size:11px;margin-top:4px;}
+/* ネオキャリアとの接点（NEOEN。2026-12-21 福井さん）：口コミと同じたたむ欄。数字3つ→優先度→先方の人→事業部の札→社内で聞ける人→最近の接点→取引履歴の順 */
+.mcc-neo summary .mcc-neo-i{flex:0 0 auto;align-self:center;color:#0d5b47;}
+.mcc-neo summary b{color:#0d5b47;}
+.mcc-neo-note{font-size:12px;color:var(--c-muted);padding:2px 0;}
+.mcc-neo-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:2px 0 6px;}
+.mcc-neo-s{background:#f3f9f6;border-radius:8px;padding:4px 7px;}
+.mcc-neo-s span{display:block;font-size:10.5px;color:#6b857b;}
+.mcc-neo-s b{font-size:14px;color:#0d5b47;}
+.mcc-neo-sub{font-size:12px;color:#33443d;margin:2px 0;}
+.mcc-neo-sub b{color:#0d5b47;}
+.mcc-neo-l{font-size:11px;font-weight:700;color:#6b857b;margin:7px 0 3px;}
+.mcc-neo-tags{display:flex;flex-wrap:wrap;gap:4px;}
+.mcc-neo-tags span{background:#E1F5EE;color:#0d5b47;border-radius:6px;padding:1px 7px;font-size:11.5px;}
+.mcc-neo-tags span.deal{background:#E3F0FB;color:#1F5C8C;}
+.mcc-neo-p{display:flex;align-items:baseline;gap:6px;padding:1px 0;font-size:12.5px;}
+.mcc-neo-p b{color:#33443d;font-weight:700;}
+.mcc-neo-p span{color:#8aa39a;font-size:11.5px;}
+.mcc-neo-at{font-size:10.5px;color:#8aa39a;text-align:right;margin-top:5px;}
