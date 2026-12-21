@@ -1002,6 +1002,11 @@
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
     const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+    // 口コミのテーマの札：そのテーマの口コミだけを開く・閉じる（描き直さずにその場で）
+    if (rb) rb.querySelectorAll("[data-rvt]").forEach((b) => b.addEventListener("click", () => {
+      const l = rb.querySelector(`[data-rvl="${b.dataset.rvt}"]`); if (!l) return;
+      l.hidden = !l.hidden; b.setAttribute("aria-expanded", l.hidden ? "false" : "true");
+    }));
   }
   // 口コミ（2026-12-14 福井さん「テレアポ画面に口コミ表示を追加」）。OpenWork・転職会議・就活会議・Indeed の口コミの要点を、会社×職種で出す。
   //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。口コミが無い会社では何も出さない（左の列を伸ばさない）。
@@ -1021,11 +1026,30 @@
     const http = (u) => /^https?:\/\//i.test(String(u || ""));
     // サイトの総合評価：文言そのものをサイトの会社ページへのリンクにする（「出典」とは書かない。2026-12-07 現場の声）
     const head = srcs.map((s) => { const t = `${esc(s.name)}${s.score != null ? ` ${(+s.score).toFixed(1)}` : ""}${s.count ? `（${+s.count}件）` : ""}`; return http(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${t}</a>` : `<span>${t}</span>`; }).join("");
-    const li = items.map((x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
-      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`).join("");
-    const sum = items.length ? `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}` : "総合評価だけ";
-    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") === "1" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small></summary>
-      ${head ? `<div class="mcc-rv-src">${head}</div>` : ""}${li ? `<ul class="mcc-rv-list">${li}</ul>` : ""}</details>`;
+    const one = (x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
+      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`;
+    const li = items.map(one).join("");
+    // 要点（2026-12-15 福井さん「口コミがめちゃくちゃ見にくい。テレアポで活用できそうなものに絞り、一目でわかるようにまとめて表示」）。
+    //   テーマ（サーバーの digestReviews）ごとに代表の1件だけを1〜2行で並べる。採用の困りごと（赤みの札）が先。
+    //   札を押すと、そのテーマの口コミだけをその場で開く。全部の口コミは下の「すべての口コミ」にたたんでおく
+    const dg = R && R.digest && Array.isArray(R.digest.themes) ? R.digest : null;
+    const byId = new Map(items.map((x) => [x.id, x]));
+    //   同じ口コミが2つのテーマの代表になったとき（その口コミしか無いとき）は、1行に札を2つ並べる（同じ文を2行出さない）
+    const rows = [];
+    if (dg) for (const t of dg.themes) { const id = t.pick != null ? t.pick : t.ids[0]; if (!byId.has(id)) continue;
+      const r = rows.find((x) => x.id === id); if (r) r.ts.push(t); else rows.push({ id, ts: [t] }); }
+    const dig = rows.map(({ id, ts }) => { const top = byId.get(id);
+      const g = http(top.url) ? `<a class="mcc-rv-g" href="${esc(top.url)}" target="_blank" rel="noopener" title="${esc(`${top.srcName || ""}${top.role ? `・${top.role}` : ""}：${top.gist}`)}">${esc(top.gist)}</a>` : `<span class="mcc-rv-g">${esc(top.gist)}</span>`;
+      const chips = ts.map((t) => `<button type="button" class="mcc-rv-t ${esc(t.kind)}" data-rvt="${esc(t.k)}" title="${t.n > 1 ? `このテーマの口コミ ${+t.n}件を開く` : "このテーマの口コミは1件です"}">${esc(t.label)}<b>${+t.n}</b></button>`).join("");
+      const lists = ts.filter((t) => t.n > 1).map((t) => `<ul class="mcc-rv-list" data-rvl="${esc(t.k)}" hidden>${t.ids.map((i) => byId.get(i)).filter(Boolean).map(one).join("")}</ul>`).join("");
+      return `<li><span class="mcc-rv-ts">${chips}</span>${g}${lists}</li>`; }).join("");
+    const scores = srcs.filter((s) => s.score != null).map((s) => `${esc(s.name)} ${(+s.score).toFixed(1)}`).join("・");
+    const sum = items.length ? (dg ? `要点 ${+dg.used}件／全${items.length}件` : `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}`) : "総合評価だけ";
+    const all = li ? (dig ? `<details class="mcc-rv-all"><summary>すべての口コミ ${items.length}件${hits ? `（募集職種と同じ ${hits}件が先）` : ""}</summary>${head ? `<div class="mcc-rv-src">${head}</div>` : ""}<ul class="mcc-rv-list">${li}</ul></details>`
+      : `${head ? `<div class="mcc-rv-src">${head}</div>` : ""}<ul class="mcc-rv-list">${li}</ul>`) : (head ? `<div class="mcc-rv-src">${head}</div>` : "");
+    // 開いた・閉じたは覚える。要点にしてから短くなったので、はじめは開いて出す
+    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") !== "0" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small>${scores ? `<span class="mcc-rv-sc" title="サイトの総合評価（5段階）">${scores}</span>` : ""}</summary>
+      ${dg && dg.hook ? `<p class="mcc-rv-hook">${esc(dg.hook)}</p>` : ""}${dig ? `<ul class="mcc-rv-dig">${dig}</ul>` : ""}${all}</details>`;
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
