@@ -216,6 +216,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         id: p.id, slug: p.slug, title: String(p.title?.rendered || p.slug).replace(/<[^>]+>/g, ""), sceneId: p.acf["scene-id"] || p.slug,
         image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0,
       }));
+      //   非表示にした場面（固定ページを「非公開」にしたもの）も、エディタには出す（戻せるように）（2026-12-21 田中さん「シーン自体非表示にできるような設定を増やしたい」）
+      try {
+        const priv = await wpCall(dep, site, "/wp/v2/pages?status=private&context=edit&per_page=100&_fields=id,slug,title,acf,menu_order");
+        for (const p of (Array.isArray(priv) ? priv : [])) {
+          if (!(p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360) || scenes.some((x) => x.id === p.id)) continue;
+          scenes.push({ id: p.id, slug: p.slug, title: String(p.title?.raw || p.title?.rendered || p.slug).replace(/<[^>]+>/g, ""), sceneId: p.acf["scene-id"] || p.slug,
+            image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0, hidden: true });
+        }
+      } catch {}
       const hotspots = hots.filter((h) => (h.acf || {})["hotspot-id"] !== KB_LABEL_HID).map((h) => ({ id: h.id, title: String(h.title?.rendered || "").replace(/<[^>]+>/g, ""), html: String(h.content?.rendered || ""), acf: h.acf || {}, modified: h.modified }));
       const d = { site, scenes, hotspots, at: new Date().toISOString() };
       cache.set(site, { at: Date.now(), d });
@@ -701,7 +710,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
   //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
   //   hide：サイトマップの一覧に出さない場面（scene-id の配列）。渡さなければ、いま仕掛けに入っている分をそのまま残す（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）
-  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide } = {}) {
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide, hiddenMap } = {}) {
     const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
     const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
     if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
@@ -714,12 +723,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const json = enc(names);
     const hideNow = Array.isArray(hide) ? hide : sceneHideOf(cur);
     const hideJson = enc([...new Set(hideNow.map(String))].slice(0, 300));
+    //   場面ごと非表示にしたときに隠した移動ボタン（戻すときに使う控え。本番の動きには使わない）
+    const hmNow = hiddenMap && typeof hiddenMap === "object" ? hiddenMap : sceneAttrOf(cur, "data-kb-hidden", {});
+    const hmJson = enc(hmNow);
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
     const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
     //   onerror の中に「<」「>」を書かない（WordPress の表示の整形が、そこでタグが終わったと読み、後ろの引用符を飾り文字に変えて壊すため。2026-12-21 足羽で一度止まった）
     if (/[<>]/.test(js)) throw new Error("仕掛けの中に < > が入っています");
-    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' onerror="${js}">`);
+    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' data-kb-hidden='${hmJson}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
     //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）
@@ -735,6 +747,10 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     return { ok, id, created, status: aft?.status || status, count: Object.keys(names).length, put, hide: JSON.parse(hideJson.replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")) };
   }
   //   仕掛けの本文から、サイトマップに出さない場面の一覧を読む
+  function sceneAttrOf(h, name, dflt) {
+    const m = String(h?.content?.raw || "").match(new RegExp(name + "='([^']*)'")); if (!m) return dflt;
+    try { const a = JSON.parse(m[1].replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return a && typeof a === "object" ? a : dflt; } catch { return dflt; }
+  }
   function sceneHideOf(h) {
     const m = String(h?.content?.raw || "").match(/data-kb-hide='([^']*)'/); if (!m) return [];
     try { const a = JSON.parse(m[1].replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
@@ -746,6 +762,52 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   }
   // サイトマップの一覧に出す・出さない（場面ごと）（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）。
   //   GET：いま出さない場面の一覧／POST { site, sceneId, hide }：切り替えて、すぐ本番に入れる（仕掛けがまだ無ければ公開で置く）
+  // 場面そのものを非表示にする・戻す（2026-12-21 田中さん「サイトマップにも乗らないし、シーン自体非表示にできるような設定を増やしたい」）。
+  //   非表示：①ほかの場面からこの場面へ行く移動ボタンを非表示（下書き）に ②サイトマップの一覧から外す ③場面のページを「非公開」に（お客様は開けない。ログインした人だけ見られる）
+  //   戻す：ページを公開に戻し、①で隠した移動ボタンだけを公開に戻し、サイトマップにも戻す。
+  //   テーマのメニュー（右のボタン）や最初の場面に使われている場面は、押した先が開けなくなるので止める（force で押し切れる）
+  app.post("/api/space/scene/:id/hide", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); const on = !!req.body?.hidden;
+      if (!site || !id) return res.status(400).json({ error: "どの空間の、どの場面かが分かりません" });
+      const { j: pg } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,slug,status,title,acf`);
+      if (!pg || !pg.acf || !(pg.acf["is-scene"] || pg.acf["scene-id"])) return res.status(404).json({ error: "場面のページが見つかりません" });
+      const sid = String(pg.acf["scene-id"] || pg.slug);
+      const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
+      const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
+      const hm = sceneAttrOf(cur, "data-kb-hidden", {}); const hide = new Set(sceneHideOf(cur));
+      if (on) {
+        if (!req.body?.force) {
+          let html = "";
+          if (relayReady()) { try { const r = await relayFetch(site + "/"); if (r.status === 200) html = r.text; } catch {} }
+          if (!html) { const r = await fetch(site + "/", { headers: { "user-agent": UA }, signal: AbortSignal.timeout(20000) }).catch(() => null); if (r && r.ok) html = await r.text(); }
+          //   最初の場面はテーマの env.js（CONFIG.floormap.startSceneID）に書いてあるので、それも読む
+          try { const ej = relayReady() ? await relayFetch(site + "/wp-content/themes/VR-Theme/env.js") : null; if (ej && ej.status === 200) html += "\n" + ej.text; else { const r2 = await fetch(site + "/wp-content/themes/VR-Theme/env.js", { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15000) }).catch(() => null); if (r2 && r2.ok) html += "\n" + (await r2.text()); } } catch {}
+          const used = html && (html.includes(`data-boardlink="${sid}"`) || new RegExp(`startSceneID["']?\\s*[:=]\\s*["']${sid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(html));
+          if (used) return res.status(409).json({ error: "この場面は、空間の右のメニューか最初の場面に使われています。非表示にすると、メニューを押した先が開けなくなります", used: true });
+        }
+        const hots = await wpAll(site, "/wp/v2/hotspot?_fields=id,acf", wpGetE);
+        const ids = hots.filter((h) => { const a = h.acf || {}; return a.type === "move" && String(a["move-secne-id"] || "") === sid && String(a["put-scene-id"] || "") !== sid; }).map((h) => h.id);
+        for (const hid of ids) await wpCall(dep, site, `/wp/v2/hotspot/${hid}`, "POST", { status: "draft" });
+        hm[sid] = [...new Set([...(Array.isArray(hm[sid]) ? hm[sid] : []), ...ids])];
+        hide.add(sid);
+        await sceneLabelsSync(site, { createPublish: true, hide: [...hide], hiddenMap: hm, by: req.user });
+        if (pg.status !== "private") await wpCall(dep, site, `/wp/v2/pages/${id}`, "POST", { status: "private" });
+        cache.delete(site);
+        console.log(`[space] ${site} の場面 ${sid} を非表示にしました（移動ボタン ${ids.length}個も） by ${req.user}`);
+        return res.json({ ok: true, hidden: true, moves: ids.length });
+      }
+      if (pg.status !== "publish") await wpCall(dep, site, `/wp/v2/pages/${id}`, "POST", { status: "publish" });
+      const back = Array.isArray(hm[sid]) ? hm[sid] : [];
+      for (const hid of back) await wpCall(dep, site, `/wp/v2/hotspot/${hid}`, "POST", { status: "publish" }).catch(() => null);
+      delete hm[sid]; hide.delete(sid);
+      await sceneLabelsSync(site, { createPublish: true, hide: [...hide], hiddenMap: hm, by: req.user });
+      cache.delete(site);
+      console.log(`[space] ${site} の場面 ${sid} を表示に戻しました（移動ボタン ${back.length}個も） by ${req.user}`);
+      res.json({ ok: true, hidden: false, moves: back.length });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   app.get("/api/space/sitemap-hide", async (req, res) => {
     try {
       const auth = need(req, res); if (!auth) return;

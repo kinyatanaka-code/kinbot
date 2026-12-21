@@ -115,7 +115,7 @@ async function openSite(site, fresh, opt = {}) {
     loadAssets(site); loadGroups(site);
     const sc = [...st.data.scenes].sort(sceneCmp);
     $("seScene").disabled = false; $("seCopyScenes").disabled = false; st.last = null; showLast();
-    $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
+    $("seScene").innerHTML = sc.map((s) => `<option value="${esc(s.sceneId)}">${s.hidden ? "［非表示］" : ""}${esc(s.title)}（${hotsOf(s.sceneId).length}）</option>`).join("");
     if (!sc.length) { $("seMsg").textContent = "この空間には場面が見つかりませんでした"; return; }
     const want = placeScene(site);
     await openScene(sc.some((x) => x.sceneId === want) ? want : sc[0].sceneId);
@@ -1512,6 +1512,7 @@ function gearDraw() {
     <div>場面の名前</div>
     <div class="row"><input type="text" class="se-in" id="seGearName" maxlength="100" value="${esc(st.scene.title)}" style="flex:1;min-width:0"><button type="button" class="se-btn" id="seGearNameSave" disabled>名前を保存</button></div>
     ${GEAR.prevName !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearNameUndo">前の名前（${esc(GEAR.prevName)}）に戻す</button></div>` : ""}
+    <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="seGearSceneHide" ${st.scene.hidden ? "checked" : ""} ${!st.canSave ? "disabled" : ""} />この場面を非表示にする（お客様は開けなくなります）</label>
     <label class="row" style="gap:6px;cursor:pointer"><input type="checkbox" id="seGearMapHide" ${GEAR.mapHide ? "checked" : ""} ${GEAR.mapHide === null || !st.canSave ? "disabled" : ""} />サイトマップの一覧に出さない${GEAR.mapHide === null ? "（読み込み中…）" : ""}</label>
     <div>最初に向く方向（いま：<b>${cur}°</b>）</div>
     <div class="row"><input type="range" min="-180" max="180" step="1" id="seGearRng" value="${GEAR.val}"><span class="val" id="seGearVal">${GEAR.val}°</span></div>
@@ -1525,6 +1526,23 @@ function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden 
 //   WordPress のページのタイトルだけを変える。場面の ID と URL は変わらないので、つながりはそのまま。上の場面の選択と間取り図の名前もすぐ直す
 // サイトマップの一覧に出す・出さない（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）。
 //   本番の空間の仕掛け（場面の名前の差し替え）に、出さない場面を書いておく。押すとすぐ本番に入る
+// 場面そのものを非表示にする・戻す（2026-12-21 田中さん「シーン自体非表示にできるような設定を増やしたい」）。
+//   移動ボタン（この場面へ行くもの）を隠し、サイトマップから外し、ページを非公開にする。お客様の空間にすぐ入るので、確かめてから
+async function gearSceneHide(on, force = false) {
+  const sc = st.scene; if (!sc || !st.canSave) return;
+  if (!force && !confirm(on ? `「${sc.title}」を非表示にします。\nこの場面へ行く移動ボタンも隠れ、サイトマップからも消え、お客様はこの場面を開けなくなります。\n（あとで戻せます）` : `「${sc.title}」を表示に戻します。隠した移動ボタンも元に戻ります。`)) { gearDraw(); return; }
+  try {
+    say(on ? "場面を非表示にしています…" : "場面を表示に戻しています…");
+    const r = await fetch(`/api/space/scene/${sc.id}/hide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site: st.site, hidden: on, force }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.used) { if (confirm(`${j.error}。\nそれでも非表示にしますか？`)) return gearSceneHide(on, true); gearDraw(); return; }
+    if (!r.ok) throw new Error(j.error || `うまくいきませんでした（${r.status}）`);
+    sc.hidden = on; GEAR.hideList = null;
+    const o = [...($("seScene")?.options || [])].find((x) => x.value === sc.sceneId); if (o) o.textContent = `${on ? "［非表示］" : ""}${sc.title}（${hotsOf(sc.sceneId).length}）`;
+    say(on ? `「${sc.title}」を非表示にしました（移動ボタン ${j.moves}個も隠しました）。本番の空間にも入っています` : `「${sc.title}」を表示に戻しました（移動ボタン ${j.moves}個も戻しました）`);
+    gearHideLoad();
+  } catch (err) { say(`切り替えられませんでした：${err.message}`); gearDraw(); }
+}
 async function gearHideLoad() {
   if (!st.scene) return;
   if (GEAR.hideSite !== st.site || !GEAR.hideList) {
@@ -1573,7 +1591,7 @@ document.addEventListener("click", (e) => {
   else if (e.target.id === "seGearNameUndo") { if (GEAR.prevName !== null) { const pv = GEAR.prevName; gearNameSave(pv).then(() => { GEAR.prevName = null; gearDraw(); }); } }
   else if (e.target.id === "seGearUndo") { if (GEAR.prev !== null) gearSave(GEAR.prev).then(() => { GEAR.prev = null; gearDraw(); }); }
 });
-document.addEventListener("change", (e) => { if (e.target.id === "seGearMapHide") gearHideSet(e.target.checked); });
+document.addEventListener("change", (e) => { if (e.target.id === "seGearMapHide") gearHideSet(e.target.checked); else if (e.target.id === "seGearSceneHide") gearSceneHide(e.target.checked); });
 document.addEventListener("input", (e) => { if (e.target.id !== "seGearName") return; const b = $("seGearNameSave"); if (b) b.disabled = !st.canSave || !e.target.value.trim() || e.target.value.trim() === st.scene?.title; });
 //   名前の欄で Enter を押したら保存する（キーボードの移動など、エディタのほかの操作に渡さない）
 document.addEventListener("keydown", (e) => { if (e.target.id !== "seGearName") return; e.stopPropagation(); if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); gearNameSave(e.target.value); } }, true);
