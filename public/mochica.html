@@ -169,6 +169,14 @@
   .bl-cr.apo{background:#DDF5E8;color:#0F6E46;} .bl-cr.re{background:#DDF0FB;color:#1F5F8B;} .bl-cr.ab{background:#FDF0D8;color:#8A5A00;} .bl-cr.ng{background:#FBE3E1;color:#A8322A;} .bl-cr.no{background:#EEF3F3;color:#5C7377;} .bl-cr.ng2{background:#3C4A4C;color:#fff;}
   .bl-sh-t{margin:0 0 10px;font-size:16px;color:#0F3D44;}
   .bl-mpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;max-height:50vh;overflow:auto;} .bl-mpick label{display:flex;align-items:center;gap:8px;border:1px solid #DDEFF2;border-radius:10px;padding:8px 10px;font-size:13px;cursor:pointer;} .bl-mpick small{margin-left:auto;color:#5C7377;font-size:11px;}
+  /* 割り振りの優先順位のシート（2026-11-30 福井さん） */
+  .bl-pr-sec{border:1px solid #DDEFF2;border-radius:12px;padding:10px 12px;margin-top:10px;} .bl-pr-sec h4{margin:0 0 4px;font-size:13.5px;color:#0B6E78;} .bl-pr-sec h5{margin:6px 0 4px;font-size:12px;color:#5C7377;}
+  .bl-pr-tb{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px;} .bl-pr-tb th,.bl-pr-tb td{padding:4px 6px;text-align:center;border-bottom:1px solid #EEF6F7;} .bl-pr-tb tbody th{text-align:left;font-weight:700;}
+  .bl-pr-tb input{width:64px;padding:4px 6px;border:1px solid #CFE6EA;border-radius:8px;font:inherit;text-align:right;} .bl-pr-sum{font-weight:800;color:#0B6E78;} .bl-pr-sum.ng{color:#c0392b;}
+  .bl-pr-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;} .bl-pr-ol{list-style:none;margin:0;padding:0;display:grid;gap:5px;}
+  .bl-pr-ol li{display:flex;align-items:center;gap:8px;border:1px solid #DDEFF2;border-radius:10px;padding:6px 8px;font-size:12.5px;background:#fff;} .bl-pr-no{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#E6F5F6;color:#0B6E78;font-weight:800;font-size:11px;flex:none;}
+  .bl-pr-l{flex:1;} .bl-pr-mv{display:inline-flex;gap:3px;} .bl-pr-mv button{display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid #9FD9DF;border-radius:50%;background:#fff;color:#0B6E78;cursor:pointer;padding:0;} .bl-pr-mv button:disabled{opacity:.3;cursor:default;}
+  .bl-pr-acts{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap;}
   .bl-wrap{display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;align-items:start;}
   .bl-side{background:#F2FAFB;border:1px solid #DDEFF2;border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px;}
   .bl-side-h{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#0F3D44;} .bl-side-h span{font-size:11px;color:#5C7377;}
@@ -531,7 +539,7 @@
   <!-- 読み取りの控え（前回の答えをすぐ出す）。リスト管理より先に読む（2026-12-01 福井さん「表示を0.5秒以内に」） -->
   <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
-  <script src="/mcbales.js?v=20261202rt3"></script>
+  <script src="/mcbales.js?v=20261202prio"></script>
   <script src="/mcflow.js?v=20261202gpc"></script>
   <script src="/mccuts.js?v=20261202keep"></script>
   <script src="/mctodayana.js?v=20261201tf"></script>
@@ -542,7 +550,7 @@
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->
   <script src="/mcusage.js?v=20261127use"></script>
-  <script src="/mccall.js?v=20261202badge"></script>
+  <script src="/mccall.js?v=20261202fo"></script>
   <!-- MOCHICALL の使い方・機能の案内（右上のボタンと、初めての人への自動の案内）。mccall.js が置いた部品を使うので、その後に読む（2026-11-23 福井さん） -->
   <script src="/mctour.js?v=20261130cut3"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
