@@ -20,7 +20,7 @@
 //   { 切り口: { v, by: human|auto, src, who, at } } で持つ。だれがいつ入れたかは mc_fill_log に1行ずつ残す（人別に数える）。
 //   人が入れた値は自動の値で上書きしない（autoFill は by=human の項目にさわらない）。
 //
-// AI（通話の文字起こしからヒアリング項目の候補を拾う）は費用がかかるので、作ってあるが既定で止めている（MCCALL_FILL_AI=1 で動く）。
+// AI（通話の文字起こしからヒアリング項目の候補を拾う）は既定で止め、MCCALL_FILL_AI=1 と Ollama の設定があるときだけ動かす。
 //   拾った値は候補（fill._ai）として埋める作業に出すだけで、人が押すまで値にはしない。
 import { nightDeny, nightState } from "./mcnight.js";
 import { dbPool } from "./db.js";
@@ -32,6 +32,7 @@ import { Industry } from "./mcmodel_industry.js";
 import { readInputs, planFills, pickedFields, FILL_SOQL_FIELDS } from "./mcsffill.js";
 import { sfQuery, sfUpdateRecord } from "./salesforce.js";
 import { transcriptLinesOf } from "./mcrec.js";
+import { callMochicaAI, mochicaAiStatus } from "./mcai_router.js";
 
 const P = () => dbPool();
 const MONTHS = [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"];
@@ -382,12 +383,8 @@ async function prefetch() {
 
 // ---- AI の候補（既定で止める。MCCALL_FILL_AI=1 で動く）----
 //   すでに読んだ通話の文字起こし（mc_call_logs.transcript。Zoom は呼び直さない）から、未確認の項目の答えを拾う。
-//   Gemini 2.5 Flash・思考なし・1件あたり入力およそ3,000トークン＋出力200トークン（約0.2円）。1日の上限 MCCALL_FILL_AI_DAILY（既定30件）
-//   この呼び出しは server/gemini_failover.js が MOCHICA 専用キー（SHOBO_GEMINI_API_KEY など）に差し替えて送る。
-//   共通のキー（GEMINI_API_KEY・DOC 側）だけを見てオン・オフを決めると、DOC 側のキーを外した日に、専用キーがあっても止まるので、
-//   どちらかのキーがあれば動かす（2026-12-15 福井さん「DOC 側の API は切る」）
-const MC_KEY_NAMES = ["SHOBO_GEMINI_API_KEY", "MOCHICA_GEMINI_API_KEY", "MOCHCA_GEMINI_API_KEY", "GEMINI_API_KEY"];
-export const aiOn = () => process.env.MCCALL_FILL_AI === "1" && MC_KEY_NAMES.some((k) => !!String(process.env[k] || "").trim());
+//   社内の文字起こしはローカルの Ollama だけに渡す。外部プロバイダーへは切り替えない。
+export const aiOn = () => process.env.MCCALL_FILL_AI === "1" && mochicaAiStatus().localConfigured;
 const AI_DAILY = () => Math.max(0, Math.min(500, parseInt(process.env.MCCALL_FILL_AI_DAILY || "30", 10) || 0));
 export function aiPrompt(text) {
   return `次は採用支援サービスの営業電話の文字起こしです。相手の会社について、話の中ではっきり分かることだけを JSON で返してください。分からない項目は null。
@@ -418,16 +415,13 @@ async function aiSuggest() {
   let n = 0;
   for (const r of rows) {
     if (!r.text || r.text.length < 80) continue;
-    let sug = {};
+    let sug = {}, model = "";
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY || "")}`, {   // 鍵は送る直前に MOCHICA 専用キーへ差し替わる（共通キーが無くても "undefined" を送らない）
-        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(30000),
-        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: aiPrompt(r.text) }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 1024, temperature: 0, thinkingConfig: { thinkingBudget: 0 } } }) });
-      if (!res.ok) throw new Error(`Gemini ${res.status}`);
-      const j = await res.json(); const t = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || "").join("") || "";
-      sug = aiClean(JSON.parse(t));
+      const out = await callMochicaAI("文字起こしから明確に分かる採用情報だけを指定JSONで抽出してください。推測はしないでください。",
+        aiPrompt(r.text), { classification: "internal", maxTokens: 1024, json: true });
+      sug = aiClean(JSON.parse(out.text)); model = `${out.provider}/${out.model}`;
     } catch (e) { console.error("[mcfill] AI の候補を作れませんでした", r.id, e.message); continue; }
-    await P().query(`UPDATE mc_call_leads SET fill = jsonb_set(COALESCE(fill,'{}'::jsonb), '{_ai}', $2::jsonb) WHERE id=$1`, [r.id, JSON.stringify({ at: new Date().toISOString(), sug, model: "gemini-2.5-flash" })]);
+    await P().query(`UPDATE mc_call_leads SET fill = jsonb_set(COALESCE(fill,'{}'::jsonb), '{_ai}', $2::jsonb) WHERE id=$1`, [r.id, JSON.stringify({ at: new Date().toISOString(), sug, model })]);
     n++;
   }
   return { n };

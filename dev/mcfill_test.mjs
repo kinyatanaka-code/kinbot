@@ -118,6 +118,14 @@ await t("A6 SF に書き戻す候補：ATS は使っていないときだけ・L
 });
 await t("A7 AI は既定で止まっている（MCCALL_FILL_AI=1 のときだけ）・AI の答えは決まった値にそろえる", () => {
   assert.equal(F.aiOn(), false);
+  process.env.MCCALL_FILL_AI = "1";
+  assert.equal(F.aiOn(), false, "Ollama の接続先が無いときは止める");
+  process.env.MCCALL_OLLAMA_URL = "http://127.0.0.1:11434";
+  process.env.MCCALL_OLLAMA_MODEL = "qwen2.5:7b";
+  assert.equal(F.aiOn(), true, "明示オンとローカルモデル設定がそろったときだけ動かす");
+  delete process.env.MCCALL_FILL_AI;
+  delete process.env.MCCALL_OLLAMA_URL;
+  delete process.env.MCCALL_OLLAMA_MODEL;
   assert.deepEqual(F.aiClean({ when: "4月", target: "10", segments: ["新卒", "?"], competitor: "x", line: "利用していない" }), { when: "4月", hires: 10, segments: ["新卒"], line: "利用していない" });
 });
 
