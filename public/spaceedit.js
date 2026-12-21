@@ -1668,6 +1668,96 @@ function flSetTo(hid, to) {
   say(`「${flTitle(from)}」のボタンの行き先を「${flTitle(to)}」にしました。上の「保存」で本番に入ります（ボタンの文字は変わりません）`);
 }
 async function flOpenDot(sc, hid) { setView("3d"); if ($("seScene")) $("seScene").value = sc; await openScene(sc); if (st.wraps.has(hid)) { st.multi = new Set([hid]); select(hid); } }
+// ── 間取り図を PDF でダウンロード（2026-12-21 田中さん「間取り図をPDFでダウンロードできるようにしてほしい」）。
+//   新しい道具は足さず、いま画面に出ている間取り図（部屋・線・ピン・丸・名前）をそのまま絵に描き写し、階ごとに1ページの PDF にする。
+//   選んでいる印（向きの扇・線のつまみ）は写さない
+function flPdfBytes(pages) {
+  const te = new TextEncoder(); const parts = []; const offs = []; let len = 0;
+  const put = (x) => { const b = typeof x === "string" ? te.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); for (const b of body) put(b); put("\nendobj\n"); };
+  put("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  const n = pages.length; const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
+  obj(1, ["<< /Type /Catalog /Pages 2 0 R >>"]);
+  obj(2, [`<< /Type /Pages /Kids [${kids}] /Count ${n} >>`]);
+  pages.forEach((p, i) => {
+    const pg = 3 + i * 3, ct = pg + 1, im = pg + 2; const W = p.w.toFixed(2), H = p.h.toFixed(2);
+    obj(pg, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im${i} ${im} 0 R >> >> /Contents ${ct} 0 R >>`]);
+    const cs = `q ${W} 0 0 ${H} 0 0 cm /Im${i} Do Q`;
+    obj(ct, [`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`]);
+    obj(im, [`<< /Type /XObject /Subtype /Image /Width ${p.pw} /Height ${p.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`, p.jpg, "\nendstream"]);
+  });
+  const xref = len; const total = 3 + n * 3;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let k = 1; k < total; k++) put(`${String(offs[k]).padStart(10, "0")} 00000 n \n`);
+  put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  const out = new Uint8Array(len); let o = 0; for (const b of parts) { out.set(b, o); o += b.length; } return out;
+}
+//   画面の間取り図を絵に描き写す（上に会社名と階の名前の帯を付ける）
+async function flRaster(P, title) {
+  const R = P.getBoundingClientRect(); const S = 2, TOP = 54;
+  const cv = document.createElement("canvas"); cv.width = Math.round(R.width * S); cv.height = Math.round((R.height + TOP) * S);
+  const g = cv.getContext("2d"); g.scale(S, S);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, R.width, R.height + TOP);
+  g.fillStyle = "#0d5b47"; g.font = '800 18px "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif'; g.textBaseline = "middle"; g.fillText(title, 16, 22);
+  g.fillStyle = "#7a8c84"; g.font = '600 11px "Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif'; g.fillText(new Date().toLocaleDateString("ja-JP"), 16, 42);
+  g.translate(0, TOP);
+  g.strokeStyle = "#eef3f1"; g.lineWidth = 1; for (let x = 0; x < R.width; x += 32) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, R.height); g.stroke(); } for (let y = 0; y < R.height; y += 32) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(R.width, y + 0.5); g.stroke(); }
+  const rel = (el) => { const r = el.getBoundingClientRect(); return { x: r.left - R.left, y: r.top - R.top, w: r.width, h: r.height }; };
+  const clear = (c) => !c || c === "transparent" || /rgba\([^)]*,\s*0\)$/.test(c);
+  const rad = (v, w, h) => (String(v).endsWith("%") ? (Math.min(w, h) * parseFloat(v)) / 100 : parseFloat(v) || 0);
+  const box = (el) => {
+    const cs = getComputedStyle(el); if (cs.display === "none" || cs.visibility === "hidden") return;
+    const r = rel(el); if (!r.w || !r.h) return; const rr = Math.min(rad(cs.borderTopLeftRadius, r.w, r.h), r.w / 2, r.h / 2);
+    const path = () => { g.beginPath(); if (g.roundRect) g.roundRect(r.x, r.y, r.w, r.h, rr); else g.rect(r.x, r.y, r.w, r.h); };
+    if (!clear(cs.backgroundColor)) { g.fillStyle = cs.backgroundColor; path(); g.fill(); }
+    const bw = parseFloat(cs.borderTopWidth) || 0;
+    if (bw && !clear(cs.borderTopColor) && cs.borderTopStyle !== "none") { g.strokeStyle = cs.borderTopColor; g.lineWidth = bw; g.beginPath(); const h2 = bw / 2; if (g.roundRect) g.roundRect(r.x + h2, r.y + h2, r.w - bw, r.h - bw, Math.max(0, rr - h2)); else g.rect(r.x + h2, r.y + h2, r.w - bw, r.h - bw); g.stroke(); }
+  };
+  const text = (root) => {
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let t = tw.nextNode(); t; t = tw.nextNode()) {
+      const s = t.textContent.trim(); const pe = t.parentElement; if (!s || !pe || pe.closest("svg,title")) continue;
+      const cs = getComputedStyle(pe); if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const rg = document.createRange(); rg.selectNodeContents(t); const rs = rg.getClientRects()[0]; if (!rs) continue;
+      g.save(); const pr = rel(pe); g.beginPath(); g.rect(pr.x - 200, pr.y - 4, pr.w + 400, pr.h + 8); if (cs.overflow === "hidden") { g.beginPath(); g.rect(pr.x - 2, pr.y - 2, pr.w + 8, pr.h + 4); } g.clip();   // 画面と絵で字の幅が少し違うので、はみ出しを少しだけ許す
+      g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; g.textBaseline = "middle"; const x = rs.left - R.left, y = rs.top - R.top + rs.height / 2;
+      if (/#fff|255, 255, 255/.test(cs.textShadow || "")) { g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineJoin = "round"; g.strokeText(s, x, y); }
+      g.fillStyle = cs.color; g.fillText(s, x, y); g.restore();
+    }
+  };
+  for (const ch of P.children) {
+    if (ch.matches(".fl-cone,.fl-eh")) continue;
+    if (ch.tagName === "IMG") { if (ch.complete && ch.naturalWidth) { const k = Math.min(R.width / ch.naturalWidth, R.height / ch.naturalHeight); const w = ch.naturalWidth * k, h = ch.naturalHeight * k; g.drawImage(ch, (R.width - w) / 2, (R.height - h) / 2, w, h); } continue; }
+    if (ch.tagName.toLowerCase() === "svg") {
+      for (const ln of ch.querySelectorAll("line")) { const st0 = ln.getAttribute("stroke"); if (!st0 || st0 === "transparent") continue;
+        g.strokeStyle = st0; g.lineWidth = parseFloat(ln.getAttribute("stroke-width")) || 1; g.lineCap = "round"; const da = ln.getAttribute("stroke-dasharray"); g.setLineDash(da ? da.split(/[ ,]+/).map(Number) : []);
+        g.beginPath(); g.moveTo(+ln.getAttribute("x1"), +ln.getAttribute("y1")); g.lineTo(+ln.getAttribute("x2"), +ln.getAttribute("y2")); g.stroke(); }
+      g.setLineDash([]); continue;
+    }
+    box(ch); for (const d of ch.querySelectorAll("*")) if (!d.closest("svg")) box(d); text(ch);
+  }
+  const blob = await new Promise((ok) => cv.toBlob(ok, "image/jpeg", 0.92));
+  return { jpg: new Uint8Array(await blob.arrayBuffer()), pw: cv.width, ph: cv.height, w: (cv.width / S) * 0.75, h: (cv.height / S) * 0.75 };
+}
+async function flPdf() {
+  if (!FL.data || !st.data) return;
+  const P = $("flPaper"); const keep = { floor: FL.floor, sel: FL.sel, dot: FL.dot, edge: FL.edge };
+  const co = (st.sites.find((x) => x.site === st.site) || {}).name || new URL(st.site).hostname.split(".")[0];
+  say("間取り図を PDF にしています…");
+  try {
+    const pages = [];
+    for (const f of FL.data.floors) {
+      FL.floor = f.id; FL.sel = null; FL.dot = null; FL.edge = null; flDraw();
+      const im = P.querySelector(":scope > img"); if (im && !im.complete) await new Promise((ok) => { im.onload = im.onerror = ok; setTimeout(ok, 8000); });
+      await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+      pages.push(await flRaster(P, `${co}　間取り図${FL.data.floors.length > 1 ? `（${f.name}）` : ""}`));
+    }
+    const url = URL.createObjectURL(new Blob([flPdfBytes(pages)], { type: "application/pdf" }));
+    const a = document.createElement("a"); a.href = url; a.download = `${co}_間取り図.pdf`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    say(`間取り図を PDF にしました（${pages.length}ページ）`);
+  } catch (err) { say(`PDF にできませんでした：${err.message}`); }
+  finally { Object.assign(FL, keep); flDraw(); }
+}
 function flDraw() {
   if (!FL.on) return;
   if (FL.site !== st.site) { flLoad(); return; }
@@ -1676,7 +1766,7 @@ function flDraw() {
   const fl = FL.data.floors.find((f) => f.id === FL.floor) || FL.data.floors[0]; FL.floor = fl.id;
   // ピンのタグ：押すとその種類のピンだけを出す（もう一度押すと全部）（2026-12-21 田中さん「ピンのタグを作って、それを押したらそれだけ表示されるみたいな感じにしたい」）
   const tagN = {}; for (const s0 of st.data.scenes) for (const h of hotsOf(s0.sceneId)) { const t = h.acf?.type; if (t) tagN[t] = (tagN[t] || 0) + 1; }
-  tabs.innerHTML = FL.data.floors.map((f) => `<button type="button" data-flf="${esc(f.id)}" class="${f.id === fl.id ? "on" : ""}">${esc(f.name)}</button>`).join("") + '<button type="button" class="add" data-fladd="1">＋ 階を足す</button>'
+  tabs.innerHTML = FL.data.floors.map((f) => `<button type="button" data-flf="${esc(f.id)}" class="${f.id === fl.id ? "on" : ""}">${esc(f.name)}</button>`).join("") + '<button type="button" class="pdf" data-flpdf="1" title="間取り図を PDF でダウンロード（階ごとに1ページ）"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>PDF</button><button type="button" class="add" data-fladd="1">＋ 階を足す</button>'
     + `<span class="fl-tagbar"><span class="fl-taglab">ピン：</span><button type="button" class="fl-tag${!FL.only ? " on" : ""}" data-fltag="">すべて</button>${FL_TAGS.filter((t) => tagN[t]).map((t) => `<button type="button" class="fl-tag${FL.only === t ? " on" : ""}" data-fltag="${t}" title="${esc(TYPE_JA[t] || t)}だけを出す（もう一度押すと全部）"><i style="background:${FL_DOT[t][1]}">${FL_DOT[t][0]}</i>${esc(TYPE_JA[t] || t)} ${tagN[t]}</button>`).join("")}</span>`;
   flFit(fl);
   const scenes = [...st.data.scenes].sort(sceneCmp); const pins = FL.data.pins;
@@ -1879,6 +1969,7 @@ document.addEventListener("click", async (e) => {
   if (!FL.on || !e.target.closest("#seFloor")) return;
   const f = e.target.closest("[data-flf]"); if (f) { FL.floor = f.dataset.flf; flDraw(); return; }
   const tg = e.target.closest("[data-fltag]"); if (tg) { const t = tg.dataset.fltag; FL.only = !t || FL.only === t ? "" : t; try { localStorage.setItem("seFlOnly", FL.only); } catch {} flDraw(); return; }
+  if (e.target.closest("[data-flpdf]")) { flPdf(); return; }
   if (e.target.closest("[data-fladd]")) { const n = FL.data.floors.length + 1; let id = `f${n}`; while (FL.data.floors.some((x) => x.id === id)) id += "b"; FL.data.floors.push({ id, name: `${n}階`, image: null }); FL.floor = id; flSave(); flDraw(); return; }
   const go = e.target.closest("[data-flgo]"); if (go) { e.preventDefault(); FL.sel = go.dataset.flgo; if (FL.data.pins[FL.sel]) FL.floor = FL.data.pins[FL.sel].floor; flDraw(); return; }
   if (e.target.id === "flOpen3d" && FL.sel) { const id = FL.sel; setView("3d"); if ($("seScene")) $("seScene").value = id; openScene(id); return; }
