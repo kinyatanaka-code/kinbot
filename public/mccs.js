@@ -1080,8 +1080,26 @@
     else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
     else if (ev.target.id === "csUQ") { S.uq = ev.target.value; drawUserRows(); }
     else if (ev.target.id === "csDlQ") { S.dlQ = ev.target.value; drawDeliverBody(); }
-    else if (ev.target.id === "csRnQ") { S.rnQ = ev.target.value; const pos = ev.target.selectionStart; drawRenew(); const q = $("csRnQ"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } }
+    else if (ev.target.id === "csRnQ") { if (!ev.isComposing && !rnComposing) { S.rnQ = ev.target.value; rnQApply(); } }
   });
+  // 更新管理の検索欄は、絞った結果に合わせて上の数字やタブも変わるので、欄ごと画面を描き直している。
+  // 日本語の変換中に描き直すと、打ちかけの文字が消えたり二重になったりする。だから変換中は描き直さず、
+  // 確定してから少し待って1回だけ描き直す（続けて打っているあいだに何度も描き直さないため）
+  let rnComposing = false, rnQTimer = 0;
+  function rnQApply() {
+    clearTimeout(rnQTimer);
+    rnQTimer = setTimeout(() => {
+      const cur = $("csRnQ");
+      if (!cur || rnComposing) return;
+      S.rnQ = cur.value;
+      const pos = cur.selectionStart, had = document.activeElement === cur;
+      drawRenew();
+      const q = $("csRnQ");
+      if (q && had) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} }
+    }, 250);
+  }
+  document.addEventListener("compositionstart", (ev) => { if (ev.target.id === "csRnQ") { rnComposing = true; clearTimeout(rnQTimer); } });
+  document.addEventListener("compositionend", (ev) => { if (ev.target.id === "csRnQ") { rnComposing = false; S.rnQ = ev.target.value; rnQApply(); } });
   document.addEventListener("change", (ev) => {
     const k = ev.target.dataset && ev.target.dataset.chg;
     if (k === "owner" || k === "phase") { S[k] = ev.target.value; S.shown = 200; drawListRows(); }
