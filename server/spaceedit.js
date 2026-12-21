@@ -225,6 +225,8 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
             image: typeof p.acf.image360 === "string" ? p.acf.image360 : (p.acf.image360?.url || ""), rotate: Number(p.acf["default-rotate"] || 0), order: p.menu_order || 0, hidden: true });
         }
       } catch {}
+      //   場面を開いたときの上下の向き（仕掛けに書いてある分）をエディタにも渡す
+      { const lab = hots.find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID); const pm = lab ? sceneAttrOf({ content: { raw: String(lab.content?.rendered || "") } }, "data-kb-pitch", {}) : {}; for (const sc of scenes) sc.pitch = Number(pm[sc.sceneId] || 0) || 0; }
       const hotspots = hots.filter((h) => (h.acf || {})["hotspot-id"] !== KB_LABEL_HID).map((h) => ({ id: h.id, title: String(h.title?.rendered || "").replace(/<[^>]+>/g, ""), html: String(h.content?.rendered || ""), acf: h.acf || {}, modified: h.modified }));
       const d = { site, scenes, hotspots, at: new Date().toISOString() };
       cache.set(site, { at: Date.now(), d });
@@ -710,7 +712,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
   //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
   //   hide：サイトマップの一覧に出さない場面（scene-id の配列）。渡さなければ、いま仕掛けに入っている分をそのまま残す（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）
-  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide, hiddenMap } = {}) {
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide, hiddenMap, pitchMap } = {}) {
     const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
     const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
     if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
@@ -726,12 +728,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     //   場面ごと非表示にしたときに隠した移動ボタン（戻すときに使う控え。本番の動きには使わない）
     const hmNow = hiddenMap && typeof hiddenMap === "object" ? hiddenMap : sceneAttrOf(cur, "data-kb-hidden", {});
     const hmJson = enc(hmNow);
+    //   場面を開いたときの上下の向き（度。＋が見上げる）（2026-12-21 田中さん「上下の向き（見上げる・見下ろす）も決められるようにしたい」）
+    const pmNow = pitchMap && typeof pitchMap === "object" ? pitchMap : sceneAttrOf(cur, "data-kb-pitch", {});
+    const pmJson = enc(pmNow);
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000)}catch(e){}";
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000);var pm={};try{pm=JSON.parse(this.getAttribute('data-kb-pitch')||'{}')}catch(e){}var ap=function(id){var d=pm[id];if(d==null)return;setTimeout(function(){try{var c=document.querySelector('[look-controls]');var lc=c&&c.components['look-controls'];if(lc&&lc.pitchObject)lc.pitchObject.rotation.x=d*Math.PI/180}catch(e){}},700)};ap(slugText);var sk=document.querySelector('a-sky');if(sk&&window.MutationObserver)new MutationObserver(function(){ap(String(sk.getAttribute('src')||'').replace('#sky-',''))}).observe(sk,{attributes:true,attributeFilter:['src']})}catch(e){}";
     //   onerror の中に「<」「>」を書かない（WordPress の表示の整形が、そこでタグが終わったと読み、後ろの引用符を飾り文字に変えて壊すため。2026-12-21 足羽で一度止まった）
     if (/[<>]/.test(js)) throw new Error("仕掛けの中に < > が入っています");
-    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' data-kb-hidden='${hmJson}' onerror="${js}">`);
+    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' data-kb-hidden='${hmJson}' data-kb-pitch='${pmJson}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
     //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）
@@ -806,6 +811,26 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       cache.delete(site);
       console.log(`[space] ${site} の場面 ${sid} を表示に戻しました（移動ボタン ${back.length}個も） by ${req.user}`);
       res.json({ ok: true, hidden: false, moves: back.length });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  // 場面を開いたときの上下の向きを保存（2026-12-21 田中さん「上下の向き（見上げる・見下ろす）も決められるようにしたい」）。
+  //   テーマは左右の向き（default-rotate）しか持っていないので、名前の差し替えの仕掛けに場面ごとの角度を書き、本番で開いたときにカメラを傾ける
+  app.post("/api/space/scene/:id/pitch", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); const id = parseInt(req.params.id, 10); const deg = Math.round(Number(req.body?.deg));
+      if (!site || !id || !isFinite(deg) || Math.abs(deg) > 80) return res.status(400).json({ error: "角度は -80〜80 度で入れてください" });
+      const { j: pg } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,slug,acf`);
+      if (!pg || !pg.acf || !(pg.acf["is-scene"] || pg.acf["scene-id"])) return res.status(404).json({ error: "場面のページが見つかりません" });
+      const sid = String(pg.acf["scene-id"] || pg.slug);
+      const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
+      const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
+      const pm = sceneAttrOf(cur, "data-kb-pitch", {}); const before = Number(pm[sid] || 0);
+      if (deg) pm[sid] = deg; else delete pm[sid];
+      const r = await sceneLabelsSync(site, { createPublish: true, pitchMap: pm, by: req.user });
+      cache.delete(site);
+      console.log(`[space] ${site} の場面 ${sid} の上下の向きを ${before}°→${deg}° にしました by ${req.user}`);
+      res.json({ ok: r.ok, deg, before });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   app.get("/api/space/sitemap-hide", async (req, res) => {
