@@ -369,6 +369,9 @@ function kxOvTag(x) { const o = x && x.ovice; if (!o) return ""; const ym = (v) 
   return `<span class="kx-pl ovice${o.active ? "" : " off"}" title="oVice（受注 ${esc(o.booked)}・${o.active ? `更新月 ${ym(o.renew)}` : "1年を過ぎたので解約あつかい"}）">oVice</span>`; }
 // DOC の契約のプラン区分の札（2026-12-21 田中さん「自動更新プランの場合は企業カードのタブに自動とつけて、年間の場合は年間とつけて」）
 function kxArTag(x) { const p = x && x.arPlan; if (p === "自動更新") return '<span class="kx-pl ar-auto" title="DOCの契約：自動更新プラン（1か月ごと）">自動</span>'; if (p === "年間") return '<span class="kx-pl ar-year" title="DOCの契約：年間プラン">年間</span>'; return ""; }
+// 担当者の名前を「苗字」「名前」に分ける（2026-12-21 田中さん「担当者かえるやつは苗字と名前を分けてほしい」）。
+//   保存は今までどおり「苗字 名前」（半角スペース）の1つの名前にする。SF の取引先責任者も、このスペースで姓・名に分けて入る
+function kxNameParts(n) { const p = String(n || "").trim().replace(/様$/, "").trim().split(/[\s　]+/).filter(Boolean); return [p[0] || "", p.slice(1).join(" ")]; }
 function kxPlTags(x) { const l = (x.prodLabels || []).map((t) => (t === "インスタ" ? "Instagram" : t)); return (l.length || x.manual || x.ovice || x.arPlan) ? `<span class="kx-pltags">${l.map((t) => `<span class="kx-pl ${KX_SNS_L.includes(t) ? "sns" : "doc"}">${esc(t)}</span>`).join("")}${kxArTag(x)}${kxOvTag(x)}${x.manual ? '<span class="kx-pl nosf" title="SFの商談に紐づいていません（モーダルの企業情報で紐づけられます）">SF未連携</span>' : ""}</span>` : ""; }
 // ユーザー一覧・更新管理の「すべて／DOC／SNS」（2026-10-27）
 function kxTrackGet() { try { return localStorage.getItem("kxTrack") || "all"; } catch { return "all"; } }
@@ -683,7 +686,7 @@ function kxCoPane(d) {
         ${head(`先方の担当者 ${tag("contacts")}`, true)}
         <div class="kx-view">${contacts.length ? contacts.map((c) => `<div class="kx-person"><div class="av">${esc((c.name || "？").slice(0, 1))}</div><div style="min-width:0"><div class="nm">${esc(c.name || "（お名前なし）")}${c.title ? `<span>${esc(c.title)}</span>` : ""}</div><div class="ct">${c.phone ? val(c.phone, "tel") : ""}${c.email ? `　✉ ${val(c.email, "mail")}` : ""}</div></div></div>`).join("") : '<span class="kx-none">未登録</span>'}</div>
         <div class="kx-editbox">
-          <div data-ct-rows>${(contacts.length ? contacts : [{}]).map((c) => `<div class="kx-ct" data-sfid="${esc(c.sf_id || "")}"><input class="kx-in" data-ct="name" value="${esc(c.name || "")}" placeholder="お名前" /><input class="kx-in" data-ct="title" value="${esc(c.title || "")}" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" value="${esc(c.phone || "")}" placeholder="電話番号" /><input class="kx-in" data-ct="email" value="${esc(c.email || "")}" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`).join("")}</div>
+          <div data-ct-rows>${(contacts.length ? contacts : [{}]).map((c) => `<div class="kx-ct" data-sfid="${esc(c.sf_id || "")}"><input class="kx-in" data-ct="last" value="${esc(kxNameParts(c.name)[0])}" placeholder="苗字" /><input class="kx-in" data-ct="first" value="${esc(kxNameParts(c.name)[1])}" placeholder="名前" /><input class="kx-in" data-ct="title" value="${esc(c.title || "")}" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" value="${esc(c.phone || "")}" placeholder="電話番号" /><input class="kx-in" data-ct="email" value="${esc(c.email || "")}" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`).join("")}</div>
           <div class="kx-edact"><button type="button" class="hp-b" data-ct-add style="margin-right:auto">＋ 担当者を追加</button><button type="button" class="hp-b" data-cancel>やめる</button><button type="button" class="kx-btn kx-pri" data-save-info>保存</button></div>
         </div>
       </section>
@@ -1035,7 +1038,7 @@ async function openDetail(id, reuse) {
   bg.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => b.closest("[data-sec]").classList.remove("editing")));
   // 企業情報：担当者の行・保存・パスワード
   const ctBox = bg.querySelector("[data-ct-rows]");
-  const ctRow = () => `<div class="kx-ct"><input class="kx-in" data-ct="name" placeholder="お名前" /><input class="kx-in" data-ct="title" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" placeholder="電話番号" /><input class="kx-in" data-ct="email" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`;
+  const ctRow = () => `<div class="kx-ct"><input class="kx-in" data-ct="last" placeholder="苗字" /><input class="kx-in" data-ct="first" placeholder="名前" /><input class="kx-in" data-ct="title" placeholder="部署・役職" /><input class="kx-in" data-ct="phone" placeholder="電話番号" /><input class="kx-in" data-ct="email" placeholder="メールアドレス" /><button type="button" class="hp-b" data-ct-del>消す</button></div>`;
   const wireCt = () => bg.querySelectorAll("[data-ct-del]").forEach((b) => { b.onclick = () => { b.closest(".kx-ct").remove(); if (!ctBox.querySelector(".kx-ct")) { ctBox.insertAdjacentHTML("beforeend", ctRow()); wireCt(); } }; });
   if (ctBox) { wireCt(); bg.querySelector("[data-ct-add]").addEventListener("click", () => { ctBox.insertAdjacentHTML("beforeend", ctRow()); wireCt(); }); }
   kxVoiceMount(bg);
@@ -1048,7 +1051,7 @@ async function openDetail(id, reuse) {
     // 直した欄に加えて、SF にも手入力にも無い値（メールのドメイン・CS連携などから出していた値）も、そのまま保存して SF に書く（2026-11-12 田中さん）
     const info = {}; bg.querySelectorAll("[data-info]").forEach((el) => { const sk = String(el.dataset.src || ""); if (el.value !== el.defaultValue || (el.value.trim() && sk && !/^(SF|手入力)/.test(sk))) info[el.dataset.info] = el.value; });
     const ctSec = bg.querySelector("[data-ct-rows]") && bg.querySelector("[data-ct-rows]").closest("[data-sec]");
-    if (ctSec && ctSec.classList.contains("editing")) info.contacts = [...bg.querySelectorAll(".kx-ct")].map((r) => ({ name: r.querySelector('[data-ct="name"]').value, title: r.querySelector('[data-ct="title"]').value, phone: r.querySelector('[data-ct="phone"]').value, email: r.querySelector('[data-ct="email"]').value, sf_id: r.dataset.sfid || "" }));
+    if (ctSec && ctSec.classList.contains("editing")) info.contacts = [...bg.querySelectorAll(".kx-ct")].map((r) => ({ name: [r.querySelector('[data-ct="last"]').value.trim(), r.querySelector('[data-ct="first"]').value.trim()].filter(Boolean).join(" "), title: r.querySelector('[data-ct="title"]').value, phone: r.querySelector('[data-ct="phone"]').value, email: r.querySelector('[data-ct="email"]').value, sf_id: r.dataset.sfid || "" }));
     const plSec = plBox && plBox.closest("[data-sec]");
     if (plSec && plSec.classList.contains("editing")) {
       const rows = [...plBox.querySelectorAll(".pl-row")].map((r) => ({ where: r.querySelector('[data-plc="where"]').value.trim(), url: r.querySelector('[data-plc="url"]').value.trim(), memo: r.querySelector('[data-plc="memo"]').value.trim() })).filter((p) => p.where || p.url);
