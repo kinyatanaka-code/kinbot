@@ -459,8 +459,10 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       const { j: aft } = await wpGetE(site, `/wp/v2/pages/${id}?context=edit&_fields=id,title`);
       if (String(aft?.title?.raw || "") !== title) return res.status(502).json({ error: "WordPress に入りませんでした（場面のページの名前を書きかえられませんでした）" });
       cache.delete(site);
+      //   左上の名前の差し替え（仕掛け）が置いてある空間は、仕掛けの中の名前もそろえる（2026-12-21 田中さん「公開していけた」）
+      let labels = null; try { labels = await sceneLabelsSync(site, { onlyIfExists: true, by: req.user }); } catch (e) { labels = { error: e.message }; }
       console.log(`[space] ${site} の場面 ${id} の名前を「${before}」→「${title}」にしました by ${req.user}`);
-      res.json({ ok: true, title, before });
+      res.json({ ok: true, title, before, labels });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   // 画像の枠 ⇔ 動画の枠に変える（2026-12-20 田中さん「画像の枠を動画に変えたりもできるようにしたい。その逆も可能にしたい」）。
@@ -696,32 +698,38 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   テーマはホットスポットの本文を「プログラムを動かさない形」で読むので、画像の読み込み失敗（onerror）で動かす。
   //   テーマのホットスポットの読み込みは全部の場面に対して行われるので、1つ置けばどの場面のページでも効く。
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
+  //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, by = "" } = {}) {
+    const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
+    const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
+    if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
+    const list = await wpCall(dep, site, "/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&_fields=id,status,acf");
+    const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
+    if (!cur && onlyIfExists) return { skipped: true };
+    const names = {}; for (const p of scenes) { const t = String(p.title?.raw || "").trim(); if (t) names[p.acf["scene-id"] || p.slug] = t.slice(0, 100); }
+    const json = JSON.stringify(names).replace(/[&<>']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;" })[c]);
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];}catch(e){}";
+    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' onerror="${js}">`);
+    const put = scenes[0].acf["scene-id"] || scenes[0].slug;
+    const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
+    //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）
+    const status = publish === true ? "publish" : publish === false ? "draft" : (cur?.status === "publish" ? "publish" : "draft");
+    let id = cur?.id, created = false;
+    if (id) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content, status });
+    else { const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: "[設定]場面の名前の差し替え（kinbot）", status, content }); id = j.id; created = true; await spaceBackupAdd(site, id, "（作った）", "", null, by).catch(() => null); }
+    if (created || (cur.acf || {})["put-scene-id"] !== put) await adminAcfSave(site, id, acf);
+    const { j: aft } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,status,content,acf`);
+    const ok = /onerror=/.test(String(aft?.content?.raw || "")) && (aft?.acf || {})["hotspot-id"] === KB_LABEL_HID;
+    cache.delete(site);
+    console.log(`[space] ${site} の場面の名前の差し替え（${id}・${aft?.status}）を${created ? "作りました" : "更新しました"} by ${by}`);
+    return { ok, id, created, status: aft?.status || status, count: Object.keys(names).length, put };
+  }
   app.post("/api/space/scene-labels", async (req, res) => {
     try {
       const auth = need(req, res); if (!auth) return;
       const site = siteOrigin(req.body?.site); if (!site) return res.status(400).json({ error: "空間がありません" });
-      const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
-      const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
-      if (!scenes.length) return res.status(404).json({ error: "場面のページが見つかりません" });
-      const names = {}; for (const p of scenes) { const t = String(p.title?.raw || "").trim(); if (t) names[p.acf["scene-id"] || p.slug] = t.slice(0, 100); }
-      const json = JSON.stringify(names).replace(/[&<>']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;" })[c]);
-      const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];}catch(e){}";
-      const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' onerror="${js}">`);
-      const publish = req.body?.publish === true;
-      const list = await wpCall(dep, site, "/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&_fields=id,status,acf");
-      const cur = (Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID);
-      const put = scenes[0].acf["scene-id"] || scenes[0].slug;
-      const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
-      let id = cur?.id, created = false;
-      const status = publish ? "publish" : (cur?.status === "publish" && req.body?.publish !== false ? "publish" : "draft");
-      if (id) await wpCall(dep, site, `/wp/v2/hotspot/${id}`, "POST", { content, status });
-      else { const j = await wpCall(dep, site, "/wp/v2/hotspot", "POST", { title: "[設定]場面の名前の差し替え（kinbot）", status, content }); id = j.id; created = true; await spaceBackupAdd(site, id, "（作った）", "", null, req.user).catch(() => null); }
-      await adminAcfSave(site, id, acf);
-      const { j: aft } = await wpGetE(site, `/wp/v2/hotspot/${id}?context=edit&_fields=id,status,content,acf`);
-      const ok = /onerror=/.test(String(aft?.content?.raw || "")) && (aft?.acf || {})["hotspot-id"] === KB_LABEL_HID;
-      cache.delete(site);
-      console.log(`[space] ${site} の場面の名前の差し替え（${id}・${aft?.status}）を${created ? "作りました" : "更新しました"} by ${req.user}`);
-      res.json({ ok, id, created, status: aft?.status || status, count: Object.keys(names).length, put });
+      const pb = req.body?.publish;
+      res.json(await sceneLabelsSync(site, { publish: pb === true ? true : pb === false ? false : undefined, by: req.user }));
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   // 非公開（下書き）のホットスポットの一覧。お客様の空間には出ないが、エディタの一覧に「非表示」として出して、表示に戻せるようにする
