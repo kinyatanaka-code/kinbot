@@ -96,6 +96,13 @@ t("一括更新の全件の確かめで見つけた読み違い（2026-12-22 2�
   assert.equal(W("今年新卒あんまやっていない 中途に力入れているわけでもない"), undefined);
   assert.equal(W("HPで高卒と第二新卒の募集しか確認できなかった"), undefined);
   assert.deepEqual(W("大卒の採用やってなく採用が高卒がメイン。"), ["高卒"]);
+  // 3回目の確かめ：LINE WORKS・聞けていない・％・「問題はないが」
+  assert.equal(R("LINEWORKSを使っている 歩留まりは課題").line, undefined);
+  assert.equal(R("AIトークのみなのでLINEを使ってるは聞けていないです").line, undefined);
+  assert.equal(R("・内定承諾人数:60% ・接触人数:詳しく聞いてない").hired, undefined);
+  assert.equal(R("・採用目標人数:20人 ・内定承諾人数:6,7人").hired, 6);
+  assert.equal(R("繋ぎ止めに関しては問題はないが、求めている学生に出会えていない").need_pains, undefined);
+  assert.equal(R("lineを使っているが社長から必要性を問われている").line, "利用している");
   // 確かめで正しかったもの（そのまま読めること）
   assert.equal(R("8月検討 次回 6/11").when, "8月");
   assert.equal(R("来年10月頃検討").when, "10月");
