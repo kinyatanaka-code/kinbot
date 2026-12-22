@@ -107,7 +107,9 @@ export const SHOBO_TOOLS = [
       noneOnlyQ: { type: "boolean", description: "noneTsv と一緒に。いま「かける」に出うるリードだけ" },
       offset: { type: "number", description: "noneRows の読み始め" }, limit: { type: "number", description: "noneRows の件数（最大1000）" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
-    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" },
+      where: { type: "string", description: "SF のリードの条件（SOQL の WHERE の中身。例：Status = 'アーカイブ' AND IsConverted = false）。入れると流れの件数の代わりに、そのリードを取り込まずにかけるリストの条件へ当て、何社かけられるか・条件ごとの落ちた会社数・1件ごとの落ちた理由を返す。5,000件まで" },
+      offset: { type: "number", description: "where と一緒に。1件ごとの一覧の読み始め" }, limit: { type: "number", description: "where と一緒に。1件ごとの一覧の件数（既定0＝まとめだけ・最大1500）" } } } },
 ];
 
 // ---- MOCHICALL の管理の道具で使う ----
@@ -373,6 +375,7 @@ export async function shoboMcpCall(name, args, req) {
     }
     return { done: out.filter((x) => x.done).length, skipped: out.filter((x) => !x.done).length, rows: out };
   }
+  if (name === "mochicall_flow" && String(a.where || "").trim()) return safe(await flowJudgeTool(a, req));
   if (name === "mochicall_flow") {
     const [f, m] = await Promise.all([
       mcApi("GET", "/api/mccall/flow", req, { query: a.fresh ? { fresh: "1" } : {} }),
@@ -383,6 +386,33 @@ export async function shoboMcpCall(name, args, req) {
     return safe({ at: f.at, total: f.total, uni: f.uni, steps: f.steps, defs: f.defs, cfgErr: f.cfgErr, cfg: f.cfg, cfgBy: f.cfgBy, cfgAt: f.cfgAt, apo });
   }
   throw new Error(`道具が見つかりません: ${name}`);
+}
+
+// ---- SF のリードをかけるリストの条件に当てる（mochicall_flow の where。2026-12-22 福井さん）----
+//   読むだけ。SF を読む権限は sf_query と同じ道を通す。一覧は文字が多いので、理由を番号（dict）にした短い形で分けて返す
+async function flowJudgeTool(a, req) {
+  const where = String(a.where).trim();
+  if (/\b(order\s+by|limit|offset|group\s+by)\b/i.test(where.replace(/'(?:[^'\\]|\\.)*'/g, "''"))) throw new Error("where には条件だけを入れてください（ORDER BY・LIMIT などは付けられません）");
+  const leads = []; let last = "";
+  for (let i = 0; i < 4; i++) {
+    const q = await callTool("sf_query", { soql: `SELECT Id, Company FROM Lead WHERE (${where})${last ? ` AND Id > '${last}'` : ""} ORDER BY Id LIMIT 2000` }, req);
+    const rs = q.records || []; if (!rs.length) break;
+    for (const r of rs) leads.push({ id: r.Id, company: r.Company });
+    last = rs[rs.length - 1].Id;
+    if (rs.length < 2000) break;
+  }
+  if (!leads.length) return { leads: 0, note: "条件に当たるリードが SF にありません" };
+  if (leads.length > 5000) throw new Error("条件に当たるリードが 5,000件を超えています。条件を足して絞ってください");
+  const r = await mcApi("POST", "/api/mccall/flow/judge", req, { body: { leads } });
+  if (r.waiting) return r;
+  const { rows, ok, ...sum } = r;
+  const lim = Math.min(Math.max(parseInt(a.limit, 10) || 0, 0), 1500), off = Math.max(parseInt(a.offset, 10) || 0, 0);
+  if (!lim) return sum;
+  const dict = [], no = (w) => { let i = dict.indexOf(w); if (i < 0) i = dict.push(w) - 1; return i; };
+  const one = (s) => String(s || "").replace(/[\t\r\n]+/g, " ");
+  return { ...sum, cols: "SFのリードID・会社名・判定した行の会社名（同じなら空）・かけられる=1／見つからない=?・最初の理由（dict の番号）・当たった条件の全部（dict の番号）", dict,
+    rows: rows.slice(off, off + lim).map((x) => [x.id, one(x.company), x.cn && x.cn !== x.company ? one(x.cn) : "", !x.found ? "?" : x.callable ? 1 : 0, x.drop ? no(x.drop) : "", x.all.map(no).join(",")].join("\t")),
+    next: off + lim < rows.length ? off + lim : null };
 }
 
 // ---- SF の商談の立ち上げ（mochicall_sf_launch）----

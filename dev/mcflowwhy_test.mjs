@@ -6,7 +6,7 @@
 //     ④ 本番の量（統合リード13万件・グループ2,000件）で重くない
 //   使い方：node dev/mcflowwhy_test.mjs
 import assert from "node:assert/strict";
-import { flowWhyOf, flowRowsOf, forceStage, FORCE_DROP } from "../server/mcflow.js";
+import { flowWhyOf, flowRowsOf, flowJudge, forceStage, FORCE_DROP } from "../server/mcflow.js";
 import { ICP_DEFAULT, cleanCfg, compileCond, FLOW_KAKERU } from "../server/mcicp.js";
 import { perf } from "./mcperf.mjs";
 
@@ -110,6 +110,21 @@ await t("⑦ 管理者の例外：禁止・アポ済み・商談中は入れず�
   assert.equal(s.forced, true); assert.equal(s.drop, FORCE_DROP);
   assert.equal(forceStage({ st: 1, drop: "x" }, { flags: ["rej"] }, false).st, 1, "表に無ければ変えない");
   assert.equal(forceStage({ st: 6, drop: "" }, null, true).forced, undefined, "もう入っている会社は触らない");
+});
+await t("⑧ 取り込んでいないリードの判定：会社で数え、当たった条件の全部とその条件だけの数を出す", async () => {
+  const before = JSON.stringify(items);
+  const r = await flowJudge([...leads.map((x) => ({ id: x.lid, company: x.company })), { id: "", company: "" }, null], items, cfg, fn);
+  assert.equal(r.leads, 8, "会社名も ID も無い行は数えない");   // 「三」は ID が無く会社名の鍵も違うので miss
+  assert.equal(r.companies, 5); assert.equal(r.callable, 1); assert.equal(r.out, 4); assert.equal(r.miss, 2);
+  const w = Object.fromEntries(r.all.map((x) => [x.why, x]));
+  assert.deepEqual([w["アーカイブ・リサイクル"].n, w["アーカイブ・リサイクル"].only], [1, 1]);
+  assert.equal(r.rows.length, 8); assert.equal(JSON.stringify(items), before, "控えを書き換えない");
+});
+await t("⑨ 5,000件の判定 × 統合リード13万件で重くない", async () => {
+  const big = Array.from({ length: 134000 }, (_, i) => item(i, i % 3 ? ["arch", "evEmp"] : null, { lid: `00Q${String(i).padStart(12, "0")}`, ck: `c${i}` }));
+  const gl = Array.from({ length: 5000 }, (_, i) => ({ id: `00Q${String(i * 20).padStart(12, "0")}`, company: `会社${i}` }));
+  const r = await perf("リード5,000件の判定 × 統合リード13万件", () => flowJudge(gl, big, cfg, fn), { ms: 3000 });
+  assert.equal(r.companies, 5000);
 });
 
 console.log(`\n${ok} OK / ${ng} NG`);

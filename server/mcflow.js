@@ -269,13 +269,13 @@ const ruleOn = (cfg, r) => r.lock || !!((cfg[r.g] || {})[r.k]);
 const cfgOff = (cfg, rules) => { const c = { ...cfg }; for (const r of rules) c[r.g] = { ...(c[r.g] || {}), [r.k]: false }; return c; };
 //   MOCHICALL のリードを流れの統合リードに結びつける（SF のリード ID 15けた → 会社名の鍵）。hit＝統合リード（同じ会社は1件）
 export async function flowMatch(leads, items) {
-  //   13万件の統合リードを1回で回すとサーバーが止まるので、2万件ごとに手放す
+  //   13万件の統合リードを1回で回すとサーバーが止まるので、2千件ごとに手放す
   const byLid = new Map(), byCk = new Map();
   for (let i = 0; i < items.length; i++) {
     const x = items[i];
     if (x.lid) byLid.set(String(x.lid).slice(0, 15), x);
     if (x.ck && !byCk.has(x.ck)) byCk.set(x.ck, x);
-    if (i % 20000 === 19999) await new Promise((r) => setImmediate(r));
+    if (i % 2000 === 1999) await new Promise((r) => setImmediate(r));
   }
   const hit = new Map(), how = { lid: 0, ck: 0 }, miss = [];
   for (const c of leads) {
@@ -289,29 +289,32 @@ export async function flowMatch(leads, items) {
 }
 export async function flowWhyOf(leads, items, cfg, fn) {
   const { hit, how, miss } = await flowMatch(leads, items);
-  const now = restage([...hit.values()], cfg, fn);
+  //   数え直しも200社ごとに手放す（条件1つごとに落ちた会社を全部数え直すので、数千社だと1回でも長く止まる。2026-12-22）
+  const restageSlow = async (arr, c) => { const o = []; for (let i = 0; i < arr.length; i += 200) { for (const x of restage(arr.slice(i, i + 200), c, fn)) o.push(x); await new Promise((r) => setImmediate(r)); } return o; };
+  const now = await restageSlow([...hit.values()], cfg);
   const out = now.filter((x) => x.st < FLOW_KAKERU);
   const tally = (arr) => [...arr.reduce((m, v) => m.set(v, (m.get(v) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).map(([why, n]) => ({ why, n }));
-  const liftOf = (rules) => restage(out, cfgOff(cfg, rules), fn).filter((x) => x.st >= FLOW_KAKERU).length;
+  const liftOf = async (rules) => (await restageSlow(out, cfgOff(cfg, rules))).filter((x) => x.st >= FLOW_KAKERU).length;
   const can = KAKE_RULES.filter((r) => !r.lock && ruleOn(cfg, r));
   const lift = [];
-  //   条件ごとに数え直すので、1つ数えるたびに手放す（サーバーを長く止めない）
-  for (const r of can) { const n = liftOf([r]); if (n) lift.push({ why: r.label, n }); await new Promise((ok) => setImmediate(ok)); }
+  for (const r of can) { const n = await liftOf([r]); if (n) lift.push({ why: r.label, n }); }
   lift.sort((a, b) => b.n - a.n);
   const ev = can.filter((r) => r.k === "evGrad" || r.k === "evEmp");
   //   かけてはいけない・かけても意味がない会社（前の MQL の条件・アポ済み・終わった・お断り・30日の断り）は、まとめて外すときも残す
   const KEEP = new Set(["apo", "done", "rej", "rej30"]);
   const soft = can.filter((r) => r.g !== "mql" && !KEEP.has(r.k));
   const combo = [
-    { why: "必須の証拠（新卒媒体・従業員100名以上）を2つとも外す", n: ev.length ? liftOf(ev) : 0 },
-    { why: "「売れる形でない」を全部外す", n: liftOf(can.filter((r) => r.g === "out")) },
-    { why: "かけてはいけない会社（禁止・MOCHICA ユーザー・番号なし・商談中など）とアポ済み・終わった・お断り・30日の断りだけ残し、ほかを全部外す", n: liftOf(soft) },
+    { why: "必須の証拠（新卒媒体・従業員100名以上）を2つとも外す", n: ev.length ? await liftOf(ev) : 0 },
+    { why: "「売れる形でない」を全部外す", n: await liftOf(can.filter((r) => r.g === "out")) },
+    { why: "かけてはいけない会社（禁止・MOCHICA ユーザー・番号なし・商談中など）とアポ済み・終わった・お断り・30日の断りだけ残し、ほかを全部外す", n: await liftOf(soft) },
   ];
   //   お断り・アーカイブ／リサイクルの印で外れている会社が、売れる形の3つの条件（mcicp.js strongOk）のどれを満たしていないか（2026-12-15）。
   //   1社で複数に当たれば、それぞれに数える。ほかの外す理由（禁止・商談中など）が先に当たる会社も含む
   const strongMiss = { n: 0, ok: 0, noRead: 0, noGrad: 0, noEmp: 0, hiresUnknown: 0, hiresLow: 0 };
   const hmin = Number((cfg.kp || {}).hires) || 6;
+  let sn = 0;
   for (const x of out) {
+    if (++sn % 500 === 0) await new Promise((r) => setImmediate(r));
     const f = (x.pre && Array.isArray(x.pre.flags)) ? x.pre.flags : [];
     if (!f.some((k) => STRONG_SKIP.includes(k))) continue;
     strongMiss.n++;
@@ -349,9 +352,9 @@ export async function flowRowsOf(leads, items, cfg, fn) {
     const x = items[i];
     if (x.lid) byLid.set(String(x.lid).slice(0, 15), x);
     if (x.ck && !byCk.has(x.ck)) byCk.set(x.ck, x);
-    if (i % 20000 === 19999) await new Promise((r) => setImmediate(r));
+    if (i % 2000 === 1999) await new Promise((r) => setImmediate(r));
   }
-  return leads.map((c) => {
+  const one = (c) => {
     const lid = c.lid ? String(c.lid).slice(0, 15) : "";
     const x = (lid && byLid.get(lid)) || (c.ck && byCk.get(c.ck)) || null;
     if (!x) return { ...c, found: false, callable: false, st: null, drop: "流れの統合リードに見つからない（会社名で結びつかない）", all: [] };
@@ -360,7 +363,35 @@ export async function flowRowsOf(leads, items, cfg, fn) {
     //   never＝管理者の例外でも外す印に当たったもの（FORCE_NEVER）。fc＝いま例外の表にある
     const never = KAKE_RULES.filter((r) => FORCE_NEVER.includes(r.k) && fl.includes(r.k)).map((r) => r.label);
     return { ...c, found: true, cn: x.cn, l: x.l, k: x.k, st: s.st, callable: s.st >= FLOW_KAKERU, drop: s.st >= FLOW_KAKERU ? "" : s.drop || "", all: flowAllWhy(x, cfg), never, fc: !!x.fc };
-  });
+  };
+  const rows = [];
+  for (let i = 0; i < leads.length; i++) { rows.push(one(leads[i])); if (i % 200 === 199) await new Promise((r) => setImmediate(r)); }
+  return rows;
+}
+
+// 渡されたリード（{ id か lid, company }）を、取り込まずに架けるリストの条件に当てる（2026-12-22 福井さん「読むだけの判定機能を足して、1社ごとの落ちた理由を出して」）。
+//   SF のアーカイブのように、リスト管理のリストにもグループにもなっていない集まりは、理由を見るだけのために本番のリストを増やしたくないため。
+//   件数は会社で数える（SF には同じ会社のリードが何件もあるので、リードの数で出すと多く見える）。理由の数え方は flowRowsOf・flowWhyOf と同じ
+export const JUDGE_MAX = 5000;
+export async function flowJudge(input, items, cfg, fn) {
+  const leads = (Array.isArray(input) ? input : []).slice(0, JUDGE_MAX).map((x) => {
+    const company = String((x && x.company) || "").trim().slice(0, 200);
+    return { id: String((x && (x.id || x.lid)) || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 18), company, ck: ckeyOf(company) };
+  }).map((x) => ({ ...x, lid: x.id })).filter((x) => x.lid || x.ck);
+  await new Promise((r) => setImmediate(r));
+  const rows = await flowRowsOf(leads, items, cfg, fn);
+  const why = await flowWhyOf(leads, items, cfg, fn);
+  await new Promise((r) => setImmediate(r));
+  //   当たった条件の全部を会社ごとに1回ずつ数える（n）。only＝その条件だけで落ちている会社
+  const seen = new Set(), tally = new Map();
+  for (const r of rows) {
+    if (!r.found || r.callable) continue;
+    const k = `${r.l}\t${r.k}`; if (seen.has(k)) continue; seen.add(k);
+    const all = r.all.length ? r.all : [r.drop || "（理由なし）"];
+    for (const w of all) { const t = tally.get(w) || { why: w, n: 0, only: 0 }; t.n++; if (all.length === 1) t.only++; tally.set(w, t); }
+  }
+  return { leads: leads.length, companies: why.companies, callable: why.ok, out: why.out, miss: why.miss, how: why.how,
+    first: why.drop, all: [...tally.values()].sort((a, b) => b.n - a.n), lift: why.lift, combo: why.combo, strongMiss: why.strongMiss, rows };
 }
 
 //   リスト管理に取り込んだリストの行（いまの取り込み分）を、flowRowsOf に渡す形で読む。無ければ null
@@ -948,6 +979,20 @@ export function registerMcFlow(app, deps) {
     const r = await flowWhyOf(leads, S.items, cfg, fn);
     const rows = wantRows ? await flowRowsOf(leads.slice(0, 5000), S.items, cfg, fn) : undefined;
     res.json({ ...r, callable: r.ok, ok: true, ...head, rows, at: S.at });   // r.ok は入る社数（返事の ok と名前がぶつかるので callable にも入れる）
+  }));
+  // 渡されたリードを、取り込まずに架けるリストの条件に当てる（読むだけ。2026-12-22 福井さん）。{ leads: [{ id: SF のリード ID, company }] }
+  //   数え直しは本番で数分かかり、待たせると 502 で切れる。控えが無いときは裏で数え始めて、すぐ「準備中」と返す。
+  //   控えが60分より古くても数え直さずに使う（いつの数かは at で返す）
+  app.post("/api/mccall/flow/judge", adminOnly(async (req, res) => {
+    const leads = (req.body || {}).leads;
+    if (!Array.isArray(leads) || !leads.length) return res.status(400).json({ error: "調べるリードがありません。leads に会社名か SF のリード ID を入れてください" });
+    if (leads.length > JUDGE_MAX) return res.status(400).json({ error: `1回に調べられるのは ${JUDGE_MAX}件までです。分けて送ってください` });
+    if (!_snap) {
+      flowRun("リードの判定", deps).catch((e) => console.warn("[mc-flow] リードの判定の前の数え直しに失敗しました", e.message));
+      return res.json({ ok: false, waiting: true, note: "かけるリストの判定を数え直しています。数分たってから、もう一度お試しください" });
+    }
+    const S = _snap, { cfg } = await loadCfg();
+    res.json({ ok: true, at: S.at, ...(await flowJudge(leads, S.items, cfg, condOf(cfg).fn)) });
   }));
   // ---- 管理者の例外（2026-12-18 福井さん「マイナビ 12/22東京会場の出展企業を、アプ禁以外全件 小賀坂に」）----
   //   取り込んだリストの会社を、架けるリストの条件に関係なく架けるリストに入れる（禁止・アポ済み・商談中など FORCE_NEVER は入れない）。

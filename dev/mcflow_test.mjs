@@ -194,6 +194,18 @@ await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP
   for (const w of ["お断り", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
 });
 
+await t("取り込まずに判定（flow/judge）：管理者だけ・会社ごとに落ちた理由・何も書かない（2026-12-22）", async () => {
+  const cnt = async () => (await q(`SELECT (SELECT count(*) FROM mc_call_leads) AS a, (SELECT count(*) FROM mochica_bales_rows) AS b, (SELECT count(*) FROM mc_flow_rows) AS c`)).rows[0];
+  const b0 = await cnt();
+  const leads = [{ company: "流れ市役所" }, { company: "流れ製作所A1（株）" }, { company: "どこにもない会社" }];
+  await assert.rejects(call(MORI, "POST", "/api/mccall/flow/judge", { leads }), /403/);
+  await assert.rejects(call(A, "POST", "/api/mccall/flow/judge", { leads: [] }), /400/);
+  const j = await call(A, "POST", "/api/mccall/flow/judge", { leads });
+  assert.equal(j.ok, true); assert.equal(j.leads, 3); assert.equal(j.miss, 1); assert.equal(j.callable, 1);
+  assert.ok(j.rows[0].all.includes("公務（官公庁）"), j.rows[0].all.join()); assert.equal(j.rows[1].callable, true); assert.equal(j.rows[2].found, false);
+  assert.deepEqual(await cnt(), b0, "判定で表が変わった");
+});
+
 // ---------- 2. 条件の書き直し ----------
 await t("条件：読めない条件は 400 で理由を返す（保存しない）", async () => {
   await assert.rejects(call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, cond: "icp_score >=" } }), /途中で終わって/);
