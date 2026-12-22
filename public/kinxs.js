@@ -1972,7 +1972,7 @@ function gtOpen(msg) {
     bg.innerHTML = `<div class="h4-mbox" style="width:min(560px,100%)"><div class="h4-mh"><b>Google ToDo とつなぐ</b><button type="button" class="kx-gt-x" data-gt-x aria-label="閉じる">×</button></div><div class="kx-gt-body">
       ${m || (on && _gt.error) ? `<div class="kx-gt-msg${ng || (on && _gt.error && !m) ? " ng" : ""}">${esc(m || _gt.error)}</div>` : ""}
       <p>あなたの Google ToDo に「<b>kinXs</b>」というリストができ、kinXs のタスクと両方向でそろいます。ToDo アプリや Google カレンダーからも見られます。</p>
-      <ul><li><b>入るもの</b>：次回アクションと、自分のタスク（手で足したもの・議事録やメールから作ったもの）、自分が対応者の制作タスク</li><li><b>Google で変えると kinXs も変わる</b>：済み・期日・題。「kinXs」リストに足すと、kinXs のタスクになります。「【会社名】内容」と書くと、その会社のタスクになります</li><li>Google で<b>消しても、kinXs のタスクは残ります</b>（Google には出なくなります）</li><li>Google で変えた分が kinXs に入るまで、最大5分ほどかかります</li></ul>
+      <ul><li><b>入るもの</b>：次回アクションと、自分のタスク（手で足したもの・議事録やメールから作ったもの）、自分が対応者の制作タスク</li><li><b>Google で変えると kinXs も変わる</b>：済み・期日・題。「kinXs」リストに足すと、kinXs のタスクになります。「【会社名】内容」と書くと、その会社のタスクになります</li><li>Google で<b>消すと、kinXs のタスクも消えます</b>（「kinXs」のリストごと消したときは、kinXs のタスクは残ります）</li><li>Google で変えた分が kinXs に入るまで、最大5分ほどかかります</li></ul>
       <div class="kx-gt-acts">${on && !need ? `<button type="button" class="kx-btn pri" data-gt-now>いまそろえる</button>${at ? `<span class="kx-note">最後にそろえた：${esc(at)}</span>` : ""}<button type="button" class="kx-btn" data-gt-off style="margin-left:auto">つなぐのをやめる</button>` : `<a class="kx-btn pri" href="/auth/google?tasks=1">Google ToDo とつなぐ</a>`}</div></div></div>`;
     const now = bg.querySelector("[data-gt-now]"); if (now) now.addEventListener("click", async () => {
       now.disabled = true; now.textContent = "そろえています…";

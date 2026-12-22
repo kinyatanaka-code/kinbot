@@ -4,7 +4,8 @@
 //   ・つなぐのは人ごと。つないだ人の Google ToDo に「kinXs」というリストを1つ作り、そこだけを読み書きする（ほかのリストは触らない）
 //   ・kinXs → Google：自分のタスク（次回アクション・手で足したもの・議事録などから作ったもの）を足す・直す・済みにする
 //   ・Google → kinXs：済み・期日・題を変えたら kinXs も変える。「kinXs」リストに新しく足したものは kinXs のタスクになる
-//   ・Google で消したものは、kinXs では消さない（まちがって消して仕事が漏れるのを防ぐため）。Google にはもう出さない
+//   ・Google で消したら、kinXs でも消す（2026-12-22 田中さん「kinXsのタスクも消してほしい」）。Google で元に戻したら、kinXs にも戻す
+//     「kinXs」のリストごと消したときと、済みのものを片づけたときは、kinXs のタスクは消さない（リストは作り直す）
 //   ・返していないメール・チャットは入れない（自動で出たり消えたりするので、Google 側が落ち着かなくなるため）
 //   ・Google から知らせは来ないので、5分ごとと kinXs を開いたときに見に行く。kinXs で変えたときは、すぐ送る
 //
@@ -51,7 +52,7 @@ const gDue = (d) => (d ? `${String(d).slice(0, 10)}T00:00:00.000Z` : null);
 const ymd = (d) => (d ? String(d).slice(0, 10) : "");
 const HOLD = 3 * 60 * 1000;   // Google の変更を kinXs に入れた直後は、kinXs の一覧の控えがまだ古いことがあるので、その間は送り返さない
 
-// 1人分をそろえる。k（kinXs 側の口）：load()＝今の自分のタスク［{key,title,account,accountId,due,status,note,link,dups}］／fate(key)＝一覧から消えた理由 done・gone／done・due・title(t, v)／add({title,due,note,company})→{key}
+// 1人分をそろえる。k（kinXs 側の口）：load()＝今の自分のタスク［{key,title,account,accountId,due,status,note,link,dups}］／fate(key)＝一覧から消えた理由 done・gone／done・del・due・title(t, v)／add({title,due,note,company})→{key}
 const _busy = new Map();
 export function gtSync(owner, api, k) {
   const o = lc(owner); if (_busy.has(o)) return _busy.get(o);
@@ -87,9 +88,13 @@ async function run(owner, api, k) {
   for (const g of ch) { try {
     const done = g.status === "completed", due = ymd(g.due), title = String(g.title || "").trim(); const r = gm.get(g.id);
     if (r) {
-      if (r.off) continue;
-      if (g.deleted) { if (!r.done) await save({ ...r, off: true }); continue; }
       const t = byKey.get(r.key); const now = new Date();
+      if (g.deleted) { if (!r.done && !r.off) { if (t && t.status !== "完了") { await k.del(t); out.fromGoogle++; } await save({ ...r, off: true, held_at: now }); } continue; }
+      if (r.off) {   // Google で消したものを、元に戻した
+        if (done) continue;
+        const n = await k.add({ ...cut(title), due, reopen: r.key }); await q(`DELETE FROM kx_gtasks WHERE owner=$1 AND key=$2`, [owner, r.key]); rows = rows.filter((x) => x.key !== r.key);
+        await save({ key: n.key, gid: g.id, title, due, done: false, held_at: now }); out.fromGoogle++; continue;
+      }
       if (done && !r.done) { if (t && t.status !== "完了") { await k.done(t); out.fromGoogle++; } await save({ ...r, done: true, held_at: now }); continue; }
       if (!done && r.done) {   // Google で「済み」を外した：kinXs では新しいタスクとして戻す（次回アクションは、もう次のものに変わっていることがあるため）
         const n = await k.add({ ...cut(title), due, reopen: r.key }); await q(`DELETE FROM kx_gtasks WHERE owner=$1 AND key=$2`, [owner, r.key]); rows = rows.filter((x) => x.key !== r.key);
@@ -116,7 +121,8 @@ async function run(owner, api, k) {
     if (t.status === "完了") continue;
     let r = rowOf.get(t.key);
     if (!r) for (const d of t.dups || []) { const y = rowOf.get(d.key); if (y && !byKey.has(d.key) && !used.has(y.key)) { await q(`DELETE FROM kx_gtasks WHERE owner=$1 AND key=$2`, [owner, y.key]); rows = rows.filter((x) => x.key !== y.key); rowOf.delete(y.key); r = { ...y, key: t.key }; await save(r); rowOf.set(t.key, r); break; } }   // 同じ内容をまとめたとき、代表が入れ替わっただけなら同じものとして続ける
-    used.add(t.key); if (r && (r.off || held(r))) continue;
+    used.add(t.key); if (r && held(r)) continue;
+    if (r && r.off) r = null;   // 前のは Google で消えている。kinXs に出ているのは、そのあと新しく入った（戻した）もの
     const title = gTitle(t), due = ymd(t.due); if (!title) continue;
     if (r && !r.done && t.renewed && t.renewed(r.title)) { await api("PATCH", `${base}/${r.gid}`, { status: "completed" }).catch((e) => { if (e.status !== 404) throw e; }); out.closed++; r = null; }   // 次回アクションが別の内容に変わった：前のは済みにして、新しく足す
     if (!r || r.done) {
@@ -125,7 +131,7 @@ async function run(owner, api, k) {
     }
     if (title !== r.title || due !== (r.due || "")) {
       try { await api("PATCH", `${base}/${r.gid}`, { title, due: gDue(due) }); await save({ ...r, title, due, held_at: null }); out.updated++; }
-      catch (e) { if (e.status !== 404) throw e; await save({ ...r, off: true }); }
+      catch (e) { if (e.status !== 404) throw e; await save({ ...r, off: true, held_at: null }); }
     }
   }
   // ④ kinXs の一覧から消えたもの：済みなら Google も済み、消した・ほかの人に移したなら Google から外す
