@@ -9,6 +9,7 @@
 //   - AI も有料の外のサービスも呼ばない（データベースと、すでにある API だけ）
 import { dbPool, listUsers, MC_CHASE_SQL, mcNurtureSql } from "./db.js";
 import { foldPersonName } from "./mcname.js";
+import { pushCounted } from "./mcpushcount.js";
 
 const P = () => dbPool();
 async function mcApi(method, path, req, opt) {
@@ -108,10 +109,10 @@ async function groupCompanies(gid, { limit, offset }) {
   const parts = [];
   if (has.b) parts.push(`SELECT x->>'l' AS l, x->>'k' AS k, b.at FROM mc_flow_batches b, jsonb_array_elements(CASE WHEN jsonb_typeof(b.items) = 'array' THEN b.items ELSE '[]'::jsonb END) x
     WHERE b.undone_at IS NULL AND b.src->>'group' = ($1::int)::text`);
-  if (has.p) parts.push(`SELECT r.list_key, r.row_key, p.at FROM mc_grp_push p JOIN mc_grp_push_rows r ON r.push_id = p.id WHERE p.stop_at IS NULL AND p.group_id = $1::int`);
+  if (has.p) parts.push(`SELECT r.list_key, r.row_key, p.at FROM mc_grp_push p JOIN mc_grp_push_rows r ON r.push_id = p.id WHERE ${await pushCounted("p")} AND p.group_id = $1::int`);
   if (!parts.length) return { total: 0, items: [] };
   const MEM = `WITH u AS (${parts.join(" UNION ALL ")}),
-    mem AS (SELECT c.id AS lead, min(u.at) AS since FROM u JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = u.l || '|' || u.k GROUP BY 1)`;
+    mem AS (SELECT COALESCE(c.dup_of, c.id) AS lead, min(u.at) AS since FROM u JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = u.l || '|' || u.k GROUP BY 1)`;
   const total = +(await P().query(`${MEM} SELECT count(*)::int AS n FROM mem`, [gid])).rows[0].n;
   const rows = (await P().query(`${MEM} SELECT c.id, c.company, c.assigned_to, m.since, c.last_outcome, c.last_at, c.done,
       COALESCE((SELECT json_agg(json_build_object('log', g.id, 'at', g.created_at, 'caller', g.caller, 'reach', g.reach, 'outcome', g.outcome, 'reason', g.reason) ORDER BY g.created_at DESC)

@@ -84,7 +84,7 @@ else {
     CREATE TABLE mochica_bales_lists (list_key TEXT PRIMARY KEY, run_at TIMESTAMPTZ, name TEXT);
     CREATE TABLE mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, icp SMALLINT, band TEXT, drop TEXT, uni BOOLEAN, PRIMARY KEY (list_key, row_key));
     CREATE TABLE mc_flow_batches (id SERIAL PRIMARY KEY, by_user TEXT, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, per JSONB, undone_at TIMESTAMPTZ);
-    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ, n INT);
+    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ, stop_by TEXT, n INT);
     CREATE TABLE mc_grp_push_rows (push_id INT, list_key TEXT, row_key TEXT);
     INSERT INTO mc_call_lists VALUES (1,false,'主'),(2,true,'閉じた');
     INSERT INTO mochica_bales_lists VALUES ('L', now(), '主');`);

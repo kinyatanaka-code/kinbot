@@ -490,7 +490,7 @@ export async function rowsNow(pairs, { when = null } = {}) {   // 試験で重�
   for (let i = 0; i < pairs.length; i += 5000) {
     const ch = pairs.slice(i, i + 5000);
     out.push(...(await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name, r.assign_email, r.apo_p, r.data->>'companyName' AS cn, r.data->>'会社名' AS cn2, r.sf->'lead'->>'id' AS lid,
-        (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band,
+        (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof, f.st, f.icp, f.band, f.drop AS fdrop,
         r.data->>'lastCalledAt' AS lca, COALESCE(NULLIF(r.data->>'leadSources.0.name',''),'-') AS ls, LEAST(GREATEST(COALESCE(r.hot,0),1),3) AS hot, (${BALES_PL.replace(/sf->/g, "r.sf->")}) AS pl,
         ${mcCol}, ${mcNurHeldSql("r.")} AS nh
       FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
@@ -840,12 +840,12 @@ export function registerMcFlow(app, deps) {
     const rows = await rowsNow(pairs);
     const idx = await mcBalesOwnerIndex(bm.listKey, bm.col).catch(() => null);
     if (!idx) throw Object.assign(new Error("リードの所有者を読めませんでした。ほかの人の会社を入れないよう、いまは入れられません。少し待ってからもう一度下見してください"), { code: 503 });
-    const skip = { notCallable: 0, nurture: 0, missing: Math.max(0, pairs.length - rows.length) };
+    const skip = { notCallable: 0, nurture: 0, missing: Math.max(0, pairs.length - rows.length) }, whyN = new Map();   // whyN＝かけるリストの条件で外れた理由ごとの件数（なぜ少ないかを下見で分かるように。2026-12-22）
     const byMail = new Map(people.map((p) => [String(p.email || "").toLowerCase(), p]));
     const byName = new Map(people.map((p) => [fold(p.owner), p]));
     const own = new Map(people.map((p) => [p.owner, []])), free = [], others = new Map();
     for (const r of rows) {
-      if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; continue; }
+      if (!(Number(r.st) >= FLOW_KAKERU)) { skip.notCallable++; const w = r.fdrop || "まだ判定していない"; whyN.set(w, (whyN.get(w) || 0) + 1); continue; }
       //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は、その人のまま（2026-12-10 福井さん）。
       //   持っている人が選んだ人の中にいれば、その人の分として入れる。いなければ入れない（ほかの人へはがさない）
       const nh = r.nh ? byMail.get(String(r.nh)) : null;
@@ -876,7 +876,7 @@ export function registerMcFlow(app, deps) {
     return { ok: true, token, label, name: grp ? grp.name : "", cand: pairs.length, free: free.length, placed: plan.length,
       own: plan.filter((x) => x.owned).length, give: plan.filter((x) => !x.owned).length,
       reown: [...others.values()].reduce((a, n) => a + n, 0), others: [...others].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([who, n]) => ({ who, n })),
-      live: live ? { id: live.id, n: live.n, at: live.at } : null, skip, per };
+      live: live ? { id: live.id, n: live.n, at: live.at } : null, skip, why: [...whyN].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([why, n]) => ({ why, n })), per };
   }
   app.post("/api/mccall/flow/push/preview", adminOnly(async (req, res) => {
     try { res.json(await pushPreview(req)); } catch (e) { res.status(e.code || 500).json({ error: e.message }); }

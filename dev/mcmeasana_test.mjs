@@ -121,7 +121,7 @@ else {
     CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT, src_key TEXT, done BOOLEAN DEFAULT false, dup_of INT, today_day TEXT, assigned_to TEXT, last_at TIMESTAMPTZ);
     CREATE TABLE mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, biz TEXT DEFAULT 'MOCHICA', caller TEXT, reach TEXT, outcome TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now());
     CREATE TABLE mc_flow_batches (id SERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT now(), src JSONB, items JSONB, undone_at TIMESTAMPTZ);
-    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ, n INT DEFAULT 0);
+    CREATE TABLE mc_grp_push (id SERIAL PRIMARY KEY, group_id INT, at TIMESTAMPTZ DEFAULT now(), stop_at TIMESTAMPTZ, stop_by TEXT, n INT DEFAULT 0);
     CREATE TABLE mc_grp_push_rows (push_id INT, list_key TEXT, row_key TEXT);
     CREATE TABLE mc_cut_saved (id SERIAL PRIMARY KEY, name TEXT, created_at TIMESTAMPTZ DEFAULT now());
     INSERT INTO mc_cut_saved (id, name) VALUES (5, 'マイナビ全件'), (6, 'KIJI 押し'), (8, '取り消した割り振り'), (9, '止めた push');

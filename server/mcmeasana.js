@@ -20,6 +20,7 @@ import { dbPool } from "./db.js";
 import { cutDefsAll, cutsSlot, cutsScope } from "./mccuts.js";
 import { listanaRange } from "./mclistana.js";
 import { jstDay as ymdJst } from "./mcnormalize.js";
+import { pushCounted } from "./mcpushcount.js";
 
 const P = () => dbPool();
 const KEEP_MS = 10 * 60 * 1000;
@@ -139,10 +140,10 @@ async function compute(rg, nameMap = async () => new Map(), now = Date.now()) {
     const parts = [];
     if (has.b) parts.push(`SELECT (b.src->>'group')::int AS g, x->>'l' AS l, x->>'k' AS k, b.at FROM mc_flow_batches b, jsonb_array_elements(CASE WHEN jsonb_typeof(b.items) = 'array' THEN b.items ELSE '[]'::jsonb END) x
       WHERE b.undone_at IS NULL AND b.src->>'group' ~ '^[0-9]{1,9}$'`);
-    if (has.p) parts.push(`SELECT p.group_id, r.list_key, r.row_key, p.at FROM mc_grp_push p JOIN mc_grp_push_rows r ON r.push_id = p.id WHERE p.stop_at IS NULL AND p.group_id IS NOT NULL`);
+    if (has.p) parts.push(`SELECT p.group_id, r.list_key, r.row_key, p.at FROM mc_grp_push p JOIN mc_grp_push_rows r ON r.push_id = p.id WHERE ${await pushCounted("p", (s) => cx.query(s))} AND p.group_id IS NOT NULL`);   // かけ終わり・入れ直しの前の分も数える（2026-12-22）
     if (parts.length) {
       const MEM = `WITH u AS (${parts.join(" UNION ALL ")}),
-        mem AS (SELECT u.g, c.id AS lead, min(u.at) AS since FROM u JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = u.l || '|' || u.k GROUP BY 1, 2)`;
+        mem AS (SELECT u.g, COALESCE(c.dup_of, c.id) AS lead, min(u.at) AS since FROM u JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = u.l || '|' || u.k GROUP BY 1, 2)`;
       gagg = (await cx.query(`${MEM} SELECT m.g, ${CNT(C, "")}, ${CNT(PV, "p")},
           count(DISTINCT m.lead) FILTER (WHERE ${C})::int AS leads, count(DISTINCT m.lead) FILTER (WHERE ${PV})::int AS pleads
         FROM mem m JOIN mc_call_logs g ON g.lead_id = m.lead AND g.created_at >= m.since WHERE ${W} GROUP BY 1`, [psince, until, since])).rows;

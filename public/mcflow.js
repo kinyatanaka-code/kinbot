@@ -294,7 +294,8 @@
       busy = false; if (!sheetEl) return;
       if (!pick) pick = pv.per.filter((p) => p.ok && p.sel).map((p) => p.email);
       const sk = pv.skip || {};
-      const skipTxt = [sk.notCallable && `架けるリストの外（お断り・アポ獲得など）${nf(sk.notCallable)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`].filter(Boolean);
+      const skipTxt = [sk.notCallable && `架けるリストの外（お断り・アポ獲得など）${nf(sk.notCallable)}件`, sk.missing && `いまの取り込みに無い ${nf(sk.missing)}件`, sk.nurture && `ほかの人のナーチャリング ${nf(sk.nurture)}件`].filter(Boolean);
+      const whyTxt = (pv.why || []).map((x) => `${x.why} ${nf(x.n)}件`).join("・");   // 条件の外になった理由（なぜ少ないかが分かるように。2026-12-22）
       const goTxt = `確定する（${nf(pv.placed)}件を入れる）`;
       body.innerHTML = `<p class="mc-note">入れるもの：<b>${esc(pv.name || pv.label)}</b>　候補 ${nf(pv.cand)}件のうち <b>${nf(pv.placed)}件</b>を入れます（所有者が選んだ人の会社 ${nf(pv.own)}件・配る会社 ${nf(pv.give)}件）</p>
         ${pv.live ? `<div class="fl-last"><span>このグループはいまかけるリストに入れています（${esc(tm(pv.live.at))}・${nf(pv.live.n)}件）。確定すると、その分を止めてこちらで入れ直します。</span></div>` : ""}
@@ -309,6 +310,7 @@
               <td class="r">${nf(p.own)}</td><td class="r"><b class="${p.add ? "fl-add" : ""}">${p.add ? `+${nf(p.add)}` : "0"}</b></td><td class="r"><b>${p.total ? `${nf(p.total)}件` : "-"}</b></td></tr>`
             : `<tr class="off"><td><input type="checkbox" disabled aria-label="入れられません"></td><td>${esc(p.name)}<br><small>${esc(p.team || "チームなし")}</small></td><td colspan="3" class="mc-note" style="white-space:normal">入れられません：${esc(p.why)}</td></tr>`).join("")}</tbody></table></div>
         ${skipTxt.length ? `<p class="mc-note" style="margin-top:6px">入れないもの：${esc(skipTxt.join("・"))}</p>` : ""}
+        ${whyTxt ? `<p class="mc-note">外の理由（多い順）：${esc(whyTxt)}</p>` : ""}
         <div class="fl-foot"><button type="button" class="mt-btn ghost" data-re>${I.redo}<span style="margin-left:4px">下見し直す</span></button><span style="flex:1"></span>
           <button type="button" class="mt-btn" data-go ${pv.placed ? "" : "disabled"}>${I.today}<span style="margin-left:4px">${goTxt}</span></button></div>
         <p class="mc-note">確定すると、かけるリストをもう作ってある人はその場で作り直します（もうかけた会社はかけるリストに残ります）。入れた人と、担当を付け替えた前の人には Google Chat で知らせます。</p>`;
