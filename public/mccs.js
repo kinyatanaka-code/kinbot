@@ -713,7 +713,7 @@
     return pickCall(aid, cy);
   }
   async function pickCall(aid, cy, fresh) {
-    S.cSel = aid; S.cCy = cy || ""; S.cd = null; S.cf = { result: "", contact: null }; S.cKind = "renew";
+    S.cSel = aid; S.cCy = cy || ""; S.cd = null; S.cf = { result: "", contact: null }; S.cKind = "renew"; S.phForm = false;
     if (S.view !== "call") go("call"); else drawCall();
     window.scrollTo(0, 0);
     if (!S.face.has(aid)) faceLoad(aid);   // 顔とアカウントは会社の読み込みを待たずに並べて読む
@@ -763,6 +763,13 @@
         ${telBtn(c.Phone, c.Phone, { id: c.Id, name: c.Name })}${telBtn(c.MobilePhone, c.MobilePhone, { id: c.Id, name: c.Name })}${faceHide(f)}</div>`).join("") : '<p class="cnt">SF に取引先責任者がいません。</p>'}
       ${rest.length ? `<p class="cnt" style="margin:6px 0 0">録画で見た人（SF の取引先責任者に同じ名前がいない人）</p>${rest.map((f) => `<div class="row">${faceAv(f, f.name)}<span class="g"><b>${esc(f.name || "名前の札なし")}</b> <small>${esc(fDate(f.meeting_at))} の録画</small></span>${faceHide(f)}</div>`).join("")}` : ""}
       ${x.phone ? `<div class="row"><span class="g"><b>会社の電話</b></span>${telBtn(x.phone, x.phone, { name: "会社の電話" })}</div>` : ""}
+      ${(x.added || []).map((p) => `<div class="row"><span class="g"><b>${esc(p.who)}</b> <span class="chip grey">追加した番号</span>${p.memo ? ` <small>${esc(p.memo)}</small>` : ""} <small>${esc(p.by_user || "")} ${dshort(p.at)}</small></span>
+        ${telBtn(p.number, p.number, { name: p.who })}${S.me.admin || nm(p.by_user) === nm(S.me.name) ? `<button type="button" class="btn sm" data-act="c-prm" data-id="${Number(p.id)}" title="打ちまちがい・使わなくなった番号を外します">外す</button>` : ""}</div>`).join("")}
+      ${S.phForm ? `<div class="bar ph-add"><div class="f"><label for="csPNum">電話番号</label><input class="in" id="csPNum" type="tel" maxlength="30" placeholder="03-1234-5678" autocomplete="off" /></div>
+        <div class="f"><label for="csPWho">だれの番号か</label><input class="in" id="csPWho" maxlength="40" placeholder="人事 山田さん・代表 など" /></div>
+        <div class="f" style="flex:1 1 180px"><label for="csPMemo">メモ（任意）</label><input class="in" id="csPMemo" maxlength="200" placeholder="直通・つながりやすい時間 など" /></div>
+        <button type="button" class="btn pri" data-act="c-padd">追加する</button><button type="button" class="btn" data-act="c-pform">やめる</button></div>`
+        : `<div class="bar"><button type="button" class="btn sm" data-act="c-pform" title="SF に無い番号（直通・携帯など）を足すと、ここに出て押すとかけられます">電話番号を追加</button></div>`}
       ${st ? `<p class="cnt" style="margin:6px 0 0">${st}</p>` : ""}</div></section>`;
   }
   // その会社の MOCHICA のアカウント（「ユーザー」の画面と同じ、取り込んだ CSV）
@@ -779,7 +786,14 @@
         : `<p class="cnt">${u.noCsv ? "顧客リストの CSV がまだありません。顧客リストの画面で MOCHICA の利用企業一覧を取り込むと、ここに出ます。" : "この会社のアカウントは、取り込んだ CSV にありません。"}</p>`}</section>`;
   }
   // カードだけ描き直す（記録の欄に書きかけの文字を消さない）
-  function cardRedraw(id, html) { const el = $(id); if (el && S.pplCtx && S.pplCtx.aid === S.cSel) el.outerHTML = html; }
+  function cardRedraw(id, html) { const el = $(id); if (el && S.pplCtx && S.pplCtx.aid === S.cSel) keepPh(() => { el.outerHTML = html; }); }
+  // 番号の追加欄に書きかけの文字は、カードを描き直しても消さない（顔が後から届いたとき・結果を選び直したとき）
+  const PH_IDS = ["csPNum", "csPWho", "csPMemo"];
+  function keepPh(fn) {
+    const keep = PH_IDS.map((k) => ($(k) || {}).value || "");
+    fn();
+    PH_IDS.forEach((k, i) => { const e = $(k); if (e && keep[i]) e.value = keep[i]; });
+  }
   let usersP = null;
   function usersLoad() {
     if (S.users || usersP) return;
@@ -889,7 +903,7 @@
     for (const c of d.sf.contacts) { if (seen.has(c.Id)) continue; seen.add(c.Id); ppl.push(c); }
     const frontId = o && o.front_PIC__c; ppl.sort((a, b) => (b.Id === frontId) - (a.Id === frontId));
     // 採用担当者のカードと MOCHICA のアカウントのカードは、顔やアカウントが後から届いたときにそこだけ描き直す（記録の入力中の文字を消さないため）
-    S.pplCtx = { aid: d.aid, ppl, frontId, phone: r.phone };
+    S.pplCtx = { aid: d.aid, ppl, frontId, phone: r.phone, added: d.phones || [] };
     const cf = S.cf; const keys = (d.resultKeys || {})[S.cKind] || [];
     // これまでのやり取り：SF の活動・予定、SHOBO の架電と記録、カレンダーの予定をまとめて新しい順に
     const mineTask = new Set(d.calls.map((x) => x.sf_task_id).filter(Boolean));
@@ -909,7 +923,7 @@
         <div class="b"><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
     };
     const exp = n(o && o.expectation__c).replace(/;/g, "・");
-    el.innerHTML = `
+    keepPh(() => { el.innerHTML = `
       <div class="cl-h">
         ${rd ? `<span class="cl-days ${heat(left)}"><b>${left == null ? "—" : Math.abs(left)}</b><span>${left < 0 ? "更新日を過ぎて（日）" : "更新まで（日）"}</span></span>` : ""}
         <h2>${esc(d.name)}</h2>
@@ -935,7 +949,7 @@
         <div class="bar">
           ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label><input class="in" id="csCSched" type="datetime-local" /></div>` : ""}
           ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" /></div>` : ""}
-          <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}</select></div></div>
+          <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}${phOpts(d.phones)}</select></div></div>
         <textarea class="in" id="csCMemo" rows="3" maxlength="2000" placeholder="話したこと（更新の意向・困りごと・次にやること）"></textarea>
         <div class="bar"><button type="button" class="btn pri" data-act="c-save" data-v="next">記録して次の会社へ</button><button type="button" class="btn" data-act="c-save">記録する</button><span class="cnt" id="csCDialed">${cf.contact ? `かけた相手：${esc(cf.contact.name || "")} ${esc(cf.contact.phone || "")}` : ""}</span></div></section>
       <section class="card"><div class="card-t">これまでのやり取り<small>SF の活動・予定、SHOBO の架電と記録、カレンダー</small></div>
@@ -944,14 +958,17 @@
       ${d.voices.length || d.tasks.length ? `<section class="card"><div class="card-t">未対応の要望・タスク</div>
         ${d.voices.map((v) => `<div class="row"><span class="chip ${v.kind === "要望" ? "" : "warn"}">${esc(v.kind)}</span><span class="g">${esc(v.title)}</span><small>${dshort(v.created_at)}</small></div>`).join("")}
         ${d.tasks.map((t) => `<div class="row"><span class="chip grey">タスク</span><span class="g">${esc(t.title)}</span><small>${esc(t.assignee)}</small>${dueChip(t.due)}</div>`).join("")}</section>` : ""}
-      ${d.sf.opps.length ? `<section class="card"><div class="card-t">契約の流れ<small>SF の商談</small></div>${d.sf.opps.map((p) => `<div class="row"><span class="g">${esc(p.Name)}</span><span class="chip grey">${esc((p.RecordType || {}).Name || "")}</span><small>${esc(p.StageName)}</small><small>${jd(p.CloseDate)}</small>${p.Amount != null ? `<small>${Number(p.Amount).toLocaleString("ja-JP")}円</small>` : ""}</div>`).join("")}</section>` : ""}`;
+      ${d.sf.opps.length ? `<section class="card"><div class="card-t">契約の流れ<small>SF の商談</small></div>${d.sf.opps.map((p) => `<div class="row"><span class="g">${esc(p.Name)}</span><span class="chip grey">${esc((p.RecordType || {}).Name || "")}</span><small>${esc(p.StageName)}</small><small>${jd(p.CloseDate)}</small>${p.Amount != null ? `<small>${Number(p.Amount).toLocaleString("ja-JP")}円</small>` : ""}</div>`).join("")}</section>` : ""}`; });
   }
+  // 「話した相手」の候補に、追加した番号も出す（値は「p:番号の id」。SF の取引先責任者ではないので、相手の名前と番号だけ残す）
+  const phOpts = (list) => (list || []).map((p) => `<option value="p:${Number(p.id)}"${S.cf.contact && !S.cf.contact.id && digits(S.cf.contact.phone) === digits(p.number) ? " selected" : ""}>${esc(p.who)}（${esc(p.number)}）</option>`).join("");
   async function saveCall(btn, goNext) {
     const aid = S.cSel; if (!aid) return;
     const cf = S.cf; if (!cf.result) return toast("架電の結果を選んでください。", true);
     const d = S.cd; const wid = ($("csCWho") || {}).value || "";
-    const pc = wid ? (d.sf.contacts.find((c) => c.Id === wid) || null) : null;
-    const contact = pc ? { id: pc.Id, name: pc.Name, phone: cf.contact && cf.contact.id === pc.Id ? cf.contact.phone : pc.Phone || pc.MobilePhone || "" } : cf.contact || {};
+    const pp = /^p:\d+$/.test(wid) ? (d.phones || []).find((p) => `p:${p.id}` === wid) || null : null;
+    const pc = wid && !pp ? (d.sf.contacts.find((c) => c.Id === wid) || null) : null;
+    const contact = pp ? { id: "", name: pp.who, phone: pp.number } : pc ? { id: pc.Id, name: pc.Name, phone: cf.contact && cf.contact.id === pc.Id ? cf.contact.phone : pc.Phone || pc.MobilePhone || "" } : cf.contact || {};
     // cycle：更新管理のどの行（更新月）から開いたか。記録で進める段階は、その行のもの
     const body = { aid, kind: S.cKind, cycle: S.cCy, result: cf.result, sched_at: ($("csCSched") || {}).value || "", next_at: ($("csCNext") || {}).value || "", memo: ($("csCMemo") || {}).value || "", contact };
     await busy(btn, async () => {
@@ -971,7 +988,7 @@
     if (a === "c-back") return go("renew");
     if (a === "c-go") return pickCall(b.dataset.aid, b.dataset.cy);
     if (a === "c-more") { S.cTlN = (S.cTlN || 40) + 60; return drawCallPanel(); }
-    if (a === "c-dial") { S.cf.contact = { id: b.dataset.cid, name: b.dataset.cname, phone: b.dataset.cphone }; const w = $("csCWho"); if (w && b.dataset.cid) w.value = b.dataset.cid; const k = $("csCDialed"); if (k) k.textContent = `かけた相手：${b.dataset.cname} ${b.dataset.cphone}`; return; }   // リンクの動き（Zoom Phone を開く）は止めない
+    if (a === "c-dial") { S.cf.contact = { id: b.dataset.cid, name: b.dataset.cname, phone: b.dataset.cphone }; const w = $("csCWho"); const pp = !b.dataset.cid && S.cd && (S.cd.phones || []).find((p) => digits(p.number) === digits(b.dataset.cphone)); if (w && (b.dataset.cid || pp)) w.value = b.dataset.cid || `p:${pp.id}`; const k = $("csCDialed"); if (k) k.textContent = `かけた相手：${b.dataset.cname} ${b.dataset.cphone}`; return; }   // リンクの動き（Zoom Phone を開く）は止めない
     if (a === "c-res") {
       // 書きかけのメモ・日時は残したまま、結果だけ変える
       const keep = { memo: ($("csCMemo") || {}).value || "", sched: ($("csCSched") || {}).value || "", next: ($("csCNext") || {}).value || "", who: ($("csCWho") || {}).value || "" };
@@ -989,6 +1006,29 @@
       return busy(b, async () => { const aid = S.cSel; await api("POST", `/api/mochica/cs/faces/${encodeURIComponent(aid)}/${b.dataset.id}/hide`); toast("顔を外しました。"); await faceLoad(aid); });
     }
     if (a === "c-frun") return faceRun(S.cSel);
+    // 電話番号の追加（2026-12-22 福井さん）。足した番号は採用担当者のカードと「話した相手」に出る
+    if (a === "c-pform") { S.phForm = !S.phForm; cardRedraw("csPpl", pplCard()); const e = $("csPNum"); if (e) e.focus(); return; }
+    if (a === "c-padd") return busy(b, async () => {
+      const aid = S.cSel; const body = { number: ($("csPNum") || {}).value || "", who: ($("csPWho") || {}).value || "", memo: ($("csPMemo") || {}).value || "" };
+      const j = await api("POST", `/api/mochica/cs/call/account/${encodeURIComponent(aid)}/phones`, body);
+      if (S.cSel !== aid || !S.cd) return;
+      S.cd.phones = [...(S.cd.phones || []), j.item]; S.pplCtx.added = S.cd.phones; S.phForm = false;
+      PH_IDS.forEach((k) => { const e = $(k); if (e) e.value = ""; });
+      cardRedraw("csPpl", pplCard());
+      const w = $("csCWho"); if (w) w.insertAdjacentHTML("beforeend", phOpts([j.item]));
+      toast(`${j.item.who}（${j.item.number}）を足しました。`);
+    });
+    if (a === "c-prm") {
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "もう一度押すと外す"; return; }
+      return busy(b, async () => {
+        await api("POST", `/api/mochica/cs/call/phones/${b.dataset.id}/remove`);
+        if (!S.cd) return;
+        S.cd.phones = (S.cd.phones || []).filter((p) => String(p.id) !== b.dataset.id); S.pplCtx.added = S.cd.phones;
+        cardRedraw("csPpl", pplCard());
+        const o = document.querySelector(`#csCWho option[value="p:${b.dataset.id}"]`); if (o) o.remove();
+        toast("番号を外しました。");
+      });
+    }
   }
 
   // ---------- 押す・書く ----------

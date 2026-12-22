@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, renewOf, RESULTS } from "../server/mccscall.js";
+import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, renewOf, RESULTS, telText, telKey, cleanPhone } from "../server/mccscall.js";
 import { registerMcCs } from "../server/mccs.js";
 
 let pass = 0;
@@ -124,6 +124,27 @@ const iso = (n) => new Date(NOW + n * DAY).toISOString();
   ok("更新架電とその他の架電の分け方・並び");
 }
 
+// ---------- 2-2. 電話番号の追加（2026-12-22 福井さん「CS管理の更新管理で電話番号の追加ができるように」）----------
+{
+  assert.equal(telText("０３－１２３４－５６７８"), "03-1234-5678", "全角はそろえる");
+  assert.equal(telText(" 090ー1234ー5678 "), "090-1234-5678", "長音・空白もそろえる");
+  assert.equal(telText("03(1234)5678"), "03-1234-5678");
+  assert.equal(telText("+81-3-1234-5678"), "03-1234-5678", "+81 は 0 に");
+  assert.equal(telText("+81 90 1234 5678"), "09012345678");
+  assert.equal(telKey("03-1234-5678"), telKey("０３１２３４５６７８"));
+  assert.ok(cleanPhone({ number: "", who: "人事" }).error);
+  assert.match(cleanPhone({ number: "03-1234-5678 内線12", who: "人事" }).error, /メモに/);
+  assert.match(cleanPhone({ number: "1234", who: "人事" }).error, /桁数/);
+  assert.match(cleanPhone({ number: "000-0000-0000", who: "人事" }).error, /桁数/, "同じ数字の並びは番号として扱わない");
+  assert.match(cleanPhone({ number: "03-1234-5678", who: " " }).error, /だれの番号/);
+  const known = [{ number: "03-1111-2222", label: "野口 一仁" }];
+  const dupe = cleanPhone({ number: "０３（１１１１）２２２２", who: "人事" }, known);
+  assert.deepEqual([dupe.dup, /野口 一仁/.test(dupe.error)], [true, true], "書き方が違っても同じ番号は足さない");
+  const v = cleanPhone({ number: "０９０－９９９９－８８８８", who: " 人事 山田さん ", memo: "直通・午前" }, known).v;
+  assert.deepEqual(v, { number: "090-9999-8888", digits: "09099998888", who: "人事 山田さん", memo: "直通・午前" });
+  ok("電話番号の追加：全角・ハイフンの揺れをそろえ、同じ番号は二重に足さない");
+}
+
 // ---------- 3. API を通しで（PGlite） ----------
 const dir = process.env.MCCALL_TEST_PGLITE;
 if (!dir) console.log(`skip：MCCALL_TEST_PGLITE が無いので、API の試験は飛ばします（部品 ${pass} 件は ok）`);
@@ -231,10 +252,37 @@ else {
   const h = await call("GET", `/api/mochica/cs/accounts/${A}`);
   assert.ok(h.history.some((x) => x.kind === "call" && /更新架電：日程確定/.test(x.body)), "CS管理の活動記録にも残る");
   ok("日数の設定（管理者だけ）と活動記録");
+
+  // 電話番号の追加：足す → 会社を開くと出る → 同じ番号（SF の取引先責任者の番号・足した番号）は断る → 外せるのは本人か管理者
+  let pa = await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { body: { number: "０９０ー１２３４ー５６７８", who: "人事 山田さん", memo: "直通" } });
+  assert.deepEqual([pa.code, pa.item.number, pa.item.who, pa.item.memo, pa.item.by_user], [200, "090-1234-5678", "人事 山田さん", "直通", "担当A"]);
+  assert.equal((await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { body: { number: "+81-90-1234-5678", who: "別の人" } })).code, 409, "足した番号と同じ");
+  const sfDup = await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { body: { number: "03(1111)2222", who: "人事" } });
+  assert.deepEqual([sfDup.code, /野口 一仁/.test(sfDup.error)], [409, true], "SF の取引先責任者の番号と同じ");
+  assert.equal((await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { body: { number: "06-0000-0000", who: "代表" } })).code, 409, "顧客リストの会社の電話と同じ");
+  assert.equal((await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { user: "other@example.com", body: { number: "03-9999-0000", who: "人事" } })).code, 403, "メンバーでない人は足せない");
+  assert.equal((await call("POST", `/api/mochica/cs/call/account/001999999999999/phones`, { body: { number: "03-9999-0000", who: "人事" } })).code, 404);
+  dt = await call("GET", `/api/mochica/cs/call/account/${A}`);
+  assert.deepEqual(dt.phones.map((p) => [p.number, p.who]), [["090-1234-5678", "人事 山田さん"]]);
+  assert.ok((await call("GET", `/api/mochica/cs/accounts/${A}`)).history.some((x) => /電話番号を追加：人事 山田さん 090-1234-5678（直通）/.test(x.body)), "CS管理の活動記録に残る");
+  // 足した番号でかけた記録：相手の名前と番号が残る（SF の取引先責任者ではないので WhoId は付けない）
+  const pl = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "other", contact: { id: "", name: "人事 山田さん", phone: "090-1234-5678" } } });
+  assert.equal(pl.code, 200); assert.equal(tasks[tasks.length - 1].WhoId, undefined); assert.match(tasks[tasks.length - 1].Description, /話した相手：人事 山田さん・090-1234-5678/);
+  assert.equal((await call("POST", `/api/mochica/cs/call/phones/${pa.item.id}/remove`, { user: "cs2@example.com" })).code, 403, "足した本人でない人は外せない");
+  assert.equal((await call("POST", `/api/mochica/cs/call/phones/${pa.item.id}/remove`)).code, 200);
+  assert.equal((await call("POST", `/api/mochica/cs/call/phones/${pa.item.id}/remove`)).code, 404, "二度は外さない");
+  assert.deepEqual((await call("GET", `/api/mochica/cs/call/account/${A}`)).phones, []);
+  pa = await call("POST", `/api/mochica/cs/call/account/${A}/phones`, { user: "cs2@example.com", body: { number: "090-1234-5678", who: "人事 山田さん" } });
+  assert.equal(pa.code, 200, "外した番号は、もう一度足せる");
+  assert.equal((await call("POST", `/api/mochica/cs/call/phones/${pa.item.id}/remove`, { user: "admin@example.com" })).code, 200, "管理者は外せる");
+  ok("電話番号の追加：足す・開くと出る・同じ番号は断る・外せるのは本人か管理者");
 }
 
 // ---------- 4. 重さ（顧客2万社・架電5万件・予定2000件） ----------
 {
+  // 番号の追加は1社ずつ。1社にある番号（SF の取引先責任者15人×2・窓口・会社の電話・追加30件）とくらべる重さ
+  const known = rowsOf(70, (i) => ({ number: `03-${String(1000 + i)}-${String(2000 + i)}`, label: `人${i}` }));
+  await perf("番号の追加 1000 回（1社の番号 70 件とくらべる）", () => { for (let i = 0; i < 1000; i++) cleanPhone({ number: `０９０－${String(1000 + i)}－５６７８`, who: "人事" }, known); }, { ms: 200, block: BUDGET.onceMs });
   const N = SCALE.customers;
   const rows = rowsOf(N, (i) => ({ aid: "001" + String(i).padStart(12, "0"), id: "001" + String(i).padStart(12, "0") + "AAA", name: `株式会社テスト${i}商事`, live: true, since: "2025-01-01",
     renew: i % 3 ? new Date(NOW + (i % 300) * DAY).toISOString().slice(0, 10) : "" }));

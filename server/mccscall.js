@@ -21,6 +21,7 @@ import { listCalendarEvents } from "./google.js";
 import { likeWords } from "./mccust.js";
 import { HOJIN, WORD_CH, RENEW_STAGES, fyOfYm } from "./mccs.js";
 import { lostIndex, lostBefore } from "./mccssheet.js";
+import { PhoneNumber } from "./mcmodel_phone.js";
 
 // 架電の結果。言葉は CS が電話のあとに選ぶもの。sched は日時が要る
 export const RESULTS = {
@@ -78,6 +79,32 @@ export function pickOnb(recs) {
 export function phoneOf(onb, acctPhone) {
   const o = onb || {}; const f = o.front_PIC__r || {}, c = o.Contact_name__r || {};
   return f.Phone || f.MobilePhone || c.Phone || c.MobilePhone || o.corporate_phone__c || acctPhone || "";
+}
+
+// ---- 追加した電話番号（2026-12-22 福井さん「CS管理の更新管理で電話番号の追加ができるように」）----
+//   SF に無い番号（採用担当の直通・携帯など）を、架電画面で足せるようにする。置き場所は SHOBO の DB（mc_cs_phones）。
+//   SF には書かない：MOCHICALL のかけるリストの「番号を足す」も SHOBO の中だけに持っていて、それに合わせた（SF の取引先責任者を勝手に作り替えないため）。
+//   見た目は全角→半角・いろいろな横棒→「-」・+81→0 にそろえる。同じ番号かどうかは下10桁で見る（ハイフンや全角の違いで二重に入らないように）
+const DASH = /[\u2010-\u2015\u2212\u30fc\uff70]/g;
+export function telText(v) {
+  let s = String(v ?? "").normalize("NFKC").replace(DASH, "-").replace(/[()（）]/g, "-").replace(/\s+/g, "");
+  s = s.replace(/^\+81-?(0?)/, "0").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  return s;
+}
+export const telKey = (v) => PhoneNumber.parse(v).tail10;
+// 画面から届いた「番号の追加」をそろえる。known＝もう出ている番号 [{ number, label }]（SF の番号・追加済みの番号）
+export function cleanPhone(b, known = []) {
+  b = b || {};
+  const number = telText(b.number);
+  if (!number) return { error: "電話番号を入れてください。" };
+  if (!/^\+?[0-9-]+$/.test(number)) return { error: "電話番号には数字とハイフンだけを入れてください（内線などはメモに書いてください）。" };
+  const pn = PhoneNumber.parse(number);
+  if (!pn.isValid || pn.digits.length > 13 || !pn.tail10) return { error: "電話番号の桁数が合いません。市外局番から入れてください（例：03-1234-5678）。" };
+  const who = line(b.who, 40);
+  if (!who) return { error: "だれの番号かを入れてください（例：人事 山田さん・代表）。" };
+  const hit = (known || []).find((k) => k && telKey(k.number) === pn.tail10);
+  if (hit) return { error: `この番号はもう出ています（${hit.label || "登録済み"}：${hit.number}）。`, dup: true };
+  return { v: { number, digits: pn.digits, who, memo: line(b.memo, 200) } };
 }
 
 // ---- カレンダーの予定の題名から、どの会社の予定かを当てる ----
@@ -274,6 +301,9 @@ const DDL = [
      memo TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '', by_email TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TIMESTAMPTZ NOT NULL DEFAULT now(),
      what_id TEXT NOT NULL DEFAULT '', sf_task_id TEXT, sf_err TEXT, undone BOOLEAN NOT NULL DEFAULT false)`,
   `CREATE INDEX IF NOT EXISTS mc_cs_calls_aid ON mc_cs_calls (aid, at DESC)`,
+  `CREATE TABLE IF NOT EXISTS mc_cs_phones (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, number TEXT NOT NULL, digits TEXT NOT NULL, who TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '',
+     by_email TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TIMESTAMPTZ NOT NULL DEFAULT now(), removed BOOLEAN NOT NULL DEFAULT false, removed_by TEXT, removed_at TIMESTAMPTZ)`,
+  `CREATE INDEX IF NOT EXISTS mc_cs_phones_aid ON mc_cs_phones (aid) WHERE NOT removed`,
 ];
 
 // deps：CS管理（registerMcCs）から、入口の確かめ・名前・会社の確かめ・記録の足し方を受け取る
@@ -392,6 +422,48 @@ export function registerMcCsCall(app, deps) {
       sfAt: sf.at ? new Date(sf.at).toISOString() : null, calAt: cal.at ? new Date(cal.at).toISOString() : null, notes, admin: !!isAdmin(req) });
   }));
 
+  // ---- 追加した電話番号（読む・足す・外す）----
+  const PH_SEL = `SELECT id, aid, number, who, memo, by_user, by_email, at FROM mc_cs_phones`;
+  const phonesOf = async (aid) => (await P().query(PH_SEL + ` WHERE aid=$1 AND NOT removed ORDER BY id LIMIT 30`, [aid])).rows;
+  // その会社でもう出ている番号：顧客リストの電話・SF の控え（オンボーディングの窓口・担当・会社の電話）・開いたときに読んだ取引先責任者・追加済みの番号
+  function knownPhones(acct, added) {
+    const r = acct.row || {}; const out = [];
+    const add = (number, label) => { if (number) out.push({ number: String(number), label }); };
+    add(r.phone, "会社の電話");
+    const o = sf.data && r.id ? sf.data.onb.get(id15(r.id)) : null;
+    if (o) { const f = o.front_PIC__r || {}, c = o.Contact_name__r || {}; add(f.Phone, f.Name); add(f.MobilePhone, f.Name); add(c.Phone, c.Name); add(c.MobilePhone, c.Name); add(o.corporate_phone__c, "会社の電話"); }
+    const hit = detailCache.get(acct.aid);
+    for (const c of (hit && hit.v.contacts) || []) { add(c.Phone, c.Name); add(c.MobilePhone, c.Name); }
+    for (const p of added) add(p.number, `${p.who}（追加した番号）`);
+    return out;
+  }
+  app.post("/api/mochica/cs/call/account/:aid/phones", g(async (req, res) => {
+    const acct = await acctOf(req, String(req.params.aid || ""));
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。画面を読み直してください。" });
+    const added = await phonesOf(acct.aid);
+    if (added.length >= 30) return res.status(400).json({ error: "1社に足せる番号は30件までです。使わない番号を外してから足してください。" });
+    const { v, error, dup } = cleanPhone(req.body, knownPhones(acct, added));
+    if (error) return res.status(dup ? 409 : 400).json({ error });
+    const by = await who(req);
+    const item = (await P().query(`INSERT INTO mc_cs_phones (aid, number, digits, who, memo, by_email, by_user) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, aid, number, who, memo, by_user, by_email, at`,
+      [acct.aid, v.number, v.digits, v.who, v.memo, String(req.user).toLowerCase(), by])).rows[0];
+    await hist(acct.aid, by, "edit", `電話番号を追加：${v.who} ${v.number}${v.memo ? `（${v.memo}）` : ""}`).catch(() => {});
+    res.json({ ok: true, item });
+  }));
+  // 外す：足した本人か管理者だけ（打ちまちがいを直すため）。行は消さずに印を付ける
+  app.post("/api/mochica/cs/call/phones/:id/remove", g(async (req, res) => {
+    const id = Number(req.params.id);
+    const row = Number.isInteger(id) && id > 0 ? (await P().query(PH_SEL + ` WHERE id=$1 AND NOT removed`, [id])).rows[0] : null;
+    if (!row) return res.status(404).json({ error: "その番号は見つかりませんでした（もう外してあるかもしれません）。画面を読み直してください。" });
+    const acct = await acctOf(req, row.aid);
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。" });
+    if (row.by_email !== String(req.user).toLowerCase() && !isAdmin(req)) return res.status(403).json({ error: "番号を外せるのは、足した本人か管理者だけです。" });
+    const by = await who(req);
+    await P().query(`UPDATE mc_cs_phones SET removed=true, removed_by=$2, removed_at=now() WHERE id=$1`, [id, by]);
+    await hist(row.aid, by, "edit", `電話番号を外した：${row.who} ${row.number}`).catch(() => {});
+    res.json({ ok: true });
+  }));
+
   // ---- 1社の中身（架電のときに見るもの）：会社の今の状態・先方の人・これまでのやり取り ----
   const detailCache = new Map();
   app.get("/api/mochica/cs/call/account/:aid", g(async (req, res) => {
@@ -425,16 +497,17 @@ export function registerMcCsCall(app, deps) {
         } catch (e) { sfPart.err = String(e.message || e).slice(0, 160); }
       }
     }
-    const [calls, hs, vs, ts, a] = await Promise.all([
+    const [calls, hs, vs, ts, a, ph] = await Promise.all([
       P().query(`SELECT id, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone FROM mc_cs_calls WHERE aid=$1 ORDER BY at DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, at, by_user, kind, body FROM mc_cs_history WHERE aid=$1 AND kind <> 'call' ORDER BY id DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, kind, title, detail, status, created_by, created_at FROM mc_cs_voices WHERE aid=$1 AND status='open' ORDER BY id DESC LIMIT 30`, [aid]),
       P().query(`SELECT id, title, to_char(due,'YYYY-MM-DD') AS due, assignee FROM mc_cs_tasks WHERE aid=$1 AND status='open' ORDER BY due NULLS LAST, id DESC LIMIT 30`, [aid]),
       P().query(`SELECT cs_owner, phase, rank, next_action, to_char(next_due,'YYYY-MM-DD') AS next_due, memo FROM mc_cs_accounts WHERE aid=$1`, [aid]),
+      phonesOf(aid),
     ]);
     res.json({ ok: true, aid, name: acct.name, row: { id: r.id || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", since: r.since || "",
       industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "", sfOwner: r.owner || "", state: r.state || "" },
-      cs: a.rows[0] || null, sf: sfPart, calls: calls.rows, history: hs.rows, voices: vs.rows, tasks: ts.rows, cal: cal.byAid.get(aid) || [],
+      cs: a.rows[0] || null, sf: sfPart, phones: ph, calls: calls.rows, history: hs.rows, voices: vs.rows, tasks: ts.rows, cal: cal.byAid.get(aid) || [],
       results: RESULTS, resultKeys: RESULT_KEYS, kinds: KINDS });
   }));
 
