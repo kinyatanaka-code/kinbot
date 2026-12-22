@@ -335,7 +335,6 @@ await t("受付ブロックを記録すると、終わりにせず90日後（202
 
 await t("同じ会社の別のリード（電話が違うので重複の印なし）で断られた会社は、今日の分に入らない。売れる形（pass）でも30日以内なら入れない（2026-12-15 熊平製作所）", async () => {
   const { coKeyOk } = await import(pathToFileURL(path.join(ROOT, "server", "mctodayout.js")).href);
-  const { FORCE_DROP } = await import(pathToFileURL(path.join(ROOT, "server", "mccallable.js")).href);
   assert.equal(coKeyOk("株式会社熊平製作所"), coKeyOk("株式会社 熊平製作所")); assert.ok(coKeyOk("株式会社熊平製作所"));
   assert.equal(coKeyOk("株式会社AB"), "", "3文字に満たない名前は使わない（同じ名前の別の会社をまちがえて外さない）");
   await rebuild();
@@ -360,13 +359,13 @@ await t("同じ会社の別のリード（電話が違うので重複の印な�
   //   A2 は20日前のお断り → 載る。A1 は昨日のお断り → 14日以内なので例外でも載らない
   await q(`UPDATE mc_call_logs SET created_at = $2 WHERE lead_id = $1`, [o41, ago(20)]);
   await q(`INSERT INTO mc_flow_pass (list_key, row_key) VALUES ($1, $2)`, [LK, A1]);
-  for (const k of [A1, A2]) await q(`INSERT INTO mc_flow_rows (list_key, row_key, st, drop) VALUES ($1, $2, 4, $3)`, [LK, k, FORCE_DROP]);
+  for (const k of [A1, A2]) await q(`INSERT INTO mc_flow_forced (list_key, row_key) VALUES ($1, $2)`, [LK, k]);
   await new Promise((ok) => setTimeout(ok, 31e3));
   await rebuild();
   const f = await todayKeys();
   assert.ok(f.keys.has(A2), "例外の会社は、20日前に断られていても載る");
   assert.ok(!f.keys.has(A1), "例外の会社でも、昨日動きがあれば載らない");
-  await q(`DELETE FROM mc_flow_rows WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, [A1, A2]]);
+  await q(`DELETE FROM mc_flow_forced WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, [A1, A2]]);
   await q(`DELETE FROM mc_flow_pass WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, [A1, A2]]);
 });
 
@@ -380,6 +379,21 @@ await t("重さ：受付ブロックを戻す処理（起動のとき1回だけ�
   await perf(`受付ブロックを戻す（リード ${SCALE.leads}件）`, async () => { r = await reviveBlocked(); }, { ms: 10000, block: 10000, runs: 1 });
   assert.equal(r.revived, SCALE.leads / 3, JSON.stringify(r));
   await q(`DELETE FROM mc_call_leads WHERE src = 'perf'`);
+});
+
+await t("流れの数え直しで、管理者の例外に登録した会社の行だけに例外の印（mc_flow_forced）が付く。もともと条件に合っていた会社にも付き、アポ済みには付かない（2026-12-22）", async () => {
+  const F = await import(pathToFileURL(path.join(ROOT, "server", "mcflow.js")).href), M = await import(pathToFileURL(path.join(ROOT, "server", "mcmodel_company.js")).href);
+  const rows = (await q(`SELECT row_key AS k, data->>'companyName' AS co FROM mochica_bales_rows WHERE list_key = $1 ORDER BY row_key LIMIT 3`, [LK])).rows;
+  await F.flowRun("試験：例外なし", {});
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mc_flow_forced`)).rows[0].n, 0);
+  for (const r of rows) await q(`INSERT INTO mc_flow_force (ckey, company) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [M.companyKeyOf(r.co), r.co]);
+  await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"アポ獲得"}'::jsonb WHERE list_key = $1 AND row_key = $2`, [LK, rows[2].k]);
+  const st0 = (await q(`SELECT row_key AS k, st FROM mc_flow_rows WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, rows.map((r) => r.k)])).rows;
+  await F.flowRun("試験：例外あり", {});
+  const got = (await q(`SELECT row_key AS k FROM mc_flow_forced ORDER BY 1`)).rows.map((r) => r.k);
+  console.log("      例外の前の段", JSON.stringify(st0), "→ 印", got.join(","));
+  assert.deepEqual(got, [rows[0].k, rows[1].k]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mc_flow_pass WHERE row_key = ANY($1::text[])`, [got])).rows[0].n, 2);
 });
 
 await t("重さ：判定は3000社でも一瞬。手持ち110件の今日の分の作り直しも数秒以内（PGlite は1本の流れなので止まった時間は広げて見る）", async () => {

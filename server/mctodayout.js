@@ -44,7 +44,7 @@ import { WHY_HUMAN, BLOCK, BLOCK_RE } from "./mccadence.js";
 import { OwnerName } from "./mcmodel_owner.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 会社名の鍵（何も読み込まないファイル）
 import { MUST_REJ_DAYS } from "./mcmust.js";   // 流れの「直近30日に断られた」と同じ日数
-import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS, flowPassReady, FORCE_DROP } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
+import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS, flowPassReady } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
 
 export { OUT_DAYS, RECENT_DAYS };
 //   受付ブロックで外す日数（受付ブロックの掛け直しの間と同じ。ここだけ長いと、30日後に掛け直しが来ても今日の分に入らない）
@@ -120,8 +120,8 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     for (let i = 0; flowPassReady() && i < sks.length; i += 5000) {
       const ch = sks.slice(i, i + 5000);
       const pr = await P().query(`SELECT fp.list_key || '|' || fp.row_key AS sk,
-          EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = fp.list_key AND fx.row_key = fp.row_key AND fx.drop = $2) AS fc FROM mc_flow_pass fp
-        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)`, [ch, FORCE_DROP]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
+          EXISTS (SELECT 1 FROM mc_flow_forced fx WHERE fx.list_key = fp.list_key AND fx.row_key = fp.row_key) AS fc FROM mc_flow_pass fp
+        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)`, [ch]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
       for (const r of pr.rows) { pass.add(r.sk); if (r.fc) force.add(r.sk); }
     }
     const one = (o) => `(SELECT max(g.created_at) FROM mc_call_logs g WHERE g.lead_id IN (k.id, c.id) AND NOT g.undone AND g.outcome ${o})`;

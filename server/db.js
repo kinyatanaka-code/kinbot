@@ -14706,7 +14706,8 @@ export const FLOW_KAKERU = 4;
 //   4＝「最近かけた」を180日から90日にした（2026-12-14 かけるリストの定義を1つに）。出したあと最初に読むときに mc_flow_rows を数え直させるため
 //   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
 //   6＝同じ会社の別の行も、代表の行が条件外なら条件外にする（2026-12-15 足立さんのかけるリスト。mcicp.js companyCap）
-export const FLOW_V = 7;   // MOCHICALL の流れ（mc_flow_meta.v）の版（7＝採用人数をすべての出どころで見る 2026-12-15）
+//   8＝管理者の例外の会社の印（mc_flow_forced）を付けるので数え直させる（2026-12-22）
+export const FLOW_V = 8;   // MOCHICALL の流れ（mc_flow_meta.v）の版（7＝採用人数をすべての出どころで見る 2026-12-15）
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {
@@ -14716,6 +14717,8 @@ export function ensureMcFlowRows() {
     //   作れなかったときは印を見ない（前と同じく、お断り・アーカイブで外す）だけで、ほかは止めない
     try {
       await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_pass (list_key TEXT, row_key TEXT, PRIMARY KEY (list_key, row_key))`);
+      //   mc_flow_forced＝管理者の例外（mc_flow_force）に登録した会社の行（2026-12-22）。pass の行のうち、今日の分が「最近かけた」を14日で見るもの
+      await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_forced (list_key TEXT, row_key TEXT, PRIMARY KEY (list_key, row_key))`);
       setFlowPassReady(true);
     } catch (e) { console.warn("[mc-flow] mc_flow_pass を作れませんでした（お断り・アーカイブの見直しは効かせません）", e.message); }
     await pool.query(`CREATE TABLE IF NOT EXISTS mc_flow_meta (id INT PRIMARY KEY, made_at TIMESTAMPTZ, n INT, ms INT, cfg_at TIMESTAMPTZ)`);

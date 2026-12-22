@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { RECENT_DAYS, FORCE_DROP, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
+import { RECENT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -152,7 +152,7 @@ export function flowRun(why = "", deps = {}) {
     await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
     const { whenHoldSql } = await import("./mccall.js");
     const fk = await forceKeys();
-    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [], outC = [], outT = [];   // outC・outT＝会社名の鍵・電話の下10けた（同じ会社の行をそろえる companyCap）
+    const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [], outC = [], outT = [], outF = [];   // outC・outT＝会社名の鍵・電話の下10けた（同じ会社の行をそろえる companyCap）
     let after = ["", ""], total = 0;
     for (let round = 0; round < 400; round++) {
       const rows = await mcFlowBaseRows(after, 2000, { mainKey: bm ? bm.listKey : "", col: bm ? bm.col : "" });
@@ -189,7 +189,9 @@ export function flowRun(why = "", deps = {}) {
         const s = forceStage(stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base), pre, fc);
         //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）。
         //   管理者の例外で入れた会社も pass にする（お断り・アーカイブ／リサイクルのステージで今日の分・「かける」から落とさないため）
-        const pass = !!s.forced || (s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg));
+        //   例外に登録した会社は、もともと条件に合っていて forced にならなくても例外として扱う（2026-12-22。滋賀銀行などが「最近かけた」90日で今日の分から落ちていた）
+        const fo = fc && s.st >= FLOW_KAKERU && !((pre && pre.flags) || []).some((x) => FORCE_NEVER.includes(x)); outF.push(fo);
+        const pass = fo || !!s.forced || (s.st >= FLOW_KAKERU && !!pre && pre.flags.some((x) => STRONG_SKIP.includes(x)) && strongOk(pre, a, cfg));
         outL.push(r.list_key); outK.push(r.row_key); outS.push(s.st); outI.push(s.icp ? s.icp.s : null); outB.push(s.icp ? s.icp.band : null); outD.push(s.drop || null); outU.push(!!r.uni); outP.push(pass);
         outC.push(seg.ckey || ""); outT.push(phoneTail10(d.companyTel1 || d.company_tel1 || d.personalTel || d["電話"] || "") || "");
         if (r.uni) keep.push({ l: r.list_key, k: r.row_key, pre, a, base, fc, st: s.st, drop: s.drop, icp: s.icp, asg: r.asg || r.hof || "", bo: r.bo || "",
@@ -219,6 +221,10 @@ export function flowRun(why = "", deps = {}) {
           const pl = [], pk = []; outP.forEach((v, i) => { if (v) { pl.push(outL[i]); pk.push(outK[i]); } });
           await c.query(`DELETE FROM mc_flow_pass`);
           if (pl.length) await c.query(`INSERT INTO mc_flow_pass (list_key, row_key) SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT DO NOTHING`, [pl, pk]);
+          //   管理者の例外の会社の行（今日の分が「最近かけた」を14日で見る印）。代表の行に合わせて条件外にした行（companyCap）は入れない
+          const fl = [], fr = []; outF.forEach((v, i) => { if (v && outS[i] >= FLOW_KAKERU) { fl.push(outL[i]); fr.push(outK[i]); } });
+          await c.query(`DELETE FROM mc_flow_forced`);
+          if (fl.length) await c.query(`INSERT INTO mc_flow_forced (list_key, row_key) SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT DO NOTHING`, [fl, fr]);
           await c.query("RELEASE SAVEPOINT fpass");
         } catch (e) { await c.query("ROLLBACK TO SAVEPOINT fpass"); console.warn("[mc-flow] pass の印を入れられませんでした（流れの数は入れます）", e.message); }
       }
@@ -246,7 +252,7 @@ function restage(items, cfg, fn) {
 // 管理者の例外（mc_flow_force）でも外す印：禁止（kinbot の名簿・SF）・MOCHICA ユーザー・アポ獲得済み・商談中／利用中・かけられる番号が無い。
 //   かけてはいけない会社・かけても意味のない会社は、管理者が選んでも入れない（2026-12-18 福井さん「アプ禁以外全件」「商談中・アポ済みの4社は外す」）
 export const FORCE_NEVER = ["ng", "ban", "mcu", "apo", "account", "phone_none", "phone_free", "phone_sf"];
-export { FORCE_DROP };   // 文字は mccallable.js の1か所（今日の分もこの文字で例外の会社を見分けるため。2026-12-22）
+export const FORCE_DROP = "管理者の例外で架けるリストに入れた";
 //   s＝stageOf の結果。fc＝例外の表にある会社。架けるリストの外（st < 4）なら、外せない印が無いときだけ架けるリストに上げる
 export function forceStage(s, pre, fc) {
   if (!fc || s.st >= FLOW_KAKERU) return s;
