@@ -1142,7 +1142,9 @@ function renderIsSum(r){const a=r.a,R=a.reached,p=r.plan,j=x=>{const [c,l]=judge
       kpi('アポ数（SF）',`${r.apo}<small>${p?` / 計画 ${fmt1(p.apo)}`:' 件'}</small>`,`${p?j(r.apo/p.apo)+' ':''}接続の <b>${caPct(r.apo,R)}</b>${p?`・シフト${S.apoHours}時間に1件が目標`:''}`,p?bar(r.apo,0,p.apo,1):''));
 }
 /* アポを増やすのにいちばん効くところ：1時間あたりは目標、率はチーム全体に届いたら、アポが何件増えるか */
-function isWeak(r,T){const a=r.a;if(!a.calls||r.apo==null)return null;
+// 記録が少ない人（記録率が半分未満・接続10件未満）は、アポだけ全部数えて率が跳ね上がり「+59件」のような見込みになるので出さない
+const isLowRec=a=>a.zoom>=20&&a.calls/a.zoom<0.5;
+function isWeak(r,T){const a=r.a;if(!a.calls||r.apo==null||isLowRec(a)||a.reached<10)return null;
   const x={c:a.calls,k:a.reached/a.calls,v:a.reached?r.apo/a.reached:0},E=y=>y.c*y.k*y.v,e=E(x);
   const c=[['接続率',{...x,k:T.k}],['接続からアポ',{...x,v:T.v}]];if(r.plan)c.push(['コールの量',{...x,c:r.plan.call}]);
   const top=c.map(([l,y])=>({l,g:E(y)-e})).sort((p,q)=>q.g-p.g)[0];return top.g>=0.5?top:null;}
@@ -1151,13 +1153,13 @@ function renderIsPeople(rows,others,team){
   // 件数が少ない人の率は1件で大きく動くので、分母が10件に満たないときは色を付けない
   const cell=(n,b,tn,tb,o)=>{const q=!o&&b>=10&&tb&&tn?(n/b)/(tn/tb):null;return `<td class="cell ${q==null?'':q<0.8?'m0':q>=1.2?'m2':''}"><b>${(n||0).toLocaleString()}</b><small>${caPct(n,b)}</small></td>`;};
   const goal=q=>q==null?'':q<0.8?'m0':q>=1?'m2':'';
-  const tr=r=>{const a=r.a,R=a.reached,p=r.plan,w=isWeak(r,T),low=a.zoom>=20&&a.calls/a.zoom<0.5;
+  const tr=r=>{const a=r.a,R=a.reached,p=r.plan,w=isWeak(r,T),low=isLowRec(a);
     return `<tr data-ca="${esc(r.key)}" class="${isSel(r.key)}" ${r.other?'style="color:var(--ink3)"':''}><td>${esc(r.name)}${r.other?' <small>（インサイド以外）</small>':''}${low?`<br><small style="color:var(--bad)">記録率 ${caPct(a.calls,a.zoom)}</small>`:''}</td>
       <td class="cell"><b>${a.calls.toLocaleString()}</b></td><td class="cell ${p?goal(a.calls/p.call):''}">${p?`<b>${fmt1(a.calls/p.h)}</b><small>シフト ${hrs(p.h)}h</small>`:'—'}</td>
       ${cell(R,a.calls,t.reached,t.calls,r.other)}${cell(a.rHear,R,t.rHear,t.reached,r.other)}${cell(a.r2min,R,t.r2min,t.reached,r.other)}${cell(a.rHot,R,t.rHot,t.reached,r.other)}${cell(a.rSched,R,t.rSched,t.reached,r.other)}
       <td class="cell ${p&&r.apo!=null?goal(r.apo/p.apo):''}">${r.apo==null?'—':`<b>${r.apo}</b>${p?`<small>計画 ${fmt1(p.apo)}</small>`:''}`}</td>
       <td class="cell">${a.rRefCall?`<b>${a.rRebut||0}</b><small>断られた ${a.rRefCall}件中</small>`:'—'}</td><td class="cell"><b>${(a.sfFill||0).toLocaleString()}</b>${a.sfLeads?`<small>${a.sfLeads.toLocaleString()}社</small>`:''}</td>
-      <td>${w?`${w.l} <span class="muted">アポ +${fmt1(w.g)}件</span>`:'<span class="muted">—</span>'}</td></tr>`;};
+      <td>${w?`${w.l} <span class="muted">アポ +${fmt1(w.g)}件</span>`:`<span class="muted">${low&&!r.other?'記録が少なく出せません':'—'}</span>`}</td></tr>`;};
   $('caPeople').innerHTML=`<thead><tr><th>担当</th><th class="c">コール数</th><th class="c">1時間あたり</th><th class="c">接続</th><th class="c">ヒアリング</th><th class="c">2分以上</th><th class="c">ホットリスト化</th><th class="c">日程打診</th><th class="c">アポ</th><th class="c">切り返し</th><th class="c">SFを埋めた</th><th title="1時間あたりの目標・チーム全体の率に届いたら、アポが何件増えるか">直すといちばん効くところ</th></tr></thead><tbody>`+[...rows,...others].map(tr).join('')+'</tbody>';
 }
 function renderIsTalk(a){const R=a.reached,RZ=a.reachedZoom||0;
@@ -1220,7 +1222,7 @@ function renderIs(){
   if(!D){note(CA.err?`<b>インサイドの数を読めませんでした</b>：${esc(CA.err)}<br><span class="muted">時間をおいて「集計」を押してください。</span>`:'読み込んでいます（Zoom Phone の発信・SF の架電メモ・MOCHICALL の記録）… 期間が長いと1分ほどかかることがあります。');
     if(!CA.err&&!CA.loading)loadCall();return;}
   // 上に出すのは、数字の見方が変わる注意だけ。数え方の説明は下に折りたたむ
-  const src=Object.entries(D.sources||{}),ng=src.filter(([,v])=>v.status!=='ok'),low=rows.filter(r=>r.a.zoom>=20&&r.a.calls/r.a.zoom<0.5);
+  const src=Object.entries(D.sources||{}),ng=src.filter(([,v])=>v.status!=='ok'),low=rows.filter(r=>isLowRec(r.a));
   note([ng.length?`<b style="color:var(--bad)">読めていないデータがあります</b>：${ng.map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('／')}`:'',
     low.length?`<b>記録率が半分に届かない人</b>：${low.map(r=>`${esc(r.name)}（${caPct(r.a.calls,r.a.zoom)}）`).join('、')}。コール数・接続などが、実際にかけた数より少なく出ています。`:''].filter(Boolean).join('<br>'));
   renderIsSum(cur);
