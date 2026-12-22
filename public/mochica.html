@@ -142,8 +142,16 @@
   .bl-rt3{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:flex-start;} .bl-rt3 > span{display:flex;flex-direction:column;line-height:1.2;}
   .bl-rt3 small{font-size:10px;font-weight:700;color:#5C7377;white-space:nowrap;} .bl-rt3 b{font-size:13.5px;font-weight:800;color:#C2410C;} .bl-rt3 .cn b{color:#1d9e75;} .bl-rt3 .ca b{color:#0d5b47;}
   .bl-rt3 i{font-style:normal;font-size:9.5px;color:#8AA0A3;font-weight:600;white-space:nowrap;}
-  .bl-srcs-l{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));} .bl-srcs-l button span{flex:1;min-width:0;} .bl-srcs-l button i.cn{color:#1d9e75;} .bl-srcs-l button i.ca{color:#0d5b47;}
-  .bl-lc.msrc{grid-column:1/-1;} .bl-msrc-hd,.bl-msrc-l button{display:grid;grid-template-columns:minmax(0,1fr) 54px 72px 76px 68px 56px 62px;gap:6px;align-items:center;}
+  /* 件数だけのカード（2026-12-22 福井さん）：率と補足は隠し、カーソルを乗せると小窓（.bl-pop・public/mcbales.js blHover）に出す。
+     カーソルの無い画面（スマホ・タブレット）では見る手段が無くなるので隠さない */
+  @media (hover:hover){.bl-lc .bl-rt3,.bl-lc .bl-hov,.bl-lc:not(.srcs):has(.bl-rt3) > small:not(.bl-grp-err):not(.bl-out){display:none;} .bl-lc{min-height:84px;} .bl-lc.main{min-height:84px;}}
+  .bl-pop{position:fixed;z-index:9990;left:0;top:0;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;pointer-events:none;display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #9FD9DF;border-radius:12px;box-shadow:0 10px 28px rgba(15,61,68,.18);padding:11px 14px;font-size:11.5px;line-height:1.55;color:#3F5559;}
+  .bl-pop[hidden]{display:none;} .bl-pop .bl-rt3{flex-wrap:nowrap;gap:16px;} .bl-pop .bl-rt3 b{font-size:17px;} .bl-pop .bl-rt3 small{font-size:11px;} .bl-pop .bl-rt3 i{font-size:10.5px;}
+  .bl-pop .bl-lc-td{display:block;white-space:normal;max-width:100%;} .bl-pop .bl-lc-td > small{display:block;white-space:normal;margin:2px 0 0;}
+  .bl-lc.mem .bl-mkv{align-items:flex-start;gap:10px;} .bl-mkv .bl-lc-k,.bl-mkv .n,.bl-lc-usable{white-space:nowrap;} .bl-lc-usable{font-size:11px;} .bl-lc-usable b{display:block;}
+  .bl-pop > small{font-size:11px;color:#5C7377;} .bl-pop .tx{white-space:pre-line;border-top:1px solid #E3F0F2;padding-top:6px;}
+  .bl-srcs-l{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));} .bl-srcs-l button span{flex:1;min-width:0;} .bl-srcs-l button .bl-rt3,.bl-msrc-l button .bl-rt3{flex:none;grid-column:1/-1;} .bl-srcs-l button .bl-rt3 span,.bl-msrc-l button .bl-rt3 span{flex:none;overflow:visible;}
+  .bl-lc.msrc{grid-column:1/-1;} .bl-msrc-hd,.bl-msrc-l button{display:grid;grid-template-columns:minmax(0,1fr) 54px 72px 76px;gap:6px;align-items:center;}
   .bl-msrc-hw{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;} .bl-msrc-hd{font-size:11px;font-weight:700;color:#5C7377;padding:2px 8px;border-bottom:1px solid #E3F0F2;} .bl-msrc-hd span:not(:first-child){text-align:right;}
   .bl-msrc-l{width:100%;max-height:420px;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;}
   @media (max-width:900px){.bl-msrc-hw,.bl-msrc-l{grid-template-columns:1fr;} .bl-msrc-hw .bl-msrc-hd:nth-child(2){display:none;}}
@@ -690,7 +698,7 @@
   <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
   <script src="/mcmodel.js?v=20261213model2"></script>
-  <script src="/mcbales.js?v=20261222find2"></script>
+  <script src="/mcbales.js?v=20261222smpl2"></script>
   <script src="/mcflow.js?v=20261214kakeone"></script>
   <script src="/mccuts.js?v=20261221sfl"></script>
   <script src="/mctodayana.js?v=20261211kakeru"></script>
