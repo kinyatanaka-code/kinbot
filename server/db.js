@@ -14566,9 +14566,25 @@ async function ownerAliasesOf(listKey, run_at, col, val) {
   ]);
   return [...(ownerAliasMap(vals, users).get(me) || [me])];
 }
-async function mcOwnedByOthers(listKey, run_at, col, val) {
-  const rows = (await pool.query(`SELECT ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
-      WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${balesOwnSql("r.", "$3")},'')) <> ''`, [listKey, run_at, col])).rows;
+//   重複でまとめて隠した行のうち、まとめ先の会社の担当を外したもの（2026-12-22）。隠した行には外した印が付かないので、ここで見ないと同じ会社が BALES の元の所有者のままになる
+const MC_FREED_DUP = `(COALESCE(r.assign_name,'') = '' AND r.dup_of IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_rows m
+      WHERE m.list_key = r.list_key AND m.row_key = r.dup_of AND (m.assign_name = '${BALES_NONE}' OR m.assign_prev IS NOT NULL)))`;
+//   補充で見る「行の持ち主」（2026-12-22 福井さん「自動補充の判定を直して」）。
+//   前は BALES の元の所有者をそのまま読んでいたので、担当を外して未割り振りに戻した会社（大沢さんなど）が、補充だけ「ほかの人の会社」のままで、同じ会社の別の行まで配られなかった。
+//   ・未割り振りに戻した行（BALES_NONE）は持ち主なし。mcBalesOwnerIndex（手で配る・「かける」）と同じ
+//   ・外したあとに配り直した行（assign_prev が残っている）は、いまの担当が持ち主。BALES の元の所有者に戻すと、配った次の作り直しでまた取り上げてしまうため
+//   ・BALES の所有者を見なくするスイッチ（mcownnb.js）が入っているときは kinbot の割り振りで見る。同じ会社を2人に配らないため（補充で自動に付いた担当は、今までどおり持ち主に数えない）
+const mcRefillOwnSql = (ref) => (ownNoBales()
+  ? `(CASE WHEN ${ref}::text IS NULL OR COALESCE(r.assign_name,'') IN ('', '${BALES_NONE}') OR EXISTS (SELECT 1 FROM mochica_bales_hold z
+      WHERE z.list_key = r.list_key AND z.row_key = r.row_key AND z.member = r.assign_name AND z.src LIKE 'auto:%') THEN NULL ELSE r.assign_name END)`
+  : `(CASE WHEN r.assign_name = '${BALES_NONE}' OR btrim(COALESCE(${balesOwnSql("r.", ref)},'')) = '' OR ${MC_FREED_DUP} THEN NULL
+      WHEN r.assign_prev IS NOT NULL AND COALESCE(r.assign_name,'') <> '' THEN r.assign_name ELSE ${balesOwnSql("r.", ref)} END)`);
+//   x の会社が val 以外の人のものか、を答える関数を返す（export は試験のため。dev/mcownidx_none_test.mjs）
+export async function mcOwnedByOthers(listKey, run_at, col, val) {
+  await ensureMcHold();
+  const BO = mcRefillOwnSql("$3");
+  const rows = (await pool.query(`SELECT ${BO} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
+      WHERE r.list_key=$1 AND r.run_at=$2 AND ${BO} IS NOT NULL`, [listKey, run_at, col])).rows;
   const co = new Set(), lid = new Set();
   const users = await listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []);
   const mine = ownerAliasMap(rows.map((r) => r.bo), users).get(spName(val)) || new Set([spName(val)]);
@@ -14598,7 +14614,8 @@ export async function mcBalesOwnerIndex(listKey, col) {
   //   管理者が未割り振りに戻した行（assign_name＝BALES_NONE：担当を全部外す・没収）は持ち主なしにする（2026-12-14 福井さん）。
   //   前は BALES の元の所有者（data の列）を読み直していたので、外したのに「ほかの人の会社」のままで、メンバーを選んで配れなかった。
   //   画面や件数の数え方（colX）は前から BALES_NONE を空として扱っているので、それにそろえる
-  const OWN = `CASE WHEN r.assign_name = '${BALES_NONE}' THEN NULL WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(${balesOwnSql("r.", "$3")},'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
+  //   担当を外したあとに補充で配った行（assign_prev が残っている）は、自動で付いた担当を持ち主にする（2026-12-22）。BALES の元の所有者で見ると、配った本人の「かける」に出ないため
+  const OWN = `CASE WHEN r.assign_name = '${BALES_NONE}' OR ${MC_FREED_DUP} THEN NULL WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (r.assign_prev IS NULL AND btrim(COALESCE(${balesOwnSql("r.", "$3")},'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
       WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = r.assign_name AND h.src LIKE 'auto:%')) THEN r.assign_name ELSE ${balesOwnSql("r.", "$3")} END`;
   const rows = (await pool.query(`SELECT r.row_key, ${OWN} AS o, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
       WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${OWN},'')) <> ''`, [listKey, l.run_at, col])).rows;
@@ -15195,7 +15212,7 @@ function mcHoldToL(listKey, day, rate, flowOn) {
 }
 //   補充で配れる会社の候補：主のリストで所有者も担当も無い会社と、SF リードでだれにも渡していない会社。ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は入れない。
 //   引数は $1＝主のリスト・$2＝その取り込み・$3＝所有者の列。own＝所有者の式・canCall＝かけてよい行の式
-const mcFairPoolSql = (pick0, own, canCall, nurHeld = true) => `SELECT ${pick0}, ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+const mcFairPoolSql = (pick0, own, canCall, nurHeld = true) => `SELECT ${pick0}, ${mcRefillOwnSql("$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
           (r.list_key = $1 AND ${own} = '')
           OR (l.src = 'sf' AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key)))
@@ -15263,7 +15280,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   // すでに補充で配ってしまった、ほかの人の会社は戻す（自動で配ったものだけ。管理者が割り振り・追加したものは触らない）。
   //   戻し先：未割り振りにしていたもの（assign_prev あり）は未割り振りへ、そうでないものは担当を空に（＝BALES の所有者のもの）
   if (others && !dry) {
-    const hd = (await pool.query(`SELECT DISTINCT h.list_key, h.row_key, ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid
+    const hd = (await pool.query(`SELECT DISTINCT h.list_key, h.row_key, ${mcRefillOwnSql("$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid
         FROM mochica_bales_hold h JOIN mochica_bales_rows r ON r.list_key = h.list_key AND r.row_key = h.row_key
         WHERE h.member = $1 AND h.src LIKE 'auto:%' AND r.assign_name = $1 AND (r.list_key <> $2 OR r.run_at = $4)`, [val, listKey, col, run_at])
       .catch((e) => { console.warn("[mcToday] 配った手持ちを読めませんでした", e.message); return { rows: [] }; })).rows.filter(others);
@@ -15392,7 +15409,8 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   if (notPerson && !dry) console.log(`[mcToday] ${val} はインターン生の名簿の人ではないので、補充はしません（今日の分は手持ちだけで作ります）`);
   if (need > 0 && others && !dry && !stopped && !notPerson) {
     //   ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社も補充に入れない（2026-12-10 福井さん「ナーチャリングのものははがさない」。mcNurHeldSql）
-    //   補充の候補から、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を外す。本人が所有者のものは本人だけに配る（2026-11-26 福井さん）
+    //   補充の候補から、持ち主がほかの人の会社を外す。本人が持ち主のものは本人だけに配る（2026-11-26 福井さん）。
+    //   未割り振りに戻した会社（過去失注を含む）は持ち主なしなので配る（2026-12-22 福井さん。持ち主の決まりは mcRefillOwnSql）
     //   2026-12-15：候補は時間切れ付き（60秒）で集め、ナーチャリングの持ち主の確かめは担当のいる会社だけ別に1回（mcFairNurHeld）。返らないと全員の今日の分が止まるため
     const t0p = Date.now();
     const raw1 = (await mcQueryCapped(mcFairPoolSql(pick0, own, canCall, false),
