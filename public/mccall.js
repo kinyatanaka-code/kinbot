@@ -3737,6 +3737,17 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   let callbackRefresh = 0;
   let callbackDays = 7;
+  // 自分の指定再架電の時刻が来たら、どのタブにいても音と知らせで伝える（2026-12-22 福井さん「指定再架電をちゃんと動く仕組みに」。
+  //   以前はタブの見出しの数字だけで、指定再架電のタブを開いていないと時刻が来たことに気づけなかった）。同じ約束では1回だけ鳴らす
+  function cbAlert(items) {
+    const mine = items.filter(p => p.mine && !p.attempt && ["今かける","期限超過"].includes(p.status));
+    S.cbRang = S.cbRang || new Set();
+    const fresh = mine.filter(p => !S.cbRang.has(p.id));
+    mine.forEach(p => S.cbRang.add(p.id));
+    if (!fresh.length) return;
+    fuBeep(true);
+    toast(`相手が指定した再架電の時刻です：${fresh.slice(0, 3).map(p => `${p.company || "会社"}（${tm(p.next_at)}）`).join("・")}${fresh.length > 3 ? ` ほか${fresh.length - 3}件` : ""}。「指定再架電」タブの「架電画面へ」からかけてください`);
+  }
   async function refreshCallbacks() {
     const sequence = ++callbackRefresh;
     try {
@@ -3745,6 +3756,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const urgent = items.filter(p => ["今かける","期限超過","未割当"].includes(p.status));
       const tab = $("mccTabs").querySelector('[data-t="callbacks"]');
       if (tab) tab.textContent = "指定再架電" + (urgent.length ? `（要対応 ${urgent.length}）` : "");
+      cbAlert(items);
       if (S.tab !== "callbacks") return;
       const box = $("mccAdmin");
       const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10);
@@ -3759,7 +3771,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         ["完了", "発信済み", "", "doc"],
       ];
       const sections = groups.map(([status, title, hint, tone]) => {
-        const entries = items.filter(p => status === "完了" ? p.actual_at : p.status === status);
+        const entries = items.filter(p => status === "完了" ? p.actual_at || p.status === "発信済み（照合なし）" : p.status === status);
         if (!entries.length) return "";
         return `<section class="mcc-card">
           <div class="mcc-chead"><h2>${title}（${entries.length}件）</h2>
@@ -3769,7 +3781,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
             const canCall = p.mine && !p.attempt && p.company && Date.parse(p.next_at) <= Date.now();
             return `<li><time>${esc(tm(p.next_at))}</time>
               <div><b>${esc(p.company || "登録解除済み")}</b>${p.customer_quote ? `<small>「${esc(p.customer_quote)}」</small>` : ""}</div>
-              <div class="mcc-cb-owner">${p.ownerName ? `担当 · ${esc(p.ownerName)}` : ""}
+              <div class="mcc-cb-owner">${p.ownerName ? `担当 · ${esc(p.ownerName)}` : ""}${p.offHours ? `<small>指定時刻はシフトの外（この日の出勤者）</small>` : ""}
                 ${status === "完了" ? `<small>${esc(p.status)}</small>` : ""}
                 ${canCall ? `<button class="mcc-btn primary" data-cb="${p.id}" data-lead="${p.lead_id}">架電画面へ</button>` : ""}</div></li>`;
           }).join("")}</ul></section>`;

@@ -439,6 +439,14 @@ async function ensure() {
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_attempt ON mc_call_logs(callback_for) WHERE callback_for IS NOT NULL AND NOT undone`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_slot ON mc_call_logs(lead_id,next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_customer_due ON mc_call_logs(next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
+    // 指定再架電の一覧から開かずにかけて、約束が閉じないまま「期限超過」に残っていた分を、そのあとの最初の記録に結びつける
+    //   （2026-12-22 福井さん。11/27 からの約束が16件残っていた）。結びつける先が無い約束はそのまま。何度回っても同じ結果
+    await q(`UPDATE mc_call_logs a SET callback_for=x.pid, dialed_at=COALESCE(a.dialed_at,a.created_at)
+      FROM (SELECT DISTINCT ON (aid) pid, aid FROM (SELECT DISTINCT ON (g.id) g.id AS pid, a2.id AS aid
+          FROM mc_call_logs g JOIN mc_call_logs a2 ON a2.lead_id=g.lead_id AND a2.id>g.id AND NOT a2.undone AND a2.callback_for IS NULL
+          WHERE g.customer_quote IS NOT NULL AND NOT g.undone AND NOT EXISTS (SELECT 1 FROM mc_call_logs x WHERE x.callback_for=g.id AND NOT x.undone)
+          ORDER BY g.id, a2.id) y ORDER BY aid, pid) x
+      WHERE a.id=x.aid AND a.callback_for IS NULL`).catch(e => console.error("[mccall] 指定再架電の約束の結びつけ（過去分）", e.message));
     // リスト管理の「今日かけるリスト」から「かける」を出す（2026-11-23 福井さん）。today_src＝その入れ先のリスト（1本だけ。閉じると今までの出し方に戻る）、
     //   today_day＝そのリードがだれかの今日かけるリストに入った日（日本時間の YYYY-MM-DD）
     await q(`ALTER TABLE mc_call_lists ADD COLUMN IF NOT EXISTS today_src BOOLEAN NOT NULL DEFAULT false`);
@@ -3941,10 +3949,11 @@ export function registerMcCall(app, deps) {
     const attempts = promises.filter(p => p.dialed_at && phoneKey(p.attempt_phone));
     if (attempts.length) {
       await ensureZoomHistory();
+      //   一覧から開かずにかけた記録は「かける」を押した時刻が無く、記録した時刻（電話を切ったあと）しか無いことがあるので、20分前まで探す（近いものから当てる）
       const calls = (await P().query(`SELECT t.id AS promise,z.id,z.at,z.owner_email,z.owner_name FROM
         unnest($1::int[],$2::text[],$3::timestamptz[]) t(id,phone,dial)
         JOIN mc_zoom_calls z ON z.peer=t.phone AND lower(z.direction) IN ('outbound','outgoing')
-        AND z.at BETWEEN t.dial - interval '1 minute' AND t.dial + interval '2 minutes'
+        AND z.at BETWEEN t.dial - interval '20 minutes' AND t.dial + interval '2 minutes'
         ORDER BY abs(extract(epoch FROM z.at-t.dial)),t.id,z.id`,
         [attempts.map(p=>p.id),attempts.map(p=>phoneKey(p.attempt_phone)),attempts.map(p=>p.dialed_at)])).rows;
       const byId = new Map(attempts.map(p=>[p.id,p])), used = new Set();
@@ -3959,7 +3968,7 @@ export function registerMcCall(app, deps) {
   }
   async function callbacks(at = Date.now()) {
     const promises = (await P().query(`SELECT g.id,g.lead_id,l.company,g.caller,g.next_at,g.customer_quote,g.callback_owner,
-        a.id AS attempt,a.caller AS actual_caller,a.dialed_at,a.phone AS attempt_phone
+        a.id AS attempt,a.caller AS actual_caller,a.dialed_at,a.created_at AS attempt_at,a.phone AS attempt_phone
       FROM mc_call_logs g LEFT JOIN mc_call_leads l ON l.id=g.lead_id
       LEFT JOIN mc_call_logs a ON a.callback_for=g.id AND NOT a.undone
       WHERE g.customer_quote IS NOT NULL AND NOT g.undone ORDER BY g.next_at,g.id`)).rows;
@@ -5210,6 +5219,15 @@ export function registerMcCall(app, deps) {
     const log = (await P().query(`INSERT INTO mc_call_logs (customer_quote,callback_for,dialed_at,lead_id, list_id, caller, phone, reach, outcome, reason, gate, memo, next_at, apo_at, cross_from, prev, product)
       VALUES ($14,$15,$16,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,(SELECT COALESCE(product,'mochica') FROM mc_call_lists WHERE id=$2)) RETURNING id, created_at`,
       [id, lead.list_id, u, clip(b.phone || lead.phone, 40), reach, outcome, reason || null, gate, clip(b.memo, 2000) || null, nextAt, apoAt, lead.cross_from, prev, quote || null, callbackId, callbackId ? new Date(b.dialAt) : null])).rows[0];
+    // 指定再架電の一覧から開かずにかけた（検索・かける・折り返しなど）ときも、その会社のまだかけていない約束をこの記録で閉じる
+    //   （2026-12-22 福井さん「指定再架電をちゃんと動く仕組みに」。以前は一覧の「架電画面へ」以外では閉じず、かけたあとも「期限超過」に残り続けていた）。
+    //   いちばん古い約束から1件だけ。結びつけに失敗しても記録は止めない
+    if (!callbackId) await P().query(`UPDATE mc_call_logs a SET callback_for=g.id, dialed_at=COALESCE(a.dialed_at,$2::timestamptz)
+        FROM (SELECT g.id FROM mc_call_logs g WHERE g.lead_id=$3 AND g.id<$1 AND g.customer_quote IS NOT NULL AND NOT g.undone
+          AND NOT EXISTS (SELECT 1 FROM mc_call_logs x WHERE x.callback_for=g.id AND NOT x.undone) ORDER BY g.id LIMIT 1) g
+        WHERE a.id=$1 AND a.callback_for IS NULL`,
+      [log.id, Number.isFinite(b.dialAt) && b.dialAt >= Date.now()-7200000 && b.dialAt <= Date.now()+60000 ? new Date(b.dialAt) : log.created_at, id])
+      .catch(e => console.error("[mccall] 指定再架電の約束に結びつけられませんでした", e.message));
     if (quote) await callbacks().catch(e => console.error("[mccall] 次回の一覧更新で再割当します",e.message));
     if (outcome === "apo" && b.apoWho) await P().query(`UPDATE mc_call_logs SET apo_who=$2 WHERE id=$1`, [log.id, clip(b.apoWho, 80)]);
     if (hoursAsk) await P().query(`UPDATE mc_call_logs SET hours_ask=$2 WHERE id=$1`, [log.id, hoursAsk]);
