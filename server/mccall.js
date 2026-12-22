@@ -2148,8 +2148,11 @@ export function registerMcCall(app, deps) {
   startAts();
   registerMcQuality(app, { adminOnly });   // 要確認のリードを「かける」から外すのは、管理者パネルでオンのときだけ
   startQuality();
+  //   探した会社（リスト管理の行）を MOCHICALL のリードにする（2026-12-22）。入れ方は handToCall・syncToday と同じ（同じ src_key。重複・禁止は addLeadUnique が確かめる）
+  const rowToCall = async ({ tid, lead, hot, data }) => leadRepo.insertUnique(Lead.fromBalesParts({ company: lead.company, phone: lead.phone, person: lead.person, srcKey: lead.src_key, lid: lead.sf_lead_id,
+    extra: { hot, assigned_to: lead.assigned_to }, ctxData: data }), tid);
   // リードの移行（全リードから探す・移行申請・渡す）（2026-11-27 福井さん）。中身は server/mctransfer.js
-  registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
+  registerMcTransfer(app, { guard, isAdmin, me, BIZ, PRODUCTS, balesMain, todayOwnerOf, handoverOwners, listIdsFor, nameMap, blindAttempts, mochicaSet, isMcIntern, adminEmails: deps.adminEmails, todayList, fromBales, leadKeys, rowToCall });   // リスト管理の「切り口」タブ（18の切り口・保存した絞り込み）（2026-11-27 福井さん）
   registerMcFlow(app, { adminOnly, guard, isAdmin, me, balesMain, todayOwnerOf });
   registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, todayOwnerOf, internRoster, queueShownSql: (t) => queueShownSql(t), queueOutCols: (t) => queueOutColsOf(t), banHitIds: (rows) => banHitIds(rows), sfOwner });
   registerMcTodayMix(app, { adminOnly, me, balesMain, todayOwnerOf, internRoster, nameMap });

@@ -2,7 +2,7 @@
 // 「企業検索でヒットする企業を、自分のリスト内ではなく保有総数のリードから検索するように。
 //   他人のリードで管理者ではない場合は移行申請して所有者に連絡が届き、所有者が許可すればリード移行が可能に。
 //   逆に自身の保有するリードを他の人に渡す機能も」
-//   ・検索（/api/mccall/find）は、その商材の閉じていないリストのリードすべて（かけ終わった会社も）から探す。
+//   ・検索（/api/mccall/find。中身は server/mcfind.js）は、その商材の閉じていないリストのリードすべて（かけ終わった会社も）と、リスト管理の行すべてから探す。
 //     ほかの人のリードは、勝手にかけないよう電話・担当者を伏せ、持ち主の名前と「移行申請」だけ出す
 //   ・持ち主＝MOCHICALL の担当（assigned_to）。無ければリスト管理の持ち主（kinbot で割り振った担当、無ければ BALES の所有者）。
 //     「かける」で他人の会社を外す見分け（db.js mcOwnedByOther）と同じ考え方にしている
@@ -14,6 +14,7 @@
 import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, loadApproachBans } from "./db.js";
 import { loadBanOk, banSig, addBanOk, leadBanPhones, leadBansAll, banShow } from "./mcbanok.js";
 import { notifyPerson } from "./chat.js";
+import { registerMcFind } from "./mcfind.js";
 
 const P = () => dbPool();
 const fold = (s) => String(s || "").replace(/[\s　]+/g, "");
@@ -92,45 +93,8 @@ export function registerMcTransfer(app, d) {
   const say = (to, text) => notifyPerson(to, text).catch((e) => console.warn("[mctransfer] Chat で知らせられませんでした", to, e.message));
   const approversOf = async (m) => (m.approver ? [m.approver] : await admins());
 
-  // ---- 検索：その商材のリードすべてから ----
-  app.get("/api/mccall/find", guard(async (req, res) => {
-    await ensure();
-    const u = me(req), admin = isAdmin(req);
-    const q = String(req.query.q || "").normalize("NFKC").trim().slice(0, 60);
-    if (q.length < 2) return res.json({ ok: true, items: [], total: 0 });
-    const prod = PRODUCTS.includes(String(req.query.prod || "")) ? String(req.query.prod) : "";
-    const p = [BIZ]; const w = ["l.biz = $1", "NOT l.closed", "NOT COALESCE(l.stock, false)", "c.dup_of IS NULL"];
-    if (prod) { p.push(prod); w.push(`COALESCE(l.product, 'mochica') = $${p.length}`); }
-    p.push(`%${q.replace(/[%_\\]/g, (m) => "\\" + m)}%`); const a = p.length;
-    const ors = [`c.company ILIKE $${a}`, `c.person ILIKE $${a}`, `c.gate->>'name' ILIKE $${a}`, `c.info::text ILIKE $${a}`];
-    const dq = digits(q); if (dq.length >= 3) { p.push(`%${dq}%`); ors.push(`regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE $${p.length}`); }
-    w.push(`(${ors.join(" OR ")})`);
-    const where = w.join(" AND ");
-    const total = +(await P().query(`SELECT count(*) FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where}`, p)).rows[0].count;
-    p.push(u);
-    // かけていない会社 → かけ終わっていない会社 → 終わった会社の順。同じなかではホット度の高い順
-    const rows = (await P().query(`SELECT c.id, c.list_id, l.name AS list, c.company, c.person, c.phone, c.hot, c.attempts, c.last_at, c.last_outcome, c.done, c.src, c.src_key, c.sf_lead_id, c.assigned_to, c.info,
-        (c.locked_by IS NOT NULL AND c.locked_by <> $${p.length} AND c.locked_at > now() - interval '10 minutes') AS busy
-      FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id WHERE ${where} ORDER BY c.done, COALESCE(c.hot,0) DESC, c.id LIMIT 30`, p)).rows;
-    const [c, mine] = await Promise.all([ctx(u), listIdsFor(u, { admin })]);
-    //   管理者には、当たっているアプローチ禁止も見せる（2026-12-08 福井さん「アプ禁なのは別の会社」）。名簿が読めないときは出さない（判定はかける画面で止まる）
-    let banOn = false;
-    if (admin) { try { await loadApproachBans(); await loadBanOk(); banOn = true; } catch (e) { console.warn("[mctransfer] アプローチ禁止の名簿が読めないので、検索では禁止を出しません", e.message); } }
-    const myLists = new Set(mine);
-    await blindAttempts(rows, u);
-    const ids = rows.map((r) => r.id);
-    const wait = new Map(ids.length ? (await P().query(`SELECT lead_id, id FROM mc_lead_moves WHERE status='wait' AND kind='ask' AND by_email=$1 AND lead_id = ANY($2)`, [u, ids])).rows.map((r) => [r.lead_id, r.id]) : []);
-    const items = rows.map((r) => {
-      const o = judgeOwner(r, c);
-      // 開ける：管理者はすべて。ほかの人は、ほかの人のリードでなく、自分がかけてよいリストにあるか自分の担当になっているもの
-      const open = admin || (o.st !== "other" && (myLists.has(r.list_id) || low(r.assigned_to) === u));
-      const base = { id: r.id, company: r.company, list: r.list, done: r.done, attempts: r.attempts, lastAt: r.last_at, outcome: r.last_outcome || "", busy: r.busy,
-        owner: o.st, ownerName: o.name, open, waitId: wait.get(r.id) || null, ...(banOn ? { bans: bansOf(r).map(banShow) } : {}) };
-      // 開けない会社は電話・担当者を出さない（移行の前にかけてしまわないため）
-      return open ? { ...base, person: r.person, phone: r.phone } : base;
-    });
-    res.json({ ok: true, total, items, admin });
-  }));
+  // ---- 検索：その商材のリードすべてと、リスト管理の行すべてから。中身は server/mcfind.js（2026-12-22） ----
+  registerMcFind(app, { guard, isAdmin, me, BIZ, PRODUCTS, listIdsFor, blindAttempts, todayList: d.todayList, rowToCall: d.rowToCall, fromBales: d.fromBales, leadKeys: d.leadKeys, ctx, judgeOwner, ensure });
 
   // ---- 管理者が担当を決める（2026-12-08 福井さん「リスト管理から検索すると所有者変更できない」） ----
   //   統合リードで別の会社の行にまとめられた会社や、MOCHICALL のリストにしか無い会社は、リスト管理の表に行が無く、

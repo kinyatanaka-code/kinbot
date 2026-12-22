@@ -1313,32 +1313,40 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   //   はじめはキャリミキのリストだけ探していたが、同じ日にキャリミキを MOCHICA に移した（商材を切り替えた）ので、商材を問わず探す。
   //   表にもう出ている会社は、ここには重ねて出さない。探す先は架電画面の「探してかける」と同じ（/api/mccall/find・DB だけ）。
   //   ほかの人の会社は電話・担当者を伏せたまま返ってくる
-  async function cmHits(box, word, shown) {
+  //   2026-12-22 から、ほかのリストにある会社（まだ MOCHICALL のリードになっていない行）も同じ検索で返ってくる（架電画面の検索と同じ会社が出る。server/mcfind.js）
+  async function cmHits(box, word, shown, more) {
     const el = box.querySelector("[data-cmhit]"); const v = String(word || "").trim();
     if (!el || v.length < 2) return;
-    let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v })}`); } catch { return; }   // 出せなくても表はそのまま使える
+    let j; if (more && more.next == null) j = { ...more.j, items: [] };   // もう全部読んである（「さらに表示」で残りを開くだけ）
+    else try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, ...(more ? { offset: more.next } : {}) })}`); } catch { return; }   // 出せなくても表はそのまま使える
     if (!el.isConnected || q !== word) return;
     const inTable = new Set((shown || []).map(coNorm).filter(Boolean));
     // 表に出ている会社は重ねない。ただしアプ禁に当たっている会社は、外すボタンがここにしか無いので表にあっても出す（2026-12-09 福井さん「表示されない」）
-    const all = (j.items || []).filter((r) => !inTable.has(coNorm(r.company)) || (r.bans || []).length);
+    const all = [...(more ? more.all : []), ...(j.items || []).filter((r) => !inTable.has(coNorm(r.company)) || (j.admin && (r.bans || []).length))];
+    if (!all.length && j.next != null && !(more && more.n >= 5)) return cmHits(box, word, shown, { all, next: j.next, n: (more ? more.n : 0) + 1 });   // 1ページ目が全部、表に出ている会社だったとき
     if (!all.length) { el.innerHTML = ""; el.hidden = true; return; }   // 外したあとに検索し直して、出す会社が無くなったときは古い表示を消す
-    const it = all.slice(0, 10);
+    const it = more && more.open ? all : all.slice(0, 10);
     const who = (r) => (r.owner === "other" ? `${r.ownerName || "ほかの人"}さんの担当` : r.owner === "mine" ? "あなたの担当" : "担当なし");
     const st = (r) => (r.attempts ? `前回 ${r.outcome || "—"}` : "まだかけていない") + (r.done ? "・かけ終わり" : "");
     el.hidden = false;
     el.innerHTML = `<div class="mc-box" style="margin:8px 0;padding:10px 12px;border-left:3px solid #1d9e75">
-      <b style="color:#0d5b47">MOCHICALL のリストにある会社 ${all.length.toLocaleString()}件</b>
-      <small class="mc-note" style="margin-left:6px">この表（リスト管理に取り込んだ行）には出ていない会社です。架電画面の「探してかける」で開けます。</small>
-      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r) => `<li style="margin:3px 0"><b>${esc(r.company || "（会社名なし）")}</b> <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small>${(r.bans || []).length ? `<br><small style="color:#C43D3D;font-weight:700">アプ禁に当たっています：${esc(r.bans.map((h) => `${h.company}（${h.reason || "理由なし"}・${h.source}・${h.by}で一致）`).join("／"))}</small> <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmban="${r.id}" data-co="${esc(r.company || "")}" title="確かめて、この会社はアプ禁ではないと分かったときだけ押してください（MOCHICALL の中だけで外れます）">アプ禁ではない（外す）</button><br>` : ""}${j.admin ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmown="${r.id}">${ASG_ICO}担当を変える</button><span data-cmownbox="${r.id}"></span>` : ""}</li>`).join("")}</ul>
-      ${all.length > it.length ? `<small class="mc-note">ほかに ${(all.length - it.length).toLocaleString()}件あります。言葉を足して絞ってください。</small>` : ""}
+      <b style="color:#0d5b47">この表のほかにある会社 ${all.length.toLocaleString()}件${j.next != null ? "以上" : ""}</b>
+      <small class="mc-note" style="margin-left:6px">この表には出ていない会社です（ほかのリストの会社・MOCHICALL のリストの会社）。架電画面の「探してかける」でも同じ会社が出ます。</small>
+      <ul style="margin:6px 0 0;padding-left:18px">${it.map((r, i) => `<li style="margin:3px 0"><b>${esc(r.company || "（会社名なし）")}</b>${r.ref ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmopen="${i}" title="この会社の中身を開く">開く</button>` : ""} <small class="mc-note">${esc([r.list, who(r), st(r)].filter(Boolean).join("・"))}</small>${(r.bans || []).length ? `<br><small style="color:#C43D3D;font-weight:700">アプ禁に当たっています：${esc(r.bans.map((h) => `${h.company}（${h.reason || "理由なし"}・${h.source}・${h.by}で一致）`).join("／"))}</small>${j.admin ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmban="${i}" data-co="${esc(r.company || "")}" title="確かめて、この会社はアプ禁ではないと分かったときだけ押してください（MOCHICALL の中だけで外れます）">アプ禁ではない（外す）</button>` : ""}<br>` : ""}${j.admin && !(r.ref && (r.bans || []).length) ? ` <button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px" data-cmown="${i}">${ASG_ICO}担当を変える</button><span data-cmownbox="${i}"></span>` : ""}</li>`).join("")}</ul>
+      ${all.length > it.length || j.next != null ? `<button type="button" class="mt-btn ghost" style="padding:2px 8px;font-size:12px;margin-top:6px" data-cmmore>さらに表示</button>` : ""}
       ${j.admin ? "" : '<small class="mc-note">担当を変えるときは、架電画面の「探してかける」から移行申請をしてください（管理者はここで変えられます）。</small>'}</div>`;
     // アプ禁ではないと確かめた会社を外す（2026-12-08 福井さん「アプ禁なのはライクキッズでライク株式会社ではない」）。
     //   SF の禁止がグループの別の会社の商談で当たることがあるため。外れるのは MOCHICALL の中だけで、今当たっている禁止だけ（server/mctransfer.js）
+    el.querySelector("[data-cmmore]")?.addEventListener("click", (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = "読んでいます…";
+      cmHits(box, word, shown, { all, open: true, n: 9, j, next: it.length < all.length ? null : j.next }); });   // まず読んである残りを開き、それも出したら次を読む
+    el.querySelectorAll("[data-cmopen]").forEach((b) => b.addEventListener("click", () => { const f = it[+b.dataset.cmopen].ref; leadSheet(lists.find((x) => x.list_key === f.l) || { list_key: f.l }, f.k); }));
+    const jpost = (u, body) => api(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     el.querySelectorAll("[data-cmban]").forEach((b) => b.addEventListener("click", async () => {
       if (!confirm(`「${b.dataset.co}」は、確かめた結果アプ禁ではない会社ですか？\n外すと MOCHICALL でかけられるようになります（kincall は今までどおり止まります。あとで別の禁止が付けばまた止まります）。`)) return;
       b.disabled = true; b.textContent = "外しています…";
       try {
-        const r = await api(`/api/mccall/leads/${encodeURIComponent(b.dataset.cmban)}/ban-ok`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+        const f = it[+b.dataset.cmban];   // まだリードになっていない会社は、外すのと同時に MOCHICALL のリードにする
+        const r = f.ref ? await jpost("/api/mccall/find/open", { ...f.ref, banOk: true }) : await jpost(`/api/mccall/leads/${encodeURIComponent(f.id)}/ban-ok`, {});
         b.outerHTML = `<small style="color:#0d5b47;font-weight:700">${r.none ? "いまは当たっている禁止がありません" : "アプ禁から外しました（MOCHICALL の中だけ）"}。確かめています…</small>`;
         // 押したあとに検索し直す。赤字が残ったままだと外れたのか分からないので、本当に外れたかを画面で見せる（2026-12-09 福井さん「赤字が消えない」）
         await cmHits(box, word, shown);
@@ -1355,7 +1363,8 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
         const sel = slot.querySelector("[data-cmto]").value; if (!sel) { alert("担当にする人を選んでください"); return; }
         const go = e.currentTarget; go.disabled = true; go.textContent = "変えています…";
         try {
-          const r = await api("/api/mccall/moves/direct", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ leadId: +id, to: sel }) });
+          const f = it[+id], lid = f.id || (await jpost("/api/mccall/find/open", f.ref)).id;   // まだリードになっていない会社は、先にリードにする
+          const r = await jpost("/api/mccall/moves/direct", { leadId: lid, to: sel });
           slot.innerHTML = ` <small style="color:#0d5b47;font-weight:700">${r.same ? "もともとこの人の担当です" : `${esc(r.to)}さんの担当にしました`}</small>`;
           cmHits(box, word, shown);   // 担当の表示を新しくする
         } catch (er) { alert(`変えられませんでした：${er.message}`); go.disabled = false; go.textContent = "決める"; }

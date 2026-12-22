@@ -13992,6 +13992,44 @@ export const BALES_HID = `(${BALES_MCU} OR ng IS TRUE OR ${BALES_OUT})`;
 const stgVis = (stg) => (stg === "archive" ? `(${BALES_HID} OR ${BALES_STG.archive.replace(/data->>/g, "r.data->>")})` : `NOT ${BALES_HID}${Object.hasOwn(BALES_STG, stg) ? ` AND ${BALES_STG[stg].replace(/data->>/g, "r.data->>")}` : ""}`);
 export const BALES_SRC_COLS = [0, 1, 2, 3, 4].map((i) => `data->>'leadSources.${i}.name'`).join(",");
 export function balesCr(v) { const t = String(v || ""); for (const [k, re] of BALES_CR) if (new RegExp(re).test(t)) return k; return "-"; }
+// 架電画面の「探してかける」から、リスト管理の行も探す（2026-12-22 福井さん「リスト管理からアクセスできる企業と MOCHICALL 検索からアクセスできる企業を完全一致するように」）。
+//   前は MOCHICALL のリード（mc_call_leads）しか探さなかったので、まだだれの今日の分にも入っていない会社が出てこなかった。
+//   見るのは、リスト管理で開ける行と同じ：どのリストでも、いまの取り込みの行で、まとめた重複（dup_of）でないもの。
+//   MOCHICAユーザー・アプローチ禁止・対象外（アーカイブの中のカード）も、リスト管理では開けるので外さない。
+//   co＝会社名・担当者名の形（空白なし・LIKE の形）、tel＝電話の数字（先頭の 0 なし）、mail＝メールの一部。
+//   会社名・担当者・電話は集計用の細い写しにあるので写しで探す（元の表は1行が大きく、端から読むと何秒もかかる）。メールは写しに無いので元の表で探す。
+//   返すのは、名前の短い順（打った名前に近い順）に cap 件まで。capped＝それより多い
+export async function mcBalesFindRows({ co = [], tel = "", mail = "", cap = 2000 } = {}) {
+  if (!pool || (!co.length && !tel && !mail)) return { rows: [], capped: false };
+  await ensureMcBales(); await mcBalesFactsCheck();
+  const T = mail ? "mochica_bales_rows" : balesT();
+  const flat = (x) => `translate(COALESCE(${x},''), ' \u3000', '')`, p = [], w = [];
+  if (co.length) { p.push(co); for (const k of ["companyName", "company_name", "targetName"]) w.push(`${flat(`r.data->>'${k}'`)} ILIKE ANY($${p.length}::text[])`); }
+  if (tel) { p.push(`%${tel}%`); w.push(`translate(concat_ws('/', r.data->>'companyTel1', r.data->>'company_tel1', r.data->>'personalTel'), '-‐ー－() （）.\u3000', '') LIKE $${p.length}`); }
+  if (mail) { p.push(`%${mail}%`); w.push(`concat_ws(' ', r.data->>'email', r.data->>'担当者情報：メール') ILIKE $${p.length}`); }
+  p.push(cap + 1);
+  const rows = (await pool.query(`SELECT r.list_key AS l, r.row_key AS k, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'company_name', '') AS company,
+      COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS phone
+    FROM ${T} r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+    WHERE r.dup_of IS NULL AND (${w.join(" OR ")})
+    ORDER BY length(COALESCE(r.data->>'companyName','')), l.run_at DESC, r.row_key LIMIT $${p.length}`, p)).rows;
+  return { rows: rows.slice(0, cap), capped: rows.length > cap };
+}
+//   上で見つけた行のうち、画面に出す分だけの中身（キーは 'リスト鍵|行の鍵'）。いまの取り込みに無い行・まとめた重複は返さない
+export async function mcBalesFindDetail(refs = []) {
+  if (!pool || !refs.length) return new Map();
+  const r = await pool.query(`SELECT r.list_key, r.row_key, r.data, r.hot, r.ng, r.assign_name, r.assign_email, h.email AS ho_email, r.sf->'lead'->>'id' AS lid, l.name AS list, (${BALES_MCU.replace(/\bsf->/g, "r.sf->")}) AS mcu
+    FROM unnest($1::text[], $2::text[]) AS u(l, k) JOIN mochica_bales_rows r ON r.list_key = u.l AND r.row_key = u.k
+    JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at
+    LEFT JOIN mochica_bales_handoff h ON h.list_key = r.list_key AND h.row_key = r.row_key
+    WHERE r.dup_of IS NULL`, [refs.map((x) => x.l), refs.map((x) => x.k)]);
+  return new Map(r.rows.map((x) => [`${x.list_key}|${x.row_key}`, x]));
+}
+//   管理者が企業リスト（シート）の禁止を確かめて OK にした行の印。毎朝の付け直し（mcBalesNgSet）でも、この印のある行には禁止を付けない
+export async function mcBalesNgOk(listKey, rowKey, by = "") {
+  if (!pool) return 0;
+  return (await pool.query(`UPDATE mochica_bales_rows SET ng = NULL, data = data || jsonb_build_object('banOk', jsonb_build_object('by', $3::text, 'at', now(), 'sheet', true)) WHERE list_key=$1 AND row_key=$2`, [listKey, rowKey, String(by)])).rowCount;
+}
 export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "" } = {}) {
   if (!pool) return { total: 0, rows: [] }; await ensureMcBales(); await mcBalesFactsCheck();
   // 絞り込み・件数・並べ替えは集計用の細い写しで行い、表に出す中身（1ページ分）だけ元の表から読む（2026-12-01 福井さん「根本から軽く」）。

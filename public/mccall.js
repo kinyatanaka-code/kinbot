@@ -404,41 +404,56 @@
   // ---- 会社を探してかける（2026-11-24 福井さん「検索して架電できるように」） ----
   //   かける順番を待たずに、会社名・電話・担当者で探した会社を開く。いまの会社は、発信していなければ先頭に戻す（記録し終えたら戻ってくる）。
   //   発信したのに記録していない会社からは移らない（記録が抜けるのを防ぐ）
-  //   探す先は、その商材のリードすべて（かけ終わった会社も。2026-11-27 福井さん「自分のリスト内ではなく保有総数のリードから」）。
+  //   探す先は、その商材のリードすべて（かけ終わった会社も。2026-11-27 福井さん「自分のリスト内ではなく保有総数のリードから」）と、
+  //   リスト管理の行すべて（2026-12-22 福井さん「リスト管理と完全一致」）。まだリードになっていない会社は id が無く、開くときにサーバーがリードにする（server/mcfind.js）
   //   ほかの人のリードは電話を伏せて持ち主と「移行申請」だけ出し、自分のリードには「渡す」を出す（中身は server/mctransfer.js）
   function findBox() {
-    const q = $("mccFindQ"), list = $("mccFindList"); let tmr = 0, seq = 0, last = [], lastTotal = 0;
+    const q = $("mccFindQ"), list = $("mccFindList"); let tmr = 0, seq = 0, last = [], lastTotal = 0, next = null, capped = false;
     const hide = () => { list.hidden = true; list.innerHTML = ""; };
     const note = (t) => `<div class="mcc-note" style="margin:0;padding:8px 10px">${t}</div>`;
     const OWN = { mine: "あなたのリード", none: "持ち主なし" };
-    async function search() {
-      const v = q.value.normalize("NFKC").trim(); const my = ++seq;
-      if (v.length < 2) { hide(); return; }
-      list.hidden = false; list.innerHTML = note("探しています…");
+    // まだリードになっていない会社には、画面の中だけの番号（マイナス）を付けておく
+    let tmpId = 0;
+    const take = (j) => { lastTotal = j.total || 0; next = j.next ?? null; capped = !!j.capped; return (j.items || []).map((r) => (r.id ? r : { ...r, id: --tmpId })); };
+    // その番号の会社を、本物のリードにしてから返す（もうリードならそのまま）
+    async function real(id) {
+      if (id > 0) return last.find((x) => x.id === id) || { id, open: true };
+      const r = last.find((x) => x.id === id); if (!r) throw new Error("もう一度探してください");
+      return (await post("/api/mccall/find/open", r.ref)).item;
+    }
+    async function search(more) {
+      // 打ったままの文字を送る（全角・半角の両方の形で探すのはサーバー。ここでそろえると、全角でしまってある会社名に当たらない）
+      const v = q.value.trim(); const my = ++seq; more = more === true && next != null;
+      if (v.normalize("NFKC").trim().length < 2) { hide(); return; }
+      if (!more) { list.hidden = false; list.innerHTML = note("探しています…"); }
       // いま選んでいる商材のリードだけ探す（MOCHICA でかけているときにキャリミキの会社が出ないように。2026-11-25）
       const prod = S.listId === -1 || isCm(S.lists.find((l) => l.id === S.listId)) ? "careermixer" : "mochica";
-      let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, prod })}`); }
+      let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, prod, ...(more ? { offset: next } : {}) })}`); }
       catch (e) { if (my === seq) list.innerHTML = note(`探せませんでした：${esc(e.message)}`); return; }
       if (my !== seq) return;
-      last = (j.items || []).slice(0, 20); lastTotal = j.total || 0; draw();
+      const top = more ? list.scrollTop : 0;
+      if (more) { const got = new Set(last.map((x) => x.id)); last = last.concat(take(j).filter((x) => !got.has(x.id))); } else last = take(j);
+      draw(); list.scrollTop = top;
     }
     function draw() {
       list.hidden = false;
       if (!last.length) { list.innerHTML = note(`「${esc(q.value.trim())}」に合う会社がありません。`); return; }
       list.innerHTML = last.map((r) => {
-        const sub = r.open ? [r.person, r.phone, r.list] : [r.list];
-        const st = `${r.attempts ? `${esc(fuFreq(r.attempts, r.lastAt))}${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
+        const ban = r.id < 0 && (r.bans || []).length ? r.bans : null;   // リードになる前の会社の禁止（リードになった会社は、開いた画面で今までどおり止まる）
+        const sub = [r.alias ? `「${r.alias}」をまとめたリード` : "", ...(r.open ? [r.person, r.phone, r.list] : [r.list])];
+        const st = r.id < 0 ? `${r.outcome ? `前回 ${esc(r.outcome)}` : "まだかけていない"}${r.user ? "・MOCHICA ユーザー" : ""}` : `${r.attempts ? `${esc(fuFreq(r.attempts, r.lastAt))}${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
         const own = r.owner === "other" ? `<span class="mcc-own other">${esc(r.ownerName || "ほかの人")}さんのリード</span>` : r.owner === "mine" ? `<span class="mcc-own mine">${OWN.mine}</span>` : "";
-        const act = r.open
+        const act = ban ? "" : r.open
           ? (r.owner === "mine" ? `<button type="button" class="mcc-find-act give" data-give="${r.id}" title="このリードをほかの人に渡す（受け取る人が許可したら移ります）">${ICO.move}渡す</button>` : "")
           : r.waitId ? `<button type="button" class="mcc-find-act wait" data-cancel="${r.waitId}" title="申請を取り消す">申請中・取り消す</button>`
             : `<button type="button" class="mcc-find-act ask" data-ask="${r.id}" title="${r.owner === "other" ? "持ち主に移行を申請します。許可されたら、あなたのリードになります" : "あなたのリストにない会社です。管理者に移行を申請します"}">${ICO.move}移行申請</button>`;
         return `<div class="mcc-find-item${r.open ? "" : " locked"}">
           <button type="button" class="mcc-find-row" role="option" ${r.open ? `data-fid="${r.id}"` : `data-lock="${r.id}" aria-disabled="true"`}>
-            <b>${esc(r.company || "（会社名なし）")}</b><small>${esc(sub.filter(Boolean).join("・"))}</small><small>${own}${st}</small></button>${act}</div>`;
-      }).join("") + (lastTotal > last.length ? note(`ほかに ${lastTotal - last.length}件あります。言葉を足して絞ってください。`) : "");
+            <b>${esc(r.company || "（会社名なし）")}</b><small>${esc(sub.filter(Boolean).join("・"))}</small><small>${own}${st}</small>${ban ? `<small style="color:#C43D3D;font-weight:700">アプローチ禁止：${esc(ban.map((h) => `${h.reason || "理由なし"}（${h.source}）`).join("／"))}</small>` : ""}</button>${act}</div>`;
+      }).join("") + (next != null ? `<div style="padding:8px 10px"><button type="button" class="mcc-btn" data-more>さらに表示（全部で ${lastTotal}件${capped ? "以上" : ""}）</button></div>` : "");
+      list.querySelector("[data-more]")?.addEventListener("click", (e) => { e.stopPropagation(); e.currentTarget.disabled = true; e.currentTarget.textContent = "読んでいます…"; search(true); });
       list.querySelectorAll("[data-fid]").forEach((b) => b.addEventListener("click", () => pick(+b.dataset.fid)));
-      list.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => toast("ほかの人のリード（またはあなたのリストにない会社）です。かけるには「移行申請」をして、許可をもらってください")));
+      list.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => toast(((last.find((x) => x.id === +b.dataset.lock) || {}).bans || []).length ? "アプローチ禁止の会社なので開けません。かけてよいと確かめられたら、管理者がリスト管理の検索で「アプ禁ではない（外す）」を押すとかけられます" : "ほかの人のリード（またはあなたのリストにない会社）です。かけるには「移行申請」をして、許可をもらってください")));
       list.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); form(+b.dataset.ask, "ask"); }));
       list.querySelectorAll("[data-give]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); form(+b.dataset.give, "give"); }));
       list.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async (e) => {
@@ -464,7 +479,7 @@
         if (kind === "give" && !to) { toast("渡す相手を選んでください"); return; }
         $("mccMvGo").disabled = true;
         try {
-          const j = await post("/api/mccall/moves", { leadId: id, kind, to, note: $("mccMvNote").value });
+          const j = await post("/api/mccall/moves", { leadId: (await real(id)).id, kind, to, note: $("mccMvNote").value });
           toast(j.already ? "同じ申請をもう出しています。返事を待ってください" : kind === "ask" ? `申請しました（${j.approver}さんに届きました）。決まったら Chat で知らせます` : "渡す申請をしました。受け取る人が許可したら移ります");
           hide(); q.value = ""; loadMoves();
         } catch (er) { $("mccMvGo").disabled = false; toast(er.message); }
@@ -473,6 +488,13 @@
     async function pick(id) {
       if (S.d && S.d.lead.id === id) { hide(); q.value = ""; return; }
       if (S.d && S.f && S.f.dialed) { toast(`いまの会社（${S.d.lead.company || ""}）に発信しています。結果を記録してから開いてください`); return; }
+      if (id < 0) {   // まだリードになっていない会社：リードにしてから開く
+        list.innerHTML = note("かけるリストに入れて開いています…");
+        let it; try { it = await real(id); } catch (e) { toast(e.message); draw(); return; }
+        if (!it.open) { toast(`${it.ownerName ? `${it.ownerName}さん` : "ほかの人"}のリードでした。かけるには「移行申請」をしてください`); search(); return; }
+        id = it.id;
+        if (S.d && S.d.lead.id === id) { hide(); q.value = ""; return; }
+      }
       hide(); q.value = ""; q.blur();
       const cur = S.d;
       if (cur) { release(); S.queue = S.queue.filter((x) => x.id !== cur.lead.id); S.queue.unshift({ id: cur.lead.id, company: cur.lead.company }); }
