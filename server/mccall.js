@@ -107,6 +107,7 @@ import { ensureMcHearReply, registerMcHearReply } from "./mchearreply.js";   // 
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
+import { readMemoHearing, applyMemoHearing, handKeys, logMemoFacts, backfillMemoFacts, undoMemoFactsRun, startMemoFactsBackfill } from "./mcmemofacts.js";   // 架電メモから会社の情報を最新に（2026-12-22 福井さん）
 import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請を、チームの社員に出して承認してもらう（2026-12-07 福井さん）
 import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";
 import { registerMcApoRemind } from "./mcaporemind.js";   // 前日リマインド（2026-12-15 福井さん）   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
@@ -251,6 +252,8 @@ const gmailSend = async (owner, o = {}) => {
 };
 const gmailCreateDraft = async (owner, o) => gmailCreateDraftRaw(owner, await withInternCc(owner, o));
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
+// 画面が送る「この通話で手で入れた・直した欄」（架電メモで上書きしない欄。server/mcmemofacts.js）
+const handSet = (b) => new Set((Array.isArray(b && b.hearHand) ? b.hearHand : []).slice(0, 60).map((k) => String(k).slice(0, 30)));
 // リストの名前を、前の名前と一字一句同じときだけ付け替える（2026-12-11「今日かけるリスト（リスト管理）」→「かけるリスト」）。
 //   管理者が画面で付けた別の名前は変えない。id・印（today_src）は触らないので、記録・集計はそのままつながる。戻すときは from と to を入れ替えて呼ぶ。
 //   query(sql, params) を受け取る（試験で偽の DB を渡せるように）。付け替えたら true
@@ -2063,6 +2066,8 @@ export function registerMcCall(app, deps) {
   };
   // ---- 見張り（2026-11-27 福井さん「止まる前に知らせる」）。中身は server/mcwatch.js ----
   startMcWatch({ P, nameMap, SF_FAIL, gapSql, runReport, isMcIntern, sfActor });
+  // 過去の架電メモから会社の情報をまとめて更新（2026-12-22 福井さん「更新は17:00以降」）。17:00 を過ぎたら1回だけ回して止まる。DB だけでお金はかからない
+  startMemoFactsBackfill(P, { pains: PAINS, choices: NEED_CHOICES, before: ensure });
   // ---- アポ確率（2026-11-27 オーナー）。毎晩3時台に学び直す。SF は見張りの送り先（管理者）の SF で集計だけ読む。中身は server/mcapojob.js ----
   startApo(P, { sfOwner: async () => { const to = await watchRecipients().catch(() => []); return to[0] ? await sfActor({ user: to[0] }) : ""; } });
   registerMcApo(app, { adminOnly, guard });
@@ -4709,6 +4714,40 @@ export function registerMcCall(app, deps) {
     if (h) { h.at = new Date().toISOString(); h.by = me(req); }
     await P().query(`UPDATE mc_call_leads SET hearing=$2 WHERE id=$1`, [id, h]); res.json({ ok: true, hearing: h });
   }));
+  // 架電メモから変わる会社の情報の下書き（2026-12-22 福井さん）。書くのは記録したときだけで、ここでは読んで比べるだけ（AI もお金も使わない）。
+  //   画面のメモの下に「記録すると更新：検討時期 4月→6月」と出して、記録する前に確かめられるようにする
+  app.post("/api/mccall/leads/:id/memo-facts/preview", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10); const b = req.body || {};
+    const lead = (await P().query(`SELECT list_id, hearing FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+    if (!lead) return res.status(404).json({ error: "このリードは見つかりません" });
+    if (!(await inboundAllows(me(req), id, b.inbound).catch(() => false)) && !(await leadOk(req, lead.list_id, id)) && !(await callbackAllows(req, id))) return res.status(403).json({ error: "このリストはあなたの担当ではありません" });
+    // いま保存されている値と比べる（ヒアリング欄は欄を離れるたびに保存されるので、手で直した値もここに入っている）
+    const r = applyMemoHearing(lead.hearing, readMemoHearing(clip(b.memo, 2000), { at: new Date(), pains: PAINS, choices: NEED_CHOICES }),
+      { keep: handSet(b), choices: NEED_CHOICES });
+    res.json({ ok: true, changes: r.changes });
+  }));
+  // 過去の架電メモからのまとめての更新（管理者）。status＝回した結果／backfill＝下見（dry=1・既定）か実行（17:00 以降だけ）／undo＝その回を戻す
+  app.get("/api/mccall/memo-facts/status", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが見られます" });
+    const s = (await getSettings()).memoFactsBackfill || null;
+    const runs = await P().query(`SELECT run, count(*)::int AS n, count(DISTINCT lead_id)::int AS leads, count(*) FILTER (WHERE undone)::int AS undone, min(at) AS first_at, max(at) AS last_at
+      FROM mc_memo_facts_log GROUP BY run ORDER BY max(at) DESC LIMIT 20`).then((r) => r.rows).catch(() => []);
+    res.json({ ok: true, backfill: s, runs, after: "2026-12-22T17:00:00+09:00" });
+  }));
+  app.post("/api/mccall/memo-facts/backfill", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが回せます" });
+    const dry = String(req.query.dry ?? (req.body || {}).dry ?? "1") !== "0";
+    if (!dry && Date.now() < Date.parse("2026-12-22T17:00:00+09:00")) return res.status(400).json({ error: "まとめての更新は 17:00 以降に回します（福井さんの決定）。いまは dry=1 で下見だけできます" });
+    const run = dry ? "dry" : `backfill-${new Date().toISOString().slice(0, 16)}-${me(req).split("@")[0]}`;
+    const r = await backfillMemoFacts(P, { dry, run, pains: PAINS, choices: NEED_CHOICES, maxLeads: Math.max(0, parseInt(req.query.max, 10) || 0) });
+    if (!dry) await saveSettings({ memoFactsBackfill: { ...r, done: true, sample: r.sample.slice(0, 10) } });
+    res.json({ ok: true, ...r });
+  }));
+  app.post("/api/mccall/memo-facts/undo", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが戻せます" });
+    const run = clip((req.body || {}).run, 80); if (!run) return res.status(400).json({ error: "戻す回（run）を指定してください" });
+    res.json({ ok: true, run, ...(await undoMemoFactsRun(P, run)) });
+  }));
   // SF に入る項目の下書き（記録する前に画面に出す）。記録の本文と同じもの（ヒアリング・受付・断り理由・メモ）を送ってもらい、
   //   SF の今の値と比べて「新規・更新・追記・同じ」を返す。書くのは記録したとき（/log → sfWrite）だけで、ここでは書かない
   app.post("/api/mccall/leads/:id/sf-fill/preview", guard(async (req, res) => {
@@ -5183,8 +5222,15 @@ export function registerMcCall(app, deps) {
     // 電話でヒアリングできず、メールで聞くことにしたアポ（2026-12-15 福井さん）。必須の7項目は問わず、予定に「メールで確認中」と出す印（byMail）を付ける。
     //   返信を読んだら mchearreply.js が答えを入れて、印を外す
     const byMail = outcome === "apo" && reach === "person" && b.hearByMail === true;
-    const hearing = hNew || byMail ? { ...mergeHearing(lead.hearing, hNew), at: now.toISOString(), by: u, ...(byMail ? { byMail: true } : {}) } : null;
+    let hearing = hNew || byMail ? { ...mergeHearing(lead.hearing, hNew), at: now.toISOString(), by: u, ...(byMail ? { byMail: true } : {}) } : null;
     if (hearing && !byMail && outcome === "apo") delete hearing.byMail;   // 前のアポの印を、電話で聞けた次のアポに持ち越さない
+    // 架電メモから会社の情報（検討時期・採用目標人数・採用ニーズ など）を最新にする（2026-12-22 福井さん。server/mcmemofacts.js）。
+    //   受付・不在の記録でもメモに書いた値は会社の情報に入れる（記録の hearing には付けない＝SF に二重に書かない今までの決まりのまま）。
+    //   この通話で手で直した欄はメモより先
+    const memoFx = applyMemoHearing(hearing || lead.hearing, readMemoHearing(clip(b.memo, 2000), { at: now, pains: PAINS, choices: NEED_CHOICES }),
+      { at: now, by: u, keep: new Set([...handKeys(lead.hearing, hNew), ...handSet(b)]), choices: NEED_CHOICES });
+    if (memoFx.changes.length && hearing) hearing = memoFx.hearing;
+    const leadHearing = memoFx.changes.length ? memoFx.hearing : hearing;
     // 担当者と話せたのに時刻を選んでいないときは、既定の日時を入れる（アポ施策③。すぐ「かける」に戻さない・宙に浮かせない）。
     //   また話す・資料を送る＝2営業日後の話せた時間帯／「時期が合わない」「今は必要ない」＝検討時期の前月か90日後に休ませて再開
     const pause = outcome === "reject" && PAUSE_REASONS.includes(reason);
@@ -5201,7 +5247,7 @@ export function registerMcCall(app, deps) {
     //   「時期が合わない」「今は必要ない」の断りは終わりにせず、休ませて再開する（アポ施策③）
     //   受付ブロックは上で30日後が入るので、終わりになるのは「掛け直さない」を選んだときだけ
     const done = (FINAL.has(outcome) && !(pause && nextAt)) || ((outcome === "doc_send" || outcome === "inquiry" || outcome === "blocked") && !nextAt);
-    const prev = { next_at: lead.next_at, next_why: lead.next_why, last_at: lead.last_at, last_outcome: lead.last_outcome, attempts: lead.attempts, done: lead.done, gate: lead.gate, hearing: lead.hearing, miss_streak: lead.miss_streak || 0, parked_at: lead.parked_at || null };
+    const prev = { next_at: lead.next_at, next_why: lead.next_why, last_at: lead.last_at, last_outcome: lead.last_outcome, attempts: lead.attempts, done: lead.done, gate: lead.gate, hearing: lead.hearing, miss_streak: lead.miss_streak || 0, parked_at: lead.parked_at || null, ...(memoFx.changes.length ? { memoHear: true } : {}) };
     // アポは必須のヒアリング（担当者の基本3・必須7）がそろうまで記録しない（2026-11-23 福井さん）。
     //   画面でも記録のボタンを止めているが、古い画面や直接の呼び出しでも抜けないよう、ここで必ず確かめる
     if (outcome === "apo") {
@@ -5246,7 +5292,10 @@ export function registerMcCall(app, deps) {
     const pick = {}; for (const [k, v] of Object.entries((b.sfPick && typeof b.sfPick === "object") ? b.sfPick : {})) if (FILL_APIS.includes(k)) pick[k] = !!v;
     if (Object.keys(pick).length) await P().query(`UPDATE mc_call_logs SET sf_pick=$2 WHERE id=$1`, [log.id, pick]);
     await P().query(`UPDATE mc_call_leads SET last_at=now(), last_outcome=$2, attempts=attempts+1, next_at=$3, next_why=$4, done=$5, gate=COALESCE($6, gate), hearing=COALESCE($7, hearing), miss_streak=$8, parked_at=$9, locked_by=NULL WHERE id=$1`,
-      [id, outcome, nextAt, why, done, gate, hearing, streak, parkedAt]);
+      [id, outcome, nextAt, why, done, gate, leadHearing, streak, parkedAt]);
+    // メモから変えた値は、前の値と一緒に控える（あとで確かめる・戻すため）。失敗しても記録は止めない
+    if (memoFx.changes.length) logMemoFacts(P, memoFx.changes.map((c) => ({ leadId: id, logId: log.id, run: "call", k: c.k, from: c.from, to: c.to, why: c.why })))
+      .catch((e) => console.warn("[memo-facts] 控えを残せませんでした", e.message));
     // アポなら、担当 FS・予定・知らせまで済ませてから返す（kincall と同じく、画面にその結果を出す）。失敗しても記録は残す
     let apo = null;
     if (outcome === "apo") { try { apo = await afterApo(req, log.id); } catch (e) { console.error("[mccall] アポのあとの流れ", log.id, e.message); apo = { warn: [`担当 FS・予定・知らせの途中で止まりました（${String(e.message).slice(0, 120)}）。管理者に伝えてください`] }; } }
@@ -5289,8 +5338,11 @@ export function registerMcCall(app, deps) {
     if (!mine && !isAdmin(req)) return res.status(403).json({ error: "記録してから15分を過ぎたので取り消せません。管理者に頼んでください" });
     const p = g.prev || {};
     await P().query(`UPDATE mc_call_logs SET undone=true WHERE id=$1`, [g.id]);
-    await P().query(`UPDATE mc_call_leads SET next_at=$2, next_why=$3, last_at=$4, last_outcome=$5, attempts=GREATEST(COALESCE($6,0),0), done=COALESCE($7,false), gate=$8, miss_streak=COALESCE($9,0), parked_at=$10${g.hearing ? ", hearing=$11" : ""} WHERE id=$1`,
-      [g.lead_id, p.next_at || null, p.next_why || null, p.last_at || null, p.last_outcome || null, p.attempts, p.done, p.gate || null, p.miss_streak, p.parked_at || null, ...(g.hearing ? [p.hearing || null] : [])]);
+    // 架電メモから会社の情報を変えた記録（prev.memoHear）は、受付・不在でも会社の情報を元に戻す
+    const backHear = g.hearing || p.memoHear;
+    await P().query(`UPDATE mc_call_leads SET next_at=$2, next_why=$3, last_at=$4, last_outcome=$5, attempts=GREATEST(COALESCE($6,0),0), done=COALESCE($7,false), gate=$8, miss_streak=COALESCE($9,0), parked_at=$10${backHear ? ", hearing=$11" : ""} WHERE id=$1`,
+      [g.lead_id, p.next_at || null, p.next_why || null, p.last_at || null, p.last_outcome || null, p.attempts, p.done, p.gate || null, p.miss_streak, p.parked_at || null, ...(backHear ? [p.hearing || null] : [])]);
+    if (p.memoHear) await P().query(`UPDATE mc_memo_facts_log SET undone=true WHERE log_id=$1`, [g.id]).catch(() => {});
     let sf = "";
     if (g.sf_task_id) { try { await deleteTask(await sfActor(req), g.sf_task_id); sf = "SF の活動も消しました"; } catch (e) { sf = `SF の活動は消せませんでした（${String(e.message).slice(0, 80)}）`; } }
     for (const t of [await undoFills(req, g), await undoStage(req, g)]) if (t) sf += `${sf ? "。" : ""}${t}`;

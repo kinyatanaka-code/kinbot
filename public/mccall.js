@@ -809,7 +809,7 @@
         h ? `<div><small>${esc(h.src)}${h.at ? ` ${esc(day(h.at))}` : ""}${h.who ? ` ${esc(h.who)}` : ""}${h.st === "なし" ? "（無いと言われた）" : ""}</small>「${esc(h.why)}」</div>` : ""].join("");
       return `<div class="mcc-gl-row ${st}"><b>${lbl}</b><div>${body || `<span class="mcc-gl-yet" title="まだ聞けていません。${ask}">未確認｜${ask}</span>`}</div></div>`; };
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
-    return `<div class="mcc-glance"><h3>最新のヒアリング情報</h3>
+    return `<div class="mcc-glance"><h3>最新のヒアリング情報<button class="mcc-btn mcc-edit" id="mccHearEdit" title="検討時期・採用目標人数・採用ニーズなどを、いま聞いた値に直す（かける前でも直せます）">${ICO.edit}直す</button></h3>
       ${row("採用ニーズ", g.need, "困りごと・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
       ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats, up.sfv, (d.lead.hearing || {}).ats)}</div>`;
   }
@@ -1008,6 +1008,7 @@
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
+    { const he = $("mccHearEdit"); if (he) he.addEventListener("click", hearEditDialog); }
     $("mccLeft").querySelectorAll("[data-rel]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (S.findGo) S.findGo(b.dataset.relName, +b.dataset.rel); }));
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
@@ -1389,6 +1390,49 @@
     bindDel();
   }
 
+  // 採用の情報を直す（2026-12-22 福井さん「架電時に採用目標人数や検討時期などを編集して新しく更新できるように」）。
+  //   右のヒアリング欄は担当者につながってからしか出ないので、受付で聞いたときや、かける前に気づいたときもここで直せるようにする。
+  //   保存先は右のヒアリング欄と同じ（mc_call_leads.hearing）。直した欄は「この通話で手で直した欄」になり、架電メモの値で上書きされない
+  function hearEditDialog() {
+    if (!S.d || !S.f) return; const L = S.d.lead; const H = { ...(L.hearing || {}), ...(S.f.hearing || {}) };
+    const MONTHS = [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"];
+    const C = needOpts(); const np = needParse(H.need);
+    const mSel = (id, k) => `<select id="${id}" class="mcc-sel"><option value="">${H[k] ? `今のまま（${esc(H[k])}）` : "選ぶ"}</option>${MONTHS.map((m) => `<option${m === H[k] ? " selected" : ""}>${m}</option>`).join("")}</select>`;
+    const num = (id, k) => `<input id="${id}" type="number" min="0" max="99999" inputmode="numeric" value="${H[k] != null && H[k] !== "" ? esc(H[k]) : ""}" placeholder="人数" />`;
+    const chips = (part) => `<div class="mcc-chips" data-hepart="${part}">${(C[part] || []).map((x) => `<button type="button" class="mcc-chip" data-v="${esc(x)}" aria-pressed="${np[part].includes(x)}">${esc(x)}</button>`).join("")}</div>`;
+    const w = dialog(`採用の情報を直す：${L.company || ""}`, "いま聞いた値に直します。空にした欄は今の値のままです。保存すると左の「最新のヒアリング情報」とヒアリング欄にすぐ出ます（SF へは記録したときに書きます）。", "保存する", async (w) => {
+      const v = (id) => w.querySelector(id).value.trim();
+      const want = { when: v("#mccHeWhen"), start28: v("#mccHeS28"), target: v("#mccHeTarget"), hired: v("#mccHeHired"), contact: v("#mccHeContact") };
+      const pick = (part) => [...w.querySelectorAll(`[data-hepart="${part}"] [aria-pressed="true"]`)].map((b) => b.dataset.v);
+      const pains = pick("pains"), who = pick("who");
+      if (pains.length || who.length) want.need = needText({ pains, who, other: pains.includes("その他") ? np.other : "" });
+      const changed = Object.fromEntries(Object.entries(want).filter(([k, x]) => x !== "" && String(x) !== String(H[k] ?? "")));
+      if (!Object.keys(changed).length) { toast("変わったところはありません"); return; }
+      const j = await post(`/api/mccall/leads/${L.id}/hearing`, { ...changed, callbackId: S.f.callbackId, inbound: isInbound(L.id) ? S.inbound.id : null });
+      if (!S.d || S.d.lead.id !== L.id) return;
+      L.hearing = j.hearing; S.cache.delete(L.id);
+      // この通話で手で直した欄として覚える（右のヒアリング欄にも同じ値を出し、記録のときにメモで上書きしない）
+      for (const [k, x] of Object.entries(changed)) { S.f.hearing[k] = x; (S.f.hand ||= new Set()).add(k); }
+      if (changed.need) { S.f.editedNeed.add("pains"); S.f.editedNeed.add("who"); }
+      toast("採用の情報を直しました");
+      try { const d = await api(`/api/mccall/leads/${L.id}`); if (S.d && S.d.lead.id === L.id) { S.d.glance = d.glance; S.d.lead.hearing = d.lead.hearing; } } catch { /* 左の欄は次に開いたときに新しくなる */ }
+      drawLeft(); drawWork(); hRefresh(); queueMemoFx(0);
+    }, `<div class="mcc-hedit">
+      <label class="mcc-field">検討時期${mSel("mccHeWhen", "when")}</label>
+      <label class="mcc-field">28卒の選考開始${mSel("mccHeS28", "start28")}</label>
+      <label class="mcc-field">採用目標人数（27卒）${num("mccHeTarget", "target")}</label>
+      <label class="mcc-field">内定承諾人数${num("mccHeHired", "hired")}</label>
+      <label class="mcc-field">接触人数${num("mccHeContact", "contact")}</label>
+      <div class="mcc-field mcc-hedit-wide">採用の困りごと${chips("pains")}</div>
+      <div class="mcc-field mcc-hedit-wide">ほしい人${chips("who")}</div></div>`);
+    w.querySelectorAll("[data-hepart] .mcc-chip").forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      // 「特に困っていない」はほかの困りごとと一緒に選べない（ヒアリング欄と同じ）
+      if (on && b.closest("[data-hepart='pains']")) b.parentElement.querySelectorAll(".mcc-chip").forEach((o) => { if ((b.dataset.v === "特に困っていない") !== (o.dataset.v === "特に困っていない")) o.setAttribute("aria-pressed", "false"); });
+      b.setAttribute("aria-pressed", String(on));
+    }));
+  }
+
   // 中央：発信 → 到達の段階 → 中身。選ぶたびに同じ場所で入れ替わる（一度に聞くのは1つ）
   function choicesFor() {
     const f = S.f, R = S.meta.reach;
@@ -1739,7 +1783,7 @@
       ${items.map((it) => `<div class="mcc-ask-q"><span>${esc(it.q || it.label)}</span><div class="mcc-chips">${ctl(it)}</div></div>`).join("")}</div>`;
     const id = a.id;
     const send = async (k, v) => {
-      try { const j = await post(`/api/mccall/leads/${id}/fill`, { k, v, via: "call" }); if (S.d && S.d.lead.id === id && j.hearing) { S.d.lead.hearing = j.hearing; S.cache.delete(id); } a.done[k] = true; drawAsk(); }
+      try { const j = await post(`/api/mccall/leads/${id}/fill`, { k, v, via: "call" }); if (S.d && S.d.lead.id === id && j.hearing) { S.d.lead.hearing = j.hearing; S.cache.delete(id); if (S.f) (S.f.hand ||= new Set()).add(k); } a.done[k] = true; drawAsk(); }
       catch (e) { toast(`入れられませんでした：${e.message}`); }
     };
     box.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => send(b.dataset.ask, JSON.parse(b.dataset.v))));
@@ -1755,8 +1799,10 @@
     if (!S.d || !S.f) { box.innerHTML = ""; box._f = null; return; }
     if (box._f === S.f && box.querySelector("#mccMemo")) return;
     box._f = S.f;
-    box.innerHTML = `<label class="mcc-field mcc-memo" title="Ctrl+Enter で記録">架電メモ<textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>`;
+    box.innerHTML = `<label class="mcc-field mcc-memo" title="Ctrl+Enter で記録">架電メモ<textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：6月から検討・27卒は5名採用予定・担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>
+      <div class="mcc-memofx" id="mccMemoFx" hidden aria-live="polite"></div>`;
     const m = box.querySelector("#mccMemo");
+    if (S.f.memo) queueMemoFx(0);
     m.addEventListener("input", () => {
       S.f.memo = m.value;
       // 書きかけは会社ごとに残す（記録する前に別の会社へ移っても、戻ったら続きから書ける）
@@ -1766,8 +1812,25 @@
         S.f.memoHearing = values;
         if (phase() === "person") { drawWork(); hRefresh(); }
       }
-      queueFill();
+      queueFill(); queueMemoFx();
     });
+  }
+  // 架電メモから会社の情報が変わるところの下書き（2026-12-22 福井さん）。書くのは記録したときで、ここは何が変わるかを見せるだけ。
+  //   読み方はサーバー（server/mcmemofacts.js）の1か所。打つのが止まってから0.7秒後に1回だけ聞く（打つたびには呼ばない）
+  let memoFxTimer = 0;
+  function queueMemoFx(ms = 700) { clearTimeout(memoFxTimer); memoFxTimer = setTimeout(loadMemoFx, ms); }
+  async function loadMemoFx() {
+    const box = $("mccMemoFx"); if (!box || !S.d || !S.f) return;
+    const L = S.d.lead, memo = S.f.memo || "", hand = handList();
+    if (!memo.trim()) { box.hidden = true; box.innerHTML = ""; box._sig = ""; return; }
+    const sig = `${L.id}|${hand.join(",")}|${memo}`; if (box._sig === sig) return; box._sig = sig;
+    try {
+      const j = await post(`/api/mccall/leads/${L.id}/memo-facts/preview`, { memo, hearHand: hand, callbackId: S.f.callbackId, inbound: isInbound(L.id) ? S.inbound.id : null });
+      if (!S.d || S.d.lead.id !== L.id || box._sig !== sig) return;
+      const ch = j.changes || []; const cut = (v) => (String(v).length > 28 ? `${String(v).slice(0, 27)}…` : String(v));
+      box.hidden = !ch.length;
+      box.innerHTML = ch.length ? `<b>記録すると会社の情報を更新</b>${ch.map((c) => `<span title="メモの「${esc(c.why)}」から読みました">${esc(c.label)}：${c.from ? `<s>${esc(cut(c.from))}</s>→` : ""}<em>${esc(cut(c.to))}</em></span>`).join("")}` : "";
+    } catch { box.hidden = true; }
   }
   // 右の「聞けたこと」の欄：受付と話している間は受付で聞けたこと、担当者につながったらヒアリング（2026-11-23 福井さん）。
   //   今まで中央で結果を選んだあとに出ていたので、不在（押した瞬間に記録）では担当者名・いる時間を入れる場所がなかった
@@ -1949,8 +2012,12 @@
     const value = S.f.hearing[k] || S.d?.lead.hearing?.[k];
     return value != null && value !== "" ? String(value) : hDefault(k);
   };
-  const memoValue = (k) => !Object.hasOwn(S.f.hearing, k) && !storedHearing(k) ? S.f.memoHearing[k] : "";
-  const hv = (k) => k === "need" ? hearingNeed() : storedHearing(k) || memoValue(k) || "";
+  // 架電メモに書いた値は、前に入っていた値より新しいので上書きする（2026-12-22 福井さん「メモで上書き」）。この通話で手で直した欄だけはメモより先
+  const memoValue = (k) => !Object.hasOwn(S.f.hearing, k) ? S.f.memoHearing[k] || "" : "";
+  const hv = (k) => k === "need" ? hearingNeed() : memoValue(k) || storedHearing(k) || "";
+  // この通話で手で入れた・直した欄（記録のときに送り、サーバーがメモで上書きしないようにする）。
+  //   ヒアリング欄は欄を離れると保存されるので、サーバーは「前の値と違うか」では手で直したかを見分けられない
+  const handList = () => [...new Set([...Object.keys(S.f.hearing || {}), ...(S.f.editedNeed && S.f.editedNeed.size ? ["need"] : []), ...(S.f.hand || [])])];
   // 採用管理ツールの値は「利用している：HRMOS」の形（server/mchearing.js の atsSplit と同じ。名前は「／」を除いて20字まで）
   const atsSplitC = (v) => { const m = /^(利用している|利用していない)(?:：(.*))?$/.exec(String(v || "").trim()); return m ? { state: m[1], name: m[1] === "利用している" ? String(m[2] || "").replace(/[／\s]+/g, " ").trim().slice(0, 20) : "" } : { state: "", name: "" }; };
   const atsJoinC = (a) => a.state === "利用している" && a.name ? `利用している：${a.name}` : a.state || "";
@@ -2116,14 +2183,16 @@
     const key = part === "who" ? "need_who" : "need_pains";
     if (S.f.editedNeed.has(part)) return null;
     const stored = storedHearing("need"), parts = needParse(stored);
-    if (parts[part].length || (stored && !parts.who.length && !parts.pains.length)) return null;
-    return S.f.memoHearing[key];
+    // メモに書いた困りごと・ほしい人は前の選択より新しいので置きかえる（2026-12-22）。
+    //   前に自由に書いた文（選択肢に当たらない）は、困りごとがメモから読めたときだけ置きかえる（server/mcmemofacts.js と同じ決まり）
+    if (part === "who" && stored && !parts.who.length && !parts.pains.length && !(S.f.memoHearing.need_pains || []).length) return null;
+    const v = S.f.memoHearing[key]; return v && v.length ? v : null;
   }
   function hearingNeed() {
     const stored = storedHearing("need"), who = memoNeed("who"), pains = memoNeed("pains");
     if (!who && !pains) return stored;
     const parts = needParse(stored);
-    return needText({ who: who || parts.who, pains: pains || parts.pains });
+    return needText({ who: who || parts.who, pains: pains || parts.pains, other: pains ? "" : parts.other });
   }
   function hearingBody(includeMemo = true) {
     const value = includeMemo ? hv : storedHearing;
@@ -2795,7 +2864,7 @@
     if (!S.d || !ready() || S.busy) return; S.busy = true;
     const f = S.f; const L = S.d.lead; const company = L.company;
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
-    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null, hearByMail: f.outcome === "apo" && f.reach === "person" && !!f.hearByMail,
+    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null, hearHand: handList(), hearByMail: f.outcome === "apo" && f.reach === "person" && !!f.hearByMail,
       callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",
