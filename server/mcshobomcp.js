@@ -8,6 +8,7 @@ import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
 import { allocCheck, restoreConnect, restoreConnectOnce, gateSweep, gateUndo, noneAudit } from "./mcalloccheck.js";
+import { relinkRun, relinkUndo } from "./mcrelink.js";   // 古いリードをいまの行につなぎ直す（2026-12-22）
 import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
 import { DEAL_TOOLS, dealMcpCall } from "./mcdealmcp.js";   // 配る・グループ・記録（実績）を動かす（2026-12-21 福井さん。管理者だけ・既定は下見）
 import { LEAD_IMPORT_TOOL, leadImportCall } from "./mcleadimpmcp.js";   // 元リードを取り込み、グループにして配れるところまで（2026-12-21 福井さん）
@@ -98,6 +99,8 @@ export const SHOBO_TOOLS = [
       undoKeep: { type: "boolean", description: "gateUndo と一緒に。追いかけ・ナーチャリングの会社だけ戻す" },
       gateUndo: { type: "boolean", description: "関所で外した会社（没収の控え）を元の担当へ戻す。既定は下見・confirm=true で戻す" },
       expect: { type: "number", description: "gate を確定するときの下見の件数（n）" },
+      relink: { type: "boolean", description: "古いリード（gateNone に出るもの。担当なし・保管のリストも）を、リスト管理のいまの行につなぎ直す。既定は下見（件数・つなぎ方・つながない理由・つないだら関所を通る数）。confirm=true と expect（下見の n）で実行。担当・履歴は変えない" },
+      relinkUndo: { type: "string", description: "つなぎ直しを戻す：実行のときに返った runId（既定は下見・confirm=true で戻す）" },
       gateNone: { type: "boolean", description: "「かける」の関所で止まる古いリード（none＝リスト管理のいまの取り込みに行が無い）の調べ（読むだけ）。なぜ行が無いか・人ごと・リードソース・最後に触った日・守る印・いまの行につなぎ直せるか・選択肢ごとの件数" },
       noneRows: { type: "boolean", description: "gateNone と一緒に。1件ずつの一覧も返す（offset・limit で分けて読む）" },
       noneTsv: { type: "boolean", description: "gateNone と一緒に。一覧を短い形（タブ区切り・くり返す文字は dict の番号）で返す。offset・limit（最大1500）で分けて読む" },
@@ -329,6 +332,8 @@ export async function shoboMcpCall(name, args, req) {
     //   道具の引数の一覧が古いと、一覧に無い引数は文字（"true"・"700"）で届くので、文字でも受ける（2026-12-16）
     const on = (v) => v === true || v === "true";
     if (on(a.gateNone)) return safe(await noneAudit({ rows: on(a.noneRows), offset: Number(a.offset) || 0, limit: Number(a.limit) || undefined, tsv: on(a.noneTsv), onlyQ: on(a.noneOnlyQ) }));
+    if (a.relinkUndo) return safe(await relinkUndo({ runId: String(a.relinkUndo), confirm: a.confirm === true, by: String(req.user || "") }));
+    if (on(a.relink)) return safe(await relinkRun({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || "") }));
     if (a.gate) return safe(await gateSweep({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || ""), hard: a.gateHard === true, anytime: a.gateAnytime === true }));
     if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
       return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }

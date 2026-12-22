@@ -13745,6 +13745,24 @@ async function mcBalesRegisteredIds(client) {
   }
   return ids;
 }
+// 取り込んだリスト（csv:）に、あとから行を足す（2026-12-22 福井さん「これらの企業も追加」）。
+//   前は足すたびに別のリストになり、リストを条件にしたグループに入らなかった。いまの回（run_at）の行として足すだけで、前からある行は触らない
+export async function mcBalesAppendRows(listKey, recs) {
+  if (!pool) throw new Error("データベースに接続できません");
+  await ensureMcBales();
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const l = (await c.query(`SELECT run_at, status FROM mochica_bales_lists WHERE list_key=$1 FOR UPDATE`, [listKey])).rows[0];
+    if (!l) throw new Error("足す先のリストが見つかりません");
+    if (l.status === "running") throw new Error("このリストは取り込みの途中です。終わってからもう一度お試しください");
+    const top = Number((await c.query(`SELECT COALESCE(max(row_key::bigint),0) AS n FROM mochica_bales_rows WHERE list_key=$1 AND row_key ~ '^[0-9]{1,12}$'`, [listKey])).rows[0].n);
+    await c.query(`INSERT INTO mochica_bales_rows (list_key,row_key,data,run_at) SELECT $1,k,d,$3 FROM jsonb_to_recordset($2::jsonb) AS x(k text,d jsonb)`,
+      [listKey, JSON.stringify(recs.map((d, i) => ({ k: String(top + i + 1), d }))), l.run_at]);
+    const n = Number((await c.query(`UPDATE mochica_bales_lists SET count=(SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND run_at=$2) WHERE list_key=$1 RETURNING count`, [listKey, l.run_at])).rows[0].count);
+    await c.query("COMMIT"); return n;
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+}
 export async function mcBalesImportList(listKey, name, source, records) {
   if (!pool) throw new Error("データベースに接続できません");
   await ensureMcBales();

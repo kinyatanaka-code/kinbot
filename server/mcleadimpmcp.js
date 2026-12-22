@@ -16,7 +16,7 @@
 //   - 既定は下見。confirm=true のときだけ取り込む・動かす
 //   - AI も有料の外のサービスも呼ばない（SF にも書かない）
 import crypto from "node:crypto";
-import { mcBalesImportList, normCompanyKey, loadApproachBans, approachBanHitSync } from "./db.js";
+import { mcBalesImportList, mcBalesAppendRows, dbPool, normCompanyKey, loadApproachBans, approachBanHitSync } from "./db.js";
 import { leadRowOf } from "./mcleadnew.js";
 import { isJunkCompany } from "./mcjunk.js";
 import { digitsOnly as digits } from "./mcmodel_text.js";
@@ -78,7 +78,7 @@ export const LEAD_IMPORT_TOOL = { name: "mochicall_leads_import", description: "
     name: { type: "string", description: "add：リスト名（120字まで）" },
     leadSource: { type: "string", description: "add：リードソース（行ごとに leadSource があればそちら）" },
     rows: { type: "array", items: { type: "object" }, description: "add：会社の行（2,000行まで）。{company（必須）, phone, email（電話かメールのどちらか必須）, url, person, title, dept, personalTel, address, industry, memo, leadSource, extra:{ほかの項目名: 値}}" },
-    list: { type: "string", description: "status・force：リスト管理のリストの鍵（add で返った listKey）" },
+    list: { type: "string", description: "status・force：リスト管理のリストの鍵（add で返った listKey）。add で渡すと、新しいリストを作らずそのリストに足す" },
     exclude: { type: "array", items: { type: "string" }, description: "force：例外にしない理由（下見の skip に出る文字。例「お断り」）" },
     confirm: { type: "boolean", description: "true のときだけ取り込む・動かす" } } } };
 
@@ -87,7 +87,11 @@ export async function leadImportCall(a = {}, req) {
   //   管理者かどうか：画面の API を1つ呼んで確かめる（管理者でなければここで止まる）
   await mcApi("GET", "/api/mccall/cuts/saved", req, {});
   if (act === "add") {
-    const name = String(a.name || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 120);
+    //   list を渡したら、新しいリストを作らず、そのリスト（この道具・CSV で取り込んだもの）に足す（リストを条件にしたグループにもそのまま入る）
+    const into = String(a.list || "").slice(0, 200);
+    const dst = into ? (await dbPool().query(`SELECT name, run_at FROM mochica_bales_lists WHERE list_key = $1`, [into])).rows[0] : null;
+    if (into && (!dst || !into.startsWith("csv:"))) throw new Error("足す先のリスト（list）が見つかりません。取り込んだリスト（csv: で始まる鍵）だけに足せます");
+    const name = String((dst && dst.name) || a.name || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 120);
     if (!name) throw new Error("リスト名（name）を入れてください。あとでグループを作るときの目印になります");
     const rows = Array.isArray(a.rows) ? a.rows : [];
     if (!rows.length) throw new Error("取り込む会社の行（rows）を入れてください");
@@ -96,12 +100,23 @@ export async function leadImportCall(a = {}, req) {
     try { await loadApproachBans(); } catch { banOk = false; }
     if (!banOk) throw new Error("アプローチ禁止の名簿を確かめられなかったので、取り込んでいません。少し待ってからもう一度お試しください");
     const by = String(req.user || "").toLowerCase();
-    const { ok, bad } = planRows(rows, { leadSource: String(a.leadSource || "").slice(0, 80), by, banHit: approachBanHitSync });
+    const pl = planRows(rows, { leadSource: String(a.leadSource || "").slice(0, 80), by, banHit: approachBanHitSync }), bad = pl.bad;
+    let ok = pl.ok;
+    if (into) {
+      const has = new Set((await dbPool().query(`SELECT data->>'companyName' AS co FROM mochica_bales_rows WHERE list_key = $1 AND run_at = $2`, [into, dst.run_at])).rows.map((r) => normCompanyKey(r.co || "")).filter(Boolean));
+      ok = ok.filter((x) => { if (!has.has(normCompanyKey(x.d.companyName))) return true; bad.push({ i: x.i, company: x.d.companyName, why: "もうこのリストに入っている" }); return false; });
+    }
     const head = { name, rows: rows.length, add: ok.length, skip: bad.slice(0, 100), skipN: bad.length,
       ban: ok.filter((x) => x.ban).slice(0, 50).map((x) => ({ i: x.i, company: x.d.companyName, why: x.ban })), banN: ok.filter((x) => x.ban).length };
     if (!a.confirm) return { preview: true, ...head, sample: ok.slice(0, 10).map((x) => x.d),
       note: "まだ取り込んでいません。アプローチ禁止に当たった行も取り込みますが、禁止の印が付いてかけるリストには入りません。よければ confirm=true で呼んでください" };
     if (!ok.length) throw new Error("取り込める行がありません（skip の理由を直してください）");
+    if (into) {
+      const count = await mcBalesAppendRows(into, ok.map((x) => x.d));
+      if (globalThis.__mcNgApply) await globalThis.__mcNgApply(into).catch((e) => console.warn("[mcleadimpmcp] 禁止企業の照合に失敗しました", e.message));
+      console.log(`[mcleadimpmcp] リスト「${name}」に ${ok.length}行を足しました（合計 ${count}行）by ${by}`);
+      return { ok: true, listKey: into, count, ...head, next: "次は action=prepare（かけるリストの判定の数え直しと MOCHICALL へ入れる）" };
+    }
     //   同じ名前・同じ中身を2回送っても二重にならないよう、鍵は名前と中身から作る（CSV の取り込みと同じ考え方）
     const body = JSON.stringify(ok.map((x) => x.d));
     const listKey = "csv:" + crypto.createHash("sha256").update(name).update("\0").update(body).digest("hex");

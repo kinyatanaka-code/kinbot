@@ -19,9 +19,12 @@ let ok = 0, ng = 0;
 const t = async (name, fn) => { try { await fn(); ok++; console.log("OK ", name); } catch (e) { ng++; console.log("NG ", name, "\n   ", e && e.stack ? e.stack.split("\n").slice(0, 4).join("\n    ") : e); } };
 
 const realDb = await import(S("server/db.js") + "?real=1");
-const imported = [];
+const imported = [], appended = [];
 mock.module(S("server/db.js"), { namedExports: { ...realDb, loadApproachBans: async () => {},
   approachBanHitSync: (x) => (/禁止商事/.test(x.company || "") ? { reason: "SF のアプローチ禁止" } : null),
+  //   既存のリストへ足す道（2026-12-22）：リストに「メールだけ商会」がもう入っている
+  dbPool: () => ({ query: async (q, v) => (/FROM mochica_bales_lists/.test(q) ? { rows: v[0] === "csv:have" || v[0] === "bales:x" ? [{ name: "検討時期アツい", run_at: "2026-12-22" }] : [] } : { rows: [{ co: "メールだけ商会" }] }) }),
+  mcBalesAppendRows: async (key, recs) => { appended.push({ key, recs }); return 1 + recs.length; },
   mcBalesImportList: async (key, name, src, recs) => { let n = 0, header = null; for await (const r of recs) { if (r.header) header = r.header; else { n++; imported.push(r); } } imported.header = header; imported.key = key; imported.src = src; return n; } } });
 const M = await import(S("server/mcleadimpmcp.js"));
 const calls = [];
@@ -58,6 +61,16 @@ await t("confirm：担当なしの新しいリストとして取り込む（鍵�
 await t("2,000行を超えたら止める・名前が無ければ止める", async () => {
   await assert.rejects(() => M.leadImportCall({ action: "add", name: "x", rows: rowsOf(2001, (i) => ({ company: "会社" + i, phone: "03" + String(10000000 + i) })) }, req), /2,000/);
   await assert.rejects(() => M.leadImportCall({ action: "add", rows }, req), /リスト名/);
+});
+await t("list を渡すと、そのリストに足す（新しいリストは作らない・もう入っている会社は外す・下見では足さない）", async () => {
+  const n0 = imported.length;
+  const p = await M.leadImportCall({ action: "add", list: "csv:have", rows }, req);
+  assert.equal(p.preview, true); assert.equal(p.add, 2); assert.equal(appended.length, 0);
+  const r = await M.leadImportCall({ action: "add", list: "csv:have", rows, confirm: true }, req);
+  assert.equal(r.listKey, "csv:have"); assert.equal(r.count, 3); assert.equal(imported.length, n0);
+  assert.deepEqual(appended[0].recs.map((d) => d.companyName), ["株式会社あおぞら", "禁止商事"]);
+  await assert.rejects(() => M.leadImportCall({ action: "add", list: "csv:none", rows }, req), /見つかりません/);
+  await assert.rejects(() => M.leadImportCall({ action: "add", list: "bales:x", rows }, req), /見つかりません/);   // BALES の取り込みには足さない
 });
 await t("prepare は下見では動かさない", async () => {
   calls.length = 0;
