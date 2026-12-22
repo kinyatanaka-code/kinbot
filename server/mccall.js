@@ -80,6 +80,7 @@ import { registerMcLeadNew, MC_HAND_KEY } from "./mcleadnew.js";   // リスト�
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
 import { registerMcGoal, goalOf, planDay } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
 import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, checkSfFail, checkSfConn, checkPace, sendWatch } from "./mcwatch.js";   // 止まる前の見張り・週次のまとめ（2026-11-27 福井さん）
+import { registerMcAiUse } from "./mcaiuse.js";   // 左の並びの「AI利用状況」（MOCHICA のキーの Gemini を機能ごと・日ごと・記録ごとに。2026-12-22 福井さん）
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
 import { registerMcCuts } from "./mccuts.js";
@@ -2064,6 +2065,7 @@ export function registerMcCall(app, deps) {
     res.json({ ok: true, sent, ...w });
   }));
   registerMcUsage(app, { adminOnly, guard, isAdmin });
+  registerMcAiUse(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
   registerMcListAna(app, { adminOnly, nameMap });
   //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM&to=YYYY-MM
