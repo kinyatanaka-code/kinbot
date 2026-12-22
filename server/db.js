@@ -5717,7 +5717,8 @@ export function trailSql(toExpr) {
     origin_list_name = COALESCE(call_targets.origin_list_name, (SELECT name FROM call_lists WHERE id = call_targets.list_id)),
     list_trail = COALESCE(call_targets.list_trail, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('from', (SELECT name FROM call_lists WHERE id = call_targets.list_id), 'to', (SELECT name FROM call_lists WHERE id = (${toExpr})::int), 'at', now()))`;
 }
-export async function moveCallTargets(ids = [], toListId) {
+// keepStage=true のときは、復活のリストへ移してもステージを変えない（もともと復活のリストにあるリードを、人だけ替えて配り直すとき）
+export async function moveCallTargets(ids = [], toListId, { keepStage = false } = {}) {
   if (!pool || !toListId) return { moved: 0 };
   const idList = [...new Set((ids || []).map((x) => parseInt(x, 10)).filter(Boolean))];
   if (!idList.length) return { moved: 0 };
@@ -5726,7 +5727,7 @@ export async function moveCallTargets(ids = [], toListId) {
     if (!lr[0]) return { moved: 0, error: "移行先のリストが見つかりません" };
     const owner = String(lr[0].owner || "").toLowerCase() || null;
     // 復活のリストへ移したときは、ステージを全部 NEW にする（2026-10-18 田中さん）
-    const toRevival = lr[0].kind === "recycle_revival" || /【\s*復活\s*】/.test(String(lr[0].name || ""));
+    const toRevival = !keepStage && (lr[0].kind === "recycle_revival" || /【\s*復活\s*】/.test(String(lr[0].name || "")));
     const { rowCount } = await pool.query(
       `UPDATE call_targets SET ${trailSql("$2")}, list_id = $2, assigned_to = $3${toRevival ? ", stage = 'NEW', done = false" : ""} WHERE id = ANY($1::int[]) AND list_id <> $2`,
       [idList, toListId, owner]);
