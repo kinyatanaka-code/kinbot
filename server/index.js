@@ -1768,6 +1768,13 @@ app.put("/api/meetings/:id/meta", async (req, res) => {
   }
 });
 
+// 商談の AI（要約・段階分け・分析・文字起こしの作り直しなど）は、開いた人だけでなく商談の持ち主でも鍵を決める（2026-12-22）。
+//   DOC の人や兼任の人が MOCHICA の商談を開いて作り直すと、DOC のキーで動いていたため。GET では見ない（読むだけの画面を遅くしない）
+app.use("/api/meetings/:id", async (req, _res, next) => {
+  if (req.method === "GET") return next();
+  const m = await getMeeting(String(req.params.id || "")).catch(() => null);
+  return runForOwner(m && m.owner, () => next());
+});
 // 商談（meeting）に、選んだSF商談(Opportunity)をひも付ける。以後のSF記録はこのIDに直接書く。
 app.post("/api/meetings/:id/sf-link", async (req, res) => {
   try {
@@ -24567,7 +24574,7 @@ async function importFromRecall(req, res) {
               if (deepgramReady()) {
                 try { tr = await transcribeUrl(media.url); if (tr.length) 方法 = "Deepgram"; } catch (e) { console.warn("[取り込み] Deepgram失敗：" + e.message); }
               }
-              if (!tr.length) { tr = await transcribeAudio(media.url, { mimeType: media.mimeType }); 方法 = `${media.kind}からAIで作成`; }
+              if (!tr.length) { tr = await runForOwner((already && already.owner) || b.owner || req.user, () => transcribeAudio(media.url, { mimeType: media.mimeType })); 方法 = `${media.kind}からAIで作成`; }
             } catch (e) { 方法 = "文字起こしなし"; 補足 = `${media.kind}からの文字起こしに失敗：${e.message}`; }
           } else { 方法 = "文字起こしなし"; 補足 = "音声・動画が見つかりません"; }
         }
@@ -24644,11 +24651,11 @@ async function retranscribeEmptyTick() {
   try {
     for (const m of await listEmptyTranscriptMeetings(7, 3)) {
       await bumpRetransTry(m.bot_id);
-      try {
+      await runForOwner(m.owner, async () => { try {   // MOCHICA の商談は MOCHICA のキーで（2026-12-22）
         let tr = await getBotTranscript(m.bot_id).catch(() => []);
         let how = "Recallの文字起こし";
         if (!tr.length) { const media = await getMediaForTranscript(m.bot_id).catch(() => null); if (media && media.url) { tr = await transcribeUrl(media.url).catch(() => []); how = "Deepgram"; } }
-        if (!tr.length) { console.log(`[文字起こしのやり直し] まだ作れません：${m.title || m.bot_id}`); continue; }
+        if (!tr.length) { console.log(`[文字起こしのやり直し] まだ作れません：${m.title || m.bot_id}`); return; }
         await saveMeeting(m.bot_id, { transcript: tr });
         const text = tr.map((u) => `${u.speaker?.name || ""}: ${u.text}`).join("\n").slice(-12000);
         const repName = m.rep_name || ""; const dateStr = new Date(m.created_at || Date.now()).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -24657,7 +24664,7 @@ async function retranscribeEmptyTick() {
         try { let lostSignals = []; try { lostSignals = (await getSettings()).lostSignals || []; } catch {} await saveDeepAnalysis(m.bot_id, await analyzeDeep({ transcript: text, repName, lostSignals })); } catch (e) { console.warn("[やり直し:分析]", e.message); }
         try { const chapters = buildChapters(tr, await splitPhases({ transcript: tr, repName })); if (chapters.length) await saveChapters(m.bot_id, chapters); } catch {}
         console.log(`[文字起こしのやり直し] できました：${m.title || m.bot_id}（${how}・${tr.length}件）`);
-      } catch (e) { console.warn("[文字起こしのやり直し]", m.bot_id, e.message); }
+      } catch (e) { console.warn("[文字起こしのやり直し]", m.bot_id, e.message); } });
     }
   } finally { _retransBusy = false; }
 }
@@ -35976,7 +35983,7 @@ app.post("/api/feature-c/backfill", async (req, res) => {
             fcBackfillState.failed++; continue;
           }
           const dateStr = toDateStr(t.first_meeting_date);
-          const tags = await extractFeatureCTags(m.transcript, dateStr || "不明");
+          const tags = await runForOwner(m.owner, () => extractFeatureCTags(m.transcript, dateStr || "不明"));
           let responseStatus = tags.customer_response_status;
           if (String(t.status || "").startsWith("失注")) responseStatus = "失注";
           await upsertDealFeatureTags(t.deal_id, {
@@ -37239,7 +37246,10 @@ async function swSaveNow(botId) {
     if (sess && Array.isArray(sess.utterances) && sess.utterances.length) await saveMeeting(botId, { transcript: sess.utterances });
   } catch (e) { console.warn("[switch] 保存（抜ける前）", e.message); }
 }
-async function swEnsureSaved(botId) {
+async function swEnsureSaved(botId) {   // MOCHICA の商談は MOCHICA のキーで（2026-12-22）
+  const m0 = await getMeeting(botId).catch(() => null); return runForOwner(m0 && m0.owner, () => swEnsureSavedInner(botId));
+}
+async function swEnsureSavedInner(botId) {
   const g = _swGuard.get(botId) || { state: "確認中", note: "" };
   try {
     const b = await getBot(botId).catch(() => null);
@@ -38302,7 +38312,7 @@ app.post("/api/uploads", upload.single("file"), async (req, res) => {
     await setMeetingStatus(id, "processing");
     res.json({ id, status: "processing" });
     // バックグラウンドで処理（応答後）
-    processUpload(id, req.file, displayName).catch((e) => {
+    runForOwner(req.user, () => processUpload(id, req.file, displayName)).catch((e) => {
       console.error("[upload]", e.message);
       setMeetingStatus(id, "error");
     });
@@ -40442,7 +40452,7 @@ app.post("/api/qa-bank/import", async (req, res) => {
       if (!Array.isArray(tr) || !tr.length) { processed++; continue; }
       const text = tr.map((u) => `${(u && u.speaker && u.speaker.name) || "話者"}: ${(u && u.text) || ""}`).join("\n");
       try {
-        const pairs = await extractQaPairs({ transcript: text, repName: h.rep_name || h.owner_name || "" });
+        const pairs = await runForOwner(h.owner, () => extractQaPairs({ transcript: text, repName: h.rep_name || h.owner_name || "" }));
         added += await addQaPairs(pairs, {
           botId: h.bot_id,
           company: h.account || "",
