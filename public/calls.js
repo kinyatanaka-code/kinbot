@@ -8749,6 +8749,7 @@ function nmRenderCards() {
         + nmSpecialCard("archive", "アーカイブ", sa.archive, "ステージ＝アーカイブ・使われていない番号")
         + nmSpecialCard("qualified", "Qualified", sa.qualified, "ステージ＝Qualified・コンバート")
         + nmSpecialCard("taishogai", "対象外", sa.taishogai, "アプローチ禁止の会社、従業員数が空白・-・99以下・501以上、協同組合・病院・市役所、未割り当ての失注4回以上")
+        + nmSpecialCard("mailreply", "メルマガの返信あり", sa.mailReplied, "メルマガに返信があり、リストから外したところ。押すと理由と「戻す」（対象外にも入っています）")
         // 未割り当てのリストの、かけるステージ・従業員数100〜500を、失注の回数で分けたもの（2026-11-27 田中さん「さっきの未割当をステージ別に移動させて」）
         //   リサイクル・未割り当ては1枚にまとめ、押すと「新規」「過去失注」の2枚が下に出る（2026-11-27 田中さん）
         //   未割り当てはステージではないので、箱は出さない。未割り当てのリードは、それぞれのステージの箱（かける・リサイクル・対象外など）に入っている（2026-11-28 田中さん）
@@ -8899,6 +8900,7 @@ function nmRenderCards() {
   nmFetchClSummary();   // カードの件数（今月かける・月別）を後追いで更新
   body.querySelectorAll(".nm-card").forEach((c) => c.addEventListener("click", () => {
     _nmChosen = new Set();
+    if (c.dataset.special === "mailreply") { openMailReplies(); return; }   // メルマガの返信あり：外したところの一覧
     if (c.dataset.mowners) { _nmSel = { type: "mkind", owners: c.dataset.mowners.split(","), name: c.dataset.mname || "" }; nmRenderDetail(); return; }   // メンバー別：その人のリスト別のページ
     if (c.dataset.kindopen) { _nmSel = { type: "kind", key: c.dataset.kindopen, name: c.dataset.kindopen }; nmRenderDetail(); return; }   // リスト別：その種類のページを開く（内訳が並ぶ）
     if (c.dataset.bk) { nmGoEditVirtual(`bk:${c.dataset.bk}:${c.dataset.lids}`, c.dataset.bktitle || "リスト別", ""); return; }   // リスト別の内訳の箱を開く
@@ -12074,7 +12076,7 @@ async function csvSend(dryRun) {
   // 件数が多いと途中で切れるので、少しずつ送る。進み具合も出す。
   const CHUNK = 20;
   const 合計 = { 件数: 0, 見つかった: 0, 新しく作った: 0, とばした: 0, 履歴: 0, 重複除外: 0, 移した: 0, 所有者変更: 0, 履歴済み: 0, 作れなかった: 0, 探せなかった: 0, 履歴失敗: 0 };
-  const 失敗理由 = new Set();
+  const 失敗理由 = new Set(); const 始めた時刻 = Date.now();
   let listId = (csvAddMode ? ((plan.find((p) => p.listId) || {}).listId || 0) : 0) || (appendTarget && appendTarget.id) || 0, listName = (appendTarget && appendTarget.name) || "";
   const meisai = [];
   const btns = [$("csvDry"), $("csvRun")].filter(Boolean);
@@ -12160,6 +12162,16 @@ async function csvSend(dryRun) {
           (csvShareSelected().length ? `　${csvShareSelected().length}人に分けました` : "")
         + (appendTarget ? `（「${appendTarget.name}」に追加しました）` : "")
         + (合計.禁止 ? `　アプローチ禁止の会社 ${合計.禁止}件は入れていません` : ""));
+      //   メルマガのリストなら、返信があったところをその場で外して、件数を伝える（2026-12-22 田中さん）
+      if (/メルマガ/.test(listName || "")) {
+        const 前 = ($("csvSt") && $("csvSt").textContent) || "";
+        try {
+          const r = await fetch("/api/calls/mail-replies/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ withinMs: Date.now() - 始めた時刻 + 1000 }) }); const d = await r.json();
+          if (!r.ok) throw new Error(d.error || "");
+          const co = [...new Set((d.recent || []).map((x) => x.company).filter(Boolean))];
+          say(前 + `　メルマガに返信があった ${(d.recent || []).length}件を外しました` + (co.length ? `（${co.slice(0, 5).join("、")}${co.length > 5 ? " ほか" : ""}）` : "") + (d.warn ? "　※いまは新しいメールを読めず、前に読んだ返信だけで見ています" : ""));
+        } catch (e) { say(前 + "　※メルマガの返信は確かめられませんでした。「メルマガの返信あり」のカードから確かめてください"); }
+      }
       loadLists();
       if (appendTarget) { appendTarget = null; window.__kcAppend = null; renderAppendBanner(); }
     }
@@ -13061,6 +13073,42 @@ document.addEventListener("click", (ev) => {
   });
 })();
 
+// ===== メルマガの返信があったところ（2026-12-22 田中さん）===== 外したリードと、その理由（どのメールか）を見て、間違いは戻せる
+async function openMailReplies() {
+  document.querySelector(".kc-modal-back")?.remove();
+  const back = document.createElement("div"); back.className = "kc-modal-back";
+  back.innerHTML = `<div class="kc-modal" style="width:min(860px,100%)"><div class="kc-modal-head"><b>メルマガの返信あり（リストから外したところ）</b><button type="button" class="kc-modal-x" aria-label="閉じる">×</button></div><div class="kc-modal-body" id="mrBody"><div class="note">読み込んでいます…</div></div></div>`;
+  document.body.appendChild(back);
+  let changed = false;
+  const close = () => { back.remove(); if (changed) loadListStatus(); };
+  back.addEventListener("click", (e) => { if (e.target === back || e.target.closest(".kc-modal-x")) close(); });
+  const post = async (url, body) => { const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "うまくいきませんでした。もう一度お試しください"); return d; };
+  const md = (v) => v ? new Date(v).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }) : "";
+  let msg = "";
+  const draw = async () => {
+    const box = back.querySelector("#mrBody"); if (!box) return;
+    let d; try { d = await (await fetch("/api/calls/mail-replies?_=" + Date.now(), { cache: "no-store" })).json(); if (d.error) throw new Error(d.error); } catch (e) { box.innerHTML = `<div class="note">${esc(e.message)}</div>`; return; }
+    const on = d.items.filter((x) => !x.restored_at).length;
+    box.innerHTML = `<div class="note" style="margin-bottom:10px">${esc(d.box)} あての返信を読み、メルマガのリストから <b>メールアドレス・会社のアドレス・会社名</b> が同じところを外します。リストを入れたときと、1時間ごとに自動で見ます。自動返信は数えません。ジャッジ・営業フォロー・アポのリードは外しません。</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${d.can ? `<button type="button" class="btn" id="mrRun">いま返信を確かめる</button>` : ""}<span class="note">返信 ${Number(d.replies || 0).toLocaleString()}通${d.last_at ? `（いちばん新しい ${md(d.last_at)}）` : ""} ／ 外しているリード ${on.toLocaleString()}件</span></div>
+      <div class="note" id="mrMsg" style="margin-bottom:8px;color:#0d5b47">${esc(msg)}</div>
+      ${d.items.length ? `<div style="overflow-x:auto"><table class="sh-table"><tr><th>会社名</th><th>リスト</th><th>外した理由</th><th>返信</th><th></th></tr>${d.items.map((x) => `<tr${x.restored_at ? ' style="opacity:.55"' : ""}><td>${esc(x.company || "")}</td><td>${esc(x.list_name || "")}</td><td>${esc(x.how || "")}</td><td title="${esc(x.body || "")}">${esc(md(x.reply_at))} ${esc(x.from_name || x.from_email || "")}<div class="note">${esc(String(x.body || "").replace(/\s+/g, " ").slice(0, 60))}</div></td><td>${d.can ? `<button type="button" class="btn ghost" data-mrback="${x.id}" data-on="${x.restored_at ? "0" : "1"}" style="white-space:nowrap">${x.restored_at ? "また外す" : "リストに戻す"}</button>` : ""}</td></tr>`).join("")}</table></div>` : `<div class="note">まだ外したところはありません。メルマガのリスト（名前に「メルマガ」が入るリスト）を入れると、ここに出ます。</div>`}`;
+    const run = box.querySelector("#mrRun");
+    if (run) run.addEventListener("click", async () => {
+      run.disabled = true; run.textContent = "メールを読んでいます…";
+      try { const r = await post("/api/calls/mail-replies/run", {}); if (r.added) changed = true;
+        msg = `メルマガのリード ${Number(r.leads || 0).toLocaleString()}件のうち、${r.added}件を新しく外しました` + (r.kept ? `（ジャッジなど ${r.kept}件はそのまま）` : "") + (r.warn ? `。メールは読めませんでした：${r.warn}` : ""); }
+      catch (e) { msg = e.message; }
+      draw();
+    });
+    box.querySelectorAll("[data-mrback]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await post("/api/calls/mail-replies/restore", { ids: [Number(b.dataset.mrback)], on: b.dataset.on === "1" }); changed = true; msg = b.dataset.on === "1" ? "リストに戻しました。このリードは、もう自動では外しません" : "また外しました"; } catch (e) { msg = e.message; }
+      draw();
+    }));
+  };
+  draw();
+}
 // ===== メルマガ（トラッキング資料をまとめて送る） =====
 // 宛先（リスト）→ 除くもの → 資料・件名・本文 → 自分にテスト → 配信を始める。下に、これまでの配信と開いた人。
 let _mm = { lists: [], docs: [], picked: new Set(), preview: null, open: null };

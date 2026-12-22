@@ -2073,6 +2073,29 @@ export async function gmailFindSentRequests(owner, { subjectWord = "kinbot依頼
 
 // メールを1通ずつ（件名・差出人・日付・冒頭）並べる。スレッドにまとめず、同じ件名の知らせを会社ごとに拾うため
 //   （2026-12-06 kinXs PS管理の「サーカス送付」を Sarcus の知らせメールから拾う）。本文は読まず、既読にもしない
+// 検索に当たったメールの番号だけを、古いページまでたどって返す（中身は gmailReadMessage で読む）
+export async function gmailMessageIds(owner, query, max = 1000) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const ids = []; let page = "";
+  do {
+    const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=500${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) { const t = await r.text(); const e = new Error(`Gmail検索 ${r.status}: ${t.slice(0, 160)}`); if (r.status === 403) e.needScope = true; throw e; }
+    const d = await r.json(); ids.push(...(d.messages || []).map((m) => m.id)); page = d.nextPageToken || "";
+  } while (page && ids.length < max);
+  return ids.slice(0, max);
+}
+// メールを1通、本文と「返信かどうか・自動返信かどうか」が分かる見出しつきで読む
+export async function gmailReadMessage(owner, id) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=full`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new Error(`Gmail ${r.status}`);
+  const d = await r.json(); const h = d.payload && d.payload.headers;
+  return { id, date: d.internalDate ? new Date(Number(d.internalDate)).toISOString() : null, from: headerVal(h, "From"), to: headerVal(h, "To"), cc: headerVal(h, "Cc"), replyTo: headerVal(h, "Reply-To"),
+    subject: headerVal(h, "Subject"), inReplyTo: headerVal(h, "In-Reply-To"), references: headerVal(h, "References"), autoSubmitted: headerVal(h, "Auto-Submitted"),
+    autoReply: !!(headerVal(h, "X-Autoreply") || headerVal(h, "X-Autorespond")), body: extractBody(d.payload).slice(0, 8000) };
+}
 export async function gmailListMessages(owner, query, max = 100) {
   const token = await accessToken(owner);
   if (!token) throw new Error("Google未連携です");
