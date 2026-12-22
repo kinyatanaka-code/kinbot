@@ -67,7 +67,7 @@ async function installFns() {
     SELECT r.list_key, r.row_key, me.c FROM me JOIN mc_company_row m ON m.company_id = me.c JOIN mochica_bales_rows r ON r.id = m.row_id
       WHERE (r.list_key = p_l AND r.row_key = p_k) OR EXISTS (SELECT 1 FROM mochica_bales_lists zl WHERE zl.list_key = r.list_key AND zl.run_at = r.run_at)
     UNION ALL SELECT p_l, p_k, NULL::bigint WHERE NOT EXISTS (SELECT 1 FROM me) $f$`);
-  // 所有者を決めて、同じ会社の別の人の印をそろえる
+  // 所有者を決めて、同じ会社の印をその人にそろえる。書き方だけ違う名前（「岩浪大己」と「岩浪 大己」）もそろえる（片方の書き方で数える・全部外すときに漏れないように）
   await q(`CREATE OR REPLACE FUNCTION mc_owner_put(p_l text, p_k text, p_n text, p_e text, p_why text) RETURNS void LANGUAGE plpgsql AS $f$
     DECLARE v_n text; v_e text; v_c bigint; v_ls text[]; v_ks text[]; v_key text;
     BEGIN
@@ -80,10 +80,9 @@ async function installFns() {
         ON CONFLICT (k) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email, at = EXCLUDED.at, why = EXCLUDED.why
         WHERE mc_owner.name IS DISTINCT FROM EXCLUDED.name OR mc_owner.email IS DISTINCT FROM EXCLUDED.email;
       UPDATE mochica_bales_rows r SET assign_name = v_n, assign_email = v_e FROM unnest(v_ls, v_ks) AS x(l, k)
-        WHERE r.list_key = x.l AND r.row_key = x.k AND ${HAS("r.assign_name")}
-          AND COALESCE((SELECT p.name FROM mc_owner_person p WHERE p.f = ${F("r.assign_name")}), r.assign_name) <> v_n;
+        WHERE r.list_key = x.l AND r.row_key = x.k AND ${HAS("r.assign_name")} AND r.assign_name <> v_n;
       UPDATE mochica_bales_handoff h SET member = v_n, email = v_e FROM unnest(v_ls, v_ks) AS x(l, k)
-        WHERE h.list_key = x.l AND h.row_key = x.k AND COALESCE((SELECT p.name FROM mc_owner_person p WHERE p.f = ${F("h.member")}), h.member) <> v_n;
+        WHERE h.list_key = x.l AND h.row_key = x.k AND h.member <> v_n;
       UPDATE mc_call_leads c SET assigned_to = v_e FROM unnest(v_ls, v_ks) AS x(l, k)
         WHERE c.src_key = x.l || '|' || x.k AND ${ACTIVE("c")} AND c.assigned_to IS NOT NULL AND lower(c.assigned_to) IS DISTINCT FROM v_e;
     END $f$`);

@@ -123,6 +123,14 @@ await t("D 読む側がみな同じ人を答える（BALES・SF の所有者は�
   assert.ok(!(await D.mcBalesValues(SF, COL)).some((v) => v.v === "SF太郎"));
   assert.equal(D.mcOwnedByOther(idx, "足立", { src: "bales", src_key: `${LK}|z1`, company: "株式会社z1" }), false);
 });
+await t("D2 切り替えたあとに1人の担当を全部外す（member-clear）と、だれのものでもなくなる・ほかの人の分は変わらない", async () => {
+  await row("y1", { cid: 21 }); await set("y1", "岩浪大己"); const ly = await lead("y1", "iwa@x.jp", { next: "2026-12-25T00:00:00Z", why: HUMAN });
+  const before = (await q(`SELECT count(*)::int AS n FROM mc_owner WHERE name NOT LIKE '岩浪%'`)).rows[0].n, nm = await own("y1");
+  const r = await hush(() => D.mcBalesClearMember(nm)); assert.ok(r.released >= 1); assert.equal(r.left, 0);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mc_owner WHERE name LIKE '岩浪%'`)).rows[0].n, 0); assert.equal(await to(ly), null);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM mc_owner WHERE name NOT LIKE '岩浪%'`)).rows[0].n, before);
+  await hush(() => D.mcBalesClearMember(nm, { undo: true })); assert.equal(await own("y1"), nm);
+});
 await t("E1 トリガーが失敗しても元の書き込みは止まらず、夜の点検でそろう", async () => {
   await q(`ALTER TABLE mc_owner RENAME TO mc_owner_x`); await set("d1", "趙"); await q(`ALTER TABLE mc_owner_x RENAME TO mc_owner`);
   assert.equal(await asg("d1"), "趙"); assert.ok((await O.ownerPreview()).meta.err_n >= 1);
