@@ -68,6 +68,39 @@ t("LINE・採用管理ツール", () => {
   assert.equal(R("HRMOSと比較検討中").ats, undefined);
   assert.equal(R("ジョブカン勤怠を使っている").ats, undefined);
 });
+t("一括更新の全件の確かめで見つけた読み違い（2026-12-22 2回目）", () => {
+  // 「検討」のすぐ前の月が検討の月（後ろの「2月」は更新の月）
+  assert.equal(R("あつい 12月検討2月更新 また午後にかける").when, "12月");
+  // 型の「・接触人数:80」（単位なし）を読み、「面接接触は2人」は読まない
+  const v = R("・採用目標人数:5 ・内定承諾人数: ・接触人数:80 ・面接接触は2人 ・27卒の課題:移行率");
+  assert.equal(v.contact, 80); assert.equal(v.target, 5); assert.equal(v.hired, undefined);
+  assert.equal(R("・内定承諾人数:1人").hired, 1);
+  // 型の見出し「LINEを使っているか:」は答えではない
+  assert.equal(R("■LINEやATSの利用 ・LINEを使っているか: ・今回ご紹介").line, undefined);
+  assert.equal(R("・LINEを使っているか:LINEは使ってない").line, "利用していない");
+  // 困りごと：比べているだけ・打ち消しは読まない。移行率は歩留まり
+  const P = (m) => R(m).need_pains;
+  assert.deepEqual(P("女性の担当者 歩留りよりも母集団が課題で、新しいのは考えてない。"), ["母集団形成"]);
+  assert.deepEqual(P("かんの(女性) 歩留りは課題感はないが逆に母集団の方が課題感がある。"), ["母集団形成"]);
+  assert.deepEqual(P("現状だと歩留りは課題感ではなく母集団。"), ["母集団形成"]);
+  assert.equal(P("男性の担当者 AIトークで歩留りニーズなし"), undefined);
+  assert.equal(P("福井さん 男性 内定辞退とかは課題じゃない"), undefined);
+  assert.deepEqual(P("27卒は説明会の移行率は課題感はあったが内定辞退とかはなかった。"), ["選考の歩留まり"]);
+  assert.deepEqual(P("母集団・移行率・内定辞退課題ある 検討できない 年明け"), ["母集団形成", "選考の歩留まり", "内定辞退"]);
+  assert.deepEqual(P("応募が少ないのが課題"), ["母集団形成"]);
+  assert.deepEqual(P("多少は歩留りの課題感はあるが、LINEを使ってまでは考えてない。"), ["選考の歩留まり"]);
+  // ほしい人：打ち消し・第二新卒は読まない
+  const W = (m) => R(m).need_who;
+  assert.equal(W("新卒に力をいれておらず、27卒も無事充足"), undefined);
+  assert.deepEqual(W("ふじの(女性)丁寧 新卒に力を入れてなく、中途がメインになる"), ["中途"]);
+  assert.equal(W("今年新卒あんまやっていない 中途に力入れているわけでもない"), undefined);
+  assert.equal(W("HPで高卒と第二新卒の募集しか確認できなかった"), undefined);
+  assert.deepEqual(W("大卒の採用やってなく採用が高卒がメイン。"), ["高卒"]);
+  // 確かめで正しかったもの（そのまま読めること）
+  assert.equal(R("8月検討 次回 6/11").when, "8月");
+  assert.equal(R("来年10月頃検討").when, "10月");
+  assert.equal(R("AOL使用中 LINEに興味ありげ").ats, "利用している：AOL");
+});
 t("本番の一括更新で見つけた読み違い・読み漏れ（2026-12-22）", () => {
   // 「公式LINE」という言葉だけでは「使っている」にしない
   assert.equal(R("今回は大丈夫 公式ライン効果見込めない 2月のインターンで公式ライン効果あるのか見定める").line, undefined);
