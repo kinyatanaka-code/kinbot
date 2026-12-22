@@ -99,6 +99,8 @@ import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識するこ
 import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
 import { registerMcReviews } from "./mcreview.js";   // 口コミ（会社×職種。集めるのは Claude in Chrome。2026-12-14 福井さん）
 import { registerMcNeoen } from "./mcneoen.js";   // ネオキャリアとの接点（NEOEN。kincall と同じ neoen_contacts を読むだけ。2026-12-21 福井さん）
+import { ownNoBales } from "./mcmodel_owner.js";   // BALES の所有者を見なくしたか（2026-12-22）
+import { registerMcOwnNb } from "./mcownnb.js";   // BALES の所有者を kinbot の担当へ書き写して、BALES の所有者を見なくする（2026-12-22 福井さん）
 import { registerMcOwnAudit } from "./mcownaudit.js";   // 担当の印（BALES の所有者・割り振り・追加・配った記録）の食い違いを数える（読み取り専用・管理者だけ・2026-12-09 福井さん）
 import { registerMcSeize } from "./mcseize.js";   // かけるリストと残りの架け先をそろえる・残りの架け先でない会社の没収（2026-12-07 福井さん）
 import { ensureMcHearReply, registerMcHearReply } from "./mchearreply.js";   // ヒアリングのメールへの返信をヒアリング欄・アポの予定に書く（2026-12-15 福井さん）
@@ -2095,6 +2097,7 @@ export function registerMcCall(app, deps) {
   registerMcReviews(app, { guard, adminOnly, leadOk, BIZ });   // 口コミ（架電画面 GET /api/mccall/leads/:id/reviews・集める側 /api/mccall/reviews/queue・import）
   registerMcNeoen(app, { guard, leadOk });   // ネオキャリアとの接点（架電画面 GET /api/mccall/leads/:id/neoen）
   registerMcOwnAudit(app, { adminOnly });
+  registerMcOwnNb(app, { adminOnly, me });   // GET/POST /api/mccall/owner-nobales・/undo（管理者だけ。既定は下見）
   registerMcSeize(app, { guard, adminOnly, isAdmin, me });   // メンバー別の残りの架け先・残りの架け先でない会社の没収（2026-12-07 福井さん）
   registerMcFill(app, { adminOnly, guard, isAdmin, me, leadOk, myListIds, sfActor });
   // リサイクルの2週間ルールと復活（2026-12-01 第2段。server/mcrecycle.js）
@@ -3760,6 +3763,8 @@ export function registerMcCall(app, deps) {
   //   今日の分＋本人の掛け直しだけなので、掛け直しの時刻を付けないと出ない。すでに MOCHICALL にあるリードは移して担当と時刻だけ付ける（終わったもの・開いているものは動かさない）。
   //   既定は下見（件数と中身だけ）。?run=1 で入れる。何度呼んでも同じリードは増えない
   app.post("/api/mccall/bales-handover", adminOnly(async (req, res) => {
+    //   BALES の所有者を見なくしたあと（server/mcownnb.js）は、BALES の所有者で引き継ぐこの道具は使わない（2026-12-22 福井さん）
+    if (ownNoBales()) return res.status(409).json({ error: "BALES の所有者は使わなくなりました（担当は kinbot の割り振りだけで決めます）。担当を変えるときはリスト管理の「割り振る」を使ってください" });
     const run = req.query.run === "1";
     const bm = await balesMain(); if (!bm) return res.status(404).json({ error: "Bales の主リストがありません" });
     const tid = await todayList(); if (!tid) return res.status(409).json({ error: `「${TODAY_LIST_NAME}」が閉じています` });

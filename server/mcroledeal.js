@@ -12,7 +12,7 @@
 import { dbPool, BALES_NONE, BALES_PL, mcRoleSql, mcBalesMainKey, mcBalesMainCol, mcBalesHandoff, mcBalesToday, getSettings, saveSettings, mcTodayOutCheck } from "./db.js";
 import { fairOrd, balKey, rosterAllNow, personOf } from "./mcfair.js";
 import { jstDay } from "./mcnormalize.js";
-import { resolveOwner } from "./mcmodel_owner.js";
+import { resolveOwner, balesOwnSql } from "./mcmodel_owner.js";
 import { mustCheck, mustOn } from "./mcmust.js";
 
 const P = () => dbPool();
@@ -186,7 +186,7 @@ async function loadRows() {
   const roster = await rosterAllNow(); if (!roster || !roster.length) throw new Error("インターン生の名簿を読めませんでした");
   const S = mcRoleSql(), day = jstDay();
   const STG = `COALESCE(r.data->>'lastLeadStageName','')`;
-  const rs = (await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name AS an, CASE WHEN r.list_key = $1 THEN r.data->>$2 ELSE '' END AS bo,
+  const rs = (await P().query(`SELECT r.list_key AS l, r.row_key AS k, r.assign_name AS an, CASE WHEN r.list_key = $1 THEN ${balesOwnSql("r.", "$2")} ELSE '' END AS bo,
       (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS ho,
       COALESCE(NULLIF(r.data->>'leadSources.0.name',''), NULLIF(l.lead_source,''), '-') AS s, (${BALES_PL.replace(/\bsf->/g, "r.sf->")}) AS pl, r.apo_p AS p,
       (${STG} ~ 'コネクト情報' AND ${STG} !~ '(アーカイブ|リサイクル)') AS cx, ${S.nurture} AS nur, ${S.apo} AS apo,

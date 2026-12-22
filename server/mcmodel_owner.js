@@ -26,7 +26,25 @@ export const assignedName = (v) => (v && v !== NONE_KEY ? v : "");
  * 先に当てはまったものを返す。どれも無ければ ""。
  * @param {{ assign?: string, handoff?: string, bales?: string }} v
  */
-export const resolveOwner = ({ assign, handoff, bales } = {}) => assignedName(assign) || String(handoff || "").trim() || String(bales || "").trim();
+export const resolveOwner = ({ assign, handoff, bales } = {}) => assignedName(assign) || String(handoff || "").trim() || (_noBales ? "" : String(bales || "").trim());
+
+// ---- BALES の所有者を持ち主に数えない（2026-12-22 福井さん「BALES 所有者の表記を一切しない。表示されるのは常に今の所有者情報のみ」）----
+//   もう BALES ではかけていないのに、kinbot の割り振りが無い会社は BALES の所有者（古い値）を持ち主として出し・数えていた。
+//   そのままスイッチを入れると、BALES の所有者だけで持っていた会社（コネクト情報だけで約800社）が「担当なし」になって配られてしまうので、
+//   先に server/mcownnb.js で BALES の所有者を kinbot の割り振り（assign_name）へ書き写し、書き写しが済んだときだけ入る。
+//   スイッチが入っている間は、主のリスト（listKey）の BALES の所有者の列を「空」として読む（ほかのリストの所有者の列はそのまま）。
+let _noBales = false, _noBalesKey = "";
+export const ownNoBales = () => _noBales;
+export const ownNoBalesKey = () => _noBalesKey;
+export function setOwnNoBales(on, listKey = "") { _noBales = !!on && !!listKey; _noBalesKey = _noBales ? String(listKey) : ""; return _noBales; }
+/**
+ * 行の「BALES の所有者」の列を読む SQL。スイッチが入っていれば主のリストの行では空（NULL）。
+ * 番号の引数（$3 など）は、使わなくなっても型が決まるように NULLIF で残す（使わない引数があると PostgreSQL が止まるため）
+ * @param {string} a 表の別名（"r." か ""） @param {string} ref 列の名前を渡す引数（"$3" など）
+ */
+export const balesOwnSql = (a, ref) => (_noBales
+  ? `(CASE WHEN ${a}list_key = '${_noBalesKey.replace(/'/g, "''")}' THEN NULLIF(${ref}::text, ${ref}::text) ELSE ${a}data->>${ref} END)`
+  : `${a}data->>${ref}`);
 
 // ---- 1社に持ち越し（hold）と渡し（handoff）が別の人を指すとき、どちらを担当にするか（1か所の決め）----
 // 2026-12-14 福井さん「データの作り直し」段階2：会社に番号を付けると、同じ会社の行が1つにまとまり、

@@ -13968,7 +13968,8 @@ export const BALES_MCU = `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN j
 const isOwnCol = (col) => /operator|owner|所有|担当/i.test(String(col || ""));
 // assign_name が「__none__」＝kinbot の中で未割り振りにしたもの（Bales の所有者が入っていても、だれの担当でもない扱い）（2026-11-23 田中さん「過去失注を未割り振りへ」）
 export const BALES_NONE = "__none__";
-const colX = (col, ref, a = "") => (isOwnCol(col) ? `CASE WHEN ${a}assign_name = '${BALES_NONE}' THEN '' ELSE COALESCE(NULLIF(${a}assign_name,''), ${a}data->>${ref}) END` : `${a}data->>${ref}`);
+//   BALES の所有者の列は balesOwnSql で読む（書き写しが済んでスイッチが入ったら、主のリストでは空＝kinbot の割り振りだけ。2026-12-22 福井さん）
+const colX = (col, ref, a = "") => (isOwnCol(col) ? `CASE WHEN ${a}assign_name = '${BALES_NONE}' THEN '' ELSE COALESCE(NULLIF(${a}assign_name,''), ${balesOwnSql(a, ref)}) END` : `${a}data->>${ref}`);
 // 過去失注リスト（2026-11-23 田中さん）：SF と結びついた取引先に、商談名に「新規」が付いた商談が1つでもあるリード
 //   （受注処理完了まで行った MOCHICA ユーザーは、ふだんの表からもう省いているので、残るのは新規商談をして取れなかった会社）
 export const BALES_PL = `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(sf->'opps') = 'array' THEN sf->'opps' ELSE '[]'::jsonb END) po WHERE po->>'name' LIKE '%新規%')`;
@@ -14091,6 +14092,21 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     got = ks.length ? await pool.query(`${SEL} JOIN unnest($1::text[], $2::text[]) WITH ORDINALITY AS pk(pl, pr, pi) ON list_key = pk.pl AND row_key = pk.pr ORDER BY pk.pi`, [ks.map((x) => x.list_key), ks.map((x) => x.row_key)]) : { rows: [] }; }
   else got = await pool.query(`${SEL} WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
   const rows = got.rows.map((r) => ({ ...r.data, ...(r.hid ? { lastLeadStageName: "アーカイブ", __balesStage: r.data?.lastLeadStageName || "" } : {}), __k: r.row_key, __l: r.list_key, __apo: r.apo_p == null ? null : Number(r.apo_p), __apoWhy: Array.isArray(r.apo_why) ? r.apo_why : null, __d: r.hd, __dupNote: r.dup_note || "", __dupN: r.dup_n || 0, __as: r.assign_name === BALES_NONE ? "（未割り振り）" : r.assign_name || "", __sf: r.sfs || null, __hot: r.hot == null ? null : { n: r.hot, ...(r.hot_d || {}) } }));
+  // 所有者の列に出す「今の担当」（2026-12-22 福井さん「リスト管理の検索と MOCHICALL の検索で持ち主が違う」）：
+  //   MOCHICALL の「探してかける」（server/mctransfer.js judgeOwner）と同じく、MOCHICALL の担当（assigned_to）を先に出す（__mc）。
+  //   無ければ kinbot の割り振り（__as）。BALES の所有者を出さないスイッチが入っていれば、主のリストの行には印（__nb）を付けて BALES の値を出させない。
+  //   読むのはこのページの行だけ（100件ほど・src_key の索引で引く）
+  if (ownNoBales()) for (const r of rows) if (r.__l === ownNoBalesKey()) r.__nb = 1;
+  if (rows.length) {
+    try {
+      const hs = (await pool.query(`SELECT src_key, lower(assigned_to) AS e FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[]) AND dup_of IS NULL AND COALESCE(assigned_to,'') <> ''`, [rows.map((r) => `${r.__l}|${r.__k}`)])).rows;
+      if (hs.length) {
+        const nm = new Map((await listUsers().catch(() => [])).filter((u) => u && u.email).map((u) => [String(u.email).toLowerCase(), u.name || u.email]));
+        const m = new Map(hs.map((h) => [h.src_key, nm.get(h.e) || h.e]));
+        for (const r of rows) { const v = m.get(`${r.__l}|${r.__k}`); if (v) r.__mc = v; }
+      }
+    } catch (e) { console.warn("[mcBales] MOCHICALL の担当を読めませんでした（kinbot の割り振りだけで出します）", e.message); }
+  }
   const total = Number((await totalP).rows[0].count);
   return { total, rows };
 }
@@ -14495,8 +14511,8 @@ async function ownerAliasesOf(listKey, run_at, col, val) {
   return [...(ownerAliasMap(vals, users).get(me) || [me])];
 }
 async function mcOwnedByOthers(listKey, run_at, col, val) {
-  const rows = (await pool.query(`SELECT r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
-      WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(r.data->>$3,'')) <> ''`, [listKey, run_at, col])).rows;
+  const rows = (await pool.query(`SELECT ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
+      WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${balesOwnSql("r.", "$3")},'')) <> ''`, [listKey, run_at, col])).rows;
   const co = new Set(), lid = new Set();
   const users = await listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []);
   const mine = ownerAliasMap(rows.map((r) => r.bo), users).get(spName(val)) || new Set([spName(val)]);
@@ -14519,15 +14535,15 @@ const _ownIdx = new Map();
 export async function mcBalesOwnerIndex(listKey, col) {
   if (!pool || !listKey || !col) return null;
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
-  const ck = `${listKey}|${col}|${new Date(l.run_at).getTime()}`, c = _ownIdx.get(ck);
+  const ck = `${listKey}|${col}|${new Date(l.run_at).getTime()}|${ownNoBales() ? 1 : 0}`, c = _ownIdx.get(ck);
   if (c && Date.now() - c.at < 10 * 60 * 1000) return c.v;
   //   300件の補充で自動に付いた担当（mochica_bales_hold の auto:）は持ち主に数えない（BALES の所有者を先にする）。管理者が手で割り振った担当だけを生かす
   await ensureMcHold();
   //   管理者が未割り振りに戻した行（assign_name＝BALES_NONE：担当を全部外す・没収）は持ち主なしにする（2026-12-14 福井さん）。
   //   前は BALES の元の所有者（data の列）を読み直していたので、外したのに「ほかの人の会社」のままで、メンバーを選んで配れなかった。
   //   画面や件数の数え方（colX）は前から BALES_NONE を空として扱っているので、それにそろえる
-  const OWN = `CASE WHEN r.assign_name = '${BALES_NONE}' THEN NULL WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(r.data->>$3,'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
-      WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = r.assign_name AND h.src LIKE 'auto:%')) THEN r.assign_name ELSE r.data->>$3 END`;
+  const OWN = `CASE WHEN r.assign_name = '${BALES_NONE}' THEN NULL WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(${balesOwnSql("r.", "$3")},'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
+      WHERE h.list_key = r.list_key AND h.row_key = r.row_key AND h.member = r.assign_name AND h.src LIKE 'auto:%')) THEN r.assign_name ELSE ${balesOwnSql("r.", "$3")} END`;
   const rows = (await pool.query(`SELECT r.row_key, ${OWN} AS o, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
       WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${OWN},'')) <> ''`, [listKey, l.run_at, col])).rows;
   const row = new Map(), co = new Map(), lid = new Map();
@@ -14565,6 +14581,7 @@ import { balesCallableSql, emptyOutCount, isRecent, setFlowPassReady, setFlowJud
 import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠（2026-12-11。どれを見るかは mc_flow_cfg の設定。mcmust.js は db.js を読み込まないので輪にならない）
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
+import { balesOwnSql, ownNoBales, ownNoBalesKey } from "./mcmodel_owner.js";   // BALES の所有者を読むかどうか（2026-12-22。mcmodel_owner.js は何も読み込まないので輪にならない）
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { fairOrd, strideTakeBal, fairKOf, fairK, canonName, rosterAllNow, personOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
@@ -14675,7 +14692,7 @@ export async function mcFlowBaseRows(after = ["", ""], limit = 2000, { mainKey =
   const sel = `jsonb_build_object(${FLOW_KEYS.map((k) => `'${k}', r.data->>'${k}'`).join(", ")}, '_sf', r.data->'_sf', '_hot', r.data->'_hot')`;
   const A = (x) => x.replace(/(?<![.\w])data->>/g, "r.data->>").replace(/(?<![.\w])sf->/g, "r.sf->");
   return (await pool.query(`SELECT r.list_key, r.row_key, l.src AS lsrc, (u.row_key IS NOT NULL) AS uni, r.hot, r.hot_d, r.apo_p,
-      NULLIF(NULLIF(r.assign_name, ''), '${BALES_NONE}') AS asg, CASE WHEN r.list_key = $4 AND $5 <> '' THEN NULLIF(btrim(r.data->>$5), '') END AS bo,
+      NULLIF(NULLIF(r.assign_name, ''), '${BALES_NONE}') AS asg, CASE WHEN r.list_key = $4 AND $5 <> '' THEN NULLIF(btrim(${balesOwnSql("r.", "$5")}), '') END AS bo,
       CASE WHEN l.src = 'csv' THEN r.data ELSE ${sel} END AS d, r.sf->'lead' AS sl, ${MQ_COLS},
       (r.ng IS TRUE) AS ng, ${A(BALES_MCU)} AS mcu, ${A(BALES_OUT)} AS eout, NOT (${A(BALES_STG.call)}) AS arch,
       (COALESCE(r.sf->'sum'->>'status','') ~ '(アーカイブ|リサイクル)') AS sfarch, ${BAPO} AS apo, (COALESCE(r.data->>'callResult','') ~ 'お断り') AS rej,
@@ -15119,7 +15136,7 @@ function mcHoldToL(listKey, day, rate, flowOn) {
 }
 //   補充で配れる会社の候補：主のリストで所有者も担当も無い会社と、SF リードでだれにも渡していない会社。ナーチャリング（追いかけを含む）で MOCHICALL のだれかが持っている会社は入れない。
 //   引数は $1＝主のリスト・$2＝その取り込み・$3＝所有者の列。own＝所有者の式・canCall＝かけてよい行の式
-const mcFairPoolSql = (pick0, own, canCall, nurHeld = true) => `SELECT ${pick0}, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
+const mcFairPoolSql = (pick0, own, canCall, nurHeld = true) => `SELECT ${pick0}, ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running'
         WHERE ${VIS} AND ${canCall} AND (r.list_key <> $1 OR r.run_at = $2) AND (
           (r.list_key = $1 AND ${own} = '')
           OR (l.src = 'sf' AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = '' AND NOT EXISTS (SELECT 1 FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key)))
@@ -15187,7 +15204,7 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
   // すでに補充で配ってしまった、ほかの人の会社は戻す（自動で配ったものだけ。管理者が割り振り・追加したものは触らない）。
   //   戻し先：未割り振りにしていたもの（assign_prev あり）は未割り振りへ、そうでないものは担当を空に（＝BALES の所有者のもの）
   if (others && !dry) {
-    const hd = (await pool.query(`SELECT DISTINCT h.list_key, h.row_key, r.data->>$3 AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid
+    const hd = (await pool.query(`SELECT DISTINCT h.list_key, h.row_key, ${balesOwnSql("r.", "$3")} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid
         FROM mochica_bales_hold h JOIN mochica_bales_rows r ON r.list_key = h.list_key AND r.row_key = h.row_key
         WHERE h.member = $1 AND h.src LIKE 'auto:%' AND r.assign_name = $1 AND (r.list_key <> $2 OR r.run_at = $4)`, [val, listKey, col, run_at])
       .catch((e) => { console.warn("[mcToday] 配った手持ちを読めませんでした", e.message); return { rows: [] }; })).rows.filter(others);
@@ -16090,7 +16107,7 @@ function ensureMcGrpPush() {
 async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
   await ensureMcGrpPush();
   //   配列を展開してつなぐ形（unnest の JOIN）は3000件で7秒かかったので、入れた記録の表から直接つなぐ（2026-12-01 試験で測った）
-  const rows = (await pool.query(`SELECT ${pick0}, g.at AS gat, r.assign_name AS an, r.data->>$2 AS bo,
+  const rows = (await pool.query(`SELECT ${pick0}, g.at AS gat, r.assign_name AS an, ${balesOwnSql("r.", "$2")} AS bo,
       (SELECT h.member FROM mochica_bales_handoff h WHERE h.list_key = r.list_key AND h.row_key = r.row_key) AS hof
     FROM (SELECT pr.list_key AS gl, pr.row_key AS gk, min(p.at) AS at FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL
         WHERE pr.member = $1 GROUP BY 1, 2) g

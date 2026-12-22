@@ -979,10 +979,9 @@
     //   BALES のリードは上の札（balesBadge）に最終架電結果と日付が出るので、欄の中には重ねて出さない（2026-12-06 オーナー決定「左の BALES の欄もたたむ」）
     const onBadge = L.src === "bales";
     const bales = [["最終架電結果", !d.blind && !onBadge ? data.callResult : ""], ["最終架電", !d.blind && !onBadge && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
-      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v)
-      // 業種は上の会社の項目・マイナビと同じ値なら出さない。所有者は上の「SF の所有者」と同じ名前なら出さない
-      .filter(([k, v]) => !(k === "業種" && ((up.m && dupSame(v, up.m.industry)) || ((d.facts && d.facts.items) || []).some((x) => x.k === "gyoshu" && dupSame(v, x.v)))))
-      .filter(([k, v]) => !(k === "所有者" && sfRows.some(([sk, sv]) => sk === "owner" && dupSame(v, sv))));
+      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v)
+      // 業種は上の会社の項目・マイナビと同じ値なら出さない。BALES の所有者（operatorName）は出さない（2026-12-22 福井さん「BALES 所有者の表記を一切しない」）
+      .filter(([k, v]) => !(k === "業種" && ((up.m && dupSame(v, up.m.industry)) || ((d.facts && d.facts.items) || []).some((x) => x.k === "gyoshu" && dupSame(v, x.v)))));
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
