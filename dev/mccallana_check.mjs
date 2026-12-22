@@ -87,5 +87,12 @@ eq("断り理由", s.reasons, { "時期が合わない": 1, "理由の記載な�
 eq("通話の長さの段", s.durBins, [0, 1, 0, 1, 0]);
 eq("人別も同じ", summarize(rows).byPerson["福井"].reached, 3);
 
+// 日ごとのコール数（2026-12-22）：人別のコール数と必ず同じ合計になる。記録の無い発信は入れない
+eq("日ごと", summarize(rows).byPersonDay, { "福井": { "2026-10-01": 3 } });
+// 現場の量（インサイドと営業の2か月ぶん 2万件）で重くならないか。10分に1回、裏で動く集計なので、1回だけ動く処理の目安（100ms）に手元の揺れを足した上限にする
+const { perf, rowsOf } = await import("./mcperf.mjs");
+const many = rowsOf(20000, (i) => ({ ...rows[i % rows.length], day: "2026-10-" + String(1 + (i % 28)).padStart(2, "0"), person: "人" + (i % 30) }));
+await perf("インサイドの集計 2万件", () => summarize(many), { ms: 300, block: 150 });
+
 console.log(ng ? `NG ${ng}件 / OK ${ok}件` : `OK ${ok}件`);
 process.exit(ng ? 1 : 0);

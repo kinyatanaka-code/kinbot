@@ -212,15 +212,17 @@ function add(a, r) {
 }
 // rows：recordRows（matchCalls の結果＋結び付かなかった記録）に { day:"YYYY-MM-DD", person } を付けたもの
 export function summarize(rows) {
-  const total = blank(), byPerson = {}, byMonth = {}, byPersonMonth = {};
+  const total = blank(), byPerson = {}, byMonth = {}, byPersonMonth = {}, byPersonDay = {};
   for (const r of rows) {
     add(total, r);
     add(byPerson[r.person] = byPerson[r.person] || blank(), r);
     const mo = String(r.day || "").slice(0, 7);
     add(byMonth[mo] = byMonth[mo] || blank(), r);
     const pm = (byPersonMonth[r.person] = byPersonMonth[r.person] || {}); add(pm[mo] = pm[mo] || blank(), r);
+    // 日ごとはコール数だけ（2026-12-22 インサイドの「日ごとのコール数」を、人別のコール数と同じ数え方にするため。全部の数を持つと控えが大きくなる）
+    if (r.memo) { const pd = (byPersonDay[r.person] = byPersonDay[r.person] || {}); pd[r.day] = (pd[r.day] || 0) + 1; }
   }
-  return { total, byPerson, byMonth, byPersonMonth };
+  return { total, byPerson, byMonth, byPersonMonth, byPersonDay };
 }
 
 // ───────── 読み込み（本番のデータ） ─────────
