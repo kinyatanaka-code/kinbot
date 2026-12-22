@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { RECENT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
+import { RECENT_DAYS, FORCE_DROP, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -246,7 +246,7 @@ function restage(items, cfg, fn) {
 // 管理者の例外（mc_flow_force）でも外す印：禁止（kinbot の名簿・SF）・MOCHICA ユーザー・アポ獲得済み・商談中／利用中・かけられる番号が無い。
 //   かけてはいけない会社・かけても意味のない会社は、管理者が選んでも入れない（2026-12-18 福井さん「アプ禁以外全件」「商談中・アポ済みの4社は外す」）
 export const FORCE_NEVER = ["ng", "ban", "mcu", "apo", "account", "phone_none", "phone_free", "phone_sf"];
-export const FORCE_DROP = "管理者の例外で架けるリストに入れた";
+export { FORCE_DROP };   // 文字は mccallable.js の1か所（今日の分もこの文字で例外の会社を見分けるため。2026-12-22）
 //   s＝stageOf の結果。fc＝例外の表にある会社。架けるリストの外（st < 4）なら、外せない印が無いときだけ架けるリストに上げる
 export function forceStage(s, pre, fc) {
   if (!fc || s.st >= FLOW_KAKERU) return s;

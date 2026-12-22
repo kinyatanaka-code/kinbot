@@ -21,6 +21,11 @@
 
 // 直近かけた会社は、この日数のあいだは「かけるリスト」に入れない（2026-12-14 福井さん「90日にする」。前は今日の分14日・流れと配る180日で別だった）
 export const RECENT_DAYS = 90;
+// 管理者の例外（mc_flow_force）で入れた会社だけは、「最近かけた」をこの日数で見る（2026-12-22 福井さん「お断りの決まりは越えて載せて、直近14日は外したままで」）。
+//   管理者が「いま検討時期が来ている」と会社を指定しても、90日以内に一度でも動きがあると今日の分に載らず、指定した25件のうち10件しか出なかったため。
+//   例外の会社かどうかは、流れの数え直しが mc_flow_rows.drop に書く FORCE_DROP で見分ける（新しい表・列は足さない）
+export const FORCE_RECENT_DAYS = 14;
+export const FORCE_DROP = "管理者の例外で架けるリストに入れた";
 
 // かけるリストに入っているか（SQL）。流れがまだ判定していない行（取り込んだばかりの行）は外さない（次の数え直しで判定される。6時間ごと）。
 //   判定済みで条件外（st が kakeru より小さい）の行だけを外す。切り口の callableSql（mccuts.js）と同じ形。
@@ -137,8 +142,10 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   if (m.done) return "done";
   //   it.pass＝流れが「売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける」と判定した会社（2026-12-15 福井さん）。
   //   SF のアーカイブと、90日以内のお断りでは外さない（30日以内の断りは流れの側で外している。従業員99名以下は外す）
-  if (m.qout && !(it.pass && m.qout === "arch")) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
-  if (!it.pass && rej >= since && rej > pos && rej >= blk) return "reject";
+  //   it.force＝管理者の例外の会社。同じくお断り・アーカイブでは外さず、「最近かけた」だけ14日で見る（2026-12-22）
+  const pass = it.pass || it.force;
+  if (m.qout && !(pass && m.qout === "arch")) return "out";   // 従業員99名以下・SF アーカイブ（「かける」の queueOut と同じ。2026-12-07）
+  if (!pass && rej >= since && rej > pos && rej >= blk) return "reject";
   if (blk >= gsince && blk > pos) return "gate";
   //   BALES で受付ブロックのまま、MOCHICALL ではまだ前向きに話せていない会社
   if (blockRe.test(String(it.cr || "")) && Number(it.lc || 0) >= gsince && Number(it.lc || 0) > pos) return "gate";
@@ -154,12 +161,12 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   if (m.mine && ms(m.next_at) > now && m.next_why !== humanWhy && !it.fu) return "wait";
   //   直近かけた・動きがあった会社（2026-12-09 福井さん「直近かけていないは14日」→ 2026-12-14 90日）。今日の動きは数えない（今日かけた会社は今日の分に残す＝かけた数が消えない）。
   //   約束の掛け直し（MOCHICALL の次の時刻・BALES の次回アクションが今日以前・追いかけ）がある会社は、RECENT_DAYS 日以内でも出す（約束の日にかけるため）
-  if (isRecent(lastTouchMs(it, m), { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at })) return "recent";
+  if (isRecent(lastTouchMs(it, m), { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at, days: it.force ? FORCE_RECENT_DAYS : RECENT_DAYS })) return "recent";
   return "";
 }
 // 直近（RECENT_DAYS 日以内）にかけた会社か。last＝最後にかけた日時（ミリ秒）、nd＝BALES の次回アクション日（YYYY-MM-DD）、fu＝BALES の追いかけ、nextAt＝MOCHICALL の次にかける時刻。
 //   今日かけた会社・約束の掛け直しがある会社は直近とみなさない（上の callableWhy の説明のとおり）。補充の候補を先に絞るときにも同じ式を使う
-export function isRecent(last, { day = "", now = Date.now(), nd = "", fu = false, nextAt = null } = {}) {
+export function isRecent(last, { day = "", now = Date.now(), nd = "", fu = false, nextAt = null, days = RECENT_DAYS } = {}) {
   const d0 = dayStartMs(day, now);
-  return !!last && last < d0 && last >= d0 - RECENT_DAYS * 86400e3 && !ms(nextAt) && !fu && !(nd && day && String(nd) <= day);   // 今日の0時から数えて RECENT_DAYS 日前の0時から、昨日の終わりまで（今日の動きは数えない）
+  return !!last && last < d0 && last >= d0 - days * 86400e3 && !ms(nextAt) && !fu && !(nd && day && String(nd) <= day);   // 今日の0時から数えて RECENT_DAYS 日前の0時から、昨日の終わりまで（今日の動きは数えない）
 }

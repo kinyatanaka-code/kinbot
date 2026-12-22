@@ -61,6 +61,15 @@ await t("③ 今日の分：pass の会社は SF アーカイブと90日のお�
   assert.equal(callableWhy({ pass: true }, { ban: "名簿" }, "2026-12-15", NOW), "ban", "禁止は外す");
   assert.equal(callableWhy({}, { qout: true }, "2026-12-15", NOW), "out", "前の形（真偽）も外す");
 });
+await t("③ 管理者の例外：お断り・アーカイブでは外さず、直近だけ14日で見る。受付での断り・禁止・アポ済み・99名以下・先の約束は外す（2026-12-22）", () => {
+  const D = "2026-12-15", ago = (n) => new Date(NOW - n * DAY).toISOString(), f = { force: true };
+  assert.equal(callableWhy(f, { rej: ago(60) }, D, NOW), ""); assert.equal(callableWhy(f, { rej: ago(15) }, D, NOW), "", "15日前のお断り");
+  assert.equal(callableWhy(f, { rej: ago(14) }, D, NOW), "recent", "14日前のお断り"); assert.equal(callableWhy({ ...f, la: NOW - 3 * DAY }, null, D, NOW), "recent");
+  assert.equal(callableWhy({ ...f, la: NOW - 30 * DAY }, null, D, NOW), ""); assert.equal(callableWhy({ la: NOW - 30 * DAY }, null, D, NOW), "recent", "例外でない会社は90日のまま");
+  assert.equal(callableWhy(f, { qout: "arch" }, D, NOW), ""); assert.equal(callableWhy(f, { qout: "emp" }, D, NOW), "out");
+  assert.equal(callableWhy(f, { blk: ago(40) }, D, NOW), "gate"); assert.equal(callableWhy(f, { ban: "名簿" }, D, NOW), "ban"); assert.equal(callableWhy(f, { sfprev: true }, D, NOW), "sfapo");
+  assert.equal(callableWhy(f, { next_at: new Date(NOW + 5 * DAY).toISOString() }, D, NOW), "later");
+});
 await t("④ 「かける」：pass の会社はアーカイブでも出す", () => {
   const r = { st_sf: "99：アーカイブ", emp_t: "300" };
   assert.equal(queueOut(r, { today: true }), "arch");

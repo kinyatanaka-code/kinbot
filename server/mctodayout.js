@@ -10,8 +10,8 @@
 //   reject＝直近90日以内に、担当者に断られた（MOCHICALL の「担当者接触：お断り」）
 //   gate  ＝直近30日以内に、受付で断られた（MOCHICALL の「受付ブロック」。BALES の最終架電結果が受付ブロックで、最終架電が30日以内のものも）
 //           2026-12-09 に90日→30日（福井さん「受付ブロックを定期的にアプローチ」。受付ブロックの掛け直しの間 mccadence.js BLOCK.days と同じにした）
-//   recent＝直近14日以内に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
-//           約束の掛け直し・次回アクションが今日以前・追いかけは14日以内でも入れる。今日の動きは数えない＝今日かけた会社は今日の分に残る）
+//   recent＝直近90日以内（管理者の例外の会社だけ14日以内）に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
+//           約束の掛け直し・次回アクションが今日以前・追いかけは日数の中でも入れる。今日の動きは数えない＝今日かけた会社は今日の分に残る）
 //   fin   ＝MOCHICALL で終わりにした会社（アポ・お断り・番号違いなど）（2026-12-09 福井さん）。
 //           「かける」は終わった会社を出さないのに、今日の分の枠には入って、かけられない1枠になっていた
 //   later ＝次にかける日が明日以降に決まっている（MOCHICALL の掛け直しの時刻。まだ MOCHICALL でかけていない会社は BALES の次回アクション日）
@@ -44,7 +44,7 @@ import { WHY_HUMAN, BLOCK, BLOCK_RE } from "./mccadence.js";
 import { OwnerName } from "./mcmodel_owner.js";
 import { companyKeyOf } from "./mcmodel_company.js";   // 会社名の鍵（何も読み込まないファイル）
 import { MUST_REJ_DAYS } from "./mcmust.js";   // 流れの「直近30日に断られた」と同じ日数
-import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS, flowPassReady } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
+import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS, flowPassReady, FORCE_DROP } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
 
 export { OUT_DAYS, RECENT_DAYS };
 //   受付ブロックで外す日数（受付ブロックの掛け直しの間と同じ。ここだけ長いと、30日後に掛け直しが来ても今日の分に入らない）
@@ -97,7 +97,7 @@ export const coKeyOk = (name) => { const k = companyKeyOf(name || ""); return k 
 //   it＝BALES の行から分かること { cr: 最終架電結果, lc: 最終架電日時（ミリ秒）, nd: 次回アクション日（YYYY-MM-DD・無ければ空）, fu: BALES の追いかけ（予定日が今日以前） }
 //   mc＝MOCHICALL のリード（無ければ null）{ rej, blk, pos: それぞれいちばん新しい記録の日時, next_at, next_why, last_at, whold, mine: 担当が今日の分を作る本人か }
 //   day＝今日（日本時間 YYYY-MM-DD）、now＝いま（ミリ秒）。入れない理由（reject・gate・later・when）か、入れてよければ ""
-//   決まりの本体は mccallable.js callableWhy（直近14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
+//   決まりの本体は mccallable.js callableWhy（直近90日以内・管理者の例外は14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
 export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) { return callableWhy(it, mc, day, now, { humanWhy: WHY_HUMAN, gateDays: GATE_DAYS, blockRe: BLOCK_RE }); }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {
@@ -116,12 +116,13 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     const sks = [...new Set(items.map((x) => x.sk))], mc = new Map();
     //   流れが pass を付けた行（売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける会社。2026-12-15 福井さん）。
     //   読めなければ空（前と同じく、お断り・アーカイブで外す）
-    const pass = new Set();
+    const pass = new Set(), force = new Set();   // force＝管理者の例外で入れた会社（2026-12-22。お断りで外さず、「最近かけた」は14日で見る。読めなければ空＝90日のまま）
     for (let i = 0; flowPassReady() && i < sks.length; i += 5000) {
       const ch = sks.slice(i, i + 5000);
-      const pr = await P().query(`SELECT fp.list_key || '|' || fp.row_key AS sk FROM mc_flow_pass fp
-        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)`, [ch]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
-      for (const r of pr.rows) pass.add(r.sk);
+      const pr = await P().query(`SELECT fp.list_key || '|' || fp.row_key AS sk,
+          EXISTS (SELECT 1 FROM mc_flow_rows fx WHERE fx.list_key = fp.list_key AND fx.row_key = fp.row_key AND fx.drop = $2) AS fc FROM mc_flow_pass fp
+        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)`, [ch, FORCE_DROP]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
+      for (const r of pr.rows) { pass.add(r.sk); if (r.fc) force.add(r.sk); }
     }
     const one = (o) => `(SELECT max(g.created_at) FROM mc_call_logs g WHERE g.lead_id IN (k.id, c.id) AND NOT g.undone AND g.outcome ${o})`;
     for (let i = 0; i < sks.length; i += 2000) {
@@ -164,7 +165,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     const bban = await balesBan(sks.filter((sk) => !mc.has(sk)), P0).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿・SF の一覧に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社もかけるリストに入れます）", e.message));
-    for (const it0 of items) { const b = bban.get(it0.sk), it = pass.has(it0.sk) && !co30.has(it0.sk) ? { ...it0, pass: true } : it0; const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || coOnly.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
+    for (const it0 of items) { const b = bban.get(it0.sk), it = force.has(it0.sk) ? { ...it0, pass: true, force: true } : pass.has(it0.sk) && !co30.has(it0.sk) ? { ...it0, pass: true } : it0; const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || coOnly.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });
   //   会社名の鍵 → 直近の記録 { rej, blk, pos, lg }（ミリ秒）。MOCHICALL の架電記録は全部で数千件なので、直近の分を会社名ごとにまとめて読む。

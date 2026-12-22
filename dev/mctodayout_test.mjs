@@ -335,6 +335,7 @@ await t("受付ブロックを記録すると、終わりにせず90日後（202
 
 await t("同じ会社の別のリード（電話が違うので重複の印なし）で断られた会社は、今日の分に入らない。売れる形（pass）でも30日以内なら入れない（2026-12-15 熊平製作所）", async () => {
   const { coKeyOk } = await import(pathToFileURL(path.join(ROOT, "server", "mctodayout.js")).href);
+  const { FORCE_DROP } = await import(pathToFileURL(path.join(ROOT, "server", "mccallable.js")).href);
   assert.equal(coKeyOk("株式会社熊平製作所"), coKeyOk("株式会社 熊平製作所")); assert.ok(coKeyOk("株式会社熊平製作所"));
   assert.equal(coKeyOk("株式会社AB"), "", "3文字に満たない名前は使わない（同じ名前の別の会社をまちがえて外さない）");
   await rebuild();
@@ -355,7 +356,18 @@ await t("同じ会社の別のリード（電話が違うので重複の印な�
   assert.ok(!keys.has(A1), "同じ会社の別のリードで昨日断られた会社は入らない");
   assert.ok(!keys.has(A2), "pass でも、同じ会社で5日前に断られた会社は入らない");
   assert.ok(info.today_out.reject >= 2, JSON.stringify(info.today_out));
-  await q(`DELETE FROM mc_flow_pass WHERE list_key = $1 AND row_key = $2`, [LK, A2]).catch(() => {});
+  //   管理者の例外（2026-12-22 福井さん「お断りの決まりは越えて載せて、直近14日は外したままで」）：
+  //   A2 は20日前のお断り → 載る。A1 は昨日のお断り → 14日以内なので例外でも載らない
+  await q(`UPDATE mc_call_logs SET created_at = $2 WHERE lead_id = $1`, [o41, ago(20)]);
+  await q(`INSERT INTO mc_flow_pass (list_key, row_key) VALUES ($1, $2)`, [LK, A1]);
+  for (const k of [A1, A2]) await q(`INSERT INTO mc_flow_rows (list_key, row_key, st, drop) VALUES ($1, $2, 4, $3)`, [LK, k, FORCE_DROP]);
+  await new Promise((ok) => setTimeout(ok, 31e3));
+  await rebuild();
+  const f = await todayKeys();
+  assert.ok(f.keys.has(A2), "例外の会社は、20日前に断られていても載る");
+  assert.ok(!f.keys.has(A1), "例外の会社でも、昨日動きがあれば載らない");
+  await q(`DELETE FROM mc_flow_rows WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, [A1, A2]]);
+  await q(`DELETE FROM mc_flow_pass WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, [A1, A2]]);
 });
 
 await t("重さ：受付ブロックを戻す処理（起動のとき1回だけ）は、リード3万件・うち受付ブロックで終わり1万件でも数秒", async () => {
