@@ -204,10 +204,18 @@ function trackResponse(meta, res) {
 const shoboAls = new AsyncLocalStorage();
 const SHOBO_PATH = /^\/(mochica|api\/mochica|api\/mccall|api\/mcdash|api\/mcaudit)(\/|$|\?)/;
 export function shoboContextMiddleware(req, _res, next) {
-  if (SHOBO_PATH.test(req.path || req.url || "")) return shoboAls.run({ shobo: true }, next);
+  if (SHOBO_PATH.test(req.path || req.url || "") || isShoboOwner(req.user)) return shoboAls.run({ shobo: true }, next);
   next();
 }
 export function runAsShobo(fn) { return shoboAls.run({ shobo: true }, fn); }
+// ───── MOCHICA の人の分は、DOC のキーを使わない（2026-12-22 田中さん「SHOBO,MOCHICALLにDOC側のGooglecloudの一切APIは使わない」）─────
+//   画面の場所だけで見分けていたので、MOCHICA の担当の商談（録画ボットの要約など）・Zoom の通話の要約・kinbot の共通の画面を MOCHICA の人が使ったときは、
+//   DOC のキーで動いていた。だれの分か（持ち主のメール）でも見分け、MOCHICA だけの人なら SHOBO のキーに回す。
+//   両方の事業を持つ人は DOC として扱う。名簿は index.js が 10分ごとに入れる
+let shoboOwners = new Set();
+export function setShoboOwners(emails) { shoboOwners = new Set([...(emails || [])].map((e) => String(e || "").toLowerCase()).filter(Boolean)); }
+export function isShoboOwner(email) { return !!email && shoboOwners.has(String(email).toLowerCase()); }
+export function runForOwner(email, fn) { return isShoboOwner(email) ? runAsShobo(fn) : fn(); }
 // 専用キーの名前は SHOBO_GEMINI_API_KEY が正。ただし Railway に MOCHICA の名前で入れられることがあるので（2026-11-23 福井さん）、
 // その名前でも読む。名前違いで「未設定」になり、SHOBO の AI が全部止まるのを防ぐため。
 const SHOBO_KEY_NAMES = ["SHOBO_GEMINI_API_KEY", "MOCHICA_GEMINI_API_KEY", "MOCHCA_GEMINI_API_KEY"];
@@ -240,7 +248,8 @@ function isShoboCall() {
   const lim = Error.stackTraceLimit; Error.stackTraceLimit = 40; const st = String(new Error().stack || ""); Error.stackTraceLimit = lim;
   // mcp.js（kinbot のコネクタ）は名前が mc で始まるだけで SHOBO ではない。SHOBO を止めたときに
   //   コネクタの AI まで止まらないよう外す（2026-12-15）。MOCHICALL の道具は mc*.js を通るので、そちらで SHOBO と分かる
-  return /\/server\/mc(?!p\.js)[a-z]+\.js:\d+/.test(st);
+  //   index.js の中の MOCHICA の処理（mcCalMatchOne など、mc＋大文字の関数）も SHOBO。操作の記録（mcAuditMiddleware）は全部の画面が通るので外す
+  return /\/server\/mc(?!p\.js|audit\.js)[a-z]+\.js:\d+/.test(st) || /\bat (?:async )?mc(?!AuditMiddleware)[A-Z]\w* \([^)]*\/server\/index\.js:/.test(st);
 }
 const jstMonth = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
 let shoboSpend = { month: jstMonth(), jpy: 0, calls: 0, blocked: 0 };

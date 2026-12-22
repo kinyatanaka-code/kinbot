@@ -1,4 +1,5 @@
 // server/sessions.js
+import { runForOwner } from "./gemini_failover.js";
 import { analyze, analyzeMeeting, analyzeDeep, answerQuestion, extractQaPairs, splitPhases } from "./analyzer.js";
 import { createMeeting, saveMeeting, saveAnalysis, saveDeepAnalysis, getMeeting, setDealStatusAuto, getSettings, companyFromTitle, getDealBrief, normCompanyKey, getKnowledgeContext, searchQaBank, addQaPairs, saveChapters } from "./db.js";
 import { buildChapters } from "./chapters.js";
@@ -414,6 +415,9 @@ class Session {
     }
   }
 }
+
+// MOCHICA の担当の商談は、AI を DOC のキーで動かさない（2026-12-22 田中さん）。中の処理はそのままで、呼ぶ入口だけ包む
+for (const n of ["maybeAnswer", "maybeAnalyze", "finalizeAnalysis"]) { const f = Session.prototype[n]; Session.prototype[n] = function (...a) { return runForOwner(this.owner, () => f.apply(this, a)); }; }
 
 // 商談確定後に呼ぶフック（index.js が runExtraction を登録する）
 let onMeetingFinalized = null;

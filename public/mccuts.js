@@ -728,7 +728,7 @@
         <div class="ct-row"><span class="ct-st ${paid ? "ok" : "none"}">${paid ? "Google から取れる状態" : "Google からの取得は止めている"}</span>
           <span class="mc-note">見込み：1社 約 ${K.perCompany ? `${K.perCompany[0]}〜${K.perCompany[1]}` : "—"}円（Google を1〜${nf(P.maxQ)}回）・1日の上限 ${nf(P.daily)}社＝最大 約 ${yen(K.perDayMax)}・まだ分からない ${nf(C.todo)}社を全部で 約 ${K.allTodo ? `${yen(K.allTodo[0])}〜${yen(K.allTodo[1])}` : "—"}。今日 ${nf(T.companies)}社・${nf(T.queries)}回（約 ${yen(T.yen)}）</span></div>
         <div class="ct-row"><input class="ct-inp" data-fpn type="number" min="1" max="500" value="50" aria-label="何社調べるか" style="width:90px"><button type="button" class="mt-btn ghost" data-fprun ${R.running ? "disabled" : ""}>${R.running ? `取っています… ${nf(R.done)}/${nf(R.total)}社` : paid ? "営業時間をまとめて取る" : "kincall の控えから写す（0 円）"}</button>
-          <span class="mc-note">${paid ? "結果が「営業時間外」だった会社から先に調べます" : `お金のかかる取得は、田中さんの許可のあと Railway に MCCALL_HOURS=1 ${h.keyOn ? "" : "と GOOGLE_PLACES_API_KEY "}を入れると動きます。いまは kincall が前に取った営業時間がある会社だけ写します`}</span></div>
+          <span class="mc-note">${paid ? "結果が「営業時間外」だった会社から先に調べます" : `お金のかかる取得は、田中さんの許可のあと Railway に MCCALL_HOURS=1 ${h.keyOn ? "" : "と MOCHICA_PLACES_API_KEY "}を入れると動きます。いまは kincall が前に取った営業時間がある会社だけ写します`}</span></div>
         ${msg ? `<div class="mc-note">${esc(msg)}</div>` : ""}${R.note ? `<div class="ct-lerr">${esc(R.note)}</div>` : ""}
         ${!R.running && R.at ? `<div class="mc-note">前回：${nf(R.done)}/${nf(R.total)}社を見て ${nf(R.found)}社で分かりました（うち kincall の控え ${nf(R.free)}社・Google ${nf(R.queries)}回）</div>` : ""}
         <div class="ct-row"><button type="button" class="mt-btn ghost" data-fpclose>閉じる</button></div>`;
