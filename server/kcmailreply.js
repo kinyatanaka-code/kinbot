@@ -9,7 +9,7 @@
 //
 // 返信と数えないもの：社内の人・Pardot などの通知・届かなかった知らせ・自動返信（不在など）・返信ではない新しいメール（売り込みなど）
 // 外さないリード：ジャッジ・営業フォロー・アポ（すでに担当者が追いかけているため。電話の担当の画面から急に消さない）
-import { dbPool, foldCompanyVariants } from "./db.js";
+import { dbPool, foldCompanyVariants, normCompanyKey } from "./db.js";
 
 export const MAIL_REPLY_BOX = "contact_doc@neo-career.co.jp";
 const INNER = /@(?:[a-z0-9-]+\.)*(?:neo-career|neocareer)\.co\.jp$/i;
@@ -70,8 +70,18 @@ export function companyHit(company, r) {
   if ((v.len >= 4 || (v.len >= 3 && v.kana)) && v.alone.test(r.flatName)) return true;   // 差出人の名前（「ニットク 原口」など）
   return v.len >= 6 && v.alone.test(r.flat);
 }
-// リードと返信の突き合わせ。強い順に メールアドレス → 会社のドメイン → 会社名
-export function matcher(replies) {
+// いくつもの会社で使っているドメイン（日立・NEC・ホンダの販売店など、グループで同じアドレスのもの）。
+//   同じドメインでも別の会社のことがあるので、会社名も同じときだけ外し、違うときは「確認が必要」に出す
+export function sharedDomains(leads) {
+  const by = new Map();
+  for (const t of leads) {
+    const k = normCompanyKey(t.company); if (!k) continue;
+    for (const e of addrsOf(t.email)) { const d = domainOf(e); if (isFree(d)) continue; const ks = by.get(d) || by.set(d, []).get(d); if (!ks.some((x) => x.includes(k) || k.includes(x))) ks.push(k); }
+  }
+  return new Set([...by].filter(([, ks]) => ks.length > 1).map(([d]) => d));
+}
+// リードと返信の突き合わせ。強い順に メールアドレス → 会社のドメイン → 会社名。maybe は「人が確かめたほうがよい」
+export function matcher(replies, shared = new Set()) {
   const rs = replies.map((r) => ({ ...r, flat: flatOf(r.text), flatName: flatOf(r.name) })).sort((a, b) => new Date(b.at) - new Date(a.at));
   const byMail = new Map(), byDom = new Map();
   for (const r of rs) for (const e of r.emails || []) { if (!byMail.has(e)) byMail.set(e, r); const d = domainOf(e); if (!isFree(d) && !byDom.has(d)) byDom.set(d, r); }
@@ -79,10 +89,12 @@ export function matcher(replies) {
   return (lead) => {
     const es = addrsOf(lead.email);
     for (const e of es) if (byMail.has(e)) return { r: byMail.get(e), how: "メールアドレスが同じ" };
-    for (const e of es) { const d = domainOf(e); if (byDom.has(d)) return { r: byDom.get(d), how: `会社のアドレスが同じ（@${d}）` }; }
-    const c = String(lead.company || "").trim(); if (!c) return null;
-    if (!memo.has(c)) memo.set(c, rs.find((r) => companyHit(c, r)) || null);
-    return memo.get(c) ? { r: memo.get(c), how: "会社名が同じ" } : null;
+    let grp = null;
+    for (const e of es) { const d = domainOf(e); if (!byDom.has(d)) continue; if (!shared.has(d)) return { r: byDom.get(d), how: `会社のアドレスが同じ（@${d}）` }; grp = grp || d; }
+    const c = String(lead.company || "").trim();
+    if (c && !memo.has(c)) memo.set(c, rs.find((r) => companyHit(c, r)) || null);
+    if (c && memo.get(c)) return { r: memo.get(c), how: "会社名が同じ" };
+    return grp ? { r: byDom.get(grp), how: `グループの会社と同じアドレス（@${grp}）`, maybe: true } : null;
   };
 }
 
@@ -129,24 +141,24 @@ export async function saveReplies(msgs) {
 export async function applyMailReplies(isMail, { dry = false } = {}) {
   await ensure(); const pool = dbPool();
   const { rows: rs } = await pool.query(`SELECT id, at, from_email, from_name, emails, subject, body FROM kc_mail_replies WHERE ok`);
-  if (!rs.length) return { leads: 0, added: 0, items: [] };
+  if (!rs.length) return { leads: 0, added: 0, items: [], maybe: [] };
   const { rows: leads } = await pool.query(
-    `SELECT t.id, t.company, t.email, COALESCE(t.stage,'') AS stage, COALESCE(t.status,'') AS status, t.judged_at, l.name AS list_name, l.list_kind, l.owner
+    `SELECT t.id, o.target_id AS done, t.company, t.email, COALESCE(t.stage,'') AS stage, COALESCE(t.status,'') AS status, t.judged_at, l.name AS list_name, l.list_kind, l.owner
        FROM call_targets t JOIN call_lists l ON l.id = t.list_id LEFT JOIN kc_mail_reply_out o ON o.target_id = t.id
-      WHERE o.target_id IS NULL AND NOT COALESCE(l.closed,false)`);
-  const hit = matcher(rs.map((r) => ({ id: r.id, at: r.at, name: r.from_name, emails: r.emails || [], text: `${r.from_name}\n${r.body}`, subject: r.subject })));
-  const items = []; let n = 0, kept = 0;
+      WHERE NOT COALESCE(l.closed,false)`);
+  const hit = matcher(rs.map((r) => ({ id: r.id, at: r.at, name: r.from_name, emails: r.emails || [], text: `${r.from_name}\n${r.body}`, subject: r.subject })), sharedDomains(leads));
+  const items = [], maybe = []; let n = 0, kept = 0;
   for (const t of leads) {
-    if (!isMail(t.list_name, t.list_kind)) continue; n++;
+    if (t.done || !isMail(t.list_name, t.list_kind)) continue; n++;
     const h = hit(t); if (!h) continue;
     if (t.judged_at || /ジャッジ|営業フォロー|アポ/.test(`${t.stage} ${t.status}`)) { kept++; continue; }
-    items.push({ id: t.id, company: t.company, list: t.list_name, how: h.how, msg: h.r.id, at: h.r.at, from: h.r.name });
+    (h.maybe ? maybe : items).push({ id: t.id, company: t.company, list: t.list_name, how: h.how, msg: h.r.id, at: h.r.at, from: h.r.name || (h.r.emails || [])[0] || "", body: String(h.r.text || "").slice(0, 240) });
   }
   if (!dry && items.length) {
     await pool.query(`INSERT INTO kc_mail_reply_out (target_id, msg_id, how) SELECT * FROM unnest($1::int[], $2::text[], $3::text[]) ON CONFLICT (target_id) DO NOTHING`, [items.map((x) => x.id), items.map((x) => x.msg), items.map((x) => x.how)]);
     await mailReplyOutIds(true);
   }
-  return { leads: n, added: items.length, kept, items };
+  return { leads: n, added: items.length, kept, items, maybe };
 }
 export async function listMailReplyOut() {
   await ensure();
@@ -155,6 +167,12 @@ export async function listMailReplyOut() {
        FROM kc_mail_reply_out o JOIN call_targets t ON t.id = o.target_id LEFT JOIN call_lists l ON l.id = t.list_id LEFT JOIN kc_mail_replies r ON r.id = o.msg_id ORDER BY (o.restored_at IS NOT NULL), r.at DESC NULLS LAST LIMIT 2000`);
   const { rows: c } = await dbPool().query(`SELECT count(*) FILTER (WHERE ok)::int AS replies, count(*) FILTER (WHERE NOT ok AND why = '自動返信')::int AS auto, max(at) FILTER (WHERE ok) AS last_at, min(at) FILTER (WHERE ok) AS first_at FROM kc_mail_replies`);
   return { items: rows, ...c[0] };
+}
+// 「確認が必要」に出たものを、人が決める（外す／外さない）。外さないと決めたものは、もう出さない
+export async function decideMailReplied(items, by, out) {
+  await ensure();
+  for (const x of items) await dbPool().query(`INSERT INTO kc_mail_reply_out (target_id, msg_id, how, restored_at, restored_by) VALUES ($1,$2,$3,${out ? "NULL" : "now()"},$4) ON CONFLICT (target_id) DO NOTHING`, [x.id, x.msg, x.how, by || null]);
+  await mailReplyOutIds(true); return items.length;
 }
 export async function recentMailReplyOut(ms) {
   await ensure(); const { rows } = await dbPool().query(`SELECT t.id, t.company, o.how FROM kc_mail_reply_out o JOIN call_targets t ON t.id = o.target_id WHERE o.restored_at IS NULL AND o.at >= now() - ($1::float8 * interval '1 millisecond')`, [ms]); return rows;

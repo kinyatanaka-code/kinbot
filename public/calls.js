@@ -12169,7 +12169,7 @@ async function csvSend(dryRun) {
           const r = await fetch("/api/calls/mail-replies/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ withinMs: Date.now() - 始めた時刻 + 1000 }) }); const d = await r.json();
           if (!r.ok) throw new Error(d.error || "");
           const co = [...new Set((d.recent || []).map((x) => x.company).filter(Boolean))];
-          say(前 + `　メルマガに返信があった ${(d.recent || []).length}件を外しました` + (co.length ? `（${co.slice(0, 5).join("、")}${co.length > 5 ? " ほか" : ""}）` : "") + (d.warn ? "　※いまは新しいメールを読めず、前に読んだ返信だけで見ています" : ""));
+          say(前 + `　メルマガに返信があった ${(d.recent || []).length}件を外しました` + (co.length ? `（${co.slice(0, 5).join("、")}${co.length > 5 ? " ほか" : ""}）` : "") + ((d.maybe || []).length ? `　確認が必要 ${d.maybe.length}件（「メルマガの返信あり」のカードから）` : "") + (d.warn ? "　※いまは新しいメールを読めず、前に読んだ返信だけで見ています" : ""));
         } catch (e) { say(前 + "　※メルマガの返信は確かめられませんでした。「メルマガの返信あり」のカードから確かめてください"); }
       }
       loadLists();
@@ -13092,15 +13092,21 @@ async function openMailReplies() {
     box.innerHTML = `<div class="note" style="margin-bottom:10px">${esc(d.box)} あての返信を読み、メルマガのリストから <b>メールアドレス・会社のアドレス・会社名</b> が同じところを外します。リストを入れたときと、1時間ごとに自動で見ます。自動返信は数えません。ジャッジ・営業フォロー・アポのリードは外しません。</div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${d.can ? `<button type="button" class="btn" id="mrRun">いま返信を確かめる</button>` : ""}<span class="note">返信 ${Number(d.replies || 0).toLocaleString()}通${d.last_at ? `（いちばん新しい ${md(d.last_at)}）` : ""} ／ 外しているリード ${on.toLocaleString()}件</span></div>
       <div class="note" id="mrMsg" style="margin-bottom:8px;color:#0d5b47">${esc(msg)}</div>
+      ${(d.maybe || []).length ? `<div style="font-weight:700;margin:4px 0">確認が必要（${d.maybe.length}件）</div><div class="note" style="margin-bottom:6px">グループの会社で同じメールアドレスを使っているため、返信したのが別の会社かもしれません。まだ外していません。</div><div style="overflow-x:auto;margin-bottom:14px"><table class="sh-table"><tr><th>会社名</th><th>リスト</th><th>返信</th><th></th></tr>${d.maybe.map((x) => `<tr><td>${esc(x.company || "")}</td><td>${esc(x.list || "")}</td><td title="${esc(x.body || "")}">${esc(md(x.at))} ${esc(x.from)}<div class="note">${esc(x.how)}</div><div class="note">${esc(String(x.body || "").replace(/\s+/g, " ").slice(0, 80))}</div></td><td style="white-space:nowrap">${d.can ? `<button type="button" class="btn" data-mrdec="${x.id}" data-out="1">外す</button> <button type="button" class="btn ghost" data-mrdec="${x.id}">外さない</button>` : ""}</td></tr>`).join("")}</table></div><div style="font-weight:700;margin:4px 0">外したところ</div>` : ""}
       ${d.items.length ? `<div style="overflow-x:auto"><table class="sh-table"><tr><th>会社名</th><th>リスト</th><th>外した理由</th><th>返信</th><th></th></tr>${d.items.map((x) => `<tr${x.restored_at ? ' style="opacity:.55"' : ""}><td>${esc(x.company || "")}</td><td>${esc(x.list_name || "")}</td><td>${esc(x.how || "")}</td><td title="${esc(x.body || "")}">${esc(md(x.reply_at))} ${esc(x.from_name || x.from_email || "")}<div class="note">${esc(String(x.body || "").replace(/\s+/g, " ").slice(0, 60))}</div></td><td>${d.can ? `<button type="button" class="btn ghost" data-mrback="${x.id}" data-on="${x.restored_at ? "0" : "1"}" style="white-space:nowrap">${x.restored_at ? "また外す" : "リストに戻す"}</button>` : ""}</td></tr>`).join("")}</table></div>` : `<div class="note">まだ外したところはありません。メルマガのリスト（名前に「メルマガ」が入るリスト）を入れると、ここに出ます。</div>`}`;
     const run = box.querySelector("#mrRun");
     if (run) run.addEventListener("click", async () => {
       run.disabled = true; run.textContent = "メールを読んでいます…";
       try { const r = await post("/api/calls/mail-replies/run", {}); if (r.added) changed = true;
-        msg = `メルマガのリード ${Number(r.leads || 0).toLocaleString()}件のうち、${r.added}件を新しく外しました` + (r.kept ? `（ジャッジなど ${r.kept}件はそのまま）` : "") + (r.warn ? `。メールは読めませんでした：${r.warn}` : ""); }
+        msg = `メルマガのリード ${Number(r.leads || 0).toLocaleString()}件のうち、${r.added}件を新しく外しました` + (r.kept ? `（ジャッジなど ${r.kept}件はそのまま）` : "") + ((r.maybe || []).length ? `。確認が必要なところが ${r.maybe.length}件あります` : "") + (r.warn ? `。メールは読めませんでした：${r.warn}` : ""); }
       catch (e) { msg = e.message; }
       draw();
     });
+    box.querySelectorAll("[data-mrdec]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await post("/api/calls/mail-replies/decide", { id: Number(b.dataset.mrdec), out: b.dataset.out === "1" }); changed = true; msg = b.dataset.out === "1" ? "外しました" : "そのまま残しました。もう確認には出しません"; } catch (e) { msg = e.message; }
+      draw();
+    }));
     box.querySelectorAll("[data-mrback]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       try { await post("/api/calls/mail-replies/restore", { ids: [Number(b.dataset.mrback)], on: b.dataset.on === "1" }); changed = true; msg = b.dataset.on === "1" ? "リストに戻しました。このリードは、もう自動では外しません" : "また外しました"; } catch (e) { msg = e.message; }
