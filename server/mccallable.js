@@ -20,7 +20,9 @@
 //   流れの「最近かけた」（mcicp.js recentOut）もこの数を使う。管理者が画面で日数を変えることはできない（変えると数字がまたずれるため）。
 
 // 直近かけた会社は、この日数のあいだは「かけるリスト」に入れない（2026-12-14 福井さん「90日にする」。前は今日の分14日・流れと配る180日で別だった）
-export const RECENT_DAYS = 90;
+//   2026-12-22 福井さん「断り以外は30日に」：不在・営業フォローなどで終わった会社は30日あけば入れる。断られた会社（担当者のお断り・受付ブロック）は OUT_DAYS（90日）のまま。
+//   なぜ：前回から31〜90日の会社のアポ率（7/662）が、未架電（7/1,753）や91日以上（4/643）より高めなのに、90日で外していたため
+export const RECENT_DAYS = 30;
 // 管理者の例外（mc_flow_force）で入れた会社だけは、「最近かけた」をこの日数で見る（2026-12-22 福井さん「お断りの決まりは越えて載せて、直近14日は外したままで」）。
 //   管理者が「いま検討時期が来ている」と会社を指定しても、90日以内に一度でも動きがあると今日の分に載らず、指定した25件のうち10件しか出なかったため。
 //   例外の会社かどうかは、流れの数え直しが作る表 mc_flow_forced で見分ける（もともと条件に合っていた会社も、例外に登録してあれば入る）
@@ -62,6 +64,10 @@ export const leadPassSql = (t) => (flowPassReady() ? `(${t}.src = 'bales' AND EX
       AND fp.row_key = substr(${t}.src_key, length(split_part(${t}.src_key, '|', 1)) + 2)))` : "FALSE");
 // 断られた会社を、この日数のあいだは入れない（受付ブロックも同じ）
 export const OUT_DAYS = 90;
+// 番号が使われていない・違うと分かった架電結果の書き方（mcapo.js prevBucket の「使われていない番号」と同じ）。30日で戻してもつながらないので、断りと同じ90日あける（2026-12-22 福井さん）
+export const DEAD_TEL_RE = /使われて|現在使用|番号.*(?:違|誤)/;
+// 断りと見なす架電結果の書き方（BALES の最終架電結果）。担当者のお断り・受付ブロックの両方
+export const REFUSED_RE = /お断り|受付(?:ブロック|NG|ＮＧ|拒否)/;
 
 // かけられない理由の名前と説明（画面・報告に出す）。先に当てはまったものが理由になる
 export const CALLABLE_WHY = {
@@ -161,6 +167,14 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   //   直近かけた・動きがあった会社（2026-12-09 福井さん「直近かけていないは14日」→ 2026-12-14 90日）。今日の動きは数えない（今日かけた会社は今日の分に残す＝かけた数が消えない）。
   //   約束の掛け直し（MOCHICALL の次の時刻・BALES の次回アクションが今日以前・追いかけ）がある会社は、RECENT_DAYS 日以内でも出す（約束の日にかけるため）
   if (isRecent(lastTouchMs(it, m), { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at, days: it.force ? FORCE_RECENT_DAYS : RECENT_DAYS })) return "recent";
+  //   断られた会社は90日（2026-12-22）。上の reject・gate を通る会社（売れる形の例外 pass・BALES の最終架電結果だけがお断りの会社）も、
+  //   「最近かけた」が90日だったときは90日止まっていた。30日に縮めたことで、断られて31日目に戻らないようにする。
+  //   約束の掛け直しがある会社は「最近かけた」と同じく出す。管理者の例外（force）は14日の決まりのまま
+  if (!it.force) {
+    if (DEAD_TEL_RE.test(String(it.cr || "")) && ms(it.lc) >= ms(m.last_at) && isRecent(ms(it.lc), { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at, days: OUT_DAYS })) return "recent";
+    const br = REFUSED_RE.test(String(it.cr || "")) ? ms(it.lc) : 0, ref = Math.max(rej, blk, br);
+    if (ref > pos && isRecent(ref, { day, now, nd: it.nd, fu: it.fu, nextAt: m.next_at, days: OUT_DAYS })) return br === ref ? (blockRe.test(String(it.cr || "")) ? "gate" : "reject") : blk > rej ? "gate" : "reject";
+  }
   return "";
 }
 // 直近（RECENT_DAYS 日以内）にかけた会社か。last＝最後にかけた日時（ミリ秒）、nd＝BALES の次回アクション日（YYYY-MM-DD）、fu＝BALES の追いかけ、nextAt＝MOCHICALL の次にかける時刻。

@@ -125,8 +125,8 @@ await t("決まり：MOCHICALL で終わりにした会社（アポ・番号違�
 });
 await t("決まり：直近90日（今日より前。2026-12-14 に14日→90日）に、商談も含めた活動（BALES の最終活動・最終架電・MOCHICALL の最終架電）がある会社は入れない（2026-12-09）", () => {
   assert.equal(todayOutWhy({ la: day0 - 3600e3 }, null, DAY, NOW), "recent", "昨日の最終活動");
-  assert.equal(todayOutWhy({ la: day0 - 90 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど90日前の0時は入る（2026-12-14 14日→90日）");
-  assert.equal(todayOutWhy({ la: day0 - 90 * 86400e3 - 1 }, null, DAY, NOW), "", "90日より前は入れる");
+  assert.equal(todayOutWhy({ la: day0 - 30 * 86400e3 }, null, DAY, NOW), "recent", "ちょうど30日前の0時は入る（2026-12-14 14日→90日）");
+  assert.equal(todayOutWhy({ la: day0 - 30 * 86400e3 - 1 }, null, DAY, NOW), "", "30日より前は入れる");
   assert.equal(todayOutWhy({ lc: day0 - 2 * 86400e3 }, null, DAY, NOW), "recent", "BALES の最終架電");
   assert.equal(todayOutWhy({}, { last_at: ago(0.0001 + (NOW - day0) / 86400e3 + 1) }, DAY, NOW), "recent", "MOCHICALL の最終架電（昨日）");
   assert.equal(todayOutWhy({ la: day0 + 60e3 }, null, DAY, NOW), "", "今日の活動は数えない（今日かけた会社は done が見る）");
@@ -239,18 +239,18 @@ await t("「かける」が出さない会社（お客さまの引用・リサ�
   assert.ok(left >= 100 - 7, `かけられる会社が100件近く入っている：${left}`);
 });
 
-await t("直近90日に活動（商談など）がある会社は、作り直した今日の分に入らない。100日前の活動・活動なしは入る（2026-12-09・12-14 に14日→90日）", async () => {
+await t("直近30日に活動（商談など）がある会社は、作り直した今日の分に入らない。45日前の活動・活動なしは入る（2026-12-09・12-14 に14日→90日）", async () => {
   const before = (await todayKeys()).keys;
   assert.ok(["m030", "m031", "m032", "m033"].every((k) => before.has(k)), "前の今日の分には入っている");
   const setData = (k, o) => q(`UPDATE mochica_bales_rows SET data = data || $3::jsonb WHERE list_key = $1 AND row_key = $2`, [LK, k, JSON.stringify(o)]);
   await setData("m030", { lastActivityAt: ago(1).toISOString(), lastActivityTypeText: "商談" });   // 商談（BALES の最終活動）
   await setData("m031", { lastCalledAt: ago(3).toISOString() });                                  // BALES の最終架電
   await q(`UPDATE mc_call_leads SET last_at = $2, next_at = NULL WHERE src_key = $1`, [sk("m032"), ago(2)]);   // MOCHICALL の最終架電
-  await setData("m033", { lastActivityAt: ago(100).toISOString() });                              // 100日前は入る
+  await setData("m033", { lastActivityAt: ago(45).toISOString() });                               // 45日前は入る（2026-12-22 に90日→30日）
   await rebuild();
   const { keys, info } = await todayKeys();
   for (const k of ["m030", "m031", "m032"]) assert.ok(!keys.has(k), `${k} は直近の活動があるので入らない`);
-  assert.ok(keys.has("m033"), "100日前の活動は入る");
+  assert.ok(keys.has("m033"), "45日前の活動は入る");
   assert.ok(info.today_out.recent >= 3, JSON.stringify(info.today_out));
 });
 

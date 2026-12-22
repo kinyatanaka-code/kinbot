@@ -23,6 +23,7 @@
 // AI・有料の API は使わない（もう入っている調べの結果を読むだけ）。
 
 import { leadOfKeys } from "./mcrowlink.js";
+import { OUT_DAYS } from "./mccallable.js";   // 断りの90日（流れの「最近かけた」が見る。2026-12-22）
 import { empParse, empNorm } from "./mcmodel_band.js";   // 従業員数の読み方（切り口・充足率と同じ。2026-12-14）   // リード⇄行の結び方（server/mcrowlink.js。mcrowlink.js は何も読み込まないので輪にならない）
 
 export const MUST_EMP = 100;        // 従業員数の下限
@@ -97,7 +98,9 @@ export function mustJudge(r = {}, on = { rej30: true, evGrad: true, evEmp: true 
   }
   ev.emp = small || big;
   if (on.evEmp && !(ev.emp && ev.emp.ok)) flags.push("evEmp");
-  return { ok: !flags.length, flags, why: flags.length ? MUST_WHY[flags[0]] : "", ev, keep: !!(r.today || r.promise), today: !!r.today, cn: String(r.cn || "").slice(0, 80) };
+  //   rejAt・posAt＝最後に断られた・前向きに話せた日時（90日分。流れの「断られてから90日」が使う。30日の判定は上の since で見る）
+  const tm = (v) => { const n = v ? new Date(v).getTime() : NaN; return Number.isFinite(n) ? n : 0; };
+  return { rejAt: Number.isFinite(ja) ? ja : 0, posAt: tm(r.pos_at), ok: !flags.length, flags, why: flags.length ? MUST_WHY[flags[0]] : "", ev, keep: !!(r.today || r.promise), today: !!r.today, cn: String(r.cn || "").slice(0, 80) };
 }
 
 // どの条件を見るか（「条件を直す」の設定から。読めなければ全部オン＝決まりを守る側に倒す）。1分覚える
@@ -195,7 +198,7 @@ export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(),
         c.research->>'employees' AS emp_r, c.research->>'empBy' AS emp_rby, c.research->>'empUrl' AS emp_rurl, c.newgrad AS ng,
         ${hasSize ? "s.emp AS emp_s, s.emp_text AS emp_st, s.emp_src, s.emp_url" : "NULL::int AS emp_s, NULL AS emp_st, NULL AS emp_src, NULL AS emp_url"},
         ${hasMn ? "y.data->>'status' AS mn_st, y.data->>'url' AS mn_url" : "NULL AS mn_st, NULL AS mn_url"},
-        ${hasLog ? "j.created_at AS rej_at, j.outcome AS rej_kind, j.caller AS rej_by" : "CASE WHEN $4::int > 0 THEN NULL::timestamptz END AS rej_at, NULL AS rej_kind, NULL AS rej_by"},
+        ${hasLog ? "j.created_at AS rej_at, j.outcome AS rej_kind, j.caller AS rej_by, j.pos_at" : "CASE WHEN $4::int > 0 THEN NULL::timestamptz END AS rej_at, NULL AS rej_kind, NULL AS rej_by, NULL::timestamptz AS pos_at"},
         r.data->>'callResult' AS cr, r.data->>'lastCalledAt' AS lc, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'会社名') AS cn,
         r.data AS d, ${CK} AS ck2, c.seg->>'pref' AS cpref, c.phone AS cphone,
         (left(COALESCE(r.data->>'lastCalledAt',''), 10) = to_char(now() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD')
@@ -209,13 +212,15 @@ export async function mustCheck(pool, pairs, { on = undefined, now = Date.now(),
       LEFT JOIN mc_call_leads c ON c.id = COALESCE(c0.dup_of, c0.id)
       ${hasSize ? `LEFT JOIN mc_size s ON s.ckey = ${CK}` : ""}
       ${hasMn ? `LEFT JOIN mc_mynavi y ON y.ckey = ${CK}` : ""}
-      ${hasLog ? `LEFT JOIN LATERAL (SELECT g.created_at, g.outcome, g.caller FROM mc_call_logs g
-        WHERE g.lead_id IN (c0.id, c.id) AND NOT g.undone AND g.outcome IN ('reject', 'blocked') AND g.created_at >= now() - ($4::int * interval '1 day')
-        ORDER BY g.created_at DESC LIMIT 1) j ON true` : ""}`;
+      ${hasLog ? `LEFT JOIN LATERAL (SELECT max(g.created_at) FILTER (WHERE g.outcome IN ('reject', 'blocked')) AS created_at,
+          (array_agg(g.outcome ORDER BY g.created_at DESC) FILTER (WHERE g.outcome IN ('reject', 'blocked')))[1] AS outcome,
+          (array_agg(g.caller ORDER BY g.created_at DESC) FILTER (WHERE g.outcome IN ('reject', 'blocked')))[1] AS caller,
+          max(g.created_at) FILTER (WHERE g.outcome IN ('apo', 'doc_send', 'follow', 'callback_req')) AS pos_at
+        FROM mc_call_logs g WHERE g.lead_id IN (c0.id, c.id) AND NOT g.undone AND g.created_at >= now() - ($4::int * interval '1 day')) j ON true` : ""}`;
     const hasCorpus = await hasTable(pool, "mc_media_corpus");
     for (let i = 0; i < need.length; i += 4000) {
       const ch = need.slice(i, i + 4000);
-      const rows = (await pool.query(sql, [ch.map((p) => String(p.l)), ch.map((p) => String(p.k)), ch.map((p) => String(p.ck || "")), MUST_REJ_DAYS, String(humanWhy || "")])).rows;
+      const rows = (await pool.query(sql, [ch.map((p) => String(p.l)), ch.map((p) => String(p.k)), ch.map((p) => String(p.ck || "")), OUT_DAYS, String(humanWhy || "")])).rows;
       const byId = new Map(ch.map((p) => [`${p.l}|${p.k}`, p]));
       for (const r of rows) { const p = byId.get(`${r.l}|${r.k}`); if (!r.cpref && p && p.pref) r.cpref = p.pref; }
       await enrich(pool, rows, { hasSize, hasMn, hasCorpus });

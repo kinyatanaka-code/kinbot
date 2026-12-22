@@ -15,7 +15,7 @@
 //
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mchot.js と同じ作り）。
 import { mqlPoints } from "./mcmql.js";
-import { RECENT_DAYS } from "./mccallable.js";   // かけるリストの「最近かけた」の日数（2026-12-14。受付ブロックの掛け直しも同じ日数）   // 優先条件（失注の新しさ・前回の結果など）の点（2026-11-23）
+import { OUT_DAYS } from "./mccallable.js";   // かけるリストの「最近かけた」の日数（2026-12-14。受付ブロックの掛け直しも同じ日数）   // 優先条件（失注の新しさ・前回の結果など）の点（2026-11-23）
 
 // ---- 掛け直しの型（ここの数字を変えると、全員の次の掛け直しから変わる） ----
 export const CADENCE = {
@@ -144,7 +144,8 @@ export function nextAfterTalk({ now = new Date(), outcome = "", reason = "", whe
 //   人が掛け直しの時刻を選んだとき・BALES に次回アクションの予約があるときは、そちらが優先。
 //   2026-12-14 福井さん「受付ブロックも90日にそろえる」（かけるリストの「最近かけた」の日数 RECENT_DAYS と同じ）。
 //   30日のままだと、掛け直しの時刻が「約束」として直近の例外になり、受付ブロックの会社だけ30日で戻ってしまうため
-export const BLOCK = { days: RECENT_DAYS };
+//   2026-12-22 「最近かけた」は30日に縮めたが、受付ブロックは断りなので90日のまま（OUT_DAYS）
+export const BLOCK = { days: OUT_DAYS };
 //   BALES の最終架電結果で受付ブロックと見なす書き方（mcbalessync.js・mctodayout.js と同じ式を使う）
 export const BLOCK_RE = /受付(?:ブロック|NG|ＮＧ|拒否)/;
 export function nextAfterBlock(now = new Date()) {

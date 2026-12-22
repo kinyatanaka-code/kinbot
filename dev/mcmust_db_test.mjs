@@ -182,6 +182,23 @@ await t("森さんの手持ちのうち、証拠が無い会社は今日の分�
   assert.ok(t0.info.must.refill >= 45 || fo >= 45, `補充の候補から外した数 ${t0.info.must.refill}・流れで外れた ${fo}`);
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10, "担当は消さない");
 });
+// 2026-12-22 福井さん「断り以外は30日に」：断りの90日は、最後の結果が不在でも架電記録から読む（mustCheck の rejAt・posAt）
+await t("断られた日・前向きに話せた日を90日分読む。30日の断りの印は31日目に消える", async () => {
+  const { mustCheck } = await import(pathToFileURL(path.join(ROOT, "server", "mcmust.js")).href);
+  const logs = { z001: [["reject", 60], ["absent", 40]], z002: [["blocked", 60], ["follow", 45]], z003: [["reject", 100]], z004: [["reject", 80], ["blocked", 10]] };
+  for (const [k, ls] of Object.entries(logs)) {
+    await co(k, { emp: "200", grad: true, ap: 0.001 });
+    const id = (await q("SELECT id FROM mc_call_leads WHERE src_key = $1", [`${LK}|${k}`])).rows[0].id;
+    for (const [o, d] of ls) await q("INSERT INTO mc_call_logs (lead_id, caller, outcome, created_at) VALUES ($1, 'iwanami@test.local', $2, now() - $3::int * interval '1 day')", [id, o, d]);
+  }
+  const r = await mustCheck(dbm.dbPool(), Object.keys(logs).map((k) => ({ l: LK, k })), { on: { rej30: true, evGrad: true, evEmp: true } });
+  const v = (k) => r.get(`${LK}|${k}`), days = (ms) => Math.round((Date.now() - ms) / 86400e3);
+  assert.equal(days(v("z001").rejAt), 60); assert.equal(v("z001").posAt, 0); assert.ok(v("z001").ok, "60日前の断りは30日の印には当たらない");
+  assert.equal(days(v("z002").rejAt), 60); assert.equal(days(v("z002").posAt), 45);
+  assert.equal(v("z003").rejAt, 0, "90日より前の断りは見ない");
+  assert.equal(days(v("z004").rejAt), 10); assert.deepEqual(v("z004").flags, ["rej30"]); assert.match(v("z004").ev.rej.how, /受付/);
+  await q("DELETE FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'z%'", [LK]);
+});
 await t("証拠の一覧：人ごとの件数（全部 OK）・1社ずつの媒体の URL と従業員数の出どころ・CSV・管理者だけ", async () => {
   const j = await call(A, "GET", `/api/mccall/must?member=${enc(P3[0])}`);
   const me = j.people.find((p) => p.name === P3[0]);

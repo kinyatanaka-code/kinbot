@@ -55,7 +55,7 @@ await t("② 落ちた理由と、1つ外したら入る数", async () => {
   assert.equal(d["アーカイブ・リサイクル"], 2);
   assert.equal(d["アプローチ禁止（kinbot の名簿）"], 1);
   assert.equal(d["お断り"], 1);
-  assert.equal(d["最終架電から90日以内"], 1);
+  assert.equal(d["最終架電から30日以内"], 1);
   const l = Object.fromEntries(R.lift.map((x) => [x.why, x.n]));
   assert.equal(l["アーカイブ・リサイクル"], 1, "2つで落ちる会社は数えない");
   assert.equal(l["お断り"], 1);

@@ -10,7 +10,7 @@
 //   reject＝直近90日以内に、担当者に断られた（MOCHICALL の「担当者接触：お断り」）
 //   gate  ＝直近30日以内に、受付で断られた（MOCHICALL の「受付ブロック」。BALES の最終架電結果が受付ブロックで、最終架電が30日以内のものも）
 //           2026-12-09 に90日→30日（福井さん「受付ブロックを定期的にアプローチ」。受付ブロックの掛け直しの間 mccadence.js BLOCK.days と同じにした）
-//   recent＝直近90日以内（管理者の例外の会社だけ14日以内）に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
+//   recent＝直近30日以内（2026-12-22 に90日→30日。断られた会社は90日のまま reject・gate で外す）（管理者の例外の会社だけ14日以内）に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
 //           約束の掛け直し・次回アクションが今日以前・追いかけは日数の中でも入れる。今日の動きは数えない＝今日かけた会社は今日の分に残る）
 //   fin   ＝MOCHICALL で終わりにした会社（アポ・お断り・番号違いなど）（2026-12-09 福井さん）。
 //           「かける」は終わった会社を出さないのに、今日の分の枠には入って、かけられない1枠になっていた
@@ -97,7 +97,7 @@ export const coKeyOk = (name) => { const k = companyKeyOf(name || ""); return k 
 //   it＝BALES の行から分かること { cr: 最終架電結果, lc: 最終架電日時（ミリ秒）, nd: 次回アクション日（YYYY-MM-DD・無ければ空）, fu: BALES の追いかけ（予定日が今日以前） }
 //   mc＝MOCHICALL のリード（無ければ null）{ rej, blk, pos: それぞれいちばん新しい記録の日時, next_at, next_why, last_at, whold, mine: 担当が今日の分を作る本人か }
 //   day＝今日（日本時間 YYYY-MM-DD）、now＝いま（ミリ秒）。入れない理由（reject・gate・later・when）か、入れてよければ ""
-//   決まりの本体は mccallable.js callableWhy（直近90日以内・管理者の例外は14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
+//   決まりの本体は mccallable.js callableWhy（直近30日以内・断りは90日以内・管理者の例外は14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
 export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) { return callableWhy(it, mc, day, now, { humanWhy: WHY_HUMAN, gateDays: GATE_DAYS, blockRe: BLOCK_RE }); }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {

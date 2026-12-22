@@ -13,7 +13,7 @@
 //   直前の1回だけ取り消せる。配った人に Google Chat で知らせる。
 //   ほかの人の持ち（kinbot で割り振った担当・かけるリストに追加した会社）と、BALES の所有者がほかの人の会社は配らない（今の決まり）
 import crypto from "node:crypto";
-import { RECENT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
+import { RECENT_DAYS, OUT_DAYS, flowPassReady, setFlowJudged } from "./mccallable.js";   // 「最近かけた」の日数は1つ（2026-12-14）
 import { dbPool, FLOW_V, listUsers, listMembers, mcFlowBaseRows, mcBalesMqlOut, mcBalesUniEnsure, ensureMcFlowRows, setFlowRefresher, mcHoldPeek, mcBalesHandoff, BALES_PL,
   mcBalesOwnerIndex, mcOwnedByOther, mcOwnerIndexReset, BALES_NONE, MC_CONN_YES, MC_CONN_NO,
   TODAY_N, normCompanyKey, mcGrpPushSave, mcGrpPushStop, mcGrpPushRebuild, mcGrpPushList, mcGrpPushReset, mcNurHeldSql } from "./db.js";
@@ -110,11 +110,20 @@ function defsOf(cfg) {
     { no: 7, rules: ["まだ配っていない"], data: "リスト管理の割り振り（担当）・インサイドへの引き継ぎ。持ちの件数の上限は無い" },
   ];
 }
-function baseOf(r, seg, mc, now) {
+//   mu＝必須の証拠の1件（mcmust.js）。rejAt・posAt＝MOCHICALL の記録で最後に断られた・前向きに話せた日時（どちらも90日分）
+function baseOf(r, seg, mc, now, mu = null) {
   const lm = mc && mc.last_at ? new Date(mc.last_at).getTime() : NaN, le = seg.extLast ? new Date(seg.extLast).getTime() : NaN;
   let lr = null, lt = NaN;
   if (Number.isFinite(lm) && (!Number.isFinite(le) || lm >= le)) { lr = prevBucket(mc.last_outcome); lt = lm; }
   else if (Number.isFinite(le)) { lr = prevBucket(seg.extResult); lt = le; }
+  //   最後に断られた日時（2026-12-22）：BALES の最終架電結果・MOCHICALL のリードの最後の結果・MOCHICALL の架電記録のいちばん新しいもの。
+  //   断られたあとに不在などをはさんでも、断りの90日が消えないように、最後の結果だけでなく記録も見る。あとで前向きに話せていれば断りとしない
+  const REF = ["お断り", "受付ブロック"], refT = [];
+  if (Number.isFinite(le) && REF.includes(prevBucket(seg.extResult))) refT.push(le);
+  if (Number.isFinite(lm) && mc && REF.includes(prevBucket(mc.last_outcome))) refT.push(lm);
+  if (mu && mu.rejAt) refT.push(mu.rejAt);
+  const refAt = refT.length ? Math.max(...refT) : NaN;
+  const refused = Number.isFinite(refAt) && !(mu && mu.posAt && mu.posAt > refAt) ? Math.max(0, Math.floor((now - refAt) / DAY)) : null;
   const h = (mc && mc.hearing) || {};
   const nowM = jst(now).getUTCFullYear() * 12 + jst(now).getUTCMonth();
   let wm = ymNum(h.budgetWhen) ?? ymNum(h.when) ?? ymNum(seg.whenYm);
@@ -124,7 +133,7 @@ function baseOf(r, seg, mc, now) {
   const hot = Number(r.hot) || 0;
   return {
     hot: hotLabel(hot), hot_conditions: hot,
-    last_result: Number.isFinite(lt) ? (lr || "そのほか") : "未架電", days_since_call: Number.isFinite(lt) ? Math.max(0, Math.floor((now - lt) / DAY)) : null,
+    last_result: Number.isFinite(lt) ? (lr || "そのほか") : "未架電", days_since_call: Number.isFinite(lt) ? Math.max(0, Math.floor((now - lt) / DAY)) : null, refused_days: refused,
     budget_month_offset: wm != null ? wm - nowM : null,
     next_action: mc && mc.next_why === WHY_HUMAN ? "約束の掛け直し" : mc && mc.next_at ? "自動の掛け直し" : r.bna ? "BALES の次回アクション" : "なし",
     lead_source: seg.source || null, lead_stage: seg.stage || null, has_person_name: Array.isArray(seg.conds) && seg.conds.includes("name"),
@@ -184,7 +193,7 @@ export function flowRun(why = "", deps = {}) {
         const tg = parseInt(String(h.target || "").replace(/[^0-9]/g, ""), 10);
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: hiresRead(tg, firstNum(m && m.hsf), firstNum(m && m.rhc), firstNum(y && y.ph), firstNum(hz && hz.wh), hz && hz.sz, firstNum(d["採用人数"])),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
-        const base = baseOf(r, seg, m, now);
+        const base = baseOf(r, seg, m, now, mu.get(k));
         const fc = !!seg.ckey && fk.has(seg.ckey);
         const s = forceStage(stageOf(preApply(pre, cfg, a), a, cfg, cond.fn, base), pre, fc);
         //   pass＝お断り・アーカイブ／リサイクルの印があるが、売れる形がはっきりしているので架けるリストに入れた会社（今日の分・「かける」もこの印で通す）。
@@ -575,7 +584,7 @@ export function allocRules(cfg) {
   const c = cfg || cleanCfg({}), kp = c.kp, on = (g, k) => !!((c[g] || {})[k]);
   const key = [];
   if (on("call", "recent")) { const wt = WHEN_TXT(kp.whenM);
-    key.push({ k: "recent", t: `最終架電から${kp.recentDays}日以上${wt ? `（検討時期が${wt}なら直近でも）` : ""}`, d: `最後にかけてから${kp.recentDays}日たっていない会社は外します。一度もかけていない会社は入ります。${wt ? `検討時期が${wt}の会社は、直近にかけていても入れます` : ""}` }); }
+    key.push({ k: "recent", t: `最終架電から${kp.recentDays}日以上・断られた会社は${OUT_DAYS}日以上${wt ? `（検討時期が${wt}なら直近でも）` : ""}`, d: `最後にかけてから${kp.recentDays}日たっていない会社と、担当者のお断り・受付ブロックから${OUT_DAYS}日たっていない会社は外します。一度もかけていない会社は入ります。${wt ? `検討時期が${wt}の会社は、直近にかけていても入れます` : ""}` }); }
   if (on("out", "hiresMin")) key.push({ k: "hires", t: `採用目標${kp.hires}名以上`, d: "はっきり少ない会社だけ外します。分からない会社は入ります" });
   if (on("call", "eout")) key.push({ k: "emp", t: "従業員100名以上", d: "リスト管理の従業員数で99人以下の会社を外します" });
   if (on("out", "noShinsotsu")) key.push({ k: "newgrad", t: "新卒採用あり", d: "高卒だけ・中途だけと分かっている会社を外します。分からない会社は入ります" });
@@ -586,7 +595,7 @@ export function allocRules(cfg) {
     if (on("call", "rej30")) key.push({ k: "rej30", t: "直近30日に断られていない", d: "MOCHICALL の架電記録（担当者のお断り・受付での断り）と BALES の最終架電結果で、30日以内に断られた会社を外します" });
   }
   key.push({ k: "free", t: "だれの持ちでもない会社を配る", d: "ほかの人の担当・BALES の所有者がほかの人の会社は配りません" });
-  const lab = (r) => (r.k === "recent" ? `最終架電から${kp.recentDays}日以内${WHEN_TXT(kp.whenM) ? `（検討時期が${WHEN_TXT(kp.whenM)}は除く）` : ""}` : r.k === "hiresMin" ? `採用目標${kp.hires}名未満` : r.label);
+  const lab = (r) => (r.k === "recent" ? `最終架電から${kp.recentDays}日以内・断られてから${OUT_DAYS}日以内${WHEN_TXT(kp.whenM) ? `（検討時期が${WHEN_TXT(kp.whenM)}は除く）` : ""}` : r.k === "hiresMin" ? `採用目標${kp.hires}名未満` : r.label);
   const groups = Object.entries(KAKE_GROUPS).map(([g, label]) => ({ g, label,
     on: KAKE_RULES.filter((x) => x.g === g && (x.lock || on(g, x.k))).map(lab), off: KAKE_RULES.filter((x) => x.g === g && !(x.lock || on(g, x.k))).map(lab) }));
   return { key, groups };

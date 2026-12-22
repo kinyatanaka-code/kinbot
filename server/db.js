@@ -14766,7 +14766,7 @@ export const FLOW_KAKERU = 4;
 //   5＝売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（2026-12-15 福井さん）。その会社に pass の印を付けるので数え直させる
 //   6＝同じ会社の別の行も、代表の行が条件外なら条件外にする（2026-12-15 足立さんのかけるリスト。mcicp.js companyCap）
 //   8＝管理者の例外の会社の印（mc_flow_forced）を付けるので数え直させる（2026-12-22）
-export const FLOW_V = 8;   // MOCHICALL の流れ（mc_flow_meta.v）の版（7＝採用人数をすべての出どころで見る 2026-12-15）
+export const FLOW_V = 9;   // MOCHICALL の流れ（mc_flow_meta.v）の版（7＝採用人数をすべての出どころで見る 2026-12-15・9＝最近かけたを30日、断りは90日 2026-12-22）
 export function ensureMcFlowRows() {
   if (!pool) return Promise.resolve();
   if (!_flowInit) _flowInit = (async () => {

@@ -57,7 +57,8 @@ await t("③ 今日の分：pass の会社は SF アーカイブと90日のお�
   assert.equal(callableWhy({ pass: true }, { qout: "emp" }, "2026-12-15", NOW), "out", "従業員99名以下は外す");
   const rej = new Date(NOW - 60 * DAY).toISOString();
   assert.equal(callableWhy({}, { rej }, "2026-12-15", NOW), "reject");
-  assert.equal(callableWhy({ pass: true }, { rej }, "2026-12-15", NOW), "recent", "お断りでは外さない（90日以内の動きは「最近かけた」で見る）");
+  assert.equal(callableWhy({ pass: true }, { rej }, "2026-12-15", NOW), "reject", "断られて90日は pass でも出さない（2026-12-22 に「最近かけた」を30日にしたので、断りの90日で見る）");
+  assert.equal(callableWhy({ pass: true }, { rej: new Date(NOW - 100 * DAY).toISOString() }, "2026-12-15", NOW), "", "90日を過ぎた断りでは外さない");
   assert.equal(callableWhy({ pass: true }, { ban: "名簿" }, "2026-12-15", NOW), "ban", "禁止は外す");
   assert.equal(callableWhy({}, { qout: true }, "2026-12-15", NOW), "out", "前の形（真偽）も外す");
 });

@@ -277,11 +277,11 @@ await t("選んで配る：だれも選んでいなければだれにも配ら�
   assert.equal(j.choose, true); assert.equal(j.placed, 0); assert.ok(j.per.every((p) => !p.sel), "だれかが選ばれている");
   await assert.rejects(call(MORI, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] }), /403/);
 });
-//   2026-12-14：日数はかけるリストと同じ90日に固定（画面から送った日数は使わない）
-await t("選んで配る：選んだ森さんだけに配り、90日以内にかけた a9 は配らない（送った日数は使わない）。確定で今日の分を作り直す", async () => {
+//   2026-12-14：日数はかけるリストと同じ30日に固定（画面から送った日数は使わない）
+await t("選んで配る：選んだ森さんだけに配り、30日以内にかけた a9 は配らない（送った日数は使わない）。確定で今日の分を作り直す", async () => {
   await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', $2::text) WHERE list_key=$1 AND row_key='a9'`, [LK, new Date(Date.now() - 2 * 86400e3).toISOString()]);
   const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI], recentDays: 7 });
-  assert.equal(j.recentDays, 90, "送った7日ではなく、かけるリストと同じ90日");
+  assert.equal(j.recentDays, 30, "送った7日ではなく、かけるリストと同じ30日");
   const mo = j.per.find((p) => p.email === MORI), na = j.per.find((p) => p.email === NAITO);
   assert.ok(mo.sel && !na.sel);
   assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.skip.owned, 1, "a7（内藤さんの会社）は森さんに配らない"); assert.equal(j.placed, 3);
@@ -294,16 +294,16 @@ await t("選んで配る：選んだ森さんだけに配り、90日以内にか
   const last = (await call(A, "GET", "/api/mccall/flow/assign/last")).last; await call(A, "POST", "/api/mccall/flow/assign/undo", { id: last.id });
   await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
 });
-// 2026-12-09 福井さん（小賀坂さん「直近1〜2か月で断られている会社が多い」）：既定は最後にかけてから180日 → 2026-12-14 90日（かけるリストと同じ）。
+// 2026-12-09 福井さん（小賀坂さん「直近1〜2か月で断られている会社が多い」）：既定は最後にかけてから180日 → 2026-12-14 90日 → 2026-12-22 30日・断りだけ90日（かけるリストと同じ）。
 //   検討時期が今月・来月の会社は、直近にかけていても配る（取りこぼさない）。条件の文はインターン生も読める
-await t("選んで配る：既定は90日（60日前にかけた a9 は配らない）。検討時期が今月・来月なら2日前にかけていても配る・2か月後なら配らない。条件の文はだれでも読める", async () => {
+await t("選んで配る：既定は30日（20日前にかけた a9 は配らない）。検討時期が今月・来月なら2日前にかけていても配る・2か月後なら配らない。条件の文はだれでも読める", async () => {
   const ym = (k) => { const d = new Date(Date.now() + 9 * 3600e3); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + k); return d.toISOString().slice(0, 7); };
-  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', $2::text) WHERE list_key=$1 AND row_key='a9'`, [LK, new Date(Date.now() - 60 * 86400e3).toISOString()]);
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastCalledAt', $2::text) WHERE list_key=$1 AND row_key='a9'`, [LK, new Date(Date.now() - 20 * 86400e3).toISOString()]);
   const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('検討時期の試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
   try {
     const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
-    assert.equal(j.recentDays, 90); assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.keep.when, 0);
-    assert.ok(j.rules.key.some((r) => r.k === "recent" && /90日/.test(r.t)), JSON.stringify(j.rules));
+    assert.equal(j.recentDays, 30); assert.equal(j.skip.recent, 1, JSON.stringify(j.skip)); assert.equal(j.keep.when, 0);
+    assert.ok(j.rules.key.some((r) => r.k === "recent" && /30日以上・断られた会社は90日/.test(r.t)), JSON.stringify(j.rules));
     await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, last_at) VALUES ($1,'bales',$2,'会社a9','03-7700-9909', now() - interval '2 days')`, [L, `${LK}|a9`]);
     for (const [k, kept] of [[0, true], [1, true], [2, false]]) {
       await q(`UPDATE mc_call_leads SET seg = jsonb_build_object('whenYm', $2::text) WHERE list_id=$1`, [L, ym(k)]);
@@ -315,15 +315,15 @@ await t("選んで配る：既定は90日（60日前にかけた a9 は配らな
     await q(`UPDATE mochica_bales_rows SET data = data - 'lastCalledAt' WHERE list_key=$1 AND row_key='a9'`, [LK]);
   }
   const r = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
-  assert.equal(r.recentDays, 90); assert.ok(r.rules.key.some((x) => x.k === "recent" && /今月・来月/.test(x.t)), JSON.stringify(r.rules));
+  assert.equal(r.recentDays, 30); assert.ok(r.rules.key.some((x) => x.k === "recent" && /今月・来月/.test(x.t)), JSON.stringify(r.rules));
 });
 // 2026-12-09 同日 福井さん「配るリストの条件とかいらない。かけるリストの絞り込み条件と同じにして、配るリストの条件として統合」
 await t("かけるリストの条件：最近かけた（日数・検討時期の例外）・採用目標が少ない・新卒が無いで外す。配る条件も同じ設定から作り、管理者が条件を直すで変えられる", async () => {
   const { recentOut, icpOut, cleanCfg: cc } = await import(pathToFileURL(path.join(ROOT, "server/mcicp.js")).href);
   const c0 = cc({});
-  assert.deepEqual(c0.kp, { recentDays: 90, whenM: 1, hires: 6 }); assert.equal(c0.call.recent, true); assert.equal(c0.out.hiresMin, true); assert.equal(c0.out.noShinsotsu, true);
-  assert.equal(recentOut({ days_since_call: 10, budget_month_offset: null }, c0), "最終架電から90日以内");
-  assert.equal(recentOut({ days_since_call: 100, budget_month_offset: null }, c0), "", "90日より前は外さない");
+  assert.deepEqual(c0.kp, { recentDays: 30, whenM: 1, hires: 6 }); assert.equal(c0.call.recent, true); assert.equal(c0.out.hiresMin, true); assert.equal(c0.out.noShinsotsu, true);
+  assert.equal(recentOut({ days_since_call: 10, budget_month_offset: null }, c0), "最終架電から30日以内");
+  assert.equal(recentOut({ days_since_call: 100, budget_month_offset: null }, c0), "", "30日より前は外さない");
   assert.equal(recentOut({ days_since_call: null, budget_month_offset: null }, c0), "", "未架電は外さない");
   assert.equal(recentOut({ days_since_call: 10, budget_month_offset: 1 }, c0), "", "検討時期が来月なら外さない");
   assert.ok(recentOut({ days_since_call: 10, budget_month_offset: 2 }, c0), "検討時期が2か月後なら外す");
@@ -336,15 +336,15 @@ await t("かけるリストの条件：最近かけた（日数・検討時期�
   assert.equal(r0.admin, false);
   assert.ok(r0.rules.key.some((x) => x.k === "hires" && /6名以上/.test(x.t)), JSON.stringify(r0.rules.key));
   const callG = r0.rules.groups.find((g) => g.g === "call");
-  assert.ok(callG.on.includes("最終架電から90日以内（検討時期が今月・来月は除く）"), JSON.stringify(callG));
-  //   管理者が「条件を直す」で検討時期の例外・採用人数を変えると、配る窓の文が変わる。日数は変わらない（2026-12-14 かけるリストと同じ90日に固定）
+  assert.ok(callG.on.includes("最終架電から30日以内・断られてから90日以内（検討時期が今月・来月は除く）"), JSON.stringify(callG));
+  //   管理者が「条件を直す」で検討時期の例外・採用人数を変えると、配る窓の文が変わる。日数は変わらない（2026-12-14 かけるリストと同じ30日に固定）
   const f = await call(A, "GET", "/api/mccall/flow"), keepCfg = f.cfg;
   try {
     await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: { ...keepCfg, kp: { recentDays: 30, whenM: -1, hires: 3 } } });
     const r1 = await call(MORI, "GET", "/api/mccall/flow/assign/rules");
-    assert.equal(r1.recentDays, 90); assert.ok(r1.rules.key.some((x) => x.k === "recent" && x.t === "最終架電から90日以上"), JSON.stringify(r1.rules.key));
+    assert.equal(r1.recentDays, 30); assert.ok(r1.rules.key.some((x) => x.k === "recent" && x.t === "最終架電から30日以上・断られた会社は90日以上"), JSON.stringify(r1.rules.key));
     const j = await call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI] });
-    assert.equal(j.recentDays, 90);
+    assert.equal(j.recentDays, 30);
   } finally { await call(A, "PUT", "/api/mccall/flow/cfg", { cfg: keepCfg }); }
 });
 // 2026-12-09 福井さん「配る企業で新卒採用は必須に」：採用区分（切り口と同じ式）に新卒が無いと分かっている会社は配らない。

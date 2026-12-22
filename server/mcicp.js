@@ -16,7 +16,7 @@
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（dev/mcicp_check.mjs）。
 
 import { normCode } from "./mcstage.js";
-import { RECENT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つだけ（2026-12-14 福井さん「かけるリストをすべて一つの定義で」。今日の分・配るも同じ数）   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
+import { RECENT_DAYS, OUT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つだけ（2026-12-14 福井さん「かけるリストをすべて一つの定義で」。今日の分・配るも同じ数）   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
 
 import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
@@ -383,8 +383,15 @@ export function stageOf(pre, a, cfg, condFn, base) {
 export function recentOut(base, cfg = ICP_DEFAULT) {
   if (!base || !((cfg.call || ICP_DEFAULT.call).recent)) return "";
   const kp = cfg.kp || ICP_DEFAULT.kp, d = base.days_since_call, w = base.budget_month_offset;
-  if (d == null || d >= kp.recentDays) return "";
+  //   断られた会社（担当者のお断り・受付ブロック）は90日（2026-12-22 福井さん「断り以外は30日に」）。
+  //   refused_days＝最後に断られてからの日数（そのあと前向きに話せていれば無い。mcflow.js baseOf）
+  const rd = base.refused_days, hitR = rd != null && rd < OUT_DAYS, hitD = d != null && d < kp.recentDays;
+  //   番号が使われていないと分かった会社も90日（かけてもつながらないため。2026-12-22 福井さん）
+  const hitT = d != null && d < OUT_DAYS && base.last_result === "使われていない番号";
+  if (!hitR && !hitD && !hitT) return "";
   if (kp.whenM >= 0 && w != null && w >= 0 && w <= kp.whenM) return "";
+  if (!hitD && hitT) return `使われていない番号と分かってから${OUT_DAYS}日以内`;
+  if (!hitD) return `断られてから${OUT_DAYS}日以内`;
   return `最終架電から${kp.recentDays}日以内`;
 }
 // 段の no は mc_flow_rows.st と同じ数（no の段まで来た＝st が no 以上。no 7 は st 6 以上で担当がある）。idx は画面で見せる段の番号（1〜5）
