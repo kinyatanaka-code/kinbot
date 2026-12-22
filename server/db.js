@@ -1484,6 +1484,9 @@ export async function initDb() {
   // いくつかの資料を1つのリンクにまとめる（2026-10-28）：親（送るリンク）に、まとめた資料のリンクの slug を順に持つ。子は親の slug を持つ
   await sq(`ALTER TABLE doc_links ADD COLUMN IF NOT EXISTS bundle_slugs JSONB;`);
   await sq(`ALTER TABLE doc_links ADD COLUMN IF NOT EXISTS bundle_parent TEXT;`);
+  // kincloud のフォルダのリンク：どのフォルダの中身を見せるか（あとから入れた資料も同じリンクで見られるように）（2026-12-22 田中さん）
+  await sq(`ALTER TABLE doc_links ADD COLUMN IF NOT EXISTS kc_folder_id INT;`);
+  await sq(`CREATE INDEX IF NOT EXISTS ix_doc_links_kcfolder ON doc_links(kc_folder_id) WHERE kc_folder_id IS NOT NULL;`);
   // 見た人が名乗ってくれた内容
   await sq(`ALTER TABLE doc_views ADD COLUMN IF NOT EXISTS viewer_name TEXT;`);
   await sq(`ALTER TABLE doc_views ADD COLUMN IF NOT EXISTS viewer_email TEXT;`);
@@ -12308,7 +12311,7 @@ export async function setDocBundle(parentSlug, slugs) {
 }
 export async function getDocBundleInfo(slugs) {
   if (!pool || !Array.isArray(slugs) || !slugs.length) return [];
-  const { rows } = await pool.query(`SELECT l.slug, l.doc_id, f.name, f.filename, f.mime FROM doc_links l JOIN doc_files f ON f.id=l.doc_id WHERE l.slug = ANY($1::text[])`, [slugs]);
+  const { rows } = await pool.query(`SELECT l.slug, l.doc_id, f.name, f.filename, f.mime FROM doc_links l JOIN doc_files f ON f.id=l.doc_id WHERE l.slug = ANY($1::text[]) AND NOT l.revoked AND (l.expires_at IS NULL OR l.expires_at > now())`, [slugs]);
   return slugs.map((sl) => rows.find((r) => r.slug === sl)).filter(Boolean);
 }
 
@@ -17082,6 +17085,8 @@ export async function kcFolderRename(id, name) {
 // フォルダを消しても、中の資料は消さない（フォルダの外＝カードの直下に戻す）
 export async function kcFolderDelete(id) {
   if (!pool) return null;
+  //   フォルダのリンクは、消したときの中身のまま残す（お客様に送ったリンクが急に空にならないように）
+  await pool.query(`UPDATE doc_links SET kc_folder_id = NULL WHERE kc_folder_id = $1`, [id]);
   await pool.query(`UPDATE kc_items SET folder_id = NULL WHERE folder_id = $1`, [id]);
   const { rows } = await pool.query(`DELETE FROM kc_folders WHERE id = $1 RETURNING id, name`, [id]);
   return rows[0] || null;
@@ -17092,12 +17097,68 @@ export async function kcDocMove(docId, folderId, accountId) {
   const { rows } = await pool.query(`UPDATE kc_items SET folder_id = $2 WHERE doc_id = $1 AND account_id = $3 RETURNING doc_id AS id, account_id AS kc_account, folder_id AS kc_folder`, [docId, folderId || null, accountId]);
   return rows[0] || null;
 }
+// 資料がいま入っているフォルダ（カードから外した・入っていないときは null）
+export async function kcFolderOfDoc(docId, accountId) {
+  if (!pool) return null;
+  const { rows } = await pool.query(`SELECT folder_id FROM kc_items WHERE account_id = $1 AND doc_id = $2`, [accountId, docId]);
+  return (rows[0] && rows[0].folder_id) || null;
+}
+// リンクを「このフォルダのリンク」にする
+export async function setDocLinkFolder(slugs, folderId) {
+  if (!pool || !slugs.length) return 0;
+  const { rowCount } = await pool.query(`UPDATE doc_links SET kc_folder_id = $2 WHERE slug = ANY($1::text[]) AND bundle_parent IS NULL`, [slugs, folderId]);
+  return rowCount || 0;
+}
+// フォルダのリンクの中身を、いまのフォルダの中身にそろえる（2026-12-22 田中さん「ファイルを追加しても一度発行したリンクでも追加したものをみれるようにしたい」）
+//   ・入れた資料：送り先・期限・合言葉を親のリンクから写して子のリンクを足す（25MB を超える資料は、その資料だけ1週間。大きい資料を出しっぱなしにしない決まりのまま）
+//   ・出した資料：リンクからも消す（間違えて入れたものを引っこめられるように）。閲覧の記録は残し、また入れたら同じ子を戻す
+//   ・同じフォルダを同時に直すと子が二重にできるので、フォルダごとに順番に行う
+const KC_FOLDER_LINK_MAX = 50, KC_BIG_DOC = 25 * 1024 * 1024;
+const _kcFolderQ = new Map();
+export function syncFolderLinks(folderId) {
+  const id = parseInt(folderId, 10); if (!pool || !id) return Promise.resolve({ links: 0 });
+  const p = (_kcFolderQ.get(id) || Promise.resolve()).catch(() => {}).then(() => syncFolderLinksCore(id));
+  _kcFolderQ.set(id, p); p.finally(() => { if (_kcFolderQ.get(id) === p) _kcFolderQ.delete(id); }).catch(() => {});
+  return p;
+}
+async function syncFolderLinksCore(folderId) {
+  const { rows: links } = await pool.query(`SELECT slug, doc_id, bundle_slugs, expires_at FROM doc_links WHERE kc_folder_id = $1 AND NOT revoked AND bundle_parent IS NULL AND (expires_at IS NULL OR expires_at > now())`, [folderId]);
+  if (!links.length) return { links: 0, added: 0, removed: 0 };
+  const { rows: docs } = await pool.query(`SELECT i.doc_id, COALESCE(f.size,0)::bigint AS size FROM kc_items i JOIN doc_files f ON f.id = i.doc_id WHERE i.folder_id = $1 ORDER BY i.created_at, i.doc_id`, [folderId]);
+  const want = new Set(docs.map((d) => d.doc_id)); let added = 0, removed = 0;
+  for (const l of links) {
+    const { rows: kids } = await pool.query(`SELECT slug, doc_id FROM doc_links WHERE bundle_parent = $1 ORDER BY id`, [l.slug]);
+    const docOf = new Map([[l.slug, l.doc_id], ...kids.map((k) => [k.slug, k.doc_id])]);
+    const slugOf = new Map(); for (const k of kids) if (!slugOf.has(k.doc_id)) slugOf.set(k.doc_id, k.slug); slugOf.set(l.doc_id, l.slug);
+    const cur = Array.isArray(l.bundle_slugs) ? l.bundle_slugs : [l.slug];
+    const next = cur.filter((sl) => want.has(docOf.get(sl))); const has = new Set(next.map((sl) => docOf.get(sl)));
+    removed += cur.length - next.length;
+    for (const d of docs) {
+      if (has.has(d.doc_id) || next.length >= KC_FOLDER_LINK_MAX) continue;
+      let sl = slugOf.get(d.doc_id);
+      if (!sl) {
+        sl = randomSlug(12);
+        await pool.query(
+          `INSERT INTO doc_links (slug, doc_id, company, contact, email, owner, note, expires_at, pass_hash, ask_name, bundle_parent)
+           SELECT $2, $3, company, contact, email, owner, note, CASE WHEN $4::boolean THEN LEAST(COALESCE(expires_at, now() + interval '7 days'), now() + interval '7 days') ELSE expires_at END, pass_hash, ask_name, slug
+             FROM doc_links WHERE slug = $1`, [l.slug, sl, d.doc_id, Number(d.size) > KC_BIG_DOC]);
+      }
+      if (sl === l.slug) next.unshift(sl); else next.push(sl);   // 親の資料は、いつもいちばん前
+      has.add(d.doc_id); added++;
+    }
+    if (JSON.stringify(cur) === JSON.stringify(next) && Array.isArray(l.bundle_slugs)) continue;
+    await pool.query(`UPDATE doc_links SET bundle_slugs = $2::jsonb WHERE slug = $1`, [l.slug, JSON.stringify(next)]);
+    await pool.query(`UPDATE doc_links SET revoked = NOT (slug = ANY($2::text[])) WHERE bundle_parent = $1`, [l.slug, next]);
+  }
+  if (added || removed) console.log(`[kincloud] フォルダ ${folderId} のリンク ${links.length}本の中身をそろえました（足した ${added}・消した ${removed}）`);
+  return { links: links.length, added, removed };
+}
 // 送ったリンク（会社名つき）と閲覧のまとめ。会社への振り分けは呼ぶ側で会社名を正規化して行う
 export async function kcCloudLinks() {
   if (!pool) return [];
   const { rows } = await pool.query(
     `SELECT l.slug, l.doc_id, l.company, l.contact, l.email, l.created_at, l.owner,
-            f.name AS doc_name, f.mime AS doc_mime, f.filename AS doc_filename, l.bundle_slugs,
+            f.name AS doc_name, f.mime AS doc_mime, f.filename AS doc_filename, l.bundle_slugs, l.kc_folder_id,
             (SELECT array_agg(c.doc_id) FROM doc_links c WHERE l.bundle_slugs IS NOT NULL AND c.slug IN (SELECT jsonb_array_elements_text(l.bundle_slugs))) AS bundle_doc_ids,
             COALESCE(v.cnt,0)::int AS view_count, COALESCE(v.secs,0)::int AS total_seconds, v.last_at AS viewed_at
        FROM doc_links l

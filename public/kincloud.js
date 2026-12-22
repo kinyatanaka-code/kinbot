@@ -56,6 +56,8 @@ function filtered() {
 // 送ったリンクが入っているフォルダ（中の資料がぜんぶ同じフォルダに入っていれば、そのフォルダ。違えば null）
 //   （2026-12-16 田中さん「送ったリンクはフォルダに移したらそこに移動するように」）
 function linkFolder(x, l) {
+  // フォルダのリンク（あとから入れた資料も見られる）は、中身に関係なくそのフォルダのもの。中身はいまのフォルダの資料
+  if (l.folderId) { if (!x.folders.some((f) => f.id === l.folderId)) return null; l.docIds = x.docs.filter((d) => d.folder === l.folderId).map((d) => d.id); l.bundle = l.docIds.length; return l.folderId; }
   const ids = l.docIds || []; if (!ids.length) return null;
   const fs = ids.map((id) => { const d = x.docs.find((y) => y.id === id); return d && d.folder && x.folders.some((f) => f.id === d.folder) ? d.folder : null; });
   return fs.every((f) => f && f === fs[0]) ? fs[0] : null;
@@ -284,13 +286,13 @@ const groupOfLink = (x, ids, first) => ids.map((id, i) => x.docs.find((y) => y.i
 let sheet = null;   // { x, fid, el, to, mail }
 function latestLinkFor(x, docId) {
   // その資料だけを送ったリンクのうち、いちばん新しいもの（まとめて送ったリンクは、その資料だけのリンクではないので使わない）
-  return x.links.find((l) => (l.docIds || []).length === 1 && l.docIds[0] === docId && l.url);
+  return x.links.find((l) => !l.folderId && (l.docIds || []).length === 1 && l.docIds[0] === docId && l.url);
 }
-async function issueAndCopy(x, ids, label) {
+async function issueAndCopy(x, ids, label, folderId = null) {
   const d = await api("/api/doc-links", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ docId: ids[0], docIds: ids, rows: [{ company: x.name, contact: sheet.to, email: sheet.mail }], expiry: "0" }) });
+    body: JSON.stringify({ docId: ids[0], docIds: ids, kcFolderId: folderId, rows: [{ company: x.name, contact: sheet.to, email: sheet.mail }], expiry: "0" }) });
   const url = (d.links && d.links[0] && d.links[0].url) || "";
-  x.links.unshift({ slug: "", url, doc: label, docId: ids[0], docIds: ids, to: sheet.to, at: new Date().toISOString(), views: 0 });
+  x.links.unshift({ slug: "", url, folderId, doc: label, docId: ids[0], docIds: ids, to: sheet.to, at: new Date().toISOString(), views: 0 });
   return url;
 }
 async function copyText(url) { try { await navigator.clipboard.writeText(url); return true; } catch { prompt("コピーしてください", url); return false; } }
@@ -303,7 +305,7 @@ function renderSheet() {
       <button class="kc-ic" data-sren title="名前を変える">${ICO.pen}</button><button class="kc-ic red" data-sdel title="フォルダを消す（中の資料は消さず、カードに戻します）">${ICO.trash}</button></div>
     <div class="kc-sbody">
       <div class="kc-sto"><span>宛先</span><input data-sto placeholder="先方の担当者（任意）" value="${esc(sheet.to)}" /><input data-smail placeholder="メール（任意）" value="${esc(sheet.mail)}" /></div>
-      ${ds.length ? `<button class="kc-big" data-sall>${ICO.link}フォルダ全体を1つのリンクにしてコピー（${ds.length}件）</button>` : ""}
+      ${ds.length ? `<button class="kc-big" data-sall>${ICO.link}フォルダ全体を1つのリンクにしてコピー（${ds.length}件）</button><div class="kc-sub" style="margin:-2px 2px 0">あとからこのフォルダに入れた資料も、送ったリンクでそのまま見られます。フォルダから出すと、リンクからも消えます。</div>` : ""}
       <div class="kc-st" data-sst></div>
       <div class="kc-slist">${ds.length ? ds.map((d) => { const l = latestLinkFor(x, d.id); return `<div class="kc-sdoc">
           <div class="kc-sname">${esc(d.name)}</div>
@@ -313,7 +315,7 @@ function renderSheet() {
       <button class="kc-add" data-sadd>${ICO.plus}このフォルダに資料を入れる</button>
       ${(() => { const fl = x.links.filter((l) => linkFolder(x, l) === fid); return fl.length ? `<div class="kc-sec" style="margin-top:6px">送ったリンク（${fl.length}）</div><div class="kc-slist">${fl.map((l) => `<div class="kc-sdoc">
           <div class="kc-sname"><span class="kc-dot ${l.views ? "on" : ""}" style="display:inline-block;margin-right:6px"></span>${esc(l.doc)}</div>
-          <div class="kc-sub">${md(l.at)} に送った${l.to ? `（${esc(l.to)}）` : ""} ・ ${l.views ? `${l.views}回開かれた（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていない"}${l.bundle > 1 ? ` ・ ${l.bundle}点をまとめたリンク` : ""}</div>
+          <div class="kc-sub">${md(l.at)} に送った${l.to ? `（${esc(l.to)}）` : ""} ・ ${l.views ? `${l.views}回開かれた（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていない"}${l.folderId ? ` ・ フォルダのリンク（いま${l.bundle}点。入れた資料は自動で増えます）` : l.bundle > 1 ? ` ・ ${l.bundle}点をまとめたリンク（送ったときの中身のまま）` : ""}</div>
           <div class="kc-sbtns">${l.docId ? `<button class="kc-pill" data-slpv="${l.docId}" data-lids="${(l.docIds || []).join(",")}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}">${ICO.eye}プレビュー</button>` : ""}<button class="kc-pill pri" data-slcopy="${esc(l.url)}">${ICO.copy}リンクをコピー</button></div>
         </div>`).join("")}</div>` : ""; })()}
     </div>`;
@@ -337,7 +339,7 @@ function openFolderSheet(x, fid) {
       if (b.hasAttribute("data-sall")) {
         const ds = xx.docs.filter((d) => d.folder === ff); const f = xx.folders.find((y) => y.id === ff);
         b.disabled = true; sheetSay("リンクを出しています…");
-        const url = await issueAndCopy(xx, ds.map((d) => d.id), `フォルダ「${f ? f.name : ""}」（${ds.length}件）`);
+        const url = await issueAndCopy(xx, ds.map((d) => d.id), `フォルダ「${f ? f.name : ""}」`, ff);
         const ok = await copyText(url); renderSheet(); sheetSay(ok ? `フォルダ全体のリンクをコピーしました：${url}` : `リンクを出しました：${url}`);
         return;
       }
@@ -349,6 +351,7 @@ function openFolderSheet(x, fid) {
         return;
       }
       if (b.dataset.sout) {
+        const nl = xx.links.filter((l) => l.folderId === ff).length; if (nl && !confirm(`この資料をフォルダから出すと、送ったフォルダのリンク（${nl}本）でも見られなくなります。出しますか？`)) return;
         await api(`/api/kincloud/companies/${encodeURIComponent(xx.id)}/docs/${+b.dataset.sout}/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: null }) });
         const d = xx.docs.find((y) => y.id === +b.dataset.sout); if (d) d.folder = null; renderSheet(); render(); sheetSay("フォルダから出しました（カードには残っています）");
         return;
@@ -359,7 +362,7 @@ function openFolderSheet(x, fid) {
         return;
       }
       if (b.hasAttribute("data-sdel")) {
-        const f = xx.folders.find((y) => y.id === ff); if (!f || !confirm(`フォルダ「${f.name}」を消しますか？\\n中の資料は消えず、カードに戻ります。`)) return;
+        const f = xx.folders.find((y) => y.id === ff); if (!f || !confirm(`フォルダ「${f.name}」を消しますか？\\n中の資料は消えず、カードに戻ります。送ったリンクは、いまの中身のまま残ります（このあと入れた資料は増えません）。`)) return;
         await api(`/api/kincloud/folders/${f.id}`, { method: "DELETE" }); xx.folders = xx.folders.filter((y) => y.id !== f.id); xx.docs.forEach((d) => { if (d.folder === f.id) d.folder = null; }); closeSheet(); render();
         return;
       }
@@ -386,7 +389,7 @@ document.addEventListener("click", async (e) => {
   }
   if (b.dataset.fdel) {
     const x = itemOf(b); const f = x.folders.find((y) => y.id === +b.dataset.fdel); if (!f) return;
-    if (!confirm(`フォルダ「${f.name}」を消しますか？\n中の資料は消えず、カードに戻ります。`)) return;
+    if (!confirm(`フォルダ「${f.name}」を消しますか？\n中の資料は消えず、カードに戻ります。送ったリンクは、いまの中身のまま残ります（このあと入れた資料は増えません）。`)) return;
     try { await api(`/api/kincloud/folders/${f.id}`, { method: "DELETE" }); x.folders = x.folders.filter((y) => y.id !== f.id); x.docs.forEach((d) => { if (d.folder === f.id) d.folder = null; }); render(); } catch (err) { stOf(b).textContent = `消せませんでした：${err.message}`; }
     return;
   }
@@ -455,7 +458,7 @@ document.addEventListener("click", async (e) => {
     try {
       const d = await api("/api/doc-links", { method: "POST", headers: { "content-type": "application/json" },
         // 期限は付けない（資料トラッキングと同じ。25MB を超える資料だけ、サーバー側で1週間になる）。フォルダは中の資料を1つのリンクにまとめる
-        body: JSON.stringify({ docId: ids[0], docIds: ids, rows: [{ company: x.name, contact: to, email: mail }], expiry: "0" }) });
+        body: JSON.stringify({ docId: ids[0], docIds: ids, kcFolderId: b.dataset.go.startsWith("f:") ? +b.dataset.go.slice(2) : null, rows: [{ company: x.name, contact: to, email: mail }], expiry: "0" }) });
       const url = (d.links && d.links[0] && d.links[0].url) || "";
       box.innerHTML = `<div class="r"><input readonly value="${esc(url)}" /><button class="kc-btn" data-copy="${esc(url)}">コピー</button></div><div class="kc-st">発行しました。このリンクを先方に送ってください。開かれると記録されます。</div>`;
       const inp = box.querySelector("input"); inp.focus(); inp.select();
@@ -519,7 +522,8 @@ $("kcFile").addEventListener("change", async (e) => {
     } catch (err) { say(`「${f.name}」を入れられませんでした：${err.message}`); return; }
   }
   render(); if (sheet && sheet.x === x) renderSheet();
-  say("資料を入れました");
+  const nl = folder ? x.links.filter((l) => l.folderId === folder).length : 0;
+  say(nl ? `資料を入れました。送ったフォルダのリンク（${nl}本）でも、もう見られます` : "資料を入れました");
 });
 
 // ── つかんでフォルダに入れる（2026-12-15 田中さん「過去のリンクもしくは資料を掴んでファイルに入れることができるように」）

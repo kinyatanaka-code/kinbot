@@ -326,6 +326,13 @@
       // ダウンロードは ?dl=1 を付けて、送り主に知らせる
       $("dl").href = fileUrl + "?dl=1";
       $("dl").setAttribute("download", d.filename || "document.pdf");
+      // フォルダのリンク：はじめの資料がフォルダから出されているときは、残っている資料から見せる（2026-12-22）
+      if (Array.isArray(d.bundle) && !d.bundle.some((x) => x.slug === curSlug)) {
+        if (!d.bundle.length) { body.innerHTML = '<div class="msg">いま見られる資料はありません。<br>お手数ですが、送り主にご確認ください。</div>'; $("dl").style.display = "none"; return; }
+        bundle = d.bundle; 開くfn = 開く; bundleIdx = -1;
+        $("sub").textContent = `${d.to ? `${d.to} 様　` : ""}ご案内資料（${bundle.length}点）`;
+        await switchDoc(0); return;
+      }
       if (Array.isArray(d.bundle) && d.bundle.length > 1) {
         bundle = d.bundle; 開くfn = 開く;
         $("sub").textContent = `${d.to ? `${d.to} 様　` : ""}ご案内資料（${bundle.length}点）`;
