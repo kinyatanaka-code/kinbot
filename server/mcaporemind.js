@@ -7,7 +7,7 @@
 //   試験：dev/mcaporemind_check.mjs（文面と送る日）・dev/mcaporemind_api_test.mjs（送る/送らない・送り直し・重さ）
 import { dbPool } from "./db.js";
 import { gmailSearchThreads, gmailGetThread, isConnected as googleConnected } from "./google.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { jstDay } from "./mcnormalize.js";
 import { apoRemindText, apoRemindRange, apoWhenText } from "./mcapomail.js";
 

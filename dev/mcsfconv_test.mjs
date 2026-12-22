@@ -8,7 +8,7 @@
 // SF・DB には一切つながない（SF の問い合わせ・作成は偽物。DB を使う swapConverted はここでは呼ばない）。
 // 使い方：node dev/mcsfconv_test.mjs
 import assert from "node:assert/strict";
-import { pickActive, resolveConverted, coCore, _test } from "../server/mcsfconv.js";
+import { pickActive, resolveConverted, taskToConverted, coCore, _test } from "../server/mcsfconv.js";
 import { judgeLink } from "../server/mclinkfix.js";
 
 let pass = 0;
@@ -95,6 +95,26 @@ await ok("会社名の引用符で SOQL が壊れない", async () => {
 });
 _test.set({});
 
+console.log("2b. 商談が進んでいるコンバート済みリードの活動（2026-12-18 岩浪さんの困ったボタン）");
+const FLOW = 'SF task 400: [{"message":"「TODO_作成・編集時」処理失敗により… CANNOT_EXECUTE_FLOW_TRIGGER: … FIELD_CUSTOM_VALIDATION_EXCEPTION: SS02に上げるには初回商談対応者の入力が必要です。ExceptionCode"}]';
+const tk = (lead, rules) => { const made = []; _test.set({ q: async () => ({ records: lead ? [lead] : [] }) });
+  return { made, mk: async (_o, d) => { made.push(d); for (const [re, msg] of rules) if (re.test(d.WhatId || "")) throw new Error(msg); return { id: "00T1" }; } }; };
+const D0 = { WhoId: CONV.Id, Subject: "s", Description: "本文" }, OPP = "0062r000004OizSAAS", ACC = "0012r00000D06eXAAR";
+await ok("リードの取引先が空でも、商談の取引先に付け替えて書ける（株式会社Ling）", async () => {
+  const t = tk({ ConvertedContactId: "0032r00000Aqp1HAAR", ConvertedAccountId: null, ConvertedOpportunityId: OPP, ConvertedOpportunity: { AccountId: ACC } }, [[/^006/, FLOW]]);
+  assert.equal((await taskToConverted("o", D0, t.mk)).id, "00T1"); assert.deepEqual(t.made.map((d) => d.WhatId), [OPP, ACC]);
+  assert.equal(t.made[1].WhoId, "0032r00000Aqp1HAAR"); assert.match(t.made[1].Description, /^本文\n（.*SS02に上げるには初回商談対応者/);
+});
+await ok("断られなければ商談に付けたまま・別のエラーは付け替えない", async () => {
+  const lead = { ConvertedContactId: "003A", ConvertedAccountId: ACC, ConvertedOpportunityId: OPP, ConvertedOpportunity: { AccountId: ACC } };
+  let t = tk(lead, []); await taskToConverted("o", D0, t.mk); assert.deepEqual(t.made.map((d) => d.WhatId), [OPP]);
+  t = tk(lead, [[/^006/, "SF task 401: INVALID_SESSION_ID"]]); await assert.rejects(taskToConverted("o", D0, t.mk), /INVALID_SESSION/); assert.equal(t.made.length, 1);
+});
+await ok("取引先がどこにも無い・取引先でも断られたときは、読める日本語で返す", async () => {
+  let t = tk({ ConvertedContactId: "003A", ConvertedAccountId: null, ConvertedOpportunityId: OPP, ConvertedOpportunity: null }, [[/^006/, FLOW]]);
+  await assert.rejects(taskToConverted("o", D0, t.mk), (e) => /入力規則「SS02に上げるには初回商談対応者の入力が必要です」/.test(e.message) && !/SF task 400/.test(e.message));
+  t = tk(null, []); await assert.rejects(taskToConverted("o", D0, t.mk), /コンバート先が SF で見つかりません/);
+});
 console.log("3. 紐づけの修復の判定（コンバート済み）");
 const rec = (id, o = {}) => ({ type: "lead", id, company: "生活協同組合くまもと", phones: ["096-284-6008"], conv: false, ban: "", ...o });
 const idx = (hits) => ({ index: { by: new Map(), convByAcct: new Map(), n: 0 }, recs: hits });

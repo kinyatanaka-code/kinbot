@@ -23,7 +23,8 @@ import { getSettings, saveSettings, listMembers, listChatTargets, TODAY_N, TODAY
 // 今日の分の件数の目標。切り出していない（ふだん）は null＝件数を出さず「かけるリストを上から順に」と書く
 export const TODAY_GOAL = TODAY_CUT ? TODAY_N : null;
 export const todayGoalText = (n) => (n ? `かけるリスト ${n}件をかけ切る` : "かけるリストを上から順にかける");
-import { notifyPerson, notifyTargets } from "./chat.js";
+import { notifyTargets } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { PACE, gapStats, hourStats } from "./mcpace.js";
 import { _loadShifts } from "./mcdash.js";
 import { foldPersonName, rosterHit } from "./mcname.js";

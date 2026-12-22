@@ -25,7 +25,7 @@ import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.j
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
-import { notifyPerson } from "./chat.js";
+import { notifyPerson, registerMcChat } from "./mcchat.js";   // 1人あての Chat（メールでなく番号・名前で相手を探す。2026-12-22）
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql, mcGateRows, mcGateNote } from "./db.js";
 import { gateOff as mcGateOff } from "./mccallable.js";   // 関所（2026-12-15 福井さん「絶対に混ざらない」）
@@ -142,7 +142,7 @@ import { loadPeople, emailOf as rosterEmailOf, setPerson, rosterRows, PEOPLE_KIN
 import { leadMails, sfLeadIdOf } from "./mcmail.js";   // 1社のメールを1か所で集める（SF・BALES・DOC のメールが画面に出なかったため。2026-11-24）
 import { MQL_V, MQL_WHY, MQL_OK_LABEL, MQL_NONE_LABEL, leadFields } from "./mcmql.js";   // 「かける」に出す条件（MQL）（2026-11-23）
 import { ensureMql, computeMql, mqlGateOn, mqlPass, MQL_OK_SQL, untilPassed, startMql, registerMcMql, afterImport, MC_RT, mochicaRtId } from "./mcsfsync.js";
-import { swapConverted } from "./mcsfconv.js";   // コンバート済みの SF リードを、コンバートしていないリードへ付け替える（2026-12-21）
+import { swapConverted, taskToConverted } from "./mcsfconv.js";   // コンバート済みの SF リードを、コンバートしていないリードへ付け替える（2026-12-21）
 import { HEAR_ITEMS, cleanHearing, mergeHearing, hearingLines as hearLines, apoStatusText, hearingCalText, apoCheck, apoContact, valueText, mailDefaults, MAIL_ITEMS, HEAR_MAIL_SUBJECT, hearMailBody, realName } from "./mchearing.js";   // アポの必須ヒアリングとヒアリングのメール（2026-11-23）   // 問い合わせフォームの自動送信（2026-11-20）
 import { apoMailText, apoWhenText, romajiName, bodyAboveSig, apoMailMissing, apoMailGaps, rosterSei, pickRomajiMobile, mcInternSig, zoomMeetingId, apoRemindText, apoRemindRange } from "./mcapomail.js";   // アポ後の当日の案内メールの文面と署名（2026-12-01）
 export { hiresBucket };
@@ -1220,27 +1220,7 @@ export function registerMcCall(app, deps) {
         const t = await createTask(owner, { ...data, WhoId: sw.id });
         return t && { ...t, whoId: sw.id, swapped: sw.how };
       }
-      const l = ((await sfQuery(owner, `SELECT ConvertedContactId, ConvertedAccountId, ConvertedOpportunityId FROM Lead WHERE Id='${data.WhoId}'`)).records || [])[0];
-      if (!l || (!l.ConvertedContactId && !l.ConvertedAccountId)) throw new Error("コンバート済みのリードで、コンバート先が SF で見つかりません。SF で取引先を確かめてください");
-      const next = { ...data, WhoId: l.ConvertedContactId || undefined };
-      if (!next.WhoId) delete next.WhoId;
-      if (!next.WhatId) next.WhatId = l.ConvertedOpportunityId || l.ConvertedAccountId || undefined;
-      if (!next.WhatId) delete next.WhatId;
-      try { return await createTask(owner, next); }
-      catch (e2) {
-        // 商談に付けると、SF のフロー（TODO_作成・編集時）が商談を書き換え、その商談の入力規則
-        //   （例：SS02 なのに初回商談対応者が空）で活動ごと断られる。架電の記録は商談の中身と関係ないので、
-        //   取引先に付け替えて残す。商談の入力漏れは SF の側で直してもらう（2026-11-26 内藤さんの困ったボタン）
-        const m = String(e2.message);
-        if (!/CANNOT_EXECUTE_FLOW_TRIGGER|FIELD_CUSTOM_VALIDATION_EXCEPTION/.test(m) || !/^006/.test(String(next.WhatId || "")) || !l.ConvertedAccountId) throw e2;
-        const rule = (m.match(/FIELD_CUSTOM_VALIDATION_EXCEPTION[:\s]*([^。"\\]{1,80})/) || [])[1] || "入力規則";
-        try {
-          return await createTask(owner, { ...next, WhatId: l.ConvertedAccountId,
-            Description: [next.Description, `（コンバート先の商談に付けると SF の入力規則「${rule}」で断られるため、取引先に付けました）`].filter(Boolean).join("\n") });
-        } catch (e3) {
-          throw new Error(`コンバート先の商談の入力規則「${rule}」で SF に断られました。SF でその商談の足りない項目を入れてから「書き直す」を押してください（${String(e3.message).slice(0, 120)}）`);
-        }
-      }
+      return await taskToConverted(owner, data, createTask);
     }
   }
   // SF の活動の件名と本文。記録したとき（sfWrite）と、記録を後から直したとき（server/mcedit.js）で同じ形にする（2026-12-01 第4段）
@@ -7618,4 +7598,6 @@ export function registerMcCall(app, deps) {
     banAdd: async (items, by) => { const r = await addApproachBans(items, by); await applyApproachBansToTargets().catch(() => {}); return r; } });
   registerMcBulkFix(app, { adminOnly, me, sfActor, nameMap, balesMain, todayOwnerOf, mochicaSet, isMcIntern, statusPicklist, stageValues, recycle, sfForget: (id) => _sfCur.delete(id) });
   registerMcTidy(app, { adminOnly, me, nameMap });
+  // Chat の1人あての知らせが届く人・届かない人を、送らずに確かめる（2026-12-22。管理者だけ）
+  registerMcChat(app, { guard, isAdmin, people: async () => (await listMembers()).filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA")).map((m) => ({ name: m.name || m.email, email: m.email })) });
 }

@@ -13,8 +13,8 @@
 //   ・AI・有料のサービスは使わない（DB と Google Chat の知らせだけ）
 import { dbPool, listUsers, mcBalesOwnerIndex, mcBalesHandoff, mcOwnerIndexReset, normCompanyKey, loadApproachBans } from "./db.js";
 import { loadBanOk, banSig, addBanOk, leadBanPhones, leadBansAll, banShow } from "./mcbanok.js";
-import { notifyPerson } from "./chat.js";
 import { registerMcFind } from "./mcfind.js";
+import { notifyPerson } from "./mcchat.js";
 
 const P = () => dbPool();
 const fold = (s) => String(s || "").replace(/[\s　]+/g, "");

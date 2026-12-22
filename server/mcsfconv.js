@@ -116,4 +116,33 @@ export function swapConverted(owner, oldId, opt = {}) {
   return p;
 }
 
+// コンバート済みで商談が進んでいるリードの活動を、コンバート先（取引先責任者＋商談か取引先）に書く（server/mccall.js の leadTask から）
+//   商談に付けると、SF のフロー（TODO_作成・編集時）が商談を書き換え、その商談の入力規則
+//   （例：SS02 なのに初回商談対応者が空）で活動ごと断られることがある。架電の記録は商談の中身と関係ないので、
+//   取引先に付け替えて残す。商談の入力漏れは SF の側で直してもらう（2026-11-26 内藤さんの困ったボタン）
+//   リードの側の取引先が空でも、商談には取引先が入っていることがある（2026-12-18 岩浪さん・株式会社Ling：空だったので
+//   取引先への付け替えが動かず、SF の英語まじりのエラーのまま書けなかった）。空のときは商談の取引先で補う
+export async function taskToConverted(owner, data, mkTask) {
+  const id = String(data.WhoId || "").replace(/[^0-9A-Za-z]/g, "");
+  const l = ((await _q(owner, `SELECT ConvertedContactId, ConvertedAccountId, ConvertedOpportunityId, ConvertedOpportunity.AccountId FROM Lead WHERE Id='${id}'`)).records || [])[0];
+  const acct = l ? l.ConvertedAccountId || (l.ConvertedOpportunity && l.ConvertedOpportunity.AccountId) || "" : "";
+  if (!l || (!l.ConvertedContactId && !acct)) throw new Error("コンバート済みのリードで、コンバート先が SF で見つかりません。SF で取引先を確かめてください");
+  const next = { ...data, WhoId: l.ConvertedContactId || undefined, WhatId: data.WhatId || l.ConvertedOpportunityId || acct || undefined };
+  if (!next.WhoId) delete next.WhoId;
+  if (!next.WhatId) delete next.WhatId;
+  try { return await mkTask(owner, next); }
+  catch (e) {
+    const m = String(e.message);
+    if (!/CANNOT_EXECUTE_FLOW_TRIGGER|FIELD_CUSTOM_VALIDATION_EXCEPTION/.test(m) || !/^006/.test(String(next.WhatId || ""))) throw e;
+    const rule = (m.match(/FIELD_CUSTOM_VALIDATION_EXCEPTION[:\s]*([^。"\\]{1,80})/) || [])[1] || "入力規則";
+    try {
+      if (!acct) throw new Error("コンバート先の取引先が SF で見つかりません");
+      return await mkTask(owner, { ...next, WhatId: acct,
+        Description: [next.Description, `（コンバート先の商談に付けると SF の入力規則「${rule}」で断られるため、取引先に付けました）`].filter(Boolean).join("\n") });
+    } catch (e2) {
+      throw new Error(`コンバート先の商談の入力規則「${rule}」で SF に断られました。SF でその商談の足りない項目を入れてから「書き直す」を押してください（${String(e2.message).slice(0, 120)}）`);
+    }
+  }
+}
+
 export const _test = { set({ q, mk, rt, uid } = {}) { _q = q || sfQuery; _mk = mk || sfCreateRecord; _rt = rt || mochicaRtId; _uid = uid || sfUserIdByEmail; } };

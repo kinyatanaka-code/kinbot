@@ -33,7 +33,7 @@ import { phoneTail10 } from "./mcmodel_phone.js";
 import { teamOf, teamLabel } from "./mcteam.js";
 import { MCDASH_ROSTER } from "./mcdash.js";
 import { loadPeople, emailOf as rosterEmailOf } from "./mcpeople.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { INTENT_ORDER } from "./mcxmark.js";   // インテントの帯（2026-11-30）
 
 const P = () => dbPool();

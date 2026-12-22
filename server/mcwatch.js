@@ -17,7 +17,7 @@
 // 送り先は settings.mcWatchTo（メールのカンマ区切り）。無ければ福井さん。
 // AI は使わない。お金のかかる外のサービスも呼ばない（SF の API の回数は下の WATCH の説明のとおり）。
 import { getSettings, saveSettings, listMembers } from "./db.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { isConnected as sfIsConnected, sfDeadOwners, sfQuery } from "./salesforce.js";
 import { PACE, gapStats, mmss } from "./mcpace.js";
 import { teamOf, teamLabel } from "./mcteam.js";
