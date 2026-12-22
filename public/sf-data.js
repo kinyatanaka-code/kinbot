@@ -858,6 +858,7 @@ async function srToKincall() {
       body: JSON.stringify({
         name, columns: d.columns || [], rows: d.rows || [],
         share: (window.kcShareMembers || []),
+        ...(window.__kcAppend && window.__kcAppend.id ? {} : { planned: true }),   // 新しいリストは、リスト管理の「追加予定」に入れる（2026-12-22）
         ...(window.__kcAppend && window.__kcAppend.id ? { listId: window.__kcAppend.id } : {}),
       }),
     });
@@ -865,11 +866,12 @@ async function srToKincall() {
     let j = {}; try { j = JSON.parse(raw); } catch { j = {}; }
     if (!r.ok || !j.ok) throw new Error(j.error || (r.status === 413 ? "行が多すぎて送れませんでした（分けて送ってください）" : `サーバーの応答エラー（${r.status}）`));
     if (btn) { btn.textContent = `${j["件数"]}件を送りました`; }
+    const 予定 = !(window.__kcAppend && window.__kcAppend.id);
     if (window.__kcAppend) { window.__kcAppend = null; if (typeof renderAppendBanner === "function") renderAppendBanner(); }
     const 分けた = Number(j["分けた人数"] || 0);
     if (confirm(`「${j.name}」に${j["件数"]}件を入れました。` +
-        (分けた ? `（${分けた}人に分けました）` : "") + `\nリストを見ますか？`)) {
-      location.href = "/kincall";
+        (分けた ? `（${分けた}人に分けました）` : "") + (予定 ? `\nリスト管理の「追加予定」に入っています。いま振り分けますか？` : `\nリストを見ますか？`))) {
+      location.href = 予定 ? `/kincall?p=lists&plan=${j.id}` : "/kincall";
     } else if (btn) {
       btn.disabled = false; btn.textContent = "リストを作る";
     }

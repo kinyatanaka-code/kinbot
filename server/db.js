@@ -775,6 +775,8 @@ export async function initDb() {
   await sq(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS kind TEXT;`);
   // リストの非表示。true にすると、決められた人以外の画面から見えなくなる（データは消さない）
   await sq(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;`);
+  await sq(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS planned BOOLEAN NOT NULL DEFAULT false;`);   // 追加予定（取り込んだだけで、まだだれにも配っていないリスト）（2026-12-22 田中さん）
+  await sq(`ALTER TABLE call_lists ADD COLUMN IF NOT EXISTS list_kind TEXT, ADD COLUMN IF NOT EXISTS list_cat TEXT;`);
 
   await sq(`
     CREATE TABLE IF NOT EXISTS call_targets (
@@ -4530,9 +4532,15 @@ export async function redistributeListTargets(listId, plan, { onlyPending = true
 }
 
 // リストを作る
-export async function createCallList({ name, owner, note, createdBy }) {
+export async function createCallList({ name, owner, note, createdBy, planned = false }) {
   if (!pool) return null;
   try {
+    // 追加予定（2026-12-22 田中さん）：持ち主なし・非表示で作る。非表示にしておくと、かける画面・探す・自動の割り振りのどれにも出ない
+    if (planned) {
+      const { rows } = await pool.query(`INSERT INTO call_lists (name, owner, note, created_by, hidden, planned) VALUES ($1,NULL,$2,$3,true,true) RETURNING *`,
+        [String(name || "コールリスト").slice(0, 120), String(note || "").slice(0, 300), createdBy || null]);
+      return rows[0] || null;
+    }
     const { rows } = await pool.query(
       `INSERT INTO call_lists (name, owner, note, created_by) VALUES ($1,$2,$3,$4) RETURNING *`,
       [String(name || "コールリスト").slice(0, 120), owner || null,
@@ -4723,6 +4731,63 @@ export async function stageLeadsLight() {
   const { rows } = await pool.query(`SELECT t.id, t.lead_id, t.phone, t.company, t.stage, t.status, t.employees, t.list_id, cl.name AS list_name, cl.list_kind, cl.owner AS list_owner, (t.list_id IS NOT NULL AND ${UNASSIGNED_LIST_SQL}) AS unassigned, CASE WHEN COALESCE(t.stage,'') ILIKE '%リサイクル%' THEN (SELECT cl.memo FROM call_logs cl WHERE cl.target_id = t.id AND coalesce(btrim(cl.memo),'') <> '' ORDER BY cl.at DESC LIMIT 1) END AS last_memo FROM call_targets t LEFT JOIN call_lists cl ON cl.id = t.list_id WHERE ${KC_INLIST_SQL}`);   // すべてのリストと同じ母数（閉じていないリストのもの）（2026-11-28）
   return rows;
 }
+// 追加予定のリストと、その中のリード（箱に分けるのに要る列は stageLeadsLight と同じ）
+export async function plannedLists(id = null) {
+  if (!pool) return [];
+  const { rows } = await pool.query(`SELECT id, name, note, created_by, created_at, list_kind, list_cat FROM call_lists WHERE planned AND NOT COALESCE(closed,false) AND ($1::int IS NULL OR id = $1) ORDER BY created_at DESC, id DESC`, [id]);
+  return rows;
+}
+export async function plannedLeads(listIds) {
+  if (!pool || !listIds.length) return [];
+  const { rows } = await pool.query(`SELECT t.id, t.lead_id, t.phone, t.company, t.stage, t.status, t.employees, t.list_id, l.name AS list_name, l.list_kind, NULL AS list_owner, true AS unassigned FROM call_targets t JOIN call_lists l ON l.id = t.list_id WHERE t.list_id = ANY($1::int[])`, [listIds]);
+  return rows;
+}
+// 追加予定に入れたあとの片づけ：ほかのリストから移したリードの担当を外す（前の担当の「全てのリード」に出たままにしない）。CSV に従業員数の列があれば、空のところを埋める
+export async function plannedAfterAdd(listId) {
+  if (!pool || !listId) return;
+  const { rows: l } = await pool.query(`SELECT 1 FROM call_lists WHERE id = $1 AND planned`, [listId]); if (!l[0]) return;
+  await pool.query(`UPDATE call_targets SET assigned_to = NULL WHERE list_id = $1 AND assigned_to IS NOT NULL`, [listId]);
+  const { rows } = await pool.query(`SELECT id, extra FROM call_targets WHERE list_id = $1 AND COALESCE(btrim(employees),'') = '' AND extra::text LIKE '%従業員%'`, [listId]);
+  for (const r of rows) {
+    const k = Object.keys(r.extra || {}).find((x) => /従業員/.test(x) && /\d/.test(String(r.extra[x])));
+    const n = k ? parseInt(String(r.extra[k]).normalize("NFKC").replace(/[,\s]/g, "").match(/\d+/)[0], 10) : 0;
+    if (n > 0 && n < 1e7) await pool.query(`UPDATE call_targets SET employees = $2 WHERE id = $1`, [r.id, String(n)]);
+  }
+}
+// 追加予定をやめて、ふつうの未割り当てのリストにする。同じ名前の未割り当てのリストがあればそこへまとめる。中が空なら閉じる
+export async function releasePlannedList(id) {
+  const { rows: [l] } = await pool.query(`SELECT id, name FROM call_lists WHERE id = $1 AND planned AND NOT COALESCE(closed,false)`, [id]); if (!l) return { left: 0 };
+  const { rows: ts } = await pool.query(`SELECT id FROM call_targets WHERE list_id = $1`, [id]);
+  if (ts.length) {
+    const { rows: [same] } = await pool.query(`SELECT id FROM call_lists WHERE COALESCE(btrim(owner),'') = '' AND name = $1 AND id <> $2 AND NOT COALESCE(closed,false) AND NOT COALESCE(hidden,false) ORDER BY id LIMIT 1`, [l.name, id]);
+    if (!same) { await pool.query(`UPDATE call_lists SET planned = false, hidden = false WHERE id = $1`, [id]); return { left: ts.length, listId: id }; }
+    const r = await moveCallTargets(ts.map((x) => x.id), same.id); if (r.error) throw new Error(r.error);
+    await pool.query(`UPDATE call_lists SET planned = false, closed = true WHERE id = $1`, [id]);
+    return { left: ts.length, listId: same.id };
+  }
+  await pool.query(`UPDATE call_lists SET planned = false, closed = true WHERE id = $1`, [id]);
+  return { left: 0 };
+}
+// 追加予定を取り消す。今回新しく入れたリードは消し、ほかのリストから移してきたリードは元のリストへ戻す（架電の記録を消さないため）
+export async function cancelPlannedList(id) {
+  const { rows: [l] } = await pool.query(`SELECT id, name FROM call_lists WHERE id = $1 AND planned AND NOT COALESCE(closed,false)`, [id]); if (!l) return null;
+  const { rows } = await pool.query(`SELECT t.id, t.origin_list_id, t.list_trail->-1->>'from' AS from_name, EXISTS (SELECT 1 FROM call_logs c WHERE c.target_id = t.id) AS logged FROM call_targets t WHERE t.list_id = $1`, [id]);
+  let back = 0; const dest = new Map();
+  for (const t of rows.filter((x) => x.from_name || x.logged)) {
+    const key = `${t.from_name || ""}|${t.origin_list_id || ""}`;
+    if (!dest.has(key)) {
+      const { rows: [d] } = await pool.query(`SELECT id FROM call_lists WHERE id <> $1 AND NOT COALESCE(closed,false) AND NOT planned AND (name = $2 OR id = $3) ORDER BY (name = $2) DESC, COALESCE(hidden,false), id DESC LIMIT 1`, [id, t.from_name || "", t.origin_list_id || 0]);
+      dest.set(key, d ? d.id : (await findOrCreateNamedList(null, t.from_name || l.name, "kinbot"))?.id);
+    }
+    const to = dest.get(key); if (!to) throw new Error("移してきたリードの戻し先が見つからないため、取り消しませんでした");
+    const r = await moveCallTargets([t.id], to, { keepStage: true }); if (r.error) throw new Error(r.error); back += r.moved || 0;
+  }
+  const { rows: left } = await pool.query(`SELECT 1 FROM call_targets t WHERE t.list_id = $1 AND EXISTS (SELECT 1 FROM call_logs c WHERE c.target_id = t.id) LIMIT 1`, [id]);
+  if (left[0]) throw new Error("架電の記録があるリードが残っているため、取り消しませんでした");
+  const { rowCount } = await pool.query(`DELETE FROM call_targets WHERE list_id = $1`, [id]);
+  await pool.query(`UPDATE call_lists SET planned = false, closed = true WHERE id = $1`, [id]);
+  return { back, deleted: rowCount || 0 };
+}
 export async function stageSummaryCounts() {
   if (!pool) return { archive: 0, recycle: 0 };
   try {
@@ -4802,7 +4867,7 @@ export async function listAllCallLists() {
                  AND COALESCE(t.stage,'')  !~ 'アポ|ユーザー|失注|アーカイブ|リサイクル'
                  AND COALESCE(t.status,'') !~ 'アポ獲得|使われて|現在使わ|現アナ|欠番|不通') AS ナーチャリング
          FROM call_lists l
-        WHERE NOT COALESCE(l.closed, false)   -- 非表示のリストも返す（リスト管理で見えるように。かける画面は別の処理で除外）
+        WHERE NOT COALESCE(l.closed, false) AND NOT COALESCE(l.planned, false)   -- 追加予定は別の枠に出す。非表示のリストも返す（リスト管理で見えるように。かける画面は別の処理で除外）
         ORDER BY l.owner, l.name`);
     return rows;
   } catch (e) { console.error("[db] listAllCallLists", e.message); return []; }
@@ -4907,7 +4972,7 @@ function callQueryWhere(n, alias = "t") {
 //   ・数えるのは「閉じていないリストに入っている」リードだけ（すべてのリストの件数と同じ母数）
 //   ・使われていない番号（現アナなど）はアーカイブだけに数え、かける・リサイクル・対象外には入れない（1件は1つの箱だけ）
 export const KC_DEAD_SQL = `COALESCE(t.status,'') ~ '(現在使われて|現アナ|欠番|不通|使われていない番号)'`;
-export const KC_INLIST_SQL = `(t.list_id IS NOT NULL AND cl.id IS NOT NULL AND NOT COALESCE(cl.closed, false))`;
+export const KC_INLIST_SQL = `(t.list_id IS NOT NULL AND cl.id IS NOT NULL AND NOT COALESCE(cl.closed, false) AND NOT COALESCE(cl.planned, false))`;   // 追加予定のリストは、配るまでどの箱にも数えない（2026-12-22）
 export async function listStageTargets(keyword, { q = "", limit = 2000, statusMatch = [], owner = "", extraIds = [], ownerStrict = false, unassigned = false, inLists = false } = {}) {
   if (!pool || !keyword) return [];
   try {

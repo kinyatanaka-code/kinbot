@@ -7654,7 +7654,7 @@ async function sfPut(box) {
     // リストを作って、そこへ入れる
     const r = await fetch("/api/calls/lists", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, items: picked }),
+      body: JSON.stringify({ name, items: picked, planned: true }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "入れられませんでした");
@@ -7995,6 +7995,7 @@ async function nmFetch() {
     fetch("/api/calls/stage-summary?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     fetch("/api/calls/crosslost-members?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     fetch("/api/calls/nurture-summary?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && d.ok) _nmNur = { total: d.total || 0, week: d.week || 0, byMember: d.byMember || {} }; }).catch(() => null),
+    fetch("/api/calls/planned?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && d.ok) _nmPlan = d; }).catch(() => null),   // 追加予定（2026-12-22）
     fetch("/api/calls/today-attendance?_=" + Date.now(), { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && d.ok) _nmAtt = d.people || []; }).catch(() => null),   // 当日の勤怠（2026-11-29）
   ]);
   if (sg && !sg.error) _nmStage = { archive: Number(sg.archive || 0), recycle: Number(sg.recycle || 0), crosslost: Number(sg.crosslost || 0), all: sg.all || {} };
@@ -8060,7 +8061,7 @@ function nmSumRates(ls) {
 async function nmLoadRates() {
   try {
     const d = await (await fetch("/api/calls/apo-rates?months=3")).json();
-    if (d && d.ok) { _nmRates = d; if (_nmHostMode == null) { if (_nmSel) nmRenderDetail(); else nmRenderRoot(); } }
+    if (d && d.ok) { _nmRates = d; if (_nmHostMode == null && !(_nmSel && _nmSel.type === "planned")) { if (_nmSel) nmRenderDetail(); else nmRenderRoot(); } }
   } catch {}
 }
 async function nmLoad() {
@@ -8081,7 +8082,13 @@ async function nmLoad() {
     if ($("nmMakeBtn") && !document.querySelector('[data-ls-pane="make"]')) $("nmMakeBtn").hidden = true;
   }
   body.innerHTML = '<div class="note">読み込んでいます…</div>';
-  try { await nmFetch(); nmRenderRoot(); }
+  try {
+    await nmFetch();
+    //   取り込みの画面から「振り分ける」で来たとき：そのリストの振り分けを開く（1回だけ）
+    const u = new URL(location.href), pl = u.searchParams.get("plan");
+    if (pl) { u.searchParams.delete("plan"); history.replaceState(null, "", u); if (nmPlanOf(pl)) _nmSel = { type: "planned", key: pl }; }
+    nmRenderRoot();
+  }
   catch (e) { body.innerHTML = '<div class="empty-state">読み込めませんでした</div>'; }
   hubAfterLoad();
 }
@@ -8123,6 +8130,108 @@ function hubShow(tab) {
   else if (tab === "sh") hubRenderSheet();
   else if (tab === "bx") hubRenderBox();
   else if (tab === "reg") hubRenderRegister();
+}
+// ===== 追加予定のリスト（2026-12-22 田中さん「リスト管理のところに追加予定のリスト枠をつくって、そこでリストの振り分けなどができるようにしたい」）=====
+//   取り込んだリストは、まずここに入る。だれに何件かを決めて「追加する」を押すと、その人のリストになってかけられるようになる
+let _nmPlan = { items: [], inside: [], can: false };
+let _plnSt = { id: null, n: {}, on: new Set(), auto: true, more: false, msg: "", busy: false };   // 描き直しても、入れた件数が消えないように覚えておく
+const nmPlanOf = (id) => (_nmPlan.items || []).find((x) => String(x.id) === String(id));
+function nmPlanSection() {
+  const its = _nmPlan.items || []; if (!its.length && !_nmPlan.can) return "";
+  const num = (v) => Number(v || 0).toLocaleString();
+  return `<div class="nm-sec"><div class="nm-sec-h">追加予定<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">取り込んだだけで、まだだれにも配っていないリスト。押すと振り分けられます</span></div><div class="nm-grid">`
+    + its.map((x) => `<button type="button" class="nm-card kc-pln-card" data-plan="${x.id}"><div class="nm-card-name">${esc(x.name)}</div><div class="nm-card-zan"><span class="nm-zan-lb">かける</span><span class="nm-zan-n">${num(x.kakeru)}</span></div><div class="nm-card-sub">全部で ${num(x.total)}件・${esc(new Date(x.at).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }))} ${esc(nmMemberName(x.by) || "")}</div></button>`).join("")
+    + (_nmPlan.can && $("mkShared") ? `<button type="button" class="nm-card kc-pln-add" data-planadd="1"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round"/></svg><div class="nm-card-name">リストを追加</div></button>` : "")
+    + `</div></div>`;
+}
+function nmPlanEven() {
+  const x = nmPlanOf(_plnSt.id); if (!x) return; const em = [..._plnSt.on], k = em.length; _plnSt.n = {};
+  em.forEach((e, i) => { _plnSt.n[e] = Math.floor(x.kakeru / k) + (i < x.kakeru % k ? 1 : 0); });
+}
+function nmRenderPlanned(body) {
+  const x = nmPlanOf(_nmSel.key);
+  if (!x) { _nmSel = null; nmRenderCards(); return; }
+  if (String(_plnSt.id) !== String(x.id)) { _plnSt = { id: x.id, n: {}, on: new Set((_nmPlan.inside || []).filter((m) => m.working).map((m) => m.email)), auto: true, more: false, msg: "", busy: false }; }
+  if (_plnSt.auto) nmPlanEven();
+  const num = (v) => Number(v || 0).toLocaleString();
+  const ins = _nmPlan.inside || [], insSet = new Set(ins.map((m) => m.email));
+  const others = _nmMembers.filter((m) => String(m.email || "").includes("@") && !insSet.has(String(m.email).toLowerCase()) && !NM_EX.includes(String(m.email).toLowerCase())).map((m) => ({ email: String(m.email).toLowerCase(), name: m.name || m.email }));
+  const row = (m, isIn) => { const on = _plnSt.on.has(m.email); return `<label class="kc-pln-row${on ? " on" : ""}"><input type="checkbox" data-plnon="${esc(m.email)}"${on ? " checked" : ""}><span class="kc-pln-nm">${esc(m.name)}</span>${isIn ? `<span class="nm-att ${m.working ? "nm-att-on" : "nm-att-off"}">${m.working ? "今日出勤" : "今日はお休み"}</span>` : ""}<input type="number" class="kc-pln-n" min="0" data-plnn="${esc(m.email)}" value="${on ? Number(_plnSt.n[m.email] || 0) : ""}"${on ? "" : " disabled"}><span class="kc-pln-u">件</span></label>`; };
+  const shownOthers = others.filter((m) => _plnSt.more || _plnSt.on.has(m.email));
+  const why = Object.entries(x.why || {}).sort((a, b) => b[1] - a[1]);
+  const tile = (l, n, sub) => `<div class="kc-pln-tile"><div class="kc-pln-tl">${esc(l)}</div><div class="kc-pln-tn">${num(n)}</div>${sub ? `<div class="kc-pln-ts">${esc(sub)}</div>` : ""}</div>`;
+  body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="plnBack">← 戻る</button><div class="nm-detail-title">${esc(x.name)}<span class="nm-detail-n">追加予定・全部で ${num(x.total)}件・${esc(x.kind)}</span></div></div>
+    <div class="kc-pln-tools"><button type="button" class="btn ghost" id="plnOpen">中身を見る</button>${_nmPlan.can ? `${x.noEmp ? `<button type="button" class="btn ghost" id="plnEmp">空の従業員数を調べる（${num(x.noEmp)}件）</button>` : ""}<button type="button" class="btn ghost" id="plnName">名前を変える</button><button type="button" class="btn ghost" id="plnCancel">取り消す</button>` : ""}<span class="rev-status" id="plnToolSt"></span></div>
+    <div class="kc-pln-tiles">${tile("かける", x.kakeru, "振り分けられる件数")}${tile("リサイクル", x.recycle)}${tile("対象外", x.taishogai, why.map(([k, n]) => `${k} ${num(n)}`).join("・"))}${tile("アーカイブ", x.archive)}${x.qualified ? tile("Qualified", x.qualified) : ""}</div>
+    ${!x.kakeru ? `<div class="note" style="margin:10px 0">いま振り分けられる「かける」リードがありません。${x.noEmp ? "従業員数が空のリードは対象外に入るため、「空の従業員数を調べる」を押すと、かけられるようになることがあります。" : ""}</div>` : ""}
+    ${_nmPlan.can ? `<div class="kc-pln-box"><div class="kc-pln-h">だれに何件振り分けるか</div>
+      <div class="kc-pln-rows">${ins.map((m) => row(m, true)).join("")}${shownOthers.map((m) => row(m, false)).join("")}</div>
+      ${others.length ? `<button type="button" class="reg-open" id="plnMore">${_plnSt.more ? "選んでいない人を隠す" : `ほかのメンバーも出す（${others.length}人）`}</button>` : ""}
+      <div class="kc-pln-foot"><button type="button" class="btn ghost" id="plnEven">均等にする</button><span id="plnSum"></span><button type="button" class="btn" id="plnGo">この振り分けで追加する</button></div>
+      <div class="rev-status" id="plnSt">${esc(_plnSt.msg)}</div>
+      <div class="note" style="margin-top:8px">どの会社がだれに行くかは、混ぜて決めます。件数を減らすと、残りは追加予定に残ります。かける分を配り終えると、リサイクル・対象外などは未割り当てのリストに入ります。${x.nightly ? "<br>この種類のリストは毎日18:30の自動の戻しの対象です。インサイドに配った分も、夜に戻って、次に来る人へ配り直されます（ジャッジは残ります）。" : ""}</div>
+      <div class="kc-pln-alt"><span class="note">だれに配るか決めずに、毎日の自動の割り振りに任せることもできます。</span><button type="button" class="btn ghost" id="plnRel">未割り当てに入れる</button></div></div>` : ""}`;
+  const say = (id, t, err) => { const e = $(id); if (e) { e.textContent = t; e.style.color = err ? "#b0452f" : ""; } };
+  const sum = () => [..._plnSt.on].reduce((a, e) => a + Number(_plnSt.n[e] || 0), 0);
+  const total = () => { const s = sum(), left = x.kakeru - s, e = $("plnSum"); if (!e) return; e.innerHTML = left < 0 ? `<b style="color:#b0452f">${num(-left)}件多いです</b>（かけられるのは ${num(x.kakeru)}件）` : `合計 <b>${num(s)}</b>件${left ? ` ／ 追加予定に残る ${num(left)}件` : ""}`; $("plnGo").disabled = _plnSt.busy || !s || left < 0; };
+  const post = async (path, method, b) => { const r = await fetch(`/api/calls/planned/${x.id}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(b || {}) }); const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "うまくいきませんでした。もう一度お試しください"); return d; };
+  const reload = async () => { await nmFetch(); nmRenderRoot(); };
+  $("plnBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
+  $("plnOpen").addEventListener("click", () => openListFromSource(x.id, x.name, ""));
+  if (!_nmPlan.can) return;
+  total();
+  body.querySelectorAll("[data-plnon]").forEach((c) => c.addEventListener("change", () => { const e = c.dataset.plnon; if (c.checked) { _plnSt.on.add(e); if (!_plnSt.auto && _plnSt.n[e] == null) _plnSt.n[e] = 0; } else { _plnSt.on.delete(e); delete _plnSt.n[e]; } nmRenderPlanned(body); }));
+  body.querySelectorAll("[data-plnn]").forEach((c) => c.addEventListener("input", () => { _plnSt.auto = false; _plnSt.n[c.dataset.plnn] = Math.max(0, Math.floor(Number(c.value) || 0)); total(); }));
+  if ($("plnMore")) $("plnMore").addEventListener("click", () => { _plnSt.more = !_plnSt.more; nmRenderPlanned(body); });
+  $("plnEven").addEventListener("click", () => { _plnSt.auto = true; nmRenderPlanned(body); });
+  $("plnGo").addEventListener("click", async () => {
+    const mem = [..._plnSt.on].map((e) => ({ email: e, n: Number(_plnSt.n[e] || 0) })).filter((m) => m.n > 0); if (!mem.length) return;
+    const nm = (e) => ((ins.find((m) => m.email === e) || others.find((m) => m.email === e) || {}).name || e);
+    if (!confirm(`「${x.name}」を振り分けます。\n\n${mem.map((m) => `・${nm(m.email)}　${m.n}件`).join("\n")}\n\n押すと、それぞれの「かける」に入ります。よろしいですか？`)) return;
+    _plnSt.busy = true; total(); say("plnSt", "振り分けています…");
+    try {
+      const d = await post("/assign", "POST", { members: mem });
+      _plnSt.busy = false; _plnSt.auto = true; _plnSt.msg = `${num(d.moved)}件を振り分けました（${d.per.map((p) => `${p.name} ${p.n}`).join("・")}）`;
+      const done = !d.rest, m = _plnSt.msg + (d.others ? `。残りの ${num(d.others)}件（リサイクル・対象外など）は未割り当てのリストに入れました` : "");
+      if (done) { _nmSel = null; _plnSt.id = null; } await reload(); if (done) nmPlanToast(m);
+    } catch (e) { _plnSt.busy = false; await nmFetch().catch(() => {}); _plnSt.msg = e.message; nmRenderRoot(); }
+  });
+  $("plnRel").addEventListener("click", async () => {
+    if (!confirm(`「${x.name}」を未割り当てのリストに入れます。「かける」の ${num(x.kakeru)}件は、次の自動の割り振り（9:00・20:00）で配られます。よろしいですか？`)) return;
+    try { await post("/release", "POST"); _nmSel = null; await reload(); nmPlanToast(`「${x.name}」を未割り当てのリストに入れました`); } catch (e) { say("plnSt", e.message, true); }
+  });
+  $("plnCancel").addEventListener("click", async () => {
+    if (!confirm(`「${x.name}」の取り込みを取り消します。\n\n今回新しく入れたリードは kincall から消えます（元に戻せません）。ほかのリストから移してきたリードは、元のリストへ戻します。Salesforce のリードは消えません。\n\nよろしいですか？`)) return;
+    try { const d = await post("/cancel", "POST"); _nmSel = null; await reload(); nmPlanToast(`取り消しました（消した ${num(d.deleted)}件${d.back ? `・元のリストへ戻した ${num(d.back)}件` : ""}）`); } catch (e) { say("plnToolSt", e.message, true); }
+  });
+  $("plnName").addEventListener("click", async () => {
+    const v = prompt("リストの名前", x.name); if (v == null || !v.trim() || v.trim() === x.name) return;
+    try { await post("", "PUT", { name: v.trim() }); await reload(); } catch (e) { say("plnToolSt", e.message, true); }
+  });
+  if ($("plnEmp")) $("plnEmp").addEventListener("click", async () => {
+    const b = $("plnEmp"); b.disabled = true; let done = 0, hit = 0;
+    try {
+      const d = await (await fetch(`/api/calls/planned/${x.id}/no-emp`)).json(); const all = d.items || [];
+      for (let i = 0; i < all.length; i += 30) {   // Salesforce・gBizINFO・公式サイトだけで調べる（お金のかかる検索は使わない）
+        const r = await fetch("/api/calls/enrich-employees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: all.slice(i, i + 30), max: 30, mode: "cheap" }) });
+        const e = await r.json().catch(() => ({})); if (!r.ok) throw new Error(e.error || "途中で止まりました。もう一度押すと続きから調べます");
+        done += all.slice(i, i + 30).length; hit += (e.results || []).filter((y) => y.employees != null).length;
+        say("plnToolSt", `調べています… ${done}/${all.length}（見つかった ${hit}件）`);
+      }
+      if (_nmSel && _nmSel.type === "planned" && String(_nmSel.key) === String(x.id)) { await reload(); say("plnToolSt", `${all.length}件のうち ${hit}件の従業員数が分かりました`); }
+    } catch (e) { b.disabled = false; say("plnToolSt", e.message, true); }
+  });
+}
+function nmPlanToast(t) { const b = $("nmBody"); if (!b) return; const d = document.createElement("div"); d.className = "kc-pln-done"; d.textContent = t; b.prepend(d); }
+// 新しいリストを作る画面では、だれに配るかは聞かない（追加予定に入る）。すでにあるリストに追加するときだけ、今までどおり聞く
+const kcToPlanned = () => !csvAddMode && !(appendTarget && appendTarget.id);
+function kcPlannedUi() {
+  const on = kcToPlanned(), sr = !(window.__kcAppend && window.__kcAppend.id);
+  for (const [id, h] of [["csvShare", on], ["srShare", sr]]) {
+    const box = $(id) && $(id).closest(".kc-share-box"); if (!box) continue; box.hidden = h;
+    let n = box.previousElementSibling; if (!n || !n.classList.contains("kc-pln-note")) { n = document.createElement("div"); n.className = "kc-pln-note"; n.innerHTML = "作ったリストは、<b>リスト管理の「追加予定」</b>に入ります。だれに何件振り分けるかは、そこで決めます。"; box.before(n); }
+    n.hidden = !h;
+  }
 }
 // ===== リスト登録（2026-11-28 田中さん）：リストを作る・リストを種類に分ける・新規リストか過去失注リストかを分ける場所 =====
 let _regKind = "", _regQ = "";
@@ -8727,6 +8836,7 @@ function nmRenderCards() {
     const allLs = _nmLists.filter((x) => !["アーカイブ", "リサイクル"].includes(String(x.name || "").trim()));
     const zanA = allLs.reduce((s, x) => s + Number(x.残ステータス || 0) + Number(x.ナーチャリング || 0), 0);
     const nurA = allLs.reduce((s, x) => s + Number(x.ナーチャリング || 0), 0);
+    html += nmPlanSection();
     html += `<div class="nm-sec"><div class="nm-sec-h">全体</div><div class="nm-grid">${(() => {
       // すべてのリスト（2026-11-25 田中さん「kincall に入っている全てのリストをまとめたリストカードを作って」）
       //   「全リスト」はかける画面に出ているリストだけ。こちらは非表示にしたリスト・アーカイブ・リサイクルも入れた、kincall にあるリストの全部
@@ -8900,6 +9010,8 @@ function nmRenderCards() {
   nmFetchClSummary();   // カードの件数（今月かける・月別）を後追いで更新
   body.querySelectorAll(".nm-card").forEach((c) => c.addEventListener("click", () => {
     _nmChosen = new Set();
+    if (c.dataset.planadd) { nmGoMake(); return; }   // 追加予定：新しいリストを作る
+    if (c.dataset.plan) { _nmSel = { type: "planned", key: c.dataset.plan }; nmRenderDetail(); return; }   // 追加予定のリストを開く
     if (c.dataset.special === "mailreply") { openMailReplies(); return; }   // メルマガの返信あり：外したところの一覧
     if (c.dataset.mowners) { _nmSel = { type: "mkind", owners: c.dataset.mowners.split(","), name: c.dataset.mname || "" }; nmRenderDetail(); return; }   // メンバー別：その人のリスト別のページ
     if (c.dataset.kindopen) { _nmSel = { type: "kind", key: c.dataset.kindopen, name: c.dataset.kindopen }; nmRenderDetail(); return; }   // リスト別：その種類のページを開く（内訳が並ぶ）
@@ -9370,6 +9482,7 @@ function nmGoEditVirtual(virtId, title, member) {
 }
 function nmRenderDetail() {
   const body = $("nmBody"); if (!body || !_nmSel) return;
+  if (_nmSel.type === "planned") return nmRenderPlanned(body);
   if (_nmSel.type === "special") return nmRenderSpecial(body);
   if (_nmSel.type === "kind") return nmRenderKind(body);
   if (_nmSel.type === "mkind") return nmRenderMemberKinds(body);
@@ -10156,6 +10269,7 @@ function goAppendToList(id, name) {
 }
 
 function renderAppendBanner() {
+  kcPlannedUi();
   const pane = document.getElementById("mkShared") || document.querySelector('[data-ls-pane="make"]');
   if (!pane) return;
   let bar = document.getElementById("kcAppendBar");
@@ -12096,6 +12210,7 @@ async function csvSend(dryRun) {
           name: ($("csvName") && $("csvName").value.trim()) || "",
           rows: part, dryRun: !!dryRun,
           share: csvShareSelected(),
+          ...(kcToPlanned() ? { planned: true } : {}),
           ...(csvAddMode ? { addMode: true } : {}),
           ...(($("csvCrossFrom") && $("csvCrossFrom").value) ? { crossFrom: $("csvCrossFrom").value } : {}),
           ...(($("csvListOnly") && $("csvListOnly").checked) ? { listOnly: true } : {}),
@@ -12172,6 +12287,11 @@ async function csvSend(dryRun) {
           say(前 + `　メルマガに返信があった ${(d.recent || []).length}件を外しました` + (co.length ? `（${co.slice(0, 5).join("、")}${co.length > 5 ? " ほか" : ""}）` : "") + ((d.maybe || []).length ? `　確認が必要 ${d.maybe.length}件（「メルマガの返信あり」のカードから）` : "") + (d.warn ? "　※いまは新しいメールを読めず、前に読んだ返信だけで見ています" : ""));
         } catch (e) { say(前 + "　※メルマガの返信は確かめられませんでした。「メルマガの返信あり」のカードから確かめてください"); }
       }
+      //   追加予定に入れたら、振り分けの画面へ進むボタンを出す（2026-12-22）
+      if (kcToPlanned() && listId) {
+        let g = $("csvToPlan"); if (!g) { g = document.createElement("button"); g.type = "button"; g.id = "csvToPlan"; g.className = "btn"; $("csvSt").before(g); }
+        g.textContent = "追加予定で振り分ける"; const to = listId; g.onclick = () => { location.href = "/kincall?p=lists&plan=" + to; };
+      }
       loadLists();
       if (appendTarget) { appendTarget = null; window.__kcAppend = null; renderAppendBanner(); }
     }
@@ -12184,10 +12304,12 @@ async function csvSend(dryRun) {
 
 // 分ける人の候補（チェックで選ぶ）。押すと件数入力（と、追加時は追加先リスト）が出る。
 function csvShareSelected() {
+  if (kcToPlanned()) return [];
   return [...document.querySelectorAll("#csvShare .kc-plan-row.on")].map((r) => r.dataset.email);
 }
 // メンバーごとの振り分けプラン：[{email, count, listId, newList, remainder}]
 function csvPlan() {
+  if (kcToPlanned()) return [];
   return [...document.querySelectorAll("#csvShare .kc-plan-row.on")].map((r) => {
     const v = ((r.querySelector(".kc-plan-list") || {}).value) || "";
     return {
@@ -12215,6 +12337,7 @@ function csvShareRefresh() {
   if (clr) clr.hidden = !n;
 }
 async function csvFillShare() {
+  kcPlannedUi();
   const box = $("csvShare");
   if (!box || box.dataset.filled) return;
   try {
@@ -12406,7 +12529,7 @@ function csvFilterRefresh() {
   tabs.addEventListener("click", (ev) => {
     const b = ev.target && ev.target.closest ? ev.target.closest(".kc-ptab") : null;
     if (!b) return;
-    csvAddMode = (b.dataset.csvmode === "add");
+    csvAddMode = (b.dataset.csvmode === "add"); kcPlannedUi();
     tabs.querySelectorAll(".kc-ptab").forEach((x) => x.classList.toggle("active", x === b));
     // 分ける人の枠を作り直して、追加先リストの選択を出す／消す
     const box = document.getElementById("csvShare");
@@ -12441,6 +12564,7 @@ function csvFilterRefresh() {
 
 // Salesforceレポートから作るときの「分ける人」
 function srShareSelected() {
+  if (!(window.__kcAppend && window.__kcAppend.id)) return [];
   return [...document.querySelectorAll("#srShare .kc-share-b.on")].map((b) => b.dataset.email);
 }
 function srShareRefresh() {
@@ -12453,6 +12577,7 @@ function srShareRefresh() {
   window.kcShareMembers = srShareSelected();
 }
 async function srFillShare() {
+  kcPlannedUi();
   const box = $("srShare");
   if (!box || box.dataset.filled) return;
   try {
