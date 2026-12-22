@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261222f" />
+    <link rel="stylesheet" href="style.css?v=20261222g" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1825,6 +1825,14 @@
 /* 左のメニュー（z-index:400）より前に出す。60 のままだと窓の左がメニューの下に隠れていた（2026-12-07 田中さん「バグってる」） */
 .h4-modal{position:fixed;inset:0;z-index:1000;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
 .h4-modal[hidden]{display:none}
+/* Google ToDo とつなぐ（2026-12-22） */
+.kx-gt-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.kx-gt-row [data-gt-slot]{margin-left:auto}
+.kx-gt{display:inline-flex;align-items:center;gap:6px;border:1px solid #cfe0d8;background:#fff;color:#0d5b47;border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.kx-gt:hover{border-color:#5DCAA5}.kx-gt.on{background:#eaf7f1;border-color:#bfe5d5}.kx-gt.ng{background:#fff4e8;border-color:#f0cfa6;color:#8a4b00}
+.kx-gt-x{margin-left:auto;border:0;background:none;font-size:20px;line-height:1;color:#5b6b63;cursor:pointer;padding:4px 8px}
+.kx-gt-body{padding:16px;overflow:auto;font-size:13.5px;line-height:1.75;color:#22332c}.kx-gt-body p{margin:0 0 8px}.kx-gt-body ul{margin:0 0 14px;padding-left:1.3em}.kx-gt-body li{margin:4px 0}
+.kx-gt-msg{background:#eaf7f1;border:1px solid #bfe5d5;border-radius:10px;padding:9px 12px;margin-bottom:12px;color:#0d5b47}.kx-gt-msg.ng{background:#fff4e8;border-color:#f0cfa6;color:#8a4b00}
+.kx-gt-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.kx-gt-acts .kx-btn{display:inline-flex;align-items:center;text-decoration:none}.kx-gt-acts .kx-btn.pri{background:#0d5b47;border-color:#0d5b47;color:#fff}.kx-gt-acts .kx-btn.pri:hover{background:#1d9e75}.kx-gt-acts .kx-btn:disabled{opacity:.6}
 .h4-mbox{background:#fff;border-radius:16px;width:min(1000px,100%);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
 .h4-mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #e3ece7}.h4-mh b{font-size:16px;color:#0d5b47}
 .h4-x{margin-left:auto;border:1px solid #d6e5de;background:#fff;border-radius:9px;padding:5px 12px;font:inherit;font-size:12.5px;color:#0d5b47;cursor:pointer}
@@ -2065,7 +2073,7 @@
             <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button></div>
             <button type="button" id="tbWho" class="tb-sel tb-whobtn">対応者すべて</button>
             <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
-            <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span>
+            <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span><span data-gt-slot></span>
             <button type="button" class="tb-add" id="tbAddBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>依頼を足す</button></div>
             <div class="tb-legend">自分たちボール：<i class="s0"></i>対応前 <i class="s1"></i>対応中 <i class="s2"></i>提出中（社内チェック中） <i class="s3"></i>完了　／　お客さんボール：<i class="s4"></i>素材待ち <i class="s5"></i>確認待ち（お客さまの確認待ち）　／　ブレインバースボール：<i class="s6"></i>ブレインバース待ち（ブレインバースでないと直せないもの）</div>
             <datalist id="tbCos"></datalist>
@@ -2131,8 +2139,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261222f" defer></script>
-    <script src="kinxs.js?v=20261222f"></script>
+    <script src="kbchat.js?v=20261222g" defer></script>
+    <script src="kinxs.js?v=20261222g"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

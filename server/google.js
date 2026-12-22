@@ -13,16 +13,17 @@ export function googleConfigured() {
 }
 
 // state にユーザー識別子（署名済み）を載せて、コールバックで誰の連携かを判別
-export function authUrl(redirectUri, state) {
+export function authUrl(redirectUri, state, { extraScope = "", loginHint = "" } = {}) {
   const p = new URLSearchParams({
     client_id: CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: SCOPE,
+    scope: extraScope ? `${SCOPE} ${extraScope}` : SCOPE,
     access_type: "offline",
     prompt: "consent",
     state: state || "",
   });
+  if (loginHint) p.set("login_hint", loginHint);
   return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
 }
 
@@ -117,6 +118,8 @@ async function accessToken(owner) {
   return data.access_token;
 }
 
+// ほかのファイル（Google ToDo など）から、その人の一時の鍵を使う。つながっていなければ null
+export async function googleAccessToken(owner) { return accessToken(owner); }
 export async function getPrimaryEmail(owner) {
   const row = await getGoogleToken(owner);
   if (row && row.google_email) return row.google_email;

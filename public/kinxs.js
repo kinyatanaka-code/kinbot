@@ -1948,6 +1948,55 @@ if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then(
 //   一覧を作るのにサーバーで2〜3秒かかることがあるので、待たずに出す
 const kh2CacheKey = (who) => `kh2tasks:${who || ""}`;
 function kh2CacheDrop(key0) { try { for (const k of Object.keys(localStorage)) { if (!k.startsWith("kh2tasks:")) continue; const c = JSON.parse(localStorage.getItem(k) || "null"); if (c && Array.isArray(c.items)) { c.items = c.items.filter((t) => t.key !== key0); if (c.total) c.total = Math.max(0, c.total - 1); localStorage.setItem(k, JSON.stringify(c)); } } } catch {} }
+// ===== Google ToDo とつなぐ（2026-12-22 田中さん「kinXsのタスクはGoogleのtodoで連携させたい」）=====
+//   自分のタスクの見出しの右に小さなボタン。つないだ人は、Google ToDo の「kinXs」リストと両方向でそろう
+let _gt = null;
+const GT_IC = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8 12.4l2.8 2.8L16.4 9.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function gtBtnHtml() { const on = _gt && _gt.active, ng = on && _gt.error; return `<button type="button" class="kx-gt${ng ? " ng" : on ? " on" : ""}" data-gt>${GT_IC}<span>${ng ? "Google ToDo を確かめてください" : on ? "Google ToDo とつながっています" : "Google ToDo とつなぐ"}</span></button>`; }
+function gtPaint() { document.querySelectorAll("[data-gt-slot]").forEach((el) => { el.innerHTML = _gt ? gtBtnHtml() : ""; }); }
+async function gtLoad() { try { _gt = await api("/api/kinxs/gtasks"); } catch { _gt = null; } gtPaint(); return _gt; }
+// 開いたときに Google で変えたものを取りに行き、変わっていたら一覧を読み直す
+async function gtAuto(who, reload) {
+  if (gtAuto.on) return; gtAuto.on = true;
+  await gtLoad(); if (!_gt || !_gt.active) return;
+  try { const d = await api("/api/kinxs/gtasks/sync", { method: "POST", body: JSON.stringify({ auto: true }) }); if (d.fromGoogle || d.added) (reload ? reload() : kh2LoadTasks(who || "")).catch(() => {}); } catch {}
+  gtLoad();
+}
+function gtOpen(msg) {
+  document.querySelector(".kx-gt-bg")?.remove();
+  const bg = document.createElement("div"); bg.className = "h4-modal kx-gt-bg"; document.body.appendChild(bg);
+  const close = () => bg.remove(); bg.addEventListener("click", (e) => { if (e.target === bg || e.target.closest("[data-gt-x]")) close(); });
+  const draw = (m, ng) => {
+    const on = _gt && _gt.active, at = _gt && _gt.lastAt ? new Date(_gt.lastAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const need = on && _gt.error && /scope/.test(_gt.errKind || "");
+    bg.innerHTML = `<div class="h4-mbox" style="width:min(560px,100%)"><div class="h4-mh"><b>Google ToDo とつなぐ</b><button type="button" class="kx-gt-x" data-gt-x aria-label="閉じる">×</button></div><div class="kx-gt-body">
+      ${m || (on && _gt.error) ? `<div class="kx-gt-msg${ng || (on && _gt.error && !m) ? " ng" : ""}">${esc(m || _gt.error)}</div>` : ""}
+      <p>あなたの Google ToDo に「<b>kinXs</b>」というリストができ、kinXs のタスクと両方向でそろいます。ToDo アプリや Google カレンダーからも見られます。</p>
+      <ul><li><b>入るもの</b>：次回アクションと、自分のタスク（手で足したもの・議事録やメールから作ったもの）、自分が対応者の制作タスク</li><li><b>Google で変えると kinXs も変わる</b>：済み・期日・題。「kinXs」リストに足すと、kinXs のタスクになります。「【会社名】内容」と書くと、その会社のタスクになります</li><li>Google で<b>消しても、kinXs のタスクは残ります</b>（Google には出なくなります）</li><li>Google で変えた分が kinXs に入るまで、最大5分ほどかかります</li></ul>
+      <div class="kx-gt-acts">${on && !need ? `<button type="button" class="kx-btn pri" data-gt-now>いまそろえる</button>${at ? `<span class="kx-note">最後にそろえた：${esc(at)}</span>` : ""}<button type="button" class="kx-btn" data-gt-off style="margin-left:auto">つなぐのをやめる</button>` : `<a class="kx-btn pri" href="/auth/google?tasks=1">Google ToDo とつなぐ</a>`}</div></div></div>`;
+    const now = bg.querySelector("[data-gt-now]"); if (now) now.addEventListener("click", async () => {
+      now.disabled = true; now.textContent = "そろえています…";
+      try { const d = await api("/api/kinxs/gtasks/sync", { method: "POST", body: "{}" }); await gtLoad(); const n = (d.pushed || 0) + (d.updated || 0) + (d.closed || 0), g = (d.fromGoogle || 0) + (d.added || 0); draw(n || g ? `そろえました（Google へ ${n}件・Google から ${g}件）` : "そろっています。変わったところはありませんでした"); if (g) (VIEW === "task" ? tbLoad() : kh2LoadTasks("")).catch(() => {}); }
+      catch (e) { await gtLoad(); draw(e.message, true); }
+    });
+    const off = bg.querySelector("[data-gt-off]"); if (off) off.addEventListener("click", async () => {
+      if (!confirm("Google ToDo とつなぐのをやめますか？\n\nGoogle ToDo の「kinXs」リストは残りますが、もうそろわなくなります。kinXs のタスクはそのままです。")) return;
+      try { await api("/api/kinxs/gtasks/off", { method: "POST", body: "{}" }); await gtLoad(); draw("つなぐのをやめました"); } catch (e) { draw(e.message, true); }
+    });
+  };
+  draw(msg && msg.t, msg && msg.ng);
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-gt]")) { e.stopPropagation(); gtOpen(); } });
+// Google の許可の画面から戻ってきたとき・Google ToDo のタスクのリンク（?co=会社）から来たとき（1回だけ）
+setTimeout(async () => {
+  const u = new URL(location.href), g = u.searchParams.get("gtasks"), co = u.searchParams.get("co"); if (!g && !co) return;
+  u.searchParams.delete("gtasks"); u.searchParams.delete("co"); history.replaceState(null, "", u);
+  if (co) { try { openDetail(co); } catch {} }
+  if (!g) return; await gtLoad();
+  if (g !== "ok") return gtOpen({ t: g === "noscope" ? "ToDo の許可にチェックが入っていなかったため、つながりませんでした。もう一度押して「ToDo リストのタスクの管理」にチェックを入れてください" : "許可がキャンセルされたため、つながっていません", ng: true });
+  gtOpen({ t: "つながりました。タスクを Google ToDo へ送っています…" });
+  try { const d = await api("/api/kinxs/gtasks/sync", { method: "POST", body: "{}" }); await gtLoad(); gtOpen({ t: `つながりました。タスク ${d.pushed || 0}件を Google ToDo の「kinXs」リストに入れました` }); } catch (e) { await gtLoad(); gtOpen({ t: e.message, ng: true }); }
+}, 1500);
 async function kh2LoadTasks(who0) {
   const my = ++kh2LoadTasks.seq; const who = who0 || "";
   let cached = null; try { cached = JSON.parse(localStorage.getItem(kh2CacheKey(who)) || "null"); } catch {}
@@ -1972,7 +2021,7 @@ function kh2RenderTasks(d, who) {
   const box = $("kh2Tasks"); if (!box) return;
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const wk = new Date(Date.now() + 9 * 3600000 + 7 * 86400000).toISOString().slice(0, 10);
-  const lbl = (s0) => { const v = String(s0 || ""); const au = /自動/.test(v) ? "（自動）" : ""; if (/メールワイズ/.test(v)) return "メールワイズ" + au; if (/Gmail|メール/.test(v)) return "Gmail" + au; if (/議事録/.test(v)) return "議事録" + au; if (/チャット/.test(v)) return "チャット"; if (/Claude/.test(v)) return "Claude"; return "手入力"; };
+  const lbl = (s0) => { const v = String(s0 || ""); const au = /自動/.test(v) ? "（自動）" : ""; if (/メールワイズ/.test(v)) return "メールワイズ" + au; if (/Gmail|メール/.test(v)) return "Gmail" + au; if (/議事録/.test(v)) return "議事録" + au; if (/チャット/.test(v)) return "チャット"; if (/Claude/.test(v)) return "Claude"; if (/ToDo/.test(v)) return "Google ToDo"; return "手入力"; };
   const groups = [["期限切れ", (t0) => t0.due && t0.due < today, "over"], ["今日", (t0) => t0.due === today, "today"], ["1週間", (t0) => t0.due && t0.due > today && t0.due <= wk, ""], ["あとで", (t0) => t0.due && t0.due > wk, ""], ["日付なし", (t0) => !t0.due, "none"]];
   // 行の形は、キックオフ未実施などの要アクションの行と同じ（左に期日の札、会社、内容、担当、右に「✓ 済み」）（2026-11-12 田中さん）
   const coOf = new Map(((typeof lsData !== "undefined" && lsData && lsData.items) || []).map((x) => [x.id, x]));
@@ -1986,7 +2035,7 @@ function kh2RenderTasks(d, who) {
       if (!canMove || !pp.length) return `<span class="who">${esc(nm)}</span>`;
       return `<label class="who h2-who" data-noopen title="押すとほかの人に移せます">${esc(nm || "担当")}<select data-tk-who="${i0}"><option value="">移す人を選ぶ</option>${kxCsPeople(pp, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(p0.name)}</option>`).join("")}</select></label>`; })();
     return `<div class="h2-li h2-tkrow" data-tk="${i0}" ${t0.accountId ? `data-tk-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><label class="${dcls} edit" data-noopen title="押すと期日を変えられます">${dl}${em}<input type="date" data-tk-due="${i0}" value="${esc(t0.due || "")}" aria-label="期日を変える"></label><span class="co">${x ? kxLogoMini(x) : ""}<b>${esc(t0.account || "（会社なし）")}</b></span><span class="what">${esc(t0.title)}<small class="h2-src">${esc(t0.kind === "次回アクション" ? "次回アクション" : lbl(t0.src))}</small></span>${who}<span class="h2-ops" data-noopen>${d.mine || t0.owner || (t0.kind === "次回アクション" && t0.accountId) || t0.id ? `<button type="button" class="h2-op done" data-tk-done title="${d.mine ? "済みにする" : `${esc(t0.ownerName || "担当")}さんのタスクを済みにする`}">✓ 済み</button>` : ""}${(t0.kind === "次回アクション" && t0.accountId) || (t0.id && !String(t0.key || "").startsWith("auto:")) || ((d.mine || t0.owner) && t0.key) ? '<button type="button" class="h2-del" data-tk-del title="このタスクを消す" aria-label="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 11.6c.1 1 .9 1.9 2 1.9h5.2c1 0 1.9-.8 2-1.9L17.5 7"/><path d="M10.3 11v5.5M13.7 11v5.5"/></svg></button>' : ""}</span></div>`; };
-  box.innerHTML = `<div class="kx-note" style="padding:2px 4px 6px">${d.all ? "全員" : d.mine ? "自分" : esc(who)}のタスク（期限の近い順）</div><div class="h2-list">` + (items.length ? items.map((t0, i0) => row(t0, i0)).join("") : '<div class="kx-empty">タスクはありません 🎉</div>') + "</div>";
+  box.innerHTML = `<div class="kx-note kx-gt-row" style="padding:2px 4px 6px"><span>${d.all ? "全員" : d.mine ? "自分" : esc(who)}のタスク（期限の近い順）</span>${d.mine ? `<span data-gt-slot>${_gt ? gtBtnHtml() : ""}</span>` : ""}</div><div class="h2-list">` + (items.length ? items.map((t0, i0) => row(t0, i0)).join("") : '<div class="kx-empty">タスクはありません 🎉</div>') + "</div>";
   box.querySelectorAll("[data-tk-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("[data-noopen], button, select, label")) return; openDetail(el.dataset.tkOpen); }));
   box.querySelectorAll("[data-tk-co]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.tkCo) openDetail(b.dataset.tkCo); }));
   box.querySelectorAll("[data-tk-who]").forEach((sel) => sel.addEventListener("change", async () => {
@@ -2045,6 +2094,7 @@ function kh2RenderTasks(d, who) {
     });
   });
   kh2WireDel(box, items);
+  gtAuto(who);
 }
 // 消す（2026-11-19 田中さん「タスクを削除できるようにして」）：済みと同じく、押したらすぐ行を消す。失敗したら戻す
 function kh2WireDel(box, items) {
@@ -5026,7 +5076,7 @@ async function tbInit() {
   window.addEventListener("scroll", () => document.querySelectorAll(".tb-pop").forEach((x) => x.remove()), true);
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
-  tbLoad();
+  tbLoad(); gtAuto("", tbLoad);
 }
 async function tbLoad() {
   try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; TB.who = d.who || TB.who || []; }
