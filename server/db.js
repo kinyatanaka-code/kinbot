@@ -14048,12 +14048,14 @@ export async function mcBalesNgOk(listKey, rowKey, by = "") {
   if (!pool) return 0;
   return (await pool.query(`UPDATE mochica_bales_rows SET ng = NULL, data = data || jsonb_build_object('banOk', jsonb_build_object('by', $3::text, 'at', now(), 'sheet', true)) WHERE list_key=$1 AND row_key=$2`, [listKey, rowKey, String(by)])).rowCount;
 }
-export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "" } = {}) {
+export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset = 0, limit = 100, hot = "", sort = "", cr = "", col2 = "", val2 = "", sf = "", src = "", stg = "", pr = "", uni = "", tier = "", grp = "", gw = "", cf = "", vals = "" } = {}) {
   if (!pool) return { total: 0, rows: [] }; await ensureMcBales(); await mcBalesFactsCheck();
+  // 列ごとの絞り込み・並べ替え（2026-12-22 福井さん。作り方は server/mcrowsfs.js）。おかしな条件は全件にせず、ここで止める
+  const cfs = parseCf(cf), srt = parseSort(sort);
   // 絞り込み・件数・並べ替えは集計用の細い写しで行い、表に出す中身（1ページ分）だけ元の表から読む（2026-12-01 福井さん「根本から軽く」）。
   //   全部の項目の中身から探す検索（q）と、写しに無い項目での絞り込みは、今までどおり元の表で行う。
   //   グループの行（grp：2026-12-01 メンバーごとに見る）は、元の表の名前を書いた式と引き継ぎ先で担当を見るので、元の表で行う（写しの式に直していない）
-  const fx = _factsOn && !q && !String(grp || "").trim() && (!col || balesFactHas(col)) && (!col2 || balesFactHas(col2));
+  const fx = _factsOn && !q && !String(grp || "").trim() && (!col || balesFactHas(col)) && (!col2 || balesFactHas(col2)) && [...cfs, ...(srt ? [srt] : []), ...(vals ? [{ k: vals }] : [])].every((x) => onFacts(x.k, balesFactHas));
   const T = fx ? "mochica_bales_facts" : "mochica_bales_rows";
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return { total: 0, rows: [] };
   // まとめた重複は出さない。MOCHICA ユーザーもふだんは出さず、stg=mcuser のときだけ MOCHICA ユーザーを出す（アーカイブの中のカード：2026-11-23 田中さん）
@@ -14136,15 +14138,20 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
     return "";
   };
   const crW = many(cr).map(crCond).filter(Boolean); if (crW.length) w.push(`(${crW.join(" OR ")})`);
+  const rfx = { p, T, fx, cr: BALES_CR, hid: BALES_HID, nxa: fx ? "nxa" : factsNxa(""), own: (ref) => colX("operator", ref), one: ownerOne(), users: !ownerOne() && [vals, srt && srt.k, ...cfs.map((x) => x.k)].some((k) => String(k || "").startsWith("__own:")) ? await listUsers().catch(() => []) : [] };
+  for (const f of cfs) w.push(cfWhere(f, rfx));
+  //   vals＝絞り込みの選択肢だけを返す（行は読まない）
+  if (vals) { const vq = valuesSql(vals, rfx, w.join(" AND ")); return { items: (await factsQ(fx, vq, p)).rows }; }
   //   件数と、そのページの行は別々に読めるので、同時に流す（2026-12-01）
   const totalP = factsQ(fx, `SELECT count(*) FROM ${T} WHERE ${w.join(" AND ")}`, [...p]); totalP.catch(() => {});
+  const srtQ = srt ? sortedKeysSql(srt, rfx, w.join(" AND ")) : "";   // 並べ替えだけに使う値は、件数の問い合わせには渡さない（使わない値を渡すと断られるため、ここで足す）
   p.push(Math.min(Math.max(Number(limit) || 100, 1), 5000)); p.push(Math.max(Number(offset) || 0, 0));
   //   アポ確率の高い順（2026-11-27。前の「優先度順」の代わり。確率がまだ無い行は後ろ）
   const ord = sort === "hot" ? "COALESCE(hot,0) DESC, seq" : sort === "apo" ? "apo_p DESC NULLS LAST, seq" : "seq";
   //   写しで数えたときは、そのページの行の印だけを写しで選び、中身は元の表から印で引く（並びは選んだ順のまま）
   const SEL = `SELECT list_key, row_key, data, detail_at IS NOT NULL AS hd, sf->'sum' AS sfs, hot, hot_d, dup_note, dup_n, assign_name, apo_p, apo_why, (${BALES_HID}) AS hid FROM mochica_bales_rows`;
   let got;
-  if (fx) { const ks = (await factsQ(true, `SELECT list_key, row_key FROM ${T} WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p)).rows;
+  if (fx || srt) { const ks = (await factsQ(fx, `${srtQ || `SELECT list_key, row_key FROM ${T} WHERE ${w.join(" AND ")} ORDER BY ${ord}`} LIMIT $${p.length - 1} OFFSET $${p.length}`, p)).rows;
     got = ks.length ? await pool.query(`${SEL} JOIN unnest($1::text[], $2::text[]) WITH ORDINALITY AS pk(pl, pr, pi) ON list_key = pk.pl AND row_key = pk.pr ORDER BY pk.pi`, [ks.map((x) => x.list_key), ks.map((x) => x.row_key)]) : { rows: [] }; }
   else got = await pool.query(`${SEL} WHERE ${w.join(" AND ")} ORDER BY ${ord} LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
   const rows = got.rows.map((r) => ({ ...r.data, ...(r.hid ? { lastLeadStageName: "アーカイブ", __balesStage: r.data?.lastLeadStageName || "" } : {}), __k: r.row_key, __l: r.list_key, __apo: r.apo_p == null ? null : Number(r.apo_p), __apoWhy: Array.isArray(r.apo_why) ? r.apo_why : null, __d: r.hd, __dupNote: r.dup_note || "", __dupN: r.dup_n || 0, __as: r.assign_name === BALES_NONE ? "（未割り振り）" : r.assign_name || "", __sf: r.sfs || null, __hot: r.hot == null ? null : { n: r.hot, ...(r.hot_d || {}) } }));
@@ -14689,6 +14696,7 @@ import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠�
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
 import { balesOwnSql, ownerOne } from "./mcmodel_owner.js";   // 会社の所有者は1つ（正本 mc_owner・server/mcowner.js。2026-12-22。mcmodel_owner.js は何も読み込まないので輪にならない）
+import { parseCf, parseSort, onFacts, cfWhere, sortedKeysSql, valuesSql } from "./mcrowsfs.js";   // リスト管理の表の列ごとの絞り込み・並べ替え
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { fairOrd, strideTakeBal, fairKOf, fairK, canonName, rosterAllNow, personOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）

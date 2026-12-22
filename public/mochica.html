@@ -167,6 +167,10 @@
   .bl-thpop label input{accent-color:#0E9AA7;width:15px;height:15px;margin:0;} .bl-thpop label:has(input:checked){background:#DDF5F7;font-weight:800;color:#0B6E78;}
   .bl-thpop-f{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #E3F0F2;margin-top:4px;padding:6px 4px 2px;}
   .bl-thpop-f button{border:1px solid #CFE6EA;background:#fff;color:#0B6E78;font:inherit;font-size:12px;font-weight:700;padding:5px 12px;border-radius:999px;cursor:pointer;} .bl-thpop-f button.ok{background:#0E9AA7;border-color:#0E9AA7;color:#fff;}
+  /* 列の見出しの並べ替え・絞り込みと、いま効いている条件の札（2026-12-22 福井さん） */
+  .bl-ths{border:0;background:transparent;color:inherit;font:inherit;font-weight:700;padding:2px 0;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;} .bl-ths:hover,.bl-ths.on{color:#0B6E78;} .bl-ths svg path{fill:#C3D5D8;} .bl-ths svg path.on{fill:#0E9AA7;} .bl-ths:focus-visible,.bl-thf:focus-visible{outline:2px solid #0E9AA7;outline-offset:2px;border-radius:6px;}
+  .bl-thpop-t,.bl-thpop-r input,.bl-thpop>select{height:34px;border:1px solid #CFE6EA;border-radius:9px;padding:0 9px;font:inherit;font-size:13px;color:#0F3D44;background:#fff;box-sizing:border-box;} .bl-thpop-t{width:260px;margin:2px 2px 6px;} .bl-thpop>select{margin:0 2px 4px;} .bl-thpop-r{display:flex;align-items:center;gap:6px;margin:2px 2px 6px;font-size:12px;color:#5C7377;} .bl-thpop-r input[type=number]{width:96px;} .bl-thpop-r input[type=date]{width:138px;}
+  .bl-cfs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;} .bl-cfs button{display:inline-flex;align-items:center;gap:6px;max-width:320px;border:1px solid #9FD9DF;background:#DDF5F7;color:#0B6E78;font:inherit;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;cursor:pointer;} .bl-cfs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .bl-cfs button svg{flex:none;} .bl-cfs button:hover{background:#C9EEF2;} .bl-cfs .all{background:#fff;border-color:#CFE6EA;}
   .bl-hfind{min-width:260px;} .bl-hfind input{border:0;outline:0;flex:1;min-width:0;font:inherit;font-size:13px;background:transparent;color:#0F3D44;} #blMain .bl-find{margin-top:10px;} #mcHeadList .mt-btn{height:34px;}
   /* リードの一覧を見やすく（2026-11-22）：数字はたたむ・表の行を広く・見出しを上に止める */
   .bl-cnt{font-size:13px;font-weight:700;color:#0B6E78;background:#DDF5F7;border-radius:99px;padding:2px 10px;margin-left:6px;vertical-align:middle;}
@@ -722,7 +726,7 @@
   <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
   <script src="/mcmodel.js?v=20261213model2"></script>
-  <script src="/mcbales.js?v=20261222own1"></script>
+  <script src="/mcbales.js?v=20261222lfs2"></script>
   <script src="/mcflow.js?v=20261222why"></script>
   <script src="/mccuts.js?v=20261221sfl"></script>
   <script src="/mctodayana.js?v=20261211kakeru"></script>

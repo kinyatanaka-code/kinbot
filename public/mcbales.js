@@ -149,7 +149,11 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   // 画面の形：「リスト管理」の一覧（カード）→ 押すとそのリストの表（2026-11-22 田中さん：ホワイトボードの絵のとおり）
   //   home＝全てのリード・メンバー別・見張りのカード／list＝1つのリスト（メンバーのカードは、そのリストを所有者で絞ったもの）
   let mode = "home", memberF = "", members = null, memPick = null, srcF = "", stgF = "", stgHome = "", retStage = "", memHome = null, retMem = null;   // memHome：メンバーを押して開いた「リードソース別」の画面（{ name, blank }）。retMem：そこから表を開いたときの戻り先   // stgHome：ステージ別の箱を押して開いた「メンバーごと」の画面。retStage：そこから表を開いたときの戻り先   // stgF：ステージ別（nurture・recycle・archive）   // srcF：リードの出どころで絞ったリスト（2026-11-23）
-  let hotF = "", hotSort = false, crF = "", ownF = "", sfF = "", apoSort = false;   // apoSort：アポ確率の高い順に並べる（2026-11-27。前の「優先度順」の代わり）
+  let hotF = "", hotSort = false, crF = "", sfF = "", apoSort = false;   // apoSort：アポ確率の高い順に並べる（2026-11-27。前の「優先度順」の代わり）
+  // 列の見出しからの絞り込み・並べ替え（2026-12-22 福井さん「リスト表示で絞り込みおよび、ソート機能を」）。サーバーの server/mcrowsfs.js と同じ形
+  //   cfF：列の鍵 → { op, …, label }。srtF：{ k, dir, label }（ホット順・アポ確率順のチェックとは、どちらか片方だけが効く）
+  //   別のリストを開いたとき・一覧へ戻ったときは空にする（前のリストの条件が残って「件数が少ない」と見えるのを防ぐ）
+  let cfF = {}, srtF = null;
   let uniF = "", tierF = "";   // 統合リードの表（2026-11-27）：uniF="1" のとき、全部の取り込みを1件にまとめた行を出す。tierF＝ステージの段
   //   段で見るの「メンバーごとに見る」（2026-12-01 福井さん「ナーチャリングと同じ画面を、グループ・温度・かけるリストにも」）
   //   mvHome：開いているメンバーの画面（{ kind: "call"|"hot"|"grp", key, name, call }）。retMv：そこから表を開いたときの戻り先
@@ -315,7 +319,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const m0 = mainList();
     if (!m0) { alert("まだ取り込んだリストがありません。右上の「リスト追加」から取り込んでください。"); return; }
     q = String(v || "").trim(); page = 0;
-    cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "";
+    cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; crF = ""; sfF = ""; srcF = ""; stgF = "";
     uniF = "1"; tierF = ""; hotF = ""; retMem = null; retStage = ""; stgHome = ""; memHome = null; grpF = ""; gwF = "";
     openList();
   }
@@ -358,12 +362,12 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   // 一覧へ戻る。ブラウザの「戻る」でも戻れるよう、リストを開くときに履歴を1つ足しておく（2026-11-22 田中さん「戻れるように」）
   function goHome(fromPop) { if (!fromPop && history.state && history.state.blList) { history.back(); return; }
     // ステージ別のメンバーの画面から表を開いていたら、そこへ戻る
-    uniF = ""; tierF = ""; grpF = ""; gwF = "";
-    if (mode === "list" && retMv) { mode = "mview"; mvHome = retMv; retMv = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
-    if (mode === "list" && retMem) { mode = "member"; memHome = retMem; retMem = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
-    if (mode === "list" && retStage) { mode = "stage"; stgHome = retStage; retStage = ""; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
-    stgHome = ""; retStage = ""; memHome = null; retMem = null; mvHome = null; retMv = null; hotF = ""; mode = "home"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); }
-  function openList() { selRows.clear(); try { history.pushState({ blList: 1 }, "", location.href); } catch {} draw(); window.scrollTo(0, 0); }
+    uniF = ""; tierF = ""; grpF = ""; gwF = ""; cfF = {}; srtF = null;
+    if (mode === "list" && retMv) { mode = "mview"; mvHome = retMv; retMv = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
+    if (mode === "list" && retMem) { mode = "member"; memHome = retMem; retMem = null; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
+    if (mode === "list" && retStage) { mode = "stage"; stgHome = retStage; retStage = ""; hotF = ""; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); return; }
+    stgHome = ""; retStage = ""; memHome = null; retMem = null; mvHome = null; retMv = null; hotF = ""; mode = "home"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; page = 0; draw(); window.scrollTo(0, 0); }
+  function openList() { selRows.clear(); cfF = {}; srtF = null; try { history.pushState({ blList: 1 }, "", location.href); } catch {} draw(); window.scrollTo(0, 0); }
   window.addEventListener("popstate", () => { if (mode === "list" || mode === "stage" || mode === "member" || mode === "mview") goHome(true); });
   function draw() {
     const root = $("mcBalesView"); if (!root) return;
@@ -491,7 +495,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     // 「CSV でまとめて直す」「リストの整理」（管理者だけ。2026-12-01 第4段。中身は public/mcfix.js）
     if (window.mcFix) window.mcFix.wireHome(root.querySelector("[data-fix4]"));
     root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { homeTab = b.dataset.tab; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); }));
-    root.querySelectorAll("[data-l]").forEach((b) => { const go = () => { cur = b.dataset.l; mode = "list"; memberF = ""; q = ""; fcol = ""; fval = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = ""; tierF = ""; page = 0; openList(); };
+    root.querySelectorAll("[data-l]").forEach((b) => { const go = () => { cur = b.dataset.l; mode = "list"; memberF = ""; q = ""; fcol = ""; fval = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = ""; tierF = ""; page = 0; openList(); };
       b.addEventListener("click", (e) => { if (e.target.closest("[data-lsrc]")) return; go(); }); b.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === b) go(); }); });
     // リードソース名を変える（その取り込みのリードで、自分のリードソースが無いものに使う。MQL のリード元の判定にも使う）
     root.querySelectorAll("[data-lsrc]").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); const l = lists.find((x) => x.list_key === b.dataset.lsrc); if (!l) return;
@@ -555,7 +559,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     if (homeTab === "meas") { const el = root.querySelector("[data-meas]"); if (window.mcMeasAna && el) window.mcMeasAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">施策分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     if (homeTab === "lana") { const el = root.querySelector("[data-lana]"); if (window.mcListAna && el) window.mcListAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">リスト分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     // 統合リード・温度・ステージの件数（5段）。押すと、その条件の統合リードの表
-    const openUni = (o) => { if (!m0) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = o.uni || "1"; tierF = o.tier || ""; hotF = o.hot || ""; page = 0; openList(); };
+    const openUni = (o) => { if (!m0) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = o.uni || "1"; tierF = o.tier || ""; hotF = o.hot || ""; page = 0; openList(); };
     // かけられるリストのうち MOCHICALL に無い行を入れる（2026-11-30 福井さん「約3万件を MOCHICALL に入れて」）。管理者だけに出す（ほかの人は 403 で出さない）
     async function cimpDraw(box) {
       if (!box || !box.isConnected) return;
@@ -659,7 +663,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
         <div class="bl-srcs-l">${it.map((v) => `<button type="button" data-src="${esc(v.v)}"><span>${esc(v.v === "-" ? "リードソースなし" : v.v)}</span><em>${Number(v.n || 0).toLocaleString()}</em>${rate3(v.apo, v.called, v.conn)}</button>`).join("")}</div>
         <small>${esc(m0.name || "")} から・押すとそのリードの表</small></div>`);
       if (host !== sb) sb.remove();
-      host.querySelectorAll("[data-src]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; stgF = ""; srcF = b.dataset.src; page = 0; openList(); }));
+      host.querySelectorAll("[data-src]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; stgF = ""; srcF = b.dataset.src; page = 0; openList(); }));
     }).catch(() => {});
     if (!oc || !m0) return;
     // メンバー別：所有者ごとの件数。表示するメンバーは「リスト追加」で選んだ人（まだ選んでいなければ全員）
@@ -876,7 +880,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       // ホット・ウォーム・コールドのカード（その人のリードで）。押すとその人のそのホット度の表
       const hb = root.querySelector("[data-mhot]");
       if (hb) { hb.innerHTML = HOTS.map(([k, l2, dsc]) => `<button type="button" class="bl-lc hotc ${k}" data-mhc="${k}"><b><i class="bl-hdot ${k}"></i>${l2}</b><span class="n">${Number(d[`h_${k}`] || 0).toLocaleString()}<small>件</small></span>${rate3(d[`h_${k}_apo`], d[`h_${k}_called`], d[`h_${k}_conn`])}<small>${dsc}</small></button>`).join("");
-        hb.querySelectorAll("[data-mhc]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; hotF = b.dataset.mhc; retMem = mh; page = 0; openList(); })); }
+        hb.querySelectorAll("[data-mhc]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; hotF = b.dataset.mhc; retMem = mh; page = 0; openList(); })); }
       // 並び（2026-11-23 田中さん）：1行目 かけるリスト・ナーチャリング／2行目（新規リスト・過去失注リスト）・リサイクル・アーカイブ
       //   （ ）の2枚はかけるリストの内訳。足すとかけるリストの件数になる（新規の商談が無い会社／ある会社で分けているため）
       const card = ([k, l, dsc]) => `<button type="button" class="bl-lc stg ${k}" data-mst="${k}"><b>${l}</b><span class="n">${Number(d[k] || 0).toLocaleString()}<small>件</small></span>${rate3(d[`${k}_apo`], d[`${k}_called`], d[`${k}_conn`])}<small>${dsc}</small></button>`;
@@ -917,9 +921,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       if (d.cant != null) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote" title="かけるリストに入らない会社は、今日の分にも入らず、配ることもありません。管理者は「没収」でアポ済み・お断り・SF の状態の会社の担当を外せます（かけるリストの条件外の会社を抜くのは「条件外を抜く（全員）」）">かけるリスト <b>${nn(d.can)}</b>件・かけるリスト外 ${nn(d.cant)}件${d.cant ? `（アポ済み ${nn(d.cant_apo)}・お断り ${nn(d.cant_rej)}・SF でアーカイブ／リサイクル ${nn(d.cant_sf)}・かけるリストの条件外 ${nn(d.cant_flow)}）` : ""}</small>`);
       const sb2 = root.querySelector("[data-mstg2]");
       if (sb2) sb2.innerHTML = `<div class="bl-mgrp"><span class="bl-mgrp-h">かけるリストの内訳</span><div class="bl-mgrp-in">${[["newlist", "新規リスト", "SF に「新規」の商談が無い会社"], ["pastlost", "過去失注リスト", "SF に「新規」の商談がある会社"]].map(card).join("")}</div></div>${[S.recycle, S.archive].map(card).join("")}`;
-      root.querySelectorAll("[data-mst]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = b.dataset.mst; retMem = mh; page = 0; openList(); }));
+      root.querySelectorAll("[data-mst]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = b.dataset.mst; retMem = mh; page = 0; openList(); }));
     }).catch(() => {});
-    box.querySelectorAll("[data-ms]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; ownF = ""; sfF = ""; stgF = ""; srcF = b.dataset.ms; retMem = mh; page = 0; openList(); }));
+    box.querySelectorAll("[data-ms]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; sfF = ""; stgF = ""; srcF = b.dataset.ms; retMem = mh; page = 0; openList(); }));
   }
   // ===== 残りの架け先でない会社の没収（2026-12-07 福井さん「割り振っているかけるリストのうち、残りの架け先になっていない企業を没収。ナーチャリングと追いかけは対象外」）=====
   //   管理者だけ。下見（件数・内訳・数社の見本）→ 窓の中の確認 → 確定、の順にしか外さない（ブラウザの確認の窓は使わない）。
@@ -1121,16 +1125,16 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       // アーカイブの中に「アプローチ禁止」のカード（シート「②企業リスト_All」の企業名に当たるリード）（2026-11-23 田中さん）
       + (stgHome === "archive" ? `<div class="bl-lc mem stg archive mcu" role="button" tabindex="0" data-stng><span class="av">禁</span><b>アプローチ禁止</b><span class="n">${Number(m0.ng_hidden || 0).toLocaleString()}<small>件</small></span><small>シート「②企業リスト_All」の企業名</small><button type="button" class="bl-duplk" data-ngre style="margin:4px 0 0">シートを読み直す</button></div>` : "")
       + (oc && blank ? `<button type="button" class="bl-lc mem none stg ${esc(stgHome)}" data-stnone><span class="av">−</span><b>未割り振り</b><span class="n">${blank.toLocaleString()}<small>件</small></span>${rate3(...bApo)}<small>${esc(st[1])}・所有者なし</small></button>` : "");
-    const open = (who, none) => { cur = m0.list_key; mode = "list"; memberF = none ? "未割り振り" : who; fcol = who || none ? oc : ""; fval = none ? "" : who; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = stgHome; retStage = stgHome; page = 0; openList(); };
+    const open = (who, none) => { cur = m0.list_key; mode = "list"; memberF = none ? "未割り振り" : who; fcol = who || none ? oc : ""; fval = none ? "" : who; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = stgHome; retStage = stgHome; page = 0; openList(); };
     box.querySelector("[data-stall]").addEventListener("click", () => open(""));
     box.querySelectorAll("[data-stm]").forEach((b) => b.addEventListener("click", () => open(b.dataset.stm)));
     const nb = box.querySelector("[data-stnone]"); if (nb) nb.addEventListener("click", () => open("", true));
-    const ng = box.querySelector("[data-stng]"); if (ng) ng.addEventListener("click", (e) => { if (e.target.closest("[data-ngre]")) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "ng"; retStage = stgHome; page = 0; openList(); });
+    const ng = box.querySelector("[data-stng]"); if (ng) ng.addEventListener("click", (e) => { if (e.target.closest("[data-ngre]")) return; cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = "ng"; retStage = stgHome; page = 0; openList(); });
     const ngr = box.querySelector("[data-ngre]"); if (ngr) ngr.addEventListener("click", async (e) => { e.stopPropagation(); ngr.disabled = true; ngr.textContent = "読み直しています…";
       try { const d = await api("/api/mochica/bales/ng/refresh", { method: "POST" }); lists = (await api("/api/mochica/bales/lists")).items || lists; alert(`アプローチ禁止企業 ${d.names}社を読みました。当たったリード：${d.hits}件`); stageView(root); }
       catch (er) { alert(er.message); ngr.disabled = false; ngr.textContent = "シートを読み直す"; } });
-    const ou = box.querySelector("[data-stout]"); if (ou) ou.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "out"; retStage = stgHome; page = 0; openList(); });
-    const mu = box.querySelector("[data-stmcu]"); if (mu) mu.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = "mcuser"; retStage = stgHome; page = 0; openList(); });
+    const ou = box.querySelector("[data-stout]"); if (ou) ou.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = "out"; retStage = stgHome; page = 0; openList(); });
+    const mu = box.querySelector("[data-stmcu]"); if (mu) mu.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = ""; fcol = ""; fval = ""; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = "mcuser"; retStage = stgHome; page = 0; openList(); });
   }
   // 架けるリスト・温度・グループ → メンバーごとの件数（2026-12-01 福井さん「ナーチャリングのメンバーごとに見るの画面を、グループと温度とかけるリストにも」）。
   //   形はステージ別（stageView）と同じ：全員・メンバー・未割り振りのカード。押すと、その人の分の表（戻るとこの画面へ）。
@@ -1166,7 +1170,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       + (shown.length ? shown.map((v) => `<button type="button" class="bl-lc mem ${cls}" data-mvm="${esc(v.v)}"><span class="av">${esc(String(v.v).replace(/\s/g, "").slice(0, 1))}</span><b>${esc(v.v)}</b><span class="n">${Number(v.n || 0).toLocaleString()}<small>件</small></span>${rate3(v.apo, v.called, v.conn)}<small>${esc(lbl)}</small></button>`).join("")
         : `<div class="mc-note">${grp ? "このグループの会社を担当しているメンバーがいません。" : "この中のリードを持っているメンバーがいません。"}</div>`)
       + (Number(bl.n || 0) ? `<button type="button" class="bl-lc mem none ${cls}" data-mvnone><span class="av">−</span><b>未割り振り</b><span class="n">${Number(bl.n).toLocaleString()}<small>件</small></span>${rate3(bl.apo, bl.called, bl.conn)}<small>${esc(lbl)}・${grp ? "担当なし" : "所有者なし"}</small></button>` : "");
-    const open = (who, none) => { cur = m0.list_key; mode = "list"; q = ""; crF = ""; ownF = ""; sfF = ""; srcF = ""; stgF = ""; tierF = ""; page = 0;
+    const open = (who, none) => { cur = m0.list_key; mode = "list"; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; tierF = ""; page = 0;
       memberF = none ? "未割り振り" : who;
       if (grp) { grpF = String(mv.key); gwF = none ? "__none__" : who; uniF = ""; hotF = ""; fcol = ""; fval = ""; }
       else { grpF = ""; gwF = ""; uniF = mv.call ? "mql" : "1"; hotF = H ? mv.key : ""; fcol = who || none ? oc : ""; fval = none ? "" : who; }
@@ -1216,7 +1220,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   async function detail() {
     const box = $("blMain"); const l = lists.find((x) => x.list_key === cur); if (!box || !l) return;
     // 所有者で絞る（メンバーのカードから開いたときは、もう所有者で絞っているので出さない）
-    const oc = ownerCol(l); const ownQ = !memberF && oc && ownF ? `&col2=${encodeURIComponent(oc)}&val2=${encodeURIComponent(ownF)}` : "";
+    const oc = ownerCol(l);
     const ownOpts = !memberF && oc ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(oc)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
     const sfOpts = api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/sf-values`).catch(() => null);
     await loadColPref();   // 1回目は load() で読み始めているので、ここではほとんど待たない
@@ -1227,12 +1231,17 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const stCol = memberF ? null : shown.find((c) => /ステータス|ステージ/.test(c.label) && !c.key.includes("[]"));   // メンバーで絞っているときは、所有者の絞り込みと重ならないよう出さない
     // ステータスの選択肢は、表と同時に読む（表を読み終わってから読むと、その分だけ待たせていた）
     const stOpts = stCol ? api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/values?col=${encodeURIComponent(stCol.key)}`).then((d) => d.items || []).catch(() => []) : Promise.resolve([]);
-    let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}`); } catch (e) { box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>`; return; }
+    //   表・CSV・「割り振る」（選ばなければ条件に合う全部）が同じ会社になるよう、下の csvQ にも同じものを付ける
+    const sortQ = srtF ? encodeURIComponent(`col:${srtF.dir}:${srtF.k}`) : apoSort ? "apo" : hotSort ? "hot" : "";
+    const cfL = Object.entries(cfF).map(([k, f]) => ({ k, op: f.op, v: f.v, from: f.from, to: f.to })), cfQ = cfL.length ? `&cf=${encodeURIComponent(JSON.stringify(cfL))}` : "";
+    let r; try { r = await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&offset=${page * PER}&limit=${PER}&hot=${encodeURIComponent(hotF)}&sort=${sortQ}&cr=${encodeURIComponent(crF)}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}${cfQ}`); } catch (e) { if ($("blMain") !== box) return;
+      box.innerHTML = `<div class="mc-note">読めませんでした：${esc(e.message)}</div>${cfL.length || srtF ? '<button type="button" class="mt-btn ghost" data-cfreset>絞り込み・並べ替えを外して読み直す</button>' : ""}`;
+      box.querySelector("[data-cfreset]")?.addEventListener("click", () => { cfF = {}; srtF = null; page = 0; detail(); }); return; }
     if ($("blMain") !== box) return;
     const vals = await stOpts;
     const diff = l.prev_count != null && l.status !== "running" ? l.count - l.prev_count : null;
     const hasMt = (d) => coCol && mtCos && mtCos.get(coNorm(valOf(d, coCol.key)));
-    const csvQ = `q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&hot=${encodeURIComponent(hotF)}&sort=${apoSort ? "apo" : hotSort ? "hot" : ""}&cr=${encodeURIComponent(crF)}${ownQ}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}`;
+    const csvQ = `q=${encodeURIComponent(q)}&col=${encodeURIComponent(fcol)}&val=${encodeURIComponent(fval)}&hot=${encodeURIComponent(hotF)}&sort=${sortQ}&cr=${encodeURIComponent(crF)}&sf=${encodeURIComponent(sfF)}&src=${encodeURIComponent(srcF)}&stg=${encodeURIComponent(stgF)}&uni=${uniF}&tier=${encodeURIComponent(tierF)}&grp=${encodeURIComponent(grpF)}&gw=${encodeURIComponent(gwF)}${cfQ}`;
     const hn = l.hot_n || {}; void hn; void diff;
     const ownList = await ownOpts; const sv = await sfOpts;
     const sfList = sv ? [["open", "商談あり：進行中", sv.open], ["won", "商談あり：受注", sv.won], ["lost", "商談あり：失注", sv.lost], ...(sv.leads || []).map((x) => [`lead:${x.v}`, `リード：${x.v}`, x.n]), ["none", "SF に無い", sv.none]].filter((x) => x[2] > 0 || x[0] === sfF) : [];
@@ -1250,33 +1259,85 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     // 最終架電結果・所有者・SF の絞り込みは、表の列の見出しのボタンから選ぶ（上の行が選択欄だらけで見づらかったため）
     const FIL = {
       cr: { on: crF, opts: [...CR.map(([k]) => [k, k]), ["-", "-（未架電・ほかの結果）"]], set: (v) => { crF = v; } },
-      own: { on: ownF, opts: ownList.map((v) => [v.v, `${v.v}（${Number(v.n).toLocaleString()}）`]), set: (v) => { ownF = v; } },
       sf: { on: sfF, opts: sfList.map(([v, lb, n]) => [v, `${lb}（${Number(n).toLocaleString()}）`]), set: (v) => { sfF = v; } },
     };
     // 選んだものは「|」でつないで持つ（サーバーも同じ形で受ける）。複数選べる（2026-11-22 田中さん「複数選択できるように」）
     const picked = (k) => (FIL[k].on ? FIL[k].on.split("|") : []);
-    const thf = (c) => { const k = c.key === "__cr" ? "cr" : c.key === "__sf" ? "sf" : (!memberF && oc && c.key === oc) ? "own" : ""; if (!k) return "";
-      return `<button type="button" class="bl-thf${FIL[k].on ? " on" : ""}" data-thf="${k}" title="${FIL[k].on ? `絞り込み中：${esc(picked(k).map((v) => ((FIL[k].opts.find(([x]) => x === v) || [])[1] || v).replace(/（[\d,]+）$/, "")).join("・"))}` : "絞り込む"}"><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12l-4.6 5.4V13l-2.8 1.4V8.4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></button>`; };
-    const thPop = (btn, k) => {
+    const filOf = (c) => (c.key === "__cr" ? "cr" : c.key === "__sf" ? "sf" : "");
+    // 並べ替え・絞り込みに使う列の鍵。所有者の列は「今の担当」を出しているので、サーバーにもそう読んでもらう印を付ける
+    const sKey = (c) => (oc && c.key === oc ? `__own:${oc}` : c.key);
+    const srtNow = srtF || (apoSort ? { k: "__apo", dir: "desc" } : hotSort ? { k: "__hot", dir: "desc" } : null);
+    // 列の中身に合わせて、絞り込みの形を選ぶ：数（〜以上・〜以下）・日付（いつから・いつまで）・選ぶ（値の一覧）・文字（含む）
+    const kindOf = (c) => {
+      if (c.key === "__apo") return "num"; if (oc && c.key === oc) return "pick"; if (c.key === "__nx") return "date";
+      if (/日$|日時$|^最終架電$/.test(c.label) || r.rows.some((d) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(valOf(d, c.key) ?? "")))) return "date";
+      if (/従業員|人数|資本金|売上/.test(c.label)) return "num";
+      return /ステータス|ステージ|業種|業界|都道府県|ソース|種別|タイプ|ランク/.test(c.label) && !c.key.includes("[]") ? "pick" : "text"; };
+    const cfText = (f) => f.op === "none" ? "空欄だけ" : f.op === "any" ? "入力ありだけ" : f.op === "has" ? `「${f.v}」を含む` : f.op === "in" ? f.v.join("・") : f.from && f.to ? `${f.from}〜${f.to}` : f.from ? `${f.from}${f.op === "date" ? "から" : "以上"}` : `${f.to}${f.op === "date" ? "まで" : "以下"}`;
+    const pickText = (k) => picked(k).map((v) => ((FIL[k].opts.find(([x]) => x === v) || [])[1] || v).replace(/（[\d,]+）$/, "")).join("・");
+    const thf = (c, i) => { if (c.key === "__hot" || (memberF && oc && c.key === oc)) return "";   // ホット度は上の選択欄で絞る。メンバーの表は、もう所有者で絞っている
+      const k = filOf(c), f = cfF[sKey(c)], on = k ? !!FIL[k].on : !!f;
+      return `<button type="button" class="bl-thf${on ? " on" : ""}" data-thf="${i}" aria-label="${esc(c.label)}で絞り込む" title="${on ? `絞り込み中：${esc(k ? pickText(k) : cfText(f))}` : "絞り込む"}"><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12l-4.6 5.4V13l-2.8 1.4V8.4z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></button>`; };
+    // 見出しの文字を押すと並べ替え：1回目 → 2回目は逆 → 3回目で元の並び。日付・確率・ホット度は、大きい（新しい）順から始める
+    const th = (c, i) => { const dir = srtNow && srtNow.k === sKey(c) ? srtNow.dir : "";
+      return `<th aria-sort="${dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}"><button type="button" class="bl-ths${dir ? " on" : ""}" data-ths="${i}" title="${c.key === "__apo" ? "次にかけたときにアポになる確率（毎晩学び直します）。" : ""}${dir ? (dir === "asc" ? "昇順（小さい・古い順）" : "降順（大きい・新しい順）") + "で並べています。" : ""}押すと並べ替え">${esc(c.label)}<svg width="9" height="12" viewBox="0 0 10 14" aria-hidden="true"><path class="${dir === "asc" ? "on" : ""}" d="M5 1 9 6H1z"/><path class="${dir === "desc" ? "on" : ""}" d="M5 13 1 8h8z"/></svg></button>${thf(c, i)}</th>`; };
+    const sortBy = (c) => { const k = sKey(c), first = c.key === "__apo" || c.key === "__hot" || kindOf(c) === "date" ? "desc" : "asc", now = srtNow && srtNow.k === k ? srtNow.dir : "";
+      srtF = !now ? { k, dir: first, label: c.label } : now === first ? { k, dir: first === "asc" ? "desc" : "asc", label: c.label } : null;
+      apoSort = false; hotSort = false; page = 0; detail(); };
+    // 選べる値は、いま開いている表の中で数える（ほかの列の条件は効かせ、その列の条件だけ外す）
+    const valQ = (k) => { const o = new URLSearchParams(csvQ); o.set("cf", JSON.stringify(cfL.filter((x) => x.k !== k))); o.set("sort", ""); o.set("vals", k); return o.toString(); };
+    const thPop = (btn, c) => {
       document.querySelectorAll(".bl-thpop").forEach((x) => x.remove());
+      const k = filOf(c), kind = k ? "" : kindOf(c), ck = sKey(c), f = cfF[ck] || {};
       const pop = document.createElement("div"); pop.className = "bl-thpop";
-      const sel = new Set(picked(k));
-      pop.innerHTML = `<div class="bl-thpop-l">${FIL[k].opts.map(([v, lb]) => `<label><input type="checkbox" value="${esc(v)}" ${sel.has(v) ? "checked" : ""}><span>${esc(lb)}</span></label>`).join("") || '<div class="mc-note">選べるものがありません</div>'}</div>
+      const list = (opts, sel) => opts.map(([v, lb]) => `<label><input type="checkbox" value="${esc(v)}" ${sel.has(v) ? "checked" : ""}><span>${esc(lb)}</span></label>`).join("") || '<div class="mc-note">選べるものがありません</div>';
+      const range = (type, un) => `<div class="bl-thpop-r"><input type="${type}" data-from ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(f.from || "")}" aria-label="${type === "date" ? "いつから" : "いくつ以上"}"><span>${un || ""}〜</span><input type="${type}" data-to ${type === "number" ? 'step="any" min="0"' : ""} value="${esc(f.to || "")}" aria-label="${type === "date" ? "いつまで" : "いくつ以下"}"><span>${un || ""}</span></div>`;
+      const has = `<input type="text" class="bl-thpop-t" data-has placeholder="この文字を含む（「、」でどれか）" value="${esc(f.op === "has" ? f.v : "")}">`;
+      pop.innerHTML = `${k ? "" : kind === "num" ? range("number", c.key === "__apo" ? "%" : "") : kind === "date" ? range("date") : has}
+        ${k || kind === "pick" ? `<div class="bl-thpop-l" data-list>${k ? list(FIL[k].opts, new Set(picked(k))) : '<div class="mc-note">選べる値を読み込んでいます…</div>'}</div>` : ""}
+        ${k ? "" : `<select data-blank aria-label="空欄の扱い"><option value="">空欄：指定しない</option><option value="none" ${f.op === "none" ? "selected" : ""}>空欄だけ</option><option value="any" ${f.op === "any" ? "selected" : ""}>入力ありだけ</option></select>`}
         <div class="bl-thpop-f"><button type="button" data-clr>すべて外す</button><button type="button" class="ok" data-ok>絞り込む</button></div>`;
       document.body.appendChild(pop);
-      const r = btn.getBoundingClientRect();
-      pop.style.top = `${window.scrollY + r.bottom + 6}px`;
-      pop.style.left = `${Math.max(8, Math.min(window.scrollX + r.left - 10, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8))}px`;
+      const place = () => { const b = btn.getBoundingClientRect(); pop.style.top = `${window.scrollY + b.bottom + 6}px`;
+        pop.style.left = `${Math.max(8, Math.min(window.scrollX + b.left - 10, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8))}px`; };
+      place();
+      const el = (s) => pop.querySelector(s), val = (s) => ((el(s) || {}).value || "").trim();
+      let ready = kind !== "pick";   // 値の一覧を読み終わる前に閉じたときは、前に選んだ値をそのまま残す
+      if (kind === "pick") api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/rows?${valQ(ck)}`).then((d) => d.items || []).then((items) => {
+        const sel = new Set(f.op === "in" ? f.v : []), opts = items.map((x) => [x.v, `${x.v}（${Number(x.n).toLocaleString()}）`]);
+        for (const v of sel) if (!opts.some(([x]) => x === v)) opts.unshift([v, v]);
+        if (!pop.isConnected) return; el("[data-list]").innerHTML = list(opts, sel); ready = true; place();
+      }).catch(() => { if (pop.isConnected) el("[data-list]").innerHTML = '<div class="mc-note">値の一覧を読めませんでした。上の欄に文字を入れて絞り込んでください。</div>'; });
+      // いまの入力を条件の形にする。空欄の指定 → 選んだ値 → 文字 の順に、入っているものを1つ使う
+      const read = () => {
+        const b = val("[data-blank]"); if (b) return { op: b };
+        const picks = ready ? [...pop.querySelectorAll("[data-list] input:checked")].map((x) => x.value) : f.op === "in" && !cleared ? f.v : [];
+        if (picks.length) return { op: "in", v: picks };
+        if (kind === "num" || kind === "date") { let from = val("[data-from]"), to = val("[data-to]"); if (!from && !to) return null;
+          if (from && to && (kind === "num" ? Number(from) > Number(to) : from > to)) [from, to] = [to, from];   // 逆に入れても効くように
+          return { op: kind, from, to }; }
+        const v = val("[data-has]"); return v.replace(/[、,，\s]/g, "") ? { op: "has", v } : null; };
       // チェックを付け外ししてから「絞り込む」で反映。外を押して閉じたときも、変えていれば反映する（押し忘れで効かないのを防ぐ）
-      let done = false;
-      const apply = () => { if (done) return; done = true; document.removeEventListener("click", off); pop.remove();
-        const v = [...pop.querySelectorAll("input:checked")].map((x) => x.value).join("|");
-        if (v !== (FIL[k].on || "")) { FIL[k].set(v); page = 0; detail(); } };
+      let done = false, cleared = false;
+      const close = () => { done = true; document.removeEventListener("click", off); document.removeEventListener("keydown", esck); pop.remove(); };
+      const apply = () => { if (done) return;
+        if (k) { const v = [...pop.querySelectorAll("input:checked")].map((x) => x.value).join("|"); close(); if (v !== (FIL[k].on || "")) { FIL[k].set(v); page = 0; detail(); } return; }
+        const n = read(), sig = (x) => (x && x.op ? JSON.stringify([x.op, x.v || "", x.from || "", x.to || ""]) : ""); close();
+        if (sig(n) === sig(cfF[ck])) return;
+        if (n) cfF[ck] = { ...n, label: c.label }; else delete cfF[ck];
+        page = 0; detail(); };
       const off = (e) => { if (!pop.contains(e.target)) apply(); };
-      pop.querySelector("[data-clr]").addEventListener("click", () => pop.querySelectorAll("input").forEach((x) => { x.checked = false; }));
-      pop.querySelector("[data-ok]").addEventListener("click", apply);
-      setTimeout(() => document.addEventListener("click", off), 0);
+      const esck = (e) => { if (e.key === "Escape") close(); };   // Esc は変えずに閉じる
+      el("[data-clr]").addEventListener("click", () => { cleared = true; pop.querySelectorAll("input").forEach((x) => { if (x.type === "checkbox") x.checked = false; else x.value = ""; }); const s = el("[data-blank]"); if (s) s.value = ""; });
+      el("[data-ok]").addEventListener("click", apply);
+      pop.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.target.matches("input:not([type=checkbox])")) { e.preventDefault(); apply(); } });
+      setTimeout(() => { if (!done) { document.addEventListener("click", off); document.addEventListener("keydown", esck); } }, 0);
+      (el("[data-has]") || el("[data-from]") || el("input") || el("[data-ok]")).focus({ preventScroll: true });
     };
+    // いま効いている絞り込み・並べ替えの札。表に出していない列の条件も見えるようにし、×で1つずつ外せる
+    const chips = [...["cr", "sf"].filter((k) => FIL[k].on).map((k) => [`fil:${k}`, `${{ cr: "最終架電結果", sf: "SF" }[k]}：${pickText(k)}`]),
+      ...Object.entries(cfF).map(([k, f]) => [`cf:${k}`, `${f.label}：${cfText(f)}`]), ...(srtF ? [["srt", `並び：${srtF.label} ${srtF.dir === "asc" ? "昇順" : "降順"}`]] : [])];
+    const chipBar = chips.length ? `<div class="bl-cfs">${chips.map(([k, tx]) => `<button type="button" data-cfx="${esc(k)}" title="${esc(tx)}（押すと外す）"><span>${esc(tx)}</span><svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`).join("")}<button type="button" class="all" data-cfx="all">すべて外す</button></div>` : "";
     // 表の列の並び：その人が「表示項目」で選んだ並び（リスト管理の全部の表で共通・2026-12-01 福井さん）。
     //   選んでいなければおすすめの並び（アポ確率・SF・会社名・電話番号・担当者名・最終活動日・最終架電結果・最終活動コメント・次回アクション・所有者。2026-11-22 田中さんの並び）。
     //   前にこのリストでだけ選んだ列（ブラウザに覚えたもの）があれば、新しく保存するまではそれを使う
@@ -1291,12 +1352,15 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     //   メンバーごとに見る（2026-12-01）から開いたときは、見出しにだれの分かを足す
     const uniTitle = grpF ? `${esc((retMv && retMv.name) || "グループ")} <small style="font-size:12px;font-weight:600">（${memberF ? `${esc(memberF)}・` : ""}グループ）</small>`
       : uniF ? `${esc(tierF ? (TIER_STG.find(([k]) => k === tierF) || [, tierF])[1] : HOTS.some(([k]) => k === hotF) ? HOTS.find(([k]) => k === hotF)[1] : uniName)}${tierF || hotF || memberF ? ` <small style="font-size:12px;font-weight:600">（${memberF ? `${esc(memberF)}・` : ""}${uniName}）</small>` : ""}` : "";
+    // 右の方の列を並べ替えても、表が左端へ戻らないように、横の位置を覚えておく
+    const keepX = box.dataset.k === cur ? (box.querySelector(".bl-tbl") || {}).scrollLeft || 0 : 0; box.dataset.k = cur;
     box.innerHTML = `<div class="bl-head"><div><button type="button" class="bl-back" data-home2>‹ リスト管理に戻る</button><h3>${uniF || grpF ? uniTitle : memberF ? `${esc(memberF)} のリード <small style="font-size:12px;font-weight:600">（${HOTS.some(([k]) => k === hotF) ? `${esc(HOTS.find(([k]) => k === hotF)[1])}・` : ""}${srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)}・` : ""}${stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])}・` : ""}${esc(l.name || l.list_key)} から）</small>` : HOTS.some(([k]) => k === hotF) && !srcF && !stgF ? `${esc(HOTS.find(([k]) => k === hotF)[1])} <small style="font-size:12px;font-weight:600">（ホット度・${esc(l.name || l.list_key)} から）</small>` : stgF ? `${esc((STG.find(([k]) => k === stgF) || [, STG_EXTRA[stgF] || stgF])[1])} <small style="font-size:12px;font-weight:600">（ステージ別・${esc(l.name || l.list_key)} から）</small>` : srcF ? `${esc(srcF === "-" ? "リードソースなし" : srcF)} <small style="font-size:12px;font-weight:600">（SFリードソース・${esc(l.name || l.list_key)} から）</small>` : esc(l.name || l.list_key)} <span class="bl-cnt">${Number(r.total || 0).toLocaleString()}件</span></h3><small>${grpF ? "グループの条件に当たる MOCHICALL のリードと結びつく、リスト管理の行です（どのリストの行でも。元のリストの中身は変えていません）　" : uniF ? `全部の取り込みを会社名・電話の末尾10けたで1件にまとめた行${uniF === "mql" || uniF === "call" ? "のうち、架けるリストの会社" : ""}です（元のリストの中身は変えていません）　` : l.dup_hidden ? `重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめて表示中（Bales はそのまま）<button type="button" class="bl-duplk" data-dup="off">元に戻す</button>　` : l.status === "done" && !memberF && !srcF && !stgF ? `<button type="button" class="bl-duplk" data-dup="on">重複をまとめる</button>　` : ""}最後に取り込んだ日時：${l.status === "running" ? "取り込み中" : esc(dt(l.done_at || l.run_at))}${l.error ? ` ・ ${esc(l.error)}` : ""}</small></div>
         </div>
       <div class="bl-sfst" data-sfst></div>
       <div data-cmhit hidden></div>
       <div class="bl-find">${uniF || grpF ? `<button type="button" class="mt-btn bl-asg" data-flowgive title="表の左のチェックで選んだ会社を、インサイドに配ります（配る前に、各人の持ちと今日の200件の下見を出します）">${ASG_ICO}インサイドに配る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>` : `<button type="button" class="mt-btn bl-asg" data-asg>${ASG_ICO}割り振る<span data-selc>${selRows.size ? `（${selRows.size}件）` : ""}</span></button>`}<button type="button" class="mt-btn ghost" data-colsel>表示項目</button><select data-hot><option value="">ホット度：すべて</option><option value="hot" ${hotF === "hot" ? "selected" : ""}>ホットだけ</option><option value="warm+" ${hotF === "warm+" ? "selected" : ""}>ウォーム以上</option><option value="warm" ${hotF === "warm" ? "selected" : ""}>ウォームだけ</option><option value="cold" ${hotF === "cold" ? "selected" : ""}>コールドだけ</option></select><label class="bl-hsort"><input type="checkbox" data-hsort ${hotSort ? "checked" : ""}>ホット順</label><button type="button" class="mt-btn ghost" data-hob title="表で選んだ会社を、選んだ人のかけるリストに足します（その人の担当になり、かけるリストにも入ります）">かけるリストに追加</button><label class="bl-hsort" title="次にかけたときにアポになる確率の高い順（毎晩学び直します）"><input type="checkbox" data-psort ${apoSort ? "checked" : ""}>アポ確率順</label>${stCol ? `<select data-f><option value="">${esc(stCol.label)}：すべて</option>${vals.map((v) => `<option value="${esc(v.v)}" ${fcol === stCol.key && fval === v.v ? "selected" : ""}>${esc(v.v)}（${v.n}）</option>`).join("")}</select>` : ""}</div>
-      ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th>${tcols.map((c) => c.key === "__apo" ? '<th title="次にかけたときにアポになる確率（毎晩学び直します）">アポ確率</th>' : `<th>${esc(c.label)}${thf(c)}</th>`).join("")}</tr></thead><tbody>
+      ${chipBar}
+      ${tcols.length ? `<div class="bl-tbl"><table><thead><tr><th class="bl-ck"><input type="checkbox" data-selall title="このページを全部選ぶ"></th>${tcols.map(th).join("")}</tr></thead><tbody>
         ${r.rows.map(withCm).map((d) => `<tr class="bl-row" data-row="${esc(d.__k)}" data-rl="${esc(d.__l || cur)}"><td class="bl-ck"><input type="checkbox" data-sel="${esc(selKey(d))}" ${selRows.has(selKey(d)) ? "checked" : ""}></td>${tcols.map((c, i) => c.key === "__apo" ? `<td class="bl-prc">${apoCell(d)}</td>` : c.key === "__sf" ? `<td>${sfChip(d.__sf)}</td>` : c.key === "__hot" ? `<td>${hotCell(d.__hot)}</td>` : c.key === "__cr" ? `<td>${crCell(d)}</td>` : c.key === "__nx" ? `<td title="${esc(nxTextOf(d))}">${esc(nxTextOf(d))}</td>` : `<td title="${esc(valOf(d, c.key))}">${i === coIdx && hasMt(d) ? `<button type="button" class="bl-mt" data-co="${esc(hasMt(d))}" title="MOCHICA の会社カードへ"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="3" fill="#1d9e75"/><rect x="5" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="9" y="6" width="2" height="2" rx=".6" fill="#fff"/><rect x="5" y="10" width="6" height="2" rx=".6" fill="#fff"/></svg></button>` : ""}${/^https?:\/\//.test(valOf(d, c.key) || "") ? `<a href="${esc(valOf(d, c.key))}" target="_blank" rel="noopener">${esc(valOf(d, c.key))}</a>` : esc(fmt(valOf(d, c.key)))}${i === coIdx && d.__dupN ? `<span class="bl-dupb" title="重複していた ${d.__dupN}件をこのリードにまとめています">＋${d.__dupN}</span>` : ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${tcols.length + 1}" class="mc-note">当てはまる会社がありません。</td></tr>`}
         </tbody></table></div>` : '<div class="mc-note">まだ行がありません。</div>'}
       <div class="bl-pg"><span>${r.total ? `${(page * PER + 1).toLocaleString()}〜${Math.min(r.total, (page + 1) * PER).toLocaleString()} / ${r.total.toLocaleString()}件` : ""}</span>${page > 0 ? '<button type="button" class="mt-btn ghost" data-pg="-1">前へ</button>' : ""}${(page + 1) * PER < r.total ? '<button type="button" class="mt-btn ghost" data-pg="1">次へ</button>' : ""}</div>
@@ -1307,7 +1371,12 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     headActs(l, csvQ);
     cmHits(box, q, r.rows.map((d) => d.companyName));
     // 列の見出しの絞り込み：押すと選択肢が出る（2026-11-22 田中さん「列のところに絞り込みのボタンを」）
-    box.querySelectorAll("[data-thf]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); thPop(b, b.dataset.thf); }));
+    box.querySelectorAll("[data-thf]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); thPop(b, tcols[Number(b.dataset.thf)]); }));
+    box.querySelectorAll("[data-ths]").forEach((b) => b.addEventListener("click", () => sortBy(tcols[Number(b.dataset.ths)])));
+    box.querySelectorAll("[data-cfx]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.cfx;
+      if (k === "all") { crF = ""; sfF = ""; cfF = {}; srtF = null; } else if (k === "srt") srtF = null; else if (k.startsWith("fil:")) FIL[k.slice(4)].set(""); else delete cfF[k.slice(3)];
+      page = 0; detail(); }));
+    if (keepX) { const tb = box.querySelector(".bl-tbl"); if (tb) tb.scrollLeft = keepX; }
     const hb2 = box.querySelector("[data-home2]"); if (hb2) hb2.addEventListener("click", () => goHome());
     // 重複のまとめを付ける・外す（kinbot の画面だけ）。外すと元の件数に戻る
     const dp = box.querySelector("[data-dup]"); if (dp) dp.addEventListener("click", async () => { const off = dp.dataset.dup === "off";
@@ -1316,9 +1385,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       try { await api(`/api/mochica/bales/lists/${encodeURIComponent(cur)}/dups/apply`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ off }) }); try { lists = (await api("/api/mochica/bales/lists")).items || lists; } catch {} detail(); }
       catch (e) { alert(`できませんでした：${e.message}`); dp.disabled = false; } });
     const hs = box.querySelector("[data-hot]"); if (hs) hs.addEventListener("change", () => { hotF = hs.value; page = 0; detail(); });
-    const hso = box.querySelector("[data-hsort]"); if (hso) hso.addEventListener("change", () => { hotSort = hso.checked; page = 0; detail(); });
+    const hso = box.querySelector("[data-hsort]"); if (hso) hso.addEventListener("change", () => { hotSort = hso.checked; srtF = null; if (hotSort) apoSort = false; page = 0; detail(); });
     // アポ確率の高い順に並べる（2026-11-27。前の優先度の絞り込み・付ける操作はやめた）
-    const pso = box.querySelector("[data-psort]"); if (pso) pso.addEventListener("change", () => { apoSort = pso.checked; page = 0; detail(); });
+    const pso = box.querySelector("[data-psort]"); if (pso) pso.addEventListener("change", () => { apoSort = pso.checked; srtF = null; if (apoSort) hotSort = false; page = 0; detail(); });
     const hob = box.querySelector("[data-hob]"); if (hob) hob.addEventListener("click", () => addSheet());
     box.querySelectorAll("[data-hf]").forEach((b) => b.addEventListener("click", () => { hotF = hotF === b.dataset.hf ? "" : b.dataset.hf; page = 0; detail(); }));
     const fs = box.querySelector("[data-f]"); if (fs) fs.addEventListener("change", () => { fcol = fs.value ? stCol.key : ""; fval = fs.value; page = 0; detail(); });
