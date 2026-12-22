@@ -83,7 +83,7 @@ function card(x) {
   const ls = x.links.filter((l) => !linkFolder(x, l));   // フォルダに入れたリンクは、フォルダの中に出す
   const linkRow = (l) => `<div class="kc-row"${(l.docIds || []).length ? ` data-drag="link:${esc((l.docIds || []).join(","))}"` : ""}><span class="kc-dot ${l.views ? "on" : ""}" title="${l.views ? `${l.views}回開かれました（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていません"}"></span>
       <span class="t" title="${esc(l.doc)}${l.to ? ` → ${esc(l.to)}` : ""}">${esc(l.doc)}</span><span class="m">${md(l.at)}${l.views ? ` ・${l.views}回` : ""}</span>
-      ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点のうち1つめ）` : "中身を見る"}">${ICO.eye}</button>` : ""}
+      ${l.docId ? `<button class="kc-ic" data-lpv="${l.docId}" data-lids="${(l.docIds || []).join(",")}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}" title="${l.bundle > 1 ? `中身を見る（${l.bundle}点）` : "中身を見る"}">${ICO.eye}</button>` : ""}
       ${(l.docIds || []).length ? `<button class="kc-ic" data-lin="${esc((l.docIds || []).join(","))}" data-lname="${esc(l.doc)}" title="この資料をカード・フォルダに入れる">${ICO.move}</button>` : ""}
       <button class="kc-ic" data-copy="${esc(l.url)}" title="リンクをコピー">${ICO.copy}</button></div><div class="kc-issue" data-linbox hidden></div>`;
   return `<div class="kc-card" data-id="${esc(x.id)}">
@@ -237,19 +237,47 @@ async function drawBytes(box, buf, ct, d, src) {
     box.innerHTML = `<pre class="kc-pvtext">${esc(t.slice(0, 300000))}</pre>`;
   }
 }
-function showPreview(docId, d) {
-  const pv = document.createElement("div"); pv.className = "kc-pv";
-  const src = `/api/kincloud/docs/${encodeURIComponent(docId)}/preview`;
-  const bar = `<div class="bar"><b>${esc((d && d.name) || "資料")}</b><button class="kc-btn ghost" data-pvclose>閉じる</button></div>`;
-  if (isPpt(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><div class="kc-pvmsg">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc((d && d.filename) || "資料.pptx")}">ダウンロードする</a></div></div>`;
-  else if (isImg(d)) pv.innerHTML = `${bar}<div class="kc-pvbody"><img src="${src}" alt="" class="kc-pvpage" /></div>`;
-  else if (isText(d) || isZip(d)) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
-  else if (isPdf(d) || !d || !d.mime) pv.innerHTML = `${bar}<div class="kc-pvbody" data-sniff></div>`;
-  else pv.innerHTML = `${bar}<iframe src="${src}"></iframe>`;
-  pv.addEventListener("click", (ev) => { if (ev.target === pv || ev.target.closest("[data-pvclose]")) pv.remove(); });
-  document.body.appendChild(pv);
-  const pb = pv.querySelector("[data-sniff]"); if (pb) drawSniffed(pb, src, d);
+// 資料のプレビュー。group（同じフォルダ・同じリンクの資料）があれば、上に全部の名前を並べて切り替えられる
+//   （2026-12-22 田中さん「４つくらい資料いれているのに一つしかみれない」。前は、まとめたリンクでも1つめしか出なかった）。← → のキーでも移れる。Esc で閉じる
+function showPreview(docId, d, group) {
+  const list = Array.isArray(group) && group.length ? group : [{ ...(d || {}), id: docId }];
+  let at = Math.max(0, list.findIndex((y) => String(y.id) === String(docId)));
+  document.querySelectorAll(".kc-pv").forEach((e) => e.remove());
+  const pv = document.createElement("div"); pv.className = "kc-pv"; pv.tabIndex = -1;
+  const many = list.length > 1;
+  pv.innerHTML = `<div class="bar"><b data-pvname></b>${many ? `<button class="kc-btn ghost" data-pvgo="-1">前へ</button><span class="kc-pvn" data-pvn></span><button class="kc-btn ghost" data-pvgo="1">次へ</button>` : ""}<button class="kc-btn ghost" data-pvclose>閉じる</button></div>
+    ${many ? `<div class="kc-pvtabs">${list.map((y, i) => `<button type="button" data-pvi="${i}" title="${esc(y.name || "資料")}"><span>${i + 1}</span>${esc(y.name || "資料")}</button>`).join("")}</div>` : ""}<div class="kc-pvslot" data-pvslot></div>`;
+  const slot = pv.querySelector("[data-pvslot]");
+  const draw = () => {
+    const y = list[at]; const src = `/api/kincloud/docs/${encodeURIComponent(y.id)}/preview`;
+    pv.querySelector("[data-pvname]").textContent = y.name || "資料";
+    if (many) {
+      pv.querySelector("[data-pvn]").textContent = `${at + 1} / ${list.length}`;
+      pv.querySelector('[data-pvgo="-1"]').disabled = at === 0; pv.querySelector('[data-pvgo="1"]').disabled = at === list.length - 1;
+      pv.querySelectorAll("[data-pvi]").forEach((b) => { const on = +b.dataset.pvi === at; b.classList.toggle("on", on); if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" }); });
+    }
+    //   毎回新しい箱に描く（読み込み中に次へ移ったとき、前の資料があとから上書きしないように）
+    const box = document.createElement("div"); box.className = "kc-pvbody"; slot.replaceChildren(box);
+    if (isPpt(y)) box.innerHTML = `<div class="kc-pvmsg">PowerPoint は、ここではそのまま開けません。<br>ダウンロードして開いてください（お客様に送ったリンクでは、スライドとして見られます）。<br><br><a class="kc-btn" style="text-decoration:none;display:inline-block" href="${src}" download="${esc(y.filename || "資料.pptx")}">ダウンロード</a></div>`;
+    else if (isImg(y)) { box.classList.add("img"); box.innerHTML = `<img src="${src}" alt="" class="kc-pvimg" title="押すと、大きく・画面に合わせる を切り替えます" />`; box.firstChild.onclick = () => box.classList.toggle("big"); }
+    else if (isText(y) || isZip(y) || isPdf(y) || !y.mime) drawSniffed(box, src, y);
+    else { const f = document.createElement("iframe"); f.src = src; slot.replaceChildren(f); }
+  };
+  const go = (i) => { if (i < 0 || i >= list.length || i === at) return; at = i; draw(); };
+  const close = () => { pv.remove(); document.removeEventListener("keydown", key); };
+  const key = (ev) => { if (!pv.isConnected) { document.removeEventListener("keydown", key); return; } if (ev.key === "Escape") close(); else if (ev.key === "ArrowRight") go(at + 1); else if (ev.key === "ArrowLeft") go(at - 1); };
+  pv.addEventListener("click", (ev) => {
+    if (ev.target === pv || ev.target.closest("[data-pvclose]")) { close(); return; }
+    const t = ev.target.closest("[data-pvi]"); if (t) { go(+t.dataset.pvi); return; }
+    const g = ev.target.closest("[data-pvgo]"); if (g) go(at + +g.dataset.pvgo);
+  });
+  document.addEventListener("keydown", key); document.body.appendChild(pv); pv.focus({ preventScroll: true }); draw();
 }
+// プレビューで一緒に見られる資料：フォルダの中なら、そのフォルダの資料ぜんぶ。フォルダの外なら、カードに直接入っている資料
+const groupOfDoc = (x, d) => { const inF = (y) => (y.folder && x.folders.some((f) => f.id === y.folder) ? y.folder : 0); return d ? x.docs.filter((y) => inF(y) === inF(d)) : []; };
+function openLinkPv(x, b, id) { const d = { id: +id, name: b.dataset.lname, mime: b.dataset.lmime, filename: b.dataset.lfile }; const ids = String(b.dataset.lids || "").split(",").map(Number).filter(Boolean); showPreview(id, d, groupOfLink(x, ids.length ? ids : [+id], d)); }
+//   リンクから開いたときは、そのリンクに入っている資料ぜんぶ（お客様に見えている順）
+const groupOfLink = (x, ids, first) => ids.map((id, i) => x.docs.find((y) => y.id === id) || (String(id) === String(first.id) ? first : { id, name: `資料 ${i + 1}` }));
 
 // ── フォルダの画面（2026-12-15 田中さん）。中の資料ごとに、プレビュー・リンクのコピー（まだなら発行してコピー）・フォルダから出す。
 //   上の「フォルダ全体をリンクにしてコピー」で、中の資料をまとめて1つのトラッキングのリンクにする。宛先は kinXs の先方の担当者を入れておく（変えられる）
@@ -286,7 +314,7 @@ function renderSheet() {
       ${(() => { const fl = x.links.filter((l) => linkFolder(x, l) === fid); return fl.length ? `<div class="kc-sec" style="margin-top:6px">送ったリンク（${fl.length}）</div><div class="kc-slist">${fl.map((l) => `<div class="kc-sdoc">
           <div class="kc-sname"><span class="kc-dot ${l.views ? "on" : ""}" style="display:inline-block;margin-right:6px"></span>${esc(l.doc)}</div>
           <div class="kc-sub">${md(l.at)} に送った${l.to ? `（${esc(l.to)}）` : ""} ・ ${l.views ? `${l.views}回開かれた（最後 ${ymd(l.viewedAt)}）` : "まだ開かれていない"}${l.bundle > 1 ? ` ・ ${l.bundle}点をまとめたリンク` : ""}</div>
-          <div class="kc-sbtns">${l.docId ? `<button class="kc-pill" data-slpv="${l.docId}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}">${ICO.eye}プレビュー</button>` : ""}<button class="kc-pill pri" data-slcopy="${esc(l.url)}">${ICO.copy}リンクをコピー</button></div>
+          <div class="kc-sbtns">${l.docId ? `<button class="kc-pill" data-slpv="${l.docId}" data-lids="${(l.docIds || []).join(",")}" data-lname="${esc(l.doc)}" data-lmime="${esc(l.mime || "")}" data-lfile="${esc(l.filename || "")}">${ICO.eye}プレビュー</button>` : ""}<button class="kc-pill pri" data-slcopy="${esc(l.url)}">${ICO.copy}リンクをコピー</button></div>
         </div>`).join("")}</div>` : ""; })()}
     </div>`;
 }
@@ -301,9 +329,9 @@ function openFolderSheet(x, fid) {
     const b = e.target.closest("button"); if (!b || !sheet) return;
     const { x: xx, fid: ff } = sheet;
     if (b.hasAttribute("data-sclose")) { closeSheet(); return; }
-    if (b.dataset.slpv) { showPreview(b.dataset.slpv, { name: b.dataset.lname, mime: b.dataset.lmime, filename: b.dataset.lfile }); return; }
+    if (b.dataset.slpv) { openLinkPv(xx, b, b.dataset.slpv); return; }
     if (b.dataset.slcopy) { const ok = await copyText(b.dataset.slcopy); sheetSay(ok ? `コピーしました（${b.dataset.slcopy}）` : ""); return; }
-    if (b.dataset.spv) { const d = xx.docs.find((y) => y.id === +b.dataset.spv); showPreview(d.id, d); return; }
+    if (b.dataset.spv) { const d = xx.docs.find((y) => y.id === +b.dataset.spv); showPreview(d.id, d, groupOfDoc(xx, d)); return; }
     if (b.hasAttribute("data-sadd")) { addFor = xx.id; addFolder = ff; $("kcFile").click(); return; }
     try {
       if (b.hasAttribute("data-sall")) {
@@ -401,8 +429,8 @@ document.addEventListener("click", async (e) => {
   }
   if (b.hasAttribute("data-more")) { b.previousElementSibling.hidden = false; b.remove(); return; }
   if (b.dataset.copy) { try { await navigator.clipboard.writeText(b.dataset.copy); stOf(b).textContent = "リンクをコピーしました"; } catch { prompt("コピーしてください", b.dataset.copy); } return; }
-  if (b.dataset.lpv) { showPreview(b.dataset.lpv, { name: b.dataset.lname, mime: b.dataset.lmime, filename: b.dataset.lfile }); return; }
-  if (b.dataset.pv) { const x = itemOf(b); showPreview(b.dataset.pv, x.docs.find((y) => String(y.id) === b.dataset.pv)); return; }
+  if (b.dataset.lpv) { openLinkPv(itemOf(b), b, b.dataset.lpv); return; }
+  if (b.dataset.pv) { const x = itemOf(b); const d = x.docs.find((y) => String(y.id) === b.dataset.pv); showPreview(b.dataset.pv, d, groupOfDoc(x, d)); return; }
   if (b.dataset.detach) {
     const x = itemOf(b); const d = x.docs.find((y) => String(y.id) === b.dataset.detach);
     if (!confirm(`「${d ? d.name : "この資料"}」をこのカードから外しますか？\n資料そのものと、送ったリンク・閲覧の記録は残ります。`)) return;
