@@ -50,7 +50,11 @@ export function readMemoHearing(memo, { at = new Date(), pains = [], choices = {
       if (m && !/27卒/.test(s) && !PAST.test(s)) put("start28", monthOf(m[1]), m[0]);
       else if (/選考(?:の)?(?:開始)?(?:時期)?(?:は|が|:)?\s*(?:まだ)?未定/.test(s) && !/27卒/.test(s)) put("start28", "未定", "選考開始は未定"); }
     // ── 検討時期（「検討時期：6月」「6月から検討」「来月検討」「検討時期は未定」）
-    { const m = new RegExp(`検討(?:開始)?(?:時期|予定)?(?:は|が|:)?\\s*${MONTH_RE}月`).exec(s)
+    //   「検討時期夏ごろ6月」のように、時期と月のあいだに短い言葉が入る書き方も読む（2026-12-22 一括更新の確かめで拾えていなかった）。
+    //   あいだに「未定」「、」があるときは読まない（「検討時期未定、3月に再架電」を3月にしない）
+    { const lab = new RegExp(`検討(?:開始)?(?:時期|予定)(?:は|が|:)?([^0-9。、,\\n]{0,6}?)${MONTH_RE}月`).exec(s);
+      const m = (lab && !/未定|過ぎ|終わ/.test(lab[1]) ? Object.assign([lab[0], lab[2]], { index: lab.index }) : null)
+        || new RegExp(`検討(?:開始)?(?:時期|予定)?(?:は|が|:)?\\s*${MONTH_RE}月`).exec(s)
         || new RegExp(`${MONTH_RE}月(?:頃|ごろ|中|中旬|下旬|上旬|以降|から|に|末|あたり)*(?:に|から|で)?(?:再)?(?:検討|考え|動き|動く|見直|比較|話を聞)`).exec(s);
       const next = /(再来月|来月)(?:頃|ごろ|中|以降|から|に|末)*(?:に|から)?(?:再)?(?:検討|考え|動き|動く|見直)/.exec(s);
       if (m && !/選考/.test(s.slice(Math.max(0, m.index - 4), m.index + m[0].length + 4)) && !PAST.test(s)) put("when", monthOf(m[1]), m[0]);
@@ -69,9 +73,13 @@ export function readMemoHearing(memo, { at = new Date(), pains = [], choices = {
       if (m && !/内定|接触|応募|エントリー|説明会/.test(head) && !(NOT_NEWGRAD.test(head) && !/新卒|2[6-9]卒/.test(head)) && !PAST.test(head)) put("target", +m[1], m[0]); }
     // ── LINE（採用で使っているか）
     { if (new RegExp(`(LINE|ライン)(?:公式)?(?:アカウント)?(?:は|を|も)?(?:${NEG_USE})`, "i").test(s)) put("line", "利用していない", "LINE は使っていない");
-      else { const m = /(公式LINE|LINE公式|公式ライン|LINE@)|(LINE|ライン)(?:を|で)(?:使って|運用|配信|導入|利用)/i.exec(s);
-        // 「LINE を導入したい」「LINE は検討中」はまだ使っていないので読まない
-        if (m && !/(したい|検討|予定|興味|提案|考え|ほしい|欲しい)/.test(s.slice(m.index, m.index + m[0].length + 10))) put("line", "利用している", "LINE を使っている"); } }
+      // 「使っている」と書いてあるときだけ読む。「公式LINE」という言葉だけでは読まない（2026-12-22 一括更新の確かめで、
+      //   「公式ライン効果見込めない」「公式LINEなどで内定辞退改善」（こちらの提案の話）を「使っている」にしていたため）
+      //   「公式LINEで学生に配信している」のように、あいだに短い言葉（8字まで）が入っても読む
+      else { const m = /(?:LINE|ライン)(?:公式)?(?:アカウント)?(?:は|を|で|も)?[^。、,\n]{0,8}?(?:運用して|運用中|配信して|使って(?:い|る|お)|利用して(?:い|る|お)|利用中|導入して(?:い|る|お)|導入済|活用して(?:い|る|お)|やって(?:い|る))/i.exec(s);
+        const end = m ? m.index + m[0].length : 0;
+        // 「LINE を導入したい」「LINE は検討中」「効果があるか見定める」はまだ使っていないので読まない。「〜使っていない」も読まない
+        if (m && !/(したい|検討|予定|興味|提案|考え|ほしい|欲しい|効果|見定|かどうか)/.test(s.slice(m.index, end + 12)) && !/^(?:ない|ません|なかった)/.test(s.slice(end, end + 4))) put("line", "利用している", m[0]); } }
     // ── 採用管理ツール（「ATS は使っていない」「HRMOS を使っている」）。名前は mchearing.js の ATS_NAMES の言い方だけ
     { if (new RegExp(`(ATS|採用管理(?:システム|ツール)?)(?:は|を|も)?(?:${NEG_USE}|ない)`, "i").test(s)) put("ats", "利用していない", "ATS は使っていない");
       else { const a = [[/HRMOS|ハーモス/i, "HRMOS"], [/ジョブカン(?!勤怠|労務|経費|給与)/, "ジョブカン"], [/かんりくん|管理くん/, "採用一括かんりくん"], [/i-?web|アイウェブ/i, "i-web"], [/sonar|ソナー/i, "sonar"], [/HERP/i, "HERP"], [/e2R/i, "e2R"], [/\bAOL\b/, "AOL"]]
@@ -225,9 +233,10 @@ export async function backfillMemoFacts(P, { dry = true, run = "", pains = [], c
 }
 
 // 一括更新を戻す：その回で変えた値のうち、いまも変えたときの値のままの鍵だけを前の値へ（その後に人や別の記録が直した値は触らない）
-export async function undoMemoFactsRun(P, run) {
+//   k を渡すと、その項目だけを戻す（2026-12-22 LINE だけを戻すため）
+export async function undoMemoFactsRun(P, run, { k = "" } = {}) {
   await ready(P);
-  const rows = (await P().query(`SELECT id, lead_id, k, old_v, new_v FROM mc_memo_facts_log WHERE run=$1 AND NOT undone ORDER BY id DESC`, [run])).rows;
+  const rows = (await P().query(`SELECT id, lead_id, k, old_v, new_v FROM mc_memo_facts_log WHERE run=$1 AND NOT undone AND ($2 = '' OR k = $2) ORDER BY id DESC`, [run, k])).rows;
   let back = 0, kept = 0;
   for (const r of rows) {
     const cur = (await P().query(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [r.lead_id])).rows[0];
@@ -239,6 +248,14 @@ export async function undoMemoFactsRun(P, run) {
     back++;
   }
   return { back, kept };
+}
+
+// 変えた値の一覧（確かめるため）。会社名と、読み取ったもとの言葉つき
+export async function listMemoFacts(P, { run = "", k = "", limit = 500 } = {}) {
+  await ready(P);
+  return (await P().query(`SELECT f.id, f.lead_id, c.company, f.run, f.k, f.old_v, f.new_v, f.why, f.undone, f.at, f.log_id
+    FROM mc_memo_facts_log f LEFT JOIN mc_call_leads c ON c.id = f.lead_id
+    WHERE ($1 = '' OR f.run = $1) AND ($2 = '' OR f.k = $2) ORDER BY f.id LIMIT $3`, [run, k, Math.min(Math.max(1, limit), 2000)])).rows;
 }
 
 // ── 17:00 以降に1回だけ回す見張り（5分おきに時刻と「もう回したか」を見るだけ。回し終えたら止まる）

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { backfillMemoFacts, undoMemoFactsRun } from "../server/mcmemofacts.js";
+import { backfillMemoFacts, undoMemoFactsRun, listMemoFacts } from "../server/mcmemofacts.js";
 import { perf, SCALE } from "./mcperf.mjs";
 
 const base = process.env.MCCALL_TEST_PGLITE; if (!base) { console.log("MCCALL_TEST_PGLITE が無いので飛ばします"); process.exit(0); }
@@ -13,7 +13,7 @@ const P = () => ({ query: async (sql, params) => { const r = await db.query(sql,
 const PAINS = [["母集団形成", "母集団|応募が(少|来)|集まらな"], ["内定辞退", "内定.{0,4}辞退|辞退"]];
 const CHOICES = { pains: ["母集団形成", "内定辞退", "その他", "特に困っていない"], who: ["新卒", "中途"] };
 
-await db.exec(`CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, hearing JSONB);
+await db.exec(`CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, company TEXT, hearing JSONB);
   CREATE TABLE mc_call_logs (id BIGSERIAL PRIMARY KEY, lead_id INT, created_at TIMESTAMPTZ, caller TEXT, memo TEXT, undone BOOLEAN NOT NULL DEFAULT false);`);
 // 1：空の会社に古いメモ→新しいメモ（新しいほうが残る）
 // 2：12/20 に手で入れた検討時期のある会社に、12/10 の古いメモ（上書きしない）と 12/21 の新しいメモ（上書き）
@@ -48,6 +48,14 @@ await t("実行：新しいメモが残る・手で入れたあとの古いメ�
 await t("2回目は何も変えない（同じ回を重ねても安全）", async () => {
   const r = await backfillMemoFacts(P, { dry: false, run: "r2", pains: PAINS, choices: CHOICES });
   assert.equal(r.changes, 0);
+});
+await t("項目だけ戻す（k）：その項目だけが前の値に戻り、ほかの項目と一覧は残る", async () => {
+  const r = await undoMemoFactsRun(P, "r1", { k: "need" });
+  assert.equal(r.back, 1); assert.equal((await H(2)).need, undefined); assert.equal((await H(2)).when, "7月");
+  const rows = await listMemoFacts(P, { run: "r1" });
+  assert.equal(rows.length, 4); assert.equal(rows.filter((x) => x.undone).length, 1);
+  await db.query(`UPDATE mc_call_leads SET hearing = hearing || '{"need":"困りごと：母集団形成"}'::jsonb WHERE id=2`);   // 次の試験のため元に
+  await db.query(`UPDATE mc_memo_facts_log SET undone=false WHERE run='r1'`);
 });
 await t("戻す：その回の値のままの欄だけ前の値へ（あとで人が直した欄は触らない）", async () => {
   await db.query(`UPDATE mc_call_leads SET hearing = hearing || '{"target":8}'::jsonb WHERE id=1`);   // 人が 5→8 に直した

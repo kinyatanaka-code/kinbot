@@ -108,7 +108,7 @@ import { ensureMcHearReply, registerMcHearReply } from "./mchearreply.js";   // 
 import { registerMcRecycle, revivedRecently, reviveText, slotMissCount, pinnedRetryAt, ABSENT, RECYCLE } from "./mcrecycle.js";   // リサイクルの2週間ルール・担当者不在の回し（2026-12-01 第2段）
 import { registerMcFill } from "./mcfill.js";   // リードのデータ充足率を100%にする仕組み（2026-11-30 福井さん Item 15）
 import { registerMcEdit } from "./mcedit.js";         // 記録を後から直す（2026-12-01 第4段 Item 22）
-import { readMemoHearing, applyMemoHearing, handKeys, logMemoFacts, backfillMemoFacts, undoMemoFactsRun, startMemoFactsBackfill } from "./mcmemofacts.js";   // 架電メモから会社の情報を最新に（2026-12-22 福井さん）
+import { readMemoHearing, applyMemoHearing, handKeys, logMemoFacts, backfillMemoFacts, undoMemoFactsRun, listMemoFacts, startMemoFactsBackfill } from "./mcmemofacts.js";   // 架電メモから会社の情報を最新に（2026-12-22 福井さん）
 import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請を、チームの社員に出して承認してもらう（2026-12-07 福井さん）
 import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";
 import { registerMcApoRemind } from "./mcaporemind.js";   // 前日リマインド（2026-12-15 福井さん）   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
@@ -4717,7 +4717,9 @@ export function registerMcCall(app, deps) {
     const s = (await getSettings()).memoFactsBackfill || null;
     const runs = await P().query(`SELECT run, count(*)::int AS n, count(DISTINCT lead_id)::int AS leads, count(*) FILTER (WHERE undone)::int AS undone, min(at) AS first_at, max(at) AS last_at
       FROM mc_memo_facts_log GROUP BY run ORDER BY max(at) DESC LIMIT 20`).then((r) => r.rows).catch(() => []);
-    res.json({ ok: true, backfill: s, runs, after: "2026-12-22T17:00:00+09:00" });
+    // rows=1 で変えた値の一覧（会社名・前の値・読み取ったもとの言葉）。run・k で絞れる（2026-12-22 一括更新の確かめ）
+    const rows = req.query.rows === "1" ? await listMemoFacts(P, { run: clip(req.query.run, 80), k: clip(req.query.k, 30), limit: parseInt(req.query.limit, 10) || 500 }).catch(() => []) : undefined;
+    res.json({ ok: true, backfill: s, runs, after: "2026-12-22T17:00:00+09:00", ...(rows ? { rows } : {}) });
   }));
   app.post("/api/mccall/memo-facts/backfill", guard(async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが回せます" });
@@ -4731,7 +4733,8 @@ export function registerMcCall(app, deps) {
   app.post("/api/mccall/memo-facts/undo", guard(async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけが戻せます" });
     const run = clip((req.body || {}).run, 80); if (!run) return res.status(400).json({ error: "戻す回（run）を指定してください" });
-    res.json({ ok: true, run, ...(await undoMemoFactsRun(P, run)) });
+    const k = clip((req.body || {}).k, 30);   // k を付けると、その項目だけ戻す（例：line）
+    res.json({ ok: true, run, k, ...(await undoMemoFactsRun(P, run, { k })) });
   }));
   // SF に入る項目の下書き（記録する前に画面に出す）。記録の本文と同じもの（ヒアリング・受付・断り理由・メモ）を送ってもらい、
   //   SF の今の値と比べて「新規・更新・追記・同じ」を返す。書くのは記録したとき（/log → sfWrite）だけで、ここでは書かない

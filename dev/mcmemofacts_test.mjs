@@ -68,6 +68,23 @@ t("LINE・採用管理ツール", () => {
   assert.equal(R("HRMOSと比較検討中").ats, undefined);
   assert.equal(R("ジョブカン勤怠を使っている").ats, undefined);
 });
+t("本番の一括更新で見つけた読み違い・読み漏れ（2026-12-22）", () => {
+  // 「公式LINE」という言葉だけでは「使っている」にしない
+  assert.equal(R("今回は大丈夫 公式ライン効果見込めない 2月のインターンで公式ライン効果あるのか見定める").line, undefined);
+  assert.equal(R("29卒始まる5月頃にまた 公式LINEなどで内定辞退改善").line, undefined);
+  // 使っていると書いてあれば読む
+  assert.equal(R("現在公式ではない無料のLINE使っている 内定者フォローに使っている").line, "利用している");
+  assert.equal(R("公式LINEを運用している").line, "利用している");
+  assert.equal(R("LINEで配信している").line, "利用している");
+  assert.equal(R("LINEは学生には使っていない").line, undefined);
+  // 時期と月のあいだに言葉が入る書き方
+  assert.equal(R("検討時期夏ごろ6月 課題母集団").when, "6月");
+  assert.equal(R("検討時期は来年の4月").when, "4月");
+  assert.equal(R("検討時期未定、3月に再架電").when, "未定");
+  // 読めていたもの（そのまま）
+  assert.equal(R("27卒も内定者1人で終息した").hired, 1);
+  assert.deepEqual(R("北野不在戻り不明 母集団に関して困っていたっぽい").need_pains, ["母集団形成"]);
+});
 t("HTML の改行（SF の本文）も読む", () => {
   assert.equal(R("話した内容<br>6月から検討<br>以上").when, "6月");
 });
