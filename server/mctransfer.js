@@ -40,6 +40,8 @@ async function ensure() {
 //   ほかは同じ SF リード・同じ会社名の主のリストの行の持ち主
 export function balesOwners(idx, { src, src_key, company, sf_lead_id } = {}) {
   const out = new Set(); if (!idx) return out;
+  //   所有者を1つにしたあと（idx.all：server/mcowner.js）は、どのリストの行でも、その会社の所有者1人
+  if (idx.all && src === "bales") { const o = idx.all.get(String(src_key || "")); if (o) return new Set([o]); }
   if (src === "bales" && String(src_key || "").startsWith(idx.listKey + "|")) {
     const o = idx.row.get(String(src_key).slice(idx.listKey.length + 1)); if (o) return new Set([o]);
   }
@@ -50,7 +52,9 @@ export function balesOwners(idx, { src, src_key, company, sf_lead_id } = {}) {
 // 1件の持ち主の見立て。st：mine（自分）／other（ほかの人）／none（持ち主なし）
 //   c＝{ u: 自分のメール, myB: 自分の BALES での名前（そろえたもの）, idx, fmap: そろえた名前→メール, names: メール→名前 }
 export function judgeOwner(lead, c) {
-  const a = low(lead.assigned_to);
+  //   1つにしたあとは正本を先に見る（終わったリードなどに残った古い担当を出さないため）
+  const one = !!(c.idx && c.idx.all && lead.src === "bales" && c.idx.all.get(String(lead.src_key || "")));
+  const a = one ? "" : low(lead.assigned_to);
   if (a && a !== c.u) return { st: "other", email: a, name: c.names.get(a) || a };
   const s = balesOwners(c.idx, lead);
   //   本人の名前の別の書き方（「趙」と「趙彩娟」）も本人とみなす（2026-12-09 db.js ownerAliasMap。青山商事が趙さん本人にも「趙さんのリード」と出て開けなかった）

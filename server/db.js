@@ -13986,8 +13986,8 @@ export const BALES_MCU = `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN j
 const isOwnCol = (col) => /operator|owner|所有|担当/i.test(String(col || ""));
 // assign_name が「__none__」＝kinbot の中で未割り振りにしたもの（Bales の所有者が入っていても、だれの担当でもない扱い）（2026-11-23 田中さん「過去失注を未割り振りへ」）
 export const BALES_NONE = "__none__";
-//   BALES の所有者の列は balesOwnSql で読む（書き写しが済んでスイッチが入ったら、主のリストでは空＝kinbot の割り振りだけ。2026-12-22 福井さん）
-const colX = (col, ref, a = "") => (isOwnCol(col) ? `CASE WHEN ${a}assign_name = '${BALES_NONE}' THEN '' ELSE COALESCE(NULLIF(${a}assign_name,''), ${balesOwnSql(a, ref)}) END` : `${a}data->>${ref}`);
+//   取り込んだ所有者の列は balesOwnSql で読む（所有者を1つにしたあとは空＝割り振りだけ。「担当者」など所有者でない列はそのまま読む。2026-12-22 福井さん）
+const colX = (col, ref, a = "") => (isOwnCol(col) ? `CASE WHEN ${a}assign_name = '${BALES_NONE}' THEN '' ELSE COALESCE(NULLIF(${a}assign_name,''), ${/operator|owner|所有/i.test(String(col)) ? balesOwnSql(a, ref) : `${a}data->>${ref}`}) END` : `${a}data->>${ref}`);
 // 過去失注リスト（2026-11-23 田中さん）：SF と結びついた取引先に、商談名に「新規」が付いた商談が1つでもあるリード
 //   （受注処理完了まで行った MOCHICA ユーザーは、ふだんの表からもう省いているので、残るのは新規商談をして取れなかった会社）
 export const BALES_PL = `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(sf->'opps') = 'array' THEN sf->'opps' ELSE '[]'::jsonb END) po WHERE po->>'name' LIKE '%新規%')`;
@@ -14150,10 +14150,13 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   const rows = got.rows.map((r) => ({ ...r.data, ...(r.hid ? { lastLeadStageName: "アーカイブ", __balesStage: r.data?.lastLeadStageName || "" } : {}), __k: r.row_key, __l: r.list_key, __apo: r.apo_p == null ? null : Number(r.apo_p), __apoWhy: Array.isArray(r.apo_why) ? r.apo_why : null, __d: r.hd, __dupNote: r.dup_note || "", __dupN: r.dup_n || 0, __as: r.assign_name === BALES_NONE ? "（未割り振り）" : r.assign_name || "", __sf: r.sfs || null, __hot: r.hot == null ? null : { n: r.hot, ...(r.hot_d || {}) } }));
   // 所有者の列に出す「今の担当」（2026-12-22 福井さん「リスト管理の検索と MOCHICALL の検索で持ち主が違う」）：
   //   MOCHICALL の「探してかける」（server/mctransfer.js judgeOwner）と同じく、MOCHICALL の担当（assigned_to）を先に出す（__mc）。
-  //   無ければ kinbot の割り振り（__as）。BALES の所有者を出さないスイッチが入っていれば、主のリストの行には印（__nb）を付けて BALES の値を出させない。
+  //   無ければ kinbot の割り振り（__as）。
   //   読むのはこのページの行だけ（100件ほど・src_key の索引で引く）
-  if (ownNoBales()) for (const r of rows) if (r.__l === ownNoBalesKey()) r.__nb = 1;
-  if (rows.length) {
+  //   所有者を1つにしたあと（ownerOne）は、正本 mc_owner だけを出す（__ow。いなければ空）
+  if (ownerOne() && rows.length) {
+    const m = await mcOwnersOf(rows.map((r) => [r.__l, r.__k]));
+    for (const r of rows) r.__ow = m.get(`${r.__l}|${r.__k}`) || "";
+  } else if (rows.length) {
     try {
       const hs = (await pool.query(`SELECT src_key, lower(assigned_to) AS e FROM mc_call_leads WHERE src = 'bales' AND src_key = ANY($1::text[]) AND dup_of IS NULL AND COALESCE(assigned_to,'') <> ''`, [rows.map((r) => `${r.__l}|${r.__k}`)])).rows;
       if (hs.length) {
@@ -14567,20 +14570,20 @@ async function ownerAliasesOf(listKey, run_at, col, val) {
   return [...(ownerAliasMap(vals, users).get(me) || [me])];
 }
 //   重複でまとめて隠した行のうち、まとめ先の会社の担当を外したもの（2026-12-22）。隠した行には外した印が付かないので、ここで見ないと同じ会社が BALES の元の所有者のままになる
-const MC_FREED_DUP = `(COALESCE(r.assign_name,'') = '' AND r.dup_of IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_rows m
+export const MC_FREED_DUP = `(COALESCE(r.assign_name,'') = '' AND r.dup_of IS NOT NULL AND EXISTS (SELECT 1 FROM mochica_bales_rows m
       WHERE m.list_key = r.list_key AND m.row_key = r.dup_of AND (m.assign_name = '${BALES_NONE}' OR m.assign_prev IS NOT NULL)))`;
 //   補充で見る「行の持ち主」（2026-12-22 福井さん「自動補充の判定を直して」）。
 //   前は BALES の元の所有者をそのまま読んでいたので、担当を外して未割り振りに戻した会社（大沢さんなど）が、補充だけ「ほかの人の会社」のままで、同じ会社の別の行まで配られなかった。
 //   ・未割り振りに戻した行（BALES_NONE）は持ち主なし。mcBalesOwnerIndex（手で配る・「かける」）と同じ
 //   ・外したあとに配り直した行（assign_prev が残っている）は、いまの担当が持ち主。BALES の元の所有者に戻すと、配った次の作り直しでまた取り上げてしまうため
-//   ・BALES の所有者を見なくするスイッチ（mcownnb.js）が入っているときは kinbot の割り振りで見る。同じ会社を2人に配らないため（補充で自動に付いた担当は、今までどおり持ち主に数えない）
-const mcRefillOwnSql = (ref) => (ownNoBales()
-  ? `(CASE WHEN ${ref}::text IS NULL OR COALESCE(r.assign_name,'') IN ('', '${BALES_NONE}') OR EXISTS (SELECT 1 FROM mochica_bales_hold z
-      WHERE z.list_key = r.list_key AND z.row_key = r.row_key AND z.member = r.assign_name AND z.src LIKE 'auto:%') THEN NULL ELSE r.assign_name END)`
+//   ・所有者を1つにしたあと（server/mcowner.js）は、下の mcOwnedByOthers が正本で見るので、ここでは読まない
+const mcRefillOwnSql = (ref) => (ownerOne() ? balesOwnSql("r.", ref)
   : `(CASE WHEN r.assign_name = '${BALES_NONE}' OR btrim(COALESCE(${balesOwnSql("r.", ref)},'')) = '' OR ${MC_FREED_DUP} THEN NULL
       WHEN r.assign_prev IS NOT NULL AND COALESCE(r.assign_name,'') <> '' THEN r.assign_name ELSE ${balesOwnSql("r.", ref)} END)`);
 //   x の会社が val 以外の人のものか、を答える関数を返す（export は試験のため。dev/mcownidx_none_test.mjs）
 export async function mcOwnedByOthers(listKey, run_at, col, val) {
+  //   所有者を1つにしたあとは、正本（同じ会社の番号の行・同じ会社名・同じ SF リード）で見る
+  if (ownerOne()) { const idx = await mcBalesOwnerIndex(listKey, col); if (!idx) throw new Error("所有者を読めませんでした"); return (x) => mcOwnedByOther(idx, val, { src: "bales", src_key: `${x.list_key}|${x.row_key}`, company: x.cn, sf_lead_id: x.lid }); }
   await ensureMcHold();
   const BO = mcRefillOwnSql("$3");
   const rows = (await pool.query(`SELECT ${BO} AS bo, r.data->>'companyName' AS cn, r.sf->'lead'->>'id' AS lid FROM mochica_bales_rows r
@@ -14607,8 +14610,9 @@ const _ownIdx = new Map();
 export async function mcBalesOwnerIndex(listKey, col) {
   if (!pool || !listKey || !col) return null;
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
-  const ck = `${listKey}|${col}|${new Date(l.run_at).getTime()}|${ownNoBales() ? 1 : 0}`, c = _ownIdx.get(ck);
+  const ck = `${listKey}|${col}|${new Date(l.run_at).getTime()}|${ownerOne() ? 1 : 0}`, c = _ownIdx.get(ck);
   if (c && Date.now() - c.at < 10 * 60 * 1000) return c.v;
+  if (ownerOne()) { const v = await ownerOneIndex(listKey); _ownIdx.clear(); _ownIdx.set(ck, { at: Date.now(), v }); return v; }
   //   300件の補充で自動に付いた担当（mochica_bales_hold の auto:）は持ち主に数えない（BALES の所有者を先にする）。管理者が手で割り振った担当だけを生かす
   await ensureMcHold();
   //   管理者が未割り振りに戻した行（assign_name＝BALES_NONE：担当を全部外す・没収）は持ち主なしにする（2026-12-14 福井さん）。
@@ -14627,6 +14631,34 @@ export async function mcBalesOwnerIndex(listKey, col) {
   const v = { listKey, row, co, lid, alias };
   _ownIdx.clear(); _ownIdx.set(ck, v); return v;
 }
+//   正本 mc_owner（server/mcowner.js）から作る索引。形は上と同じで、all＝どのリストの行でも引ける所有者（空白を外した名前）、name＝そのままの名前
+//   co・lid（会社名・SF のリードで引く）は、行に結びつかないリードのため。今までと同じく主のリストの行から作る
+async function ownerOneIndex(listKey) {
+  const rows = (await pool.query(`SELECT r.list_key AS l, r.row_key AS k, o.name AS o, CASE WHEN r.list_key = $1 THEN r.data->>'companyName' END AS cn, CASE WHEN r.list_key = $1 THEN r.sf->'lead'->>'id' END AS lid
+      FROM mc_owner o JOIN mc_company_row m ON m.company_id = o.cid JOIN mochica_bales_rows r ON r.id = m.row_id
+    UNION ALL SELECT r.list_key, r.row_key, o.name, CASE WHEN r.list_key = $1 THEN r.data->>'companyName' END, CASE WHEN r.list_key = $1 THEN r.sf->'lead'->>'id' END
+      FROM mc_owner o JOIN mochica_bales_rows r ON r.list_key = o.lk AND r.row_key = o.rk WHERE o.cid IS NULL`, [listKey])).rows;
+  const row = new Map(), co = new Map(), lid = new Map(), all = new Map(), name = new Map();
+  const put = (m, k, o) => { if (!k) return; const s = m.get(k) || new Set(); s.add(spName(o)); m.set(k, s); };
+  for (const r of rows) {
+    all.set(`${r.l}|${r.k}`, spName(r.o)); name.set(`${r.l}|${r.k}`, r.o);
+    if (r.l !== listKey) continue;
+    row.set(r.k, spName(r.o)); put(co, normCompanyKey(r.cn || ""), r.o); if (r.lid) put(lid, String(r.lid).slice(0, 15), r.o);
+  }
+  //   本人の名前の別の書き方：正本と一緒に持っている結びつき（mc_owner_person）と、今までの別名の両方
+  const alias = ownerAliasMap(rows.map((r) => r.o), await listUsers().then((u) => u.map((x) => x && x.name)).catch(() => []));
+  for (const p of (await pool.query(`SELECT f, name FROM mc_owner_person WHERE position('@' in f) = 0`)).rows) {
+    const c = spName(p.name); if (!c || !p.f || p.f === c) continue;
+    for (const [a, b] of [[p.f, c], [c, p.f]]) { const s = alias.get(a) || new Set([a]); s.add(b); alias.set(a, s); }
+  }
+  return { listKey, row, co, lid, alias, all, name };
+}
+//   行の一覧 [リスト, 行] → いまの所有者（画面に出す用。覚えずに毎回読む）
+export async function mcOwnersOf(pairs) {
+  if (!pool || !pairs.length) return new Map();
+  return new Map((await pool.query(`SELECT x.l, x.k, o.name FROM unnest($1::text[], $2::text[]) AS x(l, k) JOIN mochica_bales_rows r ON r.list_key = x.l AND r.row_key = x.k
+      LEFT JOIN mc_company_row m ON m.row_id = r.id JOIN mc_owner o ON o.k = COALESCE('c' || m.company_id, 'r' || x.l || '|' || x.k)`, [pairs.map((x) => x[0]), pairs.map((x) => x[1])])).rows.map((r) => [`${r.l}|${r.k}`, r.name]));
+}
 //   リードの移行（2026-11-27 福井さん）で持ち主を付け替えたら、すぐ「かける」に効くように、覚えている索引を捨てる
 export function mcOwnerIndexReset() { _ownIdx.clear(); }
 //   リード1件がほかの人の会社か。me は本人の BALES での名前（空なら、持ち主のいる会社はすべてほかの人の会社）
@@ -14635,6 +14667,8 @@ export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = 
   //   本人の名前の別の書き方（「趙」と「趙彩娟」）も本人とみなす（ownerAliasMap）
   const m = spName(me), ms = (m && idx.alias && idx.alias.get(m)) || new Set(m ? [m] : []);
   const other = (s) => !!s && s.size > 0 && ![...ms].some((x) => s.has(x));
+  //   所有者を1つにしたあと（idx.all）は、どのリストの行でも、その会社の所有者で決まる
+  if (idx.all && src === "bales") { const o = idx.all.get(String(src_key || "")); if (o) return !ms.has(o); }
   if (src === "bales" && String(src_key || "").startsWith(idx.listKey + "|")) {
     const o = idx.row.get(String(src_key).slice(idx.listKey.length + 1));
     if (o) return !ms.has(o);
@@ -14654,7 +14688,7 @@ import { balesCallableSql, emptyOutCount, isRecent, setFlowPassReady, setFlowJud
 import { mustCheck, mustOn, MUST_WHY } from "./mcmust.js";   // 必須の証拠（2026-12-11。どれを見るかは mc_flow_cfg の設定。mcmust.js は db.js を読み込まないので輪にならない）
 //   判定の関数（DB を使わない関数だけの部品）。import はファイルのどこに書いても先に読まれるので、MOCHICA の場所にまとめて置く
 import { mqlOfBales, mqlWhyNow, MQL_V as MQL_VER } from "./mcmql.js";
-import { balesOwnSql, ownNoBales, ownNoBalesKey } from "./mcmodel_owner.js";   // BALES の所有者を読むかどうか（2026-12-22。mcmodel_owner.js は何も読み込まないので輪にならない）
+import { balesOwnSql, ownerOne } from "./mcmodel_owner.js";   // 会社の所有者は1つ（正本 mc_owner・server/mcowner.js。2026-12-22。mcmodel_owner.js は何も読み込まないので輪にならない）
 import { companyKeyOf } from "./mcmodel_company.js";   // 統合リードの会社名の鍵（mcmodel_company.js は何も読み込まないので輪にならない）
 import { phoneTail10 } from "./mcmodel_phone.js";
 import { fairOrd, strideTakeBal, fairKOf, fairK, canonName, rosterAllNow, personOf } from "./mcfair.js";   // MOCHICALL の手持ちの補充（mochica_bales_hold）を人の間で公平にする（2026-12-10。割合の枠＝選び方はやめた）
@@ -16008,6 +16042,7 @@ export async function mcGiveRows(items = [], { stage = "", by = "", onlyFree = f
       WHERE r.list_key = x.lk AND r.row_key = x.rk AND l.list_key = r.list_key AND r.run_at = l.run_at
         ${onlyFree ? `AND COALESCE(NULLIF(r.assign_name, '${BALES_NONE}'), '') = ''` : ""} RETURNING r.list_key, r.row_key`,
     [ok.map((x) => String(x.l)), ok.map((x) => String(x.k)), ok.map((x) => String(x.n)), ok.map((x) => String(x.e || ""))]);
+  if (ownerOne() && u.rows.length) _ownIdx.clear();   // 続けて次の人に配るとき、同じ会社の別の行をまた配らないように
   return { rows: u.rows, refused: g.ng, why: g.why };
 }
 // 今日の分（mochica_bales_today）を書くのはこの1つだけ（2026-12-15 関所）。書く前に全部の会社を mcGateRows に通し、通らない会社は入れない。
@@ -16196,6 +16231,7 @@ async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
   const la = new Map((await pool.query(`SELECT c.src_key, GREATEST(c.last_at, d.last_at) AS la FROM mc_call_leads c LEFT JOIN mc_call_leads d ON d.id = c.dup_of
       WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) AND (c.last_at IS NOT NULL OR d.last_at IS NOT NULL)`, [rows.map((c) => `${c.list_key}|${c.row_key}`)])).rows
     .map((x) => [x.src_key, new Date(x.la).getTime()]));
+  const idx = ownerOne() ? await mcBalesOwnerIndex(listKey, col) : null;
   return rows.filter((c) => {
     const at = new Date(c.gat).getTime(), mc = la.get(`${c.list_key}|${c.row_key}`);
     if (mc != null && mc >= at) return false;
@@ -16205,6 +16241,8 @@ async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
     //   管理者・配り直しで「未割り振り」に戻した会社（BALES_NONE）は、だれのものでもない。グループを入れた人へ戻さない
     //   （2026-12-15 役割の配り直し mcroledeal.js で小賀坂さんから戻した会社が、グループ経由で小賀坂さんのかけるリストに残っていた）
     if (c.an === BALES_NONE) return false;
+    //   所有者を1つにしたあとは正本だけで決める（だれのものでもなければ、入れた人の分にする）
+    if (idx) { const o = idx.all.get(`${c.list_key}|${c.row_key}`); return !o || !mcOwnedByOther(idx, val, { src: "bales", src_key: `${c.list_key}|${c.row_key}` }); }
     const an = c.an ? c.an : "";
     if (an) return ownSame(an, val);
     if (c.hof) return ownSame(c.hof, val);

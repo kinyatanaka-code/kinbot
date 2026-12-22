@@ -44,6 +44,9 @@ const ALLOW_GIVE = {
   "/api/mccall/flow/assign/undo": "割り振りを取り消して前の担当へ戻す",
   roleDealRun: "役割の配り直しで未割り振りへ外す（渡すのは mcBalesHandoff）",
   roleDealUndo: "役割の配り直しを戻す",
+  installFns: "所有者を1つにするトリガー：もう決まった担当を、同じ会社のほかの行の写しにそろえるだけ（渡すのは mcGiveRows）",
+  ownerWrite: "所有者を1つにする切り替え・夜の点検：いまの持ちを1人にそろえるだけ（新しく配らない）",
+  ownerUndo: "所有者の統合を戻す",
 };
 const SRC = fs.readdirSync(path.join(ROOT, "server")).filter((f) => f.endsWith(".js")).map((f) => ({ f, s: fs.readFileSync(path.join(ROOT, "server", f), "utf8") }));
 //   書いている所を含む関数・API の道（いちばん近い前の宣言）

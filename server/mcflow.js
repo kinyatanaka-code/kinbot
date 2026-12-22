@@ -548,6 +548,7 @@ export function planOf(rows, people, { how = "fill", ownerOk = () => true, noCap
 //   同じ SF リード・同じ会社名の主のリストの所有者（「かける」でほかの人の会社を見分けるのと同じ決まり）。1人に決まらなければ "?"（だれかのもの）
 export function ownerOf(r, idx) {
   //   優先の順（割り振り → 追加した印 → BALES の所有者）は mcmodel_owner.js resolveOwner の1か所
+  if (idx.name) { const o = idx.name.get(`${r.l}|${r.k}`); if (o) return o; }   // 所有者を1つにしたあとは正本（server/mcowner.js）
   const own = resolveOwner({ assign: r.assign_name, handoff: r.hof, bales: r.l === idx.listKey ? idx.row.get(r.k) : "" });
   if (own) return own;
   const s = (r.lid && idx.lid.get(String(r.lid).slice(0, 15))) || idx.co.get(normCompanyKey(r.cn || r.cn2 || ""));

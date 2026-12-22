@@ -143,7 +143,8 @@ export function registerMcFind(app, d) {
     return { src: "bales", src_key: `${x.list_key}|${x.row_key}`, company: f.company, person: f.person, phone, sf_lead_id: x.lid || null, assigned_to: email || null,
       info: { phones: phones.map((number) => ({ number })) }, ownName: owned && !email ? x.assign_name : "" };
   }
-  const ownerOf = (r, V) => (r.ownName ? { st: "other", email: "", name: r.ownName } : judgeOwner(r, V.c));
+  //   会社の所有者を1つにしたあと（idx.all：server/mcowner.js）は、いつも正本で見る
+  const ownerOf = (r, V) => (r.ownName && !(V.c.idx && V.c.idx.all) ? { st: "other", email: "", name: r.ownName } : judgeOwner(r, V.c));
   const SHEET = { company: "", reason: "企業リストのシートでアプローチ禁止になっています", source: "企業リストのシート", by: "会社名" };
   const bansOfRow = (x, r) => [...leadBansAll(r).map(banShow), ...(x.ng === true ? [{ ...SHEET, company: r.company }] : [])];
   // まとめた行のうち、どれを開くか：担当の付いた行 → 電話のある行 → はじめの行

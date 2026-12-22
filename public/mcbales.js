@@ -1243,8 +1243,8 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       const d1 = d0.__dupNote && cm && !cm.includes(".") ? { ...d0, [cm]: d0.__dupNote } : d0;
       // 所有者の列は「今の担当」だけを出す（2026-12-22 福井さん「BALES 所有者の表記を一切しない。表示されるのは常に今の所有者情報のみ」）：
       //   MOCHICALL の担当（__mc。架電画面の「探してかける」と同じ順）→ kinbot の割り振り（__as）。
-      //   BALES の所有者を見なくしたあと（__nb：server/mcownnb.js）は、どちらも無ければ空にして BALES の値を出さない
-      const nowOwn = d1.__mc || d1.__as || (d1.__nb ? "" : null);
+      //   所有者を1つにしたあと（server/mcowner.js）は、正本の所有者（__ow。いなければ空）だけを出す
+      const nowOwn = d1.__ow != null ? d1.__ow : d1.__mc || d1.__as || null;
       const d = nowOwn != null && oc ? { ...d1, [oc]: nowOwn } : d1;
       if (!raw || crOf(raw) !== "-" || !cm || cm.includes(".")) return d; return { ...d, [cm]: `【${raw}】${d[cm] ? ` ${d[cm]}` : ""}` }; };
     // 最終架電結果・所有者・SF の絞り込みは、表の列の見出しのボタンから選ぶ（上の行が選択欄だらけで見づらかったため）
@@ -1573,8 +1573,8 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const grpT = group.length > 1 ? tbl(["事業", "取引先名", "状態", "担当"], group.map((g) => [esc(g.biz), `<a href="${SFL}/Account/${esc(g.id)}/view" target="_blank" rel="noopener">${esc(g.name)}</a>`, esc(g.status), esc(g.owner)])) : "";
     // ===== 当社側の担当 =====
     //   BALES の所有者（operatorName）は出さず、表の所有者の列と同じ「今の担当」を出す（2026-12-22 福井さん）
-    const nowOwn = (row && (row.__mc || (row.__as !== "（未割り振り）" && row.__as))) || "";
-    const ours = kv([["今の担当", nowOwn || (row && (row.__as || row.__nb) ? "担当なし" : "")], ["次の予定の担当", nx && nx.owner && nx.owner.name !== nowOwn ? nx.owner.name : ""], ["SF リードの所有者", L && L.owner], ["取引先の所有者", A && A.owner],
+    const nowOwn = (row && row.__ow != null ? row.__ow : row && (row.__mc || (row.__as !== "（未割り振り）" && row.__as))) || "";
+    const ours = kv([["所有者", nowOwn || (row && (row.__as || row.__ow != null) ? "いません" : "")], ["次の予定の担当", nx && nx.owner && nx.owner.name !== nowOwn ? nx.owner.name : ""], ["SF リードの所有者", L && L.owner], ["取引先の所有者", A && A.owner],
       ["商談の担当", [...new Set(opps.map((o) => o.owner).filter(Boolean))].join("、")], ["アポを取った人", [...new Set(opps.map((o) => o.apo).filter(Boolean))].join("、")], ["前の失注商談の所有者", H["失注商談所有者"]],
       ["MOCHICALL で掛けた人", [...new Set(calls.map((x) => x.caller).filter(Boolean))].join("、")]]);
     // ===== 架電の履歴（MOCHICALL）と MiiTel の商談 =====

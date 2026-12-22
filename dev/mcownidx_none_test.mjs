@@ -83,7 +83,6 @@ await t("4 外したのを戻すと、また元の所有者の会社", async () 
 });
 // ---- 毎朝の補充の判定（mcOwnedByOthers）（2026-12-22 福井さん「自動補充の判定を直して」）----
 //   前は補充だけ BALES の元の所有者をそのまま読んでいて、未割り振りに戻した会社も「ほかの人の会社」のままだった
-const { setOwnNoBales } = await import("../server/mcmodel_owner.js");
 const RAT = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [LK])).rows[0].run_at;
 //   補充の候補1社を、その人から見てほかの人の会社とみなすか（bo は空＝同じ会社名のほかの行で見る。別のリストの同じ会社と同じ形）
 const blocked = async (me, cn) => (await D.mcOwnedByOthers(LK, RAT, COL, me))({ list_key: "sf:ほか", cn });
@@ -114,14 +113,7 @@ await t("7 配り直した会社は、いまの担当の会社（本人からは
   assert.equal(await blocked("足立", "外していない株式会社"), true, "外していない会社の決まりが変わった");
   assert.equal(await other("足立", "a2", "外していない株式会社"), true);
 });
-await t("8 BALES の所有者を見ないスイッチを入れても、人が割り振った会社はほかの人に配らない", async () => {
-  setOwnNoBales(true, LK);
-  try {
-    assert.equal(await blocked("足立", "手渡し株式会社"), true, "森さんに割り振った会社が配られてしまう");
-    assert.equal(await blocked("森康晴", "手渡し株式会社"), false);
-    assert.equal(await blocked("足立", "大沢工業株式会社"), false);
-  } finally { setOwnNoBales(false); }
-});
+// 8（BALES の所有者を見なくしても、人が割り振った会社はほかの人に配らない）は、所有者を1つにする仕組みに置きかわったので dev/mcowner_test.mjs の D で確かめる
 await t(`9 重さ：主のリスト${SCALE.leads}行で索引を作り直す・補充の判定を作る`, async () => {
   const N = SCALE.leads, ks = [], ds = [], as = [];
   for (let i = 0; i < N; i++) { ks.push(`p${i}`); ds.push(JSON.stringify({ companyName: `会社${i}`, [COL]: ["福井", "本炭更紗", "大沢 瑛太", "岩浪 大己"][i % 4] })); as.push(i % 3 === 0 ? D.BALES_NONE : null); }
