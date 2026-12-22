@@ -3,6 +3,7 @@
 // GEMINI_API_KEY_BACKUP（予備のキー）に差し替えてもう一度送る。切り替えたら30分は予備のキーを使い続ける。
 // どの機能も URL の ?key= で Gemini を呼んでいるので、fetch の手前でまとめて差し替える（各機能のコードは触らない）。
 import { AsyncLocalStorage } from "node:async_hooks";
+import { docCapPlan, docCapAdd } from "./doccap.js";
 const HOST = "generativelanguage.googleapis.com";
 const HOLD_MS = 30 * 60 * 1000;
 let useBackupUntil = 0;
@@ -166,7 +167,12 @@ function addUsage(meta, um, modelVersion, err) {
   const model = String(modelVersion || meta.model || "").replace(/^models\//, "") || "（不明）";
   const key = `${jstDay()}|${meta.feature}|${meta.via}|${model}`;
   const a = _usage.get(key) || { day: jstDay(), feature: meta.feature, via: meta.via, model, calls: 0, inText: 0, inAudio: 0, inOther: 0, out: 0, thoughts: 0, search: 0, errors: 0 };
-  a.calls++; if (meta.search) a.search++; if (err) a.errors++;
+  //   検索の数は「検索した回数」（Gemini 3 は1回の頼みで何回も検索し、その回数で請求される）。止めた・失敗した分は数えない（2026-12-22）
+  a.calls++; const nq = meta.search && !err ? Math.max(1, Number(meta.queries) || 0) : 0; a.search += nq; if (err) a.errors++;
+  if (um && !String(meta.feature).startsWith("SHOBO:") && !/^(anthropic|groq)/.test(model)) {
+    const au = (Array.isArray(um.promptTokensDetails) ? um.promptTokensDetails : []).filter((d) => String(d.modality || "").toUpperCase() === "AUDIO").reduce((n, d) => n + (Number(d.tokenCount) || 0), 0);
+    docCapAdd(model, { inText: Math.max(0, (Number(um.promptTokenCount) || 0) - au), inAudio: au, out: (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0), queries: nq });
+  }
   if (um) {
     const det = Array.isArray(um.promptTokensDetails) ? um.promptTokensDetails : null;
     if (det && det.length) { for (const d of det) { const n = Number(d.tokenCount) || 0; const mo = String(d.modality || "").toUpperCase(); if (mo === "AUDIO") a.inAudio += n; else if (mo === "TEXT") a.inText += n; else a.inOther += n; } }
@@ -185,7 +191,7 @@ function trackResponse(meta, res) {
     if (/alt=sse/.test(meta.url)) {
       c.text().then((t) => { let um = null, mv = ""; for (const line of t.split("\n")) { const m = line.match(/^data:\s*(\{.*\})\s*$/); if (!m) continue; try { const j = JSON.parse(m[1]); if (j.usageMetadata) um = j.usageMetadata; if (j.modelVersion) mv = j.modelVersion; } catch {} } addUsage(meta, um, mv); }).catch(() => addUsage(meta, null, ""));
     } else {
-      c.json().then((j) => addUsage(meta, j && j.usageMetadata, j && j.modelVersion)).catch(() => addUsage(meta, null, ""));
+      c.json().then((j) => { if (meta.search) meta.queries = ((((j && j.candidates) || [])[0] || {}).groundingMetadata || {}).webSearchQueries?.length || 0; addUsage(meta, j && j.usageMetadata, j && j.modelVersion); }).catch(() => addUsage(meta, null, ""));
     }
   } catch {}
 }
@@ -348,13 +354,20 @@ globalThis.fetch = async function (input, init) {
   if (!/:(generateContent|streamGenerateContent|embedContent|batchEmbedContents)\b/.test(url)) return routed(input, init);
   const body = init && init.body;
   const meta = { ...featureFromStack(), url, model: (url.match(/\/models\/([^:\/?]+):/) || [])[1] || "", search: typeof body === "string" && /google_?[sS]earch/.test(body) };
+  //   月の上限（server/doccap.js）：止めるときは送らずに理由を返す。節約のときは安いモデルで送る
+  const plan = docCapPlan(meta); if (plan.blocked) return plan.blocked;
   if (meta.search) {
     searchCapRoll();
-    if (searchCap.count >= searchCapCfg().max) { searchCap.blocked++; if (searchCap.blocked === 1) console.warn(`[Gemini] 今日の検索の上限に達しました（${searchCap.count}回）。明日まで検索つきは送りません`); addUsage(meta, null, "", true); return searchCapStopped(); }
+    if (searchCap.count >= searchCapCfg().max) { searchCap.blocked++; if (searchCap.blocked === 1) console.warn(`[Gemini] 今日の検索の上限に達しました（${searchCap.count}回）。明日まで検索つきは送りません`); return searchCapStopped(); }
     searchCap.count++;
   }
   let res;
-  try { res = await routed(input, init); } catch (e) { addUsage(meta, null, "", true); throw e; }
+  try {
+    if (plan.model && typeof input === "string" && /:(generateContent|streamGenerateContent)\b/.test(url)) {
+      const w = withModel(url, body, plan.model); res = await routed(w.url, { ...(init || {}), body: w.body });
+      if (res.status === 400 || res.status === 404) { console.warn(`[Gemini] ${meta.feature}：${plan.model} では送れない（${res.status}）ので、元のモデルで送り直します`); res = await routed(input, init); }
+    } else res = await routed(input, init);
+  } catch (e) { addUsage(meta, null, "", true); throw e; }
   trackResponse(meta, res);
   return res;
 };
@@ -397,6 +410,7 @@ export function geminiErrorText(status, text) {
   //   （2026-11-23：キー未設定の 503 まで「混み合って」と出てしまい、画面からは原因の見分けがつかなかった）
   const shobo = t.match(/SHOBO[^"\\]*(?:未設定です|止めています)[^"\\]*/);
   if (shobo) return shobo[0];
+  const cap = t.match(/kinbot の AI は、[^"\\]*/); if (cap) return cap[0];
   if (status === 503 || /UNAVAILABLE|high demand|overloaded/i.test(t)) return "AI（Gemini）が混み合っていて、いま処理できませんでした（別のモデルでも試しました）。少し時間をおいてもう一度お試しください。自動の見回りでもやり直します。";
   if (status === 403 && /dunning|BILLING|billing/i.test(t)) {
     const b = String(process.env.GEMINI_API_KEY_BACKUP || "").trim();
