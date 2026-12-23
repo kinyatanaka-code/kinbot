@@ -4629,9 +4629,9 @@ export async function repairPhoneAsCompany() {
   } catch (e) { console.error("[db] repairPhoneAsCompany", e.message); return 0; }
 }
 // 直前の addCallTargets で、ほかのリストから移した数（takeOver のとき）
-export const lastAddStats = { moved: 0, banned: 0, bannedNames: [] };
+export const lastAddStats = { moved: 0, banned: 0, bannedNames: [], skippedIds: [] };   // skippedIds＝ほかのリストにあったので入れなかったリード（あとで引っ張れるように）
 export async function addCallTargets(listId, items = [], { dedupe = false, takeOver = false } = {}) {
-  lastAddStats.moved = 0; lastAddStats.banned = 0; lastAddStats.bannedNames = [];
+  lastAddStats.moved = 0; lastAddStats.banned = 0; lastAddStats.bannedNames = []; lastAddStats.skippedIds = [];
   if (!pool || !listId || !items.length) return 0;
   // アプローチ禁止の名簿が読めないときは、1件も入れない（読めないまま入れると禁止の会社が混ざるため）
   try { await loadApproachBans(); } catch (e) { console.error("[db] addCallTargets 禁止名簿が読めないため取り込みを止めました", e.message); return 0; }
@@ -4678,6 +4678,7 @@ export async function addCallTargets(listId, items = [], { dedupe = false, takeO
           // 既にある＝重複なので入れない。ただし、既存側で空のメール・担当者があれば補う
           // （同じCSVを入れ直したときに、メールだけ後から入る）。
           if (hit.id) {
+            if (Number(hit.list_id) !== Number(listId)) lastAddStats.skippedIds.push(hit.id);
             const 埋メール = !String(hit.email || "").trim() && String(x.email || "").trim() ? String(x.email).trim() : null;
             const 埋担当 = !String(hit.person || "").trim() && String(x.person || "").trim() ? String(x.person).trim() : null;
             if (埋メール || 埋担当) {
@@ -4743,9 +4744,45 @@ export async function plannedLeads(listIds) {
   return rows;
 }
 // 追加予定に入れたあとの片づけ：ほかのリストから移したリードの担当を外す（前の担当の「全てのリード」に出たままにしない）。CSV に従業員数の列があれば、空のところを埋める
-export async function plannedAfterAdd(listId) {
+let _skipReady = null;
+function ensureSkips() { if (!_skipReady) _skipReady = pool.query(`CREATE TABLE IF NOT EXISTS kc_import_skips (list_id INT NOT NULL REFERENCES call_lists(id) ON DELETE CASCADE, target_id INT NOT NULL REFERENCES call_targets(id) ON DELETE CASCADE, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_id, target_id))`).catch((e) => { _skipReady = null; throw e; }); return _skipReady; }
+// 取り込みのときに、ほかのリストにあって入らなかったリード（いまも外にあるものだけ）
+export async function importSkips(listIds) {
+  if (!pool || !listIds.length) return []; await ensureSkips();
+  return (await pool.query(`SELECT s.list_id, s.target_id FROM kc_import_skips s JOIN call_targets t ON t.id = s.target_id JOIN call_lists l ON l.id = t.list_id WHERE s.list_id = ANY($1::int[]) AND t.list_id <> s.list_id AND NOT COALESCE(l.closed,false)`, [listIds])).rows;
+}
+// 会社名・電話・メールの並び（rows）か、リードの番号（ids）から、ほかのリストにあるリードを探す（2026-12-23 田中さん「後から他のリストにあったものをメルマガリストに引っ張って来れるように」）
+//   突き合わせは取り込みの重複と同じカギ（リードID・電話・会社名）に、メールアドレスを足したもの
+export async function findTargetsElsewhere(listId, { rows = [], ids = [] } = {}) {
+  if (!pool) return { hits: [], notFound: [], inList: 0 };
+  const { rows: all } = await pool.query(`SELECT t.id, t.list_id, t.lead_id, t.phone, t.company, t.email FROM call_targets t JOIN call_lists l ON l.id = t.list_id WHERE NOT COALESCE(l.closed,false)`);
+  const keysOf = (lead, phone, company, email) => { const k = callDedupeKeys(lead, phone, company); const e = String(email || "").trim().toLowerCase(); if (/^[^\s@]+@[^\s@]+$/.test(e)) k.push("mail:" + e); return k; };
+  const HOW = { lead: "リードID", tel: "電話番号", co: "会社名", mail: "メールアドレス" };
+  const found = new Map(), notFound = []; let inList = 0;
+  if (ids.length) { const want = new Set(ids.map(Number)); for (const t of all) if (want.has(t.id) && t.list_id !== Number(listId)) found.set(t.id, { how: "取り込みで入らなかった", row: "t" + t.id }); }
+  if (rows.length) {
+    const map = new Map(); for (const t of all) for (const k of keysOf(t.lead_id, t.phone, t.company, t.email)) { if (!map.has(k)) map.set(k, []); map.get(k).push(t); }
+    rows.forEach((r, i) => {
+      const hs = new Map(); for (const k of keysOf(r.leadId, r.phone, r.company, r.email)) for (const t of map.get(k) || []) if (!hs.has(t.id)) hs.set(t.id, { t, how: HOW[k.split(":")[0]] });
+      if (!hs.size) { notFound.push(String(r.company || r.email || r.phone || "")); return; }
+      if ([...hs.values()].some((h) => h.t.list_id === Number(listId))) { inList++; return; }   // もうこのリストに入っている会社は、二重に入れない
+      for (const [id, h] of hs) if (!found.has(id)) found.set(id, { how: h.how, row: i });
+    });
+  }
+  if (!found.size) return { hits: [], notFound, inList };
+  const { rows: ds } = await pool.query(`SELECT t.id, t.lead_id, t.phone, t.company, t.person, t.stage, t.status, t.employees, t.list_id, l.name AS list_name, l.list_kind, l.owner AS list_owner, COALESCE(l.planned,false) AS planned, false AS unassigned, (SELECT max(c.at) FROM call_logs c WHERE c.target_id = t.id) AS last_at FROM call_targets t JOIN call_lists l ON l.id = t.list_id WHERE t.id = ANY($1::int[])`, [[...found.keys()]]);
+  return { hits: ds.map((d) => ({ ...d, ...found.get(d.id) })), notFound, inList };
+}
+// ほかのリストから、このリストへ移す。もう一度かけられるように「済み」を外す（取り込みのときの「移す」と同じ）
+export async function pullTargets(listId, ids) {
+  const r = await moveCallTargets(ids, listId, { keepStage: true }); if (r.error) throw new Error(r.error);
+  await pool.query(`UPDATE call_targets SET done = false WHERE list_id = $1 AND id = ANY($2::int[])`, [listId, ids]);
+  return r.moved || 0;
+}
+export async function plannedAfterAdd(listId, skipped = []) {
   if (!pool || !listId) return;
   const { rows: l } = await pool.query(`SELECT 1 FROM call_lists WHERE id = $1 AND planned`, [listId]); if (!l[0]) return;
+  if (skipped.length) { await ensureSkips(); await pool.query(`INSERT INTO kc_import_skips (list_id, target_id) SELECT $1, x FROM unnest($2::int[]) x ON CONFLICT DO NOTHING`, [listId, [...new Set(skipped)]]); }
   await pool.query(`UPDATE call_targets SET assigned_to = NULL WHERE list_id = $1 AND assigned_to IS NOT NULL`, [listId]);
   const { rows } = await pool.query(`SELECT id, extra FROM call_targets WHERE list_id = $1 AND COALESCE(btrim(employees),'') = '' AND extra::text LIKE '%従業員%'`, [listId]);
   for (const r of rows) {

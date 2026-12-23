@@ -7604,3 +7604,16 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
 .kc-pln-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
 .kc-pln-foot #plnGo { margin-left: auto; }
 .kc-pln-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #e6ece9; }
+/* 追加予定へ引っ張る（2026-12-23） */
+.kc-pln-rec { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; cursor: pointer; }
+.kc-pp-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.kc-pp-list { display: grid; gap: 6px; }
+.kc-pp-row { display: flex; align-items: center; gap: 10px; border: 1px solid #e6ece9; border-radius: 10px; padding: 8px 10px; background: #fff; cursor: pointer; }
+.kc-pp-row.off { opacity: .5; cursor: default; }
+.kc-pp-m { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.kc-pp-s { text-align: right; max-width: 45%; }
+.kc-pp-s .note { display: block; }
+.kc-pp-tag { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 1px 8px; background: #eaf7f1; color: #0d5b47; }
+.kc-pp-tag.wn { background: #fff4e8; color: #8a4b00; }
+.nm-back { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 640px) { .nm-detail-head { flex-wrap: wrap; } .nm-detail-title .nm-detail-n { display: block; margin-left: 0; } .kc-pln-tools .btn { padding: 8px 14px; font-size: 13px; } .kc-pln-tools { gap: 6px; } }

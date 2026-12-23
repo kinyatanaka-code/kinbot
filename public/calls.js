@@ -8144,9 +8144,10 @@ function nmPlanSection() {
     + (_nmPlan.can && $("mkShared") ? `<button type="button" class="nm-card kc-pln-add" data-planadd="1"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round"/></svg><div class="nm-card-name">リストを追加</div></button>` : "")
     + `</div></div>`;
 }
+const plnMax = (x) => Number(x.kakeru || 0) + (_plnSt.rec ? Number(x.recycle || 0) : 0);   // 振り分けられる件数（リサイクルも一緒に、を選んだときは足す）
 function nmPlanEven() {
   const x = nmPlanOf(_plnSt.id); if (!x) return; const em = [..._plnSt.on], k = em.length; _plnSt.n = {};
-  em.forEach((e, i) => { _plnSt.n[e] = Math.floor(x.kakeru / k) + (i < x.kakeru % k ? 1 : 0); });
+  em.forEach((e, i) => { _plnSt.n[e] = Math.floor(plnMax(x) / k) + (i < plnMax(x) % k ? 1 : 0); });
 }
 function nmRenderPlanned(body) {
   const x = nmPlanOf(_nmSel.key);
@@ -8161,10 +8162,11 @@ function nmRenderPlanned(body) {
   const why = Object.entries(x.why || {}).sort((a, b) => b[1] - a[1]);
   const tile = (l, n, sub) => `<div class="kc-pln-tile"><div class="kc-pln-tl">${esc(l)}</div><div class="kc-pln-tn">${num(n)}</div>${sub ? `<div class="kc-pln-ts">${esc(sub)}</div>` : ""}</div>`;
   body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="plnBack">← 戻る</button><div class="nm-detail-title">${esc(x.name)}<span class="nm-detail-n">追加予定・全部で ${num(x.total)}件・${esc(x.kind)}</span></div></div>
-    <div class="kc-pln-tools"><button type="button" class="btn ghost" id="plnOpen">中身を見る</button>${_nmPlan.can ? `${x.noEmp ? `<button type="button" class="btn ghost" id="plnEmp">空の従業員数を調べる（${num(x.noEmp)}件）</button>` : ""}<button type="button" class="btn ghost" id="plnName">名前を変える</button><button type="button" class="btn ghost" id="plnCancel">取り消す</button>` : ""}<span class="rev-status" id="plnToolSt"></span></div>
+    <div class="kc-pln-tools"><button type="button" class="btn ghost" id="plnOpen">中身を見る</button>${_nmPlan.can ? `<button type="button" class="btn" id="plnPull">ほかのリストから引っ張る${x.skipped ? `（${num(x.skipped)}件あり）` : ""}</button>${x.noEmp ? `<button type="button" class="btn ghost" id="plnEmp">空の従業員数を調べる（${num(x.noEmp)}件）</button>` : ""}<button type="button" class="btn ghost" id="plnName">名前を変える</button><button type="button" class="btn ghost" id="plnCancel">取り消す</button>` : ""}<span class="rev-status" id="plnToolSt"></span></div>
     <div class="kc-pln-tiles">${tile("かける", x.kakeru, "振り分けられる件数")}${tile("リサイクル", x.recycle)}${tile("対象外", x.taishogai, why.map(([k, n]) => `${k} ${num(n)}`).join("・"))}${tile("アーカイブ", x.archive)}${x.qualified ? tile("Qualified", x.qualified) : ""}</div>
     ${!x.kakeru ? `<div class="note" style="margin:10px 0">いま振り分けられる「かける」リードがありません。${x.noEmp ? "従業員数が空のリードは対象外に入るため、「空の従業員数を調べる」を押すと、かけられるようになることがあります。" : ""}</div>` : ""}
     ${_nmPlan.can ? `<div class="kc-pln-box"><div class="kc-pln-h">だれに何件振り分けるか</div>
+      ${x.recycle ? `<label class="kc-pln-rec"><input type="checkbox" id="plnRec"${_plnSt.rec ? " checked" : ""}> リサイクルの ${num(x.recycle)}件も一緒に振り分ける</label>` : ""}
       <div class="kc-pln-rows">${ins.map((m) => row(m, true)).join("")}${shownOthers.map((m) => row(m, false)).join("")}</div>
       ${others.length ? `<button type="button" class="reg-open" id="plnMore">${_plnSt.more ? "選んでいない人を隠す" : `ほかのメンバーも出す（${others.length}人）`}</button>` : ""}
       <div class="kc-pln-foot"><button type="button" class="btn ghost" id="plnEven">均等にする</button><span id="plnSum"></span><button type="button" class="btn" id="plnGo">この振り分けで追加する</button></div>
@@ -8173,7 +8175,7 @@ function nmRenderPlanned(body) {
       <div class="kc-pln-alt"><span class="note">だれに配るか決めずに、毎日の自動の割り振りに任せることもできます。</span><button type="button" class="btn ghost" id="plnRel">未割り当てに入れる</button></div></div>` : ""}`;
   const say = (id, t, err) => { const e = $(id); if (e) { e.textContent = t; e.style.color = err ? "#b0452f" : ""; } };
   const sum = () => [..._plnSt.on].reduce((a, e) => a + Number(_plnSt.n[e] || 0), 0);
-  const total = () => { const s = sum(), left = x.kakeru - s, e = $("plnSum"); if (!e) return; e.innerHTML = left < 0 ? `<b style="color:#b0452f">${num(-left)}件多いです</b>（かけられるのは ${num(x.kakeru)}件）` : `合計 <b>${num(s)}</b>件${left ? ` ／ 追加予定に残る ${num(left)}件` : ""}`; $("plnGo").disabled = _plnSt.busy || !s || left < 0; };
+  const total = () => { const s = sum(), left = plnMax(x) - s, e = $("plnSum"); if (!e) return; e.innerHTML = left < 0 ? `<b style="color:#b0452f">${num(-left)}件多いです</b>（振り分けられるのは ${num(plnMax(x))}件）` : `合計 <b>${num(s)}</b>件${left ? ` ／ 追加予定に残る ${num(left)}件` : ""}`; $("plnGo").disabled = _plnSt.busy || !s || left < 0; };
   const post = async (path, method, b) => { const r = await fetch(`/api/calls/planned/${x.id}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(b || {}) }); const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "うまくいきませんでした。もう一度お試しください"); return d; };
   const reload = async () => { await nmFetch(); nmRenderRoot(); };
   $("plnBack").addEventListener("click", () => { _nmSel = null; nmRenderCards(); });
@@ -8184,13 +8186,15 @@ function nmRenderPlanned(body) {
   body.querySelectorAll("[data-plnn]").forEach((c) => c.addEventListener("input", () => { _plnSt.auto = false; _plnSt.n[c.dataset.plnn] = Math.max(0, Math.floor(Number(c.value) || 0)); total(); }));
   if ($("plnMore")) $("plnMore").addEventListener("click", () => { _plnSt.more = !_plnSt.more; nmRenderPlanned(body); });
   $("plnEven").addEventListener("click", () => { _plnSt.auto = true; nmRenderPlanned(body); });
+  if ($("plnRec")) $("plnRec").addEventListener("change", () => { _plnSt.rec = $("plnRec").checked; nmRenderPlanned(body); });
+  $("plnPull").addEventListener("click", () => openPlanPull(x, reload));
   $("plnGo").addEventListener("click", async () => {
     const mem = [..._plnSt.on].map((e) => ({ email: e, n: Number(_plnSt.n[e] || 0) })).filter((m) => m.n > 0); if (!mem.length) return;
     const nm = (e) => ((ins.find((m) => m.email === e) || others.find((m) => m.email === e) || {}).name || e);
     if (!confirm(`「${x.name}」を振り分けます。\n\n${mem.map((m) => `・${nm(m.email)}　${m.n}件`).join("\n")}\n\n押すと、それぞれの「かける」に入ります。よろしいですか？`)) return;
     _plnSt.busy = true; total(); say("plnSt", "振り分けています…");
     try {
-      const d = await post("/assign", "POST", { members: mem });
+      const d = await post("/assign", "POST", { members: mem, withRecycle: !!_plnSt.rec });
       _plnSt.busy = false; _plnSt.auto = true; _plnSt.msg = `${num(d.moved)}件を振り分けました（${d.per.map((p) => `${p.name} ${p.n}`).join("・")}）`;
       const done = !d.rest, m = _plnSt.msg + (d.others ? `。残りの ${num(d.others)}件（リサイクル・対象外など）は未割り当てのリストに入れました` : "");
       if (done) { _nmSel = null; _plnSt.id = null; } await reload(); if (done) nmPlanToast(m);
@@ -8209,18 +8213,74 @@ function nmRenderPlanned(body) {
     try { await post("", "PUT", { name: v.trim() }); await reload(); } catch (e) { say("plnToolSt", e.message, true); }
   });
   if ($("plnEmp")) $("plnEmp").addEventListener("click", async () => {
-    const b = $("plnEmp"); b.disabled = true; let done = 0, hit = 0;
+    const b = $("plnEmp"); b.disabled = true; let done = 0, hit = 0; const got = new Set();
     try {
       const d = await (await fetch(`/api/calls/planned/${x.id}/no-emp`)).json(); const all = d.items || [];
       for (let i = 0; i < all.length; i += 30) {   // Salesforce・gBizINFO・公式サイトだけで調べる（お金のかかる検索は使わない）
         const r = await fetch("/api/calls/enrich-employees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: all.slice(i, i + 30), max: 30, mode: "cheap" }) });
         const e = await r.json().catch(() => ({})); if (!r.ok) throw new Error(e.error || "途中で止まりました。もう一度押すと続きから調べます");
-        done += all.slice(i, i + 30).length; hit += (e.results || []).filter((y) => y.employees != null).length;
+        done += all.slice(i, i + 30).length; for (const y of e.results || []) if (y.employees != null) { hit++; got.add(y.id); }
         say("plnToolSt", `調べています… ${done}/${all.length}（見つかった ${hit}件）`);
+      }
+      //   無料の情報（Salesforce・gBizINFO）には、従業員数が入っていない会社が多い。残りは、聞いてからネット検索（Brave）で調べる（2026-12-23）
+      const rest = all.filter((y) => !got.has(y.id));
+      if (rest.length && confirm(`無料の情報では ${all.length}件のうち ${hit}件が分かりました。\n\n残りの ${rest.length}件を、ネット検索（Brave）で調べますか？\n検索の料金が ${rest.length}回分かかります。${Math.max(1, Math.ceil(rest.length * 1.5 / 60))}分ほどかかるので、終わるまでこの画面を開いたままにしてください。`)) {
+        let k = 0;
+        for (let i = 0; i < rest.length; i += 8) {
+          const r = await fetch("/api/calls/enrich-employees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: rest.slice(i, i + 8), max: 8, mode: "brave" }) });
+          const e = await r.json().catch(() => ({})); if (!r.ok) throw new Error(e.error || "途中で止まりました。もう一度押すと続きから調べます");
+          k += rest.slice(i, i + 8).length; hit += (e.results || []).filter((y) => y.employees != null).length;
+          say("plnToolSt", `ネットで調べています… ${k}/${rest.length}（全部で ${hit}件が分かりました）`);
+          if (e.braveStatus === 402) throw new Error(`Brave の契約の枠が切れているため、ここで止めました（${hit}件が分かりました）`);
+        }
       }
       if (_nmSel && _nmSel.type === "planned" && String(_nmSel.key) === String(x.id)) { await reload(); say("plnToolSt", `${all.length}件のうち ${hit}件の従業員数が分かりました`); }
     } catch (e) { b.disabled = false; say("plnToolSt", e.message, true); }
   });
+}
+// 追加予定のリストへ、ほかのリストにあるリードを引っ張る（2026-12-23 田中さん「後から他のリストにあったものをメルマガリストに引っ張って来れるように」）
+function plnPullRows(text) {
+  const src = String(text || "").trim(); if (!src) return [];
+  const fix = (r) => { const o = { company: r.company || "", phone: r.phone || "", email: r.email || "", leadId: r.leadId || "" }; const c = o.company.trim(); if (/@/.test(c)) { o.email = o.email || c; o.company = ""; } else if (/^[\d\s()+-]{9,}$/.test(c)) { o.phone = o.phone || c; o.company = ""; } return o; };
+  //   表（カンマ・タブ区切り）は取り込みと同じ読み方、1行に1つだけの並びはそのまま（「株式会社〇〇」を見出しと間違えないように）
+  if (/[,\t]/.test(src.split("\n")[0])) return csvParse(src).map(fix);
+  return src.split(/\r?\n/).map((v) => v.replace(/^"|"$/g, "").trim()).filter((v) => v && !/^(会社名|企業名|会社|取引先名?|メール(アドレス)?|電話(番号)?)$/.test(v)).map((v) => fix({ company: v }));
+}
+function openPlanPull(x, reload) {
+  document.querySelector(".kc-modal-back")?.remove();
+  const back = document.createElement("div"); back.className = "kc-modal-back"; const num = (v) => Number(v || 0).toLocaleString();
+  back.innerHTML = `<div class="kc-modal" style="width:min(920px,100%)"><div class="kc-modal-head"><b>ほかのリストから引っ張る</b><button type="button" class="kc-modal-x" aria-label="閉じる">×</button></div><div class="kc-modal-body">
+    <div class="note" style="margin-bottom:10px">「${esc(x.name)}」に、ほかのリストにあるリードを移します。架電の履歴はそのまま残ります。</div>
+    ${x.skipped ? `<button type="button" class="btn" id="ppSkip" style="margin-bottom:12px">取り込みで入らなかった ${num(x.skipped)}件を見る</button>` : ""}
+    <textarea id="ppText" rows="6" style="width:100%;box-sizing:border-box;border:1px solid #cfe0d8;border-radius:10px;padding:10px;font:inherit;font-size:16px" placeholder="会社名・メールアドレス・電話番号を1行に1つ。開封リストのCSVをそのまま貼り付けてもかまいません"></textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px"><button type="button" class="btn" id="ppFind">探す</button><label class="btn ghost" style="cursor:pointer">CSVを選ぶ<input type="file" id="ppFile" accept=".csv,.txt,text/csv" hidden></label><span class="rev-status" id="ppSt"></span></div>
+    <div id="ppOut"></div></div></div>`;
+  document.body.appendChild(back);
+  const el = (id) => back.querySelector("#" + id); const say = (t, ng) => { el("ppSt").textContent = t; el("ppSt").style.color = ng ? "#b0452f" : ""; };
+  back.addEventListener("click", (e) => { if (e.target === back || e.target.closest(".kc-modal-x")) back.remove(); });
+  const post = async (path, b) => { const r = await fetch(`/api/calls/planned/${x.id}/pull${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || "うまくいきませんでした。もう一度お試しください"); return d; };
+  const find = async (b) => {
+    say("探しています…"); el("ppOut").innerHTML = "";
+    let d; try { d = await post("/find", b); } catch (e) { say(e.message, true); return; }
+    say(`ほかのリストに ${num(d.items.length)}件ありました` + (d.inList ? `・もう入っている ${num(d.inList)}社` : "") + (d.notFoundN ? `・見つからない ${num(d.notFoundN)}社` : ""));
+    const md = (v) => v ? new Date(v).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }) : "";
+    el("ppOut").innerHTML = (d.items.length ? `<div class="kc-pp-bar"><label><input type="checkbox" id="ppAll"> すべて選ぶ</label><button type="button" class="btn" id="ppGo"></button></div>
+      <div class="note" style="margin:6px 0">ジャッジ・営業フォロー・アポのもの、対象外などは、はじめは選んでいません。移すと、いまの担当のリストからは消えます。</div>
+      <div class="kc-pp-list">${d.items.map((i) => `<label class="kc-pp-row${i.banned ? " off" : ""}"><input type="checkbox" data-pp="${i.id}"${i.pick ? " checked" : ""}${i.banned ? " disabled" : ""}><span class="kc-pp-m"><b>${esc(i.company || "（会社名なし）")}</b>${i.person ? ` <span class="note">${esc(i.person)}</span>` : ""}<span class="note" style="display:block">${esc(i.owner)}・${esc(i.list || "")}</span></span><span class="kc-pp-s"><span class="kc-pp-tag${i.chase ? " wn" : ""}">${esc(i.chase ? (i.stage || i.status) : i.bucket)}</span><span class="note">${esc(i.how)}${i.last ? `・最終 ${md(i.last)}` : ""}</span></span></label>`).join("")}</div>` : "")
+      + (d.notFoundN ? `<details class="note" style="margin-top:10px"><summary>見つからなかった ${num(d.notFoundN)}社（kincall のどのリストにもありません）</summary>${d.notFound.map(esc).join("、")}</details>` : "");
+    if (!d.items.length) return;
+    const bs = [...back.querySelectorAll("[data-pp]")].filter((c) => !c.disabled); const cnt = () => { const n = bs.filter((c) => c.checked).length; el("ppGo").textContent = `選んだ ${num(n)}件を引っ張る`; el("ppGo").disabled = !n; el("ppAll").checked = n === bs.length && n > 0; };
+    bs.forEach((c) => c.addEventListener("change", cnt)); el("ppAll").addEventListener("change", () => { bs.forEach((c) => { c.checked = el("ppAll").checked; }); cnt(); }); cnt();
+    el("ppGo").addEventListener("click", async () => {
+      const ids = bs.filter((c) => c.checked).map((c) => Number(c.dataset.pp)); if (!ids.length || !confirm(`${num(ids.length)}件を「${x.name}」へ移します。いまの担当のリストからは消えます。よろしいですか？`)) return;
+      el("ppGo").disabled = true; say("移しています…");
+      try { const r = await post("", { ids }); back.remove(); _plnSt.auto = true; await reload(); nmPlanToast(`ほかのリストから ${num(r.moved)}件を引っ張りました`); } catch (e) { say(e.message, true); cnt(); }
+    });
+  };
+  const go = () => { const rows = plnPullRows(el("ppText").value); if (!rows.length) return say("会社名・メールアドレス・電話番号のどれかを入れてください", true); find({ rows }); };
+  el("ppFind").addEventListener("click", go);
+  el("ppFile").addEventListener("change", async () => { const f = el("ppFile").files[0]; if (!f) return; el("ppText").value = await readCsvSmart(f); go(); });
+  if (el("ppSkip")) el("ppSkip").addEventListener("click", () => find({ skipped: true }));
 }
 function nmPlanToast(t) { const b = $("nmBody"); if (!b) return; const d = document.createElement("div"); d.className = "kc-pln-done"; d.textContent = t; b.prepend(d); }
 // 新しいリストを作る画面では、だれに配るかは聞かない（追加予定に入る）。すでにあるリストに追加するときだけ、今までどおり聞く
