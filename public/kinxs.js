@@ -5049,6 +5049,7 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 //   AI・空間の制作の依頼を、企業ごとにまとめず1行ずつ並べる（期日の近い順）。企業には番号（No.）を振る。
 //   どの欄もその場で直せる。ステータスは6つで、色で「自分たちボール／お客さんボール」が分かる。
 //   ボールが移った日・完了日はサーバーが自動で残す。営業の資料作成・請求書の件は入れない（営業側で持つ）
+const TB_KINDS = ["AI", "空間", "SNS", "動画"];   // 種別（サーバーの KX_PROD_KIND と同じ並び）。印を押すと、この順に変わり、最後は空に戻る
 const TB = { items: [], ball: "", kind: "", who: [], whoF: new Set(), q: "", done: false, people: [], group: true, fold: new Set(), panel: null };
 const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"], ["ブレインバース待ち", "s6", "ブレインバース"]];
 const TB_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
@@ -5205,7 +5206,7 @@ function tbRender() {
     box.innerHTML = `<input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" placeholder="企業名" />`; const inp = box.querySelector("input"); inp.focus(); inp.select();
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) inp.blur(); if (e.key === "Escape") tbRender(); });
     inp.addEventListener("blur", () => { if (inp.value.trim() !== (t.co_name || "")) tbPatch(t, { co_name: inp.value }); else tbRender(); }); }));
-  $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = t.kind === "AI" ? "空間" : t.kind === "空間" ? "" : "AI"; tbPatch(t, { kind: nx }); }));
+  $("tbBody").querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); const nx = ["", ...TB_KINDS, ""][TB_KINDS.indexOf(t.kind) + 2] ?? ""; tbPatch(t, { kind: nx }); }));
   $("tbBody").querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { const t = tOf(b); if (confirm(`「${t.co_name || ""} ${t.request || ""}」を消しますか？`)) tbPatch(t, { deleted: true }); }));
   $("tbBody").querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation(); document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
@@ -5307,7 +5308,7 @@ function tbPanelBody() {
     b.innerHTML = `<div class="tbp-det">
       <label class="w"><span>依頼内容</span><textarea class="ed" data-f="request" rows="3">${esc(t.request || "")}</textarea></label>
       <label class="w"><span>企業名</span><input class="ed" data-f="co_name" list="tbCos" value="${esc(t.co_name || "")}" /></label>
-      <label><span>種別</span><select class="ed" data-f="kind"><option value="">—</option>${["AI", "空間"].map((k) => `<option ${t.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label><span>種別</span><select class="ed" data-f="kind"><option value="">—</option>${TB_KINDS.map((k) => `<option ${t.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
       <label><span>作業</span><select class="ed" data-f="work_type"><option value="">—</option>${TB_WORK.map((w) => `<option ${t.work_type === w ? "selected" : ""}>${w}</option>`).join("")}</select></label>
       <label><span>シーン名</span><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="例：受付" /></label>
       <label><span>置く場所</span><select class="ed" data-f="place_spec"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>

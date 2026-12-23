@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261223b" />
+    <link rel="stylesheet" href="style.css?v=20261223c" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -888,7 +888,7 @@
   .tb-r input.ed,.tb-r select.ed{width:100%;border:1px solid transparent;background:transparent;font:inherit;font-size:13px;color:#14302A;padding:6px 4px;border-radius:6px;min-width:0;}
   .tb-r input.ed:hover,.tb-r select.ed:hover{border-color:#D7E5DE;background:#fff;} .tb-r input.ed:focus,.tb-r select.ed:focus{outline:2px solid #5DCAA5;background:#fff;}
   .tb-no{font-size:12px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:6px;padding:2px 6px;}
-  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
+  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-SNS{background:#FCE4EF;color:#B0296A;} .tb-kind.k-動画{background:#FFF1DE;color:#9A5B00;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
   .tb-ball{font-size:11px;font-weight:800;border-radius:99px;padding:2px 8px;white-space:nowrap;} .tb-ball.us{background:#E6F4EE;color:#0d5b47;} .tb-ball.them{background:#F3E8FD;color:#8A3FC8;} .tb-ball.bv{background:#E6E8F7;color:#333F9E;}
   .tb-sub{font-size:11.5px;color:#6A7A72;}
   /* 企業名・依頼内容は折り返して全部見せる（2026-12-17 田中さん「企業名とタイトルは全部みれるように」） */
@@ -2070,7 +2070,7 @@
           <div id="vTask" hidden><div class="tb-bar">
             <div class="tb-seg" id="tbGroupSeg"><button type="button" data-g="0">一覧</button><button type="button" data-g="1" class="on">企業ごと</button></div>
             <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button><button type="button" data-ball="ブレインバース">ブレインバースボール</button></div>
-            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button></div>
+            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button><button type="button" data-kind="SNS">SNS</button><button type="button" data-kind="動画">動画</button></div>
             <button type="button" id="tbWho" class="tb-sel tb-whobtn">対応者すべて</button>
             <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
             <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span><span data-gt-slot></span>
@@ -2139,8 +2139,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261223b" defer></script>
-    <script src="kinxs.js?v=20261223b"></script>
+    <script src="kbchat.js?v=20261223c" defer></script>
+    <script src="kinxs.js?v=20261223c"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
