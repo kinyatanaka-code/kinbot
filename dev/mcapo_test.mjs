@@ -106,7 +106,7 @@ async function t(name, fn) {
 
 // ---------- 1. 計算だけ（DB なし） ----------
 const { fitApo, scoreApo, backtestApo, featuresOf, liftsOf } = await import(pathToFileURL(path.join(ROOT, "server", "mcapo.js")).href);
-const { rankQueue } = await import(pathToFileURL(path.join(ROOT, "server", "mccadence.js")).href);
+const { rankQueue, WHY_HUMAN } = await import(pathToFileURL(path.join(ROOT, "server", "mccadence.js")).href);
 let seed = 11; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
 // 本当のアポ率：失注リサイクル 6%・ListA 2%・BPO 1%、前回が営業フォローなら3倍
 const SRC = [["失注リサイクル", 3], ["ListA", 1], ["BPOアウトバウンド", 0.5]];
@@ -170,6 +170,19 @@ await t("「かける」の並び：約束 → 施策 → 時刻が来た自動�
   assert.deepEqual(r.map((x) => x.id), [3, 5, 4, 2, 1, 6]);
   assert.equal(r[1].reasons[0], "施策：EXPO東京"); assert.equal(r[5].measure, undefined);
   assert.deepEqual(rankQueue(rows, new Date(now)).map((x) => x.id), [3, 2, 1, 5, 6, 4], "施策が無い人の並びは今までどおり");
+});
+await t("「かける」の並び：前の日までの約束は施策の後ろ・自動の掛け直しの前。今日の約束は先頭のまま。施策が残っていなければ今までの順（2026-12-23）", async () => {
+  const now = Date.parse("2026-12-23T14:00:00+09:00"), H = WHY_HUMAN, at = Date.parse("2026-12-22T18:00:00+09:00");
+  const rows = [
+    { id: 1, next_at: "2026-12-10T10:00:00+09:00", next_why: H }, { id: 2, next_at: "2026-12-22T23:59:00+09:00", next_why: H },
+    { id: 3, next_at: "2026-12-23T00:00:00+09:00", next_why: H }, { id: 4, next_at: "2026-12-23T13:00:00+09:00", next_why: "自動" },
+    { id: 5, today_ord: 3 }, { id: 6, today_ord: 1, next_at: "2026-12-20T10:00:00+09:00", next_why: H }, { id: 7, today_ord: 0 },
+  ];
+  const ids = (m, rs = rows) => rankQueue(rs, new Date(now), m).map((x) => x.id);
+  assert.deepEqual(ids(new Map([5, 6].map((id) => [id, { name: "EXPO", at }]))), [3, 6, 5, 1, 2, 4, 7]);
+  assert.deepEqual(ids(null), [1, 6, 2, 3, 4, 7, 5], "施策の無い人は約束の時刻の早い順のまま");
+  const done = rows.map((r) => (r.id === 5 ? { ...r, last_at: "2026-12-23T11:00:00+09:00" } : r));
+  assert.deepEqual(ids(new Map([[5, { name: "EXPO", at }]]), done), [1, 6, 2, 3, 4, 7, 5], "施策をかけ終わったら今までの順に戻る");
 });
 await t("SF のコンバートの差：件数の少ない値は1倍に寄せる", async () => {
   const l = liftsOf([{ v: "A", n: 10000, conv: 600 }, { v: "B", n: 10000, conv: 100 }, { v: "C", n: 3, conv: 3 }]);

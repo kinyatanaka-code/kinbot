@@ -205,7 +205,11 @@ export function rankQueue(rows, now = new Date(), meas = null) {
   const ap = (r) => (r.apo_p == null ? -1 : Number(r.apo_p));
   //   今日の分（かけるリスト）に入っている会社は、作ったときの並び（today_ord＝アポ確率→接続率）の順に出す（2026-12-09 福井さん「上から順にかける」）。並びの無い会社は、その後ろでいつもの並び
   const od = (r) => (r.today_ord == null ? 1e9 : Number(r.today_ord));
-  const rk = (r) => (r.measure && r.tier > 0 ? 0.5 : r.tier);
+  //   前の日までに時刻を過ぎた約束は、施策の後ろ・自動の掛け直しの前に回す（2026-12-23 福井さん「前の日までの約束は施策の後ろに回して」。
+  //   たまった約束（足立さん27件・岩浪さん55件）を終えるまで施策が1件も出なかったため）。今日の約束は最優先のまま。施策の残りが無い人の並びは変えない
+  const day0 = jstDayStart(now).getTime(), hasM = !!meas && rows.some((r) => measureOf(r, meas));
+  const oldP = (r) => hasM && r.tier === 0 && new Date(r.next_at).getTime() < day0;
+  const rk = (r) => (r.measure && (r.tier > 0 || oldP(r)) ? 0.5 : oldP(r) ? 0.7 : r.tier);
   return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText);
     const mn = measureOf(r, meas); if (mn) { q.measure = mn; q.reasons = [`施策：${mn}`, ...(q.reasons || [])].slice(0, 3); }
     return q; }).sort((a, b) =>
