@@ -128,7 +128,7 @@ const ROWS = [
   ["a2", "株式会社 流れ製作所A2", GOOD, 1, null, 5],                                         // B・理由なし
   ["a3", "流れ市役所", { numberOfEmployees: "150" }, 3, null, 1, "公務（官公庁）"],                // 2026-11-30 から架けるリストの外（段1止まり）
   ["a4", "株式会社 流れA4", {}, 1, null, 4, "ICP スコア50点未満"],                           // 25点
-  ["a5", "株式会社 流れA5", { ...GOOD, callResult: "担当者接触：お断り" }, 1, null, 1, "お断り"],
+  ["a5", "株式会社 流れA5", { ...GOOD, "lastOpportunity.startedAt": new Date(Date.now() + 5 * 86400e3).toISOString() }, 1, null, 1, "商談の予定がある（今日以降の日付）"],
   ["a6", "株式会社 流れA6", GOOD, 1, null, 1, "アプローチ禁止（kinbot の名簿）"],
   ["a7", "株式会社 流れ製作所A7", { ...GOOD, operatorName: "内藤 賴郁亜" }, 1, null, 5],     // BALES の所有者が内藤さん
   ["a9", "株式会社 流れ製作所A9", { ...GOOD, numberOfEmployees: "300" }, 2, null, 6],        // 25＋12＋8＋14＝59（B）・ウォーム
@@ -160,7 +160,7 @@ await t("流れ：5段（全件統合・架けるリスト・ICP B 以上・ア�
   assert.deepEqual(F.steps.map((x) => x.no), [1, 4, 5, 6, 7]); assert.deepEqual(F.steps.map((x) => x.idx), [1, 2, 3, 4, 5]);
   assert.deepEqual(F.steps.map((x) => x.n), [13, 9, 7, 3, 1], JSON.stringify(F.steps.map((x) => [x.no, x.n])));
   assert.deepEqual(F.steps.map((x) => x.drop), [0, 4, 2, 4, 2]);
-  for (const w of ["お断り", "公務（官公庁）", "アプローチ禁止（kinbot の名簿）", "従業員99人以下（リスト管理の対象外）"]) assert.ok(F.steps[1].top.some((x) => x.why === w), w);
+  for (const w of ["商談の予定がある（今日以降の日付）", "公務（官公庁）", "アプローチ禁止（kinbot の名簿）", "従業員99人以下（リスト管理の対象外）"]) assert.ok(F.steps[1].top.some((x) => x.why === w), w);
   assert.equal(F.steps[4].top[0].why, "まだ配っていない");
   assert.ok(F.cfg && F.cfg.cond && F.fields && F.fields.icp_score, "管理者に設定が返らない");
 });
@@ -181,17 +181,17 @@ await t("段で見る：架けるリストの件数と、それを分けた温�
   const c = await call(A, "GET", `/api/mochica/bales/lists/${encodeURIComponent(LK)}/rows?uni=call&limit=100`);
   assert.equal(c.total, F.steps[1].n);
 });
-await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP 該当）を混ぜて選べる。お断りを外さないと1件増える・アプローチ禁止は切っても外す。段の定義の表にも出る", async () => {
-  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["apo", "done", "rej", "arch", "eout", "whold", "recent", "rej30", "evGrad", "evEmp"]);   // recent は 2026-12-09 の統合で足した・rej30・evGrad・evEmp は 2026-12-11 の必須の証拠（server/mcmust.js）
+await t("架けるリストの条件：3つ（前の MQL・かけられる・ICP 該当）を混ぜて選べる。商談の予定で外さないと1件増える・アプローチ禁止は切っても外す。段の定義の表にも出る", async () => {
+  assert.deepEqual(F.kakeRules.filter((r) => r.g === "call").map((r) => r.k), ["meet", "done", "arch", "eout", "whold", "recent", "rej30", "evGrad", "evEmp"]);   // recent は 2026-12-09 の統合で足した・rej30・evGrad・evEmp は 2026-12-11 の必須の証拠（server/mcmust.js）
   assert.equal(F.kakeRules.filter((r) => r.g === "mql").length, 8, "MQL は8つ"); assert.equal(F.kakeRules.filter((r) => r.g === "out").length, 6);   // hiresMin・noShinsotsu（2026-12-09）
   assert.deepEqual(F.kakeRules.filter((r) => r.lock).map((r) => r.k), ["ng", "ban"]); assert.ok(F.kakeGroups && F.kakeGroups.mql);
-  assert.equal(F.cfg.call.rej, true); assert.equal(F.cfg.mql.mcu, true);
-  const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, call: { ...F.cfg.call, rej: false } } });
+  assert.equal(F.cfg.call.meet, true); assert.ok(!("rej" in F.cfg.call) && !("apo" in F.cfg.call)); assert.equal(F.cfg.mql.mcu, true);
+  const k = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, call: { ...F.cfg.call, meet: false } } });
   assert.equal(k.steps[1].n, F.steps[1].n + 1);
   const ng = await call(A, "POST", "/api/mccall/flow/test", { cfg: { ...F.cfg, mql: { ...F.cfg.mql, ng: false } } });
   assert.equal(ng.steps[1].n, F.steps[1].n, "アプローチ禁止を切ったら通ってしまう");
-  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 24);   // 2026-12-11 に必須の証拠の3つ（rej30・evGrad・evEmp）を足した
-  for (const w of ["お断り", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
+  const d = F.defs.find((x) => x.no === 4); assert.equal(d.rules.length, 23);   // 2026-12-11 に必須の証拠の3つ（rej30・evGrad・evEmp）を足した
+  for (const w of ["商談の予定がある（今日以降の日付）", "アプローチ禁止（SF）", "公務（官公庁）", "MOCHICA ユーザー（受注済み）"]) assert.ok(d.rules.includes(w), w);
 });
 
 await t("取り込まずに判定（flow/judge）：管理者だけ・会社ごとに落ちた理由・何も書かない（2026-12-22）", async () => {
@@ -356,6 +356,7 @@ await t("選んで配る：新卒採用が無いと分かっている会社（�
   const L = (await q(`INSERT INTO mc_call_lists (name, members, biz) VALUES ('新卒の試験', '{}', 'MOCHICA') RETURNING id`)).rows[0].id;
   await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) VALUES ($1,'bales',$2,'会社a9','03-7700-9909')`, [L, `${LK}|a9`]);
   const pv = async (segs) => {
+    await new Promise((r) => setTimeout(r, 400));   // 前の呼び出しの操作記録（待たずに書く）が済むのを待つ。試験用の DB は接続をまたいで問い合わせがぶつかり、見立てが空で返ることがある
     await q(`UPDATE mc_call_leads SET fill = jsonb_build_object('segments', jsonb_build_object('v', $2::jsonb, 'by', 'human')) WHERE list_id=$1`, [L, JSON.stringify(segs)]);
     return call(A, "POST", "/api/mccall/flow/assign/preview", { src: { stage: 5 }, choose: true, people: [MORI], recentDays: 0 });
   };
@@ -364,7 +365,7 @@ await t("選んで配る：新卒採用が無いと分かっている会社（�
     assert.equal(base.placed, 4, "分からない会社は配る"); assert.equal(base.skip.icp || 0, 0, JSON.stringify(base.skip));
     for (const segs of [["中途"], ["高卒"], ["採用していない"], ["中途", "パート・アルバイト"]]) {
       const j = await pv(segs);
-      assert.equal(j.placed, 3, `${segs} の a9 を配った`); assert.equal(j.skip.icp, 1, JSON.stringify(j.skip));
+      assert.equal(j.placed, 3, `${segs} の a9 を配った ${JSON.stringify({ skip: j.skip, cand: j.cand, label: j.label })}`); assert.equal(j.skip.icp, 1, JSON.stringify(j.skip));
     }
     const ok = await pv(["新卒", "中途"]);
     assert.equal(ok.placed, 4, "新卒ありの a9 を配らなかった"); assert.equal(ok.skip.icp || 0, 0);
@@ -426,8 +427,8 @@ await t("段の定義：5段ぶん。架けるリストは3つの外す条件を
   assert.deepEqual(j.defs.map((x) => x.no), [1, 4, 5, 6, 7]);
   const r = j.defs[1].rules;
   assert.ok(r.includes("アプローチ禁止（kinbot の名簿）") && r.includes("アプローチ禁止（SF）"), JSON.stringify(j.defs[1]));
-  assert.ok(r.includes("お断り") && r.includes("従業員99人以下（リスト管理の対象外）") && r.includes("公務（官公庁）"));
-  assert.ok(r.indexOf("アプローチ禁止（SF）") < r.indexOf("お断り") && r.indexOf("お断り") < r.indexOf("公務（官公庁）"), "判定の順になっていない");
+  assert.ok(r.includes("商談の予定がある（今日以降の日付）") && r.includes("従業員99人以下（リスト管理の対象外）") && r.includes("公務（官公庁）"));
+  assert.ok(r.indexOf("アプローチ禁止（SF）") < r.indexOf("商談の予定がある（今日以降の日付）") && r.indexOf("商談の予定がある（今日以降の日付）") < r.indexOf("公務（官公庁）"), "判定の順になっていない");
   assert.deepEqual(j.defs[2].rules, ["ICP スコア50点未満"]);
   assert.match(j.defs[3].cond, /icp_score/); assert.ok(j.defs.every((x) => x.data), "使うデータが空の段がある");
 });
@@ -440,7 +441,7 @@ await t("切り口：段で「ここで落ちた」会社だけ・落ちた理�
   assert.deepEqual(d4.cs, ["会社a3", "会社a5"], "架けるリストで落ちた＝公務・お断り"); assert.equal(d4.j.filters.flowDrop, true);
   assert.deepEqual((await cos({ flow: 4, flowDrop: true, flowWhy: "公務（官公庁）" })).cs, ["会社a3"]);
   assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "ICP スコア50点未満" })).cs, ["会社a4"]);
-  assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "お断り" })).cs, [], "理由で絞れていない");
+  assert.deepEqual((await cos({ flow: 5, flowDrop: true, flowWhy: "商談の予定がある（今日以降の日付）" })).cs, [], "理由で絞れていない");
   const old3 = await cos({ flow: 3, flowDrop: true }); assert.deepEqual(old3.cs, ["会社a3", "会社a5"], "前の段3（保存したグループ）は架けるリストとして読む"); assert.equal(old3.j.filters.flow, 4);
   const un = (await q(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND row_key='a1' AND assign_name IS NULL`, [LK])).rows.length;
   assert.deepEqual((await cos({ flow: 7, flowDrop: true })).cs, un ? ["会社a1"] : [], "段7で落ちた＝段6まで来て未割り振り");
@@ -529,6 +530,26 @@ await t("重さ：選んで配るの下見（持ちが300件の2人）。2回目
   console.log(`    配る直前の読み直し ${BIG}件：検討時期なし ${r0Ms}ms／あり ${rwMs}ms・今の印 ${rw.filter((x) => x.wnow).length}件`);
   assert.equal(rw.length, rw0.length); assert.ok(rw.some((x) => x.wnow), "検討時期の印が読めていない");
   assert.ok(rwMs < 30000, `検討時期つきの読み直しが遅い：${rwMs}ms`);
+});
+
+await t("昔のアポ獲得・お断りでは外さず、今日以降の商談の予定がある会社だけ外す（2026-12-23 福井さん）", async () => {
+  const mk = (k, cn, x) => q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, seq) VALUES ($1,$2,$3,$4,1,$5)`, [LK, k, JSON.stringify({ companyName: cn, companyTel1: `03-7799-${String(1000 + seq).slice(-4)}`, ...GOOD, ...x }), run, seq++]);
+  const at = (d) => new Date(Date.now() + d * 86400e3).toISOString();
+  await mk("zz1", "株式会社 むかしアポ", { callResult: "担当者接触：アポ獲得", lastCalledAt: at(-90), "lastOpportunity.startedAt": at(-89) });
+  await mk("zz2", "株式会社 むかしお断り", { callResult: "担当者接触：お断り", lastCalledAt: at(-120) });
+  await mk("zz3", "株式会社 さいきんお断り", { callResult: "担当者接触：お断り", lastCalledAt: at(-50) });
+  await mk("zz4", "株式会社 らいしゅう商談", { "lastOpportunity.startedAt": at(7) });
+  await mk("zz5", "株式会社 べつのリードで商談", {});
+  await mk("zz6", "株式会社 おわった商談", {});
+  //   別のリスト（CSV）のリードに入ったアポの日時を、会社名で当てる。済んだアポ（z6）では外さない
+  const L2 = (await q(`INSERT INTO mc_call_lists (name) VALUES ('予定の試験') RETURNING id`)).rows[0].id;
+  for (const [co, d] of [["べつのリードで商談 株式会社", 3], ["株式会社おわった商談", -60]]) {
+    const id = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company) VALUES ($1,'csv',$2,$2) RETURNING id`, [L2, co])).rows[0].id;
+    await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, apo_at, created_at) VALUES ($1,$2,'mori@test.local','person','apo',$3, now() - interval '70 days')`, [id, L2, at(d)]);
+  }
+  await (await import(pathToFileURL(path.join(ROOT, "server/mcflow.js")).href)).flowRun("試験：商談の予定", {});
+  const S = await stOf(), d = (k) => `${S[k].st >= 4 ? "入る" : "外"}|${S[k].st >= 4 ? "" : S[k].drop}`;
+  assert.deepEqual(["zz1", "zz2", "zz3", "zz4", "zz5", "zz6"].map(d), ["入る|", "入る|", "外|断られてから90日以内", "外|商談の予定がある（今日以降の日付）", "外|商談の予定がある（今日以降の日付）", "入る|"]);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

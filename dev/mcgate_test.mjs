@@ -187,7 +187,7 @@ else {
   await D.ensureMcFlowRows();
   await P.query(`INSERT INTO mochica_bales_lists (list_key, name, src, status, run_at, cols) VALUES ($1,'試験','bales','done',$2,'[{"key":"companyName"},{"key":"operatorName"}]')`, [LK, RUN]);
   const row = (k, co, extra = {}) => P.query(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ($1,$2,$3,$4)`, [LK, k, JSON.stringify({ companyName: co, lastLeadStageName: "未着手", ...extra }), RUN]);
-  await row("ok", "条件内の会社"); await row("flow", "条件外の会社"); await row("new", "判定前の会社"); await row("apo", "アポの会社", { callResult: "アポ獲得" });
+  await row("ok", "条件内の会社"); await row("flow", "条件外の会社"); await row("new", "判定前の会社"); await row("apo", "商談の予定がある会社", { callResult: "アポ獲得", "lastOpportunity.startedAt": new Date(Date.now() + 5 * 86400e3).toISOString() });
   await P.query(`INSERT INTO mc_flow_rows (list_key, row_key, st, drop) VALUES ($1,'ok',5,NULL),($1,'flow',2,'従業員100名以上の証拠が無い'),($1,'apo',5,NULL)`, [LK]);
   await P.query(`INSERT INTO mc_flow_meta (id, made_at, n, ms, v) VALUES (1, now(), 4, 1, $1) ON CONFLICT (id) DO UPDATE SET made_at = now()`, [D.FLOW_V]);
   setFlowJudged(true);
@@ -249,6 +249,36 @@ else {
     assert.equal(ln.length, 2); assert.equal(ln[0].length, 13);
     assert.ok(ln.some((c) => c[2] === "どこにも無い会社" && /P/.test(c[7]) && tv.dict.opt[Number(c[3])] === "守る（(a)に入れない）"));
     assert.equal((await P.query(`SELECT count(*)::int AS n FROM mochica_bales_rows WHERE assign_name IS NOT NULL`)).rows[0].n, before, "調べで担当が変わった");
+  });
+  await t("⑧ 昔のアポ獲得・お断りは通し、今日以降の商談の予定がある会社だけ弾く（2026-12-23 福井さん）", async () => {
+    const iso = (d) => new Date(Date.now() + d * 86400e3).toISOString();
+    await row("oldapo", "昔アポで失注した会社", { callResult: "担当者接触：アポ獲得", "lastOpportunity.startedAt": iso(-90) });
+    await row("noday", "昔アポで商談日の無い会社", { callResult: "担当者接触：アポ獲得", "lastOpportunity.startedAt": "" });
+    await row("rej", "昔お断りの会社", { callResult: "担当者接触：お断り" });
+    await row("today", "今日が商談の会社", { "lastOpportunity.startedAt": iso(0) });
+    await row("future", "来週が商談の会社", { "lastOpportunity.startedAt": iso(7) });
+    const ks = ["oldapo", "noday", "rej", "today", "future"];
+    await P.query(`INSERT INTO mc_flow_rows (list_key, row_key, st) SELECT $1, k, 4 FROM unnest($2::text[]) AS k`, [LK, ks]);
+    const g = await D.mcGateRows(ks.map((k) => ({ l: LK, k })), { log: false });
+    assert.deepEqual(g.ok.map((x) => x.k).sort(), ["noday", "oldapo", "rej"]);
+    assert.deepEqual(g.ng.map((x) => [x.k, x.why]).sort(), [["future", "dead"], ["today", "dead"]]);
+  });
+  await t("⑧ 終わりにした会社を戻す（reviveEnded）：日数がたったアポ・お断りだけ。商談の予定あり・日が浅い・番号違い・禁止・顧客・キャリミキは戻さない", async () => {
+    await P.query(`ALTER TABLE mc_call_leads ADD COLUMN IF NOT EXISTS bales_seen JSONB`);
+    const cm = (await P.query(`INSERT INTO mc_call_lists (name, product) VALUES ('キャリミキ','careermixer') RETURNING id`)).rows[0].id;
+    const add = async (co, lo, days, { src = "bales", seen = null, meet = null, list = 1 } = {}) => {
+      const id = (await P.query(`INSERT INTO mc_call_leads (list_id, src, src_key, company, last_outcome, last_at, done, bales_seen, assigned_to) VALUES ($1,$2,$3,$3,$4, now() - $5 * interval '1 day', true, $6, 'mori@test.local') RETURNING id`, [list, src, co, lo, days, seen])).rows[0].id;
+      if (meet != null) await P.query(`INSERT INTO mc_call_logs (lead_id, outcome, apo_at) VALUES ($1,'apo', now() + $2 * interval '1 day')`, [id, meet]);
+    };
+    await add("R アポ40日", "apo", 40, { meet: -35 }); await add("R 断り95日", "reject", 95); await add("R BALES断り100日", null, 100, { seen: { kind: "final", result: "担当者接触：お断り" } });
+    await add("x アポ予定あり", "apo", 40, { meet: 3 }); await add("x アポ10日", "apo", 10); await add("x 断り40日", "reject", 40); await add("x BALES断り40日", null, 40, { seen: { kind: "final", result: "お断り" } });
+    await add("x 番号違い", "invalid", 200); await add("x 禁止", "ban", 200, { seen: { kind: "final", result: "お断り" } }); await add("x 窓口一本化", "single", 200);
+    await add("x 顧客", "apo", 200, { src: "cust" }); await add("x キャリミキ", "reject", 200, { list: cm });
+    const { reviveEnded } = await import("../server/mccall.js");
+    assert.equal(await reviveEnded(), 3);
+    const got = (await P.query(`SELECT company, assigned_to FROM mc_call_leads WHERE NOT done AND (company LIKE 'R %' OR company LIKE 'x %') ORDER BY company`)).rows;
+    assert.ok(got.length === 3 && got.every((x) => x.company.startsWith("R ") && x.assigned_to === "mori@test.local"), JSON.stringify(got));
+    assert.equal(await reviveEnded(), 0, "2回目は何もしない");
   });
   await t("④ MC_GATE_OFF=1 なら前の動き（判定前の行も渡す）", async () => {
     process.env.MC_GATE_OFF = "1";

@@ -274,7 +274,7 @@ await t("SF でアポを取った会社（商談が進行中）は、まだ MOCH
   assert.ok(j.why.sfapo && j.total.sfapo >= 1, JSON.stringify(j.total));
 });
 
-await t("SF のリードの前回の結果がアポ獲得（コンバート前）の会社も入らない：BALES の行はリードの ID・会社名で、MOCHICALL のリードは SF の控えで（2026-12-09）", async () => {
+await t("SF のリードの初回商談日が今日以降の会社は入らない：リードの ID・会社名で当てる。前回の結果がアポ獲得なだけ（m040）では外さない（2026-12-23）", async () => {
   // m113：BALES の行に付いた SF のリードの ID で当たる／m114：会社名（書き方違い）で当たる／m115：当たらない
   await ins("m113", 0.88, { "sfRelatedLinkInfo.sfRelatedLinks.0.url": "https://x.my.salesforce.com/lightning/r/Lead/00QA9000003TES1MAC/view" });
   await ins("m114", 0.87); await ins("m115", 0.86);
@@ -288,9 +288,9 @@ await t("SF のリードの前回の結果がアポ獲得（コンバート前�
   await q(`UPDATE mc_call_leads SET sfx = $2 WHERE src_key = $1`, [sk("m041"), JSON.stringify({ last_action_status__c: "担当者接触：アポ獲得", IsConverted: true })]);
   await rebuild();
   let info; ({ keys, info } = await todayKeys());
-  for (const k of ["m113", "m114", "m040"]) assert.ok(!keys.has(k), `${k} は入らない`);
-  for (const k of ["m115", "m041"]) assert.ok(keys.has(k), `${k} は入る`);
-  assert.ok(info.today_out.sfapo >= 4, JSON.stringify(info.today_out));
+  for (const k of ["m113", "m114"]) assert.ok(!keys.has(k), `${k} は入らない`);
+  for (const k of ["m115", "m040", "m041"]) assert.ok(keys.has(k), `${k} は入る`);
+  assert.ok(info.today_out.sfapo >= 2, JSON.stringify(info.today_out));
   setSfPrevApoForTest([]);
 });
 
@@ -381,13 +381,13 @@ await t("重さ：受付ブロックを戻す処理（起動のとき1回だけ�
   await q(`DELETE FROM mc_call_leads WHERE src = 'perf'`);
 });
 
-await t("流れの数え直しで、管理者の例外に登録した会社の行だけに例外の印（mc_flow_forced）が付く。もともと条件に合っていた会社にも付き、アポ済みには付かない（2026-12-22）", async () => {
+await t("流れの数え直しで、管理者の例外に登録した会社の行だけに例外の印（mc_flow_forced）が付く。もともと条件に合っていた会社にも付き、商談の予定がある会社には付かない（2026-12-22・12-23）", async () => {
   const F = await import(pathToFileURL(path.join(ROOT, "server", "mcflow.js")).href), M = await import(pathToFileURL(path.join(ROOT, "server", "mcmodel_company.js")).href);
   const rows = (await q(`SELECT row_key AS k, data->>'companyName' AS co FROM mochica_bales_rows WHERE list_key = $1 ORDER BY row_key LIMIT 3`, [LK])).rows;
   await F.flowRun("試験：例外なし", {});
   assert.equal((await q(`SELECT count(*)::int AS n FROM mc_flow_forced`)).rows[0].n, 0);
   for (const r of rows) await q(`INSERT INTO mc_flow_force (ckey, company) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [M.companyKeyOf(r.co), r.co]);
-  await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"アポ獲得"}'::jsonb WHERE list_key = $1 AND row_key = $2`, [LK, rows[2].k]);
+  await q(`UPDATE mochica_bales_rows SET data = data || jsonb_build_object('lastOpportunity.startedAt', $3::text) WHERE list_key = $1 AND row_key = $2`, [LK, rows[2].k, new Date(Date.now() + 5 * 86400e3).toISOString()]);
   const st0 = (await q(`SELECT row_key AS k, st FROM mc_flow_rows WHERE list_key = $1 AND row_key = ANY($2::text[])`, [LK, rows.map((r) => r.k)])).rows;
   await F.flowRun("試験：例外あり", {});
   const got = (await q(`SELECT row_key AS k FROM mc_flow_forced ORDER BY 1`)).rows.map((r) => r.k);

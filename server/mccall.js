@@ -127,7 +127,7 @@ import { registerMcAts, startAts, atsOfCompany } from "./mcats.js";   // ASUMO �
 import { SF_ATS_NONE, SF_ATS_MEDIA } from "./mcats_sfpick.js";   // mcats.js は mccall.js を読むので、値は読み合いの無いこちらから読む
 import { registerMcQuality, startQuality, qualityHoldSql } from "./mcquality.js";   // リードの精度・鮮度を保つ自動の精査（ASUMO から移植・2026-12-01 福井さん）
 import { registerMcTodayMix } from "./mctodaymix.js";   // 今日の100件の配分（メンバーごとに、どのグループから何件）（2026-12-06 福井さん）
-import { calledTodaySql, SLOT_REASONS, leadPassSql } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
+import { calledTodaySql, SLOT_REASONS, leadPassSql, RECENT_DAYS, OUT_DAYS } from "./mccallable.js";   // 「かけられる」の決まり（今日の分の判定・リスト管理の件数と同じ場所。2026-12-09）
 import { registerMcTodayOut } from "./mctodayout.js";   // 今日かけるリストに入れない会社（90日以内に断られた・次にかける日が先・検討時期待ち）（2026-12-06 福井さん）
 import { registerMcFlow } from "./mcflow.js";   // リードの流れ7段（ICP 該当・ICP スコア・アポ獲得条件）と割り振り（2026-11-29 福井さん）
 import { registerMcMedia, startMediaJob, newgradOf } from "./mcmedia.js";   // 新卒媒体の掲載（106媒体の掲載企業を読んで全リードと突き合わせる）（2026-11-30 福井さん）
@@ -528,6 +528,24 @@ export async function reviveBlocked({ now = new Date() } = {}) {
   const out = { revived: ids.length, later, now: ids.length - later };
   console.log(`[mccall] 受付ブロックで終わりにした会社を戻しました：${ids.length}件（${BLOCK.days}日たっていない ${later}件は${BLOCK.days}日後に掛け直し・たった ${out.now}件はふつうの会社に戻す）`);
   return out;
+}
+
+// ---- お断り・アポで終わりにした会社を、日数がたったら戻す（2026-12-23 福井さん「アポ獲得かどうか・お断りを条件から外して」） ----
+//   なぜ：かけるリストの条件からアポ獲得・お断りを外しても、MOCHICALL で終わりにした印（done）が残っていると「かける」には二度と出ない。
+//   戻すのは：アポ＝最後の動きから RECENT_DAYS 日・お断り＝OUT_DAYS 日たち、今日以降の商談の予定が無いもの。
+//   番号違い・アプローチ禁止・窓口一本化で終わった会社、顧客リスト（CS）、キャリミキは戻さない。記録・担当は変えない。
+//   流れの数え直しのはじめに動く（新しい定期処理は足さない）。商談が進行中・受注の会社はアポ禁の名簿で外れる
+export async function reviveEnded() {
+  const br = "COALESCE(c.bales_seen->>'result','')", fin = "COALESCE(c.bales_seen->>'kind','') = 'final'", lo = "COALESCE(c.last_outcome,'')";
+  const r = await P().query(`UPDATE mc_call_leads c SET done = false, next_at = NULL, next_why = NULL
+    WHERE c.done AND c.dup_of IS NULL AND c.src <> 'cust' AND c.last_at IS NOT NULL AND ${lo} NOT IN ('invalid', 'ban', 'single')
+      AND (((${lo} = 'apo' OR (${fin} AND ${br} ~ 'アポ獲得')) AND c.last_at < now() - interval '${RECENT_DAYS} days')
+        OR ((${lo} = 'reject' OR (${fin} AND ${br} ~ 'お断り')) AND c.last_at < now() - interval '${OUT_DAYS} days'))
+      AND NOT (${lo} = 'reject' AND c.last_at >= now() - interval '${OUT_DAYS} days')
+      AND NOT EXISTS (SELECT 1 FROM mc_call_lists x WHERE x.id = c.list_id AND x.product = 'careermixer')
+      AND NOT EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id = c.id AND NOT g.undone AND g.apo_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'))`);
+  if (r.rowCount) console.log(`[mccall] お断り・アポで終わりにした会社のうち、日数がたって商談の予定も無い ${r.rowCount}件を、かけられる会社に戻しました`);
+  return r.rowCount;
 }
 
 // Bales の行から、会社名・電話・担当者を取り出す（camelCase と snake_case の両方がある）

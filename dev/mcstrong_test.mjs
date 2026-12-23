@@ -22,7 +22,7 @@ const A8 = { hires: "6〜10名", hiresN: 8, needs: ["新卒"], emp: "100〜299�
 const pre = (flags, mu = true) => ({ flags, other: "", mu });
 
 await t("① 証拠2つ＋採用6名以上 → strongOk", () => {
-  assert.equal(strongOk(pre(["rej", "arch"]), A8, cfg), true);
+  assert.equal(strongOk(pre(["arch"]), A8, cfg), true);
   assert.equal(strongOk(pre(["rej"]), { ...A8, hiresN: null, hires: "11〜20名" }, cfg), true, "人数が無くても帯が6名以上なら");
 });
 await t("① 証拠が欠ける・読めない・人数が分からない・少ない → strongOk でない", () => {
@@ -35,20 +35,20 @@ await t("① 証拠が欠ける・読めない・人数が分からない・少�
 await t("② 流れ：お断り・アーカイブだけなら架けるリストに入る", () => {
   assert.equal(preApply(pre(["rej", "arch"]), cfg, A8), null);
   assert.equal(stageOf(preApply(pre(["rej", "arch"]), cfg, A8), A8, cfg, () => true, {}).st >= FLOW_KAKERU, true);
-  assert.deepEqual(preApply(pre(["rej", "arch"]), cfg), { st: 1, drop: "お断り" }, "a を渡さなければ前と同じ");
+  assert.deepEqual(preApply(pre(["arch"]), cfg), { st: 1, drop: "アーカイブ・リサイクル" }, "a を渡さなければアーカイブで外す");
 });
 await t("② 流れ：禁止・アポ済み・終わった・30日の断り・商談中は外す", () => {
   assert.equal(preApply(pre(["ng", "rej"]), cfg, A8).drop, "アプローチ禁止（kinbot の名簿）");
   assert.equal(preApply(pre(["ban", "arch"]), cfg, A8).drop, "アプローチ禁止（SF）");
-  assert.equal(preApply(pre(["apo", "rej"]), cfg, A8).drop, "アポ獲得済み");
-  assert.equal(preApply(pre(["done", "rej"]), cfg, A8).drop, "MOCHICALL で終わった（お断り・アポなど）");
+  assert.equal(preApply(pre(["meet"]), cfg, A8).drop, "商談の予定がある（今日以降の日付）");
+  assert.equal(preApply(pre(["done"]), cfg, A8).drop, "MOCHICALL で終わった（番号違い・窓口一本化など。お断り・アポは日数がたつと戻る）");
   assert.equal(preApply(pre(["rej", "rej30"]), cfg, A8).drop, "直近30日にコールで断られた（担当者・受付。検討時期の例外でも外す）");
   assert.equal(preApply(pre(["account", "arch"]), cfg, A8).drop, "商談中・利用中の会社（SF の取引先）");
 });
 await t("② 流れ：売れる形が分からない会社は前と同じく外す・MC_STRONG_OFF=1 で前に戻る", () => {
-  assert.equal(preApply(pre(["rej"]), cfg, { ...A8, hiresN: null, hires: null }).drop, "お断り");
+  assert.equal(preApply(pre(["arch"]), cfg, { ...A8, hiresN: null, hires: null }).drop, "アーカイブ・リサイクル");
   process.env.MC_STRONG_OFF = "1";
-  try { assert.equal(preApply(pre(["rej", "arch"]), cfg, A8).drop, "お断り"); } finally { delete process.env.MC_STRONG_OFF; }
+  try { assert.equal(preApply(pre(["arch"]), cfg, A8).drop, "アーカイブ・リサイクル"); } finally { delete process.env.MC_STRONG_OFF; }
 });
 const NOW = Date.parse("2026-12-15T03:00:00Z"), DAY = 86400e3;
 await t("③ 今日の分：pass の会社は SF アーカイブと90日のお断りで外さない", () => {
@@ -79,17 +79,17 @@ await t("④ 「かける」：pass の会社はアーカイブでも出す", ()
 });
 await t("⑤ リスト管理の件数の式", () => {
   const call = "(r.data->>'stage') = 'x'", apo = "(r.data->>'apo') = 'y'";
-  const old = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り' AND NOT ${apo}`;
-  assert.equal(balesCallableSql({ call, apo }), old, "没収・追いかけ用は前と同じ行を外す");
+  const old = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND NOT ${apo}`;
+  assert.equal(balesCallableSql({ call, meet: apo }), old, "没収・追いかけ用：お断りでは外さない（2026-12-23）");
   setFlowPassReady(false);
-  assert.match(balesCallableSql({ call, apo, kakeru: 4 }), /\(FALSE OR \(/, "印の表ができるまでは pass を見ない（前と同じ行を外す）");
+  assert.match(balesCallableSql({ call, meet: apo, kakeru: 4 }), /\(FALSE OR \(/, "印の表ができるまでは pass を見ない（前と同じ行を外す）");
   setFlowPassReady(true);
-  const k = balesCallableSql({ call, apo, kakeru: 4 });
+  const k = balesCallableSql({ call, meet: apo, kakeru: 4 });
   assert.match(k, /FROM mc_flow_pass fp/);
-  assert.match(k, /^NOT \(r\.data->>'apo'\) = 'y' AND \(EXISTS/, "アポ獲得はいつも外す");
+  assert.match(k, /^NOT \(r\.data->>'apo'\) = 'y' AND \(EXISTS/, "商談の予定がある会社はいつも外す");
   assert.match(k, /fx\.st < 4/);
   process.env.MC_STRONG_OFF = "1";
-  try { assert.match(balesCallableSql({ call, apo, kakeru: 4 }), /\(FALSE OR \(/, "MC_STRONG_OFF=1 で前に戻る"); } finally { delete process.env.MC_STRONG_OFF; }
+  try { assert.match(balesCallableSql({ call, meet: apo, kakeru: 4 }), /\(FALSE OR \(/, "MC_STRONG_OFF=1 で前に戻る"); } finally { delete process.env.MC_STRONG_OFF; }
 });
 //   SQL を PGlite で確かめる（MCCALL_TEST_PGLITE が無ければ飛ばす）
 const PGL = process.env.MCCALL_TEST_PGLITE;
@@ -103,19 +103,19 @@ else await t("⑤ SQL：pass の行はアーカイブ・お断りでも数え、
     CREATE TABLE mc_call_leads (id INT, src TEXT, src_key TEXT);
     INSERT INTO mochica_bales_rows VALUES
       ('L','a','{"callResult":"お断り"}','{"sum":{"status":"99：アーカイブ"}}'),   -- pass あり → 数える
-      ('L','b','{"callResult":"お断り"}','{}'),                                    -- pass なし → 数えない
+      ('L','b','{"callResult":"お断り"}','{}'),                                    -- 流れで条件外 → 数えない
       ('L','c','{}','{"sum":{"status":"リサイクル"}}'),                            -- pass あり・流れで条件外（st 1）→ 数えない
-      ('L','d','{"apo":"y","callResult":"お断り"}','{}'),                          -- pass あり・アポ獲得 → 数えない
+      ('L','d','{"apo":"y","callResult":"お断り"}','{}'),                          -- pass あり・商談の予定がある → 数えない
       ('L','e','{}','{}');                                                         -- ふつうの会社 → 数える
     INSERT INTO mc_flow_rows VALUES ('L','a',4,NULL,NULL,NULL,true),('L','b',1,NULL,NULL,'お断り',true),('L','c',1,NULL,NULL,'x',true),('L','d',4,NULL,NULL,NULL,true),('L','e',4,NULL,NULL,NULL,true);
     INSERT INTO mc_flow_pass VALUES ('L','a'),('L','c'),('L','d');
     INSERT INTO mc_call_leads VALUES (1,'bales','L|a'),(2,'bales','L|b'),(3,'sf','L|a');`);
   setFlowPassReady(true);
-  const w = balesCallableSql({ call: "TRUE", apo: "(COALESCE(r.data->>'apo','') = 'y')", kakeru: 4 });
+  const w = balesCallableSql({ call: "TRUE", meet: "(COALESCE(r.data->>'apo','') = 'y')", kakeru: 4 });
   const got = (await db.query(`SELECT r.row_key FROM mochica_bales_rows r WHERE ${w} ORDER BY 1`)).rows.map((x) => x.row_key);
   assert.deepEqual(got, ["a", "e"]);
-  const old = balesCallableSql({ call: "TRUE", apo: "(COALESCE(r.data->>'apo','') = 'y')" });
-  assert.deepEqual((await db.query(`SELECT r.row_key FROM mochica_bales_rows r WHERE ${old} ORDER BY 1`)).rows.map((x) => x.row_key), ["e"], "没収・追いかけ用は前と同じ（アーカイブ・リサイクル・お断り・アポを外す）");
+  const old = balesCallableSql({ call: "TRUE", meet: "(COALESCE(r.data->>'apo','') = 'y')" });
+  assert.deepEqual((await db.query(`SELECT r.row_key FROM mochica_bales_rows r WHERE ${old} ORDER BY 1`)).rows.map((x) => x.row_key), ["b", "e"], "没収・追いかけ用はアーカイブ・リサイクル・商談の予定だけを外す（お断りでは外さない）");
   const lp = (await db.query(`SELECT id, ${leadPassSql("t")} AS p FROM mc_call_leads t ORDER BY id`)).rows.map((x) => [x.id, x.p]);
   assert.deepEqual(lp, [[1, true], [2, false], [3, false]], "BALES から入ったリードだけ印を読む");
   await db.close();

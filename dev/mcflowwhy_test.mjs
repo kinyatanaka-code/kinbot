@@ -24,7 +24,7 @@ const items = [
   item(2, ["arch"], { lid: "00Q000000000002AAA" }),                                          // アーカイブ・リサイクルだけで落ちる
   item(3, ["arch", "evGrad"], { ck: "さん" }),                                               // 2つで落ちる（1つ外しても入らない）
   item(4, ["ng"], { lid: "00Q000000000004AAA" }),                                            // 禁止（外せない）
-  item(5, ["rej"], { lid: "00Q000000000005AAA" }),                                           // お断り（まとめて外すときも残す）
+  item(5, ["meet"], { lid: "00Q000000000005AAA" }),                                           // お断り（まとめて外すときも残す）
   item(6, null, { lid: "00Q000000000006AAA", base: { days_since_call: 10 } }),               // 最近かけた
 ];
 const leads = [
@@ -54,11 +54,11 @@ await t("② 落ちた理由と、1つ外したら入る数", async () => {
   const d = Object.fromEntries(R.drop.map((x) => [x.why, x.n]));
   assert.equal(d["アーカイブ・リサイクル"], 2);
   assert.equal(d["アプローチ禁止（kinbot の名簿）"], 1);
-  assert.equal(d["お断り"], 1);
+  assert.equal(d["商談の予定がある（今日以降の日付）"], 1);
   assert.equal(d["最終架電から30日以内"], 1);
   const l = Object.fromEntries(R.lift.map((x) => [x.why, x.n]));
   assert.equal(l["アーカイブ・リサイクル"], 1, "2つで落ちる会社は数えない");
-  assert.equal(l["お断り"], 1);
+  assert.equal(l["商談の予定がある（今日以降の日付）"], 1);
   assert.equal(l["最近かけた（日数と検討時期の例外は下の欄）"], 1);
   assert.equal(l["アプローチ禁止（kinbot の名簿）"], undefined, "外せない禁止は出さない");
 });
@@ -95,7 +95,7 @@ await t("⑦ 管理者の例外：禁止・アポ済み・商談中は入れず�
     item(71, ["arch", "evEmp"], { ck: "れいがい1" }),   // 条件外 → 例外で入る
     item(72, ["ng"], { ck: "れいがい2" }),              // kinbot の禁止 → 入れない
     item(73, ["ban"], { ck: "れいがい3" }),             // SF の禁止 → 入れない
-    item(74, ["apo"], { ck: "れいがい4" }),             // アポ済み → 入れない
+    item(74, ["meet"], { ck: "れいがい4" }),             // アポ済み → 入れない
     item(75, ["account", "evEmp"], { ck: "れいがい5" }),// 商談中 → 入れない
     item(76, ["arch"], { ck: "れいがい6" }),            // 例外の表に無い → 前と同じく外す
   ].map((x) => ({ ...x, fc: x.ck !== "れいがい6" }));

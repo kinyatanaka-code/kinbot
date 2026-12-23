@@ -76,16 +76,16 @@ const condOf = (cfg) => { try { return { fn: compileCond(cfg.cond).fn, err: "" }
 //   （mcicp.js preApply）。こうすると、管理者が条件を変えたときも DB を読み直さずにその場で数え直せる。
 //   MQL の8つ（2026-11-30 福井さん）：kinbot の名簿のアプローチ禁止・MOCHICA ユーザー＋ mcmql.js の6つ（SF のアプローチ禁止・番号3つ・商談中の会社・ゼロ帯のリード元）
 //   mu＝必須の証拠（server/mcmust.js mustCheck の1件。2026-12-11）。外れた条件の印（rej30・evGrad・evEmp）をほかの印と同じく付けておく
-function preOf(r, mq, mc, mu = null) {
+//   meet＝MOCHICALL で決まった商談の予定が今日以降にある会社か（r.meet は BALES の商談日）
+function preOf(r, mq, mc, mu = null, meet = false) {
   const flags = [];
   let other = "";
   if (r.ng) flags.push("ng");
   if (r.mcu) flags.push("mcu");
   //   今の定義に無い MQL の理由（夜に付け直す前の古い印など）は、前と同じくいつも外す（選べる条件に無いので、黙って通さない）
   if (mq && Array.isArray(mq.why)) for (const w of mq.why) { if (Object.hasOwn(MQL_WHY, w)) flags.push(w); else if (!other) other = String(w || "MQL 外"); }
-  if (r.apo) flags.push("apo");
+  if (r.meet || meet) flags.push("meet");
   if (mc && mc.done) flags.push("done");
-  if (r.rej) flags.push("rej");
   if (r.arch || r.sfarch) flags.push("arch");
   if (r.eout) flags.push("eout");
   if (mc && mc.whold) flags.push("whold");
@@ -102,7 +102,7 @@ function defsOf(cfg) {
     { no: 1, rules: [], data: "リスト管理の全取り込み（SF・BALES・CSV）。会社名の正規化と電話の末尾10けたで1社1件にまとめる" },
     { no: FLOW_KAKERU, rules: KAKE_RULES.filter(on).map((r) => r.label),
       note: `${off.length ? `外していない条件：${off.map((r) => r.label).join("・")}。` : ""}売れる形かどうか（従業員・採用人数・採用区分・業界）が分からない会社はまだ外さない。ただし必須の証拠（新卒媒体の掲載・従業員100名以上）がオンなら、証拠が無い会社は外す`,
-      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元／リスト管理の行の印（アポ・お断り・アーカイブ・従業員数）・MOCHICALL の終わった印・ヒアリングの検討時期／業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
+      data: "kinbot のアプローチ禁止の名簿・MOCHICA ユーザー／SF のアプローチ禁止・電話の除外と現アナ・電話番号・取引先の状況・リード元／リスト管理の行の印（商談の予定・アーカイブ・従業員数）・MOCHICALL の終わった印・ヒアリングの検討時期／業界・採用人数・従業員数・採用区分（企業調査・マイナビ・ヒアリング・SF）" },
     { no: 5, rules: [`ICP スコア${cfg.band.B}点未満`], note: `土台 ${cfg.base}点＋項目ごとの点（${cfg.w.length}行）。A＝${cfg.band.A}点〜・B＝${cfg.band.B}点〜・C＝${cfg.band.C}点〜`,
       data: Object.values(ATTR_LABEL).join("・") + "（静的な属性だけ。時期とインテントは混ぜない）" },
     { no: 6, rules: ["アポ獲得条件に当てはまらない"], cond: cfg.cond,
@@ -148,6 +148,17 @@ function baseOf(r, seg, mc, now, mu = null) {
   };
 }
 
+// 今日以降の商談の予定（2026-12-23 福井さん「重要なのは未来日で商談予定があるかどうか」）：MOCHICALL の記録のアポの日時。
+//   予定を取ったリードと別の行（別のリスト・電話違い）でも外れるように、行の印（src_key）と会社名の鍵の両方で当てる。
+//   読めないときは空（そのリードは MOCHICALL で終わった印が付いているので「かける」には出ない）
+async function meetSet() {
+  const out = { keys: new Set(), cos: new Set() };
+  const rows = (await P().query(`SELECT DISTINCT l.src, l.src_key, l.company FROM mc_call_logs g JOIN mc_call_leads l ON l.id = g.lead_id
+    WHERE NOT g.undone AND g.apo_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')`)
+    .catch((e) => { console.warn("[mc-flow] 商談の予定を読めませんでした（BALES の商談日だけで見ます）", e.message); return { rows: [] }; })).rows;
+  for (const r of rows) { if (r.src === "bales" && r.src_key) out.keys.add(r.src_key); const c = ckeyOf(r.company || ""); if (c && c.length >= 3) out.cos.add(c); }
+  return out;
+}
 // ---- 数える（全部の行を読む。同時に頼まれても1回だけ） ----
 //   _snap：統合リードの代表の行だけを覚えておく（条件を書き直したときに、DB を読み直さずにその場で数え直すため）
 let _snap = null, _running = null;
@@ -159,7 +170,10 @@ export function flowRun(why = "", deps = {}) {
     const cond = condOf(cfg);
     const bm = deps.balesMain ? await deps.balesMain().catch(() => null) : null;
     await mcBalesUniEnsure().catch((e) => console.warn("[mc-flow] 統合リードの控えを作り直せませんでした（前の控えで数えます）", e.message));
-    const { whenHoldSql } = await import("./mccall.js");
+    const { whenHoldSql, reviveEnded } = await import("./mccall.js");
+    //   お断り・アポで終わりにした会社のうち、日数がたって商談の予定も無いものを先に戻す（戻さないと条件に合っても「かける」に出ない）
+    await reviveEnded().catch((e) => console.warn("[mc-flow] 終わりにした会社を戻せませんでした（次の数え直しでもう一度ためします）", e.message));
+    const meets = await meetSet();
     const fk = await forceKeys();
     const now = Date.now(), keep = [], outL = [], outK = [], outS = [], outI = [], outB = [], outD = [], outU = [], outP = [], outC = [], outT = [], outF = [];   // outC・outT＝会社名の鍵・電話の下10けた（同じ会社の行をそろえる companyCap）
     let after = ["", ""], total = 0;
@@ -189,7 +203,7 @@ export function flowRun(why = "", deps = {}) {
         .catch((e) => { console.warn("[mc-flow] 採用人数の調べを読めませんでした（ほかの出どころで数えます）", e.message); return { rows: [] }; })).rows.map((x) => [x.ckey, x]) : []);
       rows.forEach((r, i) => {
         const k = keys[i], m = mc.get(k), seg = segs[i], d = r.d || {}, y = seg.ckey ? mn.get(seg.ckey) : null, h = (m && m.hearing) || {}, hz = seg.ckey ? hx.get(seg.ckey) : null;
-        const pre = preOf(r, mq.get(k), m, mu.get(k));
+        const pre = preOf(r, mq.get(k), m, mu.get(k), meets.keys.has(k) || (!!seg.ckey && meets.cos.has(seg.ckey)));
         const tg = parseInt(String(h.target || "").replace(/[^0-9]/g, ""), 10);
         const a = icpAttrs({ gyokai: seg.gyokai, source: seg.source, hires: hiresRead(tg, firstNum(m && m.hsf), firstNum(m && m.rhc), firstNum(y && y.ph), firstNum(hz && hz.wh), hz && hz.sz, firstNum(d["採用人数"])),
           empText: d.numberOfEmployees || d["従業員数"] || (m && m.remp) || "", needText: [m && m.rtxt, h.need_who, h.need && h.need.who].filter(Boolean).join(" "), mynavi: y ? y.st : null });
@@ -258,9 +272,9 @@ async function snap(deps, fresh = false) {
 function restage(items, cfg, fn) {
   return items.map((x) => { const s = forceStage(stageOf(preApply(x.pre, cfg, x.a), x.a, cfg, fn, x.base), x.pre, x.fc); return { ...x, st: s.st, drop: s.drop, icp: s.icp }; });
 }
-// 管理者の例外（mc_flow_force）でも外す印：禁止（kinbot の名簿・SF）・MOCHICA ユーザー・アポ獲得済み・商談中／利用中・かけられる番号が無い。
+// 管理者の例外（mc_flow_force）でも外す印：禁止（kinbot の名簿・SF）・MOCHICA ユーザー・商談の予定がある・商談中／利用中・かけられる番号が無い。
 //   かけてはいけない会社・かけても意味のない会社は、管理者が選んでも入れない（2026-12-18 福井さん「アプ禁以外全件」「商談中・アポ済みの4社は外す」）
-export const FORCE_NEVER = ["ng", "ban", "mcu", "apo", "account", "phone_none", "phone_free", "phone_sf"];
+export const FORCE_NEVER = ["ng", "ban", "mcu", "meet", "account", "phone_none", "phone_free", "phone_sf"];
 export const FORCE_DROP = "管理者の例外で架けるリストに入れた";
 //   s＝stageOf の結果。fc＝例外の表にある会社。架けるリストの外（st < 4）なら、外せない印が無いときだけ架けるリストに上げる
 export function forceStage(s, pre, fc) {
@@ -315,13 +329,13 @@ export async function flowWhyOf(leads, items, cfg, fn) {
   for (const r of can) { const n = await liftOf([r]); if (n) lift.push({ why: r.label, n }); }
   lift.sort((a, b) => b.n - a.n);
   const ev = can.filter((r) => r.k === "evGrad" || r.k === "evEmp");
-  //   かけてはいけない・かけても意味がない会社（前の MQL の条件・アポ済み・終わった・お断り・30日の断り）は、まとめて外すときも残す
-  const KEEP = new Set(["apo", "done", "rej", "rej30"]);
+  //   かけてはいけない・かけても意味がない会社（前の MQL の条件・商談の予定・終わった・30日の断り）は、まとめて外すときも残す
+  const KEEP = new Set(["meet", "done", "rej30"]);
   const soft = can.filter((r) => r.g !== "mql" && !KEEP.has(r.k));
   const combo = [
     { why: "必須の証拠（新卒媒体・従業員100名以上）を2つとも外す", n: ev.length ? await liftOf(ev) : 0 },
     { why: "「売れる形でない」を全部外す", n: await liftOf(can.filter((r) => r.g === "out")) },
-    { why: "かけてはいけない会社（禁止・MOCHICA ユーザー・番号なし・商談中など）とアポ済み・終わった・お断り・30日の断りだけ残し、ほかを全部外す", n: await liftOf(soft) },
+    { why: "かけてはいけない会社（禁止・MOCHICA ユーザー・番号なし・商談中など）と商談の予定・終わった・30日の断りだけ残し、ほかを全部外す", n: await liftOf(soft) },
   ];
   //   お断り・アーカイブ／リサイクルの印で外れている会社が、売れる形の3つの条件（mcicp.js strongOk）のどれを満たしていないか（2026-12-15）。
   //   1社で複数に当たれば、それぞれに数える。ほかの外す理由（禁止・商談中など）が先に当たる会社も含む

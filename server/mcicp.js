@@ -103,9 +103,12 @@ export const OUT_RULES = [
 // 段3「かけられる」で外す条件（2026-11-30 福井さん「かけるリストの定義を切り口タブで直せるように」）。上から順に見て、オンの条件で最初に当たったものを落ちた理由にする。
 //   どれを外すかは管理者が選ぶ（既定は今までどおり全部オン）。当たるかどうかの印は流れを数えるときに DB から作る（server/mcflow.js preOf）
 export const CALL_RULES = [
-  { k: "apo", label: "アポ獲得済み" },
-  { k: "done", label: "MOCHICALL で終わった（お断り・アポなど）" },
-  { k: "rej", label: "お断り" },
+  //   2026-12-23 福井さん「アポ獲得かどうかは条件に含まない。重要なのは未来日で商談予定があるかどうか」「お断りも条件から外して」：
+  //   前の「アポ獲得済み」「お断り」は、昔の架電結果に印が残っているだけで外していた（失注して掘り起こしたい会社が戻れなかった）。
+  //   代わりに、今日以降の商談の予定がある会社だけを外す（server/mcflow.js meetSet・db.js BMEET）。
+  //   断られた直後にかけ直さないための日数（rej30・「最近かけた」の中の断りの90日）は別の条件なので、そのまま
+  { k: "meet", label: "商談の予定がある（今日以降の日付）" },
+  { k: "done", label: "MOCHICALL で終わった（番号違い・窓口一本化など。お断り・アポは日数がたつと戻る）" },
   { k: "arch", label: "アーカイブ・リサイクル" },
   { k: "eout", label: "従業員99人以下（リスト管理の対象外）" },
   { k: "whold", label: "検討時期待ち（2か月より先）" },
@@ -148,7 +151,7 @@ AND (
 )`;
 export const ICP_DEFAULT = Object.freeze({
   mql: Object.fromEntries(MQL_RULES.map((r) => [r.k, true])),
-  call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
+  call: { meet: true, done: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true, hiresMin: true, noShinsotsu: true },
   //   架けるリストの数の条件（2026-12-09）：recentDays＝最近かけたとみなす日数・whenM＝検討時期が今月〜何か月後なら外さない（-1＝例外なし）・hires＝採用目標の下限
   //   recentDays は RECENT_DAYS（server/mccallable.js）に固定（2026-12-14。前は180日で、今日の分の14日と別だった）
@@ -341,7 +344,7 @@ const isOn = (r, cfg) => r.lock || !!((cfg[r.g] || ICP_DEFAULT[r.g] || {})[r.k])
 //   採用目標が kp.hires 名以上と分かっている会社。昔のお断り・SF のアーカイブ／リサイクルは、もう一度かける理由があるので外さない。
 //   禁止（lock）・商談中・アポ済み・MOCHICALL で終わった・30日以内の断り・最近かけた は今までどおり外す。
 //   戻すときは環境変数 MC_STRONG_OFF=1（前と同じく、お断り・アーカイブはいつも外す）
-export const STRONG_SKIP = ["rej", "arch"];
+export const STRONG_SKIP = ["arch"];   // お断りは 2026-12-23 に条件そのものをやめたので、ここには要らない
 const HIRE_LO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21〜50名": 21, "51名以上": 51 };
 export function strongOk(pre, a, cfg = ICP_DEFAULT) {
   if (!pre || !pre.mu || !a) return false;

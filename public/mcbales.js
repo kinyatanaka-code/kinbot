@@ -706,7 +706,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     //   人の画面・今日の分・配るで使う式（server/db.js bCanCall＝流れの判定を含む）で数えた can を使う。読めなかったときだけ流れの所有者別の数（tmTxt）
     const kakeTxt = (nm) => callN.has(nm) ? `${Number(act.get(nm) || 0).toLocaleString()}<small>件</small>` : tmTxt(nm);
     const cantTxt = (nm) => { if (!callN.has(nm)) return ""; const c = callN.get(nm), k = c - (act.get(nm) || 0);
-      return k > 0 ? `<small class="bl-lc-cant" title="持ち（この人が持っていて、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、アポ済み・お断り・SF でアーカイブ／リサイクル・かけるリストの条件外（最近かけた・必須の証拠なしなど）の会社は、かけるリストに入りません">持ち ${c.toLocaleString()}件のうち かけるリスト外 ${k.toLocaleString()}件</small>` : ""; };
+      return k > 0 ? `<small class="bl-lc-cant" title="持ち（この人が持っていて、リサイクル・アーカイブ以外）${c.toLocaleString()}件のうち、商談の予定がある・SF でアーカイブ／リサイクル・かけるリストの条件外（最近かけた・必須の証拠なしなど）の会社は、かけるリストに入りません">持ち ${c.toLocaleString()}件のうち かけるリスト外 ${k.toLocaleString()}件</small>` : ""; };
     const nur = new Map((d2.items || []).map((v) => [v.v, v.n])); nur.set("", d2.blank || 0);
     if (members == null) { try { members = (await api("/api/mochica/bales/members")).members; } catch { members = null; } }
     const box = root.querySelector("[data-mems]"); if (!box || !root.isConnected) return;
@@ -918,7 +918,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       //   かけるリストの内訳（2026-12-07 福井さん「かけるリストと残りの架け先の件数が合わない」）：残りの架け先＋かけられない会社＝かけるリスト。
       //   メンバー別のカードの「残りの架け先」と、没収の下見の件数も同じ式で数えている（server/db.js mcBalesStages・mcBalesCallSplitAll・mcSeizePlan）
       const nn = (x) => Number(x || 0).toLocaleString();
-      if (d.cant != null) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote" title="かけるリストに入らない会社は、今日の分にも入らず、配ることもありません。管理者は「没収」でアポ済み・お断り・SF の状態の会社の担当を外せます（かけるリストの条件外の会社を抜くのは「条件外を抜く（全員）」）">かけるリスト <b>${nn(d.can)}</b>件・かけるリスト外 ${nn(d.cant)}件${d.cant ? `（アポ済み ${nn(d.cant_apo)}・お断り ${nn(d.cant_rej)}・SF でアーカイブ／リサイクル ${nn(d.cant_sf)}・かけるリストの条件外 ${nn(d.cant_flow)}）` : ""}</small>`);
+      if (d.cant != null) sb.querySelector('[data-mst="call"]')?.insertAdjacentHTML("beforeend", `<small class="bl-tdnote" title="かけるリストに入らない会社は、今日の分にも入らず、配ることもありません。管理者は「没収」で SF でアーカイブ／リサイクルの会社の担当を外せます（かけるリストの条件外の会社を抜くのは「条件外を抜く（全員）」）">かけるリスト <b>${nn(d.can)}</b>件・かけるリスト外 ${nn(d.cant)}件${d.cant ? `（SF でアーカイブ／リサイクル ${nn(d.cant_sf)}・かけるリストの条件外（商談の予定ありも含む） ${nn(d.cant_flow)}）` : ""}</small>`);
       const sb2 = root.querySelector("[data-mstg2]");
       if (sb2) sb2.innerHTML = `<div class="bl-mgrp"><span class="bl-mgrp-h">かけるリストの内訳</span><div class="bl-mgrp-in">${[["newlist", "新規リスト", "SF に「新規」の商談が無い会社"], ["pastlost", "過去失注リスト", "SF に「新規」の商談がある会社"]].map(card).join("")}</div></div>${[S.recycle, S.archive].map(card).join("")}`;
       root.querySelectorAll("[data-mst]").forEach((b) => b.addEventListener("click", () => { cur = m0.list_key; mode = "list"; memberF = label; fcol = oc; fval = mh.blank ? "" : mh.name; q = ""; crF = ""; sfF = ""; srcF = ""; stgF = b.dataset.mst; retMem = mh; page = 0; openList(); }));
@@ -932,7 +932,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const must = !!tg.must;   // 条件外を抜く（必須の証拠がそろわない会社。かけられる会社でも抜く。2026-12-11）
     const wide = !!tg.wide || must;   // 全部抜く（ナーチャリング・追いかけ以外。かけられる会社も抜く）。must も「今日の分に入っているだけの会社は抜く」は同じ
     const who = tg.all ? "メンバー別の全員" : `${tg.member} さん`, qs = (tg.all ? "all=1" : `member=${encodeURIComponent(tg.member)}`) + (must ? "&must=1" : wide ? "&wide=1" : ""), body0 = { ...(tg.all ? { all: true } : { member: tg.member }), ...(must ? { must: true } : wide ? { wide: true } : {}) };
-    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の${must ? "条件外を抜く（新卒媒体・従業員100名以上・30日のお断り）" : wide ? "全部抜く（ナーチャリング・追いかけ以外）" : "没収（アポ済み・お断り・SF の状態の会社）"}</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
+    const sh = sheet(`<h3 class="bl-sh-t" style="display:flex;align-items:center;gap:6px;color:#9A3412">${SEIZE_ICO}${esc(who)}の${must ? "条件外を抜く（新卒媒体・従業員100名以上・30日のお断り）" : wide ? "全部抜く（ナーチャリング・追いかけ以外）" : "没収（SF でアーカイブ／リサイクルの会社）"}</h3><div data-sz><p class="mc-note">数えています…</p></div>`);
     const box = sh.querySelector("[data-sz]"), nn = (x) => Number(x || 0).toLocaleString();
     const post = (b) => api("/api/mccall/seize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body0, ...b, confirm: true }) });
     const btns = (l, r) => `<div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap"><span>${l || ""}</span><span style="display:flex;gap:8px">${r}</span></div>`;
@@ -945,7 +945,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       const w = d.why || {}, k = d.keep || {}, by = d.by || {};
       const ppl = tg.all ? (d.people || []).filter((x) => (wide ? x.call : x.cant)) : [];
       const smp = tg.all ? [] : d.sample || [];
-      box.innerHTML = `<p class="mc-note" style="line-height:1.9">持ち <b>${nn(d.call)}</b>件 ＝ アポ済み・お断り・SF の状態に当たらない会社 <b>${nn(d.can)}</b>件 ＋ 当たる会社 <b>${nn(d.cant)}</b>件（アポ済み ${nn(w.apo)}・お断り ${nn(w.rej)}・SF でアーカイブ／リサイクル ${nn(w.sf)}）</p>
+      box.innerHTML = `<p class="mc-note" style="line-height:1.9">持ち <b>${nn(d.call)}</b>件 ＝ 商談の予定・SF のアーカイブ／リサイクルに当たらない会社 <b>${nn(d.can)}</b>件 ＋ 当たる会社 <b>${nn(d.cant)}</b>件（アポ済み ${nn(w.apo)}・お断り ${nn(w.rej)}・SF でアーカイブ／リサイクル ${nn(w.sf)}）</p>
         <p class="mc-note" style="line-height:1.9">${must ? `かけるリスト ${nn(d.call)}件のうち、必須の証拠がそろわない <b style="color:#9A3412">${nn(d.n)}件</b>（新卒媒体の掲載の証拠なし ${nn((d.mustWhy || {}).evGrad)}・従業員100名以上の証拠なし ${nn((d.mustWhy || {}).evEmp)}・直近30日にコールで断られた ${nn((d.mustWhy || {}).rej30)}。1社で重なることがあります）の担当を外して、未割り振りに戻します。かけるリストに入っていてまだかけていない会社も外すので、外した人のかけるリストは作り直しになります。抜いたあとは「かけるの状態」の「全員のかけるリストをそろえる」で、条件に合う会社を全員に同じ件数ずつ配り直します。<br><a href="/api/mccall/must?csv=1" download style="color:#0d5b47;font-weight:700">かけるリストの証拠の一覧（CSV：会社ごとの新卒媒体と URL・従業員数と出どころ・30日の断り）</a>`
           : wide ? `かけるリスト ${nn(d.call)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（かけられる ${nn(by.can)}・お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。かけるリストに入っていてまだかけていない会社も外すので、外した人のかけるリストは作り直しになります。`
           : `かけられない ${nn(d.cant)}件のうち <b style="color:#9A3412">${nn(d.n)}件</b>（お断り ${nn(by.rej)}・SF の状態 ${nn(by.sf)}）の担当を外して、未割り振りに戻します。`}<br>

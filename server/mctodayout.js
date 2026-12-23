@@ -34,7 +34,7 @@
 //   ・90日を過ぎたら外さない。次にかける日・検討時期は、その日・その時期が来たら外さない（毎朝の作り直しで判定し直す）。
 //   ・今日のうちの時刻が決まっている掛け直しは外さない（その時刻に「かける」に出る）。ただし自動の掛け直しで時刻がまだのものは上の wait（2026-12-07）。
 //   ・外した会社は消さない。担当・手持ち300件の数え方・補充は変えない（今日の分を選ぶときに外すだけ）。
-//   ・BALES の最終架電結果が「お断り」の会社は、今までどおり期間を問わず入れない（2026-11-23 田中さん。db.js bCanCall）。ここでは変えない。
+//   ・BALES の最終架電結果が「お断り」の会社は、断られてから90日を過ぎれば入れる（2026-12-23 福井さん「お断りも条件から外して」。前は期間を問わず入れなかった）。
 //   ・DB を読むだけ。AI・有料の API・SF は使わない。新しい定期処理も足さない（今日の分を作るときに一緒に判定する）。
 import { dbPool, setTodayOutRule, mcHoldPeek, listUsers, approachKeys } from "./db.js";
 import { sfQueryAll } from "./salesforce.js";   // 「前回の結果がアポ獲得」の SF リードの一覧を読むだけ（1時間に1回まで）
@@ -52,13 +52,15 @@ export const GATE_DAYS = BLOCK.days;
 export const TODAY_OUT_WHY = { ...TODAY_OUT_REASONS, gate: `受付での断り（${GATE_DAYS}日以内）` };   // 理由の名前と説明は mccallable.js の1か所。受付ブロックの日数だけここで決める
 const GOOD = ["apo", "doc_send", "follow", "callback_req"];   // 断られたあとにこれがあれば、断られた会社にしない
 
-// ---- SF の Mochica リードで「前回の結果」がアポ獲得（コンバート前）の会社（2026-12-09 福井さん） ----
+// ---- SF の Mochica リード（コンバート前）で、初回商談日が今日以降の会社 ----
+//   2026-12-23 福井さん「アポ獲得かどうかは条件に含まない。重要なのは未来日で商談予定があるか」：「前回の結果がアポ獲得」（多くは数年前の結果）で外すのをやめ、
+//   SF のリードの初回商談日（dayone_opportunity__c）が今日以降かどうかで見る。下の説明は前の決まりのときの経緯（一覧の読み方は同じ）
 //   なぜ要るか：アポが取れても、商談を立てる（コンバート）前はアポ禁の名簿（SF の商談から作る）に入らない。
 //   MOCHICALL のリードは夜に読み直す SF の控え（sfx）で分かるが、まだ MOCHICALL に入っていない BALES の行には SF の値が無いので、SF から一覧を読む。
 //   コンバート済みのリードは見ない：アポのあと失注した会社（過去失注・失注リサイクルでまたかける会社）まで外してしまうため。
 //   商談が進行中・受注の会社は、名簿の「SF商談あり」で外れる。
 //   SF を読むのは今日の分を作るときだけ、1時間に1回まで（件数は数百件）。読めないときは前の一覧のまま（初めから読めなければ外さない＝今までどおり）
-const SF_PREV_SOQL = "SELECT Id, Company, Phone, MobilePhone FROM Lead WHERE RecordType.Name = 'Mochica（リード）' AND IsConverted = false AND last_action_status__c LIKE '%アポ獲得%'";
+const SF_PREV_SOQL = "SELECT Id, Company, Phone, MobilePhone FROM Lead WHERE RecordType.Name = 'Mochica（リード）' AND IsConverted = false AND dayone_opportunity__c >= TODAY";
 const SF_PREV_TTL = 60 * 60e3;
 let _sfPrev = { at: 0, ids: new Set(), keys: new Set(), n: 0 };
 const id15 = (v) => { const s = String(v || "").trim(); return /^00Q[0-9A-Za-z]{12,15}$/.test(s) ? s.slice(0, 15) : ""; };
@@ -78,7 +80,7 @@ async function sfPrevApo(sfOwner) {
   const owner = sfOwner ? await sfOwner().catch(() => "") : "";
   if (!owner) return _sfPrev;
   try { _sfPrev = sfPrevBuild(await sfQueryAll(owner, SF_PREV_SOQL, 5000)); }
-  catch (e) { console.warn("[mcTodayOut] SF の「前回の結果がアポ獲得」のリードを読めませんでした（前の一覧のまま）", e.message); _sfPrev = { ..._sfPrev, at: Date.now() - SF_PREV_TTL + 10 * 60e3 }; }   // 失敗したら10分あけて読み直す
+  catch (e) { console.warn("[mcTodayOut] SF の「初回商談日が今日以降」のリードを読めませんでした（前の一覧のまま）", e.message); _sfPrev = { ..._sfPrev, at: Date.now() - SF_PREV_TTL + 10 * 60e3 }; }   // 失敗したら10分あけて読み直す
   return _sfPrev;
 }
 //   1社（リードの ID・会社名・電話のどれか）が一覧に当たるか
@@ -134,7 +136,7 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
           ${queueOutCols ? queueOutCols("k") : "NULL AS emp_t, NULL AS emp_r, NULL AS st_sf, NULL AS st_b"},
           (${hid}) AS hide, k.done AS fin, ${calledTodaySql("k.", "(date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')")} AS done,
           k.next_at, k.next_why, k.last_at, k.assigned_to, (${whenHoldSql("k")}) AS whold,
-          (k.sfx IS NOT NULL AND NOT (k.sfx ? '_missing') AND COALESCE(k.sfx->>'last_action_status__c', '') ~ 'アポ獲得' AND COALESCE(k.sfx->>'IsConverted', 'false') <> 'true') AS sfprev,
+          false AS sfprev,
           EXISTS (SELECT 1 FROM mc_call_lists tl WHERE tl.id = k.list_id AND tl.today_src AND NOT tl.closed) AS tl,
           ${one("= 'reject'")} AS rej, ${one("= 'blocked'")} AS blk, ${one(`IN (${GOOD.map((x) => `'${x}'`).join(",")})`)} AS pos
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)

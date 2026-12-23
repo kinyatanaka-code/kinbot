@@ -79,29 +79,30 @@ else {
   await db.exec(`CREATE TABLE mochica_bales_rows (list_key TEXT, row_key TEXT, data JSONB, sf JSONB, PRIMARY KEY (list_key, row_key));
     CREATE TABLE mc_flow_rows (list_key TEXT, row_key TEXT, st SMALLINT, PRIMARY KEY (list_key, row_key));`);
   //   db.js と同じ形の式（ステージ・アポ獲得）。中身は db.js の BALES_STG.call と BAPO を簡単にしたもの
-  const call = `COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'`, apo = `(COALESCE(r.data->>'callResult','') ~ 'アポ獲得')`;
-  const CAN = balesCallableSql({ call, apo, kakeru: 4 }), ALIVE = balesCallableSql({ call, apo });
+  const call = `COALESCE(r.data->>'lastLeadStageName','') !~ '(アーカイブ|リサイクル)'`, meet = `(COALESCE(r.data->>'meet','') = 'y')`;
+  const CAN = balesCallableSql({ call, meet, kakeru: 4 }), ALIVE = balesCallableSql({ call, meet });
   const cnt = async (w) => Number((await db.query(`SELECT count(*) AS n FROM mochica_bales_rows r WHERE ${w}`)).rows[0].n);
   await db.exec(`INSERT INTO mochica_bales_rows VALUES
     ('L','a','{"callResult":""}','{}'),            -- 流れで st=4（かけるリスト）
     ('L','b','{"callResult":""}','{}'),            -- 流れで st=1（条件外：最近かけた・証拠なしなど）
     ('L','c','{"callResult":""}','{}'),            -- まだ判定していない（取り込んだばかり）
-    ('L','d','{"callResult":"担当者お断り"}','{}'),  -- お断り
-    ('L','e','{"callResult":"アポ獲得"}','{}'),      -- アポ済み
+    ('L','d','{"callResult":"担当者お断り"}','{}'),  -- 昔のお断り（2026-12-23 から外さない）
+    ('L','e','{"callResult":"アポ獲得"}','{}'),      -- 昔のアポ（2026-12-23 から外さない）
+    ('L','g','{"callResult":"アポ獲得","meet":"y"}','{}'),  -- 今日以降の商談の予定がある
     ('L','f','{"lastLeadStageName":"アーカイブ"}','{}');
-    INSERT INTO mc_flow_rows VALUES ('L','a',4),('L','b',1),('L','d',1),('L','e',6),('L','f',1);`);
+    INSERT INTO mc_flow_rows VALUES ('L','a',4),('L','b',1),('L','d',4),('L','e',6),('L','f',1),('L','g',6);`);
   await t("③ かけるリストの式：流れの条件外(b)を数えず、判定前(c)は数える", async () => {
     const rows = (await db.query(`SELECT r.row_key FROM mochica_bales_rows r WHERE ${CAN} ORDER BY 1`)).rows.map((x) => x.row_key);
-    assert.deepEqual(rows, ["a", "c"]);
+    assert.deepEqual(rows, ["a", "c", "d", "e"]);
   });
-  await t("④ 没収・追いかけの式は流れを見ない（前と同じ a・b・c）", async () => {
+  await t("④ 没収・追いかけの式は流れを見ない（a〜e。商談の予定 g とアーカイブ f だけ外す）", async () => {
     const rows = (await db.query(`SELECT r.row_key FROM mochica_bales_rows r WHERE ${ALIVE} ORDER BY 1`)).rows.map((x) => x.row_key);
-    assert.deepEqual(rows, ["a", "b", "c"]);
+    assert.deepEqual(rows, ["a", "b", "c", "d", "e"]);
   });
-  await t("③ 持ち＝かけるリスト＋外（アポ・お断り・SF・条件外）が足し算で合う", async () => {
+  await t("③ 持ち＝かけるリスト＋外（商談の予定・SF・条件外）が足し算で合う", async () => {
     const all = await cnt(call), can = await cnt(CAN), flowOut = await cnt(`${call} AND ${ALIVE} AND NOT (${CAN})`);
-    const apoN = await cnt(`${call} AND ${apo}`), rejN = await cnt(`${call} AND NOT ${apo} AND COALESCE(r.data->>'callResult','') ~ 'お断り'`);
-    assert.equal(all, can + apoN + rejN + flowOut, `持ち ${all} ＝ かけるリスト ${can} ＋ アポ ${apoN} ＋ お断り ${rejN} ＋ 条件外 ${flowOut}`);
+    const meetN = await cnt(`${call} AND ${meet}`);
+    assert.equal(all, can + meetN + flowOut, `持ち ${all} ＝ かけるリスト ${can} ＋ 商談の予定 ${meetN} ＋ 条件外 ${flowOut}`);
     assert.equal(flowOut, 1);
   });
   await t("③ flowInSql は別名を変えても使える", async () => {

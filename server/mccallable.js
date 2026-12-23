@@ -50,7 +50,7 @@ export const GATE_WHY = {
   hidden: "重複・NG・取り込み中で見えない行",
   unjudged: "かけるリストの判定がまだ（取り込んだばかり。次の数え直しのあとで入れられます）",
   flow: "かけるリストの条件外",
-  dead: "アポ獲得・お断り・SF のアーカイブ／リサイクル",
+  dead: "商談の予定がある・SF のアーカイブ／リサイクル",
   nolink: "MOCHICALL のリードがリスト管理の行とつながらない",
 };
 // 流れが「お断り・アーカイブ／リサイクルの印はあるが、売れる形がはっきりしているので架けるリストに入れた」と判定した行か（2026-12-15 福井さん。mcicp.js strongOk）。
@@ -81,7 +81,7 @@ export const CALLABLE_WHY = {
   ban: "アプローチ禁止（アポ禁）",
   done: "今日もうかけた（次の時刻なし）",
   out: "対象外（従業員99名以下・SF のリードがアーカイブ）",
-  sfapo: "SF でアポ獲得済み（商談が進行中・受注／SF のリードの前回の結果がアポ獲得）",
+  sfapo: "商談が進行中・受注／SF のリードの初回商談日が今日以降",
   fin: "MOCHICALL で終わりにした会社（アポ・お断りなど）",
   recent: `直近${RECENT_DAYS}日以内にかけた`,
   // ここから下は、いま今日の分に入っている会社を「かける」の並びと同じ式で見たときだけ出る理由（mccall.js slotAudit）
@@ -99,15 +99,16 @@ export const SLOT_REASONS = pick("callable", "done", "wait", "later", "skip", "w
 export const emptyOutCount = () => ({ n: 0, reject: 0, gate: 0, later: 0, when: 0, recent: 0, sfapo: 0, hide: 0, ban: 0, done: 0, fin: 0, out: 0 });
 
 // ---- ① BALES の行で見る決まり（SQL）----
-//   リサイクル・アーカイブのステージでなく、アポ獲得でなく、SF のリードがアーカイブ／リサイクルでなく、最終架電結果がお断りでない行。
-//   call＝ステージの式（r.data->>… の形）、apo＝アポ獲得の式。どちらも db.js が持っているので渡してもらう。
+//   リサイクル・アーカイブのステージでなく、今日以降の商談の予定がなく、SF のリードがアーカイブ／リサイクルでない行。
+//   2026-12-23 福井さん：最終架電結果の「アポ獲得」「お断り」では外さない（昔の結果が残っているだけの会社を戻すため）。断られてからの日数は流れと callableWhy で見る
+//   call＝ステージの式（r.data->>… の形）、meet＝商談の予定がある式（db.js BMEET）。どちらも db.js が持っているので渡してもらう。
 //   kakeru を渡すと、流れでかけるリストの条件外と判定された行も外す（＝かけるリスト。2026-12-14）。
 //   渡さないのは、没収（担当を外す）と追いかけ（約束の掛け直し）だけ。定義を広げると、没収で外す会社が黙って増える・約束した会社に電話できなくなるため
-export function balesCallableSql({ call, apo, kakeru = null }) {
-  const alive = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)' AND COALESCE(r.data->>'callResult','') !~ 'お断り'`;
-  if (kakeru == null) return `${alive} AND NOT ${apo}`;
-  //   かけるリスト：流れが pass を付けた行（売れる形がはっきりした会社）は、ステージ・SF のアーカイブ／リサイクル・お断りで外さない（2026-12-15）。アポ獲得はいつも外す
-  return `NOT ${apo} AND (${flowPassSql("r.")} OR (${alive})) AND ${flowInSql("r.", kakeru)}`;
+export function balesCallableSql({ call, meet, kakeru = null }) {
+  const alive = `${call} AND COALESCE(r.sf->'sum'->>'status','') !~ '(アーカイブ|リサイクル)'`;
+  if (kakeru == null) return `${alive} AND NOT ${meet}`;
+  //   かけるリスト：流れが pass を付けた行（売れる形がはっきりした会社）は、ステージ・SF のアーカイブ／リサイクルで外さない（2026-12-15）。商談の予定がある会社はいつも外す
+  return `NOT ${meet} AND (${flowPassSql("r.")} OR (${alive})) AND ${flowInSql("r.", kakeru)}`;
 }
 
 // ---- ③ MOCHICALL のリードで見る決まり（SQL）----
@@ -141,7 +142,7 @@ export function callableWhy(it = {}, mc = null, day = "", now = Date.now(), { hu
   //   SF で商談が立った会社（アポ獲得済み：進行中・受注）は、名簿の理由が「SF商談あり」。ほかの禁止と分けて sfapo に数える（2026-12-09 福井さん）
   const bh = m.ban || it.ban;
   if (bh) return SF_APO_RE.test(String(bh)) ? "sfapo" : "ban";
-  //   SF の Mochica リードの「前回の結果」がアポ獲得（コンバート前）の会社も同じく外す（2026-12-09 福井さん）
+  //   SF の Mochica リード（コンバート前）の初回商談日が今日以降の会社も同じく外す（2026-12-23 福井さん。前は「前回の結果がアポ獲得」なら何年前でも外していた）
   if (m.sfprev || it.sfprev) return "sfapo";
   if (m.hide) return "hide";
   if (m.done) return "done";
