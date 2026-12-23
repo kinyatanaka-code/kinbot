@@ -5074,7 +5074,7 @@ async function tbInit() {
   });
   document.addEventListener("click", (e) => { if (!e.target.closest(".stc, .tb-pop")) document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); });
   document.addEventListener("click", (e) => { if (!e.target.closest(".tb-whof, #tbWho")) document.querySelectorAll(".tb-whof").forEach((x) => x.remove()); });
-  window.addEventListener("scroll", () => document.querySelectorAll(".tb-pop").forEach((x) => x.remove()), true);
+  window.addEventListener("scroll", (e) => { if (e.target.closest && e.target.closest(".tb-pop")) return; document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); }, true);   // 小窓の中を送ったときは閉じない
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
   tbLoad(); gtAuto("", tbLoad);
@@ -5219,7 +5219,10 @@ function tbStatusPop(b, onPick) {
   document.querySelectorAll(".tb-pop").forEach((x) => x.remove());
   const pop = document.createElement("div"); pop.className = "tb-pop";
   pop.innerHTML = `<small>自分たちボール</small>` + TB_ST.filter((x) => x[2] === "自分たち").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}${n === "提出中" ? "（社内チェック中）" : ""}</button>`).join("") + `<small>お客さんボール</small>` + TB_ST.filter((x) => x[2] === "お客さん").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("") + `<small>ブレインバースボール</small>` + TB_ST.filter((x) => x[2] === "ブレインバース").map(([n, c]) => `<button type="button" class="tb-st ${c}" data-set="${n}">${n}</button>`).join("");
-  const rc = b.getBoundingClientRect(); Object.assign(pop.style, { left: `${Math.min(innerWidth - 120, rc.left + rc.width / 2)}px`, top: `${rc.bottom + 4}px` }); document.body.appendChild(pop);
+  const rc = b.getBoundingClientRect(); pop.style.left = `${Math.max(93, Math.min(innerWidth - 93, rc.left + rc.width / 2))}px`; document.body.appendChild(pop);
+  //   いつも下に開いていたので、画面の下のほうの行では選択肢が画面の外に出て押せなかった（2026-12-23 鶴川さん）。下に入らなければ上に、上にも入らなければ画面の中に収める
+  const ph = pop.offsetHeight, below = rc.bottom + 4, above = rc.top - 4 - ph;
+  pop.style.top = `${below + ph <= innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, innerHeight - 8 - ph)}px`;
   pop.querySelectorAll("[data-set]").forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); pop.remove(); onPick(x.dataset.set); }));
 }
 
