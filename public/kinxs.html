@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261223e" />
+    <link rel="stylesheet" href="style.css?v=20261223f" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1942,6 +1942,14 @@
   #vTask:not([hidden]){display:flex;flex-direction:column;min-height:0;}
   #vTask > .tb-bar, #vTask > .tb-legend{flex:none;}
   #vTask > #tbBody{flex:1;min-height:0;overflow:auto;padding-right:4px;padding-bottom:20px;}
+  /* 見出しの行（No.・企業名…）は、下へ送っても上に残す。企業ごとのときは会社名も一緒に残す（2026-12-23 鶴川さん）。
+     表の箱（.tb-t）が自分で送る作りだと見出しが留まらないので、横の送りも外側（#tbBody）にまとめる */
+  #tbBody .tb-g{min-width:1105px;}
+  #tbBody .tb-t{overflow:visible;}
+  #tbBody .tb-r.hd{position:sticky;top:0;z-index:6;box-shadow:0 2px 5px rgba(11,59,46,.10);border-radius:0 8px 0 0;}
+  #tbBody .tb-r.hd>div:last-child{border-radius:0 8px 0 0;}
+  #tbBody .tb-gh{position:sticky;top:0;z-index:7;box-sizing:border-box;height:34px;margin:0;padding:0 0 4px;background:#f3f6f4;}
+  #tbBody .tb-t.grp .tb-r.hd{top:34px;}
   /* 対応者の絞り込み：いくつでも選べる（2026-12-17 田中さん「複数選択できるようにしたい」） */
   .tb-whobtn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-align:left;min-width:150px;justify-content:space-between;}
   .tb-whobtn::after{content:"";width:7px;height:7px;border-right:2px solid #14302A;border-bottom:2px solid #14302A;transform:rotate(45deg) translateY(-2px);}
@@ -2139,8 +2147,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261223e" defer></script>
-    <script src="kinxs.js?v=20261223e"></script>
+    <script src="kbchat.js?v=20261223f" defer></script>
+    <script src="kinxs.js?v=20261223f"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
