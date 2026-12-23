@@ -4183,7 +4183,8 @@ export function registerMcCall(app, deps) {
     const ordSql = tm && /^\d{4}-\d{2}-\d{2}$/.test(tm.day) ? ` (CASE WHEN today_day = '${tm.day}' THEN today_ord END) ASC NULLS LAST,` : "";
     //   施策の会社は、約束の掛け直しの次に候補へ入れる（掛け直しだけで300件が埋まっても漏れないように。画面の並びも rankQueue で同じ順。2026-12-23）
     const mz = tm ? _todayMeas.get(u) : null, meas = mz && mz.day === tm.day && mz.map.size ? mz.map : null;
-    const measSql = meas ? `COALESCE(next_why = $3 AND next_at > now() - interval '${STALE_NEXT_DAYS} days', false) DESC, (id = ANY('{${[...meas.keys()].filter(Number.isInteger).join(",")}}'::bigint[])) DESC, ` : "";
+    const measIds = meas ? [...meas.keys()].filter(Number.isInteger).join(",") : "";
+    const measSql = meas ? `COALESCE(next_why = $3 AND next_at > now() - interval '${STALE_NEXT_DAYS} days', false) DESC, (id = ANY('{${measIds}}'::bigint[])) DESC, ` : "";
     const rankOrder = `${measSql}(next_at IS NOT NULL AND next_at > now() - interval '${STALE_NEXT_DAYS} days') DESC, COALESCE(next_why = $3, false) DESC,${ordSql} apo_p DESC NULLS LAST, next_at DESC NULLS LAST, COALESCE(hot,0) DESC, attempts, id`;
     // emp_t＝リードの元の行に書いてある従業員数（CSV・SF の列、BALES の行）、emp_r＝企業調査で分かった従業員数（下の queueOut で使う）
     // st_sf＝夜に SF から読み直したリードの状況（sfx）、st_b＝BALES の行に控えた SF のリードの状況（今日かけるリストの人のアーカイブを外すのに使う。2026-12-02）
@@ -4195,15 +4196,18 @@ export function registerMcCall(app, deps) {
     //   調べ終わった会社が足りないときは、まだの会社も後ろに足して出す（「調査中」と出すだけで、かけてよい）。
     //   以前は調べ終わるまで出さなかったので、8人が同時にかけると調べが追いつかず「かける」が空になって待つことがあった（2026-11-23）
     const gate = researchGate();
+    //   施策の会社は、企業調査がまだでも候補に入れる（「調査中」と出してかけられる）。取り込んだばかりで調査が済んでいないため、
+    //   調べ終わった掛け直しが60件以上ある人では、並べる前にここで落ちて1件も出なかった（2026-12-23 本番の足立さん）
+    const doneSql = !gate ? "" : meas ? ` AND (research_at IS NOT NULL OR id = ANY('{${measIds}}'::bigint[]))` : " AND research_at IS NOT NULL";
     let cand0 = (await P().query(`SELECT ${cols} FROM mc_call_leads
-      WHERE ${base}${gate ? " AND research_at IS NOT NULL" : ""} ORDER BY ${rankOrder} LIMIT 300`, [use, u, WHY_HUMAN])).rows;
+      WHERE ${base}${doneSql} ORDER BY ${rankOrder} LIMIT 300`, [use, u, WHY_HUMAN])).rows;
     let researching = 0;
     if (gate) {
       const wait = (await P().query(`SELECT ${cols} FROM mc_call_leads WHERE ${base} AND research_at IS NULL ORDER BY ${rankOrder} LIMIT 60`, [use, u, WHY_HUMAN])).rows;
       researchSoon(wait.slice(0, researchHeadN()).map((r) => r.id), { wait: true });   // すぐ次にかける数社だけ（業務時間中は3社。先回りは夜）
       if (wait.length) {
         researching = +(await P().query(`SELECT count(*) FROM mc_call_leads WHERE ${base} AND research_at IS NULL`, [use, u])).rows[0].count;
-        if (cand0.length < 60) cand0.push(...wait);
+        if (cand0.length < 60) { const has = new Set(cand0.map((r) => r.id)); cand0.push(...wait.filter((r) => !has.has(r.id))); }
       }
     }
     // まだ MQL の印の無い（取り込んだばかり・計算のしかたが新しくなった）リードは、出す前にその場で判定する（2026-11-23）
@@ -4247,7 +4251,7 @@ export function registerMcCall(app, deps) {
         && !queueOut(r, { careermixer: prod.get(r.list_id) === "careermixer", today: !!tm, human: WHY_HUMAN }));
     };
     const more = async (seen) => (await P().query(`SELECT ${cols} FROM mc_call_leads
-      WHERE ${base}${gate ? " AND research_at IS NOT NULL" : ""} AND NOT (id = ANY($4::bigint[])) ORDER BY ${rankOrder} LIMIT 300`, [use, u, WHY_HUMAN, seen])).rows;
+      WHERE ${base}${doneSql} AND NOT (id = ANY($4::bigint[])) ORDER BY ${rankOrder} LIMIT 300`, [use, u, WHY_HUMAN, seen])).rows;
     let cand;
     try { cand = (await queueFill(cand0, more, filt, { page: 300 })).cand; }
     catch (e) { console.error("[mccall] 候補を読み足せませんでした（最初の300件だけで出します）", e.message); gNg.length = 0; gKeep.length = 0; cand = await filt(cand0); }

@@ -241,6 +241,15 @@ await t("「かける」：約束の掛け直し → 施策 → 時刻が来た�
   assert.ok(items[1].measure === "今日入れる試験" && items[1].why[0] === "施策：今日入れる試験", JSON.stringify(items[1]).slice(0, 300));
   assert.ok(firstR < 0 || firstR > lastM, `自動の掛け直し（${firstR}番目）が施策（${lastM}番目まで）より前にある`);
   assert.ok(!("last_at" in items[0]), "画面に要らない last_at を返している");
+  //   調べ終わった掛け直しが60件以上あっても、まだ企業調査の済んでいない施策の会社が出る（12/23 の本番で、ここで落ちて出なかった）
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at, next_why, research, research_at)
+    SELECT $1, 'csv', 'rd' || i, '掛け直し社' || i, '052-111-' || lpad(i::text, 4, '0'), $2, now() - interval '2 hours', '自動', '{"status":"ok"}', now() FROM generate_series(1, 100) AS i`, [t0.list, MORI]);
+  const un = +(await q(`SELECT count(*) FROM mc_call_leads WHERE src_key LIKE $1 AND assigned_to = $2 AND research_at IS NULL`, [`${LK}|g%`, MORI])).rows[0].count;
+  assert.ok(un > 0, "試験の前提：調査の済んでいない施策の会社がある");
+  const w = await call(MORI, "GET", "/api/mccall/queue?list=0");
+  assert.equal(w.items[1].measure, "今日入れる試験", `調査の済んでいない施策の会社が候補から落ちた：${JSON.stringify(w.items[1])}`.slice(0, 300));
+  assert.equal(new Set(w.items.map((x) => x.id)).size, w.items.length, "同じ会社が2回出ている");
+  await q(`DELETE FROM mc_call_leads WHERE src_key ~ '^rd[0-9]+$'`);
   await q(`UPDATE mc_call_leads SET next_at = NULL, next_why = NULL WHERE src_key LIKE $1`, [`${LK}|h%`]);
 });
 
