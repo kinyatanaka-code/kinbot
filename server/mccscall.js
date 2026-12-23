@@ -17,7 +17,7 @@
 //   ・カレンダーは30分おきに読み直す控え。読めないメンバーがいても止めず、画面に断りを出す。
 //   ・AI は使わない。お金のかかる外のサービスも呼ばない（SF と Google カレンダーの読み書きだけ）。
 import { createTask as sfCreateTask, sfUserIdByEmail } from "./salesforce.js";
-import { listCalendarEvents } from "./google.js";
+import { listCalendarEvents, createCalendarEvent, deleteCalendarEvent } from "./google.js";
 import { likeWords } from "./mccust.js";
 import { HOJIN, WORD_CH, RENEW_STAGES, fyOfYm } from "./mccs.js";
 import { lostIndex, lostBefore } from "./mccssheet.js";
@@ -296,10 +296,27 @@ export function sfTaskOf(v, { day, caller, whatId }) {
       v.next_at ? `次にかける：${jstText(v.next_at)}` : "", v.memo ? `メモ：${v.memo}` : "", "（SHOBO の CS管理から記録）"].filter(Boolean).join("\n") };
 }
 
+// かけ直しの予定（2026-12-23 福井さん「CS管理画面からの架電の追いかけを Google カレンダーに追加する」）。
+//   題名の頭の印は、打ち合わせの予定と取り違えないための目印。カレンダーを読む側（calLoad）はこの印の予定を飛ばす
+//   （飛ばさないと、かけ直しを決めただけの会社が「日程調整済み」に進んでしまう）。
+//   「株式会社」と「様」を題名に入れないのも同じ理由（商談の予定を拾うほかの自動処理が、法人の言葉や「…様」を商談の目印にしているため）
+export const CAL_MARK = "【CS架電】";
+export const CAL_MINS = 15;
+const escHtml = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export function calEventOf(row, name, base = "") {
+  const start = new Date(row.next_at);
+  const co = line(String(name || "").normalize("NFKC").replace(HOJIN, " ").replace(/合名会社|特定非営利活動法人|NPO法人/g, " ").replace(/\s+/g, " ").trim(), 80) || line(name, 80);
+  return { summary: `${CAL_MARK}${co}（${KINDS[row.kind] || "架電"}のかけ直し）`, start: start.toISOString(), end: new Date(start.getTime() + CAL_MINS * 60e3).toISOString(),
+    description: [`${line(name, 120)} にかけ直す`, `前回：${jstText(row.at)} ${RESULTS[row.result] || row.result}`, row.contact ? `相手：${row.contact}` : "", row.memo ? `メモ：${row.memo}` : "",
+      base ? `CS管理：${base}/mccs.html` : "", "（SHOBO の CS管理から自動で追加。次の架電を記録するか、記録を取り消すと、この予定は消えます）"].filter(Boolean).map(escHtml).join("\n") };
+}
+
 const DDL = [
   `CREATE TABLE IF NOT EXISTS mc_cs_calls (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, kind TEXT NOT NULL, result TEXT NOT NULL, sched_at TIMESTAMPTZ, next_at TIMESTAMPTZ,
      memo TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '', by_email TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TIMESTAMPTZ NOT NULL DEFAULT now(),
      what_id TEXT NOT NULL DEFAULT '', sf_task_id TEXT, sf_err TEXT, undone BOOLEAN NOT NULL DEFAULT false)`,
+  `ALTER TABLE mc_cs_calls ADD COLUMN IF NOT EXISTS cal_event_id TEXT`,
+  `ALTER TABLE mc_cs_calls ADD COLUMN IF NOT EXISTS cal_err TEXT`,
   `CREATE INDEX IF NOT EXISTS mc_cs_calls_aid ON mc_cs_calls (aid, at DESC)`,
   `CREATE TABLE IF NOT EXISTS mc_cs_phones (id BIGSERIAL PRIMARY KEY, aid TEXT NOT NULL, number TEXT NOT NULL, digits TEXT NOT NULL, who TEXT NOT NULL DEFAULT '', memo TEXT NOT NULL DEFAULT '',
      by_email TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TIMESTAMPTZ NOT NULL DEFAULT now(), removed BOOLEAN NOT NULL DEFAULT false, removed_by TEXT, removed_at TIMESTAMPTZ)`,
@@ -312,6 +329,8 @@ export function registerMcCsCall(app, deps) {
   const createTask = deps.createTask || sfCreateTask;
   const userIdByEmail = deps.sfUserIdByEmail || sfUserIdByEmail;
   const calEvents = deps.listCalendarEvents || listCalendarEvents;
+  const calCreate = deps.createCalendarEvent || createCalendarEvent;
+  const calDelete = deps.deleteCalendarEvent || deleteCalendarEvent;
   let _ready = null;
   const ready = () => (_ready ||= (async () => { for (const q of DDL) await P().query(q); })().catch((e) => { _ready = null; throw e; }));
   const g = (fn) => guard(async (req, res) => { await ready(); await fn(req, res); });
@@ -369,6 +388,7 @@ export function registerMcCsCall(app, deps) {
           for (const e of evs) {
             if (++i % 200 === 0) await yieldNow();
             if (!e.start || e.selfResponse === "declined") continue;
+            if (String(e.title || "").startsWith(CAL_MARK)) continue;   // 自分たちが入れた「かけ直し」の予定は、打ち合わせではない
             for (const aid of match(e.title)) {
               if (!byAid.has(aid)) byAid.set(aid, []);
               const list = byAid.get(aid);
@@ -498,7 +518,7 @@ export function registerMcCsCall(app, deps) {
       }
     }
     const [calls, hs, vs, ts, a, ph] = await Promise.all([
-      P().query(`SELECT id, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone FROM mc_cs_calls WHERE aid=$1 ORDER BY at DESC LIMIT 60`, [aid]),
+      P().query(`SELECT id, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone, cal_event_id, cal_err FROM mc_cs_calls WHERE aid=$1 ORDER BY at DESC, id DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, at, by_user, kind, body FROM mc_cs_history WHERE aid=$1 AND kind <> 'call' ORDER BY id DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, kind, title, detail, status, created_by, created_at FROM mc_cs_voices WHERE aid=$1 AND status='open' ORDER BY id DESC LIMIT 30`, [aid]),
       P().query(`SELECT id, title, to_char(due,'YYYY-MM-DD') AS due, assignee FROM mc_cs_tasks WHERE aid=$1 AND status='open' ORDER BY due NULLS LAST, id DESC LIMIT 30`, [aid]),
@@ -538,7 +558,46 @@ export function registerMcCsCall(app, deps) {
       return { ok: false, err: `SF に書けませんでした（${err.slice(0, 120)}）。SHOBO には残してあります。あとで「SF に書き直す」を押してください。` };
     }
   }
-  const CALL_SEL = `SELECT id, aid, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone FROM mc_cs_calls`;
+  const CALL_SEL = `SELECT id, aid, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone, cal_event_id, cal_err FROM mc_cs_calls`;
+
+  // ---- かけ直しの日時を、記録した本人の Google カレンダーに入れる（2026-12-23 福井さん）----
+  //   「いま正しい形」にそろえる作り：その会社のいちばん新しい記録が本人のもので、かけ直しの日時がこれからなら予定を1つ置き、
+  //   それより前の記録で入れた「これからの予定」は消す。記録・取り消し・入れ直しのどこから呼んでも同じ結果になる。
+  //   消すのは、この処理が作って番号を控えてある、本人の、まだ来ていない予定だけ（ほかの人の予定・手で入れた予定・過ぎた予定には触らない）
+  const calBusy = new Map();
+  function calSync(aid, name, email) {
+    const key = aid + "|" + email;   // 同じ会社・同じ人の分は順番に（同時に動くと予定が2つできるため）
+    const p = (calBusy.get(key) || Promise.resolve()).then(() => calSync1(aid, name, email))
+      .catch((e) => { console.error("[mccscall] かけ直しの予定をそろえられませんでした", aid, String(e.message || e).slice(0, 160)); return { ok: false, err: "Google カレンダーに入れられませんでした。架電の記録は残っています。" }; });
+    calBusy.set(key, p);
+    p.finally(() => { if (calBusy.get(key) === p) calBusy.delete(key); });
+    return p;
+  }
+  async function calSync1(aid, name, email) {
+    const last = (await P().query(CALL_SEL + ` WHERE aid=$1 AND NOT undone ORDER BY at DESC, id DESC LIMIT 1`, [aid])).rows[0];
+    const want = last && last.by_email === email && last.next_at && new Date(last.next_at).getTime() > Date.now() ? last : null;
+    const olds = (await P().query(`SELECT id, cal_event_id FROM mc_cs_calls WHERE aid=$1 AND by_email=$2 AND cal_event_id IS NOT NULL AND next_at > now() AND id <> $3`, [aid, email, want ? want.id : 0])).rows;
+    let removed = 0, left = 0;
+    for (const o of olds) {
+      const gone = await calDelete(email, o.cal_event_id).catch(() => false);
+      if (gone) { removed++; await P().query(`UPDATE mc_cs_calls SET cal_event_id=NULL WHERE id=$1`, [o.id]); } else left++;
+    }
+    const note = left ? "前のかけ直しの予定をカレンダーから消せませんでした。要らなければ Google カレンダーで消してください。" : "";
+    if (!want) return removed || left ? { ok: !left, removed, err: note } : null;
+    if (want.cal_event_id) return { ok: !left, at: want.next_at, removed, err: note };
+    try {
+      const ev = await calCreate(email, { ...calEventOf(want, name, String(process.env.PUBLIC_URL || "").replace(/\/+$/, "")), guests: [], sendUpdates: "none" });
+      if (!ev || !ev.id) throw new Error("Google から予定の番号が返ってきませんでした");
+      await P().query(`UPDATE mc_cs_calls SET cal_event_id=$2, cal_err=NULL WHERE id=$1`, [want.id, ev.id]);
+      return { ok: !left, at: want.next_at, removed, err: note };
+    } catch (e) {
+      const err = String(e.message || e).slice(0, 300);
+      await P().query(`UPDATE mc_cs_calls SET cal_err=$2 WHERE id=$1`, [want.id, err]).catch(() => {});
+      console.error("[mccscall] かけ直しの予定を作れませんでした", want.id, err);
+      return { ok: false, removed, err: (/未連携|refresh 4|権限がありません/.test(err) ? "Google カレンダーに入れられませんでした。kinbot の設定 → 連携 で Google をつなぎ直してから、「カレンダーに入れる」を押してください。"
+        : `Google カレンダーに入れられませんでした（${err.slice(0, 80)}）。あとで「カレンダーに入れる」を押してください。`) + note };
+    }
+  }
   app.post("/api/mochica/cs/call/log", g(async (req, res) => {
     const b = req.body || {};
     const acct = await acctOf(req, String(b.aid || ""));
@@ -557,8 +616,8 @@ export function registerMcCsCall(app, deps) {
     const cycle = /^\d{4}-\d{2}$/.test(String(b.cycle || "")) ? String(b.cycle) : undefined;
     const adv = v.kind === "renew" && v.result !== "norenew" ? await renewAdvance(acct, v.result === "sched" ? "日程調整済み" : "アプローチ中", by, { cycle }).catch(() => null) : null;
     touch(); qv++;
-    const sfr = await writeSf(req, row, acct, v);
-    res.json({ ok: true, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [row.id])).rows[0], sf: sfr, stage: adv });
+    const [sfr, calr] = await Promise.all([writeSf(req, row, acct, v), calSync(acct.aid, acct.name, row.by_email)]);
+    res.json({ ok: true, cal: calr, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [row.id])).rows[0], sf: sfr, stage: adv });
   }));
   // SF に書けなかった記録を、もう一度書く
   app.post("/api/mochica/cs/call/:id/sf-retry", g(async (req, res) => {
@@ -572,6 +631,19 @@ export function registerMcCsCall(app, deps) {
     const v = { kind: row.kind, result: row.result, sched_at: row.sched_at, next_at: row.next_at, memo: row.memo, contact: { id: "", name: cn || "", phone: cp || "" } };
     res.json({ ok: true, sf: await writeSf(req, row, acct, v) });
   }));
+  // かけ直しの予定を、あとからカレンダーに入れる（Google をつなぎ直したあと・前の記録の分）
+  app.post("/api/mochica/cs/call/:id/cal-retry", g(async (req, res) => {
+    const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "どの記録かが分かりません。画面を読み直してください。" });
+    const row = (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0];
+    if (!row || row.undone) return res.status(404).json({ error: "その記録は見つかりませんでした。画面を読み直してください。" });
+    if (row.by_email !== String(req.user).toLowerCase() && !isAdmin(req)) return res.status(403).json({ error: "カレンダーに入れられるのは、記録した本人（か管理者）だけです。" });
+    const acct = await acctOf(req, row.aid);
+    if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。" });
+    const r = await calSync(acct.aid, acct.name, row.by_email);
+    const cur = (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0];
+    if (!cur.cal_event_id && !(r && r.err)) return res.status(400).json({ error: "かけ直す日時が過ぎているか、このあとに新しい架電の記録があるので、カレンダーには入れませんでした。" });
+    res.json({ ok: true, cal: r });
+  }));
   // まちがえた記録を取り消す（本人だけ・その日のうち）。行は消さず印を付ける。SF の活動は消さないので、要るときは SF で消してもらう
   app.post("/api/mochica/cs/call/:id/undo", g(async (req, res) => {
     const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "どの記録かが分かりません。画面を読み直してください。" });
@@ -582,7 +654,10 @@ export function registerMcCsCall(app, deps) {
     await P().query(`UPDATE mc_cs_calls SET undone=true WHERE id=$1`, [id]);
     await hist(row.aid, await who(req), "call", `架電の記録を取り消した：${RESULTS[row.result] || row.result}（${jstText(row.at)} の記録）`);
     touch(); qv++;
-    const notes = [row.sf_task_id ? "SF の活動は残っています。要らなければ SF で消してください。" : "",
+    // 取り消した記録の予定を消し、1つ前の記録のかけ直しがまだ先なら、その予定を戻す
+    const ac = await acctOf(req, row.aid).catch(() => null);
+    const calr = await calSync(row.aid, (ac && ac.name) || row.aid, row.by_email);
+    const notes = [calr && calr.err ? calr.err : calr && calr.removed ? "Google カレンダーのかけ直しの予定も消しました。" : "", row.sf_task_id ? "SF の活動は残っています。要らなければ SF で消してください。" : "",
       row.kind === "renew" && row.result !== "norenew" ? "更新管理の段階は戻していません。違っていれば「更新管理」で戻してください。" : ""].filter(Boolean);
     res.json({ ok: true, sfNote: notes.join("") });
   }));

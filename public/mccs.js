@@ -915,9 +915,12 @@
       ...d.cal.map((e) => ({ at: e.start, who: e.who, src: "カレンダー", title: e.title, body: "" })),
     ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     const today = ymdOf(new Date());
+    const lastCall = d.calls.find((x) => !x.undone);   // かけ直しの予定が生きているのは、いちばん新しい記録だけ
+    const calCtl = (c) => (c !== lastCall || !c.next_at || new Date(c.next_at) <= new Date() ? "" : c.cal_event_id ? '<span class="chip ok">カレンダーに入れた</span>'
+      : `${c.cal_err ? `<span class="chip bad" title="${esc(c.cal_err)}">カレンダーに入っていない</span>` : ""}${S.me.admin || nm(c.by_user) === nm(S.me.name) ? `<button type="button" class="btn sm" data-act="c-cal" data-id="${c.id}">カレンダーに入れる</button>` : ""}`);
     const tlRow = (x) => {
       const c = x.call; const undone = c && c.undone;
-      const ctl = c && !undone ? `${c.sf_task_id ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">SF に書けていない</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}
+      const ctl = c && !undone ? `${c.sf_task_id ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">SF に書けていない</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}${calCtl(c)}
         ${(S.me.admin || nm(c.by_user) === nm(S.me.name)) && ymdOf(new Date(c.at)) === today ? `<button type="button" class="btn sm" data-act="c-undo" data-id="${c.id}">取り消す</button>` : ""}` : undone ? '<span class="chip grey">取り消し済み</span>' : "";
       return `<div class="tl-i" style="${undone ? "opacity:.5" : ""}"><div class="w"><b>${String(x.at).length > 10 ? dt(x.at) : jd(x.at)}</b>${esc(x.who)}</div>
         <div class="b"><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
@@ -948,7 +951,7 @@
         <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(RS[k])}</button>`).join("")}</div>
         <div class="bar">
           ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label><input class="in" id="csCSched" type="datetime-local" /></div>` : ""}
-          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" /></div>` : ""}
+          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" aria-describedby="csCNextN" /><small class="cnt" id="csCNextN">自分の Google カレンダーにも入ります（15分）</small></div>` : ""}
           <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}${phOpts(d.phones)}</select></div></div>
         <textarea class="in" id="csCMemo" rows="3" maxlength="2000" placeholder="話したこと（更新の意向・困りごと・次にやること）"></textarea>
         <div class="bar"><button type="button" class="btn pri" data-act="c-save" data-v="next">記録して次の会社へ</button><button type="button" class="btn" data-act="c-save">記録する</button><span class="cnt" id="csCDialed">${cf.contact ? `かけた相手：${esc(cf.contact.name || "")} ${esc(cf.contact.phone || "")}` : ""}</span></div></section>
@@ -976,7 +979,9 @@
       // 更新管理の表の進捗も、読み直さずにその場で合わせる
       if (j.stage) { const rr = (j.stage.cycle && S.rnBy.get(aid + "|" + j.stage.cycle)) || cRow(); if (rr) rr.rnStage = j.stage.to; }
       const st = j.stage ? `更新管理を「${j.stage.to}」に進めました。` : "";
-      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）。${st}`); else toast(`記録しました。${st}${(j.sf && j.sf.err) || ""}`, !(j.sf && j.sf.dup));
+      const cl = j.cal ? (j.cal.at && j.cal.ok ? `かけ直し（${dt(j.cal.at)}）を Google カレンダーに入れました。` : j.cal.err || "") : "";
+      const calBad = !!(j.cal && !j.cal.ok);
+      if (j.sf && j.sf.ok) toast(`記録しました（SF の${j.sf.where || "オンボーディング"}にも残しました）。${st}${cl}`, calBad); else toast(`記録しました。${st}${cl}${(j.sf && j.sf.err) || ""}`, calBad || !(j.sf && j.sf.dup));
       const i = S.cList.findIndex((x) => x.aid === aid && x.cy === S.cCy);
       const nx = goNext && i >= 0 ? S.cList[i + 1] : null;
       if (nx) return pickCall(nx.aid, nx.cy);
@@ -999,6 +1004,7 @@
     }
     if (a === "c-save") return saveCall(b, v === "next");
     if (a === "c-retry") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/sf-retry`); toast(j.sf && j.sf.ok ? "SF に書きました" : (j.sf && j.sf.err) || "書けませんでした", !(j.sf && j.sf.ok)); await pickCall(S.cSel, S.cCy); });
+    if (a === "c-cal") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/cal-retry`); const good = !!(j.cal && j.cal.ok); toast(good ? "Google カレンダーに入れました" : (j.cal && j.cal.err) || "入れられませんでした", !good); await pickCall(S.cSel, S.cCy); });
     if (a === "c-undo") return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/call/${b.dataset.id}/undo`); toast("取り消しました。" + (j.sfNote || "")); await pickCall(S.cSel, S.cCy); });
     // 違う人の顔を外す：まちがって押しても外れないよう、2回押して外す
     if (a === "c-fhide") {

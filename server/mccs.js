@@ -851,7 +851,8 @@ export function registerMcCs(app, deps = {}) {
   }
   callApi = registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
     sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
-    createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents });
+    createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents,
+    createCalendarEvent: deps.createCalendarEvent, deleteCalendarEvent: deps.deleteCalendarEvent });
   // ---- 納品管理（SF の新規受注とオンボーディング）。中身は server/mccsdeliver.js（2026-12-15 福井さん）----
   registerMcCsDeliver(app, { P, guard, who, hist, isAdmin, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     sfUpdate: deps.sfUpdate, sfDescribe: deps.sfDescribe });
