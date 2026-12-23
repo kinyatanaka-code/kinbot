@@ -1378,6 +1378,8 @@ export async function initDb() {
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS work_type TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_spec TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS place_note TEXT;`);
+  // 待ちの期日（2026-12-23 鶴川さん「お客様に伝えている期日と、ブレインバースに依頼する期日やお客様の素材依頼の期日が別日になる」）。お客さまへの期日は今までどおり due
+  await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS due_material DATE, ADD COLUMN IF NOT EXISTS due_confirm DATE, ADD COLUMN IF NOT EXISTS due_bv DATE;`);
   // 議事録・メール・メールワイズから自動で作ったときの出どころ（同じものを二重に作らないための印も）
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src TEXT;`);
   await sq(`ALTER TABLE kx_prod_tasks ADD COLUMN IF NOT EXISTS src_key TEXT;`);
@@ -17421,7 +17423,7 @@ export async function kxProdCoNo(name, accountId) {
 }
 export async function kxProdList() {
   if (!pool) return [];
-  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, src, src_note, to_char(due, 'YYYY-MM-DD') AS due, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at,
+  const { rows } = await pool.query(`SELECT id, co_no, co_name, account_id, request, kind, scene, work_type, place_spec, place_note, src, src_note, to_char(due, 'YYYY-MM-DD') AS due, to_char(due_material, 'YYYY-MM-DD') AS due_material, to_char(due_confirm, 'YYYY-MM-DD') AS due_confirm, to_char(due_bv, 'YYYY-MM-DD') AS due_bv, assignee, status, to_char(requested_on, 'YYYY-MM-DD') AS requested_on, ball_at, next_note, to_char(done_on, 'YYYY-MM-DD') AS done_on, created_by, updated_at,
     (SELECT count(*)::int FROM kx_prod_updates u WHERE u.task_id = kx_prod_tasks.id AND NOT u.deleted) AS n_updates,
     (SELECT count(*)::int FROM kx_prod_files f WHERE f.task_id = kx_prod_tasks.id AND NOT f.deleted) AS n_files
     FROM kx_prod_tasks WHERE NOT deleted ORDER BY (status = '完了'), due NULLS LAST, id`);

@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261223f" />
+    <link rel="stylesheet" href="style.css?v=20261223g" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1942,6 +1942,10 @@
   #vTask:not([hidden]){display:flex;flex-direction:column;min-height:0;}
   #vTask > .tb-bar, #vTask > .tb-legend{flex:none;}
   #vTask > #tbBody{flex:1;min-height:0;overflow:auto;padding-right:4px;padding-bottom:20px;}
+  /* 待ちの期日（素材・確認・ブレインバース）。お客さまへの期日の下に、ステータスと同じ色の印で出す（2026-12-23） */
+  .tb-wdl{font-size:10.5px;color:#6A7A72;font-weight:700;padding:3px 4px 0;}
+  .tb-wd{display:flex;flex-direction:column;align-items:flex-start;border-top:1px dashed #D7E5DE;margin-top:3px;padding:5px 0 4px;}
+  .tb-wd b.tb-st{width:auto;min-height:0;height:auto;border-radius:99px;font-size:10.5px;font-weight:800;padding:1px 8px;margin-left:3px;cursor:default;color:#fff;} .tb-wd .tb-sub{padding:0 4px;}
   /* 見出しの行（No.・企業名…）は、下へ送っても上に残す。企業ごとのときは会社名も一緒に残す（2026-12-23 鶴川さん）。
      表の箱（.tb-t）が自分で送る作りだと見出しが留まらないので、横の送りも外側（#tbBody）にまとめる */
   #tbBody .tb-g{min-width:1105px;}
@@ -2147,8 +2151,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261223f" defer></script>
-    <script src="kinxs.js?v=20261223f"></script>
+    <script src="kbchat.js?v=20261223g" defer></script>
+    <script src="kinxs.js?v=20261223g"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

@@ -5052,6 +5052,9 @@ function alertBox(el, m) { const n = document.createElement("div"); n.className 
 const TB_KINDS = ["AI", "空間", "SNS", "動画"];   // 種別（サーバーの KX_PROD_KIND と同じ並び）。印を押すと、この順に変わり、最後は空に戻る
 const TB = { items: [], ball: "", kind: "", who: [], whoF: new Set(), q: "", done: false, people: [], group: true, fold: new Set(), panel: null };
 const TB_ST = [["対応前", "s0", "自分たち"], ["対応中", "s1", "自分たち"], ["提出中", "s2", "自分たち"], ["完了", "s3", "自分たち"], ["素材待ち", "s4", "お客さん"], ["確認待ち", "s5", "お客さん"], ["ブレインバース待ち", "s6", "ブレインバース"]];
+// 待ちのステータスごとの期日（2026-12-23 鶴川さん）。お客さまに伝えている期日（due）とは別に持つ：ステータス → [項目, 表の呼び名, 色の印, 詳しい画面の呼び名]
+const TB_WAIT = { "素材待ち": ["due_material", "素材", "s4", "素材をもらう期日"], "確認待ち": ["due_confirm", "確認", "s5", "お客さま確認の期日"], "ブレインバース待ち": ["due_bv", "ブレインバース", "s6", "ブレインバースの期日"] };
+const tbWaitDue = (t) => { const w = TB_WAIT[t.status]; return w ? t[w[0]] || "" : ""; };
 const TB_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
 const TB_BV = "ブレインバース";   // 対応者に選べる外の会社（空間を作っている会社）
 const tbBall = (st) => ((TB_ST.find((x) => x[0] === st) || TB_ST[0])[2]);
@@ -5129,6 +5132,7 @@ function tbFit() { const v = $("vTask"); if (!v || v.hidden) return; const top =
 function tbRender() {
   const today = tbToday(); const q = TB.q;
   const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF.size || TB.whoF.has(tbName(t.assignee) || "（未設定）")) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
+  if (TB.ball && TB.ball !== "自分たち") list.sort((a, b) => (tbWaitDue(a) || "9999").localeCompare(tbWaitDue(b) || "9999"));   // お客さん・ブレインバースのボールで絞ったときは、待ちの期日の近い順
   $("tbN").textContent = `${list.length}件`;
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
   // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す
@@ -5141,6 +5145,9 @@ function tbRender() {
     const n = t.due ? Math.round((new Date(t.due) - new Date(today)) / 86400000) : null;
     // 期日：完了したものは「完了日」と並べて、間に合ったかを出す（完了は期日と連動）
     const dueNote = st === "完了" ? (t.done_on ? (t.due && t.done_on > t.due ? `<span class="tb-sub" style="color:#E2445C">${md(t.done_on)} 完了（遅れ）</span>` : `<span class="tb-sub" style="color:#00A862">${md(t.done_on)} 完了</span>`) : "") : n == null ? "" : n < 0 ? `<span class="tb-sub" style="color:#E2445C;font-weight:800">${-n}日過ぎ</span>` : n === 0 ? `<span class="tb-sub" style="color:#D97706;font-weight:800">今日</span>` : n <= 3 ? `<span class="tb-sub" style="color:#D97706">あと${n}日</span>` : "";
+    // 待ちの期日：いまのステータスのものだけ表に出す（ほかの待ちの期日は、タスクを開いた「詳細」にある）
+    const w = TB_WAIT[st]; const wd = w ? t[w[0]] || "" : ""; const wn = wd ? Math.round((new Date(wd) - new Date(today)) / 86400000) : null;
+    const waitHtml = w ? `<div class="tb-wd"><b class="tb-st ${w[2]}">${w[1]}</b><input class="ed" type="date" data-f="${w[0]}" value="${esc(wd)}" title="${w[3]}" style="${wn != null && wn < 0 ? "color:#E2445C;font-weight:800" : ""}" />${wn == null ? "" : wn < 0 ? `<span class="tb-sub" style="color:#E2445C;font-weight:800">${-wn}日過ぎ</span>` : wn <= 3 ? `<span class="tb-sub" style="color:#D97706;font-weight:700">${wn ? `あと${wn}日` : "今日"}</span>` : ""}</div>` : "";
     const ballAt = t.ball_at ? md(new Date(new Date(t.ball_at).getTime() + 9 * 3600000).toISOString().slice(0, 10)) : "";
     return `<div class="tb-r ${TB.panel && String(TB.panel.id) === String(t.id) ? "sel" : ""}" data-id="${t.id}">
       ${G ? "" : `<div style="justify-content:center">${t.co_no ? `<span class="tb-no" title="企業番号">${String(t.co_no).padStart(3, "0")}</span>` : '<span class="tb-sub">—</span>'}</div>
@@ -5148,7 +5155,7 @@ function tbRender() {
       <div class="tb-ttl" data-panel>${t.src ? `<span class="tb-src" title="${esc(t.src)}${t.src_note ? "：" + esc(t.src_note) : ""}">${esc(String(t.src).replace(/（自動）/, ""))}</span>` : ""}<span class="tb-ttx">${t.request ? esc(t.request) : '<span class="tb-ph">依頼内容を入れる</span>'}</span><button type="button" class="tb-tedit" data-tedit title="依頼内容を直す"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>${tbDetailHint(t)}</div>
       <div class="tb-bubc">${bubble(t)}</div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
-      <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px"><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}</div>
+      <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px">${w ? `<span class="tb-wdl">お客さまへ</span>` : ""}<input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}${waitHtml}</div>
       <div class="tb-cs">${t.cs ? `<span class="tb-av">${esc(t.cs.slice(0, 1))}</span><span class="tb-ow">${esc(t.cs)}</span>` : '<span class="tb-sub">—</span>'}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
       <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
@@ -5169,7 +5176,7 @@ function tbRender() {
     // 企業ごと：期日のいちばん近いタスクがある会社から並べる。会社の色は番号で決める（毎回同じ色）
     const gm = new Map(); for (const t of list) { const k = t.co_name || "（企業名なし）"; if (!gm.has(k)) gm.set(k, []); gm.get(k).push(t); }
     const COL = ["#1d9e75", "#579BFC", "#A25DDC", "#FDAB3D", "#E2445C", "#00A7A7", "#7E8FE0", "#D97706", "#4E9A06", "#C2185B"];
-    const gs = [...gm.entries()].sort((a, b) => String(a[1][0].due || "9999") < String(b[1][0].due || "9999") ? -1 : String(a[1][0].due || "9999") > String(b[1][0].due || "9999") ? 1 : a[0].localeCompare(b[0], "ja"));
+    const gs = TB.ball && TB.ball !== "自分たち" ? [...gm.entries()] : [...gm.entries()].sort((a, b) => String(a[1][0].due || "9999") < String(b[1][0].due || "9999") ? -1 : String(a[1][0].due || "9999") > String(b[1][0].due || "9999") ? 1 : a[0].localeCompare(b[0], "ja"));
     html = gs.map(([co, ts]) => {
       const no = ts.find((t) => t.co_no) ? ts.find((t) => t.co_no).co_no : null; const gc = COL[(no || co.length) % COL.length]; const fold = TB.fold.has(co);
       // たたんだときは、ステータスの色の割合を細い帯で見せる（monday のたたんだ見た目）
@@ -5316,7 +5323,8 @@ function tbPanelBody() {
       <label><span>シーン名</span><input class="ed" data-f="scene" value="${esc(t.scene || "")}" placeholder="例：受付" /></label>
       <label><span>置く場所</span><select class="ed" data-f="place_spec"><option value="">—</option><option value="あり" ${t.place_spec === "あり" ? "selected" : ""}>指定あり</option><option value="なし" ${t.place_spec === "なし" ? "selected" : ""}>指定なし</option></select></label>
       ${t.place_spec === "あり" ? `<label class="w"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
-      <label><span>期日</span><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" /></label>
+      <label class="w"><span>期日（お客さまへ伝えている日）</span><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" /></label>
+      ${Object.values(TB_WAIT).map((x) => `<label><span>${x[3]}</span><input class="ed" type="date" data-f="${x[0]}" value="${esc(t[x[0]] || "")}" /></label>`).join("")}
       <div class="tbp-src"><span>CS担当</span>${esc(t.cs || "—")}</div>
       <label><span>対応者</span><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></label>
       <label><span>依頼日</span><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" /></label>
