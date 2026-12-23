@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261223d" />
+    <link rel="stylesheet" href="style.css?v=20261223e" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -912,7 +912,7 @@
   .tb-whoadd button{border:0;border-radius:8px;background:#1d9e75;color:#fff;font:inherit;font-size:12px;font-weight:700;padding:0 10px;cursor:pointer;}
   .tb-whomsg{color:#E2445C;font-size:11.5px;margin-top:4px;}
   .tb-src{flex:none;font-size:10.5px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:99px;padding:2px 7px;white-space:nowrap;cursor:default;}
-  .tb-pop{position:fixed;z-index:200;transform:translateX(-50%);background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;display:flex;flex-direction:column;gap:4px;width:170px;}
+  .tb-pop{position:fixed;z-index:200;transform:translateX(-50%);background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;display:flex;flex-direction:column;gap:4px;width:170px;max-height:calc(100vh - 16px);overflow-y:auto;} .tb-pop > *{flex-shrink:0;}
   .tb-pop small{font-size:10.5px;color:#8FA39A;font-weight:800;padding:2px 4px 0;}
   .tb-pop button{border:0;border-radius:6px;color:#fff;font:inherit;font-size:12.5px;font-weight:700;padding:7px;cursor:pointer;}
   .tb-r .du{justify-content:center;position:relative;cursor:pointer;} .tb-r .du.over{color:#E2445C;font-weight:800;} .tb-r .du.soon{color:#D97706;font-weight:700;}
@@ -2139,8 +2139,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261223d" defer></script>
-    <script src="kinxs.js?v=20261223d"></script>
+    <script src="kbchat.js?v=20261223e" defer></script>
+    <script src="kinxs.js?v=20261223e"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
