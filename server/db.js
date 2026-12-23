@@ -983,6 +983,7 @@ export async function initDb() {
   //   ロボからの要望は3分待ってから知らせるが、その間にサーバーが入れ替わる（デプロイ）と知らせが消えていた。
   //   知らせたら印を付け、印の無いものはあとから見回りで知らせる
   await sq(`ALTER TABLE dev_notes ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ;`);
+  await sq(`ALTER TABLE dev_notes ADD COLUMN IF NOT EXISTS page TEXT;`);   // どの画面から書かれたか（kinXs の要望を kinXs立ち上げチャットへ知らせるため・2026-12-23）
 
   // 見送った案の題名だけを覚えておく。
   // 一覧からは消すが、同じ案がまた出てくるのを防ぐために使う。
@@ -6550,13 +6551,13 @@ export async function weeklyFor(weekStart, member) {
 
 // ===== 開発メモ =====
 // 同じ内容は1件にまとめ、回数だけ増やす（同じエラーが並ばないように）
-export async function addDevNote({ key, kind = "request", title, detail = "", source = "", createdBy = "" }) {
+export async function addDevNote({ key, kind = "request", title, detail = "", source = "", createdBy = "", page = "" }) {
   if (!pool || !title) return null;
   const k = String(key || `${kind}:${title}`).slice(0, 200);
   try {
     const { rows } = await pool.query(
-      `INSERT INTO dev_notes (dedupe_key, kind, title, detail, source, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6)
+      `INSERT INTO dev_notes (dedupe_key, kind, title, detail, source, created_by, page)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (dedupe_key) DO UPDATE
          SET hits = dev_notes.hits + 1,
              last_at = now(),
@@ -6565,7 +6566,7 @@ export async function addDevNote({ key, kind = "request", title, detail = "", so
              status = CASE WHEN dev_notes.status = 'done' THEN 'new' ELSE dev_notes.status END
        RETURNING *`,
       [k, kind, String(title).slice(0, 300), String(detail || "").slice(0, 4000),
-       String(source || "").slice(0, 80), String(createdBy || "").slice(0, 120)]);
+       String(source || "").slice(0, 80), String(createdBy || "").slice(0, 120), String(page || "").slice(0, 200) || null]);
     return rows[0] || null;
   } catch (e) { console.error("[db] addDevNote", e.message); return null; }
 }
