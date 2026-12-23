@@ -15447,8 +15447,12 @@ async function mcTodayHold(listKey, run_at, col, val, day, rate, { dry = false, 
     const exempt = (x) => x.grp || x.pin || x.nur || x.due || x.fu;
     const mc0 = [...H.values()];
     const mu = mc0.length ? await mustCheck(pool, mc0.map((x) => ({ l: x.l, k: x.k })), { humanWhy: MC_WHY_HUMAN }) : new Map();
+    //   管理者の例外（mc_flow_force）に登録した会社は、従業員数の証拠が無くても外さない（2026-12-23）。例外は「条件に関係なくかける」と
+    //   管理者が決めた会社なのに、ここだけが例外を知らず、施策（グループ）で入れた会社が今日の分から黙って消えていた（足立さんで34社）。
+    //   99名以下と分かっている会社は、下の「今日の分に入れない会社」（out）で今までどおり外れる
+    const forced = mu ? await mcForcedOf(mc0.filter((x) => { const v = mu.get(`${x.l}|${x.k}`); return v && !v.ok; })) : new Set();
     if (mu) for (const x of mc0) {
-      const v = mu.get(`${x.l}|${x.k}`); if (!v || v.ok) continue;
+      const v = mu.get(`${x.l}|${x.k}`); if (!v || v.ok || forced.has(`${x.l}|${x.k}`)) continue;
       const drop = exempt(x) ? v.flags.includes("evEmp") && !v.today : !v.keep;
       if (drop) { H.delete(x.id); mustHold++; }
     }
@@ -16296,6 +16300,25 @@ async function mcGrpPushRowsOf(listKey, col, val, pick0, canCall) {
     if (c.hof) return ownSame(c.hof, val);
     return c.list_key !== listKey || !String(c.bo || "").trim() || ownSame(c.bo, val);
   });
+}
+//   渡した会社のうち、管理者の例外（流れの数え直しが作る mc_flow_forced）に入っているもの。読めなければ空（例外なし＝今までどおり外す）
+async function mcForcedOf(xs = []) {
+  if (!xs.length) return new Set();
+  return new Set((await pool.query(`SELECT f.list_key, f.row_key FROM mc_flow_forced f JOIN unnest($1::text[], $2::text[]) AS u(l, k) ON f.list_key = u.l AND f.row_key = u.k`,
+    [xs.map((x) => String(x.l)), xs.map((x) => String(x.k))])
+    .catch((e) => { console.warn("[mcToday] 管理者の例外を読めませんでした（例外なしで作ります）", e.message); return { rows: [] }; })).rows.map((r) => `${r.list_key}|${r.row_key}`));
+}
+//   その人の今日の分（sks＝「リストの鍵|行の鍵」）のうち、いま入れている施策（グループ）の会社：Map(sk → { name, at })。
+//   「かける」で施策の会社を先に出し、施策の名前を見せるために使う（2026-12-23）。2つの施策に入っている会社は、新しく入れたほうの名前と時刻
+export async function mcGrpPushMarks(member, sks = []) {
+  const out = new Map(); if (!pool || !member || !sks.length) return out;
+  await ensureMcGrpPush();
+  const names = (await pool.query(`SELECT DISTINCT pr.member FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL`)).rows.map((r) => r.member).filter((m) => ownSame(m, member));
+  if (!names.length) return out;
+  const want = new Set(sks);
+  for (const r of (await pool.query(`SELECT pr.list_key || '|' || pr.row_key AS sk, p.name, p.at FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL
+      WHERE pr.member = ANY($1::text[]) ORDER BY p.id`, [names])).rows) if (want.has(r.sk)) out.set(r.sk, { name: String(r.name || ""), at: new Date(r.at).getTime() });
+  return out;
 }
 //   その人に関わるグループを入れた・止めた、いちばん新しい時刻（ミリ秒）。無ければ null（mcBalesToday が、これより前に作った今日の分を作り直す）。
 //   止めたものは1日たったら見ない（毎回古い分まで探さないため）

@@ -158,6 +158,19 @@ await t("「かける」の並び：約束・時刻が来た掛け直しが先�
   assert.deepEqual(r.map((x) => x.id), [4, 5, 2, 1, 3]);
   assert.match(r[2].reasons[0], /リード元「失注リサイクル」で上がった/);
 });
+await t("「かける」の並び：約束 → 施策 → 時刻が来た自動の掛け直し → 残り。入れたあとにかけた会社は施策に数えない（2026-12-23）", async () => {
+  const now = Date.now(), past = new Date(now - 3600e3).toISOString(), at = now - 7200e3;
+  const rows = [
+    { id: 1, apo_p: 0.9, today_ord: 0 }, { id: 2, next_at: past, next_why: "自動", apo_p: 0.5 }, { id: 3, next_at: past, next_why: "記録した人が決めた時刻" },
+    { id: 4, apo_p: 0.01, today_ord: 9 }, { id: 5, apo_p: 0.02, today_ord: 5, last_at: new Date(now - 86400e3).toISOString() },
+    { id: 6, apo_p: 0.8, today_ord: 8, last_at: past },
+  ];
+  const meas = new Map([4, 5, 6].map((id) => [id, { name: "EXPO東京", at }]));
+  const r = rankQueue(rows, new Date(now), meas);
+  assert.deepEqual(r.map((x) => x.id), [3, 5, 4, 2, 1, 6]);
+  assert.equal(r[1].reasons[0], "施策：EXPO東京"); assert.equal(r[5].measure, undefined);
+  assert.deepEqual(rankQueue(rows, new Date(now)).map((x) => x.id), [3, 2, 1, 5, 6, 4], "施策が無い人の並びは今までどおり");
+});
 await t("SF のコンバートの差：件数の少ない値は1倍に寄せる", async () => {
   const l = liftsOf([{ v: "A", n: 10000, conv: 600 }, { v: "B", n: 10000, conv: 100 }, { v: "C", n: 3, conv: 3 }]);
   assert.ok(l.A > 1.5 && l.B < 0.5, JSON.stringify(l)); assert.ok(l.C < 1.5, `3件中3件でも1.5倍まで：${JSON.stringify(l)}`);

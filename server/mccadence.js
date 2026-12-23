@@ -194,10 +194,20 @@ export function priorityOf(l, now = new Date()) {
 // 約束（tier 0）は時刻の早い順。時刻が来た掛け直し（tier 1）は最近過ぎたものから（2026-11-25 福井さん「新しく過ぎた順に出す」）
 //   tier 2 は、夜に学んだアポ確率（apo_p。mcapo.js）の高い順。確率がまだ無いリード（取り込んだばかり）は後ろで、点の高い順（2026-11-27 オーナー「並びはアポ確率で」）。
 //   理由（reasons）も確率の「何で上がった・下がったか」に替える（画面の『なぜこの順か』）
-export function rankQueue(rows, now = new Date()) {
+//   施策（リスト管理の「今日に入れる」で管理者が入れたグループ）の会社は、人が決めた約束（tier 0）のすぐ後ろ・自動の掛け直し（tier 1）より前に出す
+//   （2026-12-23 福井さん「施策が優先的に回るようにして」。足立さんの施策80社が、時刻の過ぎた掛け直し約100件の後ろに並び、丸1日1件もかからなかった）。
+//   meas＝リードの id → { name: 施策の名前, at: 入れた時刻（ミリ秒） }。入れたあとに1回かけた会社は施策としては終わり（db.js mcGrpPushRowsOf と同じ決まり）なので、いつもの順に戻す
+export function measureOf(r, meas) {
+  const m = meas && meas.get(Number(r.id)); if (!m) return "";
+  return r.last_at && new Date(r.last_at).getTime() >= m.at ? "" : m.name || "施策";
+}
+export function rankQueue(rows, now = new Date(), meas = null) {
   const ap = (r) => (r.apo_p == null ? -1 : Number(r.apo_p));
   //   今日の分（かけるリスト）に入っている会社は、作ったときの並び（today_ord＝アポ確率→接続率）の順に出す（2026-12-09 福井さん「上から順にかける」）。並びの無い会社は、その後ろでいつもの並び
   const od = (r) => (r.today_ord == null ? 1e9 : Number(r.today_ord));
-  return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText); return q; }).sort((a, b) =>
-    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
+  const rk = (r) => (r.measure && r.tier > 0 ? 0.5 : r.tier);
+  return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText);
+    const mn = measureOf(r, meas); if (mn) { q.measure = mn; q.reasons = [`施策：${mn}`, ...(q.reasons || [])].slice(0, 3); }
+    return q; }).sort((a, b) =>
+    rk(a) - rk(b) || (rk(a) === 0.5 ? od(a) - od(b) || ap(b) - ap(a) : a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
 }

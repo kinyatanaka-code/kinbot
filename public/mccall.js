@@ -204,8 +204,10 @@
     const cmGroup = cm.length ? `<optgroup label="キャリアミキサー（キャリミキ）"><option value="-1" ${S.listId === -1 ? "selected" : ""}>キャリミキのリストすべて（今かける ${cm.reduce((a, l) => a + l.now, 0)}）</option>${cm.map(opt).join("")}</optgroup>` : "";
     // 今日かけるリストの人は、いちばん上が今日かけるリスト。下の MOCHICA・キャリミキのリストも選べる（2026-11-24 福井さん「リスト選択が止まっていて選べない」）。
     //   前はキャリミキのリストが無いと選ぶ欄ごと止まっていた
-    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
-      sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
+    // 施策（管理者が今日に入れたグループ）は、かけるリストの中で先に出る。どの施策が何件入っているかをここで見せる（選ぶものではないので押せない形。2026-12-23）
+    const ms = t && Array.isArray(t.measures) ? t.measures : [];
+    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${ms.length ? `<option disabled>└ 先に出る施策 ${ms.reduce((a, x) => a + Number(x.n || 0), 0)}件</option>${ms.map((x) => `<option disabled>　・${esc(x.name)} ${Number(x.n || 0)}件</option>`).join("")}` : ""}${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
+      sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。${ms.length ? `約束の掛け直し → 施策（${ms.map((x) => `${x.name} ${x.n}件`).join("・")}）→ 時刻が来た掛け直し の順に出ます` : "時刻が来た掛け直しも先に出ます"}`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
   }

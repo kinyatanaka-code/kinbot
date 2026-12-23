@@ -182,6 +182,21 @@ await t("森さんの手持ちのうち、証拠が無い会社は今日の分�
   assert.ok(t0.info.must.refill >= 45 || fo >= 45, `補充の候補から外した数 ${t0.info.must.refill}・流れで外れた ${fo}`);
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10, "担当は消さない");
 });
+// 2026-12-23 福井さん：管理者の例外（条件に関係なくかける）の会社は、従業員数の証拠が無くても今日の分から外さない
+await t("管理者の例外に登録した会社は、従業員数の証拠が無くても今日の分に入れる。例外を外すと元に戻る", async () => {
+  const recount = () => call(A, "GET", "/api/mccall/flow?fresh=1");
+  await recount();
+  await q("INSERT INTO mc_flow_force (ckey, company) VALUES ($1,'株式会社 u001商事')", [dbm.normCompanyKey("株式会社 u001商事")]);
+  await recount();
+  assert.equal(+(await q("SELECT count(*) FROM mc_flow_forced WHERE row_key='u001'")).rows[0].count, 1, "数え直しで例外の印が付かない");
+  await rebuild(P3[0]); const a = await todayOf(P3[0]);
+  await q("DELETE FROM mc_flow_force");
+  await recount();
+  await rebuild(P3[0]); const b = await todayOf(P3[0]);
+  assert.ok(a.keys.includes("u001"), "例外の会社が外れている"); assert.equal(a.info.must.hold, 0, "数え直したあと、証拠で外れる会社は手前の流れの判定で外れるので、ここで外すのは0件");
+  assert.ok(!a.keys.some((k) => k.startsWith("m")), "例外でない会社まで入った");
+  assert.ok(!b.keys.includes("u001"), "例外を外したのに残っている");
+});
 // 2026-12-22 福井さん「断り以外は30日に」：断りの90日は、最後の結果が不在でも架電記録から読む（mustCheck の rejAt・posAt）
 await t("断られた日・前向きに話せた日を90日分読む。30日の断りの印は31日目に消える", async () => {
   const { mustCheck } = await import(pathToFileURL(path.join(ROOT, "server", "mcmust.js")).href);
