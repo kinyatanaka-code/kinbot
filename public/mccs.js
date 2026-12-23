@@ -952,8 +952,8 @@
       <section class="card" id="csCF"><div class="card-t">記録する<small>${esc(KD[S.cKind] || "更新架電")}・SF の${o ? "オンボーディング" : "取引先"}に「日付_電話_名前」で残ります</small></div>
         <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(RS[k])}</button>`).join("")}</div>
         <div class="bar">
-          ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label><input class="in" id="csCSched" type="datetime-local" /></div>` : ""}
-          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label><input class="in" id="csCNext" type="datetime-local" aria-describedby="csCNextN" /><small class="cnt" id="csCNextN">自分の Google カレンダーにも入ります（15分）</small></div>` : ""}
+          ${cf.result === "sched" ? `<div class="f"><label for="csCSched">決まった日時</label>${dhIn("csCSched", "決まった時刻")}</div>` : ""}
+          ${["later", "absent", "callback", "talked"].includes(cf.result) ? `<div class="f"><label for="csCNext">かけ直す日時${cf.result === "later" ? "" : "（決めたときだけ）"}</label>${dhIn("csCNext", "かけ直す時刻", "csCNextN")}<small class="cnt" id="csCNextN">自分の Google カレンダーにも入ります（15分）</small></div>` : ""}
           <div class="f" style="flex:1 1 200px"><label for="csCWho">話した相手</label><select class="in" id="csCWho"><option value="">（選ばない）</option>${ppl.map((c) => `<option value="${esc(c.Id)}"${cf.contact && cf.contact.id === c.Id ? " selected" : ""}>${esc(c.Name)}</option>`).join("")}${phOpts(d.phones)}</select></div></div>
         <textarea class="in" id="csCMemo" rows="3" maxlength="2000" placeholder="話したこと（更新の意向・困りごと・次にやること）"></textarea>
         <div class="bar"><button type="button" class="btn pri" data-act="c-save" data-v="next">記録して次の会社へ</button><button type="button" class="btn" data-act="c-save">記録する</button><span class="cnt" id="csCDialed">${cf.contact ? `かけた相手：${esc(cf.contact.name || "")} ${esc(cf.contact.phone || "")}` : ""}</span></div></section>
@@ -967,15 +967,25 @@
   }
   // 「話した相手」の候補に、追加した番号も出す（値は「p:番号の id」。SF の取引先責任者ではないので、相手の名前と番号だけ残す）
   const phOpts = (list) => (list || []).map((p) => `<option value="p:${Number(p.id)}"${S.cf.contact && !S.cf.contact.id && digits(S.cf.contact.phone) === digits(p.number) ? " selected" : ""}>${esc(p.who)}（${esc(p.number)}）</option>`).join("");
+  // 日時は「日付」と「時」だけで選ぶ（2026-12-23 福井さん）。分まで選ぶ手間をなくすため。
+  // 1つの日時欄のきざみを1時間にするだけだと、ブラウザによって分の欄が残るので、欄を分けている
+  // v：いま入っている日時（「2026-12-24T14:30」の形）。前に分まで入れた記録は、勝手に時刻が変わらないよう、その時刻も選べるまま残す
+  const dhIn = (id, label, note, v = "") => `<div class="dh"><input class="in" id="${id}" type="date" value="${v.slice(0, 10)}"${note ? ` aria-describedby="${note}"` : ""} /><select class="in" id="${id}H" aria-label="${label}"><option value="">時刻</option>${v && v.slice(14, 16) !== "00" ? `<option value="${v.slice(11, 16)}" selected>${Number(v.slice(11, 13))}時${v.slice(14, 16)}分</option>` : ""}${Array.from({ length: 24 }, (_, i) => (i + 7) % 24).map((h) => `<option value="${String(h).padStart(2, "0")}"${v.slice(11) === `${String(h).padStart(2, "0")}:00` ? " selected" : ""}>${h}時</option>`).join("")}</select></div>`;
+  const dhRaw = (id) => [($(id) || {}).value || "", ($(id + "H") || {}).value || ""];
+  const dhVal = (id) => { const [d, h] = dhRaw(id); return d && h ? `${d}T${h.includes(":") ? h : `${h}:00`}` : ""; };
+  const dhSet = (id, [d, h]) => { if ($(id)) { $(id).value = d; $(id + "H").value = h; } };
+  const dhHalf = (id) => { const [d, h] = dhRaw(id); if (!d === !h) return false; $(d ? id + "H" : id).focus(); toast(d ? "時刻も選んでください。" : "日付も選んでください。", true); return true; };
   async function saveCall(btn, goNext) {
     const aid = S.cSel; if (!aid) return;
     const cf = S.cf; if (!cf.result) return toast("架電の結果を選んでください。", true);
+    // 片方だけ選んだまま記録すると、日時が無かったことになってしまうので、先に止めて知らせる
+    if (dhHalf("csCSched") || dhHalf("csCNext")) return;
     const d = S.cd; const wid = ($("csCWho") || {}).value || "";
     const pp = /^p:\d+$/.test(wid) ? (d.phones || []).find((p) => `p:${p.id}` === wid) || null : null;
     const pc = wid && !pp ? (d.sf.contacts.find((c) => c.Id === wid) || null) : null;
     const contact = pp ? { id: "", name: pp.who, phone: pp.number } : pc ? { id: pc.Id, name: pc.Name, phone: cf.contact && cf.contact.id === pc.Id ? cf.contact.phone : pc.Phone || pc.MobilePhone || "" } : cf.contact || {};
     // cycle：更新管理のどの行（更新月）から開いたか。記録で進める段階は、その行のもの
-    const body = { aid, kind: S.cKind, cycle: S.cCy, result: cf.result, sched_at: ($("csCSched") || {}).value || "", next_at: ($("csCNext") || {}).value || "", memo: ($("csCMemo") || {}).value || "", contact };
+    const body = { aid, kind: S.cKind, cycle: S.cCy, result: cf.result, sched_at: dhVal("csCSched"), next_at: dhVal("csCNext"), memo: ($("csCMemo") || {}).value || "", contact };
     await busy(btn, async () => {
       const j = await api("POST", "/api/mochica/cs/call/log", body);
       // 更新管理の表の進捗も、読み直さずにその場で合わせる
@@ -999,15 +1009,16 @@
     if (!c || !slot) return;
     const isS = c.result === "sched", isN = ["later", "absent", "callback", "talked"].includes(c.result);
     slot.insertAdjacentHTML("beforeend", `<div id="csCEd" data-id="${Number(id)}" style="margin-top:8px">
-      ${isS || isN ? `<div class="bar"><div class="f"><label for="csCEdAt">${isS ? "決まった日時" : "かけ直す日時"}</label><input class="in" id="csCEdAt" type="datetime-local" value="${jstField(isS ? c.sched_at : c.next_at)}" /></div></div>` : ""}
+      ${isS || isN ? `<div class="bar"><div class="f"><label for="csCEdAt">${isS ? "決まった日時" : "かけ直す日時"}</label>${dhIn("csCEdAt", isS ? "決まった時刻" : "かけ直す時刻", "", jstField(isS ? c.sched_at : c.next_at))}</div></div>` : ""}
       <div class="f"><label for="csCEdMemo">メモ</label><textarea class="in" id="csCEdMemo" rows="3" maxlength="2000">${esc(c.memo)}</textarea></div>
       <div class="bar"><button type="button" class="btn pri" data-act="c-esave" data-id="${Number(id)}">直して保存</button><button type="button" class="btn" data-act="c-edit" data-id="${Number(id)}">やめる</button></div></div>`);
     ($("csCEdAt") || $("csCEdMemo")).focus();
   }
   async function saveEdit(b) {
     const c = S.cd && S.cd.calls.find((x) => String(x.id) === b.dataset.id); if (!c) return;
+    if (dhHalf("csCEdAt")) return;
     const at = $("csCEdAt"), body = { memo: $("csCEdMemo").value };
-    if (at) body[c.result === "sched" ? "sched_at" : "next_at"] = at.value;
+    if (at) body[c.result === "sched" ? "sched_at" : "next_at"] = dhVal("csCEdAt");
     await busy(b, async () => {
       const j = await api("POST", `/api/mochica/cs/call/${c.id}/edit`, body);
       if (!j.changed) { $("csCEd")?.remove(); return toast("変わったところはありませんでした"); }
@@ -1025,9 +1036,9 @@
     if (a === "c-dial") { S.cf.contact = { id: b.dataset.cid, name: b.dataset.cname, phone: b.dataset.cphone }; const w = $("csCWho"); const pp = !b.dataset.cid && S.cd && (S.cd.phones || []).find((p) => digits(p.number) === digits(b.dataset.cphone)); if (w && (b.dataset.cid || pp)) w.value = b.dataset.cid || `p:${pp.id}`; const k = $("csCDialed"); if (k) k.textContent = `かけた相手：${b.dataset.cname} ${b.dataset.cphone}`; return; }   // リンクの動き（Zoom Phone を開く）は止めない
     if (a === "c-res") {
       // 書きかけのメモ・日時は残したまま、結果だけ変える
-      const keep = { memo: ($("csCMemo") || {}).value || "", sched: ($("csCSched") || {}).value || "", next: ($("csCNext") || {}).value || "", who: ($("csCWho") || {}).value || "" };
+      const keep = { memo: ($("csCMemo") || {}).value || "", sched: dhRaw("csCSched"), next: dhRaw("csCNext"), who: ($("csCWho") || {}).value || "" };
       S.cf.result = S.cf.result === v ? "" : v; drawCallPanel();
-      if ($("csCMemo")) $("csCMemo").value = keep.memo; if ($("csCSched")) $("csCSched").value = keep.sched; if ($("csCNext")) $("csCNext").value = keep.next; if ($("csCWho") && keep.who) $("csCWho").value = keep.who;
+      if ($("csCMemo")) $("csCMemo").value = keep.memo; dhSet("csCSched", keep.sched); dhSet("csCNext", keep.next); if ($("csCWho") && keep.who) $("csCWho").value = keep.who;
       const f = $("csCSched") || $("csCNext"); if (f && !f.value) f.focus();
       return;
     }
