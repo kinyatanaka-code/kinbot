@@ -791,7 +791,9 @@
   const PH_IDS = ["csPNum", "csPWho", "csPMemo"];
   function keepPh(fn) {
     const keep = PH_IDS.map((k) => ($(k) || {}).value || "");
+    const ed = $("csCEd"), edId = ed && ed.dataset.id;   // 直している途中の欄も、描き直しで消さない
     fn();
+    const slot = edId && document.querySelector(`#csCP [data-call="${edId}"]`); if (slot) slot.appendChild(ed);
     PH_IDS.forEach((k, i) => { const e = $(k); if (e && keep[i]) e.value = keep[i]; });
   }
   let usersP = null;
@@ -920,10 +922,10 @@
       : `${c.cal_err ? `<span class="chip bad" title="${esc(c.cal_err)}">カレンダーに入っていない</span>` : ""}${S.me.admin || nm(c.by_user) === nm(S.me.name) ? `<button type="button" class="btn sm" data-act="c-cal" data-id="${c.id}">カレンダーに入れる</button>` : ""}`);
     const tlRow = (x) => {
       const c = x.call; const undone = c && c.undone;
-      const ctl = c && !undone ? `${c.sf_task_id ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">SF に書けていない</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}${calCtl(c)}
-        ${(S.me.admin || nm(c.by_user) === nm(S.me.name)) && ymdOf(new Date(c.at)) === today ? `<button type="button" class="btn sm" data-act="c-undo" data-id="${c.id}">取り消す</button>` : ""}` : undone ? '<span class="chip grey">取り消し済み</span>' : "";
+      const ctl = c && !undone ? `${c.sf_task_id && !c.sf_err ? '<span class="chip ok">SF に残した</span>' : c.sf_err ? `<span class="chip bad" title="${esc(c.sf_err)}">${c.sf_task_id ? "SF は直す前のまま" : "SF に書けていない"}</span><button type="button" class="btn sm" data-act="c-retry" data-id="${c.id}">SF に書き直す</button>` : ""}${calCtl(c)}
+        ${S.me.admin || nm(c.by_user) === nm(S.me.name) ? `<button type="button" class="btn sm" data-act="c-edit" data-id="${c.id}" title="日時とメモを直します（SF の活動も直ります）">直す</button>` : ""}${(S.me.admin || nm(c.by_user) === nm(S.me.name)) && ymdOf(new Date(c.at)) === today ? `<button type="button" class="btn sm" data-act="c-undo" data-id="${c.id}">取り消す</button>` : ""}` : undone ? '<span class="chip grey">取り消し済み</span>' : "";
       return `<div class="tl-i" style="${undone ? "opacity:.5" : ""}"><div class="w"><b>${String(x.at).length > 10 ? dt(x.at) : jd(x.at)}</b>${esc(x.who)}</div>
-        <div class="b"><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
+        <div class="b"${c ? ` data-call="${c.id}"` : ""}><div class="hd"><span class="chip ${x.src === "架電" ? "" : x.src === "カレンダー" ? "ok" : "grey"}">${esc(x.src)}</span>${esc(x.title)}${ctl}</div>${x.body ? `<div class="txt">${esc(x.body)}</div>` : ""}</div></div>`;
     };
     const exp = n(o && o.expectation__c).replace(/;/g, "・");
     keepPh(() => { el.innerHTML = `
@@ -989,7 +991,34 @@
       await pickCall(aid, S.cCy);
     });
   }
+  // 記録した日時・メモを、その場で直す（2026-12-23 福井さん「アポとった後に修正できるように」）
+  const jstField = (t) => (t ? new Date(new Date(t).getTime() + 9 * 3600e3).toISOString().slice(0, 16) : "");
+  function openEdit(id) {
+    const old = $("csCEd"); if (old) { const same = old.dataset.id === String(id); old.remove(); if (same) return; }
+    const c = S.cd && S.cd.calls.find((x) => String(x.id) === String(id)); const slot = document.querySelector(`#csCP [data-call="${Number(id)}"]`);
+    if (!c || !slot) return;
+    const isS = c.result === "sched", isN = ["later", "absent", "callback", "talked"].includes(c.result);
+    slot.insertAdjacentHTML("beforeend", `<div id="csCEd" data-id="${Number(id)}" style="margin-top:8px">
+      ${isS || isN ? `<div class="bar"><div class="f"><label for="csCEdAt">${isS ? "決まった日時" : "かけ直す日時"}</label><input class="in" id="csCEdAt" type="datetime-local" value="${jstField(isS ? c.sched_at : c.next_at)}" /></div></div>` : ""}
+      <div class="f"><label for="csCEdMemo">メモ</label><textarea class="in" id="csCEdMemo" rows="3" maxlength="2000">${esc(c.memo)}</textarea></div>
+      <div class="bar"><button type="button" class="btn pri" data-act="c-esave" data-id="${Number(id)}">直して保存</button><button type="button" class="btn" data-act="c-edit" data-id="${Number(id)}">やめる</button></div></div>`);
+    ($("csCEdAt") || $("csCEdMemo")).focus();
+  }
+  async function saveEdit(b) {
+    const c = S.cd && S.cd.calls.find((x) => String(x.id) === b.dataset.id); if (!c) return;
+    const at = $("csCEdAt"), body = { memo: $("csCEdMemo").value };
+    if (at) body[c.result === "sched" ? "sched_at" : "next_at"] = at.value;
+    await busy(b, async () => {
+      const j = await api("POST", `/api/mochica/cs/call/${c.id}/edit`, body);
+      if (!j.changed) { $("csCEd")?.remove(); return toast("変わったところはありませんでした"); }
+      const bad = !!((j.sf && !j.sf.ok) || (j.cal && !j.cal.ok));
+      toast("直しました。" + (j.sf ? (j.sf.ok ? "SF の活動も直しました。" : j.sf.err) : "") + (j.cal ? (j.cal.ok ? "Google カレンダーのかけ直しの予定も直しました。" : j.cal.err || "") : ""), bad);
+      await pickCall(S.cSel, S.cCy);
+    });
+  }
   async function onCall(a, b, v, ev) {
+    if (a === "c-edit") return openEdit(b.dataset.id);
+    if (a === "c-esave") return saveEdit(b);
     if (a === "c-back") return go("renew");
     if (a === "c-go") return pickCall(b.dataset.aid, b.dataset.cy);
     if (a === "c-more") { S.cTlN = (S.cTlN || 40) + 60; return drawCallPanel(); }

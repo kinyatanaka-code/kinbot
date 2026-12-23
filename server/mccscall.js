@@ -16,7 +16,7 @@
 //   ・一覧に要る SF の値は10分おきに読み直す控えから出す（開くたびに SF を読まない）。会社を開いたときだけ、その会社の詳しい中身を読む。
 //   ・カレンダーは30分おきに読み直す控え。読めないメンバーがいても止めず、画面に断りを出す。
 //   ・AI は使わない。お金のかかる外のサービスも呼ばない（SF と Google カレンダーの読み書きだけ）。
-import { createTask as sfCreateTask, sfUserIdByEmail } from "./salesforce.js";
+import { createTask as sfCreateTask, updateTask as sfUpdateTask, sfUserIdByEmail } from "./salesforce.js";
 import { listCalendarEvents, createCalendarEvent, deleteCalendarEvent } from "./google.js";
 import { likeWords } from "./mccust.js";
 import { HOJIN, WORD_CH, RENEW_STAGES, fyOfYm } from "./mccs.js";
@@ -288,6 +288,24 @@ export function cleanLog(b, now = Date.now()) {
   return { v: { kind, result, sched_at: result === "sched" ? sched : null, next_at: next, memo: para(b.memo, 2000),
     contact: { id: /^003[0-9A-Za-z]{12,15}$/.test(String(c.id || "")) ? String(c.id) : "", name: line(c.name, 80), phone: line(c.phone, 30) } } };
 }
+// 記録したあとに直せるところ（2026-12-23 福井さん「アポとった後に修正できるように」）：日時とメモだけ。
+//   結果そのものの間違いは、更新管理の段階も動いているので「取り消す」で記録し直してもらう
+export const NEXT_RESULTS = ["later", "absent", "callback", "talked"];   // 「かけ直す日時」を持てる結果
+export function cleanEdit(row, b, now = Date.now()) {
+  b = b || {};
+  const same = (x, y) => (x ? new Date(x).getTime() : 0) === (y ? new Date(y).getTime() : 0);
+  const isS = row.result === "sched", isN = NEXT_RESULTS.includes(row.result);
+  const at = isS ? row.sched_at : row.next_at;
+  const raw = isS ? b.sched_at : b.next_at;
+  // 日時を変えていないなら、過ぎた日時でも通す（あとからメモだけ直せるように）
+  const keep = !(isS || isN) || raw === undefined || (raw ? same(jstInput(raw), at) : !at);
+  const { v, error } = cleanLog({ kind: row.kind, result: row.result, memo: b.memo === undefined ? row.memo : b.memo,
+    sched_at: isS && !keep ? raw : jstField(row.sched_at), next_at: isN && !keep ? raw : jstField(row.next_at) }, keep ? 0 : now);
+  if (error) return { error };
+  if (keep) { v.sched_at = row.sched_at; v.next_at = row.next_at; }
+  return { v, timeChanged: !keep, memoChanged: v.memo !== row.memo };
+}
+const jstField = (t) => (t ? new Date(new Date(t).getTime() + 9 * 3600e3).toISOString().slice(0, 16) : "");
 // SF に残す活動の中身。件名は Bales と同じ「日付_電話_名前」にそろえる
 export function sfTaskOf(v, { day, caller, whatId }) {
   return { WhatId: whatId, Subject: `${day}_電話_${caller}`.slice(0, 255), Status: "完了", ActivityDate: day, ...(v.contact.id ? { WhoId: v.contact.id } : {}),
@@ -327,6 +345,7 @@ const DDL = [
 export function registerMcCsCall(app, deps) {
   const { P, guard, who, acctOf, hist, touch, csRows, renewAdvance = async () => null, members, isAdmin, sfQueryAll, sfOperator = async () => "", sfActor = async (req) => req.user } = deps;
   const createTask = deps.createTask || sfCreateTask;
+  const updateTask = deps.updateTask || sfUpdateTask;
   const userIdByEmail = deps.sfUserIdByEmail || sfUserIdByEmail;
   const calEvents = deps.listCalendarEvents || listCalendarEvents;
   const calCreate = deps.createCalendarEvent || createCalendarEvent;
@@ -558,6 +577,21 @@ export function registerMcCsCall(app, deps) {
       return { ok: false, err: `SF に書けませんでした（${err.slice(0, 120)}）。SHOBO には残してあります。あとで「SF に書き直す」を押してください。` };
     }
   }
+  // 直した記録の中身で、SF の活動の説明を書きかえる（件名・日付・相手は変わらないので送らない）
+  async function fixSf(req, row) {
+    const v = { kind: row.kind, result: row.result, sched_at: row.sched_at, next_at: row.next_at, memo: row.memo, contact: { id: "", name: row.contact || "", phone: "" } };
+    try {
+      await updateTask(await sfActor(req), row.sf_task_id, { Description: sfTaskOf(v, { day: "", caller: "", whatId: "" }).Description });
+      await P().query(`UPDATE mc_cs_calls SET sf_err=NULL WHERE id=$1`, [row.id]);
+      detailCache.delete(row.aid);
+      return { ok: true };
+    } catch (e) {
+      const err = String(e.message || e).slice(0, 300);
+      await P().query(`UPDATE mc_cs_calls SET sf_err=$2 WHERE id=$1`, [row.id, err]).catch(() => {});
+      console.error("[mccscall] SF の活動を直せませんでした", row.id, err);
+      return { ok: false, err: `SF の活動は直せませんでした（${err.slice(0, 120)}）。SHOBO は直してあります。あとで「SF に書き直す」を押してください。` };
+    }
+  }
   const CALL_SEL = `SELECT id, aid, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone, cal_event_id, cal_err FROM mc_cs_calls`;
 
   // ---- かけ直しの日時を、記録した本人の Google カレンダーに入れる（2026-12-23 福井さん）----
@@ -565,19 +599,31 @@ export function registerMcCsCall(app, deps) {
   //   それより前の記録で入れた「これからの予定」は消す。記録・取り消し・入れ直しのどこから呼んでも同じ結果になる。
   //   消すのは、この処理が作って番号を控えてある、本人の、まだ来ていない予定だけ（ほかの人の予定・手で入れた予定・過ぎた予定には触らない）
   const calBusy = new Map();
-  function calSync(aid, name, email) {
+  //   redo：直した記録（{ id, was＝直す前のかけ直しの日時 }）。その記録の予定は作り直す
+  function calSync(aid, name, email, redo = null) {
     const key = aid + "|" + email;   // 同じ会社・同じ人の分は順番に（同時に動くと予定が2つできるため）
-    const p = (calBusy.get(key) || Promise.resolve()).then(() => calSync1(aid, name, email))
+    const p = (calBusy.get(key) || Promise.resolve()).then(() => calSync1(aid, name, email, redo))
       .catch((e) => { console.error("[mccscall] かけ直しの予定をそろえられませんでした", aid, String(e.message || e).slice(0, 160)); return { ok: false, err: "Google カレンダーに入れられませんでした。架電の記録は残っています。" }; });
     calBusy.set(key, p);
     p.finally(() => { if (calBusy.get(key) === p) calBusy.delete(key); });
     return p;
   }
-  async function calSync1(aid, name, email) {
+  async function calSync1(aid, name, email, redo) {
+    let redone = 0;
+    if (redo) {
+      const o = (await P().query(`SELECT cal_event_id FROM mc_cs_calls WHERE id=$1`, [redo.id])).rows[0];
+      if (o && o.cal_event_id) {
+        // 過ぎた予定は残す（番号だけ外して、新しい日時の予定を別に作る）
+        const past = !redo.was || new Date(redo.was).getTime() <= Date.now();
+        if (!past && !(await calDelete(email, o.cal_event_id).catch(() => false))) return { ok: false, err: "Google カレンダーの予定は前のままです（消せませんでした）。Google カレンダーで直してください。" };
+        if (!past) redone = 1;
+        await P().query(`UPDATE mc_cs_calls SET cal_event_id=NULL WHERE id=$1`, [redo.id]);
+      }
+    }
     const last = (await P().query(CALL_SEL + ` WHERE aid=$1 AND NOT undone ORDER BY at DESC, id DESC LIMIT 1`, [aid])).rows[0];
     const want = last && last.by_email === email && last.next_at && new Date(last.next_at).getTime() > Date.now() ? last : null;
     const olds = (await P().query(`SELECT id, cal_event_id FROM mc_cs_calls WHERE aid=$1 AND by_email=$2 AND cal_event_id IS NOT NULL AND next_at > now() AND id <> $3`, [aid, email, want ? want.id : 0])).rows;
-    let removed = 0, left = 0;
+    let removed = redone, left = 0;
     for (const o of olds) {
       const gone = await calDelete(email, o.cal_event_id).catch(() => false);
       if (gone) { removed++; await P().query(`UPDATE mc_cs_calls SET cal_event_id=NULL WHERE id=$1`, [o.id]); } else left++;
@@ -624,7 +670,7 @@ export function registerMcCsCall(app, deps) {
     const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "どの記録かが分かりません。画面を読み直してください。" });
     const row = (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0];
     if (!row || row.undone) return res.status(404).json({ error: "その記録は見つかりませんでした。画面を読み直してください。" });
-    if (row.sf_task_id) return res.json({ ok: true, sf: { ok: true, already: true } });
+    if (row.sf_task_id) return res.json({ ok: true, sf: row.sf_err ? await fixSf(req, row) : { ok: true, already: true } });
     const acct = await acctOf(req, row.aid);
     if (!acct) return res.status(404).json({ error: "その会社は顧客リストに見つかりませんでした。" });
     const [cn, cp] = String(row.contact || "").split("・");
@@ -643,6 +689,27 @@ export function registerMcCsCall(app, deps) {
     const cur = (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0];
     if (!cur.cal_event_id && !(r && r.err)) return res.status(400).json({ error: "かけ直す日時が過ぎているか、このあとに新しい架電の記録があるので、カレンダーには入れませんでした。" });
     res.json({ ok: true, cal: r });
+  }));
+  // 記録の日時・メモを直す（本人か管理者）。日程はあとから変わることもあるので、取り消しとちがい、その日を過ぎても直せる
+  app.post("/api/mochica/cs/call/:id/edit", g(async (req, res) => {
+    const id = Number(req.params.id); if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "どの記録かが分かりません。画面を読み直してください。" });
+    const row = (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0];
+    if (!row || row.undone) return res.status(404).json({ error: "その記録は見つかりませんでした。画面を読み直してください。" });
+    if (row.by_email !== String(req.user).toLowerCase() && !isAdmin(req)) return res.status(403).json({ error: "直せるのは、記録した本人（か管理者）だけです。" });
+    const { v, error, timeChanged, memoChanged } = cleanEdit(row, req.body);
+    if (error) return res.status(400).json({ error });
+    if (!timeChanged && !memoChanged) return res.json({ ok: true, changed: false, item: row });
+    const now = (await P().query(`UPDATE mc_cs_calls SET sched_at=$2, next_at=$3, memo=$4 WHERE id=$1 AND NOT undone RETURNING *`, [id, v.sched_at, v.next_at, v.memo])).rows[0];
+    if (!now) return res.status(404).json({ error: "その記録は取り消されています。画面を読み直してください。" });
+    const t = (x) => (x ? jstText(x) : "なし");
+    const was = row.result === "sched" ? row.sched_at : row.next_at, to = row.result === "sched" ? now.sched_at : now.next_at;
+    await hist(row.aid, await who(req), "call", `架電の記録を直した：${RESULTS[row.result] || row.result}（${jstText(row.at)} の記録）${timeChanged ? `\n日時：${t(was)} → ${t(to)}` : ""}${memoChanged ? `\nメモ：${now.memo || "（空にした）"}` : ""}`);
+    touch(); qv++;
+    // かけ直しの予定は、メモも中に書いてあるので、メモだけ直したときも作り直す。日程確定の記録はカレンダーに入れていないので触らない
+    const ac = await acctOf(req, row.aid).catch(() => null);
+    const [sfr, calr] = await Promise.all([row.sf_task_id ? fixSf(req, now) : null,
+      row.next_at || now.next_at ? calSync(row.aid, (ac && ac.name) || row.aid, row.by_email, { id, was: row.next_at }) : null]);
+    res.json({ ok: true, changed: true, item: (await P().query(CALL_SEL + ` WHERE id=$1`, [id])).rows[0], sf: sfr, cal: calr });
   }));
   // まちがえた記録を取り消す（本人だけ・その日のうち）。行は消さず印を付ける。SF の活動は消さないので、要るときは SF で消してもらう
   app.post("/api/mochica/cs/call/:id/undo", g(async (req, res) => {

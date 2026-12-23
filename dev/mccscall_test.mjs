@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, renewOf, RESULTS, telText, telKey, cleanPhone, calEventOf, CAL_MARK } from "../server/mccscall.js";
+import { buildQueues, makeMatcher, pickOnb, phoneOf, cleanLog, sfTaskOf, jstInput, renewOf, RESULTS, telText, telKey, cleanPhone, calEventOf, CAL_MARK, cleanEdit } from "../server/mccscall.js";
 import { registerMcCs } from "../server/mccs.js";
 
 let pass = 0;
@@ -172,7 +172,7 @@ else {
   const renewSoon = new Date(Date.now() + 20 * DAY + 9 * 3600e3).toISOString().slice(0, 10);
   const cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, inCsv: true, renew: renewSoon, phone: "06-0000-0000", since: "2025-01-01", csvRow: { end: renewSoon.slice(0, 7) } },
     { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }];
-  const sfReads = []; const tasks = []; let failTask = false;
+  const sfReads = []; const tasks = []; let failTask = false; const fixes = []; let failFix = false;
   const gcal = []; let failCal = false, evNo = 0;
   const sfQueryAll = async (owner, soql) => {
     sfReads.push(soql.slice(0, 60));
@@ -188,6 +188,7 @@ else {
       { email: "cs2@example.com", name: "担当B", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } }],
     sfQueryAll, sfOperator: async () => "op@example.com", sfActor: async (req) => req.user,
     createTask: async (owner, t) => { if (failTask) throw new Error("UNABLE_TO_LOCK_ROW"); tasks.push({ owner, ...t }); return { id: "00T" + tasks.length }; },
+    updateTask: async (owner, id, f) => { if (failFix) throw new Error("UNABLE_TO_LOCK_ROW"); fixes.push({ owner, id, ...f }); return true; },
     sfUserIdByEmail: async () => "005X",
     // 担当B は Google をつないでいない・ほかの人のカレンダーも見えない
     listCalendarEvents: async (owner, calId) => { if (owner === "cs2@example.com" || calId !== "primary") throw new Error("Googleが連携されていません"); return gcal.filter((e) => e.owner === owner); },
@@ -222,6 +223,28 @@ else {
   const st = (await pool.query(`SELECT stage FROM mc_cs_renew WHERE aid=$1`, [A])).rows[0];
   assert.deepEqual([r.stage && r.stage.to, st && st.stage], ["日程調整済み", "日程調整済み"], "更新管理の段階も進む");
   ok("日程確定を記録すると SF のオンボーディングに書き、キューから外れる・更新管理も進む");
+
+  // アポの日時をあとから直す（2026-12-23 福井さん）
+  {
+    const url = `/api/mochica/cs/call/${r.item.id}/edit`; const to = new Date(Date.now() + 6 * DAY + 9 * 3600e3).toISOString().slice(0, 16);
+    assert.equal((await call("POST", url, { user: "cs2@example.com", body: { sched_at: to } })).code, 403, "本人でない人は直せない");
+    assert.equal((await call("POST", url, { body: { sched_at: "" } })).code, 400, "日程確定の日時は空にできない");
+    assert.equal((await call("POST", url, { body: { sched_at: sched, memo: "決裁者も同席" } })).changed, false);
+    assert.equal(fixes.length, 0);
+    const e = await call("POST", url, { body: { sched_at: to, memo: "決裁者も同席" } });
+    assert.deepEqual([e.code, e.changed, e.sf.ok, e.cal, e.item.sched_at.toISOString()], [200, true, true, null, jstInput(to).toISOString()]);
+    assert.deepEqual([fixes[0].id, tasks.length, gcal.length], ["00T1", 1, 0], "SF の活動は増やさず、同じものを直す");
+    assert.match(fixes[0].Description, /日程確定（.*話した相手：野口 一仁・03-1111-2222.*メモ：決裁者も同席/s);
+    assert.equal(new Date((await call("GET", "/api/mochica/cs/call/queue")).booked[0].sched.at).getTime(), jstInput(to).getTime(), "日程も新しい日時になる");
+    assert.ok((await call("GET", `/api/mochica/cs/accounts/${A}`)).history.some((x) => /架電の記録を直した：日程確定.*日時：.* → /s.test(x.body)));
+    failFix = true; const f = await call("POST", url, { body: { sched_at: sched } });
+    assert.deepEqual([f.code, f.sf.ok, !!f.item.sf_err], [200, false, true]);
+    failFix = false; const again2 = await call("POST", `/api/mochica/cs/call/${r.item.id}/sf-retry`);
+    assert.deepEqual([again2.sf.ok, tasks.length, fixes.length], [true, 1, 2], "書き直しても活動は増えない");
+    const old = { kind: "renew", result: "sched", sched_at: new Date("2026-01-05T01:00:00Z"), next_at: null, memo: "あ" };
+    assert.deepEqual([cleanEdit(old, { sched_at: "2026-01-05T10:00", memo: "い" }).v.memo, !!cleanEdit(old, { sched_at: "2026-01-06T10:00" }).error], ["い", true], "過ぎた記録はメモだけなら直せる");
+    ok("アポの日時・メモをあとから直す（SF の同じ活動も直す）");
+  }
 
   assert.equal((await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`, { user: "cs2@example.com" })).code, 403, "本人でない人は取り消せない");
   const u = await call("POST", `/api/mochica/cs/call/${r.item.id}/undo`);
@@ -265,6 +288,11 @@ else {
     assert.deepEqual([c1.cal.ok, !!c1.item.cal_event_id, gcal.length, gcal[0].owner, gcal[0].guests.length, gcal[0].sendUpdates], [true, true, 1, "cs@example.com", 0, "none"]);
     const dupe = await call("POST", "/api/mochica/cs/call/log", { body: { aid: A, kind: "renew", result: "later", next_at: at(2) } });
     assert.deepEqual([dupe.sf.dup, gcal.length], [true, 1], "二度押しでも1つ");
+    const ed = (id, body) => call("POST", `/api/mochica/cs/call/${id}/edit`, { body });
+    const m1 = await ed(c1.item.id, { next_at: at(6) });
+    assert.deepEqual([m1.cal.ok, gcal.length, gcal[0].start.slice(0, 16)], [true, 1, jstInput(at(6)).toISOString().slice(0, 16)], "かけ直しの日時を直すと、予定は1つのまま新しい日時になる");
+    assert.equal((await ed(c1.item.id, { next_at: "" })).code, 400, "「かけ直す」は日時を空にできない");
+    c1.item = (await ed(c1.item.id, { next_at: at(2) })).item; assert.equal(gcal.length, 1);
     const c2 = await log("absent", at(3));
     assert.deepEqual([c2.cal.removed, gcal.map((e) => e.id)], [1, [c2.item.cal_event_id]], "記録し直すと置きかわる");
     // 控えを作り直しても、かけ直しの予定は打ち合わせに数えない（日程ありに入れない・段階を進めない）
@@ -291,6 +319,7 @@ else {
     failCal = false; const re = await call("POST", `/api/mochica/cs/call/${c5.item.id}/cal-retry`);
     assert.deepEqual([re.cal.ok, gcal.length], [true, 1], "あとから入れられる");
     await call("POST", `/api/mochica/cs/call/${c5.item.id}/cal-retry`); assert.equal(gcal.length, 1, "もう一度押しても増えない");
+    const m5 = await ed(c5.item.id, { next_at: "" }); assert.deepEqual([m5.cal.removed, gcal.length, m5.item.cal_event_id], [1, 0, null], "かけ直しをやめると予定も消える");
     assert.equal((await call("POST", `/api/mochica/cs/call/${c1.item.id}/cal-retry`)).cal ?? null, null, "古い記録の分は入れない");
     ok("かけ直しの日時を本人の Google カレンダーに入れる");
   }
