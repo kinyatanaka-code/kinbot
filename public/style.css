@@ -7617,3 +7617,9 @@ a.pre-chip:hover { background: #1d9e75; border-color: #1d9e75; color: #fff; }
 .kc-pp-tag.wn { background: #fff4e8; color: #8a4b00; }
 .nm-back { white-space: nowrap; flex-shrink: 0; }
 @media (max-width: 640px) { .nm-detail-head { flex-wrap: wrap; } .nm-detail-title .nm-detail-n { display: block; margin-left: 0; } .kc-pln-tools .btn { padding: 8px 14px; font-size: 13px; } .kc-pln-tools { gap: 6px; } }
+/* かける画面：メルマガリストの下の、取り込んだリストごとの段（2026-12-23） */
+.cl-bases { display: flex; gap: 5px; overflow-x: auto; padding: 0 2px 4px; max-width: 100%; }
+.cl-basepill { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #cfe6da; border-radius: 999px; background: #f4faf7; color: #0d5b47; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.cl-basepill:hover { border-color: #5DCAA5; }
+.cl-basepill.active { background: #0d5b47; border-color: #0d5b47; color: #fff; }
+.cl-basepill.active .cl-pcnt { color: #eafff6; background: rgba(255,255,255,.22); }

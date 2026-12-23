@@ -136,7 +136,7 @@ function clCatOf(v) {
   if (["box", "nurture"].includes(v)) return "hide";
   if (["crosslost-now", "archive", "recycle"].includes(v)) return "past";
   //   新規・過去失注のタブの中は、リスト管理のリスト別と同じ種類（mk:種類）でまとめて出す。ひとつひとつのリストはタブに出さない（2026-11-29 田中さん）
-  if (/^mk:/.test(String(v))) return String(v).slice(3) === "過去失注リスト" ? "past" : "new";
+  if (/^mk:/.test(String(v))) return String(v).slice(3).split("|")[0] === "過去失注リスト" ? "past" : "new";
   if (_clOwnNew.has(String(v))) return "new";
   return "hide";
 }
@@ -157,7 +157,10 @@ function renderClPills() {
   const cur = String(sel.value || "");
   const curCat = clCatOf(cur);
   const opts = clSortOptions([...sel.options]);
-  const inCat = (cat) => opts.filter((o) => clCatOf(o.value) === cat);
+  //   「mk:種類|取り込んだリスト」は、種類を選んだときだけ、その下の段に出す
+  const isBase = (v) => /^mk:[^|]*\|/.test(String(v));
+  const inCat = (cat) => opts.filter((o) => clCatOf(o.value) === cat && !isBase(o.value));
+  const curTop = isBase(cur) ? cur.split("|")[0] : cur;
   const short = (v, t) => v === "all" ? "全てのリード" : String(t);
   const cnt = (v) => { const n = _clCounts[v]; return n != null ? `<span class="cl-ccnt">${Number(n).toLocaleString()}</span>` : ""; };
   const cats = CL_CATS.filter((c) => c.key === "today" || c.key === "all" || inCat(c.key).length);
@@ -177,14 +180,17 @@ function renderClPills() {
   const done = all.filter(isDoneList);
   const subs = [...live.filter((o) => pins.has(o.value)), ...live.filter((o) => !pins.has(o.value))];
   const pill = (o, extra = "") => {
-    const pinned = pins.has(o.value), active = o.value === cur;
+    const pinned = pins.has(o.value), active = o.value === curTop;
     return `<button type="button" class="cl-pill cl-sub${active ? " active" : ""}${pinned ? " pinned" : ""}${extra}" draggable="true" data-v="${esc(o.value)}" title="${esc(o.textContent)}（ドラッグで並び順を変えられます）">${pinned ? '<span class="cl-star on">★</span>' : ""}${esc(short(o.value, o.textContent))}${_clCounts[o.value] != null ? `<span class="cl-pcnt">${Number(_clCounts[o.value]).toLocaleString()}</span>` : ""}${active && o.value !== "all" ? `<span class="cl-pin" data-pin="${esc(o.value)}" title="${pinned ? "★を外す" : "★を付けて、いつも先頭に出す"}">${pinned ? "★" : "☆"}</span>` : ""}</button>`;
   };
   const openDone = !!box._showDone;
   const subHtml = subs.map((o) => pill(o)).join("")
     + (done.length ? `<button type="button" class="cl-done-toggle" data-done-toggle>${openDone ? "終わったリストをしまう" : `終わったリスト（${done.length}）`}</button>` : "")
     + (openDone ? done.map((o) => pill(o, " done")).join("") : "");
-  box.innerHTML = `<div class="cl-cats">${catHtml}</div>${showSubs && all.length ? `<div class="cl-subs">${subHtml}</div>` : ""}`;
+  const bases = showSubs && /^mk:/.test(curTop) ? [...sel.options].filter((o) => o.value.startsWith(curTop + "|")) : [];
+  const basePill = (v, t, n) => `<button type="button" class="cl-basepill${v === cur ? " active" : ""}" data-base="${esc(v)}" title="${esc(t)}">${esc(t)}${n != null ? `<span class="cl-pcnt">${Number(n).toLocaleString()}</span>` : ""}</button>`;
+  const baseHtml = bases.length ? `<div class="cl-bases">${basePill(curTop, "すべて", _clCounts[curTop])}${bases.map((o) => basePill(o.value, o.textContent, _clCounts[o.value])).join("")}</div>` : "";
+  box.innerHTML = `<div class="cl-cats">${catHtml}</div>${showSubs && all.length ? `<div class="cl-subs">${subHtml}</div>` : ""}${baseHtml}`;
   const subBox = box.querySelector(".cl-subs");
   if (subBox) {
     clWirePillDrag(subBox);
@@ -220,10 +226,10 @@ async function loadLists() {
     const tanaka = await kcIsTanaka();
     const nurOpt = `<option value="nurture">ナーチャリング（まとめ）</option>`;   // 全てのリードの隣
     const specialOpt = tanaka ? `<option value="crosslost-now">過去リスト（今月かける）</option><option value="archive">アーカイブ（まとめ）</option><option value="recycle">リサイクル（まとめ）</option>` : "";
-    let myKinds = {}; try { myKinds = ((await (await fetch("/api/calls/my-kinds")).json()) || {}).kinds || {}; } catch {}
+    let myKinds = {}, myBases = {}; try { const mk = (await (await fetch("/api/calls/my-kinds")).json()) || {}; myKinds = mk.kinds || {}; myBases = mk.bases || {}; } catch {}
     const kindOrder = NM_LIST_KINDS.map((x) => x[0]);
     const kindKeys = Object.keys(myKinds).sort((a, b) => (kindOrder.indexOf(a) + 1 || 99) - (kindOrder.indexOf(b) + 1 || 99));
-    const kindOpt = kindKeys.map((k) => `<option value="mk:${esc(k)}">${esc(k)}</option>`).join("");
+    const kindOpt = kindKeys.map((k) => `<option value="mk:${esc(k)}">${esc(k)}</option>` + (myBases[k] || []).map((b) => `<option value="mk:${esc(k)}|${esc(b.name)}">${esc(b.name)}</option>`).join("")).join("");
     let boxN = 0; try { boxN = ((await (await fetch("/api/calls/box/mine")).json()) || {}).n || 0; } catch {}
     const boxOpt = boxN ? `<option value="box">今日の箱（リーダーが配った今日のリスト）</option>` : "";
     sel.innerHTML = boxOpt + allOpt + nurOpt + kindOpt + (items.length
@@ -251,7 +257,7 @@ async function loadLists() {
         if (d1 && Array.isArray(d1.items)) { _clCounts.nurture = d1.items.filter((x) => !isDone(x)).length; renderClPills(); }
       } catch {}
     })();
-    for (const k of kindKeys) _clCounts["mk:" + k] = myKinds[k];
+    for (const k of kindKeys) { _clCounts["mk:" + k] = myKinds[k]; for (const b of myBases[k] || []) _clCounts[`mk:${k}|${b.name}`] = b.n; }
     for (const x of items) { _clCounts[String(x.id)] = Number(x.残り || 0); _clFrames[String(x.id)] = x.frame || "other"; _clKinds[String(x.id)] = x.list_kind || nmListKind(x.name); }
     renderClPills();
     {
@@ -6636,6 +6642,7 @@ if ($("clPills")) $("clPills").addEventListener("click", (e) => {
     const last = clCatLast(cat);
     return pick((lists.find((o) => o.value === last) || lists[0] || {}).value);
   }
+  const bs = e.target.closest("[data-base]"); if (bs) return pick(bs.dataset.base);
   const b = e.target.closest(".cl-pill"); if (!b) return;
   pick(b.dataset.v);
 });
@@ -8197,7 +8204,8 @@ function nmRenderPlanned(body) {
       const d = await post("/assign", "POST", { members: mem, withRecycle: !!_plnSt.rec });
       _plnSt.busy = false; _plnSt.auto = true; _plnSt.msg = `${num(d.moved)}件を振り分けました（${d.per.map((p) => `${p.name} ${p.n}`).join("・")}）`;
       const done = !d.rest, m = _plnSt.msg + (d.others ? `。残りの ${num(d.others)}件（リサイクル・対象外など）は未割り当てのリストに入れました` : "");
-      if (done) { _nmSel = null; _plnSt.id = null; } await reload(); if (done) nmPlanToast(m);
+      if (done) { _nmSel = { type: "kind", key: x.kind, name: x.kind }; _plnSt.id = null; } await reload();   // 配り終えたら、入った先の種類（メルマガリストなど）のページへ（2026-12-23 田中さん）
+      if (done) nmPlanToast(m);
     } catch (e) { _plnSt.busy = false; await nmFetch().catch(() => {}); _plnSt.msg = e.message; nmRenderRoot(); }
   });
   $("plnRel").addEventListener("click", async () => {
@@ -9329,6 +9337,14 @@ function nmStageCards() {
     card("リサイクル（全体）", _nmStage.recycle, "ステージがリサイクルの全リード。かける画面の「リサイクル（まとめ）」で対応します。");
 }
 // ナーチャリング／リサイクル／アーカイブ：横断のリード一覧を編集テーブルで開く
+// メルマガリストのページの、取り込んだリストごとのカード（だれに何件入っているかも出す）（2026-12-23）
+function nmKindBases(k, sa, ows) {
+  if (k !== "メルマガリスト" || ows) return "";
+  const ls = Object.entries(sa.byBase || {}).filter(([, x]) => x.kakeru || x.recycle).sort((a, b) => b[1].last - a[1].last); if (!ls.length) return "";
+  const who = (x) => Object.entries(x.owners || {}).sort((a, b) => b[1] - a[1]).map(([e, n]) => `${e.includes("@") ? String(nmMemberName(e)).split(/[\s　]/)[0] : "未割り当て"} ${n}`).join("・");
+  return `<div class="nm-sec"><div class="nm-sec-h">取り込んだリストごと<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">新しい順。残＝かける</span></div><div class="nm-grid">`
+    + ls.map(([n, x]) => `<button type="button" class="nm-card" data-kb="${esc(n)}"><div class="nm-card-name">${esc(n)}</div><div class="nm-card-zan"><span class="nm-zan-lb">残</span><span class="nm-zan-n">${Number(x.kakeru).toLocaleString()}</span><span class="nm-zan-lb" style="margin-left:3px">/ ${(x.kakeru + x.recycle).toLocaleString()}件</span></div><div class="nm-card-sub">${esc(who(x))}</div></button>`).join("") + `</div></div>`;
+}
 // リスト別のページ（2026-11-28 田中さん「リスト別のカードを押したら、そのページになって内訳別のリストが出てくる」）
 //   その種類のリスト（名前で決める）に入っているリードを、かける・リサイクル・アーカイブ・Qualified・対象外に分けて並べる。箱を押すとリードの一覧
 function nmRenderKind(body) {
@@ -9349,7 +9365,8 @@ function nmRenderKind(body) {
   body.innerHTML = `<div class="nm-detail-head"><button type="button" class="nm-back" id="kdBack">← 戻る</button><div class="nm-detail-title">${ows ? esc(_nmSel.mname || "") + "・" : ""}${esc(k)}<span class="nm-detail-n">全 ${total.toLocaleString()}件${ows ? "" : `・${ids.length} リスト`}${k === "過去失注リスト" && bk && bk.moved ? `（未分類・MO失注・MO解約・MOユーザーのリストのうちクロスの失注がある ${Number(bk.moved).toLocaleString()}件を含む）` : ""}${["未分類リスト", "MO失注リスト", "MO解約リスト", "MOユーザーリスト"].includes(k) ? "（クロスの失注があるものは過去失注リストへ）" : ""}</span></div></div>
     <div class="nm-sec"><div class="nm-sec-h">内訳<span class="nm-sec-sub" style="font-weight:500;color:#6b857b;font-size:11px;margin-left:8px">${esc(k)}をステージで分けたもの</span></div><div class="nm-grid">`
     + B.map(([b, l, sub]) => `<button type="button" class="nm-card" data-bk="${b}" data-lids="${esc(lids)}" data-bktitle="${esc(k)}・${esc(l)}"><div class="nm-card-name">${esc(l)}</div><div class="nm-card-zan"><span class="nm-zan-lb">件</span><span class="nm-zan-n">${sm(b).toLocaleString()}</span></div><div class="nm-card-sub">${esc(sub)}</div></button>`).join("")
-    + `</div></div>`;
+    + `</div></div>` + nmKindBases(k, sa, ows);
+  body.querySelectorAll("[data-kb]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(`bkk:kakeru:${k}|${c.dataset.kb}`, `${c.dataset.kb}・かける`, "")));
   $("kdBack").addEventListener("click", () => { if (ows) { _nmSel = { type: "mkind", owners: ows, name: _nmSel.mname || "" }; nmRenderDetail(); } else { _nmSel = null; nmRenderCards(); } });
   body.querySelectorAll("[data-bk]").forEach((c) => c.addEventListener("click", () => nmGoEditVirtual(ows ? `bko:${c.dataset.bk}:${k}:${ows.join(",")}` : bk ? `bkk:${c.dataset.bk}:${k}` : `bk:${c.dataset.bk}:${c.dataset.lids}`, (ows ? (_nmSel.mname || "") + "・" : "") + (c.dataset.bktitle || k), "")));
 }
