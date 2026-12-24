@@ -1524,6 +1524,7 @@ function gearDraw() {
     <div class="row"><button type="button" class="se-btn ghost" id="seGearCancel">やめる</button><button type="button" class="se-btn" id="seGearSave" ${(GEAR.val === cur && GEAR.pval === norm180(st.scene.pitch || 0)) || !st.canSave ? "disabled" : ""}>保存</button></div>
     ${GEAR.pprev !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearPUndo">前の上下の向き（${GEAR.pprev}°）に戻す</button></div>` : ""}
     ${GEAR.prev !== null ? `<div class="row"><button type="button" class="se-btn ghost" id="seGearUndo">前の向き（${GEAR.prev}°）に戻す</button></div>` : ""}
+    <div class="row" style="border-top:1px solid #e6eeea;padding-top:10px;margin-top:10px"><button type="button" class="se-btn ghost" id="seIntroBtn" ${!st.canSave ? "disabled" : ""}>「ようこそ」の画面を変える</button></div>
     <div class="note">見回してちょうどいい向きにしてから「いま見ている向きにする」を押すと楽です。保存すると、すぐ本番の空間に入ります。</div>`;
 }
 function gearOpen() { const P = $("seGearPop"); if (!st.scene) return; P.hidden = !P.hidden; if (!P.hidden) { GEAR.val = norm180(st.scene.rotate || 0); GEAR.pval = norm180(st.scene.pitch || 0); GEAR.prev = null; GEAR.pprev = null; GEAR.prevName = null; gearDraw(); gearHideLoad(); } }
@@ -1595,6 +1596,70 @@ async function gearSave(v) {
     say(`「${sc.title}」の最初の向きを ${msgs.join("・") || "そのまま"} にしました。本番の空間にも入っています`); gearDraw();
   } catch (err) { say(`保存できませんでした：${err.message}`); }
 }
+// ===== 最初の「ようこそ」の画面の画像を替える（2026-12-24 田中さん「エディターでここの画像を変えられるようにしてほしい」）=====
+//   元の画像は、ロゴと「ようこそ ○○へ」の文字が1枚になっていることが多い。ロゴだけの画像に替えると文字が消えるので、下に出す文字も一緒に入れられるようにする
+async function introOpen() {
+  const site = st.site; if (!site || !st.canSave) return;
+  document.getElementById("seIntro")?.remove(); $("seGearPop").hidden = true;
+  const bg = document.createElement("div"); bg.id = "seIntro"; bg.className = "se-md";
+  bg.innerHTML = '<div class="se-md-box si-box" role="dialog" aria-modal="true"><div class="se-md-hd"><div class="se-md-ttl">「ようこそ」の画面</div></div><div class="se-md-body">読み込んでいます…</div></div>';
+  ovRoot().appendChild(bg); const close = () => bg.remove();
+  bg.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") close(); });
+  let d; try { d = await api(`/api/space/intro?site=${encodeURIComponent(site)}`); } catch (e) { close(); say(`「ようこそ」の画面を読めませんでした：${e.message}`); return; }
+  if (!bg.isConnected) return;
+  const co = (st.sites.find((x) => x.site === site) || {}).name || "";
+  const V = d.custom ? { src: d.custom.src, w: d.custom.w, lines: d.custom.lines.slice() } : { src: d.base, w: 100, lines: [] };
+  const first = JSON.stringify(V); const isBase = () => !d.custom && V.src === d.base;
+  bg.querySelector(".si-box").innerHTML = `<div class="se-md-hd"><div class="se-md-ttl">「ようこそ」の画面<span>${esc(co)}</span></div><button type="button" class="se-md-x" data-si="close" title="閉じる" aria-label="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="se-md-body si-body"><div class="se-md-ed si-ed">
+      <div><div class="si-k">画像</div><button type="button" class="se-btn" data-si="pick">画像を選ぶ・上げる</button></div>
+      <div><div class="si-k">画像の大きさ <b id="siWv"></b></div><input type="range" id="siW" min="10" max="100" step="1" aria-label="画像の大きさ" style="width:100%;accent-color:#1d9e75"></div>
+      <div><div class="si-k">画像の下に出す文字（1行ずつ・4行まで）</div><textarea class="sm-text" id="siT" rows="3" placeholder="ようこそ&#10;${esc(co)}へ"></textarea><div class="si-n" id="siN"></div></div>
+    </div><div class="se-md-pv"><div class="se-md-pvh">見え方（だいたい）</div><div class="se-md-card si-pv" id="siPv"></div></div></div>
+    <div class="se-md-ft"><button type="button" class="se-btn ghost" data-si="reset" ${d.custom ? "" : "disabled"}>元の画像に戻す</button><span class="se-md-note" id="siMsg">保存すると、すぐ本番の空間に入ります。空間を開いて2秒ほどは、元の画像が見えます</span><button type="button" class="se-btn ghost" data-si="close">やめる</button><button type="button" class="se-btn" data-si="save">保存</button></div>
+    <div class="se-md-pick" id="siPick" style="display:none"></div>`;
+  const q = (s) => bg.querySelector(s); const lines = () => q("#siT").value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 4);
+  const abs = (u) => (/^https?:/.test(u) ? u : site + u);
+  const draw = () => {
+    V.lines = lines(); V.w = Number(q("#siW").value); q("#siWv").textContent = `${V.w}％`;
+    q("#siPv").innerHTML = `<div class="si-in">${V.src ? `<img src="${esc(abs(V.src))}" alt="" style="width:${V.w}%">` : ""}${V.lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div><div class="si-go">入室</div>`;
+    q("#siN").textContent = isBase() ? "いまの画像は、文字も入った1枚の画像です。ロゴだけの画像に替えるときは、ここに文字を入れてください" : "文字も入った画像なら、ここは空にしてください";
+    q('[data-si="save"]').disabled = JSON.stringify(V) === first || !V.src || isBase();
+  };
+  const setForm = () => { q("#siW").value = V.w; q("#siT").value = V.lines.join("\n"); draw(); };
+  const pickImg = (url) => {
+    const was = isBase(); V.src = url.replace(site, ""); q("#siPick").style.display = "none";
+    if (was && V.src !== d.base && !V.lines.length) { V.w = 40; V.lines = ["ようこそ", ...(co ? [`${co}へ`] : [])]; }   // 元の画像の文字が消えるので、同じ文字を入れておく（いらなければ消せる）
+    setForm();
+  };
+  const pick = async (force) => {
+    const P = q("#siPick"); P.style.display = ""; P.innerHTML = '<div class="md-pk"><div class="md-pkh">読み込んでいます…</div></div>';
+    if (force || !MD.media || MD.media.site !== site) { try { const r = await fetch(`${site}/wp-json/wp/v2/media?per_page=100&_fields=id,source_url,media_type,mime_type,media_details`); MD.media = { site, items: r.ok ? await r.json() : [] }; } catch { MD.media = { site, items: [] }; } }
+    const items = MD.media.items.filter((m) => /^image\/(png|jpe?g|webp|gif)$/.test(m.mime_type || ""));
+    P.innerHTML = `<div class="md-pk"><div class="md-pkh"><b>画像を選ぶ</b><span style="flex:1"></span><label class="se-btn ghost" style="cursor:pointer">パソコンから上げる<input type="file" id="siUp" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none"></label><button type="button" class="se-btn ghost" data-si="pkclose">閉じる</button></div><div class="md-pkmsg" id="siPkMsg">背景が透けた png だと、ロゴのまわりに白い四角が出ません</div>
+      <div class="md-pkg">${items.map((m) => `<button type="button" class="md-pki" data-siurl="${esc(m.source_url)}" title="${esc(decodeURIComponent(String(m.source_url).split("/").pop()))}"><img src="${esc(m.media_details?.sizes?.medium?.source_url || m.source_url)}" alt="" loading="lazy"></button>`).join("") || '<div class="md-empty">まだありません。「パソコンから上げる」で上げてください</div>'}</div></div>`;
+  };
+  const save = async (body, done) => {
+    const bs = [...bg.querySelectorAll("button")]; bs.forEach((b) => { b.disabled = true; }); q("#siMsg").textContent = "保存しています…（10秒ほどかかることがあります）";
+    try { await api("/api/space/intro", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ site, ...body }) }); close(); say(done); }
+    catch (e) { bs.forEach((b) => { b.disabled = false; }); draw(); q("#siMsg").textContent = `保存できませんでした：${e.message}`; }
+  };
+  bg.addEventListener("click", (e) => {
+    const u = e.target.closest("[data-siurl]"); if (u) return pickImg(u.dataset.siurl);
+    const a = e.target.closest("[data-si]")?.dataset.si; if (!a) return;
+    if (a === "close") close(); else if (a === "pick") pick(); else if (a === "pkclose") q("#siPick").style.display = "none";
+    else if (a === "save") save({ src: V.src, w: V.w, lines: V.lines }, "「ようこそ」の画面を変えました。本番の空間にも入っています");
+    else if (a === "reset" && confirm("「ようこそ」の画面を、元の画像に戻しますか？")) save({ reset: true }, "「ようこそ」の画面を、元の画像に戻しました");
+  });
+  bg.addEventListener("input", (e) => { if (e.target.id === "siW" || e.target.id === "siT") draw(); });
+  bg.addEventListener("change", async (e) => {
+    if (e.target.id !== "siUp") return; const f = e.target.files[0]; if (!f) return; const m = q("#siPkMsg"); m.textContent = `${f.name} を上げています…`;
+    try { const fd = new FormData(); fd.append("site", site); fd.append("file", f); const r = await fetch("/api/space/media", { method: "POST", body: fd }); const j = await r.json().catch(() => ({})); if (!r.ok || !j.url) throw new Error(j.error || `うまくいきませんでした（${r.status}）`); MD.media = null; pickImg(j.url); }
+    catch (err) { m.textContent = `上げられませんでした：${err.message}`; }
+  });
+  setForm();
+}
+document.addEventListener("click", (e) => { if (e.target.id === "seIntroBtn") introOpen(); });
 $("seGearBtn").addEventListener("click", (e) => { e.stopPropagation(); gearOpen(); });
 document.addEventListener("click", (e) => {
   const P = $("seGearPop"); if (!P || P.hidden) return;
@@ -2667,7 +2732,7 @@ document.addEventListener("keydown", (e) => {
   if (VIEW_ONLY || e.ctrlKey || e.metaKey || e.altKey) return;
   if (typeof FL !== "undefined" && FL.on) return;   // 間取り図を見ているときは、3D のものを動かさない
   const t = e.target; if (t && t.closest && t.closest("input, textarea, select, [contenteditable]")) return;
-  if (document.getElementById("seMd") || document.getElementById("seMp") || document.getElementById("seAsk")) return;   // 窓を開いているときは動かさない
+  if (document.getElementById("seMd") || document.getElementById("seIntro") || document.getElementById("seMp") || document.getElementById("seAsk")) return;   // 窓を開いているときは動かさない
   const ids = selIds(); if (!ids.length) return;
   e.preventDefault();
   const [dx, dy] = k; const fast = e.repeat ? 1 : 1;   // 連打の速さはキーの繰り返しにまかせる

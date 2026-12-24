@@ -380,10 +380,48 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
       res.json({ ok: true, backupId: bk?.id || null });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
-  // 最初の画面（「ようこそ ○○へ／入室」）の画像は、エディタでは替えられない（2026-12-20 田中さん「ようこそに出てくる画像を変えれるようにしたい」で調べた）。
-  //   画像の場所は WordPress の設定ではなく、テーマのファイル（VR-Theme/env.js の CONFIG.intro）に書いてある。
-  //   kinbot がログインしている空間のアカウントは「編集者」で、テーマのファイルの編集・カスタマイズの画面は 403 で断られる。
-  //   替えるには、空間を作った側（アチコチ）にテーマのファイルを直してもらうか、管理者のアカウントが要る
+  // 最初の画面（「ようこそ ○○へ／入室」）の画像を替える（2026-12-24 田中さん「エディターでここの画像を変えられるようにしてほしい」）。
+  //   画像の場所はテーマのファイル（VR-Theme/env.js の CONFIG.intro）に書いてあり、editor のアカウントでは直せない。
+  //   そこで、場面の名前と同じ仕掛け（kb-scene-names）の data-kb-intro に画像・大きさ・文字を書き、本番のページが開いたときに差し替える。
+  //   仕掛けは空間の読み込みの途中で動くので、開いてから2秒ほどは前の画像が見える
+  const introBase = async (site) => {
+    const u = `${site}/wp-content/themes/VR-Theme/env.js`; let t = "";
+    try { if (relayReady()) { const r = await relayFetch(u); if (r.status === 200) t = r.text; } } catch {}
+    if (!t) { const r = await fetch(u, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15000) }).catch(() => null); if (r && r.ok) t = await r.text(); }
+    return (t.match(/\bintro\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1] || "";
+  };
+  const introNow = async (site) => {
+    const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
+    const v = sceneAttrOf((Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID), "data-kb-intro", {});
+    return v && v.src ? { src: String(v.src), w: Number(v.w) || 100, lines: Array.isArray(v.t) ? v.t.map(String) : [] } : null;
+  };
+  app.get("/api/space/intro", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.query.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      const [base, custom] = await Promise.all([introBase(site), introNow(site)]);
+      res.json({ ok: true, base, custom });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.post("/api/space/intro", async (req, res) => {
+    try {
+      const auth = need(req, res); if (!auth) return;
+      const site = siteOrigin(req.body?.site); if (!site) return res.status(400).json({ error: "空間がありません" });
+      const before = await introNow(site); let intro = {};
+      if (!req.body?.reset) {
+        const src = String(req.body?.src || "").replace(site, "").trim();
+        //   その空間のメディアに上がっている画像だけ。仕掛けの中に書くので、引用符や < > の入った場所は断る
+        if (!/^\/wp-content\/uploads\/[^\s'"<>\\]+\.(png|jpe?g|webp|gif)$/i.test(src)) return res.status(400).json({ error: "この空間のメディアにある画像（png・jpg・webp・gif）を選んでください" });
+        const t = (Array.isArray(req.body?.lines) ? req.body.lines : []).map((x) => String(x || "").replace(/["\\\r\n\t]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 4);
+        intro = { src, w: Math.max(10, Math.min(100, Math.round(Number(req.body?.w) || 100))), t };
+      }
+      const r = await sceneLabelsSync(site, { publish: true, intro, by: req.user });
+      const now = await introNow(site);
+      if (!r.ok || (intro.src || "") !== (now?.src || "")) return res.status(502).json({ error: "WordPress に入りませんでした。もう一度押してみてください" });
+      console.log(`[space] ${site} の「ようこそ」の画面の画像を ${intro.src || "元の画像"} にしました by ${req.user}`);
+      res.json({ ok: true, custom: now, before });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
   // ===== 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン」）。kinbot だけに持つ（お客様の空間には書かない）
   //   data = { floors: [{ id, name, image }], pins: { 場面ID: { floor, x, y, h } } }（x・y は間取り図の幅・高さに対する 0〜1、h は向きの度）
   const mapClean = (d) => {
@@ -712,7 +750,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   //   publish が true のときだけ公開する（ふだんは下書き＝お客様の空間には出ない）
   //   名前を変えたとき（場面の名前の入口）にも呼んで、仕掛けの中の名前をいまのタイトルにそろえる（onlyIfExists＝仕掛けがある空間だけ）
   //   hide：サイトマップの一覧に出さない場面（scene-id の配列）。渡さなければ、いま仕掛けに入っている分をそのまま残す（2026-12-21 田中さん「サイトマップのシーンの非表示もできるようにしたい」）
-  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide, hiddenMap, pitchMap } = {}) {
+  async function sceneLabelsSync(site, { publish, onlyIfExists = false, createPublish = false, by = "", hide, hiddenMap, pitchMap, intro } = {}) {
     const pages = await wpAll(site, "/wp/v2/pages?context=edit&_fields=id,slug,title,acf", wpGetE);
     const scenes = pages.filter((p) => p.acf && (p.acf["is-scene"] || p.acf["scene-id"]) && p.acf.image360);
     if (!scenes.length) { const e = new Error("場面のページが見つかりません"); e.status = 404; throw e; }
@@ -732,12 +770,15 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     //   空間は「入室」を押すまでカメラができないので、a-scene の loaded を待ってから傾ける
     const pmNow = pitchMap && typeof pitchMap === "object" ? pitchMap : sceneAttrOf(cur, "data-kb-pitch", {});
     const pmJson = enc(pmNow);
+    //   「ようこそ」の画面の画像（src・幅 %・下に出す文字）。渡さなければ、いま入っているものをそのまま残す（2026-12-24）
+    const ivJson = enc(intro && typeof intro === "object" ? intro : sceneAttrOf(cur, "data-kb-intro", {}));
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000);var pm={};try{pm=JSON.parse(this.getAttribute('data-kb-pitch')||'{}')}catch(e){}var sp=function(d){try{var c=document.querySelector('[look-controls]');var lc=c&&c.components['look-controls'];if(lc&&lc.pitchObject)lc.pitchObject.rotation.x=d*Math.PI/180}catch(e){}};var ap=function(id){var d=pm[id];if(d==null)return;var sc=document.querySelector('a-scene');var go=function(){setTimeout(function(){sp(d)},900)};if(!sc||sc.hasLoaded)go();else sc.addEventListener('loaded',go,{once:true})};ap(slugText);var sk=document.querySelector('a-sky');if(sk&&window.MutationObserver)new MutationObserver(function(){ap(String(sk.getAttribute('src')||'').replace('#sky-',''))}).observe(sk,{attributes:true,attributeFilter:['src']})}catch(e){}";
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000);var pm={};try{pm=JSON.parse(this.getAttribute('data-kb-pitch')||'{}')}catch(e){}var sp=function(d){try{var c=document.querySelector('[look-controls]');var lc=c&&c.components['look-controls'];if(lc&&lc.pitchObject)lc.pitchObject.rotation.x=d*Math.PI/180}catch(e){}};var ap=function(id){var d=pm[id];if(d==null)return;var sc=document.querySelector('a-scene');var go=function(){setTimeout(function(){sp(d)},900)};if(!sc||sc.hasLoaded)go();else sc.addEventListener('loaded',go,{once:true})};ap(slugText);var sk=document.querySelector('a-sky');if(sk&&window.MutationObserver)new MutationObserver(function(){ap(String(sk.getAttribute('src')||'').replace('#sky-',''))}).observe(sk,{attributes:true,attributeFilter:['src']});var iv={};try{iv=JSON.parse(this.getAttribute('data-kb-intro')||'{}')}catch(e){}if(iv.src){var ni=new Image();ni.onload=function(){try{var b=document.getElementById('js__intro');if(!b)return;b.textContent='';var g=document.createElement('img');g.src=iv.src;g.alt='';g.style.cssText='display:block;margin:0 auto;height:auto;width:'+iv.w+'%';b.appendChild(g);(iv.t||[]).forEach(function(s){var p=document.createElement('div');p.textContent=s;p.style.cssText='text-align:center;color:#111;font-size:min(32px,5.8vw);line-height:1.5;margin-top:14px';b.appendChild(p)})}catch(e){}};ni.src=iv.src}}catch(e){}";
     //   onerror の中に「<」「>」を書かない（WordPress の表示の整形が、そこでタグが終わったと読み、後ろの引用符を飾り文字に変えて壊すため。2026-12-21 足羽で一度止まった）
     if (/[<>]/.test(js)) throw new Error("仕掛けの中に < > が入っています");
-    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' data-kb-hidden='${hmJson}' data-kb-pitch='${pmJson}' onerror="${js}">`);
+    new Function(js);   // 文がこわれていたら、ここで止める（お客様の空間に、動かない仕掛けを入れないため・2026-12-24）
+    const content = htmlBlock(`<img alt="" style="display:none" data-kb-names='${json}' data-kb-hide='${hideJson}' data-kb-hidden='${hmJson}' data-kb-pitch='${pmJson}' data-kb-intro='${ivJson}' onerror="${js}">`);
     const put = scenes[0].acf["scene-id"] || scenes[0].slug;
     const acf = { type: "panel", "put-scene-id": put, "hotspot-id": KB_LABEL_HID };
     //   公開・下書きは、はっきり言われたときだけ変える（名前を変えただけのときは、いまのまま）

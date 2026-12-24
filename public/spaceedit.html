@@ -24,6 +24,11 @@
       .sm-mdk { font-weight: 700; color: #0d5b47; } .sm-mdt { margin-top: 3px; color: #5b6d66; line-height: 1.5; }
       .se-md { position: fixed; inset: 0; z-index: 9990; background: rgba(13,40,32,.42); display: flex; align-items: center; justify-content: center; }
       .se-md-box { position: relative; background: #fff; border-radius: 16px; box-shadow: 0 14px 40px rgba(0,0,0,.25); width: min(1040px, calc(100vw - 24px)); height: min(760px, calc(100vh - 24px)); display: flex; flex-direction: column; overflow: hidden; border-top: 4px solid #1d9e75; }
+      /* 「ようこそ」の画面を変える窓（2026-12-24） */
+      .si-box { height: min(600px, calc(100vh - 24px)); } .si-ed { flex-basis: 42%; gap: 16px; } .si-k { font-size: 12.5px; color: #0d5b47; font-weight: 700; margin-bottom: 6px; } .si-n { font-size: 12px; color: #5b6d66; line-height: 1.5; margin-top: 4px; }
+      .si-pv { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; margin-bottom: 10px; } .si-in { width: 250px; max-width: 100%; text-align: center; font-size: 16px; line-height: 1.5; color: #111; } .si-in img { display: block; margin: 0 auto; height: auto; } .si-in div { margin-top: 7px; }
+      .si-go { border: 1.5px solid #12304a; border-radius: 6px; padding: 5px 30px; font-size: 15px; color: #111; }
+      @media (max-width: 720px) { .si-body { flex-direction: column; overflow: auto; } .si-ed, .si-body .se-md-pv { flex: none; overflow: visible; } .si-pv { min-height: 260px; } .si-box .se-md-ft { flex-wrap: wrap; } .si-box .se-md-note { flex-basis: 100%; order: -1; } }
       .se-md-hd { display: flex; align-items: center; padding: 12px 14px 8px; gap: 8px; }
       .se-md-ttl { font-weight: 700; color: #0d5b47; font-size: 15px; flex: 1; } .se-md-ttl span { margin-left: 10px; font-weight: 400; color: #5b6d66; font-size: 13px; }
       .se-md-x { width: 32px; height: 32px; border-radius: 10px; border: 1px solid #d7e0db; background: #fff; color: #5b6d66; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -207,7 +212,7 @@
 </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor｜kinXs</title>
-    <link rel="stylesheet" href="style.css?v=20261224b" />
+    <link rel="stylesheet" href="style.css?v=20261224c" />
     <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
          ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
     <style>
@@ -531,7 +536,7 @@
         </main>
       </div>
     </div>
-    <script src="nav.js?v=20261224b"></script>
-    <script src="spaceedit.js?v=20261224b"></script>
+    <script src="nav.js?v=20261224c"></script>
+    <script src="spaceedit.js?v=20261224c"></script>
   </body>
 </html>
