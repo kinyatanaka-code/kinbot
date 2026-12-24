@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261224e" />
+    <link rel="stylesheet" href="style.css?v=20261224f" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -533,7 +533,7 @@
   .kx-linkbox{border-color:#F0D5B0 !important;background:#FFFBF4 !important;margin-bottom:12px;} .kx-linkbox .row{display:flex;gap:8px;align-items:center;} .kx-linkbox .row .kx-in{flex:1;}
   .kx-lk-list{display:flex;flex-direction:column;gap:6px;} .kx-lk{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #EEE3D3;border-radius:10px;padding:7px 10px;}
   .kx-lk .nm{flex:1;min-width:0;font-weight:700;font-size:13px;display:flex;flex-direction:column;gap:2px;} .kx-lk .nm small{font-weight:600;font-size:11px;color:#6A7A72;} .kx-lk .kx-src{margin-left:6px;}
-  .kx-ms-who{flex-basis:100%;align-self:flex-start;} .kx-ms-who button{font-size:12.5px;}
+  .kx-ms-role{font-size:11px;font-weight:800;border-radius:6px;padding:2px 7px;background:#E1F4EC;color:#0d5b47;} .kx-ms-role.cs{background:#E6EEFA;color:#2B4C80;}
   .kx-lk input[type=checkbox]{width:16px;height:16px;accent-color:#0E6B4E;flex:none;} label.kx-lk{cursor:pointer;}
   /* ホームのタスク管理 */
   .kh-tabs{margin-left:6px;} .kh-tabs button{font-size:12px;padding:4px 10px;}
@@ -2138,8 +2138,8 @@
           <div class="kx-wrap" id="vTrend" hidden><div class="kx-head"><div><h1 class="kx-title">傾向分析</h1></div></div><div id="vTrendBody"></div></div>
           <div class="kx-wrap" id="vMissing" hidden>
             <div class="kx-ms-top"><div id="msSum" class="kx-ms-sum"></div><button type="button" class="kx-btn" id="msReload">読み直す</button></div>
-            <details class="kx-ms-set"><summary>必須の項目を変える（FSにSFへ入れてもらう情報）</summary><div id="msReq" class="kx-msreq"></div></details>
-            <div style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="search" id="msQ" placeholder="企業名・FSで探す" style="min-width:220px" /><select id="msFs"></select><span class="kx-note" id="msSt" style="margin-left:auto"></span></div>
+            <details class="kx-ms-set"><summary>必須の項目を変える（SFに入れてもらう情報）</summary><div id="msReq" class="kx-msreq"></div></details>
+            <div style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="search" id="msQ" placeholder="企業名・担当で探す" style="min-width:220px" /><select id="msFs"></select><span class="kx-note" id="msSt" style="margin-left:auto"></span></div>
             <div id="msList"><div class="kx-empty">読み込み中…（SFを読むので、少しかかります）</div></div>
           </div>
           <div class="kx-wrap" id="vRenew">
@@ -2163,8 +2163,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261224e" defer></script>
-    <script src="kinxs.js?v=20261224e"></script>
+    <script src="kbchat.js?v=20261224f" defer></script>
+    <script src="kinxs.js?v=20261224f"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
