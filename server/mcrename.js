@@ -18,6 +18,7 @@
 //   holding … 新しい名前だけが「ホールディングス」。事業は別の子会社に移っていることが多い
 //   merged  … 社名変更ではなく、合併で無くなった会社
 //   many    … 前の商号が同じ会社が2つ以上見つかった
+//   place   … 法人格の無い名前（「明和病院」「ホンダカーズ〇〇」など）。運営する法人の名前が変わっただけで、病院名・店名は今もそのままのことが多い
 import { dbPool } from "./db.js";
 import { inNight } from "./mcnight.js";
 import { normName, normPhone, normAddress, nfkc, foldText } from "./mcnorm.js";
@@ -35,6 +36,9 @@ const HIST_DAYS = 60;      // この日数より古い控えは読み直す
 const CAND_MAX = 3;        // 同じ名前の法人が同じ県にこの数より多いときは、どれか決められないので読まない
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MERGE_LEGAL = /(株式会社|有限会社|合同会社|合資会社|合名会社)$/;   // 後株のとき、終わりの法人格を外して比べる
+// 法人の名前と言える形か：株式会社などの法人格があるか、組合・基金のように名前そのものが法人を表すもの
+const FORM = /(組合|連合会|企業団|基金|公社|公庫|機構)(?![^\s]*(店|病院|園))/;
+const hasForm = (n) => !!n.cls || FORM.test(nfkc(n.body));
 const HD = /(ホールディングス|ホールディング|ホルディングス|HD|HOLDINGS?)$/i;
 
 // ---- 変更履歴のページを読む（DB・通信なし）----
@@ -131,17 +135,20 @@ export function judgeRenames(rows, groups, hist) {
         const h = hist.get(no); if (!h) continue;
         const cur = normName(h.name);
         if (cur.core === x.n.core || cur.full === x.n.full) continue;   // 今の名前と同じ（法人格だけの違いも含む）
-        const o = h.olds.find((e) => { const n = normName(e.name); return (n.full === x.n.full || n.full === x.n.core) && (!x.n.cls || !n.cls || n.cls === x.n.cls); });
-        if (o) hit.push({ h, at: o.at, old: o.name });
+        const o = h.olds.find((e) => { const n = normName(e.name); return (n.full === x.n.full || n.full === x.n.core) && x.rows.some((r) => !rows[r].n.cls || !n.cls || n.cls === rows[r].n.cls); });
+        if (o) hit.push({ h, at: o.at, old: o.name, cls: normName(o.name).cls });
         else if (x.n.core.length >= 3 && h.merged.some((e) => { const t = foldText(e.name.replace(MERGE_LEGAL, "")); return t.endsWith(x.n.full) || t.endsWith(x.n.core); })) mg.push({ h, at: "", old: x.co });
       }
       const pick = hit[0] || mg[0]; if (!pick) return;
-      const st = !hit.length ? "merged" : new Set(hit.map((z) => z.h.no)).size > 1 ? "many" : pick.h.closed ? "merged"
+      const st0 = !hit.length ? "merged" : new Set(hit.map((z) => z.h.no)).size > 1 ? "many" : pick.h.closed ? "merged"
         : g.look[i].sure && !g.look[i].nos.includes(pick.h.no) ? "split" : HD.test(nfkc(normName(pick.h.name).body)) && !HD.test(nfkc(x.n.body)) ? "holding" : "ok";
       for (const r of x.rows) {
+        // 組の中では「明和病院」と「医療法人明和病院」を同じ社名として扱っているので、法人格は行ごとに見る
+        const rn = rows[r].n; if (pick.cls && rn.cls && pick.cls !== rn.cls) continue;
+        const st = st0 === "ok" && !hasForm(rn) ? "place" : st0;
         const id = `${rows[r].l}\u0000${rows[r].k}`; const was = out.get(id);
         if (was && (was.st === "ok" || st !== "ok")) { if (was.st === "ok" && st === "ok" && was.no !== pick.h.no) was.st = "many"; continue; }
-        out.set(id, { st, i: r, l: rows[r].l, k: rows[r].k, co: rows[r].co, old: pick.old, now: newLabel(pick.h.name, x.n), no: pick.h.no, at: pick.at, key: g.key, kind: g.kind });
+        out.set(id, { st, i: r, l: rows[r].l, k: rows[r].k, co: rows[r].co, old: pick.old, now: newLabel(pick.h.name, rn), no: pick.h.no, at: pick.at, key: g.key, kind: g.kind });
       }
     });
   }
@@ -149,7 +156,8 @@ export function judgeRenames(rows, groups, hist) {
 }
 /** 書き込む社名：今の商号（全角英数字は半角にそろえる）＋元の付け足し（支店名など）。付け足しが今の商号に入っていれば足さない */
 export function newLabel(name, n) {
-  const s = nfkc(name), site = n && n.site ? n.site.label : "";
+  const s = nfkc(name).replace(/\s*\(外字が含まれています。?\)/g, "").trim();   // 国税庁の注記は社名ではない
+  const site = n && n.site ? n.site.label.replace(/^[\s\/・,、\-|]+/, "") : "";   // 「株式会社〇〇/総務部」の区切りの記号は残さない
   return site && !s.includes(site) ? `${s} ${restore(n.display, site)}` : s;
 }
 const restore = (display, lower) => { const i = display.toLowerCase().indexOf(lower); return i >= 0 ? display.slice(i, i + lower.length) : lower; };
