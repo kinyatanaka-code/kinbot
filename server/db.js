@@ -13758,7 +13758,7 @@ export async function mcBalesRows(listKey, { q = "", col = "", val = "", offset 
   if (stg === "followup") w.push(followListSql(`${T}.`, fx));
   // 今日かけるリスト：その人（col/val）の今日の分の行だけ
   //   人に足したリストから入れた分（ほかのリストの行・ext）も同じ表に出す（2026-11-25）。その行は取り込みの日時をそのリストのもので見る
-  if (stg === "today") { const t = await mcBalesToday(listKey, { col, val }); const ext = t && Array.isArray(t.ext) ? t.ext : [];
+  if (stg === "today") { const t = await mcBalesToday(listKey, { col, val, counts: false }); const ext = t && Array.isArray(t.ext) ? t.ext : [];   // 表に出す行の印だけ使う（件数は数えない）
     p.push(t ? t.keys : []); const a = p.length; p.push(ext.map((x) => String(x[0]))); p.push(ext.map((x) => String(x[1])));
     w[0] = `((list_key=$1 AND run_at=$2 AND row_key = ANY($${a}::text[])) OR ((list_key, row_key) IN (SELECT u.a, u.b FROM unnest($${a + 1}::text[], $${a + 2}::text[]) AS u(a, b))
       AND run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = ${T}.list_key)))`; w[1] = "TRUE"; }
@@ -14131,12 +14131,28 @@ async function mcOwnedByOthers(listKey, run_at, col, val) {
 //   会社の持ち主＝kinbot で割り振った担当（assign_name。未割り振り __none__ は担当なし扱い）、無ければ BALES の所有者。
 //   主のリストの行はその行の持ち主、SF・CSV など主のリスト以外のリードは、同じ会社名・同じ SF リードの主のリストの行の持ち主で見る。
 //   主のリスト全体を読むので、10分は覚えておく（「かける」は1件ごとに呼ばれるため）
-const _ownIdx = new Map();
+//   2026-12-02 福井さん「MOCHICALL が重くて架電リストが表示されない」：覚えるときに時刻を入れておらず（set(ck, v)）、10分覚えるはずが一度も使われず、
+//   「かける」を読むたびに主のリスト全部（本番で数万行）を読み直していた。30人が同時に読むと30本が同時に全部を読み、DB とサーバーが詰まっていた。
+//   → { at, v } で覚える。作っている最中に来た頼みは、同じ1本の結果を待つ（同時に何本も作らない）
+const _ownIdx = new Map(), _ownIdxRun = new Map();
+let _ownIdxGen = 0;
 export async function mcBalesOwnerIndex(listKey, col) {
   if (!pool || !listKey || !col) return null;
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const ck = `${listKey}|${col}|${new Date(l.run_at).getTime()}`, c = _ownIdx.get(ck);
   if (c && Date.now() - c.at < 10 * 60 * 1000) return c.v;
+  if (_ownIdxRun.has(ck)) return _ownIdxRun.get(ck);
+  const gen = _ownIdxGen;
+  const p = mcBalesOwnerIndexBuild(listKey, col, l.run_at).then((v) => {
+    //   作っている間に付け替え（mcOwnerIndexReset）があったら、その前の中身なので覚えない（次の頼みで作り直す）
+    if (gen === _ownIdxGen) { _ownIdx.clear(); _ownIdx.set(ck, { at: Date.now(), v }); }
+    return v;
+  }).finally(() => { if (_ownIdxRun.get(ck) === p) _ownIdxRun.delete(ck); });
+  _ownIdxRun.set(ck, p);
+  return p;
+}
+async function mcBalesOwnerIndexBuild(listKey, col, run_at) {
+  const l = { run_at };
   //   300件の補充で自動に付いた担当（mochica_bales_hold の auto:）は持ち主に数えない（BALES の所有者を先にする）。管理者が手で割り振った担当だけを生かす
   await ensureMcHold();
   const OWN = `CASE WHEN COALESCE(r.assign_name,'') NOT IN ('', '${BALES_NONE}') AND NOT (btrim(COALESCE(r.data->>$3,'')) <> '' AND EXISTS (SELECT 1 FROM mochica_bales_hold h
@@ -14145,12 +14161,15 @@ export async function mcBalesOwnerIndex(listKey, col) {
       WHERE r.list_key=$1 AND r.run_at=$2 AND btrim(COALESCE(${OWN},'')) <> ''`, [listKey, l.run_at, col])).rows;
   const row = new Map(), co = new Map(), lid = new Map();
   const put = (m, k, o) => { if (!k) return; const s = m.get(k) || new Set(); s.add(String(o).replace(/[\s　]+/g, "")); m.set(k, s); };
-  for (const r of rows) { row.set(r.row_key, String(r.o).replace(/[\s　]+/g, "")); put(co, normCompanyKey(r.cn || ""), r.o); if (r.lid) put(lid, String(r.lid).slice(0, 15), r.o); }
-  const v = { listKey, row, co, lid };
-  _ownIdx.clear(); _ownIdx.set(ck, v); return v;
+  //   会社名をそろえる処理は数万行だとサーバーを止めるので、2000行ごとに手を放す（ほかの人の頼みを先に通す）
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]; row.set(r.row_key, String(r.o).replace(/[\s　]+/g, "")); put(co, normCompanyKey(r.cn || ""), r.o); if (r.lid) put(lid, String(r.lid).slice(0, 15), r.o);
+    if (i % 2000 === 1999) await new Promise((ok) => setImmediate(ok));
+  }
+  return { listKey, row, co, lid };
 }
 //   リードの移行（2026-11-27 福井さん）で持ち主を付け替えたら、すぐ「かける」に効くように、覚えている索引を捨てる
-export function mcOwnerIndexReset() { _ownIdx.clear(); }
+export function mcOwnerIndexReset() { _ownIdx.clear(); _ownIdxRun.clear(); _ownIdxGen++; }
 //   リード1件がほかの人の会社か。me は本人の BALES での名前（空なら、持ち主のいる会社はすべてほかの人の会社）
 export function mcOwnedByOther(idx, me, { src, src_key, company, sf_lead_id } = {}) {
   if (!idx) return false;
@@ -14722,7 +14741,8 @@ function bCanCall() {
 let _mcTodayQ = Promise.resolve();
 const mcTodayLocked = (fn) => { const r = _mcTodayQ.then(fn, fn); _mcTodayQ = r.catch(() => {}); return r; };
 // その人の今日のリスト（無ければ作る。rebuild で作り直す）
-export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false } = {}) {
+//   counts:false … 今日かけた件数・ホット度の内訳を数えない（MOCHICALL の「かける」は使わないので、1件かけるたびに数えない。2026-12-02）
+export async function mcBalesToday(listKey, { col = "", val = "", rebuild = false, counts = true } = {}) {
   if (!pool) return null; await ensureMcBales(); await ensureMcToday();
   const l = (await pool.query(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [listKey])).rows[0]; if (!l) return null;
   const day = jstDay(), ok = `${String(col).slice(0, 80)}|${String(val).slice(0, 200)}`;
@@ -14750,9 +14770,15 @@ export async function mcBalesToday(listKey, { col = "", val = "", rebuild = fals
   // 今日もうかけた件数（取り込み直すと Bales の最後の架電日時が入る）・その中のアポ
   //   Bales の日時は「2026-11-06T16:29:40+09:00」と日本時間で入っているので頭の10文字で見る（日時に直すと、形の違う値が1つあるだけで全部0になっていた）
   //   人に足したリストから入れた分（ext）も数える（そのリストのいまの取り込みの行だけ）
-  const c = keys.length || ext.length ? (await pool.query(`SELECT count(*) FILTER (WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3)::int AS called_today,
-      count(*) FILTER (WHERE ${BAPO})::int AS apo, ${BHOT_SEL} FROM mochica_bales_rows r WHERE (r.list_key=$1 AND r.row_key = ANY($2::text[]))
-      OR ((r.list_key, r.row_key) IN (SELECT u.a, u.b FROM unnest($4::text[], $5::text[]) AS u(a, b)) AND r.run_at = (SELECT l2.run_at FROM mochica_bales_lists l2 WHERE l2.list_key = r.list_key))`,
+  //   主の分と足した分を UNION ALL で別々に索引で引く（2026-12-02）。前は OR で1本にしていて、索引が使えず BALES の表を全部（本番で十数万行）読んでいた。
+  //   足した分のうち主の分と同じ行は数えない（OR のときと同じ数になるように）
+  const c = counts && (keys.length || ext.length) ? (await pool.query(`SELECT count(*) FILTER (WHERE left(COALESCE(r.data->>'lastCalledAt',''), 10) = $3)::int AS called_today,
+      count(*) FILTER (WHERE ${BAPO})::int AS apo, ${BHOT_SEL} FROM (
+        SELECT m.data, m.hot FROM mochica_bales_rows m WHERE m.list_key = $1 AND m.row_key = ANY($2::text[])
+        UNION ALL
+        SELECT x.data, x.hot FROM (SELECT DISTINCT u.a, u.b FROM unnest($4::text[], $5::text[]) AS u(a, b)) e
+          JOIN mochica_bales_lists l2 ON l2.list_key = e.a JOIN mochica_bales_rows x ON x.list_key = e.a AND x.row_key = e.b AND x.run_at = l2.run_at
+        WHERE NOT (e.a = $1 AND e.b = ANY($2::text[]))) r`,
     [listKey, keys, day, ext.map((x) => String(x[0])), ext.map((x) => String(x[1]))]).catch(() => ({ rows: [{}] }))).rows[0] : {};
   // ホット・ウォーム・コールドの内訳（2026-11-23 田中さん「今日かけるにホット・ウォーム・コールドの内訳も」）。ホット度は後から変わるので毎回数える
   return { day, keys, ext, ...(t.info || {}), made_at: t.made_at, called_today: c.called_today || 0, apo_today: c.apo || 0, hot: { hot: Number(c.h_hot || 0), warm: Number(c.h_warm || 0), cold: Number(c.h_cold || 0) } };
