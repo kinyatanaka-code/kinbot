@@ -21,14 +21,18 @@ const t = async (name, fn) => { try { await fn(); ok++; console.log("OK  ", name
 {
   const src = fs.readFileSync(path.join(ROOT, "public/mccall.js"), "utf8");
   const m = src.match(/function fromListBadges\(ls\) \{[\s\S]*?\n  \}/);
-  await t("④ 架電画面の印：名前をエスケープ・無ければ空・会社名の下の印の先頭に出す", async () => {
+  await t("④ 架電画面の印：名前をエスケープ・無ければ空・会社名の右（直すの右）に【】で出す", async () => {
     assert.ok(m, "fromListBadges が見つからない");
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const fn = new Function("esc", `${m[0]}; return fromListBadges;`)(esc);
     assert.equal(fn([]), ""); assert.equal(fn(null), "");
     const h = fn([{ key: "csv:a", name: "マイナビ 12 22東京会場 <b>出展</b>" }]);
     assert.ok(h.includes("マイナビ 12 22東京会場 &lt;b&gt;出展&lt;/b&gt;")); assert.ok(!h.includes("<b>出展"));
-    assert.ok(/<div class="mcc-badges">\$\{fromListBadges\(d\.fromLists\)\}/.test(src), "印の列の先頭に出す");
+    // 2026-12-18 餌取さん：媒体名と末尾の「リスト」を外して【】で囲む。元の名前は吹き出しに残す
+    assert.ok(h.includes("【12 22東京会場 &lt;b&gt;出展&lt;/b&gt;】"), "【】の中は媒体名を外した名前");
+    assert.ok(fn([{ key: "csv:b", name: "マイナビ 12 22東京会場 出展企業リスト" }]).includes("【12 22東京会場 出展企業】"), "末尾のリストを外す");
+    assert.ok(/直す<\/button>\$\{fromListBadges\(d\.fromLists\)\}<\/p>/.test(src), "直すの右に出す");
+    assert.ok(!/<div class="mcc-badges">\$\{fromListBadges/.test(src), "会社名の下には重ねて出さない");
   });
 }
 

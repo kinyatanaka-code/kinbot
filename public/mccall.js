@@ -930,7 +930,12 @@
   function fromListBadges(ls) {
     if (!Array.isArray(ls) || !ls.length) return "";
     const ico = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
-    return ls.map((x) => `<span class="mcc-badge" style="background:#0d5b47;color:#fff;font-weight:700" title="取り込んだリスト：${esc(x.name)}（このリストから来た会社です）">${ico}${esc(x.name)}</span>`).join("");
+    // 2026-12-18 餌取さん「企業名の右側（直すの右側）に【12 22東京会場 出展企業】というタブを」：
+    //   会社名を見た瞬間に「出展企業リストから来た会社」と分かるよう、会社名の行（直すの右）に置く。
+    //   文字はリストの名前から、先頭の媒体名（マイナビなど）と末尾の「リスト」を外して【】で囲む（例：マイナビ 12/22東京会場 出展企業リスト → 【12/22東京会場 出展企業】）。
+    //   外すと空になる名前は、そのまま出す。元の名前は吹き出しに出す
+    const short = (n) => { const t = String(n || "").replace(/^\s*(マイナビ|リクナビ|キャリタス|ONE CAREER|ワンキャリア)\s*/i, "").replace(/\s*リスト\s*$/, "").trim(); return t || String(n || ""); };
+    return ls.map((x) => `<span class="mcc-badge" style="background:#0d5b47;color:#fff;font-weight:700;font-size:12px;vertical-align:middle;margin-left:6px" title="取り込んだリスト：${esc(x.name)}（このリストから来た会社です）">${ico}【${esc(short(x.name))}】</span>`).join("");
   }
   function hotBadge(h) { const t = window.MCM.hot(h); return `<span class="mcc-badge ${t.cls}">${t.label}</span>`; }
   // BALES の未完了次回アクションのうち最も早い予約（予約日時がなければコメント付き先頭）を返す
@@ -1062,13 +1067,13 @@
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
-      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
+      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button>${fromListBadges(d.fromLists)}</p>
       ${relHtml(d)}
       <div id="mccOwner"></div>
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
-      <div class="mcc-badges">${fromListBadges(d.fromLists)}${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
+      <div class="mcc-badges">${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
       ${pastOppsHtml(d)}
       ${neoenHtml(d)}
       ${freqHtml(d)}
