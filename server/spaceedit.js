@@ -388,7 +388,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const u = `${site}/wp-content/themes/VR-Theme/env.js`; let t = "";
     try { if (relayReady()) { const r = await relayFetch(u); if (r.status === 200) t = r.text; } } catch {}
     if (!t) { const r = await fetch(u, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15000) }).catch(() => null); if (r && r.ok) t = await r.text(); }
-    return (t.match(/\bintro\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1] || "";
+    return (t.match(/\bintro["']?\s*:\s*["'`]([^"'`]+)["'`]/) || [])[1] || "";
   };
   const introNow = async (site) => {
     const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
