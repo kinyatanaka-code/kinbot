@@ -86,6 +86,7 @@ export async function resolveSource(source, deps) {
 /* ============ 外す理由を調べる（メール・フォーム共通） ============ */
 // 送らない理由は、送り先を決めるとき（ここ）と、送る直前（sendOne）の2回確かめる
 export async function evaluate(kind, rows, deps, { campaignId = 0, now = new Date() } = {}) {
+  rows = [...rows].sort((a, b) => a.id - b.id);   // 同じ会社が2行あるとき、毎回同じ行（番号の小さいほう）を残す
   const ids = rows.map((r) => r.id);
   const bans = await deps.banHitIds(rows).catch(() => new Map());
   const declined = new Map((await P().query(`SELECT lead_id, max(created_at) AS at FROM mc_call_logs WHERE lead_id = ANY($1) AND outcome='reject' AND NOT undone AND created_at > now() - interval '${C.RECENT_DECLINE_DAYS} days' GROUP BY 1`, [ids]).catch(() => ({ rows: [] }))).rows.map((r) => [r.lead_id, r.at]));

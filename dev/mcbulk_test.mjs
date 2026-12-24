@@ -101,6 +101,7 @@ await t("A8 送ってよい相手：アポ禁・断り3か月・配信停止・�
 });
 await t("A9 送信フラグ：既定 OFF・OFF なら外へ出ない・ON でも上限で止まる・上限は下げられる", () => {
   assert.equal(C.mailSendOn({}), false); assert.equal(C.formSendOn({}), false); assert.equal(C.mailSendOn({ MC_BULK_MAIL_SEND: "true" }), false, "\"1\" だけを ON とみなす");
+  for (const v of ["", "0", " ", "off", "false", "01"]) { assert.equal(C.mailSendOn({ MC_BULK_MAIL_SEND: v }), false, `メール：${JSON.stringify(v)} は OFF`); assert.equal(C.formSendOn({ MC_FORMSALES_SEND: v }), false, `フォーム：${JSON.stringify(v)} は OFF`); }
   assert.deepEqual([C.sendGate({ kind: "mail", flag: false, used: 0, cap: 10 }).send, C.sendGate({ kind: "mail", flag: false, used: 0, cap: 10 }).dry], [false, true]);
   assert.equal(C.sendGate({ kind: "mail", flag: true, used: 0, cap: 10 }).send, true);
   assert.equal(C.sendGate({ kind: "mail", flag: true, used: 10, cap: 10 }).stop, true);
@@ -199,6 +200,20 @@ await t("B4b 配信の実行：フラグ OFF のまま runDue を回しても外
   assert.equal(+(await q(`SELECT count(*) AS n FROM mc_bulk_items WHERE campaign_id=$1 AND status='dry'`, [c.id])).rows[0].n, 2);
 });
 
+await t("B4c 環境変数が無い・空・\"0\"でも、メールの実行もフォーム営業の実行も外へ出ない（sendMail・formRun を呼ばない）", async () => {
+  for (const env of [{}, { MC_BULK_MAIL_SEND: "", MC_FORMSALES_SEND: "" }, { MC_BULK_MAIL_SEND: "0", MC_FORMSALES_SEND: "0" }]) {
+    sent = []; await q(`DELETE FROM mc_bulk_items`); await q(`DELETE FROM mc_bulk_campaigns`);
+    await q(`UPDATE mc_call_leads SET info = info || '{"web":"https://a.example.jp/"}'::jsonb WHERE id=$1`, [ids.ok]);
+    const m = await mk("mail"); await itemFor(m, ids.ok, "a@alpha.example.jp");
+    const f = await mk("form"); const fi = await itemFor(f, ids.ok, ""); await q(`UPDATE mc_bulk_items SET form_url='https://a.example.jp/contact/' WHERE id=$1`, [fi.id]);
+    let formCalled = 0; const d2 = { ...deps, formRun: async () => { formCalled++; return { ok: true }; } };
+    await B.runDue(d2, { env, sleepFn: async () => {} });
+    assert.equal(sent.length, 0, JSON.stringify(env)); assert.equal(formCalled, 0, JSON.stringify(env));
+    assert.equal(+(await q(`SELECT count(*) AS n FROM mc_bulk_items WHERE status='dry'`)).rows[0].n, 2);
+    assert.equal(+(await q(`SELECT count(*) AS n FROM mc_form_sends`)).rows[0].n, 0);
+  }
+});
+
 // B5 API（本物の express に載せる。ログインの代わりに guard は素通し）
 const express = (await import(pathToFileURL(path.join(ROOT, "node_modules", "express", "index.js")).href)).default;
 const app = express(); app.use(express.json()); B.registerMcBulk(app, deps);
@@ -230,6 +245,14 @@ await t("B5b 送り先（会社を選ぶ）→予約：外れた理由つきで�
 await t("B5c 配信停止ページ：署名が合わなければ400・合えば台帳に入り、送る予定の分も止まる・もう送り先に入らない", async () => {
   const c = await mk(); await itemFor(c, ids.ok, "a@alpha.example.jp");
   assert.equal((await call("GET", "/api/mccall/bulk/unsub?t=bad")).s, 400); assert.equal((await call("POST", "/api/mccall/bulk/unsub?t=bad")).s, 400);
+  { // 署名の合わない（作り物の）リンク：何も書き換えず、宛先の情報も出さない
+    const before = +(await q(`SELECT count(*) AS n FROM mc_mail_optout`)).rows[0].n; const sig = C.makeUnsubToken("x@y.example.jp", 1, "test-secret").split(".")[1];
+    const forged = `${Buffer.from("victim@alpha.example.jp|1").toString("base64url")}.${sig}`;
+    for (const [m, u] of [["GET", `?t=${forged}`], ["POST", `?t=${forged}`], ["POST", ""], ["GET", `?t=${C.makeUnsubToken("victim@alpha.example.jp", 1, "wrong-secret")}`]]) {
+      const r = await call(m, `/api/mccall/bulk/unsub${u}`); assert.equal(r.s, 400, `${m} ${u.slice(0, 20)}`); assert.ok(!/victim|alpha\.example/.test(r.html || ""), "宛先を出さない");
+    }
+    assert.equal(+(await q(`SELECT count(*) AS n FROM mc_mail_optout`)).rows[0].n, before, "何も書き換えない");
+  }
   const tk = C.makeUnsubToken("a@alpha.example.jp", c.id, "test-secret");
   const g = await call("GET", `/api/mccall/bulk/unsub?t=${tk}`); assert.equal(g.s, 200); assert.match(g.html, /配信を停止する/);
   assert.equal((await q(`SELECT count(*) AS n FROM mc_mail_optout WHERE addr='a@alpha.example.jp'`)).rows[0].n, "0", "GET では止めない（押されるまで）");
