@@ -1,0 +1,112 @@
+// CS管理の「SF の直し」（server/mccssffix.js）の試験（2026-12-24 福井さん）
+// 確かめること：
+//   ・管理者だけ／本人の SF がつながっていないときは書かない／dry を false と書かないと下見になる
+//   ・決めた項目・決めた値だけ。受注した商談・更新でない商談には書かない
+//   ・調べたときと値が変わっていたら飛ばす／書いた前後の値が残る／SF に断られた分は失敗として残る
+//   ・回ごとに戻せる。書いたあとに人が直したものは戻さない
+//   ・更新商談を作るのは、受注した前の商談につなぐときだけ・二重には作らない
+//   ・200件でサーバーを止めない
+// 使い方：MCCALL_TEST_PGLITE=<PGlite を入れたフォルダ> node dev/mccssffix_test.mjs
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { perf, rowsOf } from "./mcperf.mjs";
+import { badItem, planItems, same, registerMcCsSfFix, MAX } from "../server/mccssffix.js";
+
+let pass = 0; const ok = (n) => { pass++; console.log("ok", n); };
+const A = (n) => "001" + String(n).padStart(12, "0") + "AAA", O = (n) => "006" + String(n).padStart(12, "0") + "AAA", U = "00510000007UvQ5AAK";
+const acct = (n, to = "過去ユーザー") => ({ so: "Account", id: A(n), set: { acount_status__c: to }, expect: { acount_status__c: "ユーザー" } });
+
+// ---------- 1. 部品 ----------
+assert.equal(badItem(acct(1)), null);
+assert.match(badItem(acct(1, "解約")), /取引先の状態は/);
+assert.match(badItem({ so: "Lead", id: A(1), set: { Status: "x" } }), /取引先と商談だけ/);
+assert.match(badItem({ so: "Account", id: "x' OR 1=1", set: { acount_status__c: "ユーザー" }, expect: {} }), /ID が正しく/);
+assert.match(badItem({ so: "Account", id: A(1), set: { OwnerId: U }, expect: { OwnerId: U } }), /ここからは直せません/);
+assert.match(badItem({ so: "Account", id: A(1), set: { constructor: "x" }, expect: {} }), /ここからは直せません/);
+assert.match(badItem({ so: "Account", id: A(1), set: { acount_status__c: "ユーザー" } }), /expect/);
+assert.match(badItem({ so: "Account", id: A(1), set: { acount_status__c: null }, expect: { acount_status__c: "ユーザー" } }), /空にできません/);
+assert.equal(badItem({ so: "Account", id: A(1), set: { ID_Mochica_account__c: null }, expect: { ID_Mochica_account__c: "458" } }), null);
+assert.match(badItem({ so: "Opportunity", id: O(1), set: { StageName: "07：更新" }, expect: { StageName: "02" } }), /段階は/);
+assert.match(badItem({ so: "Opportunity", id: O(1), set: { CloseDate: "2027/07/01" }, expect: { CloseDate: "2027-08-06" } }), /日付/);
+assert.ok(same(null, "") && same(36, "36") && !same("36", "543"));
+ok("決めた項目・決めた値だけを受け付ける");
+
+{
+  const cl = (n) => ({ so: "Opportunity", id: O(n), set: { StageName: "99：解約" }, expect: { StageName: "02：更新意志未確認" } });
+  const cur = [{ Id: O(1), Name: "a", StageName: "02：更新意志未確認", IsWon: false, RecordType: { Name: "リピート用" } }, { Id: O(2), Name: "b", StageName: "02：更新意志未確認", IsWon: true, RecordType: { Name: "リピート用" } },
+    { Id: O(3), Name: "c", StageName: "02：更新意志未確認", IsWon: false, RecordType: { Name: "新規" } }, { Id: O(4), Name: "d", StageName: "05：日程調整", IsWon: false, RecordType: { Name: "リピート用" } }, { Id: O(5), Name: "e", StageName: "99：解約", IsWon: false, RecordType: { Name: "リピート用" } }];
+  const p = planItems([1, 2, 3, 4, 5, 6, 1].map(cl), cur);
+  assert.deepEqual(p.map((x) => !!x.after), [true, false, false, false, false, false, false]);
+  assert.deepEqual([p[0].before, p[0].after], [{ StageName: "02：更新意志未確認" }, { StageName: "99：解約" }]);
+  assert.match(p[1].skip, /受注/); assert.match(p[2].skip, /更新の商談ではありません/); assert.match(p[3].skip, /変わっています：段階＝05：日程調整/); assert.match(p[4].skip, /もう直って/); assert.match(p[5].skip, /見つかりません/); assert.match(p[6].skip, /2回/);
+  ok("受注・更新以外・値が変わったもの・もう直ったものは飛ばす");
+  const items = rowsOf(MAX, cl), now = rowsOf(MAX, (n) => ({ ...cur[0], Id: O(n) }));
+  await perf("200件を確かめて分ける", () => { items.forEach(badItem); return planItems(items, now); });
+}
+
+// ---------- 2. API を通しで（PGlite） ----------
+const dir = process.env.MCCALL_TEST_PGLITE;
+if (!dir) console.log(`skip：MCCALL_TEST_PGLITE が無いので、API の試験は飛ばします（部品 ${pass} 件は ok）`);
+else {
+  const { PGlite } = await import(pathToFileURL(path.join(dir, "node_modules/@electric-sql/pglite/dist/index.js")).href);
+  const db = new PGlite();
+  const pool = { query: async (q, p) => { const r = await db.query(q, p); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  const routes = {}; const app = { get: (p, f) => { routes["GET " + p] = f; }, post: (p, f) => { routes["POST " + p] = f; } };
+  // 偽の SF：書かれたら本当に値が変わる。A(3) だけは入力規則で断る
+  const SF = { Account: rowsOf(MAX + 5, (n) => ({ Id: A(n), Name: `会社${n}`, acount_status__c: "ユーザー", ID_Mochica_account__c: null })),
+    Opportunity: [{ Id: O(1), Name: "前の商談", AccountId: A(1), IsWon: true, StageName: "07：更新", RecordType: { Name: "リピート用" } }, { Id: O(2), Name: "負けた商談", AccountId: A(1), IsWon: false, StageName: "99：解約", RecordType: { Name: "リピート用" } }] };
+  let actor = null, writes = 0; const made = [];
+  registerMcCsSfFix(app, { P: () => pool, guard: (fn) => fn, who: async () => "福井 聖", isAdmin: (r) => r.user !== "cs@example.com", sfActor: async (r) => actor || r.user,
+    sfQueryAll: async (o, q) => { const so = /FROM (\w+)/.exec(q)[1]; const m = /WHERE before_opp__c = '(\w+)'/.exec(q); if (m) return SF[so].filter((r) => r.before_opp__c === m[1]);
+      const ids = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => ids.has(r.Id)).map((r) => ({ ...r })); },
+    sfUpdateMany: async (o, so, recs) => { writes++; assert.equal(new Set(recs.map((r) => r.Id)).size, recs.length); return recs.map(({ Id, ...f }) => { if (Id === A(3)) return { id: Id, ok: false, error: "FIELD_CUSTOM_VALIDATION_EXCEPTION: 入力してください" }; Object.assign(SF[so].find((r) => r.Id === Id), f); return { id: Id, ok: true, error: "" }; }); },
+    sfCreate: async (o, so, f) => { const id = O(900 + made.length); made.push(f); SF[so].push({ Id: id, ...f }); return { ok: true, id }; } });
+  const call = async (k, { user = "admin@example.com", body, query = {} } = {}) => { const res = { code: 200, status(c) { this.code = c; return this; }, json(j) { this.body = j; return this; } }; await routes[k]({ user, body, query }, res); return { code: res.code, ...res.body }; };
+  const AP = "POST /api/mochica/cs/sffix/apply", UN = "POST /api/mochica/cs/sffix/undo", CR = "POST /api/mochica/cs/sffix/create", RU = "GET /api/mochica/cs/sffix/runs";
+  const st = (n) => SF.Account.find((r) => r.Id === A(n)).acount_status__c;
+
+  assert.equal((await call(AP, { user: "cs@example.com", body: { run: "t", dry: false, items: [acct(1)] } })).code, 403);
+  actor = "daiko@example.com"; let r = await call(AP, { body: { run: "t", dry: false, items: [acct(1)] } });
+  assert.equal(r.code, 400); assert.match(r.error, /ご自分の Salesforce/); actor = null;
+  r = await call(AP, { body: { run: "t", items: [acct(1)] } }); assert.deepEqual([r.dry, r.write, r.done, writes], [true, 1, 0, 0]);
+  assert.equal((await call(AP, { body: { dry: false, items: [acct(1)] } })).code, 400);
+  assert.equal((await call(AP, { body: { run: "t", dry: false, items: rowsOf(MAX + 1, acct) } })).code, 400);
+  assert.equal((await call(AP, { body: { run: "t", dry: false, items: [acct(1), { so: "Opportunity", id: O(1), set: { StageName: "99：解約" }, expect: { StageName: "x" } }] } })).code, 400);
+  assert.equal(writes, 0);
+  ok("管理者以外・代わりの人の名前・回の名前なし・201件・混ぜ書きは断る。既定は下見");
+
+  SF.Account.find((x) => x.Id === A(4)).acount_status__c = "休眠";
+  r = await call(AP, { body: { run: "t1", dry: false, items: [1, 2, 3, 4].map((n) => acct(n)) } });
+  assert.deepEqual([r.write, r.done, r.failed, r.skipped], [3, 2, 1, 1]); assert.match(r.rows[2].err, /入力してください/);
+  assert.deepEqual([st(1), st(2), st(3), st(4)], ["過去ユーザー", "過去ユーザー", "ユーザー", "休眠"]);
+  r = await call(RU, { query: { run: "t1" } }); assert.deepEqual(r.rows.map((x) => [x.rec_id, x.ok, x.before_v.acount_status__c, x.by_user]), [[A(1), true, "ユーザー", "福井 聖"], [A(2), true, "ユーザー", "福井 聖"], [A(3), false, "ユーザー", "福井 聖"]]);
+  ok("書けた分・断られた分・飛ばした分が分かれ、前の値が残る");
+
+  SF.Account.find((x) => x.Id === A(2)).acount_status__c = "商談進行中";
+  r = await call(UN, { body: { run: "t1" } }); assert.deepEqual([r.dry, r.write, r.skipped], [true, 1, 1]); assert.equal(st(1), "過去ユーザー");
+  r = await call(UN, { body: { run: "t1", dry: false } }); assert.deepEqual([r.done, r.skipped, st(1), st(2)], [1, 1, "ユーザー", "商談進行中"]);
+  r = await call(UN, { body: { run: "t1", dry: false } }); assert.deepEqual([r.done, r.write], [0, 0]);
+  // 同じ会社を同じ回で2回直したとき：新しい方から順に戻る
+  const idf = (v, e) => ({ so: "Account", id: A(6), set: { ID_Mochica_account__c: v }, expect: { ID_Mochica_account__c: e } });
+  for (const it of [idf("36", null), idf("543", "36")]) await call(AP, { body: { run: "t2", dry: false, items: [it] } });
+  r = await call(UN, { body: { run: "t2", dry: false } }); assert.deepEqual([r.done, r.rest], [1, 1]);
+  r = await call(UN, { body: { run: "t2", dry: false } }); assert.equal(r.done, 1); assert.equal(SF.Account.find((x) => x.Id === A(6)).ID_Mochica_account__c, null);
+  ok("回ごとに戻せる。あとで人が直したものは戻さない。2回直したものは元の値まで戻る");
+
+  const f = { Name: "直販_リピート用_会社1", AccountId: A(1), RecordTypeId: "01210000000FGlaAAG", StageName: "02：更新意志未確認", CloseDate: "2027-02-01", OwnerId: U, before_opp__c: O(1), before_opp_ammount__c: 100 };
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: { ...f, Amount: 1 } } })).code, 400);
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: { ...f, StageName: "07：更新" } } })).code, 400);
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: { ...f, before_opp__c: O(2) } } })).code, 400);
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: { ...f, AccountId: A(2) } } })).code, 400);
+  assert.equal((await call(CR, { body: { run: "t3", fields: f } })).dry, true); assert.equal(made.length, 0);
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: f } })).id, O(900));
+  assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: f } })).code, 409); assert.equal(made.length, 1);
+  ok("更新商談を作るのは受注した前の商談につなぐときだけ・二重には作らない");
+
+  const many = rowsOf(MAX, (n) => acct(n + 5)); let k = 0;
+  await perf("200件を書いて控えを残す", async () => { const x = await call(AP, { body: { run: `p${k++}`, dry: false, items: many } }); assert.equal(x.code, 200); }, { block: 150 });
+  r = await call(RU); assert.ok(r.runs.some((x) => x.run === "t1" && x.done === 2 && x.failed === 1 && x.undone === 1));
+  ok("200件を一度に書ける・回ごとの数が出る");
+}
+console.log(`\n${pass} 件すべて ok`);
