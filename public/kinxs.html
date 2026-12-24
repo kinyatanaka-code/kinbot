@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261223h" />
+    <link rel="stylesheet" href="style.css?v=20261224a" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1666,6 +1666,17 @@
   .ps-st.won{background:#E1F5EE;color:#085041}.ps-st.lost{background:#F1EFE8;color:#5F5E5A}.ps-st.open{background:#E6F1FB;color:#0C447C}
   .ps-list{background:#fff;border:1px solid #e3ece7;border-radius:14px;padding:6px 10px;overflow-x:auto}
   .ps-arr{font-size:14px;color:#6b857b;margin:0 6px}
+  /* PS管理の営業担当（2026-12-24） */
+  .ps-rp,.ps-rp-add{border:1px solid transparent;background:none;border-radius:8px;padding:2px 6px;margin-left:-6px;font:inherit;text-align:left;cursor:pointer;color:#0f3d33;max-width:230px}
+  .ps-rp:hover,.ps-rp-add:hover{border-color:#5DCAA5;background:#f4faf7}
+  .ps-rp b,.ps-rp span{display:block} .ps-rp span{font-size:11px;color:#6b857b;line-height:1.35}
+  .ps-rp-add{color:#1d9e75;font-size:11.5px;white-space:nowrap}
+  .ps-rp-pop{position:fixed;z-index:300;width:min(320px,calc(100vw - 16px));box-sizing:border-box;background:#fff;border:1px solid #cfe0d8;border-radius:12px;box-shadow:0 12px 32px rgba(11,59,46,.2);padding:10px}
+  .ps-rp-pop input{width:100%;box-sizing:border-box;border:1px solid #cfe0d8;border-radius:8px;padding:8px 10px;font:inherit;font-size:16px}
+  .ps-rp-list{max-height:260px;overflow-y:auto;margin-top:6px} .ps-rp-n{font-size:12px;color:#6b857b;padding:6px 4px}
+  .ps-rp-it{display:block;width:100%;border:0;background:none;text-align:left;font:inherit;padding:7px 8px;border-radius:8px;cursor:pointer;color:#0f3d33} .ps-rp-it:hover,.ps-rp-it:focus-visible{background:#eaf7f1}
+  .ps-rp-it b,.ps-rp-it em,.ps-rp-it span{display:block;overflow-wrap:anywhere} .ps-rp-it b{font-size:13px} .ps-rp-it em{font-style:normal;font-size:12px;color:#0d5b47} .ps-rp-it span{font-size:11px;color:#6b857b}
+  .ps-rp-off{border:0;border-top:1px solid #e3ece7;background:none;width:100%;margin-top:6px;padding:8px 4px 0;font:inherit;font-size:12px;color:#C43D3D;cursor:pointer;text-align:left}
   .ps-co{font-weight:700;text-decoration:none}.ps-co:hover{text-decoration:underline}
   .ps-sub{font-size:11px;color:#6b857b}
   .ps-plan{display:inline-block;font-size:11px;padding:1px 8px;margin:1px 3px 1px 0;border-radius:999px;background:#eef5f1;color:#0d5b47;white-space:nowrap}
@@ -2151,8 +2162,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261223h" defer></script>
-    <script src="kinxs.js?v=20261223h"></script>
+    <script src="kbchat.js?v=20261224a" defer></script>
+    <script src="kinxs.js?v=20261224a"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

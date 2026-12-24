@@ -2807,6 +2807,51 @@ function psFitList() {
   l.style.maxHeight = `${Math.max(240, window.innerHeight - top - 14)}px`;
 }
 window.addEventListener("resize", () => { if (document.querySelector("#vPsBody .ps-list")) psFitList(); });
+// 営業担当（PS 側の担当）の列（2026-12-24 田中さん）。kinbot で選んだ人が先。無ければ Salesforce の「社内代理店営業担当」の名前を出す
+function psRepCell(x) {
+  const r = x.rep, co = esc(x.account || x.name), nm = r ? r.name : x.ps || "";
+  if (!nm) return `<button type="button" class="ps-rp-add" data-rep="${co}">＋ 担当を選ぶ</button>`;
+  const dep = r ? [r.dept, r.title].filter(Boolean).join("・") : "";
+  return `<button type="button" class="ps-rp" data-rep="${co}"${r ? ' data-has="1"' : ""} title="${r ? esc(r.email) : "Salesforce に入っている担当です"}（押すと変えられます）"><b>${esc(nm)}</b>${dep ? `<span>${esc(dep)}</span>` : ""}</button>`;
+}
+function psRepPick(btn) {
+  document.querySelector(".ps-rp-pop")?.remove();
+  const co = btn.dataset.rep, pop = document.createElement("div"); pop.className = "ps-rp-pop";
+  pop.innerHTML = `<input type="search" placeholder="名前で探す（例：田中）" aria-label="営業担当を名前で探す"><div class="ps-rp-list"><div class="ps-rp-n">2文字以上入れると、会社の Google のアドレス帳から探します</div></div>${btn.dataset.has ? '<button type="button" class="ps-rp-off">担当を外す</button>' : ""}`;
+  document.body.appendChild(pop);
+  const place = () => { const rc = btn.getBoundingClientRect(), h = pop.offsetHeight; pop.style.left = `${Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, rc.left))}px`; pop.style.top = `${rc.bottom + 4 + h <= innerHeight - 8 ? rc.bottom + 4 : Math.max(8, rc.top - 4 - h)}px`; };
+  const inp = pop.querySelector("input"), list = pop.querySelector(".ps-rp-list"); let tm = 0, seq = 0, comp = false;
+  const close = () => { pop.remove(); document.removeEventListener("mousedown", out, true); document.removeEventListener("scroll", scr, true); };
+  const out = (e) => { if (!pop.contains(e.target)) close(); }, scr = (e) => { if (!pop.contains(e.target)) close(); };
+  const save = async (p) => {
+    pop.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try {
+      const r = await fetch("/api/kinxs/ps-rep", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ co, ...(p || {}) }) });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
+      const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
+      close(); const l0 = document.querySelector("#vPsBody .ps-list"), y = l0 ? l0.scrollTop : 0; await renderPs(); const l1 = document.querySelector("#vPsBody .ps-list"); if (l1) l1.scrollTop = y;
+      if (window.kbToast) window.kbToast(p ? `${co} の営業担当を ${p.name} にしました` : `${co} の営業担当を外しました`);
+    } catch (e) { alert(e.message); pop.querySelectorAll("button").forEach((b) => { b.disabled = false; }); }
+  };
+  const find = () => {
+    clearTimeout(tm); const q = inp.value.trim(); const my = ++seq; if (q.length < 2) return;
+    tm = setTimeout(async () => {
+      list.innerHTML = `<div class="ps-rp-n">「${esc(q)}」を探しています…</div>`; place();
+      try {
+        const d = await (await fetch(`/api/case-share/people?q=${encodeURIComponent(q)}`)).json(); if (my !== seq || !pop.isConnected) return; const items = d.items || [];
+        const hint = d.dirNote === "needScope" ? `<div class="ps-rp-n">所属まで探すには、<a href="/auth/google" target="_blank" rel="noopener">Googleの連携をし直してください</a>（1回だけ）</div>` : "";
+        list.innerHTML = hint + (items.map((p, i) => `<button type="button" class="ps-rp-it" data-i="${i}"><b>${esc(p.name || p.email)}</b>${p.dept || p.title ? `<em>${esc([p.dept, p.title].filter(Boolean).join("・"))}</em>` : ""}<span>${esc(p.email)}</span></button>`).join("") || '<div class="ps-rp-n">見つかりませんでした。苗字だけ・漢字を変えて探してみてください</div>');
+        list.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => save(items[Number(b.dataset.i)])));
+      } catch { if (my === seq) list.innerHTML = '<div class="ps-rp-n">探せませんでした。もう一度入れてください</div>'; }
+      place();
+    }, 300);
+  };
+  inp.addEventListener("compositionstart", () => { comp = true; }); inp.addEventListener("compositionend", () => { comp = false; find(); });
+  inp.addEventListener("input", (e) => { if (!comp && !e.isComposing) find(); });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  const off = pop.querySelector(".ps-rp-off"); if (off) off.addEventListener("click", () => save(null));
+  document.addEventListener("mousedown", out, true); document.addEventListener("scroll", scr, true); place(); inp.focus({ preventScroll: true });
+}
 async function renderPs(force) {
   const box = $("vPsBody"); if (!box) return;
   if (!_psFrom) { const t = new Date(Date.now() + 9 * 3600000); const y = t.getUTCMonth() >= 3 ? t.getUTCFullYear() : t.getUTCFullYear() - 1; _psFrom = `${y}-04-01`; _psTo = t.toISOString().slice(0, 10); }
@@ -2840,7 +2885,7 @@ async function renderPs(force) {
   const cm = calc(inM), cf = calc(inFy);
   //   一覧：選んだ月に見積を送った企業（受注・進行中の数字を押したときは、その月の受注・その月に作った進行中）
   const base = _psState === "won" ? inRange.filter((x) => x.state === "won" && inM(x.won)) : _psState === "open" ? inRange.filter((x) => x.state === "open" && inM(x.created)) : inRange.filter((x) => inM(x.quote));
-  const rows = base.filter((x) => !q || `${x.display || ""} ${x.account} ${x.owner} ${x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
+  const rows = base.filter((x) => !q || `${x.display || ""} ${x.account} ${x.owner} ${x.rep ? `${x.rep.name} ${x.rep.dept || ""}` : x.ps} ${x.name} ${x.circus} ${(x.plans || []).join(" ")}`.includes(q)).sort((a, b) => String(b.quote || "").localeCompare(String(a.quote || "")));
   const ymLabel = (ym) => `${ym.slice(0, 4)}年${Number(ym.slice(5, 7))}月`;
   const sub = (v) => `<div class="ps-sub" style="margin-top:2px">${_psFy}期累計 ${v}</div>`;
   const kpi = `<div class="ps-k${!_psState ? " on" : ""}" data-pst=""><div class="l">見積送付</div><div class="v">${cm.quoted}</div>${sub(cf.quoted)}</div>`
@@ -2861,8 +2906,9 @@ async function renderPs(force) {
   };
   const neoUrl = (x) => `https://neo-crm.net/corp_search#kbsf=${encodeURIComponent(x.accountId || "")}&kbq=${encodeURIComponent(x.account || "")}&kbname=${encodeURIComponent(x.account || "")}`;
   //   案件一覧：企業名・提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション（2026-11-30 田中さん）
-  const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
+  const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>営業担当</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
       + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
+      + `<td>${psRepCell(x)}</td>`
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
       //   ネオステ：済・未を選ぶ（2026-12-16 田中さん）。横の小さなマークで NeoSTAGE を開ける
@@ -2872,7 +2918,7 @@ async function renderPs(force) {
       //   SF の商談があればステージを選んで変える。無ければ「SFで立ち上げ」（2026-12-14 田中さん）
       + `<td>${x.id ? `<select class="ps-stsel ps-st ${x.state}" data-stid="${esc(x.id)}" data-stco="${esc(x.display || x.account || x.name)}" title="選ぶと Salesforce の商談のステージを変えます">${[...new Set([x.stage, ...(_psStages || [])])].filter(Boolean).map((v) => `<option value="${esc(v)}"${v === x.stage ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<span class="ps-st ${x.state}">${esc(x.stage)}</span><button type="button" class="kx-btn ps-launch" data-launch="${esc(x.account || x.name)}" title="Salesforce に商談が無い会社です。リードをコンバートして商談を作ります（取り消せません）">SFで立ち上げ</button>`}</td>`
       + `<td>${x.next ? `${esc(x.next)}${x.nextDue ? `<div class="ps-sub">${md(x.nextDue)}まで</div>` : ""}` : x.nextDue ? `<span class="ps-sub">${md(x.nextDue)}</span>` : '<span class="ps-sub">-</span>'}</td>`
-      + `</tr>`).join("") || '<tr><td colspan="7" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
+      + `</tr>`).join("") || '<tr><td colspan="8" class="kx-empty">この条件の商談はありません</td></tr>'}</tbody></table></div>`;
   //   上に数字、その下に検索（案件一覧のすぐ上）にする（2026-12-01 田中さん「会社名検索のやつと見積送付の列の位置を入れ替えて」）
   box.innerHTML = monthSel + `<div class="ps-kpi">${kpi}</div>`
     + `<div class="ps-bar"><b class="ps-cnt">${ymLabel(_psMonth)}に${_psState === "won" ? "受注した" : _psState === "open" ? "作った進行中の" : "見積を送った"}企業 ${rows.length}件</b><input type="search" id="psQ" placeholder="会社名・担当・サーカスで探す" value="${esc(_psQ)}" style="min-width:220px"><button type="button" class="kx-btn" id="psReload">読み込み直す</button><button type="button" class="kx-btn" id="psAddQ" title="シート・カレンダー・サーカスのメールで拾えなかった見積送付を手で足します">見積送付を足す</button>${_psHidden.length ? `<button type="button" class="kx-btn" id="psHid">消した見積送付 ${_psHidden.length}件</button>` : ""}</div>`
@@ -2950,6 +2996,7 @@ async function renderPs(force) {
     } catch (e) { alert(e.message); sel.value = done ? "" : "1"; }
     sel.disabled = false;
   }));
+  box.querySelectorAll("[data-rep]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); psRepPick(b); }));
   box.querySelectorAll("[data-ren]").forEach((b) => b.addEventListener("click", async () => {
     const to = prompt(`「${b.dataset.ren}」の、この一覧での企業名（空にすると元に戻ります）`, b.dataset.cur);
     if (to === null) return;

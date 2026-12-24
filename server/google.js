@@ -1853,7 +1853,7 @@ export async function writeSheetNewTab(owner, spreadsheetId, title, rows) {
 export async function googleDirectorySearch(owner, query, max = 10) {
   const token = await accessToken(owner);
   if (!token) { const e = new Error("Google未連携です"); e.needScope = true; throw e; }
-  const u = `https://people.googleapis.com/v1/people:searchDirectoryPeople?query=${encodeURIComponent(String(query || "").trim())}&readMask=names,emailAddresses&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&pageSize=${max}`;
+  const u = `https://people.googleapis.com/v1/people:searchDirectoryPeople?query=${encodeURIComponent(String(query || "").trim())}&readMask=names,emailAddresses,organizations&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&pageSize=${max}`;
   const r = await fetch(u, { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok) {
     const t = await r.text(); const e = new Error(`Googleのアドレス帳 ${r.status}: ${t.slice(0, 200)}`);
@@ -1862,7 +1862,9 @@ export async function googleDirectorySearch(owner, query, max = 10) {
     throw e;
   }
   const d = await r.json();
-  return (d.people || []).map((p) => ({ name: ((p.names || [])[0] || {}).displayName || "", email: ((p.emailAddresses || [])[0] || {}).value || "" })).filter((x) => x.email);
+  //   所属（部署・役職）も一緒に返す（2026-12-24 田中さん「所属まで表示されるようにしたい」）。会社の Google に入っている人だけ
+  const orgOf = (p) => { const o = (p.organizations || []).find((x) => x.current || (x.metadata || {}).primary) || (p.organizations || [])[0] || {}; return { dept: String(o.department || o.name || "").trim(), title: String(o.title || "").trim() }; };
+  return (d.people || []).map((p) => ({ name: ((p.names || [])[0] || {}).displayName || "", email: ((p.emailAddresses || [])[0] || {}).value || "", ...orgOf(p) })).filter((x) => x.email);
 }
 
 // 会社の Google のアドレス帳を全部読む（名前とアドレス）（2026-12-02 kinbot for PS：メモの参加者が社内の人かを見分けるため）
