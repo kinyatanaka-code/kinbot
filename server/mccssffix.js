@@ -12,6 +12,10 @@ import { sfUpdateMany as sfUpdateManyReal, sfCreateRecord as sfCreateReal } from
 export const MAX = 200;   // 1回に受ける件数（SF のまとめ書きの上限と同じ）
 const RENEW = "リピート用";  // 直してよい商談の種類（更新の商談の、SF のレコードタイプの名前）
 const CLOSED = "99：解約";
+const PAST = "過去ユーザー";
+// SF の「プロセス/フロー起動不要フラグ」。更新商談を解約で閉じると、SF の自動処理が担当者から新しいリード（リードソース「過去ユーザー」）を作る。
+//   古い商談をまとめて閉じると、いまのお客様の会社にまで営業用のリードができてしまう（2026-12-24 に414件できた）ので、閉じる・戻すときは必ず立てる
+const STOP = "Process_flow_stopfrag__c";
 
 const text = (n) => (v) => (typeof v === "string" && v.trim() && v.length <= n ? null : `${n}文字までの文字で入れてください`);
 const oneOf = (...l) => (v) => (l.includes(v) ? null : `「${l.join("」「")}」のどれかで入れてください`);
@@ -30,15 +34,17 @@ export const FIELDS = {
     Loss_Reason__c: ["失注理由", text(255)],
     Loss_Reason1__c: ["失注理由（大）", text(255)],
     Loss_Reason2__c: ["失注理由（小）", text(255)],
-    order_reason_detail__c: ["受失注理由の詳細", text(2000)],
+    order_reason_detail__c: ["受失注理由の詳細", text(255)],
     Replace__c: ["リプレイス", oneOf("あり", "なし")],
     Replace_detail__c: ["リプレイス先", text(255)],
     order_date__c: ["受失注日", day],
     LostOpp_nextactiondate__c: ["失注後の次回アクション日", day],
   },
+  // リードは、ここで閉じた商談から SF が自動で作ったものをしまう（アーカイブにする）ときだけ。ほかのリードには書かない（onlyMyLeads）
+  Lead: { Status: ["リードの状況", oneOf("アーカイブ")] },
 };
 // 新しく作れるのは「更新」の商談だけ。前の商談につないだものに限る（つなぎの無い更新商談を増やさない）
-const MAKE = { Name: text(120), AccountId: null, RecordTypeId: null, StageName: null, CloseDate: day, OwnerId: null, before_opp__c: null, before_opp_ammount__c: null };
+const MAKE = { Name: text(120), AccountId: null, RecordTypeId: null, StageName: null, CloseDate: day, OwnerId: null, before_opp__c: null, before_opp_ammount__c: null, salestype__c: text(40), ContactId: null };
 
 const isId = (v) => /^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$/.test(String(v || ""));
 const id15 = (v) => String(v || "").slice(0, 15);
@@ -48,7 +54,7 @@ export const same = (a, b) => String(a ?? "").trim() === String(b ?? "").trim();
 // 送られてきた1件を確かめる。だめなら理由の文を返す
 export function badItem(it) {
   const F = FIELDS[it && it.so];
-  if (!F) return "直せるのは取引先と商談だけです";
+  if (!F) return "直せるのは取引先・商談・自動でできたリードだけです";
   if (!isId(it.id)) return "SF の ID が正しくありません";
   if (it.contact !== undefined && (it.so !== "Opportunity" || !/^003[A-Za-z0-9]{12,15}$/.test(String(it.contact)))) return "主担当は、商談に SF の取引先責任者の ID で入れてください";
   const keys = Object.keys(it.set || {});
@@ -77,6 +83,7 @@ export function planItems(items, cur) {
       if (r.IsWon) return { ...base, skip: "受注した商談なので触りません" };
       if (!r.RecordType || r.RecordType.Name !== RENEW) return { ...base, skip: "更新の商談ではありません" };
     }
+    if (it.so === "Lead" && (r.IsConverted || r.LeadSource !== PAST)) return { ...base, skip: "解約で自動でできたリードではありません" };
     const off = Object.keys(it.set).filter((k) => !same(r[k], it.expect[k]) && !same(r[k], it.set[k]));
     if (off.length) return { ...base, skip: "調べたときと値が変わっています：" + off.map((k) => `${F[k][0]}＝${r[k] ?? "空"}`).join("、") };
     const ch = Object.keys(it.set).filter((k) => !same(r[k], it.set[k]));
@@ -117,9 +124,21 @@ export function registerMcCsSfFix(app, deps) {
     finally { busy = ""; }
   });
   const readNow = async (owner, so, ids) => {
-    const f = ["Id", "Name", ...Object.keys(FIELDS[so]), ...(so === "Opportunity" ? ["IsWon", "RecordType.Name", "AccountId", "ContactId"] : [])];
+    const f = ["Id", "Name", ...Object.keys(FIELDS[so]), ...(so === "Opportunity" ? ["IsWon", "RecordType.Name", "AccountId", "ContactId"] : []), ...(so === "Lead" ? ["IsConverted", "LeadSource", "LostOppID__c"] : [])];
     return sfQueryAll(owner, `SELECT ${f.join(", ")} FROM ${so} WHERE Id IN (${ids.map((i) => `'${i}'`).join(",")})`, 1000);
   };
+  // リードは、この入口で解約にした商談からできたものだけに絞る（人が作ったリード・前からある過去ユーザーのリードをしまわない）
+  async function onlyMyLeads(cur, plan) {
+    const opp = new Map(cur.map((r) => [id15(r.Id), id15(r.LostOppID__c)]));
+    const mine = new Set((await P().query(`SELECT DISTINCT left(rec_id, 15) AS k FROM mc_cs_sffix_log WHERE so = 'Opportunity' AND ok AND after_v->>'StageName' = $1 AND left(rec_id, 15) = ANY($2::text[])`, [CLOSED, [...opp.values()].filter(Boolean)])).rows.map((x) => x.k));
+    for (const p of plan) if (p.after && !mine.has(opp.get(id15(p.id)))) { p.skip = "この入口で閉じた商談からできたリードではありません"; delete p.after; delete p.before; }
+  }
+  // 閉じたあとの確かめ：自動でできたリードの数と、起動不要フラグが立ったままの商談の数。0 でなければ、続きを止めて調べる
+  async function afterClose(owner, plan) {
+    const t = plan.filter((p) => p.ok && p.after && p.after.StageName === CLOSED); if (!t.length) return {};
+    const [l, f] = await Promise.all([sfQueryAll(owner, `SELECT Id FROM Lead WHERE LostOppID__c IN (${inIds(t.map((p) => p.id))}) AND CreatedDate = TODAY`, 2000), sfQueryAll(owner, `SELECT Id FROM Opportunity WHERE ${STOP} = true AND Id IN (${inIds(t.map((p) => p.id))})`, 1000)]);
+    return { newLeads: l.length, flagLeft: f.length };
+  }
   // 商談の「主担当（取引先責任者の役割）」を付ける。SF の決まりで、主担当の無い商談は解約にできないため（2026-12-24）。
   //   付けてよいのは、同じ取引先の責任者か、その取引先のほかの商談で実際に主担当だった人だけ（関係のない人を付けない）。
   //   もう役割に入っている人なら、新しく作らずに主担当へ変える。もう主担当がいる商談は planItems で外してある
@@ -176,7 +195,7 @@ export function registerMcCsSfFix(app, deps) {
       [run, so, by, JSON.stringify(todo.map((p) => ({ rec_id: p.id, name: p.name.slice(0, 200), before_v: p.before, after_v: p.after })))]);
     const logId = new Map(ins.rows.map((r) => [r.rec_id, r.id]));
     let out;
-    try { out = await updateMany(owner, so, todo.map((p) => ({ Id: p.id, ...p.after }))); }
+    try { out = await updateMany(owner, so, todo.map((p) => ({ Id: p.id, ...p.after, ...([p.before, p.after].some((v) => v && v.StageName === CLOSED) ? { [STOP]: true } : {}) }))); }
     catch (e) { out = todo.map((p) => ({ id: p.id, ok: false, error: String(e.message || e).slice(0, 200) })); }
     const by15 = new Map(out.map((o) => [id15(o.id), o]));
     for (const p of todo) { const o = by15.get(id15(p.id)) || { ok: false, error: "SF から返事がありません" }; p.ok = !!o.ok; if (!o.ok) p.err = o.error || "SF に断られました"; }
@@ -193,10 +212,12 @@ export function registerMcCsSfFix(app, deps) {
     const so = items[0].so;
     for (const it of items) { const e = it.so !== so ? "取引先と商談は分けて送ってください" : badItem(it); if (e) return res.status(400).json({ error: `${it.id || "?"}：${e}` }); }
     const owner = await own(req);
-    const plan = planItems(items, await readNow(owner, so, items.map((i) => i.id)));
+    const cur = await readNow(owner, so, items.map((i) => i.id)), plan = planItems(items, cur); let more = {};
+    if (so === "Lead") { await ensure(P); await onlyMyLeads(cur, plan); }
     await readRoles(owner, plan);
-    if (b.dry === false) { await ensure(P); const by = await who(req); await writeRoles(owner, run, by, plan); await markRoles(owner, plan); await write(owner, run, by, so, plan); }
-    res.json({ ok: true, dry: b.dry !== false, run, ...sum(plan), rows: plan });
+    if (b.dry === false) { await ensure(P); const by = await who(req); await writeRoles(owner, run, by, plan); await markRoles(owner, plan); await write(owner, run, by, so, plan);
+      more = await afterClose(owner, plan).catch((e) => ({ checkErr: String(e.message || e).slice(0, 200) })); }
+    res.json({ ok: true, dry: b.dry !== false, run, ...sum(plan), ...more, rows: plan });
   }));
 
   // 戻す。書いたあとにだれかが直したもの（今の値が書いた値と違うもの）は、その人の直しを消さないために触らない
@@ -232,12 +253,13 @@ export function registerMcCsSfFix(app, deps) {
   app.post("/api/mochica/cs/sffix/create", alone(async (req, res) => {
     const b = req.body || {}; const run = String(b.run || "").trim().slice(0, 60); const f = b.fields || {};
     const bad = !run ? "回の名前（run）を付けてください" : Object.keys(f).find((k) => !Object.hasOwn(MAKE, k)) ? "使えない項目が入っています"
-      : MAKE.Name(f.Name) || MAKE.CloseDate(f.CloseDate) || (["AccountId", "RecordTypeId", "OwnerId", "before_opp__c"].some((k) => !isId(f[k])) ? "取引先・種類・所有者・前の商談の ID を入れてください" : null)
-      || (/^0[12]：/.test(String(f.StageName || "")) ? null : "段階は更新の最初の段で入れてください");
+      : MAKE.Name(f.Name) || MAKE.CloseDate(f.CloseDate) || (["AccountId", "RecordTypeId", "OwnerId", "before_opp__c", "ContactId"].some((k) => !isId(f[k])) ? "取引先・種類・所有者・前の商談・主担当の ID を入れてください" : null)
+      || MAKE.salestype__c(f.salestype__c) || (/^0[12]：/.test(String(f.StageName || "")) ? null : "段階は更新の最初の段で入れてください");
     if (bad) return res.status(400).json({ error: `${bad}。` });
     const owner = await own(req);
-    const prev = (await sfQueryAll(owner, `SELECT Id, AccountId, IsWon FROM Opportunity WHERE Id = '${f.before_opp__c}'`, 1))[0];
+    const prev = (await sfQueryAll(owner, `SELECT Id, AccountId, ContactId, IsWon FROM Opportunity WHERE Id = '${f.before_opp__c}'`, 1))[0];
     if (!prev || !prev.IsWon || id15(prev.AccountId) !== id15(f.AccountId)) return res.status(400).json({ error: "前の商談が、この取引先の受注した商談ではありません。" });
+    if (id15(prev.ContactId) !== id15(f.ContactId)) return res.status(400).json({ error: "主担当は、前の商談の主担当と同じ人を入れてください。" });
     const dup = await sfQueryAll(owner, `SELECT Id, Name FROM Opportunity WHERE before_opp__c = '${f.before_opp__c}'`, 5);
     if (dup.length) return res.status(409).json({ error: `この商談から作った更新がもうあります（${dup[0].Name}）。` });
     if (b.dry !== false) return res.json({ ok: true, dry: true, run, fields: f });

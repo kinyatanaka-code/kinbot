@@ -70,6 +70,7 @@ async function loadModel(sfQueryAll, owner, asOf) {
     `SELECT RecordType.Name rt, CALENDAR_YEAR(CloseDate) y, CALENDAR_MONTH(CloseDate) m, StageName st, IsClosed c, COUNT(Id) n, SUM(Amount) amt FROM Opportunity ` +
     `WHERE CloseDate >= ${from} AND CloseDate < ${mEnd} AND RecordType.Name IN ('新規','リピート用','追加商談_MOCHICA','MOCHICA（キャンセル）') ` +
     `AND (RecordType.Name = 'リピート用' OR (IsWon = true AND (RecordType.Name != '新規' OR GP__c > 0))) ` +
+    `AND (NOT (StageName = '99：解約' AND order_reason_detail__c LIKE '%重複%')) ` +   // 二重にできた更新商談を閉じただけのものは、会社の解約ではないので数えない（2026-12-24 福井さん）
     `GROUP BY RecordType.Name, CALENDAR_YEAR(CloseDate), CALENDAR_MONTH(CloseDate), StageName, IsClosed`, 2000);
   const months = {}; const blank = () => ({ n: 0, amt: 0 });
   for (let d = from; d < mEnd; d = addMonths(d, 1)) months[d.slice(0, 7)] = { new: blank(), renew: blank(), churn: blank(), pending: blank(), up: blank(), cancel: blank() };
