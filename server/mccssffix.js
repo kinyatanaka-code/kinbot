@@ -138,6 +138,21 @@ export function registerMcCsSfFix(app, deps) {
       const r = mine.find((x) => id15(x.ContactId) === id15(p.contact)); p.role = r ? "主担当に変える" : "付ける"; if (r) p.roleId = r.Id;
     }
   }
+  // 主担当がいるのに、SF の「主担当を確認した」印（opp_primarycheck__c）が付いていない古い商談がある（印を付ける自動処理が後からできたため）。
+  //   印を直に書かず、いまの主担当を保存し直して、SF の自動処理に付けてもらう
+  async function markRoles(owner, plan) {
+    const t = plan.filter((p) => p.after && p.after.StageName === CLOSED && !p.role); if (!t.length) return;
+    const look = async (l) => new Set((await sfQueryAll(owner, `SELECT Id FROM Opportunity WHERE opp_primarycheck__c = false AND Id IN (${inIds(l.map((p) => p.id))})`, 1000)).map((o) => id15(o.Id)));
+    let no = await look(t); if (!no.size) return;
+    const rows = (await sfQueryAll(owner, `SELECT Id, OpportunityId, IsPrimary FROM OpportunityContactRole WHERE IsPrimary = true AND OpportunityId IN (${inIds(t.map((p) => p.id))})`, 1000)).filter((r) => no.has(id15(r.OpportunityId)));
+    if (!rows.length) return;
+    await updateMany(owner, "OpportunityContactRole", rows.map((r) => ({ Id: r.Id, IsPrimary: true })));
+    no = await look(t); const left = rows.filter((r) => no.has(id15(r.OpportunityId))); if (!left.length) return;
+    // 保存し直すだけでは動かなければ、いったん外してすぐ付け直す。付け直しに失敗した分は、その商談を失敗として出す
+    await updateMany(owner, "OpportunityContactRole", left.map((r) => ({ Id: r.Id, IsPrimary: false })));
+    const back = await updateMany(owner, "OpportunityContactRole", left.map((r) => ({ Id: r.Id, IsPrimary: true })));
+    for (const b of back) if (!b.ok) { const r = left.find((x) => id15(x.Id) === id15(b.id)); const p = r && t.find((x) => id15(x.id) === id15(r.OpportunityId)); if (p) p.roleErr = `主担当（${r.Id}）を外したあと戻せませんでした。SF で付け直してください：${b.error}`; }
+  }
   async function writeRoles(owner, run, by, plan) {
     const t = plan.filter((p) => p.after && p.role && p.role !== "ある"); let i = 0;
     const one = async (p) => {
@@ -180,7 +195,7 @@ export function registerMcCsSfFix(app, deps) {
     const owner = await own(req);
     const plan = planItems(items, await readNow(owner, so, items.map((i) => i.id)));
     await readRoles(owner, plan);
-    if (b.dry === false) { await ensure(P); const by = await who(req); await writeRoles(owner, run, by, plan); await write(owner, run, by, so, plan); }
+    if (b.dry === false) { await ensure(P); const by = await who(req); await writeRoles(owner, run, by, plan); await markRoles(owner, plan); await write(owner, run, by, so, plan); }
     res.json({ ok: true, dry: b.dry !== false, run, ...sum(plan), rows: plan });
   }));
 

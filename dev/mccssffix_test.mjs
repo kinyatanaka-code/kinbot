@@ -56,11 +56,11 @@ else {
   // 偽の SF：書かれたら本当に値が変わる。A(3) だけは入力規則で断る
   const SF = { Account: rowsOf(MAX + 5, (n) => ({ Id: A(n), Name: `会社${n}`, acount_status__c: "ユーザー", ID_Mochica_account__c: null })),
     Opportunity: [{ Id: O(1), Name: "前の商談", AccountId: A(1), IsWon: true, StageName: "07：更新", RecordType: { Name: "リピート用" } }, { Id: O(2), Name: "負けた商談", AccountId: A(1), IsWon: false, StageName: "99：解約", RecordType: { Name: "リピート用" } }] };
-  let actor = null, writes = 0; const made = [];
+  let actor = null, hook = null, writes = 0; const made = [];
   registerMcCsSfFix(app, { P: () => pool, guard: (fn) => fn, who: async () => "福井 聖", isAdmin: (r) => r.user !== "cs@example.com", sfActor: async (r) => actor || r.user,
-    sfQueryAll: async (o, q) => { const so = /FROM (\w+)/.exec(q)[1]; const w = /WHERE (\w+) IN/.exec(q); if (w && w[1] !== "Id") { const v = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => v.has(r[w[1]])); } const m = /WHERE before_opp__c = '(\w+)'/.exec(q); if (m) return SF[so].filter((r) => r.before_opp__c === m[1]);
+    sfQueryAll: async (o, q) => { const so = /FROM (\w+)/.exec(q)[1]; if (q.includes("opp_primarycheck__c = false")) return SF[so].filter((r) => q.includes(r.Id) && r.opp_primarycheck__c === false); const w = /(\w+) IN \(/.exec(q); if (w && w[1] !== "Id") { const v = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => v.has(r[w[1]])); } const m = /WHERE before_opp__c = '(\w+)'/.exec(q); if (m) return SF[so].filter((r) => r.before_opp__c === m[1]);
       const ids = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => ids.has(r.Id)).map((r) => ({ ...r })); },
-    sfUpdateMany: async (o, so, recs) => { writes++; assert.equal(new Set(recs.map((r) => r.Id)).size, recs.length); return recs.map(({ Id, ...f }) => { if (Id === A(3)) return { id: Id, ok: false, error: "FIELD_CUSTOM_VALIDATION_EXCEPTION: 入力してください" }; Object.assign(SF[so].find((r) => r.Id === Id), f); return { id: Id, ok: true, error: "" }; }); },
+    sfUpdateMany: async (o, so, recs) => { writes++; assert.equal(new Set(recs.map((r) => r.Id)).size, recs.length); return recs.map(({ Id, ...f }) => { if (Id === A(3)) return { id: Id, ok: false, error: "FIELD_CUSTOM_VALIDATION_EXCEPTION: 入力してください" }; const row = SF[so].find((r) => r.Id === Id); if (so === "OpportunityContactRole" && f.IsPrimary === false) row.off = true; Object.assign(row, f); if (hook) hook(so, f, Id); return { id: Id, ok: true, error: "" }; }); },
     sfCreate: async (o, so, f) => { const id = O(900 + made.length); made.push(f); (SF[so] ||= []).push({ Id: id, ...f }); return { ok: true, id }; } });
   const call = async (k, { user = "admin@example.com", body, query = {} } = {}) => { const res = { code: 200, status(c) { this.code = c; return this; }, json(j) { this.body = j; return this; } }; await routes[k]({ user, body, query }, res); return { code: res.code, ...res.body }; };
   const AP = "POST /api/mochica/cs/sffix/apply", UN = "POST /api/mochica/cs/sffix/undo", CR = "POST /api/mochica/cs/sffix/create", RU = "GET /api/mochica/cs/sffix/runs";
@@ -121,6 +121,15 @@ else {
   assert.equal(SF.Opportunity.find((x) => x.Id === O(14)).StageName, "02：更新意志未確認");
   r = await call(UN, { body: { run: "t4", dry: false } }); assert.equal(r.done, 4); assert.equal(SF.Opportunity.find((x) => x.Id === O(11)).StageName, "02：更新意志未確認");
   ok("主担当を付けてから閉じる・関係のない人は付けない・戻すのは商談の値だけ");
+
+  // 主担当はいるのに SF の確認の印が無い商談：主担当を保存し直して印を付けてもらってから閉じる
+  for (const n of [31, 32]) { SF.Opportunity.push({ Id: O(n), Name: `古い更新${n}`, AccountId: A(1), ContactId: C1, IsWon: false, StageName: "02：更新意志未確認", RecordType: { Name: "リピート用" }, opp_primarycheck__c: false });
+    SF.OpportunityContactRole.push({ Id: "00K0000000000" + n + "AAA", OpportunityId: O(n), ContactId: C1, IsPrimary: true }); }
+  hook = (so, f, Id) => { if (so !== "OpportunityContactRole" || !f.IsPrimary) return; const r = SF[so].find((x) => x.Id === Id); const o = SF.Opportunity.find((x) => x.Id === r.OpportunityId); if (o.Id === O(31) || r.off) o.opp_primarycheck__c = true; };
+  r = await call(AP, { body: { run: "t5", dry: false, items: [cl(31), cl(32)].map(({ contact, ...x }) => x) } });
+  assert.deepEqual([r.done, r.failed], [2, 0]); assert.ok(SF.Opportunity.filter((x) => [O(31), O(32)].includes(x.Id)).every((o) => o.opp_primarycheck__c));
+  assert.ok(SF.OpportunityContactRole.every((x) => x.IsPrimary)); hook = null;
+  ok("主担当がいる古い商談は、保存し直して SF の印を付けてから閉じる（外したままにしない）");
 
   const many = rowsOf(MAX, (n) => acct(n + 5)); let k = 0;
   await perf("200件を書いて控えを残す", async () => { const x = await call(AP, { body: { run: `p${k++}`, dry: false, items: many } }); assert.equal(x.code, 200); }, { block: 150 });
