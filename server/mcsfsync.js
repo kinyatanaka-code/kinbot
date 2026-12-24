@@ -83,10 +83,16 @@ function isBusy(B, sfx, company) {
   if (a) return B.ids.has(a);
   const k = approachCoKey(company); return !!k && k.length >= 2 && B.names.has(k);
 }
+//   「商談進行中」は、進行中か受注の商談が本当にある会社だけを外す（2026-12-24 福井さん「失注から誰も架電してない」）。
+//   SF の取引先の状態は、失注しても「商談進行中」のまま残る（595社のうち406社は商談が残っていなかった）。状態だけで外すと、失注した会社に二度とかけられない。
+//   「ユーザー」は商談の有無を見ずに、今までどおり外す。SF は「状態 OR 商談がある」を1つの問い合わせに書けないので、2つに分けて読む
 export async function refreshBusyAccts(owner) {
-  const recs = await sfQueryAll(owner, `SELECT Id, Name, acount_status__c FROM Account WHERE acount_status__c IN ('ユーザー','商談進行中')`, 100000);
-  // 0件は入れ替えない（SF が読めなかっただけで、商談中の会社に急にかかり始めないように）
-  if (!recs.length) return { n: 0, replaced: false };
+  const read = (w) => sfQueryAll(owner, `SELECT Id, Name, acount_status__c FROM Account WHERE ${w}`, 100000);
+  const users = await read("acount_status__c = 'ユーザー'");
+  const deals = await read("acount_status__c = '商談進行中' AND Id IN (SELECT AccountId FROM Opportunity WHERE IsClosed = false OR IsWon = true)");
+  // どちらかが0件なら入れ替えない（SF が読めなかっただけで、利用中・商談中の会社に急にかかり始めないように）
+  if (!users.length || !deals.length) return { n: 0, replaced: false };
+  const recs = [...users, ...deals];
   const c = await P().connect();
   try {
     await c.query("BEGIN");
