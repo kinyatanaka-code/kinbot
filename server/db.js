@@ -12963,12 +12963,24 @@ async function ensureAutoRenew() {
   await pool.query(`CREATE TABLE IF NOT EXISTS kinxs_ar_history (id SERIAL PRIMARY KEY, account_id TEXT, by_user TEXT, at TIMESTAMPTZ DEFAULT now(), change JSONB)`).catch(() => {});
   _arReady = true;
 }
+// SF の商品から見たプラン区分：いちばん新しいアチコチバースの商品名で決める（受注したばかりで、納品一覧のシートにまだ無い会社のため）（2026-12-24 田中さん）
+export function arPlanFromProducts(products) {
+  const n = (p) => String((p && typeof p === "object" ? p.name : p) || "").normalize("NFKC"), d = (p) => String((p && p.booked) || "");
+  const p = (Array.isArray(products) ? products : []).filter((x) => /アチコチバース/.test(n(x))).sort((a, b) => d(b).localeCompare(d(a)))[0];
+  return { plan: !p ? "" : /自動更新/.test(n(p)) ? "自動更新" : /年間/.test(n(p)) ? "年間" : "", product: p ? n(p) : "", booked: p ? d(p) : "" };
+}
+//   SF に「自動更新」の受注があるのに、プラン区分がまだ入っていない会社も並べる（契約開始月は空なので「開始待ち」になり、請求には入らない）。
+//   ar_plan には書かずに読むたびに決めるので、SF の商品が直されればそれに合う。シートに載るか「直す」で保存すると、ふつうの行になる（2026-12-24 田中さん「自動って出たけど、ここに表示されなきゃ」）
 export async function arList() {
   if (!pool) return []; await ensureAutoRenew();
   await ensureArSync();
-  const { rows } = await pool.query(`SELECT account_id AS id, name, ar_plan, ar_no, ar_start, ar_end, ar_product, ar_status, ar_cancel_applied, ar_cancel_wish, ar_cancel_month, ar_applicant, ar_contact, ar_months, ar_note, cs_name, ar_cs, ar_url, info->>'vr_url' AS info_vr, info->>'prod_url' AS info_prod
-    FROM kinxs_accounts WHERE COALESCE(ar_plan,'') <> '' ORDER BY ar_start NULLS LAST, name`);
-  return rows;
+  const { rows } = await pool.query(`SELECT account_id AS id, name, ar_plan, ar_no, ar_start, ar_end, ar_product, ar_status, ar_cancel_applied, ar_cancel_wish, ar_cancel_month, ar_applicant, ar_contact, ar_months, ar_note, cs_name, ar_cs, ar_url, info->>'vr_url' AS info_vr, info->>'prod_url' AS info_prod, products
+    FROM kinxs_accounts WHERE COALESCE(ar_plan,'') <> '' OR (products::text LIKE '%自動更新%' AND NOT COALESCE(archived,false) AND COALESCE(merged_into,'') = '') ORDER BY ar_start NULLS LAST, name`);
+  return rows.map(({ products, ...r }) => {
+    if (r.ar_plan) return r;
+    const s = arPlanFromProducts(products); if (s.plan !== "自動更新") return null;
+    return { ...r, ar_plan: s.plan, ar_product: r.ar_product || s.product, ar_booked: s.booked.slice(0, 7), ar_from_sf: true };
+  }).filter(Boolean);
 }
 export async function arUpdate(id, patch = {}, by = "") {
   if (!pool) return null; await ensureAutoRenew();
