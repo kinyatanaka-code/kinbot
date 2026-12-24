@@ -16325,6 +16325,26 @@ export async function mcGrpPushMarks(member, sks = []) {
       WHERE pr.member = ANY($1::text[]) ORDER BY p.id`, [names])).rows) if (want.has(r.sk)) out.set(r.sk, { name: String(r.name || ""), at: new Date(r.at).getTime() });
   return out;
 }
+//   その人に入れている施策（グループ）ごとの会社：Map(グループの番号 → { id, name, at, ids: リードの id の集まり })（2026-12-24 福井さん
+//   「かけるリストに入ると混ざって見れないから、施策のグループ別にリスト選択で別に出したい」）。
+//   上の印（mcGrpPushMarks）は1社に施策1つ・今日の分だけだが、こちらは2つの施策に入っている会社をどちらにも入れ、かけたあとの掛け直しも追えるよう入れた会社を全部返す。
+//   番号の無い施策は、入れた記録の番号にマイナスを付けて分ける。まとめた会社は、まとめた先のリードで数える
+export async function mcGrpPushGroups(member) {
+  const out = new Map(); if (!pool || !member) return out;
+  await ensureMcGrpPush();
+  const names = (await pool.query(`SELECT DISTINCT pr.member FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL`)).rows.map((r) => r.member).filter((m) => ownSame(m, member));
+  if (!names.length) return out;
+  for (const r of (await pool.query(`SELECT COALESCE(p.group_id, -p.id) AS g, p.name, p.at, COALESCE(c.dup_of, c.id) AS id
+      FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL
+        LEFT JOIN mc_call_leads c ON c.src = 'bales' AND c.src_key = pr.list_key || '|' || pr.row_key
+      WHERE pr.member = ANY($1::text[]) ORDER BY p.id`, [names])).rows) {
+    const g = Number(r.g); let x = out.get(g);
+    if (!x) out.set(g, (x = { id: g, name: "", at: 0, ids: new Set() }));
+    x.name = String(r.name || "") || "施策"; x.at = new Date(r.at).getTime();
+    if (r.id != null) x.ids.add(Number(r.id));
+  }
+  return out;
+}
 //   その人に関わるグループを入れた・止めた、いちばん新しい時刻（ミリ秒）。無ければ null（mcBalesToday が、これより前に作った今日の分を作り直す）。
 //   止めたものは1日たったら見ない（毎回古い分まで探さないため）
 async function mcGrpPushChangedAt(member) {

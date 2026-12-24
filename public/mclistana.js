@@ -3,7 +3,9 @@
 //   「セールスフォースのダッシュボードを参考に、円グラフや図解で直感的に」「説明文じゃなく図で」。
 //   数えるのはサーバー（server/mclistana.js・MOCHICALL の記録・管理者だけ）。期間は上のボタンか日付で選ぶ（はじめは直近90日・1年まで）。図は SVG と CSS だけで描く（ライブラリを足さない）。
 //   時期一致率（2026-12-14 福井さん）：かけた月から見て検討時期が当月か翌月だったコールの割合（数えるのは server/mclistana.js）。
-//   上から：数字のタイル → 担当接続率の差（メンバーの横棒）→ お断り理由（ドーナツ）→ 属性を選んで「どこにかけて・どうだったか」（属性ごとの率・メンバーごとのかけ先の割合・メンバー×属性の接続率の表）
+//   グループ（2026-12-24 福井さん「リスト分析の画面でグループごとに出せるように」）：上の欄でグループを1つ選ぶと、下の図が全部そのグループの分になる。
+//     そのグループを架電画面に出す・止めるのも同じ場所から（中身は全体像・施策分析の「今日に入れる」と同じ public/mcflow.js の mcFlow.push）。
+//   上から：グループ → 数字のタイル → 担当接続率の差（メンバーの横棒）→ お断り理由（ドーナツ）→ 属性を選んで「どこにかけて・どうだったか」（属性ごとの率・メンバーごとのかけ先の割合・メンバー×属性の接続率の表）
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nf = (n) => Number(n || 0).toLocaleString();
@@ -45,6 +47,31 @@
       if (!f || !t) return; setPer({ k: "custom", from: f <= t ? f : t, to: f <= t ? t : f }, el); };
   }
 
+  // グループを選ぶ欄。gid＝0 は全部。選んだグループは覚えない（次に開いたとき、一部だけの数字を全体と見まちがえないため）
+  let gid = 0, pushes = [];
+  const post = async (u, b) => { const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+  const setGrp = (id, el) => { gid = Number(id) || 0; load(el, false); };
+  const loadPushes = async (fresh) => { try { pushes = ((await api(`/api/mccall/flow/push${fresh ? "?fresh=1" : ""}`)).items || []).filter((p) => !p.stop_at); } catch { pushes = []; } };
+  function grpBar(d) {
+    const gs = d.groups || []; if (!gs.length) return "";
+    const cur = gs.find((g) => g.id === gid), lv = cur && pushes.find((p) => Number(p.group_id) === gid);
+    return `<div class="ms-push"><b>グループ</b><select data-lgrp aria-label="グループを選ぶ"><option value="0">すべての架電</option>${gs.map((g) => `<option value="${g.id}" ${g.id === gid ? "selected" : ""}>${esc(g.name)}（${g.n ? `${nf(g.calls)}本` : "まだ配っていません"}）</option>`).join("")}</select>
+      ${cur && !cur.gone ? `<button type="button" class="ms-btn go" data-lpush title="このグループの会社を、選んだ人の今日の分に入れます（入れる前に下見を出します）。入れた人の架電画面では、リストの欄の「施策だけをかける」で選べます">${lv ? "架電画面に入れ直す" : "架電画面に出す"}</button>` : ""}${lv ? `<button type="button" class="ms-btn stop" data-lstop="${lv.id}" title="今日の分の先頭に入れるのをやめます（配った会社の担当はそのまま）">架電画面に出すのを止める</button>` : ""}
+      ${cur ? `<small>このグループから配った会社 ${nf(cur.n)}社に、配った日以降にかけた記録だけを数えています${lv ? `・架電画面に出しています（残り ${nf(lv.left)}件）` : ""}</small>` : ""}</div>`;
+  }
+  function bindGrp(el) {
+    const s = el.querySelector("[data-lgrp]"); if (s) s.onchange = () => setGrp(s.value, el);
+    const after = async () => { await loadPushes(true); if (el.isConnected) load(el, true); };
+    const p = el.querySelector("[data-lpush]");
+    if (p) p.onclick = () => { if (!window.mcFlow || !window.mcFlow.push) { alert("入れる画面を読み込めませんでした。ページを読み直してください。"); return; } window.mcFlow.push(gid, after); };
+    const x = el.querySelector("[data-lstop]");
+    if (x) x.onclick = async () => {
+      if (!confirm("このグループを架電画面に出すのをやめますか？\n今日の分を作ってある人は、いつもの選び方で作り直します（もうかけた会社は残ります）。配った会社の担当はそのままです。")) return;
+      x.disabled = true;
+      try { await post("/api/mccall/flow/push/stop", { id: Number(x.dataset.lstop) }); await after(); } catch (e) { x.disabled = false; alert("止められませんでした：" + e.message); }
+    };
+  }
+
   // ドーナツ（お断り理由）。中央に合計
   function donut(items, total) {
     const R = 52, C = 2 * Math.PI * R; let off = 0;
@@ -70,10 +97,10 @@
   }
 
   // 属性ごとの結果：値ごとにコールの量（棒）と接続率・接続→アポ・アポ率
-  function dimRates(dm, cm) {
-    const mx = Math.max(1, ...dm.items.map((x) => x.calls)), sum = dm.items.reduce((a, x) => a + x.calls, 0);   // 割合＝この値にかけたコール ÷ 全コール（新卒媒体の掲載比率もここで見る）
+  function dimRates(dm, cm, total) {
+    const mx = Math.max(1, ...dm.items.map((x) => x.calls)), sum = total;   // 割合＝この値にかけたコール ÷ 全コール（新卒媒体の掲載比率もここで見る）
     return `<div class="la-dr"><div class="la-dr-h"><span></span><span title="かけた本数と、全コールに占める割合">コール</span><span title="担当者と話せた ÷ コール">接続率</span><span title="アポ ÷ 担当者と話せた">接続→アポ</span><span title="お断り ÷ 担当者と話せた">お断り</span><span title="かけた月から見て、検討時期が当月か翌月だったコール ÷ コール">時期一致</span></div>
-      ${dm.items.map((x) => `<div class="la-dr-r"><span class="v"><i style="background:${cm.get(x.v)}"></i>${esc(x.v)}</span>
+      ${dm.items.map((x) => `<div class="la-dr-r"><span class="v"><i style="background:${cm.get(x.v)}"></i>${dm.k === "group" && x.id ? `<button type="button" class="la-glink" data-lgo2="${x.id}" title="このグループだけで見る">${esc(x.v)}</button>` : esc(x.v)}</span>
         <span class="c"><i style="width:${(x.calls / mx * 100).toFixed(1)}%"></i><small>${nf(x.calls)}・${pc(x.calls, sum)}</small></span>
         <b class="cn">${pc(x.conn, x.calls)}</b><b class="ca">${pc(x.apo, x.conn)}</b><b class="rj">${pc(x.rej, x.conn)}</b><b class="tm" title="時期が分かるコール ${nf(x.tk)}・一致 ${nf(x.tm)}（うちアポ ${nf(x.tma)}）">${pc(x.tm, x.calls)}</b></div>`).join("")}</div>`;
   }
@@ -97,11 +124,11 @@
 
   function draw(el) {
     const d = data;
-    const dm = d.dims.find((x) => x.k === dimK) || d.dims[0]; dimK = dm.k;
+    const dm = d.dims.find((x) => x.k === dimK) || d.dims[0];   // グループを選んでいる間は「グループ」の属性が無いので先頭を出す（選び方は覚えたまま）
     const cm = colOf(dm.items);
     const t = d.tot;
     el.innerHTML = `<div class="la">
-      ${perBar()}
+      ${perBar()}${grpBar(d)}
       <div class="la-head"><span class="mc-note">${esc(md(d.from))}〜${esc(md(d.to))}（${nf(d.days)}日）・MOCHICALL の記録・${esc(tm(d.at))} 時点</span><button type="button" class="mt-btn ghost" data-lrel title="いまの記録で数え直します（30分ごとに自動で数え直しています）">${RELOAD}数え直す</button></div>
       <div class="la-kpis">
         <div class="la-k"><span>コール</span><b>${nf(t.calls)}</b></div>
@@ -115,11 +142,12 @@
         <section class="la-card"><h4>お断り理由</h4>${donut(d.reasons, d.reasons.reduce((a, x) => a + x.n, 0))}</section>
       </div>
       <section class="la-card"><div class="la-ch"><h4>どこにかけて、どうだったか</h4><div class="la-chips" role="tablist">${d.dims.map((x) => `<button type="button" role="tab" data-ldim="${x.k}" class="${x.k === dm.k ? "on" : ""}">${esc(x.label)}</button>`).join("")}</div></div>
-        <div class="la-two"><div><h5>${esc(dm.label)}ごとの結果</h5>${dimRates(dm, cm)}</div>
+        <div class="la-two"><div><h5>${esc(dm.label)}ごとの結果</h5>${dimRates(dm, cm, t.calls)}</div>
           <div><h5>メンバーごとのかけ先の割合</h5>${mixBars(d, dm, cm)}<div class="la-leg2">${dm.items.map((x) => `<span><i style="background:${cm.get(x.v)}"></i>${esc(x.v)}</span>`).join("")}</div></div></div>
         <h5>メンバー × ${esc(dm.label)}：接続率</h5>${heat(d, dm)}</section></div>`;
     el.querySelector("[data-lrel]").onclick = () => load(el, true);
-    bindPer(el);
+    bindPer(el); bindGrp(el);
+    el.querySelectorAll("[data-lgo2]").forEach((b) => b.addEventListener("click", () => setGrp(b.dataset.lgo2, el)));
     el.querySelectorAll("[data-ldim]").forEach((b) => b.addEventListener("click", () => { dimK = b.dataset.ldim; try { localStorage.setItem("kb_lana_dim", dimK); } catch {} draw(el); }));
   }
 
@@ -129,15 +157,18 @@
     const my = ++seq, [f, t] = range();
     const msg = (h) => { el.innerHTML = `<div class="la">${perBar()}${h}</div>`; bindPer(el); };
     if (!data || fresh) msg(`<div class="mc-note">数えています…（${esc(md(f))}〜${esc(md(t))} の記録を会社の属性と突き合わせています。はじめて見る期間は少し時間がかかります）</div>`);
-    const q = `from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
+    const q = `from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}${gid ? `&group=${gid}` : ""}`;
     try {
+      const pp = loadPushes(false);   // いま架電画面に出しているグループ（全体像タブと同じ、30秒ためた答え）
       let j = await api(`/api/mccall/listana?${q}${fresh ? "&fresh=1&wait=1" : ""}`);
       if (j.state === "counting") j = await api(`/api/mccall/listana?${q}&wait=1`);   // まだ数えていないときは、数え終わるまで1回だけ待つ（何度も聞き直さない）
       if (!el.isConnected || my !== seq) return;
       if (!j.tot) { msg(`<div class="mc-note">数えられませんでした：${esc(j.error || "もう一度開いてください")}。少し待って「数え直す」を押してください。</div>`); return; }
+      await pp; if (!el.isConnected || my !== seq) return;
       data = j; draw(el);
     } catch (e) {
       if (my !== seq) return;
+      if (e.status === 404 && gid) { alert(e.message); gid = 0; load(el, false); return; }   // 消したグループを選んでいたら、全部の数字に戻す
       if (e.status === 403) { el.innerHTML = '<div class="mc-note">リスト分析は、メンバー全員の数字が並ぶので管理者だけが見られます。</div>'; return; }
       msg(e.status === 400 ? `<div class="mc-note">${esc(e.message)}</div>` : `<div class="mc-note">読み込めませんでした：${esc(e.message)}。ページを読み直してください。</div>`);
     }

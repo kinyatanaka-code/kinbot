@@ -43,7 +43,7 @@
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
   };
 
-  const S = { meta: null, admin: false, tab: "call", lists: [], listId: parseInt(ls.get("mcc_list") || "0", 10) || 0, queue: [], later: 0, skipped: skippedIds(), skippedInQueue: 0,
+  const S = { meta: null, admin: false, tab: "call", lists: [], listId: parseInt(ls.get("mcc_list") || "0", 10) || 0, grp: parseInt(ls.get("mcc_grp") || "0", 10) || 0, queue: [], later: 0, skipped: skippedIds(), skippedInQueue: 0,
     d: null, cache: new Map(), f: null, notices: [], ni: 0, toast: null, busy: false, mounted: false, src: null, reps: null, ldBack: null };
   let memoEl = null;
   const CALL_TOOLS = [["mccWork", "ヒアリングを入力"], ["mccMemoPanel", "架電メモを書く"]];
@@ -62,6 +62,7 @@
   const cm = (fn, ...a) => { const m = window.mcCallMode; return m && typeof m[fn] === "function" ? m[fn](...a) : undefined; };
   // 自動の発信が「会社が無い」で止まったときの1行（くわしい理由は中央の文に出ている）
   function cmEmptyWhy() {
+    if (grpOn()) return `施策「${grpName()}」で今かけられる会社が無くなったので、自動の発信を止めました。リストの欄で「かけるリスト」に戻せます`;
     const t = !S.listId && S.today;
     if (t && !Number(t.left || 0)) return `かけるリストのあなたの分（${Number(t.n || 0)}件）をかけ終わったので、自動の発信を止めました`;
     return "いまかけられる会社が無いので、自動の発信を止めました（理由は下に出ています）";
@@ -145,7 +146,7 @@
     if (pane && window.MutationObserver) new MutationObserver(syncSide).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
     document.addEventListener("keydown", onKey);
     findBox(); movesBox(); fuBox(); dfBox();
-    $("mccList").addEventListener("change", () => { S.listId = parseInt($("mccList").value, 10) || 0; ls.set("mcc_list", String(S.listId)); release(); S.d = null; loadQueue(true); });
+    $("mccList").addEventListener("change", () => { pickList($("mccList").value); release(); S.d = null; loadQueue(true); });
     $("mccRebuild").addEventListener("click", rebuildMine);
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
   }
@@ -190,6 +191,17 @@
     if (S.listId === -1 && !S.lists.some(isCm)) S.listId = 0;
     drawListSel();
   }
+  // リストの欄で選んだもの。施策（グループ）は「g:番号」、ほかはリストの番号（2026-12-24 福井さん
+  //   「かけるリストに入ると混ざって見れないから、施策のグループ別にリスト選択で別に出したい」）。
+  //   施策は「かけるリスト」の中身を絞ったものなので、listId は 0 のままにして S.grp で持つ。次に開いたときも同じものを出す
+  function pickList(v) {
+    const g = /^g:(-?\d+)$/.exec(String(v || ""));
+    S.grp = g ? parseInt(g[1], 10) || 0 : 0; S.listId = g ? 0 : parseInt(v, 10) || 0;
+    ls.set("mcc_list", String(S.listId)); ls.set("mcc_grp", String(S.grp));
+  }
+  const grpOn = () => !S.listId && !!S.grp;
+  const grpOf = () => ((S.today && S.today.measures) || []).find((x) => x.id === S.grp) || null;
+  const grpName = () => (grpOf() || {}).name || "選んだ施策";
   // 今日かけるリストの人は、リストを選ばずリスト管理の今日かけるリストからかける（2026-11-23 福井さん）。そのときは選ぶ欄に今日の分の残りを出すだけ
   // 商材ごとに分けて出す（2026-11-24 福井さん「架け先のリストでキャリアミキサー（キャリミキ）も選べるように」）。
   //   「担当のリストすべて」は MOCHICA だけ。キャリミキは「キャリミキのリストすべて」（値 -1）か1本ずつ選ぶ
@@ -204,9 +216,14 @@
     const cmGroup = cm.length ? `<optgroup label="キャリアミキサー（キャリミキ）"><option value="-1" ${S.listId === -1 ? "selected" : ""}>キャリミキのリストすべて（今かける ${cm.reduce((a, l) => a + l.now, 0)}）</option>${cm.map(opt).join("")}</optgroup>` : "";
     // 今日かけるリストの人は、いちばん上が今日かけるリスト。下の MOCHICA・キャリミキのリストも選べる（2026-11-24 福井さん「リスト選択が止まっていて選べない」）。
     //   前はキャリミキのリストが無いと選ぶ欄ごと止まっていた
-    // 施策（管理者が今日に入れたグループ）は、かけるリストの中で先に出る。どの施策が何件入っているかをここで見せる（選ぶものではないので押せない形。2026-12-23）
+    // 施策（管理者が今日に入れたグループ）は、かけるリストの中で先に出る。施策を1つ選ぶと、その施策の会社だけを出す（2026-12-24 福井さん。前は件数を見せるだけで選べなかった）。
+    //   かける会社が無い施策も名前は出す（入っていないのか、かけ終わったのかで迷わないように）。選んでいる施策は0件でも選んだままにする
+    const zero0 = !S.listId && !S.grp;
+    const grpOpt = (x) => { const on = !S.listId && x.id === S.grp, n = Number(x.n || 0), rd = Number(x.redo || 0);
+      return `<option value="g:${Number(x.id)}" ${on ? "selected" : ""} ${n || rd || on ? "" : "disabled"}>${esc(x.name)}（${n || rd ? `残り ${n}件${x.more ? "以上" : ""}${rd ? `・掛け直し ${rd}件` : ""}` : "今かける会社なし"}）</option>`; };
     const ms = t && Array.isArray(t.measures) ? t.measures : [];
-    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${ms.length ? `<option disabled>└ 先に出る施策 ${ms.reduce((a, x) => a + Number(x.n || 0), 0)}件</option>${ms.map((x) => `<option disabled>　・${esc(x.name)} ${Number(x.n || 0)}件</option>`).join("")}` : ""}${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
+    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${zero0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option></optgroup>${ms.length ? `<optgroup label="施策だけをかける">${ms.map(grpOpt).join("")}</optgroup>` : ""}${mc.length ? `<optgroup label="MOCHICA のリスト">${mc.map(opt).join("")}</optgroup>` : ""}${cmGroup}`; sel.disabled = false;
+      if (grpOn()) { sel.title = `施策「${grpName()}」の会社だけを出しています。ほかの会社の約束の掛け直しは出ないので、終わったら「かけるリスト」に戻してください`; return; }
       sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。${ms.length ? `今日の約束 → 施策（${ms.map((x) => `${x.name} ${x.n}件`).join("・")}）→ 前の日までの約束 → 時刻が来た掛け直し の順に出ます` : "時刻が来た掛け直しも先に出ます"}`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
@@ -218,7 +235,7 @@
       const r = await post("/api/mccall/today/rebuild");
       toast(`かけるリストを作り直しました（${Number(r.n || 0)}件）`);
       //   いま開いている会社はそのまま（話している途中で消さないため）。次の会社から、作り直したかけるリストの上から出す
-      if (S.listId !== 0) { S.listId = 0; ls.set("mcc_list", "0"); }
+      if (S.listId !== 0 || S.grp) pickList("0");
       await loadQueue(!S.d);
     });
   }
@@ -265,7 +282,9 @@
   setInterval(paceTick, 1000);
   async function loadQueue(openFirst) {
     try {
-      const j = await api(`/api/mccall/queue${S.listId ? `?list=${S.listId}` : ""}`); const items = j.items || [];
+      const j = await api(`/api/mccall/queue${S.listId ? `?list=${S.listId}` : S.grp ? `?grp=${S.grp}` : ""}`); const items = j.items || [];
+      // 選んでいた施策がもう無い（かけ終わった・管理者が止めた）ときは、サーバーがいつもの「かけるリスト」を返すので、欄もそちらに戻す
+      if (j.grpGone && S.grp) { pickList("0"); toast("選んでいた施策は、かけ終わったか止められました。「かけるリスト」に戻しました"); }
       S.skippedInQueue = items.filter((x) => S.skipped.has(Number(x.id))).length;
       S.queue = items.filter((x) => !S.skipped.has(Number(x.id))); S.later = j.later || 0; S.noTalk = j.noTalk || []; S.noTalkLists = j.noTalkLists || []; S.researching = j.researching || 0; S.why = j.why || null; S.stop = j.stop || "";
       // リストを選んでいる間はサーバーが today を返さない。そこで消すと一番上の「今日かけるリスト」が選べなくなるので、選んでいないときだけ入れ替える
@@ -298,6 +317,14 @@
     //   前は「残りの119件はほかの人の担当です」と出ていたが、それはほかのインターンの今日の分で、付け直しても直らず、本人も管理者も何をすればよいか分からなかった
     // 検討時期待ち（2026-11-25）：外している理由を黙らずに出す
     const HELD_TXT = "検討時期の2か月前まで待っています（リスト管理の「検討時期待ち」で見られます。情報が1年以上前の会社はかけられます）。";
+    if (grpOn()) {
+      const lines = [
+        W.locked ? "ほかの人が開いている会社があると、出てくるまで10分ほどかかることがあります。" : "",
+        S.later ? `この施策で、今日このあと掛け直す企業が <b>${S.later}件</b> あります（時刻が来たら出ます）。` : "",
+        "「かけるリスト」に戻すと、ほかの会社をかけられます。",
+      ].filter(Boolean);
+      return { retry: 60000, html: `施策「${esc(grpName())}」で、今かける企業はありません。<br>${lines.join("<br>")}<br><button class="mcc-btn primary" id="mccGrpBack" style="margin-top:12px">かけるリストに戻す</button> <button class="mcc-btn" id="mccReload" style="margin-top:12px">もう一度読む</button>` };
+    }
     const t = !S.listId && S.today;
     if (t) {
       const left = Number(t.left || 0), n = Number(t.n || 0);
@@ -332,6 +359,7 @@
     $("mccCenter").classList.remove("mcc-scheduling");
     const t = emptyText();
     $("mccCenter").innerHTML = `<div id="mccCmSlot"></div><div class="mcc-empty">${t.html}</div>`; cm("paintSlot");
+    const gb = $("mccGrpBack"); if (gb) gb.addEventListener("click", () => { pickList("0"); drawListSel(); loadQueue(true); });
     const g = $("mccGoLists"); if (g) g.addEventListener("click", () => setTab("lists"));
     clearTimeout(S.waitT); if (t.retry) S.waitT = setTimeout(() => { if (!S.d && S.tab === "call") loadQueue(true); }, t.retry);
     const r = $("mccReload"); if (r) r.addEventListener("click", () => loadQueue(true));
