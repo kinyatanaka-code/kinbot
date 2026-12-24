@@ -5,7 +5,7 @@
 //   そのため日程打診はアポを取れた電話とほぼ同じ数になり、実際に打診した数とかけ離れていた。
 //
 // どうする：担当者と話せた MOCHICALL の記録（reach='person'）で、録音が結びついたもの（rec.recId）の文字起こしを読み、
-//   AI（Gemini の安いモデル）に「架電者が商談・打ち合わせの日程を持ちかけたか」を1件1回だけ判定させ、mc_call_logs.rec.sched に残す。
+//   社内の文字起こしを Ollama（ローカル）だけで判定し、mc_call_logs.rec.sched に残す。
 //   インサイドの数（mccallana.js の classifyLog）は rec.sched があればそれを使い、無い記録だけメモの言葉で数える。
 //   アポ獲得の記録は打診したに決まっているので AI を呼ばない。
 //
@@ -18,7 +18,7 @@
 //   アポの記録は AI を呼ばないので断り・切り返しは分からない（数えない）。
 import { dbPool } from "./db.js";
 import { transcriptLinesOf } from "./mcrec.js";
-import { callLLMPublic } from "./analyzer.js";
+import { callMochicaAI, mochicaAiStatus } from "./mcai_router.js";
 
 const P = () => dbPool();
 export const SCHED_V = 1;   // 判定の決まりを変えたら上げる（古い判定は読み直す）
@@ -73,8 +73,9 @@ export async function judgeSchedule(lines) {
   const text = transcriptText(lines);
   // ほとんど話していない通話（数十字）は打診のしようがない
   if (text.replace(/^[^：]*：/gm, "").replace(/\s/g, "").length < 40) return { asked: false, quote: "", refused: false, rebut: false, short: true };
-  const out = await callLLMPublic(SYS, `文字起こし：\n"""\n${text}\n"""`, 300, { provider: "gemini", model: "gemini-2.5-flash-lite" });
-  return parseSchedAnswer(out);
+  const out = await callMochicaAI(SYS, `文字起こし：\n"""\n${text}\n"""`, { classification: "internal", maxTokens: 300, json: true });
+  const parsed = parseSchedAnswer(out.text);
+  return parsed ? { ...parsed, provider: out.provider, model: out.model } : null;
 }
 
 const save = (id, sched) => P().query(`UPDATE mc_call_logs SET rec = rec || jsonb_build_object('sched', $2::jsonb) WHERE id=$1`, [id, JSON.stringify({ v: SCHED_V, at: new Date().toISOString(), ...sched })]);
@@ -88,6 +89,11 @@ import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部�
 const _lock = busyFlag();
 export const schedState = { judged: 0, at: null, lastErr: "" };
 export async function schedPump({ limit = 15 } = {}) {
+  if (!mochicaAiStatus().localConfigured) {
+    schedState.lastErr = "Ollama の接続先（MCCALL_OLLAMA_URL・MCCALL_OLLAMA_MODEL）が未設定です";
+    return;
+  }
+  if (schedState.lastErr.startsWith("Ollama の接続先")) schedState.lastErr = "";
   if (_lock.busy || !P()) return; _lock.enter();
   try {
     const rows = (await P().query(`SELECT id, outcome, created_at, rec, transcript FROM mc_call_logs
@@ -103,7 +109,8 @@ export async function schedPump({ limit = 15 } = {}) {
       let r = null;
       try { r = await judgeSchedule(lines); } catch (e) { schedState.lastErr = e.message; }
       if (!r) { await later(g, "判定に失敗"); continue; }
-      await save(g.id, { asked: r.asked, quote: r.quote, refused: r.refused, rebut: r.rebut, rebutQuote: r.rebutQuote, by: "transcript" });
+      await save(g.id, { asked: r.asked, quote: r.quote, refused: r.refused, rebut: r.rebut, rebutQuote: r.rebutQuote,
+        by: "transcript", provider: r.provider, model: r.model });
       schedState.judged++; schedState.at = new Date().toISOString();
     }
   } catch (e) { schedState.lastErr = e.message; console.error("[mcsched]", e.message); }
