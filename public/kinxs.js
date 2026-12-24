@@ -2811,7 +2811,7 @@ window.addEventListener("resize", () => { if (document.querySelector("#vPsBody .
 function psRepCell(x) {
   const r = x.rep, co = esc(x.account || x.name), nm = r ? r.name : x.ps || "";
   if (!nm) return `<button type="button" class="ps-rp-add" data-rep="${co}">＋ 担当を選ぶ</button>`;
-  const dep = r ? [r.dept, r.title].filter(Boolean).join("・") : "";
+  const dep = r ? [r.dept, r.title === "一般" ? "" : r.title].filter(Boolean).join("・") : "";
   return `<button type="button" class="ps-rp" data-rep="${co}"${r ? ' data-has="1"' : ""} title="${r ? esc(r.email) : "Salesforce に入っている担当です"}（押すと変えられます）"><b>${esc(nm)}</b>${dep ? `<span>${esc(dep)}</span>` : ""}</button>`;
 }
 function psRepPick(btn) {
@@ -2830,7 +2830,7 @@ function psRepPick(btn) {
       const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
       const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
       close(); const l0 = document.querySelector("#vPsBody .ps-list"), y = l0 ? l0.scrollTop : 0; await renderPs(); const l1 = document.querySelector("#vPsBody .ps-list"); if (l1) l1.scrollTop = y;
-      if (window.kbToast) window.kbToast(p ? `${co} の営業担当を ${p.name} にしました` : `${co} の営業担当を外しました`);
+      if (window.kbToast) window.kbToast(p ? `${co} の営業担当を ${(d.rep || p).name} にしました` : `${co} の営業担当を外しました`);
     } catch (e) { alert(e.message); pop.querySelectorAll("button").forEach((b) => { b.disabled = false; }); }
   };
   const find = () => {
