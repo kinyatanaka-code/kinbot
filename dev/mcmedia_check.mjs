@@ -105,6 +105,42 @@ await ok("判定：長期インターンだけなら空欄（新卒採用の根�
   const v = judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "長期インターン" })]); assert.equal(v.st, null); assert.match(v.note, /長期インターン/);
   assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "長期インターン" }), H({ media: "m2", grad: "28卒" })]).st, "有");
 });
+// ---- 2026-12-25 オーナーの決定（同名の見分け） ----
+await ok("判定：本社が「東京都、愛知県」のように並ぶ会社は、どれかの県と一致すれば同じ県とみなす", () => {
+  for (const pref of ["東京都", "愛知県"]) { const v = judgeLead({ phones: [], webs: [], pref }, [H({ pref: "東京都、愛知県" })]); assert.equal(v.st, "有", pref); assert.equal(v.basis, "社名と都道府県が一致"); }
+  const ng = judgeLead({ phones: [], webs: [], pref: "福岡県" }, [H({ pref: "東京都、愛知県" })]); assert.equal(ng.st, null); assert.match(ng.note, /所在地が違う/);
+  //   県の分からないリード：1社だけ（県は2つ書いてある）なら、前と同じく社名の一致で有。県が食い違う2社なら決めない
+  assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ pref: "東京都、愛知県" })]).st, "有");
+  assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ pref: "東京都、愛知県" }), H({ media: "m2", pref: "大阪府" })]).st, null);
+});
+await ok("判定：2文字以下の社名は、電話か Web が一致したときだけ「有」（県だけの一致では結ばない・一致した行だけを使う）", () => {
+  const S = (o) => H({ mkey: "共和", ...o });
+  const pref = judgeLead({ phones: [], webs: [], pref: "静岡県" }, [S({ pref: "静岡県" })]); assert.equal(pref.st, null); assert.match(pref.note, /社名が短く（2文字以下）/);
+  const tel = judgeLead({ phones: ["0544265151"], webs: [], pref: "" }, [S({ pref: "静岡県", phone: "0544-26-5151" }), S({ media: "m2", pref: "静岡県" }), S({ media: "m3" })]);
+  assert.equal(tel.st, "有"); assert.deepEqual(tel.media.map((m) => m.id), ["m1"]);
+  assert.equal(judgeLead({ phones: [], webs: ["kyowa.example.jp"], pref: "" }, [S({ web: "https://kyowa.example.jp/" })]).st, "有");
+});
+await ok("判定：決められないときは、どの媒体の同名か（amb）を残す", () => {
+  const v = judgeLead({ phones: [], webs: [], pref: "福島県" }, [H({ media: "onecareer", pref: "広島県" }), H({ media: "job-mynavi", pref: "東京都" }), H({ media: "onecareer", pref: "広島県" })]);
+  assert.deepEqual(v.amb, ["job-mynavi", "onecareer"]);
+});
+await ok("マイナビ：会社概要から本社の県（並んでいれば全部）・電話・問合せ先のメールのドメインを取る", async () => {
+  const { ADAPTERS } = await import("../server/mcmediaads.js"); const F = ADAPTERS["job-mynavi"].factsOf;
+  assert.deepEqual(F("<table><tr><th>本社</th><td>東京都、愛知県</td></tr><tr><th>問合せ先</th><td>〒460-0001 愛知県名古屋市 電話番号 052-123-4567 saiyo@abc.example.jp</td></tr></table>"), { pref: "東京都、愛知県", phone: "0521234567", web: "abc.example.jp" });
+  assert.equal(F("<p>本社所在地 大阪府大阪市北区1-1 工場 兵庫県</p>").pref, "大阪府");
+  assert.deepEqual(F("<p>会社の紹介</p>"), { pref: "", phone: "", web: "" });
+});
+await ok("マイナビ：社名読みの前に、選ばれた会社だけを開いて保存する。読めない・無いページがあっても一覧の読み取りは失敗にしない", async () => {
+  const { ADAPTERS } = await import("../server/mcmediaads.js"); const got = [], saved = {}; const u = (id) => `https://job.mynavi.jp/28/pc/search/corp${id}/outline.html`;
+  const ctx = { log() {}, known: async (id) => (id === "9000005" ? null : { name: `既知${id}株式会社` }), async *sitemap(url) { if (/2028/.test(url)) for (const id of ["9000001", "9000002", "9000003", "9000004", "9000005"]) yield u(id); },
+    get: async (url) => { got.push(url); if (url === u("9000002")) throw new Error("つながらない"); if (url === u("9000003")) return { status: 404, text: "" }; return { status: 200, text: "<h1>新しい会社株式会社</h1><p>本社 東京都 電話番号 03-1234-5678</p>" }; },
+    fillTargets: async () => ["9000001", "9000002", "9000003", "9999999"], fillSave: async (id, f) => { saved[id] = f; } };
+  const out = []; for await (const x of ADAPTERS["job-mynavi"].list(ctx)) out.push(x);
+  assert.equal(out.length, 5); assert.equal(ctx.unknown, 0);
+  assert.deepEqual(got, [u("9000001"), u("9000002"), u("9000003"), u("9000005")], "選ばれた会社が先・社名の分からない会社は後・一覧に無い会社・選ばれていない会社は開かない");
+  assert.equal(saved["9000001"].pref, "東京都"); assert.equal(saved["9000001"].phone, "0312345678"); assert.deepEqual(saved["9000003"], { pref: "", phone: "", web: "" }); assert.ok(!("9000002" in saved), "読めなかった会社は次の夜にもう一度");
+  assert.deepEqual([ctx.names.fill, ctx.names.filled], [3, 1]);
+});
 await ok("判定：掲載が無ければ null（「無」にしない）", () => { assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, []), null); });
 
 // ---- DB あり：偽の媒体を読んで、全リードに書く ----
@@ -136,6 +172,21 @@ if (process.env.DATABASE_URL) {
     assert.equal(g[ids[2]].st, null); assert.match(g[ids[2]].note, /所在地が違う/);
     assert.equal(g[ids[3]].st, null); assert.equal(g[ids[3]].note, undefined);
     const again = await M.refreshLeads(); assert.equal(again.changed, 0);
+  });
+  await ok("DB：同名の会社の媒体（amb）と、短い社名を突き合わせた印（sc）を残す。書き直しても変わらなければ書かない", async () => {
+    const sid = (await P.query(`INSERT INTO mc_call_leads (company, phone, info, data, seg) VALUES ('株式会社試験', '0311113333', '{}', '{}', '{"pref":"東京都","ckey":"試験"}'), ('株式会社試無', '', '{}', '{}', '{"ckey":"試無"}') RETURNING id`)).rows.map((r) => r.id);
+    await P.query(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone) VALUES ($1, 'sh', '試験', '株式会社試験', '東京都', '')`, [id]);
+    const of = async () => (await P.query(`SELECT newgrad FROM mc_call_leads WHERE id = ANY($1) ORDER BY id`, [sid])).rows.map((r) => r.newgrad);
+    await M.refreshLeads(); let g = await of();
+    assert.equal(g[0].st, null); assert.deepEqual(g[0].amb, [id]); assert.equal(g[0].sc, true); assert.match(g[0].note, /2文字以下/);
+    assert.equal(g[1].st, null); assert.equal(g[1].note, undefined); assert.equal(g[1].sc, true);
+    assert.equal((await M.refreshLeads()).changed, 0);
+    //   ページを開いて電話が分かれば、次の書き直しで「有」になる。空の値では前の値を消さない
+    await P.query(`UPDATE mc_media_corpus SET media = 'job-mynavi' WHERE item = 'sh'`);
+    await M.mynaviFillSave("sh", { pref: "", phone: "03-1111-3333", web: "" });
+    const c = (await P.query(`SELECT pref, phone, opened_at FROM mc_media_corpus WHERE item = 'sh'`)).rows[0]; assert.equal(c.pref, "東京都"); assert.equal(c.phone, "03-1111-3333"); assert.ok(c.opened_at);
+    await M.refreshLeads(); g = await of(); assert.equal(g[0].st, "有");
+    await P.query(`DELETE FROM mc_media_corpus WHERE item = 'sh'`); await P.query(`DELETE FROM mc_call_leads WHERE id = ANY($1)`, [sid]);
   });
   await ok("DB：リードを開いたときの判定も同じ", async () => {
     const v = await M.newgradOf({ company: "試験アルファ", phone: "", pref: "東京都" }); assert.equal(v.st, "有");

@@ -1,8 +1,9 @@
 // 新卒媒体ごとの「掲載企業の一覧」の読み取り（2026-11-30 福井さん。106媒体。決まりは server/mcmediacollect.js の冒頭）。
 //   媒体ごとに1つのかたまり（ADAPTERS["<id>"]）。id は server/mcmediacatalog.js と同じ。kind: "list"＝読める／"none"＝読めない（reason に理由）。
 //   すべての取得は ctx（server/mcmediafetch.js）を通す（robots.txt と間隔を守るため。ここで fetch や http を直接使わない）
-import { stripTags, prefOf, PREFS } from "./mcmediafetch.js";
+import { stripTags, prefOf, PREFS, StopNow } from "./mcmediafetch.js";
 import { knownFirst } from "./mcmediaknown.js";
+import { mailsIn, orgDomains } from "./mcmnid.js";
 import { MYNAVI_SEED_B64 } from "./mcmediaseed.js";
 import zlib from "node:zlib";
 
@@ -30,6 +31,7 @@ ADAPTERS["job-mynavi"] = (() => {
 
   const B = "https://job.mynavi.jp";
   const NEW_PER_RUN = Number(process.env.MCMEDIA_MYNAVI_NEW ?? 360);   // 手元の通し試験では 0 にして開かずに済ませる
+  const FILL_PER_RUN = Number(process.env.MCMEDIA_MYNAVI_FILL ?? 90);   // 同名の会社を見分けるために開き直す会社の、1回の上限（2分×90＝3時間。採用人数の読み取りと枠を分け合うので大きくしない）
   let _seed = null;
   function seed() {
     if (_seed) return _seed;
@@ -45,8 +47,18 @@ ADAPTERS["job-mynavi"] = (() => {
     return /^0\d{9,10}$/.test(d) ? d : "";
   }
 
+  // 会社概要の本文から、会社を見分ける手がかり（本社の都道府県・代表電話・問合せ先のメールのドメイン）を取る
+  //   本社が「東京都、愛知県」のように並んでいれば全部残す（比べる側が1つずつに分ける）
+  function factsOf(html) {
+    const t = stripTags(html), k = t.indexOf("本社"), near = k >= 0 ? t.slice(k, k + 120) : "";
+    const list = (near.match(new RegExp(`^本社[\\s:：]*((?:(?:${PREFS.join("|")})[、,，・／/\\s]*)+)`)) || [])[1] || "";
+    const pref = list ? [...new Set(list.split(/[、,，・／/\s]+/).filter(Boolean))].slice(0, 5).join("、") : prefOf(near);
+    const mails = mailsIn((t.match(/(?:問合せ先|問い合わせ先|問合わせ先|連絡先)[\s\S]{0,600}/g) || []).join(" "));
+    return { pref, phone: phoneOf(t), web: orgDomains(mails)[0] || "" };
+  }
+
   return {
-    lane: "slow", id: "job-mynavi", kind: "list",
+    factsOf, lane: "slow", id: "job-mynavi", kind: "list",
     how: "28卒・27卒のサイトマップ（企業番号）に載っている会社を掲載中とみなす。社名は前に読んだもの・過去に集めた約3万社の一覧から引き、新しい会社だけ会社概要を開く（robots の2分に1回を守り、1回360社まで）",
     expect: 30000, delayMs: 2000, everyDays: 1,
     async *list(ctx) {
@@ -72,6 +84,23 @@ ADAPTERS["job-mynavi"] = (() => {
       ctx.unknown = (ctx.unknown || 0) + unknown.length;
       //   その回で社名が分かった数・消えていた数（2026-12-14 福井さん「社名の分かった数と残り」を毎晩の記録 mc_media_runs.names に残す）
       ctx.names = { start: unknown.length, named: 0, gone: 0 };
+      //   先に、かけるリストの会社と同名で所在地が空の企業ページを開いて埋める（server/mcmedia.js mynaviFillTargets。2026-12-25 オーナー）。
+      //   社名読みの前に置くのは、社名の分からない会社が多く残る夜は社名読みだけで夜の窓が終わり、後ろに置くと一度も順番が来ないため（1回の上限があり、埋まった会社は60日選ばれないので、社名読みを止め続けることはない）
+      //   選べない・保存できないときも、社名の一覧の読み取りは失敗にしない（次の夜にまた選ぶ）。夜の窓が閉じた合図（StopNow）は上へ渡して止まる
+      const on = new Set(all);
+      const fill = !ctx.fillTargets || FILL_PER_RUN <= 0 ? [] : (await ctx.fillTargets(FILL_PER_RUN).catch((e) => { ctx.log(`マイナビ：同名の会社を選べませんでした（${String(e.message || e).slice(0, 120)}）`); return []; })).filter((id) => on.has(id));
+      if (fill.length) ctx.log(`マイナビ：同名の会社を見分けるため、所在地の空の企業ページを ${fill.length}社 開きます`);
+      if (ctx.fillTargets) { ctx.names.fill = fill.length; ctx.names.filled = 0; }
+      for (const id of fill) {
+        const url = urlOf(id); let res;
+        try { res = await ctx.get(url); } catch (e) { if (e instanceof StopNow) throw e; ctx.log(`マイナビ：所在地を読めませんでした（${String(e.message || e).slice(0, 120)}）`); continue; }
+        const html = res.status === 200 ? res.text : "";
+        if (!html && res.status !== 404 && res.status !== 410) continue;   // 読めなかっただけの会社は、次の夜にもう一度
+        const f = html ? factsOf(html) : { pref: "", phone: "", web: "" };
+        if (html) stashHires(url, html, { corp: id, src: "マイナビ（新卒媒体の掲載調べで読んだ会社概要）", mynavi: true });
+        await ctx.fillSave(id, f).catch((e) => ctx.log(`マイナビ：所在地を保存できませんでした（${String(e.message || e).slice(0, 120)}）`));
+        if (f.pref || f.phone) ctx.names.filled++;
+      }
       for (const id of unknown.slice(0, NEW_PER_RUN)) {
         const url = urlOf(id); const res = await ctx.get(url);
         //   ページが無い（404・410・「ページが見つかりません」）会社は、サイトマップに残っていても載っていない。社名の分からない会社の数から外す
@@ -83,8 +112,7 @@ ADAPTERS["job-mynavi"] = (() => {
         const name = stripTags((html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/) || [])[1] || "").replace(/\s*NEW\s*$/i, "").replace(/[【\[].*?[】\]]/g, "").trim();
         if (/ページが見つかりません/.test(name)) { ctx.unknown--; ctx.names.gone++; continue; }
         if (!name || /メンテナンス/.test(name)) continue;
-        const t = stripTags(html); const k = t.indexOf("本社");
-        yield { name, url, key: id, pref: k >= 0 ? prefOf(t.slice(k, k + 120)) : "", phone: phoneOf(t), grad: gradOf(id) };
+        yield { name, url, key: id, ...factsOf(html), grad: gradOf(id) };
         ctx.unknown--; ctx.names.named++;   // 次の会社を求められた＝受け取った側が書き終えた（途中で止めたときは、ここまで来ないので減らさない）
       }
     },

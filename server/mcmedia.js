@@ -40,6 +40,8 @@ async function ensure() {
     await q(`ALTER TABLE mc_media_runs ADD COLUMN IF NOT EXISTS unknown INT`);
     //   names＝その回の初めの社名の分からない会社の数・開いて社名が分かった数・ページが消えていた数（{ start, named, gone }。マイナビだけ。2026-12-14）
     await q(`ALTER TABLE mc_media_runs ADD COLUMN IF NOT EXISTS names JSONB`);
+    //   opened_at＝同名の会社を見分けるために会社概要を開いた時刻（2026-12-25）。所在地が書いていないページを毎晩開き直さないため
+    await q(`ALTER TABLE mc_media_corpus ADD COLUMN IF NOT EXISTS opened_at TIMESTAMPTZ`);
   })().catch((e) => { _ready = null; throw e; });
   return _ready;
 }
@@ -56,7 +58,9 @@ export function mediaKey(name) {
 }
 // 社名だけでしか比べられないとき、法人格を外して4文字以下の社名（「ソルト」「リブレ」など）は同名の別会社が多いので「有」にしない（2026-11-30 全リード統合の見本で確かめた）
 const SHORT_NAME = 4;
-const NAME_MIN = 3;   // 2文字以下の社名（「ABC」より短い）は同名の別会社が多すぎるので突き合わせない
+const NAME_MIN = 3;   // 2文字以下の社名（「ABC」より短い）は同名の別会社が多すぎるので、電話か Web が一致したときだけ「有」にする（2026-12-25 オーナー。前は一致していても見ていなかった）
+// 媒体の所在地は「東京都、愛知県」のように本社を2つ以上書くことがある。1つずつに分けて比べる（丸ごと比べると、どの県とも合わず別の会社に見えていた。2026-12-25）
+const prefsOf = (v) => String(v || "").split(/[、,，・／/\s]+/).filter(Boolean);
 
 // 1件のリードの判定。hits＝同じ社名の形で、いま掲載中の会社（媒体ごとの行）
 //   電話かWebが一致 → 確か。都道府県が分かっていて一致 → 有。都道府県が違う会社しか無い → 別の会社とみなして空欄。
@@ -69,17 +73,27 @@ export function judgeLead(lead, hits, names = {}) {
   hits = main;
   const tel = new Set(lead.phones || []); const web = new Set(lead.webs || []);
   const strong = hits.filter((h) => (h.phone && tel.has(phoneKey(h.phone))) || (h.web && web.has(webKey(h.web))));
-  const prefs = new Set(hits.map((h) => h.pref).filter(Boolean));
+  const withPref = hits.filter((h) => prefsOf(h.pref).length);
+  const prefs = new Set(withPref.flatMap((h) => prefsOf(h.pref)));
+  //   どの媒体の行にも共通の県が1つでもあれば（本社が2つの会社を含む）、所在地は食い違っていない
+  const onePlace = withPref.length === 0 || prefsOf(withPref[0].pref).some((p) => withPref.every((h) => prefsOf(h.pref).includes(p)));
+  const short = String(hits[0].mkey || "").length > 0 && String(hits[0].mkey).length < NAME_MIN;
   let use = null, basis = "", note = "";
-  if (strong.length) { use = hits.filter((h) => strong.includes(h) || !h.pref || h.pref === (strong[0].pref || h.pref)); basis = "社名と電話・Web が一致"; }
+  if (strong.length) {
+    const sp = prefsOf(strong[0].pref);
+    //   2文字以下の社名は、電話・Web が一致した行だけを使う（県や社名だけでは、同じ県の別の会社を結ぶおそれがある）
+    use = hits.filter((h) => strong.includes(h) || (!short && (!prefsOf(h.pref).length || !sp.length || prefsOf(h.pref).some((p) => sp.includes(p))))); basis = "社名と電話・Web が一致";
+  }
+  else if (short) note = "社名が短く（2文字以下）、電話・Web が一致しないので、同じ名前の別の会社かもしれない";
   else if (lead.pref && prefs.size) {
-    const same = hits.filter((h) => h.pref === lead.pref);
+    const same = hits.filter((h) => prefsOf(h.pref).includes(lead.pref));
     if (same.length) { use = [...same, ...hits.filter((h) => !h.pref)]; basis = "社名と都道府県が一致"; }
     else note = `同じ名前の会社が載っているが所在地が違う（${[...prefs].slice(0, 3).join("・")}）`;
-  } else if (prefs.size <= 1 && String(hits[0].mkey || "").length <= SHORT_NAME) note = "社名が短く、同じ名前の別の会社かもしれない（電話・Web・都道府県で確かめられない）";
-  else if (prefs.size <= 1) { use = hits; basis = "社名が一致"; }
+  } else if (onePlace && String(hits[0].mkey || "").length <= SHORT_NAME) note = "社名が短く、同じ名前の別の会社かもしれない（電話・Web・都道府県で確かめられない）";
+  else if (onePlace) { use = hits; basis = "社名が一致"; }
   else note = `同じ名前の会社が複数の都道府県で載っている（${[...prefs].slice(0, 3).join("・")}）`;
-  if (!use) return { st: null, note };
+  //   amb＝どの媒体に載っている同名の会社か（2026-12-25）。マイナビが入っていなければ、マイナビには載っていないと言い切れる（mccuts.js の NG_CHECKED）
+  if (!use) return { st: null, note, amb: [...new Set(hits.map((h) => h.media).filter(Boolean))].sort() };
   const by = new Map();
   for (const h of use) { const m = by.get(h.media) || { id: h.media, name: names[h.media] || h.media, grad: new Set(), url: h.url || "" }; for (const g of String(h.grad || "").split(/[・,、\s]+/)) if (g) m.grad.add(g); by.set(h.media, m); }
   const media = [...by.values()].map((m) => ({ id: m.id, name: m.name, grad: [...m.grad].join("・"), url: m.url }));
@@ -109,15 +123,15 @@ async function currentHits(mkeys, pool = P()) {
 //   rows＝[{ company, phone, data, pref }]（data＝行の中身。Web の列を探す）。pool＝呼ぶ側の DB のつなぎ。戻り値は同じ順の判定（無ければ null）
 export async function mediaMatchRows(rows, pool = P()) {
   const keys = rows.map((r) => mediaKey(r.company));
-  const hitMap = await currentHits([...new Set(keys.filter((k) => k.length >= NAME_MIN))], pool);
+  const hitMap = await currentHits([...new Set(keys.filter(Boolean))], pool);
   const names = nameMap();
-  return rows.map((r, i) => (keys[i].length >= NAME_MIN ? judgeLead(leadFacts(r), hitMap.get(keys[i]), names) : null));
+  return rows.map((r, i) => (keys[i] ? judgeLead(leadFacts(r), hitMap.get(keys[i]), names) : null));
 }
 
 // 1件のリードを今の掲載で判定する（リードを開いたときに使う。表の値が古くても最新を見せる）
 export async function newgradOf(lead) {
   await ensure();
-  const k = mediaKey(lead.company); if (k.length < NAME_MIN) return null;
+  const k = mediaKey(lead.company); if (!k) return null;
   const hits = (await currentHits([k])).get(k) || [];
   const v = judgeLead(leadFacts(lead), hits, nameMap());
   return v ? { ...v, at: new Date().toISOString() } : { st: null, at: new Date().toISOString() };
@@ -134,18 +148,21 @@ export function refreshLeads({ allDay = false } = {}) {
     const names = nameMap(); const t0 = Date.now(); let lastId = _refreshFrom, seen = 0, changed = 0, yes = 0, stopped = false;
     for (;;) {
       if (!allDay && !inNight()) { stopped = true; break; }
-      const rows = (await P().query(`SELECT id, company, phone, info, data, seg->>'pref' AS pref, newgrad FROM mc_call_leads WHERE id > $1 ORDER BY id LIMIT 5000`, [lastId])).rows;
+      const rows = (await P().query(`SELECT id, company, phone, info, data, seg->>'pref' AS pref, seg->>'ckey' AS ckey, newgrad FROM mc_call_leads WHERE id > $1 ORDER BY id LIMIT 5000`, [lastId])).rows;
       if (!rows.length) break; lastId = rows[rows.length - 1].id; seen += rows.length;
       const keyOf = new Map(rows.map((r) => [r.id, mediaKey(r.company)]));
-      const hitMap = await currentHits([...new Set([...keyOf.values()].filter((k) => k.length >= NAME_MIN))]);
+      const hitMap = await currentHits([...new Set([...keyOf.values()].filter(Boolean))]);
       const ids = [], vals = [];
       for (const r of rows) {
-        const k = keyOf.get(r.id); const v = k.length >= NAME_MIN ? judgeLead(leadFacts(r), hitMap.get(k), names) : null;
-        const next = v && v.st ? v : (v && v.note ? { st: null, note: v.note } : { st: null });
+        const k = keyOf.get(r.id); const v = k ? judgeLead(leadFacts(r), hitMap.get(k), names) : null;
+        const next = v && v.st ? v : (v && v.note ? { st: null, note: v.note, ...(v.amb ? { amb: v.amb } : {}) } : { st: null });
+        //   sc＝短い社名も突き合わせた印（2026-12-25）。これが無い古い判定の短い社名は「まだ突き合わせていない」のまま（切り口の「無し」に数えない）
+        if (k && (k.length < NAME_MIN || String(r.ckey || "").length < NAME_MIN)) next.sc = true;
         if (next.st) yes++;
         // JSONB はキーの順を並べ替えて返すので、比べるときは決まった形の文字にしてから比べる
         const sig = (m) => (m || []).map((x) => `${x.id}|${x.name}|${x.grad}|${x.url}`).join("\n");
-        const prev = r.newgrad; const same = !!prev && (prev.st || null) === next.st && (prev.note || "") === (next.note || "") && sig(prev.media) === sig(next.media) && (prev.basis || "") === (next.basis || "");
+        const prev = r.newgrad; const same = !!prev && (prev.st || null) === next.st && (prev.note || "") === (next.note || "") && sig(prev.media) === sig(next.media) && (prev.basis || "") === (next.basis || "")
+          && (prev.amb || []).join() === (next.amb || []).join() && !!prev.sc === !!next.sc;
         if (same) continue;
         ids.push(r.id); vals.push(JSON.stringify({ ...next, at: new Date().toISOString() }));
       }
@@ -157,6 +174,29 @@ export function refreshLeads({ allDay = false } = {}) {
     return { seen, yes, changed };
   })().finally(() => { _refreshing = null; });
   return _refreshing;
+}
+
+// ---- 同名の会社を見分けるための所在地・電話（2026-12-25 オーナーの決定） ----
+//   マイナビの社名の一覧（種）は、約半分の会社で所在地が空。社名が短い会社は、それが空だと同じ会社か確かめられず「自動では分からない」のまま残る。
+//   かけるリストの会社と同名の、手がかりが空の企業ページだけを、夜の社名読みの前に開いて埋める（robots の2分に1回の枠の中。お金はかからない）。
+//   開いた HTML は採用人数の控え（stashHires）にも回るので、その会社の採用人数の読み取りも兼ねる。
+const FILL_AGAIN_DAYS = 60;   // 開いても所在地が分からなかった会社を、次に開いてよいまでの日数
+export async function mynaviFillTargets(limit = 90) {
+  await ensure();
+  if (_refreshing) await _refreshing.catch(() => {});   // 判定を書いている途中なら、終わってから選ぶ（新しい判定の amb を見るため）
+  const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow } = await import("./mccuts.js");
+  await cutsEnsureFlow(); const ids = await cutsScope();
+  const leads = (await P().query(`SELECT c.company, (${WHO}) IS NOT NULL AS owned FROM mc_call_leads c
+    WHERE ${[...BASE, callableSql()].join(" AND ")} AND c.newgrad->'amb' @> '["job-mynavi"]'::jsonb`, [ids])).rows;
+  const pri = new Map(); for (const r of leads) { const k = mediaKey(r.company); if (k) pri.set(k, Math.min(pri.get(k) ?? 9, r.owned ? 0 : 1)); }
+  if (!pri.size) return [];
+  const rows = (await P().query(`SELECT item, mkey FROM mc_media_corpus WHERE media = 'job-mynavi' AND mkey = ANY($1::text[]) AND COALESCE(pref,'') = ''
+    AND seen_at > now() - make_interval(days => $2) AND (opened_at IS NULL OR opened_at < now() - make_interval(days => $3))`, [[...pri.keys()], WINDOW_DAYS, FILL_AGAIN_DAYS])).rows;
+  return rows.sort((a, b) => pri.get(a.mkey) - pri.get(b.mkey) || Number(a.item) - Number(b.item)).slice(0, limit).map((r) => r.item);
+}
+export async function mynaviFillSave(item, { pref = "", phone = "", web = "" } = {}) {
+  await P().query(`UPDATE mc_media_corpus SET pref = COALESCE(NULLIF($2,''), pref), phone = COALESCE(NULLIF($3,''), phone), web = COALESCE(NULLIF($4,''), web), opened_at = now()
+    WHERE media = 'job-mynavi' AND item = $1`, [String(item), String(pref).slice(0, 40), String(phone).slice(0, 40), String(web).slice(0, 300)]);
 }
 
 // ---- 媒体の読み直し ----
@@ -204,7 +244,8 @@ export async function runMedia(id, { by = "auto", fetchImpl, allDay = false } = 
     const knownMap = new Map((await P().query(`SELECT item, company, pref, phone, web, url, grad FROM mc_media_corpus WHERE media=$1`, [id])).rows.map((x) => [x.item, { name: x.company, pref: x.pref, phone: x.phone, web: x.web, url: x.url, grad: x.grad }]));
     //   onCtx：読んでいる途中の残り（ctx.unknown）を mynaviNamesFirst が見られるように、いまの回の印 R に持たせる
     const r = await collect(ad, { fetchImpl, shouldStop: allDay ? null : () => !inNight(), resume: prev ? prev.resume : "", known: async (key) => knownMap.get(String(key)) || null, log: (m) => console.log(`[mcmedia] ${id}: ${m}`),
-      onCtx: (ctx) => { Object.defineProperty(R, "ctx", { value: ctx, enumerable: false }); },
+      onCtx: (ctx) => { Object.defineProperty(R, "ctx", { value: ctx, enumerable: false });
+        if (id === "job-mynavi") { ctx.fillTargets = mynaviFillTargets; ctx.fillSave = mynaviFillSave; } },
       onItem: async (it) => {
         buf.push({ ...it, mkey: mediaKey(it.name) }); R.n++;
         //   500社たまるのを待つだけだと、マイナビのように2分に1社ずつ開く会社は一晩たまり切らず、途中で再起動（デプロイ）されると

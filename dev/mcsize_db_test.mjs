@@ -163,12 +163,39 @@ await t("B7 マイナビの番号を残し、企業ページを読んだ結果�
   await M.saveSize(k, "株式会社ベータ", { emp: null, hires: null, tried: ["Web検索（従業員数）"], mynaviId: "123", pri: 0 });
   let s = (await q(`SELECT mynavi_id, pri, mynavi_at FROM mc_size WHERE ckey=$1`, [k])).rows[0];
   assert.equal(s.mynavi_id, "123"); assert.equal(s.pri, 0); assert.equal(s.mynavi_at, null);
+  //   読む順番（2026-12-25 オーナー）：今日の分 → 担当あり → いまのかけるリスト → ほか。保存した順位（pri）や古さより先に見る
+  await q(`INSERT INTO mc_size (ckey, company, mynavi_id, pri, at) VALUES ('zr-else','ほか','901',0, now() - interval '9 days'), ('zr-call','かける','902',3, now() - interval '3 days'), ('zr-own','担当','903',3, now()), ('zr-today','今日','904',3, now())`);
+  M._testMynavi.setRanks({ "zr-call": 2, "zr-own": 1, "zr-today": 0 });
+  //   （読んだ印を付けないあいだは列を作り直して同じ会社を返すので、待っている会社の数だけ取る）
+  const wait = Number((await q(`SELECT count(*) AS n FROM mc_size WHERE mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)`)).rows[0].n);
+  const order = []; for (let i = 0; i < wait; i++) order.push((await M._testMynavi.next(false)).ckey);
+  assert.deepEqual(order.filter((x) => /^zr-/.test(x)), ["zr-today", "zr-own", "zr-call", "zr-else"]);
+  //   ほかの処理が先に読み終えた会社は飛ばす
+  M._testMynavi.setRanks({ "zr-today": 0, "zr-own": 1 }); assert.equal((await M._testMynavi.next(false)).ckey, "zr-today");
+  await q(`UPDATE mc_size SET mynavi_at = now() WHERE ckey = 'zr-own'`); assert.notEqual((await M._testMynavi.next(false)).ckey, "zr-own");
+  await q(`DELETE FROM mc_size WHERE ckey LIKE 'zr-%'`);
+  //   本物の順位も作れる（かけるリストのリードが入る）
+  M._testMynavi.setRanks(null); const ranks = await M.mynaviRanks(); assert.ok(ranks.size > 0 && [...ranks.values()].every((v) => [0, 1, 2].includes(v)), JSON.stringify([...ranks]));
+  M._testMynavi.setRanks({});
   await M.saveMynavi(k, { url: "https://job.mynavi.jp/27/pc/search/corp123/outline.html", year: "27", emp: 260, planned: null, hired: { n: 9, year: "2026" } });
   s = (await q(`SELECT emp, hires, hires_kind, hires_year, mynavi_at FROM mc_size WHERE ckey=$1`, [k])).rows[0];
   assert.equal(s.emp, 260); assert.equal(s.hires, 12, "人が入れた 12 名は上書きしない"); assert.ok(s.mynavi_at);
 });
 
 // 2026-12-14 検索に止められる動きの直し・夜ごとの伸びの数え
+await t("B7b 同名の会社を見分けるために開くマイナビのページ：かけるリストの会社と同名で所在地が空の行だけ・一度開いたら60日は選ばない（2026-12-25）", async () => {
+  const D = await import(pathToFileURL(path.join(ROOT, "server", "mcmedia.js")).href);
+  await D.newgradOf({ company: "表を作らせる会社" });
+  const old = (await q(`SELECT newgrad FROM mc_call_leads WHERE id=$1`, [c1])).rows[0].newgrad;
+  await q(`UPDATE mc_call_leads SET newgrad=$2::jsonb WHERE id=$1`, [c1, JSON.stringify({ st: null, note: "試験", amb: ["job-mynavi"] })]);
+  const k = D.mediaKey("株式会社ガンマ"), z = D.mediaKey("株式会社アルファ");
+  await q(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone) VALUES ('job-mynavi','z1',$1,'ガンマ','',''), ('job-mynavi','z2',$1,'ガンマ','','0312345678'), ('job-mynavi','z3',$1,'ガンマ','東京都',''), ('job-mynavi','z4',$2,'アルファ','','')`, [k, z]);
+  assert.deepEqual((await D.mynaviFillTargets(90)).sort(), ["z1", "z2"], "所在地がある行・同名の印の無い会社は開かない");
+  await D.mynaviFillSave("z1", {}); await D.mynaviFillSave("z2", { pref: "大阪府" });
+  assert.deepEqual(await D.mynaviFillTargets(90), []);
+  assert.deepEqual((await q(`SELECT pref, phone FROM mc_media_corpus WHERE item='z2'`)).rows[0], { pref: "大阪府", phone: "0312345678" });
+  await q(`DELETE FROM mc_media_corpus WHERE item LIKE 'z%'`); await q(`UPDATE mc_call_leads SET newgrad=$2::jsonb WHERE id=$1`, [c1, old ? JSON.stringify(old) : null]);
+});
 await t("B8 検索に止められた回は、前に当たった道を消さずに足し、休みが明けたら調べ直す（retryAt）", async () => {
   const k = picked.find((x) => x.company === "株式会社ベータ").k;
   const before = (await q(`SELECT tried FROM mc_size WHERE ckey=$1`, [k])).rows[0].tried.tried;

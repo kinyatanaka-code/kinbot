@@ -61,5 +61,5 @@ function clean(raw) {
   const name = String(raw.name || "").replace(/\s+/g, " ").trim();
   if (name.length < 2 || name.length > 80 || /https?:|<|>/.test(name)) return null;
   const s = (v, n = 200) => String(v == null ? "" : v).trim().slice(0, n);
-  return { name, url: s(raw.url, 500), key: s(raw.key || raw.url || name, 300), pref: s(raw.pref, 10), phone: s(raw.phone, 40), web: s(raw.web, 300), grad: s(raw.grad, 40) };
+  return { name, url: s(raw.url, 500), key: s(raw.key || raw.url || name, 300), pref: s(raw.pref, 40), phone: s(raw.phone, 40), web: s(raw.web, 300), grad: s(raw.grad, 40) };
 }

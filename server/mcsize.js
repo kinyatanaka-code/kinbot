@@ -734,6 +734,53 @@ export async function sizePump() {
 // マイナビの企業ページの列：robots.txt の Crawl-delay 120秒を守り、1社ずつ順に読む（1晩で多くて300社）。担当がいる会社から
 import { busyFlag } from "./mclock.js";   // 二重に走らせない印の部品（server/mclock.js）。前の手書きの印と同じ動き
 const _mLock = busyFlag(); let _mLast = null, _mHeld = false;   // _mHeld：マイナビの社名読みを先にするため控えている
+// 読む順番（2026-12-25 オーナー）：今日の分 → 担当あり → いまのかけるリスト → ほか。
+//   前は調べた時点で保存した順位（mc_size.pri）で選んでいたので、かけるリストから外れた会社に2分に1回の枠を使っていた。
+//   かけるリストの判定は重いので、順位は1時間に1回だけ作って控える（作れなければ前の控えのまま、10分後にもう一度）。インテントのマイナビ読み（mcintent.js）も同じ順位を使う
+export const RANK_ELSE = 3;
+const RANK_MS = 3600e3;
+let _rank = { at: 0, m: new Map() }, _rankRun = null;
+export async function mynaviRanks() {
+  if (Date.now() - _rank.at < RANK_MS) return _rank.m;
+  if (!_rankRun) _rankRun = buildRanks().then((m) => { _rank = { at: Date.now(), m }; },
+    (e) => { console.warn("[mcsize] マイナビを読む順番を作れませんでした（10分後にもう一度）", e.message); _rank = { at: Date.now() - RANK_MS + 10 * 60e3, m: _rank.m }; }).finally(() => { _rankRun = null; });
+  await _rankRun; return _rank.m;
+}
+async function buildRanks() {
+  const { cutsScope, BASE, callableSql, WHO, cutsEnsureFlow } = await import("./mccuts.js");
+  const { priorityCkeys } = await import("./mcintent.js");
+  await cutsEnsureFlow();
+  const ids = await cutsScope(), prio = await priorityCkeys();   // つなぎを持つ前に読む
+  const m = new Map(), cl = await P().connect();
+  try {
+    await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '120s'");
+    const r = await cl.query(`SELECT c.seg->>'ckey' AS k, min(CASE WHEN (${WHO}) IS NOT NULL THEN 1 ELSE 2 END) AS r FROM mc_call_leads c
+      WHERE ${[...BASE, callableSql()].join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2 GROUP BY 1`, [ids]);
+    await cl.query("COMMIT");
+    for (const x of r.rows) m.set(x.k, Number(x.r));
+  } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
+  for (const [k, v] of prio) m.set(k, Math.min(m.get(k) ?? RANK_ELSE, v >= 2 ? 0 : 1));   // 2＝今日の分・1＝手持ち
+  return m;
+}
+let _mOrder = { at: 0, day: null, q: [] };
+const PENDING = "mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)";
+//   次に読む1社。並べた列の先頭から、まだ読んでいない会社を返す（ほかの処理が読み終えた会社は飛ばす）。列は1時間で作り直す
+async function nextMynavi(day) {
+  for (let built = false; ;) {
+    if (!_mOrder.q.length || _mOrder.day !== day || Date.now() - _mOrder.at > RANK_MS) {
+      if (built) return null;
+      built = true;
+      const ranks = day ? new Map() : await mynaviRanks();   // 昼（MCCALL_SIZE_DAY=1）は担当がいる会社（pri=0）だけなので、重い判定を流さない
+      const rows = (await P().query(`SELECT ckey FROM mc_size WHERE ${PENDING} ${day ? "AND pri = 0" : ""} ORDER BY pri NULLS LAST, at`)).rows;
+      const rk = (k) => ranks.get(k) ?? RANK_ELSE;
+      _mOrder = { at: Date.now(), day, q: rows.map((x) => x.ckey).sort((a, b) => rk(a) - rk(b)) };   // 同じ順位の中は前と同じ（保存した順位・古い順）
+      if (!_mOrder.q.length) return null;
+    }
+    const k = _mOrder.q.shift();
+    const r = (await P().query(`SELECT ckey, company, mynavi_id FROM mc_size WHERE ckey = $1 AND ${PENDING}`, [k])).rows[0];
+    if (r) return r;
+  }
+}
 //   昼（MCCALL_SIZE_DAY=1）は担当がいる会社（pri=0）だけを読む
 async function mynaviLane() {
   if (_mLock.busy || killed()) return;
@@ -748,8 +795,7 @@ async function mynaviLane() {
       const nf = await import("./mcmedia.js").then((m) => m.mynaviNamesFirst()).catch(() => null);
       if (nf && nf.on) { _mHeld = true; return; }
       _mHeld = false;
-      const r = (await P().query(`SELECT ckey, company, mynavi_id FROM mc_size WHERE mynavi_id IS NOT NULL AND mynavi_at IS NULL AND (hires IS NULL OR emp IS NULL)
-        ${day ? "AND pri = 0" : ""} ORDER BY pri NULLS LAST, at LIMIT 1`)).rows[0];
+      const r = await nextMynavi(day);
       if (!r) return;
       //   ほかの処理がもう読んだ会社なら、マイナビに当てずに次へ（2026-12-16）
       if (await reuseLane(r.ckey).catch(() => false)) { (day ? _day : _night).reused = ((day ? _day : _night).reused || 0) + 1; continue; }
@@ -964,4 +1010,5 @@ export function registerMcSize(app, { adminOnly }) {
   }));
 }
 // 試験だけで使う（マイナビの列が、社名読みを先にするため控えるかを確かめる。dev/mcmedia_check.mjs）
-export const _testMynavi = { lane: () => mynaviLane(), held: () => _mHeld };
+export const _testMynavi = { lane: () => mynaviLane(), held: () => _mHeld, next: (day) => nextMynavi(day),
+  setRanks: (o) => { _rank = { at: o ? Date.now() : 0, m: new Map(Object.entries(o || {})) }; _mOrder = { at: 0, day: null, q: [] }; } };

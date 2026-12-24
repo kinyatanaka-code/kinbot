@@ -465,7 +465,16 @@ await t("C7 根拠に無い URL でも、そのサイトのページに社名が
   assert.equal((await q(`SELECT emp FROM mc_size WHERE ckey=$1`, [p[0].ckey])).rows[0].emp, 55);
   assert.deepEqual((await AI.pickAi(50)).map((x) => x.company), [], "確かめた会社は選び直さない");
   const st = await AI.sizeAiStats();
-  assert.deepEqual(st.search.ungrounded, { on: true, tried: 1, ok: 1, filled: 1, left: 0 }, JSON.stringify(st.search));
+  assert.deepEqual(st.search.ungrounded, { on: true, tried: 1, ok: 1, filled: 1, left: 0, outside: 0 }, JSON.stringify(st.search));
+  //   残り（2026-12-25 オーナー）：かけるリストの外・AI に聞き済みの会社は、確かめていなくても「残り」に数えない（outside に出す）
+  const UG = (called) => JSON.stringify({ called, search: { at: "2026-12-15T10:00:00+09:00", yen: 2.2, site: "", why: "答えの URL が根拠に無い", answer: "https://x.example.jp/" } });
+  await q(`INSERT INTO mc_size (ckey, company, ai, at) VALUES ('zu-out', '株式会社リストの外', $1::jsonb, now()), ('zu-called', '株式会社聞き済み', $2::jsonb, now())`, [UG(false), UG(true)]);
+  const lk = await lead(L1, "zu1", "株式会社のこり確かめ"); await call(A, "POST", "/api/mccall/cuts", { filters: {} });
+  const zk = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [lk])).rows[0].k;
+  await q(`INSERT INTO mc_size (ckey, company, ai, at) VALUES ($1, '株式会社のこり確かめ', $2::jsonb, now()) ON CONFLICT (ckey) DO UPDATE SET ai = EXCLUDED.ai`, [zk, UG(false)]);
+  const su = (await AI.sizeAiStats()).search; assert.equal(su.ungrounded.left, 1, JSON.stringify(su.ungrounded)); assert.equal(su.ungrounded.outside, 2);
+  assert.ok(su.days.some((d) => d.day === "2026-12-15" && d.n === 3 && d.yen === 6.6), JSON.stringify(su.days));
+  await q(`DELETE FROM mc_size WHERE ckey IN ('zu-out', 'zu-called', $1)`, [zk]); await q(`DELETE FROM mc_call_leads WHERE id = $1`, [lk]);
   assert.equal(st.search.notFound["答えの URL が検索の根拠に無い（AI が作った URL かもしれない）"], undefined, "使えた会社は「見つからない」に数えない");
 });
 await t("C8 根拠に無い URL のページに社名が無ければ使わず、2度は確かめない（ほかのサイトのページの社名では確かめたことにしない）", async () => {

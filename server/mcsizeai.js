@@ -68,6 +68,8 @@ export const UNGROUNDED_BY ="Gemini の Google 検索（答えの URL。根拠�
 //   読み方の版。上げると、前の版で AI に聞かなかった会社（サイトが分からない など）を30日を待たずに見直す（AI に聞いた会社は聞き直さない）
 //   2：公式サイトを Bales の行の URL・会社のメールのドメインからも探す（2026-12-14）
 export const AI_V = 2;
+// 検索の答えの URL が根拠に無いだけで捨てた会社のうち、まだページで確かめていないもの（s＝mc_size）。選ぶ側と数える側で同じ式を使う
+const UNG_WAIT = "(COALESCE(s.ai->'search'->>'site', '') = '' AND s.ai->'search'->'cand' IS NULL AND s.ai->'search'->>'why' LIKE '%根拠に無い%')";
 
 // ───── 文字の扱い（DB を使わない。dev/mcsizeai_test.mjs で試す） ─────
 const nk = (s) => String(s ?? "").normalize("NFKC");
@@ -481,7 +483,7 @@ export async function pickAi(n = 300) {
   const retry = `COALESCE($8::boolean AND s.ai->'search' IS NULL AND (${NS("= $6::text")} OR (${NS("LIKE $7::text")} AND (s.ai->>'at')::timestamptz < $5::timestamptz)), false)`;
   //   $9＝根拠に無い URL を使うか。検索の答えの URL が根拠に無いだけで捨てた会社（まだ確かめていない＝cand が無い）を選び直す。
   //   検索はし直さず、残してある答えの URL のページを社名で確かめる（aiSizeOne）。検索を止めていても選ぶ（お金がかからないため）
-  const recheck = `COALESCE($9::boolean AND COALESCE(s.ai->'search'->>'site', '') = '' AND s.ai->'search'->'cand' IS NULL AND s.ai->'search'->>'why' LIKE '%根拠に無い%', false)`;
+  const recheck = `COALESCE($9::boolean AND ${UNG_WAIT}, false)`;
   const soon = await callSoon();   // つなぎを持つ前に読む（持ったまま別のつなぎで読むと、つなぎを使い切ったときに止まる）
   const cl = await P().connect();
   try {
@@ -525,6 +527,25 @@ export async function pickAi(n = 300) {
 }
 
 // ───── 数え（充足率の道具・夜の様子に出す） ─────
+//   確かめ直しの残りのうち、いま選べる会社（2026-12-25 オーナー）。前は mc_size の全体を数えていたので、かけるリストの外の会社・もう値が入った会社・
+//   AI に聞き済みの会社まで「残り」に出て、何晩たっても減らなかった。pickAi と同じ条件（かけるリスト・未確認の項目がある・まだ聞いていない）で数える
+async function recheckNow() {
+  const ks = (await P().query(`SELECT s.ckey FROM mc_size s WHERE s.ai IS NOT NULL AND COALESCE(s.ai->>'called','') <> 'true' AND ${UNG_WAIT}`)).rows.map((r) => r.ckey);
+  if (!ks.length) return 0;
+  const { cutsScope, BASE, callableSql, cutsEnsureFlow, fillCuts } = await import("./mccuts.js");
+  await cutsEnsureFlow();
+  const ids = await cutsScope(); const C = new Map(fillCuts().map((c) => [c.k, c.st]));
+  if (!C.has("emp") || !C.has("hires")) return null;
+  const cl = await P().connect();
+  try {
+    await cl.query("BEGIN"); await cl.query("SET LOCAL max_parallel_workers_per_gather = 0"); await cl.query("SET LOCAL statement_timeout = '60s'");
+    const r = await cl.query(`SELECT count(DISTINCT c.seg->>'ckey')::int AS n FROM mc_call_leads c
+      WHERE ${[...BASE, callableSql()].join(" AND ")} AND length(COALESCE(c.seg->>'ckey','')) >= 2 AND c.seg->>'ckey' = ANY($2::text[])
+        AND (((${C.get("emp")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s2 WHERE s2.ckey = c.seg->>'ckey' AND s2.emp IS NOT NULL))
+          OR ((${C.get("hires")}) IN ('a','u') AND NOT EXISTS (SELECT 1 FROM mc_size s3 WHERE s3.ckey = c.seg->>'ckey' AND s3.hires IS NOT NULL)))`, [ids, ks]);
+    await cl.query("COMMIT"); return r.rows[0].n;
+  } catch (e) { await cl.query("ROLLBACK").catch(() => {}); throw e; } finally { cl.release(); }
+}
 export async function sizeAiStats() {
   await ensureAi();
   const c = aiSizeCfg();
@@ -546,9 +567,9 @@ export async function sizeAiStats() {
       count(*) FILTER (WHERE ai->'search' IS NOT NULL OR ai->'why'->>'emp' LIKE '公式サイトが分からない（%' OR ai->'why'->>'hires' LIKE '公式サイトが分からない（%')::int AS nosite_all,
       count(*) FILTER (WHERE ai->'search' ? 'candOk')::int AS ung_tried, count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true')::int AS ung_ok,
       count(*) FILTER (WHERE ai->'search'->>'ungrounded' = 'true' AND (ai->'emp' IS NOT NULL OR ai->'hires' IS NOT NULL))::int AS ung_filled,
-      count(*) FILTER (WHERE COALESCE(ai->'search'->>'site','') = '' AND ai->'search'->'cand' IS NULL AND ai->'search'->>'why' LIKE '%根拠に無い%')::int AS ung_left,
+      count(*) FILTER (WHERE ${UNG_WAIT})::int AS ung_left,
       count(*) FILTER (WHERE ai->'search'->>'chunks' = '0')::int AS no_chunks
-    FROM mc_size WHERE ai IS NOT NULL`, [nightSince()])).rows[0];
+    FROM mc_size s WHERE ai IS NOT NULL`, [nightSince()])).rows[0];
   const nf = (await P().query(`SELECT ai->'search'->>'why' AS w, count(*)::int AS n FROM mc_size WHERE ai->'search' IS NOT NULL AND COALESCE(ai->'search'->>'site','') = '' GROUP BY 1 ORDER BY 2 DESC`)).rows;
   //   「答えの URL が根拠に無い」の中身（2026-12-15）：根拠のドメイン（hosts）が1つも無かった数・検索の問い（q）が1つも無かった数と、新しい順の見本5件。
   //   hosts が空なら、検索の根拠が返っていない（どんな答えも「根拠に無い」になる）。q も空なら、AI が検索せずに答えている
@@ -558,6 +579,10 @@ export async function sizeAiStats() {
     FROM mc_size WHERE ai->'search'->>'why' LIKE '%根拠に無い%'`)).rows[0];
   const ugs = (await P().query(`SELECT company, ai->'search'->>'answer' AS answer, ai->'search'->'hosts' AS hosts, ai->'search'->'q' AS q, ai->'search'->>'model' AS model
     FROM mc_size WHERE ai->'search'->>'why' LIKE '%根拠に無い%' ORDER BY ai->'search'->>'at' DESC LIMIT 5`)).rows;
+  //   日ごとの検索の数と額（2026-12-25 オーナー「止めている間に額が増えた理由を確かめて」）。止めたあとの日に数があれば、その日に検索が走っている
+  const days = (await P().query(`SELECT to_char((ai->'search'->>'at')::timestamptz AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') AS day, count(*)::int AS n, COALESCE(sum((ai->'search'->>'yen')::numeric), 0)::float AS yen
+    FROM mc_size WHERE ai->'search' IS NOT NULL GROUP BY 1 ORDER BY 1 DESC NULLS LAST LIMIT 40`)).rows.map((r) => ({ day: r.day || "（時刻なし）", n: r.n, yen: Math.round(r.yen * 10) / 10 }));
+  const ungNow = c.ungrounded ? await recheckNow().catch((e) => { console.warn("[mcsizeai] 確かめ直しの残りを数えられませんでした", e.message); return null; }) : 0;
   const unseen = await unseenCount().catch(() => null);
   const per = x.n ? x.yen / x.n : 2.2;   // 1社あたりの額（まだ探していなければ見込みの約2.2円）
   const leftEst = x.left_known + (unseen != null && s.seen ? Math.round((unseen * x.nosite_all) / s.seen) : 0);
@@ -566,9 +591,10 @@ export async function sizeAiStats() {
   const search = { on: c.on && c.search, held: c.searchHeld ? SEARCH_HELD : "", n: x.n, found: x.found, filled: { any: x.filled, emp: x.filled_emp, hires: x.filled_hires }, yen: Math.round(x.yen * 10) / 10, night: x.night,
     nightCap: c.searchNight, keepJpy: c.searchKeep, perJpy: Math.round(per * 100) / 100, notFound: Object.fromEntries(nf.map((r) => [r.w || "（理由なし）", r.n])),
     left: { known: x.left_known, unseen, est: leftEst, estJpy: Math.round(leftEst * per) },
-    //   根拠に無い URL をページの社名で確かめた分（2026-12-15）。tried＝確かめた会社・ok＝社名があって使った・filled＝そのサイトで入った・left＝まだ確かめていない（払い済みの答え）
+    //   根拠に無い URL をページの社名で確かめた分（2026-12-15）。tried＝確かめた会社・ok＝社名があって使った・filled＝そのサイトで入った・left＝まだ確かめていない会社のうち、いま選べる会社（かけるリストで未確認。数えられなければ null）・
+    //   outside＝まだ確かめていないが、かけるリストの外・もう値がある・AI に聞き済みのどれかで選ばない会社
     //   noChunks＝検索の根拠が1つも返らなかった答えの数（数え始めたのは 2026-12-15 から）
-    ungrounded: { on: c.ungrounded, tried: x.ung_tried, ok: x.ung_ok, filled: x.ung_filled, left: x.ung_left }, noChunks: x.no_chunks,
+    ungrounded: { on: c.ungrounded, tried: x.ung_tried, ok: x.ung_ok, filled: x.ung_filled, left: ungNow, outside: ungNow == null ? null : Math.max(0, x.ung_left - ungNow) }, noChunks: x.no_chunks, days,
     notGrounded: { n: ug.n, noHosts: ug.no_hosts, noQueries: ug.no_q, samples: ugs.map((r) => ({ company: r.company, answer: r.answer || "", hosts: r.hosts || [], q: r.q || [], model: r.model || "" })) },
     shobo: sh ? { month: sh.month, spentJpy: sh.spentJpy, limitJpy: sh.limitJpy, keepJpy: c.shoboKeep } : null,
     note: "n＝Google 検索で探した会社・found＝公式サイトが見つかった・filled＝見つけたサイトで従業員数か採用人数が入った・yen＝検索に使った額（合計の yen に含む）・left.known＝見た会社のうち、公式サイトが分からずまだ探していない会社・left.unseen＝まだ見ていない会社・left.est＝探す必要がありそうな会社の見込み・left.estJpy＝その額の見込み" };

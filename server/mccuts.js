@@ -152,7 +152,12 @@ function cuts() {
   //   一覧に載っていれば「掲載あり」。一覧を読み終えていて（直近21日に最後まで読めた回がある）、突き合わせ済みで載っていない会社は「掲載なし」。
   //   同名の別会社かもしれない（電話・Web・都道府県で確かめられない）会社と、社名が短すぎて突き合わせない会社は、決めずに未確認のまま
   const NG_MY = (a) => `(${a}.newgrad->'media' @> '[{"id":"job-mynavi"}]'::jsonb)`;
-  const NG_CHECKED = `(c.newgrad IS NOT NULL AND COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' AND length(COALESCE(c.seg->>'ckey','')) >= 3)`;
+  //   2026-12-25 オーナー：同名の会社の印には、どの媒体の会社か（amb）を残す。マイナビが入っていなければ、マイナビの一覧には同名の会社も無い＝「掲載なし」。
+  //   社名が2文字以下の会社は、新しい決まり（電話か Web が一致したときだけ「有」）で突き合わせた印（sc）があれば、ほかの会社と同じに読む
+  const NG_NOTE = `(COALESCE(c.newgrad->>'note', '長期インターン') NOT LIKE '長期インターン%')`;
+  const NG_NOTMY = `COALESCE(jsonb_typeof(c.newgrad->'amb') = 'array' AND NOT c.newgrad->'amb' @> '["job-mynavi"]'::jsonb, false)`;
+  const NG_SHORT = `(length(COALESCE(c.seg->>'ckey','')) < 3 AND NOT (COALESCE(c.seg->>'ckey','') <> '' AND COALESCE(c.newgrad->>'sc','') = 'true'))`;
+  const NG_CHECKED = `(c.newgrad IS NOT NULL AND (NOT ${NG_NOTE} OR ${NG_NOTMY}) AND NOT ${NG_SHORT})`;
   //   マイナビの一覧の読み取りは、名前の分からない会社を1晩で開き切れず、毎朝「中断（aborted）」で終わる作り。
   //   「最後まで読めた回（ok）」を条件にすると掲載なしがほとんど決まらないので、21日以内に3万社以上を読めた回があるか（件数）で見る
   const MY_READ = !_mediaOk ? "false" : `EXISTS (SELECT 1 FROM mc_media_runs r WHERE r.media = 'job-mynavi' AND r.started_at > now() - interval '21 days' AND r.n >= 30000)`;
@@ -181,9 +186,9 @@ function cuts() {
   //   新卒媒体の充足（2026-12-14 福井さん「調べても無いと分かったものは確認済みで無しに」）：読める新卒媒体の掲載企業の一覧すべてと突き合わせて
   //   見つからなかった会社（値は「掲載の確認なし」のまま。採用していない、とは言わない）は「確認済みで無し」に数える。
   //   まだ突き合わせていない会社・社名が短すぎて突き合わせない会社だけを未確認にする
-  const NG_SHORT = `length(COALESCE(c.seg->>'ckey','')) < 3`;
+  const NG_SHORTNOTE = `(length(COALESCE(c.seg->>'ckey','')) < 3 AND ${NG_NOTE})`;   // 短い社名で、同名の会社はあるが電話・Web が一致しない（見つかったとは言えないので未確認のまま）
   //   2026-12-14：いちばん大きい媒体のマイナビの一覧に社名の分からない会社が残っているうちは、見つからない会社も「確認済みで無し」にしない（未確認。社名がそろえば自動で決まる）
-  const NG_FS = `CASE WHEN c.newgrad IS NULL THEN 'u' WHEN c.newgrad->>'st' = '有' OR c.newgrad->>'note' IS NOT NULL THEN 'k' WHEN ${NG_SHORT} THEN 'u' WHEN ${MY_NAMED} THEN 'n' ELSE 'u' END`;
+  const NG_FS = `CASE WHEN c.newgrad IS NULL THEN 'u' WHEN c.newgrad->>'st' = '有' THEN 'k' WHEN ${NG_SHORTNOTE} THEN 'u' WHEN c.newgrad->>'note' IS NOT NULL THEN 'k' WHEN ${NG_SHORT} THEN 'u' WHEN ${MY_NAMED} THEN 'n' ELSE 'u' END`;
   const NGM_FS = `CASE WHEN jsonb_typeof(c.newgrad->'media') = 'array' AND jsonb_array_length(c.newgrad->'media') > 0 THEN 'k'
     WHEN c.newgrad IS NULL OR NOT COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' OR ${NG_SHORT} THEN 'u' WHEN ${MY_NAMED} THEN 'n' ELSE 'u' END`;
   //   社名がそろうのを待っている会社（突き合わせ済み・社名の長さは足りる・同名の別会社の印なし）。自動で調べ中に数える
@@ -193,12 +198,16 @@ function cuts() {
   //   調べの元（会社名の鍵）が短すぎて調べに出せない会社は、待っても埋まらないので人が確かめる側（未確認）に出す
   const SZ = (w) => `EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND ${w})`;
   //   まだ埋まっていない理由（充足率の「残り」の内訳。server/mcfill.js が数える。値の式には使わない）
+  //   Web 調べを止めているあいだは、待っても埋まらない（2026-12-25 オーナー「止まっているときは、止まっていると出す」）
+  const WEBSTOP = `(NOT ${WEBYET} AND length(COALESCE(c.seg->>'ckey','')) >= 2 AND NOT EXISTS (SELECT 1 FROM mc_cut_web w WHERE w.ckey = c.seg->>'ckey'))`;
+  const WEBSTOP_WHY = process.env.MCCALL_CUTWEB === "0" ? "足りない情報の Web 調べが止まっている（環境変数 MCCALL_CUTWEB=0 で止めている）" : "足りない情報の Web 調べが止まっている（切り口の画面で止めている）";
   const SIZE_WHY = (last, web = false) => `CASE WHEN length(COALESCE(c.seg->>'ckey','')) < 2 THEN '会社名が短く、調べに出せない' WHEN NOT ${SZ(`COALESCE(s.v, 0) >= ${SIZE_V}`)} THEN '従業員数・採用人数の調べの順番待ち（夜の窓で1社ずつ）'
     WHEN ${SZ(`COALESCE(s.tried->'tried', '[]'::jsonb) @> '["検索に止められた（あとで調べ直す）"]'::jsonb`)} THEN '検索先に止められたので、休んでから調べ直す'
     WHEN ${SZ("s.mynavi_id IS NOT NULL AND s.mynavi_at IS NULL")} THEN 'マイナビの企業ページを読む順番待ち（robots を守って2分に1社）'
-    WHEN c.research_at IS NULL THEN '企業調査の順番待ち' ${web ? `WHEN ${WEBYET} THEN '足りない情報の Web 調べの順番待ち'` : ""} ELSE ${lit(last)} END`;
-  const NG_WHY = (amb) => `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN ${NG_SHORT} THEN '社名が短く（法人格を除いて2文字以下）、同名の別会社と区別できないので突き合わせない'
-    ${amb ? `WHEN NOT COALESCE(c.newgrad->>'note', '長期インターン') LIKE '長期インターン%' THEN '同名の別会社が載っているが、電話・Web・都道府県で同じ会社と確かめられない'` : ""} WHEN NOT ${MY_NAMED} THEN ${MY_UNK_WHY} ELSE 'そのほか' END`;
+    WHEN c.research_at IS NULL THEN '企業調査の順番待ち' ${web ? `WHEN ${WEBYET} THEN '足りない情報の Web 調べの順番待ち（夜の窓で1社ずつ）' WHEN ${WEBSTOP} THEN ${lit(WEBSTOP_WHY)}` : ""} ELSE ${lit(last)} END`;
+  const NG_WHY = (amb, my = false) => `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN ${NG_SHORT} THEN '社名が短く（法人格を除いて2文字以下）、同名の別会社と区別できないので、電話・Web で突き合わせるのを待っている（夜に全リードへ書き込む）'
+    WHEN ${NG_SHORTNOTE}${my ? ` AND NOT ${NG_NOTMY}` : ""} THEN '社名が短く（法人格を除いて2文字以下）、同名の会社が載っているが、電話・Web が一致せず同じ会社と確かめられない'
+    ${amb ? `WHEN ${NG_NOTE}${my ? ` AND NOT ${NG_NOTMY}` : ""} THEN '同名の別会社が載っているが、電話・Web・都道府県で同じ会社と確かめられない'` : ""} WHEN NOT ${MY_NAMED} THEN ${MY_UNK_WHY} ELSE 'そのほか' END`;
   const SIZE_AP = `(length(COALESCE(c.seg->>'ckey','')) >= 2 AND NOT EXISTS (SELECT 1 FROM mc_size s WHERE s.ckey = c.seg->>'ckey' AND COALESCE(s.v, 0) >= ${SIZE_V}
       AND NOT COALESCE(s.tried->'tried', '[]'::jsonb) @> '["検索に止められた（あとで調べ直す）"]'::jsonb AND NOT (s.mynavi_id IS NOT NULL AND s.mynavi_at IS NULL)))`;
   // 従業員数（2026-12-14 福井さん「従業員数の充足を100%に」）：ICP・リスト分析と同じ読み方（元の行の列 → 企業調査。mcsize.js の EMP_SRC。
@@ -247,7 +256,7 @@ function cuts() {
       //   自動で調べ中＝マイナビの一覧との突き合わせを待っている会社（突き合わせ前・一覧を読み終える前）。同名の別会社かもしれない会社は人が確かめる
       //   一覧に載っていない会社で、社名の分からない会社が残っているだけのもの（社名がそろえば決まる）も自動で調べ中
       ap: `((${MN} IS NULL OR ${MN}->>'status' = 'error') AND (c.newgrad IS NULL OR NOT ${MY_READ} OR (${NG_CHECKED} AND ${MY_WAIT})))`,
-      why: `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN NOT ${MY_READ} THEN 'マイナビの掲載企業の一覧を最後まで読み終える前' ELSE (${NG_WHY(true)}) END` },
+      why: `CASE WHEN c.newgrad IS NULL THEN '新卒媒体の一覧との突き合わせ待ち（夜に全リードへ書き込む）' WHEN NOT ${MY_READ} THEN 'マイナビの掲載企業の一覧を最後まで読み終える前' ELSE (${NG_WHY(true, true)}) END` },
     { k: "pref", no: 16, label: "都道府県", st: "ok", src: "住所 → 足りない情報の Web 調べの住所（公式サイト・gBizINFO・検索結果）→ 無ければ市外局番から推定 → 企業調査の所在地 → 埋める作業で人が選んだ値", ...d("pref"),
       sql: withFill("pref", SEG_DIMS.pref.sql, ["（未登録）"]), unk: ["（未登録）"], ap: `(c.research_at IS NULL OR ${WEBYET})`, top: 12 },
     { k: "event", no: 17, label: "採用イベントの参加", st: "auto", unk: [XV.unknownSf, YET], nv: ["参加の記録なし"], sql: xdNoSf("event", "参加の記録なし"), order: [...EVENT_ORDER, YET],

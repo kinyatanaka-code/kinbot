@@ -225,6 +225,7 @@ await t("B3 Web 調べを止めているときは「自動で調べ中」にし�
   await q(`INSERT INTO mc_mynavi (ckey, data) SELECT DISTINCT seg->>'ckey', '{"status":"error"}'::jsonb FROM mc_call_leads WHERE list_id = $1 ON CONFLICT DO NOTHING`, [L1]).catch(() => {});
   const s = await stats();
   assert.equal(by(s, "line")[2], 0, "Web 調べが止まっていて企業調査も済んだら、自動で調べ中ではない");
+  assert.ok(!Object.keys(s.why.hires || {}).some((w) => /Web 調べの順番待ち/.test(w)), JSON.stringify(s.why.hires));
   await q(`INSERT INTO mc_cut_web_ctl (id, on_, by_user) VALUES (1, true, '試験') ON CONFLICT (id) DO UPDATE SET on_ = true`);
   const s2 = await stats();
   assert.ok(by(s2, "line")[2] > 0, "Web 調べが動いていれば、まだ調べていない会社は自動で調べ中");
@@ -351,6 +352,19 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   const s2 = await stats();
   assert.deepEqual(by(s2, "mynavi"), [1, 0, 1, 1], "同名の別会社かもしれない会社は人が確かめる側");
   assert.ok(Object.keys(s2.why.mynavi).some((w) => /同名の別会社/.test(w)), JSON.stringify(s2.why.mynavi));
+  //   2026-12-25：どの媒体の同名か（amb）が残っていて、マイナビが入っていなければ、マイナビは「掲載なし」。マイナビが入っていれば今までどおり確かめる側
+  const amb = (a) => q(`UPDATE mc_call_leads SET newgrad = $2::jsonb WHERE id = $1`, [X2, JSON.stringify({ st: null, note: "同じ名前の会社が載っているが所在地が違う（東京都）", amb: a })]);
+  await amb(["onecareer"]); const s3 = await stats();
+  assert.deepEqual(by(s3, "mynavi"), [1, 1, 1, 0], "マイナビには同名の会社も無い"); assert.deepEqual(by(s3, "newgradMedia"), [1, 0, 1, 1], "媒体のほうは決まらないまま");
+  await amb(["job-mynavi", "onecareer"]); assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 1, 1]);
+  //   短い社名：突き合わせた印（sc）が無い古い判定は未確認のまま／印があって同名が無ければ「無し」／同名があって確かめられなければ未確認
+  const ck0 = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X2])).rows[0].k;
+  const short = async (ng) => { await q(`UPDATE mc_call_leads SET seg = jsonb_set(seg, '{ckey}', '"共和"'), newgrad = $2::jsonb WHERE id = $1`, [X2, JSON.stringify(ng)]); return stats(); };
+  const o = await short({ st: null }); assert.deepEqual([by(o, "mynavi"), by(o, "newgrad"), by(o, "newgradMedia")], [[1, 0, 1, 1], [1, 0, 1, 1], [1, 0, 1, 1]]);
+  const z = await short({ st: null, sc: true }); assert.deepEqual([by(z, "mynavi"), by(z, "newgrad"), by(z, "newgradMedia")], [[1, 1, 1, 0], [1, 1, 1, 0], [1, 1, 1, 0]]);
+  const n2 = await short({ st: null, sc: true, note: "社名が短く（2文字以下）…", amb: ["job-mynavi"] }); assert.deepEqual([by(n2, "mynavi"), by(n2, "newgrad"), by(n2, "newgradMedia")], [[1, 0, 1, 1], [1, 0, 1, 1], [1, 0, 1, 1]]);
+  for (const k of ["mynavi", "newgrad", "newgradMedia"]) assert.ok(Object.keys(n2.why[k]).some((w) => /電話・Web が一致せず/.test(w)), k + JSON.stringify(n2.why[k]));
+  await q(`UPDATE mc_call_leads SET seg = jsonb_set(seg, '{ckey}', to_jsonb($2::text)) WHERE id = $1`, [X2, ck0]);
   await q(`UPDATE mc_call_leads SET newgrad = '{"st":null}'::jsonb WHERE id = $1`, [X2]);
 });
 await t("B13 従業員数：切り口に入り、帯に分ける・調べ（mc_size）が終わるまでは自動で調べ中・終わって無ければ自動では分からない", async () => {
