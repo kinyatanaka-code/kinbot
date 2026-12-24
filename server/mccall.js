@@ -76,6 +76,7 @@ import { queueOut } from "./mcicp.js";
 // 今日の分の枠の割合（選び方。mcprio.js）は 2026-12-10 にやめたので読み込まない   // 従業員数99名以下（2026-11-30）・今日かけるリストの人の SF アーカイブ（2026-12-02）を「かける」に出さない
 import { PACE, gapStats, hourStats, overStreak, mmss, modeStats } from "./mcpace.js";   // 1時間17コール・間隔2分以内（2026-11-26 福井さん）
 import { registerMcLinkFix } from "./mclinkfix.js";   // SF の紐づけの修復（2026-12-01 福井さん・第3段）
+import { registerMcBookMe, ensureBookMe } from "./mcbookme.js";   // 人ごとの日程調整 URL（2026-12-24 福井さん）
 import { registerMcLeadNew, MC_HAND_KEY } from "./mcleadnew.js";   // リスト管理からリードを1社ずつ作る（2026-12-08 福井さん）
 import { registerMcSfReport } from "./mcsfreport.js";   // SF のレポートからリストを作る（2026-12-01 福井さん・第3段）
 import { registerMcGoal, goalOf, planDay } from "./mcgoal.js";   // デイリー目標と朝の通知（2026-12-01 福井さん・第3段）
@@ -411,6 +412,7 @@ async function ensure() {
       guest JSONB, sf_task_id TEXT, sf_err TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     // 担当 FS を1人に決めた URL（2026-12-14 福井さん「特定個人で作成できるように」）。空なら今までどおり FS 全員の空きから決める
     await q(`ALTER TABLE mc_book_links ADD COLUMN IF NOT EXISTS fs TEXT`);
+    await ensureBookMe(q);   // 人ごとの日程調整 URL（2026-12-24）
     // どこから入った記録か（'mail'＝日程調整メールからお客様が予約）。電話の記録は空のまま
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS via TEXT`);
     // BALES CLOUD でできたことをMOCHICALL でも（2026-11-18 福井さん）：
@@ -6787,6 +6789,8 @@ export function registerMcCall(app, deps) {
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   }));
 
+  // 人ごとの日程調整 URL（server/mcbookme.js）。同じ道を使うので、下の会社ごとの処理より先に置く（人ごとの URL でなければ下へ渡る）
+  registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembers, nameMap, senderOf, roomOf, busyOf, offDays: bookOffDays, pubBase, isMail, dayText, googleConnected, createCalendarEvent, notifyPerson });
   // お客様が開くページ（ログイン不要。index.js のログインの例外に /mb/ と /api/mccall/pub/book/ を入れている）
   app.get("/mb/:slug", (req, res) => { res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex" }); res.sendFile(BOOK_PAGE); });
   const BOOK_GONE = "この URL は使えません。お手数ですが、メールの送り主にご連絡ください";

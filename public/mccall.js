@@ -79,6 +79,7 @@
         <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
         <div class="mcc-moves mcc-df" id="mccDfWrap"><button type="button" class="mcc-btn" id="mccDf" hidden aria-label="資料の追いかけ"></button><div class="mcc-moves-box" id="mccDfBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
+        <button type="button" class="mcc-btn" id="mccBookMe" title="お客様に渡せる、自分専用の日程調整 URL を作る・コピーする">${ICO.cal}自分の日程調整URL</button>
         <div class="mcc-stats" id="mccStats" aria-label="今日の自分の数字"></div>
         <span class="mcc-sp"></span>
         <div class="mcc-cm" id="mccCm" hidden></div>
@@ -148,6 +149,7 @@
     findBox(); movesBox(); fuBox(); dfBox();
     $("mccList").addEventListener("change", () => { pickList($("mccList").value); release(); S.d = null; loadQueue(true); });
     $("mccRebuild").addEventListener("click", rebuildMine);
+    $("mccBookMe").addEventListener("click", () => bookMe());
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
   }
   function drawTabs() {
@@ -2659,6 +2661,39 @@
       } catch (err) { toast(`URL を作れませんでした：${err.message}`); }
       finally { b.disabled = false; }
     });
+  }
+
+  // ---- 自分の日程調整 URL（2026-12-24 福井さん「各個人の日程調整URL作成する機能」）----
+  //   1人に1つの、ずっと使える URL。会社ごとの「日程調整を送る」と違い、署名などに貼ってどの会社にも渡せる。管理者はほかの人の分も作れる
+  async function bookMe(who = "") {
+    let v;
+    try { v = who ? await post("/api/mccall/book-me/view", { email: who }) : await api("/api/mccall/book-me"); } catch (e) { toast(`日程調整 URL を読めませんでした：${e.message}`); return; }
+    const p = v.page, o = p || { minutes: 60, from: 10, to: 18, closed: false };
+    const hours = (sel) => Array.from({ length: 14 }, (_, i) => i + 8).map((h) => `<option value="${h}"${h === sel ? " selected" : ""}>${h}時</option>`).join("");
+    const when = (d) => new Date(d).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const list = v.people.some((x) => x.email === v.owner) ? v.people : [{ email: v.owner, name: v.name }, ...v.people];
+    const w = dialog(`${v.name}さんの日程調整 URL`, "Google カレンダーの空きをお客様に見せて、日時を選んでもらう URL です。1人に1つで、何社にでも同じものを渡せます。", p ? "設定を保存" : "URL を作る", async (w) => {
+      const n = (id) => Number(w.querySelector(id).value);
+      await post("/api/mccall/book-me", { email: v.owner, minutes: n("#mccBmMin"), from: n("#mccBmFrom"), to: n("#mccBmTo"), closed: !w.querySelector("#mccBmOn").checked });
+      toast(p ? "設定を保存しました" : "日程調整の URL を作りました");
+      setTimeout(() => bookMe(v.owner), 0);   // 作った URL をその場でコピーできるよう、開き直す
+    }, `<div style="display:grid;gap:8px;margin-top:12px">
+        ${v.people.length ? `<label class="mcc-field">だれの URL か（管理者だけ選べます）<select id="mccBmWho">${list.map((x) => `<option value="${esc(x.email)}"${x.email === v.owner ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : ""}
+        ${p ? `<label class="mcc-field">URL${p.closed ? "（いま受付を止めています）" : ""}<input id="mccBmUrl" readonly style="box-sizing:border-box;width:100%" value="${esc(p.url)}" /></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="mcc-btn" id="mccBmCopy" type="button">URL をコピー</button><a class="mcc-btn" href="${esc(p.url)}" target="_blank" rel="noopener">お客様の画面を見る</a></div>` : ""}
+        ${v.google ? "" : '<p class="mcc-note" style="color:var(--c-warn)">Google 連携がまだなので使えません。本人が 設定 → 外部連携 → Google でつないでください。</p>'}
+        ${v.room ? "" : '<p class="mcc-note" style="color:var(--c-warn)">会議室の URL が未登録です（設定 → 登録リンク）。入れておくと、お客様への招待に自動で入ります。</p>'}
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="mcc-field">長さ<select id="mccBmMin">${v.mins.map((m) => `<option value="${m}"${m === o.minutes ? " selected" : ""}>${m}分</option>`).join("")}</select></label>
+          <label class="mcc-field">受付の始まり<select id="mccBmFrom">${hours(o.from)}</select></label>
+          <label class="mcc-field">受付の終わり<select id="mccBmTo">${hours(o.to)}</select></label></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccBmOn" style="width:auto"${o.closed ? "" : " checked"} />予約を受け付ける</label>
+        <p class="mcc-note">出すのは明日から2週間の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作ってお客様に招待を送り、Chat で知らせます。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
+        ${v.guests.length ? `<div class="mcc-field">最近の予約<ul style="margin:4px 0 0;padding-left:18px">${v.guests.map((g) => `<li>${esc(when(g.at))}　${esc(g.company)}／${esc(g.name)}様（${esc(g.email)}）</li>`).join("")}</ul></div>` : ""}</div>`);
+    if (!v.google) w.querySelector("[data-ok]").disabled = true;
+    const c = w.querySelector("#mccBmCopy");
+    if (c) c.addEventListener("click", async () => { try { await navigator.clipboard.writeText(p.url); toast("日程調整の URL をコピーしました"); } catch { w.querySelector("#mccBmUrl").select(); toast("コピーできませんでした。選ばれている URL をコピーしてください"); } });
+    const s = w.querySelector("#mccBmWho"); if (s) s.addEventListener("change", () => { const e = s.value; w.querySelector("[data-x]").click(); bookMe(e); });
   }
 
   // ---- ヒアリングのメール（2026-11-23 福井さん「メールヒアリングできるように」）----

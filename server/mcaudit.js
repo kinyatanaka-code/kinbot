@@ -39,6 +39,7 @@ const 操作名 = [
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/preview$/, "日程調整メールを下書き"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/send$/, "日程調整メールを送付"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-link$/, "日程調整のURLを作成"],
+  [/^POST \/api\/mccall\/book-me$/, "自分の日程調整URLを作成・変更"],
   [/^POST \/api\/mccall\/pub\/book\/[^/]+$/, "お客様が日程調整のURLから予約"],
   [/^POST \/api\/mochica\/miitel\/webhook$/, "MiiTelから会議を受信"],
   [/^POST \/api\/mochica\/miitel\/ext\/video\/[^/]+\/seg$/, "拡張機能から会議の文字起こしを受信"],
