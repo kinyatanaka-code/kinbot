@@ -383,7 +383,8 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   // 最初の画面（「ようこそ ○○へ／入室」）の画像を替える（2026-12-24 田中さん「エディターでここの画像を変えられるようにしてほしい」）。
   //   画像の場所はテーマのファイル（VR-Theme/env.js の CONFIG.intro）に書いてあり、editor のアカウントでは直せない。
   //   そこで、場面の名前と同じ仕掛け（kb-scene-names）の data-kb-intro に画像・大きさ・文字を書き、本番のページが開いたときに差し替える。
-  //   仕掛けは空間の読み込みの途中で動くので、開いてから2秒ほどは前の画像が見える
+  //   仕掛けは空間の読み込みの途中で動くので、開いてから2秒ほどは前の画像が見える。
+  //   元の画像には「入室」のボタンの絵まで描かれている（画面のどこを押しても入室できる）。替えるとボタンも消えるので、btn で同じ形のボタンを出す
   const introBase = async (site) => {
     const u = `${site}/wp-content/themes/VR-Theme/env.js`; let t = "";
     try { if (relayReady()) { const r = await relayFetch(u); if (r.status === 200) t = r.text; } } catch {}
@@ -393,7 +394,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
   const introNow = async (site) => {
     const list = await wpCall(dep, site, `/wp/v2/hotspot?status=publish,draft&per_page=100&context=edit&search=${encodeURIComponent("場面の名前の差し替え")}&_fields=id,status,acf,content`);
     const v = sceneAttrOf((Array.isArray(list) ? list : []).find((h) => (h.acf || {})["hotspot-id"] === KB_LABEL_HID), "data-kb-intro", {});
-    return v && v.src ? { src: String(v.src), w: Number(v.w) || 100, lines: Array.isArray(v.t) ? v.t.map(String) : [] } : null;
+    return v && v.src ? { src: String(v.src), w: Number(v.w) || 100, lines: Array.isArray(v.t) ? v.t.map(String) : [], btn: !!v.b } : null;
   };
   app.get("/api/space/intro", async (req, res) => {
     try {
@@ -413,7 +414,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
         //   その空間のメディアに上がっている画像だけ。仕掛けの中に書くので、引用符や < > の入った場所は断る
         if (!/^\/wp-content\/uploads\/[^\s'"<>\\]+\.(png|jpe?g|webp|gif)$/i.test(src)) return res.status(400).json({ error: "この空間のメディアにある画像（png・jpg・webp・gif）を選んでください" });
         const t = (Array.isArray(req.body?.lines) ? req.body.lines : []).map((x) => String(x || "").replace(/["\\\r\n\t]+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 4);
-        intro = { src, w: Math.max(10, Math.min(100, Math.round(Number(req.body?.w) || 100))), t };
+        intro = { src, w: Math.max(10, Math.min(100, Math.round(Number(req.body?.w) || 100))), t, ...(req.body?.btn ? { b: 1 } : {}) };
       }
       const r = await sceneLabelsSync(site, { publish: true, intro, by: req.user });
       const now = await introNow(site);
@@ -774,7 +775,7 @@ export function registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, 
     const ivJson = enc(intro && typeof intro === "object" ? intro : sceneAttrOf(cur, "data-kb-intro", {}));
     //   左上の名前（#js_pos-label）と、サイトマップの一覧（#scene-map-list の data-link）の両方を差し替える（2026-12-21 田中さん「ここもかえられるようにしたい」）。
     //   一覧はテーマが先に作ることがあるので、すぐと、少し後にもう一度そろえる
-    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000);var pm={};try{pm=JSON.parse(this.getAttribute('data-kb-pitch')||'{}')}catch(e){}var sp=function(d){try{var c=document.querySelector('[look-controls]');var lc=c&&c.components['look-controls'];if(lc&&lc.pitchObject)lc.pitchObject.rotation.x=d*Math.PI/180}catch(e){}};var ap=function(id){var d=pm[id];if(d==null)return;var sc=document.querySelector('a-scene');var go=function(){setTimeout(function(){sp(d)},900)};if(!sc||sc.hasLoaded)go();else sc.addEventListener('loaded',go,{once:true})};ap(slugText);var sk=document.querySelector('a-sky');if(sk&&window.MutationObserver)new MutationObserver(function(){ap(String(sk.getAttribute('src')||'').replace('#sky-',''))}).observe(sk,{attributes:true,attributeFilter:['src']});var iv={};try{iv=JSON.parse(this.getAttribute('data-kb-intro')||'{}')}catch(e){}if(iv.src){var ni=new Image();ni.onload=function(){try{var b=document.getElementById('js__intro');if(!b)return;b.textContent='';var g=document.createElement('img');g.src=iv.src;g.alt='';g.style.cssText='display:block;margin:0 auto;height:auto;width:'+iv.w+'%';b.appendChild(g);(iv.t||[]).forEach(function(s){var p=document.createElement('div');p.textContent=s;p.style.cssText='text-align:center;color:#111;font-size:min(32px,5.8vw);line-height:1.5;margin-top:14px';b.appendChild(p)})}catch(e){}};ni.src=iv.src}}catch(e){}";
+    const js = "this.onerror=null;try{var m=JSON.parse(this.getAttribute('data-kb-names'));var h=[];try{h=JSON.parse(this.getAttribute('data-kb-hide')||'[]')}catch(e){}(CONFIG.scene||[]).forEach(function(d){if(m[d.slug])d.label=m[d.slug]});var f=function(){try{var l=document.getElementById('js_pos-label');if(l&&m[slugText])l.innerText=m[slugText];document.querySelectorAll('#scene-map-list [data-link]').forEach(function(e){var k=e.getAttribute('data-link'),t=m[k];if(t&&e.textContent!==t)e.textContent=t;if(h.indexOf(k)!==-1)e.style.display='none'})}catch(e){}};f();setTimeout(f,800);setTimeout(f,3000);var pm={};try{pm=JSON.parse(this.getAttribute('data-kb-pitch')||'{}')}catch(e){}var sp=function(d){try{var c=document.querySelector('[look-controls]');var lc=c&&c.components['look-controls'];if(lc&&lc.pitchObject)lc.pitchObject.rotation.x=d*Math.PI/180}catch(e){}};var ap=function(id){var d=pm[id];if(d==null)return;var sc=document.querySelector('a-scene');var go=function(){setTimeout(function(){sp(d)},900)};if(!sc||sc.hasLoaded)go();else sc.addEventListener('loaded',go,{once:true})};ap(slugText);var sk=document.querySelector('a-sky');if(sk&&window.MutationObserver)new MutationObserver(function(){ap(String(sk.getAttribute('src')||'').replace('#sky-',''))}).observe(sk,{attributes:true,attributeFilter:['src']});var iv={};try{iv=JSON.parse(this.getAttribute('data-kb-intro')||'{}')}catch(e){}if(iv.src){var ni=new Image();ni.onload=function(){try{var b=document.getElementById('js__intro');if(!b)return;b.textContent='';var g=document.createElement('img');g.src=iv.src;g.alt='';g.style.cssText='display:block;margin:0 auto;height:auto;width:'+iv.w+'%';b.appendChild(g);(iv.t||[]).forEach(function(s){var p=document.createElement('div');p.textContent=s;p.style.cssText='text-align:center;color:#111;font-size:min(32px,5.8vw);line-height:1.5;margin-top:14px';b.appendChild(p)});if(iv.b){var q=document.createElement('div');q.textContent='入室';q.style.cssText='box-sizing:border-box;width:38%;margin:min(44px,8vw) auto 0;padding:min(10px,2vw) 0;border:2px solid #12304a;border-radius:10px;background:#fff;text-align:center;color:#111;font-size:min(32px,5.8vw);line-height:1.4;cursor:pointer';b.appendChild(q)}}catch(e){}};ni.src=iv.src}}catch(e){}";
     //   onerror の中に「<」「>」を書かない（WordPress の表示の整形が、そこでタグが終わったと読み、後ろの引用符を飾り文字に変えて壊すため。2026-12-21 足羽で一度止まった）
     if (/[<>]/.test(js)) throw new Error("仕掛けの中に < > が入っています");
     new Function(js);   // 文がこわれていたら、ここで止める（お客様の空間に、動かない仕掛けを入れないため・2026-12-24）

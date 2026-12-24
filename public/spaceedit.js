@@ -1597,7 +1597,7 @@ async function gearSave(v) {
   } catch (err) { say(`保存できませんでした：${err.message}`); }
 }
 // ===== 最初の「ようこそ」の画面の画像を替える（2026-12-24 田中さん「エディターでここの画像を変えられるようにしてほしい」）=====
-//   元の画像は、ロゴと「ようこそ ○○へ」の文字が1枚になっていることが多い。ロゴだけの画像に替えると文字が消えるので、下に出す文字も一緒に入れられるようにする
+//   元の画像は、ロゴ・「ようこそ ○○へ」の文字・「入室」のボタンの絵が1枚になっている。ロゴだけの画像に替えると文字もボタンも消えるので、下に一緒に出せるようにする
 async function introOpen() {
   const site = st.site; if (!site || !st.canSave) return;
   document.getElementById("seIntro")?.remove(); $("seGearPop").hidden = true;
@@ -1608,28 +1608,28 @@ async function introOpen() {
   let d; try { d = await api(`/api/space/intro?site=${encodeURIComponent(site)}`); } catch (e) { close(); say(`「ようこそ」の画面を読めませんでした：${e.message}`); return; }
   if (!bg.isConnected) return;
   const co = (st.sites.find((x) => x.site === site) || {}).name || "";
-  const V = d.custom ? { src: d.custom.src, w: d.custom.w, lines: d.custom.lines.slice() } : { src: d.base, w: 100, lines: [] };
+  const V = d.custom ? { src: d.custom.src, w: d.custom.w, lines: d.custom.lines.slice(), btn: !!d.custom.btn } : { src: d.base, w: 100, lines: [], btn: false };
   const first = JSON.stringify(V); const isBase = () => !d.custom && V.src === d.base;
   bg.querySelector(".si-box").innerHTML = `<div class="se-md-hd"><div class="se-md-ttl">「ようこそ」の画面<span>${esc(co)}</span></div><button type="button" class="se-md-x" data-si="close" title="閉じる" aria-label="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="se-md-body si-body"><div class="se-md-ed si-ed">
       <div><div class="si-k">画像</div><button type="button" class="se-btn" data-si="pick">画像を選ぶ・上げる</button></div>
       <div><div class="si-k">画像の大きさ <b id="siWv"></b></div><input type="range" id="siW" min="10" max="100" step="1" aria-label="画像の大きさ" style="width:100%;accent-color:#1d9e75"></div>
-      <div><div class="si-k">画像の下に出す文字（1行ずつ・4行まで）</div><textarea class="sm-text" id="siT" rows="3" placeholder="ようこそ&#10;${esc(co)}へ"></textarea><div class="si-n" id="siN"></div></div>
+      <div><div class="si-k">画像の下に出す文字（1行ずつ・4行まで）</div><textarea class="sm-text" id="siT" rows="3" placeholder="ようこそ&#10;${esc(co)}へ"></textarea><label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-top:10px;cursor:pointer"><input type="checkbox" id="siB">「入室」のボタンを出す</label><div class="si-n" id="siN"></div></div>
     </div><div class="se-md-pv"><div class="se-md-pvh">見え方（だいたい）</div><div class="se-md-card si-pv" id="siPv"></div></div></div>
     <div class="se-md-ft"><button type="button" class="se-btn ghost" data-si="reset" ${d.custom ? "" : "disabled"}>元の画像に戻す</button><span class="se-md-note" id="siMsg">保存すると、すぐ本番の空間に入ります。空間を開いて2秒ほどは、元の画像が見えます</span><button type="button" class="se-btn ghost" data-si="close">やめる</button><button type="button" class="se-btn" data-si="save">保存</button></div>
     <div class="se-md-pick" id="siPick" style="display:none"></div>`;
   const q = (s) => bg.querySelector(s); const lines = () => q("#siT").value.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 4);
   const abs = (u) => (/^https?:/.test(u) ? u : site + u);
   const draw = () => {
-    V.lines = lines(); V.w = Number(q("#siW").value); q("#siWv").textContent = `${V.w}％`;
-    q("#siPv").innerHTML = `<div class="si-in">${V.src ? `<img src="${esc(abs(V.src))}" alt="" style="width:${V.w}%">` : ""}${V.lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div><div class="si-go">入室</div>`;
-    q("#siN").textContent = isBase() ? "いまの画像は、文字も入った1枚の画像です。ロゴだけの画像に替えるときは、ここに文字を入れてください" : "文字も入った画像なら、ここは空にしてください";
+    V.lines = lines(); V.w = Number(q("#siW").value); V.btn = q("#siB").checked; q("#siWv").textContent = `${V.w}％`;
+    q("#siPv").innerHTML = `<div class="si-in">${V.src ? `<img src="${esc(abs(V.src))}" alt="" style="width:${V.w}%">` : ""}${V.lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div>${V.btn ? '<div class="si-go">入室</div>' : ""}`;
+    q("#siN").textContent = isBase() ? "いまの画像は、文字と「入室」のボタンも描かれた1枚の画像です。ロゴだけの画像を選ぶと、同じ文字とボタンを下に入れます" : "文字やボタンも描かれた画像なら、文字は空に、「入室」のチェックは外してください";
     q('[data-si="save"]').disabled = JSON.stringify(V) === first || !V.src || isBase();
   };
-  const setForm = () => { q("#siW").value = V.w; q("#siT").value = V.lines.join("\n"); draw(); };
+  const setForm = () => { q("#siW").value = V.w; q("#siT").value = V.lines.join("\n"); q("#siB").checked = V.btn; draw(); };
   const pickImg = (url) => {
     const was = isBase(); V.src = url.replace(site, ""); q("#siPick").style.display = "none";
-    if (was && V.src !== d.base && !V.lines.length) { V.w = 40; V.lines = ["ようこそ", ...(co ? [`${co}へ`] : [])]; }   // 元の画像の文字が消えるので、同じ文字を入れておく（いらなければ消せる）
+    if (was && V.src !== d.base && !V.lines.length) { V.w = 40; V.btn = true; V.lines = ["ようこそ", ...(co ? [`${co}へ`] : [])]; }   // 元の画像の文字が消えるので、同じ文字を入れておく（いらなければ消せる）
     setForm();
   };
   const pick = async (force) => {
@@ -1648,10 +1648,10 @@ async function introOpen() {
     const u = e.target.closest("[data-siurl]"); if (u) return pickImg(u.dataset.siurl);
     const a = e.target.closest("[data-si]")?.dataset.si; if (!a) return;
     if (a === "close") close(); else if (a === "pick") pick(); else if (a === "pkclose") q("#siPick").style.display = "none";
-    else if (a === "save") save({ src: V.src, w: V.w, lines: V.lines }, "「ようこそ」の画面を変えました。本番の空間にも入っています");
+    else if (a === "save") save({ src: V.src, w: V.w, lines: V.lines, btn: V.btn }, "「ようこそ」の画面を変えました。本番の空間にも入っています");
     else if (a === "reset" && confirm("「ようこそ」の画面を、元の画像に戻しますか？")) save({ reset: true }, "「ようこそ」の画面を、元の画像に戻しました");
   });
-  bg.addEventListener("input", (e) => { if (e.target.id === "siW" || e.target.id === "siT") draw(); });
+  bg.addEventListener("input", (e) => { if (["siW", "siT", "siB"].includes(e.target.id)) draw(); });
   bg.addEventListener("change", async (e) => {
     if (e.target.id !== "siUp") return; const f = e.target.files[0]; if (!f) return; const m = q("#siPkMsg"); m.textContent = `${f.name} を上げています…`;
     try { const fd = new FormData(); fd.append("site", site); fd.append("file", f); const r = await fetch("/api/space/media", { method: "POST", body: fd }); const j = await r.json().catch(() => ({})); if (!r.ok || !j.url) throw new Error(j.error || `うまくいきませんでした（${r.status}）`); MD.media = null; pickImg(j.url); }
