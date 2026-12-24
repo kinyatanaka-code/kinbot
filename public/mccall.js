@@ -1010,6 +1010,29 @@
     const b = ph.length ? `<span class="mcc-rel-h mcc-rel-ph">${ICO.phone}電話が同じ</span>${ph.map((x) => go(x, "", `電話番号が同じ別の会社：${x.company} に移る`)).join("")}${more(r.phoneMore)}` : "";
     return `<div class="mcc-rel">${a}${b}</div>`;
   }
+  // 持ち主を決めきれない番号（2社以上がこの番号で登録されている）：発信したあと、会社名のすぐ下で、つながった先の会社を1タップで決める（2026-12-24 オーナー）。
+  //   決めると、その番号は1社のものとして残り、次からは聞かない。押さなくても、記録も次の会社へも今までどおり進める。
+  //   中央（結果・日程）に出すと通話中に押す物が動くので、左の会社名の下に置く。発信する前は出さない
+  function drawOwner() {
+    const box = $("mccOwner"), d = S.d, f = S.f; if (!box || !d || !f) return;
+    const ph = digits(f.phone || (d.phones[0] && d.phones[0].number));
+    //   もう決めた番号は、会社を開き直したときも（発信する前でも）出す：次の会社へ進んだあとで押し間違いに気づいても、かけ直さずに戻せるように
+    const pre = phase() === "pre", o = (d.phoneOpen || []).find((x) => digits(x.phone) === ph && (x.done || !pre)) || (pre ? (d.phoneOpen || []).find((x) => x.done) : null);
+    if (!o) { box.innerHTML = ""; return; }
+    const id = d.lead.id, MAX = 4, items = o.all || o.items.length <= MAX + 1 ? o.items : o.items.slice(0, MAX);
+    const same = (x) => o.items.some((y) => y !== x && y.name === x.name);   // 同じ社名が2つあるときだけ、県を添えて見分ける
+    box.innerHTML = o.done ? `<div class="mcc-telown" role="status"><span class="mcc-telown-ok"><b>${esc(o.done)}</b>の番号にしました</span><button type="button" class="mcc-chip" data-ownundo>元に戻す</button></div>`
+      : `<div class="mcc-telown" role="group" aria-label="つながった先の会社"><span class="mcc-telown-q">つながった先は？</span>${items.map((x) => `<button type="button" class="mcc-chip" data-own="${esc(x.corp)}" title="この番号を「${esc(x.name)}」の番号として残す" ${o.busy ? "disabled" : ""} aria-pressed="${o.busy === x.corp}"><b>${esc(x.name)}</b>${same(x) && x.pref ? `<small>${esc(x.pref)}</small>` : ""}</button>`).join("")}${items.length < o.items.length ? `<button type="button" class="mcc-chip" data-ownall>ほか ${o.items.length - items.length}社</button>` : ""}</div>`;
+    const send = async (body, ok) => {
+      const again = () => { if (S.d && S.d.lead.id === id) drawOwner(); };
+      try { const r = await post(`/api/mccall/leads/${id}/phone-owner`, { tel: o.tel, inbound: isInbound(id) ? S.inbound.id : null, callbackId: f.callbackId, ...body }); S.cache.delete(id); ok(r); }
+      catch (e) { toast(`番号の会社を残せませんでした：${e.message}`); }
+      o.busy = ""; again();
+    };
+    box.querySelectorAll("[data-own]").forEach((b) => b.addEventListener("click", () => { if (o.busy) return; o.busy = b.dataset.own; drawOwner(); send({ corp: b.dataset.own }, (r) => { o.done = r.name; }); }));
+    const un = box.querySelector("[data-ownundo]"); if (un) un.addEventListener("click", () => { un.disabled = true; send({ undo: true }, () => { o.done = ""; if (phase() === "pre") toast("元に戻しました。次にかけたときに、もう一度選べます"); }); });
+    const all = box.querySelector("[data-ownall]"); if (all) all.addEventListener("click", () => { o.all = true; drawOwner(); });
+  }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
     const sf = d.sf && d.sf.lead ? d.sf.lead : null; const sum = d.sf && d.sf.sum;
@@ -1041,6 +1064,7 @@
     $("mccLeft").innerHTML = `
       <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
       ${relHtml(d)}
+      <div id="mccOwner"></div>
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
@@ -1060,6 +1084,7 @@
         <span class="rate">${p.invalid ? "使えない番号" : p.n ? `${p.n}回中 ${p.reached}回つながった` : "まだかけていない"}</span></a>`).join("")}` : ""}
       ${sfRows.length ? `<details class="mcc-facts" id="mccSfBox" ${ls.get("mcc_sf_open") === "1" ? "open" : ""}><summary><b>SF のリード</b><small>${sfRows.length} 項目</small></summary>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}</details>` : ""}
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
+    drawOwner();
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
     { const he = $("mccHearEdit"); if (he) he.addEventListener("click", hearEditDialog); }
@@ -1807,7 +1832,7 @@
     const na = $("mccNextAt"); if (na) { na.addEventListener("click", () => { try { na.showPicker && na.showPicker(); } catch { /* 開けないときは手入力のまま */ } }); na.addEventListener("input", () => pickManual(na.value)); na.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.f.nextAt && ready()) { e.preventDefault(); record(); } }); }
     const nr = $("mccNoRetry"); if (nr) nr.addEventListener("click", () => { S.f.noRetry = true; drawCenter(); });
     c.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => { S.f.nextAt = b.dataset.later; S.f.nextLabel = b.dataset.ll || ""; S.f.noRetry = !b.dataset.later ? S.f.noRetry : false; drawCenter(); }));
-    drawFill(); queueFill(); drawAsk(); bindImp();
+    drawFill(); queueFill(); drawAsk(); bindImp(); drawOwner();
   }
   // ---- 足りない情報を聞く（2026-11-30 福井さん Item 15「架電画面で足りないものを聞く」）----
   //   開いた会社の未確認の項目のうち、アポに効く順に最大2問だけを、担当者につながったら中央に出す（入力を増やしすぎない「引き算」）。

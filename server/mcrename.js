@@ -25,7 +25,7 @@ import { normName, normPhone, normAddress, nfkc, foldText } from "./mcnorm.js";
 import { companyRelation } from "./mcmodel_company.js";
 import { rowSkipKind } from "./mcrebuild.js";
 import { matchHoujin } from "./mcentity.js";
-import { ensureHoujinTables } from "./mchoujin.js";
+import { ensureHoujinTables, withSeen, lookKey } from "./mchoujin.js";
 
 const P = () => dbPool();
 const HIST = "mc_houjin_hist";
@@ -202,8 +202,12 @@ let _stop = false, _plan = null;
 export const renameProgress = () => ({ ..._st });
 async function makePlan() {
   const rows = await loadRows(); await new Promise((r) => setImmediate(r));
-  const groups = buildGroups(rows); await new Promise((r) => setImmediate(r));
-  const idx = await loadIndex(groups);
+  //   取り込みのあとに来た社名は、法人番号の表（候補だけにしぼってある。mchoujin.js）とまだ突き合わせていない。登記に無いと読み違えないよう、その社名のある組は次の取り込みまで見ない
+  const { out } = await withSeen(async (seen) => {
+  const known = (i) => !seen || seen.has(lookKey(rows[i].n, normAddress(rows[i].addr || ""), normPhone(rows[i].tel || "")));
+  const groups = buildGroups(rows).filter((g) => g.names.every((x) => x.rows.slice(0, 5).every(known))); await new Promise((r) => setImmediate(r));
+  return { groups, idx: await loadIndex(groups) }; });
+  const { groups, idx } = out;
   const nos = numbersToRead(rows, groups, idx);
   return (_plan = { rows, groups, nos, at: Date.now() });
 }

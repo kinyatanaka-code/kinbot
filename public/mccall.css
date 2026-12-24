@@ -173,6 +173,14 @@ button.mcc-tmore:hover{color:#0d5b47;text-decoration:underline;}
 /* 「電話が同じ」（会社名に共通点が無い別の会社）：親子・支店の札と取り違えないよう、電話の印つきの見出しで分ける。前に関係のある会社が並ぶときは少し離す */
 .mcc-rel-ph{display:inline-flex;align-items:center;gap:4px;}
 .mcc-rel-ph svg{width:14px;height:14px;}
+/* つながった先の会社を1タップで決める行（持ち主を決めきれない番号のときだけ・発信したあと） */
+.mcc-telown{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;padding:4px 8px;border-radius:8px;background:var(--c-soft);}
+.mcc-telown-q{font-size:12px;font-weight:700;color:var(--c-ink);margin-right:4px;white-space:nowrap;}
+.mcc-telown .mcc-chip{height:28px;padding:0 8px;font-size:12px;max-width:100%;min-width:0;}
+.mcc-telown .mcc-chip b{min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mcc-telown .mcc-chip small{font-size:11px;color:var(--c-muted);}
+.mcc-telown .mcc-chip[aria-pressed="true"] small{color:#fff;}
+.mcc-telown-ok{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--c-ink);min-width:0;margin-right:auto;overflow-wrap:anywhere;}
 .mcc-rel-go + .mcc-rel-ph,.mcc-rel-more + .mcc-rel-ph{margin-left:8px;}
 .mcc-contacts{display:grid;gap:4px;margin:8px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:12px;font-size:13px;}
 .mcc-contacts small{color:var(--c-muted);font-weight:700;margin:0 6px;}

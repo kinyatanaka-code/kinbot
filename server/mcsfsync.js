@@ -287,6 +287,19 @@ export async function afterImport(owner, ids, why = "取り込み") {
 let _idx = null;
 // いま持っている索引だけを返す（無ければ null。SF は呼ばない）。会社データの正規化（mcentity.js）が、電話の持ち主の根拠に使う（2026-12-14）
 export const sfIndexCached = () => _idx;
+/**
+ * SF の取引先を Id の順に 2000件ずつ読み、want(電話) に合うものだけを { company, phones } で返す（会社データの正規化が、番号の持ち主の根拠に使う。2026-12-24）。
+ *   索引（_idx）が6時間以内にあればそれを使い、SF は呼ばない。リードは使わない（MOCHICALL から作ったリードが混ざり、うちの行の写しを根拠にしてしまうため）。
+ *   maxCalls＝SF を呼ぶ回数の上限（取引先 20万件で約102回）。超えたら、途中までの偏った中身は使わずに失敗にする
+ */
+export async function sfAcctPhones(owner, want, { maxCalls = 200, query = sfQuery } = {}) {
+  if (_idx && Date.now() - _idx.at < 6 * 3600e3) return { recs: _idx.recs.filter((r) => r.type === "acct" && r.phones.some(want)), calls: 0, read: _idx.accts, cached: true };
+  if (!owner) throw new Error("SF につながる人がいません");
+  let calls = 0, read = 0; const recs = [];
+  await readByIdPages((soql) => { if (++calls > maxCalls) throw new Error(`SF を呼ぶ回数の上限（${maxCalls}回）を超えました`); return query(owner, soql); }, "SELECT Id, Name, Phone FROM Account WHERE Phone != null",
+    { hasWhere: true, map: (r) => { read++; if (want(r.Phone)) recs.push({ company: r.Name || "", phones: [r.Phone] }); return 0; } });
+  return { recs, calls, read, cached: false };
+}
 const LEAD_SOQL =`SELECT Id, Company, Phone, MobilePhone, IsConverted, ConvertedAccountId, Ban_Type__c, LastModifiedDate FROM Lead WHERE RecordType.Name = 'Mochica（リード）'`;
 const ACCT_SOQL = `SELECT Id, Name, Phone, LastModifiedDate FROM Account`;
 const toRec = (type) => (r) => (type === "lead"

@@ -13,6 +13,7 @@
 // 画面の考え方（ASUMO のレビューと kincall の評価から）：
 //   結果は「どこまで届いたか → 中身」の2段。不在でも受付で聞けたこと（担当者名・在席時間・直通）を残す。
 //   担当者に届かなかった不在は、自動では掛け直さない（2026-12-07 廃止）。いる時間を聞けたときだけその時間に掛け直し、8回続いたら一度休ませる（mccadence.js）。記録の取り消しは「元に戻す」で行う。
+import { normPhone } from "./mcnorm.js";
 import { jstDay, jstShift } from "./mcnormalize.js";   // 日本時間の日付・時刻の入口（前は式を直接書いていた。中身は同じ）
 import { companyKeyOf } from "./mcmodel_company.js";
 import { BLANK_SOURCE_LABEL } from "./mcmodel_leadsource.js";
@@ -97,7 +98,8 @@ import { registerMcCompany, relatedOfLead } from "./mccompany.js";   // 会社�
 import { registerMcHoujin } from "./mchoujin.js";   // 国税庁の法人番号の全件データの取り込み（夜の窓・週1回。2026-12-14）
 import { registerMcRenameFix } from "./mcrenamefix.js";   // 裏付けの取れた社名変更だけを、今の社名に直す・丸ごと戻す（2026-12-24）
 import { registerMcRename } from "./mcrename.js";   // 社名変更の調べ（電話・メールが同じで社名の違う会社を、国税庁の変更履歴と突き合わせる。2026-12-24）
-import { registerMcEntity } from "./mcentity.js";   // 会社データの正規化（法人・事業所・電話の持ち主・関係。新旧を比べるまで。2026-12-14）
+import { registerMcEdinet } from "./mcedinet.js";   // EDINET（有価証券報告書）の親会社・子会社・関連会社（キーがあるときだけ・管理者が手で動かす。2026-12-24）
+import { registerMcEntity, phoneOpenOf, pickPhoneOwner, unpickPhoneOwner } from "./mcentity.js";   // 会社データの正規化（法人・事業所・電話の持ち主・関係。新旧を比べるまで。2026-12-14）
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
 import { registerMcFocus } from "./mcfocus.js";   // 架電中に意識すること（2026-12-07 福井さん）
 import { registerMcPrefs, blindPersonOf } from "./mcprefs.js";   // リスト管理の表示項目をログインした人ごとに覚える（2026-12-01 福井さん）
@@ -2106,7 +2108,8 @@ export function registerMcCall(app, deps) {
   //   会社に番号を付ける作業・関係・読み先のフラグ（段階2）。夜の窓だけ進む。GET /api/mccall/company
   registerMcCompany(app, { adminOnly });
   registerMcHoujin(app, { adminOnly });
-  registerMcEntity(app, { adminOnly });
+  registerMcEntity(app, { adminOnly, getOwner: sfOwner });
+  registerMcEdinet(app, { adminOnly });
   registerMcRename(app, { adminOnly });
   registerMcRenameFix(app, { adminOnly, me });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
@@ -4727,8 +4730,10 @@ export function registerMcCall(app, deps) {
     const rel = await relatedOfLead(lead).catch(() => ({ items: [], more: 0, phone: [], phoneMore: 0 }));
     // 取り込んだリスト（展示会の出展企業など）から来た会社の印（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。読めなくても会社は開く
     const fromLists = await importedListsOfLead(lead).catch((e) => { console.warn("[mccall] 取り込んだリストの印を読めませんでした", e.message); return []; });
+    // 持ち主を決めきれない番号と候補の会社（つながったときに、画面で1タップして決める。2026-12-24 オーナー）。読めなくても会社は開く
+    const phoneOpen = await phoneOpenOf(phones.map((p) => p.number), lead.company, u).catch((e) => { console.warn("[mccall] 決めきれない番号を読めませんでした", e.message); return []; });
     // docRooms：資料のルームがある送付の数。あれば画面が「資料のどこを見たか」を別に読みに行く（doc-room を待って会社を開くのを遅くしない）
-    res.json({ ok: true, fromLists, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, docRooms: sends.filter((s) => s.room_id).length, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
+    res.json({ ok: true, fromLists, phoneOpen, lead: { ...lead, research: showableResearch(lead.research), data }, script, talk, ban, phones, docAlso, docRooms: sends.filter((s) => s.room_id).length, glance, heat, mynavi, newgrad, ats, cadence, facts, hours: hours ? { text: hours.text, by: hours.by, src: hours.src, iru: hours.iru } : null, imp, rel,
       timeline: tl.slice(0, 120), hist: past.status, blind, blindSeen, blindMe: blind && !blindList.hide_history, summary: oneLine(logs[0], lead.gate, names),
       mails: leadMails({ lead, data, sf, sfEmail: sm.email }), mailErr: sm.err, sfNow: sm.err ? null : { person: sm.person || "", email: sm.email || "" },
       // opps：過去の商談（アポの日・フェーズ・失注の日・失注理由）。過去失注の会社を、なぜかけるのか・何で失注したのかが分かるように左に出す
@@ -4751,6 +4756,20 @@ export function registerMcCall(app, deps) {
     //   営業時間（biz）も残す。前はここで落としていて、欄に入れても保存されていなかった（2026-12-01 第5段で直した）
     const g = req.body || {}; const gate = { name: clip(g.name, 40), hours: clip(g.hours, 30), direct: clip(g.direct, 30), ...(clip(g.biz, 60) ? { biz: clip(g.biz, 60) } : {}), at: new Date().toISOString(), by: me(req) };
     await P().query(`UPDATE mc_call_leads SET gate=$2 WHERE id=$1`, [parseInt(req.params.id, 10), gate]); res.json({ ok: true, gate });
+  }));
+  // つながった番号が、候補のどの会社のものかを決める・取り消す（2026-12-24 オーナー「1タップで確かめて決める」）
+  app.post("/api/mccall/leads/:id/phone-owner", guard(async (req, res) => {
+    const id = parseInt(req.params.id, 10), b = req.body || {}, u = me(req);
+    const lead = (await P().query(`SELECT * FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+    if (!lead) return res.status(404).json({ error: "このリードは見つかりません" });
+    if (!(await inboundAllows(u, id, b.inbound).catch(() => false)) && !(await leadOk(req, lead.list_id, id)) && !(await callbackAllows(req,id))) return res.status(403).json({ error: "このリストはあなたの担当ではありません" });
+    //   決められるのは、この会社の番号だけ（担当の会社を開いた形で、ほかの会社の番号を決められないように）
+    const [lk, rk] = String(lead.src_key || "").split("|");
+    const data = lead.src === "bales" ? ((await P().query(`SELECT data FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [lk, rk]).catch(() => ({ rows: [] }))).rows[0] || {}).data : ["csv", "sf", "cust"].includes(lead.src) ? Object.fromEntries(Object.entries(lead.data || {}).filter(([k]) => !k.startsWith("_")))
+      : lead.src === "doc" ? (await P().query(`SELECT phone FROM call_targets WHERE id=$1`, [parseInt(lk, 10)]).catch(() => ({ rows: [] }))).rows[0] : null;
+    if (!phonesOf(lead, data || {}).some((p) => normPhone(p.number).key === String(b.tel || ""))) return res.status(400).json({ error: "この会社の番号ではありません。会社を開き直して、もう一度選んでください" });
+    const r = b.undo ? await unpickPhoneOwner({ tel: b.tel, by: u, admin: isAdmin(req) }) : await pickPhoneOwner({ tel: b.tel, corp: b.corp, by: u, leadId: id });
+    res.status(r.ok ? 200 : r.status || 400).json(r);
   }));
   // ヒアリングで聞けたことだけを残す（欄を離れたら自動で保存。SF へは「記録して次へ」のときに書く）
   app.post("/api/mccall/leads/:id/hearing", guard(async (req, res) => {

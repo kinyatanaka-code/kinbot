@@ -17,17 +17,20 @@
 //   mc_site_row   … 行の番号 → 事業所（法人は事業所から辿る）
 //   mc_phone      … 電話番号 → 事業所（主キーが電話番号＝1番号は1事業所だけ）・種類・持ち主の決め方
 //   mc_phone_drop … 「この番号は〇〇社のもの」として、その行の会社から外した番号（行のデータは消さない。架電画面ではその会社にその番号を出さない）
-//   mc_phone_open … 持ち主を決めきれない番号と候補の法人（オーナーに聞く）
+//   mc_phone_open … 持ち主を決めきれない番号と候補の法人（架電でつながったときに、架電画面で候補の社名を1タップして決める。2026-12-24 オーナー）
+//   mc_phone_pick … 人が決めた番号の持ち主（だれが・いつ・どの会社に）。組み立て直しでも、いちばん強い根拠として使う。消さない
 //   mc_corp_rel   … 法人どうしの関係（向きつき parent→child・種類・出どころ・確からしさ）。手で確かめたもの（src=manual）は夜に消さない
 //   作った晩の数字は mc_rebuild_check の id=3。
 import { dbPool, mcBalesMainKey } from "./db.js";
 import { inNight, nightKey, nightRefuse, onNightTick, regNightJob } from "./mcnight.js";
-import { normName, normPhone, normDomain, normAddress, sameCity, foldText, RULES_SUMMARY } from "./mcnorm.js";
+import { normName, normPhone, normDomain, normAddress, nfkc, foldText, RULES_SUMMARY } from "./mcnorm.js";
 import { companyRelation } from "./mcmodel_company.js";
 import { rowSkipKind } from "./mcrebuild.js";
 import { assignCompanyIds } from "./mccompany.js";
-import { ensureHoujinTables, houjinMeta, houjinProgress, houjinSettledTonight, houjinDisabled, KIND_LABEL } from "./mchoujin.js";
+import { edinetRels, edinetState } from "./mcedinet.js";
+import { matchHoujin, withSeen, ensureHoujinTables, houjinMeta, houjinProgress, houjinSettledTonight, houjinDisabled, KIND_LABEL } from "./mchoujin.js";
 
+export { matchHoujin };   // 法人番号の突き合わせは mchoujin.js（取り込みのしぼり込みと同じ1か所）。前からここを読んでいる mcrename.js のために残す
 const P = () => dbPool();
 const CHK = "mc_rebuild_check";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,7 +45,7 @@ const HD_RE = new RegExp(`(${["グループホールディングス", "ホール
 // 関係の種類と出どころ（画面・数字に出す言葉）
 export const REL_KIND_LABEL = { holding: "持株会社と子会社", parent: "親会社と子会社", group: "グループ", alliance: "提携", successor: "合併・承継（承継した法人→なくなった法人）" };
 export const REL_SRC_LABEL = { houjin: "法人番号データ", edinet: "EDINET", name: "社名の規則", phone: "社名の規則＋電話が同じ", domain: "社名の規則＋ドメインが同じ", manual: "手で確認" };
-export const OWNER_HOW_LABEL = { only: "1社だけが使う", own: "自社（ネオキャリア）の番号", callresult: "架電の結果（番号違い・別会社）", sf: "SF の取引先・リード", group: "グループの代表番号（親会社・持株会社）", area: "市外局番と所在地", rows: "行の数と新しさ" };
+export const OWNER_HOW_LABEL = { only: "1社だけが使う", own: "自社（ネオキャリア）の番号", person: "電話で確かめた（架電画面）", callresult: "架電の結果（番号違い・別会社）", sf: "SF の取引先", group: "グループの代表番号（親会社・持株会社）", area: "市外局番と所在地", rows: "行の数と新しさ" };
 const DOMAIN_GROUP_MAX = 10;   // ドメインが同じ法人がこれより多いとき（信用金庫の shinkin.co.jp など）は、関係を作らない（組が増えすぎて役に立たない）
 const MANY = 5;                // これ以上の法人が同じ番号を使うときは、代行・コールセンターの番号かもしれないので、行の数・市外局番では決めない
 
@@ -54,41 +57,11 @@ const multiVals = (e) => (e instanceof Set ? [...e] : e === undefined ? [] : [e]
 const majority = (arr) => { const c = new Map(); let best = "", bn = 0; for (const v of arr) { if (!v) continue; const n = (c.get(v) || 0) + 1; c.set(v, n); if (n > bn) { best = v; bn = n; } } return best; };
 
 /**
- * 法人番号の候補から1つに決める（DB なし）。n＝normName、a＝normAddress、p＝normPhone。idx＝{ byKey: Map(nkey→[法人]), byKana: Map(kkey→[法人]) }
- * 返り値 { st: "ok"（決まった）| "many"（候補が複数）| "none"（見つからない）| "far"（1つだけ見つかったが所在地が合わない・法人格が書かれていない）, h, how, n（候補の数）, prefs }
- */
-export function matchHoujin(n, a, p, idx) {
-  if (!n || !n.usable) return { st: "none" };
-  let cands = idx.byKey.get(n.full) || [], via = "";
-  if (!cands.length && n.core !== n.full) cands = idx.byKey.get(n.core) || [];
-  if (!cands.length && /^[ァ-ヶ]+$/.test(n.core)) { cands = idx.byKana.get("k:" + n.core) || []; via = "（ふりがな）"; }
-  if (!cands.length) return { st: "none" };
-  let clsNote = "";
-  if (n.cls) { const same = cands.filter((h) => !h.cls || h.cls === n.cls); if (same.length) cands = same; else clsNote = "（法人格が違う）"; }
-  const open = cands.filter((h) => !h.closeDate); if (open.length) cands = open;
-  const ok = (h, how) => ({ st: "ok", h, how: how + via + clsNote, n: cands.length });
-  const prefs = a.pref ? [a.pref] : p && p.kind === "fixed" ? p.prefs : [];
-  const byAddr = !!a.pref;
-  if (prefs.length) {
-    const inP = cands.filter((h) => prefs.includes(h.pref));
-    if (inP.length === 1) return ok(inP[0], byAddr ? "社名＋都道府県" : "社名＋市外局番");
-    if (inP.length > 1) {
-      if (a.city) { const inC = inP.filter((h) => sameCity(h.city, a.city)); if (inC.length === 1) return ok(inC[0], "社名＋市区町村"); }
-      return { st: "many", n: inP.length, prefs: [...new Set(inP.map((h) => h.pref))].slice(0, 5) };
-    }
-    // 所在地の県に候補が無い：候補が1つで、法人格も書かれて合っているなら、その法人の支店・営業所とみなす（法人格が無いと、登記の無い同じ名前のお店かもしれない）
-    if (cands.length === 1) return n.cls && !clsNote ? ok(cands[0], "社名だけ（所在地はほかの県）") : { st: "far", n: 1, prefs: [cands[0].pref] };
-    return { st: "many", n: cands.length, prefs: [...new Set(cands.map((h) => h.pref))].slice(0, 5) };
-  }
-  if (cands.length === 1) return ok(cands[0], "社名だけ（全国で1つ）");
-  return { st: "many", n: cands.length, prefs: [...new Set(cands.map((h) => h.pref))].slice(0, 5) };
-}
-
-/**
  * 行から法人・事業所・電話の持ち主・関係を組み立てる（DB なし）。
  * rows＝[{ id, co, tel, url, addr, neg（行の架電の結果に「番号違い・別会社」）, at（取り込んだ時刻 ms） }]（残す行を先に並べる。先の行が代表）
  * opt：houjin＝[mc_houjin の行]、negLogs＝[{ row（行の位置）, tel }]（MOCHICALL の架電の記録で番号違い・別会社）、
- *      sfRecs＝[{ company, phones }]（SF の取引先・リードの索引。無ければ null）、oldCompanyOfRow＝(i)=>段階2の会社の番号（前の数を数えるだけ）
+ *      sfRecs＝[{ company, phones }]（SF の取引先の索引。無ければ null）、picks＝[{ tel, i（決めたときの行の位置。無くなっていれば undefined）, no, core }]（人が決めた持ち主）、
+ *      edinet＝[{ jcn（提出会社の法人番号）, name, addr, kind }]（有価証券報告書の関係会社）、seen＝法人番号と突き合わせずみの組（loadSeen）、oldCompanyOfRow＝(i)=>段階2の会社の番号（前の数を数えるだけ）
  */
 export async function buildEntities(rows, opt = {}) {
   const t0 = Date.now(), N = rows.length;
@@ -103,8 +76,8 @@ export async function buildEntities(rows, opt = {}) {
   //   行ごとの値は「列の配列」で持つ（36万行それぞれに正規化の結果の入れ物を作ると、数百MB を食ってサーバーが止まるおそれがあるため。2026-12-14 に作り物の36万行で測った）
   const byKey = new Map(), byKana = new Map(), byNo = new Map();
   for (const h of opt.houjin || []) { byNo.set(h.no, h); push(byKey, h.nkey, h); if (h.kkey) push(byKana, h.kkey, h); }
-  const idx = { byKey, byKana };
-  const hs = { houjinRecords: byNo.size, rowsTried: 0, rowsMatched: 0, byHow: {}, many: 0, none: 0, far: 0, attachedByName: 0, closedMatched: 0 };
+  const idx = { byKey, byKana, seen: opt.seen || null };
+  const hs = { houjinRecords: byNo.size, rowsTried: 0, rowsMatched: 0, byHow: {}, many: 0, none: 0, far: 0, new: 0, attachedByName: 0, closedMatched: 0 };
   const SK = new Array(N), CORE = new Array(N), CLS = new Array(N), SITE = new Array(N), TEL = new Array(N), TK = new Array(N), DOM = new Array(N), APREF = new Array(N), ACITY = new Array(N), LOC = new Array(N), MNO = new Array(N), MHOW = new Array(N), MST = new Array(N);
   const key = new Array(N).fill(null), coreNos = new Map();
   const intern = new Map(); const K = (s) => { const v = intern.get(s); if (v !== undefined) return v; intern.set(s, s); return s; };   // 同じ会社の鍵の文字を1つにまとめる（行の数だけ文字を作らない）
@@ -145,6 +118,7 @@ export async function buildEntities(rows, opt = {}) {
       let s = coreNos.get(n.core); if (!s) coreNos.set(n.core, s = new Set()); s.add(m.h.no);
     } else {
       hs[m.st]++; MST[i] = m.st;
+      if (m.st === "new") continue;   // 取り込みのあとに来た社名（まだ突き合わせていない）。次の取り込みで決まる
       const nm = m.st === "many" ? manyNames : m.st === "far" ? farNames : noneNames;
       const e = nm.get(n.core); if (e) e.rows++; else if (nm.size < 20000) nm.set(n.core, { company: String(r.co).slice(0, 60), rows: 1, candidates: m.n || 0, prefs: m.prefs || [], rowPref: loc || "" });
     }
@@ -159,7 +133,7 @@ export async function buildEntities(rows, opt = {}) {
     if (s && s.size === 1) {
       const no = [...s][0], h = byNo.get(no), branch = !!(SITE[i] && SITE[i].kind !== "本社");
       const prefs = APREF[i] ? [APREF[i]] : TK[i] === "fixed" ? normPhone(TEL[i]).prefs : [];
-      const placeOk = branch || (MST[i] !== "many" && MST[i] !== "far" && (!prefs.length || prefs.includes(h.pref)));
+      const placeOk = branch || (MST[i] !== "many" && MST[i] !== "far" && MST[i] !== "new" && (!prefs.length || prefs.includes(h.pref)));
       if ((!CLS[i] || !h.cls || CLS[i] === h.cls) && placeOk) { key[i] = K("h:" + no); hs.attachedByName++; continue; }
     }
     key[i] = K("n:" + CORE[i]);
@@ -228,6 +202,19 @@ export async function buildEntities(rows, opt = {}) {
     else { S.pref = majority(S.rows.map((i) => APREF[i])) || majority(S.rows.map((i) => LOC[i])); S.city = majority(S.rows.map((i) => ACITY[i])); }
   }
 
+  const corpByNo = new Map(); corps.forEach((C, c) => { if (C.no) corpByNo.set(C.no, c); });
+  const byCore = new Map(); for (let c = 0; c < corps.length; c++) if (!corps[c].own && corps[c].core.length >= 2 && !corps[c].key.startsWith("r:")) push(byCore, corps[c].core, c);
+  //   有価証券報告書の親子・関連会社：提出会社は法人番号で、相手は社名・法人格・都道府県で、うちの法人に1つだけ当たるときだけ使う
+  const edinet = [], edTop = new Set(), es = { rows: (opt.edinet || []).length, filerOutside: 0, notFound: 0, many: 0, used: 0 };
+  for (const x of opt.edinet || []) {
+    const f = corpByNo.get(x.jcn); if (f == null) { es.filerOutside++; continue; }
+    const n = normName(x.name), pref = normAddress(x.addr).pref;
+    const hit = (byCore.get(n.core) || []).filter((c) => { const cls = corps[c].h ? corps[c].h.cls : CLS[corps[c].rep]; return c !== f && (!cls || !n.cls || cls === n.cls) && (!pref || !corps[c].pref || pref === corps[c].pref); });
+    if (hit.length !== 1) { es[hit.length ? "many" : "notFound"]++; continue; }
+    const p = x.kind === "parent" ? hit[0] : f, c = x.kind === "parent" ? f : hit[0]; es.used++;
+    edinet.push({ p, c, kind: x.kind === "aff" ? "group" : HD_RE.test(corps[p].core) ? "holding" : "parent" }); if (x.kind !== "aff") edTop.add(`${p}|${c}`);
+  }
+
   // ---- ⑤ 電話の持ち主（1番号＝1事業所＝1法人） ----
   //   電話と法人の順に並べた行の番号で、番号ごとの組を順に見る（番号ごとに入れ物を作らない）
   const neg = new Set((opt.negLogs || []).map((x) => `${x.row}\u0000${x.tel}`));
@@ -246,6 +233,7 @@ export async function buildEntities(rows, opt = {}) {
   if (opt.sfRecs) { sfUsed = true; let k = 0; for (const rec of opt.sfRecs) { if (++k % 50000 === 0) await tick(); for (const ph of rec.phones || []) { const t = normPhone(ph).key; if (t && contested.has(t)) push(sfMap, t, normName(rec.company).core); } } }
   const phones = [], drops = [], open = [];
   const ps = { keys: telCount, contestedBefore: contested.size, contestedRows: 0, decided: 0, byHow: {}, open: 0, openWhy: {}, rowsDropped: 0, decidedExamples: [], openExamples: [], oldShared: 0 };
+  const pickOf = new Map((opt.picks || []).map((x) => [x.tel, x])); ps.picks = pickOf.size; ps.picksLost = 0;
   const relPairs = [];   // 電話が同じで社名に関係のある法人の組（⑥で関係にする）
   const pickSite = (c, uRows) => { const cnt = new Map(); for (const i of uRows) cnt.set(siteOf[i], (cnt.get(siteOf[i]) || 0) + 1); let best = -1, bn = -1; for (const s of corps[c].sites) { const n = cnt.get(s) || 0; if (n > bn) { best = s; bn = n; } } return best; };
   const nameOf = (c) => corps[c].name;
@@ -262,8 +250,14 @@ export async function buildEntities(rows, opt = {}) {
     for (const [, u] of m) ps.contestedRows += u.rows.length;
     const cands = [...m.keys()];
     let owner = -1, how = "", why = "";
+    // 人が電話で確かめて決めた持ち主（いちばん強い根拠）。決めたときの行 → 法人番号 → 社名の順に、いまの候補の中から探す
+    const pk = pickOf.get(tel);
+    if (pk) {
+      const c = pk.i != null && m.has(corpOf[pk.i]) ? corpOf[pk.i] : pk.no && m.has(corpByNo.get(pk.no)) ? corpByNo.get(pk.no) : cands.filter((x) => pk.core && (corps[x].core === pk.core || CORE[corps[x].rep] === pk.core))[0];
+      if (c != null) { owner = c; how = "person"; } else ps.picksLost++;
+    }
     const ownC = cands.filter((c) => corps[c].own);
-    if (ownC.length) { owner = ownC[0]; how = "own"; }
+    if (owner < 0 && ownC.length) { owner = ownC[0]; how = "own"; }
     let ok = cands.filter((c) => !m.get(c).neg && !corps[c].own);
     if (owner < 0) {
       if (!ok.length) why = "どの会社でも架電で「番号違い・別会社」";
@@ -278,6 +272,8 @@ export async function buildEntities(rows, opt = {}) {
     if (owner < 0 && !why && ok.length >= 2 && ok.length <= 20) {
       const tops = new Map();
       for (let a = 0; a < ok.length; a++) for (let b = a + 1; b < ok.length; b++) {
+        const ed = edTop.has(`${ok[a]}|${ok[b]}`) ? "a" : edTop.has(`${ok[b]}|${ok[a]}`) ? "b" : "";   // 有価証券報告書で親子と分かっている組は、社名の形より先に見る
+        if (ed) { push(tops, ed === "a" ? ok[a] : ok[b], ed === "a" ? ok[b] : ok[a]); continue; }
         const r = companyRelation(nameOf(ok[a]), nameOf(ok[b]));
         if (r.kind === "parent" || r.kind === "branch") { const top = r.top === "a" ? ok[a] : ok[b], sub = top === ok[a] ? ok[b] : ok[a]; push(tops, top, sub); relPairs.push({ p: top, c: sub, kind: r.kind === "branch" ? "group" : HD_RE.test(corps[top].core) ? "holding" : "parent", via: "phone", hint: tel }); }
         else if (r.kind === "group" || r.kind === "branch_sib") relPairs.push({ p: Math.min(ok[a], ok[b]), c: Math.max(ok[a], ok[b]), kind: "group", via: "phone", hint: tel });
@@ -340,18 +336,17 @@ export async function buildEntities(rows, opt = {}) {
     }
   }
   //   持株会社の名前（「〇〇ホールディングス」と「〇〇」）。電話・ドメインが同じでなくても、名前の芯がそのまま同じなら関係とみなす
-  const byCore = new Map(); for (let c = 0; c < corps.length; c++) if (!corps[c].own && corps[c].core.length >= 2 && !corps[c].key.startsWith("r:")) push(byCore, corps[c].core, c);
   for (let c = 0; c < corps.length; c++) {
     const C = corps[c]; if (C.own || !HD_RE.test(C.core)) continue;
     const base = C.core.replace(HD_RE, ""); if (base.length < 2) continue;
     for (const d of byCore.get(base) || []) if (d !== c) addRel(c, d, "holding", "name", byCore.get(base).length === 1 ? 0.7 : 0.4, base);
   }
   //   法人番号データの承継（合併でなくなった法人 → 承継した法人）
-  const corpByNo = new Map(); corps.forEach((C, c) => { if (C.no) corpByNo.set(C.no, c); });
   let successorOutside = 0;
   for (let c = 0; c < corps.length; c++) { const h = corps[c].h; if (!h || !h.successor) continue; const s = corpByNo.get(h.successor); if (s != null) addRel(s, c, "successor", "houjin", 1, h.successor); else successorOutside++; }
+  for (const x of edinet) addRel(x.p, x.c, x.kind, "edinet", x.kind === "group" ? 0.8 : 0.95);
   const relList = [...rels.values()];
-  const rs = { total: relList.length, byKind: {}, bySrc: {}, examples: [], domainTooMany: domTooMany, successorOutside };
+  const rs = { total: relList.length, byKind: {}, bySrc: {}, examples: [], domainTooMany: domTooMany, successorOutside, edinet: es };
   for (const e of relList) { bump(rs.byKind, REL_KIND_LABEL[e.kind] || e.kind); bump(rs.bySrc, REL_SRC_LABEL[e.src] || e.src); }
   const exKinds = new Map(); for (const e of relList) { const a = push(exKinds, e.kind, e); if (a.length > 4) a.pop(); }
   for (const [, a] of exKinds) for (const e of a) rs.examples.push({ kind: REL_KIND_LABEL[e.kind], src: REL_SRC_LABEL[e.src], conf: e.conf, parent: nameOf(e.p), child: nameOf(e.c), hint: e.hint || undefined });
@@ -396,6 +391,7 @@ export function ensureEntityTables() {
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_phone_site ON mc_phone (site_id)`);
     await q(`CREATE TABLE IF NOT EXISTS mc_phone_drop (row_id BIGINT NOT NULL, tel TEXT NOT NULL, owner_corp BIGINT, why TEXT, at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (row_id, tel))`);
     await q(`CREATE TABLE IF NOT EXISTS mc_phone_open (tel TEXT PRIMARY KEY, corps BIGINT[], why TEXT, at TIMESTAMPTZ DEFAULT now())`);
+    await q(`CREATE TABLE IF NOT EXISTS mc_phone_pick (tel TEXT PRIMARY KEY, row_id BIGINT, corp_no TEXT, name TEXT NOT NULL, corps BIGINT[], why TEXT, by_email TEXT, lead_id BIGINT, at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     await q(`CREATE TABLE IF NOT EXISTS mc_corp_rel (parent BIGINT NOT NULL, child BIGINT NOT NULL, kind TEXT NOT NULL, src TEXT NOT NULL, conf REAL, hint TEXT, made_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (parent, child, kind))`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_corp_rel_child ON mc_corp_rel (child)`);
     await q(`CREATE TABLE IF NOT EXISTS ${CHK} (id INT PRIMARY KEY, result JSONB, made_at TIMESTAMPTZ DEFAULT now())`);
@@ -406,7 +402,7 @@ const has = async (sql, p) => ((await P().query(sql, p)).rows.length > 0);
 const colExists = (t, c) => has(`SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`, [t, c]);
 
 /** 組み立てに使うものを DB から読む（行・法人番号・架電の結果・段階2の会社・前の晩の番号） */
-async function loadInputs() {
+async function loadInputs({ sf = null } = {}) {
   const main = await mcBalesMainKey().catch(() => "");
   const rs = (await P().query(`SELECT r.id::text AS id, COALESCE(r.data->>'companyName', r.data->>'company_name', '') AS co,
       COALESCE(NULLIF(r.data->>'companyTel1',''), NULLIF(r.data->>'company_tel1',''), r.data->>'personalTel', '') AS tel,
@@ -420,7 +416,7 @@ async function loadInputs() {
   const rows = rs.map((r) => ({ id: r.id, co: r.co, tel: r.tel, url: r.url, addr: r.addr, neg: !!r.neg, at: Number(r.at) || 0 }));
   const pos = new Map(rows.map((r, i) => [r.id, i]));
   await ensureHoujinTables();
-  const houjin = (await P().query(`SELECT no, name, kind, pref, city, close_date AS "closeDate", close_cause AS "closeCause", successor, nkey, cls, kkey FROM mc_houjin`)).rows;
+  const { seen, out: houjin } = await withSeen(async () => (await P().query(`SELECT no, name, kind, pref, city, close_date AS "closeDate", close_cause AS "closeCause", successor, nkey, cls, kkey FROM mc_houjin`)).rows);
   // MOCHICALL の架電の記録で「番号違い・別会社」と書いたもの（リードの行の番号 row_id があるものだけ）
   let negLogs = [];
   if (await colExists("mc_call_leads", "row_id").catch(() => false)) {
@@ -434,16 +430,27 @@ async function loadInputs() {
   const prev = new Map((await P().query(`SELECT sr.row_id::text AS r, s.corp_id::text AS c FROM mc_site_row sr JOIN mc_site s ON s.id = sr.site_id`)).rows.map((x) => [x.r, x.c]));
   const prevSites = new Map((await P().query(`SELECT id::text AS id, corp_id::text AS c, skey FROM mc_site`)).rows.map((x) => [`${x.c}\u0000${x.skey}`, x.id]));
   const before = (await P().query(`SELECT (SELECT count(*) FROM mc_company WHERE gone_at IS NULL)::int AS stage2, (SELECT count(*) FROM mc_company_rel WHERE kind = 'phone')::int AS stage2_phone`).catch(() => ({ rows: [{}] }))).rows[0];
-  let sfRecs = null, sfAt = null;
-  try { const m = await import("./mcsfsync.js"); const ix = m.sfIndexCached(); if (ix && ix.recs && Date.now() - ix.at < 36 * 3600e3) { sfRecs = ix.recs; sfAt = new Date(ix.at).toISOString(); } } catch { /* SF の索引が無ければ使わない */ }
-  return { rows, houjin, negLogs, oldCo, prev, prevSites, before, sfRecs, sfAt };
+  const picks = (await P().query(`SELECT tel, row_id::text AS r, corp_no AS no, name, at FROM mc_phone_pick`)).rows.map((x) => ({ tel: x.tel, at: +x.at, i: pos.get(x.r), no: x.no || "", core: normName(x.name).core }));
+  const edinet = await edinetRels().catch(() => []);
+  // SF の取引先の索引：手で動かしたときだけ作る（2026-12-24 オーナー）。2行以上が使う番号に載っている取引先だけを持つ
+  let sfRecs = null; const sfInfo = { asked: !!sf, calls: 0, read: 0, kept: 0, error: "" };
+  if (sf) {
+    _st.step = "SF の取引先を読む";
+    try {
+      const one = new Set(), two = new Set(); for (const r of rows) { const t = normPhone(r.tel).key; if (t) (one.has(t) ? two : one).add(t); }
+      const x = await (await import("./mcsfsync.js")).sfAcctPhones(await sf(), (p) => two.has(normPhone(p).key));
+      sfRecs = x.recs; Object.assign(sfInfo, { calls: x.calls, read: x.read, kept: x.recs.length, cached: x.cached, at: new Date().toISOString() });
+    } catch (e) { sfInfo.error = String(e && e.message || e).slice(0, 200); console.warn("[mcentity] SF の取引先を読めなかったので、SF を根拠に使わずに組み立てます：", sfInfo.error); }
+  }
+  return { rows, houjin, negLogs, oldCo, prev, prevSites, before, sfRecs, sfInfo, picks, edinet, seen };
 }
 
 const _st = { running: false, step: "", note: "", at: null, error: "" };
 export const entityProgress = () => ({ ..._st });
 
-/** 1回組み立てて書く（夜の窓の中だけ。force なら窓の外でも）。戻り値 { done, note } */
-export async function entityStep({ force = false, now } = {}) {
+let _sfOwner = null;   // SF を読むときの持ち主（registerMcEntity で受け取る）
+/** 1回組み立てて書く（夜の窓の中だけ。force なら窓の外でも）。sf＝SF の取引先も読んで持ち主の根拠に使う（手で動かしたときだけ。夜の自動では使わない）。戻り値 { done, note } */
+export async function entityStep({ force = false, now, sf = false } = {}) {
   if (_st.running) return { done: false, note: "いま動いています" };
   if (!force && !inNight(now)) return { done: false, note: "夜の窓の外なので動きません" };
   Object.assign(_st, { running: true, step: "読む", note: "", at: new Date().toISOString(), error: "" });
@@ -453,10 +460,10 @@ export async function entityStep({ force = false, now } = {}) {
     if (!(await colExists("mochica_bales_rows", "id")) || (await has(`SELECT 1 FROM mochica_bales_rows WHERE id IS NULL LIMIT 1`))) {
       _st.note = "段階1の行の番号（mochica_bales_rows.id）がまだ揃っていません。揃った夜から組み立てます"; return { done: false, note: _st.note };
     }
-    const inp = await loadInputs();
+    const inp = await loadInputs({ sf: sf ? _sfOwner : null });
     _st.step = "組み立てる";
-    const b = await buildEntities(inp.rows, { houjin: inp.houjin, negLogs: inp.negLogs, sfRecs: inp.sfRecs, oldCompanyOfRow: (i) => inp.oldCo.get(inp.rows[i].id) });
-    inp.houjin = inp.oldCo = inp.sfRecs = null;   // 組み立てが済んだら手放す（書く間のメモリを減らす）
+    const b = await buildEntities(inp.rows, { houjin: inp.houjin, negLogs: inp.negLogs, sfRecs: inp.sfRecs, picks: inp.picks, edinet: inp.edinet, seen: inp.seen, oldCompanyOfRow: (i) => inp.oldCo.get(inp.rows[i].id) });
+    inp.houjin = inp.oldCo = inp.sfRecs = inp.seen = null;   // 組み立てが済んだら手放す（書く間のメモリを減らす）
     _st.step = "番号を決める";
     const { rows } = inp;
     const groups = b.corps.map((C) => C.rows.map((i) => rows[i].id));
@@ -469,11 +476,14 @@ export async function entityStep({ force = false, now } = {}) {
     const freshS = needS ? (await P().query(`SELECT nextval('mc_site_id_seq')::text AS id FROM generate_series(1, $1)`, [needS])).rows.map((x) => x.id) : [];
     k = 0; for (let s = 0; s < siteId.length; s++) if (siteId[s] == null) siteId[s] = freshS[k++];
     _st.step = "書く";
+    const was = ((await P().query(`SELECT result FROM ${CHK} WHERE id = 3`)).rows[0] || {}).result;   // 前の回の数字（前後を並べて見るため、要るものだけ残す）
+    const prevRun = was && was.phonesShared ? { at: was.at, rows: was.rows, corps: was.corps && was.corps.after, withNo: was.corps && was.corps.withNo, houjinRecords: was.houjin && was.houjin.houjinRecords, rowsMatched: was.houjin && was.houjin.rowsMatched, contested: was.phonesShared.contestedBefore, decided: was.phonesShared.decided, open: was.phonesShared.open, byHow: was.phonesShared.byHow, relations: was.relations && was.relations.total } : null;
     const hMeta = await houjinMeta().catch(() => null);   // 取引の外で読む（取引の途中に別の接続で問い合わせない）
     const c = await P().connect();
     const ins = async (sql, cols, n, size = 5000) => { for (let i = 0; i < n; i += size) await c.query(sql, cols.map((f) => { const a = []; for (let j = i; j < Math.min(n, i + size); j++) a.push(f(j)); return a; })); };
     try {
       await c.query("BEGIN");
+      await c.query(`SELECT pg_advisory_xact_lock(${PICK_LOCK})`);   // 書いている間は、架電画面の「決める・戻す」を断る（待たせずに、少しおいて押してもらう）
       await c.query(`UPDATE mc_corp SET corp_no = NULL WHERE corp_no IS NOT NULL`);   // 法人番号の一意の決まりに、入れ替えの途中でぶつからないように
       await ins(`INSERT INTO mc_corp (id, corp_no, rep_row_id, how) SELECT * FROM unnest($1::bigint[], $2::text[], $3::bigint[], $4::text[])
         ON CONFLICT (id) DO UPDATE SET corp_no = EXCLUDED.corp_no, rep_row_id = EXCLUDED.rep_row_id, how = EXCLUDED.how, gone_at = NULL, merged_into = NULL`,
@@ -498,9 +508,13 @@ export async function entityStep({ force = false, now } = {}) {
       await c.query(`DELETE FROM mc_corp_rel WHERE src <> 'manual'`);
       await ins(`INSERT INTO mc_corp_rel (parent, child, kind, src, conf, hint) SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::real[], $6::text[]) ON CONFLICT DO NOTHING`,
         [(j) => idOf[b.rels[j].p], (j) => idOf[b.rels[j].c], (j) => b.rels[j].kind, (j) => b.rels[j].src, (j) => b.rels[j].conf, (j) => b.rels[j].hint || null], b.rels.length);
+      //   読んだあと・組み立てている間に、架電画面で決めた・取り消したものを、上の書き込みに重ねる
+      const p0 = new Map(inp.picks.map((x) => [x.tel, x.at])), p1 = new Map((await c.query(`SELECT p.tel, p.at, COALESCE(s.corp_id, (SELECT c.id FROM mc_corp c WHERE c.corp_no = p.corp_no AND c.gone_at IS NULL LIMIT 1))::text AS corp FROM mc_phone_pick p LEFT JOIN mc_site_row sr ON sr.row_id = p.row_id LEFT JOIN mc_site s ON s.id = sr.site_id`)).rows.map((x) => [x.tel, x]));
+      for (const [tel, x] of p1) if (x.corp && p0.get(tel) !== +x.at) await setOwner(c, tel, x.corp, await candsOf(c, tel));
+      for (const tel of p0.keys()) if (!p1.has(tel)) await reopen(c, tel, [], "決めたあとに取り消された");
       const stats = { ...b.stats, before: { stage2Companies: inp.before.stage2 ?? null, stage2PhoneRelations: inp.before.stage2_phone ?? null },
         corps: { ...b.stats.corps, before: inp.before.stage2 ?? null, keptIds: b.corps.length - need, newIds: need, retiredIds: gone.length },
-        evidence: { negRowsFromBales: inp.rows.filter((r) => r.neg).length, negFromCallLogs: inp.negLogs.length, sfIndexAt: inp.sfAt },
+        evidence: { negRowsFromBales: inp.rows.filter((r) => r.neg).length, negFromCallLogs: inp.negLogs.length, sf: inp.sfInfo, edinetRows: inp.edinet.length }, prevRun,
         houjinFile: hMeta, done: true, at: new Date().toISOString() };
       await c.query(`INSERT INTO ${CHK} (id, result, made_at) VALUES (3, $1::jsonb, now()) ON CONFLICT (id) DO UPDATE SET result = EXCLUDED.result, made_at = EXCLUDED.made_at`, [JSON.stringify(stats)]);
       await c.query("COMMIT");
@@ -515,9 +529,87 @@ export async function entityStep({ force = false, now } = {}) {
   } finally { _st.running = false; }
 }
 
+// ---------------------------------------------------------------------------
+// 決めきれない番号を、架電画面で1タップして決める（2026-12-24 オーナー）
+// ---------------------------------------------------------------------------
+const PICK_WHY = "電話で確かめた（架電画面）";
+const CORP_NAMES = `SELECT c.id::text AS id, c.corp_no AS no, h.name AS hname, h.pref, COALESCE(NULLIF(r.data->>'companyName',''), r.data->>'company_name', '') AS rname
+  FROM mc_corp c LEFT JOIN mc_houjin h ON h.no = c.corp_no LEFT JOIN mochica_bales_rows r ON r.id = c.rep_row_id WHERE c.id = ANY($1::bigint[])`;
+const corpName = (x) => nfkc(x.hname || x.rname).slice(0, 80);
+/** その番号のうち、持ち主を決めきれないものと候補の会社（主キーで引くだけ。無ければ空）。company＝いま開いている会社（候補の先頭に出す）。by＝見ている人：この人が1日以内に決めた番号は done（決めた社名）つきで返す（次の会社へ進んだあとでも、開き直して戻せるように） */
+export async function phoneOpenOf(phones, company = "", by = "") {
+  const tels = new Map(); for (const p of phones || []) { const t = normPhone(p).key; if (t && !tels.has(t)) tels.set(t, String(p)); }
+  if (!tels.size) return [];
+  await ensureEntityTables();
+  const os = (await P().query(`SELECT tel, corps::text[] AS corps, '' AS done FROM mc_phone_open WHERE tel = ANY($1::text[])
+    UNION ALL SELECT tel, corps::text[], name FROM mc_phone_pick WHERE tel = ANY($1::text[]) AND by_email = $2 AND at > now() - interval '1 day'`, [[...tels.keys()], by])).rows; if (!os.length) return [];
+  await ensureHoujinTables();
+  const names = new Map((await P().query(CORP_NAMES, [[...new Set(os.flatMap((o) => o.corps))]])).rows.map((x) => [x.id, x])), me = normName(company).core;
+  return os.map((o) => ({ tel: o.tel, phone: tels.get(o.tel), ...(o.done ? { done: o.done } : {}), items: o.corps.map((id) => names.get(id)).filter((x) => x && corpName(x)).map((x) => ({ corp: x.id, name: corpName(x), pref: x.pref || "", mine: !!me && [normName(x.hname || "").core, normName(x.rname).core].includes(me) })).sort((a, b) => b.mine - a.mine) })).filter((o) => o.items.length >= 2);
+}
+/** その番号の候補の会社（決めきれない一覧にあればそれ。無ければ、いまの持ち主と、外した行の会社） */
+async function candsOf(c, tel) {
+  const o = (await c.query(`SELECT corps::text[] AS corps FROM mc_phone_open WHERE tel = $1`, [tel])).rows[0]; if (o) return o.corps;
+  return (await c.query(`SELECT s.corp_id::text AS c FROM mc_phone p JOIN mc_site s ON s.id = p.site_id WHERE p.tel = $1
+    UNION SELECT s.corp_id::text FROM mc_phone_drop d JOIN mc_site_row sr ON sr.row_id = d.row_id JOIN mc_site s ON s.id = sr.site_id WHERE d.tel = $1`, [tel])).rows.map((x) => x.c);
+}
+/** 番号の持ち主を corp にする（取引の中で呼ぶ）。ほかの会社の行は消さず、外した記録に残す。会社がもう無ければ null */
+async function setOwner(c, tel, corp, cands) {
+  const rs = (await c.query(`SELECT sr.row_id::text AS r, s.id::text AS s, s.corp_id::text AS c, COALESCE(NULLIF(b.data->>'companyTel1',''), NULLIF(b.data->>'company_tel1',''), b.data->>'personalTel', '') AS tel
+    FROM mc_site s JOIN mc_site_row sr ON sr.site_id = s.id JOIN mochica_bales_rows b ON b.id = sr.row_id WHERE s.corp_id = ANY($1::bigint[])`, [[...new Set([...cands, corp])]])).rows.filter((x) => normPhone(x.tel).key === tel);
+  const mine = rs.filter((x) => x.c === corp), site = majority(mine.map((x) => x.s)) || ((await c.query(`SELECT id::text AS s FROM mc_site WHERE corp_id = $1 AND gone_at IS NULL ORDER BY skey LIMIT 1`, [corp])).rows[0] || {}).s;
+  if (!site) return null;
+  await c.query(`INSERT INTO mc_phone (tel, site_id, kind, how) VALUES ($1,$2,$3,'person') ON CONFLICT (tel) DO UPDATE SET site_id = EXCLUDED.site_id, how = EXCLUDED.how, at = now()`, [tel, site, normPhone(tel).kind]);
+  await c.query(`DELETE FROM mc_phone_drop WHERE tel = $1`, [tel]);
+  const other = rs.filter((x) => x.c !== corp).map((x) => x.r);
+  if (other.length) await c.query(`INSERT INTO mc_phone_drop (row_id, tel, owner_corp, why) SELECT r, $2, $3, $4 FROM unnest($1::bigint[]) AS r`, [other, tel, corp, PICK_WHY]);
+  await c.query(`DELETE FROM mc_phone_open WHERE tel = $1`, [tel]);
+  return { row: mine[0] ? mine[0].r : null, dropped: other.length };
+}
+/** 人の決めで持ち主になっている番号を「決めきれない」に戻す（取引の中で呼ぶ）。組み立て直しで会社の番号が変わっていることがあるので、候補はいまの行から出す。人の決めでなくなっていれば何もしない */
+async function reopen(c, tel, corps, why) {
+  if (!((await c.query(`SELECT how FROM mc_phone WHERE tel = $1 FOR UPDATE`, [tel])).rows[0] || {}).how?.startsWith("person")) return;
+  const now = await candsOf(c, tel), cands = now.length >= 2 ? now : corps;
+  if (cands.length < 2) { await c.query(`UPDATE mc_phone SET how = 'only' WHERE tel = $1`, [tel]); return; }   // もう1社しか使っていない番号
+  await c.query(`DELETE FROM mc_phone WHERE tel = $1`, [tel]); await c.query(`DELETE FROM mc_phone_drop WHERE tel = $1`, [tel]);
+  await c.query(`INSERT INTO mc_phone_open (tel, corps, why) VALUES ($1, $2::bigint[], $3) ON CONFLICT (tel) DO NOTHING`, [tel, cands, why]);
+}
+const PICK_LOCK = 20261225;   // 組み立ての書き込みと、架電画面の「決める・戻す」がぶつからないための印の番号
+/** 1つの取引で動かす。組み立てが書いている間は、待たせずに断る */
+async function pickTx(fn) {
+  await ensureEntityTables(); await ensureHoujinTables();
+  const c = await P().connect();
+  try {
+    await c.query("BEGIN");
+    const free = (await c.query(`SELECT pg_try_advisory_xact_lock_shared(${PICK_LOCK}) AS ok`)).rows[0].ok;
+    const r = free ? await fn(c) : { ok: false, status: 409, error: "会社データを組み立て直しているところです。1分ほどおいて、もう一度押してください" };
+    await c.query(r.ok ? "COMMIT" : "ROLLBACK"); return r;
+  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; } finally { c.release(); }
+}
+/** 決めきれない番号の持ち主を、候補の中の1社に決める */
+export const pickPhoneOwner = ({ tel, corp, by = "", leadId = null }) => pickTx(async (c) => {
+  const o = (await c.query(`SELECT tel, corps::text[] AS corps, why FROM mc_phone_open WHERE tel = $1 FOR UPDATE`, [String(tel)])).rows[0], id = String(corp);
+  if (!o) return { ok: false, status: 409, error: "この番号の会社は、もう決まっています。会社を開き直すと最新になります" };
+  if (!o.corps.includes(id)) return { ok: false, status: 400, error: "候補にない会社です。会社を開き直して、もう一度選んでください" };
+  const nm = (await c.query(CORP_NAMES, [[id]])).rows[0], s = nm && await setOwner(c, o.tel, id, o.corps);
+  if (!s) return { ok: false, status: 409, error: "この会社はもうまとめ直されています。会社を開き直して、もう一度選んでください" };
+  await c.query(`INSERT INTO mc_phone_pick (tel, row_id, corp_no, name, corps, why, by_email, lead_id, at) VALUES ($1,$2,$3,$4,$5::bigint[],$6,$7,$8,now())
+    ON CONFLICT (tel) DO UPDATE SET row_id=EXCLUDED.row_id, corp_no=EXCLUDED.corp_no, name=EXCLUDED.name, corps=EXCLUDED.corps, why=EXCLUDED.why, by_email=EXCLUDED.by_email, lead_id=EXCLUDED.lead_id, at=now()`, [o.tel, s.row, nm.no || null, corpName(nm), o.corps, o.why, by || null, leadId]);
+  return { ok: true, tel: o.tel, corp: id, name: corpName(nm), dropped: s.dropped };
+});
+/** 決めたのを取り消して、「決めきれない」に戻す（押し間違い用。決めた本人だけ。admin はだれのでも） */
+export const unpickPhoneOwner = ({ tel, by = "", admin = false }) => pickTx(async (c) => {
+  const p = (await c.query(`SELECT tel, corps::text[] AS corps, why, by_email FROM mc_phone_pick WHERE tel = $1 FOR UPDATE`, [String(tel)])).rows[0];
+  if (!p) return { ok: false, status: 404, error: "この番号は、まだだれも決めていません" };
+  if (!admin && p.by_email !== by) return { ok: false, status: 403, error: "ほかの人が決めた番号です。戻すときは管理者に伝えてください" };
+  await c.query(`DELETE FROM mc_phone_pick WHERE tel = $1`, [p.tel]);
+  await reopen(c, p.tel, p.corps || [], p.why);
+  return { ok: true, tel: p.tel };
+});
+
 /** 確かめ（check=normalize）：夜に作った数字と、いまの表の様子 */
 export async function normalizeCheck() {
-  await ensureEntityTables();
+  await ensureEntityTables(); await ensureHoujinTables();
   const saved = (await P().query(`SELECT result, made_at FROM ${CHK} WHERE id = 3`)).rows[0] || null;
   const live = (await P().query(`SELECT
       (SELECT count(*) FROM mc_corp WHERE gone_at IS NULL)::int AS corps,
@@ -528,6 +620,9 @@ export async function normalizeCheck() {
       (SELECT count(*) FROM mc_phone_drop)::int AS phone_drops,
       (SELECT count(*) FROM mc_phone_open)::int AS phones_open,
       (SELECT count(*) FROM mc_corp_rel)::int AS relations,
+      (SELECT count(*) FROM mc_phone_pick)::int AS phones_picked,
+      (SELECT count(*) FROM mc_houjin)::int AS houjin_records,
+      (SELECT count(*) FROM mc_corp c WHERE c.gone_at IS NULL AND c.corp_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mc_houjin h WHERE h.no = c.corp_no))::int AS corp_no_not_in_houjin,
       (SELECT count(*) FROM (SELECT p.tel FROM mc_phone p JOIN mc_site s ON s.id = p.site_id GROUP BY p.tel HAVING count(DISTINCT s.corp_id) > 1) z)::int AS phones_on_many_corps`)).rows[0];
   const rowsNow = (await P().query(`SELECT count(*)::int AS n, count(sr.row_id)::int AS with_site FROM mochica_bales_rows r JOIN mochica_bales_lists l ON l.list_key = r.list_key AND l.run_at = r.run_at AND l.status IS DISTINCT FROM 'running' LEFT JOIN mc_site_row sr ON sr.row_id = r.id`).catch(() => ({ rows: [{}] }))).rows[0];
   live.rows_now = rowsNow.n ?? null; live.rows_without_site = rowsNow.n != null ? rowsNow.n - rowsNow.with_site : null;
@@ -535,17 +630,18 @@ export async function normalizeCheck() {
   const note = !last ? "まだ組み立てていません（夜の窓に、管理者が mochicall_rebuild_check の check=normalize・fresh=true で動かします。夜の自動は MCCALL_ENTITY_AUTO=1 のときだけ）"
     : `夜に組み立てた数字です（${new Date(saved.made_at).toISOString()}）。読み先は段階2のまま（架電画面はまだ段階2の会社を読みます）`;
   return { ok: !!(last && last.done), progress: entityProgress(), houjin: { progress: houjinProgress(), last: await houjinMeta().catch(() => null) }, live, last, lastAt: saved ? saved.made_at : null, note,
-    external: EXTERNAL };
+    houjinMB: await P().query(`SELECT round(pg_total_relation_size('mc_houjin') / 1048576.0)::int AS mb`).then((r) => r.rows[0].mb).catch(() => null), edinet: await edinetState().catch(() => null), external: EXTERNAL };
 }
 // 外のデータ（グループ・親子）を取れるか（2026-12-14 に調べた。鍵・登録が要るものは使っていない）
 export const EXTERNAL = {
   houjin: "国税庁の法人番号公表サイトの全件データ：登録も鍵も要らない（無料）。夜の窓に読む（いまは管理者が手で動かす。週1回の自動は MCCALL_HOUJIN_AUTO=1 のとき）。親子・グループの情報は無い（合併の承継先だけある）",
   gbizinfo: "gBizINFO：API にはトークンの申請（無料・利用者登録）が要る。中身は法人の基本情報・補助金・届出・表彰・財務などで、親会社・子会社・グループの情報は無い",
-  edinet: "EDINET（有価証券報告書の「関係会社の状況」）：API v2 は API キーの発行（無料・アカウント登録と電話の確認）が要る。上場会社とその子会社だけで、書類の中の表を読む手間がかかる。オーナーの登録待ち（使っていない）",
+  edinet: "EDINET（有価証券報告書の「関係会社の状況」）：API v2 は API キーの発行（無料・アカウント登録と電話の確認）が要る。上場会社などの提出会社と、その親会社・子会社・関連会社だけ。キーを環境変数 EDINET_API_KEY に入れて、管理者が手で動かしたときだけ読む（mcedinet.js）",
 };
 
 /** 管理者の API と、夜の窓の自動の組み立て（毎晩1回。MCCALL_ENTITY_AUTO=1 のときだけ。法人番号の取り込みを試し終えてから） */
-export function registerMcEntity(app, { adminOnly }) {
+export function registerMcEntity(app, { adminOnly, getOwner = null }) {
+  _sfOwner = getOwner;
   ensureEntityTables().catch(() => {});
   app.get("/api/mccall/normalize", adminOnly(async (req, res) => {
     const out = { ok: true, progress: entityProgress() };
@@ -558,7 +654,7 @@ export function registerMcEntity(app, { adminOnly }) {
     if (why) return res.status(409).json({ error: why, night: true, canForce: true });
     if (_st.running) return res.json({ ok: true, started: false, progress: entityProgress() });
     const wait = req.body && req.body.wait === true;
-    const p = entityStep({ force: true });
+    const p = entityStep({ force: true, sf: !(req.body && req.body.sf === false) });
     if (wait) return res.json({ ok: true, ...(await p) });
     p.catch(() => {});
     res.json({ ok: true, started: true, note: "裏で組み立てを始めました。数分おいて check=normalize で数字を見てください" });
