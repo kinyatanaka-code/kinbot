@@ -84,7 +84,8 @@ import { startMcWatch, watchQueue, watchState, watchRecipients, weeklySummary, c
 import { registerMcAiUse } from "./mcaiuse.js";   // 左の並びの「AI利用状況」（MOCHICA のキーの Gemini を機能ごと・日ごと・記録ごとに。2026-12-22 福井さん）
 import { registerMcUsage } from "./mcusage.js";   // 使われない機能を数える（2026-11-27 福井さん。消すかどうかはオーナーが決める）
 import { ensureApo, startApo, registerMcApo } from "./mcapojob.js";   // アポ確率の予測と夜の学び直し（2026-11-27 オーナー「優先度の代わりにアポ確率で並べる」）
-import { registerMcCuts } from "./mccuts.js";
+import { registerMcCuts, cutGroupOf, cutsLeads } from "./mccuts.js";
+import { ensureMcBulk, registerMcBulk, bulkTimeline } from "./mcbulk.js";   // 左の並びの「メール一斉配信」「フォーム営業」（ASUMO から移した。実際に送るのはフラグ OFF の間は止めてある。2026-12-24 福井さん）
 import { registerMcListAna } from "./mclistana.js";   // リスト管理の「リスト分析」（直近90日・リストの属性×メンバー。2026-12-09）
 import { registerMcCallStats } from "./mccallstats.js";   // リスト管理の「リスト分析」タブの下の「コール分析」（月で選ぶ・組織／週／個人／個人×週のコール・接続・アポ。2026-12-18 餌取さん）
 import { registerMcMeasAna } from "./mcmeasana.js";   // リスト管理の「施策分析」（取り込んだリストを今かけさせている／いないに分け、そのほかのリストと比べる。2026-12-21）
@@ -496,6 +497,7 @@ async function ensure() {
     await ensureMcApoReply(q);   // アポの案内メールへの先方の返信（2026-12-03）
     await ensureMcHearReply(q);   // ヒアリングのメールへの先方の返信（2026-12-15）
     await ensureMcBan(q);   // アポ禁の申請（2026-12-07）
+    await ensureMcBulk(q);   // メール一斉配信・フォーム営業の配信・送った記録・配信停止の台帳（2026-12-24）
     // 受付ブロックで終わりにした会社を、一度だけ掛け直しに戻す（2026-12-09 福井さん「受付ブロックを定期的にアプローチ」「間隔が過ぎた分を戻す」）。
     //   11/26〜12/9 は受付ブロックを「もうかけない」にして、起動のたびに残った会社を終わりにしていた（その処理はここで置きかえた）。
     await reviveBlocked().catch((e) => console.warn("[mccall] 受付ブロックで終わりにした会社を戻せませんでした（次の起動でもう一度ためします）", e.message));
@@ -2091,6 +2093,11 @@ export function registerMcCall(app, deps) {
   registerMcUsage(app, { adminOnly, guard, isAdmin });
   registerMcAiUse(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
+  // メール一斉配信・フォーム営業（2026-12-24 福井さん）。送り先は切り口のグループ・リスト・会社から。実際に送るのは MC_BULK_MAIL_SEND・MC_FORMSALES_SEND が "1" のときだけ。中身は server/mcbulk.js
+  registerMcBulk(app, { guard, adminOnly, isAdmin, me, nameMap, getSettings, saveSettings, cutGroupOf, cutsLeads,
+    banHitIds: (rows) => banHitIds(rows), publicUrl: () => String(process.env.PUBLIC_URL || "").replace(/\/+$/, ""), secret: () => process.env.SESSION_SECRET || "",
+    sendMail: (owner, m) => gmailSend(owner, m), formRun,
+    formProfile: async (u, lead, b) => { const fake = { user: u }; const r = await formProfile(fake, lead, b); return { ready: r.ready, P: r.P }; } });
   registerMcListAna(app, { adminOnly, nameMap });
   //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM&to=YYYY-MM
   registerMcCallStats(app, { adminOnly, nameMap });
@@ -4652,6 +4659,8 @@ export function registerMcCall(app, deps) {
     const forms = (await P().query(`SELECT * FROM mc_form_sends WHERE lead_id=$1${blind ? " AND sender=$2" : ""} ORDER BY created_at DESC LIMIT 20`, blind ? [id, u] : [id]).catch(() => ({ rows: [] }))).rows;
     for (const s of forms) tl.push({ at: s.created_at, src: "kinbot", who: names.get(String(s.sender || "").toLowerCase()) || s.sender, title: "問い合わせフォーム",
       text: [FORM_ST[s.status] || s.status, s.url, s.note, s.sf_err ? "SF の活動には書けませんでした" : ""].filter(Boolean).join("\n") });
+    // メール一斉配信・フォーム営業で送った記録（「いつ何を送ったか」を架電の前に見えるように。2026-12-24）。実際には送っていない「送ったことにした」記録もそう分かる言葉で出る
+    tl.push(...await bulkTimeline(id, names, blind ? u : null).catch(() => []));
     // ほかの元データ（MOCHICA の別リスト・DOC・BALES の別の行・Zoom Phone・SF）を、由来に関係なく電話番号と会社名で集める（mchist.js）。
     //   SHOBO から書いた SF の活動は kinbot の記録と同じものなので、二重に出さないよう外す
     const past = blind ? { items: [], status: {} } : await pastApproach({ lead: { ...lead, sf_lead_id: lead.sf_lead_id || (sf && sf.lead && sf.lead.id) || null }, phones: phones.map((p) => p.digits), names,
