@@ -54,7 +54,7 @@ export function registerMcApoRemind(app, d) {
     const { person, email } = apoContact(g);
     const to = String((f.mail && f.mail.to) || "").trim() || (await apoMailTo(g, email, setter)).to;
     if (!to) return { ok: false, err: "お客様のメールアドレスが見つかりません" };
-    const start = new Date(g.apo_at), end = new Date(start.getTime() + fsApoMin(fs) * 60e3);
+    const start = new Date(g.apo_at), end = new Date(start.getTime() + (Number(g.apo_min) || fsApoMin(fs)) * 60e3);
     let th = null; try { th = await apoRemindThread(setter, to, f.mail && f.mail.threadId); } catch {}
     const same = setter === fs.email;
     const [s, other, zoomPass] = await Promise.all([senderOf({ user: setter, headers: {} }), same ? null : senderOf({ user: fs.email, headers: {} }).catch(() => null), zoomPassOf(room).catch(() => "")]);

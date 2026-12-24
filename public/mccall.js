@@ -47,7 +47,7 @@
     d: null, cache: new Map(), f: null, notices: [], ni: 0, toast: null, busy: false, mounted: false, src: null, reps: null, ldBack: null };
   let memoEl = null;
   const CALL_TOOLS = [["mccWork", "ヒアリングを入力"], ["mccMemoPanel", "架電メモを書く"]];
-  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", hoursAsk: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccWork", hearingPage: 0 });
+  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", hoursAsk: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccWork", hearingPage: 0 });
 
   // MOCHICA は Zoom Phone で架電する決まりなので、いつも Zoom アプリで発信する
   // （kinbot の Zoom 連携の状態を読む API は、インターンのアカウントでは開けないため見ない）
@@ -1712,7 +1712,8 @@
             <option value="">${canPick ? "結果を選んでください" : "発信すると選べます"}</option>
             ${rs.map((c, i) => `<option value="${esc(c.k)}" ${c.k === cur ? "selected" : ""}>${i < 10 ? `${(i + 1) % 10}. ` : ""}${esc(c.label)}</option>`).join("")}</select></label>
           ${f.outcome === "reject" ? `<label class="mcc-field">断りの理由<select class="mcc-sel" id="mccReason"><option value="">理由を選んでください</option>${reasons.map((r, i) => `<option value="${esc(r)}" ${r === f.reason ? "selected" : ""}>${(i + 1) % 10}. ${esc(r)}</option>`).join("")}</select></label>` : ""}
-          ${f.outcome === "apo" ? `<label class="mcc-field mcc-apo-in">アポの日時<input type="datetime-local" id="mccApo" value="${esc(f.apoAt)}" /></label>` : ""}
+          ${f.outcome === "apo" ? `<label class="mcc-field mcc-apo-in">アポの日時<input type="datetime-local" id="mccApo" value="${esc(f.apoAt)}" /></label>
+            <label class="mcc-field">商談の長さ<select class="mcc-sel" id="mccApoMin" title="カレンダーの予定・先方への案内メール・担当 FS への知らせが、この長さで出ます。「標準」は担当 FS のいつもの長さです">${apoMinOpts(f.apoMin)}</select></label>` : ""}
         </div>
         ${f.outcome === "closed" ? bizHtml() : ""}
         ${f.step === "when" && f.outcome === "absent" ? bandsHtml() : ""}
@@ -1758,7 +1759,7 @@
     const cn = $("mccConnect"); if (cn) cn.addEventListener("click", () => connect(true));
     bindFocus();
     if (showSlots) bindSlots($("mccSlots"));
-    if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKind())) loadSlots();
+    if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKey())) loadSlots();
     $("mccRec").addEventListener("click", record);
     // 発信したら受付の段階へ。日程の候補もこの時点で裏で読んでおく（担当者につながったらすぐ出せるように）
     //   もう発信しているのに押されたとき（描き直す前の一瞬に、手の「かける」と自動の発信が重なったとき）は、2本目をかけない（2026-12-05 コールモード）
@@ -1776,6 +1777,7 @@
       armT = setTimeout(() => { redial.classList.remove("armed"); lbl.textContent = was; }, 4000);
     }); }
     const hang = $("mccHang"); if (hang) hang.addEventListener("click", () => hangHelp(false));
+    const am = $("mccApoMin"); if (am) am.addEventListener("change", () => changeApoMin(am.value));
     const apo = $("mccApo"); if (apo) { apo.addEventListener("input", () => {
       S.f.apoAt = apo.value; S.f.apoWho = ""; S.f.apoOther = false;
       $("mccApoWho")?.remove();
@@ -2348,7 +2350,7 @@
   // プルダウンで結果を選び直したら、前に選んだ結果の続き（理由・日時・掛け直し）を消してから選んだことにする
   //   instant＝コールモード中にマウス・タップで選んだとき（入力の要らない結果は、そのまま記録して次へ）
   function pickResult(k, label, instant = false) {
-    Object.assign(S.f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, step: "reach" });
+    Object.assign(S.f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, step: "reach" });
     if (k) return choose(k, label, instant);
     drawCenter(); drawTalk(); drawWork(); queueFill();
   }
@@ -2358,7 +2360,7 @@
     //   担当者につながった状態の1段目で戻ると、受付の段階（10個の結果）へ戻る
     if (f.step === "reach") { if (!f.person) return; f.person = false; f.talkManual = null; }
     else if (f.step === "ready" && f.outcome === "reject") { f.reason = ""; f.step = "reason"; }
-    else Object.assign(f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoWho: "", nextAt: "", noRetry: false, step: "reach", talkManual: null });
+    else Object.assign(f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", noRetry: false, step: "reach", talkManual: null });
     drawCenter(); drawTalk(); drawWork();
   }
 
@@ -2367,12 +2369,28 @@
   const toLocalInput = (iso) => { const d = new Date(iso); const p2 = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; };
   //   顧客リスト（CS）の会社は、FS ではなく山田・山下の空きで出す（2026-12-01）。どちらの空きかで控えを分ける
   const slotKind = () => (S.d && S.d.lead && S.d.lead.src === "cust" ? "cs" : "");
-  const slotQ = (sep) => (slotKind() ? `${sep}lead=${encodeURIComponent(S.d.lead.id)}` : "");
+  //   商談の長さを選んだら、その長さがまるごと空いている枠だけを出す（控えも長さごとに分ける）（2026-12-24 福井さん）
+  const APO_MINS = [30, 45, 60, 90, 120];   // server/mccall.js の APO_MINS と同じ
+  const apoMinOpts = (v) => `<option value="">標準（ふだん60分）</option>${APO_MINS.map((m) => `<option value="${m}"${String(v) === String(m) ? " selected" : ""}>${m}分</option>`).join("")}`;
+  const apoMinNow = () => (S.f && S.f.apoMin) || "";
+  const slotKey = () => `${slotKind()}|${apoMinNow()}`;
+  const slotLen = () => (apoMinNow() && apoMinNow() !== "60" ? `${apoMinNow()}分枠` : "1時間枠");
+  const slotQ = (sep) => { const q = [slotKind() && `lead=${encodeURIComponent(S.d.lead.id)}`, apoMinNow() && `minutes=${apoMinNow()}`].filter(Boolean).join("&"); return q ? sep + q : ""; };
+  // 長さを変えたら空きを読み直す。選んでいた日時は残し、FS の名前は長さが変わると空いていないことがあるので消す（担当は記録のときにサーバーが選ぶ）
+  function changeApoMin(v) {
+    const f = S.f; f.apoMin = v; f.apoWho = ""; f.apoOther = false; f.dayOut = null;
+    drawCenter();   // 見出しの枠の長さも変わる。2週間の表は、控えの長さが違えばここで読み直す
+    if (f.slotDay) loadSlotDay(f.slotDay);
+    $("mccApoMin")?.focus();
+  }
   async function loadSlots() {
-    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots && S.slotsKind === slotKind()) return;
-    S.slots = { loading: true }; S.slotsKind = slotKind(); drawSlotsBox();
-    try { const j = await api(`/api/mccall/slots${slotQ("?")}`); S.slots = j; S.slotsAt = Date.now(); }
-    catch (e) { S.slots = { error: e.message }; }
+    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots && S.slotsKind === slotKey()) return;
+    const pending = S.slots = { loading: true }; S.slotsKind = slotKey(); drawSlotsBox();
+    let o;
+    try { o = await api(`/api/mccall/slots${slotQ("?")}`); }
+    catch (e) { o = { error: e.message }; }
+    if (S.slots !== pending) return;   // 読んでいる間に長さを変えたら、前の長さの空きは出さない
+    S.slots = o; if (!o.error) S.slotsAt = Date.now();
     drawSlotsBox();
   }
   // 日付を切り替えても、別の日の空きや読み込み中の結果が表示されないようにする
@@ -2381,7 +2399,7 @@
     f.slotDay = date;
     f.dayOut = null;
     S.dayCache = S.dayCache || new Map();
-    const ck = `${slotKind()}|${date}`;
+    const ck = `${slotKey()}|${date}`;
     const hit = date && S.dayCache.get(ck);
     if (hit && Date.now() - hit.at < 5 * 60e3) f.dayOut = hit.d;
     drawSlotTimes();
@@ -2431,7 +2449,7 @@
   function openSlotBig() {
     const o = S.slots; if (!o || !o.grid) return;
     const w = document.createElement("div"); w.className = "mcc-dlg"; w.setAttribute("role", "dialog"); w.setAttribute("aria-modal", "true"); w.setAttribute("aria-label", "2週間の空き");
-    w.innerHTML = `<div class="mcc-sg-wrap"><div class="mcc-slot-head"><h2>2週間の空き <small>1時間枠・明日から</small></h2><button type="button" class="mcc-btn" data-x>閉じる</button></div>${slotGridHtml(o, true)}</div>`;
+    w.innerHTML = `<div class="mcc-sg-wrap"><div class="mcc-slot-head"><h2>2週間の空き <small>${slotLen()}・明日から</small></h2><button type="button" class="mcc-btn" data-x>閉じる</button></div>${slotGridHtml(o, true)}</div>`;
     const prev = S.dlg; w._prev = prev; document.body.appendChild(w); S.dlg = w;
     const close = () => { w.remove(); S.dlg = prev && document.body.contains(prev) ? prev : null; };
     w.querySelector("[data-x]").addEventListener("click", close);
@@ -2485,7 +2503,7 @@
   function slotsHtml() {
     const mode = slotMode();
     return `<section id="mccSlots" aria-labelledby="mccSlotTitle">
-      <div class="mcc-slot-head"><h3 id="mccSlotTitle">空き日程 <small>1時間枠</small></h3>
+      <div class="mcc-slot-head"><h3 id="mccSlotTitle">空き日程 <small>${slotLen()}</small></h3>
         <div class="mcc-slot-tabs" role="group" aria-label="日程の探し方"><button type="button" data-stab="best" aria-pressed="${mode === "best"}">2週間</button><button type="button" data-stab="other" aria-pressed="${mode === "other"}">他の日程</button><button type="button" id="mccSlotBig" class="mcc-slot-big" title="名前まで見える大きな表で開く">${ICO.cal}大きく見る</button></div>
       </div>
       <div id="mccSlotBody">${mode === "best" ? slotBestHtml() : slotOtherHtml()}</div>
@@ -2917,7 +2935,7 @@
     const f = S.f; const L = S.d.lead; const company = L.company;
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
     const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null, hearHand: handList(), hearByMail: f.outcome === "apo" && f.reach === "person" && !!f.hearByMail,
-      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
+      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null, apoMin: f.outcome === "apo" && f.apoMin ? Number(f.apoMin) : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",
       // 担当者の印象（担当者と話せたときだけ・任意。押していなければ送らない）

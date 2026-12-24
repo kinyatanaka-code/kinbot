@@ -442,6 +442,8 @@ async function ensure() {
     // その架電がコールモード中だったか（2026-12-05 福井さん「コールモード」。効き目をレポートで比べるため）。
     //   空＝この列ができる前の記録・古い画面／0＝オフ／1＝オンで、手で「かける」を押した／2＝オンで、自動で発信した
     await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS call_mode SMALLINT`);
+    // アポを取った人が選んだ商談の長さ（分）（2026-12-24 福井さん）。空＝選んでいない（担当 FS の標準の長さ。fsApoMin）
+    await q(`ALTER TABLE mc_call_logs ADD COLUMN IF NOT EXISTS apo_min SMALLINT`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_attempt ON mc_call_logs(callback_for) WHERE callback_for IS NOT NULL AND NOT undone`);
     await q(`CREATE UNIQUE INDEX IF NOT EXISTS ix_mc_callback_slot ON mc_call_logs(lead_id,next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
     await q(`CREATE INDEX IF NOT EXISTS ix_mc_customer_due ON mc_call_logs(next_at) WHERE customer_quote IS NOT NULL AND NOT undone`);
@@ -5323,6 +5325,7 @@ export function registerMcCall(app, deps) {
       .catch(e => console.error("[mccall] 指定再架電の約束に結びつけられませんでした", e.message));
     if (quote) await callbacks().catch(e => console.error("[mccall] 次回の一覧更新で再割当します",e.message));
     if (outcome === "apo" && b.apoWho) await P().query(`UPDATE mc_call_logs SET apo_who=$2 WHERE id=$1`, [log.id, clip(b.apoWho, 80)]);
+    if (outcome === "apo" && apoMinIn(b.apoMin)) await P().query(`UPDATE mc_call_logs SET apo_min=$2 WHERE id=$1`, [log.id, apoMinIn(b.apoMin)]);
     if (hoursAsk) await P().query(`UPDATE mc_call_logs SET hours_ask=$2 WHERE id=$1`, [log.id, hoursAsk]);
     // 「かける」を押した時刻（間隔を測るため）。パソコンの時計のずれや古い画面の値で変な間隔にならないよう、直近2時間の中だけ受け取る
     { const t = Number(b.dialAt); if (Number.isFinite(t) && t <= Date.now() + 60e3 && t >= Date.now() - 2 * 3600e3) await P().query(`UPDATE mc_call_logs SET dialed_at=$2 WHERE id=$1`, [log.id, new Date(Math.min(t, Date.now()))]); }
@@ -6201,8 +6204,13 @@ export function registerMcCall(app, deps) {
   //   齊藤玲耶さんは45分（2026-11-30 福井さん）。名前の空白・齊/斎/齋の違いで外れないよう、下の名前で見る
   const FS_APO_MIN = [{ re: /玲耶/, min: 45 }];
   const fsApoMin = (m, def = 60) => { const n = String((m && m.name) || "").replace(/\s/g, ""); const r = FS_APO_MIN.find((x) => x.re.test(n)); return r ? r.min : def; };
-  // 空き判定も、その FS の長さで見る（45分の人は、後ろ15分に別の予定があっても空きに数える）
-  const freeAt = (busy, members, t, mins) => members.filter((m) => { const b = busy.get(m.email); const mm = fsApoMin(m, mins); return Array.isArray(b) && !b.some(([bs, be]) => bs < t + mm * 60e3 && be > t); });
+  // アポを取った人が商談の長さを選んだら、FS の標準よりそちらを先に使う（お客様と「30分で」と約束したのに、予定も案内メールも1時間で出るのを防ぐため。2026-12-24 福井さん）
+  //   画面の選択肢（public/mccall.js の APO_MINS）と同じもの。それ以外の値は「選んでいない」とみなす
+  const APO_MINS = [30, 45, 60, 90, 120];
+  const apoMinIn = (v) => (APO_MINS.includes(Number(v)) ? Number(v) : 0);
+  const apoMinOf = (g, fs) => Number(g && g.apo_min) || (fs ? fsApoMin(fs) : 60);
+  // 空き判定も、その FS の長さで見る（45分の人は、後ろ15分に別の予定があっても空きに数える）。exact＝選んだ長さがあるときは、だれでもその長さで見る
+  const freeAt = (busy, members, t, mins, exact = false) => members.filter((m) => { const b = busy.get(m.email); const mm = exact ? mins : fsApoMin(m, mins); return Array.isArray(b) && !b.some(([bs, be]) => bs < t + mm * 60e3 && be > t); });
   // 枠に出す「空いている FS」：自分のチームの FS を出し、自分のチームがだれも空いていないときだけ他チームを otherTeam の印つきで出す
   const slotOut = (t, free0, total, team) => { const j = new Date(t + 9 * 3600e3); const sp = splitFree(free0, team); const free = (sp.useOther ? sp.other : sp.mine).map((m) => m.name);
     return { at: new Date(t).toISOString(), md: `${j.getUTCMonth() + 1}/${j.getUTCDate()}`, dow: "日月火水木金土"[j.getUTCDay()], time: `${String(j.getUTCHours()).padStart(2, "0")}:${String(j.getUTCMinutes()).padStart(2, "0")}`, band: j.getUTCHours() < 12 ? "午前" : "午後", free, freeN: free.length, total, otherTeam: sp.useOther }; };
@@ -6220,12 +6228,13 @@ export function registerMcCall(app, deps) {
   app.get("/api/mccall/slots", guard(async (req, res) => {
     const { members, team, cs } = await slotPeople(req);
     if (!members.length) return res.json({ ok: true, slots: [], members: [], cs, reason: noPeople(cs) });
+    const want = apoMinIn(req.query.minutes);   // 選んだ商談の長さ（0＝標準）
     const now = Date.now(); const busy = await busyOf(req, members, new Date(now).toISOString(), new Date(now + 16 * 86400e3).toISOString());
     if (!busy) return res.json({ ok: true, slots: [], ...teamInfo(members, team), reason: "カレンダーの空きを読めませんでした。自分かクローザーの Google 連携を確かめてください" });
     const today = jstDayStart(new Date(now)).getTime(); const days = [];
     for (let d = 1; d <= 15; d++) {
       const day = today + d * 86400e3; const wd = new Date(day + 9 * 3600e3).getUTCDay(); if (wd === 0 || wd === 6) continue;
-      const slots = []; for (let h = 10; h < 18; h++) { const t = day + h * 3600e3; slots.push({ t, h, free: freeAt(busy, members, t, 60) }); }
+      const slots = []; for (let h = 10; h < 18; h++) { const t = day + h * 3600e3; slots.push({ t, h, free: freeAt(busy, members, t, want || 60, !!want) }); }
       days.push({ day, week: d <= 7 ? 1 : 2, best: Math.max(...slots.map((s) => slotScore(s.free, team))), slots });   // 自分のチームの FS が空いている日を先に
     }
     const pick = (w) => days.filter((x) => x.week === w && x.best > 0).sort((a, b) => (b.best - a.best) || (a.day - b.day)).slice(0, 3);
@@ -6245,7 +6254,7 @@ export function registerMcCall(app, deps) {
   // 選んだ1日の空き（30分きざみ・9〜19時・商談の長さ分まるごと空いている人）
   app.get("/api/mccall/slots/day", guard(async (req, res) => {
     const date = String(req.query.date || ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "日付が正しくありません" });
-    const mins = Math.max(15, Math.min(240, parseInt(req.query.minutes, 10) || 60));
+    const want = apoMinIn(req.query.minutes), mins = want || 60;
     const { members, team, cs } = await slotPeople(req);
     if (!members.length) return res.json({ ok: true, slots: [], cs, reason: noPeople(cs) });
     const day = Date.parse(`${date}T00:00:00+09:00`);
@@ -6253,7 +6262,7 @@ export function registerMcCall(app, deps) {
     if (!busy) return res.json({ ok: true, slots: [], reason: "カレンダーの空きを読めませんでした" });
     const out = [];
     for (let t = day + 9 * 3600e3; t + mins * 60e3 <= day + 19 * 3600e3; t += 30 * 60e3) {
-      if (t < Date.now() + 30 * 60e3) continue; const free = freeAt(busy, members, t, mins); if (free.length) out.push(slotOut(t, free, members.length, team));
+      if (t < Date.now() + 30 * 60e3) continue; const free = freeAt(busy, members, t, mins, !!want); if (free.length) out.push(slotOut(t, free, members.length, team));
     }
     res.json({ ok: true, slots: out, ...teamInfo(members, team), cs, unread: members.filter((m) => busy.get(m.email) === null).map((m) => m.name) });
   }));
@@ -6421,8 +6430,8 @@ export function registerMcCall(app, deps) {
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id LEFT JOIN mc_call_lists l ON l.id=g.list_id WHERE g.id=$1`, [logId])).rows[0];
     if (!g || !g.apo_at || g.outcome !== "apo" || (fix && (g.undone || g.apo_flow))) return null;
     const setter = String(g.caller || "").toLowerCase();
-    // MOCHICALL の候補は1時間枠（/api/mccall/slots と同じ）。担当 FS が決まったら、その人の長さ（fsApoMin）に直す
-    const start = new Date(g.apo_at), end60 = new Date(start.getTime() + 60 * 60e3);
+    // 長さは、アポを取った人が選んだもの（apo_min）→ 無ければ担当 FS の標準（fsApoMin）。空きを読む範囲は、長い商談の後ろまで見えるように選んだ長さまで広げる
+    const start = new Date(g.apo_at), busyEnd = new Date(start.getTime() + Math.max(60, apoMinOf(g, null)) * 60e3);
     //   顧客リスト（CS）のアポは FS ではなく山田・山下のどちらか（空いているほう）へ（2026-12-01 福井さん）
     const cs = g.lead_src === "cust";
     let [names, closers, mySetter, st] = await Promise.all([nameMap(), cs ? csClosers() : mcClosers(), cs ? { team: "", random: false } : mySetterOf(req), getSettings().catch(() => ({}))]);
@@ -6442,10 +6451,10 @@ export function registerMcCall(app, deps) {
     }
     if (!fixFs && fsEmail) fixFs = closers.find((c) => c.email === String(fsEmail).toLowerCase()) || null;
     // 1) 担当の FS
-    let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), end60.toISOString()) : null; } catch {}
-    const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + fsApoMin(c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
+    let busy = null; try { busy = closers.length && !fixFs ? await busyOf(req, closers, start.toISOString(), busyEnd.toISOString()) : null; } catch {}
+    const okMap = new Map(closers.map((c) => { const b = busy && busy.get(c.email); const ce = start.getTime() + apoMinOf(g, c) * 60e3; return [c.email, Array.isArray(b) ? !b.some(([bs, be]) => bs < ce && be > start.getTime()) : null]; }));
     const fs = fixFs || (cs || bookFs ? pickCs(closers, okMap) : mySetter.random ? pickFsRandom(closers, okMap) : pickFs(closers, okMap, myTeam));
-    const end = new Date(start.getTime() + (fs ? fsApoMin(fs) : 60) * 60e3);   // 予定・知らせ・案内メールは担当 FS の長さで
+    const end = new Date(start.getTime() + apoMinOf(g, fs) * 60e3);   // 予定・知らせ・案内メールは同じ長さで
     if (fs) flow.fs = { email: fs.email, name: fs.name, team: teamLabel(fs.team), other: !!fs.other, conflict: !!fs.conflict, random: !!fs.random };
     if (fs && fs.random) flow.team = `ランダム→${teamLabel(fs.team) || "チームなし"}`;   // 予定の【アポ獲得】に、くじで決めたチームを出す
     //   担当が決まらなかったときだけ知らせる（前は担当が決まっても、くじでなければこの知らせが出ていた。2026-12-01 直す）
@@ -7063,11 +7072,11 @@ export function registerMcCall(app, deps) {
   // 商談の「顧客の現状」に入れるヒアリング（2026-12-01 福井さん「顧客の現状が不適切なデータで埋められている」「ヒアリングを埋めるように」
   //   「（■基本情報・■検討時期・■27卒採用状況（Must）…の）フォーマットに従って」）。書く形は mchearing.js の apoStatusText で決める。
   //   ヒアリングは、このアポで聞いたものを使う（無いときだけ会社に残っている分。hearingLines と同じ考え方で、ほかの電話の古い答えをまぜない）。
-  //   担当者名・メールは apoContact（アポで本人に確かめた値を先に使う）、商談の長さは担当 FS の長さ（fsApoMin。齊藤さんは45分）
+  //   担当者名・メールは apoContact（アポで本人に確かめた値を先に使う）、商談の長さは選んだ長さ（無ければ担当 FS の標準。apoMinOf）
   function apoHearingText(g, fs) {
     const h = (g && (g.hearing || g.lead_hearing)) || {};
     const { person, email } = apoContact(g);
-    return apoStatusText({ h, person, email, tel: clip(h.tel || g.phone || "", 40), start: g.apo_at, mins: fsApoMin(fs), at: g.created_at }, NEED_CHOICES);
+    return apoStatusText({ h, person, email, tel: clip(h.tel || g.phone || "", 40), start: g.apo_at, mins: apoMinOf(g, fs), at: g.created_at }, NEED_CHOICES);
   }
   // 「顧客の現状」の前にヒアリングを足す（2026-11-30 福井さん「前に足す」。入っている内容は消さない。同じ文が先頭にあれば足さない。
   //   聞けた項目が1つも無ければ何も書かない）
@@ -7135,7 +7144,7 @@ export function registerMcCall(app, deps) {
     try { return await sfLaunchRun(logId, opt); } finally { launching.delete(logId); }
   }
   async function sfLaunchRun(logId, { dryRun = false, by = "" } = {}) {
-    const g = (await P().query(`SELECT g.id, g.caller, g.outcome, g.undone, g.apo_at, g.apo_flow, g.sf_launch, g.hearing, g.gate, g.memo, g.created_at,
+    const g = (await P().query(`SELECT g.id, g.caller, g.outcome, g.undone, g.apo_at, g.apo_min, g.apo_flow, g.sf_launch, g.hearing, g.gate, g.memo, g.created_at,
         c.company, c.person, c.sf_lead_id, c.hearing AS lead_hearing, c.gate AS lead_gate, c.src AS lead_src,
         c.phone, c.data, c.info, c.seg, c.research->'sources' AS sources, c.research->>'site' AS rsite, c.research->>'location' AS rloc
       FROM mc_call_logs g JOIN mc_call_leads c ON c.id=g.lead_id WHERE g.id=$1`, [logId])).rows[0];
@@ -7448,7 +7457,7 @@ export function registerMcCall(app, deps) {
     const closers = await (g.lead_src === "cust" ? csClosers() : mcClosers()).catch(() => []);
     const fs = closers.find((c) => c.email === f.fs.email) || { email: f.fs.email, name: f.fs.name || f.fs.email };
     const { person, email } = apoContact(g);
-    const o = { person, email, start, end: new Date(start.getTime() + fsApoMin(fs) * 60e3), setter: caller };
+    const o = { person, email, start, end: new Date(start.getTime() + apoMinOf(g, fs) * 60e3), setter: caller };
     if (req.body && req.body.dryRun) {
       // 送る前に、送る人・宛先・件名・本文を見せる（先方へ出るメールで取り消せないので、押す人が中身を確かめてから送る）
       const [{ to, why }, room, names, google] = await Promise.all([apoMailTo(g, email, caller), roomOf(fs.email), nameMap().catch(() => new Map()), googleConnected(caller).catch(() => false)]);
@@ -7518,6 +7527,8 @@ export function registerMcCall(app, deps) {
       catch (err) { fail.push(`${who}（${String(err.message || err).slice(0, 80)}）`); }
     }
     if (!done.length) return res.status(502).json({ error: `予定を書き換えられませんでした：${fail.join("・")}。カレンダーで直接直してください` });
+    // 予定の長さを直したら記録の長さも合わせる（前日リマインドなど、あとから出すメールの終わりの時刻がずれないように）
+    await P().query(`UPDATE mc_call_logs SET apo_min=$2 WHERE id=$1`, [r.g.id, mins]).catch((e) => console.warn("[mccall] 商談の長さを記録に合わせられませんでした", e.message));
     const moved = !r.g.apo_at || new Date(r.g.apo_at).getTime() !== start.getTime();
     // 日時を変えたら記録の日時も合わせる（レポート・SF に出す「アポ：〇/〇」がずれないように）
     //   日時を変えたことも残す（2026-11-29 福井さん：リードの「リスケ（新しい日程あり）」の印に使う。apo_flow.moved に前と後の日時）
@@ -7563,7 +7574,7 @@ export function registerMcCall(app, deps) {
     // 1) カレンダー：今の中身（だれかがカレンダーで直していればその中身）を読み、【担当 FS】の行だけ書き換える
     let cur = null;
     for (const k of ["isEv", "fsEv"]) { const e = f[k]; if (!e || !e.ok || !e.id) continue; try { const s = await getCalendarEventState(e.owner, e.id, e.cal); if (s && s.status !== "cancelled") { cur = s; break; } } catch {} }
-    const start = new Date((cur && cur.start) || g.apo_at); const end = cur && cur.end ? new Date(cur.end) : new Date(start.getTime() + fsApoMin(c) * 60e3);   // 予定が読めないときは新しい FS の長さ
+    const start = new Date((cur && cur.start) || g.apo_at); const end = cur && cur.end ? new Date(cur.end) : new Date(start.getTime() + apoMinOf(g, c) * 60e3);   // 予定が読めないときは、選んだ長さか新しい FS の標準
     const { person } = apoContact(g);
     let desc = cur ? calText(cur.description) : `${APO_MARK}（MOCHICALL のアポ獲得から）\n\n会社：${g.company || "（なし）"}${person ? `\n担当：${person}様` : ""}`;
     desc = /【担当 FS】[^\n]*/.test(desc) ? desc.replace(/【担当 FS】[^\n]*/, fsLine(fs)) : `${desc}\n${fsLine(fs)}`;
