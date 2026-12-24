@@ -25,6 +25,7 @@ const base = { minutes: 60, from: 10, to: 18, off: wk, now };
   assert.ok(!slotsOf({ ...base, busy: [[T("2026-12-24T00:00:00"), T("2026-12-26T00:00:00")]] }).some((x) => x.date === "2026-12-25"), "日をまたぐ予定");
   assert.equal(slotsOf({ ...base, now: T("2026-12-25T00:10:00"), busy: [] })[0].date, "2026-12-28", "日本時間の日付で数える");
 }
+{ const d = slotsOf({ ...base, busy: [] }); assert.equal(d[d.length - 1].date, "2027-01-22", "30日先（1/23 は土曜）まで出す"); }
 assert.ok(optOf({ minutes: 7 }).error && optOf({ from: 18, to: 10 }).error && optOf({ from: 10, to: 11, minutes: 90 }).error && optOf({ from: "x" }).error);
 assert.deepEqual(optOf({}), { minutes: 60, from: 10, to: 18, closed: false });
 
@@ -73,7 +74,7 @@ const pg = await call("GET", P1); assert.equal(pg.personal, true); assert.ok(pg.
 const S = pg.days.flatMap((d) => d.slots.map((s) => s.at)), g = (n, at) => ({ at, company: `見本${n}株式会社`, name: "山田", email: `g${n}@demo.local`, note: "" });
 for (const k of ["company", "name", "email", "at"]) assert.equal((await call("POST", P1, "", { ...g(1, S[0]), [k]: "" })).code, 400, k);
 assert.equal((await call("POST", P1, "", g(1, new Date(Date.parse(S[0]) - 5 * HOUR).toISOString()))).code, 409, "営業時間の外は受けない");
-assert.equal((await call("POST", P1, "", g(1, new Date(Date.parse(S[0]) + 60 * DAY).toISOString()))).code, 409, "2週間より先は受けない");
+assert.equal((await call("POST", P1, "", g(1, new Date(Date.parse(S[0]) + 60 * DAY).toISOString()))).code, 409, "1か月より先は受けない");
 // 同時に同じ時間：1社だけ入る
 const two = await Promise.all([call("POST", P1, "", g(1, S[0])), call("POST", P1, "", g(2, S[0]))]);
 assert.deepEqual(two.map((r) => r.code).sort(), [200, 409]); assert.equal(events.length, 1);
@@ -98,8 +99,8 @@ await q(`DELETE FROM mc_book_me_guests WHERE email IN ('same@demo.local','many@d
 await call("POST", api, ME, { closed: true }); assert.equal((await call("GET", P1)).code, 410); assert.equal((await call("POST", P1, "", g(8, late[8]))).code, 410);
 assert.equal((await call("POST", api, ME, { closed: false })).page.url, made.page.url); assert.equal((await call("GET", P1)).code, 200);
 
-// ---- 3 重さ：予定が2週間で300件ある人でも、枠の計算でサーバーを止めない ----
-const many = Array.from({ length: 300 }, (_, i) => [now + i * HOUR, now + i * HOUR + 30 * 60e3]);
+// ---- 3 重さ：予定が1か月で700件ある人でも、枠の計算でサーバーを止めない ----
+const many = Array.from({ length: 700 }, (_, i) => [now + i * HOUR, now + i * HOUR + 30 * 60e3]);
 await perf("枠の計算を100人ぶん続けて", () => { for (let i = 0; i < 100; i++) slotsOf({ ...base, busy: many }); }, { ms: 200 });
 console.log("OK：人ごとの日程調整 URL");
 if (process.env.SERVE) console.log(`画面：http://127.0.0.1:${process.env.SERVE}/mb/${made.page.url.split("/").pop()}`);

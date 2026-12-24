@@ -22,7 +22,7 @@
       .sub { font-size: 13px; color: var(--muted); margin: 2px 0 0; }
       .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
       .step { font-size: 13px; font-weight: 700; color: var(--g1); margin: 20px 0 8px; }
-      .days { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+      .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }   /* 横に流すと先の日に気づけないので、折り返して全部見せる */
       .dayb { flex: none; white-space: nowrap; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 12px;
         padding: 8px 10px; font-family: inherit; font-size: 13px; cursor: pointer; text-align: center; line-height: 1.4; }
       .dayb small { display: block; color: var(--muted); font-size: 11px; }

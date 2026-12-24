@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 
 export const MINS = [30, 45, 60, 90];
-const DAYS = 14, H = 3600e3, D = 24 * H, JST = 9 * H;
+const DAYS = 30, H = 3600e3, D = 24 * H, JST = 9 * H;
 const DAY_MAX = 20;     // 1つの URL で1日に受ける数。だれでも開けるので、いたずらで予定と招待メールが増え続けないように
 const MAIL_MAX = 3;     // 同じ宛先から1日に受ける数
 const oneLine = (v, n) => String(v == null ? "" : v).replace(/[\r\n\t]+/g, " ").trim().slice(0, n);
@@ -29,7 +29,7 @@ export function optOf(b = {}) {
   return { minutes, from, to, closed: b.closed === true };
 }
 
-// お客様に出す枠：明日から2週間の、休みでない日。30分きざみで始まる（お昼12〜13時にかかる枠は出さない）
+// お客様に出す枠：明日から1か月（30日）の、休みでない日。30分きざみで始まる（お昼12〜13時にかかる枠は出さない）
 //   busy＝[[始まり, 終わり], …]（ミリ秒）／off(日付, 曜日)＝休みの日か
 export function slotsOf({ busy, minutes, from, to, off, now = Date.now() }) {
   const today = Math.floor((now + JST) / D) * D - JST, len = minutes * 60e3, days = [];

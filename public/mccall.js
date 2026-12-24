@@ -2688,7 +2688,7 @@
           <label class="mcc-field">受付の始まり<select id="mccBmFrom">${hours(o.from)}</select></label>
           <label class="mcc-field">受付の終わり<select id="mccBmTo">${hours(o.to)}</select></label></div>
         <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccBmOn" style="width:auto"${o.closed ? "" : " checked"} />予約を受け付ける</label>
-        <p class="mcc-note">出すのは明日から2週間の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作ってお客様に招待を送り、Chat で知らせます。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
+        <p class="mcc-note">出すのは明日から1か月の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作ってお客様に招待を送り、Chat で知らせます。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
         ${v.guests.length ? `<div class="mcc-field">最近の予約<ul style="margin:4px 0 0;padding-left:18px">${v.guests.map((g) => `<li>${esc(when(g.at))}　${esc(g.company)}／${esc(g.name)}様（${esc(g.email)}）</li>`).join("")}</ul></div>` : ""}</div>`);
     if (!v.google) w.querySelector("[data-ok]").disabled = true;
     const c = w.querySelector("#mccBmCopy");
