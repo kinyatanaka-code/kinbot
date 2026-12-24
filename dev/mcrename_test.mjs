@@ -80,5 +80,52 @@ if (PGlite) {
     await db.query(`DELETE FROM mc_houjin_hist`); for (let i = 2; i < 12; i++) { await add("A", "x" + i, { companyName: `株式会社新${i}号`, companyTel1: `03-3201-20${String(i).padStart(2, "0")}` }); await add("A", "y" + i, { companyName: `旧の${i}番屋`, companyTel1: `03-3201-20${String(i).padStart(2, "0")}` }); const z = normName(`株式会社新${i}号`); await db.query(`INSERT INTO mc_houjin (no, name, kind, pref, city, nkey, cls, close_date) VALUES ($1,$2,'301','東京都','港区',$3,$4,'')`, [NO(i), `株式会社新${i}号`, z.full, z.cls]); }
     let c = 0; const r = await M.runRenameScan({ gap: 1, fetchPage: async () => { c++; throw new Error("503"); } }); assert.equal(r.done, false); assert.equal(c, 5); assert.match(r.note, /続けて読めない/);
   });
+  // ---- 書き換え（server/mcrenamefix.js）----
+  const F = await import("../server/mcrenamefix.js"); const one = async (sql, p) => (await db.query(sql, p)).rows[0];
+  await db.exec(`DROP TABLE IF EXISTS mc_call_leads, mc_call_logs, mc_lead_keys, mc_sf_accts, mc_size, mc_mynavi CASCADE; ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS ng BOOLEAN;
+    CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, src TEXT, src_key TEXT, company TEXT, phone TEXT, info JSONB, seg JSONB); CREATE TABLE mc_call_logs (id SERIAL, lead_id INT, apo_at TIMESTAMPTZ, undone BOOLEAN DEFAULT false);
+    CREATE TABLE mc_lead_keys (kind TEXT, k TEXT, lead_id INT, PRIMARY KEY (kind, k)); CREATE TABLE mc_sf_accts (id TEXT PRIMARY KEY, name TEXT, ckey TEXT, status TEXT);
+    CREATE TABLE mc_size (ckey TEXT PRIMARY KEY, company TEXT, employees INT, at TIMESTAMPTZ DEFAULT now()); CREATE TABLE mc_mynavi (ckey TEXT PRIMARY KEY, company TEXT, data JSONB);
+    INSERT INTO mc_size VALUES ('ニチロ畜産', 'ニチロ畜産株式会社', 150); INSERT INTO mc_mynavi VALUES ('ニチロ畜産', 'ニチロ畜産株式会社', '{"status":"listed"}'), ('umioshokkaido', 'Umios', '{"status":"新しい調べ"}');
+    INSERT INTO mc_call_leads (src, src_key, company, phone, info, seg) VALUES ('bales', 'A|1', 'ニチロ畜産株式会社', '011-661-1111', '{"web":"https://x.example"}', '{"ckey":"ニチロ畜産","source":"展示会"}'), ('bales', 'A|b1', '旧の禁止社', '03-3201-7001', NULL, NULL), ('csv', 'z', 'ニチロ畜産株式会社', '1', NULL, NULL);
+    INSERT INTO mc_sf_accts VALUES ('1', '旧の商談中', '旧の商談中', '商談進行中');`);
+  const it = (k, co, now) => ({ st: "ok", l: "A", k, co, now, no: NO(1), at: "2026-03-02" });
+  for (const [k, co] of [["b1", "旧の禁止社"], ["b2", "旧の商談中"], ["b3", "旧のシート"], ["b4", "旧の予定"], ["b5", "旧の予定 支店"], ["b6", "人が直した社名"]]) await add("A", k, { companyName: co, companyTel1: "03-3201-7001", memo: "残す" });
+  await db.query(`UPDATE mochica_bales_rows SET ng = true WHERE row_key = 'b3'`);
+  await db.query(`INSERT INTO mc_call_leads (src, src_key, company) VALUES ('csv', 'y', '旧の予定')`); await db.query(`INSERT INTO mc_call_logs (lead_id, apo_at) SELECT id, now() + interval '3 days' FROM mc_call_leads WHERE company = '旧の予定'`);
+  const { addApproachBans, mcBalesFindRows } = await import("../server/db.js"); await addApproachBans([{ company: "旧の禁止社", reason: "試験" }], "t");
+  const items = [it("1", "ニチロ畜産株式会社", "Umios Hokkaido株式会社"), it("b1", "旧の禁止社", "新の会社1"), it("b2", "旧の商談中", "新の会社2"), it("b3", "旧のシート", "新の会社3"), it("b4", "旧の予定", "新の会社4"), it("b6", "読んだときの社名", "新の会社6")];
+  const keysOf = ({ company, phone }) => [{ kind: "tel", k: `${company}|${phone}` }];
+  await t("下見：何も書かない・守りに当たる4社は止める・人が直した行は外す", async () => {
+    const r = await F.applyRenames({ items, leadKeysOf: keysOf }); assert.equal(r.companies, 1); assert.equal(r.rows, 1); assert.equal(r.leads, 1); assert.equal(r.holdCompanies, 4); assert.equal(r.changedMeanwhile, 1);
+    assert.deepEqual(Object.values(r.holdWhy), [1, 1, 1, 1]); assert.equal((await one(`SELECT data->>'companyName' AS c FROM mochica_bales_rows WHERE row_key = '1'`)).c, "ニチロ畜産株式会社");
+  });
+  await t("確定：行・リード・証拠・鍵が新しい社名に。旧社名は残る。CSV のリードとほかの項目は触らない", async () => {
+    const r = await F.applyRenames({ dry: false, run: "rename-t1", by: "t", items, leadKeysOf: keysOf }); assert.equal(r.rowsDone, 1); assert.equal(r.leadsDone, 1);
+    const d = (await one(`SELECT data AS d FROM mochica_bales_rows WHERE row_key = '1'`)).d; assert.equal(d.companyName, "Umios Hokkaido株式会社"); assert.equal(d.nameWas, "ニチロ畜産株式会社"); assert.equal(d.companyTel1, "011-661-1111");
+    const l = await one(`SELECT company, info, seg FROM mc_call_leads WHERE src_key = 'A|1'`); assert.equal(l.company, "Umios Hokkaido株式会社"); assert.equal(l.info.nameWas, "ニチロ畜産株式会社"); assert.equal(l.info.web, "https://x.example"); assert.equal(l.seg.ckey, "umioshokkaido"); assert.equal(l.seg.source, "展示会");
+    assert.equal((await one(`SELECT employees AS e FROM mc_size WHERE ckey = 'umioshokkaido'`)).e, 150); assert.equal((await one(`SELECT count(*)::int AS n FROM mc_size`)).n, 2);
+    assert.equal((await one(`SELECT data->>'status' AS s FROM mc_mynavi WHERE ckey = 'umioshokkaido'`)).s, "新しい調べ");   // もうある調べは上書きしない
+    assert.equal((await one(`SELECT company AS c FROM mc_call_leads WHERE src_key = 'z'`)).c, "ニチロ畜産株式会社"); assert.equal((await one(`SELECT data->>'companyName' AS c FROM mochica_bales_rows WHERE row_key = 'b1'`)).c, "旧の禁止社"); assert.equal((await one(`SELECT count(*)::int AS n FROM mc_lead_keys`)).n, 1);
+  });
+  await t("2回目は何も変わらない", async () => { const r = await F.applyRenames({ dry: false, run: "rename-t2", by: "t", items, leadKeysOf: keysOf }); assert.equal(r.rowsDone, 0); assert.equal(r.leadsDone, 0); });
+  await t("戻す：元の社名に戻り、足した項目と鍵も消える。直したあとに人が変えた社名は触らない", async () => {
+    await db.query(`UPDATE mc_call_leads SET company = '人が直した' WHERE src_key = 'A|1'`);
+    const r = await F.undoRenames("rename-t1"); assert.equal(r.rows, 1); assert.equal(r.leads, 0);
+    const d = (await one(`SELECT data AS d FROM mochica_bales_rows WHERE row_key = '1'`)).d; assert.deepEqual(d, { companyName: "ニチロ畜産株式会社", companyTel1: "011-661-1111" });
+    assert.equal((await one(`SELECT company AS c FROM mc_call_leads WHERE src_key = 'A|1'`)).c, "人が直した"); assert.equal((await one(`SELECT count(*)::int AS n FROM mc_lead_keys`)).n, 0); assert.equal((await F.undoRenames("rename-t1")).rows, 0);
+  });
+  await t("まだ読み終わっていないときは直さない", async () => { await db.query(`DELETE FROM mc_houjin_hist`); const r = await F.applyRenames({ dry: false, run: "rename-t3" }); assert.equal(r.ok, false); assert.ok(r.left > 0); });
+  {
+    await db.exec(`TRUNCATE mc_rename_log; DELETE FROM mochica_bales_rows; INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) SELECT 'A', 'p' || i, jsonb_build_object('companyName', '旧会社' || i, 'companyTel1', '03-3201-1111', 'x', repeat('あ', 800)), '2026-12-01' FROM generate_series(1, 5000) i;
+      INSERT INTO mc_call_leads (src, src_key, company, phone) SELECT 'bales', 'A|p' || i, '旧会社' || i, '0332011111' FROM generate_series(1, 1500) i;`);
+    const many = Array.from({ length: 5000 }, (_, i) => it("p" + (i + 1), "旧会社" + (i + 1), "新会社" + (i + 1)));
+    await perf("5,000行を直す（裏で動く・200行ずつ）", async () => { const r = await F.applyRenames({ dry: false, run: "rename-p", by: "t", items: many, leadKeysOf: keysOf }); assert.equal(r.rowsDone, 5000); assert.equal(r.leadsDone, 1500); }, { ms: 60000, block: 60000, runs: 1 });
+    await t("旧社名でも新しい社名でも検索で見つかる。戻した行は旧社名の控えでは出さない", async () => {
+      const f = async (w) => (await mcBalesFindRows({ co: [`%${w}%`] })).rows.map((r) => r.company);
+      assert.deepEqual(await f("旧会社4999"), ["新会社4999"]); assert.deepEqual(await f("新会社4999"), ["新会社4999"]); assert.deepEqual(await f("どこにも無い"), []);
+      await db.query(`UPDATE mc_rename_log SET undone = true`); assert.deepEqual(await f("旧会社4999"), []);
+    });
+  }
 }
 console.log(`\n${n} ok / ${ng} NG`); process.exit(ng ? 1 : 0);

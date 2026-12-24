@@ -14065,6 +14065,9 @@ export async function mcBalesFindRows({ co = [], tel = "", mail = "", cap = 2000
   const T = mail ? "mochica_bales_rows" : balesT();
   const flat = (x) => `translate(COALESCE(${x},''), ' \u3000', '')`, p = [], w = [];
   if (co.length) { p.push(co); for (const k of ["companyName", "company_name", "targetName"]) w.push(`${flat(`r.data->>'${k}'`)} ILIKE ANY($${p.length}::text[])`); }
+  //   社名変更で直した行（server/mcrenamefix.js の控え mc_rename_log）は、旧社名で探しても出す（2026-12-24 福井さん。控えの表がまだ無ければ何も足さない）
+  if (co.length) { const old = (await pool.query(`SELECT DISTINCT a || '|' || b AS x FROM mc_rename_log WHERE kind = 'row' AND NOT undone AND ${flat("old_v->>'co'")} ILIKE ANY($1::text[]) LIMIT 2000`, [co]).catch(() => ({ rows: [] }))).rows.map((r) => r.x);
+    if (old.length) { p.push(old); w.push(`r.list_key || '|' || r.row_key = ANY($${p.length}::text[])`); } }
   if (tel) { p.push(`%${tel}%`); w.push(`translate(concat_ws('/', r.data->>'companyTel1', r.data->>'company_tel1', r.data->>'personalTel'), '-‐ー－() （）.\u3000', '') LIKE $${p.length}`); }
   if (mail) { p.push(`%${mail}%`); w.push(`concat_ws(' ', r.data->>'email', r.data->>'担当者情報：メール') ILIKE $${p.length}`); }
   p.push(cap + 1);

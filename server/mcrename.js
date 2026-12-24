@@ -264,6 +264,10 @@ export async function renameReport({ st = "", limit = 200, offset = 0, fresh = f
     total: list.length, items: list.slice(offset, offset + limit).map(({ i, ...x }) => x) };
 }
 
+/** 書き換え（mcrenamefix.js）に渡す：社名変更と決まった行の全部と、まだ読んでいない法人の数 */
+export async function renameItems() { const r = await renameReport({ st: "ok", limit: 1e6, fresh: true }); return { items: r.items, left: r.left }; }
+export const invalidateRenamePlan = () => { _plan = null; };
+
 export function registerMcRename(app, { adminOnly }) {
   // 様子と結果（report=1 のとき。st＝ok・split・holding・merged・many でしぼる）
   app.get("/api/mccall/rename", adminOnly(async (req, res) => {

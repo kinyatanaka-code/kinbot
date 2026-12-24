@@ -94,6 +94,7 @@ import { registerMcRowId } from "./mcrowid.js";   // 行の番号とリードの
 import { registerMcRebuild } from "./mcrebuild.js";   // リスト管理のデータの作り直しの調べ（管理者だけ・読むだけ。2026-12-13）
 import { registerMcCompany, relatedOfLead } from "./mccompany.js";   // 会社の番号と関係（段階2。2026-12-14）
 import { registerMcHoujin } from "./mchoujin.js";   // 国税庁の法人番号の全件データの取り込み（夜の窓・週1回。2026-12-14）
+import { registerMcRenameFix } from "./mcrenamefix.js";   // 裏付けの取れた社名変更だけを、今の社名に直す・丸ごと戻す（2026-12-24）
 import { registerMcRename } from "./mcrename.js";   // 社名変更の調べ（電話・メールが同じで社名の違う会社を、国税庁の変更履歴と突き合わせる。2026-12-24）
 import { registerMcEntity } from "./mcentity.js";   // 会社データの正規化（法人・事業所・電話の持ち主・関係。新旧を比べるまで。2026-12-14）
 import { registerMcListOpen } from "./mclistopen.js";   // 自分のリスト（管理者が開いた人だけ、自分の担当の会社を全件見る。2026-12-09）
@@ -2103,6 +2104,7 @@ export function registerMcCall(app, deps) {
   registerMcHoujin(app, { adminOnly });
   registerMcEntity(app, { adminOnly });
   registerMcRename(app, { adminOnly });
+  registerMcRenameFix(app, { adminOnly, me });
   //   リスト管理のかけ先分析タブ（2026-12-01 福井さん）。whoOf＝かけた人のメールを、今日かけるリストの持ち主と同じ所有者の名前にする（リスト外でかけた会社をその人の行にまとめるため）
   registerMcTodayAna(app, { guard, whoOf: async (u) => { const bm = await balesMain(); return (bm && await todayOwnerOf(u, bm)) || (await nameMap()).get(u) || ""; } });
   //   自分のリスト（2026-12-09 福井さん）：本人の担当の会社を、今日かけるリストと同じ所有者の名前（todayOwnerOf）で絞る
