@@ -440,6 +440,12 @@
   .ms-bar{min-width:120px;} .ms-bar .tr{position:relative;display:block;height:12px;background:#EEF5F3;border-radius:999px;}
   .ms-bar .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:#1d9e75;} .ms-bar .tr i.dn{background:#E8A867;} .ms-bar .tr i.n{background:#C9D6D8;}
   .ms-bar .tr em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #0d5b47;}
+  /* 追加・割り振りごと（2026-12-24 福井さん）：グループの見出しの行と、入れた回の行・内訳 */
+  .ms-add tr.ms-gr th,.ms-add tr.ms-gr>td{background:#F1FAF6;border-top:1px solid #CDE9E0;} .ms-add tr.ms-gr .ms-nm{color:#0d5b47;font-size:13px;}
+  .ms-add tr.ms-ev>th{padding-left:22px;} .ms-evb{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:0;font:inherit;font-weight:700;color:#0B6E78;cursor:pointer;} .ms-evb:hover{text-decoration:underline;}
+  .ms-ca{flex:none;transition:transform .15s;} .ms-ev.op .ms-ca{transform:rotate(90deg);} .ms-live{font-style:normal;font-size:10px;font-weight:800;color:#0d5b47;background:#E8F6F0;border-radius:999px;padding:1px 7px;}
+  .ms-add tr.ms-evd>td{background:#FAFCFC;text-align:left;padding:8px 12px 12px 22px;} .ms-pts{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:10px 18px;align-items:start;} .ms-pts>div{min-width:0;overflow-x:auto;} .ms-pts h6{margin:0 0 4px;font-size:11.5px;color:#3F5559;}
+  .ms-pt th,.ms-pt td{padding:4px 8px;font-size:11.5px;} .ms-pt tbody th{max-width:200px;}
   .ms-idle{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;font-size:12.5px;} .ms-idle summary{cursor:pointer;font-weight:800;color:#0B6E78;}
   .ms-idle ul{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:2px 16px;} .ms-idle li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-top:1px solid #F0F5F4;}
   .ms-idle li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#0F3D44;} .ms-idle li b{color:#5C7377;font-weight:700;white-space:nowrap;}
@@ -734,7 +740,7 @@
   <!-- リスト管理の「コール分析」タブ（2026-12-18 餌取さん）。mcbales.js が呼ぶ -->
   <script src="/mccallstats.js?v=20261218qclaude"></script>
   <!-- リスト管理の「施策分析」タブ（2026-12-21 福井さん）。mcbales.js が呼ぶ -->
-  <script src="/mcmeasana.js?v=20261221meas2"></script>
+  <script src="/mcmeasana.js?v=20261224adds"></script>
   <script src="/mcmylist.js?v=20261211kakeru"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->

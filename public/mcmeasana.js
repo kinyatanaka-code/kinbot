@@ -23,8 +23,10 @@
   ];
   let per = { k: "d30" }, data = null;
   // 単位（2026-12-21 福井さん「グループ単位でも比べられるように」）：list＝取り込んだリスト／grp＝グループ（そのグループから配った会社）
+  //   add＝追加・割り振りごと（2026-12-24 福井さん「追加 or 割り振ったリスト別のパフォーマンスを、グループごとに見れるように」）
   let unit = "list";
-  try { if (localStorage.getItem("kb_meas_unit") === "grp") unit = "grp"; } catch {}
+  try { const s = localStorage.getItem("kb_meas_unit"); if (s === "grp" || s === "add") unit = s; } catch {}
+  let addG = "all"; const addOpen = new Set();   // 追加・割り振りごと：見るグループ（all＝全部）と、内訳を開いた行
   const U = () => (unit === "grp"
     ? { nm: "グループ", tx: "そのグループから配った会社（割り振り・push。取り消し・止めた分は除く）の、配った日以降の架電で数えます。そのほか＝このグループ以外の架電全部（1社が2つのグループに入ることがあります）" }
     : { nm: "リスト", tx: "リストは会社のいまの取り込んだリストで数えます。そのほか＝ほかのリスト全部" });
@@ -45,7 +47,7 @@
   // 比べる相手（2026-12-21 福井さん「前の期間とも比べられるようにして」）：other＝同じ期間のそのほか全部／prev＝このまとまりの前の期間（同じ日数）
   let cmp = "other";
   try { if (localStorage.getItem("kb_meas_cmp") === "prev") cmp = "prev"; } catch {}
-  const CMP = (x) => (cmp === "prev" ? { r: x.prev.r, d: x.dp, few: x.few || x.prev.few, who: "前の期間" } : { r: x.other.r, d: x.d, few: x.few, who: unit === "grp" ? "このグループ以外の架電全部" : "そのほかのリスト全部" });
+  const CMP = (x) => (cmp === "prev" ? { r: x.prev.r, d: x.dp, few: x.few || x.prev.few, who: "前の期間" } : { r: x.other.r, d: x.d, few: x.few, who: unit === "add" ? "これ以外の架電全部" : unit === "grp" ? "このグループ以外の架電全部" : "そのほかのリスト全部" });
   const ptx = (d) => { const pt = d * 100; return `${pt > 0 ? "+" : pt < 0 ? "−" : "±"}${Math.abs(pt).toFixed(1)}pt`; };
   // 率の欄：このまとまりの率と、比べる相手との差（ポイント）。お断り率は下がるほうが良いので色を逆にする。
   //   本数が少ないもの（few。前の期間と比べるときは前の期間も）は率がぶれるので色を付けず「参考」にする
@@ -101,15 +103,45 @@
     return `<div class="ms-push"><b>${TODAY}施策を動かす</b><select data-mpick aria-label="今日の分に入れるグループ">${gs.map((g) => `<option value="${g.id}">${esc(g.name)}${liveOf(g.id) ? "（入れている）" : ""}</option>`).join("")}</select>
       <button type="button" class="ms-btn go" data-mpickgo>今日に入れる</button><small>選んだグループの会社を全部、選んだ人の今日の分に上書きで入れます（入れる前に下見。かけ終わるまで毎朝つづきます）</small></div>`;
   }
+  // 追加・割り振りごと：グループを見出しの行にして、その下に「今日に入れた」「割り振った」1回ずつを新しい順に並べる。
+  //   1回の行を押すと、渡した人ごと・元の取り込んだリストごとの内訳が開く
+  const CARET = '<svg class="ms-ca" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+  function addNums(x, max) {
+    const w = x.n ? Math.round((x.leads / x.n) * 100) : 0;
+    return `<td>${nf(x.n)}社</td><td>${nf(x.leads)}社<small class="n">${w}%</small></td><td>${nf(x.calls)}${cmp === "prev" ? `<small class="n">前 ${nf(x.prev.calls)}</small>` : ""}</td><td class="ap">${nf(x.apo)}</td>${RATES.map((R) => rateCell(x, R)).join("")}${apoBar(x, max)}`;
+  }
+  function addParts(title, xs) {
+    return `<div><h6>${title}</h6><table class="cs-tbl ms-pt"><thead><tr><th></th><th>配った</th><th>かけた</th><th>コール</th><th>アポ</th>${RATES.map((R) => `<th title="${esc(R.tip)}">${R.label}</th>`).join("")}</tr></thead><tbody>
+      ${xs.map((p) => `<tr class="${p.few ? "few" : ""}"><th title="${esc(p.v)}"><span class="ms-nm">${esc(p.v)}</span></th><td>${nf(p.n)}</td><td>${nf(p.leads)}</td><td>${nf(p.calls)}</td><td class="ap">${nf(p.apo)}</td>${RATES.map((R) => `<td>${pct(p.r[R.k])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+  function addView() {
+    const all = data.adds || [], idOf = (g) => (g.id == null ? "none" : String(g.id));
+    if (addG !== "all" && !all.some((g) => idOf(g) === addG)) addG = "all";
+    const gs = addG === "all" ? all : all.filter((g) => idOf(g) === addG);
+    const max = Math.max(0, ...gs.flatMap((g) => [g.sum, ...g.items]).flatMap((x) => [x.r.apo, CMP(x).r.apo]).filter((v) => v != null));
+    const line = (x, inNone) => {
+      const key = x.kind + x.eid, op = addOpen.has(key), to = x.byWho.map((p) => p.v);
+      const nm = `${tm(x.at)} ${x.kind === "p" ? "今日に入れた" : "割り振り"}`;
+      const sub = [inNone && x.label ? esc(x.label) : "", `渡した人 ${to.slice(0, 4).map(esc).join("・")}${to.length > 4 ? ` ほか${to.length - 4}人` : ""}`, x.by ? `入れた人 ${esc(x.by)}` : "", x.today ? `今日の分 ${nf(x.today)}社（残り ${nf(x.todayLeft)}）` : "", CMP(x).few && x.calls ? `${data.minCalls}本未満は参考` : ""].filter(Boolean).join("・");
+      return `<tr class="ms-ev${x.few ? " few" : ""}${op ? " op" : ""}"><th><button type="button" class="ms-evb" data-mev="${key}" aria-expanded="${op}" title="押すと、渡した人ごと・元のリストごとの内訳を開きます">${CARET}${esc(nm)}${x.live ? '<i class="ms-live">入れている</i>' : ""}</button><small class="ms-sub">${sub}</small></th>${addNums(x, max)}</tr>
+        <tr class="ms-evd" data-mevd="${key}"${op ? "" : " hidden"}><td colspan="10"><div class="ms-pts">${addParts("渡した人ごと", x.byWho)}${addParts("元の取り込んだリストごと", x.byList)}</div></td></tr>`;
+    };
+    const body = gs.map((g) => `<tr class="ms-gr"><th><span class="ms-nm" title="${esc(g.v)}">${esc(g.v)}</span><small class="ms-sub">${nf(g.items.length)}回${g.hidden ? `（ほかに、この期間に動きの無い${nf(g.hidden)}回）` : ""}${g.id == null ? "・社数はのべ" : ""}</small></th>${addNums(g.sum, max)}</tr>${g.items.map((x) => line(x, g.id == null)).join("")}`).join("");
+    return `<div class="ms-push"><b>グループ</b><select data-maddg aria-label="見るグループ"><option value="all">すべてのグループ</option>${all.map((g) => `<option value="${idOf(g)}"${idOf(g) === addG ? " selected" : ""}>${esc(g.v)}（${nf(g.items.length)}回）</option>`).join("")}</select>
+        <small>「今日に入れる」と「割り振り」を1回ずつの行にしています。入れた日時より後の架電だけを数え、同じグループで同じ会社を入れ直したときは、いちばん後に入れた回の数にします。取り消し・止めた分は除きます。朝の自動の補充は入りません。</small></div>
+      <small class="cs-sub">小さな数字は、${cmp === "prev" ? "同じ行の前の期間" : "同じ期間の、これ以外の架電全部"}と比べた差（ポイント）。緑は良い・橙は悪い（お断り率は低いほど良い）。「かけた会社」の%は、配った会社のうちこの期間にかけた割合。</small>
+      <div class="cs-tw"><table class="cs-tbl ms-tbl ms-add"><thead><tr><th>グループ／入れた回</th><th>配った会社</th><th>かけた会社</th><th>コール</th><th>アポ</th>${RATES.map((R) => `<th title="${esc(R.tip)}。小さな数字は比べる相手との差">${R.label}</th>`).join("")}<th class="w" title="緑＝この行／点線＝比べる相手">アポ率の比べ</th></tr></thead>
+        <tbody>${body || '<tr><td colspan="10" class="e">この期間に、追加・割り振りした会社の動きはありません</td></tr>'}</tbody></table></div>`;
+  }
   function draw(el) {
     const d0 = data, u = U(), d = unit === "grp" ? { ...d0, ...(d0.groups || { on: [], off: [], idle: [], onSum: { n: 0, r: {} }, offSum: { n: 0, r: {} } }) } : d0;
     const pv = d0.prev ? `前の期間（${md(d0.prev.from)}〜${md(d0.prev.to)}）` : "前の期間";
     el.innerHTML = `<div class="la ms">
       ${perBar()}
       <div class="la-head"><span class="mc-note">${esc(md(d.from))}〜${esc(md(d.to))}（${nf(d.days)}日）の MOCHICALL の記録・今日の分は ${esc(md(d.today))} 時点・${esc(tm(d.at))} に数えました${d.state === "refreshing" ? "（数え直しています）" : ""}</span><button type="button" class="mt-btn ghost" data-mrel title="いまの記録と今日の分で数え直します">${RELOAD}数え直す</button></div>
-      <div class="ms-opts"><div class="la-chips" role="tablist" aria-label="単位"><button type="button" role="tab" data-munit="list" class="${unit === "list" ? "on" : ""}">リストで見る</button><button type="button" role="tab" data-munit="grp" class="${unit === "grp" ? "on" : ""}">グループで見る</button></div>
+      <div class="ms-opts"><div class="la-chips" role="tablist" aria-label="単位"><button type="button" role="tab" data-munit="list" class="${unit === "list" ? "on" : ""}">リストで見る</button><button type="button" role="tab" data-munit="grp" class="${unit === "grp" ? "on" : ""}">グループで見る</button><button type="button" role="tab" data-munit="add" class="${unit === "add" ? "on" : ""}" title="今日に入れた・割り振った1回ごとの数字を、グループごとに並べます">追加・割り振りごと</button></div>
         <div class="la-chips" role="tablist" aria-label="比べる相手"><span class="ms-lb">比べる相手</span><button type="button" role="tab" data-mcmp="other" class="${cmp === "other" ? "on" : ""}">そのほかの施策</button><button type="button" role="tab" data-mcmp="prev" class="${cmp === "prev" ? "on" : ""}">${esc(pv)}</button></div></div>
-      ${unit === "grp" ? pushBar() : ""}
+      ${unit === "add" ? addView() : `${unit === "grp" ? pushBar() : ""}
       <div class="ms-sums">${sumCard(d.onSum, `今かけさせている${u.nm}`, "on")}${sumCard(d.offSum, `今かけさせていない${u.nm}`, "off")}</div>
       <small class="cs-sub">小さな数字は、${cmp === "prev" ? `同じ${u.nm}の${esc(pv)}` : "同じ期間の「そのほか」"}と比べた差（ポイント）。緑は良い・橙は悪い（お断り率は低いほど良い）。${u.tx}</small>
       <section><h4 class="cs-h">今かけさせている${u.nm}<small class="cs-sub">だれかの今日の分に1社でも入っている${u.nm}・今日の分の多い順</small></h4>
@@ -117,11 +149,15 @@
       <section><h4 class="cs-h">今かけさせていない${u.nm}<small class="cs-sub">この期間にかけたが、今日の分には入っていない${u.nm}・コールの多い順</small></h4>
         ${table(d.off, u.nm, `この期間にかけて、いまは止めている${u.nm}はありません`)}</section>
       ${d.idle.length ? `<details class="ms-idle"><summary>この期間にかけていない${u.nm} ${nf(d.idle.length)}${unit === "grp" ? "個" : "本"}（前の期間にかけていた順・残りのある会社の多い順）</summary>
-        <ul>${d.idle.map((x) => `<li><span title="${esc(x.v)}">${esc(x.v)}</span><b>${x.prev.calls ? `前の期間 ${nf(x.prev.calls)}本・` : ""}残り ${nf(x.left)}社</b>${unit === "grp" ? `<button type="button" class="ms-btn go" data-mpush="${x.id}">${TODAY}今日に入れる</button>` : ""}</li>`).join("")}</ul></details>` : ""}
+        <ul>${d.idle.map((x) => `<li><span title="${esc(x.v)}">${esc(x.v)}</span><b>${x.prev.calls ? `前の期間 ${nf(x.prev.calls)}本・` : ""}残り ${nf(x.left)}社</b>${unit === "grp" ? `<button type="button" class="ms-btn go" data-mpush="${x.id}">${TODAY}今日に入れる</button>` : ""}</li>`).join("")}</ul></details>` : ""}`}
     </div>`;
     el.querySelector("[data-mrel]").onclick = () => load(el, true);
     el.querySelectorAll("[data-munit]").forEach((b) => b.addEventListener("click", () => { unit = b.dataset.munit; try { localStorage.setItem("kb_meas_unit", unit); } catch {} draw(el); }));
     el.querySelectorAll("[data-mcmp]").forEach((b) => b.addEventListener("click", () => { cmp = b.dataset.mcmp; try { localStorage.setItem("kb_meas_cmp", cmp); } catch {} draw(el); }));
+    const ag = el.querySelector("[data-maddg]");
+    if (ag) ag.onchange = () => { addG = ag.value; draw(el); };
+    el.querySelectorAll("[data-mev]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.mev, op = !addOpen.has(k); if (op) addOpen.add(k); else addOpen.delete(k);
+      b.setAttribute("aria-expanded", String(op)); b.closest("tr").classList.toggle("op", op); el.querySelector(`[data-mevd="${k}"]`).hidden = !op; }));
     //   入れたあと・止めたあとは数え直す（今日の分の作り直しは裏で1人ずつ進むので、すぐには全部が出ないことがある）
     const after = () => { if (el.isConnected) load(el, true); };
     const push = (gid) => { if (!window.mcFlow || !window.mcFlow.push) { alert("入れる画面を読み込めませんでした。ページを読み直してください。"); return; } window.mcFlow.push(Number(gid), after); };
