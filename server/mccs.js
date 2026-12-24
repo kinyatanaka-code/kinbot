@@ -8,7 +8,8 @@
 //   既定では止めてある（MCCS_VOICE_AI=1 で動く）。AI を呼ぶ回数が増えるので、動かす前に田中さんの許可をもらう決まり。
 import { dbPool, normCompanyKey, listMembers, memberRolesFor, mcMiitelGet } from "./db.js";
 import { custData, custId15, likeWords, custCsvAccounts, custVer } from "./mccust.js";
-import { registerMcCsCall } from "./mccscall.js";
+import { registerMcCsCall, telText } from "./mccscall.js";
+import { registerMcCsPeople, LEFT_REASONS } from "./mccspeople.js";
 import { registerMcCsDeliver } from "./mccsdeliver.js";
 import { registerMcCsFace } from "./mccsface.js";
 import { SHEET_ID, SHEET_RANGE, sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore } from "./mccssheet.js";
@@ -437,18 +438,20 @@ export function registerMcCs(app, deps = {}) {
       await loadFix();
       const data = await loadCust(req);
       if (!data) throw new Error("顧客リストを読めませんでした");
-      const [a, t, v, ph, m, rn, accs, sh] = await Promise.all([
+      const [a, t, v, ph, m, rn, accs, sh, pic] = await Promise.all([
         P().query(ACCT_SEL), P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_tasks WHERE status='open' GROUP BY aid`),
         P().query(`SELECT aid, count(*)::int AS n FROM mc_cs_voices WHERE status='open' GROUP BY aid`), phases(), memLoad(),
         P().query(`SELECT * FROM mc_cs_renew`), csvAccounts(), P().query(`SELECT aid, cycle, name, coid, plan_before FROM mc_cs_sheet`),
+        ppl.states().catch((e) => { console.error("[mccspeople]", String(e && e.message || e).slice(0, 200)); return new Map(); }),   // 担当の印が読めなくても、一覧は出す
       ]);
       const ai = acctIndex(data.rows, accs);
       const rnM = renewMap(rn.rows);
       const rows = csMerge(data.rows, new Map(a.rows.map((r) => [r.aid, r])), new Map(t.rows.map((r) => [r.aid, r.n])), new Map(v.rows.map((r) => [r.aid, r.n])), !!data.csv,
         rnM, ai.count);
+      for (const r of rows) { const x = pic.get(r.aid); if (x) r.pic = x; }   // 採用担当の交代の印（シートの行 rnExtra にも写るよう、重ねる前に付ける）
       const rnExtra = sheetOverlay(rows, sh.rows, rnM, lostIndex(rn.rows));
       await yieldNow();
-      const body = JSON.stringify({ ok: true, rows, rnExtra, phases: ph, members: m.cs, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv),
+      const body = JSON.stringify({ ok: true, rows, rnExtra, phases: ph, members: m.cs, leftReasons: LEFT_REASONS, ranks: RANKS, renewStages: RENEW_STAGES, renewAhead: RENEW_AHEAD, rnOpts: { plans: RN_PLANS, kakudo: RN_KAKUDO, joukyou: RN_JOUKYOU, wf: RN_WF, lost: RN_LOST, won: RN_WON }, noCsv: !!(data.csv && data.csv.noCsv),
         csv: data.csv ? { noCsv: !!data.csv.noCsv, file: data.csv.file || "", at: data.csv.at || null, n: data.csv.n || 0, prev: data.csv.prev || null } : null, sfBase: data.sfBase || "", notes: data.notes || [], ai: { voice: aiVoiceOn() }, at: new Date().toISOString() });
       Object.assign(ov, { at: Date.now(), ver: v0, cv: c0, body });
       return body;
@@ -849,7 +852,9 @@ export function registerMcCs(app, deps = {}) {
     await hist(acct.aid, by, "renew", `更新（${cycle.replace("-", "/")} 終了分）：${from} → ${to}（${opt.why || "架電の記録から"}）`);
     return { from, to, cycle };
   }
-  callApi = registerMcCsCall(app, { P, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
+  // ---- 先方の採用担当の交代。中身は server/mccspeople.js（2026-12-24 福井さん）----
+  const ppl = registerMcCsPeople(app, { P, guard, who, acctOf, hist, touch, isAdmin, telText });
+  callApi = registerMcCsCall(app, { P, peopleOf: ppl.listOf, guard, who, acctOf, hist, touch, csRows, renewAdvance, members, isAdmin, rolesFor: (m) => memberRolesFor(m, "MOCHICA"),
     sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     createTask: deps.createTask, updateTask: deps.updateTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents,
     createCalendarEvent: deps.createCalendarEvent, deleteCalendarEvent: deps.deleteCalendarEvent });

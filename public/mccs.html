@@ -210,6 +210,8 @@
   .txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;max-height:9.5em;overflow:auto;}
   .ppl{display:flex;flex-direction:column;gap:6px;}
   .ppl .row{border-top:0;padding:4px 0;}
+  .ppl .row.gone .face,.ppl .row.gone .g>b{opacity:.45;}
+  .chg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:var(--acc-s);}
   /* 採用担当者の顔（MiiTel の録画から切り抜いた丸い絵）。顔が無い人は名前の頭の字を丸に入れる */
   .ppl .face{width:40px;height:40px;flex:0 0 40px;border-radius:50%;object-fit:cover;border:2px solid #5DCAA5;background:#E8F5F0;}
   .ppl .face.none{display:inline-flex;align-items:center;justify-content:center;border-color:#CFE9DF;color:#0d5b47;font-weight:700;font-size:15px;box-sizing:border-box;}
@@ -276,6 +278,6 @@
 </div>
 <div id="csModal" class="modal" hidden></div>
 <div id="csToast" class="toast" hidden role="status"></div>
-<script src="/mccs.js?v=20261223hour"></script>
+<script src="/mccs.js?v=20261224people"></script>
 </body>
 </html>

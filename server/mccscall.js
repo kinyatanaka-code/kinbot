@@ -343,7 +343,7 @@ const DDL = [
 
 // deps：CS管理（registerMcCs）から、入口の確かめ・名前・会社の確かめ・記録の足し方を受け取る
 export function registerMcCsCall(app, deps) {
-  const { P, guard, who, acctOf, hist, touch, csRows, renewAdvance = async () => null, members, isAdmin, sfQueryAll, sfOperator = async () => "", sfActor = async (req) => req.user } = deps;
+  const { P, guard, who, acctOf, hist, touch, csRows, renewAdvance = async () => null, members, isAdmin, sfQueryAll, sfOperator = async () => "", sfActor = async (req) => req.user, peopleOf = async () => [] } = deps;
   const createTask = deps.createTask || sfCreateTask;
   const updateTask = deps.updateTask || sfUpdateTask;
   const userIdByEmail = deps.sfUserIdByEmail || sfUserIdByEmail;
@@ -536,17 +536,17 @@ export function registerMcCsCall(app, deps) {
         } catch (e) { sfPart.err = String(e.message || e).slice(0, 160); }
       }
     }
-    const [calls, hs, vs, ts, a, ph] = await Promise.all([
+    const [calls, hs, vs, ts, a, ph, people] = await Promise.all([
       P().query(`SELECT id, kind, result, sched_at, next_at, memo, contact, by_user, by_email, at, what_id, sf_task_id, sf_err, undone, cal_event_id, cal_err FROM mc_cs_calls WHERE aid=$1 ORDER BY at DESC, id DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, at, by_user, kind, body FROM mc_cs_history WHERE aid=$1 AND kind <> 'call' ORDER BY id DESC LIMIT 60`, [aid]),
       P().query(`SELECT id, kind, title, detail, status, created_by, created_at FROM mc_cs_voices WHERE aid=$1 AND status='open' ORDER BY id DESC LIMIT 30`, [aid]),
       P().query(`SELECT id, title, to_char(due,'YYYY-MM-DD') AS due, assignee FROM mc_cs_tasks WHERE aid=$1 AND status='open' ORDER BY due NULLS LAST, id DESC LIMIT 30`, [aid]),
       P().query(`SELECT cs_owner, phase, rank, next_action, to_char(next_due,'YYYY-MM-DD') AS next_due, memo FROM mc_cs_accounts WHERE aid=$1`, [aid]),
-      phonesOf(aid),
+      phonesOf(aid), peopleOf(aid),
     ]);
     res.json({ ok: true, aid, name: acct.name, row: { id: r.id || "", renew: r.renew || "", renewStage: r.renewStage || "", won: r.won || "", wonType: r.wonType || "", since: r.since || "",
       industry: r.industry || "", emp: r.emp ?? null, pref: r.pref || "", phone: r.phone || "", web: r.web || "", sfOwner: r.owner || "", state: r.state || "" },
-      cs: a.rows[0] || null, sf: sfPart, phones: ph, calls: calls.rows, history: hs.rows, voices: vs.rows, tasks: ts.rows, cal: cal.byAid.get(aid) || [],
+      cs: a.rows[0] || null, sf: sfPart, phones: ph, people, calls: calls.rows, history: hs.rows, voices: vs.rows, tasks: ts.rows, cal: cal.byAid.get(aid) || [],
       results: RESULTS, resultKeys: RESULT_KEYS, kinds: KINDS });
   }));
 
