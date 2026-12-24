@@ -9,7 +9,7 @@
 <link rel="icon" href="/favicon-mochica-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon-mochica.png" />
 <link rel="stylesheet" href="/style.css?v=20261116d" />
-<link rel="stylesheet" href="/mccall.css?v=20261225own" />
+<link rel="stylesheet" href="/mccall.css?v=20261225bulk" />
 <style>
   .side-brand .brand-mark{background-image:url("/shobo.svg") !important;filter:drop-shadow(0 2px 6px rgba(94,234,212,.4)) !important;}
   .side-brand > span:last-child{white-space:nowrap;}
@@ -568,6 +568,31 @@
   /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
   .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
   .ico-ai{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 4c.8 4.6 2.4 6.2 7 7-4.6.8-6.2 2.4-7 7-.8-4.6-2.4-6.2-7-7 4.6-.8 6.2-2.4 7-7zM19 15v5M16.5 17.5h5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 4c.8 4.6 2.4 6.2 7 7-4.6.8-6.2 2.4-7 7-.8-4.6-2.4-6.2-7-7 4.6-.8 6.2-2.4 7-7zM19 15v5M16.5 17.5h5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");}
+  /* メール一斉配信・フォーム営業（public/mcbulk.js・2026-12-24）。色は mccall.css の変数と同じ値（--c-deep #0B6E78 ほか）。文字は12px以上、押せる所は32px以上 */
+  .ico-mail,.ico-form{-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;background:currentColor;display:inline-block;width:18px;height:18px;}
+  .ico-mail{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='5.5' width='17' height='13' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='m5 8 7 5 7-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='5.5' width='17' height='13' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='m5 8 7 5 7-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");}
+  .ico-form{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4.5' y='3.5' width='15' height='17' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8.5 9h7M8.5 13h7M8.5 16.5h4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4.5' y='3.5' width='15' height='17' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8.5 9h7M8.5 13h7M8.5 16.5h4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");}
+  .bk{display:flex;flex-direction:column;gap:10px;max-width:1100px;} .bk-top{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;}
+  .bk label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:var(--c-muted);} .bk-sel{min-width:320px;}
+  .bk input:not([type=checkbox]),.bk select,.bk textarea{font:inherit;font-size:13px;color:var(--c-ink);border:1px solid #BFD9DC;border-radius:10px;padding:7px 10px;background:#fff;min-height:34px;}
+  .bk input:focus-visible,.bk select:focus-visible,.bk textarea:focus-visible,.bk-btn:focus-visible,.bk-tabs button:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px;}
+  .bk textarea{line-height:1.7;resize:vertical;} .bk input:disabled,.bk textarea:disabled{background:var(--c-bg);color:var(--c-muted);}
+  .bk-btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;border:1px solid #BFD9DC;background:#fff;color:var(--c-deep);font:inherit;font-size:13px;font-weight:800;padding:0 14px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:transform .12s,background .12s;}
+  .bk-btn:hover{background:var(--c-soft);} .bk-btn:active{transform:scale(.97);} .bk-btn.pri{background:var(--c-deep);border-color:var(--c-deep);color:#fff;} .bk-btn.pri:hover{background:#09575F;}
+  .bk-note{font-size:13px;line-height:1.7;border-radius:12px;padding:8px 14px;} .bk-note.warn{background:var(--c-warn-soft);color:var(--c-warn);border:1px solid #F1D3B5;} .bk-note.ok{background:var(--c-doc-soft);color:#0d5b47;}
+  .bk-box{background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;} .bk-h{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--c-ink);} .bk-h .bk-btn{margin-left:auto;}
+  .bk-tabs{display:flex;gap:4px;border-bottom:1px solid var(--c-line);} .bk-tabs button{all:unset;cursor:pointer;padding:8px 14px;font-size:13px;font-weight:800;color:var(--c-muted);border-bottom:2px solid transparent;} .bk-tabs button:hover{color:var(--c-deep);} .bk-tabs button.on{color:var(--c-deep);border-bottom-color:var(--c-accent);}
+  .bk-pane{display:flex;flex-direction:column;gap:10px;} .bk-row{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;} .bk-col{display:flex;flex-direction:column;gap:10px;max-width:760px;}
+  .bk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px 12px;margin:8px 0;} .bk-sub{font-size:12px;line-height:1.7;color:var(--c-muted);margin:0;} .bk-msg{font-size:13px;color:var(--c-deep);font-weight:700;}
+  .bk-chips{display:flex;flex-wrap:wrap;gap:6px;} .bk-chip{font-size:12px;font-weight:700;background:var(--c-bg);color:var(--c-ink);border-radius:99px;padding:3px 12px;}
+  .bk-st{font-size:12px;font-weight:800;border-radius:99px;padding:1px 10px;background:var(--c-bg);color:var(--c-muted);white-space:nowrap;} .bk-st.sent,.bk-st.done{background:var(--c-doc-soft);color:#0d5b47;} .bk-st.dry,.bk-st.scheduled,.bk-st.running{background:var(--c-soft);color:var(--c-deep);} .bk-st.failed,.bk-st.unsub{background:var(--c-danger-soft);color:var(--c-danger);} .bk-st.skipped,.bk-st.canceled{background:#EEF2F2;color:var(--c-muted);}
+  .bk-wrap{overflow:auto;max-height:520px;border:1px solid var(--c-line);border-radius:12px;} .bk-tbl{width:100%;border-collapse:collapse;font-size:13px;} .bk-tbl th{position:sticky;top:0;background:var(--c-bg);text-align:left;padding:7px 10px;font-size:12px;color:var(--c-deep);border-bottom:1px solid var(--c-line);} .bk-tbl td{padding:7px 10px;border-bottom:1px solid #EEF4F4;vertical-align:top;} .bk-tbl tr.skipped td{color:var(--c-muted);}
+  .bk-find{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;} .bk-pk{flex-direction:row !important;align-items:center;gap:8px !important;font-weight:400 !important;color:var(--c-ink) !important;padding:4px 6px;border-radius:8px;cursor:pointer;} .bk-pk:hover{background:var(--c-bg);} .bk-pk small{color:var(--c-muted);}
+  .bk-id{border:1px solid var(--c-line);border-radius:12px;padding:6px 12px;} .bk-id summary{cursor:pointer;font-size:13px;font-weight:800;color:var(--c-deep);min-height:28px;display:flex;align-items:center;gap:8px;}
+  .bk-prev{margin-top:2px;} .bk-pv{background:var(--c-bg);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;} .bk-pv pre{white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.7;margin:0;color:var(--c-ink);}
+  .bk-err{margin:0;font-size:12.5px;color:var(--c-danger);font-weight:700;} .bk-warn{margin:0;font-size:12.5px;color:var(--c-warn);} .bk-ok{margin:0;font-size:12.5px;color:#0d5b47;}
+  .bk-empty{background:#fff;border:1px dashed #BFD9DC;border-radius:14px;padding:28px;text-align:center;color:var(--c-muted);font-size:13px;}
+  @media (prefers-reduced-motion:reduce){.bk-btn{transition:none;}}
   /* AI利用状況（public/mcaiuse.js・2026-12-22 福井さん）：リスト分析・コール分析の部品（la-*・cs-*）に足す */
   .ai{display:flex;flex-direction:column;gap:10px;} .ai-box{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:10px 14px;}
   .ai-mh{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-bottom:6px;} .ai-mh h3{margin:0;font-size:14px;color:#0F3D44;} .ai-r{margin-left:auto;display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;}
@@ -654,6 +679,9 @@
     <a class="side-item" data-go="dash"><span class="side-ico ico-ana"></span><span class="side-label">ダッシュボード</span></a>
     <!-- AI利用状況：MOCHICA のキーの Gemini を何にいくら使ったか（2026-12-22 福井さん）。管理者だけに mochica.js が出す -->
     <a class="side-item" id="mcAiLink" data-go="ai" hidden><span class="side-ico ico-ai"></span><span class="side-label">AI利用状況</span></a>
+    <!-- メール一斉配信・フォーム営業（2026-12-24 福井さん「ASUMOで実装していた内容を参考にして…SHOBOに新規サイドバーをそれぞれ追加」）。中身は mcbulk.js。実際に送るのは、サーバーのスイッチが OFF の間は止めてある -->
+    <a class="side-item" data-go="mail"><span class="side-ico ico-mail"></span><span class="side-label">メール一斉配信</span></a>
+    <a class="side-item" data-go="form"><span class="side-ico ico-form"></span><span class="side-label">フォーム営業</span></a>
     <div class="side-sep"></div>
     <a class="side-item side-app side-hi" href="/home.html"><img class="side-app-ico" src="/kinbot.svg" alt="" /><span class="side-label">kinbot（DOC）</span></a>
     <div class="side-foot"><span id="who" class="who"></span><a href="#" id="logout" class="side-logout">ログアウト</a></div>
@@ -714,6 +742,9 @@
     <section data-pane="cust" hidden><div id="mcCustBox" class="mca"></div></section>
     <!-- AI利用状況（2026-12-22 福井さん）。中身は mcaiuse.js -->
     <section data-pane="ai" hidden><div id="mcAiBox"></div></section>
+    <!-- メール一斉配信・フォーム営業（2026-12-24）。中身は mcbulk.js -->
+    <section data-pane="mail" hidden><div id="mcMailBox"></div></section>
+    <section data-pane="form" hidden><div id="mcFormBox"></div></section>
     <section data-pane="doc" hidden><div class="mc-box"><h2>DOC の議事録（見るだけ）</h2>
       <p class="mc-note">DOC の商談の議事録は、商談履歴で見られます（直したり、DOC の Salesforce に書いたりはしません）。</p>
       <p style="margin-top:12px"><a class="mc-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/history.html" target="_blank" rel="noopener">DOC の商談履歴を開く ↗</a></p></div></section>
@@ -748,6 +779,7 @@
   <script src="/kbchat.js?v=20261119f" defer></script>
   <!-- 開発期間だけの「困った」ボタン（押すと MOCHICALL のエラーの記録を開発メモへ送る）。最初のエラーから拾うため mccall.js より前に読む。開発期間が終わったらこの1行を消す（2026-11-25 福井さん） -->
   <script src="/mcaiuse.js?v=20261222aiuse"></script>
+  <script src="/mcbulk.js?v=20261224bulk2"></script>
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->
   <script src="/mcusage.js?v=20261127use"></script>
@@ -759,6 +791,6 @@
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261211kakeru"></script>
   <script src="/mccust.js?v=20261214nextfy"></script>
-  <script src="/mochica.js?v=20261222aiuse"></script>
+  <script src="/mochica.js?v=20261224bulk"></script>
 </body>
 </html>

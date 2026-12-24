@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", headers: { "content-type": "application/json" }, ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
-  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", ai: "AI利用状況", doc: "DOC の議事録", settings: "設定" };
+  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", ai: "AI利用状況", mail: "メール一斉配信", form: "フォーム営業", doc: "DOC の議事録", settings: "設定" };
   // MOCHICALL だけの人（インターン）が開ける画面。アポイントは、自分が取ったアポだけがサーバから返るので開けてよい（2026-11-30 福井さん）
   const MC_CALL_ONLY_OK = ["call", "apo", "settings"];
   const go = (k) => {
@@ -26,6 +26,8 @@
     // ダッシュボードも開いたときに初めて読む（SF などを読むので、使わない人に待ち時間をかけない）（2026-11-17）
     if (k === "dash") { const f = $("mcDashFrame"); if (f && !f.getAttribute("src")) f.setAttribute("src", f.dataset.src); }
     if (k === "ai" && window.mcAiUse) window.mcAiUse.render($("mcAiBox"));   // AI利用状況（管理者だけ・2026-12-22 福井さん）
+    if (k === "mail" && window.mcBulk) window.mcBulk.render($("mcMailBox"), "mail");   // メール一斉配信（2026-12-24 福井さん）
+    if (k === "form" && window.mcBulk) window.mcBulk.render($("mcFormBox"), "form");   // フォーム営業（2026-12-24 福井さん）
     if (k === "mtg") loadMeetings();
     // リスト管理を開けない人（インターン生）で管理者が開いた人は、自分の担当の会社だけの表（public/mcmylist.js）を出す（2026-12-09 福井さん）
     const mine = k === "list" && !!window.__mcCallOnly;
