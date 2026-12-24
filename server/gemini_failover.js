@@ -294,6 +294,45 @@ function shoboStoppedResponse(c) {
   const msg = `SHOBO の Gemini 利用額が今月の上限（${c.limitJpy.toLocaleString()}円）に達したため、AI 処理を止めています（${shoboSpend.month}・使用 ${Math.round(shoboSpend.jpy).toLocaleString()}円）。来月1日に自動で再開します。急ぎの場合は管理者が SHOBO_GEMINI_MONTHLY_LIMIT_JPY を見直してください。`;
   return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: msg } }), { status: 429, headers: { "content-type": "application/json" } });
 }
+// ───── 新しいモデルに断られても止まらないようにする（2026-12-22 福井さん「モデルを最新の最安モデルに」）─────
+//   なぜ：SHOBO_GEMINI_MODEL を gemini-3.5-flash-lite にしたら、録音の読み取りが続けて失敗した。analyzer.js などは
+//   「考える量 0」（thinkingBudget:0）を固定で送っていて、断られたときの送り直しが無い。呼ぶ側を1つずつ直すと漏れるので、
+//   MOCHICA の呼び出しが必ず通るここで受け止める。DOC の呼び出しはここを通らないので、変わらない。
+//   1) 400 で、考える量 0 を付けていたら、新しい書き方（thinkingLevel:"minimal"）に替えて送り直す
+//   2) それでもだめ、または使えないモデル・モデルごとの枠切れなら、前から動いているモデルで1回だけ送り直す
+const SHOBO_SAFE_MODEL = "gemini-3.5-flash";
+const shoboMinimal = new Set();   // 1) で通ったモデル。次からは断られる1回目を省く
+function shoboMinimalBody(body) {
+  if (typeof body !== "string" || !/thinking_?[bB]udget/.test(body)) return null;
+  try {
+    const b = JSON.parse(body); const gc = b.generationConfig || b.generation_config; const t = gc && (gc.thinkingConfig || gc.thinking_config);
+    if (!t || Number(t.thinkingBudget ?? t.thinking_budget) !== 0) return null;
+    delete gc.thinking_config; gc.thinkingConfig = { thinkingLevel: "minimal" };
+    return JSON.stringify(b);
+  } catch { return null; }
+}
+async function shoboSend(url, init) {
+  const model = (url.match(/\/models\/([^:\/?]+):/) || [])[1] || "";
+  const body = init && init.body;
+  if (!/:(generateContent|streamGenerateContent)\b/.test(url) || typeof body !== "string" || /tts|embedding|image/i.test(model)) return { url, res: await sendWithBusyRetry(url, init) };
+  const mini = shoboMinimalBody(body);
+  const known = !!mini && shoboMinimal.has(model);
+  let res = await sendWithBusyRetry(url, known ? { ...init, body: mini } : init);
+  if (res.ok) return { url, res };
+  // 断られた理由を必ず残す（呼ぶ側は理由を捨てて次へ進むものが多く、あとから原因が分からなかったため）
+  const why = async (r) => `${r.status} ${(await r.clone().text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200)}`;
+  if (res.status === 400 && mini && !known) {
+    console.warn(`[SHOBO Gemini] ${model} に断られたので、考える量の書き方を替えて送り直します：${await why(res)}`);
+    res = await sendWithBusyRetry(url, { ...init, body: mini });
+    if (res.ok) { shoboMinimal.add(model); return { url, res }; }
+  }
+  if (model !== SHOBO_SAFE_MODEL && [400, 403, 404, 429].includes(res.status)) {
+    console.warn(`[SHOBO Gemini] ${model} では送れないので、${SHOBO_SAFE_MODEL} で送り直します：${await why(res)}`);
+    const u = url.replace(/\/models\/[^:\/?]+:/, `/models/${SHOBO_SAFE_MODEL}:`);
+    return { url: u, res: await sendWithBusyRetry(u, init) };
+  }
+  return { url, res };
+}
 async function shoboFetch(input, init) {
   const c = shoboCfg();
   const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -312,11 +351,13 @@ async function shoboFetch(input, init) {
     if (shoboWarned !== shoboSpend.month) { shoboWarned = shoboSpend.month; console.error(`[SHOBO Gemini] 今月の上限 ${c.limitJpy}円 に達したので止めました（${Math.round(shoboSpend.jpy)}円）`); }
     return shoboStoppedResponse(c);
   }
-  const u = shoboRewriteUrl(url, c.key, c.model);
+  let u = shoboRewriteUrl(url, c.key, c.model);
   const body = init && init.body;
   const search = typeof body === "string" && /google_?[sS]earch/.test(body);
   const send = typeof input === "string" ? u : new Request(u, input);
-  const res = typeof send === "string" ? await sendWithBusyRetry(send, init) : await _fetch(send, init);
+  let res;
+  if (typeof send === "string") ({ url: u, res } = await shoboSend(send, init));   // 送り直したときは、実際に動いたモデルで数える
+  else res = await _fetch(send, init);
   if (counted) {
     const meta = { ...featureFromStack(), url: u, model: (u.match(/\/models\/([^:\/?]+):/) || [])[1] || "", search };
     meta.feature = `SHOBO:${meta.feature}`;
