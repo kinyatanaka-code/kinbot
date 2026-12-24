@@ -58,10 +58,10 @@ else {
     Opportunity: [{ Id: O(1), Name: "前の商談", AccountId: A(1), IsWon: true, StageName: "07：更新", RecordType: { Name: "リピート用" } }, { Id: O(2), Name: "負けた商談", AccountId: A(1), IsWon: false, StageName: "99：解約", RecordType: { Name: "リピート用" } }] };
   let actor = null, writes = 0; const made = [];
   registerMcCsSfFix(app, { P: () => pool, guard: (fn) => fn, who: async () => "福井 聖", isAdmin: (r) => r.user !== "cs@example.com", sfActor: async (r) => actor || r.user,
-    sfQueryAll: async (o, q) => { const so = /FROM (\w+)/.exec(q)[1]; const m = /WHERE before_opp__c = '(\w+)'/.exec(q); if (m) return SF[so].filter((r) => r.before_opp__c === m[1]);
+    sfQueryAll: async (o, q) => { const so = /FROM (\w+)/.exec(q)[1]; const w = /WHERE (\w+) IN/.exec(q); if (w && w[1] !== "Id") { const v = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => v.has(r[w[1]])); } const m = /WHERE before_opp__c = '(\w+)'/.exec(q); if (m) return SF[so].filter((r) => r.before_opp__c === m[1]);
       const ids = new Set([...q.matchAll(/'(\w{15,18})'/g)].map((x) => x[1])); return SF[so].filter((r) => ids.has(r.Id)).map((r) => ({ ...r })); },
     sfUpdateMany: async (o, so, recs) => { writes++; assert.equal(new Set(recs.map((r) => r.Id)).size, recs.length); return recs.map(({ Id, ...f }) => { if (Id === A(3)) return { id: Id, ok: false, error: "FIELD_CUSTOM_VALIDATION_EXCEPTION: 入力してください" }; Object.assign(SF[so].find((r) => r.Id === Id), f); return { id: Id, ok: true, error: "" }; }); },
-    sfCreate: async (o, so, f) => { const id = O(900 + made.length); made.push(f); SF[so].push({ Id: id, ...f }); return { ok: true, id }; } });
+    sfCreate: async (o, so, f) => { const id = O(900 + made.length); made.push(f); (SF[so] ||= []).push({ Id: id, ...f }); return { ok: true, id }; } });
   const call = async (k, { user = "admin@example.com", body, query = {} } = {}) => { const res = { code: 200, status(c) { this.code = c; return this; }, json(j) { this.body = j; return this; } }; await routes[k]({ user, body, query }, res); return { code: res.code, ...res.body }; };
   const AP = "POST /api/mochica/cs/sffix/apply", UN = "POST /api/mochica/cs/sffix/undo", CR = "POST /api/mochica/cs/sffix/create", RU = "GET /api/mochica/cs/sffix/runs";
   const st = (n) => SF.Account.find((r) => r.Id === A(n)).acount_status__c;
@@ -103,6 +103,24 @@ else {
   assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: f } })).id, O(900));
   assert.equal((await call(CR, { body: { run: "t3", dry: false, fields: f } })).code, 409); assert.equal(made.length, 1);
   ok("更新商談を作るのは受注した前の商談につなぐときだけ・二重には作らない");
+
+  // 主担当：無い商談には付けてから閉じる／役割にいる人は主担当へ変える／もういる商談はさわらない／関係のない人は付けない
+  const C1 = "003000000000001AAA", C2 = "003000000000002AAA", C9 = "003000000000009AAA";
+  SF.Contact = [{ Id: C1, AccountId: A(1) }, { Id: C2, AccountId: A(2) }, { Id: C9, AccountId: A(9) }];
+  SF.OpportunityContactRole = [{ Id: "00K000000000001AAA", OpportunityId: O(12), ContactId: C1, IsPrimary: false }];
+  for (const n of [11, 12, 13, 14, 15]) SF.Opportunity.push({ Id: O(n), Name: `更新${n}`, AccountId: A(1), ContactId: n === 13 ? C1 : null, IsWon: false, StageName: "02：更新意志未確認", RecordType: { Name: "リピート用" } });
+  SF.Opportunity.push({ Id: O(20), Name: "昔の商談", AccountId: A(1), ContactId: C2, IsWon: true, StageName: "07：更新", RecordType: { Name: "リピート用" } });
+  const cl = (n, contact) => ({ so: "Opportunity", id: O(n), contact, set: { StageName: "99：解約" }, expect: { StageName: "02：更新意志未確認" } });
+  assert.equal((await call(AP, { body: { run: "t4", dry: false, items: [{ ...acct(1), contact: C1 }] } })).code, 400);
+  made.length = 0; r = await call(AP, { body: { run: "t4", items: [cl(11, C1), cl(12, C1), cl(13, C1), cl(14, C9), cl(15, C2)] } });
+  assert.deepEqual([r.write, r.roles, r.skipped, made.length], [4, 3, 1, 0]); assert.match(r.rows[3].skip, /ほかの商談の主担当でもありません/);
+  r = await call(AP, { body: { run: "t4", dry: false, items: [cl(11, C1), cl(12, C1), cl(13, C1), cl(14, C9), cl(15, C2)] } });
+  assert.deepEqual([r.done, r.failed, r.skipped], [4, 0, 1]);
+  assert.deepEqual(made.map((m) => [m.OpportunityId, m.ContactId, m.IsPrimary]), [[O(11), C1, true], [O(15), C2, true]]);
+  assert.equal(SF.OpportunityContactRole[0].IsPrimary, true);
+  assert.equal(SF.Opportunity.find((x) => x.Id === O(14)).StageName, "02：更新意志未確認");
+  r = await call(UN, { body: { run: "t4", dry: false } }); assert.equal(r.done, 4); assert.equal(SF.Opportunity.find((x) => x.Id === O(11)).StageName, "02：更新意志未確認");
+  ok("主担当を付けてから閉じる・関係のない人は付けない・戻すのは商談の値だけ");
 
   const many = rowsOf(MAX, (n) => acct(n + 5)); let k = 0;
   await perf("200件を書いて控えを残す", async () => { const x = await call(AP, { body: { run: `p${k++}`, dry: false, items: many } }); assert.equal(x.code, 200); }, { block: 150 });

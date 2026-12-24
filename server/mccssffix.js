@@ -50,6 +50,7 @@ export function badItem(it) {
   const F = FIELDS[it && it.so];
   if (!F) return "直せるのは取引先と商談だけです";
   if (!isId(it.id)) return "SF の ID が正しくありません";
+  if (it.contact !== undefined && (it.so !== "Opportunity" || !/^003[A-Za-z0-9]{12,15}$/.test(String(it.contact)))) return "主担当は、商談に SF の取引先責任者の ID で入れてください";
   const keys = Object.keys(it.set || {});
   if (!keys.length) return "直す項目がありません";
   for (const k of keys) {
@@ -80,7 +81,7 @@ export function planItems(items, cur) {
     if (off.length) return { ...base, skip: "調べたときと値が変わっています：" + off.map((k) => `${F[k][0]}＝${r[k] ?? "空"}`).join("、") };
     const ch = Object.keys(it.set).filter((k) => !same(r[k], it.set[k]));
     if (!ch.length) return { ...base, skip: "もう直っています" };
-    return { ...base, before: Object.fromEntries(ch.map((k) => [k, r[k] ?? null])), after: Object.fromEntries(ch.map((k) => [k, it.set[k] === "" ? null : it.set[k]])) };
+    return { ...base, ...(it.contact && !r.ContactId ? { contact: it.contact, acct: r.AccountId } : {}), before: Object.fromEntries(ch.map((k) => [k, r[k] ?? null])), after: Object.fromEntries(ch.map((k) => [k, it.set[k] === "" ? null : it.set[k]])) };
   });
 }
 
@@ -116,12 +117,45 @@ export function registerMcCsSfFix(app, deps) {
     finally { busy = ""; }
   });
   const readNow = async (owner, so, ids) => {
-    const f = ["Id", "Name", ...Object.keys(FIELDS[so]), ...(so === "Opportunity" ? ["IsWon", "RecordType.Name"] : [])];
+    const f = ["Id", "Name", ...Object.keys(FIELDS[so]), ...(so === "Opportunity" ? ["IsWon", "RecordType.Name", "AccountId", "ContactId"] : [])];
     return sfQueryAll(owner, `SELECT ${f.join(", ")} FROM ${so} WHERE Id IN (${ids.map((i) => `'${i}'`).join(",")})`, 1000);
   };
+  // 商談の「主担当（取引先責任者の役割）」を付ける。SF の決まりで、主担当の無い商談は解約にできないため（2026-12-24）。
+  //   付けてよいのは、同じ取引先の責任者か、その取引先のほかの商談で実際に主担当だった人だけ（関係のない人を付けない）。
+  //   もう役割に入っている人なら、新しく作らずに主担当へ変える。もう主担当がいる商談は planItems で外してある
+  const inIds = (l) => [...new Set(l)].map((i) => `'${i}'`).join(",");
+  async function readRoles(owner, plan) {
+    const t = plan.filter((p) => p.after && p.contact); if (!t.length) return;
+    const [has, ppl, used] = await Promise.all([
+      sfQueryAll(owner, `SELECT Id, OpportunityId, ContactId, IsPrimary FROM OpportunityContactRole WHERE OpportunityId IN (${inIds(t.map((p) => p.id))})`, 5000),
+      sfQueryAll(owner, `SELECT Id, AccountId FROM Contact WHERE Id IN (${inIds(t.map((p) => p.contact))})`, 1000),
+      sfQueryAll(owner, `SELECT AccountId, ContactId FROM Opportunity WHERE ContactId IN (${inIds(t.map((p) => p.contact))})`, 10000)]);
+    const good = new Set([...ppl.map((c) => id15(c.AccountId) + id15(c.Id)), ...used.map((o) => id15(o.AccountId) + id15(o.ContactId))]);
+    for (const p of t) {
+      const mine = has.filter((r) => id15(r.OpportunityId) === id15(p.id));
+      if (mine.some((r) => r.IsPrimary)) { p.role = "ある"; continue; }
+      if (!good.has(id15(p.acct) + id15(p.contact))) { p.skip = "主担当にする人が、この取引先の責任者でも、ほかの商談の主担当でもありません"; delete p.after; delete p.before; continue; }
+      const r = mine.find((x) => id15(x.ContactId) === id15(p.contact)); p.role = r ? "主担当に変える" : "付ける"; if (r) p.roleId = r.Id;
+    }
+  }
+  async function writeRoles(owner, run, by, plan) {
+    const t = plan.filter((p) => p.after && p.role && p.role !== "ある"); let i = 0;
+    const one = async (p) => {
+      try {
+        if (p.roleId) { const [o] = await updateMany(owner, "OpportunityContactRole", [{ Id: p.roleId, IsPrimary: true }]); if (!o || !o.ok) throw new Error((o && o.error) || "SF に断られました"); }
+        else p.roleId = (await create(owner, "OpportunityContactRole", { OpportunityId: p.id, ContactId: p.contact, IsPrimary: true })).id;
+      } catch (e) { p.roleErr = String(e.message || e).slice(0, 200); }
+    };
+    // 1件ずつしか作れないので、5件ずつ並べて送る（SF に一度に詰めかけない）
+    await Promise.all(Array.from({ length: 5 }, async () => { while (i < t.length) await one(t[i++]); }));
+    if (t.length) await P().query(`INSERT INTO mc_cs_sffix_log (run, so, rec_id, name, after_v, ok, err, by_user)
+      SELECT $1, 'OpportunityContactRole', x.rec_id, x.name, x.after_v, x.ok, x.err, $2 FROM jsonb_to_recordset($3::jsonb) AS x(rec_id text, name text, after_v jsonb, ok boolean, err text)`,
+      [run, by, JSON.stringify(t.map((p) => ({ rec_id: p.roleId || "", name: p.name.slice(0, 200), after_v: { OpportunityId: p.id, ContactId: p.contact, IsPrimary: true }, ok: !p.roleErr, err: p.roleErr || "" })))]);
+  }
   // 書く。先に控えを残してから SF に書く（途中で落ちても、何を書こうとしたかが残る）
   async function write(owner, run, by, so, plan) {
-    const todo = plan.filter((p) => p.after); if (!todo.length) return;
+    for (const p of plan) if (p.roleErr) { p.ok = false; p.err = "主担当を付けられませんでした：" + p.roleErr; }
+    const todo = plan.filter((p) => p.after && !p.roleErr); if (!todo.length) return;
     const ins = await P().query(`INSERT INTO mc_cs_sffix_log (run, so, rec_id, name, before_v, after_v, by_user)
       SELECT $1, $2, x.rec_id, x.name, x.before_v, x.after_v, $3 FROM jsonb_to_recordset($4::jsonb) AS x(rec_id text, name text, before_v jsonb, after_v jsonb) RETURNING id, rec_id`,
       [run, so, by, JSON.stringify(todo.map((p) => ({ rec_id: p.id, name: p.name.slice(0, 200), before_v: p.before, after_v: p.after })))]);
@@ -134,7 +168,7 @@ export function registerMcCsSfFix(app, deps) {
     await P().query(`UPDATE mc_cs_sffix_log l SET ok = x.ok, err = x.err FROM jsonb_to_recordset($1::jsonb) AS x(id bigint, ok boolean, err text) WHERE l.id = x.id`,
       [JSON.stringify(todo.map((p) => ({ id: logId.get(p.id), ok: p.ok, err: p.err || "" })))]);
   }
-  const sum = (plan) => ({ write: plan.filter((p) => p.after).length, done: plan.filter((p) => p.ok === true).length, failed: plan.filter((p) => p.ok === false).length, skipped: plan.filter((p) => p.skip).length });
+  const sum = (plan) => ({ write: plan.filter((p) => p.after).length, done: plan.filter((p) => p.ok === true).length, failed: plan.filter((p) => p.ok === false).length, skipped: plan.filter((p) => p.skip).length, roles: plan.filter((p) => p.after && p.role && p.role !== "ある").length });
 
   // 直す。dry を false と書いたときだけ SF に書く（書き忘れたときは下見になる）
   app.post("/api/mochica/cs/sffix/apply", alone(async (req, res) => {
@@ -145,7 +179,8 @@ export function registerMcCsSfFix(app, deps) {
     for (const it of items) { const e = it.so !== so ? "取引先と商談は分けて送ってください" : badItem(it); if (e) return res.status(400).json({ error: `${it.id || "?"}：${e}` }); }
     const owner = await own(req);
     const plan = planItems(items, await readNow(owner, so, items.map((i) => i.id)));
-    if (b.dry === false) { await ensure(P); await write(owner, run, await who(req), so, plan); }
+    await readRoles(owner, plan);
+    if (b.dry === false) { await ensure(P); const by = await who(req); await writeRoles(owner, run, by, plan); await write(owner, run, by, so, plan); }
     res.json({ ok: true, dry: b.dry !== false, run, ...sum(plan), rows: plan });
   }));
 
