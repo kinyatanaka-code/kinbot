@@ -51,7 +51,8 @@
 
   // MOCHICA は Zoom Phone で架電する決まりなので、いつも Zoom アプリで発信する
   // （kinbot の Zoom 連携の状態を読む API は、インターンのアカウントでは開けないため見ない）
-  const callHref = (v) => `zoomphonecall://${digits(v)}`;
+  //   番号の整え（「→3」などの書き足しを外す）と、Zoom に渡ったかの見張りは public/mcdial.js。読めていなくても今までどおり発信はできる
+  const callHref = (v) => `zoomphonecall://${window.mcDial ? window.mcDial.dialNumber(v) : digits(v)}`;
   // その番号が、いま開いている会社の番号か（代表・リストの番号・追加の番号・担当者の番号のどれか）。
   //   2026-12-09 重大事故：ヒワサキを開いているのに、発信ボタンがトナミ運輸の番号のままで、別の会社にかかった。
   //   会社を開く処理が2つ重なり、遅れて返ってきた前の会社の番号が、次の会社の入力に書き込まれていた。
@@ -1090,7 +1091,7 @@
       ${sfRows.length ? `<details class="mcc-facts" id="mccSfBox" ${ls.get("mcc_sf_open") === "1" ? "open" : ""}><summary><b>SF のリード</b><small>${sfRows.length} 項目</small></summary>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}</details>` : ""}
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
     drawOwner();
-    $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
+    $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); zoomWatch(); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
     { const he = $("mccHearEdit"); if (he) he.addEventListener("click", hearEditDialog); }
     $("mccLeft").querySelectorAll("[data-rel]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (S.findGo) S.findGo(b.dataset.relName, +b.dataset.rel); }));
@@ -1729,13 +1730,14 @@
       ${P === "person" ? "" : planHtml(d)}
       <div class="mcc-callrow">
         ${f.dialed ? `<a class="mcc-dialed" id="mccRedial" data-lead="${L.id}" href="${callHref(ph)}" title="切れたときは、2回押すともう一度かけます">${ICO.phone}<span>${esc(ph)} に発信しました</span></a>` : ph ? `<a class="mcc-btn primary big" href="${callHref(ph)}" id="mccDial" data-lead="${L.id}" aria-keyshortcuts="C" title="C で発信">${ICO.phone}${esc(ph)} にかける<span class="mcc-key" style="background:rgba(255,255,255,.18);color:#fff;border-color:transparent">C</span></a>` : `<span class="mcc-note">電話番号がありません</span>`}
-        ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Ctrl+Shift+E で切る（Zoom の電話を切るキー）。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る</button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S" title="S で飛ばす">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
+        ${f.dialed ? `<button class="mcc-hang" id="mccHang" title="Ctrl+Shift+E で切る（Zoom の電話を切るキー）。押すと、MOCHICALL を開いたまま切れるようにする設定のしかたを出します">${ICO.phone}切る</button><button class="mcc-hang mcc-nozoom" id="mccNoZoom" title="Zoom が開かない・発信されないときに押します。すぐにかけ直せます">Zoom が開かない</button>` : `<button class="mcc-btn" id="mccSkip" aria-keyshortcuts="S" title="S で飛ばす">${ICO.skip}飛ばす<span class="mcc-key">S</span></button>`}
         <button class="mcc-btn" id="mccDoc">${ICO.mail}資料を送る</button>
         <button class="mcc-btn" id="mccBook" title="空いている日時の URL をメールで送り、お客様に選んでもらう">${ICO.cal}日程調整を送る</button>
         ${P === "person" ? stepLine : ""}
       </div>
       ${ivrHtml(L, ph)}
       <div id="mccCmSlot"></div>
+      <div id="mccZoomSlot"></div>
       ${canPick && P !== "person" ? `<div class="mcc-step">${stepLine}</div>` : ""}
       ${showSlots ? slotsHtml() : ""}
       <div class="mcc-rec" aria-label="架電結果">
@@ -1769,7 +1771,7 @@
     if (P === "person") {
       if (memoEl.parentElement !== $("mccMemoPanel")) $("mccMemoPanel").append(memoEl);
     } else $("mccMemoSlot").replaceWith(memoEl);
-    syncCallTools(); drawTalk(); cm("paintSlot");   // コールモードのカウントダウン・止まった理由の1行（発信ボタンのすぐ下）
+    syncCallTools(); drawTalk(); paintZoom(); cm("paintSlot");   // コールモードのカウントダウン・止まった理由の1行（発信ボタンのすぐ下）
     if (memoFocus && !memoEl.closest("[hidden]")) { memoFocus.focus(); if (caret) memoFocus.setSelectionRange(caret[0], caret[1]); }
     // コールモード中は、入力の要らない結果（コールのみ・現在使われておりません）をプルダウンで選んだら、そのまま記録して次へ（2026-12-05 福井さん）。
     //   矢印キーで動かしただけのときは今までどおり記録しない（マウス・タップで選んだときだけ。うっかり次の会社へ進まないように）
@@ -1798,17 +1800,18 @@
     //   押した瞬間に、ボタンの会社・番号が、いま出ている会社のものかを確かめる。違えば発信を止めて描き直す（2026-12-09 重大事故：別の会社にかかった）
     const wrongCo = (a) => !S.d || !S.f || String(S.d.lead.id) !== String(a.dataset.lead) || !ownPhone(S.d, ph);
     const stopWrong = (e) => { e.preventDefault(); e.stopImmediatePropagation(); toast("画面の切り替わり中だったので、発信を止めました。会社名と番号を確かめて、もう一度「かける」を押してください"); setTimeout(() => { drawLeft(); drawCenter(); }, 0); };
-    const dial = $("mccDial"); if (dial) dial.addEventListener("click", (e) => { if (wrongCo(dial)) { stopWrong(e); return; } if (S.f.dialed) { e.preventDefault(); return; } S.f.phone = ph; if (!S.f.dialed) { S.f.dialed = true; S.f.dialAt = Date.now(); S.f.cm = cm("mark", !!S.f.cmAuto); cm("dialed"); paceTick(); S.f.talkManual = null; loadSlots(); setTimeout(() => { drawCenter(); drawTalk(); drawWork(); }, 0); } });
+    const dial = $("mccDial"); if (dial) dial.addEventListener("click", (e) => { if (wrongCo(dial)) { stopWrong(e); return; } if (S.f.dialed) { e.preventDefault(); return; } S.f.phone = ph; if (!S.f.dialed) { S.f.dialed = true; S.f.dialAt = Date.now(); S.f.cm = cm("mark", !!S.f.cmAuto); cm("dialed"); zoomWatch(); paceTick(); S.f.talkManual = null; loadSlots(); setTimeout(() => { drawCenter(); drawTalk(); drawWork(); }, 0); } });
     // 発信ずみの表示は、1回押しただけではかけない（話している最中にうっかり押すと、もう1本かかってしまったため）。
     // 1回目で「もう一度押すとかけ直します」に変え、4秒以内にもう一度押したときだけかけ直す。
     const redial = $("mccRedial"); if (redial) { let armT = 0; redial.addEventListener("click", (e) => {
       if (wrongCo(redial)) { stopWrong(e); return; }
-      if (redial.classList.contains("armed")) { clearTimeout(armT); redial.classList.remove("armed"); return; }
+      if (redial.classList.contains("armed")) { clearTimeout(armT); redial.classList.remove("armed"); zoomWatch(); return; }
       e.preventDefault(); redial.classList.add("armed"); const lbl = redial.querySelector("span"), was = lbl.textContent;
       lbl.textContent = "切れていたら、もう一度押すとかけ直します";
       armT = setTimeout(() => { redial.classList.remove("armed"); lbl.textContent = was; }, 4000);
     }); }
     const hang = $("mccHang"); if (hang) hang.addEventListener("click", () => hangHelp(false));
+    const nz = $("mccNoZoom"); if (nz) nz.addEventListener("click", () => { if (window.mcDial) window.mcDial.cancel(); S.f.zoomMiss = S.f.zoomMiss ? "" : "hand"; paintZoom(); });
     const am = $("mccApoMin"); if (am) am.addEventListener("change", () => changeApoMin(am.value));
     const apo = $("mccApo"); if (apo) { apo.addEventListener("input", () => {
       S.f.apoAt = apo.value; S.f.apoWho = ""; S.f.apoOther = false;
@@ -3511,6 +3514,31 @@
   //   （API も埋め込みも「いまは無い」と Zoom の回答。埋め込みは 2026-11-07 に外した）。
   //   そこで Zoom 自身の「通話を終了」キー（Ctrl+Shift+E）をグローバルにしてもらい、MOCHICALL を開いたまま切れるようにする。
   //   keyFromPage＝そのキーがこの画面に届いた＝Zoom がキーを受け取っていない（設定がまだ）ので、それを先に伝える。
+  // Zoom に渡らなかったときの1行（2026-12-24 福井さん「たまに Zoom とつながらなくなる」）。
+  //   前は「発信しました」と出たまま、かけ直しも2回押しだった。ここからは1回押すだけでかけ直せる（渡っていないので、2本かかる心配が無い）。
+  //   zoomMiss："auto"＝画面が気づいた／"hand"＝本人が「Zoom が開かない」を押した。中央を描き直すと結果の入力がずれるので、この1行だけを描く
+  function zoomWatch() {
+    const f = S.f; if (!f || !window.mcDial) return; f.zoomMiss = "";
+    window.mcDial.watch(() => { if (S.f === f && f.dialed && !f.person && !f.outcome) { f.zoomMiss = "auto"; paintZoom(); } });
+  }
+  function paintZoom() {
+    const el = $("mccZoomSlot"); if (!el) return; const f = S.f; const ph = f && f.phone;
+    if (!f || !f.dialed || !f.zoomMiss || !S.d || !ownPhone(S.d, ph)) { el.innerHTML = ""; el.className = ""; return; }
+    el.className = "mcc-cmline stop mcc-zoomline";
+    el.innerHTML = `<span class="ic">${ICO.phone}</span><span class="tx" role="status">${f.zoomMiss === "auto" ? "Zoom が開いていないようです。電話が始まっていなければ、かけ直してください" : "電話が始まっていなければ、かけ直してください"}</span>
+      <a class="mcc-chip" id="mccZoomAgain" data-lead="${S.d.lead.id}" href="${callHref(ph)}">${ICO.phone}もう一度かける</a><button type="button" class="mcc-chip" id="mccZoomShut">閉じる</button>
+      <details><summary>くり返し開かないとき</summary><ol>
+        <li>「Zoom を開きますか？」が出ていたら、「常に許可」にチェックを入れて開く</li>
+        <li>Zoom アプリを開き、サインインしていて「電話」のタブがあるかを見る</li>
+        <li>それでもだめなら、Zoom を終了して開き直す（画面右下の Zoom のアイコンを右クリック →「終了」）</li></ol></details>`;
+    const again = $("mccZoomAgain");
+    again.addEventListener("click", (e) => {
+      // 会社が切り替わる一瞬に押されても、別の会社にかけない（2026-12-09 の事故と同じ守り）
+      if (!S.d || S.f !== f || String(S.d.lead.id) !== again.dataset.lead || !ownPhone(S.d, ph)) { e.preventDefault(); return; }
+      zoomWatch(); setTimeout(paintZoom, 0);
+    });
+    $("mccZoomShut").addEventListener("click", () => { f.zoomMiss = ""; paintZoom(); });
+  }
   function hangHelp(keyFromPage) {
     const lead = keyFromPage ? "いまの Ctrl+Shift+E は Zoom に届いていません（Zoom の設定がまだのようです）。下の設定を1回すると、次からはこのキーで切れます。"
       : "MOCHICALL から Zoom の通話を直接は切れません（Zoom がその仕組みを出していないため）。かわりに、Zoom の設定を1回するだけで、MOCHICALL を開いたまま Ctrl+Shift+E で切れるようになります。";
