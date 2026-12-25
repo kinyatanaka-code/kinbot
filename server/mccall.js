@@ -26,7 +26,7 @@ import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.j
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
 import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
-import { notifyPerson, registerMcChat } from "./mcchat.js";   // 1人あての Chat（メールでなく番号・名前で相手を探す。2026-12-22）
+import { notifyPerson, registerMcChat, apoWarn } from "./mcchat.js";   // 1人あての Chat（メールでなく番号・名前で相手を探す。2026-12-22）
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
 import { mcSequenceOptedOut, mcSkippedSql, mcNurtureSql, mcHolderSql, mcGateRows, mcGateNote } from "./db.js";
 import { gateOff as mcGateOff } from "./mccallable.js";   // 関所（2026-12-15 福井さん「絶対に混ざらない」）
@@ -6588,7 +6588,6 @@ export function registerMcCall(app, deps) {
       ].filter(Boolean).join("\n");
       const n = await notifyPerson(fs.email, text).catch((e) => ({ ok: false, reason: e.message }));
       flow.notify = { ok: !!(n && n.ok), reason: n ? [n.reason, n.hint].filter(Boolean).join("。") : "" };
-      if (!flow.notify.ok) flow.warn.push(`${fs.name}さんに Chat で知らせられませんでした（${flow.notify.reason || "理由不明"}）。直接伝えてください`);
       // 同じ中身をメールでも FS に届ける（2026-12-10 福井さん「アポ取ったときのカレンダー通知が、セールスにメールで届くように」）。
       //   FS 本人のカレンダーに直接書く予定は Google から招待のメールが出ないので、取った人の Gmail から FS あてに送る（社内あて・先方には送らない）。
       //   予定の作り方は変えない（予定が二重にならず、取り消し・日時変更・FS の付け替えの動きも今までどおり）。一度送れたら、やり直しでは送らない
@@ -6599,9 +6598,11 @@ export function registerMcCall(app, deps) {
           flow.fsMail = { ok: true, at: new Date().toISOString() };
         } catch (e) {
           flow.fsMail = { ok: false, err: mailErrText(String(e.message || e).slice(0, 200)) };
-          if (!flow.notify.ok) flow.warn.push(`${fs.name}さんにメールでも知らせられませんでした（${flow.fsMail.err}）`);
         }
       }
+      // Chat が届かないだけでは画面に出さない（同じ中身がメールで届くため。決まりは mcchat.js の apoWarn）。理由はログにだけ残す
+      if (!flow.notify.ok) console.warn(`[mccall] アポの知らせ：${fs.name} に Chat は届かず（${flow.notify.reason || "理由不明"}）・メールは${flow.fsMail && flow.fsMail.ok ? "送信済み" : "送れず"}`);
+      const nw = apoWarn(fs.name, flow.notify, flow.fsMail); if (nw) flow.warn.push(nw);
     }
     await P().query(`UPDATE mc_call_logs SET apo_flow=$2, apo_who=COALESCE($3, apo_who) WHERE id=$1`, [logId, flow, flow.fs ? `${flow.fs.name}${flow.fs.team ? `（${flow.fs.team}）` : ""}${flow.fs.other ? "・他チーム" : ""}` : null]).catch(() => {});
     console.log(`[mccall] アポのあと${fix ? "（止まった分のやり直し）" : ""}：${label} ${dayText(start)} 獲得 ${setterName}${flow.team ? `（${flow.team}）` : ""} → FS ${flow.fs ? flow.fs.name : "未定"}${flow.fs && flow.fs.other ? "（他チーム）" : ""}` +
@@ -6627,6 +6628,9 @@ export function registerMcCall(app, deps) {
       const lead = (await P().query(`SELECT company FROM mc_call_leads WHERE id=$1`, [g.lead_id])).rows[0] || {};
       await notifyPerson(f.fs.email, `↩️ *アポが取り消されました（MOCHICALL）*\n　${lead.company || ""}　${g.apo_at ? dayText(g.apo_at) : ""}\n記録の間違いで取り消されました。カレンダーの予定も消しています。${sent ? "\n✉️ 先方への案内メールはもう送られています（あなたも CC）。先方への取り消しのご連絡を、アポを取った人と相談してお願いします。" : f.mail && f.mail.ok ? "\n✉️ 先方への案内メールの下書きは、送らずに Gmail で消してください（送ってしまっていたら、取り消しのご連絡をお願いします）。" : ""}`).catch(() => {});
       out.push(`${f.fs.name}さんに取り消しを知らせました`);
+    } else if (f.fs && f.fs.email && f.fsMail && f.fsMail.ok) {
+      // アポはメールで知らせてあるが、取り消しは Chat でしか送れない。黙っていると FS がアポのままだと思うので、伝えてもらう
+      out.push(`${f.fs.name}さんには取り消しを自動で知らせられません。直接伝えてください`);
     }
     if (sent) out.push(`先方（${f.mail.to}）への案内メールはもう送っています。先方に取り消しのご連絡をしてください`);
     return out.join("。");
