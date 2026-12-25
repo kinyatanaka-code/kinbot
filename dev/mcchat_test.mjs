@@ -8,7 +8,7 @@
 //   5. 重さ：30人に続けて知らせても、一覧の読み取りは1回だけ
 // 使い方：node dev/mcchat_test.mjs
 import assert from "node:assert/strict";
-import { notifyPerson, dmOf, pickDm, registerMcChat, _test } from "../server/mcchat.js";
+import { notifyPerson, dmOf, pickDm, registerMcChat, apoWarn, _test } from "../server/mcchat.js";
 import { perf } from "./mcperf.mjs";
 let pass = 0; const ok = async (n, f) => { await f(); pass++; console.log(`  ok ${n}`); };
 const J = (o, status = 200) => ({ ok: status < 300, status, json: async () => o, text: async () => JSON.stringify(o) });
@@ -50,6 +50,11 @@ await ok("Google が落ちていても例外にせず、短い理由を返す・
 await ok("Chat アプリの設定が無いときは、今までの返事のまま", async () => { let n = 0; _test.set({ configured: () => false, fallback: async () => { n++; return { ok: false, skipped: true }; } }); assert.equal((await notifyPerson("a@x.jp", "x")).skipped, true); assert.equal(n, 1); });
 await ok("名前の選び方：完全に同じ人を、含む人より先に", () => {
   assert.equal(pickDm(["山田光"], [{ space: "s1", id: "1", name: "山田光治" }, { space: "s2", id: "2", name: "山田 光" }]).space, "s2"); assert.equal(pickDm([], DMS).why, "name");
+});
+await ok("アポの注意：Chat かメールのどちらかが届けば出さない・両方だめなら1つだけ出す", () => {
+  const ng = { ok: false, reason: "kinbot とのやり取りがまだありません" };
+  assert.equal(apoWarn("餌取鴻志", ng, { ok: true }), ""); assert.equal(apoWarn("餌取鴻志", { ok: true }, { ok: false, err: "x" }), "");
+  const w = apoWarn("餌取鴻志", ng, { ok: false, err: "Google 連携が切れています" }); assert.match(w, /餌取鴻志さん.*Google 連携が切れています.*直接伝えて/); assert.match(apoWarn("a", null, null), /理由不明/);
 });
 await ok("確かめの API は管理者だけ・送らない", async () => {
   const c = setup({ scope: false }); let h; registerMcChat({ get: (_p, f) => { h = f; } }, { guard: (f) => f, isAdmin: (r) => r.a, people: async () => [{ name: "餌取", email: "etori@x.jp" }, { name: "姜", email: "kang@x.jp" }] });

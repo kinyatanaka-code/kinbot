@@ -148,6 +148,14 @@ export async function notifyPerson(email, text) {
   }
 }
 
+// アポを取った人の画面に出す注意（2026-12-22 福井さん「このエラー表示は出ないように」）。
+//   Chat が届かなくても、同じ中身がメールで FS に届いていれば何も出さない（届いているのに「直接伝えてください」と毎回出ていた）。
+//   どちらも届かなかったときだけ、FS がアポを知らないままにならないように出す。空なら出さない
+export function apoWarn(name, chat, mail) {
+  if ((chat && chat.ok) || (mail && mail.ok)) return "";
+  return `${name}さんにアポを知らせられませんでした（メール：${(mail && mail.err) || "理由不明"}）。直接伝えてください`;
+}
+
 // 管理者の確かめ：だれに Chat の知らせが届くかを、送らずに見る。GET /api/mccall/chat-check
 export function registerMcChat(app, { guard, isAdmin, people }) {
   app.get("/api/mccall/chat-check", guard(async (req, res) => {
