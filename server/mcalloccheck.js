@@ -263,15 +263,19 @@ export async function gateUndo({ confirm = false, since = null, until = null, ke
 
 // 「かける」の関所で、いま止まる会社の数（2026-12-15）。人ごとに、いま「かける」に出うるリード（今日の分の印・時刻の来た掛け直し）を
 //   「かける」と同じ関所（mccall.js queueGate）に通して、出る・止まる（理由ごと）・例外で出す（keep：人の約束・ナーチャリング）を数える。記録は残さない・読むだけ
-async function queueGateCheck(day) {
+//   queueGateRows は1件ずつの答えを返す（所有者を1つにする下見 mcowner.js が、「かける」の前後を同じ数え方で出すのに使う。2026-12-25）
+export async function queueGateRows(day = jstDay()) {
   const { queueGate } = await import("./mccall.js");
   const rows = (await P().query(`SELECT c.id, c.list_id, c.src, c.src_key, c.next_why, c.company, c.assigned_to AS u FROM mc_call_leads c
       JOIN mc_call_lists l ON l.id = c.list_id AND NOT l.closed AND NOT l.stock AND COALESCE(l.product, 'mochica') <> 'careermixer'
     WHERE NOT c.done AND c.dup_of IS NULL AND c.assigned_to IS NOT NULL AND (c.today_day = $1 OR (c.next_at IS NOT NULL AND c.next_at <= now()))`, [day])).rows;
   const by = new Map(); for (const r of rows) { const a = by.get(r.u) || []; a.push(r); by.set(r.u, a); }
+  const out = []; for (const [u, rs] of by) out.push({ u, rows: rs, bad: await queueGate(rs, u, { note: false }) });
+  return out;
+}
+async function queueGateCheck(day) {
   const out = [];
-  for (const [u, rs] of by) {
-    const bad = await queueGate(rs, u, { note: false });
+  for (const { u, rows: rs, bad } of await queueGateRows(day)) {
     const why = {}; for (const x of bad.ng || []) why[x.why] = (why[x.why] || 0) + 1;
     const kw = {}; for (const x of bad.keep || []) kw[x.why] = (kw[x.why] || 0) + 1;
     out.push({ u, n: rs.length, stop: bad.size, why, keep: (bad.keep || []).length, keepWhy: kw, sample: (bad.ng || []).slice(0, 5).map((x) => `${x.co}：${x.why}`) });

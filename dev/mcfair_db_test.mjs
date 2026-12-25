@@ -119,7 +119,9 @@ dbm.setFairPeople(async () => PEOPLE);
 const POOL = Number(process.env.MCFAIR_POOL || 1800);
 const K = (i) => `u${String(i).padStart(4, "0")}`;
 const P = (i) => 0.06 - i * 0.00003;
-const AGO20 = new Date(Date.now() - 20 * 86400e3).toISOString();   // 20日前（直近14日より前・受付ブロックの30日以内）
+//   受付で断られた見本の日：「最近かけた」（RECENT_DAYS）より前で、断られた会社を出さない日数（OUT_DAYS）の内。日数は決まりの側から読む（20日前と決め打ちで、12/22 に日数を変えたとき落ちたため）
+const CB = await import(pathToFileURL(path.join(ROOT, "server", "mccallable.js")).href), AGO_D = CB.RECENT_DAYS + 5; assert.ok(AGO_D < CB.OUT_DAYS, "見本の日を決められない（決まりの日数が変わった）");
+const AGO20 = new Date(Date.now() - AGO_D * 86400e3).toISOString();
 const insRows = async (lk, from, to, { owner = "", assign = null, extra = {}, key = K, pf = P, tel = (i) => `03-${String(2000 + (i % 7000)).padStart(4, "0")}-${String(i).padStart(4, "0").slice(-4)}` } = {}) => {
   for (let s = from; s <= to; s += 300) {
     const ks = [], ds = [], ps = [];
@@ -129,7 +131,7 @@ const insRows = async (lk, from, to, { owner = "", assign = null, extra = {}, ke
   }
 };
 await insRows(LK, 1, POOL);
-// 受付で断られて30日以内の会社（アポ確率はいちばん高い）：配らない
+// 受付で断られて間もない会社（アポ確率はいちばん高い）：配らない
 await insRows(LK, 1, 30, { key: (i) => `g${String(i).padStart(3, "0")}`, extra: { callResult: "受付ブロック：窓口", lastCalledAt: AGO20 }, pf: () => 0.09 });
 // 森さんはすでに自分の会社（BALES の所有者）を400件持っている：前は300件を超えているので補充されなかった
 //   電話番号は配る会社（u…）と重ならないようにする（同じ番号の会社は1日1社だけにした 2026-12-14 の決まりで、森さんの今日の分と重なって数が変わらないように）
@@ -178,7 +180,7 @@ await t("未割り振りのカード（朝のあと）：15分たつまでは前
   const j = await blank();
   assert.equal(j.n, 0, JSON.stringify(j.free_out)); assert.equal(j.exp, 0);
 });
-await t("受付で断られて30日以内の会社は、アポ確率が高くても配らない", async () => {
+await t("受付で断られて間もない会社は、アポ確率が高くても配らない", async () => {
   const n = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'g%' AND COALESCE(assign_name,'') <> ''`, [LK])).rows[0].count;
   assert.equal(n, 0);
 });

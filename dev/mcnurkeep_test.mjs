@@ -139,15 +139,17 @@ const ROWS = [
   ["i2", "株式会社 岩浪の会社2", { ...GOOD, operatorName: "岩浪 大己" }, "岩浪 大己", null],
 ];
 const HL = (await q(`INSERT INTO mc_call_lists (name, members) VALUES ('BALES 引き継ぎ（ナーチャリング）','{}') RETURNING id`)).rows[0].id;
+//   見本の最終架電は「最近かけた会社は出さない」日数より前にする。日数は決まりの側から読む（12/22 に14日→30日へ変えたとき、20日前と決め打ちしていた見本が当たって落ちたため）
+const OLD_D = (await import(pathToFileURL(path.join(ROOT, "server", "mccallable.js")).href)).RECENT_DAYS + 10;
 const LEAD = {};
 let seq = 0;
 for (const [k, cn, extra, asg, mc] of ROWS) {
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name, seq) VALUES ($1,$2,$3,$4,2,$5,$6)`,
     [LK, k, JSON.stringify({ companyName: cn, companyTel1: `03-7711-${String(1000 + seq).slice(-4)}`, ...extra }), run, asg, seq++]);
   if (mc) LEAD[k] = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at, next_why, last_at)
-      VALUES ($1,'bales',$2,$3,$4,$5,$6,$7, now() - interval '20 days') RETURNING id`,
+      VALUES ($1,'bales',$2,$3,$4,$5,$6,$7, now() - interval '${OLD_D} days') RETURNING id`,
     [HL, `${LK}|${k}`, cn, `03-7711-${String(1000 + seq - 1).slice(-4)}`, mc === "nullchase" ? null : ADACHI, mc !== "plain" ? new Date(Date.now() + 3 * 3600e3) : null, mc !== "plain" ? WHY : null])).rows[0].id;
-  if (mc === "nullchase") await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, next_at, created_at) VALUES ($1,$2,$3,'gate','absent', now() + interval '3 hours', now() - interval '20 days')`, [LEAD[k], HL, ADACHI]);
+  if (mc === "nullchase") await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, next_at, created_at) VALUES ($1,$2,$3,'gate','absent', now() + interval '3 hours', now() - interval '${OLD_D} days')`, [LEAD[k], HL, ADACHI]);
 }
 const lead = async (k) => (await q(`SELECT list_id, assigned_to, today_day FROM mc_call_leads WHERE id=$1`, [LEAD[k]])).rows[0];
 const asgOf = async (k) => (await q(`SELECT assign_name FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [LK, k])).rows[0].assign_name;
@@ -210,6 +212,18 @@ await t("はがされた追いかけを戻す：下見は変えない・件数�
   //   戻したあと岩浪さんが開いても、また付け替わらない
   await call(IWA, "GET", "/api/mccall/queue");
   assert.equal((await q(`SELECT assigned_to FROM mc_call_leads WHERE id=$1`, [id])).rows[0].assigned_to, ADACHI);
+});
+
+// ---------- 5. 所有者を1つにする切り替えと合わせる ----------
+await t("所有者の切り替え（本物のサーバーの口）：下見に守った件数・止める判定・「かける」の前後が出る・切り替えても追いかけとナーチャリングは足立さんのまま・戻せる", async () => {
+  await q(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS id BIGSERIAL`);
+  await assert.rejects(call(IWA, "GET", "/api/mccall/owner-one"), /403/);
+  const pv = await call(A, "GET", "/api/mccall/owner-one"); assert.equal(pv.guard.ok, true, JSON.stringify(pv.guard)); assert.ok(Array.isArray(pv.kake)); assert.ok(pv.kept);
+  await assert.rejects(call(A, "GET", "/api/mccall/owner-one?pick=x"), /400/);
+  const was = {}; for (const k of ["c1", "c2", "c4", "c6", "c7"]) was[k] = await lead(k);
+  const r = await call(A, "POST", "/api/mccall/owner-one", { confirm: true, expect: pv.changes });
+  for (const k of Object.keys(was)) { assert.equal((await lead(k)).assigned_to, was[k].assigned_to, k); assert.match(String(await asgOf(k)), /足立/, k); }
+  await call(A, "POST", "/api/mccall/owner-one/undo", { runId: r.runId }); assert.equal(await asgOf("c1"), null);
 });
 
 console.log(`\n${n} ok / ${failed} NG`);

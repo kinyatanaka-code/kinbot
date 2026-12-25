@@ -13995,6 +13995,15 @@ async function mcSkippedKeys(keys) {
     WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) AND k.assigned_to IS NOT NULL AND ${mcSkippedSql("k.id", "k.assigned_to")}`, [keys]);
   return new Set(r.rows.map((x) => x.src_key));
 }
+//   MOCHICALL の記録だけにあるアポ・ナーチャリング（2026-12-25 所有者を1つにするときに守る）。
+//   なぜ：BALES への書き込みを 12/15 に止めたので、それからのアポ・営業フォロー・資料送付は BALES の列（callResult・lastLeadStageName）に入らない。
+//   BALES の列だけで見ると、MOCHICALL で取ったアポやコネクト情報の会社まで外してしまう。
+//   ナーチャリング＝SF のステージがコネクト情報・ジャッジ（アーカイブ・リサイクルは除く）か、営業フォロー・資料送付のあとに断り・番号違いなどが無いもの
+const mcOwnApoSql = (p) => `EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id IN (c.id, k.id) AND NOT g.undone AND (g.outcome = 'apo' OR g.apo_at IS NOT NULL)))`;
+//   コネクト情報・ジャッジ（SF のステージ）だけを分けて数えられるように、式を切り出してある（所有者を1つにするときの下見。2026-12-25）
+const mcOwnCxSql = (p) => `EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND COALESCE(k.sfx->>'Status','') ~ '(コネクト情報|ジャッジ)' AND COALESCE(k.sfx->>'Status','') !~ '(アーカイブ|リサイクル)')`;
+const mcOwnNurSql = (p) => `(${mcOwnCxSql(p)} OR EXISTS (SELECT 1 ${mcLeadOfRow(p)} AND (EXISTS (SELECT 1 FROM mc_call_logs g WHERE g.lead_id IN (c.id, k.id) AND NOT g.undone AND g.outcome IN ('follow', 'doc_send')
+    AND NOT EXISTS (SELECT 1 FROM mc_call_logs z WHERE z.lead_id IN (c.id, k.id) AND NOT z.undone AND z.created_at > g.created_at AND z.outcome IN ('reject', 'ban', 'single', 'invalid'))))))`;
 //   追いかけリスト＝BALES 側（今日かけるリストに入れてよい行だけ）か MOCHICALL 側のどちらか
 const followListSql = (p, facts = false) => `((${balesFollowSql(p, facts ? balesNextAtF : balesNextAt)} AND ${bAlive().replace(/\br\./g, p)}) OR ${mcFollowSql(p)})`;
 // ナーチャリングの決まり（2026-12-10 福井さん「ナーチャリング定義に追いかけリストも追加」）：
@@ -15044,6 +15053,30 @@ export async function mcBalesCallSplitAll() {
 //     従業員数が分からないだけの会社（証拠なし）は抜かない（大きい会社も混じるため）。件数は unknown に出す。「条件を直す」の設定に関係なく従業員数だけを見る
 //   gate（2026-12-15 福井さん「いま混ざっている分」）：関所（mcGateRows）と同じ判定で、かけてはいけない会社だけを対象にする。
 //     残すのは must と同じ（アポ・今日かけた・追いかけ・ナーチャリング＝コネクト情報など）。残した数は keep に理由ごとに出す（福井さんが決めるため）
+//   担当から外さない・ほかの人へ移さない会社の見方（2026-12-25 福井さん「判定を2か所に分けて持たない」）。
+//   いまは所有者を1つにするとき（server/mcowner.js）が使う。関所で外すとき（mcSeizePlan の gate）も、関所の直しを出すときにこの式へそろえる。行 r（mochica_bales_rows）に対する式
+//     apo＝アポ済み／cx＝コネクト情報・ジャッジ／nur＝cx と営業フォロー・資料送付／promise＝約束の日（人が決めた掛け直し）／fol＝promise と追いかけ／called＝今日かけた
+//   追いかけは、BALES の次回アクションの予定日を過ぎて掛け直しに入れたもの（next_why＝BALES_OVER）も入れる。
+//   過ぎたものを外すと、約束して待たせている会社の担当が消えるため。行の側の次回アクションは90日で見なくなるが、MOCHICALL の掛け直しに残っている間は守る
+const MC_WHY_BALES_OVER = "BALES の次回アクション（予定日を過ぎています）";   // mccall.js BALES_OVER_WHY と同じ文字
+function mcKeepCols() {
+  const R = (s) => s.replace(/(?<![.\w])data->>/g, "r.data->>"), day = jstDay(), L = mcLeadOfRow("r.");
+  const promise = mcFollowSql("r."), nst = R(`(${BST} !~ '(アーカイブ|リサイクル)' AND ${BST} ~ '(ジャッジ|コネクト情報)')`);
+  return { apo: `(${BAPO} OR ${mcOwnApoSql("r.")})`, cx: `(${nst} OR ${mcOwnCxSql("r.")})`, nur: `(${R(T_NUR)} OR ${mcOwnNurSql("r.")})`, promise,
+    fol: `(${balesNextAt("r.")} IS NOT NULL OR ${promise} OR EXISTS (SELECT 1 ${L} AND NOT k.done AND k.next_at IS NOT NULL AND k.next_why = '${MC_WHY_BALES_OVER}'))`,
+    called: `(left(COALESCE(r.data->>'lastCalledAt',''), 10) = '${day}' OR EXISTS (SELECT 1 ${L} AND k.last_at >= '${day}T00:00:00+09:00'::timestamptz))` };
+}
+//   行の一覧（[{l,k}]）→ 守る理由（"l|k" → ["apo","cx",…]）。理由の無い行は入れない。読むだけ
+export async function mcKeepOf(pairs, { chunk = 2000 } = {}) {
+  const K = mcKeepCols(), names = Object.keys(K), out = new Map();
+  for (let i = 0; i < pairs.length; i += chunk) {
+    const b = pairs.slice(i, i + chunk);
+    const rs = (await pool.query(`SELECT r.list_key AS l, r.row_key AS k, ${names.map((n) => `${K[n]} AS "${n}"`).join(", ")}
+      FROM mochica_bales_rows r JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON r.list_key = x.lk AND r.row_key = x.rk`, [b.map((x) => x.l), b.map((x) => x.k)])).rows;
+    for (const r of rs) { const w = names.filter((n) => r[n]); if (w.length) out.set(`${r.l}|${r.k}`, w); }
+  }
+  return out;
+}
 async function mcSeizePlan(listKey, run_at, col, val, { wide = false, must = false, small = false, gate = false, hard = false } = {}) {   // hard＝gate で、追いかけ・ナーチャリングも残さず抜く（2026-12-15 福井さん「すでに入っているものも含めて全件抜いて」。アポ済み・今日かけた会社は残す）
   const owned = await mcOwnedAll(listKey, run_at, col, val, { withOut: small });
   let cant = wide ? owned.rows : owned.rows.filter((x) => !x.cc), mu = null, unknown = 0, gw = null, gd = null;

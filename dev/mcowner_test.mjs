@@ -6,6 +6,8 @@
 //   C 切り替え後、どこから書いても会社の所有者は1人にそろう（割り振り・MOCHICALL の担当・追加した印・外す・まとめて）
 //   D 読む側（かける・探してかける・リスト管理の表・補充・配る）が同じ人を答える
 //   E トリガーが失敗しても元の書き込みは止まらない／夜の点検でそろう／undo で戻る
+//   G 守る会社（2026-12-25）：コネクト情報・ジャッジ・ナーチャリング・追いかけ・約束・アポ・今日かけた会社は外れない・追っている人から移らない。
+//     1件でも外れる・移るなら何も書かずに止まる。2人が追っている会社は pick で決めたものだけ通す。守った件数が下見に出る・undo で戻る
 //   F 重さ：主のリスト3万行
 // 使い方：MCCALL_TEST_PGLITE=<PGlite の場所> node dev/mcowner_test.mjs
 import { createRequire } from "node:module";
@@ -34,11 +36,11 @@ const LK = "bales:すべてのリード", SF = "sf:リスト", COL = "operatorNa
 await q(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS id BIGSERIAL`);
 await q(`CREATE UNIQUE INDEX IF NOT EXISTS t_rows_id ON mochica_bales_rows (id)`);
 await q(`CREATE TABLE IF NOT EXISTS mochica_bales_hold (list_key TEXT, row_key TEXT, member TEXT, src TEXT, added_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (list_key, row_key))`);
-await q(`CREATE TABLE mc_call_lists (id INT PRIMARY KEY, closed BOOLEAN DEFAULT false, product TEXT)`);
+await q(`CREATE TABLE mc_call_lists (id INT PRIMARY KEY, closed BOOLEAN DEFAULT false, product TEXT, name TEXT, stock BOOLEAN DEFAULT false)`);
 await q(`CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, src TEXT DEFAULT 'bales', src_key TEXT, company TEXT, sf_lead_id TEXT, done BOOLEAN DEFAULT false, dup_of INT, assigned_to TEXT, next_at TIMESTAMPTZ, next_why TEXT,
-  today_day TEXT, handover_at TIMESTAMPTZ, last_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT '2026-11-25')`);
+  today_day TEXT, handover_at TIMESTAMPTZ, last_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT '2026-11-25', sfx JSONB, phone TEXT, last_outcome TEXT, attempts INT DEFAULT 0)`);
 await q(`CREATE INDEX t_leads_sk ON mc_call_leads (src_key)`);
-await q(`CREATE TABLE mc_call_logs (id SERIAL, lead_id INT, caller TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now())`);
+await q(`CREATE TABLE mc_call_logs (id SERIAL, lead_id INT, caller TEXT, outcome TEXT, apo_at TIMESTAMPTZ, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now())`);
 await q(`CREATE TABLE mc_lead_moves (id SERIAL, lead_id INT, to_email TEXT, status TEXT, decided_at TIMESTAMPTZ)`);
 await q(`INSERT INTO mc_call_lists VALUES (1, false, 'mochica'), (2, false, 'careermixer'), (3, true, 'mochica')`);
 for (const [e, n] of [["cho@x.jp", "趙彩娟"], ["adachi@x.jp", "足立 瞬弥"], ["mori@x.jp", "森康晴"], ["iwa@x.jp", "岩浪大己"]]) await q(`INSERT INTO users (email, name, pass_hash) VALUES ($1,$2,'x')`, [e, n]);
@@ -147,12 +149,115 @@ await t("E3 undo：切り替えの直後なら、書く前と同じ", async () =
   const a = await snap(), p = await O.ownerPreview(), r = await hush(() => O.ownerMerge({ expect: p.changes })); assert.notEqual(await snap(), a);
   await hush(() => O.ownerUndo({ runId: r.runId })); assert.equal(await snap(), a); await assert.rejects(() => O.ownerUndo({ runId: "x" }), /runId/);
 });
+// ---- G 守る会社 ----（切り替える前の形に戻っている所から始める。前の試験の行は残っていてよい）
+const day0 = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), ago = (d) => new Date(Date.now() - d * 864e5).toISOString(), OVER = "BALES の次回アクション（予定日を過ぎています）";
+const G = {}; let gc = 100;
+//   kd＝未割り振りに戻した行（3日前に外した）・MOCHICALL の担当は足立さんのまま。x＝行の中身・リードの中身・記録
+const none = async (k, { d = {}, l = {}, logs = [], asgn = NONE } = {}) => {
+  await row(k, { asg: asgn, prev: asgn === NONE ? { n: "", why: "clear", at: ago(3) } : null, cid: ++gc });
+  await q(`UPDATE mochica_bales_rows SET data = data || $2 WHERE row_key=$1`, [k, JSON.stringify(d)]);
+  G[k] = await lead(k, "adachi@x.jp", { next: l.next, why: l.why }); await q(`UPDATE mc_call_leads SET last_at=$2, sfx=$3 WHERE id=$1`, [G[k], l.last || ago(40), l.sfx || null]);
+  for (const o of logs) await q(`INSERT INTO mc_call_logs (lead_id, caller, outcome, created_at) VALUES ($1,'adachi@x.jp',$2,$3)`, [G[k], o, ago(20)]);
+};
+const SAVE = ["k1cx", "k2over", "k3today", "k4judge", "k5sf", "k6follow", "k7doc", "k8apo", "k9next", "k10promise"];
+//   手元の確かめで見つけた3つ（2026-12-25。前の規則では担当が消えて、次の補充でほかの人へ配られていた）。1つずつ：切り替えても担当が残り、取り消すと元どおり
+await none("k1cx", { d: { lastLeadStageName: "03：コネクト情報獲得" } }); await none("k2over", { l: { next: ago(100), why: OVER } }); await none("k3today", { l: { last: new Date().toISOString() } });
+for (const [k, n] of [["k1cx", "コネクト情報"], ["k2over", "予定日を過ぎた追いかけ"], ["k3today", "今日かけた会社"]]) await t(`G0 未割り振りに戻した行の${n}：切り替えても担当が消えない・取り消すと元どおり`, async () => {
+  const a = await snap(), p = await O.ownerPreview(), r = await hush(() => O.ownerMerge({ expect: p.changes })), who = await to(G[k]), row1 = await asg(k);
+  await hush(() => O.ownerUndo({ runId: r.runId })); assert.equal(await snap(), a, "取り消しで元に戻らない");
+  assert.equal(who, "adachi@x.jp", "担当が消えた"); assert.match(row1, /足立/);
+});
+await t("G1 未割り振りに戻した行に担当が残る会社：守る会社は外れない・ふつうの会社は外れる・理由ごと人ごとの件数が下見に出る", async () => {
+  await none("k4judge", { d: { lastLeadStageName: "04：ジャッジ" } }); await none("k5sf", { l: { sfx: { Status: "03：コネクト情報獲得" } } });
+  await none("k6follow", { d: { callResult: "担当者接触：営業フォロー" } }); await none("k7doc", { logs: ["doc_send"] }); await none("k8apo", { logs: ["apo"] });
+  await none("k9next", { d: { "nextActions.0.reservedAt": ago(5), "nextActions.0.isDone": "false" } }); await none("k10promise", { l: { next: ago(1), why: HUMAN } });
+  await none("kx1", { l: { next: ago(5), why: "自動の掛け直し" } }); await none("kx2", { d: { lastLeadStageName: "アーカイブ（コネクト情報獲得）" } });   // ふつう＝外れてよい
+  const a = await snap(), p = await O.ownerPreview(); assert.equal(await snap(), a); assert.ok(p.guard.ok, JSON.stringify(p.guard));
+  const w = p.kept.noneBy["足立 瞬弥"] || p.kept.noneBy["足立"]; assert.deepEqual(w, { "コネクト情報・ジャッジ": 3, "追いかけ": 2, "今日かけた": 1, "ナーチャリング（営業フォロー・資料送付）": 2, "アポ済み": 1, "計": 9 });
+  G.run = await hush(() => O.ownerMerge({ expect: p.changes }));
+  for (const k of SAVE) { assert.equal(await to(G[k]), "adachi@x.jp", `${k} の担当が消えた`); assert.match(await asg(k), /足立/, k); assert.match(await own(k), /足立/, k); }
+  for (const k of ["kx1", "kx2"]) { assert.equal(await to(G[k]), null, k); assert.equal(await asg(k), NONE); }
+  await hush(() => O.ownerUndo({ runId: G.run.runId })); assert.equal(await snap(), a, "undo で元に戻らない");
+});
+await t("G2 追っている人が割り振りの人と違う：割り振りの方が新しくても、守る会社は追っている人・ふつうの会社は割り振りの人", async () => {
+  for (const [k, d] of [["m1", { lastLeadStageName: "03：コネクト情報獲得" }], ["m2", {}]]) { await none(k, { d, asgn: "森康晴" }); await q(`INSERT INTO mochica_bales_handoff (list_key, row_key, member, added_at) VALUES ($1,$2,'森康晴',now())`, [LK, k]); }
+  //   リードの無い行は割り振りの人を守る（同じ会社の別の行が、あとから別の人に割り振られていても）
+  await row("m3", { asg: "森康晴", cid: 300 }); await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"担当者接触：アポ獲得"}' WHERE row_key='m3'`); await row("m4", { lk: SF, asg: "趙彩娟", cid: 300, ho: "趙彩娟", hoAt: ago(1) });
+  const a = await snap(), p = await O.ownerPreview(); assert.ok(p.guard.ok, JSON.stringify(p.guard)); assert.equal(p.kept.move, 3, JSON.stringify(p.kept));   // m1・m3 と、前からある約束の会社 e1
+  const r = await hush(() => O.ownerMerge({ expect: p.changes }));
+  assert.equal(await to(G.m1), "adachi@x.jp"); assert.match(await asg("m1"), /足立/); assert.equal(await to(G.m2), "mori@x.jp"); assert.equal(await own("m3"), "森康晴"); assert.equal(await own("m4", SF), "森康晴");
+  await hush(() => O.ownerUndo({ runId: r.runId })); assert.equal(await snap(), a);
+});
+await t("G3 2人が追っている会社があると止まる（何も書かない）・pick で決めたものだけ通す", async () => {
+  await row("s1", { asg: "足立", cid: 301 }); await row("s2", { lk: SF, asg: "森康晴", cid: 301 }); await q(`UPDATE mochica_bales_rows SET data = data || '{"lastLeadStageName":"03：コネクト情報獲得"}' WHERE row_key IN ('s1','s2')`);
+  const l1 = await lead("s1", "adachi@x.jp"), l2 = await lead("s2", "mori@x.jp", { lk: SF }); await q(`UPDATE mc_call_leads SET last_at=$2 WHERE id=$1`, [l2, ago(50)]); await q(`UPDATE mc_call_leads SET last_at=$2 WHERE id=$1`, [l1, ago(60)]);
+  const a = await snap(), p = await O.ownerPreview(); assert.equal(p.guard.ok, false); assert.equal(p.guard.moved, 1); assert.deepEqual(p.split.map((s) => [s.k, s.owner, s.picked, s.who.length]), [["c301", "森康晴", false, 2]]);
+  await assert.rejects(() => hush(() => O.ownerMerge({ expect: p.changes })), /止めました/); assert.equal(await snap(), a); assert.equal(M.ownerOne(), false); assert.equal((await q(`SELECT live FROM mc_owner_meta`)).rows[0].live, false);
+  const bad1 = await O.ownerPreview({ pick: { c301: "岩浪大己" } }); assert.equal(bad1.guard.ok, false, "追っていない人には決められない"); assert.deepEqual(bad1.guard.pickBad, ["c301"]);
+  const pick = { c301: "足立" }, v = await O.ownerPreview({ pick }); assert.ok(v.guard.ok, JSON.stringify(v.guard)); const r = await hush(() => O.ownerMerge({ expect: v.changes, pick }));
+  assert.equal(await to(l2), "adachi@x.jp"); assert.match(await own("s2", SF), /足立/); await hush(() => O.ownerUndo({ runId: r.runId })); assert.equal(await snap(), a);
+  await q(`DELETE FROM mc_call_leads WHERE id=$1`, [l2]); await set("s2", null, SF);   // このあとの試験で、2人が追っている会社が残らないように
+});
+await t("G4 担当のメールが分からず空になるなら止まる・守る印を読めなければ止まる", async () => {
+  await row("w1", { asg: "退職 太郎", cid: 302 }); await row("w2", { cid: 302 }); await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"担当者接触：アポ獲得"}' WHERE row_key IN ('w1','w2')`); const l = await lead("w2", "adachi@x.jp"); await q(`UPDATE mochica_bales_rows SET assign_prev=NULL WHERE row_key='w1'`);
+  await q(`INSERT INTO mochica_bales_handoff (list_key, row_key, member, added_at) VALUES ($1,'w1','退職 太郎',now())`, [LK]);
+  const a = await snap(), p = await O.ownerPreview(); assert.equal(p.guard.lost, 1, JSON.stringify(p.guard)); await assert.rejects(() => hush(() => O.ownerMerge({ expect: p.changes })), /止めました/);
+  await q(`ALTER TABLE mc_call_logs RENAME COLUMN outcome TO outcome_x`); try { await assert.rejects(() => O.ownerPreview()); await assert.rejects(() => hush(() => O.ownerMerge({ expect: p.changes }))); } finally { await q(`ALTER TABLE mc_call_logs RENAME COLUMN outcome_x TO outcome`); }
+  assert.equal(await snap(), a); await q(`DELETE FROM mc_call_leads WHERE id=$1`, [l]); await q(`DELETE FROM mochica_bales_handoff WHERE row_key='w1'`);
+});
+await t("G5 夜の点検：切り替えたあとに人が外した会社は、守る印があっても付け直さない", async () => {
+  const p = await O.ownerPreview(), r = await hush(() => O.ownerMerge({ expect: p.changes })); await set("k1cx", NONE); assert.equal(await to(G.k1cx), null);
+  await hush(() => O.ownerTidy()); assert.equal(await to(G.k1cx), null); assert.equal(await own("k1cx"), ""); assert.match(await own("k4judge"), /足立/);
+  await hush(() => O.ownerUndo({ runId: r.runId }));
+});
+await t("G6 下見の「かける」の前後：外れる分・移る分が人ごとに合う", async () => {
+  const v = await hush(() => O.ownerPreview({ kake: true })); assert.ok(v.kake.length, JSON.stringify(v.kake));
+  for (const x of v.kake) assert.equal(x.after, x.before - x.lost - x.out + x.in); assert.equal(v.kake.reduce((s, x) => s + x.out, 0), v.kake.reduce((s, x) => s + x.in, 0));
+});
+await t("H1 福井さんの決め：趙さんの8社は、ほかの人が追っていても趙さん。趙さんの印が無い同じ社名には当てない・pick が先・取り消すと元どおり", async () => {
+  const CX = '{"lastLeadStageName":"03：コネクト情報獲得"}';
+  //   u1＝足立さんが追っていて（MC担当・約束あり）趙さんは割り振りだけ／u2＝どちらも割り振りだけ（リード無し）／u3＝同じ社名で趙さんの印が無い
+  await row("u1", { cn: "株式会社サタケ", asg: "趙", cid: 401 }); const l1 = await lead("u1", "adachi@x.jp", { cn: "株式会社サタケ", next: ago(1), why: HUMAN });
+  await row("u2", { cn: "株式会社アビタシオン", asg: "森康晴", cid: 402, ho: "森康晴", hoAt: ago(1) }); await row("u2b", { cn: "（株）アビタシオン", lk: SF, asg: "趙", cid: 402 });
+  await row("u3", { cn: "株式会社サタケ", asg: "森康晴", cid: 403 }); const l3 = await lead("u3", "adachi@x.jp", { cn: "株式会社サタケ" });
+  await q(`UPDATE mochica_bales_rows SET data = data || $1::jsonb WHERE row_key IN ('u1','u2','u2b')`, [CX]);
+  const a = await snap(), p = await O.ownerPreview(); assert.equal(await snap(), a); assert.ok(p.guard.ok, JSON.stringify(p.guard));
+  const by = Object.fromEntries(p.decided.map((x) => [x.k, x])); assert.equal(by.c401.ok, true); assert.equal(by.c402.ok, true); assert.equal(by.c403.ok, false);
+  assert.deepEqual(p.split.map((s) => [s.k, s.picked]), [["c402", true]]);   // 2人が追っている会社として出るが、決めた会社なので止まらない
+  const alt = await O.ownerPreview({ pick: { c401: "足立" } }); assert.match(alt.decided.find((x) => x.k === "c401").to, /足立/);
+  const r = await hush(() => O.ownerMerge({ expect: p.changes }));
+  assert.equal(await to(l1), "cho@x.jp"); assert.match(await asg("u1"), /^趙/); assert.match(await own("u2"), /^趙/); assert.match(await asg("u2b", SF), /^趙/); assert.ok(!/趙/.test(await own("u3"))); assert.notEqual(await to(l3), "cho@x.jp");
+  await set("u1", "足立"); await hush(() => O.ownerTidy()); assert.match(await own("u1"), /足立/, "切り替えたあとに人が変えたのに、決めで戻した");
+  await set("u1", "趙"); await hush(() => O.ownerUndo({ runId: r.runId })); await q(`UPDATE mc_call_leads SET assigned_to='adachi@x.jp' WHERE id=$1`, [l1]); await set("u1", "趙"); assert.equal(await snap(), a);
+});
+await t("H2 アカウントの無い大沢さん：未割り振りに戻る（守る印があっても）・追っているほかの人がいればその人・取り消すと元どおり", async () => {
+  const at = ago(1);
+  await row("o1", { asg: "大沢 瑛太", cid: 411 }); await row("o2", { bo: "大沢瑛太", cid: 412 });                 // 割り振り／BALES の所有者だけ
+  await row("o3", { asg: "大沢 瑛太", cid: 413, ho: "大沢 瑛太", hoAt: at }); await q(`UPDATE mochica_bales_rows SET data = data || '{"callResult":"担当者接触：アポ獲得"}' WHERE row_key='o3'`);
+  await row("o4", { asg: "大沢 瑛太", cid: 414, ho: "大沢 瑛太", hoAt: at }); const l4 = await lead("o4", "adachi@x.jp");   // ほかの人の古い担当だけ
+  await row("o5", { asg: "大沢 瑛太", cid: 415, ho: "大沢 瑛太", hoAt: at }); const l5 = await lead("o5", "mori@x.jp", { next: ago(1), why: HUMAN });   // 森さんが追っている
+  const a = await snap(), p = await O.ownerPreview(); assert.ok(p.guard.ok, JSON.stringify(p.guard)); assert.ok(!p.noEmail["大沢 瑛太"] && !p.noEmail["大沢瑛太"]);
+  assert.deepEqual(p.freed.map((x) => [x.k, x.to]).sort(), [["c411", ""], ["c412", ""], ["c413", ""], ["c414", ""]]);
+  const r = await hush(() => O.ownerMerge({ expect: p.changes }));
+  for (const k of ["o1", "o2", "o3", "o4"]) { assert.equal(await asg(k), NONE, k); assert.equal(await own(k), "", k); }
+  assert.equal(await to(l4), null); assert.equal(await to(l5), "mori@x.jp"); assert.equal(await own("o5"), "森康晴");
+  assert.equal((await O.ownerPreview()).changes, 0); await hush(() => O.ownerUndo({ runId: r.runId })); assert.equal(await snap(), a);
+});
+await t("H3 下見の会社の数：外れる・移る会社と、「かける」で動く会社の一覧が合う", async () => {
+  const v = await hush(() => O.ownerPreview({ kake: true })), s = (o) => Object.values(o).reduce((x, y) => x + y, 0);
+  assert.ok(v.leadCos.lost > 0 && s(v.leadCos.lostBy) >= v.leadCos.lost && s(v.leadCos.moveBy) >= v.leadCos.moved);
+  assert.equal(v.kakeMoves.filter((x) => !x.to).length, v.kake.reduce((n, x) => n + x.lost, 0)); assert.equal(v.kakeMoves.filter((x) => x.to).length, v.kake.reduce((n, x) => n + x.out, 0));
+});
 await t(`F 重さ：主のリスト${Number(process.env.MCOWNER_N || SCALE.leads)}行`, async () => {
   const n = Number(process.env.MCOWNER_N || SCALE.leads), ks = [], ds = []; for (let i = 0; i < n; i++) { ks.push(`p${i}`); ds.push(JSON.stringify({ companyName: `会社${i}`, [COL]: ["趙", "足立", "森康晴", "岩浪 大己", ""][i % 5] })); }
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) SELECT $1, k, d::jsonb, $3 FROM unnest($2::text[], $4::text[]) AS u(k, d)`, [LK, ks, RUN, ds]);
   await q(`INSERT INTO mc_company_row (row_id, company_id) SELECT id, 1000 + id FROM mochica_bales_rows WHERE row_key LIKE 'p%'`); await q(`ANALYZE`);
   //   PGlite は同じ Node の中で動くので、DB の時間も「止まった時間」に入る。全体の時間で見る
   const big = { ms: 30000, block: 30000, runs: 1 };
+  //   守る印を調べる会社（未割り振りに戻した行＋担当の残るリード）は本番で約6,000件（2026-12-25）
+  const m = Math.min(6000, n); await q(`UPDATE mochica_bales_rows SET assign_name=$1 WHERE row_key = ANY($2)`, [NONE, ks.slice(-m)]);
+  await q(`INSERT INTO mc_call_leads (list_id, src_key, assigned_to) SELECT 1, $1 || '|' || k, 'adachi@x.jp' FROM unnest($2::text[]) k`, [LK, ks.slice(-m)]);
+  await q(`INSERT INTO mc_call_logs (lead_id, caller, outcome) SELECT id, 'adachi@x.jp', 'no_answer' FROM mc_call_leads, generate_series(1, 4)`); await q(`CREATE INDEX t_logs_lead ON mc_call_logs (lead_id)`); await q(`ANALYZE`);
   const p = await O.ownerPreview(); await perf(`下見（${n}行）`, () => O.ownerPreview(), big);
   const t0 = Date.now(); await hush(() => O.ownerMerge({ expect: p.changes })); L0(`    切り替え ${p.changes}件 ${Date.now() - t0}ms`);
   await perf("所有者の索引", () => { D.mcOwnerIndexReset(); return D.mcBalesOwnerIndex(LK, COL); }, big);
