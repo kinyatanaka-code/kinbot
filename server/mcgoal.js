@@ -111,6 +111,29 @@ export function shiftOfDay(sh, people, p, day) {
   return null;
 }
 
+// 期間（from〜to）の、だれが・どの日に・どのシフトで入っているか（インターン生の進捗・server/mcintern.js が使う）。
+//   planDay を日の数だけ呼ぶと、名前の照合と接続率を毎日ぶんやり直して重いので、月に1回だけ名前を当ててから日を並べる。
+//   決まり（休憩を除いた時間 × 1時間の本数・アポ1件あたりの時間・同じ名前に2人当たるときは使わない）は planDay と同じ
+export async function shiftRange(from, to) {
+  const cfg = await goalCfg();
+  const people = (await C.people()).filter((p) => p.email);
+  const by = new Map(people.map((p) => [p.email, {}]));
+  let shErr = "", apoTarget = 0;
+  const months = []; for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addDay(m + "-28", 5).slice(0, 7)) months.push(m);
+  for (const m of months) {
+    let sh; try { sh = await shiftsOf(C.readSheet, m + "-01"); } catch (e) { shErr = `シフト表を読めませんでした（${String(e.message).slice(0, 80)}）`; continue; }
+    apoTarget = sh.apoTargetHours || apoTarget;
+    for (const [name, byDay] of Object.entries(sh.shifts || {})) {
+      const hit = people.filter((p) => shiftHits(name, p)); if (hit.length !== 1) continue;
+      const mine = by.get(hit[0].email);
+      for (const [day, type] of Object.entries(byDay || {})) if (day >= from && day <= to && !(day in mine))
+        mine[day] = { type, hours: type === "off" ? 0 : Number(sh.hoursByType[type]) || 0, span: (sh.spanByType || {})[type] || null };
+    }
+  }
+  const rule = { perHour: Number(cfg.perHour) > 0 ? Number(cfg.perHour) : PACE.perHour, apoHours: Number(cfg.apoHours) > 0 ? Number(cfg.apoHours) : apoTarget || 3 };
+  return { people, by, rule, shErr };
+}
+
 let C = null;   // mccall.js から渡される道具（P・people・readSheet・gapSql・jpHolidays・nameMap）
 
 // 直近30日の接続率（インターン生の記録だけ。管理者の試しがけを混ぜない）

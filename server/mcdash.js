@@ -263,10 +263,12 @@ async function loadShifts(readSheet, asOf) {
     readSheet(SHIFT_OWNER, SHIFT_SHEET_ID, "settings!A1:B30").catch(() => []),
   ]);
   const min = (t) => { const m = String(t || "").match(/(\d+):(\d+)/); return m ? +m[1] * 60 + +m[2] : null; };
-  const hoursByType = {}; const missing = [];
+  //   spanByType：シフト種類の始まり・終わり・休憩（分）。「いまの時点で何時間働いたか」を出すのに使う（インターン生の進捗・server/mcintern.js）
+  const hoursByType = {}, spanByType = {}; const missing = [];
   for (const r of (types || []).slice(1)) {
     const s = min(r[1]), e = min(r[2]), bs = min(r[3]), be = min(r[4]); if (!r[0] || s == null || e == null) continue;
     hoursByType[String(r[0]).trim()] = Math.round(((e - s) - (bs != null && be != null ? be - bs : 0)) / 6) / 10;
+    spanByType[String(r[0]).trim()] = { s, e, bs: bs != null && be != null ? bs : null, be: bs != null && be != null ? be : null };
   }
   // 列の見出しはずれている（key＝名前・memberId＝日付・date＝シフト種類）
   const ms = monthStart(asOf).slice(0, 7); const shifts = {};
@@ -279,7 +281,7 @@ async function loadShifts(readSheet, asOf) {
   for (const t of missing) hoursByType[t] = 5;
   const apo = (sets || []).find((r) => /アポ目標時間/.test(String(r[0] || "")));
   return {
-    source: "MOCHICAインターン用シフト データ（shifts シート）", hoursByType,
+    source: "MOCHICAインターン用シフト データ（shifts シート）", hoursByType, spanByType,
     typeNote: missing.length ? `シフト種類 ${missing.join("・")} は shiftTypes に定義が無いため5時間とみなしています` : "シフト種類ごとの時間は shiftTypes シートから",
     apoTargetHours: num(apo && apo[1]) || 3, shifts,
   };

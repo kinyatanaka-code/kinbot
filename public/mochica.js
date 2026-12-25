@@ -3,9 +3,10 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const api = async (u, o = {}) => { const r = await fetch(u, { credentials: "include", headers: { "content-type": "application/json" }, ...o }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
-  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", ai: "AI利用状況", mail: "メール一斉配信", form: "フォーム営業", doc: "DOC の議事録", settings: "設定" };
+  const TITLES = { home: "ホーム", mtg: "商談", list: "リスト管理", call: "MOCHICALL", intern: "インターン生", apo: "アポイント", cust: "顧客リスト", dash: "ダッシュボード", ai: "AI利用状況", mail: "メール一斉配信", form: "フォーム営業", doc: "DOC の議事録", settings: "設定" };
   // MOCHICALL だけの人（インターン）が開ける画面。アポイントは、自分が取ったアポだけがサーバから返るので開けてよい（2026-11-30 福井さん）
-  const MC_CALL_ONLY_OK = ["call", "apo", "settings"];
+  //   「インターン生」は、自分とほかの人の進捗と、公開したコンテンツだけが返る（2026-12-25 福井さん）
+  const MC_CALL_ONLY_OK = ["call", "intern", "apo", "settings"];
   const go = (k) => {
     // Chat のアポ禁の申請の URL（#call/ban/申請番号）：架電の画面を開いて、申請の窓を出す（2026-12-07 福井さん）
     let banId = 0; { const m = /^call\/ban\/(\d+)$/.exec(k || ""); if (m) { banId = +m[1]; k = "call"; } }
@@ -28,6 +29,7 @@
     if (k === "ai" && window.mcAiUse) window.mcAiUse.render($("mcAiBox"));   // AI利用状況（管理者だけ・2026-12-22 福井さん）
     if (k === "mail" && window.mcBulk) window.mcBulk.render($("mcMailBox"), "mail");   // メール一斉配信（2026-12-24 福井さん）
     if (k === "form" && window.mcBulk) window.mcBulk.render($("mcFormBox"), "form");   // フォーム営業（2026-12-24 福井さん）
+    if (k === "intern" && window.mcIntern) window.mcIntern.render($("mcInternBox"));   // インターン生の進捗・コンテンツ（2026-12-25 福井さん）
     if (k === "mtg") loadMeetings();
     // リスト管理を開けない人（インターン生）で管理者が開いた人は、自分の担当の会社だけの表（public/mcmylist.js）を出す（2026-12-09 福井さん）
     const mine = k === "list" && !!window.__mcCallOnly;
@@ -729,7 +731,7 @@
     if (window.mcSnap && me && me.username && window.mcSnap.setUser(me.username) && location.hash === "#list" && window.mcBalesView) window.mcBalesView();
     // kincall だけのアカウント（インターン）は、ほかの MOCHICA の画面を開けないので架電だけを出す（2026-11-16）
     // インターン生（kincall だけ・MOCHICA のインサイド8名）は架電・アポイントと設定だけを出す（2026-11-16・11-18・11-30）。設定は Google・Zoom の連携に使う
-    if (me && (me.kincallOnly || me.mcIntern)) { const h0 = location.hash.slice(1); window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(h0 === "apo" ? "apo" : "call");
+    if (me && (me.kincallOnly || me.mcIntern)) { const h0 = location.hash.slice(1); window.__mcCallOnly = true; document.querySelectorAll(".side-item[data-go]").forEach((a) => { if (!MC_CALL_ONLY_OK.includes(a.dataset.go)) a.hidden = true; }); go(["apo", "intern"].includes(h0) ? h0 : "call");
       // 管理者が「リストを見せる人」に入れた人は、左の「リスト管理」を出す（中は自分の担当の会社だけ・2026-12-09 福井さん）
       if (me.mcIntern) fetch("/api/mccall/list-open/me", { credentials: "include" }).then((r) => r.json()).then((x) => {
         if (!x || !x.listed) return; window.__mcListOpen = true;
