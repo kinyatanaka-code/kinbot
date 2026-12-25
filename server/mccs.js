@@ -13,6 +13,7 @@ import { registerMcCsPeople, LEFT_REASONS } from "./mccspeople.js";
 import { registerMcCsDeliver } from "./mccsdeliver.js";
 import { registerMcCsSfFix } from "./mccssffix.js";
 import { registerMcCsFace } from "./mccsface.js";
+import { registerMcCsMail } from "./mccsmail.js";
 import { SHEET_ID, SHEET_NAME, SHEET_RANGE, TRUTH_COLS, sheetParse, sheetMatch, sheetPatch, manualEdits, lostIndex, lostBefore } from "./mccssheet.js";
 import { readSheet } from "./google.js";
 
@@ -433,6 +434,7 @@ export function registerMcCs(app, deps = {}) {
   //   会社を重ねて JSON にするのは社数に比例して重いので、1回作った文字列を覚えておく。
   //   だれかが書いたら（ver が進んだら）作り直す。何も変わらなくても1分たったら作り直す（顧客リストの読み直しを拾うため）
   const ov = { at: 0, ver: -1, cv: -1, body: "", building: null };
+  let mailApi = null;   // お客様へのメール（server/mccsmail.js）が返す道具
   let callApi = null;   // 架電（server/mccscall.js）が返す道具。下で registerMcCsCall を呼んだあとに入る
   const cver = deps.custVer || custVer;   // 顧客リスト（CSV・手の直し）が変わったら、1分待たずに作り直す
   let ver = 0; const touch = () => { ver++; };
@@ -465,7 +467,7 @@ export function registerMcCs(app, deps = {}) {
   }
   // 開かれたついでに、来期の打ち合わせ予定から更新の段階を進める（カレンダーの控えと同じ30分おき・裏で動かし、待たせない）
   app.get("/api/mochica/cs/overview", guard(async (req, res) => { if (callApi) callApi.kickBook(req); res.type("json").send(await overviewBody(req)); }));
-  app.get("/api/mochica/cs/me", guard(async (req, res) => { res.json({ ok: true, name: await who(req), admin: !!isAdmin(req) }); }));
+  app.get("/api/mochica/cs/me", guard(async (req, res) => { res.json({ ok: true, name: await who(req), admin: !!isAdmin(req), ...(await mailApi.me(req)) }); }));
 
   // 顧客リストにいる会社かを確かめる（画面から届いた鍵・名前をそのまま使わない）
   async function acctOf(req, aid) {
@@ -942,6 +944,9 @@ export function registerMcCs(app, deps = {}) {
     sfUpdate: deps.sfUpdate, sfDescribe: deps.sfDescribe });
   // ---- SF の直し（解約した会社の状態・期限切れの更新商談などをまとめて直す）。中身は server/mccssffix.js（2026-12-24 福井さん）----
   registerMcCsSfFix(app, { P, guard, who, isAdmin, sfQueryAll: deps.sfQueryAll, sfActor: deps.sfActor, sfUpdateMany: deps.sfUpdateMany, sfCreate: deps.sfCreate });
+  // ---- ワンボタンの日程調整メール・更新見積もり。中身は server/mccsmail.js（2026-12-25 福井さん）----
+  mailApi = registerMcCsMail(app, { P, guard, who, acctOf, rowEnd, stages: RENEW_STAGES, isAdmin, hist, touch, renewAdvance, peopleOf: ppl.listOf, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
+    getSettings: deps.getSettings, isConnected: deps.isConnected, gmailSend: deps.gmailSend, fromOf: deps.fromOf, now: deps.now, pageOpen: deps.mailPageOpen });
   // ---- 採用担当者の顔（MiiTel の録画から切り抜く）。中身は server/mccsface.js（2026-12-21 福井さん）----
   //   AI に「当社の人」の名前を渡して、先方の人の顔だけを選ばせる
   registerMcCsFace(app, { P, guard, who, acctOf, isAdmin, titleHasCompany, likeWords, askVision: deps.askVision, faceAccTtl: deps.faceAccTtl,

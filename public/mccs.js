@@ -985,7 +985,7 @@
       ...d.sf.tasks.filter((t) => !mineTask.has(t.Id)).map((t) => ({ at: t.ActivityDate || t.CreatedDate, who: (t.Owner || {}).Name || "", src: "SF 活動", title: t.Subject || "", body: t.Description || "" })),
       ...d.sf.events.map((e) => ({ at: e.StartDateTime, who: (e.Owner || {}).Name || "", src: "SF 予定", title: e.Subject || "", body: "" })),
       ...d.calls.map((x) => ({ at: x.at, who: x.by_user, src: "架電", call: x, title: `${KD[x.kind] || ""}：${RS[x.result] || x.result}${x.sched_at ? `（${dt(x.sched_at)}）` : ""}`, body: [x.contact && `相手：${x.contact}`, x.next_at && `次にかける：${dt(x.next_at)}`, x.memo].filter(Boolean).join("\n") })),
-      ...d.history.map((h) => ({ at: h.at, who: h.by_user, src: "CS管理", title: { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み" }[h.kind] || "記録", body: h.body })),
+      ...d.history.map((h) => ({ at: h.at, who: h.by_user, src: "CS管理", title: { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み", mail: "メール" }[h.kind] || "記録", body: h.body })),
       ...d.cal.map((e) => ({ at: e.start, who: e.who, src: "カレンダー", title: e.title, body: "" })),
     ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
     const today = ymdOf(new Date());
@@ -1021,6 +1021,7 @@
       </div>
       <div class="g2">${txt("CS への引き継ぎ（営業から）", o && o.memo__c)}${txt("申し送り事項", o && o.message_sending__c)}${txt("顧客へのヒアリング内容", o && o.hearing_memo__c)}${txt("次のステップ", o && o.nextaction__c)}
       ${txt("初回利用時の課題", o && o.used_memo__c)}${[1, 2, 3, 4].map((i) => txt(`OBフェーズ${i}での状況`, o && o[`ob${i}_memo__c`])).join("")}${txt("CS管理のメモ", cs.memo)}</div>
+      ${S.me.mail && window.McCsMail ? window.McCsMail.card(end, { aid: d.aid, api, toast, me: S.me }) : ""}
       ${pplCard()}${mcAcctCard()}
       <section class="card" id="csCF"><div class="card-t">記録する<small>${esc(KD[S.cKind] || "更新架電")}・SF の${o ? "オンボーディング" : "取引先"}に「日付_電話_名前」で残ります</small></div>
         <div class="rs">${keys.map((k) => `<button type="button" data-act="c-res" data-v="${k}" class="${cf.result === k ? "on" : ""}">${esc(RS[k])}</button>`).join("")}</div>
@@ -1128,6 +1129,9 @@
       const aid = S.cSel;
       return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/people/${b.dataset.id}/${a === "c-gback" ? "back" : "remove"}`); toast(a === "c-gback" ? "担当に戻しました。" : "足した人を外しました。"); chgDone(aid, j); });
     }
+    // ワンボタンの日程調整メール・更新見積もり。画面は mccsmail.js。宛先の候補は、上の採用担当者のカードと同じ並びを渡す
+    if (a === "c-mail") return window.McCsMail.open({ kind: v, aid: S.cSel, cycle: (cRow() || {}).end || "", name: S.cd.name, ppl: S.pplCtx.ppl, api, toast });
+    if (a === "c-mailx") return window.McCsMail.act(b);
     if (a === "c-edit") return openEdit(b.dataset.id);
     if (a === "c-esave") return saveEdit(b);
     if (a === "c-back") return go("renew");
