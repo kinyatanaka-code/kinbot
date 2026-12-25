@@ -164,8 +164,8 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   //   はじめは「今日の進み」：ほかの3つは管理者だけの画面なので、だれが開いても中身が出るものを先頭にする
   const ANA_TABS = [
     { k: "ana", label: "今日の進み", q: "配った会社にかけたか", tip: "日ごとに、割り振った会社と、その中でかけた会社・かけ残しを見ます（前の「かけ先分析」。会社の数で数えます）" },
-    { k: "meas", label: "施策", q: "どのリストが効いているか", tip: "リスト・グループごとの成績を、ほかや前の期間と比べます（前の「施策分析」・管理者だけ）" },
-    { k: "cana", label: "人", q: "だれがどうか・週ごとの動き", tip: "組織全体・個人ごとのコール・接続・アポを、月と週で見ます。定性面もここです（前の「コール分析」・管理者だけ）" },
+    { k: "meas", label: "施策", q: "どのリストが効いているか", tip: "リスト・グループごとの成績を、ほかや前の期間と比べます。グループを今日に入れる・止めるのもここです（前の「施策分析」・管理者だけ）" },
+    { k: "cana", label: "人", q: "だれがどうか・週ごとの動き", tip: "組織全体・個人ごとのコール・接続・アポと、担当接続率の差を見ます。定性面もここです（前の「コール分析」・管理者だけ）" },
     { k: "lana", label: "会社の属性", q: "どんな会社が取れるか", tip: "業界・従業員数などの属性ごとの成績と、お断り理由を見ます（前の「リスト分析」・管理者だけ）" },
   ];
   let anaTab = "ana"; try { const t = ANA_TABS.some((x) => x.k === homeTab) ? homeTab : localStorage.getItem("kb_bales_ana"); if (ANA_TABS.some((x) => x.k === t)) anaTab = t; } catch {}
@@ -455,7 +455,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     //   前の「かけ先分析・施策分析・コール分析・リスト分析」は、「分析」の中で問いごとに切り替える（中身は前と同じ）
     const isAna = ANA_TABS.some((x) => x.k === homeTab);
     const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" aria-selected="${homeTab === "tiers"}" class="${homeTab === "tiers" ? "on" : ""}" title="かけるリストを中心に、リードの流れ・グループ・メンバー別をまとめて見ます">全体像</button><button type="button" role="tab" data-tab="cuts" aria-selected="${homeTab === "cuts"}" class="${homeTab === "cuts" ? "on" : ""}" title="業界・検討時期などの条件で会社を絞り、インサイドに配ったり、グループとして残したりします">リストを選ぶ</button><button type="button" role="tab" data-tab="${anaTab}" aria-selected="${isAna}" class="${isAna ? "on" : ""}" title="かけた結果を、今日の進み・施策・人・会社の属性ごとに見ます">分析</button></div>
-      ${isAna ? `<div class="bl-subtabs" role="tablist" aria-label="分析で見ること">${ANA_TABS.map((x) => `<button type="button" role="tab" data-tab="${x.k}" aria-selected="${homeTab === x.k}" class="${homeTab === x.k ? "on" : ""}" title="${esc(x.tip)}"><b>${x.label}</b><small>${x.q}</small></button>`).join("")}</div>` : ""}`;
+      ${isAna ? `<div class="bl-subtabs" role="tablist" aria-label="分析で見ること">${ANA_TABS.map((x) => `<button type="button" role="tab" data-tab="${x.k}" aria-selected="${homeTab === x.k}" class="${homeTab === x.k ? "on" : ""}" title="${esc(x.tip)}"><b>${x.label}</b><small>${x.q}</small></button>`).join("")}</div>${homeTab === "ana" ? "" : '<div data-anabar></div>'}` : ""}`;
     // 生リードのカード（取り込み1回で1枚）。押すとそのリストの表。鉛筆でリードソース名を変えられる
     const rawCard = (l) => `<div class="bl-lc main raw" role="button" tabindex="0" data-l="${esc(l.list_key)}"><span class="bl-src">${esc(SRC_NAME[l.src] || "BALES")}</span><b>${esc(l.name || l.list_key)}</b><span class="n" data-raw-n="${esc(l.list_key)}">${Number(l.count || 0).toLocaleString()}<small>件</small></span>${l.dup_hidden ? `<small>重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめた</small>` : ""}${l.user_hidden ? `<small title="SF の取引先に、商談名に「新規」が付いた受注処理完了の商談があるリード">MOCHICAユーザー ${Number(l.user_hidden).toLocaleString()}件を省いた</small>` : ""}${l.ng_hidden ? `<small>アプローチ禁止 ${Number(l.ng_hidden).toLocaleString()}件を省いた</small>` : ""}${l.out_hidden ? `<small title="従業員数99名以下">対象外 ${Number(l.out_hidden).toLocaleString()}件を省いた</small>` : ""}<span data-apo-l="${esc(l.list_key)}"></span>${l === m0 ? "" : hotTxt(l)}<span class="bl-lsrc"><span>リードソース：<em>${l.lead_source ? esc(l.lead_source) : "未設定"}</em></span><button type="button" data-lsrc="${esc(l.list_key)}" title="この取り込みのリードソース名を変える（自分のリードソースが無いリードに使います）">${PEN}</button></span><small data-lsrc-n="${esc(l.list_key)}"></small><small>${esc(dt(l.done_at || l.run_at))} に取り込み</small></div>`;
     //   番号・説明は無くてもよい（2026-12-09 福井さん「説明文が多い。文章じゃなく図で」：説明はカードの title と上の流れ図に寄せた）
@@ -565,6 +565,11 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     });
     if (homeTab === "cuts") { const el = root.querySelector("[data-cuts]"); if (window.mcCuts && el) window.mcCuts.render(el); else if (el) el.innerHTML = '<div class="mc-note">切り口の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
     if (homeTab === "ana") { const el = root.querySelector("[data-tana]"); if (window.mcTodayAna && el) window.mcTodayAna.render(el); else if (el) el.innerHTML = '<div class="mc-note">かけ先分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }
+    // 施策・人・会社の属性は、上に置いた期間とグループの欄を一緒に使う（2026-12-25 福井さん・中身は public/mcanabar.js）。「今日の進み」は1日ごとの画面なので使わない
+    const SHARED = { meas: () => window.mcMeasAna, cana: () => window.mcCallStats, lana: () => window.mcListAna }[homeTab];
+    if (SHARED) { const body = root.querySelector(`[data-${homeTab}]`);
+      if (!window.mcAnaBar) { body.innerHTML = '<div class="mc-note">期間の欄を読み込めませんでした。ページを読み直してください。</div>'; return; }
+      window.mcAnaBar.render(root.querySelector("[data-anabar]"), { tab: homeTab, onChange: () => { const m = SHARED(); if (m && body.isConnected) m.render(body); }, toMeas: () => root.querySelector('.bl-subtabs [data-tab="meas"]').click() }); }
     // リスト分析（2026-12-09 福井さん「担当接続の差の中身」「リスト要因」・中身は public/mclistana.js）
     // コール分析（2026-12-18 餌取さん。一度リスト分析の下に出したが「コール分析というタブを新たに作って、そのタブの中に移して」で別のタブにした。中身は public/mccallstats.js）
     if (homeTab === "cana") { const el = root.querySelector("[data-cana]"); if (window.mcCallStats && el) window.mcCallStats.render(el); else if (el) el.innerHTML = '<div class="mc-note">コール分析の画面を読み込めませんでした。ページを読み直してください。</div>'; return; }

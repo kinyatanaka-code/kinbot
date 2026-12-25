@@ -235,7 +235,8 @@ else {
 // ---------- 画面のつなぎ ----------
 await t("画面：リスト／グループの切り替え", () => {
   const js = fs.readFileSync(path.join(ROOT, "public/mcmeasana.js"), "utf8");
-  assert.ok(js.includes('data-munit="add"') && js.includes("data.adds") && js.includes("data-maddg"), "追加・割り振りごと");
+  assert.ok(js.includes('data-munit="add"') && js.includes("data.adds"), "追加・割り振りごと");
+  assert.ok(!js.includes("data-maddg") && !js.includes("data-mpick") && js.includes("function oneGroup("), "グループは分析の共通の欄で選ぶ（ここに別の選ぶ欄を作らない）");
   assert.ok(js.includes('data-munit="grp"') && js.includes("d0.groups"));
   assert.ok(js.includes('data-mcmp="prev"'), "比べる相手の切り替え");
   assert.ok(js.includes("window.mcFlow.push(Number(gid), after)"), "今日に入れるは全体像と同じ入れる画面");

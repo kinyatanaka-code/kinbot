@@ -225,6 +225,16 @@ await t("グループ：選ぶと、そのグループから配った会社に�
   assert.deepEqual(x1.reasons, [{ k: "時期が先", n: 1 }]); assert.equal(x1.members.find((m) => m.who === OSAWA.email).days, 1);
   assert.equal(x1.dims.find((v) => v.k === "list").items[0].calls, 10); assert.ok(!x1.dims.some((v) => v.k === "group"));
   assert.deepEqual([x2.tot.calls, x2.tot.apo, x2.members.length], [4, 1, 1]); assert.equal(x3.tot.calls, 0); assert.equal(x3.groups.length, r.groups.length);
+  //   「人」（callstats）も同じ欄の同じ期間・グループで頼まれる。全体でもグループでも、同じ数・同じ人ごとの数になる（2026-12-25）
+  for (const [id, x] of [[0, r], [G1, x1], [G2, x2], [G3, x3]]) {
+    const c = await call(A, "GET", `/api/mccall/callstats?from=${r.from}&to=${r.to}&group=${id}&fresh=1`);
+    assert.deepEqual([c.group, c.tot.calls, c.tot.conn, c.tot.apo, c.tot.rej, c.tot.tm], [id, x.tot.calls, x.tot.conn, x.tot.apo, x.tot.rej, x.tot.tm], `グループ ${id}`);
+    const pick = (ms) => ms.filter((m) => m.calls).map((m) => [m.who, m.calls, m.conn, m.apo, m.rej, m.tm, m.days].join()).sort();
+    assert.deepEqual(pick(c.members), pick(x.members), `グループ ${id} の人ごと`);
+  }
+  const gs = (await call(A, "GET", "/api/mccall/ana-groups?fresh=1")).items;
+  assert.deepEqual([[G1, 2], [G2, 1], [G3, 0]].map(([id]) => gs.find((x) => x.id === id).n), [2, 1, 0]); assert.equal(gs.at(-1).id, G3, "まだ配っていないものはうしろ");
+  await assert.rejects(() => call(MORI.email, "GET", "/api/mccall/ana-groups"), /40[13]/); await assert.rejects(() => call(MORI.email, "GET", `/api/mccall/callstats?from=${r.from}&to=${r.to}`), /40[13]/);
   await assert.rejects(() => of(999999), /404/); await assert.rejects(() => call(MORI.email, "GET", `/api/mccall/listana?group=${G1}`), /40[13]/);
 });
 await t("管理者でない人は見られない", async () => {
@@ -252,6 +262,11 @@ await t("重さ：数え直し（裏で1回）・覚えた答えを30人が同�
   await perf(`覚えた答えを${SCALE.users}人が同時に開く`, () => Promise.all(Array.from({ length: SCALE.users }, () => call(A, "GET", "/api/mccall/listana"))), { ms: 3000, block: 200 });
   const wg = r.groups.find((x) => /^重さグループ/.test(x.name)); assert.equal(wg.calls, 400);
   await perf("グループを選ぶ（数え直さない）", () => call(A, "GET", `/api/mccall/listana?group=${wg.id}`), { ms: 300, block: 100 });
+  const sp = `from=${r.from}&to=${r.to}`;
+  const c0 = await perf(`「人」の数え直し（記録${SCALE.history}・全体）`, () => call(A, "GET", `/api/mccall/callstats?${sp}&fresh=1`), { ms: 30000, block: 20000, runs: 1 }); assert.equal(c0.tot.calls, r.tot.calls);
+  const c1 = await perf("「人」の数え直し（グループ1個・400社）", () => call(A, "GET", `/api/mccall/callstats?${sp}&group=${wg.id}&fresh=1`), { ms: 8000, block: 8000, runs: 1 }); assert.equal(c1.tot.calls, 400);
+  const gl = await perf("分析の欄のグループの一覧（配った1.2万社）", () => call(A, "GET", "/api/mccall/ana-groups?fresh=1"), { ms: 8000, block: 8000, runs: 1 }); assert.equal(gl.items.find((x) => x.id === wg.id).n, 400);
+  await perf(`覚えた「人」の答えを${SCALE.users}人が同時に開く`, () => Promise.all(Array.from({ length: SCALE.users }, () => call(A, "GET", `/api/mccall/callstats?${sp}`))), { ms: 3000, block: 300 });
   const { summarize } = await import(pathToFileURL(path.join(ROOT, "server", "mclistana.js")).href);
   const rows = Array.from({ length: SCALE.history }, (_, i) => ({ lead: i % SCALE.leads, who: "u" + (i % SCALE.users), calls: 1, conn: i % 7 === 0 ? 1 : 0, apo: 0, rej: 0 }));
   const attrs = new Map(Array.from({ length: SCALE.leads }, (_, i) => [i, { list: "L" + (i % 40), source: "S" + (i % 9), person: i % 2 ? "判明している" : "分からない", emp: "30〜99人", gyokai: "G" + (i % 20), competitor: "なし", hires: "6〜10名" }]));

@@ -2101,8 +2101,8 @@ export function registerMcCall(app, deps) {
     sendMail: (owner, m) => gmailSend(owner, m), formRun,
     formProfile: async (u, lead, b) => { const fake = { user: u }; const r = await formProfile(fake, lead, b); return { ready: r.ready, P: r.P }; } });
   registerMcListAna(app, { adminOnly, nameMap });
-  //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM&to=YYYY-MM
-  registerMcCallStats(app, { adminOnly, nameMap });
+  //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM-DD&to=YYYY-MM-DD&group=番号（月の YYYY-MM でもよい）
+  registerMcCallStats(app, { adminOnly, nameMap, whenAt: whenMonthsAtSql });
   registerMcMeasAna(app, { adminOnly, nameMap });
   //   コール分析の定性面（2026-12-18 餌取さん。管理者だけ。GET は読むだけ・POST /api/mccall/callqual/run を押したときだけ AI）
   registerMcCallQual(app, { adminOnly, nameMap, me });

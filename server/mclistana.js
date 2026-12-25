@@ -29,28 +29,12 @@ import { EMP_SRC } from "./mcsize.js";
 import { empBand, EMP_BANDS } from "./mcmodel_band.js";
 import { whenMonthsAtSql } from "./mccall.js";
 import { grpMemberWith } from "./mcpushcount.js";
+import { dayMs, listanaRange } from "./mcanarange.js";
 
 const P = () => dbPool();
-export const LISTANA_DAYS = 90;
-// 期間を区切る（2026-12-10 福井さん「リスト分析の画面で期間を区切って分析できるように」）。
-//   長すぎると1回の集計が重くなるので、1年（366日）まで。日付は日本時間の「その日の0時〜最後の日の24時」で数える。
-export const LISTANA_MAX_DAYS = 366;
+export { LISTANA_DAYS, LISTANA_MAX_DAYS, listanaRange } from "./mcanarange.js";   // 期間の受け方は、分析の3つの画面で同じものを使う（2026-12-25）
 const KEEP_MS = 30 * 60 * 1000;
 const MEMO_MAX = 8;   // 覚えておく期間の数（いろいろな期間を開いても、メモリを食いすぎないように古いものから捨てる）
-import { jstDay as ymdJst } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
-const dayMs = (ymd) => Date.parse(`${ymd}T00:00:00+09:00`);
-// 画面から来た from/to を確かめる。無いときは「今日までの直近90日」。おかしな値は理由を返す（画面にそのまま出す）
-export function listanaRange(from, to, now = Date.now()) {
-  const re = /^\d{4}-\d{2}-\d{2}$/, today = ymdJst(now);
-  if (!from && !to) return { from: ymdJst(now - (LISTANA_DAYS - 1) * 864e5), to: today, days: LISTANA_DAYS };
-  if (!re.test(from || "") || !re.test(to || "") || Number.isNaN(dayMs(from)) || Number.isNaN(dayMs(to)) || ymdJst(dayMs(from)) !== from || ymdJst(dayMs(to)) !== to)
-    return { error: "期間の日付が読めません。開始日と終了日を選び直してください。" };
-  if (to > today) to = today;
-  if (from > to) return { error: "開始日が終了日より後になっています。日付を入れ替えてください。" };
-  const days = Math.round((dayMs(to) - dayMs(from)) / 864e5) + 1;
-  if (days > LISTANA_MAX_DAYS) return { error: `期間が長すぎます（${days}日）。重くなるので${LISTANA_MAX_DAYS}日までにしてください。` };
-  return { from, to, days };
-}
 // 見る属性（順に画面へ並べる）。k は切り口の k（emp だけはここで作る）
 export const LISTANA_DIMS = [
   { k: "list", label: "リストの種類" },
