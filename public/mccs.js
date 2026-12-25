@@ -1130,7 +1130,10 @@
       return busy(b, async () => { const j = await api("POST", `/api/mochica/cs/people/${b.dataset.id}/${a === "c-gback" ? "back" : "remove"}`); toast(a === "c-gback" ? "担当に戻しました。" : "足した人を外しました。"); chgDone(aid, j); });
     }
     // ワンボタンの日程調整メール・更新見積もり。画面は mccsmail.js。宛先の候補は、上の採用担当者のカードと同じ並びを渡す
-    if (a === "c-mail") return window.McCsMail.open({ kind: v, aid: S.cSel, cycle: (cRow() || {}).end || "", name: S.cd.name, ppl: S.pplCtx.ppl, api, toast });
+    if (a === "c-mail") {
+      if (!S.cd || S.cd.aid !== S.cSel) return toast("会社を読み込んでいます。表示が変わってから、もう一度押してください。", true);   // 見えている会社と、選んだ会社がずれている間は開かない
+      return window.McCsMail.open({ kind: v, aid: S.cd.aid, cycle: (cRow() || {}).end || "", name: S.cd.name, api, toast });
+    }
     if (a === "c-mailx") return window.McCsMail.act(b);
     if (a === "c-edit") return openEdit(b.dataset.id);
     if (a === "c-esave") return saveEdit(b);

@@ -63,8 +63,8 @@ window.McCsMail = (function () {
   // 段階・停止の今の値を読み直す（ほかの人が止めていることがあるため）
   async function again(c) { try { const m = await c.api("GET", "/api/mochica/cs/me"); for (const k of ["mailStage", "mailStop", "mailBad"]) c.me[k] = m[k]; } catch { /* 読めなければ、いまの表示のまま。送れるかはサーバーが決める */ } }
 
-  // 宛先の候補：外れた人とメールの無い人は出さない。はじめの宛先はサーバーが決める（窓口）
-  const toList = (ppl) => (ppl || []).filter((c) => !c.left && c.email).map((c) => ({ email: c.email, name: c.name, tag: c.front ? "窓口" : c.main ? "今の採用担当" : "" }));
+  // 宛先の候補は、サーバーが返す一覧（list）だけを使う。会社の画面に出ている人の並びは使わない
+  //   （並びの先頭が変わったり、別の取引先の人が混ざったりしても、宛先に影響しないように）。画面が送るのは、選んだ人の番号と、見せている宛先
   function box() {
     let el = $("csMail");
     if (!el) { el = document.createElement("div"); el.id = "csMail"; el.className = "modal"; document.body.appendChild(el); el.addEventListener("click", onClick); el.addEventListener("change", onChange); document.addEventListener("keydown", (e) => { if (e.key === "Escape" && X && !X.busy) close(); }); }
@@ -72,15 +72,13 @@ window.McCsMail = (function () {
   }
   function close() { X = null; seq++; const el = $("csMail"); if (el) { el.hidden = true; el.innerHTML = ""; } }
   async function open(o) {
-    X = { ...o, list: toList(o.ppl), to: undefined, person: undefined, why: "", plan: undefined, opts: undefined, d: null, step: 1 };
+    X = { ...o, who: undefined, to: undefined, person: undefined, why: "", plan: undefined, opts: undefined, d: null, step: 1 };
     await reload();
   }
-  const args = () => ({ kind: X.kind, aid: X.aid, cycle: X.cycle, to: X.to, person: X.person, why: X.why, plan: X.plan, opts: X.opts });
+  const args = () => ({ kind: X.kind, aid: X.aid, cycle: X.cycle, who: X.who, to: X.to, person: X.person, why: X.why, plan: X.plan, opts: X.opts });
   async function reload() {
     const my = ++seq; X.d = null; X.step = 1; draw();
-    try { const d = await X.api("POST", "/api/mochica/cs/mail/draft", args()); if (my !== seq || !X) return; X.d = d; X.to = d.to; X.person = d.person;
-      // 窓口が別の取引先の人だと、採用担当者の並びに出ていないことがある
-      if (d.front && d.front.email && !X.list.some((c) => c.email.toLowerCase() === d.front.email.toLowerCase())) X.list.unshift({ email: d.front.email, name: d.front.name, tag: "窓口" });
+    try { const d = await X.api("POST", "/api/mochica/cs/mail/draft", args()); if (my !== seq || !X) return; X.d = d; X.who = d.who; X.to = d.to; X.person = d.person;
       if (d.form) { X.plan = d.form.plan; X.opts = d.form.opts; } draw(); }
     catch (e) { if (my === seq && X) { X.toast(e.message, true); close(); } }
   }
@@ -90,24 +88,22 @@ window.McCsMail = (function () {
     <p class="cnt">契約期間 ${jd(q.from)}〜${jd(q.to)}・有効期限 ${jd(q.valid)}</p>` : "");
   function draw() {
     const el = box(), d = X.d, name = X.kind === "sched" ? "日程調整メール" : "更新見積もり";
-    const head = `<div class="dlg-h"><h2>${name}</h2><span class="chip">${esc(X.name)}</span>${d && d.trial ? '<span class="chip warn">自分あての試し送り</span>' : ""}<button type="button" class="x" data-m="close" aria-label="閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
+    const head = `<div class="dlg-h"><h2>${name}</h2><span class="chip">${esc(d ? d.company : X.name)}</span>${d && d.trial ? '<span class="chip warn">自分あての試し送り</span>' : ""}<button type="button" class="x" data-m="close" aria-label="閉じる"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
     const wrap = (h) => { el.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="${name}">${head}<div class="dlg-b" style="grid-template-columns:minmax(0,1fr)">${h}</div></div>`; };
     if (!d) return wrap('<p class="empty">宛先と文面を作っています…</p>');
     const front = d.front ? `${d.front.name} ${d.front.email || "（メールなし）"}${d.front.other ? `（別の取引先「${d.front.other}」の人）` : ""}${d.front.at ? `・オンボーディング ${jd(d.front.at)} 作成` : ""}` : "（SF に入っていません）";
     if (X.step === 3) return wrap(`<div class="card"><div class="card-t">送りました</div><p>${esc(X.done.to)} に送りました${X.done.trial ? "（自分あての試し送り。お客様には届いていません）" : ""}。</p>${X.done.warn ? `<p class="note">${esc(X.done.warn)}</p>` : ""}</div><div class="bar"><button type="button" class="btn pri" data-m="close">閉じる</button></div>`);
     if (X.step === 2) return wrap(`${notes(d)}<div class="card"><div class="card-t">${d.ready ? "この内容で送ります（まだ送っていません）" : "直すところがあります（送っていません）"}</div>
-      <dl class="info"><dt>会社</dt><dd>${esc(d.company)}</dd><dt>送信元</dt><dd>${esc(d.from)}</dd><dt>宛先</dt><dd><b>${esc(d.to || "（なし）")}</b>${d.trial ? "（あなた自身）" : ""}</dd><dt>SF の窓口</dt><dd>${esc(front)}</dd><dt>件名</dt><dd>${esc(d.subject)}</dd>
+      <dl class="info"><dt>会社</dt><dd>${esc(d.company)}</dd><dt>送信元</dt><dd>${esc(d.from)}</dd><dt>宛先</dt><dd><b>${esc(d.trial ? "" : d.person ? `${d.person} 様　` : "")}${esc(d.to || "（なし）")}</b>${d.trial ? "（あなた自身）" : ""}</dd><dt>SF の窓口</dt><dd>${esc(front)}</dd><dt>件名</dt><dd>${esc(d.subject)}</dd>
       ${d.quote ? `<dt>金額（税込）</dt><dd><b>${yen(d.quote.total)}</b>（税抜 ${yen(d.quote.sum)}）</dd>` : ""}${d.url || d.pageUrl ? `<dt>URL</dt><dd>${esc(d.url || d.pageUrl)}${d.id && d.quote ? `<br><a class="btn sm" href="/api/mochica/cs/mail/preview/${Number(d.id)}" target="_blank" rel="noopener">見積書ページを見る</a>` : ""}${d.quote ? `<br><small>${jd(d.quote.valid)} まで見られます。送るまでは開けません。${d.trial ? "いまは試し送りの段階なので、開くには SHOBO へのログインが要ります。" : ""}</small>` : ""}</dd>` : ""}<dt>SF の記録</dt><dd>${d.trial ? "残しません（自分あてのため）" : d.sfTo ? `送れたら、${esc(d.sfTo)}の活動に1件残します` : "SF の取引先が無いので残しません"}</dd></dl></div>
       <div class="card"><div class="card-t">本文</div><div class="hist">${esc(d.body)}</div></div>
       ${d.ready && (d.alerts || []).length ? `<label class="note" style="display:block;background:#FCE4E1;color:#A5372E;border-color:#EDB9B2"><input type="checkbox" id="cmAck" /> 赤い注意を確かめました。この会社・この宛先に送ってよいです</label>` : ""}
       <div class="bar">${d.ready ? `<button type="button" class="btn pri" data-m="send"${(d.alerts || []).length ? " disabled" : ""}>${d.trial ? "自分あてに、この1通を送る" : `${esc(d.to)} に、この1通を送る`}</button>` : ""}<button type="button" class="btn" data-m="back">直す</button><button type="button" class="btn" data-m="close">やめる</button></div>`);
-    const known = X.list.some((c) => c.email === X.to), f = d.form;
+    const f = d.form, list = d.list || [];
     const opt = (v, l, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(l)}</option>`;
-    const self = d.trial && !X.other;
     wrap(`${notes(d)}
       <div class="card"><div class="bar"><div class="f" style="flex:1 1 260px"><label for="cmTo">宛先</label><select class="in" id="cmTo">${d.stage === 1 ? opt("self", "自分あての試し送り（いまの段階ではここだけ）", true)
-        : `${opt("", X.list.length ? "（選んでください）" : "（メールの分かる人がいません）", !X.to)}${X.list.map((c) => opt(c.email, `${c.name}${c.tag ? `（${c.tag}）` : ""} ${c.email}`, c.email === X.to)).join("")}${opt("self", "自分あての試し送り", self)}${opt("other", "ほかの宛先を入れる", X.other)}`}</select></div>
-        ${X.other ? `<div class="f"><label for="cmPerson">お名前</label><input class="in" id="cmPerson" maxlength="60" value="${esc(X.person)}" /></div><div class="f" style="flex:1 1 200px"><label for="cmMail">メールアドレス</label><input class="in" id="cmMail" type="email" maxlength="200" value="${esc(known ? "" : X.to)}" /></div>` : ""}
+        : `${opt("", list.length ? "（選んでください）" : "（送れる人がいません）", !d.who)}${list.map((c) => opt(c.id, `${c.name}${c.tag ? `（${c.tag}）` : ""} ${c.email}`, c.id === d.who)).join("")}${opt("self", "自分あての試し送り", d.who === "self")}`}</select><small class="cnt">ここに無い人へ送るときは、先に「採用担当者」へ名前とメールアドレスを入れてください</small></div>
         <div class="f"><label>SF の窓口</label><span>${esc(front)}</span></div>
         ${d.prev && !d.trial ? `<div class="f" style="flex:1 1 260px"><label for="cmWhy">送り直す理由</label><input class="in" id="cmWhy" maxlength="200" value="${esc(X.why)}" /></div>` : ""}
         <div class="f"><label>送信元（あなた）</label><span>${esc(d.from)}</span></div></div></div>
@@ -122,15 +118,15 @@ window.McCsMail = (function () {
       <div class="bar"><button type="button" class="btn pri" data-m="check">この内容を確かめる</button><button type="button" class="btn" data-m="redo">文面を作り直す</button><button type="button" class="btn" data-m="close">やめる</button></div>`);
   }
   const el2 = (off) => { const el = $("csMail"); if (el) el.querySelectorAll("button").forEach((b) => { b.disabled = off; }); };
-  // 自由に入れた宛先を X に移す
-  const typed = () => { if ($("cmWhy")) X.why = $("cmWhy").value.trim(); if (X.other && $("cmMail")) { X.to = $("cmMail").value.trim(); X.person = $("cmPerson").value.trim(); } };
+  // 書きかけの理由を X に移す
+  const typed = () => { if ($("cmWhy")) X.why = $("cmWhy").value.trim(); };
   async function onClick(ev) {
     if (ev.target.id === "csMail") return;   // 外を押しても閉じない（書きかけの文面が消えるため）
     const b = ev.target.closest("[data-m]"); if (!b || !X) return;
     const m = b.dataset.m;
     if (X.busy) return;
     if (m === "close") return close();
-    if (m === "redo") { typed(); return reload(); }
+    if (m === "redo") { typed(); X.to = undefined; X.person = undefined; return reload(); }
     if (m === "back") { X.step = 1; return draw(); }
     if (m === "send") {
       // 押した直後に止める。二重に届いても、サーバーが控えの番号で1通に絞る
@@ -153,9 +149,10 @@ window.McCsMail = (function () {
   function onChange(ev) {
     if (!X) return; const t = ev.target;
     if (t.id === "cmAck") { const s = $("csMail").querySelector('[data-m="send"]'); if (s) s.disabled = !t.checked; return; }
-    if (t.id === "cmTo") { X.other = t.value === "other"; if (t.value === "self") { X.to = X.d.self; X.person = undefined; return reload(); } const c = X.list.find((p) => p.email === t.value); X.to = c ? c.email : ""; X.person = c ? c.name : ""; return reload(); }
+    // 選び直したら、名前とアドレスはサーバーに引き直してもらう
+    if (t.id === "cmTo") { typed(); X.who = t.value; X.to = undefined; X.person = undefined; return reload(); }
     if (t.id === "cmPlan") { typed(); X.plan = t.value; if (/ミドル|スタンダード/.test(t.value)) X.opts = (X.opts || []).filter((k) => k !== "richMenu"); return reload(); }   // 上のプランには出し分けが付いているので外す
     if (t.classList.contains("cmOpt")) { typed(); X.opts = [...document.querySelectorAll(".cmOpt:checked")].map((e) => e.value); return reload(); }
   }
-  return { card, open, act, toList };
+  return { card, open, act };
 })();

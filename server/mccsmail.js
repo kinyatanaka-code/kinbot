@@ -155,15 +155,15 @@ export function draftText({ kind, company, person, nanori, sig, url, cycle, quot
 }
 
 // ---- 宛先 ----
-//   画面の並び（今の採用担当 → SF の窓口）で選ばれたものを受け取り、ここでは「送ってよい相手か」だけを見る。
-//   だれが窓口かの決め方はここに持たない（CS管理の架電画面と2か所に分かれて、食い違うのを防ぐため）
+//   宛先は、人の番号（SF の取引先責任者の Id か、採用担当者の控えの番号）で選ぶ。名前・メール・並び順では選ばない。
+//   画面から届くのも番号だけで、名前とアドレスはサーバーがその番号から引き直す（会社の画面の並びが変わっても、別の人に送らないため。2026-12-25 夜に窓口の並びが変わる）
 const nameKey = (v) => String(v || "").normalize("NFKC").replace(/\(.*?\)|\s+/g, "");
 export const goneName = (c) => /退職|退社|異動|転籍/.test(String(c.Name || "")) || /退職|退社/.test(String(c.Title || ""));   // SF では名前に「（退職）」と書いて残している人がいる
 // 宛名の「山田様」に、文面の「様」を重ねない
 export const bareName = (v) => line(v, 60).replace(/[\s　]*(様|さま|さん|殿)$/, "").trim();
 export function checkTo(to, { people = [], contacts = [], person = "" } = {}) {
   const a = String(to || "").trim().toLowerCase();
-  if (!a) return { stop: "宛先のメールアドレスを入れてください。" };
+  if (!a) return { stop: "宛先を選んでください。" };
   if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(a)) return { stop: "宛先のメールアドレスの形が正しくありません（1つだけ入れてください）。" };
   if (!isLeadMail(a)) return { stop: "宛先が社内のメールアドレスになっています。" };
   const cs = contacts.filter((c) => low(c.Email) === a), ids = new Set(cs.map((c) => String(c.Id).slice(0, 15)));
@@ -182,8 +182,26 @@ export function checkTo(to, { people = [], contacts = [], person = "" } = {}) {
   if (cs.some((c) => c.IsEmailBounced === true)) alerts.push("この宛先は、SF に「前に送ったメールが届かなかった」と記録されています。アドレスが今も使われているか確かめてください。");
   const names = [...cs.map((c) => c.Name), ...ps.map((p) => p.name)].filter(Boolean), key = nameKey(person);
   if (key && names.length && !names.some((n) => { const k = nameKey(n); return k === key || k.startsWith(key) || key.startsWith(k); })) alerts.push(`この宛先は ${names[0]} さんのものですが、宛名は「${person} 様」になっています。宛先と宛名が合っているか確かめてください。`);
-  if (!ps.length && !cs.length) return { unknown: true, alerts: ["この宛先は、SF の取引先責任者にも採用担当者の一覧にもありません。打ちまちがいがないか確かめてください。"] };
+  if (!ps.length && !cs.length) return { stop: "この宛先は、この会社の取引先責任者にも採用担当者の一覧にもいません。" };
   return alerts.length ? { alerts } : {};
+}
+// この会社に送れる人の一覧と、はじめに選んでおく人。
+//   SF の人は、取引先の Id（AccountId）が送る会社と同じ人だけ。窓口でも、別の取引先に付いている人は入れない（会社を取り違えて送らないため。直すのは SF の取引先）。
+//   SF の番号が付いているのにこの会社の責任者にいない人（別の取引先の人を「今の採用担当」にしたとき）も入れない。
+//   はじめに選ぶのは窓口、だめなら「今の採用担当」。どちらも番号で決め、どちらもいなければ空にして人が選ぶ（先頭の人を代わりに入れない）
+export function recipientsOf({ sfId = "", people = [], contacts = [], front = null } = {}) {
+  const acc = p15(sfId), own = new Map(), used = new Set(), list = [];
+  for (const c of [...contacts, front]) if (acc && c && c.Id && p15(c.AccountId) === acc && !own.has(p15(c.Id))) own.set(p15(c.Id), c);
+  const act = people.filter((p) => p.status === "active"), fid = front && front.Id ? p15(front.Id) : "";
+  for (const [id, c] of own) {
+    if (people.some((p) => p.status === "left" && p.sfid === id)) continue;
+    // 同じ人が SF の番号なしで控えにも入っていることがある。名前もアドレスも同じときだけ1人にまとめる
+    const p = act.find((x) => x.sfid === id) || act.find((x) => !x.sfid && !used.has(x.id) && nameKey(x.name) === nameKey(c.Name) && low(x.email) === low(c.Email)), email = String(c.Email || (p && p.email) || "").trim();
+    if (p) used.add(p.id);
+    if (email && (!goneName(c) || p)) list.push({ id: `c:${id}`, name: String(c.Name || ""), email, contactId: String(c.Id), front: id === fid, main: !!(p && p.main) });
+  }
+  for (const p of act) if (!p.sfid && !used.has(p.id) && String(p.email || "").trim()) list.push({ id: `p:${p.id}`, name: p.name, email: String(p.email).trim(), contactId: "", front: false, main: !!p.main });
+  return { list, own: [...own.values()], first: (list.find((x) => x.front) || list.find((x) => x.main) || { id: "" }).id };
 }
 // 送る文面に、差し込みの抜けや別の会社の中身が残っていないか。止める理由を返す
 export function textStops({ subject = "", body = "", company = "", person = "", kind, url = "", base = "" }) {
@@ -200,7 +218,7 @@ export function textStops({ subject = "", body = "", company = "", person = "", 
   return out;
 }
 // 確認画面に出した中身の印。送るときに同じ印が返ってこなければ、見せたものと違うので送らない
-export const sealOf = (m) => createHash("sha256").update(JSON.stringify([Number(m.id), low(m.to_addr), m.subject, m.body, canon(obj(m.quote)), !!m.trial])).digest("hex").slice(0, 32);
+export const sealOf = (m) => createHash("sha256").update(JSON.stringify([Number(m.id), String(m.who_id || ""), low(m.to_addr), m.person || "", m.subject, m.body, canon(obj(m.quote)), !!m.trial])).digest("hex").slice(0, 32);
 
 // ---- SF に残す活動 ----
 //   付け先と件名は、CS の架電の記録（mccscall.js の sfTaskOf）と、CS が今まで手で残してきた「日付_メール_名前」にそろえる。
@@ -226,11 +244,11 @@ export function frontOf(onbs, sfId, today) {
   const other = o.front_PIC__c && f.AccountId && String(f.AccountId).slice(0, 15) !== id ? (f.Account || {}).Name || "名前の分からない取引先" : "";
   if (!o.front_PIC__c) notes.push("SF のオンボーディングの窓口が空です。宛先を確かめてください。");
   else if (!f.Email) notes.push(`窓口の ${f.Name || "人"} さんに、メールアドレスが入っていません。`);
-  if (other) notes.push(`窓口の ${f.Name || "人"} さんは、SF では別の取引先「${other}」の人です。この会社の担当か確かめてください。`);
+  if (other) notes.push(`窓口の ${f.Name || "人"} さんは、SF では別の取引先「${other}」の人です。別の取引先の人には、ここからは送れません。この会社の担当なら、SF でその人の取引先を直してください。`);
   if (o.OB_Cancellation__c) notes.push("窓口を取ったオンボーディングに、解約の印が付いています。");
   else if (at && (Date.parse(today) - Date.parse(at)) / 864e5 > FRONT_OLD_DAYS) notes.push(`窓口を取ったオンボーディングは ${jaDate(at)} に作られた古いものです。担当が変わっていないか確かめてください。`);
   return { front: o.front_PIC__c ? { id: String(o.front_PIC__c), name: f.Name || "", email: f.Email || "", other, at } : null, notes, onbId: String(o.Id || ""), canceled: !!o.OB_Cancellation__c,
-    contact: o.front_PIC__c ? { Id: String(o.front_PIC__c), Name: f.Name, Title: f.Title, Email: f.Email, HasOptedOutOfEmail: f.HasOptedOutOfEmail, IsEmailBounced: f.IsEmailBounced } : null };
+    contact: o.front_PIC__c ? { Id: String(o.front_PIC__c), AccountId: f.AccountId, Name: f.Name, Title: f.Title, Email: f.Email, HasOptedOutOfEmail: f.HasOptedOutOfEmail, IsEmailBounced: f.IsEmailBounced } : null };
 }
 
 // ---- お客様が開く見積書ページ ----
@@ -270,7 +288,7 @@ const DDL = [
   `CREATE UNIQUE INDEX IF NOT EXISTS mc_cs_mails_token ON mc_cs_mails (token)`,
   `CREATE INDEX IF NOT EXISTS mc_cs_mails_aid ON mc_cs_mails (aid, id DESC)`,
   // SF の活動（付け先・相手・活動の番号・書けなかった理由・最後に書こうとした時刻）と、確認画面に出した注意。列を足すのは数十行の小さな表だけ
-  `ALTER TABLE mc_cs_mails ADD COLUMN IF NOT EXISTS what_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS contact_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sf_task_id TEXT,
+  `ALTER TABLE mc_cs_mails ADD COLUMN IF NOT EXISTS what_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS contact_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS who_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sf_task_id TEXT,
      ADD COLUMN IF NOT EXISTS sf_err TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sf_try_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS seen JSONB`,
 ];
 const SF_WAIT_MIN = 3;   // 書けたか分からないまま切れたとき、SF 側の処理が終わるのを待ってから探し直す
@@ -353,18 +371,21 @@ export function registerMcCsMail(app, deps) {
     const rn = rnr.rows.find((x) => x.cycle === cycle) || {}, sfId = /^001/.test(acct.aid) ? acct.aid : "", stops = [], warns = [], alerts = [];
     const sf = async (q, n, what) => { if (!sfId) return []; try { return await sfQueryAll(await owner(req), q, n); } catch { stops.push(`SF の${what}を読めませんでした。少し待ってから、もう一度開いてください。`); return []; } };
     const me = low(req.user);
-    const [people, contacts0, sender, conn, onbs, acs, conf, cnt, mails, from] = await Promise.all([peopleOf(acct.aid), sf(`SELECT Id, Name, Title, Email, HasOptedOutOfEmail, IsEmailBounced FROM Contact WHERE AccountId = ${esc(sfId)} AND Email != null LIMIT 200`, 200, "取引先責任者"), senderOf(req), google(req.user).catch(() => false),
-      sf(`SELECT Id, Account__c, CreatedDate, OB_Cancellation__c, front_PIC__c, front_PIC__r.Name, front_PIC__r.Title, front_PIC__r.Email, front_PIC__r.HasOptedOutOfEmail, front_PIC__r.IsEmailBounced, front_PIC__r.AccountId, front_PIC__r.Account.Name FROM Onboading__c WHERE Account__c = ${esc(sfId)} ORDER BY CreatedDate DESC LIMIT 20`, 20, "窓口"),
+    const [people, contacts0, sender, conn, onbs, acs, conf, cnt, mails, from] = await Promise.all([peopleOf(acct.aid), sf(`SELECT Id, AccountId, Name, Title, Email, HasOptedOutOfEmail, IsEmailBounced FROM Contact WHERE AccountId = ${esc(sfId)} LIMIT 1000`, 1000, "取引先責任者"), senderOf(req), google(req.user).catch(() => false),
+      sf(`SELECT Id, Account__c, CreatedDate, OB_Cancellation__c, front_PIC__c, front_PIC__r.Name, front_PIC__r.Title, front_PIC__r.Email, front_PIC__r.HasOptedOutOfEmail, front_PIC__r.IsEmailBounced, front_PIC__r.AccountId, front_PIC__r.Account.Name FROM Onboading__c WHERE Account__c = ${esc(sfId)} ORDER BY CreatedDate DESC, Id LIMIT 20`, 20, "窓口"),
       sf(`SELECT Id, acount_status__c FROM Account WHERE Id = ${esc(sfId)}`, 1, "取引先の状態"), confNow(), counts(me, acct.aid), P().query(`SELECT id, cycle, status, to_addr, sender_name, at, sent_at FROM mc_cs_mails WHERE aid=$1 AND kind=$2 AND NOT trial AND status IN ('sending','sent','unknown') ORDER BY id DESC LIMIT 20`, [acct.aid, kind]), Promise.resolve(fromOf(req.user)).catch(() => "")]);
     // 宛先のはじめの値は窓口。試し送りの段階では自分だけ
     const fr = frontOf(onbs, sfId, today()), front = fr.front, stage = conf.stage;
     if (conf.stop) stops.push(conf.stop);
     if (sender.stop) stops.push(sender.stop);
-    const contacts = front && front.email && !contacts0.some((c) => String(c.Id).slice(0, 15) === front.id.slice(0, 15)) ? [fr.contact, ...contacts0] : contacts0;
-    const main = people.find((p) => p.status === "active" && p.main), mainMail = main ? main.email || (contacts.find((c) => p15(c.Id) === main.sfid) || {}).Email || "" : "";
+    const R = recipientsOf({ sfId, people, contacts: contacts0, front: fr.contact }), contacts = R.own, main = people.find((p) => p.status === "active" && p.main);
     const frontLeft = !!front && people.some((p) => p.status === "left" && p.sfid && p.sfid === p15(front.id));
-    const first = front && front.email && !frontLeft ? front : mainMail ? { name: main.name, email: mainMail } : { name: front && !frontLeft ? front.name : "", email: "" };
-    const to = String(b.to !== undefined ? b.to : stage === 1 ? me : first.email).trim(), person = bareName(b.person !== undefined ? b.person : first.name);
+    // 選ばれた番号から、名前とアドレスを引き直す。self は自分あての試し送り（宛名は、本番で入るはずの人の名前で見せる）
+    const whoId = String(b.who !== undefined ? b.who : stage === 1 ? "self" : R.first), one = R.list.find((x) => x.id === (whoId === "self" ? R.first : whoId)) || null;
+    const to = whoId === "self" ? me : one ? one.email : "", person = bareName(one ? one.name : "");
+    if (whoId && whoId !== "self" && !one) stops.push("選んだ人は、いまこの会社に送れる相手ではありません（担当を外れた・退職した・別の取引先の人・メールアドレスが無い、のどれかです）。宛先を選び直してください。");
+    // 画面に出していた相手と、いま引き直した相手が違えば止める（開いている間に SF や控えが直されたとき）
+    if ((b.to !== undefined && low(b.to) !== low(to)) || (b.person !== undefined && bareName(b.person) !== person)) stops.push("画面に出していた宛先と、いまの宛先が違います。「文面を作り直す」を押して、もう一度確かめてください。");
     const g = gate({ stage, user: me, to, kind, aid: acct.aid, aids: cnt.aids, pageOpen }), cap = g.stop ? "" : capStop({ stage, trial: g.trial, aid: acct.aid, c: cnt });
     if (g.stop) stops.push(g.stop); if (cap) stops.push(cap);
     // 返信は送信元に届く。つないである Google が別の人のものだと、別の人の名前で届き、返信もその人へ行く
@@ -373,10 +394,11 @@ export function registerMcCsMail(app, deps) {
       const t = checkTo(to, { people, contacts, person }), status = (acs[0] || {}).acount_status__c || "";
       if (t.stop) stops.push(t.stop); alerts.push(...(t.alerts || []));
       if (!t.stop && front && front.email && low(front.email) !== low(to)) warns.push(`SF の窓口（${front.name} ${front.email}）とは別の宛先です。`);
-      // この会社の人として記録が無い宛先は、別の会社の人でないかを SF 全体で見る（別の会社の画面から写した・打ちまちがえたとき）
-      if (t.unknown) {
-        const o = (await sf(`SELECT Id, Name, Account.Name FROM Contact WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' LIMIT 5`, 5, "宛先の会社"))[0];
-        if (o) stops.push(`この宛先は、SF では別の取引先「${(o.Account || {}).Name || "名前の分からない取引先"}」の ${o.Name} さんのものです。この会社の担当もしている人なら、先に CS管理の採用担当者に加えてください。`);
+      // 控えにだけいる人（SF の番号なし）は、同じアドレスが SF で別の取引先に付いていないかを見る。取引先が合わない人には送らない
+      if (one && !one.contactId) {
+        const rows = await sfQueryAll(await owner(req), `SELECT Id, Name, AccountId, Account.Name FROM Contact WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' LIMIT 20`, 20).catch(() => { stops.push("SF で宛先の会社を確かめられませんでした。少し待ってから、もう一度開いてください。"); return []; });
+        const o = (rows || []).find((x) => p15(x.AccountId) !== p15(sfId));
+        if (o && !rows.some((x) => sfId && p15(x.AccountId) === p15(sfId))) stops.push(`この宛先は、SF では別の取引先「${(o.Account || {}).Name || "名前の分からない取引先"}」の ${o.Name} さんのものなので送れません。この会社の担当なら、SF でその人の取引先を直してください。`);
       }
       if (await optedOut(low(to)).catch(() => { stops.push("配信停止の台帳を読めませんでした。少し待ってから、もう一度開いてください。"); return false; })) stops.push("この宛先は、当社からのメールの配信停止を申し出ています。送る必要があるときは、電話などで本人に確かめてください。");
       else if (!t.stop && contacts.some((c) => c.HasOptedOutOfEmail === true)) warns.push("この会社には、SF でメールの配信停止になっている人がほかにいます。");
@@ -385,11 +407,9 @@ export function registerMcCsMail(app, deps) {
       else if (sfId && status !== "ユーザー") alerts.push(`SF の取引先の状態が「${status || "空"}」で、「ユーザー」になっていません。今も契約中の会社か確かめてください。`);
       const dup = (await P().query(`SELECT company FROM mc_cs_mails WHERE NOT trial AND ${SENT} AND lower(to_addr)=$1 AND aid<>$2 ORDER BY id DESC LIMIT 1`, [low(to), acct.aid])).rows[0];
       if (dup) alerts.push(`同じ宛先に、別の会社（${dup.company}）としてメールを送っています。会社を取り違えていないか確かめてください。`);
-      if (front && front.other && low(front.email) === low(to)) alerts.push(`宛先の ${front.name} さんは、SF では別の取引先「${front.other}」の人です。この会社の担当か確かめてください。`);
     }
-    // SF に残すときの付け先。取引先責任者は、この会社の人で、1人に決まるときだけ付ける
-    const mine = contacts0.filter((c) => low(c.Email) === low(to)), hit = mine.length === 1 ? mine[0] : mine.find((c) => nameKey(c.Name) === nameKey(person));
-    const whatId = fr.onbId || sfId, contactId = hit ? String(hit.Id) : "";
+    // SF に残すときの付け先。取引先責任者は、送る相手として選んだ人そのもの
+    const whatId = fr.onbId || sfId, contactId = whoId !== "self" && one ? one.contactId : "";
     warns.push(...fr.notes);
     if (frontLeft) warns.push(`窓口の ${front.name} さんは「担当を外れた」と記録されています。`);
     if (main && front && main.sfid !== p15(front.id)) warns.push(`CS管理で「今の採用担当」になっているのは、窓口とは別の ${main.name} さんです。`);
@@ -425,7 +445,7 @@ export function registerMcCsMail(app, deps) {
     }
     const text = draftText({ kind, company: acct.name, person, ...sender, url, cycle, quote });
     if (kind === "quote" && !base()) stops.push("サーバーの公開 URL（PUBLIC_URL）が設定されていないので、見積書ページの URL を出せません。管理者に伝えてください。");
-    return { acct, out: { ok: true, kind, title: KINDS[kind], aid: acct.aid, company: acct.name, cycle, from: from || String(req.user), to, self: me, person, trial: g.trial, stage, front, senderName: sender.name, prev, why, ...text, url, quote, form, stops, warns, alerts, whatId, contactId, sfTo: g.trial ? "" : fr.onbId ? "オンボーディング" : sfId ? "取引先" : "" } };
+    return { acct, out: { ok: true, kind, title: KINDS[kind], aid: acct.aid, company: acct.name, cycle, from: from || String(req.user), who: whoId, to, self: me, person, list: R.list.map(({ id, name, email, front: f, main: m }) => ({ id, name, email, tag: f ? "窓口" : m ? "今の採用担当" : "" })), trial: g.trial, stage, front, senderName: sender.name, prev, why, ...text, url, quote, form, stops, warns, alerts, whatId, contactId, sfTo: g.trial ? "" : fr.onbId ? "オンボーディング" : sfId ? "取引先" : "" } };
   }
   // after：送ったあとの始末（見積書の取り消し・届いたかの決め・SF への記録）。段階を下げたあとでも、送った本人ができるようにする
   const run = (fn, after = false) => guard(async (req, res) => {
@@ -453,12 +473,12 @@ export function registerMcCsMail(app, deps) {
     // 本文を手で直して、見積もりの中身と食い違ったまま送らないように
     if (r.quote && ![yen(r.quote.sum), yen(r.quote.tax), yen(r.quote.total), jaDate(r.quote.from), jaDate(r.quote.to), jaDate(r.quote.valid), ...r.quote.items.map((x) => `${x.name}：${yen(x.price)}`)].every((s) => body.includes(s))) r.stops.push("本文の金額・契約期間・有効期限が、選んだプランの見積もりと合っていません。「文面を作り直す」を押してください。");
     let id = null, seal = "";
-    if (!r.stops.length) id = Number((await P().query(`INSERT INTO mc_cs_mails (aid, cycle, kind, trial, to_addr, person, company, subject, body, quote, token, valid, sender, sender_name, resend_of, resend_why, what_id, contact_id, seen) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12::date,$13,$14,$15,$16,$17,$18,$19::jsonb) RETURNING id`,
-      [r.aid, r.cycle, r.kind, r.trial, r.to, r.person, r.company, subject, body, r.quote ? JSON.stringify(r.quote) : null, token, r.quote ? r.quote.valid : null, low(req.user), r.senderName, !r.trial && r.prev ? r.prev.id : null, r.trial ? "" : r.why, r.whatId, r.contactId, JSON.stringify({ alerts: r.alerts, warns: r.warns })])).rows[0].id);
+    if (!r.stops.length) id = Number((await P().query(`INSERT INTO mc_cs_mails (aid, cycle, kind, trial, to_addr, person, company, subject, body, quote, token, valid, sender, sender_name, resend_of, resend_why, what_id, contact_id, seen, who_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12::date,$13,$14,$15,$16,$17,$18,$19::jsonb,$20) RETURNING id`,
+      [r.aid, r.cycle, r.kind, r.trial, r.to, r.person, r.company, subject, body, r.quote ? JSON.stringify(r.quote) : null, token, r.quote ? r.quote.valid : null, low(req.user), r.senderName, !r.trial && r.prev ? r.prev.id : null, r.trial ? "" : r.why, r.whatId, r.contactId, JSON.stringify({ alerts: r.alerts, warns: r.warns }), r.who])).rows[0].id);
     if (id) {
       // 前に開いた確認画面（別のタブなど）からは送れなくする。古い宛先・古い文面で送ってしまわないため
       await P().query(`UPDATE mc_cs_mails SET status='void' WHERE sender=$1 AND aid=$2 AND kind=$3 AND status='draft' AND id<$4`, [low(req.user), r.aid, r.kind, id]);
-      seal = sealOf({ id, to_addr: r.to, subject, body, quote: r.quote, trial: r.trial });
+      seal = sealOf({ id, who_id: r.who, to_addr: r.to, person: r.person, subject, body, quote: r.quote, trial: r.trial });
     }
     res.json({ ...r, subject, body, pageUrl: token ? pageUrl(token) : "", id, seal, ready: !!id });
   }));
@@ -529,12 +549,12 @@ export function registerMcCsMail(app, deps) {
     if ((seen.alerts || []).length && req.body.ack !== true) throw bad(409, "赤い注意を読んで、「注意を確かめました」に印を付けてから送ってください。");
     if (now() - new Date(m.at).getTime() > DRAFT_MIN * 60e3) throw bad(409, `確認してから${DRAFT_MIN}分たちました。もう一度「この内容を確かめる」を押してください。`);
     // 見せてから押すまでに、宛先・段階・価格・会社の状態が変わっていないか、作り直して比べる
-    const q = obj(m.quote), { out: n } = await build(Object.assign(Object.create(req), { body: { kind: m.kind, aid: m.aid, cycle: m.cycle, to: m.to_addr, person: m.person, why: m.resend_why, ...(q ? { plan: q.plan, opts: q.opts } : {}) } }));
+    const q = obj(m.quote), { out: n } = await build(Object.assign(Object.create(req), { body: { kind: m.kind, aid: m.aid, cycle: m.cycle, who: m.who_id, to: m.to_addr, person: m.person, why: m.resend_why, ...(q ? { plan: q.plan, opts: q.opts } : {}) } }));
     if (n.stops.length) throw bad(409, `送りませんでした：${n.stops[0]}`);
     // 確認画面に無かった注意が増えていたら、人が見ていないので送らない（確度が ✕ に変わった・窓口が替わったなど）
     const more = [...n.alerts, ...n.warns].find((s) => ![...(seen.alerts || []), ...(seen.warns || [])].includes(s));
     if (more) throw bad(409, `送りませんでした。確認したあとに、新しい注意が出ました：${more} もう一度確かめてください。`);
-    const same = n.trial === m.trial && n.company === m.company && n.person === m.person && n.whatId === m.what_id && n.contactId === m.contact_id && canon(n.quote) === canon(q) && (!n.url || m.body.includes(n.url)) && (m.trial || String((n.prev || {}).id || "") === String(m.resend_of || ""));
+    const same = n.trial === m.trial && n.who === m.who_id && low(n.to) === low(m.to_addr) && n.company === m.company && n.person === m.person && n.whatId === m.what_id && n.contactId === m.contact_id && canon(n.quote) === canon(q) && (!n.url || m.body.includes(n.url)) && (m.trial || String((n.prev || {}).id || "") === String(m.resend_of || ""));
     if (!same) throw bad(409, "確認したあとに内容が変わりました。送らずに止めています。もう一度確かめてください。");
     await inTurn(async () => {
       // add：これから足す数。送る印を付けたあとの2回目は 0（自分の1通がもう数に入っているため）
