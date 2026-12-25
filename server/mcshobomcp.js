@@ -1,12 +1,12 @@
 // SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん「SHOBO は SHOBO で MCP を作ってほしい。MOCHICALL も分析できるように」）
 //   Claude.ai から /shobo/mcp で読む。DOC の kinbot（/mcp）と混ざらないよう、MOCHICA の道具だけを出す。
 //   すべて読み取り。AI も有料の外のサービスも呼ばない（データベースと、すでにある SHOBO の読み取りを使うだけ）
-//   例外：mochica_industry_infer（業種の見立て）は AI を使い、SHOBO の表に書く（SF には書かない）。管理者だけ
+//   例外：mochica_industry_infer（業種の見立て）は AI を使い、SHOBO の表に書く（SF には書かない）。SHOBO の人ならだれでも（予算の残りで止まる）
 import { dbPool, listUsers, mcMiitelGet, getSettings, caseSharePrefillLocal } from "./db.js";
 import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
 import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
-import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う・管理者だけ）
+import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う）
 import { allocCheck, restoreConnect, restoreConnectOnce, gateSweep, gateUndo, noneAudit } from "./mcalloccheck.js";
 import { relinkRun, relinkUndo } from "./mcrelink.js";   // 古いリードをいまの行につなぎ直す（2026-12-22）
 import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
@@ -169,7 +169,7 @@ SHOBO_TOOLS.push({ name: "mochicall_callqual", description: "【管理者だけ�
     n: { type: "number", description: "書く：読んだ通話の本数" },
     confirm: { type: "boolean", description: "true のときだけ書く（既定は下見で何も書かない）" } } } });
 
-SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。管理者だけ
+SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。SHOBO の人ならだれでも
 
 SHOBO_TOOLS.push(...KB_TOOLS);
 SHOBO_TOOLS.push(...DEAL_TOOLS);   // リスト分配の変更・グループの追加・グループから配った会社の実績を読む／直す／足す（server/mcdealmcp.js）   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
